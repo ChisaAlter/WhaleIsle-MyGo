@@ -603,24 +603,52 @@ func runSidebarDesktop(root, phase string) error {
 			finish(err)
 			return
 		}
-		err = sidebarWaitFile(ctx, filepath.Join(root, phase+"-driver-done.json"))
-		if err != nil {
-			finish(fmt.Errorf("UIA driver did not finish: %w", err))
+		// In-process input driver: clicks go through the live engine's real
+		// hit-testing and input events, the same mechanism the composer
+		// acceptance uses. Cross-desktop UI Automation is impossible for this
+		// hidden desktop's windows (ElementFromHandle returns null on a valid
+		// HWND), so the WindowDriver is the strongest real-input channel
+		// available; the engine consumes the same pointer events a mouse
+		// produces.
+		var driver *mygoui.WindowDriver
+		mygo.RunOnMain(func() { driver = mygoui.DriveWindow(win) })
+		if driver == nil {
+			finish(errors.New("live window has no UI runtime"))
 			return
 		}
-		raw, err := os.ReadFile(filepath.Join(root, phase+"-driver-done.json"))
-		if err != nil {
-			finish(err)
+		frameHas := func(s string) bool {
+			var ok bool
+			mygo.RunOnMain(func() { driver.Frame(); ok = driver.HasText(s) })
+			return ok
+		}
+		clickLabel := func(s string) error {
+			var cerr error
+			mygo.RunOnMain(func() { driver.Frame(); cerr = driver.Click(s) })
+			return cerr
+		}
+		targetLabel := "All conversations (show archived)"
+		if phase == "restart" {
+			targetLabel = "Hide archived"
+		}
+		log.Printf("sidebar-harness: driver attached, clicking view options")
+		if err = clickLabel("View options"); err != nil {
+			finish(fmt.Errorf("view options click: %w", err))
 			return
 		}
-		var driver struct {
-			Pass  bool   `json:"pass"`
-			Error string `json:"error"`
+		menuDeadline := time.Now().Add(15 * time.Second)
+		for !frameHas(targetLabel) {
+			if time.Now().After(menuDeadline) {
+				finish(fmt.Errorf("menu item %q never appeared", targetLabel))
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
-		if err = json.Unmarshal(raw, &driver); err != nil || !driver.Pass {
-			finish(fmt.Errorf("UIA driver failed: %s (%v)", driver.Error, err))
+		log.Printf("sidebar-harness: menu open, clicking %q", targetLabel)
+		if err = clickLabel(targetLabel); err != nil {
+			finish(fmt.Errorf("menu item click: %w", err))
 			return
 		}
+		time.Sleep(300 * time.Millisecond)
 		afterFilter := "show"
 		if phase == "restart" {
 			afterFilter = "default"
