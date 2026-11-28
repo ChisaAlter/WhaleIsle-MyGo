@@ -16,10 +16,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	mygoui "github.com/egoist/mygo/ui"
 	"whaleisle/internal/config"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/harness"
@@ -348,6 +350,45 @@ func runSidebarDesktop(root, phase string) error {
 		var win *mygo.Window
 		var sup *harness.Supervisor
 		var ownedOrigin string
+		// Geometry feed: the in-process accessibility tree, written for the
+		// external input driver, which cannot reach this hidden desktop's UIA.
+		var geoMu sync.Mutex
+		var geoNodes []mygoui.AccessNodeInfo
+		mygoui.AccessTreeHook = func(nodes []mygoui.AccessNodeInfo) {
+			geoMu.Lock()
+			geoNodes = append(geoNodes[:0], nodes...)
+			geoMu.Unlock()
+		}
+		defer func() { mygoui.AccessTreeHook = nil }()
+		go func() {
+			type geoNode struct {
+				Label string  `json:"label"`
+				Role  int     `json:"role"`
+				X     float64 `json:"x"`
+				Y     float64 `json:"y"`
+				W     float64 `json:"w"`
+				H     float64 `json:"h"`
+			}
+			tick := time.NewTicker(400 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					geoMu.Lock()
+					nodes := append([]mygoui.AccessNodeInfo(nil), geoNodes...)
+					geoMu.Unlock()
+					out := make([]geoNode, len(nodes))
+					for i, n := range nodes {
+						out[i] = geoNode{Label: n.Label, Role: n.Role, X: n.X, Y: n.Y, W: n.W, H: n.H}
+					}
+					if b, err := json.Marshal(out); err == nil {
+						_ = os.WriteFile(filepath.Join(root, phase+"-geometry.json"), b, 0600)
+					}
+				}
+			}
+		}()
 		finish := func(e error) {
 			log.Printf("sidebar-harness: finish entered err=%v", e)
 			if win != nil {
