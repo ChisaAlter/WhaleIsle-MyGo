@@ -616,15 +616,43 @@ func runSidebarDesktop(root, phase string) error {
 			finish(errors.New("live window has no UI runtime"))
 			return
 		}
-		frameHas := func(s string) bool {
-			var ok bool
-			mygo.RunOnMain(func() { driver.Frame(); ok = driver.HasText(s) })
-			return ok
-		}
 		clickLabel := func(s string) error {
 			var cerr error
 			mygo.RunOnMain(func() { driver.Frame(); cerr = driver.Click(s) })
 			return cerr
+		}
+		waitElement := func(s string, within time.Duration) bool {
+			until := time.Now().Add(within)
+			for {
+				var ok bool
+				mygo.RunOnMain(func() { driver.Frame(); _, ok = driver.Find(s) })
+				if ok {
+					return true
+				}
+				if time.Now().After(until) {
+					return false
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+		// The store is ready long before the main interface finishes loading:
+		// a restart restores more state, and the startup loading page is what
+		// frames show until then. Driving input against it finds nothing.
+		// The sidebar can also legitimately start collapsed to its rail (the
+		// preference persists); a user opens it before reaching view options.
+		if !waitElement("View options", 30*time.Second) {
+			if cerr := clickLabel("Open sidebar"); cerr != nil {
+				log.Printf("sidebar-harness: sidebar rail open click: %v", cerr)
+			}
+		}
+		if !waitElement("View options", 30*time.Second) {
+			var texts []string
+			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
+			if png, cerr := win.CapturePage(); cerr == nil {
+				_ = os.WriteFile(filepath.Join(root, phase+"-uirender-fail.png"), png, 0600)
+			}
+			finish(fmt.Errorf("main interface never rendered the sidebar view-options control (texts %q)", texts))
+			return
 		}
 		targetLabel := "All conversations (show archived)"
 		if phase == "restart" {
@@ -632,16 +660,18 @@ func runSidebarDesktop(root, phase string) error {
 		}
 		log.Printf("sidebar-harness: driver attached, clicking view options")
 		if err = clickLabel("View options"); err != nil {
-			finish(fmt.Errorf("view options click: %w", err))
+			var texts []string
+			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
+			log.Printf("sidebar-harness: click failed, frame texts: %q", texts)
+			if png, cerr := win.CapturePage(); cerr == nil {
+				_ = os.WriteFile(filepath.Join(root, phase+"-clickfail.png"), png, 0600)
+			}
+			finish(fmt.Errorf("view options click: %w (texts %q)", err, texts))
 			return
 		}
-		menuDeadline := time.Now().Add(15 * time.Second)
-		for !frameHas(targetLabel) {
-			if time.Now().After(menuDeadline) {
-				finish(fmt.Errorf("menu item %q never appeared", targetLabel))
-				return
-			}
-			time.Sleep(200 * time.Millisecond)
+		if !waitElement(targetLabel, 15*time.Second) {
+			finish(fmt.Errorf("menu item %q never appeared", targetLabel))
+			return
 		}
 		log.Printf("sidebar-harness: menu open, clicking %q", targetLabel)
 		if err = clickLabel(targetLabel); err != nil {
