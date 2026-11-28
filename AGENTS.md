@@ -31,6 +31,10 @@
 - rich-history 合成持久化验收：`tools/rich-history-check` 是唯一入口（`go build -o rhc.exe ./tools/rich-history-check`，搭配 `-tags richhistoryacceptance` 编译的 cmd/whaleisle 测试二进制作 `-native`）。seed.mjs 用 runtime 自己的 Session/目录编码直接写合成 v4 journal，流水线双层判定：进程内 production Host follow + Go Store 投影 + UI tester 只读控件，加每 fixture 一个隐藏 Windows 实机进程。native 证据合同是 proof JSON+PNG 文件，不是进程退出码——宿主机停机可悬挂，流水线按 artifact 判定并有界等待后杀进程。
 - `session/attachment` 边界校验要求完整 ImageAttachmentRef（mediaType/bytes/width/height 与存储字节一致性验证），id-only 请求结构性失败；客户端从投影消息 Raw 内容块扫描完整 ref（`imageAttachmentRef`）。
 - 陈旧二进制假象：go build 报告 rc=0 不保证输出含最新源码的罕见情形下，验收失败字符串可能来自旧构建。对工具二进制做标记字符串取证（`node -e` 搜二进制字节）再信失败归因。
+- 验收二进制必须 `go test -c` 构建，不是 `go build`：`go build` 产出纯应用二进制（`_test.go` 全部排除），boot 正常但 harness 从不存在——表现是健康 app + 零 harness 进展 + 无收据的静默悬挂。goroutine dump 里没有测试帧是第一判据。
+- sidebar 合成种子机制（已实证）：journal 内嵌 `session/title` 事件（生产 fold 路径）+ 手写 `storages/session_projcache/sessions/<id>.json`（version 7，identity 的 cwd 用原样正斜杠——反斜杠转换会被拒；rows 至少 title(ver1,纯字符串 val)/titleInput(ver3)/sessionListMetadata(ver3)）。被 follow 的会话标题走 fold；冷列表标题只从缓存服务。
+- sidebar workspace fold 建立是三层竞态：ToggleWorkspaceGroup 翻转的是有效态（缺省折叠来自 roster memo），host generation 变化会 wipe 乐观写入，async 持久化滞后于 live view。harness 驱动循环必须翻向目标态并在 fresh config 层验证收敛（`FlushWorkspacePreferences` + 重读）。
+- Windows 桌面边界实证：UIA `AutomationElement.FromHandle` 对隐藏 owned 桌面上的活窗口返回 null——跨桌面 UIA 不可达。驱动合同的原生路径是 PostMessage WM_MOUSE（跨桌面可达），坐标需进程内几何来源。PowerShell `Set-Content -Encoding UTF8` 写 BOM 会破坏 harness JSON 解析——用 `[System.IO.File]::WriteAllText`。
 
 <!-- project-build-storage:start -->
 ## 构建产物与磁盘约束
