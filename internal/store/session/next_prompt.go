@@ -26,6 +26,13 @@ type nextPromptState struct {
 	request    *nextPromptRequest
 	hasRequest atomic.Bool
 	accepted   map[string]float64
+	// completedSeqMemo caches the latest turn/end scan: keyed by the messages
+	// tail identity, it keeps the per-frame cost of SyncNextPrompt constant
+	// instead of scanning the whole transcript every frame.
+	completedSeqMemo      float64
+	completedSeqMemoLen   int
+	completedSeqMemoTail  string
+	completedSeqMemoValid bool
 }
 
 func (s *Store) clearNextPromptLocked() {
@@ -53,11 +60,22 @@ func (s *Store) SyncNextPrompt(ctx context.Context, eligible bool) NextPromptSug
 		s.mu.Unlock()
 		return NextPromptSuggestion{}
 	}
-	completedSeq := float64(0)
-	for _, message := range s.messages {
-		if message.EventType == "turn/end" && message.Seq > completedSeq {
-			completedSeq = message.Seq
+	tailID := ""
+	if n := len(s.messages); n > 0 {
+		tailID = s.messages[n-1].ID
+	}
+	completedSeq := s.nextPrompt.completedSeqMemo
+	if !s.nextPrompt.completedSeqMemoValid || s.nextPrompt.completedSeqMemoLen != len(s.messages) || s.nextPrompt.completedSeqMemoTail != tailID {
+		completedSeq = float64(0)
+		for _, message := range s.messages {
+			if message.EventType == "turn/end" && message.Seq > completedSeq {
+				completedSeq = message.Seq
+			}
 		}
+		s.nextPrompt.completedSeqMemo = completedSeq
+		s.nextPrompt.completedSeqMemoLen = len(s.messages)
+		s.nextPrompt.completedSeqMemoTail = tailID
+		s.nextPrompt.completedSeqMemoValid = true
 	}
 	current := s.nextPrompt.request
 	if current != nil && current.client == client && current.sessionID == id && current.generation == s.followGeneration && current.completedSeq == completedSeq {
