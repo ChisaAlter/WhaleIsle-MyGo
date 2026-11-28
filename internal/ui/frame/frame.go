@@ -879,21 +879,21 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 		}, body)
 	}
 	withNavigation(func() {
-		hero := conversationPhase(snap, hasSessionInteractions(m.Interactions, snap.SelectedID)) == conversationHero
+		rawInteractionSnapshot := interaction.ViewState{}
+		if m.Interactions != nil {
+			rawInteractionSnapshot = m.Interactions.SnapshotForAgent(snap.SelectedID)
+		}
+		hero := conversationPhase(snap, viewHasSessionInteractions(rawInteractionSnapshot)) == conversationHero
 		paintHeader := func() {
-			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero)
+			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero, rawInteractionSnapshot)
 			m.centerHeight = max(float32(0), m.centerHeight-headerHeight)
 		}
 		// Electron desktop defaults to 2-column (rail | chat). Files/diff mounts
 		// only when FilePaneWidth > 0 (tools toggle); otherwise chat fills.
 		paintChat := func() {
-			phase := conversationPhase(snap, hasSessionInteractions(m.Interactions, snap.SelectedID))
+			phase := conversationPhase(snap, viewHasSessionInteractions(rawInteractionSnapshot))
 			emptyHero := phase == conversationHero
-			interactionSnapshot := interaction.ViewState{}
-			if m.Interactions != nil {
-				interactionSnapshot = m.Interactions.SnapshotForAgent(snap.SelectedID)
-			}
-			interactionSnapshot, takeover := composerInteraction(interactionSnapshot)
+			interactionSnapshot, takeover := composerInteraction(rawInteractionSnapshot)
 			// Electron chat chrome sits ~20 DIP lower than the rail brand (caption
 			// overlay). Add top inset on the chat column only 鈥?not the rail.
 			conversationArea := ui.Column(c.Key("conversation-files:" + snap.SelectedID)).Grow(1).MinWidth(0).MinHeight(0)
@@ -931,7 +931,7 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 			editing := m.ComposerState != nil && m.ComposerState.EditSeq > 0
 			collapseGuards := composer.ComposerCollapseGuards{
 				ActivePhase:              phase == conversationActive && !emptyHero && !takeover,
-				HasPendingInteraction:    hasPendingStopInteraction(m.Interactions, snap.SelectedID),
+				HasPendingInteraction:    viewHasPendingStop(rawInteractionSnapshot),
 				HasMultilineOrAttachment: strings.Contains(derefString(m.Draft), "\n") || (m.ComposerState != nil && len(m.ComposerState.Attachments) > 0),
 				HasEditSession:           editing,
 			}
@@ -963,7 +963,7 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 					enter.cancel()
 					return
 				}
-				if conversationTabsShownPtr(m, snap) {
+				if conversationTabsShownPtr(m, snap, rawInteractionSnapshot) {
 					conversationViewTabs(c, *m, colors, false)
 				}
 				conversationFileDropPtr(c, m, conversationArea, snap.SelectedID)
@@ -992,7 +992,7 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 						(m.ImageLightboxPath != nil && strings.TrimSpace(*m.ImageLightboxPath) != "") ||
 						snap.ArchiveConfirmation != nil ||
 						(m.FeedbackCommentMsgID != nil && strings.TrimSpace(*m.FeedbackCommentMsgID) != "")
-					nextPrompt := m.Store.SyncNextPrompt(context.Background(), !hasPendingStopInteraction(m.Interactions, snap.SelectedID) && composer.NextPromptEligible(snap, m.ComposerState, m.ConversationPreferences.NextPrompt, hero))
+					nextPrompt := m.Store.SyncNextPrompt(context.Background(), !viewHasPendingStop(rawInteractionSnapshot) && composer.NextPromptEligible(snap, m.ComposerState, m.ConversationPreferences.NextPrompt, hero))
 					if !hero {
 						// Electron TodoPanel: todos-only dock above composer (not PlanBoard).
 						chat.TodoPanelView(c, chat.TodoPanelModel{
@@ -1097,7 +1097,7 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 								m.Store.SendPrompt(context.Background(), text)
 							}
 						},
-						StopBlocked: hasPendingStopInteraction(m.Interactions, snap.SelectedID),
+						StopBlocked: viewHasPendingStop(rawInteractionSnapshot),
 						OnStop:      func() { cancelCapturedResponseStore(m.Store, snap) },
 						OnModelChange: func(label string) {
 							if choice, ok := snap.ModelChoices[label]; ok {

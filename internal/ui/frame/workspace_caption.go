@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
@@ -92,10 +93,14 @@ const (
 // AppFrame owns one auto-sized title row across conversation and details.
 // The right dock begins in row two; native caption controls remain an overlay.
 func workspaceSharedCaption(c *ui.Context, m Model, snap session.ViewState, colors theme.Colors, hero bool) float32 {
-	return workspaceSharedCaptionPtr(c, &m, snap, colors, hero)
+	isnap := interaction.ViewState{}
+	if m.Interactions != nil {
+		isnap = m.Interactions.SnapshotForAgent(snap.SelectedID)
+	}
+	return workspaceSharedCaptionPtr(c, &m, snap, colors, hero, isnap)
 }
 
-func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Colors, hero bool) float32 {
+func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Colors, hero bool, isnap interaction.ViewState) float32 {
 	row := ui.Row(c.Key("workspace-shared-caption")).FillWidth().MinHeight(workspaceCaptionHeight).
 		Padding(workspaceCaptionInsetTop, 0, workspaceCaptionInsetBottom, 0).
 		Shrink(0).DragWindow()
@@ -127,7 +132,7 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 			if mainSubagentConversationHeaderPtr(c, m, m.captionRightInset) {
 				return
 			}
-			if (hero && snap.SelectedID == "") || conversationHeaderHidden(snap, hasPendingStopInteraction(m.Interactions, snap.SelectedID)) {
+			if (hero && snap.SelectedID == "") || conversationHeaderHidden(snap, viewHasPendingStop(isnap)) {
 				conversationBlankHeaderPtr(c, m, snap)
 				return
 			}
@@ -195,7 +200,7 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 	// The header's one hairline sits under the view tabs, not between the title
 	// row and them (ConversationRoot.module.css .header::after vs .tabs), and a
 	// blank header carries none at all (.headerBlank::after).
-	if hero || conversationTabsShownPtr(m, snap) || conversationHeaderHidden(snap, hasPendingStopInteraction(m.Interactions, snap.SelectedID)) {
+	if hero || conversationTabsShownPtr(m, snap, isnap) || conversationHeaderHidden(snap, viewHasPendingStop(isnap)) {
 		stroke = 0
 	}
 	if layout.Skin == theme.SkinClaude {
@@ -213,13 +218,17 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 // strip under the band — the same gate frame.go's chat column applies — so the
 // caption knows its bottom edge is not the header's hairline.
 func conversationTabsShown(m Model, snap session.ViewState) bool {
-	return conversationTabsShownPtr(&m, snap)
+	isnap := interaction.ViewState{}
+	if m.Interactions != nil {
+		isnap = m.Interactions.SnapshotForAgent(snap.SelectedID)
+	}
+	return conversationTabsShownPtr(&m, snap, isnap)
 }
 
-func conversationTabsShownPtr(m *Model, snap session.ViewState) bool {
+func conversationTabsShownPtr(m *Model, snap session.ViewState, isnap interaction.ViewState) bool {
 	if snap.SelectedID == "" || m.HideChatViewTabs || conversationIsManaged(snap) ||
 		(m.Sizes != nil && m.Sizes.Workspace != nil && m.Sizes.Workspace.currentMainChildPtr(m) != nil) ||
-		conversationHeaderHidden(snap, hasSessionInteractions(m.Interactions, snap.SelectedID)) {
+		conversationHeaderHidden(snap, viewHasSessionInteractions(isnap)) {
 		return false
 	}
 	ids, _ := conversationViewOptionsPtr(m)
