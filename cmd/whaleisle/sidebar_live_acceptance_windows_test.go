@@ -156,7 +156,9 @@ func sidebarCheckDriverMethod(method string) error {
 }
 
 func sidebarRecordCurrent(root string, s *session.Store, openID, closedID, filter string, expectedSelection *string) (map[string]any, error) {
+	log.Printf("sidebar-harness: record acquiring snapshot")
 	snap := s.Snapshot()
+	log.Printf("sidebar-harness: record snapshot acquired")
 	if !strings.EqualFold(filepath.Clean(paths.UserDataDir()), filepath.Join(root, "profile")) || !strings.EqualFold(filepath.Clean(paths.DshHome()), filepath.Join(root, "profile", "dsh-home")) {
 		return nil, errors.New("recording requires this run's owned profile and DSH home")
 	}
@@ -178,11 +180,15 @@ func sidebarRecordCurrent(root string, s *session.Store, openID, closedID, filte
 	if !archived {
 		return nil, errors.New("owned archive roster missing")
 	}
+	log.Printf("sidebar-harness: record opening fresh config")
 	fresh, err := config.Open(paths.UserDataDir())
+	log.Printf("sidebar-harness: record fresh config opened")
 	if err != nil {
 		return nil, err
 	}
+	log.Printf("sidebar-harness: record reading fresh preferences")
 	prefs, err := fresh.WorkspaceNavigationPreferences(s.WorkspaceLayoutScope())
+	log.Printf("sidebar-harness: record preferences read")
 	if err != nil {
 		return nil, err
 	}
@@ -343,9 +349,11 @@ func runSidebarDesktop(root, phase string) error {
 		var sup *harness.Supervisor
 		var ownedOrigin string
 		finish := func(e error) {
+			log.Printf("sidebar-harness: finish entered err=%v", e)
 			if win != nil {
 				win.Hide()
 			}
+			log.Printf("sidebar-harness: finish window hidden")
 			state.mu.Lock()
 			state.quitting = true
 			sup = state.sup
@@ -358,6 +366,7 @@ func runSidebarDesktop(root, phase string) error {
 				sup.Stop() // Waits for this Supervisor's own child to exit.
 				stopped = sup.Status().State == harness.Stopped
 			}
+			log.Printf("sidebar-harness: finish supervisor stopped=%v", stopped)
 			receipt["ownedHostStopped"] = stopped
 			listenerClosed := false
 			if u, err := url.Parse(ownedOrigin); err == nil && u.Port() != "" && net.ParseIP(u.Hostname()) != nil && net.ParseIP(u.Hostname()).IsLoopback() {
@@ -493,15 +502,30 @@ func runSidebarDesktop(root, phase string) error {
 		}
 		if phase == "initial" {
 			sessions.SetWorkspaceGrouping("workspace")
-			if sessions.Snapshot().WorkspaceLayout.Collapsed[openRow.WorkspaceID] {
-				sessions.ToggleWorkspaceGroup(openRow.WorkspaceID)
-			}
-			if !sessions.Snapshot().WorkspaceLayout.Collapsed[closedRow.WorkspaceID] {
-				sessions.ToggleWorkspaceGroup(closedRow.WorkspaceID)
-			}
+			openKey := sidebarPreferenceKey(openRow)
+			closedKey := sidebarPreferenceKey(closedRow)
 			err = sidebarWait(ctx, func() (bool, error) {
 				layout := sessions.Snapshot().WorkspaceLayout
-				return !layout.Collapsed[openRow.WorkspaceID] && layout.Collapsed[closedRow.WorkspaceID], nil
+				if layout.Collapsed[openRow.WorkspaceID] {
+					sessions.ToggleWorkspaceGroup(openRow.WorkspaceID)
+					return false, nil
+				}
+				if !layout.Collapsed[closedRow.WorkspaceID] {
+					sessions.ToggleWorkspaceGroup(closedRow.WorkspaceID)
+					return false, nil
+				}
+				if err := sessions.FlushWorkspacePreferences(); err != nil {
+					return false, nil
+				}
+				fresh, err := config.Open(paths.UserDataDir())
+				if err != nil {
+					return false, nil
+				}
+				prefs, err := fresh.WorkspaceNavigationPreferences(sessions.WorkspaceLayoutScope())
+				if err != nil {
+					return false, nil
+				}
+				return !prefs.Collapsed[openKey] && prefs.Collapsed[closedKey], nil
 			})
 			if err != nil {
 				finish(fmt.Errorf("workspace fold settle: %w", err))
@@ -514,6 +538,7 @@ func runSidebarDesktop(root, phase string) error {
 		}
 		log.Printf("sidebar-harness: recording before state")
 		before, err := sidebarRecordCurrent(root, sessions, openRow.WorkspaceID, closedRow.WorkspaceID, beforeFilter, nil)
+		log.Printf("sidebar-harness: record returned err=%v", err)
 		if err != nil {
 			finish(err)
 			return
