@@ -49,7 +49,7 @@ $ErrorActionPreference = 'Stop'
 # -SourceMode fork: the harness comes from the recorded fork source tree
 # (scripts/harness-fork/pin.json) instead of a copy of an installed graph, so a
 # harness bump is one merge there, not a new staging round. Desktop plugins and
-# the mobile bridge are not harness source; -DesktopResources names the installed
+# desktop-only additions are not harness source; -DesktopResources names the installed
 # desktop they still come from.
 function Invoke-HarnessForkStage([string]$ForkWork, [string]$Tag, [string]$Destination, [string]$NodeExe, [string]$Resources, [string]$Legacy, [switch]$NoProxy) {
     $ForkScripts = Join-Path $PSScriptRoot 'harness-fork'
@@ -336,8 +336,6 @@ Write-Host "  CLI entry    : $HarnessDir\apps\cli\lib\bin.js"
 Write-Host "  Web dist     : $HarnessDir\apps\web\dist\index.html"
 Write-Host "  Ghostty      : $($GhosttyAssets.Count) assets present"
 
-# The phone bridge uses original ChisaCode sources and its own plain-Node ABI.
-& (Join-Path $PSScriptRoot 'build-mobile-runtime.ps1') -NodeDir $NodeDir
 } finally {
     $env:PATH = $savedPath
     if ($null -eq $savedCommitHash) { Remove-Item Env:DSH_CLIENT_COMMIT_HASH -ErrorAction SilentlyContinue } else { $env:DSH_CLIENT_COMMIT_HASH = $savedCommitHash }

@@ -100,7 +100,7 @@ if ($env:WHALEISLE_INCLUDE_PET_ASSETS -eq '1') {
 
 # Host runtime is required unless explicitly producing a shell-only development package.
 if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
-    # Refuse incomplete phone runtime before copying or writing .runtime-staged.
+    # Refuse an incomplete Host runtime before copying or writing .runtime-staged.
     $VendorSrc = $env:WHALEISLE_VENDOR
     if ($RuntimeRoot) { $VendorSrc = Join-Path ([System.IO.Path]::GetFullPath($RuntimeRoot)) 'vendor' }
     if (-not $VendorSrc) {
@@ -135,14 +135,14 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
         $InputManifest = Get-Content -LiteralPath (Join-Path $VendorSrc 'host-session-runtime.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($InputManifest.cliVersion -eq '0.2.1-rc.4') {
             & node (Join-Path $PSScriptRoot 'session-runtime-complete.mjs') verify (Split-Path -Parent $VendorSrc)
-            if ($LASTEXITCODE -ne 0) { throw 'rc.4 packaging requires the complete phone, retained dshbot and desktop main plugin assembly.' }
+            if ($LASTEXITCODE -ne 0) { throw 'rc.4 packaging requires the complete retained dshbot and desktop main plugin assembly.' }
         }
         $releaseArgs = @((Split-Path -Parent $VendorSrc), (Join-Path $Stage 'runtime'))
         if ($env:WHALEISLE_INCLUDE_HEAVY_OPTIONAL -ne '1') {
             $releaseArgs += '--slim'
         }
         & node (Join-Path $PSScriptRoot 'session-runtime.mjs') release @releaseArgs
-        if ($LASTEXITCODE -ne 0) { throw 'Complete runtime staging or actual mobile native ABI validation failed.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Complete runtime staging failed.' }
         $LinksHelper = Join-Path $Stage 'runtime\runtime-links.exe'
         & $GoExecutable build -ldflags '-s -w -H windowsgui' -o $LinksHelper ./scripts/session-runtime-links
         if ($LASTEXITCODE -ne 0) { throw 'Runtime dependency transaction helper build failed.' }
@@ -215,7 +215,7 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
         & $StagedNode (Join-Path $PSScriptRoot 'session-runtime-nsis.mjs') $Stage (Join-Path $DistRoot 'runtime-files.nsh')
         if ($LASTEXITCODE -ne 0) { throw 'Verified physical runtime include generation failed.' }
     }
-    # Both desktop Node and the separately verified phone runtime are now staged.
+    # Desktop Node and the verified Host runtime are now staged.
     $Marker = Join-Path $Stage '.runtime-staged'
     Set-Content -Path $Marker -Value '1' -NoNewline
     Write-Host "Wrote runtime staging marker -> $Marker"
@@ -240,7 +240,7 @@ This folder holds **staging artifacts** only. `scripts/package.ps1` does not dow
 
 ## Next steps (NSIS / MyGo packager)
 
-1. Build the installed rc.4 runtime with `scripts/build-harness.ps1 -RuntimeSourceResources <resources> -RuntimeDestination <fresh-runtime> -DesktopSourceRoot <desktop-source>`. This includes phone resources, retained dshbot and the pinned main plugins.
+1. Build the installed rc.4 runtime with `scripts/build-harness.ps1 -RuntimeSourceResources <resources> -RuntimeDestination <fresh-runtime> -DesktopSourceRoot <desktop-source>`. This includes retained dshbot and the pinned main plugins.
 2. Select that exact runtime for packaging: `scripts/package.ps1 -RuntimeRoot <fresh-runtime> -OutputRoot <fresh-output>`. Existing rc.2 inputs remain available through the original defaults.
 3. `mygo.json` `identifier` is **`ai.deepseek.harness.gui.mygo`** (independent side-by-side install under `%LOCALAPPDATA%\Programs\WhaleIsle-MyGo` while sharing `%APPDATA%\Deepseek-Harness-Desktop` userData).
 4. NSIS script: `scripts/nsis/whaleisle.nsi` installs exe, resources, and optional `runtime/` trees.

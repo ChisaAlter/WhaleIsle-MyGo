@@ -229,7 +229,7 @@ func verifyHostBundle(root string, manifest HostBundleManifest) error {
 		ABI        string `json:"abi"`
 		NodeSHA256 string `json:"nodeSHA256"`
 	}
-	data, err := os.ReadFile(filepath.Join(vendor, "dshd-remote", "node-build.json"))
+	data, err := os.ReadFile(filepath.Join(runtimeDir, "node", "node-build.json"))
 	if err != nil {
 		return err
 	}

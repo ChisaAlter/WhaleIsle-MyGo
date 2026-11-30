@@ -146,12 +146,10 @@ export async function probe({dest, timeout = 120000}) {
 
 /** Finish a stage with the parts that are the installed desktop's, not harness source. */
 export async function complete({dest, desktopResources, legacyVendor}) {
-  const {completeInstalledMobile} = await import('../installed-mobile-runtime.mjs');
   const {carryDshbot} = await import('../session-runtime-dshbot.mjs');
-  if (!desktopResources) throw new Error('complete needs --desktop-resources: the mobile bridge and dshbot come from the installed desktop, not from the harness fork.');
-  const mobile = await completeInstalledMobile(desktopResources, dest);
+  if (desktopResources) fs.realpathSync(desktopResources);
   const dshbot = legacyVendor ? await carryDshbot(legacyVendor, dest) : null;
-  return {mobile, dshbot};
+  return {dshbot};
 }
 
 function flag(name) {
@@ -191,7 +189,7 @@ async function main() {
     }
     if (command === 'complete' && rest.length === 1) {
       const result = await complete({dest: path.resolve(rest[0]), desktopResources: flag('desktop-resources'), legacyVendor: flag('legacy-vendor')});
-      console.log(JSON.stringify({mobile: result.mobile, dshbot: result.dshbot?.package ?? null}, null, 2));
+      console.log(JSON.stringify({dshbot: result.dshbot?.package ?? null}, null, 2));
       return;
     }
     if (command === 'gates' && rest.length === 1) {
