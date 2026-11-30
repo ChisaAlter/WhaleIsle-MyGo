@@ -82,7 +82,7 @@ func TestDeferredColdStoresRaceSafeAgainstEarlyHostReady(t *testing.T) {
 	s.mu.Lock()
 	gotIM := s.im
 	gotCustom := s.customPanels.Store
-	gotHost, gotPort, gotUser, gotTunnel := s.sshHost, s.sshPort, s.sshUser, s.sshTunnel
+	gotTunnel := s.sshTunnel
 	s.mu.Unlock()
 
 	if gotIM == nil || gotIM == placeholderIM || gotIM.Root() != imstore.Dir(dir) {
@@ -105,8 +105,11 @@ func TestDeferredColdStoresRaceSafeAgainstEarlyHostReady(t *testing.T) {
 	if gotCustom == nil {
 		t.Fatal("expected custom panels store attached after deferred load")
 	}
-	if gotTunnel == nil || gotHost != "deferred.example" || gotPort != "2222" || gotUser != "alice" {
-		t.Fatalf("unexpected SSH tunnel config applied: tunnel=%v host=%q port=%q user=%q", gotTunnel != nil, gotHost, gotPort, gotUser)
+	if gotTunnel == nil {
+		t.Fatal("expected the deferred SSH tunnel to load")
+	}
+	if cfg, _, _ := gotTunnel.Snapshot(); cfg.Host != "deferred.example" || cfg.Port != 2222 || cfg.User != "alice" {
+		t.Fatalf("unexpected SSH tunnel config applied: %+v", cfg)
 	}
 }
 
@@ -115,8 +118,6 @@ func TestDeferredColdStoresPreserveEarlySSHTunnelEdits(t *testing.T) {
 	existing := sshremote.NewTunnelSession()
 	s := &mainState{
 		sshTunnel: existing,
-		sshHost:   "user-edited.example",
-		sshPort:   "2200",
 	}
 	t.Cleanup(func() { cleanupDeferredStoreTestState(s) })
 
@@ -128,10 +129,10 @@ func TestDeferredColdStoresPreserveEarlySSHTunnelEdits(t *testing.T) {
 	<-s.triggerDeferredColdStores(dir, ops)
 
 	s.mu.Lock()
-	gotTunnel, gotHost, gotPort := s.sshTunnel, s.sshHost, s.sshPort
+	gotTunnel := s.sshTunnel
 	s.mu.Unlock()
-	if gotTunnel != existing || gotHost != "user-edited.example" || gotPort != "2200" {
-		t.Fatalf("deferred load overwrote early SSH edits: host=%q port=%q", gotHost, gotPort)
+	if gotTunnel != existing {
+		t.Fatal("deferred load replaced an existing SSH tunnel session")
 	}
 }
 

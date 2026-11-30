@@ -133,7 +133,6 @@ func (s *mainState) workspaceSelectionCommitted(win *mygo.Window, sessions *sess
 		}
 	}
 	s.mu.Unlock()
-	s.revokePhoneGit()
 	if win != nil {
 		win.Update(func() {})
 	}

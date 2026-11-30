@@ -227,8 +227,6 @@ const (
 	KeySettingsCredClearSecrets           = "settings.cred.clear_secrets"
 	KeySettingsCredBaseURL                = "settings.cred.base_url"
 	KeySettingsCredGithub                 = "settings.cred.github"
-	KeySettingsCredRemote                 = "settings.cred.remote"
-	KeySettingsCredRelay                  = "settings.cred.relay"
 	KeySettingsCredSaved                  = "settings.cred.saved"
 	KeySettingsCredConfigured             = "settings.cred.configured"
 	KeySettingsCredNotConfigured          = "settings.cred.not_configured"
@@ -437,7 +435,6 @@ const (
 	KeySettingsSectionPlugins             = "settings.section.plugins"
 	KeySettingsSectionSkills              = "settings.section.skills"
 	KeySettingsSectionMarket              = "settings.section.market"
-	KeySettingsSectionRemote              = "settings.section.remote"
 	KeySettingsSectionMCP                 = "settings.section.mcp"
 	KeySettingsSectionAgentPresets        = "settings.section.agent_presets"
 	KeySettingsSectionPet                 = "settings.section.pet"
@@ -521,57 +518,19 @@ const (
 	KeyBrowserPreviewHint                 = "browserpreview.hint"
 	KeyBrowserPreviewInvalidURL           = "browserpreview.invalid_url"
 	KeyChatCitations                      = "chat.citations"
-	KeyRemoteOpen                         = "remote.open"
 	KeyRemoteTitle                        = "remote.title"
 	KeyRemoteBack                         = "remote.back"
 	KeyRemoteWorkspaceToggle              = "remote.workspace_toggle"
 	KeyRemoteToggleOn                     = "remote.toggle_on"
 	KeyRemoteToggleOff                    = "remote.toggle_off"
 	KeyRemoteHarnessOverlay               = "remote.harness_overlay"
-	KeyRemotePairingEnabled               = "remote.pairing_enabled"
-	KeyRemotePhoneGit                     = "remote.phone_git"
-	KeyRemoteMode                         = "remote.mode"
-	KeyRemotePort                         = "remote.port"
 	KeyRemoteMux                          = "remote.mux"
-	KeyRemoteCredentials                  = "remote.credentials"
 	KeyRemoteOn                           = "remote.on"
 	KeyRemoteOff                          = "remote.off"
 	KeyRemoteMuxWaiting                   = "remote.mux_waiting"
 	KeyRemoteMuxConnected                 = "remote.mux_connected"
 	KeyRemoteMuxDisconnected              = "remote.mux_disconnected"
-	KeyRemoteCredPresent                  = "remote.cred_present"
-	KeyRemoteCredAbsent                   = "remote.cred_absent"
 	KeyRemoteWorkspaceOff                 = "remote.workspace_off"
-	KeyRemoteSummaryDisabled              = "remote.summary_disabled"
-	KeyRemoteSummaryEnabled               = "remote.summary_enabled"
-	KeyRemoteSSHTitle                     = "remote.ssh_title"
-	KeyRemoteSSHStatus                    = "remote.ssh_status"
-	KeyRemoteSSHSummaryReady              = "remote.ssh_summary_ready"
-	KeyRemoteSSHSummaryIncomplete         = "remote.ssh_summary_incomplete"
-	KeyRemoteSSHSummaryDisabled           = "remote.ssh_summary_disabled"
-	KeyRemoteSSHSummaryInactive           = "remote.ssh_summary_inactive"
-	KeyRemoteSSHStatusOff                 = "remote.ssh_status_off"
-	KeyRemoteSSHReady                     = "remote.ssh_ready"
-	KeyRemoteSSHIncomplete                = "remote.ssh_incomplete"
-	KeyRemoteSSHDisabled                  = "remote.ssh_disabled"
-	KeyRemoteSSHMissing                   = "remote.ssh_missing"
-	KeyRemoteSSHBind                      = "remote.ssh_bind"
-	KeyRemoteSSHLanTLS                    = "remote.ssh_lan_tls"
-	KeyRemoteSSHRelayToken                = "remote.ssh_relay_token"
-	KeyRemoteSSHPairingOff                = "remote.ssh_pairing_off"
-	KeyRemoteSSHProbe                     = "remote.ssh_probe"
-	KeyRemoteSSHProbeBtn                  = "remote.ssh_probe_btn"
-	KeyRemoteSSHTunnelTitle               = "remote.ssh_tunnel_title"
-	KeyRemoteSSHTunnelNote                = "remote.ssh_tunnel_note"
-	KeyRemoteSSHTunnelState               = "remote.ssh_tunnel_state"
-	KeyRemoteSSHFieldHost                 = "remote.ssh_field_host"
-	KeyRemoteSSHFieldUser                 = "remote.ssh_field_user"
-	KeyRemoteSSHFieldPort                 = "remote.ssh_field_port"
-	KeyRemoteSSHFieldIdentity             = "remote.ssh_field_identity"
-	KeyRemoteSSHFieldForward              = "remote.ssh_field_forward"
-	KeyRemoteSSHTunnelSave                = "remote.ssh_tunnel_save"
-	KeyRemoteSSHTunnelConnect             = "remote.ssh_tunnel_connect"
-	KeyRemoteSSHTunnelDisconnect          = "remote.ssh_tunnel_disconnect"
 	KeyRemoteSSHHostUnknownTitle          = "remote.ssh_host_unknown_title"
 	KeyRemoteSSHHostUnknownMessage        = "remote.ssh_host_unknown_message"
 	KeyRemoteSSHHostAccept                = "remote.ssh_host_accept"
@@ -783,34 +742,6 @@ const (
 	KeyFilesFilter                        = "files.filter"
 	KeyFilesFilterEmpty                   = "files.filter_empty"
 	KeyFilesRefreshHint                   = "files.refresh_hint"
-	KeyRemoteMobileTitle                  = "remote.mobile_title"
-	KeyRemoteMobileNote                   = "remote.mobile_note"
-	KeyRemoteMobileAppBase                = "remote.mobile_app_base"
-	KeyRemoteMobileDevices                = "remote.mobile_devices"
-	KeyRemoteMobileNeedToken              = "remote.mobile_need_token"
-	KeyRemotePhoneTitle                   = "remote.phone_title"
-	KeyRemotePhoneHowTo                   = "remote.phone_howto"
-	KeyRemotePhoneStatus                  = "remote.phone_status"
-	KeyRemotePhoneReady                   = "remote.phone_ready"
-	KeyRemotePhoneServiceReady            = "remote.phone_service_ready"
-	KeyRemotePhoneIncomplete              = "remote.phone_incomplete"
-	KeyRemotePhoneDisabled                = "remote.phone_disabled"
-	KeyRemotePhoneMissing                 = "remote.phone_missing"
-	KeyRemotePhoneRelayToken              = "remote.phone_relay_token"
-	KeyRemotePhoneLanBind                 = "remote.phone_lan_bind"
-	KeyRemotePhoneLanTLS                  = "remote.phone_lan_tls"
-	KeyRemotePhoneConnectURL              = "remote.phone_connect_url"
-	KeyRemotePhoneURLUnavailable          = "remote.phone_url_unavailable"
-	KeyRemotePhoneCopyURL                 = "remote.phone_copy_url"
-	KeyRemotePhoneOpenURL                 = "remote.phone_open_url"
-	KeyRemotePhoneRefresh                 = "remote.phone_refresh"
-	KeyRemotePhoneDeviceList              = "remote.phone_device_list"
-	KeyRemotePhoneCopied                  = "remote.phone_copied"
-	KeyRemotePhoneOpened                  = "remote.phone_opened"
-	KeyRemotePhoneOpenFailed              = "remote.phone_open_failed"
-	KeyRemotePhoneNoURL                   = "remote.phone_no_url"
-	KeyRemotePhoneRefreshed               = "remote.phone_refreshed"
-	KeyRemotePhoneCopyFailed              = "remote.phone_copy_failed"
 	KeyIMOpen                             = "im.open"
 	KeyIMOpenWeb                          = "im.open_web"
 	KeyIMChannels                         = "im.channels"
@@ -1358,8 +1289,6 @@ var zhCN = map[string]string{
 	KeySettingsCredClearSecrets:           "清除全部密钥",
 	KeySettingsCredBaseURL:                "Base URL",
 	KeySettingsCredGithub:                 "GitHub Token",
-	KeySettingsCredRemote:                 "Remote Token",
-	KeySettingsCredRelay:                  "Remote Relay Token",
 	KeySettingsCredSaved:                  "凭据已保存",
 	KeySettingsCredConfigured:             "已配置",
 	KeySettingsCredNotConfigured:          "未配置",
@@ -1570,7 +1499,6 @@ var zhCN = map[string]string{
 	KeySettingsSectionPlugins:             "内置插件",
 	KeySettingsSectionSkills:              "技能",
 	KeySettingsSectionMarket:              "市场",
-	KeySettingsSectionRemote:              "手机远程",
 	KeySettingsSectionMCP:                 "MCP",
 	KeySettingsSectionAgentPresets:        "Agent 预设",
 	KeySettingsSectionPet:                 "鲸鱼娘",
@@ -1654,46 +1582,19 @@ var zhCN = map[string]string{
 	KeyBrowserPreviewHint:                 "输入任意 http(s) 地址并在内嵌 WebView2 中预览（与插件插槽 Web 面板独立）。",
 	KeyBrowserPreviewInvalidURL:           "无效的 http(s) 地址",
 	KeyChatCitations:                      "来源",
-	KeyRemoteOpen:                         "远程",
 	KeyRemoteTitle:                        "远程工作区",
 	KeyRemoteBack:                         "返回",
 	KeyRemoteWorkspaceToggle:              "远程工作区 (remoteWorkspaceEnabled)",
 	KeyRemoteToggleOn:                     "开启",
 	KeyRemoteToggleOff:                    "关闭",
 	KeyRemoteHarnessOverlay:               "Harness dsh-remote 覆盖",
-	KeyRemotePhoneGit:                     "手机 Git（仅当前会话工作区）",
-	KeyRemotePairingEnabled:               "手机/LAN 远程 (remoteEnabled)",
-	KeyRemoteMode:                         "remoteMode",
-	KeyRemotePort:                         "remotePort",
 	KeyRemoteMux:                          "remote.mux WebSocket",
-	KeyRemoteCredentials:                  "credentials remoteToken",
 	KeyRemoteOn:                           "开",
 	KeyRemoteOff:                          "关",
 	KeyRemoteMuxWaiting:                   "等待 Harness",
 	KeyRemoteMuxConnected:                 "已连接",
 	KeyRemoteMuxDisconnected:              "未连接",
-	KeyRemoteCredPresent:                  "已配置",
-	KeyRemoteCredAbsent:                   "未配置",
 	KeyRemoteWorkspaceOff:                 "remoteWorkspaceEnabled 为关：启动时不会挂载 dsh-remote 覆盖。",
-	KeyRemoteSummaryDisabled:              "远程工作区已关闭",
-	KeyRemoteSummaryEnabled:               "远程工作区",
-	KeyRemoteSSHTitle:                     "SSH 远程工作区",
-	KeyRemoteSSHStatus:                    "SSH 就绪",
-	KeyRemoteSSHSummaryReady:              "配置齐全，可以启动配对；可用下方 TCP 探测验证端口。",
-	KeyRemoteSSHSummaryIncomplete:         "配置不完整，请补齐下列项后再启动配对。",
-	KeyRemoteSSHSummaryDisabled:           "SSH 模式已选，但远程工作区或配对未启用。",
-	KeyRemoteSSHSummaryInactive:           "当前连接方式不是 SSH。",
-	KeyRemoteSSHStatusOff:                 "未启用",
-	KeyRemoteSSHReady:                     "配置齐全（可启动配对）",
-	KeyRemoteSSHIncomplete:                "配置不完整",
-	KeyRemoteSSHDisabled:                  "工作区或配对未启用",
-	KeyRemoteSSHMissing:                   "缺少",
-	KeyRemoteSSHBind:                      "remoteBindAddress",
-	KeyRemoteSSHLanTLS:                    "remoteLanTls",
-	KeyRemoteSSHRelayToken:                "credentials remoteRelayToken",
-	KeyRemoteSSHPairingOff:                "remoteEnabled 为关：SSH 模式仍不会启动配对守护进程。",
-	KeyRemoteSSHProbe:                     "TCP 探测",
-	KeyRemoteSSHProbeBtn:                  "探测配对端口",
 	KeyChatLoadEarlier:                    "加载更早消息",
 	KeyChatLoadEarlierBusy:                "加载中…",
 	KeyChatEdit:                           "编辑",
@@ -1765,50 +1666,11 @@ var zhCN = map[string]string{
 	KeyAgentsInterruptAll:                 "全部中断",
 	KeyAgentsPromptPlaceholder:            "向子代理发送消息…",
 	KeyAgentsPromptSend:                   "发送",
-	KeyRemoteMobileTitle:                  "手机远程",
-	KeyRemoteMobileNote:                   "显示远程配置与已登记设备；当前桌面尚未接入 offer v2 配对运行时。",
-	KeyRemoteMobileAppBase:                "remoteAppBaseUrl",
-	KeyRemoteMobileDevices:                "已配对设备数",
-	KeyRemoteMobileNeedToken:              "已开 remoteEnabled 但未配置 remoteToken，手机无法配对。",
-	KeyRemotePhoneTitle:                   "手机远程",
-	KeyRemotePhoneHowTo:                   "下方是本机运行时实时生成的配对入口：二维码与链接仅在网关监听且未过期时出现，扫码后由手机完成配对。",
-	KeyRemotePhoneStatus:                  "手机远程就绪",
-	KeyRemotePhoneReady:                   "配置项齐全（未验证配对服务）",
-	KeyRemotePhoneServiceReady:            "配对服务已就绪",
-	KeyRemotePhoneIncomplete:              "配置不完整",
-	KeyRemotePhoneDisabled:                "配对未启用",
-	KeyRemotePhoneMissing:                 "缺少",
-	KeyRemotePhoneRelayToken:              "credentials remoteRelayToken",
-	KeyRemotePhoneLanBind:                 "remoteBindAddress (LAN)",
-	KeyRemotePhoneLanTLS:                  "remoteLanTls",
-	KeyRemotePhoneConnectURL:              "手机网页入口",
-	KeyRemotePhoneURLUnavailable:          "未配置有效手机网页入口。remoteAppBaseUrl 需为不含凭据、查询参数或片段的 HTTP(S) 网页地址。",
-	KeyRemotePhoneCopyURL:                 "复制网页地址",
-	KeyRemotePhoneOpenURL:                 "打开 URL",
-	KeyRemotePhoneRefresh:                 "刷新状态",
-	KeyRemotePhoneDeviceList:              "已配对设备",
-	KeyRemotePhoneCopied:                  "连接 URL 已复制到剪贴板。",
-	KeyRemotePhoneOpened:                  "已在 WebView / 浏览器打开连接 URL。",
-	KeyRemotePhoneOpenFailed:              "打开连接 URL 失败",
-	KeyRemotePhoneNoURL:                   "当前无可用连接 URL。",
-	KeyRemotePhoneRefreshed:               "已从 credentials 刷新配对状态与设备列表。",
-	KeyRemotePhoneCopyFailed:              "复制到剪贴板失败",
 	KeyIMOpen:                             "消息",
 	KeyIMOpenWeb:                          "打开 dsh-im Web",
 	KeyIMChannels:                         "频道 / 会话",
 	KeyIMCompose:                          "发送消息",
 	KeyIMSend:                             "发送",
-	KeyRemoteSSHTunnelTitle:               "SSH 会话",
-	KeyRemoteSSHTunnelNote:                "公钥登录 + 可选本地或反向转发（例 8080:db:5432 / reverse:9000:api:80，写入 ssh-tunnel.json）。",
-	KeyRemoteSSHTunnelState:               "状态",
-	KeyRemoteSSHFieldHost:                 "主机",
-	KeyRemoteSSHFieldUser:                 "用户",
-	KeyRemoteSSHFieldPort:                 "端口",
-	KeyRemoteSSHFieldIdentity:             "私钥",
-	KeyRemoteSSHFieldForward:              "转发",
-	KeyRemoteSSHTunnelSave:                "保存隧道配置",
-	KeyRemoteSSHTunnelConnect:             "连接",
-	KeyRemoteSSHTunnelDisconnect:          "断开",
 	KeyRemoteSSHHostUnknownTitle:          "未知 SSH 主机密钥",
 	KeyRemoteSSHHostUnknownMessage:        "主机 %s 的密钥尚未信任。\n类型: %s\n指纹: %s\n\n是否将此密钥加入 known_hosts 并继续连接？",
 	KeyRemoteSSHHostAccept:                "信任并连接",
@@ -2321,8 +2183,6 @@ var en = map[string]string{
 	KeySettingsCredClearSecrets:           "Clear all secrets",
 	KeySettingsCredBaseURL:                "Base URL",
 	KeySettingsCredGithub:                 "GitHub Token",
-	KeySettingsCredRemote:                 "Remote Token",
-	KeySettingsCredRelay:                  "Remote Relay Token",
 	KeySettingsCredSaved:                  "Credentials saved",
 	KeySettingsCredConfigured:             "Configured",
 	KeySettingsCredNotConfigured:          "Not configured",
@@ -2533,7 +2393,6 @@ var en = map[string]string{
 	KeySettingsSectionPlugins:             "Built-in plugins",
 	KeySettingsSectionSkills:              "Skills",
 	KeySettingsSectionMarket:              "Market",
-	KeySettingsSectionRemote:              "Phone remote",
 	KeySettingsSectionMCP:                 "MCP",
 	KeySettingsSectionAgentPresets:        "Agent presets",
 	KeySettingsSectionPet:                 "Whale",
@@ -2617,46 +2476,19 @@ var en = map[string]string{
 	KeyBrowserPreviewHint:                 "Enter any http(s) URL to preview in the embedded WebView2 (separate from plugin slot web).",
 	KeyBrowserPreviewInvalidURL:           "Invalid http(s) URL",
 	KeyChatCitations:                      "Sources",
-	KeyRemoteOpen:                         "Remote",
 	KeyRemoteTitle:                        "Remote workspace",
 	KeyRemoteBack:                         "Back",
 	KeyRemoteWorkspaceToggle:              "Remote workspace (remoteWorkspaceEnabled)",
 	KeyRemoteToggleOn:                     "Enable",
 	KeyRemoteToggleOff:                    "Disable",
 	KeyRemoteHarnessOverlay:               "Harness dsh-remote overlay",
-	KeyRemotePhoneGit:                     "Phone Git (current session workspace only)",
-	KeyRemotePairingEnabled:               "Phone/LAN remote (remoteEnabled)",
-	KeyRemoteMode:                         "remoteMode",
-	KeyRemotePort:                         "remotePort",
 	KeyRemoteMux:                          "remote.mux WebSocket",
-	KeyRemoteCredentials:                  "credentials remoteToken",
 	KeyRemoteOn:                           "On",
 	KeyRemoteOff:                          "Off",
 	KeyRemoteMuxWaiting:                   "Waiting for Harness",
 	KeyRemoteMuxConnected:                 "Connected",
 	KeyRemoteMuxDisconnected:              "Disconnected",
-	KeyRemoteCredPresent:                  "Configured",
-	KeyRemoteCredAbsent:                   "Not configured",
 	KeyRemoteWorkspaceOff:                 "remoteWorkspaceEnabled is off: the dsh-remote harness overlay is not mounted at startup.",
-	KeyRemoteSummaryDisabled:              "Remote workspace disabled",
-	KeyRemoteSummaryEnabled:               "Remote workspace",
-	KeyRemoteSSHTitle:                     "SSH remote workspace",
-	KeyRemoteSSHStatus:                    "SSH readiness",
-	KeyRemoteSSHSummaryReady:              "Configuration is complete; pairing can start. Use the TCP probe below to check the port.",
-	KeyRemoteSSHSummaryIncomplete:         "Configuration is incomplete; fill in the missing items before pairing.",
-	KeyRemoteSSHSummaryDisabled:           "SSH mode is selected, but the remote workspace or pairing is off.",
-	KeyRemoteSSHSummaryInactive:           "The current connection is not SSH.",
-	KeyRemoteSSHStatusOff:                 "Inactive",
-	KeyRemoteSSHReady:                     "Config complete (pairing can start)",
-	KeyRemoteSSHIncomplete:                "Config incomplete",
-	KeyRemoteSSHDisabled:                  "Workspace or pairing disabled",
-	KeyRemoteSSHMissing:                   "Missing",
-	KeyRemoteSSHBind:                      "remoteBindAddress",
-	KeyRemoteSSHLanTLS:                    "remoteLanTls",
-	KeyRemoteSSHRelayToken:                "credentials remoteRelayToken",
-	KeyRemoteSSHPairingOff:                "remoteEnabled is off: the pairing daemon will not start even in SSH mode.",
-	KeyRemoteSSHProbe:                     "TCP probe",
-	KeyRemoteSSHProbeBtn:                  "Probe pairing port",
 	KeyChatLoadEarlier:                    "Load earlier messages",
 	KeyChatLoadEarlierBusy:                "Loading…",
 	KeyChatEdit:                           "Edit",
@@ -2728,50 +2560,11 @@ var en = map[string]string{
 	KeyAgentsInterruptAll:                 "Interrupt all",
 	KeyAgentsPromptPlaceholder:            "Message a sub-agent…",
 	KeyAgentsPromptSend:                   "Send",
-	KeyRemoteMobileTitle:                  "Phone remote",
-	KeyRemoteMobileNote:                   "Remote configuration and registered devices; this desktop has not integrated the offer v2 pairing runtime.",
-	KeyRemoteMobileAppBase:                "remoteAppBaseUrl",
-	KeyRemoteMobileDevices:                "Paired devices",
-	KeyRemoteMobileNeedToken:              "remoteEnabled is on but remoteToken is missing; phones cannot pair.",
-	KeyRemotePhoneTitle:                   "Phone remote",
-	KeyRemotePhoneHowTo:                   "The pairing entry minted live by the local runtime: the QR and link appear only while the gateway listens and the offer is unexpired; the phone completes pairing after the scan.",
-	KeyRemotePhoneStatus:                  "Phone remote readiness",
-	KeyRemotePhoneReady:                   "Config complete (pairing service unverified)",
-	KeyRemotePhoneServiceReady:            "Pairing service ready",
-	KeyRemotePhoneIncomplete:              "Config incomplete",
-	KeyRemotePhoneDisabled:                "Pairing disabled",
-	KeyRemotePhoneMissing:                 "Missing",
-	KeyRemotePhoneRelayToken:              "credentials remoteRelayToken",
-	KeyRemotePhoneLanBind:                 "remoteBindAddress (LAN)",
-	KeyRemotePhoneLanTLS:                  "remoteLanTls",
-	KeyRemotePhoneConnectURL:              "Mobile website",
-	KeyRemotePhoneURLUnavailable:          "No valid mobile website configured. remoteAppBaseUrl must be an HTTP(S) URL without credentials, query parameters, or fragments.",
-	KeyRemotePhoneCopyURL:                 "Copy website address",
-	KeyRemotePhoneOpenURL:                 "Open URL",
-	KeyRemotePhoneRefresh:                 "Refresh status",
-	KeyRemotePhoneDeviceList:              "Paired devices",
-	KeyRemotePhoneCopied:                  "Connect URL copied to clipboard.",
-	KeyRemotePhoneOpened:                  "Opened connect URL in WebView / browser.",
-	KeyRemotePhoneOpenFailed:              "Failed to open connect URL",
-	KeyRemotePhoneNoURL:                   "No connect URL available.",
-	KeyRemotePhoneRefreshed:               "Refreshed pairing status and devices from credentials.",
-	KeyRemotePhoneCopyFailed:              "Failed to copy to clipboard",
 	KeyIMOpen:                             "IM",
 	KeyIMOpenWeb:                          "Open dsh-im Web",
 	KeyIMChannels:                         "Channels",
 	KeyIMCompose:                          "Compose",
 	KeyIMSend:                             "Send",
-	KeyRemoteSSHTunnelTitle:               "SSH session",
-	KeyRemoteSSHTunnelNote:                "Public-key login with optional local or reverse forwards (e.g. 8080:db:5432 / reverse:9000:api:80, saved in ssh-tunnel.json).",
-	KeyRemoteSSHTunnelState:               "State",
-	KeyRemoteSSHFieldHost:                 "Host",
-	KeyRemoteSSHFieldUser:                 "User",
-	KeyRemoteSSHFieldPort:                 "Port",
-	KeyRemoteSSHFieldIdentity:             "Identity",
-	KeyRemoteSSHFieldForward:              "Forward",
-	KeyRemoteSSHTunnelSave:                "Save tunnel config",
-	KeyRemoteSSHTunnelConnect:             "Connect",
-	KeyRemoteSSHTunnelDisconnect:          "Disconnect",
 	KeyRemoteSSHHostUnknownTitle:          "Unknown SSH host key",
 	KeyRemoteSSHHostUnknownMessage:        "The host key for %s is not trusted yet.\nType: %s\nFingerprint: %s\n\nAdd this key to known_hosts and continue?",
 	KeyRemoteSSHHostAccept:                "Trust and connect",

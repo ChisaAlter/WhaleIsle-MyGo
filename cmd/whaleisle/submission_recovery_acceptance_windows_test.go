@@ -453,7 +453,6 @@ func runSubmissionRecoveryDesktop(phase string) (failure error) {
 		c.NodeBin = os.Getenv("WHALEISLE_NODE")
 		c.AutoDownloadUpdates = false
 		c.AutoStartDesktop = true
-		c.RemoteEnabled = false
 		c.HarnessAutoRestart = false
 		c.CloseToTray = false
 	}); err != nil {

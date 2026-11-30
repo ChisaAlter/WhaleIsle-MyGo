@@ -58,7 +58,7 @@ func TestSP06RestartPreferencesCommitPreservesUnknown(t *testing.T) {
 	if got := RestartPreferencesFrom(reopened.Get()); got != next {
 		t.Fatalf("reopen %+v", got)
 	}
-	if reopened.Get().RemoteEnabled || reopened.Get().Workspace != "/synthetic/project" {
+	if reopened.Get().DshbotEnabled || reopened.Get().Workspace != "/synthetic/project" {
 		t.Fatal("unrelated config changed")
 	}
 	raw, err := os.ReadFile(store.Path())

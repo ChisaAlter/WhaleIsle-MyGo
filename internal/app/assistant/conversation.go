@@ -161,7 +161,6 @@ func (s *Service) OpenWhaleFromSidebar() {
 	knownID, whaleName, whaleHome := s.WhalePersistedInfo()
 	if knownID != "" && sessions != nil {
 		host.ClearResumePendingSession()
-		host.RevokePhoneGit()
 		sessions.EnsureSessionPresentation(knownID, "dsh-whale:assistant", whaleName, whaleHome)
 		sessions.Select(knownID)
 		if asst != nil {
@@ -268,7 +267,6 @@ func (s *Service) openConversationIntent(ep harness.Endpoint, mode assiststore.M
 				asst.SetLastAction(i18n.T(i18n.KeyCmdResolveTheExistingChatDraftBeforeS), state.FaultText(i18n.T(i18n.KeyCmdDraftRetainedNothingSent)))
 				return
 			}
-			host.RevokePhoneGit()
 			if mode == assiststore.ModeWhale {
 				_, whaleName, whaleHome := s.WhalePersistedInfo()
 				sessions.EnsureSessionPresentation(sid, "dsh-whale:assistant", whaleName, whaleHome)

@@ -16,7 +16,7 @@ import (
 )
 
 // Host files use the component lane; actual execution stays with startHarness
-// and the existing supervisor, Project bridge, installer and phone lifecycle.
+// and the existing supervisor, Project bridge and installer.
 func (s *mainState) changeHostBundle(win *mygo.Window, action string) {
 	if !desktopcomponents.HostBundleSupported() || win == nil || !bridgeChangeUI.TryLock() {
 		return
@@ -155,7 +155,6 @@ func (s *mainState) selectHostBundle(win *mygo.Window, bundle desktopcomponents.
 			applyErr = fmt.Errorf("%s", i18n.T(i18n.KeyCmdHostSelectionChanged))
 			return applyErr
 		}
-		s.stopPhoneRuntime()
 		if sup != nil {
 			sup.Stop()
 		}

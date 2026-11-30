@@ -737,10 +737,10 @@ func (s *Supervisor) run(gen int) {
 	}
 	detach(cmd)
 	// The pipe is owned here, not by exec: the Host starts long-lived daemons
-	// (MCP servers, the phone bridge) that inherit fd 1, so the write end can
-	// stay open long after the Host is gone. Owning the read end lets shutdown
-	// close it and stop waiting on a writer nothing will ever close, while the
-	// Host's own lines still drain in full.
+	// (MCP servers) that inherit fd 1, so the write end can stay open long
+	// after the Host is gone. Owning the read end lets shutdown close it and
+	// stop waiting on a writer nothing will ever close, while the Host's own
+	// lines still drain in full.
 	out, writeOut, err := os.Pipe()
 	if err != nil {
 		s.set(gen, Status{State: Failed, Err: err, Source: plan.Source})

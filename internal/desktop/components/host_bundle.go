@@ -17,7 +17,6 @@ import (
 	"runtime"
 	"strings"
 
-	"whaleisle/internal/desktop/phoneremote"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/store/storelocale"
@@ -248,17 +247,6 @@ func verifyHostBundle(root string, manifest HostBundleManifest) error {
 	}
 	if sum != build.NodeSHA256 {
 		return errors.New(storelocale.T(storelocale.KeyStoreComponentsTheHostNodeDoesNotMatchTheNativeModu))
-	}
-	mobile, err := phoneremote.ResolveResources(filepath.Join(root, ".bundle-check"), vendor)
-	if err != nil {
-		return err
-	}
-	mobileSum, err := hostFileSHA256(mobile.Node)
-	if err != nil {
-		return err
-	}
-	if mobileSum != build.NodeSHA256 {
-		return errors.New(storelocale.T(storelocale.KeyStoreComponentsThePortableRuntimeNodeDoesNotMatchThe))
 	}
 	return nil
 }

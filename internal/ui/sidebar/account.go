@@ -18,17 +18,15 @@ import (
 // points exist before the shell publishes a profile: OnOpen then falls back to
 // the settings page, which already owns account details and sign-in.
 type Account struct {
-	Name                string // display name; empty shows the localized account title
-	Detail              string // secondary line, e.g. the masked contact
-	AvatarURL           string // optional profile picture URL or data:image/... URI
-	SignedIn            bool
-	Busy                bool
-	OnOpen              func() // account details; nil falls back to the settings entry
-	OnSignOut           func() // nil hides the sign-out item (e.g. signed out already)
-	OnSignIn            func()
-	OnContact           func()
-	LauncherActions     func(*ui.Menu)
-	RenderLauncherPopup func(*ui.Context, ui.Element)
+	Name      string // display name; empty shows the localized account title
+	Detail    string // secondary line, e.g. the masked contact
+	AvatarURL string // optional profile picture URL or data:image/... URI
+	SignedIn  bool
+	Busy      bool
+	OnOpen    func() // account details; nil falls back to the settings entry
+	OnSignOut func() // nil hides the sign-out item (e.g. signed out already)
+	OnSignIn  func()
+	OnContact func()
 }
 
 // accountAvatarBitmap reads the account avatar shared with the settings page;
@@ -74,9 +72,6 @@ func accountMenu(a Account, open func()) func(*ui.Menu) {
 		}
 		if open != nil && menu.Item(i18n.T(i18n.KeySettingsOpen)).Key("account:settings").Chosen() {
 			open()
-		}
-		if a.LauncherActions != nil {
-			a.LauncherActions(menu)
 		}
 		if a.OnContact != nil && menu.Item(workspaceText("联系我们", "Contact us")).Key("account:contact").Chosen() {
 			a.OnContact()
@@ -135,9 +130,6 @@ func accountRow(c *ui.Context, m Model, compact bool) {
 		row.Padding(design.Sp(1.75), design.Sp(2), design.Sp(1.75), design.Sp(2))
 	}
 	row.Menu(accountMenu(a, open))
-	if a.RenderLauncherPopup != nil {
-		a.RenderLauncherPopup(c, row)
-	}
 	row.Children(func() {
 		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Justify(ui.Start).Children(func() {
 			if signedOut {

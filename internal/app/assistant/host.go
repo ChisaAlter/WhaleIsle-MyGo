@@ -146,7 +146,6 @@ type RuntimeHost interface {
 	HasSessionDraftConflict(sid string) bool
 	StageSessionDraft(sid, text string) bool
 	SubmitComposer(win any, sessions *session.Store, sid, cwd string, hostGen uint64)
-	RevokePhoneGit()
 	NotifyUser(win any, text string)
 	NotifyTaskChanged()
 
@@ -189,7 +188,6 @@ type HostDeps struct {
 	HasSessionDraftConflict    func(sid string) bool
 	StageSessionDraft          func(sid, text string) bool
 	SubmitComposer             func(win any, sessions *session.Store, sid, cwd string, hostGen uint64)
-	RevokePhoneGit             func()
 	NotifyUser                 func(win any, text string)
 	NotifyTaskChanged          func()
 	OpenWebViewHostPlugin      func(origin, pluginID string)
@@ -436,12 +434,6 @@ func (h hostDepsAdapter) StageSessionDraft(sid, text string) bool {
 func (h hostDepsAdapter) SubmitComposer(win any, sessions *session.Store, sid, cwd string, hostGen uint64) {
 	if h.deps.SubmitComposer != nil {
 		h.deps.SubmitComposer(win, sessions, sid, cwd, hostGen)
-	}
-}
-
-func (h hostDepsAdapter) RevokePhoneGit() {
-	if h.deps.RevokePhoneGit != nil {
-		h.deps.RevokePhoneGit()
 	}
 }
 

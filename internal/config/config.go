@@ -9,10 +9,9 @@
 // only their shared live2dPet.stats/growth fields via pet_care.go/pet_growth.go;
 // other pet fields remain untouched.
 //
-// Secrets (apiKey, baseUrl, githubToken, remoteToken, remoteRelayToken,
-// remoteDevices) never live in config.json: the Electron shell strips them
-// from the public layer and stores them in credentials.json, which the
-// internal/credentials package handles.
+// Secrets (apiKey, baseUrl, githubToken) never live in config.json: the
+// Electron shell strips them from the public layer and stores them in
+// credentials.json, which the internal/credentials package handles.
 package config
 
 import (
@@ -21,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -58,33 +56,14 @@ const FileName = "config.json"
 // theme always wins, and an invalid one falls back here.
 const DefaultTheme = "deepseek"
 
-// DefaultGoPort and DefaultGoRemotePort keep WhaleIsle-MyGo on its own
-// loopback service ports so it never collides with the Electron Whale Isle
-// instance sharing the same config.json (3080 / 6767).
-const (
-	DefaultGoPort       = 3180
-	DefaultGoRemotePort = 6867
-)
+// DefaultGoPort keeps WhaleIsle-MyGo on its own loopback service port so it
+// never collides with the Electron Whale Isle instance sharing the same
+// config.json (3080).
+const DefaultGoPort = 3180
 
-// Remote relay topology constants mirrored from
-// reference/electron/src/shared/lan.js (hardcoded product defaults).
-const (
-	defaultRelayEndpoint       = "ayase.cn:443"
-	legacyDefaultRelayEndpoint = "125.124.85.212:8411"
-	legacyDefaultPublicAppURL  = "http://125.124.85.212:3389/dshd"
-	defaultPublicAppBaseURL    = "https://ayase.cn/dshd"
-	legacyRelayPort            = "8411"
-	remoteBindAddressDefault   = "127.0.0.1"
-	dottedQuadPattern          = `^\d{1,3}(\.\d{1,3}){3}$`
-	relayEndpointPattern       = `^[A-Za-z0-9.-]+(?::\d{1,5})?$`
-	themePattern               = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
-)
+const themePattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
 
-var (
-	dottedQuadRe  = regexp.MustCompile(dottedQuadPattern)
-	relayEndpoint = regexp.MustCompile(relayEndpointPattern)
-	themeID       = regexp.MustCompile(themePattern)
-)
+var themeID = regexp.MustCompile(themePattern)
 
 // Config holds the fields the Go shell reads. JSON names and defaults
 // mirror DEFAULTS and the normalize* helpers in config.js.
@@ -106,10 +85,9 @@ type Config struct {
 	// Host and Port are where dsh web listens; Port is the first port tried.
 	Host string `json:"host"`
 	Port int    `json:"port"`
-	// GoPort and GoRemotePort let the Go shell bind dedicated ports (3180 / 6867)
-	// without colliding with or overwriting the Electron shell's 3080 / 6767.
-	GoPort       int `json:"goPort,omitempty"`
-	GoRemotePort int `json:"goRemotePort,omitempty"`
+	// GoPort lets the Go shell bind its dedicated loopback port (3180) without
+	// colliding with or overwriting the Electron shell's 3080.
+	GoPort int `json:"goPort,omitempty"`
 	// DshBin overrides the dsh launcher (a bin.js or an executable).
 	DshBin string `json:"dshBin"`
 	// NodeBin overrides the Node.js used to run a bin.js launcher.
@@ -134,20 +112,6 @@ type Config struct {
 	// HideArchivedList hides only the sidebar archived section; archived data is retained.
 	HideArchivedList bool `json:"hideArchivedList"`
 
-	// Remote pairing daemon (phone/LAN remote), gated by the desktop build.
-	RemoteEnabled bool `json:"remoteEnabled"`
-	RemotePort    int  `json:"remotePort"`
-	// RemoteMode is the phone gateway transport, "relay" or "lan". SSH is a
-	// remote-workspace transport (RemoteWorkspaceEnabled), never a gateway mode
-	// (reference/electron/src/main/config.js:235 keeps only "lan").
-	RemoteMode          string `json:"remoteMode"`
-	RemoteBindAddress   string `json:"remoteBindAddress"`
-	RemoteLanTls        bool   `json:"remoteLanTls"`
-	RemoteRelayUrl      string `json:"remoteRelayUrl"`
-	RemoteRelayEndpoint string `json:"remoteRelayEndpoint"`
-	RemoteRelayUseTls   bool   `json:"remoteRelayUseTls"`
-	RemoteAppBaseUrl    string `json:"remoteAppBaseUrl"`
-
 	// Harness supervision: restart dsh after an unexpected exit.
 	HarnessAutoRestart        bool `json:"harnessAutoRestart"`
 	HarnessRestartMaxAttempts int  `json:"harnessRestartMaxAttempts"`
@@ -167,7 +131,8 @@ type Config struct {
 	DshbotEnabled bool `json:"dshbotEnabled"`
 	// ProjectEnabled mounts the optional Project overlay on each start (default off).
 	// Disabling never removes retained Project data or its prepared package.
-	ProjectEnabled         bool `json:"projectEnabled"`
+	ProjectEnabled bool `json:"projectEnabled"`
+	// RemoteWorkspaceEnabled mounts the SSH remote workspace surface.
 	WhaleAssistantEnabled  bool `json:"whaleAssistantEnabled"`
 	RemoteWorkspaceEnabled bool `json:"remoteWorkspaceEnabled"`
 
@@ -262,15 +227,6 @@ func Defaults() Config {
 		OpenDevTools:              false,
 		Theme:                     DefaultTheme,
 		Locale:                    "zh",
-		RemoteEnabled:             false,
-		RemotePort:                6767,
-		RemoteMode:                "relay",
-		RemoteBindAddress:         remoteBindAddressDefault,
-		RemoteLanTls:              false,
-		RemoteRelayUrl:            "",
-		RemoteRelayEndpoint:       "",
-		RemoteRelayUseTls:         false,
-		RemoteAppBaseUrl:          "",
 		HarnessAutoRestart:        true,
 		HarnessRestartMaxAttempts: 3,
 		HarnessRestartBaseDelayMs: 1000,
@@ -523,11 +479,10 @@ func (s *Store) checkBaseline() error {
 }
 
 // normalize mirrors the clamp/validation helpers of config.js:
-// normalizeHarnessRecovery, normalizeLauncherSettings, normalizeRemoteConfig,
-// normalizeRemoteBindAddress, normalizeRelayEndpoint,
-// normalizePublicAppBaseUrl and the theme/locale checks from
-// normalizeRendererConfigPatch. Boolean and already-stored values are
-// trusted as written (Open prefills defaults for keys absent from the file).
+// normalizeHarnessRecovery, normalizeLauncherSettings and the theme/locale
+// checks from normalizeRendererConfigPatch. Boolean and already-stored values
+// are trusted as written (Open prefills defaults for keys absent from the
+// file).
 func normalize(c Config) Config {
 	d := Defaults()
 	if c.Host == "" {
@@ -551,35 +506,6 @@ func normalize(c Config) Config {
 		if _, err := time.Parse(time.RFC3339, c.MinimalModeSnoozedUntil); err != nil {
 			c.MinimalModeSnoozedUntil = ""
 		}
-	}
-
-	// Remote: port 1024-65535, mode lan|relay, loopback or explicit bind
-	// address, relay endpoint resolved against the built-in relay.
-	if c.RemotePort < 1024 || c.RemotePort > 65535 {
-		c.RemotePort = d.RemotePort
-	}
-	// Only "lan" is kept; every other value (including a stale "ssh") is the
-	// relay transport, exactly as normalizeRemoteConfig does
-	// (reference/electron/src/main/config.js:235).
-	switch c.RemoteMode {
-	case "lan":
-	default:
-		c.RemoteMode = "relay"
-	}
-	c.RemoteBindAddress = normalizeBindAddress(c.RemoteBindAddress)
-	endpoint := normalizeRelayEndpoint(c.RemoteRelayUrl)
-	useBuiltIn := endpoint == "" || endpoint == legacyDefaultRelayEndpoint
-	if useBuiltIn {
-		endpoint = defaultRelayEndpoint
-		c.RemoteRelayUseTls = true
-	}
-	c.RemoteRelayEndpoint = endpoint
-	c.RemoteRelayUrl = endpoint
-	c.RemoteAppBaseUrl = normalizePublicAppBaseURL(c.RemoteAppBaseUrl, endpoint)
-	// The built-in and legacy default origins are never persisted as the SPA
-	// landing host (normalizeRemoteConfig maps them back to "").
-	if c.RemoteAppBaseUrl == defaultPublicAppBaseURL || c.RemoteAppBaseUrl == legacyDefaultPublicAppURL {
-		c.RemoteAppBaseUrl = ""
 	}
 
 	// Harness restart: attempts 1..10, base delay 500..30000 ms.
@@ -613,157 +539,6 @@ func normalize(c Config) Config {
 		c.TerminalHeight = d.TerminalHeight
 	}
 	return c
-}
-
-// normalizeBindAddress mirrors normalizeRemoteBindAddress: the loopback
-// default, the explicit wildcard, or one dotted-quad IPv4 with octets
-// 0-255; anything else falls back to the default.
-func normalizeBindAddress(value string) string {
-	raw := strings.TrimSpace(value)
-	if raw == "0.0.0.0" {
-		return raw
-	}
-	if !dottedQuadRe.MatchString(raw) {
-		return remoteBindAddressDefault
-	}
-	for _, part := range strings.Split(raw, ".") {
-		var octet int
-		if _, err := fmt.Sscanf(part, "%d", &octet); err != nil || octet < 0 || octet > 255 {
-			return remoteBindAddressDefault
-		}
-	}
-	return raw
-}
-
-// normalizeRelayEndpoint mirrors normalizeRelayEndpoint in
-// reference/electron/src/shared/lan.js: a hostname[:port] endpoint, scheme
-// and path stripped, chisacode.sh rejected, port defaulting to 443.
-func normalizeRelayEndpoint(value string) string {
-	raw := strings.TrimSpace(value)
-	if raw == "" {
-		return ""
-	}
-	lower := raw
-	if idx := strings.Index(lower, "://"); idx >= 0 && (lower[:idx] == "http" || lower[:idx] == "https") {
-		raw = raw[idx+3:]
-	}
-	if idx := strings.Index(raw, "/"); idx >= 0 {
-		raw = raw[:idx]
-	}
-	if raw == "" || strings.Contains(strings.ToLower(raw), "chisacode.sh") {
-		return ""
-	}
-	if !relayEndpoint.MatchString(raw) {
-		return ""
-	}
-	if strings.Contains(raw, ":") {
-		return raw
-	}
-	return raw + ":443"
-}
-
-// normalizePublicAppBaseURL mirrors normalizePublicAppBaseURL in lan.js:
-// a public http(s) SPA origin (+path) for the Away-mode QR; loopback,
-// link-local/CGNAT, private-LAN and relay hosts collapse to "".
-func normalizePublicAppBaseURL(value, relayEndpoint string) string {
-	raw := strings.TrimSpace(value)
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return ""
-	}
-	hostname := u.Hostname()
-	if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1" {
-		return ""
-	}
-	if isIPv4Hostname(hostname) && (isVirtualOrLinkLocalIPv4(hostname) || isPrivateLANIPv4(hostname)) {
-		return ""
-	}
-	hostPort := hostname
-	if u.Port() != "" {
-		hostPort += ":" + u.Port()
-	}
-	if u.Port() == legacyRelayPort || (relayEndpoint != "" && hostPort == relayEndpoint) {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host + strings.TrimSuffix(u.Path, "/")
-}
-
-func isIPv4Hostname(hostname string) bool {
-	parts := strings.Split(hostname, ".")
-	if len(parts) != 4 {
-		return false
-	}
-	for _, part := range parts {
-		if len(part) < 1 || len(part) > 3 || !isDigits(part) {
-			return false
-		}
-	}
-	return true
-}
-
-func isDigits(s string) bool {
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// isVirtualOrLinkLocalIPv4 mirrors isVirtualOrLinkLocalIpv4: link-local
-// 169.254.0.0/16 and CGNAT 100.64.0.0/10.
-func isVirtualOrLinkLocalIPv4(address string) bool {
-	a, b, ok := octets(address)
-	if !ok {
-		return true
-	}
-	if a == 169 && b == 254 {
-		return true
-	}
-	if a == 100 && b >= 64 && b <= 127 {
-		return true
-	}
-	return false
-}
-
-// isPrivateLANIPv4 mirrors isPrivateLanIpv4: RFC1918 space.
-func isPrivateLANIPv4(address string) bool {
-	a, b, ok := octets(address)
-	if !ok {
-		return false
-	}
-	if a == 10 {
-		return true
-	}
-	if a == 192 && b == 168 {
-		return true
-	}
-	if a == 172 && b >= 16 && b <= 31 {
-		return true
-	}
-	return false
-}
-
-func octets(address string) (first, second int, ok bool) {
-	parts := strings.Split(address, ".")
-	if len(parts) != 4 {
-		return 0, 0, false
-	}
-	nums := make([]int, 4)
-	for i, part := range parts {
-		n := 0
-		if part == "" || !isDigits(part) {
-			return 0, 0, false
-		}
-		for _, r := range part {
-			n = n*10 + int(r-'0')
-		}
-		nums[i] = n
-	}
-	return nums[0], nums[1], true
 }
 
 // normalizeDisabledPlugins trims, drops empties and dedupes, mirroring the

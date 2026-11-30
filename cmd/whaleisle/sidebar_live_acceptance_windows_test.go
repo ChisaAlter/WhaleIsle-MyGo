@@ -324,7 +324,6 @@ func runSidebarDesktop(root, phase string) error {
 			v.NodeBin = os.Getenv("WHALEISLE_NODE")
 			v.Locale = "en"
 			v.CloseToTray = false
-			v.RemoteEnabled = false
 			v.RemoteWorkspaceEnabled = false
 			v.WhaleAssistantEnabled = false
 			v.DshbotEnabled = false

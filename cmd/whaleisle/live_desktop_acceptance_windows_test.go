@@ -573,9 +573,8 @@ func runLiveDesktopAcceptance() error {
 			{"22-settings-market", []string{"市场"}},
 			{"23-settings-builtin", []string{"内置功能"}},
 			{"24-settings-whale", []string{"鲸鱼娘"}},
-			{"25-settings-im", []string{"手机远程"}},
-			{"26-settings-remote", []string{"远程工作区"}},
-			{"27-settings-about", []string{"关于"}},
+			{"25-settings-remote", []string{"远程工作区"}},
+			{"26-settings-about", []string{"关于"}},
 		}
 		for _, pg := range settingsPages {
 			// Click the last matching label in the window (since modal overlays are rendered after background sidebar)

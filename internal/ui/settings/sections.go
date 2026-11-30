@@ -22,7 +22,6 @@ const (
 	SectionPlugins         SectionID = "plugins"
 	SectionSkills          SectionID = "skills"
 	SectionMarket          SectionID = "market"
-	SectionRemote          SectionID = "remote"
 	SectionMCP             SectionID = "mcp"
 	SectionAgentPresets    SectionID = "agent-presets"
 	SectionPet             SectionID = "pet"
@@ -52,7 +51,6 @@ var planSectionOrder = []SectionID{
 	SectionMarket,
 	SectionFeatures,
 	SectionPet,
-	SectionRemote,
 	SectionAbout,
 	SectionRemoteWorkspace,
 	SectionAgentLoop,
@@ -96,7 +94,6 @@ var namespaceToSection = map[string]SectionID{
 	"skill":                             SectionSkills,
 	"market":                            SectionMarket,
 	"ui-settings-market":                SectionMarket,
-	"remote":                            SectionRemote,
 	"mcp":                               SectionMCP,
 	"agent-presets":                     SectionAgentPresets,
 	"agentPresets":                      SectionAgentPresets,

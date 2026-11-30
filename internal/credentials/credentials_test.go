@@ -15,14 +15,9 @@ import (
 
 func sampleCreds() Credentials {
 	return Credentials{
-		APIKey:           "sk-test-123",
-		BaseURL:          "http://127.0.0.1:3080",
-		GithubToken:      "ghp_test",
-		RemoteToken:      "remote-tok",
-		RemoteRelayToken: "relay-tok",
-		RemoteDevices: []RemoteDevice{
-			{"id": "abcdef1234567890", "name": "iPhone", "token": "dev-tok", "createdAt": "2026-01-01T00:00:00Z", "lastSeenAt": "2026-01-02T00:00:00Z"},
-		},
+		APIKey:      "sk-test-123",
+		BaseURL:     "http://127.0.0.1:3080",
+		GithubToken: "ghp_test",
 	}
 }
 

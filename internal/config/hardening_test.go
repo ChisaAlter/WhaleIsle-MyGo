@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -171,28 +170,6 @@ func TestNamespaceSubObjectUnknownFieldPreservation(t *testing.T) {
 	}
 	if petMap["futurePetFlag"] != "keep-pet" || petMap["behavior"].(map[string]any)["behaviorExtra"] != float64(7) {
 		t.Fatalf("clearing Position dropped other unknown keys: %v", petMap)
-	}
-}
-
-func TestSaveRemoteGatewayStaleAbortsWithoutDiskTouch(t *testing.T) {
-	dir := t.TempDir()
-	writeConfig(t, dir, `{"port":4000,"remoteMode":"relay","remotePort":6767,"remoteBindAddress":"127.0.0.1"}`)
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	beforeBytes := readConfig(t, dir)
-	staleExpected := RemoteGatewayPreferences{Mode: "lan", Port: "9999", BindAddress: "0.0.0.0"}
-	next := RemoteGatewayPreferences{Mode: "lan", Port: "7788", BindAddress: "127.0.0.1"}
-	err = s.SaveRemoteGateway(staleExpected, next)
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("want ErrConflict-wrapped stale error, got %v", err)
-	}
-	if got := readConfig(t, dir); got != beforeBytes {
-		t.Fatalf("stale SaveRemoteGateway touched disk: %s", got)
-	}
-	if _, statErr := os.Stat(filepath.Join(dir, ".config.lock")); !os.IsNotExist(statErr) {
-		t.Fatalf("stale SaveRemoteGateway acquired commit lock before aborting: %v", statErr)
 	}
 }
 

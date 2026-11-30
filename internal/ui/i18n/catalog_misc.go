@@ -7,17 +7,11 @@ package i18n
 // catalog literals in i18n.go.
 const (
 
-	// remote
-	KeySurfacesSkillsBrowseHub                      = "surfaces.skills.browse_hub"
-	KeySurfacesSkillsWorkspaceGroup                 = "surfaces.skills.workspace_group"
-	KeySurfacesSettingsOpenConfig                   = "surfaces.settings.open_config"
-	KeySurfacesSettingsOpenConfigHint               = "surfaces.settings.open_config_hint"
-	KeyMiscRemotePairingLinkValid                   = "misc.remote.pairing_link_valid"
-	KeyMiscRemoteScanPrivatelyToPairYourPhone       = "misc.remote.scan_privately_to_pair_your_phone"
-	KeyMiscRemoteQrUnavailableCopyTheTemporaryLinkP = "misc.remote.qr_unavailable_copy_the_temporary_link_p"
-	KeyMiscRemoteNoUsableOfferEnablingStartsTheInst = "misc.remote.no_usable_offer_enabling_starts_the_inst"
-	KeyMiscRemoteCopyPairingLink                    = "misc.remote.copy_pairing_link"
-	KeyMiscRemoteOpenPairingLink                    = "misc.remote.open_pairing_link"
+	// skills and settings surfaces
+	KeySurfacesSkillsBrowseHub        = "surfaces.skills.browse_hub"
+	KeySurfacesSkillsWorkspaceGroup   = "surfaces.skills.workspace_group"
+	KeySurfacesSettingsOpenConfig     = "surfaces.settings.open_config"
+	KeySurfacesSettingsOpenConfigHint = "surfaces.settings.open_config_hint"
 
 	// im
 	KeyMiscImWorkspace                         = "misc.im.workspace"
@@ -525,17 +519,11 @@ const (
 
 func init() {
 
-	// remote
+	// skills and settings surfaces
 	Register(KeySurfacesSkillsBrowseHub, "浏览 GitHub 技能", "Browse GitHub skills")
 	Register(KeySurfacesSkillsWorkspaceGroup, "工作区与个人技能", "Workspace and personal skills")
 	Register(KeySurfacesSettingsOpenConfig, "打开配置文件", "Open config file")
 	Register(KeySurfacesSettingsOpenConfigHint, "此构建尚未接入配置文件打开", "Opening the config file is not wired in this build")
-	Register(KeyMiscRemotePairingLinkValid, "配对链接有效", "Pairing link valid · ")
-	Register(KeyMiscRemoteScanPrivatelyToPairYourPhone, "用手机扫码配对，请勿分享二维码。", "Scan privately to pair your phone.")
-	Register(KeyMiscRemoteQrUnavailableCopyTheTemporaryLinkP, "二维码不可用，可复制临时配对链接。", "QR unavailable; copy the temporary link privately.")
-	Register(KeyMiscRemoteNoUsableOfferEnablingStartsTheInst, "没有可用配对链接。启用会自动启动已安装的原版运行时；失败时请检查运行时后刷新重试。", "No usable offer. Enabling starts the installed runtime automatically; check the runtime and refresh to retry if needed.")
-	Register(KeyMiscRemoteCopyPairingLink, "复制配对链接", "Copy pairing link")
-	Register(KeyMiscRemoteOpenPairingLink, "打开配对链接", "Open pairing link")
 
 	// im
 	Register(KeyMiscImWorkspace, "当前工作区：", "Workspace: ")

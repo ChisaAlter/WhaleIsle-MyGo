@@ -140,7 +140,7 @@ func (s *Store) Reload() error {
 		// Reload and UpdateChecked preserve disk-to-memory ordering.
 		s.mu.Lock()
 		clearRawMap(s.raw)
-		s.creds = cloneCredentials(creds)
+		s.creds = creds
 		s.raw = cloneRawMap(raw)
 		s.baseline = baseline
 		s.mu.Unlock()
@@ -153,14 +153,14 @@ func (s *Store) Reload() error {
 func (s *Store) Get() Credentials {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return cloneCredentials(s.creds)
+	return s.creds
 }
 
 // Save replaces the modeled credential fields if the file on disk still matches
 // the Store's baseline, preserving unknown top-level and nested JSON fields.
 func (s *Store) Save(creds Credentials) error {
 	return s.UpdateChecked(func(c *Credentials) error {
-		*c = cloneCredentials(creds)
+		*c = creds
 		return nil
 	})
 }
@@ -177,7 +177,7 @@ func (s *Store) Update(fn func(*Credentials)) error {
 // atomically if fn succeeds and credentials.json still matches the Store's baseline.
 func (s *Store) UpdateChecked(fn func(*Credentials) error) error {
 	s.mu.RLock()
-	draft := cloneCredentials(s.creds)
+	draft := s.creds
 	baseRaw := cloneRawMap(s.raw)
 	expected := s.baseline
 	s.mu.RUnlock()
@@ -226,7 +226,7 @@ func (s *Store) UpdateChecked(fn func(*Credentials) error) error {
 		// concurrent Reload/UpdateChecked cannot publish out of disk order.
 		s.mu.Lock()
 		clearRawMap(s.raw)
-		s.creds = cloneCredentials(draft)
+		s.creds = draft
 		s.raw = cloneRawMap(committedRaw)
 		s.baseline = committedBaseline
 		s.mu.Unlock()
@@ -320,46 +320,4 @@ func updateNamespace(dir, key string, shared bool, fn func(existing json.RawMess
 		}
 		return sealAndWriteRaw(dir, raw, create, guardedRename(filepath.Join(dir, FileName), baseline))
 	})
-}
-
-func cloneCredentials(c Credentials) Credentials {
-	if c.RemoteDevices == nil {
-		return c
-	}
-	cloned := make([]RemoteDevice, len(c.RemoteDevices))
-	for i, d := range c.RemoteDevices {
-		cloned[i] = cloneAnyMap(d)
-	}
-	c.RemoteDevices = cloned
-	return c
-}
-
-func cloneAnyMap(m map[string]any) map[string]any {
-	if m == nil {
-		return nil
-	}
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		out[k] = cloneAnyValue(v)
-	}
-	return out
-}
-
-func cloneAnyValue(v any) any {
-	switch typed := v.(type) {
-	case map[string]any:
-		return cloneAnyMap(typed)
-	case []any:
-		out := make([]any, len(typed))
-		for i, item := range typed {
-			out[i] = cloneAnyValue(item)
-		}
-		return out
-	case []string:
-		return append([]string(nil), typed...)
-	case []byte:
-		return bytes.Clone(typed)
-	default:
-		return typed
-	}
 }

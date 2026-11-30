@@ -86,7 +86,6 @@ func TestConversationOpenAndDraftConflictPreservation(t *testing.T) {
 	var mu sync.Mutex
 	var submitted []string
 	var staged []string
-	var revoked atomic.Int32
 	var conflictFlag atomic.Bool
 
 	mh := &mockHost{
@@ -102,7 +101,6 @@ func TestConversationOpenAndDraftConflictPreservation(t *testing.T) {
 		vendorDir: t.TempDir(),
 	}
 	deps := mh.deps()
-	deps.RevokePhoneGit = func() { revoked.Add(1) }
 	deps.HasSessionDraftConflict = func(string) bool { return conflictFlag.Load() }
 	deps.StageSessionDraft = func(sid, text string) bool {
 		mu.Lock()
@@ -171,12 +169,11 @@ func TestConversationOpenAndDraftConflictPreservation(t *testing.T) {
 		t.Fatalf("expected matching assistant draft cleared, got %q", svc.Draft())
 	}
 
-	// OpenWhaleFromSidebar must select persisted session immediately and revoke phone git.
+	// OpenWhaleFromSidebar must select the persisted session immediately.
 	sessions.Select("other-session")
-	beforeRevoke := revoked.Load()
 	svc.OpenWhaleFromSidebar()
-	if sessions.SelectedSessionID() != "session-whale-42" || revoked.Load() <= beforeRevoke {
-		t.Fatalf("OpenWhaleFromSidebar did not select session or revoke phone git: selected=%q revoked=%d", sessions.SelectedSessionID(), revoked.Load())
+	if sessions.SelectedSessionID() != "session-whale-42" {
+		t.Fatalf("OpenWhaleFromSidebar did not select session: selected=%q", sessions.SelectedSessionID())
 	}
 }
 

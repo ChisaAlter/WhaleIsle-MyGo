@@ -17,14 +17,13 @@ func TestTierCSubsystemsWaitForTheirTrigger(t *testing.T) {
 	t.Setenv(updater.EnvDisableAutoUpdate, "1")
 	s := &mainState{}
 	s.registerDeferredStartup(nil, t.TempDir(), false)
-	s.deferPhoneBootStart(func() {})
 	_, plan := s.startupPlan()
 	gen := s.beginStartupGeneration()
 	tracker, _ := s.startupPlan()
 	tracker.Reach(gen, startup.EventsReady)
 	tracker.Reach(gen, startup.WorkbenchReady)
 	time.Sleep(20 * time.Millisecond)
-	for _, name := range []string{"update.center", "proactive.monitor", "im.store", "phone.gateway"} {
+	for _, name := range []string{"update.center", "proactive.monitor", "im.store"} {
 		if n := plan.Started(name); n != 0 {
 			t.Fatalf("%s started %d times before its trigger", name, n)
 		}
@@ -33,14 +32,14 @@ func TestTierCSubsystemsWaitForTheirTrigger(t *testing.T) {
 	if plan.Started("update.center") != 1 {
 		t.Fatal("opening the update page must start the update center")
 	}
-	for _, name := range []string{"proactive.monitor", "im.store", "phone.gateway"} {
+	for _, name := range []string{"proactive.monitor", "im.store"} {
 		if plan.Started(name) != 0 {
 			t.Fatalf("%s started on another feature's first use", name)
 		}
 	}
 	s.noteRouteUse(routeRemote)
-	if plan.Started("phone.gateway") != 1 || plan.Started("ssh.tunnel") != 1 {
-		t.Fatal("the remote page starts the phone gateway and the cold stores holding the SSH tunnel")
+	if plan.Started("ssh.tunnel") != 1 {
+		t.Fatal("the remote page starts the cold stores holding the SSH tunnel")
 	}
 	// The cold stores write into the temp profile; let them finish first.
 	deadline := time.Now().Add(5 * time.Second)

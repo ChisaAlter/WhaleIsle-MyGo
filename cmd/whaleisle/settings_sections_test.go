@@ -34,7 +34,7 @@ func (sectionCatalog) List(context.Context, bool, string) (desktopmarket.Catalog
 func TestSettingsEmbeddedPagesStayInModalAcrossWidths(t *testing.T) {
 	i18n.SetLocale(i18n.LocaleEN)
 	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
-	for _, section := range []settings.SectionID{settings.SectionRemote, settings.SectionRemoteWorkspace, settings.SectionUsageStats} {
+	for _, section := range []settings.SectionID{settings.SectionRemoteWorkspace, settings.SectionUsageStats} {
 		for _, width := range []int{1000, 600} {
 			t.Run(fmt.Sprintf("%s-%d", section, width), func(t *testing.T) {
 				s := mainState{settingsEmbeddedSection: section}
@@ -47,17 +47,13 @@ func TestSettingsEmbeddedPagesStayInModalAcrossWidths(t *testing.T) {
 					if !open {
 						return
 					}
-					m := settings.Model{ThemeID: theme.IDDeepseekLight, DesktopActive: true, Desktop: &settings.DesktopAccess{Fields: settings.DesktopFields{Locale: &locale}}, OnSelectDesktop: func() { general++ }, OnClose: func() { open = false }, OnOpenRemote: func() {}, OnOpenUsage: func() {}, OnSelectNamespace: func(string) {}}
+					m := settings.Model{ThemeID: theme.IDDeepseekLight, DesktopActive: true, Desktop: &settings.DesktopAccess{Fields: settings.DesktopFields{Locale: &locale}}, OnSelectDesktop: func() { general++ }, OnClose: func() { open = false }, OnOpenUsage: func() {}, OnSelectNamespace: func(string) {}}
 					settings.ModalView(c, s.settingsSectionModel(m, func(c *ui.Context, route settings.SectionID) {
 						ui.Text(c, "body-route:"+string(route))
 						if route == settings.SectionUsageStats {
 							usageui.View(c, usageui.Model{Embedded: true, ThemeID: theme.IDDeepseekLight})
 						} else {
-							page := "remote"
-							if route == settings.SectionRemoteWorkspace {
-								page = "workspace"
-							}
-							remoteui.View(c, remoteui.Model{Embedded: true, SettingsPage: page, ThemeID: theme.IDDeepseekLight})
+							remoteui.View(c, remoteui.Model{Embedded: true, SettingsPage: "workspace", ThemeID: theme.IDDeepseekLight})
 						}
 					}))
 				}, width, 600)

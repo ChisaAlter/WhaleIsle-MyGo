@@ -163,7 +163,6 @@ func (s *mainState) localTaskRunningCount() int {
 // Shared by approved Stop, Restart and import commits, matching the original
 // desktop's PTY cleanup and revoking the old Host's authenticated view.
 func (s *mainState) closeTaskProtectedResources() error {
-	s.stopPhoneRuntime()
 	s.mu.Lock()
 	if s.terminalVisible && s.layout.Bottom > terminalMinBottom {
 		s.terminalSavedBottom = s.layout.Bottom

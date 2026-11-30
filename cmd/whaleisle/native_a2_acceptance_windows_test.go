@@ -198,7 +198,7 @@ func runNativeA2Desktop(output string) error {
 	if err = cfg.Update(func(c *config.Config) {
 		c.Workspace, c.NodeBin, c.Host, c.Port, c.GoPort = workspace, os.Getenv("WHALEISLE_NODE"), "127.0.0.1", port, port
 		c.AutoStartDesktop, c.QuitAfterStart = true, true
-		c.AutoDownloadUpdates, c.HarnessAutoRestart, c.RemoteEnabled, c.CloseToTray = false, false, false, false
+		c.AutoDownloadUpdates, c.HarnessAutoRestart, c.CloseToTray = false, false, false
 	}); err != nil {
 		return err
 	}

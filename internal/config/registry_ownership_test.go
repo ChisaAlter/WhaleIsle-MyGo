@@ -93,7 +93,7 @@ func TestResetOptionalPreferencesPersistsAcrossReopen(t *testing.T) {
 		c.GoPluginInstallRegistry = nil
 		c.GoVoiceMicrophoneID, c.GoVoiceMicrophoneLabel = "", ""
 		c.GoOpenInAppChoice = ""
-		c.GoPort, c.GoRemotePort = 0, 0
+		c.GoPort = 0
 		c.Components = nil
 		c.PreviewNoticeAck = ""
 	}); err != nil {

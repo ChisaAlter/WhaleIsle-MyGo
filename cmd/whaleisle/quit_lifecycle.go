@@ -140,7 +140,6 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 			}
 		})
 	}
-	s.stopPhoneRuntime()
 	s.closeWebViewHost()
 	s.stopDSH()
 	s.closeTerminal()

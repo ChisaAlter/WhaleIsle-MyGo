@@ -88,6 +88,59 @@ func TestAccountRowShowsIdentityAndMenu(t *testing.T) {
 	}
 }
 
+// TestAccountMenuDispatchesNativeAccountActions keeps Contact, sign out and
+// sign in wired: account.go dispatches each native action exactly once from the
+// seat's menu, independent of any launcher hook.
+func TestAccountMenuDispatchesNativeAccountActions(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+	for _, action := range []string{"contact", "signout", "signin"} {
+		t.Run(action, func(t *testing.T) {
+			calls := 0
+			a := Account{
+				Name: "Fixture", SignedIn: action != "signin", OnOpen: func() {},
+				OnContact: func() {
+					if action == "contact" {
+						calls++
+					}
+				},
+				OnSignOut: func() {
+					if action == "signout" {
+						calls++
+					}
+				},
+				OnSignIn: func() {
+					if action == "signin" {
+						calls++
+					}
+				},
+			}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() {
+					accountRow(c, Model{Account: a}, false)
+				})
+			}, 280, 200)
+			if err := tt.Click("Fixture"); err != nil {
+				t.Fatal(err)
+			}
+			label := workspaceText("联系我们", "Contact us")
+			switch action {
+			case "signout":
+				label = i18n.T(i18n.KeySettingsAccountSignOut)
+			case "signin":
+				label = i18n.T(i18n.KeySettingsAccountSignIn)
+			}
+			if err := tt.ChooseMenuItem(label); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 {
+				t.Fatalf("%s calls=%d after choosing %q", action, calls, label)
+			}
+		})
+	}
+}
+
 // TestAccountRowFallsBackToSettings keeps the seat usable before the shell
 // publishes a profile: the profile-less seat is the merged settings/account
 // trigger, labelled launcherLabel (设置与账号) with the accessible name 账号菜单,

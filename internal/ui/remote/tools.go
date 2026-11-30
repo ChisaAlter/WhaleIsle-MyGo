@@ -2,6 +2,7 @@ package remote
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"whaleisle/internal/errcopy"
 
@@ -205,7 +206,7 @@ func viewForwardsCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color)
 			if e.Forward.Direction == "reverse" {
 				active = 1
 			}
-			if picked := remoteGatewaySegmented(c, "forward-direction", labels, active, s.Busy); picked >= 0 {
+			if picked := segmentedControl(c, "forward-direction", labels, active, s.Busy); picked >= 0 {
 				e.Forward.Direction = []string{"local", "reverse"}[picked]
 			}
 			ui.Box(c).Width(90).Children(func() {
@@ -265,4 +266,31 @@ func viewAuditCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color) {
 			}
 		}
 	})
+}
+
+// segmentedControl is the two-part switch the forwarding row uses for its
+// direction. It reports the picked index, or -1 when nothing was clicked.
+func segmentedControl(c *ui.Context, key string, labels []string, active int, disabled bool) int {
+	const height float32 = 28
+	root := ui.Row(c.Key(key)).Width(200).Height(height).Shrink(0).Gap(8).AlignItems(ui.Stretch)
+	picked := -1
+	root.Children(func() {
+		for index, caption := range labels {
+			i, text := index, caption
+			variant := coss.ButtonOutline
+			if i == active {
+				variant = coss.ButtonDefault
+			}
+			segment := coss.Button(c.Key(key+"-"+strconv.Itoa(i)), text, coss.ButtonOptions{
+				Variant:  variant,
+				Size:     coss.ButtonSM,
+				Disabled: disabled,
+				Pressed:  i == active,
+			}).Width(96).Height(height).Padding(0).Radius(fonttheme.ContextRadii(c).SM)
+			if segment.Clicked() && !disabled {
+				picked = i
+			}
+		}
+	})
+	return picked
 }

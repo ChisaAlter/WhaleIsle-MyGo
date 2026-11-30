@@ -659,22 +659,6 @@
     "colors": 3,
     "metrics": 19
   },
-  "remote/phone.go": {
-    "colors": 0,
-    "metrics": 18
-  },
-  "remote/phone_devices.go": {
-    "colors": 0,
-    "metrics": 11
-  },
-  "remote/phone_git_workspaces.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "remote/phone_popup.go": {
-    "colors": 0,
-    "metrics": 12
-  },
   "remote/remote.go": {
     "colors": 0,
     "metrics": 32
@@ -914,10 +898,6 @@
   "settings/referenced_credentials.go": {
     "colors": 0,
     "metrics": 10
-  },
-  "settings/remote.go": {
-    "colors": 0,
-    "metrics": 6
   },
   "settings/search.go": {
     "colors": 0,

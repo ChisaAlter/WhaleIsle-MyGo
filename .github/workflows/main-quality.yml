@@ -296,7 +296,6 @@ jobs:
             ./internal/desktop/openui \
             ./internal/desktop/pdfpreview \
             ./internal/desktop/pet \
-            ./internal/desktop/phoneremote \
             ./internal/desktop/platformview \
             ./internal/desktop/plugininventory \
             ./internal/desktop/pluginrpc \

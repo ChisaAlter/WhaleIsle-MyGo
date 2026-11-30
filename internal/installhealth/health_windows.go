@@ -116,7 +116,7 @@ func Check(installation, reportPath string) (failure error) {
 	if err = os.Mkdir(filepath.Join(profile, "tmp"), 0700); err != nil {
 		return err
 	}
-	config, _ := json.Marshal(map[string]any{"autoDownloadUpdates": false, "autoStartDesktop": true, "remoteEnabled": false,
+	config, _ := json.Marshal(map[string]any{"autoDownloadUpdates": false, "autoStartDesktop": true,
 		"harnessAutoRestart": false, "closeToTray": false, "workspace": workspace})
 	if err = os.WriteFile(filepath.Join(profile, "config.json"), config, 0600); err != nil {
 		return err
