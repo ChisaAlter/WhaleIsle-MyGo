@@ -422,9 +422,33 @@ export async function applyReleaseSlim(vendorDir) {
     }
   }
 
+  // A native engine is optional only when its loader's required fallback
+  // engine is installed with the asset the fallback needs. Some valid rc.4
+  // inputs carry only the native office engine; slimming it there would turn a
+  // working capability into a loader with no engine at all.
+  const removableNativeEngines = [];
+  for (const pair of capabilityPairs) {
+    const requiredEngines = pair.engines.filter(engine => !engine.optionalNative);
+    let fallbackUsable = requiredEngines.length === 0;
+    for (const engine of requiredEngines) {
+      for (const id of packageToInstances.get(engine.name) ?? []) {
+        if (await engineAssetsPresent(path.join(dshInstancesDir, id), engine.asset)) {
+          fallbackUsable = true;
+          break;
+        }
+      }
+      if (fallbackUsable) break;
+    }
+    if (fallbackUsable) {
+      for (const engine of pair.engines.filter(candidate => candidate.optionalNative)) {
+        removableNativeEngines.push(engine.name);
+      }
+    }
+  }
+
   const instancesToRemove = new Set();
   const identifiedPackages = [];
-  for (const pkgName of optionalNativeEnginesToSlim) {
+  for (const pkgName of removableNativeEngines) {
     const ids = packageToInstances.get(pkgName);
     if (ids) {
       for (const id of ids) instancesToRemove.add(id);
