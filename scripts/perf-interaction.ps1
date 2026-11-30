@@ -133,7 +133,10 @@ $sequence = @(
     @{ kind = 'click'; name = '自动化任务' },
     @{ kind = 'click'; name = '鲸鱼娘' },
     @{ kind = 'click'; name = '新会话' },
-    @{ kind = 'click'; name = '标准模式' },
+    # The preset trigger's accessible name is the currently selected preset,
+    # so a real-profile snapshot can say 创造模式/PTC 模式/极简模式 instead of
+    # 标准模式. The measured action is opening that same composer preset chip.
+    @{ kind = 'click'; name = 'agent preset'; match = '*模式' },
     @{ kind = 'key'; name = 'Escape' },
     @{ kind = 'click'; name = '账号菜单' },
     @{ kind = 'key'; name = 'Escape' },
@@ -206,7 +209,7 @@ try {
         $win = Find-MainWindow $proc.Id
         if (-not $win) { throw "the main window disappeared before step $i" }
         if ($step.kind -eq 'click') {
-            $el = Find-Named $win $step.name
+            $el = Find-Named $win $(if ($step.match) { $step.match } else { $step.name })
             if (-not $el) {
                 $entry.found = $false
             } else {
