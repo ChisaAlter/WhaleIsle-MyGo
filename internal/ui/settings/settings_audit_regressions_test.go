@@ -126,7 +126,6 @@ func TestAllSettingsPagesZeroDuplicateKeys(t *testing.T) {
 		SectionPlugins,
 		SectionSkills,
 		SectionMarket,
-		SectionRemote,
 		SectionMCP,
 		SectionAgentPresets,
 		SectionPet,

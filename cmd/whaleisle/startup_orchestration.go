@@ -147,12 +147,6 @@ func (s *mainState) proactiveReady() bool {
 	return s.startupOrch.proactiveOn
 }
 
-// deferPhoneBootStart queues the claimed phone gateway start as Tier C.
-func (s *mainState) deferPhoneBootStart(start func()) {
-	_, plan := s.startupPlan()
-	plan.Deferred("phone.gateway", start)
-}
-
 // noteRouteUse is the first-use trigger for Tier C features.
 func (s *mainState) noteRouteUse(route mainRoute) {
 	_, plan := s.startupPlan()
@@ -164,7 +158,6 @@ func (s *mainState) noteRouteUse(route mainRoute) {
 		plan.Use("im.store")
 	case routeRemote:
 		plan.Use("ssh.tunnel")
-		plan.Use("phone.gateway")
 	case routeUpdatePreferences:
 		plan.Use("update.center")
 	}

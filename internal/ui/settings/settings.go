@@ -71,9 +71,6 @@ type Model struct {
 	Skills                *SkillsAccess
 	AgentPresetsActive    bool
 	AgentPresets          *AgentPresetsAccess
-	RemoteActive          bool
-	Remote                *RemoteAccess
-	OnSelectRemote        func()
 	OnSelectDesktop       func()
 	OnSelectAccount       func()
 	OnSignIn              func()
@@ -93,7 +90,6 @@ type Model struct {
 	OnSelectNamespace     func(ns string)
 	// Overlay entries (plan §3.2) that leave the settings shell for dedicated panels.
 	OnOpenMarket          func()
-	OnOpenRemote          func()
 	OnOpenRemoteWorkspace func()
 	OnOpenUsage           func()
 	// FilterPtr is the left-nav namespace search box (schema namespaces only).
@@ -135,7 +131,7 @@ func (m Model) rev() uint64 {
 // of the active section. It reads the settings store's published version
 // once and hands it down; nested views never take a snapshot of their own.
 func View(c *ui.Context, m Model) {
-	if m.Store == nil && m.Desktop == nil && m.SectionContent == nil && m.Remote == nil {
+	if m.Store == nil && m.Desktop == nil && m.SectionContent == nil {
 		return
 	}
 	finishPreferenceErrors := beginBodyPreferenceErrorNotices(c)
@@ -239,8 +235,6 @@ func sectionLabel(id SectionID) string {
 		return i18n.T(i18n.KeySettingsSectionSkills)
 	case SectionMarket:
 		return i18n.T(i18n.KeySettingsSectionMarket)
-	case SectionRemote:
-		return i18n.T(i18n.KeySettingsSectionRemote)
 	case SectionMCP:
 		return i18n.T(i18n.KeySettingsSectionMCP)
 	case SectionAgentPresets:
@@ -272,7 +266,7 @@ func dedicatedNamespace(ns string) bool {
 	switch strings.ToLower(strings.TrimSpace(ns)) {
 	case "account", "general", "appearance", "theme", "interface", "ui", "models", "model", "llm",
 		"plugins", "plugin", "skills", "skill", "market", "ui-settings-market",
-		"remote", "mcp", "agent-presets", "agentpresets", "agentpreset",
+		"mcp", "agent-presets", "agentpresets", "agentpreset",
 		"about", "usage-stats", "usagestats", "usage", "pet", "live2d":
 		return true
 	default:
@@ -545,10 +539,6 @@ func formPane(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border
 			aboutPane(c, m, fg, muted)
 			return
 		}
-		if active == SectionRemote && m.Remote != nil {
-			remotePane(c, m, fg, muted)
-			return
-		}
 		if (snap.SelectedNS == "pet" || snap.SelectedNS == "live2d") && m.Pet != nil {
 			petPane(c, theme.Resolve(m.ThemeID).Active(m.SystemDark), m.Pet, fg, muted, m.PetSettings)
 			if m.PetSettings == nil {
@@ -683,7 +673,7 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 	case active != SectionGeneral && active != SectionAccount && active != SectionAppearance &&
 		active != SectionModels && active != SectionPlugins && active != SectionSkills &&
 		active != SectionAgentPresets && active != SectionMCP && active != SectionAbout &&
-		active != SectionRemote && snap.SelectedNS != "pet" && snap.SelectedNS != "live2d" &&
+		snap.SelectedNS != "pet" && snap.SelectedNS != "live2d" &&
 		m.Store != nil && m.ReferencedCredentials == nil:
 		k.s(snap.SelectedNS, snap.Err, snap.LastAction).
 			b(snap.Writable, snap.Dirty, snap.Loading, snap.Saving, m.DraftPtr != nil, m.BoolPtr != nil, m.OnDraft != nil).

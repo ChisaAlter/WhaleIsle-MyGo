@@ -12,42 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"whaleisle/internal/config"
 	"whaleisle/internal/dsh"
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/ui/i18n"
 )
-
-func TestRemoteSettingsGroupingAndDraftOwnership(t *testing.T) {
-	i18n.SetLocale(i18n.LocaleEN)
-	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
-	active := "gateway"
-	e := &GatewayEditor{}
-	m := Model{Embedded: true, SettingsPage: "remote", GatewayProtocol: "chisacode-v2", ActiveTab: &active, GatewayEditor: e, RemoteMode: "relay", RemotePort: 3180, RemoteBindAddress: "127.0.0.1", OnSaveGateway: func(config.RemoteGatewayPreferences, config.RemoteGatewayPreferences) error { return nil }, ChannelsContent: func(c *ui.Context) { ui.Text(c, "Fixture platform settings") }}
-	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).FillWidth().Gap(12).Children(func() { View(c, m) }) }, 780, 900)
-	text := strings.Join(tt.Texts(), "\n")
-	if strings.Contains(text, "SSH tunnel") || strings.Contains(text, "Remote machines") || strings.Contains(text, "Relay access token") {
-		t.Fatal(text)
-	}
-	if err := tt.Click("Gateway port"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("43180")
-	tt.Frame()
-	if err := tt.Click("Channels"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "Fixture platform settings") {
-		t.Fatal("channels contribution missing")
-	}
-	if err := tt.Click("Gateway"); err != nil {
-		t.Fatal(err)
-	}
-	if e.Draft.Port != "43180" || !e.Open {
-		t.Fatal("tab switch discarded gateway draft")
-	}
-}
 
 func remoteFixtureStore(t *testing.T, state string) *remotestore.Store {
 	t.Helper()
@@ -112,33 +80,22 @@ func TestRemoteSettingsSoftwareSnapshots(t *testing.T) {
 	i18n.SetLocale(i18n.LocaleEN)
 	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
 	for _, state := range []string{"data", "empty", "loading", "error", "no-permission"} {
-		for _, page := range []string{"remote", "workspace"} {
-			m := Model{Embedded: true, SettingsPage: page, GatewayProtocol: "chisacode-v2", RemoteMode: "relay", RemotePort: 3180, RemoteBindAddress: "127.0.0.1", GatewayEditor: &GatewayEditor{}, OnSaveGateway: func(config.RemoteGatewayPreferences, config.RemoteGatewayPreferences) error { return nil }, HarnessReady: true, RemoteWorkspaceEnabled: true, MachineEditor: &MachineEditor{}}
-			if page == "workspace" {
-				m.Machines = remoteFixtureStore(t, state)
+		m := Model{Embedded: true, SettingsPage: "workspace", HarnessReady: true, RemoteWorkspaceEnabled: true, MachineEditor: &MachineEditor{}}
+		m.Machines = remoteFixtureStore(t, state)
+		if state == "no-permission" {
+			m.HarnessReady = false
+		}
+		for _, width := range []int{360, 780} {
+			tt := ui.NewTester(func(c *ui.Context) { ui.Scroll(c).Fill().Padding(20).Children(func() { View(c, m) }) }, width, 760)
+			f, err := os.Create(filepath.Join(dir, fmt.Sprintf("settings-workspace-%s-%d.png", state, width)))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if state == "no-permission" {
-				m.HarnessReady = false
-				m.OnSaveGateway = nil
+			if err = png.Encode(f, tt.Image()); err != nil {
+				t.Fatal(err)
 			}
-			if state == "loading" {
-				m.PhoneRuntime.Status = "starting"
-			}
-			if state == "error" {
-				m.PhoneActionMsg = "Fixture gateway unavailable"
-			}
-			for _, width := range []int{360, 780} {
-				tt := ui.NewTester(func(c *ui.Context) { ui.Scroll(c).Fill().Padding(20).Children(func() { View(c, m) }) }, width, 760)
-				f, err := os.Create(filepath.Join(dir, fmt.Sprintf("settings-%s-%s-%d.png", page, state, width)))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err = png.Encode(f, tt.Image()); err != nil {
-					t.Fatal(err)
-				}
-				if err = f.Close(); err != nil {
-					t.Fatal(err)
-				}
+			if err = f.Close(); err != nil {
+				t.Fatal(err)
 			}
 		}
 	}

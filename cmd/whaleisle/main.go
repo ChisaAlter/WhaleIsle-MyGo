@@ -45,7 +45,6 @@ import (
 	"whaleisle/internal/desktop/media"
 	"whaleisle/internal/desktop/mediapreview"
 	"whaleisle/internal/desktop/pet"
-	"whaleisle/internal/desktop/phoneremote"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/desktop/providerdiscovery"
 	"whaleisle/internal/desktop/providerprofiles"
@@ -206,16 +205,6 @@ type mainState struct {
 	// profileClaimDeferred records that the profile lock still has to be
 	// claimed inside WhenReady.
 	profileClaimDeferred bool
-	phonePopupOpen       bool
-	phoneRuntime         *phoneremote.Runtime
-	phoneDeviceEditor    remoteui.PhoneDeviceEditor
-	phoneGatewayEditor   remoteui.GatewayEditor
-	phoneGitSession      string
-	phoneGitRoot         string
-	phoneGitWorkspaces   phoneGitWorkspaceScope
-	phoneOp              sync.Mutex
-	phoneStopResume      context.CancelFunc
-	phoneIntent          uint64
 	closeToTray          bool
 	desktopTray          *mygo.Tray
 	trayHideNotice       trayHideNotice
@@ -278,7 +267,6 @@ type mainState struct {
 	settings                                *settingsstore.Store
 	settingsOpen                            bool
 	settingsEmbeddedSection                 settings.SectionID
-	settingsRemoteTab                       string
 	settingsNSFilter                        string
 	settingsRevealSecrets                   bool
 	settingsDesktopActive                   bool
@@ -334,11 +322,6 @@ type mainState struct {
 	remoteFileEditor                        remoteui.FileEditor
 	remoteMachineEditor                     remoteui.MachineEditor
 	sshTunnel                               *sshremote.TunnelSession
-	sshHost                                 string
-	sshUser                                 string
-	sshPort                                 string
-	sshIdentity                             string
-	sshForward                              string
 	sshTunnelMsg                            string
 	sshConnectEpoch                         uint64
 	sshConnectCancel                        context.CancelFunc
@@ -372,49 +355,33 @@ type mainState struct {
 	scheduleOpen                            bool
 	scheduleHistoryText                     string
 	remoteOpen                              bool
-	hasRemoteToken                          bool
-	hasRemoteRelayToken                     bool
-	// Phone-remote tokens copied from the credential store for the daemon
-	// config. Secrets: never logged and never written to config.json.
-	remoteToken                  string
-	remoteRelayToken             string
-	remoteDeviceCount            int
-	remoteDeviceNames            []string
-	phoneActionMsg               string
-	sshProbeLine                 string
-	webviewOpen                  bool
-	activePluginViewLabel        string
-	browserPreviewOpen           bool
-	officePreview                officePreviewState
-	pdfPreviewRequest            uint64
-	mediaPreviewRequest          uint64
-	htmlDocumentRequest          uint64
-	browserController            *browserpreviewui.Controller
-	browserPreviewNavigateErr    string
-	webviewHost                  *desktopwebview.Host
-	settingsOverlayHost          *desktopwebview.Host
-	webviewHostErr               string
-	lastWebViewURL               string
-	lastWebViewOrigin            string
-	pluginViewResumeAfterRestart bool
-	pluginViewHostGeneration     int
-	maintenanceOpen              bool
-	filesPaneOpen                bool // Electron tools → files/diff right dock
-	launcherImport               string
-	launcherImportJournal        []string
-	launcherImportBusy           bool
-	importRecoveryPending        bool
-	launcherImportCancel         context.CancelFunc
-	lifecycleCtx                 context.Context
-	lifecycleCancel              context.CancelFunc
-	// phoneBootStarted gates the once-per-session phone gateway start when the
-	// harness first becomes ready; phoneBootStartAction is nil in production
-	// (the real start) and replaced by a counter in tests.
-	phoneBootStarted     bool
-	phoneBootStartAction func()
+	webviewOpen                             bool
+	activePluginViewLabel                   string
+	browserPreviewOpen                      bool
+	officePreview                           officePreviewState
+	pdfPreviewRequest                       uint64
+	mediaPreviewRequest                     uint64
+	htmlDocumentRequest                     uint64
+	browserController                       *browserpreviewui.Controller
+	browserPreviewNavigateErr               string
+	webviewHost                             *desktopwebview.Host
+	settingsOverlayHost                     *desktopwebview.Host
+	webviewHostErr                          string
+	lastWebViewURL                          string
+	lastWebViewOrigin                       string
+	pluginViewResumeAfterRestart            bool
+	pluginViewHostGeneration                int
+	maintenanceOpen                         bool
+	filesPaneOpen                           bool // Electron tools → files/diff right dock
+	launcherImport                          string
+	launcherImportJournal                   []string
+	launcherImportBusy                      bool
+	importRecoveryPending                   bool
+	launcherImportCancel                    context.CancelFunc
+	lifecycleCtx                            context.Context
+	lifecycleCancel                         context.CancelFunc
 	// startupOrch owns readiness levels and the startup tier plan.
 	startupOrch              startupOrchestration
-	phoneDiagSampling        bool
 	launcherImportCategories map[string]bool
 	launcherImportCatalog    *importer.Catalog
 	launcherImportScan       importCatalogScan
@@ -678,16 +645,6 @@ func effectiveGoPort(cfg config.Config) int {
 	return config.DefaultGoPort
 }
 
-func effectiveGoRemotePort(cfg config.Config) int {
-	if cfg.GoRemotePort >= 1024 && cfg.GoRemotePort <= 65535 && cfg.GoRemotePort != 6767 {
-		return cfg.GoRemotePort
-	}
-	if cfg.RemotePort >= 1024 && cfg.RemotePort <= 65535 && cfg.RemotePort != 6767 {
-		return cfg.RemotePort
-	}
-	return config.DefaultGoRemotePort
-}
-
 func (s *mainState) seedDesktopDraft() {
 	if s.desktopDraft.seeded {
 		return
@@ -715,15 +672,6 @@ func (s *mainState) seedDesktopDraft() {
 		seeded:                    true,
 	}
 	s.desktopSaveErr = ""
-}
-
-func (s *mainState) applyRemoteCredentials(creds credentials.Credentials) {
-	s.hasRemoteToken = strings.TrimSpace(creds.RemoteToken) != ""
-	s.hasRemoteRelayToken = strings.TrimSpace(creds.RemoteRelayToken) != ""
-	s.remoteToken = strings.TrimSpace(creds.RemoteToken)
-	s.remoteRelayToken = strings.TrimSpace(creds.RemoteRelayToken)
-	s.remoteDeviceCount = len(creds.RemoteDevices)
-	s.remoteDeviceNames = phoneremote.DeviceNames(creds.RemoteDevices)
 }
 
 func (s *mainState) saveDesktopConfig() {
@@ -1128,9 +1076,6 @@ func (s *mainState) applyDeeplinkReveal(t deeplink.Target, activate bool) {
 			s.settingsFeaturesActive = true
 		case "models", "model":
 			s.settingsModelsActive = true
-		case "remote", "phone":
-			// Remote pairing lives in the embedded 远程 section, not a separate page.
-			s.settingsEmbeddedSection = settings.SectionRemote
 		case "mcp":
 			s.settingsMCPActive = true
 		case "plugins", "plugin":
@@ -1178,7 +1123,6 @@ func (s *mainState) applyDeeplinkReveal(t deeplink.Target, activate bool) {
 	case deeplink.ActionSession:
 		s.setMainRouteLocked(routeConversation)
 		if s.sessions != nil && t.SessionID != "" {
-			s.revokePhoneGit()
 			s.sessions.Select(t.SessionID)
 		}
 	case deeplink.ActionOpen:
@@ -1684,26 +1628,6 @@ func (s *mainState) refreshBoot(st harness.Status, owner ...*harness.Supervisor)
 	l.RecordStartupStatus(st, startLogs, buildVersion)
 	l.ObserveBootStatus(prev, st)
 
-	startPhone := false
-	s.mu.Lock()
-	if s.bootStatus.Generation == st.Generation && s.bootStatus.State == st.State {
-		if st.State == harness.Ready {
-			startPhone = s.claimPhoneBootStartLocked()
-		}
-	}
-	s.mu.Unlock()
-	// The native shell starts its phone gateway as soon as the config with
-	// remoteEnabled is in effect; MyGo had no such call, so a boot-time enable
-	// never started the daemon. Start it once per session, on the first Ready.
-	if startPhone {
-		// Tier C: the gateway starts on the remote page or after the idle
-		// window, not inside the Host's first seconds.
-		if s.phoneBootStartAction != nil {
-			s.deferPhoneBootStart(s.phoneBootStartAction)
-		} else {
-			s.deferPhoneBootStart(func() { s.refreshPhoneRemote() })
-		}
-	}
 	if failedMessage != "" {
 		// Best effort: a report that cannot be written never masks the failure.
 		if path := recordShellCrash("host", failedMessage, strings.Join(logs, "\n")); path != "" {
@@ -1717,23 +1641,6 @@ func (s *mainState) refreshBoot(st harness.Status, owner ...*harness.Supervisor)
 		ui.FrameTraceCause("boot-status")
 		win.Update(func() { s.refreshPetTask(); s.refreshDesktopTray(); s.refreshStartupUpdateAttention(win) })
 	}
-}
-
-// claimPhoneBootStartLocked decides the once-per-session phone gateway start
-// when the harness first reports ready. It mirrors the native shell, which
-// starts the remote daemon from the effective config rather than waiting for a
-// settings action. Caller must hold s.mu. Disabled config, a quitting shell and
-// repeated Ready frames (harness restarts included) must not start it again;
-// the user-facing enable/disable path keeps owning later changes.
-func (s *mainState) claimPhoneBootStartLocked() bool {
-	if s.phoneBootStarted || s.quitting || s.cfgStore == nil {
-		return false
-	}
-	if !s.cfgStore.Get().RemoteEnabled {
-		return false
-	}
-	s.phoneBootStarted = true
-	return true
 }
 
 func (s *mainState) syncDialogue(st harness.Status) {
@@ -2397,7 +2304,6 @@ func main() {
 			log.Println("credentials:", err)
 		} else {
 			state.mu.Lock()
-			state.applyRemoteCredentials(creds)
 			// Electron welcome-window gate: a profile without a stored API key
 			// sees the welcome window before the workbench opens.
 			state.credsMissing = strings.TrimSpace(creds.APIKey) == ""
@@ -2935,18 +2841,9 @@ func (s *mainState) commitDeferredSSHTunnel(ctx context.Context, userData string
 		return
 	}
 	s.mu.Lock()
-	if s.sshTunnel == nil && s.sshHost == "" && s.sshUser == "" && s.sshPort == "" && s.sshIdentity == "" && s.sshForward == "" {
+	if s.sshTunnel == nil {
 		s.sshTunnel = sshremote.NewTunnelSession()
 		s.sshTunnel.SetConfig(tcfg)
-		s.sshHost = tcfg.Host
-		s.sshUser = tcfg.User
-		if tcfg.Port > 0 {
-			s.sshPort = strconv.Itoa(tcfg.Port)
-		} else {
-			s.sshPort = "22"
-		}
-		s.sshIdentity = tcfg.IdentityFile
-		s.sshForward = tcfg.LocalForward
 	}
 	s.mu.Unlock()
 }
@@ -3015,11 +2912,8 @@ func startHarness(cfg config.Config) {
 		// beside it.
 		RecordPath: paths.HostRecordFile(),
 		Launch: harness.LaunchOptions{
-			Host: host,
-			Port: port,
-			// Pairing can be enabled after boot. Keep its published fixed SPA
-			// port free without restarting an active Host when that happens.
-			ReservedPorts:   []int{phoneremote.MobileWebPort},
+			Host:            host,
+			Port:            port,
 			Home:            paths.DshHome(),
 			VendorDir:       paths.VendorDir(),
 			HarnessRoot:     paths.HarnessRoot(),
@@ -4123,7 +4017,6 @@ func mainView(c *ui.Context) {
 				featuresActive := state.settingsFeaturesActive
 				creatorTaskRendered = agentPresetsActive
 				embeddedActive := embeddedSection == settings.SectionMarket ||
-					embeddedSection == settings.SectionRemote ||
 					embeddedSection == settings.SectionRemoteWorkspace ||
 					embeddedSection == settings.SectionUsageStats
 				if (desktopActive || appearanceActive || interfaceActive || aboutActive) && !embeddedActive && !state.desktopDraft.seeded {
@@ -4156,11 +4049,9 @@ func mainView(c *ui.Context) {
 					WallpaperPath:             &state.desktopDraft.wallpaperPath,
 				}
 				credFields := settings.CredentialsFields{
-					APIKey:           &state.credsDraft.apiKey,
-					BaseURL:          &state.credsDraft.baseURL,
-					GithubToken:      &state.credsDraft.githubToken,
-					RemoteToken:      &state.credsDraft.remoteToken,
-					RemoteRelayToken: &state.credsDraft.remoteRelayToken,
+					APIKey:      &state.credsDraft.apiKey,
+					BaseURL:     &state.credsDraft.baseURL,
+					GithubToken: &state.credsDraft.githubToken,
 				}
 				sessSnap := session.ViewState{}
 				if sessions != nil {
@@ -5080,11 +4971,6 @@ func mainView(c *ui.Context) {
 							marketStore.Refresh(context.Background())
 						}
 					},
-					OnOpenRemote: func() {
-						state.mu.Lock()
-						state.settingsEmbeddedSection = settings.SectionRemote
-						state.mu.Unlock()
-					},
 					OnOpenRemoteWorkspace: func() {
 						state.mu.Lock()
 						state.settingsEmbeddedSection = settings.SectionRemoteWorkspace
@@ -5391,12 +5277,8 @@ func mainView(c *ui.Context) {
 				state.renderDeepSeekAPIsSection(c)
 				return
 			}
-			if (acceptPanelOK && embeddedSection == "" && remoteOpen) || embeddedSection == settings.SectionRemote || embeddedSection == settings.SectionRemoteWorkspace {
-				var channelsContent func(*ui.Context)
-				if imStore != nil && !imPluginDisabled {
-					channelsContent = func(c *ui.Context) { paintMainContent("channels") }
-				}
-				state.renderRemoteView(c, embeddedSection, channelsContent)
+			if (acceptPanelOK && embeddedSection == "" && remoteOpen) || embeddedSection == settings.SectionRemoteWorkspace {
+				state.renderRemoteView(c, embeddedSection)
 				return
 			}
 			if acceptPanelOK && embeddedSection == "" && assistantOpen {
@@ -5558,7 +5440,6 @@ func mainView(c *ui.Context) {
 							state.refuseHostAction()
 							return
 						}
-						state.revokePhoneGit()
 						sessions.Select(id)
 						sessions.FollowSelected(context.Background())
 						state.mu.Lock()
@@ -6377,8 +6258,7 @@ func mainView(c *ui.Context) {
 							OnSignOut: func() { state.runAccountSignOut(win, state.accountSignOut.Request) },
 							OnOpen:    state.openAccountSettings,
 							OnSignIn:  state.startAccountSignIn,
-							OnContact: state.contactAccountSupport, LauncherActions: state.phoneLauncherActions,
-							RenderLauncherPopup: state.renderPhonePopup,
+							OnContact: state.contactAccountSupport,
 						},
 						OnOpenSettings: func() { state.toggleApplicationSettings(c) },
 						OnToggleTools: func() {
@@ -6716,8 +6596,7 @@ func mainView(c *ui.Context) {
 				OnSignOut: func() { state.runAccountSignOut(win, state.accountSignOut.Request) },
 				OnOpen:    state.openAccountSettings,
 				OnSignIn:  state.startAccountSignIn,
-				OnContact: state.contactAccountSupport, LauncherActions: state.phoneLauncherActions,
-				RenderLauncherPopup: state.renderPhonePopup,
+				OnContact: state.contactAccountSupport,
 			},
 		}
 		if navigationModel.WorkspacePage {

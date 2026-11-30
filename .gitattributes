@@ -41,9 +41,6 @@
 *.so binary
 *.syso binary
 
-# Preserve vendored mobile Git source bytes and recorded provenance hashes.
-internal/desktop/phoneremote/git-source/** -text
-
 # The Whale UI viewers are embedded byte-for-byte and pinned by sha256 in
 # provenance.json, so a checkout that rewrote their line endings would neither
 # reproduce the pins nor admit the embedded viewer at runtime.

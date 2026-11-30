@@ -299,7 +299,6 @@ func (s *Service) openCreatedBot(ep harness.Endpoint, client *dsh.Client, curren
 			if valid && err == nil && live() {
 				if target.Select(sid) {
 					asst.SetSessionID(sid)
-					host.RevokePhoneGit()
 					s.assistantBotCreator.Suspend()
 					s.assistantRoomCreator.Suspend()
 					s.assistantRoomEditor.Suspend()
@@ -746,7 +745,6 @@ func (s *Service) openDuplicateBot(ep harness.Endpoint, client *dsh.Client, curr
 				if target.Select(sid) {
 					asst.SelectDshbot(expected.ID, ep.Origin)
 					asst.SetSessionID(sid)
-					host.RevokePhoneGit()
 					s.assistantBotDuplicator.Suspend()
 					s.assistantBotCreator.Suspend()
 					s.assistantRoomCreator.Suspend()

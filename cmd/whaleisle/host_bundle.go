@@ -155,7 +155,6 @@ func (s *mainState) selectHostBundle(win *mygo.Window, bundle desktopcomponents.
 			applyErr = fmt.Errorf("%s", i18n.T(i18n.KeyCmdHostSelectionChanged))
 			return applyErr
 		}
-		s.stopPhoneRuntime()
 		if sup != nil {
 			sup.Stop()
 		}

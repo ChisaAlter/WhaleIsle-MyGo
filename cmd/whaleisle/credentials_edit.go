@@ -11,19 +11,19 @@ import (
 )
 
 type credentialsDraft struct {
-	apiKey, baseURL, githubToken, remoteToken, remoteRelayToken string
-	seeded, loadFailed, saving, conflicted                      bool
-	editor                                                      *credentials.Store
-	writeAccessErr                                              string
+	apiKey, baseURL, githubToken           string
+	seeded, loadFailed, saving, conflicted bool
+	editor                                 *credentials.Store
+	writeAccessErr                         string
 }
 
 func (d credentialsDraft) fields() credentials.Fields {
-	return credentials.Fields{APIKey: d.apiKey, BaseURL: d.baseURL, GithubToken: d.githubToken, RemoteToken: d.remoteToken, RemoteRelayToken: d.remoteRelayToken}
+	return credentials.Fields{APIKey: d.apiKey, BaseURL: d.baseURL, GithubToken: d.githubToken}
 }
 
 func credentialDraftFromEditor(editor *credentials.Store) credentialsDraft {
 	f := editor.Fields()
-	draft := credentialsDraft{apiKey: f.APIKey, baseURL: f.BaseURL, githubToken: f.GithubToken, remoteToken: f.RemoteToken, remoteRelayToken: f.RemoteRelayToken, seeded: true, editor: editor}
+	draft := credentialsDraft{apiKey: f.APIKey, baseURL: f.BaseURL, githubToken: f.GithubToken, seeded: true, editor: editor}
 	if err := editor.WriteAccessError(); err != nil {
 		draft.writeAccessErr = errcopy.Sentence(err)
 	}
@@ -52,8 +52,6 @@ func keepCredentialEdits(current *credentialsDraft, comparison credentials.Field
 		{&current.apiKey, comparison.APIKey, fresh.apiKey},
 		{&current.baseURL, comparison.BaseURL, fresh.baseURL},
 		{&current.githubToken, comparison.GithubToken, fresh.githubToken},
-		{&current.remoteToken, comparison.RemoteToken, fresh.remoteToken},
-		{&current.remoteRelayToken, comparison.RemoteRelayToken, fresh.remoteRelayToken},
 	} {
 		if *field.current == field.base {
 			*field.current = field.saved
@@ -140,11 +138,6 @@ func (s *mainState) saveCredentials() {
 			}
 		}
 		s.mu.Lock()
-		if err == nil {
-			// Applying an accepted save does not depend on whether its editor
-			// is still visible; only the draft feedback is generation-bound.
-			s.applyRemoteCredentials(committed)
-		}
 		if gen != s.credsSeedGen || s.credsDraft.editor != submitted.editor || !s.credsDraft.seeded {
 			s.mu.Unlock()
 			return

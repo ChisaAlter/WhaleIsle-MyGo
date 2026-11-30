@@ -342,7 +342,6 @@ const (
 	KeyCmdActivityEntryCount              = "cmd.inline.activity_entry_count"
 	KeyCmdWorkspaceRenameIDMissing        = "cmd.inline.workspace_rename_i_d_missing"
 	KeyCmdWorkspaceDeleteIDMissing        = "cmd.inline.workspace_delete_i_d_missing"
-	KeyCmdRemoteConfigUnavailable         = "cmd.inline.remote_config_unavailable"
 	KeyCmdTaskConfirmationWindowMissing   = "cmd.inline.task_confirmation_window_missing"
 	KeyCmdImportBeforeQuit                = "cmd.inline.import_before_quit"
 	KeyCmdRuntimeChangedRetryQuit         = "cmd.inline.runtime_changed_retry_quit"
@@ -353,9 +352,6 @@ const (
 	KeyCmdPluginPreferencesUnavailable    = "cmd.inline.plugin_preferences_unavailable"
 	KeyCmdWorkbookReaderFormats           = "cmd.inline.workbook_reader_formats"
 	KeyCmdDocumentViewerOwnerChanged      = "cmd.inline.document_viewer_owner_changed"
-	KeyCmdPhoneRuntimeBeforeDevices       = "cmd.inline.phone_runtime_before_devices"
-	KeyCmdLegacyRelayOnlyClear            = "cmd.inline.legacy_relay_only_clear"
-	KeyCmdPhonePRDraft                    = "cmd.inline.phone_p_r_draft"
 	KeyCmdStartupConfigUnavailable        = "cmd.inline.startup_config_unavailable"
 	KeyCmdStartupPluginInventoryChanged   = "cmd.inline.startup_plugin_inventory_changed"
 	KeyCmdStartupRuntimeChanged           = "cmd.inline.startup_runtime_changed"
@@ -386,7 +382,6 @@ func init() {
 	Register(KeyCmdActivityEntryCount, "%d 条记录", "%d entries")
 	Register(KeyCmdWorkspaceRenameIDMissing, "无法重命名工作区：缺少工作区 ID", "workspace rename: no workspace id")
 	Register(KeyCmdWorkspaceDeleteIDMissing, "无法删除工作区：缺少工作区 ID", "workspace delete: no workspace id")
-	Register(KeyCmdRemoteConfigUnavailable, "远程配置不可用", "remote configuration unavailable")
 	Register(KeyCmdTaskConfirmationWindowMissing, "没有可用于任务确认的桌面窗口", "no desktop window for the task confirmation")
 	Register(KeyCmdImportBeforeQuit, "导入仍在进行，请完成或取消后再退出", "import is still running; finish or cancel it before quitting")
 	Register(KeyCmdRuntimeChangedRetryQuit, "运行时或导入状态已改变，请重新退出", "runtime or import state changed; retry quit")
@@ -397,9 +392,6 @@ func init() {
 	Register(KeyCmdPluginPreferencesUnavailable, "本机插件设置不可用", "local plugin preferences are unavailable")
 	Register(KeyCmdWorkbookReaderFormats, "本机工作簿阅读器支持 XLSX、XLS、CSV 和 TSV 文件", "Native workbook reader supports XLSX, XLS, CSV and TSV files")
 	Register(KeyCmdDocumentViewerOwnerChanged, "文档查看器的 Host 或会话已改变", "document viewer Host or Session changed")
-	Register(KeyCmdPhoneRuntimeBeforeDevices, "请先启用并刷新手机运行时，再管理设备", "enable and refresh the phone runtime before managing devices")
-	Register(KeyCmdLegacyRelayOnlyClear, "旧版中继凭据仅支持清除", "legacy relay credentials can only be cleared")
-	Register(KeyCmdPhonePRDraft, "草稿：%t", "Draft: %t")
 	Register(KeyCmdStartupConfigUnavailable, "启动配置不可用。", "Startup configuration is unavailable.")
 	Register(KeyCmdStartupPluginInventoryChanged, "疑似问题插件或插件库存已改变，请刷新诊断", "suspects or plugin inventory changed; refresh diagnostics")
 	Register(KeyCmdStartupRuntimeChanged, "运行时或导入状态已改变，请刷新诊断后重试", "runtime or import changed; retry from fresh diagnostics")

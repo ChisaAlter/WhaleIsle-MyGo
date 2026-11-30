@@ -30,17 +30,6 @@ const (
 	KeySettingsParityAboutCenterErrorAlt    = "settings_parity.general.about.center.error.alt"
 
 	// 2. dsh-client-ui-settings-remote
-	KeySettingsParityRemoteRelayConnectingHint      = "settings_parity.remote.relayConnectingHint"
-	KeySettingsParityRemotePairingLifetimeHint      = "settings_parity.remote.pairingLifetimeHint"
-	KeySettingsParityRemotePairingCountdownHint     = "settings_parity.remote.pairingCountdownHint"
-	KeySettingsParityRemotePersistentLinkHint       = "settings_parity.remote.persistentLinkHint"
-	KeySettingsParityRemotePersistentLinkWindowHint = "settings_parity.remote.persistentLinkWindowHint"
-	KeySettingsParityRemoteRevokeLink               = "settings_parity.remote.revokeLink"
-	KeySettingsParityRemoteRevokeLinkConfirm        = "settings_parity.remote.revokeLinkConfirm"
-	KeySettingsParityRemoteRevokeLinkDisconnect     = "settings_parity.remote.revokeLinkDisconnect"
-	KeySettingsParityRemoteRevokeLinkAction         = "settings_parity.remote.revokeLinkAction"
-	KeySettingsParityRemoteLinkRevoked              = "settings_parity.remote.linkRevoked"
-	KeySettingsParityRemoteLinkRevokedShort         = "settings_parity.remote.linkRevokedShort"
 
 	// 3. dsh-client-ui-theme
 	KeySettingsParityThemeEffectLowPowerGPU    = "settings_parity.theme.effect.lowPowerGpu"
@@ -72,17 +61,6 @@ func init() {
 	Register(KeySettingsParityAboutCenterErrorAlt, "更新未完成：{message}", "Update did not finish: {message}")
 
 	// 2. dsh-client-ui-settings-remote
-	Register(KeySettingsParityRemoteRelayConnectingHint, "正在连接中继…", "Connecting to relay…")
-	Register(KeySettingsParityRemotePairingLifetimeHint, "二维码过期或使用后自动刷新；复制的链接长期有效。", "The QR refreshes after expiry or use. Copied links stay valid until revoked.")
-	Register(KeySettingsParityRemotePairingCountdownHint, "配对码与二维码将在 {seconds} 秒后刷新；配对成功后无需重复扫码。", "Pairing code and QR refresh in {seconds}s; once paired, you won't need to scan again.")
-	Register(KeySettingsParityRemotePersistentLinkHint, "长期链接可重复配对，在这里撤销。已配对设备不受影响。", "Reusable links can pair new devices until revoked here. Paired devices stay connected.")
-	Register(KeySettingsParityRemotePersistentLinkWindowHint, "该链接长期有效，拿到链接的人可在配对有效期内连接你的桌面端。", "This link stays valid; anyone with it can connect during the pairing window.")
-	Register(KeySettingsParityRemoteRevokeLink, "撤销长期链接", "Revoke persistent link")
-	Register(KeySettingsParityRemoteRevokeLinkConfirm, "撤销后，旧链接不能再配对；已配对设备保持连接。", "The old link will stop pairing new devices. Paired devices stay connected.")
-	Register(KeySettingsParityRemoteRevokeLinkDisconnect, "撤销后旧链接将立即失效，已连接设备也会断开。确定继续吗？", "Revoking invalidates the current link immediately and disconnects paired devices. Continue?")
-	Register(KeySettingsParityRemoteRevokeLinkAction, "撤销并生成新链接", "Revoke and replace link")
-	Register(KeySettingsParityRemoteLinkRevoked, "旧链接已撤销，可重新复制新链接。", "Old link revoked. You can copy the replacement link.")
-	Register(KeySettingsParityRemoteLinkRevokedShort, "持久链接已重置", "Persistent link reset")
 
 	// 3. dsh-client-ui-theme
 	Register(KeySettingsParityThemeEffectLowPowerGPU, "检测到集成显卡，背景特效默认关闭；开启后可能影响流畅度。", "An integrated GPU was detected, so the background effect starts off; turning it on may make the app less smooth.")

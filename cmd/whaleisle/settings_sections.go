@@ -26,7 +26,7 @@ func (s *mainState) settingsSectionModel(m settings.Model, sectionContent func(*
 			usagePageReads.LoadOrStore(s, owner)
 		}
 	}
-	if (section == settings.SectionMarket || section == settings.SectionVoice || section == settings.SectionDeepSeekAPIs || section == settings.SectionRemote || section == settings.SectionRemoteWorkspace || section == settings.SectionUsageStats) && sectionContent != nil {
+	if (section == settings.SectionMarket || section == settings.SectionVoice || section == settings.SectionDeepSeekAPIs || section == settings.SectionRemoteWorkspace || section == settings.SectionUsageStats) && sectionContent != nil {
 		// Capture the section: OnClose clears settingsEmbeddedSection before the
 		// modal builds its content, and a live read would paint the chat behind
 		// the dialog with the same ListState as the page (panic: ListState shown
@@ -42,7 +42,7 @@ func (s *mainState) settingsSectionModel(m settings.Model, sectionContent func(*
 		&m.OnSelectDesktop, &m.OnSelectAccount, &m.OnSelectCredentials,
 		&m.OnSelectAbout, &m.OnSelectAppearance, &m.OnSelectInterface,
 		&m.OnSelectMCP, &m.OnSelectPlugins,
-		&m.OnSelectSkills, &m.OnSelectAgentPresets, &m.OnSelectRemote, &m.OnOpenRemote, &m.OnOpenRemoteWorkspace,
+		&m.OnSelectSkills, &m.OnSelectAgentPresets, &m.OnOpenRemoteWorkspace,
 		&m.OnSelectConversation, &m.OnSelectFeatures, &m.OnOpenMarket,
 		&m.OnSelectVoice, &m.OnSelectDeepSeekAPIs,
 		&m.OnClose,

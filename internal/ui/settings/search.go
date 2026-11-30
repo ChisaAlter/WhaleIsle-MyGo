@@ -107,12 +107,6 @@ func searchEntries(m Model) []searchEntry {
 		row(SectionFeatures, "鲸鱼娘助理", "Whale assistant", "开启她的常驻对话与侧栏入口；切换后会重启 Harness。", "Turn on her resident conversation and sidebar entry; switching restarts the Harness."),
 		row(SectionFeatures, "Project", "Project", "让一个主对话带领智能体团队，按需求清单持续完成一个目录里的开发。", "Let one lead conversation guide an agent team through a running list of requirements in a directory."),
 		row(SectionFeatures, "远程工作区（SSH）", "Remote workspace (SSH)", "通过 SSH 把远程机器挂为工作区。", "Mount a remote machine as a workspace over SSH."),
-		row(SectionRemote, "中继主机", "Relay host", "默认 ayase.cn:443（TLS），一般不用改。", "Defaults to ayase.cn:443 (TLS); rarely needs changing."),
-		row(SectionRemote, "连接方式", "Connection mode", "局域网：扫码打开本机网页。服务器：扫码打开公网网页；数据走中继。", "LAN: scan to open the local page. Server: scan to open the public page; data goes through the relay."),
-		row(SectionRemote, "监听端口", "Listen port", "本机 daemon 默认 6767；局域网配对页另用 3180。", "The local daemon defaults to 6767; the LAN pairing page uses 3180."),
-		row(SectionRemote, "监听范围", "Listen scope", "仅本机监听：局域网设备无法直连。", "Local only: LAN devices cannot connect directly."),
-		row(SectionRemote, "传输加密", "Transport encryption", "手机会话使用端到端加密。", "Phone sessions use end-to-end encryption."),
-		row(SectionRemote, "刷新配对码", "Refresh pairing code", "只换二维码；已配对设备仍有效，除非解除配对。", "Only replaces the QR code; paired devices stay valid unless unpaired."),
 	}
 	for _, entry := range nestedSearchEntries() {
 		if entry.section == SectionAbout && m.About == nil && slices.Contains(entry.reveal, "settings-advanced") {

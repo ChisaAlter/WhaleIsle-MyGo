@@ -10,11 +10,9 @@ import (
 
 // CredentialsFields are editable secrets from credentials.json.
 type CredentialsFields struct {
-	APIKey           *string
-	BaseURL          *string
-	GithubToken      *string
-	RemoteToken      *string
-	RemoteRelayToken *string
+	APIKey      *string
+	BaseURL     *string
+	GithubToken *string
 }
 
 // CredentialsAccess reads/writes credentials.json via main callbacks.
@@ -64,8 +62,6 @@ func credentialsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		kInput(c, d.Fields.BaseURL, coss.InputOptions{Label: i18n.T(i18n.KeySettingsCredBaseURL)})
 	}, fg, muted)
 	secretRow(c, i18n.T(i18n.KeySettingsCredGithub), d.Fields.GithubToken, show, fg)
-	secretRow(c, i18n.T(i18n.KeySettingsCredRemote), d.Fields.RemoteToken, show, fg)
-	secretRow(c, i18n.T(i18n.KeySettingsCredRelay), d.Fields.RemoteRelayToken, show, fg)
 	ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 		saveDisabled := d.OnSave == nil || d.CanSave != nil && !d.CanSave()
 		if kPrimary(c, i18n.T(i18n.KeySettingsSave), saveDisabled).Clicked() && d.OnSave != nil {
@@ -90,8 +86,6 @@ func credentialsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 			}
 			clearSecret(d.Fields.APIKey)
 			clearSecret(d.Fields.GithubToken)
-			clearSecret(d.Fields.RemoteToken)
-			clearSecret(d.Fields.RemoteRelayToken)
 		}
 	})
 }

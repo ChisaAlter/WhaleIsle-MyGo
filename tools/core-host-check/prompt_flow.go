@@ -18,7 +18,6 @@ import (
 
 	"whaleisle/internal/desktop/proactive"
 	"whaleisle/internal/dsh"
-	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/harness/installctrl"
 	"whaleisle/internal/paths"
@@ -480,7 +479,7 @@ func hasOwnedFileResult(v session.ViewState) bool {
 	return false
 }
 
-func runPromptFlow(stage, base string, r *report, queueIdle, dshbotFlow, phoneFlow, whaleTasks, proactiveFlow, acpFlow bool) error {
+func runPromptFlow(stage, base string, r *report, queueIdle, dshbotFlow, whaleTasks, proactiveFlow, acpFlow bool) error {
 	stage, err := filepath.Abs(stage)
 	if err != nil {
 		return err
@@ -739,16 +738,6 @@ func runPromptFlow(stage, base string, r *report, queueIdle, dshbotFlow, phoneFl
 			return client, store, err
 		})
 	}
-	if phoneFlow {
-		var created api.WorkspaceCreateValue
-		if err := client.Call(ctx, "workspace/create", map[string]any{"request": map[string]any{"path": workspace}}, &created); err != nil {
-			return fmt.Errorf("register visible phone workspace: %w", err)
-		}
-		store.FollowWorkspace(ctx)
-		if err := await(ctx, func() (bool, error) { return store.Snapshot().WorkspaceReady, nil }); err != nil {
-			return err
-		}
-	}
 	id, err := store.CreateComposerSession(ctx, workspace)
 	if err != nil {
 		return fmt.Errorf("create session: %w", err)
@@ -808,9 +797,6 @@ func runPromptFlow(stage, base string, r *report, queueIdle, dshbotFlow, phoneFl
 		return err
 	}
 	pass("prompt-full-reply", "production SubmitComposer → Host → loopback HTTP/SSE → durable Go Store assistant row")
-	if phoneFlow {
-		return exercisePhone(ctx, stage, root, userData, endpoint, store, id, pass)
-	}
 	if err = send(toolPrompt, "QA_TOOL_OK"); err != nil {
 		return err
 	}

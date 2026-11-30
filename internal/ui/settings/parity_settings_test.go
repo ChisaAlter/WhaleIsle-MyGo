@@ -42,19 +42,6 @@ func TestSettingsParityCatalogAll94Entries(t *testing.T) {
 		i18n.KeySettingsParityAboutCenterError,
 		i18n.KeySettingsParityAboutCenterErrorAlt,
 
-		// 2. dsh-client-ui-settings-remote
-		i18n.KeySettingsParityRemoteRelayConnectingHint,
-		i18n.KeySettingsParityRemotePairingLifetimeHint,
-		i18n.KeySettingsParityRemotePairingCountdownHint,
-		i18n.KeySettingsParityRemotePersistentLinkHint,
-		i18n.KeySettingsParityRemotePersistentLinkWindowHint,
-		i18n.KeySettingsParityRemoteRevokeLink,
-		i18n.KeySettingsParityRemoteRevokeLinkConfirm,
-		i18n.KeySettingsParityRemoteRevokeLinkDisconnect,
-		i18n.KeySettingsParityRemoteRevokeLinkAction,
-		i18n.KeySettingsParityRemoteLinkRevoked,
-		i18n.KeySettingsParityRemoteLinkRevokedShort,
-
 		// 3. dsh-client-ui-theme
 		i18n.KeySettingsParityThemeEffectLowPowerGPU,
 		i18n.KeySettingsParityThemeEffectLowPowerGPUAlt,
@@ -144,11 +131,6 @@ func TestSettingsParityCatalogAll94Entries(t *testing.T) {
 		{"dsh-client-ui-settings-general", "about.center.paused", "{version} 下载已暂停 · {percent}%", "{version} download paused · {percent}%"},
 		{"dsh-client-ui-settings-general", "about.center.ready", "{version} 已准备好，可以安装", "{version} is ready to install"},
 		{"dsh-client-ui-settings-general", "about.center.error", "更新未完成：{message}", "Update not finished: {message}"},
-		{"dsh-client-ui-settings-remote", "relayConnectingHint", "正在连接中继…", "Connecting to relay…"},
-		{"dsh-client-ui-settings-remote", "pairingLifetimeHint", "二维码过期或使用后自动刷新；复制的链接长期有效。", "The QR refreshes after expiry or use. Copied links stay valid until revoked."},
-		{"dsh-client-ui-settings-remote", "persistentLinkHint", "长期链接可重复配对，在这里撤销。已配对设备不受影响。", "Reusable links can pair new devices until revoked here. Paired devices stay connected."},
-		{"dsh-client-ui-settings-remote", "revokeLinkConfirm", "撤销后，旧链接不能再配对；已配对设备保持连接。", "The old link will stop pairing new devices. Paired devices stay connected."},
-		{"dsh-client-ui-settings-remote", "linkRevoked", "旧链接已撤销，可重新复制新链接。", "Old link revoked. You can copy the replacement link."},
 		{"dsh-client-ui-theme", "effect.lowPowerGpu", "检测到集成显卡，背景特效默认关闭；开启后可能影响流畅度。", "An integrated GPU was detected, so the background effect starts off; turning it on may make the app less smooth."},
 	}
 	for _, vc := range vendorChecks {
@@ -338,114 +320,6 @@ func TestSettingsAboutUpdateCenterStatesAndSubtitles(t *testing.T) {
 				t.Fatalf("[en/%s] missing Open updates button in %v", tc.phase, ttEN.Texts())
 			}
 			assertInteractiveCursors(t, "about-en-"+tc.phase, ttEN)
-		})
-	}
-}
-
-func TestSettingsRemotePageStatesAndConfirmFlow(t *testing.T) {
-	defer i18n.SetLocale(i18n.DefaultLocale)
-
-	for _, locale := range []struct {
-		code              string
-		relayHint         string
-		countdownHint     string
-		vendorLifetime    string
-		persistentHint    string
-		persistentWinHint string
-		revokeBtn         string
-		confirmDisconnect string
-		confirmVendor     string
-		confirmAction     string
-		revokedToast      string
-		revokedReset      string
-	}{
-		{
-			code:              "zh",
-			relayHint:         "正在连接中继…",
-			countdownHint:     "配对码与二维码将在 120 秒后刷新；配对成功后无需重复扫码。",
-			vendorLifetime:    "二维码过期或使用后自动刷新；复制的链接长期有效。",
-			persistentHint:    "长期链接可重复配对，在这里撤销。已配对设备不受影响。",
-			persistentWinHint: "该链接长期有效，拿到链接的人可在配对有效期内连接你的桌面端。",
-			revokeBtn:         "撤销长期链接",
-			confirmDisconnect: "撤销后旧链接将立即失效，已连接设备也会断开。确定继续吗？",
-			confirmVendor:     "撤销后，旧链接不能再配对；已配对设备保持连接。",
-			confirmAction:     "撤销并生成新链接",
-			revokedToast:      "旧链接已撤销，可重新复制新链接。",
-			revokedReset:      "持久链接已重置",
-		},
-		{
-			code:              "en",
-			relayHint:         "Connecting to relay…",
-			countdownHint:     "Pairing code and QR refresh in 120s; once paired, you won't need to scan again.",
-			vendorLifetime:    "The QR refreshes after expiry or use. Copied links stay valid until revoked.",
-			persistentHint:    "Reusable links can pair new devices until revoked here. Paired devices stay connected.",
-			persistentWinHint: "This link stays valid; anyone with it can connect during the pairing window.",
-			revokeBtn:         "Revoke persistent link",
-			confirmDisconnect: "Revoking invalidates the current link immediately and disconnects paired devices. Continue?",
-			confirmVendor:     "The old link will stop pairing new devices. Paired devices stay connected.",
-			confirmAction:     "Revoke and replace link",
-			revokedToast:      "Old link revoked. You can copy the replacement link.",
-			revokedReset:      "Persistent link reset",
-		},
-	} {
-		t.Run(locale.code, func(t *testing.T) {
-			i18n.SetLocale(locale.code)
-			revokedCalls := 0
-			r := &RemoteAccess{
-				Enabled:               true,
-				Mode:                  "relay",
-				RelayHost:             "relay.whaleisle.example",
-				RelayConnecting:       true,
-				PairingURL:            "https://whaleisle.example/pair/xyz",
-				PairingRefreshSeconds: 120,
-				PersistentLink:        true,
-				OnCopyLink:            func() {},
-				OnRefreshPairing:      func() {},
-				OnRevokeLink:          func() { revokedCalls++ },
-			}
-			m := Model{
-				Desktop:      &DesktopAccess{},
-				RemoteActive: true,
-				Remote:       r,
-			}
-			tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { View(c, m) }) }, 1000, 900)
-			tt.Frame()
-
-			for _, expected := range []string{
-				locale.relayHint,
-				locale.countdownHint,
-				locale.vendorLifetime,
-				locale.persistentHint,
-				locale.persistentWinHint,
-				locale.revokeBtn,
-			} {
-				if !tt.HasText(expected) {
-					t.Fatalf("[%s] missing text %q in %v", locale.code, expected, tt.Texts())
-				}
-			}
-			assertInteractiveCursors(t, "remote-"+locale.code, tt)
-
-			// Click revoke button to open confirmation flow.
-			if err := tt.Click(locale.revokeBtn); err != nil {
-				t.Fatalf("[%s] click revoke button: %v", locale.code, err)
-			}
-			tt.Frame()
-			if !tt.HasText(locale.confirmDisconnect) || !tt.HasText(locale.confirmVendor) {
-				t.Fatalf("[%s] missing revoke confirmation copy in %v", locale.code, tt.Texts())
-			}
-			assertInteractiveCursors(t, "remote-confirm-"+locale.code, tt)
-
-			// Confirm revocation.
-			if err := tt.Click(locale.confirmAction); err != nil {
-				t.Fatalf("[%s] click confirm action: %v", locale.code, err)
-			}
-			tt.Frame()
-			if revokedCalls != 1 {
-				t.Fatalf("[%s] revokedCalls=%d want 1", locale.code, revokedCalls)
-			}
-			if !tt.HasText(locale.revokedToast) || !tt.HasText(locale.revokedReset) {
-				t.Fatalf("[%s] missing link revoked feedback in %v", locale.code, tt.Texts())
-			}
 		})
 	}
 }

@@ -153,7 +153,6 @@ func (s *mainState) openWhaleFromSidebar(win *mygo.Window) {
 			s.whaleOpenErr = ""
 			s.resumePendingSession = ""
 			s.mu.Unlock()
-			s.revokePhoneGit()
 			_, whaleName, whaleHome := svc.WhalePersistedInfo()
 			sessions.EnsureSessionPresentation(sid, "dsh-whale:assistant", whaleName, whaleHome)
 			// If this exact ID previously failed with session/not-found, clear
@@ -449,7 +448,6 @@ func (d mainAssistantDeps) asstHostDeps() assistantctl.HostDeps {
 			d.s.mu.Unlock()
 			d.s.submitComposer(w, sessions, draft, sid, cwd, false, hostGen)
 		},
-		RevokePhoneGit:        d.s.revokePhoneGit,
 		NotifyUser:            func(win any, text string) { w, _ := win.(*mygo.Window); d.s.notifyUser(w, text) },
 		OpenWebViewHostPlugin: d.s.openWebViewHostPlugin,
 		MarkWebViewOpen: func() {

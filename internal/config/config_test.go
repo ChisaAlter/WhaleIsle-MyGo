@@ -24,12 +24,6 @@ func TestDefaultsMatchReferenceDefaults(t *testing.T) {
 	if d.Host != "127.0.0.1" || d.Port != 3080 || d.Theme != DefaultTheme || d.Locale != "zh" {
 		t.Fatalf("core defaults drifted: %+v", d)
 	}
-	if d.RemotePort != 6767 || d.RemoteMode != "relay" || d.RemoteBindAddress != "127.0.0.1" {
-		t.Fatalf("remote defaults drifted: %+v", d)
-	}
-	if d.RemoteRelayUseTls || d.RemoteRelayUrl != "" || d.RemoteRelayEndpoint != "" || d.RemoteAppBaseUrl != "" {
-		t.Fatalf("relay defaults drifted: %+v", d)
-	}
 	if !d.CloseToTray || d.OpenAtLogin || d.OpenDevTools {
 		t.Fatalf("window defaults drifted: %+v", d)
 	}
@@ -64,9 +58,6 @@ func TestAbsentKeysKeepDefaults(t *testing.T) {
 	if c.HarnessRestartMaxAttempts != 3 || c.HarnessRestartBaseDelayMs != 1000 {
 		t.Fatalf("absent harness keys lost defaults: %+v", c)
 	}
-	if c.RemotePort != 6767 || c.RemoteMode != "relay" {
-		t.Fatalf("absent remote keys lost defaults: %+v", c)
-	}
 	if c.HarnessAutoRestart || c.WhaleAssistantEnabled {
 		t.Fatalf("explicit false not honored: %+v", c)
 	}
@@ -91,7 +82,7 @@ func TestUpdateKeepsUnknownKeys(t *testing.T) {
 	if err := s.Update(func(c *Config) {
 		c.Workspace = "/src/app"
 		c.Theme = "midnight"
-		c.RemotePort = 7000
+		c.SidebarWidth = 300
 		c.DisabledPlugins = []string{" dsh-im ", "", "dshbot", "dsh-im"}
 	}); err != nil {
 		t.Fatal(err)
@@ -107,7 +98,7 @@ func TestUpdateKeepsUnknownKeys(t *testing.T) {
 	if raw["workspace"] != "/src/app" || raw["port"] != float64(4000) {
 		t.Fatalf("known keys not written: %v", raw)
 	}
-	if raw["theme"] != "midnight" || raw["remotePort"] != float64(7000) {
+	if raw["theme"] != "midnight" || raw["goSidebarWidth"] != float64(300) {
 		t.Fatalf("new fields not written: %v", raw)
 	}
 	// pet / live2dPet / pluginRecovery ride along byte-for-byte.
@@ -193,11 +184,6 @@ func TestNormalizeClamps(t *testing.T) {
 		Port:                      70000,
 		Theme:                     "bad theme!",
 		Locale:                    "fr",
-		RemotePort:                80,
-		RemoteMode:                "ssh",
-		RemoteBindAddress:         "999.1.1.1",
-		RemoteRelayUrl:            "https://relay.example.com/base",
-		RemoteAppBaseUrl:          "http://192.168.1.5:3389/dshd",
 		HarnessRestartMaxAttempts: 99,
 		HarnessRestartBaseDelayMs: 10,
 		DownloadRoute:             "gitee",
@@ -207,15 +193,6 @@ func TestNormalizeClamps(t *testing.T) {
 	})
 	if c.Port != d.Port || c.Theme != d.Theme || c.Locale != d.Locale {
 		t.Fatalf("core clamp failed: %+v", c)
-	}
-	if c.RemotePort != d.RemotePort || c.RemoteMode != "relay" || c.RemoteBindAddress != d.RemoteBindAddress {
-		t.Fatalf("remote clamp failed: %+v", c)
-	}
-	if c.RemoteRelayUrl != "relay.example.com:443" || c.RemoteRelayEndpoint != "relay.example.com:443" || c.RemoteRelayUseTls {
-		t.Fatalf("relay resolution failed: %+v", c)
-	}
-	if c.RemoteAppBaseUrl != "" {
-		t.Fatalf("private-LAN app base URL must collapse to empty: %q", c.RemoteAppBaseUrl)
 	}
 	if c.HarnessRestartMaxAttempts != 3 || c.HarnessRestartBaseDelayMs != 1000 {
 		t.Fatalf("harness clamp failed: %+v", c)
@@ -240,26 +217,12 @@ func TestNormalizeKeepsValidValues(t *testing.T) {
 		Port:                      5000,
 		Theme:                     "midnight.blue",
 		Locale:                    "en",
-		RemotePort:                7700,
-		RemoteMode:                "lan",
-		RemoteBindAddress:         "0.0.0.0",
-		RemoteRelayUrl:            "relay.example.com",
-		RemoteAppBaseUrl:          "https://app.example.com/dshd/",
 		HarnessRestartMaxAttempts: 5,
 		HarnessRestartBaseDelayMs: 2000,
 		DownloadRoute:             "github",
 	})
 	if c.Port != 5000 || c.Theme != "midnight.blue" || c.Locale != "en" {
 		t.Fatalf("core values rewritten: %+v", c)
-	}
-	if c.RemotePort != 7700 || c.RemoteMode != "lan" || c.RemoteBindAddress != "0.0.0.0" {
-		t.Fatalf("remote values rewritten: %+v", c)
-	}
-	if c.RemoteRelayEndpoint != "relay.example.com:443" || c.RemoteRelayUrl != "relay.example.com:443" {
-		t.Fatalf("relay endpoint not normalized: %+v", c)
-	}
-	if c.RemoteAppBaseUrl != "https://app.example.com/dshd" {
-		t.Fatalf("app base URL not normalized: %q", c.RemoteAppBaseUrl)
 	}
 	if c.HarnessRestartMaxAttempts != 5 || c.HarnessRestartBaseDelayMs != 2000 || c.DownloadRoute != "github" {
 		t.Fatalf("launcher/harness values rewritten: %+v", c)
@@ -274,13 +237,12 @@ func TestUpdateClampsOnWrite(t *testing.T) {
 	}
 	if err := s.Update(func(c *Config) {
 		c.Port = -1
-		c.RemotePort = 100
 		c.DownloadRoute = "gitee"
 	}); err != nil {
 		t.Fatal(err)
 	}
 	c := s.Get()
-	if c.Port != Defaults().Port || c.RemotePort != Defaults().RemotePort || c.DownloadRoute != "cnb" {
+	if c.Port != Defaults().Port || c.DownloadRoute != "cnb" {
 		t.Fatalf("clamp not applied on update: %+v", c)
 	}
 }
@@ -380,25 +342,6 @@ func TestUpdateFailedWriteLeavesStateUnchanged(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Fatalf("temp file was not cleaned up: %v", entries)
-	}
-}
-
-func TestNormalizeRemoteModeCollapsesToRelay(t *testing.T) {
-	// Native normalizeRemoteConfig keeps only "lan"; everything else is the
-	// relay transport (reference/electron/src/main/config.js:235). A stale
-	// "ssh" (remote workspaces, not the gateway) must not survive.
-	for _, tc := range []struct{ in, want string }{
-		{"lan", "lan"},
-		{"relay", "relay"},
-		{"ssh", "relay"},
-		{"garbage", "relay"},
-		{"", "relay"},
-		{"LAN", "relay"},
-		{" relay ", "relay"},
-	} {
-		if got := normalize(Config{RemoteMode: tc.in}).RemoteMode; got != tc.want {
-			t.Errorf("normalize(RemoteMode=%q) = %q, want %q", tc.in, got, tc.want)
-		}
 	}
 }
 

@@ -18,7 +18,7 @@ func fullRailModel() Model {
 		Appearance: &AppearanceAccess{}, Interface: &InterfaceAccess{}, Conversation: &ConversationAccess{},
 		Models: &ModelsAccess{}, AgentPresets: &AgentPresetsAccess{}, Skills: &SkillsAccess{}, MCP: &MCPAccess{}, Plugins: &PluginsAccess{},
 		Features: &FeaturesAccess{}, Pet: new(pet.Companion), About: &AboutAccess{},
-		OnOpenMarket: func() {}, OnOpenRemote: func() {}, OnOpenUsage: func() {}, OnSelectVoice: func() {}, OnSelectDeepSeekAPIs: func() {},
+		OnOpenMarket: func() {}, OnOpenUsage: func() {}, OnSelectVoice: func() {}, OnSelectDeepSeekAPIs: func() {},
 		OnClose: func() {},
 	}
 }
@@ -35,7 +35,7 @@ func TestSettingsRailIsGroupedLikeTheInstalledBuild(t *testing.T) {
 		{"账户", []SectionID{SectionUsageStats}},
 		{"通用", []SectionID{SectionGeneral, SectionAppearance, SectionInterface, SectionConversation}},
 		{"智能体", []SectionID{SectionModels, SectionAgentPresets, SectionSkills, SectionMCP, SectionPlugins, SectionMarket}},
-		{"功能", []SectionID{SectionFeatures, SectionVoice, SectionDeepSeekAPIs, SectionPet, SectionRemote}},
+		{"功能", []SectionID{SectionFeatures, SectionVoice, SectionDeepSeekAPIs, SectionPet}},
 		{"其他", []SectionID{SectionAbout}},
 	}
 	groups := navigationGroups(fullRailModel(), store.ViewState{})
@@ -52,7 +52,7 @@ func TestSettingsRailIsGroupedLikeTheInstalledBuild(t *testing.T) {
 			}
 		}
 	}
-	labels := map[SectionID]string{SectionRemote: "手机远程", SectionUsageStats: "用量与费用", SectionConversation: "对话", SectionFeatures: "内置功能"}
+	labels := map[SectionID]string{SectionUsageStats: "用量与费用", SectionConversation: "对话", SectionFeatures: "内置功能"}
 	for id, label := range labels {
 		if got := sectionLabel(id); got != label {
 			t.Errorf("label %s = %q, want %q", id, got, label)
@@ -115,7 +115,7 @@ func TestSettingsSearchListsRowsAndTheEmptyState(t *testing.T) {
 		}
 	}
 	// The rail keeps every group while searching, and the clear button empties the box.
-	if !tt.HasText("智能体") || !tt.HasText("手机远程") {
+	if !tt.HasText("智能体") || !tt.HasText("内置功能") {
 		t.Fatalf("rail was filtered: %v", tt.Texts())
 	}
 	tt.Key(ui.Cmd, ui.KeyA)

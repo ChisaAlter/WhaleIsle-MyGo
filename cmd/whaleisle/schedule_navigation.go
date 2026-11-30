@@ -70,7 +70,6 @@ func (s *mainState) openScheduleSession(row schedstore.Entry) {
 	if _, available := scheduleSessionLinks(sessions.Published().Value)[row.SessionID]; !available {
 		return
 	}
-	s.revokePhoneGit()
 	sessions.Select(row.SessionID)
 	sessions.FollowSelected(context.Background())
 	s.navigateMainRoute(routeConversation)

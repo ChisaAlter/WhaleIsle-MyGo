@@ -4,8 +4,7 @@
 // The Electron shell (reference/electron/src/main/config.js, writeCredentials)
 // persists exactly these keys:
 //
-//	{"apiKey", "baseUrl", "githubToken", "remoteToken", "remoteRelayToken",
-//	 "remoteDevices"}
+//	{"apiKey", "baseUrl", "githubToken"}
 //
 // When the OS keychain is available it wraps them in a safeStorage envelope:
 //
@@ -66,20 +65,12 @@ const (
 	tagSize   = 16
 )
 
-// RemoteDevice is one paired phone/LAN device. The Electron shell treats the
-// entries as opaque objects (id, name, token, createdAt, lastSeenAt,
-// revokedAt, ...); they are carried through unchanged.
-type RemoteDevice map[string]any
-
 // Credentials holds the exact fields the Electron shell writes to
 // credentials.json (config.js saveConfig / writeCredentials).
 type Credentials struct {
-	APIKey           string         `json:"apiKey"`
-	BaseURL          string         `json:"baseUrl"`
-	GithubToken      string         `json:"githubToken"`
-	RemoteToken      string         `json:"remoteToken"`
-	RemoteRelayToken string         `json:"remoteRelayToken"`
-	RemoteDevices    []RemoteDevice `json:"remoteDevices"`
+	APIKey      string `json:"apiKey"`
+	BaseURL     string `json:"baseUrl"`
+	GithubToken string `json:"githubToken"`
 }
 
 type envelope struct {
@@ -223,13 +214,10 @@ func decodeCredentialsRaw(data []byte) (map[string]json.RawMessage, Credentials,
 	return raw, creds, nil
 }
 
-var modeledCredentialKeys = [6]string{
+var modeledCredentialKeys = [3]string{
 	"apiKey",
 	"baseUrl",
 	"githubToken",
-	"remoteToken",
-	"remoteRelayToken",
-	"remoteDevices",
 }
 
 func cloneRawMap(src map[string]json.RawMessage) map[string]json.RawMessage {

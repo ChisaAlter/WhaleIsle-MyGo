@@ -68,12 +68,13 @@ func TestSavePreservesUnknownTopLevelAndNestedFields(t *testing.T) {
 	if err := json.Unmarshal(raw["unknownNestedObj"], &nested); err != nil || nested.A != 1 || !nested.Deep.Flag {
 		t.Fatalf("lost unknownNestedObj: %s (%v)", raw["unknownNestedObj"], err)
 	}
-	if len(creds.RemoteDevices) != 1 {
-		t.Fatalf("unexpected remoteDevices: %+v", creds.RemoteDevices)
+	var devices []struct {
+		ID         string         `json:"id"`
+		Name       string         `json:"name"`
+		NestedMeta map[string]any `json:"nestedMeta"`
 	}
-	meta, _ := creds.RemoteDevices[0]["nestedMeta"].(map[string]any)
-	if meta["fw"] != float64(2) {
-		t.Fatalf("lost nestedMeta inside remoteDevice: %+v", creds.RemoteDevices[0])
+	if err := json.Unmarshal(raw["remoteDevices"], &devices); err != nil || len(devices) != 1 || devices[0].NestedMeta["fw"] != float64(2) {
+		t.Fatalf("legacy device data lost: %s (%v)", raw["remoteDevices"], err)
 	}
 }
 

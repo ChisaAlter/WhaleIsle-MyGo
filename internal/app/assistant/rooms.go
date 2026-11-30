@@ -313,7 +313,6 @@ func (s *Service) openCreatedRoom(ep harness.Endpoint, client *dsh.Client, curre
 			s.mu.Unlock()
 			if valid && err == nil && live() {
 				asst.SetSessionID(sid)
-				host.RevokePhoneGit()
 				sessions.Select(sid)
 				s.assistantRoomCreator.Suspend()
 				s.SetOpen(false)
@@ -577,7 +576,6 @@ func (s *Service) RoomRuntimeModel(ep harness.Endpoint, id string) assistantui.R
 					}
 					reader.FinishOpen(ticket, openErr)
 					if openErr == nil {
-						host.RevokePhoneGit()
 						s.assistantRoomCreator.Suspend()
 						s.assistantRoomEditor.Suspend()
 						reader.Suspend()

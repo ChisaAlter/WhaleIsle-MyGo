@@ -35,7 +35,6 @@ const (
 	KeyCmdTemplateUpdatedForFutureCopies         = "cmd.template_updated_for_future_copies"
 	KeyCmdRemovedFromThisBotTemplateRetained     = "cmd.removed_from_this_bot_template_retained"
 	KeyCmdExportInstallationHistory              = "cmd.export_installation_history"
-	KeyCmdPhoneRemoteSettingWasNotSavedRetry     = "cmd.phone_remote_setting_was_not_saved_retry"
 	KeyCmdWhaleAssistantIsDisabled               = "cmd.whale_assistant_is_disabled"
 	KeyCmdHostOffline2                           = "cmd.host_offline_2"
 	KeyCmdConnectionChanged                      = "cmd.connection_changed"
@@ -58,9 +57,7 @@ const (
 	KeyCmdLookFailedCheckTheVisionModel          = "cmd.look_failed_check_the_vision_model"
 	KeyCmdHostOfflineReopenAfterConnecting       = "cmd.host_offline_reopen_after_connecting"
 	KeyCmdGatewaySettingsSavedApplying           = "cmd.gateway_settings_saved_applying"
-	KeyCmdPhonePrReview                          = "cmd.phone_pr_review"
 	KeyCmdWorking                                = "cmd.working"
-	KeyCmdPhoneRequestedAPrReviewAndConfirm      = "cmd.phone_requested_a_pr_review_and_confirm"
 	KeyCmdCommitPushMayAlreadyBeCompleteCanc     = "cmd.commit_push_may_already_be_complete_canc"
 	KeyCmdPrTitle                                = "cmd.pr_title"
 	KeyCmdPrBody                                 = "cmd.pr_body"
@@ -215,7 +212,6 @@ const (
 	KeyCmdDescribeTheTaskInTheConversationTheAg  = "cmd.describe_the_task_in_the_conversation_the_ag"
 	KeyCmdEnableDshIm                            = "cmd.enable_dsh_im"
 	KeyCmdDshImEnabledRestartTheAppIfThePageS    = "cmd.dsh_im_enabled_restart_the_app_if_the_page_s"
-	KeyCmdRemoteWorkspace                        = "cmd.remote_workspace"
 	KeyCmdOpenTheDownloadPage                    = "cmd.open_the_download_page"
 	KeyCmdAutoAllowTools                         = "cmd.auto_allow_tools"
 	KeyCmdCouldNotOpenInstalledApps              = "cmd.could_not_open_installed_apps"
@@ -357,7 +353,6 @@ func init() {
 	Register(KeyCmdTemplateUpdatedForFutureCopies, "已更新库模板；已有 Bot 副本不变", "Template updated for future copies")
 	Register(KeyCmdRemovedFromThisBotTemplateRetained, "已从本 Bot 移除；可从库重新添加", "Removed from this Bot; template retained")
 	Register(KeyCmdExportInstallationHistory, "导出安装历史", "Export installation history")
-	Register(KeyCmdPhoneRemoteSettingWasNotSavedRetry, "手机 Remote 设置未保存，请重试。", "Phone Remote setting was not saved; retry.")
 	Register(KeyCmdWhaleAssistantIsDisabled, "请先在助手设置启用鲸鱼娘", "Whale assistant is disabled")
 	Register(KeyCmdHostOffline2, "Host 未连接，请稍后重试", "Host offline")
 	Register(KeyCmdConnectionChanged, "Host 或插件已变化，请重试", "Connection changed")
@@ -380,9 +375,7 @@ func init() {
 	Register(KeyCmdLookFailedCheckTheVisionModel, "看看失败，请检查视觉模型后重试", "Look failed; check the vision model")
 	Register(KeyCmdHostOfflineReopenAfterConnecting, "Host 未连接。恢复后重新点聊聊。", "Host offline; reopen after connecting.")
 	Register(KeyCmdGatewaySettingsSavedApplying, "网关设置已保存，正在应用", "Gateway settings saved; applying")
-	Register(KeyCmdPhonePrReview, "手机 PR 审阅", "Phone PR review")
 	Register(KeyCmdWorking, "处理中", "Working…")
-	Register(KeyCmdPhoneRequestedAPrReviewAndConfirm, "手机请求创建 PR；请在本窗口核对并确认", "Phone requested a PR; review and confirm here")
 	Register(KeyCmdCommitPushMayAlreadyBeCompleteCanc, "手机上的提交/推送可能已完成。取消不会撤销这些操作；手机只重试剩余 PR。", "Commit/push may already be complete. Cancel does not undo them; the phone retains the remaining PR step.")
 	Register(KeyCmdPrTitle, "PR 标题", "PR title")
 	Register(KeyCmdPrBody, "PR 正文", "PR body")
@@ -537,7 +530,6 @@ func init() {
 	Register(KeyCmdDescribeTheTaskInTheConversationTheAg, "在会话中描述要定时的任务，Agent 会创建并显示在此页。", "Describe the task in the conversation; the agent creates it and it appears here.")
 	Register(KeyCmdEnableDshIm, "启用 dsh-im", "Enable dsh-im")
 	Register(KeyCmdDshImEnabledRestartTheAppIfThePageS, "已启用 dsh-im 插件；若页面仍为空请重启应用", "dsh-im enabled; restart the app if the page stays empty")
-	Register(KeyCmdRemoteWorkspace, "远程工作区", "Remote workspace")
 	Register(KeyCmdOpenTheDownloadPage, "打开下载页", "Open the download page")
 	Register(KeyCmdAutoAllowTools, "自动允许工具", "Auto-allow tools")
 	Register(KeyCmdCouldNotOpenInstalledApps, "无法打开已安装应用", "Could not open Installed apps")

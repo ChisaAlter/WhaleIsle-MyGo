@@ -82,7 +82,6 @@ func main() {
 	promptFlow := flag.Bool("prompt-flow", false, "exercise real Host/Go Store with an owned deterministic loopback model; no external model API")
 	queueIdle := flag.Bool("queue-idle", false, "exercise queue movement and idle release through the real Host and Go Store")
 	dshbotFlow := flag.Bool("dshbot-flow", false, "exercise retained dshbot contacts and rooms on the staged Host with a loopback model")
-	phoneFlow := flag.Bool("phone-flow", false, "exercise an owned local relay, native remote bridge and headless phone browser; requires WHALEISLE_PHONE_TOOLS and WHALEISLE_PHONE_CHROME")
 	whaleTasks := flag.Bool("whale-tasks", false, "exercise native background reading tasks with a local model, cancellation and restart")
 	proactiveFlow := flag.Bool("proactive-flow", false, "exercise native proactive task execution, schedules and recovery with the real Host and local model")
 	acpFlow := flag.Bool("acp-flow", false, "exercise staged T3 ACP with an owned JSONL subprocess; no external agents or model calls")
@@ -99,16 +98,16 @@ func main() {
 	r := report{Started: started.UTC().Format(time.RFC3339)}
 	var err error
 	if *realFlow || *realPreflight || *realSecret != "" || *realLedger != "" {
-		if *promptFlow || *queueIdle || *dshbotFlow || *phoneFlow || *whaleTasks || *proactiveFlow || *acpFlow || *contributionsOnly || *resumeRun != "" {
+		if *promptFlow || *queueIdle || *dshbotFlow || *whaleTasks || *proactiveFlow || *acpFlow || *contributionsOnly || *resumeRun != "" {
 			err = errors.New("real model modes require their own fresh isolated run")
 		} else {
 			err = runRealModelFlow(*stage, *base, *realSecret, *realLedger, *realFlow, *realPreflight, &r)
 		}
-	} else if *promptFlow || *queueIdle || *dshbotFlow || *phoneFlow || *whaleTasks || *proactiveFlow || *acpFlow {
-		if *resumeRun != "" || *contributionsOnly || *dshbotFlow && (*promptFlow || *queueIdle) || *phoneFlow && (*promptFlow || *queueIdle || *dshbotFlow) || *whaleTasks && (*promptFlow || *queueIdle || *dshbotFlow || *phoneFlow) || *proactiveFlow && (*promptFlow || *queueIdle || *dshbotFlow || *phoneFlow || *whaleTasks) || *acpFlow && (*promptFlow || *queueIdle || *dshbotFlow || *phoneFlow || *whaleTasks || *proactiveFlow) {
+	} else if *promptFlow || *queueIdle || *dshbotFlow || *whaleTasks || *proactiveFlow || *acpFlow {
+		if *resumeRun != "" || *contributionsOnly || *dshbotFlow && (*promptFlow || *queueIdle) || *whaleTasks && (*promptFlow || *queueIdle || *dshbotFlow) || *proactiveFlow && (*promptFlow || *queueIdle || *dshbotFlow || *whaleTasks) || *acpFlow && (*promptFlow || *queueIdle || *dshbotFlow || *whaleTasks || *proactiveFlow) {
 			err = errors.New("prompt-flow requires its own fresh isolated run")
 		} else {
-			err = runPromptFlow(*stage, *base, &r, *queueIdle, *dshbotFlow, *phoneFlow, *whaleTasks, *proactiveFlow, *acpFlow)
+			err = runPromptFlow(*stage, *base, &r, *queueIdle, *dshbotFlow, *whaleTasks, *proactiveFlow, *acpFlow)
 		}
 	} else {
 		err = run(*stage, *base, *resumeRun, *contributionsOnly, &r)
@@ -117,7 +116,7 @@ func main() {
 		if *realFlow || *realPreflight || *realSecret != "" || *realLedger != "" {
 			r.Failure = "controlled real-model check stopped; see bounded check and guard audit codes"
 			r.Checks = append(r.Checks, check{Name: "run", FailureClass: "controlled-real-model", Detail: safeRealFailure(err)})
-		} else if *promptFlow || *queueIdle || *dshbotFlow || *phoneFlow || *whaleTasks || *proactiveFlow || *acpFlow {
+		} else if *promptFlow || *queueIdle || *dshbotFlow || *whaleTasks || *proactiveFlow || *acpFlow {
 			r.Failure = err.Error()
 			r.Checks = append(r.Checks, check{Name: "run", FailureClass: "owned-prompt-flow"})
 		} else {

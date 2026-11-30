@@ -46,7 +46,6 @@ pet-render-assets/
 .qwen/
 .claude/
 .codex/
-internal/desktop/phoneremote/.wrangler/
 
 # Editor state, never shared.
 .vscode/

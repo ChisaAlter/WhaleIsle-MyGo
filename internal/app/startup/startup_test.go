@@ -184,7 +184,7 @@ func TestTierCStartsAfterIdle(t *testing.T) {
 	tr.Reach(1, WorkbenchReady)
 	eventually(t, "idle start", func() bool { return ran.Load() == 1 })
 	var late atomic.Int32
-	s.Deferred("phone.gateway", func() { late.Add(1) })
+	s.Deferred("ssh.tunnel", func() { late.Add(1) })
 	eventually(t, "late registration after idle", func() bool { return late.Load() == 1 })
 }
 

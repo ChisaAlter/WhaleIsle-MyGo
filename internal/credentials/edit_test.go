@@ -35,19 +35,22 @@ func TestCredentialEditorMergesOnlyChangedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := peer.Update(func(c *Credentials) { c.GithubToken = "peer-github"; c.RemoteDevices[0]["name"] = "changed-phone" }); err != nil {
+	if err := peer.Update(func(c *Credentials) { c.GithubToken = "peer-github" }); err != nil {
 		t.Fatal(err)
 	}
 	got, err := editor.CommitFields(edited)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.APIKey != "new" || got.GithubToken != "peer-github" || got.RemoteDevices[0]["name"] != "changed-phone" {
+	if got.APIKey != "new" || got.GithubToken != "peer-github" {
 		t.Fatal("editor overwrote independent peer changes")
 	}
 	raw, _, err := loadRawUnlocked(dir)
 	if err != nil || string(raw["future"]) != `{"kept":true}` {
 		t.Fatal("unknown namespace lost", err)
+	}
+	if string(raw["remoteDevices"]) != `[{"id":"phone","future":42}]` {
+		t.Fatalf("legacy device data lost: %s", raw["remoteDevices"])
 	}
 	if editor.Fields().GithubToken != "peer-github" {
 		t.Fatal("committed baseline did not advance")

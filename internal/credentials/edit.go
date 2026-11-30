@@ -7,18 +7,16 @@ import (
 	"strings"
 )
 
-// Fields is the desktop credential editor's complete write surface. Device
-// registrations and encrypted namespaces remain with their existing owners.
+// Fields is the desktop credential editor's complete write surface.
+// Encrypted namespaces remain with their existing owners.
 type Fields struct {
-	APIKey           string
-	BaseURL          string
-	GithubToken      string
-	RemoteToken      string
-	RemoteRelayToken string
+	APIKey      string
+	BaseURL     string
+	GithubToken string
 }
 
 func fieldsOf(c Credentials) Fields {
-	return Fields{c.APIKey, c.BaseURL, c.GithubToken, c.RemoteToken, c.RemoteRelayToken}
+	return Fields{c.APIKey, c.BaseURL, c.GithubToken}
 }
 
 // Fields returns the values at the editor's last successful load or commit.
@@ -60,8 +58,6 @@ func (s *Store) CommitFields(edited Fields) (Credentials, error) {
 			{"apiKey", base.APIKey, edited.APIKey, &committed.APIKey},
 			{"baseUrl", base.BaseURL, edited.BaseURL, &committed.BaseURL},
 			{"githubToken", base.GithubToken, edited.GithubToken, &committed.GithubToken},
-			{"remoteToken", base.RemoteToken, edited.RemoteToken, &committed.RemoteToken},
-			{"remoteRelayToken", base.RemoteRelayToken, edited.RemoteRelayToken, &committed.RemoteRelayToken},
 		} {
 			if field.edited == field.base {
 				continue
@@ -93,7 +89,7 @@ func (s *Store) CommitFields(edited Fields) (Credentials, error) {
 	}
 	s.mu.Lock()
 	clearRawMap(s.raw)
-	s.creds, s.raw, s.baseline = cloneCredentials(committed), cloneRawMap(rawAfter), baselineAfter
+	s.creds, s.raw, s.baseline = committed, cloneRawMap(rawAfter), baselineAfter
 	s.mu.Unlock()
-	return cloneCredentials(committed), nil
+	return committed, nil
 }

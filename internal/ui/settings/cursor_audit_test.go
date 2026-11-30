@@ -56,10 +56,6 @@ func TestCursorAuditSettings(t *testing.T) {
 			model: Model{AppearanceActive: true, Appearance: &AppearanceAccess{Preferences: &theme.Editor{}, Background: &WallpaperEditor{LowPowerGPU: true}, Theme: &themeMode, LowPowerGPU: true}},
 		},
 		{
-			name:  "remote",
-			model: Model{RemoteActive: true, Remote: &RemoteAccess{Enabled: true, RelayConnecting: true, PairingRefreshSeconds: 180, PairingURL: "https://whaleisle.example/pair/abc", PersistentLink: true, OnRevokeLink: func() {}, OnRefreshPairing: func() {}, OnCopyLink: func() {}}},
-		},
-		{
 			name:  "models",
 			model: Model{ModelsActive: true, Models: &ModelsAccess{Labels: []string{"deepseek-chat", "deepseek-reasoner"}, Selected: &selectedModel}},
 		},

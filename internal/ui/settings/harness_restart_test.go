@@ -161,7 +161,7 @@ func TestSP06DesktopSaveAndProviderWiring(t *testing.T) {
 	if parse < 0 || update < parse || receipt < update || publish < receipt || !strings.Contains(save, "restartPolicy.Apply(c)") {
 		t.Fatal("desktop save does not validate, commit and verify policy in order")
 	}
-	for _, forbidden := range []string{".Start()", ".Stop()", ".Restart()", "startHarness(", "refreshPhoneRemote("} {
+	for _, forbidden := range []string{".Start()", ".Stop()", ".Restart()", "startHarness("} {
 		if strings.Contains(save, forbidden) {
 			t.Fatalf("save invokes forbidden lifecycle/network action %s", forbidden)
 		}

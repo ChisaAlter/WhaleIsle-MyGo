@@ -5,11 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/desktop/phoneremote"
 	remotestore "whaleisle/internal/store/remote"
 )
 
@@ -79,22 +77,4 @@ func TestRemoteFilesSnapshot(t *testing.T) {
 		})
 	}, 640, 260)
 	saveSurfaceSnapshot(t, tt, "surface-remote-files.png")
-}
-
-// TestRemotePairingSnapshot renders the pairing steps for
-// evidence/after/surface-pairing.png.
-func TestRemotePairingSnapshot(t *testing.T) {
-	runtime := phoneremote.RuntimeState{
-		Status:         "ready",
-		Listening:      true,
-		RelayConnected: true,
-		PairingURL:     "https://connect.example.invalid/pair/abc",
-		ExpiresAt:      time.Now().Add(30 * time.Minute),
-	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).FillWidth().MinWidth(0).Padding(16).Gap(10).Children(func() {
-			pairingSteps(c, runtime, "ready", false, c.Theme().Text, c.Theme().TextMuted, c.Theme().Accent)
-		})
-	}, 720, 160)
-	saveSurfaceSnapshot(t, tt, "surface-pairing.png")
 }
