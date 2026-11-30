@@ -164,9 +164,13 @@ func TestRealHostTerminalLifecycle(t *testing.T) {
 		deadline := time.Now().Add(12 * time.Second)
 		for time.Now().Before(deadline) {
 			tt.Frame()
-			v := store.Snapshot(session)
-			if v.Error != "" {
-				t.Fatalf("%s: %s", what, v.Error)
+			ver := store.Snapshot(session)
+			if ver == nil {
+				continue
+			}
+			v := ver.Value
+			if v.Error != nil {
+				t.Fatalf("%s: %s", what, v.Error.SentenceText())
 			}
 			if condition(v) {
 				return
@@ -175,7 +179,7 @@ func TestRealHostTerminalLifecycle(t *testing.T) {
 		}
 		t.Fatalf("%s timed out", what)
 	}
-	owner := store.Snapshot(session).Owner
+	owner := store.Snapshot(session).Value.Owner
 	store.Refresh(owner, session)
 	wait("empty list", func(v hostterminal.View) bool { return !v.Busy && len(v.Items) == 0 })
 	store.DiscoverShells(owner, session)
@@ -193,7 +197,7 @@ func TestRealHostTerminalLifecycle(t *testing.T) {
 	store.SelectShell(owner, session, shells.Items[0].Path)
 	store.Create(owner, session)
 	wait("create and native snapshot", func(v hostterminal.View) bool { return v.Writable && h.terminal != nil })
-	id := store.Snapshot(session).ActiveID
+	id := store.Snapshot(session).Value.ActiveID
 	h.terminal.Send([]byte("echo WHALEISLE_HOST_SENTINEL\r"))
 	wait("host sentinel", func(v hostterminal.View) bool {
 		return strings.Contains("\n"+strings.ReplaceAll(h.terminal.Text(), "\r", "")+"\n", "\nWHALEISLE_HOST_SENTINEL\n")
@@ -207,10 +211,10 @@ func TestRealHostTerminalLifecycle(t *testing.T) {
 	// A second pane displaying the same retained process takes input control,
 	// while the first remains an output-only view. No second shell is created.
 	secondStore := store.Occurrence("side", "", session)
-	secondOwner := secondStore.Snapshot(session).Owner
+	secondOwner := secondStore.Snapshot(session).Value.Owner
 	secondStore.Refresh(secondOwner, session)
 	wait("second pane lists existing terminal", func(v hostterminal.View) bool {
-		other := secondStore.Snapshot(session)
+		other := secondStore.Snapshot(session).Value
 		return !other.Busy && len(other.Items) == 1
 	})
 	secondStore.Connect(secondOwner, session, id)
@@ -219,13 +223,13 @@ func TestRealHostTerminalLifecycle(t *testing.T) {
 	secondTester := ui.NewTester(func(c *ui.Context) { HostView(c, secondView, secondStore, session, "light", false) }, 800, 420)
 	wait("second pane takes input control", func(v hostterminal.View) bool {
 		secondTester.Frame()
-		other := secondStore.Snapshot(session)
-		if other.Error != "" {
-			t.Fatal(other.Error)
+		other := secondStore.Snapshot(session).Value
+		if other.Error != nil {
+			t.Fatal(other.Error.SentenceText())
 		}
 		return !v.Writable && other.Writable && secondView.terminal != nil
 	})
-	oldAttachment := store.Snapshot(session).Attachment
+	oldAttachment := store.Snapshot(session).Value.Attachment
 	if _, err := oldAttachment.Write([]byte("echo MUST_NOT_EXECUTE\r")); err == nil {
 		t.Fatal("read-only pane accepted input")
 	}
@@ -250,7 +254,7 @@ func TestRealHostTerminalLifecycle(t *testing.T) {
 	wait("closed identity removed", func(v hostterminal.View) bool { return !v.Busy && len(v.Items) == 0 })
 	store.Create(owner, session)
 	wait("reopen", func(v hostterminal.View) bool { return v.ActiveID != id && v.Writable && h.terminal != nil })
-	reopened := store.Snapshot(session).ActiveID
+	reopened := store.Snapshot(session).Value.ActiveID
 	h.terminal.Send([]byte("echo WHALEISLE_HOST_REOPENED\r"))
 	wait("reopened output", func(v hostterminal.View) bool { return strings.Contains(h.terminal.Text(), "WHALEISLE_HOST_REOPENED") })
 	h.terminal.Send([]byte("exit /b 0\r"))

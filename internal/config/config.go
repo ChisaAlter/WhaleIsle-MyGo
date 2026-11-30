@@ -9,10 +9,9 @@
 // only their shared live2dPet.stats/growth fields via pet_care.go/pet_growth.go;
 // other pet fields remain untouched.
 //
-// Secrets (apiKey, baseUrl, githubToken, remoteToken, remoteRelayToken,
-// remoteDevices) never live in config.json: the Electron shell strips them
-// from the public layer and stores them in credentials.json, which the
-// internal/credentials package handles.
+// Secrets (apiKey, baseUrl, githubToken) never live in config.json: the
+// Electron shell strips them from the public layer and stores them in
+// credentials.json, which the internal/credentials package handles.
 package config
 
 import (
