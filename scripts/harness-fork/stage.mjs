@@ -3,9 +3,8 @@
 // The installed path copies 本体's finished graph, so a stage is whatever that
 // desktop shipped. Here the graph is assembled from the fork build instead, and
 // the same stager, readiness gate and composition contract decide whether the
-// result is a stage at all. Desktop plugins (dsh-whale, dsh-im, the mobile
-// bridge, dshbot) are not harness source and still come from the installed
-// desktop.
+// result is a stage at all. Desktop plugins (dsh-whale, dsh-im and dshbot)
+// are not harness source and still come from the installed desktop.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
@@ -51,7 +50,7 @@ export async function stageFork({fork, tag, dest, node, desktopResources, work =
 
   if (desktopResources) {
     const resourcesVendor = path.join(desktopResources, 'vendor');
-    const carried = fs.readdirSync(resourcesVendor).filter(name => !desktopRecords.has(name));
+    const carried = fs.readdirSync(resourcesVendor).filter(name => !desktopRecords.has(name) && name !== 'dshd-remote');
     for (const name of carried) fs.cpSync(path.join(resourcesVendor, name), path.join(vendor, name), {recursive: true, verbatimSymlinks: true});
     log(`desktop plugins carried from ${resourcesVendor}: ${carried.length} entries`);
     const widened = carryPluginCompatibility(vendor, carried, version);
@@ -145,13 +144,10 @@ export async function probe({dest, timeout = 120000}) {
 }
 
 /** Finish a stage with the parts that are the installed desktop's, not harness source. */
-export async function complete({dest, desktopResources, legacyVendor}) {
-  const {completeInstalledMobile} = await import('../installed-mobile-runtime.mjs');
+export async function complete({dest, legacyVendor}) {
   const {carryDshbot} = await import('../session-runtime-dshbot.mjs');
-  if (!desktopResources) throw new Error('complete needs --desktop-resources: the mobile bridge and dshbot come from the installed desktop, not from the harness fork.');
-  const mobile = await completeInstalledMobile(desktopResources, dest);
   const dshbot = legacyVendor ? await carryDshbot(legacyVendor, dest) : null;
-  return {mobile, dshbot};
+  return {dshbot};
 }
 
 function flag(name) {
@@ -190,8 +186,8 @@ async function main() {
       return;
     }
     if (command === 'complete' && rest.length === 1) {
-      const result = await complete({dest: path.resolve(rest[0]), desktopResources: flag('desktop-resources'), legacyVendor: flag('legacy-vendor')});
-      console.log(JSON.stringify({mobile: result.mobile, dshbot: result.dshbot?.package ?? null}, null, 2));
+      const result = await complete({dest: path.resolve(rest[0]), legacyVendor: flag('legacy-vendor')});
+      console.log(JSON.stringify({dshbot: result.dshbot?.package ?? null}, null, 2));
       return;
     }
     if (command === 'gates' && rest.length === 1) {
@@ -204,7 +200,7 @@ async function main() {
       console.log(result.boot.join('\n'));
       return;
     }
-    throw new Error('Usage: stage.mjs stage <fork tree> [--tag <ref>] [--dest <fresh dir>] [--node <bin>] [--desktop-resources <installed desktop>] | gates <stage> | probe <stage> [--timeout <ms>] | complete <stage> --desktop-resources <installed desktop> [--legacy-vendor <vendor>]');
+    throw new Error('Usage: stage.mjs stage <fork tree> [--tag <ref>] [--dest <fresh dir>] [--node <bin>] [--desktop-resources <installed desktop>] | gates <stage> | probe <stage> [--timeout <ms>] | complete <stage> [--legacy-vendor <vendor>]');
   } catch (error) {
     console.error(`harness stage: ${error.message}`);
     process.exitCode = 1;

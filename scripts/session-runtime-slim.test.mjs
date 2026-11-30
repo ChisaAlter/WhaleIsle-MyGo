@@ -109,7 +109,9 @@ test('slim still refuses a retained instance that hard-depends on a removed engi
   const names = capabilityNames();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-slim-required-dep-'));
   try {
-    const { vendor, harness, instances } = stageVendor(root, [names.officeNative, 'regular-utility']);
+    const { vendor, harness, instances } = stageVendor(root, [names.officeNative, 'regular-utility', names.officeWasm], {
+      assets: { [names.officeWasm]: 'assets/dsoffice.wasm' },
+    });
     const nativeId = instanceIdOf(instances, 0);
     const regularId = instanceIdOf(instances, 1);
     const manifestPath = path.join(harness, '.dsh-runtime-links.json');
@@ -127,8 +129,9 @@ test('slim prunes an optional native engine a retained loader may fall back from
   const names = capabilityNames();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-slim-optional-dep-'));
   try {
-    const { vendor, harness, instances } = stageVendor(root, [names.officeLoader, names.officeNative], {
+    const { vendor, harness, instances } = stageVendor(root, [names.officeLoader, names.officeNative, names.officeWasm], {
       optional: { [names.officeLoader]: { [names.officeNative]: '*' } },
+      assets: { [names.officeWasm]: 'assets/dsoffice.wasm' },
     });
     const loaderId = instanceIdOf(instances, 0);
     const nativeId = instanceIdOf(instances, 1);
@@ -142,6 +145,27 @@ test('slim prunes an optional native engine a retained loader may fall back from
     assert.equal(fs.existsSync(path.join(harness, 'node_modules', names.officeLoader)), true);
     const updated = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     assert.ok(updated.links.every(link => !link.target.includes(nativeId)), JSON.stringify(updated.links));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('slim keeps the native office engine when no usable WASM fallback is installed', async () => {
+  const names = capabilityNames();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-slim-native-only-'));
+  try {
+    const { vendor, harness } = stageVendor(root, [names.officeLoader, names.officeNative, names.speechLoader, names.speechEngine], {
+      optional: { [names.officeLoader]: { [names.officeNative]: '*' } },
+      addons: [names.speechEngine],
+    });
+
+    const result = await applyReleaseSlim(vendor);
+
+    assert.deepEqual(result.removedPackages, []);
+    assert.equal(fs.existsSync(path.join(harness, 'node_modules', names.officeNative)), true);
+    const report = await assertCapabilities(vendor);
+    const office = report.capabilities.find(capability => capability.capability === 'office-to-pdf');
+    assert.equal(office.complete, true, JSON.stringify(office, null, 2));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

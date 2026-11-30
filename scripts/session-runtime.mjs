@@ -7,7 +7,6 @@ import {constants} from 'node:fs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {applyWindowsBackgroundRuntime} from './windows-background-runtime.mjs';
 import {cloneGraph, inventoryGraph, verifyGraph} from './session-runtime-graph.mjs';
-import {recordInstalled, verify as verifyMobile} from './mobile-runtime.mjs';
 import {
   applySessionRuntimeReadiness, readinessProfile,
   bundlePath as readinessBundlePath, recordFile as readinessRecordFile,
@@ -206,9 +205,12 @@ async function inventoryVendor(vendor) {
     for (const entry of await fs.readdir(directory, {withFileTypes: true})) {
       const filename = path.join(directory, entry.name);
       const relative = path.relative(root, filename);
+      if (relative.split(path.sep).join('/') === 'dshd-remote') continue;
       if (entry.isSymbolicLink()) {
         const real = await fs.realpath(filename);
         if (!within(root, real) || within(real, filename)) throw new Error(`External or ancestor runtime link: ${filename}`);
+        const realRelative = path.relative(root, real).split(path.sep).join('/');
+        if (realRelative === 'dshd-remote' || realRelative.startsWith('dshd-remote/')) throw new Error(`Runtime dependency reaches stripped phone runtime: ${filename}`);
         const stat = await fs.stat(real);
         if (!stat.isDirectory() && !stat.isFile()) throw new Error(`Unsupported runtime link: ${filename}`);
         links.push({path: relative, target: path.relative(root, real), directory: stat.isDirectory()});
@@ -321,7 +323,7 @@ export async function cloneStagedSessionRuntime(stageRoot, freshDest) {
   // A release's closure includes its Host manifest. Relocation rewrites that
   // manifest, so publish the new copy's closure after those changes complete.
   if (graph.files.includes('runtime-graph.json')) {
-    const copied = inventoryGraph(vendor, ['runtime-graph.json', 'dshd-remote/debug.log']);
+    const copied = inventoryGraph(vendor, ['runtime-graph.json', 'dshd-remote']);
     await fs.writeFile(path.join(vendor, 'runtime-graph.json'), JSON.stringify({schemaVersion: 1, files: copied.files, links: copied.links}, null, 2) + '\n', {flag: 'wx'});
   }
   return verifyStagedSessionRuntime(vendor);
@@ -420,9 +422,33 @@ export async function applyReleaseSlim(vendorDir) {
     }
   }
 
+  // A native engine is optional only when its loader's required fallback
+  // engine is installed with the asset the fallback needs. Some valid rc.4
+  // inputs carry only the native office engine; slimming it there would turn a
+  // working capability into a loader with no engine at all.
+  const removableNativeEngines = [];
+  for (const pair of capabilityPairs) {
+    const requiredEngines = pair.engines.filter(engine => !engine.optionalNative);
+    let fallbackUsable = requiredEngines.length === 0;
+    for (const engine of requiredEngines) {
+      for (const id of packageToInstances.get(engine.name) ?? []) {
+        if (await engineAssetsPresent(path.join(dshInstancesDir, id), engine.asset)) {
+          fallbackUsable = true;
+          break;
+        }
+      }
+      if (fallbackUsable) break;
+    }
+    if (fallbackUsable) {
+      for (const engine of pair.engines.filter(candidate => candidate.optionalNative)) {
+        removableNativeEngines.push(engine.name);
+      }
+    }
+  }
+
   const instancesToRemove = new Set();
   const identifiedPackages = [];
-  for (const pkgName of optionalNativeEnginesToSlim) {
+  for (const pkgName of removableNativeEngines) {
     const ids = packageToInstances.get(pkgName);
     if (ids) {
       for (const id of ids) instancesToRemove.add(id);
@@ -643,30 +669,15 @@ export async function stageReleaseRuntime(stageRoot, freshDest, {slim = false} =
   const metadata = await verifyStagedSessionRuntime(path.join(source, 'vendor'));
   await fs.mkdir(target);
   const vendor = path.join(target, 'vendor');
-  cloneGraph(path.join(source, 'vendor'), vendor, {exclude: ['runtime-graph.json', 'dshd-remote/debug.log']});
+  cloneGraph(path.join(source, 'vendor'), vendor, {exclude: ['runtime-graph.json', 'dshd-remote']});
   await fs.mkdir(path.join(target, 'node'));
   await fs.copyFile(await fileInside(source, 'node/node.exe'), path.join(target, 'node/node.exe'), constants.COPYFILE_EXCL);
-  const mobile = path.join(vendor, 'dshd-remote');
-  if (!(await fs.stat(path.join(mobile, 'staging-manifest.json')).catch(error => { if (error.code !== 'ENOENT') throw error; }))) {
-    // The original manager's plain-Node fallback expects a nested Harness tree.
-    // The released complete runtime instead owns one exact sibling Host graph.
-    const manager = path.join(mobile, 'src/main/dshd-remote.js');
-    const original = await fs.readFile(manager, 'utf8');
-    const before = "return path.join(__dirname, '..', '..', 'vendor', 'deepseek-harness');";
-    const after = "return path.join(__dirname, '..', '..', '..', 'deepseek-harness');";
-    if (original.split(before).length !== 2) throw Error('Installed mobile manager has no unique supported Harness fallback');
-    const patched = original.replace(before, after);
-    await fs.writeFile(manager, patched);
-    await fs.writeFile(path.join(mobile, 'source-provenance.json'), JSON.stringify({schemaVersion: 1, profile: metadata.cliVersion === '0.2.1-rc.4' ? 'installed-rc4' : 'installed-' + metadata.cliVersion, sourceRoot: path.join(source, 'vendor/dshd-remote'), managerRelocation: {path: 'src/main/dshd-remote.js', baseSHA256: crypto.createHash('sha256').update(original).digest('hex'), outputSHA256: crypto.createHash('sha256').update(patched).digest('hex'), reason: 'Use the same verified Host graph as the desktop rather than an absent nested source-build copy.'}}, null, 2) + '\n', {flag: 'wx'});
-    recordInstalled(mobile);
-  }
-  verifyMobile(mobile);
   if (slim) {
     await applyReleaseSlim(vendor);
   }
   await normalizePackagedCliManifest(path.join(vendor, 'deepseek-harness'));
   await assertCapabilities(vendor);
-  const graph = inventoryGraph(vendor, ['runtime-graph.json', 'dshd-remote/debug.log']);
+  const graph = inventoryGraph(vendor, ['runtime-graph.json', 'dshd-remote']);
   const closure = {schemaVersion: 1, files: graph.files, links: graph.links};
   await fs.writeFile(path.join(vendor, 'runtime-graph.json'), JSON.stringify(closure, null, 2) + '\n', {flag: 'wx'});
   await verifyStagedSessionRuntime(vendor);
@@ -696,7 +707,7 @@ export async function verifyStagedSessionRuntime(vendorDir) {
   let closure;
   try { closure = await readJSON(closurePath); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (closure !== undefined) verifyGraph(root, closure, {exclude: ['runtime-graph.json', 'dshd-remote/debug.log']});
+  if (closure !== undefined) verifyGraph(root, closure, {exclude: ['runtime-graph.json', 'dshd-remote']});
   for (const [relative, expected] of Object.entries(manifest.artifacts)) {
     if (!/^[a-f0-9]{64}$/.test(expected) || await sha(await fileInside(root, relative)) !== expected) {
       throw new Error(`Staged Session runtime artifact hash mismatch: ${relative}`);

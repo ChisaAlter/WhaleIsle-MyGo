@@ -1,12 +1,10 @@
-// One installed-rc.4 build path owns Host, phone, retained dshbot and main plugins.
+// One installed-rc.4 build path owns Host, retained dshbot and main plugins.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {stageSessionRuntime, verifyStagedSessionRuntime} from './session-runtime.mjs';
-import {completeInstalledMobile} from './installed-mobile-runtime.mjs';
 import {carryDshbot} from './session-runtime-dshbot.mjs';
 import {stageDesktopPlugins} from './session-runtime-desktop-plugins.mjs';
-import {verify as verifyMobile} from './mobile-runtime.mjs';
 import {verifyAcp} from './session-runtime-acp.mjs';
 
 const desktopPackages = ['dsh-whale', 'dsh-im', 'dsh-task-control', 'dsh-platform-session'];
@@ -16,7 +14,6 @@ export async function verifyCompleteRuntime(runtimeRoot) {
   const vendor = path.join(runtimeRoot, 'vendor');
   const host = await verifyStagedSessionRuntime(vendor);
   if (host.cliVersion !== '0.2.1-rc.4') throw Error('Complete desktop assembly requires rc.4');
-  const mobile = verifyMobile(path.join(vendor, 'dshd-remote'));
   const bot = read(path.join(vendor, 'dshbot/mygo-compatibility.json'));
   if (bot.version !== '0.2.0' || bot.targetHost !== host.cliVersion) throw Error('Retained dshbot is missing its rc.4 compatibility');
   let commit;
@@ -33,7 +30,7 @@ export async function verifyCompleteRuntime(runtimeRoot) {
   }
   const acpRoot=path.join(vendor,'dsh-acp');
   const acp=fs.existsSync(acpRoot)?verifyAcp(acpRoot):null;
-  return {runtimeRoot: path.resolve(runtimeRoot), host: host.cliVersion, desktopCommit: commit, desktopPackages, dshbot: bot.version, mobile, acp};
+  return {runtimeRoot: path.resolve(runtimeRoot), host: host.cliVersion, desktopCommit: commit, desktopPackages, dshbot: bot.version, acp};
 }
 
 export async function stageCompleteRuntime(resources, destination, desktopSource, revision, legacyVendor) {
@@ -42,7 +39,6 @@ export async function stageCompleteRuntime(resources, destination, desktopSource
   const sourceHost = read(path.join(resources, 'vendor/deepseek-harness/package.json'));
   if (sourceHost.version !== '0.2.1-rc.4') throw Error('Complete desktop assembly expects installed rc.4 resources');
   await stageSessionRuntime(resources, destination);
-  await completeInstalledMobile(resources, destination);
   await carryDshbot(legacyVendor, destination);
   await stageDesktopPlugins(desktopSource, revision, destination);
   return verifyCompleteRuntime(destination);
@@ -55,9 +51,8 @@ export async function stageInstalledRuntime(resources, destination, legacyVendor
   const sourceHost = read(path.join(resources, 'vendor/deepseek-harness/package.json'));
   if (!sourceHost.version.startsWith('0.2.2-rc.')) throw Error('Expected installed 0.2.2-rc resources');
   const host = await stageSessionRuntime(resources, destination);
-  const mobile = await completeInstalledMobile(resources, destination);
   const dshbot = await carryDshbot(legacyVendor, destination);
-  return {runtimeRoot: path.resolve(destination), host: host.cliVersion, mobile, dshbot};
+  return {runtimeRoot: path.resolve(destination), host: host.cliVersion, dshbot};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -58,11 +58,11 @@ test('engines.dsh decides compatibility alone and is refused rather than widened
 test('the carry widens carried manifests, skips the rest of the vendor directory, and reports each change', t => {
   const vendor = scratch(t);
   fs.mkdirSync(path.join(vendor, 'dsh-whale'));
-  fs.mkdirSync(path.join(vendor, 'dshd-remote'));
+  fs.mkdirSync(path.join(vendor, 'dsh-fixture-no-manifest'));
   fs.writeFileSync(path.join(vendor, 'dsh-whale', 'package.json'), `${JSON.stringify(plugin('dsh-whale', {'@deepseek-ai/dsh-agent': '0.2.2-rc.2'}), null, 2)}\n`);
-  fs.writeFileSync(path.join(vendor, 'dshd-remote', 'other.txt'), 'no manifest here\n');
+  fs.writeFileSync(path.join(vendor, 'dsh-fixture-no-manifest', 'other.txt'), 'no manifest here\n');
 
-  const widened = carryPluginCompatibility(vendor, ['dsh-whale', 'dshd-remote', 'missing'], '0.2.2-rc.5');
+  const widened = carryPluginCompatibility(vendor, ['dsh-whale', 'dsh-fixture-no-manifest', 'missing'], '0.2.2-rc.5');
   assert.deepEqual(widened, ['dsh-whale@0.1.0: @deepseek-ai/dsh-agent: 0.2.2-rc.2 -> 0.2.2-rc.2 || 0.2.2-rc.5']);
   const written = JSON.parse(fs.readFileSync(path.join(vendor, 'dsh-whale', 'package.json'), 'utf8'));
   assert.equal(written.peerDependencies['@deepseek-ai/dsh-agent'], '0.2.2-rc.2 || 0.2.2-rc.5');

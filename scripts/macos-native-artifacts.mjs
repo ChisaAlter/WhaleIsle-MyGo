@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {verify as verifyHost, supportedCommits} from './current-host.mjs';
-import {verify as verifyMobile} from './mobile-runtime.mjs';
 
 export const macOSApplication = 'whaleisle-mygo';
 export const macOSBundleIdentifier = 'ai.deepseek.harness.gui.mygo';
@@ -65,13 +64,11 @@ export async function inspectMacOSRuntime(runtimeDir, arch) {
   const vendor = path.join(runtimeDir, 'vendor');
   const host = verifyHost(vendor);
   if (host.platform !== 'darwin' || host.arch !== nodeArch || !supportedCommits.includes(host.sourceCommit) || host.safetyPatch?.id !== hostReadinessGuard) throw Error('Host does not match the native macOS package target');
-  const mobile = path.join(vendor, 'dshd-remote');
-  verifyMobile(mobile);
-  const build = readJSON(path.join(mobile, 'node-build.json'));
-  if (build.platform !== 'darwin' || build.arch !== nodeArch) throw Error('Mobile native modules target a different platform/architecture');
+  const build = readJSON(path.join(runtimeDir, 'node', 'node-build.json'));
+  if (build.platform !== 'darwin' || build.arch !== nodeArch) throw Error('Host Node targets a different platform/architecture');
   const node = path.join(runtimeDir, 'node', 'node');
   inspectMachO(node, arch);
-  if (await sha256(node) !== build.nodeSHA256) throw Error('Host must bundle the same Darwin Node used for mobile native modules');
+  if (await sha256(node) !== build.nodeSHA256) throw Error('Host Node does not match its recorded native runtime provenance');
   return {hostSourceCommit: host.sourceCommit, hostReadinessGuard: host.safetyPatch.id,
     nodeVersion: build.node, nodeABI: build.abi};
 }

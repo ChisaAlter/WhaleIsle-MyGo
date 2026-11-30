@@ -123,12 +123,16 @@ test('clone refreshes a verified release closure after relocating its Host manif
   await linkDirectory(path.join(f.harness, 'packages/core/session'), path.join(f.vendor, 'session-alias'));
   const original = inventoryGraph(f.vendor);
   const closure = {schemaVersion: 1, files: original.files, links: original.links};
+  closure.files['dshd-remote/mobile.txt'] = '0'.repeat(64);
+  closure.links['dshd-remote/node_modules'] = {target: 'dshd-remote/vendor/chisacode-remote/node_modules', kind: 'directory'};
   await write(path.join(f.vendor, 'runtime-graph.json'), closure);
   await cloneStagedSessionRuntime(f.resources, f.destination);
   const vendor = path.join(f.destination, 'vendor');
   const copied = JSON.parse(await fs.readFile(path.join(vendor, 'runtime-graph.json'), 'utf8'));
   assert.notEqual(copied.files['host-session-runtime.json'], closure.files['host-session-runtime.json']);
-  assert.deepEqual(copied.links, closure.links);
+  assert.equal(copied.files['dshd-remote/mobile.txt'], undefined);
+  assert.equal(copied.links['dshd-remote/node_modules'], undefined);
+  assert.deepEqual(copied.links, Object.fromEntries(Object.entries(closure.links).filter(([relative]) => relative !== 'dshd-remote/node_modules')));
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.vendor, 'runtime-graph.json'), 'utf8')), closure);
   await fs.rename(f.resources, path.join(f.root, 'old-release-unavailable'));
   assert.equal((await verifyStagedSessionRuntime(vendor)).harnessRoot, path.join(vendor, 'deepseek-harness'));
@@ -179,6 +183,7 @@ test('stage copies a complete tiny graph, relocates internal links and verifies 
   await linkDirectory(sourceCore, coreLink);
   await write(path.join(f.harness, '.dsh-runtime-links.json'), {version: 1, links: [{path: 'node_modules/@deepseek-ai/dsh-session', target: 'packages/core/session'}]});
   await write(path.join(f.vendor, 'dsh-fixture/package.json'), {name: 'same-batch-desktop-plugin'});
+  await write(path.join(f.vendor, 'dshd-remote/mobile.txt'), 'removed phone payload');
   const result = await stageSessionRuntime(f.resources, f.destination);
   assert.equal(result.relocatedLinks, 1);
   assert.equal(result.safetyPatch.outputSHA256, outputSHA256);
@@ -189,6 +194,7 @@ test('stage copies a complete tiny graph, relocates internal links and verifies 
   assert.equal(await fs.realpath(relocated), await fs.realpath(path.join(stagedVendor, 'deepseek-harness/packages/core/session')));
   assert.deepEqual(await fs.readFile(path.join(f.vendor, bundlePath)), originalBundle, 'source visual bundle changed');
   assert.equal((await fs.readFile(path.join(stagedVendor, 'dsh-fixture/package.json'), 'utf8')).includes('same-batch'), true);
+  await assert.rejects(fs.lstat(path.join(stagedVendor, 'dshd-remote')), {code: 'ENOENT'});
   assert.deepEqual(await verifyStagedSessionRuntime(stagedVendor), result);
   // Mutating the copy proves the bytes were copied, not hard-linked to source.
   await fs.writeFile(path.join(stagedVendor, 'dsh-fixture/package.json'), 'changed target');
@@ -197,6 +203,15 @@ test('stage copies a complete tiny graph, relocates internal links and verifies 
   await assert.rejects(verifyStagedSessionRuntime(stagedVendor), /artifact hash mismatch/);
   await assert.rejects(stageSessionRuntime(f.resources, f.destination), /destination must be fresh/);
 });
+test('staging refuses a Host dependency link into the stripped phone runtime', async t => {
+  const f = await fixture(t);
+  await addVisualBytes(f);
+  await write(path.join(f.vendor, 'dshd-remote/mobile.txt'), 'removed phone payload');
+  await linkDirectory(path.join(f.vendor, 'dshd-remote'), path.join(f.harness, 'node_modules/phone-runtime-link'));
+  await assert.rejects(stageSessionRuntime(f.resources, f.destination), /stripped phone runtime/);
+  await assert.rejects(fs.lstat(f.destination), {code: 'ENOENT'});
+});
+
 test('external links and manifest disagreement stop staging before a destination exists', async t => {
   const f = await fixture(t);
   const outside = path.join(f.root, 'outside');

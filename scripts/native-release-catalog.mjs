@@ -6,7 +6,6 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {verifyRuntime as verifyHost, supportedCommits} from './current-host.mjs';
 import {guardID as sessionGuard} from './session-runtime-readiness.mjs';
-import {verify as verifyMobile} from './mobile-runtime.mjs';
 
 const application = 'whaleisle-mygo';
 const guard = 'mygo-visual-readiness-v1';
@@ -75,7 +74,6 @@ async function inspectWindows(stage, installer, arch) {
   }[host.sourceCommit];
   const guarded = supportedCommits.includes(host.sourceCommit) && host.safetyPatch?.id === guard || installedProfile !== undefined && host.buildProfile === installedProfile && host.safetyPatch?.id === sessionGuard;
   if (!guarded || host.platform !== 'win32' || host.arch !== (arch === 'amd64' ? 'x64' : 'arm64')) throw Error('Host is not the native MyGo-compatible runtime');
-  verifyMobile(path.join(vendor, 'dshd-remote'));
   if (peMachine(path.join(stage, 'runtime/node/node.exe')) !== expectedMachine) throw Error('Bundled Node target mismatch');
   return {runtimeIncluded, hostSourceCommit: host.sourceCommit, hostReadinessGuard: host.safetyPatch.id};
 }

@@ -17,6 +17,8 @@ export function inventoryGraph(directory, excluded=[]) {
       if(entry.isSymbolicLink()) {
         const real=fs.realpathSync(filename);
         if(!inside(root,real)||inside(real,filename))throw Error(`External or ancestor runtime link: ${relative}`);
+        const realRelative=path.relative(root,real).split(path.sep).join('/');
+        if(excluded.some(excludedPath => realRelative===excludedPath||realRelative.startsWith(excludedPath+'/')))throw Error(`Runtime link target excluded from graph: ${relative}`);
         const stat=fs.statSync(real);if(!stat.isFile()&&!stat.isDirectory())throw Error(`Unsupported runtime link: ${relative}`);
         links[relative]={target:path.relative(root,real).split(path.sep).join('/'),kind:stat.isDirectory()?'directory':'file'};
       } else if(entry.isDirectory()) {directories.push(relative);walk(filename);}
@@ -38,11 +40,14 @@ export function cloneGraph(source,destination,{exclude=[],hardlink=false}={}) {
 export function verifyGraph(directory,manifest,{exclude=[],allowMaterialized=false}={}) {
   if(!manifest||manifest.schemaVersion!==1||typeof manifest.files!=='object'||typeof manifest.links!=='object')throw Error('Invalid runtime graph manifest');
   const actual=inventoryGraph(directory,exclude);
+  const excludedPath=relative=>exclude.some(excludedPath=>relative===excludedPath||relative.startsWith(excludedPath+'/'));
   for(const [relative,expected] of Object.entries(manifest.files)) {
+    if(excludedPath(relative))continue;
     safeChild(actual.root,relative);
     if(!/^[a-f0-9]{64}$/.test(expected)||actual.files[relative]!==expected)throw Error(`Runtime graph file changed or missing: ${relative}`);
   }
   for(const [relative,expected] of Object.entries(manifest.links)) {
+    if(excludedPath(relative))continue;
     const filename=safeChild(actual.root,relative),target=safeChild(actual.root,expected.target);
     if(!['file','directory'].includes(expected.kind))throw Error('Invalid runtime graph link kind');
     const link=actual.links[relative];
