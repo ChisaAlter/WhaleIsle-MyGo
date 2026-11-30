@@ -149,8 +149,10 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
     } elseif (Test-Path $VendorSrc) {
         $VendorDst = Join-Path $Stage 'runtime\vendor'
         Write-Host "Copying runtime/vendor -> $VendorDst (may take a while)"
-        New-Item -ItemType Directory -Force -Path (Split-Path $VendorDst) | Out-Null
-        Copy-Item -Path $VendorSrc -Destination $VendorDst -Recurse -Force
+        New-Item -ItemType Directory -Force -Path $VendorDst | Out-Null
+        Get-ChildItem -LiteralPath $VendorSrc -Force | Where-Object { $_.Name -ne 'dshd-remote' } | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $VendorDst -Recurse -Force
+        }
         & node (Join-Path $PSScriptRoot 'windows-background-runtime.mjs') $VendorDst
         if ($LASTEXITCODE -ne 0) { throw 'Windows background process patch failed for the staged runtime.' }
     } else {
@@ -201,8 +203,7 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
         & $StagedNode (Join-Path $PSScriptRoot 'session-runtime.mjs') verify $VendorDst
         if ($LASTEXITCODE -ne 0) { throw 'Packaged Host session runtime failed final verification.' }
     }
-    & $StagedNode (Join-Path $PSScriptRoot 'mobile-runtime.mjs') verify (Join-Path $Stage 'runtime\vendor\dshd-remote')
-    if ($LASTEXITCODE -ne 0) { throw 'Packaged mobile runtime verification failed' }
+    if (Test-Path -LiteralPath (Join-Path $VendorDst 'dshd-remote')) { throw 'Packaged runtime still contains the removed phone runtime.' }
     # The original installed distribution may contain no optional sample catalog.
     # An explicit selection or an existing catalog still receives full validation.
     $SamplesExplicit = [bool]$env:WHALEISLE_COMPONENT_SAMPLES

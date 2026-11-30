@@ -26,7 +26,9 @@ assert.match(windows.slice(stageOnly, windows.indexOf('$Nsi =', stageOnly)), /\b
 assert.match(windows, /Test-Path \(Join-Path \$NodeSrc 'node.exe'\) -PathType Leaf/);
 assert.match(windows, /Get-FileHash \$StagedNode -Algorithm SHA256/);
 assert.ok(windows.indexOf('Packaged Host node.exe is missing or changed.') < windows.indexOf("Set-Content -Path $Marker"));
-assert.ok(windows.indexOf('Packaged mobile runtime verification failed') < windows.indexOf("Set-Content -Path $Marker"));
+assert.doesNotMatch(windows, /mobile-runtime\.mjs|Packaged mobile runtime/);
+assert.match(windows, /\$_\.Name -ne 'dshd-remote'/);
+assert.ok(windows.indexOf('Packaged Host session runtime failed final verification.') < windows.indexOf("Set-Content -Path $Marker"));
 assert.match(windows, /throw 'Host Node runtime missing/);
 assert.doesNotMatch(windows, /Note: Node directory not found/);
 assert.doesNotMatch(windows, /Remove-Item -Recurse -Force \$Stage/);

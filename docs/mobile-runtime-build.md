@@ -1,7 +1,12 @@
-# Mobile runtime build and platform boundary
+# Legacy mobile runtime build and platform boundary
 
-The mobile runtime is the original ChisaCode server/client plus MyGo's existing
-desktop shell hooks. Building it does not pair a phone, start the daemon, open a
+The mobile runtime is the original ChisaCode server/client plus MyGo's removed
+phone-shell hooks. This document now describes only the retained historical
+offline-candidate tooling. It is not part of the current desktop runtime,
+packaging, or release contract; `scripts/build-harness.ps1` and
+`scripts/package.ps1` must not build, copy, or verify `dshd-remote`.
+
+Building the legacy runtime does not pair a phone, start the daemon, open a
 tunnel, configure credentials, or run a model.
 
 `scripts/build-mobile-runtime.ps1` remains the Windows entrypoint. It requires an

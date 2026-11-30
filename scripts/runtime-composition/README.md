@@ -70,8 +70,8 @@ checked while the record replays, so a tarball that no longer matches its tag, o
 a resolution that no longer applies, fails before a build starts. `fork.mjs
 materialize` replays the record into `.harness-fork/tree`; `stage.mjs` builds,
 stages and gates a runtime from it; `build-harness.ps1 -SourceMode fork` runs
-both. Desktop plugins are not the fork's, so that mode may still need
-`-DesktopResources <installed desktop>` for retained desktop-only additions.
+both. Desktop plugins are not the fork's, so that mode needs
+`-DesktopResources <installed desktop>` to carry them.
 
 ### The bump
 

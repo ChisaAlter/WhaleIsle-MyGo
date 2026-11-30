@@ -209,6 +209,8 @@ async function inventoryVendor(vendor) {
       if (entry.isSymbolicLink()) {
         const real = await fs.realpath(filename);
         if (!within(root, real) || within(real, filename)) throw new Error(`External or ancestor runtime link: ${filename}`);
+        const realRelative = path.relative(root, real).split(path.sep).join('/');
+        if (realRelative === 'dshd-remote' || realRelative.startsWith('dshd-remote/')) throw new Error(`Runtime dependency reaches stripped phone runtime: ${filename}`);
         const stat = await fs.stat(real);
         if (!stat.isDirectory() && !stat.isFile()) throw new Error(`Unsupported runtime link: ${filename}`);
         links.push({path: relative, target: path.relative(root, real), directory: stat.isDirectory()});

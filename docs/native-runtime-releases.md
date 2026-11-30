@@ -423,8 +423,9 @@ publication was performed.
 
 Host launch verifies the pinned core reader, Node and readiness artifacts;
 release publication and installer restoration additionally verify the complete
-dependency graph. The phone resolver verifies its separate complete mobile
-inventory before choosing the recorded Electron executable.
+dependency graph. The removed phone runtime is outside the current release
+graph; a staged output containing `dshd-remote` is not a current runtime-inclusive
+package.
 
 No signing, notarization, release upload, publication, update download or update
 installation is implied by local staging and metadata generation. Configured

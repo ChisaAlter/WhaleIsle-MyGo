@@ -18,7 +18,7 @@
 | `reference/go.mod`、`reference/README.md` | 没有它 `go build ./...` 会走进只读快照 |
 | `internal/ui/settings/assets/onboarding-*.webp` | 无按名引用，但整个目录由 `//go:embed assets/onboarding-*` 内嵌（`internal/ui/settings/onboarding.go:14`） |
 | `internal/ui/pluginmanager/assets/*.svg` | 同上，`//go:embed assets/*.svg`（`internal/ui/pluginmanager/artwork.go:19`） |
-| `resources/mobile/web/chisacode/parity.js` | 无按名引用，但 `scripts/mobile-runtime.mjs:74` 整目录打包带入，会随包发出；删前需运行时复核 |
+| `scripts/mobile-runtime*.mjs`、`scripts/build-mobile-runtime.ps1`、`scripts/installed-mobile-runtime.mjs` | 仅保留给历史 offline-candidate 工具链；当前桌面构建、发布与运行时装配不得调用，删除前需先退役或删除该候选工具链 |
 | `internal/harness/link_windows.go`、`internal/harness/installctrl/junction_windows.go` | 两份 `mklink /J` 实现都在用：`internal/harness/link.go:43`、`installctrl/rollback.go:213` 及各测试 |
 | 8 组重复资产（12.8MB，`icon.png` 与 `whale-head.png` 合计 4 份同内容副本，echarts 两个文件、mermaid、three、icons、`viewer.html` 各 2 份） | 每份由不同 loader 消费，去重属重构而非清理 |
 | `docs/route-a-implementation-20261117/`、`docs/review-20261117/`、`docs/fix-plan-20261020.md` | 由 `docs/route-a-system-optimization-20261117.md` 与 `docs/review-20261020/CLOSURE-AUDIT.md:4` 按路径引用，而前者被 `ARCHITECTURE.md` 引用 |

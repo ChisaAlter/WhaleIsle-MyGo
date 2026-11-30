@@ -20,8 +20,8 @@
 # -SourceMode fork builds the Host from the recorded harness fork
 # (scripts/harness-fork/pin.json) instead of copying an installed graph, so a
 # harness bump is one merge plus one build. It needs no desktop source checkout;
-# -DesktopResources still supplies the desktop plugins and mobile bridge, which
-# are not harness source. See scripts/runtime-composition/README.md.
+# -DesktopResources still supplies the desktop plugins, which are not harness
+# source. See scripts/runtime-composition/README.md.
 
 param(
     [string]$RuntimeSourceResources,
@@ -48,9 +48,9 @@ $ErrorActionPreference = 'Stop'
 
 # -SourceMode fork: the harness comes from the recorded fork source tree
 # (scripts/harness-fork/pin.json) instead of a copy of an installed graph, so a
-# harness bump is one merge there, not a new staging round. Desktop plugins and
-# desktop-only additions are not harness source; -DesktopResources names the installed
-# desktop they still come from.
+# harness bump is one merge there, not a new staging round. Desktop plugins are
+# not harness source; -DesktopResources names the installed desktop they still
+# come from.
 function Invoke-HarnessForkStage([string]$ForkWork, [string]$Tag, [string]$Destination, [string]$NodeExe, [string]$Resources, [string]$Legacy, [switch]$NoProxy) {
     $ForkScripts = Join-Path $PSScriptRoot 'harness-fork'
     $ProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -83,7 +83,7 @@ function Invoke-HarnessForkStage([string]$ForkWork, [string]$Tag, [string]$Desti
     & node @thirdParty
     if ($LASTEXITCODE -ne 0) { throw 'Third-party desktop plugin staging failed; staged files retained.' }
     if ($Resources) {
-        $Complete = @((Join-Path $ForkScripts 'stage.mjs'), 'complete', $Destination, '--desktop-resources', $Resources)
+        $Complete = @((Join-Path $ForkScripts 'stage.mjs'), 'complete', $Destination)
         if ($Legacy) { $Complete += @('--legacy-vendor', $Legacy) }
         & node @Complete
         if ($LASTEXITCODE -ne 0) { throw 'Completing the stage with the installed desktop plugins failed; the stage keeps the files it already verified.' }

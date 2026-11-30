@@ -55,7 +55,6 @@ The desktop installer is currently unsigned; if Windows SmartScreen prompts on f
 2. Open **Settings → Models** and configure an API provider; usage is billed by your chosen provider.
 3. Pick a workspace folder or start a new conversation right away (if you already use Whale Isle, your existing sessions and model settings appear automatically).
 4. To hand a directory to an AI team: enable **Project** in **Settings → Built-in features**, then open Project from the new-session screen.
-5. To check in from your phone: scan the QR code in the **Remote** dialog.
 
 ## Highlights
 
@@ -102,7 +101,6 @@ Common shortcuts: `Ctrl+N` new session · `Ctrl+B` left sidebar · `Ctrl+\` righ
 | --- | --- |
 | **Whale UI interactive pages** | Charts, forms, diagrams, 3D scenes and web previews run in an on-demand helper process so idle sessions stay light |
 | **Whale companion** | Optional desktop companion window and background reading tasks, with tool-source verification and approval before external actions |
-| **Phone remote** | Connect from your phone via QR code; off by default and listens only when enabled |
 | **Plugins, skills & MCP** | Manage skills, MCP servers and marketplace plugins, with optional WhaleBridge provider routing on Windows |
 | **Resumable updates** | Downloads and verifies updates in the background with SHA-256 checks and automatic HTTP resume |
 | **Themes & glass backdrop** | Light, dark or system mode, built-in color themes, font tuning, aurora gradients and custom wallpapers |
@@ -145,7 +143,7 @@ Go uses its user-level shared caches and respects explicit `GOCACHE`, `GOMODCACH
 | `cmd/whaleisle` | Whale Isle MyGo desktop shell and window lifecycle |
 | `cmd/whaleisle-preview` | On-demand helper process for web and interactive card previews |
 | `internal/ui` | Native UI surfaces built on MyGo UI (chat, workbench, Project, settings, launcher) |
-| `internal/desktop` | Desktop integrations (Git, SSH remote, phone remote, companion, updater) |
+| `internal/desktop` | Desktop integrations (Git, SSH remote, companion, updater) |
 | `internal/harness` | Local DeepSeek Harness supervisor and runtime preparation |
 | `third_party/mygo` | Bundled cross-platform native windowing and UI engine |
 | `scripts/` | Build, runtime staging and installer packaging scripts |

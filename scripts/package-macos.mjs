@@ -40,13 +40,15 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, {stdio: 'inherit', windowsHide: true, ...options});
   if (result.error || result.status !== 0) throw Error(`${command} failed: ${result.error?.message || result.status}`);
 }
-function copyTree(source, destination) {
+function copyTree(source, destination, {exclude = []} = {}) {
   source = fs.realpathSync(source);
-  fs.cpSync(source, destination, {recursive: true, verbatimSymlinks: true});
+  const excluded = relative => exclude.includes(relative.split(path.sep).join('/'));
+  fs.cpSync(source, destination, {recursive: true, verbatimSymlinks: true, filter: item => !excluded(path.relative(source, item))});
   // Keep pnpm/workspace links usable after the app is moved to /Applications.
   function relocate(relative) {
     const from = path.join(source, relative), to = path.join(destination, relative);
     const stat = fs.lstatSync(from);
+    if (excluded(relative)) return;
     if (stat.isSymbolicLink()) {
       const link = fs.readlinkSync(from);
       const resolved = path.relative(source, fs.realpathSync(from));
@@ -109,7 +111,7 @@ export async function stage(config) {
   let runtime = {};
   if (runtimeIncluded) {
     const runtimeDir = path.join(bin, 'runtime');
-    copyTree(vendor, path.join(runtimeDir, 'vendor'));
+    copyTree(vendor, path.join(runtimeDir, 'vendor'), {exclude: ['dshd-remote']});
     await normalizePackagedCliManifest(path.join(runtimeDir, 'vendor', 'deepseek-harness'));
     copyTree(nodeDir, path.join(runtimeDir, 'node'));
     fs.symlinkSync('bin/node', path.join(runtimeDir, 'node/node'));

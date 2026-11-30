@@ -8,8 +8,8 @@ export function emitRuntimeInclude(stage, output) {
   stage=fs.realpathSync(stage);
   const runtime=path.join(stage,'runtime'),vendor=path.join(runtime,'vendor');
   const manifest=JSON.parse(fs.readFileSync(path.join(vendor,'runtime-graph.json'),'utf8'));
-  verifyGraph(vendor,manifest,{exclude:['runtime-graph.json','dshd-remote/debug.log']});
-  const graph=inventoryGraph(runtime,['vendor/dshd-remote/debug.log']);
+  verifyGraph(vendor,manifest,{exclude:['runtime-graph.json','dshd-remote']});
+  const graph=inventoryGraph(runtime,['vendor/dshd-remote']);
   const lines=['; Generated from a verified physical runtime graph; do not edit.'];
   const files=Object.keys(graph.files).sort();
   let current='';
