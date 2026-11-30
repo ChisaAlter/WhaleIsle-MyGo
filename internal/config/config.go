@@ -480,11 +480,10 @@ func (s *Store) checkBaseline() error {
 }
 
 // normalize mirrors the clamp/validation helpers of config.js:
-// normalizeHarnessRecovery, normalizeLauncherSettings, normalizeRemoteConfig,
-// normalizeRemoteBindAddress, normalizeRelayEndpoint,
-// normalizePublicAppBaseUrl and the theme/locale checks from
-// normalizeRendererConfigPatch. Boolean and already-stored values are
-// trusted as written (Open prefills defaults for keys absent from the file).
+// normalizeHarnessRecovery, normalizeLauncherSettings and the theme/locale
+// checks from normalizeRendererConfigPatch. Boolean and already-stored values
+// are trusted as written (Open prefills defaults for keys absent from the
+// file).
 func normalize(c Config) Config {
 	d := Defaults()
 	if c.Host == "" {

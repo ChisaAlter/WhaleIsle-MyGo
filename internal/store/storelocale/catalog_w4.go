@@ -545,7 +545,6 @@ const (
 	KeyStoreComponentsTheHostPackageContainsAnUnknownOrOut      = "store.components.the_host_package_contains_an_unknown_or_out"
 	KeyStoreComponentsTheHostPackageContainsAnUnsupportedFil    = "store.components.the_host_package_contains_an_unsupported_fil"
 	KeyStoreComponentsAHostPackageLinkPointsOutsideTheRunti     = "store.components.a_host_package_link_points_outside_the_runti"
-	KeyStoreComponentsThePortableRuntimeNodeDoesNotMatchThe     = "store.components.the_portable_runtime_node_does_not_match_the"
 	KeyStoreComponentsTheHostPackageIsMissingTheNativeMacos     = "store.components.the_host_package_is_missing_the_native_macos"
 	KeyStoreComponentsTheHostPackageNodeDoesNotMatchThePor      = "store.components.the_host_package_node_does_not_match_the_por"
 	KeyStoreComponentsTheHostNodeDoesNotMatchTheNativeModu      = "store.components.the_host_node_does_not_match_the_native_modu"
@@ -667,7 +666,6 @@ func init() {
 	register(KeyStoreComponentsTheHostPackageContainsAnUnknownOrOut, "Host 包包含未知或越界路径：%s", "The Host package contains an unknown or out-of-bounds path: %s")
 	register(KeyStoreComponentsTheHostPackageContainsAnUnsupportedFil, "Host 包包含不支持的文件类型：%s", "The Host package contains an unsupported file type: %s")
 	register(KeyStoreComponentsAHostPackageLinkPointsOutsideTheRunti, "Host 包链接超出运行时目录：%s", "A Host package link points outside the runtime directory: %s")
-	register(KeyStoreComponentsThePortableRuntimeNodeDoesNotMatchThe, "移动运行时 Node 与 Host 包构建记录不匹配", "The portable runtime Node does not match the Host package build record")
 	register(KeyStoreComponentsTheHostPackageIsMissingTheNativeMacos, "Host 包缺少原生 macOS Node：%w", "The Host package is missing the native macOS Node: %w")
 	register(KeyStoreComponentsTheHostPackageNodeDoesNotMatchThePor, "Host 包的 Node 与移动运行时构建记录不匹配", "The Host package Node does not match the portable runtime build record")
 	register(KeyStoreComponentsTheHostNodeDoesNotMatchTheNativeModu, "Host Node 与打包时的原生模块运行时不匹配", "The Host Node does not match the native module runtime used when packaging")

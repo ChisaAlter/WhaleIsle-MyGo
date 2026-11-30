@@ -412,7 +412,6 @@ func init() {
 }
 
 const (
-	KeyCmdSSHTunnelSaved                = "cmd.inline.s_s_h_tunnel_saved"
 	KeyCmdWorkspaceOpenUnavailable      = "cmd.inline.workspace_open_unavailable"
 	KeyCmdStartupRecoveryUnavailable    = "cmd.inline.startup_recovery_unavailable"
 	KeyCmdDesktopPreferencesUnavailable = "cmd.inline.desktop_preferences_unavailable"
@@ -425,7 +424,6 @@ const (
 )
 
 func init() {
-	Register(KeyCmdSSHTunnelSaved, "已保存 ssh-tunnel.json", "saved ssh-tunnel.json")
 	Register(KeyCmdWorkspaceOpenUnavailable, "无法打开工作区路径", "workspace path open unavailable")
 	Register(KeyCmdStartupRecoveryUnavailable, "启动恢复存储不可用", "startup recovery storage is unavailable")
 	Register(KeyCmdDesktopPreferencesUnavailable, "桌面设置不可用", "desktop preferences are unavailable")

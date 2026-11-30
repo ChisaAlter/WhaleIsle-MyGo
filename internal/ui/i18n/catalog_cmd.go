@@ -56,19 +56,6 @@ const (
 	KeyCmdContextChanged                         = "cmd.context_changed"
 	KeyCmdLookFailedCheckTheVisionModel          = "cmd.look_failed_check_the_vision_model"
 	KeyCmdHostOfflineReopenAfterConnecting       = "cmd.host_offline_reopen_after_connecting"
-	KeyCmdGatewaySettingsSavedApplying           = "cmd.gateway_settings_saved_applying"
-	KeyCmdWorking                                = "cmd.working"
-	KeyCmdCommitPushMayAlreadyBeCompleteCanc     = "cmd.commit_push_may_already_be_complete_canc"
-	KeyCmdPrTitle                                = "cmd.pr_title"
-	KeyCmdPrBody                                 = "cmd.pr_body"
-	KeyCmdCreateDraftPr                          = "cmd.create_draft_pr"
-	KeyCmdGenerateCandidate                      = "cmd.generate_candidate"
-	KeyCmdCandidateNotYetApplied                 = "cmd.candidate_not_yet_applied"
-	KeyCmdApplyCandidate                         = "cmd.apply_candidate"
-	KeyCmdPrepareTargetReview                    = "cmd.prepare_target_review"
-	KeyCmdReviewTheExactContentBelow             = "cmd.review_the_exact_content_below"
-	KeyCmdConfirmThisPr                          = "cmd.confirm_this_pr"
-	KeyCmdOutcomeUncertainCheckExistingPrBefo    = "cmd.outcome_uncertain_check_existing_pr_befo"
 	KeyCmdPublishedHtmlUnavailable               = "cmd.published_html_unavailable"
 	KeyCmdSavePublishedHtml                      = "cmd.save_published_html"
 	KeyCmdIsolatedPreviewHelperIsNotInstalled    = "cmd.isolated_preview_helper_is_not_installed"
@@ -374,19 +361,6 @@ func init() {
 	Register(KeyCmdContextChanged, "窗口、会话或视觉配置已变化", "Context changed")
 	Register(KeyCmdLookFailedCheckTheVisionModel, "看看失败，请检查视觉模型后重试", "Look failed; check the vision model")
 	Register(KeyCmdHostOfflineReopenAfterConnecting, "Host 未连接。恢复后重新点聊聊。", "Host offline; reopen after connecting.")
-	Register(KeyCmdGatewaySettingsSavedApplying, "网关设置已保存，正在应用", "Gateway settings saved; applying")
-	Register(KeyCmdWorking, "处理中", "Working…")
-	Register(KeyCmdCommitPushMayAlreadyBeCompleteCanc, "手机上的提交/推送可能已完成。取消不会撤销这些操作；手机只重试剩余 PR。", "Commit/push may already be complete. Cancel does not undo them; the phone retains the remaining PR step.")
-	Register(KeyCmdPrTitle, "PR 标题", "PR title")
-	Register(KeyCmdPrBody, "PR 正文", "PR body")
-	Register(KeyCmdCreateDraftPr, "创建草稿 PR", "Create draft PR")
-	Register(KeyCmdGenerateCandidate, "生成候选文案", "Generate candidate")
-	Register(KeyCmdCandidateNotYetApplied, "候选文案未采用", "Candidate not yet applied")
-	Register(KeyCmdApplyCandidate, "采用候选文案", "Apply candidate")
-	Register(KeyCmdPrepareTargetReview, "准备核对目标", "Prepare target review")
-	Register(KeyCmdReviewTheExactContentBelow, "请核对下方完整内容", "Review the exact content below")
-	Register(KeyCmdConfirmThisPr, "确认创建此 PR", "Confirm this PR")
-	Register(KeyCmdOutcomeUncertainCheckExistingPrBefo, "; 结果不确定，请先检查已有 PR", "Outcome uncertain; check existing PR before retry")
 	Register(KeyCmdPublishedHtmlUnavailable, "已发布 HTML 读取不可用：", "Published HTML unavailable: ")
 	Register(KeyCmdSavePublishedHtml, "另存已发布 HTML", "Save published HTML")
 	Register(KeyCmdIsolatedPreviewHelperIsNotInstalled, "隔离 helper 未随应用安装", "Isolated preview helper is not installed")
@@ -518,7 +492,7 @@ func init() {
 	Register(KeyCmdHostVIsSelectedTheRuntimeRemainsStopp, "已选择 Host v%s。内核保持停止；点击“启动 Host”使用该版本。", "Host v%s is selected. The runtime remains stopped; click “Start Host” to use this version.")
 	Register(KeyCmdHostActionDidNotComplete, "Host 操作未完成：", "Host action did not complete: ")
 	Register(KeyCmdSelectHostVersion, "选择 Host 版本", "Select Host version")
-	Register(KeyCmdTargetHostVNNtheExistingTaskProtectio, "目标：Host v%s (%s)\n\n会通过现有任务保护停止当前 Host 和手机连接，再保存该版本供下次启动使用。旧运行时、会话及配置会保留。选择完成后内核保持停止，需单独点击“启动 Host”。", "Target: Host v%s (%s)\n\nThe existing task protection will stop the current Host and phone connection before saving this version for the next start. Previous runtimes, sessions and settings are retained. The runtime stays stopped until you click “Start Host”.")
+	Register(KeyCmdTargetHostVNNtheExistingTaskProtectio, "目标：Host v%s (%s)\n\n会通过现有任务保护停止当前 Host，再保存该版本供下次启动使用。旧运行时、会话及配置会保留。选择完成后内核保持停止，需单独点击“启动 Host”。", "Target: Host v%s (%s)\n\nThe existing task protection will stop the current Host before saving this version for the next start. Previous runtimes, sessions and settings are retained. The runtime stays stopped until you click “Start Host”.")
 	Register(KeyCmdStopAndSelect, "停止并选择", "Stop and select")
 	Register(KeyCmdSettingsSavedButStartupRegistrationFai, "设置已保存，但开机启动未生效", "Settings saved, but startup registration failed")
 	Register(KeyCmdResumeStateNeedsAttention, "恢复状态需要处理", "Resume state needs attention")
@@ -645,7 +619,6 @@ const (
 	KeyCmdBotStatusUnavailable    = "cmd.bot_status_unavailable"
 	KeyCmdConfigurationLoadFailed = "cmd.configuration_load_failed"
 	KeyCmdCommitStagedChangesOnly = "cmd.commit_staged_changes_only"
-	KeyCmdSecondsRemaining        = "cmd.seconds_remaining"
 	KeyCmdOpenFile                = "cmd.open_file"
 )
 
@@ -653,6 +626,5 @@ func init() {
 	Register(KeyCmdBotStatusUnavailable, "%d 个 Bot 状态暂不可用；其余继续观察", "%d Bot activity checks are unavailable; the rest are still monitored")
 	Register(KeyCmdConfigurationLoadFailed, "配置读取失败", "Configuration could not be loaded")
 	Register(KeyCmdCommitStagedChangesOnly, "仅提交以下已暂存变更：\n", "Commit only these staged changes:\n")
-	Register(KeyCmdSecondsRemaining, "剩余 %d 秒", "%d seconds remaining")
 	Register(KeyCmdOpenFile, "打开文件", "Open file")
 }
