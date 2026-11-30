@@ -269,7 +269,7 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			return fmt.Errorf("unsupported runtime entry: %s", name)
 		}
-		if info.Mode().IsRegular() && full && name != "runtime-graph.json" && name != "dshd-remote/debug.log" {
+		if info.Mode().IsRegular() && full && name != "runtime-graph.json" {
 			if alias, ok := g.Links[name]; ok && alias.Kind == "file" {
 				return nil
 			}

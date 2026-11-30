@@ -21,15 +21,16 @@ package version strings are not accepted as compatibility evidence.
 
 Without `-BuildOnly`, staging requires an existing customized runtime/vendor.
 The new runtime is written separately to runtime/vendor-current-90465b67;
-customized plugins and the existing mobile runtime are retained. This does not
-claim that the legacy mobile runtime has been upgraded. The build manifest stores
-the source commit, source path, platform/architecture and critical artifact hashes.
-Source availability alone never writes a successful build manifest.
+customized plugins are retained. The removed phone runtime is not carried into a
+new stage. The build manifest stores the source commit, source path,
+platform/architecture and critical artifact hashes. Source availability alone
+never writes a successful build manifest.
 
 Select the staged runtime explicitly using `WHALEISLE_VENDOR`. `package.ps1`
 uses this selected vendor directory and verifies its current Host manifest before
-packaging; its existing mobile runtime check remains required. The older default
-runtime remains intact. Do not mix output from different platforms/architectures.
+packaging; a staged output containing the removed phone runtime is refused. The
+older default runtime remains intact. Do not mix output from different
+platforms/architectures.
 
 `harness.ReadCurrentHostCapabilities` fails closed for absent/mismatched manifests,
 missing/changed artifacts, or a platform mismatch. Only after successful staging
