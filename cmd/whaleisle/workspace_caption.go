@@ -108,9 +108,10 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 		latest := owner.SelectionSummary()
 		return latest.ComposerHostGeneration == generation && latest.SelectedID == selected && latest.SelectedCwd == cwd
 	}
+	prSnap := s.gitPR.Snapshot()
 	s.mu.Lock()
 	settings := s.settings
-	report, reportRoot := s.gitPRReport, s.gitPRRoot
+	report, reportRoot := prSnap.Report, prSnap.Root
 	statusCurrent := s.gitCheckedRoot == root && s.gitRepositoryStatus == status
 	terminalOpen, surfacesOpen := s.terminalVisible, s.filesPaneOpen
 	globalPage := m.WorkspacePage || s.marketOpen || s.scheduleOpen || (m.ActivePanel != "" && m.ActivePanel != "conversation") || strings.HasPrefix(selected, "session-whale-")

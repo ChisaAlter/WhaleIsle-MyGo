@@ -124,6 +124,7 @@ jobs:
             ./internal/accountdetails \
             ./internal/accountlogin \
             ./internal/accountlogout \
+            ./internal/app/gitpr \
             ./internal/app/startup \
             ./internal/cicoverage \
             ./internal/directorypicker \

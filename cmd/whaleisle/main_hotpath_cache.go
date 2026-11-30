@@ -288,7 +288,7 @@ func (s *mainState) commitMainViewWritebackLocked(start, cur mainViewWritebackSn
 		s.gitCommitDraft = cur.gitCommitDraft
 	}
 	if cur.gitPROpen != start.gitPROpen {
-		s.gitPROpen = cur.gitPROpen
+		s.gitPR.SetOpen(cur.gitPROpen)
 	}
 	return previousChatPaneTab
 }
