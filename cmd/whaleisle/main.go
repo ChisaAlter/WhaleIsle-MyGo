@@ -27,6 +27,7 @@ import (
 	"whaleisle/internal/accountlogin"
 	"whaleisle/internal/accountlogout"
 	assistantctl "whaleisle/internal/app/assistant"
+	gitprctl "whaleisle/internal/app/gitpr"
 	launcherctl "whaleisle/internal/app/launcher"
 	marketctl "whaleisle/internal/app/market"
 	projectctl "whaleisle/internal/app/project"
@@ -420,11 +421,9 @@ type mainState struct {
 	gitCheckedRoot      string
 	gitCheckedAt        time.Time
 	gitRefresh          *gitRefreshRead
-	gitPROpen           bool
-	gitPRBusy           bool
-	gitPRReport         desktopgit.PRReport
-	gitPRRoot           string
-	gitPRAt             time.Time
+	// gitPR owns the live title-bar pull-request panel, its refresh in-flight
+	// bit, and the cached report. The shell adapter performs the git read.
+	gitPR gitprctl.Controller
 	// gitCommitGenerating owns the in-flight title-bar message generation; the
 	// draft stays user-editable while it runs (port of git-generate.js).
 	gitCommitGenerating bool
@@ -3101,7 +3100,7 @@ func (s *mainState) runGitPRCheckout(root string, number int) {
 			return "", fmt.Errorf("%s", st.Err)
 		}
 		s.mu.Lock()
-		s.gitPRAt = time.Time{}
+		s.gitPR.Invalidate()
 		s.gitCheckedAt = time.Time{}
 		s.mu.Unlock()
 		if st.Summary != "" {
@@ -3113,30 +3112,17 @@ func (s *mainState) runGitPRCheckout(root string, number int) {
 
 func (s *mainState) refreshPR(workspaceRoot string, force bool) {
 	root := strings.TrimSpace(workspaceRoot)
-	if root == "" {
+	if !s.gitPR.BeginRefresh(root, force, prRefreshInterval, time.Now()) {
 		return
 	}
 	s.mu.Lock()
-	if s.gitPRBusy {
-		s.mu.Unlock()
-		return
-	}
-	stale := force || root != s.gitPRRoot || time.Since(s.gitPRAt) >= prRefreshInterval
-	if !stale {
-		s.mu.Unlock()
-		return
-	}
-	s.gitPRBusy = true
 	win := s.win
 	s.mu.Unlock()
 
 	go func() {
 		rep := desktopgit.PRStatusReport(context.Background(), root)
+		s.gitPR.FinishRefresh(root, rep, time.Now())
 		s.mu.Lock()
-		s.gitPRBusy = false
-		s.gitPRReport = rep
-		s.gitPRRoot = root
-		s.gitPRAt = time.Now()
 		if rep.MissingGH {
 			s.gitMsg = i18n.T(i18n.KeyGitPRNoGH)
 		} else if rep.Err != "" && !rep.OK {
@@ -3506,9 +3492,10 @@ func mainView(c *ui.Context) {
 		gitCommitDraft = generated
 	}
 	gitCommitGenerating, gitCommitGenErr := state.gitCommitGenerationStateLocked()
-	gitPROpen := state.gitPROpen
-	gitPRReport := state.gitPRReport
-	gitPRBusy := state.gitPRBusy
+	gitPRSnap := state.gitPR.Snapshot()
+	gitPROpen := gitPRSnap.Open
+	gitPRReport := gitPRSnap.Report
+	gitPRBusy := gitPRSnap.Busy
 	fileTabs := state.fileTabs
 	gitWorkbench := state.gitWorkbench
 	fileExpanded := state.fileExpanded
@@ -3699,9 +3686,10 @@ func mainView(c *ui.Context) {
 		gitDirty = state.gitDirty
 		gitRepositoryStatus = state.gitRepositoryStatus
 		gitMsg = state.gitMsg
-		gitPROpen = state.gitPROpen
-		gitPRReport = state.gitPRReport
-		gitPRBusy = state.gitPRBusy
+		gitPRSnap = state.gitPR.Snapshot()
+		gitPROpen = gitPRSnap.Open
+		gitPRReport = gitPRSnap.Report
+		gitPRBusy = gitPRSnap.Busy
 		state.mu.Unlock()
 	}
 	th := theme.Resolve(themeID)
@@ -3742,16 +3730,15 @@ func mainView(c *ui.Context) {
 				state.rightPaneTab = "diff"
 				rightPaneTab = "diff"
 				gitCommitOpen = false
-				state.gitPROpen = false
+				state.gitPR.Close()
 				state.mu.Unlock()
 				gitWorkbench.RequestCommit(root, gitCommitDraft)
 			}
 			gitBadge.OnPRPanel = func() {
-				gitPROpen = !gitPROpen
+				open := state.gitPR.ToggleOpen()
+				gitPROpen = open
 				state.mu.Lock()
-				state.gitPROpen = gitPROpen
 				state.gitCommitOpen = false
-				open := gitPROpen
 				state.mu.Unlock()
 				gitCommitOpen = false
 				if open {
@@ -3763,7 +3750,7 @@ func mainView(c *ui.Context) {
 				state.mu.Lock()
 				state.filesPaneOpen = true
 				state.rightPaneTab = "diff"
-				state.gitPROpen = false
+				state.gitPR.Close()
 				state.mu.Unlock()
 				rightPaneTab, gitPROpen = "diff", false
 				gitWorkbench.RequestPR(root)
@@ -3945,7 +3932,7 @@ func mainView(c *ui.Context) {
 						state.mu.Lock()
 						state.filesPaneOpen = true
 						state.rightPaneTab = "diff"
-						state.gitPROpen = false
+						state.gitPR.Close()
 						state.mu.Unlock()
 						rightPaneTab, gitPROpen = "diff", false
 						gitWorkbench.RequestPR(root)
@@ -3956,9 +3943,7 @@ func mainView(c *ui.Context) {
 				},
 				OnClose: func() {
 					gitPROpen = false
-					state.mu.Lock()
-					state.gitPROpen = false
-					state.mu.Unlock()
+					state.gitPR.Close()
 				},
 			})
 		}
