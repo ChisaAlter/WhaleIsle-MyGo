@@ -20,10 +20,10 @@ func TestMainViewDiffWritebackPreservesConcurrentUpdatesAndBottom(t *testing.T) 
 			Bottom:  180,
 		},
 		diffText:         "concurrent diff from worker",
-		gitCommitOpen:    false,
 		chatPaneTab:      "chat",
 		thinkingExpanded: map[string]bool{"m1": true, "concurrent": true},
 	}
+	s.gitController().SetCommitOpen(false)
 
 	start := mainViewWritebackSnapshot{
 		revs:             s.writebackRevs,
@@ -53,7 +53,7 @@ func TestMainViewDiffWritebackPreservesConcurrentUpdatesAndBottom(t *testing.T) 
 	if s.diffText != "concurrent diff from worker" {
 		t.Fatalf("untouched diffText clobbered concurrent update: %q", s.diffText)
 	}
-	if s.gitCommitOpen {
+	if s.gitController().Snapshot().CommitOpen {
 		t.Fatal("untouched gitCommitOpen clobbered callback close")
 	}
 	if !s.thinkingExpanded["concurrent"] {

@@ -6,7 +6,15 @@ import (
 	"testing"
 
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/i18n"
 )
+
+func zhForTest(t *testing.T) {
+	t.Helper()
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+}
 
 // TestNotifyUserWritesTheStatusLine pins the surface: an answer to a click lands
 // in the conversation's own status line, never in a toast over the content.

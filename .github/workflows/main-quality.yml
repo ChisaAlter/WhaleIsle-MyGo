@@ -126,7 +126,7 @@ jobs:
             ./internal/accountdetails \
             ./internal/accountlogin \
             ./internal/accountlogout \
-            ./internal/app/gitpr \
+            ./internal/app/gitwork \
             ./internal/app/startup \
             ./internal/cicoverage \
             ./internal/desktop/beamraster \

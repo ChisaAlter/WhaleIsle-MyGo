@@ -123,8 +123,9 @@ func TestWorkspaceCaptionActionsKeepCurrentPageAndDock(t *testing.T) {
 					t.Run(fmt.Sprintf("global-%t/%s", global, dock.name), func(t *testing.T) {
 						store, transport := captionSelectedStore(t, root)
 						status := &desktopgit.RepositoryStatus{IsRepo: true, Branch: "main", Dirty: action.dirty}
-						state := &mainState{filesPaneOpen: dock.open, rightPaneTab: dock.tab, gitRepositoryStatus: status, gitCheckedRoot: root, gitCheckedAt: time.Now()}
-						state.gitPR.SetOpen(dock.pr)
+						state := &mainState{filesPaneOpen: dock.open, rightPaneTab: dock.tab}
+						state.gitController().SeedStatus(root, status, time.Now())
+						state.gitController().SetPROpen(dock.pr)
 						workbench := &diffsurface.Workbench{}
 						defer workbench.ClosePane()
 						model := frame.Model{Store: store, GitWorkbench: workbench, WorkspacePage: global, RightPaneOpen: dock.open, RightPaneTab: &state.rightPaneTab}
@@ -144,8 +145,8 @@ func TestWorkspaceCaptionActionsKeepCurrentPageAndDock(t *testing.T) {
 						}
 						assertDock := func() {
 							t.Helper()
-							if state.filesPaneOpen != dock.open || state.rightPaneTab != dock.tab || state.gitPR.Snapshot().Open != dock.pr || model.RightPaneOpen != dock.open || model.WorkspacePage != global || model.GitWorkbench != workbench {
-								t.Fatalf("caption replaced the current page/dock/Workbench: open=%t tab=%s pr=%t global=%t", state.filesPaneOpen, state.rightPaneTab, state.gitPR.Snapshot().Open, model.WorkspacePage)
+							if state.filesPaneOpen != dock.open || state.rightPaneTab != dock.tab || state.gitController().PRSnapshot().Open != dock.pr || model.RightPaneOpen != dock.open || model.WorkspacePage != global || model.GitWorkbench != workbench {
+								t.Fatalf("caption replaced the current page/dock/Workbench: open=%t tab=%s pr=%t global=%t", state.filesPaneOpen, state.rightPaneTab, state.gitController().PRSnapshot().Open, model.WorkspacePage)
 							}
 						}
 						if workbench.CaptionReviewOpen() {
