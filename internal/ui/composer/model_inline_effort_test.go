@@ -283,9 +283,13 @@ func TestAPIKeyModelPickerKeepsNestedEffortPane(t *testing.T) {
 	if err := tt.Click("Model catalog"); err != nil {
 		t.Fatal(err)
 	}
+	if err := tt.Click(composerText("模型", "Model") + "  " + snap.SelectedModel + "  ›"); err != nil {
+		t.Fatal("model submenu absent:", err)
+	}
 	if _, ok := tt.Find("Choose effort Light for Provider — One"); ok {
 		t.Fatal("API-key catalog gained inline effort chips")
 	}
+	tt.Key(0, ui.KeyEscape)
 	if err := tt.Click(composerText("思考强度", "Effort") + "  Light  ›"); err != nil {
 		t.Fatal("nested effort pane absent:", err)
 	}
