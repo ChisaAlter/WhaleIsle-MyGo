@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
@@ -32,6 +33,7 @@ type AgentPresetManagerState struct {
 // selects a composition on the active session or writes preset source documents.
 type AgentPresetManager struct {
 	mu                        sync.Mutex
+	published                 atomic.Pointer[AgentPresetManagerState]
 	source                    *Store
 	client                    *dsh.Client
 	state                     AgentPresetManagerState
@@ -44,8 +46,45 @@ type AgentPresetManager struct {
 }
 
 func NewAgentPresetManager(source *Store) *AgentPresetManager {
-	return &AgentPresetManager{source: source}
+	m := &AgentPresetManager{source: source}
+	m.publishLocked()
+	return m
 }
+
+func (m *AgentPresetManager) publishLocked() {
+	s := m.state
+	s.Rows = append([]ManagedAgentPreset(nil), s.Rows...)
+	m.published.Store(&s)
+}
+
+// View returns the latest published immutable preset manager state without
+// taking m.mu.
+func (m *AgentPresetManager) View() AgentPresetManagerState {
+	if m == nil {
+		return AgentPresetManagerState{}
+	}
+	if snap := m.published.Load(); snap != nil {
+		return *snap
+	}
+	return AgentPresetManagerState{}
+}
+
+// StartRefresh runs Refresh on a store-owned background goroutine.
+func (m *AgentPresetManager) StartRefresh() {
+	if m == nil {
+		return
+	}
+	go m.Refresh(context.Background())
+}
+
+// StartSaveDefault runs SaveDefault on a store-owned background goroutine.
+func (m *AgentPresetManager) StartSaveDefault(id string) {
+	if m == nil {
+		return
+	}
+	go m.SaveDefault(context.Background(), id)
+}
+
 func (m *AgentPresetManager) Snapshot() AgentPresetManagerState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -67,6 +106,7 @@ func (m *AgentPresetManager) finish(err error, status string) {
 		m.state.Err = faultText("agentPresetManager", err)
 		m.state.Status = ""
 	}
+	m.publishLocked()
 	pending := m.codingToolsRefreshPending
 	m.codingToolsRefreshPending = false
 	m.mu.Unlock()
@@ -85,6 +125,7 @@ func (m *AgentPresetManager) Refresh(ctx context.Context) {
 		return
 	}
 	m.state.Busy = true
+	m.publishLocked()
 	m.mu.Unlock()
 	m.source.fire()
 	client := m.currentClient()
@@ -155,6 +196,7 @@ func (m *AgentPresetManager) Refresh(ctx context.Context) {
 		if err := m.repairCodingToolsDefault(ctx, client, &next); err != nil {
 			m.mu.Lock()
 			m.client, m.state = client, next
+			m.publishLocked()
 			m.mu.Unlock()
 			m.finish(err, "")
 			return
@@ -163,6 +205,7 @@ func (m *AgentPresetManager) Refresh(ctx context.Context) {
 	m.mu.Lock()
 	m.client = client
 	m.state = next
+	m.publishLocked()
 	m.mu.Unlock()
 	m.finish(nil, "")
 }
@@ -185,6 +228,7 @@ func (m *AgentPresetManager) SaveDefault(ctx context.Context, id string) {
 	}
 	ready := m.state.Loaded && m.state.Writable && eligible
 	m.state.Busy = true
+	m.publishLocked()
 	m.mu.Unlock()
 	m.source.fire()
 	if !ready {
@@ -212,6 +256,7 @@ func (m *AgentPresetManager) SaveDefault(ctx context.Context, id string) {
 	m.mu.Lock()
 	m.state.DefaultID = id
 	m.state.Revision = out.Revision
+	m.publishLocked()
 	m.mu.Unlock()
 	m.finish(nil, storelocale.T(storelocale.KeyStoreSessionSavedLaterNewTasksUseThisDefaultPrese))
 }

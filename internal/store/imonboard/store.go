@@ -186,6 +186,12 @@ func cancelAttempt(p *pluginrpc.Client, ch, id string) {
 	_ = p.Call(ctx, ch, "provision.cancel", map[string]any{"attemptId": id}, &json.RawMessage{})
 }
 
+// Published returns the current published view version without acquiring s.mu
+// on the steady-state read path.
+func (s *Store) Published() *state.Version[View] {
+	return s.Snapshot()
+}
+
 // Snapshot returns the current published version. The same *Version is
 // shared by every reader until a write publishes the next revision; Value
 // is immutable. A zero-value Store publishes its empty view lazily — the

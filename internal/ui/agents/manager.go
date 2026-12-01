@@ -1,8 +1,6 @@
 package agents
 
 import (
-	"context"
-
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/errcopy"
@@ -13,11 +11,11 @@ import (
 )
 
 func presetManagerView(c *ui.Context, manager *session.AgentPresetManager, fg, muted ui.Color) {
-	s := manager.Snapshot()
+	s := manager.View()
 	presetManagerStateView(c, s, func() {
-		go manager.Refresh(context.Background())
+		manager.StartRefresh()
 	}, func(id string) {
-		go manager.SaveDefault(context.Background(), id)
+		manager.StartSaveDefault(id)
 	}, fg, muted)
 }
 

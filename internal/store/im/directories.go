@@ -4,8 +4,51 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"whaleisle/internal/dsh/api"
 )
+
+// DirectoryBrowseResult holds the outcome of StartDirectoryBrowse.
+type DirectoryBrowseResult struct {
+	Listing        *api.DirectoryListing
+	Picked         string
+	NativeFallback bool
+	Err            error
+}
+
+// StartDirectoryBrowse queries the Host directory picker asynchronously with a
+// 30-second timeout, handling native-picker and unreadable-path fallbacks in
+// the store rather than the view package.
+func (s *Store) StartDirectoryBrowse(path string, onDone func(DirectoryBrowseResult)) {
+	if s == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		listing, err := s.ListDirectories(ctx, path)
+		picked := ""
+		nativeFallback := false
+		if err != nil && strings.Contains(err.Error(), "directory-picker-unavailable") {
+			nativeFallback = true
+			picked, err = s.PickDirectory(ctx)
+		}
+		if err != nil && path != "" && strings.Contains(err.Error(), "directory-unreadable") {
+			listing, err = s.ListDirectories(ctx, "")
+		}
+		res := DirectoryBrowseResult{
+			Picked:         picked,
+			NativeFallback: nativeFallback,
+			Err:            err,
+		}
+		if err == nil && picked == "" && !nativeFallback {
+			res.Listing = &listing
+		}
+		if onDone != nil {
+			onDone(res)
+		}
+	}()
+}
 
 // Directory navigation uses the current Host's actual directory picker. It
 // never scans the desktop filesystem or changes the application's workspace.

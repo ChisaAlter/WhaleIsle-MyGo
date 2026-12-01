@@ -1,13 +1,12 @@
 package im
 
 import (
-	"context"
 	"github.com/egoist/mygo/ui"
 	"strings"
 	"sync"
-	"time"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
+	imstore "whaleisle/internal/store/im"
 	"whaleisle/internal/store/imonboard"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
@@ -46,38 +45,26 @@ func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bo
 		state.mu.Unlock()
 		services := c.Services()
 		services.Invalidate()
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			listing, err := m.Store.ListDirectories(ctx, path)
-			picked := ""
-			nativeFallback := false
-			if err != nil && strings.Contains(err.Error(), "directory-picker-unavailable") {
-				nativeFallback = true
-				picked, err = m.Store.PickDirectory(ctx)
-			}
-			if err != nil && path != "" && strings.Contains(err.Error(), "directory-unreadable") {
-				listing, err = m.Store.ListDirectories(ctx, "")
-			}
+		m.Store.StartDirectoryBrowse(path, func(res imstore.DirectoryBrowseResult) {
 			state.mu.Lock()
 			defer state.mu.Unlock()
-			if state.request != request || m.Store.Onboarding.Snapshot().Value.Scope != v.Scope {
+			if state.request != request || m.Store.Onboarding.Published().Value.Scope != v.Scope {
 				return
 			}
 			state.loading = false
-			if err != nil {
-				state.err = errcopy.Sentence(err)
-			} else if picked != "" {
+			if res.Err != nil {
+				state.err = errcopy.Sentence(res.Err)
+			} else if res.Picked != "" {
 				state.open = false
-				state.confirm = picked
-				m.Store.Onboarding.EditWorkspace(v.Scope, b.BotID, picked)
-			} else if nativeFallback {
+				state.confirm = res.Picked
+				m.Store.Onboarding.EditWorkspace(v.Scope, b.BotID, res.Picked)
+			} else if res.NativeFallback {
 				state.open = false
 			} else {
-				state.listing = &listing
+				state.listing = res.Listing
 			}
 			services.Invalidate()
-		}()
+		})
 	}
 	state.mu.Lock()
 	open, loading, hidden, listing, errText, confirm := state.open, state.loading, state.hidden, state.listing, state.err, state.confirm

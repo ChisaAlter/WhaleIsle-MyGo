@@ -40,11 +40,11 @@ func View(c *ui.Context, m Model) {
 		SettingsView(c, m)
 		return
 	}
-	if m.Store != nil && m.Store.Onboarding.Snapshot().Value.Open {
+	if m.Store != nil && m.Store.Onboarding.Published().Value.Open {
 		onboardingView(c, m)
 		return
 	}
-	if m.Store != nil && m.Store.Office.Snapshot().Value.Open {
+	if m.Store != nil && m.Store.Office.Published().Value.Open {
 		officeSettingsView(c, m)
 		return
 	}
@@ -58,7 +58,7 @@ func View(c *ui.Context, m Model) {
 
 	var snap imstore.ViewState
 	if m.Store != nil {
-		snap = m.Store.Snapshot().Value
+		snap = m.Store.Published().Value
 	}
 
 	ui.Column(c).Grow(1).MinHeight(0).Background(ui.Transparent).Children(func() {
@@ -174,7 +174,7 @@ func View(c *ui.Context, m Model) {
 									}
 									m.Store.Select(id)
 									if m.Draft != nil {
-										*m.Draft = m.Store.Snapshot().Value.Draft
+										*m.Draft = m.Store.Published().Value.Draft
 									}
 								}
 								if entry.Detail != "" {
@@ -286,7 +286,7 @@ func View(c *ui.Context, m Model) {
 						if send.Clicked() && m.OnSend != nil {
 							m.OnSend(snap.SelectedID, strings.TrimSpace(*m.Draft))
 							if m.Store != nil {
-								*m.Draft = m.Store.Snapshot().Value.Draft
+								*m.Draft = m.Store.Published().Value.Draft
 							} else {
 								*m.Draft = ""
 							}

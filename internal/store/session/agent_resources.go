@@ -38,6 +38,14 @@ func (s *Store) agentResourceCurrentLocked(token uint64, address AgentSessionAdd
 	return s.agentNavigationOwnedLocked() && s.agentNavigation.view.Token == token && s.agentNavigation.view.Address == address && address.validChild()
 }
 
+// StartAgentResourceRead runs ReadAgentResource on a store-owned background goroutine.
+func (s *Store) StartAgentResourceRead(token uint64, address AgentSessionAddress, ref string, more bool) {
+	if s == nil {
+		return
+	}
+	go s.ReadAgentResource(context.Background(), token, address, ref, more)
+}
+
 // ReadAgentResource never borrows selectedID or the main attachment cache key.
 // Both image authorization and workspace resolution happen on the child's Host.
 func (s *Store) ReadAgentResource(ctx context.Context, token uint64, address AgentSessionAddress, ref string, more bool) {
@@ -132,6 +140,14 @@ func (s *Store) AgentTurnPreviewPath(token uint64, address AgentSessionAddress, 
 		return "", false
 	}
 	return s.agentTurnTargetLocked(target)
+}
+
+// StartAgentTurnFileAction runs RunAgentTurnFileAction on a store-owned background goroutine.
+func (s *Store) StartAgentTurnFileAction(token uint64, address AgentSessionAddress, request TurnFileRequest) {
+	if s == nil {
+		return
+	}
+	go s.RunAgentTurnFileAction(context.Background(), token, address, request)
 }
 
 // RunAgentTurnFileAction reuses the main delivery protocol with child coordinates.

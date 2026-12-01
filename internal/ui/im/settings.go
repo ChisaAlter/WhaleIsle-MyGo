@@ -20,11 +20,11 @@ func SettingsView(c *ui.Context, m Model) {
 		ui.Text(c, channelText("连接 Host 后即可配置消息渠道。", "Connect to a Host to configure channels.")).TextColor(muted)
 		return
 	}
-	v := m.Store.Onboarding.Snapshot().Value
-	office := m.Store.Office.Snapshot().Value
+	v := m.Store.Onboarding.Published().Value
+	office := m.Store.Office.Published().Value
 	if !v.Open && !office.Open {
 		m.Store.Onboarding.Show("weixin")
-		v = m.Store.Onboarding.Snapshot().Value
+		v = m.Store.Onboarding.Published().Value
 	}
 	root := ui.Column(c.Key("channels-settings")).FillWidth().MinWidth(0)
 	windowWidth, _ := c.Size()

@@ -1,7 +1,6 @@
 package agents
 
 import (
-	"context"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -21,13 +20,13 @@ func childResourceOptions(m Model, v session.AgentNavigationView) chat.ReadOnlyR
 			}
 			return
 		case ".xlsx", ".xls", ".csv", ".tsv":
-			go m.Store.ReadAgentWorkbook(context.Background(), v.Token, v.Address, ref, workspacefs.XLSXPageRequest{})
+			m.Store.StartAgentWorkbookRead(v.Token, v.Address, ref, workspacefs.XLSXPageRequest{})
 			return
 		}
-		go m.Store.ReadAgentResource(context.Background(), v.Token, v.Address, ref, more)
+		m.Store.StartAgentResourceRead(v.Token, v.Address, ref, more)
 	}
 	return chat.ReadOnlyResourceOptions{Scope: chat.ReadOnlyHistoryScope(m.Store.PlanHistoryBinding(), v.Address, v.Token), OnReadTable: func(path string, request workspacefs.XLSXPageRequest) {
-		go m.Store.ReadAgentWorkbook(context.Background(), v.Token, v.Address, path, request)
+		m.Store.StartAgentWorkbookRead(v.Token, v.Address, path, request)
 	}, OnRead: read, Reads: v.Resources, OnOpenFile: func(path string) { read(path, false) }, OnOpenURL: m.OnOpenURL}
 }
 func childDeliveriesView(c *ui.Context, m Model, v session.AgentNavigationView, st chat.ToolCardStyle) {
@@ -40,7 +39,7 @@ func childDeliveriesView(c *ui.Context, m Model, v session.AgentNavigationView, 
 	snapshot := m.Store.AgentTurnFiles(v.Token)
 	for _, turn := range turns {
 		chat.AddressedTurnDeliveryView(c, deliveries[turn], snapshot, snapshot.Scope.Binding != "", func(target session.TurnFileTarget, action string) {
-			go m.Store.RunAgentTurnFileAction(context.Background(), v.Token, v.Address, session.TurnFileRequest{Target: target, Action: action})
+			m.Store.StartAgentTurnFileAction(v.Token, v.Address, session.TurnFileRequest{Target: target, Action: action})
 		}, func(target session.TurnFileTarget) {
 			if path, ok := m.Store.AgentTurnPreviewPath(v.Token, v.Address, target); ok {
 				childResourceOptions(m, v).OnRead(path, false)
