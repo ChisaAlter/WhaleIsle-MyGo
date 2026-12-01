@@ -169,8 +169,11 @@ func paintVoiceClock(c *ui.Context, m Model, fg, muted ui.Color) {
 	}
 	if m.State.VoiceTick.IsZero() || !now.Before(m.State.VoiceTick.Add(voiceTickInterval)) {
 		m.State.VoiceTick = now
-		services := c.Services()
-		time.AfterFunc(voiceTickInterval, services.Invalidate)
+	}
+	if wait := m.State.VoiceTick.Add(voiceTickInterval).Sub(now); wait > 0 {
+		c.After(wait)
+	} else {
+		c.After(voiceTickInterval)
 	}
 	seconds := int(elapsed / time.Second)
 	clock := fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
