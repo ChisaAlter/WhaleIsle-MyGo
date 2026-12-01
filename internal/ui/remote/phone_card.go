@@ -52,7 +52,7 @@ func viewConnectionSecurityCard(c *ui.Context, m Model, border ui.Color) {
 		if phone.Notice != "" {
 			ui.Text(c, phone.Notice).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		}
-		if !phone.Loaded {
+		if !phone.Loaded && phone.Error == nil {
 			ui.Text(c, label("正在读取本机遗留记录…", "Reading local leftover records…")).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 			return
 		}

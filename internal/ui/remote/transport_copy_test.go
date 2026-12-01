@@ -12,7 +12,7 @@ func TestNativeTransportExplanationStatesSSHAndPairingBoundary(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
 	explanation := NativeTransportExplanation()
 	combined := strings.Join([]string{explanation.Title, explanation.SSHChannel, explanation.PairingBoundary, explanation.SSHDeletion}, "\n")
-	for _, want := range []string{"SSH", "SFTP", "not WebRTC P2P", "not a LAN end-to-end-encrypted phone-pairing channel", "no live paired phone devices"} {
+	for _, want := range []string{"SSH", "SFTP", "does not provide WebRTC P2P", "LAN E2EE phone pairing", "no live paired phone devices"} {
 		if !strings.Contains(combined, want) {
 			t.Fatalf("transport copy missing %q:\n%s", want, combined)
 		}

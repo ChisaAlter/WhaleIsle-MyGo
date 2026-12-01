@@ -34,8 +34,8 @@ func assertHonestTransportCopyVisible(t *testing.T, tt *ui.Tester) {
 		"Connection and encryption",
 		"SSH machines",
 		"SFTP sync",
-		"not WebRTC P2P",
-		"not a LAN end-to-end-encrypted phone-pairing channel",
+		"does not provide WebRTC P2P",
+		"LAN E2EE phone pairing",
 		"no live paired phone devices to inspect or revoke here",
 	} {
 		if !tt.HasText(want) {
