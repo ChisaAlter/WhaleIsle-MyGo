@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -33,13 +34,13 @@ func materialLabel(path string) string {
 
 func materialsView(c *ui.Context, m Model) {
 	d := m.Material
-	root := ui.Column(c.Key("project-material:" + d.ProjectID + "/" + d.Path)).FillWidth().MinWidth(0).Gap(12)
+	root := ui.Column(c.Key("project-material:" + d.ProjectID + "/" + d.Path)).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	root.Children(func() { materialBody(c, m, root) })
 }
 
 func materialBody(c *ui.Context, m Model, root ui.Element) {
 	d := m.Material
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("工作成果", "Work results"), m.Busy).Clicked() && m.OnMaterialCollection != nil {
 			m.OnMaterialCollection(d.ProjectID)
 		}
@@ -65,7 +66,7 @@ func materialBody(c *ui.Context, m Model, root ui.Element) {
 		ui.Text(c, tr("此项目为只读；恢复已归档项目后可继续编辑。", "This Project is read-only; restore it before editing.")).FontSize(theme.InterfaceSize(12))
 	}
 	if d.Loaded && d.Path == "charter.md" {
-		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1.5)).Children(func() {
 			examples := []struct{ label, line string }{
 				{tr("测试", "Tests"), tr("- 新增或修改的功能必须附带测试", "- New or changed features must include tests")},
 				{tr("范围", "Scope"), tr("- 只修改与需求相关的文件，不顺手重构无关代码", "- Change only files related to the requirement; no unrelated refactoring")},
@@ -159,7 +160,7 @@ func materialBody(c *ui.Context, m Model, root ui.Element) {
 
 func materialFooter(c *ui.Context, m Model) {
 	d := m.Material
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 		label := tr("保存", "Save")
 		if d.Notice != "" && !d.Dirty() {
 			label = tr("已保存", "Saved")

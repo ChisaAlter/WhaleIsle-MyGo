@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -15,12 +16,12 @@ func materialCollectionView(c *ui.Context, m Model) {
 		}
 	}
 	ui.Text(c, d.Title+" · "+tr("材料集合", "Materials")).FontSize(fonttheme.InterfaceSize(14))
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("刷新要求材料", "Refresh requirement materials"), m.Busy).Clicked() {
 			action("refresh")
 		}
 	})
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("项目资料", "Documents"), m.Busy).Clicked() && m.OnDocuments != nil {
 			m.OnDocuments(d.ProjectID)
 		}
@@ -31,7 +32,7 @@ func materialCollectionView(c *ui.Context, m Model) {
 			m.OnReports(d.ProjectID)
 		}
 	})
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		for _, path := range []string{"charter.md", "preferences.md", "notes.md", "research-hosts.txt"} {
 			if pButton(c, path, m.Busy).Clicked() && m.OnMaterial != nil {
 				m.OnMaterial(d.ProjectID, path)
@@ -47,7 +48,7 @@ func materialCollectionView(c *ui.Context, m Model) {
 		ui.Text(c, tr("没有要求恢复材料。", "No requirement recovery materials.")).FontSize(fonttheme.InterfaceSize(13))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 			for _, request := range d.Requests.Items {
 				ui.Text(c, fmt.Sprintf("%s · v%d", request.Title, request.Revision)).FontSize(fonttheme.InterfaceSize(14))
 				ui.Text(c, request.ID).FontSize(fonttheme.InterfaceSize(12)).Selectable()
@@ -62,7 +63,7 @@ func materialCollectionView(c *ui.Context, m Model) {
 			}
 		})
 	})
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("上一页", "Previous"), m.Busy || len(d.Cursors) < 2).Clicked() {
 			action("previous")
 		}

@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
@@ -26,7 +27,7 @@ func whaleSectionRow(c *ui.Context, key, title, hint string, fg, muted, border u
 	})
 	row.Children(func() {
 		body := func() {
-			copy := ui.Column(c).MinWidth(0).Gap(4)
+			copy := ui.Column(c).MinWidth(0).Gap(design.Sp(1))
 			if width >= 420 {
 				copy.Grow(1)
 			} else {
@@ -38,7 +39,7 @@ func whaleSectionRow(c *ui.Context, key, title, hint string, fg, muted, border u
 					ui.Text(c, hint).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted)
 				}
 			})
-			control := ui.Column(c).MinWidth(0).Gap(6)
+			control := ui.Column(c).MinWidth(0).Gap(design.Sp(1.5))
 			if width >= 420 {
 				control.Width(180).Shrink(0)
 			} else {
@@ -47,9 +48,9 @@ func whaleSectionRow(c *ui.Context, key, title, hint string, fg, muted, border u
 			control.Children(controls)
 		}
 		if width >= 420 {
-			ui.Row(c).FillWidth().Gap(24).Padding(14, 0).AlignItems(ui.Center).Children(body)
+			ui.Row(c).FillWidth().Gap(design.Sp(6)).Padding(design.Sp(3.5), 0).AlignItems(ui.Center).Children(body)
 		} else {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(14, 0).Children(body)
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(3.5), 0).Children(body)
 		}
 		ui.Box(c).FillWidth().Height(.5).Background(border)
 	})
@@ -79,7 +80,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 			p.OnRefresh()
 		}
 	}
-	anchor := ui.Column(c.Key("pet-whale-feature-" + s.HostKey)).FillWidth().MinWidth(0).Gap(4)
+	anchor := ui.Column(c.Key("pet-whale-feature-" + s.HostKey)).FillWidth().MinWidth(0).Gap(design.Sp(1))
 	dialog := ui.Local(anchor, "dialog", func() whaleSectionDialog { return whaleSectionDialog{} })
 	if dialog.pending != "" && s.CompletedSerial > dialog.completed && s.CompletedAction == dialog.pending {
 		dialog.field, dialog.pending = "", ""
@@ -88,7 +89,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 	disabled := blocked || !s.Loaded
 	prefDisabled := blocked || ps.Busy || !ps.Loaded || ps.Host == ""
 	anchor.Children(func() {
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			label := whaleSectionCopy(i18n.T(i18n.KeyW4AssistantReadAssistantSettings), "Refresh assistant settings")
 			if s.Busy || ps.Busy {
 				label = whaleSectionCopy(i18n.T(i18n.KeyW4AssistantWaitingForTheHost), "Waiting for Host…")
@@ -256,10 +257,10 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 		dialog.field, dialog.pending = "", ""
 	}
 	ui.DialogBaseWithOptions(c, &open, ui.DialogOptions{DismissDisabled: dismissBusy, OnDismiss: dismiss}, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, .24))
+		backdrop.Background(design.TW.Black.Alpha(.24))
 		vw, vh := c.Size()
 		chrome.FrostSurface(panel.Width(min(float32(560), max(float32(0), vw-48))).Height(min(float32(600), max(float32(0), vh-48))).Clip(), colors, m.SystemDark, chrome.Color(colors.BG), theme.ContextRadii(c).Panel).Children(func() {
-			ui.Scroll(c).Fill().MinWidth(0).MinHeight(0).Padding(20).Gap(10).Children(func() {
+			ui.Scroll(c).Fill().MinWidth(0).MinHeight(0).Padding(design.Sp(5)).Gap(design.Sp(2.5)).Children(func() {
 				title := whaleSectionCopy(i18n.T(i18n.KeyW4AssistantExtraPersona), "Extra persona")
 				if dialog.field == "memory" {
 					title = whaleSectionCopy(i18n.T(i18n.KeyW4AssistantLongTermMemory), "Long-term memory")
@@ -319,7 +320,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 						}
 					})
 					ui.Text(c, fmt.Sprintf("%d / %d", draftLen, limit)).TextColor(muted)
-					ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+					ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 						saveLabel := whaleSectionCopy(i18n.T(i18n.KeyW4AssistantSave), "Save")
 						if s.Busy {
 							saveLabel = whaleSectionCopy(i18n.T(i18n.KeyW4AssistantWaitingForTheHost), "Waiting for Host…")
@@ -338,7 +339,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 				}
 				if field == "memory" && s.ConfirmClear {
 					ui.Text(c, whaleSectionCopy(i18n.T(i18n.KeyW4AssistantClearHerLongTermMemoryThisCannotBeUn), "Clear her long-term memory? This cannot be undone.")).FillWidth().TextColor(fg)
-					ui.Row(c).Wrap().Gap(8).Children(func() {
+					ui.Row(c).Wrap().Gap(design.Sp(2)).Children(func() {
 						if aButton(c, whaleSectionCopy(i18n.T(i18n.KeyW4AssistantCancelClear), "Cancel clear"), dismissBusy || w.OnCancelClear == nil).Clicked() {
 							w.OnCancelClear()
 						}

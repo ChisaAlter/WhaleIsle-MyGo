@@ -24,10 +24,10 @@ func proactiveSources(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 	if p.OnSourceAdd == nil && len(p.State.Sources) == 0 {
 		return
 	}
-	group := ui.Column(c.Key("proactive-sources")).FillWidth().MinWidth(0).Gap(8)
+	group := ui.Column(c.Key("proactive-sources")).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	open := ui.Local(group, "open", func() bool { return false })
 	group.Children(func() {
-		ui.Row(c).Gap(8).Wrap().Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 			label := whaleTaskCopy("GitHub 来源", "GitHub sources")
 			if len(p.State.Sources) > 0 {
 				label += fmt.Sprintf(" (%d)", len(p.State.Sources))
@@ -48,7 +48,7 @@ func proactiveSources(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 		}
 		ui.Text(c, whaleTaskCopy("每 15 分钟检查选定仓库的议题和 PR。新事项进入收件箱，选择执行时才会调用模型。", "Checks issues and PRs in selected repositories every 15 minutes. New items enter the inbox; model calls start only when you run a task.")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		for _, source := range p.State.Sources {
-			ui.Column(c.Key(source.ID)).FillWidth().MinWidth(0).Gap(6).Padding(8, 0).Children(func() {
+			ui.Column(c.Key(source.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2), 0).Children(func() {
 				ui.Text(c, source.Repository).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(fg)
 				status := whaleTaskCopy("已暂停", "Paused")
 				if source.Enabled {
@@ -61,7 +61,7 @@ func proactiveSources(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 				if source.Error != "" {
 					ui.Text(c, errcopy.SentenceText(source.Error)).TextColor(design.For(c).Destructive).Selectable()
 				}
-				ui.Row(c).Gap(8).Wrap().Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 					label := whaleTaskCopy("暂停来源", "Pause source")
 					if !source.Enabled {
 						label = whaleTaskCopy("恢复来源", "Resume source")
@@ -109,11 +109,11 @@ func proactiveNotices(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 	if len(p.State.Notices) == 0 {
 		return
 	}
-	group := ui.Column(c.Key("proactive-notices")).FillWidth().MinWidth(0).Gap(8)
+	group := ui.Column(c.Key("proactive-notices")).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	history := ui.Local(group, "history", func() bool { return false })
 	expanded := ui.Local(group, "expanded", func() string { return "" })
 	group.Children(func() {
-		ui.Row(c).Gap(8).Wrap().Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 			ui.Text(c, fmt.Sprintf(whaleTaskCopy("动态 · %d 条未读", "Updates · %d unread"), proactiveUnread(p.State.Notices))).FontSize(theme.InterfaceSize(15)).FontWeight(600).TextColor(fg)
 			label := whaleTaskCopy("查看历史", "Show history")
 			if *history {
@@ -128,7 +128,7 @@ func proactiveNotices(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 			if n.ReadAt != "" && !*history && *expanded != n.ID {
 				continue
 			}
-			ui.Column(c.Key(n.ID)).FillWidth().MinWidth(0).Gap(6).Padding(8, 0).Children(func() {
+			ui.Column(c.Key(n.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2), 0).Children(func() {
 				title := n.Title
 				if n.Kind == "discovery" {
 					title += fmt.Sprintf(whaleTaskCopy(" · %s 项新事项", " · %s new items"), n.Body)
@@ -137,7 +137,7 @@ func proactiveNotices(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 				}
 				ui.Text(c, title).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(fg)
 				ui.Text(c, proactiveTime(n.CreatedAt)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
-				ui.Row(c).Gap(8).Wrap().Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 					if aButton(c, whaleTaskCopy("查看动态", "View update"), false).Clicked() {
 						*expanded = n.ID
 						if p.OnNoticeOpen != nil {

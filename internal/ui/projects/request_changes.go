@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -23,7 +24,7 @@ func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestC
 	if card.Delivery == nil || card.Status != "completed" && card.Delivery.Outcome != "partial" {
 		return
 	}
-	box := ui.Column(c.Key("delivery-changes/" + card.ID)).FillWidth().MinWidth(0).Gap(6)
+	box := ui.Column(c.Key("delivery-changes/" + card.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 	type confirmation struct {
 		Open     bool
 		Revision int
@@ -37,7 +38,7 @@ func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestC
 		ask.Open = false
 	}
 	box.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 			if card.Changes != nil && card.Changes.IsGit {
 				ui.Text(c, fmt.Sprintf(tr("%d 个文件", "%d files"), card.Changes.FileCount)).FontSize(theme.InterfaceSize(12))
 				if card.Changes.Added > 0 || card.Changes.Removed > 0 {
@@ -74,10 +75,7 @@ func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestC
 	resolved := theme.Resolve(m.ThemeID)
 	colors := resolved.Active(m.SystemDark)
 	dark := resolved.Scheme == theme.SchemeDark || resolved.Scheme == theme.SchemeSystem && m.SystemDark
-	secondary := ui.RGB(97, 102, 107)
-	if dark {
-		secondary = ui.RGB(207, 211, 214)
-	}
+	secondary := design.ProjectSecondaryInk(dark)
 	conflict := strings.Contains(revert.Error, "pluginrpc: revert_conflict:")
 	close := func() {
 		if !m.Busy {
@@ -89,10 +87,10 @@ func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestC
 	open := true
 	viewportWidth, _ := c.Size()
 	ui.DialogBase(c.Key("revert/"+card.ID), &open, func(back, panel ui.Element) {
-		back.Padding(24)
+		back.Padding(design.Sp(6))
 		// Modal.module.css: a 380px card, 24px dialog corners, and a separate
 		// padded content region and footer separated by 20px.
-		projectModalSurface(c, back, panel.Width(380).MaxWidth(max(1, viewportWidth-48)).Padding(0, 0, 24, 0).Gap(20), colors).Children(func() {
+		projectModalSurface(c, back, panel.Width(380).MaxWidth(max(1, viewportWidth-48)).Padding(0, 0, design.Sp(6), 0).Gap(design.Sp(5)), colors).Children(func() {
 			title := tr("撤销此要求的改动？", "Revert this requirement’s changes?")
 			body := tr("此要求改动的文件将恢复到开始开发前的状态，其他文件不受影响。如文件在交付后又被修改，将不执行撤销。", "Files changed by this requirement return to their state before development started; other files are untouched. If they changed again after delivery, nothing is reverted.")
 			if conflict {
@@ -101,19 +99,19 @@ func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestC
 			}
 			panel.Label(title)
 			ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Padding(22, 14, 12, 24).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(5.5), design.Sp(3.5), design.Sp(3), design.Sp(6)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, title).FontSize(16).FixedLineHeight(24).FontWeight(500).TextColor(chrome.Color(colors.FG)).Grow(1).MinWidth(0)
 					button := pIconButton(c, "revert-close", tr("取消", "Cancel"), m.Busy, func() { projectIcon(c, "close", 14, secondary, false) })
 					if button.Clicked() {
 						close()
 					}
 				})
-				ui.Column(c).FillWidth().MinWidth(0).Margin(20, 0, 0, 0).Padding(0, 24).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Margin(design.Sp(5), 0, 0, 0).Padding(0, design.Sp(6)).Children(func() {
 					// The original passes a bare p, not Modal.description: inherited
 					// body size/normal line height, with the browser's 1em p margins.
-					ui.Text(c, body).FillWidth().FontSize(16).LineHeight(0).Margin(16, 0).TextColor(chrome.Color(colors.FG))
+					ui.Text(c, body).FillWidth().FontSize(16).LineHeight(0).Margin(design.Sp(4), 0).TextColor(chrome.Color(colors.FG))
 					if revert.Error != "" {
-						ui.Scroll(c).FillWidth().MinWidth(0).MaxHeight(160).Padding(8, 12).Radius(8).Background(chrome.Color(colors.Hover)).Children(func() {
+						ui.Scroll(c).FillWidth().MinWidth(0).MaxHeight(160).Padding(design.Sp(2), design.Sp(3)).Radius(design.RadiusMD).Background(chrome.Color(colors.Hover)).Children(func() {
 							ui.Text(c, revert.Error).FillWidth().MinWidth(0).Font(theme.RenderPreferences().Code.Family).FontSize(12).FixedLineHeight(18).TextColor(secondary).Selectable()
 						})
 					}
@@ -124,9 +122,9 @@ func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestC
 				})
 			})
 			stale := ask.Revision != card.Revision || !revert.Known
-			ui.Row(c).FillWidth().MinWidth(0).Padding(0, 24).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Padding(0, design.Sp(6)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Grow(1)
-				ui.Row(c).MinWidth(0).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					if coss.Button(c, tr("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonLG, Disabled: m.Busy}).Clicked() {
 						close()
 					}

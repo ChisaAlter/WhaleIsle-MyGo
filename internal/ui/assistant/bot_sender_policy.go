@@ -7,6 +7,7 @@ import (
 	"strings"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -66,7 +67,7 @@ func botSenderPolicyBlock(c *ui.Context, m BotSenderPolicyModel, blocked bool, f
 	s := m.State
 	blocked = blocked || s.Busy
 	editable := !blocked && s.Loaded && s.Writable && s.Status.WriteError == "" && !s.Uncertain && s.Review == nil
-	ui.Column(c.Key("bot-sender-policy-editor")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-sender-policy-editor")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantMessageAndTaskSources)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantChoosePersonalBotsFromTheSameCatalogO)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshSourcePolicy), blocked || s.Scope.BotID == "").Clicked() {
@@ -143,7 +144,7 @@ func botSenderPolicyBlock(c *ui.Context, m BotSenderPolicyModel, blocked bool, f
 		cmd := r.Command
 		old, _ := pluginrpc.DshbotSenderPolicyValue(cmd.Expected)
 		expands := pluginrpc.DshbotSenderPolicyExpands(cmd)
-		ui.Column(c.Key("bot-sender-policy-confirmation")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+		ui.Column(c.Key("bot-sender-policy-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmSourcePolicy)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantSenderPolicyDiff), m.HostLabel, cmd.Expected.Bot.ID, cmd.Expected.Bot.SessionID, cmd.Expected.Revision, botSenderPolicySummary(cmd.Expected, old), botSenderPolicySummary(cmd.Expected, cmd.Values))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 			if expands {

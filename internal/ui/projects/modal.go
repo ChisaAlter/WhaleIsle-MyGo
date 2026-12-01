@@ -19,7 +19,7 @@ func projectModalSurface(c *ui.Context, back, panel ui.Element, colors theme.Col
 		return panel
 	}
 	chrome.DialogReveal(c, back, panel)
-	return panel.Radius(radius).Background(chrome.Color(colors.Field)).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .2)).Clip()
+	return panel.Radius(radius).Background(chrome.Color(colors.Field)).Shadow(0, 12, 32, 0, design.TW.Black.Alpha(.2)).Clip()
 }
 
 type projectPresentation struct {
@@ -183,21 +183,21 @@ func projectModals(c *ui.Context, m Model) {
 		colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 		width, height := c.Size()
 		ui.DialogBase(c, &open, func(back, panel ui.Element) {
-			projectModalSurface(c, back, panel.Label(route.title).Width(min(760, max(1, width-32))).MaxHeight(min(height*.8, max(1, height-48))).MinHeight(0).Padding(0, 0, 24, 0), colors).Children(func() {
+			projectModalSurface(c, back, panel.Label(route.title).Width(min(760, max(1, width-32))).MaxHeight(min(height*.8, max(1, height-48))).MinHeight(0).Padding(0, 0, design.Sp(6), 0), colors).Children(func() {
 				projectModalHeader(c, m, route.title, close, materialRoute && m.Busy, memory.LastRoute != route.key)
 				if m.Error != "" {
-					ui.Text(c, errcopy.SentenceText(m.Error)).FontSize(theme.InterfaceSize(12)).TextColor(design.For(c).DestructiveForeground).Padding(0, 24, 8, 24).Shrink(0)
+					ui.Text(c, errcopy.SentenceText(m.Error)).FontSize(theme.InterfaceSize(12)).TextColor(design.For(c).DestructiveForeground).Padding(0, design.Sp(6), design.Sp(2), design.Sp(6)).Shrink(0)
 				}
 				if m.Busy {
-					ui.Text(c, tr("正在加载…", "Loading…")).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Muted)).Padding(0, 24, 8, 24).Shrink(0)
+					ui.Text(c, tr("正在加载…", "Loading…")).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Muted)).Padding(0, design.Sp(6), design.Sp(2), design.Sp(6)).Shrink(0)
 				}
 				scroll := memory.Scrolls[route.key]
 				if scroll == nil {
 					scroll = &ui.ScrollState{}
 					memory.Scrolls[route.key] = scroll
 				}
-				ui.Scroll(c.Key(route.key)).FillWidth().MinWidth(0).MinHeight(0).TrackScroll(scroll).Padding(0, 24).Children(func() {
-					ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
+				ui.Scroll(c.Key(route.key)).FillWidth().MinWidth(0).MinHeight(0).TrackScroll(scroll).Padding(0, design.Sp(6)).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 						body := m
 						body.modalBody = true
 						body.OnCloseMaterial = close
@@ -233,7 +233,7 @@ func projectModals(c *ui.Context, m Model) {
 					})
 				})
 				if materialRoute {
-					ui.Column(c).FillWidth().Shrink(0).Padding(12, 24, 0, 24).Children(func() { materialFooter(c, m) })
+					ui.Column(c).FillWidth().Shrink(0).Padding(design.Sp(3), design.Sp(6), 0, design.Sp(6)).Children(func() { materialFooter(c, m) })
 				}
 			})
 		})
@@ -255,7 +255,7 @@ func projectModals(c *ui.Context, m Model) {
 
 func projectModalHeader(c *ui.Context, m Model, title string, close func(), disabled, autofocus bool) {
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
-	ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Padding(22, 14, 12, 24).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Padding(design.Sp(5.5), design.Sp(3.5), design.Sp(3), design.Sp(6)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).FontSize(theme.InterfaceSize(16)).FontWeight(500).TextColor(chrome.Color(colors.FG)).Grow(1).MinWidth(0).SingleLine()
 		button := pIconButton(c, "project-modal-close", tr("关闭", "Close"), disabled, func() { projectIcon(c, "close", 16, chrome.Color(colors.Muted), false) })
 		if autofocus {
@@ -301,14 +301,14 @@ func materialTransitionDialog(c *ui.Context, m Model, state *projectPresentation
 	open := true
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	ui.DialogBase(c, &open, func(back, panel ui.Element) {
-		projectModalSurface(c, back, panel.Width(380).MaxWidthPercent(94).Padding(0, 0, 24, 0), colors).Children(func() {
+		projectModalSurface(c, back, panel.Width(380).MaxWidthPercent(94).Padding(0, 0, design.Sp(6), 0), colors).Children(func() {
 			cancel := func() { state.PendingClose = false; state.PendingMaterial = ""; state.Saving = false }
 			projectModalHeader(c, m, tr("未保存的更改", "Unsaved changes"), cancel, m.Busy, false)
-			ui.Text(c, tr("保存或放弃当前材料的更改后继续。", "Save or discard this material's changes before continuing.")).FontSize(theme.InterfaceSize(14)).Padding(0, 24, 16, 24)
+			ui.Text(c, tr("保存或放弃当前材料的更改后继续。", "Save or discard this material's changes before continuing.")).FontSize(theme.InterfaceSize(14)).Padding(0, design.Sp(6), design.Sp(4), design.Sp(6))
 			if m.Material.Error != "" {
-				ui.Text(c, m.Material.Error).FontSize(theme.InterfaceSize(12)).Padding(0, 24, 12, 24)
+				ui.Text(c, m.Material.Error).FontSize(theme.InterfaceSize(12)).Padding(0, design.Sp(6), design.Sp(3), design.Sp(6))
 			}
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Padding(0, 24).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Padding(0, design.Sp(6)).Gap(design.Sp(2)).Children(func() {
 				if pButton(c, tr("继续编辑", "Keep editing"), m.Busy).Clicked() {
 					cancel()
 				}

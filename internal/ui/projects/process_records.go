@@ -8,6 +8,7 @@ import (
 	"time"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 	"whaleisle/internal/ui/widgets/markdown"
@@ -95,10 +96,10 @@ func projectProcessRecords(c *ui.Context, m Model, scope string, records []proje
 		if event.Time > 0 {
 			stamp = time.UnixMilli(int64(event.Time)).Local().Format("2006-01-02 15:04:05")
 		}
-		row := ui.Column(c.Key(fmt.Sprintf("%s/record/%g", scope, event.Seq))).FillWidth().MinWidth(0).Gap(6).Padding(8, 0)
+		row := ui.Column(c.Key(fmt.Sprintf("%s/record/%g", scope, event.Seq))).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2), 0)
 		row.Children(func() {
 			heading := func(label string) {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, label).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(13)).FontWeight(600)
 					if stamp != "" {
 						ui.Text(c, stamp).FontSize(theme.InterfaceSize(11)).TextColor(c.Theme().TextMuted)

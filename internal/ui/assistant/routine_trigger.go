@@ -3,6 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 )
@@ -19,7 +20,7 @@ func routineTriggerBlock(c *ui.Context, m RoutineModel, blocked bool, fg, muted,
 	if m.OnPrepareTrigger == nil && m.TriggerUnavailable == "" {
 		return
 	}
-	ui.Column(c.Key("routine-trigger-access")).Gap(6).Children(func() {
+	ui.Column(c.Key("routine-trigger-access")).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantCurrentHostBotCatalogTriggerCredent)).FontSize(fonttheme.InterfaceSize(12)).Bold().TextColor(fg)
 		if m.TriggerUnavailable != "" {
 			ui.Text(c, m.TriggerUnavailable).FontSize(fonttheme.InterfaceSize(11)).TextColor(accent)
@@ -53,7 +54,7 @@ func routineTriggerBlock(c *ui.Context, m RoutineModel, blocked bool, fg, muted,
 				ui.Text(c, "POST "+address).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, header).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantASensitiveSharedCredentialShownOnlyTem)).FontSize(fonttheme.InterfaceSize(11)).TextColor(accent)
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if m.OnCopyTrigger != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantCopyTriggerAddress), blocked).Clicked() {
 						m.OnCopyTrigger("address")
 					}

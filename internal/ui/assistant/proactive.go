@@ -104,8 +104,8 @@ func proactiveToolSource(source string) string {
 }
 
 func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent ui.Color) {
-	ui.Column(c.Key("proactive-inbox")).FillWidth().MinWidth(0).Gap(12).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c.Key("proactive-inbox")).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, whaleTaskCopy("任务收件箱", "Task inbox")).FontSize(theme.InterfaceSize(18)).FontWeight(600).TextColor(fg).Grow(1)
 			if p.OnToggle != nil && aButton(c, whaleTaskCopy("返回助理", "Back to assistant"), false).Clicked() {
 				p.OnToggle()
@@ -131,7 +131,7 @@ func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent u
 				ui.Text(c, whaleTaskCopy("需要你决定", "Your decision")).FontSize(theme.InterfaceSize(15)).FontWeight(600).TextColor(fg)
 				pending = true
 			}
-			ui.Column(c.Key("approval-"+a.ID)).FillWidth().MinWidth(0).Border(.5, border).Radius(12).Padding(12).Gap(8).Children(func() {
+			ui.Column(c.Key("approval-"+a.ID)).FillWidth().MinWidth(0).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 				for _, t := range p.State.Tasks {
 					if t.ID == a.TaskID {
 						ui.Text(c, t.Title).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(fg)
@@ -165,7 +165,7 @@ func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent u
 					ui.Text(c, proactiveValue(a.Target)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Selectable()
 				}
 				ui.Text(c, proactiveRisk(a.Risk, a.DataClass)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
-				ui.Row(c).Gap(8).Wrap().Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 					if aPrimary(c, whaleTaskCopy("批准此操作", "Approve action"), p.Busy || p.OnDecide == nil).Clicked() {
 						p.OnDecide(a.ID, "approved")
 					}
@@ -175,7 +175,7 @@ func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent u
 				})
 			})
 		}
-		form := ui.Column(c.Key("proactive-create")).FillWidth().MinWidth(0).Gap(8)
+		form := ui.Column(c.Key("proactive-create")).FillWidth().MinWidth(0).Gap(design.Sp(2))
 		creating := ui.Local(form, "open", func() bool { return len(p.State.Tasks) == 0 || p.Title != "" })
 		seen := ui.Local(form, "count", func() int { return len(p.State.Tasks) })
 		if len(p.State.Tasks) > *seen && p.Title == "" && !p.Busy {
@@ -202,7 +202,7 @@ func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent u
 				})
 			}
 			ui.Text(c, whaleTaskCopy("自主级别", "Autonomy")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
-			ui.Row(c).Gap(6).Wrap().Children(func() {
+			ui.Row(c).Gap(design.Sp(1.5)).Wrap().Children(func() {
 				for level := 1; level <= 5; level++ {
 					if aChoice(c, fmt.Sprintf("L%d", level), level == p.Autonomy, p.Busy || p.OnAutonomy == nil || level == p.Autonomy).Clicked() {
 						p.OnAutonomy(level)
@@ -220,8 +220,8 @@ func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent u
 		}
 		for i := len(p.State.Tasks) - 1; i >= 0; i-- {
 			t := p.State.Tasks[i]
-			ui.Column(c.Key("proactive-task-"+t.ID)).FillWidth().MinWidth(0).Gap(6).Padding(10, 0).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Column(c.Key("proactive-task-"+t.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), 0).Children(func() {
+				ui.Row(c).FillWidth().Gap(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
 					ui.Text(c, t.Title).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(fg).Grow(1)
 					ui.Text(c, proactiveState(t.State)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 					if aChoice(c, whaleTaskCopy("详情", "Details"), p.Selected == t.ID, p.OnSelect == nil).Clicked() {
@@ -295,7 +295,7 @@ func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent u
 							if parsed, err := time.Parse(time.RFC3339Nano, j.At); err == nil {
 								at = parsed.Local().Format("2006-01-02 15:04")
 							}
-							ui.Row(c).Gap(8).Wrap().Children(func() {
+							ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 								ui.Text(c, proactiveState(j.Status)+" · "+at).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 								if j.IntervalMS != nil {
 									ui.Text(c, fmt.Sprintf(whaleTaskCopy("每 %d 分钟", "Every %d min"), *j.IntervalMS/60000)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
@@ -330,7 +330,7 @@ func proactiveExecution(c *ui.Context, p ProactiveModel, t proactive.Task, fg, m
 		if e.Error != "" {
 			ui.Text(c, errcopy.SentenceText(e.Error)).FontSize(theme.InterfaceSize(12)).TextColor(design.For(c).Destructive).Selectable()
 		}
-		ui.Row(c).Gap(8).Wrap().Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 			if aButton(c, whaleTaskCopy("查看执行会话", "Open execution"), p.OnOpenSession == nil).Clicked() {
 				p.OnOpenSession(e.SessionID)
 			}
@@ -355,12 +355,12 @@ func proactiveExecution(c *ui.Context, p ProactiveModel, t proactive.Task, fg, m
 	if t.Autonomy == 1 {
 		ui.Text(c, whaleTaskCopy("L1：只读执行，工具权限请求仍需你确认。", "L1: read-only execution; tool permission requests still need your decision.")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 	}
-	ui.Row(c).Gap(8).Wrap().Children(func() {
+	ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 		if aPrimary(c, whaleTaskCopy("开始执行", "Start task"), p.Busy || !p.CanRun || p.OnRun == nil).Clicked() {
 			p.OnRun(t.ID, false)
 		}
 	})
-	form := ui.Column(c.Key("schedule-" + t.ID)).FillWidth().MinWidth(0).Gap(6)
+	form := ui.Column(c.Key("schedule-" + t.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 	open := ui.Local(form, "open", func() bool { return false })
 	at := ui.Local(form, "at", func() string { return time.Now().Add(time.Hour).Format("2006-01-02 15:04") })
 	repeat := ui.Local(form, "repeat", func() string { return "" })

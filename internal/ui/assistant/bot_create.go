@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -53,7 +54,7 @@ func botCreateReviewText(host string, cmd pluginrpc.DshbotBotCreateCommand) stri
 func botCreateView(c *ui.Context, m BotCreateModel, blocked bool, fg, muted, field, border, accent ui.Color) {
 	s := m.State
 	blocked = blocked || s.Busy
-	card := ui.Column(c.Key("native-bot-create")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+	card := ui.Column(c.Key("native-bot-create")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 	chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 	card.Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantCreatePersonalBot)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -134,7 +135,7 @@ func botCreateView(c *ui.Context, m BotCreateModel, blocked bool, fg, muted, fie
 			}
 		}
 		if r := s.Review; r != nil {
-			ui.Column(c.Key("new-bot-confirmation")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(7).Children(func() {
+			ui.Column(c.Key("new-bot-confirmation")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewNewBot)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 				ui.Text(c, botCreateReviewText(m.HostLabel, r.Command)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantTheHostValidatesTheModelConfigurationW)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)

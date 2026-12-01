@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 )
@@ -20,7 +21,7 @@ func botAvatarImageImportBlock(c *ui.Context, m BotAvatarModel, eligible bool, f
 	if !p.Busy && !p.Ready {
 		return
 	}
-	ui.Column(c.Key("avatar-image-crop")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+	ui.Column(c.Key("avatar-image-crop")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantLocalImageCrop)).Bold().TextColor(fg)
 		if p.Ready {
 			ui.Text(c, fmt.Sprintf("%s · %s · %d bytes · %d×%d", p.Name, p.Format, p.Bytes, p.Width, p.Height)).TextColor(fg).Selectable()

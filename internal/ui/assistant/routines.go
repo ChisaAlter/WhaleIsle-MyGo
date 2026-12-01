@@ -83,7 +83,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 	r := m.Routines
 	s := r.State
 	blocked := m.Busy || m.PluginRPCBusy || s.Busy || !m.HarnessReady || !m.DshbotEnabled
-	block := ui.Column(c.Key("bot-routines")).Gap(8)
+	block := ui.Column(c.Key("bot-routines")).Gap(design.Sp(2))
 	block.Children(func() {
 		botTextProfileBlock(c, r.TextProfile, blocked, fg, muted, accent)
 		botSenderPolicyBlock(c, r.SenderPolicy, blocked, fg, muted, accent)
@@ -95,7 +95,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 		botCapabilitiesBlock(c, r.Capabilities, blocked, fg, muted, accent)
 		botObjectiveBlock(c, r.Objective, blocked, fg, muted, accent)
 		botObjectiveConfigBlock(c, r.ObjectiveConfig, blocked, fg, muted, accent)
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantBotRoutines)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 			if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshRoutines), blocked || s.Scope.BotID == "").Clicked() {
 				r.OnRefresh()
@@ -146,7 +146,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 		}
 		for _, row := range visible {
 			row := row
-			card := ui.Column(c.Key("bot-routine-"+row.ID)).Border(.5, border).Radius(12).Padding(12, 16).Gap(6)
+			card := ui.Column(c.Key("bot-routine-"+row.ID)).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.5))
 			chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 			card.Children(func() {
 				status := i18n.T(i18n.KeyMiscAssistantPaused)
@@ -176,7 +176,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 				}
 				ui.Text(c, fmt.Sprintf("Context: %s · Silent allowed: %t\nWatch: %s", strings.Join(row.ContextFrom, ", "), row.SilentAllowed, firstTaskValue(string(row.Watch), "—"))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 				routineTriggerBlock(c, r, blocked, fg, muted, accent)
-				ui.Row(c).Gap(6).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 					if r.OnEdit != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantEditRoutine), blocked || !s.Loaded).Clicked() {
 						r.OnEdit()
 					}
@@ -216,7 +216,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 		if s.Review != nil {
 			review := s.Review
 			cmd := review.Command
-			ui.Column(c.Key("routine-review")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(7).Children(func() {
+			ui.Column(c.Key("routine-review")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReview)+routineActionLabel(cmd.Action, cmd.EnabledBefore)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 				ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · Session: %s\nRoutine: %s (%s) · revision %d", r.HostLabel, s.BotName, cmd.BotID, review.SessionID, review.Name, cmd.ID, cmd.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, "Prompt: "+review.Prompt+"\nSchedule: "+review.Schedule+" · "+review.Timezone).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
@@ -227,7 +227,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 				if cmd.Action != "delete" {
 					routineAdvancedReview(c, r, *review, fg, muted, accent)
 				}
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if r.OnDismiss != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantBackToRoutine), s.Busy).Clicked() {
 						r.OnDismiss()
 					}
@@ -257,7 +257,7 @@ func routineLimit(n int) string {
 func routineEditor(c *ui.Context, m RoutineModel, blocked bool, fg, muted, border, accent ui.Color) {
 	d := *m.State.Draft
 	disabled := blocked || m.State.Review != nil
-	ui.Column(c.Key("routine-editor-" + d.ID)).Gap(7).Children(func() {
+	ui.Column(c.Key("routine-editor-" + d.ID)).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantLocalDraft), d.Revision)).FontSize(fonttheme.InterfaceSize(12)).FontWeight(600).TextColor(fg)
 		if d.Revision != m.State.Revision {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantDraftRevisionIsStale)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
@@ -286,7 +286,7 @@ func routineEditor(c *ui.Context, m RoutineModel, blocked bool, fg, muted, borde
 		if m.OnChange != nil && aChoice(c, enabledLabel, d.Edit.Enabled, disabled).Clicked() {
 			m.OnChange("enabled", fmt.Sprint(!d.Edit.Enabled))
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if m.OnDiscard != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantDiscardRoutineDraft), blocked).Clicked() {
 				m.OnDiscard()
 			}

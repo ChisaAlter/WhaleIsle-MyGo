@@ -9,6 +9,7 @@ import (
 	assiststore "whaleisle/internal/store/assistant"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -35,8 +36,8 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 		w.OnRefresh()
 	}
 	blocked := s.Busy || m.PluginRPCBusy || m.Busy || !m.HarnessReady || !m.WhaleEnabled || s.HostKey == ""
-	ui.Column(c.Key("whale-settings")).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c.Key("whale-settings")).Gap(design.Sp(2)).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantWhaleSettings)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 			if aButton(c, i18n.T(i18n.KeyW4AssistantReadRefreshHostContentRefresh), blocked).Clicked() {
 				w.OnRefresh()
@@ -60,7 +61,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 		}
 		ui.Text(c, label+s.Server.SessionID).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 		disabled := blocked || !s.Loaded
-		memCard := ui.Column(c.Key("whale-memory")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+		memCard := ui.Column(c.Key("whale-memory")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 		chrome.GlassSurface(memCard, field, chrome.MaterialPanel, 12)
 		memCard.Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantLongTermMemory)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -84,7 +85,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				}
 			})
 			ui.Text(c, fmt.Sprintf("%d / 40000 UTF-16 · %s", pluginrpc.WhaleTextLength(s.Memory), whaleDraftLabel(s.Memory != s.Server.Memory))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if w.OnSave != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantSaveMemory), disabled || pluginrpc.WhaleTextLength(s.Memory) > 40000).Clicked() {
 					w.OnSave("memory")
 				}
@@ -96,10 +97,10 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				}
 			})
 			if s.ConfirmClear {
-				ui.Column(c.Key("whale-memory-clear-review")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(7).Children(func() {
+				ui.Column(c.Key("whale-memory-clear-review")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 					ui.Text(c, i18n.T(i18n.KeyMiscAssistantClearLongTermMemoryThisCannotBeUn)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 					ui.Text(c, i18n.T(i18n.KeyMiscAssistantCancelKeepsThisDraft)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-					ui.Row(c).Gap(8).Children(func() {
+					ui.Row(c).Gap(design.Sp(2)).Children(func() {
 						if w.OnCancelClear != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantCancelClear), blocked).Clicked() {
 							w.OnCancelClear()
 						}
@@ -110,7 +111,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				})
 			}
 		})
-		personaCard := ui.Column(c.Key("whale-persona")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+		personaCard := ui.Column(c.Key("whale-persona")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 		chrome.GlassSurface(personaCard, field, chrome.MaterialPanel, 12)
 		personaCard.Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantExtraPersona)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -122,7 +123,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				}
 			})
 			ui.Text(c, fmt.Sprintf("%d / 4000 UTF-16 · %s", pluginrpc.WhaleTextLength(persona), whaleDraftLabel(persona != s.Server.PersonaText))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if w.OnSave != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantSavePersona), disabled || pluginrpc.WhaleTextLength(s.PersonaText) > 4000).Clicked() {
 					w.OnSave("persona")
 				}
@@ -131,7 +132,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				}
 			})
 		})
-		idCard := ui.Column(c.Key("whale-identity")).Border(.5, border).Radius(12).Padding(12, 16).Gap(7)
+		idCard := ui.Column(c.Key("whale-identity")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75))
 		chrome.GlassSurface(idCard, field, chrome.MaterialPanel, 12)
 		idCard.Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantNameAndTitle)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -165,7 +166,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				}
 			})
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantBlurTheFieldOrPressEnterToSaveItThe)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if w.OnRestore != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantRestoreNameDraft), disabled).Clicked() {
 					w.OnRestore("identity")
 				}

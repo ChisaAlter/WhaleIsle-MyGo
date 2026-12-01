@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -26,7 +27,7 @@ func documentsView(c *ui.Context, m Model) {
 		}
 	}
 	if d.SelectedPath != "" {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 			if pGhost(c, tr("返回资料清单", "Back to documents"), false).Clicked() {
 				action("back", "")
 			}
@@ -59,7 +60,7 @@ func documentsView(c *ui.Context, m Model) {
 		ui.Text(c, tr("此项目还没有独立资料。", "This Project has no standalone documents yet.")).FontSize(fonttheme.InterfaceSize(13))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 			for _, entry := range d.Docs {
 				entry := entry
 				readErr := projectflow.DocumentReadError(entry)

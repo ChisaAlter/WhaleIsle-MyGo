@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -63,9 +64,9 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 		body.FillHeight()
 	}
 	body.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Padding(8, 12, 16, 14).Gap(16).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3.5)).Gap(design.Sp(4)).Children(func() {
 			if m.Loading && m.Team == nil {
-				ui.Row(c).FillWidth().Justify(ui.Center).Padding(4, 0).Children(func() {
+				ui.Row(c).FillWidth().Justify(ui.Center).Padding(design.Sp(1), 0).Children(func() {
 					widgets.StateDot(c, widgets.StateRunning)
 				})
 			}
@@ -84,13 +85,13 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 				return
 			}
 			if m.Team.Failure != "" {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Padding(4).Children(func() {
+				ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Padding(design.Sp(1)).Children(func() {
 					widgets.StateDot(c, widgets.StateError)
 					ui.Text(c, tr("团队持久记录无效：", "Invalid team persistence record: ")+m.Team.Failure).Tooltip("Invalid persisted Team record: " + m.Team.Failure).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Danger)).Selectable()
 				})
 			}
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, design.Sp(1)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tr("成员", "Members")).FontSize(theme.InterfaceSize(13)).FontWeight(500).TextColor(fg)
 					if len(m.Team.Members) > 1 {
 						ui.Text(c, fmt.Sprint(len(m.Team.Members))).FontSize(theme.InterfaceSize(12)).FontWeight(400).TextColor(chrome.Color(colors.Caption))
@@ -98,7 +99,7 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 				})
 				columns := max(1, m.Columns)
 				for start := 0; start < len(m.Team.Members); start += columns {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
 						for index := start; index < min(start+columns, len(m.Team.Members)); index++ {
 							member := m.Team.Members[index]
 							card := ui.Column(c.Key("team-card:" + member.ID)).Grow(1).MinWidth(0)
@@ -121,7 +122,7 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 									borderColor = chrome.MaterialFill(chrome.Color(colors.Accent), .45)
 								}
 								cardRadius := theme.ContextRadii(c).SM
-								button := ui.ButtonBase(c.Key("team-member:"+member.ID)).Label(member.Name).FillWidth().MinWidth(0).Padding(10, 12).Radius(cardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, borderColor)
+								button := ui.ButtonBase(c.Key("team-member:"+member.ID)).Label(member.Name).FillWidth().MinWidth(0).Padding(design.Sp(2.5), design.Sp(3)).Radius(cardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, borderColor)
 								if highlightCurrent && member.Error == "" {
 									accentBorder := borderColor
 									button.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -144,7 +145,7 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 									button.Tooltip(strings.Join(tooltipParts, " · "))
 								}
 								button.Children(func() {
-									ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+									ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
 										ui.Row(c).Width(14).Height(theme.InterfaceSize(18)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 											switch status {
 											case "running", "provisioning":
@@ -155,11 +156,11 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 												projectIcon(c, "user", 14, muted, false)
 											}
 										})
-										ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-											ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+										ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+											ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.25)).AlignItems(ui.Center).Children(func() {
 												ui.Text(c, member.Name).FontSize(theme.InterfaceSize(13)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(fg).MinWidth(0).Shrink(1).SingleLine().Ellipsis("…")
 												if current {
-													ui.Row(c).Shrink(0).Padding(1, 5).Radius(4).Background(chrome.MaterialFill(chrome.Color(colors.Accent), .15)).AlignItems(ui.Center).Children(func() {
+													ui.Row(c).Shrink(0).Padding(design.Sp(0.25), design.Sp(1.25)).Radius(design.Sp(1)).Background(chrome.MaterialFill(chrome.Color(colors.Accent), .15)).AlignItems(ui.Center).Children(func() {
 														ui.Text(c, tr("当前会话", "Current chat")).FontSize(theme.InterfaceSize(10)).FixedLineHeight(theme.InterfaceSize(14)).TextColor(chrome.Color(colors.Accent)).SingleLine()
 													})
 												}
@@ -193,13 +194,13 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 				}
 			}
 			if count == 0 {
-				ui.Row(c).FillWidth().Padding(0, 0, 0, 4).Children(func() {
+				ui.Row(c).FillWidth().Padding(0, 0, 0, design.Sp(1)).Children(func() {
 					ui.Text(c, tr("暂无共享任务，可以通过对话创建", "No shared tasks yet. Create them through the conversation.")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 				})
 				return
 			}
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, design.Sp(1)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tr("共享任务", "Shared tasks")).FontSize(theme.InterfaceSize(13)).FontWeight(500).TextColor(fg)
 					ui.Text(c, fmt.Sprint(count)).FontSize(theme.InterfaceSize(12)).FontWeight(400).TextColor(chrome.Color(colors.Caption))
 				})
@@ -208,15 +209,15 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 						continue
 					}
 					task := task
-					row := ui.Column(c.Key("team-task:"+task.ID)).FillWidth().MinWidth(0).Gap(6).Padding(11, 13).Radius(teamCardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, chrome.Color(colors.Border))
+					row := ui.Column(c.Key("team-task:"+task.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.75), design.Sp(3.25)).Radius(teamCardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, chrome.Color(colors.Border))
 					expanded := ui.Local(row, "expanded", func() bool { return false })
 					if m.State != nil {
 						*expanded = m.State.Expanded[task.ID]
 					}
 					row.Children(func() {
-						ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, task.Subject).FontSize(theme.InterfaceSize(13)).FontWeight(500).TextColor(fg).Grow(1).MinWidth(0)
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+							ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Shrink(0).Children(func() {
 								dotState := widgets.StateIdle
 								switch task.Status {
 								case "in_progress":
@@ -256,8 +257,8 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 						if owner == "" {
 							owner = tr("未分配", "Unowned")
 						}
-						ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
-							ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).AlignItems(ui.Start).Children(func() {
+							ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(design.Sp(2.5)).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, task.ID).FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(20)).TextColor(muted)
 								ui.Text(c, tr("Owner: ", "Owner: ")+owner).FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(20)).TextColor(muted)
 								if task.Status == "pending" {
@@ -289,7 +290,7 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 									Size:    coss.ButtonXS,
 									Label:   label,
 									Content: func() {
-										ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+										ui.Row(c).Gap(design.Sp(0.5)).AlignItems(ui.Center).Children(func() {
 											ui.Text(c, label).FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(20)).TextColor(muted)
 											projectIcon(c, icon, 12, muted, false)
 										})

@@ -50,9 +50,9 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 	tasks := m.Tasks
 	s := tasks.State
 	blocked := m.Busy || m.PluginRPCBusy || s.Busy || !m.HarnessReady || !m.DshbotEnabled
-	block := ui.Column(c.Key("bot-task-controls")).Gap(8)
+	block := ui.Column(c.Key("bot-task-controls")).Gap(design.Sp(2))
 	block.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantBotTasks)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 			if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshTasks), blocked || s.Scope.BotID == "").Clicked() {
 				tasks.OnRefresh()
@@ -71,7 +71,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantRefreshBeforeMakingChanges2)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		}
 		if s.Loaded {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf("%s · %s · revision %d", s.BotName, s.Scope.BotID, s.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Grow(1)
 				if tasks.OnReview != nil && aDangerOutline(c, taskActionLabel("stop"), blocked).Clicked() {
 					tasks.OnReview("stop", "")
@@ -92,7 +92,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 		}
 		for _, task := range visible {
 			task := task
-			card := ui.Column(c.Key("bot-task-"+task.ID)).Border(.5, border).Radius(12).Padding(12, 16).Gap(6)
+			card := ui.Column(c.Key("bot-task-"+task.ID)).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.5))
 			chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 			card.Children(func() {
 				title := task.ID + " · " + task.Status
@@ -107,7 +107,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 				if s.SelectedID != task.ID {
 					return
 				}
-				ui.Row(c).Gap(6).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 					for _, participant := range []struct{ id, label string }{
 						{task.FromID, i18n.T(i18n.KeyMiscAssistantOpenSenderConversation)},
 						{task.ToID, i18n.T(i18n.KeyMiscAssistantOpenRecipientConversation)},
@@ -142,7 +142,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 				if task.ParentTaskID != "" || task.RetryOf != "" {
 					ui.Text(c, i18n.T(i18n.KeyMiscAssistantRetryOf)+firstTaskValue(task.ParentTaskID, task.RetryOf)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 				}
-				ui.Row(c).Gap(6).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 					for _, action := range []string{"pause", "resume", "cancel", "retry"} {
 						action := action
 						if pluginrpc.DshbotTaskActionAllowed(action, task.Status) && tasks.OnReview != nil {
@@ -165,7 +165,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 		}
 		if s.Review != nil {
 			command := s.Review.Command
-			ui.Column(c.Key("bot-task-review")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(7).Children(func() {
+			ui.Column(c.Key("bot-task-review")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantConfirm)+taskActionLabel(command.Action)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 				ui.Text(c, fmt.Sprintf("Bot: %s (%s)\nTask: %s · revision %d", s.BotName, command.BotID, firstTaskValue(command.TaskID, "—"), command.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				caveat := i18n.T(i18n.KeyW4AssistantOnlyTheTaskStateChangesCompletedToolF)
@@ -182,7 +182,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 				if command.Action == "retry" {
 					ui.Text(c, i18n.T(i18n.KeyW4AssistantConfirmingAgainAfterAFailureReusesThe)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 				}
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if tasks.OnDismiss != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantBack), s.Busy).Clicked() {
 						tasks.OnDismiss()
 					}

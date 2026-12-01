@@ -12,6 +12,7 @@ import (
 	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -137,7 +138,7 @@ func requirementPageControls(c *ui.Context, m Model, o *ObserverState, kind stri
 	if number <= 1 && page.NextCursor == nil && o.CatalogErrors[kind] == "" {
 		return
 	}
-	ui.Row(c.Key("requirements-page/" + kind)).FillWidth().Gap(6).Justify(ui.End).Children(func() {
+	ui.Row(c.Key("requirements-page/" + kind)).FillWidth().Gap(design.Sp(1.5)).Justify(ui.End).Children(func() {
 		if o.CatalogErrors[kind] != "" {
 			if pButton(c, tr("重试读取", "Retry reading"), m.Busy || o.OnLoadCatalog == nil).Clicked() {
 				delete(o.CatalogErrors, kind)
@@ -180,13 +181,13 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 	}
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	state, executor, reason, next := taskCardStatus(p, card, m.Team, queue)
-	box := ui.Column(c).Label("Task card: "+card.ID).FillWidth().MinWidth(0).Gap(8).Radius(14).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(1, chrome.Color(colors.Border)).TextColor(chrome.Color(colors.FG))
+	box := ui.Column(c).Label("Task card: "+card.ID).FillWidth().MinWidth(0).Gap(design.Sp(2)).Radius(design.RadiusXL).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(1, chrome.Color(colors.Border)).TextColor(chrome.Color(colors.FG))
 	if mode.Mode == "strip" {
-		box.Height(44).Padding(0, 4).Children(func() {
+		box.Height(44).Padding(0, design.Sp(1)).Children(func() {
 			ui.Row(c).FillWidth().Height(44).MinWidth(0).AlignItems(ui.Center).Children(func() {
-				open := ui.ButtonBase(c).Label("Expand task: "+card.Title).Grow(1).MinWidth(0).Height(44).Padding(0, 8).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer)
+				open := ui.ButtonBase(c).Label("Expand task: "+card.Title).Grow(1).MinWidth(0).Height(44).Padding(0, design.Sp(2)).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer)
 				open.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 						taskStateDot(c, card.Status, chrome.Color(colors.Accent))
 						ui.Text(c, card.Title).Grow(1).MinWidth(0).SingleLine().FontSize(theme.InterfaceSize(13))
 						executorName, _, _ := strings.Cut(executor, " · ")
@@ -212,16 +213,16 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 		})
 		return
 	}
-	box.Padding(14, 16, 8, 16).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+	box.Padding(design.Sp(3.5), design.Sp(4), design.Sp(2), design.Sp(4)).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, card.Title).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(16)).FontWeight(600)
 			taskCardMenu(c, m, p, card, queue)
 			if projectIconButton(c, "collapse", "Collapse task: "+card.Title, "up", chrome.Color(colors.Muted)).Clicked() {
 				setMode("strip")
 			}
 		})
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, state).FontSize(theme.InterfaceSize(12)).Padding(3, 7).Radius(6).Background(chrome.Color(colors.Hover))
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, state).FontSize(theme.InterfaceSize(12)).Padding(design.Sp(0.75), design.Sp(1.75)).Radius(design.RadiusSM).Background(chrome.Color(colors.Hover))
 			steps := taskCardSteps(card, m.Team)
 			finished, total := 0, len(steps)
 			for _, step := range steps {
@@ -238,7 +239,7 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 			ui.Text(c, executor).MinWidth(0).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Muted))
 		})
 		if reason != "" || next != "" {
-			ui.Column(c).FillWidth().Gap(3).Children(func() {
+			ui.Column(c).FillWidth().Gap(design.Sp(0.75)).Children(func() {
 				if reason != "" {
 					ui.Text(c, reason).FontSize(theme.InterfaceSize(13))
 				}
@@ -253,7 +254,7 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 		if card.Stage != nil && card.Stage.NeedsYou {
 			taskCardAttention(c, box, m, card, colors)
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 			for _, tab := range []struct{ id, label string }{{"overview", tr("概览", "Overview")}, {"plan", tr("计划", "Plan")}, {"work", tr("工作", "Work")}, {"results", tr("成果", "Results")}} {
 				active := mode.Tab == tab.id
 				button := pTabButton(c, tab.label, active, false).Role(ui.RoleTab).Selected(active)
@@ -272,7 +273,7 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 		} else {
 			taskCardDetail(c, m, card, mode.Tab)
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 			for _, action := range taskQueueActions(m, p, card, queue) {
 				if action.id == "enqueue" || action.id == "resume" || action.id == "cancel" && (card.Queue.State == "discussing" || card.Queue.State == "queued") {
 					var btn ui.Element
@@ -590,12 +591,12 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 		for _, work := range card.Work {
 			work := work
 			historical := work.Current != nil && !*work.Current
-			workColumn := ui.Column(c.Key("request-work/"+work.WorkstreamID+"/"+work.DelegationRef)).FillWidth().MinWidth(0).Gap(5).Padding(8, 0)
+			workColumn := ui.Column(c.Key("request-work/"+work.WorkstreamID+"/"+work.DelegationRef)).FillWidth().MinWidth(0).Gap(design.Sp(1.25)).Padding(design.Sp(2), 0)
 			memberFailure := ui.Local(workColumn, "member-open-error", func() string { return "" })
 			workColumn.Children(func() {
 				button := ui.ButtonBase(c).Label(work.Title + " · " + tr("查看过程", "View process")).FillWidth().MinWidth(0).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(work.WorkerSessionID == "" || m.Busy || !current || historical && actions.OpenAssignment == nil || !historical && actions.OpenCurrent == nil)
 				button.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 						taskStateDot(c, work.Status, chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Accent))
 						ui.Text(c, work.Title).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(13))
 						ui.Text(c, work.MemberName+" · "+stateLabel(work.Status)).FontSize(theme.InterfaceSize(12))
@@ -609,7 +610,7 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 					}
 				}
 				widgets.Alert(c, widgets.AlertOptions{ID: "project-member-open", Message: *memberFailure})
-				ui.Row(c).FillWidth().MinWidth(0).Gap(6).Wrap().Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().Children(func() {
 					if work.ReportID != "" && pButton(c, tr("查看成果", "View result"), m.Busy || !current || actions.WorkAction == nil).Clicked() {
 						actions.WorkAction("report", work)
 					}
@@ -646,7 +647,7 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 						continue
 					}
 					ui.Text(c, tr("成果已保存，汇总失败：", "Results are saved; summary failed: ")+projectFailureText(failure.Error.Code, failure.Error.Message)).FontSize(theme.InterfaceSize(12))
-					ui.Row(c).Gap(6).Children(func() {
+					ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 						if failure.Error.Code == "MISSING_CREDENTIAL" && m.OnOpenModelSettings != nil && pButton(c, tr("模型设置", "Model settings"), false).Clicked() {
 							m.OnOpenModelSettings()
 						}
@@ -775,7 +776,7 @@ func taskCardAttention(c *ui.Context, box ui.Element, m Model, card projectflow.
 		return
 	}
 	draft := ui.Local(box, "ask-draft/"+card.ID, func() string { return "" })
-	ui.Column(c.Key("attention/"+card.ID)).FillWidth().MinWidth(0).Gap(6).Padding(10, 12).Radius(10).Border(1, chrome.Color(colors.Border)).Background(chrome.Color(colors.Hover)).Children(func() {
+	ui.Column(c.Key("attention/"+card.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), design.Sp(3)).Radius(design.RadiusLG).Border(1, chrome.Color(colors.Border)).Background(chrome.Color(colors.Hover)).Children(func() {
 		if card.Stage.State == "awaitingAnswer" && card.Stage.Ask != nil {
 			header := tr("协调者向你提问", "Coordinator question")
 			if card.Stage.WorkTitle != "" {
@@ -784,7 +785,7 @@ func taskCardAttention(c *ui.Context, box ui.Element, m Model, card projectflow.
 			ui.Text(c, header).FontSize(theme.InterfaceSize(12)).FontWeight(600)
 			ui.Text(c, card.Stage.Ask.Question).FontSize(theme.InterfaceSize(13))
 			if len(card.Stage.Ask.Options) > 0 {
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).Children(func() {
 					for _, opt := range card.Stage.Ask.Options {
 						opt := opt
 						if coss.Button(c, opt, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: m.Busy || !m.RequestMutable}).Clicked() {
@@ -793,7 +794,7 @@ func taskCardAttention(c *ui.Context, box ui.Element, m Model, card projectflow.
 					}
 				})
 			}
-			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 				pRowInput(c, draft, coss.InputOptions{
 					Key:         "ask-input/" + card.ID,
 					Size:        coss.InputSM,
@@ -842,7 +843,7 @@ func taskStateDot(c *ui.Context, status string, accent ui.Color) {
 		ink = c.Theme().Warning
 	}
 	ui.Box(c).Size(14, 14).Shrink(0).Role(ui.RoleNone).Center().Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(ink)
+		ui.Box(c).Size(6, 6).Radius(design.Sp(0.75)).Background(ink)
 	})
 }
 

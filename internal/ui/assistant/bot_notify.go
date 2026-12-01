@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -36,7 +37,7 @@ func botNotifyBlock(c *ui.Context, m BotNotifyModel, blocked bool, fg, muted, ac
 	}
 	s := m.State
 	blocked = blocked || s.Busy
-	ui.Column(c.Key("bot-notify")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-notify")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantPersonalBotNotificationSetting)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantTheOriginalBotWebConsumesNotifyWhenTh)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantThisEntryEditsSharedConfigurationThePa)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
@@ -88,7 +89,7 @@ func botNotifyBlock(c *ui.Context, m BotNotifyModel, blocked bool, fg, muted, ac
 		}
 		r := s.Review
 		before, _ := pluginrpc.DshbotNotifyEnabled(r.Command.Expected)
-		ui.Column(c.Key("bot-notify-confirmation")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+		ui.Column(c.Key("bot-notify-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmNotificationSetting)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantNotifyReviewDetail), m.HostLabel, r.Command.Expected.Bot.ID, r.Command.Expected.Bot.SessionID, r.Command.Expected.Revision, botNotifyValue(before), botNotifyValue(r.Command.Enabled))).TextColor(fg).Selectable()
 			if r.Command.Enabled {

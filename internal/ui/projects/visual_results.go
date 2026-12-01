@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chat"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -26,7 +27,7 @@ type VisualPagePreview struct {
 func renderVisualPages(c *ui.Context, m Model, source string, pages []projectflow.DeliveryPageReference) {
 	for _, page := range pages {
 		page := page
-		slot := ui.Column(c.Key("project-visual-" + source + "/" + page.CallID)).FillWidth().MinWidth(0).Gap(6)
+		slot := ui.Column(c.Key("project-visual-" + source + "/" + page.CallID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 		width := slot.Bounds().W // Public Bounds reports the previous frame in DIPs.
 		slot.Draw(func(_ *ui.Painter, bounds ui.Rect) {
 			if bounds.W != width {

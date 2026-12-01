@@ -8,6 +8,7 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -27,7 +28,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 	}
 	s := m.State
 	blocked = blocked || s.Busy
-	ui.Column(c.Key("bot-memory")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-memory")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantBotLongTermMemory)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantTheBotAndUserTracksOfTheSelectedBot)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyW4AssistantReadRefreshBotMemoryRefreshMemory), blocked || s.Scope.BotID == "").Clicked() {
@@ -53,7 +54,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 		if !s.Writable {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReadOnlyOrWriteAuthorityUnavailable)).FontSize(fonttheme.InterfaceSize(11)).TextColor(accent)
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			for _, track := range []string{"bot", "user"} {
 				label := i18n.T(i18n.KeyMiscAssistantBot)
 				if track == "user" {
@@ -78,9 +79,9 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantNoParsedEntries)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			}
 			for index, entry := range active.Entries {
-				ui.Column(c.Key(fmt.Sprintf("bot-memory-entry-%s-%d", s.Track, index))).Gap(4).Children(func() {
+				ui.Column(c.Key(fmt.Sprintf("bot-memory-entry-%s-%d", s.Track, index))).Gap(design.Sp(1)).Children(func() {
 					ui.Text(c, entry).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-					ui.Row(c).Gap(7).Children(func() {
+					ui.Row(c).Gap(design.Sp(1.75)).Children(func() {
 						if m.OnEdit != nil && aButton(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantEditEntry), index+1), disabled).Clicked() {
 							m.OnEdit(index)
 						}
@@ -107,7 +108,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 			} else {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantEntryToRemove)+d.Input).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent).Selectable()
 			}
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if m.OnReview != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantReviewMemorySave), blocked || !s.Loaded || !s.Writable).Clicked() {
 					m.OnReview()
 				}
@@ -118,13 +119,13 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 		}
 		if s.Review != nil {
 			r := s.Review
-			ui.Column(c.Key("bot-memory-review")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+			ui.Column(c.Key("bot-memory-review")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewMemoryReplacement)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 				ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s · Session: %s\nTrack: %s · Memory revision: %s", m.HostLabel, r.Command.BotID, r.Command.SessionID, r.Command.Track, r.Command.MemoryRevision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantThisReplacesTheWholeFileForThisTrack)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantUsesTheOriginalEntrySerializationTrimmi)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantBeforeContent)+r.Before+i18n.T(i18n.KeyMiscAssistantAfterContent)+r.Command.Text).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if m.OnDismiss != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantBackToMemoryEdit), blocked).Clicked() {
 						m.OnDismiss()
 					}

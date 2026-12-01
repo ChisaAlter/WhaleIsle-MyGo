@@ -6,6 +6,7 @@ import (
 	"strings"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -22,7 +23,7 @@ func teamView(c *ui.Context, m Model) {
 		detailView(c, m)
 		return
 	}
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("刷新 Team", "Refresh Team"), m.Busy).Clicked() && m.OnTeam != nil {
 			m.OnTeam(m.TeamID)
 		}
@@ -34,7 +35,7 @@ func teamView(c *ui.Context, m Model) {
 		return
 	}
 	teamSearchControls(c, &m)
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		for _, option := range []struct {
 			label   string
 			history bool
@@ -56,7 +57,7 @@ func teamView(c *ui.Context, m Model) {
 		ui.Text(c, m.TeamNote).FontSize(fonttheme.InterfaceSize(13))
 	}
 	disabled := m.Busy || !m.Listing.Available || o.Team == nil || o.Team.Failure != "" || o.Project.Lifecycle != "ready"
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pDanger(c, tr("停止全部工作", "Stop all work"), disabled).Clicked() && m.OnControl != nil {
 			m.OnControl("stop", "")
 		}
@@ -68,7 +69,7 @@ func teamView(c *ui.Context, m Model) {
 		ui.Text(c, tr("解除暂停后需在 Lead 对话中发新指令；不会自动重启旧任务。", "After unpausing, send a new instruction in the Lead conversation. Old work is not restarted automatically.")).FontSize(fonttheme.InterfaceSize(12))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 			if o.Team == nil {
 				return
 			}
@@ -177,7 +178,7 @@ func teamView(c *ui.Context, m Model) {
 					m.OnControl("stop", work.ID)
 				}
 			}
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 				if len(o.CurrentCursors) > 1 && pButton(c, tr("上一页当前工作", "Previous current-work page"), m.Busy || !m.Listing.Available).Clicked() && m.OnPreviousWork != nil {
 					m.OnPreviousWork()
 				}

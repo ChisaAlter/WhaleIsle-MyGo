@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/diffsurface"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets/diff"
@@ -33,14 +34,12 @@ func renderRequestChangeScope(c *ui.Context, m Model, scope projectflow.RequestC
 	th := theme.Resolve(m.ThemeID)
 	colors := th.Active(m.SystemDark)
 	dark := th.Scheme == theme.SchemeDark || th.Scheme == theme.SchemeSystem && m.SystemDark
-	panel, borderL1, removed := ui.RGB(255, 255, 255), ui.RGBA(0, 0, 0, .04), ui.RGB(236, 19, 19)
-	if dark {
-		panel, borderL1, removed = ui.RGB(44, 44, 46), ui.RGBA(255, 255, 255, .06), ui.RGB(242, 90, 90)
-	}
+	dt := design.ProjectDiffColors(dark)
+	panel, borderL1 := dt.Panel, dt.BorderL1
 	st := diff.Style{FontSize: 12, FG: chrome.Color(colors.FG),
 		Muted: chrome.Color(colors.Muted), Hunk: chrome.Color(colors.Muted), File: chrome.Color(colors.Accent),
-		Add: ui.RGB(34, 197, 94), Del: removed}
-	box := ui.Column(c.Key("request-diff-scope/" + scope.WorkingDirectory)).FillWidth().MinWidth(0).Gap(12)
+		Add: dt.Added, Del: dt.Removed}
+	box := ui.Column(c.Key("request-diff-scope/" + scope.WorkingDirectory)).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	cache := ui.Local(box, "patch-document", func() requestDiffDocument { return requestDiffDocument{} })
 	if cache.source != scope.Diff {
 		cache.source, cache.files = scope.Diff, diffsurface.ParseRecordedPatch(scope.Diff)
@@ -58,7 +57,7 @@ func renderRequestChangeScope(c *ui.Context, m Model, scope projectflow.RequestC
 				added += file.added
 				removed += file.removed
 			}
-			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf(tr("%d 个文件", "%d files"), len(files))).FontSize(13).FixedLineHeight(20).FontWeight(600).TextColor(st.FG)
 				requestDiffCounts(c, added, removed, 20, st)
 			})
@@ -133,7 +132,7 @@ func requestDiffStatusKind(status string) string {
 }
 
 func renderRequestDiffFile(c *ui.Context, file requestDiffFile, initiallyOpen bool, st diff.Style, panel, border, borderL1, hover ui.Color) {
-	box := ui.Column(c.Key("request-diff-file/"+file.Path)).FillWidth().MinWidth(0).Gap(0).Border(1, border).Radius(12).Background(panel).Clip()
+	box := ui.Column(c.Key("request-diff-file/"+file.Path)).FillWidth().MinWidth(0).Gap(0).Border(1, border).Radius(design.Sp(3)).Background(panel).Clip()
 	open := ui.Local(box, "open", func() bool { return initiallyOpen })
 	box.Children(func() {
 		label, ink := tr("已修改", "Modified"), st.Muted
@@ -147,7 +146,7 @@ func renderRequestDiffFile(c *ui.Context, file requestDiffFile, initiallyOpen bo
 		case "untracked":
 			label = tr("未跟踪", "Untracked")
 		}
-		header := ui.ButtonBase(c).FillWidth().MinWidth(0).Gap(8).Padding(8, 12).Radius(0).BorderWidth(0).Background(ui.Transparent).AlignItems(ui.Center).FontSize(12).FixedLineHeight(18).Label(file.Path).Expanded(*open).Cursor(ui.CursorPointer)
+		header := ui.ButtonBase(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(2), design.Sp(3)).Radius(0).BorderWidth(0).Background(ui.Transparent).AlignItems(ui.Center).FontSize(12).FixedLineHeight(18).Label(file.Path).Expanded(*open).Cursor(ui.CursorPointer)
 		if header.Hovered() {
 			header.Background(hover)
 		}
@@ -199,14 +198,14 @@ func renderRequestDiffFile(c *ui.Context, file requestDiffFile, initiallyOpen bo
 		// The original DiffFile is unified: preserve source order and signs,
 		// including the original line ranges in each @@ hunk header.
 		ui.ScrollBoth(c).FillWidth().MinWidth(0).MaxHeight(360).Children(func() {
-			ui.Column(c).FillWidth().Padding(4, 0).Gap(0).Selectable().Children(func() {
+			ui.Column(c).FillWidth().Padding(design.Sp(1), 0).Gap(0).Selectable().Children(func() {
 				for _, line := range lines {
 					ink, bg := st.FG, ui.Transparent
 					switch {
 					case strings.HasPrefix(line, "+"):
-						bg = ui.RGBA(st.Add.R, st.Add.G, st.Add.B, .1)
+						bg = st.Add.Alpha(.1)
 					case strings.HasPrefix(line, "-"):
-						bg = ui.RGBA(st.Del.R, st.Del.G, st.Del.B, .1)
+						bg = st.Del.Alpha(.1)
 					case strings.HasPrefix(line, "@@"):
 						ink, bg = st.Muted, hover
 					case strings.HasPrefix(line, "\\"):
@@ -215,7 +214,7 @@ func renderRequestDiffFile(c *ui.Context, file requestDiffFile, initiallyOpen bo
 					if line == "" {
 						line = " "
 					}
-					ui.Text(c, requestDiffExpandTabs(line)).Font(theme.RenderPreferences().Code.Family).FontSize(12).FixedLineHeight(18).NoWrap().Padding(0, 12).Background(bg).TextColor(ink).Selectable()
+					ui.Text(c, requestDiffExpandTabs(line)).Font(theme.RenderPreferences().Code.Family).FontSize(12).FixedLineHeight(18).NoWrap().Padding(0, design.Sp(3)).Background(bg).TextColor(ink).Selectable()
 				}
 			})
 		})
@@ -235,7 +234,7 @@ func requestDiffCounts(c *ui.Context, added, removed int, lineHeight float32, st
 }
 
 func requestDiffNote(c *ui.Context, text string, st diff.Style) {
-	ui.Text(c, text).FontSize(12).FixedLineHeight(18).TextColor(st.Muted).Padding(8, 12)
+	ui.Text(c, text).FontSize(12).FixedLineHeight(18).TextColor(st.Muted).Padding(design.Sp(2), design.Sp(3))
 }
 
 // Native text has no tab-size option; expand at the original two-column stops.

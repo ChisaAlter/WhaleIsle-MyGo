@@ -8,6 +8,7 @@ import (
 	"strings"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -46,7 +47,7 @@ func botCapabilitiesBlock(c *ui.Context, m BotCapabilityModel, blocked bool, fg,
 	s := m.State
 	blocked = blocked || s.Busy
 	editable := !blocked && s.Loaded && s.Writable && s.Status.WriteError == "" && s.Status.Catalog.Active && s.Review == nil
-	ui.Column(c.Key("bot-capabilities")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-capabilities")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantBotCapabilities)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantEditTheToolsSkillsMcpScopeTheHostAct)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshCapabilities), blocked || s.Scope.BotID == "").Clicked() {
@@ -82,9 +83,9 @@ func botCapabilitiesBlock(c *ui.Context, m BotCapabilityModel, blocked bool, fg,
 		for _, group := range pluginrpc.DshbotCapabilityGroups {
 			group := group
 			p := s.Draft[group]
-			ui.Column(c.Key("capability-group-" + group)).Gap(4).Children(func() {
+			ui.Column(c.Key("capability-group-" + group)).Gap(design.Sp(1)).Children(func() {
 				ui.Text(c, group+": "+botCapabilityPolicyText(p)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-				ui.Row(c).Gap(6).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 					for _, mode := range []string{"all", "selected"} {
 						mode := mode
 						if aChoice(c, group+": "+mode, p.Mode == mode, !editable || p.Mode == mode).Clicked() && m.OnChange != nil {
@@ -125,7 +126,7 @@ func botCapabilitiesBlock(c *ui.Context, m BotCapabilityModel, blocked bool, fg,
 		if s.Review != nil {
 			r := s.Review
 			before := r.Command.Expected
-			ui.Column(c.Key("capability-review")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+			ui.Column(c.Key("capability-review")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewCapabilitySave)).Bold().TextColor(fg)
 				ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantCapabilityReviewDetail), m.HostLabel, before.Bot.ID, before.Bot.SessionID, before.Revision, botCapabilityProfileText(before, "workspaceId"), botCapabilityProfileText(before, "objective"), botCapabilityProfileText(before, "objectiveMaxRounds"))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				for _, group := range pluginrpc.DshbotCapabilityGroups {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -29,7 +30,7 @@ func projectRenameDialog(c *ui.Context, m Model) {
 		}
 	}
 	ui.DialogBase(c.Key("rename/"+m.RenameID), &open, func(back, panel ui.Element) {
-		projectModalSurface(c, back, panel.Label(tr("重命名项目", "Rename Project")).Width(380).MaxWidthPercent(94).MaxHeight(max(1, viewportHeight-48)).MinHeight(0).Padding(0, 0, 24, 0), colors).Children(func() {
+		projectModalSurface(c, back, panel.Label(tr("重命名项目", "Rename Project")).Width(380).MaxWidthPercent(94).MaxHeight(max(1, viewportHeight-48)).MinHeight(0).Padding(0, 0, design.Sp(6), 0), colors).Children(func() {
 			projectModalHeader(c, m, tr("重命名项目", "Rename Project"), close, m.Busy, false)
 			available := false
 			for _, p := range m.Listing.Projects {
@@ -39,7 +40,7 @@ func projectRenameDialog(c *ui.Context, m Model) {
 			}
 			blocked := m.Busy || !m.Listing.Available || !available || m.RenameDraft == nil
 			submit := false
-			ui.Scroll(c).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(44, viewportHeight-240)).Padding(0, 24).Gap(12).Children(func() {
+			ui.Scroll(c).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(44, viewportHeight-240)).Padding(0, design.Sp(6)).Gap(design.Sp(3)).Children(func() {
 				if m.RenameDraft != nil {
 					input := pInput(c, m.RenameDraft, coss.InputOptions{
 						Key:      m.RenameID,
@@ -62,7 +63,7 @@ func projectRenameDialog(c *ui.Context, m Model) {
 					ui.Text(c, m.Error).FontSize(theme.InterfaceSize(12))
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().Padding(20, 24, 0, 24).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().Padding(design.Sp(5), design.Sp(6), 0, design.Sp(6)).Gap(design.Sp(2)).Children(func() {
 				ui.Box(c).Grow(1)
 				if pButton(c, tr("取消", "Cancel"), m.Busy).MinWidth(72).Clicked() {
 					close()
@@ -91,17 +92,17 @@ func projectArchiveDialog(c *ui.Context, m Model) {
 		}
 	}
 	ui.DialogBase(c.Key("archive/"+m.ArchiveCandidate.ID), &open, func(back, panel ui.Element) {
-		projectModalSurface(c, back, panel.Label(tr("停止并归档项目", "Stop work and archive Project")).Width(380).MaxWidthPercent(94).MaxHeight(max(1, viewportHeight-48)).MinHeight(0).Padding(0, 0, 24, 0), colors).Children(func() {
+		projectModalSurface(c, back, panel.Label(tr("停止并归档项目", "Stop work and archive Project")).Width(380).MaxWidthPercent(94).MaxHeight(max(1, viewportHeight-48)).MinHeight(0).Padding(0, 0, design.Sp(6), 0), colors).Children(func() {
 			first := ui.Local(panel, "archive-initial-focus", func() bool { return true })
 			projectModalHeader(c, m, tr("停止并归档项目", "Stop work and archive Project"), close, m.Busy, *first)
 			*first = false
-			ui.Scroll(c).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(44, viewportHeight-240)).Padding(0, 24).Gap(12).Children(func() {
+			ui.Scroll(c).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(44, viewportHeight-240)).Padding(0, design.Sp(6)).Gap(design.Sp(3)).Children(func() {
 				archiveConfirmation(c, m)
 				if m.Error != "" {
 					ui.Text(c, m.Error).FontSize(theme.InterfaceSize(12))
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().Padding(20, 24, 0, 24).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().Padding(design.Sp(5), design.Sp(6), 0, design.Sp(6)).Gap(design.Sp(2)).Children(func() {
 				ui.Box(c).Grow(1)
 				if pButton(c, tr("取消", "Cancel"), m.Busy).Clicked() {
 					close()

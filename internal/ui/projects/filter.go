@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 // filteredProjects preserves the Host listing's order and identities. Search is
@@ -28,7 +29,7 @@ func projectFilterControls(c *ui.Context, m *Model) {
 	if pInput(c, &m.SearchQuery, coss.InputOptions{Size: coss.InputSM, Label: label, Placeholder: label}).Changed() && m.OnSearchQuery != nil {
 		m.OnSearchQuery(m.SearchQuery)
 	}
-	ui.Row(c).Gap(4).Children(func() {
+	ui.Row(c).Gap(design.Sp(1)).Children(func() {
 		if pFilterButton(c, tr("未归档", "Unarchived"), !m.History, !m.History).Clicked() && m.OnHistory != nil {
 			m.History = false
 			m.OnHistory(false)

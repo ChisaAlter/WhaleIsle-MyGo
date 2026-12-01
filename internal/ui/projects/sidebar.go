@@ -20,13 +20,13 @@ func View(c *ui.Context, m Model) {
 	visible := filteredProjects(m.Listing.Projects, m.SearchQuery, m.History)
 	// Keep the first-load and first-create entry reachable before any Project
 	// exists. Host availability is established independently of expanding it.
-	section := ui.Column(c).FillWidth().MinWidth(0).Padding(8, 0).Gap(4)
+	section := ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(2), 0).Gap(design.Sp(1))
 	m.presentation = ui.Local(section, "project-presentation", newProjectPresentation)
 	section.Children(func() {
 		if m.Expanded && (len(m.Listing.Projects) > 0 || m.SearchQuery != "") {
 			projectFilterControls(c, &m)
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 			category := coss.Button(c, "", coss.ButtonOptions{
 				Variant: coss.ButtonGhost,
 				Size:    coss.ButtonLG,
@@ -40,7 +40,7 @@ func View(c *ui.Context, m Model) {
 						}
 						ui.Text(c, label).FontSize(theme.InterfaceSize(14)).TextColor(muted).MinWidth(0).SingleLine()
 						if len(visible) > 0 {
-							ui.Text(c, fmt.Sprint(len(visible))).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, 6).Radius(9).Background(chrome.Color(colors.Hover))
+							ui.Text(c, fmt.Sprint(len(visible))).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, design.Sp(1.5)).Radius(design.Sp(2.25)).Background(chrome.Color(colors.Hover))
 						}
 					})
 				},
@@ -66,7 +66,7 @@ func View(c *ui.Context, m Model) {
 			})
 		})
 		if !m.Expanded && len(m.Listing.Projects) == 0 && !m.History && m.SearchQuery == "" {
-			ui.Text(c, tr("添加项目目录，开始持续对话。", "Add a project directory to start a continuing conversation.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(8)
+			ui.Text(c, tr("添加项目目录，开始持续对话。", "Add a project directory to start a continuing conversation.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2))
 		}
 		if !m.Expanded {
 			return
@@ -81,7 +81,7 @@ func View(c *ui.Context, m Model) {
 			ui.Text(c, tr("项目当前不可用，请刷新重试。", "Projects are unavailable; refresh to retry.")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		}
 		if !m.Listing.Available && len(m.Listing.Projects) == 0 {
-			ui.Text(c, tr("添加项目目录，开始持续对话。", "Add a project directory to start a continuing conversation.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(8)
+			ui.Text(c, tr("添加项目目录，开始持续对话。", "Add a project directory to start a continuing conversation.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2))
 		}
 		if m.Loaded && m.Listing.Available && !m.Busy && len(visible) == 0 {
 			if !m.History && m.SearchQuery == "" {
@@ -90,9 +90,9 @@ func View(c *ui.Context, m Model) {
 					add.Background(chrome.Color(colors.Hover))
 				}
 				add.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
-						ui.Box(c).Size(28, 28).Radius(8).Background(chrome.Color(colors.Pressed)).AlignItems(ui.Center).Justify(ui.Center).Children(func() { projectIcon(c, "add", 16, fg, false) })
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Start).Children(func() {
+						ui.Box(c).Size(28, 28).Radius(design.RadiusMD).Background(chrome.Color(colors.Pressed)).AlignItems(ui.Center).Justify(ui.Center).Children(func() { projectIcon(c, "add", 16, fg, false) })
+						ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
 							ui.Text(c, tr("添加 Project…", "Add Project…")).FontSize(theme.InterfaceSize(14)).FontWeight(500).FixedLineHeight(20)
 							ui.Text(c, tr("添加项目目录，开始持续对话。", "Add a project directory to start a continuing conversation.")).FillWidth().MinWidth(0).FontSize(theme.InterfaceSize(12)).FixedLineHeight(18).TextColor(muted)
 						})
@@ -102,7 +102,7 @@ func View(c *ui.Context, m Model) {
 					m.OnCreate()
 				}
 			} else {
-				ui.Text(c, projectEmptyLabel(m)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(8)
+				ui.Text(c, projectEmptyLabel(m)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2))
 			}
 		}
 		for _, p := range visible {
@@ -132,7 +132,7 @@ func projectSidebarRow(c *ui.Context, m Model, p projectflow.Project, directory 
 		fg = chrome.Color(colors.Caption)
 		muted = fg
 	}
-	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(36).Padding(0, 4, 0, 8).Gap(4).Radius(theme.ContextRadii(c).MD).AlignItems(ui.Center)
+	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(36).Padding(0, design.Sp(1), 0, design.Sp(2)).Gap(design.Sp(1)).Radius(theme.ContextRadii(c).MD).AlignItems(ui.Center)
 	selected := p.CoordinatorSessionID != "" && p.CoordinatorSessionID == m.SelectedSession
 	if selected {
 		row.Background(chrome.Color(colors.Pressed))
@@ -144,9 +144,9 @@ func projectSidebarRow(c *ui.Context, m Model, p projectflow.Project, directory 
 	statusSlotW := ui.Local(row, "status-slot-width", func() float32 { return 0 })
 	row.Children(func() {
 		var titleText, dirText ui.Element
-		open := ui.ButtonBase(c).Label(p.Title).Tooltip(p.Title+"\n"+p.CanonicalWorkingDirectory).Grow(1).MinWidth(0).MinHeight(36).Padding(6, 0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(m.Busy || !m.Listing.Available)
+		open := ui.ButtonBase(c).Label(p.Title).Tooltip(p.Title+"\n"+p.CanonicalWorkingDirectory).Grow(1).MinWidth(0).MinHeight(36).Padding(design.Sp(1.5), 0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(m.Busy || !m.Listing.Available)
 		open.Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				folderInk := muted
 				if selected {
 					folderInk = fg
@@ -176,11 +176,11 @@ func projectSidebarRow(c *ui.Context, m Model, p projectflow.Project, directory 
 				case "running", "arranging", "active", "queued":
 					ink = chrome.Color(colors.Accent)
 				case "blocked", "paused", "summaryFailed", "pendingSummary", "needsReview":
-					ink = ui.RGB(221, 134, 41)
+					ink = design.ProjectWarningInk
 				}
 			}
-			statusRow = ui.Row(c).Gap(4).MaxWidth(96).MinWidth(0).AlignItems(ui.Center).Tooltip(fmt.Sprintf("%s · %d %s · %d %s", stateLabel(p.Activity.State), p.Activity.Running, tr("进行中", "running"), p.Activity.Queued, tr("排队中", "queued"))).Children(func() {
-				ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(ink)
+			statusRow = ui.Row(c).Gap(design.Sp(1)).MaxWidth(96).MinWidth(0).AlignItems(ui.Center).Tooltip(fmt.Sprintf("%s · %d %s · %d %s", stateLabel(p.Activity.State), p.Activity.Running, tr("进行中", "running"), p.Activity.Queued, tr("排队中", "queued"))).Children(func() {
+				ui.Box(c).Size(6, 6).Shrink(0).Radius(design.Sp(0.75)).Background(ink)
 				ui.Text(c, status).FontSize(theme.InterfaceSize(12)).FixedLineHeight(18).TextColor(ink).MinWidth(0).SingleLine()
 			})
 			statusRow.ObserveLayout(func(r ui.Rect) { *statusSlotW = r.W + 4 })

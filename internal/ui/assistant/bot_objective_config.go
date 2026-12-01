@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -30,7 +31,7 @@ func botObjectiveConfigBlock(c *ui.Context, m BotObjectiveConfigModel, blocked b
 	s := m.State
 	blocked = blocked || s.Busy
 	editable := !blocked && s.Loaded && s.Writable && s.Status.WriteError == "" && s.Review == nil
-	ui.Column(c.Key("bot-objective-config")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-objective-config")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantObjectiveConfiguration)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantAddOrChangeTheCatalogObjectiveOfAnEx)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshObjectiveConfiguration), blocked || s.Scope.BotID == "").Clicked() {
@@ -84,7 +85,7 @@ func botObjectiveConfigBlock(c *ui.Context, m BotObjectiveConfigModel, blocked b
 		r := s.Review
 		before := r.Command.Expected
 		old, _ := pluginrpc.DshbotObjectiveConfigValue(before)
-		ui.Column(c.Key("objective-config-confirmation")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+		ui.Column(c.Key("objective-config-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewObjectiveConfiguration2)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantObjectiveConfigDiff), m.HostLabel, before.Bot.ID, before.Bot.SessionID, before.Revision, old.Objective, r.Command.Desired.Objective, old.MaxRounds, r.Command.Desired.MaxRounds)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantRetainedConfig), botCapabilityProfileText(before, "model"), botCapabilityProfileText(before, "workspaceId"), botCapabilityProfileText(before, "capabilities"))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
