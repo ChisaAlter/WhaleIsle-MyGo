@@ -318,6 +318,24 @@ func (s *Service) WhaleSettingsModel(ep harness.Endpoint) assistantui.WhaleSetti
 				}
 			}()
 		},
+		OnMemorySearch: func(query string) {
+			if !current() {
+				return
+			}
+			ticket, searchHost := s.whaleSettings.SetMemoryQuery(hostKey, query)
+			s.RefreshWhaleSettingsUI()
+			if !searchHost {
+				return
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				hits, err := cli.WhaleSearchMemory(ctx, query)
+				if current() && s.whaleSettings.FinishMemorySearch(ticket, hits, err) {
+					s.RefreshWhaleSettingsUI()
+				}
+			}()
+		},
 		OnEdit: func(field, value string) {
 			if current() {
 				s.whaleSettings.Edit(hostKey, field, value)
