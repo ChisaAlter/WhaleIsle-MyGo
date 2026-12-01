@@ -53,8 +53,8 @@ func View(c *ui.Context, m Model) {
 		root.OnShortcut(0, ui.KeyEscape, m.OnCancelPath)
 	}
 	root.Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Padding(16, 14, 8, 24).Gap(8).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Height(28).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Column(c).FillWidth().Shrink(0).Padding(design.Sp(4), design.Sp(3.5), design.Sp(2), design.Sp(6)).Gap(design.Sp(2)).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Height(28).AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
 				ui.Text(c, dirText("\u9009\u62e9\u5de5\u4f5c\u76ee\u5f55", "Select Workspace Directory")).FontSize(theme.InterfaceSize(16)).FontWeight(500).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 				if m.OnNativeMode == nil && m.OnNativePicker != nil && coss.Button(c, dirText("系统选择器…", "System picker…"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: inert || m.Loading}).Clicked() {
 					m.OnNativePicker()
@@ -70,7 +70,7 @@ func View(c *ui.Context, m Model) {
 			if s.UseNative {
 				return
 			}
-			bar := ui.Row(c).FillWidth().MinWidth(0).Height(24).AlignItems(ui.Center).Gap(4).Border(1, ui.Transparent).Radius(6)
+			bar := ui.Row(c).FillWidth().MinWidth(0).Height(24).AlignItems(ui.Center).Gap(design.Sp(1)).Border(1, ui.Transparent).Radius(design.RadiusSM)
 			if s.PathDraft != nil {
 				bar.BorderColor(border)
 			}
@@ -96,7 +96,7 @@ func View(c *ui.Context, m Model) {
 				} else {
 					current := s.Current()
 					ui.ScrollHorizontal(c.Key("directory-crumb-trail")).MinWidth(0).Shrink(1).Height(24).Children(func() {
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 							if current != nil {
 								for index, crumb := range current.Crumbs {
 									if index > 0 {
@@ -152,9 +152,9 @@ func View(c *ui.Context, m Model) {
 			})
 		})
 		ui.Box(c).FillWidth().Height(.5).Shrink(0).Background(border)
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(16, 16, 16, 24).Children(func() {
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(design.Sp(4), design.Sp(4), design.Sp(4), design.Sp(6)).Children(func() {
 			if s.UseNative {
-				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).Gap(design.Sp(3)).Children(func() {
 					ui.Icon(c, nativeFolderArtwork).Size(24, 24).TextColor(muted)
 					ui.Text(c, dirText("使用 Windows 默认窗口选择本机工作区目录。关闭下方开关可返回应用内浏览。", "Use the Windows folder picker to select a local workspace directory. Turn off the switch below to return to the in-app browser.")).MaxWidth(360).FontSize(theme.InterfaceSize(13)).FixedLineHeight(20).TextColor(muted).TextAlign(ui.Center)
 					label := dirText("选择文件夹", "Choose folder")
@@ -173,7 +173,7 @@ func View(c *ui.Context, m Model) {
 				if s.Selected != nil {
 					paneWidth = max(float32(256), (min(float32(680), width-48)-64.5)/2)
 				}
-				ui.Row(c).HeightPercent(100).Gap(12).Children(func() {
+				ui.Row(c).HeightPercent(100).Gap(design.Sp(3)).Children(func() {
 					prefix, _ := s.Prefix()
 					if s.Parent != nil {
 						selected := ""
@@ -197,14 +197,14 @@ func View(c *ui.Context, m Model) {
 				})
 			})
 			if s.Parent != nil && s.Parent.Truncated || s.Child != nil && s.Child.Truncated {
-				ui.Text(c, dirText("\u6587\u4ef6\u5939\u8fc7\u591a\uff0c\u4ec5\u663e\u793a\u5f00\u5934\u90e8\u5206\u3002", "Too many folders to list; only the beginning is shown.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Shrink(0).Padding(4, 120, 4, 4)
+				ui.Text(c, dirText("\u6587\u4ef6\u5939\u8fc7\u591a\uff0c\u4ec5\u663e\u793a\u5f00\u5934\u90e8\u5206\u3002", "Too many folders to list; only the beginning is shown.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Shrink(0).Padding(design.Sp(1), design.Sp(30), design.Sp(1), design.Sp(1))
 			}
 			if m.Loading && s.SlowScan {
-				ui.Text(c, dirText("\u52a0\u8f7d\u4e2d\u2026", "Loading\u2026")).Absolute().Right(16).Bottom(8).Padding(2, 8).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).FontSize(theme.InterfaceSize(12)).TextColor(muted)
+				ui.Text(c, dirText("\u52a0\u8f7d\u4e2d\u2026", "Loading\u2026")).Absolute().Right(16).Bottom(8).Padding(design.Sp(0.5), design.Sp(2)).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 			}
 		})
 		ui.Box(c).FillWidth().Height(.5).Shrink(0).Background(border)
-		ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().Gap(8).Padding(16, 24).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().Gap(design.Sp(2)).Padding(design.Sp(4), design.Sp(6)).AlignItems(ui.Center).Children(func() {
 			blocked := inert || m.Loading || s.PathDraft != nil || !directorypicker.SelectablePath(s.TargetPath())
 			if !s.UseNative {
 				if coss.Button(c, dirText("新建文件夹", "New folder"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonMD, Disabled: blocked}).Clicked() {
@@ -230,7 +230,7 @@ func View(c *ui.Context, m Model) {
 				}
 			}
 			if m.OnNativeMode != nil {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					label := dirText("Windows 系统选择器", "Windows folder picker")
 					ui.Text(c, label).FontSize(theme.InterfaceSize(13)).TextColor(muted).SingleLine()
 					native := s.UseNative
@@ -277,7 +277,7 @@ var nativeFolderArtwork = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill=
 func levelColumn(c *ui.Context, m Model, listing api.DirectoryListing, selected, prefix string, width float32, right, inert bool) {
 	s := m.State
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
-	column := ui.Scroll(c).Width(width).MinWidth(256).FillHeight().Gap(2).Padding(0, 8, 0, 0)
+	column := ui.Scroll(c).Width(width).MinWidth(256).FillHeight().Gap(design.Sp(0.5)).Padding(0, design.Sp(2), 0, 0)
 	if right && s.ScrolledChild != listing.Path {
 		column.ScrollIntoView()
 		s.ScrolledChild = listing.Path
@@ -349,8 +349,8 @@ func createDialog(c *ui.Context, m Model) {
 	w, h := c.Size()
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		chrome.DialogReveal(c, backdrop, panel)
-		chrome.FrostSurface(panel.Key("directory-create-dialog").Width(min(float32(380), max(float32(0), w-48))).MaxHeight(max(float32(0), h-48)).Padding(22, 24, 20), colors, m.SystemDark, chrome.Color(colors.Field), 28).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
+		chrome.FrostSurface(panel.Key("directory-create-dialog").Width(min(float32(380), max(float32(0), w-48))).MaxHeight(max(float32(0), h-48)).Padding(design.Sp(5.5), design.Sp(6), design.Sp(5)), colors, m.SystemDark, chrome.Color(colors.Field), 28).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 				ui.Text(c, dirText("新建文件夹", "New folder")).FontSize(theme.InterfaceSize(16)).FontWeight(500).TextColor(chrome.Color(colors.FG))
 				name := s.TargetName(dirText("\u4e3b\u76ee\u5f55", "Home"))
 				ui.Text(c, dirText("\u5728\"", "New folder in \"")+name+dirText("\"\u4e2d\u65b0\u5efa\u6587\u4ef6\u5939", "\"")).FontSize(theme.InterfaceSize(14)).TextColor(chrome.Color(colors.Muted))
@@ -365,7 +365,7 @@ func createDialog(c *ui.Context, m Model) {
 					Placeholder: dirText("未命名文件夹", "Untitled folder"),
 					Disabled:    s.Creating,
 				}).Height(44).FixedLineHeight(44).AutoFocus()
-				ui.Row(c).FillWidth().Gap(8).Margin(8, 0, 0, 0).Justify(ui.End).Children(func() {
+				ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(design.Sp(2), 0, 0, 0).Justify(ui.End).Children(func() {
 					if coss.Button(c, dirText("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonMD, Disabled: s.Creating}).Clicked() {
 						s.FolderDraft = nil
 						s.CreateError = ""

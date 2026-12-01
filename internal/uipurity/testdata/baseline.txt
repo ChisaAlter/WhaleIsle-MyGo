@@ -51,7 +51,4 @@ internal/ui/settings/search.go	snapshot	1
 internal/ui/settings/served_plugin_body.go	snapshot	2
 internal/ui/settings/settings.go	snapshot	1
 internal/ui/settings/voice_input.go	snapshot	1
-internal/ui/terminal/panel.go	import	1
-internal/ui/terminal/runtime.go	import	1
 internal/ui/theme/gallery.go	import	1
-internal/ui/widgets/markdown/math_view.go	go	1

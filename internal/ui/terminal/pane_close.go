@@ -3,6 +3,7 @@ package terminal
 import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 
@@ -60,13 +61,13 @@ func terminalClosePrompt(c *ui.Context, m Model, fg, muted ui.Color) {
 	id := p.pendingClose
 	open := true
 	ui.DialogBase(c.Key("terminal-close-pane"), &open, func(backdrop, panel ui.Element) {
-		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 360, 20).Gap(10).
+		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 360, 20).Gap(design.Sp(2.5)).
 			Label(i18n.T(i18n.KeySurfacesTerminalClose)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeySurfacesTerminalClosePrompt)).FillWidth().
 				FontSize(15).FontWeight(600).TextColor(fg)
 			ui.Text(c, i18n.T(i18n.KeySurfacesTerminalCloseBody)).
 				FillWidth().FontSize(12).TextColor(muted)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Padding(6, 0, 0, 0).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Padding(design.Sp(1.5), 0, 0, 0).Children(func() {
 				if widgets.Button(c, colors, i18n.T(i18n.KeySurfacesTerminalCancel), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonMedium}).Clicked() {
 					open = false
 				}

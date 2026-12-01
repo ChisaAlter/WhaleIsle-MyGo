@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -117,9 +118,9 @@ func searchVisibleRows(rows []searchRow, maxLines int, expanded bool) (head, tai
 // ToolSearchBlock draws the installed paths/grouped-matches search preset. File
 // collapse and card fold are independent; clipboard text always covers all data.
 func ToolSearchBlock(c *ui.Context, data SearchData, maxLines int, st Style, labels SearchLabels) ui.Element {
-	root := ui.Column(c.Key("search-card")).MinWidth(0).Shrink(0).Radius(16).Clip()
+	root := ui.Column(c.Key("search-card")).MinWidth(0).Shrink(0).Radius(design.RadiusXL2).Clip()
 	if st.CodeSurface != nil {
-		root = st.CodeSurface(root, 16)
+		root = st.CodeSurface(root, design.RadiusXL2)
 	} else {
 		root = root.Background(st.CodeBG)
 	}
@@ -157,7 +158,7 @@ func ToolSearchBlock(c *ui.Context, data SearchData, maxLines int, st Style, lab
 	}
 	head, tail, hidden := searchVisibleRows(rows, maxLines, *expanded)
 	root.Children(func() {
-		ui.Row(c.Key("banner")).MinWidth(0).Shrink(0).Padding(9, 14, 9, 14).Gap(12).AlignItems(ui.Center).Background(banner).Unselectable().Children(func() {
+		ui.Row(c.Key("banner")).MinWidth(0).Shrink(0).Padding(design.Sp(2.25), design.Sp(3.5), design.Sp(2.25), design.Sp(3.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Background(banner).Unselectable().Children(func() {
 			ui.Text(c, caption).Font(prefs.Interface.Family).FontSize(headerSize).FixedLineHeight(headerHeight).TextColor(st.Muted).SingleLine().Grow(1).MinWidth(0)
 			if len(rows) > 0 {
 				label := labels.Copy
@@ -175,22 +176,22 @@ func ToolSearchBlock(c *ui.Context, data SearchData, maxLines int, st Style, lab
 			}
 		})
 		if len(rows) == 0 {
-			ui.Text(c, labels.NoResults).Font(prefs.Code.Family).FontSize(codeSize).FixedLineHeight(codeHeight).TextColor(tertiary).Padding(12, 14, 12, 14).MinWidth(0)
+			ui.Text(c, labels.NoResults).Font(prefs.Code.Family).FontSize(codeSize).FixedLineHeight(codeHeight).TextColor(tertiary).Padding(design.Sp(3), design.Sp(3.5), design.Sp(3), design.Sp(3.5)).MinWidth(0)
 			return
 		}
-		ui.Column(c.Key("body")).ScrollOverflowX().MinWidth(0).Shrink(0).Padding(8, 14, 12, 0).Selectable().Children(func() {
+		ui.Column(c.Key("body")).ScrollOverflowX().MinWidth(0).Shrink(0).Padding(design.Sp(2), design.Sp(3.5), design.Sp(3), 0).Selectable().Children(func() {
 			paint := func(row searchRow) {
 				switch row.kind {
 				case "path":
 					width, _ := c.MeasureText(0, ui.Span{Text: row.path, Font: prefs.Code.Family, Size: codeSize})
-					ui.Text(c, row.path).Font(prefs.Code.Family).FontSize(codeSize).FixedLineHeight(codeHeight).MinHeight(rowHeight).Padding(0, 0, 0, 14).TextColor(st.FG).NoWrap().MinWidth(width + 14).Shrink(0).Selectable()
+					ui.Text(c, row.path).Font(prefs.Code.Family).FontSize(codeSize).FixedLineHeight(codeHeight).MinHeight(rowHeight).Padding(0, 0, 0, design.Sp(3.5)).TextColor(st.FG).NoWrap().MinWidth(width + design.Sp(3.5)).Shrink(0).Selectable()
 				case "match":
 					prefix := SearchNumber(row.number) + ": "
 					width, _ := c.MeasureText(0, ui.Span{Text: prefix + row.line, Font: prefs.Code.Family, Size: codeSize})
-					ui.RichText(c, ui.Span{Text: prefix, Color: tertiary}, ui.Span{Text: row.line, Color: st.FG}).Font(prefs.Code.Family).FontSize(codeSize).FixedLineHeight(codeHeight).MinHeight(rowHeight).Padding(0, 0, 0, 14).NoWrap().MinWidth(width + 14).Shrink(0).Selectable()
+					ui.RichText(c, ui.Span{Text: prefix, Color: tertiary}, ui.Span{Text: row.line, Color: st.FG}).Font(prefs.Code.Family).FontSize(codeSize).FixedLineHeight(codeHeight).MinHeight(rowHeight).Padding(0, 0, 0, design.Sp(3.5)).NoWrap().MinWidth(width + design.Sp(3.5)).Shrink(0).Selectable()
 				case "file":
 					name := row.path + " " + strconv.Itoa(row.count)
-					button := ui.ButtonBase(c.Key("file:"+strconv.Itoa(row.index))).FillWidth().MinWidth(0).MinHeight(rowHeight).Shrink(0).Padding(0, 14, 0, 14).Gap(8).Justify(ui.Start).AlignItems(ui.Start).Background(ui.Transparent).Role(ui.RoleDisclosure).Expanded(!row.collapsed).Label(name)
+					button := ui.ButtonBase(c.Key("file:"+strconv.Itoa(row.index))).FillWidth().MinWidth(0).MinHeight(rowHeight).Shrink(0).Padding(0, design.Sp(3.5), 0, design.Sp(3.5)).Gap(design.Sp(2)).Justify(ui.Start).AlignItems(ui.Start).Background(ui.Transparent).Role(ui.RoleDisclosure).Expanded(!row.collapsed).Label(name)
 					if button.Clicked() {
 						(*collapsed)[row.index] = !(*collapsed)[row.index]
 						c.Invalidate()
@@ -210,7 +211,7 @@ func ToolSearchBlock(c *ui.Context, data SearchData, maxLines int, st Style, lab
 				if *expanded {
 					caption, aria = labels.Collapse, labels.CollapseAria
 				}
-				button := ui.ButtonBase(c.Key("fold")).FillWidth().MinWidth(0).Shrink(0).Padding(0, 14, 0, 14).Background(ui.Transparent).Justify(ui.Start).Role(ui.RoleDisclosure).Expanded(*expanded).Label(aria)
+				button := ui.ButtonBase(c.Key("fold")).FillWidth().MinWidth(0).Shrink(0).Padding(0, design.Sp(3.5), 0, design.Sp(3.5)).Background(ui.Transparent).Justify(ui.Start).Role(ui.RoleDisclosure).Expanded(*expanded).Label(aria)
 				if button.Clicked() {
 					*expanded = !*expanded
 					c.Invalidate()

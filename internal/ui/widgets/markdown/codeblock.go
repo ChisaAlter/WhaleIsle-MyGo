@@ -101,7 +101,7 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 			// Original CodeBlock .banner: infostring stays empty for plain
 			// fences, the text copy action inherits the banner's 11/18 font.
 			ui.Row(c).FillWidth().Height(codeBannerH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
-				Padding(codeBannerPadY, codeBannerPadX, codeBannerPadY, codeBannerPadX).Gap(12).AlignItems(ui.Center).Children(func() {
+				Padding(codeBannerPadY, codeBannerPadX, codeBannerPadY, codeBannerPadX).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, language).FontSize(size).TextColor(st.FG).Font(font).FixedLineHeight(18).SingleLine().Grow(1).MinWidth(0)
 				bannerLabel := codeCopyLabel(st)
 				if !copied.IsZero() && now.Before(*copied) {
@@ -121,13 +121,13 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 			})
 		} else {
 			ui.Row(c).FillWidth().Height(codeHeaderH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
-				Padding(10, 18, 8, 22).Gap(12).AlignItems(ui.Center).Children(func() {
+				Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 				label := language
 				if label == "" {
 					label = codeLabel(st)
 				}
 				ui.Text(c, label).FontSize(size).TextColor(st.Muted).Font(font).FixedLineHeight(18).SingleLine().Grow(1).MinWidth(0)
-				ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(design.Sp(1)).Shrink(0).AlignItems(ui.Center).Children(func() {
 					// The wrap seat reports the action it performs: wrapped → "preserve
 					// columns", unwrapped → "wrap lines" (Original CodeToolbar).
 					wrapText, noWrapText := codeWrapLabels(st)

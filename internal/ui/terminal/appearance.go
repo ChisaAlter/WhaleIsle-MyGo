@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -25,18 +26,8 @@ import (
 //     clamped to 6..32 and 12 when unset, with the family from
 //     --dsw-font-family-terminal (falling back to the code family).
 
-// ansiColors is Ghostty's built-in default palette, the sixteen colors the
-// shipped "Ghostty Default Style Dark" theme file carries: black, red, green,
-// yellow, blue, magenta, cyan and white, then their bright kinds. The reference
-// leaves the palette to the engine, so this one serves both theme halves; a
-// program's colors therefore stay the same when the scheme flips, exactly as
-// they do in the reference.
-var ansiColors = [16]ui.Color{
-	ui.Hex("#1d1f21"), ui.Hex("#cc6566"), ui.Hex("#b6bd68"), ui.Hex("#f0c674"),
-	ui.Hex("#82a2be"), ui.Hex("#b294bb"), ui.Hex("#8abeb7"), ui.Hex("#c4c8c6"),
-	ui.Hex("#666666"), ui.Hex("#d54e53"), ui.Hex("#b9ca4b"), ui.Hex("#e7c547"),
-	ui.Hex("#7aa6da"), ui.Hex("#c397d8"), ui.Hex("#70c0b1"), ui.Hex("#eaeaea"),
-}
+// ansiColors is Ghostty's built-in default palette, sourced from design tokens.
+var ansiColors = design.TerminalANSIPalette
 
 // Terminal sizes and metrics from the reference's canvas.
 const (
@@ -68,22 +59,14 @@ func terminalTheme(colors theme.Colors, dark bool) *myterm.Theme {
 	return th
 }
 
-// terminalCursor is the reference's cursor: rgb(180, 203, 255) over the dark
-// half and rgb(38, 56, 78) over the light one.
+// terminalCursor is the reference's cursor token for the active scheme.
 func terminalCursor(dark bool) ui.Color {
-	if dark {
-		return ui.RGB(180, 203, 255)
-	}
-	return ui.RGB(38, 56, 78)
+	return design.TerminalCursor(dark)
 }
 
-// terminalSelection is the reference's selection: rgba(180, 203, 255, 0.25) over
-// the dark half and rgba(37, 63, 99, 0.2) over the light one.
+// terminalSelection is the reference's selection token for the active scheme.
 func terminalSelection(dark bool) ui.Color {
-	if dark {
-		return ui.RGBA(180, 203, 255, .25)
-	}
-	return ui.RGBA(37, 63, 99, .2)
+	return design.TerminalSelection(dark)
 }
 
 // terminalFont is the pane's font: the family and size the appearance

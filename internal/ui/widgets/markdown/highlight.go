@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"strings"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 
 	"github.com/alecthomas/chroma/v2"
@@ -128,29 +129,19 @@ type shikiPalette struct {
 }
 
 func newShikiPalette(dark bool, fg ui.Color) shikiPalette {
-	p := shikiPalette{fg: fg}
-	if dark {
-		p.constant = ui.Hex("#4dabf7")
-		p.str = ui.Hex("#69db7c")
-		p.comment = ui.Hex("#adb5bd")
-		p.keyword = ui.Hex("#faa2c1")
-		p.param = ui.Hex("#ffa94d")
-		p.function = ui.Hex("#b197fc")
-		p.stringExpr = ui.Hex("#8ce99a")
-		p.punct = ui.Hex("#ced4da")
-		p.link = ui.Hex("#74c0fc")
-		return p
+	tk := design.SyntaxColors(dark)
+	return shikiPalette{
+		fg:         fg,
+		constant:   tk.Constant,
+		str:        tk.Str,
+		comment:    tk.Comment,
+		keyword:    tk.Keyword,
+		param:      tk.Param,
+		function:   tk.Function,
+		stringExpr: tk.StringExpr,
+		punct:      tk.Punct,
+		link:       tk.Link,
 	}
-	p.constant = ui.Hex("#1c7ed6")
-	p.str = ui.Hex("#2f9e44")
-	p.comment = ui.Hex("#868e96")
-	p.keyword = ui.Hex("#d6336c")
-	p.param = ui.Hex("#e8590c")
-	p.function = ui.Hex("#6741d9")
-	p.stringExpr = ui.Hex("#2b8a3e")
-	p.punct = ui.Hex("#495057")
-	p.link = ui.Hex("#1971c2")
-	return p
 }
 
 // shikiCtx colors one chroma token stream against the palette. Chroma emits

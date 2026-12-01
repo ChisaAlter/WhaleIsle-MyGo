@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"whaleisle/internal/markdownsyntax"
+	"whaleisle/internal/ui/design"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/ast"
@@ -19,7 +20,7 @@ type richBlock struct {
 }
 
 func viewBlocks(c *ui.Context, source string, st Style, spans []ui.Span, targets map[int]string, blocks []richBlock) {
-	ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 		at := 0
 		for blockIndex, block := range blocks {
 			start, end := min(block.start, len(spans)), min(block.end, len(spans))

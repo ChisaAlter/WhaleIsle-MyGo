@@ -1,19 +1,15 @@
 package markdown
 
 import (
-	"context"
 	"math"
 	"strings"
 	"sync"
-	"time"
 	"whaleisle/internal/errcopy"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/go-text/typesetting/segmenter"
 	"whaleisle/internal/mathrender"
 )
-
-var mathWorkers = make(chan struct{}, 2)
 
 type mathImage struct {
 	svg                  *ui.SVG
@@ -123,32 +119,22 @@ func (s *mathViewState) request(formula mathFormula, services ui.Services) {
 	}
 	s.images[formula] = mathImage{}
 	s.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
-		image := mathImage{ready: true}
-		select {
-		case mathWorkers <- struct{}{}:
-			defer func() { <-mathWorkers }()
-			if node, err := mathrender.BundledNode(); err != nil {
-				image.err = err
-			} else {
-				result, err := mathrender.Render(ctx, node, mathrender.Formula{TeX: formula.TeX, Display: formula.Display})
-				image.err = err
-				if err == nil {
-					image.svg, image.err = ui.ParseSVG([]byte(result.SVG))
-					image.width, image.height, image.depth = float32(result.WidthEm), float32(result.HeightEm), float32(result.DepthEm)
-				}
+	mathrender.RenderAsync(
+		mathrender.Formula{TeX: formula.TeX, Display: formula.Display},
+		mathrender.DefaultAsyncTimeout,
+		func(result mathrender.Result, err error) {
+			image := mathImage{ready: true, err: err}
+			if err == nil {
+				image.svg, image.err = ui.ParseSVG([]byte(result.SVG))
+				image.width, image.height, image.depth = float32(result.WidthEm), float32(result.HeightEm), float32(result.DepthEm)
 			}
-		case <-ctx.Done():
-			image.err = ctx.Err()
-		}
-		s.mu.Lock()
-		s.images[formula] = image
-		s.revision++
-		s.mu.Unlock()
-		services.Invalidate()
-	}()
+			s.mu.Lock()
+			s.images[formula] = image
+			s.revision++
+			s.mu.Unlock()
+			services.Invalidate()
+		},
+	)
 }
 
 func viewMathSpans(c *ui.Context, st Style, spans []ui.Span, targets map[int]string, offset int) {

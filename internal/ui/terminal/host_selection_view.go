@@ -5,6 +5,7 @@ import (
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/hostterminal"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/widgets"
 )
 
@@ -28,7 +29,7 @@ func (h *HostState) selectionActions(c *ui.Context, store *hostterminal.Store, v
 			h.selectionNotice = terminalLabel("选区操作已提交", "Selection action requested")
 		}
 	}
-	ui.Row(c).Gap(4).Children(func() {
+	ui.Row(c).Gap(design.Sp(1)).Children(func() {
 		if coss.Button(c, terminalLabel("加入对话", "Add to chat"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Key: "host-quote:" + v.ActiveID + text, Disabled: !actions.CanAddToChat || actions.AddToChat == nil}).Clicked() {
 			run(func(text string) error { return actions.AddToChat(FormatSelection(text)) })
 		}

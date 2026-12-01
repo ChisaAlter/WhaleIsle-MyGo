@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/interaction"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -19,7 +20,7 @@ func questionsBody(c *ui.Context, p interaction.Pending, card interaction.Questi
 	if len(card.Rows) == 0 {
 		return false
 	}
-	frame := ui.Column(c.Key("question-wizard:" + p.AgentID + ":" + p.EventID)).FillWidth().MinHeight(0).Shrink(1).Gap(6)
+	frame := ui.Column(c.Key("question-wizard:" + p.AgentID + ":" + p.EventID)).FillWidth().MinHeight(0).Shrink(1).Gap(design.Sp(1.5))
 	index := min(max(card.Index, 0), len(card.Rows)-1)
 	row := card.Rows[index]
 	focused := false
@@ -34,7 +35,7 @@ func questionsBody(c *ui.Context, p interaction.Pending, card interaction.Questi
 		if flow.feedback != "" {
 			ui.Text(c, questionFeedback(flow.feedback)).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 		}
-		ui.Row(c).FillWidth().Shrink(0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Gap(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
 			if prev := questionIconButton(c, questionPagerPrev, i18n.T(i18n.KeyChatQuestionPrev), i18n.T(i18n.KeyChatQuestionPrev), !p.Sending && index > 0, colors); prev.Clicked() {
 				store.NavigateQuestion(p.AgentID, p.EventID, index-1)
 				flow.feedback = ""
@@ -79,7 +80,7 @@ func questionsBody(c *ui.Context, p interaction.Pending, card interaction.Questi
 // (slots.ts:287). The draft-recap seat is a native-only extra leading the
 // pair so the shared order stays at the row's right edge.
 func questionHeaderActions(c *ui.Context, p interaction.Pending, store CardStore, flow *questionEditorFlow, colors theme.Colors) {
-	ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Shrink(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 		reviewLabel := i18n.T(i18n.KeyChatQuestionReview)
 		if review := questionIconButton(c, questionReviewIcon, reviewLabel, reviewLabel, !p.Sending, colors); review.Clicked() {
 			flow.summary = !flow.summary
@@ -126,7 +127,7 @@ func questionAnsweredCountText(rows []interaction.QuestionRowView) string {
 // Optional draft recap is a navigation aid, never a mandatory submit gate.
 // Settled/queued history remains the separate read-only recorded-answer view.
 func questionDraftSummary(c *ui.Context, p interaction.Pending, card interaction.QuestionCardView, store CardStore, colors theme.Colors, flow *questionEditorFlow, muted ui.Color) {
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
+	ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 		if summary := questionAnsweredCountText(card.Rows); summary != "" {
 			ui.Text(c, summary).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 		}

@@ -207,46 +207,6 @@
     "colors": 0,
     "metrics": 15
   },
-  "dirpick/panel.go": {
-    "colors": 0,
-    "metrics": 33
-  },
-  "interaction/approval_context.go": {
-    "colors": 0,
-    "metrics": 5
-  },
-  "interaction/card.go": {
-    "colors": 2,
-    "metrics": 20
-  },
-  "interaction/card_chrome.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "interaction/plan_review.go": {
-    "colors": 0,
-    "metrics": 14
-  },
-  "interaction/question_editing.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "interaction/question_history.go": {
-    "colors": 0,
-    "metrics": 7
-  },
-  "interaction/question_navigation.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "interaction/question_options.go": {
-    "colors": 0,
-    "metrics": 13
-  },
-  "interaction/question_wait.go": {
-    "colors": 0,
-    "metrics": 2
-  },
   "planpreview/view.go": {
     "colors": 0,
     "metrics": 8
@@ -595,34 +555,6 @@
     "colors": 0,
     "metrics": 2
   },
-  "terminal/appearance.go": {
-    "colors": 20,
-    "metrics": 0
-  },
-  "terminal/host_rename.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "terminal/host_selection_view.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "terminal/host_surface.go": {
-    "colors": 0,
-    "metrics": 10
-  },
-  "terminal/pane_close.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "terminal/panel.go": {
-    "colors": 0,
-    "metrics": 23
-  },
-  "terminal/workspace_chrome.go": {
-    "colors": 1,
-    "metrics": 7
-  },
   "theme/builtin_official.go": {
     "colors": 316,
     "metrics": 0
@@ -687,50 +619,6 @@
     "colors": 0,
     "metrics": 3
   },
-  "widgets/markdown/blocks.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "widgets/markdown/codeblock.go": {
-    "colors": 0,
-    "metrics": 7
-  },
-  "widgets/markdown/footnote.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "widgets/markdown/highlight.go": {
-    "colors": 18,
-    "metrics": 0
-  },
-  "widgets/markdown/markdown.go": {
-    "colors": 2,
-    "metrics": 1
-  },
-  "widgets/markdown/metrics.go": {
-    "colors": 4,
-    "metrics": 0
-  },
-  "widgets/markdown/tool_codeblock.go": {
-    "colors": 0,
-    "metrics": 14
-  },
-  "widgets/markdown/tool_diffblock.go": {
-    "colors": 0,
-    "metrics": 13
-  },
-  "widgets/markdown/tool_readblock.go": {
-    "colors": 0,
-    "metrics": 14
-  },
-  "widgets/markdown/tool_searchblock.go": {
-    "colors": 0,
-    "metrics": 20
-  },
-  "widgets/markdown/tool_webblock.go": {
-    "colors": 0,
-    "metrics": 13
-  },
   "widgets/pill_select.go": {
     "colors": 0,
     "metrics": 6
@@ -742,9 +630,5 @@
   "widgets/switch.go": {
     "colors": 1,
     "metrics": 0
-  },
-  "workspacepicker/picker.go": {
-    "colors": 0,
-    "metrics": 17
   }
 }

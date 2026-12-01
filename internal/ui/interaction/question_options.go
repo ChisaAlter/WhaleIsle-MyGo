@@ -67,7 +67,7 @@ func questionOptionCard(c *ui.Context, key string, index int, label, description
 	if checked && !multi {
 		border, background = t.Border, t.TextMuted.Alpha(.10)
 	}
-	card := ui.Row(c.Key(key)).Label("Option "+label).FillWidth().MinWidth(0).MinHeight(40).Gap(8).AlignItems(ui.Start).Padding(8, 12, 8, 8).Radius(12).Border(1, border).Background(background).Selected(checked).Focusable().Disabled(disabled)
+	card := ui.Row(c.Key(key)).Label("Option "+label).FillWidth().MinWidth(0).MinHeight(40).Gap(design.Sp(2)).AlignItems(ui.Start).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(2)).Radius(design.Sp(3)).Border(1, border).Background(background).Selected(checked).Focusable().Disabled(disabled)
 	if multi {
 		card.Role(ui.RoleCheckBox)
 	} else {
@@ -77,10 +77,10 @@ func questionOptionCard(c *ui.Context, key string, index int, label, description
 		card.Background(t.TextMuted.Alpha(.10))
 	}
 	card.Children(func() {
-		badge := ui.Box(c).Size(20, 20).Margin(2, 0, 0, 0).Shrink(0).Center()
+		badge := ui.Box(c).Size(20, 20).Margin(design.Sp(0.5), 0, 0, 0).Shrink(0).Center()
 		badge.Children(func() {
 			if multi {
-				box := ui.Box(c).Size(14, 14).Radius(4).Border(.5, t.Border).Center()
+				box := ui.Box(c).Size(14, 14).Radius(design.Sp(1)).Border(.5, t.Border).Center()
 				if checked {
 					box.Background(t.Text).Border(.5, t.Text)
 				}
@@ -90,14 +90,14 @@ func questionOptionCard(c *ui.Context, key string, index int, label, description
 					}
 				})
 			} else {
-				badge.Background(t.Surface).Radius(4)
+				badge.Background(t.Surface).Radius(design.Sp(1))
 				ui.Text(c, strconv.Itoa(index+1)).FontSize(12).FixedLineHeight(18).FontWeight(500).TextColor(t.TextMuted)
 			}
 		})
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().GapX(6).GapY(2).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().GapX(design.Sp(1.5)).GapY(design.Sp(0.5)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(14).FixedLineHeight(24).FontWeight(500).TextColor(t.Text).MinWidth(0).Shrink(1)
 			if recommended {
-				ui.Text(c, i18n.T(i18n.KeyChatQuestionRecommended)).FontSize(11).FixedLineHeight(18).FontWeight(600).TextColor(t.Accent).Padding(0, 4).Radius(4).Background(t.Accent.Alpha(.12)).Shrink(0)
+				ui.Text(c, i18n.T(i18n.KeyChatQuestionRecommended)).FontSize(11).FixedLineHeight(18).FontWeight(600).TextColor(t.Accent).Padding(0, design.Sp(1)).Radius(design.Sp(1)).Background(t.Accent.Alpha(.12)).Shrink(0)
 			}
 			if description != "" {
 				ui.Text(c, description).FontSize(14).FixedLineHeight(24).TextColor(t.TextMuted).MinWidth(0).Shrink(1)

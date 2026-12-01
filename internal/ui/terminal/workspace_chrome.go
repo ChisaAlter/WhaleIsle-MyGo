@@ -78,9 +78,9 @@ func terminalTabs(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	ui.Box(c).FillWidth().Height(.5).Shrink(0).Background(c.Theme().Border)
-	ui.Row(c).FillWidth().Height(32).Shrink(0).MinWidth(0).Gap(4).Padding(0, 8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Height(32).Shrink(0).MinWidth(0).Gap(design.Sp(1)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.ScrollHorizontal(c).Label(userTerminalText("sessions.list")).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 				for index, pane := range append([]*terminalPane(nil), p.panes...) {
 					paintTerminalChip(c, m, pane, index+1, fg, muted)
 				}
@@ -98,13 +98,13 @@ func paintTerminalChip(c *ui.Context, m Model, pane *terminalPane, ordinal int, 
 		return
 	}
 	active := p.active == pane.id
-	chip := ui.Row(c.Key(fmt.Sprintf("terminal-tab-%d", pane.id))).Gap(5).Height(24).MinWidth(80).MaxWidth(200).Shrink(0).Radius(6).Padding(0, 6, 0, 8).AlignItems(ui.Center).Clip()
+	chip := ui.Row(c.Key(fmt.Sprintf("terminal-tab-%d", pane.id))).Gap(design.Sp(1.25)).Height(24).MinWidth(80).MaxWidth(200).Shrink(0).Radius(design.RadiusSM).Padding(0, design.Sp(1.5), 0, design.Sp(2)).AlignItems(ui.Center).Clip()
 	hovered := chip.Hovered()
 	switch {
 	case active:
 		chip.Background(c.Theme().SurfaceHover)
 	case hovered:
-		chip.Background(ui.RGBA(muted.R, muted.G, muted.B, .16))
+		chip.Background(muted.Alpha(.16))
 	}
 	textColor := muted
 	if active {

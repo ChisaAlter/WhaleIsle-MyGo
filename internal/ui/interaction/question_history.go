@@ -6,6 +6,7 @@ import (
 	"strings"
 	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -61,12 +62,12 @@ func questionHistory(c *ui.Context, records []interaction.QuestionHistoryView, s
 		return
 	}
 	v := *current
-	ui.Column(c).FillWidth().Padding(8).Gap(6).Background(accent.Alpha(0.06)).Radius(12).Children(func() {
+	ui.Column(c).FillWidth().Padding(design.Sp(2)).Gap(design.Sp(1.5)).Background(accent.Alpha(0.06)).Radius(design.Sp(3)).Children(func() {
 		label := i18n.T(i18n.KeyChatQuestionRecorded)
 		if v.Queued {
 			label = i18n.T(i18n.KeyChatQuestionQueued)
 		}
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).Bold().FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Grow(1)
 			if summary := questionHistoryAnsweredCountText(v.Rows); summary != "" {
 				ui.Text(c, summary).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
@@ -91,10 +92,10 @@ func questionHistory(c *ui.Context, records []interaction.QuestionHistoryView, s
 				}
 				display := interaction.RecommendedQuestionLabel(option)
 				recommended := (i < len(r.Recommended) && r.Recommended[i]) || display != option
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, marker+display).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 					if recommended {
-						ui.Text(c, i18n.T(i18n.KeyChatQuestionRecommended)).FontSize(10).FixedLineHeight(16).FontWeight(600).TextColor(accent).Padding(0, 4).Radius(4).Background(accent.Alpha(.12))
+						ui.Text(c, i18n.T(i18n.KeyChatQuestionRecommended)).FontSize(10).FixedLineHeight(16).FontWeight(600).TextColor(accent).Padding(0, design.Sp(1)).Radius(design.Sp(1)).Background(accent.Alpha(.12))
 					}
 				})
 				if i < len(r.OptionDescriptions) && r.OptionDescriptions[i] != "" {

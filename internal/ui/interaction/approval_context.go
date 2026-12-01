@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
@@ -36,7 +37,7 @@ func approvalArguments(c *ui.Context, p interaction.Pending, store CardStore, ke
 	if p.Args == "" {
 		return
 	}
-	ui.Column(c).FillWidth().Padding(6, 8, 6, 8).Background(accent.Alpha(0.06)).Gap(4).Children(func() {
+	ui.Column(c).FillWidth().Padding(design.Sp(1.5), design.Sp(2), design.Sp(1.5), design.Sp(2)).Background(accent.Alpha(0.06)).Gap(design.Sp(1)).Children(func() {
 		if path := approvalFilePath(p.Args); path != "" {
 			ui.Text(c, path).Font(theme.RenderPreferences().Code.Family).FontSize(theme.InterfaceSize(12)).TextColor(muted).Selectable()
 		}

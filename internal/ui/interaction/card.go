@@ -6,6 +6,7 @@ import (
 
 	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/planpreview"
 	"whaleisle/internal/ui/theme"
@@ -67,7 +68,7 @@ func interactionView(c *ui.Context, m Model) {
 	// Parent frame already constrains width to composerCardW; keep vertical pad only.
 	// ApprovalPanel.module.css:7 pads the card 8px top AND bottom, so the seat
 	// keeps the composer dock's gap instead of landing flush on the window edge.
-	strip := ui.Column(c).Padding(8, 0, 8, 0).Gap(8)
+	strip := ui.Column(c).Padding(design.Sp(2), 0, design.Sp(2), 0).Gap(design.Sp(2))
 	_, _ = border, field
 	previous := ui.Local(strip, "page-approval-target", func() interaction.Pending { return interaction.Pending{} })
 	if !m.DisablePageShortcuts {
@@ -81,7 +82,7 @@ func interactionView(c *ui.Context, m Model) {
 			ui.Text(c, interaction.QuestionDraftSaveFailed+snap.QuestionDraftError.SentenceText()).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		}
 		if snap.AutoAllow {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				msg := i18n.T(i18n.KeyInteractionAutoAllowOn)
 				if snap.Banner != "" {
 					msg = i18n.T(i18n.KeyInteractionAutoAllowed) + ": " + snap.Banner
@@ -114,7 +115,7 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 		return false
 	}
 	if card, ok := snap.QuestionCards[p.EventID]; p.Event == interaction.EventUserQuestions && ok && card.Hidden {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, p.Title).FontSize(theme.InterfaceSize(12)).TextColor(muted).Grow(1)
 			if summary := questionAnsweredCountText(card.Rows); summary != "" {
 				ui.Text(c, summary).FontSize(theme.InterfaceSize(11)).TextColor(muted)
@@ -135,13 +136,14 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 	}
 	card := interactionCardSeat(c, "approval-card:"+p.AgentID+":"+p.EventID, approval, tint)
 	if approval {
-		card.Background(ui.Transparent).Draw(chrome.Glass(chrome.Color(colors.InputMajor), chrome.MaterialPanel, 20))
+		card.Background(ui.Transparent).Draw(chrome.Glass(chrome.Color(colors.InputMajor), chrome.MaterialPanel, interactionCardRadius))
 	} else {
-		layer := ui.RGBA(255, 255, 255, .8)
+		scheme := design.Light
 		if c.Theme().Dark {
-			layer = ui.RGBA(44, 44, 46, .8)
+			scheme = design.Dark
 		}
-		card.Background(ui.Transparent).Draw(chrome.Glass(layer, chrome.MaterialPanel, 20))
+		layer := design.Base(scheme).Popover.Alpha(.8)
+		card.Background(ui.Transparent).Draw(chrome.Glass(layer, chrome.MaterialPanel, interactionCardRadius))
 	}
 	var keys *approvalKeys
 	if approval {
@@ -152,7 +154,7 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 	}
 	card.Children(func() {
 		if approval {
-			ui.Row(c).FillWidth().Shrink(0).Padding(4, 16).Gap(8).Background(t.Warning.Alpha(.12)).Label("Approval strip").Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(1), design.Sp(4)).Gap(design.Sp(2)).Background(t.Warning.Alpha(.12)).Label("Approval strip").Children(func() {
 				state := widgets.StateWarning
 				if p.Sending {
 					state = widgets.StateRunning
@@ -160,7 +162,7 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 				widgets.StateDot(c, state)
 				ui.Text(c, i18n.T(i18n.KeyChatApprovalWaiting)).FontSize(13).FixedLineHeight(18).TextColor(t.Warning)
 			})
-			body := ui.Scroll(c.Key("approval-body:"+p.EventID)).Label(approvalDetailAriaLabel()).FillWidth().Grow(1).MinHeight(0).Padding(0, 16).Gap(6)
+			body := ui.Scroll(c.Key("approval-body:"+p.EventID)).Label(approvalDetailAriaLabel()).FillWidth().Grow(1).MinHeight(0).Padding(0, design.Sp(4)).Gap(design.Sp(1.5))
 			if residentComposerBounds.H <= 0 {
 				body.MaxHeight(336)
 			}
@@ -208,16 +210,16 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 				// and keeps the title in the block (.cardMinimized .header).
 				bottom := float32(0)
 				if flow.minimized {
-					bottom = 14
+					bottom = design.Sp(3.5)
 				}
-				ui.Row(c).FillWidth().Shrink(0).Padding(20, 24, bottom, 16).Gap(16).Children(func() {
+				ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(5), design.Sp(6), bottom, design.Sp(4)).Gap(design.Sp(4)).Children(func() {
 					if row.Header != "" || flow.minimized {
 						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 							titleTop := float32(0)
 							if row.Header != "" {
 								// .eyebrow { margin-bottom: 5px }
 								ui.Text(c, row.Header).FontSize(11).FixedLineHeight(16).TextColor(muted)
-								titleTop = 5
+								titleTop = design.Sp(1.25)
 							}
 							if flow.minimized {
 								ui.Text(c, title).Padding(titleTop, 0, 0, 0).FontSize(16).FixedLineHeight(22).FontWeight(500).TextColor(fg)
@@ -231,7 +233,7 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 			}
 			if flow == nil || !flow.minimized {
 				// .questionTitle { margin: 5px 24px 0 } in the Original.
-				ui.Row(c).FillWidth().Padding(5, 24, 0, 24).Shrink(0).Children(func() {
+				ui.Row(c).FillWidth().Padding(design.Sp(1.25), design.Sp(6), 0, design.Sp(6)).Shrink(0).Children(func() {
 					ui.Text(c, title).FontSize(16).FixedLineHeight(22).FontWeight(500).TextColor(fg)
 				})
 			}
@@ -248,7 +250,7 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 		// Question affordances moved into the header icon seats of the
 		// Original's .headerActions; question cards keep no footer row at all.
 		if p.Event != interaction.EventUserQuestions || p.Sending || p.Error != nil {
-			ui.Row(c).FillWidth().Shrink(0).Padding(4, 16).Gap(8).Justify(ui.End).Wrap().Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(1), design.Sp(4)).Gap(design.Sp(2)).Justify(ui.End).Wrap().Children(func() {
 				if p.Sending {
 					widgets.Button(c, colors, i18n.T(i18n.KeyInteractionContinue), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium, Disabled: true})
 					return
