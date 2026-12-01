@@ -203,6 +203,18 @@ func modelNamespaceEditor(c *ui.Context, m Model, namespace string, onCancel fun
 			}
 			referencedCredentialsPane(c, credentials, namespace, fg, muted)
 		}
+		if m.Models.configurationProvider != "" {
+			keyConfigured := false
+			if credentials := m.ReferencedCredentials; credentials != nil {
+				for _, row := range credentials.Snapshot.Rows {
+					if row.Namespace == namespace && row.Provider == m.Models.configurationProvider {
+						keyConfigured = row.Known && row.Configured && !row.KeylessNativeAuth()
+						break
+					}
+				}
+			}
+			providerOAuthPane(c, m.Models.ProviderOAuth, m.Models.configurationProvider, keyConfigured, muted)
+		}
 		settingsAlert(c, "model_body:184", snap.Err != "", providerCopy("没能读取模型详情，请重试。", "Model details could not be read. Try again."), snap.Err)
 		if !snap.Writable {
 			modelHint(c, providerCopy("此供应商设置为只读。", "Provider settings are read-only."), "")

@@ -26,6 +26,7 @@ type ModelsAccess struct {
 	configurationProbe       *modelProbeState
 	ProviderDiscovery        *ProviderDiscoveryAccess
 	ProviderProfiles         *ProviderProfilesAccess
+	ProviderOAuth            *ProviderOAuthAccess
 	Vision                   *VisionAccess
 	// ProviderEnv reports the environment variables a provider namespace reads
 	// its API key from, and whether this process has one set: the orange hint on
@@ -159,6 +160,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 										ui.Text(c, providerCopy("已登录", "Signed in")).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().Success)
 									}
 									modelProviderCredentialStatus(c, m, entry, muted)
+									providerOAuthRowControl(c, a.ProviderOAuth, entry.Provider)
 									if modelPill(c, providerCopy("编辑", "Edit"), false, true, !open && (state.Loading || state.Saving)).Label(providerCopy("编辑 ", "Edit ") + title).Clicked() {
 										if open {
 											*editing = ""
