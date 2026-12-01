@@ -191,10 +191,11 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 						if _, label := pluginrpc.DshbotContactSource(row); label != "" {
 							ui.Text(c, i18n.T(i18n.KeyW4AssistantSource)+label).FontSize(fonttheme.InterfaceSize(11)).Padding(2, 8).Radius(999).Border(.5, border).TextColor(muted)
 						}
-						if live := cm.Activity[row.ID]; live.Active {
+						live := cm.Activity[row.ID]
+						if live.Active {
 							ui.Text(c, i18n.T(i18n.KeyMiscAssistantActive)).FontSize(fonttheme.InterfaceSize(11)).Padding(2, 8).Radius(999).Border(.5, accent).TextColor(accent)
 						}
-						if live := cm.Activity[row.ID]; live.Unread() {
+						if live.Unread() {
 							ui.Text(c, i18n.T(i18n.KeyMiscAssistantUnreadCompletedResult)).FontSize(fonttheme.InterfaceSize(11)).Padding(2, 8).Radius(999).Border(.5, accent).TextColor(accent)
 							if aButton(c, i18n.T(i18n.KeyMiscAssistantMarkRead), readonly || cm.OnMarkRead == nil).Clicked() {
 								cm.OnMarkRead(row.ID, live.ActivitySeq)
@@ -211,9 +212,15 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 						}
 						ui.Row(c).Gap(6).Wrap().Children(func() {
 							if m.OnDshbotSelect != nil && aChoice(c, i18n.T(i18n.KeyW4AssistantSelect), row.ID == m.DshbotSelectedID, blocked || row.ID == m.DshbotSelectedID).Clicked() {
+								if live.Unread() && cm.OnMarkRead != nil {
+									cm.OnMarkRead(row.ID, live.ActivitySeq)
+								}
 								m.OnDshbotSelect(row.ID)
 							}
 							if m.OnDshbotOpenRosterSession != nil && aPrimary(c, i18n.T(i18n.KeyW4AssistantOpenConversation), blocked).Clicked() {
+								if live.Unread() && cm.OnMarkRead != nil {
+									cm.OnMarkRead(row.ID, live.ActivitySeq)
+								}
 								m.OnDshbotOpenRosterSession(row.ID)
 							}
 							label := i18n.T(i18n.KeyW4AssistantPin)
