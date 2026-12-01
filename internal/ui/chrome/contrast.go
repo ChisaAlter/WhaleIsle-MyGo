@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
 
@@ -79,10 +80,12 @@ func MaterialSurface(backdrop, f ui.Color) ui.Color { return f.Over(backdrop) }
 
 // MaterialAlphaFor returns the share of the backdrop material m hides over
 // backdrop: MaterialAlpha, gently nudged up until ink keeps SecondaryContrast
-// on the surface it produces. In light mode the boost is strictly capped at
-// min(token+0.10, 0.56) (or token itself when already higher) so translucent
-// glass popovers never get washed out into opaque white fog; legibility over
-// extreme dark wallpapers relies primarily on high-contrast ink.
+// on the surface it produces. In light mode the boost stays within
+// min(token+0.10, 0.56) whenever that already keeps primary body text at
+// TextContrast (4.5:1); at low slider values such as the 40% install default
+// over dark wallpapers, it lifts only as far as needed to restore body-text
+// legibility, still strictly capped at 0.56 (or token itself when higher) so
+// translucent glass popovers never wash out into opaque white fog.
 func MaterialAlphaFor(backdrop, base ui.Color, m Material, p wallpapers.Preferences, dark bool, ink ui.Color) float32 {
 	token := MaterialAlpha(m, p, dark)
 	if token <= 0 || ink.A == 0 {
@@ -98,16 +101,7 @@ func MaterialAlphaFor(backdrop, base ui.Color, m Material, p wallpapers.Preferen
 	if ContrastRatio(ink, MaterialSurface(backdrop, MaterialFill(base, hi))) < SecondaryContrast {
 		return hi
 	}
-	lo, best := token, hi
-	for range 12 {
-		mid := (lo + hi) / 2
-		if ContrastRatio(ink, MaterialSurface(backdrop, MaterialFill(base, mid))) >= SecondaryContrast {
-			best, hi = mid, mid
-		} else {
-			lo = mid
-		}
-	}
-	return best
+	return searchContrastAlpha(backdrop, base, token, hi, ink, SecondaryContrast)
 }
 
 func lightAlphaBoostFor(backdrop, base ui.Color, token float32, ink ui.Color) float32 {
@@ -117,17 +111,31 @@ func lightAlphaBoostFor(backdrop, base ui.Color, token float32, ink ui.Color) fl
 	if ContrastRatio(ink, MaterialSurface(backdrop, MaterialFill(base, token))) >= SecondaryContrast {
 		return token
 	}
-	hi := max(token, min(token+0.10, float32(0.56)))
+	const lightBoostCeiling = float32(0.56)
+	gentleHi := max(token, min(token+0.10, lightBoostCeiling))
+	body := Color(theme.PrimaryInk(false))
+	if gentleHi > token && ContrastRatio(body, MaterialSurface(backdrop, MaterialFill(base, gentleHi))) >= TextContrast {
+		if ContrastRatio(ink, MaterialSurface(backdrop, MaterialFill(base, gentleHi))) < SecondaryContrast {
+			return gentleHi
+		}
+		return searchContrastAlpha(backdrop, base, token, gentleHi, ink, SecondaryContrast)
+	}
+	hi := max(gentleHi, lightBoostCeiling)
 	if hi <= token {
 		return token
 	}
-	if ContrastRatio(ink, MaterialSurface(backdrop, MaterialFill(base, hi))) < SecondaryContrast {
+	if ContrastRatio(body, MaterialSurface(backdrop, MaterialFill(base, hi))) < TextContrast {
 		return hi
 	}
-	lo, best := token, hi
+	minForBody := searchContrastAlpha(backdrop, base, token, hi, body, TextContrast)
+	return max(gentleHi, minForBody)
+}
+
+func searchContrastAlpha(backdrop, base ui.Color, lo, hi float32, ink ui.Color, floor float64) float32 {
+	best := hi
 	for range 12 {
 		mid := (lo + hi) / 2
-		if ContrastRatio(ink, MaterialSurface(backdrop, MaterialFill(base, mid))) >= SecondaryContrast {
+		if ContrastRatio(ink, MaterialSurface(backdrop, MaterialFill(base, mid))) >= floor {
 			best, hi = mid, mid
 		} else {
 			lo = mid

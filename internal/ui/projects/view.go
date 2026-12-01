@@ -8,14 +8,17 @@ import (
 )
 
 type Model struct {
-	ProjectTeam                                                          func(string) ProjectTeamModel
-	PlanBoard                                                            session.PlanBoard
-	PlanSessionID                                                        string
-	OnStopProject                                                        func(string)
-	OnOpenModelSettings                                                  func()
-	OnCreateFromDraft                                                    func()
-	HeroWorkspace, HeroDirectoryReason, HeroError                        string
-	HeroExisting                                                         bool
+	ProjectTeam                                   func(string) ProjectTeamModel
+	PlanBoard                                     session.PlanBoard
+	PlanSessionID                                 string
+	OnStopProject                                 func(string)
+	OnOpenModelSettings                           func()
+	OnCreateFromDraft                             func()
+	HeroWorkspace, HeroDirectoryReason, HeroError string
+	HeroExisting                                  bool
+	// ProjectDirectoryReasons carries the asynchronous directory/check verdict
+	// for a listed project's canonical directory ("missing", "not-directory").
+	ProjectDirectoryReasons                                              map[string]string
 	OnOpenAuthorizedFile                                                 func(projectflow.FileTarget)
 	OnArtifactTarget                                                     func(projectflow.Artifact, func(projectflow.FileTarget))
 	OnReportFileTarget                                                   func(string, func(projectflow.FileTarget))

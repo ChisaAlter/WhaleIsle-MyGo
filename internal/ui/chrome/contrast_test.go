@@ -273,3 +273,53 @@ func TestDarkModeGlassKeepsTokenTranslucencyOverBrightWallpaper(t *testing.T) {
 		t.Fatalf("dark BackdropFill over bright wallpaper = %d, want %.0f", fill.R, want)
 	}
 }
+
+// TestFreshDefaultGlassOpacityKeepsContrast checks the Wisle 0.3.17 install
+// default (40% glass): bright wallpapers keep the unboosted 40% token share,
+// while light panels and menus over dark wallpapers lift just enough to keep
+// WCAG 4.5:1 primary body contrast without exceeding the 0.56 fog ceiling.
+func TestFreshDefaultGlassOpacityKeepsContrast(t *testing.T) {
+	prefs := theme.FirstRunAppearance()
+	if prefs.Glass != wallpapers.DefaultGlassOpacity {
+		t.Fatalf("FirstRunAppearance glass = %v, want %v", prefs.Glass, wallpapers.DefaultGlassOpacity)
+	}
+	for _, dark := range []bool{false, true} {
+		body := Color(theme.PrimaryInk(dark))
+		secondary := Color(theme.SecondaryInk(dark))
+		mask := MaskAlpha(dark)
+		half := map[bool]string{true: "dark", false: "light"}[dark]
+		for _, wall := range guardWallpapers {
+			backdrop := wall.c.Mix(ui.RGB(0, 0, 0), mask)
+			for _, surface := range guardSurfaces(dark) {
+				token := MaterialAlpha(surface.m, prefs, dark)
+				fill, alpha := guardedSurface(backdrop, surface.base, surface.m, prefs, dark, secondary)
+				if got := ContrastRatio(body, fill); got < TextContrast {
+					t.Errorf("40%% %s/%s %s: body text %.2f:1, want >= %.1f:1 (alpha=%.2f)",
+						half, wall.name, surface.name, got, TextContrast, alpha)
+				}
+				if alpha < token {
+					t.Errorf("40%% %s/%s %s: guard lowered alpha %.2f below token %.2f",
+						half, wall.name, surface.name, alpha, token)
+				}
+				if !dark && wall.name == "light-wallpaper" && alpha > token+1e-4 {
+					t.Errorf("40%% light/%s %s: bright wallpaper unexpectedly boosted token %.2f to %.2f",
+						wall.name, surface.name, token, alpha)
+				}
+				if !dark && wall.name == "dark-wallpaper" {
+					if alpha > max(token, float32(0.56))+1e-4 {
+						t.Errorf("40%% light/%s %s: boost %.2f exceeded 0.56 translucency ceiling",
+							wall.name, surface.name, alpha)
+					}
+					deepSecondary := EnsureContrastAt(secondary, fill, SecondaryContrast)
+					if got := ContrastRatio(deepSecondary, fill); got < SecondaryContrast {
+						t.Errorf("40%% light/%s %s: EnsureContrastAt secondary %.2f:1 < %.1f:1",
+							wall.name, surface.name, got, SecondaryContrast)
+					}
+				} else if got := ContrastRatio(secondary, fill); got < SecondaryContrast {
+					t.Errorf("40%% %s/%s %s: secondary text %.2f:1, want >= %.1f:1",
+						half, wall.name, surface.name, got, SecondaryContrast)
+				}
+			}
+		}
+	}
+}

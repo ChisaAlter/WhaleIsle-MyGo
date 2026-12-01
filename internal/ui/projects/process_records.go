@@ -149,10 +149,7 @@ func projectProcessRecords(c *ui.Context, m Model, scope string, records []proje
 				}
 				disclosure(label+name, func() {
 					ui.Text(c, processMessageText(data.Message)).Font("monospace").FontSize(theme.InterfaceSize(12)).FillWidth().MinWidth(0).Selectable()
-					errorText := data.Error.Reason
-					if errorText == "" {
-						errorText = data.Error.Code
-					}
+					errorText := projectFailureText(data.Error.Code, data.Error.Reason)
 					if errorText != "" {
 						ui.Text(c, errorText).FontSize(theme.InterfaceSize(12)).TextColor(c.Theme().Danger)
 					}
@@ -163,8 +160,8 @@ func projectProcessRecords(c *ui.Context, m Model, scope string, records []proje
 					label = fmt.Sprintf(tr("执行轮次 %d · 执行失败", "Execution round %d · Failed"), data.Turn)
 				}
 				disclosure(label, func() {
-					if data.Reason.Error.Message != "" {
-						ui.Text(c, data.Reason.Error.Message).FontSize(theme.InterfaceSize(12)).Selectable()
+					if text := projectFailureText("", data.Reason.Error.Message); text != "" {
+						ui.Text(c, text).FontSize(theme.InterfaceSize(12)).Selectable()
 					}
 				})
 			}

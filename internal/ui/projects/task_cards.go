@@ -428,10 +428,10 @@ func taskCardStatus(p projectflow.Project, card projectflow.RequestCard, team *p
 		return tr("已暂停", "Paused"), executor, "", tr("选择继续以恢复。", "Choose Continue to resume.")
 	}
 	if card.AuthorityError != "" {
-		return tr("受阻", "Blocked"), executor, card.AuthorityError, tr("核对原始要求及其授权。", "Review the original request and its authorization.")
+		return tr("受阻", "Blocked"), executor, projectFailureText("", card.AuthorityError), tr("核对原始要求及其授权。", "Review the original request and its authorization.")
 	}
 	if card.Status == "summaryFailed" || card.HandoverError != "" {
-		return tr("受阻", "Blocked"), executor, card.HandoverError, tr("重新整理已保存的成果。", "Retry summarizing the saved results.")
+		return tr("受阻", "Blocked"), executor, projectFailureText("", card.HandoverError), tr("重新整理已保存的成果。", "Retry summarizing the saved results.")
 	}
 	if card.Status == "blocked" && card.Delivery != nil && card.Delivery.Outcome == "partial" {
 		return tr("部分交付", "Partial delivery"), executor, "", tr("在对话里补充，或请协调者继续未完成的部分。", "Add details in the conversation, or ask the coordinator to finish the rest.")
@@ -450,7 +450,7 @@ func taskCardStatus(p projectflow.Project, card projectflow.RequestCard, team *p
 			break
 		}
 		if step.BlockedReason != "" {
-			reason = step.BlockedReason
+			reason = projectFailureText("", step.BlockedReason)
 			break
 		}
 	}
@@ -628,7 +628,7 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 					}
 				})
 				if work.BlockedReason != "" && work.BlockedReason != "stopped" && work.WaitingReason == nil {
-					ui.Text(c, work.BlockedReason).FontSize(theme.InterfaceSize(12))
+					ui.Text(c, projectFailureText("", work.BlockedReason)).FontSize(theme.InterfaceSize(12))
 				}
 				if work.Ask != nil && strings.TrimSpace(work.Ask.Question) != "" {
 					ui.Text(c, tr("待回答：", "Question: ")+work.Ask.Question).FontSize(theme.InterfaceSize(12))
@@ -644,7 +644,7 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 					if work.Status != "summaryFailed" || failure == nil || failure.DelegationRef != work.DelegationRef {
 						continue
 					}
-					ui.Text(c, tr("成果已保存，汇总失败：", "Results are saved; summary failed: ")+failure.Error.Message).FontSize(theme.InterfaceSize(12))
+					ui.Text(c, tr("成果已保存，汇总失败：", "Results are saved; summary failed: ")+projectFailureText(failure.Error.Code, failure.Error.Message)).FontSize(theme.InterfaceSize(12))
 					ui.Row(c).Gap(6).Children(func() {
 						if failure.Error.Code == "MISSING_CREDENTIAL" && m.OnOpenModelSettings != nil && pButton(c, tr("模型设置", "Model settings"), false).Clicked() {
 							m.OnOpenModelSettings()
@@ -724,10 +724,10 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 		}
 		taskRequestVersions(c, m, card)
 		if card.AuthorityError != "" {
-			ui.Text(c, card.AuthorityError).FontSize(theme.InterfaceSize(13))
+			ui.Text(c, projectFailureText("", card.AuthorityError)).FontSize(theme.InterfaceSize(13))
 		}
 		if card.HandoverError != "" {
-			ui.Text(c, card.HandoverError).FontSize(theme.InterfaceSize(13))
+			ui.Text(c, projectFailureText("", card.HandoverError)).FontSize(theme.InterfaceSize(13))
 			if pPrimary(c, tr("发送交付恢复请求", "Send handover recovery request"), m.Busy || !m.Listing.Available || !m.RequestMutable || !current || card.AuthorityError != "" || actions.HandoverRetry == nil).Clicked() && actions.HandoverRetry != nil {
 				actions.HandoverRetry()
 			}

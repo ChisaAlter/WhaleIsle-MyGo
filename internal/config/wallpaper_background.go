@@ -30,6 +30,8 @@ func (s *Store) WallpaperBackground() (wallpapers.Preferences, error) {
 		if err := json.Unmarshal(raw, &stored); err == nil {
 			_, p.EffectExplicit = stored["backgroundEffect"]
 		}
+	} else {
+		p.Glass = wallpapers.DefaultGlassOpacity
 	}
 	return p, nil
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strings"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
 	fonttheme "whaleisle/internal/ui/theme"
 )
@@ -161,10 +162,10 @@ func teamView(c *ui.Context, m Model) {
 					}
 				}
 				if work.BlockedReason != "" {
-					ui.Text(c, work.BlockedReason).FontSize(fonttheme.InterfaceSize(12))
+					ui.Text(c, projectFailureText("", work.BlockedReason)).FontSize(fonttheme.InterfaceSize(12))
 				}
 				if work.SummaryFailure != nil {
-					ui.Text(c, work.SummaryFailure.Error.Message).FontSize(fonttheme.InterfaceSize(12))
+					ui.Text(c, projectFailureText(work.SummaryFailure.Error.Code, work.SummaryFailure.Error.Message)).FontSize(fonttheme.InterfaceSize(12))
 				}
 				live := false
 				for _, worker := range o.Workers {
@@ -205,7 +206,7 @@ func waitingReasonLabel(waiting *projectflow.WaitingReason) string {
 		label += " · " + strings.Join(waiting.WorkTitles, ", ")
 	}
 	if waiting.Code != "" {
-		label += " · " + waiting.Code
+		label += " · " + errcopy.SentenceFor(waiting.Code, "")
 	}
 	return label
 }

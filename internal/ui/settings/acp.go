@@ -10,17 +10,19 @@ import (
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
+	"whaleisle/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
 
 type ACPAccess struct {
-	Catalog                 acp.Catalog
-	Registry                []acp.RegistryAgent
-	Selected, Error, Status string
-	Busy, Available, Loaded bool
-	OnSelect                func(string)
-	OnAction                func(string, map[string]any)
+	Catalog                        acp.Catalog
+	Registry                       []acp.RegistryAgent
+	Selected, Status               string
+	FailureSentence, FailureDetail string
+	Busy, Available, Loaded        bool
+	OnSelect                       func(string)
+	OnAction                       func(string, map[string]any)
 }
 type acpDraft struct {
 	ID                                               string
@@ -63,8 +65,16 @@ func acpSettings(c *ui.Context, a *ACPAccess, fg, muted ui.Color) {
 			kHint(c, providerCopy("连接 Host 后管理外部 Agent。", "Connect the Host to manage external agents."))
 			return
 		}
-		if a.Error != "" {
-			settingsAuthoredFailure(c, a.Error)
+		if a.FailureSentence != "" || a.FailureDetail != "" {
+			message := a.FailureSentence
+			if message == "" {
+				message = providerCopy("外部 Agent 操作未能完成，请重试。", "The external agent action did not finish. Try again.")
+			}
+			widgets.Alert(c, widgets.AlertOptions{
+				ID:      "acp/action",
+				Message: message,
+				Detail:  a.FailureDetail,
+			})
 		}
 		if a.Status != "" {
 			kHint(c, a.Status)
@@ -190,6 +200,15 @@ func acpAgentEditor(c *ui.Context, a *ACPAccess, agent acp.Agent, call func(stri
 			Disabled: a.Busy,
 		}).Lines(1, 4)
 		input(providerCopy("独立配置目录", "Profile directory"), &d.Profile)
+		allowSubagent := agent.Enabled && agent.AllowAsSubagent
+		if kCheckbox(c, &allowSubagent, providerCopy("允许作为子代理", "Allow as subagent"), a.Busy || !agent.Enabled).Changed() {
+			call("agent/save", map[string]any{"agent": agent.Patch(map[string]any{"allowAsSubagent": allowSubagent})})
+		}
+		if agent.Enabled {
+			kHint(c, providerCopy("开启后，其他模型可通过子代理委派自动调用此 Agent 执行后台任务。", "When enabled, other models can delegate background tasks to this Agent as a subagent."))
+		} else {
+			kHint(c, providerCopy("请先启用此 Agent，再设置是否允许其作为子代理被其他模型调用。", "Enable this Agent first before allowing other models to invoke it as a subagent."))
+		}
 		ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 			for _, policy := range []string{"ask", "auto-allow-read", "auto-allow"} {
 				label := map[string]string{"ask": providerCopy("逐次询问", "Ask each time"), "auto-allow-read": providerCopy("自动允许读取", "Allow reads"), "auto-allow": providerCopy("自动允许", "Allow automatically")}[policy]

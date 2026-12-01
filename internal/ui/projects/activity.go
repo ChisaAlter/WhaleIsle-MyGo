@@ -62,10 +62,10 @@ func requestActivityView(c *ui.Context, m Model) {
 		action("refresh", "")
 	}
 	if a.AuthorityError != "" {
-		ui.Text(c, tr("要求授权问题：", "Requirement authority issue: ")+a.AuthorityError).FontSize(fonttheme.InterfaceSize(12)).Selectable()
+		ui.Text(c, tr("要求授权问题：", "Requirement authority issue: ")+projectFailureText("", a.AuthorityError)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
 	}
 	if a.HandoverError != "" {
-		ui.Text(c, tr("交付问题：", "Handover issue: ")+a.HandoverError).FontSize(fonttheme.InterfaceSize(12)).Selectable()
+		ui.Text(c, tr("交付问题：", "Handover issue: ")+projectFailureText("", a.HandoverError)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
 	}
 	ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
 		for _, kind := range []string{"all", "version", "assignment", "report", "terminal", "delivery"} {
@@ -138,10 +138,15 @@ func activityEventView(c *ui.Context, m Model, e projectflow.ActivityEvent) {
 					ui.Text(c, tr("原运行结束原因：", "Recorded run stop reason: ")+w.TerminalStopReason).FontSize(fonttheme.InterfaceSize(13)).Selectable()
 				}
 				if w.BlockedReason != "" {
-					ui.Text(c, w.BlockedReason).FontSize(fonttheme.InterfaceSize(12)).Selectable()
+					ui.Text(c, projectFailureText("", w.BlockedReason)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
 				}
 				if len(w.WaitingReason) > 0 && string(w.WaitingReason) != "null" {
-					ui.Text(c, string(w.WaitingReason)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
+					var waiting projectflow.WaitingReason
+					if json.Unmarshal(w.WaitingReason, &waiting) == nil {
+						if label := waitingReasonLabel(&waiting); label != "" {
+							ui.Text(c, label).FontSize(fonttheme.InterfaceSize(12)).Selectable()
+						}
+					}
 				}
 			}
 			if d := e.Delivery; d != nil {

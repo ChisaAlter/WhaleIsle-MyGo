@@ -45,6 +45,23 @@ const (
 	// CausePluginUnavailable reports that a local Host plugin control-plane
 	// endpoint is not mounted or enabled (for example pluginrpc HTTP 404/405).
 	CausePluginUnavailable
+	// Project Host failures below are stable RPC codes rather than transport
+	// wording; each one owns the localized next step Wisle shows for it.
+	CauseProjectPathNotFound
+	CauseProjectPathRequired
+	CauseProjectInvalidPath
+	CauseProjectPathOutsideScope
+	CauseDesktopBridgeUnavailable
+	CauseProjectNotFound
+	CauseProjectArchived
+	CauseProjectTaskNotFound
+	CauseProjectTaskAlreadyRunning
+	CauseProjectTooManyTasks
+	CauseProjectSessionUnavailable
+	CauseProjectCoordinatorCreateFailed
+	CauseProjectMemoryNotFound
+	CauseProjectReferenceNotFound
+	CauseProjectBodyTooLarge
 )
 
 const (
@@ -75,6 +92,22 @@ const (
 	keyInterfaceBad      = "errcopy.interface_invalid"
 	keyInterfaceBig      = "errcopy.interface_too_large"
 	keyPluginUnavailable = "errcopy.plugin_unavailable"
+
+	keyProjectPathNotFound          = "errcopy.project_path_not_found"
+	keyProjectPathRequired          = "errcopy.project_path_required"
+	keyProjectInvalidPath           = "errcopy.project_invalid_path"
+	keyProjectPathOutsideScope      = "errcopy.project_path_outside_scope"
+	keyDesktopBridgeUnavailable     = "errcopy.desktop_bridge_unavailable"
+	keyProjectNotFound              = "errcopy.project_not_found"
+	keyProjectArchived              = "errcopy.project_archived"
+	keyProjectTaskNotFound          = "errcopy.project_task_not_found"
+	keyProjectTaskAlreadyRunning    = "errcopy.project_task_already_running"
+	keyProjectTooManyTasks          = "errcopy.project_too_many_tasks"
+	keyProjectSessionUnavailable    = "errcopy.project_session_unavailable"
+	keyProjectCoordinatorCreateFail = "errcopy.project_coordinator_create_failed"
+	keyProjectMemoryNotFound        = "errcopy.project_memory_not_found"
+	keyProjectReferenceNotFound     = "errcopy.project_reference_not_found"
+	keyProjectBodyTooLarge          = "errcopy.project_body_too_large"
 )
 
 // causes is ordered: an earlier family claims a message that a later pattern
@@ -204,6 +237,53 @@ func init() {
 	i18n.Register(keyPluginUnavailable,
 		"当前运行时未启用此插件或功能。",
 		"This plugin or feature is not enabled in the current runtime.")
+	// Project Host stable codes use the same product sentences as the Wisle
+	// project client; the code itself stays in diagnostics, never on screen.
+	i18n.Register(keyProjectPathNotFound,
+		"找不到目标路径或已被移动。",
+		"Target path was not found or has been moved.")
+	i18n.Register(keyProjectPathRequired,
+		"未指定需要打开的路径。",
+		"No path was specified.")
+	i18n.Register(keyProjectInvalidPath,
+		"路径格式无效。",
+		"Invalid path.")
+	i18n.Register(keyProjectPathOutsideScope,
+		"该路径不在当前项目允许访问的目录范围内。",
+		"Path is outside the allowed project scope.")
+	i18n.Register(keyDesktopBridgeUnavailable,
+		"当前环境不支持打开本地目录。",
+		"Local folder bridge is unavailable.")
+	i18n.Register(keyProjectNotFound,
+		"该项目已不存在或已被删除。",
+		"Project no longer exists.")
+	i18n.Register(keyProjectArchived,
+		"项目已归档，请先恢复后再操作。",
+		"Project is archived. Restore it first.")
+	i18n.Register(keyProjectTaskNotFound,
+		"该任务已不存在。",
+		"Task no longer exists.")
+	i18n.Register(keyProjectTaskAlreadyRunning,
+		"该任务正在执行中。",
+		"Task is already running.")
+	i18n.Register(keyProjectTooManyTasks,
+		"项目任务数量已达上限。",
+		"Maximum task limit reached for this project.")
+	i18n.Register(keyProjectSessionUnavailable,
+		"会话服务当前不可用，请稍后重试。",
+		"Session service is temporarily unavailable.")
+	i18n.Register(keyProjectCoordinatorCreateFail,
+		"未能创建协调者会话，请稍后重试。",
+		"Could not create coordinator session.")
+	i18n.Register(keyProjectMemoryNotFound,
+		"找不到该共享记忆主题。",
+		"Shared memory topic not found.")
+	i18n.Register(keyProjectReferenceNotFound,
+		"找不到该参考资料记录。",
+		"Reference entry not found.")
+	i18n.Register(keyProjectBodyTooLarge,
+		"提交内容超出大小限制。",
+		"Request payload exceeds size limit.")
 	i18n.Register(keyNoCredential,
 		"未配置模型凭据。请在 设置 → 模型 里填写 API Key 后重试。",
 		"No model credentials are set. Add an API key in Settings → Models, then try again.")
@@ -233,12 +313,57 @@ var codeCauses = map[string]Cause{
 	"MISSING_API_KEY":    CauseMissingCredential,
 	"NO_API_KEY":         CauseMissingCredential,
 	"NO_CREDENTIAL":      CauseMissingCredential,
+
+	"PATH_NOT_FOUND":                    CauseProjectPathNotFound,
+	"PATH_REQUIRED":                     CauseProjectPathRequired,
+	"INVALID_PATH":                      CauseProjectInvalidPath,
+	"PATH_OUTSIDE_PROJECT_SCOPE":        CauseProjectPathOutsideScope,
+	"DESKTOP_BRIDGE_UNAVAILABLE":        CauseDesktopBridgeUnavailable,
+	"PROJECT_NOT_FOUND":                 CauseProjectNotFound,
+	"PROJECT_ARCHIVED":                  CauseProjectArchived,
+	"TASK_NOT_FOUND":                    CauseProjectTaskNotFound,
+	"TASK_ALREADY_RUNNING":              CauseProjectTaskAlreadyRunning,
+	"TOO_MANY_TASKS":                    CauseProjectTooManyTasks,
+	"WORKSPACE_REGISTRY_UNAVAILABLE":    CauseProjectSessionUnavailable,
+	"SESSION_CONTROLLER_UNAVAILABLE":    CauseProjectSessionUnavailable,
+	"COORDINATOR_SESSION_CREATE_FAILED": CauseProjectCoordinatorCreateFailed,
+	"MEMORY_FILE_NOT_FOUND":             CauseProjectMemoryNotFound,
+	"MEMORY_INDEX_NOT_FOUND":            CauseProjectMemoryNotFound,
+	"REFERENCE_NOT_FOUND":               CauseProjectReferenceNotFound,
+	"BODY_TOO_LARGE":                    CauseProjectBodyTooLarge,
+	// These stable envelopes carry no more specific cause, but still must become
+	// the ordinary localized failure sentence instead of surviving as codes.
+	"PROJECT_UNREADABLE": CauseUnknown,
+	"INVALID_JSON":       CauseUnknown,
+	"METHOD_NOT_ALLOWED": CauseUnknown,
+	"NOT_FOUND":          CauseUnknown,
+}
+
+// failureCodeShape is the machine-code shape Hosts use for stable failures
+// (`path_not_found`, `MISSING_CREDENTIAL`). It deliberately requires a
+// separator so ordinary one-word status text such as "stopped" is not treated
+// as a code.
+var failureCodeShape = regexp.MustCompile(`^[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+$`)
+
+// FailureCode returns the normalized stable failure code when text is exactly
+// a machine code, or "" when it is prose. Project surfaces use this to keep an
+// already-authored human sentence intact while still localizing bare codes.
+func FailureCode(text string) string {
+	text = strings.TrimSpace(text)
+	if !failureCodeShape.MatchString(text) {
+		return ""
+	}
+	return strings.ToUpper(text)
 }
 
 // ClassifyCode reports which family a failure belongs to, preferring the Host's
 // stable code and falling back to the message for carriers that keep only text.
 func ClassifyCode(code, raw string) Cause {
-	if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(code))]; ok {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if code == "" {
+		code = FailureCode(raw)
+	}
+	if cause, ok := codeCauses[code]; ok {
 		return cause
 	}
 	return classifyText(raw)
@@ -294,6 +419,9 @@ func Classify(err error) Cause {
 			return cause
 		}
 	}
+	if cause, ok := codeCauses[FailureCode(err.Error())]; ok {
+		return cause
+	}
 	return classifyText(err.Error())
 }
 
@@ -339,6 +467,9 @@ func SentenceText(raw string) string {
 	if strings.TrimSpace(raw) == "" {
 		return ""
 	}
+	if cause, ok := codeCauses[FailureCode(raw)]; ok {
+		return sentenceFor(cause, raw)
+	}
 	return sentenceFor(classifyText(raw), raw)
 }
 
@@ -346,13 +477,20 @@ func SentenceText(raw string) string {
 // code, which names the cause even when the message is written per route or left
 // out entirely.
 func SentenceFor(code, raw string) string {
-	if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(code))]; ok {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if code == "" {
+		code = FailureCode(raw)
+	}
+	if cause, ok := codeCauses[code]; ok {
 		return sentenceFor(cause, raw)
 	}
 	if status, ok := HTTPStatus(code, raw); ok {
 		return rejectedSentence(status)
 	}
 	if strings.TrimSpace(raw) == "" {
+		if code != "" {
+			return i18n.T(keyUnknown)
+		}
 		return ""
 	}
 	return sentenceFor(classifyText(raw), raw)
@@ -532,6 +670,36 @@ func keyFor(cause Cause) string {
 		return keyNoCredential
 	case CausePluginUnavailable:
 		return keyPluginUnavailable
+	case CauseProjectPathNotFound:
+		return keyProjectPathNotFound
+	case CauseProjectPathRequired:
+		return keyProjectPathRequired
+	case CauseProjectInvalidPath:
+		return keyProjectInvalidPath
+	case CauseProjectPathOutsideScope:
+		return keyProjectPathOutsideScope
+	case CauseDesktopBridgeUnavailable:
+		return keyDesktopBridgeUnavailable
+	case CauseProjectNotFound:
+		return keyProjectNotFound
+	case CauseProjectArchived:
+		return keyProjectArchived
+	case CauseProjectTaskNotFound:
+		return keyProjectTaskNotFound
+	case CauseProjectTaskAlreadyRunning:
+		return keyProjectTaskAlreadyRunning
+	case CauseProjectTooManyTasks:
+		return keyProjectTooManyTasks
+	case CauseProjectSessionUnavailable:
+		return keyProjectSessionUnavailable
+	case CauseProjectCoordinatorCreateFailed:
+		return keyProjectCoordinatorCreateFail
+	case CauseProjectMemoryNotFound:
+		return keyProjectMemoryNotFound
+	case CauseProjectReferenceNotFound:
+		return keyProjectReferenceNotFound
+	case CauseProjectBodyTooLarge:
+		return keyProjectBodyTooLarge
 	default:
 		return keyUnknown
 	}

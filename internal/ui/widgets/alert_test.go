@@ -4,11 +4,16 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/i18n"
 )
 
 // A failure is drawn where it happened: the alert is a row in the page, so the
 // text is in the view tree, and no toast is added for it.
 func TestAlertIsWrittenInThePage(t *testing.T) {
+	old := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(old)
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
 			ui.Text(c, "page content")
@@ -25,6 +30,19 @@ func TestAlertIsWrittenInThePage(t *testing.T) {
 	alert, ok := tt.Find("The save did not finish. Try again.")
 	if !ok || alert.Y <= page.Y {
 		t.Fatalf("the alert is not the row under the content it reports on: alert=%+v page=%+v", alert, page)
+	}
+	icon, ok := tt.Find("Error")
+	if !ok {
+		t.Fatalf("the alert's semantic error icon has no accessible name: %v", tt.Texts())
+	}
+	messageText := alert
+	for _, candidate := range tt.FindAll("The save did not finish. Try again.") {
+		if candidate.H < messageText.H {
+			messageText = candidate
+		}
+	}
+	if icon.X+icon.W > messageText.X {
+		t.Fatalf("the error icon is not the alert's leading marker: icon=%+v message=%+v", icon, messageText)
 	}
 	if announced := tt.Announcements(); len(announced) != 0 {
 		t.Fatalf("the alert went through the toast announcement path: %v", announced)

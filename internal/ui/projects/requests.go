@@ -100,10 +100,10 @@ func requestDetailView(c *ui.Context, m Model) {
 		ui.Column(c).FillWidth().Gap(5).Children(func() {
 			ui.Text(c, card.Goal).FontSize(fonttheme.InterfaceSize(13))
 			if card.AuthorityError != "" {
-				ui.Text(c, tr("授权记录问题：", "Authorization issue: ")+card.AuthorityError).FontSize(fonttheme.InterfaceSize(13))
+				ui.Text(c, tr("授权记录问题：", "Authorization issue: ")+projectFailureText("", card.AuthorityError)).FontSize(fonttheme.InterfaceSize(13))
 			}
 			if card.HandoverError != "" {
-				ui.Text(c, tr("交付未完成：", "Delivery incomplete: ")+card.HandoverError).FontSize(fonttheme.InterfaceSize(13))
+				ui.Text(c, tr("交付未完成：", "Delivery incomplete: ")+projectFailureText("", card.HandoverError)).FontSize(fonttheme.InterfaceSize(13))
 				ui.Text(c, tr("点击后复核原要求，并向原 Lead 发送读取已保存成果的重新汇总请求。", "This action verifies the original request and sends the Lead a request to summarize its saved results.")).FontSize(fonttheme.InterfaceSize(12))
 				if pPrimary(c, tr("发送交付恢复请求", "Send handover recovery request"), m.Busy || !m.Listing.Available || !m.RequestMutable || card.AuthorityError != "").Clicked() && m.OnHandoverRetryDraft != nil {
 					m.OnHandoverRetryDraft()
@@ -155,7 +155,7 @@ func requestDetailView(c *ui.Context, m Model) {
 				ui.Text(c, work.Title+" · "+stateLabel(work.Status)).FontSize(fonttheme.InterfaceSize(12))
 				ui.Text(c, work.MemberName+" · "+work.WorkstreamID+" · "+work.DelegationRef).FontSize(fonttheme.InterfaceSize(12))
 				if work.BlockedReason != "" {
-					ui.Text(c, work.BlockedReason).FontSize(fonttheme.InterfaceSize(12))
+					ui.Text(c, projectFailureText("", work.BlockedReason)).FontSize(fonttheme.InterfaceSize(12))
 				}
 				if work.Summary != "" {
 					ui.Text(c, work.Summary).FontSize(fonttheme.InterfaceSize(12))

@@ -9,6 +9,22 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 )
 
+func TestAgentParsesAllowAsSubagentAndDefaultsOptOut(t *testing.T) {
+	var catalog Catalog
+	if err := json.Unmarshal([]byte(`{"agents":[{"id":"chat-only","enabled":true},{"id":"delegate","enabled":true,"allowAsSubagent":true}]}`), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Agents) != 2 {
+		t.Fatalf("catalog agents = %+v", catalog.Agents)
+	}
+	if catalog.Agents[0].AllowAsSubagent {
+		t.Fatal("absent allowAsSubagent did not default to false")
+	}
+	if !catalog.Agents[1].AllowAsSubagent {
+		t.Fatal("allowAsSubagent did not parse")
+	}
+}
+
 func TestPatchPreservesConfigurationAndUnknownFields(t *testing.T) {
 	var a Agent
 	if err := json.Unmarshal([]byte(`{"id":"local","models":[{"id":"discovered"}],"configuredModels":[{"id":"saved","reasoning":{"efforts":["high"]}}],"favoriteModels":["saved"],"hiddenModels":["hidden"],"driverKind":"acp","futureField":{"value":2}}`), &a); err != nil {

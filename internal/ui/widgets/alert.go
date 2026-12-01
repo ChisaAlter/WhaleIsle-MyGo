@@ -48,7 +48,10 @@ func Alert(c *ui.Context, o AlertOptions) {
 	box.Label(o.Message)
 	open := ui.Local(box, "detail", func() bool { return false })
 	box.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
+			ui.Box(c).Size(24, 24).Shrink(0).Radius(12).Center().Background(t.Danger.Alpha(0.12)).Children(func() {
+				ui.Icon(c, alertErrorIcon).Size(15, 15).TextColor(t.Danger).Label(i18n.Pick("错误", "Error"))
+			})
 			ui.Text(c, o.Message).Grow(1).MinWidth(0).FontSize(13).LineHeight(20.0 / 13).TextColor(t.Text)
 			if o.Detail != "" {
 				label := i18n.Pick("详情", "Details")
@@ -83,3 +86,8 @@ func alertButton(c *ui.Context, label string, ink ui.Color, run func()) {
 		run()
 	}
 }
+
+// alertErrorIcon is the alert's leading semantic marker: a thin triangular
+// warning sign in the same currentColor icon language as the rest of the
+// native chrome. It is part of the in-place row, not a floating notification.
+var alertErrorIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none"><path d="M8 2.3c.48 0 .91.26 1.14.72l5.02 8.8c.54.94-.1 2.18-1.14 2.18H2.98c-1.05 0-1.69-1.24-1.14-2.18l5.02-8.8c.23-.46.65-.72 1.14-.72Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 5.7v3.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M8 11.35h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`))

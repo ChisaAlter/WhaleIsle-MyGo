@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"whaleisle/internal/projectflow"
@@ -85,6 +86,18 @@ func (c *Controller) Model(win any) projects.Model {
 		Workspace:         workspace,
 		RenameID:          f.renameID,
 		RenameDraft:       &f.renameDraft,
+	}
+	for _, project := range listing.Projects {
+		if strings.TrimSpace(project.CanonicalWorkingDirectory) == "" {
+			continue
+		}
+		reason := c.directoryCheckReason(win, snap.Client, project.CanonicalWorkingDirectory)
+		if reason == "missing" || reason == "not-directory" {
+			if m.ProjectDirectoryReasons == nil {
+				m.ProjectDirectoryReasons = map[string]string{}
+			}
+			m.ProjectDirectoryReasons[project.ID] = reason
+		}
 	}
 	// Ephemeral authenticated Host identity; no credentials enter pane persistence.
 	m.ObserverHost = fmt.Sprintf("%p", f.client)
