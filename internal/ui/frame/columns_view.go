@@ -3,6 +3,7 @@ package frame
 import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/projects"
 )
 
 var rightDrawerChevronLeftSVG = ui.MustParseSVG([]byte(`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" stroke-width="1"><path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
@@ -67,6 +68,10 @@ func centerRightBodyColumns(c *ui.Context, m Model, center, right func(), hasSha
 	if m.FilePaneWidth != nil {
 		details = *m.FilePaneWidth
 	}
+	observerOverlay := projectObserverNarrowOverlay(m, viewport)
+	if observerOverlay != nil {
+		details = 0
+	}
 	row := ui.Row(c).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).
 		Padding(0, maxf(0, m.RightOverlayReserve), 0, 0)
 	drag := ui.Local(row, "right-drag", func() paneDrag { return paneDrag{} })
@@ -88,6 +93,14 @@ func centerRightBodyColumns(c *ui.Context, m Model, center, right func(), hasSha
 		conversation.Children(func() {
 			if center != nil {
 				center()
+			}
+			if observerOverlay != nil {
+				ui.Box(c).Key("project-observer-narrow-overlay").Absolute().Right(0).Top(0).Bottom(0).
+					Width(projects.WorkbenchDrawerDefaultWidth + 24).Label(paneLabel("项目上下文浮层", "Project context overlay")).Children(func() {
+					local := m
+					local.workspacePane = observerOverlay
+					workspaceProjectRequirements(c, local)
+				})
 			}
 			if !hasSharedHeader {
 				rightDrawerExpandButton(c, m)
@@ -296,4 +309,15 @@ func centerTerminalColumnPtr(c *ui.Context, m *Model, chat, terminal func()) {
 			}
 		})
 	})
+}
+
+func projectObserverNarrowOverlay(m Model, viewport float32) *WorkspacePane {
+	if viewport <= 0 || viewport >= projects.WorkbenchDockMinWidth || !m.RightPaneOpen || m.Sizes == nil || m.Sizes.Workspace == nil || m.Sizes.Workspace.Root == nil {
+		return nil
+	}
+	pane := m.Sizes.Workspace.Root.dockedLeaf()
+	if pane == nil || pane.Kind != "project-observer" || pane.ProjectObserver == nil || pane.Float != nil {
+		return nil
+	}
+	return pane
 }

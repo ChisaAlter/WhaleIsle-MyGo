@@ -136,3 +136,42 @@ func TestProjectWorkbenchPathReferencesNoWebView(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkbenchCollapsedStateDoesNotClaimEmptyProject(t *testing.T) {
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(i18n.DefaultLocale)
+	m, o := observerTaskFixture(t)
+	m.WorkbenchContainerWidth = 600
+	o.Workbench = WorkbenchState{ProjectID: "project-fixture", Pref: DrawerClosed, Tab: DrawerThreads, DrawerWidth: WorkbenchDrawerDefaultWidth}
+	tt := ui.NewTester(func(c *ui.Context) { ObserverView(c, m, o) }, 600, 700)
+	tt.Frame()
+	if tt.HasText("This Project has no threads or library items yet, so the context drawer is collapsed.") {
+		t.Fatal("narrow closed drawer claimed the project was empty")
+	}
+	if !tt.HasText("The context drawer is hidden.") {
+		t.Fatalf("honest hidden-drawer copy missing: %q", tt.Texts())
+	}
+	if err := tt.Click("Open project context"); err != nil {
+		t.Fatal(err)
+	}
+	if o.Workbench.Pref != DrawerOpen {
+		t.Fatalf("reopen left pref=%v", o.Workbench.Pref)
+	}
+}
+
+func TestPinnedWorkbenchAutoOpensAsNarrowOverlay(t *testing.T) {
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(i18n.DefaultLocale)
+	m, o := observerTaskFixture(t)
+	m.WorkbenchContainerWidth = 600
+	o.Pinned = true
+	o.Workbench = WorkbenchState{ProjectID: "project-fixture", Pref: DrawerAuto, Tab: DrawerThreads, DrawerWidth: WorkbenchDrawerDefaultWidth}
+	tt := ui.NewTester(func(c *ui.Context) { ObserverView(c, m, o) }, 600, 700)
+	tt.Frame()
+	if _, ok := tt.Find("Project context overlay host"); !ok {
+		t.Fatalf("pinned auto workbench did not open as overlay: %q", tt.Texts())
+	}
+	if o.workbenchLayout.Mode != Overlay {
+		t.Fatalf("layout=%+v", o.workbenchLayout)
+	}
+}
