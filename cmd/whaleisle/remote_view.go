@@ -46,6 +46,7 @@ func (s *mainState) remoteModel(embeddedSection settings.SectionID) remoteui.Mod
 		phoneDevices.Error = snapshot.Error
 		if snapshot.ForgottenID != "" {
 			phoneDevices.Notice = remoteui.PhoneForgetLocalNotice()
+			phoneDevices.NoticeKey = snapshot.ForgottenID
 		}
 		store := remotePhoneDevices
 		phoneDevices.OnForgetLocal = func(id string) { state.forgetPhoneRecordLocally(store, id) }

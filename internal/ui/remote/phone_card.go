@@ -12,6 +12,7 @@ import (
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
+	"whaleisle/internal/ui/widgets"
 )
 
 // PhoneDevicesModel is the render-ready phone-pairing status. It contains no
@@ -21,6 +22,7 @@ type PhoneDevicesModel struct {
 	Status        phonedevices.PhonePairingStatus
 	Error         *state.Fault
 	Notice        string
+	NoticeKey     string
 	OnForgetLocal func(id string)
 }
 
@@ -50,9 +52,14 @@ func viewConnectionSecurityCard(c *ui.Context, m Model, border ui.Color) {
 		if phone.Error != nil {
 			ui.Text(c, phone.Error.SentenceText()).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().Danger)
 		}
+		noticeKey := ""
 		if phone.Notice != "" {
-			ui.Text(c, phone.Notice).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+			noticeKey = phone.NoticeKey
+			if noticeKey == "" {
+				noticeKey = phone.Notice
+			}
 		}
+		widgets.AckLineKeyed(c, "phone_card:notice", noticeKey, phone.Notice)
 		if !phone.Loaded && phone.Error == nil {
 			ui.Text(c, label("正在读取本机遗留记录…", "Reading local leftover records…")).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 			return
