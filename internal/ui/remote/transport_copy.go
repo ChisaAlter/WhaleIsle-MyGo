@@ -21,7 +21,7 @@ func NativeTransportExplanation() TransportExplanation {
 			"这条路径不提供 WebRTC P2P，也不提供局域网端到端加密（LAN E2EE）的手机配对。本应用不运行手机配对服务，因此这里没有可查看或吊销的在线配对设备。",
 			"This path does not provide WebRTC P2P or LAN E2EE phone pairing. This app does not run a phone pairing service, so there are no live paired phone devices to inspect or revoke here."),
 		SSHDeletion: label(
-			"已保存的 SSH 机器可在下方列表中查看和删除。删除只移除本机保存的机器与凭据。",
-			"Saved SSH machines can be viewed and deleted in the list below. Deletion only removes the machine and credentials saved on this computer."),
+			"已保存的 SSH 机器可以在远程工作区里查看和删除。删除只移除本机保存的机器与凭据。",
+			"Saved SSH machines can be viewed and deleted in the remote workspace. Deletion only removes the machine and credentials saved on this computer."),
 	}
 }
