@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/interaction"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -16,7 +17,7 @@ func questionWaitStatus(c *ui.Context, p interaction.Pending, card interaction.Q
 		if zh {
 			message = "已继续工作，仍可回答"
 		}
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 			ui.Text(c, message).FontSize(theme.InterfaceSize(11)).TextColor(muted).Grow(1)
 		})
 		return
@@ -49,7 +50,7 @@ func questionWaitStatus(c *ui.Context, p interaction.Pending, card interaction.Q
 			}
 		}
 	}
-	ui.Row(c).FillWidth().Gap(8).Children(func() {
+	ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 		ui.Text(c, message).FontSize(theme.InterfaceSize(11)).TextColor(muted).Grow(1)
 		if !held {
 			if widgets.Button(c, colors, i18n.T(i18n.KeyChatQuestionTakeTime), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall, Disabled: p.Sending}).Clicked() {

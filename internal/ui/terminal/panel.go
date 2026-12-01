@@ -2,11 +2,10 @@
 package terminal
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
+	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/widgets"
 
@@ -50,15 +49,8 @@ func Open(workspaceRoot string, dark bool) *Panel {
 }
 
 func openNativeTerminal(root string, dark bool, onLink ...func(string) bool) (*myterm.Terminal, error) {
-	if root == "" {
-		return nil, errors.New("no workspace directory")
-	}
-	info, err := os.Stat(root)
-	if err != nil {
-		return nil, fmt.Errorf("terminal workspace: %w", err)
-	}
-	if !info.IsDir() {
-		return nil, errors.New("terminal workspace is not a directory")
+	if err := terminalruntime.ValidateWorkspaceDir(root); err != nil {
+		return nil, err
 	}
 	if err := prepareNativeRuntime(); err != nil {
 		return nil, err
@@ -285,14 +277,14 @@ func View(c *ui.Context, m Model) {
 	})
 	root.Children(func() {
 		if note := strings.TrimSpace(m.ShellsNote); note != "" {
-			ui.Text(c, note).FontSize(11).TextColor(muted).Padding(4, 12, 4, 12)
+			ui.Text(c, note).FontSize(11).TextColor(muted).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3))
 		}
 		if p == nil {
-			ui.Text(c, i18n.T(i18n.KeyTerminalUnavailable)).FontSize(12).TextColor(muted).Padding(8, 12, 8, 12)
+			ui.Text(c, i18n.T(i18n.KeyTerminalUnavailable)).FontSize(12).TextColor(muted).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3))
 			return
 		}
 		if p.notice != "" && len(p.panes) > 0 {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, p.notice).FontSize(11).TextColor(muted).Grow(1)
 				if widgets.Button(c, colors, terminalLabel("关闭提示", "Dismiss"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 					p.notice = ""
@@ -304,7 +296,7 @@ func View(c *ui.Context, m Model) {
 			if p.Err != nil {
 				message = errcopy.Sentence(p.Err)
 			}
-			ui.Text(c, message).FontSize(12).TextColor(muted).Padding(8, 12, 8, 12)
+			ui.Text(c, message).FontSize(12).TextColor(muted).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3))
 			return
 		}
 		group := p.activeGroup()
@@ -317,7 +309,7 @@ func View(c *ui.Context, m Model) {
 				if shell == nil {
 					continue
 				}
-				ui.Column(c).Key(shell.id).Fill().Grow(1).MinWidth(0).MinHeight(0).Padding(4, 8, 8, 8).Children(func() {
+				ui.Column(c).Key(shell.id).Fill().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(1), design.Sp(2), design.Sp(2), design.Sp(2)).Children(func() {
 					if shell.err != nil {
 						ui.Text(c, errcopy.Sentence(shell.err)).FontSize(12).TextColor(muted)
 						return
@@ -341,7 +333,7 @@ func View(c *ui.Context, m Model) {
 						shell.term.SetTheme(native, native)
 						shell.appearanceColors = colors
 					}
-					surface := myterm.View(c, shell.term).Fill().Grow(1).Margin(4, 8, 4, 8)
+					surface := myterm.View(c, shell.term).Fill().Grow(1).Margin(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(2))
 					if p.focusPending == shell.id {
 						surface.Focus()
 						p.focused = shell.id
@@ -366,9 +358,9 @@ func View(c *ui.Context, m Model) {
 		terminalClosePrompt(c, m, fg, muted)
 		ui.Row(c).Fill().Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 			if group.vertical {
-				ui.Column(c).Key(group.id).Fill().Grow(1).MinHeight(0).Gap(0.5).Children(paint)
+				ui.Column(c).Key(group.id).Fill().Grow(1).MinHeight(0).Gap(design.BorderWidth / 2).Children(paint)
 			} else {
-				ui.Row(c).Key(group.id).Fill().Grow(1).MinHeight(0).MinWidth(0).Gap(0.5).Children(paint)
+				ui.Row(c).Key(group.id).Fill().Grow(1).MinHeight(0).MinWidth(0).Gap(design.BorderWidth / 2).Children(paint)
 			}
 		})
 	})

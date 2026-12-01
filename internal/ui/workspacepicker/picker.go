@@ -193,7 +193,7 @@ func pickMenu(c *ui.Context, m Model, snap session.ViewState, request *session.W
 	bg := chrome.Color(colors.BG)
 	dark := bg.R < 128 && bg.G < 128 && bg.B < 128
 	ui.PopoverBase(c, m.Anchor, &open, func(panel ui.Element) {
-		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(280).MaxWidth(360).Padding(4).Gap(0),
+		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(280).MaxWidth(360).Padding(design.Sp(1)).Gap(0),
 			chrome.MenuBaseFill(colors, dark), chrome.MenuBorderColor(colors, dark), 16))
 		panel.Children(func() {
 			actionPath := m.Store.WorkspaceCwd()
@@ -265,10 +265,10 @@ func pickMenu(c *ui.Context, m Model, snap session.ViewState, request *session.W
 						})
 					}
 				})
-				ui.Box(c).FillWidth().Height(.5).Margin(3, 2).Background(chrome.Color(colors.Border))
+				ui.Box(c).FillWidth().Height(.5).Margin(design.Sp(0.75), design.Sp(0.5)).Background(chrome.Color(colors.Border))
 			}
 			if !snap.WorkspaceReady {
-				ui.Text(c, i18n.T(i18n.KeyWSPickerLoading)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(6, 8)
+				ui.Text(c, i18n.T(i18n.KeyWSPickerLoading)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(1.5), design.Sp(2))
 			}
 			if m.OnNoDirectory != nil {
 				row("no-directory", i18n.T(i18n.KeyWSMenuNoDirectory), "", m.Store.WorkspaceID() == "" && snap.ScratchCwd != "" && snap.SelectedCwd == snap.ScratchCwd, "chat", request.Busy, func() {
@@ -294,7 +294,7 @@ func pickMenu(c *ui.Context, m Model, snap session.ViewState, request *session.W
 				})
 			}
 			if request.Error != "" {
-				ui.Text(c, registrationFailureText(request.Error)).FontSize(theme.InterfaceSize(12)).TextColor(design.For(c).DestructiveForeground).Padding(6, 8)
+				ui.Text(c, registrationFailureText(request.Error)).FontSize(theme.InterfaceSize(12)).TextColor(design.For(c).DestructiveForeground).Padding(design.Sp(1.5), design.Sp(2))
 			}
 			*hovered = hoveredItem
 			*first = false
@@ -380,7 +380,7 @@ func managementDialog(c *ui.Context, m Model, snap session.ViewState, request *s
 			feedback := managementFailureText(request.Error)
 			targetTitle := session.WorkspaceDisplayTitle(request.TargetTitle, i18n.T(i18n.KeyWSDefaultWorkspaceTitle))
 			ui.Column(c).FillWidth().MinWidth(0).Gap(0).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Padding(22, 14, 12, 24).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(5.5), design.Sp(3.5), design.Sp(3), design.Sp(6)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, title).FontSize(theme.InterfaceSize(16)).FixedLineHeight(theme.InterfaceSize(24)).FontWeight(500).TextColor(fg).Grow(1).MinWidth(0)
 					if coss.Button(c, "", coss.ButtonOptions{
 						Variant:  coss.ButtonGhost,
@@ -398,16 +398,16 @@ func managementDialog(c *ui.Context, m Model, snap session.ViewState, request *s
 					if request.Busy {
 						desc = WorkspaceLocaleText("delete.pending")
 					}
-					ui.Column(c).FillWidth().MinWidth(0).Padding(0, 24).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Padding(0, design.Sp(6)).Children(func() {
 						ui.Text(c, desc).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(fg)
 					})
 					if feedback != "" {
-						ui.Column(c).FillWidth().MinWidth(0).Margin(20, 0, 0, 0).Padding(0, 24).Children(func() {
+						ui.Column(c).FillWidth().MinWidth(0).Margin(design.Sp(5), 0, 0, 0).Padding(0, design.Sp(6)).Children(func() {
 							ui.Text(c, feedback).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(danger)
 						})
 					}
 				} else {
-					ui.Column(c).FillWidth().MinWidth(0).Margin(8, 0, 0, 0).Padding(0, 24).Gap(8).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, 0).Padding(0, design.Sp(6)).Gap(design.Sp(2)).Children(func() {
 						if request.Mode == "rename" {
 							seeded := ui.Local(panel, "rename-seeded", func() bool { return false })
 							if !*seeded {

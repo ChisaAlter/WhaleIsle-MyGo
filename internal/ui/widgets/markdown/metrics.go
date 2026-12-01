@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -97,11 +98,10 @@ func codeBanner(st Style) ui.Color {
 // even without a frost wrapper). Exported for callers that pass the result
 // through chrome.FrostInset when their token would be opaque.
 func InlineCodeBase(dark bool) ui.Color {
-	fallback := "rgba(38, 49, 72, 0.06)"
-	if dark {
-		fallback = "rgba(255, 255, 255, 0.08)"
+	if raw := theme.SkinSemanticToken("", dark, "--dsw-alias-markdown-inline-code", ""); raw != "" {
+		return theme.Color(raw)
 	}
-	return theme.Color(theme.SkinSemanticToken("", dark, "--dsw-alias-markdown-inline-code", fallback))
+	return design.InlineCodeFill(dark)
 }
 
 func inlineCodeFill(st Style) ui.Color {
@@ -113,11 +113,10 @@ func inlineCodeFill(st Style) ui.Color {
 
 // inlineCodeBorder is the chip's 0.5px --dsw-alias-border-l1 stroke.
 func inlineCodeBorder(st Style) ui.Color {
-	fallback := "rgba(0, 0, 0, 0.04)"
-	if st.Dark {
-		fallback = "rgba(255, 255, 255, 0.06)"
+	if raw := theme.SkinSemanticToken("", st.Dark, "--dsw-alias-border-l1", ""); raw != "" {
+		return theme.Color(raw)
 	}
-	return theme.Color(theme.SkinSemanticToken("", st.Dark, "--dsw-alias-border-l1", fallback))
+	return design.InlineCodeBorder(st.Dark)
 }
 
 // inlineCodeRadius follows the chip's --dsw-radius-sm corner, 6px in the

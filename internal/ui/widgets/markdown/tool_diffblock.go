@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -22,9 +23,9 @@ type DiffPalette struct{ Added, Deleted, AddedBG, DeletedBG ui.Color }
 // ToolDiffBlock draws the installed inline patch preset. Its owner derives exact
 // local patch rows and full clipboard text. The card starts folded and unwrapped.
 func ToolDiffBlock(c *ui.Context, language string, rows []DiffLine, clipboard string, maxLines int, st Style, palette DiffPalette, labels DiffLabels) ui.Element {
-	root := ui.Column(c.Key("diff-card")).MinWidth(0).Shrink(0).Radius(16).Clip()
+	root := ui.Column(c.Key("diff-card")).MinWidth(0).Shrink(0).Radius(design.RadiusXL2).Clip()
 	if st.CodeSurface != nil {
-		root = st.CodeSurface(root, 16)
+		root = st.CodeSurface(root, design.RadiusXL2)
 	} else {
 		root = root.Background(st.CodeBG)
 	}
@@ -94,9 +95,9 @@ func ToolDiffBlock(c *ui.Context, language string, rows []DiffLine, clipboard st
 		measure(DiffLine{Text: caption})
 	}
 	root.Children(func() {
-		ui.Row(c.Key("banner")).Height(42).Shrink(0).Unselectable().Padding(10, 18, 8, 22).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("banner")).Height(42).Shrink(0).Unselectable().Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, languageLabel).Font(font).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Grow(1).MinWidth(0)
-			ui.Row(c).Gap(4).Shrink(0).Children(func() {
+			ui.Row(c).Gap(design.Sp(1)).Shrink(0).Children(func() {
 				wrapLabel, unwrapLabel := codeWrapLabels(st)
 				icon, tooltip := codeIconWrap, wrapLabel
 				if *wrap {
@@ -118,7 +119,7 @@ func ToolDiffBlock(c *ui.Context, language string, rows []DiffLine, clipboard st
 			})
 		})
 		paint := func() {
-			body := ui.Column(c.Key("lines")).MinWidth(0).Shrink(0).Selectable().Padding(6, 0, 20, 0)
+			body := ui.Column(c.Key("lines")).MinWidth(0).Shrink(0).Selectable().Padding(design.Sp(1.5), 0, design.Sp(5), 0)
 			if !*wrap {
 				body.MinWidth(width)
 			}
@@ -136,7 +137,7 @@ func ToolDiffBlock(c *ui.Context, language string, rows []DiffLine, clipboard st
 					case "del":
 						ink, bg, stripe = palette.Deleted, palette.DeletedBG, palette.Deleted
 					}
-					text := ui.Text(c, textFor(row)).Font(font).FontSize(size).FixedLineHeight(height).FontWeight(weight).TextColor(ink).Background(bg).Padding(0, 22, 0, 22).MinHeight(height).MinWidth(0).Shrink(0).Selectable()
+					text := ui.Text(c, textFor(row)).Font(font).FontSize(size).FixedLineHeight(height).FontWeight(weight).TextColor(ink).Background(bg).Padding(0, design.Sp(5.5), 0, design.Sp(5.5)).MinHeight(height).MinWidth(0).Shrink(0).Selectable()
 					if !*wrap {
 						text.NoWrap()
 					}
@@ -148,7 +149,7 @@ func ToolDiffBlock(c *ui.Context, language string, rows []DiffLine, clipboard st
 					line(i)
 				}
 				if hidden > 0 {
-					button := ui.ButtonBase(c.Key("fold")).FillWidth().MinWidth(0).Height(height).Shrink(0).Padding(0, 22, 0, 22).Background(ui.Transparent).Justify(ui.Start).Role(ui.RoleDisclosure).Expanded(*expanded).Label(aria)
+					button := ui.ButtonBase(c.Key("fold")).FillWidth().MinWidth(0).Height(height).Shrink(0).Padding(0, design.Sp(5.5), 0, design.Sp(5.5)).Background(ui.Transparent).Justify(ui.Start).Role(ui.RoleDisclosure).Expanded(*expanded).Label(aria)
 					if button.Clicked() {
 						*expanded = !*expanded
 						c.Invalidate()

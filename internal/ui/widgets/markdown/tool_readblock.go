@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -26,9 +27,9 @@ type ReadLabels struct {
 // margin. Unlike ToolCodeBlock, its banner does not stick and wrapping starts
 // disabled. Clipboard content includes every returned line, including folds.
 func ToolReadBlock(c *ui.Context, label, language string, lines []ReadLine, totalLines, maxLines int, st Style, labels ReadLabels) ui.Element {
-	root := ui.Column(c.Key("read-card")).MinWidth(0).Shrink(0).Radius(16)
+	root := ui.Column(c.Key("read-card")).MinWidth(0).Shrink(0).Radius(design.RadiusXL2)
 	if st.CodeSurface != nil {
-		root = st.CodeSurface(root, 16)
+		root = st.CodeSurface(root, design.RadiusXL2)
 	} else {
 		root = root.Background(st.CodeBG)
 	}
@@ -68,14 +69,14 @@ func ToolReadBlock(c *ui.Context, label, language string, lines []ReadLine, tota
 		languageInk = st.Muted
 	}
 	root.Children(func() {
-		ui.Row(c.Key("banner")).MinWidth(0).Height(42).Shrink(0).Unselectable().Padding(10, 18, 8, 22).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).MinWidth(0).Grow(1).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("banner")).MinWidth(0).Height(42).Shrink(0).Unselectable().Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).MinWidth(0).Grow(1).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, languageLabel).Font(prefs.Code.Family).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Shrink(0)
 				ui.Text(c, label).Font(prefs.Interface.Family).FontSize(11).FixedLineHeight(18).TextColor(languageInk).SingleLine().MinWidth(0).Shrink(1).Tooltip(label)
 			})
-			ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(design.Sp(1)).Shrink(0).AlignItems(ui.Center).Children(func() {
 				if len(lines) < totalLines {
-					ui.Text(c, labels.Window(len(lines), totalLines)).Font(prefs.Interface.Family).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Shrink(0).Margin(0, 8, 0, 0)
+					ui.Text(c, labels.Window(len(lines), totalLines)).Font(prefs.Interface.Family).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Shrink(0).Margin(0, design.Sp(2), 0, 0)
 				}
 				wrapLabel, unwrapLabel := codeWrapLabels(st)
 				icon, tooltip := codeIconWrap, wrapLabel
@@ -104,10 +105,10 @@ func ToolReadBlock(c *ui.Context, label, language string, lines []ReadLine, tota
 		tail := maxLines - head
 		capped := hidden > 0 && !*expanded
 		paint := func() {
-			ui.Column(c.Key("lines")).MinWidth(0).Shrink(0).Selectable().Padding(6, 22, 20, 22).Children(func() {
+			ui.Column(c.Key("lines")).MinWidth(0).Shrink(0).Selectable().Padding(design.Sp(1.5), design.Sp(5.5), design.Sp(5), design.Sp(5.5)).Children(func() {
 				line := func(i int) {
 					ui.Row(c.Key(lines[i].Number)).MinWidth(0).Shrink(0).MinHeight(height).AlignItems(ui.Start).Children(func() {
-						ui.Text(c, strconv.Itoa(lines[i].Number)).Role(ui.RoleNone).Unselectable().Font(prefs.Code.Family).FontSize(size).FixedLineHeight(height).TextColor(languageInk).Width(gutter).Margin(0, 12, 0, 0).TextAlign(ui.End).NoWrap().Shrink(0)
+						ui.Text(c, strconv.Itoa(lines[i].Number)).Role(ui.RoleNone).Unselectable().Font(prefs.Code.Family).FontSize(size).FixedLineHeight(height).TextColor(languageInk).Width(gutter).Margin(0, design.Sp(3), 0, 0).TextAlign(ui.End).NoWrap().Shrink(0)
 						text := ui.RichText(c, rows[i]...).Font(prefs.Code.Family).FontSize(size).FixedLineHeight(height).TextColor(st.FG).MinWidth(0).MinHeight(height).Shrink(0).Selectable()
 						if !*wrap {
 							text.NoWrap()
@@ -128,7 +129,7 @@ func ToolReadBlock(c *ui.Context, label, language string, lines []ReadLine, tota
 					if *expanded {
 						caption, aria = labels.Collapse, labels.CollapseAria
 					}
-					button := ui.ButtonBase(c.Key("fold")).FillWidth().Height(height).Shrink(0).MinWidth(0).Padding(0, 0, 0, gutter+12).Justify(ui.Start).Background(ui.Transparent).Label(aria).Role(ui.RoleDisclosure).Expanded(*expanded)
+					button := ui.ButtonBase(c.Key("fold")).FillWidth().Height(height).Shrink(0).MinWidth(0).Padding(0, 0, 0, gutter+design.Sp(3)).Justify(ui.Start).Background(ui.Transparent).Label(aria).Role(ui.RoleDisclosure).Expanded(*expanded)
 					if button.Clicked() {
 						*expanded = !*expanded
 						c.Invalidate()

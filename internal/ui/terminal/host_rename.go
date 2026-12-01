@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/hostterminal"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 // BeginHostTitleRename captures the selected terminal in this occurrence. The
@@ -85,7 +86,7 @@ func hostRenameView(c *ui.Context, store *hostterminal.Store, v hostterminal.Vie
 		}
 		return
 	}
-	ui.Column(c).Key(fmt.Sprintf("host-title:%d:%s:%s", v.Owner, session, v.ActiveID)).Gap(4).Children(func() {
+	ui.Column(c).Key(fmt.Sprintf("host-title:%d:%s:%s", v.Owner, session, v.ActiveID)).Gap(design.Sp(1)).Children(func() {
 		draft := edit.Draft
 		input := coss.Input(c, &draft, coss.InputOptions{
 			Size:        coss.InputSM,
@@ -96,7 +97,7 @@ func hostRenameView(c *ui.Context, store *hostterminal.Store, v hostterminal.Vie
 		if input.Changed() {
 			store.EditRename(v.Owner, session, v.ActiveID, draft)
 		}
-		ui.Row(c).Gap(4).Children(func() {
+		ui.Row(c).Gap(design.Sp(1)).Children(func() {
 			save := coss.Button(c, terminalLabel("保存名称", "Save name"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonXS, Disabled: edit.Saving || !v.Ready}).Clicked()
 			if (save || (input.Submitted() && !input.Composing())) && !edit.Saving {
 				store.SaveRename(v.Owner, session, v.ActiveID)

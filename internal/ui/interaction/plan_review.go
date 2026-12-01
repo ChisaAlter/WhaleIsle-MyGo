@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/planpreview"
 	"whaleisle/internal/ui/widgets"
 )
@@ -44,7 +45,7 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 		// PlanReviewPanel.module.css .strip: warn-tertiary band, 12px/16px
 		// padding, 14px/20 warn-primary label — the same tinted header the
 		// approval takeover uses.
-		ui.Row(c).FillWidth().Shrink(0).Padding(12, 16).Background(c.Theme().Warning.Alpha(.12)).Gap(8).AlignItems(ui.Center).Label("Plan review strip").Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(3), design.Sp(4)).Background(c.Theme().Warning.Alpha(.12)).Gap(design.Sp(2)).AlignItems(ui.Center).Label("Plan review strip").Children(func() {
 			state := widgets.StateWarning
 			if pending.Sending {
 				state = widgets.StateRunning
@@ -66,7 +67,7 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 					Size:    coss.ButtonXS,
 					Label:   planpreview.Text("在侧边栏打开计划", "Open plan in sidebar"),
 					Content: func() {
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, planpreview.Text("查看全文", "View full plan")).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(20))
 							ui.Icon(c, planReviewChevron).Size(14, 14).Role(ui.RoleNone)
 						})
@@ -85,7 +86,7 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 		}
 		// .summary { padding: 14px 16px 12px }: 15/22 single-line title, then a
 		// 14/24 secondary two-line description with an 8px gap.
-		ui.Column(c).FillWidth().MinWidth(0).Padding(14, 16, 12, 16).Gap(8).Label("Plan review summary").Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(3.5), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Label("Plan review summary").Children(func() {
 			ui.Text(c, summary.title).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(15)).FixedLineHeight(fonttheme.InterfaceSize(22)).FontWeight(500).SingleLine().TextColor(fg)
 			if summary.description != "" {
 				ui.Text(c, summary.description).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(24)).MaxHeight(fonttheme.InterfaceSize(48)).Clip().TextColor(muted)
@@ -96,7 +97,7 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 		}
 		// .footer { padding: 8px 16px 12px }: the original seats the same
 		// medium outline/primary pair as the approval card.
-		ui.Row(c).FillWidth().Shrink(0).Padding(8, 16, 12, 16).Gap(8).Justify(ui.End).Wrap().Label("Plan review actions").Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Justify(ui.End).Wrap().Label("Plan review actions").Children(func() {
 			if widgets.Button(c, colors, planpreview.Text("要求修改", "Request changes"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonMedium, Disabled: pending.Sending, Leading: func(cc *ui.Context) {
 				ui.Icon(cc, planDiscussIcon).Width(14).Height(14).TextColor(fg)
 			}}).Clicked() {

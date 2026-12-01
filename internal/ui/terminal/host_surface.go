@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/store/hostterminal"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -59,7 +60,7 @@ func hostSurface(c *ui.Context, h *HostState, store *hostterminal.Store, session
 		anchor := ui.Box(c).Key("host-management-anchor").Absolute().Right(8).Top(0).Size(1, 1)
 		hostManagement(c, h, store, session, colors, v, actions, surface, anchor)
 		if v.Phase != "connected" || !v.Writable || v.Info.State == "exited" {
-			ui.Row(c).FillWidth().Height(28).Shrink(0).MinWidth(0).Gap(8).Padding(0, 8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Height(28).Shrink(0).MinWidth(0).Gap(design.Sp(2)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, hostStatus(v)).FontSize(12).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(muted)
 				hostRecoveryAction(c, store, v, session, colors)
 				coss.Button(c, "•••", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Size(28, 28).Padding(0).Label(terminalLabel("终端选项", "Terminal options")).Menu(func(menu *ui.Menu) { HostResourceMenu(menu, h, store, session) })
@@ -80,7 +81,7 @@ func hostSurface(c *ui.Context, h *HostState, store *hostterminal.Store, session
 				termView.Focus()
 			}
 		} else {
-			ui.Column(c).Label("Terminal").FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(20, 12).Gap(8).Children(func() {
+			ui.Column(c).Label("Terminal").FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(5), design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 				message := terminalLabel("选择或新建一个终端", "Choose or create a terminal")
 				if !v.ClientReady || session == "" {
 					message = terminalLabel("请选择已连接 Host 的会话。", "Select a session on a connected Host.")
@@ -90,7 +91,7 @@ func hostSurface(c *ui.Context, h *HostState, store *hostterminal.Store, session
 					message = terminalLabel("终端已关闭。", "This terminal ended. Choose New to start another.")
 				}
 				ui.Text(c, message).FontSize(14).TextColor(fg)
-				ui.Row(c).Wrap().Gap(6).Children(func() {
+				ui.Row(c).Wrap().Gap(design.Sp(1.5)).Children(func() {
 					if coss.Button(c, terminalLabel("新建终端", "New terminal"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM, Disabled: !v.Ready || v.Busy || session == ""}).Clicked() {
 						store.Create(v.Owner, session)
 					}
@@ -163,16 +164,16 @@ func hostManagement(c *ui.Context, h *HostState, store *hostterminal.Store, sess
 	bg := chrome.Color(colors.BG)
 	dark := bg.R < 128 && bg.G < 128 && bg.B < 128
 	ui.PopoverBase(c.Key("host-terminal-management"), anchor, &h.manageOpen, func(panel ui.Element) {
-		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(max(float32(0), min(float32(360), width-16))).MaxHeight(maxHeight).Padding(12), chrome.MenuBaseFill(colors, dark), chrome.MenuBorderColor(colors, dark), theme.ContextRadii(c).MD))
+		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(max(float32(0), min(float32(360), width-16))).MaxHeight(maxHeight).Padding(design.Sp(3)), chrome.MenuBaseFill(colors, dark), chrome.MenuBorderColor(colors, dark), theme.ContextRadii(c).MD))
 		panel.Children(func() {
 			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(max(float32(0), maxHeight-24)).Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 					ui.Text(c, terminalLabel("终端管理", "Terminal management")).FontSize(13).Bold().TextColor(fg)
 					if widgets.Button(c, colors, terminalLabel("刷新列表", "Refresh list"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Disabled(!v.ClientReady || v.Busy).Clicked() {
 						store.Refresh(v.Owner, session)
 					}
 					if v.ActiveID != "" {
-						ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
+						ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1)).Children(func() {
 							if widgets.Button(c, colors, terminalLabel("重连并接管输入", "Reconnect and take control"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Disabled(!v.Ready || v.Busy || v.Phase == "closing" || v.Phase == "closed").Clicked() {
 								store.Connect(v.Owner, session, v.ActiveID)
 							}
@@ -183,7 +184,7 @@ func hostManagement(c *ui.Context, h *HostState, store *hostterminal.Store, sess
 					}
 					if h.confirmClose {
 						ui.Text(c, terminalLabel("将终止此 Host 会话中选中的终端进程。", "This terminates the selected process in this Host session.")).FontSize(12).TextColor(fg)
-						ui.Row(c).Wrap().Gap(4).Children(func() {
+						ui.Row(c).Wrap().Gap(design.Sp(1)).Children(func() {
 							if widgets.Button(c, colors, terminalLabel("确认关闭", "Confirm close"), widgets.ButtonSpec{Variant: widgets.ButtonDanger, Size: widgets.ButtonSmall}).Clicked() {
 								h.confirmClose = false
 								store.Close(v.Owner, session, v.ActiveID)

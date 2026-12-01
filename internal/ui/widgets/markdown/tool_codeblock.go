@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -18,9 +19,9 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 	if languageInk.A == 0 {
 		languageInk = st.Muted
 	}
-	root := ui.Column(c.Key("code-card")).MinWidth(0).Shrink(0).Radius(16).Clip()
+	root := ui.Column(c.Key("code-card")).MinWidth(0).Shrink(0).Radius(design.RadiusXL2).Clip()
 	if st.CodeSurface != nil {
-		root = st.CodeSurface(root, 16)
+		root = st.CodeSurface(root, design.RadiusXL2)
 	} else {
 		root = root.Background(st.CodeBG)
 	}
@@ -60,7 +61,7 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 		spans := toolCodeSpans(language, code, st)
 		paint := func() {
 			text := ui.RichText(c, spans...).Font(font).FontSize(11).FixedLineHeight(19).TextColor(st.FG).
-				MinWidth(0).Shrink(0).Selectable().Padding(6, 22, 20, 22)
+				MinWidth(0).Shrink(0).Selectable().Padding(design.Sp(1.5), design.Sp(5.5), design.Sp(5), design.Sp(5.5))
 			if !*wrap {
 				text.NoWrap()
 			}
@@ -82,8 +83,8 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 				}
 			})
 		})
-		banner := ui.Row(c.Key("banner")).Absolute().Top(0).Left(0).Right(0).Height(42).Padding(10, 18, 8, 22).
-			Gap(12).AlignItems(ui.Center).Radius(16, 16, 0, 0).Label(codeLabel(st))
+		banner := ui.Row(c.Key("banner")).Absolute().Top(0).Left(0).Right(0).Height(42).Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).
+			Gap(design.Sp(3)).AlignItems(ui.Center).Radius(design.RadiusXL2, design.RadiusXL2, 0, 0).Label(codeLabel(st))
 		if rawTop > 0 {
 			banner.OffsetAfterLayout(func(ui.Rect) ui.Point { return ui.Point{Y: clampedTop(bounds.H)} })
 		}
@@ -105,7 +106,7 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 		}
 		banner.Children(func() {
 			ui.Text(c, language).Font(font).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Grow(1).MinWidth(0)
-			ui.Row(c).Gap(4).Shrink(0).Children(func() {
+			ui.Row(c).Gap(design.Sp(1)).Shrink(0).Children(func() {
 				wrapLabel, unwrapLabel := codeWrapLabels(st)
 				icon, tooltip := codeIconWrap, wrapLabel
 				if *wrap {
@@ -132,7 +133,7 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 }
 
 func toolCodeButton(c *ui.Context, icon *ui.SVG, label, tooltip string, st Style) ui.Element {
-	button := ui.ButtonBase(c).Size(24, 24).Padding(0).Radius(8).Label(label).Tooltip(tooltip).
+	button := ui.ButtonBase(c).Size(24, 24).Padding(0).Radius(design.RadiusMD).Label(label).Tooltip(tooltip).
 		Background(ui.Transparent).TextColor(st.Muted)
 	if button.Hovered() {
 		hover := st.ToolCodeHover

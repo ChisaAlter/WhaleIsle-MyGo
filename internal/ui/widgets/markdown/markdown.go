@@ -9,6 +9,7 @@ import (
 	"sync"
 	"whaleisle/internal/markdownsyntax"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
@@ -290,10 +291,7 @@ func linkColor(st Style) ui.Color {
 	if st.Accent.A != 0 {
 		return st.Accent
 	}
-	if st.Dark {
-		return ui.Hex("#6ea8ff")
-	}
-	return ui.Hex("#4176e6")
+	return design.MarkdownLink(st.Dark)
 }
 
 func viewSpans(c *ui.Context, st Style, spans []ui.Span, targets map[int]string, offset int) {
@@ -542,7 +540,7 @@ func LinkActions(c *ui.Context, links []Link, st Style, onLink func(string)) {
 	if len(links) == 0 || onLink == nil {
 		return
 	}
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
+	ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 		for _, link := range links {
 			caption := "↗ " + link.Label
 			btn := coss.Button(c, "", coss.ButtonOptions{

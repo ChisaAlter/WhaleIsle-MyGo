@@ -115,3 +115,25 @@ func TestForReadsTheme(t *testing.T) {
 		t.Fatalf("For: %+v", got)
 	}
 }
+
+func TestCodeAndTerminalTokens(t *testing.T) {
+	if TerminalANSIPalette[0] != ui.Hex("#1d1f21") || TerminalANSIPalette[15] != ui.Hex("#eaeaea") {
+		t.Fatalf("terminal ANSI endpoints mismatch: %v %v", TerminalANSIPalette[0], TerminalANSIPalette[15])
+	}
+	if TerminalCursor(false) != ui.RGB(38, 56, 78) || TerminalCursor(true) != ui.RGB(180, 203, 255) {
+		t.Fatalf("terminal cursor mismatch: light=%v dark=%v", TerminalCursor(false), TerminalCursor(true))
+	}
+	if TerminalSelection(false) != ui.RGBA(37, 63, 99, .2) || TerminalSelection(true) != ui.RGBA(180, 203, 255, .25) {
+		t.Fatalf("terminal selection mismatch: light=%v dark=%v", TerminalSelection(false), TerminalSelection(true))
+	}
+	light, dark := SyntaxColors(false), SyntaxColors(true)
+	if light.Keyword != ui.Hex("#d6336c") || dark.Keyword != ui.Hex("#faa2c1") {
+		t.Fatalf("syntax keyword mismatch: light=%v dark=%v", light.Keyword, dark.Keyword)
+	}
+	if InlineCodeFill(false).A == 0 || InlineCodeFill(true).A == 0 || InlineCodeBorder(false).A == 0 || InlineCodeBorder(true).A == 0 {
+		t.Fatalf("inline code fallback tokens must remain visible")
+	}
+	if MarkdownLink(false) != ui.Hex("#4176e6") || MarkdownLink(true) != ui.Hex("#6ea8ff") {
+		t.Fatalf("markdown link mismatch: light=%v dark=%v", MarkdownLink(false), MarkdownLink(true))
+	}
+}
