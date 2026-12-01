@@ -54,8 +54,12 @@ func TestPrepareOverlayInstallsDirectoryUpdateWithoutBreakingUnpatchableProject(
 	}
 	source, profile := writeOverlayFixturePackage(t, overlayServiceFixture)
 	bridge := New(Options{NodeBin: node, Home: t.TempDir(), Workspace: t.TempDir()})
-	if _, err = bridge.PrepareOverlay(context.Background(), source, profile, t.TempDir()); err != nil {
-		t.Fatalf("PrepareOverlay: %v", err)
+	preparation, err := bridge.PrepareOverlayDetailed(context.Background(), source, profile, t.TempDir())
+	if err != nil {
+		t.Fatalf("PrepareOverlayDetailed: %v", err)
+	}
+	if !preparation.DirectoryUpdateInstalled {
+		t.Fatalf("directory/update install was not reported: %+v", preparation)
 	}
 	runtimeLib := filepath.Join(profile, "desktop-plugins", "dsh-project", "runtime", "lib")
 	patched, err := os.ReadFile(filepath.Join(runtimeLib, "service.js"))
@@ -75,8 +79,12 @@ func TestPrepareOverlayInstallsDirectoryUpdateWithoutBreakingUnpatchableProject(
 
 	unpatchableService := "export class ProjectService {}\n"
 	unpatchableSource, unpatchableProfile := writeOverlayFixturePackage(t, unpatchableService)
-	if _, err = bridge.PrepareOverlay(context.Background(), unpatchableSource, unpatchableProfile, t.TempDir()); err != nil {
+	unpatchable, err := bridge.PrepareOverlayDetailed(context.Background(), unpatchableSource, unpatchableProfile, t.TempDir())
+	if err != nil {
 		t.Fatalf("unpatchable Project overlay must remain loadable: %v", err)
+	}
+	if unpatchable.DirectoryUpdateInstalled || unpatchable.DirectoryUpdateReason == "" {
+		t.Fatalf("unpatchable directory/update report missing or dishonest: %+v", unpatchable)
 	}
 	copied, err := os.ReadFile(filepath.Join(unpatchableProfile, "desktop-plugins", "dsh-project", "runtime", "lib", "service.js"))
 	if err != nil {
