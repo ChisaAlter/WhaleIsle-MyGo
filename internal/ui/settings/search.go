@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	store "whaleisle/internal/store/settings"
+	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
@@ -114,7 +115,7 @@ func searchEntries(m Model) []searchEntry {
 		}
 		entries = append(entries, entry)
 	}
-	if m.Account != nil && m.Account.Status != "credential-stored" && m.OnSignIn != nil {
+	if m.Account != nil && !usagestore.AccountStatusSignedIn(m.Account.Status) && m.OnSignIn != nil {
 		entries = append(entries, searchEntry{section: SectionGeneral, title: providerCopy("账户登录", "Sign in"), detail: providerCopy("登录账户", "Sign in to your account"), target: "general-account", open: m.OnSignIn})
 	}
 	var snap store.ViewState

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	store "whaleisle/internal/store/settings"
+	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/i18n"
 )
@@ -133,7 +134,7 @@ func navigationGroups(m Model, snap store.ViewState) []navigationGroup {
 	// The installed account contribution registers only after credentials are
 	// stored. An explicitly opened sign-in flow keeps its dedicated page, while
 	// the existing account menu/General sign-in entry remains available unsigned.
-	add(&account, SectionAccount, "SettingsOutline", m.Account != nil && (m.Account.Status == "credential-stored" || m.AccountActive), m.OnSelectAccount)
+	add(&account, SectionAccount, "SettingsOutline", m.Account != nil && (usagestore.AccountStatusSignedIn(m.Account.Status) || m.AccountActive), m.OnSelectAccount)
 	add(&account, SectionUsageStats, "ChartOutline", m.OnOpenUsage != nil, m.OnOpenUsage)
 	add(&general, SectionGeneral, "SettingsOutline", true, selectGeneral)
 	add(&general, SectionAppearance, "LightOutline", m.Appearance != nil, m.OnSelectAppearance)
@@ -184,7 +185,7 @@ func navigationGroups(m Model, snap store.ViewState) []navigationGroup {
 // page as a button strip plus a namespace dropdown, which read as an internal
 // tool rather than as settings.
 func generalNavigation(c *ui.Context, m Model, snap store.ViewState, fg, muted ui.Color) {
-	if m.Account != nil && m.Account.Status != "credential-stored" && (m.OnSignIn != nil || m.OnSelectAccount != nil) {
+	if m.Account != nil && !usagestore.AccountStatusSignedIn(m.Account.Status) && (m.OnSignIn != nil || m.OnSelectAccount != nil) {
 		bodyPreferenceRow(c, "general-account", i18n.T(i18n.KeySettingsSectionAccount), "", fg, muted, func() {
 			if kPrimary(c, i18n.T(i18n.KeySettingsAccountSignIn), false).Clicked() {
 				if m.OnSignIn != nil {

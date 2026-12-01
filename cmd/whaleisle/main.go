@@ -101,7 +101,6 @@ import (
 	scheduleui "whaleisle/internal/ui/schedule"
 	costui "whaleisle/internal/ui/sessioncost"
 	"whaleisle/internal/ui/settings"
-	"whaleisle/internal/ui/sidebar"
 	termui "whaleisle/internal/ui/terminal"
 	"whaleisle/internal/ui/theme"
 	usageui "whaleisle/internal/ui/usage"
@@ -4227,9 +4226,6 @@ func mainView(c *ui.Context) {
 				} else if usageStore != nil {
 					usageSnap := usageStore.Snapshot().Value
 					status := usageSnap.AccountStatus
-					if status == "" && (strings.TrimSpace(usageSnap.Name) != "" || strings.TrimSpace(usageSnap.Email) != "") {
-						status = "credential-stored"
-					}
 					accountSection = &settings.AccountAccess{
 						ClientReady: usageSnap.ClientReady,
 						Status:      status,
@@ -5733,10 +5729,6 @@ func mainView(c *ui.Context) {
 					if state.usage != nil {
 						accountUsage = state.usage.Snapshot().Value
 					}
-					avatarURL := ""
-					if accountUsage.Details.Profile.Value.AvatarURL != nil {
-						avatarURL = strings.TrimSpace(*accountUsage.Details.Profile.Value.AvatarURL)
-					}
 					uFrame := state.updaterCenter().FrameSnapshot()
 					assistantNavName := asstSvc.WhaleNavName()
 					connReady := st.State == harness.Ready && dshMuxReady
@@ -6295,17 +6287,8 @@ func mainView(c *ui.Context) {
 						DesktopUpdateDetail:     updateDetail,
 						OnOpenDesktopUpdate:     func() { state.openNativeUpdateCenter(win) },
 						OnContactAccount:        state.contactAccountSupport,
-						Account: sidebar.Account{
-							Name:      strings.TrimSpace(accountUsage.Name),
-							Detail:    strings.TrimSpace(accountUsage.Email),
-							AvatarURL: avatarURL,
-							SignedIn:  accountUsage.AccountStatus == "credential-stored" || strings.TrimSpace(accountUsage.Name) != "" || strings.TrimSpace(accountUsage.Email) != "",
-							OnSignOut: func() { state.runAccountSignOut(win, state.accountSignOut.Request) },
-							OnOpen:    state.openAccountSettings,
-							OnSignIn:  state.startAccountSignIn,
-							OnContact: state.contactAccountSupport,
-						},
-						OnOpenSettings: func() { state.toggleApplicationSettings(c) },
+						Account:                 state.sidebarAccount(accountUsage, win),
+						OnOpenSettings:          func() { state.toggleApplicationSettings(c) },
 						OnToggleTools: func() {
 							state.mu.Lock()
 							// Electron ▦ opens the files/diff right dock (not a full-width menu).
@@ -6616,10 +6599,6 @@ func mainView(c *ui.Context) {
 		if state.usage != nil {
 			navAccountUsage = state.usage.Snapshot().Value
 		}
-		navAvatarURL := ""
-		if navAccountUsage.Details.Profile.Value.AvatarURL != nil {
-			navAvatarURL = strings.TrimSpace(*navAccountUsage.Details.Profile.Value.AvatarURL)
-		}
 		navigationModel := frame.Model{
 			Store: sessions, Sizes: &layout, ThemeID: themeID, SystemDark: systemDark,
 			FrameView:     sessionViews.view(sessions),
@@ -6633,16 +6612,7 @@ func mainView(c *ui.Context) {
 			},
 			WorkspaceRoot: workspaceRoot, WorkspacePage: sharedNativeCaption && desktopChromeLocked,
 			GitWorkbench: &gitWorkbench,
-			Account: sidebar.Account{
-				Name:      strings.TrimSpace(navAccountUsage.Name),
-				Detail:    strings.TrimSpace(navAccountUsage.Email),
-				AvatarURL: navAvatarURL,
-				SignedIn:  navAccountUsage.AccountStatus == "credential-stored" || strings.TrimSpace(navAccountUsage.Name) != "" || strings.TrimSpace(navAccountUsage.Email) != "",
-				OnSignOut: func() { state.runAccountSignOut(win, state.accountSignOut.Request) },
-				OnOpen:    state.openAccountSettings,
-				OnSignIn:  state.startAccountSignIn,
-				OnContact: state.contactAccountSupport,
-			},
+			Account:      state.sidebarAccount(navAccountUsage, win),
 		}
 		if navigationModel.WorkspacePage {
 			state.bindGlobalWorkspace(win, &navigationModel, workspaceRoot, systemDark)

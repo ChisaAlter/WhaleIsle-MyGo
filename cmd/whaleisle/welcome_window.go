@@ -170,7 +170,7 @@ func (w *welcomeWindow) model() welcome.Model {
 	// Live account state overrides any local note, mirroring the Electron
 	// welcome auth page (waiting → exchanging → done).
 	switch {
-	case usage.AccountStatus == "credential-stored":
+	case usagestore.AccountSignedIn(usage):
 		m.Note, m.NoteError = i18n.T(i18n.KeyWelcomeSignInDone), false
 	case active:
 		switch usage.AttemptPhase {
@@ -415,7 +415,7 @@ func (w *welcomeWindow) poll() {
 		return
 	}
 	snap := usage.Snapshot().Value
-	if snap.AccountStatus == "credential-stored" {
+	if usagestore.AccountSignedIn(snap) {
 		w.finish()
 		return
 	}

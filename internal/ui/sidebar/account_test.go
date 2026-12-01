@@ -315,3 +315,115 @@ func TestWhaleAssistantNavLabelAndUpdateFooterWidth(t *testing.T) {
 		t.Fatalf("account row with update button=%+v, want width 212", row)
 	}
 }
+
+func TestAccountMenuReflectsSignInState(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+	noop := func() {}
+	for _, signedIn := range []bool{false, true} {
+		name := "signed-out"
+		if signedIn {
+			name = "signed-in"
+		}
+		t.Run(name, func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() {
+					accountRow(c, Model{Account: Account{
+						Name: "Fixture", SignedIn: signedIn, OnOpen: noop,
+						OnSignIn: noop, OnSignOut: noop,
+					}}, false)
+				})
+			}, 280, 160)
+			if err := tt.Click("Fixture"); err != nil {
+				t.Fatal(err)
+			}
+			items := tt.Menu()
+			hasSignIn := slices.Contains(items, i18n.T(i18n.KeySettingsAccountSignIn))
+			hasSignOut := slices.Contains(items, i18n.T(i18n.KeySettingsAccountSignOut))
+			if signedIn {
+				if hasSignIn || !hasSignOut {
+					t.Fatalf("signed-in menu=%q, want sign-out and no sign-in", items)
+				}
+			} else if !hasSignIn || hasSignOut {
+				t.Fatalf("signed-out menu=%q, want sign-in and no sign-out", items)
+			}
+		})
+	}
+}
+
+func TestAccountMenuRefreshUpdatesAnOpenMenuOncePerOpen(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+	noop := func() {}
+	signedIn := false
+	refreshes := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			accountRow(c, Model{Account: Account{
+				Name: "Fixture", SignedIn: signedIn, OnOpen: noop,
+				OnSignIn: noop, OnSignOut: noop,
+				OnMenuOpen: func() { refreshes++ },
+			}}, false)
+		})
+	}, 280, 160)
+	if err := tt.Click("Fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if refreshes != 1 {
+		t.Fatalf("menu-open refreshes=%d, want 1", refreshes)
+	}
+	items := tt.Menu()
+	if !slices.Contains(items, i18n.T(i18n.KeySettingsAccountSignIn)) || slices.Contains(items, i18n.T(i18n.KeySettingsAccountSignOut)) {
+		t.Fatalf("initial stale menu=%q, want sign-in only", items)
+	}
+
+	signedIn = true
+	tt.Frame()
+	items = tt.Menu()
+	if slices.Contains(items, i18n.T(i18n.KeySettingsAccountSignIn)) || !slices.Contains(items, i18n.T(i18n.KeySettingsAccountSignOut)) {
+		t.Fatalf("refreshed open menu=%q, want sign-out and no sign-in", items)
+	}
+	tt.Frame()
+	if refreshes != 1 {
+		t.Fatalf("live menu rebuilt the open callback: refreshes=%d, want 1", refreshes)
+	}
+
+	tt.CloseMenu()
+	tt.Frame()
+	if err := tt.Click("Fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if refreshes != 2 {
+		t.Fatalf("reopened menu refreshes=%d, want 2", refreshes)
+	}
+}
+
+func TestConnectionTriggerMenuGatesSignOutOnSignedIn(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+	noop := func() {}
+	for _, signedIn := range []bool{false, true} {
+		name := "signed-out"
+		if signedIn {
+			name = "signed-in"
+		}
+		t.Run(name, func(t *testing.T) {
+			tt := ui.NewTester(func(c *ui.Context) {
+				settingsConnectionTrigger(c, Model{
+					OnOpenSettings: noop,
+					Account:        Account{SignedIn: signedIn, OnSignOut: noop},
+				}, false)
+			}, 280, 120)
+			if err := tt.Click(i18n.T(i18n.KeySettingsAccountSeat)); err != nil {
+				t.Fatal(err)
+			}
+			hasSignOut := slices.Contains(tt.Menu(), i18n.T(i18n.KeySettingsAccountSignOut))
+			if hasSignOut != signedIn {
+				t.Fatalf("menu=%q signedIn=%v: sign-out presence %v", tt.Menu(), signedIn, hasSignOut)
+			}
+		})
+	}
+}

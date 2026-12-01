@@ -2,6 +2,7 @@ package settings
 
 import (
 	"whaleisle/internal/accountlogin"
+	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -10,7 +11,7 @@ import (
 )
 
 func AccountSignInDialog(c *ui.Context, a *AccountAccess, visible bool, onClose, onAPIKey func()) {
-	if !visible || a == nil || a.Status == "credential-stored" {
+	if !visible || a == nil || usagestore.AccountStatusSignedIn(a.Status) {
 		return
 	}
 	active := a.SignInBusy || accountlogin.Active(a.AttemptPhase)
