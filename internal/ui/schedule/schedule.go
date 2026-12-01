@@ -74,7 +74,7 @@ func View(c *ui.Context, m Model) {
 	if m.Store == nil {
 		return
 	}
-	snap := m.Store.Snapshot().Value
+	snap := m.Store.Published().Value
 	t := design.For(c)
 	root := ui.Column(c).Key("schedule-standalone").Grow(1).FillWidth().MinHeight(0).MinWidth(0)
 	epoch := trackStoreEpoch(root, m.Store)

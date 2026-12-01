@@ -148,4 +148,6 @@ var windowsScheduleZones = map[string]string{
 	"Tonga Standard Time":             "Pacific/Tongatapu",
 }
 
-func windowsScheduleZone(key string) string { return windowsScheduleZones[key] }
+// WindowsTimeZone maps a Windows registry time zone key name to its CLDR
+// territory-001 IANA time zone name.
+func WindowsTimeZone(key string) string { return windowsScheduleZones[key] }

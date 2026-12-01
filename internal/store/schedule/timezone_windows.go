@@ -37,5 +37,5 @@ func platformScheduleZone() string {
 	if zone.DynamicDaylightTimeDisabled != 0 && zone.StandardDate.Month != 0 {
 		return ""
 	}
-	return windowsScheduleZone(syscall.UTF16ToString(zone.TimeZoneKeyName[:]))
+	return WindowsTimeZone(syscall.UTF16ToString(zone.TimeZoneKeyName[:]))
 }
