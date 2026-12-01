@@ -3,12 +3,14 @@ package chat
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/desktop/openui"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
@@ -17,9 +19,7 @@ import (
 )
 
 func resetWhalePanelsForTest() {
-	whalePanels.Lock()
-	whalePanels.values = map[string]*whalePanelState{}
-	whalePanels.Unlock()
+	openui.DefaultPanels.Reset()
 }
 
 func TestWhalePanelRenderAndButtonsNeverBlockOnSlowDiskIO(t *testing.T) {
@@ -51,15 +51,14 @@ func TestWhalePanelRenderAndButtonsNeverBlockOnSlowDiskIO(t *testing.T) {
 
 	readStarted := make(chan struct{})
 	readRelease := make(chan struct{})
-	oldRead := whalePanelReadFileFn
-	whalePanelReadFileFn = func(path string) ([]byte, error) {
-		if path == seed.Path {
+	restoreRead := openui.SetPanelIOHooks(func(path string) ([]byte, error) {
+		if path == seed.Path() {
 			close(readStarted)
 			<-readRelease
 		}
-		return oldRead(path)
-	}
-	t.Cleanup(func() { whalePanelReadFileFn = oldRead })
+		return os.ReadFile(path)
+	}, nil)
+	t.Cleanup(restoreRead)
 
 	// First UI render must return immediately without blocking on initial os.ReadFile.
 	rendered := make(chan *ui.Tester, 1)
@@ -98,24 +97,21 @@ func TestWhalePanelRenderAndButtonsNeverBlockOnSlowDiskIO(t *testing.T) {
 	}
 
 	p := whalePanelFor(m)
-	p.mu.Lock()
-	p.debounce = time.Millisecond
-	p.mu.Unlock()
+	p.SetDebounce(time.Millisecond)
 
 	// Block disk writes and inject a write failure to verify non-blocking collapse
 	// toggle + asynchronous rollback with Invalidate().
 	writeStarted := make(chan struct{}, 4)
 	writeRelease := make(chan struct{})
-	oldWrite := whalePanelWriteFileFn
-	whalePanelWriteFileFn = func(path string, raw []byte) error {
+	restoreWrite := openui.SetPanelIOHooks(nil, func(path string, raw []byte) error {
 		select {
 		case writeStarted <- struct{}{}:
 		default:
 		}
 		<-writeRelease
 		return errors.New("simulated disk failure")
-	}
-	t.Cleanup(func() { whalePanelWriteFileFn = oldWrite })
+	})
+	t.Cleanup(restoreWrite)
 
 	clickDone := make(chan error, 1)
 	go func() {
@@ -130,9 +126,7 @@ func TestWhalePanelRenderAndButtonsNeverBlockOnSlowDiskIO(t *testing.T) {
 		t.Fatal("collapse toggle click blocked on disk write")
 	}
 
-	p.mu.Lock()
-	collapsedOptimistic := p.Collapsed
-	p.mu.Unlock()
+	collapsedOptimistic := p.View().Collapsed
 	if !collapsedOptimistic {
 		t.Fatal("expected optimistic collapsed=true immediately after UI click")
 	}
@@ -148,21 +142,16 @@ func TestWhalePanelRenderAndButtonsNeverBlockOnSlowDiskIO(t *testing.T) {
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		p.mu.Lock()
-		errText := p.Err
-		collapsed := p.Collapsed
-		p.mu.Unlock()
-		if errText != "" && !collapsed {
+		v := p.View()
+		if v.Err != "" && !v.Collapsed {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	p.mu.Lock()
-	gotCollapsed, gotErr := p.Collapsed, p.Err
-	p.mu.Unlock()
-	if gotCollapsed || gotErr == "" {
-		t.Fatalf("expected rollback on async write failure, got collapsed=%v err=%q", gotCollapsed, gotErr)
+	finalView := p.View()
+	if finalView.Collapsed || finalView.Err == "" {
+		t.Fatalf("expected rollback on async write failure, got collapsed=%v err=%q", finalView.Collapsed, finalView.Err)
 	}
 }
 
@@ -179,9 +168,8 @@ func TestWhalePanelDebounceDedupSerialAndGenerationOrdering(t *testing.T) {
 	var active atomic.Int32
 	var maxActive atomic.Int32
 
-	p.mu.Lock()
-	p.debounce = 30 * time.Millisecond
-	p.writeFile = func(path string, raw []byte) error {
+	p.SetDebounce(30 * time.Millisecond)
+	p.SetWriteFile(func(path string, raw []byte) error {
 		cur := active.Add(1)
 		for {
 			prev := maxActive.Load()
@@ -191,9 +179,8 @@ func TestWhalePanelDebounceDedupSerialAndGenerationOrdering(t *testing.T) {
 		}
 		defer active.Add(-1)
 		writes.Add(1)
-		return writeWhalePanelFile(path, raw)
-	}
-	p.mu.Unlock()
+		return openui.WritePanelFile(path, raw)
+	})
 
 	// Burst 5 updates inside debounce window: must coalesce into 1 disk write.
 	for i := 1; i <= 5; i++ {
@@ -207,10 +194,7 @@ func TestWhalePanelDebounceDedupSerialAndGenerationOrdering(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		p.mu.Lock()
-		done := p.persistedSeq == p.persistSeq && !p.persistWorkerStarted
-		p.mu.Unlock()
-		if done {
+		if p.PersistIdle() {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -225,8 +209,8 @@ func TestWhalePanelDebounceDedupSerialAndGenerationOrdering(t *testing.T) {
 	// Double collapse toggle within debounce returns to identical persisted JSON:
 	// dedup must avoid an unnecessary disk write.
 	beforeDedup := writes.Load()
-	p.toggleCollapsed()
-	p.toggleCollapsed()
+	p.ToggleCollapsed()
+	p.ToggleCollapsed()
 	if err := p.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -239,18 +223,16 @@ func TestWhalePanelDebounceDedupSerialAndGenerationOrdering(t *testing.T) {
 	firstWriteStarted := make(chan struct{})
 	firstWriteRelease := make(chan struct{})
 	var seqWrites atomic.Int32
-	p.mu.Lock()
-	p.debounce = time.Millisecond
-	p.writeFile = func(path string, raw []byte) error {
+	p.SetDebounce(time.Millisecond)
+	p.SetWriteFile(func(path string, raw []byte) error {
 		n := seqWrites.Add(1)
 		if n == 1 {
 			close(firstWriteStarted)
 			<-firstWriteRelease
 			return errors.New("stale generation transient error")
 		}
-		return writeWhalePanelFile(path, raw)
-	}
-	p.mu.Unlock()
+		return openui.WritePanelFile(path, raw)
+	})
 
 	staleOp := json.RawMessage(`{"append":false,"spec":{"title":"GenOld","items":[{"type":"text","content":"old"}]}}`)
 	if err := p.Publish("gen", [3]float64{10, 0, 0}, staleOp); err != nil {
@@ -272,10 +254,9 @@ func TestWhalePanelDebounceDedupSerialAndGenerationOrdering(t *testing.T) {
 	if err := p.Flush(); err != nil {
 		t.Fatalf("expected newer generation persist to succeed after stale failure, got %v", err)
 	}
-	p.mu.Lock()
-	snap := string(p.Snapshot)
-	errText := p.Err
-	p.mu.Unlock()
+	v := p.View()
+	snap := string(v.Snapshot)
+	errText := v.Err
 	if errText != "" || snap == "" || !json.Valid([]byte(snap)) {
 		t.Fatalf("unexpected state after newer gen flush: snap=%q err=%q", snap, errText)
 	}
