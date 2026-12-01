@@ -19,6 +19,13 @@ func TestSnapshotSharedWhenUnchanged(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("unchanged Snapshot allocs = %v", allocs)
 	}
+	if p := s.Published(); p != a {
+		t.Fatal("Published must return the same published version as Snapshot")
+	}
+	pubAllocs := testing.AllocsPerRun(100, func() { _ = s.Published() })
+	if pubAllocs != 0 {
+		t.Fatalf("unchanged Published allocs = %v", pubAllocs)
+	}
 }
 
 func TestWritePublishesNewRevision(t *testing.T) {

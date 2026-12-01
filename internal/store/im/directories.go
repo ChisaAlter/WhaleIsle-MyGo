@@ -10,10 +10,9 @@ import (
 
 // DirectoryBrowseResult holds the outcome of StartDirectoryBrowse.
 type DirectoryBrowseResult struct {
-	Listing        *api.DirectoryListing
-	Picked         string
-	NativeFallback bool
-	Err            error
+	Listing *api.DirectoryListing
+	Picked  string
+	Err     error
 }
 
 // StartDirectoryBrowse queries the Host directory picker asynchronously with a
@@ -28,20 +27,16 @@ func (s *Store) StartDirectoryBrowse(path string, onDone func(DirectoryBrowseRes
 		defer cancel()
 		listing, err := s.ListDirectories(ctx, path)
 		picked := ""
-		nativeFallback := false
 		if err != nil && strings.Contains(err.Error(), "directory-picker-unavailable") {
-			nativeFallback = true
 			picked, err = s.PickDirectory(ctx)
-		}
-		if err != nil && path != "" && strings.Contains(err.Error(), "directory-unreadable") {
+		} else if err != nil && path != "" && strings.Contains(err.Error(), "directory-unreadable") {
 			listing, err = s.ListDirectories(ctx, "")
 		}
 		res := DirectoryBrowseResult{
-			Picked:         picked,
-			NativeFallback: nativeFallback,
-			Err:            err,
+			Picked: picked,
+			Err:    err,
 		}
-		if err == nil && picked == "" && !nativeFallback {
+		if err == nil && picked == "" && (listing.Path != "" || len(listing.Entries) > 0 || len(listing.Crumbs) > 0) {
 			res.Listing = &listing
 		}
 		if onDone != nil {

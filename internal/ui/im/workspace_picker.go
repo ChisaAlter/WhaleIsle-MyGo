@@ -59,10 +59,10 @@ func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bo
 				state.open = false
 				state.confirm = res.Picked
 				m.Store.Onboarding.EditWorkspace(v.Scope, b.BotID, res.Picked)
-			} else if res.NativeFallback {
-				state.open = false
-			} else {
+			} else if res.Listing != nil {
 				state.listing = res.Listing
+			} else {
+				state.open = false
 			}
 			services.Invalidate()
 		})
