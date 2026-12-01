@@ -89,7 +89,11 @@ O(消息总数) 降为 O(1)，同时覆盖会话切换、重连换代、尾消�
 
 ### 后续阶段路线
 
-- **H1 阶段（独立 PR）**：删除 3 个 `Question*Ptr` 逃生门与 `answerDraft` 影子字段（迁移 8 个单测），
+- **H1 阶段（已合入，PR #198）**：删除 3 个 `Question*Ptr` 逃生门与 `answerDraft` 影子字段（迁移 8 个单测），
   纯读方法改 `s.mu.Unlock()`，建立覆盖全部草稿/翻页/显隐/历史/恢复状态的版本推进并统一调 `s.fire()`。
-- **H6 阶段 3（依赖 H1）**：拆分 `draftSession` 静态结构与版本化快照缓存、将 `PendingStatuses` 纳入
-  `s.pub`、修正 `projected_questions.go:111,146` 严格去重并将每帧同步与 `SyncNextPrompt` RPC 生命周期迁出绘制路径。
+- **H6 阶段 3（已落地）**：
+  1. `draftSession` 静态题面结构拆分（`internal/store/interaction/questions.go`）：`newDraftSession` 一次性预计算 `planReview` 与 `staticRows`（含 `OptionLabels`/`OptionDescriptions`/`Recommended` 正则判定），`cardViewAt` 仅叠加草稿选中/输入/跳过状态与活时钟。
+  2. `SnapshotForAgent` 版本化不可变缓存（`internal/store/interaction/store.go`）：以 `s.Snapshot().Rev` 为版本键缓存每会话不可变 `ViewState`；稳态帧 O(1) 命中零重过滤、零历史深拷贝，仅对活跃倒计时卡片叠加 `ds.wait.view(time.Now())`；暴露 `PublishedRevision()`、`AgentProjectionBuilds()`、`ProjectedQuestionParses()` 观测指标。
+  3. `PendingStatuses` 纳入 `s.pub`（`store.go` / `sidebar_status.go`）：发布不可变 `pendingStatuses`，`PendingStatuses()` 变为 O(1) 零锁零分配读取；`ProjectedSidebarStatus` 在无忽略集合时直接复用 `projectedStatusMemo`；`frame.sidebarPendingStatuses` 按 `(session.QuestionProjectionRevision(), interaction.PublishedRevision())` 缓存。
+  4. `SyncProjectedQuestionSnapshot` / `SyncApprovalCalls` / `SyncQuestionHistory` 严格去重并事件驱动化（`projected_questions.go` / `approval_context.go` / `question_history.go` / `frame/question_history.go` / `cmd/whaleisle/main.go`）：相同原始载荷跳过 `json.Unmarshal`（仅新 seq 推进水位并触发必要 reconcile），无变更快路径跳过 `unlockPublish()`；`cmd/whaleisle/main.go` 以 `runSessionInteractionProjectionLoop` 监听 `sessions.Changed()` 与 `inter.Changed()` 在绘制路径外驱动同步，帧路径 `SyncSessionInteractions` 按水位 O(1) 命中。
+  5. `SyncNextPrompt` RPC 生命周期迁出绘制路径（`internal/store/session/next_prompt.go` / `frame.go` / `cmd/whaleisle/main.go`）：拆分为零锁零分配的 `NextPromptSnapshot()`、边沿触发 `SetNextPromptEligible(bool)` 与 store 侧事件循环 `RunNextPromptLoop(ctx)`（随 Host 生成周期在 `syncDialogue` 启动与退出），绘制路径不再触发或取消异步 RPC。

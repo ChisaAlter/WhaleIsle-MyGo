@@ -8,6 +8,78 @@ import (
 	"whaleisle/internal/store/session"
 )
 
+type sessionInteractionPair struct {
+	sessions     *session.Store
+	interactions *interaction.Store
+}
+
+type sessionInteractionSyncKey struct {
+	selectedID        string
+	historyKey        session.ProjectionKey
+	questionProjRev   uint64
+	interactionPubRev uint64
+}
+
+var sessionInteractionSyncMemo struct {
+	sync.Mutex
+	byPair map[sessionInteractionPair]sessionInteractionSyncKey
+}
+
+// SyncSessionInteractions reconciles the selected session's Host question
+// projection, approval call context, and question history into the interaction
+// store. Calls whose (selected session, history projection, question projection
+// revision, interaction published revision) match the already-synced watermark
+// return in O(1) without touching either store's lock.
+func SyncSessionInteractions(sessions *session.Store, interactions *interaction.Store, snap session.ViewState) {
+	if sessions == nil || interactions == nil {
+		return
+	}
+	histKey := snap.HistoryProjectionKey()
+	qProjRev := sessions.QuestionProjectionRevision()
+	interRev := interactions.PublishedRevision()
+	pair := sessionInteractionPair{sessions: sessions, interactions: interactions}
+	if histKey.Valid() {
+		key := sessionInteractionSyncKey{
+			selectedID:        snap.SelectedID,
+			historyKey:        histKey,
+			questionProjRev:   qProjRev,
+			interactionPubRev: interRev,
+		}
+		sessionInteractionSyncMemo.Lock()
+		if last, ok := sessionInteractionSyncMemo.byPair[pair]; ok && last == key {
+			sessionInteractionSyncMemo.Unlock()
+			return
+		}
+		sessionInteractionSyncMemo.Unlock()
+	}
+
+	interactions.SyncProjectedQuestionSnapshot(
+		snap.SelectedID,
+		snap.QuestionProjection.Questions,
+		snap.QuestionProjection.Inbox,
+		snap.QuestionProjection.QuestionsSeq,
+		snap.QuestionProjection.InboxSeq,
+		snap.QuestionProjection.QueueSeen,
+		sessions.QuestionQueueObservation,
+	)
+	syncQuestionHistory(interactions, snap)
+
+	if histKey.Valid() {
+		afterKey := sessionInteractionSyncKey{
+			selectedID:        snap.SelectedID,
+			historyKey:        histKey,
+			questionProjRev:   qProjRev,
+			interactionPubRev: interactions.PublishedRevision(),
+		}
+		sessionInteractionSyncMemo.Lock()
+		if sessionInteractionSyncMemo.byPair == nil || len(sessionInteractionSyncMemo.byPair) >= 32 {
+			sessionInteractionSyncMemo.byPair = make(map[sessionInteractionPair]sessionInteractionSyncKey)
+		}
+		sessionInteractionSyncMemo.byPair[pair] = afterKey
+		sessionInteractionSyncMemo.Unlock()
+	}
+}
+
 var questionHistoryRawsMemo struct {
 	sync.Mutex
 	key             session.ProjectionKey

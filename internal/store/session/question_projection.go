@@ -159,6 +159,7 @@ func (s *Store) applyQuestionFaceLocked(id, key string, raw json.RawMessage, seq
 			if seq != p.QuestionsSeq {
 				p.QuestionsSeq = seq
 				s.questionProjections[id] = p
+				s.questionProjectionRev.Add(1)
 			}
 			return
 		}
@@ -171,6 +172,7 @@ func (s *Store) applyQuestionFaceLocked(id, key string, raw json.RawMessage, seq
 			if seq != p.InboxSeq {
 				p.InboxSeq = seq
 				s.questionProjections[id] = p
+				s.questionProjectionRev.Add(1)
 			}
 			return
 		}
@@ -188,6 +190,7 @@ func (s *Store) applyQuestionFaceLocked(id, key string, raw json.RawMessage, seq
 	}
 	p.pruneQueueSeen()
 	s.questionProjections[id] = p
+	s.questionProjectionRev.Add(1)
 	s.invalidateViewLocked()
 }
 

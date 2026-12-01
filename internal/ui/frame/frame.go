@@ -528,8 +528,7 @@ func View(c *ui.Context, m Model) {
 		m.FileTabs.SyncPlanSession(snap.SelectedID)
 	}
 	if m.Interactions != nil {
-		m.Interactions.SyncProjectedQuestionSnapshot(snap.SelectedID, snap.QuestionProjection.Questions, snap.QuestionProjection.Inbox, snap.QuestionProjection.QuestionsSeq, snap.QuestionProjection.InboxSeq, snap.QuestionProjection.QueueSeen, m.Store.QuestionQueueObservation)
-		syncQuestionHistory(m.Interactions, snap)
+		SyncSessionInteractions(m.Store, m.Interactions, snap)
 	}
 	if m.Sizes == nil {
 		fallback := DefaultLayout()
@@ -992,7 +991,8 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 						(m.ImageLightboxPath != nil && strings.TrimSpace(*m.ImageLightboxPath) != "") ||
 						snap.ArchiveConfirmation != nil ||
 						(m.FeedbackCommentMsgID != nil && strings.TrimSpace(*m.FeedbackCommentMsgID) != "")
-					nextPrompt := m.Store.SyncNextPrompt(context.Background(), !viewHasPendingStop(rawInteractionSnapshot) && composer.NextPromptEligible(snap, m.ComposerState, m.ConversationPreferences.NextPrompt, hero))
+					m.Store.SetNextPromptEligible(!viewHasPendingStop(rawInteractionSnapshot) && composer.NextPromptEligible(snap, m.ComposerState, m.ConversationPreferences.NextPrompt, hero))
+					nextPrompt := m.Store.NextPromptSnapshot()
 					if !hero {
 						// Electron TodoPanel: todos-only dock above composer (not PlanBoard).
 						chat.TodoPanelView(c, chat.TodoPanelModel{

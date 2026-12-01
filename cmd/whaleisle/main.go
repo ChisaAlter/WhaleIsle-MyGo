@@ -1825,6 +1825,10 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		s.bindQuestionDraftRecovery(inter)
 	}
 	go s.runDSH(ctx, startupGen, client, mux, inter)
+	go sessions.RunNextPromptLoop(ctx)
+	if inter != nil {
+		go runSessionInteractionProjectionLoop(ctx, sessions, inter)
+	}
 	// The proactive runner is Tier C: bound here only once its group ran;
 	// before that the Tier C job binds the then-current client itself.
 	if s.proactiveReady() {
@@ -1845,6 +1849,26 @@ func (s *mainState) stopDSH() {
 	s.dshMu.Unlock()
 	retireStaleInlineVisualPages()
 	closeAccountPlatformLease(lease)
+}
+
+// runSessionInteractionProjectionLoop pushes session transcript and
+// question-projection updates into the interaction store on store-change
+// events, outside the immediate-mode frame draw path.
+func runSessionInteractionProjectionLoop(ctx context.Context, sessions *session.Store, inter *interaction.Store) {
+	if sessions == nil || inter == nil {
+		return
+	}
+	for {
+		sessChanged := sessions.Changed()
+		interChanged := inter.Changed()
+		frame.SyncSessionInteractions(sessions, inter, sessions.Snapshot())
+		select {
+		case <-ctx.Done():
+			return
+		case <-sessChanged:
+		case <-interChanged:
+		}
+	}
 }
 
 func (s *mainState) stopDSHLocked() *accountPlatformLease {
@@ -3395,7 +3419,7 @@ func mainView(c *ui.Context) {
 	nextPromptRendered := false
 	defer func() {
 		if !nextPromptRendered && sessions != nil {
-			sessions.SyncNextPrompt(state.lifecycleContext(), false)
+			sessions.SetNextPromptEligible(false)
 			sessions.UnmountNativeJobs()
 		}
 	}()

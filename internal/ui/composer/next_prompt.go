@@ -43,7 +43,7 @@ func NextPromptEligible(snapshot session.ViewState, draft *DraftState, enabled, 
 }
 
 func nextPromptVisible(m Model) bool {
-	if m.NextPrompt.Text == "" || m.Inert || m.Disabled || composerParentOffline(m) || m.Editing || m.StopBlocked || m.stopSuggestionsOpen || !NextPromptEligible(m.Snapshot, m.State, true, m.Hero) {
+	if m.NextPrompt.Text == "" || (m.NextPrompt.SessionID != "" && m.NextPrompt.SessionID != m.Snapshot.SelectedID) || m.Inert || m.Disabled || composerParentOffline(m) || m.Editing || m.StopBlocked || m.stopSuggestionsOpen || !NextPromptEligible(m.Snapshot, m.State, true, m.Hero) {
 		return false
 	}
 	if m.TextInput != nil {

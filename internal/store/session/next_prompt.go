@@ -33,19 +33,33 @@ type completedSeqMemoKey struct {
 }
 
 type nextPromptState struct {
-	request    *nextPromptRequest
-	hasRequest atomic.Bool
-	accepted   map[string]float64
+	request     *nextPromptRequest
+	hasRequest  atomic.Bool
+	eligible    atomic.Bool
+	loopRunning atomic.Bool
+	wake        chan struct{}
+	published   atomic.Pointer[NextPromptSuggestion]
+	accepted    map[string]float64
 	// completedSeqMemo caches the latest turn/end scan keyed by session,
 	// follow generation, history revision, and tail message identity so
-	// per-frame SyncNextPrompt stays O(1) unless the transcript actually changes.
+	// reconciliations stay O(1) unless the transcript actually changes.
 	completedSeqMemo      float64
 	completedSeqMemoKey   completedSeqMemoKey
 	completedSeqMemoValid bool
 }
 
+func (s *Store) publishNextPromptLocked(sugg NextPromptSuggestion) {
+	if sugg.Text == "" {
+		s.nextPrompt.published.Store(nil)
+		return
+	}
+	cp := sugg
+	s.nextPrompt.published.Store(&cp)
+}
+
 func (s *Store) clearNextPromptLocked() {
 	s.nextPrompt.completedSeqMemoValid = false
+	s.nextPrompt.published.Store(nil)
 	if s.nextPrompt.request == nil {
 		// Nothing to clear: the empty-state call runs while the transcript is not
 		// shown, and advancing the revision there rebuilt every following frame.
@@ -55,6 +69,67 @@ func (s *Store) clearNextPromptLocked() {
 	s.nextPrompt.request.cancel()
 	s.nextPrompt.request = nil
 	s.nextPrompt.hasRequest.Store(false)
+}
+
+// NextPromptSnapshot returns the latest published next-prompt suggestion in
+// O(1) without locking or triggering/cancelling any RPC. Callers on the UI
+// draw path read this snapshot instead of driving request lifecycles inline.
+func (s *Store) NextPromptSnapshot() NextPromptSuggestion {
+	if p := s.nextPrompt.published.Load(); p != nil {
+		return *p
+	}
+	return NextPromptSuggestion{}
+}
+
+// SetNextPromptEligible updates whether the visible composer surface is
+// eligible to display a next-prompt suggestion. Steady frames with unchanged
+// eligibility perform a single atomic check and never start or cancel RPCs
+// inline; edges wake the store-side RunNextPromptLoop.
+func (s *Store) SetNextPromptEligible(eligible bool) {
+	if s.nextPrompt.eligible.Swap(eligible) == eligible {
+		return
+	}
+	if !eligible {
+		// Clear the published suggestion immediately so a newly ineligible
+		// composer never flashes a stale suggestion before the loop cancels it.
+		s.nextPrompt.published.Store(nil)
+	}
+	if wake := s.nextPrompt.wake; wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// RunNextPromptLoop owns the asynchronous conversation.next-prompt RPC
+// lifecycle outside the UI draw path. It reacts to store mutations (Changed)
+// and composer eligibility edges (SetNextPromptEligible), and cancels any
+// in-flight request when ctx ends.
+func (s *Store) RunNextPromptLoop(ctx context.Context) {
+	s.mu.Lock()
+	if s.nextPrompt.wake == nil {
+		s.nextPrompt.wake = make(chan struct{}, 1)
+	}
+	wake := s.nextPrompt.wake
+	s.mu.Unlock()
+
+	s.nextPrompt.loopRunning.Store(true)
+	defer func() {
+		s.nextPrompt.loopRunning.Store(false)
+		s.reconcileNextPrompt(context.Background(), false)
+	}()
+
+	for {
+		changed := s.Changed()
+		s.reconcileNextPrompt(ctx, s.nextPrompt.eligible.Load())
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		case <-changed:
+		}
+	}
 }
 
 func (s *Store) completedTurnEndSeqKeyLocked() completedSeqMemoKey {
@@ -93,7 +168,13 @@ func (s *Store) completedTurnEndSeqLocked() (float64, completedSeqMemoKey) {
 // SyncNextPrompt tracks the same empty, idle composer lifetime as InputBar.
 // An accepted suggestion stays consumed for its completed turn.
 func (s *Store) SyncNextPrompt(ctx context.Context, eligible bool) NextPromptSuggestion {
+	s.nextPrompt.eligible.Store(eligible)
+	return s.reconcileNextPrompt(ctx, eligible)
+}
+
+func (s *Store) reconcileNextPrompt(ctx context.Context, eligible bool) NextPromptSuggestion {
 	if !eligible && !s.nextPrompt.hasRequest.Load() {
+		s.nextPrompt.published.Store(nil)
 		return NextPromptSuggestion{}
 	}
 	s.mu.Lock()
@@ -107,6 +188,7 @@ func (s *Store) SyncNextPrompt(ctx context.Context, eligible bool) NextPromptSug
 	current := s.nextPrompt.request
 	if current != nil && current.client == client && current.sessionID == id && current.generation == s.followGeneration && current.completedSeq == completedSeq {
 		result := current.result
+		s.publishNextPromptLocked(result)
 		s.mu.Unlock()
 		return result
 	}
@@ -130,6 +212,7 @@ func (s *Store) SyncNextPrompt(ctx context.Context, eligible bool) NextPromptSug
 			accepted, seen := s.nextPrompt.accepted[id]
 			if !seen || accepted != *result.Seq {
 				request.result = NextPromptSuggestion{SessionID: id, Turn: *result.Turn, Seq: *result.Seq, Text: *result.Text}
+				s.publishNextPromptLocked(request.result)
 			}
 		}
 		s.mu.Unlock()
@@ -151,6 +234,7 @@ func (s *Store) AcceptNextPrompt(suggestion NextPromptSuggestion) string {
 	}
 	s.nextPrompt.accepted[s.selectedID] = suggestion.Seq
 	request.result = NextPromptSuggestion{}
+	s.nextPrompt.published.Store(nil)
 	return suggestion.Text
 }
 

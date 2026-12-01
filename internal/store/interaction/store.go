@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/state"
@@ -59,39 +62,51 @@ type ViewState struct {
 	Banner             string
 	Pending            []Pending
 	QuestionCards      map[string]QuestionCardView
+	pendingStatuses    map[string]string
 	draftRev           uint64
+}
+
+type agentProjectionCacheEntry struct {
+	view         ViewState
+	runningWaits []string
 }
 
 // Store serializes waterfall handlers with the main-thread UI.
 type Store struct {
-	eventsDeliveryOwner *EventsDeliveryOwner
-	eventsDeliveries    map[string]*eventsDelivery
-	questionWriter      questionDraftWriter
-	questionStorage     questionDraftStorage
-	questionFocusFrame  bool
-	questionFocusScopes map[string]string
-	questionHistory     map[string]*questionHistoryState
-	questionRecovery    questionRecovery
-	mu                  sync.Mutex
-	notify              func()
-	client              *dsh.Client
-	mux                 *dsh.Mux
-	autoAllow           bool
-	banner              string
-	pending             []Pending
-	waiters             map[string]chan dsh.EventResultOutcome
-	waitDones           map[string]chan struct{}
-	dupDones            map[string]chan struct{}
-	activeWait          map[string]uint64
-	waitSeq             uint64
-	responses           map[string]dsh.EventResultOutcome
-	cancelled           map[string]bool
-	cancelledOrder      []string
-	questionDrafts      map[string]*draftSession
-	planReviewOpened    map[planReviewOpenKey]bool
-	waitCancels         map[string]context.CancelFunc
-	draftRev            uint64
-	pub                 state.Published[ViewState]
+	eventsDeliveryOwner         *EventsDeliveryOwner
+	eventsDeliveries            map[string]*eventsDelivery
+	questionWriter              questionDraftWriter
+	questionStorage             questionDraftStorage
+	questionFocusFrame          bool
+	questionFocusScopes         map[string]string
+	questionHistory             map[string]*questionHistoryState
+	questionRecovery            questionRecovery
+	mu                          sync.Mutex
+	notify                      func()
+	client                      *dsh.Client
+	mux                         *dsh.Mux
+	autoAllow                   bool
+	banner                      string
+	pending                     []Pending
+	waiters                     map[string]chan dsh.EventResultOutcome
+	waitDones                   map[string]chan struct{}
+	dupDones                    map[string]chan struct{}
+	activeWait                  map[string]uint64
+	waitSeq                     uint64
+	responses                   map[string]dsh.EventResultOutcome
+	cancelled                   map[string]bool
+	cancelledOrder              []string
+	questionDrafts              map[string]*draftSession
+	planReviewOpened            map[planReviewOpenKey]bool
+	waitCancels                 map[string]context.CancelFunc
+	draftRev                    uint64
+	reconcileRev                uint64
+	pub                         state.Published[ViewState]
+	agentCacheMu                sync.RWMutex
+	agentCacheRev               uint64
+	agentCache                  map[string]agentProjectionCacheEntry
+	agentProjectCount           atomic.Uint64
+	projectedQuestionParseCount atomic.Uint64
 }
 
 // New returns an interaction store with manual tool approval (Electron default).
@@ -154,6 +169,7 @@ func (s *Store) Detach() {
 	}
 	s.questionDrafts = make(map[string]*draftSession)
 	s.planReviewOpened = nil
+	s.reconcileRev++
 	s.unlockPublish()
 	s.fire()
 }
@@ -166,6 +182,25 @@ func (s *Store) bumpDraftRevLocked() {
 // navigation, visibility, history, wait-state, and recovery-status mutations.
 func (s *Store) DraftRevision() uint64 {
 	return s.Snapshot().Value.draftRev
+}
+
+// PublishedRevision returns the current published snapshot revision without
+// rebuilding or allocating any view structures.
+func (s *Store) PublishedRevision() uint64 {
+	return s.Snapshot().Rev
+}
+
+// AgentProjectionBuilds returns the cumulative number of per-agent projection
+// cache misses materialized by SnapshotForAgent. Steady frames hit the cache
+// and do not increment this counter.
+func (s *Store) AgentProjectionBuilds() uint64 {
+	return s.agentProjectCount.Load()
+}
+
+// ProjectedQuestionParses returns the cumulative number of JSON decodes
+// performed by SyncProjectedQuestions / SyncProjectedQuestionSnapshot.
+func (s *Store) ProjectedQuestionParses() uint64 {
+	return s.projectedQuestionParseCount.Load()
 }
 
 func (s *Store) markCancelledLocked(id string) {
@@ -222,7 +257,7 @@ func (s *Store) QuestionCards() map[string]QuestionCardView {
 // which the original domain ranks above other questions and approvals.
 func (s *Store) planReviewPendingLocked(eventID string) bool {
 	ds := s.questionDrafts[eventID]
-	return ds != nil && planReviewOf(ds.req.Questions) != nil
+	return ds != nil && ds.resolvedPlanReview() != nil
 }
 
 // pendingViewLocked is the pending list in display order. Original
@@ -259,6 +294,7 @@ func (s *Store) unlockPublish() {
 		AutoAllow:          s.autoAllow,
 		Banner:             s.banner,
 		Pending:            s.pendingViewLocked(),
+		pendingStatuses:    s.pendingStatusesLocked(),
 		draftRev:           s.draftRev,
 	}
 	if v := s.pub.Load(); v == nil || !viewEqual(&v.Value, &next) {
@@ -269,7 +305,7 @@ func (s *Store) unlockPublish() {
 
 func viewEqual(a, b *ViewState) bool {
 	return a.draftRev == b.draftRev && a.QuestionDraftError == b.QuestionDraftError && a.AutoAllow == b.AutoAllow &&
-		a.Banner == b.Banner && slices.Equal(a.Pending, b.Pending)
+		a.Banner == b.Banner && slices.Equal(a.Pending, b.Pending) && maps.Equal(a.pendingStatuses, b.pendingStatuses)
 }
 
 // SetAutoAllow toggles immediate allow for tool approvals.
@@ -563,22 +599,51 @@ func (s *Store) Retry(eventID string) {
 }
 
 // SnapshotForAgent prevents a request from appearing in another conversation.
-// Pending comes from the published version; the agent's question cards,
-// recovery status and history are read live, as before.
+// Per-agent projections are cached per published store revision so steady
+// frames hit in O(1) without refiltering pending requests, rebuilding static
+// question cards, or deep-copying history; only actively ticking wait clocks
+// are overlaid from live state.
 func (s *Store) SnapshotForAgent(agentID string) ViewState {
-	snap := s.Snapshot().Value
+	pubVer := s.Snapshot()
+	rev := pubVer.Rev
+	s.agentCacheMu.RLock()
+	if s.agentCacheRev == rev {
+		if entry, ok := s.agentCache[agentID]; ok {
+			s.agentCacheMu.RUnlock()
+			if len(entry.runningWaits) == 0 {
+				return entry.view
+			}
+			return s.overlayRunningWaits(entry.view, entry.runningWaits)
+		}
+	}
+	s.agentCacheMu.RUnlock()
+
+	now := time.Now()
+	s.mu.Lock()
+	pubVer = s.pub.Load()
+	rev = pubVer.Rev
+	snap := pubVer.Value
 	var pending []Pending
-	for _, p := range snap.Pending {
-		if p.AgentID == agentID && agentID != "" {
-			pending = append(pending, p)
+	if agentID != "" {
+		for _, p := range snap.Pending {
+			if p.AgentID == agentID {
+				pending = append(pending, p)
+			}
 		}
 	}
 	snap.Pending = pending
-	cards := make(map[string]QuestionCardView)
-	s.mu.Lock()
-	for _, p := range pending {
-		if ds := s.questionDrafts[p.EventID]; ds != nil {
-			cards[p.EventID] = ds.cardView(p.EventID)
+	var cards map[string]QuestionCardView
+	var runningWaits []string
+	if len(pending) > 0 {
+		cards = make(map[string]QuestionCardView, len(pending))
+		for _, p := range pending {
+			if ds := s.questionDrafts[p.EventID]; ds != nil {
+				card, running := ds.cardViewAt(p.EventID, now)
+				cards[p.EventID] = card
+				if running {
+					runningWaits = append(runningWaits, p.EventID)
+				}
+			}
 		}
 	}
 	snap.QuestionCards = cards
@@ -587,13 +652,44 @@ func (s *Store) SnapshotForAgent(agentID string) ViewState {
 	}
 	snap.QuestionHistory = s.questionHistorySnapshotLocked(agentID)
 	s.mu.Unlock()
+
+	s.agentProjectCount.Add(1)
+	s.agentCacheMu.Lock()
+	if cur := s.pub.Load(); cur != nil && cur.Rev == rev {
+		if s.agentCacheRev != rev || s.agentCache == nil {
+			s.agentCache = make(map[string]agentProjectionCacheEntry)
+			s.agentCacheRev = rev
+		}
+		s.agentCache[agentID] = agentProjectionCacheEntry{view: snap, runningWaits: runningWaits}
+	}
+	s.agentCacheMu.Unlock()
 	return snap
+}
+
+func (s *Store) overlayRunningWaits(base ViewState, waitIDs []string) ViewState {
+	now := time.Now()
+	cards := maps.Clone(base.QuestionCards)
+	s.mu.Lock()
+	for _, id := range waitIDs {
+		card, ok := cards[id]
+		if !ok {
+			continue
+		}
+		if ds := s.questionDrafts[id]; ds != nil {
+			card.Wait = ds.wait.view(now)
+			cards[id] = card
+		}
+	}
+	s.mu.Unlock()
+	base.QuestionCards = cards
+	return base
 }
 
 func (s *Store) dropPending(eventID string) {
 	if eventID == "" {
 		return
 	}
+	s.reconcileRev++
 	s.rememberQuestionDraftLocked(eventID)
 	s.forgetEventsDeliveryLocked(eventID)
 	s.closeWaitDoneLocked(eventID)
@@ -942,6 +1038,7 @@ func (s *Store) handleUserQuestionsForDelivery(owner *EventsDeliveryOwner, wf ds
 	d, waitDone, tok := s.registerWaiterLocked(owner, wf.EventID, ch)
 	s.questionDrafts[wf.EventID] = s.liveQuestionDraftLocked(wf.AgentID, callID, req)
 	s.bumpDraftRevLocked()
+	s.reconcileRev++
 	waitCtx, cancelWait := context.WithCancel(context.Background())
 	s.waitCancels[wf.EventID] = cancelWait
 	s.pending = append(s.pending, Pending{

@@ -247,3 +247,102 @@ func TestNextPromptCompletedSeqMemoInvalidatesOnSessionSwitchTailChangeAndClear(
 	}
 	s.mu.Unlock()
 }
+
+func TestNextPromptEventDrivenLoopDecouplesDrawPathFromRPC(t *testing.T) {
+	s := New()
+	s.selectedID = "a"
+	s.historyReady = true
+	s.items = []Item{{SessionID: "a"}, {SessionID: "b"}}
+	s.messages = []Message{
+		{ID: "m1", EventType: "user/message", Seq: 1},
+		{ID: "m2", EventType: "turn/end", Seq: 2},
+	}
+	var calls atomic.Int32
+	s.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-loop.invalid"}, HTTP: &http.Client{Transport: composerRegressionTransport(func(r *http.Request) (*http.Response, error) {
+		n := calls.Add(1)
+		return composerRegressionReply(r, map[string]any{"turn": 1, "seq": n, "text": fmt.Sprintf("loop-%d", n)})
+	})}}
+
+	// Draw-path reads (NextPromptSnapshot) allocate nothing and never launch RPCs.
+	if got := s.NextPromptSnapshot(); got.Text != "" || calls.Load() != 0 {
+		t.Fatalf("unexpected initial snapshot=%+v calls=%d", got, calls.Load())
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _ = s.NextPromptSnapshot() }); allocs != 0 {
+		t.Fatalf("NextPromptSnapshot allocated %g per run, want 0", allocs)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		s.RunNextPromptLoop(ctx)
+	}()
+
+	awaitSuggestion := func(want string) NextPromptSuggestion {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if got := s.NextPromptSnapshot(); got.Text == want {
+				return got
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("NextPromptSnapshot did not reach %q (got=%+v calls=%d)", want, s.NextPromptSnapshot(), calls.Load())
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+
+	// Steady eligibility edges trigger exactly one RPC from the background loop.
+	for range 50 {
+		s.SetNextPromptEligible(true)
+	}
+	first := awaitSuggestion("loop-1")
+	if first.SessionID != "a" || calls.Load() != 1 {
+		t.Fatalf("first loop suggestion=%+v calls=%d", first, calls.Load())
+	}
+	for range 50 {
+		s.SetNextPromptEligible(true)
+		if got := s.NextPromptSnapshot(); got != first {
+			t.Fatalf("steady frame snapshot drifted: got=%+v want=%+v", got, first)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("steady-frame eligibility checks launched extra RPCs: calls=%d", calls.Load())
+	}
+
+	// Becoming ineligible clears the published snapshot immediately.
+	s.SetNextPromptEligible(false)
+	if got := s.NextPromptSnapshot(); got.Text != "" {
+		t.Fatalf("ineligible surface kept stale snapshot: %+v", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for s.nextPrompt.hasRequest.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("RunNextPromptLoop did not cancel in-flight request after SetNextPromptEligible(false)")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	// Re-enabling fetches a fresh suggestion; subsequent store-side transcript
+	// updates wake the loop via Changed() without another UI eligibility edge.
+	s.SetNextPromptEligible(true)
+	_ = awaitSuggestion("loop-2")
+	s.mu.Lock()
+	s.messages = append(s.messages, Message{ID: "m3", EventType: "turn/end", Seq: 7})
+	s.markHistoryDirtyLocked()
+	s.mu.Unlock()
+	_ = awaitSuggestion("loop-3")
+	if calls.Load() != 3 {
+		t.Fatalf("expected 3 total RPCs, got %d", calls.Load())
+	}
+
+	cancel()
+	select {
+	case <-loopDone:
+	case <-time.After(time.Second):
+		t.Fatal("RunNextPromptLoop did not exit on context cancellation")
+	}
+	if s.nextPrompt.hasRequest.Load() || s.NextPromptSnapshot().Text != "" {
+		t.Fatalf("RunNextPromptLoop left request active after exit: hasReq=%v snap=%+v", s.nextPrompt.hasRequest.Load(), s.NextPromptSnapshot())
+	}
+}

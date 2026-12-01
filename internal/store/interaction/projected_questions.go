@@ -1,10 +1,12 @@
 package interaction
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -59,6 +61,10 @@ type questionAgentProjection struct {
 	drafts                     map[string]*draftSession
 	questionsReady, inboxReady bool
 	questionsSeq, inboxSeq     float64
+	lastQuestionsRaw           json.RawMessage
+	lastInboxRaw               json.RawMessage
+	reconciled                 bool
+	reconciledAtRev            uint64
 	status                     string
 	queueObserved              map[string]uint64
 	queueReader                QuestionQueueReader
@@ -101,28 +107,42 @@ func (s *Store) syncProjectedQuestions(agentID string, questions, inbox json.Raw
 		return
 	}
 	s.mu.Lock()
-	defer s.unlockPublish()
 	p := s.questionAgentLocked(agentID)
+	observedChanged := false
 	if reader != nil {
 		p.queueReader = reader
-		p.queueObserved = cloneQuestionQueueObservations(observed)
+		if !maps.Equal(p.queueObserved, observed) {
+			p.queueObserved = cloneQuestionQueueObservations(observed)
+			observedChanged = true
+		}
 	}
 	hasSeq := len(sequences) == 2
+	questionsChanged := false
 	if len(questions) != 0 && (!hasSeq || !p.questionsReady || sequences[0] >= p.questionsSeq) {
-		var face struct {
-			Active  []projectedQuestion `json:"active"`
-			Settled []struct {
-				CallID string `json:"callId"`
-			} `json:"settled"`
-		}
-		if json.Unmarshal(questions, &face) == nil && face.Active != nil {
-			p.active, p.questionsReady = face.Active, true
-			if hasSeq {
+		if p.questionsReady && bytes.Equal(p.lastQuestionsRaw, questions) {
+			if hasSeq && sequences[0] > p.questionsSeq {
 				p.questionsSeq = sequences[0]
+				questionsChanged = true
 			}
-			p.settled = make(map[string]bool, len(face.Settled))
-			for _, row := range face.Settled {
-				p.settled[row.CallID] = true
+		} else {
+			s.projectedQuestionParseCount.Add(1)
+			var face struct {
+				Active  []projectedQuestion `json:"active"`
+				Settled []struct {
+					CallID string `json:"callId"`
+				} `json:"settled"`
+			}
+			if json.Unmarshal(questions, &face) == nil && face.Active != nil {
+				p.active, p.questionsReady = face.Active, true
+				if hasSeq {
+					p.questionsSeq = sequences[0]
+				}
+				p.lastQuestionsRaw = append(p.lastQuestionsRaw[:0], questions...)
+				p.settled = make(map[string]bool, len(face.Settled))
+				for _, row := range face.Settled {
+					p.settled[row.CallID] = true
+				}
+				questionsChanged = true
 			}
 		}
 	}
@@ -130,8 +150,20 @@ func (s *Store) syncProjectedQuestions(agentID string, questions, inbox json.Raw
 	if hasSeq {
 		inboxSeq = sequences[1]
 	}
-	applyProjectedQuestionInbox(p, inbox, inboxSeq, hasSeq)
+	inboxChanged, inboxParsed := applyProjectedQuestionInbox(p, inbox, inboxSeq, hasSeq)
+	if inboxParsed {
+		s.projectedQuestionParseCount.Add(1)
+	}
+	pubVer := s.pub.Load()
+	pubUpToDate := pubVer != nil && pubVer.Value.draftRev == s.draftRev
+	if !questionsChanged && !inboxChanged && !observedChanged && p.reconciled && p.reconciledAtRev == s.reconcileRev && pubUpToDate {
+		s.mu.Unlock()
+		return
+	}
 	s.reconcileProjectedQuestionsLocked(agentID)
+	p.reconciled = true
+	p.reconciledAtRev = s.reconcileRev
+	s.unlockPublish()
 }
 
 func cloneQuestionQueueObservations(in map[string]uint64) map[string]uint64 {
@@ -142,8 +174,16 @@ func cloneQuestionQueueObservations(in map[string]uint64) map[string]uint64 {
 	return out
 }
 
-func applyProjectedQuestionInbox(p *questionAgentProjection, inbox json.RawMessage, seq float64, hasSeq bool) {
+func applyProjectedQuestionInbox(p *questionAgentProjection, inbox json.RawMessage, seq float64, hasSeq bool) (changed bool, parsed bool) {
 	if len(inbox) != 0 && (!hasSeq || !p.inboxReady || seq >= p.inboxSeq) {
+		if p.inboxReady && bytes.Equal(p.lastInboxRaw, inbox) {
+			if hasSeq && seq > p.inboxSeq {
+				p.inboxSeq = seq
+				return true, false
+			}
+			return false, false
+		}
+		parsed = true
 		var lanes map[string]json.RawMessage
 		if json.Unmarshal(inbox, &lanes) == nil {
 			queued := make(map[string]bool)
@@ -175,9 +215,12 @@ func applyProjectedQuestionInbox(p *questionAgentProjection, inbox json.RawMessa
 				if hasSeq {
 					p.inboxSeq = seq
 				}
+				p.lastInboxRaw = append(p.lastInboxRaw[:0], inbox...)
+				return true, parsed
 			}
 		}
 	}
+	return false, parsed
 }
 
 func (s *Store) reconcileProjectedQuestionsLocked(agentID string) {
@@ -206,10 +249,11 @@ func (s *Store) reconcileProjectedQuestionsLocked(agentID string) {
 				p.submitted[row.CallID] = submission
 			} else if submission.queuedSeen || (p.questionsSeq > submission.asOfSeq && p.inboxSeq > submission.asOfSeq) {
 				delete(p.submitted, row.CallID)
+				s.reconcileRev++
 				if p.status != "" {
 					p.status = ""
-					s.bumpDraftRevLocked()
 				}
+				s.bumpDraftRevLocked()
 			} // A discarded queued reply becomes answerable again.
 		}
 		_, submitted := p.submitted[row.CallID]
@@ -220,12 +264,13 @@ func (s *Store) reconcileProjectedQuestionsLocked(agentID string) {
 	for callID := range p.submitted {
 		if !active[callID] || p.settled[callID] {
 			delete(p.submitted, callID)
+			s.reconcileRev++
 			// The queued notice describes a reply that has not been admitted, so
 			// it must not outlive the fence that made it true.
 			if p.status == "queued" {
 				p.status = ""
-				s.bumpDraftRevLocked()
 			}
+			s.bumpDraftRevLocked()
 		}
 	}
 	s.pruneQuestionDraftsLocked(agentID, active)
@@ -329,6 +374,7 @@ func (s *Store) resetQuestionRecoveryLocked() {
 	}
 	epoch := s.questionRecovery.epoch + 1
 	s.questionRecovery = questionRecovery{epoch: epoch}
+	s.reconcileRev++
 	if hadState {
 		s.bumpDraftRevLocked()
 	}
@@ -386,7 +432,9 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 	}
 	projection := s.questionAgentLocked(agentID)
 	if reader != nil {
-		applyProjectedQuestionInbox(projection, queueInbox, queueSeq, true)
+		if _, parsed := applyProjectedQuestionInbox(projection, queueInbox, queueSeq, true); parsed {
+			s.projectedQuestionParseCount.Add(1)
+		}
 		projection.queueObserved = cloneQuestionQueueObservations(queueObserved)
 	}
 	if projection.queued[callID] || projection.settled[callID] || projection.answered[callID] {
@@ -452,7 +500,9 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 			if queueClient != client {
 				err = fmt.Errorf("question projection owner expired")
 			} else {
-				applyProjectedQuestionInbox(projection, queueInbox, queueSeq, true)
+				if _, parsed := applyProjectedQuestionInbox(projection, queueInbox, queueSeq, true); parsed {
+					s.projectedQuestionParseCount.Add(1)
+				}
 				projection.queueObserved = cloneQuestionQueueObservations(queueObserved)
 				attempt.queuedSeen = attempt.queuedSeen || queueObserved[callID] > attempt.queueBaseline
 			}
@@ -472,7 +522,7 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 			// response arrives. Preserve the attempt's observed queue history,
 			// so the late receipt cannot suppress the now-answerable call.
 			projection.submitted[callID] = submittedQuestion{queuedSeen: attempt.queuedSeen || projection.queued[callID], asOfSeq: asOfSeq, queueBaseline: attempt.queueBaseline}
-			prevStatus := projection.status
+			s.reconcileRev++
 			if queued {
 				// The reply waits for the agent to admit it, so the notice may
 				// not read as a confirmation that the agent has it.
@@ -480,9 +530,7 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 			} else {
 				projection.status = "submitted"
 			}
-			if projection.status != prevStatus {
-				s.bumpDraftRevLocked()
-			}
+			s.bumpDraftRevLocked()
 			s.dropPending(id)
 			s.reconcileProjectedQuestionsLocked(agentID)
 		}
