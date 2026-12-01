@@ -346,3 +346,134 @@ func TestNextPromptEventDrivenLoopDecouplesDrawPathFromRPC(t *testing.T) {
 		t.Fatalf("RunNextPromptLoop left request active after exit: hasReq=%v snap=%+v", s.nextPrompt.hasRequest.Load(), s.NextPromptSnapshot())
 	}
 }
+
+func TestNextPromptLoopGenerationIsolationAndIneligibleRace(t *testing.T) {
+	// 1. Cross-generation reconnect on the same *Store: cancelling ctx1 and
+	// immediately starting ctx2 must not let ctx1's deferred cleanup cancel or
+	// clear ctx2's active request or published suggestion.
+	s := New()
+	s.selectedID = "a"
+	s.historyReady = true
+	s.items = []Item{{SessionID: "a"}}
+	s.messages = []Message{{ID: "m1", EventType: "turn/end", Seq: 1}}
+
+	var calls atomic.Int32
+	gen2Started := make(chan struct{})
+	gen2Release := make(chan struct{})
+	s.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-gen.invalid"}, HTTP: &http.Client{Transport: composerRegressionTransport(func(r *http.Request) (*http.Response, error) {
+		n := calls.Add(1)
+		if n == 2 {
+			close(gen2Started)
+			<-gen2Release
+		}
+		return composerRegressionReply(r, map[string]any{"turn": 1, "seq": n, "text": fmt.Sprintf("gen-%d", n)})
+	})}}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		s.RunNextPromptLoop(ctx1)
+	}()
+
+	s.SetNextPromptEligible(true)
+	deadline := time.Now().Add(2 * time.Second)
+	for s.NextPromptSnapshot().Text != "gen-1" {
+		if time.Now().After(deadline) {
+			t.Fatalf("gen-1 suggestion did not arrive: %+v", s.NextPromptSnapshot())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	// Simulate syncDialogue Host replacement: attach new client (reusing same
+	// *Store), cancel ctx1, and immediately start ctx2.
+	newClient := &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-gen2.invalid"}, HTTP: s.client.HTTP}
+	s.mu.Lock()
+	s.client = newClient
+	s.clearNextPromptLocked()
+	s.mu.Unlock()
+
+	cancel1()
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		s.RunNextPromptLoop(ctx2)
+	}()
+
+	select {
+	case <-gen2Started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gen-2 request did not start")
+	}
+	// Wait for gen-1 loop (including its defer) to finish completely while gen-2
+	// is still in flight; gen-1 must NOT cancel gen-2's request.
+	select {
+	case <-done1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gen-1 loop did not exit")
+	}
+	close(gen2Release)
+
+	deadline = time.Now().Add(2 * time.Second)
+	for s.NextPromptSnapshot().Text != "gen-2" {
+		if time.Now().After(deadline) {
+			t.Fatalf("gen-2 suggestion lost after gen-1 exit: snap=%+v hasReq=%v calls=%d",
+				s.NextPromptSnapshot(), s.nextPrompt.hasRequest.Load(), calls.Load())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel2()
+	select {
+	case <-done2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gen-2 loop did not exit")
+	}
+
+	// 2. Async RPC completion after SetNextPromptEligible(false) must never
+	// re-publish a stale suggestion into NextPromptSnapshot().
+	s2 := &Store{} // Also exercises zero-value Store (lazy wakeOnce, race-free).
+	s2.selectedID = "a"
+	s2.historyReady = true
+	s2.items = []Item{{SessionID: "a"}}
+	s2.messages = []Message{{ID: "m1", EventType: "turn/end", Seq: 1}}
+	rpcInFlight := make(chan struct{})
+	rpcRelease := make(chan struct{})
+	rpcDone := make(chan struct{})
+	s2.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-ineligible.invalid"}, HTTP: &http.Client{Transport: composerRegressionTransport(func(r *http.Request) (*http.Response, error) {
+		close(rpcInFlight)
+		<-rpcRelease
+		defer close(rpcDone)
+		return composerRegressionReply(r, map[string]any{"turn": 1, "seq": 1, "text": "stale-after-ineligible"})
+	})}}
+	// Start direct SyncNextPrompt (no background loop consuming wake yet) so the
+	// RPC finishes after SetNextPromptEligible(false) without ctx cancellation.
+	s2.SyncNextPrompt(context.Background(), true)
+	select {
+	case <-rpcInFlight:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RPC did not enter transport")
+	}
+	s2.SetNextPromptEligible(false)
+	close(rpcRelease)
+	<-rpcDone
+	// Give the RPC goroutine time to acquire s2.mu and check eligible.
+	time.Sleep(20 * time.Millisecond)
+	if got := s2.NextPromptSnapshot(); got.Text != "" {
+		t.Fatalf("late RPC completion re-published after SetNextPromptEligible(false): %+v", got)
+	}
+	// Verify zero-value Store also runs RunNextPromptLoop race-freely with concurrent SetNextPromptEligible.
+	zCtx, zCancel := context.WithCancel(context.Background())
+	zDone := make(chan struct{})
+	go func() {
+		defer close(zDone)
+		s2.RunNextPromptLoop(zCtx)
+	}()
+	for range 10 {
+		s2.SetNextPromptEligible(true)
+		s2.SetNextPromptEligible(false)
+	}
+	zCancel()
+	<-zDone
+}

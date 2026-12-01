@@ -388,6 +388,8 @@ type Store struct {
 	viewRev                       uint64
 	projectionToken               *projectionToken
 	projectionTokenRev            uint64
+	projRevRing                   [64]projRevEntry
+	projRevHead                   uint64
 	historyProjectionToken        *projectionToken
 	durableHistoryProjectionToken *projectionToken
 	rosterProjectionToken         *projectionToken
@@ -583,10 +585,7 @@ type Store struct {
 
 // New returns an empty store; call Attach when the harness endpoint is ready.
 func New() *Store {
-	return &Store{
-		promptMode: PromptModeQueue,
-		nextPrompt: nextPromptState{wake: make(chan struct{}, 1)},
-	}
+	return &Store{promptMode: PromptModeQueue}
 }
 
 // Changed returns a channel that closes when the store publishes a new view
@@ -602,7 +601,8 @@ func (s *Store) Changed() <-chan struct{} {
 }
 
 // QuestionProjectionRevision returns a monotonic revision incremented whenever
-// any session's userQuestions or inbox projection changes.
+// any session's userQuestions or inbox payload changes (used for passive
+// sidebar pending badges, never for stamping a separate ViewState snapshot).
 func (s *Store) QuestionProjectionRevision() uint64 {
 	return s.questionProjectionRev.Load()
 }

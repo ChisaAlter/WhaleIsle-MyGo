@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"whaleisle/internal/dsh"
 )
@@ -33,19 +34,28 @@ type completedSeqMemoKey struct {
 }
 
 type nextPromptState struct {
-	request     *nextPromptRequest
-	hasRequest  atomic.Bool
-	eligible    atomic.Bool
-	loopRunning atomic.Bool
-	wake        chan struct{}
-	published   atomic.Pointer[NextPromptSuggestion]
-	accepted    map[string]float64
+	request    *nextPromptRequest
+	hasRequest atomic.Bool
+	eligible   atomic.Bool
+	loopGen    uint64
+	loopStop   chan struct{}
+	wakeOnce   sync.Once
+	wake       chan struct{}
+	published  atomic.Pointer[NextPromptSuggestion]
+	accepted   map[string]float64
 	// completedSeqMemo caches the latest turn/end scan keyed by session,
 	// follow generation, history revision, and tail message identity so
 	// reconciliations stay O(1) unless the transcript actually changes.
 	completedSeqMemo      float64
 	completedSeqMemoKey   completedSeqMemoKey
 	completedSeqMemoValid bool
+}
+
+func (s *Store) nextPromptWake() chan struct{} {
+	s.nextPrompt.wakeOnce.Do(func() {
+		s.nextPrompt.wake = make(chan struct{}, 1)
+	})
+	return s.nextPrompt.wake
 }
 
 func (s *Store) publishNextPromptLocked(sugg NextPromptSuggestion) {
@@ -83,48 +93,73 @@ func (s *Store) NextPromptSnapshot() NextPromptSuggestion {
 
 // SetNextPromptEligible updates whether the visible composer surface is
 // eligible to display a next-prompt suggestion. Steady frames with unchanged
-// eligibility perform a single atomic check and never start or cancel RPCs
-// inline; edges wake the store-side RunNextPromptLoop.
+// eligibility perform a single atomic load and never lock or start/cancel RPCs
+// inline; edges serialize with async RPC publication under s.mu and wake
+// RunNextPromptLoop.
 func (s *Store) SetNextPromptEligible(eligible bool) {
-	if s.nextPrompt.eligible.Swap(eligible) == eligible {
+	if s.nextPrompt.eligible.Load() == eligible {
 		return
 	}
+	s.mu.Lock()
+	prev := s.nextPrompt.eligible.Swap(eligible)
 	if !eligible {
-		// Clear the published suggestion immediately so a newly ineligible
-		// composer never flashes a stale suggestion before the loop cancels it.
+		// Serialized with the RPC completion goroutine under s.mu so an
+		// in-flight response cannot re-publish after the composer became
+		// ineligible.
 		s.nextPrompt.published.Store(nil)
 	}
-	if wake := s.nextPrompt.wake; wake != nil {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
+	s.mu.Unlock()
+	if prev == eligible {
+		return
+	}
+	select {
+	case s.nextPromptWake() <- struct{}{}:
+	default:
 	}
 }
 
 // RunNextPromptLoop owns the asynchronous conversation.next-prompt RPC
 // lifecycle outside the UI draw path. It reacts to store mutations (Changed)
 // and composer eligibility edges (SetNextPromptEligible), and cancels any
-// in-flight request when ctx ends.
+// in-flight request when ctx ends unless a newer Host generation has already
+// superseded this loop on the same Store.
 func (s *Store) RunNextPromptLoop(ctx context.Context) {
+	wake := s.nextPromptWake()
 	s.mu.Lock()
-	if s.nextPrompt.wake == nil {
-		s.nextPrompt.wake = make(chan struct{}, 1)
+	if s.nextPrompt.loopStop != nil {
+		close(s.nextPrompt.loopStop)
 	}
-	wake := s.nextPrompt.wake
+	s.nextPrompt.loopGen++
+	gen := s.nextPrompt.loopGen
+	stop := make(chan struct{})
+	s.nextPrompt.loopStop = stop
 	s.mu.Unlock()
 
-	s.nextPrompt.loopRunning.Store(true)
 	defer func() {
-		s.nextPrompt.loopRunning.Store(false)
-		s.reconcileNextPrompt(context.Background(), false)
+		s.mu.Lock()
+		if s.nextPrompt.loopGen == gen {
+			s.clearNextPromptLocked()
+			s.nextPrompt.loopStop = nil
+		}
+		s.mu.Unlock()
 	}()
 
 	for {
-		changed := s.Changed()
-		s.reconcileNextPrompt(ctx, s.nextPrompt.eligible.Load())
+		s.mu.Lock()
+		current := s.nextPrompt.loopGen == gen
+		if current && s.viewChanged == nil {
+			s.viewChanged = make(chan struct{})
+		}
+		changed := s.viewChanged
+		s.mu.Unlock()
+		if !current || ctx.Err() != nil {
+			return
+		}
+		s.reconcileNextPromptForGen(ctx, s.nextPrompt.eligible.Load(), gen)
 		select {
 		case <-ctx.Done():
+			return
+		case <-stop:
 			return
 		case <-wake:
 		case <-changed:
@@ -168,18 +203,26 @@ func (s *Store) completedTurnEndSeqLocked() (float64, completedSeqMemoKey) {
 // SyncNextPrompt tracks the same empty, idle composer lifetime as InputBar.
 // An accepted suggestion stays consumed for its completed turn.
 func (s *Store) SyncNextPrompt(ctx context.Context, eligible bool) NextPromptSuggestion {
+	s.mu.Lock()
 	s.nextPrompt.eligible.Store(eligible)
-	return s.reconcileNextPrompt(ctx, eligible)
+	if !eligible {
+		s.nextPrompt.published.Store(nil)
+	}
+	s.mu.Unlock()
+	return s.reconcileNextPromptForGen(ctx, eligible, 0)
 }
 
-func (s *Store) reconcileNextPrompt(ctx context.Context, eligible bool) NextPromptSuggestion {
-	if !eligible && !s.nextPrompt.hasRequest.Load() {
-		s.nextPrompt.published.Store(nil)
+func (s *Store) reconcileNextPromptForGen(ctx context.Context, eligible bool, gen uint64) NextPromptSuggestion {
+	if gen == 0 && !eligible && !s.nextPrompt.hasRequest.Load() {
 		return NextPromptSuggestion{}
 	}
 	s.mu.Lock()
+	if gen != 0 && s.nextPrompt.loopGen != gen {
+		s.mu.Unlock()
+		return NextPromptSuggestion{}
+	}
 	client, id := s.client, s.selectedID
-	if !eligible || ctx.Err() != nil || client == nil || !s.nextPromptSessionEligibleLocked() {
+	if !eligible || !s.nextPrompt.eligible.Load() || ctx.Err() != nil || client == nil || !s.nextPromptSessionEligibleLocked() {
 		s.clearNextPromptLocked()
 		s.mu.Unlock()
 		return NextPromptSuggestion{}
@@ -204,7 +247,7 @@ func (s *Store) reconcileNextPrompt(ctx context.Context, eligible bool) NextProm
 	go func() {
 		result, err := client.NextPrompt(requestCtx, id)
 		s.mu.Lock()
-		if requestCtx.Err() != nil || s.nextPrompt.request != request || s.client != client || s.selectedID != id || s.followGeneration != request.generation || !s.nextPromptSessionEligibleLocked() {
+		if requestCtx.Err() != nil || !s.nextPrompt.eligible.Load() || s.nextPrompt.request != request || s.client != client || s.selectedID != id || s.followGeneration != request.generation || !s.nextPromptSessionEligibleLocked() {
 			s.mu.Unlock()
 			return
 		}

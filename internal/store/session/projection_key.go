@@ -20,6 +20,7 @@ type ProjectionKey struct {
 // serve the projection of the unedited view. Call it on a copy after editing it.
 func (v ViewState) WithoutProjectionKeys() ViewState {
 	v.projection, v.historyProjection, v.rosterProjection, v.durableHistoryProjection = ProjectionKey{}, ProjectionKey{}, ProjectionKey{}, ProjectionKey{}
+	v.QuestionProjection.key = ProjectionKey{}
 	v.durableHistorySessionID, v.durableHistoryBinding, v.durableHistoryMsgLen = "", "", 0
 	return v
 }
@@ -66,12 +67,45 @@ func (v ViewState) RosterProjectionKey() ProjectionKey {
 	return v.projection
 }
 
+// projRevEntry binds a minted ProjectionKey token to its monotonic store
+// viewRev without placing a non-zero integer inside ProjectionKey (which keeps
+// reflect.DeepEqual treating equal-field ViewStates as equal).
+type projRevEntry struct {
+	token *projectionToken
+	rev   uint64
+}
+
 // projectionKeyLocked names the revision being projected.
 func (s *Store) projectionKeyLocked() ProjectionKey {
 	if s.projectionToken == nil || s.projectionTokenRev != s.viewRev {
 		s.projectionToken, s.projectionTokenRev = new(projectionToken), s.viewRev
+		s.projRevRing[s.projRevHead%uint64(len(s.projRevRing))] = projRevEntry{
+			token: s.projectionToken,
+			rev:   s.viewRev,
+		}
+		s.projRevHead++
 	}
 	return ProjectionKey{token: s.projectionToken}
+}
+
+// ProjectionRevision returns the monotonic store revision for a ViewState's
+// ProjectionKey. ok is false for hand-assembled zero keys; a valid token that
+// has already been evicted from the bounded ring returns (0, true) so callers
+// treat it as strictly older than any recently synced revision.
+func (s *Store) ProjectionRevision(k ProjectionKey) (uint64, bool) {
+	if k.token == nil {
+		return 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := min(s.projRevHead, uint64(len(s.projRevRing)))
+	for i := uint64(0); i < n; i++ {
+		idx := (s.projRevHead - 1 - i) % uint64(len(s.projRevRing))
+		if s.projRevRing[idx].token == k.token {
+			return s.projRevRing[idx].rev, true
+		}
+	}
+	return 0, true
 }
 
 func (s *Store) historyProjectionKeyLocked(changed bool) ProjectionKey {

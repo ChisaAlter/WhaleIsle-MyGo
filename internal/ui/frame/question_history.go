@@ -16,41 +16,79 @@ type sessionInteractionPair struct {
 type sessionInteractionSyncKey struct {
 	selectedID        string
 	historyKey        session.ProjectionKey
-	questionProjRev   uint64
+	questionProjKey   session.ProjectionKey
+	questionsSeq      float64
+	inboxSeq          float64
 	interactionPubRev uint64
+}
+
+type sessionInteractionSyncState struct {
+	mu          sync.Mutex
+	hasSynced   bool
+	lastViewRev uint64
+	lastKey     sessionInteractionSyncKey
 }
 
 var sessionInteractionSyncMemo struct {
 	sync.Mutex
-	byPair map[sessionInteractionPair]sessionInteractionSyncKey
+	byPair map[sessionInteractionPair]*sessionInteractionSyncState
+}
+
+func sessionInteractionSyncSlot(pair sessionInteractionPair) *sessionInteractionSyncState {
+	sessionInteractionSyncMemo.Lock()
+	defer sessionInteractionSyncMemo.Unlock()
+	if sessionInteractionSyncMemo.byPair == nil || len(sessionInteractionSyncMemo.byPair) >= 32 {
+		if sessionInteractionSyncMemo.byPair == nil {
+			sessionInteractionSyncMemo.byPair = make(map[sessionInteractionPair]*sessionInteractionSyncState)
+		} else if _, exists := sessionInteractionSyncMemo.byPair[pair]; !exists {
+			sessionInteractionSyncMemo.byPair = make(map[sessionInteractionPair]*sessionInteractionSyncState)
+		}
+	}
+	slot := sessionInteractionSyncMemo.byPair[pair]
+	if slot == nil {
+		slot = &sessionInteractionSyncState{}
+		sessionInteractionSyncMemo.byPair[pair] = slot
+	}
+	return slot
 }
 
 // SyncSessionInteractions reconciles the selected session's Host question
 // projection, approval call context, and question history into the interaction
-// store. Calls whose (selected session, history projection, question projection
-// revision, interaction published revision) match the already-synced watermark
-// return in O(1) without touching either store's lock.
+// store. All session-side watermark fields are taken strictly from snap itself
+// (never from live store counters), and per-pair serialization + monotonic
+// snapshot revision guards prevent concurrent callers with an older snap from
+// regressing or stamping over a newer snapshot.
 func SyncSessionInteractions(sessions *session.Store, interactions *interaction.Store, snap session.ViewState) {
 	if sessions == nil || interactions == nil {
 		return
 	}
 	histKey := snap.HistoryProjectionKey()
-	qProjRev := sessions.QuestionProjectionRevision()
+	projKey := snap.ProjectionKey()
+	qProjKey := snap.QuestionProjection.Key()
+	snapRev, hasSnapRev := sessions.ProjectionRevision(projKey)
+
+	slot := sessionInteractionSyncSlot(sessionInteractionPair{sessions: sessions, interactions: interactions})
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+
+	if hasSnapRev && slot.hasSynced && snapRev < slot.lastViewRev {
+		// Stale out-of-order snapshot: a newer Snapshot() revision has already
+		// been synced for this (sessions, interactions) pair.
+		return
+	}
 	interRev := interactions.PublishedRevision()
-	pair := sessionInteractionPair{sessions: sessions, interactions: interactions}
 	if histKey.Valid() {
 		key := sessionInteractionSyncKey{
 			selectedID:        snap.SelectedID,
 			historyKey:        histKey,
-			questionProjRev:   qProjRev,
+			questionProjKey:   qProjKey,
+			questionsSeq:      snap.QuestionProjection.QuestionsSeq,
+			inboxSeq:          snap.QuestionProjection.InboxSeq,
 			interactionPubRev: interRev,
 		}
-		sessionInteractionSyncMemo.Lock()
-		if last, ok := sessionInteractionSyncMemo.byPair[pair]; ok && last == key {
-			sessionInteractionSyncMemo.Unlock()
+		if slot.hasSynced && slot.lastKey == key {
 			return
 		}
-		sessionInteractionSyncMemo.Unlock()
 	}
 
 	interactions.SyncProjectedQuestionSnapshot(
@@ -64,19 +102,19 @@ func SyncSessionInteractions(sessions *session.Store, interactions *interaction.
 	)
 	syncQuestionHistory(interactions, snap)
 
+	if hasSnapRev && snapRev >= slot.lastViewRev {
+		slot.lastViewRev = snapRev
+	}
 	if histKey.Valid() {
-		afterKey := sessionInteractionSyncKey{
+		slot.lastKey = sessionInteractionSyncKey{
 			selectedID:        snap.SelectedID,
 			historyKey:        histKey,
-			questionProjRev:   qProjRev,
+			questionProjKey:   qProjKey,
+			questionsSeq:      snap.QuestionProjection.QuestionsSeq,
+			inboxSeq:          snap.QuestionProjection.InboxSeq,
 			interactionPubRev: interactions.PublishedRevision(),
 		}
-		sessionInteractionSyncMemo.Lock()
-		if sessionInteractionSyncMemo.byPair == nil || len(sessionInteractionSyncMemo.byPair) >= 32 {
-			sessionInteractionSyncMemo.byPair = make(map[sessionInteractionPair]sessionInteractionSyncKey)
-		}
-		sessionInteractionSyncMemo.byPair[pair] = afterKey
-		sessionInteractionSyncMemo.Unlock()
+		slot.hasSynced = true
 	}
 }
 
