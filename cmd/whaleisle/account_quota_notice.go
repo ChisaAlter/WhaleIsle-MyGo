@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
+	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/i18n"
@@ -46,7 +47,7 @@ func (s *mainState) syncAccountQuotaNotice(c *ui.Context) {
 	}
 	notice := sessions.QuotaNotice()
 	account := store.Snapshot().Value
-	signedIn := account.AccountStatus == "credential-stored"
+	signedIn := usagestore.AccountSignedIn(account)
 	s.mu.Lock()
 	state := &s.accountQuotaNotice
 	if state.store != sessions || state.id != notice.ID {

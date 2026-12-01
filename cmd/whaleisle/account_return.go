@@ -24,6 +24,16 @@ type accountReturnState struct {
 	embeddedGeneration int
 }
 
+func (s *mainState) refreshAccountSession() {
+	s.mu.Lock()
+	usage := s.usage
+	s.mu.Unlock()
+	if usage == nil {
+		return
+	}
+	usage.RefreshAccountSession(context.Background())
+}
+
 func (s *mainState) refreshReturnedAccount() {
 	s.retryAccountAvatar()
 	s.mu.Lock()
@@ -36,7 +46,7 @@ func (s *mainState) refreshReturnedAccount() {
 	if sessions != nil {
 		sid = sessions.SelectedSessionID()
 	}
-	// A new account epoch prevents a pre-return profile/wallet request from
+	// A new account epoch prevents a prior profile/wallet request from
 	// replacing this post-operation read when it eventually completes.
 	usage.Refresh(context.Background(), sid)
 }

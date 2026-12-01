@@ -12,6 +12,7 @@ import (
 	"whaleisle/internal/accountdetails"
 
 	"whaleisle/internal/accountlogout"
+	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -66,7 +67,7 @@ func accountPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	} else if a.SignOut.Error != "" {
 		settingsAlert(c, "account-errors", true, signOutError(a.SignOut.Error), "")
 	}
-	if a.Status != "credential-stored" {
+	if !usagestore.AccountStatusSignedIn(a.Status) {
 		ui.Column(c).FillWidth().Gap(16).Padding(40, 0).Children(func() {
 			ui.Text(c, providerCopy("当前未登录 DeepSeek 账号", "You are not signed in to DeepSeek")).FontSize(fonttheme.InterfaceSize(16)).FontWeight(600).TextColor(fg)
 			ui.Text(c, providerCopy("登录 DeepSeek 账号获取专属 API Key", "Sign in to DeepSeek to get your dedicated API Key")).FillWidth().FontSize(fonttheme.InterfaceSize(14)).TextColor(muted)

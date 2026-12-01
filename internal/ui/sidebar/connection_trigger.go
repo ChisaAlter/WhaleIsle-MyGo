@@ -139,7 +139,7 @@ func settingsConnectionTrigger(c *ui.Context, m Model, compact bool) {
 				if openAccount != nil && menu.Item(i18n.T(i18n.KeySettingsAccountTitle)).Chosen() {
 					openAccount()
 				}
-				if m.Account.OnSignOut != nil && menu.Item(i18n.T(i18n.KeySettingsAccountSignOut)).Chosen() {
+				if m.Account.SignedIn && m.Account.OnSignOut != nil && menu.Item(i18n.T(i18n.KeySettingsAccountSignOut)).Chosen() {
 					m.Account.OnSignOut()
 				}
 			})
