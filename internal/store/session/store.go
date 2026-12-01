@@ -191,32 +191,33 @@ type ViewState struct {
 	// MessageRatings maps assistant message id → "up"|"down" for the current session.
 	MessageRatings map[string]string
 	// FeedbackBusyID is the message id with an in-flight messageFeedback/put (or "").
-	FeedbackBusyID          string
-	ModelChoices            map[string]modelSelection
-	ModelCatalogChoices     []ModelCatalogChoice
-	ModelEffortChoices      map[string]modelSelection
-	ModelSelection          *modelSelection
-	ModelSelectionKnown     bool
-	ModelSelectionBusy      bool
-	ModelCatalogLoading     bool
-	ModelEffortLabels       []string
-	SelectedModelEffort     string
-	ModelLabels             []string
-	SelectedModel           string
-	ModelsErr               *state.Fault
-	PermissionLabels        []string
-	SelectedPermission      string
-	SelectedPermissionValue string
-	PermissionSelectionBusy bool
-	PermissionsErr          *state.Fault
-	PlanModeControl         PlanModeControl
-	AgentPresetLabels       []string
-	SelectedAgentPreset     string
-	AgentPresetsErr         *state.Fault
-	SkillCatalog            SkillCatalog
-	SkillOptions            []SkillOption
-	SkillsErr               *state.Fault
-	SkillHubHits            []SkillHubHit
+	FeedbackBusyID            string
+	ModelChoices              map[string]modelSelection
+	ModelCatalogChoices       []ModelCatalogChoice
+	ModelCatalogEffortChoices map[string]map[string]modelSelection
+	ModelEffortChoices        map[string]modelSelection
+	ModelSelection            *modelSelection
+	ModelSelectionKnown       bool
+	ModelSelectionBusy        bool
+	ModelCatalogLoading       bool
+	ModelEffortLabels         []string
+	SelectedModelEffort       string
+	ModelLabels               []string
+	SelectedModel             string
+	ModelsErr                 *state.Fault
+	PermissionLabels          []string
+	SelectedPermission        string
+	SelectedPermissionValue   string
+	PermissionSelectionBusy   bool
+	PermissionsErr            *state.Fault
+	PlanModeControl           PlanModeControl
+	AgentPresetLabels         []string
+	SelectedAgentPreset       string
+	AgentPresetsErr           *state.Fault
+	SkillCatalog              SkillCatalog
+	SkillOptions              []SkillOption
+	SkillsErr                 *state.Fault
+	SkillHubHits              []SkillHubHit
 
 	SearchLoading  bool
 	SearchUseLocal bool

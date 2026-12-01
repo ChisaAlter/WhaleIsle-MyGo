@@ -97,6 +97,60 @@ func TestModelCatalogPreservesOpaqueRoutesAndEfforts(t *testing.T) {
 	}
 }
 
+func TestModelCatalogProjectsEffortsForNonSelectedModel(t *testing.T) {
+	s := modelTestStore(nil)
+	view := s.Snapshot()
+	rowIndex := -1
+	for i := range view.ModelCatalogChoices {
+		if view.ModelCatalogChoices[i].Label == "Provider — Two" {
+			rowIndex = i
+			break
+		}
+	}
+	if rowIndex < 0 {
+		t.Fatalf("catalog row missing: %+v", view.ModelCatalogChoices)
+	}
+	row := view.ModelCatalogChoices[rowIndex]
+	if len(row.EffortLabels) != 2 || row.EffortLabels[0] != "Light" || row.EffortLabels[1] != "Deep" {
+		t.Fatalf("non-selected model effort labels: %+v", row)
+	}
+	light := view.ModelCatalogEffortChoices["Provider — Two"]["Light"]
+	if light.Provider != "p" || light.Model != "m2" || light.ReasoningEffort == nil || *light.ReasoningEffort != "adapter-light" {
+		t.Fatalf("non-selected model effort selection: %+v", light)
+	}
+	if len(view.ModelCatalogEffortChoices["Provider — One"]) != 0 {
+		t.Fatal("model without reasoning exposed effort choices")
+	}
+	threeIndex := -1
+	for i := range view.ModelCatalogChoices {
+		if view.ModelCatalogChoices[i].Label == "Provider — Three" {
+			threeIndex = i
+			break
+		}
+	}
+	if threeIndex < 0 {
+		t.Fatal("dynamic catalog row missing")
+	}
+	three := view.ModelCatalogChoices[threeIndex]
+	providerDefault := storelocale.T(storelocale.KeyStoreSessionProviderDefault)
+	if len(three.EffortLabels) != 2 || three.EffortLabels[0] != providerDefault || three.EffortLabels[1] != "Dynamic" {
+		t.Fatalf("provider-default effort labels: %+v", three)
+	}
+	if choice := view.ModelCatalogEffortChoices["Provider — Three"][providerDefault]; choice.Provider != "p" || choice.Model != "m3" || choice.ReasoningEffort != nil {
+		t.Fatalf("provider default carried an effort: %+v", choice)
+	}
+
+	view.ModelCatalogChoices[rowIndex].EffortLabels[0] = "mutated"
+	*view.ModelCatalogEffortChoices["Provider — Two"]["Light"].ReasoningEffort = "mutated"
+	view.ModelCatalogEffortChoices["Provider — Two"]["Deep"] = modelSelection{Provider: "mutated", Model: "mutated"}
+	second := s.Snapshot()
+	light = second.ModelCatalogEffortChoices["Provider — Two"]["Light"]
+	deep := second.ModelCatalogEffortChoices["Provider — Two"]["Deep"]
+	if second.ModelCatalogChoices[rowIndex].EffortLabels[0] != "Light" || light.ReasoningEffort == nil || *light.ReasoningEffort != "adapter-light" || deep.Provider != "p" || deep.Model != "m2" {
+		t.Fatal("returned catalog effort snapshot aliased the cache")
+	}
+}
+
 func TestModelProjectionUnknownMissingAndRetainedSelection(t *testing.T) {
 	s := modelTestStore(nil)
 	s.applyModelValuesLocked(json.RawMessage(`{"modelSelection":{"lastUsed":null,"next":{"provider":"gone","model":"removed","reasoningEffort":"custom"}}}`), 20)

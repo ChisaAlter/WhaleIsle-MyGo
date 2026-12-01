@@ -47,7 +47,8 @@ func cloneStoreViewCache(in ViewState) ViewState {
 	out.Items = cloneItems(in.Items)
 	out.MessageRatings = cloneStringStringMap(in.MessageRatings)
 	out.ModelChoices = cloneModelChoiceMap(in.ModelChoices)
-	out.ModelCatalogChoices = cloneSlice(in.ModelCatalogChoices)
+	out.ModelCatalogChoices = cloneModelCatalogChoices(in.ModelCatalogChoices)
+	out.ModelCatalogEffortChoices = cloneModelCatalogEffortChoiceMap(in.ModelCatalogEffortChoices)
 	out.ModelEffortChoices = cloneModelChoiceMap(in.ModelEffortChoices)
 	out.ModelSelection = cloneModelSelectionPtr(in.ModelSelection)
 	out.ModelEffortLabels = cloneSlice(in.ModelEffortLabels)
@@ -111,7 +112,8 @@ func cloneViewStateSchemas(in ViewState, schemas bool) ViewState {
 	out.StreamingTrajectoryTail = cloneMessages(in.StreamingTrajectoryTail)
 	out.MessageRatings = cloneStringStringMap(in.MessageRatings)
 	out.ModelChoices = cloneModelChoiceMap(in.ModelChoices)
-	out.ModelCatalogChoices = cloneSlice(in.ModelCatalogChoices)
+	out.ModelCatalogChoices = cloneModelCatalogChoices(in.ModelCatalogChoices)
+	out.ModelCatalogEffortChoices = cloneModelCatalogEffortChoiceMap(in.ModelCatalogEffortChoices)
 	out.ModelEffortChoices = cloneModelChoiceMap(in.ModelEffortChoices)
 	out.ModelSelection = cloneModelSelectionPtr(in.ModelSelection)
 	out.ModelEffortLabels = cloneSlice(in.ModelEffortLabels)
@@ -753,6 +755,29 @@ func cloneCommandView(in *CommandView) *CommandView {
 	out.Compaction = cloneManualCompactionView(in.Compaction)
 	out.SourceEventSeq = cloneFloat64Ptr(in.SourceEventSeq)
 	return &out
+}
+
+func cloneModelCatalogChoices(in []ModelCatalogChoice) []ModelCatalogChoice {
+	if in == nil {
+		return nil
+	}
+	out := make([]ModelCatalogChoice, len(in))
+	for i := range in {
+		out[i] = in[i]
+		out[i].EffortLabels = cloneSlice(in[i].EffortLabels)
+	}
+	return out
+}
+
+func cloneModelCatalogEffortChoiceMap(in map[string]map[string]modelSelection) map[string]map[string]modelSelection {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]map[string]modelSelection, len(in))
+	for model, choices := range in {
+		out[model] = cloneModelChoiceMap(choices)
+	}
+	return out
 }
 
 func cloneModelChoiceMap(in map[string]modelSelection) map[string]modelSelection {

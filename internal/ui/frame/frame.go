@@ -1114,6 +1114,13 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 								m.Store.SelectModelEffortSelectionForSessionID(context.Background(), snap.SelectedID, choice)
 							}
 						},
+						OnModelAndEffortChange: func(modelLabel, effortLabel string) {
+							if byEffort, ok := snap.ModelCatalogEffortChoices[modelLabel]; ok {
+								if choice, ok := byEffort[effortLabel]; ok {
+									m.Store.SelectModelSelectionForSessionID(context.Background(), snap.SelectedID, choice)
+								}
+							}
+						},
 						OnExitPlanMode: func() { m.Store.ExitPlanMode(context.Background(), snap.SelectedID) },
 						OnRetryPermissions: func() {
 							m.Store.RefreshPermissionCatalog(context.Background())

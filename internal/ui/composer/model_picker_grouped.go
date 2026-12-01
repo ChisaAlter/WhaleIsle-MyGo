@@ -157,6 +157,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 	muted := t.MutedForeground
 	popoverFg := t.PopoverForeground
 	secondary := t.SecondaryForeground
+	externalAgents := hasExternalAgents(m.Snapshot)
 	root := ui.Column(c.Key("grouped-model-catalog"))
 	state := ui.Local(root, "menu", func() modelCatalogMenu { return modelCatalogMenu{} })
 	triggerFocus := ui.Local(root, "trigger-focus", func() ui.Handle { return ui.Handle{} })
@@ -209,7 +210,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 				state.Pane = "model"
 			}
 			state.RootFocus = "model"
-			if hasExternalAgents(m.Snapshot) {
+			if externalAgents {
 				state.Agent = selectedModelAgent(m.Snapshot)
 				state.Pane = "root"
 			}
@@ -217,12 +218,16 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 		ui.PopoverBase(c, trigger, &state.Open, func(panel ui.Element) {
 			panel = menuSurface(c, panel.Padding(design.Sp(1)).Gap(0).MinWidth(240).MaxWidth(420).
 				AttachTo(trigger, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, design.Sp(2), 0))
-			pane := ui.Column(c.Key("model-pane:" + state.Pane)).MinWidth(232).MaxWidth(412).Gap(0)
+			paneMinWidth := float32(232)
+			if externalAgents {
+				paneMinWidth = 320
+			}
+			pane := ui.Column(c.Key("model-pane:" + state.Pane)).MinWidth(paneMinWidth).MaxWidth(412).Gap(0)
 			// HandleInput is delivered only to the focused control itself. A
 			// subtree shortcut owns Escape from both menu buttons and search,
 			// before Popover's fallback dismissal can discard the return focus.
 			if !state.Composing && (pane.Shortcut(0, ui.KeyEscape) || pane.Shortcut(ui.Shift, ui.KeyTab)) {
-				if state.Pane != "root" && (hasCurrentChoice || hasExternalAgents(m.Snapshot)) {
+				if state.Pane != "root" && (hasCurrentChoice || externalAgents) {
 					state.Pane, state.Query = "root", ""
 				} else {
 					state.Open = false
@@ -233,7 +238,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 			pane.Children(func() {
 				if state.Pane == "root" || state.Pane == "" {
 					var buttons []ui.Element
-					if hasExternalAgents(m.Snapshot) {
+					if externalAgents {
 						name := "DeepSeek Harness"
 						for _, g := range groupedModelChoices(m.Snapshot, "") {
 							if g.Provider == state.Agent {
@@ -270,7 +275,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 					if modelButton.Clicked() || modelButton.Shortcut(0, ui.KeyRight) {
 						state.Pane, state.RootFocus, state.Query, state.Active = "model", "model", "", -1
 					}
-					if len(m.Snapshot.ModelEffortLabels) > 0 {
+					if len(m.Snapshot.ModelEffortLabels) > 0 && !externalAgents {
 						effortButton := menuRow(c).Label(i18n.T(i18n.KeyComposerModelMenuEffort) + "  " + m.Snapshot.SelectedModelEffort + "  ›").Disabled(m.Inert)
 						effortButton.Children(func() {
 							ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(1.5)).Children(func() {
@@ -291,7 +296,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 					modelMenuKeyboard(buttons)
 					return
 				}
-				if hasCurrentChoice || hasExternalAgents(m.Snapshot) {
+				if hasCurrentChoice || externalAgents {
 					back := menuRow(c).Label(i18n.T(i18n.KeyComposerModelBack))
 					back.Children(func() {
 						ui.Text(c, i18n.T(i18n.KeyComposerModelBack)).Grow(1).SingleLine().FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(popoverFg)
@@ -350,7 +355,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 					return
 				}
 				groups := groupedModelChoices(m.Snapshot, state.Query)
-				if hasExternalAgents(m.Snapshot) {
+				if externalAgents {
 					groups = modelGroupsForAgent(groups, state.Agent)
 				}
 				visible := []session.ModelCatalogChoice{}
@@ -383,6 +388,18 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 						*m.ModelPick = label
 					}
 					m.OnModelChange(label)
+				}
+				chooseEffort := func(modelLabel, effortLabel string) {
+					if m.Inert || m.Snapshot.ModelSelectionBusy || m.OnModelAndEffortChange == nil {
+						return
+					}
+					state.Open = false
+					state.Query = ""
+					triggerFocus.RequestFocus(c)
+					if m.ModelPick != nil {
+						*m.ModelPick = modelLabel
+					}
+					m.OnModelAndEffortChange(modelLabel, effortLabel)
 				}
 				if len(m.Snapshot.ModelLabels) > 4 {
 					ui.Box(c).FillWidth().Margin(design.Sp(0.5), 0, design.Sp(1), 0).Children(func() {
@@ -449,6 +466,11 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 								button.Children(func() {
 									ui.Row(c).Grow(1).MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 										ModelLabel(c, m.Snapshot, choice.Label, ModelLabelOption, selected, popoverFg, design.TextSM.Size).Grow(1)
+										if externalAgents {
+											for _, effort := range choice.EffortLabels {
+												paintInlineModelEffortChip(c, t, m.Snapshot, choice.Label, effort, m.Inert || m.Snapshot.ModelSelectionBusy, chooseEffort)
+											}
+										}
 										if selected {
 											cossIcon(c, coss.IconCheck, design.IconXS, popoverFg)
 										}
@@ -478,6 +500,48 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 			})
 		})
 	})
+}
+
+func inlineModelEffortActive(s session.ViewState, modelLabel, effortLabel string) bool {
+	choices, ok := s.ModelCatalogEffortChoices[modelLabel]
+	if !ok {
+		return false
+	}
+	choice, ok := choices[effortLabel]
+	if !ok {
+		return false
+	}
+	route, ok := s.ModelChoices[modelLabel]
+	if !ok {
+		return false
+	}
+	if choice.ReasoningEffort == nil || route.ReasoningEffort == nil {
+		return choice.ReasoningEffort == nil && route.ReasoningEffort == nil
+	}
+	return *choice.ReasoningEffort == *route.ReasoningEffort
+}
+
+func paintInlineModelEffortChip(c *ui.Context, t *design.Tokens, s session.ViewState, modelLabel, effortLabel string, disabled bool, choose func(modelLabel, effortLabel string)) {
+	chip := ui.Row(c.Key("effort-chip:" + modelLabel + ":" + effortLabel)).Center().Shrink(0).Height(design.Sp(5)).PaddingX(design.Sp(1.25)).
+		Radius(design.RadiusFull).Role(ui.RoleButton).Label("Choose effort " + effortLabel + " for " + modelLabel).Cursor(ui.CursorPointer).Disabled(disabled)
+	active := inlineModelEffortActive(s, modelLabel, effortLabel)
+	fg := t.MutedForeground
+	bg := ui.Transparent
+	border := t.Border
+	if active {
+		fg, bg, border = t.PrimaryForeground, t.Primary, t.Primary
+	} else if chip.Hovered() {
+		fg, bg = t.AccentForeground, t.Accent
+	}
+	chip.Background(bg).Border(design.BorderWidth, border)
+	tr := design.TransitionFor("button/button")
+	chip.Transition(ui.ElementTransition{Duration: tr.Duration, Ease: design.EaseInOut, Colors: true})
+	chip.Children(func() {
+		ui.Text(c, formatEffortDisplay(effortLabel)).FontSize(design.TextXS.Size).FontWeight(design.WeightMedium).FixedLineHeight(design.TextXS.LineHeight).TextColor(fg).SingleLine()
+	})
+	if chip.Clicked() {
+		choose(modelLabel, effortLabel)
+	}
 }
 
 func modelMenuKeyboard(buttons []ui.Element) {

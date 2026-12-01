@@ -212,6 +212,8 @@ func TestSnapshotCloneViewMatchesIndependentDeepCopy(t *testing.T) {
 	effort := "high"
 	in.TurnUsage = map[float64]TurnUsage{1: {CacheRead: &usage, Routes: []string{"a", "b"}}}
 	in.ModelSelection = &modelSelection{ReasoningEffort: &effort}
+	in.ModelCatalogChoices = []ModelCatalogChoice{{Label: "Provider — Two", Name: "Two", Provider: "p", ProviderName: "Provider", EffortLabels: []string{"Light", "Deep"}}}
+	in.ModelCatalogEffortChoices = map[string]map[string]modelSelection{"Provider — Two": {"Light": {Provider: "p", Model: "m2", ReasoningEffort: &effort}}}
 	in.Messages = append(in.Messages, Message{
 		Raw: json.RawMessage(`{"type":"test"}`), ContentBlock: json.RawMessage(`{"type":"text"}`),
 		Files: []string{"first"}, Tool: &ToolCallView{Children: []*ToolCallView{{Events: []Message{{Raw: json.RawMessage(`{"type":"nested"}`)}}}}},

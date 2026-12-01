@@ -114,6 +114,7 @@ type Model struct {
 	stopSuggestionsOpen     bool
 	OnModelChange           func(label string)
 	OnModelEffortChange     func(label string)
+	OnModelAndEffortChange  func(modelLabel, effortLabel string)
 	OnRetryModels           func()
 	OnOpenModelSettings     func()
 	OnRetryPermissions      func()
