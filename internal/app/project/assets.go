@@ -3,12 +3,12 @@ package projectctl
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
 )
@@ -92,7 +92,7 @@ func (c *Controller) runAssetForCard(win any, id, action string, file projectflo
 		return
 	}
 	if client == nil || f.client != client || !f.listing.Available {
-		f.err = i18n.T(i18n.KeyCmdRefreshTheDeliveryDetailsFirst)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdRefreshTheDeliveryDetailsFirst))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -109,14 +109,14 @@ func (c *Controller) runAssetForCard(win any, id, action string, file projectflo
 		requestID, admissionErr = assetReference(f, id, action, file, workID, open != nil || len(targets) > 0 && targets[0] != nil)
 	}
 	if admissionErr != nil {
-		f.err = admissionErr.Error()
+		f.err = projectFault("assets.admit", admissionErr)
 		c.mgr.mu.Unlock()
 		return
 	}
 	requestGeneration := f.requestGeneration
 	navigation := f.navigation
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.assetNote = ""
 	f.generation++
 	generation := f.generation
@@ -141,7 +141,7 @@ func (c *Controller) runAssetForCard(win any, id, action string, file projectflo
 		case "directory":
 			err = rpc.OpenProjectDirectory(ctx, id)
 		default:
-			err = fmt.Errorf("unsupported Project artifact action")
+			err = errors.New("unsupported Project artifact action")
 		}
 		c.mgr.updateWindow(win, func() {
 			nowSnap := c.mgr.hostSnapshot()
@@ -163,7 +163,7 @@ func (c *Controller) runAssetForCard(win any, id, action string, file projectflo
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("assets."+action, err)
 				c.mgr.mu.Unlock()
 				return
 			}
@@ -174,7 +174,7 @@ func (c *Controller) runAssetForCard(win any, id, action string, file projectflo
 				f.assetDiff = &diff
 			case "file":
 				if !f.visible() || f.navigation != navigation || sessions == nil || sessions.SelectedSessionID() != selected {
-					f.err = i18n.T(i18n.KeyCmdNavigationChangedTheFileWasNotOpened)
+					f.err = projectFaultText(i18n.T(i18n.KeyCmdNavigationChangedTheFileWasNotOpened))
 					c.mgr.mu.Unlock()
 					return
 				}
@@ -203,10 +203,10 @@ func assetReference(f *flowState, id, action string, file projectflow.Artifact, 
 				return "", nil
 			}
 		}
-		return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectListChanged))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdProjectListChanged))
 	}
 	if f.requestProjectID != id || f.requestCard == nil {
-		return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRefreshDelivery))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdProjectRefreshDelivery))
 	}
 	return AssetCardReference(*f.requestCard, action, file, workID, canOpen)
 }
@@ -227,7 +227,7 @@ func AssetCardReference(card projectflow.RequestCard, action string, file projec
 			}
 		}
 	}
-	return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectDeliveryReferenceMismatch))
+	return "", storelocale.Authored(i18n.T(i18n.KeyCmdProjectDeliveryReferenceMismatch))
 }
 
 func (c *Controller) fileTarget(id string, resolved projectflow.ResolvedArtifact, expected *dsh.Client) projectflow.FileTarget {
@@ -276,7 +276,7 @@ func (c *Controller) runRecoveryDraftOwned(win any, id, kind string, work *proje
 		}
 	}
 	if project.ID == "" || project.CoordinatorSessionID == "" || project.Lifecycle != "ready" || project.Archiving {
-		f.err = i18n.T(i18n.KeyCmdRefreshOrRestoreTheOriginalProjectFirs)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdRefreshOrRestoreTheOriginalProjectFirs))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -329,7 +329,7 @@ func (c *Controller) runRecoveryDraftOwned(win any, id, kind string, work *proje
 		}
 		revertKey = requestRevision{selectedCard.ID, selectedCard.Revision}
 		cached, known := c.revertCardLocked(revertState, revertKey, client)
-		if !known || !c.revertAllowedLocked(cached) || !strings.Contains(revertState.errors[revertKey], "pluginrpc: revert_conflict:") {
+		if !known || !c.revertAllowedLocked(cached) || !revertState.isConflict(revertKey) {
 			c.mgr.mu.Unlock()
 			return
 		}
@@ -339,7 +339,7 @@ func (c *Controller) runRecoveryDraftOwned(win any, id, kind string, work *proje
 		return
 	}
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.generation++
 	generation := f.generation
 	navigation := f.navigation
@@ -380,12 +380,12 @@ func (c *Controller) runRecoveryDraftOwned(win any, id, kind string, work *proje
 				}
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("recovery."+kind, err)
 				c.mgr.mu.Unlock()
 				return
 			}
 			if !f.visible() || f.navigation != navigation || sessions.SelectedSessionID() != selectedSession {
-				f.err = i18n.T(i18n.KeyCmdNavigationChangedTheRecoveryDraftWasNo)
+				f.err = projectFaultText(i18n.T(i18n.KeyCmdNavigationChangedTheRecoveryDraftWasNo))
 				c.mgr.mu.Unlock()
 				return
 			}
@@ -395,14 +395,14 @@ func (c *Controller) runRecoveryDraftOwned(win any, id, kind string, work *proje
 			if c.mgr.deps.SubmitLeadDraft != nil {
 				submitErr = c.mgr.deps.SubmitLeadDraft(win, sessions, project.CoordinatorSessionID, draft)
 			} else {
-				submitErr = errors.New(i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
+				submitErr = storelocale.Authored(i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
 			}
 
 			afterSnap := c.mgr.hostSnapshot()
 			c.mgr.mu.Lock()
 			if afterSnap.Client == client && c.flow.client == client && c.flow.generation == generation {
 				if submitErr != nil {
-					c.flow.err = submitErr.Error()
+					c.flow.err = projectFault("recovery.submit", submitErr)
 				} else {
 					notice := i18n.T(i18n.KeyCmdSendingTheRecoveryRequestToTheOriginal)
 					if kind == "summary" {
@@ -420,11 +420,11 @@ func (c *Controller) runRecoveryDraftOwned(win any, id, kind string, work *proje
 // SubmitRecoveryDraft stages the verified request text in target without overwriting existing drafts.
 func SubmitRecoveryDraft(target RecoveryDraftTarget, text string, submit func()) error {
 	if target == nil || submit == nil || strings.TrimSpace(text) == "" {
-		return fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
+		return storelocale.Authored(i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
 	}
 	snap := target.Snapshot()
 	if snap.Text != "" || snap.HasAttachments || snap.Sending || snap.Preparing > 0 || snap.EditSeq > 0 || snap.EditSessionID != "" {
-		return fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectLeadDraftPending))
+		return storelocale.Authored(i18n.T(i18n.KeyCmdProjectLeadDraftPending))
 	}
 	target.StageRecoveryText(text)
 	submit()

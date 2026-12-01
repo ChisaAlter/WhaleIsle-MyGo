@@ -3,6 +3,7 @@ package projectctl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/projects"
 )
 
@@ -76,9 +78,12 @@ func rememberOtherCard(mgr *Manager, c *Controller, b *projectflow.RequestCard) 
 func TestCardsKeepIndependentRevisionAndConflictOwnership(t *testing.T) {
 	mgr, c, client, a, b := cardOwnershipFixture(t)
 	mgr.mu.Lock()
-	state := c.revertStateLocked()
+	revState := c.revertStateLocked()
 	key := requestRevision{a.ID, a.Revision}
-	state.errors[key] = "pluginrpc: revert_conflict: owned A changed after delivery"
+	revState.errors[key] = state.FaultOf(errors.New("pluginrpc: revert_conflict: owned A changed after delivery"))
+	if !revState.isConflict(key) {
+		t.Fatal("revert conflict fault was not classified as CauseRevertConflict")
+	}
 	owner, allowed := c.visualOwnerLocked("request:A", a.Delivery.Pages[0], client)
 	mgr.mu.Unlock()
 	if !allowed {
@@ -88,7 +93,7 @@ func TestCardsKeepIndependentRevisionAndConflictOwnership(t *testing.T) {
 	rememberOtherCard(mgr, c, &b)
 
 	mgr.mu.Lock()
-	sameState := c.revertStateLocked() == state
+	sameState := c.revertStateLocked() == revState
 	stillCurrent := c.visualOwnerCurrentLocked(owner, client)
 	mgr.mu.Unlock()
 	if !sameState || !stillCurrent {
@@ -104,7 +109,7 @@ func TestCardsKeepIndependentRevisionAndConflictOwnership(t *testing.T) {
 		}
 	}
 	undoA, undoB := m.RequestRevert(a.ID, a.Revision), m.RequestRevert(b.ID, b.Revision)
-	if !undoA.Known || !undoA.Allowed || undoA.Error != viewError(state.errors[key]) || undoB.Error != "" {
+	if !undoA.Known || !undoA.Allowed || undoA.Error != revState.errors[key].SentenceText() || undoB.Error != "" {
 		t.Fatalf("conflict crossed card boundaries: A=%+v B=%+v", undoA, undoB)
 	}
 	if m.RequestRevert(a.ID, a.Revision+1).Known || m.RequestCardActions(a.ID, a.Revision+1).Known {

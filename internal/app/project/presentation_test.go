@@ -133,14 +133,14 @@ func TestHiddenObserverKeepsAcceptedActionUntilCompletion(t *testing.T) {
 	}
 	finish()
 	c.flow.busy = false // Its normal completion callback publishes the outcome.
-	c.flow.err = "owned completion"
+	c.flow.err = projectFaultText("owned completion")
 	finish = mgr.BeginPresentationFrame()
 	finish()
 	if len(mgr.observers) != 0 {
 		t.Fatal("completed hidden action retained a controller")
 	}
 	reopened := mgr.Observer(o)
-	if reopened.flow.err != "owned completion" {
+	if reopened.flow.err.SentenceText() != "owned completion" {
 		t.Fatal("hidden action result was lost")
 	}
 	mgr.Close()
@@ -218,8 +218,8 @@ func TestHiddenObserverCompletesAcceptedWorkStop(t *testing.T) {
 			if c.flow.busy || stops.Load() != 1 {
 				t.Fatal("hidden stop remained busy or was repeated")
 			}
-			if refreshFails && !strings.Contains(c.flow.err, "owned refresh failure") {
-				t.Fatalf("lost hidden stop refresh failure: %q", c.flow.err)
+			if refreshFails && (c.flow.err == nil || strings.Contains(c.flow.err.SentenceText(), "owned refresh failure")) {
+				t.Fatalf("lost or leaked hidden stop refresh failure: %+v (%q)", c.flow.err, c.flow.err.SentenceText())
 			}
 			if !refreshFails && (c.flow.team == nil || c.flow.listing.Projects[0].Activity.State != "idle") {
 				t.Fatal("hidden stop did not update its Project snapshot")

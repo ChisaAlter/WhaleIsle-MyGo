@@ -5,16 +5,18 @@ import (
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/projects"
 )
 
 // observerReadingState retains editor and navigation data, not subscriptions,
 // browser handles or a Controller. Host state is refreshed when the view returns.
 type observerReadingState struct {
-	materials                                         map[string]*projectflow.MaterialDraft
-	materialKey, teamQuery, searchQuery, section, err string
-	teamHistory, history                              bool
-	reading                                           projects.ObserverReading
+	materials                                    map[string]*projectflow.MaterialDraft
+	materialKey, teamQuery, searchQuery, section string
+	err                                          *state.Fault
+	teamHistory, history                         bool
+	reading                                      projects.ObserverReading
 }
 
 type observerIdentity struct{ host, project, coordinator string }

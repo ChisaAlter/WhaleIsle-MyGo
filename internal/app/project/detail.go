@@ -3,12 +3,12 @@ package projectctl
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -33,7 +33,7 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 		return
 	}
 	if client == nil || f.client != client || !f.listing.Available || f.teamID != id || f.team == nil || f.team.Team == nil {
-		f.err = i18n.T(i18n.KeyCmdRefreshTheProjectTeamFirst)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdRefreshTheProjectTeamFirst))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -47,7 +47,7 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 		return
 	}
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.generation++
 	generation := f.generation
 	f.detailGeneration++
@@ -75,7 +75,7 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 			detail, err = rpc.WorkDetail(ctx, id, prior.Workstream.ID, "")
 			if err == nil {
 				if detail.Worker == nil || detail.Worker.Role == "readonly" || workID != detail.Workstream.ID {
-					err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRefreshWritableMember))
+					err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectRefreshWritableMember))
 				} else {
 					diff, err = rpc.WorkDiff(ctx, id, detail.Workstream.ID)
 				}
@@ -86,7 +86,7 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 		case "earlier":
 			detail = *prior
 			if oldProcess == nil {
-				err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectOpenMemberHistory))
+				err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectOpenMemberHistory))
 			} else {
 				process, err = rpc.EarlierProcess(ctx, p, detail, *oldProcess)
 			}
@@ -96,7 +96,7 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 				draft, err = projectflow.RetryDraft(p, detail)
 			}
 		default:
-			err = fmt.Errorf("unsupported Project detail action")
+			err = errors.New("unsupported Project detail action")
 		}
 		c.mgr.updateWindow(win, func() {
 			nowSnap := c.mgr.hostSnapshot()
@@ -112,7 +112,7 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("detail."+action, err)
 				c.mgr.mu.Unlock()
 				return
 			}
@@ -132,7 +132,7 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 				return
 			}
 			if !f.visible() || f.navigation != navigation || sessions == nil || sessions.SelectedSessionID() != selected {
-				f.err = i18n.T(i18n.KeyCmdNavigationChangedTheRetryDraftWasNotI)
+				f.err = projectFaultText(i18n.T(i18n.KeyCmdNavigationChangedTheRetryDraftWasNotI))
 				c.mgr.mu.Unlock()
 				return
 			}
@@ -142,12 +142,12 @@ func (c *Controller) runDetail(win any, id, action, workID, memberID string) {
 			if c.mgr.deps.PlaceLeadDraft != nil {
 				placeErr = c.mgr.deps.PlaceLeadDraft(p.CoordinatorSessionID, draft)
 			} else {
-				placeErr = errors.New(i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
+				placeErr = storelocale.Authored(i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
 			}
 			c.mgr.mu.Lock()
 			if c.flow.client == client && c.flow.teamID == id && c.flow.detailGeneration == detailGeneration {
 				if placeErr != nil {
-					c.flow.err = placeErr.Error()
+					c.flow.err = projectFault("detail.placeDraft", placeErr)
 				} else {
 					c.flow.teamNote = i18n.T(i18n.KeyCmdRetryRequestPlacedInTheOriginalLeadDr)
 				}
@@ -197,7 +197,7 @@ func (c *Controller) watchProcess(win any, id string) {
 	}
 	p, d := f.team.Project, *f.detail
 	if _, err := d.ProcessAddress(p); err != nil {
-		f.err = err.Error()
+		f.err = projectFault("process.address", err)
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -207,7 +207,7 @@ func (c *Controller) watchProcess(win any, id string) {
 	f.processMux = mux
 	watch, detailGeneration := f.processWatchGeneration, f.detailGeneration
 	f.process = &projectflow.ProcessSnapshot{Live: true}
-	f.err = ""
+	f.err = nil
 	c.mgr.mu.Unlock()
 
 	currentLocked := func(nowSnap HostSnapshot) bool {

@@ -2,12 +2,14 @@ package projectctl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
 )
@@ -318,7 +320,7 @@ func (c *Controller) openDeliveryFile(win any, d *deliveryState, file projectflo
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("deliveries.file", err)
 				c.mgr.mu.Unlock()
 				return
 			}
@@ -981,7 +983,7 @@ func (c *Controller) runHistory(win any, id, action, arg string, open func(strin
 		}
 	}
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	next.Error = ""
 	next.Notice = ""
 	generation := f.generation
@@ -1021,7 +1023,7 @@ func (c *Controller) runHistory(win any, id, action, arg string, open func(strin
 			}
 		case "inspect":
 			if next.WorkID == "" || next.Selected == nil {
-				err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectSelectReport))
+				err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectSelectReport))
 				break
 			}
 			overview, err = rpc.TeamOverview(ctx, id)
@@ -1033,7 +1035,7 @@ func (c *Controller) runHistory(win any, id, action, arg string, open func(strin
 		case "file":
 			resolved, err = rpc.ResolveArtifact(ctx, id, file)
 		default:
-			err = fmt.Errorf("unsupported report action")
+			err = errors.New("unsupported report action")
 		}
 		c.mgr.updateWindow(win, func() {
 			nowSnap := c.mgr.hostSnapshot()
@@ -1049,7 +1051,7 @@ func (c *Controller) runHistory(win any, id, action, arg string, open func(strin
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("reports."+action, err)
 				c.mgr.mu.Unlock()
 				return
 			}
@@ -1065,7 +1067,7 @@ func (c *Controller) runHistory(win any, id, action, arg string, open func(strin
 			}
 			if action == "file" {
 				if !f.visible() || f.navigation != navigation || sessions == nil || sessions.SelectedSessionID() != selected {
-					f.err = i18n.T(i18n.KeyCmdNavigationChangedTheFileWasNotOpened)
+					f.err = projectFaultText(i18n.T(i18n.KeyCmdNavigationChangedTheFileWasNotOpened))
 					c.mgr.mu.Unlock()
 					return
 				}
@@ -1191,7 +1193,7 @@ func (c *Controller) bindHistorical(win any, m *projects.Model) {
 			for _, ref := range d.Selected.TerminalRefs {
 				if ref.WorkstreamID == target.WorkstreamID && ref.DelegationRef == target.DelegationRef {
 					if target.RunID != "" && target.RunID != ref.RunID {
-						f.err = i18n.T(i18n.KeyCmdProjectDeliveryAmbiguousRuns)
+						f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectDeliveryAmbiguousRuns))
 						c.mgr.mu.Unlock()
 						return
 					}
@@ -1220,7 +1222,7 @@ func (c *Controller) bindHistorical(win any, m *projects.Model) {
 				for _, ref := range d.TerminalRefs {
 					if ref.WorkstreamID == target.WorkstreamID && ref.DelegationRef == target.DelegationRef {
 						if target.RunID != "" && target.RunID != ref.RunID {
-							f.err = i18n.T(i18n.KeyCmdProjectEventAmbiguousRuns)
+							f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectEventAmbiguousRuns))
 							c.mgr.mu.Unlock()
 							return
 						}
@@ -1278,7 +1280,7 @@ func (c *Controller) runHistorical(win any, h *historicalState, view uint64, act
 	snapshot := h.browser.Snapshot()
 	req, err := h.browser.Begin(action)
 	if err != nil {
-		f.err = err.Error()
+		f.err = projectFault("historical.begin", err)
 		c.mgr.mu.Unlock()
 		return
 	}

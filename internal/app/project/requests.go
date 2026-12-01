@@ -10,6 +10,8 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
+	appstate "whaleisle/internal/state"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
 )
@@ -30,7 +32,7 @@ func (o QueueSubmission) Matches(f *flowState, client *dsh.Client) bool {
 func QueueChange(page projectflow.RequestPage, detail *projectflow.RequestCard, queue *projectflow.RequestQueue, id, action string) (projectflow.RequestQueueChange, error) {
 	change := projectflow.RequestQueueChange{RequestID: id, Action: action}
 	if queue == nil {
-		return change, fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectQueueUnavailable))
+		return change, storelocale.Authored(i18n.T(i18n.KeyCmdProjectQueueUnavailable))
 	}
 	if detail != nil && detail.ID == id {
 		change.RequestRevision = detail.Revision
@@ -53,17 +55,17 @@ func QueueChange(page projectflow.RequestPage, detail *projectflow.RequestCard, 
 	}
 	if action == "moveUp" || action == "moveDown" {
 		if index < 0 {
-			return change, fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRequestNotQueued))
+			return change, storelocale.Authored(i18n.T(i18n.KeyCmdProjectRequestNotQueued))
 		}
 		change.Action = "move"
 		if action == "moveUp" {
 			if index == 0 {
-				return change, fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRequestFirst))
+				return change, storelocale.Authored(i18n.T(i18n.KeyCmdProjectRequestFirst))
 			}
 			change.BeforeRequestID = queue.Queued[index-1].ID
 		} else {
 			if index+1 >= len(queue.Queued) {
-				return change, fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRequestLast))
+				return change, storelocale.Authored(i18n.T(i18n.KeyCmdProjectRequestLast))
 			}
 			if index+2 < len(queue.Queued) {
 				change.BeforeRequestID = queue.Queued[index+2].ID
@@ -71,10 +73,10 @@ func QueueChange(page projectflow.RequestPage, detail *projectflow.RequestCard, 
 		}
 	}
 	if id == "" || change.RequestRevision <= 0 {
-		return change, fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRequestRevision))
+		return change, storelocale.Authored(i18n.T(i18n.KeyCmdProjectRequestRevision))
 	}
 	if change.Action != "enqueue" && change.Action != "move" && change.Action != "cancel" && change.Action != "resume" {
-		return change, fmt.Errorf("Unknown request queue action")
+		return change, errors.New("Unknown request queue action")
 	}
 	return change, nil
 }
@@ -134,7 +136,7 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 		return
 	}
 	if client == nil || f.client != client || !f.listing.Available {
-		f.err = i18n.T(i18n.KeyCmdProjectHostIsUnavailableRefreshToRetry)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectHostIsUnavailableRefreshToRetry))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -146,12 +148,12 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 		}
 	}
 	if project.ID == "" {
-		f.err = i18n.T(i18n.KeyCmdProjectIsNoLongerInTheCurrentListRef)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectIsNoLongerInTheCurrentListRef))
 		c.mgr.mu.Unlock()
 		return
 	}
 	if (action == "archive" || action == "restore" || action == "queue") && (project.Lifecycle != "ready" || project.Archiving) {
-		f.err = i18n.T(i18n.KeyCmdRestoreTheProjectBeforeChangingRequest)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdRestoreTheProjectBeforeChangingRequest))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -198,7 +200,7 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 		cursors = []string{""}
 	}
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.requestRevertError = ""
 	f.generation++
 	generation := f.generation
@@ -258,12 +260,13 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 				}
 			}
 			if err != nil {
-				f.err = err.Error()
 				if mutated {
 					f.requestCard = nil
 					f.requestPage = projectflow.RequestPage{}
 					f.requestLoaded = false
-					f.err = fmt.Sprintf("%s: %s", i18n.T(i18n.KeyCmdCardUpdatedButListRefreshFailedRefresh), err)
+					f.err = projectFaultUnder("requests."+action+".refresh", i18n.T(i18n.KeyCmdCardUpdatedButListRefreshFailedRefresh), err)
+				} else {
+					f.err = projectFault("requests."+action, err)
 				}
 				return
 			}
@@ -296,7 +299,15 @@ type requestRevertState struct {
 	client     *dsh.Client
 	navigation uint64
 	projectID  string
-	errors     map[requestRevision]string
+	errors     map[requestRevision]*appstate.Fault
+}
+
+func (s *requestRevertState) isConflict(key requestRevision) bool {
+	if s == nil {
+		return false
+	}
+	f := s.errors[key]
+	return f != nil && f.Cause == errcopy.CauseRevertConflict
 }
 
 func (c *Controller) revertStateLocked() *requestRevertState {
@@ -310,7 +321,7 @@ func (c *Controller) revertStateLocked() *requestRevertState {
 			client:     f.client,
 			navigation: f.navigation,
 			projectID:  f.requestProjectID,
-			errors:     make(map[requestRevision]string),
+			errors:     make(map[requestRevision]*appstate.Fault),
 		}
 		f.requestReverts = state
 	}
@@ -357,7 +368,7 @@ func (c *Controller) bindRequestReverts(win any, m *projects.Model) {
 		card, known := c.revertCardLocked(state, key, snap.Client)
 		view := projects.RequestRevertState{Known: known, Allowed: known && c.revertAllowedLocked(card)}
 		if state != nil && c.flow.requestReverts == state {
-			view.Error = viewError(state.errors[key])
+			view.Error = state.errors[key].SentenceText()
 		}
 		c.mgr.mu.Unlock()
 		if known && win != nil {
@@ -402,7 +413,7 @@ func (c *Controller) runRequestChanges(win any, projectID, requestID string, own
 		c.mgr.mu.Unlock()
 		return
 	}
-	f.busy, f.err, f.requestRevertError = true, "", ""
+	f.busy, f.err, f.requestRevertError = true, nil, ""
 	f.generation++
 	f.requestGeneration++
 	generation, navigation, requestGeneration := f.generation, f.navigation, f.requestGeneration
@@ -430,7 +441,7 @@ func (c *Controller) runRequestChanges(win any, projectID, requestID string, own
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("requests.changes", err)
 				return
 			}
 			f.requestCard = &card
@@ -497,17 +508,18 @@ func (c *Controller) revertRequestOwned(win any, state *requestRevertState, key 
 				return
 			}
 			if err != nil {
-				f.requestRevertError = errcopy.Sentence(err)
-				state.errors[key] = err.Error()
+				fault := projectFault("requests.revert", err)
+				f.requestRevertError = fault.SentenceText()
+				state.errors[key] = fault
 				if !f.visible() {
-					f.err = err.Error()
+					f.err = fault
 				}
 				if committed {
 					delete(f.requestCards, requestCardKey(projectID, requestID))
 					if f.requestCard != nil && f.requestCard.ID == requestID {
 						f.requestCard = nil
 					}
-					f.err = i18n.T(i18n.KeyCmdChangesWereRevertedButRefreshingFailed) + errcopy.Sentence(err)
+					f.err = projectFaultText(i18n.T(i18n.KeyCmdChangesWereRevertedButRefreshingFailed) + fault.SentenceText())
 				}
 				return
 			}
@@ -566,7 +578,7 @@ func (c *Controller) runRequestWorkDetailOwned(win any, state *requestRevertStat
 	revision := key.revision
 	c.stopProcessLocked()
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.generation++
 	generation := f.generation
 	f.detailGeneration++
@@ -591,7 +603,7 @@ func (c *Controller) runRequestWorkDetailOwned(win any, state *requestRevertStat
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("requests.workDetail", err)
 				return
 			}
 			f.teamID = projectID
@@ -612,7 +624,7 @@ func ReadRequestWork(ctx context.Context, rpc projectflow.Client, projectID, req
 		return team, detail, err
 	}
 	if card.Revision != revision {
-		return team, detail, fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectRequirementChanged))
+		return team, detail, storelocale.Authored(i18n.T(i18n.KeyCmdProjectRequirementChanged))
 	}
 	linked := false
 	for _, work := range append(append([]projectflow.RequestWork{}, card.Work...), card.WorkPreview...) {
@@ -622,7 +634,7 @@ func ReadRequestWork(ctx context.Context, rpc projectflow.Client, projectID, req
 		}
 	}
 	if !linked {
-		return team, detail, fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectWorkRequirementChanged))
+		return team, detail, storelocale.Authored(i18n.T(i18n.KeyCmdProjectWorkRequirementChanged))
 	}
 	team, err = rpc.TeamOverviewPage(ctx, projectID, "")
 	if err != nil {
@@ -630,7 +642,7 @@ func ReadRequestWork(ctx context.Context, rpc projectflow.Client, projectID, req
 	}
 	detail, err = rpc.WorkDetail(ctx, projectID, workID, "")
 	if err == nil && detail.Workstream.Request.ID != requestID {
-		err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectWorkRequirementMismatch))
+		err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectWorkRequirementMismatch))
 	}
 	return team, detail, err
 }
@@ -658,7 +670,7 @@ func (c *Controller) runRequestWorkAction(win any, state *requestRevertState, ke
 		return
 	}
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.generation++
 	generation, navigation := f.generation, f.navigation
 	c.mgr.mu.Unlock()
@@ -673,7 +685,7 @@ func (c *Controller) runRequestWorkAction(win any, state *requestRevertState, ke
 			var ok bool
 			work, ok = exactRequestWork(fresh, selected)
 			if fresh.Revision != key.revision || !ok {
-				err = fmt.Errorf("The requirement assignment changed. Refresh before continuing.")
+				err = storelocale.Authored(i18n.Pick("该需求分工已变化，请刷新后再继续。", "The requirement assignment changed. Refresh before continuing."))
 			}
 		}
 		var detail projectflow.WorkDetail
@@ -704,12 +716,12 @@ func (c *Controller) runRequestWorkAction(win any, state *requestRevertState, ke
 				}
 			case "stop", "summary":
 				if work.Current != nil && !*work.Current {
-					err = fmt.Errorf("Historical assignments are read-only.")
+					err = storelocale.Authored(i18n.Pick("历史分工为只读记录。", "Historical assignments are read-only."))
 					break
 				}
 				detail, err = rpc.WorkDetail(ctx, card.ProjectID, work.WorkstreamID, "")
 				if err == nil && (detail.Workstream.CurrentDelegationRef != work.DelegationRef || detail.Workstream.Request.ID != card.ID) {
-					err = fmt.Errorf("The current assignment changed. Refresh before continuing.")
+					err = storelocale.Authored(i18n.Pick("当前分工已变化，请刷新后再继续。", "The current assignment changed. Refresh before continuing."))
 				}
 				if err == nil && action == "stop" {
 					_, err = rpc.Control(ctx, card.ProjectID, "stop", work.WorkstreamID)
@@ -718,7 +730,7 @@ func (c *Controller) runRequestWorkAction(win any, state *requestRevertState, ke
 					}
 				}
 			default:
-				err = fmt.Errorf("Unknown requirement work action.")
+				err = errors.New("Unknown requirement work action.")
 			}
 		}
 		c.mgr.updateWindow(win, func() {
@@ -734,7 +746,7 @@ func (c *Controller) runRequestWorkAction(win any, state *requestRevertState, ke
 			// and update the Project snapshot even after the observer closes.
 			if action == "stop" {
 				if err != nil {
-					f.err = err.Error()
+					f.err = projectFault("requests.workStop", err)
 				} else {
 					f.team = &overview
 					for i := range f.listing.Projects {
@@ -763,7 +775,7 @@ func (c *Controller) runRequestWorkAction(win any, state *requestRevertState, ke
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("requests.workAction."+action, err)
 				c.mgr.mu.Unlock()
 				return
 			}
@@ -868,11 +880,11 @@ func (c *Controller) submitAskAnswer(win any, o *projects.ObserverState, request
 	if c.mgr.deps.SubmitLeadDraft != nil {
 		submitErr = c.mgr.deps.SubmitLeadDraft(win, sessions, o.CoordinatorSessionID, draft)
 	} else {
-		submitErr = errors.New(i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
+		submitErr = storelocale.Authored(i18n.T(i18n.KeyCmdProjectRecoveryUnavailable))
 	}
 	if submitErr != nil {
 		c.mgr.mu.Lock()
-		c.flow.err = submitErr.Error()
+		c.flow.err = projectFault("requests.askAnswer", submitErr)
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -925,7 +937,7 @@ func (c *Controller) loadRequirementCatalog(win any, o *projects.ObserverState, 
 	ctx, cancel := context.WithTimeout(lc, 30*time.Second)
 	op := c.beginReadLocked(cancel)
 	f.catalogRead = op
-	f.err = ""
+	f.err = nil
 	generation, navigation := f.generation, f.navigation
 	c.mgr.mu.Unlock()
 
@@ -952,8 +964,9 @@ func (c *Controller) loadRequirementCatalog(win any, o *projects.ObserverState, 
 				return
 			}
 			if err != nil {
-				o.CatalogErrors[kind] = err.Error()
-				f.err = err.Error()
+				fault := projectFault("requests.catalog."+kind, err)
+				o.CatalogErrors[kind] = fault.SentenceText()
+				f.err = fault
 				return
 			}
 			o.Pages[kind], o.Cursors[kind], o.CatalogLoaded[kind] = page, cursors, true

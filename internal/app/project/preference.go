@@ -3,7 +3,6 @@ package projectctl
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,8 +13,10 @@ import (
 	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/projectpreference"
 	"whaleisle/internal/desktop/taskcontrol"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/settings"
 )
 
@@ -173,10 +174,11 @@ func (m *Manager) SetPreference(next bool) {
 			},
 			Restart: func(ctx context.Context) error {
 				if m.deps.RestartHost == nil {
-					return errors.New("Host restart is unavailable")
+					return errors.New(i18n.Pick("无法重启 Host，请重试。", "Host restart is unavailable."))
 				}
 				if err := m.deps.RestartHost(ctx); err != nil {
-					return fmt.Errorf("Project restart failed: %w", err)
+					log.Printf("[project] preference.restart: %v", err)
+					return errors.New(errcopy.Under(i18n.Pick("重启 Host 失败", "Project restart failed"), err))
 				}
 				return nil
 			},

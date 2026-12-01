@@ -2,13 +2,15 @@ package projectctl
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/state"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
 )
@@ -18,7 +20,7 @@ type ordinaryTeamState struct {
 	sessionID string
 	team      *projectflow.TeamProjection
 	loading   bool
-	err       string
+	err       *state.Fault
 	read      uint64
 	lastRead  time.Time
 	view      projects.OrdinaryTeamViewState
@@ -33,7 +35,7 @@ type projectTeamState struct {
 	view                   projects.TeamViewState
 	overview               *projectflow.Overview
 	loading                bool
-	err                    string
+	err                    *state.Fault
 	read                   uint64
 	lastRead               time.Time
 }
@@ -90,7 +92,7 @@ func (m *Manager) OrdinaryTeamModel(win any) projects.OrdinaryTeamModel {
 		SessionID: sid,
 		Team:      t.team,
 		Loading:   t.loading,
-		Error:     viewError(t.err),
+		Error:     t.err.SentenceText(),
 		State:     &t.view,
 	}
 	if !t.lastRead.IsZero() {
@@ -129,7 +131,7 @@ func (m *Manager) OrdinaryTeamModel(win any) projects.OrdinaryTeamModel {
 		}
 		m.mu.Lock()
 		if m.ordinaryTeam == t {
-			t.err = "成员目录尚未就绪，请刷新后重试。"
+			t.err = projectFaultText(i18n.Pick("成员目录尚未就绪，请刷新后重试。", "Member directory is not ready yet; refresh and try again."))
 		}
 		m.mu.Unlock()
 	}
@@ -157,7 +159,7 @@ func (m *Manager) beginOrdinaryTeamReadLocked(t *ordinaryTeamState, client *dsh.
 	}
 	t.read++
 	t.loading = true
-	t.err = ""
+	t.err = nil
 	t.lastRead = time.Now()
 	return t.read, true
 }
@@ -177,7 +179,7 @@ func (m *Manager) readOrdinaryTeam(win any, t *ordinaryTeamState, read uint64) {
 	}
 	t.loading = false
 	if err != nil {
-		t.err = err.Error()
+		t.err = projectFault("ordinaryTeam.read", err)
 	} else {
 		t.team = team
 	}
@@ -229,8 +231,8 @@ func (m *Manager) TeamModel(win any, client *dsh.Client, id string) projects.Pro
 		State:         &t.view,
 		Overview:      t.overview,
 		Loading:       t.loading || readDue,
-		Error:         viewError(t.err),
-		ActivityStale: t.overview == nil || t.err != "" || t.loading || readDue || !f.loaded,
+		Error:         t.err.SentenceText(),
+		ActivityStale: t.overview == nil || t.err != nil || t.loading || readDue || !f.loaded,
 		NextRefresh:   t.lastRead.Add(5 * time.Second),
 	}
 	m.mu.Unlock()
@@ -280,7 +282,7 @@ func (m *Manager) refreshTeamAction(win any, t *projectTeamState) {
 	}
 	t.read++
 	read := t.read
-	t.loading, t.err, t.lastRead = true, "", time.Now()
+	t.loading, t.err, t.lastRead = true, nil, time.Now()
 	m.mu.Unlock()
 
 	go func() {
@@ -289,7 +291,7 @@ func (m *Manager) refreshTeamAction(win any, t *projectTeamState) {
 		rpc := projectRPC(t.client)
 		overview, err := rpc.TeamOverview(ctx, t.projectID)
 		if err == nil && overview.Project.CoordinatorSessionID != t.coordinator {
-			err = fmt.Errorf("Project coordinator changed; reopen the Team from its Project conversation")
+			err = storelocale.Authored(i18n.Pick("项目协调者已变化，请从对应项目对话重新打开团队视图。", "Project coordinator changed; reopen the Team from its Project conversation."))
 		}
 		m.updateWindow(win, func() {
 			nowSnap := m.hostSnapshot()
@@ -301,7 +303,7 @@ func (m *Manager) refreshTeamAction(win any, t *projectTeamState) {
 			}
 			t.loading, t.lastRead = false, time.Now()
 			if err != nil {
-				t.err = err.Error()
+				t.err = projectFault("projectTeam.read", err)
 				return
 			}
 			for i, project := range f.listing.Projects {
@@ -329,7 +331,7 @@ func (c *Controller) runTeam(win any, id, action, arg string) {
 		return
 	}
 	if client == nil || f.client != client || !f.listing.Available {
-		f.err = i18n.T(i18n.KeyCmdProjectHostIsUnavailableRefreshToRetry)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectHostIsUnavailableRefreshToRetry))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -340,7 +342,7 @@ func (c *Controller) runTeam(win any, id, action, arg string) {
 		}
 	}
 	if !known {
-		f.err = i18n.T(i18n.KeyCmdThisProjectIsNotInTheCurrentListRefr)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdThisProjectIsNotInTheCurrentListRefr))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -355,7 +357,7 @@ func (c *Controller) runTeam(win any, id, action, arg string) {
 	f.detailGeneration++
 	f.teamID = id
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.generation++
 	generation := f.generation
 	prior := f.team
@@ -376,14 +378,14 @@ func (c *Controller) runTeam(win any, id, action, arg string) {
 		case "inspect", "next", "previous":
 			if action == "next" {
 				if prior == nil || prior.WorkPage.CurrentNextCursor == nil || arg == "" || arg != *prior.WorkPage.CurrentNextCursor {
-					err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectTeamRefreshPaging))
+					err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectTeamRefreshPaging))
 					break
 				}
 				cursors = append(cursors, arg)
 			}
 			if action == "previous" {
 				if prior == nil || len(cursors) < 2 {
-					err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectWorkNoPreviousPage))
+					err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectWorkNoPreviousPage))
 					break
 				}
 				cursors = cursors[:len(cursors)-1]
@@ -391,7 +393,7 @@ func (c *Controller) runTeam(win any, id, action, arg string) {
 			out, err = rpc.TeamOverviewPage(ctx, id, cursors[len(cursors)-1])
 		case "stop", "pause", "resume":
 			if prior == nil || prior.Team == nil || prior.Team.Failure != "" || prior.Project.Lifecycle != "ready" {
-				err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectTeamRefreshControl))
+				err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectTeamRefreshControl))
 				break
 			}
 			note, err = rpc.Control(ctx, id, action, arg)
@@ -399,7 +401,7 @@ func (c *Controller) runTeam(win any, id, action, arg string) {
 				out, err = rpc.TeamOverviewPage(ctx, id, cursors[len(cursors)-1])
 			}
 		default:
-			err = fmt.Errorf("unsupported Project Team action")
+			err = errors.New("unsupported Project Team action")
 		}
 		c.mgr.updateWindow(win, func() {
 			nowSnap := c.mgr.hostSnapshot()
@@ -414,7 +416,7 @@ func (c *Controller) runTeam(win any, id, action, arg string) {
 				return
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("team."+action, err)
 				// Keep the last readable page and its navigation on a failed refresh.
 				return
 			}
@@ -452,7 +454,7 @@ func (c *Controller) runStop(win any, id string) {
 		return
 	}
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.generation++
 	generation := f.generation
 	c.mgr.mu.Unlock()
@@ -477,7 +479,7 @@ func (c *Controller) runStop(win any, id string) {
 			}
 			f.busy = false
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("project.stop", err)
 				return
 			}
 			f.lifecycleNote = note
@@ -505,7 +507,7 @@ func (c *Controller) runLifecycle(win any, id, action string) {
 		return
 	}
 	if client == nil || f.client != client || !f.listing.Available {
-		f.err = i18n.T(i18n.KeyCmdProjectHostUnavailableRefreshToRetry)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectHostUnavailableRefreshToRetry))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -517,7 +519,7 @@ func (c *Controller) runLifecycle(win any, id, action string) {
 		}
 	}
 	if selected.ID == "" || selected.Archiving {
-		f.err = i18n.T(i18n.KeyCmdProjectUnavailableOrArchivingRefreshTo)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectUnavailableOrArchivingRefreshTo))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -534,7 +536,7 @@ func (c *Controller) runLifecycle(win any, id, action string) {
 		return
 	}
 	f.busy = true
-	f.err = ""
+	f.err = nil
 	f.lifecycleNote = ""
 	f.generation++
 	generation := f.generation
@@ -555,7 +557,7 @@ func (c *Controller) runLifecycle(win any, id, action string) {
 			fresh, err = rpc.LifecycleProject(ctx, id)
 			if err == nil {
 				if fresh.Archiving || fresh.Lifecycle != "ready" {
-					err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdProjectLifecycleChanged))
+					err = storelocale.Authored(i18n.T(i18n.KeyCmdProjectLifecycleChanged))
 				} else if fresh.HasActiveWork() || fresh.Activity.State == "" {
 					candidate = &fresh
 				} else {
@@ -567,7 +569,7 @@ func (c *Controller) runLifecycle(win any, id, action string) {
 			result, err = rpc.SetProjectLifecycle(ctx, id, action)
 			mutated = err == nil
 		} else {
-			err = fmt.Errorf("unsupported Project lifecycle action")
+			err = errors.New("unsupported Project lifecycle action")
 		}
 		if mutated {
 			listing, refreshErr = rpc.List(ctx)
@@ -582,7 +584,7 @@ func (c *Controller) runLifecycle(win any, id, action string) {
 			}
 			f.busy = false
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("lifecycle."+action, err)
 				return
 			}
 			if candidate != nil {
@@ -600,7 +602,7 @@ func (c *Controller) runLifecycle(win any, id, action string) {
 							f.listing.Projects[i] = result.Project
 						}
 					}
-					f.err = errcopy.Under(i18n.T(i18n.KeyCmdProjectStateUpdatedButListRefreshFaile), refreshErr)
+					f.err = projectFaultUnder("lifecycle.refresh", i18n.T(i18n.KeyCmdProjectStateUpdatedButListRefreshFaile), refreshErr)
 				}
 				// Clear stale snapshots whose controls depend on Project lifecycle.
 				if f.teamID == id {

@@ -11,6 +11,7 @@ import (
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/state"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
@@ -153,7 +154,7 @@ type flowState struct {
 	createAdoption                any
 	directoryIntent               *directoryIntent
 	directoryChecks               map[string]*directoryCheck
-	createError                   string
+	createError                   *state.Fault
 	searchQuery                   string
 	history                       bool
 	historical                    *historicalState
@@ -184,21 +185,22 @@ type flowState struct {
 	requestLoaded                 bool
 	requestGeneration             uint64
 
-	detail                     *projectflow.WorkDetail
-	process                    *projectflow.ProcessSnapshot
-	detailGeneration           uint64
-	teamID, teamNote           string
-	team                       *projectflow.Overview
-	navigation                 uint64
-	client                     *dsh.Client
-	listing                    projectflow.Listing
-	expanded, busy, loaded     bool
-	err, renameID, renameDraft string
-	generation                 uint64
-	observerSection            string
-	observerOpen               bool
-	readOperation              *readOperation
-	catalogRead                *readOperation
+	detail                 *projectflow.WorkDetail
+	process                *projectflow.ProcessSnapshot
+	detailGeneration       uint64
+	teamID, teamNote       string
+	team                   *projectflow.Overview
+	navigation             uint64
+	client                 *dsh.Client
+	listing                projectflow.Listing
+	expanded, busy, loaded bool
+	err                    *state.Fault
+	renameID, renameDraft  string
+	generation             uint64
+	observerSection        string
+	observerOpen           bool
+	readOperation          *readOperation
+	catalogRead            *readOperation
 }
 
 func (f *flowState) visible() bool { return f.expanded || f.observerOpen }

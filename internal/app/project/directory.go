@@ -2,7 +2,6 @@ package projectctl
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
 	"whaleisle/internal/ui/workspacepicker"
@@ -123,21 +123,21 @@ func (m *Manager) PickRegisteredDirectory(ctx context.Context, win any, initial 
 	}
 	snap := m.hostSnapshot()
 	if win == nil || !snap.HasSupervisor || snap.Client == nil {
-		return "", errors.New(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
 	}
 	if snap.RemoteConnected {
-		return "", errors.New(i18n.T(i18n.KeyCmdProjectLocalDirectoryRemote))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdProjectLocalDirectoryRemote))
 	}
 	st := snap.SupervisorStatus
 	if st.State != harness.Ready || st.Endpoint.Origin == "" {
-		return "", errors.New(i18n.T(i18n.KeyCmdWorkspaceHostUnavailable))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdWorkspaceHostUnavailable))
 	}
 	if !directorypicker.SelectablePath(initial) {
 		initial = ""
 	}
 	selected, err := directorypicker.SelectAndRegister(ctx, func() ([]string, error) {
 		if m.deps.OpenDirectoryDialog == nil {
-			return nil, errors.New(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
+			return nil, storelocale.Authored(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
 		}
 		return m.deps.OpenDirectoryDialog(win, i18n.T(i18n.KeyCmdChooseProjectDirectory), initial)
 	}, func(ctx context.Context, chosen string) error {
@@ -145,7 +145,7 @@ func (m *Manager) PickRegisteredDirectory(ctx context.Context, win any, initial 
 		currentSnap := m.hostSnapshot()
 		current := currentSnap.SupervisorStatus
 		if !currentSnap.HasSupervisor || current.State != harness.Ready || current.Endpoint != st.Endpoint {
-			return errors.New(i18n.T(i18n.KeyCmdWorkspaceHostSelectionChanged))
+			return storelocale.Authored(i18n.T(i18n.KeyCmdWorkspaceHostSelectionChanged))
 		}
 		registerCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -170,14 +170,14 @@ func (m *Manager) SelectDirectory(ctx context.Context, suggested string) (string
 	cfgStore := m.configStore()
 	snap := m.hostSnapshot()
 	if win == nil || !snap.HasSupervisor {
-		return "", errors.New(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
 	}
 	if snap.RemoteConnected {
-		return "", errors.New(i18n.T(i18n.KeyCmdProjectLocalDirectoryRemote))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdProjectLocalDirectoryRemote))
 	}
 	st := snap.SupervisorStatus
 	if st.State != harness.Ready || st.Endpoint.Origin == "" {
-		return "", errors.New(i18n.T(i18n.KeyCmdWorkspaceHostUnavailable))
+		return "", storelocale.Authored(i18n.T(i18n.KeyCmdWorkspaceHostUnavailable))
 	}
 	client := snap.Client
 
@@ -202,7 +202,7 @@ func (m *Manager) SelectDirectory(ctx context.Context, suggested string) (string
 		}
 	}
 	if intent != nil {
-		return "", errors.New("工作目录登记状态已变化，请刷新目录后重试。")
+		return "", storelocale.Authored(i18n.Pick("工作目录登记状态已变化，请刷新目录后重试。", "Workspace directory registration changed; refresh and try again."))
 	}
 	initial := ""
 	if cfgStore != nil {
@@ -213,7 +213,7 @@ func (m *Manager) SelectDirectory(ctx context.Context, suggested string) (string
 	}
 	selected, err := directorypicker.SelectAndRegister(ctx, func() ([]string, error) {
 		if m.deps.OpenDirectoryDialog == nil {
-			return nil, errors.New(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
+			return nil, storelocale.Authored(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
 		}
 		return m.deps.OpenDirectoryDialog(win, i18n.T(i18n.KeyCmdChooseProjectDirectory), initial)
 	}, func(ctx context.Context, chosen string) error {
@@ -221,7 +221,7 @@ func (m *Manager) SelectDirectory(ctx context.Context, suggested string) (string
 		currentSnap := m.hostSnapshot()
 		current := currentSnap.SupervisorStatus
 		if !currentSnap.HasSupervisor || current.State != harness.Ready || current.Endpoint != st.Endpoint {
-			return errors.New(i18n.T(i18n.KeyCmdWorkspaceHostSelectionChanged))
+			return storelocale.Authored(i18n.T(i18n.KeyCmdWorkspaceHostSelectionChanged))
 		}
 		registerCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -235,7 +235,7 @@ func (m *Manager) SelectDirectory(ctx context.Context, suggested string) (string
 	}
 	if cfgStore != nil {
 		if err = cfgStore.Update(func(c *config.Config) { c.Workspace = selected }); err != nil {
-			return "", errors.New(i18n.T(i18n.KeyCmdWorkspacePreferenceSaveFailed))
+			return "", storelocale.Authored(i18n.T(i18n.KeyCmdWorkspacePreferenceSaveFailed))
 		}
 	}
 	if sessions != nil {
@@ -263,7 +263,7 @@ func (c *Controller) bindHero(win any, m *projects.Model, sessions *session.Stor
 	m.HeroDirectoryReason = c.directoryCheckReason(win, client, path)
 	c.mgr.mu.Lock()
 	check := c.flow.directoryChecks[key]
-	m.HeroError = c.flow.createError
+	m.HeroError = c.flow.createError.SentenceText()
 	c.mgr.mu.Unlock()
 	m.OnCreateFromDraft = func() {
 		now := sessions.SelectionSummary()

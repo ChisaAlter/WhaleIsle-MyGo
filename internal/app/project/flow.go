@@ -12,6 +12,7 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/directorypicker"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
 )
@@ -85,7 +86,7 @@ func (c *Controller) Model(win any) projects.Model {
 		Busy:              f.busy,
 		Loaded:            f.loaded,
 		Listing:           listing,
-		Error:             viewError(f.err),
+		Error:             f.err.SentenceText(),
 		Workspace:         workspace,
 		RenameID:          f.renameID,
 		RenameDraft:       &f.renameDraft,
@@ -296,7 +297,7 @@ func (c *Controller) Model(win any) projects.Model {
 			current := c.mgr.hostSnapshot()
 			c.mgr.mu.Lock()
 			if queueOwner.Matches(&c.flow, current.Client) {
-				c.flow.err = err.Error()
+				c.flow.err = projectFault("requests.queue.validate", err)
 			}
 			c.mgr.mu.Unlock()
 			return
@@ -434,7 +435,7 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 		if action == "create" {
 			f.directoryIntent, f.createAdoption = nil, nil
 		}
-		f.err = i18n.T(i18n.KeyCmdHostIsNotConnectedRefreshWhenReady)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdHostIsNotConnectedRefreshWhenReady))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -442,7 +443,7 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 		if action == "create" {
 			f.directoryIntent, f.createAdoption = nil, nil
 		}
-		f.err = i18n.T(i18n.KeyCmdProjectHostIsUnavailable)
+		f.err = projectFaultText(i18n.T(i18n.KeyCmdProjectHostIsUnavailable))
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -460,14 +461,14 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 	if action == "list" {
 		f.loadAttempted = true
 	}
-	f.err = ""
+	f.err = nil
 	f.generation++
 	generation := f.generation
 	navigation := f.navigation
 	adoption := f.createAdoption
 	if action == "create" {
 		f.createAdoption = nil
-		f.createError = ""
+		f.createError = nil
 	}
 	c.mgr.mu.Unlock()
 
@@ -534,7 +535,7 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 		case "open":
 			lead, err = rpc.Open(ctx, arg)
 		default:
-			err = fmt.Errorf("unsupported Project action")
+			err = errors.New("unsupported Project action")
 		}
 		// A successful mutation is followed by authoritative list state. A failed read
 		// does not replay the mutation or pretend it did not happen.
@@ -576,15 +577,15 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 				}
 			}
 			if err != nil {
-				f.err = err.Error()
+				f.err = projectFault("action."+action, err)
 			} else {
-				f.err = listing.Error
+				f.err = projectListingFault(listing.Error)
 			}
 			if action == "rename" && changed {
 				f.renameID, f.renameDraft = "", ""
 			}
 			stillOpen := f.visible() && f.navigation == navigation
-			applyErr := ""
+			var applyErr *state.Fault
 			pendingCreate := ""
 			if action == "list" && f.pendingCreate != "" {
 				if acceptedList && listing.Available {
@@ -598,13 +599,13 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 
 			if action == "create" && lead != "" && stillOpen && adoption != nil && sessions != nil && sessions.SelectedSessionID() == selected {
 				if c.mgr.deps.ApplyWorkspaceAdoption != nil && !c.mgr.deps.ApplyWorkspaceAdoption(adoption, sessions, selected, lead) {
-					applyErr = "Lead 已有未发送草稿；原草稿已保留，未覆盖。"
+					applyErr = projectFaultText(i18n.Pick("Lead 已有未发送草稿；原草稿已保留，未覆盖。", "The Lead already has an unsent draft; the existing draft was kept."))
 				}
 			}
-			if action == "create" || applyErr != "" {
+			if action == "create" || applyErr != nil {
 				c.mgr.mu.Lock()
 				if c.flow.client == client && c.flow.generation == generation {
-					if applyErr != "" {
+					if applyErr != nil {
 						c.flow.err = applyErr
 					}
 					if action == "create" {

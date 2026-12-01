@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 
@@ -332,31 +333,20 @@ func (s *WhaleSettingsEditor) BeginWrite(host, action string) (WhaleSettingsTick
 		return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
 	}
 	cmd := WhaleSettingsCommand{action, s.server, s.draft}
-	var err error
-	switch action {
-	case "clear":
+	if action == "clear" {
 		if !s.confirm {
 			return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
 		}
-	case "memory":
-		if pluginrpc.WhaleTextLength(cmd.Value.Memory) > 40000 {
-			err = errors.New(storelocale.T(storelocale.KeyStoreAssistantMemoryExceeds40000Utf16Units))
+	} else {
+		fault, validAction := validateWhaleWrite(action, cmd.Value)
+		if !validAction {
+			return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
 		}
-	case "identity":
-		err = pluginrpc.ValidateWhaleSettingsPatch(pluginrpc.WhaleSettingsPatch{Name: &cmd.Value.Name, UserTitle: &cmd.Value.UserTitle})
-	case "name":
-		err = pluginrpc.ValidateWhaleSettingsPatch(pluginrpc.WhaleSettingsPatch{Name: &cmd.Value.Name})
-	case "title":
-		err = pluginrpc.ValidateWhaleSettingsPatch(pluginrpc.WhaleSettingsPatch{UserTitle: &cmd.Value.UserTitle})
-	case "persona":
-		err = pluginrpc.ValidateWhaleSettingsPatch(pluginrpc.WhaleSettingsPatch{PersonaText: &cmd.Value.PersonaText})
-	default:
-		return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
-	}
-	if err != nil {
-		s.lastErr = state.FaultText(err.Error())
-		s.publishLocked()
-		return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
+		if fault != nil {
+			s.lastErr = fault
+			s.publishLocked()
+			return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
+		}
 	}
 	t := s.ticket()
 	if action == "memory" || action == "clear" {
@@ -364,6 +354,47 @@ func (s *WhaleSettingsEditor) BeginWrite(host, action string) (WhaleSettingsTick
 	}
 	s.publishLocked()
 	return t, cmd, true
+}
+
+func validateWhaleWrite(action string, value pluginrpc.WhaleSettings) (*state.Fault, bool) {
+	var patch pluginrpc.WhaleSettingsPatch
+	switch action {
+	case "memory":
+		if pluginrpc.WhaleTextLength(value.Memory) > 40000 {
+			return state.FaultText(storelocale.T(storelocale.KeyStoreAssistantMemoryExceeds40000Utf16Units)), true
+		}
+		return nil, true
+	case "identity":
+		if pluginrpc.WhaleTextLength(value.Name) > 64 {
+			return state.FaultText(storelocale.Pick("名称不能超过 64 个字符。", "Name cannot exceed 64 UTF-16 units.")), true
+		}
+		if pluginrpc.WhaleTextLength(value.UserTitle) > 64 {
+			return state.FaultText(storelocale.Pick("称呼不能超过 64 个字符。", "User title cannot exceed 64 UTF-16 units.")), true
+		}
+		patch = pluginrpc.WhaleSettingsPatch{Name: &value.Name, UserTitle: &value.UserTitle}
+	case "name":
+		if pluginrpc.WhaleTextLength(value.Name) > 64 {
+			return state.FaultText(storelocale.Pick("名称不能超过 64 个字符。", "Name cannot exceed 64 UTF-16 units.")), true
+		}
+		patch = pluginrpc.WhaleSettingsPatch{Name: &value.Name}
+	case "title":
+		if pluginrpc.WhaleTextLength(value.UserTitle) > 64 {
+			return state.FaultText(storelocale.Pick("称呼不能超过 64 个字符。", "User title cannot exceed 64 UTF-16 units.")), true
+		}
+		patch = pluginrpc.WhaleSettingsPatch{UserTitle: &value.UserTitle}
+	case "persona":
+		if pluginrpc.WhaleTextLength(value.PersonaText) > 4000 {
+			return state.FaultText(storelocale.Pick("人设说明不能超过 4000 个字符。", "Persona text cannot exceed 4000 UTF-16 units.")), true
+		}
+		patch = pluginrpc.WhaleSettingsPatch{PersonaText: &value.PersonaText}
+	default:
+		return nil, false
+	}
+	if err := pluginrpc.ValidateWhaleSettingsPatch(patch); err != nil {
+		log.Printf("[assistant] whale_settings.validate %s: %v", action, err)
+		return state.FaultOf(err), true
+	}
+	return nil, true
 }
 
 // Check compares only the edited field, plus the canonical Whale identity.

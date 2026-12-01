@@ -1,9 +1,0 @@
-../app/project/assets.go	rawerr	4
-../app/project/browsers.go	rawerr	3
-../app/project/detail.go	rawerr	3
-../app/project/flow.go	rawerr	3
-../app/project/preference.go	fmt	2
-../app/project/requests.go	fmt	1
-../app/project/requests.go	rawerr	10
-../app/project/team.go	rawerr	5
-../store/assistant/whale_settings.go	rawerr	1
