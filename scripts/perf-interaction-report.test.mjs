@@ -178,6 +178,18 @@ test('WebView2 gate fails on active process, transient ever_seen process, EBWebV
       webview2: { coverage: 'sampled-tree', samples: 0, max_processes: 0, ever_seen: 0, ebwebview_dirs: 0, pids: [] },
     },
     {
+      name: 'null ever_seen fails closed even when max_processes and ebwebview_dirs are 0',
+      webview2: { coverage: 'process-start-events', samples: 6, max_processes: 0, ever_seen: null, ebwebview_dirs: 0, pids: [] },
+    },
+    {
+      name: 'missing ever_seen fails closed even when max_processes and ebwebview_dirs are 0',
+      webview2: { coverage: 'sampled-tree', samples: 6, max_processes: 0, ebwebview_dirs: 0, pids: [] },
+    },
+    {
+      name: 'non-numeric ever_seen fails closed even when max_processes and ebwebview_dirs are 0',
+      webview2: { coverage: 'sampled-tree', samples: 6, max_processes: 0, ever_seen: '0', ebwebview_dirs: 0, pids: [] },
+    },
+    {
       name: 'null numeric fields fail closed instead of coercing to 0',
       webview2: { coverage: 'sampled-tree', samples: 6, max_processes: null, ever_seen: null, ebwebview_dirs: null, pids: [] },
     },
@@ -256,5 +268,10 @@ test('scripts/perf-interaction.ps1 emits idle window and WebView2 telemetry fiel
   assert.match(src, /ebwebview_dirs/)
   assert.match(src, /max_processes/)
   assert.match(src, /ever_seen/)
+  assert.match(src, /LOCALAPPDATA\s*=\s*\$localAppData/)
+  assert.match(src, /PSModuleAnalysisCachePath\s*=\s*\(Join-Path\s+\$localAppData\s+'psmodulecache'\)/)
+  assert.match(src, /\/XD\s+[^\r\n]*EBWebView/)
+  assert.match(src, /@\(\$localAppData,\s*\$UserData\)/)
+  assert.match(src, /Remove-Owned\s+\$localAppData/)
   assert.match(src, /Unregister-Event\s+-SourceIdentifier\s+\$wvEventSource/)
 })

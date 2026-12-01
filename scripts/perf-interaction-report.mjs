@@ -116,7 +116,7 @@ export function analyze(dir) {
   const wv = run.webview2 && typeof run.webview2 === 'object' ? run.webview2 : null
   const webViewSamples = wv ? (finiteNumber(wv.samples) ?? 0) : 0
   const webViewMax = wv ? finiteNumber(wv.max_processes) : null
-  const webViewEverSeen = wv ? (finiteNumber(wv.ever_seen) ?? webViewMax) : null
+  const webViewEverSeen = wv ? finiteNumber(wv.ever_seen) : null
   const ebWebViewDirs = wv ? finiteNumber(wv.ebwebview_dirs) : null
   const webViewMeasured =
     webViewSamples > 0 &&
