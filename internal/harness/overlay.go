@@ -95,11 +95,12 @@ func builtinPlugins() []DesktopPlugin {
 		},
 		{
 			// Gated on the same flag launch.go sets, like 本体's base-bundle row.
-			// The row arrives through --patch because MyGo's composition file is
-			// the staged runtime tree, which no PR can edit; do not move it into
-			// packages/bundle/base/cordis.patch.yml as well — two inserts of one
-			// id would mount the plugin twice. An absent vendor copy leaves the
-			// gate inert instead of failing the start.
+			// Newer runtimes (0.2.2-rc.5+) already declare `- id: dsh-deepseek-tools`
+			// in packages/bundle/base/cordis.patch.yml; when present there, Prepare
+			// still creates the profile node_modules junction so the base row
+			// resolves, and omits the duplicate --patch overlay. Older runtimes
+			// without that base row keep receiving the gated overlay. An absent
+			// vendor copy leaves the gate inert instead of failing the start.
 			VendorName:  "dsh-deepseek-tools",
 			Package:     "dsh-deepseek-tools",
 			InsertID:    "dsh-deepseek-tools",
@@ -111,14 +112,24 @@ func builtinPlugins() []DesktopPlugin {
 	}
 }
 
+func resolveVendorACP(vendorDir string) (DesktopPlugin, bool) {
+	if _, err := os.Stat(filepath.Join(vendorDir, "dsh-acp-agents", "package.json")); err == nil {
+		return DesktopPlugin{VendorName: "dsh-acp-agents", Package: "dsh-acp-agents", InsertID: "dsh-acp-agents", ModuleLink: "dsh-acp-agents", OverlayDir: "dsh-acp", OverlayFile: "desktop-acp.patch.yml", Required: true}, true
+	}
+	if _, err := os.Stat(filepath.Join(vendorDir, "dsh-acp", "package.json")); err == nil {
+		return DesktopPlugin{VendorName: "dsh-acp", Package: "dsh-acp-agents", InsertID: "dsh-acp-agents", ModuleLink: "dsh-acp-agents", OverlayDir: "dsh-acp", OverlayFile: "desktop-acp.patch.yml", Required: true}, true
+	}
+	return DesktopPlugin{}, false
+}
+
 func optionalPlugins(o PrepareOptions) []DesktopPlugin {
 	remote := true
 	if o.RemoteSet {
 		remote = o.Remote
 	}
 	var out []DesktopPlugin
-	if _, err := os.Stat(filepath.Join(o.VendorDir, "dsh-acp", "package.json")); err == nil {
-		out = append(out, DesktopPlugin{VendorName: "dsh-acp", Package: "dsh-acp-agents", InsertID: "dsh-acp-agents", ModuleLink: "dsh-acp-agents", OverlayDir: "dsh-acp", OverlayFile: "desktop-acp.patch.yml", Required: true})
+	if acp, ok := resolveVendorACP(o.VendorDir); ok {
+		out = append(out, acp)
 	}
 	if o.Dshbot {
 		out = append(out, DesktopPlugin{
@@ -184,8 +195,16 @@ func Prepare(o PrepareOptions) ([]string, error) {
 		go func(idx int, p DesktopPlugin) {
 			defer wg.Done()
 			source := filepath.Join(o.VendorDir, p.VendorName)
-			if p.VendorName == "dsh-acp" {
+			switch p.VendorName {
+			case "dsh-acp":
 				for _, name := range []string{"lib/index.js", "lib/presets.js", "lib/t3-runtime.js", "lib/t3-session.js", "lib/t3-auth.js", "lib/mcp-server.js", "lib/vendor/t3.cjs", "lib/vendor/t3-mcp-bridge.cjs"} {
+					if _, err := os.Stat(filepath.Join(source, filepath.FromSlash(name))); err != nil {
+						errs[idx] = fmt.Errorf("incomplete ACP runtime: %s: %w", name, err)
+						return
+					}
+				}
+			case "dsh-acp-agents":
+				for _, name := range []string{"lib/index.js", "lib/presets.js", "lib/acp-driver.js", "lib/auth-manager.js"} {
 					if _, err := os.Stat(filepath.Join(source, filepath.FromSlash(name))); err != nil {
 						errs[idx] = fmt.Errorf("incomplete ACP runtime: %s: %w", name, err)
 						return
@@ -213,10 +232,15 @@ func Prepare(o PrepareOptions) ([]string, error) {
 	}
 	endOverlays := startuptrace.Begin("profile.overlays")
 	defer endOverlays()
+	baseIDs := baseBundleDeclaredIDs(o)
 	var patches []string
 	for _, p := range plugins {
 		source := filepath.Join(o.VendorDir, p.VendorName)
 		if _, err := os.Stat(filepath.Join(source, "package.json")); err != nil {
+			continue
+		}
+		if baseIDs[p.InsertID] {
+			_ = os.Remove(filepath.Join(o.ProfileDir, "desktop-plugins", p.OverlayDir, p.OverlayFile))
 			continue
 		}
 		var overlayPath string
@@ -311,4 +335,76 @@ func quoteYAMLString(s string) string {
 	escaped := strings.ReplaceAll(s, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	return `"` + escaped + `"`
+}
+
+func baseBundleDeclaredIDs(o PrepareOptions) map[string]bool {
+	harnessRoot := o.HarnessRoot
+	if harnessRoot == "" && o.VendorDir != "" {
+		harnessRoot = filepath.Join(o.VendorDir, "deepseek-harness")
+	}
+	if harnessRoot == "" {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(harnessRoot, "packages", "bundle", "base", "cordis.patch.yml"))
+	if err != nil {
+		return nil
+	}
+	return parseCordisInsertIDs(string(data))
+}
+
+func parseCordisInsertIDs(content string) map[string]bool {
+	ids := map[string]bool{}
+	inInsert := false
+	itemIndent := -1
+	for _, rawLine := range strings.Split(content, "\n") {
+		cleaned := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(cleaned)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := 0
+		for indent < len(cleaned) && cleaned[indent] == ' ' {
+			indent++
+		}
+		if indent == 0 && !strings.HasPrefix(cleaned, "\t") && strings.HasPrefix(cleaned, "-") {
+			rest := strings.TrimSpace(strings.TrimPrefix(cleaned, "-"))
+			inInsert = strings.HasPrefix(rest, "insert:")
+			itemIndent = -1
+			continue
+		}
+		if !inInsert {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "-") && itemIndent < 0 {
+			itemIndent = indent
+		}
+		if indent != itemIndent {
+			continue
+		}
+		rest, ok := strings.CutPrefix(trimmed, "- id:")
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if rest == "" {
+			continue
+		}
+		var val string
+		switch rest[0] {
+		case '\'', '"':
+			q := rest[0]
+			if end := strings.IndexByte(rest[1:], q); end >= 0 {
+				val = rest[1 : 1+end]
+			}
+		default:
+			if idx := strings.IndexByte(rest, '#'); idx >= 0 {
+				rest = strings.TrimSpace(rest[:idx])
+			}
+			val = rest
+		}
+		if val != "" {
+			ids[val] = true
+		}
+	}
+	return ids
 }

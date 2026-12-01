@@ -220,3 +220,24 @@ func TestPlanRowsAreComplete(t *testing.T) {
 		t.Fatal("jobs outside the plan, or in the wrong tier, never run")
 	}
 }
+
+func TestSettingsDescribeIsTierB(t *testing.T) {
+	row, ok := Lookup("settings.describe")
+	if !ok {
+		t.Fatal("settings.describe missing from startup.Plan")
+	}
+	if row.Tier != TierB {
+		t.Fatalf("settings.describe tier = %s, want %s", row.Tier, TierB)
+	}
+	tr, s := newTestScheduler()
+	tr.Begin(1)
+	var ran atomic.Int32
+	s.AfterWorkbench(context.Background(), 1, "settings.describe", func() { ran.Add(1) })
+	tr.Reach(1, EventsReady)
+	time.Sleep(25 * time.Millisecond)
+	if ran.Load() != 0 {
+		t.Fatal("settings.describe ran before WorkbenchReady")
+	}
+	tr.Reach(1, WorkbenchReady)
+	eventually(t, "settings.describe after WorkbenchReady", func() bool { return ran.Load() == 1 })
+}

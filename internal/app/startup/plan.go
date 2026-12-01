@@ -72,6 +72,8 @@ var Plan = []Subsystem{
 	{Name: "skills", Tier: TierB, Owner: "session.Store.RefreshSkills", Trigger: "WorkbenchReady"},
 	{Name: "permission.catalog", Tier: TierB, Owner: "session.Store.RefreshPermissionCatalogForEvents", Trigger: "WorkbenchReady (per events generation)"},
 	{Name: "speech.catalog", Tier: TierB, Owner: "session.Store.WatchSpeechCatalogForEvents", Trigger: "WorkbenchReady (per events generation)"},
+	{Name: "settings.describe", Tier: TierB, Owner: "settings.Store.EnsureLoaded", Trigger: "WorkbenchReady",
+		Why: "settings, appearance, and view-tabs pages also call EnsureLoaded on demand; deferring the background preload past WorkbenchReady keeps it off the EventsReady-to-workspace.ready critical path"},
 	{Name: "vision", Tier: TierB, Owner: "settings.Store.RefreshVision", Trigger: "WorkbenchReady"},
 	{Name: "usage.billing", Tier: TierB, Owner: "usage.Store.LoadBilling", Trigger: "WorkbenchReady"},
 	{Name: "product.event", Tier: TierB, Owner: "settings.ReportProductEvent desktop.ready", Trigger: "WorkbenchReady"},

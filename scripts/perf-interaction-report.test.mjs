@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -11,6 +11,8 @@ import { GATES, analyze, comparison, markdown } from './perf-interaction-report.
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPORT_SCRIPT = resolve(SCRIPTS_DIR, 'perf-interaction-report.mjs')
 const PS_SCRIPT = resolve(SCRIPTS_DIR, 'perf-interaction.ps1')
+const QA_GATE_SCRIPT = resolve(SCRIPTS_DIR, 'qa-gate-zero-webview.ps1')
+const LONGPATH_HELPER = resolve(SCRIPTS_DIR, 'long-path-scan.ps1')
 
 const MS = 1e6
 const SEC = 1e9
@@ -274,4 +276,173 @@ test('scripts/perf-interaction.ps1 emits idle window and WebView2 telemetry fiel
   assert.match(src, /@\(\$localAppData,\s*\$UserData\)/)
   assert.match(src, /Remove-Owned\s+\$localAppData/)
   assert.match(src, /Unregister-Event\s+-SourceIdentifier\s+\$wvEventSource/)
+  assert.match(src, /long-path-scan\.ps1/)
+  assert.match(src, /Find-LongPathDirectories/)
+  assert.doesNotMatch(src, /Get-ChildItem[^\r\n]*-Filter\s+EBWebView/)
+})
+
+test('qa-gate-zero-webview.ps1 and long-path-scan.ps1 use in-process Win32 FindFirstFileW scanning', () => {
+  const qaSrc = readFileSync(QA_GATE_SCRIPT, 'utf8')
+  const helperSrc = readFileSync(LONGPATH_HELPER, 'utf8')
+  assert.match(qaSrc, /long-path-scan\.ps1/)
+  assert.match(qaSrc, /Find-LongPathDirectories/)
+  assert.doesNotMatch(qaSrc, /Get-ChildItem[^\r\n]*-Filter\s+EBWebView/)
+  assert.match(helperSrc, /FindFirstFileW/)
+  assert.match(helperSrc, /FILE_ATTRIBUTE_REPARSE_POINT/)
+})
+
+function psQuote(value) {
+  return "'" + value.replaceAll("'", "''") + "'"
+}
+
+test('Win32 Find-LongPathDirectories handles >280-char trees and skips reparse-point cycles', { skip: process.platform !== 'win32' }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'whaleisle-longpath-scan-'))
+  const external = mkdtempSync(join(tmpdir(), 'whaleisle-longpath-ext-'))
+  const junctions = []
+  t.after(() => {
+    for (const link of junctions) {
+      try { unlinkSync(link) } catch { /* ignore */ }
+    }
+    rmSync(root, { recursive: true, force: true })
+    rmSync(external, { recursive: true, force: true })
+  })
+
+  // Construct a real >280-char directory chain matching dsh-whale session paths.
+  const seg = 'segment-long-path-regression-fixture-0123456789'
+  const deepDir = join(root, seg, seg, seg, seg, seg, 'session-whale-6280116d-6975-4178-b37a-926f0f3ec051')
+  assert.ok(deepDir.length > 280, `expected >280-char path, got ${deepDir.length}`)
+  mkdirSync(deepDir, { recursive: true })
+
+  // External EBWebView behind a junction + self-cycle junction must both be skipped.
+  mkdirSync(join(external, 'EBWebView'), { recursive: true })
+  const extLink = join(root, 'linked-external')
+  const cycleLink = join(root, 'linked-cycle')
+  symlinkSync(external, extLink, 'junction')
+  symlinkSync(root, cycleLink, 'junction')
+  junctions.push(extLink, cycleLink)
+
+  const runScan = () => {
+    const cmd = `. ${psQuote(LONGPATH_HELPER)}; $found = @(Find-LongPathDirectories -RootPath ${psQuote(root)} -DirectoryName 'EBWebView'); ConvertTo-Json -InputObject $found -Compress`
+    const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+    assert.equal(res.status, 0, res.stderr || res.stdout)
+    const parsed = JSON.parse(res.stdout.trim())
+    return Array.isArray(parsed) ? parsed : [parsed]
+  }
+
+  assert.deepEqual(runScan(), [], 'clean >280-char tree with external/cycle junctions must report 0 EBWebView matches')
+
+  const nestedEB = join(deepDir, 'EBWebView')
+  assert.ok(nestedEB.length > 290)
+  mkdirSync(nestedEB, { recursive: true })
+  assert.deepEqual(runScan(), [nestedEB], 'deep >280-char EBWebView directory must be detected')
+})
+
+test('qa-gate-zero-webview.ps1 passes >280-char clean profiles, catches deep EBWebView, and retains startup events on timeout', { skip: process.platform !== 'win32' }, (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'whaleisle-qa-gate-e2e-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+
+  const fakeExe = join(work, 'fake-whaleisle.exe')
+  const buildScript = join(work, 'build-fixture.ps1')
+  writeFileSync(buildScript, `$ErrorActionPreference = 'Stop'
+$src = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class Program {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectoryW(string lpPathName, IntPtr lpSecurityAttributes);
+
+    static void CreateLongDir(string root, string[] segments) {
+        string cur = @"\\\\?\\" + root.Replace('/', '\\\\').TrimEnd('\\\\');
+        foreach (string s in segments) {
+            cur = cur + "\\\\" + s;
+            CreateDirectoryW(cur, IntPtr.Zero);
+        }
+    }
+
+    public static void Main() {
+        string mode = Environment.GetEnvironmentVariable("QA_FIXTURE_MODE") ?? "pass-longpath";
+        string tracePath = Environment.GetEnvironmentVariable("WHALEISLE_STARTUP_TRACE");
+        string userData = Environment.GetEnvironmentVariable("WHALEISLE_USER_DATA");
+        int pid = Process.GetCurrentProcess().Id;
+
+        if (!string.IsNullOrEmpty(userData) && (mode == "pass-longpath" || mode == "fail-longpath-ebwebview")) {
+            string seg = "dsh-whale-long-session-directory-segment-0123456789";
+            var parts = mode == "fail-longpath-ebwebview"
+                ? new[] { "dsh-home", "sessions", seg, seg, seg, seg, seg, "EBWebView" }
+                : new[] { "dsh-home", "sessions", seg, seg, seg, seg, seg, "session-whale-fixture" };
+            CreateLongDir(userData, parts);
+        }
+
+        if (!string.IsNullOrEmpty(tracePath)) {
+            string json;
+            if (mode == "timeout-trace") {
+                json = "{\\"schema\\":1,\\"pid\\":" + pid + ",\\"finished\\":false,\\"reason\\":\\"\\",\\"events\\":[{\\"stage\\":\\"process.start\\",\\"kind\\":\\"mark\\",\\"atMs\\":10},{\\"stage\\":\\"host.spawned\\",\\"kind\\":\\"mark\\",\\"atMs\\":25,\\"detail\\":\\"99999\\"}]}";
+            } else {
+                json = "{\\"schema\\":1,\\"pid\\":" + pid + ",\\"finished\\":true,\\"reason\\":\\"ready\\",\\"events\\":[{\\"stage\\":\\"process.start\\",\\"kind\\":\\"mark\\",\\"atMs\\":10},{\\"stage\\":\\"window.created\\",\\"kind\\":\\"mark\\",\\"atMs\\":20}]}";
+            }
+            File.WriteAllText(tracePath, json);
+        }
+        Thread.Sleep(60000);
+    }
+}
+'@
+Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${psQuote(fakeExe)}
+`, 'utf8')
+
+  const built = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', buildScript], {
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  assert.equal(built.status, 0, built.stderr || built.stdout)
+
+  const runGate = (mode, extraArgs, reportName) => {
+    const reportPath = join(work, reportName)
+    const res = spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', QA_GATE_SCRIPT, '-Executable', fakeExe, '-ReportPath', reportPath, ...extraArgs],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: { ...process.env, QA_FIXTURE_MODE: mode },
+      },
+    )
+    assert.ok(
+      existsSync(reportPath),
+      `qa-gate did not write ${reportName} (status=${res.status}):\nstdout: ${res.stdout}\nstderr: ${res.stderr}`,
+    )
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'))
+    return { res, report }
+  }
+
+  // 1. Clean >280-char profile passes under Windows PowerShell 5.1.
+  const passRun = runGate('pass-longpath', ['-WorkbenchOnly', '-WarmupSeconds', '1', '-TimeoutSeconds', '8'], 'pass.json')
+  assert.equal(passRun.res.status, 0, passRun.res.stderr || passRun.res.stdout)
+  assert.equal(passRun.report.status, 'passed')
+  assert.equal(passRun.report.webViewCount, 0)
+  assert.ok(passRun.report.startup.some((e) => e.stage === 'window.created'))
+
+  // 2. >280-char nested EBWebView directory fails the gate and keeps startup events.
+  const ebRun = runGate('fail-longpath-ebwebview', ['-WorkbenchOnly', '-WarmupSeconds', '1', '-TimeoutSeconds', '8'], 'eb.json')
+  assert.notEqual(ebRun.res.status, 0)
+  assert.equal(ebRun.report.status, 'failed')
+  assert.match(ebRun.report.error, /EBWebView/)
+  assert.ok(ebRun.report.startup.some((e) => e.stage === 'window.created'))
+
+  // 3. Timeout failure still retains collected startup events instead of empty [].
+  const timeoutRun = runGate('timeout-trace', ['-WarmupSeconds', '1', '-TimeoutSeconds', '2'], 'timeout.json')
+  assert.notEqual(timeoutRun.res.status, 0)
+  assert.equal(timeoutRun.report.status, 'failed')
+  assert.match(timeoutRun.report.error, /did not finish within 2s/)
+  assert.deepEqual(
+    timeoutRun.report.startup.map((e) => e.stage),
+    ['process.start', 'host.spawned'],
+    'timeout report must retain captured startup timeline events',
+  )
 })

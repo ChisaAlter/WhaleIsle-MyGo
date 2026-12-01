@@ -44,6 +44,15 @@ export function installRuntimeProvenance(proto){
   };
 }
 
+export function resolveAcpEntry(harnessRoot){
+  if(!harnessRoot)return null;
+  for(const dir of ['dsh-acp-agents','dsh-acp']){
+    const candidate=path.join(harnessRoot,'..',dir,'lib','index.js');
+    if(existsSync(candidate))return candidate;
+  }
+  return null;
+}
+
 const root=process.env.DSH_HARNESS_ROOT;
 if(root){
   const load=target=>import(pathToFileURL(realpathSync(target)).href);
@@ -51,11 +60,10 @@ if(root){
     ['packages/fs/tool-fs/lib/index.js','harness:fs'],
     ['packages/fs/tool-fs-search/lib/index.js','harness:fs-search'],
   ];
-  const acp=path.join(root,'..','dsh-acp','lib','index.js');
-  const hasAcp=existsSync(acp);
+  const acp=resolveAcpEntry(root);
   const [toolRuntimeMod,acpMod,...knownMods]=await Promise.all([
     load(path.join(root,'packages/core/tools/lib/index.js')),
-    hasAcp?load(acp):Promise.resolve(null),
+    acp?load(acp):Promise.resolve(null),
     ...targets.map(([relative])=>load(path.join(root,relative))),
   ]);
   for(let i=0;i<targets.length;i++){

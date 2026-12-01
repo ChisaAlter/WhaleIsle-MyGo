@@ -678,11 +678,6 @@ func (s *Supervisor) run(gen int) {
 	tokens := s.collectSecretTokens(token, platformToken)
 	tokens = uniqueNonEmpty(tokens, extractInjectedTokens(launch.ExtraEnv))
 
-	// Read the staged module tree ahead of node.exe from the first moment the
-	// launch is known: it overlaps port selection, validation and profile
-	// staging, and stops as soon as the Host reports its ready URL. Read-only.
-	warm := warmRuntimeTree(launch.VendorDir)
-	defer warm.Stop()
 	s.reapOrphan(gen)
 	port, err := freePort(launch.Host, launch.Port, launch.ReservedPorts)
 	if err != nil {
@@ -812,7 +807,6 @@ func (s *Supervisor) run(gen int) {
 	for {
 		select {
 		case url := <-ready:
-			warm.Stop()
 			probe.Stop()
 			probeC = nil
 			startuptrace.Mark("host.readyline")
