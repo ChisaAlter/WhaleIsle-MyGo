@@ -18,20 +18,28 @@ type mainExclusiveSurfaceState struct {
 	embeddedSection    bool
 }
 
-func (s *mainState) exclusiveSurfaceMaskLocked(assistantOpen ...bool) mainExclusiveSurfaceState {
-	asstOpen := len(assistantOpen) > 0 && assistantOpen[0]
+type mainExclusiveSurfaceExternal struct {
+	assistantOpen bool
+	dirPickOpen   bool
+}
+
+func (s *mainState) exclusiveSurfaceMaskLocked(ext ...mainExclusiveSurfaceExternal) mainExclusiveSurfaceState {
+	var external mainExclusiveSurfaceExternal
+	if len(ext) > 0 {
+		external = ext[0]
+	}
 	return mainExclusiveSurfaceState{
 		quitting:           s.quitting,
 		maintenanceOpen:    s.maintenanceOpen,
 		settingsOpen:       s.settingsOpen,
 		closingOverlay:     s.closingOverlay,
 		confirmOpen:        s.confirmAsk != nil,
-		dirPickOpen:        s.dirPickOpen,
+		dirPickOpen:        external.dirPickOpen,
 		webviewOpen:        s.webviewOpen,
 		browserPreviewOpen: s.browserPreviewOpen,
 		marketOpen:         s.marketOpen,
 		scheduleOpen:       s.scheduleOpen,
-		assistantOpen:      asstOpen,
+		assistantOpen:      external.assistantOpen,
 		usageOpen:          s.usageOpen,
 		imOpen:             s.imOpen,
 		remoteOpen:         s.remoteOpen,
@@ -40,10 +48,13 @@ func (s *mainState) exclusiveSurfaceMaskLocked(assistantOpen ...bool) mainExclus
 }
 
 func (s *mainState) exclusiveSurfaceMask() mainExclusiveSurfaceState {
-	asstOpen := s.assistantService().Open()
+	ext := mainExclusiveSurfaceExternal{
+		assistantOpen: s.assistantService().Open(),
+		dirPickOpen:   s.dirPickerOpen(),
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.exclusiveSurfaceMaskLocked(asstOpen)
+	return s.exclusiveSurfaceMaskLocked(ext)
 }
 
 func (m mainExclusiveSurfaceState) modalMasked() bool {

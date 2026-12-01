@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/composer"
+	"whaleisle/internal/ui/i18n"
 )
 
 // workspaceSessionOpenState is local to one mainState. A later creation gesture
@@ -168,10 +169,10 @@ func (s *mainState) openGlobalWorkspaceSession(win *mygo.Window, sessions *sessi
 		// workspace there is nothing to reconnect to: the next step is picking a
 		// folder, and the sentence has to say so.
 		if state.WorkspaceError == nil && strings.TrimSpace(sessions.WorkspaceCwd()) == "" {
-			sessions.SetLastAction(directoryPickerText("还没有选择工作区。请先选择一个文件夹，再开始新会话。", "No workspace is chosen yet. Pick a folder first, then start a new conversation."))
+			sessions.SetLastAction(i18n.Pick("还没有选择工作区。请先选择一个文件夹，再开始新会话。", "No workspace is chosen yet. Pick a folder first, then start a new conversation."))
 			return
 		}
-		sessions.SetLastAction(directoryPickerText("工作区列表尚未就绪，请等待连接恢复后重试。", "The workspace list is not ready. Reconnect and try again."))
+		sessions.SetLastAction(i18n.Pick("工作区列表尚未就绪，请等待连接恢复后重试。", "The workspace list is not ready. Reconnect and try again."))
 		return
 	}
 	id := sessions.NewSessionWorkspaceID()

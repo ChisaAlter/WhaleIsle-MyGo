@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"whaleisle/internal/app/dirpicker"
 	"whaleisle/internal/desktop/deeplink"
 	"whaleisle/internal/desktop/platformview"
 	"whaleisle/internal/harness"
@@ -117,7 +118,7 @@ func TestMainRouteTransientModalKeepsLeaseAndNavigationRetiresIt(t *testing.T) {
 	s.navigateMainRoute(routeWebView)
 	closed := false
 	s.accountReturn.platform = &accountPlatformLease{cancel: func() { closed = true }}
-	s.dirPickOpen = true
+	s.dirPickerController().SetState(dirpicker.State{Open: true})
 	s.syncSettingsNativeSurfaces()
 	if closed || !s.exclusiveSurfaceMask().transientModalMasked() {
 		t.Fatal("transient modal was treated as navigation")

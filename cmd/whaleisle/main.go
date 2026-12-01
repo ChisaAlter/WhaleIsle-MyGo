@@ -27,6 +27,7 @@ import (
 	"whaleisle/internal/accountlogin"
 	"whaleisle/internal/accountlogout"
 	assistantctl "whaleisle/internal/app/assistant"
+	"whaleisle/internal/app/dirpicker"
 	gitprctl "whaleisle/internal/app/gitpr"
 	launcherctl "whaleisle/internal/app/launcher"
 	marketctl "whaleisle/internal/app/market"
@@ -89,7 +90,6 @@ import (
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/diffsurface"
-	"whaleisle/internal/ui/dirpick"
 	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/frame"
 	"whaleisle/internal/ui/i18n"
@@ -139,6 +139,7 @@ type mainState struct {
 	launcherCtl                 *launcherctl.Controller
 	assistantCtl                *assistantctl.Service
 	projectCtl                  *projectctl.Manager
+	dirPickerCtl                *dirpicker.Controller
 	media                       *nativeMedia
 	mediaPaused                 bool
 	customPanels                customPanelState
@@ -458,35 +459,24 @@ type mainState struct {
 	scheduleEditTitle     string
 	scheduleEditPrompt    string
 
-	rightPaneTab          string
-	agentsPromptDraft     string
-	goalDraft             string
-	fileOpenWithApps      []files.OpenWithApp
-	fileOpenWithFor       string
-	diffPath              string
-	diffText              string
-	diffErr               string
-	planBoardOpen         bool
-	todoPanelCollapsed    bool
-	chatPaneTab           string // "chat" | "trajectory"
-	trajSearch            string
-	trajSelectedID        string
-	trajActualDur         bool
-	trajTurnsFold         bool
-	trajCallsFold         bool
-	trajDetailTab         string
-	imageLightboxPath     string
-	dirPickOpen           bool
-	dirPickBrowser        dirpick.BrowserState
-	dirPickLoading        bool
-	dirPickRequest        uint64
-	dirPickCancel         context.CancelFunc
-	dirPickHostGeneration uint64
-	dirPickMode           string // "workspace" | "mention"
-	dirPickPath           string
-	dirPickListing        api.DirectoryListing
-	dirPickErr            string
-	dirPickNewName        string
+	rightPaneTab       string
+	agentsPromptDraft  string
+	goalDraft          string
+	fileOpenWithApps   []files.OpenWithApp
+	fileOpenWithFor    string
+	diffPath           string
+	diffText           string
+	diffErr            string
+	planBoardOpen      bool
+	todoPanelCollapsed bool
+	chatPaneTab        string // "chat" | "trajectory"
+	trajSearch         string
+	trajSelectedID     string
+	trajActualDur      bool
+	trajTurnsFold      bool
+	trajCallsFold      bool
+	trajDetailTab      string
+	imageLightboxPath  string
 
 	composerResize     composer.ResizeState
 	sessionCostState   costui.State
@@ -956,7 +946,7 @@ func (s *mainState) adoptFirstWorkspace(win *mygo.Window, sessions *session.Stor
 	real, err := directorypicker.UsableDirectory(path)
 	if err != nil {
 		log.Printf("workspace: refuse %q: %v", path, err)
-		s.notifyUser(win, directoryPickerText("无法使用该文件夹，请换一个位置后重试。", "That folder cannot be used. Choose another one and try again."))
+		s.notifyUser(win, i18n.Pick("无法使用该文件夹，请换一个位置后重试。", "That folder cannot be used. Choose another one and try again."))
 		return
 	}
 	s.mu.Lock()
@@ -964,12 +954,12 @@ func (s *mainState) adoptFirstWorkspace(win *mygo.Window, sessions *session.Stor
 	s.mu.Unlock()
 	if store == nil {
 		log.Printf("workspace: no config store for %q", real)
-		s.notifyUser(win, directoryPickerText("设置尚未就绪，请稍后重试。", "Settings are not ready yet. Try again in a moment."))
+		s.notifyUser(win, i18n.Pick("设置尚未就绪，请稍后重试。", "Settings are not ready yet. Try again in a moment."))
 		return
 	}
 	if err := store.Update(func(c *config.Config) { c.Workspace = real }); err != nil {
 		log.Printf("workspace: save %q: %v", real, err)
-		s.notifyUser(win, directoryPickerText("无法保存工作区，请检查配置目录是否可写后重试。", "The workspace could not be saved. Check that the config folder is writable and try again."))
+		s.notifyUser(win, i18n.Pick("无法保存工作区，请检查配置目录是否可写后重试。", "The workspace could not be saved. Check that the config folder is writable and try again."))
 		return
 	}
 	log.Printf("workspace: adopted %q before Host start", real)
@@ -3421,6 +3411,7 @@ func mainView(c *ui.Context) {
 	marketSnap := state.marketCoordinator().ViewSnapshot().Value
 	marketCanRestart := marketSnap.CanRestart
 	assistantOpen := asstSvc.Open()
+	dirPickOpen := state.dirPickerOpen()
 	state.mu.Lock()
 	closingOverlay = state.closingOverlay
 	minimalOfferOpen = state.minimalOfferOpen
@@ -3585,7 +3576,6 @@ func mainView(c *ui.Context) {
 		trajDetailTab = "overview"
 	}
 	imageLightboxPath := state.imageLightboxPath
-	dirPickOpen := state.dirPickOpen
 	wbStart := mainViewWritebackSnapshot{
 		revs:                 state.writebackRevs,
 		layout:               layout,
