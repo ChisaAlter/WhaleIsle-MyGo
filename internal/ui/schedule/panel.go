@@ -21,6 +21,7 @@ import (
 // Panel retains the current detail draft while it is mounted, including failures.
 // Switching identity or unmounting retires its pending UI receipts.
 type Panel struct {
+	runner               schedstore.DetailRunner
 	recentZones          []string
 	drafts               map[string]*taskDraft
 	selected             string
@@ -196,7 +197,7 @@ func (p *Panel) View(c *ui.Context, m Model) {
 	if m.Store == nil {
 		return
 	}
-	snap := m.Store.Snapshot().Value
+	snap := m.Store.Published().Value
 	initialized := false
 	if !p.initialized || p.connectionEpoch != snap.ConnectionEpoch {
 		p.closeDetail()
@@ -226,10 +227,10 @@ func (p *Panel) View(c *ui.Context, m Model) {
 		p.detailReadIdentity = detailIdentity
 		p.detailReadBaseline = snap.CatalogRequest
 		m.Store.Refresh(context.Background(), m.SessionID)
-		snap = m.Store.Snapshot().Value
+		snap = m.Store.Published().Value
 	} else if initialized {
 		m.Store.Refresh(context.Background(), m.SessionID)
-		snap = m.Store.Snapshot().Value
+		snap = m.Store.Published().Value
 	}
 	p.mu.Lock()
 	for key, saved := range p.committed {
@@ -340,9 +341,7 @@ func (p *Panel) saveDraft(m Model, d *taskDraft) {
 	if err != nil {
 		return
 	}
-	go func() {
-		err := m.Store.Update(context.Background(), row, titleChange, promptChange, change)
-		snap := m.Store.Snapshot().Value
+	p.runner.UpdateTask(m.Store, row, titleChange, promptChange, change, func(snap schedstore.ViewState, err error) {
 		p.mu.Lock()
 		if !p.actionCurrentLocked(owner, request, epoch) || snap.ConnectionEpoch != epoch {
 			p.mu.Unlock()
@@ -368,7 +367,7 @@ func (p *Panel) saveDraft(m Model, d *taskDraft) {
 		if m.OnInvalidate != nil {
 			m.OnInvalidate()
 		}
-	}()
+	})
 }
 
 func (d *taskDraft) validatedChange() (json.RawMessage, error) {

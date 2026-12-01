@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,7 +69,7 @@ func latestDelivery(row schedstore.Entry) string {
 
 func (p *Panel) loadDeliveryHistory(m Model, row schedstore.Entry, before string, refresh bool) {
 	key := taskKey(row)
-	epoch := m.Store.Snapshot().Value.ConnectionEpoch
+	epoch := m.Store.Published().Value.ConnectionEpoch
 	p.mu.Lock()
 	if p.historyLoading && p.historyKey == key && !refresh {
 		p.mu.Unlock()
@@ -87,12 +86,9 @@ func (p *Panel) loadDeliveryHistory(m Model, row schedstore.Entry, before string
 	request := p.historyRequest
 	p.historyState.Error = ""
 	p.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		page, err := m.Store.DeliveryHistory(ctx, row, before)
+	p.runner.LoadDeliveryHistory(m.Store, row, before, 30*time.Second, func(page schedstore.DeliveryPage, settledEpoch uint64, err error) {
 		p.mu.Lock()
-		if p.historyKey == key && p.historyRequest == request && m.Store.Snapshot().Value.ConnectionEpoch == epoch {
+		if p.historyKey == key && p.historyRequest == request && settledEpoch == epoch {
 			p.historyLoading = false
 			p.historyState.finish(page, before, err)
 		}
@@ -100,7 +96,7 @@ func (p *Panel) loadDeliveryHistory(m Model, row schedstore.Entry, before string
 		if m.OnInvalidate != nil {
 			m.OnInvalidate()
 		}
-	}()
+	})
 }
 
 func deliveryTime(value, zone string) string {

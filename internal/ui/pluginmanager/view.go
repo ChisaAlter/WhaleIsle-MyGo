@@ -100,7 +100,7 @@ func View(c *ui.Context, m Model) {
 		return
 	}
 	m.Controller.Ensure()
-	ver := m.Controller.Snapshot()
+	ver := m.Controller.Published()
 	root := ui.Column(c).Key("plugin-manager-page").Grow(1).FillWidth().MinHeight(0).MinWidth(0)
 	epoch := ui.Local(root, "controller-epoch", func() controllerEpoch { return controllerEpoch{} })
 	if epoch.last != m.Controller {

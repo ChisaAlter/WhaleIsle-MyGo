@@ -14,16 +14,22 @@ import (
 // state with the last published value and publishes only when something
 // changed, so read-only critical sections never bump the revision.
 
-// Snapshot returns the current published version. The same *Version is
-// shared by every reader until a change publishes the next revision; its
-// Value is immutable.
-func (c *Controller) Snapshot() *state.Version[State] {
+// Published returns the current immutable published version. The same *Version
+// is shared by every reader until a change publishes the next revision;
+// callers must treat its Value as read-only.
+func (c *Controller) Published() *state.Version[State] {
 	if v := c.pub.Load(); v != nil {
 		return v
 	}
 	c.mu.Lock()
 	c.unlockPublish()
 	return c.pub.Load()
+}
+
+// Snapshot returns the current published version. View build paths should use
+// Published to make lock-free read-only access explicit.
+func (c *Controller) Snapshot() *state.Version[State] {
+	return c.Published()
 }
 
 // Changed closes when the next version is published.

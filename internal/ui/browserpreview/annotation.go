@@ -3,7 +3,8 @@ package browserpreview
 import (
 	"context"
 	"errors"
-	"os"
+
+	desktop "whaleisle/internal/desktop/webview"
 )
 
 // startAnnotation captures the draft identity before asking the page to show
@@ -26,17 +27,10 @@ func (b *Controller) startAnnotation(t *Tab) {
 	t.Error = ""
 	t.ActionMessage = browserChromeLabel("可视批注：Shift 多选、框选、画笔、橡皮、样式与评论；Review 后在原生工具栏确认加入草稿", "Visual annotation: Shift multi-select, box select, pen, eraser, styles and comments. After Review, confirm adding to the draft in the native toolbar.")
 	b.update()
-	go func() {
-		annotation, data, err := op.host.AnnotateBrowser(ctx)
-		path := ""
-		if err == nil && ctx.Err() == nil {
-			path, err = saveBrowserScreenshot(ctx, data)
-		}
+	op.host.StartAnnotate(ctx, func(annotation desktop.BrowserAnnotation, path string, err error) {
 		b.parent.Update(func() {
 			if !b.actionCurrent(op) {
-				if path != "" {
-					_ = os.Remove(path)
-				}
+				desktop.RemoveBrowserArtifact(path)
 				if b.operation == op {
 					b.CancelAction()
 				}
@@ -53,9 +47,7 @@ func (b *Controller) startAnnotation(t *Tab) {
 			}
 			op.pageCurrent = func() bool { return op.host.AnnotationCurrent(annotation) }
 			if !op.pageCurrent() {
-				if path != "" {
-					_ = os.Remove(path)
-				}
+				desktop.RemoveBrowserArtifact(path)
 				b.CancelAction()
 				return
 			}
@@ -64,7 +56,7 @@ func (b *Controller) startAnnotation(t *Tab) {
 			op.ready = true
 			t.ActionMessage = browserChromeLabel("批注已准备：请检查后点击「批注和截图加入草稿」；取消会删除本次临时截图", "Annotation ready: review it, then choose Add annotation and screenshot to draft. Cancelling deletes this temporary screenshot.")
 		})
-	}()
+	})
 }
 
 func (b *Controller) appendAnnotation(op *previewOperation) {

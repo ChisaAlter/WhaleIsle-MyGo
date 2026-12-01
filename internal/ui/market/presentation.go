@@ -70,7 +70,7 @@ func marketTabs(c *ui.Context, p *page) {
 		{"favorites", i18n.T(i18n.KeyW4MarketSave), "Favorites"},
 		{"history", i18n.T(i18n.KeyW4MarketInstallHistory), "History"},
 	}
-	installedCount := len(desktopInstalledRows(m.Store.Snapshot().Value.Rows))
+	installedCount := len(desktopInstalledRows(p.snap.Rows))
 	labels := make([]string, len(tabItems))
 	selected := 0
 	for i, item := range tabItems {
@@ -262,7 +262,7 @@ func installedRows(c *ui.Context, p *page) {
 	var rows []marketstore.Entry
 	installed := desktopInstalledRows(snap.Rows)
 	for _, row := range installed {
-		if showInstalledRow(m, row) {
+		if showInstalledRow(p, row) {
 			rows = append(rows, row)
 		}
 	}

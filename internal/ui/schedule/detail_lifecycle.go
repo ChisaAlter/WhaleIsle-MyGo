@@ -1,8 +1,6 @@
 package schedule
 
 import (
-	"context"
-
 	"github.com/egoist/mygo/ui"
 	schedstore "whaleisle/internal/store/schedule"
 )
@@ -32,6 +30,7 @@ func (p *Panel) Deactivate() {
 }
 
 func (p *Panel) closeDetail() {
+	p.runner.Retire()
 	p.mu.Lock()
 	p.detailOwner++
 	p.actionRequest++
@@ -112,16 +111,14 @@ func (p *Panel) reconcileDetail(snap schedstore.ViewState) bool {
 }
 
 func (p *Panel) deleteTask(m Model, row schedstore.Entry) {
-	snap := m.Store.Snapshot().Value
+	snap := m.Store.Published().Value
 	p.mu.Lock()
 	p.actionRequest++
 	owner, request, epoch := p.detailOwner, p.actionRequest, p.connectionEpoch
 	p.actionPending, p.actionFailed = true, false
 	p.status, p.statusOwner = "", taskKey(row)
 	p.mu.Unlock()
-	go func() {
-		err := m.Store.DeleteEntry(context.Background(), row)
-		current := m.Store.Snapshot().Value
+	p.runner.DeleteTask(m.Store, row, func(current schedstore.ViewState, err error) {
 		p.mu.Lock()
 		if !p.actionCurrentLocked(owner, request, epoch) || current.ConnectionEpoch != epoch {
 			p.mu.Unlock()
@@ -139,7 +136,7 @@ func (p *Panel) deleteTask(m Model, row schedstore.Entry) {
 		if m.OnInvalidate != nil {
 			m.OnInvalidate()
 		}
-	}()
+	})
 }
 
 func (p *Panel) selectDetailTab(tab string) {
@@ -147,6 +144,7 @@ func (p *Panel) selectDetailTab(tab string) {
 		return
 	}
 	if p.detailTab == "records" {
+		p.runner.CancelHistory()
 		p.mu.Lock()
 		p.historyRequest++
 		p.historyKey, p.historyLoading = "", false

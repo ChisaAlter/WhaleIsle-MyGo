@@ -2,13 +2,11 @@ package browserpreview
 
 import (
 	"context"
-	"fmt"
-	"os"
+	"errors"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/htmldocument"
 	"whaleisle/internal/desktop/previewprocess"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
@@ -86,19 +84,6 @@ func (b *Controller) ownsInteractiveHTML(t *Tab, op *interactivePreview) bool {
 	return false
 }
 
-func installedPreviewHelper() (string, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	path := previewprocess.HelperPath(executable)
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s", browserChromeLabel("隔离 helper 未随应用安装，保留静态预览", "Isolation helper is not installed; retaining the static preview"))
-	}
-	return path, nil
-}
-
 // This is the only product call site enabling the helper. No startup path,
 // environment variable or persistent preference automatically selects it.
 func (b *Controller) startInteractiveHTML(t *Tab, dark bool) {
@@ -114,70 +99,53 @@ func (b *Controller) startInteractiveHTML(t *Tab, dark bool) {
 	if dark {
 		appearance = "dark"
 	}
+	parent := b.parent
 	// Lease checks continue even if the owning window is not painting. A
 	// session/Host/cwd change or TTL expiry closes Document.Done(), which
 	// cancels the helper job without polling.
-	go watchInteractiveDocumentLease(ctx, doc.Done(), cancel)
-	go func() {
-		defer cancel()
-		helper, err := installedPreviewHelper()
-		var prepared, resources string
-		if err == nil && ctx.Err() == nil {
-			var report htmldocument.ResourceReport
-			prepared, report, err = doc.InteractiveSnapshot(ctx)
-			resources = strings.Replace(report.Summary(), browserChromeLabel("静态资源", "Static resources"), browserChromeLabel("资源", "Resources"), 1)
-		}
-		var session *previewprocess.Session
-		if err == nil && ctx.Err() == nil {
-			session, err = previewprocess.OpenExperimental(ctx, previewprocess.Options{Enabled: true, HelperPath: helper},
-				previewprocess.Document{HTML: prepared, Width: 900, Appearance: appearance})
-		}
-		if ctx.Err() != nil && err == nil {
-			err = ctx.Err()
-		}
-		b.parent.Update(func() {
-			if err != nil {
-				// Update may run after this worker returns and cancels ctx.
-				// A completed failure still belongs to this tab/document;
-				// Hide/Close already clears op, so genuinely stale results lose.
-				if t.interactive != op || t.HTML != doc || !doc.Valid() {
+	previewprocess.StartInteractive(ctx, cancel, previewprocess.InteractiveConfig{
+		DocDone:    doc.Done(),
+		Appearance: appearance,
+		Width:      900,
+		Prepare: func(workCtx context.Context) (string, string, error) {
+			prepared, report, err := doc.InteractiveSnapshot(workCtx)
+			resources := strings.Replace(report.Summary(), browserChromeLabel("静态资源", "Static resources"), browserChromeLabel("资源", "Resources"), 1)
+			return prepared, resources, err
+		},
+		OnReady: func(resources string, err error) {
+			parent.Update(func() {
+				if err != nil {
+					// Update may run after this worker returns and cancels ctx.
+					// A completed failure still belongs to this tab/document;
+					// Hide/Close already clears op, so genuinely stale results lose.
+					if t.interactive != op || t.HTML != doc || !doc.Valid() {
+						return
+					}
+					t.interactive = nil
+					if errors.Is(err, previewprocess.ErrHelperNotInstalled) {
+						t.ActionMessage = browserChromeLabel("隔离 helper 未随应用安装，保留静态预览", "Isolation helper is not installed; retaining the static preview")
+						return
+					}
+					t.ActionMessage = errcopy.Under(browserChromeLabel("交互预览未启动，静态快照已保留", "Interactive preview did not start; static snapshot retained"), err)
+					return
+				}
+				if !b.ownsInteractiveHTML(t, op) {
+					if t.interactive == op {
+						t.interactive = nil
+					}
+					return
+				}
+				t.ActionMessage = browserChromeLabel("交互预览已在独立隔离窗口打开；", "Interactive preview opened in a separate isolated window; ") + resources + browserChromeLabel("；网络/运行时文件依赖禁用，关闭/切换标签会停止脚本", "; network and runtime file dependencies are disabled; closing or switching tabs stops scripts")
+			})
+		},
+		OnEnded: func() {
+			parent.Update(func() {
+				if t.interactive != op {
 					return
 				}
 				t.interactive = nil
-				t.ActionMessage = errcopy.Under(browserChromeLabel("交互预览未启动，静态快照已保留", "Interactive preview did not start; static snapshot retained"), err)
-				return
-			}
-			if !b.ownsInteractiveHTML(t, op) {
-				if t.interactive == op {
-					t.interactive = nil
-				}
-				return
-			}
-			t.ActionMessage = browserChromeLabel("交互预览已在独立隔离窗口打开；", "Interactive preview opened in a separate isolated window; ") + resources + browserChromeLabel("；网络/运行时文件依赖禁用，关闭/切换标签会停止脚本", "; network and runtime file dependencies are disabled; closing or switching tabs stops scripts")
-		})
-		if session == nil {
-			return
-		}
-		defer session.Close()
-		select {
-		case <-ctx.Done():
-		case <-doc.Done():
-		case <-session.Done():
-		}
-		b.parent.Update(func() {
-			if t.interactive != op {
-				return
-			}
-			t.interactive = nil
-			t.ActionMessage = browserChromeLabel("交互预览已结束；当前静态快照保留", "Interactive preview ended; the static snapshot is retained")
-		})
-	}()
-}
-
-func watchInteractiveDocumentLease(ctx context.Context, docDone <-chan struct{}, cancel context.CancelFunc) {
-	select {
-	case <-ctx.Done():
-	case <-docDone:
-		cancel()
-	}
+				t.ActionMessage = browserChromeLabel("交互预览已结束；当前静态快照保留", "Interactive preview ended; the static snapshot is retained")
+			})
+		},
+	})
 }

@@ -76,7 +76,7 @@ func packagePreview(c *ui.Context, name string, owner *media.Owner) {
 	if source == "" {
 		return
 	}
-	outer := ui.Column(c).Key("plugin-preview/" + name).FillWidth().MinWidth(0).Gap(6)
+	outer := ui.Column(c).Key("plugin-preview/" + name).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 	attempt := ui.Local(outer, "attempt", func() int { return 0 })
 	outer.Children(func() {
 		// The image keeps its decode with its element: a new attempt asks for a
@@ -97,11 +97,11 @@ func packagePreview(c *ui.Context, name string, owner *media.Owner) {
 // is a dead end, so an unavailable image never leaves a sentence with no action.
 func previewSkeleton(c *ui.Context, retry func()) {
 	t := c.Theme()
-	ui.Box(c).FillWidth().MinWidth(0).Height(160).Radius(10).
+	ui.Box(c).FillWidth().MinWidth(0).Height(160).Radius(design.RadiusLG).
 		Background(t.Surface).Border(.5, t.Border).Children(func() {
-		ui.Column(c).Fill().Center().Gap(10).Children(func() {
-			ui.Box(c).Width(180).Height(12).Radius(6).Background(t.Border.Alpha(.6))
-			ui.Box(c).Width(120).Height(10).Radius(5).Background(t.Border.Alpha(.45))
+		ui.Column(c).Fill().Center().Gap(design.Sp(2.5)).Children(func() {
+			ui.Box(c).Width(180).Height(12).Radius(design.RadiusSM).Background(t.Border.Alpha(.6))
+			ui.Box(c).Width(120).Height(10).Radius(design.RadiusFull).Background(t.Border.Alpha(.45))
 			if coss.Button(c, i18n.T(i18n.KeyPluginPreviewRetry), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM}).Clicked() {
 				retry()
 			}

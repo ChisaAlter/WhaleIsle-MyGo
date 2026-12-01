@@ -2,12 +2,12 @@ package browserpreview
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/localservers"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 type localDiscovery struct {
@@ -55,61 +55,29 @@ func (b *Controller) resumeLocalDiscovery(t *Tab) {
 	request := &localDiscovery{cancel: cancel, workspace: scope.key}
 	b.discovery = request
 	parent := b.parent
-	go func() {
-		ticker := time.NewTicker(3 * time.Second)
-		defer ticker.Stop()
-		runLocalDiscoveryLoop(ctx, ticker.C, localservers.DiscoverStatus, func(result localservers.Discovery) {
-			applied := make(chan struct{})
-			parent.Update(func() {
-				defer close(applied)
-				if !b.applyLocalServers(ctx, request, result.Servers) {
-					cancel()
-					if b.discovery == request {
-						b.discovery = nil
-					}
-				} else {
-					request.problem = result.Error
+	localservers.Watch(ctx, 3*time.Second, func(result localservers.Discovery) {
+		applied := make(chan struct{})
+		parent.Update(func() {
+			defer close(applied)
+			if !b.applyLocalServers(ctx, request, result.Servers) {
+				cancel()
+				if b.discovery == request {
+					b.discovery = nil
 				}
-			})
-			select {
-			case <-ctx.Done():
-			case <-applied:
+			} else {
+				request.problem = result.Error
 			}
 		})
-	}()
-}
-
-func runLocalDiscoveryLoop(ctx context.Context, tick <-chan time.Time, discover func(context.Context) localservers.Discovery, onChange func(localservers.Discovery)) {
-	var (
-		hasLast     bool
-		lastServers []localservers.Server
-		lastError   string
-	)
-	for {
-		result := discover(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-		if !hasLast || result.Error != lastError || !slices.Equal(lastServers, result.Servers) {
-			hasLast = true
-			lastError = result.Error
-			lastServers = slices.Clone(result.Servers)
-			onChange(result)
-			if ctx.Err() != nil {
-				return
-			}
-		}
 		select {
 		case <-ctx.Done():
-			return
-		case <-tick:
+		case <-applied:
 		}
-	}
+	})
 }
 
 func (b *Controller) localServerControls(c *ui.Context, t *Tab) {
 	// The fixed-height row keeps native child bounds stable as servers appear.
-	ui.Row(c).Height(30).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Height(30).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 		request := b.discovery
 		scope, err := b.browserWorkspace()
 		if request == nil || err != nil || scope.key != request.workspace {
@@ -123,7 +91,7 @@ func (b *Controller) localServerControls(c *ui.Context, t *Tab) {
 		}
 		ui.Text(c, browserPreviewText("discovered")).Tooltip(browserChromeLabel("每 3 秒探测本机固定开发端口；仅 TCP 连通性，不保证 HTTP 可用。不会启动服务。", "Probe fixed local development ports every 3 seconds. TCP connectivity only; HTTP availability is not guaranteed. No services are started."))
 		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(4).Children(func() {
+			ui.Row(c).Gap(design.Sp(1)).Children(func() {
 				for _, server := range request.servers {
 					if coss.Button(c, server.URL, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() && b.current() == t && b.discovery == request {
 						// Navigate resolves current workspace ownership at the actual click.

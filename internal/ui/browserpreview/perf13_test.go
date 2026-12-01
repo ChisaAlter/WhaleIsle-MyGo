@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"whaleisle/internal/desktop/localservers"
+	"whaleisle/internal/desktop/previewprocess"
+	desktop "whaleisle/internal/desktop/webview"
 )
 
 func TestFloatingDocumentWatcherZeroUpdatesWhileValid(t *testing.T) {
@@ -20,7 +22,7 @@ func TestFloatingDocumentWatcherZeroUpdatesWhileValid(t *testing.T) {
 
 		go func() {
 			defer close(finished)
-			watchFloatingDocumentLoop(done, nil, tick, valid.Load, func() {
+			desktop.WatchCapabilityLoop(done, nil, tick, valid.Load, func() {
 				expiredCalls.Add(1)
 			})
 		}()
@@ -56,7 +58,7 @@ func TestFloatingDocumentWatcherZeroUpdatesWhileValid(t *testing.T) {
 
 		go func() {
 			defer close(finished)
-			watchFloatingDocumentLoop(done, docDone, tick, func() bool { return true }, func() {
+			desktop.WatchCapabilityLoop(done, docDone, tick, func() bool { return true }, func() {
 				expiredCalls.Add(1)
 			})
 		}()
@@ -92,7 +94,7 @@ func TestLocalDiscoveryLoopSkipsUnchangedSnapshots(t *testing.T) {
 
 	go func() {
 		defer close(finished)
-		runLocalDiscoveryLoop(ctx, tick, func(context.Context) localservers.Discovery {
+		localservers.WatchLoop(ctx, tick, func(context.Context) localservers.Discovery {
 			i := int(idx.Add(1)) - 1
 			if i >= len(results) {
 				cancel()
@@ -131,7 +133,7 @@ func TestInteractiveDocumentLeasePureEventDriven(t *testing.T) {
 
 	go func() {
 		defer close(finished)
-		watchInteractiveDocumentLease(ctx, docDone, cancel)
+		previewprocess.WatchDocumentLease(ctx, docDone, cancel)
 	}()
 
 	if ctx.Err() != nil {

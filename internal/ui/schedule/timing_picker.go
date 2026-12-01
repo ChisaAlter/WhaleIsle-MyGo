@@ -1,18 +1,15 @@
 package schedule
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/paths"
+	schedstore "whaleisle/internal/store/schedule"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -79,83 +76,16 @@ func (d *taskDraft) pickWallClock(date, clock, zone string) error {
 	return nil
 }
 
-// Prefer the OS's IANA identity; never infer a zone from language or UTC offset.
-// Windows uses the stable system key and the CLDR global IANA mapping.
-// Unrecognized/custom systems retain UTC fallback and the explicit zone selector.
 func systemScheduleZone() string {
-	candidates := []string{strings.TrimPrefix(os.Getenv("TZ"), ":"), platformScheduleZone(), time.Local.String()}
-	if link, err := os.Readlink("/etc/localtime"); err == nil {
-		if at := strings.LastIndex(link, "zoneinfo/"); at >= 0 {
-			candidates = append(candidates, link[at+len("zoneinfo/"):])
-		}
-	}
-	if data, err := os.ReadFile("/etc/timezone"); err == nil {
-		candidates = append(candidates, strings.TrimSpace(string(data)))
-	}
-	for _, zone := range candidates {
-		if zone != "UTC" && !strings.Contains(zone, "/") {
-			continue
-		}
-		if _, err := time.LoadLocation(zone); err == nil {
-			return zone
-		}
-	}
-	return "UTC"
+	return schedstore.SystemTimeZone()
 }
 
-func recentZonePath() string {
-	return filepath.Join(paths.UserDataDir(), "schedule-recent-time-zones.json")
-}
 func loadRecentZones(system string) []string {
-	var values []string
-	data, err := os.ReadFile(recentZonePath())
-	if err == nil {
-		_ = json.Unmarshal(data, &values)
-	}
-	result := []string{}
-	for _, zone := range values {
-		if _, err := time.LoadLocation(zone); err != nil || zone == "" {
-			continue
-		}
-		if !containsZone(result, zone) {
-			result = append(result, zone)
-		}
-		if len(result) == 5 {
-			break
-		}
-	}
-	if len(result) == 0 {
-		result = []string{system}
-		if system != "UTC" {
-			result = append(result, "UTC")
-		}
-	}
-	return result
+	return schedstore.LoadRecentTimeZones(system)
 }
-func containsZone(zones []string, zone string) bool {
-	for _, z := range zones {
-		if z == zone {
-			return true
-		}
-	}
-	return false
-}
+
 func rememberZone(recent []string, zone string) []string {
-	next := []string{zone}
-	for _, z := range recent {
-		if z != zone && !containsZone(next, z) {
-			next = append(next, z)
-		}
-		if len(next) == 5 {
-			break
-		}
-	}
-	data, _ := json.Marshal(next)
-	// As with browser-local recents, storage failures never block a schedule edit.
-	if os.MkdirAll(filepath.Dir(recentZonePath()), 0700) == nil {
-		_ = os.WriteFile(recentZonePath(), data, 0600)
-	}
-	return next
+	return schedstore.RememberTimeZone(recent, zone)
 }
 func dayPills(c *ui.Context, days []int, maximum int, onPick func([]int)) {
 	for start := 1; start <= maximum; start += 7 {

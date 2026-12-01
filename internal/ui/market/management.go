@@ -16,13 +16,13 @@ func failedOutcome(result string) bool {
 	return result == "failed" || result == "interrupted" || result == "unknown" || result == "not-started"
 }
 
-func failedPlugin(m Model, id, name string) bool {
-	for _, row := range m.Store.Snapshot().Value.Rows {
+func failedPlugin(p *page, id, name string) bool {
+	for _, row := range p.snap.Rows {
 		if row.Label == name && row.Error != "" {
 			return true
 		}
 	}
-	for _, entry := range m.Store.Personal().History {
+	for _, entry := range p.personal.History {
 		if entry.Plugin == id {
 			return failedOutcome(entry.Result)
 		}
@@ -30,24 +30,24 @@ func failedPlugin(m Model, id, name string) bool {
 	return false
 }
 
-func showInstalledRow(m Model, row marketstore.Entry) bool {
-	filter := m.Store.ManagementFilter()
+func showInstalledRow(p *page, row marketstore.Entry) bool {
+	filter := p.filter
 	if filter == "" {
 		return true
 	}
 	if filter == "failed" {
-		for _, item := range m.Store.Discovery().Catalog.Items {
-			if marketstore.InstalledName(item, []marketstore.Entry{row}) != "" && failedPlugin(m, item.ID, row.Label) {
+		for _, item := range p.d.Catalog.Items {
+			if marketstore.InstalledName(item, []marketstore.Entry{row}) != "" && failedPlugin(p, item.ID, row.Label) {
 				return true
 			}
 		}
 	}
-	for _, update := range m.Store.Updates().Rows {
+	for _, update := range p.updates.Rows {
 		if update.Name == row.Label {
 			if filter == "updates" {
 				return update.Available
 			}
-			if filter == "failed" && failedPlugin(m, update.ID, row.Label) {
+			if filter == "failed" && failedPlugin(p, update.ID, row.Label) {
 				return true
 			}
 		}

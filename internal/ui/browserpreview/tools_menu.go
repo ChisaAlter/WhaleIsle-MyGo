@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"os"
 	"runtime"
 	"whaleisle/internal/desktop/browserrecording"
 	desktop "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 var previewMiniIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.05"/><rect x="8" y="7" width="4.5" height="4.5" rx=".7" fill="currentColor"/></svg>`))
@@ -82,7 +82,7 @@ func (b *Controller) browserToolsMenu(menu *ui.Menu, t *Tab, state desktop.State
 		}
 	}
 	if t.ArtifactPath != "" && menu.Item(browserChromeLabel("显示截图", "Show screenshot")).Chosen() {
-		if info, err := os.Stat(t.ArtifactPath); err == nil && info.Mode().IsRegular() {
+		if desktop.RegularFileExists(t.ArtifactPath) {
 			mygo.Shell.ShowItemInFolder(t.ArtifactPath)
 		} else {
 			t.Error = browserChromeLabel("截图文件已移除，请重新截图", "Screenshot file was removed; take another screenshot")
@@ -162,7 +162,7 @@ func (b *Controller) recordingMenu(menu *ui.Menu, t *Tab, disabled bool) {
 		b.startBrowserRecording(t)
 	}
 	if t.RecordingPath != "" && menu.Item(browserChromeLabel("显示视频", "Show video")).Chosen() {
-		if info, err := os.Stat(t.RecordingPath); err == nil && info.Mode().IsRegular() {
+		if browserrecording.RegularFileExists(t.RecordingPath) {
 			mygo.Shell.ShowItemInFolder(t.RecordingPath)
 		} else {
 			t.Error = browserChromeLabel("视频文件已移除，请重新录制", "Video file was removed; record again")
@@ -186,11 +186,11 @@ func (b *Controller) browserDataDialog(c *ui.Context, t *Tab, state desktop.Stat
 		supported = t.Host != nil && t.Host.BrowserSiteDataToolsAvailable()
 	}
 	ui.DialogBase(c.Key(confirm), &open, func(backdrop, panel ui.Element) {
-		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 480, 20).MaxHeightPercent(88).Gap(12).Children(func() {
+		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 480, 20).MaxHeightPercent(88).Gap(design.Sp(3)).Children(func() {
 			ui.Text(c, browserChromeLabel("确认清理浏览器数据", "Clear browser data?")).FontSize(16).Bold()
 			ui.Text(c, browserChromeLabel("分区：", "Profile: ")+t.browserWorkspaceLabel()).FontSize(12)
 			ui.Text(c, notice).FontSize(12)
-			ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.End).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 				if coss.Button(c, browserChromeLabel("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Clicked() {
 					open = false
 				}

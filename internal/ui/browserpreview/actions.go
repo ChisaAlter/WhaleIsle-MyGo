@@ -3,16 +3,12 @@ package browserpreview
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	desktop "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 // ActionTarget is captured on the UI thread at the user's gesture. Valid and
@@ -86,9 +82,7 @@ func (b *Controller) CancelAction() {
 	if op := b.operation; op != nil {
 		b.operation = nil
 		op.cancel()
-		if op.attachmentPath != "" {
-			_ = os.Remove(op.attachmentPath)
-		}
+		desktop.RemoveBrowserArtifact(op.attachmentPath)
 		op.tab.ActionMessage = ""
 	}
 }
@@ -138,27 +132,10 @@ func (b *Controller) startAction(t *Tab, kind string) {
 		t.ActionMessage = browserChromeLabel("点击网页元素加入当前会话草稿；Esc 或「取消」退出", "Click a webpage element to add it to the current draft; press Esc or Cancel to exit")
 	}
 	b.update()
-	go func() {
-		var annotation, path string
-		var err error
-		if kind == "pick" {
-			var picked desktop.PickedElement
-			picked, err = op.host.PickElement(ctx)
-			if err == nil {
-				annotation = picked.Markdown()
-			}
-		} else {
-			var data []byte
-			data, err = op.host.CaptureBrowserScreenshot(ctx)
-			if err == nil && ctx.Err() == nil {
-				path, err = saveBrowserScreenshot(ctx, data)
-			}
-		}
+	finish := func(annotation, path string, err error) {
 		b.parent.Update(func() {
 			if !b.actionCurrent(op) {
-				if path != "" {
-					_ = os.Remove(path)
-				}
+				desktop.RemoveBrowserArtifact(path)
 				// Do not clear an operation started after this result.
 				if b.operation == op {
 					b.CancelAction()
@@ -189,7 +166,20 @@ func (b *Controller) startAction(t *Tab, kind string) {
 				mygo.Shell.ShowItemInFolder(path)
 			}
 		})
-	}()
+	}
+	if kind == "pick" {
+		op.host.StartPickElement(ctx, func(picked desktop.PickedElement, err error) {
+			annotation := ""
+			if err == nil {
+				annotation = picked.Markdown()
+			}
+			finish(annotation, "", err)
+		})
+		return
+	}
+	op.host.StartCaptureScreenshot(ctx, func(path string, err error) {
+		finish("", path, err)
+	})
 }
 
 func (b *Controller) actionControls(c *ui.Context, t *Tab, state desktop.State) {
@@ -199,7 +189,7 @@ func (b *Controller) actionControls(c *ui.Context, t *Tab, state desktop.State) 
 	busy := b.operation != nil
 	disabled := t.Host == nil || state.Loading || busy || b.recording != nil
 	ui.ScrollHorizontal(c).Height(28).FillWidth().Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 			b.recordingControls(c, t, disabled)
 			if coss.Button(c, browserChromeLabel("可视批注", "Visual annotation"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: disabled}).Clicked() {
 				b.startAnnotation(t)
@@ -225,7 +215,7 @@ func (b *Controller) actionControls(c *ui.Context, t *Tab, state desktop.State) 
 				b.CancelAction()
 			}
 			if t.ArtifactPath != "" && coss.Button(c, browserChromeLabel("显示截图", "Show screenshot"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
-				if info, err := os.Stat(t.ArtifactPath); err == nil && info.Mode().IsRegular() {
+				if desktop.RegularFileExists(t.ArtifactPath) {
 					mygo.Shell.ShowItemInFolder(t.ArtifactPath)
 				} else {
 					t.Error = browserChromeLabel("截图文件已移除，请重新截图", "Screenshot file was removed; take another screenshot")
@@ -233,52 +223,4 @@ func (b *Controller) actionControls(c *ui.Context, t *Tab, state desktop.State) 
 			}
 		})
 	})
-}
-
-// This folder and filename are chosen locally, never by inspected page content.
-// No upload, attachment, prompt submission or workspace modification occurs.
-func saveBrowserScreenshot(ctx context.Context, data []byte) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if len(data) == 0 || len(data) > desktop.MaxBrowserScreenshotBytes {
-		return "", errors.New("browser: invalid screenshot size")
-	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(cache, "WhaleIsle", "browser-screenshots")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
-	}
-	file, err := os.CreateTemp(dir, "browser-"+time.Now().Format("20060102-150405")+"-*.png")
-	if err != nil {
-		return "", err
-	}
-	path := file.Name()
-	ok := false
-	defer func() {
-		_ = file.Close()
-		if !ok {
-			_ = os.Remove(path)
-		}
-	}()
-	if n, err := file.Write(data); err != nil || n != len(data) {
-		if err == nil {
-			err = fmt.Errorf("short screenshot write: %d of %d bytes", n, len(data))
-		}
-		return "", err
-	}
-	if err := file.Close(); err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(path) == "" {
-		return "", errors.New("browser: screenshot path unavailable")
-	}
-	ok = true
-	return path, nil
 }

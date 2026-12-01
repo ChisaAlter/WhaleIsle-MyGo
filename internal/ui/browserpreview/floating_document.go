@@ -12,6 +12,7 @@ import (
 	"whaleisle/internal/desktop/pdfpreview"
 	desktop "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 const floatingDocumentChromeHeight = 40
@@ -100,7 +101,7 @@ func (b *Controller) openFloatingDocument(t *Tab) {
 		Content: ui.View(func(c *ui.Context) {
 			fonttheme.ApplyInterface(c)
 			ui.Column(c).Fill().Children(func() {
-				ui.Row(c).Height(floatingDocumentChromeHeight).Padding(6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Height(floatingDocumentChromeHeight).Padding(design.Sp(1.5), design.Sp(2.5)).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, truncate(opts.Title, 40)+browserChromeLabel(" · 只读快照", " · Read-only snapshot")).FontSize(fonttheme.InterfaceSize(12)).Grow(1).Tooltip(opts.Title)
 					if t.source != nil && coss.Button(c, browserChromeLabel("刷新", "Reload"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: t.sourceRead != nil}).Clicked() {
 						t.floatAfterRead = true
@@ -115,7 +116,7 @@ func (b *Controller) openFloatingDocument(t *Tab) {
 					}
 				})
 				if f.status != "" {
-					ui.Text(c, f.status).FontSize(fonttheme.InterfaceSize(12)).Padding(12)
+					ui.Text(c, f.status).FontSize(fonttheme.InterfaceSize(12)).Padding(design.Sp(3))
 				}
 			})
 		}),
@@ -169,7 +170,19 @@ func (b *Controller) openFloatingDocument(t *Tab) {
 	w.ShowInactive()
 	h.SetVisible(true)
 	b.update()
-	go b.watchFloatingDocument(f, w)
+	desktop.WatchCapability(f.done, f.capabilityDone(), 500*time.Millisecond, f.capabilityValid, func() {
+		applied := make(chan struct{})
+		w.Update(func() {
+			defer close(applied)
+			if b.floatingDocument == f {
+				b.pruneFloatingDocument()
+			}
+		})
+		select {
+		case <-f.done:
+		case <-applied:
+		}
+	})
 }
 
 func (b *Controller) floatingDocumentCurrent(f *floatingDocumentWindow) bool {
@@ -257,43 +270,4 @@ func (f *floatingDocumentWindow) capabilityDone() <-chan struct{} {
 		return f.media.Done()
 	}
 	return nil
-}
-
-// The existing frame sweeps handle Host/session changes immediately. This
-// bounded watcher also clears expired capabilities while the owner is idle,
-// without scheduling main-window rebuilds while the capability remains valid.
-func (b *Controller) watchFloatingDocument(f *floatingDocumentWindow, w *mygo.Window) {
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	watchFloatingDocumentLoop(f.done, f.capabilityDone(), ticker.C, f.capabilityValid, func() {
-		applied := make(chan struct{})
-		w.Update(func() {
-			defer close(applied)
-			if b.floatingDocument == f {
-				b.pruneFloatingDocument()
-			}
-		})
-		select {
-		case <-f.done:
-		case <-applied:
-		}
-	})
-}
-
-func watchFloatingDocumentLoop(done <-chan struct{}, docDone <-chan struct{}, tick <-chan time.Time, valid func() bool, onExpired func()) {
-	for {
-		select {
-		case <-done:
-			return
-		case <-docDone:
-			onExpired()
-			return
-		case <-tick:
-			if valid != nil && valid() {
-				continue
-			}
-			onExpired()
-			return
-		}
-	}
 }

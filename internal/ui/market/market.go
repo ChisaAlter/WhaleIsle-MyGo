@@ -153,7 +153,7 @@ func View(c *ui.Context, m Model) {
 		return
 	}
 	m = withMarketConfirmations(m)
-	snapVer := m.Store.Snapshot()
+	snapVer := m.Store.Published()
 	discVer := m.Store.DiscoveryVersion()
 	personal := m.Store.Personal()
 	updates := m.Store.Updates()
@@ -843,7 +843,7 @@ func updatesView(c *ui.Context, p *page) {
 			if p.filter == "updates" && !row.Available {
 				continue
 			}
-			if p.filter == "failed" && !failedPlugin(m, row.ID, row.Name) {
+			if p.filter == "failed" && !failedPlugin(p, row.ID, row.Name) {
 				continue
 			}
 			visible = append(visible, row)

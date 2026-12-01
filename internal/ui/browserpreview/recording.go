@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -82,18 +81,20 @@ func (b *Controller) startBrowserRecording(t *Tab) {
 	// Freeze references before leaving the UI thread. No live Host/model RPC,
 	// display capture, guest script execution or authentication material is used.
 	owner, host, epoch := b.parent, r.host, r.epoch
-	go func() {
-		// Original recording has no duration cutoff; cancellation and per-operation
-		// deadlines still bind source capture, encoding and owner callbacks.
-		workCtx := ctx
-		current := func() bool {
-			return workCtx.Err() == nil && recordingSourceCurrent(host, epoch)
-		}
-		result, err := browserrecording.Capture(workCtx, func(ctx context.Context) ([]byte, error) { return host.CaptureBrowserRecordingFrame(ctx, epoch) }, current, r.stop, func(p browserrecording.Progress) error {
-			accepted := make(chan bool, 1)
+	browserrecording.StartSession(ctx, browserrecording.SessionOptions{
+		CaptureFrame: func(workCtx context.Context) ([]byte, error) {
+			return host.CaptureBrowserRecordingFrame(workCtx, epoch)
+		},
+		Current: func() bool {
+			return ctx.Err() == nil && recordingSourceCurrent(host, epoch)
+		},
+		Stop:            r.stop,
+		ProgressTimeout: 5 * time.Second,
+		SaveDir:         filepath.Join(paths.UserDataDir(), "preview-recordings"),
+		ReportProgress: func(p browserrecording.Progress, reply func(bool)) {
 			owner.Update(func() {
 				if !b.recordingCurrent(r) {
-					accepted <- false
+					reply(false)
 					return
 				}
 				// A Stop click must not be overwritten by an already queued frame update.
@@ -109,57 +110,43 @@ func (b *Controller) startBrowserRecording(t *Tab) {
 					r.phase = "saving"
 					r.tab.ActionMessage = browserChromeLabel("停止取帧，正在编码并保存视频…", "Stopped capturing frames; encoding and saving video…")
 				}
-				accepted <- true
+				reply(true)
 			})
-			timer := time.NewTimer(5 * time.Second)
-			defer timer.Stop()
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-timer.C:
-				return errors.New(browserChromeLabel("录制窗口未响应，已取消", "Recording window did not respond; cancelled"))
-			case ok := <-accepted:
-				if !ok {
-					return context.Canceled
+		},
+		OnFinished: func(result browserrecording.Artifact, savedPath string, saveErr error, err error) {
+			owner.Update(func() {
+				if !b.recordingCurrent(r) {
+					if b.recording == r {
+						b.cancelBrowserRecording(browserChromeLabel("来源网页已变化；录制已取消，未导出", "Source page changed; recording cancelled without export"))
+					}
+					return
 				}
-				return nil
-			}
-		})
-		var savedPath string
-		var saveErr error
-		if err == nil && current() {
-			savedPath, saveErr = result.Save(workCtx, filepath.Join(paths.UserDataDir(), "preview-recordings"))
-		}
-		owner.Update(func() {
-			if !b.recordingCurrent(r) {
-				if b.recording == r {
-					b.cancelBrowserRecording(browserChromeLabel("来源网页已变化；录制已取消，未导出", "Source page changed; recording cancelled without export"))
+				if err != nil {
+					b.cancelBrowserRecording("")
+					if errors.Is(err, context.Canceled) {
+						t.ActionMessage = browserChromeLabel("录制已取消，未导出", "Recording cancelled; nothing exported")
+					} else if errors.Is(err, browserrecording.ErrProgressTimeout) {
+						t.fail(browserChromeLabel("录制失败，未导出", "Recording failed; nothing exported"), errors.New(browserChromeLabel("录制窗口未响应，已取消", "Recording window did not respond; cancelled")))
+					} else {
+						t.fail(browserChromeLabel("录制失败，未导出", "Recording failed; nothing exported"), err)
+					}
+					return
 				}
-				return
-			}
-			if err != nil {
-				b.cancelBrowserRecording("")
-				if errors.Is(err, context.Canceled) {
-					t.ActionMessage = browserChromeLabel("录制已取消，未导出", "Recording cancelled; nothing exported")
-				} else {
-					t.fail(browserChromeLabel("录制失败，未导出", "Recording failed; nothing exported"), err)
+				r.artifact = &result
+				r.phase = "ready"
+				if saveErr != nil {
+					t.fail(browserChromeLabel("视频保存失败", "Recording could not be saved"), saveErr)
+					t.ActionMessage = fmt.Sprintf(browserChromeLabel("视频已编码（%.1f MiB），可导出到其他位置。", "Video encoded (%.1f MiB); export it to another location."), float64(len(result.Data))/(1024*1024))
+					return
 				}
-				return
-			}
-			r.artifact = &result
-			r.phase = "ready"
-			if saveErr != nil {
-				t.fail(browserChromeLabel("视频保存失败", "Recording could not be saved"), saveErr)
-				t.ActionMessage = fmt.Sprintf(browserChromeLabel("视频已编码（%.1f MiB），可导出到其他位置。", "Video encoded (%.1f MiB); export it to another location."), float64(len(result.Data))/(1024*1024))
-				return
-			}
-			b.recording = nil
-			r.artifact = nil
-			r.cancel()
-			t.RecordingPath = savedPath
-			t.ActionMessage = browserChromeLabel("视频已保存：", "Recording saved: ") + savedPath
-		})
-	}()
+				b.recording = nil
+				r.artifact = nil
+				r.cancel()
+				t.RecordingPath = savedPath
+				t.ActionMessage = browserChromeLabel("视频已保存：", "Recording saved: ") + savedPath
+			})
+		},
+	})
 }
 func (b *Controller) stopBrowserRecording(r *browserRecording) {
 	if !b.recordingCurrent(r) || r.phase != "recording" {
@@ -177,49 +164,60 @@ func (b *Controller) exportBrowserRecording(r *browserRecording) {
 	r.phase = "exporting"
 	b.update()
 	owner, artifact := b.parent, *r.artifact
-	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: owner, Title: browserChromeLabel("导出网页视频（无音频）", "Export webpage video (no audio)"), DefaultPath: "browser-" + time.Now().Format("20060102-150405") + artifact.Extension(), Filters: []mygo.FileFilter{{Name: "Video", Extensions: []string{artifact.Extension()[1:]}}}})
-		owner.Update(func() {
-			if !b.recordingCurrent(r) {
-				if b.recording == r {
-					b.cancelBrowserRecording(browserChromeLabel("来源网页已变化；视频未导出", "Source page changed; video was not exported"))
+	browserrecording.StartExport(
+		r.ctx,
+		artifact,
+		func() (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:      owner,
+				Title:       browserChromeLabel("导出网页视频（无音频）", "Export webpage video (no audio)"),
+				DefaultPath: "browser-" + time.Now().Format("20060102-150405") + artifact.Extension(),
+				Filters:     []mygo.FileFilter{{Name: "Video", Extensions: []string{artifact.Extension()[1:]}}},
+			})
+		},
+		func(path string, pickErr error, reply func(string, bool)) {
+			owner.Update(func() {
+				if !b.recordingCurrent(r) {
+					if b.recording == r {
+						b.cancelBrowserRecording(browserChromeLabel("来源网页已变化；视频未导出", "Source page changed; video was not exported"))
+					}
+					reply("", false)
+					return
 				}
-				return
-			}
-			if err != nil {
-				r.phase = "ready"
-				r.tab.fail("", err)
-				return
-			}
-			if path == "" {
-				r.phase = "ready"
-				return
-			}
-			if filepath.Ext(path) == "" {
-				path += artifact.Extension()
-			}
-			r.tab.Error = ""
-			r.tab.ActionMessage = browserChromeLabel("正在导出视频…", "Exporting video…")
-			go func() {
-				err := artifact.Export(r.ctx, path)
-				owner.Update(func() {
-					if b.recording != r || r.ctx.Err() != nil {
-						return
-					}
-					if err != nil {
-						r.phase = "ready"
-						r.tab.fail(browserChromeLabel("视频未导出", "Video was not exported"), err)
-						return
-					}
-					b.recording = nil
-					r.artifact = nil
-					r.cancel()
-					r.tab.RecordingPath = path
-					r.tab.ActionMessage = browserChromeLabel("视频已导出：", "Video exported: ") + path
-				})
-			}()
-		})
-	}()
+				if pickErr != nil {
+					r.phase = "ready"
+					r.tab.fail("", pickErr)
+					reply("", false)
+					return
+				}
+				if path == "" {
+					r.phase = "ready"
+					reply("", false)
+					return
+				}
+				r.tab.Error = ""
+				r.tab.ActionMessage = browserChromeLabel("正在导出视频…", "Exporting video…")
+				reply(path, true)
+			})
+		},
+		func(path string, err error) {
+			owner.Update(func() {
+				if b.recording != r || r.ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					r.phase = "ready"
+					r.tab.fail(browserChromeLabel("视频未导出", "Video was not exported"), err)
+					return
+				}
+				b.recording = nil
+				r.artifact = nil
+				r.cancel()
+				r.tab.RecordingPath = path
+				r.tab.ActionMessage = browserChromeLabel("视频已导出：", "Video exported: ") + path
+			})
+		},
+	)
 }
 func (b *Controller) recordingControls(c *ui.Context, t *Tab, disabled bool) {
 	if r := b.recording; r != nil {
@@ -257,7 +255,7 @@ func (b *Controller) recordingControls(c *ui.Context, t *Tab, disabled bool) {
 		b.startBrowserRecording(t)
 	}
 	if t.RecordingPath != "" && coss.Button(c, browserChromeLabel("显示视频", "Show video"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
-		if info, err := os.Stat(t.RecordingPath); err == nil && info.Mode().IsRegular() {
+		if browserrecording.RegularFileExists(t.RecordingPath) {
 			mygo.Shell.ShowItemInFolder(t.RecordingPath)
 		} else {
 			t.Error = browserChromeLabel("视频文件已移除，请重新录制", "Video file was removed; record again")

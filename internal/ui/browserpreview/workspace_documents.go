@@ -258,17 +258,19 @@ func (b *Controller) resumeDocument(tab *Tab) {
 	tab.sourcePending = false
 	tab.Error = ""
 	tab.ActionMessage = browserChromeLabel("正在从源文件恢复文档预览…", "Restoring document preview from its source…")
-	go func() {
-		result := loader.read(ctx, source)
-		if ctx.Err() != nil {
+	desktop.StartDocumentRead(
+		ctx,
+		func(readCtx context.Context) DocumentResult { return loader.read(readCtx, source) },
+		func(result DocumentResult) {
 			result.close()
 			if result.Canceled != nil {
 				result.Canceled()
 			}
-			return
-		}
-		b.parent.Update(func() { b.finishDocumentRead(tab, request, ctx, source, loader, result) })
-	}()
+		},
+		func(result DocumentResult) {
+			b.parent.Update(func() { b.finishDocumentRead(tab, request, ctx, source, loader, result) })
+		},
+	)
 }
 
 func (b *Controller) finishDocumentRead(tab *Tab, request *documentRead, ctx context.Context, source DocumentSource, loader documentLoader, result DocumentResult) {
@@ -368,8 +370,8 @@ func (b *Controller) openSourceMediaTab(tab *Tab, doc *mediapreview.Document) er
 	if b.current() == tab {
 		b.showHost(h)
 	}
-	if b.parent != nil {
-		go func() { <-doc.Done(); b.parent.Update(func() { b.PruneMediaDocuments() }) }()
+	if parent := b.parent; parent != nil {
+		doc.OnDone(func() { parent.Update(func() { b.PruneMediaDocuments() }) })
 	}
 	b.update()
 	return nil

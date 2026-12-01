@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	desktop "whaleisle/internal/desktop/webview"
 )
 
 func TestEndFrameCancelsAnUnpaintedPreview(t *testing.T) {
@@ -31,7 +33,7 @@ func TestEndFramePreservesRenderedPreviewOperation(t *testing.T) {
 func TestSaveBrowserScreenshotCancellationDoesNotCreateArtifact(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if path, err := saveBrowserScreenshot(ctx, []byte("png")); err != context.Canceled || path != "" {
+	if path, err := desktop.SaveBrowserScreenshot(ctx, []byte("png")); err != context.Canceled || path != "" {
 		t.Fatalf("cancelled save = %q, %v", path, err)
 	}
 }

@@ -188,10 +188,10 @@ func (s *Store) Detach() {
 	s.fire()
 }
 
-// Snapshot returns the current published version. The same *Version is
-// shared by every reader until a change publishes the next revision; its
-// Value is immutable.
-func (s *Store) Snapshot() *state.Version[ViewState] {
+// Published returns the current immutable published version. The same *Version
+// is shared by every reader until a change publishes the next revision;
+// callers must treat its Value as read-only.
+func (s *Store) Published() *state.Version[ViewState] {
 	if v := s.pub.Load(); v != nil {
 		return v
 	}
@@ -201,6 +201,12 @@ func (s *Store) Snapshot() *state.Version[ViewState] {
 	}
 	s.mu.Unlock()
 	return s.pub.Load()
+}
+
+// Snapshot returns the current published version. View build paths should use
+// Published to make lock-free read-only access explicit.
+func (s *Store) Snapshot() *state.Version[ViewState] {
+	return s.Published()
 }
 
 // Changed closes when the next ViewState or Discovery version is published.

@@ -10,6 +10,7 @@ import (
 	desktop "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 type browserTools struct {
@@ -82,17 +83,7 @@ func (b *Controller) startBrowserTool(t *Tab, kind, scheme string) {
 		t.ActionMessage = browserChromeLabel("正在清除当前分区「", "Clearing current profile “") + t.browserWorkspaceLabel() + browserChromeLabel("」的五类站点数据…", "” five site-data categories…")
 	}
 	b.update()
-	go func() {
-		var err error
-		if kind == "cache" {
-			err = h.ClearBrowserHTTPCache(ctx)
-		} else if kind == "cookies" {
-			err = h.ClearBrowserLoginCookies(ctx, epoch)
-		} else if kind == "site-data" {
-			err = h.ClearBrowserSiteData(ctx, epoch)
-		} else {
-			err = h.SetBrowserColorScheme(ctx, mygo.BrowserColorScheme(scheme))
-		}
+	h.StartBrowserTool(ctx, kind, scheme, epoch, func(err error) {
 		b.parent.Update(func() {
 			if t.tools.operation != op {
 				return
@@ -123,7 +114,7 @@ func (b *Controller) startBrowserTool(t *Tab, kind, scheme string) {
 				t.ActionMessage = browserChromeLabel("网页 prefers-color-scheme 已更新", "Webpage prefers-color-scheme updated")
 			}
 		})
-	}()
+	})
 }
 func (b *Controller) updateBrowserDevice(t *Tab, w, h int, preset string) {
 	if b.current() != t || !validBrowserDimensions(w, h) {
@@ -181,7 +172,7 @@ func (b *Controller) toolControls(c *ui.Context, t *Tab, state desktop.State) {
 	}
 	s := &t.tools.settings
 	disabled := t.Host == nil || state.Loading || t.tools.operation != nil || b.operation != nil || b.recording != nil
-	ui.Row(c).FillWidth().MinWidth(0).Height(32).Gap(4).AlignItems(ui.Center).Label(browserPreviewText("deviceToolbarAria")).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Height(32).Gap(design.Sp(1)).AlignItems(ui.Center).Label(browserPreviewText("deviceToolbarAria")).Children(func() {
 		label := s.Preset
 		if label == "" {
 			label = browserPreviewText("viewportResponsive")
