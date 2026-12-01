@@ -41,7 +41,9 @@ func (c *Coordinator) InspectInstalledPlugin(name string) {
 		return
 	}
 	op.Method = "pluginManager/inspect"
+	c.bgWG.Add(1)
 	go func() {
+		defer c.bgWG.Done()
 		defer c.releaseAttempt(op)
 		var out api.PluginSpecInspection
 		err := op.Client.Call(op.Ctx, op.Method, map[string]any{"spec": name}, &out)
@@ -71,6 +73,7 @@ func (c *Coordinator) Invalidate() {
 	}
 	c.clearBatchLocked()
 	c.active = nil
+	c.finishing = nil
 	c.installBusy = false
 	c.installRequestID = ""
 	c.approval = nil
@@ -335,18 +338,19 @@ func marketResultFor(out *api.ChangeResult, err error) marketResult {
 
 func (c *Coordinator) finishAttempt(op *Attempt, r marketResult, install bool) {
 	env := c.hostEnv()
+	var finishStore *marketstore.Store
+	var finishReceipt, finishOutcome string
 	c.mu.Lock()
 	if !c.currentAttemptLocked(op) {
 		c.unlockPublish()
 		return
 	}
+	// Claim terminal ownership of op while keeping installBusy true so callers
+	// and teardown never treat the attempt as settled before its disk receipt
+	// finishes persisting outside Coordinator.mu.
 	c.active = nil
-	c.installBusy = false
+	c.finishing = op
 	c.installRequestID = ""
-	c.installMsg = r.message
-	c.installLog = r.log
-	var finishStore *marketstore.Store
-	var finishReceipt, finishOutcome string
 	if op.Store != nil && op.ReceiptID != "" {
 		finishStore = op.Store
 		finishReceipt = op.ReceiptID
@@ -355,6 +359,33 @@ func (c *Coordinator) finishAttempt(op *Attempt, r marketResult, install bool) {
 			finishOutcome = "awaiting-approval"
 		}
 	}
+	c.unlockPublish()
+
+	// Persist install receipt outside Coordinator.mu so disk fsync never blocks ViewSnapshot().
+	var saveErr error
+	if finishStore != nil && finishReceipt != "" {
+		saveErr = finishStore.FinishInstall(finishReceipt, finishOutcome, r.historyError, r.log, r.message)
+	}
+
+	c.mu.Lock()
+	if c.finishing != op {
+		c.unlockPublish()
+		return
+	}
+	c.finishing = nil
+	if op.Client != c.client || op.Store != c.store || (op.Store != nil && op.Store.RuntimeToken() != op.Generation) {
+		if c.active == nil {
+			c.installBusy = false
+		}
+		c.unlockPublish()
+		return
+	}
+	c.installBusy = false
+	c.installMsg = r.message
+	if saveErr != nil {
+		c.installMsg += " " + marketMessage("结果保存失败；历史仅在本次会话可见。", "Result could not be saved; history is available only in this session.")
+	}
+	c.installLog = r.log
 	if install && len(c.batch) > 0 && op.Target != nil && c.batch[0] == *op.Target {
 		if r.accepted {
 			c.batch = c.batch[1:]
@@ -386,17 +417,6 @@ func (c *Coordinator) finishAttempt(op *Attempt, r marketResult, install bool) {
 		c.incompatible = nil
 	}
 	c.unlockPublish()
-
-	// Persist install receipt outside Coordinator.mu so disk fsync never blocks ViewSnapshot().
-	if finishStore != nil && finishReceipt != "" {
-		if err := finishStore.FinishInstall(finishReceipt, finishOutcome, r.historyError, r.log, r.message); err != nil {
-			c.mu.Lock()
-			if c.active == nil && !c.installBusy {
-				c.installMsg += " " + marketMessage("结果保存失败；历史仅在本次会话可见。", "Result could not be saved; history is available only in this session.")
-			}
-			c.unlockPublish()
-		}
-	}
 
 	awaitingUpdateApproval := op.Target != nil && op.Target.UpdateVersion != "" &&
 		(len(r.pending) > 0 || len(r.incompatible) > 0 || (op.Method == "pluginManager/setVersionExemption" && r.accepted))
@@ -441,7 +461,9 @@ func (c *Coordinator) RunInstallForOwner(spec string, allowBuilds []string, expe
 	if op == nil {
 		return
 	}
+	c.bgWG.Add(1)
 	go func() {
+		defer c.bgWG.Done()
 		defer c.releaseAttempt(op)
 		var r marketResult
 		if op.Client != nil {
@@ -542,7 +564,9 @@ func (c *Coordinator) RunChangeForOwner(method string, args map[string]any, expe
 		c.releaseAttempt(op)
 		return
 	}
+	c.bgWG.Add(1)
 	go func() {
+		defer c.bgWG.Done()
 		defer c.releaseAttempt(op)
 		var out *api.ChangeResult
 		e := op.Client.Call(op.Ctx, method, args, &out)
@@ -587,7 +611,9 @@ func (c *Coordinator) CancelInstall() {
 	op.CancelPending = true
 	c.unlockPublish()
 
+	c.bgWG.Add(1)
 	go func() {
+		defer c.bgWG.Done()
 		var out api.PluginInstallCancellation
 		e := op.Client.Call(op.Ctx, "pluginManager/cancelInstall", map[string]any{"requestId": op.RequestID}, &out)
 		if e == nil && out.Status == "cancelled" {

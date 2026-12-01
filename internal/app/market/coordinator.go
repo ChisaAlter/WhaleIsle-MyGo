@@ -88,6 +88,7 @@ type Coordinator struct {
 	batchReceipts    map[string]string
 	batch            []marketstore.InstallTarget
 	active           *Attempt
+	finishing        *Attempt
 	worker           *Attempt
 	approval         *Attempt
 	catalogTarget    *marketstore.InstallTarget
@@ -118,6 +119,16 @@ type Coordinator struct {
 
 	view    state.Published[ViewSnapshot]
 	viewEnv restartEnv
+	bgWG    sync.WaitGroup
+}
+
+// WaitBackground blocks until all in-flight marketplace coordinator goroutines
+// (install, change, inspect, cancel) have completed.
+func (c *Coordinator) WaitBackground() {
+	if c == nil {
+		return
+	}
+	c.bgWG.Wait()
 }
 
 // NewCoordinator constructs a marketplace Coordinator attached to optional HostDeps.

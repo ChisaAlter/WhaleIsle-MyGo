@@ -24,6 +24,7 @@ param(
     [string]$NodeDir = '',
     [int]$ReadyTimeoutSec = 240,
     [int]$SettleSec = 8,
+    [ValidateRange(1, 300)][int]$IdleSec = 5,
     [int]$StepMs = 1800,
     [int]$Width = 1322,
     [int]$Height = 828,
@@ -112,6 +113,23 @@ function Find-Named($win, [string]$name) {
     return $null
 }
 
+function Get-ProcessDescendants([uint32]$rootPid) {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $known = [Collections.Generic.HashSet[uint32]]::new()
+    $null = $known.Add($rootPid)
+    $found = [Collections.Generic.List[object]]::new()
+    do {
+        $added = $false
+        foreach ($item in $all) {
+            if ($known.Contains([uint32]$item.ParentProcessId) -and $known.Add([uint32]$item.ProcessId)) {
+                $found.Add($item)
+                $added = $true
+            }
+        }
+    } while ($added)
+    return $found.ToArray()
+}
+
 function Stop-Tree([int]$procId) {
     $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$procId" -ErrorAction SilentlyContinue
     foreach ($c in $children) { Stop-Tree ([int]$c.ProcessId) }
@@ -150,13 +168,14 @@ if (-not $UserData) {
     if (-not (Test-Path -LiteralPath $real)) { throw "no real profile at $real; pass -UserData" }
     $snapshot = Join-Path $OutDir 'profile'
     New-Item -ItemType Directory -Force -Path $snapshot | Out-Null
-    # Snapshot of the real profile without update payloads, logs, crash dumps or
-    # the live instance's runtime/lock files.
-    & robocopy $real $snapshot /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XD updates logs runtime crash /XF lockfile *.lock | Out-Null
+    # Snapshot of the real profile without update payloads, logs, crash dumps,
+    # historical WebView2 profiles, or the live instance's runtime/lock files.
+    & robocopy $real $snapshot /E /XJ /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XD updates logs runtime crash EBWebView /XF lockfile *.lock | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "profile snapshot failed (robocopy $LASTEXITCODE)" }
     $UserData = $snapshot
 }
 
+$localAppData = Join-Path $OutDir 'localappdata'
 $saved = @{}
 $envs = @{
     MYGO_FRAME_TRACE           = (Join-Path $OutDir 'frames.csv')
@@ -166,15 +185,67 @@ $envs = @{
     WHALEISLE_USER_DATA        = $UserData
     WHALEISLE_ISOLATED         = '1'
     WHALEISLE_ISOLATED_VISIBLE = '0'
+    LOCALAPPDATA               = $localAppData
+    PSModuleAnalysisCachePath  = (Join-Path $localAppData 'psmodulecache')
 }
 $proc = $null
-$meta = [ordered]@{ label = $Label; exe = $Exe; profile = $(if ($snapshot) { 'snapshot of real' } else { $UserData }); input = 'posted messages, background window'; steps = @() }
+$wvEventSource = 'whaleisle-perf-process-start-' + [guid]::NewGuid().ToString('N')
+$wvWatcher = $null
+$wvObserved = @{}
+$wvSeen = [Collections.Generic.HashSet[string]]::new()
+$wvState = [ordered]@{
+    coverage       = 'sampled-tree'
+    samples        = 0
+    max_processes  = 0
+    ever_seen      = 0
+    ebwebview_dirs = 0
+    pids           = @()
+}
+function Sample-WebView2([uint32]$rootPid) {
+    foreach ($event in @(Get-Event -SourceIdentifier $wvEventSource -ErrorAction SilentlyContinue | Sort-Object TimeGenerated)) {
+        $created = $event.SourceEventArgs.NewEvent
+        $parentId = [uint32]$created.ParentProcessID
+        $childId = [uint32]$created.ProcessID
+        if ($wvObserved.ContainsKey($parentId)) {
+            $createdAt = [DateTime]::FromFileTimeUtc([int64]$created.TIME_CREATED)
+            $wvObserved[$childId] = $createdAt
+            if ($created.ProcessName -like '*msedgewebview2*') {
+                $null = $wvSeen.Add("$childId/$($createdAt.Ticks)")
+            }
+        }
+        Remove-Event -EventIdentifier $event.EventIdentifier
+    }
+    $activeWv = 0
+    foreach ($child in @(Get-ProcessDescendants $rootPid)) {
+        $cid = [uint32]$child.ProcessId
+        $createdAt = if ($child.CreationDate) { $child.CreationDate.ToUniversalTime() } else { [DateTime]::UtcNow }
+        $wvObserved[$cid] = $createdAt
+        if ($child.Name -like '*msedgewebview2*') {
+            $activeWv++
+            $null = $wvSeen.Add("$cid/$($createdAt.Ticks)")
+        }
+    }
+    $wvState.samples++
+    if ($activeWv -gt $wvState.max_processes) { $wvState.max_processes = $activeWv }
+    $wvState.ever_seen = $wvSeen.Count
+    $wvState.pids = @($wvSeen | ForEach-Object { [int]($_.Split('/')[0]) } | Sort-Object -Unique)
+}
+$meta = [ordered]@{ label = $Label; exe = $Exe; profile = $(if ($snapshot) { 'snapshot of real' } else { $UserData }); input = 'posted messages, background window'; steps = @(); webview2 = $wvState }
 try {
+    New-Item -ItemType Directory -Force -Path $localAppData | Out-Null
     foreach ($k in $envs.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $envs[$k], 'Process') }
+    try {
+        $wvWatcher = Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $wvEventSource
+        $wvState.coverage = 'process-start-events'
+    } catch {
+        $wvState.coverage = 'sampled-tree'
+    }
     $foregroundBefore = [PerfWin]::GetForegroundWindow()
     $meta.launch_ns = NowNs
     $proc = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -WindowStyle Hidden -RedirectStandardError (Join-Path $OutDir 'stderr.log') -RedirectStandardOutput (Join-Path $OutDir 'stdout.log') -PassThru
     $meta.pid = $proc.Id
+    $wvObserved[[uint32]$proc.Id] = $proc.StartTime.ToUniversalTime()
+    Sample-WebView2 ([uint32]$proc.Id)
 
     $deadline = (Get-Date).AddSeconds($ReadyTimeoutSec)
     $hwnd = [IntPtr]::Zero
@@ -201,7 +272,9 @@ try {
     if ($proc.HasExited) { throw "whaleisle.exe exited during startup (code $($proc.ExitCode)); see $OutDir\stderr.log" }
     if (-not $win -or -not (Find-Named $win '新会话')) { throw "the workbench was not ready within $ReadyTimeoutSec s" }
     $meta.ready_ns = NowNs
+    Sample-WebView2 ([uint32]$proc.Id)
     Start-Sleep -Seconds $SettleSec
+    Sample-WebView2 ([uint32]$proc.Id)
 
     $i = 0
     foreach ($step in $sequence) {
@@ -223,16 +296,48 @@ try {
         }
         $meta.steps += $entry
         Start-Sleep -Milliseconds $(if ($step.dwellMs) { $step.dwellMs } else { $StepMs })
+        Sample-WebView2 ([uint32]$proc.Id)
         if ($Screenshots) { [void][PerfWin]::Capture($hwnd, (Join-Path $OutDir ('step-{0:D2}.png' -f $i))) }
         $i++
     }
     $meta.end_ns = NowNs
+
+    # Observe a quiet idle window with no window messages or UIA calls so the
+    # report can enforce the idle 0 fps gate independently of the step window.
+    Start-Sleep -Milliseconds 1000
+    $meta.idle_start_ns = NowNs
+    $idleClock = [Diagnostics.Stopwatch]::StartNew()
+    while ($idleClock.Elapsed.TotalSeconds -lt $IdleSec) {
+        if ($proc.HasExited) { throw "whaleisle.exe exited during idle observation (code $($proc.ExitCode)); see $OutDir\stderr.log" }
+        Sample-WebView2 ([uint32]$proc.Id)
+        $remainingMs = [int][Math]::Ceiling(($IdleSec - $idleClock.Elapsed.TotalSeconds) * 1000)
+        if ($remainingMs -le 0) { break }
+        Start-Sleep -Milliseconds ([Math]::Min(1000, $remainingMs))
+    }
+    if ($proc.HasExited) { throw "whaleisle.exe exited during idle observation (code $($proc.ExitCode)); see $OutDir\stderr.log" }
+    Sample-WebView2 ([uint32]$proc.Id)
+    $meta.idle_end_ns = NowNs
+    $ebWebViewPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($scanRoot in @($localAppData, $UserData)) {
+        if ($scanRoot -and (Test-Path -LiteralPath $scanRoot)) {
+            foreach ($dir in @(Get-ChildItem -LiteralPath $scanRoot -Recurse -Directory -Filter EBWebView -ErrorAction SilentlyContinue)) {
+                $null = $ebWebViewPaths.Add($dir.FullName)
+            }
+        }
+    }
+    $wvState.ebwebview_dirs = $ebWebViewPaths.Count
     $meta.focus_kept = ([PerfWin]::GetForegroundWindow() -ne $hwnd)
 } finally {
+    if ($wvWatcher) {
+        Unregister-Event -SourceIdentifier $wvEventSource -ErrorAction SilentlyContinue
+        Get-Event -SourceIdentifier $wvEventSource -ErrorAction SilentlyContinue | Remove-Event
+    }
     if ($proc) { Stop-Tree $proc.Id }
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
-    $meta | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutDir 'run.json') -Encoding UTF8
-    if ($snapshot) { Start-Sleep -Milliseconds 500; Remove-Owned $snapshot }
+    $meta | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutDir 'run.json') -Encoding UTF8
+    if ($snapshot -or (Test-Path -LiteralPath $localAppData)) { Start-Sleep -Milliseconds 500 }
+    if ($snapshot) { Remove-Owned $snapshot }
+    Remove-Owned $localAppData
 }
 
 $node = Join-Path $NodeDir 'node.exe'

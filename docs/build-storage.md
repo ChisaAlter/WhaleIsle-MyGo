@@ -7,7 +7,7 @@
 go build ./cmd/whaleisle ./cmd/whaleisle-preview
 ```
 
-`env.ps1` 保留 Go 1.27.2 与 CGO 配置，不再强制把 GOPATH、模块缓存、编译缓存和临时目录放进 `.toolchain`。默认复用 Go 已有的用户级缓存，不另建一套 DevCache。用 `go env GOCACHE GOMODCACHE` 查看实际位置；调用方显式设置的路径仍优先。旧终端若已加载过项目私有缓存变量，重新打开终端即可使用新默认值，现有工具链文件不会被移动或删除。
+`env.ps1` 保留 Go 1.27.4 与 CGO 配置，不再强制把 GOPATH、模块缓存、编译缓存和临时目录放进 `.toolchain`。默认复用 Go 已有的用户级缓存，不另建一套 DevCache。用 `go env GOCACHE GOMODCACHE` 查看实际位置；调用方显式设置的路径仍优先。旧终端若已加载过项目私有缓存变量，重新打开终端即可使用新默认值，现有工具链文件不会被移动或删除。
 
 ## 临时 runtime、下载工具和测试数据交给命令拥有
 

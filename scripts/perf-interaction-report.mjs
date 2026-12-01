@@ -20,6 +20,8 @@ export const GATES = {
   slowFrameMs: 16,
   frameAllocMaxBytes: 10 << 20,
   pluginPageAllocMaxBytes: 50 << 20,
+  idleFpsMax: 0,
+  webView2Max: 0,
 }
 
 const ms = (ns) => ns / 1e6
@@ -103,13 +105,42 @@ export function analyze(dir) {
   const pluginStep = stepRows.find((s) => s.name === '插件' && s.found)
   const software = inWindow.some((f) => /software|raster/i.test(f.path || ''))
 
+  const finiteNumber = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const idleStart = finiteNumber(run.idle_start_ns)
+  const idleEnd = finiteNumber(run.idle_end_ns)
+  const idleMeasured = idleStart !== null && idleEnd !== null && idleStart > 0 && idleEnd > idleStart
+  const idleDurationSec = idleMeasured ? (idleEnd - idleStart) / 1e9 : null
+  const idleFramesList = idleMeasured ? frames.filter((f) => f.start >= idleStart && f.start <= idleEnd) : []
+  const idleFps = idleMeasured ? idleFramesList.length / idleDurationSec : null
+
+  const wv = run.webview2 && typeof run.webview2 === 'object' ? run.webview2 : null
+  const webViewSamples = wv ? (finiteNumber(wv.samples) ?? 0) : 0
+  const webViewMax = wv ? finiteNumber(wv.max_processes) : null
+  const webViewEverSeen = wv ? finiteNumber(wv.ever_seen) : null
+  const ebWebViewDirs = wv ? finiteNumber(wv.ebwebview_dirs) : null
+  const webViewMeasured =
+    webViewSamples > 0 &&
+    webViewMax !== null &&
+    webViewMax >= 0 &&
+    webViewEverSeen !== null &&
+    webViewEverSeen >= 0 &&
+    ebWebViewDirs !== null &&
+    ebWebViewDirs >= 0
+  const webViewCount = webViewMeasured ? Math.max(webViewMax, webViewEverSeen) : null
+
   const gates = [
-    { gate: 'build p95 ≤ 8 ms', value: phases.build.p95, pass: phases.build.p95 <= GATES.buildP95Ms },
-    { gate: 'frame max ≤ 50 ms', value: phases.total.max, pass: phases.total.max <= GATES.frameMaxMs },
+    { gate: 'build p95 ≤ 8 ms', value: phases.build.p95, pass: inWindow.length > 0 && phases.build.p95 <= GATES.buildP95Ms },
+    { gate: 'frame max ≤ 50 ms', value: phases.total.max, pass: inWindow.length > 0 && phases.total.max <= GATES.frameMaxMs },
     { gate: 'frames > 16 ms ≤ 5%', value: inWindow.length ? slow / inWindow.length : 0, pass: inWindow.length > 0 && slow / inWindow.length <= GATES.slowFrameShare },
-    { gate: 'alloc per frame ≤ 10 MiB', value: maxAlloc, pass: maxAlloc <= GATES.frameAllocMaxBytes },
+    { gate: 'alloc per frame ≤ 10 MiB', value: maxAlloc, pass: inWindow.length > 0 && maxAlloc <= GATES.frameAllocMaxBytes },
     { gate: 'plugin page alloc ≤ 50 MiB', value: pluginStep ? pluginStep.allocBytes : null, pass: !!pluginStep && pluginStep.allocBytes <= GATES.pluginPageAllocMaxBytes },
-    { gate: 'every step found', value: stepRows.filter((s) => !s.found).map((s) => s.name), pass: stepRows.every((s) => s.found) },
+    { gate: 'idle 0 fps', value: idleFps, pass: idleMeasured && idleFps <= GATES.idleFpsMax },
+    {
+      gate: 'daily path msedgewebview2.exe = 0',
+      value: !webViewMeasured ? null : ebWebViewDirs > 0 ? `${webViewCount} proc, ${ebWebViewDirs} EBWebView dir` : webViewCount,
+      pass: webViewMeasured && webViewCount <= GATES.webView2Max && ebWebViewDirs === 0,
+    },
+    { gate: 'every step found', value: stepRows.filter((s) => !s.found).map((s) => s.name), pass: stepRows.length > 0 && stepRows.every((s) => s.found) },
   ]
 
   return {
@@ -125,6 +156,20 @@ export function analyze(dir) {
     slowFrames: slow,
     maxAllocBytes: maxAlloc,
     gcCycles: inWindow.reduce((a, f) => a + f.gc, 0),
+    idleMeasured,
+    idleDurationSec,
+    idleFrames: idleFramesList.length,
+    idleFps,
+    idleCauses: causeCounts(idleFramesList),
+    webView2: {
+      measured: webViewMeasured,
+      coverage: wv && typeof wv.coverage === 'string' ? wv.coverage : '',
+      samples: webViewSamples,
+      maxProcesses: webViewMax,
+      everSeen: webViewEverSeen,
+      count: webViewCount,
+      ebWebViewDirs,
+    },
     phases,
     steps: stepRows,
     gates,
@@ -135,24 +180,38 @@ export function analyze(dir) {
 const mb = (b) => (b == null ? '-' : (b / (1 << 20)).toFixed(1) + ' MiB')
 const f1 = (v) => (v == null ? '-' : Number(v).toFixed(1))
 
-function markdown(r) {
+function formatGateValue(g) {
+  if (g.value == null) return 'unmeasured'
+  if (typeof g.value === 'number') {
+    if (g.gate.includes('alloc')) return mb(g.value)
+    if (g.gate.includes('%')) return (g.value * 100).toFixed(1) + '%'
+    if (g.gate.includes('fps')) return f1(g.value) + ' fps'
+    if (g.gate.includes('msedgewebview2')) return String(g.value)
+    return f1(g.value) + ' ms'
+  }
+  return Array.isArray(g.value) ? JSON.stringify(g.value) : String(g.value)
+}
+
+export function markdown(r) {
   const lines = []
+  const idleSummary = r.idleMeasured ? `${f1(r.idleFps)} fps (${r.idleFrames} frames / ${f1(r.idleDurationSec)} s)` : 'unmeasured'
+  const wvSummary = r.webView2.measured ? `${r.webView2.count} (${r.webView2.ebWebViewDirs} EBWebView dirs, ${r.webView2.samples} samples${r.webView2.coverage ? ', ' + r.webView2.coverage : ''})` : 'unmeasured'
   lines.push(`# Interaction run ${r.label || ''}`.trim(), '')
-  lines.push(`profile: ${r.profile} · renderer: ${r.renderer} · ready: ${f1(r.readyMs)} ms (${f1(r.startupFps)} fps while starting) · frames: ${r.frames} (${r.slowFrames} over 16 ms) · GC cycles: ${r.gcCycles}`, '')
+  lines.push(`profile: ${r.profile} · renderer: ${r.renderer} · ready: ${f1(r.readyMs)} ms (${f1(r.startupFps)} fps while starting) · frames: ${r.frames} (${r.slowFrames} over 16 ms) · GC cycles: ${r.gcCycles} · idle: ${idleSummary} · WebView2: ${wvSummary}`, '')
   if (r.startupCauses.length) lines.push(`causes while starting: ${r.startupCauses.slice(0, 8).map(([k, v]) => `${k} ${v}`).join(', ')}`, '')
+  if (r.idleCauses.length) lines.push(`causes while idle: ${r.idleCauses.slice(0, 8).map(([k, v]) => `${k} ${v}`).join(', ')}`, '')
   lines.push('| phase | p50 ms | p95 ms | max ms |', '|---|---|---|---|')
   for (const [k, v] of Object.entries(r.phases)) lines.push(`| ${k} | ${f1(v.p50)} | ${f1(v.p95)} | ${f1(v.max)} |`)
   lines.push('', '| step | first frame ms | settle ms | frames | max frame ms | alloc |', '|---|---|---|---|---|---|')
   for (const s of r.steps) lines.push(s.found ? `| ${s.index} ${s.kind} ${s.name} | ${f1(s.firstFrameMs)} | ${f1(s.settleMs)} | ${s.frames} | ${f1(s.maxFrameMs)} | ${mb(s.allocBytes)} |` : `| ${s.index} ${s.kind} ${s.name} | MISSING | | | | |`)
   lines.push('', '| gate | value | result |', '|---|---|---|')
   for (const g of r.gates) {
-    const v = typeof g.value === 'number' ? (g.gate.includes('alloc') ? mb(g.value) : g.gate.includes('%') ? (g.value * 100).toFixed(1) + '%' : f1(g.value) + ' ms') : JSON.stringify(g.value)
-    lines.push(`| ${g.gate} | ${v} | ${g.pass ? 'pass' : 'FAIL'} |`)
+    lines.push(`| ${g.gate} | ${formatGateValue(g)} | ${g.pass ? 'pass' : 'FAIL'} |`)
   }
   return lines.join('\n') + '\n'
 }
 
-function comparison(a, b) {
+export function comparison(a, b) {
   const lines = ['', `# ${a.label || 'before'} → ${b.label || 'after'}`, '', '| metric | before | after |', '|---|---|---|']
   const row = (name, x, y, fmt = f1) => lines.push(`| ${name} | ${fmt(x)} | ${fmt(y)} |`)
   row('ready ms', a.readyMs, b.readyMs)
@@ -162,6 +221,8 @@ function comparison(a, b) {
   row('present p95 ms', a.phases.present.p95, b.phases.present.p95)
   row('slow frame share %', a.frames ? (a.slowFrames / a.frames) * 100 : 0, b.frames ? (b.slowFrames / b.frames) * 100 : 0)
   row('max alloc per frame', a.maxAllocBytes, b.maxAllocBytes, mb)
+  row('idle fps', a.idleFps, b.idleFps)
+  row('msedgewebview2.exe', a.webView2.count, b.webView2.count, (v) => (v == null ? '-' : String(v)))
   for (const s of a.steps) {
     const t = b.steps.find((x) => x.index === s.index)
     if (t) row(`step ${s.index} ${s.name} settle ms`, s.settleMs, t.settleMs)
