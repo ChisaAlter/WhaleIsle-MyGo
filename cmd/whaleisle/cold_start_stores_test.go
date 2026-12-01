@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
+	"whaleisle/internal/credentials"
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/dsh"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	imstore "whaleisle/internal/store/im"
+	"whaleisle/internal/store/phonedevices"
 )
 
 func cleanupDeferredStoreTestState(s *mainState) {
@@ -26,6 +30,9 @@ func cleanupDeferredStoreTestState(s *mainState) {
 
 func TestDeferredColdStoresRaceSafeAgainstEarlyHostReady(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, credentials.FileName), []byte(`{"remoteDevices":[{"id":"phone-one","name":"Pixel","token":"fixture-token"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	earlyClient := &dsh.Client{}
 	earlyCtx, cancelEarly := context.WithCancel(context.Background())
 	defer cancelEarly()
@@ -67,6 +74,10 @@ func TestDeferredColdStoresRaceSafeAgainstEarlyHostReady(t *testing.T) {
 			calls.Add(1)
 			return sshremote.TunnelConfig{Host: "deferred.example", Port: 2222, User: "alice"}, nil
 		},
+		openPhoneDevices: func(userData string) (*phonedevices.Store, error) {
+			calls.Add(1)
+			return openSharedPhoneDevices(userData)
+		},
 	}
 
 	done1 := s.triggerDeferredColdStores(dir, ops)
@@ -76,13 +87,14 @@ func TestDeferredColdStoresRaceSafeAgainstEarlyHostReady(t *testing.T) {
 	}
 	<-done1
 
-	if calls.Load() != 6 {
-		t.Fatalf("deferred openers ran %d times, want 6 (sync.Once deduplication)", calls.Load())
+	if calls.Load() != 7 {
+		t.Fatalf("deferred openers ran %d times, want 7 (sync.Once deduplication)", calls.Load())
 	}
 	s.mu.Lock()
 	gotIM := s.im
 	gotCustom := s.customPanels.Store
 	gotTunnel := s.sshTunnel
+	gotPhoneDevices := s.remotePhoneDevices
 	s.mu.Unlock()
 
 	if gotIM == nil || gotIM == placeholderIM || gotIM.Root() != imstore.Dir(dir) {
@@ -107,6 +119,12 @@ func TestDeferredColdStoresRaceSafeAgainstEarlyHostReady(t *testing.T) {
 	}
 	if gotTunnel == nil {
 		t.Fatal("expected the deferred SSH tunnel to load")
+	}
+	if gotPhoneDevices == nil || !gotPhoneDevices.Snapshot().Loaded {
+		t.Fatal("expected the deferred phone leftover store to load")
+	}
+	if leftovers := gotPhoneDevices.Snapshot().Status.Leftovers; len(leftovers) != 1 || leftovers[0].ID != "phone-one" || leftovers[0].Name != "Pixel" {
+		t.Fatalf("unexpected phone leftover projection: %+v", leftovers)
 	}
 	if cfg, _, _ := gotTunnel.Snapshot(); cfg.Host != "deferred.example" || cfg.Port != 2222 || cfg.User != "alice" {
 		t.Fatalf("unexpected SSH tunnel config applied: %+v", cfg)
@@ -146,6 +164,7 @@ func TestDeferredColdStoresRespectQuitCancellation(t *testing.T) {
 		openCustomPanels: func(string) { calls.Add(1) },
 		openDshbotRoster: func(string) (*dshbotstore.Store, error) { calls.Add(1); return nil, nil },
 		loadSSHTunnel:    func(string) (sshremote.TunnelConfig, error) { calls.Add(1); return sshremote.TunnelConfig{}, nil },
+		openPhoneDevices: func(string) (*phonedevices.Store, error) { calls.Add(1); return nil, nil },
 	}
 	<-s.triggerDeferredColdStores(t.TempDir(), ops)
 	if calls.Load() != 0 {
