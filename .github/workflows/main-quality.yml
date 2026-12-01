@@ -294,6 +294,7 @@ jobs:
             ./internal/desktop/market \
             ./internal/desktop/mcpconfig \
             ./internal/desktop/media \
+            ./internal/desktop/mediapreview \
             ./internal/desktop/notifications \
             ./internal/desktop/openui \
             ./internal/desktop/pdfpreview \
