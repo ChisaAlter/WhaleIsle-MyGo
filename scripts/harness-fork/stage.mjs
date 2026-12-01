@@ -24,12 +24,16 @@ const log = message => console.log(message);
 
 const desktopRecords = new Set(['deepseek-harness', 'harness-upstream.json', 'host-session-runtime.json', 'runtime-graph.json', 'session-runtime-readiness.json']);
 
+export function defaultRuntimeDirName(version) {
+  return `runtime-${String(version).replace(/-rc\.(\d+)$/, '-rc$1')}`;
+}
+
 export async function stageFork({fork, tag, dest, node, desktopResources, work = forkWork}) {
   const pin = loadPin();
   const ref = tag ?? pin.bumps.at(-1)?.ref ?? pin.upstream.tags.at(-1).ref;
   const entry = tagEntry(pin, ref);
   const version = entry.ref.replace(/^dsh-v/, '');
-  const destination = path.resolve(dest ?? path.join(projectRoot, `runtime-${version.replace(/\./g, '')}`));
+  const destination = path.resolve(dest ?? path.join(projectRoot, defaultRuntimeDirName(version)));
   if (fs.existsSync(destination)) throw new Error(`Runtime destination must be fresh: ${destination}`);
   const source = path.join(work, `stage-source-${version.replace(/[^\w.-]+/g, '-')}`);
   fs.rmSync(source, {recursive: true, force: true});

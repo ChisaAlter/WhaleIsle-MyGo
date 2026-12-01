@@ -193,6 +193,8 @@ type genericRuntimeDeps struct {
 	killPID         func(int, bool) bool
 	spawn           func(genericSpawnSpec) (genericChildHandle, error)
 	removeAll       func(string) error
+	writeFile       func(string, []byte, os.FileMode) error
+	resolvePayload  func(string, genericStoredRecord) (string, genericPayloadManifest, bool)
 	now             func() time.Time
 }
 
@@ -212,6 +214,7 @@ func defaultGenericRuntimeDeps() genericRuntimeDeps {
 		killPID:         genericKillPID,
 		spawn:           defaultSpawnGenericChild,
 		removeAll:       os.RemoveAll,
+		writeFile:       writeFileAtomicRetry,
 		now:             time.Now,
 	}
 }
@@ -229,16 +232,22 @@ type genericProc struct {
 }
 
 type genericService struct {
-	mu       sync.Mutex
-	userData string
-	options  GenericOptions
-	deps     genericRuntimeDeps
-	busy     map[string]bool
-	procs    map[string]*genericProc
-	gen      uint64
-	loaded   bool
-	reg      genericRegistryFile
-	closed   bool
+	mu           sync.Mutex
+	persistMu    sync.Mutex
+	userData     string
+	options      GenericOptions
+	deps         genericRuntimeDeps
+	busy         map[string]bool
+	procs        map[string]*genericProc
+	gen          uint64
+	regSeq       uint64
+	persistedSeq uint64
+	loaded       bool
+	reg          genericRegistryFile
+	closed       bool
+	closedCh     chan struct{}
+	superviseWG  sync.WaitGroup
+	persistWG    sync.WaitGroup
 }
 
 var genericServices = struct {
@@ -269,6 +278,7 @@ func newGenericService(userData string, options GenericOptions, deps genericRunt
 		busy:     map[string]bool{},
 		procs:    map[string]*genericProc{},
 		reg:      genericRegistryFile{Components: map[string]genericStoredRecord{}},
+		closedCh: make(chan struct{}),
 	}
 }
 
@@ -403,7 +413,10 @@ func (s *genericService) isClosed() bool {
 }
 
 func (s *genericService) emit(op, id, phase string, percent int, message string) {
-	fn := s.opts().OnProgress
+	s.emitWith(s.opts().OnProgress, op, id, phase, percent, message)
+}
+
+func (s *genericService) emitWith(fn func(id, action string, progress GenericProgress), op, id, phase string, percent int, message string) {
 	if fn == nil {
 		return
 	}
@@ -432,16 +445,45 @@ func (s *genericService) ensureLoadedLocked() {
 	s.loaded = true
 }
 
-func (s *genericService) saveRegistryLocked() error {
+func (s *genericService) prepareRegistrySaveLocked() (uint64, []byte, error) {
 	if s.reg.LoadFailure != "" {
-		return fmt.Errorf("%s: %s", storelocale.T(storelocale.KeyStoreComponentsRegistryUnreadable), s.reg.LoadFailure)
+		return 0, nil, fmt.Errorf("%s: %s", storelocale.T(storelocale.KeyStoreComponentsRegistryUnreadable), s.reg.LoadFailure)
 	}
 	data, err := json.MarshalIndent(s.reg, "", "  ")
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	data = append(data, '\n')
-	return writeFileAtomicRetry(s.registryPath(), data, 0o600)
+	s.regSeq++
+	return s.regSeq, data, nil
+}
+
+// persistSnapshot serializes registry writes under persistMu without holding
+// s.mu, and skips snapshots superseded by a newer generation so an older flush
+// can never overwrite newer state.
+func (s *genericService) persistSnapshot(seq uint64, data []byte) error {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if seq <= s.persistedSeq {
+		return nil
+	}
+	writeFn := s.deps.writeFile
+	if writeFn == nil {
+		writeFn = writeFileAtomicRetry
+	}
+	if err := writeFn(s.registryPath(), data, 0o600); err != nil {
+		return err
+	}
+	s.persistedSeq = seq
+	return nil
+}
+
+func (s *genericService) saveRegistryLocked() error {
+	seq, data, err := s.prepareRegistrySaveLocked()
+	if err != nil {
+		return err
+	}
+	return s.persistSnapshot(seq, data)
 }
 
 func (s *genericService) recordFor(id string) (genericStoredRecord, bool) {
@@ -452,12 +494,31 @@ func (s *genericService) recordFor(id string) (genericStoredRecord, bool) {
 	return rec, ok
 }
 
-// saveRegistryBackground persists supervisor state on paths with no caller that
-// can act on a failure. The failure is logged with its source so a lost state
-// change is traceable.
-func (s *genericService) saveRegistryBackground(source string) {
-	if err := s.saveRegistryLocked(); err != nil {
+// prepareBackgroundPersistLocked snapshots registry bytes under s.mu and
+// returns a starter that flushes outside s.mu without blocking supervision or
+// state readers. In-flight background flushes are tracked by persistWG and
+// drained during shutdown.
+func (s *genericService) prepareBackgroundPersistLocked(source string) func() {
+	seq, data, err := s.prepareRegistrySaveLocked()
+	if err != nil {
 		log.Printf("desktop components: persist registry after %s: %v", source, err)
+		return nil
+	}
+	if s.closed {
+		return func() {
+			if persistErr := s.persistSnapshot(seq, data); persistErr != nil {
+				log.Printf("desktop components: persist registry after %s: %v", source, persistErr)
+			}
+		}
+	}
+	s.persistWG.Add(1)
+	return func() {
+		go func() {
+			defer s.persistWG.Done()
+			if persistErr := s.persistSnapshot(seq, data); persistErr != nil {
+				log.Printf("desktop components: persist registry after %s: %v", source, persistErr)
+			}
+		}()
 	}
 }
 
@@ -472,18 +533,26 @@ func (s *genericService) saveRecordBackground(rec genericStoredRecord) {
 
 func (s *genericService) saveRecord(rec genericStoredRecord) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.ensureLoadedLocked()
 	s.reg.Components[rec.ID] = rec
-	return s.saveRegistryLocked()
+	seq, data, err := s.prepareRegistrySaveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.persistSnapshot(seq, data)
 }
 
 func (s *genericService) deleteRecord(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.ensureLoadedLocked()
 	delete(s.reg.Components, id)
-	return s.saveRegistryLocked()
+	seq, data, err := s.prepareRegistrySaveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.persistSnapshot(seq, data)
 }
 
 func (s *genericService) list() []Row {
@@ -554,7 +623,6 @@ func (s *genericService) reconcile() {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	dirty := false
 	for _, id := range deadIDs {
 		rec, ok := s.reg.Components[id]
@@ -568,8 +636,13 @@ func (s *genericService) reconcile() {
 		s.reg.Components[id] = rec
 		dirty = true
 	}
+	var startPersist func()
 	if dirty {
-		s.saveRegistryBackground("reconcile")
+		startPersist = s.prepareBackgroundPersistLocked("reconcile")
+	}
+	s.mu.Unlock()
+	if startPersist != nil {
+		startPersist()
 	}
 }
 
@@ -906,16 +979,29 @@ func (s *genericService) stagePayload(id string, manifest genericPayloadManifest
 	return "", nil
 }
 
+func (s *genericService) resolveActivePayload(id string, rec genericStoredRecord) (string, genericPayloadManifest, bool) {
+	if s.deps.resolvePayload != nil {
+		return s.deps.resolvePayload(id, rec)
+	}
+	return s.activePayload(id, rec)
+}
+
 func (s *genericService) activePayload(id string, rec genericStoredRecord) (dir string, manifest genericPayloadManifest, ok bool) {
 	if !genericID.MatchString(id) || !validComponentVersionSegment(rec.Version) {
 		return "", genericPayloadManifest{}, false
 	}
 	versionsRoot := s.versionsDir(id)
 	targetDir := s.versionDir(id, rec.Version)
-	if !isContainedResolvedPath(s.componentsRoot(), versionsRoot, false) || !isContainedResolvedPath(versionsRoot, targetDir, false) {
+	realRoot := resolveExistingAncestorRealpath(s.componentsRoot())
+	realVersions := resolveExistingAncestorRealpath(versionsRoot)
+	if !isResolvedContained(realRoot, realVersions, false) {
 		return "", genericPayloadManifest{}, false
 	}
-	m, valid := readSafeGenericManifest(targetDir)
+	realTarget := resolveExistingAncestorRealpath(targetDir)
+	if !isResolvedContained(realVersions, realTarget, false) {
+		return "", genericPayloadManifest{}, false
+	}
+	m, valid := readSafeGenericManifestResolved(targetDir, realTarget)
 	if !valid || m.ID != id || m.Version != rec.Version {
 		return "", genericPayloadManifest{}, false
 	}
@@ -964,7 +1050,7 @@ func (s *genericService) startComponent(id, op string) GenericResult {
 		return GenericResult{OK: true, State: "running"}
 	}
 
-	dir, payload, ok := s.activePayload(id, rec)
+	dir, payload, ok := s.resolveActivePayload(id, rec)
 	if !ok {
 		rec.State = "error"
 		rec.LastError = "组件负载缺失（versions 目录被移除或损坏）。"
@@ -1107,6 +1193,16 @@ func (s *genericService) waitForStateReady(id string, child genericChildHandle) 
 	return "", s.deps.pidAlive(child.PID())
 }
 
+func (s *genericService) stopProcTimerLocked(proc *genericProc) {
+	if proc.timer != nil {
+		stopped := proc.timer.Stop()
+		proc.timer = nil
+		if stopped {
+			s.superviseWG.Done()
+		}
+	}
+}
+
 func (s *genericService) attachSupervision(id string, child genericChildHandle, attempts int) *genericProc {
 	s.mu.Lock()
 	s.gen++
@@ -1117,20 +1213,26 @@ func (s *genericService) attachSupervision(id string, child genericChildHandle, 
 		gen:      gen,
 		attempts: attempts,
 	}
+	if s.closed {
+		proc.expectedExit = true
+		s.mu.Unlock()
+		return proc
+	}
 	s.procs[id] = proc
+	s.superviseWG.Add(1)
 	s.mu.Unlock()
 
-	go s.superviseChild(id, proc)
+	go func() {
+		defer s.superviseWG.Done()
+		s.superviseChild(id, proc)
+	}()
 	return proc
 }
 
 func (s *genericService) detachProcIfMatch(id string, proc *genericProc) {
 	proc.mu.Lock()
 	proc.expectedExit = true
-	if proc.timer != nil {
-		proc.timer.Stop()
-		proc.timer = nil
-	}
+	s.stopProcTimerLocked(proc)
 	proc.mu.Unlock()
 
 	s.mu.Lock()
@@ -1141,7 +1243,12 @@ func (s *genericService) detachProcIfMatch(id string, proc *genericProc) {
 }
 
 func (s *genericService) superviseChild(id string, proc *genericProc) {
-	err := <-proc.child.Exited()
+	var err error
+	select {
+	case err = <-proc.child.Exited():
+	case <-s.closedCh:
+		return
+	}
 	proc.mu.Lock()
 	proc.exited = true
 	expected := proc.expectedExit
@@ -1170,21 +1277,42 @@ func (s *genericService) superviseChild(id string, proc *genericProc) {
 		rec.URL = ""
 		rec.LastError = fmt.Sprintf("组件进程反复退出（%v），已达重试上限。", err)
 		s.reg.Components[id] = rec
-		s.saveRegistryBackground(id)
+		startPersist := s.prepareBackgroundPersistLocked(id)
+		onProgress := s.options.OnProgress
 		s.mu.Unlock()
-		s.emit("supervise", id, "error", 100, rec.LastError)
+		if startPersist != nil {
+			startPersist()
+		}
+		s.emitWith(onProgress, "supervise", id, "error", 100, rec.LastError)
 		return
 	}
 	nextAttempts := attempts + 1
 	delay := s.deps.restartBaseWait * (1 << uint(nextAttempts-1))
+	onProgress := s.options.OnProgress
+	s.mu.Unlock()
+
+	// Emit supervise:retry strictly before arming the restart timer so a fast
+	// restart or terminal supervise:error cannot overtake the retry notification.
+	s.emitWith(onProgress, "supervise", id, "retry", 0, fmt.Sprintf("进程退出（%v），%v 后重启", err, delay))
+
+	s.mu.Lock()
+	if s.closed || s.procs[id] != proc {
+		s.mu.Unlock()
+		return
+	}
 	proc.mu.Lock()
+	if proc.expectedExit {
+		proc.mu.Unlock()
+		s.mu.Unlock()
+		return
+	}
+	s.superviseWG.Add(1)
 	proc.timer = time.AfterFunc(delay, func() {
+		defer s.superviseWG.Done()
 		s.restartSupervised(id, proc, nextAttempts)
 	})
 	proc.mu.Unlock()
 	s.mu.Unlock()
-
-	s.emit("supervise", id, "retry", 0, fmt.Sprintf("进程退出（%v），%v 后重启", err, delay))
 }
 
 func (s *genericService) restartSupervised(id string, prev *genericProc, attempts int) {
@@ -1210,17 +1338,21 @@ func (s *genericService) restartSupervised(id string, prev *genericProc, attempt
 	nodeBin := s.options.NodeBin
 	s.mu.Unlock()
 
-	dir, payload, valid := s.activePayload(id, rec)
+	dir, payload, valid := s.resolveActivePayload(id, rec)
 	if !valid {
 		s.mu.Lock()
 		delete(s.procs, id)
+		var startPersist func()
 		if current, exists := s.reg.Components[id]; exists {
 			current.State = "error"
 			current.LastError = "组件负载缺失，无法重启。"
 			s.reg.Components[id] = current
-			s.saveRegistryBackground(id)
+			startPersist = s.prepareBackgroundPersistLocked(id)
 		}
 		s.mu.Unlock()
+		if startPersist != nil {
+			startPersist()
+		}
 		return
 	}
 	child, err := s.deps.spawn(genericSpawnSpec{
@@ -1235,15 +1367,19 @@ func (s *genericService) restartSupervised(id string, prev *genericProc, attempt
 	if err != nil {
 		s.mu.Lock()
 		delete(s.procs, id)
+		var startPersist func()
 		if current, exists := s.reg.Components[id]; exists {
 			current.State = "error"
 			current.PID = nil
 			current.URL = ""
 			current.LastError = fmt.Sprintf("组件重启失败：%v", err)
 			s.reg.Components[id] = current
-			s.saveRegistryBackground(id)
+			startPersist = s.prepareBackgroundPersistLocked(id)
 		}
 		s.mu.Unlock()
+		if startPersist != nil {
+			startPersist()
+		}
 		return
 	}
 
@@ -1261,14 +1397,22 @@ func (s *genericService) restartSupervised(id string, prev *genericProc, attempt
 		attempts: attempts,
 	}
 	s.procs[id] = next
+	var startPersist func()
 	if current, exists := s.reg.Components[id]; exists && child.PID() > 0 {
 		pid := child.PID()
 		current.PID = &pid
 		s.reg.Components[id] = current
-		s.saveRegistryBackground(id)
+		startPersist = s.prepareBackgroundPersistLocked(id)
 	}
+	s.superviseWG.Add(1)
 	s.mu.Unlock()
-	go s.superviseChild(id, next)
+	go func() {
+		defer s.superviseWG.Done()
+		s.superviseChild(id, next)
+	}()
+	if startPersist != nil {
+		startPersist()
+	}
 }
 
 func (s *genericService) stopComponent(id, op string) GenericResult {
@@ -1284,10 +1428,7 @@ func (s *genericService) stopComponent(id, op string) GenericResult {
 		pid = proc.pid
 		proc.mu.Lock()
 		proc.expectedExit = true
-		if proc.timer != nil {
-			proc.timer.Stop()
-			proc.timer = nil
-		}
+		s.stopProcTimerLocked(proc)
 		proc.mu.Unlock()
 	} else if rec.PID != nil {
 		pid = *rec.PID
@@ -1378,19 +1519,21 @@ func (s *genericService) shutdown() error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		s.superviseWG.Wait()
+		s.persistWG.Wait()
 		return nil
 	}
 	s.closed = true
+	if s.closedCh != nil {
+		close(s.closedCh)
+	}
 	s.ensureLoadedLocked()
 	nodeBin := s.options.NodeBin
 	procsSnapshot := make(map[string]*genericProc, len(s.procs))
 	for id, proc := range s.procs {
 		proc.mu.Lock()
 		proc.expectedExit = true
-		if proc.timer != nil {
-			proc.timer.Stop()
-			proc.timer = nil
-		}
+		s.stopProcTimerLocked(proc)
 		proc.mu.Unlock()
 		procsSnapshot[id] = proc
 	}
@@ -1435,11 +1578,17 @@ func (s *genericService) shutdown() error {
 		s.mu.Unlock()
 	}
 
+	s.superviseWG.Wait()
+	s.persistWG.Wait()
+
 	s.mu.Lock()
 	clear(s.procs)
-	err := s.saveRegistryLocked()
+	seq, data, err := s.prepareRegistrySaveLocked()
 	s.mu.Unlock()
-	return err
+	if err != nil {
+		return err
+	}
+	return s.persistSnapshot(seq, data)
 }
 
 func (s *genericService) scanCatalog() []genericCatalogItem {
@@ -1665,6 +1814,10 @@ func loadGenericRegistry(file string) genericRegistryFile {
 }
 
 func readSafeGenericManifest(dir string) (genericPayloadManifest, bool) {
+	return readSafeGenericManifestResolved(dir, resolveExistingAncestorRealpath(dir))
+}
+
+func readSafeGenericManifestResolved(dir, realDir string) (genericPayloadManifest, bool) {
 	m, ok := readGenericManifest(dir)
 	if !ok {
 		return genericPayloadManifest{}, false
@@ -1673,7 +1826,7 @@ func readSafeGenericManifest(dir string) (genericPayloadManifest, bool) {
 		return genericPayloadManifest{}, false
 	}
 	entryFile := genericEntry(dir, m.Entry)
-	if entryFile == "" || !isContainedResolvedPath(dir, entryFile, false) {
+	if entryFile == "" || !isResolvedContained(realDir, resolveExistingAncestorRealpath(entryFile), false) {
 		return genericPayloadManifest{}, false
 	}
 	info, err := lstatNotReparse(entryFile)
@@ -1731,8 +1884,10 @@ func resolveExistingAncestorRealpath(target string) string {
 }
 
 func isContainedResolvedPath(baseDir, targetPath string, allowEqual bool) bool {
-	realBase := resolveExistingAncestorRealpath(baseDir)
-	realTarget := resolveExistingAncestorRealpath(targetPath)
+	return isResolvedContained(resolveExistingAncestorRealpath(baseDir), resolveExistingAncestorRealpath(targetPath), allowEqual)
+}
+
+func isResolvedContained(realBase, realTarget string, allowEqual bool) bool {
 	if runtime.GOOS == "windows" {
 		realBase = strings.ToLower(strings.TrimPrefix(realBase, `\\?\`))
 		realTarget = strings.ToLower(strings.TrimPrefix(realTarget, `\\?\`))

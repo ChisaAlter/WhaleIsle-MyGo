@@ -1,13 +1,17 @@
 package components
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"whaleisle/internal/testwait"
 )
 
 // No component process, installation, or network access: only private fixture files.
@@ -94,6 +98,7 @@ func fastGenericDeps() genericRuntimeDeps {
 		inspectProcess:  func(int) (string, string, bool) { return "", "", false },
 		killPID:         func(int, bool) bool { return false },
 		removeAll:       os.RemoveAll,
+		writeFile:       writeFileAtomicRetry,
 		now:             time.Now,
 	}
 }
@@ -439,11 +444,36 @@ func TestPureGoGenericCrashSupervisionCapsAndShutdownCancels(t *testing.T) {
 	var mu sync.Mutex
 	var children []*fakeGenericChild
 	var phases []string
+	var lastPersisted []byte
+	spawned := make(chan *fakeGenericChild, 4)
+	superviseErrCh := make(chan struct{})
+	var closeSuperviseErr sync.Once
 
 	deps := fastGenericDeps()
 	deps.stateWait = 5 * time.Millisecond
 	deps.restartBaseWait = 5 * time.Millisecond
 	deps.maxRestarts = 2
+	// Keep the pure supervision state-machine stress test isolated from host
+	// NTFS FlushFileBuffers and repeated EvalSymlinks stalls while still
+	// exercising full install staging and serialization of the registry payload.
+	deps.writeFile = func(_ string, data []byte, _ os.FileMode) error {
+		mu.Lock()
+		lastPersisted = append([]byte(nil), data...)
+		mu.Unlock()
+		return nil
+	}
+	deps.resolvePayload = func(id string, rec genericStoredRecord) (string, genericPayloadManifest, bool) {
+		dir := filepath.Join(userData, "components", id, "versions", rec.Version)
+		return dir, genericPayloadManifest{
+			ID:        id,
+			Name:      "Notes",
+			Version:   rec.Version,
+			Entry:     "entry.js",
+			EntryFile: filepath.Join(dir, "entry.js"),
+			Dir:       dir,
+			Source:    "bundled",
+		}, true
+	}
 	deps.pidAlive = func(pid int) bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -461,27 +491,23 @@ func TestPureGoGenericCrashSupervisionCapsAndShutdownCancels(t *testing.T) {
 	}
 	deps.spawn = func(genericSpawnSpec) (genericChildHandle, error) {
 		mu.Lock()
-		defer mu.Unlock()
 		c := newFakeGenericChild(500 + len(children))
-		isFirst := len(children) == 0
 		children = append(children, c)
-		go func(ch *fakeGenericChild, first bool) {
-			if first {
-				time.Sleep(25 * time.Millisecond)
-			} else {
-				time.Sleep(8 * time.Millisecond)
-			}
-			ch.exitWith(errors.New("crash"))
-		}(c, isFirst)
+		mu.Unlock()
+		spawned <- c
 		return c, nil
 	}
 
 	svc := newGenericService(userData, GenericOptions{
 		SamplesRoot: samplesRoot,
 		OnProgress: func(_, _ string, p GenericProgress) {
+			ev := p.Op + ":" + p.Phase
 			mu.Lock()
-			phases = append(phases, p.Op+":"+p.Phase)
+			phases = append(phases, ev)
 			mu.Unlock()
+			if ev == "supervise:error" {
+				closeSuperviseErr.Do(func() { close(superviseErrCh) })
+			}
 		},
 	}, deps)
 	t.Cleanup(func() { _ = svc.shutdown() })
@@ -493,23 +519,334 @@ func TestPureGoGenericCrashSupervisionCapsAndShutdownCancels(t *testing.T) {
 		t.Fatal("start failed")
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		rows := svc.list()
-		if len(rows) == 1 && rows[0].State == "error" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Trigger each crash explicitly only after the corresponding spawn is observed,
+	// avoiding wall-clock races against initial start persistence.
+	for attempt := 1; attempt <= 3; attempt++ {
+		var child *fakeGenericChild
+		testwait.Until(t, testwait.Wait{
+			What:   fmt.Sprintf("supervised spawn #%d", attempt),
+			Budget: 2 * time.Second,
+			State: func() string {
+				mu.Lock()
+				defer mu.Unlock()
+				return fmt.Sprintf("spawns=%d phases=%v", len(children), phases)
+			},
+		}, func() bool {
+			select {
+			case child = <-spawned:
+				return true
+			default:
+				return false
+			}
+		})
+		child.exitWith(fmt.Errorf("crash-%d", attempt))
 	}
+
+	// supervise:error is emitted strictly after State="error" and PID=nil are committed.
+	testwait.Until(t, testwait.Wait{
+		What:   "terminal supervise:error progress event",
+		Budget: 2 * time.Second,
+		State: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return fmt.Sprintf("spawns=%d phases=%v rows=%+v", len(children), phases, svc.list())
+		},
+	}, func() bool {
+		select {
+		case <-superviseErrCh:
+			return true
+		default:
+			return false
+		}
+	})
+
 	if row := svc.list()[0]; row.State != "error" || row.PID != 0 {
 		t.Fatalf("expected crash-looping component to hit retry cap and enter error, got %+v", row)
 	}
 	mu.Lock()
 	gotSpawns := len(children)
-	gotSuperviseErr := slices.Contains(phases, "supervise:error")
+	gotPhases := slices.Clone(phases)
 	mu.Unlock()
-	if gotSpawns != 3 || !gotSuperviseErr {
-		t.Fatalf("expected 1 initial + 2 restarts and supervise:error, got spawns=%d phases=%v", gotSpawns, phases)
+	wantPhases := []string{
+		"install:copy", "install:verify", "install:switch", "install:done",
+		"start:spawn", "start:wait", "start:done",
+		"supervise:retry", "supervise:retry", "supervise:error",
+	}
+	if gotSpawns != 3 || !slices.Equal(gotPhases, wantPhases) {
+		t.Fatalf("expected 3 spawns and phases=%v, got spawns=%d phases=%v", wantPhases, gotSpawns, gotPhases)
+	}
+	if err := svc.shutdown(); err != nil {
+		t.Fatalf("svc shutdown failed: %v", err)
+	}
+	mu.Lock()
+	persistedBytes := append([]byte(nil), lastPersisted...)
+	mu.Unlock()
+	var persistedReg genericRegistryFile
+	if err := json.Unmarshal(persistedBytes, &persistedReg); err != nil {
+		t.Fatalf("unmarshal persisted registry: %v", err)
+	}
+	if rec := persistedReg.Components["notes"]; rec.State != "error" || rec.PID != nil {
+		t.Fatalf("expected persisted error state with nil PID, got %+v", rec)
+	}
+
+	// Verify shutdown cancels a pending restart timer and drains supervision without spawning again.
+	cancelUserData := filepath.Join(root, "user-cancel")
+	var cancelMu sync.Mutex
+	var cancelChildren []*fakeGenericChild
+	cancelSpawned := make(chan *fakeGenericChild, 2)
+	retryCh := make(chan struct{})
+	var closeRetry sync.Once
+
+	cancelDeps := fastGenericDeps()
+	cancelDeps.stateWait = 5 * time.Millisecond
+	cancelDeps.restartBaseWait = 10 * time.Second
+	cancelDeps.maxRestarts = 2
+	cancelDeps.writeFile = func(_ string, _ []byte, _ os.FileMode) error { return nil }
+	cancelDeps.resolvePayload = func(id string, rec genericStoredRecord) (string, genericPayloadManifest, bool) {
+		dir := filepath.Join(cancelUserData, "components", id, "versions", rec.Version)
+		return dir, genericPayloadManifest{
+			ID:        id,
+			Name:      "Notes",
+			Version:   rec.Version,
+			Entry:     "entry.js",
+			EntryFile: filepath.Join(dir, "entry.js"),
+			Dir:       dir,
+			Source:    "bundled",
+		}, true
+	}
+	cancelDeps.pidAlive = func(pid int) bool {
+		cancelMu.Lock()
+		defer cancelMu.Unlock()
+		for _, c := range cancelChildren {
+			if c.pid == pid {
+				select {
+				case <-c.exited:
+					return false
+				default:
+					return true
+				}
+			}
+		}
+		return false
+	}
+	cancelDeps.spawn = func(genericSpawnSpec) (genericChildHandle, error) {
+		cancelMu.Lock()
+		c := newFakeGenericChild(600 + len(cancelChildren))
+		cancelChildren = append(cancelChildren, c)
+		cancelMu.Unlock()
+		cancelSpawned <- c
+		return c, nil
+	}
+
+	cancelSvc := newGenericService(cancelUserData, GenericOptions{
+		SamplesRoot: samplesRoot,
+		OnProgress: func(_, _ string, p GenericProgress) {
+			if p.Op == "supervise" && p.Phase == "retry" {
+				closeRetry.Do(func() { close(retryCh) })
+			}
+		},
+	}, cancelDeps)
+	if !cancelSvc.install("notes", "").OK {
+		t.Fatal("cancelSvc install failed")
+	}
+	if !cancelSvc.start("notes").OK {
+		t.Fatal("cancelSvc start failed")
+	}
+	first := <-cancelSpawned
+	first.exitWith(errors.New("crash-before-shutdown"))
+
+	testwait.Until(t, testwait.Wait{
+		What:   "supervise:retry before shutdown cancellation",
+		Budget: 2 * time.Second,
+	}, func() bool {
+		select {
+		case <-retryCh:
+			return true
+		default:
+			return false
+		}
+	})
+
+	if err := cancelSvc.shutdown(); err != nil {
+		t.Fatalf("cancelSvc shutdown failed: %v", err)
+	}
+	cancelMu.Lock()
+	cancelSpawns := len(cancelChildren)
+	cancelMu.Unlock()
+	if cancelSpawns != 1 {
+		t.Fatalf("expected shutdown to cancel pending restart, got spawns=%d", cancelSpawns)
+	}
+}
+
+func TestGenericServicePersistMonotonicOrderingAndNonBlockingSupervision(t *testing.T) {
+	root := t.TempDir()
+	samplesRoot := filepath.Join(root, "samples")
+	userData := filepath.Join(root, "user")
+	writeSampleComponent(t, samplesRoot, "notes", "1.0.0")
+
+	var mu sync.Mutex
+	var children []*fakeGenericChild
+	var persisted [][]byte
+	spawned := make(chan *fakeGenericChild, 4)
+	superviseErrCh := make(chan struct{})
+	var closeSuperviseErr sync.Once
+
+	restartPersistStarted := make(chan struct{})
+	var closeRestartPersistStarted sync.Once
+	releaseRestartPersist := make(chan struct{})
+	blockRestartPersist := false
+
+	deps := fastGenericDeps()
+	deps.stateWait = 5 * time.Millisecond
+	deps.restartBaseWait = 5 * time.Millisecond
+	deps.maxRestarts = 1
+	deps.pidAlive = func(pid int) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range children {
+			if c.pid == pid {
+				select {
+				case <-c.exited:
+					return false
+				default:
+					return true
+				}
+			}
+		}
+		return false
+	}
+	deps.spawn = func(genericSpawnSpec) (genericChildHandle, error) {
+		mu.Lock()
+		c := newFakeGenericChild(700 + len(children))
+		children = append(children, c)
+		mu.Unlock()
+		spawned <- c
+		return c, nil
+	}
+	deps.writeFile = func(_ string, data []byte, _ os.FileMode) error {
+		mu.Lock()
+		shouldBlock := blockRestartPersist
+		if shouldBlock {
+			blockRestartPersist = false
+		}
+		mu.Unlock()
+		if shouldBlock {
+			closeRestartPersistStarted.Do(func() { close(restartPersistStarted) })
+			<-releaseRestartPersist
+		}
+		mu.Lock()
+		persisted = append(persisted, append([]byte(nil), data...))
+		mu.Unlock()
+		return nil
+	}
+
+	svc := newGenericService(userData, GenericOptions{
+		SamplesRoot: samplesRoot,
+		OnProgress: func(_, _ string, p GenericProgress) {
+			if p.Op == "supervise" && p.Phase == "error" {
+				closeSuperviseErr.Do(func() { close(superviseErrCh) })
+			}
+		},
+	}, deps)
+
+	if !svc.install("notes", "").OK {
+		t.Fatal("install failed")
+	}
+	if !svc.start("notes").OK {
+		t.Fatal("start failed")
+	}
+	c1 := <-spawned
+
+	// Arm a stalled disk flush for the restart persistence path, simulating a
+	// slow Windows FlushFileBuffers call.
+	mu.Lock()
+	blockRestartPersist = true
+	mu.Unlock()
+	c1.exitWith(errors.New("crash-1"))
+
+	var c2 *fakeGenericChild
+	testwait.Until(t, testwait.Wait{
+		What:   "restarted child spawn while background persist is blocked",
+		Budget: 2 * time.Second,
+	}, func() bool {
+		select {
+		case c2 = <-spawned:
+			return true
+		default:
+			return false
+		}
+	})
+	testwait.Until(t, testwait.Wait{
+		What:   "restart background persist enters writeFile",
+		Budget: 2 * time.Second,
+	}, func() bool {
+		select {
+		case <-restartPersistStarted:
+			return true
+		default:
+			return false
+		}
+	})
+
+	// While writeFile is blocked, s.mu must stay unblocked for list() and the
+	// newly spawned child's superviseChild goroutine must already be active and
+	// able to transition directly to error + supervise:error.
+	rows := svc.list()
+	if len(rows) != 1 || rows[0].PID != c2.PID() {
+		t.Fatalf("expected non-blocking list() with restarted PID %d, got %+v", c2.PID(), rows)
+	}
+	c2.exitWith(errors.New("crash-2"))
+	testwait.Until(t, testwait.Wait{
+		What:   "supervise:error while prior restart flush is still blocked",
+		Budget: 2 * time.Second,
+	}, func() bool {
+		select {
+		case <-superviseErrCh:
+			return true
+		default:
+			return false
+		}
+	})
+
+	// Shutdown must wait for the in-flight background persist to drain before
+	// returning and writing the final snapshot.
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- svc.shutdown() }()
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("shutdown returned before in-flight background persist finished: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(releaseRestartPersist)
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatalf("shutdown failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not finish after releasing blocked persist")
+	}
+
+	// Verify stale sequence numbers can never overwrite a newer persisted snapshot.
+	mu.Lock()
+	writesBeforeStale := len(persisted)
+	latestBytes := append([]byte(nil), persisted[len(persisted)-1]...)
+	mu.Unlock()
+	if err := svc.persistSnapshot(1, []byte(`{"components":{"notes":{"state":"running"}}}`)); err != nil {
+		t.Fatalf("stale persistSnapshot returned error: %v", err)
+	}
+	mu.Lock()
+	writesAfterStale := len(persisted)
+	mu.Unlock()
+	if writesAfterStale != writesBeforeStale {
+		t.Fatalf("stale snapshot invoked writeFile (%d -> %d)", writesBeforeStale, writesAfterStale)
+	}
+	var finalReg genericRegistryFile
+	if err := json.Unmarshal(latestBytes, &finalReg); err != nil {
+		t.Fatalf("unmarshal final registry: %v", err)
+	}
+	if rec := finalReg.Components["notes"]; rec.State != "error" || rec.PID != nil {
+		t.Fatalf("expected final persisted snapshot to preserve error state, got %+v", rec)
 	}
 }
 
