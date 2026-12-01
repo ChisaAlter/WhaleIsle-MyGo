@@ -12,6 +12,7 @@ import (
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -72,13 +73,13 @@ func FileWorkspace(c *ui.Context, m Model) bool {
 	// the real reason instead of a failing remote call.
 	cwd := strings.TrimSpace(m.FileCwd)
 	if cwd == "" || strings.EqualFold(filepath.Base(filepath.Clean(cwd)), "no-workspace") {
-		anchor.Grow(1).FillWidth().MinHeight(0).Padding(12, 16, 12, 16).Gap(4).Children(func() {
+		anchor.Grow(1).FillWidth().MinHeight(0).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(1)).Children(func() {
 			ui.Text(c, label("此会话没有工作区文件夹", "This session has no workspace folder")).FontSize(theme.InterfaceSize(13)).TextColor(chrome.Color(colors.FG))
 			ui.Text(c, label("在左侧选择或添加项目目录后，这里会显示工作区文件。", "Choose or add a project folder on the left to see its files here.")).FontSize(theme.InterfaceSize(11)).TextColor(chrome.Color(colors.Muted))
 		})
 		return true
 	}
-	s := state.Files.Snapshot().Value
+	s := state.Files.Published().Value
 	if !s.Resolved && !s.Resolving && s.ResolveError == nil {
 		state.Files.Resolve()
 	}
@@ -87,7 +88,7 @@ func FileWorkspace(c *ui.Context, m Model) bool {
 	}
 	if !s.Resolved || s.Local || s.RootPath == "" {
 		if s.ResolveError != nil {
-			anchor.FillWidth().Gap(4).Children(func() {
+			anchor.FillWidth().Gap(design.Sp(1)).Children(func() {
 				ui.Text(c, s.ResolveError.SentenceText()).FillWidth()
 				if coss.Button(c, label("重试远程工作区解析", "Retry remote workspace resolution"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: s.Resolving}).AlignSelf(ui.Start).Clicked() {
 					state.Files.Resolve()
@@ -97,19 +98,19 @@ func FileWorkspace(c *ui.Context, m Model) bool {
 		return false
 	}
 	m.Files, m.FileEditor = state.Files, &state.Editor
-	anchor.Grow(1).FillWidth().MinHeight(0).MinWidth(0).Gap(8).Children(func() { fileWorkspaceBody(c, m) })
+	anchor.Grow(1).FillWidth().MinHeight(0).MinWidth(0).Gap(design.Sp(2)).Children(func() { fileWorkspaceBody(c, m) })
 	return true
 }
 
 func fileWorkspaceBody(c *ui.Context, m Model) {
-	s := m.Files.Snapshot().Value
+	s := m.Files.Published().Value
 	if m.FileEditor.CopyBinding != remoteFileActionKey(s) {
 		m.FileEditor.CopyBinding = remoteFileActionKey(s)
 		m.FileEditor.CopiedPath, m.FileEditor.CopyError = "", ""
 	}
 	disabled := s.Busy || !m.HarnessReady || !m.RemoteWorkspaceEnabled
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
-	ui.Row(c).FillWidth().Gap(6).Children(func() {
+	ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, label("远程文件", "Remote files")).Bold().Grow(1).MinWidth(0)
 		if coss.Button(c, label("刷新", "Refresh"), coss.ButtonOptions{Variant: coss.ButtonSecondary, Size: coss.ButtonSM, Disabled: disabled}).Clicked() {
 			m.Files.Browse(s.RootPath)
@@ -176,7 +177,7 @@ func fileWorkspaceBody(c *ui.Context, m Model) {
 		})
 	})
 	remoteFileActionsView(c, m, s, disabled)
-	ui.Row(c.Key("remote-resources")).FillWidth().MinWidth(0).Wrap().Gap(4).Role(ui.RoleTabList).Children(func() {
+	ui.Row(c.Key("remote-resources")).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Role(ui.RoleTabList).Children(func() {
 		for _, resource := range s.Tabs {
 			resource := resource
 			title := strings.ReplaceAll(resource.Path, "\\", "/")
@@ -186,7 +187,7 @@ func fileWorkspaceBody(c *ui.Context, m Model) {
 			if resource.Dirty() {
 				title += " •"
 			}
-			ui.Row(c.Key(remotestore.ResourceAddress(s.SessionID, resource.Path))).Gap(2).Children(func() {
+			ui.Row(c.Key(remotestore.ResourceAddress(s.SessionID, resource.Path))).Gap(design.Sp(0.5)).Children(func() {
 				tabSelected := s.FilePath == resource.Path
 				tabVariant := coss.ButtonGhost
 				if tabSelected {
@@ -201,15 +202,15 @@ func fileWorkspaceBody(c *ui.Context, m Model) {
 			})
 		}
 	})
-	ui.Column(c.Key("remote-resource:" + s.FilePath)).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Gap(6).Children(func() { fileResourceView(c, m, s) })
+	ui.Column(c.Key("remote-resource:" + s.FilePath)).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Gap(design.Sp(1.5)).Children(func() { fileResourceView(c, m, s) })
 	if s.PendingClose != "" {
 		open := true
 		ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 			width, _ := c.Size()
-			chrome.DialogSurface(c, backdrop, panel, colors, min(float32(480), max(float32(0), width-32)), 20).Gap(12).Children(func() {
+			chrome.DialogSurface(c, backdrop, panel, colors, min(float32(480), max(float32(0), width-32)), design.Sp(5)).Gap(design.Sp(3)).Children(func() {
 				ui.Text(c, label("关闭未保存的远程文件？", "Close an unsaved remote file?")).Bold()
 				ui.Text(c, s.PendingClose).FillWidth()
-				ui.Row(c).Gap(8).Wrap().Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 					if coss.Button(c, label("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Clicked() {
 						m.Files.ConfirmClose(false)
 					}
@@ -246,7 +247,7 @@ func fileTreeRow(c *ui.Context, m Model, s remotestore.FileSnapshot, item remote
 			m.Files.Open(item.Path)
 		}
 	}
-	ui.Row(c.Key(s.BindingID+"\x00"+s.RemoteIdentity+"\x00"+item.Path)).FillWidth().MinWidth(0).Padding(0, 0, 0, float32(depth)*14).Children(func() {
+	ui.Row(c.Key(s.BindingID+"\x00"+s.RemoteIdentity+"\x00"+item.Path)).FillWidth().MinWidth(0).Padding(0, 0, 0, float32(depth)*design.Sp(3.5)).Children(func() {
 		row := coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: disabled || !s.Bound}).Grow(1).MinWidth(0).Height(26).Justify(ui.Start)
 		row.ContextMenu(func(menu *ui.Menu) {
 			if menu.Item(label("打开 / 展开", "Open / expand")).Disabled(disabled).Chosen() {

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 type DirectoryPickerModel struct {
@@ -22,12 +23,12 @@ func DirectoryPicker(c *ui.Context, m DirectoryPickerModel) {
 		ui.Text(c, label("启用远程工作区并连接 Host 后可选择远程目录。", "Enable remote workspaces and connect the Host to choose a remote directory."))
 		return
 	}
-	s := m.Store.Snapshot().Value
+	s := m.Store.Published().Value
 	if !s.Loaded && !s.Busy && s.Error == nil {
 		m.Store.Refresh()
 	}
-	ui.Column(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Shrink(0).MinWidth(0).Wrap().Gap(8).Children(func() {
+	ui.Column(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Gap(design.Sp(2.5)).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 			ui.Text(c, label("远程机器", "Remote machine"))
 			choices, ids, selected := []string{}, map[string]string{}, ""
 			for _, machine := range s.Machines {
@@ -70,9 +71,9 @@ func DirectoryPicker(c *ui.Context, m DirectoryPickerModel) {
 			directoryHeader(c, model, s)
 		}
 		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() { directoryContents(c, model, s) })
-		ui.Column(c).FillWidth().Shrink(0).MinWidth(0).Gap(8).Children(func() {
+		ui.Column(c).FillWidth().Shrink(0).MinWidth(0).Gap(design.Sp(2)).Children(func() {
 			ui.Box(c).FillWidth().Height(.5).Background(c.Theme().Border)
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 				if coss.Button(c, label("新建文件夹", "New folder"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: directoryBlocked(model, s) || !s.Directory.CanChoose()}).Clicked() {
 					m.Store.ShowDirectoryCreate(true)
 				}

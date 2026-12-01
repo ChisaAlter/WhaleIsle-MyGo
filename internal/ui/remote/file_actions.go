@@ -8,6 +8,7 @@ import (
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -63,7 +64,7 @@ func remoteFileActionsView(c *ui.Context, m Model, s remotestore.FileSnapshot, d
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		width, _ := c.Size()
-		chrome.DialogSurface(c, backdrop, panel, colors, min(float32(480), max(float32(0), width-32)), 20).Gap(10).Children(func() {
+		chrome.DialogSurface(c, backdrop, panel, colors, min(float32(480), max(float32(0), width-32)), design.Sp(5)).Gap(design.Sp(2.5)).Children(func() {
 			title := label("新建文件夹于：", "Create folder in: ")
 			if a.Operation == "rename" {
 				title = label("重命名：", "Rename: ")
@@ -87,7 +88,7 @@ func remoteFileActionsView(c *ui.Context, m Model, s remotestore.FileSnapshot, d
 			if a.Submitted && s.Error != nil {
 				ui.Text(c, s.Error.SentenceText()).FillWidth()
 			}
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 				if coss.Button(c, label("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: disabled}).Clicked() {
 					*a = FileActions{}
 				}

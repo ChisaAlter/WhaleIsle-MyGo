@@ -10,17 +10,18 @@ import (
 
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
 // toolsCard is one bordered section card of the workspace page, matching the
 // installed plugin's dshr-card blocks.
 func toolsCard(c *ui.Context, key string, border ui.Color, body func()) {
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(10).Padding(12, 14).Radius(10).Border(.5, border).Children(body)
+	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Padding(design.Sp(3), design.Sp(3.5)).Radius(design.RadiusLG).Border(.5, border).Children(body)
 }
 
 func cardTitle(c *ui.Context, title string, right func()) {
-	ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).Grow(1).MinWidth(0)
 		if right != nil {
 			right()
@@ -29,7 +30,7 @@ func cardTitle(c *ui.Context, title string, right func()) {
 }
 
 func ensureToolsLoaded(c *ui.Context, m Model) {
-	s := m.Machines.Snapshot().Value
+	s := m.Machines.Published().Value
 	if !s.Tools.Loaded && !s.Busy && s.Tools.Error == nil && m.HarnessReady && m.RemoteWorkspaceEnabled {
 		m.Machines.LoadTools()
 	}
@@ -38,7 +39,7 @@ func ensureToolsLoaded(c *ui.Context, m Model) {
 // viewActiveCard is the installed settings.active card: a status dot, the
 // current machine's identity and connection facts, then 取消当前/忘记指纹.
 func viewActiveCard(c *ui.Context, m Model, border ui.Color) {
-	s := m.Machines.Snapshot().Value
+	s := m.Machines.Published().Value
 	muted := c.Theme().TextMuted
 	var current *struct{ name, host string }
 	for _, machine := range s.Machines {
@@ -52,12 +53,13 @@ func viewActiveCard(c *ui.Context, m Model, border ui.Color) {
 		}
 	}
 	toolsCard(c, "remote-active-card", border, func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			dot := machineOffline
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			t := design.For(c)
+			dot := t.MutedForeground.Alpha(0.55)
 			if s.Status.Connected {
-				dot = machineOnline
+				dot = t.Success
 			}
-			ui.Box(c).Size(8, 8).Shrink(0).Radius(4).Background(dot)
+			ui.Box(c).Size(8, 8).Shrink(0).Radius(design.RadiusFull).Background(dot)
 			ui.Text(c, label("当前机器", "Active machine")).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
 			caption := label("未选择机器", "No machine selected")
 			if current != nil {
@@ -65,7 +67,7 @@ func viewActiveCard(c *ui.Context, m Model, border ui.Color) {
 			}
 			ui.Text(c, caption).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Grow(1).MinWidth(0).SingleLine()
 		})
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			state := label("未连接", "Disconnected")
 			if s.Status.Connected {
 				state = label("已连接", "Connected")
@@ -87,13 +89,13 @@ func viewActiveCard(c *ui.Context, m Model, border ui.Color) {
 			}
 		})
 		if s.Status.Workspace != "" {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 					ui.Text(c, label("远程目录", "Remote path")+":").FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 					ui.Text(c, s.Status.Workspace).Font("monospace").FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Grow(1).MinWidth(0).SingleLine()
 				})
 				if s.Status.LocalMirror != "" {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 						ui.Text(c, label("本地镜像", "Local mirror")+":").FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 						ui.Text(c, s.Status.LocalMirror).Font("monospace").FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Grow(1).MinWidth(0).SingleLine()
 					})
@@ -101,7 +103,7 @@ func viewActiveCard(c *ui.Context, m Model, border ui.Color) {
 			})
 		}
 		if s.CurrentID != "" {
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 				if coss.Button(c, label("取消当前", "Clear active"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: s.Busy}).Clicked() {
 					m.Machines.Select("")
 				}
@@ -116,7 +118,7 @@ func viewActiveCard(c *ui.Context, m Model, border ui.Color) {
 // viewSSHConfigCard lists importable ~/.ssh/config aliases; hidden when empty,
 // as the installed card only mounts with entries.
 func viewSSHConfigCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color) {
-	s := m.Machines.Snapshot().Value
+	s := m.Machines.Published().Value
 	if !s.Tools.Loaded || len(s.Tools.SSHEntries) == 0 {
 		return
 	}
@@ -128,7 +130,7 @@ func viewSSHConfigCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color
 			FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		for _, entry := range s.Tools.SSHEntries {
 			entry := entry
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				caption := entry.Host
 				if entry.User != "" {
 					host := entry.HostName
@@ -159,7 +161,7 @@ func viewSSHConfigCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color
 // viewForwardsCard is the installed forwards card: a needsMachine gate, one row
 // per rule with a state tag and start/stop/remove, then the inline add row.
 func viewForwardsCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color) {
-	s := m.Machines.Snapshot().Value
+	s := m.Machines.Published().Value
 	muted := c.Theme().TextMuted
 	toolsCard(c, "remote-forwards-card", border, func() {
 		cardTitle(c, label("端口转发", "Port forwards"), nil)
@@ -177,7 +179,7 @@ func viewForwardsCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color)
 			}
 			count++
 			f := f
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Wrap().Children(func() {
 				dir := "L"
 				if f.Direction == "reverse" {
 					dir = "R"
@@ -200,7 +202,7 @@ func viewForwardsCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color)
 		if count == 0 {
 			ui.Text(c, label("当前机器没有转发规则", "No forwards on the active machine")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 			labels := []string{label("本地 → 远程", "Local → remote"), label("远程 → 本地", "Remote → local")}
 			active := 0
 			if e.Forward.Direction == "reverse" {
@@ -238,7 +240,7 @@ func viewForwardsCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color)
 // viewAuditCard is the installed audit card: a title, a show/hide toggle and
 // the log tail (or its empty/disabled states).
 func viewAuditCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color) {
-	s := m.Machines.Snapshot().Value
+	s := m.Machines.Published().Value
 	muted := c.Theme().TextMuted
 	toolsCard(c, "remote-audit-card", border, func() {
 		cardTitle(c, label("操作审计", "Audit log"), func() {
@@ -272,7 +274,7 @@ func viewAuditCard(c *ui.Context, m Model, e *MachineEditor, border ui.Color) {
 // direction. It reports the picked index, or -1 when nothing was clicked.
 func segmentedControl(c *ui.Context, key string, labels []string, active int, disabled bool) int {
 	const height float32 = 28
-	root := ui.Row(c.Key(key)).Width(200).Height(height).Shrink(0).Gap(8).AlignItems(ui.Stretch)
+	root := ui.Row(c.Key(key)).Width(200).Height(height).Shrink(0).Gap(design.Sp(2)).AlignItems(ui.Stretch)
 	picked := -1
 	root.Children(func() {
 		for index, caption := range labels {

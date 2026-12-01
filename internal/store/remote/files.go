@@ -130,16 +130,22 @@ func (s *Files) publishLocked() {
 	s.pub.Publish(out)
 }
 
-// Snapshot returns the published version for the bound session. Committed
+// Published returns the published version for the bound session. Committed
 // draft text arrives outside the mutex, so a read republishes only when a
 // buffer produced new text; an idle reader gets the shared immutable view.
-func (s *Files) Snapshot() *state.Version[FileSnapshot] {
+func (s *Files) Published() *state.Version[FileSnapshot] {
 	s.mu.Lock()
 	if s.syncDraftsLocked() || s.pub.Load() == nil {
 		s.publishLocked()
 	}
 	s.mu.Unlock()
 	return s.pub.Load()
+}
+
+// Snapshot returns the published version for the bound session; callers in UI
+// packages should read Published directly.
+func (s *Files) Snapshot() *state.Version[FileSnapshot] {
+	return s.Published()
 }
 func (s *Files) SetDraft(text string) {
 	s.mu.Lock()

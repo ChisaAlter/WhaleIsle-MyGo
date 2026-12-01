@@ -6,6 +6,7 @@ import (
 	"time"
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -25,8 +26,8 @@ func viewSessionFiles(c *ui.Context, m Model) {
 	if m.Files == nil || m.FileEditor == nil {
 		return
 	}
-	s := m.Files.Snapshot().Value
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+	s := m.Files.Published().Value
+	ui.Column(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 		ui.Text(c, label("当前会话的远程文件", "Current session's remote files")).Bold()
 		if s.SessionID == "" {
 			ui.Text(c, label("先选择会话。", "Select a session first."))
@@ -79,7 +80,7 @@ func fileResourceView(c *ui.Context, m Model, s remotestore.FileSnapshot) {
 	} else if s.File.Truncated {
 		ui.Text(c, label("预览已截断，禁止保存不完整文件。", "Preview truncated; saving incomplete contents is disabled."))
 	}
-	ui.Row(c).FillWidth().Gap(6).Wrap().Children(func() {
+	ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Wrap().Children(func() {
 		if coss.Button(c, label("重新读取", "Reload"), coss.ButtonOptions{Variant: coss.ButtonSecondary, Size: coss.ButtonSM, Disabled: disabled || s.Dirty() || !s.Bound}).Clicked() {
 			m.Files.Reload()
 		}
@@ -128,7 +129,7 @@ func fileResourceView(c *ui.Context, m Model, s remotestore.FileSnapshot) {
 	}
 	if e.ConfirmDownload {
 		ui.Text(c, label("下载会写入此会话的本地镜像，并可能覆盖同名文件。", "Download writes into this session's local mirror and may overwrite a same-named file.")).FillWidth()
-		ui.Row(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 			if coss.Button(c, label("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: disabled}).Clicked() {
 				e.ConfirmDownload = false
 			}
