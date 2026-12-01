@@ -11,7 +11,6 @@ import (
 type controlledStart struct {
 	started chan struct{}
 	finish  chan struct{}
-	mu      sync.Mutex
 	emit    func(Event)
 }
 
@@ -390,5 +389,26 @@ func TestProviderOfferProjectionRequiresNativeOAuthOrOAuthFlow(t *testing.T) {
 	anthropic, ok := snap.Provider("anthropic")
 	if !ok || !anthropic.NativeOAuth || anthropic.Attempt.Phase() != PhaseIdle {
 		t.Fatalf("native OAuth provider was not projected while service was present: %+v", anthropic)
+	}
+}
+
+func TestHostReportedInFlightIsCancellableWithoutLocalAttempt(t *testing.T) {
+	h := newFakeHost()
+	flow := oauthFlow("openai-codex")
+	flow.InFlight = true
+	h.flows = []Flow{flow}
+	c := attachedController(h, &fakeBrowser{}, ProviderSpec{ID: "openai-codex", NativeOAuth: true})
+	row, _ := c.Snapshot().Provider("openai-codex")
+	if !row.InFlight || row.Attempt.Phase() != PhaseStarting {
+		t.Fatalf("Host in-flight attempt was not projected active: %+v", row)
+	}
+	c.Cancel("openai-codex")
+	select {
+	case key := <-h.cancels:
+		if key != CredentialKey("openai-codex") {
+			t.Fatalf("cancel key %q", key)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Host-reported in-flight attempt was not cancelled")
 	}
 }

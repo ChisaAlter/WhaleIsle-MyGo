@@ -63,12 +63,12 @@ func providerOAuthRowControl(c *ui.Context, access *ProviderOAuthAccess, provide
 	}
 	phase := row.Attempt.Phase()
 	switch {
-	case row.Record.Configured:
-		ui.Text(c, providerOAuthConnectedLabel(row)).Shrink(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().Success)
 	case phase == provideroauth.PhaseStarting || phase == provideroauth.PhaseAwaitingBrowser || phase == provideroauth.PhaseAwaitingPrompt:
 		if modelPill(c, providerCopy("取消登录", "Cancel sign-in"), false, true, access.OnCancel == nil).Clicked() && access.OnCancel != nil {
 			access.OnCancel(provider)
 		}
+	case row.Record.Configured:
+		ui.Text(c, providerOAuthConnectedLabel(row)).Shrink(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().Success)
 	default:
 		disabled := access.OnStart == nil || phase == provideroauth.PhaseUnavailable || !access.Snapshot.Connected
 		if modelPill(c, providerOAuthSignInLabel(row), true, true, disabled).Clicked() && !disabled {
@@ -183,7 +183,7 @@ func providerOAuthPane(c *ui.Context, access *ProviderOAuthAccess, provider stri
 			ui.Text(c, providerCopy("当前保存的 API Key 会优先使用；清除后才能使用 ChatGPT 登录。", "The saved API key takes precedence. Clear it before ChatGPT sign-in is used.")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		}
 		switch {
-		case row.Record.Configured:
+		case row.Record.Configured && !row.Attempt.Active():
 			ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, providerOAuthConnectedLabel(row)).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).FontWeight(500).TextColor(c.Theme().Success)
 				if providerOAuthIsChatGPT(provider) && access.OnManageUsage != nil && kGhost(c, providerCopy("管理用量", "Manage usage"), false).Clicked() {

@@ -223,6 +223,8 @@ func providerSnapshotLocked(c *Controller, spec ProviderSpec, flow Flow, hasFlow
 		inFlight = inFlight || a.state.Active()
 	} else if c.unavailable && offered {
 		attemptState = unavailableAttempt()
+	} else if inFlight {
+		attemptState = startingAttempt(nil)
 	}
 	sign := c.signOut[key]
 	out := ProviderSnapshot{
@@ -726,7 +728,12 @@ func (c *Controller) Cancel(provider string) {
 	c.mu.Lock()
 	a := c.attempts[key]
 	if a == nil || !a.state.Active() {
+		flow, hasFlow := c.flows[key]
+		host := c.host
 		c.mu.Unlock()
+		if hasFlow && flow.InFlight {
+			c.cancelOnHost(host, key)
+		}
 		return
 	}
 	host := c.host
