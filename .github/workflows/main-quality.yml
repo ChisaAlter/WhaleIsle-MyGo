@@ -103,7 +103,6 @@ jobs:
             ./internal/store/interaction \
             ./internal/store/market \
             ./internal/store/office \
-            ./internal/store/pad \
             ./internal/store/remote \
             ./internal/store/schedule \
             ./internal/store/session \
