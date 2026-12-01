@@ -10,15 +10,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	mygoui "github.com/egoist/mygo/ui"
 	"whaleisle/internal/config"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/harness"
@@ -155,7 +158,9 @@ func sidebarCheckDriverMethod(method string) error {
 }
 
 func sidebarRecordCurrent(root string, s *session.Store, openID, closedID, filter string, expectedSelection *string) (map[string]any, error) {
+	log.Printf("sidebar-harness: record acquiring snapshot")
 	snap := s.Snapshot()
+	log.Printf("sidebar-harness: record snapshot acquired")
 	if !strings.EqualFold(filepath.Clean(paths.UserDataDir()), filepath.Join(root, "profile")) || !strings.EqualFold(filepath.Clean(paths.DshHome()), filepath.Join(root, "profile", "dsh-home")) {
 		return nil, errors.New("recording requires this run's owned profile and DSH home")
 	}
@@ -177,11 +182,15 @@ func sidebarRecordCurrent(root string, s *session.Store, openID, closedID, filte
 	if !archived {
 		return nil, errors.New("owned archive roster missing")
 	}
+	log.Printf("sidebar-harness: record opening fresh config")
 	fresh, err := config.Open(paths.UserDataDir())
+	log.Printf("sidebar-harness: record fresh config opened")
 	if err != nil {
 		return nil, err
 	}
+	log.Printf("sidebar-harness: record reading fresh preferences")
 	prefs, err := fresh.WorkspaceNavigationPreferences(s.WorkspaceLayoutScope())
+	log.Printf("sidebar-harness: record preferences read")
 	if err != nil {
 		return nil, err
 	}
@@ -340,10 +349,51 @@ func runSidebarDesktop(root, phase string) error {
 		var win *mygo.Window
 		var sup *harness.Supervisor
 		var ownedOrigin string
+		// Geometry feed: the in-process accessibility tree, written for the
+		// external input driver, which cannot reach this hidden desktop's UIA.
+		var geoMu sync.Mutex
+		var geoNodes []mygoui.AccessNodeInfo
+		mygoui.SetAccessTreeHook(func(nodes []mygoui.AccessNodeInfo) {
+			geoMu.Lock()
+			geoNodes = append(geoNodes[:0], nodes...)
+			geoMu.Unlock()
+		})
+		defer mygoui.SetAccessTreeHook(nil)
+		go func() {
+			type geoNode struct {
+				Label string  `json:"label"`
+				Role  int     `json:"role"`
+				X     float64 `json:"x"`
+				Y     float64 `json:"y"`
+				W     float64 `json:"w"`
+				H     float64 `json:"h"`
+			}
+			tick := time.NewTicker(400 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					geoMu.Lock()
+					nodes := append([]mygoui.AccessNodeInfo(nil), geoNodes...)
+					geoMu.Unlock()
+					out := make([]geoNode, len(nodes))
+					for i, n := range nodes {
+						out[i] = geoNode{Label: n.Label, Role: n.Role, X: n.X, Y: n.Y, W: n.W, H: n.H}
+					}
+					if b, err := json.Marshal(out); err == nil {
+						_ = os.WriteFile(filepath.Join(root, phase+"-geometry.json"), b, 0600)
+					}
+				}
+			}
+		}()
 		finish := func(e error) {
+			log.Printf("sidebar-harness: finish entered err=%v", e)
 			if win != nil {
 				win.Hide()
 			}
+			log.Printf("sidebar-harness: finish window hidden")
 			state.mu.Lock()
 			state.quitting = true
 			sup = state.sup
@@ -356,6 +406,7 @@ func runSidebarDesktop(root, phase string) error {
 				sup.Stop() // Waits for this Supervisor's own child to exit.
 				stopped = sup.Status().State == harness.Stopped
 			}
+			log.Printf("sidebar-harness: finish supervisor stopped=%v", stopped)
 			receipt["ownedHostStopped"] = stopped
 			listenerClosed := false
 			if u, err := url.Parse(ownedOrigin); err == nil && u.Port() != "" && net.ParseIP(u.Hostname()) != nil && net.ParseIP(u.Hostname()).IsLoopback() {
@@ -491,18 +542,43 @@ func runSidebarDesktop(root, phase string) error {
 		}
 		if phase == "initial" {
 			sessions.SetWorkspaceGrouping("workspace")
-			if sessions.Snapshot().WorkspaceLayout.Collapsed[openRow.WorkspaceID] {
-				sessions.ToggleWorkspaceGroup(openRow.WorkspaceID)
-			}
-			if !sessions.Snapshot().WorkspaceLayout.Collapsed[closedRow.WorkspaceID] {
-				sessions.ToggleWorkspaceGroup(closedRow.WorkspaceID)
+			openKey := sidebarPreferenceKey(openRow)
+			closedKey := sidebarPreferenceKey(closedRow)
+			err = sidebarWait(ctx, func() (bool, error) {
+				layout := sessions.Snapshot().WorkspaceLayout
+				if layout.Collapsed[openRow.WorkspaceID] {
+					sessions.ToggleWorkspaceGroup(openRow.WorkspaceID)
+					return false, nil
+				}
+				if !layout.Collapsed[closedRow.WorkspaceID] {
+					sessions.ToggleWorkspaceGroup(closedRow.WorkspaceID)
+					return false, nil
+				}
+				if err := sessions.FlushWorkspacePreferences(); err != nil {
+					return false, nil
+				}
+				fresh, err := config.Open(paths.UserDataDir())
+				if err != nil {
+					return false, nil
+				}
+				prefs, err := fresh.WorkspaceNavigationPreferences(sessions.WorkspaceLayoutScope())
+				if err != nil {
+					return false, nil
+				}
+				return !prefs.Collapsed[openKey] && prefs.Collapsed[closedKey], nil
+			})
+			if err != nil {
+				finish(fmt.Errorf("workspace fold settle: %w", err))
+				return
 			}
 		}
 		beforeFilter := "default"
 		if phase == "restart" {
 			beforeFilter = "show"
 		}
+		log.Printf("sidebar-harness: recording before state")
 		before, err := sidebarRecordCurrent(root, sessions, openRow.WorkspaceID, closedRow.WorkspaceID, beforeFilter, nil)
+		log.Printf("sidebar-harness: record returned err=%v", err)
 		if err != nil {
 			finish(err)
 			return
@@ -511,8 +587,11 @@ func runSidebarDesktop(root, phase string) error {
 		beforeSelection := before["selectedSessionID"].(string)
 		receipt["startupSelectedSyntheticID"] = beforeSelection
 		receipt["startupSelectionPresent"] = beforeSelection != ""
+		log.Printf("sidebar-harness: before recorded, revealing main conversation")
 		state.revealMainConversation()
+		log.Printf("sidebar-harness: revealed, showing inactive")
 		win.ShowInactive()
+		log.Printf("sidebar-harness: shown, reading native handle")
 		handle := win.NativeHandle()
 		if handle == 0 {
 			finish(errors.New("owned window native handle absent"))
@@ -523,24 +602,82 @@ func runSidebarDesktop(root, phase string) error {
 			finish(err)
 			return
 		}
-		err = sidebarWaitFile(ctx, filepath.Join(root, phase+"-driver-done.json"))
-		if err != nil {
-			finish(fmt.Errorf("UIA driver did not finish: %w", err))
+		// In-process input driver: clicks go through the live engine's real
+		// hit-testing and input events, the same mechanism the composer
+		// acceptance uses. Cross-desktop UI Automation is impossible for this
+		// hidden desktop's windows (ElementFromHandle returns null on a valid
+		// HWND), so the WindowDriver is the strongest real-input channel
+		// available; the engine consumes the same pointer events a mouse
+		// produces.
+		var driver *mygoui.WindowDriver
+		mygo.RunOnMain(func() { driver = mygoui.DriveWindow(win) })
+		if driver == nil {
+			finish(errors.New("live window has no UI runtime"))
 			return
 		}
-		raw, err := os.ReadFile(filepath.Join(root, phase+"-driver-done.json"))
-		if err != nil {
-			finish(err)
+		clickLabel := func(s string) error {
+			var cerr error
+			mygo.RunOnMain(func() { driver.Frame(); cerr = driver.Click(s) })
+			return cerr
+		}
+		waitElement := func(s string, within time.Duration) bool {
+			until := time.Now().Add(within)
+			for {
+				var ok bool
+				mygo.RunOnMain(func() { driver.Frame(); _, ok = driver.Find(s) })
+				if ok {
+					return true
+				}
+				if time.Now().After(until) {
+					return false
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+		// The store is ready long before the main interface finishes loading:
+		// a restart restores more state, and the startup loading page is what
+		// frames show until then. Driving input against it finds nothing.
+		// The sidebar can also legitimately start collapsed to its rail (the
+		// preference persists); a user opens it before reaching view options.
+		if !waitElement("View options", 30*time.Second) {
+			if cerr := clickLabel("Open sidebar"); cerr != nil {
+				log.Printf("sidebar-harness: sidebar rail open click: %v", cerr)
+			}
+		}
+		if !waitElement("View options", 30*time.Second) {
+			var texts []string
+			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
+			if png, cerr := win.CapturePage(); cerr == nil {
+				_ = os.WriteFile(filepath.Join(root, phase+"-uirender-fail.png"), png, 0600)
+			}
+			finish(fmt.Errorf("main interface never rendered the sidebar view-options control (texts %q)", texts))
 			return
 		}
-		var driver struct {
-			Pass  bool   `json:"pass"`
-			Error string `json:"error"`
+		targetLabel := "All conversations (show archived)"
+		if phase == "restart" {
+			targetLabel = "Hide archived"
 		}
-		if err = json.Unmarshal(raw, &driver); err != nil || !driver.Pass {
-			finish(fmt.Errorf("UIA driver failed: %s (%v)", driver.Error, err))
+		log.Printf("sidebar-harness: driver attached, clicking view options")
+		if err = clickLabel("View options"); err != nil {
+			var texts []string
+			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
+			log.Printf("sidebar-harness: click failed, frame texts: %q", texts)
+			if png, cerr := win.CapturePage(); cerr == nil {
+				_ = os.WriteFile(filepath.Join(root, phase+"-clickfail.png"), png, 0600)
+			}
+			finish(fmt.Errorf("view options click: %w (texts %q)", err, texts))
 			return
 		}
+		if !waitElement(targetLabel, 15*time.Second) {
+			finish(fmt.Errorf("menu item %q never appeared", targetLabel))
+			return
+		}
+		log.Printf("sidebar-harness: menu open, clicking %q", targetLabel)
+		if err = clickLabel(targetLabel); err != nil {
+			finish(fmt.Errorf("menu item click: %w", err))
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
 		afterFilter := "show"
 		if phase == "restart" {
 			afterFilter = "default"

@@ -19,6 +19,23 @@
 - 放弃的工作关闭 PR 并删除分支。确需留档的，用 `git bundle` 或补丁存到仓库外并写明恢复方法，不靠保留分支或工作树留档。
 - 交付或结束会话前运行 `git worktree list` 和 `git branch`，确认只剩仍在使用的条目，并在报告里写明保留原因。
 
+## 实机验收 harness 合同
+
+`cmd/whaleisle/*_acceptance_windows_test.go` 各套件用专属构建 tag（如 `composerflowacceptance`、`sessionrecovery`）编译 `go test -c` 二进制，在隔离环境实机运行。跨会话反复踩过的坑，先读再改：
+
+- 环境合同：`WHALEISLE_ISOLATED=1` + 绝对路径 `WHALEISLE_USER_DATA`，`WHALEISLE_VENDOR`/`WHALEISLE_NODE` 指向发货 runtime 根（含 `node/`、`vendor/` 的目录本身，不是 vendor 子目录），输出 env 是文件路径不是目录。端口固定（各套件不同），跑前确认无僵尸 Host 占用。
+- 空白会话复用：选中会话为空白时 `CreateSession` 正确复用它（`LastAction="blank session reused"`），选中 ID 不变。harness 等待"ID 变化"逻辑上永不成立；需要两个不同会话时，先在第一个会话用 loopback QA 模型真发一条消息使其非空白，再创建第二个。
+- RequiresWorkspace：hero 态提交在工作区证据未就绪时被正确丢弃。harness 发送前的前置等待必须镜像 `composer.RequiresWorkspace` 的精确判定（`WorkspaceReady` 正面就绪 + 工作区行/路径匹配，不要求 SessionIDs 链接）。
+- journal 计数：接纳写入（admission journaling）在桌面首次观察所有权时仍在飞行中，单次 follow 快照必然与写入竞争。计数断言要在全新订阅基线上重试；流式续读里 user/message 事件需要显式解析，不能只在初始快照扫描。
+- 会话持久化证据优先级：transcript（`Snapshot().Messages`）> Host 列表 blank 标志（滞后）。journal 文件是多帧 zstd（首帧仅会话头），离线取证用 runtime 的 node `zlib.zstdDecompressSync` 逐帧解码，帧迭代参考 `internal/desktop/importer/catalog.go`。
+- rich-history 合成持久化验收：`tools/rich-history-check` 是唯一入口（`go build -o rhc.exe ./tools/rich-history-check`，搭配 `-tags richhistoryacceptance` 编译的 cmd/whaleisle 测试二进制作 `-native`）。seed.mjs 用 runtime 自己的 Session/目录编码直接写合成 v4 journal，流水线双层判定：进程内 production Host follow + Go Store 投影 + UI tester 只读控件，加每 fixture 一个隐藏 Windows 实机进程。native 证据合同是 proof JSON+PNG 文件，不是进程退出码——宿主机停机可悬挂，流水线按 artifact 判定并有界等待后杀进程。
+- `session/attachment` 边界校验要求完整 ImageAttachmentRef（mediaType/bytes/width/height 与存储字节一致性验证），id-only 请求结构性失败；客户端从投影消息 Raw 内容块扫描完整 ref（`imageAttachmentRef`）。
+- 陈旧二进制假象：go build 报告 rc=0 不保证输出含最新源码的罕见情形下，验收失败字符串可能来自旧构建。对工具二进制做标记字符串取证（`node -e` 搜二进制字节）再信失败归因。
+- 验收二进制必须 `go test -c` 构建，不是 `go build`：`go build` 产出纯应用二进制（`_test.go` 全部排除），boot 正常但 harness 从不存在——表现是健康 app + 零 harness 进展 + 无收据的静默悬挂。goroutine dump 里没有测试帧是第一判据。
+- sidebar 合成种子机制（已实证）：journal 内嵌 `session/title` 事件（生产 fold 路径）+ 手写 `storages/session_projcache/sessions/<id>.json`（version 7，identity 的 cwd 用原样正斜杠——反斜杠转换会被拒；rows 至少 title(ver1,纯字符串 val)/titleInput(ver3)/sessionListMetadata(ver3)）。被 follow 的会话标题走 fold；冷列表标题只从缓存服务。
+- sidebar workspace fold 建立是三层竞态：ToggleWorkspaceGroup 翻转的是有效态（缺省折叠来自 roster memo），host generation 变化会 wipe 乐观写入，async 持久化滞后于 live view。harness 驱动循环必须翻向目标态并在 fresh config 层验证收敛（`FlushWorkspacePreferences` + 重读）。
+- Windows 桌面边界实证：UIA `AutomationElement.FromHandle` 对隐藏 owned 桌面上的活窗口返回 null——跨桌面 UIA 不可达；手工 PostMessage WM_MOUSE 到顶层框达不到 surface 命中测试。验收驱动的定案通道是进程内 `mygoui.DriveWindow`（composer 验收同款）：点击走引擎真实命中测试与指针事件。侧栏手势的状态无关合同：store 就绪远早于界面渲染（restart 恢复更慢），须等元素出现；侧栏可能持久化折叠为窄轨，先点 Open sidebar 再操作。accessibility 树仅在 AT 客户端接入后生成——`ui.SetAccessTreeHook` 设置时视同开启（非 release 诊断接缝，release 构建裁剪为空实现）。
+
 <!-- project-build-storage:start -->
 ## 构建产物与磁盘约束
 

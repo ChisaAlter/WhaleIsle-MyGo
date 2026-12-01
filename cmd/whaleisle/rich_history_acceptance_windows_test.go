@@ -61,6 +61,12 @@ func nativeRichHistory() error {
 		mygo.App.Quit()
 	}
 	go func() {
+		// The recovery watchdog re-exec runs this same binary; it never boots the
+		// desktop, so its loop would sit at the boot gate forever and its copy of
+		// the run can only confuse diagnostics. Skip it there.
+		if len(os.Args) >= 2 && os.Args[1] == nativeRecoveryFlag {
+			return
+		}
 		deadline := time.Now().Add(105 * time.Second)
 		selected, revealed := false, false
 		for time.Now().Before(deadline) {
@@ -163,7 +169,12 @@ func nativeRichHistory() error {
 			}
 			proof := map[string]any{"kind": kind, "layer": "production hidden Windows mainView + real Host on synthetic persisted state", "historyReady": true, "messageCount": len(snap.Messages), "workflowRuns": len(snap.WorkflowRuns), "promptBusy": snap.PromptBusy, "modelRequests": 0, "nativeQuestionOrApprovalResponseInvoked": false, "livePendingInteractions": livePending, "localDisclosuresExpandedProgrammatically": true, "windowHidden": true, "originalPixelParityClaim": false}
 			raw, _ := json.MarshalIndent(proof, "", "  ")
-			finish(os.WriteFile(out+".json", append(raw, '\n'), 0600))
+			tmpProof := out + ".json.tmp"
+			if writeErr := os.WriteFile(tmpProof, append(raw, '\n'), 0600); writeErr != nil {
+				finish(writeErr)
+				return
+			}
+			finish(os.Rename(tmpProof, out+".json"))
 			return
 		}
 		finish(fmt.Errorf("owned native rich history readiness timeout"))

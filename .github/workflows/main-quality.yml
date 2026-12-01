@@ -144,7 +144,8 @@ jobs:
             ./internal/ui/designguard \
             ./internal/uipurity \
             ./tools/gen-api \
-            ./tools/gen-events
+            ./tools/gen-events \
+            ./tools/rich-history-check
       - name: Test build storage contracts
         if: ${{ !cancelled() }}
         run: node --test scripts/build-storage.test.mjs

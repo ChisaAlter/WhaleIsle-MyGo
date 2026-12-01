@@ -534,6 +534,7 @@ func (h *windowHost) updateAccessibility(tree *platform.AccessTree) {
 		}
 		tree = &copyTree
 	}
+	notifyAccessTreeHook(tree)
 	h.conn.Surface.UpdateAccessibility(tree)
 }
 
