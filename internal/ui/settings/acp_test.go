@@ -165,3 +165,86 @@ func TestACPCustomAgentKeepsChineseNameAndRejectsExistingID(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+func TestACPAllowAsSubagentToggleSavesThroughAgentPatch(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(prev)
+	var agent acp.Agent
+	if err := json.Unmarshal([]byte(`{"id":"local","name":"Local coding agent","enabled":true,"allowAsSubagent":false,"futureField":{"keep":true}}`), &agent); err != nil {
+		t.Fatal(err)
+	}
+	a := &ACPAccess{Catalog: acp.Catalog{Agents: []acp.Agent{agent}}, Selected: "local", Available: true, Loaded: true}
+	var method string
+	var payload map[string]any
+	a.OnAction = func(m string, p map[string]any) { method, payload = m, p }
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Padding(20).Children(func() { acpSettings(c, a, c.Theme().Text, c.Theme().TextMuted) })
+	}, 880, 1400)
+	if !tt.HasText("Allow as subagent") || !tt.HasText("When enabled, other models can delegate background tasks to this Agent as a subagent.") {
+		t.Fatalf("subagent control or helper missing: %v", tt.Texts())
+	}
+	if err := tt.Click("Allow as subagent"); err != nil {
+		t.Fatal(err)
+	}
+	if method != "agent/save" {
+		t.Fatalf("subagent toggle method = %q, want agent/save", method)
+	}
+	raw, _ := json.Marshal(payload["agent"])
+	var saved map[string]any
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved["allowAsSubagent"] != true {
+		t.Fatalf("subagent toggle payload = %v", saved["allowAsSubagent"])
+	}
+	if saved["futureField"] == nil || saved["name"] != "Local coding agent" {
+		t.Fatalf("subagent save dropped existing agent fields: %v", saved)
+	}
+}
+
+func TestACPAllowAsSubagentDisabledUntilAgentEnabled(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(prev)
+	agent := acp.Agent{ID: "local", Name: "Local coding agent", Enabled: false, AllowAsSubagent: true}
+	a := &ACPAccess{Catalog: acp.Catalog{Agents: []acp.Agent{agent}}, Selected: "local", Available: true, Loaded: true}
+	calls := 0
+	a.OnAction = func(string, map[string]any) { calls++ }
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Padding(20).Children(func() { acpSettings(c, a, c.Theme().Text, c.Theme().TextMuted) })
+	}, 880, 1400)
+	if !tt.HasText("Enable this Agent first before allowing other models to invoke it as a subagent.") {
+		t.Fatalf("disabled helper missing: %v", tt.Texts())
+	}
+	for _, interactive := range tt.Interactives() {
+		if interactive.Label == "Allow as subagent" {
+			t.Fatalf("disabled subagent checkbox is interactive: %+v", interactive)
+		}
+	}
+	if err := tt.Click("Allow as subagent"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("disabled subagent checkbox issued %d calls", calls)
+	}
+}
+
+func TestACPActionFailureUsesAlert(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(prev)
+	a := &ACPAccess{Available: true, Loaded: true, Error: "Saving the agent setting did not finish. Try again."}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Padding(20).Children(func() { acpSettings(c, a, c.Theme().Text, c.Theme().TextMuted) })
+	}, 880, 900)
+	if !tt.HasText("Saving the agent setting did not finish. Try again.") {
+		t.Fatalf("ACP failure sentence missing: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("Error"); !ok {
+		t.Fatalf("ACP failure is not on the semantic Alert surface: %v", tt.Texts())
+	}
+	if announced := tt.Announcements(); len(announced) != 0 {
+		t.Fatalf("ACP failure used a toast announcement: %v", announced)
+	}
+}

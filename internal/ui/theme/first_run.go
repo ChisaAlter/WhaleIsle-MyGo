@@ -5,7 +5,7 @@ import "whaleisle/internal/desktop/wallpapers"
 // FirstRunAppearance is the appearance a profile with no stored appearance
 // settings starts with. It mirrors the harness install defaults
 // (ui-theme/src/theme-settings.ts DEFAULT_THEME_SETTINGS): the ambient gradient
-// runs behind the chrome, the glass slider sits at 80, the terminal at 75, the
+// runs behind the chrome, the glass slider sits at 40, the terminal at 75, the
 // sidebar mask is hidden, no wallpaper is set, and the pointer effects and
 // metallic sheen stay off until the user turns them on.
 //

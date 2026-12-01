@@ -396,6 +396,27 @@ func TestWallpaperPrecedenceHighGlassHintAndTransparentBlurNudge(t *testing.T) {
 	}
 }
 
+func TestGlassOpacityResetUsesInstallDefault(t *testing.T) {
+	old := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(old)
+	g, saves, _ := wallpaperFixture(t)
+	g.Prefs.Glass = 85
+	g.Saved.Glass = 85
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { wallpaperBackgroundPane(c, g, c.Theme().Text, c.Theme().TextMuted) })
+	}, 600, 1600)
+	if err := tt.Click("Reset"); err != nil {
+		t.Fatalf("glass reset button not reachable: %v", err)
+	}
+	if len(*saves) == 0 {
+		t.Fatal("glass reset did not save")
+	}
+	if got := (*saves)[len(*saves)-1].Glass; got != wallpapers.DefaultGlassOpacity {
+		t.Fatalf("glass reset saved %v, want install default %v", got, wallpapers.DefaultGlassOpacity)
+	}
+}
+
 func TestWallpaperGalleryTabsFavoritesConfirmCancelAndSourceCRUD(t *testing.T) {
 	old := i18n.Locale()
 	i18n.SetLocale(i18n.LocaleEN)

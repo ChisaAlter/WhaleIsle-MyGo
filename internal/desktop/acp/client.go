@@ -63,6 +63,7 @@ type Agent struct {
 	RegistrySource     string                     `json:"registrySource"`
 	RegistryAgentID    string                     `json:"registryAgentId"`
 	Enabled            bool                       `json:"enabled"`
+	AllowAsSubagent    bool                       `json:"allowAsSubagent"`
 	Builtin            bool                       `json:"builtin"`
 	BinaryFound        bool                       `json:"binaryFound"`
 	ActiveSessionCount int                        `json:"activeSessionCount"`

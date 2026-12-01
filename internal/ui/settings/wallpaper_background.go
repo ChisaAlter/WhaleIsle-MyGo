@@ -499,7 +499,7 @@ func wallpaperBackgroundPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Col
 		})
 		ui.Text(c, minimalOverrideHint(providerCopy("控制界面表层的实心程度：菜单、对话框、输入框，以及设置背景图后的侧栏和聊天区域。数值越低越通透。有背景图时画布不会完全实心，图始终能透出一层。", "Controls how solid UI surfaces are: menus, dialogs, the composer, and — with a wallpaper set — the sidebar and chat area. Lower values are more see-through. With a wallpaper, the canvas never goes fully opaque, so the image always shows through a little."))).FillWidth().FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(muted)
 		opacity := prefs.Glass
-		if coss.Slider(c, &opacity, 40, 100, coss.SliderOptions{
+		if coss.Slider(c, &opacity, wallpapers.MinGlassOpacity, 100, coss.SliderOptions{
 			Step:     5,
 			Label:    providerCopy("玻璃透明度", "Glass opacity"),
 			Disabled: g.Save == nil || prefs.Transparent && hasWallpaper,
@@ -507,7 +507,7 @@ func wallpaperBackgroundPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Col
 			wallpaperChange(c, g, func(p *wallpapers.Preferences) { p.Glass = opacity })
 		}
 		if appearanceGhostButton(c, providerCopy("重置", "Reset"), g.Save == nil).Clicked() {
-			wallpaperChange(c, g, func(p *wallpapers.Preferences) { p.Glass = 80 })
+			wallpaperChange(c, g, func(p *wallpapers.Preferences) { p.Glass = wallpapers.DefaultGlassOpacity })
 		}
 		wallpaperImmediateSlider(c, g, "terminal-opacity", providerCopy("终端透明度", "Terminal opacity"), prefs.Terminal, 40, 100, 5, false, func(p *wallpapers.Preferences, v float64) { p.Terminal = v }, fg, muted)
 		terminalHint := providerCopy("终端面板自己的实心程度，不跟随上面的玻璃滑杆。有背景图或流动渐变时，按这个比例透出背景。", "The terminal pane’s own solidity, independent of the glass slider above. With a wallpaper or the flowing gradient set, the backdrop shows through at this rate.")

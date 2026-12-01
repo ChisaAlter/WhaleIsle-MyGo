@@ -5,6 +5,13 @@ import (
 	"strings"
 )
 
+const (
+	// MinGlassOpacity is the lower end of the appearance slider and, matching
+	// the Wisle install default, also the opacity a fresh or reset appearance uses.
+	MinGlassOpacity     = 40
+	DefaultGlassOpacity = MinGlassOpacity
+)
+
 type Preferences struct {
 	SkinWallpaperEnabled bool      `json:"skinWallpaperEnabled"`
 	CursorEnabled        bool      `json:"cursorEffectEnabled"`
@@ -36,7 +43,7 @@ type Preferences struct {
 }
 
 func Defaults() Preferences {
-	return Preferences{SkinWallpaperEnabled: true, CursorEffect: "trail", CursorPreset: "default", CursorSpeed: 100, CursorSize: 100, Sources: Sources(), Crop: DefaultCrop(), Glass: 80, Terminal: 75, HideSidebarMask: true, Preset: "default", Effect: "none", Variant: "orbs", Speed: 190, Count: 5, Colors: [7]string{}}
+	return Preferences{SkinWallpaperEnabled: true, CursorEffect: "trail", CursorPreset: "default", CursorSpeed: 100, CursorSize: 100, Sources: Sources(), Crop: DefaultCrop(), Glass: DefaultGlassOpacity, Terminal: 75, HideSidebarMask: true, Preset: "default", Effect: "none", Variant: "orbs", Speed: 190, Count: 5, Colors: [7]string{}}
 }
 
 // NormalizeEffect resolves the backdrop effect for a profile: without a

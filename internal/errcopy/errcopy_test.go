@@ -397,3 +397,60 @@ func TestPluginRPCHTTPErrorsNeverMasqueradeAsModelService(t *testing.T) {
 		t.Fatalf("upstream dsh HTTP 405 = %q, want model-service rejection", got)
 	}
 }
+
+// TestProjectStableCodesBecomeLocalizedSentences pins the project failure-code
+// mapping: neither lowercase snake_case nor SCREAMING_SNAKE transport text may
+// be the sentence a project surface draws.
+func TestProjectStableCodesBecomeLocalizedSentences(t *testing.T) {
+	codes := []string{
+		"path_not_found",
+		"path_required",
+		"invalid_path",
+		"path_outside_project_scope",
+		"desktop_bridge_unavailable",
+		"project_not_found",
+		"project_archived",
+		"task_not_found",
+		"task_already_running",
+		"too_many_tasks",
+		"memory_file_not_found",
+		"reference_not_found",
+	}
+	for _, locale := range []string{i18n.LocaleZH, i18n.LocaleEN} {
+		withLocale(t, locale)
+		for _, code := range codes {
+			for _, shape := range []string{code, strings.ToUpper(code)} {
+				got := SentenceFor("", shape)
+				if got == "" {
+					t.Fatalf("%s: SentenceFor('', %q) is empty", locale, shape)
+				}
+				if strings.Contains(got, shape) || strings.Contains(got, code) {
+					t.Fatalf("%s: SentenceFor('', %q) leaked the code: %q", locale, shape, got)
+				}
+			}
+		}
+	}
+	withLocale(t, i18n.LocaleEN)
+	if got := SentenceFor("", "path_not_found"); got != "Target path was not found or has been moved." {
+		t.Fatalf("path_not_found sentence = %q", got)
+	}
+	if got := SentenceFor("project_archived", ""); got != "Project is archived. Restore it first." {
+		t.Fatalf("project_archived sentence = %q", got)
+	}
+	if got := SentenceFor("unknown_project_code", ""); got != i18n.T(keyUnknown) {
+		t.Fatalf("unknown machine code did not take the generic sentence: %q", got)
+	}
+}
+
+func TestFailureCodeOnlyMatchesMachineTokens(t *testing.T) {
+	for _, raw := range []string{"path_not_found", "MISSING_CREDENTIAL", "office-connection-failed"} {
+		if FailureCode(raw) == "" {
+			t.Fatalf("FailureCode(%q) rejected a machine token", raw)
+		}
+	}
+	for _, prose := range []string{"Waiting for source approval", "找不到这个目录。", "stopped", "revision mismatch"} {
+		if got := FailureCode(prose); got != "" {
+			t.Fatalf("FailureCode(%q) = %q, want prose rejected", prose, got)
+		}
+	}
+}

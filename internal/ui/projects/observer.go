@@ -189,6 +189,11 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 				}
 			})
 		})
+		if reason := m.ProjectDirectoryReasons[p.ID]; reason == "missing" || reason == "not-directory" {
+			ui.Column(c).FillWidth().MinWidth(0).Padding(0, 12, 0, 12).Children(func() {
+				widgets.Alert(c, widgets.AlertOptions{ID: "project-directory/" + p.ID, Message: directoryRefusalText(reason), Detail: p.CanonicalWorkingDirectory})
+			})
+		}
 		track := ui.Local(root, "requirements-scroll", func() teamSurfaceScroll { return teamSurfaceScroll{} })
 		if track.track.Y != track.applied {
 			o.Scroll.Y = track.track.Y

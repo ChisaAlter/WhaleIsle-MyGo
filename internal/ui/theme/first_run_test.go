@@ -26,8 +26,8 @@ func TestFirstRunAppearanceMatchesHarnessDefaults(t *testing.T) {
 	if p.Colors != ([7]string{}) {
 		t.Fatalf("first-run colours drift: %v", p.Colors)
 	}
-	if p.Glass != 80 || p.Terminal != 75 {
-		t.Fatalf("first-run glass/terminal = %v/%v, want 80/75", p.Glass, p.Terminal)
+	if p.Glass != wallpapers.DefaultGlassOpacity || p.Terminal != 75 {
+		t.Fatalf("first-run glass/terminal = %v/%v, want 40/75", p.Glass, p.Terminal)
 	}
 	if !p.HideSidebarMask || p.Transparent {
 		t.Fatalf("first-run mask/transparent = %v/%v, want hidden and opaque", p.HideSidebarMask, p.Transparent)

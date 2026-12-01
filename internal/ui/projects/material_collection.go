@@ -57,7 +57,7 @@ func materialCollectionView(c *ui.Context, m Model) {
 					ReadOnly: true,
 				}).Height(130)
 				if request.AuthorityError != "" {
-					ui.Text(c, request.AuthorityError).FontSize(fonttheme.InterfaceSize(13)).Selectable()
+					ui.Text(c, projectFailureText("", request.AuthorityError)).FontSize(fonttheme.InterfaceSize(13)).Selectable()
 				}
 			}
 		})
