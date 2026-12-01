@@ -89,7 +89,7 @@ func View(c *ui.Context, m Model) {
 	accent := chrome.Color(colors.Accent)
 
 	chrome.FrostSurface(ui.Column(c).Grow(1).MinHeight(0), colors, m.SystemDark, bg, 0).Children(func() {
-		ui.Row(c).Padding(12, 16, 12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyAssistantTitle)).FontSize(theme.InterfaceSize(16)).FontWeight(600).TextColor(fg).Grow(1)
 			if m.OnClose != nil && aButton(c, i18n.T(i18n.KeyAssistantBack), false).Clicked() {
 				m.OnClose()
@@ -98,7 +98,7 @@ func View(c *ui.Context, m Model) {
 		ui.Box(c).Fill().Height(.5).Background(border)
 
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Padding(12, 16, 12, 16).Gap(12).Children(func() {
+			ui.Column(c).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(3)).Children(func() {
 				if m.Proactive.Open {
 					proactiveBlock(c, m.Proactive, fg, muted, border, accent)
 					return
@@ -162,10 +162,10 @@ func View(c *ui.Context, m Model) {
 type kv struct{ label, value string }
 
 func modeBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color) {
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyAssistantModeTitle)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyAssistantModeHint)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			whaleLabel := i18n.T(i18n.KeyAssistantModeWhale)
 			dshLabel := i18n.T(i18n.KeyAssistantModeDshbot)
 			if m.Mode == assiststore.ModeWhale {
@@ -193,13 +193,13 @@ func modeBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color) {
 }
 
 func statusBlock(c *ui.Context, field, border, fg, muted ui.Color, rows []kv) {
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyAssistantStatusTitle)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
-		card := ui.Column(c).Border(.5, border).Radius(12).Padding(12, 16, 12, 16).Gap(6)
+		card := ui.Column(c).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(1.5))
 		chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 		card.Children(func() {
 			for _, row := range rows {
-				ui.Row(c).Gap(12).Children(func() {
+				ui.Row(c).Gap(design.Sp(3)).Children(func() {
 					ui.Text(c, row.label).FontSize(theme.InterfaceSize(12)).TextColor(muted).Width(220)
 					ui.Text(c, row.value).FontSize(theme.InterfaceSize(12)).TextColor(fg).Grow(1)
 				})
@@ -220,8 +220,8 @@ func dshbotRosterBlock(c *ui.Context, m Model, fg, muted, field, border, accent 
 		return
 	}
 	busy := m.PluginRPCBusy || m.Busy
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Gap(design.Sp(1.5)).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyAssistantDshbotRosterTitle)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 			if m.OnDshbotRefreshRoster != nil && aButton(c, i18n.T(i18n.KeyAssistantDshbotRosterRefresh), busy || !m.DshbotEnabled).Clicked() {
 				m.OnDshbotRefreshRoster()
@@ -235,7 +235,7 @@ func dshbotRosterBlock(c *ui.Context, m Model, fg, muted, field, border, accent 
 			return
 		}
 		limit := len(m.DshbotRoster)
-		card := ui.Column(c).Border(.5, border).Radius(12).Padding(12, 16, 12, 16).Gap(8)
+		card := ui.Column(c).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 		chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 		card.Children(func() {
 			for i := 0; i < limit; i++ {
@@ -259,9 +259,9 @@ func dshbotRosterBlock(c *ui.Context, m Model, fg, muted, field, border, accent 
 				if id == m.DshbotSelectedID {
 					label = "• " + label
 				}
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, kindLabel).FontSize(theme.InterfaceSize(11)).Padding(2, 8).Radius(999).Border(.5, border).TextColor(muted).Width(88)
+				ui.Column(c).Gap(design.Sp(0.5)).Children(func() {
+					ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, kindLabel).FontSize(theme.InterfaceSize(11)).Padding(design.Sp(0.5), design.Sp(2)).Radius(design.RadiusFull).Border(.5, border).TextColor(muted).Width(88)
 						ui.Text(c, clip(label, 120)).FontSize(theme.InterfaceSize(13)).FontWeight(500).TextColor(fg).Grow(1)
 						if m.OnDshbotSelect != nil && aChoice(c, i18n.T(i18n.KeyMiscAssistantSelect), id == m.DshbotSelectedID, busy || !m.DshbotEnabled || id == m.DshbotSelectedID).Clicked() {
 							m.OnDshbotSelect(id)
@@ -283,7 +283,7 @@ func composeBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 	if m.Draft == nil {
 		return
 	}
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyAssistantComposeTitle)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantOpenTheCanonicalChatToSendFollowR)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		aTextarea(c, m.Draft, coss.TextareaOptions{Placeholder: i18n.T(i18n.KeyAssistantComposePlaceholder), MaxLines: 4})
@@ -316,10 +316,10 @@ func pluginRPCBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color) 
 		return
 	}
 	busy := m.PluginRPCBusy || m.Busy
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyAssistantPluginRPCTitle)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyAssistantPluginRPCHint)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
-		ui.Row(c).Gap(8).Wrap().Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 			if m.OnWhaleEnsure != nil && aButton(c, i18n.T(i18n.KeyAssistantWhaleEnsure), busy || !m.WhaleEnabled).Clicked() {
 				m.OnWhaleEnsure()
 			}
@@ -346,7 +346,7 @@ func pluginRPCBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color) 
 			}
 		})
 		if m.PluginRPCDetail != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, m.PluginRPCDetail).FontSize(theme.InterfaceSize(11)).TextColor(accent).Grow(1)
 				if aGhost(c, i18n.T(i18n.KeyChatCopy), false).Clicked() {
 					mygo.Clipboard.WriteText(m.PluginRPCDetail)
@@ -366,9 +366,9 @@ func section(
 	onOpen func(),
 	openLabel, onLabel, offLabel string,
 ) {
-	ui.Column(c).Gap(6).Children(func() {
+	ui.Column(c).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, title).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if onToggle != nil {
 				label := onLabel
 				next := true

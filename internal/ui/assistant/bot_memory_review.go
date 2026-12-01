@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -34,7 +35,7 @@ func botMemoryReviewBlock(c *ui.Context, m BotMemoryReviewModel, blocked bool, f
 	s := m.State
 	blocked = blocked || s.Busy
 	editable := !blocked && s.Loaded && s.Writable && s.Status.WriteError == "" && s.Review == nil
-	ui.Column(c.Key("bot-memory-review")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-memory-review")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantAutomaticMemoryLearning)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantManagesTheOriginalMemoryreviewSettingA)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshMemoryLearning), blocked || s.Scope.BotID == "").Clicked() {
@@ -81,7 +82,7 @@ func botMemoryReviewBlock(c *ui.Context, m BotMemoryReviewModel, blocked bool, f
 			r := s.Review
 			before := r.Command.Expected
 			old, _ := pluginrpc.DshbotMemoryReviewEnabled(before)
-			ui.Column(c.Key("memory-review-confirmation")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+			ui.Column(c.Key("memory-review-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewMemoryLearning2)).Bold().TextColor(fg)
 				ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantMemoryReviewDetail), m.HostLabel, before.Bot.ID, before.Bot.SessionID, before.Revision, botMemoryReviewValue(old), botMemoryReviewValue(r.Command.Enabled), botCapabilityProfileText(before, "model"), botCapabilityProfileText(before, "objective"), botCapabilityProfileText(before, "objectiveMaxRounds"))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				if r.Command.Enabled {

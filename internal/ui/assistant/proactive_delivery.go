@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/desktop/proactive"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -34,7 +35,7 @@ func proactiveDeliveryForm(c *ui.Context, p ProactiveModel, t proactive.Task, fg
 			return
 		}
 	}
-	form := ui.Column(c.Key("delivery-" + t.ID)).FillWidth().MinWidth(0).Gap(8)
+	form := ui.Column(c.Key("delivery-" + t.ID)).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	open := ui.Local(form, "open", func() bool { return false })
 	routeID := ui.Local(form, "route", func() string { return "" })
 	text := ui.Local(form, "text", func() string { return t.Execution.Summary })
@@ -56,7 +57,7 @@ func proactiveDeliveryForm(c *ui.Context, p ProactiveModel, t proactive.Task, fg
 		}
 		selected := false
 		for _, route := range p.DeliveryRoutes {
-			ui.Column(c.Key(route.ID)).FillWidth().MinWidth(0).Gap(4).Children(func() {
+			ui.Column(c.Key(route.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 				label := route.Title
 				if *routeID == route.ID {
 					selected = true

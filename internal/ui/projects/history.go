@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"time"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -44,7 +45,7 @@ func reportsView(c *ui.Context, m Model) {
 			ui.Text(c, tr("此报告依赖的依据已变化。", "Prerequisite evidence has changed since this report.")).FontSize(fonttheme.InterfaceSize(12))
 		}
 		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 				if len(r.Request) > 0 && string(r.Request) != "null" {
 					var v any
 					if json.Unmarshal(r.Request, &v) == nil {
@@ -91,7 +92,7 @@ func reportsView(c *ui.Context, m Model) {
 		ui.Text(c, h.Title+" · "+h.WorkID).FontSize(fonttheme.InterfaceSize(13))
 		ui.Text(c, fmt.Sprintf("%d reports", h.History.Total)).FontSize(fonttheme.InterfaceSize(12))
 		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
+			ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 				for _, r := range h.History.Items {
 					r := r
 					if pListButton(c, r.Outcome+" · "+r.DelegationRef, m.Busy).Clicked() {
@@ -101,7 +102,7 @@ func reportsView(c *ui.Context, m Model) {
 				}
 			})
 		})
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 			if pButton(c, tr("上一页", "Previous"), m.Busy || len(h.WorkCursors) < 2).Clicked() {
 				action("work-prev", "")
 			}
@@ -113,7 +114,7 @@ func reportsView(c *ui.Context, m Model) {
 	}
 	ui.Text(c, fmt.Sprintf("%d workstreams with reports", h.Listing.Total)).FontSize(fonttheme.InterfaceSize(12))
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 			for _, e := range h.Listing.Results {
 				e := e
 				if pListButton(c, e.Title+fmt.Sprintf(" (%d)", e.ReportCount), m.Busy).Clicked() {
@@ -123,7 +124,7 @@ func reportsView(c *ui.Context, m Model) {
 			}
 		})
 	})
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("上一页", "Previous"), m.Busy || len(h.ListCursors) < 2).Clicked() {
 			action("list-prev", "")
 		}

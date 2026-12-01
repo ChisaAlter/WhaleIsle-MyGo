@@ -9,6 +9,7 @@ import (
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -62,7 +63,7 @@ func botDuplicateReviewText(host string, cmd pluginrpc.DshbotBotDuplicateCommand
 func botDuplicateView(c *ui.Context, m BotDuplicateModel, blocked bool, fg, muted, field, border, accent ui.Color) {
 	s := m.State
 	blocked = blocked || s.Busy
-	card := ui.Column(c.Key("native-bot-duplicate")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+	card := ui.Column(c.Key("native-bot-duplicate")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 	chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 	card.Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantDuplicateSelectedPersonalBot)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -134,7 +135,7 @@ func botDuplicateView(c *ui.Context, m BotDuplicateModel, blocked bool, fg, mute
 			}
 		}
 		if r := s.Review; r != nil {
-			ui.Column(c.Key("bot-duplicate-confirmation")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(7).Children(func() {
+			ui.Column(c.Key("bot-duplicate-confirmation")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewDuplicate2)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 				ui.Text(c, botDuplicateReviewText(m.HostLabel, r.Command)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantTheHostKeepsTheConfigurationAboveInclu)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)

@@ -8,6 +8,7 @@ import (
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -46,7 +47,7 @@ func botDeleteReviewConfirmed(r *dshbotstore.BotDeleteReview) bool {
 func botDeleteView(c *ui.Context, m BotDeleteModel, blocked bool, fg, muted, field, border, accent ui.Color) {
 	s := m.State
 	blocked = blocked || s.Busy
-	card := ui.Column(c.Key("native-bot-delete")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+	card := ui.Column(c.Key("native-bot-delete")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 	chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 	card.Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantDeleteSelectedBotOrRoom)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -91,7 +92,7 @@ func botDeleteView(c *ui.Context, m BotDeleteModel, blocked bool, fg, muted, fie
 		}
 		r := s.Review
 		effects, confirmLabel, cancelLabel, idLabel := botDeleteReviewedLabels(r.Plan.Target.Kind)
-		ui.Column(c.Key("bot-delete-confirmation")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(8).Children(func() {
+		ui.Column(c.Key("bot-delete-confirmation")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantDestructiveConfirmationCancelByDefau)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(accent)
 			if m.OnCancel != nil && aButton(c, cancelLabel, blocked).Clicked() {
 				m.OnCancel()

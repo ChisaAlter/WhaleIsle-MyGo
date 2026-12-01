@@ -7,6 +7,7 @@ import (
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -36,10 +37,10 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 			cm.OnAction(cmd)
 		}
 	}
-	root := ui.Column(c.Key("bot-contacts")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+	root := ui.Column(c.Key("bot-contacts")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 	chrome.GlassSurface(root, field, chrome.MaterialPanel, 12)
 	root.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantContacts)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 			if aButton(c, i18n.T(i18n.KeyMiscAssistantRefresh), blocked || s.Scope == "").Clicked() && cm.OnRefresh != nil {
 				cm.OnRefresh()
@@ -51,7 +52,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 		widgets.AckLine(c, "contacts:50", s.Notice)
 		query := s.Filters.Query
 		aInput(c.Key("contacts-search"), &query, coss.InputOptions{Label: i18n.T(i18n.KeyMiscAssistantSearchContacts)}).OnChange(func() { change("query", query) })
-		ui.Row(c).Gap(6).Wrap().Children(func() {
+		ui.Row(c).Gap(design.Sp(1.5)).Wrap().Children(func() {
 			for _, opt := range []struct{ id, label string }{{"", i18n.T(i18n.KeyW4AssistantAll)}, {"bots", "Bot"}, {"rooms", i18n.T(i18n.KeyW4AssistantGroup)}} {
 				opt := opt
 				if aChoice(c, opt.label, s.Filters.Kind == opt.id, s.Filters.Kind == opt.id).Clicked() {
@@ -66,7 +67,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 				change("reset", "")
 			}
 		})
-		ui.Row(c).Gap(6).Wrap().Children(func() {
+		ui.Row(c).Gap(design.Sp(1.5)).Wrap().Children(func() {
 			for _, opt := range []struct{ id, label string }{{"", i18n.T(i18n.KeyW4AssistantAllActivity)}, {"active", i18n.T(i18n.KeyW4AssistantActive)}, {"recent", i18n.T(i18n.KeyW4AssistantLast7Days)}, {"idle", i18n.T(i18n.KeyW4AssistantIdle)}} {
 				opt := opt
 				if aChoice(c, opt.label, s.Filters.Activity == opt.id, s.Filters.Activity == opt.id).Clicked() {
@@ -77,7 +78,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 		sources := dshbotstore.ContactSources(s.Catalog)
 		if len(sources) > 0 {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantSource)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-			ui.Column(c).Gap(4).Children(func() {
+			ui.Column(c).Gap(design.Sp(1)).Children(func() {
 				if aChoice(c, i18n.T(i18n.KeyMiscAssistantAllSources), s.Filters.Source == "", s.Filters.Source == "").Clicked() {
 					change("source", "")
 				}
@@ -100,14 +101,14 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 		if s.Pending != nil && !s.Busy {
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantACatalogOperationIsAwaitingVerification)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 		}
-		chrome.FrostSurface(ui.Column(c.Key("contacts-section-editor")).Border(.5, border).Padding(10, 12).Gap(6), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, field, 12).Children(func() {
+		chrome.FrostSurface(ui.Column(c.Key("contacts-section-editor")).Border(.5, border).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, field, 12).Children(func() {
 			label := i18n.T(i18n.KeyMiscAssistantNewSection)
 			if s.EditingSection != "" {
 				label = i18n.T(i18n.KeyMiscAssistantRenameSection)
 			}
 			name := s.SectionName
 			aInput(c.Key("contacts-section-name"), &name, coss.InputOptions{Label: label + " (1–120)", Disabled: readonly}).OnChange(func() { change("name", name) })
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 				if aPrimary(c, i18n.T(i18n.KeyMiscAssistantSaveSection), readonly || s.SectionName == "").Clicked() {
 					kind := "create"
 					if s.EditingSection != "" {
@@ -130,12 +131,12 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 		count := 0
 		for index, group := range groups {
 			index, group := index, group
-			grp := ui.Column(c.Key("contact-group-"+group.ID)).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+			grp := ui.Column(c.Key("contact-group-"+group.ID)).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 			chrome.GlassSurface(grp, field, chrome.MaterialPanel, 12)
 			grp.Children(func() {
 				ui.Text(c, fmt.Sprintf("%s (%d)", group.Name, len(group.Items))).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 				if group.ID != "" {
-					ui.Row(c).Gap(6).Wrap().Children(func() {
+					ui.Row(c).Gap(design.Sp(1.5)).Wrap().Children(func() {
 						if aButton(c, i18n.T(i18n.KeyW4AssistantRename), readonly).Clicked() {
 							change("edit", group.ID)
 						}
@@ -151,7 +152,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 					})
 					if s.DeleteSection == group.ID {
 						ui.Text(c, i18n.T(i18n.KeyW4AssistantOnlyTheSectionIsDeletedAndEveryMember)).FontSize(fonttheme.InterfaceSize(11)).TextColor(accent)
-						ui.Row(c).Gap(6).Children(func() {
+						ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 							if aDanger(c, i18n.T(i18n.KeyW4AssistantConfirmSectionDeletion), readonly).Clicked() {
 								action(pluginrpc.DshbotContactCommand{Action: "delete", ID: group.ID})
 							}
@@ -164,7 +165,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 				for _, row := range group.Items {
 					row := row
 					count++
-					item := ui.Column(c.Key("contact-"+row.ID)).Border(.5, border).Radius(12).Padding(10, 12).Gap(5)
+					item := ui.Column(c.Key("contact-"+row.ID)).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.25))
 					chrome.GlassSurface(item, field, chrome.MaterialPanel, 12)
 					item.Children(func() {
 						title := dshbotstore.ContactDisplayName(row)
@@ -189,14 +190,14 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 							ui.Text(c, description).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Selectable()
 						}
 						if _, label := pluginrpc.DshbotContactSource(row); label != "" {
-							ui.Text(c, i18n.T(i18n.KeyW4AssistantSource)+label).FontSize(fonttheme.InterfaceSize(11)).Padding(2, 8).Radius(999).Border(.5, border).TextColor(muted)
+							ui.Text(c, i18n.T(i18n.KeyW4AssistantSource)+label).FontSize(fonttheme.InterfaceSize(11)).Padding(design.Sp(0.5), design.Sp(2)).Radius(design.RadiusFull).Border(.5, border).TextColor(muted)
 						}
 						live := cm.Activity[row.ID]
 						if live.Active {
-							ui.Text(c, i18n.T(i18n.KeyMiscAssistantActive)).FontSize(fonttheme.InterfaceSize(11)).Padding(2, 8).Radius(999).Border(.5, accent).TextColor(accent)
+							ui.Text(c, i18n.T(i18n.KeyMiscAssistantActive)).FontSize(fonttheme.InterfaceSize(11)).Padding(design.Sp(0.5), design.Sp(2)).Radius(design.RadiusFull).Border(.5, accent).TextColor(accent)
 						}
 						if live.Unread() {
-							ui.Text(c, i18n.T(i18n.KeyMiscAssistantUnreadCompletedResult)).FontSize(fonttheme.InterfaceSize(11)).Padding(2, 8).Radius(999).Border(.5, accent).TextColor(accent)
+							ui.Text(c, i18n.T(i18n.KeyMiscAssistantUnreadCompletedResult)).FontSize(fonttheme.InterfaceSize(11)).Padding(design.Sp(0.5), design.Sp(2)).Radius(design.RadiusFull).Border(.5, accent).TextColor(accent)
 							if aButton(c, i18n.T(i18n.KeyMiscAssistantMarkRead), readonly || cm.OnMarkRead == nil).Clicked() {
 								cm.OnMarkRead(row.ID, live.ActivitySeq)
 							}
@@ -210,7 +211,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 								break
 							}
 						}
-						ui.Row(c).Gap(6).Wrap().Children(func() {
+						ui.Row(c).Gap(design.Sp(1.5)).Wrap().Children(func() {
 							if m.OnDshbotSelect != nil && aChoice(c, i18n.T(i18n.KeyW4AssistantSelect), row.ID == m.DshbotSelectedID, blocked || row.ID == m.DshbotSelectedID).Clicked() {
 								if live.Unread() && cm.OnMarkRead != nil {
 									cm.OnMarkRead(row.ID, live.ActivitySeq)
@@ -235,7 +236,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 							}
 						})
 						if s.AssignmentItem == row.ID {
-							ui.Column(c).Gap(4).Children(func() {
+							ui.Column(c).Gap(design.Sp(1)).Children(func() {
 								if aButton(c, i18n.T(i18n.KeyW4AssistantMoveToUnassigned), readonly || pluginrpc.DshbotContactText(row, "sectionId") == "").Clicked() {
 									action(pluginrpc.DshbotContactCommand{Action: "assign", ID: row.ID, SessionID: row.SessionID})
 								}

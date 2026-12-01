@@ -57,7 +57,7 @@ func roomRuntimeView(c *ui.Context, m RoomRuntimeModel, blocked bool, fg, muted,
 	s := m.State
 	blocked = blocked || s.Busy
 	danger := design.For(c).Destructive
-	card := ui.Column(c.Key("native-room-runtime")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+	card := ui.Column(c.Key("native-room-runtime")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 	chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 	card.Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantGroupMemberRuntime)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -90,7 +90,7 @@ func roomRuntimeView(c *ui.Context, m RoomRuntimeModel, blocked bool, fg, muted,
 			if status == "" {
 				status = i18n.T(i18n.KeyMiscAssistantUnknown)
 			}
-			memCard := ui.Column(c.Key(fmt.Sprintf("room-runtime-member-%d", i))).Border(.5, border).Radius(12).Padding(10, 12).Gap(6)
+			memCard := ui.Column(c.Key(fmt.Sprintf("room-runtime-member-%d", i))).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5))
 			chrome.GlassSurface(memCard, field, chrome.MaterialPanel, 12)
 			memCard.Children(func() {
 				ui.Text(c, label+" · Bot "+member.BotID).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -53,7 +54,7 @@ func deliveryHistoryView(c *ui.Context, m Model) {
 		groups[d.RequestID] = append(groups[d.RequestID], d)
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 			for _, id := range order {
 				ui.Text(c, tr("要求：", "Request: ")+id).FontSize(fonttheme.InterfaceSize(13)).Selectable()
 				versions := groups[id]
@@ -75,7 +76,7 @@ func deliveryHistoryView(c *ui.Context, m Model) {
 		})
 	})
 	ui.Text(c, fmt.Sprintf(tr("第%d页 · 全部%d条交付；同一要求的其他版本可能在更早页。", "Page %d · %d deliveries total; more revisions may appear on earlier pages."), len(h.Cursors), h.Page.Total)).FontSize(fonttheme.InterfaceSize(12))
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("上一页", "Previous"), m.Busy || len(h.Cursors) < 2).Clicked() {
 			action("previous", "")
 		}
@@ -94,7 +95,7 @@ func deliveryRecordView(c *ui.Context, m Model, d projectflow.HistoricalDelivery
 		ui.Text(c, tr("此交付的要求或证据已变化，需要重新复核。", "The requirement or evidence has changed since this delivery.")).FontSize(fonttheme.InterfaceSize(12))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.25)).Children(func() {
 			ui.Text(c, d.Summary).FontSize(fonttheme.InterfaceSize(13)).Selectable()
 			for _, v := range d.Evidence {
 				ui.Text(c, tr("证据：", "Evidence: ")+v).FontSize(fonttheme.InterfaceSize(13)).Selectable()
@@ -134,7 +135,7 @@ func deliveryEvidenceView(c *ui.Context, m Model) {
 	h := m.Deliveries
 	d := h.Selected
 	ref := h.ReportRef
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pGhost(c, tr("返回该次交付", "Back to this delivery"), false).Clicked() && m.OnDeliveryAction != nil {
 			m.OnDeliveryAction("back-report", "")
 		}
@@ -150,7 +151,7 @@ func deliveryEvidenceView(c *ui.Context, m Model) {
 	r := h.Report
 	historicalSourceButton(c, m, "delivery")
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.25)).Children(func() {
 			ui.Text(c, r.Outcome+" · "+time.UnixMilli(int64(r.At)).Format(time.RFC3339)).FontSize(fonttheme.InterfaceSize(12))
 			if r.PrerequisitesChanged {
 				ui.Text(c, tr("此原报告的依据已经变化。", "This recorded report's prerequisites have changed.")).FontSize(fonttheme.InterfaceSize(12))

@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -29,7 +30,7 @@ func HeroOption(c *ui.Context, m Model, snap session.ViewState) {
 	// The row shares the composer stack envelope (card + 16-DIP clearance per
 	// side); the card's content inset adds its own 16-DIP padding, so the label
 	// lines up with the card's inner controls at +32, not the envelope edge.
-	row := ui.Row(c).Key("project-hero-option").Gap(6).AlignItems(ui.Center).Padding(0, 0, 0, 32).Tooltip(hint)
+	row := ui.Row(c).Key("project-hero-option").Gap(design.Sp(1.5)).AlignItems(ui.Center).Padding(0, 0, 0, design.Sp(8)).Tooltip(hint)
 	row.Children(func() {
 		button := coss.Button(c, "", coss.ButtonOptions{
 			Variant:  coss.ButtonGhost,
@@ -37,7 +38,7 @@ func HeroOption(c *ui.Context, m Model, snap session.ViewState) {
 			Label:    "Project",
 			Disabled: m.Busy || m.HeroDirectoryReason != "",
 			Content: func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.25)).AlignItems(ui.Center).Children(func() {
 					projectIcon(c, "checklist", 16, ink, false)
 					ui.Text(c, "Project").FontSize(theme.InterfaceSize(13)).TextColor(ink)
 				})

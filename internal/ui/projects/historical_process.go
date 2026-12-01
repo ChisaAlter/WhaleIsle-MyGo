@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"time"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -50,7 +51,7 @@ func historicalProcessView(c *ui.Context, m Model) {
 	if h.Window == nil {
 		ui.Text(c, tr("所选原报告正文", "Selected original report body")).FontSize(fonttheme.InterfaceSize(13))
 		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
+			ui.Column(c).FillWidth().Gap(design.Sp(1.25)).Children(func() {
 				ui.Text(c, t.Report.Summary).FontSize(fonttheme.InterfaceSize(13)).Selectable()
 				for _, s := range t.Report.Evidence {
 					ui.Text(c, tr("证据：", "Evidence: ")+s).FontSize(fonttheme.InterfaceSize(12)).Selectable()
@@ -75,7 +76,7 @@ func historicalProcessView(c *ui.Context, m Model) {
 	if !w.NextAssignmentBoundary {
 		ui.Text(c, tr("记录截至此固定快照；尚未观察到下一次 Lead 派工边界。", "Records end at this frozen snapshot; no later Lead assignment boundary was observed.")).FontSize(fonttheme.InterfaceSize(12))
 	}
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("上一页", "Previous"), m.Busy || start == 0).Clicked() {
 			action("previous")
 		}

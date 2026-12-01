@@ -3,6 +3,7 @@ package projects
 import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -26,7 +27,7 @@ func ConversationComposer(c *ui.Context, m Model, sessionID, parentSessionID str
 	if !known || !member && p.Lifecycle != "archived" && !p.Archiving {
 		return false
 	}
-	ui.Column(c).FillWidth().Padding(12).Gap(8).Children(func() {
+	ui.Column(c).FillWidth().Padding(design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 		if member {
 			ui.Text(c, tr("这是项目成员的只读执行记录。请回到 Lead 分配工作。", "This Project member record is read-only. Return to the Lead to assign work.")).FontSize(theme.InterfaceSize(13))
 			if pButton(c, tr("返回 Lead", "Back to Lead"), m.Busy || m.OnOpen == nil).Clicked() {

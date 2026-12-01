@@ -8,6 +8,7 @@ import (
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -36,7 +37,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 		return
 	}
 	blocked := m.Busy || m.PluginRPCBusy || s.Busy || !m.HarnessReady || !m.DshbotEnabled
-	card := ui.Column(c.Key("routine-create")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+	card := ui.Column(c.Key("routine-create")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 	chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 	card.Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantCreateBotRoutine)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -63,7 +64,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantFrequency)+routineCreateFrequencyLabel(frequency)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 		for _, choices := range [][]string{{"once", "hourly", "daily"}, {"weekdays", "weekly", "monthly"}, {"interval", "advanced"}} {
 			choices := choices
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				for _, choice := range choices {
 					choice := choice
 					if aChoice(c, routineCreateFrequencyLabel(choice), frequency == choice, disabled || frequency == choice).Clicked() && w.OnChange != nil {
@@ -85,7 +86,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 		case "interval":
 			fields = append(fields, struct{ id, label, value string }{"intervalAmount", i18n.T(i18n.KeyMiscAssistantIntervalAmountPositiveInteger), d.IntervalAmount})
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantIntervalUnit)+d.IntervalUnit).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				for _, choice := range []struct{ id, label string }{{"m", i18n.T(i18n.KeyMiscAssistantMinutes)}, {"h", i18n.T(i18n.KeyMiscAssistantHours)}, {"d", i18n.T(i18n.KeyMiscAssistantDays)}} {
 					choice := choice
 					if aChoice(c, choice.label, d.IntervalUnit == choice.id, disabled || d.IntervalUnit == choice.id).Clicked() && w.OnChange != nil {
@@ -100,7 +101,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantWeekday)+d.Weekday+i18n.T(i18n.KeyMiscAssistantSunday)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			for _, choices := range [][]struct{ id, label string }{{{"0", i18n.T(i18n.KeyMiscAssistantSun)}, {"1", i18n.T(i18n.KeyMiscAssistantMon)}, {"2", i18n.T(i18n.KeyMiscAssistantTue)}, {"3", i18n.T(i18n.KeyMiscAssistantWed)}}, {{"4", i18n.T(i18n.KeyMiscAssistantThu)}, {"5", i18n.T(i18n.KeyMiscAssistantFri)}, {"6", i18n.T(i18n.KeyMiscAssistantSat)}}} {
 				choices := choices
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					for _, choice := range choices {
 						choice := choice
 						if aChoice(c, choice.label, d.Weekday == choice.id, disabled || d.Weekday == choice.id).Clicked() && w.OnChange != nil {
@@ -145,7 +146,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 			}
 			for _, row := range s.Candidates {
 				row := row
-				chrome.FrostSurface(ui.Column(c.Key("create-candidate-"+row.ID)).Border(.5, border).Padding(10, 12).Gap(6), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, field, 12).Children(func() {
+				chrome.FrostSurface(ui.Column(c.Key("create-candidate-"+row.ID)).Border(.5, border).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, field, 12).Children(func() {
 					ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantNewRecord), row.Name, row.ID, row.Prompt, row.Schedule, row.Timezone, row.Enabled)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 					if w.OnAdopt != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantUseRecord)+row.ID, blocked).Clicked() {
 						w.OnAdopt(row.ID)
@@ -156,7 +157,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				w.OnRebase()
 			}
 		} else {
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if w.OnDiscard != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantDiscardNewDraft), blocked).Clicked() {
 					w.OnDiscard()
 				}
@@ -170,13 +171,13 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 		}
 		if s.Review != nil {
 			cmd := s.Review.Command
-			ui.Column(c.Key("create-review")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(7).Children(func() {
+			ui.Column(c.Key("create-review")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewCreation2)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 				ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · Session: %s\nName: %s · revision %d\nPrompt: %s\nSchedule: %s · %s\nEnabled: %t · Max runs: %s", w.HostLabel, w.BotName, cmd.BotID, cmd.SessionID, cmd.Edit.Name, cmd.Revision, cmd.Edit.Prompt, cmd.Edit.Schedule, cmd.Edit.Timezone, cmd.Edit.Enabled, routineLimit(cmd.Edit.MaxRuns))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantFrequency)+routineCreateFrequencyLabel(frequency)+"\n"+routineCreateTimingHint(frequency)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 				ui.Text(c, routineCreateImpact(cmd.Edit.Enabled)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 				routineAdvancedReview(c, RoutineModel{State: dshbotstore.RoutineSnapshot{Routines: w.Routines, Busy: s.Busy}, OnAcknowledgeWatch: w.OnAcknowledgeWatch}, dshbotstore.RoutineReview{Command: pluginrpc.DshbotRoutineCommand{Action: "save", Edit: cmd.Edit, Advanced: cmd.Advanced}, Advanced: s.Review.Advanced, WorkspaceID: s.Review.WorkspaceID, WatchAcknowledged: s.Review.WatchAcknowledged}, fg, muted, accent)
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if w.OnDismiss != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantBackToDraft2), s.Busy).Clicked() {
 						w.OnDismiss()
 					}

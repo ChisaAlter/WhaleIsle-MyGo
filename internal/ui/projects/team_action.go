@@ -11,6 +11,7 @@ import (
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -88,7 +89,7 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 	s := m.State
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
-	root := ui.Column(c.Key("project-team-body:" + m.Project.CoordinatorSessionID)).FillWidth().MinWidth(0).MinHeight(0).Gap(10)
+	root := ui.Column(c.Key("project-team-body:" + m.Project.CoordinatorSessionID)).FillWidth().MinWidth(0).MinHeight(0).Gap(design.Sp(2.5))
 	scroll := ui.Local(root, "team-scroll", func() teamSurfaceScroll { return teamSurfaceScroll{} })
 	if scroll.track.Y != scroll.applied {
 		s.Scroll.Y = scroll.track.Y
@@ -102,8 +103,8 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 	root.Children(func() {
 		compact := m.Overview != nil && m.Overview.Team != nil && len(m.Overview.Team.Members) == 1 && len(m.Overview.Team.Tasks) == 0
 		if m.Overview != nil && m.Overview.Team != nil && !compact {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Label(tr("团队记录范围", "Team record scope")).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Label(tr("团队记录范围", "Team record scope")).Children(func() {
 					for _, option := range []struct {
 						history bool
 						label   string
@@ -127,7 +128,7 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 		}
 		body := ui.Scroll(c.Key("project-team-records")).FillWidth().MinWidth(0).MinHeight(0).Grow(1).TrackScroll(&scroll.track)
 		body.Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(16).Padding(8, 12, 16, 14).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(4)).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3.5)).Children(func() {
 				if m.Error != "" || s.NavigationError != "" {
 					message := m.Error
 					if s.NavigationError != "" {
@@ -158,8 +159,8 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 				members, tasks, labels := projectTeamRecords(m)
 				s.MemberPage = teamBoundedPage(s.MemberPage, len(members), ProjectTeamMemberPageSize)
 				s.TaskPage = teamBoundedPage(s.TaskPage, len(tasks), ProjectTeamTaskPageSize)
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, design.Sp(1)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, tr("成员", "Members")).FontSize(theme.InterfaceSize(13)).FontWeight(500).TextColor(fg)
 						if len(members) > 1 {
 							ui.Text(c, fmt.Sprint(len(members))).FontSize(theme.InterfaceSize(12)).FontWeight(400).TextColor(chrome.Color(colors.Caption))
@@ -168,7 +169,7 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 					page := teamPage(members, s.MemberPage, ProjectTeamMemberPageSize)
 					columns := max(1, m.Columns)
 					for start := 0; start < len(page); start += columns {
-						ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+						ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
 							for index := start; index < min(start+columns, len(page)); index++ {
 								member := page[index]
 								ui.Column(c).Grow(1).MinWidth(0).Children(func() { projectTeamMember(c.Key("member:"+member.ID), m, member, labels[member.Name]) })
@@ -183,7 +184,7 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 					}
 					projectTeamPagination(c, &s.MemberPage, len(members), ProjectTeamMemberPageSize, tr("成员分页", "Member pages"))
 				})
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 					if len(tasks) == 0 {
 						message := tr("暂无相关工作。以往工作可在全部记录中查看。", "No related work. Earlier work is available in All records.")
 						if s.History && strings.TrimSpace(s.Query) != "" {
@@ -191,12 +192,12 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 						} else if len(team.Tasks) == 0 {
 							message = tr("尚未安排后台工作，在主对话中提出需求即可。", "No background work yet. Describe what you need in the main conversation.")
 						}
-						ui.Row(c).FillWidth().Padding(0, 0, 0, 4).Children(func() {
+						ui.Row(c).FillWidth().Padding(0, 0, 0, design.Sp(1)).Children(func() {
 							ui.Text(c, message).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted)
 						})
 						return
 					}
-					ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, design.Sp(1)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, tr("工作", "Work")).FontSize(theme.InterfaceSize(13)).FontWeight(500).TextColor(fg)
 						ui.Text(c, fmt.Sprint(len(tasks))).FontSize(theme.InterfaceSize(12)).FontWeight(400).TextColor(chrome.Color(colors.Caption))
 					})
@@ -224,7 +225,7 @@ func projectTeamPagination(c *ui.Context, page *int, total, size int, label stri
 	if total <= size {
 		return
 	}
-	ui.Row(c.Key(label)).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Label(label).Children(func() {
+	ui.Row(c.Key(label)).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).AlignItems(ui.Center).Label(label).Children(func() {
 		ui.Text(c, fmt.Sprintf("%d–%d / %d", *page*size+1, min((*page+1)*size, total), total)).Grow(1).FontSize(theme.InterfaceSize(12))
 		if pButton(c, tr("上一页", "Previous"), *page == 0).Clicked() {
 			*page--
@@ -407,7 +408,7 @@ func projectTeamMember(c *ui.Context, m ProjectTeamModel, member projectflow.Tea
 	card := ui.Column(c.Key("project-member-card:" + member.ID)).FillWidth().MinWidth(0)
 	card.Children(func() {
 		cardRadius := theme.ContextRadii(c).SM
-		button := ui.ButtonBase(c).Label(label).FillWidth().MinWidth(0).Padding(10, 12).Radius(cardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, borderColor)
+		button := ui.ButtonBase(c).Label(label).FillWidth().MinWidth(0).Padding(design.Sp(2.5), design.Sp(3)).Radius(cardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, borderColor)
 		if highlightCurrent && !hasError {
 			accentBorder := borderColor
 			button.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -430,7 +431,7 @@ func projectTeamMember(c *ui.Context, m ProjectTeamModel, member projectflow.Tea
 			button.Tooltip(strings.Join(tooltipParts, " · "))
 		}
 		button.Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
 				ui.Row(c).Width(14).Height(theme.InterfaceSize(18)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 					switch status {
 					case "running", "provisioning":
@@ -441,11 +442,11 @@ func projectTeamMember(c *ui.Context, m ProjectTeamModel, member projectflow.Tea
 						projectIcon(c, "user", 14, muted, false)
 					}
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.25)).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, label).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(label).FontSize(theme.InterfaceSize(13)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(chrome.Color(colors.FG))
 						if current {
-							ui.Row(c).Shrink(0).Padding(1, 5).Radius(4).Background(chrome.MaterialFill(chrome.Color(colors.Accent), .15)).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).Shrink(0).Padding(design.Sp(0.25), design.Sp(1.25)).Radius(design.Sp(1)).Background(chrome.MaterialFill(chrome.Color(colors.Accent), .15)).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, tr("当前会话", "Current chat")).FontSize(theme.InterfaceSize(10)).FixedLineHeight(theme.InterfaceSize(14)).TextColor(chrome.Color(colors.Accent)).SingleLine()
 							})
 						}
@@ -487,10 +488,10 @@ func projectTeamMember(c *ui.Context, m ProjectTeamModel, member projectflow.Tea
 func projectTeamTask(c *ui.Context, m ProjectTeamModel, task projectflow.TeamTask, labels map[string]string) {
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(6).Padding(11, 13).Radius(teamCardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, chrome.Color(colors.Border)).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).AlignItems(ui.Start).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.75), design.Sp(3.25)).Radius(teamCardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, chrome.Color(colors.Border)).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, task.Subject).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(13)).FontWeight(500).TextColor(fg)
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Shrink(0).Children(func() {
 				state := widgets.StateIdle
 				if task.Status == "in_progress" {
 					state = widgets.StateRunning
@@ -520,8 +521,8 @@ func projectTeamTask(c *ui.Context, m ProjectTeamModel, task projectflow.TeamTas
 		if owner == "" {
 			owner = tr("未分配", "Unowned")
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).AlignItems(ui.Start).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(design.Sp(2.5)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("负责人: ", "Assignee: ")+owner).FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(20)).TextColor(muted)
 				if task.Status == "pending" {
 					label := tr("被依赖阻塞", "Blocked by dependencies")
@@ -563,7 +564,7 @@ func projectTeamTask(c *ui.Context, m ProjectTeamModel, task projectflow.TeamTas
 					Size:    coss.ButtonXS,
 					Label:   label,
 					Content: func() {
-						ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(design.Sp(0.5)).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, label).FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(20)).TextColor(muted)
 							projectIcon(c, icon, 12, muted, false)
 						})

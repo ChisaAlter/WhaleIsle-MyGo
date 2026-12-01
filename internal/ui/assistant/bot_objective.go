@@ -6,6 +6,7 @@ import (
 	"strings"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -61,7 +62,7 @@ func botObjectiveBlock(c *ui.Context, m BotObjectiveModel, blocked bool, fg, mut
 	}
 	s := m.State
 	blocked = blocked || s.Busy
-	ui.Column(c.Key("bot-objective")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-objective")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantBotObjective)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantStartPauseAndClearTheCatalogObjective)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshObjective), blocked || s.Scope.BotID == "").Clicked() {
@@ -86,7 +87,7 @@ func botObjectiveBlock(c *ui.Context, m BotObjectiveModel, blocked bool, fg, mut
 		if s.Status.ActivityError != "" {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantActivityWarning)+s.Status.ActivityError).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 		}
-		ui.Row(c).Gap(7).Children(func() {
+		ui.Row(c).Gap(design.Sp(1.75)).Children(func() {
 			for _, action := range []string{"start", "pause", "clear"} {
 				disabled := blocked || !s.Loaded || s.Review != nil || action == "start" && strings.TrimSpace(b.Objective) == ""
 				if m.OnReview != nil {
@@ -108,7 +109,7 @@ func botObjectiveBlock(c *ui.Context, m BotObjectiveModel, blocked bool, fg, mut
 		if s.Review != nil {
 			r := s.Review
 			before := r.Command.Expected
-			ui.Column(c.Key("bot-objective-review")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+			ui.Column(c.Key("bot-objective-review")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReview)+botObjectiveActionLabel(r.Command.Action)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 				ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantObjectiveReviewDetail), m.HostLabel, before.Bot.ID, before.Bot.SessionID, before.Revision, before.Bot.Objective, before.Bot.ObjectiveMaxRounds)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				botObjectiveStatus(c, before, fg, muted)
@@ -119,7 +120,7 @@ func botObjectiveBlock(c *ui.Context, m BotObjectiveModel, blocked bool, fg, mut
 					ui.Text(c, i18n.T(i18n.KeyW4AssistantTheOriginalStartPauseHasNoAtomicCasO)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 				}
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantRefreshUncertainOutcomesNeverAutoRe)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if m.OnDismiss != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantCancelObjectiveAction), blocked).Clicked() {
 						m.OnDismiss()
 					}

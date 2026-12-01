@@ -40,10 +40,10 @@ func whaleTasksBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color)
 	w := m.WhaleTasks
 	s := w.State
 	blocked := s.Busy || !m.HarnessReady || !m.WhaleEnabled
-	root := ui.Column(c.Key("whale-background-tasks")).FillWidth().MinWidth(0).Gap(10)
+	root := ui.Column(c.Key("whale-background-tasks")).FillWidth().MinWidth(0).Gap(design.Sp(2.5))
 	root.Children(func() {
 		widgets.AckLine(c, "whale-background-task-notice", s.Notice)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, whaleTaskCopy("后台资料整理", "Background reading")).FontSize(theme.InterfaceSize(15)).FontWeight(600).TextColor(fg).Grow(1)
 			if aButton(c, whaleTaskCopy("刷新任务", "Refresh tasks"), blocked).Clicked() {
 				w.OnRefresh()
@@ -76,7 +76,7 @@ func whaleTasksBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color)
 		for _, task := range s.Catalog.Tasks {
 			active = active || task.Active() || task.Delivering()
 		}
-		form := ui.Column(c.Key("whale-task-create")).FillWidth().MinWidth(0).Gap(8)
+		form := ui.Column(c.Key("whale-task-create")).FillWidth().MinWidth(0).Gap(design.Sp(2))
 		creating := ui.Local(form, "open", func() bool { return len(s.Catalog.Tasks) == 0 || s.Goal != "" })
 		seen := ui.Local(form, "count", func() int { return len(s.Catalog.Tasks) })
 		if len(s.Catalog.Tasks) > *seen && !s.Busy && s.Goal == "" {
@@ -104,7 +104,7 @@ func whaleTasksBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color)
 		for _, task := range s.Catalog.Tasks {
 			whaleTaskRow(c, w, task, blocked, fg, muted, border, accent)
 		}
-		owner := ui.Column(c.Key("whale-task-im-owner")).FillWidth().Gap(8)
+		owner := ui.Column(c.Key("whale-task-im-owner")).FillWidth().Gap(design.Sp(2))
 		open := ui.Local(owner, "open", func() bool { return false })
 		owner.Children(func() {
 			if aButton(c, whaleTaskCopy("飞书后台任务授权", "Feishu task authorization"), false).Clicked() {
@@ -116,7 +116,7 @@ func whaleTasksBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color)
 			ui.Text(c, whaleTaskCopy("指定允许通过 /task 提交资料的人；资料仅限该条飞书消息的附件。", "Choose who may submit /task requests. Each request is limited to its attached files.")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 			field(whaleTaskCopy("飞书机器人 ID", "Feishu bot ID"), "bot", s.BotID, 1)
 			field(whaleTaskCopy("授权人的 open_id", "Authorized person's open_id"), "actor", s.Actor, 1)
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if aPrimary(c, whaleTaskCopy("授权此人", "Authorize person"), blocked || !s.Catalog.Available || strings.TrimSpace(s.BotID) == "" || strings.TrimSpace(s.Actor) == "" || s.Actor == "*").Clicked() && w.OnAuthorize != nil {
 					w.OnAuthorize()
 				}
@@ -128,7 +128,7 @@ func whaleTasksBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color)
 	})
 }
 func whaleTaskRow(c *ui.Context, m WhaleTasksModel, task pluginrpc.WhaleTask, blocked bool, fg, muted, border, accent ui.Color) {
-	ui.Column(c.Key("whale-task-result-"+task.ID)).FillWidth().MinWidth(0).Gap(6).Padding(10, 0).Children(func() {
+	ui.Column(c.Key("whale-task-result-"+task.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), 0).Children(func() {
 		ui.Box(c).FillWidth().Height(1).Background(border)
 		ui.Text(c, task.Goal).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(fg).Selectable()
 		ui.Text(c, whaleTaskState(task.State)+" · "+task.Model.Provider+" / "+task.Model.Model).FontSize(theme.InterfaceSize(12)).TextColor(muted)
@@ -160,7 +160,7 @@ func whaleTaskRow(c *ui.Context, m WhaleTasksModel, task pluginrpc.WhaleTask, bl
 				ui.Text(c, errcopy.SentenceText(effect.Error)).TextColor(danger)
 			}
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if task.Active() && task.State != "stopping" && aDangerOutline(c, whaleTaskCopy("停止任务", "Stop task"), blocked).Clicked() && m.OnControl != nil {
 				m.OnControl(task.ID, "stop")
 			}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"whaleisle/internal/desktop/media"
 	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/ui/design"
 )
 
 // Static pose of the original eight-point cubic blobPath(shape,0,0).
@@ -25,32 +26,7 @@ var botAvatarRadii = map[string][8]float64{
 }
 
 func botAvatarColor(name string, fg, muted ui.Color) ui.Color {
-	black, white := ui.RGB(15, 17, 21), ui.RGB(255, 255, 255)
-	blue, red, green := ui.RGB(65, 118, 230), ui.RGB(239, 68, 68), ui.RGB(34, 197, 94)
-	switch name {
-	case "ink":
-		return fg
-	case "brown":
-		return ui.RGB(221, 134, 41).Mix(black, .3)
-	case "red":
-		return red
-	case "orange":
-		return ui.RGB(245, 158, 11)
-	case "yellow":
-		return ui.RGB(247, 173, 49)
-	case "green":
-		return green
-	case "teal":
-		return green.Mix(blue, .45)
-	case "blue":
-		return blue
-	case "purple":
-		return red.Mix(ui.RGB(72, 104, 178), .6)
-	case "pink":
-		return ui.RGB(242, 90, 90).Mix(white, .3)
-	default:
-		return muted
-	}
+	return design.BotAvatarColor(name, fg, muted)
 }
 func botAvatarOutline(shape string, r ui.Rect) *ui.Path {
 	radii := botAvatarRadii[shape]
@@ -86,7 +62,7 @@ func botAvatarDrawBlob(c *ui.Context, v pluginrpc.DshbotAvatarValues, size float
 	ui.Box(c).Size(size, size).Label(label).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.FillPath(botAvatarOutline(v.Shape, r), botAvatarColor(v.Color, fg, muted))
 		scale := r.W / 64
-		black, white := ui.RGB(15, 17, 21), ui.RGB(255, 255, 255)
+		black, white := design.BotAvatarEyeInk, design.BotAvatarEyeFill
 		for _, cx := range []float32{25, 39} {
 			eye := botAvatarEllipse(r.X+cx*scale, r.Y+30*scale, 5.2*scale, 6.4*scale)
 			p.FillPath(eye, white)

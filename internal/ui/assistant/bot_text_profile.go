@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -42,7 +43,7 @@ func botTextProfileBlock(c *ui.Context, m BotTextProfileModel, blocked bool, fg,
 	s := m.State
 	blocked = blocked || s.Busy
 	editable := !blocked && s.Loaded && s.Writable && s.Status.WriteError == "" && !s.Uncertain && s.Review == nil
-	ui.Column(c.Key("bot-text-profile")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-text-profile")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantNameDisplayTitleAndPersona)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantNameIsTheStableAddressNameRequiredUp)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshTextProfile), blocked || s.Scope.BotID == "").Clicked() {
@@ -104,7 +105,7 @@ func botTextProfileBlock(c *ui.Context, m BotTextProfileModel, blocked bool, fg,
 		r := s.Review
 		cmd := r.Command
 		old, _ := pluginrpc.DshbotTextProfileValue(cmd.Expected)
-		ui.Column(c.Key("bot-text-profile-confirmation")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+		ui.Column(c.Key("bot-text-profile-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmCompleteTextProfile)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantProfileDiff), m.HostLabel, cmd.Expected.Bot.ID, cmd.Expected.Bot.SessionID, cmd.Expected.Revision, old.Name, cmd.Values.Name, botTextProfileOptional(old.Title), botTextProfileOptional(cmd.Values.Title), botTextProfileDisplay(old), botTextProfileDisplay(cmd.Values))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantBeforeDescription)+botTextProfileOptional(old.Description)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

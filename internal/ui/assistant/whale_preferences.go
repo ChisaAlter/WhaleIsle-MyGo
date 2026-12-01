@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/pluginrpc"
 	assiststore "whaleisle/internal/store/assistant"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -27,7 +28,7 @@ func whalePreferencesBlock(c *ui.Context, m WhalePreferencesModel, blocked bool,
 		m.OnRefresh()
 	}
 	blocked = blocked || s.Busy || s.Host == ""
-	ui.Column(c.Key("whale-own-preferences")).Gap(8).Children(func() {
+	ui.Column(c.Key("whale-own-preferences")).Gap(design.Sp(2)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantWhalePreferences)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshPreferences), blocked).AlignSelf(ui.Start).Clicked() {
 			m.OnRefresh()

@@ -10,6 +10,7 @@ import (
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -60,7 +61,7 @@ func botVisibilityBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 func botVisibilityView(c *ui.Context, m BotVisibilityModel, blocked bool, fg, muted, field, border, accent ui.Color) {
 	s := m.State
 	blocked = blocked || s.Busy
-	card := ui.Column(c.Key("bot-visibility-management")).Border(.5, border).Radius(12).Padding(12, 16).Gap(8)
+	card := ui.Column(c.Key("bot-visibility-management")).Border(.5, border).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2))
 	chrome.GlassSurface(card, field, chrome.MaterialPanel, 12)
 	card.Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantVisibilityTitle)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
@@ -111,7 +112,7 @@ func botVisibilityView(c *ui.Context, m BotVisibilityModel, blocked bool, fg, mu
 		}
 		if s.Review != nil {
 			r := s.Review
-			ui.Column(c.Key("visibility-confirm")).Border(.5, accent).Radius(12).Padding(12, 16).Gap(8).Children(func() {
+			ui.Column(c.Key("visibility-confirm")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Children(func() {
 				if aButton(c, i18n.T(i18n.KeyMiscAssistantCancel), blocked).Clicked() && m.OnCancel != nil {
 					m.OnCancel()
 				}
@@ -138,7 +139,7 @@ func botVisibilityView(c *ui.Context, m BotVisibilityModel, blocked bool, fg, mu
 			}
 			count++
 			v := row
-			ui.Column(c.Key("visibility-row-" + v.ID)).Gap(4).Children(func() {
+			ui.Column(c.Key("visibility-row-" + v.ID)).Gap(design.Sp(1)).Children(func() {
 				ui.Text(c, visibilityIdentity(v)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				label := i18n.T(i18n.KeyMiscAssistantReviewHide)
 				if v.Hidden {

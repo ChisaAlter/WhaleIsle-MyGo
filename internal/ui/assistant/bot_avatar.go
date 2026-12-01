@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/desktop/avatarimage"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -31,7 +32,7 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 	}
 	s := m.State
 	blocked = blocked || s.Busy
-	ui.Column(c.Key("bot-avatar")).Gap(7).Children(func() {
+	ui.Column(c.Key("bot-avatar")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantPersonalBotAvatar)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantTheOriginalEightShapesByElevenColours)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if aButton(c, i18n.T(i18n.KeyMiscAssistantRefreshAvatar), blocked || s.Scope.BotID == "" || s.ImageImport.Busy || s.ImageImport.Ready).Clicked() {
@@ -79,10 +80,10 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 		}
 		shapes := pluginrpc.DshbotAvatarShapes()
 		for row := 0; row < len(shapes); row += 4 {
-			ui.Row(c.Key(fmt.Sprintf("shapes-%d", row))).Gap(6).Children(func() {
+			ui.Row(c.Key(fmt.Sprintf("shapes-%d", row))).Gap(design.Sp(1.5)).Children(func() {
 				for _, choice := range shapes[row:min(row+4, len(shapes))] {
 					v := pluginrpc.DshbotAvatarValues{Kind: "blob", Shape: choice, Color: color}
-					ui.Column(c.Key("shape-" + choice)).Gap(2).Children(func() {
+					ui.Column(c.Key("shape-" + choice)).Gap(design.Sp(0.5)).Children(func() {
 						botAvatarDrawBlob(c, v, 40, "shape preview "+choice, fg, muted)
 						if aChoice(c, i18n.T(i18n.KeyMiscAssistantShape)+choice, draft.Kind == "blob" && draft.Shape == choice, !editable).Clicked() && m.OnChange != nil {
 							m.OnChange(v)
@@ -93,10 +94,10 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 		}
 		colors := pluginrpc.DshbotAvatarColors()
 		for row := 0; row < len(colors); row += 4 {
-			ui.Row(c.Key(fmt.Sprintf("colors-%d", row))).Gap(6).Children(func() {
+			ui.Row(c.Key(fmt.Sprintf("colors-%d", row))).Gap(design.Sp(1.5)).Children(func() {
 				for _, choice := range colors[row:min(row+4, len(colors))] {
 					v := pluginrpc.DshbotAvatarValues{Kind: "blob", Shape: shape, Color: choice}
-					ui.Column(c.Key("color-" + choice)).Gap(2).Children(func() {
+					ui.Column(c.Key("color-" + choice)).Gap(design.Sp(0.5)).Children(func() {
 						botAvatarDrawBlob(c, v, 32, "color preview "+choice, fg, muted)
 						if aChoice(c, i18n.T(i18n.KeyMiscAssistantColor)+choice, draft.Kind == "blob" && draft.Color == choice, !editable).Clicked() && m.OnChange != nil {
 							m.OnChange(v)
@@ -131,7 +132,7 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 		r := s.Review
 		cmd := r.Command
 		before, _ := pluginrpc.DshbotAvatarValue(cmd.Expected)
-		ui.Column(c.Key("bot-avatar-confirmation")).Border(1, accent).Radius(8).Padding(10).Gap(6).Children(func() {
+		ui.Column(c.Key("bot-avatar-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmAvatarReplacement)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantBeforeAvatarDetail), m.HostLabel, cmd.Expected.Bot.ID, cmd.Expected.Bot.SessionID, cmd.Expected.Revision, botAvatarSummary(before))).TextColor(fg).Selectable()
 			beforeErr := botAvatarPreview(c.Key("before-avatar"), before, 72, i18n.T(i18n.KeyMiscAssistantBeforeAvatarPreview), fg, muted)

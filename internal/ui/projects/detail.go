@@ -3,6 +3,7 @@ package projects
 import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -19,7 +20,7 @@ func detailView(c *ui.Context, m Model) {
 		m.OnCloseDetail()
 	}
 	ui.Text(c, d.Workstream.Title+" · "+stateLabel(d.Workstream.Status)).FontSize(fonttheme.InterfaceSize(14))
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("打开 Lead", "Open Lead"), m.Busy).Clicked() && m.OnOpen != nil {
 			m.OnOpen(m.TeamID)
 		}
@@ -55,7 +56,7 @@ func detailView(c *ui.Context, m Model) {
 		}
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.25)).Children(func() {
 			ui.Text(c, d.Workstream.Brief).FontSize(fonttheme.InterfaceSize(13))
 			ui.Text(c, "workstreamId: "+d.Workstream.ID).FontSize(fonttheme.InterfaceSize(12))
 			ui.Text(c, "childId: "+d.Workstream.WorkerSessionID).FontSize(fonttheme.InterfaceSize(12))

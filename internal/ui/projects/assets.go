@@ -2,6 +2,7 @@ package projects
 
 import (
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -24,7 +25,7 @@ func assetDiffView(c *ui.Context, m Model) {
 		ui.Text(c, tr("差异已截断，请在工作目录中查看完整内容。", "Diff is truncated; inspect the working directory for complete contents.")).FontSize(fonttheme.InterfaceSize(13))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 			for _, file := range value.Snapshot.Files {
 				ui.Text(c, file.Path).FontSize(fonttheme.InterfaceSize(12))
 			}

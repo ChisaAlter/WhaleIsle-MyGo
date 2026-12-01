@@ -5,11 +5,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	"time"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
 func requestsView(c *ui.Context, m Model) {
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("打开 Lead", "Open Lead"), m.Busy).Clicked() && m.OnOpen != nil {
 			m.OnOpen(m.RequestProjectID)
 		}
@@ -20,7 +21,7 @@ func requestsView(c *ui.Context, m Model) {
 		requestDetailView(c, m)
 		return
 	}
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(3).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(0.75)).Children(func() {
 		for _, tab := range []struct{ kind, zh, en string }{{"current", "当前", "Current"}, {"completed", "已交付", "Delivered"}, {"archived", "已归档", "Archived"}} {
 			tab := tab
 			label := tr(tab.zh, tab.en)
@@ -38,7 +39,7 @@ func requestsView(c *ui.Context, m Model) {
 		ui.Text(c, tr("此列表暂无用户要求。在Lead主对话中提出目标。", "No user requests in this list. Describe your goal in the Lead conversation.")).FontSize(fonttheme.InterfaceSize(13))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 			for _, card := range m.RequestPage.Items {
 				card := card
 				if pListButton(c, card.Title, m.Busy).Clicked() && m.OnRequestGet != nil {
@@ -56,7 +57,7 @@ func requestsView(c *ui.Context, m Model) {
 			}
 		})
 	})
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("上一页", "Previous"), m.Busy || m.RequestPageNumber <= 1).Clicked() && m.OnRequestPage != nil {
 			m.OnRequestPage(-1)
 		}
@@ -97,7 +98,7 @@ func requestDetailView(c *ui.Context, m Model) {
 		m.OnRequestActivity()
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.25)).Children(func() {
 			ui.Text(c, card.Goal).FontSize(fonttheme.InterfaceSize(13))
 			if card.AuthorityError != "" {
 				ui.Text(c, tr("授权记录问题：", "Authorization issue: ")+projectFailureText("", card.AuthorityError)).FontSize(fonttheme.InterfaceSize(13))

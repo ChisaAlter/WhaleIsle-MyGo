@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"time"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -67,7 +68,7 @@ func requestActivityView(c *ui.Context, m Model) {
 	if a.HandoverError != "" {
 		ui.Text(c, tr("交付问题：", "Handover issue: ")+projectFailureText("", a.HandoverError)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
 	}
-	ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1)).Children(func() {
 		for _, kind := range []string{"all", "version", "assignment", "report", "terminal", "delivery"} {
 			kind := kind
 			label := activityKindLabel(kind)
@@ -84,7 +85,7 @@ func requestActivityView(c *ui.Context, m Model) {
 		ui.Text(c, tr("该快照没有此类带时间的活动记录。", "This snapshot contains no timestamped entries of this type.")).FontSize(fonttheme.InterfaceSize(13))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 			for _, event := range a.Visible {
 				event := event
 				ui.Text(c, time.UnixMilli(int64(event.At)).Format(time.RFC3339)+" · "+activityKindLabel(event.Kind)).FontSize(fonttheme.InterfaceSize(12))
@@ -104,7 +105,7 @@ func requestActivityView(c *ui.Context, m Model) {
 		})
 	})
 	ui.Text(c, fmt.Sprintf(tr("本地第%d页 · 此筛选共%d个事件；翻页不调用新的 Host 游标。", "Local page %d · %d matching events; paging uses this captured snapshot."), a.Page+1, a.FilteredTotal)).FontSize(fonttheme.InterfaceSize(12))
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pButton(c, tr("上一页", "Previous"), m.Busy || a.Page == 0).Clicked() {
 			action("previous", "")
 		}
@@ -117,7 +118,7 @@ func activityEventView(c *ui.Context, m Model, e projectflow.ActivityEvent) {
 	ui.Text(c, activityKindLabel(e.Kind)+" · "+e.Title).FontSize(fonttheme.InterfaceSize(14))
 	ui.Text(c, time.UnixMilli(int64(e.At)).Format(time.RFC3339)).FontSize(fonttheme.InterfaceSize(12))
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.25)).Children(func() {
 			if v := e.Version; v != nil {
 				ui.Text(c, fmt.Sprintf(tr("要求第%d版", "Requirement revision %d"), v.Revision)).FontSize(fonttheme.InterfaceSize(13))
 				ui.Text(c, v.Goal).FontSize(fonttheme.InterfaceSize(13)).Selectable()
@@ -182,7 +183,7 @@ func activityReportView(c *ui.Context, m Model) {
 	a := m.Activity
 	ref := a.ReportRef
 	e := a.Selected
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).Children(func() {
 		if pGhost(c, tr("返回原事件", "Back to original event"), false).Clicked() && m.OnActivityAction != nil {
 			m.OnActivityAction("back-report", "")
 		}
@@ -197,7 +198,7 @@ func activityReportView(c *ui.Context, m Model) {
 	r := a.Report
 	historicalSourceButton(c, m, "activity")
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(1.25)).Children(func() {
 			ui.Text(c, r.Outcome+" · "+time.UnixMilli(int64(r.At)).Format(time.RFC3339)).FontSize(fonttheme.InterfaceSize(12))
 			if r.PrerequisitesChanged {
 				ui.Text(c, tr("此报告的原依据已经变化。", "This report's original prerequisites have changed.")).FontSize(fonttheme.InterfaceSize(12))

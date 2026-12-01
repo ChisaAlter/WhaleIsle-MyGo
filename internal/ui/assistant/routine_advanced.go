@@ -8,6 +8,7 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 )
@@ -31,7 +32,7 @@ func routineAdvancedEditor(c *ui.Context, m RoutineModel, disabled bool, fg, mut
 	routineAdvancedFields(c, m.State.Draft.Advanced, m.State.Scope.BotID, m.State.SelectedID, m.State.Routines, m.OnChange, disabled, fg, muted, accent)
 }
 func routineAdvancedFields(c *ui.Context, d dshbotstore.RoutineAdvancedDraft, botID, currentID string, rows []pluginrpc.DshbotRoutine, onChange func(string, string), disabled bool, fg, muted, accent ui.Color) {
-	ui.Column(c.Key("routine-advanced")).Gap(6).Children(func() {
+	ui.Column(c.Key("routine-advanced")).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantAdvancedSettings)).FontSize(fonttheme.InterfaceSize(12)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantOnlyExplicitlyChangedAdvancedFieldsAre)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		choices := []string{"self"}
@@ -61,7 +62,7 @@ func routineAdvancedFields(c *ui.Context, d dshbotstore.RoutineAdvancedDraft, bo
 		if d.WatchUnknown {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantUnknownWatchPreserved)+d.WatchRaw).FontSize(fonttheme.InterfaceSize(11)).TextColor(accent).Selectable()
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			for _, choice := range []struct{ id, label string }{{"", i18n.T(i18n.KeyMiscAssistantNoWatch)}, {"url", i18n.T(i18n.KeyMiscAssistantUrlWatch)}, {"command", i18n.T(i18n.KeyMiscAssistantCommandWatch)}} {
 				choice := choice
 				if aChoice(c, choice.label, !d.WatchUnknown && d.WatchKind == choice.id, disabled || !d.WatchUnknown && d.WatchKind == choice.id).Clicked() && onChange != nil {
