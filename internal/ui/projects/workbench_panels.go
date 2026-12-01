@@ -1,11 +1,15 @@
 package projects
 
 import (
+	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/ui/coss"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -126,5 +130,105 @@ func workbenchMaterialsSection(c *ui.Context, m Model, o *ObserverState, p proje
 }
 
 func workbenchMemoryView(c *ui.Context, m Model, o *ObserverState, p projectflow.Project) {
-	ui.Text(c, tr("记忆", "Memory")).Padding(12, 12).FontSize(fonttheme.InterfaceSize(14))
+	ensureWorkbenchMemoryMaterial(m, o, p)
+	ui.Scroll(c.Key("project-memory-scroll")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(10).Padding(0, 12, 12, 12).Children(func() {
+			ui.Text(c, tr("共享记忆", "Shared memory")).FontSize(fonttheme.InterfaceSize(14)).FontWeight(600)
+			ui.Text(c, tr("搜索记忆名称与说明。Host 搜索不可用时会明确降级为本地匹配。", "Search memory names and descriptions. If Host search is unavailable, MyGo clearly degrades to local matching.")).FontSize(fonttheme.InterfaceSize(12))
+			pInput(c, &o.Workbench.Memory.Query, coss.InputOptions{Size: coss.InputSM, Label: tr("搜索项目记忆", "Search project memory"), Placeholder: tr("搜索记忆…", "Search memory…")}).FillWidth()
+			advanceWorkbenchMemorySearch(c, m, o)
+			if o.Workbench.Memory.Searching {
+				ui.Text(c, tr("正在搜索记忆…", "Searching memory…")).FontSize(fonttheme.InterfaceSize(12))
+			}
+			if o.Workbench.Memory.Error != "" {
+				widgets.Alert(c, widgets.AlertOptions{ID: "project-memory-search/" + p.ID, Message: o.Workbench.Memory.Error})
+			}
+			workbenchMemoryResults(c, o)
+			ui.Box(c).FillWidth().Height(1).Background(c.Theme().Border)
+			ui.Text(c, tr("项目规则", "Project rules")).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
+			if m.Material == nil || m.Material.ProjectID != p.ID {
+				ui.Text(c, tr("正在读取项目规则…", "Loading project rules…")).FontSize(fonttheme.InterfaceSize(12))
+				return
+			}
+			editorModel := m
+			original := m.OnMaterial
+			editorModel.OnMaterial = func(id, path string) {
+				if m.Material != nil && m.Material.Dirty() && m.Material.Path != path {
+					if m.presentation != nil {
+						m.presentation.PendingProject = id
+						m.presentation.PendingMaterial = path
+					}
+					return
+				}
+				if original != nil {
+					original(id, path)
+				}
+			}
+			root := ui.Column(c.Key("project-memory-material:" + p.ID)).FillWidth().MinWidth(0).Gap(10)
+			root.Children(func() { materialBody(c, editorModel, root) })
+		})
+	})
+}
+
+func ensureWorkbenchMemoryMaterial(m Model, o *ObserverState, p projectflow.Project) {
+	if o.memoryRequested == p.ID || m.OnMaterial == nil {
+		return
+	}
+	if m.Material != nil && m.Material.ProjectID == p.ID {
+		o.memoryRequested = p.ID
+		return
+	}
+	o.memoryRequested = p.ID
+	m.OnMaterial(p.ID, "charter.md")
+}
+
+func advanceWorkbenchMemorySearch(c *ui.Context, m Model, o *ObserverState) {
+	req, ok := o.Workbench.SyncMemorySearch(time.Now())
+	if !ok {
+		if o.Workbench.Memory.Searching && o.memoryTimerSeq != o.Workbench.Memory.Seq {
+			o.memoryTimerSeq = o.Workbench.Memory.Seq
+			invalidate := c.Services().Invalidate
+			time.AfterFunc(MemorySearchDebounce+20*time.Millisecond, invalidate)
+		}
+		return
+	}
+	files := append([]MemoryFile(nil), o.Workbench.Files...)
+	results, err := []MemoryFile(nil), error(nil)
+	if m.SearchMemory != nil {
+		results, err = m.SearchMemory(req, files)
+	} else {
+		err = errors.New("project memory search is unavailable")
+	}
+	o.Workbench.AcceptMemorySearch(req.Seq, results, err)
+}
+
+func workbenchMemoryResults(c *ui.Context, o *ObserverState) {
+	files := o.Workbench.Files
+	active := strings.TrimSpace(o.Workbench.Memory.Query) != ""
+	if o.Workbench.Memory.Results != nil {
+		files = o.Workbench.Memory.Results
+	}
+	if len(files) == 0 {
+		if active && o.Workbench.Memory.Results != nil && !o.Workbench.Memory.Searching {
+			ui.Text(c, tr("没有匹配的记忆。", "No memory matches this search.")).FontSize(fonttheme.InterfaceSize(13))
+		} else if !active {
+			ui.Text(c, tr("此项目还没有可列出的共享记忆文件。", "This Project has no shared memory files listed yet.")).FontSize(fonttheme.InterfaceSize(13))
+		}
+		return
+	}
+	for _, file := range files {
+		title := file.Name
+		if file.Pinned {
+			title = "📌 " + title
+		}
+		ui.Text(c, title).FontSize(fonttheme.InterfaceSize(13)).FontWeight(500)
+		if file.Description != "" {
+			ui.Text(c, file.Description).FontSize(fonttheme.InterfaceSize(12))
+		}
+		meta := fmt.Sprintf("%d bytes", file.Size)
+		if file.EstimatedTokens > 0 {
+			meta += fmt.Sprintf(tr(" · 约%d tokens", " · ~%d tokens"), file.EstimatedTokens)
+		}
+		ui.Text(c, meta).FontSize(fonttheme.InterfaceSize(11))
+	}
 }

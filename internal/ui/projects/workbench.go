@@ -156,6 +156,7 @@ type WorkbenchState struct {
 	ProjectDeleted  bool
 	memoryClock     memorySearchClock
 	OnLibraryReload func()
+	OnMemoryReload  func()
 	OnProjectReload func()
 	OnClose         func()
 }
@@ -237,6 +238,7 @@ func (w *WorkbenchState) SyncMemorySearch(now time.Time) (MemorySearchRequest, b
 		return MemorySearchRequest{}, false
 	}
 	seq := w.Memory.Seq
+	w.Memory.Version = version
 	w.memoryClock.inFlight = seq
 	w.memoryClock.inFlightQuery, w.memoryClock.inFlightVersion = query, version
 	w.memoryClock.fireAt = time.Time{}
@@ -287,11 +289,12 @@ func (w *WorkbenchState) ApplyLiveEvent(event ProjectLiveEvent) {
 	}
 	switch event.Type {
 	case "memory.updated":
-		// The next files/version refresh may retrigger the same query.
+		// The owner refreshes Files through its existing projectflow path; when
+		// that revision changes, the same query is eligible to search again.
 		w.Memory.Version = ""
 		w.LiveGeneration++
-		if w.OnLibraryReload != nil {
-			w.OnLibraryReload()
+		if w.OnMemoryReload != nil {
+			w.OnMemoryReload()
 		}
 	case "library.updated":
 		w.LiveGeneration++

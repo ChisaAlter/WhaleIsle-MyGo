@@ -32,6 +32,8 @@ type ObserverState struct {
 	Workbench            WorkbenchState                     `json:"-"`
 	workbenchLayout      WorkbenchLayout                    `json:"-"`
 	libraryRequested     string                             `json:"-"`
+	memoryRequested      string                             `json:"-"`
+	memoryTimerSeq       uint64                             `json:"-"`
 	previewSynced        string                             `json:"-"`
 	ReadingOrder         []string                           `json:"readingOrder,omitempty"`
 	OnLoadCatalog        func(string, int)                  `json:"-"`
@@ -174,11 +176,27 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 		if m.Documents != nil {
 			libraryCount += len(m.Documents.Docs)
 		}
-		layout := ResolveWorkbenchLayout(width, o.Workbench.Pref, HasWorkbenchContent(taskCount, libraryCount), o.Workbench.DrawerWidth)
+		pref := o.Workbench.Pref
+		if pref == DrawerAuto && o.Pinned {
+			// A pinned observer is an explicit request to keep the context surface visible,
+			// including as a narrow glass overlay.
+			pref = DrawerOpen
+		}
+		hasContent := HasWorkbenchContent(taskCount, libraryCount)
+		layout := ResolveWorkbenchLayout(width, pref, hasContent, o.Workbench.DrawerWidth)
 		o.workbenchLayout = layout
 		if !layout.Open {
 			ui.Column(c).Fill().MinWidth(0).MinHeight(0).Label(tr("项目上下文视图", "Project context tabs")).Children(func() {
-				ui.Text(c, tr("此项目暂无线程或资料；上下文抽屉已自动收起。", "This Project has no threads or library items yet, so the context drawer is collapsed.")).Padding(16, 12).FontSize(fonttheme.InterfaceSize(13))
+				message := tr("上下文抽屉已收起。", "The context drawer is hidden.")
+				if !hasContent && o.Workbench.Pref != DrawerClosed {
+					message = tr("此项目暂无线程或资料；上下文抽屉已自动收起。", "This Project has no threads or library items yet, so the context drawer is collapsed.")
+				}
+				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(16, 12).Children(func() {
+					ui.Text(c, message).FontSize(fonttheme.InterfaceSize(13))
+					if pButton(c, tr("打开项目上下文", "Open project context"), m.Busy).Clicked() {
+						o.Workbench.Pref = DrawerOpen
+					}
+				})
 			})
 			return
 		}
@@ -335,6 +353,9 @@ func syncWorkbenchPreview(m Model, o *ObserverState, p projectflow.Project) {
 			kind, path = PreviewDocument, m.Documents.SelectedPath
 		}
 	case m.Material != nil && m.Material.ProjectID == p.ID:
+		if o.Workbench.Tab == DrawerMemory && o.memoryRequested == p.ID {
+			return
+		}
 		key = "material/" + m.Material.Path
 		kind, path = PreviewMaterial, m.Material.Path
 	case m.MaterialCollection != nil && m.MaterialCollection.ProjectID == p.ID:
