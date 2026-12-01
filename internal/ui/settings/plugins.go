@@ -57,7 +57,7 @@ func pluginsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	// The source's .intro copy is 13px on the normal line box (~17.3 DIP).
 	ui.Text(c, i18n.T(KeyPass4ABuiltinHint)).FontSize(fonttheme.InterfaceSize(13)).FixedLineHeight(fonttheme.InterfaceSize(17.3)).TextColor(muted)
 	pluginSettingsTabs(c, a, fg, muted)
-	ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 		if kButtonDisabled(c, pluginsText("管理插件包", "Manage plugin packages"), a.OnOpenManager == nil).Clicked() && a.OnOpenManager != nil {
 			a.OnOpenManager()
 		}
@@ -108,7 +108,7 @@ func pluginPackages(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 				ui.Text(c, r.Name+": "+r.Error).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 			}
 			desktopRow(c, emptyDash(r.Name), func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					if r.Status != "" {
 						ui.Text(c, r.Status).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Grow(1)
 					} else {
@@ -137,7 +137,7 @@ func pluginPackages(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 			}, fg, muted)
 		}
 	}
-	ui.Row(c).Gap(8).Children(func() {
+	ui.Row(c).Gap(design.Sp(2)).Children(func() {
 		if !a.Loading && !a.Busy && a.OnRefresh != nil && kButton(c, i18n.T(i18n.KeySettingsRefresh)).Clicked() {
 			a.OnRefresh()
 		}
@@ -175,13 +175,13 @@ func isPluginOperationFailure(msg string) bool {
 func builtinPluginGrid(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 	if a.Loading && len(a.Rows) == 0 {
 		ui.Text(c, i18n.T(KeyPass4ABuiltinLoading)).FillWidth().FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-		grid := ui.Grid(c.Key("builtin-plugins-loading")).FillWidth().MinWidth(0).Gap(12)
+		grid := ui.Grid(c.Key("builtin-plugins-loading")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 		grid.Columns(2).Children(func() {
 			for index := 0; index < 4; index++ {
-				ui.Column(c.Key(fmt.Sprintf("builtin-skeleton-%d", index))).MinWidth(0).Height(60).Gap(8).Padding(12, 16).
-					Radius(12).Border(.5, ui.RGBA(muted.R, muted.G, muted.B, .2)).Justify(ui.Center).Children(func() {
-					ui.Box(c).Width(120).Height(10).Shrink(0).Radius(4).Background(ui.RGBA(muted.R, muted.G, muted.B, .1))
-					ui.Box(c).Width(180).Height(8).Shrink(0).Radius(4).Background(ui.RGBA(muted.R, muted.G, muted.B, .1))
+				ui.Column(c.Key(fmt.Sprintf("builtin-skeleton-%d", index))).MinWidth(0).Height(60).Gap(design.Sp(2)).Padding(design.Sp(3), design.Sp(4)).
+					Radius(design.SettingsRadiusCard).Border(.5, muted.Alpha(.2)).Justify(ui.Center).Children(func() {
+					ui.Box(c).Width(120).Height(10).Shrink(0).Radius(design.SettingsRadiusChip).Background(muted.Alpha(.1))
+					ui.Box(c).Width(180).Height(8).Shrink(0).Radius(design.SettingsRadiusChip).Background(muted.Alpha(.1))
 				})
 			}
 		})
@@ -190,7 +190,7 @@ func builtinPluginGrid(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 	if len(a.Rows) == 0 {
 		return
 	}
-	grid := ui.Grid(c.Key("builtin-plugins")).FillWidth().MinWidth(0).Gap(12)
+	grid := ui.Grid(c.Key("builtin-plugins")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	grid.Columns(2).Children(func() {
 		for _, row := range a.Rows {
 			plugin := row
@@ -198,8 +198,8 @@ func builtinPluginGrid(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 			if plugin.ReadOnlyReason != "" {
 				detail = pluginReasonLabel(plugin.ReadOnlyReason)
 			}
-			card := chrome.FrostSurface(ui.Column(c.Key("builtin-plugin/"+plugin.Name)).MinWidth(0).Height(60).Gap(2).Padding(12, 16),
-				fonttheme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, 12).Border(.5, ui.RGBA(muted.R, muted.G, muted.B, .2)).Justify(ui.Center)
+			card := chrome.FrostSurface(ui.Column(c.Key("builtin-plugin/"+plugin.Name)).MinWidth(0).Height(60).Gap(design.Sp(0.5)).Padding(design.Sp(3), design.Sp(4)),
+				fonttheme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, 12).Border(.5, muted.Alpha(.2)).Justify(ui.Center)
 			card.Children(func() {
 				ui.Text(c, plugin.Name).FillWidth().FontSize(fonttheme.InterfaceSize(14)).FontWeight(design.WeightMedium).TextColor(fg).SingleLine().Ellipsis("…")
 				if detail != "" {

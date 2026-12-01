@@ -9,6 +9,7 @@ import (
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // shortcutRecorder is the reference inline recorder: a 26 DIP key field that
@@ -30,7 +31,7 @@ func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved fun
 	}
 	anchor := ui.Text(c, providerCopy("按下快捷键…", "Press a shortcut…")).Key("capture-"+id).Label("capture-"+id).
 		Tooltip(providerCopy("松开组合键即保存。Tab 切换操作，Esc 退出录键。", "Release the keys to save. Tab moves between actions; Esc cancels.")).
-		Height(shortcutBadgeHeight).MinWidth(shortcutRecorderWidth).Padding(3, 14).Radius(10).
+		Height(shortcutBadgeHeight).MinWidth(shortcutRecorderWidth).Padding(design.Sp(0.75), design.Sp(3.5)).Radius(design.RadiusLG).
 		Border(.5, t.Border).Background(t.Surface).FontSize(fonttheme.InterfaceSize(12)).TextColor(t.TextMuted).
 		Focusable().AutoFocus()
 	state := ui.Local(anchor, "physical-recording", func() physicalRecording { return physicalRecording{} })
@@ -131,7 +132,7 @@ func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved fun
 		reset()
 	}
 	if e.Err != "" {
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if kButton(c, providerCopy("审阅当前配置，保留录制", "Review current settings; keep recording")).Label("review-shortcuts").Clicked() {
 				reset()
 				e.Review()

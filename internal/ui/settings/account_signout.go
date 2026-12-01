@@ -6,6 +6,7 @@ import (
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 func signOutText(zh, en string) string {
@@ -48,7 +49,7 @@ func accountSignOutPane(c *ui.Context, a *AccountAccess, fg, muted ui.Color) {
 		}
 		ui.Text(c, message).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 	}, func() {
-		ui.Row(c).Gap(8).Wrap().Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 			cancel := signOutText("取消", "Cancel")
 			if s.Unknown {
 				cancel = signOutText("关闭提示", "Close notice")

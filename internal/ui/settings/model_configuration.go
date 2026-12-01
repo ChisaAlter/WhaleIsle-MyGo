@@ -105,7 +105,7 @@ func configurationInput(c *ui.Context, m Model, s store.ViewState, key, label st
 	if number {
 		text = configurationFormatCapacity(value)
 	}
-	ui.Column(c.Key("configuration-input/" + key)).FillWidth().MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c.Key("configuration-input/" + key)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 		modelFieldLabel(c, label)
 		if m.DraftPtr == nil {
 			return
@@ -191,9 +191,9 @@ func configurationModalityLabel(choice string) string {
 }
 
 func configurationModalities(c *ui.Context, s store.ViewState, row map[string]any, key string, change func(), fg ui.Color, fallback ...[]any) {
-	ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 		modelFieldLabel(c, providerCopy("输入类型", "Input types"))
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(16).MinHeight(28).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(4)).MinHeight(28).AlignItems(ui.Center).Children(func() {
 			for _, choice := range []string{"text", "image"} {
 				choice := choice
 				values := configurationRows(row[key])

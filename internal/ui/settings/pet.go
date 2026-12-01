@@ -11,6 +11,7 @@ import (
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 type petChoice struct {
@@ -88,7 +89,7 @@ func petPane(c *ui.Context, colors theme.Colors, p *pet.Companion, fg, muted ui.
 	if len(accesses) > 0 {
 		a = accesses[0]
 	}
-	anchor := ui.Column(c.Key("pet-settings-body")).FillWidth().MinWidth(0).Gap(8)
+	anchor := ui.Column(c.Key("pet-settings-body")).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	tab := ui.Local(anchor, "tab", func() int {
 		if a != nil && a.AssistantAvailable {
 			return 0
@@ -177,7 +178,7 @@ func petPane(c *ui.Context, colors theme.Colors, p *pet.Companion, fg, muted ui.
 				if !found {
 					choices = append(choices, selected)
 				}
-				ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
 					ui.Text(c, label).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 					if kSelect(c, &selected, choices, label, disabled).FillWidth().Changed() {
 						number, _ := strconv.ParseFloat(strings.TrimSuffix(selected, "%"), 64)
@@ -205,13 +206,13 @@ func petPane(c *ui.Context, colors theme.Colors, p *pet.Companion, fg, muted ui.
 			}
 		})
 		bodyPreferenceRow(c, "pet-autonomy", providerCopy("自主行为", "Autonomy"), providerCopy("她自己开口说话、到处乱逛。", "She talks to herself and wanders on her own."), fg, muted, func() {
-			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, providerCopy("自言自语", "Self-talk")).Grow(1).MinWidth(0)
 				if kSwitch(c, &p.Behavior.SelfTalk, providerCopy("自言自语", "Self-talk"), disabled).Changed() {
 					commit("selfTalk")
 				}
 			})
-			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, providerCopy("自主乱逛", "Wander")).Grow(1).MinWidth(0)
 				if kSwitch(c, &p.Behavior.Wander, providerCopy("自主乱逛", "Wander"), disabled).Changed() {
 					commit("wander")
@@ -241,7 +242,7 @@ func petPane(c *ui.Context, colors theme.Colors, p *pet.Companion, fg, muted ui.
 			petLookPane(c, p, a.Store, fg, muted, disabled)
 		}
 		reset := ui.Local(anchor, "confirm-reset", func() bool { return false })
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			if kDanger(c, providerCopy("恢复桌面形象与行为默认", "Reset desktop appearance & behavior"), p.Store == nil || disabled).Clicked() {
 				*reset = true
 			}

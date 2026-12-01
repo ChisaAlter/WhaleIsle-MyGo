@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // modelAddProviderEditor is the reference's add row: the full-width outlined pill
@@ -18,7 +19,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 	if m.Store == nil {
 		return
 	}
-	anchor := ui.Column(c.Key("add-provider/" + m.Store.ProviderPageOwner())).FillWidth().MinWidth(0).Gap(12)
+	anchor := ui.Column(c.Key("add-provider/" + m.Store.ProviderPageOwner())).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	mode := ui.Local(anchor, "mode", func() string { return "catalog" })
 	selected := ui.Local(anchor, "catalog-selection", func() string { return "" })
 	bindings := ui.Local(anchor, "bindings", func() map[string]*store.NamespaceBinding { return map[string]*store.NamespaceBinding{} })
@@ -52,7 +53,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 			return
 		}
 		modelSetupCard(c, "add-provider-editor", func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 				options := []string{providerCopy("第三方模型提供商", "Third-party model provider"), providerCopy("自定义模型 API", "Custom model API")}
 				active := 0
 				if *mode == "custom" {
@@ -125,7 +126,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 				*selected = labels[0]
 			}
 			if len(labels) > 0 {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 					modelFieldLabel(c, providerCopy("提供商", "Provider"))
 					kSelect(c, selected, labels, providerCopy("选择目录供应商", "Choose catalog provider"), busy || loading).FillWidth()
 				})

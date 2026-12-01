@@ -66,7 +66,7 @@ func modelIconButton(c *ui.Context, key, label, tooltip string, icon *ui.SVG, da
 // modelLabelWithHelp is a field label (12/18 medium, secondary ink) followed by
 // the (?) help button when help is not empty.
 func modelLabelWithHelp(c *ui.Context, key, label, help string) {
-	ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, label).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).FontWeight(500).TextColor(theme.Color(modelColors(c).Secondary))
 		if help != "" {
 			modelIconButton(c, key+"/help", providerCopy("认证说明", "Authentication help"), help, bodyIcon("help"), false, false)

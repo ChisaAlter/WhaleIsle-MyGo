@@ -153,7 +153,7 @@ func settingsSearchTarget(c *ui.Context, key, title string, row ui.Element) {
 		}
 		reduced := c.Preferences().ReduceMotion
 		start := jump.HighlightUntil.Add(-settingsHitDuration)
-		row.Background(fill.Alpha(settingsHitAlpha(c.Now(), start, reduced))).Radius(8)
+		row.Background(fill.Alpha(settingsHitAlpha(c.Now(), start, reduced))).Radius(design.RadiusMD)
 		row.DrawOver(func(p *ui.Painter, bounds ui.Rect) {
 			if reduced {
 				p.After(jump.HighlightUntil.Sub(c.Now()))

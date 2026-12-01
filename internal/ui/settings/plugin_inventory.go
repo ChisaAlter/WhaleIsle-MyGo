@@ -126,11 +126,11 @@ func pluginInventoryContent(c *ui.Context, a *PluginInventoryAccess, fg, muted u
 	if !s.Ready {
 		return
 	}
-	sessionHeader := ui.Column(c.Key("plugin-session-section")).FillWidth().MinWidth(0).Gap(10)
+	sessionHeader := ui.Column(c.Key("plugin-session-section")).FillWidth().MinWidth(0).Gap(design.Sp(2.5))
 	sessionOpen := ui.Local(sessionHeader, "open", func() bool { return true })
 	sessionHeader.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Label(pluginsText("会话插件", "Session plugins")).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Label(pluginsText("会话插件", "Session plugins")).Children(func() {
 				if inventoryGroupToggle(c, pluginsText("会话插件", "Session plugins"), *sessionOpen || v.Searching, fg, muted) {
 					*sessionOpen = !*sessionOpen
 				}
@@ -174,10 +174,10 @@ func pluginInventoryContent(c *ui.Context, a *PluginInventoryAccess, fg, muted u
 		}
 	})
 	open := s.GlobalOpen || v.Searching
-	globalGroup := ui.Column(c.Key("plugin-global-section")).FillWidth().MinWidth(0).Gap(10)
+	globalGroup := ui.Column(c.Key("plugin-global-section")).FillWidth().MinWidth(0).Gap(design.Sp(2.5))
 	globalGroup.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				if inventoryGroupToggle(c, pluginsText("全局插件", "Global plugins"), open, fg, muted) && a.OnToggleGlobal != nil {
 					a.OnToggleGlobal()
 				}
@@ -355,7 +355,7 @@ func pluginInventoryCard(c *ui.Context, a *PluginInventoryAccess, r plugininvent
 	if r.Phase == "failed" || r.MetadataError != "" {
 		stroke = c.Theme().Danger
 	}
-	card := ui.Column(c.Key("inventory-card-"+r.Key)).MinWidth(0).Border(borderW, stroke).Radius(20).Background(cardBG).Clip().Label(title)
+	card := ui.Column(c.Key("inventory-card-"+r.Key)).MinWidth(0).Border(borderW, stroke).Radius(design.SettingsRadiusPanel).Background(cardBG).Clip().Label(title)
 	if twoCol {
 		card.Basis(0).Grow(1)
 	} else {
@@ -385,17 +385,17 @@ func pluginInventoryCard(c *ui.Context, a *PluginInventoryAccess, r plugininvent
 			}
 		}
 		button.Children(func() {
-			inner := ui.Column(c).FillWidth().MinWidth(0).Gap(2).PassThrough()
+			inner := ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).PassThrough()
 			if uniformHeight {
 				inner.Grow(1)
 			}
 			inner.Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(20)).FontWeight(500).TextColor(fg)
 					// 0.3.13 marks only the exceptions: a pill for a disabled, failed or
 					// preset-provided entry, nothing for an ordinary enabled one.
 					if r.Enabled != "enabled" || r.Phase == "failed" || len(r.ProvidedBy) > 0 {
-						ui.Text(c, inventoryRowState(r)).Shrink(0).Padding(1, 8).Radius(999).Background(fonttheme.Color(modelColors(c).SelectorFill)).Label(inventoryPhase(r.Phase)).
+						ui.Text(c, inventoryRowState(r)).Shrink(0).Padding(design.Sp(0.25), design.Sp(2)).Radius(design.RadiusFull).Background(fonttheme.Color(modelColors(c).SelectorFill)).Label(inventoryPhase(r.Phase)).
 							FontSize(fonttheme.InterfaceSize(11)).FixedLineHeight(fonttheme.InterfaceSize(17)).FontWeight(500).TextColor(inventoryPhaseColor(c, r.Phase, fonttheme.Color(modelColors(c).Secondary)))
 					}
 					inventoryCardChevron(c, open, muted)
@@ -411,9 +411,9 @@ func pluginInventoryCard(c *ui.Context, a *PluginInventoryAccess, r plugininvent
 					if uniformHeight {
 						ui.Box(c).Grow(1).MinHeight(0)
 					}
-					ui.Row(c).FillWidth().MinWidth(0).Padding(6, 0, 0, 0).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(1.5), 0, 0, 0).Children(func() {
 						ui.Text(c, subtitle).SingleLine().MinWidth(0).Font(fonttheme.RenderPreferences().Code.Family).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).
-							TextColor(fonttheme.Color(modelColors(c).Secondary)).Padding(1, 6).Background(fonttheme.Color(modelColors(c).SelectorFill)).Radius(4).Tooltip(r.EntryID)
+							TextColor(fonttheme.Color(modelColors(c).Secondary)).Padding(design.Sp(0.25), design.Sp(1.5)).Background(fonttheme.Color(modelColors(c).SelectorFill)).Radius(design.SettingsRadiusChip).Tooltip(r.EntryID)
 					})
 				}
 			})
@@ -422,10 +422,10 @@ func pluginInventoryCard(c *ui.Context, a *PluginInventoryAccess, r plugininvent
 			a.OnToggleRow(r.Key)
 		}
 		if r.MetadataError != "" {
-			ui.Text(c, pluginsText("元数据错误：", "Metadata error: ")+r.MetadataError).FillWidth().Padding(0, 16, 10, 16).FontSize(fonttheme.InterfaceSize(11)).TextColor(c.Theme().Danger)
+			ui.Text(c, pluginsText("元数据错误：", "Metadata error: ")+r.MetadataError).FillWidth().Padding(0, design.Sp(4), design.Sp(2.5), design.Sp(4)).FontSize(fonttheme.InterfaceSize(11)).TextColor(c.Theme().Danger)
 		}
 		if open {
-			ui.Column(c).FillWidth().MinWidth(0).Padding(10, 16, 12, 16).Gap(6).Background(chrome.FrostInset(fonttheme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface)).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(2.5), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(1.5)).Background(chrome.FrostInset(fonttheme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface)).Children(func() {
 				ui.Text(c, pluginsText("模块：", "Module: ")+r.Module).FillWidth().Selectable().FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 				entryID := r.EntryID
 				if entryID == "" {
@@ -481,7 +481,7 @@ func inventoryGroupToggle(c *ui.Context, title string, open bool, fg, muted ui.C
 
 // inventoryGroupSub is the 12/18 note under a group title, indented past the chevron.
 func inventoryGroupSub(c *ui.Context, text string, muted ui.Color) {
-	ui.Text(c, text).FillWidth().Padding(0, 0, 0, 20).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(muted)
+	ui.Text(c, text).FillWidth().Padding(0, 0, 0, design.Sp(5)).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(muted)
 }
 
 // inventoryPresetName is the name the switcher shows: the shipped presets read

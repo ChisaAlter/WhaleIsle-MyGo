@@ -11,6 +11,7 @@ import (
 
 	store "whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
@@ -258,11 +259,11 @@ func settingsSearchResults(c *ui.Context, m Model, snap store.ViewState, query s
 	}
 	matches := settingsSearchMatches(m, ids, query)
 	if len(matches) == 0 {
-		ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeySettingsNavSearchEmpty), strings.TrimSpace(query))).FillWidth().Padding(24, 0, 0, 0).
+		ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeySettingsNavSearchEmpty), strings.TrimSpace(query))).FillWidth().Padding(design.Sp(6), 0, 0, 0).
 			FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(muted)
 		return
 	}
-	ui.Column(c.Key("settings-search-results")).FillWidth().MinWidth(0).Padding(10, 0, 0, 0).Gap(4).Children(func() {
+	ui.Column(c.Key("settings-search-results")).FillWidth().MinWidth(0).Padding(design.Sp(2.5), 0, 0, 0).Gap(design.Sp(1)).Children(func() {
 		for index, entry := range matches {
 			detail := entry.detail
 			if entry.value != nil {
@@ -273,7 +274,7 @@ func settingsSearchResults(c *ui.Context, m Model, snap store.ViewState, query s
 				subtitle += " · " + detail
 			}
 			button := ui.ButtonBase(c.Key(fmt.Sprintf("settings-search-%d-%s", index, entry.title))).Label(entry.title).
-				FillWidth().MinWidth(0).Height(60).Shrink(0).Padding(10, 12).Radius(12).BorderWidth(0).Background(ui.Transparent).
+				FillWidth().MinWidth(0).Height(60).Shrink(0).Padding(design.Sp(2.5), design.Sp(3)).Radius(design.SettingsRadiusCard).BorderWidth(0).Background(ui.Transparent).
 				AlignItems(ui.Start).Cursor(ui.CursorPointer).FocusRing(false)
 			button.Children(func() {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(0).Children(func() {

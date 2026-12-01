@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // NamespaceBody renders only a served namespace's native fields and Save
@@ -31,13 +32,13 @@ func NamespaceBody(c *ui.Context, m Model, namespace string) bool {
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	disabled := !snap.ClientReady || !snap.Writable || snap.Loading || snap.Saving
-	ui.Column(c.Key("plugin-namespace-" + namespace)).FillWidth().MinWidth(0).Gap(14).Children(func() {
+	ui.Column(c.Key("plugin-namespace-" + namespace)).FillWidth().MinWidth(0).Gap(design.Sp(3.5)).Children(func() {
 		settingsAlert(c, "plugin_body:34", snap.Err != "", providerCopy("没能读取插件详情，请重试。", "Plugin details could not be read. Try again."), snap.Err)
 		settingsNotice(c, "plugin_body:37", snap.LastAction != "", func() string { return settingsActionText(snap.LastAction) })
 		for _, field := range ns.Fields {
 			f := field
-			ui.Column(c.Key(f.Key)).FillWidth().MinWidth(0).Gap(4).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c.Key(f.Key)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, f.Label).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(13)).TextColor(fg)
 					if kButtonDisabled(c, providerCopy("重置为继承值", "Reset to inherited"), disabled).Clicked() {
 						binding.Reset(f.Key)
@@ -93,7 +94,7 @@ func NamespaceBody(c *ui.Context, m Model, namespace string) bool {
 				}
 			})
 		}
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			if kPrimary(c, providerCopy("保存", "Save"), disabled || !snap.Dirty).Clicked() {
 				binding.Save(context.Background())
 			}

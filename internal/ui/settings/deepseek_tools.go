@@ -52,7 +52,7 @@ func DeepSeekToolsPane(c *ui.Context, a *DeepSeekToolsAccess, fg, muted ui.Color
 		"Let the assistant generate speech, transcribe audio and read documents. Enabled tools appear in the conversation's tool list."))
 
 	// Billing is stated before any switch, not discovered on the invoice.
-	ui.Column(c.Key("deepseek-tools/billing")).FillWidth().MinWidth(0).Padding(12, 14).Gap(4).Radius(10).
+	ui.Column(c.Key("deepseek-tools/billing")).FillWidth().MinWidth(0).Padding(design.Sp(3), design.Sp(3.5)).Gap(design.Sp(1)).Radius(design.RadiusLG).
 		Border(.5, c.Theme().Border.Alpha(0.45)).Background(modelWell(c).Alpha(.55)).Children(func() {
 		ui.Text(c, providerCopy("按量计费", "Billed per use")).FillWidth().FontSize(fonttheme.InterfaceSize(13)).FontWeight(design.WeightMedium).TextColor(fg)
 		body(providerCopy(
@@ -83,7 +83,7 @@ func DeepSeekToolsPane(c *ui.Context, a *DeepSeekToolsAccess, fg, muted ui.Color
 
 	disabled := s.Loading || s.Saving || !s.Writable
 	textField := func(field, label, hint, stored string) {
-		ui.Column(c.Key("deepseek-tools/" + field)).FillWidth().MinWidth(0).Gap(6).Children(func() {
+		ui.Column(c.Key("deepseek-tools/" + field)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 			modelFieldLabel(c, label)
 			value := stagedText(s, field, stored)
 			input := kInput(c, &value, coss.InputOptions{
@@ -106,7 +106,7 @@ func DeepSeekToolsPane(c *ui.Context, a *DeepSeekToolsAccess, fg, muted ui.Color
 			"Reuses the chat model's key by default. Changing this affects only these three APIs, not the chat model's key."),
 		s.APIKeyEnv)
 
-	ui.Column(c.Key("deepseek-tools/api-key")).FillWidth().MinWidth(0).Gap(6).Children(func() {
+	ui.Column(c.Key("deepseek-tools/api-key")).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 		modelFieldLabel(c, providerCopy("API Key", "API key"))
 		key := ui.Local(c.Root(), "deepseek-tools/api-key/value", func() string { return "" })
 		placeholder := ""
@@ -141,8 +141,8 @@ func DeepSeekToolsPane(c *ui.Context, a *DeepSeekToolsAccess, fg, muted ui.Color
 	toggle("tts", providerCopy("语音合成（TTS）", "Text to speech (TTS)"),
 		providerCopy("把文字生成可下载的 WAV 音频。", "Turns text into a downloadable WAV file."), s.TTS)
 
-	ui.Row(c.Key("deepseek-tools/voice")).FillWidth().MinWidth(0).Gap(16).Padding(16, 0).MinHeight(56).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+	ui.Row(c.Key("deepseek-tools/voice")).FillWidth().MinWidth(0).Gap(design.Sp(4)).Padding(design.Sp(4), 0).MinHeight(56).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
 			ui.Text(c, providerCopy("默认音色", "Default voice")).FontSize(fonttheme.InterfaceSize(13)).TextColor(fg)
 			body(providerCopy("不选的话每次沿用这里的音色。", "Used whenever a request does not name a voice."))
 		})
@@ -172,7 +172,7 @@ func DeepSeekToolsPane(c *ui.Context, a *DeepSeekToolsAccess, fg, muted ui.Color
 	toggle("filterMarkdown", providerCopy("朗读前移除 Markdown 格式", "Remove Markdown before reading"),
 		providerCopy("标题符号、星号这类标记不会被念出来。", "Headings and asterisks are not read out."), s.FilterMarkdown)
 
-	ui.Row(c.Key("deepseek-tools/actions")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("deepseek-tools/actions")).FillWidth().Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 		status := ""
 		switch {
 		case s.Loading:

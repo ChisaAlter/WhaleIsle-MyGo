@@ -9,6 +9,7 @@ import (
 
 	store "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -64,9 +65,9 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 	hasName := configurationHas(fields, "name")
 	ui.Column(c.Key("model-catalog/" + scope)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		ui.Box(c).FillWidth().Height(.667).Background(fonttheme.Color(colors.Border))
-		ui.Column(c).FillWidth().MinWidth(0).Gap(12).Padding(12, 0, 0, 0).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(3), 0, 0, 0).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().AlignItems(ui.Start).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
 					modelFieldLabel(c, providerCopy("模型目录", "Models"))
 					if reset != nil {
 						meta := providerCopy("正在使用适配器默认模型", "Using the adapter defaults")
@@ -86,7 +87,7 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 			}
 			if len(rows) == 0 {
 				ui.Text(c, providerCopy("模型选择器中将不显示任何模型；目录外 ID 仍可直接发送。", "No models will be shown in the selector. Unlisted IDs can still be sent directly.")).
-					FillWidth().Padding(12).Radius(12).Border(.667, fonttheme.Color(colors.BorderL3)).
+					FillWidth().Padding(design.Sp(3)).Radius(design.SettingsRadiusCard).Border(.667, fonttheme.Color(colors.BorderL3)).
 					FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(fonttheme.Color(colors.Muted)).TextAlign(ui.Center)
 			}
 			for i, raw := range rows {
@@ -95,10 +96,10 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 					continue
 				}
 				index := i
-				item := ui.Column(c.Key(fmt.Sprintf("%s/model/%d", scope, index))).FillWidth().MinWidth(0).Gap(0).Padding(8).Radius(12).Border(.667, fonttheme.Color(colors.Border))
+				item := ui.Column(c.Key(fmt.Sprintf("%s/model/%d", scope, index))).FillWidth().MinWidth(0).Gap(0).Padding(design.Sp(2)).Radius(design.SettingsRadiusCard).Border(.667, fonttheme.Color(colors.Border))
 				expanded := ui.Local(item, "expanded", func() bool { return false })
 				item.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 						for _, field := range []string{"id", "name"} {
 							if field == "name" && !hasName {
 								continue
@@ -149,7 +150,7 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 					if !*expanded {
 						return
 					}
-					ui.Column(c).FillWidth().MinWidth(0).Gap(12).Padding(12, 0, 0, 0).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(3), 0, 0, 0).Children(func() {
 						configurationModelOptions(c, m, s, scope, index, row, rows, fields, inherited, change, fg, muted)
 					})
 				})
@@ -173,13 +174,13 @@ func defaultReasoningEffortValue(level string) any {
 // configurationModelOptions is the expanded body of one model card: the two
 // capacities side by side, the input types and the reasoning levels.
 func configurationModelOptions(c *ui.Context, m Model, s store.ViewState, scope string, index int, row map[string]any, rows []any, fields []store.Field, inherited []any, change func([]any), fg, muted ui.Color) {
-	ui.Row(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 		for _, key := range []string{"contextWindow", "maxTokens"} {
 			if !configurationHas(fields, key) {
 				continue
 			}
 			key := key
-			ui.Column(c.Key(fmt.Sprintf("%s/model/%d/cap/%s", scope, index, key))).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Column(c.Key(fmt.Sprintf("%s/model/%d/cap/%s", scope, index, key))).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
 				configurationInput(c, m, s, fmt.Sprintf("%s/model/%d/%s", scope, index, key), key, row[key], true, func(v any) { configurationSet(row, key, v); change(rows) }, fg, muted, providerCopy("使用提供商默认值", "Use the provider default"))
 			})
 		}
@@ -217,7 +218,7 @@ func configurationModelOptions(c *ui.Context, m Model, s store.ViewState, scope 
 func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewState, scope string, index int, row map[string]any, rows []any, change func([]any)) {
 	disabled := !s.Writable || s.Saving
 	efforts, has := row["reasoningEfforts"].(map[string]any)
-	section := ui.Column(c.Key(fmt.Sprintf("%s/model/%d/reasoning", scope, index))).FillWidth().MinWidth(0).Gap(8)
+	section := ui.Column(c.Key(fmt.Sprintf("%s/model/%d/reasoning", scope, index))).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	order := ui.Local(section, "order", func() []string { return nil })
 	if !has {
 		*order = nil
@@ -245,8 +246,8 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 		*order = nextOrder
 	}
 	section.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, providerCopy("推理等级", "Reasoning levels")).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).FontWeight(500).TextColor(fonttheme.Color(modelColors(c).Secondary))
 				modelIconButton(
 					c,
@@ -300,7 +301,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 			change(rows)
 		}
 		if len(entries) > 0 {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 					modelFieldLabel(c, providerCopy("档位", "Level"))
 				})
@@ -313,7 +314,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 		for rowIdx, level := range entries {
 			rowIdx, level := rowIdx, level
 			wire := efforts[level]
-			ui.Row(c.Key(fmt.Sprintf("%s/model/%d/reasoning/row/%d", scope, index, rowIdx))).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key(fmt.Sprintf("%s/model/%d/reasoning/row/%d", scope, index, rowIdx))).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				var choices []string
 				for _, candidate := range reasoningEffortLevels {
 					if candidate == level || !used[candidate] {

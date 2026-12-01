@@ -247,7 +247,7 @@ func bodyShortcutDialog(c *ui.Context, open *bool, e *shortcuts.Editor, p shortc
 }
 
 func shortcutDialogHeader(c *ui.Context, open *bool, e *shortcuts.Editor, p shortcutPalette, target *string) {
-	ui.Row(c).FillWidth().Height(shortcutHeaderHeight).Shrink(0).Padding(22, 14, 0, 24).AlignItems(ui.Start).Children(func() {
+	ui.Row(c).FillWidth().Height(shortcutHeaderHeight).Shrink(0).Padding(design.Sp(5.5), design.Sp(3.5), 0, design.Sp(6)).AlignItems(ui.Start).Children(func() {
 		ui.Text(c, providerCopy("快捷键", "Keyboard shortcuts")).FontSize(fonttheme.InterfaceSize(16)).FontWeight(design.WeightMedium).TextColor(p.fg).Grow(1).MinWidth(0).SingleLine()
 		// The reference places the 28 DIP close box at 20 from the top, two DIPs
 		// above the title's 22, so the two share a center line.
@@ -276,7 +276,7 @@ func shortcutCloseReference(open *bool, e *shortcuts.Editor, target *string) {
 }
 
 func shortcutDialogSearch(c *ui.Context, e *shortcuts.Editor, p shortcutPalette) {
-	ui.Row(c).FillWidth().Height(shortcutSearchHeight).Shrink(0).Padding(14, 20, 10, 20).Children(func() {
+	ui.Row(c).FillWidth().Height(shortcutSearchHeight).Shrink(0).Padding(design.Sp(3.5), design.Sp(5), design.Sp(2.5), design.Sp(5)).Children(func() {
 		field := ui.Row(c).FillWidth().Height(36).MinWidth(0).Padding(design.Sp(2), design.Sp(3.5)).Gap(design.Sp(2)).Radius(design.RadiusXL).Border(design.BorderWidth, p.border).Background(p.field).AlignItems(ui.Center)
 		field.Children(func() {
 			ui.Icon(c, bodyIcon("search")).Size(14, 14).Shrink(0).TextColor(p.caption)

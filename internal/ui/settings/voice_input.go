@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 const voiceMeterPollInterval = 33 * time.Millisecond
@@ -29,7 +30,7 @@ func voiceInputDeviceStateView(c *ui.Context, state voiceinput.MicrophoneState, 
 		}
 		return zh
 	}
-	root := ui.Column(c.Key("voice-input-device")).FillWidth().Gap(6)
+	root := ui.Column(c.Key("voice-input-device")).FillWidth().Gap(design.Sp(1.5))
 	choice := ui.Local(root, "selection", func() voiceDeviceChoice {
 		return voiceDeviceChoice{Source: state.Selected.ID, Value: state.Selected.ID}
 	})
@@ -37,7 +38,7 @@ func voiceInputDeviceStateView(c *ui.Context, state voiceinput.MicrophoneState, 
 		choice.Source, choice.Value = state.Selected.ID, state.Selected.ID
 	}
 	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, text("麦克风", "Input device")).FontSize(13)
 			choices := append([]voicecapture.Device{{}}, state.Devices...)
 			if state.Selected.ID != "" && state.Missing {
@@ -81,14 +82,14 @@ func voiceInputDeviceStateView(c *ui.Context, state voiceinput.MicrophoneState, 
 			}
 		})
 		if state.Active && !state.Missing && !state.Loading && state.Error == "" {
-			ui.Row(c).Gap(3).Label(text("麦克风输入电平", "Microphone input level")).Children(func() {
+			ui.Row(c).Gap(design.Sp(0.75)).Label(text("麦克风输入电平", "Microphone input level")).Children(func() {
 				bars := int(math.Ceil(state.Level * 8))
 				for i := 0; i < 8; i++ {
 					color := c.Theme().Border
 					if i < bars {
 						color = c.Theme().Accent
 					}
-					ui.Box(c).Width(8).Height(12).Radius(2).Background(color)
+					ui.Box(c).Width(8).Height(12).Radius(design.RadiusXS).Background(color)
 				}
 			})
 			if schedule != nil {

@@ -28,7 +28,7 @@ func modelWell(c *ui.Context) ui.Color {
 		fill, _ := settingsGlassInnerCard(t.IsDark())
 		return fill
 	}
-	base := ui.RGB(255, 255, 255)
+	base := design.SettingsLightSurface
 	if c.Theme().Dark {
 		base = theme.Color(modelColors(c).Field)
 	}
@@ -44,13 +44,13 @@ func modelRowCard(c *ui.Context, key string, content func()) {
 		borderW = design.BorderWidth / 2
 		fill, borderC = settingsGlassInnerCard(t.IsDark())
 	}
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Padding(12, 16).Gap(8).Radius(12).
+	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Radius(design.SettingsRadiusCard).
 		Border(borderW, borderC).Background(fill).Children(content)
 }
 
 func modelSetupCard(c *ui.Context, key string, content func()) {
 	t := tk(c)
-	card := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Padding(16).Gap(16).Radius(12)
+	card := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Padding(design.Sp(4)).Gap(design.Sp(4)).Radius(design.SettingsRadiusCard)
 	if settingsGlassActive(t) {
 		fill, borderC := settingsGlassInnerCard(t.IsDark())
 		card.Border(design.BorderWidth/2, borderC).Background(fill)
@@ -122,7 +122,7 @@ func modelDisclosure(c *ui.Context, key, title string, body func()) {
 		}
 		if *open {
 			ui.Box(c).FillWidth().Height(12)
-			ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(body)
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(body)
 		}
 	})
 }

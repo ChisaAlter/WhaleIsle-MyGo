@@ -56,11 +56,11 @@ func mcpPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	a := m.MCP
-	ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
 			ui.Text(c, providerCopy("管理本机 MCP 服务器。受管条目保存在应用数据目录的 mcp-servers.yaml；HTTP 服务器可在本页登录，之后就能在对话里使用它的工具。组成配置条目只读。", "Manage the MCP servers on this machine. Managed entries are saved in mcp-servers.yaml in the app data directory. Sign in on an HTTP server here to use its tools in conversations. Composition entries are read-only.")).FillWidth().FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(22)).TextColor(muted)
 		})
-		ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Shrink(0).AlignItems(ui.Center).Children(func() {
 			addLabel := mcpCatalogText("添加服务器", "Add MCP server")
 			if mcpHeaderIconButton(c, addLabel, "plus", a.Busy || a.OnAdd == nil && a.OnEdit == nil) {
 				if a.OnAdd != nil {
@@ -265,15 +265,15 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 	if title == "" {
 		title = r.ID
 	}
-	row := ui.Column(c.Key("mcp-server/"+r.ID)).FillWidth().MinWidth(0).Gap(6).Padding(10, 0)
+	row := ui.Column(c.Key("mcp-server/"+r.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), 0)
 	details := ui.Local(row, "details", func() bool { return false })
 	row.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(12).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Wrap().AlignItems(ui.Center).Children(func() {
 			// The row's own line is the disclosure target when a catalog can
 			// describe the server: a click, Enter or Space opens what it reports.
 			heading := func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
 						ui.Text(c, title).FontSize(fonttheme.InterfaceSize(14)).FontWeight(design.WeightMedium).TextColor(fg)
 					})
 					detail := mcpRowDetail(r)
@@ -359,7 +359,7 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 			if *details {
 				// The dead helpers' home: what the last test said, the inspect
 				// toggle and the registered tools, opened from the row itself.
-				ui.Column(c).FillWidth().MinWidth(0).Gap(4).Padding(0, 0, 4, 0).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(0, 0, design.Sp(1), 0).Children(func() {
 					mcpCatalogDetails(c, a.Catalog, r.ID, fg, muted)
 				})
 			}
@@ -375,8 +375,8 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 // mcpEmptyCard is the dashed placeholder the installed build shows before the
 // first server: a 1px dashed muted outline, radius 8, two centered lines.
 func mcpEmptyCard(c *ui.Context, message string, muted ui.Color) {
-	ui.Column(c.Key("mcp-empty")).FillWidth().MinWidth(0).MinHeight(72).Padding(24, 16).
-		Radius(12).Border(.667, ui.RGBA(muted.R, muted.G, muted.B, .3)).BorderStyle(ui.BorderDashed).
+	ui.Column(c.Key("mcp-empty")).FillWidth().MinWidth(0).MinHeight(72).Padding(design.Sp(6), design.Sp(4)).
+		Radius(design.SettingsRadiusCard).Border(.667, muted.Alpha(.3)).BorderStyle(ui.BorderDashed).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Text(c, message).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(22)).TextColor(muted)
 	})

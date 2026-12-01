@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // PluginSettingsTab is a settings.plugins.tab contribution. Render receives
@@ -28,7 +29,7 @@ func pluginSettingsTabs(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 	if len(tabs) == 0 {
 		return
 	}
-	root := ui.Column(c.Key("settings-plugin-tabs")).FillWidth().MinWidth(0).Gap(12)
+	root := ui.Column(c.Key("settings-plugin-tabs")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	selected := ui.Local(root, "selected", func() string { return tabs[0].ID })
 	visited := ui.Local(root, "visited", func() map[string]bool { return map[string]bool{} })
 	found := false
@@ -41,7 +42,7 @@ func pluginSettingsTabs(c *ui.Context, a *PluginsAccess, fg, muted ui.Color) {
 	(*visited)[*selected] = true
 	root.Children(func() {
 		if len(tabs) > 1 {
-			ui.Row(c).FillWidth().Wrap().Gap(8).Role(ui.RoleTabList).Label(pluginsText("插件设置页签", "Plugin settings tabs")).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Role(ui.RoleTabList).Label(pluginsText("插件设置页签", "Plugin settings tabs")).Children(func() {
 				for _, tab := range tabs {
 					active := tab.ID == *selected
 					button := kChoiceButton(c.Key("plugin-settings-tab/"+tab.ID), tab.Label, active, false).Role(ui.RoleTab)

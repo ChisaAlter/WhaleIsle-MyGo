@@ -8,6 +8,7 @@ import (
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 func hydrateBackgroundDraft(p *wallpapers.Preferences) {
@@ -102,7 +103,7 @@ func backgroundEffectPreference(c *ui.Context, g *WallpaperEditor, fg, muted ui.
 	bodyDialogFooter(c, open, providerCopy("背景特效设置", "Background effect settings"), func() {
 		preview := draft.Clone()
 		preview.Effect, preview.EffectExplicit = "gradient", true
-		ui.Box(c).FillWidth().Height(160).Radius(12).Clip().Draw(g.backgroundPreview.Draw(preview, c.Preferences().ReduceMotion))
+		ui.Box(c).FillWidth().Height(160).Radius(design.SettingsRadiusCard).Clip().Draw(g.backgroundPreview.Draw(preview, c.Preferences().ReduceMotion))
 		bodyPreferenceRow(c, "background-preset", providerCopy("配色方案", "Color preset"), "", fg, muted, func() {
 			if appearanceChoiceCards(c, "background-preset-cards", &draft.Preset, appearancePresetChoices(false), func(id string) []string {
 				return backgroundPresetSwatches(id, draft.Colors, c.Theme().Dark)

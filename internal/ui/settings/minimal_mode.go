@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/renderpolicy"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -67,12 +68,12 @@ func minimalModePane(c *ui.Context, m *MinimalModeAccess, fg, muted ui.Color) {
 	if m == nil || m.Enabled == nil {
 		return
 	}
-	block := ui.Column(c.Key("appearance-minimal-mode")).FillWidth().MinWidth(0).Gap(12)
+	block := ui.Column(c.Key("appearance-minimal-mode")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	settingsSearchTarget(c, "appearance-minimal-mode", providerCopy("极简模式", "Minimal mode"), block)
 	failure := ui.Local(block, "error", func() settingsRefusal { return settingsRefusal{} })
 	block.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
 				ui.Text(c, providerCopy("极简模式", "Minimal mode")).FillWidth().FontSize(theme.InterfaceSize(16)).FixedLineHeight(theme.InterfaceSize(24)).FontWeight(500).TextColor(fg)
 				ui.Text(c, minimalModeDescription()).FillWidth().FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted)
 			})

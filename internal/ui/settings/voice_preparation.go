@@ -13,6 +13,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 func voiceText(zh, en string) string {
@@ -22,7 +23,7 @@ func voiceText(zh, en string) string {
 type voiceSelectOption struct{ ID, Label string }
 
 func voicePreferenceSelect(c *ui.Context, key, label, current string, options []voiceSelectOption, disabled bool, pick func(string)) {
-	root := ui.Row(c.Key(key)).FillWidth().Gap(8).AlignItems(ui.Center)
+	root := ui.Row(c.Key(key)).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center)
 	choice := ui.Local(root, "value", func() voiceDeviceChoice { return voiceDeviceChoice{Source: current, Value: current} })
 	if choice.Source != current {
 		choice.Source, choice.Value = current, current
@@ -56,7 +57,7 @@ func VoicePreparationView(c *ui.Context, store *session.Store, microphone *voice
 		return
 	}
 	owner, state := store.BindSpeechSettings()
-	ui.Column(c.Key("voice-preparation:" + owner.Key())).FillWidth().Gap(12).Children(func() {
+	ui.Column(c.Key("voice-preparation:" + owner.Key())).FillWidth().Gap(design.Sp(3)).Children(func() {
 		for _, failure := range []struct {
 			id, raw, message, dismiss string
 		}{
@@ -175,7 +176,7 @@ func voicePreparationCard(c *ui.Context, id, name, location string, raw json.Raw
 		ui.Text(c, voiceText("无法读取语音准备状态", "Could not read speech preparation state"))
 		return
 	}
-	root := ui.Column(c.Key("speech-provider:"+id)).FillWidth().Gap(8).Padding(12).Border(1, c.Theme().Border).Radius(8)
+	root := ui.Column(c.Key("speech-provider:"+id)).FillWidth().Gap(design.Sp(2)).Padding(design.Sp(3)).Border(1, c.Theme().Border).Radius(design.RadiusMD)
 	expanded := ui.Local(root, "steps", func() bool { return false })
 	source := ui.Local(root, "source", func() string {
 		if len(sources) == 1 {
@@ -228,7 +229,7 @@ func voicePreparationCard(c *ui.Context, id, name, location string, raw json.Raw
 			}
 		}
 		if state.Phase == "failed" && failure != "" && *dismissed != failure {
-			ui.Row(c).FillWidth().Gap(6).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, failure).Grow(1).MinWidth(0).FontSize(12).TextColor(c.Theme().Danger).Selectable()
 				if kGhost(c, voiceText("关闭提示", "Dismiss"), false).Clicked() {
 					*dismissed = failure
@@ -259,7 +260,7 @@ func voicePreparationCard(c *ui.Context, id, name, location string, raw json.Raw
 			metric = fmt.Sprintf(voiceText("已等待 %.0f 秒", "Waiting %.0f seconds"), math.Max(0, float64(time.Now().UnixMilli())-*startedAt)/1000)
 			c.After(time.Second)
 		}
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 			if len(state.Steps) > 0 {
 				arrow := "▸ "
 				if *expanded {
@@ -305,7 +306,7 @@ func voicePreparationCard(c *ui.Context, id, name, location string, raw json.Raw
 				ui.Text(c, voiceText("仅从所选源下载；已下载并通过校验的文件会复用。", "Download only from the selected source; verified files are reused.")).FontSize(11)
 			}
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if canPrepare && kPrimary(c, voiceText("准备或重试准备", "Prepare or retry preparation"), !connected || submitting).Clicked() {
 				*dismissed = ""
 				owner.Prepare(id, selectedSource)

@@ -18,28 +18,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var effectTypingPalettes = map[string][3]string{
-	"ocean":  {"#7dd3fc", "#38bdf8", "#0284c7"},
-	"sunset": {"#fdba74", "#fb923c", "#ea580c"},
-	"candy":  {"#f9a8d4", "#ec4899", "#db2777"},
-	"forest": {"#86efac", "#34d399", "#059669"},
-	"violet": {"#c4b5fd", "#8b5cf6", "#7c3aed"},
-	"ember":  {"#fcd34d", "#f59e0b", "#d97706"},
-}
-
-var effectBeamPalettes = map[string][]string{
-	"legacy":  {"#ff3264", "#288cff", "#32c850", "#1eb9aa", "#6446ff", "#ff7828", "#f032b4"},
-	"warm":    {"#ff4d6d", "#ff8c42", "#ffd166", "#ef476f", "#ff4d6d"},
-	"aurora":  {"#42e8c8", "#3f8cff", "#8a5cf6", "#e45bff", "#42e8c8"},
-	"rose":    {"#ff4f81", "#ff79c6", "#c77dff", "#7b61ff", "#ff4f81"},
-	"glacier": {"#d9f7ff", "#6edff6", "#328bff", "#5b6dff", "#d9f7ff"},
-	"cyber":   {"#00f0ff", "#00ff8f", "#b6ff00", "#ffed00", "#00f0ff"},
-	"sunset":  {"#ff5f6d", "#ffc371", "#ff9a8b", "#ff6a88", "#ff5f6d"},
-	"cyan":    {"#31d7ff", "#1eb9aa", "#64a8ff", "#31d7ff"},
-}
-
 func effectTypingColorScheme(id string) [3]string {
-	return effectTypingPalettes[id]
+	return design.SettingsTypingPalette(id)
 }
 
 func effectBeamPaletteColors(raw json.RawMessage) []string {
@@ -54,10 +34,11 @@ func effectBeamPaletteColors(raw json.RawMessage) []string {
 	if parsed.Palette.Kind == "custom" && len(parsed.Palette.Colors) >= 2 && len(parsed.Palette.Colors) <= 6 {
 		return append([]string(nil), parsed.Palette.Colors...)
 	}
-	if colors, ok := effectBeamPalettes[parsed.Palette.ID]; ok {
-		return append([]string(nil), colors...)
+	if colors, ok := design.SettingsBeamPalette(parsed.Palette.ID); ok {
+		return colors
 	}
-	return append([]string(nil), effectBeamPalettes["legacy"]...)
+	legacy, _ := design.SettingsBeamPalette("legacy")
+	return legacy
 }
 
 func settingsEffectPreview(c *ui.Context, style json.RawMessage, typing bool) {
@@ -81,7 +62,7 @@ type effectDraft struct {
 }
 
 func typingCustomSeed(style map[string]any) [3]string {
-	colors := [3]string{"#e2e8f0", "#60a5fa", "#64748b"}
+	colors := design.SettingsTypingCustomDefault
 	switch effectValue(style, "colors.kind") {
 	case "preset":
 		id, _ := effectValue(style, "colors.id").(string)
@@ -400,7 +381,7 @@ func bodyEffectPreference(c *ui.Context, a *BodySettingsAccess, typing bool, fg,
 				hint = providerCopy("键入字符时在输入框播放短暂回显，可替换光标样式。", "Echo typed characters in the composer, with an optional custom caret.")
 			}
 			bodyPreferenceRow(c, "effect-row-"+enabledKey, title, minimalOverrideHint(hint), fg, muted, func() {
-				ui.Row(c).Wrap().Gap(8).Justify(ui.End).Children(func() {
+				ui.Row(c).Wrap().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 					checked := enabled == "true"
 					if settingsPreferenceSwitch(c, &checked, settingsSwitchInput).Label(title).Disabled(bodyHostFieldDisabled(a, "ui-conversation", enabledKey)).Changed() {
 						clearToggleFailure()
@@ -727,7 +708,7 @@ func renderEffectControls(c *ui.Context, d *effectDraft, typing, blocked bool, f
 			})
 		}
 		if kButtonDisabled(c, providerCopy("添加颜色", "Add color"), blocked || len(colors) >= 6).AlignSelf(ui.Start).Clicked() {
-			effectSet(d.Style, "palette.colors", append(colors, "#ffffff"))
+			effectSet(d.Style, "palette.colors", append(colors, design.SettingsBeamDefaultAddHex))
 			d.Style["mode"] = "custom"
 		}
 	}

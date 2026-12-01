@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
@@ -105,7 +106,7 @@ func dataLocationRow(c *ui.Context, d *DataLocationAccess, fg, muted ui.Color) {
 		// a location. Change and reset would write a record the next launch
 		// ignores, so they are refused rather than shown disabled.
 		editable := !d.ReadOnly
-		ui.Row(c).Wrap().Gap(8).Children(func() {
+		ui.Row(c).Wrap().Gap(design.Sp(2)).Children(func() {
 			if editable {
 				if button(c, i18n.T(i18n.KeyDataLocationChange), d.OnChange != nil) {
 					d.OnChange()

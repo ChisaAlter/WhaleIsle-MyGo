@@ -71,7 +71,7 @@ func agentPresetsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	}
 	// The 0.3.13 section is a 12 DIP column: an 18/600 title, a 13 DIP intro and
 	// the card groups.
-	ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 		acpSettings(c, a.ACP, fg, muted)
 		if a.ACP != nil {
 			ui.Text(c, i18n.T(KeyPass4PresetsTitle)).FontSize(fonttheme.InterfaceSize(18)).FixedLineHeight(fonttheme.InterfaceSize(24)).FontWeight(600).TextColor(fg)
@@ -115,7 +115,7 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 	secondary := fonttheme.Color(colors.Secondary)
 	selectorFill := fonttheme.Color(colors.SelectorFill)
 	cardBorder := fonttheme.Color(colors.BorderL4)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 		for _, builtIn := range []bool{true, false} {
 			title := i18n.T(KeyPass4Custom)
 			if builtIn {
@@ -123,9 +123,9 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 			}
 			// A group is a 10 DIP column under a 12/600 tracked head; the custom
 			// group sits 20 DIP further down.
-			group := ui.Column(c.Key("preset-group/" + title)).FillWidth().MinWidth(0).Gap(10)
+			group := ui.Column(c.Key("preset-group/" + title)).FillWidth().MinWidth(0).Gap(design.Sp(2.5))
 			if !builtIn {
-				group = group.Padding(20, 0, 0, 0)
+				group = group.Padding(design.Sp(5), 0, 0, 0)
 			}
 			group.Children(func() {
 				ui.Text(c, title).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(16)).FontWeight(design.WeightMedium).LetterSpacing(.72).TextColor(muted)
@@ -137,7 +137,7 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 					visibleRows = append(visibleRows, row)
 				}
 				if len(visibleRows) > 0 {
-					grid := ui.Grid(c.Key("preset-grid/" + title)).FillWidth().MinWidth(0).Gap(12)
+					grid := ui.Grid(c.Key("preset-grid/" + title)).FillWidth().MinWidth(0).Gap(design.Sp(3))
 					width := grid.Bounds().W
 					grid.Draw(func(_ *ui.Painter, bounds ui.Rect) {
 						if bounds.W != width {
@@ -171,7 +171,7 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 							// main measures its full natural height during outer-grid row
 							// sizing AND stretches to fill extra height so the divider and
 							// footer stay strictly bottom-aligned across every card.
-							card := ui.Grid(c.Key("preset-row/"+row.ID)).Columns(1).RowTracks(ui.Fr(1), ui.FitContent(), ui.FitContent()).MinWidth(0).Gap(0).Radius(20)
+							card := ui.Grid(c.Key("preset-row/"+row.ID)).Columns(1).RowTracks(ui.Fr(1), ui.FitContent(), ui.FitContent()).MinWidth(0).Gap(0).Radius(design.SettingsRadiusPanel)
 							if active {
 								card = card.Border(.667, fonttheme.Color(colors.Muted)).Background(selectorFill)
 							} else {
@@ -180,9 +180,9 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 							card.Children(func() {
 								main := ui.ButtonBase(c).Label(providerCopy("设为新任务默认", "Set as new task default")+" · "+label).FillWidth().MinWidth(0).AlignItems(ui.Start).Padding(design.Sp(3.5), design.Sp(4), design.Sp(3), design.Sp(4)).Cursor(ui.CursorPointer).Disabled(a.Selected == nil || !roster.Loaded || !roster.Writable || roster.Busy || row.Hidden || row.Broken != "")
 								main.Children(func() {
-									ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
-										ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
-											ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
+										ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Start).Children(func() {
+											ui.Row(c).Grow(1).MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 												ui.Text(c, agentPresetCardName(row)).MinWidth(0).SingleLine().Tooltip(label).FontSize(fonttheme.InterfaceSize(15)).FixedLineHeight(fonttheme.InterfaceSize(21)).FontWeight(design.WeightMedium).TextColor(fg)
 												badge := i18n.T(KeyPass4Custom)
 												if row.BuiltIn {
@@ -191,7 +191,7 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 												if active {
 													badge = i18n.T(KeyPass4TaskDefault)
 												}
-												chip := ui.Row(c).Padding(1, 8).Radius(10).AlignItems(ui.Center).Shrink(0)
+												chip := ui.Row(c).Padding(design.Sp(0.25), design.Sp(2)).Radius(design.RadiusLG).AlignItems(ui.Center).Shrink(0)
 												ink := muted
 												if active {
 													chip = chip.Border(.667, ui.Transparent).Background(fg)
@@ -216,7 +216,7 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 								})
 								readerClicked := false
 								ui.Box(c).FillWidth().Height(.667).Background(fonttheme.Color(colors.Border))
-								ui.Row(c).FillWidth().MinWidth(0).Gap(2).Padding(6, 10).AlignItems(ui.Center).Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Padding(design.Sp(1.5), design.Sp(2.5)).AlignItems(ui.Center).Children(func() {
 									ui.Box(c).Grow(1).MinWidth(0).Children(func() { agentPresetGuidePane(c, row, fg, muted) })
 									if a.Reader != nil && agentPresetViewAction(c, a.Reader, label, !roster.Loaded || a.Reader.State.Busy || a.Reader.OnSelect == nil) && a.Reader.OnSelect != nil {
 										readerClicked = true

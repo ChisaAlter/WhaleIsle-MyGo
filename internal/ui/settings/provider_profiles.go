@@ -35,7 +35,7 @@ func providerProfilesPane(c *ui.Context, a *ProviderProfilesAccess, fg, muted ui
 				ui.Text(c, providerCopy("没有可删除的页面管理凭证；仅移除此档案。", "No removable page-managed credential; only this profile will be removed.")).TextColor(muted)
 			}
 		}, func() {
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 				if a.OnConfirm != nil && kDanger(c, providerCopy("确认删除", "Confirm removal"), s.Busy).Clicked() {
 					a.OnConfirm()
 				}

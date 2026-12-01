@@ -11,6 +11,7 @@ import (
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // petWhaleState keeps the page's local editing: the two identity drafts, the
@@ -35,7 +36,7 @@ type petWhaleState struct {
 // Host has not answered yet, so the page shows one loading line instead of
 // controls that would write nowhere.
 func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, fg, muted ui.Color) {
-	anchor := ui.Column(c.Key("pet-whale-section")).FillWidth().MinWidth(0).Gap(4)
+	anchor := ui.Column(c.Key("pet-whale-section")).FillWidth().MinWidth(0).Gap(design.Sp(1))
 	st := ui.Local(anchor, "state", func() petWhaleState { return petWhaleState{} })
 	anchor.Children(func() {
 		cat := a.Whale
@@ -62,7 +63,7 @@ func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, f
 		// more than the shared 180 DIP control column, so this row lays itself out.
 		whaleWideRow(c, "pet-whale-identity", i18n.T(i18n.KeySettingsWhaleIdentity),
 			i18n.T(i18n.KeySettingsWhaleIdentityHint), fg, muted, func() {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 					var name, title ui.Element
 					ui.Box(c).Width(180).Shrink(0).Children(func() {
 						name = kInput(c, &st.Name, coss.InputOptions{
@@ -120,7 +121,7 @@ func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, f
 		modelLabel = strings.Trim(strings.TrimSpace(modelLabel), "/")
 		bodyPreferenceRow(c, "pet-whale-model", i18n.T(i18n.KeySettingsWhaleModel),
 			i18n.T(i18n.KeySettingsWhaleModelHint), fg, muted, func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
 					text := i18n.T(i18n.KeySettingsWhaleFollowDefault)
 					if modelLabel != "" {
 						text = modelLabel
@@ -155,12 +156,12 @@ func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, f
 					})
 					return
 				}
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 					kTextarea(c, &st.PersonaText, coss.TextareaOptions{
 						Label:    i18n.T(i18n.KeySettingsWhalePersona),
 						MaxLines: 10,
 					}).Lines(3, 10)
-					ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.End).Children(func() {
+					ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 						if kGhost(c, i18n.T(i18n.KeySettingsWhaleCancel), false).Clicked() {
 							st.PersonaOpen = false
 						}
@@ -176,7 +177,7 @@ func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, f
 		// 长期记忆: a dialog with save and a second-confirmation clear.
 		bodyPreferenceRow(c, "pet-whale-memory", i18n.T(i18n.KeySettingsWhaleMemory),
 			i18n.T(i18n.KeySettingsWhaleMemoryHint), fg, muted, func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, memorySummary(cat.Memory)).MaxWidth(200).MinWidth(0).SingleLine().
 						MaxLines(1).FontSize(theme.InterfaceSize(13)).TextColor(muted)
 					linkAction(c, i18n.T(i18n.KeySettingsWhaleMemoryOpen), muted, a.OnUpdateWhale != nil, func() {
@@ -199,7 +200,7 @@ func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, f
 					})
 					return
 				}
-				ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
 					if len(cat.Skills) == 0 {
 						ui.Text(c, i18n.T(i18n.KeySettingsWhaleSkillsEmpty)).FillWidth().
 							FontSize(theme.InterfaceSize(12)).TextColor(muted)
@@ -207,7 +208,7 @@ func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, f
 					}
 					for _, skill := range cat.Skills {
 						enabled := skill.Enabled
-						row := ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Padding(4, 0)
+						row := ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Padding(design.Sp(1), 0)
 						row.Children(func() {
 							ui.Text(c, skill.Name).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(13)).TextColor(fg)
 							toggle := kSwitch(c, &enabled, providerCopy("鲸鱼娘技能 · ", "Whale skill ")+skill.Name, a.OnToggleSkill == nil)
@@ -228,7 +229,7 @@ func petWhaleMemoryDialog(c *ui.Context, colors theme.Colors, st *petWhaleState,
 		return
 	}
 	ui.DialogBase(c, &st.MemoryOpen, func(backdrop, panel ui.Element) {
-		chrome.DialogSurface(c, backdrop, panel, colors, 560, 20).Gap(12).
+		chrome.DialogSurface(c, backdrop, panel, colors, 560, 20).Gap(design.Sp(3)).
 			Label(i18n.T(i18n.KeySettingsWhaleMemoryDialog)).
 			Children(func() {
 				ui.Text(c, i18n.T(i18n.KeySettingsWhaleMemoryDialog)).FontSize(theme.InterfaceSize(16)).Bold().TextColor(fg)
@@ -241,7 +242,7 @@ func petWhaleMemoryDialog(c *ui.Context, colors theme.Colors, st *petWhaleState,
 					ui.Text(c, i18n.T(i18n.KeySettingsWhaleMemoryClearConfirm)).FontSize(theme.InterfaceSize(12)).
 						TextColor(chrome.Color(colors.Danger))
 				}
-				ui.Row(c).FillWidth().Wrap().Gap(8).Justify(ui.End).Children(func() {
+				ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 					var clearBtn ui.Element
 					if st.MemoryClear {
 						clearBtn = kDanger(c, i18n.T(i18n.KeySettingsWhaleMemoryClearConfirmAct), a.OnClearMemory == nil)
@@ -315,17 +316,17 @@ func skillsSummary(skills []whale.Skill) string {
 // whaleWideRow is a preference row whose controls keep their natural width, for
 // the identity pair that does not fit the shared 180 DIP column.
 func whaleWideRow(c *ui.Context, key, title, hint string, fg, muted ui.Color, controls func()) {
-	row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).MinHeight(64).Gap(24).Padding(16, 0).AlignItems(ui.Center)
+	row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).MinHeight(64).Gap(design.Sp(6)).Padding(design.Sp(4), 0).AlignItems(ui.Center)
 	row.Draw(func(p *ui.Painter, bounds ui.Rect) {
-		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: .5}, ui.RGBA(muted.R, muted.G, muted.B, .25), 0)
+		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: .5}, muted.Alpha(.25), 0)
 	})
 	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
 			ui.Text(c, title).FillWidth().FontSize(theme.InterfaceSize(14)).TextColor(fg)
 			if hint != "" {
 				ui.Text(c, hint).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted)
 			}
 		})
-		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(controls)
+		ui.Row(c).Shrink(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(controls)
 	})
 }

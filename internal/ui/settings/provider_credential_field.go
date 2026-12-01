@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // providerCredentialField is the editor card's key row, as in the reference: the
@@ -39,7 +40,7 @@ func providerCredentialField(c *ui.Context, a *ReferencedCredentialsAccess, name
 				placeholder = i18n.T(i18n.KeySettingsModelsAPIKeyPlaceholder)
 			}
 		}
-		ui.Column(c.Key("provider-key/" + row.ID)).FillWidth().MinWidth(0).Gap(8).Children(func() {
+		ui.Column(c.Key("provider-key/" + row.ID)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 			modelLabelWithHelp(c, "provider-key/"+row.ID, i18n.T(i18n.KeySettingsModelsAPIKey), help)
 			if apiKeyInput(c, row.ID, &value, placeholder, s.Busy || a.locked || !row.Known || !row.Writable || s.ClearPending) && a.OnEdit != nil {
 				a.OnEdit(s.Ticket, value)

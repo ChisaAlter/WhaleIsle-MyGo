@@ -29,12 +29,12 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 	}
 	// Installed ThemeLibrary / AppearanceSection.module.css: the library is
 	// one 12px-spaced group. A pane's row spacing must not also enter the grid.
-	library := ui.Column(c.Key("theme-library")).FillWidth().MinWidth(0).Gap(12)
+	library := ui.Column(c.Key("theme-library")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	settingsSearchTarget(c, "theme-library", providerCopy("主题", "Theme"), library)
 	library.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(12).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(3)).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, providerCopy("主题", "Themes")).Shrink(0).SingleLine().FontSize(theme.InterfaceSize(16)).FixedLineHeight(theme.InterfaceSize(24)).FontWeight(500).TextColor(fg)
-			ui.Row(c).Shrink(0).Wrap().Gap(8).Children(func() {
+			ui.Row(c).Shrink(0).Wrap().Gap(design.Sp(2)).Children(func() {
 				if widgets.Button(c, colors, providerCopy("创建主题", "Create theme"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonMedium, Disabled: e.OnSave == nil}).Clicked() {
 					e.StartFamily(e.Saved.DuplicateFamily(e.Saved.Family(e.Saved.Dark)))
 				}
@@ -67,7 +67,7 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 			gridWrap.Memo(themeGridMemoKey(c, e, colors, columns, families))
 		}
 		gridWrap.Children(func() {
-			grid := ui.Grid(c.Key("theme-grid")).FillWidth().MinWidth(0).Gap(14)
+			grid := ui.Grid(c.Key("theme-grid")).FillWidth().MinWidth(0).Gap(design.Sp(3.5))
 			grid.Columns(columns).Children(func() {
 				for _, f := range families {
 					family := f
@@ -78,7 +78,7 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 					card := ui.Column(c.Key("theme-card-"+family.ID)).Label("Theme card "+family.LocalizedName()).MinWidth(0).Gap(0).Radius(radius).Clip().Border(.5, border).Background(themeLibrarySurface(colors, c.Theme().Dark))
 					hovered := card.Hovered()
 					if hovered {
-						card.BorderColor(chrome.Color(colors.Border)).Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, .08))
+						card.BorderColor(chrome.Color(colors.Border)).Shadow(0, 6, 20, 0, design.SettingsThemeCardHoverShadow)
 					}
 					actionsVisible := hovered || card.FocusWithin()
 					card.Children(func() {
@@ -90,10 +90,10 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 								e.SelectThemeHalf(true, family.ID)
 							})
 						})
-						ui.Row(c.Key("theme-foot-"+family.ID)).Label("Theme footer "+family.LocalizedName()).FillWidth().MinWidth(0).MinHeight(54.5).Wrap().Gap(8).Padding(19, 12, 8, 12).AlignItems(ui.Center).
+						ui.Row(c.Key("theme-foot-"+family.ID)).Label("Theme footer "+family.LocalizedName()).FillWidth().MinWidth(0).MinHeight(54.5).Wrap().Gap(design.Sp(2)).Padding(design.Sp(4.75), design.Sp(3), design.Sp(2), design.Sp(3)).AlignItems(ui.Center).
 							BorderWidth(.5, 0, 0, 0).BorderColor(border).Children(func() {
 							ui.Text(c, family.LocalizedName()).Grow(1).MinWidth(0).SingleLine().Tooltip(family.LocalizedName()).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(fg)
-							actions := ui.Row(c).Gap(2)
+							actions := ui.Row(c).Gap(design.Sp(0.5))
 							if !actionsVisible {
 								actions.Opacity(0)
 							}
@@ -204,8 +204,8 @@ func themeLibraryBrand(colors theme.Colors, dark bool) ui.Color {
 func themeLibrarySurface(colors theme.Colors, dark bool) ui.Color {
 	// The default native Field has historically represented module-platform;
 	// ThemeLibrary explicitly asks for bg-layer-1, which is white in light mode.
-	if !dark && colors.Field == "#f5f6f7" {
-		return ui.RGB(255, 255, 255)
+	if !dark && colors.Field == design.SettingsDefaultLightFieldHex {
+		return design.SettingsLightSurface
 	}
 	return chrome.Color(colors.Field)
 }
@@ -242,7 +242,7 @@ func themePreviewSelectionColors(brand, bg, ink, seedAccent ui.Color) (badgeBg, 
 			badgeBg = ink
 		}
 	}
-	checkInk = ui.RGB(255, 255, 255)
+	checkInk = design.SettingsCheckmarkLight
 	if themeColorLuma(badgeBg) > 155 {
 		if themeColorLuma(bg) < themeColorLuma(ink) {
 			checkInk = bg
@@ -262,7 +262,7 @@ func themePreviewHalf(c *ui.Context, family theme.Family, seed theme.Seed, schem
 	brand := themeLibraryBrand(colors, c.Theme().Dark)
 	badgeBg, checkInk := themePreviewSelectionColors(brand, bg, ink, seedAccent)
 	root := ui.ButtonBase(c.Key("theme-half-"+family.ID+"-"+scheme)).Label(family.LocalizedName()+" "+scheme).
-		Basis(0).Grow(1).MinWidth(0).Height(88).Padding(10, 12).BorderWidth(0).
+		Basis(0).Grow(1).MinWidth(0).Height(88).Padding(design.Sp(2.5), design.Sp(3)).BorderWidth(0).
 		Selected(current).Background(bg).TextColor(ink).
 		AlignItems(ui.Stretch).FocusRing(false).Disabled(disabled)
 	if scheme == "light" {
@@ -274,27 +274,27 @@ func themePreviewHalf(c *ui.Context, family theme.Family, seed theme.Seed, schem
 		root.Opacity(.4)
 	}
 	root.Children(func() {
-		ui.Column(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Box(c).Label("Theme accent "+family.LocalizedName()+" "+scheme).Size(16, 16).Shrink(0).Radius(8).
-					Background(seedAccent).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, .18))
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Box(c).Size(44, 5).Shrink(0).Radius(3).Background(ink.Alpha(.45))
-					ui.Box(c).Size(28, 5).Shrink(0).Radius(3).Background(ink.Alpha(.25))
+		ui.Column(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Justify(ui.SpaceBetween).Gap(design.Sp(2)).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
+				ui.Box(c).Label("Theme accent "+family.LocalizedName()+" "+scheme).Size(16, 16).Shrink(0).Radius(design.RadiusMD).
+					Background(seedAccent).Shadow(0, 1, 3, 0, design.SettingsThemeSwatchShadow)
+				ui.Column(c).Gap(design.Sp(1)).Children(func() {
+					ui.Box(c).Size(44, 5).Shrink(0).Radius(design.SettingsRadiusSwatchBar).Background(ink.Alpha(.45))
+					ui.Box(c).Size(28, 5).Shrink(0).Radius(design.SettingsRadiusSwatchBar).Background(ink.Alpha(.25))
 				})
 			})
 			switchText := providerCopy(map[string]string{"light": "浅色", "dark": "深色"}[scheme], map[string]string{"light": "Light", "dark": "Dark"}[scheme])
-			ui.Row(c).MinWidth(0).Gap(6).AlignItems(ui.Center).Opacity(.75).Children(func() {
+			ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Opacity(.75).Children(func() {
 				ui.Text(c, switchText).SingleLine().FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(11)).TextColor(ink)
 				if (scheme == "dark") == c.Theme().Dark {
 					ui.Text(c, providerCopy("当前模式", "Current mode")).Label("Theme current mode "+family.LocalizedName()+" "+scheme).
-						SingleLine().Padding(1, 5).Border(0.5, ink.Alpha(0.42)).Radius(999).FontSize(theme.InterfaceSize(10)).
+						SingleLine().Padding(design.Sp(0.25), design.Sp(1.25)).Border(0.5, ink.Alpha(0.42)).Radius(design.RadiusFull).FontSize(theme.InterfaceSize(10)).
 						FixedLineHeight(theme.InterfaceSize(14)).TextColor(ink).Opacity(.85)
 				}
 			})
 		})
 		if current {
-			ui.Box(c).Absolute().Top(6).Right(6).Size(16, 16).Radius(8).Background(badgeBg).Center().PassThrough().Children(func() {
+			ui.Box(c).Absolute().Top(6).Right(6).Size(16, 16).Radius(design.RadiusMD).Background(badgeBg).Center().PassThrough().Children(func() {
 				ui.Text(c, "✓").FontSize(theme.InterfaceSize(10)).FixedLineHeight(theme.InterfaceSize(10)).TextColor(checkInk)
 			})
 			ring := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Border(2, badgeBg).PassThrough()
@@ -324,7 +324,7 @@ func themeCustomEditor(c *ui.Context, e *theme.Editor, fg, muted ui.Color) {
 	if e.Selected == "" {
 		return
 	}
-	ui.Column(c.Key("custom-theme-editor")).FillWidth().Gap(8).Children(func() {
+	ui.Column(c.Key("custom-theme-editor")).FillWidth().Gap(design.Sp(2)).Children(func() {
 		for i := range e.Draft.Custom {
 			f := &e.Draft.Custom[i]
 			if f.ID != e.Selected {
@@ -435,8 +435,8 @@ func generalFontRow(c *ui.Context, key, title, hint string, fg, muted ui.Color, 
 	row := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(0)
 	settingsSearchTarget(c, key, title, row)
 	row.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Padding(16, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Padding(0, 48, 0, 0).Gap(4).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(4), 0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Padding(0, design.Sp(12), 0, 0).Gap(design.Sp(1)).Children(func() {
 				ui.Text(c, title).FillWidth().FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(fg)
 				ui.Text(c, hint).FillWidth().FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted)
 			})
@@ -448,12 +448,12 @@ func generalFontRow(c *ui.Context, key, title, hint string, fg, muted ui.Color, 
 
 func generalFontSizeRow(c *ui.Context, e *theme.Editor, role, title, hint string, value, lo, hi float32, open *bool, fg, muted ui.Color) {
 	generalFontRow(c, "general-size-"+role, title, hint, fg, muted, func() {
-		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Shrink(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			pill := chrome.FrostSurface(ui.Row(c).Width(88).Height(36), theme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, 12).Center()
 			pill.Children(func() {
 				ui.Text(c, fmt.Sprintf("%.0f", value)).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).FontFeatures("tnum").TextColor(fg)
 				ui.Text(c, " px").FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(muted)
-				arrows := ui.Column(c).Absolute().Right(6).Top(5).Gap(2)
+				arrows := ui.Column(c).Absolute().Right(6).Top(5).Gap(design.Sp(0.5))
 				if !pill.Hovered() && !pill.FocusWithin() {
 					arrows.Opacity(0)
 				}
@@ -554,7 +554,7 @@ func generalFontFamilyRow(c *ui.Context, e *theme.Editor, role, title, hint, sav
 // typographyField is one AppearanceSection .field: a muted 14 DIP label, the
 // control, then an optional hint, stacked across the block's width.
 func typographyField(c *ui.Context, key, label, hint string, muted ui.Color, control func()) {
-	field := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(6)
+	field := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 	settingsSearchTarget(c, key, label, field)
 	field.Children(func() {
 		ui.Text(c, label).FillWidth().FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(muted)
@@ -599,14 +599,14 @@ func themeTypographyPane(c *ui.Context, e *theme.Editor, fg, muted ui.Color) {
 	if e == nil {
 		return
 	}
-	block := ui.Column(c.Key("appearance-typography")).FillWidth().MinWidth(0).Gap(12)
+	block := ui.Column(c.Key("appearance-typography")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	settingsSearchTarget(c, "appearance-typography", providerCopy("字体", "Typography"), block)
 	advanced := ui.Local(block, "advanced", func() bool { return false })
 	if settingsSearchReveal(c, "typography-advanced") {
 		*advanced = true
 	}
 	block.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, providerCopy("字体", "Typography")).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(16)).FixedLineHeight(theme.InterfaceSize(24)).FontWeight(500).TextColor(fg)
 			if appearanceGhostButton(c, providerCopy("重置", "Reset"), e.OnSave == nil).Clicked() {
 				e.ResetAppearanceFonts()
@@ -620,7 +620,7 @@ func themeTypographyPane(c *ui.Context, e *theme.Editor, fg, muted ui.Color) {
 			*advanced = !*advanced
 		}
 		if *advanced {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(12).Padding(4, 0, 0, 0).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(1), 0, 0, 0).Children(func() {
 				typographyFontField(c, e, "font-composer", providerCopy("输入框字体", "Composer font"), providerCopy("填写本机已安装的字体名。留空则跟随界面字体。", "Type a font name installed on this computer. Leave empty to follow the interface font."), "composer", &e.Draft.Composer, muted)
 				typographyFontField(c, e, "font-terminal", providerCopy("终端字体", "Terminal font"), providerCopy("填写本机已安装的等宽字体名。留空则跟随等宽字体。", "Type a monospace font name installed on this computer. Leave empty to follow the monospace font."), "terminal", &e.Draft.Terminal, muted)
 			})
