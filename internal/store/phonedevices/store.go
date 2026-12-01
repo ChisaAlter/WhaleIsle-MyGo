@@ -153,8 +153,9 @@ func (s *Store) ForgetLocal(id string) error {
 	defer s.mu.Unlock()
 
 	var next json.RawMessage
-	found := false
 	err := s.updateNamespace(s.dir, Namespace, func(existing json.RawMessage) (json.RawMessage, error) {
+		next = nil
+		found := false
 		if len(bytes.TrimSpace(existing)) == 0 {
 			return nil, ErrDeviceNotFound
 		}

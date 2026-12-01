@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/store/phonedevices"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -62,7 +63,7 @@ func viewConnectionSecurityCard(c *ui.Context, m Model, border ui.Color) {
 			return
 		}
 
-		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, label("本地遗留记录", "Leftover local records")).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
 			ui.Text(c, label(
 				"这些记录来自以前的手机配对，只保存在本机凭据中；它们不是在线会话。忘记记录只删除本机条目，不会断开仍绑定到其他桌面配对服务的手机。",
@@ -84,9 +85,9 @@ func viewPhoneLeftoverRow(c *ui.Context, m Model, device phonedevices.PublicPhon
 	if key == "" {
 		key = fmt.Sprintf("unnamed-%d", index)
 	}
-	ui.Row(c.Key("remote-phone-leftover-"+key)).FillWidth().MinWidth(0).Gap(8).Padding(6, 0).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("remote-phone-leftover-"+key)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(1.5), 0).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 				title := phoneDeviceDisplayName(device, index)
 				ui.Text(c, title).MinWidth(0).SingleLine().Tooltip(title).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
 				if device.Revoked {
@@ -125,13 +126,13 @@ func forgetPhoneRecordConfirm(c *ui.Context, m Model, device phonedevices.Public
 		}
 	}}, func(backdrop, panel ui.Element) {
 		_, height := c.Size()
-		chrome.DialogSurface(c, backdrop, panel, colors, 440, 20).MaxHeight(height - 24).Gap(14).Children(func() {
+		chrome.DialogSurface(c, backdrop, panel, colors, 440, 20).MaxHeight(height - 24).Gap(design.Sp(3.5)).Children(func() {
 			ui.Text(c, label("忘记本机记录？", "Forget local record?")).Bold()
 			ui.Text(c, label(
 				"这只会从本机凭据中删除「"+title+"」的遗留记录；它不会断开手机，也不会吊销其他桌面配对服务里的绑定。",
 				"This only removes the leftover record for \""+title+"\" from this computer's credentials. It does not disconnect the phone and does not revoke a binding in another desktop's pairing service.")).
 				FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 				if coss.Button(c, label("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Clicked() && m.PhoneEditor != nil {
 					m.PhoneEditor.PendingForget = ""
 				}
