@@ -25,10 +25,17 @@ test('staging, packaging and runtime discovery agree on every pinned 0.2.2 runti
   assert.ok(expectedNames.includes('runtime-0.2.2-rc5'));
   assert.ok(expectedNames.includes('runtime-0.2.2-rc2'));
 
+  const runtimePin = JSON.parse(fs.readFileSync(path.join(projectRoot, 'scripts', 'runtime-pin.json'), 'utf8'));
   const packagePs1 = fs.readFileSync(path.join(projectRoot, 'scripts', 'package.ps1'), 'utf8');
   const pathsGo = fs.readFileSync(path.join(projectRoot, 'internal', 'paths', 'paths.go'), 'utf8');
+  assert.match(packagePs1, /runtime-pin\.json/, 'scripts/package.ps1 must read scripts/runtime-pin.json');
+  assert.match(packagePs1, /foreach\s*\(\s*\$name\s+in\s+\$Pin\.stageDirNames\s*\)/, 'scripts/package.ps1 must auto-probe $Pin.stageDirNames');
+  assert.equal(defaultRuntimeDirName(runtimePin.version), runtimePin.stageDirNames[0], 'scripts/runtime-pin.json stageDirNames[0] must match pinned version');
   for (const name of expectedNames) {
-    assert.ok(packagePs1.includes(`'${name}'`), `scripts/package.ps1 must auto-probe ${name}`);
+    assert.ok(
+      Array.isArray(runtimePin.stageDirNames) && runtimePin.stageDirNames.includes(name),
+      `scripts/runtime-pin.json stageDirNames must auto-probe ${name}`,
+    );
     assert.ok(pathsGo.includes(`"${name}"`), `internal/paths/paths.go must auto-probe ${name}`);
   }
 
