@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"context"
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
@@ -53,7 +52,7 @@ func agentPresetsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		reader.focus = ui.Local(ui.Box(c.Key("preset-reader-focus")).Absolute().Size(0, 0).PassThrough(), "focus", func() presetReaderFocus { return presetReaderFocus{} })
 		a.Reader = &reader
 	}
-	snap := a.Manager.Snapshot()
+	snap := a.Manager.View()
 	if a.DisableDeveloperTools {
 		rows := make([]session.ManagedAgentPreset, 0, len(snap.Rows))
 		for _, row := range snap.Rows {
@@ -229,7 +228,7 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 									if a.OnSaveDefault != nil {
 										a.OnSaveDefault(row.ID)
 									} else if a.Manager != nil {
-										go a.Manager.SaveDefault(context.Background(), row.ID)
+										a.Manager.StartSaveDefault(row.ID)
 									}
 									if a.Reader != nil && a.Reader.OnClose != nil {
 										a.Reader.OnClose(a.Reader.State.Ticket)

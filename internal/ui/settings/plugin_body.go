@@ -23,7 +23,7 @@ func NamespaceBody(c *ui.Context, m Model, namespace string) bool {
 	if binding == nil {
 		return false
 	}
-	snap := binding.Snapshot()
+	snap := binding.View()
 	if len(snap.Namespaces) == 0 {
 		return false
 	}

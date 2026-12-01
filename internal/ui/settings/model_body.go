@@ -34,7 +34,7 @@ func modelNamespaceEditor(c *ui.Context, m Model, namespace string, onCancel fun
 	if binding == nil {
 		return false
 	}
-	snap := binding.Snapshot()
+	snap := binding.View()
 	if len(snap.Namespaces) == 0 {
 		return false
 	}
@@ -357,7 +357,7 @@ func providerEnvHint(models *ModelsAccess, namespace string, binding *store.Name
 	}
 	// A typed key would make the warning stale, so only show it while the
 	// credential field is still empty.
-	snap := binding.Snapshot()
+	snap := binding.View()
 	for _, field := range primary {
 		if value := strings.TrimSpace(snap.Drafts[field.Key]); value != "" {
 			return ""

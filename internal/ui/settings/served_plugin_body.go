@@ -46,7 +46,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 	for _, ns := range names {
 		if b := m.Store.BindNamespace(ns); b != nil {
 			bindings = append(bindings, b)
-			states[ns] = b.Snapshot()
+			states[ns] = b.View()
 		}
 	}
 	if len(bindings) == 0 {
@@ -64,7 +64,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 	if key == "web-search" {
 		credential = m.Store.BindWebSearchCredential()
 		if credential != nil {
-			keyState = credential.Snapshot()
+			keyState = credential.View()
 			if !keyState.Known && !keyState.Loading && keyState.Error == "" {
 				credential.Refresh(context.Background())
 			}

@@ -37,7 +37,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 	anchor.Children(func() {
 		busy := *creating || probe.busy || a.ProviderProfiles != nil && a.ProviderProfiles.Snapshot.Busy || m.ReferencedCredentials != nil && m.ReferencedCredentials.Snapshot.Busy
 		for _, b := range *bindings {
-			busy = busy || b.Snapshot().Saving
+			busy = busy || b.View().Saving
 		}
 		if !*open {
 			// Another card took over (an Edit opened): the add draft goes with it.
@@ -93,7 +93,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 			}
 			m.Store.EnsureProviderDirectory(context.Background())
 			directory, loading, _ := m.Store.ConfigurableProviders()
-			snap := m.Store.Snapshot().Value
+			snap := m.Store.Published().Value
 			labels := []string{}
 			targets := map[string]int{}
 			names := map[string]int{}
@@ -143,7 +143,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 					configured.configurationPath = entry.SettingsPath
 					// Materialize only inside this uncommitted card. Host and the main list
 					// remain untouched until its own Apply completes.
-					bs := b.Snapshot()
+					bs := b.View()
 					if len(entry.SettingsPath) > 0 {
 						top := entry.SettingsPath[0]
 						obj := configurationObject(bs.Drafts[top])

@@ -32,6 +32,7 @@ func (s *Store) providerPageLocked() uint64 { return s.providerPage }
 func (s *Store) LeaveProviderForms() {
 	s.mu.Lock()
 	s.providerPage++
+	s.bindingsDirty = true
 	s.unlockPublish()
 }
 
@@ -46,31 +47,31 @@ func (s *Store) BindProviderEditor(namespace, provider string, path []string) *N
 	for _, f := range ns.Fields {
 		d.drafts[f.Key] = ValueDraft(ns.Value, f.Key, f.Kind)
 	}
-	return &NamespaceBinding{store: s, namespace: namespace, generation: s.generation, client: s.client, owner: fmt.Sprintf("%p/%d/%d/%s/%s", s.client, s.generation, d.page, namespace, provider), providerDraft: d}
+	b := &NamespaceBinding{store: s, namespace: namespace, generation: s.generation, client: s.client, owner: fmt.Sprintf("%p/%d/%d/%s/%s", s.client, s.generation, d.page, namespace, provider), providerDraft: d}
+	b.publishProviderLocked()
+	return b
 }
-func (b *NamespaceBinding) providerSnapshot() ViewState {
-	s := b.store
-	s.mu.Lock()
-	defer s.unlockPublish()
+
+func (b *NamespaceBinding) publishProviderLocked() {
 	d := b.providerDraft
-	st := ViewState{SelectedNS: b.namespace, Drafts: map[string]string{}}
-	if !b.currentLocked() {
-		return st
+	if d == nil {
+		return
 	}
 	ns := d.ns
 	ns.DraftRevision, ns.HasDraftRevision = ns.Revision, len(d.dirty) > 0
-	st.ClientReady = s.client != nil
-	st.Loading = s.loading
-	st.Writable = s.writable
-	st.Saving = d.busy
-	st.Err = d.err
-	st.ErrDetail = d.errDetail
-	st.Dirty = len(d.dirty) > 0
-	st.Resets = copyFlags(d.resets)
-	st.Drafts = copyDrafts(d.drafts)
-	st.Namespaces = []Namespace{ns}
-	return st
+	st := cloneBindingViewState(ViewState{
+		SelectedNS: b.namespace,
+		Saving:     d.busy,
+		Err:        d.err,
+		ErrDetail:  d.errDetail,
+		Dirty:      len(d.dirty) > 0,
+		Resets:     d.resets,
+		Drafts:     d.drafts,
+		Namespaces: []Namespace{ns},
+	})
+	b.pub.Store(&st)
 }
+
 func (b *NamespaceBinding) setProviderForm(key, value string) {
 	if !strings.HasPrefix(key, "@") {
 		return
@@ -80,6 +81,7 @@ func (b *NamespaceBinding) setProviderForm(key, value string) {
 	defer s.unlockPublish()
 	if b.currentLocked() {
 		b.providerDraft.drafts[key] = value
+		b.publishProviderLocked()
 	}
 }
 func (b *NamespaceBinding) setProviderDraft(key, value string, reset bool) {
@@ -124,6 +126,7 @@ func (b *NamespaceBinding) setProviderDraft(key, value string, reset bool) {
 			d.drafts[key] = value
 			d.dirty[key] = true
 			d.err, d.errDetail = "", ""
+			b.publishProviderLocked()
 			break
 		}
 	}
@@ -148,6 +151,7 @@ func (b *NamespaceBinding) discardProviderDraft() {
 	for _, f := range ns.Fields {
 		d.drafts[f.Key] = ValueDraft(ns.Value, f.Key, f.Kind)
 	}
+	b.publishProviderLocked()
 	s.unlockPublish()
 	s.fire()
 }
@@ -216,6 +220,7 @@ func (b *NamespaceBinding) saveProviderDraft(ctx context.Context) (api.SettingsN
 	}
 	if err != nil {
 		d.err, d.errDetail = settingsFaultText("providerDraft.validate", err), ""
+		b.publishProviderLocked()
 		s.unlockPublish()
 		s.fire()
 		return api.SettingsNamespaceView{}, err
@@ -224,11 +229,13 @@ func (b *NamespaceBinding) saveProviderDraft(ctx context.Context) (api.SettingsN
 		d.dirty = map[string]bool{}
 		d.resets = map[string]bool{}
 		d.paths = map[string][]string{}
+		b.publishProviderLocked()
 		s.unlockPublish()
 		return api.SettingsNamespaceView{Ns: ns.NS, Schema: ns.Schema, Value: ns.Value, Base: ns.Base, User: ns.User, Revision: ns.Revision}, nil
 	}
 	d.busy = true
 	d.err = ""
+	b.publishProviderLocked()
 	s.unlockPublish()
 	s.fire()
 	method := "settings/update"
@@ -261,6 +268,7 @@ func (b *NamespaceBinding) saveProviderDraft(ctx context.Context) (api.SettingsN
 			current.User = append(json.RawMessage(nil), out.User...)
 			current.HasSecrets = hasSetSecrets(out.Secrets)
 			current.SecretPaths = configuredSecretPaths(out.Secrets)
+			s.bindingsDirty = true
 		}
 		d.ns.Revision = out.Revision
 		d.ns.Value = append(json.RawMessage(nil), out.Value...)
@@ -276,6 +284,7 @@ func (b *NamespaceBinding) saveProviderDraft(ctx context.Context) (api.SettingsN
 		}
 		d.paths = map[string][]string{}
 	}
+	b.publishProviderLocked()
 	s.unlockPublish()
 	s.fire()
 	return out, err

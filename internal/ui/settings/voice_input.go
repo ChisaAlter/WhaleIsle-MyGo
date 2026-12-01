@@ -19,7 +19,7 @@ func VoiceInputDeviceView(c *ui.Context, microphone *voiceinput.Microphone) {
 	if microphone == nil {
 		return
 	}
-	voiceInputDeviceStateView(c, microphone.Snapshot(), microphone.Select, microphone.Refresh, nil)
+	voiceInputDeviceStateView(c, microphone.View(), microphone.Select, microphone.Refresh, nil)
 }
 
 func voiceInputDeviceStateView(c *ui.Context, state voiceinput.MicrophoneState, onSelect func(voicecapture.Device), onRefresh func(), schedule func(time.Duration)) {

@@ -110,7 +110,7 @@ func (h *HostThemeBinding) SaveBackground(p wallpapers.Preferences) error {
 	if err != nil {
 		return err
 	}
-	s := h.binding.Snapshot()
+	s := h.binding.View()
 	if !s.ClientReady || len(s.Namespaces) == 0 {
 		return fmt.Errorf("Host appearance is unavailable or read-only")
 	}
@@ -175,7 +175,7 @@ func (h *HostThemeBinding) ApplyWallpaper(path string) error {
 }
 
 func (h *HostThemeBinding) queueChanged(values map[string]any) error {
-	s := h.binding.Snapshot()
+	s := h.binding.View()
 	if !s.ClientReady || !s.Writable || len(s.Namespaces) == 0 {
 		return fmt.Errorf("Host appearance is unavailable or read-only")
 	}

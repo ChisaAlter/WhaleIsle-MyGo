@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
@@ -59,9 +60,19 @@ type DesktopOnboarding struct {
 	credentialEpoch   uint64
 	hasAPIKey         *bool
 	checkingKeys      bool
+	pub               atomic.Pointer[OnboardingView]
 }
 
-func NewDesktopOnboarding(s *Store) *DesktopOnboarding { return &DesktopOnboarding{store: s} }
+func NewDesktopOnboarding(s *Store) *DesktopOnboarding {
+	o := &DesktopOnboarding{store: s}
+	o.publishLocked()
+	return o
+}
+
+func (o *DesktopOnboarding) publishLocked() {
+	v := o.view
+	o.pub.Store(&v)
+}
 
 func freshOnboarding() OnboardingProgress {
 	return OnboardingProgress{Version: 1, Step: "welcome", Usage: "compact"}
@@ -142,6 +153,7 @@ func (o *DesktopOnboarding) Sync(account OnboardingAccount) {
 	if auto {
 		progress.Step, progress.Process, progress.Usage, progress.Completion, progress.DeveloperTools = "done", "standard", "detailed", "api-key", true
 	}
+	o.publishLocked()
 	o.mu.Unlock()
 	if checkKeys {
 		go func() {
@@ -161,10 +173,18 @@ func (o *DesktopOnboarding) Sync(account OnboardingAccount) {
 	}
 }
 
+// View returns an immutable view of desktop onboarding without acquiring o.mu.
+func (o *DesktopOnboarding) View() OnboardingView {
+	if v := o.pub.Load(); v != nil {
+		return *v
+	}
+	return OnboardingView{}
+}
+
+// Snapshot returns the current view of desktop onboarding. Retained for
+// compatibility; UI views should call View.
 func (o *DesktopOnboarding) Snapshot() OnboardingView {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.view
+	return o.View()
 }
 
 func (o *DesktopOnboarding) Update(change map[string]string) {
@@ -196,6 +216,7 @@ func (o *DesktopOnboarding) Update(change map[string]string) {
 	start := !o.updating
 	o.updating = true
 	client, generation, operation, status := o.client, o.generation, o.operation, o.account.Status
+	o.publishLocked()
 	o.mu.Unlock()
 	o.store.fire()
 	if start {
@@ -234,6 +255,7 @@ func (o *DesktopOnboarding) writeUpdates(client *dsh.Client, generation, operati
 			o.view.Error = ""
 		}
 		if len(o.updates) > 0 {
+			o.publishLocked()
 			o.mu.Unlock()
 			o.store.fire()
 			continue
@@ -244,6 +266,7 @@ func (o *DesktopOnboarding) writeUpdates(client *dsh.Client, generation, operati
 		if err == nil {
 			o.view.Progress = next
 		}
+		o.publishLocked()
 		o.mu.Unlock()
 		o.store.fire()
 		if reason != "" && err == nil {
@@ -258,6 +281,7 @@ func (o *DesktopOnboarding) Complete(reason string) {
 	p := o.view.Progress
 	if o.updating && !o.view.Saving && (reason == "completed" || reason == "skipped") {
 		o.completion, o.view.Saving = reason, true
+		o.publishLocked()
 		o.mu.Unlock()
 		o.store.fire()
 		return
@@ -313,6 +337,7 @@ func (o *DesktopOnboarding) start(next OnboardingProgress, preferences, preview 
 		o.draft = &next
 		o.view.Progress = next
 	}
+	o.publishLocked()
 	o.mu.Unlock()
 	o.store.fire()
 	go func() {
@@ -350,6 +375,7 @@ func (o *DesktopOnboarding) start(next OnboardingProgress, preferences, preview 
 				o.view.Visible = false
 			}
 		}
+		o.publishLocked()
 		o.mu.Unlock()
 		o.store.fire()
 	}()
