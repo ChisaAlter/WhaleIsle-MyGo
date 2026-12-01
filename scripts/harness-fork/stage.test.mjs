@@ -27,9 +27,13 @@ test('staging, packaging and runtime discovery agree on every pinned 0.2.2 runti
 
   const runtimePin = JSON.parse(fs.readFileSync(path.join(projectRoot, 'scripts', 'runtime-pin.json'), 'utf8'));
   const packagePs1 = fs.readFileSync(path.join(projectRoot, 'scripts', 'package.ps1'), 'utf8');
+  const qaGatePs1 = fs.readFileSync(path.join(projectRoot, 'scripts', 'qa-gate-zero-webview.ps1'), 'utf8');
   const pathsGo = fs.readFileSync(path.join(projectRoot, 'internal', 'paths', 'paths.go'), 'utf8');
   assert.match(packagePs1, /runtime-pin\.json/, 'scripts/package.ps1 must read scripts/runtime-pin.json');
   assert.match(packagePs1, /foreach\s*\(\s*\$name\s+in\s+\$Pin\.stageDirNames\s*\)/, 'scripts/package.ps1 must auto-probe $Pin.stageDirNames');
+  assert.match(qaGatePs1, /runtime-pin\.json/, 'scripts/qa-gate-zero-webview.ps1 must read scripts/runtime-pin.json');
+  assert.match(qaGatePs1, /\$runtimePin\.stageDirNames/, 'scripts/qa-gate-zero-webview.ps1 must auto-probe $runtimePin.stageDirNames');
+  assert.doesNotMatch(qaGatePs1, /runtime-0\.2\.2-rc/, 'scripts/qa-gate-zero-webview.ps1 must not hardcode pinned runtime directory names');
   assert.equal(defaultRuntimeDirName(runtimePin.version), runtimePin.stageDirNames[0], 'scripts/runtime-pin.json stageDirNames[0] must match pinned version');
   for (const name of expectedNames) {
     assert.ok(

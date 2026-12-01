@@ -172,15 +172,17 @@ func accountSection(c *ui.Context, m Model, snap usagestore.ViewState) {
 					pagekit.Caption(c, i18n.T(i18n.KeyUsageExpiry)+": "+snap.ExpiryNote).FillWidth()
 				}
 				if snap.BalanceSummary != "" {
-					coss.Separator(c, coss.Horizontal)
-					pagekit.Strong(c, i18n.T(i18n.KeyUsageBalance)).FillWidth()
-					pagekit.Body(c, snap.BalanceSummary).FillWidth()
+					ui.Column(c.Key("usage-account-balance")).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+						coss.Separator(c, coss.Horizontal)
+						pagekit.Strong(c, i18n.T(i18n.KeyUsageBalance)).FillWidth()
+						pagekit.Body(c, snap.BalanceSummary).FillWidth()
+					})
 				}
 				hasAction := (snap.UsageURL != "" && (m.OnOpenUsageWeb != nil || m.OnCopyUsageURL != nil)) ||
 					(snap.TopUpURL != "" && (m.OnOpenTopUp != nil || m.OnCopyTopUpURL != nil)) ||
 					(snap.BalanceSummary != "" && m.OnCopyBalance != nil)
 				if hasAction {
-					ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
+					ui.Row(c.Key("usage-account-actions")).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 						if snap.UsageURL != "" && m.OnOpenUsageWeb != nil {
 							if coss.Button(c, i18n.T(i18n.KeyUsageOpenWeb), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Icon: coss.IconExternalLink}).Clicked() {
 								m.OnOpenUsageWeb()

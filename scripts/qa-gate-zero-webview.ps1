@@ -127,9 +127,13 @@ try {
         }
     }
     $exeDir = Split-Path $Executable -Parent
+    $runtimePin = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'runtime-pin.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $pinStageDirs = @($runtimePin.stageDirNames | Where-Object { $_ } | ForEach-Object { Join-Path $ProjectRoot $_ })
     foreach ($pair in @(@('WHALEISLE_VENDOR','vendor'),@('WHALEISLE_NODE_DIR','node'))) {
         if (-not [Environment]::GetEnvironmentVariable($pair[0],'Process')) {
-            $selected = @((Join-Path $exeDir "runtime\$($pair[1])"),(Join-Path $ProjectRoot "runtime-rc4\$($pair[1])"),(Join-Path $ProjectRoot "runtime\$($pair[1])")) |
+            $pinSubDirs = @($pinStageDirs | ForEach-Object { Join-Path $_ $pair[1] })
+            $candidates = @((Join-Path $exeDir "runtime\$($pair[1])")) + $pinSubDirs + @((Join-Path $ProjectRoot "runtime-rc4\$($pair[1])"),(Join-Path $ProjectRoot "runtime\$($pair[1])"))
+            $selected = $candidates |
                 Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
             if ($selected) { [Environment]::SetEnvironmentVariable($pair[0],$selected,'Process') }
         }
