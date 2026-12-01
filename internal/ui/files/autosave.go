@@ -58,7 +58,7 @@ func applySaveResult(m Model, t *FileTab) {
 	if t == nil || t.save == nil {
 		return
 	}
-	s := t.save.Snapshot()
+	s := t.save.View()
 	if s.Revision != t.saveRevision {
 		t.saveRevision = s.Revision
 		if s.Error == "" {
@@ -105,7 +105,7 @@ func syncSaveResults(m Model) {
 	for _, t := range append([]*FileTab(nil), w.Open...) {
 		applySaveResult(m, t)
 		if t.closeWhenSaved && t.save != nil {
-			s := t.save.Snapshot()
+			s := t.save.View()
 			if s.Error != "" {
 				t.closeWhenSaved = false
 			}
@@ -168,7 +168,7 @@ func applyConflictDiskVersion(m Model) error {
 	if t.conflictTruncated {
 		return errors.New(label("磁盘内容超过预览上限，无法直接应用到草稿", "Disk version exceeds preview limit and cannot replace draft directly"))
 	}
-	if t.save != nil && t.save.Snapshot().Running {
+	if t.save != nil && t.save.View().Running {
 		return errors.New(label("保存正在进行，请稍后重试", "Save in progress; try again shortly"))
 	}
 	disposeSave(t)
@@ -213,7 +213,7 @@ func overwriteDiskWithDraft(m Model) error {
 	if t.Remote {
 		return errors.New(label("远程预览草稿已保留，请使用会话远程文件保存。", "Remote preview draft kept. Save through the session's remote file editor."))
 	}
-	if t.save != nil && t.save.Snapshot().Running {
+	if t.save != nil && t.save.View().Running {
 		return errors.New(label("保存正在进行，请稍后重试", "Save in progress; try again shortly"))
 	}
 	baseline := t.conflictContent

@@ -49,23 +49,20 @@ func (w *Workbench) reloadBranches() {
 	}
 	gen := w.bindRoot(w.Root)
 	w.cancelBranchList()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	request := &branchListRequest{root: w.Root, gen: gen, cancel: cancel, done: make(chan branchListResult, 1)}
+	request := &branchListRequest{root: w.Root, gen: gen, done: make(chan branchListResult, 1)}
 	w.branchesRequest = request
 	root, loader, invalidate := w.Root, w.loader, w.invalidate
 	ops := gitOps
 	w.Branches = nil
 	w.BranchStatus = ""
-	go func() {
-		defer cancel()
-		branches, err := ops.branchesContext(ctx, root)
+	request.cancel = git.StartBranchListRead(10*time.Second, root, ops.branchesContext, true, func(branches []git.Branch, err error) {
 		request.done <- branchListResult{branches: branches, err: err}
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 
 func (w *Workbench) finishBranchList() {

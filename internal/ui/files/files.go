@@ -320,7 +320,7 @@ func collectFilteredTreeRows(m Model, out *[]fileTreeVirtualRow) {
 	if m.Tabs == nil || m.Tabs.Search == nil {
 		return
 	}
-	state := m.Tabs.Search.Snapshot()
+	state := m.Tabs.Search.View()
 	if state.Busy {
 		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "search:busy", name: label("正在搜索文件…", "Searching all files…")})
 		return

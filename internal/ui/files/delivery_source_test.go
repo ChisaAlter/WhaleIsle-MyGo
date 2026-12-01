@@ -409,11 +409,11 @@ func TestDeliveryOpenedHandleRejectsChangedFileAndWorkspace(t *testing.T) {
 	}
 	awaitDeliveryRead(t, m, done)
 	source := selectedTab(m).deliverySource
-	root, file, info, err := source.open()
+	root, file, info, err := source.source.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(source.file, info) {
+	if !os.SameFile(source.source.FileInfo(), info) {
 		t.Fatal("opened unchecked handle")
 	}
 	_ = file.Close()
@@ -428,9 +428,17 @@ func TestDeliveryOpenedHandleRejectsChangedFileAndWorkspace(t *testing.T) {
 	if data, err := source.readBytes(context.Background(), 64); err == nil {
 		t.Fatalf("changed file read as declaration: %q", data)
 	}
-	copy := *source
-	copy.rootFile = source.file
-	if _, err := copy.readBytes(context.Background(), 64); err == nil {
+	movedRoot := filepath.Join(t.TempDir(), "moved-root")
+	if err := os.Rename(m.WorkspaceRoot, movedRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(m.WorkspaceRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement-root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.readBytes(context.Background(), 64); err == nil {
 		t.Fatal("changed root identity accepted")
 	}
 }

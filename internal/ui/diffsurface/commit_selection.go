@@ -2,7 +2,6 @@ package diffsurface
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strings"
@@ -179,8 +178,7 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 	prTitle, prBody, prDraft := s.PRTitle, s.PRBody, s.PRDraft
 	w.setInvalidate(c.Services().Invalidate)
 	gen := w.bindRoot(root)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	task := &commitPreparation{root: root, gen: gen, cancel: cancel, done: make(chan commitPrepared, 1), push: push}
+	task := &commitPreparation{root: root, gen: gen, done: make(chan commitPrepared, 1), push: push}
 	w.invalidateCommitReview()
 	s.Task = task
 	w.Status = ""
@@ -188,56 +186,37 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 	invalidate := c.Services().Invalidate
 	progress := git.NewProgress(root, word("正在准备所选文件…", "Preparing selected files…"), invalidate)
 	w.Progress = progress
-	ctx = git.WithProgress(ctx, progress)
-	go func() {
-		r := commitPrepared{message: message}
-		r.plan, r.err = git.PrepareSelectedCommit(ctx, root, paths, branch)
-		if r.err == nil && !safelyAcknowledgesLarge(r.plan, largeAcknowledged) {
-			r.err = errors.New("selected file size changed; refresh and review the large-file warning")
+	in := git.CommitPreparationInput{
+		Root:                   root,
+		Paths:                  paths,
+		Branch:                 branch,
+		Message:                message,
+		LargeAcknowledged:      largeAcknowledged,
+		Push:                   push,
+		CreatePR:               createPR,
+		PRTitle:                prTitle,
+		PRBody:                 prBody,
+		PRDraft:                prDraft,
+		GeneratingMessagePhase: word("正在生成提交说明…", "Generating commit message…"),
+		DonePhase:              word("核对内容已准备好", "Review ready"),
+		FailedPhase:            word("准备失败，可重试或手写说明", "Preparation failed; retry or enter a message"),
+	}
+	task.cancel = git.StartCommitPreparation(2*time.Minute, progress, in, func(out git.CommitPreparationOutput) {
+		task.done <- commitPrepared{
+			plan:    out.Plan,
+			message: out.Message,
+			source:  out.Source,
+			push:    out.Push,
+			pr:      out.PR,
+			stack:   out.Stack,
+			err:     out.Err,
 		}
-		if r.err == nil && strings.TrimSpace(message) == "" {
-			progress.Phase(word("正在生成提交说明…", "Generating commit message…"))
-			var generated git.GeneratedCommitMessage
-			generated, r.err = git.GenerateSelectedCommitMessage(ctx, root, r.plan)
-			r.message, r.source = generated.Text(), generated.Source
-		}
-		if r.err == nil && push {
-			if branch != "" {
-				r.push, r.err = git.PreparePushForNewBranch(root, branch)
-			} else {
-				r.push, r.err = git.PreparePush(root)
-			}
-		}
-		if r.err == nil && createPR {
-			if strings.TrimSpace(prTitle) == "" {
-				prTitle = strings.SplitN(r.message, "\n", 2)[0]
-			}
-			if strings.TrimSpace(prBody) == "" {
-				prBody = r.plan.Summary
-			}
-			var pr git.PullRequestPlan
-			pr, r.err = git.PreparePullRequestForNewBranch(ctx, root, r.push, prTitle, prBody, prDraft, branch)
-			r.pr = &pr
-		}
-		if r.err == nil {
-			var pushPlan *git.PushPlan
-			if push {
-				pushPlan = &r.push
-			}
-			r.stack, r.err = git.PrepareStack(ctx, root, &r.plan, r.message, pushPlan, r.pr)
-		}
-		phase := word("核对内容已准备好", "Review ready")
-		if r.err != nil {
-			phase = word("准备失败，可重试或手写说明", "Preparation failed; retry or enter a message")
-		}
-		progress.Finish(phase, r.err != nil)
-		task.done <- r
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 
 // A preparation captures this value before any worker begins; no widget state

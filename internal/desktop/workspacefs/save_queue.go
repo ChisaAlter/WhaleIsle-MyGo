@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +20,7 @@ type SaveSnapshot struct {
 
 type SaveQueue struct {
 	mu                                     sync.Mutex
+	published                              atomic.Pointer[SaveSnapshot]
 	ctx                                    context.Context
 	cancel                                 context.CancelFunc
 	delay                                  time.Duration
@@ -52,14 +54,31 @@ func NewLocalEditorSaveQueue(root, path, baseline string, write func(string, str
 }
 func newSaveQueue(baseline string, delay time.Duration, persist func(context.Context, string, string) error, notify func()) *SaveQueue {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &SaveQueue{ctx: ctx, cancel: cancel, delay: delay, persist: persist, notify: notify, draft: baseline, confirmed: baseline}
+	q := &SaveQueue{ctx: ctx, cancel: cancel, delay: delay, persist: persist, notify: notify, draft: baseline, confirmed: baseline}
+	q.publishLocked()
+	return q
+}
+
+func (q *SaveQueue) publishLocked() {
+	snap := SaveSnapshot{
+		Confirmed: q.confirmed,
+		Error:     q.problem,
+		Revision:  q.revision,
+		Pending:   q.pending,
+		Running:   q.running,
+		Blocked:   q.blocked,
+	}
+	q.published.Store(&snap)
 }
 
 // Observe schedules only actual edits. Initial/recovered drafts can be observed
 // with automatic=false and remain preserved until edited or explicitly saved.
 func (q *SaveQueue) Observe(text string, automatic bool) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	defer func() {
+		q.publishLocked()
+		q.mu.Unlock()
+	}()
 	if q.closed {
 		return
 	}
@@ -80,7 +99,10 @@ func (q *SaveQueue) Observe(text string, automatic bool) {
 	version := q.timerVersion
 	q.timer = time.AfterFunc(q.delay, func() {
 		q.mu.Lock()
-		defer q.mu.Unlock()
+		defer func() {
+			q.publishLocked()
+			q.mu.Unlock()
+		}()
 		if q.closed || q.timerVersion != version {
 			return
 		}
@@ -94,7 +116,10 @@ func (q *SaveQueue) Observe(text string, automatic bool) {
 // An in-flight write always records its exact snapshot, never newer keystrokes.
 func (q *SaveQueue) Flush(text string) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	defer func() {
+		q.publishLocked()
+		q.mu.Unlock()
+	}()
 	if q.closed {
 		return
 	}
@@ -144,6 +169,7 @@ func (q *SaveQueue) startLocked() {
 		q.mu.Lock()
 		if q.closed {
 			q.running = false
+			q.publishLocked()
 			q.mu.Unlock()
 			return
 		}
@@ -165,6 +191,7 @@ func (q *SaveQueue) startLocked() {
 			q.problem = ""
 			q.startLocked()
 		}
+		q.publishLocked()
 		notify := q.notify
 		q.mu.Unlock()
 		if notify != nil {
@@ -172,6 +199,18 @@ func (q *SaveQueue) startLocked() {
 		}
 	}()
 }
+
+// View returns the latest published immutable save state without taking q.mu.
+func (q *SaveQueue) View() SaveSnapshot {
+	if q == nil {
+		return SaveSnapshot{}
+	}
+	if snap := q.published.Load(); snap != nil {
+		return *snap
+	}
+	return SaveSnapshot{}
+}
+
 func (q *SaveQueue) Snapshot() SaveSnapshot {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -182,7 +221,10 @@ func (q *SaveQueue) Snapshot() SaveSnapshot {
 // file/session/Host switches, and suppresses all late completion publication.
 func (q *SaveQueue) Dispose() {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	defer func() {
+		q.publishLocked()
+		q.mu.Unlock()
+	}()
 	q.closed = true
 	q.stopPendingLocked()
 	q.cancel()
@@ -246,4 +288,11 @@ func saveTextChecked(ctx context.Context, root, rel, baseline, text string, writ
 
 // Pause drops only queued/debounced work. A write already in progress may
 // finish against its captured file; its result stays with that file's queue.
-func (q *SaveQueue) Pause() { q.mu.Lock(); defer q.mu.Unlock(); q.stopPendingLocked() }
+func (q *SaveQueue) Pause() {
+	q.mu.Lock()
+	defer func() {
+		q.publishLocked()
+		q.mu.Unlock()
+	}()
+	q.stopPendingLocked()
+}

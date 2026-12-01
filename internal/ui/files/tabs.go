@@ -275,7 +275,7 @@ func closeTab(m Model, path string, discard bool) bool {
 		return true
 	}
 	applySaveResult(m, t)
-	if t.save != nil && t.save.Snapshot().Running {
+	if t.save != nil && t.save.View().Running {
 		w.PendingClose = path
 		setFileStatus(m, label("保存正在进行，草稿保留。请稍候再关闭。", "A save is in progress; draft kept. Wait before closing."))
 		return false
@@ -329,7 +329,7 @@ func saveDraft(m Model) error {
 		return errors.New(label("存在外部修改冲突，请先选择应用磁盘版本或用草稿覆盖磁盘。", "External modification conflict exists. Choose Use disk version or Overwrite disk with draft first."))
 	}
 	if t := selectedTab(m); t != nil && t.save != nil {
-		if t.save.Snapshot().Running {
+		if t.save.View().Running {
 			return errors.New("save already in progress")
 		}
 		disposeSave(t)
@@ -463,7 +463,7 @@ func paintPendingClose(c *ui.Context, m Model, w *WorkspaceTabs, muted ui.Color)
 	saveErr := ""
 	if tab := findTab(w, path); tab != nil {
 		if tab.save != nil {
-			snap := tab.save.Snapshot()
+			snap := tab.save.View()
 			busy = snap.Running || (tab.closeWhenSaved && snap.Pending)
 			if snap.Error != "" {
 				saveErr = snap.Error

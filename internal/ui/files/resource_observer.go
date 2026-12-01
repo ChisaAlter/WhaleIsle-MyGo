@@ -68,13 +68,9 @@ func observeFileResource(m Model) {
 		if directory == "." {
 			directory = ""
 		}
-		go func() {
-			_ = watch(ctx, directory, func() {
-				if ctx.Err() == nil {
-					o.queue.request(owner, o.read)
-				}
-			})
-		}()
+		workspacefs.StartWatch(ctx, directory, watch, func() {
+			o.queue.request(owner, o.read)
+		})
 		// Also close the gap before the Host subscription acknowledges readiness.
 		o.queue.request(owner, o.read)
 	}
@@ -82,7 +78,7 @@ func observeFileResource(m Model) {
 	if tab.readLoading || tab.readResume {
 		return
 	}
-	if tab.save != nil && tab.save.Snapshot().Running {
+	if tab.save != nil && tab.save.View().Running {
 		return
 	}
 	if o.revision != tab.saveRevision {

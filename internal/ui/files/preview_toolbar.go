@@ -244,7 +244,7 @@ func paintPreviewToolbar(c *ui.Context, m Model, path string, muted, border ui.C
 
 func previewSaveCaption(m Model) (string, bool) {
 	if tab := selectedTab(m); tab != nil && tab.save != nil {
-		state := tab.save.Snapshot()
+		state := tab.save.View()
 		if state.Running || state.Pending {
 			return label("保存中…", "Saving…"), true
 		}
@@ -279,7 +279,7 @@ func paintPreviewFeedback(c *ui.Context, m Model, path string, owner ui.Element)
 		status = *m.EditStatus
 	}
 	if tab := selectedTab(m); tab != nil && tab.save != nil {
-		status, _ = feedbackEntry(status, tab.save.Snapshot())
+		status, _ = feedbackEntry(status, tab.save.View())
 	}
 	if status == i18n.T(i18n.KeyFilesSaved) || status == label("正在保存…", "Saving…") {
 		status = ""

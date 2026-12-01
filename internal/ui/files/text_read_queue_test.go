@@ -113,10 +113,7 @@ func TestTextReadQueueCancelCloseAndFailure(t *testing.T) {
 	q.stop(true)
 	var ran atomic.Bool
 	q.request(owner, func(context.Context) textReadResult { ran.Store(true); return textReadResult{} })
-	q.mu.Lock()
-	pending := q.pending != nil
-	q.mu.Unlock()
-	if ran.Load() || pending {
+	if ran.Load() || q.hasPending() {
 		t.Fatal("closed queue accepted a new read")
 	}
 }

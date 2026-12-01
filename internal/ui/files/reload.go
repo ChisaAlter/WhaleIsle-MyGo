@@ -42,7 +42,7 @@ func reloadSelectedFile(m Model) {
 	capture(m)
 	if tab := selectedTab(m); tab != nil {
 		applySaveResult(m, tab)
-		if tab.save != nil && tab.save.Snapshot().Running {
+		if tab.save != nil && tab.save.View().Running {
 			setFileStatus(m, label("保存正在进行，暂不重新载入。草稿已保留。", "Save in progress; reload paused and draft kept."))
 			capture(m)
 			return

@@ -83,7 +83,7 @@ func syncSubagentPlanRead(m Model, address string, target planpreview.Address) s
 		}
 		t.planRead = m.ReadSubagentPlan(context.Background(), m.BindingID, request, m.notify)
 	}
-	state := t.planRead.Snapshot()
+	state := t.planRead.View()
 	if state.Plan.CallID == target.ID && state.Error == "" && !state.Loading {
 		t.Plans.Observe(planpreview.Document{Address: address, Title: state.Plan.Title, Markdown: state.Plan.Markdown})
 	}

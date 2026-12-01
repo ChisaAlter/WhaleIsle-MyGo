@@ -42,8 +42,7 @@ func beginPRGeneration(c *ui.Context, m Model) {
 	root := m.WorkspaceRoot
 	w.setInvalidate(c.Services().Invalidate)
 	gen := w.bindRoot(root)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	task := &prGenerationTask{root: root, gen: gen, cancel: cancel, done: make(chan prGenerated, 1)}
+	task := &prGenerationTask{root: root, gen: gen, done: make(chan prGenerated, 1)}
 	s.Generation = task
 	s.Generated = nil
 	s.GenerationError = ""
@@ -53,21 +52,18 @@ func beginPRGeneration(c *ui.Context, m Model) {
 	invalidate := c.Services().Invalidate
 	progress := git.NewProgress(root, word("正在生成 PR 标题和正文…", "Generating PR title and body…"), invalidate)
 	w.Progress = progress
-	ctx = git.WithProgress(ctx, progress)
-	go func() {
-		result, e := git.GeneratePullRequestContent(ctx, root)
-		phase := word("PR 文案已生成，等待采用和核对", "PR copy generated; apply and review it")
-		if e != nil {
-			phase = word("生成失败，手写内容已保留", "Generation failed; your text is preserved")
-		}
-		progress.Finish(phase, e != nil)
-		task.done <- prGenerated{content: result, err: e}
+	phases := git.PRGenerationPhases{
+		Done:   word("PR 文案已生成，等待采用和核对", "PR copy generated; apply and review it"),
+		Failed: word("生成失败，手写内容已保留", "Generation failed; your text is preserved"),
+	}
+	task.cancel = git.StartPRGeneration(time.Minute, root, progress, phases, func(result git.GeneratedPRContent, err error) {
+		task.done <- prGenerated{content: result, err: err}
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 func finishPRGeneration(m Model) {
 	w := m.Workbench

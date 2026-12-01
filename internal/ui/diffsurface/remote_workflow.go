@@ -86,8 +86,7 @@ func beginRemotePreparation(c *ui.Context, m Model) {
 	root, mode, title, body, draft := m.WorkspaceRoot, s.Mode, s.Title, s.Body, s.Draft
 	w.setInvalidate(c.Services().Invalidate)
 	gen := w.bindRoot(root)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	task := &remotePreparation{root: root, gen: gen, cancel: cancel, done: make(chan remotePrepared, 1)}
+	task := &remotePreparation{root: root, gen: gen, done: make(chan remotePrepared, 1)}
 	s.Task = task
 	s.Plan = nil
 	s.PR = nil
@@ -96,34 +95,23 @@ func beginRemotePreparation(c *ui.Context, m Model) {
 	invalidate := c.Services().Invalidate
 	progress := git.NewProgress(root, word("正在准备后续操作…", "Preparing next action…"), invalidate)
 	w.Progress = progress
-	ctx = git.WithProgress(ctx, progress)
-	go func() {
-		r := remotePrepared{}
-		r.push, r.err = git.PreparePush(root)
-		if r.err == nil && mode == "pr" {
-			var p git.PullRequestPlan
-			p, r.err = git.PreparePullRequestMode(ctx, root, r.push, title, body, draft)
-			r.pr = &p
-		}
-		if r.err == nil {
-			var push *git.PushPlan
-			if mode == "push" {
-				push = &r.push
-			}
-			r.plan, r.err = git.PrepareStack(ctx, root, nil, "", push, r.pr)
-		}
-		phase := word("核对内容已准备好", "Review ready")
-		if r.err != nil {
-			phase = word("准备失败，请查看详情", "Preparation failed; review details")
-		}
-		progress.Finish(phase, r.err != nil)
-		task.done <- r
+	in := git.RemotePreparationInput{
+		Root:        root,
+		Mode:        mode,
+		Title:       title,
+		Body:        body,
+		Draft:       draft,
+		DonePhase:   word("核对内容已准备好", "Review ready"),
+		FailedPhase: word("准备失败，请查看详情", "Preparation failed; review details"),
+	}
+	task.cancel = git.StartRemotePreparation(time.Minute, progress, in, func(out git.RemotePreparationOutput) {
+		task.done <- remotePrepared{push: out.Push, pr: out.PR, plan: out.Plan, err: out.Err}
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 func finishRemotePreparation(m Model) {
 	w := m.Workbench

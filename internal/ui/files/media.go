@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -165,49 +163,22 @@ func paintImagePreview(c *ui.Context, m Model, path string, muted ui.Color) {
 // readWorkspaceImage reads one workspace image within the authorized root,
 // on a media worker.
 func readWorkspaceImage(ctx context.Context, root, rel string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	data, err := workspacefs.ReadWorkspaceImage(ctx, root, rel, imageByteLimit(rel))
+	if err == nil {
+		return data, nil
 	}
-	full, err := workspacefs.JoinRoot(root, rel)
-	if err != nil {
-		return nil, err
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, err
-	}
-	realFile, err := filepath.EvalSymlinks(full)
-	if err != nil {
+	switch {
+	case errors.Is(err, workspacefs.ErrImageUnavailable):
 		return nil, fmt.Errorf("%s: %w", label("本地图片不可用", "Local image unavailable"), err)
-	}
-	within, err := filepath.Rel(realRoot, realFile)
-	if err != nil || outsideRoot(within) {
+	case errors.Is(err, workspacefs.ErrImageOutsideWorkspace):
 		return nil, errors.New(label("图片路径超出当前工作区", "Image path is outside this workspace"))
-	}
-	file, err := os.Open(realFile)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
+	case errors.Is(err, workspacefs.ErrImageNotRegular):
 		return nil, errors.New(label("图片路径不是普通文件", "Image path is not a regular file"))
-	}
-	limit := imageByteLimit(rel)
-	if info.Size() > limit {
+	case errors.Is(err, workspacefs.ErrImageTooLarge):
 		return nil, errors.New(label("图片超过安全预览大小限制", "Image exceeds the preview size limit"))
-	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
+	default:
 		return nil, err
 	}
-	if int64(len(data)) > limit {
-		return nil, errors.New(label("图片超过安全预览大小限制", "Image exceeds the preview size limit"))
-	}
-	return data, nil
 }
 
 func imageByteLimit(path string) int64 {

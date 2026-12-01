@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
@@ -32,19 +33,42 @@ type PlanResourceReadState struct {
 // PlanResourceRead belongs to one Host binding and complete addressed target.
 // It never enters Store.messages, changes selectedID, or persists document text.
 type PlanResourceRead struct {
-	mu      sync.Mutex
-	binding string
-	target  PlanResourceTarget
-	state   PlanResourceReadState
-	cancel  context.CancelFunc
-	closed  bool
-	owned   func() bool
-	done    chan struct{}
+	mu        sync.Mutex
+	published atomic.Pointer[PlanResourceReadState]
+	binding   string
+	target    PlanResourceTarget
+	state     PlanResourceReadState
+	cancel    context.CancelFunc
+	closed    bool
+	owned     func() bool
+	done      chan struct{}
+}
+
+func (r *PlanResourceRead) publishLocked() {
+	snap := r.state
+	r.published.Store(&snap)
 }
 
 func (r *PlanResourceRead) Matches(binding string, target PlanResourceTarget) bool {
 	return r != nil && r.binding == binding && r.target == target
 }
+
+// View returns the latest published plan read state without acquiring r.mu,
+// preserving ownership fencing against obsolete Host/session bindings.
+func (r *PlanResourceRead) View() PlanResourceReadState {
+	if r == nil {
+		return PlanResourceReadState{}
+	}
+	if r.owned != nil && !r.owned() {
+		r.Cancel()
+		return PlanResourceReadState{Error: "The plan read belongs to an obsolete Host/session binding"}
+	}
+	if snap := r.published.Load(); snap != nil {
+		return *snap
+	}
+	return PlanResourceReadState{}
+}
+
 func (r *PlanResourceRead) Snapshot() PlanResourceReadState {
 	if r == nil {
 		return PlanResourceReadState{}
@@ -64,6 +88,7 @@ func (r *PlanResourceRead) Cancel() {
 	r.mu.Lock()
 	r.closed = true
 	r.state = PlanResourceReadState{}
+	r.publishLocked()
 	cancel := r.cancel
 	r.mu.Unlock()
 	if cancel != nil {
@@ -79,7 +104,13 @@ func (r *PlanResourceRead) Cancel() {
 func (s *Store) ReadSubagentPlan(ctx context.Context, binding string, target PlanResourceTarget, notify func()) *PlanResourceRead {
 	readCtx, cancel := context.WithCancel(ctx)
 	r := &PlanResourceRead{binding: binding, target: target, cancel: cancel, done: make(chan struct{})}
-	reject := func(message string) *PlanResourceRead { r.state.Error = message; cancel(); close(r.done); return r }
+	reject := func(message string) *PlanResourceRead {
+		r.state.Error = message
+		r.publishLocked()
+		cancel()
+		close(r.done)
+		return r
+	}
 	if !target.valid() {
 		return reject("Unsupported subagent plan resource address")
 	}
@@ -98,6 +129,7 @@ func (s *Store) ReadSubagentPlan(ctx context.Context, binding string, target Pla
 		return s.client == client && s.mux == mux && s.selectedID == selected && s.followGeneration == generation && s.planHistoryBinding == binding
 	}
 	r.state.Loading = true
+	r.publishLocked()
 	go func() {
 		defer close(r.done)
 		defer cancel()
@@ -119,6 +151,7 @@ func (s *Store) ReadSubagentPlan(ctx context.Context, binding string, target Pla
 		} else {
 			r.state.Plan = plan
 		}
+		r.publishLocked()
 		r.mu.Unlock()
 		if notify != nil {
 			notify()
