@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"whaleisle/internal/app/dirpicker"
+)
 
 func TestExclusiveSurfaceMaskHidesOverlappingSurfaces(t *testing.T) {
 	s := &mainState{settingsOpen: true}
@@ -31,5 +35,12 @@ func TestExclusiveSurfaceMaskHidesOverlappingSurfaces(t *testing.T) {
 	}
 	if mask.shellOverlayMasked() {
 		t.Fatalf("marketOpen alone must not mask shell overlays: %+v", mask)
+	}
+
+	s = &mainState{}
+	s.dirPickerController().SetState(dirpicker.State{Open: true})
+	mask = s.exclusiveSurfaceMask()
+	if !mask.modalMasked() || !mask.transientModalMasked() || !mask.shellOverlayMasked() || !mask.nativeOverlayMasked() {
+		t.Fatalf("dirPicker Open did not mask overlapping surfaces: %+v", mask)
 	}
 }

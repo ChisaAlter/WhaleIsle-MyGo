@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/app/dirpicker"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
@@ -95,25 +96,28 @@ func TestFunctionalDirectorySourceContract(t *testing.T) {
 	sessions := session.New()
 	sessions.Attach(client, nil)
 	defer sessions.Detach()
-	s := &mainState{dshClient: client, bootStatus: sup.Status(), dirPickOpen: true, dirPickMode: "workspace", dirPickHostGeneration: sessions.Snapshot().ComposerHostGeneration}
+	s := &mainState{dshClient: client, bootStatus: sup.Status()}
+	s.dirPickerController().SetState(dirpicker.State{
+		Open:           true,
+		Mode:           "workspace",
+		HostGeneration: sessions.Snapshot().ComposerHostGeneration,
+	})
 	defer s.closeDirectoryPicker(nil)
 	wait := func(want string, failed bool) {
 		t.Helper()
 		end := time.Now().Add(15 * time.Second)
 		for time.Now().Before(end) {
-			s.mu.Lock()
-			settled := !s.dirPickLoading && (s.dirPickErr != "") == failed && (failed || s.dirPickBrowser.Current() != nil && strings.EqualFold(s.dirPickBrowser.Current().Path, want))
-			s.mu.Unlock()
+			st := s.dirPickerController().Snapshot()
+			settled := !st.Loading && (st.Err != "") == failed && (failed || st.Browser.Current() != nil && strings.EqualFold(st.Browser.Current().Path, want))
 			if settled {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		t.Fatalf("directory did not settle at owned path %q: loading=%v error=%s", want, s.dirPickLoading, s.dirPickErr)
+		st := s.dirPickerController().Snapshot()
+		t.Fatalf("directory did not settle at owned path %q: loading=%v error=%s", want, st.Loading, st.Err)
 	}
-	s.scanDirectoryPicker(sessions, nil, workspace, "navigate")
+	s.dirPickerController().Scan(sessions, nil, workspace, "navigate")
 	wait(workspace, false)
 	picked := ""
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -151,9 +155,8 @@ func TestFunctionalDirectorySourceContract(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	s.mu.Lock()
-	pathCanceled := s.dirPickBrowser.PathDraft == nil && s.dirPickBrowser.TargetPath() == workspace
-	s.mu.Unlock()
+	st := s.dirPickerController().Snapshot()
+	pathCanceled := st.Browser.PathDraft == nil && st.Browser.TargetPath() == workspace
 	if !pathCanceled {
 		t.Fatal("Escape did not cancel draft without navigation")
 	}
@@ -165,9 +168,8 @@ func TestFunctionalDirectorySourceContract(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	wait(child, false)
 	tt.Frame()
-	s.mu.Lock()
-	rawSubmitted := s.dirPickPath == child && s.dirPickBrowser.PathDraft == nil
-	s.mu.Unlock()
+	st = s.dirPickerController().Snapshot()
+	rawSubmitted := st.Path == child && st.Browser.PathDraft == nil
 	if !rawSubmitted {
 		t.Fatal("path submission changed raw path or retained editor")
 	}
@@ -190,9 +192,8 @@ func TestFunctionalDirectorySourceContract(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	wait(missing, true)
 	tt.Frame()
-	s.mu.Lock()
-	kept := s.dirPickBrowser.PathDraft != nil && *s.dirPickBrowser.PathDraft == missing
-	s.mu.Unlock()
+	st = s.dirPickerController().Snapshot()
+	kept := st.Browser.PathDraft != nil && *st.Browser.PathDraft == missing
 	if !kept {
 		t.Fatal("failed explicit path lost draft")
 	}

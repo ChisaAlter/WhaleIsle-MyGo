@@ -5,9 +5,12 @@ package main
 func (s *mainState) syncSettingsNativeSurfaces() {
 	s.syncMainRouteResources()
 	s.syncInstalledPluginView()
-	asstOpen := s.assistantService().Open()
+	ext := mainExclusiveSurfaceExternal{
+		assistantOpen: s.assistantService().Open(),
+		dirPickOpen:   s.dirPickerOpen(),
+	}
 	s.mu.Lock()
-	mask := s.exclusiveSurfaceMaskLocked(asstOpen)
+	mask := s.exclusiveSurfaceMaskLocked(ext)
 	open := mask.transientModalMasked()
 	host, prior := s.webviewHost, s.settingsOverlayHost
 	show := s.webviewOpen || s.browserPreviewOpen

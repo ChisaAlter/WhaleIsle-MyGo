@@ -87,6 +87,7 @@ jobs:
             ./internal/app/updater \
             ./internal/app/market \
             ./internal/app/launcher \
+            ./internal/app/dirpicker \
             ./internal/dsh \
             ./internal/dsh/api \
             ./internal/dsh/events \
