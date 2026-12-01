@@ -8,7 +8,10 @@ import (
 )
 
 // ModelCatalogChoice carries display metadata only; Label still resolves through ModelChoices.
-type ModelCatalogChoice struct{ Label, Name, Provider, ProviderName string }
+type ModelCatalogChoice struct {
+	Label, Name, Provider, ProviderName string
+	EffortLabels                        []string
+}
 
 type modelProjectionState struct {
 	SessionID  string
@@ -102,7 +105,22 @@ func (s *Store) snapshotModelsLocked(st *ViewState) {
 	st.ModelChoices = make(map[string]modelSelection, len(s.modelOptions))
 	for _, o := range s.modelOptions {
 		st.ModelLabels = append(st.ModelLabels, o.Label)
-		st.ModelCatalogChoices = append(st.ModelCatalogChoices, ModelCatalogChoice{Label: o.Label, Name: o.Name, Provider: o.Provider, ProviderName: o.ProviderName})
+		catalog := ModelCatalogChoice{Label: o.Label, Name: o.Name, Provider: o.Provider, ProviderName: o.ProviderName}
+		var efforts map[string]modelSelection
+		for _, e := range modelEffortOptions(o) {
+			catalog.EffortLabels = append(catalog.EffortLabels, e.Label)
+			if efforts == nil {
+				efforts = make(map[string]modelSelection)
+			}
+			efforts[e.Label] = cloneModelSelection(modelSelection{Provider: o.Provider, Model: o.Model, ReasoningEffort: e.Value})
+		}
+		if efforts != nil {
+			if st.ModelCatalogEffortChoices == nil {
+				st.ModelCatalogEffortChoices = make(map[string]map[string]modelSelection)
+			}
+			st.ModelCatalogEffortChoices[o.Label] = efforts
+		}
+		st.ModelCatalogChoices = append(st.ModelCatalogChoices, catalog)
 		choice := modelSelection{Provider: o.Provider, Model: o.Model}
 		if o.Provider == selection.Provider && o.Model == selection.Model {
 			choice.ReasoningEffort = effectiveModelEffort(selection, s.modelOptions)
