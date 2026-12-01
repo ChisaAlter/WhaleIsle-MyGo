@@ -167,34 +167,6 @@
     "colors": 1,
     "metrics": 4
   },
-  "browserpreview/actions.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "browserpreview/external_button.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "browserpreview/floating_document.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "browserpreview/local_servers.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "browserpreview/picture_in_picture.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "browserpreview/tools.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "browserpreview/tools_menu.go": {
-    "colors": 0,
-    "metrics": 2
-  },
   "chrome/background.go": {
     "colors": 1,
     "metrics": 0
@@ -358,10 +330,6 @@
   "planpreview/view.go": {
     "colors": 0,
     "metrics": 8
-  },
-  "pluginmanager/artwork.go": {
-    "colors": 0,
-    "metrics": 5
   },
   "projects/activity.go": {
     "colors": 0,
