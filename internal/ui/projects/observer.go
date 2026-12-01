@@ -31,6 +31,8 @@ type ObserverState struct {
 	CatalogErrors        map[string]string                  `json:"-"`
 	Workbench            WorkbenchState                     `json:"-"`
 	workbenchLayout      WorkbenchLayout                    `json:"-"`
+	libraryRequested     string                             `json:"-"`
+	previewSynced        string                             `json:"-"`
 	ReadingOrder         []string                           `json:"readingOrder,omitempty"`
 	OnLoadCatalog        func(string, int)                  `json:"-"`
 	OnPin, OnReturn      func()                             `json:"-"`
@@ -162,6 +164,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 		if o.Workbench.DrawerWidth <= 0 {
 			o.Workbench.DrawerWidth = WorkbenchDrawerDefaultWidth
 		}
+		syncWorkbenchPreview(m, o, p)
 		width := m.WorkbenchContainerWidth
 		taskCount := len(o.Pages["current"].Items)
 		if taskCount == 0 {
@@ -232,6 +235,9 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 				})
 				if segmented.Changed() && tabIndex >= int(DrawerThreads) && tabIndex <= int(DrawerMemory) {
 					o.Workbench.Tab = DrawerTab(tabIndex)
+					if o.Workbench.Tab == DrawerLibrary {
+						ensureWorkbenchLibrary(m, o, p)
+					}
 				}
 				switch o.Workbench.Tab {
 				case DrawerLibrary:
@@ -277,12 +283,15 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 		}
 
 	})
-	hasChild := overlay.Historical != nil || overlay.AssetDiff != nil || overlay.Detail != nil || overlay.Documents != nil || overlay.Deliveries != nil || overlay.Reports != nil || overlay.Material != nil || overlay.Activity != nil || overlay.RequestCard != nil
+	overlay.Documents = nil
+	overlay.Material = nil
+	overlay.MaterialCollection = nil
+	hasChild := overlay.Historical != nil || overlay.AssetDiff != nil || overlay.Detail != nil || overlay.Deliveries != nil || overlay.Reports != nil || overlay.Activity != nil || overlay.RequestCard != nil
 	if !hasChild {
 		overlay.TeamID = ""
 		overlay.RequestProjectID = ""
-		overlay.MaterialCollection = nil
 	}
+	materialTransitionDialog(c, m, m.presentation)
 	projectModals(c, overlay)
 	if !m.Busy && o.OnLoadCatalog != nil && o.reading == "" {
 		for _, kind := range []string{"current", "completed", "cancelled", "archived"} {
@@ -315,4 +324,28 @@ func projectStateLabel(p projectflow.Project) string {
 		return p.Lifecycle
 	}
 	return ""
+}
+
+func syncWorkbenchPreview(m Model, o *ObserverState, p projectflow.Project) {
+	key, kind, path := "", PreviewNone, ""
+	switch {
+	case m.Documents != nil && m.Documents.Scope.ProjectID == p.ID:
+		key = "documents/" + m.Documents.SelectedPath
+		if m.Documents.SelectedPath != "" {
+			kind, path = PreviewDocument, m.Documents.SelectedPath
+		}
+	case m.Material != nil && m.Material.ProjectID == p.ID:
+		key = "material/" + m.Material.Path
+		kind, path = PreviewMaterial, m.Material.Path
+	case m.MaterialCollection != nil && m.MaterialCollection.ProjectID == p.ID:
+		key = "materials/" + p.ID
+	}
+	if key == "" || o.previewSynced == key {
+		return
+	}
+	o.previewSynced = key
+	o.Workbench.Tab = DrawerLibrary
+	if kind != PreviewNone {
+		o.Workbench.OpenPreview(kind, path)
+	}
 }
