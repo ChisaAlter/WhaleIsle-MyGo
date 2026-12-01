@@ -19,6 +19,7 @@ func TestViewSnapshotNonBlockingDuringBeginFinishAndInvalidate(t *testing.T) {
 	store := marketstore.NewWithPersonalPath(historyPath)
 	client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://127.0.0.1:1"}}
 	store.Attach(client, nil)
+	defer store.Detach()
 
 	coord := NewCoordinator(nil)
 	coord.SetStore(store)
@@ -81,8 +82,10 @@ func TestCancelInstallStatuses(t *testing.T) {
 			store := marketstore.NewWithPersonalPath(historyPath)
 			client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}
 			store.Attach(client, nil)
+			defer store.Detach()
 
 			coord := NewCoordinator(nil)
+			defer coord.WaitBackground()
 			coord.SetStore(store)
 			coord.SetClient(client)
 			op, _ := coord.BeginAttempt("demo-pkg", nil, true)
@@ -99,10 +102,17 @@ func TestCancelInstallStatuses(t *testing.T) {
 				}
 				return v.InstallMsg != ""
 			})
-			if status == "cancelled" && op.Ctx.Err() != context.Canceled {
-				t.Fatal("cancelled install did not cancel attempt context")
-			}
-			if status != "cancelled" {
+			if status == "cancelled" {
+				if op.Ctx.Err() != context.Canceled {
+					t.Fatal("cancelled install did not cancel attempt context")
+				}
+				// Receipt persistence must already be durable on disk before !InstallBusy
+				// is published so shutdown/TempDir cleanup cannot race with FinishInstall.
+				history := marketstore.NewWithPersonalPath(historyPath).Personal().History
+				if len(history) != 1 || history[0].Result != "cancelled" {
+					t.Fatalf("cancelled receipt not persisted before attempt settled: %+v", history)
+				}
+			} else {
 				coord.Invalidate()
 			}
 		})
