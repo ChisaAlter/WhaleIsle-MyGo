@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/directorypicker"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
@@ -208,6 +211,9 @@ func (c *Controller) Model(win any) projects.Model {
 		c.mgr.mu.Unlock()
 		c.runAction(win, "open", id, "")
 	}
+	if snap.HasSupervisor && !snap.RemoteConnected {
+		m.OnRebindDirectory = func(id string) { c.runAction(win, "rebind-directory", id, "") }
+	}
 	m.OnBeginRename = func(p projectflow.Project) {
 		c.mgr.mu.Lock()
 		c.flow.renameID = p.ID
@@ -377,6 +383,35 @@ func (c *Controller) Model(win any) projects.Model {
 	return m
 }
 
+func normalizeRebindDirectoryError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var httpErr *pluginrpc.HTTPError
+	if errors.As(err, &httpErr) && (httpErr.StatusCode == 404 || httpErr.StatusCode == 405) {
+		return errors.New("PROJECT_DIRECTORY_UPDATE_UNAVAILABLE")
+	}
+	var rpcErr *pluginrpc.RPCError
+	if !errors.As(err, &rpcErr) {
+		return err
+	}
+	code := strings.ToUpper(strings.TrimSpace(rpcErr.Code))
+	switch code {
+	case "UNKNOWN_COMMAND":
+		code = "PROJECT_DIRECTORY_UPDATE_UNAVAILABLE"
+	case "UNAVAILABLE":
+		code = "PROJECT_DIRECTORY_NOT_READY"
+	case "ARCHIVED":
+		code = "PROJECT_ARCHIVED"
+	case "MISSING":
+		code = "PROJECT_NOT_FOUND"
+	}
+	if code == "" {
+		return err
+	}
+	return errors.New(code)
+}
+
 func (c *Controller) runAction(win any, action, arg, title string) {
 	if win == nil {
 		return
@@ -410,6 +445,15 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 		return
 	}
 	workspace := currentWorkspace(cfgStore)
+	rebindStart := ""
+	if action == "rebind-directory" {
+		for _, project := range f.listing.Projects {
+			if project.ID == arg {
+				rebindStart = project.CanonicalWorkingDirectory
+				break
+			}
+		}
+	}
 	f.busy = true
 	if action == "list" {
 		f.loadAttempted = true
@@ -425,6 +469,9 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 	}
 	c.mgr.mu.Unlock()
 
+	if action == "rebind-directory" {
+		rebindStart = rebindPickerStart(rebindStart, workspace)
+	}
 	selected := ""
 	authorized := []string{workspace}
 	if sessions != nil {
@@ -466,6 +513,22 @@ func (c *Controller) runAction(win any, action, arg, title string) {
 		case "rename":
 			receipt, err = rpc.Rename(ctx, arg, title)
 			changed = err == nil
+		case "rebind-directory":
+			picked, pickErr := c.mgr.PickRegisteredDirectory(ctx, win, rebindStart)
+			switch {
+			case errors.Is(pickErr, directorypicker.ErrCancelled):
+				// Cancelling the native picker is a deliberate no-op, not a failure.
+			case pickErr != nil:
+				err = pickErr
+			case strings.TrimSpace(picked) == "":
+				// An empty selection is likewise no successful mutation.
+			default:
+				receipt, err = rpc.UpdateDirectory(ctx, arg, picked)
+				if err != nil {
+					err = normalizeRebindDirectoryError(err)
+				}
+				changed = err == nil
+			}
 		case "open":
 			lead, err = rpc.Open(ctx, arg)
 		default:

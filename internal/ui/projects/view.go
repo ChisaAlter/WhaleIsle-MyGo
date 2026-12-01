@@ -127,6 +127,7 @@ type Model struct {
 	RenameDraft                                   *string
 	OnToggle, OnRefresh, OnCreate, OnCancelRename func()
 	OnOpen                                        func(string)
+	OnRebindDirectory                             func(string)
 	OnBeginRename                                 func(projectflow.Project)
 	OnRename                                      func(string, string)
 }
