@@ -16,6 +16,7 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -178,8 +179,8 @@ func TestProjectRebindDirectoryPicksRegistersWritesAndRefreshes(t *testing.T) {
 	fixture.mgr.mu.Lock()
 	flow := fixture.controller.flow
 	fixture.mgr.mu.Unlock()
-	if flow.err != "" {
-		t.Fatalf("successful rebind stored failure %q", flow.err)
+	if flow.err != nil {
+		t.Fatalf("successful rebind stored failure %+v", flow.err)
 	}
 	if len(flow.listing.Projects) != 1 || flow.listing.Projects[0].CanonicalWorkingDirectory != fixture.chosenDir {
 		t.Fatalf("listing did not refresh to rebound directory: %+v", flow.listing.Projects)
@@ -201,8 +202,8 @@ func TestProjectRebindDirectoryCancelIsQuiet(t *testing.T) {
 	fixture.mgr.mu.Lock()
 	flow := fixture.controller.flow
 	fixture.mgr.mu.Unlock()
-	if flow.err != "" {
-		t.Fatalf("cancelled picker created an error banner %q", flow.err)
+	if flow.err != nil {
+		t.Fatalf("cancelled picker created an error banner %+v", flow.err)
 	}
 	if flow.listing.Projects[0].CanonicalWorkingDirectory != fixture.oldDir {
 		t.Fatal("cancelled picker changed Project state")
@@ -219,11 +220,11 @@ func TestProjectRebindDirectoryHostRejectionIsHonest(t *testing.T) {
 	waitProjectFlowIdle(t, fixture.mgr, fixture.controller)
 
 	fixture.mgr.mu.Lock()
-	raw := fixture.controller.flow.err
+	fault := fixture.controller.flow.err
 	listing := fixture.controller.flow.listing
 	fixture.mgr.mu.Unlock()
-	if got := viewError(raw); got != "This Host cannot update a Project directory yet." {
-		t.Fatalf("Host rejection copy = %q (raw %q)", got, raw)
+	if got := fault.SentenceText(); got != "This Host cannot update a Project directory yet." {
+		t.Fatalf("Host rejection copy = %q (fault %+v)", got, fault)
 	}
 	if listing.Projects[0].CanonicalWorkingDirectory != fixture.oldDir {
 		t.Fatal("Host rejection changed the local Project listing")
@@ -240,7 +241,7 @@ func TestNormalizeRebindDirectoryErrorUsesActionScopedCopy(t *testing.T) {
 		&pluginrpc.HTTPError{StatusCode: 405, Plugin: "dsh-project", Method: "directory/update"},
 	} {
 		normalized := normalizeRebindDirectoryError(err)
-		if got := viewError(normalized.Error()); got != "This Host cannot update a Project directory yet." {
+		if got := state.FaultOf(normalized).SentenceText(); got != "This Host cannot update a Project directory yet." {
 			t.Fatalf("%T copy = %q", err, got)
 		}
 	}
@@ -248,11 +249,11 @@ func TestNormalizeRebindDirectoryErrorUsesActionScopedCopy(t *testing.T) {
 	if busy.Error() != "DIRECTORY_BUSY" {
 		t.Fatalf("directory busy did not reduce to its stable code: %q", busy.Error())
 	}
-	if got := viewError(busy.Error()); got != "Stop background work before changing this Project directory." {
+	if got := state.FaultOf(busy).SentenceText(); got != "Stop background work before changing this Project directory." {
 		t.Fatalf("directory busy copy = %q", got)
 	}
 	missing := normalizeRebindDirectoryError(&pluginrpc.RPCError{Code: "project/directory_missing", Message: "This folder cannot be found."})
-	if got := viewError(missing.Error()); got != "This folder cannot be found. Choose an existing project folder." {
+	if got := state.FaultOf(missing).SentenceText(); got != "This folder cannot be found. Choose an existing project folder." {
 		t.Fatalf("directory missing copy = %q", got)
 	}
 }

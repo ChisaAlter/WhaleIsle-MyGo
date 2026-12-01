@@ -1,11 +1,13 @@
 package projectctl
 
 import (
+	"errors"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -17,7 +19,7 @@ func zhForTest(t *testing.T) {
 }
 
 // TestViewErrorPaintsCopyNotTheRawText pins the boundary the whole flow uses:
-// the view model carries the cause and the next step, never the stored text.
+// the view model carries the cause and the next step, never raw error text.
 func TestViewErrorPaintsCopyNotTheRawText(t *testing.T) {
 	zhForTest(t)
 	tests := []struct {
@@ -30,16 +32,22 @@ func TestViewErrorPaintsCopyNotTheRawText(t *testing.T) {
 		{"weird failure", "操作没有完成"},
 	}
 	for _, tc := range tests {
-		got := viewError(tc.raw)
+		got := projectFault("test", errors.New(tc.raw)).SentenceText()
 		if !strings.Contains(got, tc.want) {
-			t.Errorf("viewError(%q) = %q, want it to mention %q", tc.raw, got, tc.want)
+			t.Errorf("projectFault(%q) = %q, want it to mention %q", tc.raw, got, tc.want)
 		}
 		if strings.Contains(got, tc.raw) {
-			t.Errorf("viewError(%q) leaked the stored text", tc.raw)
+			t.Errorf("projectFault(%q) leaked the raw text", tc.raw)
 		}
 	}
-	if got := viewError("  "); got != "" {
-		t.Fatalf("blank stored text = %q", got)
+	if got := projectFault("test", nil).SentenceText(); got != "" {
+		t.Fatalf("nil error sentence = %q", got)
+	}
+	if got := projectListingFault("  ").SentenceText(); got != "" {
+		t.Fatalf("blank listing error = %q", got)
+	}
+	if got := projectFault("test", storelocale.Authored("请先刷新交付详情。")).SentenceText(); got != "请先刷新交付详情。" {
+		t.Fatalf("authored validation copy was lost: %q", got)
 	}
 }
 

@@ -288,6 +288,55 @@ func TestPreferenceAccessAndSetCancellation(t *testing.T) {
 	}
 }
 
+func TestPreferenceRestartFailureNeverLeaksRawError(t *testing.T) {
+	cfg, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cfg.Update(func(c *config.Config) { c.ProjectEnabled = false })
+
+	mgr := NewManager(HostDeps{
+		HostSnapshot: func() HostSnapshot {
+			return HostSnapshot{HasSupervisor: true, SupervisorID: "sup-1"}
+		},
+		Config:     func() *config.Store { return cfg },
+		MainWindow: func() any { return "win" },
+		UpdateWindow: func(_ any, fn func()) {
+			if fn != nil {
+				fn()
+			}
+		},
+		ProtectTaskAction: func(_ context.Context, _ any, _ string, commit func() error) (bool, error) {
+			return true, commit()
+		},
+		RestartHost: func(context.Context) error {
+			return errors.New("dial tcp 127.0.0.1:4311: connect: connection refused")
+		},
+	})
+
+	access := mgr.PreferenceAccess()
+	if access == nil || access.OnSet == nil {
+		t.Fatalf("unexpected PreferenceAccess: %+v", access)
+	}
+	access.OnSet(true)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := mgr.PreferenceAccess()
+		if !snap.State.Busy && snap.State.Error != "" {
+			if strings.Contains(snap.State.Error, "dial tcp") || strings.Contains(snap.State.Error, "127.0.0.1:4311") {
+				t.Fatalf("preference restart error leaked raw transport text: %q", snap.State.Error)
+			}
+			if snap.State.Enabled {
+				t.Fatalf("failed restart did not roll back ProjectEnabled: %+v", snap.State)
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for preference restart failure: %+v", mgr.PreferenceAccess().State)
+}
+
 func TestWorkspaceDirectoryActionsAndDirectoryRefusal(t *testing.T) {
 	root := t.TempDir()
 	refusedDir := filepath.Join(root, "refused")
@@ -419,7 +468,7 @@ func TestCreateWithDraftCarryAndOccupiedLead(t *testing.T) {
 		createErr := mgr.primary.flow.createError
 		busy := mgr.primary.flow.busy
 		mgr.mu.Unlock()
-		if !busy && createErr != "" {
+		if !busy && createErr != nil && createErr.SentenceText() != "" {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

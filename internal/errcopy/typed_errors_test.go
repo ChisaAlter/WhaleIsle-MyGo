@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/ui/i18n"
 )
@@ -47,6 +48,16 @@ func TestSentenceAndUnderUseTypedErrorsAndHTTPStatus(t *testing.T) {
 			name:   "local dsh http 403 directory access denied maps to permission",
 			err:    &dsh.HTTPError{Op: "directoryPicker/list", Status: 403, Body: "directory access denied"},
 			wantIn: "permission",
+		},
+		{
+			name:   "pluginrpc archived code",
+			err:    &pluginrpc.RPCError{Code: "PROJECT_ARCHIVED", Message: "opaque plugin detail"},
+			wantIn: "archived",
+		},
+		{
+			name:   "pluginrpc revert conflict code",
+			err:    &pluginrpc.RPCError{Code: "revert_conflict", Message: "opaque conflict path"},
+			wantIn: "Refresh",
 		},
 		{
 			name:   "transport error",

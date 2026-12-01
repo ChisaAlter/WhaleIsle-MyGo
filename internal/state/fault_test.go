@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"testing"
 
+	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/storelocale"
@@ -66,6 +67,13 @@ func TestFaultOfRPCErrorCodeAndEndpointNotReady(t *testing.T) {
 	nf := FaultOf(notReady)
 	if nf == nil || !nf.Transient || nf.Cause != errcopy.CauseTimeout {
 		t.Fatalf("endpoint-not-ready fault %#v", nf)
+	}
+	pluginConflict := FaultOf(&pluginrpc.RPCError{Code: "revert_conflict", Message: "opaque raw conflict"})
+	if pluginConflict == nil || pluginConflict.Cause != errcopy.CauseRevertConflict || pluginConflict.Code != "revert_conflict" {
+		t.Fatalf("pluginrpc revert_conflict fault %#v", pluginConflict)
+	}
+	if s := pluginConflict.Sentence("en"); strings.Contains(s, "opaque") || !strings.Contains(s, "Refresh") {
+		t.Fatalf("pluginrpc revert_conflict sentence %q", s)
 	}
 }
 

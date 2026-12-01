@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 )
@@ -73,6 +74,10 @@ func FaultOf(err error) *Fault {
 	var rpcErr *dsh.Error
 	if errors.As(err, &rpcErr) && rpcErr.Code != "" {
 		f.Code = rpcErr.Code
+	}
+	var pluginRPC *pluginrpc.RPCError
+	if errors.As(err, &pluginRPC) && pluginRPC.Code != "" {
+		f.Code = pluginRPC.Code
 	}
 	if errors.Is(err, dsh.ErrEndpointNotReady) {
 		f.Transient = true

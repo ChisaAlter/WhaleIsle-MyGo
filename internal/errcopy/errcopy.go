@@ -371,6 +371,7 @@ var codeCauses = map[string]Cause{
 	"MISSING_API_KEY":    CauseMissingCredential,
 	"NO_API_KEY":         CauseMissingCredential,
 	"NO_CREDENTIAL":      CauseMissingCredential,
+	"REVERT_CONFLICT":    CauseRevertConflict,
 
 	"PATH_NOT_FOUND":                    CauseProjectPathNotFound,
 	"PATH_REQUIRED":                     CauseProjectPathRequired,
@@ -483,6 +484,12 @@ func Classify(err error) Cause {
 		}
 		return CauseUnknown
 	}
+	var pluginRPC *pluginrpc.RPCError
+	if errors.As(err, &pluginRPC) {
+		if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(pluginRPC.Code))]; ok {
+			return cause
+		}
+	}
 	var rpcErr *dsh.Error
 	if errors.As(err, &rpcErr) {
 		if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(rpcErr.Code))]; ok {
@@ -509,6 +516,12 @@ func classifyText(raw string) Cause {
 func Sentence(err error) string {
 	if err == nil {
 		return ""
+	}
+	var pluginRPC *pluginrpc.RPCError
+	if errors.As(err, &pluginRPC) {
+		if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(pluginRPC.Code))]; ok {
+			return sentenceFor(cause, err.Error())
+		}
 	}
 	var rpcErr *dsh.Error
 	if errors.As(err, &rpcErr) {

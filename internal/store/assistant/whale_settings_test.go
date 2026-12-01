@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"whaleisle/internal/desktop/pluginrpc"
 )
@@ -283,5 +284,43 @@ func TestWhaleMemorySearchInvalidatedByWriteAndRefilteredOnPreservedDraft(t *tes
 	}
 	if s.FinishMemorySearch(dupTicket, []pluginrpc.MemorySearchHit{{Text: "Host 命中"}}, nil) {
 		t.Fatal("duplicate FinishMemorySearch accepted")
+	}
+}
+
+func TestWhaleEditorValidationPublishesLocalizedFaultWithoutRawKeys(t *testing.T) {
+	cases := []struct {
+		name   string
+		field  string
+		action string
+		value  string
+	}{
+		{"memory", "memory", "memory", strings.Repeat("a", 40001)},
+		{"name", "name", "name", strings.Repeat("a", 65)},
+		{"title", "title", "title", strings.Repeat("a", 65)},
+		{"identity-title", "title", "identity", strings.Repeat("a", 65)},
+		{"persona", "persona", "persona", strings.Repeat("a", 4001)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var s WhaleSettingsEditor
+			loadWhale(t, &s, "host-a")
+			s.Edit("host-a", tc.field, tc.value)
+			if _, _, ok := s.BeginWrite("host-a", tc.action); ok {
+				t.Fatalf("oversized %s write was admitted", tc.name)
+			}
+			v := s.Snapshot().Value
+			if v.Error == nil {
+				t.Fatalf("expected validation fault for %s", tc.name)
+			}
+			msg := v.Error.SentenceText()
+			if msg == "" {
+				t.Fatalf("empty validation sentence for %s", tc.name)
+			}
+			for _, raw := range []string{"userTitle", "personaText", "exceeds 64 UTF-16", "exceeds 4000 UTF-16"} {
+				if strings.Contains(msg, raw) {
+					t.Fatalf("validation sentence leaked raw field/error %q: %q", raw, msg)
+				}
+			}
+		})
 	}
 }
