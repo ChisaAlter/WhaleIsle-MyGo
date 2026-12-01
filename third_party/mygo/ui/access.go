@@ -26,26 +26,6 @@ type AccessNodeInfo struct {
 	W, H   float64
 }
 
-// AccessTreeHook, when set, observes the accessibility tree of every frame
-// after zoom, before the surface forwards it to assistive technology. It is
-// a diagnostics seam for acceptance drivers that locate controls by their
-// labels and bounds; production leaves it nil.
-var AccessTreeHook func([]AccessNodeInfo)
-
-func accessTreeInfos(tree *platform.AccessTree) []AccessNodeInfo {
-	if tree == nil {
-		return nil
-	}
-	out := make([]AccessNodeInfo, len(tree.Nodes))
-	for i, n := range tree.Nodes {
-		out[i] = AccessNodeInfo{
-			ID: n.ID, Parent: n.Parent, Role: int(n.Role), Label: n.Label,
-			X: n.Bounds.X, Y: n.Bounds.Y, W: n.Bounds.W, H: n.Bounds.H,
-		}
-	}
-	return out
-}
-
 // Role is what an element is to assistive technology. Widgets set their
 // own; other elements get one from what they do: one that is clickable and
 // takes the focus is a button, a text is a text, a scroll container a

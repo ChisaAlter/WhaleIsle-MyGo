@@ -293,61 +293,105 @@ func run(stage, base, native, reuse string, r *report) error {
 			cmd.Env = append(os.Environ(), "WHALEISLE_ISOLATED=1", "WHALEISLE_VENDOR="+filepath.Join(stage, "vendor"), "WHALEISLE_NODE="+node, "WHALEISLE_RICH_QA_ID="+row.ID, "WHALEISLE_RICH_QA_WORKSPACE="+cwd, "WHALEISLE_RICH_QA_OUT="+outBase)
 			var output bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &output, &output
-			startErr := cmd.Start()
+			proofReady, startErr := waitNativeProof(cmd, outBase+".json", 130*time.Second, 300*time.Millisecond)
 			if startErr != nil {
 				return fmt.Errorf("native %s start: %w", row.Kind, startErr)
 			}
-			// The proof file is the evidence contract: the hidden desktop writes
-			// it once the saved state validates, while process shutdown can hang
-			// inside Host teardown. Wait for the artifact, bound the wait, then
-			// stop the process instead of depending on a graceful exit.
-			proofDeadline := time.Now().Add(130 * time.Second)
-			proofReady := false
-			for time.Now().Before(proofDeadline) {
-				if info, statErr := os.Stat(outBase + ".json"); statErr == nil && info.Size() > 0 {
-					proofReady = true
-					break
-				}
-				if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-					break
-				}
-				time.Sleep(300 * time.Millisecond)
-			}
-			if cmd.ProcessState == nil || !cmd.ProcessState.Exited() {
-				_ = cmd.Process.Kill()
-			}
-			_ = cmd.Wait()
 			if writeErr := os.WriteFile(outBase+".log", output.Bytes(), 0600); writeErr != nil {
 				return writeErr
 			}
 			if !proofReady {
 				return fmt.Errorf("native %s: proof artifact missing after bounded wait", row.Kind)
 			}
-			var nativeProof struct {
-				HistoryReady                        bool `json:"historyReady"`
-				LivePendingInteractions             int  `json:"livePendingInteractions"`
-				MessageCount                        int  `json:"messageCount"`
-				ResponseInvoked                     bool `json:"nativeQuestionOrApprovalResponseInvoked"`
-				DisclosuresExpandedProgrammatically bool `json:"localDisclosuresExpandedProgrammatically"`
+			messageCount, verifyErr := validateNativeProof(row.Kind, outBase)
+			if verifyErr != nil {
+				return verifyErr
 			}
-			proofRaw, readErr := os.ReadFile(outBase + ".json")
-			if readErr != nil {
-				return fmt.Errorf("native %s proof read: %w", row.Kind, readErr)
-			}
-			if jsonErr := json.Unmarshal(proofRaw, &nativeProof); jsonErr != nil {
-				return fmt.Errorf("native %s proof shape: %w", row.Kind, jsonErr)
-			}
-			if !nativeProof.HistoryReady || nativeProof.LivePendingInteractions != 0 || nativeProof.ResponseInvoked {
-				return fmt.Errorf("native %s: proof contract violated", row.Kind)
-			}
-			if info, statErr := os.Stat(outBase + ".png"); statErr != nil || info.Size() == 0 {
-				return fmt.Errorf("native %s: capture missing", row.Kind)
-			}
-			r.Results = append(r.Results, proof{ID: row.Kind, Layer: "production hidden Windows main + real Host", Pass: true, Detail: fmt.Sprintf("Fresh independent process; %d projected messages; capture and safe JSON beside owned seed manifest.", nativeProof.MessageCount)})
+			r.Results = append(r.Results, proof{ID: row.Kind, Layer: "production hidden Windows main + real Host", Pass: true, Detail: fmt.Sprintf("Fresh independent process; %d projected messages; capture and safe JSON beside owned seed manifest.", messageCount)})
 			fmt.Println("native", row.Kind)
 		}
 	}
 	return nil
+}
+
+// waitNativeProof runs cmd until the atomic proof JSON appears (non-empty),
+// the child process exits early, or timeout elapses. A single goroutine owns
+// cmd.Wait so early crashes return immediately instead of waiting out the full
+// timeout, and lingering processes are killed and reaped before returning.
+func waitNativeProof(cmd *exec.Cmd, proofPath string, timeout, poll time.Duration) (bool, error) {
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- cmd.Wait()
+	}()
+
+	hasProof := func() bool {
+		info, statErr := os.Stat(proofPath)
+		return statErr == nil && info.Size() > 0
+	}
+
+	if poll <= 0 {
+		poll = 300 * time.Millisecond
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(poll)
+	defer ticker.Stop()
+
+	proofReady := false
+	exited := false
+	for !proofReady && !exited {
+		if hasProof() {
+			proofReady = true
+			break
+		}
+		select {
+		case <-waitCh:
+			exited = true
+			proofReady = hasProof()
+		case <-timer.C:
+			proofReady = hasProof()
+			goto finish
+		case <-ticker.C:
+			if hasProof() {
+				proofReady = true
+			}
+		}
+	}
+finish:
+	if !exited {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		<-waitCh
+	}
+	return proofReady, nil
+}
+
+func validateNativeProof(kind, outBase string) (int, error) {
+	var nativeProof struct {
+		HistoryReady                        bool `json:"historyReady"`
+		LivePendingInteractions             int  `json:"livePendingInteractions"`
+		MessageCount                        int  `json:"messageCount"`
+		ResponseInvoked                     bool `json:"nativeQuestionOrApprovalResponseInvoked"`
+		DisclosuresExpandedProgrammatically bool `json:"localDisclosuresExpandedProgrammatically"`
+	}
+	proofRaw, readErr := os.ReadFile(outBase + ".json")
+	if readErr != nil {
+		return 0, fmt.Errorf("native %s proof read: %w", kind, readErr)
+	}
+	if jsonErr := json.Unmarshal(proofRaw, &nativeProof); jsonErr != nil {
+		return 0, fmt.Errorf("native %s proof shape: %w", kind, jsonErr)
+	}
+	if !nativeProof.HistoryReady || nativeProof.LivePendingInteractions != 0 || nativeProof.ResponseInvoked {
+		return 0, fmt.Errorf("native %s: proof contract violated", kind)
+	}
+	if info, statErr := os.Stat(outBase + ".png"); statErr != nil || info.Size() == 0 {
+		return 0, fmt.Errorf("native %s: capture missing", kind)
+	}
+	return nativeProof.MessageCount, nil
 }
 func checkState(kind string, v session.ViewState) error {
 	if v.PromptBusy {
@@ -424,7 +468,7 @@ func readOnlyControls(kind string, v session.ViewState) error {
 			open := map[string]bool{}
 			tt := ui.NewTester(func(c *ui.Context) { chat.ThinkingBlockView(c, m.ID, m.Body, &open, chat.ThinkingStyle{}) }, 900, 500)
 			if err := tt.Click(i18n.T(i18n.KeyChatThinking)); err != nil {
-				return fmt.Errorf("wdiag target=%q texts=%q: %w", i18n.T(i18n.KeyChatThinking), tt.Texts(), err)
+				return fmt.Errorf("click reasoning disclosure %q (texts=%q): %w", i18n.T(i18n.KeyChatThinking), tt.Texts(), err)
 			}
 			if !open[m.ID] {
 				return errors.New("saved reasoning disclosure did not open")

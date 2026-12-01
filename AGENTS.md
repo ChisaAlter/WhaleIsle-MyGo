@@ -34,7 +34,7 @@
 - 验收二进制必须 `go test -c` 构建，不是 `go build`：`go build` 产出纯应用二进制（`_test.go` 全部排除），boot 正常但 harness 从不存在——表现是健康 app + 零 harness 进展 + 无收据的静默悬挂。goroutine dump 里没有测试帧是第一判据。
 - sidebar 合成种子机制（已实证）：journal 内嵌 `session/title` 事件（生产 fold 路径）+ 手写 `storages/session_projcache/sessions/<id>.json`（version 7，identity 的 cwd 用原样正斜杠——反斜杠转换会被拒；rows 至少 title(ver1,纯字符串 val)/titleInput(ver3)/sessionListMetadata(ver3)）。被 follow 的会话标题走 fold；冷列表标题只从缓存服务。
 - sidebar workspace fold 建立是三层竞态：ToggleWorkspaceGroup 翻转的是有效态（缺省折叠来自 roster memo），host generation 变化会 wipe 乐观写入，async 持久化滞后于 live view。harness 驱动循环必须翻向目标态并在 fresh config 层验证收敛（`FlushWorkspacePreferences` + 重读）。
-- Windows 桌面边界实证：UIA `AutomationElement.FromHandle` 对隐藏 owned 桌面上的活窗口返回 null——跨桌面 UIA 不可达；手工 PostMessage WM_MOUSE 到顶层框达不到 surface 命中测试。验收驱动的定案通道是进程内 `mygoui.DriveWindow`（composer 验收同款）：点击走引擎真实命中测试与指针事件。侧栏手势的状态无关合同：store 就绪远早于界面渲染（restart 恢复更慢），须等元素出现；侧栏可能持久化折叠为窄轨，先点 Open sidebar 再操作。accessibility 树仅在 AT 客户端接入后生成——`ui.AccessTreeHook` 设置时视同开启（诊断接缝）。
+- Windows 桌面边界实证：UIA `AutomationElement.FromHandle` 对隐藏 owned 桌面上的活窗口返回 null——跨桌面 UIA 不可达；手工 PostMessage WM_MOUSE 到顶层框达不到 surface 命中测试。验收驱动的定案通道是进程内 `mygoui.DriveWindow`（composer 验收同款）：点击走引擎真实命中测试与指针事件。侧栏手势的状态无关合同：store 就绪远早于界面渲染（restart 恢复更慢），须等元素出现；侧栏可能持久化折叠为窄轨，先点 Open sidebar 再操作。accessibility 树仅在 AT 客户端接入后生成——`ui.SetAccessTreeHook` 设置时视同开启（非 release 诊断接缝，release 构建裁剪为空实现）。
 
 <!-- project-build-storage:start -->
 ## 构建产物与磁盘约束

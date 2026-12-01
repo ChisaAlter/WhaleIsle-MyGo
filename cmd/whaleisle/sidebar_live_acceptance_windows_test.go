@@ -353,12 +353,12 @@ func runSidebarDesktop(root, phase string) error {
 		// external input driver, which cannot reach this hidden desktop's UIA.
 		var geoMu sync.Mutex
 		var geoNodes []mygoui.AccessNodeInfo
-		mygoui.AccessTreeHook = func(nodes []mygoui.AccessNodeInfo) {
+		mygoui.SetAccessTreeHook(func(nodes []mygoui.AccessNodeInfo) {
 			geoMu.Lock()
 			geoNodes = append(geoNodes[:0], nodes...)
 			geoMu.Unlock()
-		}
-		defer func() { mygoui.AccessTreeHook = nil }()
+		})
+		defer mygoui.SetAccessTreeHook(nil)
 		go func() {
 			type geoNode struct {
 				Label string  `json:"label"`

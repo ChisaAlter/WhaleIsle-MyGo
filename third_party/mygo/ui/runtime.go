@@ -530,7 +530,7 @@ func (rt *engine) runFrame() {
 	rt.acceptPhysicalShortcuts()
 	rt.updateTextInput()
 	rt.updateCursor()
-	if rt.access || AccessTreeHook != nil {
+	if rt.access || hasAccessTreeHook() {
 		rt.updateAccess(false)
 	}
 	if h, ok := rt.host.(*headless); ok {
@@ -733,7 +733,7 @@ func (rt *engine) scrollFrame(w, h, scale float32) bool {
 	rt.stats.lap(phasePresent)
 	rt.text.EndFrame()
 	rt.updateCursor()
-	if rt.access || AccessTreeHook != nil {
+	if rt.access || hasAccessTreeHook() {
 		rt.updateAccess(false)
 	}
 	if e.track != nil && (dx != 0 || dy != 0) {
