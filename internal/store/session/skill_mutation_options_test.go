@@ -248,3 +248,47 @@ func TestRefreshSkillsFallsBackToGlobalInventoryWhenSessionNotAttached(t *testin
 		}
 	})
 }
+
+func TestRefreshSkillsWithoutSessionCallsSkillInventoryOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var invCalls atomic.Int32
+		var listCalls atomic.Int32
+		s, _ := skillOwnerFixture(func(r *http.Request) (*http.Response, error) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/skills/list"):
+				listCalls.Add(1)
+				return skillOwnerResponse(r, api.SkillListValue{})
+			case strings.HasSuffix(r.URL.Path, "/skillInventory/list"):
+				invCalls.Add(1)
+				return skillOwnerResponse(r, api.SkillInventorySnapshot{
+					Skills: []api.SkillInventorySnapshotSkillsItem{
+						{Name: "startup-skill", Source: "user", UserInvocable: true, ModelInvocable: true},
+					},
+				})
+			default:
+				t.Fatalf("unexpected RPC %s", r.URL.Path)
+				return nil, nil
+			}
+		})
+		s.mu.Lock()
+		s.selectedID = ""
+		s.mu.Unlock()
+
+		s.RefreshSkills(context.Background())
+		synctest.Wait()
+
+		if got := listCalls.Load(); got != 0 {
+			t.Fatalf("skills/list called %d times without selected session, want 0", got)
+		}
+		if got := invCalls.Load(); got != 1 {
+			t.Fatalf("skillInventory/list called %d times, want 1 (shared between catalog and options)", got)
+		}
+		got := s.Snapshot()
+		if len(got.SkillOptions) != 1 || got.SkillOptions[0].Name != "startup-skill" {
+			t.Fatalf("SkillOptions not populated from shared inventory read: %+v", got.SkillOptions)
+		}
+		if len(got.SkillCatalog.Skills) != 1 || got.SkillCatalog.Skills[0].Name != "startup-skill" {
+			t.Fatalf("SkillCatalog not populated from shared inventory read: %+v", got.SkillCatalog)
+		}
+	})
+}

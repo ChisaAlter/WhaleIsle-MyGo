@@ -48,6 +48,38 @@ func (s *Store) RefreshVision(ctx context.Context) {
 	s.RefreshImageCatalog(ctx)
 }
 
+func visionRoutesFromCatalog(catalog api.ModelCatalog) ([]VisionRoute, string) {
+	var routes []VisionRoute
+	for _, group := range catalog.Groups {
+		for _, model := range group.Models {
+			if slices.Contains(model.InputModalities, "image") {
+				routes = append(routes, VisionRoute{Provider: group.Id, Model: model.Id, Label: fmt.Sprintf("%s / %s", group.Name, model.Name)})
+			}
+		}
+	}
+	var catalogErr string
+	for _, failure := range catalog.Failures {
+		catalogErr += failure.Name + ": " + failure.Message + "\n"
+	}
+	return routes, catalogErr
+}
+
+// ApplyModelCatalog updates vision routes from an already-fetched
+// session/modelCatalog payload without issuing a duplicate RPC.
+func (s *Store) ApplyModelCatalog(catalog api.ModelCatalog) {
+	routes, catalogErr := visionRoutesFromCatalog(catalog)
+	s.mu.Lock()
+	if s.client == nil {
+		s.unlockPublish()
+		return
+	}
+	s.visionLoading = false
+	s.visionRoutes = routes
+	s.visionErr = catalogErr
+	s.unlockPublish()
+	s.fire()
+}
+
 // RefreshImageCatalog reads only session/modelCatalog, without changing or
 // depending on the global vision fallback configuration.
 func (s *Store) RefreshImageCatalog(ctx context.Context) {
@@ -64,14 +96,9 @@ func (s *Store) RefreshImageCatalog(ctx context.Context) {
 		var catalog api.ModelCatalog
 		err := client.Call(ctx, "session/modelCatalog", map[string]any{}, &catalog)
 		var routes []VisionRoute
+		var catalogErr string
 		if err == nil {
-			for _, group := range catalog.Groups {
-				for _, model := range group.Models {
-					if slices.Contains(model.InputModalities, "image") {
-						routes = append(routes, VisionRoute{Provider: group.Id, Model: model.Id, Label: fmt.Sprintf("%s / %s", group.Name, model.Name)})
-					}
-				}
-			}
+			routes, catalogErr = visionRoutesFromCatalog(catalog)
 		}
 		s.mu.Lock()
 		if generation != s.generation {
@@ -83,9 +110,7 @@ func (s *Store) RefreshImageCatalog(ctx context.Context) {
 			s.visionErr = settingsFaultText("vision.catalog", err)
 		} else {
 			s.visionRoutes = routes
-			for _, failure := range catalog.Failures {
-				s.visionErr += failure.Name + ": " + failure.Message + "\n"
-			}
+			s.visionErr = catalogErr
 		}
 		s.unlockPublish()
 		s.fire()

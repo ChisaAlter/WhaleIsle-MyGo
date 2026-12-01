@@ -581,3 +581,328 @@ func TestSettingsDescribeDeferredToTierBAfterWorkbenchReady(t *testing.T) {
 		return setStore.Snapshot().Value.Described
 	})
 }
+
+type criticalPathFakeHost struct {
+	workspace              string
+	releaseWorkspaceCreate chan struct{}
+	workspaceCreateStarted chan struct{}
+
+	mu     sync.Mutex
+	counts map[string]int
+}
+
+func newCriticalPathFakeHost(workspace string) *criticalPathFakeHost {
+	return &criticalPathFakeHost{
+		workspace:              workspace,
+		releaseWorkspaceCreate: make(chan struct{}),
+		workspaceCreateStarted: make(chan struct{}, 4),
+		counts:                 map[string]int{},
+	}
+}
+
+func (h *criticalPathFakeHost) count(method string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.counts[method]
+}
+
+func (h *criticalPathFakeHost) serveHTTP(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			ctx := r.Context()
+			var wsMu sync.Mutex
+			writeFrame := func(frame dsh.ServerFrame) {
+				wsMu.Lock()
+				defer wsMu.Unlock()
+				_ = wsjson.Write(ctx, c, frame)
+			}
+			for {
+				var f dsh.ClientFrame
+				if wsjson.Read(ctx, c, &f) != nil {
+					return
+				}
+				if f.Type != dsh.FrameOpen {
+					continue
+				}
+				switch f.Endpoint {
+				case "$events":
+					val, _ := json.Marshal(map[string]any{
+						"type":     "ready",
+						"clientId": "test-client",
+						"host":     map[string]any{"home": h.workspace},
+					})
+					writeFrame(dsh.ServerFrame{Type: dsh.FrameItem, StreamID: f.StreamID, Value: val})
+				case "workspace/follow":
+					val, _ := json.Marshal(map[string]any{
+						"type": "baseline",
+						"value": map[string]any{
+							"scratchCwd":         h.workspace,
+							"items":              []map[string]any{},
+							"pinnedSessionIds":   []string{},
+							"archivedSessionIds": []string{},
+						},
+					})
+					writeFrame(dsh.ServerFrame{Type: dsh.FrameItem, StreamID: f.StreamID, Value: val})
+				}
+			}
+		}
+
+		var req struct {
+			Method string `json:"method"`
+			RPCID  string `json:"rpcId"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		method := req.Method
+		if method == "" && strings.HasPrefix(r.URL.Path, "/api/") {
+			method = strings.TrimPrefix(r.URL.Path, "/api/")
+		}
+		h.mu.Lock()
+		h.counts[method]++
+		h.mu.Unlock()
+
+		var value any = map[string]any{}
+		switch method {
+		case "workspace/create", "workspace/initializeDefault":
+			select {
+			case h.workspaceCreateStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-h.releaseWorkspaceCreate:
+			case <-r.Context().Done():
+				return
+			}
+			value = map[string]any{
+				"workspace": map[string]any{
+					"workspaceId": "ws-default",
+					"path":        h.workspace,
+					"sessionIds":  []string{},
+				},
+			}
+		case "session/list":
+			value = map[string]any{"items": []map[string]any{}}
+		case "pluginInventory/list":
+			value = map[string]any{"items": []map[string]any{}}
+		case "settings/describe":
+			value = map[string]any{
+				"hasDocument": true,
+				"writable":    true,
+				"namespaces": []map[string]any{
+					{
+						"ns":       "permission",
+						"revision": 1,
+						"schema":   map[string]any{"type": "object"},
+						"value":    map[string]any{},
+					},
+					{
+						"ns":       "llm-vision-fallback",
+						"revision": 1,
+						"schema":   map[string]any{"type": "object"},
+						"value":    map[string]any{},
+					},
+				},
+			}
+		case "llm/listConfigurableProviders":
+			value = []map[string]any{}
+		case "authorization/list":
+			value = []map[string]any{}
+		case "credentials/describeRecords":
+			value = []map[string]any{}
+		case "session/initializeDefaultModel":
+			value = map[string]any{}
+		case "session/modelCatalog":
+			value = map[string]any{
+				"default": map[string]any{"provider": "deepseek-official", "model": "deepseek-vl"},
+				"groups": []map[string]any{{
+					"id":   "deepseek-official",
+					"name": "DeepSeek",
+					"models": []map[string]any{{
+						"id":              "deepseek-vl",
+						"name":            "DeepSeek VL",
+						"inputModalities": []string{"text", "image"},
+					}},
+				}},
+			}
+		case "skillInventory/list":
+			value = map[string]any{
+				"skills": []map[string]any{{
+					"name":           "startup-skill",
+					"source":         "user",
+					"userInvocable":  true,
+					"modelInvocable": true,
+				}},
+			}
+		case "permissionPresets/catalog":
+			value = map[string]any{
+				"defaultPreset":  "default",
+				"options":        []map[string]any{{"value": "default", "name": "Default"}},
+				"defaultOptions": []map[string]any{{"value": "default", "name": "Default"}},
+			}
+		case "agentPresets/list":
+			value = map[string]any{"items": []map[string]any{}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":   "server-response",
+			"rpcId":  req.RPCID,
+			"result": map[string]any{"ok": true, "value": value},
+		})
+	}))
+}
+
+func setupCriticalPathState(t *testing.T, host *criticalPathFakeHost) (*mainState, *httptest.Server) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	t.Setenv(paths.EnvUserData, dir)
+
+	cfg, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Update(func(c *config.Config) {
+		c.Workspace = host.workspace
+		c.WallpaperPath = ""
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := host.serveHTTP(t)
+	t.Cleanup(srv.Close)
+
+	s := &mainState{
+		cfgStore:    cfg,
+		coldLoading: true,
+	}
+	_, plan := s.startupPlan()
+	plan.Stagger = 5 * time.Millisecond
+	plan.Fallback = 0
+	t.Cleanup(s.stopDSH)
+	return s, srv
+}
+
+func TestStartupCriticalPathBlocksPreWorkbenchRPCsAndDedupsTierB(t *testing.T) {
+	ws := t.TempDir()
+	host := newCriticalPathFakeHost(ws)
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(host.releaseWorkspaceCreate)
+		}
+	})
+	s, srv := setupCriticalPathState(t, host)
+
+	s.syncDialogue(harness.Status{
+		State:    harness.Ready,
+		Endpoint: harness.Endpoint{Origin: srv.URL},
+	})
+
+	// Wait until $events ready arrived, workspace/create is in flight, and
+	// both workspace/follow baseline and session/list have settled while
+	// WorkbenchBaseline() is still false.
+	select {
+	case <-host.workspaceCreateStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for workspace/create to start")
+	}
+	waitBootCondition(t, "workspace baseline + session/list settled before workspace/create completes", func() bool {
+		if s.sessions == nil {
+			return false
+		}
+		v := s.sessions.Published().Value
+		return v.ClientReady && v.WorkspaceReady && !v.ListLoading && host.count("session/list") >= 1
+	})
+	if s.sessions.WorkbenchBaseline() {
+		t.Fatal("WorkbenchBaseline() became true while workspace/create was still blocked")
+	}
+
+	time.Sleep(60 * time.Millisecond)
+	for _, method := range []string{
+		"pluginInventory/list",
+		"settings/describe",
+		"authorization/list",
+		"llm/listConfigurableProviders",
+		"session/initializeDefaultModel",
+		"session/modelCatalog",
+		"skillInventory/list",
+		"permissionPresets/catalog",
+	} {
+		if got := host.count(method); got != 0 {
+			t.Fatalf("%s fired %d times before WorkbenchBaseline() completed, want 0", method, got)
+		}
+	}
+
+	// Release workspace/create -> WorkbenchBaseline() completes -> WorkbenchReady
+	// unlocks market inventory and staggered Tier B jobs.
+	released = true
+	close(host.releaseWorkspaceCreate)
+
+	waitBootCondition(t, "WorkbenchBaseline and Tier B jobs settled", func() bool {
+		return s.sessions.WorkbenchBaseline() &&
+			host.count("pluginInventory/list") >= 1 &&
+			host.count("settings/describe") >= 1 &&
+			host.count("authorization/list") >= 1 &&
+			host.count("llm/listConfigurableProviders") >= 1 &&
+			host.count("session/initializeDefaultModel") >= 1 &&
+			host.count("session/modelCatalog") >= 1 &&
+			host.count("skillInventory/list") >= 1 &&
+			host.count("permissionPresets/catalog") >= 1 &&
+			len(s.settings.VisionSnapshot().Routes) == 1 &&
+			len(s.sessions.Snapshot().SkillOptions) == 1
+	})
+
+	// Let any trailing Tier B stagger tick settle before asserting dedupe counts.
+	time.Sleep(80 * time.Millisecond)
+	if got := host.count("session/modelCatalog"); got != 1 {
+		t.Fatalf("session/modelCatalog called %d times during startup, want 1", got)
+	}
+	if got := host.count("skillInventory/list"); got != 1 {
+		t.Fatalf("skillInventory/list called %d times during startup, want 1", got)
+	}
+}
+
+func TestDeferredSettingsControllersLoadOnDemandBeforeWorkbenchReady(t *testing.T) {
+	ws := t.TempDir()
+	host := newCriticalPathFakeHost(ws)
+	t.Cleanup(func() { close(host.releaseWorkspaceCreate) })
+	s, srv := setupCriticalPathState(t, host)
+
+	s.syncDialogue(harness.Status{
+		State:    harness.Ready,
+		Endpoint: harness.Endpoint{Origin: srv.URL},
+	})
+	select {
+	case <-host.workspaceCreateStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for workspace/create")
+	}
+	time.Sleep(40 * time.Millisecond)
+	if host.count("settings/describe") != 0 || host.count("llm/listConfigurableProviders") != 0 || host.count("authorization/list") != 0 {
+		t.Fatalf("settings controllers ran eagerly before on-demand access or WorkbenchReady: describe=%d providers=%d oauth=%d",
+			host.count("settings/describe"), host.count("llm/listConfigurableProviders"), host.count("authorization/list"))
+	}
+
+	// Simulate opening Settings/Models across multiple frames before WorkbenchReady:
+	// each deferred controller must load on demand once without bursting duplicates.
+	for range 3 {
+		_ = s.referencedCredentialsAccess()
+		_ = s.providerDiscoveryAccess()
+		_ = s.providerOAuthAccess()
+	}
+	waitBootCondition(t, "on-demand deferred settings controllers ready", func() bool {
+		return s.settingsReferencedCredentials.Snapshot().Ready &&
+			s.settingsProviderDiscovery.Snapshot().Ready &&
+			s.settingsProviderOAuth.Snapshot().Ready
+	})
+	if got := host.count("authorization/list"); got != 1 {
+		t.Fatalf("on-demand providerOAuthAccess triggered authorization/list %d times, want 1", got)
+	}
+	if got := host.count("llm/listConfigurableProviders"); got != 2 {
+		t.Fatalf("on-demand referencedCredentials + providerDiscovery triggered llm/listConfigurableProviders %d times, want 2", got)
+	}
+}

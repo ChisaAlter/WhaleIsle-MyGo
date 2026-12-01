@@ -94,14 +94,24 @@ func (s *mainState) queueHostTierB(ctx context.Context, gen uint64, client *dsh.
 	setStore, usageStore, coldDir := s.settings, s.usage, s.coldStoresDir
 	s.mu.Unlock()
 	plan.AfterWorkbench(ctx, gen, "model.catalog", func() {
-		sessions.RefreshModelCatalog(ctx)
+		sessions.InitializeDefaultModel(ctx)
 	})
 	plan.AfterWorkbench(ctx, gen, "agent.presets", func() { sessions.RefreshAgentPresets(ctx) })
 	plan.AfterWorkbench(ctx, gen, "skills", func() { sessions.RefreshSkills(ctx) })
 	if setStore != nil {
 		plan.AfterWorkbench(ctx, gen, "settings.describe", func() { setStore.EnsureLoaded(ctx) })
-		plan.AfterWorkbench(ctx, gen, "vision", func() { setStore.RefreshVision(ctx) })
+		plan.AfterWorkbench(ctx, gen, "vision", func() {
+			setStore.EnsureLoaded(ctx)
+			if cat, ok := sessions.LatestModelCatalog(); ok {
+				setStore.ApplyModelCatalog(cat)
+				return
+			}
+			setStore.RefreshImageCatalog(ctx)
+		})
 	}
+	plan.AfterWorkbench(ctx, gen, "settings.referenced_credentials", func() { s.ensureReferencedCredentialsLoaded() })
+	plan.AfterWorkbench(ctx, gen, "settings.provider_discovery", func() { s.ensureProviderDiscoveryLoaded() })
+	plan.AfterWorkbench(ctx, gen, "settings.provider_oauth", func() { s.ensureProviderOAuthLoaded() })
 	if usageStore != nil {
 		plan.AfterWorkbench(ctx, gen, "usage.billing", func() { usageStore.LoadBilling(ctx) })
 	}

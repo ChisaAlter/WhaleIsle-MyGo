@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/dsh/api"
 )
 
 // One keyless fixture exercises the catalog/read/write/error/disable contract.
@@ -84,5 +85,38 @@ func TestVisionSettingsContract(t *testing.T) {
 	_ = json.Unmarshal(st.NamespaceValue(VisionNamespace), &values)
 	if values["timeoutMs"] != float64(123) || writes.Load() != 2 {
 		t.Fatal("unrelated settings changed")
+	}
+}
+
+func TestApplyModelCatalogPopulatesVisionRoutesWithoutRPC(t *testing.T) {
+	var rpcCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rpcCalls.Add(1)
+		http.Error(w, "ApplyModelCatalog must not invoke RPCs", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	st := New()
+	st.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, nil)
+	st.ApplyModelCatalog(api.ModelCatalog{
+		Groups: []api.ModelCatalogGroupsItem{{
+			Id:   "deepseek-official",
+			Name: "DeepSeek",
+			Models: []api.ModelCatalogGroupsItemModelsItem{
+				{Id: "vl-1", Name: "VL 1", InputModalities: []string{"text", "image"}},
+				{Id: "chat", Name: "Chat", InputModalities: []string{"text"}},
+			},
+		}},
+		Failures: []api.ModelCatalogFailuresItem{{Name: "p2", Message: "offline"}},
+	})
+	v := st.VisionSnapshot()
+	if rpcCalls.Load() != 0 {
+		t.Fatalf("ApplyModelCatalog triggered %d RPCs, want 0", rpcCalls.Load())
+	}
+	if len(v.Routes) != 1 || v.Routes[0].Provider != "deepseek-official" || v.Routes[0].Model != "vl-1" {
+		t.Fatalf("unexpected vision routes: %+v", v.Routes)
+	}
+	if !strings.Contains(v.CatalogErr, "p2: offline") {
+		t.Fatalf("missing catalog warning: %q", v.CatalogErr)
 	}
 }

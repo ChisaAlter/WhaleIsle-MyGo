@@ -19,7 +19,22 @@ func (s *mainState) runReferencedCredentials(action func(context.Context)) {
 func (s *mainState) refreshReferencedCredentials() {
 	s.runReferencedCredentials(s.settingsReferencedCredentials.Refresh)
 }
+func (s *mainState) ensureReferencedCredentialsLoaded() {
+	snap := s.settingsReferencedCredentials.Snapshot()
+	if !snap.Connected || snap.Ready || snap.Busy || snap.Err != "" {
+		return
+	}
+	s.mu.Lock()
+	if s.referencedCredsRequestedTicket == snap.Ticket {
+		s.mu.Unlock()
+		return
+	}
+	s.referencedCredsRequestedTicket = snap.Ticket
+	s.mu.Unlock()
+	s.refreshReferencedCredentials()
+}
 func (s *mainState) referencedCredentialsAccess() *settings.ReferencedCredentialsAccess {
+	s.ensureReferencedCredentialsLoaded()
 	return &settings.ReferencedCredentialsAccess{
 		Snapshot:  s.settingsReferencedCredentials.Snapshot(),
 		OnRefresh: s.refreshReferencedCredentials,

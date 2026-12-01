@@ -82,16 +82,25 @@ func (s *Store) skillAgentAvailableRefreshLocked(events *EventsOwner, sessionID 
 	return func() { s.refreshSkillsForOwner(events.ctx, &owner) }
 }
 
+type skillInventoryResult struct {
+	inv api.SkillInventorySnapshot
+	err error
+}
+
 func (s *Store) refreshSkillCatalogForOwner(ctx context.Context, owner *workspaceSelectedOwner) {
+	_, _, _, _ = s.refreshSkillCatalogForOwnerWithResult(ctx, owner)
+}
+
+func (s *Store) refreshSkillCatalogForOwnerWithResult(ctx context.Context, owner *workspaceSelectedOwner) (<-chan skillInventoryResult, string, string, bool) {
 	s.mu.Lock()
 	if ctx.Err() != nil || (owner != nil && !owner.currentLocked(s)) {
 		s.mu.Unlock()
-		return
+		return nil, "", "", false
 	}
 	client, sid, cwd := s.client, s.selectedID, s.cwd
 	if client == nil || (s.skillCatalog.Busy && s.skillCatalogClient == client && s.skillCatalogSession == sid && s.skillCatalogCwd == cwd) {
 		s.mu.Unlock()
-		return
+		return nil, "", "", false
 	}
 	if s.skillCatalogClient != client || s.skillCatalogSession != sid || s.skillCatalogCwd != cwd {
 		s.skillCatalog = SkillCatalog{}
@@ -104,7 +113,9 @@ func (s *Store) refreshSkillCatalogForOwner(ctx context.Context, owner *workspac
 	generation := s.eventsGeneration
 	s.invalidateViewLocked()
 	s.mu.Unlock()
+	resCh := make(chan skillInventoryResult, 1)
 	go func() {
+		defer close(resCh)
 		current := func() bool {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -143,6 +154,7 @@ func (s *Store) refreshSkillCatalogForOwner(ctx context.Context, owner *workspac
 				notice = "Scoped skill catalog unavailable; showing global skills."
 			}
 		}
+		resCh <- skillInventoryResult{inv: inv, err: err}
 		s.mu.Lock()
 		// Retire the matching read before checking its workspace/Host owner.
 		// A cwd change need not advance the version; a newer read always does.
@@ -167,6 +179,7 @@ func (s *Store) refreshSkillCatalogForOwner(ctx context.Context, owner *workspac
 		s.mu.Unlock()
 		s.fire()
 	}()
+	return resCh, sid, cwd, true
 }
 
 func (s *Store) skillCatalogCurrentLocked(client *dsh.Client, sid, cwd string, version uint64) bool {

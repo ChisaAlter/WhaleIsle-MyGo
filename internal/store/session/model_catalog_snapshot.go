@@ -28,3 +28,17 @@ func (s *Store) CachedModelCatalog(client *dsh.Client) ([]ModelOption, bool) {
 	}
 	return options, s.modelState.CatalogReady
 }
+
+// LatestModelCatalog returns the last raw api.ModelCatalog loaded for the
+// currently attached client, or false when no catalog is ready yet.
+func (s *Store) LatestModelCatalog() (api.ModelCatalog, bool) {
+	if s == nil {
+		return api.ModelCatalog{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil || !s.modelState.CatalogReady {
+		return api.ModelCatalog{}, false
+	}
+	return s.modelCatalogRaw, true
+}

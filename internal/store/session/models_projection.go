@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 
+	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/state"
 )
 
@@ -45,6 +46,7 @@ func (s *Store) resetModelSelectionLocked() {
 func (s *Store) resetModelCatalogLocked() {
 	s.invalidateViewLocked()
 	s.modelOptions = nil
+	s.modelCatalogRaw = api.ModelCatalog{}
 	s.modelState.Default = modelSelection{}
 	s.modelState.CatalogReady = false
 	s.modelState.CatalogLoading = false

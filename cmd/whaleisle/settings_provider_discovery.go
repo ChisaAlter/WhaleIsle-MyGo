@@ -18,7 +18,22 @@ func (s *mainState) runProviderDiscovery(action func(context.Context)) {
 func (s *mainState) refreshProviderDiscovery() {
 	s.runProviderDiscovery(s.settingsProviderDiscovery.Refresh)
 }
+func (s *mainState) ensureProviderDiscoveryLoaded() {
+	snap := s.settingsProviderDiscovery.Snapshot()
+	if !snap.Connected || snap.Ready || snap.Busy || snap.Err != "" {
+		return
+	}
+	s.mu.Lock()
+	if s.providerDiscoveryRequestedTicket == snap.Ticket {
+		s.mu.Unlock()
+		return
+	}
+	s.providerDiscoveryRequestedTicket = snap.Ticket
+	s.mu.Unlock()
+	s.refreshProviderDiscovery()
+}
 func (s *mainState) providerDiscoveryAccess() *settings.ProviderDiscoveryAccess {
+	s.ensureProviderDiscoveryLoaded()
 	return &settings.ProviderDiscoveryAccess{
 		Snapshot: s.settingsProviderDiscovery.Snapshot(), OnRefresh: s.refreshProviderDiscovery,
 		OnProbeEditor: func(target providerdiscovery.EditorProbe, complete func([]providerdiscovery.Candidate, error)) func() {

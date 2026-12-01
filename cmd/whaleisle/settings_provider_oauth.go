@@ -138,12 +138,40 @@ func (s *mainState) refreshProviderOAuth() {
 	}()
 }
 
+func (s *mainState) ensureProviderOAuthLoaded() {
+	snap := s.settingsProviderOAuth.Snapshot()
+	if !snap.Connected || snap.Ready || snap.Unavailable || snap.Err != "" {
+		return
+	}
+	s.mu.Lock()
+	seq := s.providerOAuthAttachSeq
+	if seq != 0 && s.providerOAuthRequestedSeq == seq {
+		s.mu.Unlock()
+		return
+	}
+	if seq == 0 {
+		s.providerOAuthAttachSeq = 1
+		seq = 1
+	}
+	s.providerOAuthRequestedSeq = seq
+	s.mu.Unlock()
+	s.refreshProviderOAuth()
+}
+
 func (s *mainState) providerOAuthAccess() *settings.ProviderOAuthAccess {
 	s.settingsProviderOAuth.SetBrowser(providerOAuthSystemBrowser{})
 	s.settingsProviderOAuth.SetOnChange(s.updateProviderProfilesUI)
 	s.settingsProviderOAuth.SetOnAuthorized(s.activateProviderOAuth)
 	if s.syncProviderOAuthProviders() {
+		s.mu.Lock()
+		if s.providerOAuthAttachSeq == 0 {
+			s.providerOAuthAttachSeq = 1
+		}
+		s.providerOAuthRequestedSeq = s.providerOAuthAttachSeq
+		s.mu.Unlock()
 		s.refreshProviderOAuth()
+	} else {
+		s.ensureProviderOAuthLoaded()
 	}
 	return &settings.ProviderOAuthAccess{
 		Snapshot:      s.settingsProviderOAuth.Snapshot(),

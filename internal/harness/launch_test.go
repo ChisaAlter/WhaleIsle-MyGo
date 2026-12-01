@@ -186,3 +186,76 @@ func TestNativeTaskPreloadOptInExposeGCAndNoPersonalNodePath(t *testing.T) {
 		t.Fatal("launch.go still contains hardcoded personal workstation path")
 	}
 }
+
+func TestChildEnvNodeCompileCache(t *testing.T) {
+	restoreEnv := func(key string) {
+		orig, had := os.LookupEnv(key)
+		t.Cleanup(func() {
+			if had {
+				_ = os.Setenv(key, orig)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		})
+	}
+	restoreEnv("NODE_COMPILE_CACHE")
+	_ = os.Unsetenv("NODE_COMPILE_CACHE")
+
+	home := filepath.Join(t.TempDir(), "dsh-home")
+	wantDefault := "NODE_COMPILE_CACHE=" + filepath.Join(home, "node-compile-cache")
+
+	// 1. Default injection when Home is set and no caller override exists.
+	gotDefault := childEnv(LaunchOptions{Home: home})
+	found := 0
+	for _, kv := range gotDefault {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "NODE_COMPILE_CACHE") {
+			found++
+			if kv != wantDefault {
+				t.Fatalf("NODE_COMPILE_CACHE = %q, want %q", kv, wantDefault)
+			}
+		}
+	}
+	if found != 1 {
+		t.Fatalf("expected exactly 1 NODE_COMPILE_CACHE entry, got %d", found)
+	}
+
+	// 2. Empty Home injects nothing.
+	for _, kv := range childEnv(LaunchOptions{}) {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "NODE_COMPILE_CACHE") {
+			t.Fatalf("unexpected NODE_COMPILE_CACHE when Home is empty: %q", kv)
+		}
+	}
+
+	// 3. Explicit ExtraEnv override (case-insensitive) suppresses default injection.
+	override := filepath.Join(t.TempDir(), "extra-cache")
+	gotExtra := childEnv(LaunchOptions{Home: home, ExtraEnv: []string{"node_compile_cache=" + override}})
+	extraMatches := []string{}
+	for _, kv := range gotExtra {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "NODE_COMPILE_CACHE") {
+			extraMatches = append(extraMatches, kv)
+		}
+	}
+	if len(extraMatches) != 1 || extraMatches[0] != "node_compile_cache="+override {
+		t.Fatalf("ExtraEnv override entries = %v, want [node_compile_cache=%s]", extraMatches, override)
+	}
+
+	// 4. Existing process environment value (including explicit empty disable) is preserved.
+	envCache := filepath.Join(t.TempDir(), "caller-cache")
+	if err := os.Setenv("NODE_COMPILE_CACHE", envCache); err != nil {
+		t.Fatal(err)
+	}
+	gotEnv := childEnv(LaunchOptions{Home: home})
+	envMatches := []string{}
+	for _, kv := range gotEnv {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "NODE_COMPILE_CACHE") {
+			envMatches = append(envMatches, kv)
+		}
+	}
+	if len(envMatches) != 1 || envMatches[0] != "NODE_COMPILE_CACHE="+envCache {
+		t.Fatalf("caller env entries = %v, want [NODE_COMPILE_CACHE=%s]", envMatches, envCache)
+	}
+}
