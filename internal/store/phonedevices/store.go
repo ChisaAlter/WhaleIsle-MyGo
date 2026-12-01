@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 
@@ -22,6 +21,10 @@ const Namespace = "remoteDevices"
 // ErrDeviceNotFound means the requested local record was not present when the
 // namespace update was attempted.
 var ErrDeviceNotFound = errors.New("phone device local record not found")
+
+// ErrInvalidDevices means the leftover namespace is not a device array this
+// projection can read. The JSON detail stays out of view state.
+var ErrInvalidDevices = errors.New("phone devices: invalid remoteDevices records")
 
 // PhonePairingKind discriminates the phone-pairing states this desktop can
 // represent. There is intentionally no online or connected-phone kind: MyGo
@@ -157,7 +160,7 @@ func (s *Store) ForgetLocal(id string) error {
 		}
 		var entries []json.RawMessage
 		if err := json.Unmarshal(existing, &entries); err != nil {
-			return nil, fmt.Errorf("phone devices: decode %s: %w", Namespace, err)
+			return nil, ErrInvalidDevices
 		}
 		kept := make([]json.RawMessage, 0, len(entries))
 		for _, entry := range entries {
@@ -231,7 +234,7 @@ func ProjectPublicDevices(raw json.RawMessage) ([]PublicPhoneDevice, error) {
 	}
 	var entries []rawDevice
 	if err := json.Unmarshal(trimmed, &entries); err != nil {
-		return nil, fmt.Errorf("phone devices: decode %s: %w", Namespace, err)
+		return nil, ErrInvalidDevices
 	}
 	out := make([]PublicPhoneDevice, 0, len(entries))
 	for _, entry := range entries {
