@@ -446,6 +446,9 @@ func workspaceAutoFullscreen(m Model) bool {
 	if width <= 0 && m.Sizes != nil {
 		width = m.Sizes.viewportW
 	}
+	if projectObserverNarrowOverlay(m, width) != nil {
+		return false
+	}
 	return !m.WorkspacePage && m.RightPaneOpen && width > 0 && width < workspaceAutoFullscreenWidth
 }
 

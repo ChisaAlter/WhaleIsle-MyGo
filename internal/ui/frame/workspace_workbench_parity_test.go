@@ -12,6 +12,8 @@ import (
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/files"
+	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/projects"
 )
 
 func TestAuthorizedProjectFileUsesOwnRootAndCheckedSaveClose(t *testing.T) {
@@ -209,5 +211,39 @@ func TestFileOccurrenceDoesNotBorrowOtherOpenWithRequest(t *testing.T) {
 	m := state.model(Model{SelectedFile: &selected, FileOpenWithApps: []files.OpenWithApp{{ID: "other-app"}}, FileOpenWithState: &files.OpenWithState{Loading: true}, OnRefreshFileOpenWith: func() { t.Fatal("refreshed the wrong file") }})
 	if m.FileOpenWithApps != nil || m.FileOpenWithState != nil || m.OnRefreshFileOpenWith != nil {
 		t.Fatal("unfocused occurrence borrowed another file's request")
+	}
+}
+
+func TestProjectObserverNarrowOverlayDoesNotReserveDock(t *testing.T) {
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(i18n.DefaultLocale)
+	w := &WorkspacePanes{}
+	w.syncRoute("project-observer")
+	pane := w.Root.dockedLeaf()
+	pane.ProjectObserver = &projects.ObserverState{
+		ProjectID: "project", CoordinatorSessionID: "lead", Host: "host", Section: "tasks",
+		Workbench: projects.WorkbenchState{ProjectID: "project", Pref: projects.DrawerOpen, Tab: projects.DrawerThreads, DrawerWidth: projects.WorkbenchDrawerDefaultWidth},
+	}
+	kind := "project-observer"
+	sizes := DefaultLayout()
+	sizes.Workspace = w
+	projectModel := projects.Model{
+		Listing:         projectflow.Listing{Available: true, Projects: []projectflow.Project{{ID: "project", CoordinatorSessionID: "lead", Title: "Project", Lifecycle: "ready"}}},
+		SelectedSession: "lead",
+		ObserverHost:    "host",
+		RequestLoaded:   true,
+	}
+	m := Model{Sizes: &sizes, Store: session.New(), RightPaneOpen: true, RightPaneTab: &kind, ViewportW: 600, Projects: projectModel}
+	tt := ui.NewTester(func(c *ui.Context) {
+		workspaceColumns(c, m, func() { ui.Box(c).Label("Main stage").Fill() })
+	}, 600, 700)
+	if _, ok := tt.Find("Project context overlay host"); !ok {
+		t.Fatalf("narrow project observer did not paint the native overlay: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Workspace resource dock"); ok {
+		t.Fatal("narrow project observer reserved a competing docked column")
+	}
+	if !tt.HasText("Main stage") {
+		t.Fatal("main stage is missing under the project overlay")
 	}
 }

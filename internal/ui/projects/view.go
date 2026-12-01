@@ -35,6 +35,8 @@ type Model struct {
 	SystemDark                                                           bool
 	OnProjectDirectoryFor                                                func(string)
 	ObserverModel                                                        func(*ObserverState) Model
+	WorkbenchContainerWidth                                              float32                                                       `json:"-"`
+	SearchMemory                                                         func(MemorySearchRequest, []MemoryFile) ([]MemoryFile, error) `json:"-"`
 	CloseObserver                                                        func(*ObserverState)
 	ObserverHost                                                         string
 	OnObserverSection                                                    func(string, string)
