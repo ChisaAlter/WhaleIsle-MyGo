@@ -225,6 +225,7 @@ func StartPRGeneration(timeout time.Duration, root string, progress *Progress, p
 		ctx = WithProgress(ctx, progress)
 	}
 	go func() {
+		defer cancel()
 		result, err := GeneratePullRequestContent(ctx, root)
 		if progress != nil {
 			phase := phases.Done
@@ -267,6 +268,7 @@ func StartRemotePreparation(timeout time.Duration, progress *Progress, in Remote
 		ctx = WithProgress(ctx, progress)
 	}
 	go func() {
+		defer cancel()
 		out := RemotePreparationOutput{}
 		out.Push, out.Err = PreparePush(in.Root)
 		if out.Err == nil && in.Mode == "pr" {
@@ -332,6 +334,7 @@ func StartCommitPreparation(timeout time.Duration, progress *Progress, in Commit
 	}
 	paths := append([]string(nil), in.Paths...)
 	go func() {
+		defer cancel()
 		out := CommitPreparationOutput{Message: in.Message}
 		out.Plan, out.Err = PrepareSelectedCommit(ctx, in.Root, paths, in.Branch)
 		if out.Err == nil && len(out.Plan.LargeFiles) > 0 && !in.LargeAcknowledged {
