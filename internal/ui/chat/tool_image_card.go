@@ -117,21 +117,21 @@ func toolImageFrame(c *ui.Context, image toolImageAttachment, tile bool, st Tool
 	}
 	state := attachmentLoad{}
 	if bitmap == nil && !pending && fetch != nil {
-		state = attachmentLoads.ensure(read.Identity(image.AttachmentID), func(ctx context.Context, _ string) (string, error) {
+		state = attachmentLoads.Ensure(read.Identity(image.AttachmentID), func(ctx context.Context, _ string) (string, error) {
 			local, err := fetch(ctx, image.AttachmentID)
 			if err == nil && loadFetchedChatBitmap(local) == nil {
 				return "", fmt.Errorf("invalid or unreadable image")
 			}
 			return local, err
 		}, svc.Invalidate)
-		if state.path != "" {
-			path = state.path
-			bitmap, _ = cachedChatBitmap(state.path, svc.Invalidate)
+		if state.Path != "" {
+			path = state.Path
+			bitmap, _ = cachedChatBitmap(state.Path, svc.Invalidate)
 		}
 	}
 	border := float32(math.Max(1, math.Floor(.5*float64(c.DeviceScale()))) / float64(c.DeviceScale()))
 	hover, borderInk := t.Accent, t.Border
-	if state.err != nil {
+	if state.Err != nil {
 		toolImageRetry(c, image.AttachmentID, tile, border, borderInk, st)
 		return
 	}
@@ -194,7 +194,7 @@ func toolImageRetry(c *ui.Context, id string, tile bool, border float32, borderI
 	}
 	if button.Clicked() {
 		read.Forget(id)
-		attachmentLoads.retry(read.Identity(id))
+		attachmentLoads.Retry(read.Identity(id))
 		c.Invalidate()
 	}
 	focused := button.FocusVisible()

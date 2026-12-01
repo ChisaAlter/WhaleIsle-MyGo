@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"whaleisle/internal/desktop/media"
 )
 
 func TestToolImagesFixture(t *testing.T) {
@@ -29,7 +31,7 @@ func TestToolImagesFixture(t *testing.T) {
 		t.Fatalf("missing fallback: %+v", card)
 	}
 
-	var cache attachmentLoadCache
+	cache := media.NewAttachmentLoadCache()
 	var calls atomic.Int32
 	entered, release, done := make(chan struct{}, 2), make(chan struct{}), make(chan struct{}, 2)
 	fetch := func(context.Context, string) (string, error) {
@@ -42,27 +44,27 @@ func TestToolImagesFixture(t *testing.T) {
 		return "fixture.png", nil
 	}
 	invalidate := func() { done <- struct{}{} }
-	cache.ensure("first", fetch, invalidate)
+	cache.Ensure("first", fetch, invalidate)
 	<-entered
 	for range 20 {
-		cache.ensure("first", fetch, invalidate)
+		cache.Ensure("first", fetch, invalidate)
 	}
 	if calls.Load() != 1 {
 		t.Fatal("duplicate in-flight request")
 	}
 	close(release)
 	<-done
-	if state := cache.ensure("first", fetch, invalidate); state.err == nil {
+	if state := cache.Ensure("first", fetch, invalidate); state.Err == nil {
 		t.Fatal("missing failed state")
 	}
 	if calls.Load() != 1 {
 		t.Fatal("error auto-retried")
 	}
-	cache.retry("first")
-	cache.ensure("first", fetch, invalidate)
+	cache.Retry("first")
+	cache.Ensure("first", fetch, invalidate)
 	<-entered
 	<-done
-	if state := cache.ensure("first", fetch, invalidate); state.path != "fixture.png" || state.err != nil {
+	if state := cache.Ensure("first", fetch, invalidate); state.Path != "fixture.png" || state.Err != nil {
 		t.Fatalf("retry: %+v", state)
 	}
 }

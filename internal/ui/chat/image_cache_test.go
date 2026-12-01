@@ -13,9 +13,7 @@ import (
 func resetChatImageCache(t *testing.T) {
 	t.Helper()
 	clear := func() {
-		chatImageCache.mu.Lock()
-		chatImageCache.entries, chatImageCache.bytes = nil, 0
-		chatImageCache.mu.Unlock()
+		chatImageCache.Reset()
 	}
 	clear()
 	t.Cleanup(clear)
@@ -78,9 +76,7 @@ func TestLoadChatBitmapEvictsLeastRecentlyUsed(t *testing.T) {
 			t.Fatalf("recently used image was evicted after %d others", i+1)
 		}
 	}
-	chatImageCache.mu.Lock()
-	n := len(chatImageCache.entries)
-	chatImageCache.mu.Unlock()
+	n, _ := chatImageCache.Stats()
 	if n > chatImageCacheEntries {
 		t.Fatalf("cache holds %d entries, bound is %d", n, chatImageCacheEntries)
 	}
@@ -104,9 +100,9 @@ func TestLoadChatBitmapRemembersFailures(t *testing.T) {
 	if loadChatBitmap(missing) != nil {
 		t.Fatal("a remembered failure re-read the file")
 	}
-	chatImageCache.mu.Lock()
-	defer chatImageCache.mu.Unlock()
-	if len(chatImageCache.entries) != 1 || chatImageCache.entries[0].bmp != nil || chatImageCache.bytes != 0 {
-		t.Fatalf("unexpected cache state: %+v bytes=%d", chatImageCache.entries, chatImageCache.bytes)
+	count, totalBytes := chatImageCache.Stats()
+	_, firstBmp, ok := chatImageCache.EntryAt(0)
+	if count != 1 || !ok || firstBmp != nil || totalBytes != 0 {
+		t.Fatalf("unexpected cache state: count=%d firstBmp=%v bytes=%d", count, firstBmp, totalBytes)
 	}
 }

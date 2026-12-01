@@ -107,21 +107,20 @@ func TestImageLightbox(t *testing.T) {
 	// 2. Pending load: must mount DialogBase with spinner & loading copy, and Esc closes cleanly.
 	pendingPath := filepath.Join(t.TempDir(), "slow.png")
 	block := make(chan struct{})
-	origRead := chatImageReadFileFn
-	chatImageReadFileFn = func(p string) ([]byte, error) {
+	restoreRead := chatImageCache.SetReadFileFn(func(p string) ([]byte, error) {
 		if p == pendingPath {
 			<-block
 			return nil, os.ErrNotExist
 		}
-		return origRead(p)
-	}
+		return os.ReadFile(p)
+	})
 	t.Cleanup(func() {
 		select {
 		case <-block:
 		default:
 			close(block)
 		}
-		chatImageReadFileFn = origRead
+		restoreRead()
 	})
 
 	pendingClosed := 0
