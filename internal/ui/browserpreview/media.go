@@ -32,8 +32,8 @@ func (b *Controller) OpenMedia(doc *mediapreview.Document, floating bool) error 
 	}
 	b.update()
 	// Expiry also stops a buffered player while no owner frame is repainting.
-	if b.parent != nil {
-		go func() { <-doc.Done(); b.parent.Update(func() { b.PruneMediaDocuments() }) }()
+	if parent := b.parent; parent != nil {
+		doc.OnDone(func() { parent.Update(func() { b.PruneMediaDocuments() }) })
 	}
 	return err
 }

@@ -26,6 +26,7 @@ type Document struct {
 	timer               *time.Timer
 	deadline            time.Time
 	done                chan struct{}
+	onDone              []func()
 	mu                  sync.RWMutex
 	closed              bool
 }
@@ -55,6 +56,22 @@ func Open(name string, data []byte, valid func() bool) (*Document, error) {
 func (d *Document) URL() string           { return d.origin + d.route + "/player.html" }
 func (d *Document) MediaURL() string      { return d.origin + d.route + "/media" }
 func (d *Document) Done() <-chan struct{} { return d.done }
+
+// OnDone registers fn to run once when the document closes or expires. If the
+// document is already closed, fn runs immediately without spawning a goroutine.
+func (d *Document) OnDone(fn func()) {
+	if d == nil || fn == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		fn()
+		return
+	}
+	d.onDone = append(d.onDone, fn)
+	d.mu.Unlock()
+}
 func (d *Document) Valid() bool {
 	if d == nil {
 		return false
@@ -79,8 +96,8 @@ func (d *Document) Close() {
 		_ = d.server.Close()
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closed {
+		d.mu.Unlock()
 		return
 	}
 	d.closed = true
@@ -88,6 +105,12 @@ func (d *Document) Close() {
 	close(d.done)
 	if d.timer != nil {
 		d.timer.Stop()
+	}
+	callbacks := d.onDone
+	d.onDone = nil
+	d.mu.Unlock()
+	for _, fn := range callbacks {
+		fn()
 	}
 }
 func (d *Document) csp() string {

@@ -85,7 +85,7 @@ func (b *Controller) scheduleTabReclaim(t *Tab) {
 	gen := t.hideGen
 	host := t.Host
 	ttl := b.effectiveHideTTL()
-	t.hideTimer = time.AfterFunc(ttl, func() {
+	t.hideTimer = desktop.ScheduleReclaim(ttl, func() {
 		b.dispatchReclaimHiddenTab(t, host, gen)
 	})
 	b.reclaimMu.Unlock()

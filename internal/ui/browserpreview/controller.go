@@ -71,7 +71,7 @@ type Tab struct {
 	resumeURL     string
 	resumeTitle   string
 	reclaimed     bool
-	hideTimer     *time.Timer
+	hideTimer     *desktop.ReclaimTimer
 	hideGen       uint64
 	Host          *desktop.Host
 }

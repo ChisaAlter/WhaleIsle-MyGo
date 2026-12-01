@@ -1,19 +1,17 @@
 package browserpreview
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"image"
-	"image/png"
 	"time"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"golang.org/x/image/draw"
 	desktop "whaleisle/internal/desktop/webview"
 )
 
@@ -47,8 +45,8 @@ func (b *Controller) openPictureInPicture(t *Tab) {
 		Page: mygo.PageOptions{DevTools: mygo.DevToolsDisabled},
 		Content: ui.View(func(c *ui.Context) {
 			fonttheme.ApplyInterface(c)
-			ui.Column(c).Fill().MinHeight(0).Padding(8).Gap(6).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Fill().MinHeight(0).Padding(design.Sp(2)).Gap(design.Sp(1.5)).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, browserChromeLabel("网页画中画 · 最多 4 帧/秒 · 无音频", "Webpage picture-in-picture · Up to 4 frames/second · No audio")).FontSize(fonttheme.InterfaceSize(11)).Grow(1)
 					if coss.Button(c, browserChromeLabel("关闭", "Close"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Clicked() {
 						b.stopPictureInPicture()
@@ -79,7 +77,31 @@ func (b *Controller) openPictureInPicture(t *Tab) {
 	})
 	w.ShowInactive()
 	b.update()
-	go b.pictureInPictureFrames(p)
+	p.host.StartPictureInPicture(p.ctx, p.epoch, 250*time.Millisecond, func(img image.Image, err error, done func()) {
+		p.win.Update(func() {
+			defer done()
+			if !b.pictureInPictureCurrent(p) {
+				if b.pip == p {
+					b.stopPictureInPicture()
+				}
+				return
+			}
+			if err != nil {
+				p.bitmap = nil
+				if errors.Is(err, desktop.ErrPictureInPictureFrameTooLarge) {
+					err = errors.New(browserChromeLabel("画中画帧超过内存上限", "Picture-in-picture frame exceeds the memory limit"))
+				}
+				p.status = errcopy.Under(browserChromeLabel("画中画已停止", "Picture-in-picture stopped"), err)
+				p.cancel()
+				if errors.Is(err, context.Canceled) {
+					b.stopPictureInPicture()
+				}
+				return
+			}
+			p.bitmap = ui.NewBitmap(img)
+			p.status = ""
+		})
+	})
 }
 func (b *Controller) pictureInPictureCurrent(p *browserPictureInPicture) bool {
 	if p == nil || b.pip != p || p.tab.Host != p.host || !p.host.Alive() || p.host.BrowserPageVersion() != p.epoch {
@@ -109,87 +131,4 @@ func (b *Controller) stopPictureInPicture() {
 		p.win.Destroy()
 	}
 	b.update()
-}
-func (b *Controller) pictureInPictureFrames(p *browserPictureInPicture) {
-	for {
-		if p.ctx.Err() != nil {
-			return
-		}
-		data, err := p.host.CaptureBrowserFrame(p.ctx, p.epoch)
-		var bitmap *ui.Bitmap
-		if err == nil && p.ctx.Err() == nil {
-			bitmap, err = decodePictureInPictureFrame(data)
-		}
-		if p.ctx.Err() != nil {
-			return
-		}
-		applied := make(chan struct{})
-		p.win.Update(func() {
-			defer close(applied)
-			if !b.pictureInPictureCurrent(p) {
-				if b.pip == p {
-					b.stopPictureInPicture()
-				}
-				return
-			}
-			if err != nil {
-				p.bitmap = nil
-				p.status = errcopy.Under(browserChromeLabel("画中画已停止", "Picture-in-picture stopped"), err)
-				p.cancel()
-				if errors.Is(err, context.Canceled) {
-					b.stopPictureInPicture()
-				}
-				return
-			}
-			p.bitmap = bitmap
-			p.status = ""
-		})
-		// Update queues its callback asynchronously. Wait for UI consumption so
-		// a stalled owner cannot accumulate decoded frames.
-		select {
-		case <-p.ctx.Done():
-			return
-		case <-applied:
-		}
-		if err != nil {
-			return
-		}
-		// No queued frame backlog: capture + decode + UI replacement completes
-		// before scheduling another frame. At most one source capture is in flight.
-		timer := time.NewTimer(250 * time.Millisecond)
-		select {
-		case <-p.ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
-}
-func decodePictureInPictureFrame(data []byte) (*ui.Bitmap, error) {
-	config, err := png.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > 8*1024*1024 || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 4*1024*1024 {
-		return nil, errors.New(browserChromeLabel("画中画帧超过内存上限", "Picture-in-picture frame exceeds the memory limit"))
-	}
-	source, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	width, height := config.Width, config.Height
-	if width > 960 {
-		height = max(1, height*960/width)
-		width = 960
-	}
-	if height > 720 {
-		width = max(1, width*720/height)
-		height = 720
-	}
-	if width == config.Width && height == config.Height {
-		return ui.NewBitmap(source), nil
-	}
-	target := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.ApproxBiLinear.Scale(target, target.Bounds(), source, source.Bounds(), draw.Src, nil)
-	return ui.NewBitmap(target), nil
 }
