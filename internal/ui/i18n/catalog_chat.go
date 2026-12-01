@@ -91,11 +91,15 @@ const (
 	KeyChatPendingAccepted = "chat.pending.accepted"
 	KeyChatPendingSteering = "chat.pending.steering"
 
-	// Thinking row.
-	KeyChatThinkingFor = "chat.thinking_for"
-	KeyChatDurationSec = "chat.duration.seconds"
-	KeyChatDurationMin = "chat.duration.minutes"
-	KeyChatDurationMS  = "chat.duration.min_sec"
+	// Thinking row and live turn status.
+	KeyChatThinkingFor   = "chat.thinking_for"
+	KeyChatDeepDiving    = "chat.deep_diving"
+	KeyChatDeepDivingFor = "chat.deep_diving_for"
+	KeyChatDurationSec   = "chat.duration.seconds"
+	KeyChatDurationMin   = "chat.duration.minutes"
+	KeyChatDurationMS    = "chat.duration.min_sec"
+	KeyChatDurationHour  = "chat.duration.hours"
+	KeyChatDurationHM    = "chat.duration.hour_min"
 
 	// Question card.
 	KeyChatQuestionMinimize   = "chat.question.minimize"
@@ -419,11 +423,15 @@ func init() {
 	Register(KeyChatPendingAccepted, "已接受，等待会话更新", "Accepted, waiting for conversation update")
 	Register(KeyChatPendingSteering, "插话", "Steering")
 
-	// Thinking.
+	// Thinking and live turn status.
 	Register(KeyChatThinkingFor, "正在思考，用时 %s ···", "Thinking for %s ···")
+	Register(KeyChatDeepDiving, "深度求索中", "Deep diving")
+	Register(KeyChatDeepDivingFor, "深度求索中，用时 %s ···", "Deep diving for %s ···")
 	Register(KeyChatDurationSec, "%d 秒", "%ds")
 	Register(KeyChatDurationMin, "%d 分", "%dm")
 	Register(KeyChatDurationMS, "%d 分 %d 秒", "%dm %ds")
+	Register(KeyChatDurationHour, "%d 小时", "%dh")
+	Register(KeyChatDurationHM, "%d 小时 %d 分", "%dh %dm")
 
 	// Question card.
 	Register(KeyChatQuestionMinimize, "收起问题", "Minimize question")
