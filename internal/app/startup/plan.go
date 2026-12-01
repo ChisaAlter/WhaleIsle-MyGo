@@ -84,6 +84,7 @@ var Plan = []Subsystem{
 	{Name: "proactive.store", Tier: TierC, Group: "cold.stores", Owner: "cmd/whaleisle commitDeferredProactive", Trigger: "assistant page or idle"},
 	{Name: "dshbot.roster", Tier: TierC, Group: "cold.stores", Owner: "assistant.Service.AttachDshbotRoster", Trigger: "assistant page or idle"},
 	{Name: "ssh.tunnel", Tier: TierC, Group: "cold.stores", Owner: "cmd/whaleisle commitDeferredSSHTunnel", Trigger: "remote page or idle"},
+	{Name: "phone.leftovers", Tier: TierC, Group: "cold.stores", Owner: "cmd/whaleisle commitDeferredPhoneDevices", Trigger: "remote page or idle"},
 	{Name: "proactive.monitor", Tier: TierC, Group: "proactive", Owner: "assistant.Service StartProactiveMonitor/BindProactiveRunner", Trigger: "assistant page or idle"},
 	{Name: "whale.bridge.alerts", Tier: TierC, Group: "whale.bridge.alerts", Owner: "cmd/whaleisle startWhaleBridgeAlerts", Trigger: "idle"},
 	{Name: "update.center", Tier: TierC, Group: "update.center", Owner: "updater.Center.StartBackground", Trigger: "update page or idle"},

@@ -76,6 +76,7 @@ import (
 	imstore "whaleisle/internal/store/im"
 	"whaleisle/internal/store/interaction"
 	marketstore "whaleisle/internal/store/market"
+	"whaleisle/internal/store/phonedevices"
 	remotestore "whaleisle/internal/store/remote"
 	schedstore "whaleisle/internal/store/schedule"
 	"whaleisle/internal/store/session"
@@ -324,6 +325,8 @@ type mainState struct {
 	remoteFiles                             *remotestore.Files
 	remoteFileEditor                        remoteui.FileEditor
 	remoteMachineEditor                     remoteui.MachineEditor
+	remotePhoneDevices                      *phonedevices.Store
+	remotePhoneEditor                       remoteui.PhoneDeviceEditor
 	sshTunnel                               *sshremote.TunnelSession
 	sshTunnelMsg                            string
 	sshConnectEpoch                         uint64
@@ -2665,6 +2668,7 @@ type deferredColdStoreOps struct {
 	openCustomPanels func(string)
 	openDshbotRoster func(string) (*dshbotstore.Store, error)
 	loadSSHTunnel    func(string) (sshremote.TunnelConfig, error)
+	openPhoneDevices func(string) (*phonedevices.Store, error)
 }
 
 func (s *mainState) defaultDeferredColdStoreOps(ops *deferredColdStoreOps) deferredColdStoreOps {
@@ -2689,6 +2693,9 @@ func (s *mainState) defaultDeferredColdStoreOps(ops *deferredColdStoreOps) defer
 	}
 	if resolved.loadSSHTunnel == nil {
 		resolved.loadSSHTunnel = sshremote.LoadSharedProfileTunnelConfig
+	}
+	if resolved.openPhoneDevices == nil {
+		resolved.openPhoneDevices = openSharedPhoneDevices
 	}
 	return resolved
 }
@@ -2721,7 +2728,7 @@ func (s *mainState) loadDeferredColdStores(ctx context.Context, userData string,
 		return
 	}
 	var wg sync.WaitGroup
-	wg.Add(6)
+	wg.Add(7)
 	go func() {
 		defer wg.Done()
 		s.commitDeferredIMStore(ctx, userData, ops.openIM)
@@ -2765,6 +2772,10 @@ func (s *mainState) loadDeferredColdStores(ctx context.Context, userData string,
 	go func() {
 		defer wg.Done()
 		s.commitDeferredSSHTunnel(ctx, userData, ops.loadSSHTunnel)
+	}()
+	go func() {
+		defer wg.Done()
+		s.commitDeferredPhoneDevices(ctx, userData, ops.openPhoneDevices)
 	}()
 	wg.Wait()
 	if ctx.Err() != nil {
@@ -4932,6 +4943,9 @@ func mainView(c *ui.Context) {
 						state.settingsSkillsActive = false
 						state.settingsAgentPresetsActive = false
 						state.mu.Unlock()
+						if ns == "remote-workspace" {
+							state.noteRouteUse(routeRemote)
+						}
 						setStore.Select(ns)
 					},
 					OnClose: func() {
@@ -4983,6 +4997,7 @@ func mainView(c *ui.Context) {
 						state.mu.Lock()
 						state.settingsEmbeddedSection = settings.SectionRemoteWorkspace
 						state.mu.Unlock()
+						state.noteRouteUse(routeRemote)
 					},
 					OnOpenUsage: func() {
 						state.mu.Lock()

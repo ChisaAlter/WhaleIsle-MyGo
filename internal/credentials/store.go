@@ -274,6 +274,13 @@ func LoadNamespace(dir, key string, out any) (bool, error) {
 	return true, nil
 }
 
+// ReadSharedProfileNamespace decodes one namespace key from the desktop
+// profile. Shared-profile reads do not claim the write lease; writes must use
+// UpdateSharedProfileNamespace.
+func ReadSharedProfileNamespace(dir, key string, out any) (bool, error) {
+	return LoadNamespace(dir, key, out)
+}
+
 // UpdateNamespace atomically updates a single namespace key inside encrypted
 // credentials.json while preserving all sibling credential and unknown fields.
 // Returning nil or empty bytes deletes the namespace key. Shared desktop

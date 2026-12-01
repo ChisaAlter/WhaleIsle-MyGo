@@ -30,12 +30,26 @@ func (s *mainState) remoteModel(embeddedSection settings.SectionID) remoteui.Mod
 	cfgRemoteWorkspace := cfg.RemoteWorkspaceEnabled
 	muxReady := state.dshMuxReady
 	remoteMachines := state.remoteMachines
+	remotePhoneDevices := state.remotePhoneDevices
 	state.mu.Unlock()
 	workspacePreference := state.featurePreferenceAccess(remoteWorkspaceFeature)
 	workspaceToggleBusy, workspaceToggleError := false, ""
 	if workspacePreference != nil {
 		workspaceToggleBusy = workspacePreference.State.Busy
 		workspaceToggleError = workspacePreference.State.Error
+	}
+	phoneDevices := remoteui.PhoneDevicesModel{}
+	if remotePhoneDevices != nil {
+		snapshot := remotePhoneDevices.Snapshot()
+		phoneDevices.Loaded = snapshot.Loaded
+		phoneDevices.Status = snapshot.Status
+		phoneDevices.Error = snapshot.Error
+		if snapshot.ForgottenID != "" {
+			phoneDevices.Notice = remoteui.PhoneForgetLocalNotice()
+			phoneDevices.NoticeKey = snapshot.ForgottenID
+		}
+		store := remotePhoneDevices
+		phoneDevices.OnForgetLocal = func(id string) { state.forgetPhoneRecordLocally(store, id) }
 	}
 	return remoteui.Model{
 		WorkspaceToggleBusy:    workspaceToggleBusy,
@@ -47,8 +61,10 @@ func (s *mainState) remoteModel(embeddedSection settings.SectionID) remoteui.Mod
 		Files:                  state.remoteSessionFiles(win, sessions),
 		FileEditor:             &state.remoteFileEditor,
 		MachineEditor:          &state.remoteMachineEditor,
+		PhoneDevices:           phoneDevices,
+		PhoneEditor:            &state.remotePhoneEditor,
 		ThemeID:                themeID,
-		SystemDark:             mygo.Theme.IsDark(),
+		SystemDark:             mygo.App.IsReady() && mygo.Theme.IsDark(),
 		RemoteWorkspaceEnabled: cfgRemoteWorkspace,
 		HarnessRemoteOverlay:   cfgRemoteWorkspace,
 		MuxConnected:           muxReady,

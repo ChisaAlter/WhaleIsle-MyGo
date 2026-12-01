@@ -296,3 +296,21 @@ func TestSaveAutoInitializesLocalStateOnFreshDirAndLoadStaysReadOnly(t *testing.
 		t.Fatalf("Load round-trip: %+v err=%v", got, err)
 	}
 }
+
+func TestReadSharedProfileNamespaceReadsWithoutWriteLease(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(`{"remoteDevices":[{"id":"phone-one","name":"Pixel"}],"unknownTop":"kept"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var devices []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	ok, err := ReadSharedProfileNamespace(dir, "remoteDevices", &devices)
+	if err != nil || !ok {
+		t.Fatalf("ReadSharedProfileNamespace = ok %v err %v", ok, err)
+	}
+	if len(devices) != 1 || devices[0].ID != "phone-one" || devices[0].Name != "Pixel" {
+		t.Fatalf("unexpected namespace contents: %+v", devices)
+	}
+}
