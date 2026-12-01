@@ -4,6 +4,8 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/design"
 )
 
 // Contrast floors the primitives promise. Text keeps the web's 4.5:1 for
@@ -45,8 +47,8 @@ func ContrastRatio(a, b ui.Color) float64 {
 // readableOn returns white or near-black, whichever reads better on fill: the
 // text of a filled button, which cannot rely on the theme's own text colors.
 func readableOn(fill ui.Color) ui.Color {
-	white := ui.RGB(255, 255, 255)
-	dark := ui.RGB(15, 17, 21)
+	white := design.TW.White
+	dark := design.ContrastDarkInk
 	if ContrastRatio(white, fill) >= ContrastRatio(dark, fill) {
 		return white
 	}

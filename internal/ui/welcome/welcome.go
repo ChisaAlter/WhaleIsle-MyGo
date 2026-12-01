@@ -116,7 +116,7 @@ func View(c *ui.Context, m Model) {
 		ui.Column(c).Grow(1).FillWidth().
 			Padding(gridPadTop, gridPadSide, gridPadBottom, gridPadSide).Children(func() {
 			// Row 1: .brand, a 40px block (welcome-layout.css .brand).
-			ui.Row(c).FillWidth().Height(brandHeight).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Height(brandHeight).AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
 				if logo := chrome.FishLogo(); logo != nil {
 					ui.Image(c, logo).Height(20).Width(27).Fit(ui.Contain)
 				}
@@ -183,7 +183,7 @@ func View(c *ui.Context, m Model) {
 				// .actions .back: a centred 28px text action under the buttons. A
 				// running sign-in swaps it for its copy/cancel pair, keeping every
 				// control inside the fixed 104px actions row.
-				ui.Row(c).Height(backHeight).Margin(backTop, 0, 0, 0).Gap(8).Children(func() {
+				ui.Row(c).Height(backHeight).Margin(backTop, 0, 0, 0).Gap(design.Sp(2)).Children(func() {
 					if m.SignInActive {
 						if m.AuthURL != "" && m.OnCopyLink != nil && textAction(c, i18n.T(i18n.KeyWelcomeCopyLink), muted).Clicked() {
 							m.OnCopyLink()

@@ -5,6 +5,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/design"
 )
 
 // The original desktop frame-ring is an inside, one physical pixel hairline.
@@ -23,9 +25,9 @@ func WindowFramePainter(win *mygo.Window, dark bool) func(*ui.Painter, ui.Rect) 
 		}
 		ink := p.Theme().Border
 		if ink.A == 0 {
-			ink = ui.RGBA(0, 0, 0, .1)
+			ink = design.TW.Black.Alpha(.1)
 			if dark {
-				ink = ui.RGBA(255, 255, 255, .12)
+				ink = design.TW.White.Alpha(.12)
 			}
 		}
 		// MyGo strokes inside the supplied edge; inset would shift the ring by

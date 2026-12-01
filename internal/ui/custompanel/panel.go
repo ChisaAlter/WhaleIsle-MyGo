@@ -9,6 +9,7 @@ import (
 	panel "whaleisle/internal/store/custompanel"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -46,7 +47,7 @@ func View(c *ui.Context, m Model) {
 	muted := chrome.Color(colors.Muted)
 	border := chrome.Color(colors.Border)
 	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(10).Gap(10).Children(func() {
+		ui.Column(c).FillWidth().Padding(design.Sp(2.5)).Gap(design.Sp(2.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscCustompanelCustomPanels)).Bold().TextColor(fg)
 			if m.Editor == nil {
 				return
@@ -69,7 +70,7 @@ func View(c *ui.Context, m Model) {
 				m.OnCreate()
 			}
 			ui.Text(c, i18n.T(i18n.KeyMiscCustompanelSendThePreparedDraftThenImportThe)).FontSize(11).TextColor(muted)
-			ui.Row(c).Gap(4).Children(func() {
+			ui.Row(c).Gap(design.Sp(1)).Children(func() {
 				if coss.Button(c, i18n.T(i18n.KeyMiscCustompanelImportReply), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: m.OnImport == nil}).Clicked() {
 					m.OnImport()
 				}
@@ -86,7 +87,7 @@ func View(c *ui.Context, m Model) {
 			}
 			ui.Text(c, mode).FontSize(11).TextColor(muted)
 			coss.Textarea(c.Key("panel-json"), &e.JSON, coss.TextareaOptions{Label: "Panel JSON", MaxLines: 10}).OnChange(func() { e.Preview = nil })
-			ui.Row(c).Gap(4).Children(func() {
+			ui.Row(c).Gap(design.Sp(1)).Children(func() {
 				if coss.Button(c, i18n.T(i18n.KeyMiscCustompanelPreview), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: m.OnPreview == nil}).Clicked() {
 					m.OnPreview()
 				}
@@ -102,8 +103,8 @@ func View(c *ui.Context, m Model) {
 			for _, item := range m.State.Instances {
 				i := item
 				pc := c.Key("instance-" + i.Definition.ID)
-				ui.Column(pc).FillWidth().Gap(4).Children(func() {
-					ui.Row(pc).Gap(4).Children(func() {
+				ui.Column(pc).FillWidth().Gap(design.Sp(1)).Children(func() {
+					ui.Row(pc).Gap(design.Sp(1)).Children(func() {
 						if coss.Button(pc, "↑", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() && m.OnMove != nil {
 							m.OnMove(i.Definition.ID, -1)
 						}
@@ -117,7 +118,7 @@ func View(c *ui.Context, m Model) {
 							m.OnRemove(i.Definition.ID)
 						}
 					})
-					ui.Row(pc).Gap(4).Children(func() {
+					ui.Row(pc).Gap(design.Sp(1)).Children(func() {
 						if coss.Button(pc, i18n.Pick("宽 −", "Width −"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: m.OnUpdate == nil || i.Definition.Width <= 240}).Clicked() && m.OnUpdate != nil {
 							i.Definition.Width = max(240, i.Definition.Width-40)
 							m.OnUpdate(i)
@@ -145,9 +146,9 @@ func View(c *ui.Context, m Model) {
 			for _, definition := range m.State.Library {
 				d := definition
 				lc := c.Key("library-" + d.ID)
-				ui.Column(lc).Gap(4).Children(func() {
+				ui.Column(lc).Gap(design.Sp(1)).Children(func() {
 					ui.Text(lc, d.Title).TextColor(fg)
-					ui.Row(lc).Gap(4).Children(func() {
+					ui.Row(lc).Gap(design.Sp(1)).Children(func() {
 						added := false
 						for _, i := range m.State.Instances {
 							if i.Definition.ID == d.ID {
@@ -168,16 +169,16 @@ func View(c *ui.Context, m Model) {
 }
 func render(c *ui.Context, i panel.Instance, onUpdate func(panel.Instance), onPrompt func(string), fg, border ui.Color) {
 	d := i.Definition
-	ui.Column(c).Width(float32(d.Width)).MaxWidthPercent(100).Height(float32(d.Height)).MinHeight(120).Border(1, border).Radius(6).Padding(8).Gap(6).Children(func() {
+	ui.Column(c).Width(float32(d.Width)).MaxWidthPercent(100).Height(float32(d.Height)).MinHeight(120).Border(1, border).Radius(design.RadiusSM).Padding(design.Sp(2)).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, fmt.Sprintf("%s · %d×%d", d.Title, d.Width, d.Height)).Bold().TextColor(fg)
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
+			ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 				for start := 0; start < len(d.Widgets); start += d.Columns {
-					ui.Row(c).FillWidth().Gap(8).Children(func() {
+					ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 						for n := start; n < min(start+d.Columns, len(d.Widgets)); n++ {
 							w := d.Widgets[n]
 							wc := c.Key(w.ID)
-							ui.Column(wc).Grow(1).MinWidth(0).Gap(4).Children(func() {
+							ui.Column(wc).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
 								value, exists := i.State[w.ID]
 								if !exists {
 									value = w.Text

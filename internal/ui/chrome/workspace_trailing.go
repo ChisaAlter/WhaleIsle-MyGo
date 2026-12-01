@@ -49,12 +49,12 @@ func captionWord(zh, en string) string {
 // in the conversation row.
 // Controllers/dialogs remain owned and mounted outside visibility preferences.
 func WorkspaceTrailing(c *ui.Context, m WorkspaceTrailingModel) {
-	ui.Row(c.Key("workspace-titlebar-trailing")).Height(WorkspaceTrailingHeight).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+	ui.Row(c.Key("workspace-titlebar-trailing")).Height(WorkspaceTrailingHeight).Shrink(0).AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
 		if !m.HideGit && !m.ManagedSession && m.GitLoaded && strings.TrimSpace(m.WorkspaceRoot) != "" && m.Status != nil {
 			captionGit(c, m)
 		}
 		if m.ShowTerminal || m.ShowSurfaces {
-			ui.Row(c).Height(32).Gap(4).Children(func() {
+			ui.Row(c).Height(32).Gap(design.Sp(1)).Children(func() {
 				if m.ShowTerminal {
 					captionPanelToggle(c, "terminal", captionWord("切换终端抽屉", "Toggle terminal drawer"), captionWord("终端抽屉不可用", "Terminal drawer unavailable"), "Ctrl+`", m.TerminalOpen, m.TerminalAvailable && m.OnToggleTerminal != nil, m.OnToggleTerminal)
 				}
@@ -73,7 +73,7 @@ func captionPanelToggle(c *ui.Context, icon, label, unavailable, chord string, p
 	if !enabled && unavailable != "" {
 		hint = unavailable
 	}
-	b := ui.ButtonBase(c).Width(32).Height(32).Padding(0).BorderWidth(0).Radius(4).Justify(ui.Center).AlignItems(ui.Center).Background(ui.Transparent).Label(label).Tooltip(hint).Checked(pressed).Disabled(!enabled)
+	b := ui.ButtonBase(c).Width(32).Height(32).Padding(0).BorderWidth(0).Radius(design.Sp(1)).Justify(ui.Center).AlignItems(ui.Center).Background(ui.Transparent).Label(label).Tooltip(hint).Checked(pressed).Disabled(!enabled)
 	ink := c.Theme().TextMuted
 	if pressed {
 		ink = c.Theme().Text
@@ -98,7 +98,7 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 			return
 		}
 		a := captionGitAction{id: "init", label: captionWord("初始化 Git", "Initialize Git"), icon: "branch", disabled: m.GitBusy}
-		captionGitButton(c, m, a, m.Density != "compact").Radius(14).Border(.5, c.Theme().Border)
+		captionGitButton(c, m, a, m.Density != "compact").Radius(design.RadiusXL).Border(.5, c.Theme().Border)
 		return
 	}
 	compact := m.Density == "compact"
@@ -108,7 +108,7 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 		branchLabelMax = 76
 		actionLabelMax = 88
 	}
-	toolbar := ui.Row(c.Key("caption-git-toolbar")).Label("Git toolbar").Height(27).Shrink(0).Gap(0).Border(.5, c.Theme().Border).Radius(14).Clip().AlignItems(ui.Center)
+	toolbar := ui.Row(c.Key("caption-git-toolbar")).Label("Git toolbar").Height(27).Shrink(0).Gap(0).Border(.5, c.Theme().Border).Radius(design.RadiusXL).Clip().AlignItems(ui.Center)
 	toolbar.Children(func() {
 		branch := m.Status.Branch
 		if branch == "" && m.Git != nil {
@@ -143,7 +143,7 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 				if !compact {
 					captionGitStaticLabel(c, branch, "branch", branchLabelMax)
 				}
-				ui.Icon(c, workspaceTrailingIcons["chevron"]).Size(14, 14).Shrink(0).Margin(0, 0, 0, 4).TextColor(c.Theme().Text)
+				ui.Icon(c, workspaceTrailingIcons["chevron"]).Size(14, 14).Shrink(0).Margin(0, 0, 0, design.Sp(1)).TextColor(c.Theme().Text)
 			})
 		})
 		captionGitRule(c)
@@ -158,7 +158,7 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 		actionPart.Children(func() {
 			primary := captionGitControl(c, m, quick, !compact).Gap(0)
 			if compact {
-				primary.Padding(0, 8)
+				primary.Padding(0, design.Sp(2))
 			}
 			captionGitRule(c)
 			trigger := ui.ButtonBase(c).Width(24).Height(27).Padding(0).Justify(ui.Center).AlignItems(ui.Center).BorderWidth(0).Radius(0).Background(ui.Transparent).Label(captionWord("Git 操作选项", "Git action options")).Disabled(m.GitBusy).FocusRing(false)
@@ -174,7 +174,7 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 				}
 			}
 			ui.PopoverBase(c.Key("caption-git-menu"), trigger, open, func(panel ui.Element) {
-				panel = MenuSurface(panel.MinWidth(144).MaxWidth(360).Padding(4).Gap(0).Role(ui.RoleMenu), c.Theme().Surface, c.Theme().Border, theme.ContextRadii(c).MD)
+				panel = MenuSurface(panel.MinWidth(144).MaxWidth(360).Padding(design.Sp(1)).Gap(0).Role(ui.RoleMenu), c.Theme().Surface, c.Theme().Border, theme.ContextRadii(c).MD)
 				// The menu fades in over the popover token, as every floating card
 				// does: a PopoverBase panel cannot play PopoverTransition (it is born
 				// in the frame it opens), so Reveal runs the enter by hand.
@@ -187,16 +187,16 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 							hint = a.hint
 						}
 						ui.Row(c).FillWidth().Height(36).Shrink(0).Tooltip(hint).Children(func() {
-							row := captionGitButton(c, m, a, true).FillWidth().Justify(ui.Start).Height(36).Padding(6, 8).Role(ui.RoleMenuItem).Radius(8)
+							row := captionGitButton(c, m, a, true).FillWidth().Justify(ui.Start).Height(36).Padding(design.Sp(1.5), design.Sp(2)).Role(ui.RoleMenuItem).Radius(design.RadiusMD)
 							if row.Clicked() {
 								*open = false
 							}
 						})
 					}
 					if m.Status.Branch == "" {
-						ui.Text(c, captionWord("当前处于 detached HEAD", "Currently on detached HEAD")).FillWidth().Padding(8, 10).FontSize(theme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
+						ui.Text(c, captionWord("当前处于 detached HEAD", "Currently on detached HEAD")).FillWidth().Padding(design.Sp(2), design.Sp(2.5)).FontSize(theme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
 					} else if !m.Status.Dirty && m.Status.Behind > 0 && m.Status.Ahead == 0 {
-						ui.Text(c, captionWord("分支落后，请先拉取", "Branch is behind; pull first")).FillWidth().Padding(8, 10).FontSize(theme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
+						ui.Text(c, captionWord("分支落后，请先拉取", "Branch is behind; pull first")).FillWidth().Padding(design.Sp(2), design.Sp(2.5)).FontSize(theme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
 					}
 				})
 			})
@@ -225,9 +225,9 @@ func captionGitControl(c *ui.Context, m WorkspaceTrailingModel, a captionGitActi
 	if a.disabled {
 		hint = a.hint
 	}
-	b := ui.ButtonBase(c).Height(27).Padding(0, 10).Gap(4).BorderWidth(0).Radius(0).Background(ui.Transparent).Label(a.label).Tooltip(hint).Disabled(disabled).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
+	b := ui.ButtonBase(c).Height(27).Padding(0, design.Sp(2.5)).Gap(design.Sp(1)).BorderWidth(0).Radius(0).Background(ui.Transparent).Label(a.label).Tooltip(hint).Disabled(disabled).AlignItems(ui.Center).Justify(ui.Center).FocusRing(false)
 	if !label {
-		b.Padding(0, 8)
+		b.Padding(0, design.Sp(2))
 		if hint == "" {
 			b.Tooltip(a.label)
 		}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -76,8 +77,8 @@ func DrawClosingOverlay(c *ui.Context, m ClosingOverlay) {
 			card := FrostSurface(ui.Column(c.Key("closing-overlay-card")).
 				MinWidth(ClosingCardMinWidth).Padding(ClosingCardPadding).Gap(ClosingCardGap).
 				AlignItems(ui.Center), colors, c.Theme().Dark, field, ClosingCardRadius).
-				Shadow(0, 0, 1, 0, ui.RGBA(0, 0, 0, .2)).
-				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .08))
+				Shadow(0, 0, 1, 0, design.TW.Black.Alpha(.2)).
+				Shadow(0, 12, 32, 0, design.TW.Black.Alpha(.08))
 			card.Children(func() {
 				spinner := ui.Box(c).Width(ClosingSpinnerSize).Height(ClosingSpinnerSize)
 				spin := ClosingSpin(c, spinner)

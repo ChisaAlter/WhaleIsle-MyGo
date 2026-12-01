@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -22,8 +23,6 @@ const (
 	MinCursorSize = 25
 	// MaxCursorSize is the largest pointer effect the settings offer.
 	MaxCursorSize = 300
-	// defaultCursorColor keeps the effect visible when no accent is resolved.
-	defaultCursorColor = 0x888888
 )
 
 // Cursor effect names the renderer draws.
@@ -113,7 +112,7 @@ func cursorPalette(stored [6]string, accent ui.Color) []ui.Color {
 	}
 	if len(out) == 0 {
 		if accent.A == 0 {
-			return []ui.Color{ui.RGB((defaultCursorColor>>16)&0xff, (defaultCursorColor>>8)&0xff, defaultCursorColor&0xff)}
+			return []ui.Color{design.CursorFallbackColor}
 		}
 		return []ui.Color{accent}
 	}

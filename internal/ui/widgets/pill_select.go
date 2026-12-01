@@ -3,6 +3,7 @@ package widgets
 import (
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -15,7 +16,7 @@ import (
 // semantics; the returned element is the trigger.
 func PillSelect(c *ui.Context, colors theme.Colors, value *string, options []string, radius float32) ui.Element {
 	sel := ui.SelectBase(c, value)
-	trigger := sel.Trigger.Height(36).Padding(7, 14).Gap(12).Radius(radius).BorderWidth(0).Justify(ui.SpaceBetween).
+	trigger := sel.Trigger.Height(36).Padding(design.Sp(1.75), design.Sp(3.5)).Gap(design.Sp(3)).Radius(radius).BorderWidth(0).Justify(ui.SpaceBetween).
 		Background(theme.Color(colors.SelectorFill)).TextColor(c.Theme().Text).AlignItems(ui.Center)
 	if trigger.Hovered() {
 		trigger.Background(c.Theme().SurfaceHover)
@@ -34,9 +35,9 @@ func PillSelect(c *ui.Context, colors theme.Colors, value *string, options []str
 		})
 	})
 	sel.Popup(func(panel ui.Element) {
-		FrostSurface(panel.Padding(4).Border(.5, c.Theme().Border), theme.ResolveWithSystem(theme.IDSystem, c.Theme().Dark).Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, theme.ContextRadii(c).MD)
+		FrostSurface(panel.Padding(design.Sp(1)).Border(.5, c.Theme().Border), theme.ResolveWithSystem(theme.IDSystem, c.Theme().Dark).Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, theme.ContextRadii(c).MD)
 		for _, option := range options {
-			item := sel.Item(option).FillWidth().Height(36).Padding(7, 12).Radius(theme.ContextRadii(c).SM)
+			item := sel.Item(option).FillWidth().Height(36).Padding(design.Sp(1.75), design.Sp(3)).Radius(theme.ContextRadii(c).SM)
 			if item.Highlighted() || option == *value {
 				item.Background(c.Theme().SurfaceHover)
 			}

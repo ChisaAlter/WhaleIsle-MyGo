@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -43,9 +44,9 @@ func EnsureContrastAt(ink, bg ui.Color, floor float64) ui.Color {
 	if ContrastRatio(ink, bg) >= floor {
 		return ink
 	}
-	target := ui.RGB(255, 255, 255)
-	if ContrastRatio(ui.RGB(0, 0, 0), bg) > ContrastRatio(target, bg) {
-		target = ui.RGB(0, 0, 0)
+	target := design.TW.White
+	if ContrastRatio(design.TW.Black, bg) > ContrastRatio(target, bg) {
+		target = design.TW.Black
 	}
 	if ContrastRatio(target, bg) < floor {
 		// Neither end can reach the floor on this surface.
@@ -72,7 +73,7 @@ func EnsureContrastAt(ink, bg ui.Color, floor float64) ui.Color {
 // share towards 1 makes the base opaque, which is how a material becomes solid
 // where the backdrop would otherwise eat the text.
 func MaterialFill(base ui.Color, alpha float32) ui.Color {
-	return ui.RGBA(base.R, base.G, base.B, max(0, min(alpha, 1)))
+	return design.WithAlpha(base, alpha)
 }
 
 // MaterialSurface returns what material fill f leaves over backdrop.

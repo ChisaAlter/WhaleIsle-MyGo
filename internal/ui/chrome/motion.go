@@ -177,7 +177,7 @@ func DialogMask(c *ui.Context) ui.Color {
 		return design.TW.Black.Alpha(0.50)
 	}
 	if glass {
-		return ui.RGBA(18, 22, 30, 0.12)
+		return design.GlassLightScrim
 	}
 	return design.TW.Black.Alpha(0.24)
 }

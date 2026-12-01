@@ -15,6 +15,7 @@ import (
 	"whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 )
@@ -349,13 +350,13 @@ func dockLine(c *ui.Context, m Model, r cost.Result, stats bool, muted ui.Color)
 		// Reference hides the strip until a turn has usage. Only an actual
 		// unavailable cost read gets the fallback line.
 		if stats && !r.Available {
-			ui.Text(c, i18n.T(i18n.KeyComposerCostUnavailable)).FontSize(12).TextColor(muted).Padding(1, 8)
+			ui.Text(c, i18n.T(i18n.KeyComposerCostUnavailable)).FontSize(12).TextColor(muted).Padding(design.Sp(0.25), design.Sp(2))
 		}
 		return
 	}
-	ui.Row(c).Key("composer-dock-stats").FillWidth().Justify(ui.Center).Gap(12).Children(func() {
+	ui.Row(c).Key("composer-dock-stats").FillWidth().Justify(ui.Center).Gap(design.Sp(3)).Children(func() {
 		for _, text := range clusters {
-			ui.Text(c, text).FontSize(12).TextColor(muted).Padding(1, 8)
+			ui.Text(c, text).FontSize(12).TextColor(muted).Padding(design.Sp(0.25), design.Sp(2))
 		}
 	})
 }
@@ -375,7 +376,7 @@ func View(c *ui.Context, m Model, muted ui.Color) {
 	// would let it sit flush the moment both switches are off or no usage has
 	// landed yet. The 4 DIP card gap lives on the composer region's pad; the
 	// 4 DIP bottom pad below mirrors .root's inset.
-	ui.Column(c).Key("composer-dock").Label("Composer dock").FillWidth().MinHeight(24).Padding(0, 8, 4, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Key("composer-dock").Label("Composer dock").FillWidth().MinHeight(24).Padding(0, design.Sp(2), design.Sp(1), design.Sp(2)).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 		dockLine(c, m, r, stats, muted)
 		if !show {
 			return
@@ -417,10 +418,10 @@ func View(c *ui.Context, m Model, muted ui.Color) {
 		wasOpen := m.State.Open
 		ui.PopoverBase(c, trigger, &m.State.Open, func(panel ui.Element) {
 			w, _ := c.Size()
-			panel = chrome.PopoverReveal(c, chrome.FrostSurface(panel.AttachTo(trigger, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 8, 0).Width(max(0, min(480, w-24))).MaxHeight(360).Border(.5, c.Theme().Border).Padding(16), fonttheme.ResolveWithSystem(fonttheme.IDSystem, c.Theme().Dark).Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Background, 12).Shadow(0, 6, 24, 0, ui.RGBA(0, 0, 0, .12)))
+			panel = chrome.PopoverReveal(c, chrome.FrostSurface(panel.AttachTo(trigger, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, design.Sp(2), 0).Width(max(0, min(480, w-24))).MaxHeight(360).Border(.5, c.Theme().Border).Padding(design.Sp(4)), fonttheme.ResolveWithSystem(fonttheme.IDSystem, c.Theme().Dark).Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Background, 12).Shadow(0, 6, 24, 0, design.TW.Black.Alpha(.12)))
 			panel.Children(func() {
 				ui.Scroll(c).FillWidth().MaxHeight(328).Children(func() {
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 						ui.Text(c, costText("会话累计费用", "Session cost")+" · "+money(r)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 						ui.Text(c, i18n.T(i18n.KeyComposerCostNotABill)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 						if m.Billing.Err != nil {

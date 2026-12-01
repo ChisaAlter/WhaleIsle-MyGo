@@ -4,6 +4,8 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/design"
 )
 
 // The metrics of a DisclosureRow: a 24 DIP line holding a 16 DIP leading slot
@@ -157,7 +159,7 @@ func DisclosureRow(c *ui.Context, o DisclosureRowOptions) ui.Element {
 				if indent <= 0 {
 					indent = disclosureBodyIndent
 				}
-				panel.Padding(4, 0, 4, indent)
+				panel.Padding(design.Sp(1), 0, design.Sp(1), indent)
 			}
 		}
 		if o.OnToggle != nil && row.Changed() {
@@ -224,7 +226,7 @@ func disclosureLine(c *ui.Context, o DisclosureRowOptions, row ui.Element, t *ui
 		if o.Trailing != nil {
 			// Past the summary, so that a count keeps its whole value however
 			// narrow the line gets.
-			trailing := ui.Box(c).Shrink(0).Center().Margin(8, 0, 0, 0)
+			trailing := ui.Box(c).Shrink(0).Center().Margin(design.Sp(2), 0, 0, 0)
 			trailing.Children(o.Trailing)
 		}
 	})

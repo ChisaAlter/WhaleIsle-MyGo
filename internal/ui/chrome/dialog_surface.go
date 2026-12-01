@@ -50,7 +50,7 @@ func dialogMaskColor(c *ui.Context, bg ui.Color) ui.Color {
 		return design.TW.Black.Alpha(0.50)
 	}
 	if glass {
-		return ui.RGBA(18, 22, 30, 0.12)
+		return design.GlassLightScrim
 	}
 	return design.TW.Black.Alpha(0.24)
 }
@@ -60,7 +60,7 @@ func dialogMaskColor(c *ui.Context, bg ui.Color) ui.Color {
 // white in light mode.
 func dialogGlassBaseFill(dark bool) ui.Color {
 	if dark {
-		return ui.RGB(30, 32, 38)
+		return design.DarkGlassDialogBase
 	}
 	return design.TW.White
 }

@@ -2,6 +2,8 @@ package widgets
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/design"
 )
 
 // The metrics of a Switch: a 36×20 track with 2 DIPs of padding around a 16
@@ -40,7 +42,7 @@ func Switch(c *ui.Context, on *bool) ui.Element {
 	// The thumb slides on the swap motion; without motion it is already there.
 	pos := SwapMotion.Animate(sw, "thumb", boolF32(*on))
 	track := t.Border.Mix(t.TextMuted, 0.7)
-	face := ui.RGB(255, 255, 255)
+	face := design.TW.White
 	sw.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(r, track.Mix(t.Accent, pos), r.H/2)
 		x := r.X + switchPadding + (r.W-2*switchPadding-switchThumb)*pos
