@@ -1,11 +1,9 @@
 package chat
 
 import (
-	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"strings"
-	"time"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/coss"
@@ -55,9 +53,9 @@ func GoalDockView(c *ui.Context, m PlanBoardModel, stores ...*session.Store) {
 		if !state.editing {
 			root.Height(36)
 		}
-		var run func(context.Context, string, string) error
+		var store *session.Store
 		if len(stores) > 0 && stores[0] != nil {
-			run = stores[0].GoalDockAction(g.ID, g.Revision)
+			store = stores[0]
 		}
 		svc := c.Services()
 		start := func(action string) {
@@ -68,7 +66,7 @@ func GoalDockView(c *ui.Context, m PlanBoardModel, stores ...*session.Store) {
 			state.error = ""
 			state.action = action
 			draft := strings.TrimSpace(state.draft)
-			if run == nil {
+			if store == nil {
 				switch action {
 				case "edit":
 					if m.OnEditGoal != nil {
@@ -91,10 +89,7 @@ func GoalDockView(c *ui.Context, m PlanBoardModel, stores ...*session.Store) {
 				state.pending = false
 				return
 			}
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				err := run(ctx, action, draft)
+			store.StartGoalDockAction(g.ID, g.Revision, action, draft, func(err error) {
 				mygo.RunOnMain(func() {
 					state.pending = false
 					state.action = ""
@@ -105,7 +100,7 @@ func GoalDockView(c *ui.Context, m PlanBoardModel, stores ...*session.Store) {
 					}
 					svc.Invalidate()
 				})
-			}()
+			})
 		}
 		button := func(glyph, label, action string, disabled bool) {
 			isDisabled := state.pending || disabled

@@ -102,7 +102,7 @@ func TurnDeliveryView(c *ui.Context, d session.TurnDelivery, m Model, st ToolCar
 			asked := ui.Local(seat, "asked", func() bool { return false })
 			if !*asked {
 				*asked = true
-				go m.HistoryStore.RunTurnFileAction(context.Background(), scope, req)
+				m.HistoryStore.StartTurnFileAction(context.Background(), scope, req)
 			}
 		}
 		// A tool's proposed patch is not the Host's recorded workspace change.
@@ -130,11 +130,11 @@ func TurnDeliveryView(c *ui.Context, d session.TurnDelivery, m Model, st ToolCar
 				}
 				return
 			}
-			go m.HistoryStore.RunTurnFileAction(context.Background(), scope, session.TurnFileRequest{Target: target, Action: action})
+			m.HistoryStore.StartTurnFileAction(context.Background(), scope, session.TurnFileRequest{Target: target, Action: action})
 		}
 	}
 	addressedTurnDeliveryView(c, d, snapshot, enabled, run, preview, st, func(target session.TurnFileTarget, action string) {
-		go m.HistoryStore.RunTurnFileAction(context.Background(), scope, session.TurnFileRequest{Target: target, Action: action})
+		m.HistoryStore.StartTurnFileAction(context.Background(), scope, session.TurnFileRequest{Target: target, Action: action})
 	})
 }
 

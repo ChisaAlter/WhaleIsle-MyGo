@@ -4,9 +4,30 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
 )
+
+// StartGoalDockAction freezes the goal/CAS owner synchronously at the click
+// gesture and executes the RPC off the UI thread with a 30-second timeout.
+func (s *Store) StartGoalDockAction(goalID string, revision float64, action, objective string, onDone func(error)) {
+	if s == nil {
+		if onDone != nil {
+			onDone(fmt.Errorf("goal owner changed"))
+		}
+		return
+	}
+	run := s.GoalDockAction(goalID, revision)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		err := run(ctx, action, objective)
+		if onDone != nil {
+			onDone(err)
+		}
+	}()
+}
 
 // GoalDockAction captures one visible goal/CAS reference. It returns the actual
 // result to the local editor; legacy fire-and-forget goal APIs remain usable.

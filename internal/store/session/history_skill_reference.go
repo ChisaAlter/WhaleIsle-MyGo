@@ -82,3 +82,27 @@ func (s *Store) HistorySkillReferencePath(ref HistorySkillReference) (string, bo
 	}
 	return "", false
 }
+
+// StartOpenHistorySkillReference captures the skill reference synchronously at
+// the click gesture and resolves it off the UI thread, calling onResolved only
+// when the captured owner and skill remain valid.
+func (s *Store) StartOpenHistorySkillReference(ctx context.Context, scope TurnFileScope, name string, onResolved func(HistorySkillReference)) bool {
+	if s == nil {
+		return false
+	}
+	ref, ok := s.CaptureHistorySkillReference(scope, name)
+	if !ok {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		resolved, ok := s.ResolveHistorySkillReference(ctx, ref)
+		if !ok || onResolved == nil {
+			return
+		}
+		onResolved(resolved)
+	}()
+	return true
+}
