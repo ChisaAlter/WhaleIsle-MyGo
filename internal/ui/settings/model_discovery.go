@@ -52,7 +52,7 @@ func candidateMatches(candidate providerdiscovery.Candidate, query string) bool 
 	if len(terms) == 0 {
 		return true
 	}
-	haystack := strings.ToLower(candidate.ID + " " + candidate.Name)
+	haystack := strings.ToLower(candidate.ID + " " + candidateDisplayTitle(candidate))
 	for _, term := range terms {
 		if !strings.Contains(haystack, term) {
 			return false
@@ -89,7 +89,7 @@ func formatCandidateTokens(n int64) string {
 }
 
 func candidateDisplayTitle(candidate providerdiscovery.Candidate) string {
-	if name := strings.TrimSpace(candidate.Name); name != "" {
+	if name := providerdiscovery.CleanCandidateName(candidate.Name); name != "" {
 		return name
 	}
 	return strings.TrimSpace(candidate.ID)
@@ -101,10 +101,10 @@ func candidateTooltip(candidate providerdiscovery.Candidate) string {
 		parts = append(parts, id)
 	}
 	if candidate.ContextWindow > 0 {
-		parts = append(parts, fmt.Sprintf("%d tokens", candidate.ContextWindow))
+		parts = append(parts, formatCandidateTokens(candidate.ContextWindow)+" tokens")
 	}
 	if candidate.MaxTokens > 0 {
-		parts = append(parts, fmt.Sprintf(providerCopy("最大输出 %d tokens", "max output %d tokens"), candidate.MaxTokens))
+		parts = append(parts, fmt.Sprintf(providerCopy("最大输出 %s tokens", "max output %s tokens"), formatCandidateTokens(candidate.MaxTokens)))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -366,7 +366,7 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 			}).Clicked() {
 				open = false
 			}
-			adopt := coss.Button(c, providerCopy("采纳选中模型", "Adopt selected models"), coss.ButtonOptions{
+			adopt := coss.Button(c, providerCopy("更新列表", "Update list"), coss.ButtonOptions{
 				Variant:  coss.ButtonDefault,
 				Disabled: saving || !writable || totalPicked == 0,
 				Key:      "model-picker-adopt",

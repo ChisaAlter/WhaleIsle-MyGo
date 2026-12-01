@@ -2,6 +2,7 @@ package settings
 
 import (
 	"image/color"
+	"strings"
 	"testing"
 
 	"whaleisle/internal/desktop/providerdiscovery"
@@ -57,6 +58,54 @@ func TestFormatCandidateTokensAndMatching(t *testing.T) {
 	}
 }
 
+func TestCandidateTooltipUsesCleanNameAndCompactTokens(t *testing.T) {
+	zhForTest(t)
+	tip := candidateTooltip(providerdiscovery.Candidate{
+		ID:            "auto/gpt-6.2-sol",
+		Name:          "GPT-6.2 Sol · routing group",
+		ContextWindow: 922000,
+		MaxTokens:     128000,
+	})
+	for _, unwanted := range []string{"routing group", "922000", "128000"} {
+		if strings.Contains(tip, unwanted) {
+			t.Fatalf("candidateTooltip contains %q: %q", unwanted, tip)
+		}
+	}
+	for _, want := range []string{"GPT-6.2 Sol", "auto/gpt-6.2-sol", "922K tokens", "128K tokens"} {
+		if !strings.Contains(tip, want) {
+			t.Fatalf("candidateTooltip missing %q: %q", want, tip)
+		}
+	}
+}
+
+func TestModelCandidateRowCleansDirtyHostNameAndCompactsTokens(t *testing.T) {
+	zhForTest(t)
+	picked := true
+	candidate := providerdiscovery.Candidate{
+		ID:            "https-gogo-aiqingxiang-xyz-v1/claude-opus-5-5",
+		Name:          "Claude Opus 5.5 · https://gogo.aiqingxiang.xyz/v1",
+		ContextWindow: 922000,
+		Picked:        true,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(tk(c).Background).Padding(20).Children(func() {
+			modelCandidateRow(c, "candidate/dirty", candidate, &picked, false, false)
+		})
+	}, 700, 180)
+	tt.Frame()
+	if !tt.HasText("Claude Opus 5.5") || !tt.HasText("https-gogo-aiqingxiang-xyz-v1/claude-opus-5-5") {
+		t.Fatalf("clean candidate title/id missing: %v", tt.Texts())
+	}
+	for _, unwanted := range []string{"routing group", "https://gogo.aiqingxiang.xyz/v1", "922000"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("dirty or uncompact candidate text %q visible in %v", unwanted, tt.Texts())
+		}
+	}
+	if !tt.HasText("922K tokens") {
+		t.Fatalf("compact token badge missing: %v", tt.Texts())
+	}
+}
+
 func TestModelCandidateDialogLayoutButtonsAndScroll(t *testing.T) {
 	zhForTest(t)
 	state := &modelProbeState{candidates: sampleDiscoveryCandidates()}
@@ -82,7 +131,7 @@ func TestModelCandidateDialogLayoutButtonsAndScroll(t *testing.T) {
 		return best
 	}
 	cancelText := buttonRect(tt.FindAll("取消"))
-	adoptText := buttonRect(tt.FindAll("采纳选中模型"))
+	adoptText := buttonRect(tt.FindAll("更新列表"))
 	cancelRect := interactiveAt(cancelText)
 	adoptRect := interactiveAt(adoptText)
 	if cancelRect.W == 0 || adoptRect.W == 0 {
@@ -104,7 +153,7 @@ func TestModelCandidateDialogLayoutButtonsAndScroll(t *testing.T) {
 	}
 
 	// Verify structured single-line rows: title, ID, and compact token badge do not wrap or overlap.
-	titleNode := titleRect(tt.FindAll("DeepSeek V4.1 Flash 1017 · routing group"))
+	titleNode := titleRect(tt.FindAll("DeepSeek V4.1 Flash 1017"))
 	idRect, okID := tt.Find("auto/deepseek-v4.1-flash-1017")
 	if titleNode.W == 0 || !okID {
 		t.Fatalf("structured candidate title/id missing: title=%+v id=%v texts=%v", titleNode, okID, tt.Texts())
@@ -133,7 +182,7 @@ func TestModelCandidateDialogLayoutButtonsAndScroll(t *testing.T) {
 	if !okSearch {
 		t.Fatalf("search input missing: %v", tt.Texts())
 	}
-	opusRect, okOpus := tt.Find("Claude Opus 5.5 · routing group")
+	opusRect, okOpus := tt.Find("Claude Opus 5.5")
 	opusIDRect, okOpusID := tt.Find("auto/claude-opus-5-5")
 	if !okOpus || !okOpusID {
 		t.Fatalf("6th candidate missing: opus=%v id=%v", okOpus, okOpusID)
@@ -231,19 +280,19 @@ func TestModelCandidateDialogSearchEmptyAndSelectionFlow(t *testing.T) {
 		state.candidates[i].Picked = false
 	}
 	tt.Frame()
-	_ = tt.Click("采纳选中模型")
+	_ = tt.Click("更新列表")
 	if adopted != nil || len(state.candidates) == 0 {
 		t.Fatalf("adopt succeeded with 0 selected candidates: adopted=%v remaining=%d", adopted, len(state.candidates))
 	}
 
 	// Click a single candidate row directly to pick it, then adopt.
-	if err := tt.Click("GPT-6 Astra · routing group"); err != nil {
+	if err := tt.Click("GPT-6 Astra"); err != nil {
 		t.Fatalf("click candidate row: %v", err)
 	}
 	if !state.candidates[0].Picked {
 		t.Fatal("clicking candidate row did not toggle Picked")
 	}
-	if err := tt.Click("采纳选中模型"); err != nil {
+	if err := tt.Click("更新列表"); err != nil {
 		t.Fatalf("click adopt: %v", err)
 	}
 	if len(adopted) != 2 {
@@ -291,7 +340,7 @@ func TestModelCandidateDialogDismissThemesAndSavingLock(t *testing.T) {
 		}, 420, 500)
 		tt.SetDark(dark)
 		tt.Frame()
-		adopt := buttonRect(tt.FindAll("采纳选中模型"))
+		adopt := buttonRect(tt.FindAll("更新列表"))
 		cancel := buttonRect(tt.FindAll("取消"))
 		if adopt.W == 0 || cancel.W == 0 {
 			t.Fatalf("dark=%v narrow viewport missing buttons: adopt=%+v cancel=%+v", dark, adopt, cancel)

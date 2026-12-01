@@ -2749,8 +2749,8 @@ Target version: {version}`,
 			EN: "Deselect all",
 		},
 		"fetchAdopt": {
-			ZH: "添加所选",
-			EN: "Add selected",
+			ZH: "更新列表",
+			EN: "Update list",
 		},
 		"customTag": {
 			ZH: "自定义",

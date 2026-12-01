@@ -5,6 +5,7 @@ package providerdiscovery
 import (
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 
 	"whaleisle/internal/dsh/api"
@@ -13,6 +14,52 @@ import (
 // Common editable protocols. Discovery support and catalog lookup belong to the
 // Host adapter; this list never gates a configured provider's discovery request.
 var Protocols = []string{"openai-completions", "openai-responses", "anthropic-messages"}
+
+var candidateURLPattern = regexp.MustCompile(`(?i)https?://\S+`)
+
+// CleanCandidateName removes transport/provenance suffixes a gateway appends
+// to a model's display name. The model id remains the stable identity.
+func CleanCandidateName(name string) string {
+	parts := strings.Split(strings.TrimSpace(name), " · ")
+	if len(parts) == 1 {
+		return strings.TrimSpace(candidateURLPattern.ReplaceAllString(parts[0], ""))
+	}
+	for len(parts) > 1 {
+		tail := strings.TrimSpace(candidateURLPattern.ReplaceAllString(parts[len(parts)-1], ""))
+		if tail != "" && !dirtyCandidateNameSuffix(tail) {
+			parts[len(parts)-1] = tail
+			break
+		}
+		parts = parts[:len(parts)-1]
+	}
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(candidateURLPattern.ReplaceAllString(part, ""))
+		if part != "" {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, " · ")
+}
+
+func dirtyCandidateNameSuffix(part string) bool {
+	lower := strings.ToLower(strings.TrimSpace(part))
+	if lower == "routing group" {
+		return true
+	}
+	if strings.ContainsAny(lower, " \t") {
+		return false
+	}
+	host := lower
+	if slash := strings.Index(host, "/"); slash >= 0 {
+		host = host[:slash]
+	}
+	if colon := strings.LastIndex(host, ":"); colon >= 0 {
+		host = host[:colon]
+	}
+	host = strings.Trim(host, "[]")
+	return host == "localhost" || strings.Contains(host, ".")
+}
 
 type Candidate struct {
 	ID, Name                 string
@@ -62,8 +109,10 @@ func discover(call request, row Row, endpoint, protocol, key string) ([]Candidat
 		}
 		seen[id] = true
 		name := id
-		if model.Name != nil && strings.TrimSpace(*model.Name) != "" {
-			name = strings.TrimSpace(*model.Name)
+		if model.Name != nil {
+			if cleaned := CleanCandidateName(*model.Name); cleaned != "" {
+				name = cleaned
+			}
 		}
 		candidate := Candidate{ID: id, Name: name, ContextWindow: capacity(model.ContextWindow), MaxTokens: capacity(model.MaxTokens)}
 		if model.InputModalities != nil {

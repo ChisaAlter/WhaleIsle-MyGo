@@ -243,7 +243,10 @@ func mergeCandidates(models []map[string]any, candidates []Candidate) []map[stri
 			continue
 		}
 		seen[candidate.ID] = true
-		m := map[string]any{"id": candidate.ID, "name": candidate.Name}
+		m := map[string]any{"id": candidate.ID}
+		if name := CleanCandidateName(candidate.Name); name != "" {
+			m["name"] = name
+		}
 		if candidate.ContextWindow > 0 {
 			m["contextWindow"] = candidate.ContextWindow
 		}

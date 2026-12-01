@@ -103,14 +103,14 @@ func TestProviderDiscoveryPaneCandidateFilterAndPick(t *testing.T) {
 		t.Fatalf("expected 3 pick callbacks on deselect all, got %d (%v)", len(picked), picked)
 	}
 	// Adopt is disabled when 0 candidates are selected.
-	_ = tt.Click("将选中项加入草稿")
+	_ = tt.Click("更新列表")
 	if adopted != 0 {
 		t.Fatalf("adopt fired with 0 selected candidates: %d", adopted)
 	}
-	if err := tt.Click("GPT-6 Astra · routing group"); err != nil {
+	if err := tt.Click("GPT-6 Astra"); err != nil {
 		t.Fatalf("click candidate row: %v", err)
 	}
-	if err := tt.Click("将选中项加入草稿"); err != nil {
+	if err := tt.Click("更新列表"); err != nil {
 		t.Fatalf("click adopt: %v", err)
 	}
 	if adopted != 1 {
