@@ -786,9 +786,14 @@ func (c *Controller) Respond(provider, promptID string, answer *string) {
 		return
 	}
 	host, generation := c.host, c.generation
+	var submitted *string
+	if answer != nil {
+		value := *answer
+		submitted = &value
+	}
 	c.mu.Unlock()
 	go func() {
-		err := host.RespondPrompt(a.ctx, promptID, answer)
+		err := host.RespondPrompt(a.ctx, promptID, submitted)
 		c.mu.Lock()
 		if c.currentAttemptLocked(generation, a.id, key, a) && a.state.Active() {
 			if err != nil {
