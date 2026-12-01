@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"gopkg.in/yaml.v3"
 	"strings"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/widgets/markdown"
 )
 
@@ -99,7 +100,7 @@ func paintMarkdownResource(c *ui.Context, m Model, fg, muted ui.Color) {
 			ui.Text(c, source).TextColor(muted)
 		} else {
 			for _, field := range fields {
-				ui.Row(c).Gap(12).FillWidth().Children(func() { ui.Text(c, field.key).Bold().TextColor(muted); ui.Text(c, field.value).TextColor(fg).Grow(1) })
+				ui.Row(c).Gap(design.Sp(3)).FillWidth().Children(func() { ui.Text(c, field.key).Bold().TextColor(muted); ui.Text(c, field.value).TextColor(fg).Grow(1) })
 			}
 		}
 	}

@@ -3,8 +3,10 @@ package diffsurface
 import (
 	"context"
 	"strings"
+	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 
@@ -51,13 +53,11 @@ func beginComparisonForce(m Model, path string, force bool) {
 		return
 	}
 	w.CancelComparison()
-	ctx, cancel := context.WithCancel(context.Background())
 	request := &comparisonRequest{
 		root:    m.WorkspaceRoot,
 		path:    path,
 		baseRef: w.BaseRef,
 		gen:     gen,
-		cancel:  cancel,
 		done:    make(chan comparisonResult, 1),
 	}
 	w.comparison = request
@@ -71,20 +71,26 @@ func beginComparisonForce(m Model, path string, force bool) {
 	invalidate := w.invalidate
 	viewSplit, viewWrap := w.View.Split, w.View.Wrap
 	ops := gitOps
-	go func() {
-		defer cancel()
-		text, err := ops.compareBranch(ctx, request.root, request.path, request.baseRef)
+	request.cancel = git.StartDiffRead(0, git.DiffReadSpec{
+		Root:    request.root,
+		Path:    request.path,
+		BaseRef: request.baseRef,
+	}, git.DiffReadOps{
+		CompareBranch: ops.compareBranch,
+	}, true, func(text string, err error) comparisonResult {
 		var prepared *preparedPatchDoc
 		if err == nil && strings.TrimSpace(text) != "" {
 			prepared = prebuildPatchDocument(text, viewSplit, viewWrap)
 		}
-		request.done <- comparisonResult{text: text, err: err, prepared: prepared}
+		return comparisonResult{text: text, err: err, prepared: prepared}
+	}, func(res comparisonResult) {
+		request.done <- res
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 
 func finishComparison(m Model) {
@@ -130,7 +136,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 	if w.BaseRef != "" {
 		label = word("基线：", "Base: ") + w.BaseRef
 	}
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM}).Clicked() {
 			w.CompareOpen = !w.CompareOpen
 			if w.CompareOpen {
@@ -159,7 +165,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 	coss.Input(c, &w.CompareQuery, coss.InputOptions{Size: coss.InputSM, Placeholder: word("筛选比较分支", "Filter comparison branches")})
 	needle := strings.ToLower(strings.TrimSpace(w.CompareQuery))
 	ui.Scroll(c).Height(110).FillWidth().Children(func() {
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column(c).Gap(design.Sp(0.5)).Children(func() {
 			if len(w.CompareBranches) == 0 && w.isCompareBranchesLoading() {
 				ui.Text(c, word("正在加载分支列表…", "Loading branches…")).FontSize(11).TextColor(muted)
 			} else {

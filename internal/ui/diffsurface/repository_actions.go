@@ -7,6 +7,7 @@ import (
 	"strings"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 
@@ -50,38 +51,34 @@ func startGitOperation(w *Workbench, label string, staging bool, run func(contex
 	invalidate := w.invalidate
 	progress := git.NewProgress(w.Root, label, invalidate)
 	w.Progress = progress
-	go func() {
-		ctx, cancel := context.WithTimeout(git.WithProgress(context.Background(), progress), git.DefaultCommandTimeout)
-		defer cancel()
+	phases := git.ProgressOperationPhases{
+		Done:                word("操作完成", "Action finished"),
+		Failed:              word("操作失败；保留已完成步骤，请查看详情", "Action failed; completed steps are preserved. Review the details"),
+		PartialCommitFailed: word("本地提交已创建；后续步骤失败", "Local commit created; a later step failed"),
+	}
+	git.StartProgressOperation(git.DefaultCommandTimeout, progress, phases, func(ctx context.Context) git.ProgressOperationOutcome {
 		result := run(ctx)
-		phase := word("操作完成", "Action finished")
-		if result.err != nil {
-			phase = word("操作失败；保留已完成步骤，请查看详情", "Action failed; completed steps are preserved. Review the details")
+		return git.ProgressOperationOutcome{
+			Text:          result.text,
+			RepositoryURL: result.repositoryURL,
+			Err:           result.err,
+			Committed:     result.committed,
+			Stack:         result.stack,
 		}
-		if result.committed && result.err != nil {
-			phase = word("本地提交已创建；后续步骤失败", "Local commit created; a later step failed")
+	}, func(out git.ProgressOperationOutcome) {
+		operation.done <- gitOperationResult{
+			text:          out.Text,
+			repositoryURL: out.RepositoryURL,
+			err:           out.Err,
+			committed:     out.Committed,
+			stack:         out.Stack,
 		}
-		details := result.text
-		if result.err != nil {
-			if details != "" {
-				details += "\n"
-			}
-			details += result.err.Error() // verbatim-diagnostics: the progress panel shows the failure word for word
-		}
-		if details != "" {
-			progress.SetDetails(details)
-		}
-		if result.err == nil && result.repositoryURL != "" {
-			progress.SetRepositoryAction(result.repositoryURL)
-		}
-		progress.Finish(phase, result.err != nil)
-		operation.done <- result
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 
 func finishGitOperation(m Model) {
@@ -169,7 +166,7 @@ func paintRepositoryActions(c *ui.Context, m Model, fg, muted ui.Color) bool {
 		}
 		return true
 	}
-	ui.Row(c).Gap(6).Wrap().Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Wrap().Children(func() {
 		if actionButtonWithReason(c, colors, word("推送…", "Push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}, w.pushDisabledReason()) {
 			w.requestRemote(m.WorkspaceRoot, "push")
 		}
@@ -213,7 +210,7 @@ func paintPublish(c *ui.Context, m Model, fg, muted ui.Color) {
 		coss.Input(c, &w.PublishRemoteURL, coss.InputOptions{Size: coss.InputSM, Placeholder: word("已有远端 URL（可留空）", "Existing remote URL (optional)")})
 		coss.Input(c, &w.PublishName, coss.InputOptions{Size: coss.InputSM, Placeholder: word("仓库名称或 owner/name", "Repository name or owner/name")})
 		if strings.TrimSpace(w.PublishRemoteURL) == "" {
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 				privateLabel := word("私有", "Private")
 				publicLabel := word("公开", "Public")
 				if w.PublishPublic {
@@ -254,7 +251,7 @@ func paintPublish(c *ui.Context, m Model, fg, muted ui.Color) {
 	}
 	ui.Text(c, word("发布目标：", "Publish destination: ")+target).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 	ui.Text(c, word("将设置 origin；若已有提交，会上传当前分支及其提交历史。空仓库仅设置远端。未提交文件与编辑器草稿不会上传。", "This sets origin and uploads the current branch and its commit history when commits exist. An empty repository gets the remote only. Uncommitted files and editor drafts are excluded.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		if widgets.Button(c, colors, word("确认发布仓库", "Confirm publish repository"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Clicked() {
 			if !captionAdmitted(m) {
 				return

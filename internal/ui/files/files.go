@@ -175,7 +175,7 @@ func View(c *ui.Context, m Model) {
 	}
 	if m.PlanOnly {
 		paintPlanTabs(c, m)
-		ui.Text(c, label("从计划卡打开文档，或选择已打开的计划。", "Open a document from a plan card, or select an open plan.")).Padding(8)
+		ui.Text(c, label("从计划卡打开文档，或选择已打开的计划。", "Open a document from a plan card, or select an open plan.")).Padding(design.Sp(2))
 		return
 	}
 	prepareTabs(m)
@@ -230,7 +230,7 @@ func View(c *ui.Context, m Model) {
 		paneBg = ui.Transparent
 	}
 	ui.Column(c).Fill().MinWidth(0).Background(paneBg).Children(func() {
-		ui.Row(c).Padding(12, 12, 8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(design.Sp(3), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyFilesTitle)).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg).Grow(1)
 			if w := tabsFor(m); w != nil {
 				automatic := !w.AutoRefreshDisabled
@@ -252,7 +252,7 @@ func View(c *ui.Context, m Model) {
 		})
 		paintPlanTabs(c, m)
 		if m.Filter != nil && root != "" {
-			ui.Column(c).Padding(0, 12, 8, 12).Children(func() {
+			ui.Column(c).Padding(0, design.Sp(3), design.Sp(2), design.Sp(3)).Children(func() {
 				input := coss.Input(c, m.Filter, coss.InputOptions{
 					Size:        coss.InputSM,
 					Label:       i18n.T(i18n.KeyFilesFilter),
@@ -266,7 +266,7 @@ func View(c *ui.Context, m Model) {
 		ui.Box(c).FillWidth().Height(0.5).Background(border)
 		if root == "" {
 			ui.Text(c, i18n.T(i18n.KeyFilesNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).
-				Padding(12, 12, 12, 12)
+				Padding(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))
 			return
 		}
 		split := m.PreviewSplit
@@ -320,7 +320,7 @@ func collectFilteredTreeRows(m Model, out *[]fileTreeVirtualRow) {
 	if m.Tabs == nil || m.Tabs.Search == nil {
 		return
 	}
-	state := m.Tabs.Search.Snapshot()
+	state := m.Tabs.Search.View()
 	if state.Busy {
 		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "search:busy", name: label("正在搜索文件…", "Searching all files…")})
 		return
@@ -384,16 +384,16 @@ func collectDirTreeRows(m Model, rel string, depth int, invalidate func(), out *
 func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors theme.Colors, fg, muted, accent ui.Color) {
 	switch vr.kind {
 	case vtreeRootHeader:
-		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(12)).Bold().TextColor(muted).Padding(4, 8, 4, 8)
+		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(12)).Bold().TextColor(muted).Padding(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(2))
 	case vtreeStatusText:
-		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(8, 8, 8, 8)
+		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(design.Sp(2), design.Sp(2), design.Sp(2), design.Sp(2))
 	case vtreeErrorText:
-		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(11)).TextColor(accent).Padding(8, 8, 8, 8)
+		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(11)).TextColor(accent).Padding(design.Sp(2), design.Sp(2), design.Sp(2), design.Sp(2))
 	case vtreeEmptyDir:
-		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(4, 8, 4, float32(8+vr.depth*12))
+		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(1), design.Sp(2), design.Sp(1), float32(8+vr.depth*12))
 	case vtreeOtherEntry:
 		ui.Text(rc, vr.name).FillWidth().FontSize(theme.InterfaceSize(12.5)).TextColor(muted).SingleLine().Ellipsis("…").
-			Padding(4, 8, 4, float32(26+vr.depth*12)).
+			Padding(design.Sp(1), design.Sp(2), design.Sp(1), float32(26+vr.depth*12)).
 			Tooltip(label("此项目不是普通文件或文件夹，无法打开", "This entry is not a regular file or directory and cannot be opened"))
 	case vtreeDirEntry:
 		rowDir(rc, m, vr.rel, vr.name, vr.depth, fg, muted, accent)
@@ -401,7 +401,7 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 		rowFile(rc, m, vr.rel, vr.name, vr.depth, fg, muted, accent)
 	case vtreeSearchResult:
 		path := vr.rel
-		row := ui.Row(rc).Key(treeFileRowKey(m, path)).Label("File result "+path).Focusable().Height(28).Radius(8).Padding(0, 8).Gap(6).FillWidth().MinWidth(0).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, path)).Drag(workspaceReference(m, path))
+		row := ui.Row(rc).Key(treeFileRowKey(m, path)).Label("File result "+path).Focusable().Height(28).Radius(design.RadiusMD).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).FillWidth().MinWidth(0).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, path)).Drag(workspaceReference(m, path))
 		if m.SelectedFile != nil && *m.SelectedFile == path {
 			row.Background(accent.Alpha(0.12))
 		}
@@ -446,7 +446,7 @@ func paintVirtualizedFileTree(c *ui.Context, m Model, root, filter string, showR
 		collectDirTreeRows(m, "", 0, c.Invalidate, &rows)
 	}
 	// .body in the original's FilesPanel.module.css: rows sit flush, inset 8/12/16.
-	host := ui.Column(c.Key("file-tree-host")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(8, 12, 16, 12).Label(label("文件树", "File tree"))
+	host := ui.Column(c.Key("file-tree-host")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).Label(label("文件树", "File tree"))
 	listState := ui.Local(host, "file-tree-list-state:"+mode, func() ui.ListState { return ui.ListState{} })
 	host.Children(func() {
 		if len(rows) == 0 {
@@ -469,7 +469,7 @@ func rowDir(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acce
 	expanded := isExpanded(m, rel)
 	// The original indents by the nested ul's padding-left, so the row itself
 	// narrows with depth; its inner padding stays 8.
-	row := ui.Row(c).Key(workspaceReference(m, rel)).Label("Folder "+rel).Focusable().Margin(0, 0, 0, float32(depth*12)).Padding(0, 8).Gap(6).MinWidth(0).Height(28).Radius(8).AlignItems(ui.Center).ContextMenu(treeDirectoryMenu(m, rel))
+	row := ui.Row(c).Key(workspaceReference(m, rel)).Label("Folder "+rel).Focusable().Margin(0, 0, 0, float32(depth*12)).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).MinWidth(0).Height(28).Radius(design.RadiusMD).AlignItems(ui.Center).ContextMenu(treeDirectoryMenu(m, rel))
 	if row.Hovered() || row.FocusWithin() {
 		row.Background(chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Hover))
 	}
@@ -491,7 +491,7 @@ func rowFile(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acc
 	// and the li itself indents by the nested ul's padding-left.
 	wrap := ui.Row(c).MinWidth(0).Margin(0, 0, 0, float32(depth*12)).AlignItems(ui.Center)
 	wrap.Children(func() {
-		row := ui.Row(c).Key(treeFileRowKey(m, rel)).Label("File "+rel).Focusable().Padding(0, 8).Gap(6).Grow(1).MinWidth(0).Height(28).Radius(8).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, rel)).Drag(workspaceReference(m, rel))
+		row := ui.Row(c).Key(treeFileRowKey(m, rel)).Label("File "+rel).Focusable().Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).Grow(1).MinWidth(0).Height(28).Radius(design.RadiusMD).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, rel)).Drag(workspaceReference(m, rel))
 		if selected {
 			row.Background(accent.Alpha(0.12))
 		} else if row.Hovered() || row.FocusWithin() {
@@ -529,7 +529,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 		}
 		if sel == "" {
 			ui.Text(c, i18n.T(i18n.KeyFilesPickFile)).FontSize(theme.InterfaceSize(12)).TextColor(muted).
-				Padding(12, 12, 12, 12)
+				Padding(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))
 			return
 		}
 		editing := m.Editing != nil && *m.Editing
@@ -547,7 +547,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 		}
 		if tab := selectedTab(m); tab != nil && tab.readLoading {
 			// A floating chip: a row in the flow would push the document down while it reads.
-			chrome.FrostSurface(ui.Row(c).Absolute().Top(4).Right(12).Gap(8).AlignItems(ui.Center).Padding(2, 8), theme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().Surface, 8).Children(func() {
+			chrome.FrostSurface(ui.Row(c).Absolute().Top(4).Right(12).Gap(design.Sp(2)).AlignItems(ui.Center).Padding(design.Sp(0.5), design.Sp(2)), theme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().Surface, 8).Children(func() {
 				ui.Text(c, label("正在读取…", "Reading file…")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 				if widgets.Button(c, colors, label("取消读取", "Cancel read"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 					m.Tabs.stopTextRead(false, false)
@@ -556,26 +556,26 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 			})
 		}
 		if previewTruncated(m) {
-			ui.Text(c, previewTruncationNotice(m)).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, 12, 4, 12)
+			ui.Text(c, previewTruncationNotice(m)).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3))
 		}
 		paintTextPageControls(c, m, muted)
 		paintTableControls(c, m, muted)
 		if m.OfficePreviewStatus != nil {
 			if status := m.OfficePreviewStatus(sel); status != "" {
-				ui.Text(c, status).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, 12, 4, 12)
+				ui.Text(c, status).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3))
 			}
 		}
 		paintResourceRefreshControls(c, m)
 		if m.PreviewErr != nil && *m.PreviewErr != "" {
 			ui.Text(c, *m.PreviewErr).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Accent)).
-				Padding(4, 12, 8, 12)
+				Padding(design.Sp(1), design.Sp(3), design.Sp(2), design.Sp(3))
 			return
 		}
 		if paintTableGrid(c, m) {
 			return
 		}
 		if mediaMode(m, sel) {
-			ui.Text(c, label("点击音视频预览或浮动预览；仅当前 Host/会话单文件，最大 32 MiB，30 分钟有效。播放取决于 WebView2 编解码支持。", "Choose Media preview or Floating preview. One current Host/session file, up to 32 MiB, valid for 30 minutes. Playback depends on WebView2 codecs.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(12)
+			ui.Text(c, label("点击音视频预览或浮动预览；仅当前 Host/会话单文件，最大 32 MiB，30 分钟有效。播放取决于 WebView2 编解码支持。", "Choose Media preview or Floating preview. One current Host/session file, up to 32 MiB, valid for 30 minutes. Playback depends on WebView2 codecs.")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3))
 			return
 		}
 		if imageMode(m, sel) {
@@ -584,7 +584,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 		}
 		if tab := selectedTab(m); tab != nil && tab.RenderedMarkdown && isMarkdown(sel) {
 			ui.Scroll(c).Fill().MinHeight(0).Children(func() {
-				ui.Column(c).Padding(12, 16, 16, 16).FillWidth().Label(label("Markdown 内容", "Markdown content")).Children(func() {
+				ui.Column(c).Padding(design.Sp(3), design.Sp(4), design.Sp(4), design.Sp(4)).FillWidth().Label(label("Markdown 内容", "Markdown content")).Children(func() {
 					paintMarkdownResource(c, m, fg, muted)
 				})
 			})
@@ -612,7 +612,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 func paintEditBody(c *ui.Context, m Model, sel, draft string, mode EditViewMode, fg, muted ui.Color) {
 	switch mode {
 	case EditViewHighlight:
-		ui.Column(c).Fill().MinHeight(0).Padding(8, 12, 8, 12).Children(func() {
+		ui.Column(c).Fill().MinHeight(0).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).Children(func() {
 			paintSourceArea(c, m, sel, &draft, true, "highlight", fg, muted)
 		})
 	case EditViewSplit:
@@ -622,7 +622,7 @@ func paintEditBody(c *ui.Context, m Model, sel, draft string, mode EditViewMode,
 			ui.Split(c, split, func() {
 				paintSourceArea(c, m, sel, m.EditDraft, false, "editor", fg, muted)
 			}, func() {
-				ui.Column(c).Fill().MinHeight(0).MinWidth(0).Padding(8, 8, 8, 8).Children(func() {
+				ui.Column(c).Fill().MinHeight(0).MinWidth(0).Padding(design.Sp(2), design.Sp(2), design.Sp(2), design.Sp(2)).Children(func() {
 					paintSourceArea(c, m, sel, &draft, true, "highlight", fg, muted)
 				})
 			}).Fill()
@@ -631,7 +631,7 @@ func paintEditBody(c *ui.Context, m Model, sel, draft string, mode EditViewMode,
 		ui.SplitVertical(c, split, func() {
 			paintSourceArea(c, m, sel, m.EditDraft, false, "editor", fg, muted)
 		}, func() {
-			ui.Column(c).Fill().MinHeight(0).Padding(8, 8, 8, 8).Children(func() {
+			ui.Column(c).Fill().MinHeight(0).Padding(design.Sp(2), design.Sp(2), design.Sp(2), design.Sp(2)).Children(func() {
 				paintSourceArea(c, m, sel, &draft, true, "highlight", fg, muted)
 			})
 		}).Fill()

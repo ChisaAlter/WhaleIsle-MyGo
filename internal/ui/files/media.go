@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
@@ -141,16 +140,16 @@ func paintImagePreview(c *ui.Context, m Model, path string, muted ui.Color) {
 	preview := readImagePreview(m, t)
 	wait := preview.sync(time.Now())
 	if preview.loading {
-		ui.Text(c, label("正在加载图片…", "Loading image…")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(8, 12, 8, 12)
+		ui.Text(c, label("正在加载图片…", "Loading image…")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3))
 		return
 	}
 	if preview.err != nil {
-		ui.Text(c, errcopy.Sentence(preview.err)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(8, 12, 8, 12)
-		ui.Text(c, label("可用“外部打开”查看此图片；不会自动启动其他应用。", "Use Open external to view this image. No other app is opened automatically.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Padding(4, 12, 4, 12)
+		ui.Text(c, errcopy.Sentence(preview.err)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3))
+		ui.Text(c, label("可用“外部打开”查看此图片；不会自动启动其他应用。", "Use Open external to view this image. No other app is opened automatically.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3))
 		return
 	}
 	if preview.note != "" {
-		ui.Text(c, preview.note).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted).Padding(4, 12, 4, 12)
+		ui.Text(c, preview.note).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3))
 	}
 	view := &imageViewState{}
 	if t != nil {
@@ -165,49 +164,22 @@ func paintImagePreview(c *ui.Context, m Model, path string, muted ui.Color) {
 // readWorkspaceImage reads one workspace image within the authorized root,
 // on a media worker.
 func readWorkspaceImage(ctx context.Context, root, rel string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	data, err := workspacefs.ReadWorkspaceImage(ctx, root, rel, imageByteLimit(rel))
+	if err == nil {
+		return data, nil
 	}
-	full, err := workspacefs.JoinRoot(root, rel)
-	if err != nil {
-		return nil, err
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, err
-	}
-	realFile, err := filepath.EvalSymlinks(full)
-	if err != nil {
+	switch {
+	case errors.Is(err, workspacefs.ErrImageUnavailable):
 		return nil, fmt.Errorf("%s: %w", label("本地图片不可用", "Local image unavailable"), err)
-	}
-	within, err := filepath.Rel(realRoot, realFile)
-	if err != nil || outsideRoot(within) {
+	case errors.Is(err, workspacefs.ErrImageOutsideWorkspace):
 		return nil, errors.New(label("图片路径超出当前工作区", "Image path is outside this workspace"))
-	}
-	file, err := os.Open(realFile)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
+	case errors.Is(err, workspacefs.ErrImageNotRegular):
 		return nil, errors.New(label("图片路径不是普通文件", "Image path is not a regular file"))
-	}
-	limit := imageByteLimit(rel)
-	if info.Size() > limit {
+	case errors.Is(err, workspacefs.ErrImageTooLarge):
 		return nil, errors.New(label("图片超过安全预览大小限制", "Image exceeds the preview size limit"))
-	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
+	default:
 		return nil, err
 	}
-	if int64(len(data)) > limit {
-		return nil, errors.New(label("图片超过安全预览大小限制", "Image exceeds the preview size limit"))
-	}
-	return data, nil
 }
 
 func imageByteLimit(path string) int64 {

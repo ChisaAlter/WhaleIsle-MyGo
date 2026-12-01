@@ -10,6 +10,7 @@ import (
 	"time"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -68,13 +69,9 @@ func observeFileResource(m Model) {
 		if directory == "." {
 			directory = ""
 		}
-		go func() {
-			_ = watch(ctx, directory, func() {
-				if ctx.Err() == nil {
-					o.queue.request(owner, o.read)
-				}
-			})
-		}()
+		workspacefs.StartWatch(ctx, directory, watch, func() {
+			o.queue.request(owner, o.read)
+		})
 		// Also close the gap before the Host subscription acknowledges readiness.
 		o.queue.request(owner, o.read)
 	}
@@ -82,7 +79,7 @@ func observeFileResource(m Model) {
 	if tab.readLoading || tab.readResume {
 		return
 	}
-	if tab.save != nil && tab.save.Snapshot().Running {
+	if tab.save != nil && tab.save.View().Running {
 		return
 	}
 	if o.revision != tab.saveRevision {
@@ -252,7 +249,7 @@ func paintResourceRefreshControls(c *ui.Context, m Model) {
 	if tab == nil || !isAsyncPreviewPath(tab.Path) || tab.document.enabled || (!tab.externalChanged && !tab.hasConflict) {
 		return
 	}
-	ui.Row(c).Gap(6).Padding(0, 12, 4, 12).Wrap().Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3)).Wrap().Children(func() {
 		if tab.hasConflict && tab.Dirty() {
 			ui.Text(c, label("外部修改与未保存草稿冲突；草稿与磁盘版本均已保留。", "External edit conflicts with unsaved draft; both versions kept.")).FontSize(11)
 			if !tab.conflictTruncated {

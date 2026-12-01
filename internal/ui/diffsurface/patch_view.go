@@ -69,7 +69,7 @@ func paintDiffControls(c *ui.Context, m Model) {
 		source = *m.Text
 	}
 	view.update(source)
-	ui.Row(c).FillWidth().Gap(4).Padding(6, 12, 6, 12).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(design.Sp(1)).Padding(design.Sp(1.5), design.Sp(3), design.Sp(1.5), design.Sp(3)).Wrap().AlignItems(ui.Center).Children(func() {
 		diffToolButton(c, i18n.T(i18n.KeySurfacesDiffUnified), !view.Split, func() {
 			view.Split = false
 			view.bumpLayout()
@@ -407,7 +407,7 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 			Fill().
 			MinHeight(0).
 			Gap(0).
-			Padding(8, 12, 16, 12).
+			Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).
 			Selectable().
 			Rows(func(row ui.ListRow) {
 				paintPatchListItem(row.Context, m, view, items[row.Index], st, 0)
@@ -432,7 +432,7 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 			FillHeight().
 			MinHeight(0).
 			Gap(0).
-			Padding(8, 12, 16, 12).
+			Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).
 			Selectable().
 			Rows(func(row ui.ListRow) {
 				paintPatchListItem(row.Context, m, view, items[row.Index], st, rowMinW)
@@ -470,7 +470,7 @@ func paintRecordedPatchFiles(c *ui.Context, source string, split, wrap bool, st 
 	}
 	m := Model{Workbench: w}
 	if wrap {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(0).Padding(8, 12, 16, 12).Selectable().Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).Selectable().Children(func() {
 			for _, item := range items {
 				paintPatchListItem(c, m, &w.View, item, st, 0)
 			}
@@ -478,7 +478,7 @@ func paintRecordedPatchFiles(c *ui.Context, source string, split, wrap bool, st 
 		return
 	}
 	ui.ScrollHorizontal(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).MinWidth(maxRowW+24).Gap(0).Padding(8, 12, 16, 12).Selectable().Children(func() {
+		ui.Column(c).MinWidth(maxRowW+24).Gap(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).Selectable().Children(func() {
 			for _, item := range items {
 				paintPatchListItem(c, m, &w.View, item, st, maxRowW)
 			}
@@ -499,7 +499,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if title == "" {
 			title = word("差异内容", "Diff contents")
 		}
-		header := ui.Row(c).MinWidth(0).Gap(6).Padding(topPad, 0, 0, 0).AlignItems(ui.Center).Unselectable().Label("Diff file " + title)
+		header := ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).Padding(topPad, 0, 0, 0).AlignItems(ui.Center).Unselectable().Label("Diff file " + title)
 		if !view.Wrap && view.viewportW > 24 {
 			header.Width(view.viewportW - 24)
 		} else {
@@ -546,7 +546,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if !view.Wrap {
 			minWidth = item.fileMinW
 		}
-		ui.Row(c).FillWidth().Gap(8).Margin(8, 0, 0, diffHunksIndent).Padding(0, 8, 4, 8).Unselectable().Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(design.Sp(2), 0, 0, diffHunksIndent).Padding(0, design.Sp(2), design.Sp(1), design.Sp(2)).Unselectable().Children(func() {
 			ui.Text(c, i18n.T(i18n.KeySurfacesDiffBefore)).Grow(1).MinWidth(minWidth).FontSize(fonttheme.InterfaceSize(11)).TextColor(st.Muted)
 			ui.Text(c, i18n.T(i18n.KeySurfacesDiffAfter)).Grow(1).MinWidth(minWidth).FontSize(fonttheme.InterfaceSize(11)).TextColor(st.Muted)
 		})
@@ -557,7 +557,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
 		}
-		ui.Column(c).FillWidth().MinWidth(0).Margin(8, 0, 0, diffHunksIndent).Unselectable().Label("Diff hunk header").Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Unselectable().Label("Diff hunk header").Children(func() {
 			paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
 		})
 
@@ -581,7 +581,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			minWidth = item.fileMinW
 		}
 		r := item.splitRow
-		ui.Row(c).FillWidth().Gap(8).Margin(0, 0, 0, diffHunksIndent).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).Children(func() {
 			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st)
 			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st)
 		})

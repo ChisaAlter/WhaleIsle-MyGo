@@ -3,6 +3,7 @@ package diffsurface
 import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/git"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -128,8 +129,8 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 		w.bindRoot(m.WorkspaceRoot)
 	}
 	w.finishAsync(m)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(4).Padding(4, 12, 4, 12).Label(word("工作区差异", "Diff panel")).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3)).Label(word("工作区差异", "Diff panel")).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 			paintDiffScope(c, m)
 			if widgets.Button(c, colors, word("比较分支…", "Compare branch…"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Disabled(!w.Repository || w.Operation != nil).Clicked() {
 				w.CompareOpen = !w.CompareOpen
@@ -149,7 +150,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 		}
 		if w.RepositoryToolsOpen || w.PublishOpen || w.Remote != nil {
 			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(260).Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 					if !paintRepositoryActions(c, m, fg, muted) {
 						paintBranches(c, m, fg, muted)
 					}

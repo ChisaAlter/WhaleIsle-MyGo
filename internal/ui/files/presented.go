@@ -3,12 +3,13 @@ package files
 import (
 	"errors"
 	"net/url"
-	"os"
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"whaleisle/internal/desktop/workspacefs"
 )
 
 // OpenPresentedPath handles an explicit conversation-file click through the same
@@ -96,38 +97,8 @@ func openPresentedPathExact(m Model, path string, numericSuffix bool) (bool, err
 	if u, err := url.Parse(path); strings.Contains(path, "://") || (!numericSuffix && err == nil && u.Scheme != "" && len(u.Scheme) != 1) {
 		return false, errors.New("file cards cannot open URLs")
 	}
-	root := strings.TrimSpace(m.WorkspaceRoot)
-	if !filepath.IsAbs(root) {
-		return false, nil
-	}
-	// Foreign-platform paths must reach Host unchanged, not become local filenames.
-	if !filepath.IsAbs(path) && (strings.HasPrefix(path, `\`) || (len(path) > 1 && path[1] == ':')) {
-		return false, nil
-	}
-	full := path
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(root, full)
-	}
-	rel, err := filepath.Rel(root, full)
-	if err != nil || outsideRoot(rel) {
-		return false, nil
-	}
-	// Only claim files this local Files surface can resolve. This also prevents a
-	// symlink within cwd from exposing a file outside the workspace authority.
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return false, nil
-	}
-	realFile, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return false, nil
-	}
-	realRel, err := filepath.Rel(realRoot, realFile)
-	if err != nil || outsideRoot(realRel) {
-		return false, nil
-	}
-	info, err := os.Stat(full)
-	if err != nil || (!info.Mode().IsRegular() && !(info.IsDir() && rel == ".")) {
+	rel, ok := workspacefs.ResolveLocalPresentedPath(m.WorkspaceRoot, path)
+	if !ok {
 		return false, nil
 	}
 	prepareTabs(m)
@@ -139,7 +110,7 @@ func openPresentedPathExact(m Model, path string, numericSuffix bool) (bool, err
 		restore(m, &FileTab{})
 		return true, nil
 	}
-	selectFile(m, filepath.ToSlash(rel))
+	selectFile(m, rel)
 	return true, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -123,8 +124,8 @@ func CaptionReview(c *ui.Context, m Model) {
 	}
 	ui.DialogBase(c.Key("caption-git-review"), &open, func(backdrop, panel ui.Element) {
 		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), max(0, min(float32(680), width-32)), 20).
-			MaxHeight(max(0, height-48)).Gap(16).Label(title).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
+			MaxHeight(max(0, height-48)).Gap(design.Sp(4)).Label(title).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 				ui.Text(c, title).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(16)).FontWeight(500)
 				if widgets.Button(c, colors, word("关闭", "Close"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 					open = false
@@ -132,7 +133,7 @@ func CaptionReview(c *ui.Context, m Model) {
 			})
 			ui.Text(c, seat.root).FillWidth().Selectable().FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
 			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(max(0, height-190)).Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Children(func() {
 					// Recheck immediately before presenting the shared action controls.
 					if !seat.valid() {
 						open = false
@@ -158,7 +159,7 @@ func CaptionReview(c *ui.Context, m Model) {
 						}
 						for _, change := range w.Changes {
 							ch := change
-							ui.Row(c.Key("caption-commit-file-" + ch.Path)).FillWidth().MinWidth(0).Gap(8).Children(func() {
+							ui.Row(c.Key("caption-commit-file-" + ch.Path)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 								paintCommitCheckbox(c, w, ch.Path)
 								ui.Text(c, ch.Path).Grow(1).MinWidth(0).Selectable().FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 							})

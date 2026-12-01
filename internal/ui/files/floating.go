@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -116,7 +117,7 @@ func (f *floatingPreview) view(c *ui.Context) {
 	border := chrome.Color(colors.Border)
 	m := Model{Tabs: &f.tabs, WorkspaceRoot: f.snapshot.Root, SelectedFile: &f.snapshot.Path, Preview: &f.snapshot.Text, EditDraft: &f.snapshot.Text, ThemeID: f.themeID, SystemDark: dark, ReadImageContext: f.readImage, notify: c.Invalidate}
 	chrome.FrostSurface(ui.Column(c).Fill().MinHeight(0), colors, m.SystemDark, chrome.Color(colors.BG), 0).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(36).AlignItems(ui.Center).Wrap().Gap(6).Padding(4, 12).
+		ui.Row(c).FillWidth().MinHeight(36).AlignItems(ui.Center).Wrap().Gap(design.Sp(1.5)).Padding(design.Sp(1), design.Sp(3)).
 			DrawOver(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 0.5, W: r.W, H: 0.5}, border, 0) }).
 			Children(func() {
 				ui.Text(c, f.snapshot.Path).FontSize(theme.InterfaceSize(12)).TextColor(fg).Grow(1)
@@ -140,8 +141,8 @@ func (f *floatingPreview) view(c *ui.Context) {
 					f.win.Close()
 				}
 			})
-		ui.Text(c, label("已保存文件的只读预览；点击刷新读取最新内容。", "Saved-file preview. Refresh to read the latest saved content.")).FontSize(theme.InterfaceSize(10)).TextColor(muted).Padding(0, 12, 4, 12)
-		ui.Text(c, FilesLocale("preview.floating.description")).FontSize(theme.InterfaceSize(10)).TextColor(muted).Padding(0, 12, 4, 12)
+		ui.Text(c, label("已保存文件的只读预览；点击刷新读取最新内容。", "Saved-file preview. Refresh to read the latest saved content.")).FontSize(theme.InterfaceSize(10)).TextColor(muted).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3))
+		ui.Text(c, FilesLocale("preview.floating.description")).FontSize(theme.InterfaceSize(10)).TextColor(muted).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3))
 		if f.snapshot.Problem != "" {
 			ui.Text(c, f.snapshot.Problem).FontSize(theme.InterfaceSize(10)).TextColor(muted)
 		}
@@ -152,7 +153,7 @@ func (f *floatingPreview) view(c *ui.Context) {
 			paintImageView(c, f.image, &f.tab.imageView)
 		} else if f.tab.RenderedMarkdown && isMarkdown(f.snapshot.Path) {
 			ui.Scroll(c).Fill().MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(12).Children(func() { paintMarkdownResource(c, m, fg, muted) })
+				ui.Column(c).FillWidth().Padding(design.Sp(3)).Children(func() { paintMarkdownResource(c, m, fg, muted) })
 			})
 		} else {
 			paintSourceArea(c, m, f.snapshot.Path, &f.snapshot.Text, true, "floating", fg, muted)

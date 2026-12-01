@@ -39,21 +39,18 @@ func (w *Workbench) reloadRepositoryStatusForce(force bool) {
 	w.cancelRepositoryStatus()
 	w.RepositoryStatus = nil
 	w.RepositoryStatusError = ""
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	request := &repositoryStatusRequest{root: w.Root, gen: gen, cancel: cancel, done: make(chan repositoryStatusResult, 1)}
+	request := &repositoryStatusRequest{root: w.Root, gen: gen, done: make(chan repositoryStatusResult, 1)}
 	w.repositoryStatusRequest = request
 	root, loader, invalidate := w.Root, w.loader, w.invalidate
 	ops := gitOps
-	go func() {
-		defer cancel()
-		status, err := ops.readRepoStatus(ctx, root)
+	request.cancel = git.StartRepositoryStatusRead(10*time.Second, root, ops.readRepoStatus, func(status git.RepositoryStatus, err error) {
 		request.done <- repositoryStatusResult{status: status, err: err}
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 func (w *Workbench) finishRepositoryStatus() {
 	request := w.repositoryStatusRequest

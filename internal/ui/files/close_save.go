@@ -94,7 +94,7 @@ func CheckDirtyForClose(m Model) (pending bool, err error) {
 			}
 			applySaveResult(m, tab)
 			if tab.save != nil {
-				save := tab.save.Snapshot()
+				save := tab.save.View()
 				// A receipt the tab has not applied yet means this save has not
 				// been reported, not that the user typed something newer. A
 				// write that lands between applySaveResult's read and this one

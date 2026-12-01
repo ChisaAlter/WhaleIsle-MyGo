@@ -29,9 +29,9 @@ func commitDialog(c *ui.Context, m Model, fg, muted ui.Color) {
 	open := true
 	ui.DialogBase(c.Key("commit-dialog"), &open, func(backdrop, panel ui.Element) {
 		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), commitDialogWidth, 20).
-			MaxHeightPercent(88).Gap(12).
+			MaxHeightPercent(88).Gap(design.Sp(3)).
 			Label(i18n.T(i18n.KeySurfacesGitCommitTitle)).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeySurfacesGitCommitTitle)).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(16)).FontWeight(600).TextColor(fg)
 				closeLabel := i18n.T(i18n.KeySurfacesGitClose)
 				if coss.Button(c, "", coss.ButtonOptions{
@@ -53,7 +53,7 @@ func commitDialog(c *ui.Context, m Model, fg, muted ui.Color) {
 			ui.Text(c, GitLocale("commit.description")).
 				FillWidth().FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			ui.Scroll(c).FillWidth().MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Children(func() {
 					if paintCommitPreparation(c, m, fg, muted) {
 						return
 					}
@@ -83,7 +83,7 @@ func paintCommitFileList(c *ui.Context, m Model, fg, muted ui.Color) {
 	if w == nil {
 		return
 	}
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeySurfacesGitCommitFiles)).FontSize(fonttheme.InterfaceSize(12)).FontWeight(500).TextColor(fg).Grow(1)
 		ui.Text(c, formatSelectedCount(len(w.selectedCommitPaths()), len(w.Changes))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if coss.Button(c, i18n.T(i18n.KeySurfacesGitSelectAll), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Key: "commit-select-all"}).Shrink(0).Clicked() {
@@ -101,7 +101,7 @@ func paintCommitFileList(c *ui.Context, m Model, fg, muted ui.Color) {
 		ui.Text(c, i18n.T(i18n.KeySurfacesGitCommitEmpty)).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		return
 	}
-	ui.Column(c).FillWidth().MinWidth(0).Gap(2).Padding(4).Radius(8).Border(0.5, c.Theme().Border).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Padding(design.Sp(1)).Radius(design.RadiusMD).Border(0.5, c.Theme().Border).Children(func() {
 		paintCommitChangeRows(c, m, fg, muted)
 	})
 }
@@ -122,7 +122,7 @@ func paintCommitChangeRows(c *ui.Context, m Model, fg, muted ui.Color) {
 	for _, change := range w.Changes {
 		ch := change
 		selected := !s.Excluded[ch.Path]
-		row := ui.Row(c.Key("commit-row-"+ch.Path)).FillWidth().MinWidth(0).Gap(8).Height(28).Padding(0, 8).Radius(6).AlignItems(ui.Center)
+		row := ui.Row(c.Key("commit-row-"+ch.Path)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Height(28).Padding(0, design.Sp(2)).Radius(design.RadiusSM).AlignItems(ui.Center)
 		if row.Hovered() {
 			row.Background(c.Theme().SurfaceHover)
 		}
@@ -208,7 +208,7 @@ func commitLauncher(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	label := fmt.Sprintf(i18n.T(i18n.KeySurfacesGitCommitOpen), len(w.Changes))
-	ui.Row(c).FillWidth().Gap(8).Padding(8, 10).Radius(8).Border(0.5, c.Theme().Border).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(design.Sp(2)).Padding(design.Sp(2), design.Sp(2.5)).Radius(design.RadiusMD).Border(0.5, c.Theme().Border).AlignItems(ui.Center).Children(func() {
 		if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM, Disabled: len(w.Changes) == 0 || w.Operation != nil, Key: "commit-open"}).Shrink(0).Clicked() {
 			w.CommitOpen = true
 		}

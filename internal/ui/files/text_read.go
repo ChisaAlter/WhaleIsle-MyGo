@@ -67,7 +67,7 @@ func beginTextRead(m Model) {
 		tab.pendingLine.deferRequest(tab.revealLine)
 		tab.revealLine = 0
 	}
-	if tab.save != nil && tab.save.Snapshot().Running {
+	if tab.save != nil && tab.save.View().Running {
 		tab.readResume = true
 		return // Preserve the in-flight save receipt before rereading its baseline.
 	}

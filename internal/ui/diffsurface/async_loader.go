@@ -570,34 +570,14 @@ func (w *Workbench) requestReload(root string, force bool) {
 	}
 	l.reloadSeq++
 	seq := l.reloadSeq
-	ctx, cancel := context.WithTimeout(context.Background(), asyncGitReadTimeout)
-	req := &reloadRequest{root: root, gen: gen, seq: seq, cancel: cancel}
+	req := &reloadRequest{root: root, gen: gen, seq: seq}
 	l.reloadInFlight = req
 	ops := gitOps
-	l.mu.Unlock()
-
-	go func() {
-		defer cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		repo := ops.isRepository(root)
-		if ctx.Err() != nil {
-			return
-		}
-		changes, err := ops.changes(root)
-		if ctx.Err() != nil {
-			return
-		}
-		var large []git.LargeFile
-		var scanErr error
-		if repo && err == nil {
-			large, scanErr = ops.checkLargeFiles(root)
-		}
-		if ctx.Err() != nil {
-			return
-		}
-
+	req.cancel = git.StartWorkbenchReload(asyncGitReadTimeout, root, git.WorkbenchReloadOps{
+		IsRepository:    ops.isRepository,
+		Changes:         ops.changes,
+		CheckLargeFiles: ops.checkLargeFiles,
+	}, func(res git.WorkbenchReloadResult) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == gen && l.root == root && l.reloadInFlight == req
 		if valid {
@@ -607,18 +587,19 @@ func (w *Workbench) requestReload(root string, force bool) {
 				root:       root,
 				gen:        gen,
 				seq:        seq,
-				repo:       repo,
-				changes:    changes,
-				err:        err,
-				largeFiles: large,
-				scanErr:    scanErr,
+				repo:       res.Repo,
+				changes:    res.Changes,
+				err:        res.Err,
+				largeFiles: res.LargeFiles,
+				scanErr:    res.ScanErr,
 			}
 		}
 		l.mu.Unlock()
 		if valid {
 			l.notify()
 		}
-	}()
+	})
+	l.mu.Unlock()
 }
 
 func (w *Workbench) finishReload() {
@@ -711,18 +692,10 @@ func (w *Workbench) requestCompareBranches(force bool) {
 	}
 	l.compareBranchesSeq++
 	seq := l.compareBranchesSeq
-	ctx, cancel := context.WithTimeout(context.Background(), asyncGitReadTimeout)
-	req := &compareBranchesRequest{root: root, gen: gen, seq: seq, cancel: cancel}
+	req := &compareBranchesRequest{root: root, gen: gen, seq: seq}
 	l.compareBranchesInFlight = req
 	ops := gitOps
-	l.mu.Unlock()
-
-	go func() {
-		defer cancel()
-		branches, err := ops.branchesContext(ctx, root)
-		if ctx.Err() != nil {
-			return
-		}
+	req.cancel = git.StartBranchListRead(asyncGitReadTimeout, root, ops.branchesContext, false, func(branches []git.Branch, err error) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == gen && l.root == root && l.compareBranchesInFlight == req
 		if valid {
@@ -740,7 +713,8 @@ func (w *Workbench) requestCompareBranches(force bool) {
 		if valid {
 			l.notify()
 		}
-	}()
+	})
+	l.mu.Unlock()
 }
 
 func (w *Workbench) finishCompareBranches() {
@@ -839,51 +813,41 @@ func (w *Workbench) RequestDiffAsync(root, relPath string, force bool, invalidat
 	}
 	l.diffSeq++
 	seq := l.diffSeq
-	ctx, cancel := context.WithTimeout(context.Background(), asyncGitReadTimeout)
-	req := &diffRequest{key: key, seq: seq, cancel: cancel}
+	req := &diffRequest{key: key, seq: seq}
 	l.diffInFlight = req
 	ops := gitOps
 	viewSplit, viewWrap := w.View.Split, w.View.Wrap
-	l.mu.Unlock()
-
-	go func() {
-		defer cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		var out string
-		var err error
-		if key.baseRef != "" {
-			out, err = ops.compareBranch(ctx, key.root, key.path, key.baseRef)
-		} else if key.againstHEAD {
-			out, err = ops.diffHEAD(key.root, key.path)
-		} else {
-			out, err = ops.diffScope(key.root, key.path, key.staged)
-		}
-		if ctx.Err() != nil {
-			return
-		}
+	req.cancel = git.StartDiffRead(asyncGitReadTimeout, git.DiffReadSpec{
+		Root:        key.root,
+		Path:        key.path,
+		BaseRef:     key.baseRef,
+		Staged:      key.staged,
+		AgainstHEAD: key.againstHEAD,
+	}, git.DiffReadOps{
+		CompareBranch: ops.compareBranch,
+		DiffHEAD:      ops.diffHEAD,
+		DiffScope:     ops.diffScope,
+	}, false, func(out string, err error) diffCacheEntry {
 		text, errMsg := formatDiffOutcome(out, err, true)
 		var prepared *preparedPatchDoc
 		if errMsg == "" && strings.TrimSpace(text) != "" {
 			prepared = prebuildPatchDocument(text, viewSplit, viewWrap)
 		}
-		if ctx.Err() != nil {
-			return
-		}
-
+		return diffCacheEntry{text: text, errMsg: errMsg, seq: seq, prepared: prepared}
+	}, func(entry diffCacheEntry) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == key.gen && l.root == key.root && l.diffInFlight == req
 		if valid {
 			l.diffInFlight = nil
-			l.putDiffCacheLocked(key, diffCacheEntry{text: text, errMsg: errMsg, seq: seq, prepared: prepared})
-			l.diffPending = &diffResult{key: key, seq: seq, text: text, errMsg: errMsg, prepared: prepared}
+			l.putDiffCacheLocked(key, entry)
+			l.diffPending = &diffResult{key: key, seq: seq, text: entry.text, errMsg: entry.errMsg, prepared: entry.prepared}
 		}
 		l.mu.Unlock()
 		if valid {
 			l.notify()
 		}
-	}()
+	})
+	l.mu.Unlock()
 }
 
 // PollDiffAsync checks whether a ready diff snapshot exists for (root, relPath)
@@ -1073,23 +1037,10 @@ func (w *Workbench) requestDiscardPrepare(m Model, path string) {
 	}
 	l.discardPrepSeq++
 	seq := l.discardPrepSeq
-	ctx, cancel := context.WithTimeout(context.Background(), asyncGitReadTimeout)
-	req := &discardPrepRequest{root: root, gen: gen, seq: seq, path: path, cancel: cancel}
+	req := &discardPrepRequest{root: root, gen: gen, seq: seq, path: path}
 	l.discardPrepInFlight = req
 	ops := gitOps
-	l.mu.Unlock()
-
-	w.Status = word("正在检查还原影响…", "Checking discard impact…")
-
-	go func() {
-		defer cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		plan, err := ops.prepareDiscard(root, path)
-		if ctx.Err() != nil {
-			return
-		}
+	req.cancel = git.StartDiscardPrepare(asyncGitReadTimeout, root, path, ops.prepareDiscard, func(plan git.DiscardPlan, err error) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == gen && l.root == root && l.discardPrepInFlight == req
 		if valid {
@@ -1100,7 +1051,10 @@ func (w *Workbench) requestDiscardPrepare(m Model, path string) {
 		if valid {
 			l.notify()
 		}
-	}()
+	})
+	l.mu.Unlock()
+
+	w.Status = word("正在检查还原影响…", "Checking discard impact…")
 }
 
 func (w *Workbench) finishDiscardPrepare(m Model) {
@@ -1153,23 +1107,10 @@ func (w *Workbench) requestPublishPrepare(m Model, input git.PublishInput) {
 	}
 	l.publishPrepSeq++
 	seq := l.publishPrepSeq
-	ctx, cancel := context.WithTimeout(context.Background(), asyncGitReadTimeout)
-	req := &publishPrepRequest{root: root, gen: gen, seq: seq, cancel: cancel}
+	req := &publishPrepRequest{root: root, gen: gen, seq: seq}
 	l.publishPrepInFlight = req
 	ops := gitOps
-	l.mu.Unlock()
-
-	w.Status = word("正在核对发布目标…", "Checking publish target…")
-
-	go func() {
-		defer cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		resolved, err := ops.preparePublish(root, input)
-		if ctx.Err() != nil {
-			return
-		}
+	req.cancel = git.StartPublishPrepare(asyncGitReadTimeout, root, input, ops.preparePublish, func(resolved git.PublishInput, err error) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == gen && l.root == root && l.publishPrepInFlight == req
 		if valid {
@@ -1180,7 +1121,10 @@ func (w *Workbench) requestPublishPrepare(m Model, input git.PublishInput) {
 		if valid {
 			l.notify()
 		}
-	}()
+	})
+	l.mu.Unlock()
+
+	w.Status = word("正在核对发布目标…", "Checking publish target…")
 }
 
 func (w *Workbench) finishPublishPrepare(m Model) {
@@ -1329,39 +1273,34 @@ func (f *fallbackDiffLoader) ensure(root, relPath string, force bool, text, errM
 	if len(f.cache) >= 64 {
 		clear(f.cache)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), asyncGitReadTimeout)
-	req := &fallbackDiffReq{key: key, cancel: cancel}
+	req := &fallbackDiffReq{key: key}
 	f.inFlight[key] = req
 	ops := gitOps
-	f.mu.Unlock()
-
-	go func() {
-		defer cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		out, err := ops.diffHEAD(root, relPath)
-		if ctx.Err() != nil {
-			return
-		}
+	req.cancel = git.StartDiffRead(asyncGitReadTimeout, git.DiffReadSpec{
+		Root:        root,
+		Path:        relPath,
+		AgainstHEAD: true,
+	}, git.DiffReadOps{
+		DiffHEAD: ops.diffHEAD,
+	}, false, func(out string, err error) diffCacheEntry {
 		t, e := formatDiffOutcome(out, err, true)
 		var prepared *preparedPatchDoc
 		if e == "" && strings.TrimSpace(t) != "" {
 			prepared = prebuildPatchDocument(t, false, false)
 		}
-		if ctx.Err() != nil {
-			return
-		}
+		return diffCacheEntry{text: t, errMsg: e, prepared: prepared}
+	}, func(entry diffCacheEntry) {
 		f.mu.Lock()
 		active := f.inFlight[key] == req && f.gen == key.gen
 		if active {
 			delete(f.inFlight, key)
-			f.cache[key] = diffCacheEntry{text: t, errMsg: e, prepared: prepared}
+			f.cache[key] = entry
 		}
 		f.mu.Unlock()
 		if active && invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
+	f.mu.Unlock()
 	return true
 }

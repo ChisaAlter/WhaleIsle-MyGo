@@ -9,15 +9,17 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Progress is per-operation, bounded and goroutine-safe. It never stores argv,
 // request payloads or full patches; the UI receives phases and sanitized output.
 type Progress struct {
-	mu      sync.Mutex
-	state   ProgressSnapshot
-	changed func()
+	mu        sync.Mutex
+	published atomic.Pointer[ProgressSnapshot]
+	state     ProgressSnapshot
+	changed   func()
 }
 type ProgressSnapshot struct {
 	Root, Phase                     string
@@ -28,8 +30,17 @@ type ProgressSnapshot struct {
 type progressKey struct{}
 
 func NewProgress(root, phase string, changed func()) *Progress {
-	return &Progress{state: ProgressSnapshot{Root: root, Phase: phase}, changed: changed}
+	p := &Progress{state: ProgressSnapshot{Root: root, Phase: phase}, changed: changed}
+	p.publishLocked()
+	return p
 }
+
+func (p *Progress) publishLocked() {
+	s := p.state
+	s.Lines = append([]string(nil), s.Lines...)
+	p.published.Store(&s)
+}
+
 func WithProgress(ctx context.Context, p *Progress) context.Context {
 	return context.WithValue(ctx, progressKey{}, p)
 }
@@ -40,6 +51,18 @@ func progressFrom(ctx context.Context) *Progress {
 	p, _ := ctx.Value(progressKey{}).(*Progress)
 	return p
 }
+
+// View returns the latest published immutable progress snapshot without taking p.mu.
+func (p *Progress) View() ProgressSnapshot {
+	if p == nil {
+		return ProgressSnapshot{}
+	}
+	if snap := p.published.Load(); snap != nil {
+		return *snap
+	}
+	return ProgressSnapshot{}
+}
+
 func (p *Progress) Snapshot() ProgressSnapshot {
 	if p == nil {
 		return ProgressSnapshot{}
@@ -65,6 +88,7 @@ func (p *Progress) Phase(phase string) {
 		return
 	}
 	p.state.Phase = phase
+	p.publishLocked()
 	p.mu.Unlock()
 	p.notify()
 }
@@ -79,6 +103,7 @@ func (p *Progress) Finish(phase string, failed bool) {
 	}
 	p.state.Phase = phase
 	p.state.Done, p.state.Failed = true, failed
+	p.publishLocked()
 	p.mu.Unlock()
 	p.notify()
 }
@@ -94,6 +119,7 @@ func (p *Progress) SetDetails(details string) {
 	}
 	p.mu.Lock()
 	p.state.Details = progressANSI.ReplaceAllString(details, "")
+	p.publishLocked()
 	p.mu.Unlock()
 	p.notify()
 }
@@ -107,6 +133,7 @@ func (p *Progress) SetRepositoryAction(raw string) {
 	p.mu.Lock()
 	p.state.ActionLabel = "Open repository"
 	p.state.ActionURL = raw
+	p.publishLocked()
 	p.mu.Unlock()
 	p.notify()
 }
@@ -142,6 +169,7 @@ func (p *Progress) Line(line string) {
 	if len(p.state.Lines) > 64 {
 		p.state.Lines = append([]string(nil), p.state.Lines[len(p.state.Lines)-64:]...)
 	}
+	p.publishLocked()
 	p.mu.Unlock()
 	p.notify()
 }

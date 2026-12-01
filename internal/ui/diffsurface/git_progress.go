@@ -22,7 +22,7 @@ func drawGitProgress(c *ui.Context, p *git.Progress, fg, muted ui.Color, onDismi
 	if p == nil {
 		return false
 	}
-	s := p.Snapshot()
+	s := p.View()
 	leftPad, rightPad := chrome.TitleBarSafeHorizontalPadding(c.TitleBar(), design.Sp(3))
 	column := ui.Column(c).Key(p).FillWidth().MinWidth(0).Shrink(0).Padding(design.Sp(1), rightPad, design.Sp(1), leftPad).Gap(design.Sp(0.5))
 	column.Children(func() {

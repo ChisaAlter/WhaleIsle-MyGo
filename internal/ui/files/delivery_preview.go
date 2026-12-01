@@ -3,8 +3,6 @@ package files
 import (
 	"context"
 	"errors"
-	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -35,47 +33,9 @@ func PreviewDeliveryPath(m Model, path string) error {
 	unsupported := func() error {
 		return errors.New(label("无法预览此文件类型，可选择在 Host 打开", "This file type cannot be previewed; choose Open on Host to open it"))
 	}
-	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
-		return unavailable()
-	}
-	if u, err := url.Parse(path); strings.Contains(path, "://") || (err == nil && u.Scheme != "" && len(u.Scheme) != 1) {
-		return unavailable()
-	}
 	root := m.WorkspaceRoot
-	if !filepath.IsAbs(root) || (!filepath.IsAbs(path) && (strings.HasPrefix(path, `\`) || (len(path) > 1 && path[1] == ':'))) {
-		return unavailable()
-	}
-	full := path
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(root, full)
-	}
-	rel, err := filepath.Rel(root, full)
-	if err != nil || outsideRoot(rel) || rel == "." {
-		return unavailable()
-	}
-	// Apply the Files surface's full canonical path policy, including its .git
-	// exclusion, before selecting a tab or opening a document viewer.
-	if _, err := workspacefs.JoinRoot(root, filepath.ToSlash(rel)); err != nil {
-		return unavailable()
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	pinned, err := workspacefs.OpenDeliverySource(root, path)
 	if err != nil {
-		return unavailable()
-	}
-	realFile, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return unavailable()
-	}
-	realRel, err := filepath.Rel(realRoot, realFile)
-	if err != nil || outsideRoot(realRel) {
-		return unavailable()
-	}
-	info, err := os.Stat(full)
-	if err != nil || !info.Mode().IsRegular() {
-		return unavailable()
-	}
-	rootInfo, err := os.Stat(root)
-	if err != nil || !rootInfo.IsDir() {
 		return unavailable()
 	}
 	if !deliveryPreviewSupported(path) {
@@ -87,7 +47,7 @@ func PreviewDeliveryPath(m Model, path string) error {
 	// Flush the committed native text into its owning tab before checking dirty
 	// state, without starting a default/Host read as prepareTabs would do.
 	capture(m)
-	selected := filepath.ToSlash(rel)
+	selected := pinned.RelPath()
 	if w := tabsFor(m); w != nil {
 		if t := findTab(w, selected); t != nil && t.Dirty() {
 			return errors.New(label("文件有未保存的草稿；请先保存后再预览", "The file has an unsaved draft; save it before previewing"))
@@ -99,9 +59,9 @@ func PreviewDeliveryPath(m Model, path string) error {
 		}
 		// The dedicated callback owns a real loading/error document route. The
 		// general document/Host opener cannot be a fallback for this gesture.
-		return m.OpenDeliveryDocument(full, kind)
+		return m.OpenDeliveryDocument(pinned.FullPath(), kind)
 	}
-	source := &deliveryPreviewSource{binding: m.BindingID, session: m.SessionID, root: root, path: selected, canonical: realFile, file: info, rootFile: rootInfo}
+	source := &deliveryPreviewSource{binding: m.BindingID, session: m.SessionID, source: pinned}
 	if m.Tabs == nil {
 		// Legacy text-only callers have no persistent owner for asynchronous
 		// viewers. Their immediate text read still uses the same rooted handle.

@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/planpreview"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -83,7 +84,7 @@ func syncSubagentPlanRead(m Model, address string, target planpreview.Address) s
 		}
 		t.planRead = m.ReadSubagentPlan(context.Background(), m.BindingID, request, m.notify)
 	}
-	state := t.planRead.Snapshot()
+	state := t.planRead.View()
 	if state.Plan.CallID == target.ID && state.Error == "" && !state.Loading {
 		t.Plans.Observe(planpreview.Document{Address: address, Title: state.Plan.Title, Markdown: state.Plan.Markdown})
 	}
@@ -111,7 +112,7 @@ func paintPlanTabs(c *ui.Context, m Model) {
 	if len(r.SessionTabs(sid)) == 0 {
 		return
 	}
-	ui.Row(c).FillWidth().Wrap().Gap(4).Padding(6, 8).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1)).Padding(design.Sp(1.5), design.Sp(2)).Children(func() {
 		if !m.PlanOnly && widgets.Button(c, colors, label("文件", "Files"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Clicked() {
 			m.Tabs.CancelPlanRead()
 			r.ShowFiles(sid)
@@ -153,7 +154,7 @@ func paintPlanResource(c *ui.Context, m Model) bool {
 	readState := syncSubagentPlanRead(m, address, target)
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	fg, muted, accent := chrome.Color(colors.FG), chrome.Color(colors.Muted), chrome.Color(colors.Accent)
-	root := ui.Column(c.Key("plan-resource:" + sid)).Fill().MinHeight(0).Gap(6)
+	root := ui.Column(c.Key("plan-resource:" + sid)).Fill().MinHeight(0).Gap(design.Sp(1.5))
 	type navigation struct{ Current, Draft, Error string }
 	nav := ui.Local(root, "address", func() navigation { return navigation{Current: address, Draft: address} })
 	if nav.Current != address {
@@ -161,7 +162,7 @@ func paintPlanResource(c *ui.Context, m Model) bool {
 	}
 	root.Children(func() {
 		paintPlanTabs(c, m)
-		ui.Row(c).FillWidth().Padding(0, 8).Gap(4).Children(func() {
+		ui.Row(c).FillWidth().Padding(0, design.Sp(2)).Gap(design.Sp(1)).Children(func() {
 			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 				coss.Input(c, &nav.Draft, coss.InputOptions{Size: coss.InputSM, Label: "Plan resource address"})
 			})
@@ -219,18 +220,18 @@ func paintPlanResource(c *ui.Context, m Model) bool {
 					m.OnLoadPlanHistory()
 				}
 			}
-			ui.Text(c, message).TextColor(muted).Padding(8)
+			ui.Text(c, message).TextColor(muted).Padding(design.Sp(2))
 			return
 		}
-		ui.Row(c).FillWidth().Gap(8).Padding(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Padding(design.Sp(2)).Children(func() {
 			ui.Text(c, doc.Title).Bold().TextColor(fg).Grow(1)
 			if widgets.Button(c, colors, label("复制文档", "Copy document"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 				mygo.Clipboard.WriteText(doc.Markdown)
 			}
 		})
-		ui.Text(c, label("只读计划文档", "Read-only plan document")).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, 8)
+		ui.Text(c, label("只读计划文档", "Read-only plan document")).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, design.Sp(2))
 		ui.Scroll(c.Key("plan-body:" + address)).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(12).Children(func() {
+			ui.Column(c).FillWidth().Padding(design.Sp(3)).Children(func() {
 				markdown.View(c, doc.Markdown, markdown.Style{FontSize: 14, FG: fg, Muted: muted, Accent: accent, CodeBG: chrome.Color(colors.Field), InlineCodeBG: chrome.FrostInset(colors, m.SystemDark, markdown.InlineCodeBase(m.SystemDark)), CodeSurface: func(e ui.Element, radius float32) ui.Element {
 					return chrome.FrostSurface(e, colors, m.SystemDark, chrome.Color(colors.Field), radius)
 				}})

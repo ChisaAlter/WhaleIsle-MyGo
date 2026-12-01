@@ -6,6 +6,7 @@ import (
 	"time"
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -42,8 +43,7 @@ func beginPRGeneration(c *ui.Context, m Model) {
 	root := m.WorkspaceRoot
 	w.setInvalidate(c.Services().Invalidate)
 	gen := w.bindRoot(root)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	task := &prGenerationTask{root: root, gen: gen, cancel: cancel, done: make(chan prGenerated, 1)}
+	task := &prGenerationTask{root: root, gen: gen, done: make(chan prGenerated, 1)}
 	s.Generation = task
 	s.Generated = nil
 	s.GenerationError = ""
@@ -53,21 +53,18 @@ func beginPRGeneration(c *ui.Context, m Model) {
 	invalidate := c.Services().Invalidate
 	progress := git.NewProgress(root, word("正在生成 PR 标题和正文…", "Generating PR title and body…"), invalidate)
 	w.Progress = progress
-	ctx = git.WithProgress(ctx, progress)
-	go func() {
-		result, e := git.GeneratePullRequestContent(ctx, root)
-		phase := word("PR 文案已生成，等待采用和核对", "PR copy generated; apply and review it")
-		if e != nil {
-			phase = word("生成失败，手写内容已保留", "Generation failed; your text is preserved")
-		}
-		progress.Finish(phase, e != nil)
-		task.done <- prGenerated{content: result, err: e}
+	phases := git.PRGenerationPhases{
+		Done:   word("PR 文案已生成，等待采用和核对", "PR copy generated; apply and review it"),
+		Failed: word("生成失败，手写内容已保留", "Generation failed; your text is preserved"),
+	}
+	task.cancel = git.StartPRGeneration(time.Minute, root, progress, phases, func(result git.GeneratedPRContent, err error) {
+		task.done <- prGenerated{content: result, err: err}
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 func finishPRGeneration(m Model) {
 	w := m.Workbench
@@ -133,7 +130,7 @@ func paintPRGeneration(c *ui.Context, m Model, fg, muted ui.Color) {
 		ui.Text(c, g.Title).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 		ui.Text(c, g.Body).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
 		ui.Text(c, word("采用会替换上方标题和正文；发布仍需重新核对并确认。", "Apply replaces the title and body above. Publishing still requires review and confirmation.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-		ui.Row(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 			if widgets.Button(c, colors, word("采用生成文案", "Use generated copy"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Clicked() {
 				w.applyGeneratedPR()
 			}

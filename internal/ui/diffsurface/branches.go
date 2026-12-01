@@ -6,6 +6,7 @@ import (
 	"time"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 
@@ -49,23 +50,20 @@ func (w *Workbench) reloadBranches() {
 	}
 	gen := w.bindRoot(w.Root)
 	w.cancelBranchList()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	request := &branchListRequest{root: w.Root, gen: gen, cancel: cancel, done: make(chan branchListResult, 1)}
+	request := &branchListRequest{root: w.Root, gen: gen, done: make(chan branchListResult, 1)}
 	w.branchesRequest = request
 	root, loader, invalidate := w.Root, w.loader, w.invalidate
 	ops := gitOps
 	w.Branches = nil
 	w.BranchStatus = ""
-	go func() {
-		defer cancel()
-		branches, err := ops.branchesContext(ctx, root)
+	request.cancel = git.StartBranchListRead(10*time.Second, root, ops.branchesContext, true, func(branches []git.Branch, err error) {
 		request.done <- branchListResult{branches: branches, err: err}
 		if loader != nil {
 			loader.notify()
 		} else if invalidate != nil {
 			invalidate()
 		}
-	}()
+	})
 }
 
 func (w *Workbench) finishBranchList() {
@@ -96,7 +94,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	w.finishBranchList()
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		if widgets.Button(c, colors, word("分支…", "Branches…"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Clicked() {
 			w.BranchesOpen = !w.BranchesOpen
 			if w.BranchesOpen {
@@ -119,7 +117,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 	coss.Input(c, &w.BranchQuery, coss.InputOptions{Size: coss.InputSM, Label: word("筛选分支", "Filter branches"), Placeholder: word("搜索分支…", "Search branches…")})
 	needle := strings.ToLower(strings.TrimSpace(w.BranchQuery))
 	ui.Scroll(c).Height(120).FillWidth().Children(func() {
-		ui.Column(c).Gap(3).Children(func() {
+		ui.Column(c).Gap(design.Sp(0.75)).Children(func() {
 			matches := 0
 			for _, branch := range w.Branches {
 				b := branch
@@ -131,7 +129,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 				if b.Unsupported {
 					hint = branchUnsupportedReason()
 				}
-				ui.Row(c).Gap(6).Tooltip(hint).Children(func() {
+				ui.Row(c).Gap(design.Sp(1.5)).Tooltip(hint).Children(func() {
 					label := b.Name
 					if b.Current {
 						label += word("（当前）", " (current)")
@@ -156,7 +154,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 		})
 	})
 	ui.Text(c, word("首版只支持基于当前 HEAD 创建并切换。", "This version only creates and switches from the current HEAD.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 			coss.Input(c, &w.BranchName, coss.InputOptions{Size: coss.InputSM, Placeholder: word("新分支名称", "New branch name")})
 		})

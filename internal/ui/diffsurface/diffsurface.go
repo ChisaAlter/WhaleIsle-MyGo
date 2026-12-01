@@ -118,7 +118,7 @@ func View(c *ui.Context, m Model) {
 		paneBg = ui.Transparent
 	}
 	ui.Column(c).Fill().MinWidth(0).Background(paneBg).Label(word("工作区差异", "Diff panel")).Children(func() {
-		ui.Row(c).MinHeight(36).Padding(8, 12, 8, 12).Gap(8).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).MinHeight(36).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyDiffTitle)).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg).Grow(1)
 			if strings.TrimSpace(m.WorkspaceRoot) != "" && m.Text != nil && strings.TrimSpace(*m.Text) != "" {
 				if widgets.Button(c, colors, i18n.T(i18n.KeyChatCopy), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
@@ -132,7 +132,7 @@ func View(c *ui.Context, m Model) {
 		// An unselected workspace is not the process working directory. Do not
 		// probe Git or expose repository mutations before this guard.
 		if strings.TrimSpace(m.WorkspaceRoot) == "" {
-			ui.Text(c, i18n.T(i18n.KeyDiffNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(12)
+			ui.Text(c, i18n.T(i18n.KeyDiffNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3))
 			return
 		}
 		paintWorkbench(c, m, fg, muted)
@@ -142,7 +142,7 @@ func View(c *ui.Context, m Model) {
 			scope = strings.TrimSpace(*m.PathFilter)
 		}
 		if scope != "" {
-			ui.Text(c, scope).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, 12, 4, 12)
+			ui.Text(c, scope).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3))
 		}
 		ui.Box(c).FillWidth().Height(0.5).Background(border)
 
@@ -159,7 +159,7 @@ func View(c *ui.Context, m Model) {
 			errMsg = ""
 		}
 		if errMsg != "" {
-			ui.Text(c, errMsg).FontSize(theme.InterfaceSize(12)).TextColor(accent).Padding(12, 12, 12, 12)
+			ui.Text(c, errMsg).FontSize(theme.InterfaceSize(12)).TextColor(accent).Padding(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))
 			return
 		}
 		if strings.TrimSpace(text) == "" {
@@ -171,7 +171,7 @@ func View(c *ui.Context, m Model) {
 				hint = word("正在加载差异…", "Loading diff…")
 			}
 			ui.Text(c, hint).FontSize(theme.InterfaceSize(12)).TextColor(muted).
-				Padding(12, 12, 12, 12)
+				Padding(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))
 			return
 		}
 

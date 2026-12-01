@@ -129,14 +129,14 @@ func CaptionBranches(c *ui.Context, m Model, anchor ui.Element, open *bool) {
 	}
 	width, height := c.Size()
 	ui.PopoverBase(c.Key("caption-branch-picker"), anchor, open, func(panel ui.Element) {
-		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(max(0, min(float32(320), width-24))).MaxHeight(max(0, height-64)).Padding(4).Gap(2).Role(ui.RoleMenu), c.Theme().Surface, c.Theme().Border, fonttheme.ContextRadii(c).MD))
+		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(max(0, min(float32(320), width-24))).MaxHeight(max(0, height-64)).Padding(design.Sp(1)).Gap(design.Sp(0.5)).Role(ui.RoleMenu), c.Theme().Surface, c.Theme().Border, fonttheme.ContextRadii(c).MD))
 		panel.Children(func() {
 			coss.Input(c, &w.BranchQuery, coss.InputOptions{Size: coss.InputSM, Label: word("筛选分支", "Filter branches"), Placeholder: word("搜索分支…", "Search branches…")}).AutoFocus()
 			if w.branchesRequest != nil {
-				ui.Text(c, word("正在读取分支…", "Loading branches…")).Padding(8, 10).FontSize(fonttheme.InterfaceSize(12)).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted)
+				ui.Text(c, word("正在读取分支…", "Loading branches…")).Padding(design.Sp(2), design.Sp(2.5)).FontSize(fonttheme.InterfaceSize(12)).Role(ui.RoleStatus).TextColor(c.Theme().TextMuted)
 			}
 			if w.BranchStatus != "" {
-				ui.Text(c, w.BranchStatus).FillWidth().Padding(8, 10).Role(ui.RoleStatus).TextColor(c.Theme().Danger)
+				ui.Text(c, w.BranchStatus).FillWidth().Padding(design.Sp(2), design.Sp(2.5)).Role(ui.RoleStatus).TextColor(c.Theme().Danger)
 			}
 			needle := strings.ToLower(strings.TrimSpace(w.BranchQuery))
 			matches := 0
@@ -169,7 +169,7 @@ func CaptionBranches(c *ui.Context, m Model, anchor ui.Element, open *bool) {
 					})
 				}
 				if matches == 0 && w.branchesRequest == nil && w.BranchStatus == "" {
-					ui.Text(c, word("没有匹配的分支", "No matching branches")).FillWidth().Padding(8, 10).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
+					ui.Text(c, word("没有匹配的分支", "No matching branches")).FillWidth().Padding(design.Sp(2), design.Sp(2.5)).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
 				}
 			})
 			name := strings.TrimSpace(w.BranchQuery)
@@ -193,13 +193,13 @@ func CaptionBranches(c *ui.Context, m Model, anchor ui.Element, open *bool) {
 	}
 	if state.createOpen {
 		ui.DialogBase(c.Key("caption-create-branch"), &state.createOpen, func(backdrop, panel ui.Element) {
-			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), max(0, min(float32(440), width-32)), 20).Gap(16).
+			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), max(0, min(float32(440), width-32)), 20).Gap(design.Sp(4)).
 				Label(word("创建分支", "Create branch")).Children(func() {
 				ui.Text(c, word("创建分支", "Create branch")).FontSize(fonttheme.InterfaceSize(16)).FontWeight(500)
 				ui.Text(c, word("首版只支持基于当前 HEAD 创建并切换。", "This version only creates and switches from the current HEAD.")).FillWidth().TextColor(c.Theme().TextMuted)
 				branchIn := coss.Input(c, &state.name, coss.InputOptions{Label: word("分支名称", "Branch name"), Placeholder: "feature/my-change"}).AutoFocus()
 				submitted := branchIn.Submitted() && !branchIn.Composing()
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+				ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 					if widgets.Button(c, colors, word("取消", "Cancel"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 						state.createOpen = false
 					}
