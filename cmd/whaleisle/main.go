@@ -4784,6 +4784,7 @@ func mainView(c *ui.Context) {
 						state.mu.Unlock()
 						if state.settingsTabShouldRefresh("models", settingsTabOwner{gen: st.Generation, ref: sessions}) {
 							state.refreshProviderProfiles()
+							state.refreshProviderOAuth()
 							state.refreshVisionSettings()
 							if sessions != nil {
 								sessions.RefreshModelCatalog(context.Background())
