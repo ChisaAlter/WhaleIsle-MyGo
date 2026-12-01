@@ -42,6 +42,22 @@ function Get-ProcessDescendants([uint32]$rootPid) {
     return $found.ToArray()
 }
 
+function Get-UtcDateTime($value) {
+    if ($null -eq $value) { return $null }
+    try { return ([DateTime]$value).ToUniversalTime() } catch { return $null }
+}
+
+function Get-LiveProcessStartUtc($process) {
+    if ($null -eq $process) { return $null }
+    try {
+        $startTime = $process.StartTime
+        if ($null -eq $startTime) { return $null }
+        return ([DateTime]$startTime).ToUniversalTime()
+    } catch {
+        return $null
+    }
+}
+
 # Process identities include creation time so PID reuse never joins unrelated
 # activity to this run. CPU percentages use one logical core, not machine cores.
 function Read-OwnedResources($identities, [uint32]$desktopPid, [uint32]$hostPid) {
@@ -50,14 +66,15 @@ function Read-OwnedResources($identities, [uint32]$desktopPid, [uint32]$hostPid)
         $live = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
         if (-not $live) { continue }
         try {
-            if ([Math]::Abs(($live.StartTime.ToUniversalTime()-$entry.Value).TotalSeconds) -ge 1) { continue }
+            $liveStart = Get-LiveProcessStartUtc $live
+            if ($null -eq $liveStart -or [Math]::Abs(($liveStart-$entry.Value).TotalSeconds) -ge 1) { continue }
             $role = if ($entry.Key -eq $desktopPid) { 'desktop' } elseif ($entry.Key -eq $hostPid) { 'host' } else { 'helper' }
             $rows += [ordered]@{
                 pid=[uint32]$entry.Key; startedAt=$entry.Value.ToString('o'); name=$live.ProcessName; role=$role
                 cpuSeconds=$live.TotalProcessorTime.TotalSeconds; workingSetBytes=$live.WorkingSet64
                 privateBytes=$live.PrivateMemorySize64; handles=$live.HandleCount; threads=$live.Threads.Count
             }
-        } catch [InvalidOperationException] { }
+        } catch { }
     }
     return $rows
 }
@@ -157,7 +174,9 @@ try {
     $info.CreateNoWindow = $true
     $info.WindowStyle = if ($Visible) { [Diagnostics.ProcessWindowStyle]::Normal } else { [Diagnostics.ProcessWindowStyle]::Hidden }
     $proc = [Diagnostics.Process]::Start($info)
-    $observed[[uint32]$proc.Id] = $proc.StartTime.ToUniversalTime()
+    $procStart = Get-LiveProcessStartUtc $proc
+    if ($null -eq $procStart) { $procStart = [DateTime]::UtcNow }
+    $observed[[uint32]$proc.Id] = $procStart
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $readyAt = $null
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
@@ -170,7 +189,8 @@ try {
             Remove-Event -EventIdentifier $event.EventIdentifier
         }
         foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) {
-            $observed[[uint32]$child.ProcessId] = $child.CreationDate.ToUniversalTime()
+            $childStart = Get-UtcDateTime $child.CreationDate
+            if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
             if ($child.Name -like '*msedgewebview2*') { throw 'Route A has an active WebView2 process.' }
         }
         if ($proc.HasExited) { throw "Target exited before readiness (code $($proc.ExitCode))." }
@@ -213,7 +233,8 @@ try {
                 Remove-Event -EventIdentifier $event.EventIdentifier
             }
             foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) {
-                $observed[[uint32]$child.ProcessId] = $child.CreationDate.ToUniversalTime()
+                $childStart = Get-UtcDateTime $child.CreationDate
+                if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
                 if ($child.Name -like '*msedgewebview2*') { throw 'Route A has an active WebView2 process during idle observation.' }
             }
             $rows = @(Read-OwnedResources $observed ([uint32]$proc.Id) $hostPid)
@@ -243,7 +264,8 @@ try {
         }
     }
     $active = @(Get-CimInstance Win32_Process | Where-Object {
-        $observed.ContainsKey([uint32]$_.ProcessId) -and [Math]::Abs(($_.CreationDate.ToUniversalTime()-$observed[[uint32]$_.ProcessId]).TotalSeconds) -lt 1
+        $createdUtc = Get-UtcDateTime $_.CreationDate
+        $null -ne $createdUtc -and $observed.ContainsKey([uint32]$_.ProcessId) -and [Math]::Abs(($createdUtc-$observed[[uint32]$_.ProcessId]).TotalSeconds) -lt 1
     })
     if (@($active | Where-Object { $_.Name -like '*msedgewebview2*' }).Count) { throw 'WebView2 survived in the owned process set.' }
     if (@(Find-LongPathDirectories -RootPath $UserDataDir -DirectoryName 'EBWebView').Count) { throw 'An EBWebView profile was created.' }
@@ -265,11 +287,35 @@ try {
         Get-Event -SourceIdentifier $eventSource -ErrorAction SilentlyContinue | Remove-Event
     }
     if ($proc) {
-        foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) { $observed[[uint32]$child.ProcessId] = $child.CreationDate.ToUniversalTime() }
+        try {
+            foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) {
+                $childStart = Get-UtcDateTime $child.CreationDate
+                if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
+            }
+        } catch { }
         foreach ($entry in @($observed.GetEnumerator())) {
             $live = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
-            if ($live -and [Math]::Abs(($live.StartTime.ToUniversalTime()-$entry.Value).TotalSeconds) -lt 1) {
-                try { if (-not $live.HasExited) { $live.Kill(); if (-not $live.WaitForExit(5000)) { $retain=$true } } } catch { $retain=$true }
+            if (-not $live) { continue }
+            try {
+                if ($live.HasExited) { continue }
+                $liveStart = Get-LiveProcessStartUtc $live
+                if ($null -eq $liveStart) {
+                    if (-not $live.HasExited) { $retain = $true }
+                    continue
+                }
+                if ([Math]::Abs(($liveStart-$entry.Value).TotalSeconds) -lt 1) {
+                    if (-not $live.HasExited) {
+                        $live.Kill()
+                        if (-not $live.WaitForExit(5000)) { $retain = $true }
+                    }
+                }
+            } catch {
+                try {
+                    if (-not $live.HasExited) { $retain = $true }
+                } catch {
+                    $stillThere = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
+                    if ($stillThere) { $retain = $true }
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -287,6 +287,10 @@ test('qa-gate-zero-webview.ps1 and long-path-scan.ps1 use in-process Win32 FindF
   assert.match(qaSrc, /long-path-scan\.ps1/)
   assert.match(qaSrc, /Find-LongPathDirectories/)
   assert.doesNotMatch(qaSrc, /Get-ChildItem[^\r\n]*-Filter\s+EBWebView/)
+  assert.match(qaSrc, /function\s+Get-LiveProcessStartUtc/)
+  assert.match(qaSrc, /function\s+Get-UtcDateTime/)
+  assert.doesNotMatch(qaSrc, /\.StartTime\.ToUniversalTime\(/)
+  assert.doesNotMatch(qaSrc, /\.CreationDate\.ToUniversalTime\(/)
   assert.match(helperSrc, /FindFirstFileW/)
   assert.match(helperSrc, /FILE_ATTRIBUTE_REPARSE_POINT/)
 })
@@ -402,6 +406,9 @@ Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${p
   })
   assert.equal(built.status, 0, built.stderr || built.stdout)
 
+  const gateTemp = join(work, 'gate-temp')
+  mkdirSync(gateTemp, { recursive: true })
+
   const runGate = (mode, extraArgs, reportName) => {
     const reportPath = join(work, reportName)
     const res = spawnSync(
@@ -410,13 +417,15 @@ Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${p
       {
         encoding: 'utf8',
         windowsHide: true,
-        env: { ...process.env, QA_FIXTURE_MODE: mode },
+        env: { ...process.env, QA_FIXTURE_MODE: mode, TEMP: gateTemp, TMP: gateTemp },
       },
     )
     assert.ok(
       existsSync(reportPath),
       `qa-gate did not write ${reportName} (status=${res.status}):\nstdout: ${res.stdout}\nstderr: ${res.stderr}`,
     )
+    const leaked = readdirSync(gateTemp).filter((name) => name.startsWith('whaleisle-qa-webview-gate-'))
+    assert.deepEqual(leaked, [], `qa-gate leaked owned temp profiles on ${reportName}: ${leaked.join(', ')}`)
     const report = JSON.parse(readFileSync(reportPath, 'utf8'))
     return { res, report }
   }
