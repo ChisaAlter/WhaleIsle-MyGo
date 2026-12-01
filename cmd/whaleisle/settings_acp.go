@@ -15,14 +15,15 @@ import (
 )
 
 type acpPanelState struct {
-	owner                   *dsh.Client
-	catalog                 acp.Catalog
-	registry                []acp.RegistryAgent
-	selected, error, status string
-	loaded, busy            bool
-	unavailable             bool
-	cancel                  context.CancelFunc
-	generation              uint64
+	owner                          *dsh.Client
+	catalog                        acp.Catalog
+	registry                       []acp.RegistryAgent
+	selected, status               string
+	failureSentence, failureDetail string
+	loaded, busy                   bool
+	unavailable                    bool
+	cancel                         context.CancelFunc
+	generation                     uint64
 }
 
 func isPluginNotMountedError(err error) bool {
@@ -72,7 +73,7 @@ func (s *mainState) acpSettingsAccess() *settings.ACPAccess {
 	if client != nil && !p.loaded && !p.busy {
 		s.runACP("catalog", map[string]any{})
 	}
-	return &settings.ACPAccess{Catalog: p.catalog, Registry: p.registry, Selected: p.selected, Error: p.error, Status: p.status, Busy: p.busy, Available: client != nil, Loaded: p.loaded,
+	return &settings.ACPAccess{Catalog: p.catalog, Registry: p.registry, Selected: p.selected, FailureSentence: p.failureSentence, FailureDetail: p.failureDetail, Status: p.status, Busy: p.busy, Available: client != nil, Loaded: p.loaded,
 		OnSelect: func(id string) { s.mu.Lock(); s.acpPanel.selected = id; s.mu.Unlock(); s.refreshWhaleSettingsUI() },
 		OnAction: s.runACP}
 }
@@ -120,7 +121,8 @@ func (s *mainState) runACP(method string, payload map[string]any) {
 		return
 	}
 	s.acpPanel.busy = true
-	s.acpPanel.error = ""
+	s.acpPanel.failureSentence = ""
+	s.acpPanel.failureDetail = ""
 	s.acpPanel.status = ""
 	s.acpPanel.generation++
 	generation := s.acpPanel.generation
@@ -156,10 +158,12 @@ func (s *mainState) runACP(method string, payload map[string]any) {
 		if err != nil {
 			if isPluginNotMountedError(err) {
 				s.acpPanel.unavailable = true
-				s.acpPanel.error = ""
+				s.acpPanel.failureSentence = ""
+				s.acpPanel.failureDetail = ""
 				s.acpPanel.status = ""
 			} else {
-				s.acpPanel.error = errcopy.Under(acpActionLead(method), err)
+				s.acpPanel.failureSentence = errcopy.Under(acpActionLead(method), err)
+				s.acpPanel.failureDetail = err.Error() // raw-ok: disclosed only behind alert Details, never the primary sentence
 			}
 		} else {
 			if method == "agent/registry-search" {

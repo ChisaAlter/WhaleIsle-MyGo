@@ -42,8 +42,12 @@ type Preferences struct {
 	Colors         [7]string `json:"backgroundEffectColors"`
 }
 
+// Defaults returns the baseline appearance preferences used as the rendering
+// reference and schema fallback for legacy stored profiles. Fresh profiles
+// (theme.FirstRunAppearance, empty Store.WallpaperBackground, and Host
+// defaults) and the appearance reset button apply DefaultGlassOpacity (40).
 func Defaults() Preferences {
-	return Preferences{SkinWallpaperEnabled: true, CursorEffect: "trail", CursorPreset: "default", CursorSpeed: 100, CursorSize: 100, Sources: Sources(), Crop: DefaultCrop(), Glass: DefaultGlassOpacity, Terminal: 75, HideSidebarMask: true, Preset: "default", Effect: "none", Variant: "orbs", Speed: 190, Count: 5, Colors: [7]string{}}
+	return Preferences{SkinWallpaperEnabled: true, CursorEffect: "trail", CursorPreset: "default", CursorSpeed: 100, CursorSize: 100, Sources: Sources(), Crop: DefaultCrop(), Glass: 80, Terminal: 75, HideSidebarMask: true, Preset: "default", Effect: "none", Variant: "orbs", Speed: 190, Count: 5, Colors: [7]string{}}
 }
 
 // NormalizeEffect resolves the backdrop effect for a profile: without a

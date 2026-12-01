@@ -16,12 +16,13 @@ import (
 )
 
 type ACPAccess struct {
-	Catalog                 acp.Catalog
-	Registry                []acp.RegistryAgent
-	Selected, Error, Status string
-	Busy, Available, Loaded bool
-	OnSelect                func(string)
-	OnAction                func(string, map[string]any)
+	Catalog                        acp.Catalog
+	Registry                       []acp.RegistryAgent
+	Selected, Status               string
+	FailureSentence, FailureDetail string
+	Busy, Available, Loaded        bool
+	OnSelect                       func(string)
+	OnAction                       func(string, map[string]any)
 }
 type acpDraft struct {
 	ID                                               string
@@ -64,8 +65,16 @@ func acpSettings(c *ui.Context, a *ACPAccess, fg, muted ui.Color) {
 			kHint(c, providerCopy("连接 Host 后管理外部 Agent。", "Connect the Host to manage external agents."))
 			return
 		}
-		if a.Error != "" {
-			widgets.Alert(c, widgets.AlertOptions{ID: "acp/action", Message: a.Error})
+		if a.FailureSentence != "" || a.FailureDetail != "" {
+			message := a.FailureSentence
+			if message == "" {
+				message = providerCopy("外部 Agent 操作未能完成，请重试。", "The external agent action did not finish. Try again.")
+			}
+			widgets.Alert(c, widgets.AlertOptions{
+				ID:      "acp/action",
+				Message: message,
+				Detail:  a.FailureDetail,
+			})
 		}
 		if a.Status != "" {
 			kHint(c, a.Status)

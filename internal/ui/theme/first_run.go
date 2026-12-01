@@ -20,6 +20,7 @@ import "whaleisle/internal/desktop/wallpapers"
 // choice (including "no backdrop") survives.
 func FirstRunAppearance() wallpapers.Preferences {
 	p := wallpapers.Defaults()
+	p.Glass = wallpapers.DefaultGlassOpacity
 	// Flat until the user chooses a backdrop: no preset colours may leak into a
 	// first-run profile (round102 still painted aurora from a seeded preset).
 	p.Effect = "none"

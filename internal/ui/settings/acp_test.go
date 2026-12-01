@@ -234,17 +234,47 @@ func TestACPActionFailureUsesAlert(t *testing.T) {
 	prev := i18n.Locale()
 	i18n.SetLocale(i18n.LocaleEN)
 	defer i18n.SetLocale(prev)
-	a := &ACPAccess{Available: true, Loaded: true, Error: "Saving the agent setting did not finish. Try again."}
+	sentence := "Saving the agent setting: could not reach the service. Try again."
+	rawDetail := "rpc status 500: agent binary missing"
+	a := &ACPAccess{Available: true, Loaded: true, FailureSentence: sentence, FailureDetail: rawDetail}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Scroll(c).Fill().Padding(20).Children(func() { acpSettings(c, a, c.Theme().Text, c.Theme().TextMuted) })
 	}, 880, 900)
-	if !tt.HasText("Saving the agent setting did not finish. Try again.") {
-		t.Fatalf("ACP failure sentence missing: %v", tt.Texts())
+	if !tt.HasText(sentence) {
+		t.Fatalf("ACP classified failure sentence missing: %v", tt.Texts())
+	}
+	if tt.HasText(rawDetail) {
+		t.Fatalf("raw ACP error leaked into primary sentence before expanding details: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("Error"); !ok {
 		t.Fatalf("ACP failure is not on the semantic Alert surface: %v", tt.Texts())
 	}
+	if err := tt.Click("Details"); err != nil {
+		t.Fatalf("ACP alert Details toggle missing: %v", err)
+	}
+	if !tt.HasText(rawDetail) {
+		t.Fatalf("ACP raw error detail missing after expanding Details: %v", tt.Texts())
+	}
 	if announced := tt.Announcements(); len(announced) != 0 {
 		t.Fatalf("ACP failure used a toast announcement: %v", announced)
+	}
+
+	// If only a raw diagnostic detail is provided, fall back to a localized sentence
+	// and keep the raw text behind Details.
+	fallback := &ACPAccess{Available: true, Loaded: true, FailureDetail: rawDetail}
+	ttFallback := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Padding(20).Children(func() { acpSettings(c, fallback, c.Theme().Text, c.Theme().TextMuted) })
+	}, 880, 900)
+	if !ttFallback.HasText("The external agent action did not finish. Try again.") {
+		t.Fatalf("ACP fallback failure sentence missing: %v", ttFallback.Texts())
+	}
+	if ttFallback.HasText(rawDetail) {
+		t.Fatalf("raw ACP detail leaked into fallback primary sentence: %v", ttFallback.Texts())
+	}
+	if err := ttFallback.Click("Details"); err != nil {
+		t.Fatalf("ACP fallback Details toggle missing: %v", err)
+	}
+	if !ttFallback.HasText(rawDetail) {
+		t.Fatalf("ACP raw detail missing after expanding fallback Details: %v", ttFallback.Texts())
 	}
 }

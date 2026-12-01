@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -90,5 +91,22 @@ func TestSavedAppearanceSurvivesAFreshOpen(t *testing.T) {
 	}
 	if !appearance.EffectExplicit {
 		t.Fatal("a stored backgroundEffect must stay explicit")
+	}
+}
+
+func TestFreshProfileWallpaperBackgroundUsesDefaultGlassOpacity(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.HasWallpaperBackground() {
+		t.Fatal("fresh store unexpectedly reported saved wallpaper background")
+	}
+	appearance, err := s.WallpaperBackground()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if appearance.Glass != wallpapers.DefaultGlassOpacity {
+		t.Fatalf("fresh store glass opacity = %v, want %v", appearance.Glass, wallpapers.DefaultGlassOpacity)
 	}
 }
