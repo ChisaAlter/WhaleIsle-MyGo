@@ -589,9 +589,14 @@ func (c *Controller) openAuthorizationURL(host Host, browser Browser, generation
 	if hasNotice {
 		noticePtr = &notice
 	}
+	prompt, hasPrompt := a.state.Prompt()
 	if err != nil {
 		failure := failureOf(err)
-		a.state = awaitingBrowserAttempt(noticePtr, &failure)
+		if hasPrompt {
+			a.state = awaitingPromptAttempt(prompt, noticePtr, &failure)
+		} else {
+			a.state = awaitingBrowserAttempt(noticePtr, &failure)
+		}
 		c.mu.Unlock()
 		c.changed()
 		return
@@ -599,7 +604,11 @@ func (c *Controller) openAuthorizationURL(host Host, browser Browser, generation
 	a.session = session
 	a.sessionSeq++
 	sessionSeq := a.sessionSeq
-	a.state = awaitingBrowserAttempt(noticePtr, nil)
+	if hasPrompt {
+		a.state = awaitingPromptAttempt(prompt, noticePtr, nil)
+	} else {
+		a.state = awaitingBrowserAttempt(noticePtr, nil)
+	}
 	c.mu.Unlock()
 	c.changed()
 	if session != nil {
@@ -794,11 +803,13 @@ func (c *Controller) Respond(provider, promptID string, answer *string) {
 	c.mu.Unlock()
 	go func() {
 		err := host.RespondPrompt(a.ctx, promptID, submitted)
+		changed := false
 		c.mu.Lock()
 		if c.currentAttemptLocked(generation, a.id, key, a) && a.state.Active() {
 			if err != nil {
 				failure := failureOf(err)
 				a.state = withAttemptProblem(a.state, &failure)
+				changed = true
 			} else if prompt, ok := a.state.Prompt(); ok && prompt.ID == promptID {
 				notice, hasNotice := a.state.Notice()
 				var noticePtr *Notice
@@ -815,10 +826,11 @@ func (c *Controller) Respond(provider, promptID string, answer *string) {
 				} else {
 					a.state = withAttemptProblem(startingAttempt(noticePtr), problemPtr)
 				}
+				changed = true
 			}
 		}
 		c.mu.Unlock()
-		if err != nil {
+		if changed {
 			c.changed()
 		}
 	}()

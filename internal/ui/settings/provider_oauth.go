@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/provideroauth"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
@@ -104,12 +105,18 @@ func providerOAuthFailureSentence(failure provideroauth.Failure, hasFailure bool
 	if !hasFailure {
 		return fallback
 	}
-	message := strings.TrimSpace(failure.Message)
-	lower := strings.ToLower(message)
-	if message == "" || strings.Contains(lower, "authorization/") || strings.Contains(lower, "credentials/") || strings.Contains(lower, "gateway/") || strings.HasPrefix(lower, "dsh ") {
-		return fallback
+	switch failure.Kind {
+	case provideroauth.ErrorUnavailable:
+		return providerCopy("当前 Host 没有提供授权登录接口，无法完成登录。", "This Host does not expose the authorization sign-in interface, so sign-in cannot be completed.")
+	case provideroauth.ErrorBrowserOpen:
+		return providerCopy("浏览器授权页面没有打开。请检查系统浏览器，然后再试。", "The browser authorization page did not open. Check the system browser and try again.")
+	case provideroauth.ErrorInvalidWire:
+		return providerCopy("授权服务返回了无法识别的数据，请重试。", "The authorization service returned an unreadable response. Try again.")
 	}
-	return message
+	if sentence := errcopy.SentenceFor(failure.Code, failure.Message); sentence != "" {
+		return sentence
+	}
+	return fallback
 }
 
 func providerOAuthNotice(c *ui.Context, row provideroauth.ProviderSnapshot, muted ui.Color) {
@@ -161,7 +168,7 @@ func providerOAuthPrompt(c *ui.Context, access *ProviderOAuthAccess, row provide
 		default:
 			ui.Text(c, providerCopy("Host 请求了这里还不支持的授权输入。", "The Host requested an authorization input this build does not support.")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().Justify(ui.End).Children(func() {
 			if kGhost(c, providerCopy("拒绝", "Decline"), access.OnRespond == nil).Clicked() && access.OnRespond != nil {
 				access.OnRespond(row.Provider, prompt.ID, nil)
 			}
@@ -192,7 +199,7 @@ func providerOAuthPane(c *ui.Context, access *ProviderOAuthAccess, provider stri
 		}
 		switch {
 		case row.Record.Configured && !row.Attempt.Active():
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, providerOAuthConnectedLabel(row)).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).FontWeight(500).TextColor(c.Theme().Success)
 				if providerOAuthIsChatGPT(provider) && access.OnManageUsage != nil && kGhost(c, providerCopy("管理用量", "Manage usage"), false).Clicked() {
 					access.OnManageUsage(provider)
@@ -224,7 +231,7 @@ func providerOAuthPane(c *ui.Context, access *ProviderOAuthAccess, provider stri
 			providerOAuthNotice(c, row, muted)
 			providerOAuthBrowserProblem(c, row)
 			providerOAuthPrompt(c, access, row, muted)
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().Children(func() {
 				if notice, hasNotice := row.Attempt.Notice(); hasNotice && notice.URL != nil && access.OnOpenBrowser != nil {
 					if kButton(c, providerCopy("在浏览器中打开", "Open in browser")).Clicked() {
 						access.OnOpenBrowser(provider)

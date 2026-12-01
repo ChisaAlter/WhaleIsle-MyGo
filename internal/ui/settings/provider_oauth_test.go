@@ -2,6 +2,8 @@ package settings
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -246,5 +248,66 @@ func TestProviderOAuthUnavailableCopy(t *testing.T) {
 	_ = tt.Click("Sign in with ChatGPT")
 	if row, _ := controller.Snapshot().Provider("openai-codex"); row.Attempt.Phase() != provideroauth.PhaseUnavailable {
 		t.Fatalf("unavailable sign-in changed phase to %s", row.Attempt.Phase())
+	}
+}
+
+type failingUIOAuthHost struct {
+	*uiOAuthHost
+	startErr error
+}
+
+func (h *failingUIOAuthHost) Start(ctx context.Context, key provideroauth.Key, method string, emit func(provideroauth.Event)) error {
+	return h.startErr
+}
+
+func TestProviderOAuthFailedStateHidesRawErrorBehindDetails(t *testing.T) {
+	capabilitiesUILocale(t)
+	for _, tc := range []struct {
+		name string
+		raw  string
+		deny string
+	}{
+		{name: "network raw error", raw: "dial tcp 127.0.0.1:443: connection refused", deny: "dial tcp"},
+		{name: "wire settlement error", raw: "authorization stream ended before the Host reported a settlement", deny: "authorization stream ended"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := &failingUIOAuthHost{uiOAuthHost: newUIOAuthHost(), startErr: errors.New(tc.raw)}
+			controller := provideroauth.NewController(nil)
+			controller.Attach(host)
+			controller.SetProviders([]provideroauth.ProviderSpec{{ID: "openai-codex", Label: "OpenAI Codex", NativeOAuth: true}})
+			controller.Refresh(context.Background())
+			controller.Start("openai-codex")
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if row, ok := controller.Snapshot().Provider("openai-codex"); ok && row.Attempt.Phase() == provideroauth.PhaseFailed {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			access := &ProviderOAuthAccess{Snapshot: controller.Snapshot(), OnStart: controller.Start}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(20).Children(func() {
+					providerOAuthPane(c, access, "openai-codex", false, c.Theme().TextMuted)
+				})
+			}, 700, 500)
+			for _, text := range tt.Texts() {
+				if strings.Contains(text, tc.deny) {
+					t.Fatalf("raw OAuth failure leaked into primary sentence: %q (all=%v)", text, tt.Texts())
+				}
+			}
+			if err := tt.Click("Details"); err != nil {
+				t.Fatalf("Details toggle missing on failed OAuth state: %v (texts=%v)", err, tt.Texts())
+			}
+			foundDetail := false
+			for _, text := range tt.Texts() {
+				if strings.Contains(text, tc.raw) {
+					foundDetail = true
+					break
+				}
+			}
+			if !foundDetail {
+				t.Fatalf("raw OAuth failure missing after expanding Details: %v", tt.Texts())
+			}
+		})
 	}
 }

@@ -304,6 +304,7 @@ jobs:
             ./internal/desktop/projectbridge \
             ./internal/desktop/projectpreference \
             ./internal/desktop/providerdiscovery \
+            ./internal/desktop/provideroauth \
             ./internal/desktop/providerprofiles \
             ./internal/desktop/screenglance \
             ./internal/desktop/svgrender \

@@ -417,3 +417,92 @@ func TestHostReportedInFlightIsCancellableWithoutLocalAttempt(t *testing.T) {
 		t.Fatal("Host-reported in-flight attempt was not cancelled")
 	}
 }
+
+func TestRespondNotifiesOnChangeWhenSettlingPromptLocally(t *testing.T) {
+	h := newFakeHost()
+	h.flows = []Flow{oauthFlow("openai-codex")}
+	b := &fakeBrowser{}
+	c := attachedController(h, b, ProviderSpec{ID: "openai-codex", NativeOAuth: true})
+	c.Start("openai-codex")
+	start := startControl(t, h)
+	defer close(start.finish)
+
+	start.emit(Event{Kind: EventPrompt, Prompt: &Prompt{ID: "p1", Kind: "text", Message: "Paste code"}})
+	waitFor(t, "awaiting prompt", func() bool {
+		row, _ := c.Snapshot().Provider("openai-codex")
+		return row.Attempt.Phase() == PhaseAwaitingPrompt
+	})
+
+	notified := make(chan struct{}, 8)
+	c.SetOnChange(func() {
+		select {
+		case notified <- struct{}{}:
+		default:
+		}
+	})
+	answer := "code-123"
+	c.Respond("openai-codex", "p1", &answer)
+	select {
+	case got := <-h.responds:
+		if got != "p1=code-123" {
+			t.Fatalf("prompt answer = %q, want p1=code-123", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("prompt response did not reach Host")
+	}
+	select {
+	case <-notified:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Respond did not notify SetOnChange after settling prompt locally")
+	}
+	row, _ := c.Snapshot().Provider("openai-codex")
+	if row.Attempt.Phase() == PhaseAwaitingPrompt {
+		t.Fatalf("prompt stayed active after Host accepted answer: %+v", row.Attempt)
+	}
+}
+
+func TestOpenBrowserPreservesActivePromptOnSuccessAndFailure(t *testing.T) {
+	h := newFakeHost()
+	h.flows = []Flow{oauthFlow("openai-codex")}
+	b := &fakeBrowser{}
+	c := attachedController(h, b, ProviderSpec{ID: "openai-codex", NativeOAuth: true})
+	c.Start("openai-codex")
+	start := startControl(t, h)
+	defer close(start.finish)
+
+	authURL := "https://auth.openai.com/authorize?state=prompt"
+	start.emit(Event{Kind: EventNotice, Notice: &Notice{Message: "Complete sign-in", URL: &authURL}})
+	waitFor(t, "initial browser open", func() bool { return b.count() == 1 })
+	start.emit(Event{Kind: EventPrompt, Prompt: &Prompt{ID: "p-keep", Kind: "text", Message: "Paste callback URL"}})
+	waitFor(t, "awaiting prompt", func() bool {
+		row, _ := c.Snapshot().Provider("openai-codex")
+		return row.Attempt.Phase() == PhaseAwaitingPrompt
+	})
+
+	b.mu.Lock()
+	b.err = errors.New("browser blocked")
+	b.mu.Unlock()
+	c.OpenBrowser("openai-codex")
+	row, _ := c.Snapshot().Provider("openai-codex")
+	prompt, hasPrompt := row.Attempt.Prompt()
+	if row.Attempt.Phase() != PhaseAwaitingPrompt || !hasPrompt || prompt.ID != "p-keep" {
+		t.Fatalf("failed OpenBrowser wiped active prompt: phase=%s hasPrompt=%v prompt=%+v", row.Attempt.Phase(), hasPrompt, prompt)
+	}
+	problem, hasProblem := row.Attempt.Problem()
+	if !hasProblem || problem.Kind != ErrorBrowserOpen {
+		t.Fatalf("failed OpenBrowser lost typed browser problem: hasProblem=%v problem=%+v", hasProblem, problem)
+	}
+
+	b.mu.Lock()
+	b.err = nil
+	b.mu.Unlock()
+	c.OpenBrowser("openai-codex")
+	row, _ = c.Snapshot().Provider("openai-codex")
+	prompt, hasPrompt = row.Attempt.Prompt()
+	if row.Attempt.Phase() != PhaseAwaitingPrompt || !hasPrompt || prompt.ID != "p-keep" {
+		t.Fatalf("successful OpenBrowser wiped active prompt: phase=%s hasPrompt=%v prompt=%+v", row.Attempt.Phase(), hasPrompt, prompt)
+	}
+	if _, hasProblem := row.Attempt.Problem(); hasProblem {
+		t.Fatalf("successful OpenBrowser did not clear previous browser problem: %+v", row.Attempt)
+	}
+}
