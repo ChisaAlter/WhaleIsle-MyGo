@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/openui"
+	"whaleisle/internal/desktop/previewprocess"
 	"whaleisle/internal/store/session"
 )
 
@@ -76,35 +77,21 @@ func TestOpenUILoopIdleZeroHzAndCoalescedEvents(t *testing.T) {
 	defer cancel()
 
 	sess := newFakeOpenUISession()
-	b := &openUIBlock{
-		program:    "initial",
-		appearance: "light",
-		variables:  map[string]string{"--bg": "#ffffff"},
-		streaming:  false,
-		wake:       make(chan struct{}, 1),
-		handle:     sess,
-		revision:   1,
-	}
+	b := previewprocess.NewOpenUIWorkbenchBlock("initial", "light", map[string]string{"--bg": "#ffffff"}, false, sess, 1)
 
 	var validCalls atomic.Int32
 	var invalidations atomic.Int32
 	loopDone := make(chan struct{})
-	finish := func(err error) {
-		b.mu.Lock()
-		b.loading = false
-		b.handle = nil
-		b.mu.Unlock()
-	}
 
 	go func() {
 		defer close(loopDone)
-		runOpenUILoop(
+		previewprocess.RunOpenUILoop(
 			ctx, b, sess, "inst-1", "", t.TempDir(), "store-1",
 			"initial", "light", map[string]string{"--bg": "#ffffff"},
 			false, false,
 			func() bool { validCalls.Add(1); return true },
 			func() { invalidations.Add(1) },
-			finish,
+			b.Finish,
 		)
 	}()
 
@@ -124,12 +111,7 @@ func TestOpenUILoopIdleZeroHzAndCoalescedEvents(t *testing.T) {
 	sess.mu.Unlock()
 
 	// Streaming pushes coalesce rapid updates and flush final program cleanly.
-	b.mu.Lock()
-	b.program = "stream-1"
-	b.streaming = true
-	b.revision++
-	b.mu.Unlock()
-	b.notifyWake()
+	b.UpdateProgram("stream-1", true)
 
 	waitChatCond(t, time.Second, func() bool {
 		sess.mu.Lock()
@@ -137,18 +119,9 @@ func TestOpenUILoopIdleZeroHzAndCoalescedEvents(t *testing.T) {
 		return len(sess.updates) == 1 && sess.updates[0].Program == "stream-1"
 	}, "first streaming push did not happen promptly")
 
-	b.mu.Lock()
-	b.program = "stream-2"
-	b.revision++
-	b.mu.Unlock()
-	b.notifyWake()
+	b.UpdateProgram("stream-2", true)
 	time.Sleep(5 * time.Millisecond)
-	b.mu.Lock()
-	b.program = "stream-3"
-	b.streaming = false
-	b.revision++
-	b.mu.Unlock()
-	b.notifyWake()
+	b.UpdateProgram("stream-3", false)
 
 	waitChatCond(t, time.Second, func() bool {
 		sess.mu.Lock()
@@ -157,10 +130,7 @@ func TestOpenUILoopIdleZeroHzAndCoalescedEvents(t *testing.T) {
 	}, "final non-streaming chunk did not flush")
 
 	// Theme update pushes exactly once when changed.
-	b.mu.Lock()
-	b.appearance = "dark"
-	b.mu.Unlock()
-	b.notifyWake()
+	b.UpdateAppearance("dark")
 	waitChatCond(t, time.Second, func() bool {
 		sess.mu.Lock()
 		defer sess.mu.Unlock()
