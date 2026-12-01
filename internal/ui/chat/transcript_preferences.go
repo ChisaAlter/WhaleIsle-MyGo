@@ -437,10 +437,11 @@ func transcriptFoldChevron(c *ui.Context, open bool, color ui.Color) {
 }
 
 // transcriptGroupView paints a second-level process-group row, matching the
-// Original's ChatGroupSeat `.title`: a compact content-width row — 16px leading
-// box, 6px gap, content-size label on a 24px line — whose tertiary color eases
-// to secondary on hover over 100ms. The activity icon and chevron share the
-// leading box and cross-fade over the same 100ms like the Original's
+// Original's ChatGroupSeat `.title`: settled rows stay compact — 16px leading
+// box, 6px gap, content-size label — while running rows use a 40px minimum
+// with a 24px text line so the active status is readable. The tertiary color
+// eases to secondary on hover over 100ms. The activity icon and chevron share
+// the leading box and cross-fade over the same 100ms like the Original's
 // activityIcon/chevron pair: the chevron appears when the row opens, hovers or
 // takes focus; expanded rows also keep an 8px bottom padding. Metrics ride
 // the chat content font delta.
@@ -449,8 +450,19 @@ func transcriptGroupView(c *ui.Context, control transcriptControl, m Model, mute
 	if control.open {
 		bottom = design.Sp(2)
 	}
+	vertical := float32(0)
+	minHeight := float32(0)
+	lineHeight := float32(0)
+	if control.running {
+		vertical = design.Sp(2)
+		minHeight = 40 + delta
+		lineHeight = 24 + delta
+	}
 	btn := ui.ButtonBase(c.Key("transcript-control:"+control.key)).Label(control.label).MinWidth(0).AlignSelf(ui.Start).
-		Padding(0, 0, bottom, 0).Gap(design.Sp(1.5)).BorderWidth(0).Background(ui.Transparent).Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		Padding(vertical, 0, bottom+vertical, 0).Gap(design.Sp(1.5)).BorderWidth(0).Background(ui.Transparent).Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if minHeight > 0 {
+		btn = btn.MinHeight(minHeight)
+	}
 	textColor := muted.Mix(secondary, btn.AnimateWith("group-hover", boolFloat(btn.Hovered()), 100*time.Millisecond, contextColorEase))
 	leadingSize, glyph := float32(16)+delta, float32(14)+delta
 	btn.Children(func() {
@@ -463,7 +475,10 @@ func transcriptGroupView(c *ui.Context, control transcriptControl, m Model, mute
 				chev.Rotate(180)
 			}
 		})
-		ui.Text(c, control.label).FontSize(14 + delta).TextColor(textColor).SingleLine().PassThrough()
+		label := ui.Text(c, control.label).FontSize(14 + delta).TextColor(textColor).SingleLine().PassThrough()
+		if lineHeight > 0 {
+			label.FixedLineHeight(lineHeight)
+		}
 	})
 	if btn.Clicked() {
 		workflowToggle(m.ThinkingExpanded, control.key, false)
