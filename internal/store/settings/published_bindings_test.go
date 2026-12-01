@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -227,5 +228,95 @@ func TestDesktopOnboardingViewAndConcurrentBindings(t *testing.T) {
 			ob.Sync(OnboardingAccount{Enabled: true, Status: "credential-stored"})
 		}
 	}()
+	wg.Wait()
+}
+
+func TestWebSearchCredentialEmitInvalidatesViewWhenRefreshReturnsEarly(t *testing.T) {
+	for _, event := range []string{"credentials/record-updated", "credentials/reference-updated"} {
+		t.Run(event, func(t *testing.T) {
+			s := testSettingsStoreWithNamespaces([]Namespace{
+				{NS: "web-search-deepseek", Revision: 1, Value: json.RawMessage(`{"apiKeyEnv":"KEY_A"}`), Fields: []Field{{Key: "apiKeyEnv", Kind: FieldString}}},
+			})
+			cred := s.BindWebSearchCredential()
+			if cred == nil {
+				t.Fatal("BindWebSearchCredential returned nil")
+			}
+			// Simulate an in-flight refresh so key.Refresh(ctx) returns early,
+			// while previous Known/Error fields are still set.
+			s.mu.Lock()
+			cred.state.Known = true
+			cred.state.Configured = true
+			cred.state.Loading = true
+			cred.state.Error = "stale read error"
+			s.bindingsDirty = true
+			s.unlockPublish()
+
+			before := cred.View()
+			if !before.Known || before.Error != "stale read error" || !before.Loading {
+				t.Fatalf("unexpected pre-emit View(): %+v", before)
+			}
+
+			s.OnEmitMaybeRefresh(context.Background(), dsh.EventsEmit{Event: event})
+
+			after := cred.View()
+			if after.Known || after.Error != "" {
+				t.Fatalf("emit %s did not publish cleared Known/Error to View(): %+v", event, after)
+			}
+		})
+	}
+}
+
+func TestThemeBindingViewNeverTearsUnderConcurrentPublish(t *testing.T) {
+	s := testSettingsStoreWithNamespaces([]Namespace{
+		{NS: "ui-theme", Revision: 1, Value: json.RawMessage(`{"preference":"dark"}`), Fields: []Field{{Key: "preference", Kind: FieldString}}},
+	})
+	tb := s.BindTheme()
+	if tb == nil {
+		t.Fatal("BindTheme returned nil")
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				v := tb.View()
+				// Invariant maintained by the writer: whenever Saving is true,
+				// Err is empty and draft is "light"; whenever Saving is false
+				// with Err != "", draft is "dark".
+				if v.Saving && (v.Err != "" || v.Drafts["preference"] != "light") {
+					t.Errorf("torn ThemeBinding.View() while Saving: %+v", v)
+					return
+				}
+				if !v.Saving && v.Err != "" && v.Drafts["preference"] != "dark" {
+					t.Errorf("torn ThemeBinding.View() while Error: %+v", v)
+					return
+				}
+			}
+		}()
+	}
+
+	for i := 0; i < 200; i++ {
+		s.mu.Lock()
+		if i%2 == 0 {
+			tb.inFlight = true
+			tb.writeError = ""
+			s.drafts["ui-theme"]["preference"] = "light"
+		} else {
+			tb.inFlight = false
+			tb.writeError = "write refused"
+			s.drafts["ui-theme"]["preference"] = "dark"
+		}
+		s.bindingsDirty = true
+		s.unlockPublish()
+	}
+	close(stop)
 	wg.Wait()
 }

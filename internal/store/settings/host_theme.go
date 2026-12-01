@@ -34,12 +34,12 @@ func (s *Store) themeWriteInFlightLocked(namespace string) bool {
 // View returns an immutable view of the theme binding without acquiring s.mu.
 func (t *ThemeBinding) View() ViewState {
 	pb := t.store.loadBindingsPublished()
-	pt := t.pub.Load()
 	if pb != nil && pb.generation == t.generation && pb.client == t.client {
-		if _, ok := pb.namespaces[t.namespace]; ok && pt != nil {
-			return cloneBindingViewState(pt.view)
+		if _, ok := pb.namespaces[t.namespace]; ok && pb.themeOwner == t && pb.theme != nil {
+			return cloneBindingViewState(pb.theme.view)
 		}
 	}
+	pt := t.pub.Load()
 	st := ViewState{SelectedNS: t.namespace, Drafts: map[string]string{}}
 	if pt != nil {
 		st.Err = pt.writeError

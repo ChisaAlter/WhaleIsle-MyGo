@@ -69,6 +69,7 @@ func (s *Store) OnEmitMaybeRefresh(ctx context.Context, emit dsh.EventsEmit) {
 		if key != nil && key.currentLocked() {
 			key.state.Known = false
 			key.state.Error = ""
+			s.bindingsDirty = true
 		}
 		s.unlockPublish()
 		if key != nil {

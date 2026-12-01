@@ -18,6 +18,10 @@ type publishedBindings struct {
 	writable        bool
 	storeErr        string
 	namespaces      map[string]ViewState
+	themeOwner      *ThemeBinding
+	theme           *publishedTheme
+	webSearchOwner  *WebSearchCredential
+	webSearch       WebSearchCredentialView
 }
 
 type publishedTheme struct {
@@ -27,6 +31,8 @@ type publishedTheme struct {
 }
 
 func (s *Store) publishBindingsLocked() {
+	var webSearchOwner *WebSearchCredential
+	var webSearchView WebSearchCredentialView
 	if k := s.webSearchKey; k != nil && k.store == s && k.currentLocked() {
 		ref := s.webSearchReferenceLocked()
 		if ref != k.state.Ref {
@@ -39,6 +45,8 @@ func (s *Store) publishBindingsLocked() {
 		}
 		v := k.state
 		k.pub.Store(&v)
+		webSearchOwner = k
+		webSearchView = v
 	} else if k != nil {
 		v := WebSearchCredentialView{}
 		k.pub.Store(&v)
@@ -73,18 +81,9 @@ func (s *Store) publishBindingsLocked() {
 			Drafts:      copyDrafts(s.drafts[src.NS]),
 		}
 	}
-	pb := &publishedBindings{
-		generation:      s.generation,
-		client:          s.client,
-		describedClient: s.describedClient,
-		providerPage:    s.providerPage,
-		loading:         s.loading,
-		writable:        s.writable,
-		storeErr:        errText,
-		namespaces:      nsViews,
-	}
-	s.bindingsPub.Store(pb)
 
+	var themeOwner *ThemeBinding
+	var themeSnap *publishedTheme
 	if t := s.themeBinding; t != nil && t.NamespaceBinding != nil && t.store == s {
 		tv := ViewState{SelectedNS: t.namespace, Drafts: map[string]string{}}
 		if t.currentLocked() {
@@ -97,12 +96,33 @@ func (s *Store) publishBindingsLocked() {
 			tv.Err = errText
 		}
 		tv.Saving = t.inFlight
-		t.pub.Store(&publishedTheme{
+		pt := &publishedTheme{
 			view:       tv,
 			writeError: t.writeError,
 			inFlight:   t.inFlight,
-		})
+		}
+		// Publish t.pub strictly before bindingsPub so retired readers always
+		// observe the frozen theme error/saving fields once bindingsPub advances.
+		t.pub.Store(pt)
+		themeOwner = t
+		themeSnap = pt
 	}
+
+	pb := &publishedBindings{
+		generation:      s.generation,
+		client:          s.client,
+		describedClient: s.describedClient,
+		providerPage:    s.providerPage,
+		loading:         s.loading,
+		writable:        s.writable,
+		storeErr:        errText,
+		namespaces:      nsViews,
+		themeOwner:      themeOwner,
+		theme:           themeSnap,
+		webSearchOwner:  webSearchOwner,
+		webSearch:       webSearchView,
+	}
+	s.bindingsPub.Store(pb)
 }
 
 func (s *Store) loadBindingsPublished() *publishedBindings {

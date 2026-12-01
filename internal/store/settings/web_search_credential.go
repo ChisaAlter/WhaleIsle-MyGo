@@ -76,6 +76,9 @@ func (k *WebSearchCredential) View() WebSearchCredentialView {
 	if _, ok := pb.namespaces["web-search-deepseek"]; !ok {
 		return WebSearchCredentialView{}
 	}
+	if pb.webSearchOwner == k {
+		return pb.webSearch
+	}
 	if v := k.pub.Load(); v != nil {
 		return *v
 	}
