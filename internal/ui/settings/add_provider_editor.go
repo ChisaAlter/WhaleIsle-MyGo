@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // modelAddProviderEditor is the reference's add row: the full-width outlined pill
@@ -18,7 +19,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 	if m.Store == nil {
 		return
 	}
-	anchor := ui.Column(c.Key("add-provider/" + m.Store.ProviderPageOwner())).FillWidth().MinWidth(0).Gap(12)
+	anchor := ui.Column(c.Key("add-provider/" + m.Store.ProviderPageOwner())).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	mode := ui.Local(anchor, "mode", func() string { return "catalog" })
 	selected := ui.Local(anchor, "catalog-selection", func() string { return "" })
 	bindings := ui.Local(anchor, "bindings", func() map[string]*store.NamespaceBinding { return map[string]*store.NamespaceBinding{} })
@@ -37,7 +38,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 	anchor.Children(func() {
 		busy := *creating || probe.busy || a.ProviderProfiles != nil && a.ProviderProfiles.Snapshot.Busy || m.ReferencedCredentials != nil && m.ReferencedCredentials.Snapshot.Busy
 		for _, b := range *bindings {
-			busy = busy || b.Snapshot().Saving
+			busy = busy || b.View().Saving
 		}
 		if !*open {
 			// Another card took over (an Edit opened): the add draft goes with it.
@@ -52,7 +53,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 			return
 		}
 		modelSetupCard(c, "add-provider-editor", func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 				options := []string{providerCopy("第三方模型提供商", "Third-party model provider"), providerCopy("自定义模型 API", "Custom model API")}
 				active := 0
 				if *mode == "custom" {
@@ -93,7 +94,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 			}
 			m.Store.EnsureProviderDirectory(context.Background())
 			directory, loading, _ := m.Store.ConfigurableProviders()
-			snap := m.Store.Snapshot().Value
+			snap := m.Store.Published().Value
 			labels := []string{}
 			targets := map[string]int{}
 			names := map[string]int{}
@@ -125,7 +126,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 				*selected = labels[0]
 			}
 			if len(labels) > 0 {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 					modelFieldLabel(c, providerCopy("提供商", "Provider"))
 					kSelect(c, selected, labels, providerCopy("选择目录供应商", "Choose catalog provider"), busy || loading).FillWidth()
 				})
@@ -143,7 +144,7 @@ func modelAddProviderEditor(c *ui.Context, m Model, a *ModelsAccess, editing *st
 					configured.configurationPath = entry.SettingsPath
 					// Materialize only inside this uncommitted card. Host and the main list
 					// remain untouched until its own Apply completes.
-					bs := b.Snapshot()
+					bs := b.View()
 					if len(entry.SettingsPath) > 0 {
 						top := entry.SettingsPath[0]
 						obj := configurationObject(bs.Drafts[top])

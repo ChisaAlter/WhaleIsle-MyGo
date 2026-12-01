@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
@@ -47,12 +48,7 @@ func pointerEffectsPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color) {
 		g.pointerPreview.Configure(config)
 		chrome.FrostSurface(ui.Box(c).Label(providerCopy("指针效果预览", "Pointer effect preview")).FillWidth().Height(180).Clip(), theme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, 0).HandleInput(g.pointerPreview.Input).DrawOver(g.pointerPreview.Draw)
 		bodyPreferenceRow(c, "cursor-effect", providerCopy("指针效果", "Pointer effect"), "", fg, muted, func() {
-			appearanceChoiceCards(c, "cursor-kind-cards", &p.CursorEffect, [][2]string{{"trail", providerCopy("像素拖尾", "Pixel trail")}, {"splash", providerCopy("流体飞溅", "Fluid splash")}}, func(id string) []string {
-				if id == "trail" {
-					return []string{"#22d3ee", "#a78bfa", "#f472b6"}
-				}
-				return []string{"#60a5fa", "#2dd4bf", "#34d399"}
-			}, g.Save == nil || busy)
+			appearanceChoiceCards(c, "cursor-kind-cards", &p.CursorEffect, [][2]string{{"trail", providerCopy("像素拖尾", "Pixel trail")}, {"splash", providerCopy("流体飞溅", "Fluid splash")}}, design.SettingsPointerPreviewPalette, g.Save == nil || busy)
 		})
 		bodyPreferenceRow(c, "cursor-preset", providerCopy("指针配色", "Pointer colors"), "", fg, muted, func() {
 			if appearanceChoiceCards(c, "cursor-preset-cards", &p.CursorPreset, appearancePresetChoices(true), func(id string) []string {

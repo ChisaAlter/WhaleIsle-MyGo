@@ -8,6 +8,7 @@ import (
 	store "whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -94,7 +95,7 @@ func activeSection(m Model, snap store.ViewState) (active SectionID) {
 func ActiveSectionID(m Model) SectionID {
 	var snapshot store.ViewState
 	if m.Store != nil {
-		snapshot = m.Store.Snapshot().Value
+		snapshot = m.Store.Published().Value
 	}
 	return activeSection(m, snapshot)
 }
@@ -205,7 +206,7 @@ func generalNavigation(c *ui.Context, m Model, snap store.ViewState, fg, muted u
 // pages, the live filter, the namespace chooser and a describe refresh.
 func advancedNavigation(c *ui.Context, m Model, snap store.ViewState, fg, muted ui.Color) {
 	ui.Text(c, i18n.T(i18n.KeySurfacesSettingsDevHint)).FillWidth().FontSize(11).FixedLineHeight(16).TextColor(muted)
-	ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 		if m.Desktop != nil && m.OnSelectDesktop != nil && kButton(c, i18n.T(i18n.KeySettingsDesktopNav)).Clicked() {
 			m.OnSelectDesktop()
 		}
@@ -222,7 +223,7 @@ func advancedNavigation(c *ui.Context, m Model, snap store.ViewState, fg, muted 
 	if m.Store == nil {
 		return
 	}
-	ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 		if m.FilterPtr != nil {
 			kInput(c, m.FilterPtr, coss.InputOptions{Placeholder: i18n.T(i18n.KeySurfacesSettingsFilter)})
 		}

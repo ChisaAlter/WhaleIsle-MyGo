@@ -53,7 +53,7 @@ func modelProviderDirectory(m Model) (rows []modelProviderRow, anyUsable, readin
 			anyUsable = anyUsable || active[entry.Provider] && entry.Provider != "deepseek-account"
 			continue
 		}
-		state := binding.Snapshot()
+		state := binding.View()
 		if len(state.Namespaces) == 0 {
 			continue
 		}

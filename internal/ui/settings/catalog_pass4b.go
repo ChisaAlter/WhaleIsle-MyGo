@@ -1,9 +1,8 @@
 package settings
 
 import (
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Pass 4 batch B copy for the Agent preset, usage and About pages. It lives in
@@ -68,4 +67,4 @@ func init() {
 
 // pass4InstallBadgeFill is the reference's near-black installer badge
 // (#4b5563). It stays dark when disabled so the control still reads as a badge.
-var pass4InstallBadgeFill = ui.RGB(75, 85, 99)
+var pass4InstallBadgeFill = design.SettingsInstallBadgeFill

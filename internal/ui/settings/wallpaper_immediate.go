@@ -11,6 +11,7 @@ import (
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 func (g *WallpaperEditor) hasEffectiveWallpaper(p wallpapers.Preferences) bool {
@@ -77,10 +78,10 @@ func wallpaperColorsValid(g *WallpaperEditor, colors []string) bool {
 // label row carrying the current percent, then a full-width slider that
 // persists only its own field.
 func wallpaperImmediateSlider(c *ui.Context, g *WallpaperEditor, key, label string, value, lo, hi, step float64, disabled bool, set func(*wallpapers.Preferences, float64), fg, muted ui.Color) {
-	block := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(6)
+	block := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 	settingsSearchTarget(c, key, label, block)
 	block.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(muted)
 			ui.Text(c, fmt.Sprintf("%.0f%%", value)).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).FontFeatures("tnum").TextColor(muted)
 		})

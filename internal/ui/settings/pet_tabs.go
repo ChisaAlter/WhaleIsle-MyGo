@@ -11,7 +11,7 @@ import (
 // intro, which now also says that the desktop and IM share one conversation.
 func petHeader(c *ui.Context, fg, muted ui.Color) {
 	_ = fg
-	ui.Column(c).FillWidth().MinWidth(0).Gap(4).Padding(8, 0, 0, 0).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(design.Sp(2), 0, 0, 0).Children(func() {
 		ui.Text(c, providerCopy("你的常驻助理与桌面伙伴。桌面和 IM 共用她的同一条对话。", "Your resident assistant and desktop companion. The desktop and IM share her one conversation.")).FillWidth().FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted)
 	})
 }
@@ -38,5 +38,5 @@ func petTabs(c *ui.Context, key string, labels []string, active int, fg ui.Color
 func petGroupLabel(c *ui.Context, text string) {
 	dark := c.Theme().Dark
 	secondary := theme.Color(theme.ResolveWithSystem(theme.IDSystem, dark).Active(dark).Secondary)
-	ui.Text(c, text).FillWidth().Padding(16, 0, 0, 0).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).FontWeight(500).TextColor(secondary)
+	ui.Text(c, text).FillWidth().Padding(design.Sp(4), 0, 0, 0).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).FontWeight(500).TextColor(secondary)
 }

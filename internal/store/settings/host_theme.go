@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"whaleisle/internal/dsh/api"
@@ -21,6 +22,7 @@ type ThemeBinding struct {
 	ready, inFlight bool
 	queueRevision   uint64
 	writeError      string
+	pub             atomic.Pointer[publishedTheme]
 }
 
 // The theme queue owns only ui-theme. Other forms must not inherit its busy
@@ -29,16 +31,30 @@ func (s *Store) themeWriteInFlightLocked(namespace string) bool {
 	return namespace == "ui-theme" && s.themeBinding != nil && s.themeBinding.currentLocked() && s.themeBinding.inFlight
 }
 
-func (t *ThemeBinding) Snapshot() ViewState {
-	view := t.NamespaceBinding.Snapshot()
-	t.store.mu.Lock()
-	defer t.store.mu.Unlock()
-	view.Err = t.writeError
-	if view.Err == "" && t.store.describedClient != t.client && t.store.err != nil {
-		view.Err = t.store.errTextLocked()
+// View returns an immutable view of the theme binding without acquiring s.mu.
+func (t *ThemeBinding) View() ViewState {
+	pb := t.store.loadBindingsPublished()
+	if pb != nil && pb.generation == t.generation && pb.client == t.client {
+		if _, ok := pb.namespaces[t.namespace]; ok && pb.themeOwner == t && pb.theme != nil {
+			return cloneBindingViewState(pb.theme.view)
+		}
 	}
-	view.Saving = t.inFlight
-	return view
+	pt := t.pub.Load()
+	st := ViewState{SelectedNS: t.namespace, Drafts: map[string]string{}}
+	if pt != nil {
+		st.Err = pt.writeError
+		st.Saving = pt.inFlight
+	}
+	if st.Err == "" && pb != nil && pb.describedClient != t.client && pb.storeErr != "" {
+		st.Err = pb.storeErr
+	}
+	return st
+}
+
+// Snapshot returns the current view of the theme binding. Retained for
+// compatibility; UI views should call View.
+func (t *ThemeBinding) Snapshot() ViewState {
+	return t.View()
 }
 
 func (s *Store) BindTheme() *ThemeBinding {
@@ -53,6 +69,7 @@ func (s *Store) BindTheme() *ThemeBinding {
 	s.ensureDraftsLocked("ui-theme")
 	b := &NamespaceBinding{store: s, namespace: "ui-theme", generation: s.generation, client: s.client, owner: fmt.Sprintf("%p/%d/ui-theme", s.client, s.generation)}
 	s.themeBinding = &ThemeBinding{NamespaceBinding: b, pending: map[string]json.RawMessage{}}
+	s.bindingsDirty = true
 	return s.themeBinding
 }
 
@@ -216,6 +233,7 @@ func (s *Store) flushQueuedTheme() {
 		t.inFlightFields = nil
 		if s.findNamespaceLocked("ui-theme") == nil {
 			t.writeError = "Host appearance is no longer available"
+			s.bindingsDirty = true
 			s.unlockPublish()
 			s.fire()
 			return

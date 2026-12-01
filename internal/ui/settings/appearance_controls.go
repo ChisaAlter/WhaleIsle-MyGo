@@ -14,7 +14,7 @@ import (
 // handling. Empty effect colors deliberately inherit the current theme.
 func appearanceColorWell(c *ui.Context, value *string, label string, disabled, inherit bool) bool {
 	changed := false
-	ui.Row(c.Key("color-well-" + label)).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("color-well-" + label)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		color := c.Theme().Accent
 		if *value != "" {
 			color = chrome.Color(*value)
@@ -56,24 +56,24 @@ func appearanceChoiceRow(key string) bool {
 
 func appearanceChoiceCards(c *ui.Context, key string, value *string, choices [][2]string, swatches func(string) []string, disabled bool) bool {
 	changed := false
-	ui.Row(c.Key(key)).FillWidth().Wrap().Gap(8).Children(func() {
+	ui.Row(c.Key(key)).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 		for _, choice := range choices {
 			id, label := choice[0], choice[1]
 			selected := *value == id
-			button := chrome.FrostSurface(ui.ButtonBase(c.Key(id)).Label(label).Width(104).MinHeight(68).Padding(10), theme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, 12).Border(.5, c.Theme().Border).Selected(selected).Disabled(disabled)
+			button := chrome.FrostSurface(ui.ButtonBase(c.Key(id)).Label(label).Width(104).MinHeight(68).Padding(design.Sp(2.5)), theme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, 12).Border(.5, c.Theme().Border).Selected(selected).Disabled(disabled)
 			if button.Hovered() {
 				button.Background(c.Theme().SurfaceHover)
 			}
 			button.Children(func() {
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
+				ui.Column(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 					if swatches != nil {
-						ui.Row(c).FillWidth().Height(18).Gap(2).Children(func() {
+						ui.Row(c).FillWidth().Height(18).Gap(design.Sp(0.5)).Children(func() {
 							for _, hex := range swatches(id) {
 								color := c.Theme().Accent
 								if hex != "" {
 									color = chrome.Color(hex)
 								}
-								ui.Box(c).Basis(0).Grow(1).Height(18).Radius(4).Background(color)
+								ui.Box(c).Basis(0).Grow(1).Height(18).Radius(design.SettingsRadiusChip).Background(color)
 							}
 						})
 					}
@@ -119,9 +119,9 @@ func settingsHelpPopover(c *ui.Context, key, label string, body func()) {
 	ui.PopoverBase(c, button, open, func(panel ui.Element) {
 		panelHovered = panel.Hovered() || panel.FocusWithin()
 		vw, vh := c.Size()
-		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.AttachTo(button, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, 6).Width(min(float32(360), max(float32(0), vw-32))).MaxWidthPercent(90).MaxHeight(max(float32(0), vh-32)).Padding(16), c.Theme().Surface, c.Theme().Border, theme.ContextRadii(c).MD))
+		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.AttachTo(button, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, design.Sp(1.5)).Width(min(float32(360), max(float32(0), vw-32))).MaxWidthPercent(90).MaxHeight(max(float32(0), vh-32)).Padding(design.Sp(4)), c.Theme().Surface, c.Theme().Border, theme.ContextRadii(c).MD))
 		panel.Children(func() {
-			ui.Scroll(c).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(float32(0), vh-64)).Gap(10).Children(body)
+			ui.Scroll(c).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(float32(0), vh-64)).Gap(design.Sp(2.5)).Children(body)
 		})
 	})
 	if !*pinned && !button.Focused() && !hovered && !panelHovered {
@@ -146,7 +146,7 @@ func withRowHelp(help rowHelp, render func()) {
 }
 func takeRowHelp() *rowHelp { help := pendingRowHelp; pendingRowHelp = nil; return help }
 func preferenceRowTitle(c *ui.Context, title string, fg ui.Color, help *rowHelp) {
-	ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).MinWidth(0).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(fg)
 		if help != nil {
 			settingsHelpPopover(c, help.key, help.label, help.body)

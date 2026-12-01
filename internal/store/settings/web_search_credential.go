@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 
 	"whaleisle/internal/dsh"
 )
@@ -22,6 +23,7 @@ type WebSearchCredential struct {
 	generation uint64
 	state      WebSearchCredentialView
 	read       uint64
+	pub        atomic.Pointer[WebSearchCredentialView]
 }
 
 func (s *Store) BindWebSearchCredential() *WebSearchCredential {
@@ -32,6 +34,7 @@ func (s *Store) BindWebSearchCredential() *WebSearchCredential {
 	}
 	if s.webSearchKey == nil || s.webSearchKey.client != s.client || s.webSearchKey.generation != s.generation {
 		s.webSearchKey = &WebSearchCredential{store: s, client: s.client, generation: s.generation}
+		s.bindingsDirty = true
 	}
 	return s.webSearchKey
 }
@@ -64,23 +67,28 @@ func (k *WebSearchCredential) currentLocked() bool {
 	return k.store.client == k.client && k.store.generation == k.generation && k.store.findNamespaceLocked("web-search-deepseek") != nil
 }
 
-func (k *WebSearchCredential) Snapshot() WebSearchCredentialView {
-	s := k.store
-	s.mu.Lock()
-	defer s.unlockPublish()
-	if !k.currentLocked() {
+// View returns an immutable view of the web-search credential without acquiring s.mu.
+func (k *WebSearchCredential) View() WebSearchCredentialView {
+	pb := k.store.loadBindingsPublished()
+	if pb == nil || pb.client != k.client || pb.generation != k.generation {
 		return WebSearchCredentialView{}
 	}
-	ref := s.webSearchReferenceLocked()
-	if ref != k.state.Ref {
-		k.read++
-		k.state.Ref = ref
-		k.state.Known = false
-		k.state.Configured = false
-		k.state.Writable = false
-		k.state.Loading = false
+	if _, ok := pb.namespaces["web-search-deepseek"]; !ok {
+		return WebSearchCredentialView{}
 	}
-	return k.state
+	if pb.webSearchOwner == k {
+		return pb.webSearch
+	}
+	if v := k.pub.Load(); v != nil {
+		return *v
+	}
+	return WebSearchCredentialView{}
+}
+
+// Snapshot returns the current view of the web-search credential. Retained for
+// compatibility; UI views should call View.
+func (k *WebSearchCredential) Snapshot() WebSearchCredentialView {
+	return k.View()
 }
 
 func (k *WebSearchCredential) Edit(text string) {
@@ -91,6 +99,7 @@ func (k *WebSearchCredential) Edit(text string) {
 		return
 	}
 	k.state.Draft, k.state.Error = text, ""
+	s.bindingsDirty = true
 }
 func (k *WebSearchCredential) Discard() { k.Edit("") }
 
@@ -109,6 +118,7 @@ func (k *WebSearchCredential) Refresh(ctx context.Context) {
 	k.read++
 	read := k.read
 	k.state.Ref, k.state.Loading, k.state.Error = ref, true, ""
+	s.bindingsDirty = true
 	s.unlockPublish()
 	s.fire()
 	go func() {
@@ -128,6 +138,7 @@ func (k *WebSearchCredential) Refresh(ctx context.Context) {
 			k.state.Configured = state.Configured
 			k.state.Writable = state.Writable
 		}
+		s.bindingsDirty = true
 		s.unlockPublish()
 		s.fire()
 	}()
@@ -175,5 +186,6 @@ func (k *WebSearchCredential) saveLiteral(ctx context.Context, ref, literal stri
 	if k.state.Draft == literal {
 		k.state.Draft = ""
 	}
+	s.bindingsDirty = true
 	return nil
 }

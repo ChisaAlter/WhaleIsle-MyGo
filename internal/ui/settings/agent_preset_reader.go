@@ -89,13 +89,13 @@ func agentPresetReaderPane(c *ui.Context, a *AgentPresetReaderAccess, roster ses
 			ui.Text(c, providerCopy("该预设声明内容为空", "This preset declaration is empty")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			return
 		}
-		viewer := ui.Column(c.Key(fmt.Sprintf("preset-document-%d", s.Ticket))).Gap(6)
+		viewer := ui.Column(c.Key(fmt.Sprintf("preset-document-%d", s.Ticket))).Gap(design.Sp(1.5))
 		pages := ui.Local(viewer, "pages", func() presetDocumentPages { return presetDocumentPages{} })
 		viewer.Children(func() {
 			content, next := agentPresetDocumentPage(s.Content, pages.Start)
 			if len(s.Content) > session.AgentPresetContentLimit {
 				ui.Text(c, fmt.Sprintf(providerCopy("显示字节 %d–%d（共 %d）；可翻页阅读，复制包含全文", "Showing bytes %d–%d of %d; browse every page, copy includes the full declaration"), pages.Start+1, next, s.TotalBytes)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if kButtonDisabled(c, providerCopy("上一页", "Previous page"), len(pages.Previous) == 0).Clicked() {
 						last := len(pages.Previous) - 1
 						pages.Start = pages.Previous[last]

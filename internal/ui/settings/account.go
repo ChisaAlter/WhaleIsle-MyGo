@@ -68,7 +68,7 @@ func accountPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		settingsAlert(c, "account-errors", true, signOutError(a.SignOut.Error), "")
 	}
 	if !usagestore.AccountStatusSignedIn(a.Status) {
-		ui.Column(c).FillWidth().Gap(16).Padding(40, 0).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(4)).Padding(design.Sp(10), 0).Children(func() {
 			ui.Text(c, providerCopy("当前未登录 DeepSeek 账号", "You are not signed in to DeepSeek")).FontSize(fonttheme.InterfaceSize(16)).FontWeight(600).TextColor(fg)
 			ui.Text(c, providerCopy("登录 DeepSeek 账号获取专属 API Key", "Sign in to DeepSeek to get your dedicated API Key")).FillWidth().FontSize(fonttheme.InterfaceSize(14)).TextColor(muted)
 			if coss.Button(c, i18n.T(i18n.KeySettingsAccountSignIn), coss.ButtonOptions{Size: coss.ButtonLG, Disabled: !a.ClientReady || a.SignInBusy || a.OnSignIn == nil}).AlignSelf(ui.Start).Clicked() {
@@ -78,19 +78,19 @@ func accountPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
-	ui.Column(c.Key("account-summary")).FillWidth().MinWidth(0).Gap(16).Padding(8, 0).Children(func() {
+	ui.Column(c.Key("account-summary")).FillWidth().MinWidth(0).Gap(design.Sp(4)).Padding(design.Sp(2), 0).Children(func() {
 		bodyCard(c, m, func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 				rawAvatar := ""
 				if a.Details.Profile.Value.AvatarURL != nil {
 					rawAvatar = *a.Details.Profile.Value.AvatarURL
 				}
 				if bmp := accountAvatar(c, rawAvatar); bmp != nil {
-					ui.Image(c, bmp).Size(32, 32).Radius(16).Fit(ui.Cover)
+					ui.Image(c, bmp).Size(32, 32).Radius(design.RadiusXL2).Fit(ui.Cover)
 				} else {
 					ui.Icon(c, ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/></svg>`))).Size(32, 32).TextColor(muted)
 				}
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
 					name, contact := a.Name, a.Email
 					if p := a.Details.Profile.Value.Name; p != nil && *p != "" {
 						name = *p
@@ -117,9 +117,9 @@ func accountPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		})
 		bodyCard(c, m, func() {
 			wallet := func(title string, wallets []accountdetails.Wallet) {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(16).Padding(6, 0).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(4)).Padding(design.Sp(1.5), 0).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, title).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(14)).TextColor(fg)
-					ui.Row(c).MinWidth(0).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+					ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 						if a.Details.Balance.Status == accountdetails.Loading || a.Details.Balance.Status == accountdetails.Unknown {
 							ui.Text(c, i18n.T(i18n.KeySettingsLoading)).TextColor(muted)
 							return
@@ -146,7 +146,7 @@ func accountPane(c *ui.Context, m Model, fg, muted ui.Color) {
 				wallet(providerCopy("赠金余额", "Granted balance"), bonuses)
 			}
 			ui.Box(c).FillWidth().Height(.5).Background(chrome.Color(colors.Border).Alpha(.45))
-			ui.Row(c).FillWidth().Gap(10).Padding(6, 0).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2.5)).Padding(design.Sp(1.5), 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, providerCopy("更多", "More")).Grow(1).FontSize(fonttheme.InterfaceSize(14)).TextColor(muted)
 				if coss.Button(c, providerCopy("查询用量", "View usage"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonLG, Disabled: a.OnOpenUsage == nil || a.UsageURL == ""}).Clicked() {
 					a.OnOpenUsage(a.UsageURL)

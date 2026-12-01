@@ -8,6 +8,7 @@ import (
 	"whaleisle/internal/config"
 	"whaleisle/internal/shortcuts"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -132,7 +133,7 @@ func desktopPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	if d.Version != "" {
 		// CurrentVersionRow is one full-width line, not a Setting-Cell's
 		// fixed-width selector column: long build versions must remain readable.
-		ui.Text(c.Key("general-version"), providerCopy("Harness 版本：", "Harness version: ")+d.Version).FillWidth().MinWidth(0).Padding(16, 0).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).Tooltip(d.Version).TextColor(fg)
+		ui.Text(c.Key("general-version"), providerCopy("Harness 版本：", "Harness version: ")+d.Version).FillWidth().MinWidth(0).Padding(design.Sp(4), 0).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).Tooltip(d.Version).TextColor(fg)
 	}
 	harnessAutoRecoveryRow(c, d, fg, muted)
 	for _, action := range []struct {
@@ -165,7 +166,7 @@ func desktopDiagnostics(c *ui.Context, d *DesktopAccess, fg, muted ui.Color) {
 	bodyLocalToggle(c, "general-login", i18n.T(i18n.KeySettingsDesktopOpenAtLogin), "", d.Fields.OpenAtLogin, d.OnSave == nil, fg, muted, nil)
 	bodyDisclosure(c, "general-local-runtime", providerCopy("本地运行与诊断", "Local runtime and diagnostics"), func() {
 		bodyHeading(c, i18n.T(i18n.KeySettingsDesktopTitle), i18n.T(i18n.KeySettingsDesktopHint), fg, muted)
-		ui.Row(c).Wrap().Gap(8).Children(func() {
+		ui.Row(c).Wrap().Gap(design.Sp(2)).Children(func() {
 			if d.OnDetectElectron != nil {
 				if kButton(c, i18n.T(i18n.KeySettingsDesktopDetectElectron)).Clicked() {
 					d.OnDetectElectron()
@@ -181,7 +182,7 @@ func desktopDiagnostics(c *ui.Context, d *DesktopAccess, fg, muted ui.Color) {
 			if d.Fields.Workspace == nil {
 				return
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				kInputRow(c, d.Fields.Workspace, coss.InputOptions{Label: i18n.T(i18n.KeySettingsDesktopWorkspace)})
 				if d.OnBrowseWorkspace != nil {
 					if kButton(c, i18n.T(i18n.KeySettingsDesktopBrowseWorkspace)).Clicked() {
@@ -226,7 +227,7 @@ func desktopImmediateBool(c *ui.Context, control ui.Element, value *bool, choice
 }
 
 func desktopRow(c *ui.Context, label string, body func(), fg, muted ui.Color) {
-	row := ui.Column(c.Key("desktop-row-" + label)).Gap(4)
+	row := ui.Column(c.Key("desktop-row-" + label)).Gap(design.Sp(1))
 	settingsSearchTarget(c, "desktop-row-"+label, label, row)
 	row.Children(func() {
 		ui.Text(c, label).FontSize(theme.InterfaceSize(12)).TextColor(fg)

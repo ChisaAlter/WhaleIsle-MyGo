@@ -15,7 +15,7 @@ import (
 // The options menu stays anchored to the input. Existing labels remain exact
 // array members; Enter or a typed comma commits a new label.
 func skillGroupPicker(c *ui.Context, key string, groups *[]string, skills []SkillRow, disabled bool, fg, muted ui.Color) {
-	box := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(6)
+	box := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 	text := ui.Local(box, "new-group", func() string { return "" })
 	open := ui.Local(box, "group-options", func() bool { return false })
 	composing := ui.Local(box, "group-composing", func() bool { return false })
@@ -91,7 +91,7 @@ func skillGroupPicker(c *ui.Context, key string, groups *[]string, skills []Skil
 	})
 	ui.PopoverBase(c.Key("group-menu"), input, open, func(panel ui.Element) {
 		width, height := c.Size()
-		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(min(input.Bounds().W, max(0, width-24))).Padding(4).Gap(2).Role(ui.RoleMenu), c.Theme().Surface, c.Theme().Border, fonttheme.ContextRadii(c).MD))
+		panel = chrome.PopoverReveal(c, chrome.MenuSurface(panel.Width(min(input.Bounds().W, max(0, width-24))).Padding(design.Sp(1)).Gap(design.Sp(0.5)).Role(ui.RoleMenu), c.Theme().Surface, c.Theme().Border, fonttheme.ContextRadii(c).MD))
 		panel.Children(func() {
 			ui.Scroll(c).FillWidth().MaxHeight(min(280, max(0, height-120))).MinHeight(0).Children(func() {
 				known := []string{}

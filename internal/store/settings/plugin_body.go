@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ type NamespaceBinding struct {
 	client        *dsh.Client
 	owner         string
 	providerDraft *providerDraft
+	pub           bindingViewPtr
 }
 
 // Owner is an ephemeral UI cache identity. It contains no endpoint credentials.
@@ -46,6 +46,7 @@ func (b *NamespaceBinding) SetForm(key, value string) {
 	}
 	s.ensureDraftsLocked(b.namespace)
 	s.drafts[b.namespace][key] = value
+	s.bindingsDirty = true
 }
 
 func (s *Store) BindNamespace(namespace string) *NamespaceBinding {
@@ -60,38 +61,39 @@ func (s *Store) BindNamespace(namespace string) *NamespaceBinding {
 func (b *NamespaceBinding) currentLocked() bool {
 	return b.store.generation == b.generation && b.store.client == b.client && b.store.findNamespaceLocked(b.namespace) != nil && (b.providerDraft == nil || b.providerDraft.page == b.store.providerPageLocked())
 }
-func (b *NamespaceBinding) Snapshot() ViewState {
-	if b.providerDraft != nil {
-		return b.providerSnapshot()
-	}
-	s := b.store
-	s.mu.Lock()
-	defer s.unlockPublish()
+
+// View returns an immutable snapshot of this binding without acquiring s.mu.
+func (b *NamespaceBinding) View() ViewState {
 	st := ViewState{SelectedNS: b.namespace, Drafts: map[string]string{}}
-	if !b.currentLocked() {
+	pb := b.store.loadBindingsPublished()
+	if pb == nil || pb.generation != b.generation || pb.client != b.client {
 		return st
 	}
-	st.ClientReady = s.client != nil
-	st.Loading = s.loading
-	st.Saving = s.saving || s.themeWriteInFlightLocked(b.namespace)
-	st.Writable = s.writable
-	st.LastAction = s.lastAction
-	st.Resets = copyFlags(s.resets[b.namespace])
-	st.Dirty = len(s.dirty[b.namespace]) > 0
-	if s.err != nil {
-		st.Err = s.errTextLocked()
+	base, exists := pb.namespaces[b.namespace]
+	if !exists {
+		return st
 	}
-	ns := *s.findNamespaceLocked(b.namespace)
-	ns.DraftRevision, ns.HasDraftRevision = s.draftRevisions[b.namespace]
-	ns.Fields = append([]Field{}, ns.Fields...)
-	ns.Value = append(json.RawMessage{}, ns.Value...)
-	ns.Base = append(json.RawMessage{}, ns.Base...)
-	ns.User = append(json.RawMessage{}, ns.User...)
-	ns.Schema = append(json.RawMessage{}, ns.Schema...)
-	ns.SecretPaths = cloneSecretPaths(ns.SecretPaths)
-	st.Namespaces = []Namespace{ns}
-	st.Drafts = copyDrafts(s.drafts[b.namespace])
-	return st
+	if b.providerDraft != nil {
+		if pb.providerPage != b.providerDraft.page {
+			return st
+		}
+		pv := b.pub.Load()
+		if pv == nil {
+			return st
+		}
+		out := cloneBindingViewState(*pv)
+		out.ClientReady = pb.client != nil
+		out.Loading = pb.loading
+		out.Writable = pb.writable
+		return out
+	}
+	return cloneBindingViewState(base)
+}
+
+// Snapshot returns the current view of this binding. Retained for
+// compatibility; UI views should call View.
+func (b *NamespaceBinding) Snapshot() ViewState {
+	return b.View()
 }
 func (b *NamespaceBinding) SetDraft(key, value string) {
 	if b.providerDraft != nil {
@@ -125,6 +127,7 @@ func (b *NamespaceBinding) SetDraft(key, value string) {
 	s.dirty[b.namespace][key] = true
 	delete(s.resets[b.namespace], key)
 	s.err, s.lastAction = nil, ""
+	s.bindingsDirty = true
 	s.unlockPublish()
 	s.fire()
 }
@@ -157,6 +160,7 @@ func (b *NamespaceBinding) Reset(key string) {
 			s.dirty[b.namespace][key] = true
 			s.drafts[b.namespace][key] = ValueDraft(ns.Base, key, field.Kind)
 			s.err, s.lastAction = nil, ""
+			s.bindingsDirty = true
 			break
 		}
 	}
@@ -179,6 +183,7 @@ func (b *NamespaceBinding) Discard() {
 	delete(s.resets, b.namespace)
 	delete(s.draftRevisions, b.namespace)
 	s.ensureDraftsLocked(b.namespace)
+	s.bindingsDirty = true
 	s.unlockPublish()
 	s.fire()
 }

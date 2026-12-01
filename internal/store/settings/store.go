@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"whaleisle/internal/dsh"
@@ -138,6 +139,8 @@ type Store struct {
 	uploadNotice              string
 	pub                       state.Published[ViewState]
 	viewStale                 bool // a change viewMatchesLocked does not cover; publish on the next unlock
+	bindingsPub               atomic.Pointer[publishedBindings]
+	bindingsDirty             bool
 }
 
 // New returns an empty settings store.
@@ -254,19 +257,24 @@ func (s *Store) Detach() {
 	s.fire()
 }
 
-// Snapshot returns the current published version. The same *Version is
-// shared by every reader until a change publishes the next revision; its
-// Value is immutable. Namespace payloads (Fields, Value, Schema, Base, User,
-// SecretPaths) are shared with the store, which replaces them wholesale and
-// never edits them in place.
-func (s *Store) Snapshot() *state.Version[ViewState] {
+// Published returns the current published version without acquiring s.mu on
+// steady-state reads. The same *Version is shared by every reader until a
+// change publishes the next revision; its Value is immutable.
+func (s *Store) Published() *state.Version[ViewState] {
 	if v := s.pub.Load(); v != nil {
 		return v
 	}
 	s.mu.Lock()
 	s.viewStale = true
+	s.bindingsDirty = true
 	s.unlockPublish()
 	return s.pub.Load()
+}
+
+// Snapshot returns the current published version. Retained for compatibility;
+// UI views should call Published.
+func (s *Store) Snapshot() *state.Version[ViewState] {
+	return s.Published()
 }
 
 // Changed closes when the next version is published.
@@ -300,9 +308,15 @@ func (s *Store) EnsureLoaded(ctx context.Context) {
 // fields (shared payloads compare in constant time); state the comparison
 // does not cover — queued preference and theme writes — marks viewStale.
 func (s *Store) unlockPublish() {
+	viewPublished := false
 	if v := s.pub.Load(); v == nil || s.viewStale || !s.viewMatchesLocked(&v.Value) {
 		s.pub.Publish(s.buildViewLocked())
 		s.viewStale = false
+		viewPublished = true
+	}
+	if viewPublished || s.bindingsDirty || s.bindingsPub.Load() == nil {
+		s.publishBindingsLocked()
+		s.bindingsDirty = false
 	}
 	s.mu.Unlock()
 }
@@ -1150,7 +1164,10 @@ func (s *Store) seedDraftsLocked(ns Namespace) {
 			draft = rootDraft(root, decoded, f.Key, f.Kind)
 			seed.drafts[field] = draft
 		}
-		s.drafts[ns.NS][f.Key] = draft
+		if prev, exists := s.drafts[ns.NS][f.Key]; !exists || prev != draft {
+			s.drafts[ns.NS][f.Key] = draft
+			s.bindingsDirty = true
+		}
 	}
 }
 
@@ -1191,6 +1208,7 @@ func (s *Store) acknowledgeDraftsLocked(ns Namespace, submitted map[string]strin
 	} else if len(submitted) > 0 {
 		s.draftRevisions[ns.NS] = ns.Revision
 	}
+	s.bindingsDirty = true
 }
 
 // DiscardDrafts abandons only the selected namespace and reloads its current revision.

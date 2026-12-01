@@ -7,6 +7,7 @@ import (
 
 	"whaleisle/internal/dsh/api"
 	store "whaleisle/internal/store/settings"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -55,7 +56,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	if m.Store != nil {
 		owner = m.Store.ProviderPageOwner()
 	}
-	page := ui.Column(c.Key("models-page/" + owner)).FillWidth().MinWidth(0).Gap(12)
+	page := ui.Column(c.Key("models-page/" + owner)).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	editing := ui.Local(page, "editing-namespace", func() string { return "" })
 	adding := ui.Local(page, "adding-provider", func() bool { return false })
 	dismissedSetup := ui.Local(page, "dismissed-setup", func() map[string]bool { return map[string]bool{} })
@@ -70,7 +71,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		providerProfilesPane(c, a.ProviderProfiles, fg, muted)
 		if m.Store != nil {
 			m.Store.EnsureProviderDirectory(context.Background())
-			state := m.Store.Snapshot().Value
+			state := m.Store.Published().Value
 			_, directoryLoading, directoryError := m.Store.ConfigurableProviders()
 			rows, anyUsable, readinessKnown := modelProviderDirectory(m)
 			_, catalogLoading, catalogError := m.Store.ModelConfigurationCatalog()
@@ -128,9 +129,9 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 					// The editor card: the title with its route id, then the body.
 					editor := func() {
 						modelSetupCard(c, "model-setup-"+entry.Provider, func() {
-							ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start).Children(func() {
+							ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
 								ui.Text(c, title).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(22)).FontWeight(500).TextColor(fg)
-								ui.Text(c, entry.Provider).MinWidth(0).SingleLine().Padding(3.4, 0, 0, 0).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(muted)
+								ui.Text(c, entry.Provider).MinWidth(0).SingleLine().Padding(design.Sp(0.85), 0, 0, 0).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(muted)
 							})
 							configured := *a
 							configured.configurationProvider = entry.Provider
@@ -140,7 +141,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 							modelNamespaceEditor(c, body, namespace.NS, func() { (*dismissedSetup)[entry.Provider] = true; *editing = "" })
 						})
 					}
-					providerCard := ui.Column(c.Key("model-provider-" + entry.Provider)).FillWidth().MinWidth(0).Gap(8).Label(title)
+					providerCard := ui.Column(c.Key("model-provider-" + entry.Provider)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Label(title)
 					providerCard.Children(func() {
 						if open && *setupOpen == entry.Provider {
 							// First run: the setup card IS the provider's presence on the page.
@@ -150,10 +151,10 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 							editor()
 						} else {
 							modelRowCard(c, "model-row-"+entry.Provider, func() {
-								ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 									ui.Text(c, title).Grow(1).MinWidth(0).SingleLine().FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(22)).FontWeight(500).TextColor(fg)
 									if entry.Declared != nil && *entry.Declared {
-										ui.Text(c, providerCopy("自定义", "Custom")).Shrink(0).Padding(0, 4).Radius(4).Border(.667, fonttheme.Color(modelColors(c).BorderL3)).
+										ui.Text(c, providerCopy("自定义", "Custom")).Shrink(0).Padding(0, design.Sp(1)).Radius(design.SettingsRadiusChip).Border(.667, fonttheme.Color(modelColors(c).BorderL3)).
 											FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(fonttheme.Color(modelColors(c).Secondary))
 									}
 									if row.accountAvailable {
@@ -180,7 +181,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 								}
 								if open {
 									// The reference spaces the card list 12 DIP; the card itself keeps 8.
-									ui.Column(c).FillWidth().MinWidth(0).Padding(4, 0, 0, 0).Children(editor)
+									ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(1), 0, 0, 0).Children(editor)
 								}
 							})
 						}
@@ -191,7 +192,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 				}
 			}
 			if len(rows) > 0 {
-				ui.Column(c.Key("model-provider-list")).FillWidth().MinWidth(0).Gap(8).Padding(12, 0, 0, 0).Children(providerList)
+				ui.Column(c.Key("model-provider-list")).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(3), 0, 0, 0).Children(providerList)
 			}
 			if len(rows) == 0 && !state.Loading && !directoryLoading && directoryError == "" {
 				ui.Text(c, providerCopy("当前 Host 尚未提供模型供应商配置。", "This Host exposes no provider configuration.")).TextColor(muted)
@@ -201,7 +202,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 			modelAddProviderCard(c, m, a, editing, adding, fg, muted)
 		}
 		visionPane(c, a.Vision, fg, muted)
-		advanced := ui.Column(c.Key("model-provider-tools")).FillWidth().MinWidth(0).Gap(12)
+		advanced := ui.Column(c.Key("model-provider-tools")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 		open := ui.Local(advanced, "open", func() bool { return false })
 		advanced.Children(func() {
 			label := providerCopy("供应商密钥与模型探测", "Provider keys and model discovery")
@@ -260,7 +261,7 @@ func modelProviderCredentialStatus(c *ui.Context, m Model, entry api.ListConfigu
 		if row.Configured {
 			label, ink = providerCopy("API 密钥已配置", "API key configured"), c.Theme().Success
 		}
-		ui.Box(c).Size(8, 8).Shrink(0).Radius(4).Background(ink).Label(label).Tooltip(label)
+		ui.Box(c).Size(8, 8).Shrink(0).Radius(design.SettingsRadiusChip).Background(ink).Label(label).Tooltip(label)
 		return
 	}
 }

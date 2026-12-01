@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	store "whaleisle/internal/store/settings"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -133,9 +134,9 @@ func configurationCreateProvider(c *ui.Context, m Model, s store.ViewState, prov
 	routeInvalid := route != "" && !configurationRoutePattern.MatchString(route)
 	baseInvalid := endpoint != "" && !configurationHTTPURL(endpoint)
 	ready := configurationCreateError(route, endpoint, protocol, rows, existing) == "" && !keyBad
-	ui.Column(c.Key("provider-create")).FillWidth().MinWidth(0).Gap(16).Children(func() {
+	ui.Column(c.Key("provider-create")).FillWidth().MinWidth(0).Gap(design.Sp(4)).Children(func() {
 		if committed != "" {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 				modelFieldLabel(c, configurationLabel("route"))
 				ui.Text(c, route).FillWidth().FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(fg)
 			})
@@ -161,7 +162,7 @@ func configurationCreateProvider(c *ui.Context, m Model, s store.ViewState, prov
 		if baseInvalid {
 			modelHint(c, providerCopy("请输入有效的 HTTP 或 HTTPS 地址。", "Enter a valid HTTP or HTTPS address."), "error")
 		}
-		ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 			modelFieldLabel(c, providerCopy("API 协议", "API protocol"))
 			labels, selected := configurationProtocolChoices(protocol, protocols)
 			if kSelect(c, &selected, labels, providerCopy("API 协议", "API protocol"), disabled).FillWidth().Changed() {
@@ -171,7 +172,7 @@ func configurationCreateProvider(c *ui.Context, m Model, s store.ViewState, prov
 			modelHint(c, providerCopy("协议决定请求的格式；选错时提供商会建好，但每次请求都会失败，之后仍可在这里改回来。探测模型还要求该地址提供模型列表。", "The protocol decides how requests are sent: a wrong choice still saves the provider, and then every turn fails. You can change it here later. Discovering models also needs that address to serve a model list."), "")
 		})
 		if m.Models != nil && createOnly && m.Models.configurationOnCreate != nil && m.Models.configurationCreateKey != nil {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 				modelFieldLabel(c, providerCopy("API 密钥", "API key"))
 				apiKeyInput(c, "create", m.Models.configurationCreateKey, providerCopy("输入 API 密钥", "Enter API key"), disabled)
 			})
@@ -180,7 +181,7 @@ func configurationCreateProvider(c *ui.Context, m Model, s store.ViewState, prov
 			}
 		}
 		configurationModels(c, m, s, "create", rows, models, func(v []any) { draft["models"] = v; save() }, nil, fg, muted)
-		ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Wrap().Justify(ui.End).Children(func() {
 			if modelPill(c, providerCopy("取消", "Cancel"), false, false, s.Saving).Clicked() {
 				if createOnly && m.Models != nil && m.Models.configurationOnCancel != nil {
 					m.Models.configurationOnCancel()

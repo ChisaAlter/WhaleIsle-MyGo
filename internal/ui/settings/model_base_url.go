@@ -8,6 +8,7 @@ import (
 
 	store "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 // modelBaseURLField is the editor's "API 地址" row: a label, the input (clearing
@@ -25,7 +26,7 @@ func modelBaseURLField(c *ui.Context, binding *store.NamespaceBinding, snap stor
 		placeholder = providerCopy("https://api.deepseek.com/anthropic（留空使用此默认地址，可由启动环境覆盖）", "https://api.deepseek.com/anthropic (the default when empty; the launching environment can override it)")
 	}
 	label := configurationLabel(f.Key)
-	ui.Column(c.Key("model-scalar/" + f.Key)).FillWidth().MinWidth(0).Gap(8).Children(func() {
+	ui.Column(c.Key("model-scalar/" + f.Key)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 		modelFieldLabel(c, label)
 		input := kInput(c, &value, coss.InputOptions{
 			Label:       label,

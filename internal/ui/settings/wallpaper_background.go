@@ -14,6 +14,7 @@ import (
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 type WallpaperEditor struct {
@@ -490,10 +491,10 @@ func wallpaperBackgroundPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Col
 	// sub-block, then the two switch-leading rows each owning a hint.
 	prefs := g.currentPreferences()
 	hasWallpaper := g.hasEffectiveWallpaper(prefs)
-	glass := ui.Column(c.Key("appearance-glass")).FillWidth().MinWidth(0).Gap(12)
+	glass := ui.Column(c.Key("appearance-glass")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	settingsSearchTarget(c, "appearance-glass", providerCopy("玻璃透明度", "Glass opacity"), glass)
 	glass.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, providerCopy("玻璃透明度", "Glass opacity")).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(16)).FixedLineHeight(fonttheme.InterfaceSize(24)).FontWeight(500).TextColor(fg)
 			ui.Text(c, fmt.Sprintf("%.0f%%", prefs.Glass)).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).FontFeatures("tnum").TextColor(muted)
 		})

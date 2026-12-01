@@ -106,7 +106,7 @@ type Model struct {
 // already did.
 func (m Model) withVersion() Model {
 	if m.version == nil && m.Store != nil {
-		m.version = m.Store.Snapshot()
+		m.version = m.Store.Published()
 	}
 	return m
 }

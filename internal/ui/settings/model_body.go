@@ -7,6 +7,7 @@ import (
 	store "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 
@@ -23,7 +24,7 @@ func modelNamespaceEditor(c *ui.Context, m Model, namespace string, onCancel fun
 	if m.Store == nil || m.Models == nil {
 		return false
 	}
-	container := ui.Column(c.Key("model-namespace/" + m.Store.ProviderPageOwner() + "/" + namespace + "/" + m.Models.configurationProvider)).FillWidth().MinWidth(0).Gap(16)
+	container := ui.Column(c.Key("model-namespace/" + m.Store.ProviderPageOwner() + "/" + namespace + "/" + m.Models.configurationProvider)).FillWidth().MinWidth(0).Gap(design.Sp(4))
 	ownedBinding := ui.Local(container, "provider-draft", func() *store.NamespaceBinding {
 		return m.Store.BindProviderEditor(namespace, m.Models.configurationProvider, m.Models.configurationPath)
 	})
@@ -34,7 +35,7 @@ func modelNamespaceEditor(c *ui.Context, m Model, namespace string, onCancel fun
 	if binding == nil {
 		return false
 	}
-	snap := binding.Snapshot()
+	snap := binding.View()
 	if len(snap.Namespaces) == 0 {
 		return false
 	}
@@ -240,7 +241,7 @@ func modelNamespaceEditor(c *ui.Context, m Model, namespace string, onCancel fun
 		if m.Models.configurationCreateOnly {
 			return
 		}
-		ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Wrap().Justify(ui.End).Children(func() {
 			if modelPill(c, i18n.T(i18n.KeySettingsWhaleCancel), false, false, snap.Saving || m.ReferencedCredentials != nil && m.ReferencedCredentials.Snapshot.Busy).Clicked() {
 				models.configurationOnCancel()
 			}
@@ -261,8 +262,8 @@ func modelBoundScalar(c *ui.Context, binding *store.NamespaceBinding, snap store
 		modelBaseURLField(c, binding, snap, f, disabled)
 		return
 	}
-	ui.Column(c.Key("model-scalar/" + f.Key)).FillWidth().MinWidth(0).Gap(4).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Column(c.Key("model-scalar/" + f.Key)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, f.Label).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).FontWeight(500).TextColor(theme.Color(modelColors(c).Secondary)).Grow(1).MinWidth(0)
 			if kGhost(c, providerCopy("继承", "Inherit"), disabled).Clicked() {
 				binding.Reset(f.Key)
@@ -327,7 +328,7 @@ func modelBoundScalar(c *ui.Context, binding *store.NamespaceBinding, snap store
 
 // providerEnvWarnInk is the reference's orange "no environment variable" hint.
 // theme.Colors has no warning token yet, so the amber lives here.
-var providerEnvWarnInk = ui.RGB(217, 119, 6)
+var providerEnvWarnInk = design.SettingsProviderEnvWarn
 
 // splitModelFields keeps the credential field on the card face and moves the
 // rest behind the optional-settings disclosure.
@@ -357,7 +358,7 @@ func providerEnvHint(models *ModelsAccess, namespace string, binding *store.Name
 	}
 	// A typed key would make the warning stale, so only show it while the
 	// credential field is still empty.
-	snap := binding.Snapshot()
+	snap := binding.View()
 	for _, field := range primary {
 		if value := strings.TrimSpace(snap.Drafts[field.Key]); value != "" {
 			return ""
@@ -380,7 +381,7 @@ func providerEnvNames(models *ModelsAccess, namespace string) ([]string, bool) {
 func modelAPIKeyField(c *ui.Context, binding *store.NamespaceBinding, snap store.ViewState, field store.Field, envNames []string, envPresent bool, fg, muted ui.Color) {
 	disabled := !snap.ClientReady || !snap.Writable || snap.Saving || snap.Loading
 	value := snap.Drafts[field.Key]
-	ui.Column(c.Key("model-secret/" + field.Key)).FillWidth().MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c.Key("model-secret/" + field.Key)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 		modelFieldLabel(c, i18n.T(i18n.KeySettingsModelsAPIKey))
 		placeholder := ""
 		if len(envNames) > 0 && !envPresent {

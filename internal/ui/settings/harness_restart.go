@@ -8,6 +8,7 @@ import (
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 func harnessRestartPane(c *ui.Context, d *DesktopAccess, fg, muted ui.Color) {
@@ -15,7 +16,7 @@ func harnessRestartPane(c *ui.Context, d *DesktopAccess, fg, muted ui.Color) {
 	if f.HarnessAutoRestart == nil || f.HarnessRestartMaxAttempts == nil || f.HarnessRestartBaseDelayMs == nil {
 		return
 	}
-	block := ui.Column(c).Key("harness-restart-policy").Gap(6)
+	block := ui.Column(c).Key("harness-restart-policy").Gap(design.Sp(1.5))
 	settingsSearchTarget(c, "harness-restart-policy", providerCopy("内核崩溃自动重启", "Harness crash auto-restart"), block)
 	block.Children(func() {
 		ui.Text(c, providerCopy("内核崩溃自动重启", "Harness crash auto-restart")).Bold().FontSize(fonttheme.InterfaceSize(14)).TextColor(fg)
@@ -80,16 +81,16 @@ func harnessAutoRecoveryRow(c *ui.Context, d *DesktopAccess, fg, muted ui.Color)
 	delays := []restartOption{{"1" + seconds, "1000"}, {"2" + seconds, "2000"}, {"5" + seconds, "5000"}}
 	title := providerCopy("Harness 自动恢复", "Harness auto-recovery")
 	anchor.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Padding(16, 0).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Padding(0, 48, 0, 0).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(4), 0).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Padding(0, design.Sp(12), 0, 0).Children(func() {
 				ui.Text(c, title).FillWidth().FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(22)).TextColor(fg)
 				ui.Text(c, providerCopy("Harness 进程意外退出后自动重启，最多重试有限次数，重试之间按基础延迟退避等待。", "Restart the Harness automatically after an unexpected exit, with a bounded number of retries, backing off by the base delay between them.")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(muted)
 			})
-			ui.Column(c).Shrink(0).Gap(12).AlignItems(ui.End).Children(func() {
+			ui.Column(c).Shrink(0).Gap(design.Sp(3)).AlignItems(ui.End).Children(func() {
 				if settingsPreferenceSwitch(c.Key("harness-auto-recovery-switch"), f.HarnessAutoRestart, settingsSwitchInput).Label(providerCopy("启用自动恢复", "Enable auto-recovery")).Disabled(disabled).Changed() {
 					save("harnessAutoRestart", strconv.FormatBool(*f.HarnessAutoRestart))
 				}
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					restartPicker(c, "harness-restart-attempts-picker", providerCopy("最大重启次数", "Max restarts"), f.HarnessRestartMaxAttempts, attempts, disabled, func() { save("harnessRestartMaxAttempts", *f.HarnessRestartMaxAttempts) }, muted)
 					restartPicker(c, "harness-restart-delay-picker", providerCopy("基础重启延迟", "Base delay"), f.HarnessRestartBaseDelayMs, delays, disabled, func() { save("harnessRestartBaseDelayMs", *f.HarnessRestartBaseDelayMs) }, muted)
 				})
@@ -112,7 +113,7 @@ func restartPicker(c *ui.Context, key, label string, value *string, options []re
 		display = *value
 		labels = append([]string{display}, labels...)
 	}
-	row := ui.Column(c.Key(key)).Gap(4).AlignItems(ui.End)
+	row := ui.Column(c.Key(key)).Gap(design.Sp(1)).AlignItems(ui.End)
 	settingsSearchTarget(c, key, label, row)
 	row.Children(func() {
 		ui.Text(c, label).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).TextColor(muted)

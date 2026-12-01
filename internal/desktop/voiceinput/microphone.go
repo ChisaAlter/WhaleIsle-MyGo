@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"whaleisle/internal/desktop/voicecapture"
@@ -15,6 +16,11 @@ type MicrophoneState struct {
 	Active, Loading, Missing bool
 	Level                    float64
 	Error                    string
+}
+
+type publishedMicrophone struct {
+	state   MicrophoneState
+	preview voicecapture.Preview
 }
 
 // Microphone owns the client-local device seat and its settings-page preview.
@@ -29,10 +35,19 @@ type Microphone struct {
 	preview    voicecapture.Preview
 	save       func(voicecapture.Device) error
 	changed    func()
+	pub        atomic.Pointer[publishedMicrophone]
 }
 
 func NewMicrophone(selected voicecapture.Device, save func(voicecapture.Device) error, changed func()) *Microphone {
-	return &Microphone{state: MicrophoneState{Selected: selected}, save: save, changed: changed}
+	m := &Microphone{state: MicrophoneState{Selected: selected}, save: save, changed: changed}
+	m.publishLocked()
+	return m
+}
+
+func (m *Microphone) publishLocked() {
+	s := m.state
+	s.Devices = append([]voicecapture.Device(nil), s.Devices...)
+	m.pub.Store(&publishedMicrophone{state: s, preview: m.preview})
 }
 
 func (m *Microphone) notify() {
@@ -40,19 +55,29 @@ func (m *Microphone) notify() {
 		m.changed()
 	}
 }
-func (m *Microphone) Snapshot() MicrophoneState {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s := m.state
+
+// View returns an immutable view of the microphone state without acquiring m.mu.
+func (m *Microphone) View() MicrophoneState {
+	p := m.pub.Load()
+	if p == nil {
+		return MicrophoneState{}
+	}
+	s := p.state
 	s.Devices = append([]voicecapture.Device(nil), s.Devices...)
-	if m.preview != nil {
+	if p.preview != nil {
 		// Same -60..0 dB meter as the original eight-bar device preview.
-		s.Level = math.Max(0, math.Min(1, (20*math.Log10(math.Max(m.preview.Level(), 0.00001))+60)/60))
-		if err := m.preview.Err(); err != nil {
+		s.Level = math.Max(0, math.Min(1, (20*math.Log10(math.Max(p.preview.Level(), 0.00001))+60)/60))
+		if err := p.preview.Err(); err != nil {
 			s.Error = err.Error()
 		}
 	}
 	return s
+}
+
+// Snapshot returns the current view of the microphone state. Retained for
+// compatibility; UI views should call View.
+func (m *Microphone) Snapshot() MicrophoneState {
+	return m.View()
 }
 
 // SetActive is called for the actual visible voice settings page and window
@@ -76,6 +101,7 @@ func (m *Microphone) SetActive(active bool) {
 		done = make(chan struct{})
 		m.done = done
 	}
+	m.publishLocked()
 	m.mu.Unlock()
 	if oldCancel != nil {
 		oldCancel()
@@ -114,6 +140,7 @@ func (m *Microphone) Select(device voicecapture.Device) {
 		if err := m.save(device); err != nil {
 			m.mu.Lock()
 			m.state.Error = err.Error()
+			m.publishLocked()
 			m.mu.Unlock()
 			m.notify()
 			return
@@ -122,6 +149,7 @@ func (m *Microphone) Select(device voicecapture.Device) {
 	m.SetActive(false)
 	m.mu.Lock()
 	m.state.Selected, m.state.Error = device, ""
+	m.publishLocked()
 	m.mu.Unlock()
 	if active {
 		m.SetActive(true)
@@ -157,6 +185,7 @@ func (m *Microphone) run(ctx context.Context, generation uint64) {
 		m.state.Loading = false
 		if err != nil {
 			m.state.Error = err.Error()
+			m.publishLocked()
 			m.mu.Unlock()
 			m.notify()
 			return
@@ -176,6 +205,7 @@ func (m *Microphone) run(ctx context.Context, generation uint64) {
 			m.state.Error = ""
 		}
 		start := present && m.preview == nil
+		m.publishLocked()
 		m.mu.Unlock()
 		if !present && old != nil {
 			old.Cancel()
@@ -195,6 +225,7 @@ func (m *Microphone) run(ctx context.Context, generation uint64) {
 			} else {
 				m.preview, m.state.Error = preview, ""
 			}
+			m.publishLocked()
 			m.mu.Unlock()
 			m.notify()
 			// A failed acquisition requires the explicit Retry gesture. Device

@@ -6,6 +6,7 @@ import (
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 type CreatorTaskAccess struct {
@@ -25,7 +26,7 @@ func creatorTaskPane(c *ui.Context, a *CreatorTaskAccess, roster session.AgentPr
 			available = true
 		}
 	}
-	ui.Column(c.Key("creator-task-entry")).Gap(7).Children(func() {
+	ui.Column(c.Key("creator-task-entry")).Gap(design.Sp(1.75)).Children(func() {
 		ui.Text(c, providerCopy("Creator 新任务", "Creator task")).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
 		ui.Text(c, providerCopy("创建独立任务并为该任务选择 cordis，随后返回输入区；不会发送模型提示词，也不会改变全局默认预设。", "Creates a new cordis task and opens its composer; no prompt or global default change.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if !roster.Loaded {
@@ -40,7 +41,7 @@ func creatorTaskPane(c *ui.Context, a *CreatorTaskAccess, roster session.AgentPr
 			ui.Text(c, fmt.Sprintf("Host: %s\nWorkspace: %s\nSession: %s\nPreset: cordis · %s", s.Host, s.Cwd, s.SessionID, s.Phase)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 		}
 		if s.Attempted && !s.Opened {
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if !s.Created && kButtonDisabled(c, providerCopy("定位已提交目标", "Locate attempted task"), s.Busy || a.OnLocate == nil).Clicked() && a.OnLocate != nil {
 					a.OnLocate(s.Ticket)
 				}

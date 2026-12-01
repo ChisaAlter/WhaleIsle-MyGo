@@ -15,6 +15,7 @@ func (s *Store) LeaveServedForms() {
 	if s.webSearchKey != nil {
 		s.webSearchKey.state.Draft = ""
 	}
+	s.bindingsDirty = true
 	s.unlockPublish()
 	s.fire()
 }

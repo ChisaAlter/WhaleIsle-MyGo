@@ -44,9 +44,9 @@ func configurationProviders(c *ui.Context, m Model, s store.ViewState, ns store.
 			continue
 		}
 		route := route
-		profile := ui.Column(c.Key("provider-profile/" + route)).FillWidth().MinWidth(0).Gap(12)
+		profile := ui.Column(c.Key("provider-profile/" + route)).FillWidth().MinWidth(0).Gap(design.Sp(3))
 		if !editor {
-			profile = chrome.FrostSurface(profile.Gap(8).Padding(14, 16), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().Surface, 12).Border(0.5, c.Theme().Border.Alpha(0.45))
+			profile = chrome.FrostSurface(profile.Gap(design.Sp(2)).Padding(design.Sp(3.5), design.Sp(4)), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().Surface, 12).Border(0.5, c.Theme().Border.Alpha(0.45))
 		}
 		profile.Children(func() {
 			entry, hasEntry := configurationProviderMetadata(m, ns.NS, []string{"providers", route})
@@ -92,7 +92,7 @@ func configurationProviders(c *ui.Context, m Model, s store.ViewState, ns store.
 							selected = labels[i]
 						}
 					}
-					ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 						modelFieldLabel(c, providerCopy("API 协议", "API protocol"))
 						if kSelect(c, &selected, labels, providerCopy("API 协议", "API protocol"), !s.Writable || s.Saving).FillWidth().Changed() {
 							for i, label := range labels {

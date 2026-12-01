@@ -143,7 +143,7 @@ func modelCandidateRow(c *ui.Context, key string, candidate providerdiscovery.Ca
 		row.Shadow(0, 0, 0, design.RingWidth, t.Ring)
 	}
 	row.Children(func() {
-		box := ui.Box(c).Size(16, 16).Radius(4).Center().Shrink(0)
+		box := ui.Box(c).Size(16, 16).Radius(design.SettingsRadiusChip).Center().Shrink(0)
 		if *picked {
 			box.Background(t.Primary).Border(design.BorderWidth, ui.Transparent).Children(func() {
 				ui.Icon(c, coss.IconCheckboxCheck.SVG()).Size(12, 12).TextColor(t.PrimaryForeground).PassThrough()
@@ -423,7 +423,7 @@ func modelListDiscovery(c *ui.Context, m Model, s store.ViewState, scope string,
 			}
 		}
 	}
-	ui.Row(c.Key("model-fetch/" + scope)).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("model-fetch/" + scope)).Shrink(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		label := providerCopy("获取可用模型", "Fetch available models")
 		if state.busy {
 			label = providerCopy("正在获取模型…", "Fetching models…")

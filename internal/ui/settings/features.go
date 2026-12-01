@@ -3,6 +3,7 @@ package settings
 import (
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -50,16 +51,16 @@ func featureToggleRow(c *ui.Context, row featureRow, fg, muted ui.Color) {
 		if row.compact {
 			padY, padRight = 14, 32
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Padding(padY, 0).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Padding(0, padRight, 0, 0).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(padY, 0).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Padding(0, padRight, 0, 0).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, row.title).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(fg)
 					if row.accessory != nil {
 						row.accessory()
 					}
 					if row.badge != "" {
-						ui.Text(c, row.badge).Padding(1, 6).Radius(4).FontSize(theme.InterfaceSize(10)).
-							Border(.5, ui.RGBA(muted.R, muted.G, muted.B, .35)).TextColor(muted)
+						ui.Text(c, row.badge).Padding(design.Sp(0.25), design.Sp(1.5)).Radius(design.SettingsRadiusChip).FontSize(theme.InterfaceSize(10)).
+							Border(.5, muted.Alpha(.35)).TextColor(muted)
 					}
 				})
 				if row.desc != "" {

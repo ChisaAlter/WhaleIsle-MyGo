@@ -11,6 +11,7 @@ import (
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // ServedPluginBody is one original plugins.item form, including its coupled
@@ -46,7 +47,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 	for _, ns := range names {
 		if b := m.Store.BindNamespace(ns); b != nil {
 			bindings = append(bindings, b)
-			states[ns] = b.Snapshot()
+			states[ns] = b.View()
 		}
 	}
 	if len(bindings) == 0 {
@@ -64,7 +65,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 	if key == "web-search" {
 		credential = m.Store.BindWebSearchCredential()
 		if credential != nil {
-			keyState = credential.Snapshot()
+			keyState = credential.View()
 			if !keyState.Known && !keyState.Loading && keyState.Error == "" {
 				credential.Refresh(context.Background())
 			}
@@ -72,7 +73,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 			invalid = invalid || keyState.Draft != "" && (!keyState.Known || !keyState.Writable || keyState.Loading)
 		}
 	}
-	ui.Column(c.Key("served-card/" + bindings[0].Owner())).FillWidth().MinWidth(0).Gap(12).Children(func() {
+	ui.Column(c.Key("served-card/" + bindings[0].Owner())).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 		for _, state := range states {
 			if state.Err != "" {
 				settingsFailureLine(c, "served-plugin:read", providerCopy("没能读取这个插件的设置，请重试。", "This plugin's settings could not be read. Try again."), state.Err)
@@ -102,7 +103,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 							if key == "maxDepth" {
 								paragraph("限制 Agent 创建子智能体的递归层级。", "Limits how many levels of Subagents an Agent can create.")
 								for _, row := range [][3]string{{"0", "禁用子智能体", "Disable Subagents"}, {"1", "仅允许主 Agent 创建子智能体", "Only the main Agent can create Subagents"}} {
-									ui.Row(c).FillWidth().Gap(12).Padding(6, 0).Children(func() {
+									ui.Row(c).FillWidth().Gap(design.Sp(3)).Padding(design.Sp(1.5), 0).Children(func() {
 										ui.Text(c, row[0]).Width(20).Bold()
 										ui.Text(c, providerCopy(row[1], row[2])).Grow(1).MinWidth(0)
 									})
@@ -211,7 +212,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 				ui.Text(c, message).FillWidth().TextColor(c.Theme().Danger)
 			}
 		}
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			if kPrimary(c, providerCopy("保存", "Save"), disabled || invalid || !dirty).Clicked() {
 				if credential != nil {
 					credential.Save(context.Background(), bindings[0], bindings[1:]...)

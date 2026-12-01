@@ -4,6 +4,7 @@ import (
 	"whaleisle/internal/ui/coss"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 var draftEyeIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1"><path d="M1.5 8s2.3-4.3 6.5-4.3 6.5 4.3 6.5 4.3-2.3 4.3-6.5 4.3S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>`))
@@ -12,7 +13,7 @@ var modelExpandIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="non
 
 // Reveal belongs to this exact draft value. Saved credentials remain write-only.
 func apiKeyInput(c *ui.Context, key string, value *string, placeholder string, disabled bool) bool {
-	row := ui.Row(c.Key("api-key/" + key)).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center)
+	row := ui.Row(c.Key("api-key/" + key)).FillWidth().MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center)
 	shown := ui.Local(row, "revealed-value", func() string { return "" })
 	changed := false
 	row.Children(func() {

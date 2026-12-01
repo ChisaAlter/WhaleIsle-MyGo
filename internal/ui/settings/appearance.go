@@ -3,6 +3,7 @@ package settings
 import (
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
@@ -41,17 +42,17 @@ func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 	// Minimal mode leads the page: it pauses the effects the rest of it edits.
 	minimalModePane(c, a.Minimal, fg, muted)
 	glassThemePane(c, a.Glass, fg, muted)
-	scheme := ui.Column(c.Key("appearance-scheme")).FillWidth().MaxWidth(720).MinWidth(0).Gap(12)
+	scheme := ui.Column(c.Key("appearance-scheme")).FillWidth().MaxWidth(720).MinWidth(0).Gap(design.Sp(3))
 	settingsSearchTarget(c, "appearance-scheme", providerCopy("颜色模式", "Color scheme"), scheme)
 	schemeError := ui.Local(scheme, "error", func() settingsRefusal { return settingsRefusal{} })
 	scheme.Children(func() {
 		ui.Text(c, providerCopy("颜色模式", "Color scheme")).FontSize(theme.InterfaceSize(16)).FixedLineHeight(theme.InterfaceSize(24)).FontWeight(500).TextColor(fg)
 		ui.Text(c, providerCopy("选择浅色、深色或跟随系统。", "Choose light, dark, or follow the system.")).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted)
 		if a.Theme != nil {
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 				for _, mode := range []struct{ id, zh, en string }{{"deepseek.light", "浅色", "Light"}, {"deepseek.dark", "深色", "Dark"}, {"system", "跟随系统", "System"}} {
 					selected := *a.Theme == mode.id || mode.id == "system" && *a.Theme == "deepseek" || mode.id == "deepseek.light" && *a.Theme == "light" || mode.id == "deepseek.dark" && *a.Theme == "dark"
-					button := ui.ButtonBase(c).Label(providerCopy(mode.zh, mode.en)).Basis(180).Grow(1).MinWidth(0).Padding(20, 32).Radius(16).Border(.5, c.Theme().Border).Background(ui.Transparent).Center().Cursor(ui.CursorPointer).Selected(selected).Disabled(a.OnSetTheme == nil)
+					button := ui.ButtonBase(c).Label(providerCopy(mode.zh, mode.en)).Basis(180).Grow(1).MinWidth(0).Padding(design.Sp(5), design.Sp(8)).Radius(design.RadiusXL2).Border(.5, c.Theme().Border).Background(ui.Transparent).Center().Cursor(ui.CursorPointer).Selected(selected).Disabled(a.OnSetTheme == nil)
 					if selected {
 						// ColorSchemeTiles.themeCube.selected: module-platform fill
 						// and the same .5 DIP border in neutral-bluish-400.
@@ -60,7 +61,7 @@ func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 						button.Background(c.Theme().SurfaceHover)
 					}
 					button.Children(func() {
-						ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 							ui.Icon(c, appearanceSchemeIcons[mode.id]).Size(16, 16).TextColor(fg)
 							ui.Text(c, providerCopy(mode.zh, mode.en)).FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(fg)
 						})

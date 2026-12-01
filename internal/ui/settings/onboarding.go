@@ -65,7 +65,7 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 	if controller == nil {
 		return false
 	}
-	s := controller.Snapshot()
+	s := controller.View()
 	if !s.Visible {
 		return false
 	}
