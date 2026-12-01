@@ -229,16 +229,18 @@ type genericProc struct {
 }
 
 type genericService struct {
-	mu       sync.Mutex
-	userData string
-	options  GenericOptions
-	deps     genericRuntimeDeps
-	busy     map[string]bool
-	procs    map[string]*genericProc
-	gen      uint64
-	loaded   bool
-	reg      genericRegistryFile
-	closed   bool
+	mu          sync.Mutex
+	userData    string
+	options     GenericOptions
+	deps        genericRuntimeDeps
+	busy        map[string]bool
+	procs       map[string]*genericProc
+	gen         uint64
+	loaded      bool
+	reg         genericRegistryFile
+	closed      bool
+	closedCh    chan struct{}
+	superviseWG sync.WaitGroup
 }
 
 var genericServices = struct {
@@ -269,6 +271,7 @@ func newGenericService(userData string, options GenericOptions, deps genericRunt
 		busy:     map[string]bool{},
 		procs:    map[string]*genericProc{},
 		reg:      genericRegistryFile{Components: map[string]genericStoredRecord{}},
+		closedCh: make(chan struct{}),
 	}
 }
 
@@ -403,7 +406,10 @@ func (s *genericService) isClosed() bool {
 }
 
 func (s *genericService) emit(op, id, phase string, percent int, message string) {
-	fn := s.opts().OnProgress
+	s.emitWith(s.opts().OnProgress, op, id, phase, percent, message)
+}
+
+func (s *genericService) emitWith(fn func(id, action string, progress GenericProgress), op, id, phase string, percent int, message string) {
 	if fn == nil {
 		return
 	}
@@ -1107,6 +1113,16 @@ func (s *genericService) waitForStateReady(id string, child genericChildHandle) 
 	return "", s.deps.pidAlive(child.PID())
 }
 
+func (s *genericService) stopProcTimerLocked(proc *genericProc) {
+	if proc.timer != nil {
+		stopped := proc.timer.Stop()
+		proc.timer = nil
+		if stopped {
+			s.superviseWG.Done()
+		}
+	}
+}
+
 func (s *genericService) attachSupervision(id string, child genericChildHandle, attempts int) *genericProc {
 	s.mu.Lock()
 	s.gen++
@@ -1117,20 +1133,26 @@ func (s *genericService) attachSupervision(id string, child genericChildHandle, 
 		gen:      gen,
 		attempts: attempts,
 	}
+	if s.closed {
+		proc.expectedExit = true
+		s.mu.Unlock()
+		return proc
+	}
 	s.procs[id] = proc
+	s.superviseWG.Add(1)
 	s.mu.Unlock()
 
-	go s.superviseChild(id, proc)
+	go func() {
+		defer s.superviseWG.Done()
+		s.superviseChild(id, proc)
+	}()
 	return proc
 }
 
 func (s *genericService) detachProcIfMatch(id string, proc *genericProc) {
 	proc.mu.Lock()
 	proc.expectedExit = true
-	if proc.timer != nil {
-		proc.timer.Stop()
-		proc.timer = nil
-	}
+	s.stopProcTimerLocked(proc)
 	proc.mu.Unlock()
 
 	s.mu.Lock()
@@ -1141,7 +1163,12 @@ func (s *genericService) detachProcIfMatch(id string, proc *genericProc) {
 }
 
 func (s *genericService) superviseChild(id string, proc *genericProc) {
-	err := <-proc.child.Exited()
+	var err error
+	select {
+	case err = <-proc.child.Exited():
+	case <-s.closedCh:
+		return
+	}
 	proc.mu.Lock()
 	proc.exited = true
 	expected := proc.expectedExit
@@ -1171,20 +1198,38 @@ func (s *genericService) superviseChild(id string, proc *genericProc) {
 		rec.LastError = fmt.Sprintf("组件进程反复退出（%v），已达重试上限。", err)
 		s.reg.Components[id] = rec
 		s.saveRegistryBackground(id)
+		onProgress := s.options.OnProgress
 		s.mu.Unlock()
-		s.emit("supervise", id, "error", 100, rec.LastError)
+		s.emitWith(onProgress, "supervise", id, "error", 100, rec.LastError)
 		return
 	}
 	nextAttempts := attempts + 1
 	delay := s.deps.restartBaseWait * (1 << uint(nextAttempts-1))
+	onProgress := s.options.OnProgress
+	s.mu.Unlock()
+
+	// Emit supervise:retry strictly before arming the restart timer so a fast
+	// restart or terminal supervise:error cannot overtake the retry notification.
+	s.emitWith(onProgress, "supervise", id, "retry", 0, fmt.Sprintf("进程退出（%v），%v 后重启", err, delay))
+
+	s.mu.Lock()
+	if s.closed || s.procs[id] != proc {
+		s.mu.Unlock()
+		return
+	}
 	proc.mu.Lock()
+	if proc.expectedExit {
+		proc.mu.Unlock()
+		s.mu.Unlock()
+		return
+	}
+	s.superviseWG.Add(1)
 	proc.timer = time.AfterFunc(delay, func() {
+		defer s.superviseWG.Done()
 		s.restartSupervised(id, proc, nextAttempts)
 	})
 	proc.mu.Unlock()
 	s.mu.Unlock()
-
-	s.emit("supervise", id, "retry", 0, fmt.Sprintf("进程退出（%v），%v 后重启", err, delay))
 }
 
 func (s *genericService) restartSupervised(id string, prev *genericProc, attempts int) {
@@ -1267,8 +1312,12 @@ func (s *genericService) restartSupervised(id string, prev *genericProc, attempt
 		s.reg.Components[id] = current
 		s.saveRegistryBackground(id)
 	}
+	s.superviseWG.Add(1)
 	s.mu.Unlock()
-	go s.superviseChild(id, next)
+	go func() {
+		defer s.superviseWG.Done()
+		s.superviseChild(id, next)
+	}()
 }
 
 func (s *genericService) stopComponent(id, op string) GenericResult {
@@ -1284,10 +1333,7 @@ func (s *genericService) stopComponent(id, op string) GenericResult {
 		pid = proc.pid
 		proc.mu.Lock()
 		proc.expectedExit = true
-		if proc.timer != nil {
-			proc.timer.Stop()
-			proc.timer = nil
-		}
+		s.stopProcTimerLocked(proc)
 		proc.mu.Unlock()
 	} else if rec.PID != nil {
 		pid = *rec.PID
@@ -1378,19 +1424,20 @@ func (s *genericService) shutdown() error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		s.superviseWG.Wait()
 		return nil
 	}
 	s.closed = true
+	if s.closedCh != nil {
+		close(s.closedCh)
+	}
 	s.ensureLoadedLocked()
 	nodeBin := s.options.NodeBin
 	procsSnapshot := make(map[string]*genericProc, len(s.procs))
 	for id, proc := range s.procs {
 		proc.mu.Lock()
 		proc.expectedExit = true
-		if proc.timer != nil {
-			proc.timer.Stop()
-			proc.timer = nil
-		}
+		s.stopProcTimerLocked(proc)
 		proc.mu.Unlock()
 		procsSnapshot[id] = proc
 	}
@@ -1434,6 +1481,8 @@ func (s *genericService) shutdown() error {
 		}
 		s.mu.Unlock()
 	}
+
+	s.superviseWG.Wait()
 
 	s.mu.Lock()
 	clear(s.procs)

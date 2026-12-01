@@ -2,12 +2,15 @@ package components
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"whaleisle/internal/testwait"
 )
 
 // No component process, installation, or network access: only private fixture files.
@@ -439,6 +442,9 @@ func TestPureGoGenericCrashSupervisionCapsAndShutdownCancels(t *testing.T) {
 	var mu sync.Mutex
 	var children []*fakeGenericChild
 	var phases []string
+	spawned := make(chan *fakeGenericChild, 4)
+	superviseErrCh := make(chan struct{})
+	var closeSuperviseErr sync.Once
 
 	deps := fastGenericDeps()
 	deps.stateWait = 5 * time.Millisecond
@@ -461,27 +467,23 @@ func TestPureGoGenericCrashSupervisionCapsAndShutdownCancels(t *testing.T) {
 	}
 	deps.spawn = func(genericSpawnSpec) (genericChildHandle, error) {
 		mu.Lock()
-		defer mu.Unlock()
 		c := newFakeGenericChild(500 + len(children))
-		isFirst := len(children) == 0
 		children = append(children, c)
-		go func(ch *fakeGenericChild, first bool) {
-			if first {
-				time.Sleep(25 * time.Millisecond)
-			} else {
-				time.Sleep(8 * time.Millisecond)
-			}
-			ch.exitWith(errors.New("crash"))
-		}(c, isFirst)
+		mu.Unlock()
+		spawned <- c
 		return c, nil
 	}
 
 	svc := newGenericService(userData, GenericOptions{
 		SamplesRoot: samplesRoot,
 		OnProgress: func(_, _ string, p GenericProgress) {
+			ev := p.Op + ":" + p.Phase
 			mu.Lock()
-			phases = append(phases, p.Op+":"+p.Phase)
+			phases = append(phases, ev)
 			mu.Unlock()
+			if ev == "supervise:error" {
+				closeSuperviseErr.Do(func() { close(superviseErrCh) })
+			}
 		},
 	}, deps)
 	t.Cleanup(func() { _ = svc.shutdown() })
@@ -493,23 +495,136 @@ func TestPureGoGenericCrashSupervisionCapsAndShutdownCancels(t *testing.T) {
 		t.Fatal("start failed")
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		rows := svc.list()
-		if len(rows) == 1 && rows[0].State == "error" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Trigger each crash explicitly only after the corresponding spawn is observed,
+	// avoiding wall-clock races against initial start persistence.
+	for attempt := 1; attempt <= 3; attempt++ {
+		var child *fakeGenericChild
+		testwait.Until(t, testwait.Wait{
+			What:   fmt.Sprintf("supervised spawn #%d", attempt),
+			Budget: 2 * time.Second,
+			State: func() string {
+				mu.Lock()
+				defer mu.Unlock()
+				return fmt.Sprintf("spawns=%d phases=%v", len(children), phases)
+			},
+		}, func() bool {
+			select {
+			case child = <-spawned:
+				return true
+			default:
+				return false
+			}
+		})
+		child.exitWith(fmt.Errorf("crash-%d", attempt))
 	}
+
+	// supervise:error is emitted strictly after State="error" and PID=nil are committed.
+	testwait.Until(t, testwait.Wait{
+		What:   "terminal supervise:error progress event",
+		Budget: 2 * time.Second,
+		State: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return fmt.Sprintf("spawns=%d phases=%v rows=%+v", len(children), phases, svc.list())
+		},
+	}, func() bool {
+		select {
+		case <-superviseErrCh:
+			return true
+		default:
+			return false
+		}
+	})
+
 	if row := svc.list()[0]; row.State != "error" || row.PID != 0 {
 		t.Fatalf("expected crash-looping component to hit retry cap and enter error, got %+v", row)
 	}
 	mu.Lock()
 	gotSpawns := len(children)
-	gotSuperviseErr := slices.Contains(phases, "supervise:error")
+	gotPhases := slices.Clone(phases)
 	mu.Unlock()
-	if gotSpawns != 3 || !gotSuperviseErr {
-		t.Fatalf("expected 1 initial + 2 restarts and supervise:error, got spawns=%d phases=%v", gotSpawns, phases)
+	wantPhases := []string{
+		"install:copy", "install:verify", "install:switch", "install:done",
+		"start:spawn", "start:wait", "start:done",
+		"supervise:retry", "supervise:retry", "supervise:error",
+	}
+	if gotSpawns != 3 || !slices.Equal(gotPhases, wantPhases) {
+		t.Fatalf("expected 3 spawns and phases=%v, got spawns=%d phases=%v", wantPhases, gotSpawns, gotPhases)
+	}
+
+	// Verify shutdown cancels a pending restart timer and drains supervision without spawning again.
+	cancelUserData := filepath.Join(root, "user-cancel")
+	var cancelMu sync.Mutex
+	var cancelChildren []*fakeGenericChild
+	cancelSpawned := make(chan *fakeGenericChild, 2)
+	retryCh := make(chan struct{})
+	var closeRetry sync.Once
+
+	cancelDeps := fastGenericDeps()
+	cancelDeps.stateWait = 5 * time.Millisecond
+	cancelDeps.restartBaseWait = 10 * time.Second
+	cancelDeps.maxRestarts = 2
+	cancelDeps.pidAlive = func(pid int) bool {
+		cancelMu.Lock()
+		defer cancelMu.Unlock()
+		for _, c := range cancelChildren {
+			if c.pid == pid {
+				select {
+				case <-c.exited:
+					return false
+				default:
+					return true
+				}
+			}
+		}
+		return false
+	}
+	cancelDeps.spawn = func(genericSpawnSpec) (genericChildHandle, error) {
+		cancelMu.Lock()
+		c := newFakeGenericChild(600 + len(cancelChildren))
+		cancelChildren = append(cancelChildren, c)
+		cancelMu.Unlock()
+		cancelSpawned <- c
+		return c, nil
+	}
+
+	cancelSvc := newGenericService(cancelUserData, GenericOptions{
+		SamplesRoot: samplesRoot,
+		OnProgress: func(_, _ string, p GenericProgress) {
+			if p.Op == "supervise" && p.Phase == "retry" {
+				closeRetry.Do(func() { close(retryCh) })
+			}
+		},
+	}, cancelDeps)
+	if !cancelSvc.install("notes", "").OK {
+		t.Fatal("cancelSvc install failed")
+	}
+	if !cancelSvc.start("notes").OK {
+		t.Fatal("cancelSvc start failed")
+	}
+	first := <-cancelSpawned
+	first.exitWith(errors.New("crash-before-shutdown"))
+
+	testwait.Until(t, testwait.Wait{
+		What:   "supervise:retry before shutdown cancellation",
+		Budget: 2 * time.Second,
+	}, func() bool {
+		select {
+		case <-retryCh:
+			return true
+		default:
+			return false
+		}
+	})
+
+	if err := cancelSvc.shutdown(); err != nil {
+		t.Fatalf("cancelSvc shutdown failed: %v", err)
+	}
+	cancelMu.Lock()
+	cancelSpawns := len(cancelChildren)
+	cancelMu.Unlock()
+	if cancelSpawns != 1 {
+		t.Fatalf("expected shutdown to cancel pending restart, got spawns=%d", cancelSpawns)
 	}
 }
 
