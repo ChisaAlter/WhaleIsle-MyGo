@@ -351,6 +351,7 @@ func (s *Store) RefreshModelCatalog(ctx context.Context) {
 			}
 			changed = changed || !s.modelState.CatalogReady || !reflect.DeepEqual(s.modelOptions, options) || !reflect.DeepEqual(s.modelState.Default, selection) || s.modelState.CatalogWarning != warning
 			s.modelOptions, s.modelState.Default = options, selection
+			s.modelCatalogRaw = cat
 			s.modelState.CatalogReady = true
 			s.modelState.CatalogWarning = warning
 			s.modelState.CatalogWarningFault = warningFault

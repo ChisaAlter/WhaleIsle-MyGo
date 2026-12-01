@@ -222,22 +222,36 @@ func TestPlanRowsAreComplete(t *testing.T) {
 }
 
 func TestSettingsDescribeIsTierB(t *testing.T) {
-	row, ok := Lookup("settings.describe")
-	if !ok {
-		t.Fatal("settings.describe missing from startup.Plan")
-	}
-	if row.Tier != TierB {
-		t.Fatalf("settings.describe tier = %s, want %s", row.Tier, TierB)
+	tierBNames := []string{
+		"model.catalog",
+		"skills",
+		"permission.catalog",
+		"settings.describe",
+		"vision",
+		"settings.referenced_credentials",
+		"settings.provider_discovery",
+		"settings.provider_oauth",
 	}
 	tr, s := newTestScheduler()
 	tr.Begin(1)
 	var ran atomic.Int32
-	s.AfterWorkbench(context.Background(), 1, "settings.describe", func() { ran.Add(1) })
+	for _, name := range tierBNames {
+		row, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("%s missing from startup.Plan", name)
+		}
+		if row.Tier != TierB {
+			t.Fatalf("%s tier = %s, want %s", name, row.Tier, TierB)
+		}
+		s.AfterWorkbench(context.Background(), 1, name, func() { ran.Add(1) })
+	}
 	tr.Reach(1, EventsReady)
-	time.Sleep(25 * time.Millisecond)
-	if ran.Load() != 0 {
-		t.Fatal("settings.describe ran before WorkbenchReady")
+	time.Sleep(30 * time.Millisecond)
+	if got := ran.Load(); got != 0 {
+		t.Fatalf("%d Tier B startup jobs ran before WorkbenchReady", got)
 	}
 	tr.Reach(1, WorkbenchReady)
-	eventually(t, "settings.describe after WorkbenchReady", func() bool { return ran.Load() == 1 })
+	eventually(t, "all Tier B deferred jobs after WorkbenchReady", func() bool {
+		return int(ran.Load()) == len(tierBNames)
+	})
 }

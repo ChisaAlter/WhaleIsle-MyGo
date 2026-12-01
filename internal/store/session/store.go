@@ -507,6 +507,7 @@ type Store struct {
 	messageRatings                       map[string]string
 	feedbackBusyID                       string
 	modelOptions                         []ModelOption
+	modelCatalogRaw                      api.ModelCatalog
 	modelState                           modelSelectionState
 	modelsErr                            error
 	modelsFault                          *state.Fault

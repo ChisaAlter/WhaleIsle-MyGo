@@ -423,7 +423,8 @@ func resolveNpx(node string) (string, error) {
 // childEnv is the parent environment with DSH_HOME / DSH_HARNESS_ROOT set
 // and Electron's node switch removed.
 func childEnv(o LaunchOptions) []string {
-	env := make([]string, 0, len(os.Environ())+4)
+	env := make([]string, 0, len(os.Environ())+5)
+	hasCompileCache := false
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		if o.DesktopDefaults && (strings.EqualFold(key, "DSHD_WHALE_UI_ENABLED") || strings.EqualFold(key, "DSHD_WHALE_UI_HOST") ||
@@ -435,11 +436,23 @@ func childEnv(o LaunchOptions) []string {
 			"DSH_DESKTOP_INSTALL_URL", "DSH_DESKTOP_INSTALL_TOKEN",
 			"DSHD_TASK_CONTROL_TOKEN", "DSHD_PLATFORM_TOKEN", "DSHD_DSHBOT_ENABLED", "DSHD_SCHEDULE_ENABLED":
 			continue
+		case "NODE_COMPILE_CACHE":
+			hasCompileCache = true
 		}
 		env = append(env, kv)
 	}
+	for _, kv := range o.ExtraEnv {
+		key, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(key, "NODE_COMPILE_CACHE") {
+			hasCompileCache = true
+			break
+		}
+	}
 	if o.Home != "" {
 		env = append(env, "DSH_HOME="+o.Home)
+		if !hasCompileCache {
+			env = append(env, "NODE_COMPILE_CACHE="+filepath.Join(o.Home, "node-compile-cache"))
+		}
 	}
 	if root := resolveHarnessRoot(o); root != "" {
 		env = append(env, "DSH_HARNESS_ROOT="+root)

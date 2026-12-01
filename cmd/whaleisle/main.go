@@ -261,101 +261,105 @@ type mainState struct {
 	crashReportGeneration int
 	crashReportPath       string
 
-	sessions                      *session.Store
-	frameViews                    sessionFrameViews
-	agentPresetManager            *session.AgentPresetManager
-	creatorTask                   *session.CreatorTask
-	pluginCreatorTask             *session.CreatorTask
-	productShortcutCloses         []productShortcutClose
-	interactions                  *interaction.Store
-	settings                      *settingsstore.Store
-	settingsEmbeddedSection       settings.SectionID
-	settingsNSFilter              string
-	settingsRevealSecrets         bool
-	settingsDesktopActive         bool
-	settingsAccountActive         bool
-	accountLogin                  accountlogin.Flow
-	accountSignOut                accountlogout.Flow
-	settingsCredentialsActive     bool
-	settingsAboutActive           bool
-	settingsAppearanceActive      bool
-	settingsInterfaceActive       bool
-	settingsConversationActive    bool
-	settingsFeaturesActive        bool
-	settingsModelsActive          bool
-	settingsMCPActive             bool
-	settingsPluginsActive         bool
-	settingsPluginsLastAction     string
-	settingsSkillsActive          bool
-	settingsAgentPresetsActive    bool
-	acpPanel                      acpPanelState
-	settingsModelLabel            string
-	settingsModelSession          string
-	settingsModelDrafts           map[string]string
-	settingsAgentPresetLabel      string
-	agentPresetReader             *session.AgentPresetReader
-	agentPresetReaderSource       *session.Store
-	settingsMCPController         *mcpconfig.Controller
-	settingsProviderProfiles      providerprofiles.Controller
-	settingsReferencedCredentials credentialrefs.Controller
-	settingsProviderDiscovery     providerdiscovery.Controller
-	settingsProviderOAuth         provideroauth.Controller
-	remoteMachines                *remotestore.Store
-	remoteFiles                   *remotestore.Files
-	remoteFileEditor              remoteui.FileEditor
-	remoteMachineEditor           remoteui.MachineEditor
-	remotePhoneDevices            *phonedevices.Store
-	remotePhoneEditor             remoteui.PhoneDeviceEditor
-	sshTunnel                     *sshremote.TunnelSession
-	sshTunnelMsg                  string
-	sshConnectEpoch               uint64
-	sshConnectCancel              context.CancelFunc
-	whaleCatalog                  whaleCatalogState
-	whaleOpening                  bool
-	whaleOpenErr                  string
-	whaleOpenGen                  uint64
-	desktopDraft                  desktopConfigDraft
-	desktopSaveErr                string
-	desktopLastAction             string
-	desktopSaveGen                uint64
-	credsDraft                    credentialsDraft
-	credsSeedLoading              bool
-	credsSeedGen                  uint64
-	credsSaveErr                  string
-	credsLastAction               string
-	credsHarnessNote              string
-	analyticsEnabled              *bool
-	credsShowSecrets              bool
-	usage                         *usagestore.Store
-	accountReturn                 accountReturnState
-	accountStatusNotices          accountStatusNoticeState
-	accountQuotaNotice            accountQuotaNoticeState
-	im                            *imstore.Store
-	schedule                      *schedstore.Store
-	pluginContribCache            pluginContributionsCache
-	scheduleHistoryText           string
-	activePluginViewLabel         string
-	officePreview                 officePreviewState
-	pdfPreviewRequest             uint64
-	mediaPreviewRequest           uint64
-	htmlDocumentRequest           uint64
-	browserController             *browserpreviewui.Controller
-	browserPreviewNavigateErr     string
-	webviewHost                   *desktopwebview.Host
-	settingsOverlayHost           *desktopwebview.Host
-	webviewHostErr                string
-	lastWebViewURL                string
-	lastWebViewOrigin             string
-	pluginViewResumeAfterRestart  bool
-	pluginViewHostGeneration      int
-	filesPaneOpen                 bool // Electron tools → files/diff right dock
-	launcherImport                string
-	launcherImportJournal         []string
-	launcherImportBusy            bool
-	importRecoveryPending         bool
-	launcherImportCancel          context.CancelFunc
-	lifecycleCtx                  context.Context
-	lifecycleCancel               context.CancelFunc
+	sessions                         *session.Store
+	frameViews                       sessionFrameViews
+	agentPresetManager               *session.AgentPresetManager
+	creatorTask                      *session.CreatorTask
+	pluginCreatorTask                *session.CreatorTask
+	productShortcutCloses            []productShortcutClose
+	interactions                     *interaction.Store
+	settings                         *settingsstore.Store
+	settingsEmbeddedSection          settings.SectionID
+	settingsNSFilter                 string
+	settingsRevealSecrets            bool
+	settingsDesktopActive            bool
+	settingsAccountActive            bool
+	accountLogin                     accountlogin.Flow
+	accountSignOut                   accountlogout.Flow
+	settingsCredentialsActive        bool
+	settingsAboutActive              bool
+	settingsAppearanceActive         bool
+	settingsInterfaceActive          bool
+	settingsConversationActive       bool
+	settingsFeaturesActive           bool
+	settingsModelsActive             bool
+	settingsMCPActive                bool
+	settingsPluginsActive            bool
+	settingsPluginsLastAction        string
+	settingsSkillsActive             bool
+	settingsAgentPresetsActive       bool
+	acpPanel                         acpPanelState
+	settingsModelLabel               string
+	settingsModelSession             string
+	settingsModelDrafts              map[string]string
+	settingsAgentPresetLabel         string
+	agentPresetReader                *session.AgentPresetReader
+	agentPresetReaderSource          *session.Store
+	settingsMCPController            *mcpconfig.Controller
+	settingsProviderProfiles         providerprofiles.Controller
+	settingsReferencedCredentials    credentialrefs.Controller
+	settingsProviderDiscovery        providerdiscovery.Controller
+	settingsProviderOAuth            provideroauth.Controller
+	referencedCredsRequestedTicket   uint64
+	providerDiscoveryRequestedTicket uint64
+	providerOAuthAttachSeq           uint64
+	providerOAuthRequestedSeq        uint64
+	remoteMachines                   *remotestore.Store
+	remoteFiles                      *remotestore.Files
+	remoteFileEditor                 remoteui.FileEditor
+	remoteMachineEditor              remoteui.MachineEditor
+	remotePhoneDevices               *phonedevices.Store
+	remotePhoneEditor                remoteui.PhoneDeviceEditor
+	sshTunnel                        *sshremote.TunnelSession
+	sshTunnelMsg                     string
+	sshConnectEpoch                  uint64
+	sshConnectCancel                 context.CancelFunc
+	whaleCatalog                     whaleCatalogState
+	whaleOpening                     bool
+	whaleOpenErr                     string
+	whaleOpenGen                     uint64
+	desktopDraft                     desktopConfigDraft
+	desktopSaveErr                   string
+	desktopLastAction                string
+	desktopSaveGen                   uint64
+	credsDraft                       credentialsDraft
+	credsSeedLoading                 bool
+	credsSeedGen                     uint64
+	credsSaveErr                     string
+	credsLastAction                  string
+	credsHarnessNote                 string
+	analyticsEnabled                 *bool
+	credsShowSecrets                 bool
+	usage                            *usagestore.Store
+	accountReturn                    accountReturnState
+	accountStatusNotices             accountStatusNoticeState
+	accountQuotaNotice               accountQuotaNoticeState
+	im                               *imstore.Store
+	schedule                         *schedstore.Store
+	pluginContribCache               pluginContributionsCache
+	scheduleHistoryText              string
+	activePluginViewLabel            string
+	officePreview                    officePreviewState
+	pdfPreviewRequest                uint64
+	mediaPreviewRequest              uint64
+	htmlDocumentRequest              uint64
+	browserController                *browserpreviewui.Controller
+	browserPreviewNavigateErr        string
+	webviewHost                      *desktopwebview.Host
+	settingsOverlayHost              *desktopwebview.Host
+	webviewHostErr                   string
+	lastWebViewURL                   string
+	lastWebViewOrigin                string
+	pluginViewResumeAfterRestart     bool
+	pluginViewHostGeneration         int
+	filesPaneOpen                    bool // Electron tools → files/diff right dock
+	launcherImport                   string
+	launcherImportJournal            []string
+	launcherImportBusy               bool
+	importRecoveryPending            bool
+	launcherImportCancel             context.CancelFunc
+	lifecycleCtx                     context.Context
+	lifecycleCancel                  context.CancelFunc
 	// startupOrch owns readiness levels and the startup tier plan.
 	startupOrch              startupOrchestration
 	launcherImportCategories map[string]bool
@@ -1600,6 +1604,10 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	s.dshMuxLost = false
 	s.dshBootstrapError = ""
 	s.dshNetworkOffline = false
+	s.referencedCredsRequestedTicket = 0
+	s.providerDiscoveryRequestedTicket = 0
+	s.providerOAuthAttachSeq++
+	s.providerOAuthRequestedSeq = 0
 	s.mu.Unlock()
 	s.replaceMCPControllerLocked()
 	s.settingsProviderProfiles.ResetHost()
@@ -1694,14 +1702,15 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		s.observeWorkbenchReady(startupGen, sessions)
 		s.recordStartupWorkspaceReady(sessions)
 		v := sessions.Published().Value
+		baseline := sessions.WorkbenchBaseline()
 		if !inventoryReleased.Load() {
-			if (v.ClientReady && v.WorkspaceReady && !v.ListLoading) || v.WorkspaceError != nil || v.ListErr != nil {
+			if baseline || v.WorkspaceError != nil || v.ListErr != nil {
 				if s.marketCoordinator().WorkspaceReady(client) {
 					inventoryReleased.Store(true)
 				}
 			}
 		}
-		if v.ClientReady && v.SelectedModel != "" && len(v.ModelLabels) == 0 && v.ModelsErr == nil && !sessions.ModelCatalogPending() {
+		if baseline && v.ClientReady && v.SelectedModel != "" && len(v.ModelLabels) == 0 && v.ModelsErr == nil && !sessions.ModelCatalogPending() {
 			if modelCatalogRetried.CompareAndSwap(false, true) {
 				sessions.RefreshModelCatalog(ctx)
 			}
@@ -1718,8 +1727,6 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	s.bindWorkspacePreferences(sessions, client)
 	chat.SetAttachmentResolver(sessions.CaptureAttachmentRead)
 	setStore.Attach(client, refresh)
-	s.refreshReferencedCredentials()
-	s.refreshProviderDiscovery()
 	usageStore.Attach(client, refresh)
 	usageStore.SetOnCredentialsChanged(func(status string) {
 		handleAccountCredentialsChanged(ctx, sessions, status)
@@ -1728,7 +1735,6 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	imStore.Attach(client, refresh)
 	s.marketCoordinator().AttachHostForWorkspace(client, s.managedMarketProfile(st), refresh)
 	schedStore.Attach(client, refresh)
-	s.tryHydrateViewTabsFromHarness(setStore, &viewTabsHydrated)
 	s.mu.Lock()
 	workspace := ""
 	if s.cfgStore != nil {
@@ -1767,7 +1773,10 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	}
 	s.settingsProviderOAuth.SetBrowser(providerOAuthSystemBrowser{})
 	s.settingsProviderOAuth.Attach(provideroauth.NewRPCHost(client, mux))
-	s.refreshProviderOAuth()
+	s.mu.Lock()
+	s.providerOAuthAttachSeq++
+	s.providerOAuthRequestedSeq = 0
+	s.mu.Unlock()
 	go s.runDSH(ctx, startupGen, client, mux, inter)
 	go sessions.RunNextPromptLoop(ctx)
 	if inter != nil {
@@ -1862,6 +1871,10 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	s.coldHandoffSince = time.Time{}
 	s.dshBootstrapError = ""
 	s.dshNetworkOffline = false
+	s.referencedCredsRequestedTicket = 0
+	s.providerDiscoveryRequestedTicket = 0
+	s.providerOAuthAttachSeq++
+	s.providerOAuthRequestedSeq = 0
 	s.mu.Unlock()
 	lease := s.clearAccountReturnDetached()
 	s.accountSignOut.Bind(nil)
@@ -1952,7 +1965,6 @@ func (s *mainState) runDSH(ctx context.Context, startupGen uint64, client *dsh.C
 						}
 						if sessions != nil {
 							sessions.InitializeDefaultWorkspace(ctx)
-							sessions.InitializeDefaultModel(ctx)
 							sessions.OnEventsReady(eventsOwner)
 							// Tier B for this events generation: after the list baseline.
 							plan.AfterWorkbench(ctx, startupGen, "speech.catalog", func() { sessions.WatchSpeechCatalogForEvents(eventsOwner) })

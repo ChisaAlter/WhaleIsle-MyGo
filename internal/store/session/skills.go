@@ -86,7 +86,7 @@ func (s *Store) RefreshSkills(ctx context.Context) {
 }
 
 func (s *Store) refreshSkillsForOwner(ctx context.Context, expected *workspaceSelectedOwner) {
-	s.refreshSkillCatalogForOwner(ctx, expected)
+	invDone, invSid, invCwd, invStarted := s.refreshSkillCatalogForOwnerWithResult(ctx, expected)
 	s.mu.Lock()
 	if ctx.Err() != nil || (expected != nil && !expected.currentLocked(s)) {
 		s.mu.Unlock()
@@ -101,6 +101,7 @@ func (s *Store) refreshSkillsForOwner(ctx context.Context, expected *workspaceSe
 	if client == nil {
 		return
 	}
+	shareCatalog := invStarted && invSid == sessionID && invCwd == cwd
 	go func() {
 		var out api.SkillListValue
 		var err error
@@ -113,45 +114,58 @@ func (s *Store) refreshSkillsForOwner(ctx context.Context, expected *workspaceSe
 		}
 		opts := flattenSkillList(out)
 		if err != nil || len(opts) == 0 {
-			if expected != nil || ctx.Err() != nil {
-				s.mu.Lock()
-				valid := (expected == nil || expected.currentLocked(s)) && s.skillOptionsScopeCurrentLocked(owner) && ctx.Err() == nil
-				s.mu.Unlock()
-				if !valid {
+			if shareCatalog {
+				res, ok := <-invDone
+				if !ok {
 					return
 				}
-			}
-			scope := api.SkillInventoryScope{}
-			if sessionID != "" {
-				scope.SessionId = &sessionID
-			}
-			if cwd != "" {
-				scope.Cwd = &cwd
-			}
-			var inv api.SkillInventorySnapshot
-			if invErr := client.Call(ctx, "skillInventory/list", map[string]any{"request": scope}, &inv); invErr == nil {
-				opts = flattenSkillInventory(inv)
-				err = nil
-			} else if sessionID != "" || cwd != "" {
-				// Mirror skill_groups.go: when a session is not yet attached (such as
-				// selecting the sidebar Whale assistant before FollowSelected attaches
-				// it), fall back to the global skill inventory instead of surfacing a
-				// transient session/not-found error.
-				s.mu.Lock()
-				valid := (expected == nil || expected.currentLocked(s)) && s.skillOptionsScopeCurrentLocked(owner) && ctx.Err() == nil
-				s.mu.Unlock()
-				if !valid {
-					return
-				}
-				var globalInv api.SkillInventorySnapshot
-				if globalErr := client.Call(ctx, "skillInventory/list", map[string]any{"request": api.SkillInventoryScope{}}, &globalInv); globalErr == nil {
-					opts = flattenSkillInventory(globalInv)
+				if res.err == nil {
+					opts = flattenSkillInventory(res.inv)
 					err = nil
-				} else if err == nil {
-					err = globalErr
+				} else if err == nil || sessionID == "" {
+					err = res.err
 				}
-			} else if err == nil {
-				err = invErr
+			} else {
+				if expected != nil || ctx.Err() != nil {
+					s.mu.Lock()
+					valid := (expected == nil || expected.currentLocked(s)) && s.skillOptionsScopeCurrentLocked(owner) && ctx.Err() == nil
+					s.mu.Unlock()
+					if !valid {
+						return
+					}
+				}
+				scope := api.SkillInventoryScope{}
+				if sessionID != "" {
+					scope.SessionId = &sessionID
+				}
+				if cwd != "" {
+					scope.Cwd = &cwd
+				}
+				var inv api.SkillInventorySnapshot
+				if invErr := client.Call(ctx, "skillInventory/list", map[string]any{"request": scope}, &inv); invErr == nil {
+					opts = flattenSkillInventory(inv)
+					err = nil
+				} else if sessionID != "" || cwd != "" {
+					// Mirror skill_groups.go: when a session is not yet attached (such as
+					// selecting the sidebar Whale assistant before FollowSelected attaches
+					// it), fall back to the global skill inventory instead of surfacing a
+					// transient session/not-found error.
+					s.mu.Lock()
+					valid := (expected == nil || expected.currentLocked(s)) && s.skillOptionsScopeCurrentLocked(owner) && ctx.Err() == nil
+					s.mu.Unlock()
+					if !valid {
+						return
+					}
+					var globalInv api.SkillInventorySnapshot
+					if globalErr := client.Call(ctx, "skillInventory/list", map[string]any{"request": api.SkillInventoryScope{}}, &globalInv); globalErr == nil {
+						opts = flattenSkillInventory(globalInv)
+						err = nil
+					} else if err == nil {
+						err = globalErr
+					}
+				} else if err == nil {
+					err = invErr
+				}
 			}
 		}
 		s.mu.Lock()

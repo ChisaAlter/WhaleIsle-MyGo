@@ -120,6 +120,7 @@ func (s *Store) LoadNativeCommandOptions(ctx context.Context, o NativeCommandOwn
 			s.invalidateViewLocked()
 		}
 		s.modelOptions = newOptions
+		s.modelCatalogRaw = cat
 		s.modelState.Default = selection
 		s.modelState.CatalogReady = true
 		current, known := s.currentModelSelectionLocked()
