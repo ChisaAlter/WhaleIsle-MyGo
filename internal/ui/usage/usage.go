@@ -49,17 +49,14 @@ type Model struct {
 
 // View paints the native usage panel.
 func View(c *ui.Context, m Model) {
-	if !m.Embedded && m.Store == nil {
-		return
-	}
-	var snap usagestore.ViewState
-	if m.Store != nil {
-		snap = m.Store.Snapshot().Value
-	}
 	if m.Embedded {
 		embeddedView(c, m)
 		return
 	}
+	if m.Store == nil {
+		return
+	}
+	snap := m.Store.Published().Value
 	root := ui.Column(c).Key("usage-page").Grow(1).FillWidth().MinHeight(0).MinWidth(0)
 	scroll := ui.Local(root, "scroll", func() *ui.ScrollState { return &ui.ScrollState{} })
 	root.Children(func() {

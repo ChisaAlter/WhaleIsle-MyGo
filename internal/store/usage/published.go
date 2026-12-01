@@ -110,15 +110,21 @@ func (s *Store) views() *state.Version[views] {
 	return s.pub.Load()
 }
 
-// Snapshot returns the current published account view. The same *Version
-// is shared by every reader until a change publishes the next revision;
-// its Value is immutable.
-func (s *Store) Snapshot() *state.Version[ViewState] {
+// Published returns the current immutable published account view. The same
+// *Version is shared by every reader until a change publishes the next
+// revision; callers must treat its Value as read-only.
+func (s *Store) Published() *state.Version[ViewState] {
 	if v := s.statePub.Load(); v != nil {
 		return v
 	}
 	s.views()
 	return s.statePub.Load()
+}
+
+// Snapshot returns the current published account view. View build paths should
+// use Published to make lock-free read-only access explicit.
+func (s *Store) Snapshot() *state.Version[ViewState] {
+	return s.Published()
 }
 
 // Changed closes when the next version of any usage view is published.
