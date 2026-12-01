@@ -2,8 +2,10 @@ package projects
 
 import (
 	"fmt"
+
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
@@ -27,6 +29,8 @@ type ObserverState struct {
 	Cursors              map[string][]string                `json:"-"`
 	CatalogLoaded        map[string]bool                    `json:"-"`
 	CatalogErrors        map[string]string                  `json:"-"`
+	Workbench            WorkbenchState                     `json:"-"`
+	workbenchLayout      WorkbenchLayout                    `json:"-"`
 	ReadingOrder         []string                           `json:"readingOrder,omitempty"`
 	OnLoadCatalog        func(string, int)                  `json:"-"`
 	OnPin, OnReturn      func()                             `json:"-"`
@@ -154,60 +158,124 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 	}
 	root.Children(func() {
 		colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
-		ui.Row(c).FillWidth().MinWidth(0).Padding(10, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, p.Title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(p.CanonicalWorkingDirectory).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
-			if pButton(c, tr("任务材料", "Materials"), m.Busy).Clicked() && m.OnMaterialCollection != nil {
-				m.OnMaterialCollection(p.ID)
+		o.Workbench.ensure(p.ID)
+		if o.Workbench.DrawerWidth <= 0 {
+			o.Workbench.DrawerWidth = WorkbenchDrawerDefaultWidth
+		}
+		width := m.WorkbenchContainerWidth
+		taskCount := len(o.Pages["current"].Items)
+		if taskCount == 0 {
+			taskCount = len(m.RequestPage.Items)
+		}
+		libraryCount := 4 // The standing project materials are reference content.
+		if m.Documents != nil {
+			libraryCount += len(m.Documents.Docs)
+		}
+		layout := ResolveWorkbenchLayout(width, o.Workbench.Pref, HasWorkbenchContent(taskCount, libraryCount), o.Workbench.DrawerWidth)
+		o.workbenchLayout = layout
+		if !layout.Open {
+			ui.Column(c).Fill().MinWidth(0).MinHeight(0).Label(tr("项目上下文视图", "Project context tabs")).Children(func() {
+				ui.Text(c, tr("此项目暂无线程或资料；上下文抽屉已自动收起。", "This Project has no threads or library items yet, so the context drawer is collapsed.")).Padding(16, 12).FontSize(fonttheme.InterfaceSize(13))
+			})
+			return
+		}
+
+		paintDrawer := func() {
+			drawer := ui.Column(c).Key("project-context-drawer:" + p.ID).Fill().MinWidth(0).MinHeight(0).
+				Label(tr("项目上下文抽屉", "Project context drawer"))
+			if layout.Mode == Overlay {
+				drawer.Width(layout.Width).Shrink(0)
+				chrome.GlassSurface(drawer.Radius(design.RadiusXL).Clip(), chrome.Color(colors.Field), chrome.MaterialPanel, design.RadiusXL)
 			}
-			label := tr("固定观察", "Keep observing")
-			action := o.OnPin
-			if o.Pinned {
-				label = tr("返回浮层", "Return to popover")
-				action = o.OnReturn
-			}
-			if pButton(c, label, action == nil || m.Busy).Clicked() {
-				action()
-			}
-			refreshLabel := tr("刷新需求", "Refresh requirements")
-			if coss.Button(c, "↻", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: m.Busy}).Label(refreshLabel).Tooltip(refreshLabel).Clicked() {
-				o.RefreshCatalog()
-			}
-			moreLabel := tr("更多需求", "More requirements")
-			coss.Button(c, "…", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Label(moreLabel).Tooltip(moreLabel).Menu(func(menu *ui.Menu) {
-				for _, kind := range []string{"cancelled", "archived"} {
-					kind := kind
-					name := tr("已取消", "Cancelled")
-					if kind == "archived" {
-						name = tr("已归档", "Archived")
+			drawer.Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Padding(10, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, p.Title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(p.CanonicalWorkingDirectory).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
+					label := tr("固定观察", "Keep observing")
+					action := o.OnPin
+					if o.Pinned {
+						label = tr("返回浮层", "Return to popover")
+						action = o.OnReturn
 					}
-					if menu.Item(fmt.Sprintf("%s · %d", name, o.Pages[kind].Total)).Chosen() {
-						if o.HistoryKind == kind {
-							o.HistoryKind = ""
-						} else {
-							o.HistoryKind = kind
+					if pButton(c, label, action == nil || m.Busy).Clicked() {
+						action()
+					}
+					refreshLabel := tr("刷新需求", "Refresh requirements")
+					if coss.Button(c, "↻", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: m.Busy}).Label(refreshLabel).Tooltip(refreshLabel).Clicked() {
+						o.RefreshCatalog()
+					}
+					moreLabel := tr("更多需求", "More requirements")
+					coss.Button(c, "…", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Label(moreLabel).Tooltip(moreLabel).Menu(func(menu *ui.Menu) {
+						for _, kind := range []string{"cancelled", "archived"} {
+							kind := kind
+							name := tr("已取消", "Cancelled")
+							if kind == "archived" {
+								name = tr("已归档", "Archived")
+							}
+							if menu.Item(fmt.Sprintf("%s · %d", name, o.Pages[kind].Total)).Chosen() {
+								if o.HistoryKind == kind {
+									o.HistoryKind = ""
+								} else {
+									o.HistoryKind = kind
+								}
+							}
 						}
-					}
+					})
+				})
+				tabIndex := int(o.Workbench.Tab)
+				var segmented ui.Element
+				ui.Box(c).FillWidth().Padding(0, 12, 8, 12).Children(func() {
+					segmented = coss.SegmentedControl(c, &tabIndex, []string{tr("线程", "Threads"), tr("资料", "Library"), tr("记忆", "Memory")}, coss.SegmentedOptions{
+						Size:  coss.SegmentedSM,
+						Label: tr("项目上下文视图", "Project context tabs"),
+						Key:   "project-context-tabs",
+					}).FillWidth()
+				})
+				if segmented.Changed() && tabIndex >= int(DrawerThreads) && tabIndex <= int(DrawerMemory) {
+					o.Workbench.Tab = DrawerTab(tabIndex)
+				}
+				switch o.Workbench.Tab {
+				case DrawerLibrary:
+					ui.Column(c).Key("project-library-panel").Fill().MinWidth(0).MinHeight(0).Label(tr("资料面板", "Library panel")).Children(func() {
+						workbenchLibraryView(c, m, o, p)
+					})
+				case DrawerMemory:
+					ui.Column(c).Key("project-memory-panel").Fill().MinWidth(0).MinHeight(0).Label(tr("记忆面板", "Memory panel")).Children(func() {
+						workbenchMemoryView(c, m, o, p)
+					})
+				default:
+					ui.Column(c).Key("project-threads-panel").Fill().MinWidth(0).MinHeight(0).Label(tr("线程面板", "Threads panel")).Children(func() {
+						if reason := m.ProjectDirectoryReasons[p.ID]; reason == "missing" || reason == "not-directory" {
+							ui.Column(c).FillWidth().MinWidth(0).Padding(0, design.Sp(3), 0, design.Sp(3)).Children(func() {
+								widgets.Alert(c, widgets.AlertOptions{ID: "project-directory/" + p.ID, Message: directoryRefusalText(reason), Detail: p.CanonicalWorkingDirectory})
+							})
+						}
+						track := ui.Local(root, "requirements-scroll", func() teamSurfaceScroll { return teamSurfaceScroll{} })
+						if track.track.Y != track.applied {
+							o.Scroll.Y = track.track.Y
+						}
+						track.track.Y, track.applied = o.Scroll.Y, o.Scroll.Y
+						ui.Scroll(c.Key("requirements-reading")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).TrackScroll(&track.track).Children(func() {
+							ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(0, 12, 12, 12).Children(func() { observerRequests(c, m, o, p) })
+						})
+					})
+				}
+				if m.Error != "" {
+					widgets.Alert(c, widgets.AlertOptions{ID: "project-requirements/" + o.ProjectID, Message: m.Error,
+						Action: tr("重试", "Retry"), OnAction: func() { o.RefreshCatalog() }})
 				}
 			})
-		})
-		if reason := m.ProjectDirectoryReasons[p.ID]; reason == "missing" || reason == "not-directory" {
-			ui.Column(c).FillWidth().MinWidth(0).Padding(0, design.Sp(3), 0, design.Sp(3)).Children(func() {
-				widgets.Alert(c, widgets.AlertOptions{ID: "project-directory/" + p.ID, Message: directoryRefusalText(reason), Detail: p.CanonicalWorkingDirectory})
+			if layout.Mode == Overlay {
+				drawer.Margin(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))
+			}
+		}
+		if layout.Mode == Overlay {
+			ui.Row(c).Key("project-context-overlay-host").Fill().MinWidth(0).MinHeight(0).Justify(ui.End).Label(tr("项目上下文浮层宿主", "Project context overlay host")).Children(func() {
+				paintDrawer()
 			})
+		} else {
+			paintDrawer()
 		}
-		track := ui.Local(root, "requirements-scroll", func() teamSurfaceScroll { return teamSurfaceScroll{} })
-		if track.track.Y != track.applied {
-			o.Scroll.Y = track.track.Y
-		}
-		track.track.Y, track.applied = o.Scroll.Y, o.Scroll.Y
-		ui.Scroll(c.Key("requirements-reading")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).TrackScroll(&track.track).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(0, 12, 12, 12).Children(func() { observerRequests(c, m, o, p) })
-		})
-		if m.Error != "" {
-			widgets.Alert(c, widgets.AlertOptions{ID: "project-requirements/" + o.ProjectID, Message: m.Error,
-				Action: tr("重试", "Retry"), OnAction: func() { o.RefreshCatalog() }})
-		}
-		_ = colors
+
 	})
 	hasChild := overlay.Historical != nil || overlay.AssetDiff != nil || overlay.Detail != nil || overlay.Documents != nil || overlay.Deliveries != nil || overlay.Reports != nil || overlay.Material != nil || overlay.Activity != nil || overlay.RequestCard != nil
 	if !hasChild {

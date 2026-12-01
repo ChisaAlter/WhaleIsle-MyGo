@@ -146,6 +146,10 @@ func workspaceProjectRequirements(c *ui.Context, m Model) {
 		model = model.ObserverModel(o)
 	}
 	model = requestNavigationModel(m, model)
+	model.WorkbenchContainerWidth = m.ViewportW
+	if model.WorkbenchContainerWidth == 0 {
+		model.WorkbenchContainerWidth, _ = viewportDIP(c)
+	}
 	projects.ObserverView(c, model, o)
 }
 func projectObserverHeader(c *ui.Context, m Model) {
@@ -241,6 +245,10 @@ func projectObserverHeader(c *ui.Context, m Model) {
 						model = model.ObserverModel(o)
 					}
 					model = requestNavigationModel(m, model)
+					model.WorkbenchContainerWidth = m.ViewportW
+					if model.WorkbenchContainerWidth == 0 {
+						model.WorkbenchContainerWidth, _ = viewportDIP(c)
+					}
 					projects.ObserverView(c, model, o)
 				})
 				if panel.OverlayShortcut(0, ui.KeyEscape) {

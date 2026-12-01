@@ -204,6 +204,7 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 					})
 				})
 				if open.Clicked() {
+					o.Workbench.SelectThread(o.workbenchLayout)
 					setMode("card")
 				}
 				taskCardMenu(c, m, p, card, queue)
