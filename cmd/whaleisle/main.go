@@ -32,6 +32,7 @@ import (
 	launcherctl "whaleisle/internal/app/launcher"
 	marketctl "whaleisle/internal/app/market"
 	projectctl "whaleisle/internal/app/project"
+	skillsctl "whaleisle/internal/app/skills"
 	"whaleisle/internal/app/startup"
 	"whaleisle/internal/app/updater"
 	"whaleisle/internal/config"
@@ -140,6 +141,7 @@ type mainState struct {
 	assistantCtl                *assistantctl.Service
 	projectCtl                  *projectctl.Manager
 	dirPickerCtl                *dirpicker.Controller
+	skillsCtl                   *skillsctl.Controller
 	media                       *nativeMedia
 	mediaPaused                 bool
 	customPanels                customPanelState
@@ -260,132 +262,111 @@ type mainState struct {
 	crashReportGeneration int
 	crashReportPath       string
 
-	sessions                                *session.Store
-	frameViews                              sessionFrameViews
-	agentPresetManager                      *session.AgentPresetManager
-	creatorTask                             *session.CreatorTask
-	pluginCreatorTask                       *session.CreatorTask
-	productShortcutCloses                   []productShortcutClose
-	interactions                            *interaction.Store
-	settings                                *settingsstore.Store
-	settingsOpen                            bool
-	settingsEmbeddedSection                 settings.SectionID
-	settingsNSFilter                        string
-	settingsRevealSecrets                   bool
-	settingsDesktopActive                   bool
-	settingsAccountActive                   bool
-	accountLogin                            accountlogin.Flow
-	accountSignOut                          accountlogout.Flow
-	settingsCredentialsActive               bool
-	settingsAboutActive                     bool
-	settingsAppearanceActive                bool
-	settingsInterfaceActive                 bool
-	settingsConversationActive              bool
-	settingsFeaturesActive                  bool
-	settingsModelsActive                    bool
-	settingsMCPActive                       bool
-	settingsPluginsActive                   bool
-	settingsPluginsLastAction               string
-	settingsSkillsActive                    bool
-	settingsSkillRoot                       string
-	settingsSkillHubTarget                  session.SkillTarget
-	settingsSkillHubQuery                   string
-	settingsSkillHubHits                    []settings.SkillHubHit
-	settingsSkillCreate                     settingsSkillCreateState
-	settingsSkillHub                        settingsSkillHubState
-	settingsSkillsLastAction                string
-	settingsSkillsDetail                    string
-	settingsSkillEditSession                string
-	settingsSkillInspectVersion             uint64
-	settingsSkillEditGroups                 []string
-	settingsSkillEditWhen                   string
-	settingsSkillEditTarget                 session.SkillEditTarget
-	settingsSkillEditorSaving               bool
-	settingsSkillQuery, settingsSkillSource string
-	settingsSkillEditName                   string
-	settingsSkillEditDesc                   string
-	settingsSkillEditContent                string
-	settingsSkillEditModel                  bool
-	settingsSkillEditUser                   bool
-	settingsSkillEditWritable               bool
-	settingsAgentPresetsActive              bool
-	acpPanel                                acpPanelState
-	settingsModelLabel                      string
-	settingsModelSession                    string
-	settingsModelDrafts                     map[string]string
-	settingsAgentPresetLabel                string
-	agentPresetReader                       *session.AgentPresetReader
-	agentPresetReaderSource                 *session.Store
-	settingsMCPController                   *mcpconfig.Controller
-	settingsProviderProfiles                providerprofiles.Controller
-	settingsReferencedCredentials           credentialrefs.Controller
-	settingsProviderDiscovery               providerdiscovery.Controller
-	settingsProviderOAuth                   provideroauth.Controller
-	remoteMachines                          *remotestore.Store
-	remoteFiles                             *remotestore.Files
-	remoteFileEditor                        remoteui.FileEditor
-	remoteMachineEditor                     remoteui.MachineEditor
-	remotePhoneDevices                      *phonedevices.Store
-	remotePhoneEditor                       remoteui.PhoneDeviceEditor
-	sshTunnel                               *sshremote.TunnelSession
-	sshTunnelMsg                            string
-	sshConnectEpoch                         uint64
-	sshConnectCancel                        context.CancelFunc
-	whaleCatalog                            whaleCatalogState
-	whaleOpening                            bool
-	whaleOpenErr                            string
-	whaleOpenGen                            uint64
-	desktopDraft                            desktopConfigDraft
-	desktopSaveErr                          string
-	desktopLastAction                       string
-	desktopSaveGen                          uint64
-	credsDraft                              credentialsDraft
-	credsSeedLoading                        bool
-	credsSeedGen                            uint64
-	credsSaveErr                            string
-	credsLastAction                         string
-	credsHarnessNote                        string
-	analyticsEnabled                        *bool
-	credsShowSecrets                        bool
-	usage                                   *usagestore.Store
-	accountReturn                           accountReturnState
-	accountStatusNotices                    accountStatusNoticeState
-	accountQuotaNotice                      accountQuotaNoticeState
-	im                                      *imstore.Store
-	schedule                                *schedstore.Store
-	usageOpen                               bool
-	imOpen                                  bool
-	marketOpen                              bool
-	marketManager                           bool
-	pluginContribCache                      pluginContributionsCache
-	scheduleOpen                            bool
-	scheduleHistoryText                     string
-	remoteOpen                              bool
-	webviewOpen                             bool
-	activePluginViewLabel                   string
-	browserPreviewOpen                      bool
-	officePreview                           officePreviewState
-	pdfPreviewRequest                       uint64
-	mediaPreviewRequest                     uint64
-	htmlDocumentRequest                     uint64
-	browserController                       *browserpreviewui.Controller
-	browserPreviewNavigateErr               string
-	webviewHost                             *desktopwebview.Host
-	settingsOverlayHost                     *desktopwebview.Host
-	webviewHostErr                          string
-	lastWebViewURL                          string
-	lastWebViewOrigin                       string
-	pluginViewResumeAfterRestart            bool
-	pluginViewHostGeneration                int
-	maintenanceOpen                         bool
-	filesPaneOpen                           bool // Electron tools → files/diff right dock
-	launcherImport                          string
-	launcherImportJournal                   []string
-	launcherImportBusy                      bool
-	importRecoveryPending                   bool
-	launcherImportCancel                    context.CancelFunc
-	lifecycleCtx                            context.Context
-	lifecycleCancel                         context.CancelFunc
+	sessions                      *session.Store
+	frameViews                    sessionFrameViews
+	agentPresetManager            *session.AgentPresetManager
+	creatorTask                   *session.CreatorTask
+	pluginCreatorTask             *session.CreatorTask
+	productShortcutCloses         []productShortcutClose
+	interactions                  *interaction.Store
+	settings                      *settingsstore.Store
+	settingsOpen                  bool
+	settingsEmbeddedSection       settings.SectionID
+	settingsNSFilter              string
+	settingsRevealSecrets         bool
+	settingsDesktopActive         bool
+	settingsAccountActive         bool
+	accountLogin                  accountlogin.Flow
+	accountSignOut                accountlogout.Flow
+	settingsCredentialsActive     bool
+	settingsAboutActive           bool
+	settingsAppearanceActive      bool
+	settingsInterfaceActive       bool
+	settingsConversationActive    bool
+	settingsFeaturesActive        bool
+	settingsModelsActive          bool
+	settingsMCPActive             bool
+	settingsPluginsActive         bool
+	settingsPluginsLastAction     string
+	settingsSkillsActive          bool
+	settingsAgentPresetsActive    bool
+	acpPanel                      acpPanelState
+	settingsModelLabel            string
+	settingsModelSession          string
+	settingsModelDrafts           map[string]string
+	settingsAgentPresetLabel      string
+	agentPresetReader             *session.AgentPresetReader
+	agentPresetReaderSource       *session.Store
+	settingsMCPController         *mcpconfig.Controller
+	settingsProviderProfiles      providerprofiles.Controller
+	settingsReferencedCredentials credentialrefs.Controller
+	settingsProviderDiscovery     providerdiscovery.Controller
+	settingsProviderOAuth         provideroauth.Controller
+	remoteMachines                *remotestore.Store
+	remoteFiles                   *remotestore.Files
+	remoteFileEditor              remoteui.FileEditor
+	remoteMachineEditor           remoteui.MachineEditor
+	remotePhoneDevices            *phonedevices.Store
+	remotePhoneEditor             remoteui.PhoneDeviceEditor
+	sshTunnel                     *sshremote.TunnelSession
+	sshTunnelMsg                  string
+	sshConnectEpoch               uint64
+	sshConnectCancel              context.CancelFunc
+	whaleCatalog                  whaleCatalogState
+	whaleOpening                  bool
+	whaleOpenErr                  string
+	whaleOpenGen                  uint64
+	desktopDraft                  desktopConfigDraft
+	desktopSaveErr                string
+	desktopLastAction             string
+	desktopSaveGen                uint64
+	credsDraft                    credentialsDraft
+	credsSeedLoading              bool
+	credsSeedGen                  uint64
+	credsSaveErr                  string
+	credsLastAction               string
+	credsHarnessNote              string
+	analyticsEnabled              *bool
+	credsShowSecrets              bool
+	usage                         *usagestore.Store
+	accountReturn                 accountReturnState
+	accountStatusNotices          accountStatusNoticeState
+	accountQuotaNotice            accountQuotaNoticeState
+	im                            *imstore.Store
+	schedule                      *schedstore.Store
+	usageOpen                     bool
+	imOpen                        bool
+	marketOpen                    bool
+	marketManager                 bool
+	pluginContribCache            pluginContributionsCache
+	scheduleOpen                  bool
+	scheduleHistoryText           string
+	remoteOpen                    bool
+	webviewOpen                   bool
+	activePluginViewLabel         string
+	browserPreviewOpen            bool
+	officePreview                 officePreviewState
+	pdfPreviewRequest             uint64
+	mediaPreviewRequest           uint64
+	htmlDocumentRequest           uint64
+	browserController             *browserpreviewui.Controller
+	browserPreviewNavigateErr     string
+	webviewHost                   *desktopwebview.Host
+	settingsOverlayHost           *desktopwebview.Host
+	webviewHostErr                string
+	lastWebViewURL                string
+	lastWebViewOrigin             string
+	pluginViewResumeAfterRestart  bool
+	pluginViewHostGeneration      int
+	maintenanceOpen               bool
+	filesPaneOpen                 bool // Electron tools → files/diff right dock
+	launcherImport                string
+	launcherImportJournal         []string
+	launcherImportBusy            bool
+	importRecoveryPending         bool
+	launcherImportCancel          context.CancelFunc
+	lifecycleCtx                  context.Context
+	lifecycleCancel               context.CancelFunc
 	// startupOrch owns readiness levels and the startup tier plan.
 	startupOrch              startupOrchestration
 	launcherImportCategories map[string]bool
@@ -1878,9 +1859,8 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 		s.acpPanel.cancel()
 	}
 	s.acpPanel = acpPanelState{generation: s.acpPanel.generation + 1}
-	s.invalidateSettingsSkillCreateLocked()
-	s.invalidateSettingsSkillHubLocked()
 	s.mu.Unlock()
+	s.skillsController().StopDSH()
 	s.projectManager().Suspend()
 	if s.remoteFiles != nil {
 		s.remoteFiles.Bind(nil, "", nil)
@@ -4494,98 +4474,17 @@ func mainView(c *ui.Context) {
 				}
 				skillsSection := &settings.SkillsAccess{}
 				if skillsActive && !embeddedActive {
-					skillRows := make([]settings.SkillRow, 0, len(sessSnap.SkillCatalog.Skills))
-					for _, sk := range sessSnap.SkillCatalog.Skills {
-						skillRows = append(skillRows, settings.SkillRow{
-							Name:   sk.Name,
-							Source: sk.Source, Path: skillPathValue(sk.Path), Directory: skillPathValue(sk.Directory),
-							Description:    sk.Description,
-							WhenToUse:      skillPathValue(sk.WhenToUse),
-							ModelInvocable: sk.ModelInvocable,
-							Groups:         sk.Groups, Writable: sk.Writable, UserInvocable: sk.UserInvocable, Error: sessSnap.SkillCatalog.Errors[sk.Name],
-						})
-					}
-					removal := session.SkillRemovalReview{}
-					projectCwd := ""
-					if sessions != nil {
-						removal = sessions.SkillRemovalReview()
-						if target, err := sessions.SkillInventoryTarget(session.SkillRootUser); err == nil {
-							projectCwd = target.Cwd
-						}
-					}
-					skillsSection = &settings.SkillsAccess{
-						Create:       state.settingsSkillCreateAccess(),
-						Hub:          state.settingsSkillHubAccess(),
-						OnOpenCreate: state.openSettingsSkillCreate,
-						Skills:       skillRows,
-						Query:        &state.settingsSkillQuery, SourceFilter: &state.settingsSkillSource,
-						RemovalID: removal.ID, RemovalLabel: removal.Label, RemovalMessage: removal.Message, RemovalReady: removal.Ready, RemovalBusy: removal.Busy,
-						OnCancelRemoval: func() {
-							if sessions != nil {
-								sessions.CancelSkillRemoval(removal.ID)
-							}
-						},
-						OnConfirmRemoval: func() {
-							if sessions != nil {
-								go sessions.ConfirmSkillRemoval(context.Background(), removal.ID)
-							}
-						},
-						OnOpenDirectory: func(name string) {
-							if sessions != nil {
-								ticket, err := sessions.CaptureSkillDirectory(name)
-								if err != nil {
-									sessions.SetLastAction(errcopy.Sentence(err))
-									return
-								}
-								go sessions.OpenCapturedSkillDirectory(context.Background(), ticket)
-							}
-						},
-						SessionID:  sessSnap.SelectedID,
-						Err:        sessSnap.SkillCatalog.Err,
-						Notice:     sessSnap.SkillCatalog.Notice,
-						Busy:       sessSnap.SkillCatalog.Busy || state.settingsSkillEditorSaving,
-						LastAction: joinNonEmptyLines(state.settingsSkillsLastAction, settingsSkillsSessionAction(sessSnap.LastAction), sessSnap.SkillCatalog.Action),
-						EditGroups: &state.settingsSkillEditGroups,
-						OnSetVisibleGroupInvocable: func(rows []settings.SkillRow, enabled bool) {
-							state.setVisibleSkillGroupInvocation(sessions, sessSnap.SkillCatalog, rows, enabled)
-						},
-						CreateName:         &state.skillCreateName,
-						DetailPreview:      state.settingsSkillsDetail,
-						EditName:           state.settingsSkillEditName,
-						EditDesc:           &state.settingsSkillEditDesc,
-						EditContent:        &state.settingsSkillEditContent,
-						EditWritable:       state.settingsSkillEditWritable,
-						EditWhenToUse:      &state.settingsSkillEditWhen,
-						EditModelInvocable: &state.settingsSkillEditModel,
-						EditUserInvocable:  &state.settingsSkillEditUser,
-						EditCanSave:        sessions != nil && sessions.SkillEditorCurrent(state.settingsSkillEditTarget),
-						OnCancelEdit:       state.cancelSettingsSkillEdit,
-						OnReloadEdit:       state.reloadSettingsSkillEdit,
-						OnSaveUpdate:       state.saveSettingsSkillEdit,
-						OnCreate: func(name string) {
-							if sessions != nil {
-								sessions.CreateSkillInventory(context.Background(), name, name, "", state.settingsSkillRoot)
-							}
-						},
-						OnDelete: func(name string) {
-							if sessions != nil {
-								sessions.DeleteSkillInventory(context.Background(), name)
-							}
-						},
-						OnInspect:    state.inspectSettingsSkill,
-						TargetRoot:   state.settingsSkillRoot,
-						ProjectCwd:   projectCwd,
-						OnSelectRoot: state.selectSettingsSkillHubRoot,
-						HubQuery:     &state.settingsSkillHubQuery,
-						HubHits:      append([]settings.SkillHubHit(nil), state.settingsSkillHubHits...),
+					skillsSection = state.skillsController().Access(skillsctl.AccessInput{
+						Sessions:      sessions,
+						Snapshot:      sessSnap,
+						CreateName:    &state.skillCreateName,
+						SessionAction: settingsSkillsSessionAction(sessSnap.LastAction),
 						OnRefresh: func() {
 							if sessions != nil {
 								state.settingsTabMarkRefreshed("skills", settingsTabOwner{gen: st.Generation, ref: sessions, scope: sessions.SelectedSessionID()})
 								sessions.RefreshSkills(state.lifecycleContext())
 							}
 						},
-						OnSearchHub:  state.searchSettingsSkillHub,
-						OnInstallHub: state.requestSettingsSkillHubInstall,
 						OnInsert: func(name string) {
 							name = strings.TrimSpace(name)
 							if name == "" {
@@ -4606,12 +4505,7 @@ func mainView(c *ui.Context) {
 							state.setMainRouteLocked(routeConversation)
 							state.mu.Unlock()
 						},
-						OnSetModelInvocable: func(name string, modelInvocable bool) {
-							if sessions != nil {
-								sessions.SetCatalogSkillInvocation(state.lifecycleContext(), name, modelInvocable)
-							}
-						},
-					}
+					})
 				}
 				agentPresetsSection := &settings.AgentPresetsAccess{}
 				if agentPresetsActive && !embeddedActive {
