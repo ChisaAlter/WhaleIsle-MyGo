@@ -10,8 +10,10 @@ import (
 
 // DetailRunner owns the background RPC lifecycles of one mounted task detail
 // editor: delivery history paging, task edits and task deletions. Retiring a
-// detail or switching tabs cancels the in-flight context via LeaseOwner and
-// drops completions from retired leases or superseded Host connections.
+// detail cancels in-flight read-only history contexts via LeaseOwner and drops
+// detail-scoped completions from retired leases or superseded Host connections,
+// while letting in-flight Host write RPCs and their post-write refresh settle
+// under Store's connection lease so app-wide notices stay accurate.
 type DetailRunner struct {
 	history state.LeaseOwner
 	actions state.LeaseOwner
@@ -55,8 +57,10 @@ func (r *DetailRunner) LoadDeliveryHistory(store *Store, row Entry, before strin
 }
 
 // UpdateTask runs Store.Update in the background under a renewed action lease
-// and reports the settled published ViewState when both the lease and Host
-// connection epoch remain current.
+// for detail-callback ownership and reports the settled published ViewState
+// when both the lease and Host connection epoch remain current. Store's own
+// connection lease governs the in-flight write RPC and post-write refresh so
+// closing the detail never aborts a committed edit.
 func (r *DetailRunner) UpdateTask(store *Store, row Entry, title, prompt *string, change json.RawMessage, onDone func(snap ViewState, err error)) {
 	if store == nil {
 		return
@@ -64,7 +68,7 @@ func (r *DetailRunner) UpdateTask(store *Store, row Entry, title, prompt *string
 	startEpoch := store.Published().Value.ConnectionEpoch
 	lease := r.actions.Renew(context.Background())
 	go func() {
-		err := store.Update(lease.Context(), row, title, prompt, change)
+		err := store.Update(context.Background(), row, title, prompt, change)
 		snap := store.Published().Value
 		if !lease.Valid() || snap.ConnectionEpoch != startEpoch {
 			return
@@ -76,8 +80,10 @@ func (r *DetailRunner) UpdateTask(store *Store, row Entry, title, prompt *string
 }
 
 // DeleteTask runs Store.DeleteEntry in the background under a renewed action
-// lease and reports the settled published ViewState when both the lease and
-// Host connection epoch remain current.
+// lease for detail-callback ownership and reports the settled published
+// ViewState when both the lease and Host connection epoch remain current.
+// Store's own connection lease governs the in-flight delete RPC and post-write
+// refresh so closing the detail never triggers a spurious failed deletion notice.
 func (r *DetailRunner) DeleteTask(store *Store, row Entry, onDone func(snap ViewState, err error)) {
 	if store == nil {
 		return
@@ -85,7 +91,7 @@ func (r *DetailRunner) DeleteTask(store *Store, row Entry, onDone func(snap View
 	startEpoch := store.Published().Value.ConnectionEpoch
 	lease := r.actions.Renew(context.Background())
 	go func() {
-		err := store.DeleteEntry(lease.Context(), row)
+		err := store.DeleteEntry(context.Background(), row)
 		snap := store.Published().Value
 		if !lease.Valid() || snap.ConnectionEpoch != startEpoch {
 			return

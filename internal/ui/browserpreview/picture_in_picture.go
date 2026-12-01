@@ -78,6 +78,12 @@ func (b *Controller) openPictureInPicture(t *Tab) {
 	w.ShowInactive()
 	b.update()
 	p.host.StartPictureInPicture(p.ctx, p.epoch, 250*time.Millisecond, func(img image.Image, err error, done func()) {
+		var bitmap *ui.Bitmap
+		if err == nil && img != nil {
+			// Build the premultiplied bitmap on the background worker so the UI
+			// thread only swaps the pointer at up to 4 Hz.
+			bitmap = ui.NewBitmap(img)
+		}
 		p.win.Update(func() {
 			defer done()
 			if !b.pictureInPictureCurrent(p) {
@@ -98,7 +104,7 @@ func (b *Controller) openPictureInPicture(t *Tab) {
 				}
 				return
 			}
-			p.bitmap = ui.NewBitmap(img)
+			p.bitmap = bitmap
 			p.status = ""
 		})
 	})

@@ -6,12 +6,20 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestSaveAndRemoveBrowserScreenshotArtifact(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("LOCALAPPDATA", cache)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("HOME", cache)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if path, err := SaveBrowserScreenshot(ctx, []byte("png")); err != context.Canceled || path != "" {
@@ -28,6 +36,10 @@ func TestSaveAndRemoveBrowserScreenshotArtifact(t *testing.T) {
 		t.Fatalf("SaveBrowserScreenshot: %v", err)
 	}
 	t.Cleanup(func() { RemoveBrowserArtifact(path) })
+	rel, err := filepath.Rel(cache, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		t.Fatalf("screenshot path %q escaped isolated cache root %q (rel=%q, err=%v)", path, cache, rel, err)
+	}
 	if !RegularFileExists(path) {
 		t.Fatalf("expected saved screenshot to exist at %q", path)
 	}
@@ -63,43 +75,72 @@ func TestDecodePictureInPictureFrameScalesLargeFramesAndRejectsOversized(t *test
 }
 
 func TestReclaimTimerAndStartDocumentRead(t *testing.T) {
-	var fired atomic.Int32
-	timer := ScheduleReclaim(30*time.Millisecond, func() { fired.Add(1) })
-	timer.Stop()
-	time.Sleep(60 * time.Millisecond)
-	if fired.Load() != 0 {
-		t.Fatal("stopped ReclaimTimer fired")
-	}
-
-	done := make(chan int, 1)
-	StartDocumentRead(context.Background(), func(context.Context) int { return 42 }, nil, func(v int) {
-		done <- v
+	t.Run("stopped-reclaim-timer-never-fires", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var fired atomic.Int32
+			timer := ScheduleReclaim(30*time.Millisecond, func() { fired.Add(1) })
+			timer.Stop()
+			time.Sleep(60 * time.Millisecond)
+			synctest.Wait()
+			if got := fired.Load(); got != 0 {
+				t.Fatalf("stopped ReclaimTimer fired %d times, want 0", got)
+			}
+		})
 	})
-	select {
-	case v := <-done:
-		if v != 42 {
-			t.Fatalf("got %d, want 42", v)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("StartDocumentRead timed out")
-	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	canceled := make(chan int, 1)
-	StartDocumentRead(ctx, func(context.Context) int {
-		cancel()
-		return 99
-	}, func(v int) {
-		canceled <- v
-	}, func(int) {
-		t.Error("onDone called for cancelled document read")
+	t.Run("armed-reclaim-timer-fires-once-at-ttl", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var fired atomic.Int32
+			timer := ScheduleReclaim(30*time.Millisecond, func() { fired.Add(1) })
+			defer timer.Stop()
+			time.Sleep(29 * time.Millisecond)
+			synctest.Wait()
+			if got := fired.Load(); got != 0 {
+				t.Fatalf("ReclaimTimer fired early: %d", got)
+			}
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			if got := fired.Load(); got != 1 {
+				t.Fatalf("ReclaimTimer fired %d times at TTL, want 1", got)
+			}
+		})
 	})
-	select {
-	case v := <-canceled:
-		if v != 99 {
-			t.Fatalf("canceled value = %d, want 99", v)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("StartDocumentRead cancellation timed out")
-	}
+
+	t.Run("start-document-read-delivers-and-cancels", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan int, 1)
+			StartDocumentRead(context.Background(), func(context.Context) int { return 42 }, nil, func(v int) {
+				done <- v
+			})
+			synctest.Wait()
+			select {
+			case v := <-done:
+				if v != 42 {
+					t.Fatalf("got %d, want 42", v)
+				}
+			default:
+				t.Fatal("StartDocumentRead did not deliver result")
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			canceled := make(chan int, 1)
+			StartDocumentRead(ctx, func(context.Context) int {
+				cancel()
+				return 99
+			}, func(v int) {
+				canceled <- v
+			}, func(int) {
+				t.Error("onDone called for cancelled document read")
+			})
+			synctest.Wait()
+			select {
+			case v := <-canceled:
+				if v != 99 {
+					t.Fatalf("canceled value = %d, want 99", v)
+				}
+			default:
+				t.Fatal("StartDocumentRead did not invoke onCanceled")
+			}
+		})
+	})
 }
