@@ -107,7 +107,7 @@ func paintTableFormulaBar(c *ui.Context, tab *FileTab) {
 	}
 	cell := tableCellAt(page, tab.tableCell)
 	formula := tableFormulaText(cell)
-	ui.Row(c).Gap(6).Padding(4, 12).FillWidth().Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Padding(design.Sp(1), design.Sp(3)).FillWidth().Children(func() {
 		ui.Text(c, tab.tableCell+" · fx").Width(82)
 		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 			coss.Input(c, &formula, coss.InputOptions{
@@ -120,7 +120,7 @@ func paintTableFormulaBar(c *ui.Context, tab *FileTab) {
 			mygo.Clipboard.WriteText(formula)
 		}
 	})
-	ui.Row(c).Wrap().Gap(6).Padding(0, 12, 4, 12).Children(func() {
+	ui.Row(c).Wrap().Gap(design.Sp(1.5)).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3)).Children(func() {
 		format := cell.NumberFormat
 		if format == "" {
 			format = label("未提供", "not provided")

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets/markdown"
 )
@@ -184,7 +185,7 @@ func (t *FileTab) sourceVersionFor(text string) uint64 {
 func paintSourceArea(c *ui.Context, m Model, path string, text *string, readOnly bool, key string, fg, muted ui.Color) {
 	// FilePreview.module.css .body: the preview content inset is 12/16/16
 	// around the textarea, so the source column carries the same padding.
-	ui.Column(c).Key(path+"/"+key).Fill().MinHeight(0).MinWidth(0).Padding(12, 16, 16, 16).Children(func() {
+	ui.Column(c).Key(path+"/"+key).Fill().MinHeight(0).MinWidth(0).Padding(design.Sp(3), design.Sp(4), design.Sp(4), design.Sp(4)).Children(func() {
 		t := selectedTab(m)
 		if readOnly && shouldVirtualizeReadOnlyPreview(t, *text) {
 			paintVirtualizedReadOnlySource(c, m, path, *text, t, key, fg, muted)

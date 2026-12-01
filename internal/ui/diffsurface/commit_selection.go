@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -253,7 +254,7 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 	w := m.Workbench
 	s := w.commitState()
 	ui.Text(c, word("勾选文件将提交其已保存的完整工作副本（含该文件未暂存修改）；未勾选的暂存保持不变。", "Checked files commit their complete saved working copies, including unstaged edits. Unchecked staging is preserved.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		if widgets.Button(c, colors, word("全选", "Select all"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
 			s.Excluded = map[string]bool{}
 			s.LargeAcknowledged = false
@@ -276,7 +277,7 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 		ui.Text(c, GitLocale("commit.largeFileHint")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
 		for _, file := range s.LargeFiles {
 			f := file
-			ui.Row(c).Gap(6).Children(func() {
+			ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, fmt.Sprintf("%s · %.2f MiB", f.Path, float64(f.Size)/(1024*1024))).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
 				caption := word("排除此文件", "Exclude file")
 				if s.Excluded[f.Path] {
@@ -329,7 +330,7 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 			}
 			return
 		}
-		ui.Row(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 			if widgets.Button(c, colors, word("核对所选文件并提交…", "Review selected files to commit…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Clicked() {
 				beginCommitPreparation(c, m, false, false)
 			}
@@ -363,7 +364,7 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 	if s.PRPlan != nil {
 		paintPRReview(c, *s.PRPlan, fg, muted)
 	}
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		caption := word("确认提交所选文件", "Confirm selected commit")
 		if s.Push {
 			caption = word("确认所选提交并推送", "Confirm selected commit and push")

@@ -357,10 +357,10 @@ func paintTabs(c *ui.Context, m Model, fg, muted ui.Color) {
 	if w == nil {
 		return
 	}
-	ui.Column(c).Gap(2).Padding(4, 8, 4, 8).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Gap(design.Sp(0.5)).Padding(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(2)).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 			ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 					for _, tab := range append([]*FileTab(nil), w.Open...) {
 						paintTabChip(c, m, w, tab, fg, muted)
 					}
@@ -382,7 +382,7 @@ func paintTabChip(c *ui.Context, m Model, w *WorkspaceTabs, tab *FileTab, fg, mu
 		active = true
 	}
 	dirty := tab.Dirty()
-	chip := ui.Row(c.Key("tab-"+tab.Path)).Gap(5).Height(28).MinWidth(80).MaxWidth(170).Radius(6).Padding(0, 8, 0, 10).AlignItems(ui.Center).Clip()
+	chip := ui.Row(c.Key("tab-"+tab.Path)).Gap(design.Sp(1.25)).Height(28).MinWidth(80).MaxWidth(170).Radius(design.RadiusSM).Padding(0, design.Sp(2), 0, design.Sp(2.5)).AlignItems(ui.Center).Clip()
 	// The chip's face eases between resting, hovered and active over the fast
 	// token, so switching tabs and passing the pointer move the fill instead of
 	// snapping it.
@@ -392,7 +392,7 @@ func paintTabChip(c *ui.Context, m Model, w *WorkspaceTabs, tab *FileTab, fg, mu
 	case active:
 		chip.Background(chrome.FrostInset(fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().SurfaceHover))
 	case hovered:
-		chip.Background(ui.RGBA(muted.R, muted.G, muted.B, .16))
+		chip.Background(muted.Alpha(.16))
 	}
 	textColor := muted
 	if active {
@@ -411,7 +411,7 @@ func paintTabChip(c *ui.Context, m Model, w *WorkspaceTabs, tab *FileTab, fg, mu
 		}
 		if dirty {
 			accent := chrome.Color(fonttheme.Resolve(m.ThemeID).Active(m.SystemDark).Accent)
-			ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(accent).Tooltip(i18n.T(i18n.KeySurfacesFilesDirty))
+			ui.Box(c).Size(6, 6).Shrink(0).Radius(design.RadiusFull).Background(accent).Tooltip(i18n.T(i18n.KeySurfacesFilesDirty))
 		}
 		closeLabel := i18n.T(i18n.KeySurfacesFilesClose)
 		close := coss.Button(c, "", coss.ButtonOptions{
@@ -478,7 +478,7 @@ func paintPendingClose(c *ui.Context, m Model, w *WorkspaceTabs, muted ui.Color)
 	if saveErr != "" {
 		ui.Text(c, saveErr).FontSize(fonttheme.InterfaceSize(11)).TextColor(chrome.Color(colors.Danger))
 	}
-	ui.Row(c).Gap(4).Children(func() {
+	ui.Row(c).Gap(design.Sp(1)).Children(func() {
 		if widgets.Button(c, colors, label("继续编辑", "Keep editing"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Disabled(busy).Clicked() {
 			w.PendingClose = ""
 		}

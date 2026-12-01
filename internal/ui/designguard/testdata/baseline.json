@@ -1,11 +1,11 @@
 {
   "agents/ancestors.go": {
     "colors": 0,
-    "metrics": 5
+    "metrics": 3
   },
   "agents/catalog_metrics.go": {
     "colors": 0,
-    "metrics": 8
+    "metrics": 2
   },
   "agents/child_file_drop.go": {
     "colors": 0,
@@ -13,15 +13,15 @@
   },
   "agents/manager.go": {
     "colors": 0,
-    "metrics": 15
+    "metrics": 11
   },
   "agents/navigation.go": {
-    "colors": 3,
-    "metrics": 36
+    "colors": 1,
+    "metrics": 26
   },
   "agents/panel.go": {
-    "colors": 6,
-    "metrics": 39
+    "colors": 0,
+    "metrics": 17
   },
   "assistant/bot_avatar.go": {
     "colors": 0,
@@ -41,15 +41,15 @@
   },
   "assistant/bot_create.go": {
     "colors": 0,
-    "metrics": 29
+    "metrics": 8
   },
   "assistant/bot_delete.go": {
     "colors": 0,
-    "metrics": 18
+    "metrics": 8
   },
   "assistant/bot_duplicate.go": {
     "colors": 0,
-    "metrics": 26
+    "metrics": 8
   },
   "assistant/bot_memory.go": {
     "colors": 0,
@@ -85,19 +85,19 @@
   },
   "assistant/bot_visibility.go": {
     "colors": 0,
-    "metrics": 19
+    "metrics": 9
   },
   "assistant/contacts.go": {
     "colors": 0,
-    "metrics": 81
+    "metrics": 33
   },
   "assistant/panel.go": {
     "colors": 0,
-    "metrics": 81
+    "metrics": 39
   },
   "assistant/proactive.go": {
     "colors": 0,
-    "metrics": 17
+    "metrics": 15
   },
   "assistant/proactive_delivery.go": {
     "colors": 0,
@@ -105,19 +105,19 @@
   },
   "assistant/proactive_sources.go": {
     "colors": 0,
-    "metrics": 11
+    "metrics": 10
   },
   "assistant/room_create.go": {
     "colors": 0,
-    "metrics": 26
+    "metrics": 8
   },
   "assistant/room_edit.go": {
     "colors": 0,
-    "metrics": 23
+    "metrics": 8
   },
   "assistant/room_runtime.go": {
     "colors": 0,
-    "metrics": 12
+    "metrics": 8
   },
   "assistant/routine_advanced.go": {
     "colors": 0,
@@ -125,7 +125,7 @@
   },
   "assistant/routine_create.go": {
     "colors": 0,
-    "metrics": 44
+    "metrics": 16
   },
   "assistant/routine_trigger.go": {
     "colors": 0,
@@ -133,23 +133,23 @@
   },
   "assistant/routines.go": {
     "colors": 0,
-    "metrics": 37
+    "metrics": 14
   },
   "assistant/tasks.go": {
     "colors": 0,
-    "metrics": 30
+    "metrics": 14
   },
   "assistant/whale_preferences.go": {
     "colors": 0,
-    "metrics": 5
+    "metrics": 1
   },
   "assistant/whale_settings.go": {
     "colors": 0,
-    "metrics": 44
+    "metrics": 22
   },
   "assistant/whale_settings_section.go": {
     "colors": 1,
-    "metrics": 33
+    "metrics": 12
   },
   "assistant/whale_tasks.go": {
     "colors": 0,
@@ -167,17 +167,9 @@
     "colors": 1,
     "metrics": 4
   },
-  "boot/ticker.go": {
-    "colors": 0,
-    "metrics": 4
-  },
   "browserpreview/actions.go": {
     "colors": 0,
     "metrics": 1
-  },
-  "browserpreview/browser_chrome.go": {
-    "colors": 0,
-    "metrics": 10
   },
   "browserpreview/external_button.go": {
     "colors": 0,
@@ -190,14 +182,6 @@
   "browserpreview/local_servers.go": {
     "colors": 0,
     "metrics": 2
-  },
-  "browserpreview/mini_player.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "browserpreview/panel.go": {
-    "colors": 2,
-    "metrics": 24
   },
   "browserpreview/picture_in_picture.go": {
     "colors": 0,
@@ -213,10 +197,6 @@
   },
   "chrome/background.go": {
     "colors": 1,
-    "metrics": 0
-  },
-  "chrome/brand.go": {
-    "colors": 11,
     "metrics": 0
   },
   "chrome/closing.go": {
@@ -235,10 +215,6 @@
     "colors": 1,
     "metrics": 0
   },
-  "chrome/dialog_decor.go": {
-    "colors": 1,
-    "metrics": 0
-  },
   "chrome/dialog_surface.go": {
     "colors": 2,
     "metrics": 0
@@ -247,16 +223,12 @@
     "colors": 2,
     "metrics": 0
   },
-  "chrome/gitcommit.go": {
-    "colors": 0,
-    "metrics": 3
-  },
   "chrome/glass.go": {
-    "colors": 9,
-    "metrics": 3
+    "colors": 1,
+    "metrics": 0
   },
   "chrome/gradient_sampler.go": {
-    "colors": 2,
+    "colors": 1,
     "metrics": 0
   },
   "chrome/gradient_source.go": {
@@ -264,20 +236,12 @@
     "metrics": 0
   },
   "chrome/motion.go": {
-    "colors": 2,
+    "colors": 1,
     "metrics": 0
-  },
-  "chrome/prpanel.go": {
-    "colors": 0,
-    "metrics": 7
   },
   "chrome/titlebar.go": {
     "colors": 4,
-    "metrics": 5
-  },
-  "chrome/updateprogress.go": {
-    "colors": 0,
-    "metrics": 6
+    "metrics": 3
   },
   "chrome/wallpaper_screen.go": {
     "colors": 1,
@@ -295,137 +259,9 @@
     "colors": 0,
     "metrics": 15
   },
-  "diffsurface/branches.go": {
-    "colors": 0,
-    "metrics": 6
-  },
-  "diffsurface/caption_actions.go": {
-    "colors": 0,
-    "metrics": 13
-  },
-  "diffsurface/caption_review.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "diffsurface/commit_dialog.go": {
-    "colors": 2,
-    "metrics": 15
-  },
-  "diffsurface/commit_selection.go": {
-    "colors": 0,
-    "metrics": 8
-  },
-  "diffsurface/comparison.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "diffsurface/diffsurface.go": {
-    "colors": 2,
-    "metrics": 17
-  },
-  "diffsurface/discard.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "diffsurface/git_progress.go": {
-    "colors": 0,
-    "metrics": 7
-  },
-  "diffsurface/patch_rows.go": {
-    "colors": 2,
-    "metrics": 14
-  },
-  "diffsurface/patch_view.go": {
-    "colors": 3,
-    "metrics": 36
-  },
-  "diffsurface/pr_generation.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "diffsurface/repository_actions.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "diffsurface/workbench.go": {
-    "colors": 0,
-    "metrics": 7
-  },
   "dirpick/panel.go": {
     "colors": 0,
-    "metrics": 45
-  },
-  "files/explorer.go": {
-    "colors": 0,
-    "metrics": 12
-  },
-  "files/files.go": {
-    "colors": 0,
-    "metrics": 95
-  },
-  "files/find.go": {
-    "colors": 0,
-    "metrics": 6
-  },
-  "files/floating.go": {
-    "colors": 0,
-    "metrics": 10
-  },
-  "files/image_view.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "files/markdown_metadata.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "files/media.go": {
-    "colors": 0,
-    "metrics": 16
-  },
-  "files/plan_resource.go": {
-    "colors": 0,
-    "metrics": 11
-  },
-  "files/preview_toolbar.go": {
-    "colors": 0,
-    "metrics": 16
-  },
-  "files/preview_virtualized.go": {
-    "colors": 2,
-    "metrics": 2
-  },
-  "files/resource_observer.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "files/source_actions.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "files/table_grid.go": {
-    "colors": 0,
-    "metrics": 9
-  },
-  "files/table_paint.go": {
-    "colors": 1,
-    "metrics": 0
-  },
-  "files/table_view.go": {
-    "colors": 0,
-    "metrics": 14
-  },
-  "files/tabs.go": {
-    "colors": 1,
-    "metrics": 15
-  },
-  "files/text_pages.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "files/tree_actions.go": {
-    "colors": 0,
-    "metrics": 2
+    "metrics": 33
   },
   "im/channel_bot.go": {
     "colors": 1,
@@ -441,19 +277,15 @@
   },
   "im/im.go": {
     "colors": 0,
-    "metrics": 31
-  },
-  "im/office.go": {
-    "colors": 0,
-    "metrics": 31
+    "metrics": 26
   },
   "im/onboarding.go": {
     "colors": 0,
-    "metrics": 4
+    "metrics": 2
   },
   "im/settings.go": {
     "colors": 0,
-    "metrics": 10
+    "metrics": 3
   },
   "im/workspace_picker.go": {
     "colors": 0,
@@ -489,7 +321,7 @@
   },
   "interaction/question_options.go": {
     "colors": 0,
-    "metrics": 14
+    "metrics": 13
   },
   "interaction/question_wait.go": {
     "colors": 0,
@@ -505,19 +337,15 @@
   },
   "launcher/import_groups.go": {
     "colors": 0,
-    "metrics": 6
-  },
-  "launcher/maintenance.go": {
-    "colors": 0,
-    "metrics": 6
+    "metrics": 4
   },
   "launcher/native_releases.go": {
     "colors": 0,
     "metrics": 8
   },
   "launcher/panel.go": {
-    "colors": 48,
-    "metrics": 99
+    "colors": 0,
+    "metrics": 91
   },
   "launcher/startup_diagnostics.go": {
     "colors": 0,
@@ -525,7 +353,7 @@
   },
   "launcher/update_center.go": {
     "colors": 0,
-    "metrics": 12
+    "metrics": 10
   },
   "planpreview/view.go": {
     "colors": 0,
@@ -533,7 +361,7 @@
   },
   "pluginmanager/artwork.go": {
     "colors": 0,
-    "metrics": 10
+    "metrics": 5
   },
   "projects/activity.go": {
     "colors": 0,
@@ -565,7 +393,7 @@
   },
   "projects/hero.go": {
     "colors": 0,
-    "metrics": 4
+    "metrics": 3
   },
   "projects/historical_process.go": {
     "colors": 0,
@@ -576,7 +404,7 @@
     "metrics": 5
   },
   "projects/lifecycle.go": {
-    "colors": 2,
+    "colors": 0,
     "metrics": 14
   },
   "projects/material_collection.go": {
@@ -591,10 +419,6 @@
     "colors": 1,
     "metrics": 26
   },
-  "projects/observer.go": {
-    "colors": 0,
-    "metrics": 7
-  },
   "projects/ordinary_team.go": {
     "colors": 0,
     "metrics": 32
@@ -604,8 +428,8 @@
     "metrics": 3
   },
   "projects/request_changes.go": {
-    "colors": 16,
-    "metrics": 20
+    "colors": 2,
+    "metrics": 19
   },
   "projects/request_diff_presentation.go": {
     "colors": 9,
@@ -617,11 +441,11 @@
   },
   "projects/sidebar.go": {
     "colors": 1,
-    "metrics": 23
+    "metrics": 18
   },
   "projects/task_cards.go": {
     "colors": 0,
-    "metrics": 31
+    "metrics": 30
   },
   "projects/team.go": {
     "colors": 0,
@@ -637,7 +461,7 @@
   },
   "remote/directory.go": {
     "colors": 0,
-    "metrics": 14
+    "metrics": 13
   },
   "remote/directory_picker.go": {
     "colors": 0,
@@ -657,83 +481,63 @@
   },
   "remote/machines.go": {
     "colors": 3,
-    "metrics": 19
+    "metrics": 17
   },
   "remote/remote.go": {
     "colors": 0,
-    "metrics": 32
+    "metrics": 13
   },
   "remote/settings_body.go": {
     "colors": 0,
-    "metrics": 25
+    "metrics": 1
   },
   "remote/tools.go": {
     "colors": 0,
-    "metrics": 21
+    "metrics": 16
   },
   "sessioncost/view.go": {
     "colors": 1,
     "metrics": 12
   },
-  "settings/about.go": {
-    "colors": 3,
-    "metrics": 29
-  },
   "settings/account.go": {
-    "colors": 1,
-    "metrics": 18
-  },
-  "settings/account_signin.go": {
     "colors": 0,
-    "metrics": 5
+    "metrics": 12
   },
   "settings/account_signout.go": {
     "colors": 0,
-    "metrics": 7
-  },
-  "settings/acp.go": {
-    "colors": 0,
-    "metrics": 15
-  },
-  "settings/acp_login.go": {
-    "colors": 0,
-    "metrics": 2
+    "metrics": 1
   },
   "settings/add_provider_editor.go": {
     "colors": 0,
-    "metrics": 4
+    "metrics": 3
   },
   "settings/agent_preset_guide.go": {
     "colors": 0,
-    "metrics": 7
+    "metrics": 5
   },
   "settings/agent_preset_reader.go": {
     "colors": 0,
-    "metrics": 4
+    "metrics": 2
   },
   "settings/agent_presets.go": {
-    "colors": 1,
-    "metrics": 20
+    "colors": 0,
+    "metrics": 15
   },
   "settings/api_key_input.go": {
     "colors": 0,
-    "metrics": 2
+    "metrics": 1
   },
   "settings/appearance.go": {
-    "colors": 1,
+    "colors": 0,
     "metrics": 6
   },
   "settings/appearance_controls.go": {
-    "colors": 1,
-    "metrics": 12
+    "colors": 0,
+    "metrics": 10
   },
   "settings/background_effects.go": {
     "colors": 0,
     "metrics": 1
-  },
-  "settings/body_icons.go": {
-    "colors": 0,
-    "metrics": 4
   },
   "settings/catalog_pass4b.go": {
     "colors": 1,
@@ -741,31 +545,23 @@
   },
   "settings/creator_task.go": {
     "colors": 0,
-    "metrics": 3
-  },
-  "settings/credentials.go": {
-    "colors": 0,
-    "metrics": 15
-  },
-  "settings/custom_instructions.go": {
-    "colors": 1,
-    "metrics": 7
+    "metrics": 2
   },
   "settings/data_location.go": {
     "colors": 0,
-    "metrics": 3
+    "metrics": 1
   },
   "settings/deepseek_tools.go": {
     "colors": 0,
-    "metrics": 21
+    "metrics": 10
   },
   "settings/desktop.go": {
     "colors": 0,
-    "metrics": 14
+    "metrics": 4
   },
   "settings/effect_preferences.go": {
     "colors": 63,
-    "metrics": 19
+    "metrics": 1
   },
   "settings/features.go": {
     "colors": 1,
@@ -777,18 +573,6 @@
   },
   "settings/mcp.go": {
     "colors": 1,
-    "metrics": 32
-  },
-  "settings/mcp_catalog.go": {
-    "colors": 0,
-    "metrics": 5
-  },
-  "settings/mcp_form.go": {
-    "colors": 0,
-    "metrics": 6
-  },
-  "settings/mcp_import.go": {
-    "colors": 0,
     "metrics": 13
   },
   "settings/minimal_mode.go": {
@@ -797,53 +581,45 @@
   },
   "settings/model_base_url.go": {
     "colors": 0,
-    "metrics": 2
+    "metrics": 1
   },
   "settings/model_body.go": {
     "colors": 1,
-    "metrics": 10
+    "metrics": 5
   },
   "settings/model_cards.go": {
     "colors": 1,
-    "metrics": 14
+    "metrics": 8
   },
   "settings/model_catalog.go": {
     "colors": 0,
-    "metrics": 21
+    "metrics": 18
   },
   "settings/model_configuration.go": {
     "colors": 0,
-    "metrics": 8
+    "metrics": 3
   },
   "settings/model_controls.go": {
     "colors": 0,
-    "metrics": 10
+    "metrics": 1
   },
   "settings/model_create.go": {
     "colors": 0,
-    "metrics": 6
+    "metrics": 5
   },
   "settings/model_discovery.go": {
     "colors": 0,
-    "metrics": 3
+    "metrics": 2
   },
   "settings/model_providers.go": {
     "colors": 0,
-    "metrics": 6
+    "metrics": 5
   },
   "settings/models.go": {
     "colors": 0,
     "metrics": 12
   },
   "settings/navigation.go": {
-    "colors": 0,
-    "metrics": 14
-  },
-  "settings/onboarding.go": {
-    "colors": 0,
-    "metrics": 15
-  },
-  "settings/permission_defaults.go": {
     "colors": 0,
     "metrics": 2
   },
@@ -853,27 +629,27 @@
   },
   "settings/pet_tabs.go": {
     "colors": 0,
-    "metrics": 9
+    "metrics": 3
   },
   "settings/pet_whale.go": {
     "colors": 1,
-    "metrics": 16
+    "metrics": 15
   },
   "settings/plugin_body.go": {
     "colors": 0,
-    "metrics": 14
+    "metrics": 4
   },
   "settings/plugin_inventory.go": {
     "colors": 0,
-    "metrics": 36
+    "metrics": 25
   },
   "settings/plugin_tabs.go": {
     "colors": 0,
-    "metrics": 4
+    "metrics": 2
   },
   "settings/plugins.go": {
     "colors": 4,
-    "metrics": 30
+    "metrics": 14
   },
   "settings/pointer_effects.go": {
     "colors": 6,
@@ -883,21 +659,9 @@
     "colors": 0,
     "metrics": 1
   },
-  "settings/provider_discovery.go": {
-    "colors": 0,
-    "metrics": 20
-  },
   "settings/provider_profiles.go": {
     "colors": 0,
-    "metrics": 5
-  },
-  "settings/provider_specific_configuration.go": {
-    "colors": 0,
-    "metrics": 10
-  },
-  "settings/referenced_credentials.go": {
-    "colors": 0,
-    "metrics": 10
+    "metrics": 1
   },
   "settings/search.go": {
     "colors": 0,
@@ -905,43 +669,27 @@
   },
   "settings/search_target.go": {
     "colors": 0,
-    "metrics": 2
+    "metrics": 1
   },
   "settings/served_plugin_body.go": {
     "colors": 0,
-    "metrics": 14
+    "metrics": 4
   },
   "settings/shortcut_recording.go": {
     "colors": 0,
-    "metrics": 6
+    "metrics": 4
   },
   "settings/shortcuts.go": {
     "colors": 0,
-    "metrics": 48
-  },
-  "settings/skill_create.go": {
-    "colors": 0,
-    "metrics": 11
+    "metrics": 7
   },
   "settings/skill_groups.go": {
     "colors": 0,
-    "metrics": 10
-  },
-  "settings/skill_hub.go": {
-    "colors": 0,
-    "metrics": 11
-  },
-  "settings/skills.go": {
-    "colors": 1,
-    "metrics": 51
+    "metrics": 3
   },
   "settings/theme_font_preferences.go": {
     "colors": 5,
-    "metrics": 39
-  },
-  "settings/vision.go": {
-    "colors": 0,
-    "metrics": 2
+    "metrics": 35
   },
   "settings/voice_input.go": {
     "colors": 0,
@@ -953,15 +701,11 @@
   },
   "settings/wallpaper_background.go": {
     "colors": 0,
-    "metrics": 5
+    "metrics": 2
   },
   "settings/wallpaper_immediate.go": {
     "colors": 0,
     "metrics": 2
-  },
-  "settings/wallpaper_modals.go": {
-    "colors": 0,
-    "metrics": 31
   },
   "terminal/appearance.go": {
     "colors": 20,
@@ -969,7 +713,7 @@
   },
   "terminal/host_rename.go": {
     "colors": 0,
-    "metrics": 3
+    "metrics": 2
   },
   "terminal/host_selection_view.go": {
     "colors": 0,
@@ -985,11 +729,11 @@
   },
   "terminal/panel.go": {
     "colors": 0,
-    "metrics": 25
+    "metrics": 23
   },
   "terminal/workspace_chrome.go": {
     "colors": 1,
-    "metrics": 8
+    "metrics": 7
   },
   "theme/builtin_official.go": {
     "colors": 316,
@@ -1024,12 +768,12 @@
     "metrics": 0
   },
   "webview/panel.go": {
-    "colors": 2,
-    "metrics": 11
+    "colors": 0,
+    "metrics": 7
   },
   "welcome/welcome.go": {
     "colors": 0,
-    "metrics": 7
+    "metrics": 2
   },
   "widgets/alert.go": {
     "colors": 0,
@@ -1061,7 +805,7 @@
   },
   "widgets/markdown/codeblock.go": {
     "colors": 0,
-    "metrics": 8
+    "metrics": 7
   },
   "widgets/markdown/footnote.go": {
     "colors": 0,
@@ -1112,7 +856,7 @@
     "metrics": 0
   },
   "workspacepicker/picker.go": {
-    "colors": 1,
-    "metrics": 40
+    "colors": 0,
+    "metrics": 17
   }
 }

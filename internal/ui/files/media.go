@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
@@ -139,16 +140,16 @@ func paintImagePreview(c *ui.Context, m Model, path string, muted ui.Color) {
 	preview := readImagePreview(m, t)
 	wait := preview.sync(time.Now())
 	if preview.loading {
-		ui.Text(c, label("正在加载图片…", "Loading image…")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(8, 12, 8, 12)
+		ui.Text(c, label("正在加载图片…", "Loading image…")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3))
 		return
 	}
 	if preview.err != nil {
-		ui.Text(c, errcopy.Sentence(preview.err)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(8, 12, 8, 12)
-		ui.Text(c, label("可用“外部打开”查看此图片；不会自动启动其他应用。", "Use Open external to view this image. No other app is opened automatically.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Padding(4, 12, 4, 12)
+		ui.Text(c, errcopy.Sentence(preview.err)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3))
+		ui.Text(c, label("可用“外部打开”查看此图片；不会自动启动其他应用。", "Use Open external to view this image. No other app is opened automatically.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3))
 		return
 	}
 	if preview.note != "" {
-		ui.Text(c, preview.note).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted).Padding(4, 12, 4, 12)
+		ui.Text(c, preview.note).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3))
 	}
 	view := &imageViewState{}
 	if t != nil {

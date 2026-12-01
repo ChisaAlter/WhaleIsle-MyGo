@@ -141,11 +141,11 @@ func paintPreviewToolbar(c *ui.Context, m Model, path string, muted, border ui.C
 	row := ui.Row(c).Key(previewToolbarOwnerFor(m, path)).Label("File preview toolbar").Height(height).Shrink(0).
 		FillWidth().MinWidth(0).Gap(gap).AlignItems(ui.Center)
 	if desktop {
-		row.Padding(8, 16, 0, 16).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		row.Padding(design.Sp(2), design.Sp(4), 0, design.Sp(4)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 0.5, W: r.W, H: 0.5}, border, 0)
 		})
 	} else {
-		row.Padding(0, 6, 0, 16).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		row.Padding(0, design.Sp(1.5), 0, design.Sp(4)).DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 0.5, W: r.W, H: 0.5}, border, 0)
 		})
 	}
@@ -319,7 +319,7 @@ func paintPreviewOpenTarget(c *ui.Context, m Model, path string, muted ui.Color)
 		return
 	}
 	border := c.Theme().Border
-	ui.Row(c).Gap(0).Shrink(0).Height(24).Radius(6).BorderWidth(0.5).BorderColor(border).Clip().Children(func() {
+	ui.Row(c).Gap(0).Shrink(0).Height(24).Radius(design.RadiusSM).BorderWidth(0.5).BorderColor(border).Clip().Children(func() {
 		caption := i18n.T(i18n.KeyFilesOpenExternal)
 		if m.OnOpenDoc == nil {
 			caption = i18n.T(i18n.KeyFilesReveal)
@@ -452,7 +452,7 @@ func paintPreviewLineNavigation(c *ui.Context, m Model, open *bool) {
 		*open = false
 		return
 	}
-	ui.Row(c).Height(32).Gap(6).Padding(2, 16, 2, 16).Children(func() {
+	ui.Row(c).Height(32).Gap(design.Sp(1.5)).Padding(design.Sp(0.5), design.Sp(4), design.Sp(0.5), design.Sp(4)).Children(func() {
 		var input ui.Element
 		ui.Box(c).Width(80).Children(func() {
 			input = coss.Input(c, &t.lineDraft, coss.InputOptions{

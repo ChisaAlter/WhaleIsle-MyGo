@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
@@ -31,14 +32,14 @@ func viewExplorer(c *ui.Context, m Model) {
 	}
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(ui.Transparent).Label(label("文件面板", "Files panel")).Children(func() {
 		if root == "" {
-			ui.Text(c, i18n.T(i18n.KeyFilesNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(12)
+			ui.Text(c, i18n.T(i18n.KeyFilesNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3))
 			return
 		}
 		// FilesPanel.module.css `.toolbar`: the search field grows beside the
 		// 28px refresh control, inset 8/12/0. MyGo keeps its extra tree
 		// actions on a visible options button beside it — a desktop product
 		// difference, not a hidden gesture.
-		ui.Row(c).FillWidth().Shrink(0).Padding(8, 12, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			if m.Filter != nil {
 				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 					coss.Input(c, m.Filter, coss.InputOptions{
@@ -75,7 +76,7 @@ func viewExplorer(c *ui.Context, m Model) {
 			filter = strings.TrimSpace(*m.Filter)
 		}
 		if m.Tabs != nil && m.Tabs.explorerError != "" {
-			ui.Text(c, m.Tabs.explorerError).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Danger)).Padding(4, 12)
+			ui.Text(c, m.Tabs.explorerError).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Danger)).Padding(design.Sp(1), design.Sp(3))
 		}
 		if m.Tabs != nil {
 			m.Tabs.Search.EnsureHostOnly(m.BindingID, root, filter, m.ListRemoteContext, c.Invalidate, m.HostOnly)

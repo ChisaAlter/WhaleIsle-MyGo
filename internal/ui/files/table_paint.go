@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"strings"
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/ui/theme"
 )
 
 func tablePaintColor(value string) (ui.Color, bool) {
@@ -12,11 +13,10 @@ func tablePaintColor(value string) (ui.Color, bool) {
 	if len(value) != 6 {
 		return ui.Color{}, false
 	}
-	data, err := hex.DecodeString(value)
-	if err != nil {
+	if _, err := hex.DecodeString(value); err != nil {
 		return ui.Color{}, false
 	}
-	return ui.RGB(data[0], data[1], data[2]), true
+	return theme.Color("#" + value), true
 }
 func tableBorderPattern(style string) (float32, []float32, bool) {
 	switch style {

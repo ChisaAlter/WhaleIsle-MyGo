@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 
@@ -135,7 +136,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 	if w.BaseRef != "" {
 		label = word("基线：", "Base: ") + w.BaseRef
 	}
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 		if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM}).Clicked() {
 			w.CompareOpen = !w.CompareOpen
 			if w.CompareOpen {
@@ -164,7 +165,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 	coss.Input(c, &w.CompareQuery, coss.InputOptions{Size: coss.InputSM, Placeholder: word("筛选比较分支", "Filter comparison branches")})
 	needle := strings.ToLower(strings.TrimSpace(w.CompareQuery))
 	ui.Scroll(c).Height(110).FillWidth().Children(func() {
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column(c).Gap(design.Sp(0.5)).Children(func() {
 			if len(w.CompareBranches) == 0 && w.isCompareBranchesLoading() {
 				ui.Text(c, word("正在加载分支列表…", "Loading branches…")).FontSize(11).TextColor(muted)
 			} else {

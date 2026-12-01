@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -126,7 +127,7 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 	matches, activeIdx := activeFindMatchForTab(t, text, lineSpans)
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 
-	ui.Row(c.Key("preview-find-bar")).FillWidth().Height(34).Shrink(0).Gap(6).Padding(4, 12, 4, 12).
+	ui.Row(c.Key("preview-find-bar")).FillWidth().Height(34).Shrink(0).Gap(design.Sp(1.5)).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3)).
 		AlignItems(ui.Center).
 		DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 0.5, W: r.W, H: 0.5}, border, 0)

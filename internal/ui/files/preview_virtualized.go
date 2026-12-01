@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets/markdown"
 )
@@ -237,7 +238,7 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 	codeFont := theme.RenderPreferences().Code
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	accent := chrome.Color(colors.Accent)
-	matchBG := ui.RGBA(accent.R, accent.G, accent.B, 0.25)
+	matchBG := accent.Alpha(0.25)
 	wrap := previewPreferences(m).WordWrap
 	gutterW := float32(max(36, (len(fmt.Sprintf("%d", len(lines)))+1)*8))
 	textRevision := uint64(0)
@@ -276,9 +277,9 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 			if idx == activeMatchLine {
 				baseSpans = splitLineSpansWithHighlight(lineStr, baseSpans, activeMatch.lineStart, activeMatch.lineEnd, fg, matchBG)
 			}
-			rowEl := ui.Row(rc).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Start)
+			rowEl := ui.Row(rc).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start)
 			if idx == activeMatchLine {
-				rowEl.Background(ui.RGBA(accent.R, accent.G, accent.B, 0.08)).Radius(4)
+				rowEl.Background(accent.Alpha(0.08)).Radius(theme.ContextRadii(rc).XS)
 			}
 			rowEl.Children(func() {
 				ui.Text(rc, fmt.Sprintf("%d", idx+1)).

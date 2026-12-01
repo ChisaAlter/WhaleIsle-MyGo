@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 )
 
 // The view state belongs to the resource tab, independently of the decoded
@@ -77,7 +78,7 @@ func paintImageView(c *ui.Context, preview *imagePreview, v *imageViewState) {
 	if scale == 0 {
 		scale = imageFitScale(viewport, width)
 	}
-	ui.Row(c).FillWidth().Gap(6).Padding(4, 12).Children(func() {
+	ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Padding(design.Sp(1), design.Sp(3)).Children(func() {
 		if coss.Button(c, label("缩小", "Zoom out"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: scale <= .25}).Clicked() {
 			v.zoom(scale, imageZoomStep(scale, -1))
 		}
@@ -111,7 +112,7 @@ func paintImageView(c *ui.Context, preview *imagePreview, v *imageViewState) {
 		v.viewport = bounds
 	}
 	scroll.Children(func() {
-		surface := ui.Box(c).Key(v).Width(width*scale + 24).Height(height*scale + 24).Padding(12).Children(func() {
+		surface := ui.Box(c).Key(v).Width(width*scale + 24).Height(height*scale + 24).Padding(design.Sp(3)).Children(func() {
 			if preview.bitmap != nil {
 				ui.Image(c, preview.bitmap).Width(width * scale).Height(height * scale).Fit(ui.Contain)
 			} else {

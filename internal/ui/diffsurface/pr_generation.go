@@ -6,6 +6,7 @@ import (
 	"time"
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -129,7 +130,7 @@ func paintPRGeneration(c *ui.Context, m Model, fg, muted ui.Color) {
 		ui.Text(c, g.Title).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 		ui.Text(c, g.Body).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
 		ui.Text(c, word("采用会替换上方标题和正文；发布仍需重新核对并确认。", "Apply replaces the title and body above. Publishing still requires review and confirmation.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-		ui.Row(c).Gap(6).Children(func() {
+		ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 			if widgets.Button(c, colors, word("采用生成文案", "Use generated copy"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Clicked() {
 				w.applyGeneratedPR()
 			}

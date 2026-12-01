@@ -10,6 +10,7 @@ import (
 	"time"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -248,7 +249,7 @@ func paintResourceRefreshControls(c *ui.Context, m Model) {
 	if tab == nil || !isAsyncPreviewPath(tab.Path) || tab.document.enabled || (!tab.externalChanged && !tab.hasConflict) {
 		return
 	}
-	ui.Row(c).Gap(6).Padding(0, 12, 4, 12).Wrap().Children(func() {
+	ui.Row(c).Gap(design.Sp(1.5)).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3)).Wrap().Children(func() {
 		if tab.hasConflict && tab.Dirty() {
 			ui.Text(c, label("外部修改与未保存草稿冲突；草稿与磁盘版本均已保留。", "External edit conflicts with unsaved draft; both versions kept.")).FontSize(11)
 			if !tab.conflictTruncated {
