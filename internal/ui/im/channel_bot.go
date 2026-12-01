@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/store/imonboard"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -16,15 +17,15 @@ func channelBotCard(c *ui.Context, m Model, v imonboard.View, bot imonboard.Bot,
 		if title == "" {
 			title = bot.BotID
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Children(func() {
 			ui.Icon(c, channelLogos[v.Channel]).Size(24, 24).Shrink(0)
 			ui.Text(c, title).Grow(1).MinWidth(0).Bold().TextColor(fg)
 			state := channelText("未连接", "Disconnected")
 			dot := muted
 			if bot.Connected {
-				state, dot = channelText("已连接", "Connected"), ui.RGB(34, 160, 107)
+				state, dot = channelText("已连接", "Connected"), design.For(c).Success
 			}
-			ui.Box(c).Size(6, 6).Radius(3).Background(dot)
+			ui.Box(c).Size(6, 6).Radius(design.RadiusFull).Background(dot)
 			ui.Text(c, state).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		})
 		ui.Text(c, bot.BotID).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted).Selectable()
@@ -42,7 +43,7 @@ func channelBotCard(c *ui.Context, m Model, v imonboard.View, bot imonboard.Bot,
 		if targetedProvision(v.Provision) && v.Provision.BotID == bot.BotID {
 			channelProvisionView(c, m, v, blocked, fg, muted)
 		}
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			if coss.Button(c, channelText("重新连接", "Reconnect"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: blocked || v.Provision.AttemptID != ""}).Clicked() {
 				channelAction(&m.Store.Onboarding, v, "bot.reconnect", bot.BotID, "", "")
 			}
@@ -106,7 +107,7 @@ func channelFeishuPermissions(c *ui.Context, m Model, v imonboard.View, bot imon
 type accessPolicyDraft struct{ mode, original string }
 
 func channelAccessPolicy(c *ui.Context, m Model, v imonboard.View, bot imonboard.Bot, blocked bool, muted ui.Color) {
-	owner := ui.Column(c.Key("access-policy")).FillWidth().MinWidth(0).Gap(8)
+	owner := ui.Column(c.Key("access-policy")).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	state := ui.Local(owner, "policy", func() accessPolicyDraft {
 		return accessPolicyDraft{mode: bot.AccessPolicy.AccessMode, original: bot.AccessPolicy.AccessMode}
 	})
@@ -187,14 +188,14 @@ func channelReviewDialog(c *ui.Context, m Model, v imonboard.View, fg, muted ui.
 	open := true
 	ui.DialogBaseWithOptions(c.Key("im-bot-delete"), &open, ui.DialogOptions{DismissDisabled: v.Busy, OnDismiss: func() { m.Store.Onboarding.Dismiss() }}, func(backdrop, panel ui.Element) {
 		_, height := c.Size()
-		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 440, 20).MaxHeight(height - 24).Gap(14).Children(func() {
+		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 440, 20).MaxHeight(height - 24).Gap(design.Sp(3.5)).Children(func() {
 			ui.Text(c, channelText("删除机器人？", "Delete bot?")).Bold().TextColor(fg)
 			ui.Text(c, title+" · "+v.Target).FillWidth().TextColor(fg).Selectable()
 			ui.Text(c, channelText("删除此机器人的凭据、连接与聊天绑定。工作目录和原会话内容保留。", "Removes this bot’s credentials, connection and chat bindings. Workspace files and existing sessions are retained.")).FillWidth().TextColor(muted)
 			if v.Error != "" {
 				channelFeedback(c, v.Error, true)
 			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 				if coss.Button(c, channelText("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: v.Busy}).Clicked() {
 					m.Store.Onboarding.Dismiss()
 				}

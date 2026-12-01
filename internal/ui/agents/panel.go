@@ -88,7 +88,7 @@ func View(c *ui.Context, m Model) {
 		paneBg = ui.Transparent
 	}
 	ui.Column(c).Fill().MinHeight(0).Background(paneBg).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(36).Padding(8, 12, 8, 12).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().MinHeight(36).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyAgentsTitle)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 			runningN := 0
 			for _, ch := range children {
@@ -115,7 +115,7 @@ func View(c *ui.Context, m Model) {
 		if m.Manager != nil && m.PresetManagerOpen != nil && *m.PresetManagerOpen {
 			presetManagerView(c, m.Manager, fg, muted)
 		}
-		ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(8).Children(func() {
+		ui.Column(c).FillWidth().Padding(design.Sp(2.5), design.Sp(3), design.Sp(2.5), design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyAgentsRootLabel)).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 			rootBtn := coss.Button(c, rootTitle, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonLG}).FillWidth().Justify(ui.Start)
 			if rootBtn.Clicked() && m.OnSelect != nil && rootID != "" {
@@ -147,7 +147,7 @@ func View(c *ui.Context, m Model) {
 						bg = design.For(c).Accent
 					}
 				}
-				ui.Row(c).FillWidth().Gap(6).Radius(10).Border(0.5, border).Padding(10, 12, 10, 12).Background(bg).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Radius(design.RadiusLG).Border(0.5, border).Padding(design.Sp(2.5), design.Sp(3), design.Sp(2.5), design.Sp(3)).Background(bg).AlignItems(ui.Center).Children(func() {
 					btn := coss.Button(c, "", coss.ButtonOptions{
 						Variant: coss.ButtonGhost,
 						Label:   label,
@@ -208,7 +208,7 @@ func View(c *ui.Context, m Model) {
 				}
 				if isChild && target != "" {
 					ui.Text(c, i18n.T(i18n.KeyAgentsPromptPlaceholder)).FontSize(theme.InterfaceSize(11)).TextColor(muted)
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 							coss.Input(c, m.PromptDraft, coss.InputOptions{Size: coss.InputSM, Placeholder: i18n.T(i18n.KeyAgentsPromptPlaceholder)})
 						})

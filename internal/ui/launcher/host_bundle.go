@@ -5,13 +5,14 @@ import (
 	"whaleisle/internal/desktop/components"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
 func hostBundleCard(c *ui.Context, pal launcherPalette, m Model, row components.Row, compact bool) {
 	pending := m.ComponentPending[row.ID]
 	busy := m.ComponentBusy || m.ImportBusy || m.StartBusy || pending != "" || m.HostRuntimeState == harness.Starting
-	chrome.FrostSurface(ui.Column(c).FillWidth().Padding(12).Gap(8).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.sidebar, 12).Children(func() {
+	chrome.FrostSurface(ui.Column(c).FillWidth().Padding(design.Sp(3)).Gap(design.Sp(2)).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.sidebar, theme.ContextRadii(c).LG).Children(func() {
 		title := releaseText("Host 离线运行时", "Host offline runtime")
 		if row.InstalledVersion != "" {
 			title += " · v" + row.InstalledVersion
@@ -24,7 +25,7 @@ func hostBundleCard(c *ui.Context, pal launcherPalette, m Model, row components.
 		if row.Message != "" {
 			ui.Text(c, row.Message).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 		}
-		ui.Row(c).Wrap().Gap(8).Children(func() {
+		ui.Row(c).Wrap().Gap(design.Sp(2)).Children(func() {
 			if !compact {
 				if ghostSmall(c, pal, releaseText("安装离线包", "Install offline bundle")).Disabled(busy).Clicked() && m.OnComponentAction != nil {
 					m.OnComponentAction(row.ID, "install")

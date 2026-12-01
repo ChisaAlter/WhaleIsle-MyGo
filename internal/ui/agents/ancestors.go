@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -11,7 +12,7 @@ func paintAgentAncestors(c *ui.Context, ancestors []session.AgentNavigationAnces
 	if len(ancestors) == 0 {
 		return
 	}
-	ui.Row(c).FillWidth().Wrap().Padding(4, 12).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Padding(design.Sp(1), design.Sp(3)).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 		for _, ancestor := range ancestors {
 			label := ancestor.Title
 			if label == "" {

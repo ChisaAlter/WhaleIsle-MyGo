@@ -89,7 +89,7 @@ func SettingsView(c *ui.Context, m Model) {
 		} else {
 			// Render channel tabs directly in the parent Settings scroll container
 			// instead of nesting a fixed-height inner ui.Scroll.
-			ui.Column(c).Width(174).Shrink(0).Padding(1, design.Sp(1), 1, 1).Gap(design.Sp(2)).Role(ui.RoleTabList).Children(buttons)
+			ui.Column(c).Width(174).Shrink(0).Padding(design.Sp(0.25), design.Sp(1), design.Sp(0.25), design.Sp(0.25)).Gap(design.Sp(2)).Role(ui.RoleTabList).Children(buttons)
 		}
 	}
 	body := func() {

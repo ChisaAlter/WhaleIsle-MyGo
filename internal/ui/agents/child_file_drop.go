@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/composer"
+	"whaleisle/internal/ui/design"
 )
 
 // childFileDropTarget owns the blank/history area of an addressed child pane.
@@ -34,7 +35,7 @@ func childFileDropTarget(c *ui.Context, area ui.Element, owner *session.Store, v
 	}
 	bounds := area.Bounds()
 	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(bounds.X+12).Top(bounds.Y+12).Padding(10).
+		ui.Box(c).Absolute().Left(bounds.X+12).Top(bounds.Y+12).Padding(design.Sp(2.5)).
 			Background(c.Theme().Background).Border(1, c.Theme().Accent).PassThrough().Children(func() {
 			label := "Drop images into this child conversation"
 			if disabled {

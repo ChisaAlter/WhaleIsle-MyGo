@@ -22,8 +22,8 @@ func presetManagerView(c *ui.Context, manager *session.AgentPresetManager, fg, m
 func presetManagerStateView(c *ui.Context, s session.AgentPresetManagerState, onRefresh func(), onSaveDefault func(string), fg, muted ui.Color) {
 	border := c.Theme().Border
 	danger := design.For(c).DestructiveForeground
-	ui.Column(c).FillWidth().Padding(10, 12, 10, 12).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).FillWidth().Padding(design.Sp(2.5), design.Sp(3), design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, agentText("Agent 预设管理", "Agent preset manager")).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 			if !s.Busy && onRefresh != nil && coss.Button(c, agentText("刷新预设", "Refresh presets"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
 				onRefresh()
@@ -47,8 +47,8 @@ func presetManagerStateView(c *ui.Context, s session.AgentPresetManagerState, on
 			ui.Text(c, agentText("暂无 Agent 预设", "No Agent presets available.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		}
 		for _, row := range s.Rows {
-			ui.Column(c).FillWidth().Gap(4).Radius(10).Border(0.5, border).Padding(10, 12).Children(func() {
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().Gap(design.Sp(1)).Radius(design.RadiusLG).Border(0.5, border).Padding(design.Sp(2.5), design.Sp(3)).Children(func() {
+				ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 					label := row.Name + " (" + row.ID + ")"
 					if row.ID == s.DefaultID {
 						label += agentText(" · 默认", " · Default")

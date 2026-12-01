@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/store/imonboard"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -23,7 +24,7 @@ type botDirectoryPicker struct {
 }
 
 func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bot, disabled bool, fg, muted ui.Color) {
-	controls := ui.Row(c).Gap(8)
+	controls := ui.Row(c).Gap(design.Sp(2))
 	state := ui.Local(controls, "workspace-picker", func() botDirectoryPicker { return botDirectoryPicker{} })
 	state.mu.Lock()
 	if state.submitted && !v.Busy {
@@ -91,7 +92,7 @@ func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bo
 		visible := true
 		ui.DialogBase(c.Key("bot-workspace-browser"), &visible, func(backdrop, panel ui.Element) {
 			_, height := c.Size()
-			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 560, 16).Height(min(float32(620), height-24)).Gap(8).Children(func() {
+			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 560, 16).Height(min(float32(620), height-24)).Gap(design.Sp(2)).Children(func() {
 				ui.Text(c, "选择机器人工作目录").Bold().TextColor(fg)
 				if loading {
 					ui.Text(c, "正在读取目录…").TextColor(muted)
@@ -108,7 +109,7 @@ func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bo
 				}
 				if listing != nil {
 					ui.Text(c, listing.Path).TextColor(fg).Selectable()
-					ui.Row(c).Wrap().Gap(6).Children(func() {
+					ui.Row(c).Wrap().Gap(design.Sp(1.5)).Children(func() {
 						for _, crumb := range listing.Crumbs {
 							crumb := crumb
 							if coss.Button(c, crumb.Name, coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: loading}).Clicked() {
@@ -122,7 +123,7 @@ func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bo
 						state.mu.Unlock()
 					}
 					ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-						ui.Column(c).FillWidth().Gap(4).Children(func() {
+						ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 							for _, entry := range listing.Entries {
 								entry := entry
 								if entry.Hidden && !hidden {
@@ -138,7 +139,7 @@ func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bo
 						ui.Text(c, "目录条目较多，当前列表已截断。").FontSize(theme.InterfaceSize(12)).TextColor(muted)
 					}
 				}
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if coss.Button(c, "使用此目录", coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM, Disabled: loading || listing == nil || listing.Path == "" || disabled}).Clicked() {
 						state.mu.Lock()
 						state.confirm = listing.Path
@@ -163,14 +164,14 @@ func botWorkspacePicker(c *ui.Context, m Model, v imonboard.View, b imonboard.Bo
 		visible := true
 		ui.DialogBaseWithOptions(c.Key("bot-workspace-confirm"), &visible, ui.DialogOptions{DismissDisabled: v.Busy}, func(backdrop, panel ui.Element) {
 			_, height := c.Size()
-			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 500, 16).MaxHeight(height - 24).Gap(10).Children(func() {
+			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 500, 16).MaxHeight(height - 24).Gap(design.Sp(2.5)).Children(func() {
 				ui.Text(c, "切换机器人工作目录？").Bold().TextColor(fg)
 				ui.Text(c, confirm).TextColor(fg).Selectable()
 				ui.Text(c, "此机器人的旧聊天绑定会清除；原会话内容保留。下一条消息将使用新工作目录。").TextColor(muted)
 				if errText != "" {
 					ui.Text(c, errText).FillWidth().TextColor(c.Theme().Danger).Selectable()
 				}
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).Children(func() {
 					if coss.Button(c, "确认切换", coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM, Disabled: disabled}).Clicked() {
 						m.Store.Onboarding.EditWorkspace(v.Scope, b.BotID, confirm)
 						state.mu.Lock()

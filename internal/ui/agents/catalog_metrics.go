@@ -93,7 +93,7 @@ func catalogRowsView(c *ui.Context, m Model, v session.AgentNavigationView, mute
 	fg := chrome.Color(colors.FG)
 	nowMs := float64(c.Now().UnixMilli())
 	if len(v.Rows) == 0 && !v.Busy {
-		ui.Column(c).FillWidth().MinHeight(160).Padding(16).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
+		ui.Column(c).FillWidth().MinHeight(160).Padding(design.Sp(4)).AlignItems(ui.Center).Justify(ui.Center).Gap(design.Sp(1)).Children(func() {
 			ui.Icon(c, composer.PresetAgentIcon).Size(20, 20).TextColor(muted).Unselectable()
 			ui.Text(c, AgentsPanelLocale("empty.title")).FontSize(theme.InterfaceSize(14)).FontWeight(500).FixedLineHeight(theme.InterfaceSize(22)).TextColor(fg)
 			ui.Text(c, AgentsPanelLocale("empty.body")).MaxWidth(220).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted).TextAlign(ui.Center)

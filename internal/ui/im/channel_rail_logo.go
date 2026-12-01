@@ -1,33 +1,36 @@
 package im
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
+)
 
 func channelRailLogo(c *ui.Context, id string) {
-	background, ink, size := c.Theme().Surface, ui.RGB(255, 255, 255), float32(21)
+	background, ink, size := c.Theme().Surface, design.TW.White, float32(21)
 	border := false
 	switch id {
 	case "weixin":
-		background, size = ui.RGB(7, 193, 96), 19
+		background, size = design.TW.Emerald500, 19
 	case "feishu":
 		border, size = true, 28
 	case "dingtalk":
-		background, size = ui.RGB(22, 119, 255), 24
+		background, size = design.TW.Blue500, 24
 	case "qq":
-		background = ui.RGB(22, 119, 255)
+		background = design.TW.Blue500
 	case "wecom":
 		border, size = true, 22
 	case "telegram":
-		background = ui.RGB(34, 158, 217)
+		background = design.TW.Sky500
 	case "discord":
-		background = ui.RGB(88, 101, 242)
+		background = design.TW.Indigo500
 	case "slack":
-		background = ui.RGB(74, 21, 75)
+		background = design.TW.Fuchsia950
 	case "whatsapp":
-		background = ui.RGB(37, 211, 102)
+		background = design.TW.Green500
 	case "office":
 		background, size = c.Theme().Accent, 23
 	}
-	box := ui.Box(c).Size(30, 30).Shrink(0).Radius(8).Background(background).Center()
+	box := ui.Box(c).Size(30, 30).Shrink(0).Radius(design.RadiusMD).Background(background).Center()
 	if border {
 		box.Border(1, c.Theme().Border)
 	}
