@@ -15,6 +15,7 @@ type prGenerationTask struct {
 	root   string
 	gen    uint64
 	cancel context.CancelFunc
+	exited <-chan struct{}
 	done   chan prGenerated
 }
 type prGenerated struct {
@@ -57,7 +58,7 @@ func beginPRGeneration(c *ui.Context, m Model) {
 		Done:   word("PR 文案已生成，等待采用和核对", "PR copy generated; apply and review it"),
 		Failed: word("生成失败，手写内容已保留", "Generation failed; your text is preserved"),
 	}
-	task.cancel = git.StartPRGeneration(time.Minute, root, progress, phases, func(result git.GeneratedPRContent, err error) {
+	asyncTask := git.StartPRGeneration(time.Minute, root, progress, phases, func(result git.GeneratedPRContent, err error) {
 		task.done <- prGenerated{content: result, err: err}
 		if loader != nil {
 			loader.notify()
@@ -65,6 +66,9 @@ func beginPRGeneration(c *ui.Context, m Model) {
 			invalidate()
 		}
 	})
+	task.cancel = asyncTask.Cancel
+	task.exited = asyncTask.Done()
+	w.trackTask(asyncTask)
 }
 func finishPRGeneration(m Model) {
 	w := m.Workbench

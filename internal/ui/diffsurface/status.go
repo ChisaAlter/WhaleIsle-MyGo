@@ -16,6 +16,7 @@ type repositoryStatusRequest struct {
 	root   string
 	gen    uint64
 	cancel context.CancelFunc
+	exited <-chan struct{}
 	done   chan repositoryStatusResult
 }
 
@@ -43,7 +44,7 @@ func (w *Workbench) reloadRepositoryStatusForce(force bool) {
 	w.repositoryStatusRequest = request
 	root, loader, invalidate := w.Root, w.loader, w.invalidate
 	ops := gitOps
-	request.cancel = git.StartRepositoryStatusRead(10*time.Second, root, ops.readRepoStatus, func(status git.RepositoryStatus, err error) {
+	task := git.StartRepositoryStatusRead(10*time.Second, root, ops.readRepoStatus, func(status git.RepositoryStatus, err error) {
 		request.done <- repositoryStatusResult{status: status, err: err}
 		if loader != nil {
 			loader.notify()
@@ -51,6 +52,9 @@ func (w *Workbench) reloadRepositoryStatusForce(force bool) {
 			invalidate()
 		}
 	})
+	request.cancel = task.Cancel
+	request.exited = task.Done()
+	w.trackTask(task)
 }
 func (w *Workbench) finishRepositoryStatus() {
 	request := w.repositoryStatusRequest

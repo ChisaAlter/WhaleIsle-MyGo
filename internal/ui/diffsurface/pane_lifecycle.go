@@ -16,12 +16,41 @@ func (w *Workbench) ClosePane() {
 	if w == nil {
 		return
 	}
-	if w.loader != nil {
-		w.loader.close()
+	var wait []<-chan struct{}
+	addWait := func(ch <-chan struct{}) {
+		if ch != nil {
+			wait = append(wait, ch)
+		}
+	}
+	if w.branchesRequest != nil {
+		addWait(w.branchesRequest.exited)
+	}
+	if w.repositoryStatusRequest != nil {
+		addWait(w.repositoryStatusRequest.exited)
+	}
+	if w.comparison != nil {
+		addWait(w.comparison.exited)
+	}
+	if w.Commit != nil && w.Commit.Task != nil {
+		addWait(w.Commit.Task.exited)
+	}
+	if w.Remote != nil {
+		if w.Remote.Task != nil {
+			addWait(w.Remote.Task.exited)
+		}
+		if w.Remote.Generation != nil {
+			addWait(w.Remote.Generation.exited)
+		}
 	}
 	w.cancelBranchList()
 	w.cancelRepositoryStatus()
 	w.CancelComparison()
 	w.cancelCommitPreparation()
 	w.cancelRemotePreparation()
+	if w.loader != nil {
+		w.loader.close()
+	}
+	for _, ch := range wait {
+		<-ch
+	}
 }

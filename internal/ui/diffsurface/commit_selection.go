@@ -45,6 +45,7 @@ type commitPreparation struct {
 	root   string
 	gen    uint64
 	cancel context.CancelFunc
+	exited <-chan struct{}
 	done   chan commitPrepared
 	push   bool
 }
@@ -202,7 +203,7 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 		DonePhase:              word("核对内容已准备好", "Review ready"),
 		FailedPhase:            word("准备失败，可重试或手写说明", "Preparation failed; retry or enter a message"),
 	}
-	task.cancel = git.StartCommitPreparation(2*time.Minute, progress, in, func(out git.CommitPreparationOutput) {
+	asyncTask := git.StartCommitPreparation(2*time.Minute, progress, in, func(out git.CommitPreparationOutput) {
 		task.done <- commitPrepared{
 			plan:    out.Plan,
 			message: out.Message,
@@ -218,6 +219,9 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 			invalidate()
 		}
 	})
+	task.cancel = asyncTask.Cancel
+	task.exited = asyncTask.Done()
+	w.trackTask(asyncTask)
 }
 
 // A preparation captures this value before any worker begins; no widget state

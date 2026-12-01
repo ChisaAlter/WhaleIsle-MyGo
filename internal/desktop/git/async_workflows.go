@@ -7,12 +7,44 @@ import (
 	"time"
 )
 
+// AsyncTask represents a cancellable background Git workflow owned by
+// desktop/git. Cancel aborts the workflow context (and kills any active child
+// git process), and Done closes once the worker goroutine and its child
+// processes have exited.
+type AsyncTask struct {
+	cancel context.CancelFunc
+	done   <-chan struct{}
+}
+
+// Cancel requests cancellation of the background workflow.
+func (t AsyncTask) Cancel() {
+	if t.cancel != nil {
+		t.cancel()
+	}
+}
+
+// Done returns a channel that is closed when the background workflow exits.
+func (t AsyncTask) Done() <-chan struct{} {
+	return t.done
+}
+
+// Wait blocks until the background workflow exits.
+func (t AsyncTask) Wait() {
+	if t.done != nil {
+		<-t.done
+	}
+}
+
 // WorkbenchReloadOps provides repository inspection operations for
-// StartWorkbenchReload; nil fields default to this package's implementations.
+// StartWorkbenchReload; nil fields default to this package's context-aware
+// implementations.
 type WorkbenchReloadOps struct {
-	IsRepository    func(root string) bool
-	Changes         func(root string) ([]Change, error)
-	CheckLargeFiles func(root string) ([]LargeFile, error)
+	IsRepository           func(root string) bool
+	Changes                func(root string) ([]Change, error)
+	CheckLargeFiles        func(root string) ([]LargeFile, error)
+	IsRepositoryContext    func(ctx context.Context, root string) bool
+	ChangesContext         func(ctx context.Context, root string) ([]Change, error)
+	CheckLargeFilesContext func(ctx context.Context, root string) ([]LargeFile, error)
 }
 
 // WorkbenchReloadResult is the completed output of StartWorkbenchReload.
@@ -26,34 +58,54 @@ type WorkbenchReloadResult struct {
 
 // StartWorkbenchReload inspects repository status, changes, and large files on
 // a background goroutine owned by desktop/git.
-func StartWorkbenchReload(timeout time.Duration, root string, ops WorkbenchReloadOps, onDone func(WorkbenchReloadResult)) context.CancelFunc {
-	if ops.IsRepository == nil {
-		ops.IsRepository = IsRepository
+func StartWorkbenchReload(timeout time.Duration, root string, ops WorkbenchReloadOps, onDone func(WorkbenchReloadResult)) AsyncTask {
+	isRepo := ops.IsRepositoryContext
+	if isRepo == nil {
+		if ops.IsRepository != nil {
+			fn := ops.IsRepository
+			isRepo = func(_ context.Context, r string) bool { return fn(r) }
+		} else {
+			isRepo = IsRepositoryContext
+		}
 	}
-	if ops.Changes == nil {
-		ops.Changes = Changes
+	readChanges := ops.ChangesContext
+	if readChanges == nil {
+		if ops.Changes != nil {
+			fn := ops.Changes
+			readChanges = func(_ context.Context, r string) ([]Change, error) { return fn(r) }
+		} else {
+			readChanges = ChangesContext
+		}
 	}
-	if ops.CheckLargeFiles == nil {
-		ops.CheckLargeFiles = CheckLargeFiles
+	checkLarge := ops.CheckLargeFilesContext
+	if checkLarge == nil {
+		if ops.CheckLargeFiles != nil {
+			fn := ops.CheckLargeFiles
+			checkLarge = func(_ context.Context, r string) ([]LargeFile, error) { return fn(r) }
+		} else {
+			checkLarge = CheckLargeFilesContext
+		}
 	}
 	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		repo := ops.IsRepository(root)
+		repo := isRepo(ctx, root)
 		if ctx.Err() != nil {
 			return
 		}
-		changes, err := ops.Changes(root)
+		changes, err := readChanges(ctx, root)
 		if ctx.Err() != nil {
 			return
 		}
 		var large []LargeFile
 		var scanErr error
 		if repo && err == nil {
-			large, scanErr = ops.CheckLargeFiles(root)
+			large, scanErr = checkLarge(ctx, root)
 		}
 		if ctx.Err() != nil {
 			return
@@ -68,18 +120,20 @@ func StartWorkbenchReload(timeout time.Duration, root string, ops WorkbenchReloa
 			})
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // StartBranchListRead enumerates repository branches asynchronously.
 // When notifyOnCancel is true, onDone is invoked even if ctx was canceled so
 // channel-backed callers never deadlock; otherwise canceled reads drop silently.
-func StartBranchListRead(timeout time.Duration, root string, read func(context.Context, string) ([]Branch, error), notifyOnCancel bool, onDone func([]Branch, error)) context.CancelFunc {
+func StartBranchListRead(timeout time.Duration, root string, read func(context.Context, string) ([]Branch, error), notifyOnCancel bool, onDone func([]Branch, error)) AsyncTask {
 	if read == nil {
 		read = BranchesContext
 	}
 	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		branches, err := read(ctx, root)
 		if !notifyOnCancel && ctx.Err() != nil {
@@ -89,24 +143,26 @@ func StartBranchListRead(timeout time.Duration, root string, read func(context.C
 			onDone(branches, err)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // StartRepositoryStatusRead reads repository branch/dirty/upstream metadata
 // asynchronously.
-func StartRepositoryStatusRead(timeout time.Duration, root string, read func(context.Context, string) (RepositoryStatus, error), onDone func(RepositoryStatus, error)) context.CancelFunc {
+func StartRepositoryStatusRead(timeout time.Duration, root string, read func(context.Context, string) (RepositoryStatus, error), onDone func(RepositoryStatus, error)) AsyncTask {
 	if read == nil {
 		read = ReadRepositoryStatus
 	}
 	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		status, err := read(ctx, root)
 		if onDone != nil {
 			onDone(status, err)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // DiffReadSpec identifies the diff scope to compute in StartDiffRead.
@@ -120,25 +176,43 @@ type DiffReadSpec struct {
 
 // DiffReadOps supplies diff execution functions for StartDiffRead.
 type DiffReadOps struct {
-	CompareBranch func(ctx context.Context, root, path, baseRef string) (string, error)
-	DiffHEAD      func(root, relPath string) (string, error)
-	DiffScope     func(root, relPath string, staged bool) (string, error)
+	CompareBranch    func(ctx context.Context, root, path, baseRef string) (string, error)
+	DiffHEAD         func(root, relPath string) (string, error)
+	DiffScope        func(root, relPath string, staged bool) (string, error)
+	DiffHEADContext  func(ctx context.Context, root, relPath string) (string, error)
+	DiffScopeContext func(ctx context.Context, root, relPath string, staged bool) (string, error)
 }
 
 // StartDiffRead computes a Git diff in the background and optionally transforms
 // its raw output before invoking onDone.
-func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffReadOps, notifyOnCancel bool, transform func(out string, err error) T, onDone func(T)) context.CancelFunc {
+func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffReadOps, notifyOnCancel bool, transform func(out string, err error) T, onDone func(T)) AsyncTask {
 	if ops.CompareBranch == nil {
 		ops.CompareBranch = CompareBranch
 	}
-	if ops.DiffHEAD == nil {
-		ops.DiffHEAD = DiffHEAD
+	diffHEAD := ops.DiffHEADContext
+	if diffHEAD == nil {
+		if ops.DiffHEAD != nil {
+			fn := ops.DiffHEAD
+			diffHEAD = func(_ context.Context, root, relPath string) (string, error) { return fn(root, relPath) }
+		} else {
+			diffHEAD = DiffHEADContext
+		}
 	}
-	if ops.DiffScope == nil {
-		ops.DiffScope = DiffScope
+	diffScope := ops.DiffScopeContext
+	if diffScope == nil {
+		if ops.DiffScope != nil {
+			fn := ops.DiffScope
+			diffScope = func(_ context.Context, root, relPath string, staged bool) (string, error) {
+				return fn(root, relPath, staged)
+			}
+		} else {
+			diffScope = DiffScopeContext
+		}
 	}
 	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		if !notifyOnCancel && ctx.Err() != nil {
 			return
@@ -148,9 +222,9 @@ func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffRead
 		if spec.BaseRef != "" {
 			out, err = ops.CompareBranch(ctx, spec.Root, spec.Path, spec.BaseRef)
 		} else if spec.AgainstHEAD {
-			out, err = ops.DiffHEAD(spec.Root, spec.Path)
+			out, err = diffHEAD(ctx, spec.Root, spec.Path)
 		} else {
-			out, err = ops.DiffScope(spec.Root, spec.Path, spec.Staged)
+			out, err = diffScope(ctx, spec.Root, spec.Path, spec.Staged)
 		}
 		if !notifyOnCancel && ctx.Err() != nil {
 			return
@@ -163,21 +237,25 @@ func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffRead
 			onDone(value)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // StartDiscardPrepare computes a discard impact plan asynchronously.
-func StartDiscardPrepare(timeout time.Duration, root, path string, prepare func(string, string) (DiscardPlan, error), onDone func(DiscardPlan, error)) context.CancelFunc {
-	if prepare == nil {
-		prepare = PrepareDiscard
+func StartDiscardPrepare(timeout time.Duration, root, path string, prepare func(string, string) (DiscardPlan, error), onDone func(DiscardPlan, error)) AsyncTask {
+	run := PrepareDiscardContext
+	if prepare != nil {
+		fn := prepare
+		run = func(_ context.Context, r, p string) (DiscardPlan, error) { return fn(r, p) }
 	}
 	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		plan, err := prepare(root, path)
+		plan, err := run(ctx, root, path)
 		if ctx.Err() != nil {
 			return
 		}
@@ -185,21 +263,25 @@ func StartDiscardPrepare(timeout time.Duration, root, path string, prepare func(
 			onDone(plan, err)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // StartPublishPrepare resolves a repository publish target asynchronously.
-func StartPublishPrepare(timeout time.Duration, root string, input PublishInput, prepare func(string, PublishInput) (PublishInput, error), onDone func(PublishInput, error)) context.CancelFunc {
-	if prepare == nil {
-		prepare = PreparePublish
+func StartPublishPrepare(timeout time.Duration, root string, input PublishInput, prepare func(string, PublishInput) (PublishInput, error), onDone func(PublishInput, error)) AsyncTask {
+	run := PreparePublishContext
+	if prepare != nil {
+		fn := prepare
+		run = func(_ context.Context, r string, in PublishInput) (PublishInput, error) { return fn(r, in) }
 	}
 	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		resolved, err := prepare(root, input)
+		resolved, err := run(ctx, root, input)
 		if ctx.Err() != nil {
 			return
 		}
@@ -207,7 +289,7 @@ func StartPublishPrepare(timeout time.Duration, root string, input PublishInput,
 			onDone(resolved, err)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // PRGenerationPhases carries localized terminal progress phases for
@@ -219,12 +301,14 @@ type PRGenerationPhases struct {
 
 // StartPRGeneration generates pull-request title and body copy asynchronously
 // and finalizes progress.
-func StartPRGeneration(timeout time.Duration, root string, progress *Progress, phases PRGenerationPhases, onDone func(GeneratedPRContent, error)) context.CancelFunc {
+func StartPRGeneration(timeout time.Duration, root string, progress *Progress, phases PRGenerationPhases, onDone func(GeneratedPRContent, error)) AsyncTask {
 	ctx, cancel := contextWithOptionalTimeout(timeout)
 	if progress != nil {
 		ctx = WithProgress(ctx, progress)
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		result, err := GeneratePullRequestContent(ctx, root)
 		if progress != nil {
@@ -238,7 +322,7 @@ func StartPRGeneration(timeout time.Duration, root string, progress *Progress, p
 			onDone(result, err)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // RemotePreparationInput configures StartRemotePreparation.
@@ -262,15 +346,17 @@ type RemotePreparationOutput struct {
 
 // StartRemotePreparation orchestrates PreparePush -> PreparePullRequestMode ->
 // PrepareStack asynchronously and updates progress.
-func StartRemotePreparation(timeout time.Duration, progress *Progress, in RemotePreparationInput, onDone func(RemotePreparationOutput)) context.CancelFunc {
+func StartRemotePreparation(timeout time.Duration, progress *Progress, in RemotePreparationInput, onDone func(RemotePreparationOutput)) AsyncTask {
 	ctx, cancel := contextWithOptionalTimeout(timeout)
 	if progress != nil {
 		ctx = WithProgress(ctx, progress)
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		out := RemotePreparationOutput{}
-		out.Push, out.Err = PreparePush(in.Root)
+		out.Push, out.Err = PreparePushContext(ctx, in.Root)
 		if out.Err == nil && in.Mode == "pr" {
 			var p PullRequestPlan
 			p, out.Err = PreparePullRequestMode(ctx, in.Root, out.Push, in.Title, in.Body, in.Draft)
@@ -294,7 +380,7 @@ func StartRemotePreparation(timeout time.Duration, progress *Progress, in Remote
 			onDone(out)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // CommitPreparationInput configures StartCommitPreparation.
@@ -327,13 +413,15 @@ type CommitPreparationOutput struct {
 
 // StartCommitPreparation orchestrates PrepareSelectedCommit, optional commit
 // message generation, push/PR planning, and stack review asynchronously.
-func StartCommitPreparation(timeout time.Duration, progress *Progress, in CommitPreparationInput, onDone func(CommitPreparationOutput)) context.CancelFunc {
+func StartCommitPreparation(timeout time.Duration, progress *Progress, in CommitPreparationInput, onDone func(CommitPreparationOutput)) AsyncTask {
 	ctx, cancel := contextWithOptionalTimeout(timeout)
 	if progress != nil {
 		ctx = WithProgress(ctx, progress)
 	}
 	paths := append([]string(nil), in.Paths...)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		out := CommitPreparationOutput{Message: in.Message}
 		out.Plan, out.Err = PrepareSelectedCommit(ctx, in.Root, paths, in.Branch)
@@ -350,9 +438,9 @@ func StartCommitPreparation(timeout time.Duration, progress *Progress, in Commit
 		}
 		if out.Err == nil && in.Push {
 			if in.Branch != "" {
-				out.Push, out.Err = PreparePushForNewBranch(in.Root, in.Branch)
+				out.Push, out.Err = PreparePushForNewBranchContext(ctx, in.Root, in.Branch)
 			} else {
-				out.Push, out.Err = PreparePush(in.Root)
+				out.Push, out.Err = PreparePushContext(ctx, in.Root)
 			}
 		}
 		if out.Err == nil && in.CreatePR {
@@ -385,7 +473,7 @@ func StartCommitPreparation(timeout time.Duration, progress *Progress, in Commit
 			onDone(out)
 		}
 	}()
-	return cancel
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 // ProgressOperationOutcome describes the outcome of a mutating Git operation.

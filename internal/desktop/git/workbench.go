@@ -27,7 +27,19 @@ func (c Change) Staged() bool   { return c.Index != ' ' && c.Index != '?' }
 func (c Change) Unstaged() bool { return c.Worktree != ' ' || c.Index == '?' }
 
 func localCommand(root, command string, args ...string) (string, error) {
-	out, err := runGitCommand(root, 10*time.Second, combinedExecRunner, command, args...)
+	return localCommandContext(context.Background(), root, command, args...)
+}
+
+func localCommandContext(ctx context.Context, root, command string, args ...string) (string, error) {
+	out, err := runGitCommandContext(ctx, root, 10*time.Second, combinedExecRunner, command, args...)
+	if err != nil {
+		return out, fmt.Errorf("git %s: %w: %s", command, err, out)
+	}
+	return out, nil
+}
+
+func localReadCommandContext(ctx context.Context, root, command string, args ...string) (string, error) {
+	out, err := runGitCommandContext(ctx, root, 10*time.Second, combinedReadExecRunner, command, args...)
 	if err != nil {
 		return out, fmt.Errorf("git %s: %w: %s", command, err, out)
 	}
@@ -35,7 +47,11 @@ func localCommand(root, command string, args ...string) (string, error) {
 }
 
 func localDiffCommand(root, command string, args ...string) (string, error) {
-	out, err := runGitDiffCommand(root, 10*time.Second, combinedExecRunner, command, args...)
+	return localDiffCommandContext(context.Background(), root, command, args...)
+}
+
+func localDiffCommandContext(ctx context.Context, root, command string, args ...string) (string, error) {
+	out, err := runGitDiffCommandContext(ctx, root, 10*time.Second, combinedReadExecRunner, command, args...)
 	if err != nil {
 		return out, fmt.Errorf("git %s: %w: %s", command, err, out)
 	}
@@ -43,17 +59,27 @@ func localDiffCommand(root, command string, args ...string) (string, error) {
 }
 
 func Changes(root string) ([]Change, error) {
-	prefix, err := localCommand(root, "rev-parse", "--show-prefix")
+	return ChangesContext(context.Background(), root)
+}
+
+func ChangesContext(ctx context.Context, root string) ([]Change, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	prefix, err := localReadCommandContext(ctx, root, "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, err
 	}
-	return changesRaw(root, prefix)
+	return changesRawContext(ctx, root, prefix)
 }
 
-func changesRaw(root, prefix string) ([]Change, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func changesRawContext(parent context.Context, root, prefix string) ([]Change, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	out, err := combinedExecRunner(ctx, root, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
+	out, err := combinedReadExecRunner(ctx, root, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
 	if err != nil {
 		return nil, fmt.Errorf("git status: %w: %s", err, out)
 	}
@@ -72,6 +98,9 @@ func changesRaw(root, prefix string) ([]Change, error) {
 			}
 		}
 		changes = append(changes, c)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	attachDiffstat(ctx, root, prefix, changes)
 	return changes, nil
@@ -252,16 +281,32 @@ func CommitStaged(root, message string) (string, error) {
 // DiffScope shows index-only or working-tree changes. The whole working-tree
 // view includes untracked files without adding them to the index.
 func DiffScope(root, path string, staged bool) (string, error) {
-	return diffWorkingTree(root, path, staged, false)
+	return DiffScopeContext(context.Background(), root, path, staged)
+}
+
+// DiffScopeContext is the context-aware counterpart of DiffScope.
+func DiffScopeContext(ctx context.Context, root, path string, staged bool) (string, error) {
+	return diffWorkingTreeContext(ctx, root, path, staged, false)
 }
 
 // DiffHEAD shows the net working-tree result against HEAD, combining staged and
 // unstaged changes once, plus untracked files. This is a read-only review.
 func DiffHEAD(root, path string) (string, error) {
-	return diffWorkingTree(root, path, false, true)
+	return DiffHEADContext(context.Background(), root, path)
 }
 
-func diffWorkingTree(root, path string, staged, head bool) (string, error) {
+// DiffHEADContext is the context-aware counterpart of DiffHEAD.
+func DiffHEADContext(ctx context.Context, root, path string) (string, error) {
+	return diffWorkingTreeContext(ctx, root, path, false, true)
+}
+
+func diffWorkingTreeContext(ctx context.Context, root, path string, staged, head bool) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if path != "" {
 		if err := literalPath(path); err != nil {
 			return "", err
@@ -273,9 +318,12 @@ func diffWorkingTree(root, path string, staged, head bool) (string, error) {
 		args = append(args, "--cached")
 	}
 	if head {
-		if _, err := localCommand(root, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		if _, err := localReadCommandContext(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
 			args = append(args, "HEAD")
 		} else {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			// Original gitDiff includes both index and subsequent working edits
 			// when no HEAD exists yet.
 			unborn = true
@@ -287,9 +335,12 @@ func diffWorkingTree(root, path string, staged, head bool) (string, error) {
 		filter = "."
 	}
 	args = append(args, "--", filter)
-	out, err := localDiffCommand(root, "--literal-pathspecs", args...)
+	out, err := localDiffCommandContext(ctx, root, "--literal-pathspecs", args...)
 	if unborn {
-		unstaged, unstagedErr := localDiffCommand(root, "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--", filter)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		unstaged, unstagedErr := localDiffCommandContext(ctx, root, "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--", filter)
 		if err != nil && unstagedErr != nil {
 			return out, err
 		}
@@ -304,11 +355,14 @@ func diffWorkingTree(root, path string, staged, head bool) (string, error) {
 	if err != nil || staged {
 		return out, err
 	}
-	changes, err := Changes(root)
+	changes, err := ChangesContext(ctx, root)
 	if err != nil {
 		return "", err
 	}
 	for _, c := range changes {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if c.Index != '?' || (path != "" && c.Path != path) {
 			continue
 		}

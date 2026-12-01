@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -69,11 +70,23 @@ func discardPath(root, path string) (string, string, error) {
 
 // PrepareDiscard reads state only. Canceling by dropping this plan changes no files.
 func PrepareDiscard(root, path string) (DiscardPlan, error) {
+	return PrepareDiscardContext(context.Background(), root, path)
+}
+
+// PrepareDiscardContext reads state only under ctx. Canceling terminates any
+// in-flight git child without changing repository files.
+func PrepareDiscardContext(ctx context.Context, root, path string) (DiscardPlan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return DiscardPlan{}, err
+	}
 	canonical, full, err := discardPath(root, path)
 	if err != nil {
 		return DiscardPlan{}, err
 	}
-	changes, err := Changes(canonical)
+	changes, err := ChangesContext(ctx, canonical)
 	if err != nil {
 		return DiscardPlan{}, err
 	}
@@ -92,16 +105,22 @@ func PrepareDiscard(root, path string) (DiscardPlan, error) {
 	if strings.ContainsAny(xy, "U") || xy == "AA" || xy == "DD" {
 		return DiscardPlan{}, errors.New("resolve this merge conflict explicitly before discarding")
 	}
-	gitDir, err := localCommand(canonical, "rev-parse", "--absolute-git-dir")
+	gitDir, err := localReadCommandContext(ctx, canonical, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return DiscardPlan{}, err
 	}
-	head, err := localCommand(canonical, "symbolic-ref", "-q", "HEAD")
+	head, err := localReadCommandContext(ctx, canonical, "symbolic-ref", "-q", "HEAD")
 	if err != nil {
+		if ctx.Err() != nil {
+			return DiscardPlan{}, ctx.Err()
+		}
 		head = "detached"
 	}
-	oid, _ := localCommand(canonical, "rev-parse", "--verify", "HEAD")
-	index, err := localCommand(canonical, "--literal-pathspecs", "ls-files", "--stage", "--", path)
+	oid, _ := localReadCommandContext(ctx, canonical, "rev-parse", "--verify", "HEAD")
+	if ctx.Err() != nil {
+		return DiscardPlan{}, ctx.Err()
+	}
+	index, err := localReadCommandContext(ctx, canonical, "--literal-pathspecs", "ls-files", "--stage", "--", path)
 	if err != nil {
 		return DiscardPlan{}, err
 	}

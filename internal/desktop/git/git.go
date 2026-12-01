@@ -52,9 +52,22 @@ func execRunner(dir, name string, args ...string) ([]byte, error) {
 }
 
 func combinedExecRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	cmd := gitCommand(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = gitChildEnv()
+	return observedCombinedOutput(ctx, cmd)
+}
+
+func combinedReadExecRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	cmd := gitCommand(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	return observedCombinedOutput(ctx, cmd)
 }
 
@@ -196,9 +209,12 @@ func Diff(workspaceRoot string, paths ...string) (string, error) {
 }
 
 func combinedDiffRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	cmd := gitCommand(ctx, name, args...)
 	cmd.Dir = dir
-	cmd.Env = gitChildEnv()
+	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return out, nil
@@ -235,15 +251,25 @@ func runGitDiff(workspaceRoot string, timeout time.Duration, run combinedRunner,
 }
 
 func runGitDiffCommand(workspaceRoot string, timeout time.Duration, run combinedRunner, subcommand string, extraArgs ...string) (string, error) {
+	return runGitDiffCommandContext(context.Background(), workspaceRoot, timeout, run, subcommand, extraArgs...)
+}
+
+func runGitDiffCommandContext(parent context.Context, workspaceRoot string, timeout time.Duration, run combinedRunner, subcommand string, extraArgs ...string) (string, error) {
 	root := cleanWorkspaceRoot(workspaceRoot)
 	if root == "" {
 		return "", ErrNotRepo
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	if err := parent.Err(); err != nil {
+		return "", err
 	}
 	if timeout <= 0 {
 		timeout = DefaultCommandTimeout
 	}
 	args := gitCLIArgs(subcommand, extraArgs...)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	out, err := run(ctx, root, "git", args...)
 	return strings.TrimRight(string(out), "\r\n"), err
@@ -261,15 +287,25 @@ func trimPathArgs(paths []string) []string {
 }
 
 func runGitCommand(workspaceRoot string, timeout time.Duration, run combinedRunner, subcommand string, extraArgs ...string) (string, error) {
+	return runGitCommandContext(context.Background(), workspaceRoot, timeout, run, subcommand, extraArgs...)
+}
+
+func runGitCommandContext(parent context.Context, workspaceRoot string, timeout time.Duration, run combinedRunner, subcommand string, extraArgs ...string) (string, error) {
 	root := cleanWorkspaceRoot(workspaceRoot)
 	if root == "" {
 		return "", ErrNotRepo
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	if err := parent.Err(); err != nil {
+		return "", err
 	}
 	if timeout <= 0 {
 		timeout = DefaultCommandTimeout
 	}
 	args := gitCLIArgs(subcommand, extraArgs...)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	out, err := run(ctx, root, "git", args...)
 	return strings.TrimSpace(string(out)), err
