@@ -1,18 +1,18 @@
-package composer
+package beamraster
 
 import "math"
 
 // A CSS blur length is the Gaussian standard deviation in CSS pixels. Keep a
 // single normalized kernel at device scale; neither the kernel nor its CDF is
 // rebuilt while an animated frame only changes angle/hue/opacity.
-type beamGaussian struct {
+type gaussianKernel struct {
 	sigma   float64
 	radius  int
 	weights []float32
 	prefix  []float32
 }
 
-func (g *beamGaussian) prepare(sigma float64) {
+func (g *gaussianKernel) prepare(sigma float64) {
 	if g.sigma == sigma && len(g.weights) != 0 {
 		return
 	}
@@ -35,13 +35,13 @@ func (g *beamGaussian) prepare(sigma float64) {
 // Each pass reads the complete source support before the final rounded clip.
 // The four-pixel frame is an output viewport, not an intermediate blur clip:
 // unlike repeated box passes, no halo must leave it and re-enter a later pass.
-func (b *beamRasterData) blur(sigma float64) {
+func (b *Buffer) blur(sigma float64) {
 	if sigma <= 0 {
 		return
 	}
 	b.gaussian.prepare(sigma)
 	for _, vertical := range []bool{false, true} {
-		beamGaussianPass(b.bloom, b.scratch, b.width, b.height, vertical, &b.gaussian, b.blurSteps)
+		gaussianPass(b.bloom, b.scratch, b.width, b.height, vertical, &b.gaussian, b.blurSteps)
 		b.bloom, b.scratch = b.scratch, b.bloom
 	}
 }
@@ -50,7 +50,7 @@ func (b *beamRasterData) blur(sigma float64) {
 // times its CDF. The latter is exact discrete convolution as well: long solid
 // runs in an inset-shadow mask cost only their two transitions, rather than a
 // kernel per pixel. Both forms use transparent pixels outside the source.
-func beamGaussianPass(source, target []beamRGBA, width, height int, vertical bool, g *beamGaussian, steps []beamRGBA) {
+func gaussianPass(source, target []premulRGBA, width, height int, vertical bool, g *gaussianKernel, steps []premulRGBA) {
 	lines, length, stride := height, width, 1
 	if vertical {
 		lines, length, stride = width, height, width
@@ -60,20 +60,20 @@ func beamGaussianPass(source, target []beamRGBA, width, height int, vertical boo
 		if vertical {
 			base = line
 		}
-		var previous beamRGBA
+		var previous premulRGBA
 		nonzero, changes := 0, 0
 		for pos := 0; pos < length; pos++ {
 			value := source[base+pos*stride]
-			if value != (beamRGBA{}) {
+			if value != (premulRGBA{}) {
 				nonzero++
 			}
 			if value != previous {
 				changes++
 			}
 			previous = value
-			target[base+pos*stride] = beamRGBA{}
+			target[base+pos*stride] = premulRGBA{}
 		}
-		if previous != (beamRGBA{}) {
+		if previous != (premulRGBA{}) {
 			changes++
 		}
 		if nonzero == 0 {
@@ -82,7 +82,7 @@ func beamGaussianPass(source, target []beamRGBA, width, height int, vertical boo
 		if changes >= nonzero {
 			for pos := 0; pos < length; pos++ {
 				value := source[base+pos*stride]
-				if value == (beamRGBA{}) {
+				if value == (premulRGBA{}) {
 					continue
 				}
 				for out := max(0, pos-g.radius); out <= min(length-1, pos+g.radius); out++ {
@@ -96,9 +96,9 @@ func beamGaussianPass(source, target []beamRGBA, width, height int, vertical boo
 			continue
 		}
 		clear(steps[:length])
-		previous = beamRGBA{}
+		previous = premulRGBA{}
 		for pos := 0; pos <= length; pos++ {
-			var value, delta beamRGBA
+			var value, delta premulRGBA
 			if pos < length {
 				value = source[base+pos*stride]
 			}
@@ -106,7 +106,7 @@ func beamGaussianPass(source, target []beamRGBA, width, height int, vertical boo
 				delta[channel] = value[channel] - previous[channel]
 			}
 			previous = value
-			if delta == (beamRGBA{}) {
+			if delta == (premulRGBA{}) {
 				continue
 			}
 			for out := max(0, pos-g.radius); out <= min(length-1, pos+g.radius-1); out++ {
@@ -122,7 +122,7 @@ func beamGaussianPass(source, target []beamRGBA, width, height int, vertical boo
 				}
 			}
 		}
-		var constant beamRGBA
+		var constant premulRGBA
 		for pos := 0; pos < length; pos++ {
 			for channel := range constant {
 				constant[channel] += steps[pos][channel]

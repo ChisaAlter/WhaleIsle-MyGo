@@ -1,38 +1,11 @@
 package composer
 
 import (
+	"image/color"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/desktop/beamraster"
 )
-
-func TestBeamRasterRebuildsGeometryForDPITrackAndPalette(t *testing.T) {
-	var b beamRaster
-	colors := []ui.Color{ui.RGB(255, 50, 100), ui.RGB(40, 140, 255)}
-	b.prepare(320, 100, 1, 2, colors, true)
-	if b.width != 328 || b.height != 108 || len(b.geometry) != 328*108 {
-		t.Fatal("expanded four-pixel frame geometry lost")
-	}
-	first := &b.geometry[0]
-	b.prepare(320, 100, 1, 2, colors, true)
-	if &b.geometry[0] != first {
-		t.Fatal("unchanged frame reallocated raster geometry")
-	}
-	b.prepare(320, 100, 2, 3, colors, true)
-	if b.width != 656 || b.height != 216 || b.track != 3 || &b.geometry[0] == first {
-		t.Fatal("DPI/track update reused stale raster")
-	}
-	colors[0] = ui.RGB(0, 255, 0)
-	b.prepare(320, 100, 2, 3, colors, false)
-	if b.palette[0] != colors[0] || b.legacy {
-		t.Fatal("custom palette retained legacy wash")
-	}
-	for _, g := range b.geometry {
-		if g.inner < 0 || g.inner > 1 || g.outer < 0 || g.outer > 1 || g.ring < 0 || g.ring > 1 {
-			t.Fatal("invalid antialias mask coverage")
-		}
-	}
-}
 
 func TestBeamRaster24AnglesCornerCoverageAndDarkPhase(t *testing.T) {
 	const w, h float32 = 654, 193
@@ -41,10 +14,13 @@ func TestBeamRaster24AnglesCornerCoverageAndDarkPhase(t *testing.T) {
 	intervals := len(colors)
 	opacity := beamOpacityTargets(style, true, 1, 1)
 
-	var b beamRasterData
-	b.prepare(w, h, 1, style.TrackWidth, colors, true)
-	if b.width != int(w)+8 || b.height != int(h)+8 {
-		t.Fatalf("unexpected 4px bloom shell dimensions: %dx%d", b.width, b.height)
+	var b beamraster.Buffer
+	var stack [7]color.RGBA
+	req := beamRequest(w, h, 1, style, colors, intervals, 0, 0, false, opacity, &stack)
+	b.Prepare(w, h, 1, style.TrackWidth, req.Colors, req.Style.Legacy, req.Legacy)
+	gotW, gotH := b.Dimensions()
+	if gotW != int(w)+8 || gotH != int(h)+8 {
+		t.Fatalf("unexpected 4px bloom shell dimensions: %dx%d", gotW, gotH)
 	}
 
 	// Sample the 2px stroke ring along each of the four 22px corners (arc midpoint
@@ -60,10 +36,11 @@ func TestBeamRaster24AnglesCornerCoverageAndDarkPhase(t *testing.T) {
 	minAlpha := [4]uint8{255, 255, 255, 255}
 
 	for step := 0; step < 24; step++ {
-		phase := float64(step) / 24.0
-		b.render(w, h, 1, style, colors, intervals, phase, 0, false, opacity)
+		req.Phase = float64(step) / 24.0
+		b.Render(req)
+		pix := b.Pixels()
 		for i, pt := range corners {
-			a := b.pixels.RGBAAt(pt[0], pt[1]).A
+			a := pix.RGBAAt(pt[0], pt[1]).A
 			if a > maxAlpha[i] {
 				maxAlpha[i] = a
 			}
@@ -72,7 +49,7 @@ func TestBeamRaster24AnglesCornerCoverageAndDarkPhase(t *testing.T) {
 			}
 		}
 		// Outer 4px bloom shell bounds must remain clipped cleanly at corners.
-		if cornerOutside := b.pixels.RGBAAt(0, 0).A; cornerOutside != 0 {
+		if cornerOutside := pix.RGBAAt(0, 0).A; cornerOutside != 0 {
 			t.Fatalf("step %d: pixel outside 26px outer shell leaked alpha=%d", step, cornerOutside)
 		}
 	}

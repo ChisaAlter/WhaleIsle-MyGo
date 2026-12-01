@@ -127,6 +127,7 @@ jobs:
             ./internal/app/gitpr \
             ./internal/app/startup \
             ./internal/cicoverage \
+            ./internal/desktop/beamraster \
             ./internal/desktop/terminalruntime \
             ./internal/directorypicker \
             ./internal/openui/card \

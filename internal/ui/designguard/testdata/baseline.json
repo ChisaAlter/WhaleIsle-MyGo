@@ -307,42 +307,6 @@
     "colors": 0,
     "metrics": 1
   },
-  "remote/directory.go": {
-    "colors": 0,
-    "metrics": 13
-  },
-  "remote/directory_picker.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "remote/file_actions.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "remote/file_workspace.go": {
-    "colors": 0,
-    "metrics": 13
-  },
-  "remote/files.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "remote/machines.go": {
-    "colors": 3,
-    "metrics": 17
-  },
-  "remote/remote.go": {
-    "colors": 0,
-    "metrics": 13
-  },
-  "remote/settings_body.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "remote/tools.go": {
-    "colors": 0,
-    "metrics": 16
-  },
   "sessioncost/view.go": {
     "colors": 1,
     "metrics": 12

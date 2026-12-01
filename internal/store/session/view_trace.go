@@ -59,6 +59,13 @@ func shortFuncName(name string) string {
 	return name
 }
 
+// ConversationTabTraceEnabled reports whether WHALEISLE_TRACE_CONVERSATION_TABS
+// is enabled in the process environment. Checked dynamically so tests using
+// t.Setenv can toggle tracing per subcase.
+func ConversationTabTraceEnabled() bool {
+	return os.Getenv("WHALEISLE_TRACE_CONVERSATION_TABS") == "1"
+}
+
 // ViewTraceReport lists the invalidation callers, most frequent first.
 func ViewTraceReport() string {
 	if !viewTraceOn {

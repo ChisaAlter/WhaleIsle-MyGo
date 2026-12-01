@@ -1,292 +1,111 @@
 package frame
 
 import (
-	"bytes"
-	"context"
 	"fmt"
-	"image"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/imagepreview"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
-type workspaceApplication struct {
-	id   string
-	icon *ui.Bitmap
-}
-
 // WorkspaceOpenInAppState has the original controller's lifetime: availability
 // and images survive Session/page changes; the captured Host owns their carrier.
 type WorkspaceOpenInAppState struct {
-	mu           sync.Mutex
-	source       *session.OpenInAppSource
-	key          string
-	ctx          context.Context
-	cancel       context.CancelFunc
-	closed, busy bool
-	apps         []workspaceApplication
-	choice       string
-	save         func(string) error
-	notify       func()
-	rendered     bool
-	viewPath     string
-	viewEpoch    uint64
-	failure      string
+	ctrl *session.OpenInAppController
+}
+
+func knownWorkspaceApplication(id string) bool {
+	_, ok := workspaceApplicationNames[id]
+	return ok
+}
+
+func decodeWorkspaceApplicationIcon(data []byte) (any, error) {
+	return ui.DecodeBitmap(data)
 }
 
 func NewWorkspaceOpenInAppState(choice string, save func(string) error) *WorkspaceOpenInAppState {
-	return &WorkspaceOpenInAppState{choice: choice, save: save}
+	return &WorkspaceOpenInAppState{
+		ctrl: session.NewOpenInAppController(choice, knownWorkspaceApplication, decodeWorkspaceApplicationIcon, save),
+	}
 }
 
 // ObserveHost runs even while the header is absent. A failed catalog read stays
 // empty for this Host, matching the once-per-controller source load contract.
 func (s *WorkspaceOpenInAppState) ObserveHost(store *session.Store) {
-	if s == nil {
+	if s == nil || s.ctrl == nil {
 		return
 	}
-	var source *session.OpenInAppSource
-	if store != nil {
-		source = store.OpenInAppSource()
-	}
-	key := ""
-	if source != nil {
-		key = source.Key()
-	}
-	s.mu.Lock()
-	if s.closed || key == s.key {
-		s.mu.Unlock()
-		return
-	}
-	if s.cancel != nil {
-		s.cancel()
-	}
-	s.source, s.key, s.apps, s.busy = source, key, nil, false
-	s.retireViewLocked()
-	if source == nil {
-		s.mu.Unlock()
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.ctx, s.cancel = ctx, cancel
-	s.mu.Unlock()
-	go func() {
-		ids, _ := source.Applications(ctx)
-		apps := make([]workspaceApplication, 0, len(ids))
-		seen := make(map[string]bool)
-		for _, id := range ids {
-			if _, known := workspaceApplicationNames[id]; known && !seen[id] {
-				apps = append(apps, workspaceApplication{id: id})
-				seen[id] = true
-			}
-		}
-		s.mu.Lock()
-		if !s.currentLocked(source, key, ctx) {
-			s.mu.Unlock()
-			return
-		}
-		s.apps = apps
-		notify := s.notify
-		s.mu.Unlock()
-		if notify != nil {
-			notify()
-		}
-		for _, app := range apps {
-			app := app
-			go s.loadIcon(source, key, ctx, app.id)
-		}
-	}()
-}
-
-func (s *WorkspaceOpenInAppState) currentLocked(source *session.OpenInAppSource, key string, ctx context.Context) bool {
-	return !s.closed && s.source == source && s.key == key && ctx.Err() == nil && source.Current()
-}
-
-func (s *WorkspaceOpenInAppState) loadIcon(source *session.OpenInAppSource, key string, ctx context.Context, id string) {
-	data, err := source.Icon(ctx, id)
-	if err != nil {
-		return
-	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width) > imagepreview.MaxPixels/int64(config.Height) {
-		return
-	}
-	bitmap, err := ui.DecodeBitmap(data)
-	if err != nil {
-		return
-	}
-	s.mu.Lock()
-	if !s.currentLocked(source, key, ctx) {
-		s.mu.Unlock()
-		return
-	}
-	for i := range s.apps {
-		if s.apps[i].id == id {
-			s.apps[i].icon = bitmap
-			break
-		}
-	}
-	notify := s.notify
-	s.mu.Unlock()
-	if notify != nil {
-		notify()
-	}
-}
-
-func (s *WorkspaceOpenInAppState) retireViewLocked() {
-	s.viewEpoch++
-	s.viewPath, s.failure = "", ""
+	s.ctrl.ObserveHost(store)
 }
 
 // FinishFrame only retires feedback owned by an unmounted initiating control.
 // It deliberately keeps the controller's application and icon cache.
 func (s *WorkspaceOpenInAppState) FinishFrame(c *ui.Context) {
-	if s == nil {
+	_ = c
+	if s == nil || s.ctrl == nil {
 		return
 	}
-	s.mu.Lock()
-	if !s.rendered && s.viewPath != "" {
-		s.retireViewLocked()
-	}
-	s.rendered = false
-	s.mu.Unlock()
+	s.ctrl.FinishFrame()
 }
 
 func (s *WorkspaceOpenInAppState) Close() {
-	if s == nil {
+	if s == nil || s.ctrl == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.closed = true
-	if s.cancel != nil {
-		s.cancel()
-	}
-	s.apps, s.source, s.busy = nil, nil, false
-	s.retireViewLocked()
+	s.ctrl.Close()
 }
 
 // OpenCurrent is the existing workspace.openLocal command's action. Its caller
 // retains the original main-conversation/no-active-panel command scope.
 func (s *WorkspaceOpenInAppState) OpenCurrent(store *session.Store) bool {
-	if s == nil || store == nil {
+	if s == nil || s.ctrl == nil {
 		return false
 	}
-	s.ObserveHost(store)
-	snap := store.Published().Value
-	s.mu.Lock()
-	id := ""
-	if len(s.apps) > 0 {
-		id = s.apps[0].id
-	}
-	for _, app := range s.apps {
-		if app.id == s.choice {
-			id = app.id
-			break
-		}
-	}
-	s.mu.Unlock()
-	if id == "" {
-		return false
-	}
-	return s.launch(snap.SelectedID, snap.SelectedCwd, id, false)
+	return s.ctrl.OpenCurrent(store)
 }
 
 func (s *WorkspaceOpenInAppState) launch(sessionID, path, app string, remember bool) bool {
-	s.mu.Lock()
-	if s.closed || s.busy || s.source == nil {
-		s.mu.Unlock()
+	if s == nil || s.ctrl == nil {
 		return false
 	}
-	installed := false
-	for _, entry := range s.apps {
-		if entry.id == app {
-			installed = true
-			break
-		}
+	return s.ctrl.Launch(sessionID, path, app, remember)
+}
+
+func workspaceOpenInAppFailureText(kind session.OpenInAppFailure) string {
+	switch kind {
+	case session.OpenInAppFailureOpen:
+		return archiveText("打开失败，请重试", "Could not open. Try again.")
+	case session.OpenInAppFailureSave:
+		return archiveText("已打开应用，但无法记住本次选择。", "Application opened, but the choice could not be saved.")
+	default:
+		return ""
 	}
-	if !installed {
-		s.mu.Unlock()
-		return false
-	}
-	source, key, ctx, epoch := s.source, s.key, s.ctx, s.viewEpoch
-	open, captureErr := source.CaptureOpen(sessionID, path, app)
-	if captureErr != nil {
-		s.mu.Unlock()
-		return false
-	}
-	s.busy = true
-	notify := s.notify
-	s.mu.Unlock()
-	if notify != nil {
-		notify()
-	}
-	go func() {
-		err := open(ctx)
-		s.mu.Lock()
-		if !s.currentLocked(source, key, ctx) {
-			s.mu.Unlock()
-			return
-		}
-		s.busy = false
-		failure := ""
-		if err != nil {
-			failure = archiveText("打开失败，请重试", "Could not open. Try again.")
-		} else if remember {
-			s.choice = app
-			if s.save != nil && s.save(app) != nil {
-				failure = archiveText("已打开应用，但无法记住本次选择。", "Application opened, but the choice could not be saved.")
-			}
-		}
-		if s.viewEpoch == epoch && s.viewPath == path {
-			s.failure = failure
-		}
-		notify := s.notify
-		s.mu.Unlock()
-		if notify != nil {
-			notify()
-		}
-	}()
-	return true
 }
 
 func conversationOpenInApp(c *ui.Context, m Model, snap session.ViewState, colors theme.Colors) {
 	_ = colors
 	s := m.WorkspaceOpenInApp
-	if s == nil || snap.SelectedID == "" || snap.SelectedCwd == "" {
+	if s == nil || s.ctrl == nil || snap.SelectedID == "" || snap.SelectedCwd == "" {
 		return
 	}
 	s.ObserveHost(m.Store)
-	s.mu.Lock()
-	s.notify = c.Services().Invalidate
-	if s.closed || len(s.apps) == 0 {
-		s.mu.Unlock()
+	view := s.ctrl.BeginView(snap.SelectedCwd, c.Services().Invalidate)
+	if view.Closed || len(view.Apps) == 0 {
 		return
 	}
-	if s.viewPath != snap.SelectedCwd {
-		s.retireViewLocked()
-		s.viewPath = snap.SelectedCwd
+	preferred, ok := view.Preferred()
+	if !ok {
+		return
 	}
-	s.rendered = true
-	apps := append([]workspaceApplication(nil), s.apps...)
-	preferred := apps[0]
-	for _, app := range apps {
-		if app.id == s.choice {
-			preferred = app
-			break
-		}
-	}
-	busy, failure := s.busy, s.failure
-	s.mu.Unlock()
+	busy := view.Busy
+	failure := workspaceOpenInAppFailureText(view.Failure)
 	t := tk(c)
 	ink, border := t.Foreground, t.Border
 	root := ui.Row(c.Key("workspace-open-in-app:"+snap.SelectedCwd)).Height(27).Shrink(0).Radius(design.RadiusMD).Clip().Border(design.BorderWidth/2, border).AlignItems(ui.Center)
 	root.Children(func() {
-		label := fmt.Sprintf(archiveText("用 %s 打开", "Open in %s"), workspaceApplicationName(preferred.id))
+		label := fmt.Sprintf(archiveText("用 %s 打开", "Open in %s"), workspaceApplicationName(preferred.ID))
 		button := ui.ButtonBase(c.Key("workspace-open-in-app-primary")).Label(label).Tooltip(label).Height(26).Padding(0, design.Sp(2.25)).BorderWidth(0).Background(ui.Transparent).Disabled(busy)
 		if !busy && (button.Hovered() || button.FocusVisible()) {
 			button.Background(t.Accent)
@@ -305,9 +124,9 @@ func conversationOpenInApp(c *ui.Context, m Model, snap session.ViewState, color
 			ui.Box(c).Absolute().AttachTo(button, ui.AnchorCenter, ui.AnchorCenter).Size(13, 13).Children(func() { coss.Spinner(c, coss.SpinnerOptions{Size: 13}).TextColor(ink) })
 		}
 		if button.Clicked() {
-			s.launch(snap.SelectedID, snap.SelectedCwd, preferred.id, false)
+			s.launch(snap.SelectedID, snap.SelectedCwd, preferred.ID, false)
 		}
-		if len(apps) <= 1 {
+		if len(view.Apps) <= 1 {
 			return
 		}
 		ui.Box(c).Width(design.BorderWidth / 2).Height(26).Shrink(0).Background(border)
@@ -331,13 +150,13 @@ func conversationOpenInApp(c *ui.Context, m Model, snap session.ViewState, color
 			parts.Popup(func(panel ui.Element) {
 				framePopoverPanel(panel.AttachTo(parts.Trigger, ui.AnchorBottomRight, ui.AnchorTopRight).MinWidth(180).MaxHeight(400).Padding(design.Sp(1)), t, design.RadiusSM)
 				coss.ScrollArea(c, coss.ScrollAreaOptions{}, func() {
-					for _, app := range apps {
+					for _, app := range view.Apps {
 						app := app
-						name := workspaceApplicationName(app.id)
-						if app.id == preferred.id {
+						name := workspaceApplicationName(app.ID)
+						if app.ID == preferred.ID {
 							name = fmt.Sprintf(archiveText("%s（默认）", "%s (default)"), name)
 						}
-						item := parts.Item(app.id).Label(name).FillWidth().Padding(design.Sp(1.5), design.Sp(2)).Radius(design.RadiusXS * 2)
+						item := parts.Item(app.ID).Label(name).FillWidth().Padding(design.Sp(1.5), design.Sp(2)).Radius(design.RadiusXS * 2)
 						if item.Highlighted() {
 							item.Background(t.Accent).ScrollIntoView()
 						}
@@ -352,7 +171,7 @@ func conversationOpenInApp(c *ui.Context, m Model, snap session.ViewState, color
 			})
 		}
 		if parts.Open() && !busy && !*wasOpen {
-			parts.Highlight(apps[0].id)
+			parts.Highlight(view.Apps[0].ID)
 		}
 		*wasOpen = parts.Open() && !busy
 		if parts.Trigger.Changed() {
@@ -366,9 +185,9 @@ func conversationOpenInApp(c *ui.Context, m Model, snap session.ViewState, color
 	}
 }
 
-func workspaceApplicationIcon(c *ui.Context, app workspaceApplication, size float32, ink ui.Color) {
-	if app.icon != nil {
-		ui.Image(c, app.icon).Size(size, size).Fit(ui.Contain)
+func workspaceApplicationIcon(c *ui.Context, app session.OpenInAppEntry, size float32, ink ui.Color) {
+	if bmp, ok := app.Icon.(*ui.Bitmap); ok && bmp != nil {
+		ui.Image(c, bmp).Size(size, size).Fit(ui.Contain)
 	} else {
 		ui.Icon(c, workspaceOpenFallback).Size(size, size).TextColor(ink)
 	}

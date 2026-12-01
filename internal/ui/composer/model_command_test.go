@@ -11,10 +11,10 @@ func TestLocalModelCommand(t *testing.T) {
 	if d.ModelCommand.Visible("b") {
 		t.Fatal("picker leaked across sessions")
 	}
-	ctx := d.ModelCommand.popup.ctx
+	done := d.ModelCommand.popup.runner.Done()
 	d.ModelCommand.Sync("b")
 	select {
-	case <-ctx.Done():
+	case <-done:
 	default:
 		t.Fatal("navigation did not retire popup work")
 	}

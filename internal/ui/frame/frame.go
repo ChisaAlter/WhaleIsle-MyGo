@@ -711,7 +711,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	schedules := schedstore.ViewState{}
 	if m.ScheduleStore != nil {
 		m.ScheduleStore.EnsureContext(context.Background(), snap.SelectedID, nil)
-		schedules = m.ScheduleStore.Snapshot().Value
+		schedules = m.ScheduleStore.Published().Value
 	}
 	menuShortcutLabels := resolvedMenuShortcutLabels(m.PageShortcutBindings)
 	newSessionShortcut := menuShortcutLabels["session.new"]
@@ -1885,7 +1885,7 @@ func rightPane(c *ui.Context, m Model) {
 					remote := m.workspacePane.RemoteFiles.Files
 					bindWorkspacePageRefresh(m, func() {
 						if remote != nil {
-							view := remote.Snapshot().Value
+							view := remote.Published().Value
 							if view.Resolved && !view.Busy && !view.Local && view.RootPath != "" {
 								remote.Browse(view.RootPath)
 							}

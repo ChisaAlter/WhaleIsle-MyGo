@@ -437,6 +437,18 @@ func (s *Store) TurnFilePreviewPath(scope TurnFileScope, target TurnFileTarget) 
 	return s.turnFileTargetLocked(scope, target)
 }
 
+// StartTurnFileAction dispatches RunTurnFileAction asynchronously off the UI
+// thread. The Store owns its in-flight request context and retirement checks.
+func (s *Store) StartTurnFileAction(ctx context.Context, scope TurnFileScope, request TurnFileRequest) {
+	if s == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go s.RunTurnFileAction(ctx, scope, request)
+}
+
 // RunTurnFileAction runs exactly the clicked read or file handoff. No retry,
 // prompt, tool execution, question answer, approval or document action exists.
 // Caller runs this off the UI thread. Both native buttons share one busy key.

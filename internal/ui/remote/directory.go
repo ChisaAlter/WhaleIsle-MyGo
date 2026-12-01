@@ -15,14 +15,14 @@ func viewDirectory(c *ui.Context, m Model) {
 	if m.Machines == nil {
 		return
 	}
-	s := m.Machines.Snapshot().Value
+	s := m.Machines.Published().Value
 	if s.CurrentID == "" {
 		return
 	}
-	ui.Column(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Children(func() {
 		directoryHeader(c, m, s)
 		ui.Scroll(c).FillWidth().Height(280).MinHeight(0).Children(func() { directoryContents(c, m, s) })
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 			if coss.Button(c, label("新建文件夹", "New folder"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: directoryBlocked(m, s) || !s.Directory.CanChoose()}).Clicked() {
 				m.Machines.ShowDirectoryCreate(true)
 			}
@@ -39,8 +39,8 @@ func directoryBlocked(m Model, s remotestore.Snapshot) bool {
 // Header and footer never join the scrolling directory contents.
 func directoryHeader(c *ui.Context, m Model, s remotestore.Snapshot) {
 	d, muted, disabled := s.Directory, c.Theme().TextMuted, directoryBlocked(m, s)
-	ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(design.Sp(2)).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label("远程文件", "Remote files")).Bold().Grow(1).MinWidth(0)
 			if coss.Button(c, label("主目录", "Home"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: disabled}).Clicked() {
 				m.Machines.BrowseHome()
@@ -55,7 +55,7 @@ func directoryHeader(c *ui.Context, m Model, s remotestore.Snapshot) {
 		})
 		directoryBreadcrumb(c, m, d, disabled, muted)
 		path := d.InputPath
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 			var input ui.Element
 			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 				input = coss.Input(c, &path, coss.InputOptions{Label: label("远程目录路径", "Remote directory path"), Disabled: disabled})
@@ -75,7 +75,7 @@ func directoryHeader(c *ui.Context, m Model, s remotestore.Snapshot) {
 
 func directoryContents(c *ui.Context, m Model, s remotestore.Snapshot) {
 	d, muted, disabled := s.Directory, c.Theme().TextMuted, directoryBlocked(m, s)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 		if s.Busy {
 			text := label("正在读取目录…", "Reading the directory…")
 			if d.Choosing {
@@ -96,7 +96,7 @@ func directoryContents(c *ui.Context, m Model, s remotestore.Snapshot) {
 			return
 		}
 		if len(d.Items) == 0 {
-			ui.Text(c, label("此目录为空", "This directory is empty")).FillWidth().Padding(24).TextAlign(ui.Center).TextColor(muted)
+			ui.Text(c, label("此目录为空", "This directory is empty")).FillWidth().Padding(design.Sp(6)).TextAlign(ui.Center).TextColor(muted)
 		}
 		for _, entry := range d.Items {
 			directoryRow(c, m, entry, disabled, muted)
@@ -161,7 +161,7 @@ func remoteBreadcrumbs(path string) []remoteCrumb {
 }
 
 func directoryBreadcrumb(c *ui.Context, m Model, d remotestore.DirectorySnapshot, disabled bool, muted ui.Color) {
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(0.5)).AlignItems(ui.Center).Children(func() {
 		crumbs := remoteBreadcrumbs(d.Path)
 		if len(crumbs) == 0 {
 			ui.Text(c, label("机器默认目录", "Machine default directory")).TextColor(muted)
@@ -195,7 +195,7 @@ func splitRemotePath(path string) []string {
 // applies to it.
 func directoryRow(c *ui.Context, m Model, entry remotestore.DirectoryEntry, disabled bool, muted ui.Color) {
 	dir := entry.IsDirectory()
-	row := ui.Row(c.Key("remote-entry-"+entry.Path)).FillWidth().MinWidth(0).Gap(10).Height(30).Padding(0, 8).Radius(6).AlignItems(ui.Center)
+	row := ui.Row(c.Key("remote-entry-"+entry.Path)).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Height(30).Padding(0, design.Sp(2)).Radius(design.RadiusSM).AlignItems(ui.Center)
 	if row.Hovered() {
 		row.Background(c.Theme().SurfaceHover)
 	}
@@ -233,7 +233,7 @@ func directoryCreate(c *ui.Context, m Model, d remotestore.DirectorySnapshot, di
 	open := true
 	ui.DialogBaseWithOptions(c.Key("remote-new-folder"), &open, ui.DialogOptions{DismissDisabled: disabled, OnDismiss: func() { m.Machines.ShowDirectoryCreate(false) }}, func(backdrop, panel ui.Element) {
 		_, height := c.Size()
-		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 420, 20).MaxHeight(height - 24).Gap(12).Children(func() {
+		chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 420, design.Sp(5)).MaxHeight(height - 24).Gap(design.Sp(3)).Children(func() {
 			ui.Text(c, label("新建文件夹", "New folder")).Bold()
 			ui.Text(c, d.Path).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Selectable()
 			name := d.NewName
@@ -250,7 +250,7 @@ func directoryCreate(c *ui.Context, m Model, d remotestore.DirectorySnapshot, di
 			if d.CreateError != nil {
 				ui.Text(c, d.CreateError.SentenceText()).FillWidth().Selectable().TextColor(c.Theme().Danger)
 			}
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(design.Sp(2)).Children(func() {
 				if coss.Button(c, label("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: disabled}).Clicked() {
 					m.Machines.ShowDirectoryCreate(false)
 				}

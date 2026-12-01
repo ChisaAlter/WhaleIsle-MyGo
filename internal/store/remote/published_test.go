@@ -13,11 +13,14 @@ import (
 func TestRemotePublishedSnapshotIdentity(t *testing.T) {
 	s := New()
 	s.Attach(nil, nil)
-	first, second := s.Snapshot(), s.Snapshot()
+	first, second := s.Published(), s.Published()
 	if first != second {
 		t.Fatal("unchanged snapshot republished")
 	}
-	if got := testing.AllocsPerRun(100, func() { _ = s.Snapshot() }); got != 0 {
+	if s.Snapshot() != first {
+		t.Fatal("Snapshot did not share Published version")
+	}
+	if got := testing.AllocsPerRun(100, func() { _ = s.Published() }); got != 0 {
 		t.Fatalf("unchanged snapshot allocated %v times", got)
 	}
 	ch := s.Changed()

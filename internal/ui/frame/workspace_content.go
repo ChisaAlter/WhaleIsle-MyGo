@@ -2,7 +2,6 @@ package frame
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -66,16 +65,8 @@ func (w *WorkspacePanes) OpenFileResource(source files.Model, value string, pref
 		if source.ReadRemoteContext != nil || source.ReadTextPageContext != nil {
 			address = base
 		} else {
-			if _, within := files.WorkspaceRelativePath(source.WorkspaceRoot, value); !within {
+			if _, within := files.WorkspaceRelativePath(source.WorkspaceRoot, value); !within || !workspacefs.IsRegularFile(source.WorkspaceRoot, value) {
 				address = base
-			} else {
-				literal := value
-				if !filepath.IsAbs(literal) {
-					literal = filepath.Join(source.WorkspaceRoot, literal)
-				}
-				if info, err := os.Stat(literal); err != nil || !info.Mode().IsRegular() {
-					address = base
-				}
 			}
 		}
 	}

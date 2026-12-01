@@ -111,7 +111,7 @@ func TestWorkspaceOpenInAppCacheBusyChoiceAndSaveFailure(t *testing.T) {
 	state := NewWorkspaceOpenInAppState("missing-app", func(id string) error { saved <- id; return errors.New("offline config write failure") })
 	defer state.Close()
 	state.ObserveHost(store)
-	waitHeaderOpen(t, func() bool { state.mu.Lock(); defer state.mu.Unlock(); return len(state.apps) == 2 })
+	waitHeaderOpen(t, func() bool { return len(state.ctrl.Published().Value.Apps) == 2 })
 	mounted := true
 	tt := ui.NewTester(func(c *ui.Context) {
 		defer state.FinishFrame(c)
@@ -136,7 +136,7 @@ func TestWorkspaceOpenInAppCacheBusyChoiceAndSaveFailure(t *testing.T) {
 	}
 	store.Select("B")
 	close(first.release)
-	waitHeaderOpen(t, func() bool { state.mu.Lock(); defer state.mu.Unlock(); return !state.busy })
+	waitHeaderOpen(t, func() bool { return !state.ctrl.Published().Value.Busy })
 	select {
 	case id := <-saved:
 		t.Fatalf("primary action remembered %s", id)
@@ -151,7 +151,7 @@ func TestWorkspaceOpenInAppCacheBusyChoiceAndSaveFailure(t *testing.T) {
 		t.Fatalf("menu launch: %+v", second)
 	}
 	close(second.release)
-	waitHeaderOpen(t, func() bool { state.mu.Lock(); defer state.mu.Unlock(); return !state.busy })
+	waitHeaderOpen(t, func() bool { return !state.ctrl.Published().Value.Busy })
 	select {
 	case id := <-saved:
 		if id != "explorer" {
@@ -160,19 +160,17 @@ func TestWorkspaceOpenInAppCacheBusyChoiceAndSaveFailure(t *testing.T) {
 	default:
 		t.Fatal("successful explicit action did not save")
 	}
-	state.mu.Lock()
-	choice, failure := state.choice, state.failure
-	state.mu.Unlock()
+	view := state.ctrl.Published().Value
+	choice, failure := view.Choice, workspaceOpenInAppFailureText(view.Failure)
 	if choice != "explorer" || failure != archiveText("已打开应用，但无法记住本次选择。", "Application opened, but the choice could not be saved.") {
 		t.Fatalf("save failure misreported launch: %q %q", choice, failure)
 	}
 	tt.Frame()
 	mounted = false
 	tt.Frame()
-	state.mu.Lock()
-	cache, view, reported := len(state.apps), state.viewPath, state.failure
-	state.mu.Unlock()
-	if cache != 2 || view != "" || reported != "" {
+	view = state.ctrl.Published().Value
+	cache, viewPath, reported := len(view.Apps), view.ViewPath, workspaceOpenInAppFailureText(view.Failure)
+	if cache != 2 || viewPath != "" || reported != "" {
 		t.Fatal("unmount retained feedback or discarded catalog")
 	}
 	for range 3 {
@@ -190,7 +188,7 @@ func TestWorkspaceOpenInAppHostChangeRetiresPendingLaunch(t *testing.T) {
 	state := NewWorkspaceOpenInAppState("", func(string) error { saves.Add(1); return nil })
 	defer state.Close()
 	state.ObserveHost(store)
-	waitHeaderOpen(t, func() bool { state.mu.Lock(); defer state.mu.Unlock(); return len(state.apps) == 1 })
+	waitHeaderOpen(t, func() bool { return len(state.ctrl.Published().Value.Apps) == 1 })
 	if !state.launch("A", "C:/fixture/A", "vscode", true) {
 		t.Fatal("old launch not admitted")
 	}
@@ -200,14 +198,11 @@ func TestWorkspaceOpenInAppHostChangeRetiresPendingLaunch(t *testing.T) {
 	state.ObserveHost(store)
 	close(old.release)
 	waitHeaderOpen(t, func() bool {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		return len(state.apps) == 1 && state.apps[0].id == "explorer"
+		v := state.ctrl.Published().Value
+		return len(v.Apps) == 1 && v.Apps[0].ID == "explorer"
 	})
-	state.mu.Lock()
-	busy, choice, failure := state.busy, state.choice, state.failure
-	state.mu.Unlock()
-	if busy || choice != "" || failure != "" || saves.Load() != 0 {
+	v := state.ctrl.Published().Value
+	if v.Busy || v.Choice != "" || v.Failure != session.OpenInAppFailureNone || saves.Load() != 0 {
 		t.Fatal("old Host completion leaked into new controller")
 	}
 }

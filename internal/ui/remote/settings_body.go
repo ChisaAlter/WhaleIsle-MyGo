@@ -52,5 +52,5 @@ func settingsView(c *ui.Context, m Model) {
 		content()
 		return
 	}
-	ui.Scroll(c).Grow(1).MinHeight(0).Padding(20).Children(content)
+	ui.Scroll(c).Grow(1).MinHeight(0).Padding(design.Sp(5)).Children(content)
 }

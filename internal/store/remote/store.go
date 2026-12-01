@@ -94,9 +94,9 @@ func (s *Store) Attach(c *dsh.Client, notify func()) {
 	s.mu.Unlock()
 }
 
-// Snapshot returns the current published version, shared by all readers
+// Published returns the current published version, shared by all readers
 // until the next write; Value is immutable.
-func (s *Store) Snapshot() *state.Version[Snapshot] {
+func (s *Store) Published() *state.Version[Snapshot] {
 	if v := s.pub.Load(); v != nil {
 		return v
 	}
@@ -106,6 +106,12 @@ func (s *Store) Snapshot() *state.Version[Snapshot] {
 	}
 	s.mu.Unlock()
 	return s.pub.Load()
+}
+
+// Snapshot returns the current published version; callers in UI packages
+// should read Published directly.
+func (s *Store) Snapshot() *state.Version[Snapshot] {
+	return s.Published()
 }
 
 // Changed closes when the next version is published.

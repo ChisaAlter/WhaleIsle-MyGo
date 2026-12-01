@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"whaleisle/internal/state"
 )
 
 type Stream interface {
@@ -34,6 +36,7 @@ type Controller struct {
 	notify            func()
 	transport         Transport
 	view              Snapshot
+	pub               state.Published[Snapshot]
 	ctx               context.Context
 	cancel            context.CancelFunc
 	rowsCancel        context.CancelFunc
@@ -44,7 +47,11 @@ type Controller struct {
 	killEpoch         uint64
 }
 
-func New(notify func()) *Controller { return &Controller{notify: notify} }
+func New(notify func()) *Controller {
+	c := &Controller{notify: notify}
+	c.pub.Publish(Snapshot{})
+	return c
+}
 
 // Bind resets all view and request state. The owner calls this only when its
 // Host, mux, session, or session generation changes; it does not notify under
@@ -64,10 +71,10 @@ func (c *Controller) Bind(t Transport, sessionID string) {
 	c.cancel = nil
 	c.rowsCancel = nil
 	c.cleared = nil
+	c.publishLocked()
 }
-func (c *Controller) Snapshot() Snapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+
+func (c *Controller) publishLocked() {
 	v := c.view
 	if v.SettledOpen != nil {
 		value := *v.SettledOpen
@@ -76,12 +83,36 @@ func (c *Controller) Snapshot() Snapshot {
 	v.Rows = nil
 	for _, j := range c.view.Rows {
 		if !c.cleared[j.ID] || j.Live() {
+			if j.ExitCode != nil {
+				code := *j.ExitCode
+				j.ExitCode = &code
+			}
 			j.Output.SpillPaths = append([]string(nil), j.Output.SpillPaths...)
 			v.Rows = append(v.Rows, j)
 		}
 	}
 	order(v.Rows)
-	return v
+	c.pub.Publish(v)
+}
+
+// Published returns the latest immutable jobflow snapshot without locking or
+// allocating on idle reads.
+func (c *Controller) Published() *state.Version[Snapshot] {
+	if v := c.pub.Load(); v != nil {
+		return v
+	}
+	c.mu.Lock()
+	if c.pub.Load() == nil {
+		c.publishLocked()
+	}
+	c.mu.Unlock()
+	return c.pub.Load()
+}
+
+// Snapshot returns the latest immutable snapshot value; UI packages should read
+// Published directly.
+func (c *Controller) Snapshot() Snapshot {
+	return c.Published().Value
 }
 func (c *Controller) changed() {
 	if c.notify != nil {
@@ -104,6 +135,7 @@ func (c *Controller) Open(g uint64) {
 		c.observationCancel = cancel
 		go c.runObservation(ctx, c.transport, row.Owner, row.ID, c.view.Generation, c.observationEpoch)
 	}
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -116,6 +148,7 @@ func (c *Controller) Mount() {
 		return
 	}
 	c.mountLocked()
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -141,6 +174,7 @@ func (c *Controller) Unmount() {
 	c.view.Rows, c.view.SettledOpen = nil, nil
 	c.view.Error, c.view.Kill = "", KillState{}
 	c.ctx, c.cancel, c.rowsCancel, c.cleared = nil, nil, nil, nil
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -155,6 +189,7 @@ func (c *Controller) Close(g uint64) {
 	c.view.SelectedID = selected
 	c.view.Open = false
 	c.view.Generation++
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -165,6 +200,7 @@ func (c *Controller) Retry(g uint64) {
 		return
 	}
 	c.startRowsLocked()
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -231,6 +267,7 @@ func (c *Controller) runRows(ctx context.Context, t Transport, sessionID string,
 					}
 				}
 				c.closeEmptyLocked()
+				c.publishLocked()
 				c.mu.Unlock()
 				c.changed()
 			}
@@ -247,6 +284,7 @@ func (c *Controller) runRows(ctx context.Context, t Transport, sessionID string,
 		c.view.Kill = KillState{}
 		c.killEpoch++
 		c.stopObservationLocked()
+		c.publishLocked()
 		c.mu.Unlock()
 		c.changed()
 		if !retry || !pause(ctx) {
@@ -295,6 +333,7 @@ func (c *Controller) Toggle(g uint64, id string) {
 	}
 	if c.view.SelectedID == id {
 		c.stopObservationLocked()
+		c.publishLocked()
 		c.mu.Unlock()
 		c.changed()
 		return
@@ -305,6 +344,7 @@ func (c *Controller) Toggle(g uint64, id string) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.observationCancel = cancel
 	go c.runObservation(ctx, c.transport, row.Owner, id, g, c.observationEpoch)
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -327,6 +367,7 @@ func (c *Controller) RetryOutput(g uint64) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.observationCancel = cancel
 	go c.runObservation(ctx, c.transport, row.Owner, c.view.SelectedID, g, c.observationEpoch)
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -370,6 +411,7 @@ func (c *Controller) runObservation(ctx context.Context, t Transport, owner, id 
 					accepted = true
 				}
 				terminal = err == nil && f.Type == "status"
+				c.publishLocked()
 				c.mu.Unlock()
 				c.changed()
 				if err != nil || terminal {
@@ -389,6 +431,7 @@ func (c *Controller) runObservation(ctx context.Context, t Transport, owner, id 
 		retry := accepted && t.Retryable(err)
 		c.view.Observed.Error = err.Error()
 		c.view.Observed.Streaming = retry
+		c.publishLocked()
 		c.mu.Unlock()
 		c.changed()
 		if !retry || !pause(ctx) {
@@ -414,6 +457,7 @@ func (c *Controller) ClearSettled(g uint64) {
 		}
 	}
 	c.closeEmptyLocked()
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -448,6 +492,7 @@ func (c *Controller) ToggleSettled(g uint64) {
 	}
 	open = !open
 	c.view.SettledOpen = &open
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 }
@@ -461,6 +506,7 @@ func (c *Controller) ArmKill(g uint64, id string) {
 	c.killEpoch++
 	e := c.killEpoch
 	c.view.Kill = KillState{JobID: id, Phase: "armed"}
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 	time.AfterFunc(3*time.Second, func() {
@@ -468,6 +514,7 @@ func (c *Controller) ArmKill(g uint64, id string) {
 		changed := c.killEpoch == e && c.view.Kill.Phase == "armed"
 		if changed {
 			c.view.Kill = KillState{}
+			c.publishLocked()
 		}
 		c.mu.Unlock()
 		if changed {
@@ -481,6 +528,7 @@ func (c *Controller) CancelKill(g uint64) {
 	if changed {
 		c.killEpoch++
 		c.view.Kill = KillState{}
+		c.publishLocked()
 	}
 	c.mu.Unlock()
 	if changed {
@@ -500,6 +548,7 @@ func (c *Controller) ConfirmKill(g uint64, id string) {
 	t, sessionID := c.transport, c.view.SessionID
 	ownerContext := c.ctx
 	ctx, cancel := context.WithTimeout(ownerContext, 30*time.Second)
+	c.publishLocked()
 	c.mu.Unlock()
 	c.changed()
 	go func() {
@@ -516,6 +565,7 @@ func (c *Controller) ConfirmKill(g uint64, id string) {
 		if err != nil {
 			c.view.Kill.Phase = "failed"
 			c.view.Kill.Error = err.Error()
+			c.publishLocked()
 		}
 		c.mu.Unlock()
 		c.changed()
@@ -525,6 +575,7 @@ func (c *Controller) ConfirmKill(g uint64, id string) {
 				changed := ownerContext.Err() == nil && c.view.Mounted && c.killEpoch == e && c.view.Kill.JobID == id && c.view.Kill.Phase == "failed"
 				if changed {
 					c.view.Kill = KillState{}
+					c.publishLocked()
 				}
 				c.mu.Unlock()
 				if changed {

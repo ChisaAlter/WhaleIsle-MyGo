@@ -1,11 +1,9 @@
 package composer
 
 import (
-	"context"
 	"errors"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/errcopy"
@@ -159,19 +157,11 @@ func (s nativeCommandSegment) consume(d *DraftState) {
 	}
 }
 
-type nativeCommandReceipt struct {
-	mu           sync.Mutex
-	rows         []NativeCommandOption
-	err          error
-	loaded, done bool
-}
 type nativeCommandPopup struct {
 	owner                             NativeCommandOwner
 	name                              string
 	segment                           nativeCommandSegment
-	ctx                               context.Context
-	cancel                            context.CancelFunc
-	receipt                           *nativeCommandReceipt
+	runner                            *session.NativeCommandRunner
 	rows                              []NativeCommandOption
 	query, errorText                  string
 	active                            int
@@ -193,8 +183,8 @@ func (d *DraftState) RetireNativeCommands() {
 }
 
 func (p *nativeCommandPopup) close() {
-	if p != nil && p.cancel != nil {
-		p.cancel()
+	if p != nil && p.runner != nil {
+		p.runner.Close()
 	}
 }
 func (d *DraftState) openNativeCommand(s session.ViewState, name string, segment nativeCommandSegment) {
@@ -203,8 +193,14 @@ func (d *DraftState) openNativeCommand(s session.ViewState, name string, segment
 	model := Model{State: d, Draft: &d.Text, Snapshot: s, TextInput: d.Client}
 	activeSuggestion(model, d.Client)
 	dismissSuggestion(model, d.Client)
-	ctx, cancel := context.WithCancel(context.Background())
-	p := &nativeCommandPopup{owner: nativeCommandOwner(s, name), name: name, segment: segment, ctx: ctx, cancel: cancel, active: -1}
+	owner := nativeCommandOwner(s, name)
+	p := &nativeCommandPopup{
+		owner:   owner,
+		name:    name,
+		segment: segment,
+		runner:  session.NewNativeCommandRunner(owner, name),
+		active:  -1,
+	}
 	state := ModelCommandState{Open: true, SessionID: s.SelectedID, popup: p}
 	if name == "model" {
 		d.ModelCommand = state
@@ -215,23 +211,7 @@ func (d *DraftState) openNativeCommand(s session.ViewState, name string, segment
 }
 func (p *nativeCommandPopup) load(m Model) {
 	p.started, p.loading, p.errorText = true, true, ""
-	receipt := &nativeCommandReceipt{}
-	p.receipt = receipt
-	go func() {
-		var rows []NativeCommandOption
-		var err error
-		if m.OnLoadNativeCommandOptions == nil {
-			err = errors.New("Command option reader unavailable")
-		} else {
-			rows, err = m.OnLoadNativeCommandOptions(p.ctx, p.owner, p.name)
-		}
-		receipt.mu.Lock()
-		receipt.rows, receipt.err, receipt.loaded = rows, err, true
-		receipt.mu.Unlock()
-		if m.OnNativeCommandChanged != nil {
-			m.OnNativeCommandChanged()
-		}
-	}()
+	p.runner.StartLoad(m.OnLoadNativeCommandOptions, m.OnNativeCommandChanged)
 }
 func (p *nativeCommandPopup) settle(m Model, row NativeCommandOption) {
 	if p.busy || p.loading || !nativeOwnerCurrent(m.Snapshot, p.owner, p.name) {
@@ -247,43 +227,21 @@ func (p *nativeCommandPopup) settle(m Model, row NativeCommandOption) {
 		return
 	}
 	p.busy, p.errorText = true, ""
-	acknowledged := p.acknowledged
-	receipt := &nativeCommandReceipt{}
-	p.receipt = receipt
-	go func() {
-		var err error
-		switch p.name {
-		case "model":
-			if row.Model == nil || m.OnSelectNativeCommandModel == nil {
-				err = errors.New("Model selection unavailable")
-			} else {
-				err = m.OnSelectNativeCommandModel(p.ctx, p.owner, *row.Model)
-			}
-		case "permission":
-			if m.OnSelectNativeCommandPermission == nil {
-				err = errors.New("Permission selection unavailable")
-			} else {
-				err = m.OnSelectNativeCommandPermission(p.ctx, p.owner, row.ID, acknowledged)
-			}
-		}
-		receipt.mu.Lock()
-		receipt.err, receipt.done = err, true
-		receipt.mu.Unlock()
-		if m.OnNativeCommandChanged != nil {
-			m.OnNativeCommandChanged()
-		}
-	}()
+	switch p.name {
+	case "model":
+		p.runner.StartSelectModel(row.Model, m.OnSelectNativeCommandModel, m.OnNativeCommandChanged)
+	case "permission":
+		p.runner.StartSelectPermission(row.ID, p.acknowledged, m.OnSelectNativeCommandPermission, m.OnNativeCommandChanged)
+	}
 }
 func (p *nativeCommandPopup) poll(d *DraftState) bool {
-	if p.receipt == nil {
+	r, ok := p.runner.TakeReceipt()
+	if !ok {
 		return false
 	}
-	r := p.receipt
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.loaded {
+	if r.Loaded {
 		p.loading = false
-		p.rows = append([]NativeCommandOption(nil), r.rows...)
+		p.rows = append([]NativeCommandOption(nil), r.Rows...)
 		for i := range p.rows {
 			row := &p.rows[i]
 			if p.name == "permission" {
@@ -298,16 +256,14 @@ func (p *nativeCommandPopup) poll(d *DraftState) bool {
 		}
 		p.reveal = true
 		p.active = -1
-		if r.err != nil {
-			p.errorText = errcopy.Sentence(r.err)
+		if r.Err != nil {
+			p.errorText = errcopy.Sentence(r.Err)
 		}
-		r.loaded = false
 	}
-	if r.done {
+	if r.Done {
 		p.busy = false
-		r.done = false
-		if r.err != nil {
-			p.errorText = errcopy.Sentence(r.err)
+		if r.Err != nil {
+			p.errorText = errcopy.Sentence(r.Err)
 			p.confirmation = nil
 			p.acknowledged = false
 			return false

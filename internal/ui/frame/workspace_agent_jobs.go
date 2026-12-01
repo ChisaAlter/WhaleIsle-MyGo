@@ -15,7 +15,7 @@ func workspaceAgentJobs(c *ui.Context, m Model) {
 	if m.jobsHeaderMounted != nil {
 		*m.jobsHeaderMounted = true
 	}
-	s := controller.Snapshot()
+	s := controller.Published().Value
 	if len(s.Rows) == 0 && s.Error == "" {
 		return
 	}

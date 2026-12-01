@@ -1,21 +1,13 @@
 package composer
 
 import (
-	"context"
-	"encoding/base64"
-	"errors"
 	"fmt"
-	"io"
 	"mime"
-	"net/http"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/imagepreview"
 	"whaleisle/internal/desktop/media"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
@@ -61,86 +53,38 @@ type attachmentDisplaySeat struct {
 	full               *attachmentDisplaySeat
 }
 
-var attachmentDecodeSlots = make(chan struct{}, 2)
-
 // Thumbnails are decoded for the rail's slot, not at the source's full size.
 const attachmentThumbW, attachmentThumbH = 240, 160
 
-// readAttachmentDisplay reads metadata only (a stat and a 512-byte sniff) and
-// prepares the pixel request. It runs on a goroutine, never in build code.
-func readAttachmentDisplay(a session.ComposerAttachment, full ...bool) *attachmentDisplay {
-	out := &attachmentDisplay{mediaType: a.MediaType}
-	whole := len(full) > 0 && full[0]
-	if a.Upload.ReceiptId != "" && a.ImageData == "" && !strings.HasPrefix(a.MediaType, "image/") {
-		out.bytes = int64(a.Upload.File.Bytes)
-		if out.mediaType == "" {
-			out.mediaType = mime.TypeByExtension(strings.ToLower(filepath.Ext(a.Path)))
-		}
-		return out
+func attachmentProbeInput(a session.ComposerAttachment, full bool) media.AttachmentProbeInput {
+	return media.AttachmentProbeInput{
+		Path:          a.Path,
+		MediaType:     a.MediaType,
+		ImageData:     a.ImageData,
+		ReceiptID:     a.Upload.ReceiptId,
+		UploadedBytes: int64(a.Upload.File.Bytes),
+		Full:          full,
+		ThumbW:        attachmentThumbW,
+		ThumbH:        attachmentThumbH,
 	}
-	kind := strings.ToLower(filepath.Ext(a.Path))
-	if a.ImageData != "" {
-		if int64(base64.StdEncoding.DecodedLen(len(a.ImageData))) > imagepreview.MaxBytes+2 {
-			out.err = errors.New("image exceeds safe preview byte budget")
-			return out
-		}
-		out.bytes = int64(base64.StdEncoding.DecodedLen(len(a.ImageData)))
-		encoded := a.ImageData
-		out.image = true
-		out.key = media.Key{ID: "attachment-b64:" + encoded}
-		out.src = media.Source{Kind: kind, MaxBytes: imagepreview.MaxBytes, Load: func(context.Context) ([]byte, error) {
-			return base64.StdEncoding.DecodeString(encoded)
-		}}
-		out.sized(whole)
-		return out
-	}
-	info, e := os.Stat(a.Path)
-	if e != nil {
-		out.err = e
-		return out
-	}
-	out.bytes = info.Size()
-	if !info.Mode().IsRegular() {
-		out.err = errors.New("preview requires a regular file")
-		return out
-	}
-	if out.mediaType == "" {
-		out.mediaType = mime.TypeByExtension(kind)
-	}
-	f, e := os.Open(a.Path)
-	if e != nil {
-		out.err = e
-		return out
-	}
-	var header [512]byte
-	n, e := f.Read(header[:])
-	f.Close()
-	if e != nil && e != io.EOF {
-		out.err = e
-		return out
-	}
-	if detected := httpImageType(header[:n]); detected != "" {
-		out.mediaType = detected
-	}
-	if !strings.HasPrefix(out.mediaType, "image/") {
-		return out
-	}
-	if info.Size() > imagepreview.MaxBytes {
-		out.err = errors.New("image exceeds safe preview byte budget")
-		return out
-	}
-	out.image = true
-	// A file's content identity is its path, size and modification time.
-	out.key = media.Key{ID: "attachment-file:" + a.Path + "|" + strconv.FormatInt(info.Size(), 10) + "|" + strconv.FormatInt(info.ModTime().UnixNano(), 10)}
-	out.src = media.Source{Path: a.Path, Kind: kind, MaxBytes: imagepreview.MaxBytes}
-	out.sized(whole)
-	return out
 }
 
-func (v *attachmentDisplay) sized(whole bool) {
-	if !whole {
-		v.key = v.key.Sized(attachmentThumbW, attachmentThumbH)
+func attachmentDisplayFromMeta(meta media.AttachmentMeta) *attachmentDisplay {
+	return &attachmentDisplay{
+		key:       meta.Key,
+		src:       meta.Source,
+		image:     meta.Image,
+		bytes:     meta.Bytes,
+		mediaType: meta.MediaType,
+		err:       meta.Err,
 	}
+}
+
+// readAttachmentDisplay reads metadata only (a stat and a 512-byte sniff) and
+// prepares the pixel request. It runs off the UI thread, never in build code.
+func readAttachmentDisplay(a session.ComposerAttachment, full ...bool) *attachmentDisplay {
+	whole := len(full) > 0 && full[0]
+	return attachmentDisplayFromMeta(media.ProbeAttachment(attachmentProbeInput(a, whole)))
 }
 
 // refresh reads this frame's picture from the media service; with a non-zero
@@ -205,13 +149,12 @@ func (v *attachmentDisplaySeat) load(a session.ComposerAttachment, full bool, ow
 		if v.pending == nil {
 			v.pending = make(chan *attachmentDisplay, 1)
 			result := v.pending
-			go func() {
-				attachmentDecodeSlots <- struct{}{}
-				out := readAttachmentDisplay(a, full)
-				<-attachmentDecodeSlots
-				result <- out
-				notify()
-			}()
+			media.StartAttachmentProbe(attachmentProbeInput(a, full), func(meta media.AttachmentMeta) {
+				result <- attachmentDisplayFromMeta(meta)
+				if notify != nil {
+					notify()
+				}
+			})
 		}
 		select {
 		case v.result = <-v.pending:
@@ -414,15 +357,4 @@ func paintAttachmentOriginal(c *ui.Context, seat *attachmentDisplaySeat, a sessi
 	if !seat.open {
 		seat.full = nil
 	}
-}
-
-func httpImageType(data []byte) string {
-	if imagepreview.IsAnimatedAVIF(data) {
-		return "image/avif"
-	}
-	typ := http.DetectContentType(data)
-	if strings.HasPrefix(typ, "image/") {
-		return typ
-	}
-	return ""
 }

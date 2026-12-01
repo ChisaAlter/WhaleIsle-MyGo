@@ -11,6 +11,7 @@ import (
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 )
@@ -34,18 +35,11 @@ func label(zh, en string) string {
 	return i18n.Pick(zh, en)
 }
 
-// Status colours of a machine row, shared with the dot painted in the card.
-var (
-	machineOnline  = ui.RGB(61, 153, 112)
-	machineIdle    = ui.RGB(224, 162, 60)
-	machineOffline = ui.RGBA(120, 120, 120, .55)
-)
-
 func viewMachines(c *ui.Context, m Model) {
 	if m.Machines == nil || m.MachineEditor == nil {
 		return
 	}
-	s, e := m.Machines.Snapshot().Value, m.MachineEditor
+	s, e := m.Machines.Published().Value, m.MachineEditor
 	e.syncRemoval(s)
 	if !s.Loaded && !s.Busy && s.Error == nil && m.HarnessReady && m.RemoteWorkspaceEnabled {
 		m.Machines.Refresh()
@@ -79,7 +73,7 @@ func viewMachines(c *ui.Context, m Model) {
 			machineEditor(c, m, s, e, muted, border)
 		}
 		if s.Loaded && len(s.Machines) == 0 && s.Error == nil && !s.Busy && !e.Open {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(4).Padding(12, 0).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(design.Sp(3), 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, label("还没有保存的 SSH 机器", "No saved SSH machines yet")).FontSize(fonttheme.InterfaceSize(14)).FontWeight(600)
 				ui.Text(c, label("添加一台机器后，新建工作区时可以选择「远程」标签页。", "Once a machine is added, the \"Remote\" tab appears when creating a workspace.")).
 					FillWidth().TextAlign(ui.Center).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
@@ -98,7 +92,7 @@ func viewMachines(c *ui.Context, m Model) {
 // line, the mono facts and inline ghost actions.
 func machineRow(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEditor, machine remotestore.Machine, muted ui.Color) {
 	current := machine.ID == s.CurrentID
-	row := ui.Row(c.Key("remote-machine-"+machine.ID)).FillWidth().MinWidth(0).Gap(8).Padding(8, 0).AlignItems(ui.Center)
+	row := ui.Row(c.Key("remote-machine-"+machine.ID)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(2), 0).AlignItems(ui.Center)
 	if row.Hovered() {
 		row.Background(c.Theme().SurfaceHover)
 	}
@@ -107,8 +101,8 @@ func machineRow(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEditor
 		title = machine.Host
 	}
 	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, title).MinWidth(0).SingleLine().Tooltip(title).FontSize(fonttheme.InterfaceSize(14)).FontWeight(600)
 				if current {
 					ui.Text(c, label("当前", "Active")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
@@ -117,14 +111,14 @@ func machineRow(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEditor
 					ui.Text(c, label("已存密码", "Password saved")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, machineAddress(machine)).MinWidth(0).SingleLine().Font("monospace").FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 				if meta := machineMeta(machine); meta != "" {
 					ui.Text(c, meta).MinWidth(0).SingleLine().FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 				}
 			})
 		})
-		ui.Row(c).Shrink(0).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Shrink(0).Gap(design.Sp(1)).Wrap().AlignItems(ui.Center).Children(func() {
 			if !current && coss.Button(c, label("设为当前", "Set active"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: s.Busy}).Clicked() {
 				m.Machines.Select(machine.ID)
 			}
@@ -180,14 +174,14 @@ func removeMachineConfirm(c *ui.Context, m Model, s remotestore.Snapshot, e *Mac
 	open := true
 	ui.DialogBaseWithOptions(c.Key("remove-remote-machine"), &open, ui.DialogOptions{DismissDisabled: s.Busy || e.Removing, OnDismiss: func() { e.PendingRemove = "" }}, func(backdrop, panel ui.Element) {
 		_, height := c.Size()
-		chrome.DialogSurface(c, backdrop, panel, colors, 440, 20).MaxHeight(height - 24).Gap(14).Children(func() {
+		chrome.DialogSurface(c, backdrop, panel, colors, 440, design.Sp(5)).MaxHeight(height - 24).Gap(design.Sp(3.5)).Children(func() {
 			ui.Text(c, label("移除远程机器？", "Remove remote machine?")).Bold()
 			ui.Text(c, label("删除机器「"+title+"」？本机保存的凭据会一并移除。", "Delete machine \""+title+"\"? Locally stored credentials are removed too.")).
 				FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 			if s.Error != nil {
 				ui.Text(c, s.Error.SentenceText()).FillWidth().TextColor(c.Theme().Danger).Selectable()
 			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 				if coss.Button(c, label("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: s.Busy || e.Removing}).Clicked() {
 					e.PendingRemove = ""
 				}
@@ -209,7 +203,7 @@ func machineEditor(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEdi
 	}
 	o := draft.Options
 	problem := machineDraftProblem(*draft, s.Machines)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(10, 0).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(2.5), 0).Children(func() {
 		formTitle := label("编辑 SSH 机器", "Edit SSH machine")
 		if strings.TrimSpace(draft.ID) == "" {
 			formTitle = label("添加 SSH 机器", "Add SSH machine")
@@ -227,7 +221,7 @@ func machineEditor(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEdi
 		editorField(c, label("密码", "Password"), &o.Password, s.Busy, passwordPlaceholder, true, border)
 		editorField(c, label("私钥路径", "Private key path"), &draft.PrivateKeyPath, s.Busy, "~/.ssh/id_ed25519", false, border)
 		editorField(c, label("私钥口令", "Key passphrase"), &o.Passphrase, s.Busy, label("私钥加密时填写", "If the key is encrypted"), true, border)
-		ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 			ui.Text(c, label("主机指纹校验", "Host key verification")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 			labels := []string{label("首次信任（TOFU）", "Trust on first use (TOFU)"), label("严格校验", "Strict verify"), label("不校验", "Disabled")}
 			active := 0
@@ -242,7 +236,7 @@ func machineEditor(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEdi
 			}
 		})
 		editorField(c, label("默认远程目录", "Default remote path"), &draft.Workspace, s.Busy, label("可选，如 /srv/app", "Optional, e.g. /srv/app"), false, border)
-		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 			coss.Checkbox(c, &o.UseAgent, label("使用 SSH Agent", "Use SSH agent"), coss.CheckOptions{Disabled: s.Busy})
 			coss.Checkbox(c, &o.KeyboardInteractive, label("键盘交互（OTP/二次验证）", "Keyboard-interactive (OTP/2FA)"), coss.CheckOptions{Disabled: s.Busy})
 			ui.Switch(c, &o.EncryptPassword).Label(label("存入系统钥匙串", "Store in system keychain")).Disabled(s.Busy)
@@ -259,7 +253,7 @@ func machineEditor(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEdi
 		if e.Error != "" {
 			ui.Text(c, e.Error).FillWidth().FontSize(fonttheme.InterfaceSize(11)).TextColor(c.Theme().Danger)
 		}
-		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Children(func() {
 			if coss.Button(c, label("测试连接", "Test connection"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: s.Busy || problem != ""}).Clicked() {
 				if err := m.Machines.TestDraft(e.Draft); err != nil {
 					e.Error = errcopy.Sentence(err)
@@ -287,10 +281,10 @@ func machineEditor(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEdi
 // segmentedRow is a coss-themed equal-width segmented choice row.
 func segmentedRow(c *ui.Context, key string, labels []string, active int, disabled bool) int {
 	const height float32 = 28
-	root := ui.Row(c.Key(key)).FillWidth().MinWidth(0).MaxWidth(340).Height(height).Shrink(0).Gap(8).AlignItems(ui.Stretch)
+	root := ui.Row(c.Key(key)).FillWidth().MinWidth(0).MaxWidth(340).Height(height).Shrink(0).Gap(design.Sp(2)).AlignItems(ui.Stretch)
 	picked := -1
 	root.Children(func() {
-		width := (root.Bounds().W - float32(len(labels)-1)*8) / float32(len(labels))
+		width := (root.Bounds().W - float32(len(labels)-1)*design.Sp(2)) / float32(len(labels))
 		if width < 60 {
 			width = 60
 		}
@@ -316,7 +310,7 @@ func segmentedRow(c *ui.Context, key string, labels []string, active int, disabl
 
 // editorField is one label-above input of the installed machine form.
 func editorField(c *ui.Context, title string, value *string, disabled bool, placeholder string, password bool, border ui.Color) {
-	ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 		ui.Text(c, title).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().TextMuted)
 		coss.Input(c, value, coss.InputOptions{
 			Size:        coss.InputMD,

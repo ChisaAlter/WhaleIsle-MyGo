@@ -7,7 +7,7 @@ import "whaleisle/internal/store/session"
 // asynchronous reader. Every call still checks the Store's current revision.
 func renderSnapshot(m Model) session.ViewState {
 	if m.FrameView.BelongsTo(m.Store) {
-		return m.FrameView.Snapshot()
+		return m.FrameView.View()
 	}
 	return m.Store.Published().Value
 }
