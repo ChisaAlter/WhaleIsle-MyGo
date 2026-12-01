@@ -241,9 +241,9 @@ This folder holds **staging artifacts** only. `scripts/package.ps1` does not dow
 
 ## Next steps (NSIS / MyGo packager)
 
-1. Build the installed rc.4 runtime with `scripts/build-harness.ps1 -RuntimeSourceResources <resources> -RuntimeDestination <fresh-runtime> -DesktopSourceRoot <desktop-source>`. This includes retained dshbot and the pinned main plugins.
-2. Select that exact runtime for packaging: `scripts/package.ps1 -RuntimeRoot <fresh-runtime> -OutputRoot <fresh-output>`. Existing rc.2 inputs remain available through the original defaults.
-3. `mygo.json` `identifier` is **`ai.deepseek.harness.gui.mygo`** (independent side-by-side install under `%LOCALAPPDATA%\Programs\WhaleIsle-MyGo` while sharing `%APPDATA%\Deepseek-Harness-Desktop` userData).
+1. Build or select the current staged 0.2.2 Host runtime. Without `-RuntimeRoot`, this script uses `runtime-0.2.2-rc5` when present and falls back to `runtime-0.2.2-rc2`; `scripts/build-harness.ps1 -RuntimeSourceResources <resources> -RuntimeDestination <fresh-runtime> -DesktopSourceRoot <desktop-source>` stages a fresh runtime.
+2. Pass an explicitly built runtime with `scripts/package.ps1 -RuntimeRoot <fresh-runtime> -OutputRoot <fresh-output>`.
+3. `mygo.json` `identifier` is **`ai.deepseek.harness.gui.mygo`**, an independent side-by-side install under `%LOCALAPPDATA%\Programs\WhaleIsle-MyGo`. User data lives in MyGo's own `%APPDATA%\WhaleIsle-MyGo\data`; legacy `%APPDATA%\Deepseek-Harness-Desktop` data is copied only by an explicit first-run import and is never the live userData.
 4. NSIS script: `scripts/nsis/whaleisle.nsi` installs exe, resources, and optional `runtime/` trees.
 5. Windows releases are unsigned by default. Finalize emits SHA-256 and blockmap metadata from the final installer bytes. Optional -RequireSignature, WHALEISLE_UPDATE_REQUIRE_SIGNATURE, an expected publisher or a supplied WHALEISLE_SIGNING_SCRIPT enforces the requested signature before metadata is emitted. Hashes verify file integrity; an unsigned package has no verified platform publisher.
 

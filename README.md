@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/latest"><img src="https://img.shields.io/badge/release-v0.1.1-0A66C2" alt="Release v0.1.1" /></a>
+  <a href="https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.2-0A66C2" alt="Release v0.2.2" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT" /></a>
   <img src="https://img.shields.io/badge/UI-Go%20%2B%20MyGo-00ADD8" alt="Go + MyGo" />
   <img src="https://img.shields.io/badge/Windows-x64-0A66C2" alt="Windows x64" />
@@ -47,7 +47,7 @@ MyGo 没有启动器。打开应用即进入原生工作台；是否自动启动
 
 | 平台 | 安装包 | 校验与说明 |
 | --- | --- | --- |
-| Windows 10+ · x64 · v0.1.1 | [WhaleIsle-MyGo-Setup-0.1.1.exe](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v0.1.1/WhaleIsle-MyGo-Setup-0.1.1.exe) | 约 301 MiB，已内置运行时，安装后无需再下载。[发布页与 SHA256 清单](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/tag/v0.1.1) |
+| Windows 10+ · x64 · v0.2.2 | [WhaleIsle-MyGo-Setup-0.2.2.exe](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v0.2.2/WhaleIsle-MyGo-Setup-0.2.2.exe) | 约 293 MiB，已内置运行时，安装后无需再下载。[发布页与 SHA256 清单](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/tag/v0.2.2) |
 
 桌面安装包暂未附带商业代码签名，Windows 首次运行若弹出 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。Mac 版本可通过下方源码方式直接编译运行。
 
@@ -134,7 +134,7 @@ go build ./cmd/whaleisle ./cmd/whaleisle-preview
 .\scripts\with-build-workspace.ps1 { go test ./internal/store/... }
 
 # 如需打包 Windows 安装程序
-$env:WHALEISLE_VERSION = '0.1.1'
+$env:WHALEISLE_VERSION = '0.2.2'
 .\scripts\package.ps1 -CleanStage
 ```
 
