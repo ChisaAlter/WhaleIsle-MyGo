@@ -307,7 +307,14 @@ func (c *Controller) Refresh(ctx context.Context) {
 		return
 	}
 	flows, listErr := host.List(ctx)
-	unavailable := errors.Is(listErr, ErrAuthorizationUnavailable)
+	anyNative := false
+	for _, spec := range specs {
+		anyNative = anyNative || spec.NativeOAuth
+	}
+	// The settings-controller answers [] when ctx.authorization itself is absent;
+	// for a provider that advertises native OAuth, an empty flow list is therefore
+	// the same product fact as an unmounted authorization service.
+	unavailable := errors.Is(listErr, ErrAuthorizationUnavailable) || listErr == nil && len(flows) == 0 && anyNative
 	flowMap := map[Key]Flow{}
 	keys := map[Key]bool{}
 	if listErr == nil {

@@ -352,16 +352,43 @@ func TestUnsafeAndFailedBrowserOpenDoNotAuthorize(t *testing.T) {
 	}
 }
 
-func TestEmptyAuthorizationListDoesNotMeanUnavailable(t *testing.T) {
+func TestEmptyAuthorizationListMeansUnavailableForNativeOAuth(t *testing.T) {
 	h := newFakeHost()
 	b := &fakeBrowser{}
 	c := attachedController(h, b, ProviderSpec{ID: "openai-codex", NativeOAuth: true})
 	row, ok := c.Snapshot().Provider("openai-codex")
-	if !ok || !row.Offered || row.Attempt.Phase() != PhaseIdle || c.Snapshot().Unavailable {
-		t.Fatalf("empty authorization list was misclassified: %+v %+v", row, c.Snapshot())
+	if !ok || !row.Offered || row.Attempt.Phase() != PhaseUnavailable || !c.Snapshot().Unavailable {
+		t.Fatalf("empty authorization list was not read as an absent service: %+v %+v", row, c.Snapshot())
 	}
 	c.Start("openai-codex")
-	startControl(t, h)
-	c.Cancel("openai-codex")
-	<-h.cancels
+	select {
+	case <-h.starts:
+		t.Fatal("an absent authorization service started a flow")
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func TestProviderOfferProjectionRequiresNativeOAuthOrOAuthFlow(t *testing.T) {
+	h := newFakeHost()
+	h.flows = []Flow{
+		{Key: CredentialKey("azure"), Label: "Azure", Methods: []Method{{ID: "api-key", Label: "API key"}}},
+		{Key: CredentialKey("openai"), Label: "OpenAI", Methods: []Method{{ID: "oauth", Label: "ChatGPT"}}},
+	}
+	c := attachedController(h, &fakeBrowser{},
+		ProviderSpec{ID: "azure", Label: "Azure"},
+		ProviderSpec{ID: "openai", Label: "OpenAI"},
+		ProviderSpec{ID: "anthropic", Label: "Anthropic", NativeOAuth: true},
+	)
+	snap := c.Snapshot()
+	if _, ok := snap.Provider("azure"); ok {
+		t.Fatal("API-key-only azure projected an OAuth control")
+	}
+	openai, ok := snap.Provider("openai")
+	if !ok || !openai.HostFlow || openai.Method.ID != "oauth" {
+		t.Fatalf("Host oauth flow was not projected: %+v", openai)
+	}
+	anthropic, ok := snap.Provider("anthropic")
+	if !ok || !anthropic.NativeOAuth || anthropic.Attempt.Phase() != PhaseIdle {
+		t.Fatalf("native OAuth provider was not projected while service was present: %+v", anthropic)
+	}
 }

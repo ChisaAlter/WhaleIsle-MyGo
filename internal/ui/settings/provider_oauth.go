@@ -70,7 +70,7 @@ func providerOAuthRowControl(c *ui.Context, access *ProviderOAuthAccess, provide
 			access.OnCancel(provider)
 		}
 	default:
-		disabled := access.OnStart == nil
+		disabled := access.OnStart == nil || phase == provideroauth.PhaseUnavailable || !access.Snapshot.Connected
 		if modelPill(c, providerOAuthSignInLabel(row), true, true, disabled).Clicked() && !disabled {
 			access.OnStart(provider)
 		}
@@ -97,6 +97,19 @@ func providerOAuthBrowserProblem(c *ui.Context, row provideroauth.ProviderSnapsh
 		sentence = providerCopy("授权信息没有送达 Host，请重试。", "The authorization response could not reach the Host. Try again.")
 	}
 	settingsFailureLine(c, "provider-oauth/problem/"+row.Provider, sentence, providerOAuthFailureDetail(problem))
+}
+
+func providerOAuthFailureSentence(failure provideroauth.Failure, hasFailure bool) string {
+	fallback := providerCopy("授权登录没有完成，请重试。", "Authorization sign-in did not complete. Try again.")
+	if !hasFailure {
+		return fallback
+	}
+	message := strings.TrimSpace(failure.Message)
+	lower := strings.ToLower(message)
+	if message == "" || strings.Contains(lower, "authorization/") || strings.Contains(lower, "credentials/") || strings.Contains(lower, "gateway/") || strings.HasPrefix(lower, "dsh ") {
+		return fallback
+	}
+	return message
 }
 
 func providerOAuthNotice(c *ui.Context, row provideroauth.ProviderSnapshot, muted ui.Color) {
@@ -195,7 +208,7 @@ func providerOAuthPane(c *ui.Context, access *ProviderOAuthAccess, provider stri
 				sentence = providerCopy("当前 Host 没有提供授权登录接口，无法在这里完成 ChatGPT 登录。", "This Host does not expose the authorization sign-in interface, so ChatGPT sign-in cannot be completed here.")
 			}
 			settingsAlert(c, "provider-oauth/unavailable/"+provider, true, sentence, access.Snapshot.Err)
-			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
+			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil || phase == provideroauth.PhaseUnavailable || !access.Snapshot.Connected).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
 				access.OnStart(provider)
 			}
 		case row.Attempt.Active():
@@ -215,7 +228,7 @@ func providerOAuthPane(c *ui.Context, access *ProviderOAuthAccess, provider stri
 			})
 		case phase == provideroauth.PhaseCancelled:
 			ui.Text(c, providerCopy("登录已取消，没有写入新的授权。", "Sign-in was cancelled; no new authorization was written.")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
-			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
+			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil || phase == provideroauth.PhaseUnavailable || !access.Snapshot.Connected).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
 				access.OnStart(provider)
 			}
 		case phase == provideroauth.PhaseFailed:
@@ -224,13 +237,13 @@ func providerOAuthPane(c *ui.Context, access *ProviderOAuthAccess, provider stri
 			if hasFailure {
 				detail = providerOAuthFailureDetail(failure)
 			}
-			settingsFailureLine(c, "provider-oauth/failed/"+provider, providerCopy("授权登录没有完成，请重试。", "Authorization sign-in did not complete. Try again."), detail)
-			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
+			settingsFailureLine(c, "provider-oauth/failed/"+provider, providerOAuthFailureSentence(failure, hasFailure), detail)
+			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil || phase == provideroauth.PhaseUnavailable || !access.Snapshot.Connected).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
 				access.OnStart(provider)
 			}
 		default:
 			ui.Text(c, providerCopy("可使用订阅账号完成浏览器授权；不会在这里输入或保存 ChatGPT 密码。", "Use your subscription account in the system browser; no ChatGPT password is entered or stored here.")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
-			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
+			if kPrimary(c, providerOAuthSignInLabel(row), access.OnStart == nil || phase == provideroauth.PhaseUnavailable || !access.Snapshot.Connected).AlignSelf(ui.Start).Clicked() && access.OnStart != nil {
 				access.OnStart(provider)
 			}
 		}

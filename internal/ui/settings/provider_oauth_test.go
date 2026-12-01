@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/provideroauth"
+	"whaleisle/internal/dsh"
 )
 
 func configureFixtureProviders(h *capabilitiesUIFixture, routes ...string) {
@@ -38,7 +39,7 @@ func TestProviderOAuthControlsVisibilityOnModelsRows(t *testing.T) {
 	h := newCapabilitiesUIFixture()
 	configureFixtureProviders(h, "openai", "azure", "openai-codex")
 	s := h.settings(t)
-	access := &ProviderOAuthAccess{Snapshot: provideroauth.Snapshot{Ready: true, Providers: map[string]provideroauth.ProviderSnapshot{
+	access := &ProviderOAuthAccess{Snapshot: provideroauth.Snapshot{Connected: true, Ready: true, Providers: map[string]provideroauth.ProviderSnapshot{
 		"openai":       oauthAccessRow("openai", "OpenAI", false),
 		"openai-codex": oauthAccessRow("openai-codex", "OpenAI Codex", false),
 	}}}
@@ -66,7 +67,7 @@ func TestProviderOAuthConnectedRowAndEditorActions(t *testing.T) {
 	configureFixtureProviders(h, "openai-codex")
 	s := h.settings(t)
 	started, signOut, manage := false, false, false
-	access := &ProviderOAuthAccess{Snapshot: provideroauth.Snapshot{Ready: true, Providers: map[string]provideroauth.ProviderSnapshot{
+	access := &ProviderOAuthAccess{Snapshot: provideroauth.Snapshot{Connected: true, Ready: true, Providers: map[string]provideroauth.ProviderSnapshot{
 		"openai-codex": oauthAccessRow("openai-codex", "OpenAI Codex", true),
 	}}, OnStart: func(string) { started = true }, OnSignOut: func(string) { signOut = true }, OnManageUsage: func(string) { manage = true }}
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -217,5 +218,33 @@ func TestProviderOAuthEditorStartsCancelsAndAnswersPrompt(t *testing.T) {
 	refresh()
 	if !tt.HasText("Sign-in was cancelled; no new authorization was written.") {
 		t.Fatalf("cancelled copy missing: %v", tt.Texts())
+	}
+}
+
+type providerOAuthUnavailableCaller struct{}
+
+func (providerOAuthUnavailableCaller) Call(ctx context.Context, method string, args, out any) error {
+	return &dsh.Error{Code: "gateway/method-unavailable", Message: "No active Remote method"}
+}
+
+func TestProviderOAuthUnavailableCopy(t *testing.T) {
+	capabilitiesUILocale(t)
+	host := provideroauth.NewRPCHostWithInterfaces(providerOAuthUnavailableCaller{}, nil)
+	controller := provideroauth.NewController(nil)
+	controller.Attach(host)
+	controller.SetProviders([]provideroauth.ProviderSpec{{ID: "openai-codex", Label: "OpenAI Codex", NativeOAuth: true}})
+	controller.Refresh(context.Background())
+	access := &ProviderOAuthAccess{Snapshot: controller.Snapshot(), OnStart: controller.Start}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			providerOAuthPane(c, access, "openai-codex", false, c.Theme().TextMuted)
+		})
+	}, 700, 500)
+	if !tt.HasText("This Host does not expose the authorization sign-in interface, so ChatGPT sign-in cannot be completed here.") {
+		t.Fatalf("unavailable copy missing: %v", tt.Texts())
+	}
+	_ = tt.Click("Sign in with ChatGPT")
+	if row, _ := controller.Snapshot().Provider("openai-codex"); row.Attempt.Phase() != provideroauth.PhaseUnavailable {
+		t.Fatalf("unavailable sign-in changed phase to %s", row.Attempt.Phase())
 	}
 }
