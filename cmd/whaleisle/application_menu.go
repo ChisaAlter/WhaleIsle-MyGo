@@ -202,7 +202,7 @@ func (s *mainState) applicationMenuActions(c *ui.Context) map[string]func() {
 		asstOpen := s.assistantService().Open()
 		s.mu.Lock()
 		sessions := s.sessions
-		blocked := s.marketOpen || s.scheduleOpen || asstOpen || s.maintenanceOpen || s.settingsOpen || s.usageOpen || s.imOpen || s.remoteOpen || s.webviewOpen || s.browserPreviewOpen
+		blocked := s.currentRoute().IsExclusive() || asstOpen
 		s.mu.Unlock()
 		if !blocked {
 			s.observeWorkspaceOpenInApp().OpenCurrent(sessions)

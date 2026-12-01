@@ -145,7 +145,8 @@ func (d mainProjectDeps) hostDeps() projectctl.HostDeps {
 			st := d.s.bootStatus
 			sup := d.s.sup
 			quitting := d.s.quitting
-			overlay := d.s.maintenanceOpen || d.s.settingsOpen || d.s.closingOverlay
+			curRoute := d.s.currentRoute()
+			overlay := curRoute.IsMaintenance() || curRoute.IsSettings() || d.s.closingOverlay
 			importBusy := d.s.launcherImportBusy
 			tunnel := d.s.sshTunnel
 			d.s.mu.Unlock()

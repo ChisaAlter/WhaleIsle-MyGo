@@ -528,18 +528,16 @@ func runLiveDesktopAcceptance() error {
 			finish(fmt.Errorf("step 8 click 设置与账号/账号菜单: %w", err))
 			return
 		}
-		// Clicking 设置与账号/账号菜单 opens the account menu popup containing "设置"; click "设置" if settingsOpen is still false
+		// Clicking 设置与账号/账号菜单 opens the account menu popup containing "设置"; click "设置" if Settings route is not active yet
 		time.Sleep(150 * time.Millisecond)
-		state.mu.Lock()
-		isSettingsOpen := state.settingsOpen
-		state.mu.Unlock()
+		isSettingsOpen := state.currentRoute().IsSettings()
 		if !isSettingsOpen {
 			_ = clickAny("设置", "打开设置")
 		}
 		if err := liveWaitFor("real settings/describe loaded", 15*time.Second, func() bool {
 			state.mu.Lock()
 			store := state.settings
-			open := state.settingsOpen
+			open := state.currentRoute().IsSettings()
 			state.mu.Unlock()
 			if !open || store == nil {
 				return false
@@ -617,10 +615,7 @@ func runLiveDesktopAcceptance() error {
 		})
 		win.Invalidate()
 		if err := liveWaitFor("settings modal closed", 5*time.Second, func() bool {
-			state.mu.Lock()
-			open := state.settingsOpen
-			state.mu.Unlock()
-			return !open
+			return !state.currentRoute().IsSettings()
 		}); err != nil {
 			finish(err)
 			return

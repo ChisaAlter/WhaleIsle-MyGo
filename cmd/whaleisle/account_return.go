@@ -52,12 +52,10 @@ func (s *mainState) refreshReturnedAccount() {
 }
 
 func (s *mainState) openAccountTopUp(url string) {
-	s.mu.Lock()
 	source := "usage"
-	if s.settingsOpen {
+	if s.currentRoute().IsSettings() {
 		source = "settings"
 	}
-	s.mu.Unlock()
 	s.openAccountPlatform("top-up", source)
 }
 func (s *mainState) openAccountAuthorization(url string) {

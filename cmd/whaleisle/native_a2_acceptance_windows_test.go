@@ -358,7 +358,7 @@ func runNativeA2Desktop(output string) error {
 				state.openInstalledPluginViewWithLabel(plugin, "Owned A2 lifecycle")
 				state.mu.Lock()
 				host = state.webviewHost
-				current, message := state.mainRoute, state.webviewHostErr
+				current, message := state.currentRoute(), state.webviewHostErr
 				state.mu.Unlock()
 				if host == nil || !host.Alive() || current != routeWebView {
 					return fmt.Errorf("explicit A2 open failed: %s", message)

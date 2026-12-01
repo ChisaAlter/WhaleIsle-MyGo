@@ -1,21 +1,15 @@
 package main
 
+import "whaleisle/internal/app/workbench"
+
 type mainExclusiveSurfaceState struct {
-	quitting           bool
-	maintenanceOpen    bool
-	settingsOpen       bool
-	closingOverlay     bool
-	confirmOpen        bool
-	dirPickOpen        bool
-	webviewOpen        bool
-	browserPreviewOpen bool
-	marketOpen         bool
-	scheduleOpen       bool
-	assistantOpen      bool
-	usageOpen          bool
-	imOpen             bool
-	remoteOpen         bool
-	embeddedSection    bool
+	quitting        bool
+	route           workbench.Route
+	closingOverlay  bool
+	confirmOpen     bool
+	dirPickOpen     bool
+	assistantOpen   bool
+	embeddedSection bool
 }
 
 type mainExclusiveSurfaceExternal struct {
@@ -29,21 +23,13 @@ func (s *mainState) exclusiveSurfaceMaskLocked(ext ...mainExclusiveSurfaceExtern
 		external = ext[0]
 	}
 	return mainExclusiveSurfaceState{
-		quitting:           s.quitting,
-		maintenanceOpen:    s.maintenanceOpen,
-		settingsOpen:       s.settingsOpen,
-		closingOverlay:     s.closingOverlay,
-		confirmOpen:        s.confirmAsk != nil,
-		dirPickOpen:        external.dirPickOpen,
-		webviewOpen:        s.webviewOpen,
-		browserPreviewOpen: s.browserPreviewOpen,
-		marketOpen:         s.marketOpen,
-		scheduleOpen:       s.scheduleOpen,
-		assistantOpen:      external.assistantOpen,
-		usageOpen:          s.usageOpen,
-		imOpen:             s.imOpen,
-		remoteOpen:         s.remoteOpen,
-		embeddedSection:    s.settingsEmbeddedSection != "",
+		quitting:        s.quitting,
+		route:           s.currentRoute(),
+		closingOverlay:  s.closingOverlay,
+		confirmOpen:     s.confirmAsk != nil,
+		dirPickOpen:     external.dirPickOpen,
+		assistantOpen:   external.assistantOpen,
+		embeddedSection: s.settingsEmbeddedSection != "",
 	}
 }
 
@@ -58,7 +44,7 @@ func (s *mainState) exclusiveSurfaceMask() mainExclusiveSurfaceState {
 }
 
 func (m mainExclusiveSurfaceState) modalMasked() bool {
-	return m.quitting || m.maintenanceOpen || m.settingsOpen || m.closingOverlay || m.confirmOpen || m.dirPickOpen
+	return m.quitting || m.route.IsMaintenance() || m.route.IsSettings() || m.closingOverlay || m.confirmOpen || m.dirPickOpen
 }
 
 func (m mainExclusiveSurfaceState) transientModalMasked() bool {
@@ -66,9 +52,9 @@ func (m mainExclusiveSurfaceState) transientModalMasked() bool {
 }
 
 func (m mainExclusiveSurfaceState) shellOverlayMasked() bool {
-	return m.modalMasked() || m.webviewOpen || m.browserPreviewOpen
+	return m.modalMasked() || m.route.IsShellOverlay()
 }
 
 func (m mainExclusiveSurfaceState) nativeOverlayMasked() bool {
-	return m.modalMasked() || m.marketOpen || m.scheduleOpen || m.assistantOpen || m.usageOpen || m.imOpen || m.remoteOpen || m.embeddedSection
+	return m.modalMasked() || m.route.IsMarket() || m.route.IsSchedule() || m.route.IsAssistant() || m.assistantOpen || m.route.IsUsage() || m.route.IsIM() || m.route.IsRemote() || m.embeddedSection
 }

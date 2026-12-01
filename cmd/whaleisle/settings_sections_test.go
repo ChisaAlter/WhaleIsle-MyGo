@@ -163,7 +163,7 @@ func TestSettingsExternalSelectionReplacesEmbeddedMarket(t *testing.T) {
 			m := s.settingsSectionModel(settings.Model{ModelsActive: s.settingsModelsActive, AccountActive: s.settingsAccountActive}, func(*ui.Context, settings.SectionID) {
 				t.Fatal("external settings entry still paints Market")
 			})
-			if s.settingsEmbeddedSection != "" || m.SectionContent != nil || m.ActiveSection != "" || !s.settingsOpen {
+			if s.settingsEmbeddedSection != "" || m.SectionContent != nil || m.ActiveSection != "" || !s.currentRoute().IsSettings() {
 				t.Fatal("external selection retained embedded Market")
 			}
 			if target.Action == deeplink.ActionAuth && !m.AccountActive || target.Section == "models" && !m.ModelsActive {
@@ -204,7 +204,7 @@ func TestPetSettingsEntryReplacesEmbeddedMarket(t *testing.T) {
 	s := mainState{settingsEmbeddedSection: settings.SectionMarket}
 	s.openPetSettings()
 	m := s.settingsSectionModel(settings.Model{}, func(*ui.Context, settings.SectionID) { t.Fatal("Pet entry still paints Market") })
-	if !s.settingsOpen || s.settingsEmbeddedSection != "" || m.SectionContent != nil {
+	if !s.currentRoute().IsSettings() || s.settingsEmbeddedSection != "" || m.SectionContent != nil {
 		t.Fatal("Pet entry retained the embedded Market selection")
 	}
 }

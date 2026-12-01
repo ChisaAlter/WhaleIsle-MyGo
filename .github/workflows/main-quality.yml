@@ -89,6 +89,7 @@ jobs:
             ./internal/app/launcher \
             ./internal/app/dirpicker \
             ./internal/app/skills \
+            ./internal/app/workbench \
             ./internal/dsh \
             ./internal/dsh/api \
             ./internal/dsh/events \

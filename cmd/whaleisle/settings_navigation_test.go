@@ -75,7 +75,7 @@ func TestSettingsNavigationLoadsWithoutOpeningDocument(t *testing.T) {
 		t.Fatalf("idle navigation made %d Host requests", idleCalls)
 	}
 	for visit := 0; visit < 3; visit++ {
-		s.settingsOpen = false
+		s.navigateMainRoute(routeConversation)
 		if err := tt.Click(i18n.T(i18n.KeySettingsAccountSeat)); err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func TestSettingsNavigationLoadsWithoutOpeningDocument(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("settings navigation did not finish loading")
 		}
-		if !s.settingsOpen || s.settingsAccountActive || !s.settingsDesktopActive || store.Snapshot().Value.Err != "" {
+		if !s.currentRoute().IsSettings() || s.settingsAccountActive || !s.settingsDesktopActive || store.Snapshot().Value.Err != "" {
 			t.Fatal("Settings navigation did not open General and load its data")
 		}
 		mu.Lock()

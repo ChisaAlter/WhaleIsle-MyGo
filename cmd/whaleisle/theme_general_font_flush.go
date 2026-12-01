@@ -6,7 +6,7 @@ package main
 func (s *mainState) flushInactiveGeneralFontEdits(force bool) bool {
 	s.mu.Lock()
 	editor := s.appearanceEditor
-	generalActive := s.settingsOpen && s.settingsDesktopActive
+	generalActive := s.currentRoute().IsSettings() && s.settingsDesktopActive
 	s.mu.Unlock()
 	if editor == nil || generalActive && !force {
 		return true

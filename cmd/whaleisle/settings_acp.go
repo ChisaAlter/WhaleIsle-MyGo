@@ -193,7 +193,7 @@ func (s *mainState) runACP(method string, payload map[string]any) {
 		if poll {
 			time.AfterFunc(2*time.Second, func() {
 				s.mu.Lock()
-				active := s.settingsOpen && s.settingsAgentPresetsActive && s.acpPanel.owner == client && s.acpPanel.generation == generation
+				active := s.currentRoute().IsSettings() && s.settingsAgentPresetsActive && s.acpPanel.owner == client && s.acpPanel.generation == generation
 				s.mu.Unlock()
 				if active {
 					s.runACP("catalog", map[string]any{})

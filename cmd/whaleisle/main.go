@@ -35,6 +35,7 @@ import (
 	skillsctl "whaleisle/internal/app/skills"
 	"whaleisle/internal/app/startup"
 	"whaleisle/internal/app/updater"
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/config"
 	"whaleisle/internal/credentials"
 	desktopcomponents "whaleisle/internal/desktop/components"
@@ -109,10 +110,6 @@ import (
 )
 
 type mainState struct {
-	mainRoute                   mainRoute
-	mainRouteEpoch              uint64
-	mainRouteApplied            uint64
-	mainRouteDirty              atomic.Bool
 	liveUIWindowActive          atomic.Bool
 	closingOverlayActive        atomic.Bool
 	confirmAskActive            atomic.Bool
@@ -143,6 +140,7 @@ type mainState struct {
 	dirPickerCtl                *dirpicker.Controller
 	skillsCtl                   *skillsctl.Controller
 	gitCtl                      *gitwork.Controller
+	workbenchCtl                *workbench.Router
 	media                       *nativeMedia
 	mediaPaused                 bool
 	customPanels                customPanelState
@@ -271,7 +269,6 @@ type mainState struct {
 	productShortcutCloses         []productShortcutClose
 	interactions                  *interaction.Store
 	settings                      *settingsstore.Store
-	settingsOpen                  bool
 	settingsEmbeddedSection       settings.SectionID
 	settingsNSFilter              string
 	settingsRevealSecrets         bool
@@ -335,17 +332,9 @@ type mainState struct {
 	accountQuotaNotice            accountQuotaNoticeState
 	im                            *imstore.Store
 	schedule                      *schedstore.Store
-	usageOpen                     bool
-	imOpen                        bool
-	marketOpen                    bool
-	marketManager                 bool
 	pluginContribCache            pluginContributionsCache
-	scheduleOpen                  bool
 	scheduleHistoryText           string
-	remoteOpen                    bool
-	webviewOpen                   bool
 	activePluginViewLabel         string
-	browserPreviewOpen            bool
 	officePreview                 officePreviewState
 	pdfPreviewRequest             uint64
 	mediaPreviewRequest           uint64
@@ -359,7 +348,6 @@ type mainState struct {
 	lastWebViewOrigin             string
 	pluginViewResumeAfterRestart  bool
 	pluginViewHostGeneration      int
-	maintenanceOpen               bool
 	filesPaneOpen                 bool // Electron tools → files/diff right dock
 	launcherImport                string
 	launcherImportJournal         []string
@@ -3176,23 +3164,23 @@ func mainView(c *ui.Context) {
 		}
 	}
 	setStore := state.settings
-	settingsOpen := state.settingsOpen
+	mainDestination := state.currentRoute()
+	settingsOpen := mainDestination.IsSettings()
 	settingsEmbeddedSectionFrame := state.settingsEmbeddedSection
 	usageStore := state.usage
 	imStore := state.im
 	schedStore := state.schedule
-	usageOpen := state.usageOpen
+	usageOpen := mainDestination.IsUsage()
 	accountActionError := state.accountReturn.err
-	imOpen := state.imOpen
-	marketOpen := state.marketOpen
-	marketManager := state.marketManager
-	scheduleOpen := state.scheduleOpen
-	remoteOpen := state.remoteOpen
+	imOpen := mainDestination.IsIM()
+	marketOpen := mainDestination.IsMarket()
+	marketManager := mainDestination.IsPlugins()
+	scheduleOpen := mainDestination.IsSchedule()
+	remoteOpen := mainDestination.IsRemote()
 	nodeBin := ""
-	webviewOpen := state.webviewOpen
-	browserPreviewOpen := state.browserPreviewOpen
-	maintenanceOpen := state.maintenanceOpen
-	mainDestination := state.mainRoute
+	webviewOpen := mainDestination.IsWebView()
+	browserPreviewOpen := mainDestination.IsBrowser()
+	maintenanceOpen := mainDestination.IsMaintenance()
 	cfgHideArchivedList := false
 	cfgRemoteWorkspace := false
 	wallpaperPath := ""
@@ -3576,12 +3564,12 @@ func mainView(c *ui.Context) {
 				state.openGlobalWorkspaceSession(win, sessions)
 			}
 		}
-		captionMode := mainTopCaptionModeForOS(runtime.GOOS, st.State == harness.Ready, mainDestination)
+		captionMode := workbench.TopCaptionModeForOS(runtime.GOOS, st.State == harness.Ready, mainDestination)
 		state.mainCaptionFileDrop(c, st.State == harness.Ready, frame.Model{Store: sessions, Sizes: &layout, WorkspaceRoot: workspaceRoot}, func() {
 			switch captionMode {
-			case topCaptionNone:
+			case workbench.TopCaptionNone:
 				ui.Box(c).Height(0)
-			case topCaptionWindowsStandaloneStrip:
+			case workbench.TopCaptionWindowsStandaloneStrip:
 				// Windows standalone routes (routeBrowser, routeIM, routeRemote,
 				// routeUsage, offline maintenance) align their own headers with
 				// c.TitleBar() at y=12..44; keep a clean 12 DIP borderless drag
@@ -3599,7 +3587,7 @@ func mainView(c *ui.Context) {
 					state.layout.Sidebar, state.layout.SidebarExpanded = layout.Sidebar, layout.SidebarExpanded
 					state.layout.Responsive = layout.Responsive
 					state.mu.Unlock()
-				} else if captionMode == topCaptionNonWindowsLocked {
+				} else if captionMode == workbench.TopCaptionNonWindowsLocked {
 					chrome.TitleBarWithActions(c, "", stripColors, gitBadge, nil)
 				} else {
 					ui.Row(c).Fill().Height(chrome.EffectiveTitleBarHeight()).Background(stripColors.Background).DragWindow()
@@ -4650,7 +4638,7 @@ func mainView(c *ui.Context) {
 			}
 		}
 		paintMainContent = func(embeddedSection settings.SectionID) {
-			if mainDestination.isMaintenance() {
+			if mainDestination.IsMaintenance() {
 				state.maintenancePanel(c, win, mainDestination)
 				return
 			}

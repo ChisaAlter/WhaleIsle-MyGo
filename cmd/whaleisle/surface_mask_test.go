@@ -7,34 +7,43 @@ import (
 )
 
 func TestExclusiveSurfaceMaskHidesOverlappingSurfaces(t *testing.T) {
-	s := &mainState{settingsOpen: true}
+	for _, r := range []mainRoute{routeSettings, routeComponents, routeImport, routeStartupDiagnostics, routeUpdatePreferences} {
+		s := &mainState{}
+		s.workbenchRouter().Set(r)
+		mask := s.exclusiveSurfaceMaskLocked()
+		if !mask.modalMasked() || !mask.shellOverlayMasked() || !mask.nativeOverlayMasked() {
+			t.Fatalf("route %v did not mask overlapping surfaces: %+v", r, mask)
+		}
+	}
+
+	for _, r := range []mainRoute{routeWebView, routeBrowser} {
+		s := &mainState{}
+		s.workbenchRouter().Set(r)
+		mask := s.exclusiveSurfaceMaskLocked()
+		if !mask.shellOverlayMasked() {
+			t.Fatalf("route %v did not mask shell overlays: %+v", r, mask)
+		}
+		if mask.nativeOverlayMasked() {
+			t.Fatalf("route %v alone must not trigger native overlay hiding: %+v", r, mask)
+		}
+	}
+
+	s := &mainState{confirmAsk: &confirmAskRequest{}}
 	mask := s.exclusiveSurfaceMaskLocked()
-	if !mask.modalMasked() || !mask.shellOverlayMasked() || !mask.nativeOverlayMasked() {
-		t.Fatalf("settingsOpen did not mask overlapping surfaces: %+v", mask)
-	}
-
-	s = &mainState{webviewOpen: true}
-	mask = s.exclusiveSurfaceMaskLocked()
-	if !mask.shellOverlayMasked() {
-		t.Fatalf("webviewOpen did not mask shell overlays: %+v", mask)
-	}
-	if mask.nativeOverlayMasked() {
-		t.Fatalf("webviewOpen alone must not trigger native overlay hiding: %+v", mask)
-	}
-
-	s = &mainState{confirmAsk: &confirmAskRequest{}}
-	mask = s.exclusiveSurfaceMaskLocked()
 	if !mask.nativeOverlayMasked() || !mask.shellOverlayMasked() {
 		t.Fatalf("confirmAsk did not mask native and shell surfaces: %+v", mask)
 	}
 
-	s = &mainState{marketOpen: true}
-	mask = s.exclusiveSurfaceMaskLocked()
-	if !mask.nativeOverlayMasked() {
-		t.Fatalf("marketOpen did not mask native surfaces: %+v", mask)
-	}
-	if mask.shellOverlayMasked() {
-		t.Fatalf("marketOpen alone must not mask shell overlays: %+v", mask)
+	for _, r := range []mainRoute{routeMarket, routePlugins, routeSchedule, routeAssistant, routeUsage, routeIM, routeRemote} {
+		s = &mainState{}
+		s.workbenchRouter().Set(r)
+		mask = s.exclusiveSurfaceMaskLocked()
+		if !mask.nativeOverlayMasked() {
+			t.Fatalf("route %v did not mask native surfaces: %+v", r, mask)
+		}
+		if mask.shellOverlayMasked() {
+			t.Fatalf("route %v alone must not mask shell overlays: %+v", r, mask)
+		}
 	}
 
 	s = &mainState{}

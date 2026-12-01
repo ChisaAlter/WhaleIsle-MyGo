@@ -13,7 +13,7 @@ func (s *mainState) syncSettingsNativeSurfaces() {
 	mask := s.exclusiveSurfaceMaskLocked(ext)
 	open := mask.transientModalMasked()
 	host, prior := s.webviewHost, s.settingsOverlayHost
-	show := s.webviewOpen || s.browserPreviewOpen
+	show := s.currentRoute().IsShellOverlay()
 	if open {
 		s.settingsOverlayHost = host
 	} else {

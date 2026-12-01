@@ -29,7 +29,7 @@ func TestDeferredApplicationMenuRejectsStaleRevisionAndNewModal(t *testing.T) {
 		}
 	}, 480, 320)
 	s.applicationMenu.pending = []desktopMenuGesture{{"settings.about", revision}}
-	if s.settingsOpen {
+	if s.currentRoute().IsSettings() {
 		t.Fatal("queued menu action ran before a frame")
 	}
 	// Change accepted preferences after the native click, before its next frame.
@@ -38,21 +38,21 @@ func TestDeferredApplicationMenuRejectsStaleRevisionAndNewModal(t *testing.T) {
 		t.Fatal(result.Status)
 	}
 	tt.Frame()
-	if s.settingsOpen || len(s.applicationMenu.pending) != 0 {
+	if s.currentRoute().IsSettings() || len(s.applicationMenu.pending) != 0 {
 		t.Fatal("stale menu revision executed or remained queued")
 	}
 	revision = prefs.Get().Revision
 	s.applicationMenu.pending = []desktopMenuGesture{{"settings.about", revision}}
 	modal = true
 	tt.Frame()
-	if s.settingsOpen || len(s.applicationMenu.pending) != 0 {
+	if s.currentRoute().IsSettings() || len(s.applicationMenu.pending) != 0 {
 		t.Fatal("menu ran through a newly built modal")
 	}
 	modal = false
 	tt.Frame() // Retire the modal before testing an allowed gesture.
 	s.applicationMenu.pending = []desktopMenuGesture{{"settings.about", revision}}
 	tt.Frame()
-	if !s.settingsOpen || !s.settingsAboutActive {
+	if !s.currentRoute().IsSettings() || !s.settingsAboutActive {
 		t.Fatal("current unblocked menu gesture failed to use the live command")
 	}
 }
@@ -69,24 +69,24 @@ func TestDeferredApplicationMenuRecordingAndResetOwnInput(t *testing.T) {
 	e.BeginRecording("window.refresh")
 	s.applicationMenu.pending = []desktopMenuGesture{{"settings.about", revision}}
 	tt.Frame()
-	if s.settingsOpen {
+	if s.currentRoute().IsSettings() {
 		t.Fatal("menu bypassed recording")
 	}
 	e.RequestReset()
 	s.applicationMenu.pending = []desktopMenuGesture{{"settings.about", revision}}
 	tt.Frame()
-	if s.settingsOpen {
+	if s.currentRoute().IsSettings() {
 		t.Fatal("menu bypassed reset confirmation")
 	}
 	e.CancelReset()
 	tt.Frame()
-	if s.settingsOpen {
+	if s.currentRoute().IsSettings() {
 		t.Fatal("rejected gesture replayed after reset cancellation")
 	}
 	s.quitting = true
 	s.applicationMenu.pending = []desktopMenuGesture{{"settings.about", revision}}
 	tt.Frame()
-	if s.settingsOpen || len(s.applicationMenu.pending) != 0 {
+	if s.currentRoute().IsSettings() || len(s.applicationMenu.pending) != 0 {
 		t.Fatal("quitting executed or retained a menu gesture")
 	}
 }
@@ -156,11 +156,11 @@ func TestDeferredApplicationMenuKeepsInvokingNativeOwner(t *testing.T) {
 		launcher: {{"settings.about", revision}},
 	}
 	_ = ui.NewTester(func(c *ui.Context) { s.processApplicationMenuFor(c, main) }, 400, 240)
-	if s.settingsOpen || len(s.applicationMenu.pendingByWindow[launcher]) != 1 {
+	if s.currentRoute().IsSettings() || len(s.applicationMenu.pendingByWindow[launcher]) != 1 {
 		t.Fatal("main consumed another native window's menu gesture")
 	}
 	_ = ui.NewTester(func(c *ui.Context) { s.processApplicationMenuFor(c, launcher) }, 400, 240)
-	if !s.settingsOpen || !s.settingsAboutActive || len(s.applicationMenu.pendingByWindow) != 0 {
+	if !s.currentRoute().IsSettings() || !s.settingsAboutActive || len(s.applicationMenu.pendingByWindow) != 0 {
 		t.Fatal("invoking native window did not consume its current gesture once")
 	}
 }

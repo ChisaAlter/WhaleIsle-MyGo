@@ -115,7 +115,8 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 	settings := s.settings
 	report, reportRoot := prSnap.Report, prSnap.Root
 	terminalOpen, surfacesOpen := s.terminalVisible, s.filesPaneOpen
-	globalPage := m.WorkspacePage || s.marketOpen || s.scheduleOpen || (m.ActivePanel != "" && m.ActivePanel != "conversation") || strings.HasPrefix(selected, "session-whale-")
+	curRoute := s.currentRoute()
+	globalPage := m.WorkspacePage || curRoute.IsMarket() || curRoute.IsSchedule() || (m.ActivePanel != "" && m.ActivePanel != "conversation") || strings.HasPrefix(selected, "session-whale-")
 	s.mu.Unlock()
 	if !globalPage && s.assistantService().Open() {
 		globalPage = true

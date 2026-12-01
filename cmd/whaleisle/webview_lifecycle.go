@@ -106,9 +106,9 @@ func (s *mainState) openMainWebViewURL(browse string) {
 	s.accountReturn.embedded = ""
 	win, existing := s.win, s.webviewHost
 	ep, generation := s.bootStatus.Endpoint, s.bootStatus.Generation
-	ticket := mainRouteToken{s.mainRoute, s.mainRouteEpoch}
+	ticket := s.captureMainRoute()
 	label := strings.TrimSpace(s.activePluginViewLabel)
-	allowed := s.mainRoute == routeWebView && !s.quitting
+	allowed := ticket.Route.IsWebView() && !s.quitting
 	s.mu.Unlock()
 	if win == nil || !allowed {
 		return

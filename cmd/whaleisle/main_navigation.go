@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/frame"
@@ -24,7 +25,7 @@ func connectionUnavailableMessage(bootstrapError string, offline, lost bool) str
 // Main panel selection preserves marketplace, scheduler, assistant and
 // per-session composer drafts while retiring the previous page's surface.
 func (s *mainState) selectMainPanel(panel string) {
-	s.navigateMainRoute(panelMainRoute(panel))
+	s.navigateMainRoute(workbench.RouteForPanel(panel))
 	s.mu.Lock()
 	set := s.settings
 	s.mu.Unlock()
@@ -74,12 +75,13 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m frame.Mode
 	if m.OnReconnect == nil {
 		m.OnReconnect = s.requestConnectionReconnect
 	}
-	m.RightPaneOpen = s.filesPaneOpen && !s.marketOpen && !s.scheduleOpen && !assistantOpen
+	curRoute := s.currentRoute()
+	m.RightPaneOpen = s.filesPaneOpen && !curRoute.IsMarket() && !curRoute.IsSchedule() && !assistantOpen
 	m.ActivePanel = ""
 	switch {
-	case s.marketOpen:
+	case curRoute.IsMarket():
 		m.ActivePanel = "plugins"
-	case s.scheduleOpen:
+	case curRoute.IsSchedule():
 		m.ActivePanel = "schedule"
 	case assistantOpen:
 		m.ActivePanel = "assistant"

@@ -101,7 +101,7 @@ func (s *mainState) openAccountPlatform(page, source string) {
 	s.mu.Lock()
 	win, sup := s.win, s.sup
 	generation := s.bootStatus.Generation
-	route := mainRouteToken{s.mainRoute, s.mainRouteEpoch}
+	route := s.captureMainRoute()
 	s.accountReturn.platform = lease
 	s.accountReturn.err = ""
 	s.mu.Unlock()

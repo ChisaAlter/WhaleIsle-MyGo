@@ -78,11 +78,12 @@ func (b mainUpdaterBridge) Environment() updater.ShellEnvironment {
 	if b.s.sup != nil {
 		gen = b.s.sup.Status().Generation
 	}
+	curRoute := b.s.currentRoute()
 	return updater.ShellEnvironment{
 		BuildVersion:       buildVersion,
 		DownloadRoute:      route,
 		Quitting:           b.s.quitting,
-		WorkbenchCanPrompt: !b.s.settingsOpen && !b.s.maintenanceOpen && b.s.welcomeWin == nil && b.s.confirmAsk == nil,
+		WorkbenchCanPrompt: !curRoute.IsSettings() && !curRoute.IsMaintenance() && b.s.welcomeWin == nil && b.s.confirmAsk == nil,
 		LauncherStartBusy:  startBusy,
 		LauncherImportBusy: b.s.launcherImportBusy,
 		TaskRestartPending: b.s.taskRestartPending,
@@ -414,8 +415,7 @@ func (d mainLauncherDeps) Env() launcherctl.HostEnv {
 	if d.s.sup != nil {
 		startLogs = d.s.sup.CurrentStartLogs()
 	}
-	exclusive := d.s.marketOpen || d.s.scheduleOpen || asstOpen || d.s.settingsOpen ||
-		d.s.maintenanceOpen || d.s.usageOpen || d.s.imOpen || d.s.remoteOpen || d.s.webviewOpen || d.s.browserPreviewOpen
+	exclusive := d.s.currentRoute().IsExclusive() || asstOpen
 	occupiedDraft := false
 	for _, draft := range d.s.composerDrafts {
 		if workspaceSessionDraftOccupied(draft) || workspaceSessionDraftRevision(draft) != 0 {

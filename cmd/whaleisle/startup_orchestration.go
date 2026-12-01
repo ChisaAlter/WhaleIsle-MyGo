@@ -204,6 +204,6 @@ func reportDesktopReady(client *dsh.Client) {
 func (s *mainState) bootPageCovers() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.coldLoading && !s.coldHandoffArmed && s.mainRoute == routeConversation && !s.quitting &&
+	return s.coldLoading && !s.coldHandoffArmed && s.currentRoute().IsConversation() && !s.quitting &&
 		!(!s.settingsLaunchHandled && slices.Contains(os.Args, "--settings"))
 }

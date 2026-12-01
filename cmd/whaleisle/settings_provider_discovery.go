@@ -79,7 +79,7 @@ func (s *mainState) providerDiscoveryAccess() *settings.ProviderDiscoveryAccess 
 // same frame must retire the old probe and confirmation callbacks immediately.
 func (s *mainState) observeProviderDiscovery(rendered bool) {
 	s.mu.Lock()
-	visible := rendered && s.settingsOpen && s.settingsModelsActive && !s.quitting
+	visible := rendered && s.currentRoute().IsSettings() && s.settingsModelsActive && !s.quitting
 	win := s.win
 	s.mu.Unlock()
 	if win == nil || !win.IsVisible() || win.IsMinimized() {
