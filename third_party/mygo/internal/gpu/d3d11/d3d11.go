@@ -360,8 +360,9 @@ type Renderer struct {
 	factory   uintptr
 	swapChain uintptr
 	rtv       uintptr
-	w, h      int  // the size drawn, which the swap chain shows
-	warp      bool // the device is WARP, Windows' software rasterizer
+	w, h      int                // the size drawn, which the swap chain shows
+	warp      bool               // the device is WARP, Windows' software rasterizer
+	adapter   device.AdapterInfo // DXGI adapter backing device
 
 	// composed tells that the swap chain shows on the window through
 	// DirectComposition, with its alpha, as the content of visual, the
@@ -466,9 +467,10 @@ func newRenderer(hwnd uintptr, composed bool) (*Renderer, error) {
 	}
 	r := &Renderer{hwnd: hwnd, composed: composed, images: map[uint64]*texture{}}
 	var err error
-	if r.device, r.ctx, r.warp, err = device.New(); err != nil {
+	if r.device, r.ctx, r.adapter, err = device.NewWithInfo(); err != nil {
 		return nil, err
 	}
+	r.warp = r.adapter.Software
 	if err := r.init(); err != nil {
 		r.Release()
 		return nil, err
@@ -824,6 +826,10 @@ func (r *Renderer) Composed() bool { return r.composed }
 // Software reports whether the renderer draws with WARP, on the CPU, for
 // want of a GPU.
 func (r *Renderer) Software() bool { return r.warp }
+
+// AdapterInfo reports diagnostic details about the DXGI adapter selected for
+// the renderer's D3D11 device.
+func (r *Renderer) AdapterInfo() device.AdapterInfo { return r.adapter }
 
 // settling holds the windows whose settle timer is armed; settleProc is
 // the timers' callback, made once.
