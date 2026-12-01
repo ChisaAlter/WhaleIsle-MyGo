@@ -396,6 +396,8 @@ func normalizeRebindDirectoryError(err error) error {
 		return err
 	}
 	code := strings.ToUpper(strings.TrimSpace(rpcErr.Code))
+	// The pinned Project transport namespaces service failure codes as project/<code>.
+	code = strings.TrimPrefix(code, "PROJECT/")
 	switch code {
 	case "UNKNOWN_COMMAND":
 		code = "PROJECT_DIRECTORY_UPDATE_UNAVAILABLE"

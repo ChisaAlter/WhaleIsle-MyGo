@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ type rebindFixture struct {
 	oldDir     string
 	chosenDir  string
 	choose     func() ([]string, error)
-	reject     bool
+	reject     atomic.Bool
 
 	mu         sync.Mutex
 	updateID   string
@@ -79,8 +80,8 @@ func newRebindFixture(t *testing.T) *rebindFixture {
 		result := map[string]any{"ok": true}
 		switch r.URL.Path {
 		case "/dsh-project/directory/update":
-			if fixture.reject {
-				result = map[string]any{"ok": false, "error": map[string]any{"code": "unknown_command", "message": "unknown command"}}
+			if fixture.reject.Load() {
+				result = map[string]any{"ok": false, "error": map[string]any{"code": "project/unknown_command", "message": "unknown command"}}
 				break
 			}
 			fixture.mu.Lock()
@@ -213,7 +214,7 @@ func TestProjectRebindDirectoryHostRejectionIsHonest(t *testing.T) {
 	i18n.SetLocale(i18n.LocaleEN)
 	defer i18n.SetLocale(old)
 	fixture := newRebindFixture(t)
-	fixture.reject = true
+	fixture.reject.Store(true)
 	fixture.controller.runAction("win", "rebind-directory", fixture.project.ID, "")
 	waitProjectFlowIdle(t, fixture.mgr, fixture.controller)
 
@@ -234,7 +235,7 @@ func TestNormalizeRebindDirectoryErrorUsesActionScopedCopy(t *testing.T) {
 	i18n.SetLocale(i18n.LocaleEN)
 	defer i18n.SetLocale(old)
 	for _, err := range []error{
-		&pluginrpc.RPCError{Code: "unknown_command", Message: "unknown command"},
+		&pluginrpc.RPCError{Code: "project/unknown_command", Message: "unknown command"},
 		&pluginrpc.HTTPError{StatusCode: 404, Plugin: "dsh-project", Method: "directory/update"},
 		&pluginrpc.HTTPError{StatusCode: 405, Plugin: "dsh-project", Method: "directory/update"},
 	} {
@@ -243,11 +244,15 @@ func TestNormalizeRebindDirectoryErrorUsesActionScopedCopy(t *testing.T) {
 			t.Fatalf("%T copy = %q", err, got)
 		}
 	}
-	busy := normalizeRebindDirectoryError(&pluginrpc.RPCError{Code: "directory_busy", Message: "Stop background work before changing this Project directory."})
+	busy := normalizeRebindDirectoryError(&pluginrpc.RPCError{Code: "project/directory_busy", Message: "Stop background work before changing this Project directory."})
 	if busy.Error() != "DIRECTORY_BUSY" {
 		t.Fatalf("directory busy did not reduce to its stable code: %q", busy.Error())
 	}
 	if got := viewError(busy.Error()); got != "Stop background work before changing this Project directory." {
 		t.Fatalf("directory busy copy = %q", got)
+	}
+	missing := normalizeRebindDirectoryError(&pluginrpc.RPCError{Code: "project/directory_missing", Message: "This folder cannot be found."})
+	if got := viewError(missing.Error()); got != "This folder cannot be found. Choose an existing project folder." {
+		t.Fatalf("directory missing copy = %q", got)
 	}
 }

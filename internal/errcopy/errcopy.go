@@ -66,6 +66,7 @@ const (
 	// copy names the next step rather than exposing plugin command wording.
 	CauseProjectDirectoryUpdateUnavailable
 	CauseProjectDirectoryNotReady
+	CauseProjectDirectoryMissing
 	CauseProjectDirectoryNotDirectory
 	CauseProjectDirectoryRefused
 	CauseProjectDirectoryRoot
@@ -123,6 +124,7 @@ const (
 
 	keyProjectDirectoryUpdateUnavailable = "errcopy.project_directory_update_unavailable"
 	keyProjectDirectoryNotReady          = "errcopy.project_directory_not_ready"
+	keyProjectDirectoryMissing           = "errcopy.project_directory_missing"
 	keyProjectDirectoryNotDirectory      = "errcopy.project_directory_not_directory"
 	keyProjectDirectoryRefused           = "errcopy.project_directory_refused"
 	keyProjectDirectoryRoot              = "errcopy.project_directory_root"
@@ -313,6 +315,9 @@ func init() {
 	i18n.Register(keyProjectDirectoryNotReady,
 		"请等待 Project 就绪后再更改目录。",
 		"Wait until this Project is ready before changing its directory.")
+	i18n.Register(keyProjectDirectoryMissing,
+		"找不到这个目录。请选择存在的项目文件夹。",
+		"This folder cannot be found. Choose an existing project folder.")
 	i18n.Register(keyProjectDirectoryNotDirectory,
 		"这个路径不是文件夹。请选择项目文件夹。",
 		"This path is not a folder. Choose a project folder.")
@@ -401,7 +406,7 @@ var codeCauses = map[string]Cause{
 	"DIRECTORY_APP_DATA":                   CauseProjectDirectoryAppData,
 	"DIRECTORY_IN_USE":                     CauseProjectDirectoryInUse,
 	"DIRECTORY_BUSY":                       CauseProjectDirectoryBusy,
-	"DIRECTORY_MISSING":                    CauseProjectPathNotFound,
+	"DIRECTORY_MISSING":                    CauseProjectDirectoryMissing,
 }
 
 // failureCodeShape is the machine-code shape Hosts use for stable failures
@@ -769,6 +774,8 @@ func keyFor(cause Cause) string {
 		return keyProjectDirectoryUpdateUnavailable
 	case CauseProjectDirectoryNotReady:
 		return keyProjectDirectoryNotReady
+	case CauseProjectDirectoryMissing:
+		return keyProjectDirectoryMissing
 	case CauseProjectDirectoryNotDirectory:
 		return keyProjectDirectoryNotDirectory
 	case CauseProjectDirectoryRefused:
