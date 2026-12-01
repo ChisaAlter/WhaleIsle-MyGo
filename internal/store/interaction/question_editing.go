@@ -21,12 +21,17 @@ func (s *Store) continueQuestion(agentID, eventID, questionID string, submit fun
 	}
 	if ds.index+1 < len(ds.req.Questions) {
 		ds.index++
+		s.bumpDraftRevLocked()
 		focusID = ds.req.Questions[ds.index].ID
 		s.unlockPublish()
 		s.fire()
 		return
 	}
+	prevIndex := ds.index
 	focusID, feedback = questionSubmitTargetLocked(ds)
+	if ds.index != prevIndex {
+		s.bumpDraftRevLocked()
+	}
 	s.unlockPublish()
 	if feedback == "" {
 		submit(eventID)

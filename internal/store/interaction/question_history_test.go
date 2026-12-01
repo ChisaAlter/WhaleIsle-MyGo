@@ -16,7 +16,7 @@ func TestQuestionHideRetainsWaiterDraftAndReopens(t *testing.T) {
 	s.questionDrafts["e"] = newDraftSession(userQuestionsRequest{Questions: []userQuestionItem{{ID: "q", Question: "Pick"}}})
 	s.SetQuestionCustom("e", "q", "typed")
 	s.HideQuestion("e")
-	if !s.SnapshotForAgent("A").QuestionCards["e"].Hidden || len(s.waiters["e"]) != 0 || *s.QuestionCustomPtr("e", "q") != "typed" {
+	if !s.SnapshotForAgent("A").QuestionCards["e"].Hidden || len(s.waiters["e"]) != 0 || s.testQuestionRow("e", "q").Custom != "typed" {
 		t.Fatal("hide sent/dropped answer")
 	}
 	s.ReopenQuestion("e")

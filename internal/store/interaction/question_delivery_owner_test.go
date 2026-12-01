@@ -35,7 +35,7 @@ func TestLiveQuestionReceiptWaitsForHostAndContinuedRetainsDraft(t *testing.T) {
 	}
 	s.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture, 2, 2)
 	pending := s.testView().Pending
-	if len(pending) != 1 || !pending[0].Continued || pending[0].Sending || *s.QuestionSingleSelectPtr(pending[0].EventID, "q") != "B" {
+	if len(pending) != 1 || !pending[0].Continued || pending[0].Sending || s.testQuestionSingleSelect(pending[0].EventID, "q") != "B" {
 		t.Fatal("actual continuation lost answerability/draft")
 	}
 	s.SyncProjectedQuestions("A", json.RawMessage(`{"active":[],"settled":[{"callId":"call-1"}]}`), emptyInboxFixture, 3, 3)
@@ -114,7 +114,7 @@ func TestLateQuestionReceiptDoesNotHideAlreadyDiscardedQueuedReply(t *testing.T)
 	}
 	close(release)
 	awaitQuestionFixture(t, func() bool { p := s.testView().Pending; return len(p) == 1 && !p[0].Sending })
-	if *s.QuestionSingleSelectPtr(id, "q") != "B" || s.SnapshotForAgent("A").QuestionStatus != "" {
+	if s.testQuestionSingleSelect(id, "q") != "B" || s.SnapshotForAgent("A").QuestionStatus != "" {
 		t.Fatal("late receipt suppressed discarded draft")
 	}
 }

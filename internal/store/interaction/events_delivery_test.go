@@ -66,7 +66,7 @@ func TestEventsDeliveryReplayRetainsQuestionDraftAndReplacesWaiter(t *testing.T)
 	}
 	newAnswer := deliveryAnswer(t, s, fresh, wf)
 	awaitQuestionFixture(t, func() bool { return len(s.testView().Pending) == 1 })
-	if got := *s.QuestionCustomPtr("same", "q"); got != "kept\n中文 😀" {
+	if got := s.testQuestionRow("same", "q").Custom; got != "kept\n中文 😀" {
 		t.Fatalf("replay discarded the callId draft: %q", got)
 	}
 	// Neither an old finally, old Cancel, nor an old HTTP acknowledgement may

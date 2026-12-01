@@ -78,7 +78,7 @@ func TestContinuedWaterfallTimeoutRestoresDraftWithoutDoubleAnswer(t *testing.T)
 	if len(snap.Pending) != 1 || !snap.Pending[0].Continued {
 		t.Fatalf("timed out question lost: %+v", snap.Pending)
 	}
-	if got := *s.QuestionSingleSelectPtr(snap.Pending[0].EventID, "q"); got != "B" {
+	if got := s.testQuestionSingleSelect(snap.Pending[0].EventID, "q"); got != "B" {
 		t.Fatalf("draft lost during continuation: %q", got)
 	}
 }
@@ -234,7 +234,7 @@ func TestLateQuestionNegativeRPCResultPreservesDraftAsError(t *testing.T) {
 		p := s.SnapshotForAgent("A").Pending
 		return len(p) == 1 && !p[0].Sending && p[0].Error != nil
 	})
-	if got := *s.QuestionSingleSelectPtr(id, "q"); got != "B" {
+	if got := s.testQuestionSingleSelect(id, "q"); got != "B" {
 		t.Fatal("negative reply erased draft")
 	}
 	s.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture)

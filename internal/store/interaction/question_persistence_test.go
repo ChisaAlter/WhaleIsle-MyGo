@@ -29,31 +29,31 @@ func TestQuestionDraftPersistenceMatchesProfileBatchAndRetainsReconnect(t *testi
 	}
 	restored.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture)
 	id = restored.testView().Pending[0].EventID
-	if got := *restored.QuestionCustomPtr(id, "q"); got != "saved text" {
+	if got := restored.testQuestionRow(id, "q").Custom; got != "saved text" {
 		t.Fatalf("lost draft: %q", got)
 	}
 	restored.SetQuestionCustom(id, "q", "newer edit")
 	restored.RestoreQuestionDrafts(owner, raw)
-	if got := *restored.QuestionCustomPtr(id, "q"); got != "newer edit" {
+	if got := restored.testQuestionRow(id, "q").Custom; got != "newer edit" {
 		t.Fatal("repeat restore overwrote live edit")
 	}
 	restored.Detach()
 	restored.AttachClient(&dsh.Client{}, nil)
 	restored.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture)
-	if got := *restored.QuestionCustomPtr(restored.testView().Pending[0].EventID, "q"); got != "newer edit" {
+	if got := restored.testQuestionRow(restored.testView().Pending[0].EventID, "q").Custom; got != "newer edit" {
 		t.Fatal("same-profile reconnect lost retained draft")
 	}
 	foreign := New()
 	foreign.SetQuestionDraftPersistence("other profile", nil)
 	foreign.RestoreQuestionDrafts("other profile", raw)
 	foreign.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture)
-	if got := *foreign.QuestionCustomPtr(foreign.testView().Pending[0].EventID, "q"); got != "" {
+	if got := foreign.testQuestionRow(foreign.testView().Pending[0].EventID, "q").Custom; got != "" {
 		t.Fatal("cross-profile draft")
 	}
 	changed := New()
 	changed.RestoreQuestionDrafts(owner, raw)
 	changed.SyncProjectedQuestions("A", json.RawMessage(`{"active":[{"callId":"call-1","state":"continued","questions":[{"id":"q","question":"Different batch"}]}],"settled":[]}`), emptyInboxFixture)
-	if got := *changed.QuestionCustomPtr(changed.testView().Pending[0].EventID, "q"); got != "" {
+	if got := changed.testQuestionRow(changed.testView().Pending[0].EventID, "q").Custom; got != "" {
 		t.Fatal("stale batch restored")
 	}
 }
