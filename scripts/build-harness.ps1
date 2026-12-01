@@ -72,7 +72,7 @@ function Invoke-HarnessForkStage([string]$ForkWork, [string]$Tag, [string]$Desti
     if ($LASTEXITCODE -ne 0) { throw 'build:official failed on the fork source tree; no runtime was staged.' }
     $Version = (Get-Content -LiteralPath (Join-Path $Tree 'apps\cli\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
     if ($Entry.ref -ne ('dsh-v' + $Version)) { throw "The built tree reports $Version but the pin stages $($Entry.ref); the fork records another harness version." }
-    if (-not $Destination) { $Destination = Join-Path $ProjectRoot ('runtime-' + ($Version -replace '\.', '')) }
+    if (-not $Destination) { $Destination = Join-Path $ProjectRoot ('runtime-' + ($Version -replace '-rc\.(\d+)$', '-rc$1')) }
     $Stage = @((Join-Path $ForkScripts 'stage.mjs'), 'stage', $Tree, '--dest', $Destination, '--work', $ForkWork)
     if ($NodeExe) { $Stage += @('--node', $NodeExe) }
     if ($Resources) { $Stage += @('--desktop-resources', $Resources) }
@@ -102,7 +102,7 @@ if ($RuntimeSourceResources) {
     if (-not (Test-Path -LiteralPath $StageNode -PathType Leaf)) { throw 'The selected original resources directory has no bundled Node runtime.' }
     $InstalledHost = Get-Content -LiteralPath (Join-Path $RuntimeSourceResources 'vendor\deepseek-harness\package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $RuntimeDestination) {
-        $DestinationName = if ($InstalledHost.version -match '^0\.2\.2-rc\.\d+$') { 'runtime-' + ($InstalledHost.version -replace '\.', '') } else { 'runtime' }
+        $DestinationName = if ($InstalledHost.version -match '^0\.2\.2-rc\.\d+$') { 'runtime-' + ($InstalledHost.version -replace '-rc\.(\d+)$', '-rc$1') } else { 'runtime' }
         $RuntimeDestination = Join-Path (Split-Path -Parent $PSScriptRoot) $DestinationName
     }
     if ($InstalledHost.version -eq '0.2.1-rc.4') {
