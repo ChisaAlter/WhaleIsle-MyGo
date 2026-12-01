@@ -14,6 +14,38 @@ import (
 // on them as the keyboard and the pointer would: pressing clicks, setting
 // a text field's value edits it.
 
+// AccessNodeInfo is the exported mirror of one accessibility tree node:
+// its label and bounds in window content units, for diagnostics clients
+// outside this module that cannot see the internal platform types.
+type AccessNodeInfo struct {
+	ID     uint64
+	Parent int
+	Role   int
+	Label  string
+	X, Y   float64
+	W, H   float64
+}
+
+// AccessTreeHook, when set, observes the accessibility tree of every frame
+// after zoom, before the surface forwards it to assistive technology. It is
+// a diagnostics seam for acceptance drivers that locate controls by their
+// labels and bounds; production leaves it nil.
+var AccessTreeHook func([]AccessNodeInfo)
+
+func accessTreeInfos(tree *platform.AccessTree) []AccessNodeInfo {
+	if tree == nil {
+		return nil
+	}
+	out := make([]AccessNodeInfo, len(tree.Nodes))
+	for i, n := range tree.Nodes {
+		out[i] = AccessNodeInfo{
+			ID: n.ID, Parent: n.Parent, Role: int(n.Role), Label: n.Label,
+			X: n.Bounds.X, Y: n.Bounds.Y, W: n.Bounds.W, H: n.Bounds.H,
+		}
+	}
+	return out
+}
+
 // Role is what an element is to assistive technology. Widgets set their
 // own; other elements get one from what they do: one that is clickable and
 // takes the focus is a button, a text is a text, a scroll container a
