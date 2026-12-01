@@ -132,3 +132,118 @@ func TestNextPromptReopenedSameIDRejectsOldSuggestion(t *testing.T) {
 		t.Fatal("cleared managed owner did not get a fresh, single-use suggestion")
 	}
 }
+
+func TestNextPromptCompletedSeqMemoInvalidatesOnSessionSwitchTailChangeAndClear(t *testing.T) {
+	s := New()
+	s.selectedID = "a"
+	s.historyReady = true
+	s.items = []Item{{SessionID: "a"}, {SessionID: "b"}}
+	s.messages = []Message{
+		{ID: "m1", EventType: "user/message", Seq: 1},
+		{ID: "m2", EventType: "turn/end", Seq: 2},
+	}
+	published := make(chan struct{}, 8)
+	s.notify = func() { published <- struct{}{} }
+	var calls atomic.Int32
+	s.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-memo.invalid"}, HTTP: &http.Client{Transport: composerRegressionTransport(func(r *http.Request) (*http.Response, error) {
+		n := calls.Add(1)
+		return composerRegressionReply(r, map[string]any{"turn": 1, "seq": n, "text": fmt.Sprintf("memo-%d", n)})
+	})}}
+	fetch := func() NextPromptSuggestion {
+		t.Helper()
+		s.SyncNextPrompt(context.Background(), true)
+		select {
+		case <-published:
+		case <-time.After(time.Second):
+			t.Fatal("completed suggestion was not published")
+		}
+		return s.SyncNextPrompt(context.Background(), true)
+	}
+
+	first := fetch()
+	if first.Text != "memo-1" || calls.Load() != 1 {
+		t.Fatalf("first fetch = %+v calls=%d", first, calls.Load())
+	}
+	s.mu.Lock()
+	if !s.nextPrompt.completedSeqMemoValid || s.nextPrompt.completedSeqMemo != 2 {
+		s.mu.Unlock()
+		t.Fatalf("memo not populated: valid=%v seq=%v", s.nextPrompt.completedSeqMemoValid, s.nextPrompt.completedSeqMemo)
+	}
+	s.mu.Unlock()
+
+	// Repeated steady-frame calls reuse the memo without starting another RPC.
+	if again := s.SyncNextPrompt(context.Background(), true); again != first || calls.Load() != 1 {
+		t.Fatalf("steady frame refetched: got=%+v calls=%d", again, calls.Load())
+	}
+
+	// Updating the tail message in place (same len and ID, newer Seq) must miss the memo.
+	s.mu.Lock()
+	s.messages[1].Seq = 5
+	s.mu.Unlock()
+	second := fetch()
+	if second.Text != "memo-2" || calls.Load() != 2 {
+		t.Fatalf("tail seq update did not refresh suggestion: got=%+v calls=%d", second, calls.Load())
+	}
+	s.mu.Lock()
+	if s.nextPrompt.completedSeqMemo != 5 {
+		s.mu.Unlock()
+		t.Fatalf("memo seq=%v, want 5", s.nextPrompt.completedSeqMemo)
+	}
+	// Mutating the tail EventType in place (same len, ID, Seq) must also miss the memo.
+	s.messages[1].EventType = "assistant/message"
+	s.mu.Unlock()
+	third := fetch()
+	if third.Text != "memo-3" || calls.Load() != 3 {
+		t.Fatalf("tail event type update did not refresh suggestion: got=%+v calls=%d", third, calls.Load())
+	}
+	s.mu.Lock()
+	if s.nextPrompt.completedSeqMemo != 0 {
+		s.mu.Unlock()
+		t.Fatalf("memo seq=%v, want 0 after non-turn/end tail", s.nextPrompt.completedSeqMemo)
+	}
+
+	// Switching sessions with identical len and tail ID must miss the memo on selectedID.
+	s.selectedID = "b"
+	s.messages = []Message{
+		{ID: "m1", EventType: "turn/end", Seq: 9},
+		{ID: "m2", EventType: "assistant/message", Seq: 5},
+	}
+	s.mu.Unlock()
+	fourth := fetch()
+	if fourth.Text != "memo-4" || calls.Load() != 4 {
+		t.Fatalf("session switch with identical tail did not refresh: got=%+v calls=%d", fourth, calls.Load())
+	}
+	s.mu.Lock()
+	if s.nextPrompt.completedSeqMemo != 9 || s.nextPrompt.completedSeqMemoKey.sessionID != "b" {
+		s.mu.Unlock()
+		t.Fatalf("session switch memo mismatch: seq=%v key=%+v", s.nextPrompt.completedSeqMemo, s.nextPrompt.completedSeqMemoKey)
+	}
+
+	// Advancing historyRev invalidates the memo even when tail fields are unchanged.
+	s.messages[0].Seq = 12
+	s.historyRev++
+	s.mu.Unlock()
+	fifth := fetch()
+	if fifth.Text != "memo-5" || calls.Load() != 5 {
+		t.Fatalf("historyRev advance did not refresh: got=%+v calls=%d", fifth, calls.Load())
+	}
+	s.mu.Lock()
+	if s.nextPrompt.completedSeqMemo != 12 {
+		s.mu.Unlock()
+		t.Fatalf("historyRev memo seq=%v, want 12", s.nextPrompt.completedSeqMemo)
+	}
+
+	// clearNextPromptLocked explicitly invalidates the memo even when called with no active request.
+	s.clearNextPromptLocked()
+	if s.nextPrompt.completedSeqMemoValid {
+		s.mu.Unlock()
+		t.Fatal("clearNextPromptLocked left completedSeqMemoValid=true")
+	}
+	s.nextPrompt.completedSeqMemoValid = true
+	s.clearNextPromptLocked()
+	if s.nextPrompt.completedSeqMemoValid {
+		s.mu.Unlock()
+		t.Fatal("clearNextPromptLocked with nil request left completedSeqMemoValid=true")
+	}
+	s.mu.Unlock()
+}
