@@ -43,7 +43,8 @@ func TestWorkspaceCaptionReviewSurvivesFrameProjection(t *testing.T) {
 						if action.ahead {
 							status.Ahead = 1
 						}
-						state := &mainState{filesPaneOpen: dock.open, rightPaneTab: dock.tab, gitRepositoryStatus: status, gitCheckedRoot: root, gitCheckedAt: time.Now()}
+						state := &mainState{filesPaneOpen: dock.open, rightPaneTab: dock.tab}
+						state.gitController().SeedStatus(root, status, time.Now())
 						workbench := &diffsurface.Workbench{}
 						defer workbench.ClosePane()
 						sizes := frame.DefaultLayout()

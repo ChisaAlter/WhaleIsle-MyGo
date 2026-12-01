@@ -108,11 +108,12 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 		latest := owner.SelectionSummary()
 		return latest.ComposerHostGeneration == generation && latest.SelectedID == selected && latest.SelectedCwd == cwd
 	}
-	prSnap := s.gitPR.Snapshot()
+	gitCtl := s.gitController()
+	prSnap := gitCtl.PRSnapshot()
+	statusCurrent := gitCtl.StatusCurrent(root, status)
 	s.mu.Lock()
 	settings := s.settings
 	report, reportRoot := prSnap.Report, prSnap.Root
-	statusCurrent := s.gitCheckedRoot == root && s.gitRepositoryStatus == status
 	terminalOpen, surfacesOpen := s.terminalVisible, s.filesPaneOpen
 	globalPage := m.WorkspacePage || s.marketOpen || s.scheduleOpen || (m.ActivePanel != "" && m.ActivePanel != "conversation") || strings.HasPrefix(selected, "session-whale-")
 	s.mu.Unlock()
@@ -150,8 +151,8 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 			OnToggleTerminal: toggleTerminal, OnToggleSurfaces: toggleSurfaces,
 			OnGitMenuOpen: func() {
 				if current() {
-					s.refreshGit(root)
-					s.refreshPR(root, false)
+					gitCtl.Refresh(root)
+					gitCtl.RefreshPR(root, false)
 				}
 			},
 			OnGitAction: func(action string) {

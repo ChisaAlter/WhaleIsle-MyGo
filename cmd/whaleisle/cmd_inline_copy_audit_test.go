@@ -12,7 +12,7 @@ import (
 // catalog in the 2026-10-26 audit. The test fails if one drops out of the
 // catalog or keeps a second inline copy next to the i18n lookup.
 var auditedCmdCopyFiles = []string{
-	"git_push_review.go",
+	"../../internal/app/gitwork/remote.go",
 	"plugin_creator_task.go",
 	"office_document.go",
 	"workspace_document_preview.go",

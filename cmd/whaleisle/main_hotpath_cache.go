@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/app/gitwork"
 	"whaleisle/internal/credentials"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/composer"
@@ -281,15 +282,10 @@ func (s *mainState) commitMainViewWritebackLocked(start, cur mainViewWritebackSn
 	if cur.imageLightboxPath != start.imageLightboxPath {
 		s.imageLightboxPath = cur.imageLightboxPath
 	}
-	if cur.gitCommitOpen != start.gitCommitOpen {
-		s.gitCommitOpen = cur.gitCommitOpen
-	}
-	if cur.gitCommitDraft != start.gitCommitDraft {
-		s.gitCommitDraft = cur.gitCommitDraft
-	}
-	if cur.gitPROpen != start.gitPROpen {
-		s.gitPR.SetOpen(cur.gitPROpen)
-	}
+	s.gitController().CommitWriteback(
+		gitwork.Writeback{CommitOpen: start.gitCommitOpen, CommitDraft: start.gitCommitDraft, PROpen: start.gitPROpen},
+		gitwork.Writeback{CommitOpen: cur.gitCommitOpen, CommitDraft: cur.gitCommitDraft, PROpen: cur.gitPROpen},
+	)
 	return previousChatPaneTab
 }
 

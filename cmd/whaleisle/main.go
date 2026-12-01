@@ -28,7 +28,7 @@ import (
 	"whaleisle/internal/accountlogout"
 	assistantctl "whaleisle/internal/app/assistant"
 	"whaleisle/internal/app/dirpicker"
-	gitprctl "whaleisle/internal/app/gitpr"
+	"whaleisle/internal/app/gitwork"
 	launcherctl "whaleisle/internal/app/launcher"
 	marketctl "whaleisle/internal/app/market"
 	projectctl "whaleisle/internal/app/project"
@@ -142,6 +142,7 @@ type mainState struct {
 	projectCtl                  *projectctl.Manager
 	dirPickerCtl                *dirpicker.Controller
 	skillsCtl                   *skillsctl.Controller
+	gitCtl                      *gitwork.Controller
 	media                       *nativeMedia
 	mediaPaused                 bool
 	customPanels                customPanelState
@@ -395,29 +396,6 @@ type mainState struct {
 	renameSessionID          string
 	renameDraft              string
 	sessionSearch            string
-
-	gitBranch           string
-	gitDirty            bool
-	gitRepositoryStatus *desktopgit.RepositoryStatus
-	gitMsg              string
-	gitBusy             bool
-	gitProgress         *desktopgit.Progress
-	gitCommitOpen       bool
-	gitCommitDraft      string
-	gitCheckedRoot      string
-	gitCheckedAt        time.Time
-	gitRefresh          *gitRefreshRead
-	// gitPR owns the live title-bar pull-request panel, its refresh in-flight
-	// bit, and the cached report. The shell adapter performs the git read.
-	gitPR gitprctl.Controller
-	// gitCommitGenerating owns the in-flight title-bar message generation; the
-	// draft stays user-editable while it runs (port of git-generate.js).
-	gitCommitGenerating bool
-	gitCommitGenErr     string
-	// gitCommitGenPending is the generated copy handed to the next painted
-	// frame, so a worker that finishes mid-frame cannot be overwritten by that
-	// frame's draft save.
-	gitCommitGenPending *string
 
 	fileTabs         files.Tabs
 	gitWorkbench     diffsurface.Workbench
@@ -2460,7 +2438,7 @@ func main() {
 		win.OnMinimize(state.pauseVoiceDevices)
 		win.OnClosed(state.pauseVoiceDevices)
 		win.OnClosed(state.closeWorkspaceOpenInApp)
-		win.OnClosed(state.cancelGitRefresh)
+		win.OnClosed(state.gitController().CancelRefresh)
 		win.OnHide(state.pauseMedia)
 		win.OnMinimize(state.pauseMedia)
 		win.OnClosed(state.pauseMedia)
@@ -3027,242 +3005,6 @@ func applyAppearance(id string) {
 	}
 }
 
-const gitRefreshInterval = 3 * time.Second
-const prRefreshInterval = 30 * time.Second
-
-// gitStatusLine is the git status strip's one line. A failure names the cause
-// and the next step; git's own wording goes to the log with the exit status.
-func gitStatusLine(actionOK, actionFail string, out string, err error) string {
-	if err != nil {
-		log.Printf("git: %s: %v", actionFail, err)
-		if line := firstLine(out); line != "" {
-			log.Printf("git: %s output: %s", actionFail, line)
-		}
-		return errcopy.Under(actionFail, err)
-	}
-	if out != "" {
-		return firstLine(out)
-	}
-	return actionOK
-}
-
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
-		return strings.TrimSpace(s[:i])
-	}
-	return s
-}
-
-func (s *mainState) runGitFetch(root string) {
-	s.runGitRemote("fetch", root, func(ctx context.Context) (string, error) {
-		return desktopgit.FetchContext(ctx, root)
-	}, i18n.T(i18n.KeyGitFetchOK), i18n.T(i18n.KeyGitActionFailed))
-}
-
-func (s *mainState) runGitPull(root string) {
-	s.runGitRemote("pull", root, func(ctx context.Context) (string, error) {
-		return desktopgit.PullContext(ctx, root)
-	}, i18n.T(i18n.KeyGitPullOK), i18n.T(i18n.KeyGitActionFailed))
-}
-
-func (s *mainState) runGitPush(root string) {
-	s.reviewGitPush(root)
-}
-
-func (s *mainState) runGitCommit(root, message, reviewedToken string) {
-	message = strings.TrimSpace(message)
-	if message == "" {
-		return
-	}
-	s.runGitRemote("commit", root, func(ctx context.Context) (string, error) {
-		return desktopgit.CommitReviewed(root, message, reviewedToken)
-	}, i18n.T(i18n.KeyGitCommitOK), i18n.T(i18n.KeyGitActionFailed))
-}
-
-func (s *mainState) runGitPRView(root string) {
-	valid := s.capturePRViewOwner(root)
-	if !valid() {
-		return
-	}
-	s.runGitRemote("pr-view", root, func(ctx context.Context) (string, error) {
-		if !valid() {
-			return "", errors.New(resumeText("工作区已更改，请重新打开 PR。", "The workspace changed. Open the PR again."))
-		}
-		st := desktopgit.ViewPR(ctx, root)
-		if !st.OK {
-			return "", fmt.Errorf("%s", st.Err)
-		}
-		if !desktopgit.ValidPullRequestURLForHost(st.URL, st.Host, st.Repository) {
-			return "", errors.New(resumeText("PR 地址与当前仓库不匹配。", "The PR URL does not match this repository."))
-		}
-		var openErr error = errors.New(resumeText("工作区已更改，请重新打开 PR。", "The workspace changed. Open the PR again."))
-		mygo.RunOnMain(func() {
-			if valid() {
-				openErr = mygo.Shell.OpenExternal(st.URL)
-			}
-		})
-		if openErr != nil {
-			return "", openErr
-		}
-		return st.Summary, nil
-	}, i18n.T(i18n.KeyGitPRView), i18n.T(i18n.KeyGitActionFailed))
-}
-
-func (s *mainState) runGitPRCheckout(root string, number int) {
-	s.runGitRemote("pr-checkout", root, func(ctx context.Context) (string, error) {
-		st := desktopgit.CheckoutPR(ctx, root, number)
-		if !st.OK {
-			return "", fmt.Errorf("%s", st.Err)
-		}
-		s.mu.Lock()
-		s.gitPR.Invalidate()
-		s.gitCheckedAt = time.Time{}
-		s.mu.Unlock()
-		if st.Summary != "" {
-			return st.Summary, nil
-		}
-		return fmt.Sprintf("#%d", number), nil
-	}, i18n.T(i18n.KeyGitPRCheckoutOK), i18n.T(i18n.KeyGitActionFailed))
-}
-
-func (s *mainState) refreshPR(workspaceRoot string, force bool) {
-	root := strings.TrimSpace(workspaceRoot)
-	if !s.gitPR.BeginRefresh(root, force, prRefreshInterval, time.Now()) {
-		return
-	}
-	s.mu.Lock()
-	win := s.win
-	s.mu.Unlock()
-
-	go func() {
-		rep := desktopgit.PRStatusReport(context.Background(), root)
-		s.gitPR.FinishRefresh(root, rep, time.Now())
-		s.mu.Lock()
-		if rep.MissingGH {
-			s.gitMsg = i18n.T(i18n.KeyGitPRNoGH)
-		} else if rep.Err != "" && !rep.OK {
-			s.gitMsg = firstLine(rep.Err)
-		}
-		win = s.win
-		s.mu.Unlock()
-		if win != nil {
-			win.Update(func() {})
-		}
-	}()
-}
-
-func gitPRSummary(rep desktopgit.PRReport) string {
-	if rep.MissingGH {
-		return ""
-	}
-	if rep.Current != nil {
-		p := *rep.Current
-		if p.Number > 0 && strings.TrimSpace(p.State) != "" {
-			return fmt.Sprintf("#%d %s", p.Number, p.State)
-		}
-		return desktopgit.FormatPRInfo(p)
-	}
-	return ""
-}
-
-func (s *mainState) confirmGitCommit(win *mygo.Window, root, message string, dirty bool) {
-	if !dirty {
-		s.mu.Lock()
-		s.gitMsg = i18n.T(i18n.KeyGitCommitNotDirty)
-		s.mu.Unlock()
-		if win != nil {
-			win.Update(func() {})
-		}
-		return
-	}
-	message = strings.TrimSpace(message)
-	if message == "" {
-		return
-	}
-	_, reviewedToken, reviewErr := desktopgit.IndexReview(root)
-	if reviewErr != nil {
-		s.mu.Lock()
-		s.gitMsg = errcopy.Sentence(reviewErr)
-		s.mu.Unlock()
-		return
-	}
-	summary, reviewErr := desktopgit.StagedSummary(root)
-	if reviewErr != nil {
-		s.mu.Lock()
-		s.gitMsg = errcopy.Sentence(reviewErr)
-		s.mu.Unlock()
-		return
-	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        win,
-		Type:          mygo.MessageQuestion,
-		Title:         i18n.T(i18n.KeyGitCommitConfirmTitle),
-		Message:       i18n.T(i18n.KeyCmdCommitStagedChangesOnly) + summary + "\n\nUnstaged files and editor drafts are excluded; no push. / 不含未暂存文件或编辑器草稿，不会推送。",
-		Buttons:       []string{i18n.T(i18n.KeyGitCommitCancel), i18n.T(i18n.KeyGitCommit)},
-		DefaultButton: 0,
-		CancelButton:  0,
-	})
-	if err != nil || res.Button != 1 {
-		return
-	}
-	s.mu.Lock()
-	s.gitCommitOpen = false
-	s.gitCommitDraft = ""
-	s.mu.Unlock()
-	s.runGitCommit(root, message, reviewedToken)
-}
-
-func (s *mainState) runGitRemote(action string, root string, run func(context.Context) (string, error), okLabel, failLabel string) {
-	root = strings.TrimSpace(root)
-	if root == "" {
-		return
-	}
-	s.mu.Lock()
-	if s.gitBusy {
-		s.mu.Unlock()
-		return
-	}
-	s.gitBusy = true
-	s.gitMsg = ""
-	win := s.win
-	sessions := s.sessions
-	progressWindow := win
-	progress := desktopgit.NewProgress(root, action+"…", func() {
-		if progressWindow != nil {
-			progressWindow.Invalidate()
-		}
-	})
-	s.gitProgress = progress
-	s.mu.Unlock()
-
-	go func() {
-		ctx, cancel := context.WithTimeout(desktopgit.WithProgress(context.Background(), progress), desktopgit.DefaultCommandTimeout)
-		defer cancel()
-		out, err := run(ctx)
-		msg := gitStatusLine(okLabel, failLabel, out, err)
-		progress.Finish(msg, err != nil)
-		s.cancelGitRefresh()
-
-		s.mu.Lock()
-		s.gitBusy = false
-		s.gitMsg = msg
-		s.gitCheckedAt = time.Time{}
-		win = s.win
-		sessions = s.sessions
-		s.mu.Unlock()
-
-		if sessions != nil {
-			sessions.SetLastAction(msg)
-		}
-		if win != nil {
-			win.Update(func() {})
-		}
-		// The next frame refreshes its currently selected root. A completed
-		// operation from a previous workspace cannot replace that read owner.
-	}()
-}
-
 func (s *mainState) tryHydrateViewTabsFromHarness(setStore *settingsstore.Store, hydrated *atomic.Bool) {
 	if setStore == nil || hydrated == nil || hydrated.Load() {
 		return
@@ -3392,6 +3134,8 @@ func mainView(c *ui.Context) {
 	marketCanRestart := marketSnap.CanRestart
 	assistantOpen := asstSvc.Open()
 	dirPickOpen := state.dirPickerOpen()
+	gitCtl := state.gitController()
+	gitSnap := gitCtl.FrameSnapshot()
 	state.mu.Lock()
 	closingOverlay = state.closingOverlay
 	minimalOfferOpen = state.minimalOfferOpen
@@ -3494,22 +3238,17 @@ func mainView(c *ui.Context) {
 	renameSessionID := state.renameSessionID
 	renameDraft := state.renameDraft
 	sessionSearch := state.sessionSearch
-	gitBranch := state.gitBranch
-	gitDirty := state.gitDirty
-	gitRepositoryStatus := state.gitRepositoryStatus
-	gitMsg := state.gitMsg
-	gitProgress := state.gitProgress
-	gitBusy := state.gitBusy
-	gitCommitOpen := state.gitCommitOpen
-	gitCommitDraft := state.gitCommitDraft
-	rawGitCommitDraft := state.gitCommitDraft
-	// This frame already holds state.mu (the snapshot above); the Locked
-	// accessors assume that and never re-lock.
-	if generated, ok := state.takeGeneratedCommitMessageLocked(); ok {
-		gitCommitDraft = generated
-	}
-	gitCommitGenerating, gitCommitGenErr := state.gitCommitGenerationStateLocked()
-	gitPRSnap := state.gitPR.Snapshot()
+	gitBranch := gitSnap.Branch
+	gitDirty := gitSnap.Dirty
+	gitRepositoryStatus := gitSnap.RepositoryStatus
+	gitMsg := gitSnap.Msg
+	gitProgress := gitSnap.Progress
+	gitBusy := gitSnap.Busy
+	gitCommitOpen := gitSnap.CommitOpen
+	gitCommitDraft := gitSnap.CommitDraft
+	rawGitCommitDraft := gitSnap.RawCommitDraft
+	gitCommitGenerating, gitCommitGenErr := gitSnap.CommitGenerating, gitSnap.CommitGenErr
+	gitPRSnap := gitSnap.PR
 	gitPROpen := gitPRSnap.Open
 	gitPRReport := gitPRSnap.Report
 	gitPRBusy := gitPRSnap.Busy
@@ -3690,23 +3429,22 @@ func mainView(c *ui.Context) {
 	if !webviewOpen && !browserPreviewOpen {
 		state.parkPluginViewForSettings(settingsOpen)
 	}
-	gitChanged := state.refreshGit(workspaceRoot)
+	gitChanged := gitCtl.Refresh(workspaceRoot)
 	prRefreshed := false
 	if gitPROpen && gitBranch != "" && workspaceRoot != "" {
-		state.refreshPR(workspaceRoot, false)
+		gitCtl.RefreshPR(workspaceRoot, false)
 		prRefreshed = true
 	}
 	if gitChanged || prRefreshed {
-		state.mu.Lock()
-		gitBranch = state.gitBranch
-		gitDirty = state.gitDirty
-		gitRepositoryStatus = state.gitRepositoryStatus
-		gitMsg = state.gitMsg
-		gitPRSnap = state.gitPR.Snapshot()
+		refreshed := gitCtl.Snapshot()
+		gitBranch = refreshed.Branch
+		gitDirty = refreshed.Dirty
+		gitRepositoryStatus = refreshed.RepositoryStatus
+		gitMsg = refreshed.Msg
+		gitPRSnap = refreshed.PR
 		gitPROpen = gitPRSnap.Open
 		gitPRReport = gitPRSnap.Report
 		gitPRBusy = gitPRSnap.Busy
-		state.mu.Unlock()
 	}
 	th := theme.Resolve(themeID)
 	systemDark := mygo.Theme.IsDark()
@@ -3728,45 +3466,43 @@ func mainView(c *ui.Context) {
 		if gitRepositoryStatus != nil {
 			gitBadge.Ahead, gitBadge.Behind = gitRepositoryStatus.Ahead, gitRepositoryStatus.Behind
 		}
-		gitBadge.PRSummary = gitPRSummary(gitPRReport)
+		gitBadge.PRSummary = gitwork.PRSummary(gitPRReport)
 		gitBadge.PRPanelLabel = i18n.T(i18n.KeyGitPRPanel)
 		gitBadge.PRViewLabel = i18n.T(i18n.KeyGitPRView)
 		gitBadge.PRCreateLabel = i18n.T(i18n.KeyGitPRCreate)
 		if st.State == harness.Ready && workspaceRoot != "" && !gitBusy {
 			root := workspaceRoot
-			gitBadge.OnFetch = func() { state.runGitFetch(root) }
-			gitBadge.OnPull = func() { state.runGitPull(root) }
+			gitBadge.OnFetch = func() { gitCtl.Fetch(root) }
+			gitBadge.OnPull = func() { gitCtl.Pull(root) }
 			if gitRepositoryStatus != nil && gitRepositoryStatus.CanPush() {
-				gitBadge.OnPush = func() { state.runGitPush(root) }
+				gitBadge.OnPush = func() { gitCtl.Push(root) }
 			}
 			gitBadge.OnCommit = func() {
+				gitCtl.SetCommitOpen(false)
+				gitCtl.ClosePR()
 				state.mu.Lock()
-				state.gitCommitOpen = false
 				state.filesPaneOpen = true
 				state.rightPaneTab = "diff"
+				state.mu.Unlock()
 				rightPaneTab = "diff"
 				gitCommitOpen = false
-				state.gitPR.Close()
-				state.mu.Unlock()
 				gitWorkbench.RequestCommit(root, gitCommitDraft)
 			}
 			gitBadge.OnPRPanel = func() {
-				open := state.gitPR.ToggleOpen()
+				open := gitCtl.TogglePROpen()
 				gitPROpen = open
-				state.mu.Lock()
-				state.gitCommitOpen = false
-				state.mu.Unlock()
+				gitCtl.SetCommitOpen(false)
 				gitCommitOpen = false
 				if open {
-					state.refreshPR(root, true)
+					gitCtl.RefreshPR(root, true)
 				}
 			}
-			gitBadge.OnPRView = func() { state.runGitPRView(root) }
+			gitBadge.OnPRView = func() { gitCtl.PRView(root) }
 			gitBadge.OnPRCreate = func() {
+				gitCtl.ClosePR()
 				state.mu.Lock()
 				state.filesPaneOpen = true
 				state.rightPaneTab = "diff"
-				state.gitPR.Close()
 				state.mu.Unlock()
 				rightPaneTab, gitPROpen = "diff", false
 				gitWorkbench.RequestPR(root)
@@ -3870,7 +3606,7 @@ func mainView(c *ui.Context) {
 				}
 			}
 		})
-		diffsurface.DrawGitProgress(c, gitProgress, chrome.Color(colors.FG), chrome.Color(colors.Muted), func() { state.mu.Lock(); state.gitProgress = nil; state.mu.Unlock() })
+		diffsurface.DrawGitProgress(c, gitProgress, chrome.Color(colors.FG), chrome.Color(colors.Muted), gitCtl.ClearProgress)
 		state.paintUpdateProgress(c, titleColors)
 		if gitBranch != "" {
 			root := workspaceRoot
@@ -3885,7 +3621,7 @@ func mainView(c *ui.Context) {
 				GenerateError: gitCommitGenErr,
 				OnGenerate: func() {
 					if st.State == harness.Ready && root != "" && !gitBusy && !gitCommitGenerating {
-						state.runGitCommitMessageGeneration(win, root)
+						gitCtl.GenerateCommitMessage(gitWindowRef(win), root)
 					}
 				},
 				OnCommit: func() {
@@ -3893,18 +3629,14 @@ func mainView(c *ui.Context) {
 						gitWorkbench.RequestCommit(root, gitCommitDraft)
 						rightPaneTab = "diff"
 						gitCommitOpen = false
+						gitCtl.CloseCommitStrip()
 						state.mu.Lock()
 						state.filesPaneOpen, state.rightPaneTab = true, "diff"
-						state.gitCommitOpen = false
-						state.gitCommitGenErr = ""
 						state.mu.Unlock()
 					}
 				},
 				OnCancel: func() {
-					state.mu.Lock()
-					state.gitCommitOpen = false
-					state.gitCommitGenErr = ""
-					state.mu.Unlock()
+					gitCtl.CloseCommitStrip()
 				},
 			})
 			prCurrent := ""
@@ -3919,7 +3651,7 @@ func mainView(c *ui.Context) {
 				row := chrome.PRListItem{Label: label}
 				if st.State == harness.Ready && root != "" && !gitBusy && !gitPRBusy && n > 0 {
 					row.CheckoutLabel = i18n.T(i18n.KeyGitPRCheckout)
-					row.OnCheckout = func() { state.runGitPRCheckout(root, n) }
+					row.OnCheckout = func() { gitCtl.PRCheckout(root, n) }
 				}
 				recent = append(recent, row)
 			}
@@ -3935,20 +3667,20 @@ func mainView(c *ui.Context) {
 				Recent:        recent,
 				OnRefresh: func() {
 					if root != "" {
-						state.refreshPR(root, true)
+						gitCtl.RefreshPR(root, true)
 					}
 				},
 				OnView: func() {
 					if st.State == harness.Ready && root != "" && !gitBusy {
-						state.runGitPRView(root)
+						gitCtl.PRView(root)
 					}
 				},
 				OnCreate: func() {
 					if st.State == harness.Ready && root != "" && !gitBusy {
+						gitCtl.ClosePR()
 						state.mu.Lock()
 						state.filesPaneOpen = true
 						state.rightPaneTab = "diff"
-						state.gitPR.Close()
 						state.mu.Unlock()
 						rightPaneTab, gitPROpen = "diff", false
 						gitWorkbench.RequestPR(root)
@@ -3959,7 +3691,7 @@ func mainView(c *ui.Context) {
 				},
 				OnClose: func() {
 					gitPROpen = false
-					state.gitPR.Close()
+					gitCtl.ClosePR()
 				},
 			})
 		}

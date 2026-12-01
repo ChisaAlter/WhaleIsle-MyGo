@@ -204,7 +204,7 @@ func TestTrajectorySelectionSurvivesProductionFrame(t *testing.T) {
 					s.layout.Bottom, s.layout.Right = 0, 540
 					root := store.SelectionSummary().SelectedCwd
 					status := &desktopgit.RepositoryStatus{IsRepo: false}
-					s.gitCheckedRoot, s.gitRepositoryStatus = root, status
+					s.gitController().SeedStatus(root, status, time.Now())
 					workbench := &diffsurface.Workbench{}
 					t.Cleanup(workbench.ClosePane)
 					list := &ui.ListState{}
