@@ -198,3 +198,150 @@ func TestPrepareMountsDeepSeekToolsBehindItsFlag(t *testing.T) {
 		t.Fatalf("gated row not among the launch patches: %v", patches)
 	}
 }
+
+func TestPrepareSkipsDeepSeekToolsOverlayWhenBaseBundleDeclaresRow(t *testing.T) {
+	vendor, profile := t.TempDir(), t.TempDir()
+	for _, name := range []string{"dsh-task-control", "dsh-platform-session", "dsh-usage-panel", "dsh-im", "dsh-deepseek-tools"} {
+		dir := filepath.Join(vendor, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pkg := name
+		if name == "dsh-im" {
+			pkg = "@xmanrui/dsh-im"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+pkg+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	basePatch := filepath.Join(vendor, "deepseek-harness", "packages", "bundle", "base", "cordis.patch.yml")
+	if err := os.MkdirAll(filepath.Dir(basePatch), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-populate a stale overlay file to verify Prepare cleans it up when base owns the row.
+	staleRow := filepath.Join(profile, "desktop-plugins", "dsh-deepseek-tools", "desktop-deepseek-tools.patch.yml")
+	if err := os.MkdirAll(filepath.Dir(staleRow), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staleRow, []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(basePatch, []byte(`- insert:
+    - id: dsh-deepseek-tools
+      name: dsh-deepseek-tools
+      disabled: !!js "process.env.DSHD_DEEPSEEK_TOOLS_ENABLED !== '1'"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	patches, err := Prepare(PrepareOptions{VendorDir: vendor, ProfileDir: profile, RemoteSet: true, Remote: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "node_modules", "dsh-deepseek-tools", "package.json")); err != nil {
+		t.Fatalf("profile junction must still exist for base bundle row: %v", err)
+	}
+	if strings.Contains(strings.Join(patches, "\n"), "desktop-deepseek-tools.patch.yml") {
+		t.Fatalf("duplicate desktop-deepseek-tools overlay returned when base bundle declares row: %v", patches)
+	}
+	if _, err := os.Stat(staleRow); !os.IsNotExist(err) {
+		t.Fatalf("expected stale overlay file to be removed, stat err=%v", err)
+	}
+
+	// Commented-out id in base/cordis.patch.yml must still generate the desktop overlay.
+	if err := os.WriteFile(basePatch, []byte(`- insert:
+    # - id: dsh-deepseek-tools
+    - id: timer
+      name: '@deepseek-ai/cordis-plugin-timer'
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	patches, err = Prepare(PrepareOptions{VendorDir: vendor, ProfileDir: profile, RemoteSet: true, Remote: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(patches, "\n"), "desktop-deepseek-tools.patch.yml") {
+		t.Fatalf("legacy/commented base bundle should still receive desktop-deepseek-tools overlay: %v", patches)
+	}
+}
+
+func TestPrepareMountsFirstPartyACPAgentsAndPrefersOverLegacy(t *testing.T) {
+	vendor, profile := t.TempDir(), t.TempDir()
+	for _, name := range []string{"dsh-task-control", "dsh-platform-session", "dsh-usage-panel", "dsh-im", "dsh-acp-agents"} {
+		dir := filepath.Join(vendor, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+name+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := PrepareOptions{VendorDir: vendor, ProfileDir: profile, RemoteSet: true}
+	if _, err := Prepare(opts); err == nil {
+		t.Fatal("accepted incomplete first-party dsh-acp-agents package")
+	}
+	for _, name := range []string{"lib/index.js", "lib/presets.js", "lib/acp-driver.js", "lib/auth-manager.js"} {
+		file := filepath.Join(vendor, "dsh-acp-agents", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("// first-party acp"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Also stage a legacy vendor/dsh-acp directory alongside dsh-acp-agents;
+	// Prepare must prefer dsh-acp-agents and emit only a single ACP overlay.
+	legacyDir := filepath.Join(vendor, "dsh-acp")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "package.json"), []byte(`{"name":"dsh-acp-agents"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	patches, err := Prepare(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acpCount := 0
+	for _, p := range patches {
+		if filepath.Base(p) == "desktop-acp.patch.yml" {
+			acpCount++
+		}
+	}
+	if acpCount != 1 {
+		t.Fatalf("got %d desktop-acp overlays, want 1: %v", acpCount, patches)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "node_modules", "dsh-acp-agents", "lib", "acp-driver.js")); err != nil {
+		t.Fatalf("junction did not point to first-party dsh-acp-agents: %v", err)
+	}
+}
+
+func TestParseCordisInsertIDsIgnoresCommentsAndNestedIDs(t *testing.T) {
+	yaml := `
+# - id: commented-out
+- insert:
+    - id: plain-id # trailing comment
+      name: plain
+      config:
+        nested:
+          - id: nested-config-id
+    - id: 'single-quoted'
+      name: single
+    - id: "double-quoted"
+      name: double
+- update:
+    - id: updated-only
+`
+	ids := parseCordisInsertIDs(yaml)
+	for _, want := range []string{"plain-id", "single-quoted", "double-quoted"} {
+		if !ids[want] {
+			t.Fatalf("expected %q in parsed ids: %+v", want, ids)
+		}
+	}
+	for _, reject := range []string{"commented-out", "nested-config-id", "updated-only"} {
+		if ids[reject] {
+			t.Fatalf("unexpected %q in parsed ids: %+v", reject, ids)
+		}
+	}
+}

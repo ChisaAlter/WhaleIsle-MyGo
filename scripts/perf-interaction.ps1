@@ -32,6 +32,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'long-path-scan.ps1')
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 # Performance numbers mean nothing unless they measure the pinned shipping
 # runtime: resolve vendor/node from runtime-pin.json before any legacy path.
@@ -323,9 +324,9 @@ try {
     $meta.idle_end_ns = NowNs
     $ebWebViewPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($scanRoot in @($localAppData, $UserData)) {
-        if ($scanRoot -and (Test-Path -LiteralPath $scanRoot)) {
-            foreach ($dir in @(Get-ChildItem -LiteralPath $scanRoot -Recurse -Directory -Filter EBWebView -ErrorAction SilentlyContinue)) {
-                $null = $ebWebViewPaths.Add($dir.FullName)
+        if ($scanRoot) {
+            foreach ($dir in @(Find-LongPathDirectories -RootPath $scanRoot -DirectoryName 'EBWebView')) {
+                $null = $ebWebViewPaths.Add($dir)
             }
         }
     }

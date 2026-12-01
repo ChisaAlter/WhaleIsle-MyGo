@@ -24,6 +24,7 @@ if ($RequireWorkspaceReady -and $WorkbenchOnly) { throw 'Workspace readiness req
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectRoot
 . (Join-Path $PSScriptRoot 'env.ps1')
+. (Join-Path $PSScriptRoot 'long-path-scan.ps1')
 
 function Get-ProcessDescendants([uint32]$rootPid) {
     $all = @(Get-CimInstance Win32_Process)
@@ -41,6 +42,22 @@ function Get-ProcessDescendants([uint32]$rootPid) {
     return $found.ToArray()
 }
 
+function Get-UtcDateTime($value) {
+    if ($null -eq $value) { return $null }
+    try { return ([DateTime]$value).ToUniversalTime() } catch { return $null }
+}
+
+function Get-LiveProcessStartUtc($process) {
+    if ($null -eq $process) { return $null }
+    try {
+        $startTime = $process.StartTime
+        if ($null -eq $startTime) { return $null }
+        return ([DateTime]$startTime).ToUniversalTime()
+    } catch {
+        return $null
+    }
+}
+
 # Process identities include creation time so PID reuse never joins unrelated
 # activity to this run. CPU percentages use one logical core, not machine cores.
 function Read-OwnedResources($identities, [uint32]$desktopPid, [uint32]$hostPid) {
@@ -49,14 +66,15 @@ function Read-OwnedResources($identities, [uint32]$desktopPid, [uint32]$hostPid)
         $live = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
         if (-not $live) { continue }
         try {
-            if ([Math]::Abs(($live.StartTime.ToUniversalTime()-$entry.Value).TotalSeconds) -ge 1) { continue }
+            $liveStart = Get-LiveProcessStartUtc $live
+            if ($null -eq $liveStart -or [Math]::Abs(($liveStart-$entry.Value).TotalSeconds) -ge 1) { continue }
             $role = if ($entry.Key -eq $desktopPid) { 'desktop' } elseif ($entry.Key -eq $hostPid) { 'host' } else { 'helper' }
             $rows += [ordered]@{
                 pid=[uint32]$entry.Key; startedAt=$entry.Value.ToString('o'); name=$live.ProcessName; role=$role
                 cpuSeconds=$live.TotalProcessorTime.TotalSeconds; workingSetBytes=$live.WorkingSet64
                 privateBytes=$live.PrivateMemorySize64; handles=$live.HandleCount; threads=$live.Threads.Count
             }
-        } catch [InvalidOperationException] { }
+        } catch { }
     }
     return $rows
 }
@@ -91,6 +109,9 @@ $names = @('WHALEISLE_USER_DATA','WHALEISLE_VENDOR','WHALEISLE_NODE_DIR','WHALEI
 $saved = @{}
 foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 $proc = $null
+$trace = $null
+$tracePath = $null
+$eventCoverage = 'sampled-startup'
 $observed = @{}
 $eventSource = 'whaleisle-process-start-' + [guid]::NewGuid().ToString('N')
 $watcher = $null
@@ -153,7 +174,9 @@ try {
     $info.CreateNoWindow = $true
     $info.WindowStyle = if ($Visible) { [Diagnostics.ProcessWindowStyle]::Normal } else { [Diagnostics.ProcessWindowStyle]::Hidden }
     $proc = [Diagnostics.Process]::Start($info)
-    $observed[[uint32]$proc.Id] = $proc.StartTime.ToUniversalTime()
+    $procStart = Get-LiveProcessStartUtc $proc
+    if ($null -eq $procStart) { $procStart = [DateTime]::UtcNow }
+    $observed[[uint32]$proc.Id] = $procStart
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $readyAt = $null
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
@@ -166,13 +189,15 @@ try {
             Remove-Event -EventIdentifier $event.EventIdentifier
         }
         foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) {
-            $observed[[uint32]$child.ProcessId] = $child.CreationDate.ToUniversalTime()
+            $childStart = Get-UtcDateTime $child.CreationDate
+            if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
             if ($child.Name -like '*msedgewebview2*') { throw 'Route A has an active WebView2 process.' }
         }
         if ($proc.HasExited) { throw "Target exited before readiness (code $($proc.ExitCode))." }
         if (Test-Path -LiteralPath $tracePath) {
-            try { $trace = Get-Content -LiteralPath $tracePath -Raw | ConvertFrom-Json } catch { $trace = $null }
-            if ($trace -and $trace.pid -eq $proc.Id) {
+            try { $parsedTrace = Get-Content -LiteralPath $tracePath -Raw | ConvertFrom-Json } catch { $parsedTrace = $null }
+            if ($parsedTrace -and $parsedTrace.pid -eq $proc.Id) {
+                $trace = $parsedTrace
                 $stages = @($trace.events | ForEach-Object { $_.stage })
                 $ready = if ($WorkbenchOnly) { ($stages -contains 'window.created') -and (-not $Visible -or $stages -contains 'ui.first_view_built') } else { ($stages -contains 'host.ready') -and $trace.finished -and $trace.reason -eq 'ready' }
                 if ($Visible) { $ready = $ready -and ($stages -contains 'ui.first_view_built') }
@@ -208,7 +233,8 @@ try {
                 Remove-Event -EventIdentifier $event.EventIdentifier
             }
             foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) {
-                $observed[[uint32]$child.ProcessId] = $child.CreationDate.ToUniversalTime()
+                $childStart = Get-UtcDateTime $child.CreationDate
+                if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
                 if ($child.Name -like '*msedgewebview2*') { throw 'Route A has an active WebView2 process during idle observation.' }
             }
             $rows = @(Read-OwnedResources $observed ([uint32]$proc.Id) $hostPid)
@@ -238,10 +264,11 @@ try {
         }
     }
     $active = @(Get-CimInstance Win32_Process | Where-Object {
-        $observed.ContainsKey([uint32]$_.ProcessId) -and [Math]::Abs(($_.CreationDate.ToUniversalTime()-$observed[[uint32]$_.ProcessId]).TotalSeconds) -lt 1
+        $createdUtc = Get-UtcDateTime $_.CreationDate
+        $null -ne $createdUtc -and $observed.ContainsKey([uint32]$_.ProcessId) -and [Math]::Abs(($createdUtc-$observed[[uint32]$_.ProcessId]).TotalSeconds) -lt 1
     })
     if (@($active | Where-Object { $_.Name -like '*msedgewebview2*' }).Count) { throw 'WebView2 survived in the owned process set.' }
-    if (@(Get-ChildItem -LiteralPath $UserDataDir -Recurse -Directory -Filter EBWebView).Count) { throw 'An EBWebView profile was created.' }
+    if (@(Find-LongPathDirectories -RootPath $UserDataDir -DirectoryName 'EBWebView').Count) { throw 'An EBWebView profile was created.' }
     [int64]$workingSet = 0
     [int64]$privateBytes = 0
     foreach ($item in $active) {
@@ -260,13 +287,60 @@ try {
         Get-Event -SourceIdentifier $eventSource -ErrorAction SilentlyContinue | Remove-Event
     }
     if ($proc) {
-        foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) { $observed[[uint32]$child.ProcessId] = $child.CreationDate.ToUniversalTime() }
+        try {
+            foreach ($child in @(Get-ProcessDescendants ([uint32]$proc.Id))) {
+                $childStart = Get-UtcDateTime $child.CreationDate
+                if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
+            }
+        } catch { }
         foreach ($entry in @($observed.GetEnumerator())) {
             $live = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
-            if ($live -and [Math]::Abs(($live.StartTime.ToUniversalTime()-$entry.Value).TotalSeconds) -lt 1) {
-                try { if (-not $live.HasExited) { $live.Kill(); if (-not $live.WaitForExit(5000)) { $retain=$true } } } catch { $retain=$true }
+            if (-not $live) { continue }
+            try {
+                if ($live.HasExited) { continue }
+                $liveStart = Get-LiveProcessStartUtc $live
+                if ($null -eq $liveStart) {
+                    if (-not $live.HasExited) { $retain = $true }
+                    continue
+                }
+                if ([Math]::Abs(($liveStart-$entry.Value).TotalSeconds) -lt 1) {
+                    if (-not $live.HasExited) {
+                        $live.Kill()
+                        if (-not $live.WaitForExit(5000)) { $retain = $true }
+                    }
+                }
+            } catch {
+                try {
+                    if (-not $live.HasExited) { $retain = $true }
+                } catch {
+                    $stillThere = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
+                    if ($stillThere) { $retain = $true }
+                }
             }
         }
+    }
+    if ($tracePath -and (Test-Path -LiteralPath $tracePath)) {
+        try {
+            $finalTrace = Get-Content -LiteralPath $tracePath -Raw | ConvertFrom-Json
+            if ($finalTrace -and ($null -eq $proc -or $finalTrace.pid -eq $proc.Id)) { $trace = $finalTrace }
+        } catch { }
+    }
+    if ($trace -and $trace.events) {
+        $report.startup = @($trace.events)
+    }
+    if (-not $report.Contains('coverage') -and $eventCoverage) { $report.coverage = $eventCoverage }
+    if (-not $report.Contains('readiness')) {
+        $report.readiness = if ($IdleSeconds -gt 0 -or $RequireWorkspaceReady) { 'workspace' } elseif ($WorkbenchOnly -and $Visible) { 'native-workbench-view-built' } elseif ($WorkbenchOnly) { 'main-window-created-hidden' } else { 'host' }
+    }
+    if (-not $report.Contains('runtime')) {
+        $report.runtime = [ordered]@{vendor=$env:WHALEISLE_VENDOR;nodeDirectory=$env:WHALEISLE_NODE_DIR}
+    }
+    if ($ReportPath) {
+        $resolvedReport = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)
+        $reportDir = [System.IO.Path]::GetDirectoryName($resolvedReport)
+        if ($reportDir) { [System.IO.Directory]::CreateDirectory($reportDir) | Out-Null }
+        $json = $report | ConvertTo-Json -Depth 12
+        [System.IO.File]::WriteAllText($resolvedReport, $json, [System.Text.UTF8Encoding]::new($false))
     }
     foreach ($name in $saved.Keys) {
         if ($null -eq $saved[$name]) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }
@@ -278,8 +352,5 @@ try {
             & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $UserDataDir $tempParent $workPrefix
             if ($LASTEXITCODE -ne 0) { throw "Gate cleanup failed; retained: $UserDataDir" }
         }
-    }
-    if ($ReportPath) {
-        $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $ReportPath -Encoding utf8
     }
 }

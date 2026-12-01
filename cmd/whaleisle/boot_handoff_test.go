@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/app/startup"
 	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/media"
 	"whaleisle/internal/desktop/wallpapers"
@@ -543,4 +544,40 @@ func TestColdHandoffErrorStateReleasesImmediately(t *testing.T) {
 	if s.coldLoading || !workbenchPainted {
 		t.Fatalf("error state did not immediately release coldLoading: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
 	}
+}
+
+func TestSettingsDescribeDeferredToTierBAfterWorkbenchReady(t *testing.T) {
+	ws := t.TempDir()
+	host := newBootHandoffFakeHost(ws, "", false, false)
+	s, sessions, setStore, client, _ := setupBootHandoffState(t, host)
+
+	tracker, plan := s.startupPlan()
+	plan.Stagger = 5 * time.Millisecond
+	plan.Fallback = 0
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	gen := s.beginStartupGeneration()
+	s.queueHostTierB(ctx, gen, client, sessions)
+	tracker.Reach(gen, startup.EventsReady)
+
+	select {
+	case <-host.descStarted:
+		t.Fatal("settings/describe fired on EventsReady instead of waiting for WorkbenchReady")
+	case <-time.After(40 * time.Millisecond):
+	}
+	if setStore.Snapshot().Value.Described {
+		t.Fatal("settings store described before WorkbenchReady")
+	}
+
+	tracker.Reach(gen, startup.WorkbenchReady)
+	select {
+	case <-host.descStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("settings/describe did not fire after WorkbenchReady")
+	}
+	waitBootCondition(t, "settings described via Tier B", func() bool {
+		return setStore.Snapshot().Value.Described
+	})
 }

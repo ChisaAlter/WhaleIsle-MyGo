@@ -99,6 +99,7 @@ func (s *mainState) queueHostTierB(ctx context.Context, gen uint64, client *dsh.
 	plan.AfterWorkbench(ctx, gen, "agent.presets", func() { sessions.RefreshAgentPresets(ctx) })
 	plan.AfterWorkbench(ctx, gen, "skills", func() { sessions.RefreshSkills(ctx) })
 	if setStore != nil {
+		plan.AfterWorkbench(ctx, gen, "settings.describe", func() { setStore.EnsureLoaded(ctx) })
 		plan.AfterWorkbench(ctx, gen, "vision", func() { setStore.RefreshVision(ctx) })
 	}
 	if usageStore != nil {

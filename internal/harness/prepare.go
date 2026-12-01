@@ -89,7 +89,13 @@ func PlanStart(o LaunchOptions, prep PrepareOptions, port int) (StartPlan, error
 	}
 	plan.Args = buildLaunchArgs(o, port, plan.prefixArgs, plan.preloadRoot)
 	plan.Env = childEnv(o)
-	return StartPlan{Plan: plan, PatchFiles: o.PatchFiles, ACPMounted: hasACPOverlay(o.PatchFiles)}, nil
+	acpMounted := hasACPOverlay(o.PatchFiles)
+	if !acpMounted {
+		if _, ok := resolveVendorACP(prep.VendorDir); ok && baseBundleDeclaredIDs(prep)["dsh-acp-agents"] {
+			acpMounted = true
+		}
+	}
+	return StartPlan{Plan: plan, PatchFiles: o.PatchFiles, ACPMounted: acpMounted}, nil
 }
 
 func prepareWhaleUIHost(home string) (string, error) {

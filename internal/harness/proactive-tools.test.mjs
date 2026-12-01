@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installRuntimeProvenance, registerKnownToolCallback } from './proactive-provenance.mjs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { installRuntimeProvenance, registerKnownToolCallback, resolveAcpEntry } from './proactive-provenance.mjs';
 import { installToolGate, bindingFor, executionBindingFor } from './proactive-tools.mjs';
 
 function session(id, header = {}, events = []) {
@@ -193,4 +196,24 @@ test('tool provenance, single-use authorization, argument integrity and ACP reje
     if (oldURL === undefined) delete process.env.DSH_DESKTOP_INSTALL_URL; else process.env.DSH_DESKTOP_INSTALL_URL = oldURL;
     if (oldToken === undefined) delete process.env.DSH_DESKTOP_INSTALL_TOKEN; else process.env.DSH_DESKTOP_INSTALL_TOKEN = oldToken;
   }
+});
+
+test('resolveAcpEntry prefers dsh-acp-agents, falls back to legacy dsh-acp, and returns null when absent', (t) => {
+  const vendor = mkdtempSync(path.join(tmpdir(), 'whaleisle-acp-entry-'));
+  t.after(() => rmSync(vendor, { recursive: true, force: true }));
+  const harnessRoot = path.join(vendor, 'deepseek-harness');
+  mkdirSync(harnessRoot, { recursive: true });
+
+  assert.equal(resolveAcpEntry(harnessRoot), null);
+  assert.equal(resolveAcpEntry(''), null);
+
+  const legacyEntry = path.join(vendor, 'dsh-acp', 'lib', 'index.js');
+  mkdirSync(path.dirname(legacyEntry), { recursive: true });
+  writeFileSync(legacyEntry, 'export function apply() {}\n', 'utf8');
+  assert.equal(resolveAcpEntry(harnessRoot), legacyEntry);
+
+  const firstPartyEntry = path.join(vendor, 'dsh-acp-agents', 'lib', 'index.js');
+  mkdirSync(path.dirname(firstPartyEntry), { recursive: true });
+  writeFileSync(firstPartyEntry, 'export function apply() {}\n', 'utf8');
+  assert.equal(resolveAcpEntry(harnessRoot), firstPartyEntry);
 });

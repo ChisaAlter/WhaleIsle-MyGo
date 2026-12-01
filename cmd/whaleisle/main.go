@@ -1947,9 +1947,6 @@ func (s *mainState) runDSH(ctx context.Context, startupGen uint64, client *dsh.C
 						startuptrace.Mark("connection.events_ready")
 						tracker.Reach(startupGen, startup.EventsReady)
 						s.marketCoordinator().HostEventsReady(client)
-						if setStore != nil {
-							setStore.EnsureLoaded(ctx)
-						}
 						if schedStore != nil {
 							schedStore.OnEventsReady(scheduleEventsOwner)
 						}

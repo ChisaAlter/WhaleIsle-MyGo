@@ -177,3 +177,96 @@ func TestDesktopStartGatesDeepSeekApplicationTools(t *testing.T) {
 		t.Fatal("a plain dsh start lost the caller's own gate value")
 	}
 }
+
+func TestPlanStartRC5LayoutDedupsDeepSeekToolsAndMountsACPAgents(t *testing.T) {
+	base := t.TempDir()
+	userData := filepath.Join(base, "user-data")
+	t.Setenv(paths.EnvUserData, userData)
+	vendor := filepath.Join(base, "vendor")
+	root := filepath.Join(vendor, "deepseek-harness")
+	writeSessionRuntimeRegistry(t, root, desktopSessionEventTypes)
+	for _, rel := range []string{"apps/cli/lib/bin.js", "apps/web/dist/index.html"} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("// fixture"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	basePatch := filepath.Join(root, "packages", "bundle", "base", "cordis.patch.yml")
+	if err := os.MkdirAll(filepath.Dir(basePatch), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(basePatch, []byte(`- insert:
+    - id: dsh-deepseek-tools
+      name: dsh-deepseek-tools
+      disabled: !!js "process.env.DSHD_DEEPSEEK_TOOLS_ENABLED !== '1'"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"dsh-task-control", "dsh-platform-session", "dsh-usage-panel", "dsh-im", "dsh-deepseek-tools", "dsh-acp-agents"} {
+		dir := filepath.Join(vendor, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+name+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rel := range []string{"lib/index.js", "lib/presets.js", "lib/acp-driver.js", "lib/auth-manager.js"} {
+		full := filepath.Join(vendor, "dsh-acp-agents", filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("// acp"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	node := filepath.Join(base, "node", nodeExecutableName())
+	if err := os.MkdirAll(filepath.Dir(node), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(node, []byte("node"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := PlanStart(LaunchOptions{Host: "127.0.0.1", VendorDir: vendor, HarnessRoot: root, NodeBin: node}, PrepareOptions{RemoteSet: true, Remote: false}, 3080)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.ACPMounted {
+		t.Fatalf("expected ACPMounted=true for vendor/dsh-acp-agents, patches=%v", plan.PatchFiles)
+	}
+	joined := strings.Join(plan.PatchFiles, "\n")
+	if strings.Contains(joined, "desktop-deepseek-tools.patch.yml") {
+		t.Fatalf("expected base-declared dsh-deepseek-tools overlay to be omitted: %v", plan.PatchFiles)
+	}
+	if !strings.Contains(joined, "desktop-acp.patch.yml") {
+		t.Fatalf("expected desktop-acp.patch.yml in patches: %v", plan.PatchFiles)
+	}
+	profileLink := filepath.Join(paths.WebProfileDir(), "node_modules", "dsh-deepseek-tools", "package.json")
+	if _, err := os.Stat(profileLink); err != nil {
+		t.Fatalf("expected dsh-deepseek-tools junction in web profile: %v", err)
+	}
+
+	// If a future base bundle also declares dsh-acp-agents, ACPMounted must remain true without a duplicate overlay.
+	if err := os.WriteFile(basePatch, []byte(`- insert:
+    - id: dsh-deepseek-tools
+      name: dsh-deepseek-tools
+    - id: dsh-acp-agents
+      name: dsh-acp-agents
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan2, err := PlanStart(LaunchOptions{Host: "127.0.0.1", VendorDir: vendor, HarnessRoot: root, NodeBin: node}, PrepareOptions{RemoteSet: true, Remote: false}, 3080)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan2.ACPMounted {
+		t.Fatalf("expected ACPMounted=true when base bundle declares dsh-acp-agents")
+	}
+	if strings.Contains(strings.Join(plan2.PatchFiles, "\n"), "desktop-acp.patch.yml") {
+		t.Fatalf("expected desktop-acp.patch.yml omitted when base declares dsh-acp-agents: %v", plan2.PatchFiles)
+	}
+}
