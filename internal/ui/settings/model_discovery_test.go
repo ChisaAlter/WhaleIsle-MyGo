@@ -83,7 +83,7 @@ func TestModelCandidateRowCleansDirtyHostNameAndCompactsTokens(t *testing.T) {
 	picked := true
 	candidate := providerdiscovery.Candidate{
 		ID:            "https-gogo-aiqingxiang-xyz-v1/claude-opus-5-5",
-		Name:          "Claude Opus 5.5 · https://gogo.aiqingxiang.xyz/v1",
+		Name:          "Claude Opus 5.5 · routing group · https://gogo.aiqingxiang.xyz/v1",
 		ContextWindow: 922000,
 		Picked:        true,
 	}

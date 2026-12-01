@@ -27,8 +27,9 @@ func TestMergeCandidatesCleansDiscoveredNames(t *testing.T) {
 		{ID: "auto/gpt-6-astra", Name: "GPT-6 Astra · routing group", Picked: true},
 		{ID: "gateway/claude-opus-5-5", Name: "Claude Opus 5.5 · https://gogo.aiqingxiang.xyz/v1", Picked: true},
 		{ID: "ai-apizn-com/gpt-6.2-sol", Name: "GPT-6.2 Sol · ai.apizn.com", Picked: true},
+		{ID: "endpoint-only/example", Name: "https://provider.example/v1", Picked: true},
 	})
-	want := []string{"GPT-6 Astra", "Claude Opus 5.5", "GPT-6.2 Sol"}
+	want := []string{"GPT-6 Astra", "Claude Opus 5.5", "GPT-6.2 Sol", "endpoint-only/example"}
 	if len(merged) != len(want) {
 		t.Fatalf("merged %d rows, want %d", len(merged), len(want))
 	}
