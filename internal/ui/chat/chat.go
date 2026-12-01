@@ -174,7 +174,11 @@ func conversationView(c *ui.Context, m Model) {
 	// the transcript draws, as the installed todo history does.
 	todoBaselines := projectedTodoBaselines(m.Snapshot)
 	historyRows := transcriptHistoryRows(m)
-	prepareTranscriptListWithKeys(m, messageKeys, list)
+	runningStatus := deriveRunningTurnStatus(m.Snapshot, m.ConnectionBanner)
+	runningRows := transcriptRunningStatusRows(runningStatus)
+	runningClock := ui.Local(root, "running-turn-clock", func() runningTurnClock { return runningTurnClock{} })
+	runningClock.observe(runningStatus, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID, c.Now())
+	prepareTranscriptListWithTail(m, messageKeys, list, runningRows > 0)
 	history := ui.Local(root, "transcript-history", func() transcriptHistoryState { return transcriptHistoryState{} })
 	history.prepare(m, msgs, list)
 	history.observeInput(c, list)
@@ -194,7 +198,7 @@ func conversationView(c *ui.Context, m Model) {
 		if !m.FullColumnViewport {
 			coss.Separator(c, coss.Horizontal)
 		}
-		if len(msgs) == 0 && historyRows == 0 {
+		if len(msgs) == 0 && historyRows == 0 && runningRows == 0 {
 			if m.Inspector != nil {
 				m.Inspector.CancelPicking()
 				m.Inspector.CancelReveal()
@@ -218,7 +222,7 @@ func conversationView(c *ui.Context, m Model) {
 		}
 		services := c.Services()
 		inspector := inspectorChatNavigation(m)
-		transcript := ui.List(c, list, len(msgs)+historyRows).Fill().ObserveLayout(func(box ui.Rect) {
+		transcript := ui.List(c, list, len(msgs)+historyRows+runningRows).Fill().ObserveLayout(func(box ui.Rect) {
 			history.observeViewport(box)
 			if history.requested && !m.Snapshot.HistoryPageBusy {
 				services.Invalidate()
@@ -251,6 +255,12 @@ func conversationView(c *ui.Context, m Model) {
 				return
 			}
 			messageIndex := row.Index - historyRows
+			if messageIndex >= len(msgs) {
+				transcriptRowContent(row.Context, m, func() {
+					runningTurnStatusView(row.Context, m, runningStatus, runningClock, muted, border, theme.RenderPreferences().Chat.Size-14)
+				})
+				return
+			}
 			ui.Column(row.Context).FillWidth().ObserveLayout(func(box ui.Rect) {
 				history.observeMessage(messageKeys[messageIndex], messageIndex, box)
 			}).Children(func() {

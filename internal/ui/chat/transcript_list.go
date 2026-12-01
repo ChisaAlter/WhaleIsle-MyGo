@@ -27,6 +27,8 @@ type transcriptMessageKey struct {
 
 type transcriptHistoryKey struct{ Scope, Session string }
 
+type transcriptRunningStatusKey struct{ Scope, Session string }
+
 // Repeated IDs can be separate journal occurrences. Count identical coordinates
 // from the tail, so prepending an older duplicate does not rename loaded rows.
 func transcriptMessageKeys(m Model, messages []session.Message) []transcriptMessageKey {
@@ -43,6 +45,10 @@ func transcriptMessageKeys(m Model, messages []session.Message) []transcriptMess
 }
 
 func prepareTranscriptListWithKeys(m Model, keys []transcriptMessageKey, list *ui.ListState) []transcriptMessageKey {
+	return prepareTranscriptListWithTail(m, keys, list, false)
+}
+
+func prepareTranscriptListWithTail(m Model, keys []transcriptMessageKey, list *ui.ListState, runningTail bool) []transcriptMessageKey {
 	prefix := transcriptHistoryRows(m)
 	list.Key = func(row int) any {
 		if prefix > 0 && row == 0 {
@@ -51,6 +57,9 @@ func prepareTranscriptListWithKeys(m Model, keys []transcriptMessageKey, list *u
 		index := row - prefix
 		if index >= 0 && index < len(keys) {
 			return keys[index]
+		}
+		if runningTail && index == len(keys) {
+			return transcriptRunningStatusKey{m.Snapshot.PlanHistoryBinding, m.Snapshot.SelectedID}
 		}
 		return row
 	}

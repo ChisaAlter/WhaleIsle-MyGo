@@ -99,11 +99,19 @@ func formatDuration(d time.Duration) string {
 		return fmt.Sprintf(i18n.T(i18n.KeyChatDurationSec), seconds)
 	}
 	minutes := seconds / 60
-	rest := seconds % 60
-	if rest == 0 {
-		return fmt.Sprintf(i18n.T(i18n.KeyChatDurationMin), minutes)
+	if minutes < 60 {
+		rest := seconds % 60
+		if rest == 0 {
+			return fmt.Sprintf(i18n.T(i18n.KeyChatDurationMin), minutes)
+		}
+		return fmt.Sprintf(i18n.T(i18n.KeyChatDurationMS), minutes, rest)
 	}
-	return fmt.Sprintf(i18n.T(i18n.KeyChatDurationMS), minutes, rest)
+	hours := minutes / 60
+	restMinutes := minutes % 60
+	if restMinutes == 0 {
+		return fmt.Sprintf(i18n.T(i18n.KeyChatDurationHour), hours)
+	}
+	return fmt.Sprintf(i18n.T(i18n.KeyChatDurationHM), hours, restMinutes)
 }
 
 // A live reasoning preview advances only when a paragraph's first line is

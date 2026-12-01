@@ -137,7 +137,12 @@ func chatTextShimmer(c *ui.Context, o textShimmerOptions) ui.Element {
 		}
 		s := span
 		s.Text, s.Color = text, color
-		p.RichText(r.X, r.Y, 0, s)
+		_, textH := p.MeasureText(0, s)
+		y := r.Y
+		if textH < r.H {
+			y += (r.H - textH) / 2
+		}
+		p.RichText(r.X, y, 0, s)
 		if !active || phase <= 0 || phase >= 1 {
 			return
 		}
@@ -146,7 +151,7 @@ func chatTextShimmer(c *ui.Context, o textShimmerOptions) ui.Element {
 		p.Clip(ui.Rect{X: x, Y: r.Y, W: band, H: r.H}, 0, func() {
 			hs := span
 			hs.Text, hs.Color = text, highlight
-			p.RichText(r.X, r.Y, 0, hs)
+			p.RichText(r.X, y, 0, hs)
 		})
 	})
 	return shimmer

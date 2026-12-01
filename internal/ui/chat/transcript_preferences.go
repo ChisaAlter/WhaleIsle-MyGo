@@ -468,16 +468,24 @@ func transcriptGroupView(c *ui.Context, control transcriptControl, m Model, mute
 	btn.Children(func() {
 		lead := ui.Box(c).Size(leadingSize, leadingSize).Shrink(0)
 		fade := lead.AnimateWith("group-chev", boolFloat(btn.Hovered() || control.open), 100*time.Millisecond, contextColorEase)
+		activity := float32(1)
+		if control.running && !control.open && !btn.Hovered() && !c.Preferences().ReduceMotion {
+			activity = 0.55 + 0.45*lead.Loop("group-activity", 1500*time.Millisecond, ui.Bounce(design.EaseInOut))
+		}
 		lead.Children(func() {
-			ui.Icon(c, disclosureIconData).Absolute().Size(glyph, glyph).Left((leadingSize - glyph) / 2).Top((leadingSize - glyph) / 2).TextColor(textColor).Opacity(1 - fade).PassThrough()
+			ui.Icon(c, disclosureIconData).Absolute().Size(glyph, glyph).Left((leadingSize - glyph) / 2).Top((leadingSize - glyph) / 2).TextColor(textColor).Opacity((1 - fade) * activity).PassThrough()
 			chev := ui.Icon(c, toolIconChevronDown).Absolute().Size(glyph, glyph).Left((leadingSize - glyph) / 2).Top((leadingSize - glyph) / 2).TextColor(textColor).Opacity(fade).PassThrough()
 			if control.open {
 				chev.Rotate(180)
 			}
 		})
-		label := ui.Text(c, control.label).FontSize(14 + delta).TextColor(textColor).SingleLine().PassThrough()
-		if lineHeight > 0 {
-			label.FixedLineHeight(lineHeight)
+		if control.running {
+			chatTextShimmer(c, textShimmerOptions{Text: control.label, Active: true, Size: 14 + delta, Color: textColor}).Height(lineHeight).PassThrough()
+		} else {
+			label := ui.Text(c, control.label).FontSize(14 + delta).TextColor(textColor).SingleLine().PassThrough()
+			if lineHeight > 0 {
+				label.FixedLineHeight(lineHeight)
+			}
 		}
 	})
 	if btn.Clicked() {
