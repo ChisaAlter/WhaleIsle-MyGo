@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"whaleisle/internal/dsh"
 )
@@ -43,5 +44,40 @@ func TestGoalDockActionReportsFailureAndOnlyCommitsAcknowledgedState(t *testing.
 	}
 	if err := run(context.Background(), "edit", "obsolete revision"); err == nil || calls != 2 {
 		t.Fatal("obsolete rendered CAS reached Host")
+	}
+}
+
+func TestStartGoalDockActionRunsAsyncAndReportsResult(t *testing.T) {
+	var nilStore *Store
+	nilErr := make(chan error, 1)
+	nilStore.StartGoalDockAction("goal", 1, "pause", "", func(err error) { nilErr <- err })
+	if err := <-nilErr; err == nil {
+		t.Fatal("nil store should report error")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		rpcOK(w, b["rpcId"], map[string]any{"id": "goal", "revision": 5, "objective": "updated async", "phase": "paused"})
+	}))
+	defer srv.Close()
+
+	s := New()
+	s.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}
+	s.selectedID = "session"
+	s.planBoard.Goal = &PlanGoal{ID: "goal", Revision: 4, Objective: "before", Phase: "active"}
+
+	done := make(chan error, 1)
+	s.StartGoalDockAction("goal", 4, "pause", "", func(err error) { done <- err })
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("StartGoalDockAction failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartGoalDockAction did not complete")
+	}
+	if got := s.Snapshot().PlanBoard.Goal; got == nil || got.Revision != 5 || got.Phase != "paused" {
+		t.Fatalf("unexpected goal state after async action: %+v", got)
 	}
 }

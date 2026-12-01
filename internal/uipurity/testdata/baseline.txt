@@ -1,16 +1,3 @@
-internal/ui/chat/goal_dock.go	go	1
-internal/ui/chat/image.go	go	3
-internal/ui/chat/image.go	import	1
-internal/ui/chat/openui.go	go	5
-internal/ui/chat/openui.go	import	1
-internal/ui/chat/openui.go	timer	1
-internal/ui/chat/schedule_context.go	snapshot	1
-internal/ui/chat/turn_deliverables.go	go	3
-internal/ui/chat/user_message.go	go	1
-internal/ui/chat/whale_ui_panel.go	go	3
-internal/ui/chat/whale_ui_panel.go	import	1
-internal/ui/chat/whale_ui_panel.go	timer	1
-internal/ui/chat/whale_ui_tool.go	import	1
 internal/ui/chrome/ambient_gradient.go	go	1
 internal/ui/design/gen/main.go	import	1
 internal/ui/i18n/syslocale_other.go	import	1

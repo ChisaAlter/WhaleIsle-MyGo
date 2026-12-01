@@ -73,12 +73,7 @@ func openImageView(t *testing.T, tt *ui.Tester, expanded *map[string]bool) {
 
 func toolImageViewSetLoad(t *testing.T, id, path string, err error) {
 	t.Helper()
-	attachmentLoads.mu.Lock()
-	if attachmentLoads.entries == nil {
-		attachmentLoads.entries = map[string]*attachmentLoad{}
-	}
-	attachmentLoads.entries[id] = &attachmentLoad{path: path, err: err}
-	attachmentLoads.mu.Unlock()
+	attachmentLoads.Seed(id, path, err)
 }
 
 func toolImageViewBitmap(t *testing.T, width, height int) string {

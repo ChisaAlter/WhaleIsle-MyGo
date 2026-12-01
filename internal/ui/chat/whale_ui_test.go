@@ -35,7 +35,7 @@ func TestWhaleUIPanelPersistenceAndRollback(t *testing.T) {
 	p := whalePanelFor(m)
 	first := json.RawMessage(`{"append":false,"spec":{"title":"Fixture","items":[{"type":"text","content":"First"}]}}`)
 	second := json.RawMessage(`{"append":true,"spec":{"items":[{"type":"text","content":"Second"}]}}`)
-	if !strings.HasPrefix(p.Path, root) {
+	if !strings.HasPrefix(p.Path(), root) {
 		t.Fatal("profile escaped")
 	}
 	if err := p.Publish("a", [3]float64{5, 0, 0}, first); err != nil {
@@ -47,15 +47,14 @@ func TestWhaleUIPanelPersistenceAndRollback(t *testing.T) {
 	if err := p.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(p.Snapshot), "First") || !strings.Contains(string(p.Snapshot), "Second") {
-		t.Fatal("append not merged", string(p.Snapshot))
+	pSnap := string(p.View().Snapshot)
+	if !strings.Contains(pSnap, "First") || !strings.Contains(pSnap, "Second") {
+		t.Fatal("append not merged", pSnap)
 	}
-	whalePanels.Lock()
-	delete(whalePanels.values, p.Path)
-	whalePanels.Unlock()
+	openui.DefaultPanels.Delete(p.Path())
 	reopened := whalePanelFor(m)
 	reopened.WaitLoaded()
-	if string(reopened.Snapshot) != string(p.Snapshot) {
+	if string(reopened.View().Snapshot) != pSnap {
 		t.Fatal("persisted fold lost")
 	}
 	if err := reopened.Publish("old", [3]float64{5, 0, 0}, first); err != nil {
@@ -64,29 +63,32 @@ func TestWhaleUIPanelPersistenceAndRollback(t *testing.T) {
 	if err := reopened.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if string(reopened.Snapshot) != string(p.Snapshot) {
+	if string(reopened.View().Snapshot) != pSnap {
 		t.Fatal("replay replaced newer panel")
 	}
 	blocker := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(blocker, []byte("block"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	oldPath := p.Path
-	p.Path = filepath.Join(blocker, "cannot-write.json")
-	before, generation := string(p.Snapshot), p.Generation
+	oldPath := p.Path()
+	p.SetPath(filepath.Join(blocker, "cannot-write.json"))
+	beforeView := p.View()
+	before, generation := string(beforeView.Snapshot), beforeView.Generation
 	if err := p.Clear(); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Flush(); err == nil || string(p.Snapshot) != before || p.Generation != generation {
+	afterClear := p.Flush()
+	afterClearView := p.View()
+	if afterClear == nil || string(afterClearView.Snapshot) != before || afterClearView.Generation != generation {
 		t.Fatal("failed clear committed")
 	}
 	if err := p.Publish("later", [3]float64{7, 0, 0}, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Flush(); err == nil || string(p.Snapshot) != before {
+	if err := p.Flush(); err == nil || string(p.View().Snapshot) != before {
 		t.Fatal("failed publish committed")
 	}
-	p.Path = oldPath
+	p.SetPath(oldPath)
 	if err := reopened.Clear(); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +110,7 @@ func TestWhaleUIPanelPersistenceAndRollback(t *testing.T) {
 	t.Setenv(paths.EnvUserData, t.TempDir())
 	other := whalePanelFor(m)
 	other.WaitLoaded()
-	if other.Path == p.Path || other.Current() {
+	if other.Path() == p.Path() || other.Current() {
 		t.Fatal("profile state leaked")
 	}
 }

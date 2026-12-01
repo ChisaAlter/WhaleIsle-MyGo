@@ -17,16 +17,8 @@ import (
 )
 
 func resetImageAsyncTestCaches() {
-	chatImageCache.mu.Lock()
-	chatImageCache.entries = nil
-	chatImageCache.bytes = 0
-	chatImageCache.inFlight = nil
-	chatImageCache.mu.Unlock()
-
-	localImagePathCache.mu.Lock()
-	localImagePathCache.entries = nil
-	localImagePathCache.inFlight = nil
-	localImagePathCache.mu.Unlock()
+	chatImageCache.Reset()
+	localImagePathCache.Reset()
 }
 
 func writeSolidPNG(t *testing.T, dir, name string, r uint8) string {
@@ -55,8 +47,7 @@ func TestLocalImagePathAsyncSingleflightNegativeCacheAndLRU(t *testing.T) {
 	var statCalls atomic.Int32
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	oldStat := localImageStatFn
-	localImageStatFn = func(name string) (os.FileInfo, error) {
+	restoreStat := localImagePathCache.SetStatFn(func(name string) (os.FileInfo, error) {
 		if name == imgPath {
 			if statCalls.Add(1) == 1 {
 				close(entered)
@@ -65,9 +56,9 @@ func TestLocalImagePathAsyncSingleflightNegativeCacheAndLRU(t *testing.T) {
 		} else {
 			statCalls.Add(1)
 		}
-		return oldStat(name)
-	}
-	t.Cleanup(func() { localImageStatFn = oldStat })
+		return os.Stat(name)
+	})
+	t.Cleanup(restoreStat)
 
 	invalidated := make(chan struct{}, 4)
 	inv := func() {
@@ -141,9 +132,7 @@ func TestLocalImagePathAsyncSingleflightNegativeCacheAndLRU(t *testing.T) {
 		cachedLocalImagePath(p, nil)
 		localImagePath(p) // wait synchronously via shared singleflight to populate LRU
 	}
-	localImagePathCache.mu.Lock()
-	nEntries := len(localImagePathCache.entries)
-	localImagePathCache.mu.Unlock()
+	nEntries := localImagePathCache.Len()
 	if nEntries > localImagePathCacheEntries {
 		t.Fatalf("localImagePathCache exceeded cap: %d > %d", nEntries, localImagePathCacheEntries)
 	}
@@ -169,17 +158,16 @@ func TestImageInlineViewRenderNeverBlocksAndDecodesOffMutex(t *testing.T) {
 	var slowReads atomic.Int32
 	readStarted := make(chan struct{})
 	readRelease := make(chan struct{})
-	oldRead := chatImageReadFileFn
-	chatImageReadFileFn = func(path string) ([]byte, error) {
+	restoreRead := chatImageCache.SetReadFileFn(func(path string) ([]byte, error) {
 		if path == slowPNG {
 			if slowReads.Add(1) == 1 {
 				close(readStarted)
 				<-readRelease
 			}
 		}
-		return oldRead(path)
-	}
-	t.Cleanup(func() { chatImageReadFileFn = oldRead })
+		return os.ReadFile(path)
+	})
+	t.Cleanup(restoreRead)
 
 	// First render must complete immediately without blocking on slowPNG read/decode.
 	renderDone := make(chan *ui.Tester, 1)

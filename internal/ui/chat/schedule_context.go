@@ -31,7 +31,7 @@ func ScheduleTurnCardsView(c *ui.Context, m Model, rows []schedstore.Entry) {
 	}
 	snap := schedstore.ViewState{}
 	if m.ScheduleStore != nil {
-		snap = m.ScheduleStore.Snapshot().Value
+		snap = m.ScheduleStore.Published().Value
 	}
 	for _, receipt := range rows {
 		receipt.Origin = snap.Origin

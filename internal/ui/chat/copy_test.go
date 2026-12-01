@@ -23,19 +23,19 @@ func TestBlockFailPaintsCopyNotTheRawText(t *testing.T) {
 	zhForTest(t)
 	block := &openUIBlock{}
 	raw := "dial tcp 10.0.0.1:443: connect: connection refused"
-	if !block.fail(errors.New(raw)) {
+	if !block.Fail(errors.New(raw)) {
 		t.Fatal("first failure did not change the line")
 	}
-	if !strings.Contains(block.err, "网络") {
-		t.Fatalf("block error = %q", block.err)
+	if !strings.Contains(block.ErrorText(), "网络") {
+		t.Fatalf("block error = %q", block.ErrorText())
 	}
-	if strings.Contains(block.err, "dial tcp") {
-		t.Fatalf("block error leaked the raw text: %q", block.err)
+	if strings.Contains(block.ErrorText(), "dial tcp") {
+		t.Fatalf("block error leaked the raw text: %q", block.ErrorText())
 	}
-	if block.fail(errors.New(raw)) {
+	if block.Fail(errors.New(raw)) {
 		t.Fatal("identical failure repainted the line")
 	}
-	if !block.fail(errors.New("open /x: no such file or directory")) {
+	if !block.Fail(errors.New("open /x: no such file or directory")) {
 		t.Fatal("different cause did not change the line")
 	}
 }

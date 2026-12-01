@@ -4,13 +4,14 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/desktop/media"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
 
-var queueImageLoads attachmentLoadCache
+var queueImageLoads = media.NewAttachmentLoadCache()
 
 func queueAttachmentLabel(a session.QueueAttachment) string {
 	name := a.Name
@@ -39,22 +40,22 @@ func paintQueueAttachments(c *ui.Context, m PlanBoardModel, item session.PlanQue
 			if a.Kind == "image" && m.LoadQueueImage != nil {
 				key := m.Board.QueueActions.Scope + "\x00" + a.AttachmentID
 				read := attachmentImageRead()
-				state := queueImageLoads.ensure(key, func(ctx context.Context, _ string) (string, error) {
+				state := queueImageLoads.Ensure(key, func(ctx context.Context, _ string) (string, error) {
 					path, err := m.LoadQueueImage(ctx, a.AttachmentID)
 					if err == nil && loadFetchedChatBitmap(path) == nil {
 						return "", fmt.Errorf("invalid or unreadable image")
 					}
 					return path, err
 				}, c.Services().Invalidate)
-				if bmp, _ := cachedChatBitmap(state.path, c.Services().Invalidate); bmp != nil {
+				if bmp, _ := cachedChatBitmap(state.Path, c.Services().Invalidate); bmp != nil {
 					ui.Image(c, bmp).Width(64).Height(48).Fit(ui.Contain)
 				} else {
 					ui.Text(c, "[image]").Width(64).FontSize(11).TextColor(muted)
-					if state.err != nil && coss.Button(c, i18n.T(i18n.KeyChatImageRetry), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Clicked() {
+					if state.Err != nil && coss.Button(c, i18n.T(i18n.KeyChatImageRetry), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Clicked() {
 						if read.Key != "" {
 							read.Forget(a.AttachmentID)
 						}
-						queueImageLoads.retry(key)
+						queueImageLoads.Retry(key)
 						c.Services().Invalidate()
 					}
 				}

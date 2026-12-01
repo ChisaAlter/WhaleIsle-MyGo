@@ -122,21 +122,13 @@ func userMessageView(c *ui.Context, m Model, msg session.Message, _ theme.Colors
 									}
 								}
 								openSkill = func(name string) {
-									ref, ok := m.HistoryStore.CaptureHistorySkillReference(scope, name)
-									if !ok {
-										return
-									}
-									go func() {
-										resolved, ok := m.HistoryStore.ResolveHistorySkillReference(context.Background(), ref)
-										if !ok {
-											return
-										}
+									m.HistoryStore.StartOpenHistorySkillReference(context.Background(), scope, name, func(resolved session.HistorySkillReference) {
 										mygo.RunOnMain(func() {
 											if path, ok := m.HistoryStore.HistorySkillReferencePath(resolved); ok {
 												m.OnOpenDeliverable(path)
 											}
 										})
-									}()
+									})
 								}
 							}
 							// Root history references require their captured turn-file scope.

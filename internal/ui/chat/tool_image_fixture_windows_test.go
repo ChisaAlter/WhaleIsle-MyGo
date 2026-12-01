@@ -60,9 +60,7 @@ func TestMain(m *testing.M) {
 		}
 		return local, nil
 	})
-	attachmentLoads.mu.Lock()
-	attachmentLoads.entries["loaded-image"] = &attachmentLoad{path: local}
-	attachmentLoads.mu.Unlock()
+	attachmentLoads.Seed("loaded-image", local, nil)
 	newCall := func(id, attachment, label string) *session.ToolCallView {
 		args := `{"file_path":"/work/argument.png"}`
 		head, _ := json.Marshal(map[string]any{"type": "tool/call", "data": map[string]any{"callId": id, "name": "read_image", "arguments": args}})
