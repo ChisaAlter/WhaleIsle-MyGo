@@ -342,6 +342,24 @@ func (s *Service) bindBotMemoryModel(m *assistantui.RoutineModel, ep harness.End
 				s.UpdateAssistantTasks()
 			}
 		},
+		OnSearch: func(query string) {
+			if !current() {
+				return
+			}
+			ticket, searchHost := controls.SetMemoryQuery(k, query)
+			s.UpdateAssistantTasks()
+			if !searchHost {
+				return
+			}
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				hits, err := rpc.DshbotSearchMemory(ctx, k.BotID, query)
+				if current() && controls.FinishMemorySearch(ticket, hits, err) {
+					s.UpdateAssistantTasks()
+				}
+			}()
+		},
 		OnEdit: func(index int) {
 			if viewCurrent() {
 				controls.StartEdit(k, index)

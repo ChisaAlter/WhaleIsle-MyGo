@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/pluginrpc"
 	assiststore "whaleisle/internal/store/assistant"
@@ -17,6 +19,7 @@ type WhaleSettingsModel struct {
 	State                                        assiststore.WhaleSettingsSnapshot
 	OnRefresh                                    func()
 	OnEdit                                       func(field, value string)
+	OnMemorySearch                               func(query string)
 	OnRestore                                    func(field string)
 	OnSave                                       func(action string)
 	OnReviewClear, OnCancelClear, OnConfirmClear func()
@@ -62,13 +65,25 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 		memCard.Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantLongTermMemory)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantMemoryMdIsInjectedIntoWhaleSSessi)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+			query := s.MemoryQuery
+			aInput(c.Key("whale-memory-search"), &query, coss.InputOptions{Label: i18n.T(i18n.KeyMiscAssistantSearchMemory), Disabled: blocked || w.OnMemorySearch == nil}).OnChange(func() {
+				if w.OnMemorySearch != nil {
+					w.OnMemorySearch(query)
+				}
+			})
+			if strings.TrimSpace(s.MemoryQuery) != "" {
+				ui.Text(c, memorySearchStatus(s.MemorySearchSource, len(s.MemoryResults))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+				for index, hit := range s.MemoryResults {
+					ui.Text(c.Key(fmt.Sprintf("whale-memory-hit-%d", index)), memorySearchHitText(hit)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+				}
+			}
 			memory := s.Memory
 			aTextarea(c.Key("whale-memory-editor"), &memory, coss.TextareaOptions{Label: "Whale long-term memory", MaxLines: 8, Disabled: blocked}).MaxHeight(200).OnChange(func() {
 				if w.OnEdit != nil {
 					w.OnEdit("memory", memory)
 				}
 			})
-			ui.Text(c, fmt.Sprintf("%d / 40000 UTF-16 · %s", pluginrpc.WhaleTextLength(memory), whaleDraftLabel(memory != s.Server.Memory))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+			ui.Text(c, fmt.Sprintf("%d / 40000 UTF-16 · %s", pluginrpc.WhaleTextLength(s.Memory), whaleDraftLabel(s.Memory != s.Server.Memory))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			ui.Row(c).Gap(8).Children(func() {
 				if w.OnSave != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantSaveMemory), disabled || pluginrpc.WhaleTextLength(s.Memory) > 40000).Clicked() {
 					w.OnSave("memory")

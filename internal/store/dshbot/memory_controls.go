@@ -2,6 +2,7 @@ package dshbot
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/state"
@@ -11,6 +12,11 @@ import (
 type MemoryTicket struct {
 	Scope      RoutineScope
 	generation uint64
+}
+type MemorySearchTicket struct {
+	Scope                RoutineScope
+	generation, sequence uint64
+	query                string
 }
 type MemoryDraft struct {
 	Track, Input, BaseRevision, BaseText string
@@ -35,6 +41,9 @@ type MemorySnapshot struct {
 	Review                    *MemoryReview
 	Error                     *state.Fault
 	Notice                    string
+	Query                     string
+	Results                   []pluginrpc.MemorySearchHit
+	SearchSource              string
 }
 
 // A separate memory state machine shares only the parent's Host/Bot lifecycle.
@@ -43,6 +52,7 @@ type MemoryControls struct {
 	mu                   sync.Mutex
 	state                MemorySnapshot
 	generation, sequence uint64
+	searchSequence       uint64
 	attempt              *pluginrpc.DshbotMemoryCommand
 	pub                  state.Published[MemorySnapshot]
 	dirty                bool
@@ -92,10 +102,52 @@ func (c *MemoryControls) Snapshot(k RoutineScope) *state.Version[MemorySnapshot]
 		r := *out.Review
 		out.Review = &r
 	}
+	out.Results = pluginrpc.CloneMemorySearchHits(out.Results)
 	c.pub.Publish(out)
 	c.dirty = false
 	return c.pub.Load()
 }
+func (c *MemoryControls) refilterMemorySearchLocked() {
+	if strings.TrimSpace(c.state.Query) == "" {
+		c.state.Results = nil
+		c.state.SearchSource = ""
+		return
+	}
+	c.state.Results = pluginrpc.FilterLoadedMemory(c.state.Query, pluginrpc.DshbotMemorySearchEntries(c.state.Server))
+	c.state.SearchSource = pluginrpc.MemorySearchSourceLocal
+}
+
+func (c *MemoryControls) SetMemoryQuery(k RoutineScope, query string) (MemorySearchTicket, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.valid(k) {
+		return MemorySearchTicket{}, false
+	}
+	c.dirty = true
+	c.searchSequence++
+	c.state.Query = query
+	c.refilterMemorySearchLocked()
+	ticket := MemorySearchTicket{Scope: k, generation: c.generation, sequence: c.searchSequence, query: strings.TrimSpace(query)}
+	return ticket, ticket.query != "" && c.state.Loaded
+}
+
+func (c *MemoryControls) FinishMemorySearch(t MemorySearchTicket, hits []pluginrpc.MemorySearchHit, err error) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.valid(t.Scope) || c.generation != t.generation || c.searchSequence != t.sequence || t.query == "" || strings.TrimSpace(c.state.Query) != t.query {
+		return false
+	}
+	c.dirty = true
+	c.searchSequence++
+	if err == nil {
+		c.state.Results = pluginrpc.CloneMemorySearchHits(hits)
+		c.state.SearchSource = pluginrpc.MemorySearchSourceHost
+	} else {
+		c.refilterMemorySearchLocked()
+	}
+	return true
+}
+
 func (c *MemoryControls) current(t MemoryTicket) bool {
 	return c.valid(t.Scope) && c.generation == t.generation && c.state.Busy
 }
@@ -148,6 +200,7 @@ func (c *MemoryControls) FinishLoad(t MemoryTicket, bot pluginrpc.DshbotCatalogI
 		c.state.Notice = storelocale.T(storelocale.KeyStoreDshbotBotIdentityChanged)
 	}
 	c.state.Server = pluginrpc.CloneDshbotMemory(v)
+	c.refilterMemorySearchLocked()
 	c.state.SessionID = bot.SessionID
 	c.state.BotName = bot.Name
 	c.state.Loaded = true
@@ -324,6 +377,7 @@ func (c *MemoryControls) FinishSave(t MemoryTicket, out pluginrpc.DshbotMemoryRe
 		c.state.Server.Bot = track
 	}
 	c.state.Loaded = true
+	c.refilterMemorySearchLocked()
 	c.state.Draft = nil
 	c.attempt = nil
 	c.state.Error = nil

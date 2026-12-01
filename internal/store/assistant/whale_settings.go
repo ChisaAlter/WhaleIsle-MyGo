@@ -30,6 +30,10 @@ type WhaleSettingsEditor struct {
 	loaded, seen, busy, confirm bool
 	server                      pluginrpc.WhaleSettings
 	draft                       pluginrpc.WhaleSettings
+	memoryQuery                 string
+	memoryResults               []pluginrpc.MemorySearchHit
+	memorySearchSource          string
+	memorySearchSequence        uint64
 	notice                      string
 	lastErr                     *state.Fault
 	completedAction             string
@@ -44,6 +48,9 @@ type WhaleSettingsSnapshot struct {
 	Notice                               string
 	Error                                *state.Fault
 	Revision                             uint64
+	MemoryQuery                          string
+	MemoryResults                        []pluginrpc.MemorySearchHit
+	MemorySearchSource                   string
 	CompletedAction                      string
 	CompletedSerial                      uint64
 }
@@ -52,13 +59,19 @@ type WhaleSettingsTicket struct {
 	scopeL, opL state.Lease
 	revision    uint64
 }
+type WhaleMemorySearchTicket struct {
+	host     string
+	scopeL   state.Lease
+	sequence uint64
+	query    string
+}
 type WhaleSettingsCommand struct {
 	Action      string
 	Base, Value pluginrpc.WhaleSettings
 }
 
 func (s *WhaleSettingsEditor) publishLocked() {
-	s.pub.Publish(WhaleSettingsSnapshot{HostKey: s.host, Loaded: s.loaded, Busy: s.busy || s.mutL.Valid(), ConfirmClear: s.confirm, Name: s.draft.Name, UserTitle: s.draft.UserTitle, PersonaText: s.draft.PersonaText, Memory: s.draft.Memory, Server: s.server, Notice: s.notice, Error: s.lastErr, Revision: s.revision, CompletedAction: s.completedAction, CompletedSerial: s.completedSerial})
+	s.pub.Publish(WhaleSettingsSnapshot{HostKey: s.host, Loaded: s.loaded, Busy: s.busy || s.mutL.Valid(), ConfirmClear: s.confirm, Name: s.draft.Name, UserTitle: s.draft.UserTitle, PersonaText: s.draft.PersonaText, Memory: s.draft.Memory, Server: s.server, MemoryQuery: s.memoryQuery, MemoryResults: pluginrpc.CloneMemorySearchHits(s.memoryResults), MemorySearchSource: s.memorySearchSource, Notice: s.notice, Error: s.lastErr, Revision: s.revision, CompletedAction: s.completedAction, CompletedSerial: s.completedSerial})
 }
 
 func (s *WhaleSettingsEditor) Bind(host string) {
@@ -78,6 +91,10 @@ func (s *WhaleSettingsEditor) Bind(host string) {
 	s.confirm = false
 	s.server = pluginrpc.WhaleSettings{}
 	s.draft = pluginrpc.WhaleSettings{}
+	s.memoryQuery = ""
+	s.memoryResults = nil
+	s.memorySearchSource = ""
+	s.memorySearchSequence++
 	s.notice = ""
 	s.lastErr = nil
 	s.completedAction, s.completedSerial = "", 0
@@ -131,6 +148,47 @@ func (s *WhaleSettingsEditor) BeginMutation(host string) (func(), bool) {
 		}
 	}, true
 }
+func (s *WhaleSettingsEditor) refilterMemorySearchLocked() {
+	if strings.TrimSpace(s.memoryQuery) == "" {
+		s.memoryResults = nil
+		s.memorySearchSource = ""
+		return
+	}
+	s.memoryResults = pluginrpc.FilterLoadedMemory(s.memoryQuery, pluginrpc.MemoryDocumentEntries(s.draft.Memory))
+	s.memorySearchSource = pluginrpc.MemorySearchSourceLocal
+}
+
+func (s *WhaleSettingsEditor) SetMemoryQuery(host, query string) (WhaleMemorySearchTicket, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if host == "" || host != s.host {
+		return WhaleMemorySearchTicket{}, false
+	}
+	s.memorySearchSequence++
+	s.memoryQuery = query
+	s.refilterMemorySearchLocked()
+	s.publishLocked()
+	ticket := WhaleMemorySearchTicket{host: host, scopeL: s.scopeL, sequence: s.memorySearchSequence, query: strings.TrimSpace(query)}
+	return ticket, ticket.query != "" && s.loaded && s.draft.Memory == s.server.Memory
+}
+
+func (s *WhaleSettingsEditor) FinishMemorySearch(t WhaleMemorySearchTicket, hits []pluginrpc.MemorySearchHit, err error) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t.host == "" || t.host != s.host || t.scopeL != s.scopeL || t.sequence != s.memorySearchSequence || t.query == "" || strings.TrimSpace(s.memoryQuery) != t.query {
+		return false
+	}
+	s.memorySearchSequence++
+	if err == nil {
+		s.memoryResults = pluginrpc.CloneMemorySearchHits(hits)
+		s.memorySearchSource = pluginrpc.MemorySearchSourceHost
+	} else {
+		s.refilterMemorySearchLocked()
+	}
+	s.publishLocked()
+	return true
+}
+
 func (s *WhaleSettingsEditor) Edit(host, field, value string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -140,6 +198,8 @@ func (s *WhaleSettingsEditor) Edit(host, field, value string) {
 	switch field {
 	case "memory":
 		s.draft.Memory = value
+		s.memorySearchSequence++
+		s.refilterMemorySearchLocked()
 	case "persona":
 		s.draft.PersonaText = value
 	case "name":
@@ -163,6 +223,8 @@ func (s *WhaleSettingsEditor) Restore(host, field string) {
 	switch field {
 	case "memory":
 		s.draft.Memory = s.server.Memory
+		s.memorySearchSequence++
+		s.refilterMemorySearchLocked()
 	case "persona":
 		s.draft.PersonaText = s.server.PersonaText
 	case "identity":
@@ -195,6 +257,7 @@ func (s *WhaleSettingsEditor) BeginLoad(host string) (WhaleSettingsTicket, bool)
 		return WhaleSettingsTicket{}, false
 	}
 	t := s.ticket()
+	s.memorySearchSequence++
 	s.publishLocked()
 	return t, true
 }
@@ -222,6 +285,8 @@ func (s *WhaleSettingsEditor) mergeRead(v pluginrpc.WhaleSettings) {
 	s.server = v
 	s.loaded = true
 	s.seen = true
+	s.memorySearchSequence++
+	s.refilterMemorySearchLocked()
 }
 func (s *WhaleSettingsEditor) FinishLoad(q WhaleSettingsTicket, v pluginrpc.WhaleSettings, err error) bool {
 	s.mu.Lock()
@@ -294,6 +359,9 @@ func (s *WhaleSettingsEditor) BeginWrite(host, action string) (WhaleSettingsTick
 		return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
 	}
 	t := s.ticket()
+	if action == "memory" || action == "clear" {
+		s.memorySearchSequence++
+	}
 	s.publishLocked()
 	return t, cmd, true
 }
@@ -413,6 +481,7 @@ func (s *WhaleSettingsEditor) mergeWriteRead(actual pluginrpc.WhaleSettings, act
 	switch action {
 	case "memory", "clear":
 		s.draft.Memory = draft.Memory
+		s.refilterMemorySearchLocked()
 	case "persona":
 		s.draft.PersonaText = draft.PersonaText
 	case "identity":

@@ -163,3 +163,125 @@ func TestWhaleEditorReadBackPreservesRevertedAndConflictingDraft(t *testing.T) {
 		t.Fatalf("conflicting receipt lost draft: %+v", v)
 	}
 }
+
+func TestWhaleMemorySearchFiltersDraftReloadAndHostScope(t *testing.T) {
+	var s WhaleSettingsEditor
+	loadWhale(t, &s, "host-a")
+	memory := whaleFixture()
+	memory.Memory = "# 记忆\n- 记得每天喝美式咖啡\n- 睡前拉伸\n"
+	q, _ := s.BeginLoad("host-a")
+	s.FinishLoad(q, memory, nil)
+
+	ticket, ok := s.SetMemoryQuery("host-a", "咖啡")
+	if !ok {
+		t.Fatal("loaded Whale memory did not offer a Host search attempt")
+	}
+	v := s.Snapshot().Value
+	if v.MemoryQuery != "咖啡" || v.MemorySearchSource != pluginrpc.MemorySearchSourceLocal || len(v.MemoryResults) != 1 || v.MemoryResults[0].Text != "- 记得每天喝美式咖啡" {
+		t.Fatalf("local Whale search snapshot = %+v", v)
+	}
+	for _, hit := range v.MemoryResults {
+		if hit.Text == "- 睡前拉伸" {
+			t.Fatalf("non-matching line included: %#v", v.MemoryResults)
+		}
+	}
+	if !s.FinishMemorySearch(ticket, nil, pluginrpc.ErrMemorySearchUnavailable) {
+		t.Fatal("unavailable Whale Host search rejected")
+	}
+	v = s.Snapshot().Value
+	if v.MemorySearchSource != pluginrpc.MemorySearchSourceLocal || len(v.MemoryResults) != 1 {
+		t.Fatalf("unavailable Host replaced local draft hits: %+v", v)
+	}
+
+	ticket, ok = s.SetMemoryQuery("host-a", "咖啡")
+	if !ok {
+		t.Fatal("second Whale Host search attempt missing")
+	}
+	hostHits := []pluginrpc.MemorySearchHit{{Text: "Host 索引中的咖啡记忆"}}
+	if !s.FinishMemorySearch(ticket, hostHits, nil) {
+		t.Fatal("Whale Host search success rejected")
+	}
+	v = s.Snapshot().Value
+	if v.MemorySearchSource != pluginrpc.MemorySearchSourceHost || len(v.MemoryResults) != 1 || v.MemoryResults[0].Text != hostHits[0].Text {
+		t.Fatalf("Whale Host result not published: %+v", v)
+	}
+
+	stale := ticket
+	q, _ = s.BeginLoad("host-a")
+	fresh := whaleFixture()
+	fresh.Memory = "# 记忆\n- 新的咖啡记忆\n"
+	if !s.FinishLoad(q, fresh, nil) {
+		t.Fatal("reload ignored")
+	}
+	v = s.Snapshot().Value
+	if v.MemorySearchSource != pluginrpc.MemorySearchSourceLocal || len(v.MemoryResults) != 1 || v.MemoryResults[0].Text != "- 新的咖啡记忆" {
+		t.Fatalf("reload did not refilter the current draft: %+v", v)
+	}
+	if s.FinishMemorySearch(stale, hostHits, nil) {
+		t.Fatal("stale Whale Host search applied after reload")
+	}
+
+	s.Edit("host-a", "memory", "# 记忆\n- 睡前拉伸\n")
+	v = s.Snapshot().Value
+	if v.MemorySearchSource != pluginrpc.MemorySearchSourceLocal || len(v.MemoryResults) != 0 {
+		t.Fatalf("draft edit kept stale hits: %+v", v)
+	}
+
+	s.Bind("host-b")
+	v = s.Snapshot().Value
+	if v.MemoryQuery != "" || len(v.MemoryResults) != 0 || v.MemorySearchSource != "" {
+		t.Fatalf("Host rebind leaked Whale memory search: %+v", v)
+	}
+}
+
+func TestWhaleMemorySearchInvalidatedByWriteAndRefilteredOnPreservedDraft(t *testing.T) {
+	s := &WhaleSettingsEditor{}
+	s.Bind("host-a")
+	q, _ := s.BeginLoad("host-a")
+	base := whaleFixture()
+	base.Memory = "# 记忆\n- 咖啡\n"
+	if !s.FinishLoad(q, base, nil) {
+		t.Fatal("initial load rejected")
+	}
+
+	searchTicket, ok := s.SetMemoryQuery("host-a", "咖啡")
+	if !ok {
+		t.Fatal("clean loaded memory did not start Host search")
+	}
+	s.ReviewClear("host-a")
+	writeTicket, cmd, ok := s.BeginWrite("host-a", "clear")
+	if !ok {
+		t.Fatal("BeginWrite(clear) rejected")
+	}
+	if s.FinishMemorySearch(searchTicket, []pluginrpc.MemorySearchHit{{Text: "stale host hit"}}, nil) {
+		t.Fatal("in-flight memory write did not invalidate pending Host search")
+	}
+
+	// Edit memory while the clear write is in flight so mergeWriteRead preserves the newer draft.
+	s.Edit("host-a", "memory", "# 记忆\n- 咖啡新草稿\n")
+	actual := base
+	actual.Memory = ""
+	if !s.FinishWrite(writeTicket, cmd, &actual, true, nil) {
+		t.Fatal("FinishWrite rejected")
+	}
+	v := s.Snapshot().Value
+	if v.Memory != "# 记忆\n- 咖啡新草稿\n" {
+		t.Fatalf("newer memory draft was not preserved: %q", v.Memory)
+	}
+	if v.MemorySearchSource != pluginrpc.MemorySearchSourceLocal || len(v.MemoryResults) != 1 || v.MemoryResults[0].Text != "- 咖啡新草稿" {
+		t.Fatalf("preserved memory draft was not refiltered after write: %+v", v)
+	}
+
+	// Duplicate completion on the same search ticket must be rejected.
+	s.Restore("host-a", "memory")
+	dupTicket, ok := s.SetMemoryQuery("host-a", "咖啡")
+	if !ok {
+		t.Fatal("restored clean memory did not start Host search")
+	}
+	if !s.FinishMemorySearch(dupTicket, []pluginrpc.MemorySearchHit{{Text: "Host 命中"}}, nil) {
+		t.Fatal("first FinishMemorySearch rejected")
+	}
+	if s.FinishMemorySearch(dupTicket, []pluginrpc.MemorySearchHit{{Text: "Host 命中"}}, nil) {
+		t.Fatal("duplicate FinishMemorySearch accepted")
+	}
+}
