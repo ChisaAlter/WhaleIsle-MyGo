@@ -298,6 +298,11 @@ func TestPromptResponseAndSignOutHonesty(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("prompt response was not sent")
 	}
+	waitFor(t, "answered prompt clears", func() bool {
+		row, _ := c.Snapshot().Provider("openai")
+		_, stillPrompt := row.Attempt.Prompt()
+		return !stillPrompt && row.Attempt.Active()
+	})
 	c.Cancel("openai")
 	<-h.cancels
 

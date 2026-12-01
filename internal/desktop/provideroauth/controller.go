@@ -789,16 +789,33 @@ func (c *Controller) Respond(provider, promptID string, answer *string) {
 	c.mu.Unlock()
 	go func() {
 		err := host.RespondPrompt(a.ctx, promptID, answer)
-		if err == nil {
-			return
-		}
-		failure := failureOf(err)
 		c.mu.Lock()
 		if c.currentAttemptLocked(generation, a.id, key, a) && a.state.Active() {
-			a.state = withAttemptProblem(a.state, &failure)
+			if err != nil {
+				failure := failureOf(err)
+				a.state = withAttemptProblem(a.state, &failure)
+			} else if prompt, ok := a.state.Prompt(); ok && prompt.ID == promptID {
+				notice, hasNotice := a.state.Notice()
+				var noticePtr *Notice
+				if hasNotice {
+					noticePtr = &notice
+				}
+				problem, hasProblem := a.state.Problem()
+				var problemPtr *Failure
+				if hasProblem {
+					problemPtr = &problem
+				}
+				if a.session != nil {
+					a.state = awaitingBrowserAttempt(noticePtr, problemPtr)
+				} else {
+					a.state = withAttemptProblem(startingAttempt(noticePtr), problemPtr)
+				}
+			}
 		}
 		c.mu.Unlock()
-		c.changed()
+		if err != nil {
+			c.changed()
+		}
 	}()
 }
 

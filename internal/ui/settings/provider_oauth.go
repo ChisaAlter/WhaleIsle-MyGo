@@ -131,7 +131,14 @@ func providerOAuthPrompt(c *ui.Context, access *ProviderOAuthAccess, row provide
 		return
 	}
 	box := ui.Column(c.Key("provider-oauth-prompt/" + row.Provider + "/" + prompt.ID)).FillWidth().MinWidth(0).Gap(design.Sp(2))
-	answer := ui.Local(box, "answer", func() string { return "" })
+	initialAnswer := ""
+	if prompt.Kind == "select" && len(prompt.Options) > 0 {
+		initialAnswer = prompt.Options[0].Label
+		if initialAnswer == "" {
+			initialAnswer = prompt.Options[0].ID
+		}
+	}
+	answer := ui.Local(box, "answer", func() string { return initialAnswer })
 	box.Children(func() {
 		ui.Text(c, prompt.Message).FillWidth().FontSize(fonttheme.InterfaceSize(12)).FontWeight(500)
 		selectOptions := map[string]string{}
@@ -158,7 +165,8 @@ func providerOAuthPrompt(c *ui.Context, access *ProviderOAuthAccess, row provide
 			if kGhost(c, providerCopy("拒绝", "Decline"), access.OnRespond == nil).Clicked() && access.OnRespond != nil {
 				access.OnRespond(row.Provider, prompt.ID, nil)
 			}
-			if kPrimary(c, providerCopy("提交", "Submit"), access.OnRespond == nil).Clicked() && access.OnRespond != nil {
+			invalidSelect := prompt.Kind == "select" && selectOptions[*answer] == ""
+			if kPrimary(c, providerCopy("提交", "Submit"), access.OnRespond == nil || invalidSelect).Clicked() && access.OnRespond != nil && !invalidSelect {
 				value := *answer
 				if prompt.Kind == "select" {
 					value = selectOptions[value]
