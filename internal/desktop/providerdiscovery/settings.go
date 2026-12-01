@@ -250,7 +250,7 @@ func mergeCandidates(models []map[string]any, candidates []Candidate) []map[stri
 		if candidate.MaxTokens > 0 {
 			m["maxTokens"] = candidate.MaxTokens
 		}
-		if candidate.InputModalities != nil {
+		if len(candidate.InputModalities) > 0 {
 			m["input"] = append([]string{}, candidate.InputModalities...)
 		}
 		if candidate.ReasoningEfforts != nil {
