@@ -2,6 +2,7 @@ package frame
 
 import (
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
 	termui "whaleisle/internal/ui/terminal"
@@ -63,7 +64,14 @@ func NavigationShell(c *ui.Context, m Model, content func()) {
 			}
 			colors := theme.Resolve(mp.ThemeID).Active(mp.SystemDark)
 			ui.Column(c.Key("global-workspace-rows")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-				workspaceHeaderBand(c, func() { workspaceSharedCaptionPtr(c, mp, renderSnapshot(*mp), colors, true) })
+				workspaceHeaderBand(c, func() {
+					rs := renderSnapshot(*mp)
+					isnap := interaction.ViewState{}
+					if mp.Interactions != nil {
+						isnap = mp.Interactions.SnapshotForAgent(rs.SelectedID)
+					}
+					workspaceSharedCaptionPtr(c, mp, rs, colors, true, isnap)
+				})
 				body := ui.Box(c.Key("global-workspace-body")).Grow(1).MinWidth(0).MinHeight(0).
 					Padding(0, maxf(0, mp.RightOverlayReserve), 0, 0)
 				if splitBackdrop {

@@ -23,3 +23,20 @@ func hasPendingStopInteraction(store *interaction.Store, sessionID string) bool 
 	}
 	return false
 }
+
+// viewHasSessionInteractions reads a snapshot the frame already computed:
+// within one frame assembly the store cannot change, so recomputing the
+// projection per question is pure waste.
+func viewHasSessionInteractions(snap interaction.ViewState) bool {
+	return len(snap.Pending) > 0 || len(snap.QuestionHistory) > 0 || snap.QuestionStatus != ""
+}
+
+// viewHasPendingStop mirrors hasPendingStopInteraction on a ready snapshot.
+func viewHasPendingStop(snap interaction.ViewState) bool {
+	for _, pending := range snap.Pending {
+		if !pending.Continued {
+			return true
+		}
+	}
+	return false
+}
