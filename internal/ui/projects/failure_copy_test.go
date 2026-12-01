@@ -90,9 +90,29 @@ func TestProjectWorkbenchShowsMissingDirectoryWithoutFakeRebind(t *testing.T) {
 	if !tt.HasText("This folder cannot be found.") {
 		t.Fatalf("missing-directory banner absent: %v", tt.Texts())
 	}
-	// No Host/projectflow API currently rebinds an existing project's workspace,
-	// so the honest UI must not offer a Choose folder button that cannot persist.
+	// Without a controller-owned write path there is no button that could fake success.
 	if tt.HasText("Choose folder") {
-		t.Fatal("missing-directory state offered a rebind action with no Host write path")
+		t.Fatal("missing-directory state offered a rebind action without a callback")
+	}
+
+	rebound := ""
+	m.OnRebindDirectory = func(projectID string) {
+		rebound = projectID
+		delete(m.ProjectDirectoryReasons, projectID)
+		m.Listing.Projects[0].CanonicalWorkingDirectory = "/fixture/rebound"
+	}
+	tt.Frame()
+	if !tt.HasText("Choose folder") {
+		t.Fatalf("rebind action absent with controller callback: %v", tt.Texts())
+	}
+	if err := tt.Click("Choose folder"); err != nil {
+		t.Fatal(err)
+	}
+	if rebound != "project-fixture" {
+		t.Fatalf("rebind project identity = %q", rebound)
+	}
+	tt.Frame()
+	if tt.HasText("This folder cannot be found.") || tt.HasText("Choose folder") {
+		t.Fatal("successful rebind did not clear the missing-directory capsule")
 	}
 }

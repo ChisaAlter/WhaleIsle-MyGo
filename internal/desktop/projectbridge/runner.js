@@ -30,7 +30,7 @@ async function main() {
     load('main/project-environment.js'); load('main/dsh-project-desktop.js');
     return { ok: true, available: true };
   }
-  if (input.action === 'overlay') return load('main/dsh-project-desktop.js').ensureDesktopDshProject({ sourceDir: input.sourceDir, profileDir: input.profileDir, harnessRoot: input.harnessRoot });
+  if (input.action === 'overlay') return load('main/dsh-project-desktop.js').ensureDesktopDshProject({ sourceDir: input.sourceDir, profileDir: input.profileDir, harnessRoot: input.harnessRoot, directoryUpdateSource: input.sources['main/dsh-project-directory-update.js'] });
   const payload = input.payload;
   // Host's create endpoint is authenticated but is not a native directory picker.
   // A new directory must first be chosen/registered through MyGo's explicit UI.

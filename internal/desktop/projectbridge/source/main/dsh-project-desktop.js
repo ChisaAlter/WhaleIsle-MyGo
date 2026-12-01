@@ -7,6 +7,7 @@ const { createRequire } = require('node:module');
 const { ensureDirectoryLink } = require('./desktop-plugin-link');
 const { missingDeclaredEntries, missingRuntimeFiles } = require('./plugin-runtime-files');
 const { webProfileDir } = require('./plugins');
+const { DIRECTORY_UPDATE_MODULE, installProjectDirectoryUpdate } = require('./dsh-project-directory-patch');
 
 const DSH_PROJECT_PACKAGE = 'dsh-project';
 const DSH_PROJECT_ALIASES = [DSH_PROJECT_PACKAGE];
@@ -95,6 +96,13 @@ async function ensureDesktopDshProject(options = {}) {
   for (const name of ['package.json', 'lib', 'client', 'cordis.patch.yml', 'README.md']) {
     if (fs.existsSync(path.join(sourceDir, name))) copyRuntime(path.join(sourceDir, name), path.join(runtimeDir, name));
   }
+  let directoryUpdate;
+  try {
+    const moduleSource = options.directoryUpdateSource || fs.readFileSync(path.join(__dirname, DIRECTORY_UPDATE_MODULE), 'utf8');
+    directoryUpdate = installProjectDirectoryUpdate(runtimeDir, moduleSource);
+  } catch (error) {
+    directoryUpdate = { installed: false, reason: `directory-update-install-failed:${error.message}` };
+  }
   const modules = ownedDirectory(runtimeDir, 'node_modules');
   for (const [name, dir] of peers) {
     const parts = name.split('/'), parent = parts.length === 2 ? ownedDirectory(modules, parts[0]) : modules;
@@ -115,7 +123,7 @@ async function ensureDesktopDshProject(options = {}) {
   ].join('\n');
   fs.writeFileSync(`${overlayFile}.tmp`, contents, 'utf8');
   fs.renameSync(`${overlayFile}.tmp`, overlayFile);
-  return { ok: true, sourceDir, runtimeDir, overlayFile, added };
+  return { ok: true, sourceDir, runtimeDir, overlayFile, added, directoryUpdate };
 }
 
 module.exports = { DSH_PROJECT_PACKAGE, DSH_PROJECT_ALIASES, DSH_PROJECT_OVERLAY_FILENAME, ensureDesktopDshProject, projectPeerDirectories };

@@ -40,6 +40,12 @@ func TestNativeProjectProtocol(t *testing.T) {
 			}
 			p.Title = "Renamed"
 			value = map[string]any{"project": p}
+		case "directory/update":
+			if req.Payload["projectId"] != p.ID || req.Payload["workingDirectory"] != "/rebound" {
+				t.Error("invalid directory update")
+			}
+			p.CanonicalWorkingDirectory = "/rebound"
+			value = map[string]any{"project": p}
 		case "detail":
 			value = map[string]any{"project": p}
 		default:
@@ -66,6 +72,15 @@ func TestNativeProjectProtocol(t *testing.T) {
 	}
 	p, err = c.Rename(ctx, p.ID, "Renamed")
 	if err != nil || p.Title != "Renamed" {
+		t.Fatal(p, err)
+	}
+	for _, invalid := range [][2]string{{"", "/rebound"}, {p.ID, "  "}} {
+		if _, err = c.UpdateDirectory(ctx, invalid[0], invalid[1]); err == nil {
+			t.Fatal("invalid directory update transmitted")
+		}
+	}
+	p, err = c.UpdateDirectory(ctx, p.ID, "/rebound")
+	if err != nil || p.CanonicalWorkingDirectory != "/rebound" {
 		t.Fatal(p, err)
 	}
 	lead, err := c.Open(ctx, p.ID)

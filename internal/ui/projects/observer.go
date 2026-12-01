@@ -269,7 +269,13 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 					ui.Column(c).Key("project-threads-panel").Fill().MinWidth(0).MinHeight(0).Label(tr("线程面板", "Threads panel")).Children(func() {
 						if reason := m.ProjectDirectoryReasons[p.ID]; reason == "missing" || reason == "not-directory" {
 							ui.Column(c).FillWidth().MinWidth(0).Padding(0, design.Sp(3), 0, design.Sp(3)).Children(func() {
-								widgets.Alert(c, widgets.AlertOptions{ID: "project-directory/" + p.ID, Message: directoryRefusalText(reason), Detail: p.CanonicalWorkingDirectory})
+								options := widgets.AlertOptions{ID: "project-directory/" + p.ID, Message: directoryRefusalText(reason), Detail: p.CanonicalWorkingDirectory}
+								if m.OnRebindDirectory != nil {
+									projectID := p.ID
+									options.Action = tr("重新选择目录", "Choose folder")
+									options.OnAction = func() { m.OnRebindDirectory(projectID) }
+								}
+								widgets.Alert(c, options)
 							})
 						}
 						track := ui.Local(root, "requirements-scroll", func() teamSurfaceScroll { return teamSurfaceScroll{} })

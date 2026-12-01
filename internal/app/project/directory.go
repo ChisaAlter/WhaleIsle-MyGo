@@ -3,6 +3,7 @@ package projectctl
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -96,6 +97,67 @@ func (m *Manager) DirectoryActions(win any) []workspacepicker.DirectoryAction {
 		key := directoryKey(path)
 		return active[key], refused[key]
 	}, func(path string) { m.CreateFromDirectory(win, path) })
+}
+
+func existingSelectableDirectory(path string) bool {
+	if !directorypicker.SelectablePath(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func rebindPickerStart(projectDirectory, workspace string) string {
+	if existingSelectableDirectory(projectDirectory) {
+		return projectDirectory
+	}
+	return workspace
+}
+
+// PickRegisteredDirectory opens the native picker for an existing Project and
+// registers only that explicit choice. It deliberately does not consume the
+// create-only directory intent or change the selected workspace.
+func (m *Manager) PickRegisteredDirectory(ctx context.Context, win any, initial string) (string, error) {
+	if win == nil && m.deps.MainWindow != nil {
+		win = m.deps.MainWindow()
+	}
+	snap := m.hostSnapshot()
+	if win == nil || !snap.HasSupervisor || snap.Client == nil {
+		return "", errors.New(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
+	}
+	if snap.RemoteConnected {
+		return "", errors.New(i18n.T(i18n.KeyCmdProjectLocalDirectoryRemote))
+	}
+	st := snap.SupervisorStatus
+	if st.State != harness.Ready || st.Endpoint.Origin == "" {
+		return "", errors.New(i18n.T(i18n.KeyCmdWorkspaceHostUnavailable))
+	}
+	if !directorypicker.SelectablePath(initial) {
+		initial = ""
+	}
+	selected, err := directorypicker.SelectAndRegister(ctx, func() ([]string, error) {
+		if m.deps.OpenDirectoryDialog == nil {
+			return nil, errors.New(i18n.T(i18n.KeyCmdProjectDirectoryUnavailable))
+		}
+		return m.deps.OpenDirectoryDialog(win, i18n.T(i18n.KeyCmdChooseProjectDirectory), initial)
+	}, func(ctx context.Context, chosen string) error {
+		// A dialog may remain open while Host restarts; never register into a stale Host.
+		currentSnap := m.hostSnapshot()
+		current := currentSnap.SupervisorStatus
+		if !currentSnap.HasSupervisor || current.State != harness.Ready || current.Endpoint != st.Endpoint {
+			return errors.New(i18n.T(i18n.KeyCmdWorkspaceHostSelectionChanged))
+		}
+		registerCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if m.deps.EnsureWorkspace != nil {
+			return m.deps.EnsureWorkspace(registerCtx, current.Endpoint, chosen)
+		}
+		return harness.EnsureWorkspace(registerCtx, nil, current.Endpoint, chosen)
+	})
+	if err != nil {
+		return "", err
+	}
+	return selected, nil
 }
 
 // SelectDirectory resolves an explicitly authorized registered workspace or opens the native directory picker.

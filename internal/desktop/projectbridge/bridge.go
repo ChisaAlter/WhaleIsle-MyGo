@@ -82,18 +82,45 @@ func (b *Bridge) Ready(ctx context.Context) bool {
 	}
 	return ok
 }
-func (b *Bridge) PrepareOverlay(ctx context.Context, sourceDir, profileDir, harnessRoot string) (string, error) {
+
+// OverlayPreparation reports the mounted overlay and whether the desktop-owned
+// directory/update patch was proven in the staged Project service. Ordinary
+// Project loading can continue when that patch is absent; callers must not
+// treat the rebind capability as available silently.
+type OverlayPreparation struct {
+	Path                     string
+	DirectoryUpdateInstalled bool
+	DirectoryUpdateReason    string
+}
+
+func (b *Bridge) PrepareOverlayDetailed(ctx context.Context, sourceDir, profileDir, harnessRoot string) (OverlayPreparation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	result := b.call(ctx, map[string]any{"action": "overlay", "sourceDir": sourceDir, "profileDir": profileDir, "harnessRoot": harnessRoot})
 	if result["ok"] != true {
-		return "", errors.New("Project overlay unavailable")
+		return OverlayPreparation{}, errors.New("Project overlay unavailable")
 	}
 	overlay, _ := result["overlayFile"].(string)
 	if overlay == "" {
-		return "", errors.New("Project overlay unavailable")
+		return OverlayPreparation{}, errors.New("Project overlay unavailable")
 	}
-	return overlay, nil
+	preparation := OverlayPreparation{Path: overlay, DirectoryUpdateReason: "missing-directory-update-result"}
+	if directoryUpdate, ok := result["directoryUpdate"].(map[string]any); ok {
+		preparation.DirectoryUpdateInstalled = directoryUpdate["installed"] == true
+		preparation.DirectoryUpdateReason, _ = directoryUpdate["reason"].(string)
+	}
+	if !preparation.DirectoryUpdateInstalled && preparation.DirectoryUpdateReason == "" {
+		preparation.DirectoryUpdateReason = "unknown-directory-update-install-state"
+	}
+	return preparation, nil
+}
+
+func (b *Bridge) PrepareOverlay(ctx context.Context, sourceDir, profileDir, harnessRoot string) (string, error) {
+	preparation, err := b.PrepareOverlayDetailed(ctx, sourceDir, profileDir, harnessRoot)
+	if err != nil {
+		return "", err
+	}
+	return preparation.Path, nil
 }
 
 // Dispatch authorizes write targets before acquiring the shared repository owner.

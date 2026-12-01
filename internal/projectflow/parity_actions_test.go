@@ -29,6 +29,27 @@ func TestParityDirectoryPreflightUsesPublishedContract(t *testing.T) {
 	}
 }
 
+func TestParityDirectoryUpdateUsesPublishedContract(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Type, Method, RPCID string
+			Payload             map[string]any
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		if req.Method != "directory/update" || req.Payload["projectId"] != "project-fixture" || req.Payload["workingDirectory"] != "/rebound" || r.URL.Path != "/dsh-project/directory/update" {
+			t.Error("directory update invented a project API", req, r.URL.Path)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": req.RPCID, "result": map[string]any{"ok": true, "value": map[string]any{"project": map[string]any{"id": "project-fixture", "canonicalWorkingDirectory": "/rebound"}}}})
+	}))
+	defer srv.Close()
+	project, err := (Client{Origin: srv.URL}).UpdateDirectory(context.Background(), "project-fixture", "/rebound")
+	if err != nil || project.CanonicalWorkingDirectory != "/rebound" {
+		t.Fatal(project, err)
+	}
+}
+
 func TestParityRequirementVersionsAndCurrentTeam(t *testing.T) {
 	var card RequestCard
 	if err := json.Unmarshal([]byte(`{"versions":[{"revision":1,"goal":"old","constraints":["scope"],"conditions":["tests"],"at":123}]}`), &card); err != nil {

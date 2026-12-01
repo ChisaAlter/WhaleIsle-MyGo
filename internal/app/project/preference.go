@@ -55,7 +55,7 @@ func (m *Manager) LaunchAccess(initial config.Config) (func(context.Context, map
 		if !available {
 			return nil, nil
 		}
-		overlay, err := candidate.PrepareOverlay(ctx, filepath.Join(paths.VendorDir(), "dsh-project"), paths.WebProfileDir(), paths.HarnessRoot())
+		preparation, err := candidate.PrepareOverlayDetailed(ctx, filepath.Join(paths.VendorDir(), "dsh-project"), paths.WebProfileDir(), paths.HarnessRoot())
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -63,6 +63,10 @@ func (m *Manager) LaunchAccess(initial config.Config) (func(context.Context, map
 			log.Println("Project unavailable: desktop overlay preparation failed")
 			return nil, nil
 		}
+		if !preparation.DirectoryUpdateInstalled {
+			log.Printf("Project directory update unavailable: desktop overlay did not install directory/update (%s)", preparation.DirectoryUpdateReason)
+		}
+		overlay := preparation.Path
 		bridgeMu.Lock()
 		bridge = candidate
 		bridgeMu.Unlock()

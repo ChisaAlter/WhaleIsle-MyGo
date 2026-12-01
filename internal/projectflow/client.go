@@ -95,6 +95,18 @@ func (c Client) Rename(ctx context.Context, id, title string) (Project, error) {
 	return out.Project, err
 }
 
+func (c Client) UpdateDirectory(ctx context.Context, id, workingDirectory string) (Project, error) {
+	workingDirectory = strings.TrimSpace(workingDirectory)
+	if id == "" || workingDirectory == "" {
+		return Project{}, fmt.Errorf("select a Project and a working directory")
+	}
+	var out struct {
+		Project Project `json:"project"`
+	}
+	err := c.call(ctx, "directory/update", map[string]any{"projectId": id, "workingDirectory": workingDirectory}, &out)
+	return out.Project, err
+}
+
 // Opening the original Lead reads detail; it never creates a replacement Session or prompts a model.
 func (c Client) Open(ctx context.Context, id string) (string, error) {
 	var out struct {

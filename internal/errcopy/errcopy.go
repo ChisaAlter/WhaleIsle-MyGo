@@ -62,6 +62,19 @@ const (
 	CauseProjectMemoryNotFound
 	CauseProjectReferenceNotFound
 	CauseProjectBodyTooLarge
+	// Project directory/update failures are action-scoped Host refusals. Their
+	// copy names the next step rather than exposing plugin command wording.
+	CauseProjectDirectoryUpdateUnavailable
+	CauseProjectDirectoryNotReady
+	CauseProjectDirectoryMissing
+	CauseProjectDirectoryNotDirectory
+	CauseProjectDirectoryRefused
+	CauseProjectDirectoryRoot
+	CauseProjectDirectoryHome
+	CauseProjectDirectorySystemData
+	CauseProjectDirectoryAppData
+	CauseProjectDirectoryInUse
+	CauseProjectDirectoryBusy
 )
 
 const (
@@ -108,6 +121,18 @@ const (
 	keyProjectMemoryNotFound        = "errcopy.project_memory_not_found"
 	keyProjectReferenceNotFound     = "errcopy.project_reference_not_found"
 	keyProjectBodyTooLarge          = "errcopy.project_body_too_large"
+
+	keyProjectDirectoryUpdateUnavailable = "errcopy.project_directory_update_unavailable"
+	keyProjectDirectoryNotReady          = "errcopy.project_directory_not_ready"
+	keyProjectDirectoryMissing           = "errcopy.project_directory_missing"
+	keyProjectDirectoryNotDirectory      = "errcopy.project_directory_not_directory"
+	keyProjectDirectoryRefused           = "errcopy.project_directory_refused"
+	keyProjectDirectoryRoot              = "errcopy.project_directory_root"
+	keyProjectDirectoryHome              = "errcopy.project_directory_home"
+	keyProjectDirectorySystemData        = "errcopy.project_directory_system_data"
+	keyProjectDirectoryAppData           = "errcopy.project_directory_app_data"
+	keyProjectDirectoryInUse             = "errcopy.project_directory_in_use"
+	keyProjectDirectoryBusy              = "errcopy.project_directory_busy"
 )
 
 // causes is ordered: an earlier family claims a message that a later pattern
@@ -284,6 +309,39 @@ func init() {
 	i18n.Register(keyProjectBodyTooLarge,
 		"提交内容超出大小限制。",
 		"Request payload exceeds size limit.")
+	i18n.Register(keyProjectDirectoryUpdateUnavailable,
+		"当前 Host 还不能改写项目目录。",
+		"This Host cannot update a Project directory yet.")
+	i18n.Register(keyProjectDirectoryNotReady,
+		"请等待 Project 就绪后再更改目录。",
+		"Wait until this Project is ready before changing its directory.")
+	i18n.Register(keyProjectDirectoryMissing,
+		"找不到这个目录。请选择存在的项目文件夹。",
+		"This folder cannot be found. Choose an existing project folder.")
+	i18n.Register(keyProjectDirectoryNotDirectory,
+		"这个路径不是文件夹。请选择项目文件夹。",
+		"This path is not a folder. Choose a project folder.")
+	i18n.Register(keyProjectDirectoryRefused,
+		"此目录不能作为 Project 目录。请选择另一个文件夹。",
+		"This directory cannot host a Project. Choose another folder.")
+	i18n.Register(keyProjectDirectoryRoot,
+		"磁盘根目录不能作为 Project 目录，请选择具体的项目文件夹。",
+		"A drive root cannot be a Project folder. Choose a specific project folder.")
+	i18n.Register(keyProjectDirectoryHome,
+		"用户主目录不能作为 Project 目录，请选择其中具体的项目文件夹。",
+		"Your home folder cannot be a Project folder. Choose a specific project folder inside it.")
+	i18n.Register(keyProjectDirectorySystemData,
+		"系统配置目录（如 AppData、.config、.ssh）不能作为 Project 目录，请选择你的项目文件夹。",
+		"System configuration folders cannot be Project folders. Choose your project folder.")
+	i18n.Register(keyProjectDirectoryAppData,
+		"这是 鲸屿 MyGo 自己的数据目录，不能作为 Project 目录，请选择你的项目文件夹。",
+		"This is Whale Isle MyGo’s own data folder and cannot be a Project folder. Choose your project folder.")
+	i18n.Register(keyProjectDirectoryInUse,
+		"另一个 Project 已使用这个目录。请选择其他文件夹。",
+		"Another Project already uses this directory. Choose a different folder.")
+	i18n.Register(keyProjectDirectoryBusy,
+		"请先停止后台任务，再更改这个 Project 目录。",
+		"Stop background work before changing this Project directory.")
 	i18n.Register(keyNoCredential,
 		"未配置模型凭据。请在 设置 → 模型 里填写 API Key 后重试。",
 		"No model credentials are set. Add an API key in Settings → Models, then try again.")
@@ -337,6 +395,18 @@ var codeCauses = map[string]Cause{
 	"INVALID_JSON":       CauseUnknown,
 	"METHOD_NOT_ALLOWED": CauseUnknown,
 	"NOT_FOUND":          CauseUnknown,
+
+	"PROJECT_DIRECTORY_UPDATE_UNAVAILABLE": CauseProjectDirectoryUpdateUnavailable,
+	"PROJECT_DIRECTORY_NOT_READY":          CauseProjectDirectoryNotReady,
+	"DIRECTORY_NOT_DIRECTORY":              CauseProjectDirectoryNotDirectory,
+	"DIRECTORY_REFUSED":                    CauseProjectDirectoryRefused,
+	"DIRECTORY_ROOT":                       CauseProjectDirectoryRoot,
+	"DIRECTORY_HOME":                       CauseProjectDirectoryHome,
+	"DIRECTORY_SYSTEM_DATA":                CauseProjectDirectorySystemData,
+	"DIRECTORY_APP_DATA":                   CauseProjectDirectoryAppData,
+	"DIRECTORY_IN_USE":                     CauseProjectDirectoryInUse,
+	"DIRECTORY_BUSY":                       CauseProjectDirectoryBusy,
+	"DIRECTORY_MISSING":                    CauseProjectDirectoryMissing,
 }
 
 // failureCodeShape is the machine-code shape Hosts use for stable failures
@@ -700,6 +770,28 @@ func keyFor(cause Cause) string {
 		return keyProjectReferenceNotFound
 	case CauseProjectBodyTooLarge:
 		return keyProjectBodyTooLarge
+	case CauseProjectDirectoryUpdateUnavailable:
+		return keyProjectDirectoryUpdateUnavailable
+	case CauseProjectDirectoryNotReady:
+		return keyProjectDirectoryNotReady
+	case CauseProjectDirectoryMissing:
+		return keyProjectDirectoryMissing
+	case CauseProjectDirectoryNotDirectory:
+		return keyProjectDirectoryNotDirectory
+	case CauseProjectDirectoryRefused:
+		return keyProjectDirectoryRefused
+	case CauseProjectDirectoryRoot:
+		return keyProjectDirectoryRoot
+	case CauseProjectDirectoryHome:
+		return keyProjectDirectoryHome
+	case CauseProjectDirectorySystemData:
+		return keyProjectDirectorySystemData
+	case CauseProjectDirectoryAppData:
+		return keyProjectDirectoryAppData
+	case CauseProjectDirectoryInUse:
+		return keyProjectDirectoryInUse
+	case CauseProjectDirectoryBusy:
+		return keyProjectDirectoryBusy
 	default:
 		return keyUnknown
 	}
