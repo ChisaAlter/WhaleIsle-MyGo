@@ -25,6 +25,16 @@ type accountReturnState struct {
 }
 
 func (s *mainState) refreshAccountSession() {
+	s.mu.Lock()
+	usage := s.usage
+	s.mu.Unlock()
+	if usage == nil {
+		return
+	}
+	usage.RefreshAccountSession(context.Background())
+}
+
+func (s *mainState) refreshReturnedAccount() {
 	s.retryAccountAvatar()
 	s.mu.Lock()
 	usage, sessions := s.usage, s.sessions
@@ -37,12 +47,8 @@ func (s *mainState) refreshAccountSession() {
 		sid = sessions.SelectedSessionID()
 	}
 	// A new account epoch prevents a prior profile/wallet request from
-	// replacing this fresh read when it eventually completes.
+	// replacing this post-operation read when it eventually completes.
 	usage.Refresh(context.Background(), sid)
-}
-
-func (s *mainState) refreshReturnedAccount() {
-	s.refreshAccountSession()
 }
 
 func (s *mainState) openAccountTopUp(url string) {

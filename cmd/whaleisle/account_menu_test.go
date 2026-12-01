@@ -52,13 +52,18 @@ func TestSidebarAccountProjectionUsesRealSessionStatus(t *testing.T) {
 }
 
 func TestSidebarAccountMenuOpenRefreshesStaleSession(t *testing.T) {
-	var getStateCalls atomic.Int32
+	var (
+		getStateCalls    atomic.Int32
+		statsCalls       atomic.Int32
+		runningTaskCalls atomic.Int32
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		rpcID := body["rpcId"]
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/usage-stats/overview"):
+			statsCalls.Add(1)
 			writeAccountMenuTestRPC(w, rpcID, json.RawMessage(`{"days":[],"totals":{"input":0,"output":0,"total":0},"sessionCount":0,"byModel":[],"allTime":{"totals":{"input":0,"output":0,"total":0},"sessionCount":0,"byModel":[]},"topSessions":[],"updatedAt":0}`))
 		case strings.HasSuffix(r.URL.Path, "/api/account/getState"):
 			getStateCalls.Add(1)
@@ -72,6 +77,7 @@ func TestSidebarAccountMenuOpenRefreshesStaleSession(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/api/account/getBalance"):
 			writeAccountMenuTestRPC(w, rpcID, map[string]any{"status": "ready", "value": []any{}, "bonusWallets": []any{}})
 		case strings.HasSuffix(r.URL.Path, "/api/account/hasRunningAccountTasks"):
+			runningTaskCalls.Add(1)
 			writeAccountMenuTestRPC(w, rpcID, false)
 		default:
 			writeAccountMenuTestRPC(w, rpcID, map[string]any{})
@@ -91,17 +97,21 @@ func TestSidebarAccountMenuOpenRefreshesStaleSession(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if store.Snapshot().Value.AccountStatus == "credential-stored" {
+		v := store.Snapshot().Value
+		if v.AccountStatus == "credential-stored" && v.Name == "Ada" {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	got := store.Snapshot().Value
-	if got.AccountStatus != "credential-stored" {
-		t.Fatalf("menu-open refresh status=%q, want credential-stored", got.AccountStatus)
+	if got.AccountStatus != "credential-stored" || got.Name != "Ada" {
+		t.Fatalf("menu-open refresh state=%+v, want credential-stored with Ada", got)
 	}
 	if getStateCalls.Load() == 0 {
 		t.Fatal("menu-open refresh did not re-read account/getState")
+	}
+	if statsCalls.Load() != 0 || runningTaskCalls.Load() != 0 {
+		t.Fatalf("menu-open refresh fired unrelated RPCs: stats=%d tasks=%d", statsCalls.Load(), runningTaskCalls.Load())
 	}
 	if !usagestore.AccountSignedIn(got) {
 		t.Fatalf("refreshed snapshot is not signed in: %+v", got)
