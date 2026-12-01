@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo/internal/gpu"
+	"github.com/egoist/mygo/internal/gpu/d3d11/device"
 	"github.com/egoist/mygo/internal/gpu/gputest"
 	"github.com/egoist/mygo/internal/scene"
 )
@@ -204,5 +205,41 @@ func TestComposed(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.Release()
+	}
+}
+
+func TestRendererAdapterInfoMatchesDevice(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctor func(uintptr) (*Renderer, error)
+	}{
+		{"hwnd", New},
+		{"composed", NewComposed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			r, err := tc.ctor(hiddenWindow(t, 64, 64))
+			if err != nil {
+				t.Skip("no Direct3D 11:", err)
+			}
+			defer r.Release()
+			info := r.AdapterInfo()
+			if info.Source == "" {
+				t.Fatalf("empty AdapterInfo.Source: %+v", info)
+			}
+			if info.Software != r.Software() {
+				t.Fatalf("AdapterInfo.Software=%v != Renderer.Software()=%v", info.Software, r.Software())
+			}
+			described, ok := device.DescribeDevice(r.device)
+			if !ok {
+				t.Fatal("device.DescribeDevice failed")
+			}
+			if described.LUIDHigh != info.LUIDHigh || described.LUIDLow != info.LUIDLow {
+				t.Fatalf("renderer AdapterInfo LUID %#x:%#x != actual device LUID %#x:%#x",
+					uint32(info.LUIDHigh), info.LUIDLow, uint32(described.LUIDHigh), described.LUIDLow)
+			}
+			t.Logf("%s renderer adapter: %s", tc.name, info)
+		})
 	}
 }

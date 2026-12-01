@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -137,7 +138,191 @@ var (
 	iidICoreWebView2_4                           = guid("20d02d59-6df2-42dc-bd06-f98a694b1302")
 	iidICoreWebView2_13                          = guid("f75f09a8-667e-4983-88d6-c8773f315e84")
 	iidICoreWebView2Profile2                     = guid("fa740d4b-5eae-4344-a8ad-74be31925397")
+	iidICoreWebView2EnvironmentOptions           = guid("2fde08a8-1e9a-4766-8c05-95a9ceb9d1c5")
 )
+
+const (
+	ePointer = 0x80004003
+
+	// webView2TargetCompatibleVersion is the minimum Evergreen WebView2 Runtime
+	// version (first GA release). CreateWebViewEnvironmentWithOptionsInternal
+	// rejects an options object whose TargetCompatibleBrowserVersion is empty
+	// with E_INVALIDARG, while requiring installedVersion >= targetVersion.
+	webView2TargetCompatibleVersion = "86.0.616.0"
+
+	// webView2HighPerfGPUArg requests Chromium/Edge WebView2's GPU process to
+	// select the high-performance hardware adapter on dual-GPU Windows laptops.
+	// Applied lazily only when a WebView2 environment is explicitly created.
+	webView2HighPerfGPUArg = "--force-high-performance-gpu"
+)
+
+// envOptions implements Microsoft's ICoreWebView2EnvironmentOptions COM
+// interface (WebView2.h, IID 2fde08a8-1e9a-4766-8c05-95a9ceb9d1c5) so on-demand
+// WebView2 environments receive explicit AdditionalBrowserArguments without
+// relying on global OS registry or process environment overrides.
+type envOptions struct {
+	vtbl          *[11]uintptr
+	refs          int32
+	args          string
+	lang          string
+	targetVersion string
+	allowSSO      bool
+}
+
+var (
+	envOptionsOnce sync.Once
+	envOptionsVtbl [11]uintptr
+	envOptionsMu   sync.Mutex
+	envOptionsMap  = map[uintptr]*envOptions{}
+)
+
+func coTaskMemWstr(s string) (uintptr, uintptr) {
+	if s == "" {
+		return 0, sOK
+	}
+	u, err := syscall.UTF16FromString(s)
+	if err != nil {
+		return 0, eFail
+	}
+	mem, _, _ := procCoTaskMemAlloc.Call(uintptr(len(u)) * 2)
+	if mem == 0 {
+		return 0, eOutOfMemory
+	}
+	copy(unsafe.Slice((*uint16)(native(mem)), len(u)), u)
+	return mem, sOK
+}
+
+func initEnvOptionsVtbl() {
+	envOptionsOnce.Do(func() {
+		getStr := func(this, out uintptr, pick func(*envOptions) string) uintptr {
+			if out == 0 {
+				return ePointer
+			}
+			envOptionsMu.Lock()
+			o := envOptionsMap[this]
+			var s string
+			if o != nil {
+				s = pick(o)
+			}
+			envOptionsMu.Unlock()
+			mem, hr := coTaskMemWstr(s)
+			*(*uintptr)(native(out)) = mem
+			return hr
+		}
+		putStr := func(this, val uintptr, set func(*envOptions, string)) uintptr {
+			s := wstr(val)
+			envOptionsMu.Lock()
+			if o := envOptionsMap[this]; o != nil {
+				set(o, s)
+			}
+			envOptionsMu.Unlock()
+			return sOK
+		}
+		envOptionsVtbl = [11]uintptr{
+			// [0] QueryInterface
+			syscall.NewCallback(func(this, riid, out uintptr) uintptr {
+				if out == 0 {
+					return ePointer
+				}
+				if riid == 0 {
+					*(*uintptr)(native(out)) = 0
+					return ePointer
+				}
+				iid := *(*GUID)(native(riid))
+				if iid != iidIUnknown && iid != iidICoreWebView2EnvironmentOptions {
+					*(*uintptr)(native(out)) = 0
+					return eNoInterface
+				}
+				*(*uintptr)(native(out)) = this
+				envOptionsRef(this, 1)
+				return sOK
+			}),
+			// [1] AddRef
+			syscall.NewCallback(func(this uintptr) uintptr { return uintptr(envOptionsRef(this, 1)) }),
+			// [2] Release
+			syscall.NewCallback(func(this uintptr) uintptr { return uintptr(envOptionsRef(this, -1)) }),
+			// [3] get_AdditionalBrowserArguments
+			syscall.NewCallback(func(this, out uintptr) uintptr {
+				return getStr(this, out, func(o *envOptions) string { return o.args })
+			}),
+			// [4] put_AdditionalBrowserArguments
+			syscall.NewCallback(func(this, val uintptr) uintptr {
+				return putStr(this, val, func(o *envOptions, s string) { o.args = s })
+			}),
+			// [5] get_Language
+			syscall.NewCallback(func(this, out uintptr) uintptr {
+				return getStr(this, out, func(o *envOptions) string { return o.lang })
+			}),
+			// [6] put_Language
+			syscall.NewCallback(func(this, val uintptr) uintptr {
+				return putStr(this, val, func(o *envOptions, s string) { o.lang = s })
+			}),
+			// [7] get_TargetCompatibleBrowserVersion
+			syscall.NewCallback(func(this, out uintptr) uintptr {
+				return getStr(this, out, func(o *envOptions) string { return o.targetVersion })
+			}),
+			// [8] put_TargetCompatibleBrowserVersion
+			syscall.NewCallback(func(this, val uintptr) uintptr {
+				return putStr(this, val, func(o *envOptions, s string) { o.targetVersion = s })
+			}),
+			// [9] get_AllowSingleSignOnUsingOSPrimaryAccount
+			syscall.NewCallback(func(this, out uintptr) uintptr {
+				if out == 0 {
+					return ePointer
+				}
+				envOptionsMu.Lock()
+				o := envOptionsMap[this]
+				var allow int32
+				if o != nil && o.allowSSO {
+					allow = 1
+				}
+				envOptionsMu.Unlock()
+				*(*int32)(native(out)) = allow
+				return sOK
+			}),
+			// [10] put_AllowSingleSignOnUsingOSPrimaryAccount
+			syscall.NewCallback(func(this, val uintptr) uintptr {
+				envOptionsMu.Lock()
+				if o := envOptionsMap[this]; o != nil {
+					o.allowSSO = val != 0
+				}
+				envOptionsMu.Unlock()
+				return sOK
+			}),
+		}
+	})
+}
+
+func envOptionsRef(this uintptr, delta int32) int32 {
+	envOptionsMu.Lock()
+	defer envOptionsMu.Unlock()
+	o := envOptionsMap[this]
+	if o == nil {
+		return 0
+	}
+	o.refs += delta
+	if o.refs <= 0 {
+		delete(envOptionsMap, this)
+		return 0
+	}
+	return o.refs
+}
+
+func newEnvOptions(args string) uintptr {
+	initEnvOptionsVtbl()
+	o := &envOptions{vtbl: &envOptionsVtbl, refs: 1, args: args, targetVersion: webView2TargetCompatibleVersion}
+	p := uintptr(unsafe.Pointer(o))
+	envOptionsMu.Lock()
+	envOptionsMap[p] = o
+	envOptionsMu.Unlock()
+	return p
+}
+
+func withEnvOptions(args string, call func(opts uintptr) uintptr) uintptr {
+	opts := newEnvOptions(args)
+	defer release(opts)
+	return call(opts)
+}
 
 // The WebView2 Runtime channels, most stable first.
 var webView2Channels = []string{
@@ -176,9 +361,11 @@ func createEnvironment(userData string, done func(env uintptr, err error)) error
 		if _, err := os.Stat(loader); err == nil {
 			proc := syscall.NewLazyDLL(loader).NewProc("CreateCoreWebView2EnvironmentWithOptions")
 			if proc.Find() == nil {
-				hr := withHandler(completed, func(h uintptr) uintptr {
-					r, _, _ := proc.Call(0, uintptr(unsafe.Pointer(dataDir)), 0, h)
-					return r
+				hr := withEnvOptions(webView2HighPerfGPUArg, func(opts uintptr) uintptr {
+					return withHandler(completed, func(h uintptr) uintptr {
+						r, _, _ := proc.Call(0, uintptr(unsafe.Pointer(dataDir)), opts, h)
+						return r
+					})
 				})
 				if failed(hr) {
 					return hresultError("CreateCoreWebView2EnvironmentWithOptions", hr)
@@ -205,9 +392,11 @@ func createEnvironment(userData string, done func(env uintptr, err error)) error
 	if err := proc.Find(); err != nil {
 		return fmt.Errorf("mygo: unsupported WebView2 Runtime at %s: %w", client, err)
 	}
-	hr := withHandler(completed, func(h uintptr) uintptr {
-		r, _, _ := proc.Call(1, runtimeType, uintptr(unsafe.Pointer(dataDir)), 0, h)
-		return r
+	hr := withEnvOptions(webView2HighPerfGPUArg, func(opts uintptr) uintptr {
+		return withHandler(completed, func(h uintptr) uintptr {
+			r, _, _ := proc.Call(1, runtimeType, uintptr(unsafe.Pointer(dataDir)), opts, h)
+			return r
+		})
 	})
 	if failed(hr) {
 		return hresultError("creating the WebView2 environment", hr)
