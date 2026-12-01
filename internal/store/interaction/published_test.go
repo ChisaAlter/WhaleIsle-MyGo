@@ -1,10 +1,12 @@
 package interaction
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
@@ -178,5 +180,149 @@ func TestInteractionDraftMutationsPublishVersionAndNotify(t *testing.T) {
 	s.SyncQuestionHistory("A", []json.RawMessage{historyCall, historyResult}, nil, nil, 0, 0)
 	if s.Snapshot() != afterHist {
 		t.Fatal("steady-frame identical SyncQuestionHistory published a redundant version")
+	}
+}
+
+func TestSnapshotForAgentCachesPerRevisionAndOverlaysLiveWait(t *testing.T) {
+	s := New()
+	s.mu.Lock()
+	s.pending = []Pending{{AgentID: "A", EventID: "q1", CallID: "call-1", Event: EventUserQuestions}}
+	s.waiters["q1"] = make(chan dsh.EventResultOutcome, 1)
+	s.questionDrafts["q1"] = newDraftSession(userQuestionsRequest{
+		CallID: "call-1",
+		Questions: []userQuestionItem{
+			{
+				ID:       "first",
+				Question: "Pick an option",
+				Options: []userQuestionOption{
+					{Label: "Alpha (Recommended)", Description: "Default choice"},
+					{Label: "Beta", Description: "Other choice"},
+				},
+			},
+		},
+	})
+	s.bumpDraftRevLocked()
+	s.unlockPublish()
+
+	// PendingStatuses comes from the published snapshot with zero allocations.
+	if got := s.PendingStatuses(); got["A"] != "question" {
+		t.Fatalf("PendingStatuses = %v, want A=question", got)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _ = s.PendingStatuses() }); allocs != 0 {
+		t.Fatalf("PendingStatuses allocated %g per run, want 0", allocs)
+	}
+
+	// First SnapshotForAgent materializes the projection once; steady-frame
+	// reads hit the per-revision cache without rebuilding.
+	first := s.SnapshotForAgent("A")
+	if builds := s.AgentProjectionBuilds(); builds != 1 {
+		t.Fatalf("initial builds = %d, want 1", builds)
+	}
+	card := first.QuestionCards["q1"]
+	if len(card.Rows) != 1 || len(card.Rows[0].Recommended) != 2 || !card.Rows[0].Recommended[0] || card.Rows[0].Recommended[1] {
+		t.Fatalf("precomputed static rows mismatch: %+v", card.Rows)
+	}
+	for range 10 {
+		again := s.SnapshotForAgent("A")
+		if again.QuestionCards["q1"].Rows[0].Selected[0] != "Alpha (Recommended)" {
+			t.Fatalf("cached selection mismatch: %+v", again.QuestionCards["q1"].Rows[0])
+		}
+	}
+	if builds := s.AgentProjectionBuilds(); builds != 1 {
+		t.Fatalf("steady-frame SnapshotForAgent rebuilt projection: builds=%d, want 1", builds)
+	}
+
+	// Mutating draft state advances the revision and rebuilds exactly once.
+	s.SetQuestionSingleSelect("q1", "first", "Beta")
+	updated := s.SnapshotForAgent("A")
+	if updated.QuestionCards["q1"].Rows[0].Selected[0] != "Beta" {
+		t.Fatalf("updated selection = %+v, want Beta", updated.QuestionCards["q1"].Rows[0].Selected)
+	}
+	for range 10 {
+		_ = s.SnapshotForAgent("A")
+	}
+	if builds := s.AgentProjectionBuilds(); builds != 2 {
+		t.Fatalf("post-mutation builds = %d, want 2", builds)
+	}
+
+	// An active countdown on an unedited card overlays only live wait time while
+	// still hitting the cached per-revision projection (no extra rebuilds).
+	s.mu.Lock()
+	s.pending = append(s.pending, Pending{AgentID: "A", EventID: "q2", CallID: "call-2", Event: EventUserQuestions})
+	s.waiters["q2"] = make(chan dsh.EventResultOutcome, 1)
+	s.questionDrafts["q2"] = newDraftSession(userQuestionsRequest{
+		CallID:    "call-2",
+		Questions: []userQuestionItem{{ID: "second", Question: "Timed", Options: []userQuestionOption{{Label: "Yes"}}}},
+	})
+	s.bumpDraftRevLocked()
+	s.unlockPublish()
+
+	waitCtx, cancelWait := context.WithCancel(context.Background())
+	defer cancelWait()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.runQuestionWait(waitCtx, "A", "call-2", "q2", 3*time.Second)
+	}()
+	awaitQuestionFixture(t, func() bool {
+		w := s.SnapshotForAgent("A").QuestionCards["q2"].Wait
+		return w != nil && w.Running
+	})
+	buildsWithWait := s.AgentProjectionBuilds()
+	w1 := s.SnapshotForAgent("A").QuestionCards["q2"].Wait
+	time.Sleep(25 * time.Millisecond)
+	w2 := s.SnapshotForAgent("A").QuestionCards["q2"].Wait
+	if w1 == nil || w2 == nil || w2.RemainingMs >= w1.RemainingMs {
+		t.Fatalf("live wait clock did not advance across cached reads: w1=%+v w2=%+v", w1, w2)
+	}
+	if got := s.AgentProjectionBuilds(); got != buildsWithWait {
+		t.Fatalf("live wait overlay caused full projection rebuild: %d -> %d", buildsWithWait, got)
+	}
+	cancelWait()
+	<-done
+}
+
+func TestSyncProjectedQuestionsDeduplicatesSteadyFrameParses(t *testing.T) {
+	s := New()
+	s.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture, 10, 10)
+	if parses := s.ProjectedQuestionParses(); parses != 2 {
+		t.Fatalf("initial parses = %d, want 2", parses)
+	}
+	stableVer := s.Snapshot()
+	for range 20 {
+		s.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture, 10, 10)
+	}
+	if parses := s.ProjectedQuestionParses(); parses != 2 {
+		t.Fatalf("steady-frame identical sync re-parsed JSON: parses=%d, want 2", parses)
+	}
+	if s.Snapshot() != stableVer {
+		t.Fatal("steady-frame identical SyncProjectedQuestions published a new version")
+	}
+
+	// Identical payload at a strictly newer sequence must advance the watermark
+	// and reconcile (unblocking discarded submissions) without re-parsing JSON.
+	s.mu.Lock()
+	s.questionAgentLocked("A").submitted["call-1"] = submittedQuestion{asOfSeq: 10}
+	s.reconcileProjectedQuestionsLocked("A")
+	s.unlockPublish()
+	if len(s.SnapshotForAgent("A").Pending) != 0 {
+		t.Fatal("submitted fence did not suppress card before reconnect")
+	}
+	s.SyncProjectedQuestions("A", continuedFixture, emptyInboxFixture, 20, 20)
+	if parses := s.ProjectedQuestionParses(); parses != 2 {
+		t.Fatalf("identical payload at newer seq re-parsed JSON: parses=%d, want 2", parses)
+	}
+	if len(s.SnapshotForAgent("A").Pending) != 1 {
+		t.Fatal("newer seq with identical payload did not reconcile discarded submission")
+	}
+
+	// Changing only questions parses only questions (not unchanged inbox).
+	settled := json.RawMessage(`{"active":[],"settled":[{"callId":"call-1"}]}`)
+	s.SyncProjectedQuestions("A", settled, emptyInboxFixture, 21, 21)
+	if parses := s.ProjectedQuestionParses(); parses != 3 {
+		t.Fatalf("changed questions with unchanged inbox parsed %d times, want 3", parses)
+	}
+	if len(s.SnapshotForAgent("A").Pending) != 0 {
+		t.Fatal("settled projection did not remove card")
 	}
 }

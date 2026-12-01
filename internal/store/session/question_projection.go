@@ -17,7 +17,14 @@ type QuestionProjectionState struct {
 	// Queue observations survive coalesced control frames, but are retained
 	// only while that call is active or currently queued on this Host.
 	QueueSeen map[string]uint64
+	// key identifies the exact stored projection revision sampled into this
+	// snapshot (token identity preserves reflect.DeepEqual on equal payloads).
+	key ProjectionKey
 }
+
+// Key returns the snapshot-cohesive projection identity sampled atomically with
+// Questions, Inbox, QuestionsSeq, InboxSeq, and QueueSeen.
+func (p QuestionProjectionState) Key() ProjectionKey { return p.key }
 
 // This clock contains no Host data. Unique process-local ordinals let a child
 // pane merge observations from its own follow and its root's control reader.
@@ -155,9 +162,11 @@ func (s *Store) applyQuestionFaceLocked(id, key string, raw json.RawMessage, seq
 		}
 		if p.Questions != nil && bytes.Equal(p.Questions, raw) {
 			// The Host re-sends the same face with a newer as-of sequence on
-			// every list refresh: record the sequence, change nothing visible.
+			// every list refresh: record the sequence and advance this entry's
+			// cohesive key without invalidating the view or sidebar badge cache.
 			if seq != p.QuestionsSeq {
 				p.QuestionsSeq = seq
+				p.key = ProjectionKey{token: new(projectionToken)}
 				s.questionProjections[id] = p
 			}
 			return
@@ -170,6 +179,7 @@ func (s *Store) applyQuestionFaceLocked(id, key string, raw json.RawMessage, seq
 		if p.Inbox != nil && bytes.Equal(p.Inbox, raw) {
 			if seq != p.InboxSeq {
 				p.InboxSeq = seq
+				p.key = ProjectionKey{token: new(projectionToken)}
 				s.questionProjections[id] = p
 			}
 			return
@@ -187,7 +197,9 @@ func (s *Store) applyQuestionFaceLocked(id, key string, raw json.RawMessage, seq
 		}
 	}
 	p.pruneQueueSeen()
+	p.key = ProjectionKey{token: new(projectionToken)}
 	s.questionProjections[id] = p
+	s.questionProjectionRev.Add(1)
 	s.invalidateViewLocked()
 }
 

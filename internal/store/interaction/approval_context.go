@@ -109,14 +109,17 @@ func (s *Store) SyncApprovalCalls(agentID string, events []json.RawMessage) {
 		return
 	}
 	s.mu.Lock()
-	defer s.unlockPublish()
-	wanted := map[string]bool{}
+	var wanted map[string]bool
 	for _, p := range s.pending {
 		if p.AgentID == agentID && p.Event == EventApproval && !p.approvalRequester && !p.approvalResolved && p.approvalCallID != "" {
+			if wanted == nil {
+				wanted = make(map[string]bool)
+			}
 			wanted[p.approvalCallID] = true
 		}
 	}
 	if len(wanted) == 0 {
+		s.mu.Unlock()
 		return
 	}
 	calls := map[string]string{}
@@ -150,6 +153,7 @@ func (s *Store) SyncApprovalCalls(agentID string, events []json.RawMessage) {
 			calls[id] = args
 		}
 	}
+	updated := false
 	for i := range s.pending {
 		p := &s.pending[i]
 		if p.AgentID != agentID || p.Event != EventApproval || p.approvalRequester || p.approvalResolved {
@@ -157,6 +161,12 @@ func (s *Store) SyncApprovalCalls(agentID string, events []json.RawMessage) {
 		}
 		if args, ok := calls[p.approvalCallID]; ok {
 			p.Args, p.approvalResolved = args, true
+			updated = true
 		}
 	}
+	if updated {
+		s.unlockPublish()
+		return
+	}
+	s.mu.Unlock()
 }

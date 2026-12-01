@@ -23,22 +23,31 @@ func preferPending(statuses map[string]string, id, status string) {
 }
 
 // PendingStatuses is passive presentation only. Resolved approvals and already
-// submitted cards do not advertise another required decision.
+// submitted cards do not advertise another required decision. The returned map
+// comes from the published immutable snapshot and must not be mutated by callers.
 func (s *Store) PendingStatuses() map[string]string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := map[string]string{}
+	return s.Snapshot().Value.pendingStatuses
+}
+
+func (s *Store) pendingStatusesLocked() map[string]string {
+	var out map[string]string
 	for _, p := range s.pending {
-		if p.Sending || p.approvalResolved {
+		if p.Sending || p.approvalResolved || p.AgentID == "" {
 			continue
 		}
 		switch p.Event {
 		case EventApproval:
+			if out == nil {
+				out = make(map[string]string)
+			}
 			preferPending(out, p.AgentID, "approval")
 		case EventUserQuestions:
 			kind := "question"
-			if d := s.questionDrafts[p.EventID]; d != nil && planReviewOf(d.req.Questions) != nil {
+			if d := s.questionDrafts[p.EventID]; d != nil && d.resolvedPlanReview() != nil {
 				kind = "plan-review"
+			}
+			if out == nil {
+				out = make(map[string]string)
 			}
 			preferPending(out, p.AgentID, kind)
 		}
@@ -143,22 +152,34 @@ func projectedPendingStatus(questions, inbox json.RawMessage, ignored map[string
 
 func (s *Store) ProjectedSidebarStatus(agentID string, questions, inbox json.RawMessage) string {
 	s.mu.Lock()
-	ignored := map[string]bool{}
+	var ignored map[string]bool
 	if p := s.questionRecovery.agents[agentID]; p != nil {
 		for id, answered := range p.answered {
 			if answered {
+				if ignored == nil {
+					ignored = make(map[string]bool)
+				}
 				ignored[id] = true
 			}
 		}
 		for id := range p.submitted {
+			if ignored == nil {
+				ignored = make(map[string]bool)
+			}
 			ignored[id] = true
 		}
 	}
 	for _, p := range s.pending {
 		if p.AgentID == agentID && p.Sending && p.CallID != "" {
+			if ignored == nil {
+				ignored = make(map[string]bool)
+			}
 			ignored[p.CallID] = true
 		}
 	}
 	s.mu.Unlock()
+	if len(ignored) == 0 {
+		return ProjectedPendingStatus(questions, inbox)
+	}
 	return projectedPendingStatus(questions, inbox, ignored)
 }

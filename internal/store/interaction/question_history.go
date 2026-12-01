@@ -20,6 +20,12 @@ type questionHistoryState struct {
 	entries         []QuestionHistoryView
 	selected        string
 	settled, queued map[string][]userQuestionsAnswerItem
+	settledRaw      json.RawMessage
+	settledSeq      float64
+	settledReady    bool
+	queuedRaw       json.RawMessage
+	queuedSeq       float64
+	queuedReady     bool
 }
 
 // HideQuestion withdraws only the editor. Its waiter, countdown and draft survive.
@@ -99,7 +105,6 @@ func (s *Store) SyncQuestionHistory(agentID string, events []json.RawMessage, qu
 		return
 	}
 	s.mu.Lock()
-	defer s.unlockPublish()
 	if s.questionHistory == nil {
 		s.questionHistory = map[string]*questionHistoryState{}
 	}
@@ -109,7 +114,7 @@ func (s *Store) SyncQuestionHistory(agentID string, events []json.RawMessage, qu
 		s.questionHistory[agentID] = h
 	}
 	p := s.questionRecovery.agents[agentID]
-	if p != nil && p.questionsReady && p.questionsSeq == qseq {
+	if p != nil && p.questionsReady && p.questionsSeq == qseq && (!h.settledReady || h.settledSeq != qseq || !bytes.Equal(h.settledRaw, questions)) {
 		var v struct {
 			Active  []json.RawMessage `json:"active"`
 			Settled []struct {
@@ -124,9 +129,12 @@ func (s *Store) SyncQuestionHistory(agentID string, events []json.RawMessage, qu
 					h.settled[r.CallID] = a
 				}
 			}
+			h.settledRaw = append(h.settledRaw[:0], questions...)
+			h.settledSeq = qseq
+			h.settledReady = true
 		}
 	}
-	if p != nil && p.inboxReady && p.inboxSeq == iseq {
+	if p != nil && p.inboxReady && p.inboxSeq == iseq && (!h.queuedReady || h.queuedSeq != iseq || !bytes.Equal(h.queuedRaw, inbox)) {
 		var lanes map[string][]struct {
 			Source  struct{ Kind, CallID string } `json:"source"`
 			Content []struct{ Type, Text string } `json:"content"`
@@ -149,6 +157,9 @@ func (s *Store) SyncQuestionHistory(agentID string, events []json.RawMessage, qu
 					}
 				}
 			}
+			h.queuedRaw = append(h.queuedRaw[:0], inbox...)
+			h.queuedSeq = iseq
+			h.queuedReady = true
 		}
 	}
 	calls := map[string][]userQuestionItem{}
@@ -288,7 +299,10 @@ func (s *Store) SyncQuestionHistory(agentID string, events []json.RawMessage, qu
 	if !questionHistoryViewsEqual(h.entries, nextEntries) {
 		h.entries = nextEntries
 		s.bumpDraftRevLocked()
+		s.unlockPublish()
+		return
 	}
+	s.mu.Unlock()
 }
 
 func questionHistoryViewsEqual(a, b []QuestionHistoryView) bool {

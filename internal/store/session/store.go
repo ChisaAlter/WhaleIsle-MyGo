@@ -388,6 +388,8 @@ type Store struct {
 	viewRev                       uint64
 	projectionToken               *projectionToken
 	projectionTokenRev            uint64
+	projRevRing                   [64]projRevEntry
+	projRevHead                   uint64
 	historyProjectionToken        *projectionToken
 	durableHistoryProjectionToken *projectionToken
 	rosterProjectionToken         *projectionToken
@@ -438,6 +440,7 @@ type Store struct {
 	workspaceOrder                []string
 	workspaceFollowGeneration     uint64
 	questionProjections           map[string]QuestionProjectionState
+	questionProjectionRev         atomic.Uint64
 	permissionRisk                *permissionRiskOperation
 	permissionRiskToken           uint64
 	assistantStream               assistantStreamState
@@ -585,6 +588,25 @@ func New() *Store {
 	return &Store{promptMode: PromptModeQueue}
 }
 
+// Changed returns a channel that closes when the store publishes a new view
+// revision (including history, roster, projection, and stream updates).
+func (s *Store) Changed() <-chan struct{} {
+	s.mu.Lock()
+	if s.viewChanged == nil {
+		s.viewChanged = make(chan struct{})
+	}
+	ch := s.viewChanged
+	s.mu.Unlock()
+	return ch
+}
+
+// QuestionProjectionRevision returns a monotonic revision incremented whenever
+// any session's userQuestions or inbox payload changes (used for passive
+// sidebar pending badges, never for stamping a separate ViewState snapshot).
+func (s *Store) QuestionProjectionRevision() uint64 {
+	return s.questionProjectionRev.Load()
+}
+
 // Attach binds a dsh client and an optional UI refresh hook.
 func (s *Store) Attach(client *dsh.Client, notify func()) {
 	s.mu.Lock()
@@ -609,6 +631,7 @@ func (s *Store) Attach(client *dsh.Client, notify func()) {
 		s.invalidateRenameLocked()
 		s.invalidateSessionFeedbackLocked()
 		s.questionProjections = nil
+		s.questionProjectionRev.Add(1)
 		s.permissionOptions = nil
 		s.resetModelCatalogLocked()
 		s.agentPresetOptions = nil
@@ -819,6 +842,7 @@ func (s *Store) Detach() {
 	s.setAgentPresetsErrLocked(nil)
 	s.agentPresetsLoaded, s.agentPresetsLoading = false, false
 	s.questionProjections = nil
+	s.questionProjectionRev.Add(1)
 	s.invalidateArchiveLocked()
 	s.invalidateCommandsLocked()
 	s.resetWorkspaceLocked()

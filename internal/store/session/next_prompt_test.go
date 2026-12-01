@@ -247,3 +247,233 @@ func TestNextPromptCompletedSeqMemoInvalidatesOnSessionSwitchTailChangeAndClear(
 	}
 	s.mu.Unlock()
 }
+
+func TestNextPromptEventDrivenLoopDecouplesDrawPathFromRPC(t *testing.T) {
+	s := New()
+	s.selectedID = "a"
+	s.historyReady = true
+	s.items = []Item{{SessionID: "a"}, {SessionID: "b"}}
+	s.messages = []Message{
+		{ID: "m1", EventType: "user/message", Seq: 1},
+		{ID: "m2", EventType: "turn/end", Seq: 2},
+	}
+	var calls atomic.Int32
+	s.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-loop.invalid"}, HTTP: &http.Client{Transport: composerRegressionTransport(func(r *http.Request) (*http.Response, error) {
+		n := calls.Add(1)
+		return composerRegressionReply(r, map[string]any{"turn": 1, "seq": n, "text": fmt.Sprintf("loop-%d", n)})
+	})}}
+
+	// Draw-path reads (NextPromptSnapshot) allocate nothing and never launch RPCs.
+	if got := s.NextPromptSnapshot(); got.Text != "" || calls.Load() != 0 {
+		t.Fatalf("unexpected initial snapshot=%+v calls=%d", got, calls.Load())
+	}
+	if allocs := testing.AllocsPerRun(100, func() { _ = s.NextPromptSnapshot() }); allocs != 0 {
+		t.Fatalf("NextPromptSnapshot allocated %g per run, want 0", allocs)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		s.RunNextPromptLoop(ctx)
+	}()
+
+	awaitSuggestion := func(want string) NextPromptSuggestion {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if got := s.NextPromptSnapshot(); got.Text == want {
+				return got
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("NextPromptSnapshot did not reach %q (got=%+v calls=%d)", want, s.NextPromptSnapshot(), calls.Load())
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+
+	// Steady eligibility edges trigger exactly one RPC from the background loop.
+	for range 50 {
+		s.SetNextPromptEligible(true)
+	}
+	first := awaitSuggestion("loop-1")
+	if first.SessionID != "a" || calls.Load() != 1 {
+		t.Fatalf("first loop suggestion=%+v calls=%d", first, calls.Load())
+	}
+	for range 50 {
+		s.SetNextPromptEligible(true)
+		if got := s.NextPromptSnapshot(); got != first {
+			t.Fatalf("steady frame snapshot drifted: got=%+v want=%+v", got, first)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("steady-frame eligibility checks launched extra RPCs: calls=%d", calls.Load())
+	}
+
+	// Becoming ineligible clears the published snapshot immediately.
+	s.SetNextPromptEligible(false)
+	if got := s.NextPromptSnapshot(); got.Text != "" {
+		t.Fatalf("ineligible surface kept stale snapshot: %+v", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for s.nextPrompt.hasRequest.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("RunNextPromptLoop did not cancel in-flight request after SetNextPromptEligible(false)")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	// Re-enabling fetches a fresh suggestion; subsequent store-side transcript
+	// updates wake the loop via Changed() without another UI eligibility edge.
+	s.SetNextPromptEligible(true)
+	_ = awaitSuggestion("loop-2")
+	s.mu.Lock()
+	s.messages = append(s.messages, Message{ID: "m3", EventType: "turn/end", Seq: 7})
+	s.markHistoryDirtyLocked()
+	s.mu.Unlock()
+	_ = awaitSuggestion("loop-3")
+	if calls.Load() != 3 {
+		t.Fatalf("expected 3 total RPCs, got %d", calls.Load())
+	}
+
+	cancel()
+	select {
+	case <-loopDone:
+	case <-time.After(time.Second):
+		t.Fatal("RunNextPromptLoop did not exit on context cancellation")
+	}
+	if s.nextPrompt.hasRequest.Load() || s.NextPromptSnapshot().Text != "" {
+		t.Fatalf("RunNextPromptLoop left request active after exit: hasReq=%v snap=%+v", s.nextPrompt.hasRequest.Load(), s.NextPromptSnapshot())
+	}
+}
+
+func TestNextPromptLoopGenerationIsolationAndIneligibleRace(t *testing.T) {
+	// 1. Cross-generation reconnect on the same *Store: cancelling ctx1 and
+	// immediately starting ctx2 must not let ctx1's deferred cleanup cancel or
+	// clear ctx2's active request or published suggestion.
+	s := New()
+	s.selectedID = "a"
+	s.historyReady = true
+	s.items = []Item{{SessionID: "a"}}
+	s.messages = []Message{{ID: "m1", EventType: "turn/end", Seq: 1}}
+
+	var calls atomic.Int32
+	gen2Started := make(chan struct{})
+	gen2Release := make(chan struct{})
+	s.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-gen.invalid"}, HTTP: &http.Client{Transport: composerRegressionTransport(func(r *http.Request) (*http.Response, error) {
+		n := calls.Add(1)
+		if n == 2 {
+			close(gen2Started)
+			<-gen2Release
+		}
+		return composerRegressionReply(r, map[string]any{"turn": 1, "seq": n, "text": fmt.Sprintf("gen-%d", n)})
+	})}}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		s.RunNextPromptLoop(ctx1)
+	}()
+
+	s.SetNextPromptEligible(true)
+	deadline := time.Now().Add(2 * time.Second)
+	for s.NextPromptSnapshot().Text != "gen-1" {
+		if time.Now().After(deadline) {
+			t.Fatalf("gen-1 suggestion did not arrive: %+v", s.NextPromptSnapshot())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	// Simulate syncDialogue Host replacement: attach new client (reusing same
+	// *Store), cancel ctx1, and immediately start ctx2.
+	newClient := &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-gen2.invalid"}, HTTP: s.client.HTTP}
+	s.mu.Lock()
+	s.client = newClient
+	s.clearNextPromptLocked()
+	s.mu.Unlock()
+
+	cancel1()
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		s.RunNextPromptLoop(ctx2)
+	}()
+
+	select {
+	case <-gen2Started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gen-2 request did not start")
+	}
+	// Wait for gen-1 loop (including its defer) to finish completely while gen-2
+	// is still in flight; gen-1 must NOT cancel gen-2's request.
+	select {
+	case <-done1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gen-1 loop did not exit")
+	}
+	close(gen2Release)
+
+	deadline = time.Now().Add(2 * time.Second)
+	for s.NextPromptSnapshot().Text != "gen-2" {
+		if time.Now().After(deadline) {
+			t.Fatalf("gen-2 suggestion lost after gen-1 exit: snap=%+v hasReq=%v calls=%d",
+				s.NextPromptSnapshot(), s.nextPrompt.hasRequest.Load(), calls.Load())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel2()
+	select {
+	case <-done2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gen-2 loop did not exit")
+	}
+
+	// 2. Async RPC completion after SetNextPromptEligible(false) must never
+	// re-publish a stale suggestion into NextPromptSnapshot().
+	s2 := &Store{} // Also exercises zero-value Store (lazy wakeOnce, race-free).
+	s2.selectedID = "a"
+	s2.historyReady = true
+	s2.items = []Item{{SessionID: "a"}}
+	s2.messages = []Message{{ID: "m1", EventType: "turn/end", Seq: 1}}
+	rpcInFlight := make(chan struct{})
+	rpcRelease := make(chan struct{})
+	rpcDone := make(chan struct{})
+	s2.client = &dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://next-prompt-ineligible.invalid"}, HTTP: &http.Client{Transport: composerRegressionTransport(func(r *http.Request) (*http.Response, error) {
+		close(rpcInFlight)
+		<-rpcRelease
+		defer close(rpcDone)
+		return composerRegressionReply(r, map[string]any{"turn": 1, "seq": 1, "text": "stale-after-ineligible"})
+	})}}
+	// Start direct SyncNextPrompt (no background loop consuming wake yet) so the
+	// RPC finishes after SetNextPromptEligible(false) without ctx cancellation.
+	s2.SyncNextPrompt(context.Background(), true)
+	select {
+	case <-rpcInFlight:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RPC did not enter transport")
+	}
+	s2.SetNextPromptEligible(false)
+	close(rpcRelease)
+	<-rpcDone
+	// Give the RPC goroutine time to acquire s2.mu and check eligible.
+	time.Sleep(20 * time.Millisecond)
+	if got := s2.NextPromptSnapshot(); got.Text != "" {
+		t.Fatalf("late RPC completion re-published after SetNextPromptEligible(false): %+v", got)
+	}
+	// Verify zero-value Store also runs RunNextPromptLoop race-freely with concurrent SetNextPromptEligible.
+	zCtx, zCancel := context.WithCancel(context.Background())
+	zDone := make(chan struct{})
+	go func() {
+		defer close(zDone)
+		s2.RunNextPromptLoop(zCtx)
+	}()
+	for range 10 {
+		s2.SetNextPromptEligible(true)
+		s2.SetNextPromptEligible(false)
+	}
+	zCancel()
+	<-zDone
+}
