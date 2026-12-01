@@ -201,7 +201,7 @@ func gradientPanelPixels(frame *gradientFrame, canvas ui.Color, prefs wallpapers
 	if frame == nil || frame.pixels == nil {
 		return nil
 	}
-	modalMask := ui.RGBA(18, 22, 30, 0.12)
+	modalMask := design.GlassLightScrim
 	if dark {
 		modalMask = design.TW.Black.Alpha(0.32)
 	}

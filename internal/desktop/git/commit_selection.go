@@ -36,6 +36,9 @@ type SelectedCommitResult struct {
 }
 
 func selectedCommand(ctx context.Context, root, index string, args ...string) ([]byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	cmd := gitCommand(ctx, "git", args...)
 	cmd.Dir = root
 	for _, e := range gitChildEnv() {
@@ -129,11 +132,22 @@ func checkLargePaths(root string, changes []Change) ([]LargeFile, error) {
 
 // CheckLargeFiles is read-only and reports strict >100 MiB, never a silent filter.
 func CheckLargeFiles(root string) ([]LargeFile, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return CheckLargeFilesContext(context.Background(), root)
+}
+
+// CheckLargeFilesContext is the context-aware counterpart of CheckLargeFiles.
+func CheckLargeFilesContext(parent context.Context, root string) ([]LargeFile, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	changes, e := selectedChanges(ctx, root)
 	if e != nil {
 		return nil, e
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return checkLargePaths(root, changes)
 }

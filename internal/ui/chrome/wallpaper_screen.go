@@ -13,6 +13,7 @@ import (
 
 	"whaleisle/internal/desktop/media"
 	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/ui/design"
 )
 
 // wallpaperMaxPixels caps the decoded wallpaper texture: the window never
@@ -191,7 +192,7 @@ func (m *wallpaperColors) average(box, panel ui.Rect, keep float32) (ui.Color, b
 	mix := func(v float32) uint8 {
 		return uint8(math.Max(0, math.Min(255, math.Round(float64(v/n*keep)))))
 	}
-	return ui.RGB(mix(r), mix(g), mix(b)), true
+	return design.OpaqueRGB(mix(r), mix(g), mix(b)), true
 }
 
 // wallpaperBlurMaterial is the wallpaper blur slider on the GPU: the page's

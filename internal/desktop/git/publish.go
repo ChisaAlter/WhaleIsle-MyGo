@@ -13,7 +13,13 @@ import (
 
 // IsRepository checks the selected folder without initializing or changing it.
 func IsRepository(root string) bool {
-	out, err := localCommand(root, "rev-parse", "--is-inside-work-tree")
+	return IsRepositoryContext(context.Background(), root)
+}
+
+// IsRepositoryContext checks the selected folder under ctx without initializing
+// or changing it.
+func IsRepositoryContext(ctx context.Context, root string) bool {
+	out, err := localReadCommandContext(ctx, root, "rev-parse", "--is-inside-work-tree")
 	return err == nil && out == "true"
 }
 
@@ -74,16 +80,37 @@ func validatePublishInput(root string, input PublishInput) (PublishInput, error)
 }
 
 func OriginURL(root string) (string, error) {
-	return localCommand(root, "remote", "get-url", "origin")
+	return OriginURLContext(context.Background(), root)
+}
+
+func OriginURLContext(ctx context.Context, root string) (string, error) {
+	return localReadCommandContext(ctx, root, "remote", "get-url", "origin")
 }
 
 // PreparePublish validates an explicit review without modifying local or remote data.
 func PreparePublish(root string, input PublishInput) (PublishInput, error) {
-	if !IsRepository(root) {
+	return PreparePublishContext(context.Background(), root, input)
+}
+
+// PreparePublishContext validates an explicit review under ctx without modifying
+// local or remote data.
+func PreparePublishContext(ctx context.Context, root string, input PublishInput) (PublishInput, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return input, err
+	}
+	if !IsRepositoryContext(ctx, root) {
+		if ctx.Err() != nil {
+			return input, ctx.Err()
+		}
 		return input, ErrNotRepo
 	}
-	if _, err := OriginURL(root); err == nil {
+	if _, err := OriginURLContext(ctx, root); err == nil {
 		return input, errors.New("origin already exists; use Push instead of publishing again")
+	} else if ctx.Err() != nil {
+		return input, ctx.Err()
 	}
 	return validatePublishInput(root, input)
 }

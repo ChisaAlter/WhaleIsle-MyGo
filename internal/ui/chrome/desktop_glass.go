@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/ui/design"
 )
 
 var desktopGlassVignette = sync.OnceValue(func() *ui.Bitmap {
@@ -35,6 +36,6 @@ func DesktopGlassVignette(p *ui.Painter, r ui.Rect, prefs wallpapers.Preferences
 		return
 	}
 	alpha := float32(.08) + float32(clampPercent(prefs.Glass)/100)*.14
-	p.Fill(r, ui.RGBA(0, 0, 0, alpha), 0)
+	p.Fill(r, design.TW.Black.Alpha(alpha), 0)
 	p.Image(desktopGlassVignette(), r, ui.FillBox)
 }

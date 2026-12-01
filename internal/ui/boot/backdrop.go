@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/design"
 )
 
 const sceneHorizon = .62
@@ -19,29 +21,32 @@ type scenePalette struct {
 	underwater, falloff, abyss                     ui.Color
 	// underAlert is --boot-under-alert, the ticker's colour while the Host is
 	// down, darker than the alert it sits over sea (boot-tokens.css:13,52).
-	underAlert ui.Color
-	clouds     [3]ui.Color
-	stops      []sceneStop
+	underAlert                                   ui.Color
+	clouds                                       [3]ui.Color
+	stops                                        []sceneStop
+	milkyWayBand, starDust, brightStar, warmStar ui.Color
+	seaParticle                                  ui.Color
+}
+
+func scenePaletteFromDesign(p *design.BootScenePalette) scenePalette {
+	stops := make([]sceneStop, len(p.Stops))
+	for i, s := range p.Stops {
+		stops[i] = sceneStop{at: s.At, color: s.Color}
+	}
+	return scenePalette{
+		ink: p.Ink, muted: p.Muted, brand: p.Brand, alert: p.Alert,
+		hairline: p.Hairline, log: p.Log, panel: p.Panel,
+		underAlert: p.UnderAlert, underwater: p.Underwater, falloff: p.Falloff, abyss: p.Abyss,
+		clouds: p.Clouds, stops: stops,
+		milkyWayBand: p.MilkyWayBand, starDust: p.StarDust,
+		brightStar: p.BrightStar, warmStar: p.WarmStar, seaParticle: p.SeaParticle,
+	}
 }
 
 // The installed Whale Isle 0.3.15 boot-tokens.css has its own light and dark
 // sea palettes. Only the scheme comes from the workbench theme.
-var day = scenePalette{
-	ink: ui.RGB(24, 42, 54), muted: ui.RGB(96, 116, 128), brand: ui.RGB(24, 42, 54), alert: ui.RGB(198, 46, 36),
-	hairline: ui.RGBA(30, 60, 76, .38), log: ui.RGB(230, 244, 249), panel: ui.RGBA(248, 251, 253, .92),
-	underAlert: ui.RGB(140, 30, 22),
-	underwater: ui.RGBA(96, 150, 176, .30), falloff: ui.RGBA(255, 255, 255, .5), abyss: ui.RGBA(40, 80, 105, .18),
-	clouds: [3]ui.Color{ui.RGBA(255, 240, 214, .7), ui.RGBA(182, 212, 228, .62), ui.RGBA(208, 228, 238, .6)},
-	stops:  []sceneStop{{0, ui.RGB(241, 246, 248)}, {.55, ui.RGB(229, 239, 243)}, {.62, ui.RGB(204, 227, 235)}, {.70, ui.RGB(160, 192, 210)}, {.85, ui.RGB(118, 160, 182)}, {1, ui.RGB(84, 128, 152)}},
-}
-var night = scenePalette{
-	ink: ui.RGB(234, 240, 244), muted: ui.RGB(118, 132, 144), brand: ui.RGBA(214, 226, 236, .68), alert: ui.RGB(255, 92, 80),
-	hairline: ui.RGBA(190, 224, 240, .4), log: ui.RGB(132, 194, 214), panel: ui.RGBA(8, 16, 26, .88),
-	underAlert: ui.RGB(255, 140, 128),
-	underwater: ui.RGBA(14, 44, 66, .52), falloff: ui.RGBA(96, 170, 200, .16), abyss: ui.RGBA(1, 6, 12, .55),
-	clouds: [3]ui.Color{ui.RGBA(72, 112, 168, .22), ui.RGBA(116, 88, 154, .17), ui.RGBA(60, 120, 150, .16)},
-	stops:  []sceneStop{{0, ui.RGB(2, 4, 9)}, {.40, ui.RGB(4, 9, 17)}, {.55, ui.RGB(8, 18, 30)}, {.62, ui.RGB(12, 34, 48)}, {.78, ui.RGB(8, 24, 38)}, {1, ui.RGB(4, 13, 23)}},
-}
+var day = scenePaletteFromDesign(design.BootSceneColors(false))
+var night = scenePaletteFromDesign(design.BootSceneColors(true))
 
 func bootPalette(dark bool) *scenePalette {
 	if dark {
@@ -83,7 +88,7 @@ func scenePixels(dark bool) *image.RGBA {
 				ySky := y / sceneHorizon
 				if dark {
 					band := max(0, 1-float32(math.Abs(float64(.84*(x-.5)+.16*(ySky-.5))))/.18)
-					c = ui.RGBA(160, 200, 228, .12*band).Over(c)
+					c = p.milkyWayBand.Alpha(.12 * band).Over(c)
 				}
 				c = p.clouds[2].Alpha(ellipse(x, ySky, .52, .46, .34, .22)).Over(c)
 				c = p.clouds[1].Alpha(ellipse(x, ySky, .70, .14, .40, .30)).Over(c)
@@ -134,16 +139,16 @@ func bootScene(dark, failed, motion bool) func(*ui.Painter, ui.Rect) {
 				if i < 15 {
 					d, a = 1.4, .85
 				}
-				point(r.X+r.W*s[0], r.Y+r.H*sceneHorizon*s[1], d, ui.RGBA(214, 232, 246, a))
+				point(r.X+r.W*s[0], r.Y+r.H*sceneHorizon*s[1], d, palette.starDust.Alpha(a))
 			}
 			alpha := float32(.75)
 			if motion {
 				alpha = .55 + .45*float32((1-math.Cos(float64(now.UnixMilli()%11000)/11000*2*math.Pi))/2)
 			}
 			for i, s := range brightStars {
-				ink := ui.RGB(240, 248, 254)
+				ink := palette.brightStar
 				if i == 5 {
-					ink = ui.RGB(255, 232, 200)
+					ink = palette.warmStar
 				}
 				x, y := r.X+r.W*s[0], r.Y+r.H*sceneHorizon*s[1]
 				point(x, y, 3.2, ink.Alpha(alpha*.30))
@@ -151,10 +156,7 @@ func bootScene(dark, failed, motion bool) func(*ui.Painter, ui.Rect) {
 			}
 		}
 		sea := r.H * (1 - sceneHorizon)
-		ink := ui.RGBA(60, 110, 135, .28)
-		if dark {
-			ink = ui.RGBA(175, 212, 230, .5)
-		}
+		ink := palette.seaParticle
 		delays := [5]int64{0, 6000, 3000, 11000, 8000}
 		periods := [5]int64{14000, 19000, 16000, 21000, 17000}
 		for i, x := range [5]float32{.32, .41, .53, .62, .71} {

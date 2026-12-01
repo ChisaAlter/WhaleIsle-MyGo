@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/renderpolicy"
+	"whaleisle/internal/ui/design"
 )
 
 type ambientAnimationClock struct {
@@ -280,7 +281,7 @@ func WallpaperBackgroundPainter(path string, p wallpapers.Preferences, reducedMo
 				return
 			}
 			if alpha := MaskAlpha(s.dark); alpha > 0 {
-				painter.Fill(r, ui.RGBA(0, 0, 0, alpha), 0)
+				painter.Fill(r, design.TW.Black.Alpha(alpha), 0)
 			}
 		}
 	}

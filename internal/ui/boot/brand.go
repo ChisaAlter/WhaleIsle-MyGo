@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/design"
 )
 
 // The reference brand block (boot.html:22, boot.css:222-268) is a serif
@@ -50,7 +52,7 @@ const (
 const brandFont = "Didot, Bodoni MT, Playfair Display, Georgia, Times New Roman, serif"
 
 // brandShine is the sheen's color, --boot-shine: white in both schemes.
-var brandShine = ui.RGBA(255, 255, 255, 1)
+var brandShine = design.TW.White
 
 // bootBrand paints .brand: the wordmark with its sheen, the mark and the harness
 // line, centred over the sky.
@@ -70,10 +72,10 @@ func bootBrand(c *ui.Context, short bool, palette *scenePalette) {
 		// (boot.css:224-268).
 		ui.RichText(c, ui.Span{Text: "鲸屿 · MyGo", Size: brandMarkSize, LetterSpacing: brandMarkSize * brandMarkTracking}).
 			Font(bootCodeFont).FontSize(size*brandMarkStrut).
-			FixedLineHeight(size*brandMarkLine).TextColor(palette.ink).Margin(11, 0, 0, 0)
+			FixedLineHeight(size*brandMarkLine).TextColor(palette.ink).Margin(design.Sp(2.75), 0, 0, 0)
 		ui.Text(c, "BASED ON DEEPSEEK HARNESS").Font(bootCodeFont).
 			FontSize(brandSubSize).LetterSpacing(brandSubSize*brandSubTracking).FixedLineHeight(12).
-			TextColor(palette.muted).Margin(6, 0, 0, 0)
+			TextColor(palette.muted).Margin(design.Sp(1.5), 0, 0, 0)
 	})
 }
 
@@ -120,7 +122,7 @@ func wordmark(c *ui.Context, text string, size, line float32, base ui.Color) {
 // comes up (boot.css:322-341): 4 DIP dots blinking on a 1.3s cycle, 0.2s apart.
 // It replaces the spinner the page used to turn at the head of the status line.
 func statusDots(c *ui.Context, color ui.Color) {
-	row := ui.Row(c).Key("boot-status-dots").Gap(4).AlignItems(ui.Center).Shrink(0).Role(ui.RoleNone)
+	row := ui.Row(c).Key("boot-status-dots").Gap(design.Sp(1)).AlignItems(ui.Center).Shrink(0).Role(ui.RoleNone)
 	now := motionNow(c.Now())
 	reduced := c.Preferences().ReduceMotion
 	if !reduced {
@@ -128,7 +130,7 @@ func statusDots(c *ui.Context, color ui.Color) {
 	}
 	row.Children(func() {
 		for i := 0; i < 3; i++ {
-			dot := ui.Box(c).Size(4, 4).Radius(2).Shrink(0)
+			dot := ui.Box(c).Size(4, 4).Radius(design.RadiusXS).Shrink(0)
 			alpha := float32(.22)
 			if !reduced {
 				// The paced frame request rebuilds the view, so the phase alone

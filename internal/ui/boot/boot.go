@@ -62,7 +62,7 @@ func WorkbenchStatus(c *ui.Context, m Model, message, configureLabel string) {
 	if message == "" {
 		message = report.Line
 	}
-	ui.Row(c).Key("workbench-host-status").FillWidth().Padding(8, 16).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Key("workbench-host-status").FillWidth().Padding(design.Sp(2), design.Sp(4)).Gap(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
 		ui.Text(c, message).FontSize(theme.InterfaceSize(12)).Grow(1).MinWidth(0)
 		cancelRecoveryAction(c, m)
 		if m.OnRetry != nil {
@@ -108,7 +108,7 @@ func View(c *ui.Context, m Model) {
 			// column, so Justify's End is the bottom and AlignItems' Center is
 			// horizontal (boot.css:462-475).
 			scrim := chrome.Reveal(c, backdrop, 180*time.Millisecond)
-			chrome.RevealMask(backdrop, ui.RGBA(0, 0, 0, .32), scrim)
+			chrome.RevealMask(backdrop, design.TW.Black.Alpha(.32), scrim)
 			backdrop.Justify(ui.End).AlignItems(ui.Center)
 			// .logdrawer-panel: min(760px, w-96px) wide, at most 46% of the
 			// window tall, the hairline on every edge but the bottom, the 14 DIP
@@ -124,7 +124,7 @@ func View(c *ui.Context, m Model) {
 			linesH := float32(max(1, len(lines))) * theme.InterfaceSize(19)
 			panel.Width(max(0, min(760, w-96))).Height(min(h*.46, 68+linesH)).
 				Margin(0, 0, (rise-1)*14, 0).Opacity(.4+.6*rise).
-				Radius(14, 14, 0, 0).Clip().BorderWidth(1, 1, 0, 1).BorderColor(palette.hairline).
+				Radius(design.RadiusXL, design.RadiusXL, 0, 0).Clip().BorderWidth(1, 1, 0, 1).BorderColor(palette.hairline).
 				// A Material replaces the background fill, so --boot-panel is a
 				// Draw over the 12 DIP scene blur, as MenuSurface stacks them;
 				// it starts inside the hairline and keeps the bottom square.
@@ -137,7 +137,7 @@ func View(c *ui.Context, m Model) {
 				Children(func() {
 					// .logdrawer-head: title, count and close on one row, with the
 					// hairline under it (boot.css:491-495, boot.html:45-48).
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(12, 18).
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.Sp(2.5)).Padding(design.Sp(3), design.Sp(4.5)).
 						BorderWidth(0, 0, 1, 0).BorderColor(palette.hairline).Children(func() {
 						ui.Text(c, bootText("启动日志", "Startup logs")).FontSize(theme.InterfaceSize(12)).LetterSpacing(12 * .14).TextColor(palette.ink)
 						ui.Text(c, bootText(fmt.Sprintf("%d 行", len(lines)), fmt.Sprintf("%d lines", len(lines)))).
@@ -147,7 +147,7 @@ func View(c *ui.Context, m Model) {
 						// focus when the drawer opens (boot.js leaves it on the
 						// page); Escape still dismisses through the backdrop's
 						// OverlayShortcut and Tab reaches it with the ring.
-						close := ui.ButtonBase(c).Label(bootText("关闭", "Close")).BorderWidth(0).Background(ui.Transparent).Padding(0, 4)
+						close := ui.ButtonBase(c).Label(bootText("关闭", "Close")).BorderWidth(0).Background(ui.Transparent).Padding(0, design.Sp(1))
 						closeInk := palette.muted
 						if close.Hovered() {
 							closeInk = palette.ink
@@ -195,7 +195,7 @@ func bootCore(c *ui.Context, m Model, palette *scenePalette) {
 		lift = height * .20
 	}
 	ui.Column(c).Key("boot-core").Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		AlignItems(ui.Center).Justify(ui.Center).Padding(0, 24, lift, 24).Children(func() {
+		AlignItems(ui.Center).Justify(ui.Center).Padding(0, design.Sp(6), lift, design.Sp(6)).Children(func() {
 		ui.Column(c).Width(460).MaxWidthPercent(92).AlignItems(ui.Center).Children(func() {
 			bootBrand(c, short, palette)
 
@@ -208,7 +208,7 @@ func bootCore(c *ui.Context, m Model, palette *scenePalette) {
 			if m.Status.State == harness.Failed || m.Status.RecoveryCancelled {
 				statusColor = palette.alert
 			}
-			ui.Row(c).Key("boot-status").Gap(7).AlignItems(ui.Center).Margin(26, 0, 0, 0).Children(func() {
+			ui.Row(c).Key("boot-status").Gap(design.Sp(1.75)).AlignItems(ui.Center).Margin(design.Sp(6.5), 0, 0, 0).Children(func() {
 				line := m.StatusText
 				if line == "" {
 					line = statusTitle(m.Status)
@@ -226,7 +226,7 @@ func bootCore(c *ui.Context, m Model, palette *scenePalette) {
 			// the alert color, wrapping anywhere within 38rem (boot.css:
 			// 298-311, boot.html:27).
 			if cause := bootFailureCause(m); cause != "" {
-				ui.Text(c, cause).Key("boot-failure").Margin(6, 0, 0, 0).MaxWidth(608).MinWidth(0).
+				ui.Text(c, cause).Key("boot-failure").Margin(design.Sp(1.5), 0, 0, 0).MaxWidth(608).MinWidth(0).
 					Font(theme.RenderPreferences().Code.Family).FontSize(12).FixedLineHeight(18).
 					TextColor(palette.alert).TextAlign(ui.Center)
 			}
@@ -234,8 +234,8 @@ func bootCore(c *ui.Context, m Model, palette *scenePalette) {
 			if !bootActionsVisible(m.Status) && !m.Status.RecoveryScheduled && !m.Declined {
 				return
 			}
-			ui.Row(c).Key("boot-actions").Gap(10).AlignItems(ui.Center).Justify(ui.Center).
-				Margin(26, 0, 0, 0).Wrap().Children(func() {
+			ui.Row(c).Key("boot-actions").Gap(design.Sp(2.5)).AlignItems(ui.Center).Justify(ui.Center).
+				Margin(design.Sp(6.5), 0, 0, 0).Wrap().Children(func() {
 				// .actions: 重试 leads, filled with the alert color and white
 				// letters; the rest are ghost pills in the reference's order
 				// (boot.html:27-32, boot.css:373-413).
@@ -299,13 +299,13 @@ func bootDrawerLines(m Model) []string {
 func bootAction(c *ui.Context, label string, primary, disabled bool, palette *scenePalette, onClick func()) {
 	ink, fill, edge := palette.ink, ui.Transparent, palette.hairline
 	if primary {
-		ink, fill, edge = ui.RGB(255, 255, 255), palette.alert, palette.alert
+		ink, fill, edge = design.TW.White, palette.alert, palette.alert
 	}
 	if disabled {
 		ink, fill, edge = ink.Alpha(.4), fill.Alpha(.4), edge.Alpha(.4)
 	}
 	button := ui.ButtonBase(c).Key("boot-action-"+label).Label(label).Disabled(disabled).
-		MinHeight(34).Padding(5, 18).Radius(17).Background(fill).Border(1, edge)
+		MinHeight(34).Padding(design.Sp(1.25), design.Sp(4.5)).Radius(design.Sp(4.25)).Background(fill).Border(1, edge)
 	if button.Hovered() && !disabled {
 		if primary {
 			button.Background(palette.alert.Alpha(.85))

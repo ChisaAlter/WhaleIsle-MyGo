@@ -23,6 +23,7 @@ type branchListRequest struct {
 	root   string
 	gen    uint64
 	cancel context.CancelFunc
+	exited <-chan struct{}
 	done   chan branchListResult
 }
 
@@ -56,7 +57,7 @@ func (w *Workbench) reloadBranches() {
 	ops := gitOps
 	w.Branches = nil
 	w.BranchStatus = ""
-	request.cancel = git.StartBranchListRead(10*time.Second, root, ops.branchesContext, true, func(branches []git.Branch, err error) {
+	task := git.StartBranchListRead(10*time.Second, root, ops.branchesContext, true, func(branches []git.Branch, err error) {
 		request.done <- branchListResult{branches: branches, err: err}
 		if loader != nil {
 			loader.notify()
@@ -64,6 +65,9 @@ func (w *Workbench) reloadBranches() {
 			invalidate()
 		}
 	})
+	request.cancel = task.Cancel
+	request.exited = task.Done()
+	w.trackTask(task)
 }
 
 func (w *Workbench) finishBranchList() {

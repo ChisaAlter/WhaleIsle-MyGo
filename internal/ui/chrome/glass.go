@@ -361,7 +361,7 @@ func GlassSurface(e ui.Element, base ui.Color, m Material, radius ...float32) ui
 
 // darkGlassPopoverBase is the shared dark translucent tint base for floating
 // menus and popovers (rgba(32, 34, 40, alpha)).
-var darkGlassPopoverBase = ui.RGB(32, 34, 40)
+var darkGlassPopoverBase = design.DarkGlassPopoverBase
 
 // MenuBaseFill returns the menu surface base color: when a wallpaper or
 // ambient gradient is active, light mode uses pure white and dark mode uses

@@ -24,11 +24,12 @@ type TitleBarColors struct {
 // DefaultTitleBarColors is a DeepSeek-ish light palette used until the
 // theme package resolves a named theme.
 func DefaultTitleBarColors() TitleBarColors {
+	p := design.DefaultTitleBarPalette
 	return TitleBarColors{
-		Background: ui.Hex("#f5f5f7"),
-		Foreground: ui.Hex("#1d1d1f"),
-		Muted:      ui.Hex("#6e6e73"),
-		Border:     ui.Hex("#d2d2d7"),
+		Background: p.Background,
+		Foreground: p.Foreground,
+		Muted:      p.Muted,
+		Border:     p.Border,
 	}
 }
 
@@ -107,7 +108,7 @@ func TitleBarWithLeadingActions(c *ui.Context, title string, colors TitleBarColo
 	// Fill() sets width and height to 100%; apply Height after Fill so the
 	// bar stays TitleBarHeight instead of swallowing the whole window.
 	ui.Row(c).Fill().Height(h).Background(colors.Background).
-		Padding(0, 12, 0, 12).AlignItems(ui.Center).Gap(8).
+		Padding(0, design.Sp(3), 0, design.Sp(3)).AlignItems(ui.Center).Gap(design.Sp(2)).
 		DragWindow().
 		Children(func() {
 			// Leave space for traffic lights / caption buttons.

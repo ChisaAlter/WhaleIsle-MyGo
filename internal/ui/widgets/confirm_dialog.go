@@ -3,6 +3,7 @@ package widgets
 import (
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -77,11 +78,11 @@ func ConfirmDialog(c *ui.Context, o ConfirmDialogOptions) bool {
 		// The dialog enters on the overlay token, as every other modal does: the
 		// mask at the theme's depth and the panel at the same progress, so a
 		// destructive confirmation is not the one surface that snaps on.
-		RevealOverlay(c, backdrop, panel, ui.RGBA(0, 0, 0, mask))
+		RevealOverlay(c, backdrop, panel, design.TW.Black.Alpha(mask))
 		FrostSurface(panel.Width(confirmDialogWidth).MaxWidthPercent(92).
-			Padding(24, 24, 20, 24).Gap(14).
+			Padding(design.Sp(6), design.Sp(6), design.Sp(5), design.Sp(6)).Gap(design.Sp(3.5)).
 			Border(0.5, t.Border), theme.ResolveWithSystem(theme.IDSystem, t.Dark).Active(t.Dark), t.Dark, t.Background, theme.ContextRadii(c).Panel).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24))
+			Shadow(0, 12, 32, 0, design.TW.Black.Alpha(0.24))
 		if name != "" {
 			panel.Label(name)
 		}
@@ -95,7 +96,7 @@ func ConfirmDialog(c *ui.Context, o ConfirmDialogOptions) bool {
 					LineHeight(20.0 / 13).TextColor(t.TextMuted)
 			}
 			first := ui.Local(panel, "confirm-dialog-focus", func() bool { return false })
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+			ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Padding(design.Sp(1), 0, 0, 0).Children(func() {
 				if o.CancelLabel != "" {
 					cancel := confirmDialogButton(c, o.CancelLabel, false, false)
 					if !*first {
@@ -125,7 +126,7 @@ func ConfirmDialog(c *ui.Context, o ConfirmDialogOptions) bool {
 func confirmDialogButton(c *ui.Context, label string, filled, danger bool) ui.Element {
 	t := c.Theme()
 	radius := theme.ContextRadii(c).SM
-	button := ui.ButtonBase(c).Padding(7, 14).Radius(radius).Shrink(0).FocusRing(false).Label(label)
+	button := ui.ButtonBase(c).Padding(design.Sp(1.75), design.Sp(3.5)).Radius(radius).Shrink(0).FocusRing(false).Label(label)
 	fill, hover, pressed := t.Surface, t.SurfaceHover, t.SurfacePressed
 	text, border := t.Text, t.Border
 	if filled {

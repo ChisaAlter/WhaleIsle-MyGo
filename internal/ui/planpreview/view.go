@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets/markdown"
@@ -18,10 +19,10 @@ type Style struct{ FG, Muted, Accent, Field, Border ui.Color }
 // Only disclosure state is UI-local; document contents always come from the
 // current session snapshot or exact pending request, never a global cache.
 func View(c *ui.Context, key, title, source string, initiallyOpen bool, style Style) {
-	box := ui.Column(c.Key(key)).FillWidth().Gap(6).Padding(10).Background(style.Field).Border(1, style.Border).Radius(8).Label("Plan card")
+	box := ui.Column(c.Key(key)).FillWidth().Gap(design.Sp(1.5)).Padding(design.Sp(2.5)).Background(style.Field).Border(1, style.Border).Radius(design.RadiusMD).Label("Plan card")
 	open := ui.Local(box, "plan-document-open", func() bool { return initiallyOpen })
 	box.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(style.FG).Grow(1)
 			label := Text("阅读计划", "Read plan")
 			if *open {
@@ -37,7 +38,7 @@ func View(c *ui.Context, key, title, source string, initiallyOpen bool, style St
 		ui.Text(c, Text("只读计划文档", "Read-only plan document")+" · "+LocaleText("preview.document")).FontSize(fonttheme.InterfaceSize(11)).TextColor(style.Muted)
 		if *open {
 			ui.Scroll(c.Key(key + "-reader")).FillWidth().Height(280).Children(func() {
-				ui.Column(c).FillWidth().Padding(8).Children(func() {
+				ui.Column(c).FillWidth().Padding(design.Sp(2)).Children(func() {
 					markdown.View(c, source, markdown.Style{FontSize: 14, FG: style.FG, Muted: style.Muted, Accent: style.Accent, CodeBG: style.Field})
 				})
 			})
@@ -47,7 +48,7 @@ func View(c *ui.Context, key, title, source string, initiallyOpen bool, style St
 
 // PreviewStatusView renders a localized plan preview status/error notice.
 func PreviewStatusView(c *ui.Context, status string, style Style) {
-	ui.Column(c).FillWidth().Gap(4).Padding(10).Background(style.Field).Border(1, style.Border).Radius(8).Children(func() {
+	ui.Column(c).FillWidth().Gap(design.Sp(1)).Padding(design.Sp(2.5)).Background(style.Field).Border(1, style.Border).Radius(design.RadiusMD).Children(func() {
 		ui.Text(c, LocaleText("preview.title")+" · "+LocaleText("preview.document")).FontSize(fonttheme.InterfaceSize(11)).TextColor(style.Muted)
 		ui.Text(c, StatusMessage(status)).FontSize(fonttheme.InterfaceSize(13)).TextColor(style.FG)
 	})

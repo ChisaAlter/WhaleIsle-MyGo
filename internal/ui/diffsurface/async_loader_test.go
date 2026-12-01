@@ -63,25 +63,11 @@ func withTestGitOps(t *testing.T, configure func(ops *diffsurfaceGitOps)) {
 	next := defaultDiffsurfaceGitOps()
 	configure(&next)
 	gitOps = next
-	defaultDiffCache.mu.Lock()
-	clear(defaultDiffCache.cache)
-	for k, req := range defaultDiffCache.inFlight {
-		req.cancel()
-		delete(defaultDiffCache.inFlight, k)
-	}
-	defaultDiffCache.gen++
-	defaultDiffCache.mu.Unlock()
+	defaultDiffCache.reset()
 
 	t.Cleanup(func() {
 		gitOps = prev
-		defaultDiffCache.mu.Lock()
-		clear(defaultDiffCache.cache)
-		for k, req := range defaultDiffCache.inFlight {
-			req.cancel()
-			delete(defaultDiffCache.inFlight, k)
-		}
-		defaultDiffCache.gen++
-		defaultDiffCache.mu.Unlock()
+		defaultDiffCache.reset()
 	})
 }
 
@@ -548,4 +534,54 @@ func TestAsyncClickPathsAreNonBlocking(t *testing.T) {
 		tt.Frame()
 		return w.PublishReview && w.ReviewedPublish.Name == "resolved-repo" && w.Discard != nil && w.Discard.Path == "file.txt" && !w.isStagingBusy()
 	}, nil)
+}
+
+func TestClosePaneCancelsContextAndDrainsInFlightWorkers(t *testing.T) {
+	statusStarted := make(chan struct{})
+	branchStarted := make(chan struct{})
+	var statusExited, branchExited atomic.Bool
+
+	withTestGitOps(t, func(ops *diffsurfaceGitOps) {
+		ops.readRepoStatus = func(ctx context.Context, root string) (git.RepositoryStatus, error) {
+			close(statusStarted)
+			<-ctx.Done()
+			// Simulate brief cleanup work after cancellation (like WaitDelay / child teardown).
+			time.Sleep(20 * time.Millisecond)
+			statusExited.Store(true)
+			return git.RepositoryStatus{}, ctx.Err()
+		}
+		ops.branchesContext = func(ctx context.Context, root string) ([]git.Branch, error) {
+			close(branchStarted)
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond)
+			branchExited.Store(true)
+			return nil, ctx.Err()
+		}
+		ops.isRepository = func(root string) bool { return true }
+		ops.changes = func(root string) ([]git.Change, error) { return nil, nil }
+		ops.checkLargeFiles = func(root string) ([]git.LargeFile, error) { return nil, nil }
+	})
+
+	root := `C:\mock\close-drain`
+	w := &Workbench{Root: root}
+	w.requestReload(root, true)
+	w.requestCompareBranches(true)
+
+	select {
+	case <-statusStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("status worker did not start")
+	}
+	select {
+	case <-branchStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("branch worker did not start")
+	}
+
+	// ClosePane must cancel both workers and block until both have exited.
+	w.ClosePane()
+	if !statusExited.Load() || !branchExited.Load() {
+		t.Fatalf("ClosePane returned before in-flight workers exited: statusExited=%v branchExited=%v",
+			statusExited.Load(), branchExited.Load())
+	}
 }

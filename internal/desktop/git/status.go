@@ -61,7 +61,13 @@ func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, e
 		}
 	}
 	status.HasUpstream = status.Upstream != "" && sawCounts
+	if ctx.Err() != nil {
+		return status, ctx.Err()
+	}
 	remotesText, _ := run("remote")
+	if ctx.Err() != nil {
+		return status, ctx.Err()
+	}
 	remotes := strings.Fields(remotesText)
 	primary := ""
 	if len(remotes) > 0 {

@@ -29,6 +29,7 @@ type remotePreparation struct {
 	root   string
 	gen    uint64
 	cancel context.CancelFunc
+	exited <-chan struct{}
 	done   chan remotePrepared
 }
 type remotePrepared struct {
@@ -104,7 +105,7 @@ func beginRemotePreparation(c *ui.Context, m Model) {
 		DonePhase:   word("核对内容已准备好", "Review ready"),
 		FailedPhase: word("准备失败，请查看详情", "Preparation failed; review details"),
 	}
-	task.cancel = git.StartRemotePreparation(time.Minute, progress, in, func(out git.RemotePreparationOutput) {
+	asyncTask := git.StartRemotePreparation(time.Minute, progress, in, func(out git.RemotePreparationOutput) {
 		task.done <- remotePrepared{push: out.Push, pr: out.PR, plan: out.Plan, err: out.Err}
 		if loader != nil {
 			loader.notify()
@@ -112,6 +113,9 @@ func beginRemotePreparation(c *ui.Context, m Model) {
 			invalidate()
 		}
 	})
+	task.cancel = asyncTask.Cancel
+	task.exited = asyncTask.Done()
+	w.trackTask(asyncTask)
 }
 func finishRemotePreparation(m Model) {
 	w := m.Workbench

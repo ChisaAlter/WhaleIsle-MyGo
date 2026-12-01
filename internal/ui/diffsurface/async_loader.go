@@ -38,22 +38,19 @@ var gitOps = defaultDiffsurfaceGitOps()
 
 func defaultDiffsurfaceGitOps() diffsurfaceGitOps {
 	return diffsurfaceGitOps{
-		isRepository:    git.IsRepository,
-		changes:         git.Changes,
-		checkLargeFiles: git.CheckLargeFiles,
-		diffHEAD:        git.DiffHEAD,
-		diffScope:       git.DiffScope,
+		// Leave context-unaware read/prep hooks nil by default so desktop/git
+		// runs its context-aware implementations and ClosePane cancellation
+		// terminates in-flight git subprocesses immediately. Tests override
+		// individual hooks via withTestGitOps.
 		compareBranch:   git.CompareBranch,
 		branchesContext: git.BranchesContext,
 		readRepoStatus:  git.ReadRepositoryStatus,
 		stagePaths:      git.StagePaths,
 		unstagePaths:    git.UnstagePaths,
-		prepareDiscard:  git.PrepareDiscard,
 		discardReviewed: func(root string, plan git.DiscardPlan) error {
 			_, err := git.DiscardReviewed(root, plan)
 			return err
 		},
-		preparePublish: git.PreparePublish,
 	}
 }
 
@@ -188,12 +185,18 @@ type workbenchLoader struct {
 	publishPrepSeq      uint64
 	publishPrepInFlight *publishPrepRequest
 	publishPrepPending  *publishPrepResult
+
+	// tasks tracks all cancellable background read/preparation workflows
+	// started for this workbench (including superseded ones still winding down)
+	// so close() can cancel and deterministically drain them before returning.
+	tasks map[<-chan struct{}]git.AsyncTask
 }
 
 func newWorkbenchLoader() *workbenchLoader {
 	return &workbenchLoader{
 		generation: 1,
 		diffCache:  map[diffRequestKey]diffCacheEntry{},
+		tasks:      map[<-chan struct{}]git.AsyncTask{},
 	}
 }
 
@@ -395,15 +398,66 @@ func (l *workbenchLoader) notify() {
 	}
 }
 
+func (l *workbenchLoader) pruneTasksLocked() {
+	for ch := range l.tasks {
+		select {
+		case <-ch:
+			delete(l.tasks, ch)
+		default:
+		}
+	}
+}
+
+func (l *workbenchLoader) trackLocked(task git.AsyncTask) {
+	ch := task.Done()
+	if ch == nil {
+		return
+	}
+	l.pruneTasksLocked()
+	if l.closed {
+		task.Cancel()
+	}
+	if l.tasks == nil {
+		l.tasks = map[<-chan struct{}]git.AsyncTask{}
+	}
+	l.tasks[ch] = task
+}
+
+func (w *Workbench) trackTask(task git.AsyncTask) {
+	if w == nil || task.Done() == nil {
+		return
+	}
+	l := w.ensureLoader()
+	l.mu.Lock()
+	if w.invalidate != nil && l.invalidate == nil {
+		l.invalidate = w.invalidate
+	}
+	l.trackLocked(task)
+	l.mu.Unlock()
+}
+
 func (l *workbenchLoader) close() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.closed = true
 	l.generation++
 	if l.generation == 0 {
 		l.generation = 1
 	}
 	l.cancelAllLocked()
+	var wait []<-chan struct{}
+	for ch, task := range l.tasks {
+		task.Cancel()
+		select {
+		case <-ch:
+		default:
+			wait = append(wait, ch)
+		}
+	}
+	clear(l.tasks)
+	l.mu.Unlock()
+	for _, ch := range wait {
+		<-ch
+	}
 }
 
 // SetInvalidate stores the UI invalidation callback used when background
@@ -573,7 +627,7 @@ func (w *Workbench) requestReload(root string, force bool) {
 	req := &reloadRequest{root: root, gen: gen, seq: seq}
 	l.reloadInFlight = req
 	ops := gitOps
-	req.cancel = git.StartWorkbenchReload(asyncGitReadTimeout, root, git.WorkbenchReloadOps{
+	task := git.StartWorkbenchReload(asyncGitReadTimeout, root, git.WorkbenchReloadOps{
 		IsRepository:    ops.isRepository,
 		Changes:         ops.changes,
 		CheckLargeFiles: ops.checkLargeFiles,
@@ -599,6 +653,8 @@ func (w *Workbench) requestReload(root string, force bool) {
 			l.notify()
 		}
 	})
+	req.cancel = task.Cancel
+	l.trackLocked(task)
 	l.mu.Unlock()
 }
 
@@ -695,7 +751,7 @@ func (w *Workbench) requestCompareBranches(force bool) {
 	req := &compareBranchesRequest{root: root, gen: gen, seq: seq}
 	l.compareBranchesInFlight = req
 	ops := gitOps
-	req.cancel = git.StartBranchListRead(asyncGitReadTimeout, root, ops.branchesContext, false, func(branches []git.Branch, err error) {
+	task := git.StartBranchListRead(asyncGitReadTimeout, root, ops.branchesContext, false, func(branches []git.Branch, err error) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == gen && l.root == root && l.compareBranchesInFlight == req
 		if valid {
@@ -714,6 +770,8 @@ func (w *Workbench) requestCompareBranches(force bool) {
 			l.notify()
 		}
 	})
+	req.cancel = task.Cancel
+	l.trackLocked(task)
 	l.mu.Unlock()
 }
 
@@ -817,7 +875,7 @@ func (w *Workbench) RequestDiffAsync(root, relPath string, force bool, invalidat
 	l.diffInFlight = req
 	ops := gitOps
 	viewSplit, viewWrap := w.View.Split, w.View.Wrap
-	req.cancel = git.StartDiffRead(asyncGitReadTimeout, git.DiffReadSpec{
+	task := git.StartDiffRead(asyncGitReadTimeout, git.DiffReadSpec{
 		Root:        key.root,
 		Path:        key.path,
 		BaseRef:     key.baseRef,
@@ -847,6 +905,8 @@ func (w *Workbench) RequestDiffAsync(root, relPath string, force bool, invalidat
 			l.notify()
 		}
 	})
+	req.cancel = task.Cancel
+	l.trackLocked(task)
 	l.mu.Unlock()
 }
 
@@ -1040,7 +1100,7 @@ func (w *Workbench) requestDiscardPrepare(m Model, path string) {
 	req := &discardPrepRequest{root: root, gen: gen, seq: seq, path: path}
 	l.discardPrepInFlight = req
 	ops := gitOps
-	req.cancel = git.StartDiscardPrepare(asyncGitReadTimeout, root, path, ops.prepareDiscard, func(plan git.DiscardPlan, err error) {
+	task := git.StartDiscardPrepare(asyncGitReadTimeout, root, path, ops.prepareDiscard, func(plan git.DiscardPlan, err error) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == gen && l.root == root && l.discardPrepInFlight == req
 		if valid {
@@ -1052,6 +1112,8 @@ func (w *Workbench) requestDiscardPrepare(m Model, path string) {
 			l.notify()
 		}
 	})
+	req.cancel = task.Cancel
+	l.trackLocked(task)
 	l.mu.Unlock()
 
 	w.Status = word("正在检查还原影响…", "Checking discard impact…")
@@ -1110,7 +1172,7 @@ func (w *Workbench) requestPublishPrepare(m Model, input git.PublishInput) {
 	req := &publishPrepRequest{root: root, gen: gen, seq: seq}
 	l.publishPrepInFlight = req
 	ops := gitOps
-	req.cancel = git.StartPublishPrepare(asyncGitReadTimeout, root, input, ops.preparePublish, func(resolved git.PublishInput, err error) {
+	task := git.StartPublishPrepare(asyncGitReadTimeout, root, input, ops.preparePublish, func(resolved git.PublishInput, err error) {
 		l.mu.Lock()
 		valid := !l.closed && l.generation == gen && l.root == root && l.publishPrepInFlight == req
 		if valid {
@@ -1122,6 +1184,8 @@ func (w *Workbench) requestPublishPrepare(m Model, input git.PublishInput) {
 			l.notify()
 		}
 	})
+	req.cancel = task.Cancel
+	l.trackLocked(task)
 	l.mu.Unlock()
 
 	w.Status = word("正在核对发布目标…", "Checking publish target…")
@@ -1220,6 +1284,7 @@ type fallbackDiffLoader struct {
 	gen      uint64
 	inFlight map[diffRequestKey]*fallbackDiffReq
 	cache    map[diffRequestKey]diffCacheEntry
+	tasks    map[<-chan struct{}]git.AsyncTask
 }
 
 type fallbackDiffReq struct {
@@ -1230,6 +1295,31 @@ type fallbackDiffReq struct {
 var defaultDiffCache = &fallbackDiffLoader{
 	inFlight: map[diffRequestKey]*fallbackDiffReq{},
 	cache:    map[diffRequestKey]diffCacheEntry{},
+	tasks:    map[<-chan struct{}]git.AsyncTask{},
+}
+
+func (f *fallbackDiffLoader) reset() {
+	f.mu.Lock()
+	clear(f.cache)
+	for k, req := range f.inFlight {
+		req.cancel()
+		delete(f.inFlight, k)
+	}
+	var wait []<-chan struct{}
+	for ch, task := range f.tasks {
+		task.Cancel()
+		select {
+		case <-ch:
+		default:
+			wait = append(wait, ch)
+		}
+	}
+	clear(f.tasks)
+	f.gen++
+	f.mu.Unlock()
+	for _, ch := range wait {
+		<-ch
+	}
 }
 
 func (f *fallbackDiffLoader) ensure(root, relPath string, force bool, text, errMsg *string, invalidate func()) bool {
@@ -1276,7 +1366,7 @@ func (f *fallbackDiffLoader) ensure(root, relPath string, force bool, text, errM
 	req := &fallbackDiffReq{key: key}
 	f.inFlight[key] = req
 	ops := gitOps
-	req.cancel = git.StartDiffRead(asyncGitReadTimeout, git.DiffReadSpec{
+	task := git.StartDiffRead(asyncGitReadTimeout, git.DiffReadSpec{
 		Root:        root,
 		Path:        relPath,
 		AgainstHEAD: true,
@@ -1301,6 +1391,17 @@ func (f *fallbackDiffLoader) ensure(root, relPath string, force bool, text, errM
 			invalidate()
 		}
 	})
+	req.cancel = task.Cancel
+	for ch := range f.tasks {
+		select {
+		case <-ch:
+			delete(f.tasks, ch)
+		default:
+		}
+	}
+	if ch := task.Done(); ch != nil {
+		f.tasks[ch] = task
+	}
 	f.mu.Unlock()
 	return true
 }

@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,35 +14,61 @@ type PushPlan struct {
 }
 
 func PreparePush(root string) (PushPlan, error) {
-	branch, err := localCommand(root, "symbolic-ref", "--quiet", "--short", "HEAD")
+	return PreparePushContext(context.Background(), root)
+}
+
+func PreparePushContext(ctx context.Context, root string) (PushPlan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	branch, err := localReadCommandContext(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil || branch == "" {
+		if ctx.Err() != nil {
+			return PushPlan{}, ctx.Err()
+		}
 		return PushPlan{}, errors.New("cannot push from detached HEAD")
 	}
-	return preparePushBranch(root, branch)
+	return preparePushBranchContext(ctx, root, branch)
 }
 
 // PreparePushForNewBranch previews an explicit destination without checking out
 // or creating the branch. The same destination is rechecked after commit.
 func PreparePushForNewBranch(root, branch string) (PushPlan, error) {
-	if err := checkBranchName(root, branch); err != nil {
-		return PushPlan{}, err
-	}
-	if _, err := localCommand(root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		return PushPlan{}, errors.New("new branch already exists; review again")
-	}
-	return preparePushBranch(root, branch)
+	return PreparePushForNewBranchContext(context.Background(), root, branch)
 }
-func preparePushBranch(root, branch string) (PushPlan, error) {
-	if err := checkBranchName(root, branch); err != nil {
+
+func PreparePushForNewBranchContext(ctx context.Context, root, branch string) (PushPlan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := checkBranchNameContext(ctx, root, branch); err != nil {
 		return PushPlan{}, err
 	}
-	remotesText, err := localCommand(root, "remote")
+	if _, err := localReadCommandContext(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		return PushPlan{}, errors.New("new branch already exists; review again")
+	} else if ctx.Err() != nil {
+		return PushPlan{}, ctx.Err()
+	}
+	return preparePushBranchContext(ctx, root, branch)
+}
+
+func preparePushBranchContext(ctx context.Context, root, branch string) (PushPlan, error) {
+	if err := checkBranchNameContext(ctx, root, branch); err != nil {
+		return PushPlan{}, err
+	}
+	remotesText, err := localReadCommandContext(ctx, root, "remote")
 	if err != nil {
 		return PushPlan{}, err
 	}
 	remotes := strings.Fields(remotesText)
-	remote, _ := localCommand(root, "config", "--get", "branch."+branch+".remote")
-	merge, _ := localCommand(root, "config", "--get", "branch."+branch+".merge")
+	remote, _ := localReadCommandContext(ctx, root, "config", "--get", "branch."+branch+".remote")
+	if ctx.Err() != nil {
+		return PushPlan{}, ctx.Err()
+	}
+	merge, _ := localReadCommandContext(ctx, root, "config", "--get", "branch."+branch+".merge")
+	if ctx.Err() != nil {
+		return PushPlan{}, ctx.Err()
+	}
 	target := branch
 	known := false
 	for _, name := range remotes {
@@ -66,10 +93,10 @@ func preparePushBranch(root, branch string) (PushPlan, error) {
 	if remote == "" || strings.HasPrefix(remote, "-") {
 		return PushPlan{}, errors.New("configure one unambiguous push remote, or publish this repository first")
 	}
-	if err := checkBranchName(root, target); err != nil {
+	if err := checkBranchNameContext(ctx, root, target); err != nil {
 		return PushPlan{}, err
 	}
-	urls, err := localCommand(root, "remote", "get-url", "--push", "--all", remote)
+	urls, err := localReadCommandContext(ctx, root, "remote", "get-url", "--push", "--all", remote)
 	if err != nil {
 		return PushPlan{}, err
 	}
@@ -77,7 +104,10 @@ func preparePushBranch(root, branch string) (PushPlan, error) {
 	if len(list) != 1 || strings.TrimSpace(list[0]) == "" {
 		return PushPlan{}, errors.New("multiple push destinations require explicit Git configuration before using this action")
 	}
-	defaultRef, _ := localCommand(root, "symbolic-ref", "--quiet", "refs/remotes/"+remote+"/HEAD")
+	defaultRef, _ := localReadCommandContext(ctx, root, "symbolic-ref", "--quiet", "refs/remotes/"+remote+"/HEAD")
+	if ctx.Err() != nil {
+		return PushPlan{}, ctx.Err()
+	}
 	isDefault := defaultRef == "refs/remotes/"+remote+"/"+target
 	if defaultRef == "" {
 		isDefault = target == "main" || target == "master"

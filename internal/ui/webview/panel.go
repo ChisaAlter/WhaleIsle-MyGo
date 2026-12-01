@@ -49,7 +49,7 @@ func View(c *ui.Context, m Model) {
 		topPad, bottomPad := panelChromeVerticalPadding(runtime.GOOS)
 		leftPad, rightPad := panelChromeHorizontalPadding(c.TitleBar())
 		ui.Row(c.Key("plugin-web-chrome")).FillWidth().MinWidth(0).Height(float32(PanelChromeHeight-1)).Shrink(0).
-			Padding(topPad, rightPad, bottomPad, leftPad).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
+			Padding(topPad, rightPad, bottomPad, leftPad).Gap(design.Sp(2)).AlignItems(ui.Center).DragWindow().Children(func() {
 			title := strings.TrimSpace(m.Title)
 			if title == "" {
 				title = i18n.T(i18n.KeyWebViewTitle)
@@ -104,12 +104,12 @@ func View(c *ui.Context, m Model) {
 			chrome.FrostSurface(ui.Box(c).Fill().MinHeight(0), colors, m.SystemDark, bg, 0)
 			return
 		}
-		ui.Column(c).Grow(1).MinHeight(0).Padding(16, 20, 16, 20).Gap(12).Children(func() {
+		ui.Column(c).Grow(1).MinHeight(0).Padding(design.Sp(4), design.Sp(5), design.Sp(4), design.Sp(5)).Gap(design.Sp(3)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyWebViewNotOpen)).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg)
 			if m.HarnessOrigin != "" {
 				ui.Text(c, i18n.T(i18n.KeyWebViewOrigin)+": "+m.HarnessOrigin).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 			}
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if m.OnOpenHost != nil && coss.Button(c, i18n.T(i18n.KeyWebViewOpenHost), coss.ButtonOptions{
 					Variant: coss.ButtonDefault,
 					Size:    coss.ButtonSM,

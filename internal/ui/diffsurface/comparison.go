@@ -23,6 +23,7 @@ type comparisonRequest struct {
 	root, path, baseRef string
 	gen                 uint64
 	cancel              context.CancelFunc
+	exited              <-chan struct{}
 	done                chan comparisonResult
 }
 
@@ -71,7 +72,7 @@ func beginComparisonForce(m Model, path string, force bool) {
 	invalidate := w.invalidate
 	viewSplit, viewWrap := w.View.Split, w.View.Wrap
 	ops := gitOps
-	request.cancel = git.StartDiffRead(0, git.DiffReadSpec{
+	task := git.StartDiffRead(0, git.DiffReadSpec{
 		Root:    request.root,
 		Path:    request.path,
 		BaseRef: request.baseRef,
@@ -91,6 +92,9 @@ func beginComparisonForce(m Model, path string, force bool) {
 			invalidate()
 		}
 	})
+	request.cancel = task.Cancel
+	request.exited = task.Done()
+	w.trackTask(task)
 }
 
 func finishComparison(m Model) {

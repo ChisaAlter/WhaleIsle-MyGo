@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -40,7 +41,7 @@ func Alert(c *ui.Context, o AlertOptions) {
 		return
 	}
 	t := c.Theme()
-	box := ui.Column(c).FillWidth().MinWidth(0).Gap(6).Padding(10, 12).Radius(8).
+	box := ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), design.Sp(3)).Radius(design.RadiusMD).
 		Border(0.5, t.Danger.Alpha(0.4)).Background(t.Danger.Alpha(0.07))
 	if o.ID != "" {
 		box.Key("alert/" + o.ID)
@@ -48,8 +49,8 @@ func Alert(c *ui.Context, o AlertOptions) {
 	box.Label(o.Message)
 	open := ui.Local(box, "detail", func() bool { return false })
 	box.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
-			ui.Box(c).Size(24, 24).Shrink(0).Radius(12).Center().Background(t.Danger.Alpha(0.12)).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).AlignItems(ui.Start).Children(func() {
+			ui.Box(c).Size(24, 24).Shrink(0).Radius(design.Sp(3)).Center().Background(t.Danger.Alpha(0.12)).Children(func() {
 				ui.Icon(c, alertErrorIcon).Size(15, 15).TextColor(t.Danger).Label(i18n.Pick("错误", "Error"))
 			})
 			ui.Text(c, o.Message).Grow(1).MinWidth(0).FontSize(13).LineHeight(20.0 / 13).TextColor(t.Text)

@@ -142,6 +142,7 @@ jobs:
             ./internal/renderpolicy \
             ./internal/startupsuggest \
             ./internal/state \
+            ./internal/syslocale \
             ./internal/store/internal/storefs \
             ./internal/testwait \
             ./internal/ui/design \

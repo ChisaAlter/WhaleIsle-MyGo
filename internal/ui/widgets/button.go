@@ -119,7 +119,7 @@ func Button(c *ui.Context, colors theme.Colors, label string, spec ButtonSpec) u
 	if spec.HoverFill != nil {
 		hover, pressed = *spec.HoverFill, *spec.HoverFill
 	}
-	b := ui.ButtonBase(c).Label(label).Height(height).Padding(0, padX).Gap(4).
+	b := ui.ButtonBase(c).Label(label).Height(height).Padding(0, padX).Gap(design.Sp(1)).
 		Radius(radius).FontSize(fontSize).FixedLineHeight(lineHeight).FontWeight(500).
 		Background(base).TextColor(fg).Shrink(0).
 		// The reference eases a button's face under the pointer over the fast

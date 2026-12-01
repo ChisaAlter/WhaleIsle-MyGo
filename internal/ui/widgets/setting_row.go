@@ -2,6 +2,8 @@ package widgets
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/design"
 )
 
 // The metrics of a setting row: a title at 14/22 over a description at 12/18,
@@ -60,7 +62,7 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 	})
 	root.Children(func() {
 		text := func() {
-			column := ui.Column(c).MinWidth(0).Gap(4)
+			column := ui.Column(c).MinWidth(0).Gap(design.Sp(1))
 			if o.Control != nil && width >= settingRowStackWidth {
 				column.Grow(1)
 			} else {
@@ -79,7 +81,7 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 			if o.Control == nil {
 				return
 			}
-			column := ui.Box(c).MinWidth(0).Gap(6)
+			column := ui.Box(c).MinWidth(0).Gap(design.Sp(1.5))
 			if width >= settingRowStackWidth {
 				column.Width(settingRowControl).Shrink(0)
 			} else {
@@ -95,7 +97,7 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(settingRowGap).Padding(settingRowPadding, 0).
 				AlignItems(ui.Center).Children(build)
 		} else {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(10).Padding(14, 0).Children(build)
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Padding(design.Sp(3.5), 0).Children(build)
 		}
 		if !o.Last {
 			ui.Box(c).FillWidth().Height(0.5).Background(t.Border)

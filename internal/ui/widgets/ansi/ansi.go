@@ -10,6 +10,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/width"
+
+	"whaleisle/internal/ui/design"
 )
 
 // Palette resolves basic foreground colors to the surface's semantic tokens.
@@ -236,7 +238,7 @@ func foldSGR(state sgr, params string) sgr {
 				r, _ := strconv.Atoi(codes[n+2])
 				g, _ := strconv.Atoi(codes[n+3])
 				b, _ := strconv.Atoi(codes[n+4])
-				color = ui.RGB(uint8(max(0, min(255, r))), uint8(max(0, min(255, g))), uint8(max(0, min(255, b))))
+				color = design.OpaqueRGB(uint8(max(0, min(255, r))), uint8(max(0, min(255, g))), uint8(max(0, min(255, b))))
 				n += 4
 			}
 			if code == 38 {
@@ -250,17 +252,16 @@ func foldSGR(state sgr, params string) sgr {
 }
 
 func color256(index int) ui.Color {
-	basic := [16]ui.Color{ui.RGB(0, 0, 0), ui.RGB(187, 0, 0), ui.RGB(0, 187, 0), ui.RGB(187, 187, 0), ui.RGB(0, 0, 187), ui.RGB(187, 0, 187), ui.RGB(0, 187, 187), ui.RGB(187, 187, 187), ui.RGB(85, 85, 85), ui.RGB(255, 85, 85), ui.RGB(0, 255, 0), ui.RGB(255, 255, 85), ui.RGB(85, 85, 255), ui.RGB(255, 85, 255), ui.RGB(85, 255, 255), ui.RGB(255, 255, 255)}
 	if index < 16 {
-		return basic[index]
+		return design.ANSIBasicPalette[index]
 	}
 	if index >= 232 {
 		v := uint8(8 + 10*(index-232))
-		return ui.RGB(v, v, v)
+		return design.OpaqueRGB(v, v, v)
 	}
 	cube := [6]uint8{0, 95, 135, 175, 215, 255}
 	index -= 16
-	return ui.RGB(cube[index/36], cube[index/6%6], cube[index%6])
+	return design.OpaqueRGB(cube[index/36], cube[index/6%6], cube[index%6])
 }
 
 func styledSpan(state sgr, p Palette) ui.Span {
@@ -289,11 +290,11 @@ func styledSpan(state sgr, p Palette) ui.Span {
 		case color256(4):
 			fg = p.Business
 		case color256(12):
-			fg = ui.RGB(96, 165, 250)
+			fg = design.ANSIBrightBlue
 		case color256(6):
-			fg = ui.RGB(37, 99, 235)
+			fg = design.ANSICyan
 		case color256(14):
-			fg = ui.RGB(59, 130, 246)
+			fg = design.ANSIBrightCyan
 		}
 	}
 	if state.hidden {

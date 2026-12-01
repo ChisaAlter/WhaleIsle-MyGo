@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/ui/design"
 )
 
 type gradientColor struct{ r, g, b, a float64 }
@@ -26,10 +27,7 @@ type gradientConfig struct {
 // GradientDefaultColors returns the theme-adaptive 7-slot default hex palette
 // for light or dark surfaces, matching the design-platform gradient tokens.
 func GradientDefaultColors(dark bool) [7]string {
-	if dark {
-		return [7]string{"#283142", "#172554", "#4176e6", "#2563eb", "#5686fe", "#22c55e", "#f59e0b"}
-	}
-	return [7]string{"#edf3fe", "#dbeafe", "#7aaaff", "#60a5fa", "#b7c8fe", "#4ed17e", "#f7ad31"}
+	return design.AmbientGradientDefaultHex(dark)
 }
 
 func gradientConfiguration(p wallpapers.Preferences, width, height float64, dark, reduced bool) gradientConfig {
@@ -54,7 +52,7 @@ func gradientConfiguration(p wallpapers.Preferences, width, height float64, dark
 		if gradientHex(colors[i]) {
 			raw = strings.TrimSpace(colors[i])
 		}
-		v := ui.Hex(raw)
+		v := design.ParseHexColor(raw)
 		c.colors[i] = gradientColor{float64(v.R) / 255, float64(v.G) / 255, float64(v.B) / 255, 1}
 	}
 	return c
