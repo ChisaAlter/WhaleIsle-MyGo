@@ -2,6 +2,7 @@ package interaction
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestQuestionCustomShiftEnterPreservesNewline(t *testing.T) {
 	tt.Type("one")
 	tt.Key(ui.Shift, ui.KeyEnter)
 	tt.Type("two")
-	if got := *store.QuestionCustomPtr("e", "q"); got != "one\ntwo" {
+	if got := store.SnapshotForAgent("A").QuestionCards["e"].Rows[0].Custom; got != "one\ntwo" {
 		t.Fatalf("multiline answer = %q", got)
 	}
 	select {
@@ -152,10 +153,11 @@ func TestQuestionEditorSendingHasNoLivePointerBindings(t *testing.T) {
 	if err := tt.Click(i18n.T(i18n.KeyChatQuestionSkip)); err != nil {
 		t.Fatal(err)
 	}
-	if got := *store.QuestionCustomPtr("e", "q"); got != "before" {
-		t.Fatalf("busy text mutated: %q", got)
+	row := store.SnapshotForAgent("A").QuestionCards["e"].Rows[0]
+	if row.Custom != "before" {
+		t.Fatalf("busy text mutated: %q", row.Custom)
 	}
-	if *store.QuestionOptionCheckedPtr("e", "q", "B") || store.SnapshotForAgent("A").QuestionCards["e"].Rows[0].Skipped {
+	if slices.Contains(row.Selected, "B") || row.Skipped {
 		t.Fatal("busy choice/skip mutated")
 	}
 	select {

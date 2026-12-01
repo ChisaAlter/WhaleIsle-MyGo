@@ -19,10 +19,13 @@ func (s *Store) NavigateQuestion(agentID, eventID string, index int) bool {
 	s.mu.Lock()
 	ds := s.questionWizardLocked(agentID, eventID)
 	if ds == nil || index < 0 || index >= len(ds.req.Questions) {
-		s.unlockPublish()
+		s.mu.Unlock()
 		return false
 	}
-	ds.index = index
+	if ds.index != index {
+		ds.index = index
+		s.bumpDraftRevLocked()
+	}
 	s.unlockPublish()
 	s.fire()
 	return true
@@ -38,6 +41,7 @@ func (s *Store) AdvanceQuestionChoice(agentID, eventID, questionID string) {
 		q := ds.req.Questions[ds.index]
 		if q.ID == questionID && !q.MultiSelect && ds.answers[q.ID] != nil && len(ds.answers[q.ID].selected) > 0 && ds.index+1 < len(ds.req.Questions) {
 			ds.index++
+			s.bumpDraftRevLocked()
 		}
 	}
 	s.unlockPublish()
@@ -75,7 +79,11 @@ func (s *Store) submitQuestionBatch(agentID, eventID string, submit func(string)
 		s.unlockPublish()
 		return "", ""
 	}
+	prevIndex := ds.index
 	focusID, feedback = questionSubmitTargetLocked(ds)
+	if ds.index != prevIndex {
+		s.bumpDraftRevLocked()
+	}
 	s.unlockPublish()
 	if feedback == "" {
 		submit(eventID)
@@ -107,7 +115,11 @@ func (s *Store) skipQuestionAndContinue(agentID, eventID, questionID string, sub
 		s.fire()
 		return
 	}
+	prevIndex := ds.index
 	focusID, feedback = questionSubmitTargetLocked(ds)
+	if ds.index != prevIndex {
+		s.bumpDraftRevLocked()
+	}
 	s.unlockPublish()
 	if feedback == "" {
 		submit(eventID)

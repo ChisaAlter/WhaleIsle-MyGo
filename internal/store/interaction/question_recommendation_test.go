@@ -52,7 +52,8 @@ func TestQuestionRecommendedFirstDraftContract(t *testing.T) {
 				t.Fatal("unanswered draft became skipped")
 			}
 			if tc.recommended {
-				if len(ad.selected) != 1 || ad.selected[0] != tc.labels[0] || !*s.QuestionOptionCheckedPtr("e", "q", tc.labels[0]) {
+				row := s.testQuestionRow("e", "q")
+				if len(ad.selected) != 1 || ad.selected[0] != tc.labels[0] || !containsLabel(row.Selected, tc.labels[0]) {
 					t.Fatal("recommendation label/binding changed")
 				}
 				s.ResolveQuestions("e")
@@ -65,7 +66,7 @@ func TestQuestionRecommendedFirstDraftContract(t *testing.T) {
 					t.Fatal("wire did not preserve complete recommended label")
 				}
 			} else {
-				if len(ad.selected) != 0 || ad.selectWire != "" {
+				if len(ad.selected) != 0 || len(s.testQuestionRow("e", "q").Selected) != 0 {
 					t.Fatal("unmarked choice was selected")
 				}
 				s.ResolveQuestions("e")

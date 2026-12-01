@@ -4,6 +4,7 @@ package interaction
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -58,6 +59,7 @@ type ViewState struct {
 	Banner             string
 	Pending            []Pending
 	QuestionCards      map[string]QuestionCardView
+	draftRev           uint64
 }
 
 // Store serializes waterfall handlers with the main-thread UI.
@@ -88,6 +90,7 @@ type Store struct {
 	questionDrafts      map[string]*draftSession
 	planReviewOpened    map[planReviewOpenKey]bool
 	waitCancels         map[string]context.CancelFunc
+	draftRev            uint64
 	pub                 state.Published[ViewState]
 }
 
@@ -146,10 +149,23 @@ func (s *Store) Detach() {
 	s.cancelled = make(map[string]bool)
 	s.cancelledOrder = nil
 	s.banner = ""
+	if len(s.questionDrafts) > 0 {
+		s.bumpDraftRevLocked()
+	}
 	s.questionDrafts = make(map[string]*draftSession)
 	s.planReviewOpened = nil
 	s.unlockPublish()
 	s.fire()
+}
+
+func (s *Store) bumpDraftRevLocked() {
+	s.draftRev++
+}
+
+// DraftRevision returns the monotonic revision covering all question draft,
+// navigation, visibility, history, wait-state, and recovery-status mutations.
+func (s *Store) DraftRevision() uint64 {
+	return s.Snapshot().Value.draftRev
 }
 
 func (s *Store) markCancelledLocked(id string) {
@@ -172,11 +188,12 @@ func (s *Store) markCancelledLocked(id string) {
 }
 
 // Snapshot returns the current published version: pending requests in
-// display order, banner, auto-allow and the draft-save failure. The same
-// *Version is shared until a change publishes the next revision; its Value
-// is immutable. Question cards are not part of it: they read the live
-// answer drafts the UI binds through the Question*Ptr accessors and the
-// running wait clock, so they come from QuestionCards and SnapshotForAgent.
+// display order, banner, auto-allow, the draft-save failure, and the
+// monotonic draft revision covering question drafts, navigation, visibility,
+// history, and recovery status. The same *Version is shared until a state
+// change publishes the next revision; its Value is immutable. Only the
+// running wait clock (ds.wait.view(time.Now())) stays outside this revision,
+// so question cards are materialized through QuestionCards and SnapshotForAgent.
 func (s *Store) Snapshot() *state.Version[ViewState] {
 	if v := s.pub.Load(); v != nil {
 		return v
@@ -242,6 +259,7 @@ func (s *Store) unlockPublish() {
 		AutoAllow:          s.autoAllow,
 		Banner:             s.banner,
 		Pending:            s.pendingViewLocked(),
+		draftRev:           s.draftRev,
 	}
 	if v := s.pub.Load(); v == nil || !viewEqual(&v.Value, &next) {
 		s.pub.Publish(next)
@@ -250,7 +268,7 @@ func (s *Store) unlockPublish() {
 }
 
 func viewEqual(a, b *ViewState) bool {
-	return a.QuestionDraftError == b.QuestionDraftError && a.AutoAllow == b.AutoAllow &&
+	return a.draftRev == b.draftRev && a.QuestionDraftError == b.QuestionDraftError && a.AutoAllow == b.AutoAllow &&
 		a.Banner == b.Banner && slices.Equal(a.Pending, b.Pending)
 }
 
@@ -310,7 +328,8 @@ func (s *Store) ResolveQuestions(eventID string) {
 
 	raw, err := json.Marshal(answer)
 	if err != nil {
-		s.resolve(eventID, dsh.EventResultOutcome{Kind: "rejected", Error: &dsh.EventRejection{Name: "Error", Message: err.Error()}})
+		log.Printf("interaction: marshal question answer for %s: %v", eventID, err)
+		s.resolve(eventID, dsh.EventResultOutcome{Kind: "rejected", Error: &dsh.EventRejection{Name: "Error", Message: "failed to encode question answer"}})
 		return
 	}
 	s.resolve(eventID, dsh.EventResultOutcome{Kind: "result", Value: raw})
@@ -320,36 +339,35 @@ func (s *Store) ResolveQuestions(eventID string) {
 func (s *Store) SetQuestionSingleSelect(eventID, questionID, label string) {
 	defer s.persistQuestionDrafts()
 	s.mu.Lock()
-	defer s.unlockPublish()
 	if p := s.findPending(eventID); p != nil && p.Sending {
+		s.mu.Unlock()
 		return
 	}
 	ad := s.answerDraftLocked(eventID, questionID)
 	if ad == nil {
+		s.mu.Unlock()
 		return
 	}
 	s.engageQuestionLocked(eventID)
 	ad.skipped = false
 	ad.custom = ""
 	ad.selected = []string{label}
-	ad.selectWire = label
-	for l, ptr := range ad.checks {
-		if ptr != nil {
-			*ptr = l == label
-		}
-	}
+	s.bumpDraftRevLocked()
+	s.unlockPublish()
+	s.fire()
 }
 
 // SetQuestionOptionChecked toggles one option (checkbox multi-select or radio-style single).
 func (s *Store) SetQuestionOptionChecked(eventID, questionID, label string, on bool) {
 	defer s.persistQuestionDrafts()
 	s.mu.Lock()
-	defer s.unlockPublish()
 	if p := s.findPending(eventID); p != nil && p.Sending {
+		s.mu.Unlock()
 		return
 	}
 	ds := s.questionDrafts[eventID]
 	if ds == nil {
+		s.mu.Unlock()
 		return
 	}
 	var multi bool
@@ -361,43 +379,42 @@ func (s *Store) SetQuestionOptionChecked(eventID, questionID, label string, on b
 	}
 	ad := s.answerDraftLocked(eventID, questionID)
 	if ad == nil {
+		s.mu.Unlock()
 		return
 	}
 	s.engageQuestionLocked(eventID)
 	ad.skipped = false
 	if multi {
-		if ptr := ad.checks[label]; ptr != nil {
-			*ptr = on
-		}
 		if on {
 			ad.selected = appendUnique(ad.selected, label)
 		} else {
 			ad.selected = removeLabel(ad.selected, label)
 		}
+		s.bumpDraftRevLocked()
+		s.unlockPublish()
+		s.fire()
 		return
 	}
 	if on {
 		ad.custom = ""
 		ad.selected = []string{label}
-		ad.selectWire = label
-		for l, ptr := range ad.checks {
-			if ptr != nil {
-				*ptr = l == label
-			}
-		}
 	}
+	s.bumpDraftRevLocked()
+	s.unlockPublish()
+	s.fire()
 }
 
 // SetQuestionCustom sets free-text when a question has no options.
 func (s *Store) SetQuestionCustom(eventID, questionID, text string) {
 	defer s.persistQuestionDrafts()
 	s.mu.Lock()
-	defer s.unlockPublish()
 	if p := s.findPending(eventID); p != nil && p.Sending {
+		s.mu.Unlock()
 		return
 	}
 	ad := s.answerDraftLocked(eventID, questionID)
 	if ad == nil {
+		s.mu.Unlock()
 		return
 	}
 	s.engageQuestionLocked(eventID)
@@ -408,65 +425,18 @@ func (s *Store) SetQuestionCustom(eventID, questionID, text string) {
 		for _, q := range ds.req.Questions {
 			if q.ID == questionID && !q.MultiSelect {
 				ad.selected = nil
-				ad.selectWire = ""
-				for _, ptr := range ad.checks {
-					if ptr != nil {
-						*ptr = false
-					}
-				}
 			}
 		}
 	}
-}
-
-// QuestionSingleSelectPtr returns a stable select binding for one question.
-func (s *Store) QuestionSingleSelectPtr(eventID, questionID string) *string {
-	s.mu.Lock()
-	defer s.unlockPublish()
-	ad := s.answerDraftLocked(eventID, questionID)
-	if ad == nil {
-		empty := ""
-		return &empty
-	}
-	return &ad.selectWire
-}
-
-// QuestionCustomPtr returns a stable text binding for a free-text question.
-func (s *Store) QuestionCustomPtr(eventID, questionID string) *string {
-	s.mu.Lock()
-	defer s.unlockPublish()
-	ad := s.answerDraftLocked(eventID, questionID)
-	if ad == nil {
-		empty := ""
-		return &empty
-	}
-	return &ad.custom
-}
-
-// QuestionOptionCheckedPtr returns a stable checkbox binding for one option label.
-func (s *Store) QuestionOptionCheckedPtr(eventID, questionID, label string) *bool {
-	s.mu.Lock()
-	defer s.unlockPublish()
-	ad := s.answerDraftLocked(eventID, questionID)
-	if ad == nil {
-		f := false
-		return &f
-	}
-	if ad.checks == nil {
-		ad.checks = make(map[string]*bool)
-	}
-	if ptr, ok := ad.checks[label]; ok && ptr != nil {
-		return ptr
-	}
-	v := containsLabel(ad.selected, label)
-	ad.checks[label] = &v
-	return ad.checks[label]
+	s.bumpDraftRevLocked()
+	s.unlockPublish()
+	s.fire()
 }
 
 // QuestionsCanSubmit reports whether all answers are filled for a pending card.
 func (s *Store) QuestionsCanSubmit(eventID string) bool {
 	s.mu.Lock()
-	defer s.unlockPublish()
+	defer s.mu.Unlock()
 	ds := s.questionDrafts[eventID]
 	if ds == nil || planReviewOf(ds.req.Questions) != nil {
 		return false
@@ -481,7 +451,7 @@ func (s *Store) answerDraftLocked(eventID, questionID string) *answerDraft {
 	}
 	ad := ds.answers[questionID]
 	if ad == nil {
-		ad = &answerDraft{checks: make(map[string]*bool)}
+		ad = &answerDraft{}
 		ds.answers[questionID] = ad
 	}
 	return ad
@@ -616,7 +586,7 @@ func (s *Store) SnapshotForAgent(agentID string) ViewState {
 		snap.QuestionStatus = p.status
 	}
 	snap.QuestionHistory = s.questionHistorySnapshotLocked(agentID)
-	s.unlockPublish()
+	s.mu.Unlock()
 	return snap
 }
 
@@ -634,7 +604,10 @@ func (s *Store) dropPending(eventID string) {
 		delete(s.waitCancels, eventID)
 	}
 	delete(s.responses, eventID)
-	delete(s.questionDrafts, eventID)
+	if _, existed := s.questionDrafts[eventID]; existed {
+		delete(s.questionDrafts, eventID)
+		s.bumpDraftRevLocked()
+	}
 	out := s.pending[:0]
 	for _, p := range s.pending {
 		if p.EventID != eventID {
@@ -968,6 +941,7 @@ func (s *Store) handleUserQuestionsForDelivery(owner *EventsDeliveryOwner, wf ds
 	}
 	d, waitDone, tok := s.registerWaiterLocked(owner, wf.EventID, ch)
 	s.questionDrafts[wf.EventID] = s.liveQuestionDraftLocked(wf.AgentID, callID, req)
+	s.bumpDraftRevLocked()
 	waitCtx, cancelWait := context.WithCancel(context.Background())
 	s.waitCancels[wf.EventID] = cancelWait
 	s.pending = append(s.pending, Pending{

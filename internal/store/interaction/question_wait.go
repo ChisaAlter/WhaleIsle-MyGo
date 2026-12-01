@@ -98,6 +98,9 @@ func (s *Store) SyncQuestionFocus(agentID, eventID string) {
 		on := p.AgentID == agentID && p.EventID == eventID && !p.Sending && !p.Continued && !ds.hidden
 		changed = ds.wait.focus(on, now) || changed
 	}
+	if changed {
+		s.bumpDraftRevLocked()
+	}
 	s.unlockPublish()
 	if changed {
 		s.fire()
@@ -110,12 +113,13 @@ func (s *Store) TakeQuestionTime(agentID, eventID string) {
 	s.mu.Lock()
 	p, ds := s.findPending(eventID), s.questionDrafts[eventID]
 	if p == nil || p.AgentID != agentID || p.Event != EventUserQuestions || p.Sending || p.Continued || ds == nil || !ds.wait.active || ds.wait.held {
-		s.unlockPublish()
+		s.mu.Unlock()
 		return
 	}
 	ds.wait.pause(time.Now())
 	ds.wait.held, ds.wait.focused = true, false
 	ds.wait.signal()
+	s.bumpDraftRevLocked()
 	s.unlockPublish()
 	s.fire()
 }
@@ -127,7 +131,7 @@ func (s *Store) runQuestionWait(ctx context.Context, agentID, callID, eventID st
 	s.mu.Lock()
 	p, ds := s.findPending(eventID), s.questionDrafts[eventID]
 	if ctx.Err() != nil || p == nil || p.AgentID != agentID || p.CallID != callID || p.Event != EventUserQuestions || p.Continued || ds == nil {
-		s.unlockPublish()
+		s.mu.Unlock()
 		return
 	}
 	w := &ds.wait
@@ -140,6 +144,7 @@ func (s *Store) runQuestionWait(ctx context.Context, agentID, callID, eventID st
 	if !w.held && !w.editing && !w.focused {
 		w.deadline = time.Now().Add(remaining)
 	}
+	s.bumpDraftRevLocked()
 	s.unlockPublish()
 	s.fire()
 	defer func() {
@@ -148,6 +153,7 @@ func (s *Store) runQuestionWait(ctx context.Context, agentID, callID, eventID st
 		if current {
 			w.active = false
 			w.deadline = time.Time{}
+			s.bumpDraftRevLocked()
 		}
 		s.unlockPublish()
 		if current {

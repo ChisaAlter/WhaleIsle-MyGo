@@ -3,6 +3,7 @@ package interaction
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 )
 
 type QuestionHistoryRow struct {
@@ -31,7 +32,10 @@ func (s *Store) setQuestionHidden(id string, hidden bool) {
 		if ds.hidden && !hidden {
 			s.raisePendingLocked(id)
 		}
-		ds.hidden = hidden
+		if ds.hidden != hidden {
+			ds.hidden = hidden
+			s.bumpDraftRevLocked()
+		}
 	}
 	s.unlockPublish()
 	s.fire()
@@ -44,9 +48,10 @@ func (s *Store) ReviewQuestionHistory(agentID, callID string) {
 			if ds := s.questionDrafts[p.EventID]; ds != nil {
 				if ds.hidden || ds.planReviewHidden {
 					s.raisePendingLocked(p.EventID)
+					ds.hidden = false
+					ds.planReviewHidden = false
+					s.bumpDraftRevLocked()
 				}
-				ds.hidden = false
-				ds.planReviewHidden = false
 			}
 			s.unlockPublish()
 			s.fire()
@@ -54,6 +59,7 @@ func (s *Store) ReviewQuestionHistory(agentID, callID string) {
 		}
 	}
 	if h := s.questionHistory[agentID]; h != nil {
+		prevSelected := h.selected
 		if callID == "" {
 			h.selected = ""
 		} else {
@@ -63,6 +69,9 @@ func (s *Store) ReviewQuestionHistory(agentID, callID string) {
 					break
 				}
 			}
+		}
+		if h.selected != prevSelected {
+			s.bumpDraftRevLocked()
 		}
 	}
 	s.unlockPublish()
@@ -75,7 +84,7 @@ func (s *Store) HasQuestionDrafts(agentID string) bool {
 		return false
 	}
 	s.mu.Lock()
-	defer s.unlockPublish()
+	defer s.mu.Unlock()
 	if p := s.questionRecovery.agents[agentID]; p != nil && len(p.drafts) > 0 {
 		return true
 	}
@@ -247,7 +256,7 @@ func (s *Store) SyncQuestionHistory(agentID string, events []json.RawMessage, qu
 			}
 		}
 	}
-	h.entries = nil
+	var nextEntries []QuestionHistoryView
 	for _, id := range order {
 		answers, ok := results[id]
 		queued := false
@@ -274,8 +283,30 @@ func (s *Store) SyncQuestionHistory(agentID string, events []json.RawMessage, qu
 			continue
 		}
 		record.Queued = queued
-		h.entries = append(h.entries, record)
+		nextEntries = append(nextEntries, record)
 	}
+	if !questionHistoryViewsEqual(h.entries, nextEntries) {
+		h.entries = nextEntries
+		s.bumpDraftRevLocked()
+	}
+}
+
+func questionHistoryViewsEqual(a, b []QuestionHistoryView) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].AgentID != b[i].AgentID || a[i].CallID != b[i].CallID || a[i].Title != b[i].Title || a[i].Queued != b[i].Queued || a[i].Open != b[i].Open || len(a[i].Rows) != len(b[i].Rows) {
+			return false
+		}
+		for j := range a[i].Rows {
+			ra, rb := a[i].Rows[j], b[i].Rows[j]
+			if ra.ID != rb.ID || ra.Question != rb.Question || ra.Detail != rb.Detail || ra.Header != rb.Header || ra.MultiSelect != rb.MultiSelect || ra.Skipped != rb.Skipped || ra.Custom != rb.Custom || !slices.Equal(ra.Selected, rb.Selected) || !slices.Equal(ra.OptionLabels, rb.OptionLabels) || !slices.Equal(ra.OptionDescriptions, rb.OptionDescriptions) {
+				return false
+			}
+		}
+	}
+	return true
 }
 func readHistoryQuestions(raw json.RawMessage) []userQuestionItem {
 	var req struct{ Questions []json.RawMessage }

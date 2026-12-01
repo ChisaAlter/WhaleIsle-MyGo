@@ -30,7 +30,6 @@
 ../store/hostterminal/rename.go	rawerr	1
 ../store/hostterminal/shells.go	rawerr	3
 ../store/imonboard/error.go	rawerr	1
-../store/interaction/store.go	rawerr	2
 ../store/office/store.go	rawerr	2
 ../store/settings/body_preferences.go	rawerr	2
 ../store/settings/deepseek_tools.go	rawerr	3

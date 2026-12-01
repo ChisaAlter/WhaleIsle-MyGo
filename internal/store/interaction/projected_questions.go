@@ -206,7 +206,10 @@ func (s *Store) reconcileProjectedQuestionsLocked(agentID string) {
 				p.submitted[row.CallID] = submission
 			} else if submission.queuedSeen || (p.questionsSeq > submission.asOfSeq && p.inboxSeq > submission.asOfSeq) {
 				delete(p.submitted, row.CallID)
-				p.status = ""
+				if p.status != "" {
+					p.status = ""
+					s.bumpDraftRevLocked()
+				}
 			} // A discarded queued reply becomes answerable again.
 		}
 		_, submitted := p.submitted[row.CallID]
@@ -221,6 +224,7 @@ func (s *Store) reconcileProjectedQuestionsLocked(agentID string) {
 			// it must not outlive the fence that made it true.
 			if p.status == "queued" {
 				p.status = ""
+				s.bumpDraftRevLocked()
 			}
 		}
 	}
@@ -282,6 +286,7 @@ func (s *Store) reconcileProjectedQuestionsLocked(agentID string) {
 			p.drafts[row.CallID] = draft
 		}
 		s.questionDrafts[id] = draft
+		s.bumpDraftRevLocked()
 		_, sending := s.questionRecovery.inFlight[id]
 		s.pending = append(s.pending, Pending{EventID: id, Event: EventUserQuestions, AgentID: agentID, CallID: row.CallID, Title: questionCardTitle(req), Continued: true, Sending: sending})
 	}
@@ -315,6 +320,7 @@ func (s *Store) liveQuestionDraftLocked(agentID, callID string, req userQuestion
 }
 func (s *Store) resetQuestionRecoveryLocked() {
 	s.retainQuestionDraftsLocked()
+	hadState := len(s.questionHistory) > 0 || len(s.questionRecovery.agents) > 0
 	s.questionHistory = nil
 	for _, p := range append([]Pending(nil), s.pending...) {
 		if p.Continued {
@@ -323,6 +329,9 @@ func (s *Store) resetQuestionRecoveryLocked() {
 	}
 	epoch := s.questionRecovery.epoch + 1
 	s.questionRecovery = questionRecovery{epoch: epoch}
+	if hadState {
+		s.bumpDraftRevLocked()
+	}
 }
 
 func (s *Store) resolveContinuedQuestions(eventID string, answer userQuestionsAnswer) {
@@ -400,7 +409,10 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 	}
 	s.questionRecovery.inFlight[id] = questionAnswerAttempt{token: token, queueBaseline: projection.queueObserved[callID]}
 	p.Sending, p.Error = true, nil
-	projection.status = ""
+	if projection.status != "" {
+		projection.status = ""
+		s.bumpDraftRevLocked()
+	}
 	s.unlockPublish()
 	s.fire()
 	go func() {
@@ -460,12 +472,16 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 			// response arrives. Preserve the attempt's observed queue history,
 			// so the late receipt cannot suppress the now-answerable call.
 			projection.submitted[callID] = submittedQuestion{queuedSeen: attempt.queuedSeen || projection.queued[callID], asOfSeq: asOfSeq, queueBaseline: attempt.queueBaseline}
+			prevStatus := projection.status
 			if queued {
 				// The reply waits for the agent to admit it, so the notice may
 				// not read as a confirmation that the agent has it.
 				projection.status = "queued"
 			} else {
 				projection.status = "submitted"
+			}
+			if projection.status != prevStatus {
+				s.bumpDraftRevLocked()
 			}
 			s.dropPending(id)
 			s.reconcileProjectedQuestionsLocked(agentID)

@@ -133,13 +133,16 @@ func (s *Store) DismissPlanReview(eventID string) {
 		return
 	}
 	if p.CallID != "" {
-		draft.planReviewHidden = true
-		draft.hidden = true
+		if !draft.planReviewHidden || !draft.hidden {
+			draft.planReviewHidden = true
+			draft.hidden = true
+			s.bumpDraftRevLocked()
+		}
 		s.unlockPublish()
 		s.fire()
 		return
 	}
-	s.unlockPublish()
+	s.mu.Unlock()
 	s.resolve(eventID, dsh.EventResultOutcome{Kind: "rejected", Error: &dsh.EventRejection{Name: "UserQuestionError", Code: "ASK_CANCELLED", Message: "the user cancelled ask_user_question"}})
 }
 
@@ -150,9 +153,10 @@ func (s *Store) ReopenPlanReview(eventID string) {
 	if draft := s.questionDrafts[eventID]; draft != nil {
 		if draft.hidden || draft.planReviewHidden {
 			s.raisePendingLocked(eventID)
+			draft.planReviewHidden = false
+			draft.hidden = false
+			s.bumpDraftRevLocked()
 		}
-		draft.planReviewHidden = false
-		draft.hidden = false
 	}
 	s.unlockPublish()
 	s.fire()

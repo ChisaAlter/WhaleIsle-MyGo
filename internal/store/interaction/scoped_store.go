@@ -45,7 +45,7 @@ func (s *ScopedStore) allows(id string) bool {
 		return false
 	}
 	s.mu.Lock()
-	defer s.unlockPublish()
+	defer s.mu.Unlock()
 	return s.pendingLocked(id) != nil
 }
 func (s *ScopedStore) resolveScoped(id string, out dsh.EventResultOutcome) {
@@ -55,7 +55,7 @@ func (s *ScopedStore) resolveScoped(id string, out dsh.EventResultOutcome) {
 	s.mu.Lock()
 	p := s.pendingLocked(id)
 	if p == nil || p.Sending || p.Continued || s.waiters[id] == nil {
-		s.unlockPublish()
+		s.mu.Unlock()
 		return
 	}
 	waiter := s.waiters[id]
@@ -64,7 +64,7 @@ func (s *ScopedStore) resolveScoped(id string, out dsh.EventResultOutcome) {
 			return false
 		}
 		s.mu.Lock()
-		defer s.unlockPublish()
+		defer s.mu.Unlock()
 		return s.pendingLocked(id) != nil && s.waiters[id] == waiter
 	}}
 	p.Sending, p.Error = true, nil
@@ -190,8 +190,11 @@ func (s *ScopedStore) DismissPlanReview(id string) {
 		return
 	}
 	if p.CallID != "" {
-		ds.planReviewHidden = true
-		ds.hidden = true
+		if !ds.planReviewHidden || !ds.hidden {
+			ds.planReviewHidden = true
+			ds.hidden = true
+			s.bumpDraftRevLocked()
+		}
 		s.unlockPublish()
 		s.fire()
 		return

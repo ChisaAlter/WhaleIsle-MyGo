@@ -1,7 +1,9 @@
 package interaction
 
 import (
+	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"whaleisle/internal/dsh"
@@ -92,4 +94,89 @@ func TestInteractionDeliveryFaultMapping(t *testing.T) {
 		}
 	}
 	t.Fatal("failed delivery dropped the card")
+}
+
+func TestInteractionDraftMutationsPublishVersionAndNotify(t *testing.T) {
+	s := New()
+	var notified atomic.Int32
+	s.Attach(func() { notified.Add(1) })
+	s.mu.Lock()
+	s.pending = []Pending{{AgentID: "A", EventID: "q1", CallID: "call-1", Event: EventUserQuestions}}
+	s.waiters["q1"] = make(chan dsh.EventResultOutcome, 1)
+	s.questionDrafts["q1"] = newDraftSession(userQuestionsRequest{
+		CallID: "call-1",
+		Questions: []userQuestionItem{
+			{ID: "first", Question: "Pick", Options: []userQuestionOption{{Label: "A"}, {Label: "B"}}},
+			{ID: "multi", Question: "Multi", MultiSelect: true, Options: []userQuestionOption{{Label: "X"}, {Label: "Y"}}},
+		},
+	})
+	s.bumpDraftRevLocked()
+	s.unlockPublish()
+
+	assertAdvances := func(name string, mutate func()) {
+		t.Helper()
+		before := s.Snapshot()
+		beforeDraft := s.DraftRevision()
+		beforeNotify := notified.Load()
+		changed := s.Changed()
+		mutate()
+		after := s.Snapshot()
+		if after == before || after.Rev != before.Rev+1 {
+			t.Fatalf("%s did not advance published Rev: %d -> %d", name, before.Rev, after.Rev)
+		}
+		if s.DraftRevision() != beforeDraft+1 {
+			t.Fatalf("%s did not advance DraftRevision: %d -> %d", name, beforeDraft, s.DraftRevision())
+		}
+		select {
+		case <-changed:
+		default:
+			t.Fatalf("%s did not close Changed()", name)
+		}
+		if notified.Load() <= beforeNotify {
+			t.Fatalf("%s did not invoke notify callback", name)
+		}
+	}
+
+	assertAdvances("SetQuestionSingleSelect", func() { s.SetQuestionSingleSelect("q1", "first", "B") })
+	assertAdvances("SetQuestionCustom", func() { s.SetQuestionCustom("q1", "first", "custom text") })
+	assertAdvances("SetQuestionOptionChecked", func() { s.SetQuestionOptionChecked("q1", "multi", "X", true) })
+	assertAdvances("SetQuestionSkipped", func() { s.SetQuestionSkipped("q1", "first", true) })
+	assertAdvances("NavigateQuestion", func() {
+		if !s.NavigateQuestion("A", "q1", 1) {
+			t.Fatal("NavigateQuestion returned false")
+		}
+	})
+	assertAdvances("HideQuestion", func() { s.HideQuestion("q1") })
+	assertAdvances("ReopenQuestion", func() { s.ReopenQuestion("q1") })
+
+	// Pure reads and steady-frame no-op syncs must never publish a new version.
+	stable := s.Snapshot()
+	stableDraft := s.DraftRevision()
+	_ = s.SnapshotForAgent("A")
+	_ = s.PendingStatuses()
+	_ = s.QuestionsCanSubmit("q1")
+	_ = s.HasQuestionDrafts("A")
+	_ = s.MatchesClient(nil)
+	_ = s.ExportQuestionDrafts("owner")
+	_ = s.ProjectedSidebarStatus("A", nil, nil)
+	s.SyncQuestionHistory("A", nil, nil, nil, 0, 0)
+	s.SyncQuestionHistory("A", nil, nil, nil, 0, 0)
+	if s.Snapshot() != stable || s.DraftRevision() != stableDraft {
+		t.Fatalf("read-only or no-op sync advanced version: rev %d->%d draft %d->%d",
+			stable.Rev, s.Snapshot().Rev, stableDraft, s.DraftRevision())
+	}
+
+	// Changing question history publishes once; repeating the identical history does not.
+	historyCall := json.RawMessage(`{"type":"tool/call","data":{"callId":"call-h","name":"ask_user_question","arguments":"{\"questions\":[{\"id\":\"q\",\"question\":\"Pick\",\"options\":[{\"label\":\"A\"}]}]}"}}`)
+	historyResult := json.RawMessage(`{"type":"tool/result","data":{"message":{"toolCallId":"call-h","content":[{"type":"text","text":"{\"answers\":[{\"id\":\"q\",\"selected\":[\"A\"]}]}"}]}}}`)
+	beforeHist := s.Snapshot()
+	s.SyncQuestionHistory("A", []json.RawMessage{historyCall, historyResult}, nil, nil, 0, 0)
+	afterHist := s.Snapshot()
+	if afterHist == beforeHist || afterHist.Rev != beforeHist.Rev+1 {
+		t.Fatalf("SyncQuestionHistory did not publish on entry change: %d -> %d", beforeHist.Rev, afterHist.Rev)
+	}
+	s.SyncQuestionHistory("A", []json.RawMessage{historyCall, historyResult}, nil, nil, 0, 0)
+	if s.Snapshot() != afterHist {
+		t.Fatal("steady-frame identical SyncQuestionHistory published a redundant version")
+	}
 }

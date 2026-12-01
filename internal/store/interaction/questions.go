@@ -45,11 +45,9 @@ type draftSession struct {
 }
 
 type answerDraft struct {
-	skipped    bool
-	selected   []string
-	custom     string
-	selectWire string
-	checks     map[string]*bool
+	skipped  bool
+	selected []string
+	custom   string
 }
 
 // Matches QuestionComposer.parseRecommendedLabel's suffix and ECMAScript whitespace.
@@ -62,15 +60,10 @@ func newDraftSession(req userQuestionsRequest) *draftSession {
 		answers: make(map[string]*answerDraft, len(req.Questions)),
 	}
 	for _, q := range req.Questions {
-		ad := &answerDraft{checks: make(map[string]*bool)}
+		ad := &answerDraft{}
 		if len(q.Options) > 0 && planReviewOf(req.Questions) == nil && recommendedQuestionSuffix.MatchString(q.Options[0].Label) {
 			label := q.Options[0].Label
 			ad.selected = []string{label}
-			ad.selectWire = label
-		}
-		for _, o := range q.Options {
-			v := containsLabel(ad.selected, o.Label)
-			ad.checks[o.Label] = &v
 		}
 		ds.answers[q.ID] = ad
 	}
@@ -210,11 +203,7 @@ func (s *Store) setQuestionSkippedDraftLocked(eventID string, ad *answerDraft, s
 	ad.skipped = skipped
 	if skipped {
 		ad.selected = nil
-		ad.custom, ad.selectWire = "", ""
-		for _, ptr := range ad.checks {
-			if ptr != nil {
-				*ptr = false
-			}
-		}
+		ad.custom = ""
 	}
+	s.bumpDraftRevLocked()
 }

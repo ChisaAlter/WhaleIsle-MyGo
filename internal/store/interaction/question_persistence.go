@@ -113,7 +113,7 @@ func (s *Store) exportQuestionDraftsLocked() json.RawMessage {
 // transient port, cookie, or inferred global Host.
 func (s *Store) ExportQuestionDrafts(owner string) json.RawMessage {
 	s.mu.Lock()
-	defer s.unlockPublish()
+	defer s.mu.Unlock()
 	if questionDraftOwner(owner) != s.questionStorage.owner {
 		return nil
 	}
@@ -202,13 +202,6 @@ func (s *Store) restoreQuestionDraftLocked(sessionID, callID string, draft *draf
 	for i, q := range draft.req.Questions {
 		a, value := draft.answers[q.ID], saved.Answers[i]
 		a.selected, a.custom, a.skipped = append([]string(nil), value.Selected...), value.Custom, value.Skipped
-		a.selectWire = ""
-		if len(a.selected) > 0 {
-			a.selectWire = a.selected[0]
-		}
-		for label, checked := range a.checks {
-			*checked = containsLabel(a.selected, label)
-		}
 	}
 }
 
@@ -227,10 +220,10 @@ func (s *Store) FlushQuestionDraftPersistence() error {
 	storage := &s.questionStorage
 	raw, save, epoch := s.exportQuestionDraftsLocked(), storage.save, storage.epoch
 	if save == nil || len(raw) == 0 || bytes.Equal(raw, storage.last) {
-		s.unlockPublish()
+		s.mu.Unlock()
 		return nil
 	}
-	s.unlockPublish()
+	s.mu.Unlock()
 	err := save(raw)
 	s.mu.Lock()
 	if s.questionStorage.epoch != epoch {

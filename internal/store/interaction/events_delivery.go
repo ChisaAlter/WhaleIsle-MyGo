@@ -232,7 +232,7 @@ func (s *Store) finishEventsOutcome(owner *EventsDeliveryOwner, id string, waite
 			return false
 		}
 		s.mu.Lock()
-		defer s.unlockPublish()
+		defer s.mu.Unlock()
 		if !s.eventsOwnerCurrentLocked(owner) {
 			return false
 		}
