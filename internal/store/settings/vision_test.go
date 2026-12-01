@@ -68,7 +68,7 @@ func TestVisionSettingsContract(t *testing.T) {
 	if !v.Present || v.Provider != "stale" || len(v.Routes) != 1 || v.Routes[0].Model != "image" {
 		t.Fatalf("catalog/current selection: %+v", v)
 	}
-	st.selectedNS = "unrelated"
+	st.Select("unrelated")
 	st.SaveVision(context.Background(), "p", "image")
 	await(func() bool { return !st.VisionSnapshot().Saving })
 	if st.VisionSnapshot().Err == "" || st.VisionSnapshot().Provider != "stale" {
@@ -77,11 +77,11 @@ func TestVisionSettingsContract(t *testing.T) {
 	st.SaveVision(context.Background(), "", "")
 	await(func() bool { return !st.VisionSnapshot().Saving })
 	v = st.VisionSnapshot()
-	if v.Err != "" || v.Provider != "" || v.Model != "" || st.selectedNS != "unrelated" {
+	if v.Err != "" || v.Provider != "" || v.Model != "" || st.SelectedNamespace() != "unrelated" {
 		t.Fatalf("disable/global scope: %+v", v)
 	}
 	var values map[string]any
-	_ = json.Unmarshal(st.namespaces[0].Value, &values)
+	_ = json.Unmarshal(st.NamespaceValue(VisionNamespace), &values)
 	if values["timeoutMs"] != float64(123) || writes.Load() != 2 {
 		t.Fatal("unrelated settings changed")
 	}
