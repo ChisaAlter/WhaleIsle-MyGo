@@ -2,12 +2,10 @@ package frame
 
 import (
 	"log"
-	"os"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/store/session"
 )
-
-const conversationTabTraceEnv = "WHALEISLE_TRACE_CONVERSATION_TABS"
 
 type conversationTabTraceState struct {
 	bounds ui.Rect
@@ -19,7 +17,7 @@ type conversationTabTraceState struct {
 // handler or layout observer to replace. HandleInput sets no interactive flags;
 // returning false leaves MyGo's existing target and click/drag routing intact.
 func observeConversationTabInput(element ui.Element, node string, tab *string) {
-	if os.Getenv(conversationTabTraceEnv) != "1" {
+	if !session.ConversationTabTraceEnabled() {
 		return
 	}
 	state := ui.Local(element, "conversation-tab-trace", func() conversationTabTraceState { return conversationTabTraceState{} })
@@ -61,7 +59,7 @@ func conversationTabTraceValue(tab *string) string {
 }
 
 func traceConversationTabSelection(before, requested string, after *string) {
-	if os.Getenv(conversationTabTraceEnv) == "1" {
+	if session.ConversationTabTraceEnabled() {
 		log.Printf("[conversation-tab] selection requested=%s before=%s after=%s", conversationTabTraceValue(&requested), conversationTabTraceValue(&before), conversationTabTraceValue(after))
 	}
 }
@@ -69,7 +67,7 @@ func traceConversationTabSelection(before, requested string, after *string) {
 // TraceConversationTabWriteback observes mainView's completed paint-local commit.
 // Logs contain only the two fixed view values, never session IDs or content.
 func TraceConversationTabWriteback(before, after string) {
-	if before != after && os.Getenv(conversationTabTraceEnv) == "1" {
+	if before != after && session.ConversationTabTraceEnabled() {
 		log.Printf("[conversation-tab] writeback before=%s after=%s", conversationTabTraceValue(&before), conversationTabTraceValue(&after))
 	}
 }

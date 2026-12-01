@@ -154,7 +154,7 @@ func scheduleHeader(c *ui.Context, m Model, sessionSnap session.ViewState, color
 		return
 	}
 	m.ScheduleStore.EnsureContext(context.Background(), sessionSnap.SelectedID, nil)
-	scheduleHeaderView(c, m, m.ScheduleStore.Snapshot().Value, sessionSnap.SelectedID, colors)
+	scheduleHeaderView(c, m, m.ScheduleStore.Published().Value, sessionSnap.SelectedID, colors)
 }
 
 func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessionID string, colors theme.Colors) {
@@ -267,13 +267,13 @@ func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessi
 								}).Tooltip(archiveText("删除任务", "Delete task")).Padding(design.Sp(1.25))
 								if remove.Clicked() {
 									services := c.Services()
-									go func() {
-										_ = m.ScheduleStore.DeleteEntry(context.Background(), row)
+									onScheduleInvalidate := m.OnScheduleInvalidate
+									m.ScheduleStore.StartDeleteEntry(row, func() {
 										services.Invalidate()
-										if m.OnScheduleInvalidate != nil {
-											m.OnScheduleInvalidate()
+										if onScheduleInvalidate != nil {
+											onScheduleInvalidate()
 										}
-									}()
+									})
 								}
 							})
 						}

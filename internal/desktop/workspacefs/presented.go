@@ -47,3 +47,14 @@ func ResolveLocalPresentedPath(root, path string) (string, bool) {
 	}
 	return filepath.ToSlash(rel), true
 }
+
+// IsRegularFile reports whether path (resolved relative to root when not
+// absolute) currently exists as a regular file on the local filesystem.
+func IsRegularFile(root, path string) bool {
+	literal := path
+	if !filepath.IsAbs(literal) {
+		literal = filepath.Join(root, literal)
+	}
+	info, err := os.Stat(literal)
+	return err == nil && info.Mode().IsRegular()
+}

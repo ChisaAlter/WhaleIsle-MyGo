@@ -1845,9 +1845,9 @@ func (s *Store) BeginFrame() *FrameSnapshot {
 	return &FrameSnapshot{store: s}
 }
 
-// Snapshot returns the pass's read-only view, rebuilding it when the store's
+// View returns the pass's read-only view, rebuilding it when the store's
 // revision changes. Do not mutate any part of the returned value.
-func (f *FrameSnapshot) Snapshot() ViewState {
+func (f *FrameSnapshot) View() ViewState {
 	s := f.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1868,6 +1868,11 @@ func (f *FrameSnapshot) Snapshot() ViewState {
 	f.rev = s.viewRev
 	f.valid = true
 	return f.view
+}
+
+// Snapshot returns the pass's read-only view; UI callers should call View directly.
+func (f *FrameSnapshot) Snapshot() ViewState {
+	return f.View()
 }
 
 // EndFrame releases the handle's retained view. The handle stays usable: its

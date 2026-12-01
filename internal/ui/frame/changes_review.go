@@ -120,7 +120,7 @@ func changesReviewPane(c *ui.Context, m Model) {
 	st := diff.Style{FontSize: 11, FG: t.Foreground, Muted: t.MutedForeground, Hunk: t.Primary, Add: t.Success, Del: t.Destructive}
 	scope := r.scope
 	run := func(target session.TurnFileTarget, action string) {
-		go m.Store.RunTurnFileAction(context.Background(), scope, session.TurnFileRequest{Target: target, Action: action})
+		m.Store.StartTurnFileAction(context.Background(), scope, session.TurnFileRequest{Target: target, Action: action})
 	}
 	ensure := func(target session.TurnFileTarget, action string) session.TurnFileResult {
 		key := session.TurnFileRequest{Target: target, Action: action}

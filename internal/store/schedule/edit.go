@@ -173,6 +173,20 @@ func (s *Store) Update(ctx context.Context, row Entry, title, prompt *string, ch
 	return err
 }
 
+// StartDeleteEntry runs DeleteEntry off the UI thread with context.Background
+// so closing the originating popover never cancels an in-flight Host mutation.
+func (s *Store) StartDeleteEntry(row Entry, onDone func()) {
+	if s == nil {
+		return
+	}
+	go func() {
+		_ = s.DeleteEntry(context.Background(), row)
+		if onDone != nil {
+			onDone()
+		}
+	}()
+}
+
 func (s *Store) DeleteChecked(ctx context.Context, sessionID, id string) error {
 	return s.DeleteEntry(ctx, Entry{SessionID: sessionID, ID: id})
 }

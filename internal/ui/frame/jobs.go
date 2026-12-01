@@ -34,7 +34,7 @@ func jobsHeader(c *ui.Context, m Model) {
 // into the window overlay, outside the clipped conversation header.
 func jobsHeaderView(c *ui.Context, controller *jobflow.Controller, compact bool, colors theme.Colors) {
 	_ = colors
-	s := controller.Snapshot()
+	s := controller.Published().Value
 	if len(s.Rows) == 0 && s.Error == "" && !s.Open {
 		return
 	}
@@ -82,7 +82,7 @@ func jobsHeaderView(c *ui.Context, controller *jobflow.Controller, compact bool,
 		} else {
 			controller.Open(s.Generation)
 		}
-		s = controller.Snapshot()
+		s = controller.Published().Value
 	}
 	open := s.Open
 	w, h := viewportDIP(c)
