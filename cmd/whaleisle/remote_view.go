@@ -71,7 +71,7 @@ func (s *mainState) remoteModel(embeddedSection settings.SectionID) remoteui.Mod
 		HarnessReady:           st.State == harness.Ready,
 		OnClose: func() {
 			state.mu.Lock()
-			if state.mainRoute == routeRemote {
+			if state.currentRoute().IsRemote() {
 				state.setMainRouteLocked(routeConversation)
 			}
 			state.mu.Unlock()

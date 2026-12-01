@@ -36,7 +36,7 @@ func (s *mainState) openMinimalModeOffer() {
 func (s *mainState) minimalModeOfferDue() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.minimalOfferOpen && !s.quitting && s.mainRoute == routeConversation
+	return s.minimalOfferOpen && !s.quitting && s.currentRoute().IsConversation()
 }
 
 func (s *mainState) closeMinimalModeOffer() {

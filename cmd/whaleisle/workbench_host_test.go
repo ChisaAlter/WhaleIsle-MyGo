@@ -36,8 +36,8 @@ func TestHostFailureKeepsWorkbenchMounted(t *testing.T) {
 	if err := tt.Click("Startup diagnostics"); err != nil {
 		t.Fatal(err)
 	}
-	if s.mainRoute != routeStartupDiagnostics {
-		t.Fatalf("startup diagnostics did not select the in-window route: %v", s.mainRoute)
+	if s.currentRoute() != routeStartupDiagnostics {
+		t.Fatalf("startup diagnostics did not select the in-window route: %v", s.currentRoute())
 	}
 	st = harness.Status{State: harness.Ready}
 	tt.Frame()

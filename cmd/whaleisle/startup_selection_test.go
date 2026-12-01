@@ -89,25 +89,25 @@ func TestStartupSelectionRetiresOnRoutesNavigationAndHostRestart(t *testing.T) {
 			}
 			switch route {
 			case "market":
-				s.marketOpen = true
+				s.workbenchRouter().Set(routeMarket)
 			case "schedule":
-				s.scheduleOpen = true
+				s.workbenchRouter().Set(routeSchedule)
 			case "assistant":
 				s.assistantService().SetOpen(true)
 			case "settings":
-				s.settingsOpen = true
+				s.workbenchRouter().Set(routeSettings)
 			case "launcher":
-				s.maintenanceOpen = true
+				s.workbenchRouter().Set(routeComponents)
 			case "usage":
-				s.usageOpen = true
+				s.workbenchRouter().Set(routeUsage)
 			case "im":
-				s.imOpen = true
+				s.workbenchRouter().Set(routeIM)
 			case "remote":
-				s.remoteOpen = true
+				s.workbenchRouter().Set(routeRemote)
 			case "webview":
-				s.webviewOpen = true
+				s.workbenchRouter().Set(routeWebView)
 			case "browser":
-				s.browserPreviewOpen = true
+				s.workbenchRouter().Set(routeBrowser)
 			case "quitting":
 				s.quitting = true
 			case "panel-aba":
@@ -123,7 +123,8 @@ func TestStartupSelectionRetiresOnRoutesNavigationAndHostRestart(t *testing.T) {
 				t.Fatal("startup stole foreground")
 			}
 			s.assistantService().SetOpen(false)
-			s.marketOpen, s.scheduleOpen, s.settingsOpen, s.maintenanceOpen, s.usageOpen, s.imOpen, s.remoteOpen, s.webviewOpen, s.browserPreviewOpen, s.quitting = false, false, false, false, false, false, false, false, false, false
+			s.workbenchRouter().Set(routeConversation)
+			s.quitting = false
 			if s.claimStartupSelection(win, store, receipt) {
 				t.Fatal("returning to conversation rearmed startup")
 			}

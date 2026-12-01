@@ -172,7 +172,7 @@ func nativeSettingsAcceptance() error {
 				tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 				state.mu.Lock()
 				active := map[string]bool{"Appearance": state.settingsAppearanceActive, "Interface": state.settingsInterfaceActive, "Plugins": state.settingsPluginsActive, "Skills": state.settingsSkillsActive, "MCP": state.settingsMCPActive, "About": state.settingsAboutActive}[page]
-				open := state.settingsOpen
+				open := state.currentRoute().IsSettings()
 				state.mu.Unlock()
 				if !open || !active {
 					return fmt.Errorf("production settings route not active: %s", page)
@@ -320,9 +320,7 @@ func nativeSettingsAcceptance() error {
 			finish(err)
 			return
 		}
-		state.mu.Lock()
-		closed := !state.settingsOpen
-		state.mu.Unlock()
+		closed := !state.currentRoute().IsSettings()
 		focused := false
 		mygo.RunOnMain(func() { tt.Frame(); focused = tt.Focused("Settings & account") })
 		if !closed || !focused {

@@ -412,9 +412,7 @@ func (d mainAssistantDeps) asstHostDeps() assistantctl.HostDeps {
 			return d.s.quitting
 		},
 		OtherSurfaceBlocking: func() bool {
-			d.s.mu.Lock()
-			defer d.s.mu.Unlock()
-			return d.s.maintenanceOpen || d.s.settingsOpen || d.s.usageOpen || d.s.imOpen || d.s.marketOpen || d.s.scheduleOpen || d.s.remoteOpen || d.s.webviewOpen || d.s.browserPreviewOpen
+			return d.s.currentRoute().IsNonAssistantExclusive()
 		},
 		PetSettingsActive: func() bool {
 			d.s.mu.Lock()

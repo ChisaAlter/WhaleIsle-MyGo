@@ -14,7 +14,7 @@ import (
 )
 
 func (s *mainState) settingsPetActiveLocked() bool {
-	if !s.settingsOpen || s.settingsEmbeddedSection != "" || s.settings == nil ||
+	if !s.currentRoute().IsSettings() || s.settingsEmbeddedSection != "" || s.settings == nil ||
 		s.settingsDesktopActive || s.settingsAccountActive || s.settingsCredentialsActive ||
 		s.settingsAboutActive || s.settingsAppearanceActive || s.settingsInterfaceActive ||
 		s.settingsConversationActive || s.settingsFeaturesActive ||

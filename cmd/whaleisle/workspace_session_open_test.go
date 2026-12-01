@@ -87,7 +87,7 @@ func TestWorkspaceSessionOpenProtectsDraftsAndNewerOwners(t *testing.T) {
 			case "target-owner":
 				target.valid = false
 			case "new-panel":
-				s.marketOpen = true
+				s.workbenchRouter().Set(routeMarket)
 				s.assistantService().BumpConversationGeneration()
 			case "panel-aba":
 				s.assistantService().BumpConversationGeneration()

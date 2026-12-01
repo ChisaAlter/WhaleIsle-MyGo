@@ -111,19 +111,23 @@ func TestDesktopTrayRoutesClearHiddenPanelConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, action := range []deeplink.Action{deeplink.ActionLauncher, deeplink.ActionSettings, deeplink.ActionMarket} {
-		s := &mainState{cfgStore: store, imOpen: true, remoteOpen: true, marketOpen: true, webviewOpen: true, browserPreviewOpen: true}
-		s.assistantService().SetOpen(true)
-		s.openDesktopTrayPage(action)
-		if s.imOpen || s.remoteOpen || s.webviewOpen || s.browserPreviewOpen || s.assistantService().Open() {
-			t.Fatalf("hidden route masks %s", action)
-		}
-		if s.maintenanceOpen || (action == deeplink.ActionSettings || action == deeplink.ActionLauncher) != s.settingsOpen || (action == deeplink.ActionMarket) != s.marketOpen {
-			t.Fatalf("wrong target: %s", action)
+		for _, prior := range []mainRoute{routeIM, routeRemote, routeMarket, routeWebView, routeBrowser, routeComponents} {
+			s := &mainState{cfgStore: store}
+			s.navigateMainRoute(prior)
+			s.assistantService().SetOpen(true)
+			s.openDesktopTrayPage(action)
+			got := s.currentRoute()
+			if s.assistantService().Open() || got.IsShellOverlay() || got.IsIM() || got.IsRemote() || got.IsMaintenance() {
+				t.Fatalf("hidden route masks %s from %v: route=%v assistant=%v", action, prior, got, s.assistantService().Open())
+			}
+			if (action == deeplink.ActionSettings || action == deeplink.ActionLauncher) != got.IsSettings() || (action == deeplink.ActionMarket) != got.IsMarket() {
+				t.Fatalf("wrong target for %s from %v: route=%v", action, prior, got)
+			}
 		}
 	}
 	s := &mainState{quitting: true}
 	s.openDesktopTrayPage(deeplink.ActionLauncher)
-	if s.settingsOpen || s.maintenanceOpen {
+	if !s.currentRoute().IsConversation() {
 		t.Fatal("navigation reopened during final quit")
 	}
 }

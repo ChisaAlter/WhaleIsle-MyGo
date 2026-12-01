@@ -177,7 +177,7 @@ func (s *mainState) closeTaskProtectedResources() error {
 	if runtimeView != nil && runtimeView.HasSession() {
 		s.lastWebViewURL = runtimeView.URL()
 		s.webviewHost = nil
-		s.pluginViewResumeAfterRestart = s.webviewOpen && !s.browserPreviewOpen
+		s.pluginViewResumeAfterRestart = s.currentRoute().IsWebView()
 		s.webviewHostErr = ""
 	} else {
 		runtimeView = nil

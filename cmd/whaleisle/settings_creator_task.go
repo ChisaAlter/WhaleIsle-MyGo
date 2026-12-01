@@ -12,7 +12,7 @@ import (
 func (s *mainState) creatorTaskNavigationCurrent(source *session.Store) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.win != nil && !s.win.IsDestroyed() && s.sessions == source && s.settingsOpen && s.settingsAgentPresetsActive && !s.quitting && !s.maintenanceOpen && !s.usageOpen && !s.imOpen && !s.remoteOpen && !s.webviewOpen && !s.browserPreviewOpen
+	return s.win != nil && !s.win.IsDestroyed() && s.sessions == source && s.currentRoute().IsSettings() && s.settingsAgentPresetsActive && !s.quitting
 }
 
 // Called only by UI-thread entry points and the post-render observer.

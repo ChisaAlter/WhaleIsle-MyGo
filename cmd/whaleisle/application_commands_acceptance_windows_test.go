@@ -86,7 +86,7 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 			t.Fatal("native role identity changed")
 		}
 		for _, id := range []string{"settings.open", "market.open", "settings.mcp", "settings.skills", "settings.about"} {
-			s.imOpen, s.remoteOpen, s.webviewOpen, s.browserPreviewOpen = true, true, true, true
+			s.navigateMainRoute(routeWebView)
 			s.assistantService().SetOpen(true)
 			item := menu.ItemByID(id)
 			if item == nil || item.Disabled || item.Click == nil {
@@ -97,17 +97,18 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 			if len(s.applicationMenu.pending) != 0 {
 				t.Fatalf("command not consumed once: %s", id)
 			}
-			if s.webviewOpen || s.browserPreviewOpen || s.assistantService().Open() {
-				t.Fatalf("hidden route masks %s", id)
+			got := s.currentRoute()
+			if got.IsShellOverlay() || s.assistantService().Open() {
+				t.Fatalf("hidden route masks %s: route=%v", id, got)
 			}
 			switch id {
 			case "market.open":
-				if !s.marketOpen || s.settingsOpen || s.maintenanceOpen || s.imOpen || s.remoteOpen {
-					t.Fatal("market route")
+				if !got.IsMarket() {
+					t.Fatalf("market route: got %v", got)
 				}
 			default:
-				if !s.settingsOpen || s.maintenanceOpen || s.marketOpen {
-					t.Fatalf("settings route %s", id)
+				if !got.IsSettings() {
+					t.Fatalf("settings route %s: got %v", id, got)
 				}
 				if id == "settings.mcp" && !s.settingsMCPActive || id == "settings.skills" && !s.settingsSkillsActive || id == "shortcuts.open" && !s.settingsInterfaceActive || id == "settings.about" && !s.settingsAboutActive {
 					t.Fatalf("wrong settings section %s", id)
@@ -272,12 +273,12 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 			tt.PhysicalKeyDown("F8", ui.KeyF8, ui.Cmd|ui.Alt, false, false, false)
 			tt.PhysicalKeyUp("F8", ui.KeyF8, ui.Cmd|ui.Alt, false)
 		}
-		clearRoute := func() { s.settingsOpen, s.settingsMCPActive = false, false }
+		clearRoute := func() { s.navigateMainRoute(routeConversation); s.settingsMCPActive = false }
 		if err := tt.Click("Neutral focus"); err != nil {
 			t.Fatal(err)
 		}
 		press()
-		if !s.settingsOpen || !s.settingsMCPActive {
+		if !s.currentRoute().IsSettings() || !s.settingsMCPActive {
 			t.Fatal("accepted native binding did not navigate")
 		}
 		clearRoute()
@@ -286,7 +287,7 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 			press()
-			if !s.settingsOpen || !s.settingsMCPActive || text != "preserve draft" {
+			if !s.currentRoute().IsSettings() || !s.settingsMCPActive || text != "preserve draft" {
 				t.Fatalf("accepted native-priority shortcut failed in %s or changed text", focus)
 			}
 			clearRoute()
@@ -302,7 +303,7 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 			tt.PhysicalKeyDown("F9", ui.KeyF9, ui.Cmd|ui.Alt, false, false, false)
 			tt.PhysicalKeyUp("F9", ui.KeyF9, ui.Cmd|ui.Alt, false)
 		}
-		if customKeys != 2 || s.settingsOpen {
+		if customKeys != 2 || s.currentRoute().IsSettings() {
 			t.Fatal("unbound keys did not remain with their custom/terminal owners", customKeys)
 		}
 		if err := tt.Click("Owned editor"); err != nil {
@@ -310,7 +311,7 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 		}
 		tt.Compose("ni", 2)
 		press()
-		if s.settingsOpen || text != "preserve draft" {
+		if s.currentRoute().IsSettings() || text != "preserve draft" {
 			t.Fatal("shortcut disturbed IME composition")
 		}
 		tt.Type("你")
@@ -322,14 +323,14 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 		}
 		tt.SetFocused(false)
 		press()
-		if s.settingsOpen {
+		if s.currentRoute().IsSettings() {
 			t.Fatal("unfocused window executed app shortcut")
 		}
 		tt.SetFocused(true)
 		modal = true
 		tt.Frame()
 		press()
-		if s.settingsOpen {
+		if s.currentRoute().IsSettings() {
 			t.Fatal("modal allowed app shortcut")
 		}
 		modal = false
@@ -338,7 +339,7 @@ func TestFunctionalOwnedAppCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		press()
-		if !s.settingsOpen || !s.settingsMCPActive {
+		if !s.currentRoute().IsSettings() || !s.settingsMCPActive {
 			t.Fatal("dismissal did not restore app shortcut")
 		}
 		checks["production-app-shortcut-navigates"] = true

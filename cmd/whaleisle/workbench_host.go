@@ -191,7 +191,7 @@ func (s *mainState) tryCompleteColdHandoff(c *ui.Context) bool {
 
 func (s *mainState) paintColdLoading(c *ui.Context) bool {
 	s.mu.Lock()
-	if !s.coldLoading || s.mainRoute != routeConversation || !s.settingsLaunchHandled && slices.Contains(os.Args, "--settings") {
+	if !s.coldLoading || !s.currentRoute().IsConversation() || !s.settingsLaunchHandled && slices.Contains(os.Args, "--settings") {
 		s.mu.Unlock()
 		return false
 	}

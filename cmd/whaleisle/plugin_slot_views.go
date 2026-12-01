@@ -17,7 +17,7 @@ import (
 func (s *mainState) syncInstalledPluginView() {
 	s.mu.Lock()
 	host := s.webviewHost
-	if s.mainRoute != routeWebView || host == nil || !host.HasSession() {
+	if !s.currentRoute().IsWebView() || host == nil || !host.HasSession() {
 		s.mu.Unlock()
 		return
 	}
@@ -108,7 +108,7 @@ func (s *mainState) applyPluginViewHost(st harness.Status) {
 	}
 	host, sup := s.webviewHost, s.sup
 	hostGeneration := s.pluginViewHostGeneration
-	ticket := mainRouteToken{s.mainRoute, s.mainRouteEpoch}
+	ticket := s.captureMainRoute()
 	s.mu.Unlock()
 	if sup != nil {
 		actual := sup.Status()
@@ -121,7 +121,7 @@ func (s *mainState) applyPluginViewHost(st harness.Status) {
 		var retired retiredWebView
 		if s.webviewHost == host {
 			retired = s.detachWebViewLocked()
-			s.pluginViewResumeAfterRestart = s.mainRouteCurrentLocked(ticket) && s.mainRoute == routeWebView
+			s.pluginViewResumeAfterRestart = s.mainRouteCurrentLocked(ticket) && s.currentRoute().IsWebView()
 		}
 		s.mu.Unlock()
 		retired.close()
@@ -130,7 +130,7 @@ func (s *mainState) applyPluginViewHost(st harness.Status) {
 		return
 	}
 	s.mu.Lock()
-	resume := s.pluginViewResumeAfterRestart && s.mainRouteCurrentLocked(ticket) && s.mainRoute == routeWebView
+	resume := s.pluginViewResumeAfterRestart && s.mainRouteCurrentLocked(ticket) && s.currentRoute().IsWebView()
 	s.pluginViewResumeAfterRestart = false
 	raw := desktopwebview.RestorePanelURL(st.Endpoint.Origin, s.lastWebViewOrigin, s.lastWebViewURL)
 	if resume {

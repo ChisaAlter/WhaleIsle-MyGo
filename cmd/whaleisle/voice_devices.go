@@ -275,7 +275,7 @@ func (s *mainState) finishVoiceDetailsNavigation() {
 		s.mu.Unlock()
 		return
 	}
-	visible := s.marketOpen && s.marketManager && !s.settingsOpen && !s.maintenanceOpen && !s.quitting
+	visible := s.currentRoute().IsPlugins() && !s.quitting
 	owner := seat.detailsOwner
 	if !visible {
 		seat.detailsPending = false

@@ -18,8 +18,8 @@ func TestMainRoutePluginEntryReplacesExclusivePageAndPreservesDrafts(t *testing.
 		s := &mainState{draft: "unsent", fileEditDraft: "unsaved file", filesPaneOpen: true, rightPaneTab: "files"}
 		s.navigateMainRoute(prior)
 		s.openMainWebViewPlugin("http://127.0.0.1:8080", "dsh-example")
-		if s.mainRoute != routeWebView || !s.webviewOpen || s.marketOpen || s.scheduleOpen || s.settingsOpen || s.assistantService().Open() {
-			t.Fatalf("route %d still masks the explicit plugin page: route=%d", prior, s.mainRoute)
+		if !s.currentRoute().IsWebView() || s.assistantService().Open() {
+			t.Fatalf("route %d still masks the explicit plugin page: route=%d", prior, s.currentRoute())
 		}
 		if s.draft != "unsent" || s.fileEditDraft != "unsaved file" || !s.filesPaneOpen || s.rightPaneTab != "files" {
 			t.Fatal("navigation discarded conversation or dock state")
@@ -134,11 +134,11 @@ func TestMainRouteOpenDeeplinkKeepsCurrentDestination(t *testing.T) {
 	s.navigateMainRoute(routeSchedule)
 	ticket := s.captureMainRoute()
 	s.applyDeeplink(deeplink.Target{Action: deeplink.ActionOpen})
-	if !s.mainRouteCurrent(ticket) || !s.scheduleOpen {
+	if !s.mainRouteCurrent(ticket) || !s.currentRoute().IsSchedule() {
 		t.Fatal("raise-only link changed the selected destination")
 	}
 	s.applyDeeplink(deeplink.Target{Action: deeplink.ActionMarket})
-	if s.mainRoute != routeMarket || s.scheduleOpen || !s.marketOpen {
+	if s.currentRoute() != routeMarket {
 		t.Fatal("market link left an older destination selected")
 	}
 }

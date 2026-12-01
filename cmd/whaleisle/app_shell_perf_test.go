@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/config"
 	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/diffsurface"
@@ -304,31 +305,31 @@ func TestWindowsStandaloneRouteTopCaptionModes(t *testing.T) {
 	// Standalone routes on Windows use a borderless 12 DIP transparent drag strip
 	// (never TitleBarWithActions, which paints a 1px hairline slicing "- □ ×").
 	for _, route := range []mainRoute{routeBrowser, routeIM, routeRemote, routeUsage} {
-		if got := mainTopCaptionModeForOS("windows", true, route); got != topCaptionWindowsStandaloneStrip {
-			t.Fatalf("windows ready route %d caption mode = %v, want topCaptionWindowsStandaloneStrip", route, got)
+		if got := workbench.TopCaptionModeForOS("windows", true, route); got != workbench.TopCaptionWindowsStandaloneStrip {
+			t.Fatalf("windows ready route %d caption mode = %v, want TopCaptionWindowsStandaloneStrip", route, got)
 		}
-		if got := mainTopCaptionModeForOS("windows", false, route); got != topCaptionWindowsStandaloneStrip {
-			t.Fatalf("windows offline route %d caption mode = %v, want topCaptionWindowsStandaloneStrip", route, got)
+		if got := workbench.TopCaptionModeForOS("windows", false, route); got != workbench.TopCaptionWindowsStandaloneStrip {
+			t.Fatalf("windows offline route %d caption mode = %v, want TopCaptionWindowsStandaloneStrip", route, got)
 		}
 	}
 	// WebView and Workspace-managed routes reserve 0 DIP on Windows.
 	for _, route := range []mainRoute{routeWebView, routeConversation, routeSettings, routeMarket, routePlugins, routeSchedule, routeAssistant, routeComponents} {
-		if got := mainTopCaptionModeForOS("windows", true, route); got != topCaptionNone {
-			t.Fatalf("windows ready route %d caption mode = %v, want topCaptionNone", route, got)
+		if got := workbench.TopCaptionModeForOS("windows", true, route); got != workbench.TopCaptionNone {
+			t.Fatalf("windows ready route %d caption mode = %v, want TopCaptionNone", route, got)
 		}
 	}
 	// Offline maintenance routes use the borderless strip on Windows.
 	for _, route := range []mainRoute{routeComponents, routeImport, routeStartupDiagnostics, routeUpdatePreferences} {
-		if got := mainTopCaptionModeForOS("windows", false, route); got != topCaptionWindowsStandaloneStrip {
-			t.Fatalf("windows offline maintenance route %d caption mode = %v, want topCaptionWindowsStandaloneStrip", route, got)
+		if got := workbench.TopCaptionModeForOS("windows", false, route); got != workbench.TopCaptionWindowsStandaloneStrip {
+			t.Fatalf("windows offline maintenance route %d caption mode = %v, want TopCaptionWindowsStandaloneStrip", route, got)
 		}
 	}
 	// Non-Windows retains locked TitleBarWithActions for exclusive routes.
-	if got := mainTopCaptionModeForOS("darwin", true, routeBrowser); got != topCaptionNonWindowsLocked {
-		t.Fatalf("darwin routeBrowser caption mode = %v, want topCaptionNonWindowsLocked", got)
+	if got := workbench.TopCaptionModeForOS("darwin", true, routeBrowser); got != workbench.TopCaptionNonWindowsLocked {
+		t.Fatalf("darwin routeBrowser caption mode = %v, want TopCaptionNonWindowsLocked", got)
 	}
-	if got := mainTopCaptionModeForOS("darwin", true, routeConversation); got != topCaptionNonWindowsDragStrip {
-		t.Fatalf("darwin routeConversation caption mode = %v, want topCaptionNonWindowsDragStrip", got)
+	if got := workbench.TopCaptionModeForOS("darwin", true, routeConversation); got != workbench.TopCaptionNonWindowsDragStrip {
+		t.Fatalf("darwin routeConversation caption mode = %v, want TopCaptionNonWindowsDragStrip", got)
 	}
 }
 

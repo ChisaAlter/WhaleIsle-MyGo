@@ -22,19 +22,19 @@ func TestWebViewTopInsetForOS(t *testing.T) {
 
 func TestSelectMainPanelAndRevealClearActivePluginWebViewState(t *testing.T) {
 	s := &mainState{
-		webviewOpen:           true,
 		activePluginViewLabel: "QA Panel",
 		bootStatus:            harness.Status{State: harness.Ready},
 	}
+	s.navigateMainRoute(routeWebView)
 	s.selectMainPanel("plugins")
-	if s.webviewOpen || s.activePluginViewLabel != "" {
-		t.Fatalf("selectMainPanel left webview state dirty: open=%v label=%q", s.webviewOpen, s.activePluginViewLabel)
+	if s.currentRoute().IsWebView() || !s.currentRoute().IsPlugins() || s.activePluginViewLabel != "" {
+		t.Fatalf("selectMainPanel left webview state dirty: route=%v label=%q", s.currentRoute(), s.activePluginViewLabel)
 	}
 
-	s.webviewOpen = true
+	s.navigateMainRoute(routeWebView)
 	s.activePluginViewLabel = "QA Panel"
 	s.revealMainConversation()
-	if s.webviewOpen || s.activePluginViewLabel != "" {
-		t.Fatalf("revealMainConversation left webview state dirty: open=%v label=%q", s.webviewOpen, s.activePluginViewLabel)
+	if !s.currentRoute().IsConversation() || s.activePluginViewLabel != "" {
+		t.Fatalf("revealMainConversation left webview state dirty: route=%v label=%q", s.currentRoute(), s.activePluginViewLabel)
 	}
 }

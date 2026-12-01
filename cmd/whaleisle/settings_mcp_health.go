@@ -6,7 +6,7 @@ import "whaleisle/internal/desktop/mcpconfig"
 // stops polling. rendered also excludes other pages that return before settings.
 func (s *mainState) observeMCPHealth(rendered bool) {
 	s.mu.Lock()
-	visible := rendered && s.settingsOpen && s.settingsMCPActive && !s.quitting
+	visible := rendered && s.currentRoute().IsSettings() && s.settingsMCPActive && !s.quitting
 	win := s.win
 	s.mu.Unlock()
 	if win == nil || !win.IsVisible() || win.IsMinimized() {

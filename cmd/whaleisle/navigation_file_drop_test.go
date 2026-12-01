@@ -13,12 +13,12 @@ func TestNavigationFileDraftScope(t *testing.T) {
 	if m.Draft == nil || m.OnAttachComposerFiles == nil {
 		t.Fatal("chat lacked file target")
 	}
-	s.marketOpen = true
+	s.navigateMainRoute(routeMarket)
 	if v := s.navigationFileDropModel(frame.Model{Store: owner}); v.Draft != nil || v.OnAttachComposerFiles != nil {
 		t.Fatal("market borrowed chat draft")
 	}
 	// A queued old target cannot insert into a different Host/store owner.
-	s.marketOpen = false
+	s.navigateMainRoute(routeConversation)
 	s.sessions = session.New()
 	m.OnAttachComposerFiles([]string{"/not-a-real-file"})
 	if m.ComposerState.Error != "" || *m.Draft != "" {
