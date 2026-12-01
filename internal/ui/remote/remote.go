@@ -27,6 +27,8 @@ type Model struct {
 	FileEditor    *FileEditor
 	Machines      *remotestore.Store
 	MachineEditor *MachineEditor
+	PhoneDevices  PhoneDevicesModel
+	PhoneEditor   *PhoneDeviceEditor
 	ThemeID       string
 	SystemDark    bool
 
@@ -68,6 +70,7 @@ func View(c *ui.Context, m Model) {
 
 		ui.Scroll(c).Grow(1).MinHeight(0).Padding(12, 16, 12, 16).Children(func() {
 			ui.Column(c).Gap(10).Children(func() {
+				viewConnectionSecurityCard(c, m, border)
 				if m.MachineEditor != nil {
 					ensureToolsLoaded(c, m)
 					viewActiveCard(c, m, border)

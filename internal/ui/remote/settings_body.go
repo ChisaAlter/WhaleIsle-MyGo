@@ -22,6 +22,7 @@ func settingsView(c *ui.Context, m Model) {
 					description, descriptionColor = m.WorkspaceToggleError, chrome.Color(colors.Accent)
 				}
 				ui.Text(c, description).FontSize(theme.InterfaceSize(14)).TextColor(descriptionColor)
+				viewConnectionSecurityCard(c, m, border)
 				if !m.HarnessReady {
 					ui.Text(c, label("连接 Host 后即可管理远程机器。", "Connect to a Host to manage remote machines.")).TextColor(muted)
 					return
