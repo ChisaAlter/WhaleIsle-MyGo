@@ -129,13 +129,13 @@ func TestCmdInlineAuditImportAndPreviewUseCurrentLocale(t *testing.T) {
 				t.Fatalf("detail argument changed: %q", got)
 			}
 			s := &mainState{}
-			s.openSettingsSkillCreate()
-			if s.settingsSkillCreate.err != i18n.T(i18n.KeyCmdRuntimeDisconnected) {
-				t.Fatalf("create error %q", s.settingsSkillCreate.err)
+			s.skillsController().OpenCreate()
+			if errText := s.skillsController().CreateAccess().Error; errText != i18n.T(i18n.KeyCmdRuntimeDisconnected) {
+				t.Fatalf("create error %q", errText)
 			}
-			s.openSettingsSkillHub()
-			if s.settingsSkillHub.err != i18n.T(i18n.KeyCmdRuntimeDisconnected) {
-				t.Fatalf("hub error %q", s.settingsSkillHub.err)
+			s.skillsController().OpenHub()
+			if errText := s.skillsController().HubAccess().Error; errText != i18n.T(i18n.KeyCmdRuntimeDisconnected) {
+				t.Fatalf("hub error %q", errText)
 			}
 		})
 	}

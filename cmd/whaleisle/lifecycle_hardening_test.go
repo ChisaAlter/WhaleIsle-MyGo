@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -21,21 +23,62 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 )
 
+type lifecycleRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f lifecycleRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestSkillHubTimeoutAndLifecycleCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := &skillHubTestRPC{resultName: "owned-skill", holdMethod: "skillInventory/searchHub", release: make(chan struct{})}
-		defer f.unblock()
-		s := newSkillHubTestState(t, f)
-		s.searchSettingsSkillHub("synthetic")
-		synctest.Wait()
-		if len(f.calls) != 1 {
-			t.Fatalf("expected 1 search call, got %d", len(f.calls))
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		defer unblock()
+
+		var (
+			mu       sync.Mutex
+			callCtxs []context.Context
+		)
+		client := &dsh.Client{
+			Endpoint: dsh.Endpoint{Origin: "http://owned-fixture.invalid"},
+			HTTP: &http.Client{
+				Transport: lifecycleRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					var env struct {
+						RPCID string `json:"rpcId"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
+						return nil, err
+					}
+					mu.Lock()
+					callCtxs = append(callCtxs, r.Context())
+					mu.Unlock()
+					<-release
+					raw, _ := json.Marshal(map[string]any{"type": "server-response", "rpcId": env.RPCID, "result": map[string]any{"ok": true, "value": []any{}}})
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+				}),
+			},
 		}
-		call := f.calls[0]
-		if _, ok := call.ctx.Deadline(); !ok {
+		source := session.New()
+		source.Attach(client, nil)
+		source.SetWorkspaceCwd(t.TempDir())
+		s := &mainState{sessions: source, dshClient: client}
+		s.skillsController().OpenHub()
+		s.skillsController().SearchHub("synthetic")
+		synctest.Wait()
+		mu.Lock()
+		gotCalls := len(callCtxs)
+		var callCtx context.Context
+		if gotCalls > 0 {
+			callCtx = callCtxs[0]
+		}
+		mu.Unlock()
+		if gotCalls != 1 {
+			t.Fatalf("expected 1 search call, got %d", gotCalls)
+		}
+		if _, ok := callCtx.Deadline(); !ok {
 			t.Fatal("skill hub search RPC lacked bounded timeout")
 		}
 		// Trigger lifecycle cancellation directly as quit does without nil window dependencies.
@@ -47,11 +90,11 @@ func TestSkillHubTimeoutAndLifecycleCancellation(t *testing.T) {
 			cancel()
 		}
 		synctest.Wait()
-		if call.ctx.Err() != context.Canceled {
-			t.Fatalf("expected lifecycle quit to cancel in-flight search RPC, got %v", call.ctx.Err())
+		if callCtx.Err() != context.Canceled {
+			t.Fatalf("expected lifecycle quit to cancel in-flight search RPC, got %v", callCtx.Err())
 		}
 		// Allow held transport to drain so goroutine exits cleanly inside synctest bubble.
-		f.unblock()
+		unblock()
 		synctest.Wait()
 	})
 }
