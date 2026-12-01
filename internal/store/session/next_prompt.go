@@ -19,6 +19,8 @@ type nextPromptRequest struct {
 	sessionID    string
 	completedSeq float64
 	generation   uint64
+	loopGen      uint64
+	ctx          context.Context
 	cancel       context.CancelFunc
 	result       NextPromptSuggestion
 }
@@ -229,7 +231,13 @@ func (s *Store) reconcileNextPromptForGen(ctx context.Context, eligible bool, ge
 	}
 	completedSeq, memoKey := s.completedTurnEndSeqLocked()
 	current := s.nextPrompt.request
-	if current != nil && current.client == client && current.sessionID == id && current.generation == s.followGeneration && current.completedSeq == completedSeq {
+	if current != nil &&
+		(gen == 0 || current.loopGen == gen) &&
+		(current.ctx == nil || current.ctx.Err() == nil) &&
+		current.client == client &&
+		current.sessionID == id &&
+		current.generation == s.followGeneration &&
+		current.completedSeq == completedSeq {
 		result := current.result
 		s.publishNextPromptLocked(result)
 		s.mu.Unlock()
@@ -240,14 +248,22 @@ func (s *Store) reconcileNextPromptForGen(ctx context.Context, eligible bool, ge
 	s.nextPrompt.completedSeqMemoKey = memoKey
 	s.nextPrompt.completedSeqMemoValid = true
 	requestCtx, cancel := context.WithCancel(ctx)
-	request := &nextPromptRequest{client: client, sessionID: id, generation: s.followGeneration, completedSeq: completedSeq, cancel: cancel}
+	request := &nextPromptRequest{
+		client:       client,
+		sessionID:    id,
+		generation:   s.followGeneration,
+		completedSeq: completedSeq,
+		loopGen:      gen,
+		ctx:          requestCtx,
+		cancel:       cancel,
+	}
 	s.nextPrompt.request = request
 	s.nextPrompt.hasRequest.Store(true)
 	s.mu.Unlock()
 	go func() {
 		result, err := client.NextPrompt(requestCtx, id)
 		s.mu.Lock()
-		if requestCtx.Err() != nil || !s.nextPrompt.eligible.Load() || s.nextPrompt.request != request || s.client != client || s.selectedID != id || s.followGeneration != request.generation || !s.nextPromptSessionEligibleLocked() {
+		if requestCtx.Err() != nil || (gen != 0 && s.nextPrompt.loopGen != gen) || !s.nextPrompt.eligible.Load() || s.nextPrompt.request != request || s.client != client || s.selectedID != id || s.followGeneration != request.generation || !s.nextPromptSessionEligibleLocked() {
 			s.mu.Unlock()
 			return
 		}
@@ -269,7 +285,7 @@ func (s *Store) AcceptNextPrompt(suggestion NextPromptSuggestion) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	request := s.nextPrompt.request
-	if request == nil || request.client != s.client || request.sessionID != s.selectedID || request.generation != s.followGeneration || request.result != suggestion || !s.nextPromptSessionEligibleLocked() {
+	if request == nil || (request.ctx != nil && request.ctx.Err() != nil) || request.client != s.client || request.sessionID != s.selectedID || request.generation != s.followGeneration || request.result != suggestion || !s.nextPromptSessionEligibleLocked() {
 		return ""
 	}
 	if s.nextPrompt.accepted == nil {
