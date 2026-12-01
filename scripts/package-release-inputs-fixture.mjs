@@ -82,8 +82,21 @@ assert.ok(Array.isArray(pin.stageDirNames) && pin.stageDirNames.length >= 1);
 const sessionRuntime = read('scripts/session-runtime.mjs');
 assert.ok(sessionRuntime.includes(`'${pin.version}'`), `session-runtime.mjs pin table does not know ${pin.version}`);
 const perf = read('scripts/perf-interaction.ps1');
+const qaGate = read('scripts/qa-gate-zero-webview.ps1');
 const uiCompare = read('scripts/ui-compare/run.mjs');
 assert.match(perf, /runtime-pin\.json/);
+assert.match(qaGate, /runtime-pin\.json/);
+assert.match(qaGate, /stageDirNames/);
+assert.doesNotMatch(qaGate, /runtime-0\.2\.2-rc/);
+assert.doesNotMatch(qaGate, /\$pinSubDirs\s*,|\$pinStageDirs\s*,/, 'qa-gate-zero-webview.ps1 must concatenate pinned runtime candidates flatly rather than nesting an array');
+const qaCandidatesLine = qaGate.match(/\$candidates\s*=\s*[^\r\n]+/);
+assert.ok(qaCandidatesLine, 'qa-gate-zero-webview.ps1 must build a flat runtime candidate list');
+assert.ok(
+  qaCandidatesLine[0].indexOf('Join-Path $exeDir "runtime\\$($pair[1])"') < qaCandidatesLine[0].indexOf('$pinSubDirs') &&
+    qaCandidatesLine[0].indexOf('$pinSubDirs') < qaCandidatesLine[0].indexOf('Join-Path $ProjectRoot "runtime-rc4\\$($pair[1])"') &&
+    qaCandidatesLine[0].indexOf('Join-Path $ProjectRoot "runtime-rc4\\$($pair[1])"') < qaCandidatesLine[0].indexOf('Join-Path $ProjectRoot "runtime\\$($pair[1])"'),
+  'qa-gate-zero-webview.ps1 must prefer $exeDir\\runtime, then runtime-pin.json stageDirNames, then runtime-rc4 and runtime fallbacks',
+);
 assert.match(uiCompare, /runtime-pin\.json/);
 assert.match(windows, /runtime-pin\.json/);
 assert.doesNotMatch(windows, /@\('runtime-0\.2\.2-rc5', 'runtime-0\.2\.2-rc2'\)/);
