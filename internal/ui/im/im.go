@@ -40,11 +40,11 @@ func View(c *ui.Context, m Model) {
 		SettingsView(c, m)
 		return
 	}
-	if m.Store != nil && m.Store.Onboarding.Snapshot().Value.Open {
+	if m.Store != nil && m.Store.Onboarding.Published().Value.Open {
 		onboardingView(c, m)
 		return
 	}
-	if m.Store != nil && m.Store.Office.Snapshot().Value.Open {
+	if m.Store != nil && m.Store.Office.Published().Value.Open {
 		officeSettingsView(c, m)
 		return
 	}
@@ -58,7 +58,7 @@ func View(c *ui.Context, m Model) {
 
 	var snap imstore.ViewState
 	if m.Store != nil {
-		snap = m.Store.Snapshot().Value
+		snap = m.Store.Published().Value
 	}
 
 	ui.Column(c).Grow(1).MinHeight(0).Background(ui.Transparent).Children(func() {
@@ -94,7 +94,7 @@ func View(c *ui.Context, m Model) {
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(border)
 
 		}
-		ui.Column(c).Grow(1).MinHeight(0).Padding(12, 16, 12, 16).Gap(10).Children(func() {
+		ui.Column(c).Grow(1).MinHeight(0).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2.5)).Children(func() {
 			if !snap.HasIMRPC {
 				note := i18n.T(i18n.KeyIMStubNote)
 				if m.HarnessReady {
@@ -112,9 +112,9 @@ func View(c *ui.Context, m Model) {
 					{i18n.T(i18n.KeyIMGeneratedRPC), rpcLabel(snap.HasIMRPC, len(snap.Methods))},
 					{i18n.T(i18n.KeyIMBridge), bridgeLabel(snap.BridgeMode)},
 				}
-				chrome.FrostSurface(ui.Column(c).Border(1, border).Padding(10, 12, 10, 12).Gap(8), colors, m.SystemDark, field, 8).Children(func() {
+				chrome.FrostSurface(ui.Column(c).Border(1, border).Padding(design.Sp(2.5), design.Sp(3), design.Sp(2.5), design.Sp(3)).Gap(design.Sp(2)), colors, m.SystemDark, field, design.RadiusMD).Children(func() {
 					for _, row := range rows {
-						ui.Row(c).Gap(12).Children(func() {
+						ui.Row(c).Gap(design.Sp(3)).Children(func() {
 							ui.Text(c, row.label).FontSize(theme.InterfaceSize(12)).TextColor(muted).Width(160)
 							ui.Text(c, row.value).FontSize(theme.InterfaceSize(12)).TextColor(fg).Grow(1)
 						})
@@ -144,9 +144,9 @@ func View(c *ui.Context, m Model) {
 				}
 			}
 
-			ui.Row(c).Fill().MinHeight(0).Gap(12).Children(func() {
+			ui.Row(c).Fill().MinHeight(0).Gap(design.Sp(3)).Children(func() {
 				// Channels column
-				ui.Column(c).Width(220).Shrink(0).MinHeight(0).Gap(6).Children(func() {
+				ui.Column(c).Width(220).Shrink(0).MinHeight(0).Gap(design.Sp(1.5)).Children(func() {
 					ui.Text(c, i18n.T(i18n.KeyIMChannels)).FontSize(theme.InterfaceSize(13)).Bold().TextColor(fg)
 					if len(snap.Rows) == 0 {
 						if snap.RawListPreview != "" {
@@ -156,7 +156,7 @@ func View(c *ui.Context, m Model) {
 						}
 					} else {
 						chrome.FrostSurface(ui.Column(c).Fill().MinHeight(0).Border(1, border).
-							Padding(8, 10, 8, 10).Gap(4), colors, m.SystemDark, field, 8).Children(func() {
+							Padding(design.Sp(2), design.Sp(2.5), design.Sp(2), design.Sp(2.5)).Gap(design.Sp(1)), colors, m.SystemDark, field, design.RadiusMD).Children(func() {
 							for _, row := range snap.Rows {
 								entry := row
 								id := entry.ID
@@ -174,7 +174,7 @@ func View(c *ui.Context, m Model) {
 									}
 									m.Store.Select(id)
 									if m.Draft != nil {
-										*m.Draft = m.Store.Snapshot().Value.Draft
+										*m.Draft = m.Store.Published().Value.Draft
 									}
 								}
 								if entry.Detail != "" {
@@ -186,7 +186,7 @@ func View(c *ui.Context, m Model) {
 				})
 
 				// History + compose
-				ui.Column(c).Grow(1).Fill().MinHeight(0).Gap(8).Children(func() {
+				ui.Column(c).Grow(1).Fill().MinHeight(0).Gap(design.Sp(2)).Children(func() {
 
 					if snap.BridgeMode == "cordis" {
 						var selected imstore.Entry
@@ -221,7 +221,7 @@ func View(c *ui.Context, m Model) {
 							currentPreset = "跟随 Host 默认"
 						}
 						ui.Text(c, "Agent Preset："+currentPreset).FontSize(theme.InterfaceSize(12)).Bold().TextColor(fg)
-						ui.Row(c).Gap(6).Children(func() {
+						ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 							if coss.Button(c, "跟随 Host 默认", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: disabled || selected.AgentPreset == ""}).Clicked() {
 								_ = m.Store.SaveAgentPreset(context.Background(), selected.ID, "")
 							}
@@ -244,7 +244,7 @@ func View(c *ui.Context, m Model) {
 						ui.Text(c, i18n.T(i18n.KeyIMHistoryEmpty)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 					} else {
 						chrome.FrostSurface(ui.Column(c).Fill().MinHeight(0).Border(1, border).
-							Padding(8, 10, 8, 10).Gap(6), colors, m.SystemDark, field, 8).Children(func() {
+							Padding(design.Sp(2), design.Sp(2.5), design.Sp(2), design.Sp(2.5)).Gap(design.Sp(1.5)), colors, m.SystemDark, field, design.RadiusMD).Children(func() {
 							for _, msg := range snap.Messages {
 								entry := msg
 								prefix := i18n.T(i18n.KeyIMYou)
@@ -253,7 +253,7 @@ func View(c *ui.Context, m Model) {
 								}
 								when := formatIMTime(entry.At)
 								line := prefix + " · " + when
-								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 									ui.Text(c, line).FontSize(theme.InterfaceSize(11)).TextColor(muted).Grow(1)
 									if state := imMessageStateLabel(entry.State); state != "" {
 										color := muted
@@ -286,7 +286,7 @@ func View(c *ui.Context, m Model) {
 						if send.Clicked() && m.OnSend != nil {
 							m.OnSend(snap.SelectedID, strings.TrimSpace(*m.Draft))
 							if m.Store != nil {
-								*m.Draft = m.Store.Snapshot().Value.Draft
+								*m.Draft = m.Store.Published().Value.Draft
 							} else {
 								*m.Draft = ""
 							}

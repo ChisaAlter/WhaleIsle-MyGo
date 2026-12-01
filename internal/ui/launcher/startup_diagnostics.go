@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"strings"
 	"whaleisle/internal/startuprec"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -29,7 +30,7 @@ func startupCauseText(d startuprec.Diagnostics) string {
 }
 func startupDiagnosticsPanel(c *ui.Context, pal launcherPalette, m Model) {
 	d := m.StartupDiagnostics
-	ui.Column(c).FillWidth().Gap(6).Padding(10, 0, 10, 0).Children(func() {
+	ui.Column(c).FillWidth().Gap(design.Sp(1.5)).Padding(design.Sp(2.5), 0, design.Sp(2.5), 0).Children(func() {
 		if m.StartError != "" {
 			ui.Text(c, m.StartError).FillWidth().Selectable().FontSize(fonttheme.InterfaceSize(13)).TextColor(pal.primary)
 		}
@@ -45,7 +46,7 @@ func startupDiagnosticsPanel(c *ui.Context, pal launcherPalette, m Model) {
 		if !d.InventoryReady {
 			ui.Text(c, releaseText("无法读取本地插件配置或库存，请修复配置后刷新。", "Local plugin configuration or inventory is unavailable. Repair the configuration and refresh.")).FontSize(fonttheme.InterfaceSize(12)).TextColor(pal.secondary)
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if ghostSmall(c, pal, releaseText("刷新诊断与库存", "Refresh diagnostics and inventory")).Disabled(m.StartupRepairBusy).Clicked() && m.OnRefreshStartupDiagnostics != nil {
 				m.OnRefreshStartupDiagnostics()
 			}
@@ -71,7 +72,7 @@ func startupDiagnosticsPanel(c *ui.Context, pal launcherPalette, m Model) {
 				label += " · " + p.Restriction
 			}
 			ui.Text(c, label).FontSize(fonttheme.InterfaceSize(12)).TextColor(pal.secondary)
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				toggle := releaseText("启用", "Enable")
 				if p.Enabled {
 					toggle = releaseText("禁用", "Disable")

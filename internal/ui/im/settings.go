@@ -20,11 +20,11 @@ func SettingsView(c *ui.Context, m Model) {
 		ui.Text(c, channelText("连接 Host 后即可配置消息渠道。", "Connect to a Host to configure channels.")).TextColor(muted)
 		return
 	}
-	v := m.Store.Onboarding.Snapshot().Value
-	office := m.Store.Office.Snapshot().Value
+	v := m.Store.Onboarding.Published().Value
+	office := m.Store.Office.Published().Value
 	if !v.Open && !office.Open {
 		m.Store.Onboarding.Show("weixin")
-		v = m.Store.Onboarding.Snapshot().Value
+		v = m.Store.Onboarding.Published().Value
 	}
 	root := ui.Column(c.Key("channels-settings")).FillWidth().MinWidth(0)
 	windowWidth, _ := c.Size()
@@ -89,7 +89,7 @@ func SettingsView(c *ui.Context, m Model) {
 		} else {
 			// Render channel tabs directly in the parent Settings scroll container
 			// instead of nesting a fixed-height inner ui.Scroll.
-			ui.Column(c).Width(174).Shrink(0).Padding(1, design.Sp(1), 1, 1).Gap(design.Sp(2)).Role(ui.RoleTabList).Children(buttons)
+			ui.Column(c).Width(174).Shrink(0).Padding(design.Sp(0.25), design.Sp(1), design.Sp(0.25), design.Sp(0.25)).Gap(design.Sp(2)).Role(ui.RoleTabList).Children(buttons)
 		}
 	}
 	body := func() {

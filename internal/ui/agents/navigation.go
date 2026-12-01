@@ -45,7 +45,7 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 			// MyGo-only actions. A single-child pane keeps its title,
 			// interrupt and close.
 			if m.ChatOnly {
-				ui.Row(c).FillWidth().MinHeight(36).Padding(8, 12, 8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(36).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, v.Title).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(fg).Grow(1)
 					var running []session.AgentSessionAddress
 					for _, item := range snap.Items {
@@ -78,16 +78,16 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 				ui.Box(c).FillWidth().Height(0.5).Background(border)
 			}
 			if v.SessionID == "" {
-				ui.Text(c, agentText("等待当前会话连接…", "Waiting for the current session…")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(10, 12)
+				ui.Text(c, agentText("等待当前会话连接…", "Waiting for the current session…")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2.5), design.Sp(3))
 				return
 			}
 			if !m.ChatOnly {
 				paintAgentAncestors(c, m.Store.AgentNavigationAncestors(v.Token), func(depth int) { m.Store.JumpAgentNavigation(v.Token, depth) })
 			}
 			if !m.ChatOnly && v.Depth > 0 {
-				ui.Column(c).FillWidth().Padding(8, 12, 4, 12).Children(func() {
-					ui.Column(c).FillWidth().Radius(10).Border(0.5, border).Padding(10, 12).Gap(4).Children(func() {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).FillWidth().Padding(design.Sp(2), design.Sp(3), design.Sp(1), design.Sp(3)).Children(func() {
+					ui.Column(c).FillWidth().Radius(design.RadiusLG).Border(0.5, border).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1)).Children(func() {
+						ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 							if !m.ChatOnly && v.Depth > 0 && coss.Button(c, agentText("返回上一级", "Back to parent"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
 								m.Store.BackAgentNavigation(v.Token)
 							}
@@ -118,7 +118,7 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 							if v.Process.Live {
 								status = agentText("实时过程（只读观察）", "Live process (read-only observation)")
 							}
-							ui.Row(c).Radius(999).Padding(2, 8).Background(ui.RGBA(muted.R, muted.G, muted.B, 0.12)).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).Radius(design.RadiusFull).Padding(design.Sp(0.5), design.Sp(2)).Background(muted.Alpha(0.12)).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, status).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 							})
 						}
@@ -129,7 +129,7 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 				})
 			}
 			ui.Scroll(c.Key(fmt.Sprintf("agents-navigation:%s:%d", v.SessionID, v.Token))).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(10, 12).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 					if !m.ChatOnly {
 						catalogRowsView(c, m, v, muted)
 						if len(tail) > 0 && tail[0] != nil {
@@ -137,7 +137,7 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 						}
 					}
 					if v.Depth > 0 {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Grow(1)
 							if coss.Button(c, agentText("较早记录", "Earlier records"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: v.Busy || !v.Process.HasMore}).Clicked() {
 								m.Store.EarlierAgentNavigation(v.Token)
@@ -160,7 +160,7 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 				})
 			})
 			if v.Depth > 0 {
-				ui.Column(c.Key("child-composer-dock")).FillWidth().Shrink(0).Padding(0, 12, 10, 12).Children(func() {
+				ui.Column(c.Key("child-composer-dock")).FillWidth().Shrink(0).Padding(0, design.Sp(3), design.Sp(2.5), design.Sp(3)).Children(func() {
 					takeover := childInteractionsView(c, m, v, *resident)
 					ordinary := ui.Column(c.Key("child-resident-composer")).FillWidth()
 					if takeover {

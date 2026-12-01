@@ -1,6 +1,3 @@
-internal/ui/agents/manager.go	go	2
-internal/ui/agents/manager.go	snapshot	1
-internal/ui/agents/resources.go	go	4
 internal/ui/chat/goal_dock.go	go	1
 internal/ui/chat/image.go	go	3
 internal/ui/chat/image.go	import	1
@@ -34,12 +31,6 @@ internal/ui/frame/workspace_agent_jobs.go	snapshot	1
 internal/ui/frame/workspace_content.go	import	1
 internal/ui/i18n/syslocale_other.go	import	1
 internal/ui/i18n/syslocale_windows.go	import	1
-internal/ui/im/im.go	snapshot	5
-internal/ui/im/office.go	snapshot	1
-internal/ui/im/onboarding.go	snapshot	1
-internal/ui/im/settings.go	snapshot	3
-internal/ui/im/workspace_picker.go	go	1
-internal/ui/im/workspace_picker.go	snapshot	1
 internal/ui/remote/directory.go	snapshot	1
 internal/ui/remote/directory_picker.go	snapshot	1
 internal/ui/remote/file_workspace.go	snapshot	2

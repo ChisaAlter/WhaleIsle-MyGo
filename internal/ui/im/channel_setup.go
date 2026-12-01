@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/imonboard"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -36,7 +37,7 @@ func channelSurface(c *ui.Context, body func()) {
 }
 
 func channelSurfaceBase(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().MinWidth(0).Padding(12).Gap(12).Radius(12).Border(1, c.Theme().Border)
+	return ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(3)).Gap(design.Sp(3)).Radius(theme.ContextRadii(c).LG).Border(1, c.Theme().Border)
 }
 
 func channelPanelWidth(c *ui.Context, owner ui.Element) float32 {
@@ -69,7 +70,7 @@ func channelHeading(c *ui.Context, m Model, v imonboard.View, page *channelPageS
 			connected++
 		}
 	}
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(8).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 		if p.QR {
 			if coss.Button(c, channelText("扫码接入机器人", "Connect with QR"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM, Disabled: blocked || v.Provision.AttemptID != ""}).Clicked() {
 				page.credentials = false
@@ -101,8 +102,8 @@ func channelHeading(c *ui.Context, m Model, v imonboard.View, page *channelPageS
 func channelEmptyView(c *ui.Context, m Model, v imonboard.View, page *channelPageState, blocked bool, fg, muted ui.Color) {
 	copy := copyForChannel(v.Channel)
 	channelSurface(c, func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(18).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(4.5)).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(2)).Children(func() {
 				ui.Text(c, channelText("尚未接入", "Not connected")).TextColor(muted).FontSize(theme.InterfaceSize(12))
 				ui.Text(c, copy.title).FillWidth().FontSize(theme.InterfaceSize(17)).Bold().TextColor(fg)
 				ui.Text(c, copy.description).FillWidth().FontSize(theme.InterfaceSize(13)).TextColor(muted)
@@ -127,7 +128,7 @@ func channelCredentials(c *ui.Context, m Model, v imonboard.View, page *channelP
 		ui.Text(c, channelText("手动接入", "Connect manually")+" "+copy.name).Bold().TextColor(fg)
 		ui.Text(c, copy.description).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		if v.Channel == "slack" {
-			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 				if coss.Button(c, channelText("复制 Manifest", "Copy Manifest"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: blocked}).Clicked() {
 					if err := mygo.Clipboard.Write(transfer.TextData(slackAppManifest), mygo.ClipboardOptions{}); err != nil {
 						page.copyError = errcopy.Sentence(err)
@@ -147,7 +148,7 @@ func channelCredentials(c *ui.Context, m Model, v imonboard.View, page *channelP
 		}
 		draft := v.Draft
 		field := func(label string, value *string, secret bool) {
-			column := ui.Column(c.Key(label)).MinWidth(0).Gap(6)
+			column := ui.Column(c.Key(label)).MinWidth(0).Gap(design.Sp(1.5))
 			if width <= 680 {
 				column.FillWidth()
 			} else {
@@ -173,9 +174,9 @@ func channelCredentials(c *ui.Context, m Model, v imonboard.View, page *channelP
 			}
 		}
 		if width <= 680 {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(fields)
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(fields)
 		} else {
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(12).Children(fields)
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(3)).Children(fields)
 		}
 		if p.Extra != "" {
 			ui.Text(c, channelText("Bot Token 来自 OAuth & Permissions；App Token 来自 Basic Information，必须包含 connections:write。", "Find the Bot Token in OAuth & Permissions and the App Token in Basic Information. The App Token needs connections:write.")).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted)
@@ -184,7 +185,7 @@ func channelCredentials(c *ui.Context, m Model, v imonboard.View, page *channelP
 			s.Edit(v.Scope, draft)
 		}
 		missing := strings.TrimSpace(draft.Secret) == "" || p.Identity != "" && strings.TrimSpace(draft.Identity) == "" || p.Extra != "" && strings.TrimSpace(draft.Extra) == ""
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			if coss.Button(c, channelText("绑定并连接", "Bind and connect"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonMD, Disabled: blocked || missing}).Clicked() {
 				s.Edit(v.Scope, draft)
 				page.submitted = true
@@ -233,7 +234,7 @@ func channelProvisionView(c *ui.Context, m Model, v imonboard.View, blocked bool
 			if p.Error.Code != "" {
 				ui.Text(c, p.Error.Code).FontSize(theme.InterfaceSize(12)).TextColor(muted).Selectable()
 			}
-			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 				if coss.Button(c, channelText("重新生成二维码", "Generate a new QR code"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonMD, Disabled: blocked}).Clicked() {
 					channelAction(s, v, "provision.begin", "", "", "")
 				}
@@ -256,12 +257,12 @@ func channelProvisionView(c *ui.Context, m Model, v imonboard.View, blocked bool
 		}
 		var layout ui.Element
 		if width <= 680 {
-			layout = ui.Column(c).FillWidth().MinWidth(0).Gap(24)
+			layout = ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(6))
 		} else {
-			layout = ui.Row(c).FillWidth().MinWidth(0).Gap(24)
+			layout = ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(6))
 		}
 		layout.Children(func() {
-			qrColumn := ui.Column(c).Width(min(float32(300), max(float32(0), width-24))).Shrink(0).Gap(10).AlignItems(ui.Center)
+			qrColumn := ui.Column(c).Width(min(float32(300), max(float32(0), width-24))).Shrink(0).Gap(design.Sp(2.5)).AlignItems(ui.Center)
 			if width <= 680 {
 				qrColumn.FillWidth()
 			}
@@ -278,12 +279,12 @@ func channelProvisionView(c *ui.Context, m Model, v imonboard.View, blocked bool
 				if duration > 0 {
 					progress = min(float32(1), max(float32(0), float32(p.Deadline.Sub(c.Now()).Seconds()/duration)))
 				}
-				ui.Box(c).FillWidth().Height(4).Radius(2).Background(c.Theme().Border).Children(func() {
-					ui.Box(c).WidthPercent(progress * 100).Height(4).Radius(2).Background(c.Theme().Accent)
+				ui.Box(c).FillWidth().Height(4).Radius(design.RadiusXS).Background(c.Theme().Border).Children(func() {
+					ui.Box(c).WidthPercent(progress * 100).Height(4).Radius(design.RadiusXS).Background(c.Theme().Accent)
 				})
 				c.After(time.Second)
 			})
-			copyColumn := ui.Column(c).MinWidth(0).Gap(10)
+			copyColumn := ui.Column(c).MinWidth(0).Gap(design.Sp(2.5))
 			if width <= 680 {
 				copyColumn.FillWidth()
 			} else {
@@ -295,7 +296,7 @@ func channelProvisionView(c *ui.Context, m Model, v imonboard.View, blocked bool
 				for index, step := range copy.steps {
 					ui.Text(c, fmt.Sprintf("%d. %s", index+1, step)).FillWidth().FontSize(theme.InterfaceSize(13)).TextColor(muted)
 				}
-				ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 					if parsed, err := url.Parse(p.URL); err == nil && parsed.Scheme == "https" && parsed.Host != "" {
 						ui.Link(c, channelText("打开授权链接", "Open authorization link"), p.URL)
 					}
@@ -325,7 +326,7 @@ func channelVerification(c *ui.Context, m Model, v imonboard.View, blocked bool,
 		draft.VerifyCode = filtered
 		m.Store.Onboarding.Edit(v.Scope, draft)
 	}
-	ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 		if coss.Button(c, channelText("继续连接", "Continue"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonMD, Disabled: blocked || !imonboard.ValidVerificationCode(draft.VerifyCode)}).Clicked() {
 			m.Store.Onboarding.Edit(v.Scope, draft)
 			channelAction(&m.Store.Onboarding, v, "provision.verify", "", "", "")

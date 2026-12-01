@@ -47,6 +47,15 @@ func (s *Store) SetAgentResourceStatus(token uint64, address AgentSessionAddress
 	s.mu.Unlock()
 	s.fire()
 }
+
+// StartAgentWorkbookRead runs ReadAgentWorkbook on a store-owned background goroutine.
+func (s *Store) StartAgentWorkbookRead(token uint64, address AgentSessionAddress, path string, request workspacefs.XLSXPageRequest) {
+	if s == nil {
+		return
+	}
+	go s.ReadAgentWorkbook(context.Background(), token, address, path, request)
+}
+
 func (s *Store) ReadAgentWorkbook(ctx context.Context, token uint64, address AgentSessionAddress, path string, request workspacefs.XLSXPageRequest) {
 	reader, valid, err := s.AgentMediaPreviewSource(token, address)
 	if err != nil {

@@ -176,7 +176,7 @@ var (
 
 func componentsPanel(c *ui.Context, m Model) {
 	pal := resolveLauncherPalette(m.ThemeID, m.SystemDark)
-	ui.Column(c).Gap(12).Children(func() {
+	ui.Column(c).Gap(design.Sp(3)).Children(func() {
 		bridgeAlertSummary(c, pal, m)
 		if m.ComponentStatus != "" {
 			ui.Text(c, m.ComponentStatus).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
@@ -213,16 +213,16 @@ func componentCard(c *ui.Context, pal launcherPalette, m Model, row components.R
 	}
 	if compact {
 		width, _ := c.Size()
-		padding := float32(20)
+		padding := design.Sp(5)
 		if width <= 760 {
-			padding = 16
+			padding = design.Sp(4)
 		}
-		chrome.FrostSurface(ui.Column(c.Key("home-component-"+row.ID)).MinWidth(0).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.sidebar, 12).
-			Padding(padding).Gap(8).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+		chrome.FrostSurface(ui.Column(c.Key("home-component-"+row.ID)).MinWidth(0).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.sidebar, theme.ContextRadii(c).LG).
+			Padding(padding).Gap(design.Sp(2)).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.Sp(2.5)).Children(func() {
 				componentAvatar(c, pal, row, 36)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+					ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, row.Name).FontSize(theme.InterfaceSize(15)).FontWeight(600).TextColor(pal.primary)
 						ui.Text(c, "v"+nonempty(row.InstalledVersion, row.Version)).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 						componentStatusBadge(c, pal, row, statusText)
@@ -236,7 +236,7 @@ func componentCard(c *ui.Context, pal launcherPalette, m Model, row components.R
 			// launcher-components.js renderHomeRows keeps stop and settings
 			// reachable from the home card while an installed component runs.
 			if row.State == "running" {
-				ui.Row(c).Wrap().Gap(8).Children(func() {
+				ui.Row(c).Wrap().Gap(design.Sp(2)).Children(func() {
 					label := fmt.Sprintf(releaseText("关闭%s", "Close %s"), row.Name)
 					if ghostBtn(c, pal, label).Disabled(componentBusy).Clicked() && m.OnComponentAction != nil {
 						m.OnComponentAction(row.ID, "stop")
@@ -268,34 +268,34 @@ func componentCard(c *ui.Context, pal launcherPalette, m Model, row components.R
 	}
 
 	// Electron L-COMP: divider row ??avatar | copy+tags | trailing column (status + ??/??).
-	ui.Column(c.Key("component-"+row.ID)).FillWidth().Padding(12, 0, 14, 0).
+	ui.Column(c.Key("component-"+row.ID)).FillWidth().Padding(design.Sp(3), 0, design.Sp(3.5), 0).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.borderL1).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.Sp(3)).Children(func() {
 			componentAvatar(c, pal, row, 40)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, row.Name).FontSize(theme.InterfaceSize(15)).FontWeight(600).TextColor(pal.primary)
 					if row.Kind != "" {
-						ui.Row(c).Background(pal.kindBG).Padding(1, 6, 1, 6).Radius(6).Children(func() {
+						ui.Row(c).Background(pal.kindBG).Padding(design.Sp(0.25), design.Sp(1.5), design.Sp(0.25), design.Sp(1.5)).Radius(design.RadiusSM).Children(func() {
 							ui.Text(c, kindLabel(row.Kind)).FontSize(theme.InterfaceSize(11)).TextColor(pal.kindFG)
 						})
 					}
 					if row.Source == "official" {
-						ui.Row(c).Background(pal.officialBG).Padding(1, 6, 1, 6).Radius(6).Children(func() {
+						ui.Row(c).Background(pal.officialBG).Padding(design.Sp(0.25), design.Sp(1.5), design.Sp(0.25), design.Sp(1.5)).Radius(design.RadiusSM).Children(func() {
 							ui.Text(c, i18n.T(i18n.KeyLauncherCompOfficial)).FontSize(theme.InterfaceSize(11)).TextColor(pal.accent)
 						})
 					} else if row.Source == "bundled" {
-						ui.Row(c).Background(pal.officialBG).Padding(1, 6, 1, 6).Radius(6).Children(func() {
+						ui.Row(c).Background(pal.officialBG).Padding(design.Sp(0.25), design.Sp(1.5), design.Sp(0.25), design.Sp(1.5)).Radius(design.RadiusSM).Children(func() {
 							ui.Text(c, i18n.T(i18n.KeyLauncherCompBundled)).FontSize(theme.InterfaceSize(11)).TextColor(pal.accent)
 						})
 					}
 					if row.Orphan {
-						ui.Row(c).Background(pal.warnBG).Padding(1, 6, 1, 6).Radius(6).Children(func() {
+						ui.Row(c).Background(pal.warnBG).Padding(design.Sp(0.25), design.Sp(1.5), design.Sp(0.25), design.Sp(1.5)).Radius(design.RadiusSM).Children(func() {
 							ui.Text(c, releaseText("目录外组件", "Outside catalog")).FontSize(theme.InterfaceSize(11)).TextColor(pal.secondary)
 						})
 					}
 					if row.UpdateAvailable {
-						ui.Row(c).Background(pal.field).Padding(1, 6, 1, 6).Radius(6).Children(func() {
+						ui.Row(c).Background(pal.field).Padding(design.Sp(0.25), design.Sp(1.5), design.Sp(0.25), design.Sp(1.5)).Radius(design.RadiusSM).Children(func() {
 							ui.Text(c, i18n.T(i18n.KeyLauncherCompUpdatable)).FontSize(theme.InterfaceSize(11)).TextColor(pal.secondary)
 						})
 					}
@@ -317,9 +317,9 @@ func componentCard(c *ui.Context, pal launcherPalette, m Model, row components.R
 					ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyLauncherCompUpdateAvail), row.Version)).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 				}
 			})
-			ui.Column(c).MaxWidthPercent(55).MinWidth(0).Gap(8).AlignItems(ui.End).Children(func() {
+			ui.Column(c).MaxWidthPercent(55).MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.End).Children(func() {
 				componentStatusBadge(c, pal, row, statusText)
-				ui.Row(c).MaxWidthPercent(100).MinWidth(0).Wrap().Justify(ui.End).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).MaxWidthPercent(100).MinWidth(0).Wrap().Justify(ui.End).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					if row.State == "unsupported" {
 						return
 					}
@@ -374,7 +374,7 @@ func componentAvatar(c *ui.Context, pal launcherPalette, row components.Row, siz
 	if len(name) > 0 {
 		glyph = strings.ToUpper(string(name[0]))
 	}
-	ui.Box(c).Width(size).Height(size).Radius(8).Background(pal.field).Center().Children(func() {
+	ui.Box(c).Width(size).Height(size).Radius(design.RadiusMD).Background(pal.field).Center().Children(func() {
 		ui.Text(c, glyph).FontSize(theme.InterfaceSize(16)).FontWeight(600).TextColor(pal.secondary)
 	})
 }
@@ -387,10 +387,10 @@ func componentManagement(c *ui.Context, pal launcherPalette, m Model, row compon
 		*open = !*open
 	}
 	ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-		chrome.PopoverReveal(c, chrome.FrostSurface(panel.MinWidth(168).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.field, 12).Padding(8).Gap(4).
-			AttachTo(trigger, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0))
+		chrome.PopoverReveal(c, chrome.FrostSurface(panel.MinWidth(168).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.field, theme.ContextRadii(c).LG).Padding(design.Sp(2)).Gap(design.Sp(1)).
+			AttachTo(trigger, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(design.Sp(1.5), 0, 0, 0))
 		ui.Text(c, fmt.Sprintf(releaseText("当前 v%s", "Current v%s"), row.InstalledVersion)).
-			FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary).Padding(6, 10)
+			FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary).Padding(design.Sp(1.5), design.Sp(2.5))
 		action := func(id, label string) {
 			if ghostSmall(c, pal, label).FillWidth().Justify(ui.Start).Disabled(busy).Clicked() {
 				*open = false
@@ -469,7 +469,7 @@ func stateLabel(state string) string {
 func importPanel(c *ui.Context, m Model) {
 	pal := resolveLauncherPalette(m.ThemeID, m.SystemDark)
 	if m.ImportBusy {
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Column(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 			ui.Text(c, releaseText("正在导入 · 操作结束前不能再次开始", "Importing · cannot start again until finished")).FontSize(theme.InterfaceSize(14)).TextColor(pal.primary)
 			ui.Text(c, m.ImportSummary).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 			ui.Text(c, releaseText("取消会在当前项目完成后停止；已完成的数据保留，可安全重扫。", "Cancel stops after the current item finishes; already imported data is kept and can be safely rescanned.")).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
@@ -477,7 +477,7 @@ func importPanel(c *ui.Context, m Model) {
 				m.OnCancelImport()
 			}
 			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(200).Children(func() {
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 					for _, line := range m.ImportJournal {
 						ui.Text(c, line).FontSize(theme.InterfaceSize(11)).TextColor(pal.tertiary)
 					}
@@ -486,7 +486,7 @@ func importPanel(c *ui.Context, m Model) {
 		})
 		return
 	}
-	ui.Column(c).FillWidth().Gap(12).Children(func() {
+	ui.Column(c).FillWidth().Gap(design.Sp(3)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyLauncherImportLede)).
 			FontSize(12).TextColor(pal.secondary)
 		ui.Text(c, i18n.T(i18n.KeyLauncherImportChecklist)).FontSize(theme.InterfaceSize(12)).TextColor(pal.accent)
@@ -498,7 +498,7 @@ func importPanel(c *ui.Context, m Model) {
 			pathLine = m.ImportSummary
 		}
 
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if ghostSmall(c, pal, i18n.T(i18n.KeyLauncherImportPickDir)).Clicked() {
 				if m.OnPickImportSource != nil {
 					m.OnPickImportSource()
@@ -539,7 +539,7 @@ func importPanel(c *ui.Context, m Model) {
 		if m.ImportCatalog != nil {
 			counts = m.ImportCatalog.CategoryCounts()
 		}
-		ui.Row(c).FillWidth().Gap(6).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Children(func() {
 			for _, cat := range cats {
 				n, d := 0, 0
 				if pair, ok := counts[cat.id]; ok {
@@ -569,8 +569,8 @@ func importPanel(c *ui.Context, m Model) {
 			}
 		})
 
-		chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.base, 12).
-			Padding(12, 12, 12, 12).Gap(8).Children(func() {
+		chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.base, theme.ContextRadii(c).LG).
+			Padding(design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyLauncherImportByDir)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(pal.primary).Grow(1)
 				if ghostSmall(c, pal, i18n.T(i18n.KeyLauncherImportSelectAll)).Clicked() && m.ImportCatalog != nil {
@@ -594,7 +594,7 @@ func importPanel(c *ui.Context, m Model) {
 			})
 			_, viewportHeight := c.Size()
 			ui.Scroll(c).FillWidth().MinHeight(80).MaxHeight(max(120, min(360, viewportHeight-340))).Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 					itemsPtr := (*[]importer.CatalogItem)(nil)
 					if m.ImportCatalog != nil {
 						itemsPtr = m.ImportCatalog.ItemsFor(importCatActive)
@@ -626,7 +626,7 @@ func importPanel(c *ui.Context, m Model) {
 						for i := range *itemsPtr {
 							idx := i
 							it := &(*itemsPtr)[idx]
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 								label := it.Label
 								if it.Group != "" && importCatActive == "sessions" {
 									label = it.Group + " / " + it.Label
@@ -658,8 +658,8 @@ func importPanel(c *ui.Context, m Model) {
 		if attachments == nil {
 			attachments = &importAttachmentsFB
 		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Wrap().Children(func() {
-			ui.Column(c).Gap(8).Grow(1).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.Sp(3)).Wrap().Children(func() {
+			ui.Column(c).Gap(design.Sp(2)).Grow(1).Children(func() {
 				switchCheck(c, pal, i18n.T(i18n.KeyLauncherImportOverwrite), i18n.T(i18n.KeyLauncherImportOverwriteDesc), overwrite, nil)
 				switchCheck(c, pal, i18n.T(i18n.KeyLauncherImportAttachments), i18n.T(i18n.KeyLauncherImportAttachmentsDesc), attachments, nil)
 			})
@@ -709,9 +709,9 @@ func importPanel(c *ui.Context, m Model) {
 		}
 		ui.Text(c, scope).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 		if len(m.ImportJournal) > 0 {
-			chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.base, 12).
-				Radius(12).Padding(10, 12, 10, 12).Gap(4).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.base, theme.ContextRadii(c).LG).
+				Radius(theme.ContextRadii(c).LG).Padding(design.Sp(2.5), design.Sp(3), design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1)).Children(func() {
+				ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, i18n.T(i18n.KeyLauncherImportLog)).FontSize(theme.InterfaceSize(12)).FontWeight(600).TextColor(pal.primary).Grow(1)
 					if m.OnCopyImportJournal != nil {
 						if ghostSmall(c, pal, i18n.T(i18n.KeyLauncherImportCopy)).Clicked() {
@@ -720,7 +720,7 @@ func importPanel(c *ui.Context, m Model) {
 					}
 				})
 				ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(148).Children(func() {
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 						for _, line := range m.ImportJournal {
 							ui.Text(c, line).FontSize(theme.InterfaceSize(11)).TextColor(pal.tertiary)
 						}
@@ -733,11 +733,11 @@ func importPanel(c *ui.Context, m Model) {
 
 func pluginsPanel(c *ui.Context, m Model) {
 	pal := resolveLauncherPalette(m.ThemeID, m.SystemDark)
-	ui.Column(c).FillWidth().Gap(12).Children(func() {
+	ui.Column(c).FillWidth().Gap(design.Sp(3)).Children(func() {
 		startupDiagnosticsPanel(c, pal, m)
 		if !m.VendorReady {
-			chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.sidebar, 12).
-				Padding(14, 16, 14, 16).Gap(6).Children(func() {
+			chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.sidebar, theme.ContextRadii(c).LG).
+				Padding(design.Sp(3.5), design.Sp(4), design.Sp(3.5), design.Sp(4)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyLauncherPluginsNeedRuntime)).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(pal.primary)
 				ui.Text(c, i18n.T(i18n.KeyLauncherPluginsNeedRuntimeDesc)).FontSize(theme.InterfaceSize(12)).TextColor(pal.tertiary)
 			})
@@ -756,8 +756,8 @@ func pluginsPanel(c *ui.Context, m Model) {
 				recoveryLine += " (" + r + ")"
 			}
 		}
-		chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.field, 12).
-			Padding(14, 14, 14, 14).Gap(8).Children(func() {
+		chrome.FrostSurface(ui.Column(c).FillWidth().Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.field, theme.ContextRadii(c).LG).
+			Padding(design.Sp(3.5)).Gap(design.Sp(2)).Children(func() {
 			kv(c, pal, i18n.T(i18n.KeyLauncherSkipUserPlugins), recoveryLine)
 			canRestore := m.SkipUserPlugins
 			canSkip := !canRestore && m.StartupDiagnostics.CanRepair && len(m.StartupDiagnostics.RepairNames) > 0
@@ -765,7 +765,7 @@ func pluginsPanel(c *ui.Context, m Model) {
 				return
 			}
 			busy := m.StartBusy || m.ImportBusy || m.StartupRepairBusy
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Children(func() {
 				if canSkip && ghostSmall(c, pal, i18n.T(i18n.KeyLauncherEnableSkipUserPlugins)).Disabled(busy).Clicked() && m.OnEnableSkipUserPlugins != nil {
 					m.OnEnableSkipUserPlugins()
 				}
@@ -784,7 +784,7 @@ func settingsPanel(c *ui.Context, m Model) {
 	pal := resolveLauncherPalette(m.ThemeID, m.SystemDark)
 	ui.Column(c).Gap(0).Children(func() {
 		if m.LauncherPrefsError != "" {
-			ui.Text(c, m.LauncherPrefsError).FontSize(theme.InterfaceSize(12)).TextColor(pal.danger).Padding(0, 0, 12, 0)
+			ui.Text(c, m.LauncherPrefsError).FontSize(theme.InterfaceSize(12)).TextColor(pal.danger).Padding(0, 0, design.Sp(3), 0)
 		}
 
 		switchRow(c, pal, i18n.T(i18n.KeyLauncherOptRouteTitle), i18n.T(i18n.KeyLauncherOptRouteDesc), func() {
@@ -796,8 +796,8 @@ func settingsPanel(c *ui.Context, m Model) {
 				route = "github"
 			}
 			// Electron: white bordered capsule; selected chip is light grey-blue (not white-on-grey).
-			chrome.FrostSurface(ui.Row(c).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.base, 14).
-				Padding(2, 2, 2, 2).Gap(0).Children(func() {
+			chrome.FrostSurface(ui.Row(c).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.base, design.RadiusXL).
+				Padding(design.Sp(0.5)).Gap(0).Children(func() {
 				seg := func(id, label string) {
 					variant := coss.ButtonGhost
 					if route == id {
@@ -821,7 +821,7 @@ func settingsPanel(c *ui.Context, m Model) {
 			})
 		})
 		if reason := m.RouteUnavailable["cnb"]; reason != "" {
-			ui.Text(c, reason).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary).Padding(0, 0, 12, 0)
+			ui.Text(c, reason).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary).Padding(0, 0, design.Sp(3), 0)
 		}
 
 		if m.AskOnUpdate != nil {
@@ -833,16 +833,16 @@ func settingsPanel(c *ui.Context, m Model) {
 
 func switchRow(c *ui.Context, pal launcherPalette, title, desc string, trailing func()) {
 	// Electron settings rows: copy on the left, control on the trailing edge.
-	padY := float32(14)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).
+	padY := design.Sp(3.5)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.Sp(4)).
 		Padding(padY, 0, padY, 0).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.borderL1).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
 			ui.Text(c, title).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(pal.primary).FillWidth()
 			ui.Text(c, desc).FontSize(theme.InterfaceSize(12)).TextColor(pal.tertiary).FillWidth()
 		})
 		if trailing != nil {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(trailing)
+			ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(trailing)
 		}
 	})
 }
@@ -878,7 +878,7 @@ func ghostSmall(c *ui.Context, pal launcherPalette, label string) ui.Element {
 }
 
 func kv(c *ui.Context, pal launcherPalette, label, value string) {
-	ui.Row(c).Gap(12).Children(func() {
+	ui.Row(c).Gap(design.Sp(3)).Children(func() {
 		ui.Text(c, label).FontSize(theme.InterfaceSize(12)).TextColor(pal.tertiary).Width(140)
 		ui.Text(c, value).FontSize(theme.InterfaceSize(12)).TextColor(pal.primary).Grow(1)
 	})
@@ -913,7 +913,7 @@ func joinPlugins(names []string) string {
 // componentStatusDetail, in the row that says so, instead of a toast over the
 // launcher.
 func componentStatusBadge(c *ui.Context, pal launcherPalette, row components.Row, label string) {
-	ui.Row(c).Background(pal.navActive).Padding(1, 8).Radius(999).Children(func() {
+	ui.Row(c).Background(pal.navActive).Padding(design.Sp(0.25), design.Sp(2)).Radius(design.RadiusFull).Children(func() {
 		ui.Text(c, label).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 	})
 }

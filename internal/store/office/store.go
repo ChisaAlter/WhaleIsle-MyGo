@@ -68,6 +68,12 @@ func (s *Store) Bind(client *pluginrpc.Client, epoch uint64, notify func()) {
 	s.publishLocked()
 }
 
+// Published returns the current published view version without acquiring s.mu
+// on the steady-state read path.
+func (s *Store) Published() *state.Version[ViewState] {
+	return s.Snapshot()
+}
+
 // Snapshot returns the current published version. The same *Version is
 // shared by every reader until a write publishes the next revision; Value
 // is immutable. A zero-value Store publishes its empty view lazily — the

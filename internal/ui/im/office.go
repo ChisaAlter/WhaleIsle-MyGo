@@ -15,7 +15,7 @@ import (
 
 func officeSettingsView(c *ui.Context, m Model) {
 	s := &m.Store.Office
-	v := s.Snapshot().Value
+	v := s.Published().Value
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	fg, muted, border := chrome.Color(colors.FG), chrome.Color(colors.Muted), chrome.Color(colors.Border)
 	danger := design.For(c).Destructive

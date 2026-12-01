@@ -299,6 +299,12 @@ func (s *Store) publishLocked() {
 	s.pub.Publish(st)
 }
 
+// Published returns the current published view version without acquiring s.mu
+// on the steady-state read path.
+func (s *Store) Published() *state.Version[ViewState] {
+	return s.Snapshot()
+}
+
 // Snapshot returns the published view version; unchanged reads share it.
 func (s *Store) Snapshot() *state.Version[ViewState] {
 	if v := s.pub.Load(); v != nil {

@@ -47,10 +47,10 @@ func importSessionGroups(c *ui.Context, pal launcherPalette, items []importer.Ca
 				}
 			}
 		}
-		group := ui.Column(c.Key("import-session-group-" + key)).FillWidth().MinWidth(0).Gap(6)
+		group := ui.Column(c.Key("import-session-group-" + key)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 		expanded := ui.Local(group, "expanded", func() bool { return true })
 		group.Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				all := eligible > 0 && selected == eligible
 				check := importGroupCheckbox(c, pal, &all, selected > 0 && selected < eligible, fmt.Sprintf("%s  %d/%d", label, selected, len(rows))).Grow(1).MinWidth(0).Disabled(eligible == 0)
 				if check.Changed() {
@@ -118,12 +118,12 @@ func sessionBlockedText(blocker importer.Blocker) string {
 }
 
 func importGroupCheckbox(c *ui.Context, pal launcherPalette, checked *bool, mixed bool, label string) ui.Element {
-	row := ui.CheckboxBase(c, checked).Gap(8).AlignItems(ui.Center).Label(label)
+	row := ui.CheckboxBase(c, checked).Gap(design.Sp(2)).AlignItems(ui.Center).Label(label)
 	if mixed {
 		row.Mixed()
 	}
 	row.Children(func() {
-		box := ui.Box(c).Size(16, 16).Radius(4).Shrink(0)
+		box := ui.Box(c).Size(16, 16).Radius(theme.ContextRadii(c).XS).Shrink(0)
 		if *checked || mixed {
 			box.Background(pal.accent)
 		} else {

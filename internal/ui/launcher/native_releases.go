@@ -6,6 +6,7 @@ import (
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -28,9 +29,9 @@ func releaseStrip(c *ui.Context, pal launcherPalette, m Model) {
 	if releaseIdle(m) {
 		return
 	}
-	ui.Column(c).FillWidth().Padding(12, 0, 0, 0).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).
-			Background(pal.sidebar).Border(1, pal.borderL2).Radius(12).Padding(10, 14).Children(func() {
+	ui.Column(c).FillWidth().Padding(design.Sp(3), 0, 0, 0).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).
+			Background(pal.sidebar).Border(1, pal.borderL2).Radius(fonttheme.ContextRadii(c).LG).Padding(design.Sp(2.5), design.Sp(3.5)).Children(func() {
 			releaseStripContent(c, pal, m)
 		})
 	})
@@ -40,10 +41,10 @@ func releaseStrip(c *ui.Context, pal launcherPalette, m Model) {
 // used inside the install card, where it swaps with the idle call to action in
 // the same slot.
 func releaseStripContent(c *ui.Context, pal launcherPalette, m Model) {
-	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+	ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 		if (m.ReleaseBusy || m.ReleasePaused) && m.ReleaseTotal > 0 {
 			pct := float64(m.ReleaseReceived) * 100 / float64(m.ReleaseTotal)
-			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				ui.Progress(c, min(1, max(0, float64(m.ReleaseReceived)/float64(m.ReleaseTotal)))).Grow(1).Height(4)
 				ui.Text(c, fmt.Sprintf("%.1f/%.1f MiB (%.0f%%)", float64(m.ReleaseReceived)/(1<<20), float64(m.ReleaseTotal)/(1<<20), pct)).FontSize(fonttheme.InterfaceSize(12)).TextColor(pal.accent)
 			})
@@ -61,7 +62,7 @@ func releaseStripContent(c *ui.Context, pal launcherPalette, m Model) {
 			ui.Text(c, releaseText("点击安装即确认：启动已校验安装器、停止 Host 并退出桌面应用；运行中任务仍会单独提示。", "Clicking Install confirms: launch the verified installer, stop the Host and quit the desktop app. Active tasks still receive a separate warning.")).FillWidth().MinWidth(0).MaxLines(3).FontSize(fonttheme.InterfaceSize(12)).TextColor(pal.secondary)
 		}
 	})
-	ui.Row(c).Gap(8).Wrap().Children(func() {
+	ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 		switch {
 		case m.ReleasePaused:
 			if m.OnResumeRelease != nil && primaryBtn(c, pal, releaseText("继续下载", "Resume download")).Clicked() {

@@ -1,28 +1,4 @@
 {
-  "agents/ancestors.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "agents/catalog_metrics.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "agents/child_file_drop.go": {
-    "colors": 0,
-    "metrics": 1
-  },
-  "agents/manager.go": {
-    "colors": 0,
-    "metrics": 11
-  },
-  "agents/navigation.go": {
-    "colors": 1,
-    "metrics": 26
-  },
-  "agents/panel.go": {
-    "colors": 0,
-    "metrics": 17
-  },
   "assistant/bot_avatar.go": {
     "colors": 0,
     "metrics": 8
@@ -235,34 +211,6 @@
     "colors": 0,
     "metrics": 33
   },
-  "im/channel_bot.go": {
-    "colors": 1,
-    "metrics": 6
-  },
-  "im/channel_rail_logo.go": {
-    "colors": 8,
-    "metrics": 1
-  },
-  "im/channel_setup.go": {
-    "colors": 0,
-    "metrics": 20
-  },
-  "im/im.go": {
-    "colors": 0,
-    "metrics": 26
-  },
-  "im/onboarding.go": {
-    "colors": 0,
-    "metrics": 2
-  },
-  "im/settings.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "im/workspace_picker.go": {
-    "colors": 0,
-    "metrics": 7
-  },
   "interaction/approval_context.go": {
     "colors": 0,
     "metrics": 5
@@ -298,34 +246,6 @@
   "interaction/question_wait.go": {
     "colors": 0,
     "metrics": 2
-  },
-  "launcher/bridge_alerts.go": {
-    "colors": 0,
-    "metrics": 5
-  },
-  "launcher/host_bundle.go": {
-    "colors": 0,
-    "metrics": 3
-  },
-  "launcher/import_groups.go": {
-    "colors": 0,
-    "metrics": 4
-  },
-  "launcher/native_releases.go": {
-    "colors": 0,
-    "metrics": 8
-  },
-  "launcher/panel.go": {
-    "colors": 0,
-    "metrics": 91
-  },
-  "launcher/startup_diagnostics.go": {
-    "colors": 0,
-    "metrics": 5
-  },
-  "launcher/update_center.go": {
-    "colors": 0,
-    "metrics": 10
   },
   "planpreview/view.go": {
     "colors": 0,

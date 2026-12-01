@@ -30,9 +30,9 @@ func UpdateCenterFooter(c *ui.Context, m Model) {
 
 func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 	pal := resolveLauncherPalette(m.ThemeID, m.SystemDark)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
+	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 		ui.Text(c, releaseText("当前版本：", "Current version: ")+nonempty(m.Version, "dev")).FontSize(theme.InterfaceSize(14)).TextColor(pal.primary)
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 			if m.OnSetAutoDownload != nil {
 				enabled := m.ReleaseAutoDownload
 				if coss.Checkbox(c, &enabled, releaseText("有新版本时在后台自动下载", "Download new versions automatically in the background"), coss.CheckOptions{}).Grow(1).Changed() {
@@ -57,7 +57,7 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 		}
 		for _, release := range m.Releases {
 			r := release
-			row := ui.Column(c.Key("release-"+r.PackageKey())).FillWidth().MinWidth(0).Border(1, pal.borderL2).Radius(12).Clip()
+			row := ui.Column(c.Key("release-"+r.PackageKey())).FillWidth().MinWidth(0).Border(1, pal.borderL2).Radius(theme.ContextRadii(c).LG).Clip()
 			expanded := ui.Local(row, "expanded", func() bool { return false })
 			row.Children(func() {
 				header := coss.Button(c, "", coss.ButtonOptions{
@@ -94,7 +94,7 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 				if !*expanded {
 					return
 				}
-				ui.Column(c).FillWidth().MinWidth(0).Padding(12).Gap(8).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 					variant := releaseText("完整安装包", "Full installer")
 					if r.IsDelta() {
 						variant = releaseText("差量更新", "Delta update")
@@ -130,7 +130,7 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 }
 
 func releaseBadge(c *ui.Context, pal launcherPalette, text string) {
-	ui.Text(c, text).FontSize(theme.InterfaceSize(11)).TextColor(pal.accent).Background(pal.navActive).Padding(2, 6).Radius(4)
+	ui.Text(c, text).FontSize(theme.InterfaceSize(11)).TextColor(pal.accent).Background(pal.navActive).Padding(design.Sp(0.5), design.Sp(1.5)).Radius(theme.ContextRadii(c).XS)
 }
 func releaseDate(raw string) string {
 	if t, err := time.Parse(time.RFC3339, raw); err == nil {
@@ -139,7 +139,7 @@ func releaseDate(raw string) string {
 	return raw
 }
 func releaseNotes(c *ui.Context, pal launcherPalette, r update.NativeRelease) {
-	seat := ui.Column(c).FillWidth().MinWidth(0).Gap(8)
+	seat := ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	lang := ui.Local(seat, "notes-language", func() string {
 		if releaseText("zh", "en") == "zh" {
 			return "zh"
@@ -148,7 +148,7 @@ func releaseNotes(c *ui.Context, pal launcherPalette, r update.NativeRelease) {
 	})
 	seat.Children(func() {
 		if r.NotesZH != "" && r.NotesEN != "" {
-			ui.Row(c).Gap(8).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Children(func() {
+			ui.Row(c).Gap(design.Sp(2)).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Children(func() {
 				for _, option := range []struct{ id, label string }{{"zh", "中文"}, {"en", "English"}} {
 					if ghostSmall(c, pal, option.label).Role(ui.RoleTab).Checked(*lang == option.id).Clicked() {
 						*lang = option.id

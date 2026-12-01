@@ -21,7 +21,7 @@ import (
 
 func onboardingView(c *ui.Context, m Model) {
 	s := &m.Store.Onboarding
-	v := s.Snapshot().Value
+	v := s.Published().Value
 	copy := copyForChannel(v.Channel)
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
@@ -64,7 +64,7 @@ func onboardingView(c *ui.Context, m Model) {
 			})
 		}
 		body := func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(12).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 				channelHeading(c, m, v, page, blocked, fg, muted)
 				if v.Error != "" && v.Review == "" {
 					channelFeedback(c, v.Error, true)
@@ -88,7 +88,7 @@ func onboardingView(c *ui.Context, m Model) {
 					channelEmptyView(c, m, v, page, blocked, fg, muted)
 				}
 				if len(v.Bots) > 0 {
-					ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+					ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 						ui.Text(c, channelText("已接入的 ", "Connected ")+copy.name+channelText(" 机器人", " bots")).FontSize(theme.InterfaceSize(14)).Bold().Grow(1)
 						ui.Text(c, copy.transport).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 					})
