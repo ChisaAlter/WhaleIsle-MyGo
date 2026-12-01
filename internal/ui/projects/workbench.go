@@ -245,6 +245,18 @@ func (w *WorkbenchState) SyncMemorySearch(now time.Time) (MemorySearchRequest, b
 	return MemorySearchRequest{Seq: seq, Query: query, Version: version}, true
 }
 
+// MemorySearchWakeDelay reports the remaining debounce wait until
+// SyncMemorySearch is ready to fire at now.
+func (w *WorkbenchState) MemorySearchWakeDelay(now time.Time) (time.Duration, bool) {
+	if w == nil || !w.Memory.Searching || w.memoryClock.fireAt.IsZero() {
+		return 0, false
+	}
+	if !now.Before(w.memoryClock.fireAt) {
+		return time.Millisecond, true
+	}
+	return w.memoryClock.fireAt.Sub(now), true
+}
+
 // AcceptMemorySearch accepts only the still-current in-flight reply. Backend
 // failure is a degraded local filter over the last honest memory listing, not
 // a fake cloud-search success.

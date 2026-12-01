@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/coss"
+	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
@@ -17,7 +17,7 @@ import (
 func workbenchLibraryView(c *ui.Context, m Model, o *ObserverState, p projectflow.Project) {
 	ensureWorkbenchLibrary(m, o, p)
 	ui.Scroll(c.Key("project-library-scroll")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(10).Padding(0, 12, 12, 12).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Padding(0, design.Sp(3), design.Sp(3), design.Sp(3)).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("资料", "Library")).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(14)).FontWeight(600)
 				if pButton(c, tr("刷新资料", "Refresh library"), m.Busy || m.OnDocuments == nil).Clicked() {
@@ -64,7 +64,7 @@ func workbenchDocumentsSection(c *ui.Context, m Model, o *ObserverState, p proje
 				o.Workbench.OpenPreview(PreviewDocument, entry.Path)
 			}
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Padding(0, 8).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Padding(0, design.Sp(2)).Children(func() {
 			ui.Text(c, fmt.Sprintf("%d bytes", entry.Size)).FontSize(fonttheme.InterfaceSize(11))
 			if readErr != nil {
 				ui.Text(c, errcopy.Sentence(readErr)).FontSize(fonttheme.InterfaceSize(11))
@@ -89,7 +89,7 @@ func workbenchDocumentsSection(c *ui.Context, m Model, o *ObserverState, p proje
 }
 
 func workbenchMaterialsSection(c *ui.Context, m Model, o *ObserverState, p projectflow.Project) {
-	ui.Text(c, tr("项目材料", "Project materials")).Padding(8, 0, 0, 0).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
+	ui.Text(c, tr("项目材料", "Project materials")).Padding(design.Sp(2), 0, 0, 0).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
 	for _, path := range []string{"charter.md", "preferences.md", "notes.md", "research-hosts.txt"} {
 		path := path
 		label := materialLabel(path)
@@ -132,7 +132,7 @@ func workbenchMaterialsSection(c *ui.Context, m Model, o *ObserverState, p proje
 func workbenchMemoryView(c *ui.Context, m Model, o *ObserverState, p projectflow.Project) {
 	ensureWorkbenchMemoryMaterial(m, o, p)
 	ui.Scroll(c.Key("project-memory-scroll")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(10).Padding(0, 12, 12, 12).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Padding(0, design.Sp(3), design.Sp(3), design.Sp(3)).Children(func() {
 			ui.Text(c, tr("共享记忆", "Shared memory")).FontSize(fonttheme.InterfaceSize(14)).FontWeight(600)
 			ui.Text(c, tr("搜索记忆名称与说明。Host 搜索不可用时会明确降级为本地匹配。", "Search memory names and descriptions. If Host search is unavailable, MyGo clearly degrades to local matching.")).FontSize(fonttheme.InterfaceSize(12))
 			pInput(c, &o.Workbench.Memory.Query, coss.InputOptions{Size: coss.InputSM, Label: tr("搜索项目记忆", "Search project memory"), Placeholder: tr("搜索记忆…", "Search memory…")}).FillWidth()
@@ -164,7 +164,7 @@ func workbenchMemoryView(c *ui.Context, m Model, o *ObserverState, p projectflow
 					original(id, path)
 				}
 			}
-			root := ui.Column(c.Key("project-memory-material:" + p.ID)).FillWidth().MinWidth(0).Gap(10)
+			root := ui.Column(c.Key("project-memory-material:" + p.ID)).FillWidth().MinWidth(0).Gap(design.Sp(2.5))
 			root.Children(func() { materialBody(c, editorModel, root) })
 		})
 	})
@@ -183,12 +183,11 @@ func ensureWorkbenchMemoryMaterial(m Model, o *ObserverState, p projectflow.Proj
 }
 
 func advanceWorkbenchMemorySearch(c *ui.Context, m Model, o *ObserverState) {
-	req, ok := o.Workbench.SyncMemorySearch(time.Now())
+	now := c.Now()
+	req, ok := o.Workbench.SyncMemorySearch(now)
 	if !ok {
-		if o.Workbench.Memory.Searching && o.memoryTimerSeq != o.Workbench.Memory.Seq {
-			o.memoryTimerSeq = o.Workbench.Memory.Seq
-			invalidate := c.Services().Invalidate
-			time.AfterFunc(MemorySearchDebounce+20*time.Millisecond, invalidate)
+		if delay, wait := o.Workbench.MemorySearchWakeDelay(now); wait {
+			c.After(delay)
 		}
 		return
 	}

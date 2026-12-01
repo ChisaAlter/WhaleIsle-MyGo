@@ -33,7 +33,6 @@ type ObserverState struct {
 	workbenchLayout      WorkbenchLayout                    `json:"-"`
 	libraryRequested     string                             `json:"-"`
 	memoryRequested      string                             `json:"-"`
-	memoryTimerSeq       uint64                             `json:"-"`
 	previewSynced        string                             `json:"-"`
 	ReadingOrder         []string                           `json:"readingOrder,omitempty"`
 	OnLoadCatalog        func(string, int)                  `json:"-"`
@@ -191,7 +190,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 				if !hasContent && o.Workbench.Pref != DrawerClosed {
 					message = tr("此项目暂无线程或资料；上下文抽屉已自动收起。", "This Project has no threads or library items yet, so the context drawer is collapsed.")
 				}
-				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(16, 12).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(4), design.Sp(3)).Children(func() {
 					ui.Text(c, message).FontSize(fonttheme.InterfaceSize(13))
 					if pButton(c, tr("打开项目上下文", "Open project context"), m.Busy).Clicked() {
 						o.Workbench.Pref = DrawerOpen
@@ -209,7 +208,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 				chrome.GlassSurface(drawer.Radius(design.RadiusXL).Clip(), chrome.Color(colors.Field), chrome.MaterialPanel, design.RadiusXL)
 			}
 			drawer.Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Padding(10, 12, 8, 12).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(2.5), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, p.Title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(p.CanonicalWorkingDirectory).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
 					label := tr("固定观察", "Keep observing")
 					action := o.OnPin
@@ -244,7 +243,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 				})
 				tabIndex := int(o.Workbench.Tab)
 				var segmented ui.Element
-				ui.Box(c).FillWidth().Padding(0, 12, 8, 12).Children(func() {
+				ui.Box(c).FillWidth().Padding(0, design.Sp(3), design.Sp(2), design.Sp(3)).Children(func() {
 					segmented = coss.SegmentedControl(c, &tabIndex, []string{tr("线程", "Threads"), tr("资料", "Library"), tr("记忆", "Memory")}, coss.SegmentedOptions{
 						Size:  coss.SegmentedSM,
 						Label: tr("项目上下文视图", "Project context tabs"),
@@ -279,7 +278,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 						}
 						track.track.Y, track.applied = o.Scroll.Y, o.Scroll.Y
 						ui.Scroll(c.Key("requirements-reading")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).TrackScroll(&track.track).Children(func() {
-							ui.Column(c).FillWidth().MinWidth(0).Gap(8).Padding(0, 12, 12, 12).Children(func() { observerRequests(c, m, o, p) })
+							ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(0, design.Sp(3), design.Sp(3), design.Sp(3)).Children(func() { observerRequests(c, m, o, p) })
 						})
 					})
 				}

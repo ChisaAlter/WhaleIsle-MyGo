@@ -146,3 +146,39 @@ func TestPaintedMemorySearchFieldAndHonestEmptyState(t *testing.T) {
 		t.Fatal("project rules are missing from the memory tab")
 	}
 }
+
+func TestPaintedMemorySearchUsesFrameClockDebounce(t *testing.T) {
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(i18n.DefaultLocale)
+	m, o := observerTaskFixture(t)
+	m.WorkbenchContainerWidth = 900
+	o.Workbench = WorkbenchState{
+		ProjectID:   "project-fixture",
+		Pref:        DrawerOpen,
+		Tab:         DrawerMemory,
+		DrawerWidth: WorkbenchDrawerDefaultWidth,
+		Files:       []MemoryFile{{Name: "Launch checklist", Description: "Release evidence", Modified: "10", Size: 100}},
+	}
+	var calls int
+	m.SearchMemory = func(req MemorySearchRequest, files []MemoryFile) ([]MemoryFile, error) {
+		calls++
+		return files, nil
+	}
+	tt := ui.NewTester(func(c *ui.Context) { ObserverView(c, m, o) }, 900, 800)
+	start := time.Unix(2000, 0)
+	tt.SetTime(start)
+	if err := tt.SetValue("Search project memory", "release"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 || !o.Workbench.Memory.Searching {
+		t.Fatalf("search fired prematurely: calls=%d searching=%v", calls, o.Workbench.Memory.Searching)
+	}
+	tt.SetTime(start.Add(MemorySearchDebounce - time.Millisecond))
+	if calls != 0 {
+		t.Fatalf("search fired before debounce elapsed: calls=%d", calls)
+	}
+	tt.SetTime(start.Add(MemorySearchDebounce))
+	if calls != 1 || o.Workbench.Memory.Searching {
+		t.Fatalf("search did not fire on frame clock after debounce: calls=%d searching=%v", calls, o.Workbench.Memory.Searching)
+	}
+}
