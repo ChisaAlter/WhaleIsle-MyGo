@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,11 +20,21 @@ func configurationObject(raw string) map[string]any {
 	return v
 }
 func configurationRows(value any) []any {
-	v, _ := value.([]any)
-	if v == nil {
+	if v, ok := value.([]any); ok {
+		if v == nil {
+			return []any{}
+		}
+		return v
+	}
+	v := reflect.ValueOf(value)
+	if !v.IsValid() || (v.Kind() != reflect.Slice && v.Kind() != reflect.Array) {
 		return []any{}
 	}
-	return v
+	out := make([]any, 0, v.Len())
+	for i := 0; i < v.Len(); i++ {
+		out = append(out, v.Index(i).Interface())
+	}
+	return out
 }
 func configurationText(value any) string {
 	if value == nil {
@@ -72,6 +83,94 @@ func configurationCapacity(value string) (any, error) {
 	}
 	return n, nil
 }
+
+func configurationInputModalities(row map[string]any) []any {
+	values := []any{}
+	for _, key := range []string{"input", "inputModalities"} {
+		values = append(values, configurationRows(row[key])...)
+	}
+	if len(values) == 0 {
+		return []any{"text"}
+	}
+	return values
+}
+
+func configurationEmptyArray(value any) bool {
+	v := reflect.ValueOf(value)
+	return v.IsValid() && (v.Kind() == reflect.Slice || v.Kind() == reflect.Array) && v.Len() == 0
+}
+
+func configurationNormalizeModelRow(row map[string]any) map[string]any {
+	out := make(map[string]any, len(row))
+	for key, value := range row {
+		out[key] = value
+	}
+	for _, key := range []string{"input", "inputModalities"} {
+		if value, exists := out[key]; exists && configurationEmptyArray(value) {
+			delete(out, key)
+		}
+	}
+	return out
+}
+
+func configurationNormalizeModelRows(rows []any) []any {
+	out := make([]any, len(rows))
+	for i, raw := range rows {
+		if row, ok := raw.(map[string]any); ok {
+			out[i] = configurationNormalizeModelRow(row)
+		} else {
+			out[i] = raw
+		}
+	}
+	return out
+}
+
+func configurationNormalizeDraftValue(key string, value any) any {
+	switch key {
+	case "models":
+		if rows, ok := value.([]any); ok {
+			return configurationNormalizeModelRows(rows)
+		}
+	case "providers":
+		providers, ok := value.(map[string]any)
+		if !ok {
+			return value
+		}
+		out := make(map[string]any, len(providers))
+		for route, raw := range providers {
+			profile, ok := raw.(map[string]any)
+			if !ok {
+				out[route] = raw
+				continue
+			}
+			next := make(map[string]any, len(profile))
+			for field, fieldValue := range profile {
+				next[field] = fieldValue
+			}
+			if rows, ok := next["models"].([]any); ok {
+				next["models"] = configurationNormalizeModelRows(rows)
+			}
+			out[route] = next
+		}
+		return out
+	case "modelOverrides":
+		overrides, ok := value.(map[string]any)
+		if !ok {
+			return value
+		}
+		out := make(map[string]any, len(overrides))
+		for id, raw := range overrides {
+			if row, ok := raw.(map[string]any); ok {
+				out[id] = configurationNormalizeModelRow(row)
+			} else {
+				out[id] = raw
+			}
+		}
+		return out
+	}
+	return value
+}
+
 func configurationModelError(rows []any) string {
 	seen := map[string]bool{}
 	for i, raw := range rows {
@@ -81,22 +180,13 @@ func configurationModelError(rows []any) string {
 			return fmt.Sprintf("Model %d: enter a unique model ID", i+1)
 		}
 		seen[id] = true
-		for _, key := range []string{"input", "inputModalities"} {
-			if value, exists := row[key]; exists {
-				values := configurationRows(value)
-				if len(values) == 0 {
-					return fmt.Sprintf("Model %d: %s", i+1, providerCopy("至少保留一种输入类型", "Keep at least one input type"))
-				}
-				if key == "inputModalities" {
-					image := false
-					for _, v := range values {
-						image = image || v == "image"
-					}
-					if !image && (row["imagePixelBudget"] != nil || row["imageMaxBytes"] != nil) {
-						return fmt.Sprintf("Model %d: %s", i+1, providerCopy("纯文本模型不能设置图片限制", "Text-only models cannot set image limits"))
-					}
-				}
-			}
+		modalities := configurationInputModalities(row)
+		image := false
+		for _, v := range modalities {
+			image = image || v == "image"
+		}
+		if !image && (row["imagePixelBudget"] != nil || row["imageMaxBytes"] != nil) {
+			return fmt.Sprintf("Model %d: %s", i+1, providerCopy("纯文本模型不能设置图片限制", "Text-only models cannot set image limits"))
 		}
 		if efforts, has := row["reasoningEfforts"].(map[string]any); has {
 			nonOff := 0

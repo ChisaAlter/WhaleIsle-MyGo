@@ -15,7 +15,7 @@ import (
 )
 
 func configurationWrite(m Model, key string, value any) {
-	raw, _ := json.Marshal(value)
+	raw, _ := json.Marshal(configurationNormalizeDraftValue(key, value))
 	if m.Models != nil && m.Models.configurationBinding != nil {
 		m.Models.configurationBinding.SetDraft(key, string(raw))
 	} else {

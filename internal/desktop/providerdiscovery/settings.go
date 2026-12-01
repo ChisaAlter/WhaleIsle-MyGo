@@ -243,14 +243,18 @@ func mergeCandidates(models []map[string]any, candidates []Candidate) []map[stri
 			continue
 		}
 		seen[candidate.ID] = true
-		m := map[string]any{"id": candidate.ID, "name": candidate.Name}
+		name := CleanCandidateName(candidate.Name)
+		if name == "" {
+			name = candidate.ID
+		}
+		m := map[string]any{"id": candidate.ID, "name": name}
 		if candidate.ContextWindow > 0 {
 			m["contextWindow"] = candidate.ContextWindow
 		}
 		if candidate.MaxTokens > 0 {
 			m["maxTokens"] = candidate.MaxTokens
 		}
-		if candidate.InputModalities != nil {
+		if len(candidate.InputModalities) > 0 {
 			m["input"] = append([]string{}, candidate.InputModalities...)
 		}
 		if candidate.ReasoningEfforts != nil {

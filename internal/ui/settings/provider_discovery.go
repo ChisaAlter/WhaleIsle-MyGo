@@ -239,7 +239,7 @@ func providerDiscoveryPane(c *ui.Context, a *ProviderDiscoveryAccess, fg, muted 
 				})
 			}).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(listMax)
 		})
-		if kPrimary(c, providerCopy("将选中项加入草稿", "Add selected models to draft"), s.Busy || !row.Writable || row.Blocked != "" || totalPicked == 0).AlignSelf(ui.Start).Clicked() && a.OnAdopt != nil {
+		if kPrimary(c, providerCopy("更新列表", "Update list"), s.Busy || !row.Writable || row.Blocked != "" || totalPicked == 0).AlignSelf(ui.Start).Clicked() && a.OnAdopt != nil {
 			a.OnAdopt(s.Ticket)
 		}
 	}
