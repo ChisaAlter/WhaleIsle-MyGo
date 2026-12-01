@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/pluginrpc"
 	dshbotstore "whaleisle/internal/store/dshbot"
@@ -15,7 +17,7 @@ type BotMemoryModel struct {
 	State                                                dshbotstore.MemorySnapshot
 	HostLabel                                            string
 	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard func()
-	OnTrack, OnChange                                    func(string)
+	OnTrack, OnChange, OnSearch                          func(string)
 	OnEdit, OnDelete                                     func(int)
 }
 
@@ -35,6 +37,12 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 			ui.Text(c, s.Error.SentenceText()).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent).Selectable()
 		}
 		widgets.AckLine(c, "bot_memory:36", s.Notice)
+		query := s.Query
+		aInput(c.Key("bot-memory-search"), &query, coss.InputOptions{Label: i18n.T(i18n.KeyMiscAssistantSearchMemory), Disabled: blocked || s.Server.BotID == "" || m.OnSearch == nil}).OnChange(func() {
+			if m.OnSearch != nil {
+				m.OnSearch(query)
+			}
+		})
 		if !s.Loaded {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantRefreshBeforeEditingOrRetrying)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		}
@@ -56,28 +64,35 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 				}
 			}
 		})
-		active := s.Server.Track(s.Track)
 		disabled := blocked || !s.Loaded || !s.Writable || s.Draft != nil
-		ui.Text(c, fmt.Sprintf("Track: %s · %d / %d UTF-16 · Memory revision: %s", s.Track, pluginrpc.WhaleTextLength(active.Text), s.Server.Limit(s.Track), active.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
-		ui.Text(c, i18n.T(i18n.KeyMiscAssistantHostRawContent)+active.Text).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-		if len(active.Entries) == 0 {
-			ui.Text(c, i18n.T(i18n.KeyMiscAssistantNoParsedEntries)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-		}
-		for index, entry := range active.Entries {
-			ui.Column(c.Key(fmt.Sprintf("bot-memory-entry-%s-%d", s.Track, index))).Gap(4).Children(func() {
-				ui.Text(c, entry).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-				ui.Row(c).Gap(7).Children(func() {
-					if m.OnEdit != nil && aButton(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantEditEntry), index+1), disabled).Clicked() {
-						m.OnEdit(index)
-					}
-					if m.OnDelete != nil && aDangerOutline(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantDeleteEntry), index+1), disabled).Clicked() {
-						m.OnDelete(index)
-					}
+		if strings.TrimSpace(s.Query) != "" {
+			ui.Text(c, memorySearchStatus(s.SearchSource, len(s.Results))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+			for index, hit := range s.Results {
+				ui.Text(c.Key(fmt.Sprintf("bot-memory-hit-%d", index)), memorySearchHitText(hit)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+			}
+		} else {
+			active := s.Server.Track(s.Track)
+			ui.Text(c, fmt.Sprintf("Track: %s · %d / %d UTF-16 · Memory revision: %s", s.Track, pluginrpc.WhaleTextLength(active.Text), s.Server.Limit(s.Track), active.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+			ui.Text(c, i18n.T(i18n.KeyMiscAssistantHostRawContent)+active.Text).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+			if len(active.Entries) == 0 {
+				ui.Text(c, i18n.T(i18n.KeyMiscAssistantNoParsedEntries)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+			}
+			for index, entry := range active.Entries {
+				ui.Column(c.Key(fmt.Sprintf("bot-memory-entry-%s-%d", s.Track, index))).Gap(4).Children(func() {
+					ui.Text(c, entry).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+					ui.Row(c).Gap(7).Children(func() {
+						if m.OnEdit != nil && aButton(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantEditEntry), index+1), disabled).Clicked() {
+							m.OnEdit(index)
+						}
+						if m.OnDelete != nil && aDangerOutline(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantDeleteEntry), index+1), disabled).Clicked() {
+							m.OnDelete(index)
+						}
+					})
 				})
-			})
-		}
-		if m.OnEdit != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantAddMemoryEntry), disabled).Clicked() {
-			m.OnEdit(-1)
+			}
+			if m.OnEdit != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantAddMemoryEntry), disabled).Clicked() {
+				m.OnEdit(-1)
+			}
 		}
 		if s.Draft != nil {
 			d := s.Draft

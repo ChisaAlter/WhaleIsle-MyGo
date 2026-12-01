@@ -9,6 +9,11 @@ import (
 
 var ErrMemorySearchUnavailable = errors.New("memory search unavailable")
 
+const (
+	MemorySearchSourceLocal = "local"
+	MemorySearchSourceHost  = "host"
+)
+
 type MemorySearchHit struct {
 	Track string `json:"track,omitempty"`
 	Text  string `json:"text"`
@@ -57,6 +62,9 @@ func MemoryDocumentEntries(document string) []MemorySearchHit {
 }
 
 func CloneMemorySearchHits(hits []MemorySearchHit) []MemorySearchHit {
+	if hits == nil {
+		return nil
+	}
 	out := make([]MemorySearchHit, len(hits))
 	copy(out, hits)
 	return out

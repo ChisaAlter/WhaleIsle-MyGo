@@ -142,6 +142,10 @@ const (
 	KeyMiscAssistantReviewDuplicate2                     = "misc.assistant.review_duplicate_2"
 	KeyMiscAssistantBackToDuplicateDraft                 = "misc.assistant.back_to_duplicate_draft"
 	KeyMiscAssistantBotLongTermMemory                    = "misc.assistant.bot_long_term_memory"
+	KeyMiscAssistantSearchMemory                         = "misc.assistant.search_memory"
+	KeyMiscAssistantMemorySearchLoadedStatus             = "misc.assistant.memory_search_loaded_status"
+	KeyMiscAssistantMemorySearchHostStatus               = "misc.assistant.memory_search_host_status"
+	KeyMiscAssistantNoMatchingMemories                   = "misc.assistant.no_matching_memories"
 	KeyMiscAssistantRefreshBeforeEditingOrRetrying       = "misc.assistant.refresh_before_editing_or_retrying"
 	KeyMiscAssistantReadOnlyOrWriteAuthorityUnavailable  = "misc.assistant.read_only_or_write_authority_unavailable"
 	KeyMiscAssistantBot                                  = "misc.assistant.bot"
@@ -654,6 +658,10 @@ func init() {
 	Register(KeyMiscAssistantReviewDuplicate2, "复制前完整审阅", "Review duplicate")
 	Register(KeyMiscAssistantBackToDuplicateDraft, "返回修改复制", "Back to duplicate draft")
 	Register(KeyMiscAssistantBotLongTermMemory, "Bot 长期记忆", "Bot long-term memory")
+	Register(KeyMiscAssistantSearchMemory, "搜索记忆", "Search memory")
+	Register(KeyMiscAssistantMemorySearchLoadedStatus, "已在已加载的记忆中找到 %d 条（Host 尚无索引搜索接口）", "Found %d in the loaded memory (Host has no indexed search yet)")
+	Register(KeyMiscAssistantMemorySearchHostStatus, "在 Host 索引中找到 %d 条", "Found %d in the Host index")
+	Register(KeyMiscAssistantNoMatchingMemories, "未找到匹配的记忆", "No matching memories")
 	Register(KeyMiscAssistantRefreshBeforeEditingOrRetrying, "请读取 Host 当前记忆；下方保留内容不是新的权威回执", "Refresh before editing or retrying")
 	Register(KeyMiscAssistantReadOnlyOrWriteAuthorityUnavailable, "Host 写权限未验证或目录只读；可查看，不开放编辑", "Read-only or write authority unavailable")
 	Register(KeyMiscAssistantBot, "Bot 经验", "bot")
