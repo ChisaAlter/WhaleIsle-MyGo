@@ -178,6 +178,7 @@ func (s *WhaleSettingsEditor) FinishMemorySearch(t WhaleMemorySearchTicket, hits
 	if t.host == "" || t.host != s.host || t.scopeL != s.scopeL || t.sequence != s.memorySearchSequence || t.query == "" || strings.TrimSpace(s.memoryQuery) != t.query {
 		return false
 	}
+	s.memorySearchSequence++
 	if err == nil {
 		s.memoryResults = pluginrpc.CloneMemorySearchHits(hits)
 		s.memorySearchSource = pluginrpc.MemorySearchSourceHost
@@ -358,6 +359,9 @@ func (s *WhaleSettingsEditor) BeginWrite(host, action string) (WhaleSettingsTick
 		return WhaleSettingsTicket{}, WhaleSettingsCommand{}, false
 	}
 	t := s.ticket()
+	if action == "memory" || action == "clear" {
+		s.memorySearchSequence++
+	}
 	s.publishLocked()
 	return t, cmd, true
 }
@@ -477,6 +481,7 @@ func (s *WhaleSettingsEditor) mergeWriteRead(actual pluginrpc.WhaleSettings, act
 	switch action {
 	case "memory", "clear":
 		s.draft.Memory = draft.Memory
+		s.refilterMemorySearchLocked()
 	case "persona":
 		s.draft.PersonaText = draft.PersonaText
 	case "identity":

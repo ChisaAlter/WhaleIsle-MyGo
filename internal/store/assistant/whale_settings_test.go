@@ -233,3 +233,55 @@ func TestWhaleMemorySearchFiltersDraftReloadAndHostScope(t *testing.T) {
 		t.Fatalf("Host rebind leaked Whale memory search: %+v", v)
 	}
 }
+
+func TestWhaleMemorySearchInvalidatedByWriteAndRefilteredOnPreservedDraft(t *testing.T) {
+	s := &WhaleSettingsEditor{}
+	s.Bind("host-a")
+	q, _ := s.BeginLoad("host-a")
+	base := whaleFixture()
+	base.Memory = "# 记忆\n- 咖啡\n"
+	if !s.FinishLoad(q, base, nil) {
+		t.Fatal("initial load rejected")
+	}
+
+	searchTicket, ok := s.SetMemoryQuery("host-a", "咖啡")
+	if !ok {
+		t.Fatal("clean loaded memory did not start Host search")
+	}
+	s.ReviewClear("host-a")
+	writeTicket, cmd, ok := s.BeginWrite("host-a", "clear")
+	if !ok {
+		t.Fatal("BeginWrite(clear) rejected")
+	}
+	if s.FinishMemorySearch(searchTicket, []pluginrpc.MemorySearchHit{{Text: "stale host hit"}}, nil) {
+		t.Fatal("in-flight memory write did not invalidate pending Host search")
+	}
+
+	// Edit memory while the clear write is in flight so mergeWriteRead preserves the newer draft.
+	s.Edit("host-a", "memory", "# 记忆\n- 咖啡新草稿\n")
+	actual := base
+	actual.Memory = ""
+	if !s.FinishWrite(writeTicket, cmd, &actual, true, nil) {
+		t.Fatal("FinishWrite rejected")
+	}
+	v := s.Snapshot().Value
+	if v.Memory != "# 记忆\n- 咖啡新草稿\n" {
+		t.Fatalf("newer memory draft was not preserved: %q", v.Memory)
+	}
+	if v.MemorySearchSource != pluginrpc.MemorySearchSourceLocal || len(v.MemoryResults) != 1 || v.MemoryResults[0].Text != "- 咖啡新草稿" {
+		t.Fatalf("preserved memory draft was not refiltered after write: %+v", v)
+	}
+
+	// Duplicate completion on the same search ticket must be rejected.
+	s.Restore("host-a", "memory")
+	dupTicket, ok := s.SetMemoryQuery("host-a", "咖啡")
+	if !ok {
+		t.Fatal("restored clean memory did not start Host search")
+	}
+	if !s.FinishMemorySearch(dupTicket, []pluginrpc.MemorySearchHit{{Text: "Host 命中"}}, nil) {
+		t.Fatal("first FinishMemorySearch rejected")
+	}
+	if s.FinishMemorySearch(dupTicket, []pluginrpc.MemorySearchHit{{Text: "Host 命中"}}, nil) {
+		t.Fatal("duplicate FinishMemorySearch accepted")
+	}
+}

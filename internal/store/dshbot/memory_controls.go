@@ -120,11 +120,10 @@ func (c *MemoryControls) refilterMemorySearchLocked() {
 func (c *MemoryControls) SetMemoryQuery(k RoutineScope, query string) (MemorySearchTicket, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.dirty = true
 	if !c.valid(k) {
 		return MemorySearchTicket{}, false
 	}
-	c.generation++
+	c.dirty = true
 	c.searchSequence++
 	c.state.Query = query
 	c.refilterMemorySearchLocked()
@@ -135,11 +134,11 @@ func (c *MemoryControls) SetMemoryQuery(k RoutineScope, query string) (MemorySea
 func (c *MemoryControls) FinishMemorySearch(t MemorySearchTicket, hits []pluginrpc.MemorySearchHit, err error) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.dirty = true
 	if !c.valid(t.Scope) || c.generation != t.generation || c.searchSequence != t.sequence || t.query == "" || strings.TrimSpace(c.state.Query) != t.query {
 		return false
 	}
-	c.generation++
+	c.dirty = true
+	c.searchSequence++
 	if err == nil {
 		c.state.Results = pluginrpc.CloneMemorySearchHits(hits)
 		c.state.SearchSource = pluginrpc.MemorySearchSourceHost

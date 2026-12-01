@@ -219,3 +219,47 @@ func TestBotMemorySearchLocalReloadScopeAndHostResult(t *testing.T) {
 		t.Fatalf("scope switch leaked search state: %#v", s)
 	}
 }
+
+func TestBotMemorySearchDoesNotInvalidateInFlightLoadOrViewGeneration(t *testing.T) {
+	c := &MemoryControls{}
+	k := RoutineScope{HostKey: "fixture-auth", BotID: "b"}
+	c.Bind(k)
+	load, ok := c.BeginLoad(k)
+	if !ok {
+		t.Fatal("initial load rejected")
+	}
+	if _, searchHost := c.SetMemoryQuery(k, "咖啡"); searchHost {
+		t.Fatal("unloaded memory started a Host search")
+	}
+	if !c.Current(load) {
+		t.Fatal("search query invalidated in-flight load ticket")
+	}
+	v := memoryFixture()
+	v.Bot.Entries = []string{"记得每天喝美式咖啡"}
+	v.Bot.Text = "- 记得每天喝美式咖啡"
+	if !c.FinishLoad(load, pluginrpc.DshbotCatalogItem{ID: "b", SessionID: "s", Name: "Bot"}, v, true, nil) {
+		t.Fatal("in-flight load rejected after concurrent search query")
+	}
+	if s := c.Snapshot(k).Value; s.Busy || !s.Loaded || len(s.Results) != 1 || s.Results[0].Text != "记得每天喝美式咖啡" {
+		t.Fatalf("post-load search state unexpected: %#v", s)
+	}
+
+	genBefore := c.Snapshot(k).Value.Generation
+	searchTicket, searchHost := c.SetMemoryQuery(k, "咖啡")
+	if !searchHost {
+		t.Fatal("loaded memory did not issue Host search ticket")
+	}
+	if !c.ViewCurrent(k, genBefore) {
+		t.Fatal("SetMemoryQuery invalidated ViewCurrent generation")
+	}
+	hostHits := []pluginrpc.MemorySearchHit{{Track: "bot", Text: "Host 索引命中"}}
+	if !c.FinishMemorySearch(searchTicket, hostHits, nil) {
+		t.Fatal("FinishMemorySearch rejected valid ticket")
+	}
+	if !c.ViewCurrent(k, genBefore) {
+		t.Fatal("FinishMemorySearch invalidated ViewCurrent generation")
+	}
+	if c.FinishMemorySearch(searchTicket, hostHits, nil) {
+		t.Fatal("duplicate FinishMemorySearch was accepted")
+	}
+}
