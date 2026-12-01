@@ -8,18 +8,79 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/accountdetails"
 	"whaleisle/internal/dsh"
 	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
+
+func waitUsageStore(t *testing.T, s *usagestore.Store, desc string, pred func() bool) {
+	t.Helper()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	for {
+		ch := s.Changed()
+		if pred() {
+			return
+		}
+		select {
+		case <-ch:
+		case <-timer.C:
+			snap := s.Snapshot().Value
+			stats := s.Stats()
+			card := s.ProjectCardRanking()
+			t.Fatalf("%s did not settle (loading=%v statsLoading=%v accountStatus=%q profile=%s balance=%s projectCardStarted=%v projectCardLoading=%v)",
+				desc, snap.Loading, stats.Loading, snap.AccountStatus,
+				snap.Details.Profile.Status, snap.Details.Balance.Status,
+				card.Started, card.Loading)
+		}
+	}
+}
+
+// usageRefreshSettled reports whether Store.Refresh and all async fetches it
+// fans out (stats overview, account/getState + job/list, and for signed-in
+// accounts both account/getProfile and account/getBalance) have published
+// their settled state.
+func usageRefreshSettled(s *usagestore.Store) bool {
+	snap := s.Snapshot().Value
+	if snap.Loading || s.Stats().Loading {
+		return false
+	}
+	if snap.AccountStatus == usagestore.AccountStatusCredentialStored {
+		p := snap.Details.Profile.Status
+		b := snap.Details.Balance.Status
+		if p == accountdetails.Unknown || p == accountdetails.Loading ||
+			b == accountdetails.Unknown || b == accountdetails.Loading {
+			return false
+		}
+	}
+	return true
+}
+
+func waitUsageRefreshSettled(t *testing.T, s *usagestore.Store) {
+	t.Helper()
+	waitUsageStore(t, s, "usage refresh and account details", func() bool {
+		return usageRefreshSettled(s)
+	})
+}
+
+func waitProjectCardSettled(t *testing.T, s *usagestore.Store, tt *ui.Tester) {
+	t.Helper()
+	waitUsageStore(t, s, "usage project card ranking", func() bool {
+		r := s.ProjectCardRanking()
+		return r.Started && !r.Loading
+	})
+	tt.Frame()
+}
 
 func assertUsageCursors(t *testing.T, viewName string, tt *ui.Tester) {
 	t.Helper()
@@ -66,9 +127,9 @@ func TestUsageCursorAudit(t *testing.T) {
 	if err := tt.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(time.Second); (s.Billing().Busy || s.BillingModels().Loading) && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
-	}
+	waitUsageStore(t, s, "billing dialog load", func() bool {
+		return !s.Billing().Busy && !s.BillingModels().Loading
+	})
 	tt.SetTime(time.Now().Add(time.Second))
 	tt.Frame()
 	assertUsageCursors(t, "billing-dialog", tt)
@@ -154,8 +215,8 @@ func usageFixtureWithTotal(t *testing.T, total float64) *usagestore.Store {
 			value = map[string]any{"prices": map[string]any{}, "peakValleyEnabled": true}
 		case "/usage-stats/billing.models":
 			value = map[string]any{"options": []any{}}
-		case "/usage-stats/projectRank":
-			value = map[string]any{"projects": []any{}, "hasMore": false}
+		case "/usage-stats/projectRank", "/usage-stats/projects.more":
+			value = map[string]any{"rows": []any{}, "projects": []any{}, "hasMore": false}
 		case "/usage-stats/overview":
 			totals := usagestore.Totals{Input: total * 0.6, Output: total * 0.3, CacheRead: total * 0.1, Total: total}
 			models := []usagestore.ModelUsage{{Model: "model-b", Provider: "fixture", Totals: totals}}
@@ -186,10 +247,11 @@ func usageFixtureWithTotal(t *testing.T, total float64) *usagestore.Store {
 		handler.ServeHTTP(rec, r)
 		return rec.Result(), nil
 	})}}, nil)
+	t.Cleanup(s.Detach)
 	s.RefreshStats(context.Background(), false)
-	for deadline := time.Now().Add(2 * time.Second); s.Stats().Loading && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
-	}
+	waitUsageStore(t, s, "fixture stats load", func() bool {
+		return !s.Stats().Loading
+	})
 	return s
 }
 
@@ -225,14 +287,8 @@ func TestUsageLightAndDarkSchemes(t *testing.T) {
 	}
 }
 
-func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
-	prev := i18n.Locale()
-	i18n.SetLocale(i18n.LocaleEN)
-	t.Cleanup(func() { i18n.SetLocale(prev) })
-
-	var jobsKilled atomic.Int32
-	var closed, refreshed int
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func newStandaloneUsageHandler(jobsKilled, getStateCalls *atomic.Int32, killCh chan<- struct{}, beforeBalance func()) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			RPCID string `json:"rpcId"`
 		}
@@ -240,12 +296,35 @@ func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
 		var value any
 		switch r.URL.Path {
 		case "/api/account/getState":
+			if getStateCalls != nil {
+				getStateCalls.Add(1)
+			}
 			value = map[string]any{
 				"status": "credential-stored",
 				"links": map[string]any{
 					"usageUrl": "https://usage.example.com",
 					"topUpUrl": "https://topup.example.com",
 				},
+			}
+		case "/api/account/getProfile":
+			value = map[string]any{
+				"status": "ready",
+				"value": map[string]any{
+					"id":      "user-1",
+					"name":    "Fixture User",
+					"contact": "fixture@example.invalid",
+				},
+			}
+		case "/api/account/getBalance":
+			if beforeBalance != nil {
+				beforeBalance()
+			}
+			value = map[string]any{
+				"status": "ready",
+				"value": []map[string]any{
+					{"currency": "CNY", "balance": "12.50"},
+				},
+				"bonusWallets": []any{},
 			}
 		case "/api/account/hasRunningAccountTasks":
 			value = map[string]any{"hasRunningAccountTasks": false}
@@ -256,7 +335,15 @@ func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
 				},
 			}
 		case "/api/job/kill":
-			jobsKilled.Add(1)
+			if jobsKilled != nil {
+				jobsKilled.Add(1)
+			}
+			if killCh != nil {
+				select {
+				case killCh <- struct{}{}:
+				default:
+				}
+			}
 			value = map[string]any{}
 		case "/usage-stats/overview":
 			var o usagestore.Overview
@@ -276,6 +363,17 @@ func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": req.RPCID, "result": map[string]any{"ok": true, "value": value}})
 	})
+}
+
+func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(prev) })
+
+	var jobsKilled, getStateCalls atomic.Int32
+	killCh := make(chan struct{}, 1)
+	var closed, refreshed int
+	handler := newStandaloneUsageHandler(&jobsKilled, &getStateCalls, killCh, nil)
 
 	s := usagestore.New()
 	s.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://127.0.0.1:1"}, HTTP: &http.Client{Transport: usageFixtureTransport(func(r *http.Request) (*http.Response, error) {
@@ -283,10 +381,9 @@ func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
 		handler.ServeHTTP(rec, r)
 		return rec.Result(), nil
 	})}}, nil)
+	t.Cleanup(s.Detach)
 	s.Refresh(context.Background(), "sess-1")
-	for deadline := time.Now().Add(2 * time.Second); (s.Snapshot().Value.Loading || s.Stats().Loading) && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
-	}
+	waitUsageRefreshSettled(t, s)
 
 	var openedWeb, openedTopUp int
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -304,9 +401,10 @@ func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
 			})
 		})
 	}, 960, 2800)
+	waitProjectCardSettled(t, s, tt)
 
 	joined := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"credential-stored", "https://usage.example.com", "Build task", i18n.T(i18n.KeyUsageKillJob), "The operation did not finish"} {
+	for _, want := range []string{"credential-stored", "https://usage.example.com", "Recharge: CNY 12.50", "Build task", i18n.T(i18n.KeyUsageKillJob), "The operation did not finish"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("standalone view missing %q in:\n%s", want, joined)
 		}
@@ -326,17 +424,122 @@ func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
 	if openedWeb != 1 || openedTopUp != 1 || closed != 1 || refreshed != 1 {
 		t.Fatalf("standalone actions mismatch: web=%d topup=%d closed=%d refreshed=%d", openedWeb, openedTopUp, closed, refreshed)
 	}
+	// Clicking Refresh triggers RefreshStats (and resets project card ranking);
+	// settle those background fetches before clicking buttons lower in the page.
+	waitUsageStore(t, s, "post-refresh stats reload", func() bool {
+		return !s.Stats().Loading
+	})
+	tt.Frame()
+	waitProjectCardSettled(t, s, tt)
+
 	if err := tt.Click(i18n.T(i18n.KeyUsageKillJob)); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click(i18n.T(i18n.KeyUsageFollowJob)); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(time.Second); jobsKilled.Load() == 0 && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
+	select {
+	case <-killCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("kill job action was not dispatched: killed=%d", jobsKilled.Load())
 	}
 	if jobsKilled.Load() != 1 {
 		t.Fatalf("kill job action was not dispatched: killed=%d", jobsKilled.Load())
+	}
+	// KillJob triggers Store.Refresh upon completion; wait for it to finish
+	// before clicking FollowJob so accountSection height does not shift mid-click.
+	waitUsageStore(t, s, "post-kill refresh settle", func() bool {
+		return getStateCalls.Load() >= 2 && usageRefreshSettled(s)
+	})
+	tt.Frame()
+	waitProjectCardSettled(t, s, tt)
+	if err := tt.Click(i18n.T(i18n.KeyUsageFollowJob)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUsageStandaloneDelayedBalanceSyncAndActions(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(prev) })
+
+	balanceStarted := make(chan struct{}, 1)
+	releaseBalance := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseBalance) }) }
+	t.Cleanup(release)
+
+	handler := newStandaloneUsageHandler(nil, nil, nil, func() {
+		select {
+		case balanceStarted <- struct{}{}:
+		default:
+		}
+		<-releaseBalance
+	})
+
+	s := usagestore.New()
+	s.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: "http://127.0.0.1:1"}, HTTP: &http.Client{Transport: usageFixtureTransport(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		return rec.Result(), nil
+	})}}, nil)
+	t.Cleanup(s.Detach)
+	s.Refresh(context.Background(), "sess-1")
+
+	// Deterministically reproduce the race precondition: main Refresh + Stats
+	// have finished while the async account/getBalance RPC is still in flight.
+	select {
+	case <-balanceStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("account/getBalance was not started by Refresh")
+	}
+	waitUsageStore(t, s, "main refresh before balance completes", func() bool {
+		return !s.Snapshot().Value.Loading && !s.Stats().Loading
+	})
+	if got := s.Snapshot().Value.Details.Balance.Status; got != accountdetails.Loading {
+		t.Fatalf("expected balance status loading while gated, got %s", got)
+	}
+	if got := s.Snapshot().Value.BalanceSummary; got != "" {
+		t.Fatalf("expected empty balance summary before getBalance completes, got %q", got)
+	}
+	if usageRefreshSettled(s) {
+		t.Fatal("usageRefreshSettled reported settled while account/getBalance was still loading")
+	}
+
+	release()
+	waitUsageRefreshSettled(t, s)
+	if snap := s.Snapshot().Value; snap.Details.Balance.Status != accountdetails.Ready || snap.BalanceSummary != "Recharge: CNY 12.50" {
+		t.Fatalf("expected settled ready balance after release, got status=%s summary=%q", snap.Details.Balance.Status, snap.BalanceSummary)
+	}
+
+	var openedWeb, openedTopUp, closed, refreshed int
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			View(c, Model{
+				Store:          s,
+				SessionID:      "sess-1",
+				OnClose:        func() { closed++ },
+				OnRefresh:      func() { refreshed++ },
+				OnOpenUsageWeb: func() { openedWeb++ },
+				OnOpenTopUp:    func() { openedTopUp++ },
+				OnCopyUsageURL: func(string) {},
+				OnCopyTopUpURL: func(string) {},
+			})
+		})
+	}, 960, 2800)
+	waitProjectCardSettled(t, s, tt)
+
+	if err := tt.Click(i18n.T(i18n.KeyUsageOpenWeb)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(i18n.T(i18n.KeyUsageOpenTopUp)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(i18n.T(i18n.KeyUsageBack)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(i18n.T(settingsPass4UsageRefresh)); err != nil {
+		t.Fatal(err)
+	}
+	if openedWeb != 1 || openedTopUp != 1 || closed != 1 || refreshed != 1 {
+		t.Fatalf("standalone actions mismatch after delayed balance settle: web=%d topup=%d closed=%d refreshed=%d", openedWeb, openedTopUp, closed, refreshed)
 	}
 }
 
@@ -375,10 +578,11 @@ func TestUsageRepairAndTimeRangeViews(t *testing.T) {
 		handler.ServeHTTP(rec, r)
 		return rec.Result(), nil
 	})}}, nil)
+	t.Cleanup(s.Detach)
 	s.RefreshStats(context.Background(), false)
-	for deadline := time.Now().Add(2 * time.Second); s.Stats().Loading && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
-	}
+	waitUsageStore(t, s, "repair view stats load", func() bool {
+		return !s.Stats().Loading
+	})
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Gap(8).Children(func() {
