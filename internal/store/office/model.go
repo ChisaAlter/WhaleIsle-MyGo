@@ -5,7 +5,6 @@ package office
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -91,7 +90,7 @@ func absolutePath(p string) bool {
 func parseMap(text string, workspace bool) (map[string]string, error) {
 	out := map[string]string{}
 	if len(text) > 512<<10 {
-		return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeMappingIsTooLong))
+		return nil, storelocale.Error(storelocale.KeyStoreOfficeMappingIsTooLong)
 	}
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
@@ -102,16 +101,16 @@ func parseMap(text string, workspace bool) (map[string]string, error) {
 		k = strings.TrimSpace(k)
 		v = strings.TrimSpace(v)
 		if !ok || !aliasPattern.MatchString(k) || v == "" || strings.ContainsRune(v, 0) {
-			return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeEachMappingLineMustBeAliasValueTheAl))
+			return nil, storelocale.Error(storelocale.KeyStoreOfficeEachMappingLineMustBeAliasValueTheAl)
 		}
 		if _, duplicate := out[k]; duplicate {
-			return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeMappingAliasesMustBeUnique))
+			return nil, storelocale.Error(storelocale.KeyStoreOfficeMappingAliasesMustBeUnique)
 		}
 		if workspace && !absolutePath(v) {
-			return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeWorkspaceMappingsMustUseAbsolutePathsO))
+			return nil, storelocale.Error(storelocale.KeyStoreOfficeWorkspaceMappingsMustUseAbsolutePathsO)
 		}
 		if !workspace && len([]rune(v)) > 8000 {
-			return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeTheInstructionPresetMustNotExceed8000))
+			return nil, storelocale.Error(storelocale.KeyStoreOfficeTheInstructionPresetMustNotExceed8000)
 		}
 		out[k] = v
 	}
@@ -120,12 +119,12 @@ func parseMap(text string, workspace bool) (map[string]string, error) {
 func normalizeBase(value string) (string, error) {
 	u, e := url.Parse(strings.TrimSpace(value))
 	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
-		return "", errors.New(storelocale.T(storelocale.KeyStoreOfficeTheOfficeUrlMustBeAnHttpsAddressWith))
+		return "", storelocale.Error(storelocale.KeyStoreOfficeTheOfficeUrlMustBeAnHttpsAddressWith)
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
 	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
 	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
-		return "", errors.New(storelocale.T(storelocale.KeyStoreOfficeTheOfficeUrlMustUseHttpsHttpIsAllowe))
+		return "", storelocale.Error(storelocale.KeyStoreOfficeTheOfficeUrlMustUseHttpsHttpIsAllowe)
 	}
 	u.Path = ""
 	u.RawPath = ""
@@ -138,15 +137,15 @@ func configurePayload(d Draft, current Status) (map[string]any, error) {
 	}
 	id := strings.TrimSpace(d.DeviceID)
 	if !devicePattern.MatchString(id) {
-		return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeDeviceIdMustBe364LettersDigitsUnders))
+		return nil, storelocale.Error(storelocale.KeyStoreOfficeDeviceIdMustBe364LettersDigitsUnders)
 	}
 	n, e := strconv.Atoi(strings.TrimSpace(d.MaxConcurrency))
 	if e != nil || n < 1 || n > 4 {
-		return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeMaximumConcurrencyMustBeAnIntegerFrom))
+		return nil, storelocale.Error(storelocale.KeyStoreOfficeMaximumConcurrencyMustBeAnIntegerFrom)
 	}
 	h, e := strconv.Atoi(strings.TrimSpace(d.HeartbeatSeconds))
 	if e != nil || h < 10 || h > 300 {
-		return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeHeartbeatMustBeAnIntegerNumberOfSecon))
+		return nil, storelocale.Error(storelocale.KeyStoreOfficeHeartbeatMustBeAnIntegerNumberOfSecon)
 	}
 	work, e := parseMap(d.Workspaces, true)
 	if e != nil {
@@ -158,10 +157,10 @@ func configurePayload(d Draft, current Status) (map[string]any, error) {
 	}
 	token := strings.TrimSpace(d.DeviceToken)
 	if token != "" && len(token) < 32 {
-		return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeTheDeviceTokenMustBeAtLeast32Charact))
+		return nil, storelocale.Error(storelocale.KeyStoreOfficeTheDeviceTokenMustBeAtLeast32Charact)
 	}
 	if token == "" && (!current.Configured || !current.TokenConfigured || base != current.Config.BaseURL || id != current.Config.DeviceID) {
-		return nil, errors.New(storelocale.T(storelocale.KeyStoreOfficeEnterTheMatchingDeviceTokenAgainForA))
+		return nil, storelocale.Error(storelocale.KeyStoreOfficeEnterTheMatchingDeviceTokenAgainForA)
 	}
 	payload := map[string]any{"baseUrl": base, "deviceId": id, "maxConcurrency": n, "heartbeatSeconds": h, "workspaces": work, "instructionPresets": presets}
 	if token != "" {
@@ -199,7 +198,7 @@ func parseStatus(raw json.RawMessage) (Status, bool, error) {
 		Tested   bool            `json:"tested"`
 	}
 	if json.Unmarshal(raw, &outer) != nil {
-		return Status{}, false, errors.New(storelocale.T(storelocale.KeyStoreOfficeUnrecognizedAiOfficeResponse))
+		return Status{}, false, storelocale.Error(storelocale.KeyStoreOfficeUnrecognizedAiOfficeResponse)
 	}
 	tested := outer.Tested
 	if len(outer.Snapshot) > 0 {
@@ -211,7 +210,7 @@ func parseStatus(raw json.RawMessage) (Status, bool, error) {
 		Status
 	}
 	if json.Unmarshal(raw, &wire) != nil || wire.SchemaVersion != 1 || wire.Configured == nil {
-		return Status{}, false, errors.New(storelocale.T(storelocale.KeyStoreOfficeAiOfficeStatusIsUnconfirmedRefreshOrU))
+		return Status{}, false, storelocale.Error(storelocale.KeyStoreOfficeAiOfficeStatusIsUnconfirmedRefreshOrU)
 	}
 	s := wire.Status
 	s.Configured = *wire.Configured
@@ -220,7 +219,7 @@ func parseStatus(raw json.RawMessage) (Status, bool, error) {
 	}
 	base, e := normalizeBase(s.Config.BaseURL)
 	if e != nil || base != s.Config.BaseURL || !devicePattern.MatchString(s.Config.DeviceID) || s.Config.ProtocolVersion != ProtocolVersion {
-		return Status{}, false, errors.New(storelocale.T(storelocale.KeyStoreOfficeTheAiOfficeConfigurationOrProtocolIsU))
+		return Status{}, false, storelocale.Error(storelocale.KeyStoreOfficeTheAiOfficeConfigurationOrProtocolIsU)
 	}
 	if s.Config.Workspaces == nil {
 		s.Config.Workspaces = map[string]string{}
@@ -232,7 +231,7 @@ func parseStatus(raw json.RawMessage) (Status, bool, error) {
 	d := draftFor(s)
 	d.DeviceToken = strings.Repeat("x", 32)
 	if _, e = configurePayload(d, s); e != nil {
-		return Status{}, false, errors.New(storelocale.T(storelocale.KeyStoreOfficeAiOfficeReturnedAnInvalidConfiguration))
+		return Status{}, false, storelocale.Error(storelocale.KeyStoreOfficeAiOfficeReturnedAnInvalidConfiguration)
 	}
 	switch s.State {
 	case "connected", "connecting", "reconnecting", "missing-token", "idle":

@@ -113,7 +113,7 @@ func (c *Controller) runUpdateProbe(win WindowRef, version string, reportAllStat
 			if err != nil {
 				c.updateAvailable = false
 				if reportAllStatuses {
-					c.updateStatus = err.Error()
+					c.updateStatus = launcherFaultText("updateProbe", err)
 				}
 				return
 			}

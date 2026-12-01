@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/store/storelocale"
 )
 
 func copyFlags(in map[string]bool) map[string]bool {
@@ -53,7 +54,7 @@ func validateJSONSecretPaths(ns Namespace, ops []json.RawMessage) error {
 		return nil
 	}
 	if len(ns.SecretPaths) == 0 {
-		return fmt.Errorf("Hidden-secret paths are unavailable; refresh before editing this JSON section")
+		return storelocale.Authored("Hidden-secret paths are unavailable; refresh before editing this JSON section")
 	}
 	for _, raw := range ops {
 		var op struct {
@@ -71,7 +72,7 @@ func validateJSONSecretPaths(ns Namespace, ops []json.RawMessage) error {
 				}
 			}
 			if overlaps {
-				return fmt.Errorf("JSON edit at %s would replace or remove hidden secrets; edit non-secret fields individually or use explicit Reset to remove the override", strings.Join(op.Path, "."))
+				return storelocale.Authored(fmt.Sprintf("JSON edit at %s would replace or remove hidden secrets; edit non-secret fields individually or use explicit Reset to remove the override", strings.Join(op.Path, ".")))
 			}
 		}
 	}
@@ -217,7 +218,7 @@ func diffVisibleJSON(before, after json.RawMessage, path []string, ops *[]json.R
 
 func replacementFromDrafts(ns Namespace, drafts map[string]string, dirty, resets map[string]bool) (map[string]json.RawMessage, error) {
 	if ns.HasSecrets {
-		return nil, fmt.Errorf("This section contains hidden secrets. Use Save to preserve them; full replacement is unavailable")
+		return nil, storelocale.Authored("This section contains hidden secrets. Use Save to preserve them; full replacement is unavailable")
 	}
 	section, _ := jsonObject(ns.User)
 	if section == nil {

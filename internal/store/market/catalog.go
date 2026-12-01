@@ -11,6 +11,7 @@ import (
 
 	desktopmarket "whaleisle/internal/desktop/market"
 	"whaleisle/internal/state"
+	"whaleisle/internal/store/storelocale"
 )
 
 type CatalogService interface {
@@ -352,7 +353,7 @@ func (s *Store) ValidateTarget(t InstallTarget) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.client == nil || s.runtimeL.Generation() != t.Runtime || s.discovery.revision != t.Revision || s.discovery.loading {
-		return errors.New("Catalog or runtime changed; select the plugin again.")
+		return storelocale.Authored("Catalog or runtime changed; select the plugin again.")
 	}
 	if t.UpdateVersion != "" {
 		return s.validateUpdateLocked(t)
@@ -362,7 +363,7 @@ func (s *Store) ValidateTarget(t InstallTarget) error {
 			return nil
 		}
 	}
-	return errors.New("Catalog target is no longer available.")
+	return storelocale.Authored("Catalog target is no longer available.")
 }
 func InstalledName(item desktopmarket.CatalogItem, rows []Entry) string {
 	for _, r := range rows {

@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"errors"
 	"unicode/utf16"
 	"whaleisle/internal/store/storelocale"
 )
@@ -31,7 +30,7 @@ func LimitCustomInstructions(text string) string {
 
 func validateCustomInstructions(ns string, drafts map[string]string) error {
 	if ns == CustomInstructionsNamespace && CustomInstructionsLength(drafts[CustomInstructionsField]) > CustomInstructionsMaxLength {
-		return errors.New(storelocale.T(storelocale.KeyStoreSettingsCustomInstructionsMustNotExceed1500))
+		return storelocale.Error(storelocale.KeyStoreSettingsCustomInstructionsMustNotExceed1500)
 	}
 	return nil
 }

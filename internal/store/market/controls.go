@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/store/storelocale"
 )
 
 // CanToggle follows the Host's bundle-level restrictions. Package names must
@@ -28,26 +29,26 @@ func (s *Store) ValidateBundleChange(name string, removing bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.client == nil || s.loading || s.err != nil {
-		return fmt.Errorf("plugin inventory is unavailable; refresh and try again")
+		return storelocale.Authored("plugin inventory is unavailable; refresh and try again")
 	}
 	for _, row := range s.rows {
 		if row.Label != name {
 			continue
 		}
 		if !row.IdentityKnown || row.Enabled == nil {
-			return fmt.Errorf("plugin bundle identity is unknown; refresh and try again")
+			return storelocale.Authored("plugin bundle identity is unknown; refresh and try again")
 		}
 		if row.ReadOnlyReason != "" {
-			return fmt.Errorf("%s: %s", name, row.ReadOnlyReason)
+			return storelocale.Authored(fmt.Sprintf("%s: %s", name, row.ReadOnlyReason))
 		}
 		if removing {
 			if !row.Removable {
-				return fmt.Errorf("%s cannot be removed", name)
+				return storelocale.Authored(fmt.Sprintf("%s cannot be removed", name))
 			}
 		} else if !row.CanToggle() {
-			return fmt.Errorf("%s: %s", name, row.Error)
+			return storelocale.Authored(fmt.Sprintf("%s: %s", name, row.Error))
 		}
 		return nil
 	}
-	return fmt.Errorf("plugin bundle is no longer in the inventory: %s", name)
+	return storelocale.Authored(fmt.Sprintf("plugin bundle is no longer in the inventory: %s", name))
 }

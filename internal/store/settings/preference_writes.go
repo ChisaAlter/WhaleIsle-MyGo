@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/store/storelocale"
 )
 
 type preferenceMutation struct {
@@ -51,14 +51,18 @@ func (s *Store) enqueuePreferenceLocked(ctx context.Context, ns string, values m
 	if s.preferenceErrors == nil {
 		s.preferenceErrors = map[string]string{}
 	}
+	if s.preferenceErrorDetails == nil {
+		s.preferenceErrorDetails = map[string]string{}
+	}
 	write := preferenceMutation{ctx: ctx, ops: ops}
 	for key := range values {
 		write.keys = append(write.keys, key)
 		if prevErr, ok := s.preferenceErrors[ns+"."+key]; ok {
-			if s.err != nil && s.err.Error() == prevErr {
+			if s.err != nil && s.errTextLocked() == prevErr {
 				s.err = nil
 			}
 			delete(s.preferenceErrors, ns+"."+key)
+			delete(s.preferenceErrorDetails, ns+"."+key)
 		}
 	}
 	q := s.preferenceWrites[ns]
@@ -145,7 +149,7 @@ func (s *Store) flushPreferenceQueue(name string, q *preferenceWriteQueue) {
 		var out api.SettingsNamespaceView
 		var err error
 		if conflict {
-			err = fmt.Errorf("settings changed while this preference was queued; retry the change")
+			err = storelocale.Authored("settings changed while this preference was queued; retry the change")
 		} else {
 			err = s.verifyVisualReplyEnable(write.ctx, name, visualReplyMutationEnables(write.ops), q.client.Endpoint.Origin, q.generation)
 			if err == nil {
@@ -160,7 +164,7 @@ func (s *Store) flushPreferenceQueue(name string, q *preferenceWriteQueue) {
 				}
 			}
 			if err == nil && !namespaceWriteLanded(out, nil, write.ops) {
-				err = fmt.Errorf("preference was not accepted by Host")
+				err = storelocale.Authored("preference was not accepted by Host")
 			}
 		}
 		s.mu.Lock()
@@ -178,11 +182,21 @@ func (s *Store) flushPreferenceQueue(name string, q *preferenceWriteQueue) {
 		if err != nil {
 			// Field-scoped immediate preference failures stay in PreferenceErrors
 			// instead of setting global s.err, which would paint an unrelated red
-			// banner across every other settings page.
-			s.lastAction = err.Error()
+			// banner across every other settings page. Keep the raw Host refusal
+			// text only in PreferenceErrorDetails for the collapsed 详情 block.
+			msg := settingsFaultText("preference.write", err)
+			detail := newWriteRefusal("settings/mutate", name, err).Raw()
+			s.lastAction = msg
+			if s.preferenceErrors == nil {
+				s.preferenceErrors = map[string]string{}
+			}
+			if s.preferenceErrorDetails == nil {
+				s.preferenceErrorDetails = map[string]string{}
+			}
 			for _, pending := range q.pending {
 				for _, key := range pending.keys {
-					s.preferenceErrors[name+"."+key] = err.Error()
+					s.preferenceErrors[name+"."+key] = msg
+					s.preferenceErrorDetails[name+"."+key] = detail
 				}
 			}
 			delete(s.preferenceWrites, name)

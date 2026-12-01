@@ -11,6 +11,7 @@ import (
 	"whaleisle/internal/state"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
+	"whaleisle/internal/store/storelocale"
 	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
@@ -245,7 +246,7 @@ func (s *Service) BuildPanelModel(opts PanelBuildOptions) (assistantui.Model, Fr
 			})
 			if err != nil {
 				s.mu.Lock()
-				s.pluginDetail = "pet/look: " + err.Error()
+				s.pluginDetail = "pet/look: " + assistantFaultText("pet.lookDialog", err)
 				s.lastAct = s.pluginDetail
 				s.mu.Unlock()
 				if win != nil {
@@ -263,14 +264,14 @@ func (s *Service) BuildPanelModel(opts PanelBuildOptions) (assistantui.Model, Fr
 					return "", err
 				}
 				if st.Model == nil || strings.TrimSpace(st.Model.Provider) == "" || strings.TrimSpace(st.Model.Model) == "" {
-					return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdWhaleVisionModelMissing))
+					return "", storelocale.Authored(i18n.T(i18n.KeyCmdWhaleVisionModelMissing))
 				}
 				raw, err := os.ReadFile(imgPath)
 				if err != nil {
 					return "", err
 				}
 				if len(raw) == 0 || len(raw) > 4<<20 {
-					return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdWhaleLookImageLimit))
+					return "", storelocale.Authored(i18n.T(i18n.KeyCmdWhaleLookImageLimit))
 				}
 				b64 := base64.StdEncoding.EncodeToString(raw)
 				out, err := c.WhalePetLook(ctx, st.Model.Provider, st.Model.Model, b64)

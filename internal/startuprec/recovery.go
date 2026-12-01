@@ -20,6 +20,16 @@ const FileName = "last-desktop-start.json"
 
 var ErrConflict = errors.New("startup outcome changed on disk; reopen before retrying")
 
+// ErrorReason converts an error into a single redacted forensic reason line
+// for startup diagnostics and recovery persistence. It is intended for
+// technical diagnostic records rather than direct user-facing banners.
+func ErrorReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	return RedactLine(err.Error())
+}
+
 // Outcome retains the original launcher's file shape. A missing OK is unknown,
 // never a successful start. LogTail contains only sanitized current-attempt data.
 type Outcome struct {

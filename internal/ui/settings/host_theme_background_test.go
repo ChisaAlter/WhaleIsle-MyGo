@@ -157,8 +157,8 @@ func TestHostBackgroundFailedReadDoesNotSeed(t *testing.T) {
 		s.RefreshDescribe(context.Background())
 		synctest.Wait()
 		got := binding.Snapshot()
-		if got.Background.Effect != "none" || !strings.Contains(got.Error, "synthetic background describe failure") {
-			t.Fatalf("failed refresh replaced accepted none: %+v", got)
+		if got.Background.Effect != "none" || got.Error == "" || strings.Contains(got.Error, "synthetic background describe failure") {
+			t.Fatalf("failed refresh replaced accepted none or leaked raw error: %+v", got)
 		}
 		fixture.fail = false
 		fixture.value = "invalid ui-theme section"

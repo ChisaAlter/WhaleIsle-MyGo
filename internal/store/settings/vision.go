@@ -24,7 +24,7 @@ func (s *Store) VisionSnapshot() VisionView {
 	defer s.unlockPublish()
 	v := VisionView{Writable: s.client != nil && s.writable, Loading: s.loading || s.visionLoading, Saving: s.saving, CatalogErr: s.visionErr, LastAction: s.lastAction, Routes: append([]VisionRoute(nil), s.visionRoutes...)}
 	if s.err != nil {
-		v.Err = s.err.Error()
+		v.Err = s.errTextLocked()
 	}
 	if ns := s.findNamespaceLocked(VisionNamespace); ns != nil {
 		v.Present = true
@@ -33,7 +33,7 @@ func (s *Store) VisionSnapshot() VisionView {
 			Model    string `json:"model"`
 		}
 		if err := json.Unmarshal(ns.Value, &value); err != nil {
-			v.Err = err.Error()
+			v.Err = settingsFaultText("vision.decode", err)
 			v.Writable = false
 		} else {
 			v.Provider, v.Model = value.Provider, value.Model
@@ -80,7 +80,7 @@ func (s *Store) RefreshImageCatalog(ctx context.Context) {
 		}
 		s.visionLoading = false
 		if err != nil {
-			s.visionErr = err.Error()
+			s.visionErr = settingsFaultText("vision.catalog", err)
 		} else {
 			s.visionRoutes = routes
 			for _, failure := range catalog.Failures {

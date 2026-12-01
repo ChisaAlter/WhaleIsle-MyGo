@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"sync"
@@ -15,7 +16,16 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/state"
+	"whaleisle/internal/store/storelocale"
 )
+
+func settingsFaultText(scope string, err error) string {
+	if err == nil {
+		return ""
+	}
+	log.Printf("[settings] %s: %v", scope, err)
+	return state.FaultOf(err).SentenceText()
+}
 
 const defaultSettingsRPCTimeout = 45 * time.Second
 
@@ -46,23 +56,24 @@ type Namespace struct {
 
 // ViewState is a UI-safe snapshot of the store.
 type ViewState struct {
-	ClientReady        bool
-	HasDocument        bool
-	Described          bool // This client has a fully accepted settings description.
-	Loading            bool
-	Saving             bool
-	PreferencePending  map[string]bool // namespace.field; independent immediate preference writes
-	PreferenceErrors   map[string]string
-	Writable           bool
-	Err                string
-	ErrDetail          string // unlocalized text behind Err: the log and details only, never the sentence
-	LastAction         string
-	Namespaces         []Namespace
-	SelectedNS         string
-	Drafts             map[string]string // field key → draft for SelectedNS
-	Resets             map[string]bool   // fields staged to inherit their base/default
-	Dirty              bool
-	PermissionDefaults PermissionDefaults
+	ClientReady            bool
+	HasDocument            bool
+	Described              bool // This client has a fully accepted settings description.
+	Loading                bool
+	Saving                 bool
+	PreferencePending      map[string]bool // namespace.field; independent immediate preference writes
+	PreferenceErrors       map[string]string
+	PreferenceErrorDetails map[string]string // unlocalized text behind PreferenceErrors: the log and details only, never the sentence
+	Writable               bool
+	Err                    string
+	ErrDetail              string // unlocalized text behind Err: the log and details only, never the sentence
+	LastAction             string
+	Namespaces             []Namespace
+	SelectedNS             string
+	Drafts                 map[string]string // field key → draft for SelectedNS
+	Resets                 map[string]bool   // fields staged to inherit their base/default
+	Dirty                  bool
+	PermissionDefaults     PermissionDefaults
 }
 
 // Store tracks harness settings for the generic form renderer.
@@ -120,6 +131,7 @@ type Store struct {
 	instructionsWrite         *instructionsWrite
 	preferenceWrites          map[string]*preferenceWriteQueue
 	preferenceErrors          map[string]string
+	preferenceErrorDetails    map[string]string
 	patchBoolQueues           map[string]*patchBoolQueue
 	onboardingCredentialEpoch uint64
 	uploadNoticeSequence      uint64
@@ -143,6 +155,7 @@ func (s *Store) Attach(client *dsh.Client, notify func()) {
 	s.mu.Lock()
 	s.preferenceWrites = nil
 	s.preferenceErrors = nil
+	s.preferenceErrorDetails = nil
 	s.patchBoolQueues = nil
 	s.viewStale = true
 	s.uploadNotice = ""
@@ -211,6 +224,7 @@ func (s *Store) Detach() {
 	s.mu.Lock()
 	s.preferenceWrites = nil
 	s.preferenceErrors = nil
+	s.preferenceErrorDetails = nil
 	s.patchBoolQueues = nil
 	s.viewStale = true
 	s.generation++
@@ -295,7 +309,7 @@ func (s *Store) unlockPublish() {
 
 func (s *Store) errTextLocked() string {
 	if s.err != nil {
-		return s.err.Error()
+		return state.FaultOf(s.err).SentenceText()
 	}
 	return ""
 }
@@ -371,22 +385,23 @@ func fieldEqual(a, b Field) bool {
 func (s *Store) buildViewLocked() ViewState {
 	clientReady := s.client != nil
 	st := ViewState{
-		PreferencePending:  s.preferencePendingLocked(),
-		PreferenceErrors:   maps.Clone(s.preferenceErrors),
-		PermissionDefaults: s.permissionDefaults.clone(),
-		ClientReady:        clientReady,
-		HasDocument:        s.hasDocument,
-		Described:          clientReady && s.describedClient == s.client,
-		Loading:            s.loading,
-		Saving:             s.saving || s.themeWriteInFlightLocked(s.selectedNS),
-		Writable:           s.writable,
-		Err:                s.errTextLocked(),
-		ErrDetail:          writeRefusalDetail(s.err),
-		LastAction:         s.lastAction,
-		SelectedNS:         s.selectedNS,
-		Drafts:             map[string]string{},
-		Resets:             copyFlags(s.resets[s.selectedNS]),
-		Dirty:              len(s.dirty[s.selectedNS]) > 0,
+		PreferencePending:      s.preferencePendingLocked(),
+		PreferenceErrors:       maps.Clone(s.preferenceErrors),
+		PreferenceErrorDetails: maps.Clone(s.preferenceErrorDetails),
+		PermissionDefaults:     s.permissionDefaults.clone(),
+		ClientReady:            clientReady,
+		HasDocument:            s.hasDocument,
+		Described:              clientReady && s.describedClient == s.client,
+		Loading:                s.loading,
+		Saving:                 s.saving || s.themeWriteInFlightLocked(s.selectedNS),
+		Writable:               s.writable,
+		Err:                    s.errTextLocked(),
+		ErrDetail:              writeRefusalDetail(s.err),
+		LastAction:             s.lastAction,
+		SelectedNS:             s.selectedNS,
+		Drafts:                 map[string]string{},
+		Resets:                 copyFlags(s.resets[s.selectedNS]),
+		Dirty:                  len(s.dirty[s.selectedNS]) > 0,
 	}
 	st.Namespaces = slices.Clone(s.namespaces)
 	for i := range st.Namespaces {
@@ -562,7 +577,7 @@ func (s *Store) saveReplace(ctx context.Context, name string, section map[string
 func (s *Store) saveReplacePrepared(ctx context.Context, name string, section map[string]json.RawMessage, receipt *replaceDraftReceipt) {
 	s.mu.Lock()
 	if err := s.replaceReceiptErrorLocked(name, receipt); err != nil {
-		s.err, s.lastAction = err, err.Error()
+		s.err, s.lastAction = err, settingsFaultText("replace.receipt", err)
 		s.unlockPublish()
 		s.fire()
 		return
@@ -575,8 +590,8 @@ func (s *Store) saveReplacePrepared(ctx context.Context, name string, section ma
 		return
 	}
 	if ns.HasSecrets {
-		s.err = fmt.Errorf("This section contains hidden secrets. Use Save to preserve them; full replacement is unavailable")
-		s.lastAction = s.err.Error()
+		s.err = storelocale.Authored("This section contains hidden secrets. Use Save to preserve them; full replacement is unavailable")
+		s.lastAction = s.errTextLocked()
 		s.unlockPublish()
 		s.fire()
 		return
@@ -592,8 +607,8 @@ func (s *Store) saveReplacePrepared(ctx context.Context, name string, section ma
 		}
 	}
 	if len(section) == 0 {
-		s.err = fmt.Errorf("settings replace rejected: empty section")
-		s.lastAction = s.err.Error()
+		s.err = storelocale.Authored("settings replace rejected: empty section")
+		s.lastAction = s.errTextLocked()
 		s.unlockPublish()
 		s.fire()
 		return
@@ -632,7 +647,7 @@ func (s *Store) saveReplacePrepared(ctx context.Context, name string, section ma
 		s.saving = false
 		if err != nil {
 			s.err = err
-			s.lastAction = err.Error()
+			s.lastAction = settingsFaultText("replace", err)
 			s.unlockPublish()
 			s.fire()
 			return
@@ -678,7 +693,7 @@ func (s *Store) SaveReplaceFromDrafts(ctx context.Context) {
 	if err != nil {
 		s.mu.Lock()
 		s.err = err
-		s.lastAction = err.Error()
+		s.lastAction = settingsFaultText("replaceFromDrafts", err)
 		s.unlockPublish()
 		s.fire()
 		return
@@ -738,7 +753,7 @@ func (s *Store) saveMutateOwned(ctx context.Context, name string, ops []json.Raw
 			err = client.Call(ctx, "settings/mutate", args, &out)
 		}
 		if err == nil && nsName == "session-log-deepseek" && !namespaceWriteLanded(out, nil, ops) {
-			err = fmt.Errorf("Session log upload preference was not accepted")
+			err = storelocale.Authored("Session log upload preference was not accepted")
 		}
 		s.mu.Lock()
 		if s.generation != generation {
@@ -755,7 +770,7 @@ func (s *Store) saveMutateOwned(ctx context.Context, name string, ops []json.Raw
 		}
 		if err != nil {
 			s.err = err
-			s.lastAction = err.Error()
+			s.lastAction = settingsFaultText("replace", err)
 			s.unlockPublish()
 			s.fire()
 			return
@@ -813,7 +828,7 @@ func (s *Store) SaveUpdate(ctx context.Context) {
 	patch, ops, submitted, err := draftWrite(*ns, drafts, s.dirty[ns.NS], resets)
 	if err != nil {
 		s.err = err
-		s.lastAction = err.Error()
+		s.lastAction = settingsFaultText("update.draft", err)
 		s.unlockPublish()
 		s.fire()
 		return
@@ -854,7 +869,7 @@ func (s *Store) SaveUpdate(ctx context.Context) {
 		s.saving = false
 		if err != nil {
 			s.err = err
-			s.lastAction = err.Error()
+			s.lastAction = settingsFaultText("replace", err)
 			s.unlockPublish()
 			s.fire()
 			return
@@ -1028,7 +1043,7 @@ func (s *Store) flushPatchBoolQueue(nsName string, q *patchBoolQueue) {
 		}
 		if err != nil {
 			s.err = err
-			s.lastAction = "viewTabs sync: " + err.Error()
+			s.lastAction = "viewTabs sync: " + settingsFaultText("viewTabs", err)
 		} else {
 			s.err = nil
 			s.lastAction = "viewTabs synced"

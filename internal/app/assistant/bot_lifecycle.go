@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/store/storelocale"
 	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
@@ -268,14 +269,15 @@ func (s *Service) openCreatedBot(ep harness.Endpoint, client *dsh.Client, curren
 				}
 			}
 			if item.ID != expected.ID || item.Kind != "bot" || item.Hidden || item.SessionID != expected.SessionID || item.WorkspaceID != expected.WorkspaceID {
-				return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdCreatedBotIdentityChanged))
+				return "", storelocale.Authored(i18n.T(i18n.KeyCmdCreatedBotIdentityChanged))
 			}
 			if !live() {
 				return "", fmt.Errorf("created Bot opening expired before canonical open")
 			}
 			sid, err := rpc.DshbotOpen(ctx, item, catalog.Revision, cwd)
 			if err != nil {
-				return "", fmt.Errorf(i18n.T(i18n.KeyCmdCreatedBotOpenFailed), err)
+				cause := assistantFaultText("bot.openCreated", err)
+				return "", storelocale.Authored(fmt.Sprintf(i18n.T(i18n.KeyCmdCreatedBotOpenFailed), cause))
 			}
 			if !live() {
 				return "", fmt.Errorf("created Bot opening expired after canonical receipt")
@@ -289,7 +291,7 @@ func (s *Service) openCreatedBot(ep harness.Endpoint, client *dsh.Client, curren
 			s.pluginBusy = false
 			if valid {
 				if err != nil {
-					s.pluginDetail = label + ": " + err.Error()
+					s.pluginDetail = label + ": " + assistantFaultText("bot.openCreated", err)
 				} else {
 					s.pluginDetail = label + ": " + sid
 				}
@@ -713,14 +715,15 @@ func (s *Service) openDuplicateBot(ep harness.Endpoint, client *dsh.Client, curr
 				}
 			}
 			if !pluginrpc.SameDshbotBotDuplicateOpenTarget(expected, item) {
-				return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdBotDuplicateIdentityChanged))
+				return "", storelocale.Authored(i18n.T(i18n.KeyCmdBotDuplicateIdentityChanged))
 			}
 			if !live() {
 				return "", fmt.Errorf("catalog Bot opening expired before canonical open")
 			}
 			sid, err := rpc.DshbotOpen(ctx, item.DshbotCatalogItem, catalog.Revision, cwd)
 			if err != nil {
-				return "", fmt.Errorf(i18n.T(i18n.KeyCmdDuplicatedBotOpenFailed), err)
+				cause := assistantFaultText("bot.openDuplicated", err)
+				return "", storelocale.Authored(fmt.Sprintf(i18n.T(i18n.KeyCmdDuplicatedBotOpenFailed), cause))
 			}
 			if !live() {
 				return "", fmt.Errorf("catalog Bot opening expired after canonical receipt")
@@ -734,7 +737,7 @@ func (s *Service) openDuplicateBot(ep harness.Endpoint, client *dsh.Client, curr
 			s.pluginBusy = false
 			if valid {
 				if err != nil {
-					s.pluginDetail = label + ": " + err.Error()
+					s.pluginDetail = label + ": " + assistantFaultText("bot.openDuplicated", err)
 				} else {
 					s.pluginDetail = label + ": " + sid
 				}

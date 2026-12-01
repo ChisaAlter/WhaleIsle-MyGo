@@ -3,14 +3,24 @@ package marketctl
 import (
 	"context"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
 
 	desktopmarket "whaleisle/internal/desktop/market"
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/state"
 	marketstore "whaleisle/internal/store/market"
 )
+
+func marketFaultText(scope string, err error) string {
+	if err == nil {
+		return ""
+	}
+	log.Printf("[market] %s: %v", scope, err)
+	return state.FaultOf(err).SentenceText()
+}
 
 // InstallReadyFor queries whether Node/marketplace installation prerequisites
 // are available, caching the result for 1s off the UI thread.
@@ -37,7 +47,7 @@ func (c *Coordinator) InspectInstalledPlugin(name string) {
 		err := op.Client.Call(op.Ctx, op.Method, map[string]any{"spec": name}, &out)
 		message := name
 		if err != nil {
-			message = err.Error()
+			message = marketFaultText("inspect", err)
 		} else if len(out) > 0 {
 			message = string(out)
 		}
@@ -97,7 +107,7 @@ func (c *Coordinator) RunCatalogInstall(target marketstore.InstallTarget) {
 		return
 	}
 	if err := c.store.ValidateTarget(target); err != nil {
-		c.installMsg = err.Error()
+		c.installMsg = marketFaultText("catalog.validate", err)
 		c.clearBatchLocked()
 		c.unlockPublish()
 		return
@@ -165,7 +175,7 @@ func (c *Coordinator) BeginAttemptForOwner(spec string, allow []string, install 
 			return nil, ""
 		}
 		if e := c.store.ValidateTarget(t); e != nil {
-			c.installMsg = e.Error()
+			c.installMsg = marketFaultText("attempt.validate", e)
 			c.unlockPublish()
 			return nil, ""
 		}
@@ -268,7 +278,7 @@ type marketResult struct {
 func marketResultFor(out *api.ChangeResult, err error) marketResult {
 	r := marketResult{outcome: "unknown", historyError: "result-unconfirmed"}
 	if err != nil {
-		r.message = marketMessage("结果未知：", "Result unknown: ") + err.Error()
+		r.message = marketMessage("结果未知：", "Result unknown: ") + marketFaultText("change", err)
 		return r
 	}
 	if out == nil {
@@ -502,7 +512,7 @@ func (c *Coordinator) RunChangeForOwner(method string, args map[string]any, expe
 			return
 		}
 		if err := op.Store.ValidateBundleChange(name, method == "pluginManager/removeBundle"); err != nil {
-			c.finishAttempt(op, marketResult{message: err.Error()}, false)
+			c.finishAttempt(op, marketResult{message: marketFaultText("change.validate", err)}, false)
 			c.releaseAttempt(op)
 			return
 		}
@@ -592,7 +602,7 @@ func (c *Coordinator) CancelInstall() {
 		}
 		op.CancelPending = false
 		if e != nil {
-			c.installMsg = e.Error()
+			c.installMsg = marketFaultText("cancelInstall", e)
 		} else {
 			switch out.Status {
 			case "too-late":

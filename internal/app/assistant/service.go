@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,9 +14,18 @@ import (
 	"whaleisle/internal/desktop/proactive"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
+	"whaleisle/internal/state"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 )
+
+func assistantFaultText(scope string, err error) string {
+	if err == nil {
+		return ""
+	}
+	log.Printf("[assistant] %s: %v", scope, err)
+	return state.FaultOf(err).SentenceText()
+}
 
 const assistantVendorProbeTTL = 5 * time.Second
 
@@ -164,7 +174,7 @@ func (s *Service) AttachProactive(service *proactive.Service, loadErr error) {
 	s.mu.Lock()
 	s.proactivePanel.service = service
 	if loadErr != nil {
-		s.proactivePanel.loadError = loadErr.Error()
+		s.proactivePanel.loadError = assistantFaultText("proactive.open", loadErr)
 	} else {
 		s.proactivePanel.loadError = ""
 	}
@@ -519,7 +529,7 @@ func (s *Service) RunPluginRPC(win any, ep harness.Endpoint, label string, fn fu
 		detail, err := fn(context.Background(), rpc)
 		msg := detail
 		if err != nil {
-			msg = label + ": " + err.Error()
+			msg = label + ": " + assistantFaultText("pluginRPC."+label, err)
 		} else if msg == "" {
 			msg = label + ": ok"
 		} else {

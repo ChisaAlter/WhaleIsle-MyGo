@@ -30,8 +30,9 @@ func (s *Store) ClearTransientErrors() {
 		s.err = nil
 		changed = true
 	}
-	if len(s.preferenceErrors) > 0 {
+	if len(s.preferenceErrors) > 0 || len(s.preferenceErrorDetails) > 0 {
 		s.preferenceErrors = nil
+		s.preferenceErrorDetails = nil
 		changed = true
 	}
 	if changed {

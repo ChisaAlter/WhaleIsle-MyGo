@@ -28,7 +28,7 @@ func (s *Store) OpenSettingsDocument(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			s.lastAction = "openSettingsDocument: " + err.Error()
+			s.lastAction = "openSettingsDocument: " + settingsFaultText("openDocument", err)
 		} else {
 			s.lastAction = "settings document opened"
 		}

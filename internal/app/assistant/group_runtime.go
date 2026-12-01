@@ -293,7 +293,7 @@ func (s *Service) refreshGroupRuntime(ep harness.Endpoint, roomID, sessionID str
 		live.at = time.Now()
 		live.err = ""
 		if err != nil {
-			live.err = err.Error()
+			live.err = assistantFaultText("groupRuntime.room", err)
 		} else {
 			live.data = result
 		}
@@ -427,7 +427,7 @@ func (s *Service) contactRoomRuntimes(ep harness.Endpoint, catalog pluginrpc.Dsh
 			row := live.rows[id]
 			row.err = ""
 			if result.err != nil {
-				row.err = result.err.Error()
+				row.err = assistantFaultText("groupRuntime.contactRoom", result.err)
 			} else if result.data.Room.ID != id || result.data.Room.SessionID != targets[id] {
 				row.err = i18n.T(i18n.KeyCmdRoomIdentityChanged)
 			} else {

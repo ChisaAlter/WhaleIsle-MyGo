@@ -79,7 +79,7 @@ func (b *NamespaceBinding) Snapshot() ViewState {
 	st.Resets = copyFlags(s.resets[b.namespace])
 	st.Dirty = len(s.dirty[b.namespace]) > 0
 	if s.err != nil {
-		st.Err = s.err.Error()
+		st.Err = s.errTextLocked()
 	}
 	ns := *s.findNamespaceLocked(b.namespace)
 	ns.DraftRevision, ns.HasDraftRevision = s.draftRevisions[b.namespace]

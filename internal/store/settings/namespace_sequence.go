@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/store/storelocale"
 )
 
 // SaveSequence settles provider forms before the web provider selection. A
@@ -58,8 +59,8 @@ func (b *NamespaceBinding) saveSequence(ctx context.Context, credential *WebSear
 		seen[binding.namespace] = true
 		ns := *s.findNamespaceLocked(binding.namespace)
 		if ns.NS == "subagent-model-selection-settings" && s.draftRevisionLocked(ns) != ns.Revision {
-			s.err = fmt.Errorf("Subagent model selection changed on the Host; discard this draft before editing again")
-			s.lastAction = s.err.Error()
+			s.err = storelocale.Authored("Subagent model selection changed on the Host; discard this draft before editing again")
+			s.lastAction = s.errTextLocked()
 			s.unlockPublish()
 			s.fire()
 			return
@@ -74,7 +75,7 @@ func (b *NamespaceBinding) saveSequence(ctx context.Context, credential *WebSear
 			err = validateServedDraft(ns.NS, drafts, s.dirty[ns.NS], resets)
 		}
 		if err != nil {
-			s.err, s.lastAction = err, err.Error()
+			s.err, s.lastAction = err, settingsFaultText("sequence.validate", err)
 			s.unlockPublish()
 			s.fire()
 			return
@@ -110,7 +111,7 @@ func (b *NamespaceBinding) saveSequence(ctx context.Context, credential *WebSear
 		fail := func(err error) {
 			s.mu.Lock()
 			if s.client == b.client && s.generation == b.generation {
-				s.saving, s.err, s.lastAction = false, err, err.Error()
+				s.saving, s.err, s.lastAction = false, err, settingsFaultText("sequence.credential", err)
 			}
 			s.unlockPublish()
 			s.fire()
@@ -124,8 +125,8 @@ func (b *NamespaceBinding) saveSequence(ctx context.Context, credential *WebSear
 			current := s.findNamespaceLocked(w.ns.NS)
 			if current == nil {
 				s.saving = false
-				s.err = fmt.Errorf("Settings section %s is no longer available; drafts retained", w.ns.NS)
-				s.lastAction = s.err.Error()
+				s.err = storelocale.Authored(fmt.Sprintf("Settings section %s is no longer available; drafts retained", w.ns.NS))
+				s.lastAction = s.errTextLocked()
 				s.unlockPublish()
 				s.fire()
 				return
@@ -155,12 +156,12 @@ func (b *NamespaceBinding) saveSequence(ctx context.Context, credential *WebSear
 			}
 			current = s.findNamespaceLocked(w.ns.NS)
 			if err == nil && current == nil {
-				err = fmt.Errorf("Settings section %s is no longer available; drafts retained", w.ns.NS)
+				err = storelocale.Authored(fmt.Sprintf("Settings section %s is no longer available; drafts retained", w.ns.NS))
 			} else if err != nil {
-				err = &writeRefusal{raw: fmt.Sprintf("%s %s: %v", method, w.ns.NS, err)}
+				err = newWriteRefusal(method, w.ns.NS, err)
 			}
 			if err != nil {
-				s.saving, s.err, s.lastAction = false, err, err.Error()
+				s.saving, s.err, s.lastAction = false, err, settingsFaultText("sequence.write", err)
 				s.unlockPublish()
 				s.fire()
 				s.RefreshDescribe(context.WithoutCancel(callCtx))
@@ -174,8 +175,8 @@ func (b *NamespaceBinding) saveSequence(ctx context.Context, credential *WebSear
 			current.SecretPaths = configuredSecretPaths(out.Secrets)
 			if !namespaceWriteLanded(out, w.patch, w.ops) {
 				s.saving = false
-				s.err = &writeRefusal{raw: fmt.Sprintf("%s %s: the receipt reports namespace %q at revision %v without the submitted values", method, w.ns.NS, out.Ns, out.Revision)}
-				s.lastAction = s.err.Error()
+				s.err = newWriteReceiptRefusal(method, w.ns.NS, out.Ns, out.Revision)
+				s.lastAction = s.errTextLocked()
 				s.unlockPublish()
 				s.fire()
 				return

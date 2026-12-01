@@ -170,7 +170,7 @@ func (s *Store) Review(scope uint64, action string) bool {
 	switch action {
 	case "configure":
 		if _, e := configurePayload(s.view.Draft, s.view.Status); e != nil {
-			s.view.Error = e.Error()
+			s.view.Error = state.FaultOf(e).SentenceText()
 			valid = false
 		}
 	case "test", "reconnect", "remove":
@@ -293,7 +293,7 @@ func (s *Store) Confirm(ctx context.Context, scope uint64) bool {
 	if action == "configure" {
 		payload, e = configurePayload(s.view.Draft, s.view.Status)
 		if e != nil {
-			s.view.Error = e.Error()
+			s.view.Error = state.FaultOf(e).SentenceText()
 			s.publishLocked()
 			s.mu.Unlock()
 			s.fire()

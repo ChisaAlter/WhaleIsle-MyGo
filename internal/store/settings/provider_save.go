@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"whaleisle/internal/dsh/api"
 )
@@ -38,7 +37,7 @@ func (b *NamespaceBinding) SaveProviderSettings(ctx context.Context) (api.Settin
 		err = validateServedDraft(ns.NS, drafts, s.dirty[ns.NS], resets)
 	}
 	if err != nil {
-		s.err, s.lastAction = err, err.Error()
+		s.err, s.lastAction = err, settingsFaultText("providerSave.validate", err)
 		s.unlockPublish()
 		s.fire()
 		return api.SettingsNamespaceView{}, err
@@ -76,12 +75,12 @@ func (b *NamespaceBinding) SaveProviderSettings(ctx context.Context) (api.Settin
 		return api.SettingsNamespaceView{}, ErrSettingsNotReady
 	}
 	if err != nil {
-		err = &writeRefusal{raw: fmt.Sprintf("%s %s: %v", method, ns.NS, err)}
+		err = newWriteRefusal(method, ns.NS, err)
 	} else if out.Ns != ns.NS || !namespaceWriteLanded(out, patch, ops) {
-		err = &writeRefusal{raw: fmt.Sprintf("%s %s: the receipt reports namespace %q at revision %v without the submitted values", method, ns.NS, out.Ns, out.Revision)}
+		err = newWriteReceiptRefusal(method, ns.NS, out.Ns, out.Revision)
 	}
 	if err != nil {
-		s.err, s.lastAction = err, err.Error()
+		s.err, s.lastAction = err, settingsFaultText("providerSave.validate", err)
 		s.unlockPublish()
 		s.fire()
 		return api.SettingsNamespaceView{}, err

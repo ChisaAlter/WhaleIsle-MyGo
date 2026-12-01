@@ -147,7 +147,7 @@ func (s *Store) RefreshModelConfigurationCatalog(ctx context.Context) {
 		}
 		s.modelCatalogLoading = false
 		if err != nil {
-			s.modelCatalogErr = err.Error()
+			s.modelCatalogErr = settingsFaultText("modelCatalog.refresh", err)
 		} else {
 			s.modelCatalogLoaded = true
 			s.modelCatalog = catalog
@@ -275,7 +275,7 @@ func (s *Store) RefreshProviderDirectory(ctx context.Context) {
 			s.providerDirectory, s.providerDirectoryLoaded = directory, true
 			s.providerRegistered = registered
 		} else {
-			s.providerDirectoryErr = err.Error()
+			s.providerDirectoryErr = settingsFaultText("providerDirectory.refresh", err)
 		}
 		s.unlockPublish()
 		s.fire()

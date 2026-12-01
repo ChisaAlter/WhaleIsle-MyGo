@@ -3,6 +3,7 @@ package hostterminal
 import (
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	"whaleisle/internal/state"
@@ -117,7 +118,8 @@ func (s *Store) DiscoverShells(owner uint64, session string) {
 		st.shells.cancel = nil
 		st.shells.view.Loading = false
 		if err != nil {
-			st.shells.view.Error = err.Error()
+			log.Printf("[hostterminal] shells: %v", err)
+			st.shells.view.Error = state.FaultOf(err).SentenceText()
 		} else {
 			// An explicit still-available selection survives refreshing its menu.
 			selected := s.shellPreference
@@ -158,7 +160,8 @@ func (s *Store) SelectShell(owner uint64, session, path string) {
 	}
 	s.mu.Lock()
 	if s.ownerLease.Generation() == owner && err != nil {
-		st.shells.view.PreferenceError = "Shell choice is usable for this run, but could not be saved. " + err.Error()
+		log.Printf("[hostterminal] save shell preference: %v", err)
+		st.shells.view.PreferenceError = "Shell choice is usable for this run, but could not be saved. " + state.FaultOf(err).SentenceText()
 	}
 	s.mu.Unlock()
 	s.preferenceMu.Unlock()
@@ -206,7 +209,8 @@ func (s *Store) resolveLaunchShell(ctx context.Context, r Remote, epoch state.Le
 	}
 	s.mu.Lock()
 	if s.ownerLease == epoch && op.Valid() && err != nil {
-		st.shells.view.PreferenceError = "Shell choice is usable for this run, but could not be saved. " + err.Error()
+		log.Printf("[hostterminal] save shell preference: %v", err)
+		st.shells.view.PreferenceError = "Shell choice is usable for this run, but could not be saved. " + state.FaultOf(err).SentenceText()
 	}
 	s.mu.Unlock()
 	s.preferenceMu.Unlock()

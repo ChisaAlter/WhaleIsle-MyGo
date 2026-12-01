@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,8 +17,17 @@ import (
 	"whaleisle/internal/desktop/update"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/startuprec"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/i18n"
 )
+
+func updaterFaultText(scope string, err error) string {
+	if err == nil {
+		return ""
+	}
+	log.Printf("[updater] %s: %v", scope, err)
+	return state.FaultOf(err).SentenceText()
+}
 
 const (
 	backgroundFirstCheck   = time.Minute
@@ -520,7 +530,7 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 		r := &c.releases
 		r.Busy, r.Cancel = false, nil
 		if err != nil {
-			r.Err = err.Error()
+			r.Err = updaterFaultText("releases.list", err)
 			r.Status = i18n.T(i18n.KeyCmdCatalogLookupFailedThePreviousListAnd)
 			if errors.Is(err, context.Canceled) {
 				r.Status = i18n.T(i18n.KeyCmdReleaseLookupCancelled)
@@ -530,7 +540,7 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 			for i := range rows {
 				if rows[i].UnavailableReason == "" {
 					if verr := rows[i].Validate(runtime.GOOS, runtime.GOARCH, requireRuntime); verr != nil {
-						rows[i].UnavailableReason = verr.Error()
+						rows[i].UnavailableReason = updaterFaultText("releases.validate", verr)
 					}
 				}
 			}
@@ -803,7 +813,7 @@ func (c *Center) Cancel(win WindowRef) {
 		if discardErr != nil {
 			c.mu.Lock()
 			if !c.releases.Busy && c.releases.Active.Tag == "" && c.releases.Staged.Path == "" {
-				c.releases.Err = discardErr.Error()
+				c.releases.Err = updaterFaultText("releases.discardPartial", discardErr)
 				c.releases.Phase = "error"
 			}
 			c.mu.Unlock()
@@ -822,7 +832,7 @@ func (c *Center) SetAutoDownload(win WindowRef, enabled bool) {
 	if c.bridge != nil {
 		if err := c.bridge.SetAutoDownloadPref(enabled); err != nil {
 			c.mu.Lock()
-			c.releases.Err = lifecycleText("保存自动下载偏好失败：", "Could not save automatic download preference: ") + err.Error()
+			c.releases.Err = lifecycleText("保存自动下载偏好失败：", "Could not save automatic download preference: ") + updaterFaultText("releases.autoDownloadPref", err)
 			c.mu.Unlock()
 			c.Notify(win)
 			return
