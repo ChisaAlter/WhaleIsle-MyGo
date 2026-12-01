@@ -54,7 +54,7 @@ type HostSettings struct {
 }
 
 func ReadHostSettings(raw json.RawMessage) (HostSettings, error) {
-	h := HostSettings{SkinWallpaperEnabled: true, Preference: "system", FontSize: 14, TerminalFontSize: 13, ActiveLightThemeID: "deepseek", ActiveDarkThemeID: "deepseek", GlassOpacity: 80, TerminalOpacity: 75, SidebarMaskHidden: true, WallpaperSources: wallpapers.Sources(), BackgroundEffect: "", BackgroundEffectColors: [7]string{}, BackgroundEffectSpeed: 190, BackgroundEffectCount: 5, BackgroundEffectPreset: "", BackgroundEffectVariant: "orbs", CursorEffect: "trail", CursorEffectSpeed: 100, CursorEffectSize: 100, CursorEffectPreset: "default", FontSizeInterface: 16, FontSizeCode: 13}
+	h := HostSettings{SkinWallpaperEnabled: true, Preference: "system", FontSize: 14, TerminalFontSize: 13, ActiveLightThemeID: "deepseek", ActiveDarkThemeID: "deepseek", GlassOpacity: wallpapers.DefaultGlassOpacity, TerminalOpacity: 75, SidebarMaskHidden: true, WallpaperSources: wallpapers.Sources(), BackgroundEffect: "", BackgroundEffectColors: [7]string{}, BackgroundEffectSpeed: 190, BackgroundEffectCount: 5, BackgroundEffectPreset: "", BackgroundEffectVariant: "orbs", CursorEffect: "trail", CursorEffectSpeed: 100, CursorEffectSize: 100, CursorEffectPreset: "default", FontSizeInterface: 16, FontSizeCode: 13}
 	err := json.Unmarshal(raw, &h)
 	if err == nil {
 		h.WallpaperSources = hostWallpaperSources(raw)
