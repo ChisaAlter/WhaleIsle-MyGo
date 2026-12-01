@@ -51,6 +51,7 @@ type Controller struct {
 	err          string
 	recordErr    string
 	onChange     func()
+	onAuthorized func(Key)
 }
 
 // NewController returns a controller using browser for authorization URLs.
@@ -97,6 +98,15 @@ func (c *Controller) changed() {
 	if onChange != nil {
 		onChange()
 	}
+}
+
+// SetOnAuthorized installs the write-back observer for a Host-authorized
+// settlement. It runs after the controller records the settlement, without
+// the controller lock held.
+func (c *Controller) SetOnAuthorized(onAuthorized func(Key)) {
+	c.mu.Lock()
+	c.onAuthorized = onAuthorized
+	c.mu.Unlock()
 }
 
 // SetBrowser replaces the browser seam. It does not interrupt an already opened
@@ -297,11 +307,7 @@ func (c *Controller) Refresh(ctx context.Context) {
 		return
 	}
 	flows, listErr := host.List(ctx)
-	anyNative := false
-	for _, spec := range specs {
-		anyNative = anyNative || spec.NativeOAuth
-	}
-	unavailable := errors.Is(listErr, ErrAuthorizationUnavailable) || listErr == nil && len(flows) == 0 && anyNative
+	unavailable := errors.Is(listErr, ErrAuthorizationUnavailable)
 	flowMap := map[Key]Flow{}
 	keys := map[Key]bool{}
 	if listErr == nil {
@@ -644,6 +650,7 @@ func (c *Controller) handleDone(generation uint64, a *attempt, key Key, status s
 		c.mu.Unlock()
 		return
 	}
+	authorized := false
 	switch status {
 	case StatusAuthorized:
 		record := c.records[key]
@@ -652,6 +659,7 @@ func (c *Controller) handleDone(generation uint64, a *attempt, key Key, status s
 		c.recordKnown[key] = true
 		a.cancel()
 		delete(c.attempts, key)
+		authorized = true
 	case StatusCancelled:
 		if a.state.Active() {
 			a.state = cancelledAttempt()
@@ -661,8 +669,12 @@ func (c *Controller) handleDone(generation uint64, a *attempt, key Key, status s
 		a.state = failedAttempt(Failure{Kind: ErrorInvalidWire, Message: "authorization settlement had an unknown status"})
 		a.cancel()
 	}
+	onAuthorized := c.onAuthorized
 	c.mu.Unlock()
 	c.changed()
+	if authorized && onAuthorized != nil {
+		onAuthorized(key)
+	}
 }
 
 func (c *Controller) failActive(generation uint64, a *attempt, key Key, failure Failure) {
@@ -783,7 +795,7 @@ func (c *Controller) SignOut(provider string) {
 	key := CredentialKey(provider)
 	c.mu.Lock()
 	c.ensureLocked()
-	host, generation := c.host, c.generation
+	host, generation, hostCtx := c.host, c.generation, c.hostCtx
 	record, known := c.records[key], c.recordKnown[key]
 	state := c.signOut[key]
 	if state == nil {
@@ -798,9 +810,8 @@ func (c *Controller) SignOut(provider string) {
 	state.failure = nil
 	c.mu.Unlock()
 	c.changed()
-	ctx := c.hostCtx
 	go func() {
-		err := host.DeleteRecord(ctx, key)
+		err := host.DeleteRecord(hostCtx, key)
 		c.mu.Lock()
 		if c.generation != generation || c.host != host || c.signOut[key] != state {
 			c.mu.Unlock()

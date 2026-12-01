@@ -48,6 +48,7 @@ import (
 	"whaleisle/internal/desktop/pet"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/desktop/providerdiscovery"
+	"whaleisle/internal/desktop/provideroauth"
 	"whaleisle/internal/desktop/providerprofiles"
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/desktop/taskguard"
@@ -318,6 +319,7 @@ type mainState struct {
 	settingsProviderProfiles                providerprofiles.Controller
 	settingsReferencedCredentials           credentialrefs.Controller
 	settingsProviderDiscovery               providerdiscovery.Controller
+	settingsProviderOAuth                   provideroauth.Controller
 	remoteMachines                          *remotestore.Store
 	remoteFiles                             *remotestore.Files
 	remoteFileEditor                        remoteui.FileEditor
@@ -1824,6 +1826,9 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		inter.AttachClient(client, mux)
 		s.bindQuestionDraftRecovery(inter)
 	}
+	s.settingsProviderOAuth.SetBrowser(providerOAuthSystemBrowser{})
+	s.settingsProviderOAuth.Attach(provideroauth.NewRPCHost(client, mux))
+	s.refreshProviderOAuth()
 	go s.runDSH(ctx, startupGen, client, mux, inter)
 	// The proactive runner is Tier C: bound here only once its group ran;
 	// before that the Tier C job binds the then-current client itself.
@@ -1901,6 +1906,7 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	s.marketCoordinator().DetachHost()
 	s.settingsReferencedCredentials.Attach(nil)
 	s.settingsProviderDiscovery.Attach(nil)
+	s.settingsProviderOAuth.Attach(nil)
 	if s.sessions != nil {
 		s.sessions.Detach()
 	}
@@ -2010,6 +2016,9 @@ func (s *mainState) runDSH(ctx context.Context, startupGen uint64, client *dsh.C
 						if sessions != nil {
 							sessions.OnEmit(eventsOwner, emit)
 							handleModelCatalogEvent(ctx, sessions, emit.Event)
+						}
+						if emit.Event == "authorization/settled" || emit.Event == "credentials/record-updated" {
+							s.refreshProviderOAuth()
 						}
 					})
 				},
@@ -4358,6 +4367,7 @@ func mainView(c *ui.Context) {
 					modelsSection = &settings.ModelsAccess{
 						ProviderDiscovery: state.providerDiscoveryAccess(),
 						ProviderProfiles:  state.providerProfilesAccess(),
+						ProviderOAuth:     state.providerOAuthAccess(),
 						Vision:            state.visionSettingsAccess(),
 						ProviderEnv: func(namespace string) ([]string, bool) {
 							state.mu.Lock()

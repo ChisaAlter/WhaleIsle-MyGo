@@ -152,6 +152,8 @@ func TestStartOpensOnlyNoticeURLAndSuccessRequiresAuthorized(t *testing.T) {
 	h.flows = []Flow{oauthFlow("openai-codex")}
 	b := &fakeBrowser{}
 	c := attachedController(h, b, ProviderSpec{ID: "openai-codex", Label: "OpenAI Codex", NativeOAuth: true})
+	authorized := make(chan Key, 1)
+	c.SetOnAuthorized(func(key Key) { authorized <- key })
 
 	c.Start("openai-codex")
 	start := startControl(t, h)
@@ -178,6 +180,14 @@ func TestStartOpensOnlyNoticeURLAndSuccessRequiresAuthorized(t *testing.T) {
 		row, _ := c.Snapshot().Provider("openai-codex")
 		return row.Record.Configured && row.Attempt.Phase() == PhaseIdle
 	})
+	select {
+	case key := <-authorized:
+		if key != CredentialKey("openai-codex") {
+			t.Fatalf("authorized key %q", key)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("authorized settlement observer was not notified")
+	}
 }
 
 func TestCancelStopsFlowCallsHostAndIgnoresStaleEvents(t *testing.T) {
@@ -340,4 +350,18 @@ func TestUnsafeAndFailedBrowserOpenDoNotAuthorize(t *testing.T) {
 	if problem, ok := row.Attempt.Problem(); !ok || problem.Kind != ErrorBrowserOpen {
 		t.Fatalf("unsafe URL was not a typed browser problem: %+v", row.Attempt)
 	}
+}
+
+func TestEmptyAuthorizationListDoesNotMeanUnavailable(t *testing.T) {
+	h := newFakeHost()
+	b := &fakeBrowser{}
+	c := attachedController(h, b, ProviderSpec{ID: "openai-codex", NativeOAuth: true})
+	row, ok := c.Snapshot().Provider("openai-codex")
+	if !ok || !row.Offered || row.Attempt.Phase() != PhaseIdle || c.Snapshot().Unavailable {
+		t.Fatalf("empty authorization list was misclassified: %+v %+v", row, c.Snapshot())
+	}
+	c.Start("openai-codex")
+	startControl(t, h)
+	c.Cancel("openai-codex")
+	<-h.cancels
 }
