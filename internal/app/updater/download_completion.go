@@ -24,7 +24,7 @@ func (c *Center) completeDownload(userDataDir, buildVersion, route string, rows 
 		next, journal := completedDownload(before, buildVersion, route, rows, selected, staged, downloadErr)
 		if before.CancelRequested && before.Staging != "" {
 			if err := DiscardNativePartial(userDataDir, before.Staging); err != nil {
-				next.Err, next.Phase = err.Error(), "error"
+				next.Err, next.Phase = updaterFaultText("download.discardPartial", err), "error"
 			}
 		}
 		if err := writeNativeUpdateRecord(userDataDir, nativeUpdateRecord(next)); err != nil {
@@ -34,7 +34,7 @@ func (c *Center) completeDownload(userDataDir, buildVersion, route string, rows 
 			next.Paused = next.Active.Tag != ""
 			next.Phase = "error"
 			next.Status = i18n.T(i18n.KeyCmdInstallationPreparationFailedTheCurren)
-			next.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + err.Error()
+			next.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + updaterFaultText("download.persist", err)
 			journal = update.JournalState{Phase: update.JournalPhaseError, FailedOperation: "download", Message: next.Err}
 		}
 
@@ -68,7 +68,8 @@ func completedDownload(r ReleaseState, buildVersion, route string, rows []update
 		err = context.Canceled
 	}
 	if err != nil {
-		r.Err = err.Error()
+		msg := updaterFaultText("download.complete", err)
+		r.Err = msg
 		r.Status = i18n.T(i18n.KeyCmdInstallationPreparationFailedTheCurren)
 		if errors.Is(err, context.Canceled) {
 			if r.PauseRequested {
@@ -83,7 +84,7 @@ func completedDownload(r ReleaseState, buildVersion, route string, rows []update
 			if selected.Tag != "" {
 				r.Paused = true
 			}
-			journal = update.JournalState{Phase: update.JournalPhaseError, FailedOperation: "download", Message: err.Error()}
+			journal = update.JournalState{Phase: update.JournalPhaseError, FailedOperation: "download", Message: msg}
 		}
 	} else {
 		r.Staged, r.StagedTag, r.StagedTitle = staged, selected.Tag, nativeStagedTitle(selected)

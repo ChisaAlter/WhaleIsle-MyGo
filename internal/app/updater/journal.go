@@ -69,7 +69,7 @@ func (c *Center) RecordCheckResult(res desktopupdate.Result, err error) {
 		c.RecordState(desktopupdate.JournalState{
 			Phase:           desktopupdate.JournalPhaseError,
 			FailedOperation: "check",
-			Message:         err.Error(),
+			Message:         updaterFaultText("journal.check", err),
 		})
 	case res.Status == desktopupdate.StatusUpdateAvailable:
 		c.RecordState(desktopupdate.JournalState{Phase: desktopupdate.JournalPhaseAvailable, Version: res.Version})

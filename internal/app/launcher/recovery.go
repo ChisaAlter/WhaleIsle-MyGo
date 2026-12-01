@@ -1,12 +1,12 @@
 package launcherctl
 
 import (
-	"fmt"
 	"strings"
 
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/startuprec"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -30,7 +30,7 @@ func (c *Controller) OpenStartupRecovery(dir string, cfg *config.Store, buildVer
 	defer c.mu.Unlock()
 	c.recovery.Store = store
 	if err != nil {
-		c.recovery.LoadError = startuprec.RedactLine(err.Error())
+		c.recovery.LoadError = launcherFaultText("recovery.open", err)
 	}
 }
 
@@ -89,7 +89,7 @@ func (c *Controller) RecordStartupStatus(st harness.Status, logs []string, build
 
 	reason := ""
 	if st.Err != nil {
-		reason = st.Err.Error()
+		reason = startuprec.ErrorReason(st.Err)
 	}
 	fullReady := st.State == harness.Ready && !st.Recovery
 	if st.Recovery && reason == "" {
@@ -97,7 +97,7 @@ func (c *Controller) RecordStartupStatus(st harness.Status, logs []string, build
 	}
 	var err error
 	if store == nil {
-		err = fmt.Errorf("%s", i18n.T(i18n.KeyCmdStartupRecoveryUnavailable))
+		err = storelocale.Authored(i18n.T(i18n.KeyCmdStartupRecoveryUnavailable))
 	} else {
 		err = store.Record(fullReady, reason, logs, buildVersion)
 	}
@@ -105,7 +105,7 @@ func (c *Controller) RecordStartupStatus(st harness.Status, logs []string, build
 	c.mu.Lock()
 	r.SaveError = ""
 	if err != nil {
-		r.SaveError = startuprec.RedactLine(err.Error())
+		r.SaveError = launcherFaultText("recovery.record", err)
 		c.note = i18n.T(i18n.KeyCmdCouldNotSaveStartupOutcome) + r.SaveError
 	}
 	if st.Recovery {

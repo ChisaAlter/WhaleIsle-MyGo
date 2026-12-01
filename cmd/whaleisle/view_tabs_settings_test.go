@@ -261,9 +261,17 @@ func TestViewTabsSettingsFailedWriteKeepsAcceptedValue(t *testing.T) {
 	m.Interface.Host.OnChange("ui-conversation", "viewTabs", "true")
 	waitViewTabsSettings(t, s.settings, changed)
 	// A successful recovery describe may clear the general request error, but
-	// the rejected preference remains owned by this field until a real retry.
-	if got := s.settings.Snapshot().Value.PreferenceErrors["ui-conversation.viewTabs"]; !strings.Contains(got, h.writeErr.Error()) {
-		t.Fatalf("fixture refusal was not retained for viewTabs: %q", got)
+	// the rejected preference remains owned by this field until a real retry:
+	// PreferenceErrors carries the classified sentence without leaking raw wire
+	// text, while PreferenceErrorDetails retains the raw refusal for disclosure.
+	snap := s.settings.Snapshot().Value
+	gotMsg := snap.PreferenceErrors["ui-conversation.viewTabs"]
+	gotDetail := snap.PreferenceErrorDetails["ui-conversation.viewTabs"]
+	if gotMsg == "" || strings.Contains(gotMsg, h.writeErr.Error()) || strings.Contains(gotMsg, "settings-owner-a.invalid") {
+		t.Fatalf("expected classified safe preference error for viewTabs without raw leak, got %q", gotMsg)
+	}
+	if !strings.Contains(gotDetail, h.writeErr.Error()) {
+		t.Fatalf("fixture refusal detail was not retained for viewTabs: %q", gotDetail)
 	}
 	s.desktopDraft.showViewTabs = true
 	m.Interface.OnSave()

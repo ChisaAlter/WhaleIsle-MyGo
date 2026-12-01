@@ -76,7 +76,7 @@ func (c *Center) ShowUpdateCheck(win WindowRef) {
 func CheckMessage(res desktopupdate.Result, err error) string {
 	switch {
 	case err != nil:
-		return i18n.T(i18n.KeyCmdCouldNotCheckForUpdates) + err.Error()
+		return i18n.T(i18n.KeyCmdCouldNotCheckForUpdates) + updaterFaultText("check", err)
 	case res.Status == desktopupdate.StatusNotConfigured:
 		return i18n.T(i18n.KeyCmdThisBuildHasNoUpdateFeedConfiguredDev)
 	case res.Status == desktopupdate.StatusUpToDate:
@@ -220,7 +220,7 @@ func (c *Center) runUpdateCheck(win WindowRef) {
 		})
 		c.setLauncherNotice(i18n.T(i18n.KeyCmdTheUpdateIsDownloadedAndVerifiedInstal))
 	} else {
-		c.RecordState(desktopupdate.JournalState{Phase: desktopupdate.JournalPhaseError, FailedOperation: "download", Message: aerr.Error()})
+		c.RecordState(desktopupdate.JournalState{Phase: desktopupdate.JournalPhaseError, FailedOperation: "download", Message: updaterFaultText("check.download", aerr)})
 		c.ClearProgress(win)
 		c.setLauncherNotice(c.bridge.SaveFailedToast(i18n.T(i18n.KeyCmdDownloadingTheUpdate), aerr))
 	}
@@ -232,7 +232,7 @@ func (c *Center) runUpdateCheck(win WindowRef) {
 	}
 	amsg := apply.Message
 	if aerr != nil {
-		amsg = aerr.Error()
+		amsg = updaterFaultText("check.download", aerr)
 	} else if apply.Signature != "" && apply.Signature != desktopupdate.SignatureSkipped {
 		amsg = fmt.Sprintf("%s\nsig: %s", amsg, apply.Signature)
 		if apply.Publisher != "" {

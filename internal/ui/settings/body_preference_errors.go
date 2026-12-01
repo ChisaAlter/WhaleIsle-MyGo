@@ -100,7 +100,11 @@ func bodyPreferenceFieldAlert(c *ui.Context, a *BodySettingsAccess, namespace, f
 	} else {
 		row.stale = ""
 	}
-	sentence, detail := settingsFailure("settings/"+key, preferenceFailureCopy(title), failure)
+	detailRaw := a.Snapshot.PreferenceErrorDetails[namespace+"."+field]
+	if detailRaw == "" {
+		detailRaw = failure
+	}
+	sentence, detail := settingsFailure("settings/"+key, preferenceFailureCopy(title), detailRaw)
 	if !row.announced && !a.Snapshot.PreferencePending[namespace+"."+field] {
 		row.announced = true
 		if notices.announced[failure] != notices.frame {

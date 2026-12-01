@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"whaleisle/internal/store/storelocale"
 )
 
 // FieldKind selects how the generic settings form renders one key.
@@ -247,18 +249,18 @@ func PatchValue(kind FieldKind, draft string) (json.RawMessage, error) {
 		case "0", "false", "no", "off", "":
 			return json.RawMessage("false"), nil
 		default:
-			return nil, fmt.Errorf("invalid boolean %q", draft)
+			return nil, storelocale.Authored(fmt.Sprintf("invalid boolean %q", draft))
 		}
 	case FieldJSON:
 		if draft == "" {
 			return json.RawMessage("null"), nil
 		}
 		if !json.Valid([]byte(draft)) {
-			return nil, fmt.Errorf("invalid JSON")
+			return nil, storelocale.Authored("invalid JSON")
 		}
 		return json.RawMessage(draft), nil
 	default:
-		return nil, fmt.Errorf("unknown field kind")
+		return nil, storelocale.Authored("unknown field kind")
 	}
 }
 

@@ -24,7 +24,7 @@ func TestUpdateCheckMessageUsesProductCopy(t *testing.T) {
 		{"unconfigured", desktopupdate.Result{Status: desktopupdate.StatusNotConfigured, Message: "MyGo updater feed not configured"}, nil, "no update feed configured", "not_configured"},
 		{"latest", desktopupdate.Result{Status: desktopupdate.StatusUpToDate, Version: "1.2.3"}, nil, "latest version", "up_to_date"},
 		{"available", desktopupdate.Result{Status: desktopupdate.StatusUpdateAvailable, Version: "2.0.0", ReleaseURL: "https://example.com/r"}, nil, "2.0.0", "update_available"},
-		{"failure", desktopupdate.Result{}, errors.New("network down"), "network down", ""},
+		{"failure", desktopupdate.Result{}, errors.New("network down"), "Could not check for updates:", "network down"},
 	}
 	for _, tc := range cases {
 		got := updater.CheckMessage(tc.res, tc.err)

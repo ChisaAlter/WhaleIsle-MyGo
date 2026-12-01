@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/store/storelocale"
 )
 
 // ThemeBinding follows the original ui-theme service's 300ms continuous-control
@@ -34,7 +35,7 @@ func (t *ThemeBinding) Snapshot() ViewState {
 	defer t.store.mu.Unlock()
 	view.Err = t.writeError
 	if view.Err == "" && t.store.describedClient != t.client && t.store.err != nil {
-		view.Err = t.store.err.Error()
+		view.Err = t.store.errTextLocked()
 	}
 	view.Saving = t.inFlight
 	return view
@@ -73,7 +74,7 @@ func (t *ThemeBinding) ReadOnlyThemeView() (ready, writable, loading, saving, pe
 	if t.writeError != "" {
 		errStr = t.writeError
 	} else if s.describedClient != t.client && s.err != nil {
-		errStr = s.err.Error()
+		errStr = s.errTextLocked()
 	}
 	revision = ns.Revision
 	value = ns.Value
@@ -229,11 +230,11 @@ func (s *Store) flushQueuedTheme() {
 			current.SecretPaths = configuredSecretPaths(out.Secrets)
 			s.acknowledgeDraftsLocked(*current, map[string]string{})
 			if !namespaceWriteLanded(out, nil, ops) {
-				err = fmt.Errorf("Host did not accept the appearance values")
+				err = storelocale.Authored("Host did not accept the appearance values")
 			}
 		}
 		if err != nil {
-			t.writeError = err.Error()
+			t.writeError = settingsFaultText("theme.write", err)
 			t.pending = map[string]json.RawMessage{}
 			t.ready = false
 			s.viewStale = true

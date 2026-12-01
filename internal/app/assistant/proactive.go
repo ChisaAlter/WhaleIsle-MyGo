@@ -134,7 +134,7 @@ func (s *Service) BindProactiveRunner(ctx context.Context, client *dsh.Client) {
 		}
 		s.mu.Lock()
 		if err != nil {
-			s.proactivePanel.runnerError = err.Error()
+			s.proactivePanel.runnerError = assistantFaultText("proactive.runner", err)
 		} else {
 			s.proactivePanel.runnerError = ""
 		}
@@ -331,7 +331,7 @@ func (s *Service) ProactiveModel() assistantui.ProactiveModel {
 			if s.proactivePanel.service == svc {
 				s.proactivePanel.busy = false
 				if err != nil {
-					s.proactivePanel.actionError = err.Error()
+					s.proactivePanel.actionError = assistantFaultText("proactive.mutate", err)
 				} else {
 					if id != "" {
 						s.proactivePanel.selected = id
@@ -503,7 +503,7 @@ func (s *Service) RefreshProactiveDeliveryRoutes() {
 			s.proactivePanel.deliveryBusy = false
 			s.proactivePanel.deliveryRoutes = routes
 			if err != nil {
-				s.proactivePanel.deliveryError = err.Error()
+				s.proactivePanel.deliveryError = assistantFaultText("proactive.deliveryRoutes", err)
 			}
 		}
 		s.mu.Unlock()
@@ -528,7 +528,7 @@ func (s *Service) StartProactiveMonitor() {
 	monitor := proactive.NewMonitor(context.Background(), service, proactive.GitHubReader{}, s.DeliverProactiveNotice, func(err error) {
 		s.mu.Lock()
 		if err != nil {
-			s.proactivePanel.monitorError = err.Error()
+			s.proactivePanel.monitorError = assistantFaultText("proactive.monitor", err)
 		} else {
 			s.proactivePanel.monitorError = ""
 		}
@@ -623,7 +623,7 @@ func (s *Service) OpenProactiveNotice(notice proactive.Notice) {
 		err := service.ReadNotice(notice.ID)
 		s.mu.Lock()
 		if err != nil {
-			s.proactivePanel.actionError = err.Error()
+			s.proactivePanel.actionError = assistantFaultText("proactive.readNotice", err)
 		}
 		s.mu.Unlock()
 		s.RefreshWhaleSettingsUI()
@@ -712,7 +712,7 @@ func (s *Service) proactiveNoticeMutation(action func(*proactive.Service) error)
 		s.mu.Lock()
 		s.proactivePanel.sourceBusy = false
 		if err != nil {
-			s.proactivePanel.actionError = err.Error()
+			s.proactivePanel.actionError = assistantFaultText("proactive.noticeMutation", err)
 		}
 		s.mu.Unlock()
 		if err == nil {
@@ -738,7 +738,7 @@ func (s *Service) proactiveSourceMutation(action func(*proactive.Service) error,
 		s.mu.Lock()
 		s.proactivePanel.sourceBusy = false
 		if err != nil {
-			s.proactivePanel.sourceError = err.Error()
+			s.proactivePanel.sourceError = assistantFaultText("proactive.sourceMutation", err)
 		} else if clearDraft {
 			s.proactivePanel.sourceRepository = ""
 		}

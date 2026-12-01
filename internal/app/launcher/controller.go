@@ -2,6 +2,7 @@ package launcherctl
 
 import (
 	"context"
+	"log"
 	"strings"
 	"sync"
 
@@ -9,7 +10,16 @@ import (
 	"whaleisle/internal/config"
 	desktopcomponents "whaleisle/internal/desktop/components"
 	"whaleisle/internal/harness"
+	"whaleisle/internal/state"
 )
+
+func launcherFaultText(scope string, err error) string {
+	if err == nil {
+		return ""
+	}
+	log.Printf("[launcher] %s: %v", scope, err)
+	return state.FaultOf(err).SentenceText()
+}
 
 // Drafts captures editable launcher preferences with generation protection so
 // UI frames only write back fields modified on the user gesture.
@@ -386,7 +396,7 @@ func (c *Controller) ObserveBootStatus(prev harness.State, st harness.Status) {
 		if c.triedStart || prev == harness.Starting {
 			c.startFailed = true
 			if st.Err != nil {
-				c.startErr = st.Err.Error()
+				c.startErr = launcherFaultText("boot", st.Err)
 			}
 		}
 	case harness.Stopped:

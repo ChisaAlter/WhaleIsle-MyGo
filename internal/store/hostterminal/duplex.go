@@ -8,6 +8,17 @@ import (
 	"time"
 )
 
+type unconfirmedCommandError struct {
+	kind  string
+	cause error
+}
+
+func (e *unconfirmedCommandError) Error() string {
+	return fmt.Sprintf("Host terminal %s was not confirmed; it will not be replayed: %v", e.kind, e.cause)
+}
+
+func (e *unconfirmedCommandError) Unwrap() error { return e.cause }
+
 type inputCommand struct {
 	Type     string `json:"type"`
 	Sequence int64  `json:"sequence"`
@@ -124,7 +135,7 @@ func (a *Attachment) sendCommand(command inputCommand) (err error) {
 		}
 	}
 	if err != nil {
-		err = fmt.Errorf("Host terminal %s was not confirmed; it will not be replayed: %w", command.Type, err)
+		err = &unconfirmedCommandError{kind: command.Type, cause: err}
 		a.fail(err)
 	}
 	return err

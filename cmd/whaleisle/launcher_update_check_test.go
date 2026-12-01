@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	desktopupdate "whaleisle/internal/desktop/update"
+	appstate "whaleisle/internal/state"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/launcher"
 )
@@ -93,12 +95,15 @@ func TestLauncherUpdateCheckDoesNotHoldInput(t *testing.T) {
 				st := s.launcherController().UpdateProbeState()
 				busy, message, available := st.CheckBusy, st.Message, st.Available
 				if !busy {
-					want := string(desktopupdate.StatusUpToDate)
-					if status != http.StatusOK {
-						want = "HTTP 503"
-					}
-					if !strings.Contains(message, want) || available {
-						t.Fatalf("incorrect result: message=%q available=%v", message, available)
+					if status == http.StatusOK {
+						if !strings.Contains(message, string(desktopupdate.StatusUpToDate)) || available {
+							t.Fatalf("incorrect result: message=%q available=%v", message, available)
+						}
+					} else {
+						want := appstate.FaultOf(errors.New("update feed HTTP 503")).SentenceText()
+						if message != want || strings.Contains(message, "HTTP 503") || available {
+							t.Fatalf("incorrect failure result: message=%q want=%q available=%v", message, want, available)
+						}
 					}
 					break
 				}

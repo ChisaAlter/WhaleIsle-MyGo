@@ -10,6 +10,7 @@ import (
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/store/storelocale"
 	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
@@ -281,14 +282,15 @@ func (s *Service) openCreatedRoom(ep harness.Endpoint, client *dsh.Client, curre
 				}
 			}
 			if item.ID != expected.ID || item.Kind != "room" || item.Hidden || item.SessionID != expected.SessionID || item.WorkspaceID != expected.WorkspaceID {
-				return "", fmt.Errorf("%s", i18n.T(i18n.KeyCmdCreatedRoomIdentityChanged))
+				return "", storelocale.Authored(i18n.T(i18n.KeyCmdCreatedRoomIdentityChanged))
 			}
 			if !live() {
 				return "", fmt.Errorf("created room opening expired before canonical open")
 			}
 			sid, err := rpc.DshbotOpen(ctx, item, catalog.View.Revision, cwd)
 			if err != nil {
-				return "", fmt.Errorf(i18n.T(i18n.KeyCmdCreatedRoomOpenFailed), err)
+				cause := assistantFaultText("room.openCreated", err)
+				return "", storelocale.Authored(fmt.Sprintf(i18n.T(i18n.KeyCmdCreatedRoomOpenFailed), cause))
 			}
 			if !live() {
 				return "", fmt.Errorf("created room opening expired after canonical receipt")
@@ -304,7 +306,7 @@ func (s *Service) openCreatedRoom(ep harness.Endpoint, client *dsh.Client, curre
 			s.pluginBusy = false // this worker exclusively owns the busy flag
 			if valid {
 				if err != nil {
-					s.pluginDetail = label + ": " + err.Error()
+					s.pluginDetail = label + ": " + assistantFaultText("room.openCreated", err)
 				} else {
 					s.pluginDetail = label + ": " + sid
 				}

@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/synctest"
 
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/state"
 )
 
 func onboardingStoreForTest(progress string) *Store {
@@ -29,7 +31,8 @@ func TestOnboardingFailedInitialReadRemainsVisibleAndRetryable(t *testing.T) {
 	o := NewDesktopOnboarding(s)
 	o.Sync(OnboardingAccount{Enabled: true, Status: "credential-stored"})
 	view := o.Snapshot()
-	if !view.Visible || view.Loading || view.Error != "synthetic initial settings failure" || view.Progress.Step != "welcome" {
+	wantErr := state.FaultOf(s.err).SentenceText()
+	if !view.Visible || view.Loading || view.Error != wantErr || strings.Contains(view.Error, "synthetic initial settings failure") || view.Progress.Step != "welcome" {
 		t.Fatalf("initial failure disappeared behind loading/registration: %+v", view)
 	}
 	o.Sync(OnboardingAccount{Enabled: false, Status: "credential-stored"})

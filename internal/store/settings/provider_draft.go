@@ -215,7 +215,7 @@ func (b *NamespaceBinding) saveProviderDraft(ctx context.Context) (api.SettingsN
 		err = validateJSONSecretPaths(ns, ops)
 	}
 	if err != nil {
-		d.err, d.errDetail = err.Error(), ""
+		d.err, d.errDetail = settingsFaultText("providerDraft.validate", err), ""
 		s.unlockPublish()
 		s.fire()
 		return api.SettingsNamespaceView{}, err
@@ -247,12 +247,12 @@ func (b *NamespaceBinding) saveProviderDraft(ctx context.Context) (api.SettingsN
 	}
 	d.busy = false
 	if err != nil {
-		err = &writeRefusal{raw: fmt.Sprintf("%s %s: %v", method, ns.NS, err)}
+		err = newWriteRefusal(method, ns.NS, err)
 	} else if out.Ns != ns.NS || !namespaceWriteLanded(out, patch, ops) {
-		err = &writeRefusal{raw: fmt.Sprintf("%s %s: the receipt reports namespace %q at revision %v without the submitted values", method, ns.NS, out.Ns, out.Revision)}
+		err = newWriteReceiptRefusal(method, ns.NS, out.Ns, out.Revision)
 	}
 	if err != nil {
-		d.err, d.errDetail = err.Error(), writeRefusalDetail(err)
+		d.err, d.errDetail = settingsFaultText("providerDraft.save", err), writeRefusalDetail(err)
 	} else {
 		if current := s.findNamespaceLocked(ns.NS); current != nil {
 			current.Revision = out.Revision

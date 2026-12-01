@@ -3,11 +3,11 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"reflect"
 	"sync"
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/store/storelocale"
 )
 
 // replaceDraftReceipt freezes the user-layer candidate displayed by a replace
@@ -54,7 +54,7 @@ func (s *Store) replaceReceiptErrorLocked(name string, receipt *replaceDraftRece
 		return nil
 	}
 	if !receipt.currentLocked(s, name) {
-		return fmt.Errorf("Settings changed while confirmation was open; review the current section and request replacement again")
+		return storelocale.Authored("Settings changed while confirmation was open; review the current section and request replacement again")
 	}
 	return receipt.err
 }

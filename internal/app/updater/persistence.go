@@ -120,7 +120,7 @@ func (c *Center) EnsureLoaded() {
 	if c.bridge != nil && !hasPref {
 		if err := c.bridge.InitAutoDownloadPref(record.AutoDownload); err != nil {
 			c.mu.Lock()
-			c.releases.Err = lifecycleText("无法迁移自动下载偏好：", "Could not migrate automatic download preference: ") + err.Error()
+			c.releases.Err = lifecycleText("无法迁移自动下载偏好：", "Could not migrate automatic download preference: ") + updaterFaultText("persist.migratePref", err)
 			c.mu.Unlock()
 		}
 	}
@@ -144,7 +144,7 @@ func (c *Center) EnsureLoaded() {
 		c.mu.Unlock()
 		if err := writeNativeUpdateRecord(userDataDir, nextRecord); err != nil {
 			c.mu.Lock()
-			c.releases.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + err.Error()
+			c.releases.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + updaterFaultText("persist.retire", err)
 			c.mu.Unlock()
 		}
 		return
@@ -197,7 +197,7 @@ func (c *Center) Persist() {
 	c.mu.Unlock()
 	if err := writeNativeUpdateRecord(userDataDir, nativeUpdateRecord(r)); err != nil {
 		c.mu.Lock()
-		c.releases.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + err.Error()
+		c.releases.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + updaterFaultText("persist.save", err)
 		c.mu.Unlock()
 	}
 }

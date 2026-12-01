@@ -173,78 +173,83 @@ func nativeHTTPS(raw string) (*url.URL, error) {
 	return u, nil
 }
 
+type authoredValidationError string
+
+func (e authoredValidationError) Error() string        { return string(e) }
+func (e authoredValidationError) AuthoredCopy() string { return string(e) }
+
 // Validate binds version, tag, architecture, installer and Host provenance. A
 // first runtime installation must use the full native NSIS package, not an
 // Electron setup, component binary, source ZIP or unverified portable candidate.
 func (r NativeRelease) Validate(goos, arch string, requireRuntime bool) error {
 	if !nativeTag.MatchString(r.Tag) || strings.TrimSpace(r.Version) == "" || strings.TrimSpace(r.Version) != r.Version {
-		return fmt.Errorf("release is missing a valid tag or version")
+		return authoredValidationError("release is missing a valid tag or version")
 	}
 	if r.Tag != r.Version && r.Tag != "v"+r.Version && r.Tag != "mygo-v"+r.Version {
-		return fmt.Errorf("release tag does not identify its declared version")
+		return authoredValidationError("release tag does not identify its declared version")
 	}
 	if r.Platform != goos || r.Arch != arch || !((r.Platform == "windows" && r.Format == "nsis") || (r.Platform == "darwin" && r.Format == "dmg")) {
-		return fmt.Errorf("no compatible MyGo native installer for %s/%s", goos, arch)
+		return authoredValidationError(fmt.Sprintf("no compatible MyGo native installer for %s/%s", goos, arch))
 	}
 	if r.Arch != "amd64" && r.Arch != "arm64" {
-		return fmt.Errorf("unsupported native installer architecture")
+		return authoredValidationError("unsupported native installer architecture")
 	}
 	hash, err := hex.DecodeString(r.SHA256)
 	if err != nil || len(hash) != 32 || r.Size <= 0 || r.Size > NativeMaxInstallerBytes {
-		return fmt.Errorf("native installer requires SHA-256 and a bounded exact size")
+		return authoredValidationError("native installer requires SHA-256 and a bounded exact size")
 	}
 	if r.PackageKind != "" && r.PackageKind != "full" && r.PackageKind != "delta" {
-		return fmt.Errorf("unsupported native package kind")
+		return authoredValidationError("unsupported native package kind")
 	}
 	if r.PackageID != "" && r.PackageID != r.PackageKey() {
-		return fmt.Errorf("native package identity does not match its target and variant")
+		return authoredValidationError("native package identity does not match its target and variant")
 	}
 	if err := nativeInstallerURL(r.URL, r.Tag, r.Format); err != nil {
-		return err
+		return authoredValidationError(err.Error())
 	}
 	for route, address := range r.DownloadURLs {
 		if route != "github" && route != "cnb" {
-			return fmt.Errorf("unsupported native mirror route")
+			return authoredValidationError("unsupported native mirror route")
 		}
 		if err := nativeInstallerURL(address, r.Tag, r.Format); err != nil {
-			return err
+			return authoredValidationError(err.Error())
 		}
 	}
 	if r.IsDelta() {
 		d := r.Delta
 		if r.Platform != "windows" || d == nil || d.Algorithm != "sha256-range-v1" {
-			return fmt.Errorf("unsupported native delta reconstruction contract")
+			return authoredValidationError("unsupported native delta reconstruction contract")
 		}
 		digest, err := hex.DecodeString(d.BaseSHA256)
 		if err != nil || len(digest) != 32 || d.BaseSize <= 0 || d.BaseSize > NativeMaxInstallerBytes || strings.TrimSpace(d.BaseVersion) == "" || d.BaseVersion != strings.TrimSpace(d.BaseVersion) || d.BaseVersion == r.Version || d.BasePackageID == "" || d.FullPackageID != r.FullPackageKey() {
-			return fmt.Errorf("native delta requires an exact base identity and matching full package")
+			return authoredValidationError("native delta requires an exact base identity and matching full package")
 		}
 		if d.BlockMap.FileSize != r.Size || len(d.BlockMap.Blocks) == 0 || d.DownloadSize < 0 || d.DownloadSize >= r.Size {
-			return fmt.Errorf("native delta must reuse bytes and reconstruct the complete installer")
+			return authoredValidationError("native delta must reuse bytes and reconstruct the complete installer")
 		}
 		var end int64
 		for _, b := range d.BlockMap.Blocks {
 			digest, err := hex.DecodeString(b.SHA256)
 			if err != nil || len(digest) != 32 || b.Offset != end || b.Size <= 0 || b.Size > maxRangeBytes || b.Size > r.Size-end {
-				return fmt.Errorf("native delta block map must cover the installer exactly")
+				return authoredValidationError("native delta block map must cover the installer exactly")
 			}
 			end += b.Size
 		}
 		if end != r.Size {
-			return fmt.Errorf("native delta block map is incomplete")
+			return authoredValidationError("native delta block map is incomplete")
 		}
 	} else if r.Delta != nil {
-		return fmt.Errorf("full package cannot carry a delta recipe")
+		return authoredValidationError("full package cannot carry a delta recipe")
 	}
 	if requireRuntime && !r.RuntimeIncluded {
-		return fmt.Errorf("selected release is shell-only and cannot install the Host runtime")
+		return authoredValidationError("selected release is shell-only and cannot install the Host runtime")
 	}
 	if r.RuntimeIncluded {
 		sourceBuild := (r.HostSourceCommit == NativeHostSourceCommit || r.HostSourceCommit == NativeHostE9SourceCommit) && r.HostReadinessGuard == NativeHostReadinessGuard
 		installedRC2 := r.Platform == "windows" && r.HostSourceCommit == NativeHostRC2SourceCommit && r.HostReadinessGuard == NativeHostRC2ReadinessGuard
 		installedRC4 := r.Platform == "windows" && r.HostSourceCommit == NativeHostRC4SourceCommit && r.HostReadinessGuard == NativeHostRC2ReadinessGuard
 		if !sourceBuild && !installedRC2 && !installedRC4 {
-			return fmt.Errorf("bundled Host does not match this MyGo build's source and readiness guard")
+			return authoredValidationError("bundled Host does not match this MyGo build's source and readiness guard")
 		}
 	}
 	return nil

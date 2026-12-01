@@ -3,11 +3,11 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sync"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/store/storelocale"
 )
 
 const DesktopOnboardingNamespace = "ui-settings-account"
@@ -81,7 +81,7 @@ func (o *DesktopOnboarding) Sync(account OnboardingAccount) {
 	}
 	available, writable, loading, storeError := ns != nil, s.writable, s.loading, ""
 	if s.err != nil {
-		storeError = s.err.Error()
+		storeError = s.errTextLocked()
 	}
 	chatReady := s.findNamespaceLocked("ui-chat") != nil
 	s.unlockPublish()
@@ -228,7 +228,7 @@ func (o *DesktopOnboarding) writeUpdates(client *dsh.Client, generation, operati
 		if err != nil {
 			o.failed = &next
 			o.failedPreferences = false
-			o.view.Error = err.Error()
+			o.view.Error = settingsFaultText("onboarding.update", err)
 		} else {
 			o.failed = nil
 			o.view.Error = ""
@@ -342,7 +342,7 @@ func (o *DesktopOnboarding) start(next OnboardingProgress, preferences, preview 
 		if err != nil {
 			o.failed = &next
 			o.failedPreferences = preferences
-			o.view.Error = err.Error()
+			o.view.Error = settingsFaultText("onboarding.start", err)
 		} else {
 			o.failed = nil
 			o.view.Progress = next
@@ -372,7 +372,7 @@ func (s *Store) writeOnboardingFields(ctx context.Context, client *dsh.Client, g
 	ns := s.findNamespaceLocked(namespace)
 	if s.client != client || s.generation != generation || s.describedClient != client || ns == nil || !s.writable || s.saving || s.loading {
 		s.unlockPublish()
-		return fmt.Errorf("Onboarding settings are unavailable; retry after reconnecting")
+		return storelocale.Authored("Onboarding settings are unavailable; retry after reconnecting")
 	}
 	revision := ns.Revision
 	ops := []json.RawMessage{}
@@ -388,7 +388,7 @@ func (s *Store) writeOnboardingFields(ctx context.Context, client *dsh.Client, g
 	s.mu.Lock()
 	if s.client != client || s.generation != generation {
 		s.unlockPublish()
-		return fmt.Errorf("Onboarding Host changed")
+		return storelocale.Authored("Onboarding Host changed")
 	}
 	s.saving = false
 	if err == nil {
@@ -401,7 +401,7 @@ func (s *Store) writeOnboardingFields(ctx context.Context, client *dsh.Client, g
 			current.SecretPaths = configuredSecretPaths(out.Secrets)
 			s.seedDraftsLocked(*current)
 		} else {
-			err = fmt.Errorf("Onboarding settings are no longer available")
+			err = storelocale.Authored("Onboarding settings are no longer available")
 		}
 	}
 	if err == nil {
@@ -410,14 +410,14 @@ func (s *Store) writeOnboardingFields(ctx context.Context, client *dsh.Client, g
 		for key, value := range values {
 			raw, _ := json.Marshal(value)
 			if !sameJSON(accepted[key], raw) {
-				err = fmt.Errorf("Onboarding settings were not accepted; choices retained for retry")
+				err = storelocale.Authored("Onboarding settings were not accepted; choices retained for retry")
 				break
 			}
 		}
 	}
 	if err != nil {
 		s.err = err
-		s.lastAction = err.Error()
+		s.lastAction = settingsFaultText("onboarding.write", err)
 	}
 	s.unlockPublish()
 	s.fire()

@@ -67,7 +67,7 @@ func (s *Store) SnapshotDeepSeekTools() DeepSeekToolsView {
 		FilterMarkdown *bool  `json:"filterMarkdown"`
 	}
 	if err := json.Unmarshal(ns.Value, &stored); err != nil {
-		v.Err = err.Error()
+		v.Err = settingsFaultText("deepseekTools.decode", err)
 		v.Writable = false
 		return v
 	}
@@ -137,7 +137,7 @@ func (s *Store) RefreshDeepSeekKey(ctx context.Context, ref string) {
 		s.deepSeekKeyLoading = false
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
-				s.deepSeekKeyErr = err.Error()
+				s.deepSeekKeyErr = settingsFaultText("deepseekKey.describe", err)
 			}
 		} else {
 			value := described[ref]
@@ -164,7 +164,7 @@ func (s *Store) SaveDeepSeekKey(ctx context.Context, ref, value string) {
 	if err := SetCredential(ctx, client, ref, value); err != nil {
 		s.mu.Lock()
 		if generation == s.generation {
-			s.deepSeekKeyErr = err.Error()
+			s.deepSeekKeyErr = settingsFaultText("deepseekKey.save", err)
 		}
 		s.unlockPublish()
 		s.fire()

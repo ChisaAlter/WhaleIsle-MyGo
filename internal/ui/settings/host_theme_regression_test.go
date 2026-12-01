@@ -102,11 +102,11 @@ func TestHostThemeAsyncReceiptsPreserveDraftAndRetry(t *testing.T) {
 		close(gate)
 		synctest.Wait()
 		failed := binding.Snapshot()
-		if failed.Pending || failed.Error == "" || !strings.Contains(failed.Error, "synthetic appearance conflict") {
-			t.Fatalf("failure lost across describe refresh: %+v", failed)
+		if failed.Pending || failed.Error == "" || strings.Contains(failed.Error, "synthetic appearance conflict") || strings.Contains(failed.Error, "fixture.invalid") {
+			t.Fatalf("failure lost across describe refresh or leaked raw error: %+v", failed)
 		}
 		e.AcceptHost(failed.Preferences, false, failed.Error)
-		if e.Saved.Chat.Size != 14 || e.Draft.Chat.Size != 16 || !strings.Contains(e.Status, "conflict") {
+		if e.Saved.Chat.Size != 14 || e.Draft.Chat.Size != 16 || e.Status != failed.Error {
 			t.Fatalf("failed draft erased: saved=%+v draft=%+v status=%s", e.Saved, e.Draft, e.Status)
 		}
 		fail = false

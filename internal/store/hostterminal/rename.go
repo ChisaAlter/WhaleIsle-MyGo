@@ -2,10 +2,13 @@ package hostterminal
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf16"
+
+	"whaleisle/internal/state"
 )
 
 // RenameView is an identity-owned editor; a failed or uncertain RPC leaves the
@@ -127,7 +130,8 @@ func (s *Store) SaveRename(owner uint64, session, id string) {
 		}
 		e.rename.view.Saving = false
 		if err != nil {
-			e.rename.view.Error = "Rename was not confirmed; the name draft is preserved. " + err.Error()
+			log.Printf("[hostterminal] rename: %v", err)
+			e.rename.view.Error = "Rename was not confirmed; the name draft is preserved. " + state.FaultOf(err).SentenceText()
 		} else {
 			e.info.Title = title
 			e.metadataRevision++

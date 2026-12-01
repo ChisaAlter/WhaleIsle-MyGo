@@ -34,7 +34,7 @@ func loadPermissionDefaults(ctx context.Context, client *dsh.Client, describe ap
 		}
 		var catalog api.PermissionCatalog
 		if err := client.Call(ctx, "permissionPresets/catalog", map[string]any{}, &catalog); err != nil {
-			return PermissionDefaults{Err: err.Error()}
+			return PermissionDefaults{Err: settingsFaultText("permissionDefaults.load", err)}
 		}
 		result := PermissionDefaults{Loaded: true, DefaultPreset: catalog.DefaultPreset}
 		for _, option := range catalog.DefaultOptions {

@@ -83,7 +83,7 @@ func (c *Controller) StartupDiagnostics(fresh bool, supID string, notify func())
 	if st.State == harness.Failed && env.HasSupervisor {
 		logs = env.StartLogs
 		if st.Err != nil {
-			reason = st.Err.Error()
+			reason = startuprec.ErrorReason(st.Err)
 		}
 	} else if cfg != nil && cfg.PluginRecoveryEvidence().SkipUserPlugins {
 		rec := cfg.PluginRecoveryEvidence()
@@ -134,7 +134,7 @@ func (c *Controller) ChangeStartupPlugins(receipt string, names []string, enable
 		return
 	}
 	if err := importer.CheckImportReady(paths.DshHome()); err != nil {
-		c.StartupRepairNote(startuprec.RedactLine(err.Error()))
+		c.StartupRepairNote(launcherFaultText("startup.importReady", err))
 		return
 	}
 
@@ -228,7 +228,7 @@ func (c *Controller) ChangeStartupPlugins(receipt string, names []string, enable
 				message += " " + i18n.T(i18n.KeyCmdApplied) + strings.Join(applied, ", ")
 			}
 			if actionErr != nil {
-				message += " " + startuprec.RedactLine(actionErr.Error())
+				message += " " + launcherFaultText("startup.pluginRepair", actionErr)
 			}
 			c.StartupRepairNote(message)
 			return

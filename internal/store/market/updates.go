@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	desktopmarket "whaleisle/internal/desktop/market"
+	"whaleisle/internal/store/storelocale"
 )
 
 type versionService interface {
@@ -191,7 +192,7 @@ func (s *Store) CaptureUpdateTarget(id string) (InstallTarget, error) {
 }
 func (s *Store) validateUpdateLocked(t InstallTarget) error {
 	if !s.updatesCurrentLocked() || s.updates.Loading || s.updates.Err != "" || t.UpdateCheck != s.updates.request || t.Inventory != s.inventoryL.Generation() || time.Since(s.updates.CheckedAt) > 30*time.Minute {
-		return errors.New("Update check expired; check again")
+		return storelocale.Authored("Update check expired; check again")
 	}
 	for _, u := range s.updates.Rows {
 		if u.ID == t.ID && u.Available && u.Current == t.CurrentVersion && u.Latest == t.UpdateVersion && t.Spec == u.Spec {
@@ -202,5 +203,5 @@ func (s *Store) validateUpdateLocked(t InstallTarget) error {
 			}
 		}
 	}
-	return errors.New("Update target changed; check again")
+	return storelocale.Authored("Update target changed; check again")
 }

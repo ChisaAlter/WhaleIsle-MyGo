@@ -61,7 +61,7 @@ func (c *Coordinator) RunBatchUpdates(targets []marketstore.InstallTarget) {
 			return
 		}
 		if err := c.store.ValidateTarget(target); err != nil {
-			c.installMsg = err.Error()
+			c.installMsg = marketFaultText("batch.validate", err)
 			c.unlockPublish()
 			return
 		}

@@ -6,6 +6,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"whaleisle/internal/store/storelocale"
 )
 
 // ServedDraftError mirrors the dedicated cards' validation before any write.
@@ -41,7 +43,7 @@ func validateServedDraft(namespace string, drafts map[string]string, dirty, rese
 		}
 		n, err := strconv.ParseFloat(text, 64)
 		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < minimum || math.Signbit(n) && n == 0 || n > 9007199254740991 || namespace == "web-deepseek-api" && n > 50 {
-			return fmt.Errorf("%s: enter a whole number in the supported range", key)
+			return storelocale.Authored(fmt.Sprintf("%s: enter a whole number in the supported range", key))
 		}
 	}
 	if namespace == "subagent-model-selection-settings" && drafts["enabled"] == "true" {
@@ -50,7 +52,7 @@ func validateServedDraft(namespace string, drafts map[string]string, dirty, rese
 			Model    string `json:"model"`
 		}
 		if json.Unmarshal([]byte(drafts["allowedModels"]), &routes) != nil || len(routes) == 0 {
-			return fmt.Errorf("Select at least one subagent model before saving")
+			return storelocale.Authored("Select at least one subagent model before saving")
 		}
 	}
 	return nil

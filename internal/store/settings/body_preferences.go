@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/store/storelocale"
 )
 
 // PatchDescribedField updates one row without changing the active namespace or
@@ -49,7 +50,7 @@ func (s *Store) patchDescribedFieldsOwned(ctx context.Context, namespace string,
 		return
 	}
 	if err := validateCustomInstructions(namespace, values); err != nil {
-		s.err, s.lastAction = err, err.Error()
+		s.err, s.lastAction = err, settingsFaultText("patch.customInstructions", err)
 		s.unlockPublish()
 		s.fire()
 		return
@@ -70,11 +71,11 @@ func (s *Store) patchDescribedFieldsOwned(ctx context.Context, namespace string,
 		}
 		raw, err := PatchValue(field.Kind, value)
 		if err == nil && field.Kind == FieldEnum && !slices.Contains(field.EnumOptions, value) {
-			err = fmt.Errorf("unsupported value for %s", key)
+			err = storelocale.Authored(fmt.Sprintf("unsupported value for %s", key))
 		}
 		if err != nil {
 			s.err = err
-			s.lastAction = err.Error()
+			s.lastAction = settingsFaultText("patch.value", err)
 			s.unlockPublish()
 			s.fire()
 			return

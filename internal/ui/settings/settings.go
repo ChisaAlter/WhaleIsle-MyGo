@@ -581,7 +581,7 @@ func bodySettingsAccessMemo(k *memoKey, a *BodySettingsAccess) {
 	k.u(pendingXor)
 	var errXor uint64
 	for fieldKey, errText := range s.PreferenceErrors {
-		errXor ^= newMemoKey(2).s(fieldKey, errText).sum()
+		errXor ^= newMemoKey(2).s(fieldKey, errText, s.PreferenceErrorDetails[fieldKey]).sum()
 	}
 	k.u(errXor)
 	k.b(s.PermissionDefaults.Loaded).s(s.PermissionDefaults.DefaultPreset, s.PermissionDefaults.Err).u(uint64(len(s.PermissionDefaults.Options)))

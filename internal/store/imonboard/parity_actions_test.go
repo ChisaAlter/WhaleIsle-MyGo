@@ -12,8 +12,11 @@ import (
 )
 
 func TestParityProvisionErrorAndTargetedRefresh(t *testing.T) {
-	if message := publicOperationError(fmt.Errorf("TOKEN_REFUSED credential=fixture-secret"), map[string]any{"appSecret": "fixture-secret"}); !strings.Contains(message, "TOKEN_REFUSED") || strings.Contains(message, "fixture-secret") {
+	if message := publicOperationError(&pluginrpc.RPCError{Code: "TOKEN_REFUSED", Message: "credential=fixture-secret"}, map[string]any{"appSecret": "fixture-secret"}); !strings.Contains(message, "TOKEN_REFUSED") || strings.Contains(message, "fixture-secret") {
 		t.Fatal("public platform reason lost or credential echoed", message)
+	}
+	if message := publicOperationError(fmt.Errorf("dial tcp 10.0.0.1:443: connection refused"), map[string]any{}); strings.Contains(message, "dial tcp") || strings.Contains(message, "10.0.0.1") || message == "" {
+		t.Fatal("raw transport error leaked or produced empty copy", message)
 	}
 	failed := decodeProvision(json.RawMessage(`{"attemptId":"a","status":"failed","error":{"code":"denied","message":"admin denied"}}`), Provision{})
 	if failed.Error.Code != "denied" || failed.Error.Message != "admin denied" {

@@ -3,10 +3,10 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/store/storelocale"
 )
 
 type instructionsWrite struct {
@@ -92,13 +92,13 @@ func (s *Store) flushQueuedInstructions() {
 			current.User = append(json.RawMessage(nil), out.User...)
 			s.seedDraftsLocked(*current)
 			if !namespaceWriteLanded(out, nil, ops) {
-				err = fmt.Errorf("Custom instructions were not accepted")
+				err = storelocale.Authored("Custom instructions were not accepted")
 			}
 		} else if err == nil {
-			err = fmt.Errorf("Custom instructions settings are no longer available")
+			err = storelocale.Authored("Custom instructions settings are no longer available")
 		}
 		if err != nil {
-			s.err, s.lastAction = err, err.Error()
+			s.err, s.lastAction = err, settingsFaultText("instructions.save", err)
 		} else {
 			s.err, s.lastAction = nil, "custom instructions saved"
 		}
