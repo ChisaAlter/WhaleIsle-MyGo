@@ -258,11 +258,17 @@ func workspaceDockTabStrip(c *ui.Context, m Model) {
 					}
 					if tab == n {
 						chip.Background(frameInsetBg(t))
+						if !tab.tabRevealedActive {
+							chip.ScrollIntoView()
+							tab.tabRevealedActive = true
+						}
+					} else {
+						tab.tabRevealedActive = false
 					}
 					chipHovered := chip.Hovered()
 					chip.Children(func() {
 						if !editing || !termui.HostTitleEditor(c, terminal, sid) {
-							ui.Text(c, title).SingleLine().MinWidth(0).Grow(1).FontSize(theme.InterfaceSize(12))
+							ui.Text(c, title).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).FontSize(theme.InterfaceSize(12))
 						}
 						// Keep the 16x16 close slot permanently mounted for closeable tabs
 						// and toggle opacity only, so hovering an inactive tab never shifts

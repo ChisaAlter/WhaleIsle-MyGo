@@ -219,7 +219,11 @@ func assistantMessageActions(c *ui.Context, m Model, target assistantActionTarge
 			}
 		}
 		if target.endSeq > 0 {
-			TurnUsageView(c, m, session.Message{Seq: target.endSeq}, muted)
+			usageSeat := ui.Box(c.Key("usage-reveal"))
+			if !revealed {
+				usageSeat.Opacity(0)
+			}
+			usageSeat.Children(func() { TurnUsageView(c, m, session.Message{Seq: target.endSeq}, muted) })
 		}
 		if msg.EventTime > 0 {
 			stamp := ui.Text(c, formatMessageClock(msg.EventTime, c.Now())).FontSize(theme.CurrentPreferences().Chat.Size-2).FixedLineHeight(theme.CurrentPreferences().Chat.Size+10).Margin(0, 0, 0, design.Sp(2)).TextColor(muted)

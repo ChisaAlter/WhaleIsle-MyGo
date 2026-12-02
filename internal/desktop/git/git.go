@@ -71,6 +71,29 @@ func combinedReadExecRunner(ctx context.Context, dir, name string, args ...strin
 	return observedCombinedOutput(ctx, cmd)
 }
 
+// stdoutReadExecRunner captures stdout cleanly without folding git stderr
+// warnings (such as CRLF notices) into diff patches or porcelain streams.
+// When the child fails, any stderr output is preserved in the returned error.
+func stdoutReadExecRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	cmd := gitCommand(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil && stderr.Len() > 0 {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return stdout.Bytes(), errors.New(err.Error() + ": " + msg)
+		}
+	}
+	return stdout.Bytes(), err
+}
+
 func cleanWorkspaceRoot(workspaceRoot string) string {
 	root := strings.TrimSpace(workspaceRoot)
 	if root == "" {

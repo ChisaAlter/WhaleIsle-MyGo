@@ -77,16 +77,20 @@ func paintDocumentViewerButton(c *ui.Context, m Model) {
 }
 
 // Preparing the selected viewer is independent of whether its chooser is shown.
-// Compact headers must retain the original lazy surface ownership/lifetime.
+// Route A prohibits keeping resident WebView2 instances for native workspace
+// text, markdown, HTML source, image, delimited or workbook files; explicit
+// viewer choices still mount on demand and close cleanly on return to native.
 func prepareDocumentViewer(m Model) {
 	tab := selectedTab(m)
 	if tab == nil || tab.deliverySource != nil || m.OpenDocumentViewer == nil {
 		return
 	}
-	if desktopDelimitedDefault(tab) {
+	if desktopDelimitedDefault(tab) || (tab.document.choice == 0 && (desktopFileToolbar(m, tab.Path) || isTablePreviewPath(tab.Path))) {
 		tab.document.enabled = false
 		if tab.document.surface != nil {
-			tab.document.surface.SetVisible(false)
+			choice := tab.document.choice
+			tab.closeDocumentSurface()
+			tab.document.choice = choice
 		}
 		return
 	}
@@ -113,11 +117,8 @@ func paintDocumentViewerChoices(c *ui.Context, m Model, tab *FileTab) {
 	}
 	if coss.Button(c, title, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: tab.Editing}).Clicked() {
 		if tab.document.enabled {
+			tab.closeDocumentSurface()
 			tab.document.choice = 1
-			tab.document.enabled = false
-			if tab.document.surface != nil {
-				tab.document.surface.SetVisible(false)
-			}
 			return
 		}
 		if tab.document.surface == nil || !tab.document.surface.Alive() {
@@ -136,6 +137,9 @@ func paintDocumentViewerChoices(c *ui.Context, m Model, tab *FileTab) {
 	if tab.document.choice != 0 && coss.Button(c, label("自动选择", "Auto viewer"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Clicked() {
 		tab.document.choice = 0
 		tab.document.enabled = tabDocumentSurfaceEnabled(tab)
+		if !tab.document.enabled && tab.document.surface != nil {
+			tab.closeDocumentSurface()
+		}
 	}
 
 }

@@ -65,13 +65,15 @@ func petWhaleSection(c *ui.Context, colors theme.Colors, a *PetSettingsAccess, f
 			i18n.T(i18n.KeySettingsWhaleIdentityHint), fg, muted, func() {
 				ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 					var name, title ui.Element
-					ui.Box(c).Width(180).Shrink(0).Children(func() {
+					ui.Column(c).Width(180).Shrink(0).Gap(design.Sp(1)).Children(func() {
+						ui.Text(c, providerCopy("助理名字", "Assistant name")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 						name = kInput(c, &st.Name, coss.InputOptions{
 							Label:       i18n.T(i18n.KeySettingsWhaleName),
 							Placeholder: i18n.T(i18n.KeySettingsWhaleNamePlaceholder),
 						})
 					})
-					ui.Box(c).Width(180).Shrink(0).Children(func() {
+					ui.Column(c).Width(180).Shrink(0).Gap(design.Sp(1)).Children(func() {
+						ui.Text(c, providerCopy("对你的称呼", "How she calls you")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 						title = kInput(c, &st.Title, coss.InputOptions{
 							Label:       i18n.T(i18n.KeySettingsWhaleTitle),
 							Placeholder: i18n.T(i18n.KeySettingsWhaleTitlePlaceholder),

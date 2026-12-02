@@ -371,6 +371,13 @@ func (s *Store) selectSessionLocked(sessionID string) {
 	s.historyReady = false
 	s.historyLoading = sessionID != ""
 	s.messages = nil
+	s.durableHasEdits = false
+	s.durableTimedCache = nil
+	s.durableUnmappedCompactions = nil
+	s.durableStepIndices = nil
+	s.durableCacheValid = false
+	s.msgProjCache = nil
+	s.workflowRunsCache = nil
 	s.markHistoryDirtyLocked()
 	s.resetPlanBoardLocked()
 	s.historyThroughSeq = 0

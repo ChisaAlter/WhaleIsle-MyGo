@@ -40,3 +40,28 @@ func TestTrajectoryRequestRowsAndCompleteEventsCopy(t *testing.T) {
 		t.Fatal("request lifecycle tab unreachable")
 	}
 }
+
+func TestTrajectoryHistoryMessagesReadsSplitDurableAndStreamingSlices(t *testing.T) {
+	snapshot := session.ViewState{
+		DurableTrajectoryMessages: []session.Message{
+			{ID: "u1", Role: "user", Kind: session.MessageKindText, Seq: 1, Body: "Build PulseBoard"},
+		},
+		StreamingTrajectoryTail: []session.Message{
+			{ID: "a1", Role: "assistant", Kind: session.MessageKindText, Seq: 2, Body: "Creating HTTP server"},
+		},
+	}
+	got := trajectoryHistoryMessages(snapshot)
+	if len(got) != 2 || got[0].ID != "u1" || got[1].ID != "a1" {
+		t.Fatalf("trajectoryHistoryMessages = %+v, want [u1 a1]", got)
+	}
+	selected, tab, query := "", "overview", ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		TrajectoryView(c, TrajectoryModel{Snapshot: snapshot, SelectedID: &selected, DetailTab: &tab, SearchQuery: &query})
+	}, 900, 600)
+	if tt.HasText("无内容") || tt.HasText("Nothing here") {
+		t.Fatalf("split-mode trajectory unexpectedly rendered empty state: %q", tt.Texts())
+	}
+	if !tt.HasText("Build PulseBoard") {
+		t.Fatalf("split-mode trajectory missing durable prompt: %q", tt.Texts())
+	}
+}

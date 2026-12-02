@@ -162,4 +162,15 @@ func TestMarketCapabilityFilterDefaultOnWebUIOnlyGuidanceDetailsAndInstalledBadg
 	if !installedTester.HasText("MCP server (Native)") || !installedTester.HasText("Web UI only") || !installedTester.HasText("compatibility workbench") {
 		t.Fatalf("installed rows missing capability badges or web-ui-only guidance: %v", installedTester.Texts())
 	}
+
+	// Filtered category counts and singular "1 plugin" reflect NativeCompatibleOnly=true.
+	tt.Frame()
+	if !tt.HasText("All 1") || !tt.HasText("Tools 1") || !tt.HasText("1 plugin") {
+		t.Fatalf("native-only counts or singular label wrong: %v", tt.Texts())
+	}
+	s.SetNativeCompatibleOnly(false)
+	tt.Frame()
+	if !tt.HasText("All 2") || !tt.HasText("Tools 2") || !tt.HasText("2 plugins") {
+		t.Fatalf("all-plugins category counts wrong: %v", tt.Texts())
+	}
 }

@@ -26,7 +26,7 @@ func TestArchiveUndoRowDispatch(t *testing.T) {
 		v := map[string]any{}
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/workspace/archiveSession"):
-			v["archivedSessionIds"] = []string{"a"}
+			v["archivedSessionIds"] = []string{"a", "session-6457deadbeef"}
 		case strings.HasSuffix(r.URL.Path, "/workspace/unarchiveSession"):
 			restores.Add(1)
 			v["archivedSessionIds"] = []string{}
@@ -61,5 +61,29 @@ func TestArchiveUndoRowDispatch(t *testing.T) {
 	}
 	if restores.Load() != 1 {
 		t.Fatal("undo button did not call real restore")
+	}
+
+	// Untiled/UUID session archive omits raw session-<uuid> from notice & UI.
+	s.ArchiveSession(context.Background(), "session-6457deadbeef")
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && (s.ArchiveUndoNotice() == nil || s.ArchiveUndoNotice().SessionID != "session-6457deadbeef") {
+		time.Sleep(time.Millisecond)
+	}
+	notice := s.ArchiveUndoNotice()
+	if notice == nil || notice.Title != "" {
+		t.Fatalf("archive notice leaked raw ID as title: %+v", notice)
+	}
+	tt = ui.NewTester(func(c *ui.Context) {
+		archiveUndoRow(c, Model{ArchiveUndo: notice, OnUndoArchive: s.UndoArchive})
+	}, 600, 120)
+	if tt.HasText("session-6457deadbeef") {
+		t.Fatalf("archive undo row showed raw session ID: %v", tt.Texts())
+	}
+
+	ttWhale := ui.NewTester(func(c *ui.Context) {
+		archiveUndoRow(c, Model{ArchiveUndo: &session.ArchiveUndoNotice{SessionID: "session-whale-1234", Title: "session-whale-1234", Expires: time.Now().Add(time.Minute)}})
+	}, 600, 120)
+	if ttWhale.HasText("session-whale-1234") || !ttWhale.HasText("Whale assistant") {
+		t.Fatalf("whale archive undo did not normalize title: %v", ttWhale.Texts())
 	}
 }

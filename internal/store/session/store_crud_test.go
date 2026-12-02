@@ -388,3 +388,69 @@ func TestArchiveSessionRefreshesList(t *testing.T) {
 		t.Fatalf("selected = %q", st.Snapshot().SelectedID)
 	}
 }
+
+func TestArchiveSessionRefreshDoesNotReselectArchivedSession(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		listIDs   []string
+		wantAfter string
+	}{
+		{name: "picks-other-unarchived-root", listIDs: []string{"s2", "s1"}, wantAfter: "s1"},
+		{name: "stays-empty-when-all-archived", listIDs: []string{"s2"}, wantAfter: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var listHits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/workspace/archiveSession"):
+					rpcOK(w, body["rpcId"], map[string]any{"archivedSessionIds": []string{"s2"}})
+				case strings.HasSuffix(r.URL.Path, "/session/list"):
+					items := make([]map[string]any, 0, len(tc.listIDs))
+					for _, id := range tc.listIDs {
+						items = append(items, map[string]any{"sessionId": id, "title": "Session " + id})
+					}
+					listHits.Add(1)
+					rpcOK(w, body["rpcId"], map[string]any{"items": items})
+				default:
+					rpcOK(w, body["rpcId"], map[string]any{})
+				}
+			}))
+			defer srv.Close()
+
+			client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}
+			st := New()
+			st.mu.Lock()
+			st.items = []Item{{SessionID: "s1", Title: "Session s1"}, {SessionID: "s2", Title: "Session s2"}}
+			st.selectedID = "s2"
+			st.mu.Unlock()
+
+			done := make(chan struct{})
+			st.Attach(client, func() {
+				if st.Snapshot().LastAction == "session archived" && listHits.Load() > 0 {
+					select {
+					case <-done:
+					default:
+						close(done)
+					}
+				}
+			})
+			st.ArchiveSession(context.Background(), "s2")
+			wait(t, done)
+			// Allow runRefreshList unlock/fire to publish the refreshed selection.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			for ctx.Err() == nil {
+				snap := st.Snapshot()
+				if snap.SelectedID == tc.wantAfter && !snap.ListLoading {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if got := st.Snapshot().SelectedID; got != tc.wantAfter {
+				t.Fatalf("after archive refresh SelectedID = %q, want %q", got, tc.wantAfter)
+			}
+		})
+	}
+}

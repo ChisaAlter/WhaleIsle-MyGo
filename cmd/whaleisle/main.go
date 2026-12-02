@@ -1227,6 +1227,9 @@ func (s *mainState) ensureTerminalLocked(workspaceRoot string, systemDark bool) 
 	}
 	s.flushTerminalResizeLocked()
 	s.terminalPanel = s.terminalSessions.Get(root, systemDark)
+	if s.terminalPanel != nil && s.terminalPanel.Err != nil {
+		log.Printf("[terminal] open workspace=%q failed: %v", root, s.terminalPanel.Err)
+	}
 }
 
 func (s *mainState) setFilesPaneOpen(open bool) {

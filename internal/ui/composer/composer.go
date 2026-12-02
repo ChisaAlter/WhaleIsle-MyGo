@@ -722,6 +722,12 @@ func buildSuggestItemsWithQuote(m Model, kind SuggestKind, query string, quoted 
 			}
 		}
 		out := append([]suggestItem(nil), roomCandidates...)
+		titleCounts := make(map[string]int, len(candidates))
+		for _, candidate := range candidates {
+			if candidate.Kind == "session" && !quoted && candidate.Mention != "" {
+				titleCounts[normalizeSessionMentionLabel(candidate)]++
+			}
+		}
 		for _, candidate := range candidates {
 			label, sub, insert := candidate.Label, candidate.Kind, candidate.Mention
 			drill := ""
@@ -729,11 +735,15 @@ func buildSuggestItemsWithQuote(m Model, kind SuggestKind, query string, quoted 
 				if quoted || insert == "" {
 					continue
 				}
+				label = normalizeSessionMentionLabel(candidate)
+				sub = composerText("会话", "Session")
 				if candidate.Cwd != "" && !candidate.SameWorkspace {
-					sub += " · " + candidate.Cwd
+					if ws := cleanWorkspaceMentionName(candidate.Cwd); ws != "" {
+						sub += " · " + ws
+					}
 				}
-				// An opaque identity distinguishes equally titled sessions even within one workspace.
-				if candidate.SessionID != "" {
+				// Disambiguate equally titled sessions without leaking raw session IDs on unique rows.
+				if titleCounts[label] > 1 && candidate.SessionID != "" {
 					sub += " · " + candidate.SessionID
 				}
 				insert += " "
@@ -763,6 +773,34 @@ func buildSuggestItemsWithQuote(m Model, kind SuggestKind, query string, quoted 
 	default:
 		return nil
 	}
+}
+
+func normalizeSessionMentionLabel(candidate session.ReferenceCandidate) string {
+	label := strings.TrimSpace(candidate.Label)
+	if label == "" || label == candidate.SessionID || strings.HasPrefix(label, "session-") {
+		if strings.HasPrefix(candidate.SessionID, "session-whale-") {
+			return composerText("鲸鱼娘", "Whale assistant")
+		}
+		return composerText("新会话", "New session")
+	}
+	return label
+}
+
+func cleanWorkspaceMentionName(cwd string) string {
+	cleaned := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(cwd), `\`, `/`), "/")
+	if cleaned == "" {
+		return ""
+	}
+	base := cleaned
+	if idx := strings.LastIndex(cleaned, "/"); idx >= 0 {
+		base = cleaned[idx+1:]
+	}
+	lower := strings.ToLower(base)
+	switch {
+	case base == "", base == ".", lower == "dsh-home", lower == "no-workspace", lower == "tmp", lower == "temp", strings.HasPrefix(lower, "ud-"):
+		return ""
+	}
+	return base
 }
 
 type draftLink struct {

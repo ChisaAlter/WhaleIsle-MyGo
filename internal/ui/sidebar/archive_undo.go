@@ -1,6 +1,8 @@
 package sidebar
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -29,7 +31,14 @@ func archiveUndoRow(c *ui.Context, m Model) {
 	}
 	t := tok(c)
 	ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Padding(design.Sp(1), design.Sp(3), 0, design.Sp(3)).Children(func() {
-		ui.Text(c, title+" · "+notice.Title).FontSize(fs(12)).TextColor(t.MutedForeground).Grow(1).MinWidth(0).SingleLine()
+		summary := title
+		sessionTitle := strings.TrimSpace(notice.Title)
+		if sessionTitle != "" && sessionTitle != notice.SessionID && !strings.HasPrefix(sessionTitle, "session-") {
+			summary += " · " + sessionTitle
+		} else if strings.HasPrefix(notice.SessionID, "session-whale-") {
+			summary += " · " + workspaceText("鲸鱼娘", "Whale assistant")
+		}
+		ui.Text(c, summary).FontSize(fs(12)).TextColor(t.MutedForeground).Grow(1).MinWidth(0).SingleLine()
 		label := workspaceText("撤销归档", "Undo archive")
 		if coss.Button(c, label, coss.ButtonOptions{
 			Variant: coss.ButtonOutline,

@@ -530,6 +530,24 @@ func (rt *engine) runFrame() {
 	root := rt.c.root
 	layoutTree(root, appW, h)
 	rt.commit(root, w, h)
+	hoverLayoutFrame := false
+	if rt.pointerIn && rt.pressed == nil && rt.scrollDrag.st == nil && rt.menu.overlay == nil {
+		chain := rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
+		if !slices.Equal(chain, rt.hover) {
+			old := rt.hover
+			wasShown := rt.tips.shown
+			tipHoveredGone := rt.tips.hover != 0 && !slices.Contains(chain, rt.tips.hover)
+			rt.hover = chain
+			rt.memoHover(old, chain)
+			rt.updateCursor()
+			rt.chain = old[:0]
+			if hoverLeftNeedsFrame(rt, old, rt.hover) || wasShown != 0 || tipHoveredGone {
+				hoverLayoutFrame = true
+			}
+		} else {
+			rt.chain = chain[:0]
+		}
+	}
 	if requested := rt.dialogCloseRequest; requested != 0 {
 		if owner := rt.states[requested]; owner == nil || owner.dialogBaseFrame != rt.frame {
 			rt.dialogCloseRequest = 0
@@ -573,6 +591,11 @@ func (rt *engine) runFrame() {
 	}
 	rt.announcements = rt.announcements[:0]
 	rt.next()
+	if hoverLayoutFrame && !rt.host.occluded() {
+		rt.redraw = false
+		rt.fastScroll = false
+		rt.host.requestFrame()
+	}
 	rt.armTimer()
 	rt.showMenu()
 	rt.snapshotExits()

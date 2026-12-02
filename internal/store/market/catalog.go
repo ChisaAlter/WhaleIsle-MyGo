@@ -156,6 +156,10 @@ func (s *Store) DiscoveryVersion() *state.Version[Discovery] {
 func (s *Store) buildDiscoveryLocked() Discovery {
 	d := &s.discovery
 	out := Discovery{Catalog: d.catalog, Query: d.query, Category: d.category, Tab: d.tab, Sort: d.sort, Period: d.period, SelectedID: d.selected, Err: d.err, DetailsErr: d.detailsErr, Loading: d.loading, DetailsLoading: d.detailsLoading, NativeCompatibleOnly: d.nativeCompatibleOnly, Details: d.details, Revision: d.revision, RuntimeReady: s.client != nil, Page: d.page}
+	categories := make([]desktopmarket.Category, len(d.catalog.Categories))
+	copy(categories, d.catalog.Categories)
+	categoryCounts := make(map[string]int, len(categories))
+	filteredTotal := 0
 	q := strings.ToLower(strings.TrimSpace(d.query))
 	for i := range d.catalog.Items {
 		item := d.catalog.Items[i]
@@ -165,10 +169,12 @@ func (s *Store) buildDiscoveryLocked() Discovery {
 		if d.tab == "favorites" && !s.personal.data.Favorites[item.ID] {
 			continue
 		}
-		if d.category != "all" && d.category != "" && item.Category != d.category {
+		if d.nativeCompatibleOnly && !item.AllowsNativeMode() {
 			continue
 		}
-		if d.nativeCompatibleOnly && !item.AllowsNativeMode() {
+		categoryCounts[item.Category]++
+		filteredTotal++
+		if d.category != "all" && d.category != "" && item.Category != d.category {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(item.ID+" "+item.Description+" "+item.PackageName), q) {
@@ -176,6 +182,14 @@ func (s *Store) buildDiscoveryLocked() Discovery {
 		}
 		out.Rows = append(out.Rows, item)
 	}
+	for i := range categories {
+		if categories[i].ID == "all" || categories[i].ID == "" {
+			categories[i].Count = filteredTotal
+		} else {
+			categories[i].Count = categoryCounts[categories[i].ID]
+		}
+	}
+	out.Catalog.Categories = categories
 	now := time.Now
 	if s.now != nil {
 		now = s.now

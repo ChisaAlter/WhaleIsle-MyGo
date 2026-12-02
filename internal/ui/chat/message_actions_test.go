@@ -346,3 +346,50 @@ func TestMessageEditStatusAndCopyParity(t *testing.T) {
 		t.Fatalf("stale status zh = %q", got)
 	}
 }
+
+func TestHistoricalAssistantActionsHideTurnUsageUntilHoverZeroReflow(t *testing.T) {
+	messages := []session.Message{
+		{ID: "u1", Role: "user", Kind: session.MessageKindText, Seq: 1, Body: "Turn 1"},
+		{ID: "a1", SourceMessageID: "a1", Role: "assistant", Kind: session.MessageKindText, Seq: 2, Body: "Older reply"},
+		{ID: "end1", Role: "status", Kind: session.MessageKindText, EventType: "turn/end", Seq: 3},
+		{ID: "u2", Role: "user", Kind: session.MessageKindText, Seq: 4, Body: "Turn 2"},
+		{ID: "a2", SourceMessageID: "a2", Role: "assistant", Kind: session.MessageKindText, Seq: 5, Body: "Latest reply"},
+		{ID: "end2", Role: "status", Kind: session.MessageKindText, EventType: "turn/end", Seq: 6},
+	}
+	m := Model{
+		Snapshot: session.ViewState{
+			Messages:    messages,
+			ClientReady: true,
+			TurnUsage: map[float64]session.TurnUsage{
+				3: {Total: 2400000},
+				6: {Total: 1200},
+			},
+		},
+		FeedbackStore: session.New(),
+		OnForkTurn:    func(float64) {},
+	}
+	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 800, 600)
+	usageRects := tt.FindAll(i18n.T(i18n.KeyChatUsageTitle))
+	if len(usageRects) < 2 {
+		t.Fatalf("expected 2 turn usage controls, got %v", usageRects)
+	}
+	olderUsage := usageRects[0]
+	before := tt.Image()
+	tt.Move(olderUsage.X+olderUsage.W/2, olderUsage.Y+olderUsage.H/2)
+	tt.Frame()
+	if got := tt.FindAll(i18n.T(i18n.KeyChatUsageTitle)); len(got) < 1 || got[0] != olderUsage {
+		t.Fatalf("hover changed older usage geometry: before=%+v after=%+v", olderUsage, got)
+	}
+	after := tt.Image()
+	changed := false
+	for y := int(olderUsage.Y); y < int(olderUsage.Y+olderUsage.H); y++ {
+		for x := int(olderUsage.X); x < int(olderUsage.X+olderUsage.W); x++ {
+			if before.RGBAAt(x, y) != after.RGBAAt(x, y) {
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		t.Fatal("historical turn usage remained visible or failed to reveal on hover")
+	}
+}

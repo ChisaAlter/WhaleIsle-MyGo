@@ -144,9 +144,9 @@ func View(c *ui.Context, m Model) {
 				}
 			}
 
-			ui.Row(c).Fill().MinHeight(0).Gap(design.Sp(3)).Children(func() {
+			ui.Row(c).Fill().MinHeight(0).Gap(design.Sp(3)).AlignItems(ui.Start).Children(func() {
 				// Channels column
-				ui.Column(c).Width(220).Shrink(0).MinHeight(0).Gap(design.Sp(1.5)).Children(func() {
+				ui.Column(c).Width(220).FillHeight().Shrink(0).MinHeight(0).Gap(design.Sp(1.5)).Children(func() {
 					ui.Text(c, i18n.T(i18n.KeyIMChannels)).FontSize(theme.InterfaceSize(13)).Bold().TextColor(fg)
 					if len(snap.Rows) == 0 {
 						if snap.RawListPreview != "" {

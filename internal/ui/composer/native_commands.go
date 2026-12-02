@@ -85,7 +85,7 @@ func nativeSlashCatalog(m Model) ([]SlashCommand, error) {
 				return nil, errors.New("ui-commands: contribution /" + name + " collides with a host command")
 			}
 		}
-		label, description := composerText("文件", "File"), ""
+		label, description := composerText("文件", "File"), composerText("选择并添加工作区文件到输入框", "Pick and attach workspace files to the prompt")
 		if name == "model" {
 			label = composerText("模型", "Model")
 			description = composerText("选择本会话使用的模型", "Select the model for this conversation")

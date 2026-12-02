@@ -1,9 +1,11 @@
 package terminalruntime
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,6 +113,23 @@ func TestWithVerifiedLibraryPinsAndRestoresEnv(t *testing.T) {
 	t.Run("unknown target returns specification error", func(t *testing.T) {
 		if err := WithVerifiedLibrary("unknown-target", nil, nil); err == nil {
 			t.Fatal("expected error for unknown target")
+		}
+	})
+
+	t.Run("missing library logs diagnostics", func(t *testing.T) {
+		t.Setenv("MYGO_GHOSTTY_VT", "")
+		_ = os.Unsetenv("MYGO_GHOSTTY_VT")
+		var buf bytes.Buffer
+		prevWriter := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() { log.SetOutput(prevWriter) })
+		missingSpec := spec
+		missingSpec.File.Name = "missing-ghostty-vt.dll"
+		if err := withVerifiedLibrarySpec(missingSpec, []string{t.TempDir()}, nil); err == nil {
+			t.Fatal("expected error for missing library")
+		}
+		if !strings.Contains(buf.String(), "[terminalruntime] resolve missing-ghostty-vt.dll failed") {
+			t.Fatalf("missing log diagnostics: %q", buf.String())
 		}
 	})
 }

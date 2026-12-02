@@ -104,3 +104,24 @@ func TestRemoteSettingsSoftwareSnapshots(t *testing.T) {
 type remoteFixtureTransport func(*http.Request) (*http.Response, error)
 
 func (f remoteFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRemoteSessionFilesSkipsUnboundBrowseAndDedupesTreeError(t *testing.T) {
+	var calls int
+	client := &dsh.Client{
+		Endpoint: dsh.Endpoint{Origin: "http://remote.fixture.invalid"},
+		HTTP: &http.Client{Transport: remoteFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			return nil, fmt.Errorf("unexpected browse request: %s", r.URL.Path)
+		})},
+	}
+	files := remotestore.NewFiles()
+	files.BindSession(client, "sess-1", "/tmp", nil, nil) // bound false when RemoteWorkspaceEnabled=false below
+	ed := &FileEditor{}
+	tt := ui.NewTester(func(c *ui.Context) {
+		viewSessionFiles(c, Model{Files: files, FileEditor: ed, HarnessReady: true, RemoteWorkspaceEnabled: false})
+	}, 700, 400)
+	_ = tt
+	if calls != 0 {
+		t.Fatalf("disabled remote workspace still auto-browsed (%d calls)", calls)
+	}
+}

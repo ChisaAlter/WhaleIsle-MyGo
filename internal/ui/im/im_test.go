@@ -42,4 +42,10 @@ func TestViewIMLabels(t *testing.T) {
 			t.Fatalf("missing %q", s)
 		}
 	}
+
+	channelsRect, okCh := tt.Find(i18n.T(i18n.KeyIMChannels))
+	historyRect, okHist := tt.Find(i18n.T(i18n.KeyIMHistory))
+	if !okCh || !okHist || channelsRect.Y-historyRect.Y > 4 || historyRect.Y-channelsRect.Y > 4 {
+		t.Fatalf("split columns misaligned vertically: channels=%+v history=%+v", channelsRect, historyRect)
+	}
 }

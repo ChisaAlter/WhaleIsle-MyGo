@@ -190,13 +190,13 @@ func TestUsageKPIAndModelBreakdownParityZHAndEN(t *testing.T) {
 	zhJoined := strings.Join(ttZH.Texts(), "\n")
 	for _, want := range []string{
 		"首选项挂钩行",
-		"输入 310000 · 输出 50000 · 缓存读取 200000",
+		"输入 310,000 · 输出 50,000 · 缓存读取 200,000",
 		"峰段 ¥",
 		"谷段 ¥",
-		"缓存读取 200000 · 缓存写入 10000",
-		"输入 100000 · 输出 50000 · 缓存读取 200000 · 缓存写入 10000",
-		"高峰 命中 120000 · 未命中 60000 · 输出 30000",
-		"空闲 命中 80000 · 未命中 50000 · 输出 20000",
+		"缓存读取 200,000 · 缓存写入 10,000",
+		"输入 100,000 · 输出 50,000 · 缓存读取 200,000 · 缓存写入 10,000",
+		"高峰 命中 120,000 · 未命中 60,000 · 输出 30,000",
+		"空闲 命中 80,000 · 未命中 50,000 · 输出 20,000",
 	} {
 		if !strings.Contains(zhJoined, want) {
 			t.Fatalf("zh usage view missing %q in:\n%s", want, zhJoined)
@@ -209,13 +209,13 @@ func TestUsageKPIAndModelBreakdownParityZHAndEN(t *testing.T) {
 	}, 900, 3600)
 	enJoined := strings.Join(ttEN.Texts(), "\n")
 	for _, want := range []string{
-		"Input 310000 · Output 50000 · Cache read 200000",
+		"Input 310,000 · Output 50,000 · Cache read 200,000",
 		"Peak ¥",
 		"Off-peak ¥",
-		"Cache read 200000 · Cache write 10000",
-		"Input 100000 · Output 50000 · Cache read 200000 · Cache write 10000",
-		"Peak hit 120000 · miss 60000 · output 30000",
-		"Off-peak hit 80000 · miss 50000 · output 20000",
+		"Cache read 200,000 · Cache write 10,000",
+		"Input 100,000 · Output 50,000 · Cache read 200,000 · Cache write 10,000",
+		"Peak hit 120,000 · miss 60,000 · output 30,000",
+		"Off-peak hit 80,000 · miss 50,000 · output 20,000",
 	} {
 		if !strings.Contains(enJoined, want) {
 			t.Fatalf("en usage view missing %q in:\n%s", want, enJoined)

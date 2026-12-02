@@ -71,10 +71,10 @@ func (s *Store) beginArchive(ctx context.Context, sessionID string) {
 	}
 	s.archiveToken++
 	token, client := s.archiveToken, s.client
-	title := sessionID
+	title := ""
 	for _, item := range s.items {
-		if item.SessionID == sessionID && item.Title != "" {
-			title = item.Title
+		if item.SessionID == sessionID && strings.TrimSpace(item.Title) != "" {
+			title = strings.TrimSpace(item.Title)
 			break
 		}
 	}

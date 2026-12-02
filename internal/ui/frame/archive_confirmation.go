@@ -28,7 +28,15 @@ func archiveConfirmation(c *ui.Context, m *Model) {
 	t := tk(c)
 	open := true
 	title := archiveText("停止并归档此会话？", "Stop and archive this session?")
-	desc := fmt.Sprintf(archiveText("“%s”仍有正在进行的工作。归档会先停止这些工作；之后可在侧栏筛选“全部对话（显示已归档）”中恢复会话，被停止的工作不会自动继续。", "“%s” still has work in progress. Archiving first stops that work; the session can later be restored from the “All conversations (show archived)” filter in the sidebar, but stopped work does not resume automatically."), request.Title)
+	displayTitle := strings.TrimSpace(request.Title)
+	if displayTitle == "" || displayTitle == request.SessionID || strings.HasPrefix(displayTitle, "session-") {
+		if strings.HasPrefix(request.SessionID, "session-whale-") {
+			displayTitle = archiveText("鲸鱼娘", "Whale assistant")
+		} else {
+			displayTitle = archiveText("此会话", "This session")
+		}
+	}
+	desc := fmt.Sprintf(archiveText("“%s”仍有正在进行的工作。归档会先停止这些工作；之后可在侧栏筛选“全部对话（显示已归档）”中恢复会话，被停止的工作不会自动继续。", "“%s” still has work in progress. Archiving first stops that work; the session can later be restored from the “All conversations (show archived)” filter in the sidebar, but stopped work does not resume automatically."), displayTitle)
 	confirmLabel := archiveText("停止并归档", "Stop and archive")
 	if request.Busy {
 		confirmLabel = archiveText("正在停止并归档…", "Stopping and archiving…")

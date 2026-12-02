@@ -308,7 +308,7 @@ type EmptyOptions struct {
 func Empty(c *ui.Context, o EmptyOptions, content func()) ui.Element {
 	t := tok(c)
 	withKey(c, o.Key)
-	return ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Gap(design.Sp(6)).Padding(design.Sp(20), design.Sp(6)).Children(func() {
+	return ui.Column(c).FillWidth().Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Gap(design.Sp(6)).Padding(design.Sp(20), design.Sp(6)).Children(func() {
 		ui.Column(c).MaxWidth(384).AlignItems(ui.Center).Children(func() {
 			if o.Icon != IconNone {
 				tile := ui.Box(c).Size(36, 36).Center().Radius(design.RadiusMD).Background(t.Card).Border(design.BorderWidth, t.Border).Margin(0, 0, design.Sp(6), 0)
