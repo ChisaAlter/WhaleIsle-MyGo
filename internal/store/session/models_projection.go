@@ -27,6 +27,8 @@ type modelSelectionState struct {
 	CatalogReady        bool
 	CatalogLoading      bool
 	BootstrapPending    bool
+	BootstrapStarted    bool
+	BootstrapStartedGen uint64
 	CatalogRequest      uint64
 	CatalogWarning      string
 	CatalogWarningFault *state.Fault
@@ -51,6 +53,8 @@ func (s *Store) resetModelCatalogLocked() {
 	s.modelState.CatalogReady = false
 	s.modelState.CatalogLoading = false
 	s.modelState.BootstrapPending = false
+	s.modelState.BootstrapStarted = false
+	s.modelState.BootstrapStartedGen = 0
 	s.modelState.CatalogWarning = ""
 	s.modelState.CatalogWarningFault = nil
 	s.modelState.CatalogRequest++

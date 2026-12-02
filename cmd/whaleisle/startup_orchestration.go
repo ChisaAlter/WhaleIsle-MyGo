@@ -88,18 +88,23 @@ func (s *mainState) observeWorkbenchReady(gen uint64, sessions *session.Store) {
 }
 
 // queueHostTierB queues the per-Host Tier B reads for generation gen.
-func (s *mainState) queueHostTierB(ctx context.Context, gen uint64, client *dsh.Client, sessions *session.Store) {
+func (s *mainState) queueHostTierB(ctx context.Context, gen uint64, client *dsh.Client, sessions *session.Store, releaseMarketInventory func()) {
 	_, plan := s.startupPlan()
 	s.mu.Lock()
 	setStore, usageStore, coldDir := s.settings, s.usage, s.coldStoresDir
 	s.mu.Unlock()
+	if setStore != nil {
+		plan.AfterWorkbench(ctx, gen, "settings.describe", func() { setStore.EnsureLoaded(ctx) })
+	}
 	plan.AfterWorkbench(ctx, gen, "model.catalog", func() {
-		sessions.InitializeDefaultModel(ctx)
+		sessions.EnsureDefaultModel(ctx)
 	})
+	if releaseMarketInventory != nil {
+		plan.AfterWorkbench(ctx, gen, "market.inventory", releaseMarketInventory)
+	}
 	plan.AfterWorkbench(ctx, gen, "agent.presets", func() { sessions.RefreshAgentPresets(ctx) })
 	plan.AfterWorkbench(ctx, gen, "skills", func() { sessions.RefreshSkills(ctx) })
 	if setStore != nil {
-		plan.AfterWorkbench(ctx, gen, "settings.describe", func() { setStore.EnsureLoaded(ctx) })
 		plan.AfterWorkbench(ctx, gen, "vision", func() {
 			setStore.EnsureLoaded(ctx)
 			if cat, ok := sessions.LatestModelCatalog(); ok {
@@ -209,12 +214,27 @@ func reportDesktopReady(client *dsh.Client) {
 
 // bootPageCovers reports whether the cold-start boot page is the window's
 // content and still waiting for the workspace baseline, so early store
-// notifications need no frame of their own. Once coldHandoffArmed is set,
-// store completions must redraw so paintColdLoading can finish the handoff
-// promptly even under ReduceMotion.
+// notifications need no frame of their own. Once coldHandoffArmed, an error, or
+// a handoff timeout is active, store completions must redraw so paintColdLoading
+// can update or complete the handoff promptly even under ReduceMotion.
 func (s *mainState) bootPageCovers() bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.coldLoading && !s.coldHandoffArmed && s.currentRoute().IsConversation() && !s.quitting &&
-		!(!s.settingsLaunchHandled && slices.Contains(os.Args, "--settings"))
+	coldLoading := s.coldLoading
+	handoffArmed := s.coldHandoffArmed
+	handoffTimedOut := s.coldHandoffTimedOut
+	sessions := s.sessions
+	routeOK := s.currentRoute().IsConversation()
+	quitting := s.quitting
+	settingsOnly := !s.settingsLaunchHandled && slices.Contains(os.Args, "--settings")
+	s.mu.Unlock()
+	if !coldLoading || handoffArmed || handoffTimedOut || !routeOK || quitting || settingsOnly {
+		return false
+	}
+	if sessions != nil {
+		snap := sessions.Published().Value
+		if snap.WorkspaceError != nil || snap.ListErr != nil {
+			return false
+		}
+	}
+	return true
 }

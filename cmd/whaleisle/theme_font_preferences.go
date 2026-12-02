@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"os"
+	"whaleisle/internal/config"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
@@ -104,6 +105,13 @@ func (s *mainState) syncHostAppearance() {
 		theme.SetPreferences(h.Preferences)
 	}
 	s.mu.Lock()
+	cfgStore := s.cfgStore
+	s.mu.Unlock()
+	var cfgSnapshot config.Config
+	if cfgStore != nil {
+		cfgSnapshot = s.effectiveConfigFor(cfgStore)
+	}
+	s.mu.Lock()
 	previousScheme := s.themeID
 	// Only a Host document that carries a wallpaperImage, or explicitly clears
 	// an earlier Host-provided wallpaper, overrides the local wallpaper; a
@@ -119,14 +127,25 @@ func (s *mainState) syncHostAppearance() {
 	// explicit choice from its default: the configured theme wins until the user
 	// actually changes appearance, then the persisted preference wins.
 	acceptedScheme := s.themeID
-	if s.cfgStore != nil {
-		acceptedScheme = startupTheme(s.cfgStore.Get(), h.Scheme, true)
+	var cfgTheme string
+	if cfgStore != nil && s.cfgStore == cfgStore {
+		cfgTheme = cfgSnapshot.Theme
+		acceptedScheme = startupTheme(cfgSnapshot, h.Scheme, true)
 	}
 	s.themeID = acceptedScheme
 	s.desktopDraft.theme = s.themeID
 	s.mu.Unlock()
 	if previousScheme != acceptedScheme {
 		applyAppearance(acceptedScheme)
+	}
+	if h.Error == "" && cfgStore != nil && acceptedScheme != "" && cfgTheme != acceptedScheme {
+		themeCopy := acceptedScheme
+		s.enqueueConfigUpdate(cfgStore, func(c *config.Config) {
+			c.Theme = themeCopy
+		})
+	}
+	if h.Error == "" {
+		s.mirrorHostBackgroundToConfig(h.Owner, h.Revision, h.Background)
 	}
 	if g := s.wallpaperEditor(); g != nil {
 		if ownerChanged {
