@@ -223,10 +223,11 @@ func TestPlanRowsAreComplete(t *testing.T) {
 
 func TestSettingsDescribeIsTierB(t *testing.T) {
 	tierBNames := []string{
+		"settings.describe",
 		"model.catalog",
+		"market.inventory",
 		"skills",
 		"permission.catalog",
-		"settings.describe",
 		"vision",
 		"settings.referenced_credentials",
 		"settings.provider_discovery",

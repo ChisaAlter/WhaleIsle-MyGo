@@ -252,14 +252,52 @@ func (s *Store) ModelCatalogPending() bool {
 	return s.modelState.BootstrapPending || s.modelState.CatalogLoading
 }
 
-// InitializeDefaultModel calls session/initializeDefaultModel (Electron first-run model seed).
-func (s *Store) InitializeDefaultModel(ctx context.Context) {
+// ModelCatalogSettled reports whether default-model bootstrap and catalog
+// loading have completed (succeeded or failed) for the active events generation.
+func (s *Store) ModelCatalogSettled() bool {
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil || s.modelState.CatalogReady || s.modelsFault != nil {
+		return true
+	}
+	return s.modelState.BootstrapStarted && s.modelState.BootstrapStartedGen == s.eventsGeneration && !s.modelState.BootstrapPending && !s.modelState.CatalogLoading
+}
+
+// EnsureDefaultModel triggers at-most-once default-model bootstrap and catalog
+// seeding per events generation (until ready) so cold-handoff frames and Tier B
+// never issue duplicate host RPCs.
+func (s *Store) EnsureDefaultModel(ctx context.Context) {
 	s.mu.Lock()
 	client, generation := s.client, s.eventsGeneration
-	if client == nil || ctx.Err() != nil {
+	if client == nil || ctx == nil || ctx.Err() != nil {
 		s.mu.Unlock()
 		return
 	}
+	if s.modelState.CatalogReady || (s.modelState.BootstrapStarted && s.modelState.BootstrapStartedGen == generation && (s.modelState.BootstrapPending || s.modelState.CatalogLoading)) {
+		s.mu.Unlock()
+		return
+	}
+	s.startInitializeDefaultModelLocked(ctx)
+}
+
+// InitializeDefaultModel calls session/initializeDefaultModel (Electron first-run model seed)
+// and chains RefreshModelCatalog even if the catalog was previously ready, for credential changes.
+func (s *Store) InitializeDefaultModel(ctx context.Context) {
+	s.mu.Lock()
+	if s.client == nil || ctx == nil || ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	s.startInitializeDefaultModelLocked(ctx)
+}
+
+func (s *Store) startInitializeDefaultModelLocked(ctx context.Context) {
+	client, generation := s.client, s.eventsGeneration
+	s.modelState.BootstrapStarted = true
+	s.modelState.BootstrapStartedGen = generation
 	s.modelState.BootstrapPending = true
 	s.invalidateViewLocked()
 	s.mu.Unlock()

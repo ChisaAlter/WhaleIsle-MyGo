@@ -75,9 +75,10 @@ func openedColdPage(m boot.Model, st harness.Status, skipped bool, message strin
 }
 
 // coldHandoffTimeout bounds how long the boot page waits after
-// WorkbenchBaseline() for Host appearance, wallpaper decoding, resumed session
-// history and default model readiness so startup can never stall on boot.View.
-const coldHandoffTimeout = 1500 * time.Millisecond
+// WorkbenchBaseline() before surfacing a retry/diagnostics prompt on boot.View.
+// Unlike earlier behavior, timing out keeps boot.View visible instead of
+// exposing a half-initialized workbench.
+const coldHandoffTimeout = 15 * time.Second
 
 func (s *mainState) coldHandoffActive() bool {
 	s.mu.Lock()
@@ -90,6 +91,7 @@ func (s *mainState) finishColdHandoff() {
 	s.coldLoading = false
 	s.coldHandoffArmed = false
 	s.coldHandoffSince = time.Time{}
+	s.coldHandoffTimedOut = false
 	s.mu.Unlock()
 }
 
@@ -112,10 +114,12 @@ func (s *mainState) prewarmColdHandoffWallpaper(c *ui.Context) bool {
 }
 
 // tryCompleteColdHandoff runs on the UI thread inside paintColdLoading. Once
-// the session store reaches WorkbenchBaseline (or reports a workspace/list
-// error), it prepares Host appearance, wallpaper bitmap decoding, resumed
-// session selection/history and default model state before lowering
-// coldLoading so the very first painted workbench frame is complete.
+// the session store reaches WorkbenchBaseline without workspace/list errors, it
+// ensures Host appearance, wallpaper bitmap decoding, resumed session
+// selection/history and default model state are all settled before lowering
+// coldLoading so the very first painted workbench frame is complete. Errors and
+// timeouts keep boot.View mounted with retry/diagnostics actions instead of
+// revealing an incomplete intermediate screen.
 func (s *mainState) tryCompleteColdHandoff(c *ui.Context) bool {
 	s.mu.Lock()
 	win := s.win
@@ -129,43 +133,23 @@ func (s *mainState) tryCompleteColdHandoff(c *ui.Context) bool {
 	}
 	snap := sessions.Published().Value
 	hasErr := snap.WorkspaceError != nil || snap.ListErr != nil
-	baseline := sessions.WorkbenchBaseline()
-	if !baseline && !hasErr {
+	if hasErr {
+		s.mu.Lock()
+		s.coldHandoffArmed = false
+		s.coldHandoffSince = time.Time{}
+		s.coldHandoffTimedOut = false
+		s.mu.Unlock()
+		return false
+	}
+	if !sessions.WorkbenchBaseline() {
 		return false
 	}
 
 	s.syncHostAppearance()
-	if hasErr {
-		s.finishColdHandoff()
-		return true
-	}
-
 	s.restoreResumeSelection()
 	s.maybeStartupBlankSession(win, sessions)
+	sessions.EnsureDefaultModel(s.dshContext())
 	snap = sessions.Published().Value
-
-	now := c.Now()
-	timedOut := false
-	var remaining time.Duration
-	s.mu.Lock()
-	s.coldHandoffArmed = true
-	if !now.IsZero() {
-		if s.coldHandoffSince.IsZero() || s.coldHandoffSince.After(now) {
-			s.coldHandoffSince = now
-		}
-		elapsed := now.Sub(s.coldHandoffSince)
-		if elapsed >= coldHandoffTimeout {
-			timedOut = true
-		} else {
-			remaining = coldHandoffTimeout - elapsed
-		}
-	}
-	s.mu.Unlock()
-
-	if timedOut {
-		s.finishColdHandoff()
-		return true
-	}
 
 	settingsReady := true
 	if setStore != nil {
@@ -177,16 +161,73 @@ func (s *mainState) tryCompleteColdHandoff(c *ui.Context) bool {
 		wallpaperReady = s.prewarmColdHandoffWallpaper(c)
 	}
 	historyReady := snap.SelectedID == "" || !snap.HistoryLoading || snap.HistoryReady || snap.HistoryError != nil
-	modelReady := !sessions.ModelCatalogPending()
+	modelReady := sessions.ModelCatalogSettled()
 
 	if settingsReady && wallpaperReady && historyReady && modelReady {
 		s.finishColdHandoff()
 		return true
 	}
+
+	now := c.Now()
+	var remaining time.Duration
+	s.mu.Lock()
+	s.coldHandoffArmed = true
+	if !now.IsZero() {
+		if s.coldHandoffSince.IsZero() || s.coldHandoffSince.After(now) {
+			s.coldHandoffSince = now
+		}
+		elapsed := now.Sub(s.coldHandoffSince)
+		if elapsed >= coldHandoffTimeout {
+			s.coldHandoffTimedOut = true
+		} else {
+			s.coldHandoffTimedOut = false
+			remaining = coldHandoffTimeout - elapsed
+		}
+	}
+	s.mu.Unlock()
+
 	if remaining > 0 {
 		c.After(remaining)
 	}
 	return false
+}
+
+func (s *mainState) retryColdHandoff() {
+	s.mu.Lock()
+	s.coldHandoffTimedOut = false
+	s.coldHandoffSince = time.Time{}
+	muxReady := s.dshMuxReady
+	sessions := s.sessions
+	setStore := s.settings
+	win := s.win
+	s.mu.Unlock()
+	if !muxReady {
+		s.requestConnectionReconnect()
+		return
+	}
+	ctx := s.dshContext()
+	if sessions != nil {
+		snap := sessions.Published().Value
+		if snap.WorkspaceError != nil {
+			sessions.FollowWorkspace(ctx)
+			sessions.InitializeDefaultWorkspace(ctx)
+		}
+		if snap.ListErr != nil {
+			sessions.RefreshList(ctx)
+		}
+		if snap.SelectedID != "" && (!snap.HistoryReady || snap.HistoryError != nil) {
+			sessions.FollowSelected(ctx)
+		}
+		if !sessions.ModelCatalogSettled() {
+			sessions.RefreshModelCatalog(ctx)
+		}
+	}
+	if setStore != nil && !setStore.Snapshot().Value.Described {
+		setStore.RefreshDescribe(ctx)
+	}
+	if win != nil {
+		win.Invalidate()
+	}
 }
 
 func (s *mainState) paintColdLoading(c *ui.Context) bool {
@@ -201,6 +242,8 @@ func (s *mainState) paintColdLoading(c *ui.Context) bool {
 	}
 	s.mu.Lock()
 	win, sup, st, themeID, skipped := s.win, s.sup, s.bootStatus, s.themeID, s.coldStartSkipped
+	sessions := s.sessions
+	handoffArmed, handoffTimedOut := s.coldHandoffArmed, s.coldHandoffTimedOut
 	connectionIssue := connectionUnavailableMessage(s.dshBootstrapError, s.dshNetworkOffline, s.dshMuxLost)
 	logs := s.bootLogSnapshot()
 	s.mu.Unlock()
@@ -210,16 +253,39 @@ func (s *mainState) paintColdLoading(c *ui.Context) bool {
 	themed := theme.ResolveWithSystem(themeID, systemDark)
 	m.Dark = themed.Scheme == theme.SchemeDark
 	if st.State == harness.Ready {
-		// The page stays up until the workbench baselines arrive; name the
-		// readiness level it is waiting on (internal/app/startup).
+		// The page stays up until the workbench baselines and handoff gates
+		// settle; name the readiness stage or actionable failure directly here.
 		m.StatusText = lifecycleText("正在打开工作区…", "Opening workspace…")
 		if s.startupLevel() < startup.EventsReady {
 			m.StatusText = lifecycleText("正在连接会话服务…", "Connecting to the session service…")
+		} else if handoffArmed {
+			m.StatusText = lifecycleText("正在加载界面与会话…", "Loading interface and session…")
 		}
+		handledIssue := false
 		if connectionIssue != "" {
+			handledIssue = true
 			m.Status.State = harness.Failed
 			m.StatusText = connectionIssue
 			m.OnRetry = s.requestConnectionReconnect
+			m.OnConfigure = func() { s.navigateMainRoute(routeStartupDiagnostics) }
+		} else if sessions != nil {
+			snap := sessions.Published().Value
+			if snap.WorkspaceError != nil || snap.ListErr != nil {
+				handledIssue = true
+				m.Status.State = harness.Failed
+				if snap.WorkspaceError != nil {
+					m.StatusText = lifecycleText("无法加载工作区：", "Could not load workspace: ") + snap.WorkspaceError.SentenceText()
+				} else {
+					m.StatusText = lifecycleText("无法加载会话列表：", "Could not load sessions: ") + snap.ListErr.SentenceText()
+				}
+				m.OnRetry = s.retryColdHandoff
+				m.OnConfigure = func() { s.navigateMainRoute(routeStartupDiagnostics) }
+			}
+		}
+		if !handledIssue && handoffTimedOut {
+			m.Status.State = harness.Failed
+			m.StatusText = lifecycleText("界面加载超时，请重试或查看启动诊断。", "Interface loading timed out. Retry or check startup diagnostics.")
+			m.OnRetry = s.retryColdHandoff
 			m.OnConfigure = func() { s.navigateMainRoute(routeStartupDiagnostics) }
 		}
 	} else if st.State == harness.Stopped && !st.RecoveryCancelled {

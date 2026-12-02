@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -312,4 +314,108 @@ func (s *mainState) materializeWallpaperDraft() error {
 		g.Saved = g.Prefs.Clone()
 	}
 	return nil
+}
+
+func mergeHostBackgroundForMirror(stored wallpapers.Preferences, hasStored bool, hostBG wallpapers.Preferences) wallpapers.Preferences {
+	merged := hostBG.Clone()
+	if strings.TrimSpace(merged.Effect) == "" {
+		merged.Effect = "none"
+	}
+	if hasStored {
+		merged.Crop = stored.Crop
+		if strings.TrimSpace(merged.Original) == "" {
+			merged.Original = stored.Original
+		}
+	}
+	return merged
+}
+
+// mirrorHostBackgroundToConfig persists accepted Host background appearance
+// preferences into local config.json so subsequent cold starts render the
+// chosen backdrop immediately instead of falling back to a flat white canvas
+// until Host settings/describe arrives.
+func (s *mainState) mirrorHostBackgroundToConfig(owner string, revision float64, bg wallpapers.Preferences) {
+	s.mu.Lock()
+	store := s.cfgStore
+	s.mu.Unlock()
+	if store == nil {
+		return
+	}
+	clone := bg.Clone()
+	s.hostBackgroundMirrorMu.Lock()
+	if s.hostBackgroundMirroredValid && s.hostBackgroundMirroredOwner == owner && s.hostBackgroundMirroredRevision == revision && s.hostBackgroundMirrorStore == store {
+		s.hostBackgroundMirrorMu.Unlock()
+		return
+	}
+	s.hostBackgroundMirroredOwner = owner
+	s.hostBackgroundMirroredRevision = revision
+	s.hostBackgroundMirroredValid = true
+	s.hostBackgroundMirrorPending = &clone
+	s.hostBackgroundMirrorStore = store
+	if s.hostBackgroundMirrorRunning {
+		s.hostBackgroundMirrorMu.Unlock()
+		return
+	}
+	s.hostBackgroundMirrorRunning = true
+	done := make(chan struct{})
+	s.hostBackgroundMirrorDone = done
+	s.hostBackgroundMirrorMu.Unlock()
+
+	go func(done chan struct{}) {
+		closed := false
+		finishLocked := func() {
+			if closed {
+				return
+			}
+			closed = true
+			s.hostBackgroundMirrorRunning = false
+			if s.hostBackgroundMirrorDone == done {
+				s.hostBackgroundMirrorDone = nil
+			}
+			close(done)
+		}
+		defer func() {
+			s.hostBackgroundMirrorMu.Lock()
+			finishLocked()
+			s.hostBackgroundMirrorMu.Unlock()
+		}()
+		for {
+			s.hostBackgroundMirrorMu.Lock()
+			pending := s.hostBackgroundMirrorPending
+			targetStore := s.hostBackgroundMirrorStore
+			if pending == nil || targetStore == nil {
+				finishLocked()
+				s.hostBackgroundMirrorMu.Unlock()
+				return
+			}
+			s.hostBackgroundMirrorPending = nil
+			s.hostBackgroundMirrorMu.Unlock()
+			stored, readErr := targetStore.WallpaperBackground()
+			hasStored := targetStore.HasWallpaperBackground()
+			merged := mergeHostBackgroundForMirror(stored, hasStored, *pending)
+			if readErr == nil && hasStored {
+				storedJSON, errA := json.Marshal(stored)
+				mergedJSON, errB := json.Marshal(merged)
+				if errA == nil && errB == nil && bytes.Equal(storedJSON, mergedJSON) {
+					continue
+				}
+			}
+			if err := targetStore.SaveWallpaperBackground(merged); err != nil {
+				log.Printf("config: mirror host background failed: %v", err)
+			}
+		}
+	}(done)
+}
+
+func (s *mainState) flushHostBackgroundMirror() {
+	for {
+		s.hostBackgroundMirrorMu.Lock()
+		running := s.hostBackgroundMirrorRunning
+		done := s.hostBackgroundMirrorDone
+		s.hostBackgroundMirrorMu.Unlock()
+		if !running || done == nil {
+			return
+		}
+		<-done
+	}
 }

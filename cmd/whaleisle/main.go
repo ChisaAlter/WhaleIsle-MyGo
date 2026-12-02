@@ -55,6 +55,7 @@ import (
 	"whaleisle/internal/desktop/providerprofiles"
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/desktop/taskguard"
+	"whaleisle/internal/desktop/wallpapers"
 	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/directorypicker"
@@ -224,20 +225,28 @@ type mainState struct {
 	// minimalSuggestion observes startup responsiveness once per launch; its
 	// one answer opens the startup offer, and minimalOfferOpen holds that offer
 	// on screen until it is answered or dismissed.
-	minimalSuggestion      *startupsuggest.Observer
-	minimalOfferOpen       bool
-	viewPreferences        *workspaceViewPreferences
-	desktopPet             *pet.Companion
-	settingsLaunchHandled  bool
-	petEvents              petEventController
-	petPersonality         petPersonalityMirror
-	navigationFile         *navigationFileRequest
-	themeID                string
-	hostAppearance         *settings.HostThemeBinding
-	hostAppearanceOwner    string
-	hostAppearanceAccepted bool
-	hostWallpaperImage     string
-	confirmAsk             *confirmAskRequest
+	minimalSuggestion              *startupsuggest.Observer
+	minimalOfferOpen               bool
+	viewPreferences                *workspaceViewPreferences
+	desktopPet                     *pet.Companion
+	settingsLaunchHandled          bool
+	petEvents                      petEventController
+	petPersonality                 petPersonalityMirror
+	navigationFile                 *navigationFileRequest
+	themeID                        string
+	hostAppearance                 *settings.HostThemeBinding
+	hostAppearanceOwner            string
+	hostAppearanceAccepted         bool
+	hostWallpaperImage             string
+	hostBackgroundMirrorMu         sync.Mutex
+	hostBackgroundMirroredOwner    string
+	hostBackgroundMirroredRevision float64
+	hostBackgroundMirroredValid    bool
+	hostBackgroundMirrorRunning    bool
+	hostBackgroundMirrorDone       chan struct{}
+	hostBackgroundMirrorPending    *wallpapers.Preferences
+	hostBackgroundMirrorStore      *config.Store
+	confirmAsk                     *confirmAskRequest
 	// confirmAskTechnicalOpen is the disclosure state of the queued question's
 	// evidence block; askConfirm resets it for each new request.
 	confirmAskTechnicalOpen bool
@@ -245,8 +254,9 @@ type mainState struct {
 	bootStatus              harness.Status
 	bootLogs                appstate.Published[[]string] // immutable; replace or appendBootLogLocked, never edit in place
 	coldLoading             bool                         // first automatic launch, until the workbench can open
-	coldHandoffArmed        bool                         // WorkbenchBaseline (or workspace/list error) reached; boot page can complete visual handoff
+	coldHandoffArmed        bool                         // WorkbenchBaseline reached; boot page can complete visual handoff
 	coldHandoffSince        time.Time                    // first UI-clock timestamp observed after WorkbenchBaseline; bounds handoff wait
+	coldHandoffTimedOut     bool                         // cold handoff exceeded coldHandoffTimeout; boot page stays up with retry/diagnostics
 	hadColdLoading          bool                         // armed once cold boot paints, so handoff triggers the 62% horizon reveal
 	lastColdDark            bool
 	lastColdFailed          bool
@@ -1696,6 +1706,11 @@ func (s *mainState) syncDialogue(st harness.Status) {
 			win.Invalidate()
 		}
 	}
+	releaseMarketInventory := func() {
+		if !inventoryReleased.Load() && s.marketCoordinator().WorkspaceReady(client) {
+			inventoryReleased.Store(true)
+		}
+	}
 	coalescer := newStoreRefreshCoalescer(storeRefreshCoalesceWindow, flushRefresh)
 	refresh := func() {
 		uiDiagRefreshHits.Add(1)
@@ -1703,12 +1718,8 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		s.recordStartupWorkspaceReady(sessions)
 		v := sessions.Published().Value
 		baseline := sessions.WorkbenchBaseline()
-		if !inventoryReleased.Load() {
-			if baseline || v.WorkspaceError != nil || v.ListErr != nil {
-				if s.marketCoordinator().WorkspaceReady(client) {
-					inventoryReleased.Store(true)
-				}
-			}
+		if v.WorkspaceError != nil || v.ListErr != nil {
+			releaseMarketInventory()
 		}
 		if baseline && v.ClientReady && v.SelectedModel != "" && len(v.ModelLabels) == 0 && v.ModelsErr == nil && !sessions.ModelCatalogPending() {
 			if modelCatalogRetried.CompareAndSwap(false, true) {
@@ -1793,7 +1804,17 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	}
 	// Tier B: catalogs, presets, vision, billing and the product event wait
 	// for this generation's WorkbenchReady and then run staggered.
-	s.queueHostTierB(ctx, startupGen, client, sessions)
+	s.queueHostTierB(ctx, startupGen, client, sessions, releaseMarketInventory)
+}
+
+func (s *mainState) dshContext() context.Context {
+	s.dshMu.Lock()
+	ctx := s.dshCtx
+	s.dshMu.Unlock()
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 func (s *mainState) stopDSH() {
@@ -1869,6 +1890,7 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	s.dshMuxLost = false
 	s.coldHandoffArmed = false
 	s.coldHandoffSince = time.Time{}
+	s.coldHandoffTimedOut = false
 	s.dshBootstrapError = ""
 	s.dshNetworkOffline = false
 	s.referencedCredsRequestedTicket = 0
@@ -5894,6 +5916,9 @@ func mainView(c *ui.Context) {
 						},
 						OnOpenDesktopSettings:   state.openWorkbenchSettings,
 						ConnectionReady:         connReady,
+						ConnectionError:         connectionUnavailableMessage(dshBootstrapError, dshNetworkOffline, dshMuxLost),
+						ConnectionConnecting:    st.State == harness.Starting || st.State == harness.Ready && !dshMuxReady && dshBootstrapError == "" && (!dshNetworkOffline || !dshMuxLost),
+						ConnectionEpoch:         uint64(st.Generation),
 						AssistantName:           assistantNavName,
 						DesktopUpdateInstalling: updateInstalling,
 						DesktopUpdatePhase:      updatePhase,

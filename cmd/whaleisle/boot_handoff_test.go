@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/boot"
 	"whaleisle/internal/ui/chrome"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -50,24 +52,29 @@ func bootHandoffWallpaperDataURL(t *testing.T, c color.RGBA) string {
 }
 
 type bootHandoffFakeHost struct {
-	workspace     string
-	wallpaperURL  string
-	releaseDesc   chan struct{}
-	releaseFollow chan struct{}
-	listFail      bool
+	workspace      string
+	wallpaperURL   string
+	releaseDesc    chan struct{}
+	releaseFollow  chan struct{}
+	releaseCatalog chan struct{}
+	listFail       atomic.Bool
 
-	mu          sync.Mutex
-	descStarted chan struct{}
+	mu                  sync.Mutex
+	descStarted         chan struct{}
+	modelCatalogStarted chan struct{}
 }
 
 func newBootHandoffFakeHost(workspace, wallpaperURL string, gateDescribe, gateFollow bool) *bootHandoffFakeHost {
 	h := &bootHandoffFakeHost{
-		workspace:     workspace,
-		wallpaperURL:  wallpaperURL,
-		releaseDesc:   make(chan struct{}),
-		releaseFollow: make(chan struct{}),
-		descStarted:   make(chan struct{}, 4),
+		workspace:           workspace,
+		wallpaperURL:        wallpaperURL,
+		releaseDesc:         make(chan struct{}),
+		releaseFollow:       make(chan struct{}),
+		releaseCatalog:      make(chan struct{}),
+		descStarted:         make(chan struct{}, 4),
+		modelCatalogStarted: make(chan struct{}, 4),
 	}
+	close(h.releaseCatalog)
 	if !gateDescribe {
 		close(h.releaseDesc)
 	}
@@ -159,7 +166,7 @@ func (h *bootHandoffFakeHost) serveHTTP(t *testing.T) *httptest.Server {
 		case "workspace/initializeDefault":
 			value = map[string]any{"workspaceId": "ws-default", "path": h.workspace}
 		case "session/list":
-			if h.listFail {
+			if h.listFail.Load() {
 				http.Error(w, "list unavailable", http.StatusBadRequest)
 				return
 			}
@@ -199,6 +206,15 @@ func (h *bootHandoffFakeHost) serveHTTP(t *testing.T) *httptest.Server {
 		case "session/initializeDefaultModel":
 			value = map[string]any{}
 		case "session/modelCatalog":
+			select {
+			case h.modelCatalogStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-h.releaseCatalog:
+			case <-r.Context().Done():
+				return
+			}
 			value = map[string]any{
 				"default": map[string]any{"provider": "deepseek-official", "model": "deepseek-chat"},
 				"groups": []map[string]any{{
@@ -285,6 +301,7 @@ func setupBootHandoffState(t *testing.T, host *bootHandoffFakeHost) (*mainState,
 		resumeWorkspace:      host.workspace,
 	}
 	s.seedDesktopDraft()
+	t.Cleanup(func() { _ = s.flushPendingConfigWrites() })
 
 	sessions.Attach(client, func() { s.recordStartupWorkspaceReady(sessions) })
 	t.Cleanup(sessions.Detach)
@@ -414,8 +431,9 @@ func TestColdHandoffWaitsForHostSettingsWallpaperAndHistoryThenRevealsOnFirstFra
 		snap := sessions.Snapshot()
 		return snap.SelectedID == "saved-target" && snap.HistoryReady && !snap.HistoryLoading
 	})
+	waitBootCondition(t, "model catalog settled", sessions.ModelCatalogSettled)
 
-	// Gate 2: settings described + history ready, wallpaper decode still Pending.
+	// Gate 2: settings described + history ready + model ready, wallpaper decode still Pending.
 	tt.SetTime(start.Add(100 * time.Millisecond))
 	if !s.coldLoading || firstWorkbenchFrame.seen {
 		t.Fatalf("handoff fired while wallpaper decode was still Pending: coldLoading=%v seen=%v", s.coldLoading, firstWorkbenchFrame.seen)
@@ -464,20 +482,28 @@ func TestColdHandoffWaitsForHostSettingsWallpaperAndHistoryThenRevealsOnFirstFra
 	}
 }
 
-func TestColdHandoffTimeoutReleasesUnderControlledClock(t *testing.T) {
+func TestColdHandoffTimeoutStaysOnBootWithRetryAndRecovers(t *testing.T) {
+	i18n.SetLocale("zh")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
 	ws := t.TempDir()
 	wallURL := bootHandoffWallpaperDataURL(t, color.RGBA{R: 30, G: 110, B: 235, A: 255})
-	// Keep settings/describe and session/follow permanently blocked to verify
-	// the hard timeout fallback via c.After / controlled clock.
 	host := newBootHandoffFakeHost(ws, wallURL, true, true)
-	t.Cleanup(func() {
-		close(host.releaseDesc)
-		close(host.releaseFollow)
-	})
-	s, sessions, setStore, client, _ := setupBootHandoffState(t, host)
+	var releaseOnce sync.Once
+	releaseAll := func() {
+		releaseOnce.Do(func() {
+			close(host.releaseDesc)
+			close(host.releaseFollow)
+		})
+	}
+	t.Cleanup(releaseAll)
+	s, sessions, setStore, client, svc := setupBootHandoffState(t, host)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	s.dshMu.Lock()
+	s.dshCtx = ctx
+	s.dshMu.Unlock()
 	owner := sessions.BeginEvents(ctx, client)
 	sessions.FollowWorkspace(ctx)
 	setStore.EnsureLoaded(ctx)
@@ -494,55 +520,190 @@ func TestColdHandoffTimeoutReleasesUnderControlledClock(t *testing.T) {
 		defer s.paintBootReveal(c)
 		workbenchPainted = true
 		ui.Box(c).Fill().Background(ui.RGB(20, 20, 20))
-	}, 240, 140)
+	}, 960, 640)
 
 	tt.SetTime(start)
-	if !s.coldLoading || workbenchPainted {
-		t.Fatal("handoff fired immediately despite blocked settings/history")
+	if !s.coldLoading || workbenchPainted || s.coldHandoffTimedOut {
+		t.Fatalf("handoff fired or timed out prematurely: coldLoading=%v painted=%v timedOut=%v", s.coldLoading, workbenchPainted, s.coldHandoffTimedOut)
 	}
 
 	tt.SetTime(start.Add(coldHandoffTimeout - time.Millisecond))
-	if !s.coldLoading || workbenchPainted {
-		t.Fatal("handoff fired before coldHandoffTimeout elapsed")
+	if !s.coldLoading || workbenchPainted || s.coldHandoffTimedOut {
+		t.Fatalf("handoff timed out before coldHandoffTimeout: coldLoading=%v painted=%v timedOut=%v", s.coldLoading, workbenchPainted, s.coldHandoffTimedOut)
 	}
 
+	// Past coldHandoffTimeout, boot.View stays mounted with actionable timeout copy and Retry.
 	tt.SetTime(start.Add(coldHandoffTimeout))
+	if !s.coldLoading || workbenchPainted {
+		t.Fatalf("timeout left boot page instead of staying on boot.View: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+	}
+	if !s.coldHandoffTimedOut {
+		t.Fatal("coldHandoffTimedOut stayed false after coldHandoffTimeout")
+	}
+	if s.bootReveal.Active() {
+		t.Fatal("bootReveal activated while still on timed-out boot page")
+	}
+	if _, ok := tt.Find("界面加载超时，请重试或查看启动诊断。"); !ok {
+		t.Fatal("timeout status text not rendered on boot.View")
+	}
+	if _, ok := tt.Find(i18n.T(boot.KeyRetry)); !ok {
+		t.Fatal("retry button not rendered on timed-out boot.View")
+	}
+
+	// Once Host settings, history, model catalog and wallpaper decode complete,
+	// boot.View recovers seamlessly into the workbench.
+	releaseAll()
+	waitBootCondition(t, "settings described", func() bool { return setStore.Snapshot().Value.Described })
+	waitBootCondition(t, "resumed history ready", func() bool {
+		snap := sessions.Snapshot()
+		return snap.SelectedID == "saved-target" && snap.HistoryReady && !snap.HistoryLoading
+	})
+	waitBootCondition(t, "model catalog settled", sessions.ModelCatalogSettled)
+
+	tt.SetTime(start.Add(coldHandoffTimeout + 50*time.Millisecond))
+	svc.RunPending()
+	tt.SetTime(start.Add(coldHandoffTimeout + 100*time.Millisecond))
 	if s.coldLoading || !workbenchPainted {
-		t.Fatalf("handoff did not release at coldHandoffTimeout: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+		t.Fatalf("boot page did not recover after timeout blockers cleared: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+	}
+	if s.coldHandoffTimedOut {
+		t.Fatal("coldHandoffTimedOut stayed true after recovery")
 	}
 	if !s.bootReveal.Active() {
-		t.Fatal("bootReveal did not trigger on timeout handoff")
+		t.Fatal("bootReveal did not trigger on timeout recovery handoff")
 	}
 }
 
-func TestColdHandoffErrorStateReleasesImmediately(t *testing.T) {
+func TestColdHandoffErrorStateStaysOnBootWithRetry(t *testing.T) {
+	i18n.SetLocale("zh")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
 	ws := t.TempDir()
-	host := newBootHandoffFakeHost(ws, "", true, true)
-	host.listFail = true
-	t.Cleanup(func() {
-		close(host.releaseDesc)
-		close(host.releaseFollow)
-	})
-	s, sessions, _, client, _ := setupBootHandoffState(t, host)
+	host := newBootHandoffFakeHost(ws, "", false, false)
+	host.listFail.Store(true)
+	s, sessions, setStore, client, _ := setupBootHandoffState(t, host)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	s.dshMu.Lock()
+	s.dshCtx = ctx
+	s.dshMu.Unlock()
 	owner := sessions.BeginEvents(ctx, client)
+	sessions.FollowWorkspace(ctx)
+	sessions.InitializeDefaultWorkspace(ctx)
 	sessions.OnEventsReady(owner)
-	waitBootCondition(t, "list error", func() bool { return sessions.Snapshot().ListErr != nil })
+	waitBootCondition(t, "workspace ready and list error", func() bool {
+		snap := sessions.Snapshot()
+		return snap.WorkspaceReady && snap.ListErr != nil
+	})
 
 	workbenchPainted := false
+	start := time.Unix(4000, 0)
 	tt := ui.NewTester(func(c *ui.Context) {
 		if s.paintColdLoading(c) {
 			return
 		}
+		defer s.paintBootReveal(c)
+		workbenchPainted = true
+		ui.Box(c).Fill().Background(ui.RGB(20, 20, 20))
+	}, 960, 640)
+	tt.SetTime(start)
+
+	if !s.coldLoading || workbenchPainted {
+		t.Fatalf("error state left boot page prematurely: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+	}
+	if s.coldHandoffArmed {
+		t.Fatal("coldHandoffArmed was armed while ListErr != nil")
+	}
+	wantErr := "无法加载会话列表：" + sessions.Snapshot().ListErr.SentenceText()
+	if _, ok := tt.Find(wantErr); !ok {
+		t.Fatalf("boot.View missing error copy %q", wantErr)
+	}
+
+	host.listFail.Store(false)
+	if err := tt.Click(i18n.T(boot.KeyRetry)); err != nil {
+		t.Fatalf("click retry: %v", err)
+	}
+
+	waitBootCondition(t, "WorkbenchBaseline", sessions.WorkbenchBaseline)
+	waitBootCondition(t, "settings described", func() bool { return setStore.Snapshot().Value.Described })
+	tt.SetTime(start.Add(50 * time.Millisecond))
+	waitBootCondition(t, "resumed history ready", func() bool {
+		snap := sessions.Snapshot()
+		return snap.SelectedID == "saved-target" && snap.HistoryReady && !snap.HistoryLoading
+	})
+	waitBootCondition(t, "model catalog settled", sessions.ModelCatalogSettled)
+	tt.SetTime(start.Add(100 * time.Millisecond))
+
+	if s.coldLoading || !workbenchPainted {
+		t.Fatalf("retry did not recover into workbench: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+	}
+}
+
+func TestColdHandoffWaitsForModelCatalogBeforeReveal(t *testing.T) {
+	ws := t.TempDir()
+	host := newBootHandoffFakeHost(ws, "", false, false)
+	host.releaseCatalog = make(chan struct{})
+	var releaseCatalogOnce sync.Once
+	releaseCatalog := func() {
+		releaseCatalogOnce.Do(func() {
+			close(host.releaseCatalog)
+		})
+	}
+	t.Cleanup(releaseCatalog)
+	s, sessions, setStore, client, _ := setupBootHandoffState(t, host)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.dshMu.Lock()
+	s.dshCtx = ctx
+	s.dshMu.Unlock()
+	owner := sessions.BeginEvents(ctx, client)
+	sessions.FollowWorkspace(ctx)
+	setStore.EnsureLoaded(ctx)
+	sessions.InitializeDefaultWorkspace(ctx)
+	sessions.OnEventsReady(owner)
+	waitBootCondition(t, "WorkbenchBaseline", sessions.WorkbenchBaseline)
+	waitBootCondition(t, "settings described", func() bool { return setStore.Snapshot().Value.Described })
+
+	workbenchPainted := false
+	start := time.Unix(4500, 0)
+	tt := ui.NewTester(func(c *ui.Context) {
+		if s.paintColdLoading(c) {
+			return
+		}
+		defer s.paintBootReveal(c)
 		workbenchPainted = true
 		ui.Box(c).Fill().Background(ui.RGB(20, 20, 20))
 	}, 240, 140)
-	tt.SetTime(time.Unix(4000, 0))
+	tt.SetTime(start)
+
+	select {
+	case <-host.modelCatalogStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session/modelCatalog did not start during cold handoff")
+	}
+	waitBootCondition(t, "resumed history ready", func() bool {
+		snap := sessions.Snapshot()
+		return snap.SelectedID == "saved-target" && snap.HistoryReady && !snap.HistoryLoading
+	})
+	tt.SetTime(start.Add(50 * time.Millisecond))
+	if !s.coldLoading || workbenchPainted {
+		t.Fatalf("handoff fired while model catalog was still in flight: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+	}
+	if sessions.ModelCatalogSettled() {
+		t.Fatal("ModelCatalogSettled() reported true while session/modelCatalog was blocked")
+	}
+
+	releaseCatalog()
+	waitBootCondition(t, "model catalog settled", sessions.ModelCatalogSettled)
+	tt.SetTime(start.Add(100 * time.Millisecond))
 
 	if s.coldLoading || !workbenchPainted {
-		t.Fatalf("error state did not immediately release coldLoading: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+		t.Fatalf("handoff did not complete after model catalog settled: coldLoading=%v painted=%v", s.coldLoading, workbenchPainted)
+	}
+	if !s.bootReveal.Active() {
+		t.Fatal("bootReveal did not trigger once model catalog settled")
 	}
 }
 
@@ -559,7 +720,7 @@ func TestSettingsDescribeDeferredToTierBAfterWorkbenchReady(t *testing.T) {
 	defer cancel()
 
 	gen := s.beginStartupGeneration()
-	s.queueHostTierB(ctx, gen, client, sessions)
+	s.queueHostTierB(ctx, gen, client, sessions, nil)
 	tracker.Reach(gen, startup.EventsReady)
 
 	select {

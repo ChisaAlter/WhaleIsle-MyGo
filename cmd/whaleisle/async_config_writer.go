@@ -319,6 +319,7 @@ func (s *mainState) flushPendingConfigWrites() error {
 	if vp != nil {
 		recordErr(vp.Flush())
 	}
+	s.flushHostBackgroundMirror()
 	if w != nil {
 		recordErr(w.Flush())
 	}

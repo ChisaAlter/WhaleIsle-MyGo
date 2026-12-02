@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -335,6 +336,117 @@ func TestBeginEventsReconnectClearsInFlightBootstrapAndCatalogLoading(t *testing
 	s.RefreshModelCatalog(context.Background())
 	waitFor(t, "post-reconnect RefreshModelCatalog settled", func() bool {
 		_, ready := s.CachedModelCatalog(client)
-		return ready && !s.Snapshot().ModelCatalogLoading && !s.ModelCatalogPending()
+		return ready && !s.Snapshot().ModelCatalogLoading && !s.ModelCatalogPending() && s.ModelCatalogSettled()
 	})
+}
+
+func TestEnsureDefaultModelIdempotentAndInitializeDefaultModelReseeds(t *testing.T) {
+	initEntered := make(chan struct{}, 4)
+	releaseInit := make(chan struct{})
+	releaseCatalog := make(chan struct{})
+	var initHits, catalogHits atomic.Int32
+	var releaseOnce sync.Once
+	cleanupReleases := func() {
+		releaseOnce.Do(func() {
+			close(releaseInit)
+			close(releaseCatalog)
+		})
+	}
+	t.Cleanup(cleanupReleases)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/session/initializeDefaultModel"):
+			initHits.Add(1)
+			select {
+			case initEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseInit:
+			case <-r.Context().Done():
+				return
+			}
+			rpcOK(w, body["rpcId"], map[string]any{})
+		case strings.HasSuffix(r.URL.Path, "/session/modelCatalog"):
+			catalogHits.Add(1)
+			select {
+			case <-releaseCatalog:
+			case <-r.Context().Done():
+				return
+			}
+			rpcOK(w, body["rpcId"], map[string]any{
+				"default": map[string]any{"provider": "deepseek-official", "model": "deepseek-chat"},
+				"groups": []map[string]any{{
+					"id":   "deepseek-official",
+					"name": "DeepSeek",
+					"models": []map[string]any{{
+						"id":   "deepseek-chat",
+						"name": "DeepSeek Chat",
+					}},
+				}},
+			})
+		default:
+			rpcOK(w, body["rpcId"], map[string]any{})
+		}
+	}))
+	defer srv.Close()
+
+	s := New()
+	client := dsh.NewGenerationClient(dsh.Endpoint{Origin: srv.URL})
+	defer client.Close()
+	s.Attach(client, nil)
+	defer s.Detach()
+
+	if owner := s.BeginEvents(context.Background(), client); owner == nil {
+		t.Fatal("BeginEvents returned nil")
+	}
+	if s.ModelCatalogSettled() {
+		t.Fatal("ModelCatalogSettled should be false after BeginEvents before EnsureDefaultModel starts")
+	}
+
+	s.EnsureDefaultModel(context.Background())
+	// Repeat immediately in the same generation: must be a no-op.
+	s.EnsureDefaultModel(context.Background())
+
+	select {
+	case <-initEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("initializeDefaultModel RPC did not start")
+	}
+	if s.ModelCatalogSettled() {
+		t.Fatal("ModelCatalogSettled should remain false while initializeDefaultModel is in flight")
+	}
+
+	releaseOnce.Do(func() {
+		close(releaseInit)
+		close(releaseCatalog)
+	})
+	waitFor(t, "model catalog settled", func() bool {
+		return s.ModelCatalogSettled() && !s.ModelCatalogPending()
+	})
+	// Repeating EnsureDefaultModel after CatalogReady in the same generation must stay idempotent.
+	s.EnsureDefaultModel(context.Background())
+	time.Sleep(30 * time.Millisecond)
+
+	if got := initHits.Load(); got != 1 {
+		t.Fatalf("EnsureDefaultModel called initializeDefaultModel %d times, want 1", got)
+	}
+	if got := catalogHits.Load(); got != 1 {
+		t.Fatalf("EnsureDefaultModel called modelCatalog %d times, want 1", got)
+	}
+
+	// Explicit InitializeDefaultModel (e.g. credential change) must re-seed even when CatalogReady is true.
+	s.InitializeDefaultModel(context.Background())
+	waitFor(t, "explicit InitializeDefaultModel re-seeded", func() bool {
+		return initHits.Load() >= 2 && catalogHits.Load() >= 2 && s.ModelCatalogSettled() && !s.ModelCatalogPending()
+	})
+	if got := initHits.Load(); got != 2 {
+		t.Fatalf("explicit InitializeDefaultModel count = %d, want 2", got)
+	}
+	if got := catalogHits.Load(); got != 2 {
+		t.Fatalf("explicit InitializeDefaultModel catalogHits = %d, want 2", got)
+	}
 }

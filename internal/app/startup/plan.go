@@ -67,13 +67,15 @@ var Plan = []Subsystem{
 		Why: "detects a hung UI thread; startup is the window it most needs to cover"},
 
 	// Tier B — after WorkbenchReady, staggered.
-	{Name: "model.catalog", Tier: TierB, Owner: "session.Store InitializeDefaultModel/RefreshModelCatalog", Trigger: "WorkbenchReady"},
+	{Name: "settings.describe", Tier: TierB, Owner: "settings.Store.EnsureLoaded", Trigger: "WorkbenchReady",
+		Why: "settings, appearance, and view-tabs pages also call EnsureLoaded on demand; deferring the background preload past WorkbenchReady keeps it off the EventsReady-to-workspace.ready critical path"},
+	{Name: "model.catalog", Tier: TierB, Owner: "session.Store EnsureDefaultModel/RefreshModelCatalog", Trigger: "WorkbenchReady"},
+	{Name: "market.inventory", Tier: TierB, Owner: "market.Coordinator.WorkspaceReady", Trigger: "WorkbenchReady",
+		Why: "non-visual plugin inventory runs after settings.describe and model.catalog so cold handoff is not starved"},
 	{Name: "agent.presets", Tier: TierB, Owner: "session.Store.RefreshAgentPresets", Trigger: "WorkbenchReady"},
 	{Name: "skills", Tier: TierB, Owner: "session.Store.RefreshSkills", Trigger: "WorkbenchReady"},
 	{Name: "permission.catalog", Tier: TierB, Owner: "session.Store.RefreshPermissionCatalogForEvents", Trigger: "WorkbenchReady (per events generation)"},
 	{Name: "speech.catalog", Tier: TierB, Owner: "session.Store.WatchSpeechCatalogForEvents", Trigger: "WorkbenchReady (per events generation)"},
-	{Name: "settings.describe", Tier: TierB, Owner: "settings.Store.EnsureLoaded", Trigger: "WorkbenchReady",
-		Why: "settings, appearance, and view-tabs pages also call EnsureLoaded on demand; deferring the background preload past WorkbenchReady keeps it off the EventsReady-to-workspace.ready critical path"},
 	{Name: "vision", Tier: TierB, Owner: "settings.Store ApplyModelCatalog/RefreshImageCatalog", Trigger: "WorkbenchReady"},
 	{Name: "settings.referenced_credentials", Tier: TierB, Owner: "cmd/whaleisle ensureReferencedCredentialsLoaded", Trigger: "WorkbenchReady",
 		Why: "settings credentials panel also triggers on demand; deferring off Attach keeps settings/describe and llm/listConfigurableProviders out of workspace.ready"},

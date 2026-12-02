@@ -98,6 +98,8 @@ type Store struct {
 	dirty                     map[string]map[string]bool
 	resets                    map[string]map[string]bool
 	generation                uint64
+	genCtx                    context.Context
+	genCancel                 context.CancelFunc
 	origin                    string
 	hostDrafts                map[string]map[string]map[string]string
 	hostDirty                 map[string]map[string]map[string]bool
@@ -156,6 +158,14 @@ func New() *Store {
 // Attach binds a dsh client and an optional UI refresh hook.
 func (s *Store) Attach(client *dsh.Client, notify func()) {
 	s.mu.Lock()
+	if s.genCancel != nil {
+		s.genCancel()
+		s.genCancel = nil
+		s.genCtx = nil
+	}
+	if client != nil {
+		s.genCtx, s.genCancel = context.WithCancel(context.Background())
+	}
 	s.preferenceWrites = nil
 	s.preferenceErrors = nil
 	s.preferenceErrorDetails = nil
@@ -225,6 +235,11 @@ func (s *Store) Attach(client *dsh.Client, notify func()) {
 // Detach clears the client when harness stops.
 func (s *Store) Detach() {
 	s.mu.Lock()
+	if s.genCancel != nil {
+		s.genCancel()
+		s.genCancel = nil
+		s.genCtx = nil
+	}
 	s.preferenceWrites = nil
 	s.preferenceErrors = nil
 	s.preferenceErrorDetails = nil
@@ -506,10 +521,6 @@ func (s *Store) refreshDescribe(ctx context.Context, background bool) {
 		defer cancel()
 		var out api.SettingsDescribeValue
 		err := client.Call(callCtx, "settings/describe", nil, &out)
-		defaults := PermissionDefaults{}
-		if err == nil {
-			defaults = loadPermissionDefaults(callCtx, client, out)
-		}
 
 		s.mu.Lock()
 		if s.generation != generation || s.describeRequest != req {
@@ -529,7 +540,11 @@ func (s *Store) refreshDescribe(ctx context.Context, background bool) {
 		}
 		s.hasDocument = out.HasDocument
 		s.writable = out.Writable
-		s.permissionDefaults = defaults
+		wantPermDefaults := hasPermissionNamespace(out)
+		if !wantPermDefaults {
+			s.permissionDefaults = PermissionDefaults{}
+		}
+		permBaseCtx := s.genCtx
 		sameHost := s.describedClient == client
 		nsList := make([]Namespace, 0, len(out.Namespaces))
 		for _, item := range out.Namespaces {
@@ -574,6 +589,25 @@ func (s *Store) refreshDescribe(ctx context.Context, background bool) {
 		}
 		s.unlockPublish()
 		s.fire()
+
+		if wantPermDefaults {
+			go func() {
+				if permBaseCtx == nil {
+					permBaseCtx = context.Background()
+				}
+				permCtx, permCancel := withDefaultRPCTimeout(permBaseCtx)
+				defer permCancel()
+				defaults := fetchPermissionDefaults(permCtx, client)
+				s.mu.Lock()
+				if s.generation != generation || s.describeRequest != req || s.client != client {
+					s.mu.Unlock()
+					return
+				}
+				s.permissionDefaults = defaults
+				s.unlockPublish()
+				s.fire()
+			}()
+		}
 	}()
 }
 

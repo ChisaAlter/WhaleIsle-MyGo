@@ -14,6 +14,7 @@ import (
 	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/paths"
+	"whaleisle/internal/renderpolicy"
 	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/settings"
@@ -118,11 +119,13 @@ type wallpaperMockTransport func(*http.Request) (*http.Response, error)
 func (f wallpaperMockTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type wallpaperThemeHost struct {
-	mu             sync.Mutex
-	writable       bool
-	revision       int
-	wallpaperImage string
-	writes         []string
+	mu               sync.Mutex
+	writable         bool
+	revision         int
+	preference       string
+	backgroundEffect string
+	wallpaperImage   string
+	writes           []string
 }
 
 func (h *wallpaperThemeHost) setWallpaper(image string) {
@@ -143,11 +146,28 @@ func (h *wallpaperThemeHost) client() *dsh.Client {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			out := func() map[string]any {
+				val := map[string]any{"wallpaperImage": h.wallpaperImage}
+				dict := map[string]any{"wallpaperImage": 1}
+				if h.preference != "" {
+					val["preference"] = h.preference
+					dict["preference"] = 1
+				}
+				if h.backgroundEffect != "" {
+					val["backgroundEffect"] = h.backgroundEffect
+					dict["backgroundEffect"] = 1
+				}
+				schemaBytes, _ := json.Marshal(map[string]any{
+					"uid": 2,
+					"refs": map[string]any{
+						"1": map[string]any{"type": "string"},
+						"2": map[string]any{"type": "object", "dict": dict},
+					},
+				})
 				return map[string]any{
 					"ns":       "ui-theme",
 					"revision": h.revision,
-					"value":    map[string]any{"wallpaperImage": h.wallpaperImage},
-					"schema":   json.RawMessage(`{"uid":2,"refs":{"1":{"type":"string"},"2":{"type":"object","dict":{"wallpaperImage":1}}}}`),
+					"value":    val,
+					"schema":   json.RawMessage(schemaBytes),
 				}
 			}
 			var value any
@@ -240,6 +260,7 @@ func newWallpaperHostState(t *testing.T, host *wallpaperThemeHost, localWallpape
 	waitWallpaperHostStore(t, store, changed)
 	s := &mainState{cfgStore: cfg, settings: store}
 	s.seedDesktopDraft()
+	t.Cleanup(func() { _ = s.flushPendingConfigWrites() })
 	// Match the initial scheme so syncHostAppearance does not call mygo.onMain
 	// when running without a live UI event loop.
 	s.themeID = startupTheme(cfg.Get(), "", true)
@@ -358,4 +379,104 @@ func TestWallpaperEditorApplyClearClearsHostAndLocalWallpaper(t *testing.T) {
 			t.Fatalf("cfg.WallpaperPath = %q, want %q on failed clear", got, localWall)
 		}
 	})
+}
+
+func TestSyncHostAppearanceMirrorsBackgroundToLocalConfigForColdStart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	t.Setenv(paths.EnvUserData, dir)
+	prevTheme := theme.CurrentPreferences()
+	prevMinimal := renderpolicy.Minimal()
+	prevGlass := renderpolicy.Glass()
+	renderpolicy.SetMinimal(false)
+	renderpolicy.SetGlass(true)
+	t.Cleanup(func() {
+		theme.SetPreferences(prevTheme)
+		chrome.ConfigureBackdrop("", wallpapers.Defaults())
+		renderpolicy.SetMinimal(prevMinimal)
+		renderpolicy.SetGlass(prevGlass)
+	})
+
+	cfg, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCrop := wallpapers.Crop{Aspect: 16.0 / 9, Zoom: 1.5, X: 0.25, Y: 0.75}
+	localInit := wallpapers.Defaults()
+	localInit.Effect = "none"
+	localInit.EffectExplicit = true
+	localInit.Crop = wantCrop
+	if err := cfg.SaveWallpaperBackground(localInit); err != nil {
+		t.Fatal(err)
+	}
+
+	host := &wallpaperThemeHost{
+		writable:         true,
+		revision:         1,
+		preference:       "light",
+		backgroundEffect: "gradient",
+	}
+	store := settingsstore.New()
+	changed := make(chan struct{}, 16)
+	store.Attach(host.client(), func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	t.Cleanup(store.Detach)
+	store.RefreshDescribe(context.Background())
+	waitWallpaperHostStore(t, store, changed)
+
+	s := &mainState{
+		cfgStore: cfg,
+		settings: store,
+		// Match startupTheme(cfg.Get(), "light", true) so syncHostAppearance does
+		// not call mygo.Theme.SetSource without a live UI loop.
+		themeID: theme.IDDeepseekLight,
+	}
+	s.seedDesktopDraft()
+	t.Cleanup(func() { _ = s.flushPendingConfigWrites() })
+
+	s.syncHostAppearance()
+	if err := s.flushPendingConfigWrites(); err != nil {
+		t.Fatalf("flushPendingConfigWrites: %v", err)
+	}
+
+	reopened, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Get().Theme; got != theme.IDDeepseekLight {
+		t.Fatalf("reopened cfg.Theme = %q, want %q", got, theme.IDDeepseekLight)
+	}
+	if !reopened.HasWallpaperBackground() {
+		t.Fatal("reopened config missing mirrored goWallpaperBackground")
+	}
+	bg, err := reopened.WallpaperBackground()
+	if err != nil {
+		t.Fatalf("WallpaperBackground: %v", err)
+	}
+	if bg.Effect != "gradient" || !bg.EffectExplicit {
+		t.Fatalf("mirrored background effect = %q explicit=%v, want gradient/true", bg.Effect, bg.EffectExplicit)
+	}
+	if bg.Crop != wantCrop {
+		t.Fatalf("mirrored crop = %+v, want preserved local crop %+v", bg.Crop, wantCrop)
+	}
+
+	// Simulate the next cold start before any Host connects: local config alone
+	// must resolve the mirrored theme and activate the backdrop painter.
+	chrome.ConfigureBackdrop("", wallpapers.Defaults())
+	cold := &mainState{
+		cfgStore: reopened,
+		themeID:  startupTheme(reopened.Get(), "", false),
+	}
+	cold.seedDesktopDraft()
+	if cold.themeID != theme.IDDeepseekLight {
+		t.Fatalf("cold startupTheme = %q, want %q", cold.themeID, theme.IDDeepseekLight)
+	}
+	cold.wallpaperPainter("", true, true)
+	if !chrome.BackdropActive() {
+		t.Fatal("cold start before Host connection did not activate mirrored gradient backdrop")
+	}
 }

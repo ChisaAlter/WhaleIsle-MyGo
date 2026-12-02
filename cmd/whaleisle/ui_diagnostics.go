@@ -159,10 +159,10 @@ func (s *mainState) recordStartupWorkspaceReady(sessions *session.Store) {
 	if !current || (!loading && (!startuptrace.Enabled() || uiDiagWorkspaceReady.Load())) {
 		return
 	}
-	snapshot := sessions.Published().Value
+	snapshot := sessions.Published()
+	_ = snapshot
 	baseline := sessions.WorkbenchBaseline()
-	hasErr := snapshot.WorkspaceError != nil || snapshot.ListErr != nil
-	if loading && (baseline || hasErr) {
+	if loading && baseline {
 		s.mu.Lock()
 		if s.sessions == sessions && s.dshMuxReady && s.coldLoading {
 			s.coldHandoffArmed = true

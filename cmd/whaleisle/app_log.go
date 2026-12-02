@@ -18,6 +18,22 @@ func appLogPath(userData string) string {
 	return filepath.Join(userData, "logs", "app-"+time.Now().Format("2006-01-02")+".log")
 }
 
+// appLogWriter writes every log record to the persistent primary log file
+// first and treats the console mirror as best-effort so a detached stderr handle
+// (such as a Windows -H windowsgui launch) cannot prevent disk logging.
+type appLogWriter struct {
+	primary io.Writer
+	mirror  io.Writer
+}
+
+func (w appLogWriter) Write(p []byte) (int, error) {
+	n, err := w.primary.Write(p)
+	if w.mirror != nil {
+		_, _ = w.mirror.Write(p)
+	}
+	return n, err
+}
+
 // startAppLog sends the process log to the profile's logs folder, the same
 // directory 设置 → 关于 → 打开日志目录 opens. A GUI launch has no console, so
 // without this the copy a failure sentence points at does not exist.
@@ -34,7 +50,7 @@ func startAppLog(userData string) error {
 		return err
 	}
 	appLogFile = f
-	log.SetOutput(io.MultiWriter(os.Stderr, f))
+	log.SetOutput(appLogWriter{primary: f, mirror: os.Stderr})
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	log.Printf("app log: %s", path)
 	return nil

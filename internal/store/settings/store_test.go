@@ -50,11 +50,13 @@ func TestRefreshDescribeParsesNamespaces(t *testing.T) {
 	defer srv.Close()
 
 	st := New()
+	defer st.Detach()
 	done := make(chan struct{})
+	var doneOnce sync.Once
 	st.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, func() {
 		snap := st.Snapshot().Value
 		if len(snap.Namespaces) == 1 && !snap.Loading {
-			close(done)
+			doneOnce.Do(func() { close(done) })
 		}
 	})
 	st.RefreshDescribe(context.Background())

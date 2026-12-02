@@ -24,7 +24,7 @@ func (s *mainState) requestConnectionReconnect() {
 	}
 	s.mu.Lock()
 	s.dshMuxReady, s.dshMuxLost = false, false
-	s.coldHandoffArmed, s.coldHandoffSince = false, time.Time{}
+	s.coldHandoffArmed, s.coldHandoffSince, s.coldHandoffTimedOut = false, time.Time{}, false
 	s.dshBootstrapError = ""
 	win := s.win
 	s.mu.Unlock()
@@ -79,6 +79,7 @@ func (a *connectionAttemptState) publish(ready, lost bool) bool {
 	if !ready {
 		a.state.coldHandoffArmed = false
 		a.state.coldHandoffSince = time.Time{}
+		a.state.coldHandoffTimedOut = false
 	}
 	a.state.mu.Unlock()
 	a.state.dshMu.Unlock()
@@ -144,6 +145,7 @@ func (a *connectionAttemptState) bootstrap(err error) {
 	a.state.dshMuxReady = false
 	a.state.coldHandoffArmed = false
 	a.state.coldHandoffSince = time.Time{}
+	a.state.coldHandoffTimedOut = false
 	a.state.dshMuxLost = err != nil || a.state.dshNetworkOffline
 	a.state.dshBootstrapError = ""
 	if err != nil {
@@ -172,6 +174,7 @@ func (a *connectionAttemptState) networkAvailability(value networkstatus.Availab
 		a.state.dshMuxReady = false
 		a.state.coldHandoffArmed = false
 		a.state.coldHandoffSince = time.Time{}
+		a.state.coldHandoffTimedOut = false
 		a.state.dshMuxLost = offline
 	}
 	a.state.mu.Unlock()
