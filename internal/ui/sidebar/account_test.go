@@ -1,6 +1,9 @@
 package sidebar
 
 import (
+	"fmt"
+	"image/color"
+	"math"
 	"slices"
 	"testing"
 
@@ -8,6 +11,7 @@ import (
 
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/theme"
 )
 
 // TestSidebarFooterUsesAccountSeatWhenSignedIn keeps the production footer
@@ -425,5 +429,265 @@ func TestConnectionTriggerMenuGatesSignOutOnSignedIn(t *testing.T) {
 				t.Fatalf("menu=%q signedIn=%v: sign-out presence %v", tt.Menu(), signedIn, hasSignOut)
 			}
 		})
+	}
+}
+
+func TestSidebarFooterAccountAndUpdateSeatAlignment(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+
+	prevPrefs := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(prevPrefs) })
+
+	widths := []int{264, 280, 420}
+	for _, skin := range []string{theme.SkinDefault, theme.SkinCodex} {
+		for _, signedIn := range []bool{false, true} {
+			for _, width := range widths {
+				name := fmt.Sprintf("skin=%s/signedIn=%v/w=%d", skin, signedIn, width)
+				t.Run(name, func(t *testing.T) {
+					p := theme.Defaults()
+					if skin == theme.SkinCodex {
+						p.Light = "codex"
+					}
+					theme.SetPreferences(p)
+
+					updateClicked := 0
+					m := Model{
+						ThemeID:             theme.IDDeepseekLight,
+						Snapshot:            session.ViewState{WorkspaceReady: true},
+						DesktopUpdatePhase:  "available",
+						OnOpenDesktopUpdate: func() { updateClicked++ },
+						OnOpenSettings:      func() {},
+					}
+					accountKey := i18n.T(i18n.KeySettingsAccountMenu)
+					if signedIn {
+						m.Account = Account{Name: "Ayase", SignedIn: true, OnOpen: func() {}}
+						accountKey = "Ayase"
+					}
+					tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, width, 600)
+					tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+					tt.Frame()
+
+					accountRect, ok := tt.Find(accountKey)
+					if !ok {
+						t.Fatalf("missing account trigger %q; texts=%q", accountKey, tt.Texts())
+					}
+					updateRect, ok := tt.Find("有可用更新")
+					if !ok {
+						t.Fatalf("missing update seat; texts=%q", tt.Texts())
+					}
+
+					accountCenterY := accountRect.Y + accountRect.H/2
+					updateCenterY := updateRect.Y + updateRect.H/2
+					if diff := math.Abs(float64(accountCenterY - updateCenterY)); diff > 0.1 {
+						t.Fatalf("vertical misalignment: account=%+v (centerY=%.2f) update=%+v (centerY=%.2f) diff=%.2f",
+							accountRect, accountCenterY, updateRect, updateCenterY, diff)
+					}
+
+					if accountRect.X+accountRect.W >= updateRect.X {
+						t.Fatalf("horizontal overlap or zero gap: account=%+v update=%+v", accountRect, updateRect)
+					}
+					if skin == theme.SkinDefault {
+						switch width {
+						case 280:
+							if math.Abs(float64(accountRect.X-14)) > 0.1 || math.Abs(float64(accountRect.W-212)) > 0.1 ||
+								math.Abs(float64(updateRect.X-230)) > 0.1 || math.Abs(float64(updateRect.W-36)) > 0.1 {
+								t.Fatalf("280 default geometry: account=%+v update=%+v, want account(x=14,w=212) update(x=230,w=36)",
+									accountRect, updateRect)
+							}
+						case 264:
+							if math.Abs(float64(accountRect.X-14)) > 0.1 || math.Abs(float64(accountRect.W-196)) > 0.1 ||
+								math.Abs(float64(updateRect.X-214)) > 0.1 || math.Abs(float64(updateRect.W-36)) > 0.1 {
+								t.Fatalf("264 default geometry: account=%+v update=%+v, want account(x=14,w=196) update(x=214,w=36)",
+									accountRect, updateRect)
+							}
+						}
+					}
+
+					if !signedIn {
+						labelRect, ok := tt.Find(i18n.T(i18n.KeySettingsAccountSeat))
+						if !ok {
+							t.Fatalf("missing signed-out label %q; texts=%q", i18n.T(i18n.KeySettingsAccountSeat), tt.Texts())
+						}
+						if diff := math.Abs(float64(labelRect.H - 22)); diff > 0.1 {
+							t.Fatalf("signed-out label rect=%+v, want H=22", labelRect)
+						}
+						labelCenterY := labelRect.Y + labelRect.H/2
+						if diff := math.Abs(float64(labelCenterY - accountCenterY)); diff > 0.1 {
+							t.Fatalf("signed-out label not vertically centered: label=%+v account=%+v", labelRect, accountRect)
+						}
+					}
+
+					if err := tt.Click("有可用更新"); err != nil {
+						t.Fatalf("click update seat: %v", err)
+					}
+					if updateClicked != 1 {
+						t.Fatalf("updateClicked=%d, want 1", updateClicked)
+					}
+					if err := tt.Click(accountKey); err != nil {
+						t.Fatalf("click account seat: %v", err)
+					}
+					if len(tt.Menu()) == 0 {
+						t.Fatalf("expected account menu to open")
+					}
+				})
+			}
+		}
+	}
+
+	t.Run("focus-preserved-across-update-and-collapse", func(t *testing.T) {
+		p := theme.Defaults()
+		theme.SetPreferences(p)
+		accountKey := i18n.T(i18n.KeySettingsAccountMenu)
+		m := Model{
+			ThemeID:             theme.IDDeepseekLight,
+			Snapshot:            session.ViewState{WorkspaceReady: true},
+			OnOpenSettings:      func() {},
+			OnOpenDesktopUpdate: func() {},
+		}
+		tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 280, 600)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+		if err := tt.Click(accountKey); err != nil {
+			t.Fatal(err)
+		}
+		tt.CloseMenu()
+		if !tt.Focused(accountKey) {
+			t.Fatal("account seat did not take focus")
+		}
+		for _, tc := range []struct {
+			phase     string
+			collapsed bool
+		}{
+			{"available", false},
+			{"", false},
+			{"available", true},
+			{"available", false},
+		} {
+			m.DesktopUpdatePhase = tc.phase
+			m.Collapsed = tc.collapsed
+			tt.Frame()
+			if !tt.Focused(accountKey) {
+				t.Fatalf("focus lost after transition phase=%q collapsed=%v", tc.phase, tc.collapsed)
+			}
+			if len(tt.Menu()) != 0 {
+				t.Fatalf("menu opened unexpectedly at phase=%q collapsed=%v: %q", tc.phase, tc.collapsed, tt.Menu())
+			}
+		}
+	})
+
+	t.Run("hover-focus-zero-shift", func(t *testing.T) {
+		p := theme.Defaults()
+		theme.SetPreferences(p)
+		m := Model{
+			ThemeID:             theme.IDDeepseekLight,
+			Snapshot:            session.ViewState{WorkspaceReady: true},
+			DesktopUpdatePhase:  "available",
+			OnOpenDesktopUpdate: func() {},
+			OnOpenSettings:      func() {},
+		}
+		tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 280, 600)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+		tt.Frame()
+		tt.Frame()
+		ui.AssertHoverFocusZeroShift(t, tt)
+	})
+}
+
+func TestSidebarFooterAlignedPixelsAt150DPI(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+
+	prevPrefs := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(prevPrefs) })
+	theme.SetPreferences(theme.Defaults())
+
+	const scale = float32(1.5)
+	m := Model{
+		ThemeID:             theme.IDDeepseekLight,
+		Snapshot:            session.ViewState{WorkspaceReady: true},
+		DesktopUpdatePhase:  "available",
+		OnOpenDesktopUpdate: func() {},
+		OnOpenSettings:      func() {},
+	}
+	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 280, 200)
+	tt.SetScale(scale)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
+
+	accountRect, ok := tt.Find(i18n.T(i18n.KeySettingsAccountMenu))
+	if !ok {
+		t.Fatalf("missing account seat")
+	}
+	labelRect, ok := tt.Find(i18n.T(i18n.KeySettingsAccountSeat))
+	if !ok {
+		t.Fatalf("missing account label")
+	}
+	updateRect, ok := tt.Find("有可用更新")
+	if !ok {
+		t.Fatalf("missing update seat")
+	}
+
+	img := tt.Image()
+	b := img.Bounds()
+	px := func(v float32) int { return int(math.Round(float64(v * scale))) }
+	bg := img.RGBAAt(max(0, px(accountRect.X)-6), max(0, px(accountRect.Y)-6))
+
+	colorDiff := func(a, b color.RGBA) int {
+		abs := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
+	}
+
+	scanCenterY := func(x0, x1, y0, y1 int, match func(color.RGBA) bool) (float64, bool) {
+		minY, maxY := y1, y0-1
+		for y := max(b.Min.Y, y0); y < min(b.Max.Y, y1); y++ {
+			for x := max(b.Min.X, x0); x < min(b.Max.X, x1); x++ {
+				if match(img.RGBAAt(x, y)) {
+					if y < minY {
+						minY = y
+					}
+					if y > maxY {
+						maxY = y
+					}
+				}
+			}
+		}
+		if maxY < minY {
+			return 0, false
+		}
+		return float64(minY+maxY) / 2.0, true
+	}
+
+	y0 := px(min(accountRect.Y, updateRect.Y)) - 4
+	y1 := px(max(accountRect.Y+accountRect.H, updateRect.Y+updateRect.H)) + 4
+	nonBg := func(c color.RGBA) bool { return colorDiff(c, bg) > 35 }
+
+	gearCY, ok := scanCenterY(px(accountRect.X), px(labelRect.X)-2, y0, y1, nonBg)
+	if !ok {
+		t.Fatalf("no gear icon pixels found in footer")
+	}
+	textCY, ok := scanCenterY(px(labelRect.X), px(labelRect.X+labelRect.W), y0, y1, nonBg)
+	if !ok {
+		t.Fatalf("no label text pixels found in footer")
+	}
+	bluePx := func(c color.RGBA) bool { return int(c.B)-int(c.R) > 30 }
+	downloadCY, ok := scanCenterY(px(updateRect.X), px(updateRect.X+updateRect.W), y0, y1, bluePx)
+	if !ok {
+		t.Fatalf("no blue download icon pixels found in footer")
+	}
+
+	if diff := math.Abs(gearCY - downloadCY); diff > 1.5 {
+		t.Fatalf("150%% DPI pixel vertical offset between gear (centerY=%.1f) and download (centerY=%.1f): diff=%.1fpx > 1.5px",
+			gearCY, downloadCY, diff)
+	}
+	if diff := math.Abs(gearCY - textCY); diff > 2.0 {
+		t.Fatalf("150%% DPI pixel vertical offset between gear (centerY=%.1f) and text (centerY=%.1f): diff=%.1fpx > 2.0px",
+			gearCY, textCY, diff)
 	}
 }
