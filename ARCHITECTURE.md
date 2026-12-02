@@ -1,6 +1,6 @@
 # 鲸屿 MyGo 核心架构与技术路线
 
-更新：2026-11-17。状态：路线 A 与 A2+2A+3A 继续生效；[系统优化方案](docs/route-a-system-optimization-20261117.md)已获准执行，正在收敛操作归属、按需资源、共享数据和发行恢复。以下合同是实现目标，当前候选的完成情况见该方案阶段记录。
+更新：2026-12-02（对账基线：`origin/main@d0264ffc`）。状态：路线 A 与 A2+2A+3A 持续生效；默认 Host Pin 已统一至 `0.2.2-rc.5`（单一来源 `scripts/runtime-pin.json`），`internal/app/*` 已收口为 10 个深模块、三大架构守卫历史欠债清零，PR #223/#224 启动关键路径根治与 [系统优化方案](docs/route-a-system-optimization-20261117.md) M6 实机四门禁已全量通过。以下合同是现行架构与交付基线，完整实测记录见该方案阶段记录。
 
 ## 1. 产品决定：路线 A（零浏览器纯粹原生极速编码客户端）
 
@@ -30,7 +30,18 @@
 | 本体本地源码 | `43b9c0a61b6ed6fb1e4ed9579efac6263b27e350`；内置 DSH 源码包版本 `0.2.1-rc.4` | 是当前接线的重要参考，不等于上游最新 |
 | DSH 上游 `master` | 查询时为 `e8f7b93a344964de3dca1ace9e72b6e4d6de87cb`，包版本 `0.2.2-rc.2`，Node 要求 `>=24.9.0` | 新扩展契约需单独接入，不能复用旧版兼容结论 |
 
-上游来源固定在上述提交，见第 12 节。源码版本、实际选中的 Host、安装包与运行实例分别记录。本文不切换 `runtime/`，不升级用户插件，也不授权改动本体仓库。
+上游原始考察提交固定在上述记录，见第 12 节。源码版本、实际选中的 Host、安装包与运行实例分别记录。本文不授权改动本体仓库，也不静默升级用户插件。
+
+#### 2026-12-02 现行基线与四版本支持矩阵（`origin/main@d0264ffc`）
+
+- **单一 Pin 来源**：`scripts/runtime-pin.json` 锁定当前默认产品 Host 版本 **`0.2.2-rc.5`**（`stageDirNames: ["runtime-0.2.2-rc5", "runtime-0.2.2-rc2"]`），由 `scripts/package.ps1`、`scripts/perf-interaction.ps1`、`scripts/qa-gate-zero-webview.ps1` 与 `ui-compare/run.mjs` 统一消费。
+- **四版本受支持 Host 矩阵**（与 `scripts/session-runtime.mjs`、`internal/harness/session_runtime.go` 同步）：
+  - `0.2.1-rc.2`（`687f282e8625c6b8d11ff58211a90524be2e4317`）
+  - `0.2.1-rc.4`（`504a01a9578abc2c6f1fb896b1dc322c9fe24f66`）
+  - `0.2.2-rc.2`（`ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`）
+  - `0.2.2-rc.5`（`9c2670d3bce5275e0d1610272958121af87787bb`，当前默认 Pin）
+- **可复现 Fork 装配管线**：`scripts/harness-fork/`（`pin.json`、`fork.mjs`、`stage.mjs`、`resolution/dsh-v0.2.2-rc.5.patch`）锁定上游 tag tree hash、本体 23 个 carry 包清单与 `packages/bundle/base/cordis.patch.yml` 组合契约（SHA-256 `3876227e1c1d0fb55610977e2504f2a459dd334a5ce8ee59c78f4b37005173bb`），任何缺失或补丁漂移在打包前直接失败。
+- **Windows 渲染与历史工程闭环**：PR #201 已合入原生 DXGI `EnumAdapterByGpuPreference(HIGH_PERFORMANCE)` 选卡，完成双显卡热/冷路径收敛；Issue #7 已关闭，PR #181 已按三段拆合并完成闭环。
 
 ### 2.2 “左侧自定义空间”不是文件工作区
 
@@ -89,6 +100,14 @@ Go 应用装配与生命周期
 
 主程序逐步只保留装配、平台入口和模块连接。业务状态机不再持续扩充进 `mainState`；按完整工作流迁出，而不是把一个大状态机机械拆到多个文件。
 
+**2026-12-02 模块拆包与三大架构守卫终态（`origin/main@d0264ffc`）：**
+
+- **`internal/app/*` 已收口为 10 个深模块**：`assistant`、`dirpicker`、`gitwork`（取代旧 `gitpr`）、`launcher`、`market`、`project`、`skills`、`startup`、`updater`、`workbench`（S1–S4 迁出完整工作流并移除全部 10 个遗留路由派生 `*Open` 投影字段）。`cmd/whaleisle/main.go` 现为 **6,265 行**，`mainState` 经 Go AST 实测收敛至 **327 个字段**，`cmd/whaleisle/*.go` 共 **361 个文件（199 个非测试文件）**。
+- **三大架构守卫历史欠债清零**：
+  - `errcopy`（`internal/errcopy/testdata/carriers_baseline.txt`）：**0 行 / 0 违规 / 0 字节**；
+  - `uipurity`（`internal/uipurity/testdata/baseline.txt`）：运行期 UI **0 条**，全仓仅余 CLI 代码生成器 `internal/ui/design/gen/main.go` 1 条；
+  - `designguard`（`internal/ui/designguard/testdata/baseline.json`）：`metrics` **0 条**，全库仅余 `theme/*` 官方 8 个调色板文件共 **444 处**颜色定义。
+
 UI 绘制与输入回调只读稳定快照、提交意图。网络、磁盘遍历、插件加载和重型解析移出 UI 线程；保存或命令失败以原始工作流可恢复的方式返回界面。
 
 ## 5. DSH 插件分流与方案 A2 显式按需兼容
@@ -133,7 +152,7 @@ UI 绘制与输入回调只读稳定快照、提交意图。网络、磁盘遍�
 
 每个支持的 Host 发行输入绑定源码提交、构建产物、协议与前端契约。升级时核对实际变更，并在 Adapter 内处理旧、新契约，避免 UI 到处判断版本号。
 
-- 现有 rc.2/rc.4 使用路径按其原合同保留；新版扩展能力不能成为旧路径启动的前置条件。
+- 现有 `0.2.1-rc.2` / `0.2.1-rc.4` 使用路径按其原合同保留，并与 `0.2.2-rc.2` / `0.2.2-rc.5` 共同受四版本矩阵约束；新版扩展能力不能成为旧路径启动的前置条件。
 - rc.4 的侧栏区域导航和新版主面板导航分别映射，不能简单改名互换。
 - 新版本改变或撤销的接口明确标记；未知贡献保留在 DSH 原始组合中，不凭字段相似度强行原生渲染。
 - 只有完成该版本对应的真实插件与核心工作流验收，才扩大“受支持版本”范围。上游包版本号不是兼容性证明。
@@ -226,7 +245,7 @@ Store 分开冻结持久历史与流式尾部：复用历史投影不改变 Traj
 
 Windows Project 新建托管 worktree 使用 `compact-v1` 物理布局：`%USERPROFILE%/.whaleisle/worktrees/<profile-key>/w-<workspace-key>`。目录键只负责稳定映射，Project/workstream ID、分支、基线和创建回执不缩短；不同 DSH home 分桶隔离。路径生成、所有权验证、执行目录授权和清理共用同一布局实现，不接受回执中任意目录为授权。旧回执按原布局读取，不在在途任务使用时自动移动；用户选择的目录始终留在原位。该目录存放真实工作树，不是可随构建回收的临时目录，卸载与磁盘清理不得按缓存删除。
 
-启动分别记录原生首帧、Host Ready、工作区 Ready。默认桌面让当前工作区优先完成初始化，再由同一库存 owner 加载非关键插件库存；用户显式打开管理页、设置或 A2 时可立即读取，不以工作区成功为前置。Host 换代撤销旧释放资格，库存延后不代表必要工作被消除。
+启动分别记录原生首帧、Host Ready、工作区 Ready。默认桌面让当前工作区优先完成初始化（以 `sessions.WorkbenchBaseline()` 为严格门控放行 `marketCoordinator().WorkspaceReady(client)` 与 `modelCatalog` 重试，并将 `settings.describe`、`refreshReferencedCredentials`、`refreshProviderDiscovery` 等非首屏读取错峰至 Tier B），再由同一库存 owner 加载非关键插件库存；用户显式打开管理页、设置或 A2 时可立即读取，不以工作区成功为前置。Host 换代撤销旧释放资格，库存延后不代表必要工作被消除。同时 MyGo 已移除启动期并发扫盘预热 `warmup.go`，并为子进程默认注入隔离的 Node v24 `NODE_COMPILE_CACHE`，消除磁盘/Defender 争抢与重复模块编译成本。
 
 默认路径优先让用户完成任务。装饰动画、玻璃和桌宠不进入核心动作的必经链路；保留用户已有外观设置，必要时提供可逆的低效果模式。
 
@@ -270,6 +289,7 @@ Windows完整安装在新目录就位后、写入新注册及退休旧载荷之�
 ### 批次 2：主程序大拆包解耦、0 Hz 空闲休眠与原生中文输入法根治（Wave 2 已完成）
 - 将 `cmd/whaleisle` 95 个文件拆分为 5 个单向依赖的深模块（`internal/app/{project,assistant,updater,market,launcher}`），解除跨全局 `dshMu` 锁竞争。
 - 现状核对（2026-11-23）：5 个 `internal/app` 模块已存在，但业务状态仍集中在 `cmd/whaleisle` 的 `mainState`（约 430 个字段、363 个文件），尚未按完整工作流迁出；批次 2 完成的是依赖方向的模块边界，不是业务状态的迁出。
+- 终态核对（2026-12-02，`origin/main@d0264ffc`）：`internal/app/*` 已扩展至 **10 包**（`assistant`、`dirpicker`、`gitwork`[取代旧 `gitpr`]、`launcher`、`market`、`project`、`skills`、`startup`、`updater`、`workbench`），S1–S4 已移除全部 10 个路由派生 `*Open` 投影字段；`cmd/whaleisle/main.go` 现为 **6,265 行**，`mainState` Go AST 实测收敛至 **327 字段**，`cmd/whaleisle/*.go` 共 **361 总 / 199 非测试文件**；`errcopy`（0/0）、`uipurity`（运行期 UI 0）、`designguard`（metrics 0）三大守卫清零收口。
 - 窗口后台/无待渲染时挂起 1 Hz 强唤醒心跳，消除空闲自旋；以击键事务状态锁存替代 10ms 墙钟窗口，根治中文 IME 组合输入回车误发送。
 
 ### 批次 3：UI 虚拟列表视口化、流式选区保持与市场 2A 界面接入（Wave 2 已完成）
@@ -278,10 +298,10 @@ Windows完整安装在新目录就位后、写入新注册及退休旧载荷之�
 - 市场接入 2A 能力画像，默认开启「纯原生可用」过滤并清晰标注 `web-ui-only` 兼容徽章。
 
 ### 批次 4：打包 3A 瘦身、零浏览器门禁脚本与构建存储收敛（Wave 2 已完成）
-- 落实决策 3A：`scripts/package.ps1` 默认不强绑 `pet-render-assets`，默认 Vendor/Node 切换为 `runtime-rc4`，启用 `--slim` 运行时裁剪。
+- 落实决策 3A：`scripts/package.ps1` 默认不强绑 `pet-render-assets`，历史阶段默认 Vendor/Node 曾切换为 `runtime-rc4` 并启用 `--slim` 运行时裁剪；2026-12 终态下 `package.ps1`、`perf-interaction.ps1`、`qa-gate-zero-webview.ps1` 与 `ui-compare/run.mjs` 已统一消费 `scripts/runtime-pin.json`（默认 `0.2.2-rc.5` / `runtime-0.2.2-rc5`）。
 - 生产构建引入 `-tags release` 剥离测试钩子；原 Windows amd64 95 MiB 体积门限已按用户决定撤销，符号剥离检查保留。
-- 新增零浏览器自动化门禁脚本 `scripts/qa-gate-zero-webview.ps1`（BFS 递归进程树断言 `msedgewebview2.exe == 0`）。
-- CI 工作流更新覆盖新增 `internal/app/*` 5 包及纯 Go / Store 等 39 包 `-race` 检查与跨平台构建。
+- 新增零浏览器自动化门禁脚本 `scripts/qa-gate-zero-webview.ps1`（BFS 递归进程树断言 `msedgewebview2.exe == 0`，并已接入 `scripts/long-path-scan.ps1` 的 Win32 `\\?\` 长路径扫描与超时时间线留存）。
+- CI 工作流早期覆盖 5 个 `internal/app/*` 及 39 包 `-race`，现已由 `internal/cicoverage` 自动核验覆盖全部包与架构守卫。
 
 ### 批次 5：实机性能基准测定与同条件对照验收（Wave 3 已完成）
 - 在干净真机上启动同条件对照，测定冷启动进入稳定态耗时 0.33s（比 0.1.1 提速 57.1%）、带 Host 工作台就绪 1.08s（比 0.1.1 提速 68.97%）。
@@ -295,7 +315,16 @@ Windows完整安装在新目录就位后、写入新注册及退休旧载荷之�
 
 以下为此前 Wave 3 的特定版本实测记录（Windows x64，16 逻辑核心；**空隔离数据目录，非真实用户 profile**），不作为本轮当前候选的性能结果：性能随机器、系统缓存和负载而变，跨机器不可比，数值只用于同机同条件的前后对照。新版分别测量原生首个可交互帧、Host Ready、工作区 Ready以及UI/Host资源，使用系统优化方案中的测量口径。
 
-**交互性能门禁（2026-11-23 用户批准恢复为交付门禁）。** 由 `scripts/perf-interaction.ps1` 在目标 Windows 机器上测量：真实用户数据目录的快照副本、真实二进制/窗口/渲染器、后台窗口内投递消息输入。门禁项：build p95 ≤ 8 ms；单帧最大 ≤ 50 ms；超过 16 ms 的帧 ≤ 5%；进程每帧分配 ≤ 10 MiB；插件页分配 ≤ 50 MiB；空闲 0 fps；日常路径 0 个 `msedgewebview2.exe`。结构性清理期间的中间 PR 不得回退任何一项指标；完整门禁在清理收尾交付时统一适用。所有数值仅在同一台机器的前后对照中有效。
+**性能门禁口径统一说明（2026-11-18 取消绝对预算 / 2026-11-23 恢复交互性能门禁）。** 2026-11-18 取消的是「3 秒工作区启动 / 0.5% 120s 空闲 CPU」这类跨机不可比的绝对数值预算（保留为同机参考观测）；**2026-11-23 用户批准恢复并硬化 `scripts/perf-interaction.ps1` 的 8 项同机交互性能门禁作为现行交付门禁**，在目标 Windows 机器上使用真实用户数据目录的快照副本、真实二进制/窗口/渲染器、后台窗口投递消息输入测量：
+1. `build p95 ≤ 8 ms`；
+2. 单帧最大 `frame max ≤ 50 ms`；
+3. 超过 16 ms 的帧 `≤ 5%`；
+4. 进程每帧分配 `≤ 10 MiB`；
+5. 插件页分配 `≤ 50 MiB`；
+6. 空闲 `idle == 0.0 fps`；
+7. 日常路径 `msedgewebview2.exe == 0` 且 `ebwebview_dirs == 0`；
+8. `every step found`（10 项交互步骤全部命中）。
+结构性清理期间的中间 PR 不得回退任何一项指标；完整门禁在交付验收时统一适用，数值仅在同一台机器的前后对照中有效。
 
 1. **已实施完成并实测通过的量化指标**：
    - **日常编码零常驻浏览器（铁律达成）**：`scripts/qa-gate-zero-webview.ps1` 实机递归进程树检测 `msedgewebview2.exe == 0`，`EBWebView` 缓存目录未生成。
@@ -303,9 +332,13 @@ Windows完整安装在新目录就位后、写入新注册及退休旧载荷之�
    - **内存占用表现**：空隔离初始整树 WorkingSet **262.60 MiB**（相比 Electron 0.3.14 401.60 MiB 降低 **34.6%**）；完整工作台主界面 UI 进程 WorkingSet **312.50 MiB**（相比 0.1.1 358.09 MiB 下降 **12.7%** / -45.59 MiB）。
    - **空闲待机 CPU 消耗（0 Hz 待机达成）**：空隔离启动态（Host 未拉起阶段）15 秒静置 CPU 增量 **0.03%**（62.5 ms，相比 0.1.1 0.13% 直降 **76.9%**）。
    - **二进制与安装包减重**：`whaleisle.exe` 瘦身至 **91.37 MiB**（-11.18%）；NSIS 安装包瘦身至 **242.28 MiB**（相比 0.1.1 301.46 MiB 净减 **59.17 MiB** / **-19.63%**）。
-2. **客观边界与后续专项规划（严禁虚报）**：
-   - **安装包远期目标说明**：上述 `242.28 MiB` 是仍携带 `dshd-remote` 手机运行时时的历史实测。手机远程 surface 已从核心移除后，现行打包合同不再携带 `dshd-remote`；在新的同机完整安装包实测产生前，不得沿用旧体积数字或宣称达到 `140–160 MiB` 的远期理论目标。
-   - **Host Node 内存说明**：Batch 5 候选加载完整 `0.2.1-rc.4` 并建立 Mux 通道后，Node 进程自身 WorkingSet 为 269.39 MiB（包含 V8 运行时与各已装载插件）；就绪初期 15 秒 CPU 增量 2.67% 包含首轮插件自检与心跳，完整 10 轮以上长对话与多插件重负载对标待后续专项基准评估。
+2. **客观边界与 `2026-12-02`（`main@d0264ffc` / `0.2.2-rc.5`）M6 四门禁实机终验数据**：
+   - **M6 四门禁全绿终验（同机 Windows x64，`0.2.2-rc.5` 共享运行时，无 `dshd-remote`）**：
+     - **Gate 1（Release 构建与符号剥离）**：`third_party/mygo` `TestReleaseBuildStripsTestHooks` PASS；生产 `whaleisle.exe` **`99,853,312` 字节（`95.228 MiB`**，SHA-256 `25aa6cf0145d5485ad14e88f8780cac6a028d912f1f1a243b0d68fb947294ad0`）；`go tool nm` 核验 `0/12` `forbiddenSymbols` 命中。
+     - **Gate 2（Zero-WebView2 启动与 30s 静置，Win32 `\\?\` 长路径扫描）**：`-WorkbenchOnly` `window.created = 384.53 ms`、`WebView2 = 0`；`-RequireWorkspaceReady -TimeoutSeconds 60 -IdleSeconds 30` 稳态 `workspace.ready = 21,838.93 ms`（`events_ready→workspace.ready` 仅 **`174.1 ms`**，`plugins.inventory_ready = 40,366.38 ms` 严格后移至工作区就绪之后）、`WebView2 = 0`、`EBWebView = 0`、30s Idle 采样 `desktop CPU = 0.771%` 单核、`host CPU = 13.884%` 单核（含后台 `pluginInventory` 落定）；紧接编译的首次冷页缓存触盘曾在 `host.readyline` 前触发 60s 超时，详见系统优化方案冷启动边界记录。
+     - **Gate 3（`perf-interaction.ps1` 8 项交互性能硬门禁）**：**8/8 PASS（exit 0）**，`ready = 8,976.0 ms`、`build p95 = 2.2 ms`、`total p95 = 5.0 ms`、`max frame = 20.9 ms`、`>16 ms = 0.4%`、`alloc/frame = 9.3 MiB`、`plugin alloc = 7.4 MiB`、`idle = 0.0 fps`、`WebView2 = 0`（`0 EBWebView dirs`）、10/10 步骤全命中。
+     - **Gate 4（`package-shared-local.ps1` 完整 Windows 安装包）**：生成 `WhaleIsle-MyGo-Setup-0.0.0-dev.exe`，**`187,491,939` 字节（`178.806 MiB`**，SHA-256 `5f077667e4efc0fe15020b13ee3fe9cd5b0b79e9a96d5432d93a6775ad263cca`），`session-runtime.mjs verify` PASS、零 `dshd-remote`、`-CleanStage` 自动回收阶段目录通过。相对早期携带 `dshd-remote` 的 `242.28 MiB` 历史包净减 `63.47 MiB`（`140–160 MiB` 仍仅作远期估算，不列作交付承诺）。
+   - **上游 `0.2.2-rc.5` 运行时尚待优化边界（只读上游 `runtime` 未篡改）**：MyGo 侧 PR #223/#224 已消除 `warmup.go` 并发扫盘、`pluginInventory/list` 关键路径抢跑与 Attach 期非关键 RPC 并启用 `NODE_COMPILE_CACHE`；剩余绝对启动耗时与单次库存扫描延迟主要来自上游运行时本身（`dsh-hmr` `lastInputs === undefined` + `ignoreInitial: false` 导致就绪态无条件 `reconcileProfile()` 全量清缓存、`PluginPackages.metaOf()` 无缓存同步 `~319` 次 `readPluginMeta`、`cordis` 热路径 `new Error()` 捕栈、`web-app` 携带 72 项浏览器 UI 插件以及冷页缓存加载海量松散 ESM/CJS 模块的冷启动瓶颈），待后续上游 `deepseek-harness` 版本根治。
 
 ### 11.2 同条件对照规则
 

@@ -8,9 +8,28 @@
 
 ## 当前实施记录
 
+**2026-12-02：终态对账与 M6 实机四门禁全绿终验（`origin/main@d0264ffc`，Host `0.2.2-rc.5`）。**
+
+- **模块拆包与三大架构守卫历史清零**：
+  - `internal/app/*` 已扩至 **10 包**：`assistant`、`dirpicker`、`gitwork`（取代旧 `gitpr`）、`launcher`、`market`、`project`、`skills`、`startup`、`updater`、`workbench`（S1–S4 迁出完整工作流并移除全部 10 个遗留路由派生 `*Open` 投影字段）；`cmd/whaleisle/main.go` 精确 **6,265 行**，`mainState` 经 Go AST 实测收敛至 **327 字段**，`cmd/whaleisle/*.go` 共 **361 总 / 199 非测试文件**。
+  - 三大架构守卫清零终态：`errcopy`（`internal/errcopy/testdata/carriers_baseline.txt`）**0 行 / 0 违规 / 0 字节**；`uipurity`（`internal/uipurity/testdata/baseline.txt`）运行期 UI **0 条**（全仓仅余 CLI 代码生成器 `internal/ui/design/gen/main.go` 1 条）；`designguard`（`internal/ui/designguard/testdata/baseline.json`）`metrics` **0 条**（全库仅余 `theme/*` 官方 8 个调色板文件共 **444 处**颜色定义）。
+- **Host 四版本矩阵、渲染与工程闭环**：
+  - `scripts/runtime-pin.json` 成为默认产品 Host Pin 单一来源（当前 `0.2.2-rc.5` / `9c2670d3bce5275e0d1610272958121af87787bb`），统一覆盖 `package.ps1`、`perf-interaction.ps1`、`qa-gate-zero-webview.ps1` 与 `ui-compare/run.mjs`，并与 `0.2.1-rc.2`（`687f282e`）、`0.2.1-rc.4`（`504a01a9`）、`0.2.2-rc.2`（`ddac9676`）构成四版本支持矩阵；可复现 fork 管线落于 `scripts/harness-fork/`。
+  - PR #201 合入原生 DXGI `EnumAdapterByGpuPreference(HIGH_PERFORMANCE)` 双显卡热/冷收敛；Issue #7 关闭，PR #181 三段拆合闭环；PR #218 根治 Windows `.git` `ClosePane()` 竞态，PR #219 根治 `next_prompt` 跨代 `loopGen` 复用缺陷。
+- **PR #223 / #224 启动关键路径专项根治（MyGo 侧已合入）**：
+  - 移除 `internal/harness/warmup.go` 启动期并发扫盘风暴；`scripts/qa-gate-zero-webview.ps1` 接入 `scripts/long-path-scan.ps1` 的 Win32 `\\?\` 长路径扫描与超时时间线保留。
+  - `cmd/whaleisle/main.go` 将 `marketCoordinator().WorkspaceReady(client)` 与 `modelCatalogRetried` 的放行条件严格收紧至 `sessions.WorkbenchBaseline()`，根治 `POST /api/pluginInventory/list` 抢跑饿死 `POST /api/workspace/create`；将 `settings.describe`、`refreshReferencedCredentials`、`refreshProviderDiscovery` 错峰至 Tier B 并消除启动期重复 catalog 请求。
+  - `internal/harness/launch.go` 默认启用隔离的 Node v24 原生 `NODE_COMPILE_CACHE`；`internal/harness/overlay.go` 与 `proactive-provenance.mjs` 去重 `dsh-deepseek-tools` 重复 insert 并完成 `vendor/dsh-acp-agents` 目录适配。
+- **M6 实机四门禁终验数据（`main@d0264ffc`，Windows x64，`0.2.2-rc.5` 共享运行时，4/4 PASS）**：
+  - **Gate 1（Release 构建与符号剥离，`m6-gate1-release-v3.json`）**：`third_party/mygo` `TestReleaseBuildStripsTestHooks` PASS；Release `whaleisle.exe` **`99,853,312` bytes（`95.228 MiB`**，SHA-256 `25aa6cf0145d5485ad14e88f8780cac6a028d912f1f1a243b0d68fb947294ad0`）；`go tool nm` 核验 **0/12** `forbiddenSymbols` 命中。
+  - **Gate 2a/2b（Zero-WebView2 启动与 30s 静置，`qa-workbench-only-v3.json` / `qa-full-host-rc5-v3.json` + Win32 `\\?\` 长路径扫描）**：`-WorkbenchOnly` `window.created = 384.53 ms`、`WebView2 = 0`；`-RequireWorkspaceReady -TimeoutSeconds 60 -IdleSeconds 30` 稳态 `workspace.ready = 21,838.93 ms`（`events_ready→workspace.ready` 仅 **`174.1 ms`**，`plugins.inventory_ready = 40,366.38 ms` 严格晚于工作区就绪 +18.53 s）、`WebView2 = 0`、`EBWebView = 0`、`desktop 30s Idle CPU = 0.771%`、`host CPU = 13.884%`（含后台 `pluginInventory` 完成）；紧接编包的首次冷页缓存触盘曾在 `host.readyline` 前触发 60s 超时（`qa-full-host-rc5-v3-cold1.json`，`verifyNode = 1,155.39 ms`、`host.spawned = 3,578.56 ms`），如实留档。
+  - **Gate 3（`perf-interaction.ps1` 8 项交互性能硬门禁，`perf-m6-rc5/summary.json`）**：**8/8 PASS（exit 0）**，`ready = 8,976.0 ms`、`build p95 = 2.2 ms`、`total p95 = 5.0 ms`、`max frame = 20.9 ms`、`>16 ms = 0.4%`、`alloc/frame = 9.3 MiB`、`plugin alloc = 7.4 MiB`、`idle = 0.0 fps`、`WebView2 = 0`（`0 EBWebView dirs`）、10/10 步全命中。
+  - **Gate 4（`package-shared-local.ps1` 共享运行时完整安装包，`m6-package-summary.json`）**：`WhaleIsle-MyGo-Setup-0.0.0-dev.exe`（**`187,491,939` bytes / `178.806 MiB`**，SHA-256 `5f077667e4efc0fe15020b13ee3fe9cd5b0b79e9a96d5432d93a6775ad263cca`）、`session-runtime.mjs verify` PASS、零 `dshd-remote`、`-CleanStage` 自动清理阶段目录通过。
+- **上游 `0.2.2-rc.5` 运行时尚待优化边界（只读上游 `runtime` 未篡改）**：`dsh-hmr` 因 `lastInputs === undefined` + `ignoreInitial: false` 在就绪态无条件触发 `reconcileProfile()` 全量清缓存并阻塞 `host.handshake`；`PluginPackages.metaOf()` 无缓存同步执行 `~319` 次 `readPluginMeta` 导致 `pluginInventory/list` 独占事件循环；`cordis` 热路径无条件 `new Error()` 捕栈；`web-app` 捆绑 72 项浏览器 UI 插件；以及冷页缓存首触加载海量松散 ESM/CJS 模块的冷启动瓶颈。上述各项均位于上游 `deepseek-harness` 运行时，须待上游版本根治。
+
 **2026-11-30：手机远程后续收口。** 手机远程 surface 已从 MyGo core 移除，现行桌面构建、发布和运行时装配合同不再携带 `dshd-remote`。本文此前关于保留该载荷、远程拆包或重写手机守护进程的段落保留为当时约束与历史证据，不再描述当前打包组成。
 
-**2026-11-18：取消性能硬要求。** 用户决定不再把性能预算当作交付门禁：§10 的预算表改为参考观测值，工作区 3 秒和空闲 CPU 0.5% 两项不再列为未关闭项。数据照常记录、照常同条件对照，供以后比较；不达标不阻塞交付。
+**2026-11-18 / 2026-11-23：性能门禁口径统一澄清。** 2026-11-18 用户取消的是「3 秒工作区启动 / 0.5% 120s 空闲 CPU」这类跨机不可比的绝对预算（§10 该两项改为参考观测值，不列为未关闭阻塞）；**2026-11-23 用户批准恢复并硬化 `scripts/perf-interaction.ps1` 8 项同机交互性能门禁作为现行交付门禁**（含 `build p95 ≤ 8 ms`、`frame max ≤ 50 ms`、`>16 ms ≤ 5%`、`alloc/frame ≤ 10 MiB`、`plugin alloc ≤ 50 MiB`、`idle == 0.0 fps`、`msedgewebview2.exe == 0 & ebwebview_dirs == 0`、`every step found` 10 步全命中），与 [ARCHITECTURE.md](../ARCHITECTURE.md) §11.1 保持完全一致。
 
 **本轮证据的提交口径。** `route-a-implementation-20261117/` 下的 `*.json`、`*.png`、`*.md`、`*.txt` 随源码提交；下文链接的 `*.log` 只作本机证据保留，被全局 `*.log` 忽略规则排除，不进仓库，克隆后指向这些日志的链接不解析。`*.cpuprofile`、`*.pprof`、`*.mem`、`*.cpu` 及由它们导出的 `.reads.json` 同为可再生成的测量中间物，同样不提交。
 
@@ -56,11 +75,11 @@
 | 阶段 | 当前实现与有效证据 | 仍需完成 |
 | --- | --- | --- |
 | M1 共享数据与远程 | 凭据按基线提交 dirty 字段，同字段冲突保稿；共享 API 明确写入权，Windows 真实锁与 delete-pending 竞争通过。远程停启共用 owner，慢写结束后按最新意图续接；[网关](route-a-implementation-20261117/remote-save-live-final.log)及[真实协议 loopback](route-a-implementation-20261117/close-remote-e2ee-auth.json)通过 | Mac 与物理手机验收由用户延期；非 Windows 共享编辑保持拒写保稿，不阻塞 Windows |
-| M2 主路由与按需资源 | 主页面唯一主路由、A2 离开销毁、浏览器 Suspend、Host/库存代次撤销。[真实 A2](route-a-implementation-20261117/native-a2-overlay-fix.json)五种退出291–353 ms；[独立插件面板](route-a-implementation-20261117/native-a2-panel-final.json)真实显示并于306 ms释放。Project观察与业务执行分离；[50次附着关闭](route-a-implementation-20261117/close-windows-project-summary.json)及[普通桌面可见窗口Hide/Show、恢复与关闭](route-a-implementation-20261117/project-visible-lifecycle.json)通过 | 本阶段已列的资源生命周期场景已验证；可见输入/呈现分布见M4/M6 |
-| M3 工作流归属 | 提交和草稿原子记录，后台轻量确认、断流重连/保存退出重启恢复；Git跨入口写入统一协调。[会话](route-a-implementation-20261117/composer-flow-wire-fix.log)、[Creator只填新目标草稿](route-a-implementation-20261117/composer-workload.json)、[标题栏24场景](route-a-implementation-20261117/caption-traced.log)及[外部文件冲突保留三方内容](route-a-implementation-20261117/composer-conflict-fixed.json)通过；短布局完整JS/Git及[Go桥接中断恢复](route-a-implementation-20261117/compact-worktree-go-integration.log)通过 | 完整安装后工作台的集成接受见M5 |
-| M4 逻辑文本与附件 | 文件/Diff逻辑选区、离屏端点与Unicode定向通过；附件准备迁到有界worker，按原草稿版本归还；[当前生产候选系统IME组合/选词/回车](route-a-implementation-20261117/current-native-ime.json)已实机通过 | 普通桌面文件/Diff由独立进程读取系统剪贴板已通过；真实慢盘/断连UNC、输入与帧延迟分布未验 |
-| M5 插件与发行 | 真实 rc.4 确认 MCP 导入、启用和执行及完整 Skill 资源执行。统一 release、SemVer、ready 和 NSIS 身份准入已接入。无启动器完整未签名包已实际安装并通过同包 HTTPS 续传与完整性检查；同一安装健康门机制的[启动失败回退](route-a-implementation-20261117/installation-health-rollback.json)和[真实超时清理](route-a-implementation-20261117/installation-health-timeout.json)已有独立证据 | 健康检查使用合成 profile；真实数据版本迁移未验 |
-| M6 当前候选 | 单 owner 库存、工作区优先初始化、流式历史缓存和无启动器工作台已接入。生产主 EXE 91.817 MiB，无体积硬门限。最新版可见启动与工作区就绪已验证，采样零 WebView2 | 安装后可见新 profile 工作区 8.337 秒（3 秒目标已按用户决定取消，仅作记录）。上一代侧栏优化候选的 120 秒原生 CPU 为 0.401% 单核，不能代表当前版本。输入/呈现分布、重复启动分布和长期资源趋势未验 |
+| M2 主路由与按需资源 | 主页面唯一主路由已迁入 `internal/app/workbench` 并移除全部 10 个遗留 `*Open` 投影字段；A2 离开销毁、浏览器 Suspend、Host/库存代次撤销。[真实 A2](route-a-implementation-20261117/native-a2-overlay-fix.json)五种退出291–353 ms；[独立插件面板](route-a-implementation-20261117/native-a2-panel-final.json)真实显示并于306 ms释放。Project观察与业务执行分离；[50次附着关闭](route-a-implementation-20261117/close-windows-project-summary.json)及[普通桌面可见窗口Hide/Show、恢复与关闭](route-a-implementation-20261117/project-visible-lifecycle.json)通过 | 本阶段资源生命周期与主路由收口已全部验证 |
+| M3 工作流归属 | 提交和草稿原子记录，后台轻量确认、断流重连/保存退出重启恢复；Git 跨入口写入统一迁入 `internal/app/gitwork`（取代旧 `gitpr`），并完成 `dirpicker` / `skills` 模块拆包、Windows `.git` `ClosePane()` 竞态根治（PR #218）与 `next_prompt` 跨代 `loopGen` 根治（PR #219）。[会话](route-a-implementation-20261117/composer-flow-wire-fix.log)、[Creator只填新目标草稿](route-a-implementation-20261117/composer-workload.json)、[标题栏24场景](route-a-implementation-20261117/caption-traced.log)及[外部文件冲突保留三方内容](route-a-implementation-20261117/composer-conflict-fixed.json)通过；短布局完整JS/Git及[Go桥接中断恢复](route-a-implementation-20261117/compact-worktree-go-integration.log)通过 | 完整安装后工作台的集成接受见M5/M6 |
+| M4 逻辑文本与附件 | 文件/Diff逻辑选区、离屏端点与Unicode定向通过；附件准备迁到有界worker，按原草稿版本归还；[当前生产候选系统IME组合/选词/回车](route-a-implementation-20261117/current-native-ime.json)已实机通过；`errcopy` / `uipurity` / `designguard` 三大守卫欠债清零 | 普通桌面文件/Diff由独立进程读取系统剪贴板已通过；真实慢盘/断连UNC未验 |
+| M5 插件与发行 | 真实 rc.4 与 `0.2.2-rc.5` 确认能力闭环；`scripts/runtime-pin.json` 与 `scripts/harness-fork/` 锁定四版本矩阵；统一 release、SemVer、ready 和 NSIS 身份准入已接入；手机远程 `dshd-remote` 已移除；PR #223/#224 补齐 Win32 `\\?\` 长路径扫描、`dsh-deepseek-tools` 去重与 `dsh-acp-agents` 适配。无启动器完整未签名包已实际安装并通过同包 HTTPS 续传与完整性检查；同一安装健康门机制的[启动失败回退](route-a-implementation-20261117/installation-health-rollback.json)和[真实超时清理](route-a-implementation-20261117/installation-health-timeout.json)已有独立证据 | 健康检查使用合成 profile；真实数据版本迁移未验 |
+| M6 当前候选 | **2026-12-02 `main@d0264ffc`（`0.2.2-rc.5`）四门禁 4/4 PASS**：Gate 1 生产 EXE `99,853,312` 字节（`95.228 MiB`）且 `0/12` `forbiddenSymbols`；Gate 2a `-WorkbenchOnly` `384.53 ms`、Gate 2b 稳态 `workspace.ready = 21,838.93 ms`（`events_ready→workspace.ready` 仅 `174.1 ms`，`plugins.inventory_ready = 40,366.38 ms` 严格后移，30s Idle `WebView2 = 0`、`EBWebView = 0`）；Gate 3 `perf-interaction.ps1` **8/8 PASS**（`ready = 8,976.0 ms`、`build p95 = 2.2 ms`、`max = 20.9 ms`、`idle = 0.0 fps`）；Gate 4 共享运行时安装包 `WhaleIsle-MyGo-Setup-0.0.0-dev.exe` `187,491,939` 字节（`178.806 MiB`）、零 `dshd-remote`、`-CleanStage` 通过 | 3 秒启动与 0.5% 120s 空闲绝对预算已取消；紧接编译冷页缓存首触超时属上游 `0.2.2-rc.5` 海量松散模块加载边界（详见顶部记录） |
 
 **已测性能的适用范围。** [本轮原始数据](route-a-implementation-20261117/performance-hidden-idle.json)来自全新合成 profile、共享缓存、完整 Host、隐藏后台窗口：原生进程 CPU 0.155% 单核，Private Bytes 350.01→350.30 MiB；Host CPU 1.445%，Private Bytes 439.31→293.81 MiB。新 profile 的 Host Ready 为 9.928 秒、工作区 Ready 为 11.282 秒，其中 Node spawn→readyline 为 8.689 秒。进程启动事件订阅不可用，因此零 Web 结论仅覆盖实际采样窗口；隐藏窗口没有首个可见帧。这些数值不作为可见交互、热启动 p95 或长时间无泄漏的成绩。
 
@@ -72,8 +91,8 @@
 
 | 未关闭对象 | 负责处与继续条件 | 下一步 |
 | --- | --- | --- |
-| 工作区启动成本（3 秒目标已取消） | Host/runtime 启动与 Store 发布路径；现有 profile 表明 Node 加载/编译占主导，平铺数组仍线性分配 | 安静机器复测：工作区就绪中位冷 6.76 秒、热 6.31 秒，Host Ready→工作区约 0.26 秒。仅保留「把 vendored Host 改成少数打包产物」作为可选项，不再是交付门禁 |
-| 可见空闲资源 | 安静机器复测：预热后整段 0.100%/0.113%、后 57 秒 0.055%/0.082%，旧读数（0.679%/1.18%）为负载或误开 profiler 所致；首分钟约 1.1 CPU-s 属有界突发（启动页约 165 次/秒重建） | 预算已取消，仅作记录；若要继续优化，从启动页帧率合并入手 |
+| 工作区启动成本（3 秒绝对预算已取消） | MyGo 侧 PR #223/#224 已完成 `warmup.go` 移除、`WorkbenchBaseline()` 门控、Tier B 错峰与 `NODE_COMPILE_CACHE`（`events_ready→workspace.ready` 降至 `174.1 ms`，`perf-interaction` 真实快照 `ready = 8.98 s`）；剩余绝对耗时与冷页缓存首触瓶颈位于上游 `0.2.2-rc.5` 运行时 | 后续由上游 `deepseek-harness` 根治 `dsh-hmr` 无条件 `reconcileProfile()`、`PluginPackages.metaOf()` 缓存、`cordis` 懒捕栈、`web-app` 无头裁剪与模块打包 |
+| 交互与空闲性能（2026-11-23 恢复 8 项交互门禁；0.5% 120s 绝对预算已取消） | `scripts/perf-interaction.ps1` 8 项同机交互门禁为现行交付硬门禁，`main@d0264ffc` 已 8/8 PASS（`build p95 = 2.2 ms`、`max = 20.9 ms`、`>16 ms = 0.4%`、`idle = 0.0 fps`、`WebView2 = 0`） | 持续在交付前复跑 `perf-interaction.ps1` 守住 8 项门禁；120s 绝对空闲 CPU 仅作同机参考观测 |
 | 真实 Windows 输入与呈现 | 当前生产候选已实际显示，系统IME、Project Hide/Show及独立进程读取文件/Diff系统剪贴板已验 | 保留IME、窗口与真实剪贴板结果；剩余输入/呈现分布和真实UNC断连，不以场景栅格图代替GPU测量 |
 | 真实数据版本迁移 | 无启动器完整包已实际安装，包内 runtime 与合成 profile 已就绪；未用实际账户或会话检验迁移 | 若需要关闭真实数据迁移项，使用明确获准的旧 profile 和预期会话清单验证原版本到新版本的连续性 |
 
@@ -145,7 +164,7 @@ Web 的触发范围涵盖 Project 交付 HTML、聊天交互附件、文件预�
 
 继续使用 MyGo 原生引擎、DSH Host、Mux/SSE、现有 Session/Interaction Store、Project Manager、Gateway、workspace 文件保存、Git 实现、组件管理和更新日志。统一命令入口不等于另建一套执行引擎。
 
-本轮不以全面升级 DSH、重写远程守护进程、替换终端、重做品牌主题或建立全局事件总线为前置条件。采用 rc.4 完成当前闭环，保留已有 rc.2 使用路径的原合同。
+本轮（2026-11-17 起）不以重写远程守护进程、替换终端、重做品牌主题或建立全局事件总线为前置条件；历史初期采用 `0.2.1-rc.4` 完成闭环，2026-12 终态默认产品 Pin 已按 `scripts/runtime-pin.json` 推进至 `0.2.2-rc.5` 并保留 `0.2.1-rc.2` / `0.2.1-rc.4` / `0.2.2-rc.2` / `0.2.2-rc.5` 四版本受支持矩阵的原合同。
 
 ## 3. 目标结构与唯一状态归属
 
@@ -169,17 +188,18 @@ Module 的价值在于小 Interface 封装完整行为。下面的名称表达�
 
 | Module | 调用方所需的 Interface 行为 | 唯一负责的状态 | 复用落点 |
 | --- | --- | --- | --- |
-| 工作台导航 | 导航到目标、关闭表面、读取布局快照 | 当前主路由、视图寿命、兼容窗口资格 | `cmd/whaleisle` 导航接线，必要时形成 `internal/app/workbench` |
-| 会话工作流 | 编辑草稿、提交快照、停止、应答、观察结果 | 草稿版本、提交确认、交互请求绑定 | `internal/store/session`、`interaction`、composer |
+| 工作台导航 | 导航到目标、关闭表面、读取布局快照 | 当前主路由、视图寿命、兼容窗口资格 | `internal/app/workbench`（已落地，移除全部 10 个遗留 `*Open` 投影字段） |
+| 会话工作流 | 编辑草稿、提交快照、停止、应答、观察结果 | 草稿版本、提交确认、交互请求绑定 | `internal/store/session`、`interaction`、composer、`internal/app/startup` |
 | Project 工作流 | 创建/执行需求、观察目标、读取交付 | 已受理动作、页面读取、各观察者状态 | `internal/app/project`、`projectflow` |
-| 仓库操作 | 查询仓库、受理写操作、读取进度结果 | 索引/refs 操作归属与顺序 | `internal/desktop/git`、projectbridge 的进程 Adapter |
+| 仓库操作 | 查询仓库、受理写操作、读取进度结果 | 索引/refs 操作归属与顺序 | `internal/app/gitwork`（取代旧 `gitpr`）、`internal/desktop/git`、projectbridge 的进程 Adapter |
+| 目录与技能控制 | 目录选取状态、技能目录刷新与启用 | 目录选择、技能页面读取与动作租约 | `internal/app/dirpicker`、`internal/app/skills` |
 | Host 契约 | 能力查询、业务调用、事件订阅 | 当前连接代次、版本映射、重连协调 | `internal/dsh`、`internal/harness` |
 | 插件使用流程 | 检查输入、准备安装、应用、确认生效、准备 Creator | 安装计划及结果，静态入口与实际能力 | `internal/pluginmanager`、`internal/app/market` |
 | 配置与凭据 | 读取基线、提交字段变更、处理冲突 | 共享文件格式、基线、写入资格 | `internal/config`、`credentials` |
-| 远程接入 | 应用网关设置、管理设备、观察有效运行态 | 身份认证、监听、授权撤销、子进程 | `internal/desktop/phoneremote` |
-| 发行与恢复 | 准备候选、下载校验、安装、确认健康、恢复 | 发行身份、候选状态、组件输入 | 现有 package/NSIS、`internal/app/updater`、launcher |
+| 远程接入 | 应用网关设置、管理设备、观察有效运行态 | 身份认证、监听、授权撤销、子进程 | 手机远程 surface 已于 2026-11-30 从 MyGo core 移除；历史设计留档 |
+| 发行与恢复 | 准备候选、下载校验、安装、确认健康、恢复 | 发行身份、候选状态、组件输入 | 现有 package/NSIS、`internal/app/updater`、`internal/app/launcher`、`internal/app/assistant` |
 
-`mainState` 收敛到应用装配、平台回调和模块引用。逐条移出跨帧业务状态机，而不是将它拆到多个文件后仍通过巨大的回调集合互相访问。已有 `HostDeps`/`ShellBridge` 可以继续用，只保留所属工作流真正需要的能力；不为每个内部函数新增 Interface。
+`mainState` 收敛到应用装配、平台回调和模块引用（截至 `origin/main@d0264ffc`，`internal/app/*` 已收口 10 个深模块，`cmd/whaleisle/main.go` 6,265 行，`mainState` 经 Go AST 实测收敛至 327 字段）。逐条移出跨帧业务状态机，而不是将它拆到多个文件后仍通过巨大的回调集合互相访问。已有 `HostDeps`/`ShellBridge` 可以继续用，只保留所属工作流真正需要的能力；不为每个内部函数新增 Interface。
 
 各模块的锁只保护自身状态，不跨 RPC、磁盘、主线程派发或其他模块回调持有。异步工作捕获不可变输入；返回时按自身操作身份收尾，再按目标修订决定是否更新视图。帧内只读快照不能借给跨帧 goroutine，普通对外快照仍保留隔离合同。这样拆模块才会同时减少锁竞争和状态串扰。
 
@@ -373,7 +393,9 @@ Creator 复用会话工作流：先确定工作区与可用空会话，确认 `c
 
 ## 10. 性能预算与测量口径
 
-以下是**参考观测口径，不是验收门禁**（2026-11-18 用户决定取消性能硬要求）。固定同一台目标设备、DPI、窗口、主题、电源模式、Host/插件集合及等价数据，以本次实施前候选 V0 为比较对象。已测出的真实数值保存在原报告，供以后对照；数值不达标不阻塞交付，也不以变更配置偷换结果。
+**口径分层（2026-11-18 取消绝对预算 / 2026-11-23 恢复 8 项同机交互门禁）：**
+- **现行交付硬门禁（`scripts/perf-interaction.ps1`，2026-11-23 恢复并硬化）**：在目标 Windows 机器上使用真实用户数据目录快照与真实二进制执行 10 步交互序列，强制通过全部 **8 项**门禁——`build p95 ≤ 8 ms`、`frame max ≤ 50 ms`、`frames > 16 ms ≤ 5%`、`alloc per frame ≤ 10 MiB`、`plugin page alloc ≤ 50 MiB`、`idle == 0.0 fps`、`msedgewebview2.exe == 0 & ebwebview_dirs == 0`、`every step found`（10 步全命中），与 [ARCHITECTURE.md](../ARCHITECTURE.md) §11.1 保持一致。
+- **下表为历史参考观测口径（非交付门禁，2026-11-18 取消「3 秒工作区启动 / 0.5% 120s 空闲 CPU」绝对预算）**。固定同一台目标设备、DPI、窗口、主题、电源模式、Host/插件集合及等价数据，以本次实施前候选 V0 为比较对象。已测出的真实数值保存在原报告，供以后对照；下表绝对耗时/空闲 CPU 数值不作为跨机阻塞条件，也不以变更配置偷换结果。
 
 | 指标 | 参考值或合同（均非交付门禁） | 测量方式 |
 | --- | --- | --- |
@@ -389,7 +411,7 @@ Creator 复用会话工作流：先确定工作区与可用空会话，确认 `c
 | 生命周期稳定性 | 一次固定 50 次开关压力后，owner/订阅/自有进程无残留，内存无持续上升趋势 | 同工作集预热后比较稳定段；保留缓存预算解释，不用强制 GC 美化 |
 | 生产主 EXE | 无体积硬门限，保留最终大小记录 | 最终 Windows 资源及生产 strip 配置；测试符号剥离单独检查 |
 
-**表中的耗时、CPU、内存数值都只是同一台机器上的参考观测，不是交付条件。** 每人机器不同，跨机器不可比，也不用它们做通过/不通过判定。仍然当作合同的是行为本身：全程零常驻浏览器、关闭后不留 RPC 与 ticker、关闭页面即释放自有资源、长内容下布局随视口而非全量内容线性扩张——这些看行为，不看毫秒数。
+**上表中的绝对启动耗时（3 秒）与 120 秒空闲 CPU（0.5%）数值仅作同一台机器上的参考观测，不作跨机交付门禁；现行生效的性能硬门禁为 `scripts/perf-interaction.ps1` 的 8 项同机交互性能门禁（2026-11-23 恢复）。** 同时始终作为硬合同的是行为本身：全程零常驻浏览器、关闭后不留 RPC 与 ticker、关闭页面即释放自有资源、长内容下布局随视口而非全量内容线性扩张。
 
 UI 与 Host 的 WorkingSet、Private Bytes、句柄、goroutine/订阅数量分别报告；整树 WorkingSet 求和含共享页重复计数，只能用于同口径对比。可回收缓存、真实数据和在途任务占用分开。
 
@@ -505,4 +527,4 @@ M0 只复用现有诊断观察基线与核对合同，不提前新增测试、�
 - §10/§11：把历史批次已完成与本轮仍需验收分开，使用本文统一性能口径。
 - 旧优化计划保留为历史记录，新一轮实施状态只在本方案的阶段表维护；README 跟随实际发布和支持能力更新。
 
-本轮整体完成的判断是：**默认原生工作台行为正确，显式功能完整可用，数据和副作用正确，同一最终产物可安全更新和恢复。** 性能只记录同机参考值，不作为完成条件。 拆包数量、缓存命中率、测试数量或单次无 WebView 截图，都不能单独替代这个结果。
+本轮整体完成的判断是：**默认原生工作台行为正确，显式功能完整可用，数据和副作用正确，同一最终产物可安全更新和恢复，且通过现行 8 项同机交互性能门禁（`scripts/perf-interaction.ps1`）与零浏览器/打包四门禁。** 3 秒启动与 0.5% 120 秒空闲绝对预算仅记录同机参考值，不作跨机完成条件；拆包数量、缓存命中率、测试数量或单次无 WebView 截图，都不能单独替代上述完整实机结果。
