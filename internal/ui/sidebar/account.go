@@ -118,15 +118,13 @@ func accountRow(c *ui.Context, m Model, compact bool) {
 		Label:    menuLabel,
 		Key:      "sidebar-account",
 		Content:  func() {},
-	}).FillWidth().Height(height).Radius(design.RadiusXL).
+	}).Height(height).Radius(design.RadiusXL).
 		BorderWidth(0).Padding(design.Sp(1.5)).
 		Label(menuLabel).Tooltip(menuLabel)
-	if !compact {
-		maxW := float32(252)
-		if sidebarUpdatePhase(m) != "" {
-			maxW = 212
-		}
-		row.Margin(0, design.Sp(0.5), 0, design.Sp(0.5)).MaxWidth(maxW)
+	if compact {
+		row.Width(36).Padding(0)
+	} else {
+		row.Margin(0, design.Sp(0.5), 0, design.Sp(0.5)).MaxWidth(252)
 	}
 	if signedOut && !compact {
 		row.Padding(design.Sp(1.75), design.Sp(2), design.Sp(1.75), design.Sp(2))
@@ -145,13 +143,17 @@ func accountRow(c *ui.Context, m Model, compact bool) {
 		*menuOpened = false
 	}
 	row.Children(func() {
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Justify(ui.Start).Children(func() {
+		inner := ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Justify(ui.Start)
+		if compact {
+			inner.Gap(0).Justify(ui.Center)
+		}
+		inner.Children(func() {
 			if signedOut {
-				ui.Icon(c, settingsGear).Size(design.IconSM, design.IconSM).TextColor(t.Foreground)
+				ui.Icon(c, settingsGear).Size(design.IconSM, design.IconSM).Shrink(0).TextColor(t.Foreground)
 				if compact {
 					return
 				}
-				ui.Text(c, label).Grow(1).FontSize(fs(14)).TextColor(t.Foreground).SingleLine()
+				ui.Text(c, label).MinWidth(0).Grow(1).FontSize(fs(14)).FixedLineHeight(fs(22)).TextColor(t.Foreground).SingleLine()
 				return
 			}
 			avatar := ui.Box(c).Size(24, 24).Radius(design.RadiusXL).Clip().Center()

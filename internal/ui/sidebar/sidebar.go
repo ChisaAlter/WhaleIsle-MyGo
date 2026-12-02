@@ -532,17 +532,21 @@ func View(c *ui.Context, m Model) {
 		ui.Column(c.Key("sidebar-footer")).FillWidth().Padding(design.Sp(2), 0, design.Sp(2), 0).Gap(design.Sp(0.5)).Shrink(0).Children(func() {
 			// The footer's top edge drags the window, like the logo row does.
 			ui.Box(c).Key("sidebar-footer-drag").FillWidth().Height(6).DragWindow()
-			accountRow(c, m, m.Collapsed)
 			updatePhase := sidebarUpdatePhase(m)
+			footerRow := ui.Row(c.Key("sidebar-footer-row")).FillWidth().AlignItems(ui.Center)
 			if !m.Collapsed && updatePhase != "" {
-				bottomOffset := design.Sp(1)
-				if !accountSignedOut(m.Account) {
-					bottomOffset = design.Sp(2)
-				}
-				ui.Box(c).Key("sidebar-footer-update-seat").Size(36, 36).Absolute().Right(design.Sp(0.5)).Bottom(bottomOffset).Children(func() {
-					desktopUpdateSeat(c, m, updatePhase)
-				})
+				footerRow.Gap(design.Sp(0.5))
 			}
+			footerRow.Children(func() {
+				ui.Column(c.Key("sidebar-footer-account-slot")).Grow(1).MinWidth(0).Children(func() {
+					accountRow(c, m, m.Collapsed)
+				})
+				if !m.Collapsed && updatePhase != "" {
+					ui.Box(c).Key("sidebar-footer-update-seat").Size(36, 36).Shrink(0).Margin(0, design.Sp(0.5), 0, 0).Children(func() {
+						desktopUpdateSeat(c, m, updatePhase)
+					})
+				}
+			})
 		})
 	})
 	renderSessionHover(c, m, root, m.sessionHover.dragging)
