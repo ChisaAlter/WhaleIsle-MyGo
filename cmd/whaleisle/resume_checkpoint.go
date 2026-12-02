@@ -9,6 +9,7 @@ import (
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/i18n"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/recovery"
 )
@@ -32,6 +33,7 @@ type resumeCheckpoint struct {
 	mu            sync.Mutex
 	owner         *recovery.Store
 	invalidate    func()
+	capture       func()
 	captureAt     time.Time
 	changedAt     time.Time
 	captureTimer  resumeCheckpointTimer
@@ -67,9 +69,14 @@ func (q *resumeCheckpoint) afterFunc(delay time.Duration, fn func()) resumeCheck
 }
 
 func (q *resumeCheckpoint) due(now time.Time, invalidate func()) bool {
+	return q.dueWithCapture(now, invalidate, nil)
+}
+
+func (q *resumeCheckpoint) dueWithCapture(now time.Time, invalidate func(), capture func()) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.invalidate = invalidate
+	q.capture = capture
 	if q.closed {
 		return false
 	}
@@ -78,9 +85,16 @@ func (q *resumeCheckpoint) due(now time.Time, invalidate func()) bool {
 			q.captureTimer = q.afterFunc(resumeCaptureInterval-now.Sub(q.captureAt), func() {
 				q.mu.Lock()
 				q.captureTimer = nil
-				notify, active := q.invalidate, !q.closed
+				notify, captureFn, active := q.invalidate, q.capture, !q.closed
 				q.mu.Unlock()
-				if active && notify != nil {
+				if !active {
+					return
+				}
+				if captureFn != nil {
+					captureFn()
+					return
+				}
+				if notify != nil {
 					ui.FrameTraceCause("resume-checkpoint")
 					notify()
 				}
@@ -304,18 +318,66 @@ func (s *mainState) checkpointResumeOnVisibilityChange() {
 	checkpoint.stage(next, err, now)
 }
 
+func (s *mainState) captureThrottledResumeCheckpoint() {
+	mygo.RunOnMain(func() {
+		s.applyThrottledResumeCheckpoint()
+	})
+}
+
+func (s *mainState) applyThrottledResumeCheckpoint() {
+	s.mu.Lock()
+	if s.quitting {
+		s.mu.Unlock()
+		return
+	}
+	checkpoint := s.resumeCheckpointForOwnerLocked()
+	if checkpoint == nil {
+		s.mu.Unlock()
+		return
+	}
+	next, err := s.captureResumeOwnedLocked()
+	s.mu.Unlock()
+	now := checkpoint.nowTime()
+	checkpoint.mu.Lock()
+	closed := checkpoint.closed
+	if !closed {
+		checkpoint.captureAt, checkpoint.forceCapture = now, false
+		if checkpoint.captureTimer != nil {
+			checkpoint.captureTimer.Stop()
+			checkpoint.captureTimer = nil
+		}
+	}
+	notify := checkpoint.invalidate
+	checkpoint.mu.Unlock()
+	if closed {
+		return
+	}
+	checkpoint.stage(next, err, now)
+	checkpoint.mu.Lock()
+	show := checkpoint.err != nil && checkpoint.errorSerial != checkpoint.noticedSerial
+	checkpoint.mu.Unlock()
+	if show && notify != nil {
+		ui.FrameTraceCause("resume-checkpoint")
+		notify()
+	}
+}
+
 func (s *mainState) syncResumeCheckpoint(c *ui.Context) {
 	s.mu.Lock()
 	checkpoint := s.resumeCheckpointForOwnerLocked()
+	var captureFn func()
+	if checkpoint != nil && s.win != nil {
+		captureFn = s.captureThrottledResumeCheckpoint
+	}
 	s.mu.Unlock()
 	if checkpoint == nil {
 		return
 	}
-	if checkpoint.due(time.Now(), c.Services().Invalidate) {
+	if checkpoint.dueWithCapture(checkpoint.nowTime(), c.Services().Invalidate, captureFn) {
 		s.mu.Lock()
 		next, err := s.captureResumeOwnedLocked()
 		s.mu.Unlock()
-		checkpoint.stage(next, err, time.Now())
+		checkpoint.stage(next, err, checkpoint.nowTime())
 	}
 	checkpoint.mu.Lock()
 	err := checkpoint.err

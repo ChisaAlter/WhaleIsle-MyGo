@@ -80,6 +80,20 @@ public static class PerfWin {
     System.Threading.Thread.Sleep(40);
     PostMessage(s, 0x202, IntPtr.Zero, XY(p.X, p.Y));
   }
+  public static RECT GetRect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
+  public static void MoveScreen(IntPtr h, int sx, int sy) {
+    var s = Surface(h); var p = new POINT { X = sx, Y = sy }; ScreenToClient(s, ref p);
+    PostMessage(s, 0x200, IntPtr.Zero, XY(p.X, p.Y));
+  }
+  public static void WheelScreen(IntPtr h, int sx, int sy, int delta, int count, int intervalMs) {
+    var s = Surface(h);
+    IntPtr wparam = new IntPtr(unchecked((int)(((uint)(ushort)(short)delta) << 16)));
+    IntPtr lparam = XY(sx, sy);
+    for (int i = 0; i < count; i++) {
+      PostMessage(s, 0x020A, wparam, lparam);
+      if (intervalMs > 0 && i + 1 < count) System.Threading.Thread.Sleep(intervalMs);
+    }
+  }
   public static void Key(IntPtr h, int vk) {
     var s = Surface(h);
     PostMessage(s, 0x100, new IntPtr(vk), new IntPtr(1));
@@ -162,6 +176,10 @@ $sequence = @(
     @{ kind = 'click'; name = 'agent preset'; match = '*模式' },
     @{ kind = 'key'; name = 'Escape' },
     @{ kind = 'click'; name = '账号菜单' },
+    @{ kind = 'click'; name = '设置' },
+    @{ kind = 'click'; name = '外观' },
+    @{ kind = 'scroll'; name = 'settings discrete scroll'; delta = -120; ticks = 4; intervalMs = 60; dwellMs = 700 },
+    @{ kind = 'scroll'; name = 'settings precise scroll'; delta = -30; ticks = 12; intervalMs = 16; dwellMs = 500 },
     @{ kind = 'key'; name = 'Escape' },
     @{ kind = 'click'; name = '插件'; dwellMs = 6000 },
     @{ kind = 'click'; name = '新会话' }
@@ -295,6 +313,14 @@ try {
                 $entry.t_ns = NowNs
                 [PerfWin]::ClickScreen($hwnd, [int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
             }
+        } elseif ($step.kind -eq 'scroll') {
+            $rect = [PerfWin]::GetRect($hwnd)
+            $sx = [int]($rect.L + ($rect.R - $rect.L) * 0.65)
+            $sy = [int]($rect.T + ($rect.B - $rect.T) * 0.55)
+            [PerfWin]::MoveScreen($hwnd, $sx, $sy)
+            Start-Sleep -Milliseconds 120
+            $entry.t_ns = NowNs
+            [PerfWin]::WheelScreen($hwnd, $sx, $sy, [int]$step.delta, [int]$step.ticks, [int]$step.intervalMs)
         } else {
             $entry.t_ns = NowNs
             [PerfWin]::Key($hwnd, 0x1B)

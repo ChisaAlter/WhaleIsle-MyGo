@@ -423,6 +423,8 @@ type node struct {
 	memoOn      bool
 	memoVersion uint64
 	rx, ry      float32
+	visRect     Rect
+	hasVisRect  bool
 }
 
 type measure struct {

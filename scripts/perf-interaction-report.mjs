@@ -20,6 +20,7 @@ export const GATES = {
   slowFrameMs: 16,
   frameAllocMaxBytes: 10 << 20,
   pluginPageAllocMaxBytes: 50 << 20,
+  scrollFastPathShare: 0.85,
   idleFpsMax: 0,
   webView2Max: 0,
 }
@@ -94,6 +95,8 @@ export function analyze(dir) {
       firstFrameMs: firstFrame ? ms(firstFrame.start + firstFrame.dur - s.t_ns) : null,
       settleMs: settle ? ms(settle - s.t_ns) : null,
       frames: fs.length,
+      fastFrames: fs.filter((f) => f.passes === 0).length,
+      rebuildFrames: fs.filter((f) => f.passes > 0).length,
       maxFrameMs: Math.max(0, ...fs.map((f) => ms(f.dur))),
       allocBytes: fs.reduce((a, f) => a + f.alloc, 0),
     }
@@ -128,6 +131,13 @@ export function analyze(dir) {
     ebWebViewDirs >= 0
   const webViewCount = webViewMeasured ? Math.max(webViewMax, webViewEverSeen) : null
 
+  const allScrollSteps = stepRows.filter((s) => s.kind === 'scroll')
+  const scrollSteps = allScrollSteps.filter((s) => s.found)
+  const totalScrollFrames = scrollSteps.reduce((a, s) => a + (s.frames || 0), 0)
+  const totalFastFrames = scrollSteps.reduce((a, s) => a + (s.fastFrames || 0), 0)
+  const totalRebuildFrames = scrollSteps.reduce((a, s) => a + (s.rebuildFrames || 0), 0)
+  const scrollFastShare = totalScrollFrames > 0 ? totalFastFrames / totalScrollFrames : 0
+
   const gates = [
     { gate: 'build p95 ≤ 8 ms', value: phases.build.p95, pass: inWindow.length > 0 && phases.build.p95 <= GATES.buildP95Ms },
     { gate: 'frame max ≤ 50 ms', value: phases.total.max, pass: inWindow.length > 0 && phases.total.max <= GATES.frameMaxMs },
@@ -142,6 +152,13 @@ export function analyze(dir) {
     },
     { gate: 'every step found', value: stepRows.filter((s) => !s.found).map((s) => s.name), pass: stepRows.length > 0 && stepRows.every((s) => s.found) },
   ]
+  if (allScrollSteps.length > 0) {
+    gates.push({
+      gate: 'scroll fast-path ≥ 85%',
+      value: totalScrollFrames > 0 ? scrollFastShare : null,
+      pass: scrollSteps.length === allScrollSteps.length && totalScrollFrames > 0 && scrollFastShare >= GATES.scrollFastPathShare,
+    })
+  }
 
   return {
     dir,
@@ -169,6 +186,13 @@ export function analyze(dir) {
       everSeen: webViewEverSeen,
       count: webViewCount,
       ebWebViewDirs,
+    },
+    scrollFastPath: {
+      measured: allScrollSteps.length > 0 && totalScrollFrames > 0,
+      frames: totalScrollFrames,
+      fastFrames: totalFastFrames,
+      rebuildFrames: totalRebuildFrames,
+      share: totalScrollFrames > 0 ? scrollFastShare : null,
     },
     phases,
     steps: stepRows,

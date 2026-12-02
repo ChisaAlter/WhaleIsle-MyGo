@@ -260,6 +260,8 @@ func (rt *engine) memoKeep(r *memoRegion, e *node, print *memoPrint) bool {
 		return false
 	case rt.wheelID != 0 && (rt.wheelRemainX != 0 || rt.wheelRemainY != 0) && (rt.wheelID == e.id || rt.inRegion(rt.states[rt.wheelID], r.id)):
 		return false
+	case rt.fastScrollID != 0 && (rt.fastScrollDX != 0 || rt.fastScrollDY != 0 || rt.fastScrollAbs) && (rt.fastScrollID == e.id || rt.inRegion(rt.states[rt.fastScrollID], r.id)):
+		return false
 	case rt.memoTransitionBusy(r):
 		return false
 	}
@@ -549,6 +551,9 @@ func (rt *engine) memoInput(ev platform.SurfaceEvent) {
 		// same element without hover/track/drag changes never busts Memo.
 		return
 	case platform.PointerLeave:
+		if rt.scrollDrag.st != nil {
+			return
+		}
 		for _, id := range rt.hover {
 			if s := rt.states[id]; s != nil && s.memo != 0 {
 				rt.memoDirty(s.memo)
@@ -559,14 +564,9 @@ func (rt *engine) memoInput(ev platform.SurfaceEvent) {
 		}
 		return
 	case platform.PointerScroll:
-		// Scroll dirties only the scroll container's region (handled by scroll)
-		// unless a custom input handler intercepts it; skip busting unrelated regions.
-		x, y := float32(ev.X), float32(ev.Y)
-		for _, r := range rt.memos {
-			if r.bounds.Contains(x, y) && (ev.Precise || rt.isHeadless() && !rt.smoothWheelInTest || rt.preferences().ReduceMotion) {
-				rt.memoDirty(r.id)
-			}
-		}
+		// Precise, discrete, and custom-handled scroll containers mark only the
+		// affected container/memo region when falling back to a full runFrame;
+		// never dirty ancestor/container memos eagerly on scroll events.
 		return
 	case platform.PointerDown, platform.PointerUp:
 		x, y := float32(ev.X), float32(ev.Y)

@@ -267,6 +267,11 @@ func Glass(base ui.Color, m Material, radius ...float32) func(*ui.Painter, ui.Re
 	return func(p *ui.Painter, r ui.Rect) { DrawGlass(p, r, base, m, round) }
 }
 
+func glassNoBlur(base ui.Color, m Material, radius ...float32) func(*ui.Painter, ui.Rect) {
+	round := firstRadius(radius)
+	return func(p *ui.Painter, r ui.Rect) { drawGlass(p, r, base, m, round, false) }
+}
+
 // DrawGlass paints material m on rect: the frosted patch of the wallpapered
 // backdrop under it, then base at the material's opacity, both rounded by
 // radius so the corners do not square off or spill over the element's clip. A
@@ -605,7 +610,7 @@ func applyTokenGlassSurface(e ui.Element, t *design.Tokens, radius float32, floa
 // backdrop it keeps base, so no-wallpaper pixels do not change.
 func FrostSurface(e ui.Element, colors theme.Colors, dark bool, base ui.Color, radius float32) ui.Element {
 	if backgroundState.active {
-		return GlassSurface(e.Radius(radius), MenuBaseFill(colors, dark), MaterialMenu, radius)
+		return e.Radius(radius).Background(ui.Transparent).Draw(glassNoBlur(MenuBaseFill(colors, dark), MaterialMenu, radius))
 	}
 	return e.Radius(radius).Background(base)
 }

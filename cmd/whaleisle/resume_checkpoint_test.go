@@ -554,3 +554,67 @@ func TestResumeCheckpointFailureIsWrittenInTheStatusLine(t *testing.T) {
 		t.Fatalf("the exported log lost the raw failure: %q", logs)
 	}
 }
+
+func TestResumeCheckpointThrottleTimerDoesNotInvalidateUIWhenUnchanged(t *testing.T) {
+	s, q, tab, _ := checkpointFixture(t)
+	clock := &checkpointTestClock{time: time.Unix(1000, 0)}
+	q.now, q.after = clock.now, clock.after
+
+	invalidations := 0
+	invalidate := func() { invalidations++ }
+
+	if !q.dueWithCapture(clock.now(), invalidate, s.applyThrottledResumeCheckpoint) {
+		t.Fatal("initial capture was unexpectedly throttled")
+	}
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	clock.advance(resumeCheckpointDelay)
+	// Establish a clean baseline with zero pending writeTimer after initial persist.
+	if !q.dueWithCapture(clock.now(), invalidate, s.applyThrottledResumeCheckpoint) {
+		t.Fatal("baseline capture after delay was unexpectedly throttled")
+	}
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	invalidations = 0
+
+	// Scroll/idle frames arriving within 500ms arm the throttle timer. When no
+	// resumable state changed, firing the timer must capture without invalidating UI.
+	clock.advance(10 * time.Millisecond)
+	if q.dueWithCapture(clock.now(), invalidate, s.applyThrottledResumeCheckpoint) {
+		t.Fatal("second capture within throttle interval was not throttled")
+	}
+	clock.advance(resumeCaptureInterval)
+	if invalidations != 0 {
+		t.Fatalf("unchanged throttled capture triggered %d UI invalidations, want 0", invalidations)
+	}
+
+	// Normal throttled draft edits also stage via background capture without
+	// calling UI Invalidate mid-scroll; the debounced write still persists.
+	clock.advance(10 * time.Millisecond)
+	tab.Draft = "edited-during-throttle"
+	if q.dueWithCapture(clock.now(), invalidate, s.applyThrottledResumeCheckpoint) {
+		t.Fatal("edit capture within throttle interval was not throttled")
+	}
+	clock.advance(resumeCaptureInterval)
+	if invalidations != 0 {
+		t.Fatalf("normal throttled capture triggered %d UI invalidations, want 0", invalidations)
+	}
+	clock.advance(resumeCheckpointDelay)
+	if _, fileText := savedCheckpointDrafts(t, s.resumeStore.Snapshot()); fileText != "edited-during-throttle" {
+		t.Fatalf("throttled capture did not persist draft without UI invalidation: got %q", fileText)
+	}
+
+	// Capture errors must still invalidate the UI so the status line displays the failure.
+	if !q.dueWithCapture(clock.now(), invalidate, s.applyThrottledResumeCheckpoint) {
+		t.Fatal("capture after delay unexpectedly throttled")
+	}
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	invalidations = 0
+	clock.advance(10 * time.Millisecond)
+	tab.Draft = strings.Repeat("x", recovery.MaxBytes+1024)
+	if q.dueWithCapture(clock.now(), invalidate, s.applyThrottledResumeCheckpoint) {
+		t.Fatal("error capture within throttle interval was not throttled")
+	}
+	clock.advance(resumeCaptureInterval)
+	if invalidations != 1 {
+		t.Fatalf("capture error triggered %d UI invalidations, want 1", invalidations)
+	}
+}

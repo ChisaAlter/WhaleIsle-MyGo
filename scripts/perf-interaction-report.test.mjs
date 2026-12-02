@@ -25,6 +25,7 @@ function makeFrame({
   layoutMs = 1,
   paintMs = 1,
   presentMs = 2,
+  passes = 1,
   path = 'gpu',
   allocBytes = 1 << 20,
   gc = 0,
@@ -39,7 +40,7 @@ function makeFrame({
   cols[6] = String(Math.round(layoutMs * MS))
   cols[7] = String(Math.round(paintMs * MS))
   cols[8] = String(Math.round(presentMs * MS))
-  cols[9] = '1'
+  cols[9] = String(passes)
   cols[10] = path
   cols[18] = String(allocBytes)
   cols[19] = String(gc)
@@ -454,4 +455,93 @@ Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${p
     ['process.start', 'host.spawned'],
     'timeout report must retain captured startup timeline events',
   )
+})
+
+test('scroll fast-path gate passes when >= 85% of scroll frames use passes=0 and fails when rebuilds dominate', (t) => {
+  const baseNs = 1_700_000_000 * SEC
+  const scrollSteps = [
+    { index: 0, kind: 'click', name: '插件', found: true, t_ns: baseNs + 3 * SEC },
+    { index: 1, kind: 'scroll', name: 'settings discrete scroll', found: true, t_ns: baseNs + 5 * SEC },
+    { index: 2, kind: 'scroll', name: 'settings precise scroll', found: true, t_ns: baseNs + 6 * SEC },
+    { index: 3, kind: 'click', name: '新会话', found: true, t_ns: baseNs + 7 * SEC },
+  ]
+
+  const fastFrames = []
+  for (let i = 0; i < 19; i++) {
+    fastFrames.push(
+      makeFrame({
+        frame: 10 + i,
+        start: baseNs + 5.01 * SEC + i * 16 * MS,
+        durMs: 4,
+        buildMs: 0,
+        layoutMs: 0,
+        passes: 0,
+        cause: 'repaint',
+      }),
+    )
+  }
+  fastFrames.push(
+    makeFrame({
+      frame: 29,
+      start: baseNs + 6.2 * SEC,
+      durMs: 6,
+      buildMs: 2,
+      passes: 1,
+      cause: 'request',
+    }),
+  )
+
+  const passFx = makeFixture(t, {
+    runOverrides: { steps: scrollSteps },
+    extraFrames: fastFrames,
+  })
+  const passRes = analyze(passFx.dir)
+  assert.equal(passRes.pass, true)
+  assert.equal(passRes.gates.length, 9)
+  assert.equal(GATES.scrollFastPathShare, 0.85)
+  assert.equal(passRes.scrollFastPath.measured, true)
+  assert.equal(passRes.scrollFastPath.frames, 20)
+  assert.equal(passRes.scrollFastPath.fastFrames, 19)
+  assert.equal(passRes.scrollFastPath.rebuildFrames, 1)
+  const scrollGatePass = gateBy(passRes, 'scroll fast-path')
+  assert.equal(scrollGatePass.pass, true)
+  assert.match(markdown(passRes), /\| scroll fast-path ≥ 85% \| 95\.0% \| pass \|/)
+
+  // Failing case: full runFrame rebuilds during scroll drop share below 85%.
+  const slowFrames = Array.from({ length: 10 }, (_, i) =>
+    makeFrame({
+      frame: 40 + i,
+      start: baseNs + 5.01 * SEC + i * 16 * MS,
+      durMs: 12,
+      buildMs: 5,
+      passes: i < 2 ? 0 : 1,
+      cause: 'input',
+    }),
+  )
+  const failFx = makeFixture(t, {
+    runOverrides: { steps: scrollSteps },
+    extraFrames: slowFrames,
+  })
+  const failRes = analyze(failFx.dir)
+  assert.equal(failRes.pass, false)
+  const scrollGateFail = gateBy(failRes, 'scroll fast-path')
+  assert.equal(scrollGateFail.pass, false)
+  assert.match(markdown(failRes), /\| scroll fast-path ≥ 85% \| 20\.0% \| FAIL \|/)
+
+  // Fail closed when scroll step produced zero frames.
+  const emptyFx = makeFixture(t, {
+    runOverrides: { steps: scrollSteps },
+  })
+  const emptyRes = analyze(emptyFx.dir)
+  assert.equal(emptyRes.pass, false)
+  assert.equal(gateBy(emptyRes, 'scroll fast-path').pass, false)
+})
+
+test('scripts/perf-interaction.ps1 drives Settings discrete and precise wheel scroll steps', () => {
+  const src = readFileSync(PS_SCRIPT, 'utf8')
+  assert.match(src, /function|MoveScreen/)
+  assert.match(src, /WheelScreen/)
+  assert.match(src, /0x020A/)
+  assert.match(src, /settings discrete scroll/)
+  assert.match(src, /settings precise scroll/)
 })

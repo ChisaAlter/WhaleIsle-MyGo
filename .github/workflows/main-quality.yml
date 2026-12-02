@@ -155,6 +155,10 @@ jobs:
       - name: Test build storage contracts
         if: ${{ !cancelled() }}
         run: node --test scripts/build-storage.test.mjs
+      - name: Test MyGo UI scroll invariants
+        if: ${{ !cancelled() }}
+        working-directory: third_party/mygo
+        run: go test -count=1 ./ui
 
   ui-windows:
     name: UI packages (Windows)
@@ -238,6 +242,10 @@ jobs:
           go test -count=1 \
             -run '^TestDirectoryPickerNativeModeAndWorkspacePersistMergeExternalConfigEdit$' \
             ./cmd/whaleisle
+      - name: Test MyGo UI and D3D11 GPU invariants
+        shell: bash
+        working-directory: third_party/mygo
+        run: go test -count=1 ./ui ./internal/gpu/...
 
   windows-native-packages:
     name: Windows native packages

@@ -22,7 +22,8 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		platform.KeyPressed, platform.KeyReleased, platform.TextInput, platform.TextComposition, platform.SurfaceFocus:
 		rt.lastInputAt = rt.now()
 	}
-	if ev.Kind != platform.SurfaceFrame && ev.Kind != platform.PointerMove && ev.Kind != platform.PointerScroll {
+	if ev.Kind != platform.SurfaceFrame && ev.Kind != platform.PointerMove && ev.Kind != platform.PointerScroll &&
+		!(ev.Kind == platform.PointerLeave && rt.scrollDrag.st != nil) {
 		// Whatever the event changes, the next frame builds anew.
 		rt.redraw = false
 		rt.fastScroll = false
@@ -64,15 +65,33 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		rt.pointerUp(ev.Button, ev.Clicks)
 	case platform.PointerLeave:
 		rt.pointerIn = false
-		if rt.pressed == nil {
+		if rt.scrollDrag.st != nil {
+			rt.scrollHoverPending = true
+		} else if rt.pressed == nil {
 			rt.setHover(nil)
 		} else {
 			// The elements around the one pressed hover no more.
 			rt.requestFrame()
 		}
 	case platform.PointerScroll:
-		rt.pointerMove(x, y)
-		rt.scroll(float32(ev.DX), float32(ev.DY), Modifiers(ev.Mods), ev.Precise)
+		if rt.scrollDrag.st != nil {
+			rt.pointerMove(x, y)
+			rt.scroll(float32(ev.DX), float32(ev.DY), Modifiers(ev.Mods), ev.Precise)
+		} else {
+			moved := !rt.pointerIn || x != rt.pointerX || y != rt.pointerY
+			if moved {
+				rt.decorations.noteSplashPointer(x, y, rt.now())
+			}
+			rt.pointerX, rt.pointerY, rt.pointerIn = x, y, true
+			if !rt.scroll(float32(ev.DX), float32(ev.DY), Modifiers(ev.Mods), ev.Precise) && moved && rt.pressed == nil {
+				old, chain := rt.hover, rt.appendHitChain(rt.chain[:0], x, y)
+				if rt.setHover(chain) {
+					rt.chain = old[:0]
+				} else {
+					rt.chain = chain[:0]
+				}
+			}
+		}
 	case platform.KeyPressed:
 		rt.modsChanged(Modifiers(ev.Mods))
 		taken = rt.physicalKeyEvent(ev)
@@ -184,6 +203,10 @@ func (rt *engine) setHover(chain []uint64) bool {
 	need := hoverNeedsFrame(rt, rt.hover, chain)
 	rt.memoHover(rt.hover, chain)
 	rt.hover = chain
+	if !need && rt.hasPendingFastScroll() {
+		rt.updateCursor()
+		return true
+	}
 	// A hover transition may alter what the view builds (including entering the
 	// window for the first time), so break paint-only redraw when hover changed.
 	rt.redraw = false
@@ -192,21 +215,6 @@ func (rt *engine) setHover(chain []uint64) bool {
 		rt.requestFrame()
 	}
 	rt.updateCursor()
-	return true
-}
-
-// setHoverSilent updates hover during a fast scroll frame without requesting
-// a rebuild unless an element entering or leaving hover actually observes it.
-func (rt *engine) setHoverSilent(chain []uint64) bool {
-	if slices.Equal(chain, rt.hover) {
-		return false
-	}
-	need := hoverNeedsFrame(rt, rt.hover, chain)
-	rt.memoHover(rt.hover, chain)
-	rt.hover = chain
-	if need {
-		rt.animating = true
-	}
 	return true
 }
 
@@ -235,18 +243,33 @@ func (rt *engine) pointerMove(x, y float32) {
 	if d := &rt.scrollDrag; d.st != nil {
 		s := d.st
 		g := d.bars(rt.c.theme.scrollbarWidth())
+		targetX, targetY := s.scrollX, s.scrollY
 		if d.horizontal {
 			if travel := g.hTrack.W - 4 - g.h.W; travel > 0 {
-				s.scrollTo(dragTo(d.from, x-d.start, travel, d.contentW-float64(s.w), s.contentW-float64(s.w)), s.scrollY)
+				targetX = dragTo(d.from, x-d.start, travel, d.contentW-float64(s.w), s.contentW-float64(s.w))
 			}
 		} else if travel := g.vTrack.H - 4 - g.v.H; travel > 0 {
-			s.scrollTo(s.scrollX, dragTo(d.from, y-d.start, travel, d.contentH-float64(s.h), s.contentH-float64(s.h)))
+			targetY = dragTo(d.from, y-d.start, travel, d.contentH-float64(s.h), s.contentH-float64(s.h))
 		}
 		rt.pointerX, rt.pointerY = x, y
+		if canFastScrollContainer(rt, s) && !rt.animating {
+			rt.clearWheelScroll()
+			rt.fastScrollID = s.id
+			rt.fastScrollAbs = true
+			rt.fastScrollToX, rt.fastScrollToY = targetX, targetY
+			rt.fastScrollDX, rt.fastScrollDY = 0, 0
+			rt.requestFastScrollFrame()
+			return
+		}
+		s.scrollTo(targetX, targetY)
 		rt.memoDirty(s.memo)
 		rt.memoDirty(s.id)
 		rt.requestFrame()
 		return
+	}
+	if x != rt.pointerX || y != rt.pointerY {
+		rt.scrollHoverPending = false
+		rt.stopScrollSettle()
 	}
 	if rt.pressed != nil && rt.pointerIn {
 		rt.pressed.dragX += x - rt.pointerX
@@ -310,6 +333,8 @@ func (rt *engine) pointerMove(x, y float32) {
 const interactive = flagClickable | flagFocusable | flagEditable | flagSelectable | flagDragWindow | flagDraggable | flagTrackPointer
 
 func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count int) {
+	rt.scrollHoverPending = false
+	rt.stopScrollSettle()
 	rt.decorations.pointerDown(x, y)
 	chain := rt.hitChain(x, y)
 	rt.setHover(chain)
@@ -320,6 +345,7 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count in
 	}
 	if button == 0 && rt.scrollbarPress(chain, x, y) {
 		rt.clearWheelScroll()
+		rt.clearFastScroll()
 		return
 	}
 	var target, focus *state
@@ -407,6 +433,7 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count in
 func (rt *engine) pointerUp(button, clicks int) {
 	if rt.scrollDrag.st != nil {
 		rt.scrollDrag.st = nil
+		rt.scrollHoverPending = true
 		rt.requestFrame()
 		return
 	}
@@ -467,13 +494,14 @@ func (rt *engine) pointerUp(button, clicks int) {
 	rt.requestFrame()
 }
 
-func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise bool) {
+func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise bool) bool {
 	chain := rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
 	rt.chain = chain[:0]
 	if h := rt.handler(chain); h != nil && rt.deliver(h, InputEvent{Kind: InputScroll, DX: dx, DY: dy, Mods: mods, Precise: precise}) {
+		rt.memoDirty(h.memo)
 		rt.redraw = false
 		rt.fastScroll = false
-		return
+		return true
 	}
 	if mods&Shift != 0 && dx == 0 {
 		dx, dy = dy, 0
@@ -488,6 +516,7 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise bool) {
 			if !canX && !canY {
 				continue
 			}
+			rt.clearFastScroll()
 			if rt.wheelID != id {
 				rt.wheelID = id
 				rt.wheelRemainX, rt.wheelRemainY = 0, 0
@@ -510,19 +539,47 @@ func (rt *engine) scroll(dx, dy float32, mods Modifiers, precise bool) {
 				}
 			}
 			rt.requestFastScrollFrame()
-			return
+			return true
 		}
-		return
+		return false
 	}
 	rt.clearWheelScroll()
 	for _, id := range chain {
-		if s := rt.states[id]; s != nil && scrollBy(s, dx, dy) {
+		s := rt.states[id]
+		if s == nil {
+			continue
+		}
+		canX, canY := canScrollBy(s, float64(dx), float64(dy))
+		if !canX && !canY {
+			continue
+		}
+		if canFastScrollContainer(rt, s) {
+			if dy < 0 && s.list != nil {
+				s.list.following = false
+				s.list.StopScrollAnimation()
+			}
+			if rt.fastScrollID != id || rt.fastScrollAbs {
+				rt.fastScrollID = id
+				rt.fastScrollDX, rt.fastScrollDY = 0, 0
+				rt.fastScrollAbs = false
+			}
+			if canX {
+				rt.fastScrollDX += float64(dx)
+			}
+			if canY {
+				rt.fastScrollDY += float64(dy)
+			}
+			rt.requestFastScrollFrame()
+			return true
+		}
+		if scrollBy(s, dx, dy) {
 			rt.memoDirty(s.memo)
 			rt.memoDirty(s.id)
 			rt.requestFrame()
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (rt *engine) isHeadless() bool {

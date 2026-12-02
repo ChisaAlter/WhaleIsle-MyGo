@@ -564,6 +564,58 @@ func TestFrostSurfaceSharesTheWallpaper(t *testing.T) {
 	}
 }
 
+// TestFrostSurfaceEmitsZeroOpEffectsOverBackdrop locks the "no live scene blur"
+// contract: FrostSurface used inside scrollable cards and settings panes must
+// never emit live GPU OpEffect blur ops (neither over PNG wallpapers nor over
+// ambient gradients).
+func TestFrostSurfaceEmitsZeroOpEffectsOverBackdrop(t *testing.T) {
+	t.Cleanup(func() { ConfigureBackdrop("", wallpapers.Defaults()) })
+	url := pngDataURL(t, color.RGBA{R: 180, G: 190, B: 210, A: 255}, 8, 8)
+	for _, tc := range []struct {
+		name  string
+		url   string
+		prefs wallpapers.Preferences
+	}{
+		{
+			name: "wallpaper",
+			url:  url,
+			prefs: func() wallpapers.Preferences {
+				p := wallpapers.Defaults()
+				p.Effect = "none"
+				p.Glass = 80
+				return p
+			}(),
+		},
+		{
+			name: "gradient-aurora",
+			url:  "",
+			prefs: func() wallpapers.Preferences {
+				p := wallpapers.Defaults()
+				p.Effect = "gradient"
+				p.EffectExplicit = true
+				p.Preset = "aurora"
+				p.Glass = 80
+				return p
+			}(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			colors := theme.Default().Light
+			tt := ui.NewTester(func(c *ui.Context) {
+				paint := WallpaperBackgroundPainter(tc.url, tc.prefs, true)
+				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { paint(p, r) })
+				FrostSurface(ui.Box(c).Absolute().Left(10).Top(10).Width(100).Height(40), colors, false, ui.RGB(255, 255, 255), 12)
+			}, 160, 80)
+			tt.Frame()
+			for _, op := range tt.SceneEffects() {
+				if op.Blur > 0 {
+					t.Fatalf("%s FrostSurface emitted backdrop blur OpEffect (want 0 blur effects): %+v", tc.name, tt.SceneEffects())
+				}
+			}
+		})
+	}
+}
+
 // TestFrostInsetWashesOnlyOverABackdrop: nested surfaces keep their own fill
 // without a backdrop and switch to the hover wash over one.
 func TestFrostInsetWashesOnlyOverABackdrop(t *testing.T) {

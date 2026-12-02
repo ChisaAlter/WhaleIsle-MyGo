@@ -149,6 +149,9 @@ func (p *Painter) visible(r Rect, margin float32) bool {
 }
 
 func (p *Painter) element(e *node) {
+	if !e.isInline() && e.hasVisRect && e.flags&flagDebug == 0 && !p.visible(e.visRect, 0) {
+		return
+	}
 	if e.fade[0] > 0 || e.fade[1] > 0 || e.fadeInset[0] > 0 || e.fadeInset[1] > 0 {
 		p.fadedElement(e)
 		return

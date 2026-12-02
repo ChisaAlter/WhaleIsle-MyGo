@@ -145,8 +145,9 @@ func coreRender(view func(c *context), width, height int, scale float32) *image.
 // frames in memory and sends the view pointer and keyboard input, between
 // which it settles the frames the view asks for.
 type Tester struct {
-	rt *engine
-	h  *headless
+	rt    *engine
+	h     *headless
+	clock time.Time
 }
 
 // NewTester starts testing view in a window of width×height DIPs. Two
@@ -243,7 +244,8 @@ func (t *Tester) UseFixedTextMetrics() {
 // Subsequent frames keep this time until SetTime is called again. This changes
 // only this in-memory tester; native windows retain their display frame clock.
 func (t *Tester) SetTime(now time.Time) {
-	t.rt.clock = func() time.Time { return now }
+	t.clock = now
+	t.rt.clock = func() time.Time { return t.clock }
 	t.Frame()
 }
 
@@ -553,4 +555,131 @@ func (t *Tester) Focused(s string) bool {
 		}
 	}
 	return false
+}
+
+// SceneEffectInfo summarizes one scene.OpEffect emitted during the last frame.
+type SceneEffectInfo struct {
+	Bounds     Rect
+	Radius     float32
+	Blur       float32
+	Saturation float32
+}
+
+// SceneEffects returns all OpEffect operations recorded in the last rendered
+// frame, in paint order with bounds and corner radius converted back to DIPs.
+func (t *Tester) SceneEffects() []SceneEffectInfo {
+	s := t.h.last
+	if s == nil {
+		return nil
+	}
+	scale := s.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	var out []SceneEffectInfo
+	for _, op := range s.Ops {
+		if op.Kind != scene.OpEffect {
+			continue
+		}
+		info := SceneEffectInfo{
+			Bounds: Rect{op.Rect.X / scale, op.Rect.Y / scale, op.Rect.W / scale, op.Rect.H / scale},
+			Radius: op.Radii[0] / scale,
+		}
+		if info.Radius < 0 {
+			info.Radius = -info.Radius
+		}
+		if int(op.Start) >= 0 && int(op.Start) < len(s.Effects) {
+			fx := s.Effects[op.Start]
+			info.Blur = fx.Blur / scale
+			info.Saturation = fx.Params[2][0]
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// SetSmoothWheel controls whether headless frames use eased discrete wheel
+// animation steps just like live desktop surfaces.
+func (t *Tester) SetSmoothWheel(on bool) {
+	t.rt.smoothWheelInTest = on
+}
+
+// DispatchScroll injects a PointerScroll event at (x, y) without settling
+// pending animation or fast-scroll frames so tests can drive SurfaceFrame steps.
+func (t *Tester) DispatchScroll(x, y, dx, dy float32, precise bool) {
+	t.rt.event(platform.SurfaceEvent{Kind: platform.PointerScroll, X: float64(x), Y: float64(y), DX: float64(dx), DY: float64(dy), Precise: precise})
+}
+
+// DispatchPointerDown injects a primary PointerDown event at (x, y) without
+// settling frames so tests can step SurfaceFrame through scrollbar drags.
+func (t *Tester) DispatchPointerDown(x, y float32) {
+	t.rt.event(platform.SurfaceEvent{Kind: platform.PointerDown, X: float64(x), Y: float64(y)})
+}
+
+// DispatchPointerMove injects a PointerMove event at (x, y) without settling.
+func (t *Tester) DispatchPointerMove(x, y float32) {
+	t.rt.event(platform.SurfaceEvent{Kind: platform.PointerMove, X: float64(x), Y: float64(y)})
+}
+
+// DispatchPointerUp injects a primary PointerUp event at (x, y) without settling.
+func (t *Tester) DispatchPointerUp(x, y float32) {
+	t.rt.event(platform.SurfaceEvent{Kind: platform.PointerUp, X: float64(x), Y: float64(y)})
+}
+
+// ScrollThumbRect returns the current vertical scrollbar thumb rectangle (in DIPs)
+// for the scroll container showing or labeled with label.
+func (t *Tester) ScrollThumbRect(label string) (Rect, bool) {
+	for _, n := range t.rt.labels {
+		if n.text != label {
+			continue
+		}
+		s := t.rt.states[n.id]
+		if s == nil || s.flags&flagScrollY == 0 {
+			continue
+		}
+		g := scrollBars(Rect{s.x, s.y, s.w, s.h}, s.barInset, float32(s.contentW), float32(s.contentH), float32(s.scrollX), float32(s.scrollY), s.flags, t.rt.c.theme.scrollbarWidth())
+		if g.vertical && g.v.H > 0 {
+			return g.v, true
+		}
+	}
+	return Rect{}, false
+}
+
+// ScrollDragging reports whether a scrollbar thumb drag is currently active.
+func (t *Tester) ScrollDragging() bool {
+	return t.rt.scrollDrag.st != nil
+}
+
+// StepSurfaceFrame advances the test clock by dt, delivers a SurfaceFrame via
+// surfaceFrame(), and reports whether a full view rebuild (runFrame) ran and
+// whether another frame was requested.
+func (t *Tester) StepSurfaceFrame(dt time.Duration) (rebuilt bool, more bool) {
+	if t.clock.IsZero() {
+		t.clock = t.rt.now()
+		if t.clock.IsZero() {
+			t.clock = time.Unix(1000, 0)
+		}
+	}
+	t.clock = t.clock.Add(dt)
+	t.rt.clock = func() time.Time { return t.clock }
+	before := t.rt.buildCount
+	t.h.requested.Store(false)
+	t.rt.event(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
+	return t.rt.buildCount > before, t.h.requested.Load()
+}
+
+// SettleScroll advances past any pending post-scroll settle delay and flushes
+// deferred hover or TrackScroll synchronization frames.
+func (t *Tester) SettleScroll() {
+	if !t.rt.scrollSettleDue.IsZero() {
+		if t.clock.Before(t.rt.scrollSettleDue) {
+			t.clock = t.rt.scrollSettleDue
+		}
+		t.rt.clock = func() time.Time { return t.clock }
+		t.h.requested.Store(false)
+		t.rt.settleScroll()
+		if t.h.requested.Load() {
+			t.settle()
+		}
+	}
 }

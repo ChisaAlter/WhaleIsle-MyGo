@@ -125,8 +125,9 @@ type engine struct {
 	commitMemo                    uint64
 	// free are states pruned, which new elements take: rows coming into
 	// a list's view take those of rows that went out of it.
-	free  []*state
-	frame uint64
+	free       []*state
+	frame      uint64
+	buildCount uint64
 	// pass is the pass of the view building the frame: the last one
 	// builds the elements that stay.
 	pass int
@@ -241,6 +242,18 @@ type engine struct {
 	wheelRemainY      float64
 	wheelLast         time.Time
 	smoothWheelInTest bool
+	// Pending fast-path scroll deltas/targets (Precise wheel, ReduceMotion
+	// wheel, and scrollbar thumb drag) applied inside scrollFrame.
+	fastScrollID       uint64
+	fastScrollDX       float64
+	fastScrollDY       float64
+	fastScrollAbs      bool
+	fastScrollToX      float64
+	fastScrollToY      float64
+	scrollHoverPending bool
+	scrollTrackID      uint64
+	scrollSettleTimer  *time.Timer
+	scrollSettleDue    time.Time
 	// revealIDs are the elements to scroll into view once the frame is
 	// laid out.
 	revealIDs []uint64
@@ -407,6 +420,26 @@ func (rt *engine) runFrame() {
 	defer func() { rt.inFrame = false }()
 
 	rt.frame++
+	rt.buildCount++
+	if rt.scrollHoverPending {
+		rt.scrollHoverPending = false
+		if rt.pressed == nil {
+			old := rt.hover
+			var chain []uint64
+			if rt.pointerIn {
+				chain = rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
+			}
+			if !slices.Equal(old, chain) {
+				rt.hover = chain
+				rt.memoHover(old, chain)
+				rt.chain = old[:0]
+			} else if chain != nil {
+				rt.chain = chain[:0]
+			}
+		}
+	}
+	rt.scrollTrackID = 0
+	rt.stopScrollSettle()
 	rt.stats.begin(rt)
 	now := rt.now()
 	w, h, scale := rt.host.size()
@@ -442,6 +475,7 @@ func (rt *engine) runFrame() {
 	} else {
 		rt.stepWheelScroll(now, false)
 	}
+	rt.flushPendingFastScroll()
 
 	// An event handled while building (a click, an edit) may change what
 	// was built before it: build again, so the frame shows the outcome.
@@ -562,15 +596,15 @@ func (rt *engine) now() time.Time {
 // the animation frames of windows out of sight.
 func (rt *engine) next() {
 	rt.redraw, rt.fastScroll, rt.repaintDue, rt.held = false, false, time.Time{}, false
-	wheelPending := rt.wheelID != 0 && (rt.wheelRemainX != 0 || rt.wheelRemainY != 0)
-	moving := rt.animating || wheelPending || rt.repainting || !rt.repaintAt.IsZero()
+	scrollPending := rt.hasPendingFastScroll()
+	moving := rt.animating || scrollPending || rt.repainting || !rt.repaintAt.IsZero()
 	switch {
 	case moving && rt.host.occluded():
 		rt.held = true
 	case rt.animating:
 		traceCause(rt, causeAnimation)
 		rt.host.requestFrame()
-	case wheelPending:
+	case scrollPending:
 		traceCause(rt, causeRepaint)
 		rt.fastScroll = true
 		rt.host.requestFrame()
@@ -586,10 +620,20 @@ func (rt *engine) next() {
 		} else {
 			rt.repaintTimer.Reset(d)
 		}
+		if rt.scrollHoverPending || rt.scrollTrackID != 0 {
+			rt.armScrollSettle()
+		} else {
+			rt.stopScrollSettle()
+		}
 		return
 	}
 	if rt.repaintTimer != nil {
 		rt.repaintTimer.Stop()
+	}
+	if !scrollPending && !rt.animating && rt.scrollDrag.st == nil && (rt.scrollHoverPending || rt.scrollTrackID != 0) && !rt.host.occluded() {
+		rt.armScrollSettle()
+	} else {
+		rt.stopScrollSettle()
 	}
 }
 
@@ -642,12 +686,117 @@ func (rt *engine) surfaceFrame() {
 	rt.runFrame()
 }
 
-// requestFastScrollFrame schedules a smooth wheel scroll frame without
-// forcing a full view rebuild when the existing tree can be shifted in place.
+func canFastScrollContainer(rt *engine, s *state) bool {
+	if rt.c.root == nil || rt.insp.open || s == nil || s.node == nil || s.node.st != s || s.node.id != s.id {
+		return false
+	}
+	if s.editor != nil {
+		return false
+	}
+	if f := s.node.list; f != nil {
+		if f.s == nil || f.s.Header != nil || f.s.read || len(f.rows) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (rt *engine) clearFastScroll() {
+	rt.fastScrollID = 0
+	rt.fastScrollDX, rt.fastScrollDY = 0, 0
+	rt.fastScrollAbs = false
+	rt.fastScrollToX, rt.fastScrollToY = 0, 0
+}
+
+func (rt *engine) hasPendingFastScroll() bool {
+	return (rt.wheelID != 0 && (rt.wheelRemainX != 0 || rt.wheelRemainY != 0)) ||
+		(rt.fastScrollID != 0 && (rt.fastScrollDX != 0 || rt.fastScrollDY != 0 || rt.fastScrollAbs))
+}
+
+func (rt *engine) stopScrollSettle() {
+	rt.scrollSettleDue = time.Time{}
+	if rt.scrollSettleTimer != nil {
+		rt.scrollSettleTimer.Stop()
+	}
+}
+
+func (rt *engine) armScrollSettle() {
+	if !rt.scrollSettleDue.IsZero() {
+		return
+	}
+	const settleDelay = 100 * time.Millisecond
+	rt.scrollSettleDue = rt.now().Add(settleDelay)
+	if !rt.isHeadless() && !rt.host.occluded() {
+		if rt.scrollSettleTimer == nil {
+			rt.scrollSettleTimer = time.AfterFunc(settleDelay, func() { rt.host.post(rt.settleScroll) })
+		} else {
+			rt.scrollSettleTimer.Reset(settleDelay)
+		}
+	}
+}
+
+func (rt *engine) settleScroll() {
+	if rt.closed || rt.host.occluded() || rt.hasPendingFastScroll() || rt.scrollDrag.st != nil {
+		return
+	}
+	rt.scrollSettleDue = time.Time{}
+	if rt.scrollHoverPending {
+		rt.scrollHoverPending = false
+		if rt.pressed == nil {
+			var chain []uint64
+			if rt.pointerIn {
+				chain = rt.hitChain(rt.pointerX, rt.pointerY)
+			}
+			rt.setHover(chain)
+		}
+	}
+	if rt.scrollTrackID != 0 {
+		id := rt.scrollTrackID
+		rt.scrollTrackID = 0
+		if s := rt.states[id]; s != nil {
+			rt.memoDirty(s.memo)
+			rt.memoDirty(s.id)
+			rt.requestFrame()
+		}
+	}
+}
+
+func (rt *engine) flushPendingFastScroll() {
+	if rt.fastScrollID == 0 {
+		return
+	}
+	s := rt.states[rt.fastScrollID]
+	absScroll := rt.fastScrollAbs
+	toX, toY := rt.fastScrollToX, rt.fastScrollToY
+	dx, dy := rt.fastScrollDX, rt.fastScrollDY
+	rt.clearFastScroll()
+	if s == nil {
+		return
+	}
+	moved := false
+	if absScroll {
+		if toX != s.scrollX || toY != s.scrollY {
+			s.scrollTo(toX, toY)
+			moved = true
+		}
+	} else {
+		mx, my := scrollByFloat(s, dx, dy)
+		moved = mx || my
+	}
+	if moved {
+		rt.memoDirty(s.memo)
+		rt.memoDirty(s.id)
+	}
+}
+
+// requestFastScrollFrame schedules a smooth wheel, precision scroll, or
+// scrollbar-drag frame without forcing a full view rebuild when the existing
+// tree can be shifted in place.
 func (rt *engine) requestFastScrollFrame() {
 	if rt.inFrame {
 		return
 	}
+	rt.stopScrollSettle()
 	if rt.c.root != nil && !rt.insp.open && !rt.animating {
 		traceCause(rt, causeRepaint)
 		rt.fastScroll = true
@@ -657,37 +806,61 @@ func (rt *engine) requestFastScrollFrame() {
 	rt.requestFrame()
 }
 
-// scrollFrame advances discrete smooth wheel scrolling on the existing layout
-// tree without rebuilding the view or re-running layoutTree, returning false
-// to fall back to a full runFrame when virtual rows or editor layout require
-// a rebuild.
+// scrollFrame advances scroll offsets on the existing layout tree without
+// rebuilding the view or re-running layoutTree, returning false to fall back to
+// a full runFrame when virtual rows or editor layout require a rebuild.
 func (rt *engine) scrollFrame(w, h, scale float32) bool {
-	if rt.insp.open || rt.wheelID == 0 || (rt.wheelRemainX == 0 && rt.wheelRemainY == 0) {
+	if rt.insp.open || !rt.hasPendingFastScroll() {
 		return false
 	}
-	s := rt.states[rt.wheelID]
-	if s == nil || s.node == nil || s.node.st != s || s.node.id != rt.wheelID {
+	isWheel := false
+	var s *state
+	if rt.fastScrollID != 0 {
+		s = rt.states[rt.fastScrollID]
+	} else if rt.wheelID != 0 {
+		s = rt.states[rt.wheelID]
+		isWheel = true
+	}
+	if !canFastScrollContainer(rt, s) {
 		return false
 	}
 	e := s.node
-	if e.st.editor != nil {
-		return false
-	}
-	if f := e.list; f != nil {
-		if f.s == nil || f.s.Header != nil || f.s.read || len(f.rows) == 0 {
-			return false
-		}
-	}
 
 	now := rt.now()
 	oldX, oldY := s.scrollX, s.scrollY
-	rt.stepWheelScroll(now, true)
+	if isWheel {
+		rt.stepWheelScroll(now, true)
+	} else {
+		absScroll := rt.fastScrollAbs
+		toX, toY := rt.fastScrollToX, rt.fastScrollToY
+		reqDX, reqDY := rt.fastScrollDX, rt.fastScrollDY
+		rt.clearFastScroll()
+		if absScroll {
+			if s.flags&flagScrollX != 0 {
+				toX = max(0, min(toX, s.contentW-float64(s.w)))
+			} else {
+				toX = s.scrollX
+			}
+			if s.flags&flagScrollY != 0 {
+				toY = max(0, min(toY, s.contentH-float64(s.h)))
+			} else {
+				toY = s.scrollY
+			}
+			s.scrollTo(toX, toY)
+		} else {
+			scrollByFloat(s, reqDX, reqDY)
+		}
+	}
 	dx := float32(s.scrollX - oldX)
 	dy := float32(s.scrollY - oldY)
 	if f := e.list; f != nil && !listCoversViewport(e, dy) {
 		// Virtual list scrolled past its already-built overscan rows; fall
-		// back to runFrame without re-stepping the wheel delta.
-		rt.wheelStepped = true
+		// back to runFrame without re-stepping the wheel or fast-scroll delta.
+		if isWheel {
+			rt.wheelStepped = true
+		}
+		rt.memoDirty(s.memo)
+		rt.memoDirty(s.id)
 		return false
 	}
 	if e.track != nil {
@@ -714,13 +887,30 @@ func (rt *engine) scrollFrame(w, h, scale float32) bool {
 	}
 	root := rt.c.root
 	rt.commit(root, w, h)
-	if rt.pointerIn && rt.pressed == nil {
-		old, chain := rt.hover, rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
-		if rt.setHoverSilent(chain) {
-			rt.chain = old[:0]
+	var cursorChain []uint64
+	var scratchChain []uint64
+	if rt.pointerIn && rt.pressed == nil && rt.scrollDrag.st == nil {
+		chain := rt.appendHitChain(rt.chain[:0], rt.pointerX, rt.pointerY)
+		if !slices.Equal(chain, rt.hover) {
+			if hoverNeedsFrame(rt, rt.hover, chain) {
+				// Defer hover-driven memo rebuilds until scrolling settles so
+				// scrolling across .Hovered() controls stays on scrollFrame.
+				rt.scrollHoverPending = true
+				cursorChain = chain
+				scratchChain = chain
+			} else {
+				old := rt.hover
+				rt.hover = chain
+				rt.memoHover(old, chain)
+				rt.chain = old[:0]
+				cursorChain = rt.hover
+			}
 		} else {
 			rt.chain = chain[:0]
+			cursorChain = rt.hover
 		}
+	} else {
+		cursorChain = rt.hover
 	}
 	rt.paint(root, w, h, scale)
 	for try := 0; try < 2 && rt.text.Full(); try++ {
@@ -732,17 +922,23 @@ func (rt *engine) scrollFrame(w, h, scale float32) bool {
 	rt.host.present(&rt.scene)
 	rt.stats.lap(phasePresent)
 	rt.text.EndFrame()
-	rt.updateCursor()
+	rt.updateCursorFor(cursorChain)
+	if scratchChain != nil {
+		rt.chain = scratchChain[:0]
+	}
 	if rt.access || hasAccessTreeHook() {
 		rt.updateAccess(false)
 	}
 	if e.track != nil && (dx != 0 || dy != 0) {
-		wheelDone := rt.wheelID == 0 || (rt.wheelRemainX == 0 && rt.wheelRemainY == 0)
+		wheelDone := isWheel && (rt.wheelID == 0 || (rt.wheelRemainX == 0 && rt.wheelRemainY == 0))
 		edgeCrossed := (oldX == 0) != (s.scrollX == 0) || (oldY == 0) != (s.scrollY == 0)
-		if wheelDone || edgeCrossed {
+		if wheelDone || edgeCrossed || (rt.isHeadless() && !rt.smoothWheelInTest) {
+			rt.scrollTrackID = 0
 			rt.memoDirty(s.memo)
 			rt.memoDirty(s.id)
 			rt.animating = true
+		} else {
+			rt.scrollTrackID = s.id
 		}
 	}
 	rt.next()
@@ -774,6 +970,10 @@ func listCoversViewport(e *node, dy float32) bool {
 func shiftSubtree(e *node, dx, dy float32) {
 	e.x += dx
 	e.y += dy
+	if e.hasVisRect {
+		e.visRect.X += dx
+		e.visRect.Y += dy
+	}
 	for i := range e.frags {
 		e.frags[i].X += dx
 		e.frags[i].Y += dy
@@ -1155,6 +1355,9 @@ func (rt *engine) close() {
 	if rt.repaintTimer != nil {
 		rt.repaintTimer.Stop()
 	}
+	if rt.scrollSettleTimer != nil {
+		rt.scrollSettleTimer.Stop()
+	}
 }
 
 // commit records the laid out frame in the elements' states: their
@@ -1288,11 +1491,15 @@ func intersect(a, b Rect) Rect {
 
 // updateCursor shows the cursor of the element under the pointer.
 func (rt *engine) updateCursor() {
+	rt.updateCursorFor(rt.hover)
+}
+
+func (rt *engine) updateCursorFor(hover []uint64) {
 	c := CursorDefault
 	if rt.pressed != nil && rt.pressed.cursor != 0 {
 		c = rt.pressed.cursor - 1
 	} else {
-		for _, id := range rt.hover {
+		for _, id := range hover {
 			if s := rt.states[id]; s != nil && s.cursor != 0 {
 				c = s.cursor - 1
 				break

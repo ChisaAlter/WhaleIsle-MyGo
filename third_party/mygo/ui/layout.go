@@ -102,6 +102,86 @@ func layoutTree(root *node, w, h float32) {
 	place(root, 0, 0)
 	observeLayout(root)
 	applyLayoutOffsets(root)
+	computeVisRects(root)
+}
+
+func expandedOwnBox(e *node) Rect {
+	margin := float32(8)
+	if e.paintFn != nil || e.paintAfterFn != nil {
+		margin = 24
+	}
+	for _, sh := range e.shadows {
+		margin = max(margin, abs32(sh.x)+abs32(sh.y)+max(sh.blur, 0)*2+max(sh.spread, 0)+8)
+	}
+	if e.rotate != 0 {
+		margin += max(e.w, e.h) * 0.5
+	}
+	r := Rect{e.x - margin, e.y - margin, max(e.w, 0) + 2*margin, max(e.h, 0) + 2*margin}
+	if e.kind == kindText && e.first != nil && !e.isInline() {
+		r = expandInlineFrags(e, r)
+	}
+	return r
+}
+
+func expandInlineFrags(e *node, r Rect) Rect {
+	for ch := e.first; ch != nil; ch = ch.next {
+		for _, f := range ch.frags {
+			r = union(r, Rect{f.X - 8, f.Y - 8, max(f.W, 0) + 16, max(f.H, 0) + 16})
+		}
+		if ch.first != nil {
+			r = expandInlineFrags(ch, r)
+		}
+	}
+	return r
+}
+
+func computeVisRects(e *node) {
+	if e == nil {
+		return
+	}
+	if e.flags&flagInvisible != 0 {
+		e.visRect, e.hasVisRect = Rect{}, true
+		return
+	}
+	if e.isInline() {
+		e.hasVisRect = false
+		return
+	}
+	for ch := e.first; ch != nil; ch = ch.next {
+		computeVisRects(ch)
+	}
+	box := expandedOwnBox(e)
+	clipAll := e.flags&(flagScrollX|flagScrollY) != 0 || e.flags&flagClip == flagClip
+	if clipAll {
+		e.visRect, e.hasVisRect = box, true
+		return
+	}
+	has := true
+	clipX, clipY := e.flags&flagClipX != 0, e.flags&flagClipY != 0
+	for ch := e.first; ch != nil; ch = ch.next {
+		if ch.flags&flagInvisible != 0 || ch.isInline() {
+			continue
+		}
+		if !ch.hasVisRect {
+			has = false
+			continue
+		}
+		cr := ch.visRect
+		if clipX {
+			cr.X, cr.W = max(cr.X, box.X), min(cr.X+cr.W, box.X+box.W)-max(cr.X, box.X)
+			if cr.W <= 0 {
+				continue
+			}
+		}
+		if clipY {
+			cr.Y, cr.H = max(cr.Y, box.Y), min(cr.Y+cr.H, box.Y+box.H)-max(cr.Y, box.Y)
+			if cr.H <= 0 {
+				continue
+			}
+		}
+		box = unionNonEmpty(box, cr)
+	}
+	e.visRect, e.hasVisRect = box, has
 }
 
 // lateInput forgets the input of the rows built as their lists laid out,
