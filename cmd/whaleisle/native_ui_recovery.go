@@ -486,6 +486,7 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 	s.nativeRecovery.Store(ctrl)
 	queue := make(chan nativeRecoveryMessage, 8)
 	done := make(chan struct{})
+	exited := make(chan struct{})
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
@@ -494,6 +495,16 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 			input.Close()
 		})
 	}
+	stopAndWait := func() {
+		stop()
+		select {
+		case <-exited:
+		case <-time.After(time.Second):
+		}
+	}
+	s.mu.Lock()
+	s.stopNativeRecovery = stopAndWait
+	s.mu.Unlock()
 	win.OnClosed(stop)
 	win.OnHide(s.pauseNativeUIRecovery)
 	win.OnMinimize(s.pauseNativeUIRecovery)
@@ -541,7 +552,10 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 		}
 	}()
 	go func() {
-		defer cmd.Wait()
+		defer func() {
+			_ = cmd.Wait()
+			close(exited)
+		}()
 		send := func(kind string) {
 			select {
 			case queue <- nativeRecoveryMessage{Kind: kind}:
@@ -617,3 +631,16 @@ func nativeRecoveryRestartFailure(err error) string {
 }
 
 func nativeRecoveryExecutable() string { executable, _ := os.Executable(); return executable }
+
+func (s *mainState) stopNativeUIRecovery() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	stop := s.stopNativeRecovery
+	s.stopNativeRecovery = nil
+	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}

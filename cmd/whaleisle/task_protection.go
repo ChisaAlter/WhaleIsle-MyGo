@@ -7,6 +7,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo"
@@ -295,6 +296,63 @@ func (s *mainState) installStagedUpdate(win *mygo.Window, staged desktopupdate.A
 	return s.installStagedUpdateWithConsent(win, staged, false)
 }
 
+func (s *mainState) clearClosingOverlay(win *mygo.Window) {
+	s.mu.Lock()
+	s.closingOverlay = false
+	s.closingOverlayActive.Store(false)
+	s.mu.Unlock()
+	if win != nil && !win.IsDestroyed() {
+		win.Invalidate()
+	}
+}
+
+func (s *mainState) reportPostFinalizeStartFailure(win *mygo.Window, title string, err error) {
+	log.Printf("post-quit handoff failed (%s): %v", title, err)
+	if s.onPostFinalizeStartFailure != nil {
+		s.onPostFinalizeStartFailure(win, title, err)
+		return
+	}
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
+		Parent:  win,
+		Type:    mygo.MessageError,
+		Title:   title,
+		Message: errcopy.Under(title, err),
+	})
+}
+
+func (s *mainState) quitAndStartExternal(win *mygo.Window, sup *harness.Supervisor, operation, failTitle, changedMsg string, preflight, start func() error) bool {
+	finalized := false
+	var startErr error
+	did := s.withTaskProtection(win, sup, operation, func() error {
+		s.mu.Lock()
+		changed := s.launcherImportBusy || s.quitting || s.sup != sup
+		s.mu.Unlock()
+		if changed {
+			return localized(changedMsg)
+		}
+		if preflight != nil {
+			if err := preflight(); err != nil {
+				return err
+			}
+		}
+		finalized = true
+		s.finalizeQuit(sup)
+		if start != nil {
+			if err := start(); err != nil {
+				startErr = err
+				s.clearClosingOverlay(win)
+				s.reportPostFinalizeStartFailure(win, failTitle, err)
+				return nil
+			}
+		}
+		return nil
+	})
+	if did || finalized {
+		s.quitAfterCleanup()
+	}
+	return did && startErr == nil
+}
+
 // confirmedByInstallButton is used only by the explicit, verified Versions
 // install action. Task interruption and resume-save protections still apply.
 func (s *mainState) installStagedUpdateWithConsent(win *mygo.Window, staged desktopupdate.ApplyResult, confirmedByInstallButton bool) bool {
@@ -318,22 +376,19 @@ func (s *mainState) installStagedUpdateWithConsent(win *mygo.Window, staged desk
 	// The install answer is the milestone worth keeping: the journal never
 	// records consent that was not given (update-journal.js install-confirmed).
 	s.recordUpdateAction(desktopupdate.JournalActionInstallConfirmed)
-	did := s.withTaskProtection(win, sup, "update", func() error {
-		s.mu.Lock()
-		changed := s.launcherImportBusy || s.quitting || s.sup != sup
-		s.mu.Unlock()
-		if changed {
-			return localized(i18n.T(i18n.KeyCmdRuntimeChangedRetryUpdate))
-		}
-		if _, err := desktopupdate.StartStaged(staged); err != nil {
-			return err
-		}
-		s.markNativeInstallerLaunched(staged)
-		s.finalizeQuit(sup)
-		return nil
-	})
-	if did {
-		s.quitAfterCleanup()
-	}
-	return did
+	return s.quitAndStartExternal(
+		win,
+		sup,
+		"update",
+		i18n.T(i18n.KeyCmdInstallUpdate),
+		i18n.T(i18n.KeyCmdRuntimeChangedRetryUpdate),
+		func() error { return desktopupdate.VerifyStaged(staged) },
+		func() error {
+			if _, err := desktopupdate.StartStaged(staged); err != nil {
+				return err
+			}
+			s.markNativeInstallerLaunched(staged)
+			return nil
+		},
+	)
 }

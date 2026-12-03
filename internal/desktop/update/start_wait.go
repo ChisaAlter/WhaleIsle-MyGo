@@ -19,6 +19,7 @@ func StartStagedAndWait(ctx context.Context, result ApplyResult) error {
 	}
 	_, err := startStaged(result, func(path string) error {
 		cmd := exec.Command(path)
+		configureInstallerCmd(cmd, false)
 		if err := cmd.Start(); err != nil {
 			return err
 		}

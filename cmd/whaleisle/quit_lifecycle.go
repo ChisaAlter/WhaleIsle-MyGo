@@ -56,8 +56,13 @@ func (s *mainState) quitAfterCleanup() {
 	s.mu.Lock()
 	finished := s.quitCleanupFinished
 	relaunch := s.relaunchPending
+	onQuit := s.onFinalQuit
 	s.mu.Unlock()
 	if !finished {
+		return
+	}
+	if onQuit != nil {
+		onQuit()
 		return
 	}
 	if relaunch {
@@ -128,6 +133,7 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	// The management window is a separate top-level window; quitting must not
 	// leave it behind its own webview child.
 	s.closeWhaleBridgeWindow()
+	s.stopNativeUIRecovery()
 	s.closeDesktopTray()
 	s.cancelComposerVoice()
 	if err := desktopcomponents.ShutdownGeneric(paths.UserDataDir()); err != nil {
