@@ -2,37 +2,13 @@ package ui
 
 import (
 	"image"
-	"math"
 	"math/rand/v2"
 	"sync"
 	"time"
 )
 
-// Non-Windows retains the existing CPU profile. Windows uses persistent
-// half-float D3D11 textures at source 128/1440 resolution, on this worker.
-const nativeSplashSimResolution = 64
-const nativeSplashDyeResolution = 64
 const splashFrameInterval = time.Second / 60
 const splashIdleTail = 4 * time.Second
-const nativeSplashMemoryBudget = 4 << 20
-
-// Include numerical fields and both worker/UI pixel buffers. An extreme
-// aspect must not allocate unbounded memory or silently reduce resolution.
-func cpuSplashFits(width, height int) bool {
-	if width <= 0 || height <= 0 {
-		return false
-	}
-	aspect := max(float64(width)/float64(height), float64(height)/float64(width))
-	simCells := float64(nativeSplashSimResolution) * math.Round(float64(nativeSplashSimResolution)*aspect)
-	dyeCells := float64(nativeSplashDyeResolution) * math.Round(float64(nativeSplashDyeResolution)*aspect)
-	return 32*simCells+32*dyeCells <= nativeSplashMemoryBudget
-}
-
-// Target at most24% of one core while active, with at most60 jobs per second.
-// This native processing budget does not claim source frame/pixel parity.
-func cpuSplashPacing(work time.Duration) time.Duration {
-	return max(splashFrameInterval, work*100/24)
-}
 
 type splashRequest struct {
 	presses        []splashPress

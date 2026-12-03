@@ -901,22 +901,6 @@ func (w *window) CapturePage(cb func([]byte, error)) {
 	}, func(err error) { cb(nil, err) })
 }
 
-// hglobalBytes copies the memory behind a stream made by
-// CreateStreamOnHGlobal.
-func hglobalBytes(stream uintptr) []byte {
-	var mem uintptr
-	if r, _, _ := procGetHGlobalFromStream.Call(stream, uintptr(unsafe.Pointer(&mem))); failed(r) {
-		return nil
-	}
-	size, _, _ := procGlobalSize.Call(mem)
-	p, _, _ := procGlobalLock.Call(mem)
-	if p == 0 {
-		return nil
-	}
-	defer procGlobalUnlock.Call(mem)
-	return bytes.Clone(unsafe.Slice((*byte)(native(p)), size))
-}
-
 func (w *window) Print() { w.Eval("window.print()") }
 
 // PrintToPDF uses the DevTools protocol, like Chromium's headless mode.

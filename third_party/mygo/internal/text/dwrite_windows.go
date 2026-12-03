@@ -238,7 +238,7 @@ type (
 	}
 	dwColorGlyphRun struct {
 		glyphRun                         dwGlyphRun
-		glyphRunDescription              uintptr
+		_                                uintptr // glyphRunDescription
 		baselineOriginX, baselineOriginY float32
 		runColor                         [4]float32
 		paletteIndex                     uint16

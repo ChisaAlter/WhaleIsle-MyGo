@@ -61,26 +61,6 @@ func clipboardData(format uint32) []byte {
 	return bytes.Clone(unsafe.Slice((*byte)(native(p)), size))
 }
 
-// setData puts data on the (open, emptied) clipboard.
-func setClipboardData(format uint32, data []byte) bool {
-	h, _, _ := procGlobalAlloc.Call(gmemMoveable, uintptr(len(data)))
-	if h == 0 {
-		return false
-	}
-	p, _, _ := procGlobalLock.Call(h)
-	if p == 0 {
-		procGlobalFree.Call(h)
-		return false
-	}
-	copy(unsafe.Slice((*byte)(native(p)), len(data)), data)
-	procGlobalUnlock.Call(h)
-	if r, _, _ := procSetClipboardData.Call(uintptr(format), h); r == 0 {
-		procGlobalFree.Call(h)
-		return false
-	}
-	return true
-}
-
 // utf16Bytes encodes s as NUL-terminated little-endian UTF-16.
 func utf16Bytes(s string) []byte {
 	u := utf16z(s)

@@ -479,64 +479,6 @@ func (v visitor) function(t *ast.FuncType) visitor {
 	return v
 }
 
-func (v visitor) builderCall(call *ast.CallExpr) bool {
-	fn := call.Fun
-	if ix, ok := fn.(*ast.IndexExpr); ok {
-		fn = ix.X
-	}
-	if ix, ok := fn.(*ast.IndexListExpr); ok {
-		fn = ix.X
-	}
-	s, ok := fn.(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	if id, ok := s.X.(*ast.Ident); ok && id.Name == v.m.alias {
-		return !nonElements[s.Sel.Name] || s.Sel.Name == "Overlay" || s.Sel.Name == "View" || s.Sel.Name == "NewTester" || s.Sel.Name == "Render"
-	}
-	switch s.Sel.Name {
-	case "Children", "Rows":
-		return v.m.kind(s.X) == "Element"
-	case "Popup", "Panel":
-		kind := v.m.kind(s.X)
-		return kind == "Parts" || strings.HasSuffix(kind, "Parts")
-	case "View":
-		return len(call.Args) > 0 && v.m.kind(call.Args[0]) == "Context"
-	}
-	return false
-}
-
-func hasFrame(t *ast.FuncType, m *migration) bool {
-	if t.Params != nil {
-		for _, p := range t.Params.List {
-			if m.uiType(p.Type) == "Context" {
-				return true
-			}
-		}
-	}
-	return false
-}
-func buildCallback(t *ast.FuncType) bool {
-	if t.Params != nil {
-		for _, p := range t.Params.List {
-			e := p.Type
-			if s, ok := e.(*ast.StarExpr); ok {
-				e = s.X
-			}
-			switch e := e.(type) {
-			case *ast.Ident:
-				if e.Name == "error" {
-					return false
-				}
-			case *ast.SelectorExpr:
-				if e.Sel.Name == "Menu" || e.Sel.Name == "Painter" || e.Sel.Name == "InputEvent" {
-					return false
-				}
-			}
-		}
-	}
-	return true
-}
 func (v visitor) zero(k string) ast.Expr {
 	return &ast.CompositeLit{Type: &ast.SelectorExpr{X: ast.NewIdent(v.m.alias), Sel: ast.NewIdent(k)}}
 }
@@ -582,17 +524,6 @@ func replaceComparisons(v reflect.Value, m *migration) {
 			}
 		}
 	}
-}
-
-func callbackHasRow(t *ast.FuncType) bool {
-	if t.Params != nil {
-		for _, p := range t.Params.List {
-			if s, ok := p.Type.(*ast.SelectorExpr); ok && s.Sel.Name == "ListRow" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // constructor finds the imported UI factory at the start of a fluent chain.

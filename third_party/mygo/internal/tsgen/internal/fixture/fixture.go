@@ -52,6 +52,7 @@ type Task struct {
 	Children []*Task          `json:"children"`
 	Extra    struct{ A bool } `json:"extra"`
 	NoTag    string
+	//lint:ignore U1000 unexported field tested by tsgen_test.go
 	internal int
 	Timestamps
 }

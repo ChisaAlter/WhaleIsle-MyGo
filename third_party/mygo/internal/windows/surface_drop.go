@@ -278,18 +278,6 @@ func (t *dropTarget) drop(data, pt, effect uintptr) {
 	}
 }
 
-// acceptEffect returns the effect of a drop the content takes, of those
-// the source allows: never a move, which would delete the files.
-func acceptEffect(allowed uint32) uint32 {
-	switch {
-	case allowed&dropEffectCopy != 0:
-		return dropEffectCopy
-	case allowed&dropEffectLink != 0:
-		return dropEffectLink
-	}
-	return dropEffectNone
-}
-
 // screenDIP converts a POINTL of the screen, passed by value, to DIPs
 // relative to the surface.
 func (s *surface) screenDIP(pt uintptr) (float64, float64) {

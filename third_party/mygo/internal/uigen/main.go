@@ -223,12 +223,6 @@ func publicType(fs *token.FileSet, e ast.Expr, callbacks bool) string {
 		return source(fs, e)
 	}
 }
-func builderCallback(t *ast.FuncType) bool {
-	if t.Results != nil && len(t.Results.List) > 0 {
-		return false
-	}
-	return !mentions(t, "Menu", "Painter", "InputEvent", "error")
-}
 func params(fs *token.FileSet, fields *ast.FieldList, pub, callbacks bool) string {
 	if fields == nil {
 		return ""

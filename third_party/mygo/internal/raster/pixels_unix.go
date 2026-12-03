@@ -7,6 +7,13 @@ import (
 	"syscall"
 )
 
+// pixels is the memory of a Renderer's image (allocPixels).
+type pixels struct {
+	b       []byte
+	mapped  bool
+	cleanup runtime.Cleanup
+}
+
 // allocPixels returns n bytes for the image of a Renderer, mapped outside
 // the Go heap: the GC would keep about as much again beside a frame it
 // holds, and only slowly give back one it freed.

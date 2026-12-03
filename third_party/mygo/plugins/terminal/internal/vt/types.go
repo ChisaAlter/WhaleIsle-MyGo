@@ -126,9 +126,10 @@ type formatterOptions struct {
 }
 
 type formatterExtra struct {
-	size                                                     uintptr
-	palette, modes, scrollingRegion, tabstops, pwd, keyboard bool
-	screen                                                   struct {
+	size                                            uintptr
+	_                                               bool
+	modes, scrollingRegion, tabstops, pwd, keyboard bool
+	screen                                          struct {
 		size                                                          uintptr
 		cursor, style, hyperlink, protection, kittyKeyboard, charsets bool
 	}

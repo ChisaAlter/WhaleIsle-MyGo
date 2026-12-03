@@ -42,13 +42,6 @@ const (
 	nifTip     = 0x04
 	nifInfo    = 0x10
 	nifShowTip = 0x80
-
-	niifNone    = 0x00
-	niifUser    = 0x04
-	niifNoSound = 0x10
-
-	ninBalloonTimeout   = wmUser + 4
-	ninBalloonUserClick = wmUser + 5
 )
 
 func copyUTF16(dst []uint16, s string) {

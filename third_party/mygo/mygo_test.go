@@ -958,7 +958,6 @@ func TestEvalLateReply(t *testing.T) {
 // Custom protocols.
 
 type recorder struct {
-	mu       sync.Mutex
 	status   int
 	header   http.Header
 	body     strings.Builder

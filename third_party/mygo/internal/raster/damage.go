@@ -3,7 +3,6 @@ package raster
 import (
 	"image"
 	"math"
-	"runtime"
 
 	"github.com/egoist/mygo/internal/scene"
 )
@@ -79,13 +78,6 @@ func (r *Renderer) Render(s *scene.Scene) []image.Rectangle {
 	}
 	r.remember(s)
 	return r.damage
-}
-
-// pixels is the memory of a Renderer's image (allocPixels).
-type pixels struct {
-	b       []byte
-	mapped  bool
-	cleanup runtime.Cleanup
 }
 
 // resize makes Image w×h, reusing its memory when it can.

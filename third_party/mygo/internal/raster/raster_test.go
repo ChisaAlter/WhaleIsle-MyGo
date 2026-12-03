@@ -34,8 +34,6 @@ func pixel(m *Image, x, y int) [4]byte {
 	return [4]byte{p[2], p[1], p[0], p[3]} // RGBA
 }
 
-func near(a, b byte) bool { return a >= b-2 && a <= b+2 || a == b }
-
 func TestRenderShapes(t *testing.T) {
 	s := &scene.Scene{Width: 200, Height: 120, Clear: scene.Color{R: 255, G: 255, B: 255, A: 255}}
 	s.Ops = append(s.Ops,
