@@ -17,59 +17,6 @@ func agentPresetGuideSectionsLabel() string {
 	return providerCopy("帮助内容", "Guide sections")
 }
 
-func agentPresetGuideExampleTaskLabel() string {
-	return providerCopy("示例任务", "Example task")
-}
-
-func agentPresetGuideFootnotesLabel() string {
-	return providerCopy("脚注", "Footnotes")
-}
-
-func agentPresetSeatHintCopy() string {
-	return providerCopy(
-		"主任务创建后，它的工作模式就固定了。这里选择的是下一个主任务会使用的模式。",
-		"Once a main task is created, its mode is fixed. Your choice here applies to the next main task.",
-	)
-}
-
-func agentPresetHeaderHintCopy() string {
-	return providerCopy(
-		"预设决定新建主任务时的工具与提示词组装方式。当前支持内置预设与项目目录中的自定义预设。",
-		"A preset defines how tools and prompts are assembled for a new main task. Built-in presets and custom presets in your project directory are supported.",
-	)
-}
-
-func agentPresetNoDescriptionCopy() string {
-	return providerCopy("该预设未提供说明。", "No description is provided for this preset.")
-}
-
-func agentPresetSwitchRefusedCopy() string {
-	return providerCopy("切换预设未生效。", "Couldn't switch preset.")
-}
-
-func agentPresetStandardUnavailableCopy() string {
-	return providerCopy("标准模式暂不可用。", "Standard mode is currently unavailable.")
-}
-
-func agentPresetCreatePluginDescriptionCopy() string {
-	return providerCopy(
-		"用创造模式启动新任务。Agent 可读取运行时、编写并注册插件，并在完成后热重载或重启使其生效。",
-		"Start a new task in Creator mode. The agent can inspect the runtime, write and register plugins, and hot-reload or restart when finished so changes take effect.",
-	)
-}
-
-func agentPresetCreatePluginCheckingCopy() string {
-	return providerCopy("正在检查创造模式是否可用…", "Checking whether Creator mode is available…")
-}
-
-func agentPresetCreatePluginUnavailableCopy() string {
-	return providerCopy("创造模式暂不可用，请完成引导或稍后重试。", "Creator mode is currently unavailable. Complete onboarding or try again later.")
-}
-
-func agentPresetCreatePluginMissingCopy() string {
-	return providerCopy("当前未加载「创造模式」预设（cordis）。", "The Creator mode preset (cordis) is not currently loaded.")
-}
-
 // Only shipped, unnamed roster entries inherit the built-in capability guides.
 func agentPresetGuide(row session.ManagedAgentPreset) (presetModeGuide, bool) {
 	if !row.BuiltIn {

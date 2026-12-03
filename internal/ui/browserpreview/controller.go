@@ -50,7 +50,6 @@ type Controller struct {
 type Tab struct {
 	toolsExpanded  bool
 	pdfPosition    *PDFReadingPosition
-	pdfPageDraft   string
 	workspace      browserWorkspace
 	source         *DocumentSource
 	sourcePending  bool

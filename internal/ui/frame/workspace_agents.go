@@ -59,10 +59,6 @@ func (n *WorkspacePane) releaseAgentPane() {
 	}
 }
 
-func (n *WorkspacePane) retainsAgentRead() bool {
-	return n != nil && n.Kind == "subagentchat" && n.SubagentChat != nil && n.Agents != nil && n.Agents.Navigation != nil && n.Agents.Navigation.RetainedAgentReadValid()
-}
-
 func (n *WorkspacePane) holdsAgentReadOccurrence() bool {
 	return n != nil && n.Kind == "subagentchat" && n.SubagentChat != nil && n.Agents != nil && n.Agents.Navigation != nil && n.Agents.Navigation.HasRetainedAgentRead()
 }

@@ -135,10 +135,9 @@ type scheduleCardsCache struct {
 	binding  string
 	msgCount int
 	firstID  string
-	lastID   string
-	cards    map[float64][]schedstore.Entry
-	cardIDs  []string
-	hasStore bool
+	lastID  string
+	cards   map[float64][]schedstore.Entry
+	cardIDs []string
 }
 
 // prepareScheduleContextCached reuses ScheduleCards in O(1) while the store's

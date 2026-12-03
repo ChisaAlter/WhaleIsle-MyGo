@@ -5969,17 +5969,6 @@ func settingsVendorLocale(module, key string) string {
 	return entry.ZH
 }
 
-func settingsVendorFormat(module, key string, vars map[string]string) string {
-	text := settingsVendorLocale(module, key)
-	if text == "" {
-		return ""
-	}
-	for k, v := range vars {
-		text = strings.ReplaceAll(text, "{"+k+"}", v)
-	}
-	return text
-}
-
 func normalizeSettingsVendorNotice(module, raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

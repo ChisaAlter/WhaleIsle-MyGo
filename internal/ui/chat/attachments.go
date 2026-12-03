@@ -48,16 +48,6 @@ func userFileAttachments(msg session.Message) []userFileAttachment {
 	return out
 }
 
-type attachmentContentPart struct {
-	Type       string `json:"type"`
-	Attachment *struct {
-		AttachmentID string  `json:"attachmentId"`
-		Name         string  `json:"name"`
-		MediaType    string  `json:"mediaType"`
-		Bytes        float64 `json:"bytes"`
-	} `json:"attachment"`
-}
-
 // attachmentMeta is the "EXT · size" line; a name without either part shows
 // the media type's subtype so the card never reads empty.
 func attachmentMeta(name, mediaType string, bytes float64) string {

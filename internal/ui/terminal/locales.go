@@ -1,7 +1,6 @@
 package terminal
 
 import (
-	"fmt"
 	"strings"
 
 	"whaleisle/internal/ui/i18n"
@@ -166,26 +165,4 @@ func formatSidebarTerminalError(raw string) string {
 		return sidebarTerminalText("terminalLimit")
 	}
 	return trimmed
-}
-
-func formatSidebarTerminalCleanupFailed(title, message string) string {
-	tpl := sidebarTerminalText("cleanupFailed")
-	tpl = strings.ReplaceAll(tpl, "{title}", title)
-	return strings.ReplaceAll(tpl, "{message}", message)
-}
-
-func formatSidebarTerminalRecoveryFailed(message string) string {
-	return strings.ReplaceAll(sidebarTerminalText("recoveryFailed"), "{message}", message)
-}
-
-func formatSidebarTerminalFailed(message string) string {
-	return strings.ReplaceAll(sidebarTerminalText("failed"), "{message}", message)
-}
-
-func formatSidebarTerminalExited(code int) string {
-	return strings.ReplaceAll(sidebarTerminalText("exited"), "{code}", fmt.Sprintf("%d", code))
-}
-
-func formatUserTerminalInitError(message string) string {
-	return strings.ReplaceAll(userTerminalText("error.initialize"), "{message}", message)
 }

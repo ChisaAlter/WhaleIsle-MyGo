@@ -10,10 +10,6 @@ import (
 	"whaleisle/internal/ui/design"
 )
 
-func chatTokens(c *ui.Context) *design.Tokens {
-	return design.For(c)
-}
-
 func chatCardSurface(c *ui.Context, e ui.Element, radius float32) ui.Element {
 	t := design.For(c)
 	e.Radius(radius).TextColor(t.CardForeground)

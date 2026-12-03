@@ -1453,13 +1453,6 @@ func handleSlashSend(m Model, text string) bool {
 	return false
 }
 
-func draftHint(snap session.ViewState) string {
-	if snap.ClientReady {
-		return snap.SelectedID
-	}
-	return i18n.T(i18n.KeyComposerWaiting)
-}
-
 // BuildSlashCatalog merges stubs with remote commands/list rows.
 func BuildSlashCatalog(stubs []SlashCommand, remoteNames []SlashCommand) []SlashCommand {
 	if len(stubs) == 0 {
@@ -1489,10 +1482,6 @@ func FromAPIList(list []api.ListResultItem2) []SlashCommand {
 
 func paintDraftAttachments(c *ui.Context, m Model, fg, muted ui.Color) {
 	paintAttachmentRail(c, m, fg, muted)
-}
-
-func filepathCleanForLabel(p string) string {
-	return strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
 }
 
 // isAbsoluteWorkspacePath recognizes both POSIX (/...) and Windows (X:\, X:/,

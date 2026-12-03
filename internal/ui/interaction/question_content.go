@@ -7,12 +7,6 @@ import (
 	"whaleisle/internal/ui/widgets/markdown"
 )
 
-// Keep prose within the current question's available width, without line caps
-// or summary truncation. Header and question remain separate plain-text fields.
-func questionText(c *ui.Context, text string, size float32, color ui.Color) {
-	ui.Text(c, text).FillWidth().MinWidth(0).FontSize(theme.InterfaceSize(size)).TextColor(color)
-}
-
 func questionDetail(c *ui.Context, detail string, fg, muted ui.Color) {
 	if detail == "" {
 		return

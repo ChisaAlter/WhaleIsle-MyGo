@@ -1,7 +1,6 @@
 package sidebar
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -9,8 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	schedstore "whaleisle/internal/store/schedule"
-	"whaleisle/internal/store/session"
-	"whaleisle/internal/ui/design"
 )
 
 func sessionScheduleMark(c *ui.Context, count int, ink ui.Color) {
@@ -77,80 +74,4 @@ func schedulePreviewParts(row schedstore.Entry, now time.Time) (absolute, relati
 		}
 	}
 	return absolute, "(" + relative + ")"
-}
-
-func schedulePreviewFrequency(row schedstore.Entry) string {
-	var rule struct {
-		Kind, Time, TimeZone, Expression string
-		EverySeconds                     int
-		Weekdays                         []int
-	}
-	_ = json.Unmarshal(row.Raw, &rule)
-	switch rule.Kind {
-	case "every":
-		for _, unit := range []struct {
-			seconds int
-			zh, en  string
-		}{{86400, "天", "days"}, {3600, "小时", "hours"}, {60, "分钟", "minutes"}, {1, "秒", "seconds"}} {
-			if rule.EverySeconds > 0 && rule.EverySeconds%unit.seconds == 0 {
-				return fmt.Sprintf(workspaceText("每 %d %s", "Every %d %s"), rule.EverySeconds/unit.seconds, workspaceText(unit.zh, unit.en))
-			}
-		}
-	case "daily":
-		return workspaceText("每天 ", "Every day ") + rule.Time + " " + rule.TimeZone
-	case "weekly":
-		return fmt.Sprintf(workspaceText("每周 %v · %s %s", "Weekly %v · %s %s"), rule.Weekdays, rule.Time, rule.TimeZone)
-	case "cron":
-		return workspaceText("自定义 ", "Custom ") + rule.Expression + " " + rule.TimeZone
-	}
-	return workspaceText("仅一次", "Once")
-}
-
-func sessionScheduleHover(c *ui.Context, m Model, anchor ui.Element, item session.Item, status string, rows []schedstore.Entry, epoch uint64) {
-	if anchor.MenuOpen() {
-		return
-	}
-	state := ui.Local(anchor, struct {
-		epoch   uint64
-		session string
-	}{epoch, item.SessionID}, func() struct {
-		shown bool
-		now   time.Time
-	} {
-		return struct {
-			shown bool
-			now   time.Time
-		}{}
-	})
-	shown := false
-	ui.TooltipBase(c.Key("session-task-hover"), anchor, func(tip ui.Element) {
-		shown = true
-		if !state.shown {
-			state.now = c.Now()
-		}
-		state.shown = true
-		t := tok(c)
-		ordered := orderSchedulePreview(rows, state.now)
-		width, height := m.viewport(c)
-		sbPopoverSurface(tip.Label("Scheduled task preview: "+item.SessionID).Width(min(float32(300), max(float32(0), width-24))).MaxHeight(max(float32(0), height-24)).Clip().Padding(design.Sp(3)), t, design.RadiusXL).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
-				ui.Text(c, item.Title).FontSize(fs(13)).TextColor(t.PopoverForeground).FillWidth().MinWidth(0).MaxLines(2)
-				for _, task := range ordered[:min(2, len(ordered))] {
-					ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
-						ui.Text(c, task.Title).FontSize(fs(12)).TextColor(t.PopoverForeground).FillWidth().MinWidth(0).MaxLines(2)
-						ui.Text(c, schedulePreviewFrequency(task)+" · "+schedulePreviewTiming(task, state.now)).FontSize(fs(11)).TextColor(t.MutedForeground).FillWidth().MinWidth(0).MaxLines(3)
-					})
-				}
-				if omitted := len(ordered) - 2; omitted > 0 {
-					ui.Text(c, fmt.Sprintf(workspaceText("另有 %d 个任务", "%d more tasks"), omitted)).FontSize(fs(11)).TextColor(t.MutedForeground)
-				}
-				if text := statusLabel(status); text != "" {
-					ui.Text(c, text).FontSize(fs(11)).TextColor(t.MutedForeground)
-				}
-			})
-		})
-	})
-	if !shown {
-		state.shown = false
-	}
 }

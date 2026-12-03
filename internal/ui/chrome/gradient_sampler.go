@@ -89,7 +89,6 @@ type gradientBlurKey struct {
 }
 
 type gradientPanelEntry struct {
-	key    gradientPanelKey
 	bitmap *ui.Bitmap
 }
 
@@ -114,29 +113,6 @@ func (s *gradientPanelCache) reset() {
 	s.rgbaBlur = gradientBlurKey{}
 	s.rgba = nil
 	s.mu.Unlock()
-}
-
-func (s *gradientPanelCache) get(frame *gradientFrame, canvas, modalMask ui.Color, prefs wallpapers.Preferences, dark bool) *ui.Bitmap {
-	key := gradientPanelKey{frame: frame, canvas: canvas, modalMask: modalMask, glass: prefs.Glass, dark: dark}
-	s.mu.Lock()
-	for i := range s.entries {
-		if s.entries[i].bitmap != nil && s.entries[i].key == key {
-			bmp := s.entries[i].bitmap
-			s.mu.Unlock()
-			return bmp
-		}
-	}
-	s.mu.Unlock()
-	pixels := gradientPanelPixels(frame, canvas, prefs, dark, modalMask)
-	if pixels == nil {
-		return nil
-	}
-	bmp := ui.NewBitmap(pixels)
-	s.mu.Lock()
-	s.entries[s.next] = gradientPanelEntry{key: key, bitmap: bmp}
-	s.next = (s.next + 1) % len(s.entries)
-	s.mu.Unlock()
-	return bmp
 }
 
 var gradientPanelFrames gradientPanelCache

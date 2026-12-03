@@ -55,10 +55,6 @@ func sessionPinTip(pinned bool) string {
 	return i18n.T(i18n.KeyWSMenuPinSession)
 }
 
-func pinAction(m Model, it session.Item) func() {
-	return pinActionPtr(&m, it)
-}
-
 func pinActionPtr(m *Model, it session.Item) func() {
 	id := it.SessionID
 	if it.Pinned {
@@ -73,10 +69,6 @@ func pinActionPtr(m *Model, it session.Item) func() {
 		return nil
 	}
 	return func() { fn(id) }
-}
-
-func archiveAction(m Model, it session.Item) func() {
-	return archiveActionPtr(&m, it)
 }
 
 func archiveActionPtr(m *Model, it session.Item) func() {

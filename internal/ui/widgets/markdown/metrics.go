@@ -138,17 +138,6 @@ func inlineCodeInsetY(st Style) float32 {
 	return 0
 }
 
-// tableHeaderFill resolves the table header fill.
-func tableHeaderFill(st Style) ui.Color {
-	if st.TableHeader.A != 0 {
-		return st.TableHeader
-	}
-	if st.Muted.A != 0 {
-		return st.Muted.Alpha(.08)
-	}
-	return ui.Transparent
-}
-
 // quoteBorderColor keeps a caller's rule, else the muted body color.
 func quoteBorderColor(st Style) ui.Color {
 	if st.QuoteBorder.A != 0 {
@@ -202,14 +191,6 @@ func codeWrapLabels(st Style) (wrap, noWrap string) {
 		noWrap = "Unwrap lines"
 	}
 	return wrap, noWrap
-}
-
-// ruleBorderColor keeps a caller's rule, else the muted body color.
-func ruleBorderColor(st Style) ui.Color {
-	if st.RuleBorder.A != 0 {
-		return st.RuleBorder
-	}
-	return st.Muted
 }
 
 // listMarkerColor mirrors MarkdownText.module.css li::marker (label-secondary);

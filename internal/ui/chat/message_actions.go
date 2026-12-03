@@ -359,6 +359,3 @@ func messageEditStatus(snap session.ViewState, msg session.Message, editingSeq f
 	}
 	return messageEditText("edit")
 }
-
-func unusedBranchActionTail() {
-}

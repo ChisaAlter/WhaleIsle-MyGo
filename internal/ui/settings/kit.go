@@ -89,11 +89,6 @@ func kDanger(c *ui.Context, label string, off bool) ui.Element {
 	return coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonDestructiveOutline, Size: coss.ButtonSM, Disabled: off})
 }
 
-// kSecondary is coss's secondary small button.
-func kSecondary(c *ui.Context, label string, off bool) ui.Element {
-	return coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonSecondary, Size: coss.ButtonSM, Disabled: off})
-}
-
 // kChoiceButton is a selectable pill/tab button: secondary when selected,
 // outline otherwise, with aria-selected preserved for assistive technology.
 func kChoiceButton(c *ui.Context, label string, selected, off bool) ui.Element {
@@ -182,9 +177,6 @@ func kSelect(c *ui.Context, value *string, labels []string, label string, off bo
 func kInput(c *ui.Context, value *string, o coss.InputOptions) ui.Element {
 	return coss.Input(c, value, o)
 }
-
-// kRule is a 1 DIP border-colored separator.
-func kRule(c *ui.Context) ui.Element { return coss.Separator(c, coss.Horizontal) }
 
 // settingsGlassActive reports whether the settings surface should render with
 // the translucent frosted glass treatment.

@@ -27,11 +27,6 @@ func (c *ambientAnimationClock) reset() {
 	c.mu.Unlock()
 }
 
-func (c *ambientAnimationClock) step(now time.Time, reduced, frozen bool) float64 {
-	sec, _ := c.stepPaced(now, reduced, frozen, 0)
-	return sec
-}
-
 func (c *ambientAnimationClock) stepPaced(now time.Time, reduced, frozen bool, interval time.Duration) (float64, time.Duration) {
 	if reduced {
 		return 0, 0

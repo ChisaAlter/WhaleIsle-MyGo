@@ -25,10 +25,6 @@ func frameText(c *ui.Context, text string, style design.TextStyle, weight int, c
 	return ui.Text(c, text).FontSize(fs(style)).FixedLineHeight(lh(style)).FontWeight(weight).TextColor(col)
 }
 
-func frameLabel(c *ui.Context, text string, style design.TextStyle, weight int, col ui.Color) ui.Element {
-	return ui.Text(c, text).FontSize(fs(style)).FixedLineHeight(lh(style)).FontWeight(weight).TextColor(col).NoWrap()
-}
-
 func frameInsetBg(t *design.Tokens) ui.Color {
 	if t.IsDark() {
 		return t.Input.Alpha(0.32)

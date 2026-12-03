@@ -58,10 +58,6 @@ func LoadDiff(root, relPath string) (text, errMsg string) {
 	return out, ""
 }
 
-func refresh(m Model) {
-	refreshWithForce(m, false)
-}
-
 func refreshWithForce(m Model, force bool) {
 	rel := ""
 	if m.PathFilter != nil {

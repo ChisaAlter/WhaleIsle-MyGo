@@ -15,25 +15,6 @@ type workspaceResourceEntry struct {
 	open                   func()
 }
 
-func workspaceResourceIcon(name string) *ui.SVG {
-	switch name {
-	case "terminal", "PluginArtworkTerminal":
-		return workspacePaneTerminalIcon
-	case "browser", "GuideArtworkBrowser":
-		return workspacePaneBrowserIcon
-	case "code", "CodeOutline":
-		return conversationHeaderIcons["CodeOutline"]
-	case "agents", "AgentPresetOutline", "IconAgentPresetOutline16":
-		return conversationHeaderIcons["AgentPresetOutline"]
-	case "team", "UsersOutline":
-		return conversationHeaderIcons["UsersOutline"]
-	case "files", "folder", "PanelLeftOutline":
-		return conversationHeaderIcons["PanelLeftOutline"]
-	default:
-		return workspacePaneResourcesIcon
-	}
-}
-
 // One inventory backs the guide and its explicit resource-menu shortcut.
 // Pane operations never double as the only door into resource content.
 func workspaceResourceEntries(m Model) []workspaceResourceEntry {

@@ -78,9 +78,6 @@ func b2f(b bool) float32 {
 // tok returns the window's tokens.
 func tok(c *ui.Context) *design.Tokens { return design.For(c) }
 
-// alpha returns c with its alpha multiplied by a (Tailwind's /N modifier).
-func alpha(c ui.Color, a float32) ui.Color { return c.Alpha(a) }
-
 var (
 	white = ui.Color{R: 255, G: 255, B: 255, A: 255}
 	black = ui.Color{A: 255}
@@ -581,12 +578,6 @@ func text(c *ui.Context, s string, ts design.TextStyle, weight int, col ui.Color
 // para builds wrapping text in a coss type pair.
 func para(c *ui.Context, s string, ts design.TextStyle, weight int, col ui.Color) ui.Element {
 	return ui.Text(c, s).FontSize(ts.Size).FixedLineHeight(ts.LineHeight).FontWeight(weight).TextColor(col)
-}
-
-// ringAmount returns the static ring opacity without scheduling a rebuild
-// animation; interactive controls paint animated focus rings via deco.setRing.
-func ringAmount(_ ui.Element, on bool) float32 {
-	return b2f(on)
 }
 
 // isDisabled folds the gallery's forced disabled state into a component's

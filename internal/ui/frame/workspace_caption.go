@@ -214,17 +214,9 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 	return max(workspaceCaptionHeight, row.Bounds().H)
 }
 
-// conversationTabsShown reports whether this frame also paints the 对话/轨迹
+// conversationTabsShownPtr reports whether this frame also paints the 对话/轨迹
 // strip under the band — the same gate frame.go's chat column applies — so the
 // caption knows its bottom edge is not the header's hairline.
-func conversationTabsShown(m Model, snap session.ViewState) bool {
-	isnap := interaction.ViewState{}
-	if m.Interactions != nil {
-		isnap = m.Interactions.SnapshotForAgent(snap.SelectedID)
-	}
-	return conversationTabsShownPtr(&m, snap, isnap)
-}
-
 func conversationTabsShownPtr(m *Model, snap session.ViewState, isnap interaction.ViewState) bool {
 	if snap.SelectedID == "" || m.HideChatViewTabs || conversationIsManaged(snap) ||
 		(m.Sizes != nil && m.Sizes.Workspace != nil && m.Sizes.Workspace.currentMainChildPtr(m) != nil) ||

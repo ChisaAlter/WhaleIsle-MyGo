@@ -1,10 +1,5 @@
 package sidebar
 
-import (
-	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/ui/coss"
-)
-
 func normalizeArchiveFilter(filter string) string {
 	if filter == "show" || filter == "only" {
 		return filter
@@ -44,24 +39,5 @@ func setArchiveFilter(m Model, filter string) {
 	}
 	if m.SearchArchivedFilter != nil {
 		*m.SearchArchivedFilter = filter
-	}
-}
-
-func archiveViewOptions(c *ui.Context, m Model) {
-	if !canSetArchiveFilter(m) {
-		return
-	}
-	selected := sharedArchiveFilter(m)
-	options := []coss.SelectOption{
-		{Value: "default", Label: workspaceText("隐藏归档会话", "Hide archived sessions")},
-		{Value: "show", Label: workspaceText("显示归档会话", "Show archived sessions")},
-		{Value: "only", Label: workspaceText("仅归档会话", "Only archived sessions")},
-	}
-	sel := coss.Select(c, &selected, options, coss.SelectOptions{
-		Label: "Archived session visibility",
-		Key:   "workspace-archive-filter",
-	}).FillWidth()
-	if sel.Changed() {
-		setArchiveFilter(m, selected)
 	}
 }

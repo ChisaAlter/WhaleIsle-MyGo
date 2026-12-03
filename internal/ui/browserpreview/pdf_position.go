@@ -5,8 +5,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // PDFReadingPosition contains only viewer coordinates, never a capability URL.
@@ -119,31 +117,6 @@ func (t *Tab) capturePDFPosition() {
 	if p, ok := pdfPositionFromURL(t.Document.ViewerURL(), state.URL); ok {
 		t.pdfPosition = &p
 	}
-}
-
-func (b *Controller) setPDFPosition(t *Tab, p PDFReadingPosition) {
-	if t.Document == nil || t.Host == nil {
-		return
-	}
-	p = p.normalized()
-	previous := t.pdfPosition
-	t.pdfPosition = &p
-	if err := t.Host.Navigate(t.pdfViewerURL(t.Document.ViewerURL())); err != nil {
-		t.pdfPosition = previous
-		t.fail("", err)
-		return
-	}
-	t.pdfPageDraft = strconv.Itoa(p.Page)
-	t.Error = ""
-	b.update()
-}
-
-func (b *Controller) pdfReadingControls(c *ui.Context, t *Tab) {
-	if t.Document == nil {
-		return
-	}
-	b.capturePDFPosition(t)
-	ui.Text(c, browserChromeLabel("PDF 阅读器 · 页码、缩放、滚动与文字选择随标签保存", "PDF reader · Page, zoom, scroll and text selection are retained per tab")).FontSize(12)
 }
 
 func validPDFSelection(v [4]int) bool {

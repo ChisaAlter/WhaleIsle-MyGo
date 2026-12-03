@@ -110,20 +110,11 @@ func queueHasItemID(items []session.PlanQueueItem, id string) bool {
 	return false
 }
 
-// queueDockHasRows reports whether the dock has anything worth mounting.
-func queueDockHasRows(board session.PlanBoard) bool {
-	return len(board.Queue) > 0 || len(board.Pending) > 0
-}
-
 func queueCountLabel(n int) string {
 	if i18n.Locale() == i18n.LocaleZH {
 		return queueCountNumber(n) + " 条排队消息"
 	}
 	return queueCountNumber(n) + " queued messages"
-}
-
-func queueSendingCopy() string {
-	return referenceCopy("Sending…", "发送中…")
 }
 
 func queueReorderLabel(n, total int) string {
@@ -152,14 +143,6 @@ func queueSaveEditCopy() string {
 
 func queueCancelEditCopy() string {
 	return referenceCopy("Cancel editing", "取消编辑")
-}
-
-func queueRemoveCopy() string {
-	return referenceCopy("Remove queued message", "删除排队消息")
-}
-
-func queueSteerCopy() string {
-	return referenceCopy("Steer queued message", "插话发送")
 }
 
 func queueSteerUnavailableCopy() string {

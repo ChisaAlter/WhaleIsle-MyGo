@@ -42,18 +42,6 @@ func interactionCardSeat(c *ui.Context, key string, warn bool, tint ui.Color) ui
 	return card
 }
 
-// interactionCardHeader is the "waiting for you" line: a state dot, the quiet
-// label and an optional trailing detail (a call id), never a second title.
-func interactionCardHeader(c *ui.Context, state widgets.State, label, trailing string, muted ui.Color) {
-	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
-		widgets.StateDot(c, state)
-		ui.Text(c, label).FontSize(11).TextColor(muted).Grow(1).MinWidth(0).SingleLine()
-		if trailing != "" {
-			ui.Text(c, trailing).FontSize(10).TextColor(muted.Alpha(.9)).SingleLine()
-		}
-	})
-}
-
 // interactionPrimaryButton is the card's confirming action, on the harness
 // primary recipe (md: 36 DIP, 14px text — the Original's card buttons use
 // the 36px _md size, not the 28px _sm).

@@ -779,33 +779,6 @@ func installSection(c *ui.Context, p *page) {
 	})
 }
 
-func onOff(v bool) string {
-	if v {
-		return i18n.T(i18n.KeyMarketOn)
-	}
-	return i18n.T(i18n.KeyMarketOff)
-}
-
-func muxLabel(ready, connected bool) string {
-	if !ready {
-		return i18n.T(i18n.KeyMarketMuxWaiting)
-	}
-	if connected {
-		return i18n.T(i18n.KeyMarketMuxConnected)
-	}
-	return i18n.T(i18n.KeyMarketMuxDisconnected)
-}
-
-func rpcLabel(hasRPC bool, count int) string {
-	if hasRPC {
-		return i18n.T(i18n.KeyMarketRPCYes)
-	}
-	if count > 0 {
-		return i18n.T(i18n.KeyMarketRPCPartial)
-	}
-	return i18n.T(i18n.KeyMarketRPCNo)
-}
-
 func favoriteButton(c *ui.Context, p *page, id string) {
 	label := marketText(i18n.T(i18n.KeyW4MarketSave), "Favorite")
 	if p.personal.Favorites[id] {

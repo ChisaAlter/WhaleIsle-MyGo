@@ -26,9 +26,6 @@ func (w *Workbench) cancelRepositoryStatus() {
 		w.repositoryStatusRequest = nil
 	}
 }
-func (w *Workbench) reloadRepositoryStatus() {
-	w.reloadRepositoryStatusForce(false)
-}
 func (w *Workbench) reloadRepositoryStatusForce(force bool) {
 	if w == nil {
 		return

@@ -158,12 +158,6 @@ func formatEffectHex(c ui.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
-func opaqueRGB(r, g, b uint8) ui.Color {
-	var out ui.Color
-	out.R, out.G, out.B, out.A = r, g, b, 255
-	return out
-}
-
 // BeamPaletteColors returns the configured stops for the settings color editor.
 func BeamPaletteColors(raw json.RawMessage) []string {
 	style := readBeamStyle(raw)
@@ -239,78 +233,4 @@ func paintComposerBeam(p *ui.Painter, r ui.Rect, style beamStyle, timeline *beam
 		intervals--
 	}
 	timeline.raster.paint(p, r, style, inks, intervals, phase, hue, active && style.HueCycle.Enabled, frame.opacity)
-}
-
-// CSS applies hue-rotate, brightness(1.3), then saturate(1.2).
-func filterBeamColor(color ui.Color, matrix [9]float64) ui.Color {
-	color = applyBeamHue(color, matrix)
-	r, g, b := min(255, float64(color.R)*1.3), min(255, float64(color.G)*1.3), min(255, float64(color.B)*1.3)
-	luma := .213*r + .715*g + .072*b
-	channel := func(value float64) uint8 { return uint8(min(255, max(0, luma+(value-luma)*1.2))) }
-	return opaqueRGB(channel(r), channel(g), channel(b))
-}
-
-func beamMask(t float64) float64 {
-	stops := [][2]float64{{0, 0}, {.3, 0}, {.36, .1}, {.44, .35}, {.52, 1}, {.8, 1}, {.86, .35}, {.92, .1}, {.96, 0}, {1, 0}}
-	for i := 1; i < len(stops); i++ {
-		if t <= stops[i][0] {
-			a, b := stops[i-1], stops[i]
-			return a[1] + (b[1]-a[1])*(t-a[0])/(b[0]-a[0])
-		}
-	}
-	return 0
-}
-
-// beamPoint walks the actual rounded card perimeter clockwise.
-func beamPoint(r ui.Rect, progress float64) (float32, float32) {
-	radius := float64(min(float32(28), min(r.W, r.H)/2))
-	w, h := float64(r.W)-2*radius, float64(r.H)-2*radius
-	arc := math.Pi * radius / 2
-	distance := progress * (2*w + 2*h + 4*arc)
-	lengths := []float64{w, arc, h, arc, w, arc, h, arc}
-	for index, length := range lengths {
-		if distance <= length || index == 7 {
-			x, y := float64(r.X), float64(r.Y)
-			switch index {
-			case 0:
-				return float32(x + radius + distance), r.Y
-			case 2:
-				return r.X + r.W, float32(y + radius + distance)
-			case 4:
-				return float32(x + radius + w - distance), r.Y + r.H
-			case 6:
-				return r.X, float32(y + radius + h - distance)
-			}
-			corner := (index - 1) / 2
-			cx := []float64{x + radius + w, x + radius + w, x + radius, x + radius}[corner]
-			cy := []float64{y + radius, y + radius + h, y + radius + h, y + radius}[corner]
-			angle := float64(corner-1)*math.Pi/2 + distance/radius
-			return float32(cx + math.Cos(angle)*radius), float32(cy + math.Sin(angle)*radius)
-		}
-		distance -= length
-	}
-	return r.X + float32(radius), r.Y
-}
-
-func rotateBeamHue(color ui.Color, degrees float64) ui.Color {
-	return applyBeamHue(color, beamHueMatrix(degrees))
-}
-
-func beamHueMatrix(degrees float64) [9]float64 {
-	cosine, sine := math.Cos(degrees*math.Pi/180), math.Sin(degrees*math.Pi/180)
-	return [9]float64{
-		.213 + .787*cosine - .213*sine, .715 - .715*cosine - .715*sine, .072 - .072*cosine + .928*sine,
-		.213 - .213*cosine + .143*sine, .715 + .285*cosine + .140*sine, .072 - .072*cosine - .283*sine,
-		.213 - .213*cosine - .787*sine, .715 - .715*cosine + .715*sine, .072 + .928*cosine + .072*sine,
-	}
-}
-
-func applyBeamHue(color ui.Color, matrix [9]float64) ui.Color {
-	r, g, b := float64(color.R), float64(color.G), float64(color.B)
-	channel := func(value float64) uint8 { return uint8(min(255, max(0, value))) }
-	return opaqueRGB(
-		channel(matrix[0]*r+matrix[1]*g+matrix[2]*b),
-		channel(matrix[3]*r+matrix[4]*g+matrix[5]*b),
-		channel(matrix[6]*r+matrix[7]*g+matrix[8]*b),
-	)
 }

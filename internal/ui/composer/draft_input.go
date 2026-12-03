@@ -10,16 +10,6 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
-// readablePlaceholder keeps the reference caption token when it is legible on
-// the input fill, and falls back to muted ink when the light card washes it
-// out (the default light caption sits around 2.2:1 on white).
-func readablePlaceholder(caption, muted, fill ui.Color) ui.Color {
-	if contrastRatio(caption, fill) >= 3 {
-		return caption
-	}
-	return muted
-}
-
 func contrastRatio(a, b ui.Color) float64 {
 	la, lb := relativeLuminance(a), relativeLuminance(b)
 	if la < lb {

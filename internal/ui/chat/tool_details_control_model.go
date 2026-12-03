@@ -318,10 +318,6 @@ func toolDetailsReceipt(title string, badge toolDetailBadge, fields []toolDetail
 	return model
 }
 
-func toolDetailsReceiptDescription(text string) *string {
-	return toolDetailsModelString(text)
-}
-
 var (
 	toolDetailsAgentLine       = regexp.MustCompile(`^(\S+) \[([^\]]+)\](?: parent=(\S+) depth=(\d+))?(?: — (.*))?$`)
 	toolDetailsSubagentStarted = regexp.MustCompile(`^started (background subagent job|subagent) (\S+)$`)

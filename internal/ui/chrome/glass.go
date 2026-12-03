@@ -42,10 +42,6 @@ const (
 	// maxCanvasSolidityLight caps the light canvas white veil so wallpapers
 	// keep at least 74% dynamic range and never fog out to gray.
 	maxCanvasSolidityLight = 26.0
-	// menuSolidityLight and menuSolidityDark are --dsw-menu-surface-fill: a
-	// menu keeps its own fill instead of following the glass slider.
-	menuSolidityLight = 0.58
-	menuSolidityDark  = 0.45
 	// maskLight and maskDark are the dim mask painted over the wallpaper image.
 	// Light mode keeps 0 dim mask so highlights and chroma stay clear instead of
 	// creating veiling glare when combined with light translucent surfaces.

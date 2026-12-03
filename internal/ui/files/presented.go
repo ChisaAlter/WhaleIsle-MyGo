@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/url"
 	pathpkg "path"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -112,10 +111,6 @@ func openPresentedPathExact(m Model, path string, numericSuffix bool) (bool, err
 	}
 	selectFile(m, rel)
 	return true, nil
-}
-
-func outsideRoot(rel string) bool {
-	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
 }
 
 // hostPresentedPath is lexical and platform-neutral: a POSIX Host can be viewed

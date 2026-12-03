@@ -56,7 +56,6 @@ func feedbackText(key string) string {
 }
 
 type feedbackDialogNotice struct {
-	failure         string
 	acknowledgement uint64
 	recorded        bool
 }
@@ -206,10 +205,4 @@ func feedbackFailureText(raw string) string {
 		return feedbackText("noteTooLarge")
 	}
 	return feedbackText("error")
-}
-
-func unusedFeedbackDialogTail(dismiss func()) {
-	if false {
-		dismiss()
-	}
 }

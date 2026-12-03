@@ -728,10 +728,6 @@ func (w *WorkspacePanes) runDeliverablePreview(a *filePreviewAdapter, preview fu
 
 // Only the same saved file under the current binding blocks a delivery preview;
 // drafts of other files and foreign owners never become a global veto.
-func (w *WorkspacePanes) deliveryPreviewHasUnsavedFile(m Model, path string) bool {
-	return w.deliveryPreviewHasUnsavedFileFor(m.WorkspaceRoot, m.FileBindingID, path)
-}
-
 func (w *WorkspacePanes) deliveryPreviewHasUnsavedFileFor(workspaceRoot, fileBindingID, path string) bool {
 	relative, ok := previewWorkspaceRelative(workspaceRoot, path)
 	if !ok {
