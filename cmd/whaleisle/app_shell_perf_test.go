@@ -435,3 +435,29 @@ func TestAccountQuotaAndUpdaterModalUseCossButtons(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDeferredBootWindowGatingDoesNotAffectNormalState(t *testing.T) {
+	var s mainState
+	if _, ready := s.currentBootWindow(); ready {
+		t.Fatal("nil window unexpectedly reported boot-ready")
+	}
+
+	// Non-deferred state (existing tests constructing &mainState{win: ...} directly)
+	// must consider boot window gating inactive by default.
+	s.mu.Lock()
+	s.bootWindowDeferred = true
+	s.mu.Unlock()
+	if _, ready := s.currentBootWindow(); ready {
+		t.Fatal("deferred boot state reported ready with nil window")
+	}
+	s.completeBootWindowAttach(nil)
+	if _, ready := s.currentBootWindow(); ready {
+		t.Fatal("nil window reported ready after completeBootWindowAttach")
+	}
+	s.mu.Lock()
+	deferred := s.bootWindowDeferred
+	s.mu.Unlock()
+	if deferred {
+		t.Fatal("completeBootWindowAttach did not clear bootWindowDeferred")
+	}
+}

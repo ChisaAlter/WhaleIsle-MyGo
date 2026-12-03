@@ -174,6 +174,7 @@ type mainState struct {
 	resumeWorkspace       string
 	mu                    sync.Mutex
 	win                   *mygo.Window
+	bootWindowDeferred    bool
 	taskRestartPending    bool
 	quitting              bool
 	// relaunchPending makes the quit path restart the application instead of
@@ -350,11 +351,9 @@ type mainState struct {
 	scheduleHistoryText              string
 	activePluginViewLabel            string
 	officePreview                    officePreviewState
-	pdfPreviewRequest                uint64
 	mediaPreviewRequest              uint64
 	htmlDocumentRequest              uint64
 	browserController                *browserpreviewui.Controller
-	browserPreviewNavigateErr        string
 	webviewHost                      *desktopwebview.Host
 	settingsOverlayHost              *desktopwebview.Host
 	webviewHostErr                   string
@@ -416,9 +415,6 @@ type mainState struct {
 
 	schedulePanel         scheduleui.Panel
 	schedulePanelRendered bool
-	scheduleEditID        string
-	scheduleEditTitle     string
-	scheduleEditPrompt    string
 
 	rightPaneTab       string
 	agentsPromptDraft  string
@@ -451,7 +447,6 @@ type mainState struct {
 	composerPathsFailedRoot string
 	composerPathsRetry      time.Time
 	composerSlash           []composer.SlashCommand
-	composerSlashKey        string
 	composerSlashStore      *session.Store
 	composerSlashRev        uint64
 	composerSlashLocale     string
@@ -1163,10 +1158,6 @@ func (s *mainState) pluginRPCClient(ep harness.Endpoint) *pluginrpc.Client {
 	return &pluginrpc.Client{BaseURL: ep.Origin, Cookie: ep.Cookie}
 }
 
-func (s *mainState) openWebViewHost(origin string) {
-	s.openWebViewHostPlugin(origin, "")
-}
-
 func (s *mainState) openWebViewHostPlugin(origin, pluginID string) {
 	s.openMainWebViewPlugin(origin, pluginID)
 }
@@ -1180,12 +1171,6 @@ func (s *mainState) openWebViewURL(browse string) {
 }
 
 const terminalMinBottom = float32(40)
-
-func (s *mainState) terminalShown() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.terminalVisible && s.layout.Bottom > terminalMinBottom
-}
 
 func (s *mainState) toggleTerminal(workspaceRoot string, systemDark bool) {
 	s.mu.Lock()
@@ -1273,42 +1258,6 @@ func (s *mainState) sessionRunningCount() int {
 		return 0
 	}
 	return store.RunningCount()
-}
-
-// promptAcceptUnknownSSHHost asks whether to trust an unknown host key (TOFU).
-// Returns true when the user chooses Accept.
-func promptAcceptUnknownSSHHost(win *mygo.Window, unknown *sshremote.UnknownHostKey, beforeShow func() bool) bool {
-	msg := fmt.Sprintf(
-		i18n.T(i18n.KeyRemoteSSHHostUnknownMessage),
-		unknown.Address, unknown.KeyType, unknown.Fingerprint,
-	)
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:        win,
-		Type:          mygo.MessageQuestion,
-		Title:         i18n.T(i18n.KeyRemoteSSHHostUnknownTitle),
-		Message:       msg,
-		Buttons:       []string{i18n.T(i18n.KeyRemoteSSHHostDecline), i18n.T(i18n.KeyRemoteSSHHostAccept)},
-		DefaultButton: 0,
-		CancelButton:  0,
-		BeforeShow:    beforeShow,
-	})
-	return err == nil && res.Button == 1
-}
-
-// showSSHHostKeyChanged refuses a mismatched host key with a clear dialog.
-func showSSHHostKeyChanged(win *mygo.Window, changed *sshremote.HostKeyChanged, beforeShow func() bool) {
-	msg := fmt.Sprintf(
-		i18n.T(i18n.KeyRemoteSSHHostChangedMessage),
-		changed.Address, changed.KeyType, changed.Fingerprint,
-	)
-	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:     win,
-		Type:       mygo.MessageWarning,
-		Title:      i18n.T(i18n.KeyRemoteSSHHostChangedTitle),
-		Message:    msg,
-		Buttons:    []string{"OK"},
-		BeforeShow: beforeShow,
-	})
 }
 
 func (s *mainState) showElectronImportReport(win *mygo.Window) {
@@ -1498,6 +1447,52 @@ func (s *mainState) watchAcceptOpenHook() {
 	}()
 }
 
+func (s *mainState) currentBootWindowLocked() (*mygo.Window, bool) {
+	win := s.win
+	if win == nil || s.bootWindowDeferred || win.IsDestroyed() {
+		return nil, false
+	}
+	return win, true
+}
+
+func (s *mainState) currentBootWindow() (*mygo.Window, bool) {
+	s.mu.Lock()
+	win, ready := s.currentBootWindowLocked()
+	if win == nil {
+		win = s.win
+	}
+	s.mu.Unlock()
+	return win, ready
+}
+
+func (s *mainState) hostTerminalVisible() bool {
+	s.mu.Lock()
+	visible := s.filesPaneOpen && s.rightPaneTab == "host-terminal"
+	s.mu.Unlock()
+	return visible
+}
+
+func (s *mainState) completeBootWindowAttach(win *mygo.Window) {
+	s.mu.Lock()
+	s.bootWindowDeferred = false
+	st := s.bootStatus
+	booted := s.sup != nil || st.State != harness.Stopped
+	sessions := s.sessions
+	s.mu.Unlock()
+	if win == nil || win.IsDestroyed() || (!booted && sessions == nil) {
+		return
+	}
+	win.Update(func() {
+		s.refreshPetTask()
+		s.refreshDesktopTray()
+		s.refreshStartupUpdateAttention(win)
+		if sessions != nil {
+			s.reconcileComposerSubmissions(sessions)
+			s.maybeStartupBlankSession(win, sessions)
+		}
+	})
+}
+
 func (s *mainState) refreshBoot(st harness.Status, owner ...*harness.Supervisor) {
 	s.mu.Lock()
 	if len(owner) > 0 && owner[0] != s.sup {
@@ -1520,9 +1515,9 @@ func (s *mainState) refreshBoot(st harness.Status, owner ...*harness.Supervisor)
 		if s.sup != nil {
 			s.bootLogs.Publish(s.sup.Logs())
 		}
-		win := s.win
+		win, bootReady := s.currentBootWindowLocked()
 		s.mu.Unlock()
-		if win != nil {
+		if bootReady {
 			ui.FrameTraceCause("boot-progress")
 			win.Invalidate()
 		}
@@ -1562,7 +1557,7 @@ func (s *mainState) refreshBoot(st harness.Status, owner ...*harness.Supervisor)
 		s.bootLogs.Publish(sup.Logs())
 	}
 	logs := s.bootLogSnapshot()
-	win := s.win
+	win, bootReady := s.currentBootWindowLocked()
 	s.mu.Unlock()
 
 	var startLogs []string
@@ -1582,7 +1577,7 @@ func (s *mainState) refreshBoot(st harness.Status, owner ...*harness.Supervisor)
 	s.syncPluginViewHost(st)
 	s.syncDialogue(st)
 	s.observeMarketActivation(st)
-	if win != nil {
+	if bootReady {
 		ui.FrameTraceCause("boot-status")
 		win.Update(func() { s.refreshPetTask(); s.refreshDesktopTray(); s.refreshStartupUpdateAttention(win) })
 	}
@@ -1663,7 +1658,6 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	remoteMachines := s.remoteMachines
 	imStore := s.im
 	schedStore := s.schedule
-	win := s.win
 	s.mu.Unlock()
 	s.dshMu.Unlock()
 	closeAccountPlatformLease(oldLease)
@@ -1682,15 +1676,18 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		s.noteNativeUIActivity()
 		s.cancelComposerVoiceIfStale()
 		s.tryHydrateViewTabsFromHarness(setStore, &viewTabsHydrated)
-		if win == nil {
-			uiDiagRefreshNil.Add(1)
+		win, ready := s.currentBootWindow()
+		if !ready {
+			if win == nil {
+				uiDiagRefreshNil.Add(1)
+			}
 			return
 		}
-		// While the boot page covers the window none of this is visible, and
-		// the page repaints on its own 20 fps tick: run the main-thread work
-		// without asking for a frame per store notification. The refresh
-		// that lowers the page (recordStartupWorkspaceReady above) redraws.
+		// While the boot page covers the window or while minimized none of this
+		// is visible, and the page/restore path repaints on its own tick: run the
+		// main-thread state maintenance without queuing a redundant window redraw.
 		booting := s.bootPageCovers()
+		minimized := win.IsMinimized()
 		if refreshQueued.CompareAndSwap(false, true) {
 			work := func() {
 				refreshQueued.Store(false)
@@ -1698,15 +1695,12 @@ func (s *mainState) syncDialogue(st harness.Status) {
 				s.refreshPetTask()
 				s.maybeStartupBlankSession(win, sessions)
 			}
-			if booting {
+			if booting || minimized {
 				go mygo.RunOnMain(work)
 			} else {
 				ui.FrameTraceCause("session-refresh")
 				win.Update(work)
 			}
-		} else if !booting {
-			ui.FrameTraceCause("session-refresh")
-			win.Invalidate()
 		}
 	}
 	releaseMarketInventory := func() {
@@ -1736,6 +1730,13 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		hasPendingInter := inter != nil && len(inter.Snapshot().Value.Pending) > 0
 		coalescer.Notify(terminalEdge || hasError || hasPendingInter || s.coldHandoffActive())
 	}
+	refreshIf := func(visible func() bool) func() {
+		return func() {
+			if visible() {
+				refresh()
+			}
+		}
+	}
 	sessions.Attach(client, refresh)
 	retireStaleInlineVisualPages()
 	s.bindWorkspacePreferences(sessions, client)
@@ -1745,8 +1746,13 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	usageStore.SetOnCredentialsChanged(func(status string) {
 		handleAccountCredentialsChanged(ctx, sessions, status)
 	})
-	remoteMachines.Attach(client, refresh)
-	imStore.Attach(client, refresh)
+	remoteMachines.Attach(client, refreshIf(func() bool {
+		return s.currentRoute() == routeRemote || s.dirPickerController().IsOpen()
+	}))
+	imStore.Attach(client, refreshIf(func() bool {
+		r := s.currentRoute()
+		return r == routeIM || r.IsSettings()
+	}))
 	s.marketCoordinator().AttachHostForWorkspace(client, s.managedMarketProfile(st), refresh)
 	schedStore.Attach(client, refresh)
 	s.mu.Lock()
@@ -1775,7 +1781,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	s.dshCoalescer = coalescer
 	s.dshRefresh = refresh
 	s.dshMu.Unlock()
-	s.hostTerminals.Bind(client, mux, false, refresh)
+	s.hostTerminals.Bind(client, mux, false, refreshIf(s.hostTerminalVisible))
 	sessions.AttachMux(mux)
 	s.bindSubmissionRecovery(ctx, sessions)
 	if usageStore != nil {
@@ -1838,7 +1844,7 @@ func runSessionInteractionProjectionLoop(ctx context.Context, sessions *session.
 	for {
 		sessChanged := sessions.Changed()
 		interChanged := inter.Changed()
-		frame.SyncSessionInteractions(sessions, inter, sessions.Snapshot())
+		frame.SyncSessionInteractions(sessions, inter, sessions.Published().Value)
 		select {
 		case <-ctx.Done():
 			return
@@ -2314,7 +2320,7 @@ func main() {
 		// startup observation starts here too: it decides nothing until the
 		// window has been usable in the foreground for a while.
 		applyMinimalMode(cfg.MinimalMode)
-		applyGlassTheme(migrateGlassTheme(cfgStore))
+		applyGlassTheme(state.migrateGlassTheme(cfgStore))
 		state.minimalSuggestion = startupsuggest.New()
 
 		endOpenAtLogin := startuptrace.Begin("boot.open_at_login")
@@ -2376,11 +2382,22 @@ func main() {
 		state.trajActualDur = false // dsh.trajectory.duration default (sequence view)
 		state.trajDetailTab = "overview"
 		state.mu.Unlock()
+		state.openResume(userData)
 		stateKey := "main"
 		if isolatedDesktopRun() {
 			stateKey = ""
 		}
 		endSeed()
+		// Start Host preparation and launch in parallel with mygo.NewWindow
+		// when auto-start is allowed, keeping WorkbenchOnly strict at 0 starts.
+		welcomePending := state.welcomeRequired() && !hidden && !background
+		earlyBoot := cfg.AutoStartDesktop && !cfg.SkipUserPlugins && !welcomePending
+		if earlyBoot {
+			state.mu.Lock()
+			state.bootWindowDeferred = true
+			state.mu.Unlock()
+			state.beginWorkbenchBoot(cfg, nil)
+		}
 		winWidth, winHeight, winMinWidth, winMinHeight := mainWindowSize()
 		winOpts := mygo.WindowOptions{
 			Title:     i18n.T(i18n.KeyAppName),
@@ -2469,6 +2486,10 @@ func main() {
 		media.Default().SetProcessNotify(win.Invalidate)
 		win.OnShow(state.resumeMedia)
 		win.OnRestore(state.resumeMedia)
+		win.OnRestore(func() {
+			ui.FrameTraceCause("window-restore")
+			win.Invalidate()
+		})
 		asstSvc := state.assistantService()
 		win.OnHide(asstSvc.OnWindowHide)
 		win.OnMinimize(asstSvc.OnWindowMinimize)
@@ -2561,26 +2582,6 @@ func main() {
 		state.mu.Lock()
 		state.win = win
 		state.liveUIWindowActive.Store(win != nil)
-		state.layout = frame.DefaultLayout()
-		if cfg.SidebarWidth >= 264 {
-			state.layout.Sidebar = cfg.SidebarWidth
-			if state.layout.Sidebar > 420 {
-				state.layout.Sidebar = 420
-			}
-		}
-		// Desktop opens with the dialogue filling the shell; terminal is opt-in.
-		state.terminalVisible = false
-		state.layout.Bottom = 0
-		state.terminalSavedBottom = frame.DefaultLayout().Bottom
-		if cfg.TerminalHeight >= 80 {
-			state.terminalSavedBottom = cfg.TerminalHeight
-		}
-		state.chatList = ui.ListState{FollowEnd: true}
-		state.fileExpanded = map[string]bool{}
-		state.planBoardOpen = false // Electron chat shell keeps the plan board collapsed by default
-		state.todoPanelCollapsed = true
-		state.trajActualDur = false // dsh.trajectory.duration default (sequence view)
-		state.trajDetailTab = "overview"
 		state.mu.Unlock()
 		state.watchAcceptOpenHook()
 		// Update center, proactive monitor, cold stores and the bridge alerts
@@ -2601,7 +2602,6 @@ func main() {
 			win.ShowInactive()
 		}
 
-		state.openResume(userData)
 		state.mu.Lock()
 		resumeErr := state.resumeError
 		state.mu.Unlock()
@@ -2616,11 +2616,14 @@ func main() {
 			}
 			consumeSystemToastActivation(os.Args[1:])
 		}
+		if earlyBoot {
+			state.completeBootWindowAttach(win)
+		}
 
 		// First-run account onboarding is separate from Host startup.
-		if state.welcomeRequired() && !hidden && !background {
+		if welcomePending {
 			state.openWelcomeWindow(win, cfg)
-		} else {
+		} else if !earlyBoot {
 			state.beginWorkbenchBoot(cfg, win)
 		}
 	})
@@ -2975,7 +2978,7 @@ func startHarness(cfg config.Config) {
 	state.mu.Lock()
 	win := state.win
 	state.mu.Unlock()
-	if win != nil {
+	if win != nil && !win.IsDestroyed() {
 		win.Update(launch)
 	} else {
 		launch()
@@ -2984,7 +2987,10 @@ func startHarness(cfg config.Config) {
 
 func (s *mainState) finishBootPreparation(win *mygo.Window) {
 	s.launcherController().EndPreparationOnly()
-	if win != nil {
+	if win == nil {
+		win, _ = s.currentBootWindow()
+	}
+	if win != nil && !win.IsDestroyed() {
 		win.Update(func() {})
 	}
 }
@@ -3054,10 +3060,6 @@ func (s *mainState) tryHydrateViewTabsFromHarness(setStore *settingsstore.Store,
 			win.Update(func() {})
 		}
 	}()
-}
-
-func (s *mainState) applyImportCatalog(win *mygo.Window, sourceHome string) {
-	s.requestImportCatalog(win, sourceHome, "")
 }
 
 func mainView(c *ui.Context) {

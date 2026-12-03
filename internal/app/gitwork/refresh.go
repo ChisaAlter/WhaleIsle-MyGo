@@ -110,10 +110,16 @@ func (c *Controller) applyRefresh(owner *refreshRead, next *desktopgit.Repositor
 			branch = "HEAD"
 		}
 	}
+	dirty := next != nil && next.Dirty
+	sameStatus := (c.repositoryStatus == nil && next == nil) ||
+		(c.repositoryStatus != nil && next != nil && *c.repositoryStatus == *next)
+	statusChanged := !sameStatus || c.branch != branch || c.dirty != dirty
 	c.checkedAt = time.Now()
-	c.branch, c.dirty, c.repositoryStatus = branch, next != nil && next.Dirty, next
+	c.branch, c.dirty, c.repositoryStatus = branch, dirty, next
 	c.mu.Unlock()
-	c.invalidateStatus()
+	if statusChanged {
+		c.invalidateStatus()
+	}
 }
 
 // CancelRefresh cancels and detaches any in-flight repository status read.

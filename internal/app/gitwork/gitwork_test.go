@@ -323,3 +323,42 @@ func TestRunRemoteSingleFlightAndWriteback(t *testing.T) {
 		t.Fatal("CloseCommitStrip did not clear open/error")
 	}
 }
+
+func TestGitRefreshSkipsInvalidateWhenStatusUnchanged(t *testing.T) {
+	var invalidations atomic.Int32
+	c := NewController(HostDeps{
+		InvalidateStatus: func() { invalidations.Add(1) },
+	})
+	owner1 := &refreshRead{root: "/repo"}
+	c.mu.Lock()
+	c.refresh = owner1
+	c.mu.Unlock()
+
+	first := desktopgit.RepositoryStatus{IsRepo: true, Branch: "main", Dirty: true, Ahead: 1}
+	c.applyRefresh(owner1, &first)
+	if got := invalidations.Load(); got != 1 {
+		t.Fatalf("first status publication invalidations = %d, want 1", got)
+	}
+
+	owner2 := &refreshRead{root: "/repo"}
+	c.mu.Lock()
+	c.refresh = owner2
+	c.mu.Unlock()
+
+	unchanged := desktopgit.RepositoryStatus{IsRepo: true, Branch: "main", Dirty: true, Ahead: 1}
+	c.applyRefresh(owner2, &unchanged)
+	if got := invalidations.Load(); got != 1 {
+		t.Fatalf("unchanged status refresh invalidations = %d, want 1", got)
+	}
+
+	owner3 := &refreshRead{root: "/repo"}
+	c.mu.Lock()
+	c.refresh = owner3
+	c.mu.Unlock()
+
+	changed := desktopgit.RepositoryStatus{IsRepo: true, Branch: "main", Dirty: false, Ahead: 2}
+	c.applyRefresh(owner3, &changed)
+	if got := invalidations.Load(); got != 2 {
+		t.Fatalf("changed status refresh invalidations = %d, want 2", got)
+	}
+}

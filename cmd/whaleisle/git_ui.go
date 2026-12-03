@@ -94,7 +94,7 @@ func (d mainGitDeps) hostDeps() gitwork.HostDeps {
 			d.s.mu.Lock()
 			win := d.s.win
 			d.s.mu.Unlock()
-			if win != nil && !win.IsDestroyed() {
+			if win != nil && !win.IsDestroyed() && !win.IsMinimized() {
 				ui.FrameTraceCause("git-status")
 				win.Invalidate()
 			}

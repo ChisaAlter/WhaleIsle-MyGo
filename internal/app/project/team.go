@@ -118,7 +118,7 @@ func (m *Manager) OrdinaryTeamModel(win any) projects.OrdinaryTeamModel {
 		if !valid || sessions.SelectedSessionID() != sid {
 			return
 		}
-		fullSnap := sessions.Snapshot()
+		fullSnap := sessions.Published().Value
 		nav := sessions.SyncAgentNavigation(fullSnap.PlanHistoryBinding)
 		for _, row := range nav.Rows {
 			if row.Address.ParentSessionID == sid && row.Address.ChildSessionID == id && row.CanOpen() {
