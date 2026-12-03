@@ -1,9 +1,9 @@
 package sidebar
 
 import (
+	"bytes"
 	"sync"
 	"time"
-	"unsafe"
 
 	"github.com/egoist/mygo/ui"
 	schedstore "whaleisle/internal/store/schedule"
@@ -115,7 +115,6 @@ var activeScheduleMemo struct {
 	sync.Mutex
 	valid  bool
 	origin string
-	ptr    uintptr
 	rows   []schedstore.Entry
 	out    map[string][]schedstore.Entry
 }
@@ -126,7 +125,9 @@ func sameScheduleRows(a, b []schedstore.Entry) bool {
 	}
 	for i := range a {
 		if a[i].ID != b[i].ID || a[i].SessionID != b[i].SessionID || a[i].Origin != b[i].Origin ||
-			a[i].Status != b[i].Status || a[i].ScheduledAt != b[i].ScheduledAt || a[i].Title != b[i].Title {
+			a[i].Status != b[i].Status || a[i].ScheduledAt != b[i].ScheduledAt || a[i].Title != b[i].Title ||
+			a[i].Detail != b[i].Detail || a[i].Prompt != b[i].Prompt || a[i].TimeZone != b[i].TimeZone ||
+			!bytes.Equal(a[i].Raw, b[i].Raw) {
 			return false
 		}
 	}
@@ -137,13 +138,9 @@ func buildActiveScheduleMap(view schedstore.ViewState) map[string][]schedstore.E
 	if !view.ClientReady || !view.CatalogSettled || len(view.Rows) == 0 {
 		return nil
 	}
-	ptr := uintptr(unsafe.Pointer(unsafe.SliceData(view.Rows)))
 	activeScheduleMemo.Lock()
 	if activeScheduleMemo.valid && activeScheduleMemo.origin == view.Origin &&
-		(len(view.Rows) <= 64 && sameScheduleRows(activeScheduleMemo.rows, view.Rows) ||
-			len(view.Rows) > 64 && activeScheduleMemo.ptr == ptr && len(activeScheduleMemo.rows) == len(view.Rows) &&
-				sameScheduleRows(activeScheduleMemo.rows[:4], view.Rows[:4]) &&
-				sameScheduleRows(activeScheduleMemo.rows[len(view.Rows)-4:], view.Rows[len(view.Rows)-4:])) {
+		sameScheduleRows(activeScheduleMemo.rows, view.Rows) {
 		cached := activeScheduleMemo.out
 		activeScheduleMemo.Unlock()
 		return cached
@@ -164,11 +161,13 @@ func buildActiveScheduleMap(view schedstore.ViewState) map[string][]schedstore.E
 		out[id] = schedstore.FilterEntries(rows, "", "active")
 	}
 	ownedRows := make([]schedstore.Entry, len(view.Rows))
-	copy(ownedRows, view.Rows)
+	for i := range view.Rows {
+		ownedRows[i] = view.Rows[i]
+		ownedRows[i].Raw = bytes.Clone(view.Rows[i].Raw)
+	}
 	activeScheduleMemo.Lock()
 	activeScheduleMemo.valid = true
 	activeScheduleMemo.origin = view.Origin
-	activeScheduleMemo.ptr = ptr
 	activeScheduleMemo.rows = ownedRows
 	activeScheduleMemo.out = out
 	activeScheduleMemo.Unlock()

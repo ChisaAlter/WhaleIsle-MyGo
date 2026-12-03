@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/wallpapers"
+	store "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -163,5 +164,65 @@ func BenchmarkSettingsSwitchGeneralToAppearance(b *testing.B) {
 			cur = general
 		}
 		tt.Frame()
+	}
+}
+
+func TestSettingsFormPaneMemoKeyTracksTypographyAndNamespaces(t *testing.T) {
+	general, appearance := perfFixtureModels()
+	appearance.Appearance.Preferences.Draft.Chat.Size = 18
+	appearance.Appearance.Preferences.Draft.Terminal.Size = 15
+	appearance.Appearance.Preferences.Saved.Custom = []theme.Family{{ID: "c1", Name: "Custom Alpha"}}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ModalView(c, appearance)
+	}, 1440, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	if !tt.HasText("18") {
+		t.Fatal("initial appearance modal missing chat font size 18")
+	}
+
+	appearance.Appearance.Preferences.Draft.Chat.Size = 19
+	tt.Frame()
+	if !tt.HasText("19") {
+		t.Fatal("changing e.Draft.Chat.Size did not invalidate appearance memo")
+	}
+
+	var keys []uint64
+	snap := store.ViewState{
+		SelectedNS: "general",
+		Namespaces: []store.Namespace{{NS: "general"}, {NS: "ext.alpha"}},
+	}
+	probe := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill()
+		kApp, okApp := formPaneMemoKey(c, appearance, snap, SectionAppearance, "")
+		kGen, okGen := formPaneMemoKey(c, general, snap, SectionGeneral, "")
+		if !okApp || !okGen {
+			t.Fatalf("expected memo keys to be valid: app=%v gen=%v", okApp, okGen)
+		}
+		keys = []uint64{kApp, kGen}
+	}, 600, 400)
+	probe.Frame()
+	baseApp, baseGen := keys[0], keys[1]
+
+	checkAppearanceKeyChanges := func(name string, mutate func()) {
+		t.Helper()
+		mutate()
+		probe.Frame()
+		if keys[0] == baseApp {
+			t.Fatalf("%s did not change SectionAppearance memo key", name)
+		}
+		baseApp = keys[0]
+	}
+	checkAppearanceKeyChanges("Draft.Terminal.Size", func() { appearance.Appearance.Preferences.Draft.Terminal.Size = 17 })
+	checkAppearanceKeyChanges("Saved.Interface.Family", func() { appearance.Appearance.Preferences.Saved.Interface.Family = "Inter" })
+	checkAppearanceKeyChanges("Saved.Code.Family", func() { appearance.Appearance.Preferences.Saved.Code.Family = "JetBrains Mono" })
+	checkAppearanceKeyChanges("Saved.Terminal.Family", func() { appearance.Appearance.Preferences.Saved.Terminal.Family = "Cascadia Code" })
+	checkAppearanceKeyChanges("Saved.Custom.Name", func() { appearance.Appearance.Preferences.Saved.Custom[0].Name = "Custom Beta" })
+
+	snap.Namespaces[1].NS = "ext.omega"
+	probe.Frame()
+	if keys[1] == baseGen {
+		t.Fatal("changing snap.Namespaces[1].NS did not change SectionGeneral memo key")
 	}
 }

@@ -1,12 +1,13 @@
 package frame
 
 import (
+	"bytes"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	"whaleisle/internal/shortcuts"
 	"whaleisle/internal/store/session"
@@ -151,177 +152,102 @@ func settlingSkeletonMemoVersion(m Model, outerW float32) uint64 {
 	return h
 }
 
-func frameHashBytes(h uint64, b []byte) uint64 {
-	h = frameHashU64(h, uint64(len(b)))
-	for i := 0; i < len(b); i++ {
-		h ^= uint64(b[i])
-		h *= frameFNVPrime64
+func cloneInspectorRecords(rows []session.InspectorRecord) []session.InspectorRecord {
+	if len(rows) == 0 {
+		return nil
 	}
-	return h
+	out := make([]session.InspectorRecord, len(rows))
+	for i := range rows {
+		out[i] = rows[i]
+		out[i].Raw = bytes.Clone(rows[i].Raw)
+	}
+	return out
 }
 
-func frameHashBytesSampled(h uint64, b []byte) uint64 {
-	n := len(b)
-	h = frameHashU64(h, uint64(n))
-	if n == 0 {
-		return h
-	}
-	if n <= 48 {
-		for i := 0; i < n; i++ {
-			h ^= uint64(b[i])
-			h *= frameFNVPrime64
-		}
-		return h
-	}
-	h = frameHashU64(h, uint64(uintptr(unsafe.Pointer(unsafe.SliceData(b)))))
-	for i := 0; i < 16; i++ {
-		h ^= uint64(b[i])
-		h *= frameFNVPrime64
-	}
-	mid := (n - 16) / 2
-	for i := mid; i < mid+16; i++ {
-		h ^= uint64(b[i])
-		h *= frameFNVPrime64
-	}
-	for i := n - 16; i < n; i++ {
-		h ^= uint64(b[i])
-		h *= frameFNVPrime64
-	}
-	return h
+func sameInspectorRecord(a, b *session.InspectorRecord) bool {
+	return a.Key == b.Key &&
+		a.Parent == b.Parent &&
+		a.Type == b.Type &&
+		a.Identity == b.Identity &&
+		a.Location == b.Location &&
+		a.Seq == b.Seq &&
+		a.Time == b.Time &&
+		a.Disclosure == b.Disclosure &&
+		a.CollapsedSummary == b.CollapsedSummary &&
+		a.ChatID == b.ChatID &&
+		a.ChatPickID == b.ChatPickID &&
+		a.ChatTarget == b.ChatTarget &&
+		bytes.Equal(a.Raw, b.Raw)
 }
 
-func hashInspectorRecord(h uint64, r *session.InspectorRecord, fullRaw bool) uint64 {
-	h = frameHashStr(h, r.Key)
-	h = frameHashStr(h, r.Parent)
-	h = frameHashStr(h, r.Type)
-	h = frameHashStr(h, r.Identity)
-	h = frameHashStr(h, r.Location)
-	h = frameHashU64(h, math.Float64bits(r.Seq))
-	h = frameHashU64(h, math.Float64bits(r.Time))
-	if fullRaw {
-		h = frameHashBytes(h, r.Raw)
-	} else {
-		h = frameHashBytesSampled(h, r.Raw)
+func sameInspectorRecords(a, b []session.InspectorRecord) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	h = frameHashStr(h, r.Disclosure)
-	h = frameHashStr(h, r.CollapsedSummary)
-	h = frameHashStr(h, r.ChatID)
-	h = frameHashStr(h, r.ChatPickID)
-	h = frameHashStr(h, r.ChatTarget.ID)
-	h = frameHashU64(h, math.Float64bits(r.ChatTarget.Seq))
-	h = frameHashStr(h, r.ChatTarget.CallID)
-	return h
-}
-
-func hashInspectorRecords(rows []session.InspectorRecord) uint64 {
-	n := len(rows)
-	h := frameHashU64(frameFNVOffset64, uint64(n))
-	if n == 0 {
-		return h
-	}
-	if n <= 64 {
-		for i := range rows {
-			h = hashInspectorRecord(h, &rows[i], true)
-		}
-		return h
-	}
-	h = frameHashU64(h, uint64(uintptr(unsafe.Pointer(unsafe.SliceData(rows)))))
-	for i := 0; i < 12; i++ {
-		h = hashInspectorRecord(h, &rows[i], false)
-	}
-	for i := n - 12; i < n; i++ {
-		h = hashInspectorRecord(h, &rows[i], false)
-	}
-	span := n - 24
-	for step := 1; step <= 12; step++ {
-		idx := 12 + span*step/13
-		h = hashInspectorRecord(h, &rows[idx], false)
-	}
-	if n <= 512 {
-		for i := range rows {
-			h = frameHashStr(h, rows[i].Disclosure)
+	for i := range a {
+		if !sameInspectorRecord(&a[i], &b[i]) {
+			return false
 		}
 	}
-	return h
+	return true
 }
 
-type inspectorSourceCacheKey struct {
-	binding     string
-	sessionID   string
-	recordCount int
-	recordHash  uint64
-	nodeCount   int
-	nodeHash    uint64
-	groupCount  int
-	groupHash   uint64
-}
-
-func makeInspectorSourceCacheKey(source session.InspectorSnapshot, nav *chat.InspectorNavigation) inspectorSourceCacheKey {
-	k := inspectorSourceCacheKey{
-		binding:     source.Binding,
-		sessionID:   source.SessionID,
-		recordCount: len(source.Records),
-		recordHash:  hashInspectorRecords(source.Records),
+func cloneInspectorNodes(nodes []session.Message) []session.Message {
+	if len(nodes) == 0 {
+		return nil
 	}
-	if nav != nil {
-		nh := frameFNVOffset64
-		nn := len(nav.Nodes)
-		if nn <= 64 {
-			for i := range nav.Nodes {
-				n := &nav.Nodes[i]
-				nh = frameHashStr(nh, n.ID)
-				nh = frameHashU64(nh, math.Float64bits(n.Seq))
-				nh = frameHashStr(nh, string(n.Kind))
-				nh = frameHashStr(nh, n.Role)
-				nh = frameHashStr(nh, n.EventType)
-				nh = frameHashStr(nh, n.Body)
-				nh = frameHashBytesSampled(nh, n.Raw)
-				nh = frameHashBool(nh, n.Streaming)
-				nh = frameHashU64(nh, math.Float64bits(n.TurnSeq))
-				nh = frameHashStr(nh, n.SourceMessageID)
-			}
-		} else {
-			nh = frameHashU64(nh, uint64(uintptr(unsafe.Pointer(unsafe.SliceData(nav.Nodes)))))
-			for _, idx := range [6]int{0, 1, nn / 3, (2 * nn) / 3, nn - 2, nn - 1} {
-				n := &nav.Nodes[idx]
-				nh = frameHashStr(nh, n.ID)
-				nh = frameHashU64(nh, math.Float64bits(n.Seq))
-				nh = frameHashStr(nh, n.Body)
-				nh = frameHashBytesSampled(nh, n.Raw)
-				nh = frameHashBool(nh, n.Streaming)
-			}
+	out := make([]session.Message, len(nodes))
+	for i := range nodes {
+		out[i] = nodes[i]
+		out[i].Raw = bytes.Clone(nodes[i].Raw)
+	}
+	return out
+}
+
+func sameInspectorNodes(a, b []session.Message) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		na, nb := &a[i], &b[i]
+		if na.ID != nb.ID ||
+			na.Seq != nb.Seq ||
+			na.Kind != nb.Kind ||
+			na.Role != nb.Role ||
+			na.EventType != nb.EventType ||
+			na.Body != nb.Body ||
+			na.Streaming != nb.Streaming ||
+			na.TurnSeq != nb.TurnSeq ||
+			na.SourceMessageID != nb.SourceMessageID ||
+			!bytes.Equal(na.Raw, nb.Raw) {
+			return false
 		}
-		var gh uint64
-		for gk, members := range nav.Groups {
-			eh := frameHashStr(frameFNVOffset64, gk)
-			eh = frameHashU64(eh, uint64(len(members)))
-			for _, member := range members {
-				eh = frameHashStr(eh, member)
-			}
-			gh ^= eh
+	}
+	return true
+}
+
+func cloneInspectorGroups(groups map[string][]string) map[string][]string {
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(groups))
+	for k, v := range groups {
+		out[k] = slices.Clone(v)
+	}
+	return out
+}
+
+func sameInspectorGroups(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !slices.Equal(va, vb) {
+			return false
 		}
-		k.nodeCount = nn
-		k.nodeHash = nh
-		k.groupCount = len(nav.Groups)
-		k.groupHash = gh
 	}
-	return k
-}
-
-type inspectorTableCacheKey struct {
-	rowCount     int
-	rowHash      uint64
-	filter       string
-	collapsedRev uint64
-}
-
-func makeInspectorTableCacheKey(rows []session.InspectorRecord, filter string, collapsedRev uint64) inspectorTableCacheKey {
-	return inspectorTableCacheKey{
-		rowCount:     len(rows),
-		rowHash:      hashInspectorRecords(rows),
-		filter:       filter,
-		collapsedRev: collapsedRev,
-	}
+	return true
 }
 
 type inspectorRowDisplay struct {
@@ -335,18 +261,80 @@ type inspectorRowDisplay struct {
 }
 
 type inspectorRenderCache struct {
-	sourceValid bool
-	sourceKey   inspectorSourceCacheKey
-	chatRows    []session.InspectorRecord
-	objects     map[string]inspectorObject
+	sourceValid     bool
+	sourceBinding   string
+	sourceSessionID string
+	sourceRecords   []session.InspectorRecord
+	sourceChat      []session.InspectorRecord
+	sourceNodes     []session.Message
+	sourceGroups    map[string][]string
+	chatRows        []session.InspectorRecord
+	objects         map[string]inspectorObject
 
-	tableValid   bool
-	tableKey     inspectorTableCacheKey
-	depths       map[string]int
-	filtered     []session.InspectorRecord
-	branches     map[string]bool
-	shown        []session.InspectorRecord
-	shownIndex   map[string]int
-	shownDisplay []inspectorRowDisplay
-	filterLower  string
+	tableValid        bool
+	tableRows         []session.InspectorRecord
+	tableFilter       string
+	tableCollapsedRev uint64
+	depths            map[string]int
+	filtered          []session.InspectorRecord
+	branches          map[string]bool
+	shown             []session.InspectorRecord
+	shownIndex        map[string]int
+	shownDisplay      []inspectorRowDisplay
+	filterLower       string
+}
+
+func (c *inspectorRenderCache) matchesSource(source session.InspectorSnapshot, nav *chat.InspectorNavigation) bool {
+	if !c.sourceValid || c.sourceBinding != source.Binding || c.sourceSessionID != source.SessionID {
+		return false
+	}
+	if !sameInspectorRecords(c.sourceRecords, source.Records) || !sameInspectorRecords(c.sourceChat, source.Chat) {
+		return false
+	}
+	var nodes []session.Message
+	var groups map[string][]string
+	if nav != nil {
+		nodes = nav.Nodes
+		groups = nav.Groups
+	}
+	return sameInspectorNodes(c.sourceNodes, nodes) && sameInspectorGroups(c.sourceGroups, groups)
+}
+
+func (c *inspectorRenderCache) setSource(binding, sessionID string, records, origChat []session.InspectorRecord, nav *chat.InspectorNavigation, chatRows []session.InspectorRecord, objects map[string]inspectorObject) {
+	c.sourceValid = true
+	c.sourceBinding = binding
+	c.sourceSessionID = sessionID
+	c.sourceRecords = cloneInspectorRecords(records)
+	c.sourceChat = cloneInspectorRecords(origChat)
+	if nav != nil {
+		c.sourceNodes = cloneInspectorNodes(nav.Nodes)
+		c.sourceGroups = cloneInspectorGroups(nav.Groups)
+	} else {
+		c.sourceNodes = nil
+		c.sourceGroups = nil
+	}
+	c.chatRows = chatRows
+	c.objects = objects
+	c.tableValid = false
+}
+
+func (c *inspectorRenderCache) matchesTable(rows []session.InspectorRecord, filter string, collapsedRev uint64) bool {
+	return c.tableValid &&
+		c.tableFilter == filter &&
+		c.tableCollapsedRev == collapsedRev &&
+		sameInspectorRecords(c.tableRows, rows)
+}
+
+func (c *inspectorRenderCache) setTable(rows []session.InspectorRecord, filter string, collapsedRev uint64, depths map[string]int, filtered []session.InspectorRecord, branches map[string]bool, shown []session.InspectorRecord, shownIndex map[string]int, filterLower string) {
+	c.tableValid = true
+	c.tableRows = cloneInspectorRecords(rows)
+	c.tableFilter = filter
+	c.tableCollapsedRev = collapsedRev
+	c.depths = depths
+	c.filtered = filtered
+	c.branches = branches
+	c.shown = shown
+	c.shownIndex = shownIndex
+	c.shownDisplay = make([]inspectorRowDisplay, len(shown))
+	c.filterLower = filterLower
 }

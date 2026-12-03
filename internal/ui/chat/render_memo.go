@@ -249,13 +249,12 @@ type chatProjectionKey struct {
 }
 
 type chatProjectionStore struct {
-	mu         sync.Mutex
-	key        chatProjectionKey
-	scanCursor int
-	source     []chatMessageSource
-	runs       []workflowProjectionSource
-	project    []session.Message
-	ready      bool
+	mu      sync.Mutex
+	key     chatProjectionKey
+	source  []chatMessageSource
+	runs    []workflowProjectionSource
+	project []session.Message
+	ready   bool
 	// revision is the last projection made for a store revision.
 	revision        chatRevisionProjection
 	streamingPrefix chatStreamingPrefixMemo
@@ -1133,7 +1132,7 @@ func projectChatMessageSources(snap session.ViewState) []session.Message {
 	n := len(snap.Messages)
 	runCount := len(snap.WorkflowRuns)
 	cp.mu.Lock()
-	if cp.ready && cp.key.count == n && cp.key.runs == runCount && cp.key.selected == snap.SelectedID && cp.key.total <= chatSourceByteLimit && sameMessageSourcesWindowed(cp.source, snap.Messages, &cp.scanCursor) && sameWorkflowSources(cp.runs, snap.WorkflowRuns) {
+	if cp.ready && cp.key.count == n && cp.key.runs == runCount && cp.key.selected == snap.SelectedID && cp.key.total <= chatSourceByteLimit && sameMessageSources(cp.source, snap.Messages) && sameWorkflowSources(cp.runs, snap.WorkflowRuns) {
 		out := cp.project
 		cp.mu.Unlock()
 		return out
@@ -1176,7 +1175,7 @@ func projectChatMessageSources(snap session.ViewState) []session.Message {
 	}
 	runs := ownWorkflowSources(snap.WorkflowRuns)
 	cp.mu.Lock()
-	cp.key, cp.scanCursor, cp.source, cp.runs, cp.project, cp.ready = key, 0, source, runs, out, true
+	cp.key, cp.source, cp.runs, cp.project, cp.ready = key, source, runs, out, true
 	cp.mu.Unlock()
 	return out
 }
@@ -1224,48 +1223,15 @@ func sameSingleMessageSource(previous *chatMessageSource, msg *session.Message) 
 	return sameProjectionTiming(previous.timing, msg.TrajectoryTime) && sameProjectionDelivery(previous.delivery, msg.TurnDelivery) && sameProjectionFiles(previous.files, msg.Files)
 }
 
-func sameMessageSourcesWindowed(source []chatMessageSource, messages []session.Message, cursor *int) bool {
-	n := len(messages)
-	if len(source) != n {
+func sameMessageSources(source []chatMessageSource, messages []session.Message) bool {
+	if len(source) != len(messages) {
 		return false
 	}
-	if n <= 64 {
-		for i := 0; i < n; i++ {
-			if !sameSingleMessageSource(&source[i], &messages[i]) {
-				return false
-			}
-		}
-		return true
-	}
-	for i := 0; i < 16; i++ {
+	for i := range messages {
 		if !sameSingleMessageSource(&source[i], &messages[i]) {
 			return false
 		}
 	}
-	for i := n - 16; i < n; i++ {
-		if !sameSingleMessageSource(&source[i], &messages[i]) {
-			return false
-		}
-	}
-	span := n - 32
-	for step := 1; step <= 16; step++ {
-		idx := 16 + span*step/17
-		if !sameSingleMessageSource(&source[idx], &messages[idx]) {
-			return false
-		}
-	}
-	start := *cursor
-	if start < 0 || start >= span {
-		start = 0
-	}
-	count := min(16, span)
-	for j := 0; j < count; j++ {
-		idx := 16 + (start+j)%span
-		if !sameSingleMessageSource(&source[idx], &messages[idx]) {
-			return false
-		}
-	}
-	*cursor = (start + count) % span
 	return true
 }
 

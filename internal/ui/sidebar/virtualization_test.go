@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	schedstore "whaleisle/internal/store/schedule"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 )
@@ -374,5 +375,112 @@ func BenchmarkSidebarWorkspaceGroupsViewport(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		tt.Frame()
+	}
+}
+
+func TestSidebarUnkeyedProjectionDetectsMiddleItemAndScheduleEdits(t *testing.T) {
+	const totalItems = 100
+	items := make([]session.Item, totalItems)
+	sids := make([]string, totalItems)
+	pinned := make([]string, totalItems)
+	schedRows := make([]schedstore.Entry, totalItems)
+	for i := 0; i < totalItems; i++ {
+		id := fmt.Sprintf("sess-%03d", i)
+		sids[i] = id
+		pinned[i] = id
+		items[i] = session.Item{SessionID: id, Title: fmt.Sprintf("Title %03d", i)}
+		schedRows[i] = schedstore.Entry{
+			ID:        fmt.Sprintf("job-%03d", i),
+			SessionID: id,
+			Origin:    "desktop",
+			Status:    "paused",
+			Title:     fmt.Sprintf("Job %03d", i),
+		}
+	}
+	workspaces := make([]session.WorkspaceRow, 40)
+	workspaces[0] = session.WorkspaceRow{
+		WorkspaceID: "ws-0",
+		Title:       "Workspace 0",
+		Path:        "/repo/ws-0",
+		SessionIDs:  sids,
+	}
+	for w := 1; w < len(workspaces); w++ {
+		workspaces[w] = session.WorkspaceRow{
+			WorkspaceID: fmt.Sprintf("ws-%d", w),
+			Title:       fmt.Sprintf("Workspace %d", w),
+			Path:        fmt.Sprintf("/repo/ws-%d", w),
+		}
+	}
+	schedView := schedstore.ViewState{
+		Origin:         "desktop",
+		ClientReady:    true,
+		CatalogSettled: true,
+		Rows:           schedRows,
+	}
+	m := Model{
+		ThemeID:         "deepseek.light",
+		ViewportW:       300,
+		ViewportH:       3600,
+		ConnectionReady: true,
+		Schedules:       schedView,
+		Snapshot: session.ViewState{
+			WorkspaceReady:   true,
+			SelectedID:       "sess-000",
+			Workspaces:       workspaces,
+			Items:            items,
+			PinnedSessionIDs: pinned,
+			WorkspaceLayout: session.WorkspaceLayoutState{
+				GroupBy:        "workspace",
+				HostGeneration: 1,
+			},
+		},
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		m.schedulesBySession = buildActiveScheduleMap(m.Schedules)
+		ui.Column(c.Key("host")).Fill().Children(func() {
+			workspaceRowsViewPtr(c, &m, m.Snapshot.Items, c.Theme().Text, c.Theme().TextMuted, c.Theme().Border)
+		})
+	}, 300, 3600)
+	tt.Frame()
+
+	if len(m.schedulesBySession) != 0 {
+		t.Fatalf("expected 0 active schedules initially, got %d", len(m.schedulesBySession))
+	}
+	if !tt.HasText("Title 047") {
+		t.Fatal("initial group projection missing Title 047")
+	}
+
+	// Mutate interior item and interior schedule row in place (>64 elements).
+	m.Snapshot.Items[47].Title = "Updated Middle Session"
+	m.Snapshot.Items[47].Running = true
+	m.Schedules.Rows[47].Status = "active"
+	tt.Frame()
+
+	if !tt.HasText("Updated Middle Session") {
+		t.Fatal("sidebar unkeyed projection missed interior item mutation")
+	}
+	if len(m.schedulesBySession["sess-047"]) != 1 {
+		t.Fatalf("schedule memo missed interior active status change: %+v", m.schedulesBySession)
+	}
+
+	// Mutate interior WorkspaceRow.SessionIDs (>64), Workspaces (>32), and PinnedSessionIDs (>64).
+	sigBefore := captureSidebarSnapshotSig(m.Snapshot, false)
+	m.Snapshot.Workspaces[0].SessionIDs[47] = "sess-048"
+	if sigBefore.matches(m.Snapshot) {
+		t.Fatal("sidebar snapshot sig missed interior SessionIDs change past 64 items")
+	}
+	m.Snapshot.Workspaces[0].SessionIDs[47] = "sess-047"
+
+	sigBefore = captureSidebarSnapshotSig(m.Snapshot, false)
+	m.Snapshot.Workspaces[20].Title = "Mutated Workspace 20"
+	if sigBefore.matches(m.Snapshot) {
+		t.Fatal("sidebar snapshot sig missed interior WorkspaceRow change past 32 workspaces")
+	}
+
+	sigBefore = captureSidebarSnapshotSig(m.Snapshot, false)
+	m.Snapshot.PinnedSessionIDs[47] = "sess-048"
+	if sigBefore.matches(m.Snapshot) {
+		t.Fatal("sidebar snapshot sig missed interior PinnedSessionIDs change past 64 IDs")
 	}
 }

@@ -209,24 +209,19 @@ func (p *SessionInspectorPaneState) setInspectorCollapsed(row session.InspectorR
 }
 
 func (p *SessionInspectorPaneState) cachedSourceProjection(source session.InspectorSnapshot) ([]session.InspectorRecord, map[string]inspectorObject) {
-	key := makeInspectorSourceCacheKey(source, &p.navigation)
-	if p.renderCache.sourceValid && p.renderCache.sourceKey == key {
+	if p.renderCache.matchesSource(source, &p.navigation) {
 		return p.renderCache.chatRows, p.renderCache.objects
 	}
+	origChat := source.Chat
 	chatRows := inspectorChatRows(source, &p.navigation)
 	source.Chat = chatRows
 	objects := inspectorNativeObjects(source, &p.navigation)
-	p.renderCache.sourceValid = true
-	p.renderCache.sourceKey = key
-	p.renderCache.chatRows = chatRows
-	p.renderCache.objects = objects
-	p.renderCache.tableValid = false
+	p.renderCache.setSource(source.Binding, source.SessionID, source.Records, origChat, &p.navigation, chatRows, objects)
 	return chatRows, objects
 }
 
 func (p *SessionInspectorPaneState) cachedTableProjection(rows []session.InspectorRecord) (map[string]int, []session.InspectorRecord, map[string]bool, []session.InspectorRecord) {
-	key := makeInspectorTableCacheKey(rows, p.Filter, p.collapsedRev)
-	if p.renderCache.tableValid && p.renderCache.tableKey == key {
+	if p.renderCache.matchesTable(rows, p.Filter, p.collapsedRev) {
 		return p.renderCache.depths, p.renderCache.filtered, p.renderCache.branches, p.renderCache.shown
 	}
 	depths, _ := inspectorDepths(rows)
@@ -237,15 +232,7 @@ func (p *SessionInspectorPaneState) cachedTableProjection(rows []session.Inspect
 	for i, row := range shown {
 		shownIndex[row.Key] = i
 	}
-	p.renderCache.tableValid = true
-	p.renderCache.tableKey = key
-	p.renderCache.depths = depths
-	p.renderCache.filtered = filtered
-	p.renderCache.branches = branches
-	p.renderCache.shown = shown
-	p.renderCache.shownIndex = shownIndex
-	p.renderCache.shownDisplay = make([]inspectorRowDisplay, len(shown))
-	p.renderCache.filterLower = strings.ToLower(inspectorFilterQuery(p.Filter))
+	p.renderCache.setTable(rows, p.Filter, p.collapsedRev, depths, filtered, branches, shown, shownIndex, strings.ToLower(inspectorFilterQuery(p.Filter)))
 	return depths, filtered, branches, shown
 }
 

@@ -3,7 +3,6 @@ package frame
 import (
 	"bytes"
 	"time"
-	"unsafe"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
@@ -14,11 +13,7 @@ const inspectorPulseDuration = 700 * time.Millisecond
 
 type inspectorPulseState struct {
 	arrivals         map[string]time.Time
-	arrivalsPtr      uintptr
-	arrivalsLen      int
-	arrivalsFirstKey string
-	arrivalsLastKey  string
-	arrivalsKeyHash  uint64
+	arrivalsKeys     []string
 	initialized      bool
 	revealKey        string
 	revealGeneration uint64
@@ -26,24 +21,16 @@ type inspectorPulseState struct {
 	mounted          map[string]*inspectorRowPulse
 }
 
-func inspectorPulseKeySig(rows []session.InspectorRecord) (uintptr, int, string, string, uint64) {
-	n := len(rows)
-	if n == 0 {
-		return 0, 0, "", "", 0
+func arrivalsKeysMatch(prev []string, rows []session.InspectorRecord) bool {
+	if len(prev) != len(rows) {
+		return false
 	}
-	ptr := uintptr(unsafe.Pointer(unsafe.SliceData(rows)))
-	first, last := rows[0].Key, rows[n-1].Key
-	h := frameHashU64(frameFNVOffset64, uint64(n))
-	if n <= 64 {
-		for i := range rows {
-			h = frameHashStr(h, rows[i].Key)
+	for i := range rows {
+		if prev[i] != rows[i].Key {
+			return false
 		}
-	} else {
-		h = frameHashU64(h, uint64(ptr))
-		h = frameHashStr(h, first)
-		h = frameHashStr(h, last)
 	}
-	return ptr, n, first, last, h
+	return true
 }
 
 func (s *inspectorPulseState) updateRows(rows []session.InspectorRecord, now time.Time) {
@@ -53,31 +40,31 @@ func (s *inspectorPulseState) updateRows(rows []session.InspectorRecord, now tim
 			delete(s.mounted, key)
 		}
 	}
-	ptr, n, first, last, kh := inspectorPulseKeySig(rows)
-	if s.arrivals != nil && s.arrivalsPtr == ptr && s.arrivalsLen == n &&
-		s.arrivalsFirstKey == first && s.arrivalsLastKey == last && s.arrivalsKeyHash == kh {
-		if n > 0 {
+	if s.arrivals != nil && arrivalsKeysMatch(s.arrivalsKeys, rows) {
+		if len(rows) > 0 {
 			s.initialized = true
 		}
 		return
 	}
+	n := len(rows)
 	next := make(map[string]time.Time, n)
+	keys := s.arrivalsKeys[:0]
+	if cap(keys) < n {
+		keys = make([]string, 0, n)
+	}
 	for _, row := range rows {
 		arrival, exists := s.arrivals[row.Key]
 		if !exists && s.initialized {
 			arrival = now
 		}
 		next[row.Key] = arrival
+		keys = append(keys, row.Key)
 	}
 	if n > 0 {
 		s.initialized = true
 	}
 	s.arrivals = next
-	s.arrivalsPtr = ptr
-	s.arrivalsLen = n
-	s.arrivalsFirstKey = first
-	s.arrivalsLastKey = last
-	s.arrivalsKeyHash = kh
+	s.arrivalsKeys = keys
 }
 
 type inspectorRowPulse struct {

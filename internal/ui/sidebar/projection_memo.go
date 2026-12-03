@@ -2,7 +2,6 @@ package sidebar
 
 import (
 	"slices"
-	"unsafe"
 
 	"whaleisle/internal/store/session"
 )
@@ -70,80 +69,35 @@ func (s sidebarItemSig) matches(it *session.Item) bool {
 	return !s.hasPresentation || s.presentation == *it.Presentation
 }
 
-const sidebarExactItemsLimit = 64
-const sidebarExactWorkspacesLimit = 32
-
 // sidebarItemsSig detects slice replacement and in-place item edits on
 // hand-assembled ViewStates without valid store projection keys.
 type sidebarItemsSig struct {
-	ptr    uintptr
 	length int
-	exact  bool
 	items  []sidebarItemSig
-	cursor int
 }
 
 func captureSidebarItemsSig(items []session.Item) sidebarItemsSig {
 	n := len(items)
 	sig := sidebarItemsSig{length: n}
 	if n == 0 {
-		sig.exact = true
 		return sig
 	}
-	sig.ptr = uintptr(unsafe.Pointer(unsafe.SliceData(items)))
 	sig.items = make([]sidebarItemSig, n)
 	for i := range items {
 		sig.items[i] = captureSidebarItemSig(&items[i])
 	}
-	sig.exact = n <= sidebarExactItemsLimit
 	return sig
 }
 
 func (s *sidebarItemsSig) matches(items []session.Item) bool {
-	n := len(items)
-	if s.length != n {
+	if s.length != len(items) {
 		return false
 	}
-	if n == 0 {
-		return true
-	}
-	if s.exact {
-		for i := range items {
-			if !s.items[i].matches(&items[i]) {
-				return false
-			}
-		}
-		return true
-	}
-	for i := 0; i < 2; i++ {
+	for i := range items {
 		if !s.items[i].matches(&items[i]) {
 			return false
 		}
 	}
-	for i := n - 2; i < n; i++ {
-		if !s.items[i].matches(&items[i]) {
-			return false
-		}
-	}
-	span := n - 4
-	for step := 1; step <= 2; step++ {
-		idx := 2 + span*step/3
-		if !s.items[idx].matches(&items[idx]) {
-			return false
-		}
-	}
-	start := s.cursor
-	if start < 0 || start >= span {
-		start = 0
-	}
-	count := min(2, span)
-	for j := 0; j < count; j++ {
-		idx := 2 + (start+j)%span
-		if !s.items[idx].matches(&items[idx]) {
-			return false
-		}
-	}
-	s.cursor = (start + count) % span
 	return true
 }
 
@@ -153,160 +107,69 @@ type sidebarWorkspaceSig struct {
 	path       string
 	createdAt  string
 	updatedAt  string
-	sessionsN  int
-	sessionsP  uintptr
-	firstID    string
-	lastID     string
 	sessionIDs []string
 }
 
 func captureSidebarWorkspaceSig(ws *session.WorkspaceRow) sidebarWorkspaceSig {
-	sig := sidebarWorkspaceSig{
-		id:        ws.WorkspaceID,
-		title:     ws.Title,
-		path:      ws.Path,
-		createdAt: ws.CreatedAt,
-		updatedAt: ws.UpdatedAt,
-		sessionsN: len(ws.SessionIDs),
+	return sidebarWorkspaceSig{
+		id:         ws.WorkspaceID,
+		title:      ws.Title,
+		path:       ws.Path,
+		createdAt:  ws.CreatedAt,
+		updatedAt:  ws.UpdatedAt,
+		sessionIDs: slices.Clone(ws.SessionIDs),
 	}
-	if len(ws.SessionIDs) > 0 {
-		sig.sessionsP = uintptr(unsafe.Pointer(unsafe.SliceData(ws.SessionIDs)))
-		sig.firstID = ws.SessionIDs[0]
-		sig.lastID = ws.SessionIDs[len(ws.SessionIDs)-1]
-		if len(ws.SessionIDs) <= 64 {
-			sig.sessionIDs = slices.Clone(ws.SessionIDs)
-		}
-	}
-	return sig
 }
 
 func (s sidebarWorkspaceSig) matches(ws *session.WorkspaceRow) bool {
-	if s.id != ws.WorkspaceID ||
-		s.title != ws.Title ||
-		s.path != ws.Path ||
-		s.createdAt != ws.CreatedAt ||
-		s.updatedAt != ws.UpdatedAt ||
-		s.sessionsN != len(ws.SessionIDs) {
-		return false
-	}
-	if s.sessionsN == 0 {
-		return true
-	}
-	if s.sessionIDs != nil {
-		return slices.Equal(s.sessionIDs, ws.SessionIDs)
-	}
-	return s.firstID == ws.SessionIDs[0] &&
-		s.lastID == ws.SessionIDs[len(ws.SessionIDs)-1] &&
-		s.sessionsP == uintptr(unsafe.Pointer(unsafe.SliceData(ws.SessionIDs)))
+	return s.id == ws.WorkspaceID &&
+		s.title == ws.Title &&
+		s.path == ws.Path &&
+		s.createdAt == ws.CreatedAt &&
+		s.updatedAt == ws.UpdatedAt &&
+		slices.Equal(s.sessionIDs, ws.SessionIDs)
 }
 
 type sidebarWorkspacesSig struct {
 	length int
-	exact  bool
 	rows   []sidebarWorkspaceSig
-	cursor int
 }
 
 func captureSidebarWorkspacesSig(workspaces []session.WorkspaceRow) sidebarWorkspacesSig {
 	n := len(workspaces)
 	sig := sidebarWorkspacesSig{length: n}
 	if n == 0 {
-		sig.exact = true
 		return sig
 	}
 	sig.rows = make([]sidebarWorkspaceSig, n)
 	for i := range workspaces {
 		sig.rows[i] = captureSidebarWorkspaceSig(&workspaces[i])
 	}
-	sig.exact = n <= sidebarExactWorkspacesLimit
 	return sig
 }
 
 func (s *sidebarWorkspacesSig) matches(workspaces []session.WorkspaceRow) bool {
-	n := len(workspaces)
-	if s.length != n {
+	if s.length != len(workspaces) {
 		return false
 	}
-	if n == 0 {
-		return true
-	}
-	if s.exact {
-		for i := range workspaces {
-			if !s.rows[i].matches(&workspaces[i]) {
-				return false
-			}
-		}
-		return true
-	}
-	for i := 0; i < 2; i++ {
+	for i := range workspaces {
 		if !s.rows[i].matches(&workspaces[i]) {
 			return false
 		}
 	}
-	for i := n - 2; i < n; i++ {
-		if !s.rows[i].matches(&workspaces[i]) {
-			return false
-		}
-	}
-	span := n - 4
-	for step := 1; step <= 2; step++ {
-		idx := 2 + span*step/3
-		if !s.rows[idx].matches(&workspaces[idx]) {
-			return false
-		}
-	}
-	start := s.cursor
-	if start < 0 || start >= span {
-		start = 0
-	}
-	count := min(2, span)
-	for j := 0; j < count; j++ {
-		idx := 2 + (start+j)%span
-		if !s.rows[idx].matches(&workspaces[idx]) {
-			return false
-		}
-	}
-	s.cursor = (start + count) % span
 	return true
 }
 
 type sidebarStringListSig struct {
-	length  int
-	ptr     uintptr
-	exact   []string
-	firstID string
-	lastID  string
+	values []string
 }
 
 func captureSidebarStringListSig(values []string) sidebarStringListSig {
-	n := len(values)
-	sig := sidebarStringListSig{length: n}
-	if n == 0 {
-		return sig
-	}
-	sig.ptr = uintptr(unsafe.Pointer(unsafe.SliceData(values)))
-	sig.firstID = values[0]
-	sig.lastID = values[n-1]
-	if n <= sidebarExactItemsLimit {
-		sig.exact = slices.Clone(values)
-	}
-	return sig
+	return sidebarStringListSig{values: slices.Clone(values)}
 }
 
 func (s sidebarStringListSig) matches(values []string) bool {
-	n := len(values)
-	if s.length != n {
-		return false
-	}
-	if n == 0 {
-		return true
-	}
-	if s.exact != nil {
-		return slices.Equal(s.exact, values)
-	}
-	return s.firstID == values[0] &&
-		s.lastID == values[n-1] &&
-		s.ptr == uintptr(unsafe.Pointer(unsafe.SliceData(values)))
+	return slices.Equal(s.values, values)
 }
 
 func cloneBoolMap(src map[string]bool) map[string]bool {

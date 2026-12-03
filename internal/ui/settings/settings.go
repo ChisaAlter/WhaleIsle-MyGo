@@ -635,6 +635,48 @@ func wallpaperPrefsMemo(k *memoKey, p wallpapers.Preferences) {
 	}
 }
 
+func themeFontPrefMemo(k *memoKey, f theme.FontPreference) {
+	k.s(f.Family).f(float64(f.Size))
+}
+
+func themeSeedMemo(k *memoKey, s theme.Seed) {
+	k.s(s.Background, s.Foreground, s.Accent).u(uint64(len(s.Overrides)))
+	if s.Contrast != nil {
+		k.b(true).f(*s.Contrast)
+	} else {
+		k.b(false)
+	}
+	var ovXor uint64
+	for key, val := range s.Overrides {
+		ovXor ^= newMemoKey(7).s(key, val).sum()
+	}
+	k.u(ovXor)
+}
+
+func themePrefsMemo(k *memoKey, p theme.Preferences) {
+	k.s(p.Light, p.Dark).u(uint64(len(p.Custom)))
+	themeFontPrefMemo(k, p.Interface)
+	themeFontPrefMemo(k, p.Chat)
+	themeFontPrefMemo(k, p.Code)
+	themeFontPrefMemo(k, p.Composer)
+	themeFontPrefMemo(k, p.Terminal)
+	for _, f := range p.Custom {
+		k.s(f.ID, f.Name, f.Skin, f.Wallpaper)
+		themeSeedMemo(k, f.Light)
+		themeSeedMemo(k, f.Dark)
+	}
+}
+
+func themeEditorMemo(k *memoKey, e *theme.Editor) {
+	if e == nil {
+		k.b(false)
+		return
+	}
+	k.b(true, e.OnSave != nil, e.OnImport != nil).s(e.Status, e.StatusDetail, e.Selected)
+	themePrefsMemo(k, e.Draft)
+	themePrefsMemo(k, e.Saved)
+}
+
 // formPaneMemoKey returns a complete content-addressed memo version for
 // settings sections whose full view state is enumerable. Sections backed by
 // arbitrary callbacks, live meters, or async background state return ok=false.
@@ -687,18 +729,16 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 			k.b(false)
 		}
 		dataLocationMemo(k, d.DataLocation)
-		if d.Preferences != nil {
-			e := d.Preferences
-			k.b(true, e.OnSave != nil).s(e.Status, e.StatusDetail, e.Saved.Interface.Family, e.Saved.Code.Family, e.Saved.Terminal.Family).
-				f(float64(e.Draft.Chat.Size)).f(float64(e.Draft.Code.Size)).f(float64(e.Draft.Terminal.Size))
-		} else {
-			k.b(false)
-		}
+		themeEditorMemo(k, d.Preferences)
+		localeFailure := ui.Local(c.Root(), "desktop-locale-failure", func() settingsRefusal { return settingsRefusal{} })
 		accountSignIn := m.Account != nil && !usagestore.AccountStatusSignedIn(m.Account.Status) && (m.OnSignIn != nil || m.OnSelectAccount != nil)
 		k.b(accountSignIn, m.OnSignIn != nil, m.OnSelectAccount != nil, m.OnSelectDesktop != nil,
 			m.OnSelectNamespace != nil, m.Credentials != nil && m.OnSelectCredentials != nil,
-			m.About == nil && hasDesktopDiagnostics(d), m.Store != nil, m.FilterPtr != nil).
-			s(snap.SelectedNS).u(uint64(len(snap.Namespaces)))
+			m.About == nil && hasDesktopDiagnostics(d), m.Store != nil, m.FilterPtr != nil, localeFailure.failed()).
+			s(snap.SelectedNS, localeFailure.sentence, localeFailure.detail).u(uint64(len(snap.Namespaces)))
+		for _, ns := range snap.Namespaces {
+			k.s(ns.NS)
+		}
 		return k.sum(), true
 
 	case active == SectionAppearance && m.Appearance != nil:
@@ -708,12 +748,13 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 		}
 		if a.Background != nil {
 			g := a.Background
+			pending := g.Pending != nil && g.Pending()
 			if g.galleryOpen || g.sourcesOpen || g.sourceEditOpen || g.cropOpen || g.Busy || g.filterKey != "" || g.Status != "" || g.previewPending || g.failure != "" {
 				return 0, false
 			}
 			prefs := g.currentPreferences()
 			wallpaperPrefsMemo(k, prefs)
-			k.b(true, g.LowPowerGPU, g.Save != nil, g.Apply != nil, g.Run != nil).
+			k.b(true, g.LowPowerGPU, g.Save != nil, g.Apply != nil, g.Run != nil, pending).
 				s(g.explicitWallpaper()).u(uint64(len(g.Items))).u(uint64(len(g.Thumbs)))
 		} else {
 			k.b(false)
@@ -736,19 +777,7 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 		} else {
 			k.b(false)
 		}
-		if a.Preferences != nil {
-			e := a.Preferences
-			k.b(true, e.OnSave != nil, e.OnImport != nil).
-				s(e.Status, e.StatusDetail, e.Draft.Light, e.Draft.Dark, e.Saved.Light, e.Saved.Dark,
-					e.Draft.Interface.Family, e.Draft.Code.Family, e.Draft.Composer.Family, e.Draft.Terminal.Family).
-				f(float64(e.Draft.Interface.Size)).f(float64(e.Draft.Code.Size)).
-				u(uint64(len(e.Draft.Custom))).u(uint64(len(e.Saved.Custom)))
-			for _, f := range e.Draft.Custom {
-				k.s(f.ID, f.Name, f.Light.Background, f.Light.Foreground, f.Light.Accent, f.Dark.Background, f.Dark.Foreground, f.Dark.Accent)
-			}
-		} else {
-			k.b(false)
-		}
+		themeEditorMemo(k, a.Preferences)
 		return k.sum(), true
 
 	case active == SectionPlugins && m.Plugins != nil && len(m.Plugins.Tabs) == 0:
