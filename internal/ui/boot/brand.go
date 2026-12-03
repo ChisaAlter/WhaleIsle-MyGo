@@ -94,22 +94,23 @@ func wordmark(c *ui.Context, text string, size, line float32, base ui.Color) {
 	}
 	mark := ui.Box(c).Key("boot-wordmark").Width(w).Height(line).Shrink(0)
 	mark.Label(text)
-	sweep := float32(-1)
-	if !c.Preferences().ReduceMotion {
-		// Outside its window brand-sheen keeps the highlight off the letters.
-		c.After(motionWait(c.Now()))
-		if phase := loopPhase(c.Now(), brandSheenPeriod); phase >= .22 && phase <= .55 {
-			sweep = (phase - .22) / .33
-		}
-	}
+	reduced := c.Preferences().ReduceMotion
 	shine := span
 	shine.Color = brandShine
 	mark.Draw(func(p *ui.Painter, r ui.Rect) {
 		y := r.Y + (r.H-h)/2
 		p.RichText(r.X, y, 0, span)
-		if sweep < 0 {
+		if reduced {
 			return
 		}
+		// Paint-only sheen keeps the full boot view tree from rebuilding at 20 Hz.
+		now := p.Now()
+		p.After(motionWait(now))
+		phase := loopPhase(now, brandSheenPeriod)
+		if phase < .22 || phase > .55 {
+			return
+		}
+		sweep := (phase - .22) / .33
 		band := max(r.W*.45, 28)
 		x := r.X + r.W + band - (r.W+2*band)*sweep
 		p.Clip(ui.Rect{X: x, Y: r.Y, W: band, H: r.H}, 0, func() {
@@ -123,22 +124,24 @@ func wordmark(c *ui.Context, text string, size, line float32, base ui.Color) {
 // It replaces the spinner the page used to turn at the head of the status line.
 func statusDots(c *ui.Context, color ui.Color) {
 	row := ui.Row(c).Key("boot-status-dots").Gap(design.Sp(1)).AlignItems(ui.Center).Shrink(0).Role(ui.RoleNone)
-	now := motionNow(c.Now())
 	reduced := c.Preferences().ReduceMotion
-	if !reduced {
-		c.After(motionWait(c.Now()))
-	}
 	row.Children(func() {
 		for i := 0; i < 3; i++ {
+			idx := i
 			dot := ui.Box(c).Size(4, 4).Radius(design.RadiusXS).Shrink(0)
-			alpha := float32(.22)
-			if !reduced {
-				// The paced frame request rebuilds the view, so the phase alone
-				// decides each dot's opacity.
-				phase := float32(now.UnixMilli()%1300)/1300 + float32(i)*.2/1.3
-				alpha = dotBlink(phase - float32(int(phase)))
-			}
-			dot.Background(color.Alpha(alpha))
+			dot.Draw(func(p *ui.Painter, r ui.Rect) {
+				alpha := float32(.22)
+				if !reduced {
+					rawNow := p.Now()
+					if idx == 0 {
+						p.After(motionWait(rawNow))
+					}
+					now := motionNow(rawNow)
+					phase := float32(now.UnixMilli()%1300)/1300 + float32(idx)*.2/1.3
+					alpha = dotBlink(phase - float32(int(phase)))
+				}
+				p.Fill(r, color.Alpha(alpha), design.RadiusXS)
+			})
 		}
 	})
 }
