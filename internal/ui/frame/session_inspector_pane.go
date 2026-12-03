@@ -7,7 +7,6 @@ import (
 	"whaleisle/internal/state"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chat"
-	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
@@ -49,17 +48,6 @@ type SessionInspectorPaneState struct {
 func copySessionInspectorPane(to, from *WorkspacePane) {
 	if to.Kind == "session-inspector-log" && from.Inspector != nil {
 		to.Inspector = &SessionInspectorPaneState{Mode: from.Inspector.Mode, Filter: from.Inspector.Filter}
-	}
-}
-func sessionInspectorGuide(c *ui.Context, m Model) {
-	if m.DisableDeveloperTools {
-		return
-	}
-	if coss.Button(c, paneLabel("会话日志 · 检查当前会话原始事件", "Session Log · Inspect this session's raw events"), coss.ButtonOptions{
-		Variant: coss.ButtonOutline,
-		Size:    coss.ButtonSM,
-	}).Clicked() && m.RightPaneTab != nil {
-		*m.RightPaneTab = "session-inspector-log"
 	}
 }
 
@@ -245,13 +233,32 @@ func (p *SessionInspectorPaneState) cachedTableProjection(rows []session.Inspect
 	filtered := inspectorTypeRows(rows, p.Filter)
 	_, branches := inspectorDepths(filtered)
 	shown := inspectorDisclosedRows(filtered, p.collapsed)
+	shownIndex := make(map[string]int, len(shown))
+	for i, row := range shown {
+		shownIndex[row.Key] = i
+	}
 	p.renderCache.tableValid = true
 	p.renderCache.tableKey = key
 	p.renderCache.depths = depths
 	p.renderCache.filtered = filtered
 	p.renderCache.branches = branches
 	p.renderCache.shown = shown
+	p.renderCache.shownIndex = shownIndex
+	p.renderCache.shownDisplay = make([]inspectorRowDisplay, len(shown))
+	p.renderCache.filterLower = strings.ToLower(inspectorFilterQuery(p.Filter))
 	return depths, filtered, branches, shown
+}
+
+func (p *SessionInspectorPaneState) rowDisplayAt(index int, row session.InspectorRecord) inspectorRowDisplay {
+	if p.renderCache.tableValid && index >= 0 && index < len(p.renderCache.shownDisplay) &&
+		p.renderCache.shown[index].Key == row.Key {
+		d := &p.renderCache.shownDisplay[index]
+		if !d.ready {
+			*d = computeInspectorRowDisplay(row)
+		}
+		return *d
+	}
+	return computeInspectorRowDisplay(row)
 }
 
 func inspectorDisclosedRows(rows []session.InspectorRecord, folded map[string]inspectorDisclosure) []session.InspectorRecord {

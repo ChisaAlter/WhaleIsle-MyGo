@@ -157,22 +157,42 @@ func inspectorStickyIndexes(rows []session.InspectorRecord, branches map[string]
 	for i, row := range rows {
 		byKey[row.Key] = i
 	}
-	ancestors := func(index int) []int {
+	return inspectorStickyIndexesWithIndex(rows, byKey, branches, offset)
+}
+
+func inspectorStickyIndexesWithIndex(rows []session.InspectorRecord, byKey map[string]int, branches map[string]bool, offset float32) []int {
+	if len(rows) == 0 {
+		return nil
+	}
+	first := max(0, int(math.Floor(float64(offset/inspectorRowHeight))))
+	firstRow := rows[min(len(rows)-1, first)]
+	if firstRow.Parent == "" && !branches[firstRow.Key] {
+		return nil
+	}
+	ancestors := func(index int, buf *[32]int) []int {
 		if index < 0 || index >= len(rows) {
 			return nil
 		}
-		var out []int
+		out := buf[:0]
 		row := rows[index]
 		if branches[row.Key] {
 			out = append(out, index)
 		}
-		seen := map[string]bool{row.Key: true}
-		for row.Parent != "" && !seen[row.Parent] {
+		for row.Parent != "" {
 			at, ok := byKey[row.Parent]
 			if !ok {
 				break
 			}
-			seen[row.Parent] = true
+			seen := false
+			for _, prev := range out {
+				if prev == at {
+					seen = true
+					break
+				}
+			}
+			if seen {
+				break
+			}
 			out = append(out, at)
 			row = rows[at]
 		}
@@ -182,9 +202,9 @@ func inspectorStickyIndexes(rows []session.InspectorRecord, branches map[string]
 		return out
 	}
 	var pinned []int
-	first := max(0, int(math.Floor(float64(offset/inspectorRowHeight))))
+	var buf [32]int
 	for len(pinned) < len(rows) {
-		next := ancestors(min(len(rows)-1, first+len(pinned)))
+		next := ancestors(min(len(rows)-1, first+len(pinned)), &buf)
 		if len(next) <= len(pinned) {
 			break
 		}
@@ -220,7 +240,7 @@ func inspectorTable(c *ui.Context, p *SessionInspectorPaneState, rows []session.
 				p.scroll.viewportTop = bounds.Y
 				layout := p.prepareInspectorLayout(shown, branches, bounds.H)
 				host.DrawOver(func(_ *ui.Painter, r ui.Rect) { p.commitInspectorViewport(r.Y) })
-				pinned := inspectorStickyIndexes(shown, branches, p.tableY.Y)
+				pinned := inspectorStickyIndexesWithIndex(shown, p.renderCache.shownIndex, branches, p.tableY.Y)
 				isPinned := func(i int) bool {
 					for _, index := range pinned {
 						if i == index {
@@ -229,12 +249,13 @@ func inspectorTable(c *ui.Context, p *SessionInspectorPaneState, rows []session.
 					}
 					return false
 				}
+				filterLower := p.renderCache.filterLower
 				p.list.Key = func(i int) any { return shown[i].Key }
 				p.list.Label = func(i int) string {
 					if isPinned(i) {
 						return ""
 					}
-					return inspectorRecordIdentity(shown[i]) + " · " + shown[i].Type
+					return p.rowDisplayAt(i, shown[i]).rowLabel
 				}
 				ui.List(c.Key("inspector-log-rows"), &p.list, len(shown), func(i int) {
 					if isPinned(i) {
@@ -244,7 +265,8 @@ func inspectorTable(c *ui.Context, p *SessionInspectorPaneState, rows []session.
 						return
 					}
 					row := shown[i]
-					inspectorTableRow(c.Key("inspector-row:"+row.Key), p, row, depths[row.Key], branches[row.Key], false, width, colors)
+					d := p.rowDisplayAt(i, row)
+					inspectorTableRowWithDisplay(c.Key("inspector-row:"+row.Key), p, row, d, filterLower, depths[row.Key], branches[row.Key], false, width, colors)
 				}).TrackScroll(&p.tableY).Fill().Padding(0, 0, layout.bottomPadding, 0).Children(func() {
 					if len(shown) == 0 {
 						ui.Text(c, paneLabel("暂无记录", "No records")).Padding(design.Sp(3)).FontSize(11).TextColor(t.MutedForeground)
@@ -255,7 +277,8 @@ func inspectorTable(c *ui.Context, p *SessionInspectorPaneState, rows []session.
 						ui.Column(c.Key("inspector-sticky-ancestors")).Absolute().Left(0).Right(0).Top(0).Children(func() {
 							for _, index := range pinned {
 								row := shown[index]
-								inspectorTableRow(c.Key("inspector-pinned:"+row.Key), p, row, depths[row.Key], branches[row.Key], true, width, colors)
+								d := p.rowDisplayAt(index, row)
+								inspectorTableRowWithDisplay(c.Key("inspector-pinned:"+row.Key), p, row, d, filterLower, depths[row.Key], branches[row.Key], true, width, colors)
 							}
 						})
 					}
@@ -290,10 +313,31 @@ func inspectorTableHeader(c *ui.Context, p *SessionInspectorPaneState, rows []se
 	})
 }
 
+func computeInspectorRowDisplay(row session.InspectorRecord) inspectorRowDisplay {
+	identity := inspectorRecordIdentity(row)
+	timeText := ""
+	if row.Time != 0 || inspectorHasTime(row.Raw) {
+		timeText = time.UnixMilli(int64(row.Time)).UTC().Format("15:04:05.000")
+	}
+	return inspectorRowDisplay{
+		ready:     true,
+		identity:  identity,
+		location:  inspectorRecordLocation(row),
+		timeText:  timeText,
+		preview:   inspectorPreview(row.Raw),
+		lowerType: strings.ToLower(row.Type),
+		rowLabel:  identity + " · " + row.Type,
+	}
+}
+
 func inspectorTableRow(c *ui.Context, p *SessionInspectorPaneState, row session.InspectorRecord, depth int, branch, sticky bool, width float32, colors theme.Colors) {
+	inspectorTableRowWithDisplay(c, p, row, computeInspectorRowDisplay(row), strings.ToLower(inspectorFilterQuery(p.Filter)), depth, branch, sticky, width, colors)
+}
+
+func inspectorTableRowWithDisplay(c *ui.Context, p *SessionInspectorPaneState, row session.InspectorRecord, d inspectorRowDisplay, filterLower string, depth int, branch, sticky bool, width float32, colors theme.Colors) {
 	t := tk(c)
 	ink := t.Foreground
-	context := inspectorFilterQuery(p.Filter) != "" && !strings.Contains(strings.ToLower(row.Type), strings.ToLower(inspectorFilterQuery(p.Filter)))
+	context := filterLower != "" && !strings.Contains(d.lowerType, filterLower)
 	if context {
 		ink = t.MutedForeground
 	}
@@ -317,7 +361,7 @@ func inspectorTableRow(c *ui.Context, p *SessionInspectorPaneState, row session.
 		selectRow()
 	}
 	container.Children(func() {
-		identity := inspectorRecordIdentity(row)
+		identity := d.identity
 		inspectorCell(c, 64).Children(func() { inspectorText(c, identity).TextColor(t.MutedForeground).Tooltip(identity).Focusable() })
 		inspectorCell(c, 190).Padding(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(2)+float32(depth)*design.Sp(5)).Children(func() {
 			if branch {
@@ -339,14 +383,10 @@ func inspectorTableRow(c *ui.Context, p *SessionInspectorPaneState, row session.
 				selectRow()
 			}
 		})
-		inspectorCell(c, 65).Children(func() { inspectorText(c, inspectorRecordLocation(row)).TextColor(t.Foreground) })
+		inspectorCell(c, 65).Children(func() { inspectorText(c, d.location).TextColor(t.Foreground) })
 		if p.Mode != "chat-node" {
 			inspectorCell(c, 100).Children(func() {
-				text := ""
-				if row.Time != 0 || inspectorHasTime(row.Raw) {
-					text = time.UnixMilli(int64(row.Time)).UTC().Format("15:04:05.000")
-				}
-				inspectorText(c, text).TextColor(t.Foreground)
+				inspectorText(c, d.timeText).TextColor(t.Foreground)
 			})
 		}
 		dataWidth := width - 319
@@ -354,7 +394,7 @@ func inspectorTableRow(c *ui.Context, p *SessionInspectorPaneState, row session.
 			dataWidth -= 100
 		}
 		inspectorCell(c, dataWidth).Children(func() {
-			preview := inspectorPreview(row.Raw)
+			preview := d.preview
 			if inspectorRowCollapsed(row, p.collapsed) && row.CollapsedSummary != "" {
 				preview = row.CollapsedSummary
 			}

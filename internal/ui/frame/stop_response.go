@@ -7,21 +7,21 @@ import (
 	"whaleisle/internal/ui/composer"
 )
 
-func cancelCapturedResponseStore(store *session.Store, snap session.ViewState) {
+func cancelCapturedResponseKeys(store *session.Store, selectedID string, hostGen, stopGen uint64, stopTurnSeq float64) {
 	if store == nil {
 		return
 	}
 	live := store.Published().Value
 	// Bind both keyboard regions and the button to their captured session. A
 	// replacement turn, follow or Host must not inherit the previous gesture.
-	if live.SelectedID != snap.SelectedID || live.ComposerHostGeneration != snap.ComposerHostGeneration || live.StopGeneration != snap.StopGeneration || live.StopTurnSeq != snap.StopTurnSeq {
+	if live.SelectedID != selectedID || live.ComposerHostGeneration != hostGen || live.StopGeneration != stopGen || live.StopTurnSeq != stopTurnSeq {
 		return
 	}
-	store.CancelSession(context.Background(), snap.SelectedID)
+	store.CancelSession(context.Background(), selectedID)
 }
 
-func cancelCapturedResponse(m Model, snap session.ViewState) {
-	cancelCapturedResponseStore(m.Store, snap)
+func cancelCapturedResponseStore(store *session.Store, snap session.ViewState) {
+	cancelCapturedResponseKeys(store, snap.SelectedID, snap.ComposerHostGeneration, snap.StopGeneration, snap.StopTurnSeq)
 }
 
 func bindChatStopRegion(area ui.Element, m *Model, snap session.ViewState) {
@@ -35,9 +35,15 @@ func bindChatStopRegion(area ui.Element, m *Model, snap session.ViewState) {
 	store := m.Store
 	interactions := m.Interactions
 	selectedID := snap.SelectedID
-	composer.BindStopRegion(area, client, composer.Model{Snapshot: snap, StopBlocked: hasPendingStopInteraction(interactions, selectedID), OnStop: func() {
-		if !hasPendingStopInteraction(interactions, selectedID) {
-			cancelCapturedResponseStore(store, snap)
+	stopBlocked := hasPendingStopInteraction(interactions, selectedID)
+	var onStop func()
+	if snap.StopSequenceMS >= 1 && snap.ClientReady && selectedID != "" && snap.StopTurnSeq > 0 && !stopBlocked {
+		hostGen, stopGen, stopTurnSeq := snap.ComposerHostGeneration, snap.StopGeneration, snap.StopTurnSeq
+		onStop = func() {
+			if !hasPendingStopInteraction(interactions, selectedID) {
+				cancelCapturedResponseKeys(store, selectedID, hostGen, stopGen, stopTurnSeq)
+			}
 		}
-	}}, true)
+	}
+	composer.BindStopRegion(area, client, composer.Model{Snapshot: snap, StopBlocked: stopBlocked, OnStop: onStop}, true)
 }

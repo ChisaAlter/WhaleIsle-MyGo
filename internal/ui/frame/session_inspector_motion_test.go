@@ -37,7 +37,7 @@ func TestInspectorPulseHistoricalBaselineAndArrivalsFollowSource(t *testing.T) {
 func TestInspectorRowPulseModeCancellationAndRepeatReveal(t *testing.T) {
 	now := time.Unix(6000, 0)
 	row := session.InspectorRecord{Key: "r", Type: "text"}
-	state := inspectorRowPulse{record: inspectorPulseValue(row)}
+	state := newInspectorRowPulse(row)
 	state.update(row, true, false, false, 0, now)
 	if !state.started.IsZero() {
 		t.Fatal("Raw Log arrival flashed")
