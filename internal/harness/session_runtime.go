@@ -100,12 +100,18 @@ func stagedSessionRuntimeStamps(vendorDir string) ([7]fileStamp, bool) {
 }
 
 type verifiedNodeEntry struct {
-	manifest fileStamp
-	node     fileStamp
+	manifest    fileStamp
+	manifestRaw string
+	node        fileStamp
+}
+
+type verifiedStagedRuntimeEntry struct {
+	stamps      [7]fileStamp
+	manifestRaw string
 }
 
 var (
-	verifiedStagedRuntimeCache sync.Map // string(clean vendorDir) -> [7]fileStamp
+	verifiedStagedRuntimeCache sync.Map // string(clean vendorDir) -> verifiedStagedRuntimeEntry
 	verifiedRuntimeNodeCache   sync.Map // string(clean vendorDir + "\x00" + clean node) -> verifiedNodeEntry
 )
 
@@ -129,8 +135,10 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 	if useProcessCache {
 		if beforeStamps, hasBefore = stagedSessionRuntimeStamps(cleanVendor); hasBefore {
 			if cached, ok := verifiedStagedRuntimeCache.Load(cleanVendor); ok {
-				if prior, ok := cached.([7]fileStamp); ok && prior == beforeStamps {
-					return nil
+				if prior, ok := cached.(verifiedStagedRuntimeEntry); ok && prior.stamps == beforeStamps {
+					if manifestNow, readErr := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName)); readErr == nil && string(manifestNow) == prior.manifestRaw {
+						return nil
+					}
 				}
 			}
 		}
@@ -208,7 +216,10 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 	}
 	if useProcessCache && hasBefore {
 		if afterStamps, hasAfter := stagedSessionRuntimeStamps(cleanVendor); hasAfter && afterStamps == beforeStamps {
-			verifiedStagedRuntimeCache.Store(cleanVendor, beforeStamps)
+			verifiedStagedRuntimeCache.Store(cleanVendor, verifiedStagedRuntimeEntry{
+				stamps:      beforeStamps,
+				manifestRaw: string(data),
+			})
 		}
 	}
 	return nil
@@ -229,7 +240,9 @@ func validateSessionRuntimeNode(vendorDir, node string) error {
 	if hasManifest && hasNode {
 		if cached, ok := verifiedRuntimeNodeCache.Load(cacheKey); ok {
 			if prior, ok := cached.(verifiedNodeEntry); ok && prior.manifest == manifestStamp && prior.node == nodeStamp {
-				return nil
+				if manifestNow, readErr := os.ReadFile(manifestPath); readErr == nil && string(manifestNow) == prior.manifestRaw {
+					return nil
+				}
 			}
 		}
 	}
@@ -261,7 +274,11 @@ func validateSessionRuntimeNode(vendorDir, node string) error {
 		afterManifest, okM := statFileStamp(manifestPath)
 		afterNode, okN := statFileStamp(node)
 		if okM && okN && afterManifest == manifestStamp && afterNode == nodeStamp {
-			verifiedRuntimeNodeCache.Store(cacheKey, verifiedNodeEntry{manifest: manifestStamp, node: nodeStamp})
+			verifiedRuntimeNodeCache.Store(cacheKey, verifiedNodeEntry{
+				manifest:    manifestStamp,
+				manifestRaw: string(data),
+				node:        nodeStamp,
+			})
 		}
 	}
 	return nil

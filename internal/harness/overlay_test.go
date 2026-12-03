@@ -345,3 +345,39 @@ func TestParseCordisInsertIDsIgnoresCommentsAndNestedIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestBaseBundleDeclaredIDsDetectsEqualLengthMtimeRewrite(t *testing.T) {
+	harnessRoot := t.TempDir()
+	baseDir := filepath.Join(harnessRoot, "packages", "bundle", "base")
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	patchPath := filepath.Join(baseDir, "cordis.patch.yml")
+	orig := "- insert:\n    - id: dsh-acp-orig01\n"
+	rewritten := "- insert:\n    - id: dsh-acp-agents\n"
+	if len(orig) != len(rewritten) {
+		t.Fatalf("lengths differ: %d vs %d", len(orig), len(rewritten))
+	}
+	if err := os.WriteFile(patchPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(patchPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := PrepareOptions{HarnessRoot: harnessRoot}
+	first := baseBundleDeclaredIDs(opts)
+	if !first["dsh-acp-orig01"] || first["dsh-acp-agents"] {
+		t.Fatalf("unexpected initial insert IDs: %+v", first)
+	}
+	if err := os.WriteFile(patchPath, []byte(rewritten), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(patchPath, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	second := baseBundleDeclaredIDs(opts)
+	if !second["dsh-acp-agents"] || second["dsh-acp-orig01"] {
+		t.Fatalf("stale insert IDs returned after equal-length same-mtime rewrite: %+v", second)
+	}
+}
