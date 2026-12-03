@@ -42,6 +42,7 @@ Var wiRegistryTouched
 Var wiHadDesktopLink
 Var wiHadMenuLink
 !include "runtime-links.nsh"
+!include "process-quiesce.nsh"
 
 !macro WI_CheckExtract
   ${If} ${Errors}
@@ -77,20 +78,13 @@ Var wiHadMenuLink
 ; Relative paths may name only installer-owned payload roots. Reject traversal
 ; and every linked ancestor before touching an existing installation file.
 !macro WI_DefineOwnershipFunctions Prefix
+!insertmacro WI_DefineCanonicalPathFunctions "${Prefix}"
+
 Function ${Prefix}wiCheckRoot
   Push $R0
   Push $R1
   Push $R2
-  StrCpy $R0 $wiRoot 8
-  ${If} $R0 == "\\?\UNC\"
-    StrCpy $wiRoot $wiRoot "" 8
-    StrCpy $wiRoot "\\$wiRoot"
-  ${Else}
-    StrCpy $R0 $wiRoot 4
-    ${If} $R0 == "\\?\"
-      StrCpy $wiRoot $wiRoot "" 4
-    ${EndIf}
-  ${EndIf}
+  !insertmacro WI_StripExtendedAndTrim $wiRoot $R0 $R1
   StrCpy $R0 $wiRoot 2
   StrCpy $R1 $wiRoot 2 1
   ${If} $R0 != "\\"
@@ -107,20 +101,12 @@ Function ${Prefix}wiCheckRoot
     Goto wi_root_done
   ${EndIf}
   StrCpy $wiRoot $R0
-  ; Normalize a trailing separator before deriving sibling transaction paths.
-  wi_root_trim:
-    StrLen $R0 $wiRoot
-    ${If} $R0 > 3
-      StrCpy $R1 $wiRoot 1 -1
-      ${If} $R1 == "\"
-        StrCpy $wiRoot $wiRoot -1
-        Goto wi_root_trim
-      ${EndIf}
-    ${EndIf}
-    ${If} $R0 < 4
-      StrCpy $wiError 1
-      Goto wi_root_done
-    ${EndIf}
+  !insertmacro WI_StripExtendedAndTrim $wiRoot $R0 $R1
+  StrLen $R0 $wiRoot
+  ${If} $R0 < 4
+    StrCpy $wiError 1
+    Goto wi_root_done
+  ${EndIf}
   StrCpy $R0 $wiRoot 2
   ${If} $R0 == "\\"
     ; A UNC share itself is a volume root, not an application directory.
@@ -147,6 +133,9 @@ Function ${Prefix}wiCheckRoot
     StrCpy $wiError 1
     Goto wi_root_done
   ${EndIf}
+  Push $wiRoot
+  Call ${Prefix}wiCanonicalizeExisting
+  Pop $wiRoot
   StrCpy $R0 $wiRoot
   wi_root_next:
     StrLen $R2 $R0
@@ -427,6 +416,22 @@ Function ${Prefix}wiCleanOwnedPayload
       ${If} $R0 != 16
         Goto wi_clean_close_bad
       ${EndIf}
+      ; Paired with scripts/session-runtime-links/main.go (isExemptUntrackedFile)
+      ; so historical v0.2.x dshd-remote installations retire cleanly.
+      ${If} $R2 == "runtime\vendor\dshd-remote"
+        System::Call 'kernel32::GetFileAttributesW(w "$wiRootFS\$R2\debug.log") i.r10'
+        ${If} $R0 != -1
+          IntOp $R0 $R0 & 0x410
+          ${If} $R0 == 0
+            ClearErrors
+            Delete "$wiRootFS\$R2\debug.log"
+            ${If} ${Errors}
+              Goto wi_clean_close_bad
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      ClearErrors
       RMDir "$wiRootFS\$R2"
     ${Else}
       ${If} $R0 != 0
@@ -585,8 +590,20 @@ Function wiRollback
       SetErrorLevel 2
       Return
     ${EndIf}
-    ClearErrors
-    Rename "$wiFinalFS" "$wiStageFS"
+    StrCpy $0 10
+    ${Do}
+      ClearErrors
+      Rename "$wiFinalFS" "$wiStageFS"
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      IntOp $0 $0 - 1
+      ${If} $0 <= 0
+        SetErrors
+        ${ExitDo}
+      ${EndIf}
+      Sleep 250
+    ${Loop}
     ${If} ${Errors}
       StrCpy $wiRecoveryStopped "1"
       MessageBox MB_OK|MB_ICONEXCLAMATION "Cannot move the incomplete new application aside. Previous installation backup: $wiOld. Nothing was deleted." /SD IDOK
@@ -607,8 +624,20 @@ Function wiRollback
       ${EndIf}
       StrCpy $wiOldManagementRetired ""
     ${EndIf}
-    ClearErrors
-    Rename "$wiOldFS" "$wiFinalFS"
+    StrCpy $0 10
+    ${Do}
+      ClearErrors
+      Rename "$wiOldFS" "$wiFinalFS"
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      IntOp $0 $0 - 1
+      ${If} $0 <= 0
+        SetErrors
+        ${ExitDo}
+      ${EndIf}
+      Sleep 250
+    ${Loop}
     ${If} ${Errors}
       StrCpy $wiRecoveryStopped "1"
       MessageBox MB_OK|MB_ICONEXCLAMATION "Cannot restore the previous application. Complete backup: $wiOld. Close programs using the directories and rename the backup to $wiFinal." /SD IDOK
@@ -643,7 +672,9 @@ Function wiCaptureOldManagement
   StrCpy $wiOldManagementRetired ""
   StrCpy $wiOldManagementGuarded ""
   ${If} $wiOldLocation != $wiFinal
+  ${AndIf} $wiOldLocationCanon != $wiFinal
   ${AndIf} $wiOldProductLocation != $wiFinal
+  ${AndIf} $wiOldProductLocationCanon != $wiFinal
     Return
   ${EndIf}
   ${If} $wiOldUninstall == ""
@@ -668,7 +699,9 @@ Function wiCaptureOldManagement
     IntOp $1 $1 - 1
     StrCpy $0 $wiOldUninstall $1 1
     ${GetParent} "$0" $1
-    GetFullPathName $1 "$1"
+    Push $1
+    Call wiCanonicalizePath
+    Pop $1
     ${If} $1 != $wiFinal
       Abort "The registered uninstaller belongs to a different directory. No previous files were moved."
     ${EndIf}
@@ -789,7 +822,9 @@ Function wiBeginStage
         Abort "The existing directory has no MyGo installation identity. Choose an empty directory."
       ${EndIf}
       ${If} $wiOldLocation != $wiFinal
+      ${AndIf} $wiOldLocationCanon != $wiFinal
       ${AndIf} $wiOldProductLocation != $wiFinal
+      ${AndIf} $wiOldProductLocationCanon != $wiFinal
         Abort "The existing directory is not the registered MyGo installation. Choose an empty directory."
       ${EndIf}
     ${EndIf}
@@ -821,6 +856,11 @@ Function wiPromote
   ClearErrors
   System::Call 'kernel32::GetFileAttributesW(w "$wiFinalFS") i.r0'
   ${If} $0 != -1
+    !insertmacro WI_QuiesceTarget "$wiFinal" "$LOCALAPPDATA\mygo\install-quiesce.json" "WhaleIsle is still running in this folder and must close before upgrading.$\r$\n$\r$\nClick OK to close running WhaleIsle processes and continue, or Cancel to keep the previous installation."
+    ${If} $wiError != 0
+      SetErrorLevel 2
+      Abort "Cannot close the running application. Close it and retry; its files and registration were retained."
+    ${EndIf}
     ; An installation promoted before aliases were replayed keeps an intact
     ; graph with no links. Replay it before the strict check so an upgrade
     ; repairs that tree instead of refusing it, and so only a tree whose bytes
@@ -842,16 +882,47 @@ Function wiPromote
       Abort "The previous runtime dependency graph changed. No installation files were moved or removed."
     ${EndIf}
     StrCpy $wiOldLinksDetached "1"
-    Rename "$wiFinalFS" "$wiOldFS"
-    ${If} ${Errors}
-      SetErrorLevel 2
-      Abort "Cannot move the previous application. Close it and retry; its files and registration were retained."
-    ${EndIf}
+    ${Do}
+      StrCpy $2 10
+      ${Do}
+        ClearErrors
+        Rename "$wiFinalFS" "$wiOldFS"
+        ${IfNot} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+        IntOp $2 $2 - 1
+        ${If} $2 <= 0
+          SetErrors
+          ${ExitDo}
+        ${EndIf}
+        Sleep 250
+      ${Loop}
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      !insertmacro WI_PromptLockAndQuiesceRetry "$wiFinal" "$LOCALAPPDATA\mygo\install-locks.json" "$LOCALAPPDATA\mygo\install-quiesce.json" "Cannot move the previous application directory because another program is using files inside it." "click Cancel to keep the previous installation." "WhaleIsle is still running in this folder and must close before upgrading.$\r$\n$\r$\nClick OK to close running WhaleIsle processes and continue, or Cancel to keep the previous installation."
+      ${If} $wiError != 0
+        SetErrorLevel 2
+        Abort "Cannot move the previous application. Close it and retry; its files and registration were retained."
+      ${EndIf}
+    ${Loop}
     StrCpy $wiOldMoved "1"
     Call wiRetireLegacyManagement
   ${EndIf}
-  ClearErrors
-  Rename "$wiStageFS" "$wiFinalFS"
+  StrCpy $2 10
+  ${Do}
+    ClearErrors
+    Rename "$wiStageFS" "$wiFinalFS"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $2 $2 - 1
+    ${If} $2 <= 0
+      SetErrors
+      ${ExitDo}
+    ${EndIf}
+    Sleep 250
+  ${Loop}
   ${If} ${Errors}
     SetErrorLevel 2
     Abort "Cannot promote the staged application. The previous installation will be restored."
@@ -884,6 +955,12 @@ Function wiRememberRegistration
   InitPluginsDir
   ReadRegStr $wiOldProductLocation HKCU "Software\${APP_ID}" "InstallLocation"
   ReadRegStr $wiOldLocation HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "InstallLocation"
+  Push $wiOldProductLocation
+  Call wiCanonicalizePath
+  Pop $wiOldProductLocationCanon
+  Push $wiOldLocation
+  Call wiCanonicalizePath
+  Pop $wiOldLocationCanon
   ReadRegStr $wiOldUninstall HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "UninstallString"
   ReadRegStr $wiOldDisplay HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "DisplayName"
   ReadRegStr $wiOldVersion HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "DisplayVersion"
@@ -977,10 +1054,20 @@ Function wiCommitInstallation
       ClearErrors
       Delete "$wiOldFS\Uninstall.exe"
       Delete "$wiOldFS\${WI_MANIFEST}"
-      RMDir "$wiOldFS"
-      ${If} ${Errors}
-        StrCpy $wiError 1
-      ${EndIf}
+      StrCpy $0 5
+      ${Do}
+        ClearErrors
+        RMDir "$wiOldFS"
+        ${IfNot} ${Errors}
+          ${ExitDo}
+        ${EndIf}
+        IntOp $0 $0 - 1
+        ${If} $0 <= 0
+          StrCpy $wiError 1
+          ${ExitDo}
+        ${EndIf}
+        Sleep 150
+      ${Loop}
     ${EndIf}
     ${If} $wiError != 0
       DetailPrint "New application installed. Previous/unknown files retained: $wiOld"
@@ -1016,6 +1103,22 @@ Function un.wiOwnsRegistration
   ${EndIf}
   ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "InstallLocation"
   ReadRegStr $R1 HKCU "Software\${APP_ID}" "InstallLocation"
+  ${If} $R0 == $wiUninstallRawRegLoc
+  ${AndIf} $wiUninstallRegLoc != ""
+    StrCpy $R0 $wiUninstallRegLoc
+  ${Else}
+    Push $R0
+    Call un.wiCanonicalizePath
+    Pop $R0
+  ${EndIf}
+  ${If} $R1 == $wiUninstallRawProdLoc
+  ${AndIf} $wiUninstallProdLoc != ""
+    StrCpy $R1 $wiUninstallProdLoc
+  ${Else}
+    Push $R1
+    Call un.wiCanonicalizePath
+    Pop $R1
+  ${EndIf}
   ${If} $R0 == $wiUninstallSource
   ${AndIf} $R1 == $wiUninstallSource
     StrCpy $wiCanManage 1
@@ -1062,6 +1165,14 @@ Function un.wiRemovePayload
     Abort "The application ownership identity is missing or unreadable. No files or registration were removed."
   ${EndIf}
   StrCpy $wiUninstallID $wiManifestID
+  ReadRegStr $wiUninstallRawRegLoc HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}" "InstallLocation"
+  ReadRegStr $wiUninstallRawProdLoc HKCU "Software\${APP_ID}" "InstallLocation"
+  Push $wiUninstallRawRegLoc
+  Call un.wiCanonicalizePath
+  Pop $wiUninstallRegLoc
+  Push $wiUninstallRawProdLoc
+  Call un.wiCanonicalizePath
+  Pop $wiUninstallProdLoc
   ClearErrors
   System::Call 'kernel32::CopyFileW(w "$wiRootFS\Uninstall.exe", w "$PLUGINSDIR\retry-uninstall.exe", i 0) i.r0'
   ${If} $0 == 0
@@ -1072,6 +1183,11 @@ Function un.wiRemovePayload
   ${If} $0 == 0
     SetErrorLevel 2
     Abort "The application ownership manifest is missing or unreadable. No files or registration were removed."
+  ${EndIf}
+  !insertmacro WI_QuiesceTarget "$wiRoot" "$LOCALAPPDATA\mygo\uninstall-quiesce.json" "WhaleIsle is still running in this folder and must close before uninstalling.$\r$\n$\r$\nClick OK to close running WhaleIsle processes and continue, or Cancel to keep files and registration."
+  ${If} $wiError != 0
+    SetErrorLevel 2
+    Abort "Cannot close the running application. Close the application and retry. Files and registration were kept."
   ${EndIf}
   !insertmacro WI_RunUninstallRuntimeLinks "$wiRootFS" detach
   ${If} $wiError != 0
@@ -1085,14 +1201,32 @@ Function un.wiRemovePayload
     Abort "Cannot allocate the uninstall transaction. No files or registration were removed."
   ${EndIf}
   StrCpy $wiRetired "$wiRoot.uninstall-$0"
-  ClearErrors
-  !insertmacro WI_LongPath "$wiRetired" $0 $1
-  Rename "$wiRootFS" "$0"
-  ${If} ${Errors}
-    !insertmacro WI_RunUninstallRuntimeLinks "$wiRootFS" restore
-    SetErrorLevel 2
-    Abort "Cannot move the application directory. Close the application and retry. Files and registration were kept."
-  ${EndIf}
+  ${Do}
+    !insertmacro WI_LongPath "$wiRetired" $0 $1
+    StrCpy $2 10
+    ${Do}
+      ClearErrors
+      Rename "$wiRootFS" "$0"
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      IntOp $2 $2 - 1
+      ${If} $2 <= 0
+        SetErrors
+        ${ExitDo}
+      ${EndIf}
+      Sleep 250
+    ${Loop}
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    !insertmacro WI_PromptLockAndQuiesceRetry "$wiRoot" "$LOCALAPPDATA\mygo\uninstall-locks.json" "$LOCALAPPDATA\mygo\uninstall-quiesce.json" "Cannot move the application directory because another program is using files inside it." "click Cancel to keep files and registration." "WhaleIsle is still running in this folder and must close before uninstalling.$\r$\n$\r$\nClick OK to close running WhaleIsle processes and continue, or Cancel to keep files and registration."
+    ${If} $wiError != 0
+      !insertmacro WI_RunUninstallRuntimeLinks "$wiRootFS" restore
+      SetErrorLevel 2
+      Abort "Cannot move the application directory. Close the application and retry. Files and registration were kept."
+    ${EndIf}
+  ${Loop}
   StrCpy $wiRoot $wiRetired
   Call un.wiCleanOwnedPayload
   ${If} $wiError != 0

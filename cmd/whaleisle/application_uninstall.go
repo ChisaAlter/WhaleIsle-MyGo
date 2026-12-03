@@ -62,22 +62,15 @@ func (s *mainState) uninstallCurrentApplication(win *mygo.Window) {
 		if !approved || !s.saveResumeBeforeClose(win) {
 			return
 		}
-		did := s.withTaskProtection(win, sup, "quit", func() error {
-			s.mu.Lock()
-			changed := s.launcherImportBusy || s.quitting || s.sup != sup
-			s.mu.Unlock()
-			if changed {
-				return localized(i18n.T(i18n.KeyCmdRuntimeChangedRetryUninstall))
-			}
-			if err := appuninstall.Start(plan); err != nil {
-				return err
-			}
-			s.finalizeQuit(sup)
-			return nil
-		})
-		if did {
-			s.quitAfterCleanup()
-		}
+		_ = s.quitAndStartExternal(
+			win,
+			sup,
+			"quit",
+			i18n.T(i18n.KeyCmdUninstallCurrentNativeApp),
+			i18n.T(i18n.KeyCmdRuntimeChangedRetryUninstall),
+			func() error { return appuninstall.PrepareStart(plan) },
+			func() error { return appuninstall.Start(plan) },
+		)
 	}()
 	if win != nil {
 		win.Update(func() {})

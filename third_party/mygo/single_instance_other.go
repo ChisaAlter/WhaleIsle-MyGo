@@ -3,14 +3,10 @@
 package mygo
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"log"
 	"net"
 	"os"
-	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 )
@@ -45,15 +41,4 @@ func acquireSingleInstance(_, path string, msg []byte, appName string) (singleIn
 	}
 	log.Printf("mygo: %s starts without the single-instance socket: %v", appName, lastErr)
 	return singleInstancePlatform{}, true
-}
-
-func singleInstanceSocket(name string) string {
-	sum := sha256.Sum256([]byte(name))
-	file := "mygo-" + strconv.Itoa(os.Getuid()) + "-" + hex.EncodeToString(sum[:6]) + ".sock"
-	for _, dir := range []string{os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), "/tmp"} {
-		if dir != "" && len(filepath.Join(dir, file)) < 100 {
-			return filepath.Join(dir, file)
-		}
-	}
-	return filepath.Join("/tmp", file)
 }

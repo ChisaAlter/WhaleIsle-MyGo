@@ -18,4 +18,10 @@ func TestManagedLauncherStopBindsExecutable(t *testing.T) {
 			t.Fatalf("invalid command accepted: %v", args)
 		}
 	}
+	if !isManagedLauncherStopRequest([]string{"--managed-launcher-stop", "C:\\other\\whaleisle.exe"}) {
+		t.Fatal("non-matching managed-launcher-stop request must still be recognized to prevent window activation")
+	}
+	if isManagedLauncherStopRequest([]string{"--background"}) || isManagedLauncherStopRequest(nil) {
+		t.Fatal("unrelated args flagged as managed-launcher-stop request")
+	}
 }

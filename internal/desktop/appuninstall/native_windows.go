@@ -3,9 +3,11 @@
 package appuninstall
 
 import (
-	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
+
+	"golang.org/x/sys/windows/registry"
+	"whaleisle/internal/processutil"
 )
 
 func DetectCurrent() (Plan, error) {
@@ -32,8 +34,9 @@ func DetectCurrent() (Plan, error) {
 	return p, p.Validate()
 }
 
-func Start(p Plan) error {
-	// Re-read registration and identity after the confirmation/task-drain delay.
+// PrepareStart re-reads registration and verifies the uninstaller plan without
+// launching any external process.
+func PrepareStart(p Plan) error {
 	fresh, err := DetectCurrent()
 	if err != nil {
 		return err
@@ -41,8 +44,16 @@ func Start(p Plan) error {
 	if fresh != p {
 		return ErrNotNative
 	}
+	return nil
+}
+
+func Start(p Plan) error {
+	if err := PrepareStart(p); err != nil {
+		return err
+	}
 	return p.Launch(func(path string) error {
 		cmd := exec.Command(path)
+		processutil.DetachedGUI(cmd)
 		if err := cmd.Start(); err != nil {
 			return err
 		}
