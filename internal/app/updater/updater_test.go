@@ -15,6 +15,8 @@ import (
 	"time"
 
 	desktopupdate "whaleisle/internal/desktop/update"
+	"whaleisle/internal/errcopy"
+	"whaleisle/internal/hostprovenance"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/i18n"
 )
@@ -475,4 +477,165 @@ func TestCenterConcurrentSnapshotAndPersist(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func testNativeReleaseRow(version, hostCommit, readinessGuard string, runtimeIncluded bool) desktopupdate.NativeRelease {
+	return desktopupdate.NativeRelease{
+		Feed: desktopupdate.Feed{
+			Version: version,
+			URL:     "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v" + version + "/WhaleIsle-MyGo-Setup-" + version + ".exe",
+			SHA256:  strings.Repeat("a", 64),
+			Size:    2048,
+		},
+		Tag:                "v" + version,
+		Platform:           runtime.GOOS,
+		Arch:               runtime.GOARCH,
+		Format:             "nsis",
+		DownloadRoute:      "github",
+		PackageKind:        "full",
+		RuntimeIncluded:    runtimeIncluded,
+		HostSourceCommit:   hostCommit,
+		HostReadinessGuard: readinessGuard,
+	}
+}
+
+func TestLiveV030AndFutureV040CatalogDetectionOnOlderBuilds(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("NSIS native release provenance test targets Windows")
+	}
+	rc5, ok := hostprovenance.SessionRuntimeByVersion("0.2.2-rc.5")
+	if !ok {
+		t.Fatal("missing 0.2.2-rc.5 pin in hostprovenance")
+	}
+
+	// 1. Existing 0.2.2 detects live v0.3.0 (0.2.2-rc.5 commit + guard).
+	rowsV030 := []desktopupdate.NativeRelease{
+		testNativeReleaseRow("0.3.0", rc5.Commit, rc5.ReadinessGuard, true),
+	}
+	for i := range rowsV030 {
+		if err := rowsV030[i].Validate(runtime.GOOS, runtime.GOARCH, true); err != nil {
+			t.Fatalf("v0.3.0 validation failed: %v", err)
+		}
+	}
+	c := NewCenterForTest(nil, "0.2.2", "github")
+	c.RestoreReleaseState(ReleaseState{
+		CenterLoaded:   true,
+		Initialized:    true,
+		RequireRuntime: true,
+		Rows:           rowsV030,
+		Route:          "github",
+		CatalogRoute:   "github",
+	})
+	about := c.AboutSnapshot(nil)
+	if about.UpdatePhase != "available" || about.UpdateVersion != "0.3.0" {
+		t.Fatalf("0.2.2 did not detect live v0.3.0: %+v", about)
+	}
+	launch := c.PrepareLauncherModel(nil, false)
+	if !launch.UpdateAvailable || !strings.Contains(launch.UpdateStatus, "0.3.0") {
+		t.Fatalf("launcher did not offer v0.3.0: %+v", launch)
+	}
+
+	// 2. Installed 0.3.0 detects a future v0.4.0 with a new Host commit under versioned session guard.
+	rowsV040 := []desktopupdate.NativeRelease{
+		testNativeReleaseRow("0.4.0", strings.Repeat("b", 40), "mygo-session-runtime-readiness-v2", true),
+	}
+	for i := range rowsV040 {
+		if err := rowsV040[i].Validate(runtime.GOOS, runtime.GOARCH, true); err != nil {
+			t.Fatalf("future v0.4.0 validation failed: %v", err)
+		}
+	}
+	cNext := NewCenterForTest(nil, "0.3.0", "github")
+	cNext.RestoreReleaseState(ReleaseState{
+		CenterLoaded:   true,
+		Initialized:    true,
+		RequireRuntime: true,
+		Rows:           rowsV040,
+		Route:          "github",
+		CatalogRoute:   "github",
+	})
+	aboutNext := cNext.AboutSnapshot(nil)
+	if aboutNext.UpdatePhase != "available" || aboutNext.UpdateVersion != "0.4.0" {
+		t.Fatalf("0.3.0 did not detect future v0.4.0: %+v", aboutNext)
+	}
+}
+
+func TestIncompatibleCatalogSurfacesNonBlockingStatusWithoutAutoDownload(t *testing.T) {
+	t.Setenv(paths.EnvUserData, t.TempDir())
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+
+	row := testNativeReleaseRow("0.4.0", strings.Repeat("c", 40), hostprovenance.SourceBuildGuard(), true)
+	verr := row.Validate(runtime.GOOS, runtime.GOARCH, true)
+	if verr == nil {
+		t.Fatal("expected frozen source guard on unknown commit to fail validation")
+	}
+	row.UnavailableKind = desktopupdate.IncompatibilityOf(verr)
+	row.UnavailableReason = localizedIncompatibility(row.UnavailableKind, verr)
+
+	c := NewCenterForTest(nil, "0.3.0", "github")
+	c.RestoreReleaseState(ReleaseState{
+		CenterLoaded:   true,
+		Initialized:    true,
+		AutoDownload:   true,
+		RequireRuntime: true,
+		Rows:           []desktopupdate.NativeRelease{row},
+		Route:          "github",
+		CatalogRoute:   "github",
+	})
+
+	if phase := settledNativeReleasePhase(c.releases, "0.3.0"); phase != "incompatible" {
+		t.Fatalf("settled phase = %q, want incompatible", phase)
+	}
+	c.releases.Phase = "incompatible"
+
+	about := c.AboutSnapshot(nil)
+	if about.UpdatePhase != "incompatible" || about.UpdateVersion != "0.4.0" || about.IncompatibleReason != errcopy.SentenceFor("UPDATE_HOST_MISMATCH", "") {
+		t.Fatalf("AboutSnapshot = %+v", about)
+	}
+	if strings.Contains(strings.ToLower(about.IncompatibleReason), "readiness guard") {
+		t.Fatalf("raw diagnostic leaked into About IncompatibleReason: %q", about.IncompatibleReason)
+	}
+
+	launch := c.PrepareLauncherModel(nil, false)
+	if launch.UpdateAvailable || launch.IncompatibleVersion != "0.4.0" || launch.IncompatibleReason == "" {
+		t.Fatalf("LauncherSnapshot = %+v", launch)
+	}
+
+	frame := c.FrameSnapshot()
+	if frame.Phase != "incompatible" || !strings.Contains(frame.Detail, "0.4.0") {
+		t.Fatalf("FrameSnapshot = %+v", frame)
+	}
+
+	c.MaybeAutoDownload(nil)
+	if snap := c.ReleaseSnapshot(); snap.Busy || snap.Phase != "incompatible" {
+		t.Fatalf("MaybeAutoDownload started on incompatible catalog: %+v", snap)
+	}
+
+	win := new(int)
+	c.mu.Lock()
+	scope, rel := c.startupUpdateScopeLocked(ShellEnvironment{BuildVersion: "0.3.0", DownloadRoute: "github"}, true, win, "main", c.releases, false)
+	c.mu.Unlock()
+	if scope.Tag != "" || rel.Tag != "" {
+		t.Fatalf("startup attention triggered on incompatible release: scope=%+v rel=%+v", scope, rel)
+	}
+}
+
+func TestInitializedCurrentCatalogPhase(t *testing.T) {
+	older := testNativeReleaseRow("0.3.0", strings.Repeat("b", 40), "mygo-session-runtime-readiness-v2", true)
+	c := NewCenterForTest(nil, "0.3.0", "github")
+	r := ReleaseState{
+		CenterLoaded:   true,
+		Initialized:    true,
+		RequireRuntime: true,
+		Rows:           []desktopupdate.NativeRelease{older},
+		Route:          "github",
+		CatalogRoute:   "github",
+	}
+	if got := settledNativeReleasePhase(r, "0.3.0"); got != "current" {
+		t.Fatalf("settled phase = %q, want current", got)
+	}
+	c.RestoreReleaseState(r)
+	if about := c.AboutSnapshot(nil); about.UpdatePhase != "current" {
+		t.Fatalf("AboutSnapshot.UpdatePhase = %q, want current", about.UpdatePhase)
+	}
 }

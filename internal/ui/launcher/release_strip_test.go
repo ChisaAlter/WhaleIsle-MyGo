@@ -72,3 +72,29 @@ func TestUnwiredControlsDoNotRender(t *testing.T) {
 		t.Fatal("auto-download checkbox missing when OnSetAutoDownload wired")
 	}
 }
+
+func TestReleaseStripSuppressesRetryOnIncompatibleAndCurrent(t *testing.T) {
+	for _, phase := range []string{"incompatible", "current"} {
+		dismissed := false
+		m := Model{
+			ThemeID:                "light",
+			Version:                "0.3.0",
+			ReleasePhase:           phase,
+			ReleaseStatus:          "Status without error",
+			ReleaseSelectedPackage: "v0.4.0/windows/amd64/full/runtime",
+			OnInstallRelease:       func(string) {},
+			OnInstallRuntime:       func() {},
+			OnDismissRelease:       func() { dismissed = true },
+		}
+		tt := ui.NewTester(func(c *ui.Context) { UpdateCenter(c, m) }, 960, 720)
+		if tt.HasText(releaseText("重试", "Retry")) {
+			t.Fatalf("phase %q unexpectedly rendered Retry button", phase)
+		}
+		if err := tt.Click(releaseText("清除", "Dismiss")); err != nil {
+			t.Fatalf("phase %q dismiss click: %v", phase, err)
+		}
+		if !dismissed {
+			t.Fatalf("phase %q dismiss callback not invoked", phase)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/update"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -48,17 +49,43 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 		if !fixedFooter {
 			releaseStrip(c, pal, m)
 		}
-		latest := ""
-		for _, release := range m.Releases {
-			if !release.Prerelease && release.UnavailableReason == "" {
-				latest = release.Version
-				break
+		verdict := update.SummarizeNativeCatalog(m.Releases, m.Version, !m.VendorReady)
+		if verdict.Kind == update.CatalogIncompatible {
+			reason := m.UpdateIncompatibleReason
+			if reason == "" {
+				if code := verdict.IncompatibleKind.ErrCopyCode(); code != "" {
+					reason = errcopy.SentenceFor(code, "")
+				}
+			}
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).
+				Background(pal.warnBG).Border(1, pal.warnBorder).Radius(theme.ContextRadii(c).LG).
+				Padding(design.Sp(2.5), design.Sp(3)).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
+					ui.Text(c, fmt.Sprintf(releaseText("检测到新版本 v%s（需手动更新）", "New version v%s found (manual update)"), verdict.LatestPublished.Version)).
+						FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(pal.kindFG)
+					if reason != "" {
+						ui.Text(c, reason).FillWidth().MinWidth(0).MaxLines(3).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
+					}
+				})
+				if m.OnOpenReleasesPage != nil && ghostSmall(c, pal, releaseText("前往发布页", "Open Releases")).Clicked() {
+					m.OnOpenReleasesPage()
+				}
+			})
+		}
+		latest := verdict.LatestPublished.Version
+		if latest == "" {
+			for _, release := range m.Releases {
+				if !release.Prerelease && (latest == "" || update.CompareVersions(release.Version, latest) > 0) {
+					latest = release.Version
+				}
 			}
 		}
 		for _, release := range m.Releases {
 			r := release
 			row := ui.Column(c.Key("release-"+r.PackageKey())).FillWidth().MinWidth(0).Border(1, pal.borderL2).Radius(theme.ContextRadii(c).LG).Clip()
-			expanded := ui.Local(row, "expanded", func() bool { return false })
+			expanded := ui.Local(row, "expanded", func() bool {
+				return verdict.Kind == update.CatalogIncompatible && r.PackageKey() == verdict.LatestPublished.PackageKey()
+			})
 			row.Children(func() {
 				header := coss.Button(c, "", coss.ButtonOptions{
 					Variant: coss.ButtonGhost,
@@ -75,6 +102,12 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 							}
 							if r.Prerelease {
 								releaseBadge(c, pal, releaseText("预发布", "Prerelease"))
+							}
+							if !r.Prerelease && update.CompareVersions(r.Version, m.Version) > 0 &&
+								(r.UnavailableKind != update.IncompatNone || r.UnavailableReason != "" || (!m.VendorReady && !r.RuntimeIncluded)) {
+								ui.Text(c, releaseText("不可自动安装", "Manual update")).
+									FontSize(theme.InterfaceSize(11)).TextColor(pal.kindFG).Background(pal.warnBG).
+									Padding(design.Sp(0.5), design.Sp(1.5)).Radius(theme.ContextRadii(c).XS)
 							}
 							ui.Box(c).Grow(1)
 							if r.PublishedAt != "" {
@@ -107,7 +140,15 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 						ui.Text(c, releaseText("基于版本：", "Base version: ")+r.Delta.BaseVersion).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 					}
 					releaseNotes(c, pal, r)
-					unavailable := r.UnavailableReason
+					unavailable := ""
+					if r.UnavailableKind != update.IncompatNone {
+						if code := r.UnavailableKind.ErrCopyCode(); code != "" {
+							unavailable = errcopy.SentenceFor(code, "")
+						}
+					}
+					if unavailable == "" {
+						unavailable = r.UnavailableReason
+					}
 					if unavailable == "" && !m.VendorReady && !r.RuntimeIncluded {
 						unavailable = releaseText("此发布不包含 Host 运行时。", "This release does not contain the Host runtime.")
 					}

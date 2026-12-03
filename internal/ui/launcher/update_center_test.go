@@ -4,9 +4,13 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/desktop/update"
+	"whaleisle/internal/ui/i18n"
 )
 
 func TestUpdateCenterPauseResumePreferenceAndUnavailableRoute(t *testing.T) {
@@ -77,5 +81,47 @@ func TestUpdateCenterInstallingDoesNotOfferDownloadCancellation(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) { UpdateCenterFooter(c, m) }, 600, 240)
 	if _, ok := tt.Find(releaseText("取消", "Cancel")); ok {
 		t.Fatal("the download cancel action cannot cancel installation admission")
+	}
+}
+
+func TestUpdateCenterIncompatibleBannerAutoExpandsAndOpensReleases(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(prev) })
+
+	opened := 0
+	row := update.NativeRelease{
+		Feed:              update.Feed{Version: "0.4.0", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v0.4.0/setup.exe", SHA256: strings.Repeat("a", 64), Size: 2 << 20},
+		Tag:               "v0.4.0",
+		Platform:          runtime.GOOS,
+		Arch:              runtime.GOARCH,
+		Format:            "nsis",
+		PackageKind:       "full",
+		RuntimeIncluded:   true,
+		UnavailableKind:   update.IncompatHostMismatch,
+		UnavailableReason: "raw unlocalized reason",
+	}
+	m := Model{
+		ThemeID:            "light",
+		Version:            "0.3.0",
+		VendorReady:        false,
+		Releases:           []update.NativeRelease{row},
+		OnOpenReleasesPage: func() { opened++ },
+	}
+	tt := ui.NewTester(func(c *ui.Context) { UpdateCenter(c, m) }, 960, 720)
+	if !tt.HasText("New version v0.4.0 found (manual update)") {
+		t.Fatalf("missing incompatible warning banner: %v", tt.Texts())
+	}
+	if !tt.HasText("Manual update") || !tt.HasText("Latest") {
+		t.Fatalf("missing Manual update / Latest badge on newer incompatible row: %v", tt.Texts())
+	}
+	if !tt.HasText("incompatible Host runtime") {
+		t.Fatalf("row was not auto-expanded with localized ErrCopyCode reason: %v", tt.Texts())
+	}
+	if err := tt.Click("Open Releases"); err != nil {
+		t.Fatalf("click Open Releases: %v", err)
+	}
+	if opened != 1 {
+		t.Fatalf("opened = %d, want 1", opened)
 	}
 }

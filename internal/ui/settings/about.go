@@ -37,6 +37,7 @@ type AboutAccess struct {
 	OnRefreshAnalytics                  func()
 	UpdatePhase                         string
 	UpdateVersion                       string
+	UpdateIncompatibleReason            string
 	UpdatePercent                       float64
 	OnDownloadUpdate                    func()
 	OnResumeUpdate                      func()
@@ -60,6 +61,11 @@ func aboutUpdatePhaseSummary(a *AboutAccess) string {
 			return providerCopy("发现新版本 "+latest, "New version "+latest+" is available")
 		}
 		return providerCopy("发现新版本", "New version available")
+	case "incompatible":
+		if latest := strings.TrimSpace(a.UpdateVersion); latest != "" {
+			return providerCopy("发现新版本 v"+latest+"（需手动更新）", "New version v"+latest+" (manual update)")
+		}
+		return providerCopy("发现新版本（需手动更新）", "New version available (manual update)")
 	case "downloading":
 		return fmt.Sprintf(providerCopy("正在下载 %.0f%%", "Downloading %.0f%%"), a.UpdatePercent)
 	case "paused":
@@ -102,6 +108,13 @@ func aboutUpdateCenterSubtitle(a *AboutAccess) string {
 	case "available":
 		if version != "" {
 			return i18n.SettingsParityFormat(i18n.KeySettingsParityAboutCenterAvailable, "version", version)
+		}
+	case "incompatible":
+		if reason := strings.TrimSpace(a.UpdateIncompatibleReason); reason != "" {
+			return reason
+		}
+		if version != "" {
+			return i18n.SettingsParityFormat(i18n.KeySettingsParityAboutCenterIncompatible, "version", version)
 		}
 	case "downloading":
 		if version != "" {
@@ -310,6 +323,9 @@ func aboutUpdateRow(c *ui.Context, a *AboutAccess, fg, muted ui.Color) {
 		}
 		if a.UpdatePhase == "available" && a.OnDownloadUpdate != nil && kPrimary(c, providerCopy("下载更新", "Download update"), a.UpdateBusy).Clicked() {
 			a.OnDownloadUpdate()
+		}
+		if a.UpdatePhase == "incompatible" && a.OnOpenLink != nil && kPrimary(c, providerCopy("前往发布页", "Open Releases"), false).Clicked() {
+			_ = a.OnOpenLink(aboutLinks()[0].URL)
 		}
 		if (a.UpdatePhase == "paused" || a.UpdatePhase == "error") && a.OnResumeUpdate != nil && kPrimary(c, providerCopy("继续下载", "Resume download"), a.UpdateBusy).Clicked() {
 			a.OnResumeUpdate()

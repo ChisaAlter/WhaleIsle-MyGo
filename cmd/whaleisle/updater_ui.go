@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/app/updater"
 	desktopupdate "whaleisle/internal/desktop/update"
+	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
@@ -84,6 +85,9 @@ func (s *mainState) withNativeReleases(win *mygo.Window, m launcher.Model) launc
 	m.OnCancelRelease = func() { u.Cancel(winRef) }
 	m.OnDismissRelease = func() { u.DismissRelease(winRef) }
 	m.OnStartStagedRelease = func() { u.StartStaged(winRef) }
+	m.OnOpenReleasesPage = func() { _ = desktopwebview.OpenExternal("https://github.com/ChisaAlter/WhaleIsle-MyGo/releases") }
+	m.UpdateIncompatibleVersion = snap.IncompatibleVersion
+	m.UpdateIncompatibleReason = snap.IncompatibleReason
 	m.UpdateAvailable = snap.UpdateAvailable
 	if snap.UpdateStatus != "" {
 		m.UpdateStatus = snap.UpdateStatus

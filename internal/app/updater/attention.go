@@ -41,24 +41,26 @@ func (c *Center) startupUpdateScopeLocked(env ShellEnvironment, ownedByShell boo
 		current.AttentionGeneration != snapshot.AttentionGeneration {
 		return empty, update.NativeRelease{}
 	}
-	for _, release := range snapshot.Rows {
-		if release.UnavailableReason != "" || release.Prerelease || release.Validate(runtime.GOOS, runtime.GOARCH, !vendorReady) != nil || update.CompareVersions(release.Version, env.BuildVersion) <= 0 {
-			continue
-		}
-		if snapshot.StagedTag == release.Tag {
-			return empty, update.NativeRelease{}
-		}
-		return startuprec.UpdateAttentionScope{
-			Window:            winKey,
-			Host:              env.HostID,
-			HostGeneration:    env.HostGeneration,
-			CatalogGeneration: snapshot.AttentionGeneration,
-			Route:             snapshot.CatalogRoute,
-			Tag:               release.Tag,
-			Version:           release.Version,
-		}, release
+	verdict := update.SummarizeNativeCatalog(snapshot.Rows, env.BuildVersion, !vendorReady)
+	if verdict.Kind != update.CatalogAvailable {
+		return empty, update.NativeRelease{}
 	}
-	return empty, update.NativeRelease{}
+	release := verdict.LatestInstallable
+	if release.Validate(runtime.GOOS, runtime.GOARCH, !vendorReady) != nil {
+		return empty, update.NativeRelease{}
+	}
+	if snapshot.StagedTag == release.Tag {
+		return empty, update.NativeRelease{}
+	}
+	return startuprec.UpdateAttentionScope{
+		Window:            winKey,
+		Host:              env.HostID,
+		HostGeneration:    env.HostGeneration,
+		CatalogGeneration: snapshot.AttentionGeneration,
+		Route:             snapshot.CatalogRoute,
+		Tag:               release.Tag,
+		Version:           release.Version,
+	}, release
 }
 
 func (c *Center) startupUpdateCurrentLocked(env ShellEnvironment, ownedByShell bool, win WindowRef, winKey string, ticket startuprec.UpdateAttentionTicket) bool {

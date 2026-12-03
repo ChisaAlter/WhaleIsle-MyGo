@@ -228,6 +228,12 @@ func TestSettingsAboutUpdateCenterStatesAndSubtitles(t *testing.T) {
 			wantEN:  "Version 1.3.0 is available",
 		},
 		{
+			phase:   "incompatible",
+			version: "1.4.0",
+			wantZH:  "检测到新版本 v1.4.0，当前版本无法自动安装，请前往发布页手动下载安装。",
+			wantEN:  "Version v1.4.0 is available, but this build cannot auto-install it. Open the Releases page to download manually.",
+		},
+		{
 			phase:   "downloading",
 			version: "1.3.0",
 			percent: 38,
