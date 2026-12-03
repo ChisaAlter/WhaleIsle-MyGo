@@ -1,7 +1,9 @@
 package sidebar
 
 import (
+	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo/ui"
 	schedstore "whaleisle/internal/store/schedule"
@@ -109,10 +111,45 @@ func drawSidebarCrawlClip(p *ui.Painter, clipR ui.Rect, fadeL, fadeR float32, fn
 	p.ClipFade(clipR, fadeL, fadeR, fn)
 }
 
+var activeScheduleMemo struct {
+	sync.Mutex
+	valid  bool
+	origin string
+	ptr    uintptr
+	rows   []schedstore.Entry
+	out    map[string][]schedstore.Entry
+}
+
+func sameScheduleRows(a, b []schedstore.Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].SessionID != b[i].SessionID || a[i].Origin != b[i].Origin ||
+			a[i].Status != b[i].Status || a[i].ScheduledAt != b[i].ScheduledAt || a[i].Title != b[i].Title {
+			return false
+		}
+	}
+	return true
+}
+
 func buildActiveScheduleMap(view schedstore.ViewState) map[string][]schedstore.Entry {
 	if !view.ClientReady || !view.CatalogSettled || len(view.Rows) == 0 {
 		return nil
 	}
+	ptr := uintptr(unsafe.Pointer(unsafe.SliceData(view.Rows)))
+	activeScheduleMemo.Lock()
+	if activeScheduleMemo.valid && activeScheduleMemo.origin == view.Origin &&
+		(len(view.Rows) <= 64 && sameScheduleRows(activeScheduleMemo.rows, view.Rows) ||
+			len(view.Rows) > 64 && activeScheduleMemo.ptr == ptr && len(activeScheduleMemo.rows) == len(view.Rows) &&
+				sameScheduleRows(activeScheduleMemo.rows[:4], view.Rows[:4]) &&
+				sameScheduleRows(activeScheduleMemo.rows[len(view.Rows)-4:], view.Rows[len(view.Rows)-4:])) {
+		cached := activeScheduleMemo.out
+		activeScheduleMemo.Unlock()
+		return cached
+	}
+	activeScheduleMemo.Unlock()
+
 	var out map[string][]schedstore.Entry
 	for _, row := range view.Rows {
 		if row.Origin != view.Origin || row.SessionID == "" || row.Status != "active" {
@@ -126,6 +163,15 @@ func buildActiveScheduleMap(view schedstore.ViewState) map[string][]schedstore.E
 	for id, rows := range out {
 		out[id] = schedstore.FilterEntries(rows, "", "active")
 	}
+	ownedRows := make([]schedstore.Entry, len(view.Rows))
+	copy(ownedRows, view.Rows)
+	activeScheduleMemo.Lock()
+	activeScheduleMemo.valid = true
+	activeScheduleMemo.origin = view.Origin
+	activeScheduleMemo.ptr = ptr
+	activeScheduleMemo.rows = ownedRows
+	activeScheduleMemo.out = out
+	activeScheduleMemo.Unlock()
 	return out
 }
 
@@ -150,24 +196,6 @@ func sbPopoverSurface(e ui.Element, t *design.Tokens, radius float32) ui.Element
 		}
 	}
 	return e
-}
-
-func sbGhostIconButton(c *ui.Context, label string, size float32, disabled bool, icon *ui.SVG, iconSize float32, ink ui.Color, key string) ui.Element {
-	btn := coss.Button(c, "", coss.ButtonOptions{
-		Variant:  coss.ButtonGhost,
-		Size:     coss.ButtonIconSM,
-		Disabled: disabled,
-		Label:    label,
-		Key:      key,
-		Content:  func() {},
-	}).Size(size, size).Radius(design.RadiusMD).Padding(0).BorderWidth(0).Center()
-	if label != "" {
-		btn.Tooltip(label)
-	}
-	btn.Children(func() {
-		ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(ink)
-	})
-	return btn
 }
 
 type sbAckState struct {

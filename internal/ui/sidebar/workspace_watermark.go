@@ -16,6 +16,7 @@ var workspaceOrderedRowsMemo struct {
 
 type workspaceWatermarkState struct {
 	HostGeneration uint64
+	Version        uint64
 	Marks          map[string]int
 }
 
@@ -49,6 +50,10 @@ func workspaceWatermarkAttention(m Model) map[string]bool {
 // visibleWorkspaceSessionRows is shared by rendering, drag acceptance and batch
 // selection: a hidden overflow row cannot become a Select visible target.
 func visibleWorkspaceSessionRows(m Model, group session.WorkspaceGroup) workspaceWatermarkRows {
+	return visibleWorkspaceSessionRowsWithAttention(m, group, nil)
+}
+
+func visibleWorkspaceSessionRowsWithAttention(m Model, group session.WorkspaceGroup, sharedAttention map[string]bool) workspaceWatermarkRows {
 	if group.Kind == "pinned" {
 		rows := make([]session.WorkspaceSessionRow, len(group.Items))
 		for i, item := range group.Items {
@@ -91,7 +96,7 @@ func visibleWorkspaceSessionRows(m Model, group session.WorkspaceGroup) workspac
 	if group.Kind == "flat" {
 		return workspaceWatermarkRows{Rows: rows, Total: len(rows), Watermark: len(rows), Baseline: len(rows)}
 	}
-	var attention map[string]bool
+	attention := sharedAttention
 	reveal := workspaceReveal(m)
 	baseline, nonblank := workspaceWatermarkBase, 0
 	for _, row := range rows {
@@ -132,17 +137,23 @@ func retainWorkspaceWatermark(m Model, key string, mark int) {
 	if state == nil {
 		return
 	}
+	changed := false
 	if state.HostGeneration != m.Snapshot.WorkspaceLayout.HostGeneration || state.Marks == nil {
 		state.HostGeneration = m.Snapshot.WorkspaceLayout.HostGeneration
 		state.Marks = map[string]int{}
+		changed = true
 	}
 	if mark > state.Marks[key] {
 		state.Marks[key] = mark
+		changed = true
+	}
+	if changed {
+		state.Version++
 	}
 }
 
 func resetWorkspaceWatermark(m Model, key string, groups []session.WorkspaceGroup) {
-	if m.workspaceWatermarks == nil {
+	if m.workspaceWatermarks == nil || len(m.workspaceWatermarks.Marks) == 0 {
 		return
 	}
 	within := map[string]bool{key: true}
@@ -151,7 +162,14 @@ func resetWorkspaceWatermark(m Model, key string, groups []session.WorkspaceGrou
 			within[group.Key] = true
 		}
 	}
+	changed := false
 	for id := range within {
-		delete(m.workspaceWatermarks.Marks, id)
+		if _, ok := m.workspaceWatermarks.Marks[id]; ok {
+			delete(m.workspaceWatermarks.Marks, id)
+			changed = true
+		}
+	}
+	if changed {
+		m.workspaceWatermarks.Version++
 	}
 }

@@ -30,6 +30,11 @@ func workspaceRowsStatus(c *ui.Context, m Model, fg ui.Color) {
 }
 
 func workspaceListFeedback(c *ui.Context, m Model, items []session.Item, fg, muted ui.Color) {
+	hasRows := len(visibleWorkspaceGroups(m, items)) > 0 || len(archivedSectionItems(m)) > 0
+	workspaceListFeedbackWithRows(c, m, hasRows, fg, muted)
+}
+
+func workspaceListFeedbackWithRows(c *ui.Context, m Model, hasRows bool, fg, muted ui.Color) {
 	if m.Snapshot.ListErr != nil {
 		// The classified sentence, never the transport's own words: those stay
 		// in the session store's log line.
@@ -60,7 +65,7 @@ func workspaceListFeedback(c *ui.Context, m Model, items []session.Item, fg, mut
 		ui.Text(c, line).FontSize(fs(12)).TextColor(muted).Padding(design.Sp(3))
 		return
 	}
-	if len(visibleWorkspaceGroups(m, items)) > 0 || len(archivedSectionItems(m)) > 0 {
+	if hasRows {
 		return
 	}
 	t := tok(c)

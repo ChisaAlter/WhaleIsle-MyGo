@@ -18,15 +18,11 @@ type workspaceListMotionState struct {
 	Initialized    bool
 	Signature      string
 	GlideUntil     time.Time
+	SnapValid      bool
+	SnapSig        sidebarSnapshotSig
 }
 
-// workspaceGroupListMotion mirrors AnimatedRows (ROW_FADE_MS = 100ms,
-// ROW_GLIDE_MS = 200ms, ease-out): exiting workspace blocks or session rows
-// fade out in 100ms while remaining blocks glide to their new positions over
-// 200ms. Collapse/expand leaves the roster signature unchanged so
-// workspaceGroupSessionRun owns fold height without double-smoothing.
-func workspaceGroupListMotion(c *ui.Context, list ui.Element, hostGeneration uint64, groups []session.WorkspaceGroup) ui.ElementTransition {
-	state := ui.Local(list, "workspace-list-motion", func() workspaceListMotionState { return workspaceListMotionState{} })
+func workspaceGroupMotionSignature(groups []session.WorkspaceGroup) string {
 	var b strings.Builder
 	for i, g := range groups {
 		if i > 0 {
@@ -38,11 +34,24 @@ func workspaceGroupListMotion(c *ui.Context, list ui.Element, hostGeneration uin
 			b.WriteString(it.SessionID)
 		}
 	}
-	return advanceWorkspaceMotion(c, state, hostGeneration, b.String())
+	return b.String()
+}
+
+// workspaceGroupListMotionWithSig mirrors AnimatedRows (ROW_FADE_MS = 100ms,
+// ROW_GLIDE_MS = 200ms, ease-out): exiting workspace blocks or session rows
+// fade out in 100ms while remaining blocks glide to their new positions over
+// 200ms. Collapse/expand leaves the roster signature unchanged so
+// workspaceGroupSessionRun owns fold height without double-smoothing.
+func workspaceGroupListMotionWithSig(c *ui.Context, list ui.Element, hostGeneration uint64, sig string) ui.ElementTransition {
+	state := ui.Local(list, "workspace-list-motion", func() workspaceListMotionState { return workspaceListMotionState{} })
+	return advanceWorkspaceMotion(c, state, hostGeneration, sig)
 }
 
 func workspaceArchiveSectionMotion(c *ui.Context, section ui.Element, snap session.ViewState) ui.ElementTransition {
 	state := ui.Local(section, "workspace-archive-motion", func() workspaceListMotionState { return workspaceListMotionState{} })
+	if state.SnapValid && state.SnapSig.matches(snap) {
+		return advanceWorkspaceMotion(c, state, snap.WorkspaceLayout.HostGeneration, state.Signature)
+	}
 	var b strings.Builder
 	for i, ws := range snap.Workspaces {
 		if i > 0 {
@@ -59,6 +68,8 @@ func workspaceArchiveSectionMotion(c *ui.Context, section ui.Element, snap sessi
 		b.WriteByte('\t')
 		b.WriteString(id)
 	}
+	state.SnapSig = captureSidebarSnapshotSig(snap, false)
+	state.SnapValid = true
 	return advanceWorkspaceMotion(c, state, snap.WorkspaceLayout.HostGeneration, b.String())
 }
 
