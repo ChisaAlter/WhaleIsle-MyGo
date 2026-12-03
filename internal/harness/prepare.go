@@ -108,6 +108,16 @@ func planStartWithLaunchPatches(ctx context.Context, o LaunchOptions, prep Prepa
 	}
 
 	o = patchedLaunch
+	for i, p := range o.PatchFiles {
+		if p == "" {
+			continue
+		}
+		abs, absErr := filepath.Abs(p)
+		if absErr != nil {
+			return StartPlan{}, fmt.Errorf("resolve patch path: %w", absErr)
+		}
+		o.PatchFiles[i] = abs
+	}
 	for _, p := range patches {
 		if p == "" {
 			continue

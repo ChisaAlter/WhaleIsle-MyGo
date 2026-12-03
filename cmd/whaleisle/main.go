@@ -1729,7 +1729,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	if interactionConfig != nil {
 		inter.SetAutoAllow(s.effectiveConfigFor(interactionConfig).AutoAllowTools)
 	}
-	var refreshQueued atomic.Bool
+	var refreshDispatch storeRefreshDispatcher
 	var viewTabsHydrated atomic.Bool
 	var inventoryReleased atomic.Bool
 	var modelCatalogRetried atomic.Bool
@@ -1747,23 +1747,21 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		}
 		// While the boot page covers the window or while minimized none of this
 		// is visible, and the page/restore path repaints on its own tick: run the
-		// main-thread state maintenance without queuing a redundant window redraw.
-		booting := s.bootPageCovers()
-		minimized := win.IsMinimized()
-		if refreshQueued.CompareAndSwap(false, true) {
-			work := func() {
-				refreshQueued.Store(false)
-				s.reconcileComposerSubmissions(sessions)
-				s.refreshPetTask()
-				s.maybeStartupBlankSession(win, sessions)
-			}
-			if booting || minimized {
-				go mygo.RunOnMain(work)
-			} else {
-				ui.FrameTraceCause("session-refresh")
-				win.Update(work)
-			}
+		// main-thread state maintenance without queuing a redundant window redraw,
+		// but upgrade to win.Update whenever a subsequent refresh needs a redraw.
+		needsRedraw := !s.bootPageCovers() && !win.IsMinimized()
+		runMaintenance := func(fromRedraw bool) {
+			refreshDispatch.beginWork(fromRedraw)
+			s.reconcileComposerSubmissions(sessions)
+			s.refreshPetTask()
+			s.maybeStartupBlankSession(win, sessions)
 		}
+		refreshDispatch.dispatch(needsRedraw, func() {
+			go mygo.RunOnMain(func() { runMaintenance(false) })
+		}, func() {
+			ui.FrameTraceCause("session-refresh")
+			win.Update(func() { runMaintenance(true) })
+		})
 	}
 	releaseMarketInventory := func() {
 		if !inventoryReleased.Load() && s.marketCoordinator().WorkspaceReady(client) {

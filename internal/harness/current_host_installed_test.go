@@ -253,6 +253,41 @@ func TestInstalledRuntimeProofFailsClosed(t *testing.T) {
 			t.Fatalf("changed artifact accepted: %+v", c)
 		}
 	})
+	t.Run("same-size same-mtime replaced readiness record invalidates cache", func(t *testing.T) {
+		vendor, safety, _ := installedProofFixture(t)
+		first := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{})
+		if !first.ArtifactsReady {
+			t.Fatalf("initial proof unexpectedly failed: %+v", first)
+		}
+		recordPath := filepath.Join(vendor, installedReadinessRecordName)
+		origInfo, err := os.Stat(recordPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origBytes, err := os.ReadFile(recordPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Replace the outputSha256 byte-for-byte with an equal-length digest and restore mtime.
+		replacedSHA := strings.Repeat("0", len(safety.OutputSHA256))
+		if replacedSHA == safety.OutputSHA256 {
+			replacedSHA = strings.Repeat("1", len(safety.OutputSHA256))
+		}
+		tampered := strings.Replace(string(origBytes), safety.OutputSHA256, replacedSHA, 1)
+		if len(tampered) != len(origBytes) || tampered == string(origBytes) {
+			t.Fatalf("fixture failed to build equal-length tampered record")
+		}
+		if err := os.WriteFile(recordPath, []byte(tampered), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(recordPath, origInfo.ModTime(), origInfo.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		second := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{})
+		if second.ArtifactsReady || !strings.Contains(second.Reason, "readiness record") {
+			t.Fatalf("same-size/same-mtime tampered readiness record was accepted from cache: %+v", second)
+		}
+	})
 }
 
 // TestSourceBuildManifestKeepsItsBranch makes sure an installed proof never

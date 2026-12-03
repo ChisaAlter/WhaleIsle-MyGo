@@ -541,3 +541,50 @@ func TestHostTerminalVisibleCoversDockedSplitAndFloatingPanes(t *testing.T) {
 		t.Fatal("minimized floating host-terminal should not report visible")
 	}
 }
+
+func TestStoreRefreshDispatcherUpgradesPendingQuietRefreshToRedraw(t *testing.T) {
+	var d storeRefreshDispatcher
+	var quietCalls, redrawCalls int
+	var pendingQuiet []func()
+	var pendingRedraw []func()
+
+	// Quiet startup refresh queues RunOnMain without a redraw.
+	d.dispatch(false, func() {
+		quietCalls++
+		pendingQuiet = append(pendingQuiet, func() { d.beginWork(false) })
+	}, func() {
+		redrawCalls++
+		pendingRedraw = append(pendingRedraw, func() { d.beginWork(true) })
+	})
+	if quietCalls != 1 || redrawCalls != 0 {
+		t.Fatalf("unexpected initial dispatch counts: quiet=%d redraw=%d", quietCalls, redrawCalls)
+	}
+
+	// Second quiet refresh coalesces while quiet work is still pending.
+	d.dispatch(false, func() { quietCalls++ }, func() { redrawCalls++ })
+	if quietCalls != 1 {
+		t.Fatalf("duplicate quiet refresh was not coalesced: %d", quietCalls)
+	}
+
+	// Redraw-worthy refresh (e.g. startup workspace/list error) arrives before the
+	// quiet RunOnMain task drains: it must NOT be dropped.
+	d.dispatch(true, func() { quietCalls++ }, func() {
+		redrawCalls++
+		pendingRedraw = append(pendingRedraw, func() { d.beginWork(true) })
+	})
+	if redrawCalls != 1 {
+		t.Fatalf("redraw-worthy refresh was dropped behind pending quiet refresh: redraw=%d", redrawCalls)
+	}
+
+	// Draining both tasks clears state cleanly so subsequent quiet and redraw cycles work.
+	for _, fn := range pendingQuiet {
+		fn()
+	}
+	for _, fn := range pendingRedraw {
+		fn()
+	}
+	d.dispatch(true, func() { quietCalls++ }, func() { redrawCalls++ })
+	if redrawCalls != 2 {
+		t.Fatalf("post-drain redraw dispatch failed: redraw=%d", redrawCalls)
+	}
+}

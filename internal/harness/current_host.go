@@ -85,6 +85,8 @@ var installedProjectArtifacts = []string{
 
 type installedCapabilitiesEntry struct {
 	stamps       [12]fileStamp
+	manifestRaw  string
+	readinessRaw string
 	sourceCommit string
 }
 
@@ -132,7 +134,11 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 	if hasBefore {
 		if cached, ok := verifiedInstalledCapsCache.Load(cleanVendor); ok {
 			if prior, ok := cached.(installedCapabilitiesEntry); ok && prior.stamps == beforeStamps {
-				return buildInstalledCapabilities(prior.sourceCommit, bridges)
+				manifestNow, errM := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName))
+				readinessNow, errR := os.ReadFile(filepath.Join(cleanVendor, installedReadinessRecordName))
+				if errM == nil && errR == nil && string(manifestNow) == prior.manifestRaw && string(readinessNow) == prior.readinessRaw {
+					return buildInstalledCapabilities(prior.sourceCommit, bridges)
+				}
 			}
 		}
 	}
@@ -184,6 +190,8 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 		if afterStamps, hasAfter := installedCapabilitiesStamps(cleanVendor); hasAfter && afterStamps == beforeStamps {
 			verifiedInstalledCapsCache.Store(cleanVendor, installedCapabilitiesEntry{
 				stamps:       beforeStamps,
+				manifestRaw:  string(manifestBytes),
+				readinessRaw: string(raw),
 				sourceCommit: commit,
 			})
 		}

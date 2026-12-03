@@ -1884,7 +1884,11 @@ func (f *FrameSnapshot) View() ViewState {
 		f.claimSeq = s.viewCacheClaimSeq
 	} else {
 		f.view = cloneFramePassView(s.viewCache)
-		f.claimSeq = 0
+		// Preserve f's claim token when f itself still owns the shared
+		// message arrays across a state-only revision so EndFrame releases it.
+		if s.viewCacheClaimOwner != f {
+			f.claimSeq = 0
+		}
 	}
 	f.rev = s.viewRev
 	f.valid = true
