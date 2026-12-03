@@ -199,9 +199,3 @@ func overlapKeysCollide(maskA uint8, codeA, secondA string, maskB uint8, codeB, 
 	}
 	return codeA == codeB || (secondA != "" && secondA == codeB) || (secondB != "" && codeA == secondB)
 }
-
-func overlappingChords(left, right Chord) bool {
-	maskA, codeA, secondA := chordOverlapKey(left)
-	maskB, codeB, secondB := chordOverlapKey(right)
-	return overlapKeysCollide(maskA, codeA, secondA, maskB, codeB, secondB)
-}

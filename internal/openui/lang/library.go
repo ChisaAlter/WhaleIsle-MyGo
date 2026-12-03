@@ -464,20 +464,3 @@ func paramsSignature(name string, params []*Param) string {
 	}
 	return name + "(" + strings.Join(parts, ", ") + ")"
 }
-
-// hintSignature is the error-object hint (spec 8.3).
-func (lib *Library) hintSignature(component string) string {
-	c := lib.Components[component]
-	if c == nil {
-		return ""
-	}
-	parts := make([]string, 0, len(c.Params))
-	for _, p := range c.Params {
-		if p.Required {
-			parts = append(parts, p.Name+"*")
-		} else {
-			parts = append(parts, p.Name)
-		}
-	}
-	return "Signature: " + component + "(" + strings.Join(parts, ", ") + ") — * marks required"
-}

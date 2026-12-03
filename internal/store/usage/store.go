@@ -326,14 +326,10 @@ type accountRefresh struct {
 	status           string
 	usageURL         string
 	topUpURL         string
-	email            string
-	name             string
-	plan             string
 	attemptPhase     string
 	attemptID        string
 	attemptErrorCode string
 	authorizeURL     string
-	balanceSummary   string
 	hasRunningTasks  bool
 	recent           []Entry
 	buckets          []DayBucket

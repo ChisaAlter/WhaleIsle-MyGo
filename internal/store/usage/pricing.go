@@ -79,17 +79,6 @@ func (s *Store) resetBillingLocked() {
 	s.billing = billingState{}
 	s.billingSettingsRev++
 }
-func clonePrices(p map[string]ModelPrice) map[string]ModelPrice {
-	out := make(map[string]ModelPrice, len(p))
-	for k, v := range p {
-		if v.Idle != nil {
-			i := *v.Idle
-			v.Idle = &i
-		}
-		out[k] = v
-	}
-	return out
-}
 func draftRates(p PriceRates) [3]string {
 	return [3]string{strconv.FormatFloat(p.InputCacheHit, 'f', -1, 64), strconv.FormatFloat(p.InputCacheMiss, 'f', -1, 64), strconv.FormatFloat(p.Output, 'f', -1, 64)}
 }

@@ -1,7 +1,6 @@
 package usage
 
 import (
-	"encoding/json"
 	"sort"
 	"time"
 
@@ -158,31 +157,6 @@ func (s *Store) SelectStatsDay(day string, extend bool) {
 	}
 	s.SetStatsRangeDraft(start, end)
 	s.ApplyStatsRangeDraft()
-}
-
-// filteredExport preserves the raw daily price buckets and coverage diagnostics.
-// It deliberately omits all-time/session fields: the wire has no dated sessions.
-func filteredExport(raw json.RawMessage, v StatsView) (json.RawMessage, error) {
-	var src map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &src); err != nil {
-		return nil, err
-	}
-	var days []json.RawMessage
-	if err := json.Unmarshal(src["days"], &days); err != nil {
-		return nil, err
-	}
-	kept := []json.RawMessage{}
-	for _, rawDay := range days {
-		var d DayUsage
-		if err := json.Unmarshal(rawDay, &d); err != nil {
-			return nil, err
-		}
-		if d.Date >= v.Range.Start && d.Date <= v.Range.End {
-			kept = append(kept, rawDay)
-		}
-	}
-	selection := v.Selection()
-	return json.Marshal(map[string]any{"range": v.Range, "timezone": "UTC", "days": kept, "totals": selection.Totals, "byModel": selection.Models, "coverage": src["coverage"], "updatedAt": src["updatedAt"], "stale": src["stale"], "scope": "Selected available UTC days; session ranking unavailable for date ranges. Coverage diagnostics apply to the full scan."})
 }
 
 func (s *Store) SelectStatsRecentDays(n int) { s.SetStatsDays(n) }

@@ -1107,33 +1107,6 @@ func (s *Store) load() error {
 	return nil
 }
 
-func (s *Store) saveChannelsLocked() error {
-	if s.root == "" {
-		return nil
-	}
-	return writeJSON(filepath.Join(s.root, channelsFile), s.rows)
-}
-
-func (s *Store) saveDraftsLocked() error {
-	if s.root == "" {
-		return nil
-	}
-	if s.drafts == nil {
-		s.drafts = map[string]string{}
-	}
-	return writeJSON(filepath.Join(s.root, draftsFile), s.drafts)
-}
-
-func (s *Store) saveHistoryLocked() error {
-	if s.root == "" {
-		return nil
-	}
-	if s.history == nil {
-		s.history = map[string][]Message{}
-	}
-	return writeJSON(filepath.Join(s.root, historyFile), s.history)
-}
-
 func readJSON[T any](path string) (*T, error) {
 	var out T
 	ok, err := storefs.ReadJSON("im", path, &out, true)

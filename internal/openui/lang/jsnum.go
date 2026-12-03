@@ -229,6 +229,3 @@ func jsRound(x float64) float64 {
 
 // jsMod implements the JavaScript % operator.
 func jsMod(a, b float64) float64 { return math.Mod(a, b) }
-
-// jsTrunc implements Math.trunc.
-func jsTrunc(x float64) float64 { return math.Trunc(x) }

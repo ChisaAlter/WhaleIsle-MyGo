@@ -997,10 +997,6 @@ func (s *Store) handleApprovalForDelivery(owner *EventsDeliveryOwner, wf dsh.Eve
 	return s.waitPrimaryWaterfall(owner, d, waitDone, wf.EventID, ch, tok)
 }
 
-func (s *Store) handleUserQuestions(wf dsh.EventsWaterfall) (*dsh.EventResultOutcome, error) {
-	return s.handleUserQuestionsForDelivery(nil, wf)
-}
-
 func (s *Store) handleUserQuestionsForDelivery(owner *EventsDeliveryOwner, wf dsh.EventsWaterfall) (*dsh.EventResultOutcome, error) {
 	var req userQuestionsRequest
 	_ = json.Unmarshal(wf.Request, &req)
