@@ -23,15 +23,57 @@ func StripExtendedPrefix(p string) string {
 	return p
 }
 
-func winExtendedPath(p string) string {
-	clean := filepath.Clean(StripExtendedPrefix(p))
-	if len(clean) >= 2 && clean[0] == '\\' && clean[1] == '\\' {
-		return `\\?\UNC\` + clean[2:]
+// WinExtendedPath converts p to a Win32 extended-length path (\\?\ or
+// \\?\UNC\) so deep directory traversals bypass MAX_PATH limits.
+func WinExtendedPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if strings.HasPrefix(p, `\\.\`) {
+		return p
+	}
+	trimmed := strings.TrimSpace(StripExtendedPrefix(p))
+	if trimmed == "" {
+		return ""
+	}
+	clean := filepath.Clean(trimmed)
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = filepath.Clean(abs)
+	}
+	if strings.HasPrefix(clean, `\\`) {
+		return `\\?\UNC\` + strings.TrimPrefix(clean, `\\`)
 	}
 	if len(clean) >= 2 && clean[1] == ':' {
 		return `\\?\` + clean
 	}
 	return clean
+}
+
+// IsWithinDir reports whether candidate equals root or lies within root.
+func IsWithinDir(root, candidate string) bool {
+	return checkWithinDir(root, candidate, false)
+}
+
+// IsStrictlyWithinDir reports whether candidate lies strictly inside root
+// without equaling root or escaping via parent segments.
+func IsStrictlyWithinDir(root, candidate string) bool {
+	return checkWithinDir(root, candidate, true)
+}
+
+func checkWithinDir(root, candidate string, strict bool) bool {
+	r := strings.ToLower(StripExtendedPrefix(filepath.Clean(root)))
+	c := strings.ToLower(StripExtendedPrefix(filepath.Clean(candidate)))
+	if r == "" || c == "" {
+		return false
+	}
+	rel, err := filepath.Rel(r, c)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return !strict || rel != "."
 }
 
 // CanonicalLongPath expands Windows 8.3 short components on the deepest existing
@@ -65,7 +107,7 @@ func CanonicalLongPath(p string) string {
 }
 
 func getLongPathName(p string) (string, bool) {
-	in, err := windows.UTF16PtrFromString(winExtendedPath(p))
+	in, err := windows.UTF16PtrFromString(WinExtendedPath(p))
 	if err != nil {
 		return "", false
 	}
@@ -91,7 +133,7 @@ func checkNoReparseAncestors(longPath string) error {
 		if cur == vol || cur == vol+string(filepath.Separator) {
 			return nil
 		}
-		ptr, err := windows.UTF16PtrFromString(winExtendedPath(cur))
+		ptr, err := windows.UTF16PtrFromString(WinExtendedPath(cur))
 		if err != nil {
 			return err
 		}
@@ -110,40 +152,42 @@ func checkNoReparseAncestors(longPath string) error {
 	}
 }
 
+func canonicalUnlinkedStat(p string) (string, os.FileInfo, error) {
+	stripped := StripExtendedPrefix(strings.TrimSpace(p))
+	if !filepath.IsAbs(stripped) {
+		return "", nil, fmt.Errorf("path must be absolute: %s", p)
+	}
+	longPath := CanonicalLongPath(stripped)
+	info, err := os.Lstat(longPath)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := checkNoReparseAncestors(longPath); err != nil {
+		return "", nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(longPath)
+	if err != nil {
+		return "", nil, err
+	}
+	resolved = filepath.Clean(StripExtendedPrefix(resolved))
+	if !strings.EqualFold(resolved, longPath) {
+		return "", nil, fmt.Errorf("path resolved through link: %s -> %s", longPath, resolved)
+	}
+	return resolved, info, nil
+}
+
 // CanonicalUnlinkedPath verifies that p is an absolute path that exists, has no
 // reparse points anywhere along itself or its ancestors (catching both symlinks
 // and directory junctions), and returns its 8.3-expanded canonical path.
 func CanonicalUnlinkedPath(p string) (string, error) {
-	stripped := StripExtendedPrefix(strings.TrimSpace(p))
-	if !filepath.IsAbs(stripped) {
-		return "", fmt.Errorf("path must be absolute: %s", p)
-	}
-	longPath := CanonicalLongPath(stripped)
-	if _, err := os.Lstat(longPath); err != nil {
-		return "", err
-	}
-	if err := checkNoReparseAncestors(longPath); err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(longPath)
-	if err != nil {
-		return "", err
-	}
-	resolved = filepath.Clean(StripExtendedPrefix(resolved))
-	if !strings.EqualFold(resolved, longPath) {
-		return "", fmt.Errorf("path resolved through link: %s -> %s", longPath, resolved)
-	}
-	return resolved, nil
+	resolved, _, err := canonicalUnlinkedStat(p)
+	return resolved, err
 }
 
 // CanonicalUnlinkedDir verifies CanonicalUnlinkedPath and confirms the target
 // is an existing directory rather than a regular file or bare volume root.
 func CanonicalUnlinkedDir(p string) (string, error) {
-	resolved, err := CanonicalUnlinkedPath(p)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Lstat(resolved)
+	resolved, info, err := canonicalUnlinkedStat(p)
 	if err != nil {
 		return "", err
 	}

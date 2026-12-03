@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +15,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+
+	"whaleisle/internal/paths"
 )
 
 type linkSpec struct {
@@ -28,10 +30,6 @@ type graph struct {
 	Links         map[string]linkSpec `json:"links"`
 }
 
-func within(root, target string) bool {
-	relative, err := filepath.Rel(root, target)
-	return err == nil && !filepath.IsAbs(relative) && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
-}
 func child(root, relative string) (string, error) {
 	if relative == "" || strings.ContainsAny(relative, "\\:<>\"|?*\r\n\x00") || filepath.IsAbs(relative) {
 		return "", errors.New("unsafe runtime graph path")
@@ -46,7 +44,7 @@ func child(root, relative string) (string, error) {
 		}
 	}
 	result := filepath.Join(root, filepath.FromSlash(relative))
-	if result == root || !within(root, result) {
+	if !paths.IsStrictlyWithinDir(root, result) {
 		return "", errors.New("runtime graph path escapes root")
 	}
 	return result, nil
@@ -61,7 +59,7 @@ func checkParents(root, filename string, include, allowMissing bool) error {
 		current = filename
 	}
 	for {
-		if !within(root, current) {
+		if !paths.IsWithinDir(root, current) {
 			return errors.New("runtime ancestor escapes root")
 		}
 		info, err := os.Lstat(current)
@@ -141,7 +139,7 @@ func load(root string) (graph, error) {
 		if e != nil {
 			return g, e
 		}
-		if spec.Kind != "directory" && spec.Kind != "file" || within(target, origin) || within(origin, target) {
+		if spec.Kind != "directory" && spec.Kind != "file" || paths.IsWithinDir(target, origin) || paths.IsWithinDir(origin, target) {
 			return g, errors.New("invalid self/ancestor runtime link")
 		}
 		if seen[strings.ToLower(name)] {
@@ -158,8 +156,6 @@ func load(root string) (graph, error) {
 	}
 	return g, nil
 }
-
-var digestFn = digest
 
 func digest(filename string) (string, error) {
 	f, err := os.Open(filename)
@@ -188,6 +184,9 @@ func hasLegacyPhoneRuntime(g graph) bool {
 	return false
 }
 
+// Legacy boundary: paired with scripts/nsis/payload-transaction.nsh (wiCleanOwnedPayload)
+// so historical v0.2.x installs running dshd-remote remain upgradeable without losing
+// untracked-file protection elsewhere.
 func isExemptUntrackedFile(name string, legacyPhone bool) bool {
 	if name == "runtime-graph.json" {
 		return true
@@ -199,14 +198,15 @@ type verifyItem struct {
 	name, filename, expected string
 }
 
-// preflight checks the graph's structure before any mutation. full keeps the
-// per-file SHA-256 pass for verify; requireLinks makes a missing alias an
-// error; tolerateGone is detach's partial-cleanup retry: only it lets an
-// already-absent alias stand for possibly-removed targets and parent
-// subtrees. Every other command still checks the target's ancestors and the
-// physical target itself, so a half-deleted tree can never pass check or be
-// half-relinked by restore.
 func preflight(root string, g graph, full, requireLinks, tolerateGone bool) error {
+	return preflightWithDigest(root, g, full, requireLinks, tolerateGone, digest)
+}
+
+// preflightWithDigest checks the graph's structure before any mutation. full keeps
+// the per-file SHA-256 pass for verify; requireLinks makes a missing alias an
+// error; tolerateGone is detach's partial-cleanup retry: only it lets an
+// already-absent alias stand for possibly-removed targets and parent subtrees.
+func preflightWithDigest(root string, g graph, full, requireLinks, tolerateGone bool, hashFn func(string) (string, error)) error {
 	for name, spec := range g.Links {
 		origin, _ := child(root, name)
 		target, _ := child(root, spec.Target)
@@ -327,7 +327,7 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 		return err
 	}
 	if full {
-		if err := verifyFileDigests(verifyQueue); err != nil {
+		if err := verifyFileDigests(verifyQueue, hashFn); err != nil {
 			return err
 		}
 		if len(seenFiles) != len(g.Files) {
@@ -349,66 +349,43 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 	return nil
 }
 
-func verifyFileDigests(items []verifyItem) error {
+func verifyFileDigests(items []verifyItem, hashFn func(string) (string, error)) error {
 	if len(items) == 0 {
 		return nil
 	}
-	workers := runtime.GOMAXPROCS(0)
-	if workers < 1 {
-		workers = 1
-	}
-	if workers > 8 {
-		workers = 8
-	}
-	if len(items) < workers {
-		workers = len(items)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	errs := make([]error, len(items))
-	jobs := make(chan int, workers*2)
+	workers := min(max(runtime.GOMAXPROCS(0), 1), 8, len(items))
+	var next atomic.Int64
+	var stop atomic.Bool
+	var errOnce sync.Once
+	var firstErr error
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for idx := range jobs {
-				if ctx.Err() != nil {
+			for !stop.Load() {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(items) {
 					return
 				}
 				item := items[idx]
-				actual, err := digestFn(item.filename)
+				actual, err := hashFn(item.filename)
 				if err != nil || actual != item.expected {
-					errs[idx] = fmt.Errorf("runtime file changed: %s", item.name)
-					cancel()
+					errOnce.Do(func() {
+						firstErr = fmt.Errorf("runtime file changed: %s", item.name)
+						stop.Store(true)
+					})
 					return
 				}
 			}
 		}()
 	}
-enqueue:
-	for i := range items {
-		select {
-		case <-ctx.Done():
-			break enqueue
-		case jobs <- i:
-		}
-	}
-	close(jobs)
 	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return firstErr
 }
+
 func operate(command, root string) error {
-	if strings.HasPrefix(root, `\\?\UNC\`) {
-		root = `\\` + strings.TrimPrefix(root, `\\?\UNC\`)
-	} else {
-		root = strings.TrimPrefix(root, `\\?\`)
-	}
+	root = paths.StripExtendedPrefix(root)
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err

@@ -4,8 +4,11 @@
 package processutil
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 // Background prevents a console window from being created for a background
@@ -35,4 +38,14 @@ func BackgroundTree(cmd *exec.Cmd) {
 	// and DETACHED_PROCESS explicitly instead of leaving conflicting flags.
 	cmd.SysProcAttr.CreationFlags &^= 0x08000000 | 0x00000008
 	cmd.SysProcAttr.CreationFlags |= 0x00000010 // CREATE_NEW_CONSOLE, SW_HIDE
+}
+
+// DetachedGUI prepares an interactive child process such as an installer or
+// uninstaller to run outside the caller's working directory and console group.
+func DetachedGUI(cmd *exec.Cmd) {
+	cmd.Dir = os.TempDir()
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NEW_PROCESS_GROUP
 }

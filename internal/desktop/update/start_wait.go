@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
+
+	"whaleisle/internal/processutil"
 )
 
 // StartStagedAndWait reuses final hash/size verification and waits for the
@@ -19,7 +21,7 @@ func StartStagedAndWait(ctx context.Context, result ApplyResult) error {
 	}
 	_, err := startStaged(result, func(path string) error {
 		cmd := exec.Command(path)
-		configureInstallerCmd(cmd, false)
+		processutil.DetachedGUI(cmd)
 		if err := cmd.Start(); err != nil {
 			return err
 		}

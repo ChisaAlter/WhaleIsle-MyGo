@@ -26,32 +26,68 @@ func CanonicalLongPath(p string) string {
 	return filepath.Clean(trimmed)
 }
 
-// CanonicalUnlinkedPath rejects symlinks along an existing path.
-func CanonicalUnlinkedPath(p string) (string, error) {
+// WinExtendedPath cleans p on non-Windows platforms.
+func WinExtendedPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	return filepath.Clean(p)
+}
+
+// IsWithinDir reports whether candidate equals root or lies within root.
+func IsWithinDir(root, candidate string) bool {
+	return checkWithinDir(root, candidate, false)
+}
+
+// IsStrictlyWithinDir reports whether candidate lies strictly inside root.
+func IsStrictlyWithinDir(root, candidate string) bool {
+	return checkWithinDir(root, candidate, true)
+}
+
+func checkWithinDir(root, candidate string, strict bool) bool {
+	r := filepath.Clean(root)
+	c := filepath.Clean(candidate)
+	if r == "" || c == "" {
+		return false
+	}
+	rel, err := filepath.Rel(r, c)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return !strict || rel != "."
+}
+
+func canonicalUnlinkedStat(p string) (string, os.FileInfo, error) {
 	if !filepath.IsAbs(strings.TrimSpace(p)) {
-		return "", fmt.Errorf("path must be absolute: %s", p)
+		return "", nil, fmt.Errorf("path must be absolute: %s", p)
 	}
 	clean := CanonicalLongPath(p)
-	if _, err := os.Lstat(clean); err != nil {
-		return "", err
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return "", nil, err
 	}
 	resolved, err := filepath.EvalSymlinks(clean)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if resolved != clean {
-		return "", fmt.Errorf("path resolved through link: %s -> %s", clean, resolved)
+		return "", nil, fmt.Errorf("path resolved through link: %s -> %s", clean, resolved)
 	}
-	return resolved, nil
+	return resolved, info, nil
+}
+
+// CanonicalUnlinkedPath rejects symlinks along an existing path.
+func CanonicalUnlinkedPath(p string) (string, error) {
+	resolved, _, err := canonicalUnlinkedStat(p)
+	return resolved, err
 }
 
 // CanonicalUnlinkedDir checks CanonicalUnlinkedPath and confirms a directory.
 func CanonicalUnlinkedDir(p string) (string, error) {
-	resolved, err := CanonicalUnlinkedPath(p)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Lstat(resolved)
+	resolved, info, err := canonicalUnlinkedStat(p)
 	if err != nil {
 		return "", err
 	}

@@ -6,8 +6,8 @@ import (
 	"os"
 	"os/exec"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"whaleisle/internal/processutil"
 )
 
 func DetectCurrent() (Plan, error) {
@@ -44,7 +44,7 @@ func PrepareStart(p Plan) error {
 	if fresh != p {
 		return ErrNotNative
 	}
-	return p.Validate()
+	return nil
 }
 
 func Start(p Plan) error {
@@ -53,10 +53,7 @@ func Start(p Plan) error {
 	}
 	return p.Launch(func(path string) error {
 		cmd := exec.Command(path)
-		cmd.Dir = os.TempDir()
-		cmd.SysProcAttr = &windows.SysProcAttr{
-			CreationFlags: windows.CREATE_NEW_PROCESS_GROUP,
-		}
+		processutil.DetachedGUI(cmd)
 		if err := cmd.Start(); err != nil {
 			return err
 		}

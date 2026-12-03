@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/egoist/mygo/singleinstance"
 )
 
 var singleInstance struct {
@@ -22,10 +24,7 @@ var singleInstance struct {
 	handlers listeners[func([]string, string)]
 }
 
-type secondInstanceMessage struct {
-	Args       []string `json:"args"`
-	WorkingDir string   `json:"workingDir"`
-}
+type secondInstanceMessage = singleinstance.Message
 
 // secondInstanceAck is what a live owner writes once it has taken a second
 // instance's command line. It is the proof that the socket has a running owner:
@@ -33,30 +32,18 @@ type secondInstanceMessage struct {
 // child process inherited, accepts the connection but never answers, and must
 // not be mistaken for a running app. Treating that as "already running" made
 // the launch exit with no window (round145).
-const secondInstanceAck = "ok\n"
+const secondInstanceAck = singleinstance.Ack
 
 // secondInstanceHandshakeTimeout bounds the wait for that proof. A live owner
 // answers at once; only a stale listener runs into it.
-const secondInstanceHandshakeTimeout = 2 * time.Second
+const secondInstanceHandshakeTimeout = singleinstance.HandshakeTimeout
 
-// handOverSecondInstance gives msg to the owner on conn and reports whether it
-// acknowledged. conn is closed either way.
 func handOverSecondInstance(conn net.Conn, msg []byte, timeout time.Duration) bool {
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	if _, err := conn.Write(msg); err != nil {
-		return false
-	}
-	if uc, ok := conn.(*net.UnixConn); ok {
-		if err := uc.CloseWrite(); err != nil {
-			return false
-		}
-	}
-	ack := make([]byte, len(secondInstanceAck))
-	if _, err := io.ReadFull(conn, ack); err != nil {
-		return false
-	}
-	return string(ack) == secondInstanceAck
+	return singleinstance.HandOverConn(conn, msg, timeout)
+}
+
+func singleInstanceSocket(name string) string {
+	return singleinstance.SocketPath(name)
 }
 
 // RequestSingleInstanceLock makes sure a single instance of the app runs.

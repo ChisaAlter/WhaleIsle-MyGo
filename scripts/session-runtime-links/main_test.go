@@ -391,18 +391,18 @@ func TestVerifyHashesEachManagedFileOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int64
-	previous := digestFn
-	digestFn = func(filename string) (string, error) {
+	if err := preflightWithDigest(root, g, true, true, false, func(filename string) (string, error) {
 		calls.Add(1)
-		return previous(filename)
-	}
-	t.Cleanup(func() { digestFn = previous })
-
-	if err := operate("verify", root); err != nil {
+		return digest(filename)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := calls.Load(), int64(len(g.Files)); got != want {
 		t.Fatalf("verify digest calls = %d, want %d (single pass)", got, want)
+	}
+
+	if err := operate("verify", root); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := os.Remove(filepath.Join(root, "package", "index.js")); err != nil {
