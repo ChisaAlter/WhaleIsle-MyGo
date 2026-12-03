@@ -455,6 +455,12 @@ var codeCauses = map[string]Cause{
 	"UPDATE_METADATA_INVALID":     CauseUpdateMetadataInvalid,
 }
 
+// CodedError is implemented by typed domain errors that expose a stable
+// machine failure code for errcopy and state.FaultOf without coupling packages.
+type CodedError interface {
+	ErrCopyCode() string
+}
+
 // failureCodeShape is the machine-code shape Hosts use for stable failures
 // (`path_not_found`, `MISSING_CREDENTIAL`). It deliberately requires a
 // separator so ordinary one-word status text such as "stopped" is not treated
@@ -541,7 +547,7 @@ func Classify(err error) Cause {
 			return cause
 		}
 	}
-	var coded interface{ ErrCopyCode() string }
+	var coded CodedError
 	if errors.As(err, &coded) {
 		if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(coded.ErrCopyCode()))]; ok {
 			return cause
@@ -581,12 +587,6 @@ func Sentence(err error) string {
 		}
 		if status, ok := HTTPStatus(rpcErr.Code, ""); ok {
 			return rejectedSentence(status)
-		}
-	}
-	var coded interface{ ErrCopyCode() string }
-	if errors.As(err, &coded) {
-		if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(coded.ErrCopyCode()))]; ok {
-			return sentenceFor(cause, err.Error())
 		}
 	}
 	if cause := Classify(err); cause != CauseUnknown {

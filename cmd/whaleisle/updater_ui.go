@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -57,6 +58,8 @@ func (s *mainState) refreshStartupUpdateAttention(w *mygo.Window) {
 	s.updaterCenter().RefreshAttention(updaterWindow(w))
 }
 
+const nativeReleasesURL = "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases"
+
 func (s *mainState) withNativeReleases(win *mygo.Window, m launcher.Model) launcher.Model {
 	u := s.updaterCenter()
 	winRef := updaterWindow(win)
@@ -85,8 +88,11 @@ func (s *mainState) withNativeReleases(win *mygo.Window, m launcher.Model) launc
 	m.OnCancelRelease = func() { u.Cancel(winRef) }
 	m.OnDismissRelease = func() { u.DismissRelease(winRef) }
 	m.OnStartStagedRelease = func() { u.StartStaged(winRef) }
-	m.OnOpenReleasesPage = func() { _ = desktopwebview.OpenExternal("https://github.com/ChisaAlter/WhaleIsle-MyGo/releases") }
-	m.UpdateIncompatibleVersion = snap.IncompatibleVersion
+	m.OnOpenReleasesPage = func() {
+		if err := desktopwebview.OpenExternal(nativeReleasesURL); err != nil {
+			log.Printf("[updater] open releases page: %v", err)
+		}
+	}
 	m.UpdateIncompatibleReason = snap.IncompatibleReason
 	m.UpdateAvailable = snap.UpdateAvailable
 	if snap.UpdateStatus != "" {

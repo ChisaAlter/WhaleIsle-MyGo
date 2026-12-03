@@ -269,11 +269,7 @@ func DecodeNativeCatalog(body []byte, goos, arch string) ([]NativeRelease, error
 		}
 		seen[key] = true
 		if err := r.Validate(goos, arch, false); err != nil {
-			kind := IncompatibilityOf(err)
-			if kind == IncompatNone {
-				kind = IncompatMetadata
-			}
-			r.UnavailableKind = kind
+			r.UnavailableKind = IncompatibilityOrDefault(err, IncompatMetadata)
 			r.UnavailableReason = err.Error()
 		}
 	}
@@ -287,12 +283,16 @@ func DecodeNativeCatalog(body []byte, goos, arch string) ([]NativeRelease, error
 	}
 	for i := range rows {
 		r := &rows[i]
-		if !r.IsDelta() || r.UnavailableKind != IncompatNone || r.UnavailableReason != "" {
+		if !r.IsDelta() || !r.IsAvailable() {
 			continue
 		}
 		target, ok := full[r.Delta.FullPackageID]
-		if !ok || target.UnavailableReason != "" || target.Version != r.Version || target.Size != r.Size || !strings.EqualFold(target.SHA256, r.SHA256) || target.RuntimeIncluded != r.RuntimeIncluded || target.HostSourceCommit != r.HostSourceCommit || target.HostReadinessGuard != r.HostReadinessGuard {
-			r.UnavailableKind = IncompatDeltaBase
+		if !ok || !target.IsAvailable() || target.Version != r.Version || target.Size != r.Size || !strings.EqualFold(target.SHA256, r.SHA256) || target.RuntimeIncluded != r.RuntimeIncluded || target.HostSourceCommit != r.HostSourceCommit || target.HostReadinessGuard != r.HostReadinessGuard {
+			kind := IncompatDeltaBase
+			if ok && !target.IsAvailable() && target.UnavailableKind != IncompatNone {
+				kind = target.UnavailableKind
+			}
+			r.UnavailableKind = kind
 			r.UnavailableReason = "native delta has no matching full installer"
 		}
 	}
@@ -362,7 +362,7 @@ func ListNativeReleases(ctx context.Context, route string) ([]NativeRelease, err
 		} // Legacy route-specific catalog.
 		address, ok := r.DownloadURLs[selectedRoute]
 		if !ok {
-			if r.UnavailableKind == IncompatNone && r.UnavailableReason == "" {
+			if r.IsAvailable() {
 				r.UnavailableKind = IncompatMissingMirror
 				r.UnavailableReason = "selected route has no mirror for this exact native package"
 			}
@@ -453,11 +453,12 @@ func nativeSignatureRequired(publisher string) bool {
 }
 
 func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, opt NativeStageOptions) (ApplyResult, error) {
-	if release.UnavailableReason != "" {
-		if release.UnavailableKind != IncompatNone {
-			return ApplyResult{}, &ValidationError{Kind: release.UnavailableKind, Detail: release.UnavailableReason}
+	if !release.IsAvailable() {
+		kind := release.UnavailableKind
+		if kind == IncompatNone {
+			kind = IncompatMetadata
 		}
-		return ApplyResult{}, fmt.Errorf("%s", release.UnavailableReason)
+		return ApplyResult{}, &ValidationError{Kind: kind, Detail: release.UnavailableReason}
 	}
 	if err := validateNativeVersionUpgrade(release.Version, opt.CurrentVersion); err != nil {
 		return ApplyResult{}, err
@@ -474,7 +475,10 @@ func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, o
 		reportStagePhase(ctx, opt.OnPhase, StageVerifying)
 		base, baseErr := nativeCachedBase(release, opt.CurrentVersion, opt.CacheDir, true)
 		if baseErr != nil {
-			return ApplyResult{}, fmt.Errorf("native delta unavailable: %w; select the full package", baseErr)
+			return ApplyResult{}, &ValidationError{
+				Kind:   IncompatDeltaBase,
+				Detail: fmt.Sprintf("native delta unavailable: %v; select the full package", baseErr),
+			}
 		}
 		result, err = ApplyBlockPatchOpts(ctx, PatchOptions{Resume: opt.Resume, OldPath: base, Feed: release.Feed, BlockMap: release.Delta.BlockMap, DestDir: opt.DestDir,
 			HTTPClient: client, RequireSignature: requireSignature, ExpectedPublisher: publisher, MaxBytes: NativeMaxInstallerBytes, OnProgress: opt.OnProgress, OnPhase: opt.OnPhase})
@@ -504,15 +508,11 @@ func PrepareNativeReleases(rows []NativeRelease, currentVersion, cacheDir string
 	out := append([]NativeRelease(nil), rows...)
 	for i := range out {
 		r := &out[i]
-		if err := validateNativeVersionUpgrade(r.Version, currentVersion); err != nil && r.UnavailableKind == IncompatNone && r.UnavailableReason == "" {
-			kind := IncompatibilityOf(err)
-			if kind == IncompatNone {
-				kind = IncompatAlreadyInstalled
-			}
-			r.UnavailableKind = kind
+		if err := validateNativeVersionUpgrade(r.Version, currentVersion); err != nil && r.IsAvailable() {
+			r.UnavailableKind = IncompatibilityOrDefault(err, IncompatAlreadyInstalled)
 			r.UnavailableReason = err.Error()
 		}
-		if !r.IsDelta() || r.UnavailableKind != IncompatNone || r.UnavailableReason != "" {
+		if !r.IsDelta() || !r.IsAvailable() {
 			continue
 		}
 		base, err := nativeCachedBase(*r, currentVersion, cacheDir, false)
@@ -547,7 +547,7 @@ func SelectNativeRelease(rows []NativeRelease, selection, goos, arch string, req
 		if selection == "" && r.Prerelease {
 			continue
 		}
-		if r.UnavailableKind != IncompatNone || r.UnavailableReason != "" || r.Validate(goos, arch, requireRuntime) != nil {
+		if !r.IsAvailable() || r.Validate(goos, arch, requireRuntime) != nil {
 			continue
 		}
 		return r, nil

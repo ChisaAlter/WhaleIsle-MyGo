@@ -62,7 +62,7 @@ func sessionRuntimeProfile(version string) (string, sessionRuntimeSafety, bool) 
 	switch version {
 	case "0.2.1-rc.2":
 		return rt.Commit, rc2SessionRuntimeSafety, true
-	case "0.2.1-rc.4", "0.2.2-rc.2", "0.2.2-rc.5":
+	case "0.2.1-rc.4":
 		return rt.Commit, rc4SessionRuntimeSafety, true
 	default:
 		return rt.Commit, sessionRuntimeSafety{
@@ -122,8 +122,8 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 		return fmt.Errorf("compatible Host runtime provenance: %w", err)
 	}
 	commit, safety, supported := sessionRuntimeProfile(manifest.CLIVersion)
-	rt, _ := hostprovenance.SessionRuntimeByVersion(manifest.CLIVersion)
-	if manifest.SchemaVersion != 1 || !supported ||
+	rt, pinOK := hostprovenance.SessionRuntimeByVersion(manifest.CLIVersion)
+	if manifest.SchemaVersion != 1 || !supported || !pinOK ||
 		manifest.HarnessPin.SHA != commit || manifest.HarnessPin.Ref != rt.Ref ||
 		manifest.HarnessPin.Npm != rt.Version || manifest.HarnessPin.Repo != hostprovenance.UpstreamRepo() ||
 		manifest.SafetyPatch != safety {

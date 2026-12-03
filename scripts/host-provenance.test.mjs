@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {
   defaultSourceCommit,
   provenance,
@@ -30,23 +30,35 @@ test('host-provenance.mjs stays in exact sync with host-provenance.json and Read
   }
 });
 
-test('host-provenance.mjs loads from flat candidate-tools layout', async () => {
+test('host-provenance.mjs and candidate-tools layout load current-host and activate-offline-candidate without missing imports', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mygo-host-prov-flat-'));
   try {
-    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
-    fs.copyFileSync(path.join(repoRoot, 'scripts', 'host-provenance.mjs'), path.join(dir, 'host-provenance.mjs'));
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const pkgSource = fs.readFileSync(path.join(repoRoot, 'scripts', 'package-offline-candidate.mjs'), 'utf8');
+    const listMatch = pkgSource.match(/for\(const name of \[([^\]]+)\]/);
+    assert.ok(listMatch, 'package-offline-candidate candidate-tools copy list missing');
+    const toolFiles = [...listMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+    for (const file of toolFiles) {
+      fs.copyFileSync(path.join(repoRoot, 'scripts', file), path.join(dir, file));
+    }
     fs.copyFileSync(path.join(repoRoot, 'internal', 'hostprovenance', 'host-provenance.json'), path.join(dir, 'host-provenance.json'));
-    const mod = await import(pathToFileURL(path.join(dir, 'host-provenance.mjs')).href);
-    assert.equal(mod.defaultSourceCommit, defaultSourceCommit);
-    assert.deepEqual(mod.supportedSourceCommits, supportedSourceCommits);
-    assert.equal(mod.installedProfileForCommit(provenance.sessionRuntimes[0].commit), provenance.sessionRuntimes[0].buildProfile);
+
+    const provMod = await import(pathToFileURL(path.join(dir, 'host-provenance.mjs')).href);
+    assert.equal(provMod.defaultSourceCommit, defaultSourceCommit);
+    assert.deepEqual(provMod.supportedSourceCommits, supportedSourceCommits);
+    assert.equal(provMod.installedProfileForCommit(provenance.sessionRuntimes[0].commit), provenance.sessionRuntimes[0].buildProfile);
+
+    const currentHostMod = await import(pathToFileURL(path.join(dir, 'current-host.mjs')).href);
+    assert.equal(typeof currentHostMod.verify, 'function');
+    const activateMod = await import(pathToFileURL(path.join(dir, 'activate-offline-candidate.mjs')).href);
+    assert.equal(typeof activateMod.activate, 'function');
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
 });
 
 test('scripts retain no orphaned hand-synced host pin literals outside host-provenance', () => {
-  const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const nativeCatalog = fs.readFileSync(path.join(repoRoot, 'scripts', 'native-release-catalog.mjs'), 'utf8');
   assert.doesNotMatch(nativeCatalog, /687f282e8625c6b8d11ff58211a90524be2e4317|9c2670d3bce5275e0d1610272958121af87787bb/);
   const offlineWin = fs.readFileSync(path.join(repoRoot, 'scripts', 'offline-windows-runtime.mjs'), 'utf8');

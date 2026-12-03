@@ -10,7 +10,6 @@ import {buildProfileForVersion, defaultSourceCommit, supportedSourceCommits as p
 import {verifyStagedSessionRuntime} from './session-runtime.mjs';
 import {stageThirdPartyPlugins} from './stage-third-party-plugins.mjs';
 export const commit = defaultSourceCommit;
-// New pins are opt-in: existing 904 builds and callers retain their selection.
 export const supportedCommits = provenanceSourceCommits;
 const manifestName = 'current-host-build.json';
 export const artifacts = [

@@ -78,6 +78,18 @@ func IncompatibilityOf(err error) IncompatibilityKind {
 	return IncompatNone
 }
 
+// IncompatibilityOrDefault extracts err's typed IncompatibilityKind or falls
+// back to fallback when err is non-nil without a typed ValidationError.
+func IncompatibilityOrDefault(err error, fallback IncompatibilityKind) IncompatibilityKind {
+	if kind := IncompatibilityOf(err); kind != IncompatNone {
+		return kind
+	}
+	if err != nil {
+		return fallback
+	}
+	return IncompatNone
+}
+
 // CatalogKind summarizes the overall state of a native release catalog relative
 // to the running build.
 type CatalogKind string
@@ -99,25 +111,33 @@ type CatalogVerdict struct {
 	IncompatibleKind  IncompatibilityKind
 }
 
-func isInstallableRelease(row NativeRelease, requireRuntime bool) bool {
-	return row.UnavailableKind == IncompatNone &&
-		row.UnavailableReason == "" &&
-		(!requireRuntime || row.RuntimeIncluded)
+// IsAvailable reports whether this release passed catalog, route, and local
+// prerequisite checks and can be selected for download or install.
+func (r NativeRelease) IsAvailable() bool {
+	return r.UnavailableKind == IncompatNone && r.UnavailableReason == ""
 }
 
-func releasePreferenceScore(row NativeRelease) int {
-	sameHost := row.Platform == runtime.GOOS && row.Arch == runtime.GOARCH
-	fullPkg := !row.IsDelta()
-	switch {
-	case sameHost && fullPkg:
-		return 3
-	case sameHost:
-		return 2
-	case fullPkg:
-		return 1
-	default:
-		return 0
+func isInstallableRelease(row NativeRelease, requireRuntime bool) bool {
+	return row.IsAvailable() && (!requireRuntime || row.RuntimeIncluded)
+}
+
+func releasePreferenceScore(row NativeRelease, requireRuntime bool) int {
+	score := 0
+	if row.Platform == runtime.GOOS && row.Arch == runtime.GOARCH {
+		score += 4
 	}
+	if !requireRuntime || row.RuntimeIncluded {
+		score += 2
+	}
+	if !row.IsDelta() {
+		score++
+	}
+	return score
+}
+
+func betterReleaseCandidate(candidate, current NativeRelease, requireRuntime bool) bool {
+	cmp := CompareVersions(candidate.Version, current.Version)
+	return cmp > 0 || (cmp == 0 && releasePreferenceScore(candidate, requireRuntime) > releasePreferenceScore(current, requireRuntime))
 }
 
 // SummarizeNativeCatalog computes the verdict for pre-annotated catalog rows
@@ -138,20 +158,14 @@ func SummarizeNativeCatalog(rows []NativeRelease, currentVersion string, require
 		if row.Prerelease || CompareVersions(row.Version, currentVersion) <= 0 {
 			continue
 		}
-		if !hasNewerStable {
+		if !hasNewerStable || betterReleaseCandidate(row, latestPublished, requireRuntime) {
 			hasNewerStable = true
-			latestPublished = row
-		} else if cmp := CompareVersions(row.Version, latestPublished.Version); cmp > 0 ||
-			(cmp == 0 && releasePreferenceScore(row) > releasePreferenceScore(latestPublished)) {
 			latestPublished = row
 		}
 
 		if isInstallableRelease(row, requireRuntime) {
-			if !hasInstallable {
+			if !hasInstallable || betterReleaseCandidate(row, latestInstall, requireRuntime) {
 				hasInstallable = true
-				latestInstall = row
-			} else if cmp := CompareVersions(row.Version, latestInstall.Version); cmp > 0 ||
-				(cmp == 0 && releasePreferenceScore(row) > releasePreferenceScore(latestInstall)) {
 				latestInstall = row
 			}
 		}

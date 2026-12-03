@@ -5,8 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {verifyRuntime as verifyHost, supportedCommits} from './current-host.mjs';
-import {installedProfileForCommit, sourceBuildGuard as guard} from './host-provenance.mjs';
-import {guardID as sessionGuard} from './session-runtime-readiness.mjs';
+import {sessionRuntimeForCommit, sourceBuildGuard as guard} from './host-provenance.mjs';
 
 const application = 'whaleisle-mygo';
 const tagPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -66,8 +65,9 @@ async function inspectWindows(stage, installer, arch) {
   if (fs.readFileSync(path.join(stage, '.runtime-staged'), 'utf8').trim() !== '1') throw Error('Invalid runtime staging marker');
   const vendor = path.join(stage, 'runtime/vendor');
   const host = await verifyHost(vendor);
-  const installedProfile = installedProfileForCommit(host.sourceCommit);
-  const guarded = supportedCommits.includes(host.sourceCommit) && host.safetyPatch?.id === guard || installedProfile !== undefined && host.buildProfile === installedProfile && host.safetyPatch?.id === sessionGuard;
+  const sessionPin = sessionRuntimeForCommit(host.sourceCommit);
+  const guarded = supportedCommits.includes(host.sourceCommit) && host.safetyPatch?.id === guard ||
+    sessionPin !== undefined && host.buildProfile === sessionPin.buildProfile && host.safetyPatch?.id === sessionPin.readinessGuard;
   if (!guarded || host.platform !== 'win32' || host.arch !== (arch === 'amd64' ? 'x64' : 'arm64')) throw Error('Host is not the native MyGo-compatible runtime');
   if (peMachine(path.join(stage, 'runtime/node/node.exe')) !== expectedMachine) throw Error('Bundled Node target mismatch');
   return {runtimeIncluded, hostSourceCommit: host.sourceCommit, hostReadinessGuard: host.safetyPatch.id};

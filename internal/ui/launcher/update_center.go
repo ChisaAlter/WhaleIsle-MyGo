@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -61,7 +62,8 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 				Background(pal.warnBG).Border(1, pal.warnBorder).Radius(theme.ContextRadii(c).LG).
 				Padding(design.Sp(2.5), design.Sp(3)).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
-					ui.Text(c, fmt.Sprintf(releaseText("检测到新版本 v%s（需手动更新）", "New version v%s found (manual update)"), verdict.LatestPublished.Version)).
+					latestVer := strings.TrimPrefix(strings.TrimSpace(verdict.LatestPublished.Version), "v")
+					ui.Text(c, fmt.Sprintf(releaseText("检测到新版本 v%s（需手动更新）", "New version v%s found (manual update)"), latestVer)).
 						FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(pal.kindFG)
 					if reason != "" {
 						ui.Text(c, reason).FillWidth().MinWidth(0).MaxLines(3).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
@@ -104,7 +106,7 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 								releaseBadge(c, pal, releaseText("预发布", "Prerelease"))
 							}
 							if !r.Prerelease && update.CompareVersions(r.Version, m.Version) > 0 &&
-								(r.UnavailableKind != update.IncompatNone || r.UnavailableReason != "" || (!m.VendorReady && !r.RuntimeIncluded)) {
+								(!r.IsAvailable() || (!m.VendorReady && !r.RuntimeIncluded)) {
 								ui.Text(c, releaseText("不可自动安装", "Manual update")).
 									FontSize(theme.InterfaceSize(11)).TextColor(pal.kindFG).Background(pal.warnBG).
 									Padding(design.Sp(0.5), design.Sp(1.5)).Radius(theme.ContextRadii(c).XS)
@@ -150,7 +152,7 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 						unavailable = r.UnavailableReason
 					}
 					if unavailable == "" && !m.VendorReady && !r.RuntimeIncluded {
-						unavailable = releaseText("此发布不包含 Host 运行时。", "This release does not contain the Host runtime.")
+						unavailable = errcopy.SentenceFor(update.IncompatRuntimeRequired.ErrCopyCode(), "")
 					}
 					if unavailable != "" {
 						ui.Text(c, unavailable).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)

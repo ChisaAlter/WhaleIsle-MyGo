@@ -508,7 +508,6 @@ func TestLiveV030AndFutureV040CatalogDetectionOnOlderBuilds(t *testing.T) {
 		t.Fatal("missing 0.2.2-rc.5 pin in hostprovenance")
 	}
 
-	// 1. Existing 0.2.2 detects live v0.3.0 (0.2.2-rc.5 commit + guard).
 	rowsV030 := []desktopupdate.NativeRelease{
 		testNativeReleaseRow("0.3.0", rc5.Commit, rc5.ReadinessGuard, true),
 	}
@@ -535,7 +534,6 @@ func TestLiveV030AndFutureV040CatalogDetectionOnOlderBuilds(t *testing.T) {
 		t.Fatalf("launcher did not offer v0.3.0: %+v", launch)
 	}
 
-	// 2. Installed 0.3.0 detects a future v0.4.0 with a new Host commit under versioned session guard.
 	rowsV040 := []desktopupdate.NativeRelease{
 		testNativeReleaseRow("0.4.0", strings.Repeat("b", 40), "mygo-session-runtime-readiness-v2", true),
 	}
@@ -570,7 +568,7 @@ func TestIncompatibleCatalogSurfacesNonBlockingStatusWithoutAutoDownload(t *test
 		t.Fatal("expected frozen source guard on unknown commit to fail validation")
 	}
 	row.UnavailableKind = desktopupdate.IncompatibilityOf(verr)
-	row.UnavailableReason = localizedIncompatibility(row.UnavailableKind, verr)
+	row.UnavailableReason = localizedIncompatibility(row.UnavailableKind)
 
 	c := NewCenterForTest(nil, "0.3.0", "github")
 	c.RestoreReleaseState(ReleaseState{
@@ -597,7 +595,7 @@ func TestIncompatibleCatalogSurfacesNonBlockingStatusWithoutAutoDownload(t *test
 	}
 
 	launch := c.PrepareLauncherModel(nil, false)
-	if launch.UpdateAvailable || launch.IncompatibleVersion != "0.4.0" || launch.IncompatibleReason == "" {
+	if launch.UpdateAvailable || launch.IncompatibleReason == "" {
 		t.Fatalf("LauncherSnapshot = %+v", launch)
 	}
 
@@ -637,5 +635,48 @@ func TestInitializedCurrentCatalogPhase(t *testing.T) {
 	c.RestoreReleaseState(r)
 	if about := c.AboutSnapshot(nil); about.UpdatePhase != "current" {
 		t.Fatalf("AboutSnapshot.UpdatePhase = %q, want current", about.UpdatePhase)
+	}
+}
+
+func TestVendorReadyTransitionUnblocksShellOnlyReleaseAndPreservesActiveVersion(t *testing.T) {
+	shellOnly := testNativeReleaseRow("0.3.0", "", "", false)
+	if err := shellOnly.Validate(runtime.GOOS, runtime.GOARCH, false); err != nil {
+		t.Fatalf("shell-only row failed intrinsic validation: %v", err)
+	}
+	c := NewCenterForTest(nil, "0.2.2", "github")
+	c.RestoreReleaseState(ReleaseState{
+		CenterLoaded:   true,
+		Initialized:    true,
+		RequireRuntime: true,
+		Rows:           []desktopupdate.NativeRelease{shellOnly},
+		Route:          "github",
+		CatalogRoute:   "github",
+	})
+	if snap := c.AboutSnapshot(nil); snap.UpdatePhase != "incompatible" {
+		t.Fatalf("before vendorReady: phase = %q, want incompatible", snap.UpdatePhase)
+	}
+	c.SetVendorReady(true)
+	if snap := c.AboutSnapshot(nil); snap.UpdatePhase != "available" || snap.UpdateVersion != "0.3.0" {
+		t.Fatalf("after SetVendorReady(true): %+v", snap)
+	}
+
+	pausedActive := testNativeReleaseRow("0.2.9", "", "", true)
+	c2 := NewCenterForTest(nil, "0.2.2", "github")
+	c2.RestoreReleaseState(ReleaseState{
+		CenterLoaded:   true,
+		Initialized:    true,
+		RequireRuntime: true,
+		Paused:         true,
+		Phase:          "paused",
+		Active:         pausedActive,
+		Received:       50,
+		Total:          100,
+		Rows:           []desktopupdate.NativeRelease{shellOnly},
+		Route:          "github",
+		CatalogRoute:   "github",
+	})
+	about := c2.AboutSnapshot(nil)
+	if about.UpdatePhase != "paused" || about.UpdateVersion != "0.2.9" || about.UpdatePercent != 50 {
+		t.Fatalf("paused download version/progress overwritten by newer catalog row: %+v", about)
 	}
 }

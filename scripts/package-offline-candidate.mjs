@@ -21,7 +21,7 @@ export function packageCandidate(config){const c=JSON.parse(fs.readFileSync(conf
  if(c.resources){fs.cpSync(c.resources,path.join(root,'resources'),{recursive:true,dereference:false});}
  copyFile(fileURLToPath(new URL('./restore-offline-links.mjs',import.meta.url)),path.join(root,'restore-offline-links.mjs'));
  const toolsDir=path.join(root,'candidate-tools');fs.mkdirSync(toolsDir,{recursive:true});
- for(const name of ['activate-offline-candidate.mjs','verify-offline-native.mjs','restore-offline-links.mjs','current-host.mjs','current-host-readiness.mjs','host-provenance.mjs','mobile-runtime.mjs','mobile-runtime-assets.json','offline-windows-runtime.mjs','offline-windows-layout.mjs'])fs.copyFileSync(fileURLToPath(new URL('./'+name,import.meta.url)),path.join(toolsDir,name));
+ for(const name of ['activate-offline-candidate.mjs','verify-offline-native.mjs','restore-offline-links.mjs','current-host.mjs','current-host-readiness.mjs','host-provenance.mjs','session-runtime.mjs','session-runtime-readiness.mjs','session-runtime-graph.mjs','windows-background-runtime.mjs','stage-third-party-plugins.mjs','mobile-runtime.mjs','mobile-runtime-assets.json','offline-windows-runtime.mjs','offline-windows-layout.mjs'])fs.copyFileSync(fileURLToPath(new URL('./'+name,import.meta.url)),path.join(toolsDir,name));
  fs.copyFileSync(fileURLToPath(new URL('../internal/hostprovenance/host-provenance.json',import.meta.url)),path.join(toolsDir,'host-provenance.json'));
  fs.writeFileSync(path.join(root,'VERIFY-AND-ACTIVATE.cmd'),'@echo off\r\n"%~dp0runtime\\node\\node.exe" "%~dp0candidate-tools\\activate-offline-candidate.mjs" "%~dp0."\r\nexit /b %errorlevel%\r\n');
  const linkManifest={format:1,targetPlatform:'win32',targetArch:'x64',runtime_verified:false,links};

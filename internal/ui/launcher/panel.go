@@ -113,7 +113,6 @@ type Model struct {
 	ImportJournal                                                         []string
 	UpdateStatus                                                          string
 	UpdateAvailable                                                       bool // Electron syncUpdateNotice: only show #home-update when true
-	UpdateIncompatibleVersion                                             string
 	UpdateIncompatibleReason                                              string
 	OnOpenReleasesPage                                                    func()
 	DisabledPlugins                                                       []string

@@ -14,7 +14,6 @@ import {
 import {
   extraAdmissionTypesFor,
   sessionRuntimePins as supportedHarnessPins,
-  upstreamRepo,
 } from './host-provenance.mjs';
 
 export const sessionAdmissionTypes = Object.freeze([
@@ -32,7 +31,6 @@ function admissionTypesFor(version) {
 }
 function supportedPin(version, pin) {
   return supportedHarnessPins.find(candidate => candidate.npm === version &&
-    candidate.repo === upstreamRepo &&
     Object.entries(candidate).every(([key, value]) => pin?.[key] === value));
 }
 const requiredArtifacts = [...Object.values(artifactPaths).map(value => 'deepseek-harness/' + value), readinessBundlePath, 'harness-upstream.json'];

@@ -30,14 +30,15 @@ func updaterFaultText(scope string, err error) string {
 	return state.FaultOf(err).SentenceText()
 }
 
-func localizedIncompatibility(kind update.IncompatibilityKind, err error) string {
+func localizedIncompatibility(kind update.IncompatibilityKind) string {
 	if code := kind.ErrCopyCode(); code != "" {
 		return errcopy.SentenceFor(code, "")
 	}
-	if err != nil {
-		return updaterFaultText("releases.validate", err)
-	}
 	return ""
+}
+
+func trimVersionPrefix(version string) string {
+	return strings.TrimPrefix(strings.TrimSpace(version), "v")
 }
 
 const (
@@ -124,7 +125,6 @@ type LauncherSnapshot struct {
 	StagedTitle         string
 	UpdateAvailable     bool
 	UpdateStatus        string
-	IncompatibleVersion string
 	IncompatibleReason  string
 	PendingConfirmation bool
 }
@@ -206,8 +206,13 @@ func (c *Center) RestoreReleaseState(r ReleaseState) {
 
 // SetVendorReady updates whether the bundled DSH vendor runtime is present.
 func (c *Center) SetVendorReady(ready bool) {
+	buildVer := c.env().BuildVersion
 	c.mu.Lock()
 	c.attention.vendorReady = ready
+	c.releases.RequireRuntime = !ready
+	if c.releases.Initialized {
+		c.releases.Phase = settledNativeReleasePhase(c.releases, buildVer)
+	}
 	c.mu.Unlock()
 }
 
@@ -252,10 +257,10 @@ func (c *Center) FrameSnapshot() FrameSnapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	detail := strings.TrimSpace(c.releases.Status + " " + c.releases.Err)
-	if detail == "" && c.releases.Phase == "incompatible" {
+	if c.releases.Phase == "incompatible" {
 		verdict := update.SummarizeNativeCatalog(c.releases.Rows, ver, c.releases.RequireRuntime)
 		if verdict.Kind == update.CatalogIncompatible {
-			detail = fmt.Sprintf(i18n.T(i18n.KeyCmdMygoUpdateIncompatible), verdict.LatestPublished.Version, localizedIncompatibility(verdict.IncompatibleKind, nil))
+			detail = fmt.Sprintf(i18n.T(i18n.KeyCmdMygoUpdateIncompatible), trimVersionPrefix(verdict.LatestPublished.Version), localizedIncompatibility(verdict.IncompatibleKind))
 		}
 	}
 	return FrameSnapshot{
@@ -319,26 +324,32 @@ func (c *Center) AboutSnapshot(win WindowRef) AboutSnapshot {
 	if releases.Installing {
 		snap.UpdatePhase = "installing"
 	}
-	verdict := update.SummarizeNativeCatalog(rows, ver, releases.RequireRuntime)
-	switch verdict.Kind {
-	case update.CatalogAvailable:
-		snap.UpdateVersion = verdict.LatestInstallable.Version
-		if snap.UpdatePhase == "" || snap.UpdatePhase == "idle" || snap.UpdatePhase == "current" {
-			snap.UpdatePhase = "available"
-		}
-	case update.CatalogIncompatible:
-		snap.UpdateVersion = verdict.LatestPublished.Version
-		snap.IncompatibleReason = localizedIncompatibility(verdict.IncompatibleKind, nil)
-		if snap.UpdatePhase == "" || snap.UpdatePhase == "idle" || snap.UpdatePhase == "current" {
-			snap.UpdatePhase = "incompatible"
-		}
-	case update.CatalogUpToDate:
-		if releases.Initialized && (snap.UpdatePhase == "" || snap.UpdatePhase == "idle") {
-			snap.UpdatePhase = "current"
+	if releases.Active.Version != "" && (snap.UpdatePhase == "downloading" || snap.UpdatePhase == "paused" || snap.UpdatePhase == "verifying" || snap.UpdatePhase == "error") {
+		snap.UpdateVersion = trimVersionPrefix(releases.Active.Version)
+	} else if releases.StagedTag != "" && (snap.UpdatePhase == "ready" || snap.UpdatePhase == "installing") {
+		snap.UpdateVersion = trimVersionPrefix(releases.StagedTag)
+	} else if snap.UpdatePhase == "" || snap.UpdatePhase == "idle" || snap.UpdatePhase == "current" || snap.UpdatePhase == "available" || snap.UpdatePhase == "incompatible" {
+		verdict := update.SummarizeNativeCatalog(rows, ver, releases.RequireRuntime)
+		switch verdict.Kind {
+		case update.CatalogAvailable:
+			snap.UpdateVersion = trimVersionPrefix(verdict.LatestInstallable.Version)
+			if snap.UpdatePhase == "" || snap.UpdatePhase == "idle" || snap.UpdatePhase == "current" {
+				snap.UpdatePhase = "available"
+			}
+		case update.CatalogIncompatible:
+			snap.UpdateVersion = trimVersionPrefix(verdict.LatestPublished.Version)
+			snap.IncompatibleReason = localizedIncompatibility(verdict.IncompatibleKind)
+			if snap.UpdatePhase == "" || snap.UpdatePhase == "idle" || snap.UpdatePhase == "current" {
+				snap.UpdatePhase = "incompatible"
+			}
+		case update.CatalogUpToDate:
+			if releases.Initialized && (snap.UpdatePhase == "" || snap.UpdatePhase == "idle") {
+				snap.UpdatePhase = "current"
+			}
 		}
 	}
 	if snap.UpdateVersion == "" && releases.StagedTag != "" {
-		snap.UpdateVersion = releases.StagedTag
+		snap.UpdateVersion = trimVersionPrefix(releases.StagedTag)
 	}
 	if releases.Total > 0 && releases.Received >= 0 {
 		snap.UpdatePercent = float64(releases.Received) * 100 / float64(releases.Total)
@@ -355,6 +366,10 @@ func (c *Center) PrepareLauncherModel(win WindowRef, vendorReady bool) LauncherS
 
 	c.mu.Lock()
 	c.attention.vendorReady = vendorReady
+	c.releases.RequireRuntime = !vendorReady
+	if c.releases.Initialized {
+		c.releases.Phase = settledNativeReleasePhase(c.releases, env.BuildVersion)
+	}
 	refresh := c.releases.CenterLoaded && !c.releases.Busy && (!c.releases.Initialized || c.releases.Route != route)
 	snapshot := c.releases
 	snapshot.Rows = append([]update.NativeRelease(nil), snapshot.Rows...)
@@ -390,8 +405,7 @@ func (c *Center) PrepareLauncherModel(win WindowRef, vendorReady bool) LauncherS
 		out.UpdateAvailable = true
 		out.UpdateStatus = fmt.Sprintf(i18n.T(i18n.KeyCmdMygoIsAvailable), verdict.LatestInstallable.Version)
 	case update.CatalogIncompatible:
-		out.IncompatibleVersion = verdict.LatestPublished.Version
-		out.IncompatibleReason = localizedIncompatibility(verdict.IncompatibleKind, nil)
+		out.IncompatibleReason = localizedIncompatibility(verdict.IncompatibleKind)
 	}
 	c.MaybeAskStartupUpdate(win, snapshot, vendorReady)
 	c.mu.Lock()
@@ -541,14 +555,18 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 		return false
 	}
 	ctx, cancel := context.WithCancel(parent)
+	transferActive := c.releases.Paused || c.releases.Staged.Path != ""
+	savedStatus := c.releases.Status
 	c.releases.AttentionGeneration++
 	c.releases.Initialized = true
 	c.releases.Route = route
 	c.releases.Busy, c.releases.Cancel = true, cancel
-	c.releases.Status = i18n.T(i18n.KeyCmdLoadingMygoReleaseCatalog)
-	c.releases.Phase = "checking"
-	c.releases.Err = ""
-	c.releases.Received, c.releases.Total = 0, 0
+	if !transferActive {
+		c.releases.Status = i18n.T(i18n.KeyCmdLoadingMygoReleaseCatalog)
+		c.releases.Phase = "checking"
+		c.releases.Err = ""
+		c.releases.Received, c.releases.Total = 0, 0
+	}
 	c.mu.Unlock()
 
 	userDataDir := c.userDataDir()
@@ -563,10 +581,14 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 		r := &c.releases
 		r.Busy, r.Cancel = false, nil
 		if err != nil {
-			r.Err = updaterFaultText("releases.list", err)
-			r.Status = i18n.T(i18n.KeyCmdCatalogLookupFailedThePreviousListAnd)
-			if errors.Is(err, context.Canceled) {
-				r.Status = i18n.T(i18n.KeyCmdReleaseLookupCancelled)
+			if transferActive {
+				r.Status = savedStatus
+			} else {
+				r.Err = updaterFaultText("releases.list", err)
+				r.Status = i18n.T(i18n.KeyCmdCatalogLookupFailedThePreviousListAnd)
+				if errors.Is(err, context.Canceled) {
+					r.Status = i18n.T(i18n.KeyCmdReleaseLookupCancelled)
+				}
 			}
 		} else {
 			requireRuntime := !c.attention.vendorReady
@@ -574,36 +596,31 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 			for i := range rows {
 				if rows[i].UnavailableKind != update.IncompatNone {
 					log.Printf("[updater] release %s unavailable (%s): %s", rows[i].Tag, rows[i].UnavailableKind.ErrCopyCode(), rows[i].UnavailableReason)
-					if msg := localizedIncompatibility(rows[i].UnavailableKind, nil); msg != "" {
+					if msg := localizedIncompatibility(rows[i].UnavailableKind); msg != "" {
 						rows[i].UnavailableReason = msg
 					}
 					continue
 				}
 				if rows[i].UnavailableReason == "" {
-					if verr := rows[i].Validate(runtime.GOOS, runtime.GOARCH, requireRuntime); verr != nil {
-						kind := update.IncompatibilityOf(verr)
-						if kind == update.IncompatNone {
-							kind = update.IncompatMetadata
-						}
+					if verr := rows[i].Validate(runtime.GOOS, runtime.GOARCH, false); verr != nil {
+						kind := update.IncompatibilityOrDefault(verr, update.IncompatMetadata)
 						rows[i].UnavailableKind = kind
-						rows[i].UnavailableReason = localizedIncompatibility(kind, verr)
+						rows[i].UnavailableReason = localizedIncompatibility(kind)
 					}
 				}
 			}
 			r.Rows = rows
 			r.CatalogRoute = route
-			verdict := update.SummarizeNativeCatalog(rows, buildVer, requireRuntime)
-			switch {
-			case len(rows) == 0:
+			if transferActive {
+				r.Status = savedStatus
+			} else if len(rows) == 0 {
 				r.Status = i18n.T(i18n.KeyCmdNoCompatibleMygoInstallerHasBeenPublis)
-			case verdict.Kind == update.CatalogIncompatible:
-				r.Status = fmt.Sprintf(i18n.T(i18n.KeyCmdMygoUpdateIncompatible), verdict.LatestPublished.Version, localizedIncompatibility(verdict.IncompatibleKind, nil))
-			default:
+			} else {
 				r.Status = fmt.Sprintf(i18n.T(i18n.KeyCmdLoadedMygoReleases), len(rows))
 			}
 			found := false
 			for _, row := range rows {
-				if row.PackageKey() == r.Selected && row.UnavailableKind == update.IncompatNone && row.UnavailableReason == "" {
+				if row.PackageKey() == r.Selected && row.IsAvailable() && (!requireRuntime || row.RuntimeIncluded) {
 					found = true
 					break
 				}
@@ -611,9 +628,17 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 			if !found {
 				r.Selected = ""
 				for _, row := range rows {
-					if row.UnavailableKind == update.IncompatNone && row.UnavailableReason == "" {
+					if row.IsAvailable() && (!requireRuntime || row.RuntimeIncluded) {
 						r.Selected = row.PackageKey()
 						break
+					}
+				}
+				if r.Selected == "" {
+					for _, row := range rows {
+						if row.IsAvailable() {
+							r.Selected = row.PackageKey()
+							break
+						}
 					}
 				}
 			}

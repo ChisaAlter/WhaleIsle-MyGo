@@ -90,14 +90,15 @@ func releaseStripContent(c *ui.Context, pal launcherPalette, m Model) {
 				m.OnStartStagedRelease()
 			}
 		case !m.ReleaseBusy && (m.ReleaseError != "" || m.ReleaseStatus != ""):
-			allowRetry := m.ReleaseError != "" || (m.ReleasePhase != "incompatible" && m.ReleasePhase != "current")
-			if allowRetry && m.OnInstallRelease != nil && m.ReleaseSelectedPackage != "" {
-				pkg := m.ReleaseSelectedPackage
-				if ghostSmall(c, pal, releaseText("重试", "Retry")).Clicked() {
-					m.OnInstallRelease(pkg)
+			if m.ReleaseError != "" || (m.ReleasePhase != "incompatible" && m.ReleasePhase != "current") {
+				if m.OnInstallRelease != nil && m.ReleaseSelectedPackage != "" {
+					pkg := m.ReleaseSelectedPackage
+					if ghostSmall(c, pal, releaseText("重试", "Retry")).Clicked() {
+						m.OnInstallRelease(pkg)
+					}
+				} else if m.OnInstallRuntime != nil && ghostSmall(c, pal, releaseText("重试", "Retry")).Clicked() {
+					m.OnInstallRuntime()
 				}
-			} else if allowRetry && m.OnInstallRuntime != nil && ghostSmall(c, pal, releaseText("重试", "Retry")).Clicked() {
-				m.OnInstallRuntime()
 			}
 			if m.OnDismissRelease != nil && ghostSmall(c, pal, releaseText("清除", "Dismiss")).Clicked() {
 				m.OnDismissRelease()

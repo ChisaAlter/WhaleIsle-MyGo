@@ -62,7 +62,7 @@ func aboutUpdatePhaseSummary(a *AboutAccess) string {
 		}
 		return providerCopy("发现新版本", "New version available")
 	case "incompatible":
-		if latest := strings.TrimSpace(a.UpdateVersion); latest != "" {
+		if latest := strings.TrimPrefix(strings.TrimSpace(a.UpdateVersion), "v"); latest != "" {
 			return providerCopy("发现新版本 v"+latest+"（需手动更新）", "New version v"+latest+" (manual update)")
 		}
 		return providerCopy("发现新版本（需手动更新）", "New version available (manual update)")
@@ -113,8 +113,8 @@ func aboutUpdateCenterSubtitle(a *AboutAccess) string {
 		if reason := strings.TrimSpace(a.UpdateIncompatibleReason); reason != "" {
 			return reason
 		}
-		if version != "" {
-			return i18n.SettingsParityFormat(i18n.KeySettingsParityAboutCenterIncompatible, "version", version)
+		if v := strings.TrimPrefix(version, "v"); v != "" {
+			return i18n.SettingsParityFormat(i18n.KeySettingsParityAboutCenterIncompatible, "version", v)
 		}
 	case "downloading":
 		if version != "" {
@@ -205,7 +205,7 @@ func aboutPane(c *ui.Context, m Model, fg, muted ui.Color) {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
 				kText(c, emptyDash(a.AppName), design.TextBase, design.WeightSemibold, fg).FillWidth()
 				meta(providerCopy("桌面版本 ", "Desktop version ") + emptyDash(a.Version))
-				aboutUpdateRow(c, a, fg, muted)
+				aboutUpdateRow(c, a, fg, muted, linkError)
 				meta("Based on DeepSeek Harness")
 				storageSummary := credentialStorageSummary(storage)
 				if storageLoading && !storageLoaded {
@@ -298,7 +298,7 @@ func aboutPane(c *ui.Context, m Model, fg, muted ui.Color) {
 }
 
 // aboutUpdateRow is the primary version/update surface immediately below the version.
-func aboutUpdateRow(c *ui.Context, a *AboutAccess, fg, muted ui.Color) {
+func aboutUpdateRow(c *ui.Context, a *AboutAccess, fg, muted ui.Color, linkErr *settingsRefusal) {
 	t := tk(c)
 	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).Margin(design.Sp(2.5), 0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		// The version is data, not a choice: it paints as read-only text
@@ -325,7 +325,12 @@ func aboutUpdateRow(c *ui.Context, a *AboutAccess, fg, muted ui.Color) {
 			a.OnDownloadUpdate()
 		}
 		if a.UpdatePhase == "incompatible" && a.OnOpenLink != nil && kPrimary(c, providerCopy("前往发布页", "Open Releases"), false).Clicked() {
-			_ = a.OnOpenLink(aboutLinks()[0].URL)
+			if linkErr != nil {
+				linkErr.refuse(nil)
+			}
+			if err := a.OnOpenLink(aboutLinks()[0].URL); err != nil && linkErr != nil {
+				linkErr.refuse(err)
+			}
 		}
 		if (a.UpdatePhase == "paused" || a.UpdatePhase == "error") && a.OnResumeUpdate != nil && kPrimary(c, providerCopy("继续下载", "Resume download"), a.UpdateBusy).Clicked() {
 			a.OnResumeUpdate()

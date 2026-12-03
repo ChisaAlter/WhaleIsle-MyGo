@@ -31,8 +31,9 @@ export const sessionRuntimePins = Object.freeze(
 const sessionByVersion = new Map(provenance.sessionRuntimes.map(entry => [entry.version, entry]));
 const sessionByCommit = new Map(provenance.sessionRuntimes.map(entry => [entry.commit, entry]));
 
-export function sessionRuntimeByVersion(version) {
-  return sessionByVersion.get(version);
+export function sessionRuntimeForCommit(commit) {
+  const entry = sessionByCommit.get(commit);
+  return entry ? {buildProfile: entry.buildProfile, readinessGuard: entry.readinessGuard} : undefined;
 }
 
 export function installedProfileForCommit(commit) {

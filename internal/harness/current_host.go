@@ -16,7 +16,6 @@ var (
 	CurrentHostReadinessGuardID     = hostprovenance.SourceBuildGuard()
 	CurrentHostReadinessPatchSHA256 = hostprovenance.DefaultSourceBuild().ReadinessPatchSHA
 
-	// Retain the original default; selecting e9 artifacts is explicit and never upgrades an installed runtime.
 	CurrentHostSourceCommit   = hostprovenance.DefaultSourceBuild().Commit
 	CurrentHostE9SourceCommit = mustSourceBuildCommitByID("e9")
 )
@@ -217,8 +216,8 @@ func ReadCurrentHostCapabilities(vendorDir string, bridges CurrentHostBridges) C
 	c.VisualReplyReader = true
 	c.Project = bridges.Project && bridges.ProjectOverlay
 	c.Team = c.Project
-	srcPin, _ := hostprovenance.SourceBuildByCommit(m.SourceCommit)
-	c.ReadinessGuardReady = m.SafetyPatch.ID == srcPin.ReadinessGuard && m.SafetyPatch.PatchSHA256 == srcPin.ReadinessPatchSHA && m.SafetyPatch.SourceSHA256 == srcPin.ReadinessSourceSHA
+	srcPin, ok := hostprovenance.SourceBuildByCommit(m.SourceCommit)
+	c.ReadinessGuardReady = ok && m.SafetyPatch.ID == srcPin.ReadinessGuard && m.SafetyPatch.PatchSHA256 == srcPin.ReadinessPatchSHA && m.SafetyPatch.SourceSHA256 == srcPin.ReadinessSourceSHA
 	c.VisualReplies = c.ReadinessGuardReady && bridges.HTMLPreview && bridges.VisualReplyIsolation
 	if !c.Project || !c.VisualReplies {
 		c.Reason = "Matching Host artifacts are staged; desktop bridge, Project overlay, or HTML isolation is not ready"

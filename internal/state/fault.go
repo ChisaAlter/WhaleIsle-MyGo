@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/dsh"
@@ -79,9 +80,11 @@ func FaultOf(err error) *Fault {
 	if errors.As(err, &pluginRPC) && pluginRPC.Code != "" {
 		f.Code = pluginRPC.Code
 	}
-	var coded interface{ ErrCopyCode() string }
-	if errors.As(err, &coded) && coded.ErrCopyCode() != "" {
-		f.Code = coded.ErrCopyCode()
+	var coded errcopy.CodedError
+	if errors.As(err, &coded) {
+		if code := strings.ToUpper(strings.TrimSpace(coded.ErrCopyCode())); code != "" {
+			f.Code = code
+		}
 	}
 	if errors.Is(err, dsh.ErrEndpointNotReady) {
 		f.Transient = true

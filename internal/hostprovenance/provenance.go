@@ -62,15 +62,14 @@ type Manifest struct {
 }
 
 var (
-	hexSHA1Pattern              = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	hexSHA256Pattern            = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	sessionReadinessGuardPrefix = regexp.MustCompile(`^mygo-session-runtime-readiness-v[1-9][0-9]*$`)
+	hexSHA1Pattern               = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	hexSHA256Pattern             = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	sessionReadinessGuardPattern = regexp.MustCompile(`^mygo-session-runtime-readiness-v[1-9][0-9]*$`)
 
 	registry             Manifest
 	defaultSource        SourceBuildProfile
 	sourceBuildsByCommit map[string]SourceBuildProfile
 	sessionByVersion     map[string]SessionRuntimeProfile
-	sessionByCommit      map[string]SessionRuntimeProfile
 )
 
 func init() {
@@ -103,7 +102,7 @@ func init() {
 	}
 
 	sessionByVersion = make(map[string]SessionRuntimeProfile, len(registry.SessionRuntimes))
-	sessionByCommit = make(map[string]SessionRuntimeProfile, len(registry.SessionRuntimes))
+	seenCommits := make(map[string]bool, len(registry.SessionRuntimes))
 	seenProfiles := make(map[string]bool, len(registry.SessionRuntimes))
 	seenRefs := make(map[string]bool, len(registry.SessionRuntimes))
 	for _, rt := range registry.SessionRuntimes {
@@ -118,7 +117,7 @@ func init() {
 		if _, dup := sessionByVersion[rt.Version]; dup {
 			panic(fmt.Sprintf("hostprovenance: duplicate session runtime version %s", rt.Version))
 		}
-		if _, dup := sessionByCommit[rt.Commit]; dup {
+		if seenCommits[rt.Commit] {
 			panic(fmt.Sprintf("hostprovenance: duplicate session runtime commit %s", rt.Commit))
 		}
 		if seenProfiles[rt.BuildProfile] || seenRefs[rt.Ref] {
@@ -127,11 +126,10 @@ func init() {
 		if _, overlap := sourceBuildsByCommit[rt.Commit]; overlap {
 			panic(fmt.Sprintf("hostprovenance: commit %s overlaps source and session lists", rt.Commit))
 		}
+		seenCommits[rt.Commit] = true
 		seenProfiles[rt.BuildProfile] = true
 		seenRefs[rt.Ref] = true
-		cp := cloneSessionRuntime(rt)
-		sessionByVersion[rt.Version] = cp
-		sessionByCommit[rt.Commit] = cp
+		sessionByVersion[rt.Version] = cloneSessionRuntime(rt)
 	}
 }
 
@@ -200,15 +198,6 @@ func SessionRuntimeByVersion(version string) (SessionRuntimeProfile, bool) {
 	return cloneSessionRuntime(rt), true
 }
 
-// SessionRuntimeByCommit looks up a session runtime profile by commit SHA.
-func SessionRuntimeByCommit(commit string) (SessionRuntimeProfile, bool) {
-	rt, ok := sessionByCommit[commit]
-	if !ok {
-		return SessionRuntimeProfile{}, false
-	}
-	return cloneSessionRuntime(rt), true
-}
-
 // ValidateCatalogHostProvenance validates the Host provenance metadata declared by a
 // self-contained (runtimeIncluded=true) release catalog entry. Known commits must
 // match their exact recorded readiness guard and supported platform. Unknown
@@ -225,13 +214,15 @@ func ValidateCatalogHostProvenance(platform, hostCommit, readinessGuard string) 
 		}
 		return nil
 	}
-	if rt, ok := sessionByCommit[hostCommit]; ok {
-		if readinessGuard != rt.ReadinessGuard || !slices.Contains(rt.Platforms, platform) {
-			return fmt.Errorf("bundled Host does not match this MyGo build's source and readiness guard")
+	for _, rt := range registry.SessionRuntimes {
+		if rt.Commit == hostCommit {
+			if readinessGuard != rt.ReadinessGuard || !slices.Contains(rt.Platforms, platform) {
+				return fmt.Errorf("bundled Host does not match this MyGo build's source and readiness guard")
+			}
+			return nil
 		}
-		return nil
 	}
-	if (platform == "windows" || platform == "darwin") && sessionReadinessGuardPrefix.MatchString(readinessGuard) {
+	if (platform == "windows" || platform == "darwin") && sessionReadinessGuardPattern.MatchString(readinessGuard) {
 		return nil
 	}
 	return fmt.Errorf("bundled Host does not match this MyGo build's source and readiness guard")

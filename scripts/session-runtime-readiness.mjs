@@ -42,7 +42,7 @@ export const patchSHA256 = hash(replacement + '\n' + oldCall + ' => ' + newCall 
 export function readinessProfile(version) {
   const hashes = safetyHashesForVersion(version);
   if (!hashes) throw new Error(`Unsupported Session runtime readiness version: ${version}`);
-  return {id: guardID, baseSHA256: hashes.baseSHA256, patchSHA256, outputSHA256: hashes.outputSHA256};
+  return {id: hashes.id || guardID, baseSHA256: hashes.baseSHA256, patchSHA256, outputSHA256: hashes.outputSHA256};
 }
 
 /** A byte-bound patch of the one released compiled bundle; no tool is executed. */
