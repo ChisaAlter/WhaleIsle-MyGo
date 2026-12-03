@@ -75,6 +75,14 @@ const (
 	CauseProjectDirectoryAppData
 	CauseProjectDirectoryInUse
 	CauseProjectDirectoryBusy
+
+	CauseUpdateHostMismatch
+	CauseUpdateRuntimeRequired
+	CauseUpdatePlatformUnsupported
+	CauseUpdateAlreadyInstalled
+	CauseUpdateDeltaBaseMissing
+	CauseUpdateMirrorUnavailable
+	CauseUpdateMetadataInvalid
 )
 
 const (
@@ -133,6 +141,14 @@ const (
 	keyProjectDirectoryAppData           = "errcopy.project_directory_app_data"
 	keyProjectDirectoryInUse             = "errcopy.project_directory_in_use"
 	keyProjectDirectoryBusy              = "errcopy.project_directory_busy"
+
+	keyUpdateHostMismatch        = "errcopy.update_host_mismatch"
+	keyUpdateRuntimeRequired     = "errcopy.update_runtime_required"
+	keyUpdatePlatformUnsupported = "errcopy.update_platform_unsupported"
+	keyUpdateAlreadyInstalled    = "errcopy.update_already_installed"
+	keyUpdateDeltaBaseMissing    = "errcopy.update_delta_base_missing"
+	keyUpdateMirrorUnavailable   = "errcopy.update_mirror_unavailable"
+	keyUpdateMetadataInvalid     = "errcopy.update_metadata_invalid"
 )
 
 // causes is ordered: an earlier family claims a message that a later pattern
@@ -361,6 +377,27 @@ func init() {
 	i18n.Register(keyRejectedServer,
 		"模型服务这次出错了（%s）。请稍后重试；连续失败可查看日志。",
 		"The model service failed this request (%s). Try again later; check the log if it keeps failing.")
+	i18n.Register(keyUpdateHostMismatch,
+		"新版本包含不兼容的 Host 内核版本或签名，当前客户端无法自动安装，请前往发布页手动下载安装包。",
+		"This release bundles an incompatible Host runtime version or signature. Open the Releases page to download and install manually.")
+	i18n.Register(keyUpdateRuntimeRequired,
+		"当前环境尚未安装完整运行时，无法使用轻量更新包。请选择包含运行时的完整安装包，或前往发布页下载。",
+		"The Host runtime is not installed yet, so a shell-only package cannot be used. Choose the full installer with runtime or download from Releases.")
+	i18n.Register(keyUpdatePlatformUnsupported,
+		"该安装包不适用于当前系统或处理器架构，请前往发布页选择对应平台的安装包。",
+		"This installer does not match your OS or architecture. Open the Releases page to download a matching package.")
+	i18n.Register(keyUpdateAlreadyInstalled,
+		"该版本早于当前已安装版本，不允许自动降级安装。",
+		"This release is older than the currently installed version and cannot be downgraded automatically.")
+	i18n.Register(keyUpdateDeltaBaseMissing,
+		"缺少本地基准安装包或文件不匹配，无法进行差量重建。请改为下载完整安装包。",
+		"No matching local base installer is cached for delta reconstruction. Download the full installer instead.")
+	i18n.Register(keyUpdateMirrorUnavailable,
+		"当前选择的下载路线不包含该安装包的镜像地址，请切换到其他可用下载路线后重试。",
+		"The selected download route does not carry a mirror for this package. Switch to another download route and try again.")
+	i18n.Register(keyUpdateMetadataInvalid,
+		"该版本的发布清单信息不完整或校验失败，当前无法自动安装，请前往发布页查看或手动下载。",
+		"The release metadata or checksum verification is invalid for automatic installation. Open the Releases page to download manually.")
 }
 
 // codeCauses maps the Host's stable failure codes onto causes, so one cause does
@@ -408,6 +445,14 @@ var codeCauses = map[string]Cause{
 	"DIRECTORY_IN_USE":                     CauseProjectDirectoryInUse,
 	"DIRECTORY_BUSY":                       CauseProjectDirectoryBusy,
 	"DIRECTORY_MISSING":                    CauseProjectDirectoryMissing,
+
+	"UPDATE_HOST_MISMATCH":        CauseUpdateHostMismatch,
+	"UPDATE_RUNTIME_REQUIRED":     CauseUpdateRuntimeRequired,
+	"UPDATE_PLATFORM_UNSUPPORTED": CauseUpdatePlatformUnsupported,
+	"UPDATE_ALREADY_INSTALLED":    CauseUpdateAlreadyInstalled,
+	"UPDATE_DELTA_BASE_MISSING":   CauseUpdateDeltaBaseMissing,
+	"UPDATE_MIRROR_UNAVAILABLE":   CauseUpdateMirrorUnavailable,
+	"UPDATE_METADATA_INVALID":     CauseUpdateMetadataInvalid,
 }
 
 // failureCodeShape is the machine-code shape Hosts use for stable failures
@@ -496,6 +541,12 @@ func Classify(err error) Cause {
 			return cause
 		}
 	}
+	var coded interface{ ErrCopyCode() string }
+	if errors.As(err, &coded) {
+		if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(coded.ErrCopyCode()))]; ok {
+			return cause
+		}
+	}
 	if cause, ok := codeCauses[FailureCode(err.Error())]; ok {
 		return cause
 	}
@@ -530,6 +581,12 @@ func Sentence(err error) string {
 		}
 		if status, ok := HTTPStatus(rpcErr.Code, ""); ok {
 			return rejectedSentence(status)
+		}
+	}
+	var coded interface{ ErrCopyCode() string }
+	if errors.As(err, &coded) {
+		if cause, ok := codeCauses[strings.ToUpper(strings.TrimSpace(coded.ErrCopyCode()))]; ok {
+			return sentenceFor(cause, err.Error())
 		}
 	}
 	if cause := Classify(err); cause != CauseUnknown {
@@ -805,6 +862,20 @@ func keyFor(cause Cause) string {
 		return keyProjectDirectoryInUse
 	case CauseProjectDirectoryBusy:
 		return keyProjectDirectoryBusy
+	case CauseUpdateHostMismatch:
+		return keyUpdateHostMismatch
+	case CauseUpdateRuntimeRequired:
+		return keyUpdateRuntimeRequired
+	case CauseUpdatePlatformUnsupported:
+		return keyUpdatePlatformUnsupported
+	case CauseUpdateAlreadyInstalled:
+		return keyUpdateAlreadyInstalled
+	case CauseUpdateDeltaBaseMissing:
+		return keyUpdateDeltaBaseMissing
+	case CauseUpdateMirrorUnavailable:
+		return keyUpdateMirrorUnavailable
+	case CauseUpdateMetadataInvalid:
+		return keyUpdateMetadataInvalid
 	default:
 		return keyUnknown
 	}

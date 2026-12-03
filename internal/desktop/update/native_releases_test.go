@@ -8,12 +8,15 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/hostprovenance"
 )
 
 func nativeFixture() NativeRelease {
+	src := hostprovenance.DefaultSourceBuild()
 	return NativeRelease{Feed: Feed{Version: "1.2.3", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/WhaleIsle-MyGo-Setup-1.2.3.exe", SHA256: strings.Repeat("a", 64), Size: 1024},
 		Tag: "v1.2.3", Platform: "windows", Arch: "amd64", Format: "nsis", RuntimeIncluded: true,
-		HostSourceCommit: NativeHostSourceCommit, HostReadinessGuard: NativeHostReadinessGuard}
+		HostSourceCommit: src.Commit, HostReadinessGuard: src.ReadinessGuard}
 }
 
 func TestNativeCatalogRejectsLegacyAndDuplicates(t *testing.T) {
@@ -73,20 +76,31 @@ func TestStageProgressCancellationRemovesPartial(t *testing.T) {
 	}
 }
 
+func mustSessionRuntimePin(t *testing.T, version string) hostprovenance.SessionRuntimeProfile {
+	t.Helper()
+	rt, ok := hostprovenance.SessionRuntimeByVersion(version)
+	if !ok {
+		t.Fatalf("missing session runtime pin for %s", version)
+	}
+	return rt
+}
+
 func TestNativeReleaseInstalledRC2ProvenancePair(t *testing.T) {
+	rc2 := mustSessionRuntimePin(t, "0.2.1-rc.2")
+	src := hostprovenance.DefaultSourceBuild()
 	r := nativeFixture()
-	r.HostSourceCommit = NativeHostRC2SourceCommit
-	r.HostReadinessGuard = NativeHostRC2ReadinessGuard
+	r.HostSourceCommit = rc2.Commit
+	r.HostReadinessGuard = rc2.ReadinessGuard
 	if err := r.Validate("windows", "amd64", true); err != nil {
 		t.Fatal(err)
 	}
-	for _, guard := range []string{"", NativeHostReadinessGuard, "unknown"} {
+	for _, guard := range []string{"", hostprovenance.SourceBuildGuard(), "unknown"} {
 		r.HostReadinessGuard = guard
 		if err := r.Validate("windows", "amd64", true); err == nil {
 			t.Fatalf("installed rc2 accepted mismatched readiness guard %q", guard)
 		}
 	}
-	r.HostSourceCommit, r.HostReadinessGuard = NativeHostSourceCommit, NativeHostRC2ReadinessGuard
+	r.HostSourceCommit, r.HostReadinessGuard = src.Commit, hostprovenance.SessionRuntimeGuard()
 	if err := r.Validate("windows", "amd64", true); err == nil {
 		t.Fatal("source build accepted installed rc2 guard")
 	}
@@ -95,13 +109,14 @@ func TestNativeReleaseInstalledRC2ProvenancePair(t *testing.T) {
 // Explicit local release output only: this never downloads, installs or starts
 // the artifact. The publisher has already hashed the actual staged installer.
 func TestNativeReleaseRC4MatchesItsReadinessGuard(t *testing.T) {
+	rc4 := mustSessionRuntimePin(t, "0.2.1-rc.4")
 	r := nativeFixture()
-	r.HostSourceCommit = NativeHostRC4SourceCommit
-	r.HostReadinessGuard = NativeHostRC2ReadinessGuard
+	r.HostSourceCommit = rc4.Commit
+	r.HostReadinessGuard = hostprovenance.SessionRuntimeGuard()
 	if err := r.Validate("windows", "amd64", true); err != nil {
 		t.Fatal(err)
 	}
-	r.HostReadinessGuard = NativeHostReadinessGuard
+	r.HostReadinessGuard = hostprovenance.SourceBuildGuard()
 	if err := r.Validate("windows", "amd64", true); err == nil {
 		t.Fatal("rc.4 accepted source-build guard")
 	}
@@ -127,13 +142,14 @@ func TestNativeReleaseCatalogBuiltFixture(t *testing.T) {
 	if err := row.Validate("windows", "amd64", true); err != nil {
 		t.Fatal(err)
 	}
-	if !row.RuntimeIncluded || row.HostSourceCommit != NativeHostRC2SourceCommit || row.HostReadinessGuard != NativeHostRC2ReadinessGuard || row.Size <= 0 {
+	rc2 := mustSessionRuntimePin(t, "0.2.1-rc.2")
+	if !row.RuntimeIncluded || row.HostSourceCommit != rc2.Commit || row.HostReadinessGuard != rc2.ReadinessGuard || row.Size <= 0 {
 		t.Fatalf("unexpected real installed runtime release: %+v", row)
 	}
 }
 
 func TestNativeReleaseExactSourcePins(t *testing.T) {
-	for _, pin := range []string{NativeHostSourceCommit, "e9f584be6d3b491ce777bb6823f30bc2bbc6f195"} {
+	for _, pin := range []string{hostprovenance.DefaultSourceBuild().Commit, "e9f584be6d3b491ce777bb6823f30bc2bbc6f195"} {
 		r := nativeFixture()
 		r.HostSourceCommit = pin
 		if err := r.Validate("windows", "amd64", true); err != nil {

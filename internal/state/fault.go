@@ -79,6 +79,10 @@ func FaultOf(err error) *Fault {
 	if errors.As(err, &pluginRPC) && pluginRPC.Code != "" {
 		f.Code = pluginRPC.Code
 	}
+	var coded interface{ ErrCopyCode() string }
+	if errors.As(err, &coded) && coded.ErrCopyCode() != "" {
+		f.Code = coded.ErrCopyCode()
+	}
 	if errors.Is(err, dsh.ErrEndpointNotReady) {
 		f.Transient = true
 	}

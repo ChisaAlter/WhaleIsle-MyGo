@@ -114,3 +114,37 @@ func TestFaultOfAuthoredErrorPreservesCopyAndHidesRawWrapper(t *testing.T) {
 		t.Fatalf("ordinary raw error mutated Fault.Text: %#v", raw)
 	}
 }
+
+type codedUpdateFault struct {
+	code string
+	raw  string
+}
+
+func (e codedUpdateFault) Error() string       { return e.raw }
+func (e codedUpdateFault) ErrCopyCode() string { return e.code }
+
+func TestFaultOfErrCopyCodePreservesCodeAndLocalizesDynamically(t *testing.T) {
+	codes := []string{
+		"UPDATE_HOST_MISMATCH",
+		"UPDATE_RUNTIME_REQUIRED",
+		"UPDATE_PLATFORM_UNSUPPORTED",
+		"UPDATE_ALREADY_INSTALLED",
+		"UPDATE_DELTA_BASE_MISSING",
+		"UPDATE_MIRROR_UNAVAILABLE",
+		"UPDATE_METADATA_INVALID",
+	}
+	for _, code := range codes {
+		f := FaultOf(fmt.Errorf("wrapped: %w", codedUpdateFault{code: code, raw: "opaque backend diagnostic"}))
+		if f == nil || f.Code != code || f.Cause == errcopy.CauseUnknown || f.Text != "" {
+			t.Fatalf("FaultOf(%s) = %#v", code, f)
+		}
+		en := f.Sentence("en")
+		zh := f.Sentence("zh-CN")
+		if en == "" || zh == "" || en == zh {
+			t.Fatalf("Fault.Sentence(%s) failed locale switch: en=%q zh=%q", code, en, zh)
+		}
+		if strings.Contains(en, "opaque") || strings.Contains(zh, "opaque") {
+			t.Fatalf("Fault.Sentence(%s) leaked raw error detail: en=%q zh=%q", code, en, zh)
+		}
+	}
+}

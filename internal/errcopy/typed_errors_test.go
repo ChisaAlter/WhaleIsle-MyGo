@@ -82,3 +82,43 @@ func TestSentenceAndUnderUseTypedErrorsAndHTTPStatus(t *testing.T) {
 		})
 	}
 }
+
+type testCodedError struct {
+	code string
+	raw  string
+}
+
+func (e testCodedError) Error() string       { return e.raw }
+func (e testCodedError) ErrCopyCode() string { return e.code }
+
+func TestErrCopyCodeInterfaceMapsAllUpdateCodes(t *testing.T) {
+	codes := []string{
+		"UPDATE_HOST_MISMATCH",
+		"UPDATE_RUNTIME_REQUIRED",
+		"UPDATE_PLATFORM_UNSUPPORTED",
+		"UPDATE_ALREADY_INSTALLED",
+		"UPDATE_DELTA_BASE_MISSING",
+		"UPDATE_MIRROR_UNAVAILABLE",
+		"UPDATE_METADATA_INVALID",
+	}
+	for _, code := range codes {
+		err := testCodedError{code: code, raw: "RAW_SECRET_DETAIL_" + code}
+		cause := Classify(err)
+		if cause == CauseUnknown {
+			t.Fatalf("code %s fell through to CauseUnknown", code)
+		}
+		withLocale(t, i18n.LocaleEN)
+		en := Sentence(err)
+		withLocale(t, i18n.LocaleZH)
+		zh := Sentence(err)
+		if en == "" || zh == "" || en == zh {
+			t.Fatalf("code %s locale copy invalid: en=%q zh=%q", code, en, zh)
+		}
+		if strings.Contains(en, "RAW_SECRET_DETAIL") || strings.Contains(zh, "RAW_SECRET_DETAIL") {
+			t.Fatalf("code %s leaked raw error detail: en=%q zh=%q", code, en, zh)
+		}
+		if got := CauseSentenceIn(i18n.LocaleZH, cause, code); got != zh {
+			t.Fatalf("code %s CauseSentenceIn mismatch: %q != %q", code, got, zh)
+		}
+	}
+}
