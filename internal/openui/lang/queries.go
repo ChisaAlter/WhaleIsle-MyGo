@@ -108,6 +108,19 @@ func sortedData(v Value) Value {
 	return dataOnly(v)
 }
 
+// evalIsolated runs fn with panic recovery and clears any partial evalEach
+// scope or budget depth left behind on unwinding.
+func evalIsolated(env *evalEnv, fn func()) {
+	defer func() {
+		_ = recover()
+		env.scope = nil
+		if env.budget != nil {
+			env.budget.depth = 0
+		}
+	}()
+	fn()
+}
+
 // sync evaluates the query statements and schedules fetches (upstream
 // evaluateQueries, run when streaming has ended and on state changes).
 func (q *queryManager) sync() {
@@ -128,8 +141,7 @@ func (q *queryManager) sync() {
 		var tool string
 		var args, defaults Value
 		refresh := 0.0
-		func() {
-			defer func() { _ = recover() }()
+		evalIsolated(env, func() {
 			if qs.Tool != nil {
 				tool, _ = env.eval(qs.Tool).(string)
 			}
@@ -142,7 +154,7 @@ func (q *queryManager) sync() {
 			if qs.Refresh != nil {
 				refresh = ToNumber(env.eval(qs.Refresh))
 			}
-		}()
+		})
 		var deps *Object
 		if len(qs.Deps) > 0 {
 			deps = NewObject(len(qs.Deps))
@@ -173,12 +185,11 @@ func (q *queryManager) sync() {
 	for _, ms := range res.Mutations {
 		active[ms.ID] = true
 		tool := ""
-		func() {
-			defer func() { _ = recover() }()
+		evalIsolated(env, func() {
 			if ms.Tool != nil {
 				tool, _ = env.eval(ms.Tool).(string)
 			}
-		}()
+		})
 		if m := q.mutations[ms.ID]; m != nil {
 			m.tool = tool
 		} else {
