@@ -2186,8 +2186,10 @@ func main() {
 		if consumeSystemToastActivation(args) {
 			return
 		}
-		if managedLauncherStop(args) {
-			state.quitDesktopTray()
+		if isManagedLauncherStopRequest(args) {
+			if managedLauncherStop(args) {
+				state.quitDesktopTray()
+			}
 			return
 		}
 		if slices.Contains(args, "--background") {

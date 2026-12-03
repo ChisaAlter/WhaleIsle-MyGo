@@ -50,3 +50,25 @@ func TestUpdateProtectionStagedHandoff(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyStagedMatchesStartPreconditions(t *testing.T) {
+	dir := t.TempDir()
+	ext := ".exe"
+	p := filepath.Join(dir, "setup"+ext)
+	data := []byte("staged bytes")
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(data)
+	good := ApplyResult{Path: p, SHA256: hex.EncodeToString(hash[:]), Size: int64(len(data))}
+	if CanStartStaged(good) {
+		if err := VerifyStaged(good); err != nil {
+			t.Fatalf("VerifyStaged failed for intact staged payload: %v", err)
+		}
+	}
+	bad := good
+	bad.SHA256 = "0000"
+	if err := VerifyStaged(bad); err == nil {
+		t.Fatal("VerifyStaged accepted wrong digest")
+	}
+}

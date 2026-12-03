@@ -9,8 +9,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 	"unsafe"
@@ -22,7 +20,6 @@ var (
 	siWaitForSingleObject = siKernel32.NewProc("WaitForSingleObject")
 	siReleaseMutex        = siKernel32.NewProc("ReleaseMutex")
 	siCloseHandle         = siKernel32.NewProc("CloseHandle")
-	siGetShortPathNameW   = siKernel32.NewProc("GetShortPathNameW")
 )
 
 const (
@@ -139,84 +136,4 @@ func acquireSingleInstanceFallback(path string, msg []byte, appName string) (sin
 	}
 	log.Printf("mygo: %s starts without the single-instance socket: %v", appName, lastErr)
 	return singleInstancePlatform{}, true
-}
-
-func shortPathName(path string) string {
-	p16, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return ""
-	}
-	buf := make([]uint16, 260)
-	n, _, _ := siGetShortPathNameW.Call(uintptr(unsafe.Pointer(p16)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	if n == 0 {
-		return ""
-	}
-	if int(n) >= len(buf) {
-		buf = make([]uint16, n+1)
-		n, _, _ = siGetShortPathNameW.Call(uintptr(unsafe.Pointer(p16)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-		if n == 0 || int(n) >= len(buf) {
-			return ""
-		}
-	}
-	return syscall.UTF16ToString(buf[:n])
-}
-
-func dirExists(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	fi, err := os.Stat(dir)
-	return err == nil && fi.IsDir()
-}
-
-// singleInstanceSocket returns a short per-user AF_UNIX socket path on Windows.
-// Windows AF_UNIX sun_path holds up to 108 bytes (107 + NUL); when TEMP is
-// long, GetShortPathNameW is tried before falling back to shorter Windows temp
-// locations (never POSIX "/tmp").
-func singleInstanceSocket(name string) string {
-	sum := sha256.Sum256([]byte(name))
-	file := "mygo-" + strconv.Itoa(os.Getuid()) + "-" + hex.EncodeToString(sum[:6]) + ".sock"
-	tryDir := func(dir string, limit int) (string, bool) {
-		if dir == "" {
-			return "", false
-		}
-		p := filepath.Join(dir, file)
-		if len(p) < limit {
-			return p, true
-		}
-		if short := shortPathName(dir); short != "" {
-			sp := filepath.Join(short, file)
-			if len(sp) < limit {
-				return sp, true
-			}
-		}
-		return "", false
-	}
-	if p, ok := tryDir(os.Getenv("XDG_RUNTIME_DIR"), 100); ok {
-		return p
-	}
-	tempDir := os.TempDir()
-	if p, ok := tryDir(tempDir, 100); ok {
-		return p
-	}
-	if p, ok := tryDir(tempDir, 107); ok {
-		return p
-	}
-	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
-		candidate := filepath.Join(localAppData, "Temp")
-		if dirExists(candidate) {
-			if p, ok := tryDir(candidate, 107); ok {
-				return p
-			}
-		}
-	}
-	if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
-		candidate := filepath.Join(sysRoot, "Temp")
-		if dirExists(candidate) {
-			if p, ok := tryDir(candidate, 107); ok {
-				return p
-			}
-		}
-	}
-	return filepath.Join(tempDir, file)
 }

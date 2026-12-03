@@ -336,6 +336,7 @@ jobs:
             ./internal/desktop/workspaceauth \
             ./internal/desktop/workspacefs \
             ./internal/installhealth \
+            ./internal/paths \
             ./internal/processutil \
             ./scripts/nsis \
             ./scripts/session-runtime-links \

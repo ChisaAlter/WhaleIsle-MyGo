@@ -225,3 +225,72 @@ func TestEveryReplayCallSiteStatesWhetherItsGraphIsRequired(t *testing.T) {
 		}
 	}
 }
+
+func TestQuiesceAndLockDiagnosticsRespectShellOnlyAndNoLangString(t *testing.T) {
+	helper := transactionSource(t, "payload-transaction.nsh")
+	quiesce := transactionSource(t, "process-quiesce.nsh")
+	for _, src := range []struct{ name, body string }{
+		{"payload-transaction.nsh", helper},
+		{"process-quiesce.nsh", quiesce},
+	} {
+		if strings.Contains(src.body, "LangString") {
+			t.Fatalf("%s must remain standalone without MUI LangString", src.name)
+		}
+	}
+	for _, name := range []string{"WI_EnsureIntegrationHelper", "WI_QuiesceTarget", "WI_ReadLockSummary"} {
+		macro := sourceRegion(t, quiesce, "!macro "+name, "!macroend")
+		if !strings.Contains(macro, "!ifndef SHELL_ONLY") {
+			t.Fatalf("%s must guard embedded whaleisle-integration.exe inside !ifndef SHELL_ONLY", name)
+		}
+	}
+	promote := sourceRegion(t, helper, "Function wiPromote", "FunctionEnd")
+	requireSourceOrder(t, promote, "!insertmacro WI_QuiesceTarget",
+		`WI_RunRuntimeLinks "$wiFinalFS" verify 0`,
+		`WI_RunRuntimeLinks "$wiFinalFS" detach 0`,
+		`Rename "$wiFinalFS" "$wiOldFS"`)
+	remove := sourceRegion(t, helper, "Function un.wiRemovePayload", "FunctionEnd")
+	requireSourceOrder(t, remove,
+		"ReadRegStr $wiUninstallRawRegLoc",
+		"Call un.wiCanonicalizePath",
+		"!insertmacro WI_QuiesceTarget",
+		`!insertmacro WI_RunUninstallRuntimeLinks "$wiRootFS" detach`,
+		`Rename "$wiRootFS" "$0"`)
+}
+
+func TestRetryCancelPromptsFailClosedInSilentMode(t *testing.T) {
+	checked := 0
+	for _, name := range []string{"payload-transaction.nsh", "process-quiesce.nsh"} {
+		body := transactionSource(t, name)
+		for i, line := range strings.Split(body, "\n") {
+			if !strings.Contains(line, "MB_RETRYCANCEL") {
+				continue
+			}
+			checked++
+			if !strings.Contains(line, "/SD IDCANCEL") {
+				t.Fatalf("%s:%d MB_RETRYCANCEL must use /SD IDCANCEL so /S silent runs abort rather than looping", name, i+1)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected MB_RETRYCANCEL prompt with /SD IDCANCEL")
+	}
+	helper := transactionSource(t, "payload-transaction.nsh")
+	promote := sourceRegion(t, helper, "Function wiPromote", "FunctionEnd")
+	remove := sourceRegion(t, helper, "Function un.wiRemovePayload", "FunctionEnd")
+	if !strings.Contains(promote, "WI_PromptLockAndQuiesceRetry") || !strings.Contains(remove, "WI_PromptLockAndQuiesceRetry") {
+		t.Fatal("install and uninstall rename failures must both invoke WI_PromptLockAndQuiesceRetry")
+	}
+}
+
+func TestLegacyRemoteDebugLogCleanupRequiresOwnedDirectoryAndRegularFile(t *testing.T) {
+	helper := transactionSource(t, "payload-transaction.nsh")
+	clean := sourceRegion(t, helper, "Function ${Prefix}wiCleanOwnedPayload", "FunctionEnd")
+	requireSourceOrder(t, clean,
+		`${If} $R3 == "D|"`,
+		`$R2 == "runtime\vendor\dshd-remote"`,
+		`GetFileAttributesW(w "$wiRootFS\$R2\debug.log")`,
+		`0x410`,
+		`Delete "$wiRootFS\$R2\debug.log"`,
+		`RMDir "$wiRootFS\$R2"`,
+	)
+}

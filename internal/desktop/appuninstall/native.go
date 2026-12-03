@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"whaleisle/internal/paths"
 	"whaleisle/internal/product"
 )
 
@@ -35,15 +36,23 @@ func Resolve(current string, r Record) (Plan, error) {
 	if r.NativeRuntime != NativeMarker || !validDisplayName(r.DisplayName) || !filepath.IsAbs(current) || !filepath.IsAbs(r.InstallLocation) {
 		return Plan{}, ErrNotNative
 	}
-	root := filepath.Clean(r.InstallLocation)
-	if !strings.EqualFold(filepath.Base(current), "whaleisle.exe") || !strings.EqualFold(filepath.Dir(current), root) {
+	root := paths.CanonicalLongPath(r.InstallLocation)
+	currentLong := paths.CanonicalLongPath(current)
+	if !strings.EqualFold(filepath.Base(currentLong), "whaleisle.exe") || !strings.EqualFold(filepath.Dir(currentLong), root) {
+		return Plan{}, ErrNotNative
+	}
+	if len(r.UninstallString) < 2 || !strings.HasPrefix(r.UninstallString, `"`) || !strings.HasSuffix(r.UninstallString, `"`) {
+		return Plan{}, ErrNotNative
+	}
+	rawExe := r.UninstallString[1 : len(r.UninstallString)-1]
+	if strings.Contains(rawExe, `"`) || !filepath.IsAbs(rawExe) {
 		return Plan{}, ErrNotNative
 	}
 	exe := filepath.Join(root, "Uninstall.exe")
-	if r.UninstallString != `"`+exe+`"` {
+	if !strings.EqualFold(paths.CanonicalLongPath(rawExe), exe) {
 		return Plan{}, ErrNotNative
 	}
-	return Plan{executable: exe, current: current}, nil
+	return Plan{executable: exe, current: currentLong}, nil
 }
 
 // Validate rejects symlinks/reparse-resolved paths leaving the recorded directory.
@@ -59,11 +68,7 @@ func (p Plan) Validate() error {
 		if !info.Mode().IsRegular() {
 			return ErrNotNative
 		}
-		actual, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return err
-		}
-		if !strings.EqualFold(filepath.Clean(actual), filepath.Clean(path)) {
+		if _, err := paths.CanonicalUnlinkedPath(path); err != nil {
 			return ErrNotNative
 		}
 	}

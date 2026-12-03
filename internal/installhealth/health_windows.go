@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"whaleisle/internal/desktop/terminalruntime"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/startuptrace"
 )
 
@@ -54,27 +55,17 @@ func Check(installation, reportPath string) (failure error) {
 			r.Error = failure.Error()
 		}
 		r.Passed = failure == nil
-		if !filepath.IsAbs(reportPath) {
-			failure = errors.Join(failure, errors.New("health report must be absolute"))
-			return
-		}
-		raw, err := json.MarshalIndent(r, "", "  ")
-		if err == nil {
-			err = os.MkdirAll(filepath.Dir(reportPath), 0700)
-		}
-		if err == nil {
-			err = os.WriteFile(reportPath, append(raw, '\n'), 0600)
-		}
-		failure = errors.Join(failure, err)
+		failure = errors.Join(failure, writeJSONAtomic(reportPath, r))
 	}()
-	if !filepath.IsAbs(installation) {
-		return errors.New("installation must be absolute")
+	canonical, err := paths.CanonicalUnlinkedDir(installation)
+	if err != nil {
+		if !filepath.IsAbs(paths.StripExtendedPrefix(installation)) {
+			return errors.New("installation must be absolute")
+		}
+		return fmt.Errorf("installation must be an unlinked directory: %s", paths.CanonicalLongPath(installation))
 	}
-	installation = filepath.Clean(installation)
-	resolved, err := filepath.EvalSymlinks(installation)
-	if err != nil || !strings.EqualFold(resolved, installation) {
-		return fmt.Errorf("installation must be an unlinked directory: %s", installation)
-	}
+	installation = canonical
+	r.Installation = canonical
 	for _, name := range []string{"whaleisle.exe", "whaleisle-preview.exe", "runtime/node/node.exe"} {
 		info, err := os.Lstat(filepath.Join(installation, filepath.FromSlash(name)))
 		if err != nil {
@@ -348,28 +339,6 @@ func stopCandidate(job, process windows.Handle) error {
 	return errors.New("installation-health job still contains processes; synthetic profile retained")
 }
 
-func winLongPath(p string) string {
-	if p == "" {
-		return ""
-	}
-	if strings.HasPrefix(p, `\\?\`) || strings.HasPrefix(p, `\\.\`) {
-		return p
-	}
-	abs := filepath.Clean(p)
-	if !filepath.IsAbs(abs) {
-		if resolved, err := filepath.Abs(abs); err == nil {
-			abs = resolved
-		}
-	}
-	if strings.HasPrefix(abs, `\\`) {
-		return `\\?\UNC\` + strings.TrimPrefix(abs, `\\`)
-	}
-	if len(abs) >= 2 && abs[1] == ':' {
-		return `\\?\` + abs
-	}
-	return abs
-}
-
 func removeOwnedProfile(root string) error {
 	if filepath.Base(root) == "." || !strings.HasPrefix(filepath.Base(root), "whaleisle-install-health-") {
 		return errors.New("invalid owned health profile")
@@ -377,7 +346,7 @@ func removeOwnedProfile(root string) error {
 	// Explicit no-follow traversal: junctions are unlinked, never enumerated.
 	var remove func(string) error
 	remove = func(path string) error {
-		p, err := windows.UTF16PtrFromString(winLongPath(path))
+		p, err := windows.UTF16PtrFromString(paths.WinExtendedPath(path))
 		if err != nil {
 			return err
 		}

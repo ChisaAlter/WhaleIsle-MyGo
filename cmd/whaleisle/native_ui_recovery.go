@@ -404,6 +404,24 @@ type nativeUIRecoveryController struct {
 	inFlightBeat    atomic.Bool
 	activeUntilNano atomic.Int64
 	armCh           chan struct{}
+	stopFn          func()
+	exited          <-chan struct{}
+}
+
+func (c *nativeUIRecoveryController) stopAndWait() {
+	if c == nil {
+		return
+	}
+	if c.stopFn != nil {
+		c.stopFn()
+	}
+	if c.exited == nil {
+		return
+	}
+	select {
+	case <-c.exited:
+	case <-time.After(time.Second):
+	}
 }
 
 func newNativeUIRecoveryController() *nativeUIRecoveryController {
@@ -483,9 +501,9 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 		return
 	}
 	ctrl := newNativeUIRecoveryController()
-	s.nativeRecovery.Store(ctrl)
 	queue := make(chan nativeRecoveryMessage, 8)
 	done := make(chan struct{})
+	exited := make(chan struct{})
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
@@ -494,6 +512,9 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 			input.Close()
 		})
 	}
+	ctrl.stopFn = stop
+	ctrl.exited = exited
+	s.nativeRecovery.Store(ctrl)
 	win.OnClosed(stop)
 	win.OnHide(s.pauseNativeUIRecovery)
 	win.OnMinimize(s.pauseNativeUIRecovery)
@@ -541,7 +562,10 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 		}
 	}()
 	go func() {
-		defer cmd.Wait()
+		defer func() {
+			_ = cmd.Wait()
+			close(exited)
+		}()
 		send := func(kind string) {
 			select {
 			case queue <- nativeRecoveryMessage{Kind: kind}:
@@ -617,3 +641,12 @@ func nativeRecoveryRestartFailure(err error) string {
 }
 
 func nativeRecoveryExecutable() string { executable, _ := os.Executable(); return executable }
+
+func (s *mainState) stopNativeUIRecovery() {
+	if s == nil {
+		return
+	}
+	if ctrl := s.nativeRecovery.Swap(nil); ctrl != nil {
+		ctrl.stopAndWait()
+	}
+}

@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"whaleisle/internal/processutil"
 )
 
 // CanStartStaged reports whether this platform can hand off to this installer.
@@ -19,12 +21,28 @@ func CanStartStaged(result ApplyResult) bool {
 	}
 }
 
+// VerifyStaged checks platform suitability and verifies the staged installer's
+// hash and byte size before tearing down the running application.
+func VerifyStaged(result ApplyResult) error {
+	if !CanStartStaged(result) {
+		return fmt.Errorf("installer launch unsupported for this platform or file")
+	}
+	if result.Started {
+		return fmt.Errorf("installer already started")
+	}
+	sum, size, err := hashFileBounded(result.Path, NativeMaxInstallerBytes)
+	if err != nil {
+		return err
+	}
+	if result.SHA256 == "" || sum != result.SHA256 || size != result.Size {
+		return fmt.Errorf("staged installer changed; download and verify again")
+	}
+	return nil
+}
+
 // StartStaged is called only after staging/verification and lifecycle admission.
 // Recheck bytes because confirmation may leave the staged file on disk for a while.
 func StartStaged(result ApplyResult) (ApplyResult, error) {
-	if !CanStartStaged(result) {
-		return result, fmt.Errorf("installer launch unsupported for this platform or file")
-	}
 	return startStaged(result, func(path string) error {
 		if runtime.GOOS == "darwin" {
 			// The confirmed installation opens the verified disk image in Finder.
@@ -32,20 +50,19 @@ func StartStaged(result ApplyResult) (ApplyResult, error) {
 			// signature bypass, or background replacement is performed here.
 			return exec.Command("/usr/bin/open", path).Run()
 		}
-		return exec.Command(path).Start()
+		cmd := exec.Command(path)
+		processutil.DetachedGUI(cmd)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		go func() { _ = cmd.Wait() }()
+		return nil
 	})
 }
 
 func startStaged(result ApplyResult, start func(string) error) (ApplyResult, error) {
-	if result.Started {
-		return result, fmt.Errorf("installer already started")
-	}
-	sum, size, err := hashFileBounded(result.Path, NativeMaxInstallerBytes)
-	if err != nil {
+	if err := VerifyStaged(result); err != nil {
 		return result, err
-	}
-	if result.SHA256 == "" || sum != result.SHA256 || size != result.Size {
-		return result, fmt.Errorf("staged installer changed; download and verify again")
 	}
 	if err := start(result.Path); err != nil {
 		return result, err
