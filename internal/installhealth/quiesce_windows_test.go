@@ -337,7 +337,6 @@ func TestQuiesceForceStopsOwnedTreeAndPreservesExternalLocker(t *testing.T) {
 	waitForFile(t, lockReady, 5*time.Second)
 	extPID := uint32(extCmd.Process.Pid)
 
-	// Graceful mode must return ErrOwnedProcessesActive while unresponsive RoleShell lives.
 	if _, err := Quiesce(QuiesceOptions{
 		Installation: installRoot,
 		Mode:         QuiesceGraceful,
@@ -347,7 +346,6 @@ func TestQuiesceForceStopsOwnedTreeAndPreservesExternalLocker(t *testing.T) {
 		t.Fatalf("expected ErrOwnedProcessesActive, got %v", err)
 	}
 
-	// Force mode must retire shell and child inside installRoot without harming external locker.
 	forceReportPath := filepath.Join(work, "force-report.json")
 	if _, err := Quiesce(QuiesceOptions{
 		Installation:  installRoot,
@@ -367,7 +365,6 @@ func TestQuiesceForceStopsOwnedTreeAndPreservesExternalLocker(t *testing.T) {
 		t.Fatal("Quiesce force terminated process outside installation root")
 	}
 
-	// DiagnoseLocks must report the external locker without killing it.
 	lockReportPath := filepath.Join(work, "locks.json")
 	summaryPath := filepath.Join(work, "locks.utf16.txt")
 	lockReport, err := DiagnoseLocks(installRoot, lockReportPath, summaryPath)
@@ -424,7 +421,6 @@ func TestQuiesceAncestorStubVsDirectParentViaIntegrationCLI(t *testing.T) {
 	copyBinaryFile(t, helper, uninstStub)
 	copyBinaryFile(t, helper, bridgeExe)
 
-	// Case 1: Exiting grandparent stub (depth >= 2) drains cleanly and returns exit 0.
 	readyGP := filepath.Join(work, "gp.ready")
 	outGP := filepath.Join(work, "gp.out")
 	repGP := filepath.Join(work, "gp-report.json")
@@ -440,7 +436,6 @@ func TestQuiesceAncestorStubVsDirectParentViaIntegrationCLI(t *testing.T) {
 		t.Fatalf("grandparent stub quiesce exited %q, want 0 (report=%s)", strings.TrimSpace(codeLine), rawRep)
 	}
 
-	// Case 2: Direct parent inside installRoot is refused cleanly with exit 1.
 	repDP := filepath.Join(work, "dp-report.json")
 	dpCmd := exec.Command(uninstStub, "bridge", filepath.Join(work, "dp.ready"), filepath.Join(work, "dp.out"), integrationExe, "--quiesce-installation", installRoot, "graceful", repDP)
 	err := dpCmd.Run()

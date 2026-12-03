@@ -76,7 +76,7 @@ func DiagnoseLocks(installation, reportPath, summaryPath string) (report LockRep
 			}
 		}
 		if summaryPath != "" {
-			if err := writeUTF16LEAtomic(summaryPath, report.Summary); err != nil {
+			if err := writeSingleLineUTF16LEAtomic(summaryPath, report.Summary); err != nil {
 				failure = errors.Join(failure, err)
 			}
 		}
@@ -278,9 +278,7 @@ func writeJSONAtomic(targetPath string, value any) error {
 	return writeBytesAtomic(targetPath, append(raw, '\n'))
 }
 
-// writeUTF16LEAtomic writes a single-line BOM-free UTF-16LE file directly
-// consumable by NSIS FileReadUTF16LE.
-func writeUTF16LEAtomic(targetPath, text string) error {
+func writeSingleLineUTF16LEAtomic(targetPath, text string) error {
 	if !filepath.IsAbs(paths.StripExtendedPrefix(targetPath)) {
 		return errors.New("summary path must be absolute")
 	}

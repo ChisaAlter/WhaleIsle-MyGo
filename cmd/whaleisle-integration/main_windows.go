@@ -1,7 +1,5 @@
 //go:build windows
 
-// whaleisle-integration is a standalone windowsgui installation helper embedded
-// directly by the installer, never executed from a previously installed directory.
 package main
 
 import (

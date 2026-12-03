@@ -405,7 +405,6 @@ func TestVerifyHashesEachManagedFileOnce(t *testing.T) {
 		t.Fatalf("verify digest calls = %d, want %d (single pass)", got, want)
 	}
 
-	// Confirm single-pass still catches missing files without a second hash pass.
 	if err := os.Remove(filepath.Join(root, "package", "index.js")); err != nil {
 		t.Fatal(err)
 	}

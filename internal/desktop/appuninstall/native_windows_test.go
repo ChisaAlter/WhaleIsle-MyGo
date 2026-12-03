@@ -17,7 +17,6 @@ import (
 func TestNativeUninstallHandles83ShortPathAndRejectsJunction(t *testing.T) {
 	base := t.TempDir()
 
-	// Reject directory junction ancestor even with matching registry record.
 	realRoot := filepath.Join(base, "real-app")
 	junctionRoot := filepath.Join(base, "junction-app")
 	if err := os.MkdirAll(realRoot, 0o700); err != nil {
@@ -41,7 +40,6 @@ func TestNativeUninstallHandles83ShortPathAndRejectsJunction(t *testing.T) {
 		t.Fatalf("Validate accepted installation under directory junction: %v", err)
 	}
 
-	// Accept 8.3 short paths when Resolve receives short registry paths.
 	longRoot := filepath.Join(base, "WhaleIsle Uninstall Test")
 	if err := os.MkdirAll(longRoot, 0o700); err != nil {
 		t.Fatal(err)

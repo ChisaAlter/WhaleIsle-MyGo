@@ -48,7 +48,6 @@ func PrepareStart(p Plan) error {
 }
 
 func Start(p Plan) error {
-	// Re-read registration and identity after the confirmation/task-drain delay.
 	if err := PrepareStart(p); err != nil {
 		return err
 	}

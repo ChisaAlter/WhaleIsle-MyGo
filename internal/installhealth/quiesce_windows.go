@@ -155,7 +155,6 @@ func Quiesce(opts QuiesceOptions) (report QuiesceReport, failure error) {
 	canonRoot, err := paths.CanonicalUnlinkedDir(opts.Installation)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			// Nothing is installed there yet, so no owned processes can exist.
 			report.Installation = paths.CanonicalLongPath(opts.Installation)
 			return report, nil
 		}
@@ -192,7 +191,7 @@ func Quiesce(opts QuiesceOptions) (report QuiesceReport, failure error) {
 
 	if opts.Mode == QuiesceGraceful {
 		if shellPaths := rawPathsForRole(owned, roleShell); len(shellPaths) > 0 {
-			if signalManagedLauncherStop(canonRoot, shellPaths) {
+			if sendSingleInstanceStopViaSocket(canonRoot, shellPaths) {
 				report.SignaledIPC = true
 			}
 		}
@@ -215,7 +214,7 @@ func Quiesce(opts QuiesceOptions) (report QuiesceReport, failure error) {
 	}
 
 	closeOwnedHandles(owned)
-	if err := terminateOwnedTree(canonRoot, opts); err != nil {
+	if err := terminateShellsBeforeChildren(canonRoot, opts); err != nil {
 		rem, _ := snapshotOwned(canonRoot)
 		report.Remaining = toPublicProcesses(rem)
 		closeOwnedHandles(rem)
@@ -246,9 +245,7 @@ func waitUntilDrained(canonRoot string, current []ownedHandle, timeout time.Dura
 	return current, nil
 }
 
-// terminateOwnedTree retires RoleShell processes before child runtime processes so
-// Supervisor restarts and recovery watchdogs cannot respawn stopped children.
-func terminateOwnedTree(canonRoot string, opts QuiesceOptions) error {
+func terminateShellsBeforeChildren(canonRoot string, opts QuiesceOptions) error {
 	for round := 0; round < 3; round++ {
 		owned, err := snapshotOwned(canonRoot)
 		if err != nil {
@@ -564,9 +561,7 @@ func toPublicProcesses(list []ownedHandle) []OwnedProcess {
 	return out
 }
 
-// signalManagedLauncherStop contacts the MyGo single-instance AF_UNIX socket
-// directly without spawning any executable from the target installation tree.
-func signalManagedLauncherStop(canonRoot string, rawShellPaths []string) bool {
+func sendSingleInstanceStopViaSocket(canonRoot string, rawShellPaths []string) bool {
 	if len(rawShellPaths) == 0 {
 		return false
 	}

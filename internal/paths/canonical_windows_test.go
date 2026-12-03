@@ -29,7 +29,6 @@ func TestStripExtendedPrefix(t *testing.T) {
 func TestCanonicalLongPathAndUnlinkedChecks(t *testing.T) {
 	base := t.TempDir()
 
-	// Verify junction leaf and junction ancestor are both rejected.
 	realDir := filepath.Join(base, "real target")
 	junctionDir := filepath.Join(base, "junction dir")
 	if err := os.MkdirAll(filepath.Join(realDir, "sub"), 0o700); err != nil {
@@ -48,7 +47,6 @@ func TestCanonicalLongPathAndUnlinkedChecks(t *testing.T) {
 		t.Fatal("CanonicalUnlinkedDir accepted bare volume root")
 	}
 
-	// Verify 8.3 short paths (including missing trailing segments) expand properly.
 	longDir := filepath.Join(base, "WhaleIsle Canonical Dir")
 	if err := os.MkdirAll(longDir, 0o700); err != nil {
 		t.Fatal(err)
