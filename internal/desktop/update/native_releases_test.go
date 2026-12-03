@@ -150,3 +150,145 @@ func TestNativeReleaseExactSourcePins(t *testing.T) {
 		t.Fatal("unknown source accepted")
 	}
 }
+
+func TestNativeReleaseAcceptsLiveV030RC5AndRC2Pins(t *testing.T) {
+	cases := []struct {
+		version string
+		commit  string
+	}{
+		{version: "0.3.0", commit: "9c2670d3bce5275e0d1610272958121af87787bb"},
+		{version: "0.2.2", commit: "ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c"},
+	}
+	for _, tc := range cases {
+		rel := NativeRelease{
+			Feed: Feed{
+				Version: tc.version,
+				URL:     "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v" + tc.version + "/WhaleIsle-MyGo-Setup-" + tc.version + ".exe",
+				SHA256:  strings.Repeat("a", 64),
+				Size:    187509619,
+			},
+			Tag:                "v" + tc.version,
+			Platform:           "windows",
+			Arch:               "amd64",
+			Format:             "nsis",
+			RuntimeIncluded:    true,
+			HostSourceCommit:   tc.commit,
+			HostReadinessGuard: "mygo-session-runtime-readiness-v1",
+			PackageKind:        "full",
+			PackageID:          "v" + tc.version + "/windows/amd64/full/runtime",
+		}
+		raw, err := json.Marshal(NativeCatalog{SchemaVersion: 2, Application: NativeApplication, Releases: []NativeRelease{rel}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := DecodeNativeCatalog(raw, "windows", "amd64")
+		if err != nil {
+			t.Fatalf("%s decode failed: %v", tc.version, err)
+		}
+		if len(rows) != 1 || rows[0].UnavailableReason != "" {
+			t.Fatalf("%s rejected in catalog: %+v", tc.version, rows)
+		}
+		if err := rows[0].Validate("windows", "amd64", true); err != nil {
+			t.Fatalf("%s validate failed: %v", tc.version, err)
+		}
+
+		badGuard := rel
+		badGuard.HostReadinessGuard = "mygo-visual-readiness-v1"
+		if err := badGuard.Validate("windows", "amd64", true); err == nil {
+			t.Fatalf("%s accepted mismatched visual guard", tc.version)
+		}
+
+		wrongPlatform := rel
+		wrongPlatform.Platform = "darwin"
+		wrongPlatform.Format = "dmg"
+		wrongPlatform.URL = "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v" + tc.version + "/WhaleIsle-MyGo-" + tc.version + ".dmg"
+		wrongPlatform.PackageID = "v" + tc.version + "/darwin/amd64/full/runtime"
+		if err := wrongPlatform.Validate("darwin", "amd64", true); err == nil {
+			t.Fatalf("%s Windows session-runtime commit accepted on darwin", tc.version)
+		}
+	}
+}
+
+func TestNativeReleaseAcceptsFutureSessionRuntimeCommitForwardCompat(t *testing.T) {
+	futureCommit := "0123456789abcdef0123456789abcdef01234567"
+	for _, guard := range []string{"mygo-session-runtime-readiness-v1", "mygo-session-runtime-readiness-v2"} {
+		full := NativeRelease{
+			Feed: Feed{
+				Version: "0.4.0",
+				URL:     "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v0.4.0/WhaleIsle-MyGo-Setup-0.4.0.exe",
+				SHA256:  strings.Repeat("d", 64),
+				Size:    2048,
+			},
+			Tag:                "v0.4.0",
+			Platform:           "windows",
+			Arch:               "amd64",
+			Format:             "nsis",
+			RuntimeIncluded:    true,
+			HostSourceCommit:   futureCommit,
+			HostReadinessGuard: guard,
+			PackageKind:        "full",
+			PackageID:          "v0.4.0/windows/amd64/full/runtime",
+		}
+		if err := full.Validate("windows", "amd64", true); err != nil {
+			t.Fatalf("future windows full (%s) rejected: %v", guard, err)
+		}
+
+		delta := full
+		delta.PackageKind = "delta"
+		delta.Delta = &NativeDelta{
+			Algorithm:     "sha256-range-v1",
+			BasePackageID: "v0.3.0/windows/amd64/full/runtime",
+			BaseVersion:   "0.3.0",
+			BaseSHA256:    strings.Repeat("c", 64),
+			BaseSize:      2048,
+			FullPackageID: full.FullPackageKey(),
+			DownloadSize:  512,
+			BlockMap: BlockMapInfo{
+				FileSize: 2048,
+				Blocks:   []BlockEntry{{Offset: 0, Size: 2048, SHA256: strings.Repeat("b", 64)}},
+			},
+		}
+		delta.PackageID = delta.PackageKey()
+		if err := delta.Validate("windows", "amd64", true); err != nil {
+			t.Fatalf("future windows delta (%s) rejected: %v", guard, err)
+		}
+
+		mac := NativeRelease{
+			Feed: Feed{
+				Version: "0.4.0",
+				URL:     "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v0.4.0/WhaleIsle-MyGo-0.4.0.dmg",
+				SHA256:  strings.Repeat("e", 64),
+				Size:    4096,
+			},
+			Tag:                "v0.4.0",
+			Platform:           "darwin",
+			Arch:               "arm64",
+			Format:             "dmg",
+			RuntimeIncluded:    true,
+			HostSourceCommit:   futureCommit,
+			HostReadinessGuard: guard,
+			PackageKind:        "full",
+			PackageID:          "v0.4.0/darwin/arm64/full/runtime",
+		}
+		if err := mac.Validate("darwin", "arm64", true); err != nil {
+			t.Fatalf("future darwin dmg (%s) rejected: %v", guard, err)
+		}
+	}
+
+	for _, badCommit := range []string{"old", "", "0123456789abcdef0123456789abcdef0123456", "0123456789ABCDEF0123456789ABCDEF01234567"} {
+		bad := nativeFixture()
+		bad.HostSourceCommit = badCommit
+		bad.HostReadinessGuard = "mygo-session-runtime-readiness-v1"
+		if err := bad.Validate("windows", "amd64", true); err == nil {
+			t.Fatalf("malformed commit %q accepted", badCommit)
+		}
+	}
+	for _, badGuard := range []string{"", "unknown", "mygo-visual-readiness-v1"} {
+		bad := nativeFixture()
+		bad.HostSourceCommit = futureCommit
+		bad.HostReadinessGuard = badGuard
+		if err := bad.Validate("windows", "amd64", true); err == nil {
+			t.Fatalf("invalid or frozen guard %q accepted for unknown commit", badGuard)
+		}
+	}
+}
