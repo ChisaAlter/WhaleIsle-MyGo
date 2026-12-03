@@ -228,11 +228,17 @@ func TestEveryReplayCallSiteStatesWhetherItsGraphIsRequired(t *testing.T) {
 
 func TestQuiesceAndLockDiagnosticsRespectShellOnlyAndNoLangString(t *testing.T) {
 	helper := transactionSource(t, "payload-transaction.nsh")
-	if strings.Contains(helper, "LangString") {
-		t.Fatal("payload-transaction.nsh must remain standalone without MUI LangString")
+	quiesce := transactionSource(t, "process-quiesce.nsh")
+	for _, src := range []struct{ name, body string }{
+		{"payload-transaction.nsh", helper},
+		{"process-quiesce.nsh", quiesce},
+	} {
+		if strings.Contains(src.body, "LangString") {
+			t.Fatalf("%s must remain standalone without MUI LangString", src.name)
+		}
 	}
 	for _, name := range []string{"WI_EnsureIntegrationHelper", "WI_QuiesceTarget", "WI_ReadLockSummary"} {
-		macro := sourceRegion(t, helper, "!macro "+name, "!macroend")
+		macro := sourceRegion(t, quiesce, "!macro "+name, "!macroend")
 		if !strings.Contains(macro, "!ifndef SHELL_ONLY") {
 			t.Fatalf("%s must guard embedded whaleisle-integration.exe inside !ifndef SHELL_ONLY", name)
 		}
@@ -243,25 +249,36 @@ func TestQuiesceAndLockDiagnosticsRespectShellOnlyAndNoLangString(t *testing.T) 
 		`WI_RunRuntimeLinks "$wiFinalFS" detach 0`,
 		`Rename "$wiFinalFS" "$wiOldFS"`)
 	remove := sourceRegion(t, helper, "Function un.wiRemovePayload", "FunctionEnd")
-	requireSourceOrder(t, remove, "!insertmacro WI_QuiesceTarget",
+	requireSourceOrder(t, remove,
+		"ReadRegStr $wiUninstallRawRegLoc",
+		"Call un.wiCanonicalizePath",
+		"!insertmacro WI_QuiesceTarget",
 		`!insertmacro WI_RunUninstallRuntimeLinks "$wiRootFS" detach`,
 		`Rename "$wiRootFS" "$0"`)
 }
 
 func TestRetryCancelPromptsFailClosedInSilentMode(t *testing.T) {
-	helper := transactionSource(t, "payload-transaction.nsh")
 	checked := 0
-	for i, line := range strings.Split(helper, "\n") {
-		if !strings.Contains(line, "MB_RETRYCANCEL") {
-			continue
-		}
-		checked++
-		if !strings.Contains(line, "/SD IDCANCEL") {
-			t.Fatalf("payload-transaction.nsh:%d MB_RETRYCANCEL must use /SD IDCANCEL so /S silent runs abort rather than looping", i+1)
+	for _, name := range []string{"payload-transaction.nsh", "process-quiesce.nsh"} {
+		body := transactionSource(t, name)
+		for i, line := range strings.Split(body, "\n") {
+			if !strings.Contains(line, "MB_RETRYCANCEL") {
+				continue
+			}
+			checked++
+			if !strings.Contains(line, "/SD IDCANCEL") {
+				t.Fatalf("%s:%d MB_RETRYCANCEL must use /SD IDCANCEL so /S silent runs abort rather than looping", name, i+1)
+			}
 		}
 	}
-	if checked < 2 {
-		t.Fatalf("expected at least 2 MB_RETRYCANCEL prompts (install + uninstall), got %d", checked)
+	if checked == 0 {
+		t.Fatal("expected MB_RETRYCANCEL prompt with /SD IDCANCEL")
+	}
+	helper := transactionSource(t, "payload-transaction.nsh")
+	promote := sourceRegion(t, helper, "Function wiPromote", "FunctionEnd")
+	remove := sourceRegion(t, helper, "Function un.wiRemovePayload", "FunctionEnd")
+	if !strings.Contains(promote, "WI_PromptLockAndQuiesceRetry") || !strings.Contains(remove, "WI_PromptLockAndQuiesceRetry") {
+		t.Fatal("install and uninstall rename failures must both invoke WI_PromptLockAndQuiesceRetry")
 	}
 }
 
