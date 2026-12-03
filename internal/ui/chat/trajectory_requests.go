@@ -13,8 +13,20 @@ import (
 const trajectoryRequestKind session.MessageKind = "trajectory-request"
 
 func trajectoryHistoryMessages(snapshot session.ViewState) []session.Message {
+	if len(snapshot.DurableTrajectoryMessages) > 0 || len(snapshot.StreamingTrajectoryTail) > 0 {
+		out := make([]session.Message, 0, len(snapshot.DurableTrajectoryMessages)+len(snapshot.StreamingTrajectoryTail))
+		out = append(out, snapshot.DurableTrajectoryMessages...)
+		out = append(out, snapshot.StreamingTrajectoryTail...)
+		return out
+	}
 	if snapshot.TrajectoryMessages != nil {
 		return snapshot.TrajectoryMessages
+	}
+	if len(snapshot.DurableMessages) > 0 || len(snapshot.StreamingTail) > 0 {
+		out := make([]session.Message, 0, len(snapshot.DurableMessages)+len(snapshot.StreamingTail))
+		out = append(out, snapshot.DurableMessages...)
+		out = append(out, snapshot.StreamingTail...)
+		return out
 	}
 	return snapshot.Messages
 }

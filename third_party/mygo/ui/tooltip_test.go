@@ -170,8 +170,39 @@ func TestTooltipFadesInOver100ms(t *testing.T) {
 	if tip.opacity <= 0.5 || tip.opacity >= 1 {
 		t.Fatalf("halfway opacity=%v, want design-eased value in (0.5, 1)", tip.opacity)
 	}
-	tick(tooltipFade / 2)
-	if tip.opacitySet && tip.opacity < 1 {
+	if tick(tooltipFade / 2); tip.opacitySet && tip.opacity < 1 {
 		t.Fatalf("settled opacitySet=%v opacity=%v, want opaque", tip.opacitySet, tip.opacity)
+	}
+}
+
+func TestTooltipAndHoverClearWhenAnchorMovesOnLayoutChange(t *testing.T) {
+	moved := false
+	saveHovered := false
+	tt, now := clockTester(func(c *context) {
+		coreColumn(c).Fill().Padding(20).Children(func() {
+			if moved {
+				coreBox(c).Height(120)
+			}
+			save := coreButton(c, "Save").Label("save").Cursor(CursorPointer).Tooltip("Saves the file")
+			saveHovered = save.Hovered()
+		})
+	}, 400, 300)
+	tick := ticker(tt, now)
+	s, ok := tt.Find("save")
+	if !ok {
+		t.Fatal("save button missing")
+	}
+	tt.Move(s.X+s.W/2, s.Y+s.H/2)
+	tick(time.Second)
+	if !saveHovered || !tt.HasText("Saves the file") || tt.h.cursor != CursorPointer {
+		t.Fatalf("precondition failed: hovered=%v hasTip=%v cursor=%v", saveHovered, tt.HasText("Saves the file"), tt.h.cursor)
+	}
+
+	// Shift the anchor out from under the stationary pointer without moving the mouse.
+	moved = true
+	tt.Frame()
+	if saveHovered || tt.HasText("Saves the file") || tt.rt.tips.shown != 0 || tt.h.cursor != CursorDefault {
+		t.Fatalf("stale hover/tooltip survived layout move: hovered=%v hasTip=%v shown=%d cursor=%v",
+			saveHovered, tt.HasText("Saves the file"), tt.rt.tips.shown, tt.h.cursor)
 	}
 }

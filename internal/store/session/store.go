@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1278,6 +1279,8 @@ func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, re
 				rows:        s.durableTimedCache,
 				stepIndices: s.durableStepIndices,
 			}
+		} else {
+			s.trajectoryMessageCache = nil
 		}
 	} else if !s.durableCacheValid || s.durableHasEdits {
 		return nil, nil, nil, false, true
@@ -1446,11 +1449,13 @@ func (s *Store) ensureTrajectoryViewLocked() TrajectoryView {
 		s.trajHeadersCache = nil
 		s.trajRequestsCache = nil
 		s.trajLiveReqCache = nil
+		s.trajectoryMessageCache = nil
 	}
 	if historyChanged {
 		s.trajJournalCache = nil
 		s.trajRequestsCache = nil
 		s.trajLiveReqCache = nil
+		s.trajectoryMessageCache = nil
 	}
 	var tv TrajectoryView
 	if s.trajViewValid && !historyChanged && !boundariesChanged && s.trajectoryMessageCache != nil && !s.volatileMessagesMatchLocked() {
@@ -1500,6 +1505,7 @@ func (s *Store) ensureViewCacheLocked() {
 		s.trajRequestsCache = nil
 		s.trajLiveReqCache = nil
 		s.trajViewValid = false
+		s.trajectoryMessageCache = nil
 		s.systemPromptRowsCache = nil
 		s.promptEventCache = nil
 		s.retryRowsCache = nil
@@ -1509,6 +1515,7 @@ func (s *Store) ensureViewCacheLocked() {
 		s.trajRequestsCache = nil
 		s.trajLiveReqCache = nil
 		s.trajViewValid = false
+		s.trajectoryMessageCache = nil
 		s.promptEventCache = nil
 		s.trajTimingParsed = nil
 		s.trajTimingOps = nil
@@ -2151,7 +2158,7 @@ func (s *Store) runRefreshList(ctx context.Context, client *dsh.Client, generati
 	if s.selectedID == "" && len(s.items) > 0 {
 		pick := ""
 		for _, it := range s.items {
-			if it.ParentID == "" && it.Origin != "subagent" && it.SubagentIdentity == nil && !isPluginOwnedSession(it) {
+			if it.ParentID == "" && it.Origin != "subagent" && it.SubagentIdentity == nil && !isPluginOwnedSession(it) && !slices.Contains(s.archivedSessionIDs, it.SessionID) {
 				pick = it.SessionID
 				break
 			}

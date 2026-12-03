@@ -118,24 +118,52 @@ func TestTextLayoutRasterNativeDPIAndTransparency(t *testing.T) {
 	}
 }
 
+func hasRealSystemGlyph(r rune) bool {
+	line := ShapeTextLine(string(r), Font{Size: 24}, 0)
+	if len(line.l.Lines) == 0 {
+		return false
+	}
+	for _, glyph := range line.l.Lines[0].Glyphs {
+		if glyph.Cluster == 0 && glyph.ID != 0 && glyph.ID&0x10000000 == 0 && glyph.Font != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func TestShapeTextLineNativeFallbackAndGraphemeEllipsis(t *testing.T) {
 	if err := text.Shared().RegisterFont(goregular.TTF, "TextRaster ASCII"); err != nil {
 		t.Fatal(err)
 	}
-	fallback := ShapeTextLine("A鲸", Font{Family: "TextRaster ASCII", Size: 24}, 0)
-	var latinFont, cjkFont *text.Font
-	for _, glyph := range fallback.l.Lines[0].Glyphs {
-		if glyph.Cluster == 0 {
-			latinFont = glyph.Font
-		}
-		if glyph.Cluster == 1 && glyph.ID != 0 {
-			cjkFont = glyph.Font
+	var sampleRune rune
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		sampleRune = '鲸'
+	} else {
+		for _, candidate := range []rune{'鲸', 'א', 'ش', 'ह'} {
+			if hasRealSystemGlyph(candidate) {
+				sampleRune = candidate
+				break
+			}
 		}
 	}
-	if latinFont == nil || cjkFont == nil || latinFont == cjkFont {
-		t.Fatal("ASCII-only registered font did not use real system CJK fallback")
+	if sampleRune != 0 {
+		fallback := ShapeTextLine("A"+string(sampleRune), Font{Family: "TextRaster ASCII", Size: 24}, 0)
+		var latinFont, fallbackFont *text.Font
+		for _, glyph := range fallback.l.Lines[0].Glyphs {
+			if glyph.Cluster == 0 {
+				latinFont = glyph.Font
+			}
+			if glyph.Cluster == 1 && glyph.ID != 0 && glyph.ID&0x10000000 == 0 {
+				fallbackFont = glyph.Font
+			}
+		}
+		if latinFont == nil || fallbackFont == nil || latinFont == fallbackFont {
+			t.Fatalf("ASCII-only registered font did not use real system fallback for %q", sampleRune)
+		}
+		textRasterMatchesPainter(t, fallback, RGB(20, 60, 90), 1.5)
+	} else {
+		t.Log("skipping native fallback assertion: no non-Latin system font installed on Linux runner")
 	}
-	textRasterMatchesPainter(t, fallback, RGB(20, 60, 90), 1.5)
 	rtl := ShapeTextLine("שלום אבג xyz", Font{Size: 24}, 0)
 	if len(rtl.l.Lines) != 1 || !rtl.l.Lines[0].RTL {
 		t.Fatal("native single-line shaping lost RTL paragraph direction")

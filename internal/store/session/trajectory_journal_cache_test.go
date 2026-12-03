@@ -99,3 +99,47 @@ func TestFirstFrameClaimsFrozenArraysWithoutSharingAcrossHandles(t *testing.T) {
 		t.Fatal("public Snapshot modified frozen frame data")
 	}
 }
+
+func TestTrajectoryEnabledAfterBlankToSystemPromptTurnDoesNotReuseStaleEmptyCache(t *testing.T) {
+	s := New()
+	s.SetTrajectoryEnabled(false)
+	s.Select("blank-to-turn")
+	s.applyFollowFrame(json.RawMessage(`{"type":"snapshot","records":[]}`))
+
+	// First publish on blank session under disabled trajectory populates the
+	// 0-row durable chat projection (and previously cached 0-row trajectory cache).
+	if got := s.Published().Value; len(got.Messages) != 0 || got.TrajectoryMessages != nil {
+		t.Fatalf("unexpected blank published state: msgs=%d traj=%v", len(got.Messages), got.TrajectoryMessages)
+	}
+
+	// Simulate a real turn that includes a system/message boundary so
+	// durableTrajMatchesChat becomes false while trajectoryDisabled is still true.
+	for _, raw := range []string{
+		`{"seq":1,"type":"turn/start","data":{"turn":1}}`,
+		`{"seq":2,"type":"step/start","data":{"turn":1,"step":1}}`,
+		`{"seq":3,"type":"system/message","surfaceOp":"append","data":{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"System rules"}]}}}`,
+		`{"seq":4,"type":"request/header","data":{"reason":"initial"}}`,
+		`{"seq":5,"type":"user/message","surfaceOp":"append","data":{"turn":1,"content":[{"type":"text","text":"Explain PulseBoard"}]}}`,
+		`{"seq":6,"type":"assistant/message","surfaceOp":"append","data":{"turn":1,"step":1,"message":{"id":"m6","role":"assistant","content":[{"type":"text","text":"PulseBoard is a task board."}]}}}`,
+		`{"seq":7,"type":"turn/end","data":{"turn":1}}`,
+	} {
+		s.applyPersistenceEvent(json.RawMessage(raw))
+	}
+
+	// Verify hot Published() reflects the turn before switching tabs.
+	if hot := s.Published().Value; len(hot.Messages) < 2 {
+		t.Fatalf("expected chat messages after turn, got %d", len(hot.Messages))
+	}
+
+	// (a) Lazy TrajectoryPublished() path used by the first frame on tab click.
+	if lazy := s.TrajectoryPublished(); len(lazy.Messages) < 3 {
+		t.Fatalf("lazy TrajectoryPublished() reused stale empty cache: got %d messages", len(lazy.Messages))
+	}
+
+	// (b) Explicit SetTrajectoryEnabled(true) path after writeback.
+	s.SetTrajectoryEnabled(true)
+	enabled := s.Published().Value
+	if enabled.TrajectoryMessageCount() < 3 {
+		t.Fatalf("SetTrajectoryEnabled(true) reused stale empty cache: traj=%d durableTraj=%d", len(enabled.TrajectoryMessages), len(enabled.DurableTrajectoryMessages))
+	}
+}

@@ -114,8 +114,8 @@ func JumpToLatestButton(c *ui.Context, list *ui.ListState) {
 	}
 	t := design.For(c)
 	label := i18n.Pick("回到底部", "Jump to latest")
-	ui.Row(c).Key("chat-jump-to-latest-seat").Absolute().Left(0).Right(0).Bottom(design.Sp(3)).
-		Justify(ui.Center).PassThrough().Children(func() {
+	ui.Row(c).Key("chat-jump-to-latest-seat").Absolute().Left(0).Right(design.Sp(8)).Bottom(design.Sp(3)).
+		Justify(ui.End).PassThrough().Children(func() {
 		btn := coss.Button(c, "", coss.ButtonOptions{
 			Variant: coss.ButtonOutline,
 			Size:    coss.ButtonIconSM,

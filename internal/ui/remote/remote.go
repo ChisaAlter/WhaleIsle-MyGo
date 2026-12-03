@@ -68,8 +68,8 @@ func View(c *ui.Context, m Model) {
 		})
 		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(border)
 
-		ui.Scroll(c).Grow(1).MinHeight(0).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Children(func() {
-			ui.Column(c).Gap(design.Sp(2.5)).Children(func() {
+		ui.Scroll(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Children(func() {
 				viewConnectionSecurityCard(c, m, border)
 				if m.MachineEditor != nil {
 					ensureToolsLoaded(c, m)
@@ -84,8 +84,8 @@ func View(c *ui.Context, m Model) {
 				viewDirectory(c, m)
 				viewSessionFiles(c, m)
 
-				chrome.FrostSurface(ui.Column(c).Border(1, border).Padding(design.Sp(2.5), design.Sp(3), design.Sp(2.5), design.Sp(3)).Gap(design.Sp(2)), colors, m.SystemDark, field, design.RadiusMD).Children(func() {
-					ui.Row(c).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
+				chrome.FrostSurface(ui.Column(c).FillWidth().MinWidth(0).Border(1, border).Padding(design.Sp(2.5), design.Sp(3), design.Sp(2.5), design.Sp(3)).Gap(design.Sp(2)), colors, m.SystemDark, field, design.RadiusMD).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, i18n.T(i18n.KeyRemoteWorkspaceToggle)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Width(160)
 						workspaceStatus, workspaceColor := onOff(m.RemoteWorkspaceEnabled), fg
 						if m.WorkspaceToggleError != "" {

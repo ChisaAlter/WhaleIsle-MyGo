@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/pluginmanager"
 	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
@@ -349,7 +350,7 @@ func (s *Service) List(ctx context.Context, force bool, locale string) (Catalog,
 	if ctx.Err() != nil {
 		return Catalog{}, ctx.Err()
 	}
-	warning := "Catalog refresh failed: " + e.Error()
+	warning := "Catalog refresh failed: " + errcopy.Sentence(e)
 	if len(raw) > 0 {
 		return s.remember(raw, at, locale, "cache", warning+". Using the last available catalog; it may be stale.")
 	}

@@ -535,7 +535,7 @@ func discoveryView(c *ui.Context, p *page) {
 	// A catalog that has never been fetched is loading, not empty: printing the
 	// count and the two source fields from a zero value reads as "0 plugins from
 	// nowhere", which is a different statement from "we are still reading".
-	loaded := !d.Catalog.FetchedAt.IsZero()
+	loaded := !d.Catalog.FetchedAt.IsZero() || d.Catalog.Source != "" || len(d.Catalog.Items) > 0
 	if !loaded && d.Loading {
 		pagekit.Caption(c, marketText("正在加载插件目录…", "Loading the plugin catalog…"))
 		pagekit.SkeletonRows(c, 3, marketText("正在加载插件目录…", "Loading the plugin catalog…"))
@@ -645,7 +645,11 @@ func discoveryView(c *ui.Context, p *page) {
 		}
 	})
 	if loaded || d.Total > 0 {
-		pagekit.Caption(c, fmt.Sprintf(marketText(i18n.T(i18n.KeyW4MarketDPlugins), "%d plugins"), d.Total))
+		countText := fmt.Sprintf(marketText(i18n.T(i18n.KeyW4MarketDPlugins), "%d plugins"), d.Total)
+		if d.Total == 1 {
+			countText = marketText(fmt.Sprintf(i18n.T(i18n.KeyW4MarketDPlugins), 1), "1 plugin")
+		}
+		pagekit.Caption(c, countText)
 	}
 	catalogCards(c, p)
 	if len(d.Rows) < d.Total {

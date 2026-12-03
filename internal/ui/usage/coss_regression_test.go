@@ -197,7 +197,7 @@ func TestUsageKPIMemoInvalidatesOnTokensThemeLocaleAndStore(t *testing.T) {
 	s2 := usageFixtureWithTotal(t, 98765)
 	curStore = s2
 	tt.Frame()
-	if !tt.HasText("98765") {
+	if !tt.HasText("98,765") {
 		t.Fatalf("KPI Memo stayed stale after store swap: %v", tt.Texts())
 	}
 }
@@ -404,7 +404,7 @@ func TestUsageStandaloneAccountRecentAndActionError(t *testing.T) {
 	waitProjectCardSettled(t, s, tt)
 
 	joined := strings.Join(tt.Texts(), "\n")
-	for _, want := range []string{"credential-stored", "https://usage.example.com", "Recharge: CNY 12.50", "Build task", i18n.T(i18n.KeyUsageKillJob), "The operation did not finish"} {
+	for _, want := range []string{"Signed in", "https://usage.example.com", "Recharge: CNY 12.50", "Build task", i18n.T(i18n.KeyUsageKillJob), "The operation did not finish"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("standalone view missing %q in:\n%s", want, joined)
 		}

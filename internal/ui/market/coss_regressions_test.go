@@ -216,7 +216,7 @@ func TestMarketChangedInputsAndFiltersApplyImmediately(t *testing.T) {
 	tt.SetTime(clock)
 
 	// Category toggle via Changed().
-	if err := tt.Click("Tools 2"); err != nil {
+	if err := tt.Click("Tools 1"); err != nil {
 		t.Fatalf("click category toggle failed: %v", err)
 	}
 	if s.Discovery().Category != "tools" {

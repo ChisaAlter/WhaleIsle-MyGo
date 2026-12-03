@@ -236,6 +236,20 @@ func hoverNeedsFrame(rt *engine, from, to []uint64) bool {
 	return false
 }
 
+// hoverLeftNeedsFrame reports whether any live element from the current frame
+// stopped being under the pointer, so a layout shift clears stale hover or
+// cursor state without triggering extra build frames for newly mounted widgets.
+func hoverLeftNeedsFrame(rt *engine, from, to []uint64) bool {
+	for _, id := range from {
+		if !slices.Contains(to, id) {
+			if s := rt.states[id]; s != nil && s.seen == rt.frame && s.flags&(flagHover|flagTrackPointer) != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (rt *engine) pointerMove(x, y float32) {
 	if x != rt.pointerX || y != rt.pointerY || !rt.pointerIn {
 		rt.decorations.noteSplashPointer(x, y, rt.now())

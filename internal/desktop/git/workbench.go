@@ -51,7 +51,7 @@ func localDiffCommand(root, command string, args ...string) (string, error) {
 }
 
 func localDiffCommandContext(ctx context.Context, root, command string, args ...string) (string, error) {
-	out, err := runGitDiffCommandContext(ctx, root, 10*time.Second, combinedReadExecRunner, command, args...)
+	out, err := runGitDiffCommandContext(ctx, root, 10*time.Second, stdoutReadExecRunner, command, args...)
 	if err != nil {
 		return out, fmt.Errorf("git %s: %w: %s", command, err, out)
 	}
@@ -79,7 +79,7 @@ func changesRawContext(parent context.Context, root, prefix string) ([]Change, e
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	out, err := combinedReadExecRunner(ctx, root, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
+	out, err := stdoutReadExecRunner(ctx, root, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
 	if err != nil {
 		return nil, fmt.Errorf("git status: %w: %s", err, out)
 	}

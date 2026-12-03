@@ -3,6 +3,7 @@ package terminalruntime
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -45,6 +46,7 @@ func withVerifiedLibrarySpec(spec Spec, extraDirs []string, load func() error) e
 	prior, hadOverride := os.LookupEnv("MYGO_GHOSTTY_VT")
 	path, err := Resolve(spec, prior, dirs)
 	if err != nil {
+		log.Printf("[terminalruntime] resolve %s failed (target=%s override=%v dirs=%v): %v", spec.Name, spec.Target, prior != "", dirs, err)
 		return err
 	}
 	// Pin this verified path for load: even a removed file cannot fall through
@@ -62,5 +64,9 @@ func withVerifiedLibrarySpec(spec Spec, extraDirs []string, load func() error) e
 	if load == nil {
 		return nil
 	}
-	return load()
+	if err := load(); err != nil {
+		log.Printf("[terminalruntime] load %s failed (target=%s path=%q): %v", spec.Name, spec.Target, path, err)
+		return err
+	}
+	return nil
 }

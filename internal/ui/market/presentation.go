@@ -157,8 +157,8 @@ func catalogCards(c *ui.Context, p *page) {
 				ui.Row(c).FillWidth().Gap(design.Sp(2.5)).AlignItems(ui.Start).Children(func() {
 					marketIconTile(c, i)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
-						ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
-							pagekit.Strong(c, catalogTitle(i)).Grow(1).MinWidth(0).SingleLine().Tooltip(i.ID)
+						ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+							pagekit.Strong(c, catalogTitle(i)).MinWidth(0).MaxWidthPercent(100).SingleLine().Ellipsis("…").Tooltip(i.ID)
 							if badge := capabilityBadgeLabel(i.CapabilityKind, i.NativeCompatibilityLabel); badge != "" {
 								variant := coss.BadgeOutline
 								if i.CapabilityKind == desktopmarket.CapabilityWebUIOnly {
@@ -175,7 +175,10 @@ func catalogCards(c *ui.Context, p *page) {
 								shown, h := PluginImageHandle(c, "https://github.com/"+url.PathEscape(i.Owner)+".png?size=96", design.Sp(4), design.Sp(4), m.Media)
 								if !shown {
 									p.watch.Track(h)
-									pagekit.Caption(c, strings.ToUpper(string([]rune(i.Owner)[0]))).Width(design.Sp(4)).Height(design.Sp(4))
+									ui.Box(c).Size(design.Sp(4.5), design.Sp(4.5)).Radius(design.RadiusFull).Background(t.Muted).
+										AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+										pagekit.Caption(c, strings.ToUpper(string([]rune(i.Owner)[0])))
+									})
 								}
 							}
 							pagekit.Caption(c, i.Owner)

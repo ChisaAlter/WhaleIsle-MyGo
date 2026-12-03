@@ -675,6 +675,9 @@ func (rt *engine) buildMenuOverlay(c *context) {
 	coreOverlay(c, func() {
 		back := coreBox(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		back.flags |= flagClickable
+		if p.closeOnPointerLeave {
+			back.flags |= flagTrackPointer
+		}
 		if back.Clicked() {
 			rt.menu.overlay, rt.menu.focused, rt.menu.submenu = nil, false, -1
 			rt.requestFrame()

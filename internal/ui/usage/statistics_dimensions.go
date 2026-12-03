@@ -16,16 +16,42 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
+func formatGroupedInt(value float64) string {
+	raw := fmt.Sprintf("%.0f", value)
+	neg := ""
+	if strings.HasPrefix(raw, "-") {
+		neg, raw = "-", raw[1:]
+	}
+	if len(raw) <= 3 {
+		return neg + raw
+	}
+	var b strings.Builder
+	lead := len(raw) % 3
+	if lead == 0 {
+		lead = 3
+	}
+	b.WriteString(neg)
+	b.WriteString(raw[:lead])
+	for i := lead; i < len(raw); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(raw[i : i+3])
+	}
+	return b.String()
+}
+
 func totalsText(t usagestore.Totals) string {
-	return fmt.Sprintf(usageText("输入 %.0f · 输出 %.0f · 缓存读取 %.0f · 缓存写入 %.0f", "Input %.0f · Output %.0f · Cache read %.0f · Cache write %.0f"), t.Input, t.Output, t.CacheRead, t.CacheWrite)
+	return fmt.Sprintf(usageText("输入 %s · 输出 %s · 缓存读取 %s · 缓存写入 %s", "Input %s · Output %s · Cache read %s · Cache write %s"),
+		formatGroupedInt(t.Input), formatGroupedInt(t.Output), formatGroupedInt(t.CacheRead), formatGroupedInt(t.CacheWrite))
 }
 
 func phaseTotalsText(c *usagestore.PhaseBuckets) string {
 	if c == nil || c.Peak == nil || c.OffPeak == nil {
 		return ""
 	}
-	peak := fmt.Sprintf(usageText("高峰 命中 %.0f · 未命中 %.0f · 输出 %.0f", "Peak hit %.0f · miss %.0f · output %.0f"), c.Peak.CacheRead, c.Peak.Input+c.Peak.CacheWrite, c.Peak.Output)
-	idle := fmt.Sprintf(usageText("空闲 命中 %.0f · 未命中 %.0f · 输出 %.0f", "Off-peak hit %.0f · miss %.0f · output %.0f"), c.OffPeak.CacheRead, c.OffPeak.Input+c.OffPeak.CacheWrite, c.OffPeak.Output)
+	peak := fmt.Sprintf(usageText("高峰 命中 %s · 未命中 %s · 输出 %s", "Peak hit %s · miss %s · output %s"),
+		formatGroupedInt(c.Peak.CacheRead), formatGroupedInt(c.Peak.Input+c.Peak.CacheWrite), formatGroupedInt(c.Peak.Output))
+	idle := fmt.Sprintf(usageText("空闲 命中 %s · 未命中 %s · 输出 %s", "Off-peak hit %s · miss %s · output %s"),
+		formatGroupedInt(c.OffPeak.CacheRead), formatGroupedInt(c.OffPeak.Input+c.OffPeak.CacheWrite), formatGroupedInt(c.OffPeak.Output))
 	return peak + "\n" + idle
 }
 
@@ -63,13 +89,13 @@ func dayModels(day usagestore.DayUsage, providers map[string]string) []usagestor
 
 func dayTip(day usagestore.DayUsage, providers map[string]string, settings usagestore.BillingSettings) string {
 	rows := dayModels(day, providers)
-	lines := []string{fmt.Sprintf("%s UTC · %.0f tokens", day.Date, day.Total), usageCostText(rows, settings)}
+	lines := []string{fmt.Sprintf("%s UTC · %s tokens", day.Date, formatGroupedInt(day.Total)), usageCostText(rows, settings)}
 	for _, row := range rows {
 		detail := totalsText(row.Totals)
 		if phases := phaseTotalsText(row.Cost); phases != "" {
 			detail += "\n" + phases
 		}
-		lines = append(lines, fmt.Sprintf("%s · %s · %.0f\n%s\n%s", row.Provider, row.Model, row.Total, detail, usageCostText([]usagestore.ModelUsage{row}, settings)))
+		lines = append(lines, fmt.Sprintf("%s · %s · %s\n%s\n%s", row.Provider, row.Model, formatGroupedInt(row.Total), detail, usageCostText([]usagestore.ModelUsage{row}, settings)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -155,8 +181,8 @@ func calendarUsageView(c *ui.Context, m Model, st usagestore.StatsView, provider
 			active++
 		}
 	}
-	summary := fmt.Sprintf(usageText("%.0f tokens · %d 天有用量，共 %d 天 · %s", "%.0f tokens · %d active of %d days · %s"),
-		selected.Totals.Total, active, len(selected.Days), usageCostText(selected.Models, settings))
+	summary := fmt.Sprintf(usageText("%s tokens · %d 天有用量，共 %d 天 · %s", "%s tokens · %d active of %d days · %s"),
+		formatGroupedInt(selected.Totals.Total), active, len(selected.Days), usageCostText(selected.Models, settings))
 	var clearAction func()
 	if st.Range.Active() {
 		clearAction = func() {
@@ -382,13 +408,13 @@ func stackedUsageView(c *ui.Context, days []usagestore.DayUsage, models []usages
 func modelShareView(c *ui.Context, models []usagestore.ModelUsage, total float64, settings usagestore.BillingSettings) {
 	t := design.For(c)
 	slices := modelSlices(t, models)
-	tip := fmt.Sprintf("%.0f tokens", total)
+	tip := fmt.Sprintf("%s tokens", formatGroupedInt(total))
 	for _, s := range slices {
 		percent := 0.0
 		if total > 0 {
 			percent = s.value / total * 100
 		}
-		tip += fmt.Sprintf("\n%s · %.1f%% · %.0f tokens · %s", s.name, percent, s.value, usageHitRate(s.buckets))
+		tip += fmt.Sprintf("\n%s · %.1f%% · %s tokens · %s", s.name, percent, formatGroupedInt(s.value), usageHitRate(s.buckets))
 	}
 	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 		ui.Box(c).Width(180).Height(180).Tooltip(tip).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -421,7 +447,7 @@ func modelShareView(c *ui.Context, models []usagestore.ModelUsage, total float64
 				p.FillPath(&path, s.color)
 				angle += sweep
 			}
-			usagePlotText(p, fmt.Sprintf("%.0f", total), ui.Rect{X: r.X + 25, Y: r.Y + 68, W: 130, H: 25}, theme.InterfaceSize(18), t.Foreground, ui.Center)
+			usagePlotText(p, formatCompactTokens(total), ui.Rect{X: r.X + 25, Y: r.Y + 68, W: 130, H: 25}, theme.InterfaceSize(18), t.Foreground, ui.Center)
 			usagePlotText(p, usageText("总 Tokens", "Total tokens"), ui.Rect{X: r.X + 25, Y: r.Y + 94, W: 130, H: 18}, theme.InterfaceSize(11), t.MutedForeground, ui.Center)
 		})
 		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
@@ -432,7 +458,7 @@ func modelShareView(c *ui.Context, models []usagestore.ModelUsage, total float64
 				}
 				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(8, 8).Radius(design.RadiusXS).Background(s.color).Shrink(0)
-					pagekit.Caption(c, fmt.Sprintf("%s · %.1f%% · %.0f tokens · %s", s.name, percent, s.value, usageHitRate(s.buckets))).Grow(1).MinWidth(0)
+					pagekit.Caption(c, fmt.Sprintf("%s · %.1f%% · %s tokens · %s", s.name, percent, formatGroupedInt(s.value), usageHitRate(s.buckets))).Grow(1).MinWidth(0)
 				})
 			}
 		})
@@ -444,7 +470,7 @@ func modelShareView(c *ui.Context, models []usagestore.ModelUsage, total float64
 						percent = row.Total / total * 100
 					}
 					ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
-						pagekit.Body(c, fmt.Sprintf("%s · %s · %.1f%% · %.0f tokens", row.Provider, row.Model, percent, row.Total)).FillWidth()
+						pagekit.Body(c, fmt.Sprintf("%s · %s · %.1f%% · %s tokens", row.Provider, row.Model, percent, formatGroupedInt(row.Total))).FillWidth()
 						detail := totalsText(row.Totals)
 						if phases := phaseTotalsText(row.Cost); phases != "" {
 							detail += "\n" + phases
@@ -534,11 +560,11 @@ func usageKPIView(c *ui.Context, m Model, o *usagestore.Overview, models []usage
 		costDetail = fmt.Sprintf(usageText("峰段 ¥%.2f · 谷段 ¥%.2f", "Peak ¥%.2f · Off-peak ¥%.2f"), peakSum/100, idleSum/100)
 	}
 	metrics := []struct{ label, value, detail string }{
-		{usageText("总 Tokens", "Total tokens"), fmt.Sprintf("%.0f", tot.Total), fmt.Sprintf(usageText("输入 %.0f · 输出 %.0f · 缓存读取 %.0f", "Input %.0f · Output %.0f · Cache read %.0f"), input, tot.Output, tot.CacheRead)},
+		{usageText("总 Tokens", "Total tokens"), formatGroupedInt(tot.Total), fmt.Sprintf(usageText("输入 %s · 输出 %s · 缓存读取 %s", "Input %s · Output %s · Cache read %s"), formatGroupedInt(input), formatGroupedInt(tot.Output), formatGroupedInt(tot.CacheRead))},
 		{usageText("估算费用", "Estimated cost"), costValue, costDetail},
-		{usageText("会话", "Sessions"), fmt.Sprint(o.AllTime.SessionCount), fmt.Sprintf(usageText("主会话 %d · 子代理 %d", "Main %d · Subagent %d"), o.Coverage.UsageSessionsMain, o.Coverage.UsageSessionsSubagent)},
+		{usageText("会话", "Sessions"), formatGroupedInt(float64(o.AllTime.SessionCount)), fmt.Sprintf(usageText("主会话 %s · 子代理 %s", "Main %s · Subagent %s"), formatGroupedInt(float64(o.Coverage.UsageSessionsMain)), formatGroupedInt(float64(o.Coverage.UsageSessionsSubagent)))},
 		{usageText("最常用模型", "Top model"), topName, topDetail},
-		{usageText("缓存命中率", "Cache hit rate"), rate, fmt.Sprintf(usageText("缓存读取 %.0f · 缓存写入 %.0f", "Cache read %.0f · Cache write %.0f"), tot.CacheRead, tot.CacheWrite)},
+		{usageText("缓存命中率", "Cache hit rate"), rate, fmt.Sprintf(usageText("缓存读取 %s · 缓存写入 %s", "Cache read %s · Cache write %s"), formatGroupedInt(tot.CacheRead), formatGroupedInt(tot.CacheWrite))},
 	}
 	grid := ui.Grid(c.Key("usage-kpis")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	width := grid.Bounds().W

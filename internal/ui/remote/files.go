@@ -33,7 +33,7 @@ func viewSessionFiles(c *ui.Context, m Model) {
 			ui.Text(c, label("先选择会话。", "Select a session first."))
 			return
 		}
-		if !s.Loaded && !s.Busy && s.Error == nil {
+		if !s.Loaded && !s.Busy && s.Error == nil && m.HarnessReady && m.RemoteWorkspaceEnabled && s.Bound {
 			m.Files.Browse("")
 		}
 		fileWorkspaceBody(c, m)
@@ -59,7 +59,7 @@ func fileResourceView(c *ui.Context, m Model, s remotestore.FileSnapshot) {
 		return
 	}
 	ui.Text(c, s.FilePath).FontSize(fonttheme.InterfaceSize(12)).Selectable()
-	if s.Error != nil {
+	if s.Error != nil && (s.TreeError == nil || s.Error.SentenceText() != s.TreeError.SentenceText()) {
 		ui.Text(c, s.Error.SentenceText()).FillWidth().Selectable()
 	}
 	widgets.AckLine(c, "files:65", s.Notice)

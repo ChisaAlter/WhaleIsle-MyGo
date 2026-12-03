@@ -163,7 +163,7 @@ func accountSection(c *ui.Context, m Model, snap usagestore.ViewState) {
 				if snap.AccountStatus == "" && !snap.Loading {
 					pagekit.Muted(c, i18n.T(i18n.KeyUsageNoData)).FillWidth()
 				} else {
-					pagekit.Body(c, snap.AccountStatus).FillWidth()
+					pagekit.Body(c, accountStatusText(snap.AccountStatus)).FillWidth()
 				}
 				if snap.UsageURL != "" {
 					pagekit.Caption(c, i18n.T(i18n.KeyUsageWebLink)+": "+snap.UsageURL).FillWidth()
@@ -272,4 +272,15 @@ func usageUpdatedLabel(at int64) string {
 		at /= 1000
 	}
 	return fmt.Sprintf(i18n.T(settingsPass4UsageUpdated), time.Unix(at, 0).UTC().Format("15:04"))
+}
+
+func accountStatusText(status string) string {
+	switch strings.TrimSpace(status) {
+	case "signed-out":
+		return usageText("未登录", "Signed out")
+	case "credential-stored", "signed-in":
+		return usageText("已登录", "Signed in")
+	default:
+		return status
+	}
 }

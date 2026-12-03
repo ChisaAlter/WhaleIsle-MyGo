@@ -48,6 +48,7 @@ type WorkspacePane struct {
 	remoteFilesRendered                bool
 	paneWidth, stripWidth, tabRunWidth float32
 	tabDragging                        bool
+	tabRevealedActive                  bool
 	paneBoxFocused                     bool
 	terminalClose                      func() *hostterminal.OccurrenceClose
 	terminalCloseRequest               *hostterminal.OccurrenceClose

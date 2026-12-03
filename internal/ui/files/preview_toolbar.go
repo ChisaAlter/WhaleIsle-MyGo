@@ -574,6 +574,7 @@ func previewViewerChoices(menu *ui.Menu, m Model, tab *FileTab) {
 	}
 	editing := m.Editing != nil && *m.Editing
 	if menu.Item(label("原生预览", "Native preview")).Checked(tab.document.choice == 1).Disabled(editing).Chosen() {
+		tab.closeDocumentSurface()
 		tab.document.choice = 1
 	}
 	if menu.Item(label("文档预览器", "Document viewer")).Checked(tab.document.choice == 2).Disabled(editing).Chosen() {
@@ -593,4 +594,9 @@ func previewViewerChoices(menu *ui.Menu, m Model, tab *FileTab) {
 		tab.document.choice = 0
 	}
 	tab.document.enabled = tabDocumentSurfaceEnabled(tab)
+	if !tab.document.enabled && tab.document.surface != nil {
+		choice := tab.document.choice
+		tab.closeDocumentSurface()
+		tab.document.choice = choice
+	}
 }

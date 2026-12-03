@@ -70,3 +70,22 @@ func TestArchiveUndoRestoreOnce(t *testing.T) {
 		t.Fatal("undo not exactly one real restore", restores.Load(), s.Snapshot().LastAction)
 	}
 }
+
+func TestSelectEmptySessionClearsDurableCaches(t *testing.T) {
+	s := New()
+	s.mu.Lock()
+	s.selectedID = "active-1"
+	s.messages = []Message{{ID: "m1", Body: "stale"}}
+	s.durableCacheValid = true
+	s.durableHasEdits = true
+	s.msgProjCache = []Message{{ID: "m1", Body: "stale"}}
+	s.selectSessionLocked("")
+	valid := s.durableCacheValid
+	edits := s.durableHasEdits
+	proj := s.msgProjCache
+	msgs := len(s.messages)
+	s.mu.Unlock()
+	if valid || edits || proj != nil || msgs != 0 {
+		t.Fatalf("selectSessionLocked(\"\") retained stale cache/messages: valid=%v edits=%v proj=%v msgs=%d", valid, edits, proj != nil, msgs)
+	}
+}
