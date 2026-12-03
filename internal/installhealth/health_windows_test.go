@@ -214,7 +214,8 @@ func TestCheckAccepts83ShortPathAndRejectsJunction(t *testing.T) {
 		if err := os.MkdirAll(longDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		in, err := windows.UTF16PtrFromString(longDir)
+		wantLong := mustLongPathName(t, longDir)
+		in, err := windows.UTF16PtrFromString(wantLong)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +225,7 @@ func TestCheckAccepts83ShortPathAndRejectsJunction(t *testing.T) {
 			t.Fatal(err)
 		}
 		shortDir := windows.UTF16ToString(buf[:n])
-		if strings.EqualFold(shortDir, longDir) {
+		if strings.EqualFold(shortDir, wantLong) {
 			t.Skip("NTFS 8.3 short names disabled on test volume")
 		}
 		shortReport := filepath.Join(parent, "short-report.json")
@@ -243,8 +244,30 @@ func TestCheckAccepts83ShortPathAndRejectsJunction(t *testing.T) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.EqualFold(r.Installation, longDir) {
-			t.Fatalf("report installation = %q, want canonical %q", r.Installation, longDir)
+		if !strings.EqualFold(r.Installation, wantLong) {
+			t.Fatalf("report installation = %q, want canonical %q", r.Installation, wantLong)
 		}
 	})
+}
+
+func mustLongPathName(t *testing.T, path string) string {
+	t.Helper()
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, 260)
+	for {
+		n, err := windows.GetLongPathName(ptr, &buf[0], uint32(len(buf)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			t.Fatalf("GetLongPathName(%q) returned 0", path)
+		}
+		if n <= uint32(len(buf)) {
+			return windows.UTF16ToString(buf[:n])
+		}
+		buf = make([]uint16, n)
+	}
 }

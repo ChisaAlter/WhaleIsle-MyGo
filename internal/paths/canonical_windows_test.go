@@ -51,7 +51,8 @@ func TestCanonicalLongPathAndUnlinkedChecks(t *testing.T) {
 	if err := os.MkdirAll(longDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ptr, err := windows.UTF16PtrFromString(longDir)
+	wantLong := mustLongPathName(t, longDir)
+	ptr, err := windows.UTF16PtrFromString(wantLong)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,15 +62,15 @@ func TestCanonicalLongPathAndUnlinkedChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	shortDir := windows.UTF16ToString(buf[:n])
-	if strings.EqualFold(shortDir, longDir) {
+	if strings.EqualFold(shortDir, wantLong) {
 		t.Skip("NTFS 8.3 short names disabled on test volume")
 	}
 
-	if got := CanonicalLongPath(`\\?\` + shortDir); !strings.EqualFold(got, longDir) {
-		t.Fatalf("CanonicalLongPath(%q) = %q, want %q", shortDir, got, longDir)
+	if got := CanonicalLongPath(`\\?\` + shortDir); !strings.EqualFold(got, wantLong) {
+		t.Fatalf("CanonicalLongPath(%q) = %q, want %q", shortDir, got, wantLong)
 	}
 	missingTailShort := filepath.Join(shortDir, "missing-child", "Uninstall.exe")
-	missingTailLong := filepath.Join(longDir, "missing-child", "Uninstall.exe")
+	missingTailLong := filepath.Join(wantLong, "missing-child", "Uninstall.exe")
 	if got := CanonicalLongPath(missingTailShort); !strings.EqualFold(got, missingTailLong) {
 		t.Fatalf("CanonicalLongPath with missing tail = %q, want %q", got, missingTailLong)
 	}
@@ -77,7 +78,29 @@ func TestCanonicalLongPathAndUnlinkedChecks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CanonicalUnlinkedDir(%q) failed: %v", shortDir, err)
 	}
-	if !strings.EqualFold(unlinked, longDir) {
-		t.Fatalf("CanonicalUnlinkedDir(%q) = %q, want %q", shortDir, unlinked, longDir)
+	if !strings.EqualFold(unlinked, wantLong) {
+		t.Fatalf("CanonicalUnlinkedDir(%q) = %q, want %q", shortDir, unlinked, wantLong)
+	}
+}
+
+func mustLongPathName(t *testing.T, path string) string {
+	t.Helper()
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, 260)
+	for {
+		n, err := windows.GetLongPathName(ptr, &buf[0], uint32(len(buf)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			t.Fatalf("GetLongPathName(%q) returned 0", path)
+		}
+		if n <= uint32(len(buf)) {
+			return windows.UTF16ToString(buf[:n])
+		}
+		buf = make([]uint16, n)
 	}
 }

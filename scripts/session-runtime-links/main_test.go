@@ -390,8 +390,12 @@ func TestVerifyHashesEachManagedFileOnce(t *testing.T) {
 	if err := operate("restore", root); err != nil {
 		t.Fatal(err)
 	}
+	resolvedRoot, err := resolveDirectoryLink(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int64
-	if err := preflightWithDigest(root, g, true, true, false, func(filename string) (string, error) {
+	if err := preflightWithDigest(resolvedRoot, g, true, true, false, func(filename string) (string, error) {
 		calls.Add(1)
 		return digest(filename)
 	}); err != nil {

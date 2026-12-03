@@ -44,12 +44,13 @@ func TestNativeUninstallHandles83ShortPathAndRejectsJunction(t *testing.T) {
 	if err := os.MkdirAll(longRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	wantLong := mustLongPathName(t, longRoot)
 	for _, name := range []string{"whaleisle.exe", "Uninstall.exe"} {
 		if err := os.WriteFile(filepath.Join(longRoot, name), []byte("stub"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	in, err := windows.UTF16PtrFromString(longRoot)
+	in, err := windows.UTF16PtrFromString(wantLong)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestNativeUninstallHandles83ShortPathAndRejectsJunction(t *testing.T) {
 		t.Fatal(err)
 	}
 	shortRoot := windows.UTF16ToString(buf[:n])
-	if strings.EqualFold(shortRoot, longRoot) {
+	if strings.EqualFold(shortRoot, wantLong) {
 		t.Skip("NTFS 8.3 short names disabled on test volume")
 	}
 	plan, err := Resolve(
@@ -69,10 +70,32 @@ func TestNativeUninstallHandles83ShortPathAndRejectsJunction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve rejected 8.3 registry path: %v", err)
 	}
-	if !strings.EqualFold(plan.InstallLocation(), longRoot) {
-		t.Fatalf("InstallLocation = %q, want canonical %q", plan.InstallLocation(), longRoot)
+	if !strings.EqualFold(plan.InstallLocation(), wantLong) {
+		t.Fatalf("InstallLocation = %q, want canonical %q", plan.InstallLocation(), wantLong)
 	}
 	if err := plan.Validate(); err != nil {
 		t.Fatalf("Validate rejected canonical 8.3 plan: %v", err)
+	}
+}
+
+func mustLongPathName(t *testing.T, path string) string {
+	t.Helper()
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, 260)
+	for {
+		n, err := windows.GetLongPathName(ptr, &buf[0], uint32(len(buf)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			t.Fatalf("GetLongPathName(%q) returned 0", path)
+		}
+		if n <= uint32(len(buf)) {
+			return windows.UTF16ToString(buf[:n])
+		}
+		buf = make([]uint16, n)
 	}
 }
