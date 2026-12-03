@@ -15,9 +15,11 @@ import (
 
 	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/config"
+	"whaleisle/internal/harness"
 	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/diffsurface"
 	"whaleisle/internal/ui/files"
+	"whaleisle/internal/ui/frame"
 	"whaleisle/internal/ui/settings"
 )
 
@@ -459,5 +461,83 @@ func TestDeferredBootWindowGatingDoesNotAffectNormalState(t *testing.T) {
 	s.mu.Unlock()
 	if deferred {
 		t.Fatal("completeBootWindowAttach did not clear bootWindowDeferred")
+	}
+
+	// Early boot exit paths (declined auto-start or pending import recovery)
+	// before state.win is assigned have sup == nil and sessions == nil, yet
+	// must still request a window catch-up update on attach.
+	for _, tc := range []struct {
+		name string
+		prep func(*mainState)
+		want bool
+	}{
+		{name: "idle_no_boot", prep: func(*mainState) {}, want: false},
+		{name: "cold_start_skipped", prep: func(st *mainState) { st.coldStartSkipped = true }, want: true},
+		{name: "import_recovery_pending", prep: func(st *mainState) { st.importRecoveryPending = true }, want: true},
+		{name: "boot_starting", prep: func(st *mainState) { st.bootStatus.State = harness.Starting }, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var st mainState
+			st.mu.Lock()
+			st.bootWindowDeferred = true
+			tc.prep(&st)
+			got := st.shouldSyncOnBootWindowAttachLocked()
+			st.mu.Unlock()
+			if got != tc.want {
+				t.Fatalf("%s: shouldSyncOnBootWindowAttachLocked = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostTerminalVisibleCoversDockedSplitAndFloatingPanes(t *testing.T) {
+	var s mainState
+	if s.hostTerminalVisible() {
+		t.Fatal("zero state should not report host terminal visible")
+	}
+
+	// Split dock where active rightPaneTab is "files", but the second split
+	// group displays a docked host-terminal leaf.
+	split := &frame.WorkspacePanes{
+		Root: &frame.WorkspacePane{
+			ID:    "split-1",
+			Axis:  "horizontal",
+			First: &frame.WorkspacePane{ID: "p1", Kind: "files"},
+			Second: &frame.WorkspacePane{
+				ID:   "p2",
+				Kind: "host-terminal",
+			},
+		},
+	}
+	s.syncHostTerminalVisible(split, true, "files")
+	if !s.hostTerminalVisible() {
+		t.Fatal("split docked host-terminal leaf must keep hostTerminalVisible=true")
+	}
+	s.syncHostTerminalVisible(split, false, "files")
+	if s.hostTerminalVisible() {
+		t.Fatal("closed right dock without floating terminal should report false")
+	}
+
+	// Non-minimized floating terminal stays visible even when right dock is closed
+	// and when another tab is docked in front.
+	floating := &frame.WorkspacePanes{
+		Root: &frame.WorkspacePane{
+			ID:   "p1",
+			Kind: "files",
+			DockTabs: []*frame.WorkspacePane{
+				{ID: "term-float", Kind: "host-terminal", Float: &frame.WorkspaceFloat{Minimized: false}},
+			},
+		},
+	}
+	s.syncHostTerminalVisible(floating, false, "files")
+	if !s.hostTerminalVisible() {
+		t.Fatal("open floating host-terminal must keep hostTerminalVisible=true when dock is closed")
+	}
+
+	// Minimized floating terminal must pause host-terminal refreshes when dock has no visible terminal.
+	floating.Root.DockTabs[0].Float.Minimized = true
+	s.syncHostTerminalVisible(floating, true, "files")
+	if s.hostTerminalVisible() {
+		t.Fatal("minimized floating host-terminal should not report visible")
 	}
 }

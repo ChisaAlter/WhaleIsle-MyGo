@@ -115,6 +115,8 @@ type mainState struct {
 	closingOverlayActive        atomic.Bool
 	confirmAskActive            atomic.Bool
 	minimalOfferActive          atomic.Bool
+	hostTermVisible             atomic.Bool
+	hostTermVisibleSynced       atomic.Bool
 	configWriterMu              sync.Mutex
 	configWriter                *asyncConfigWriter
 	settingsTabCacheOnce        sync.Once
@@ -1465,24 +1467,84 @@ func (s *mainState) currentBootWindow() (*mygo.Window, bool) {
 	return win, ready
 }
 
+func workspaceKindVisible(w *frame.WorkspacePanes, rightPaneOpen bool, rightPaneTab, kind string) bool {
+	if w == nil || w.Root == nil {
+		return rightPaneOpen && rightPaneTab == kind
+	}
+	return workspaceNodeKindVisible(w.Root, rightPaneOpen, kind)
+}
+
+func workspaceNodeKindVisible(n *frame.WorkspacePane, rightPaneOpen bool, kind string) bool {
+	if n == nil {
+		return false
+	}
+	if n.First != nil {
+		return workspaceNodeKindVisible(n.First, rightPaneOpen, kind) || workspaceNodeKindVisible(n.Second, rightPaneOpen, kind)
+	}
+	dockedChecked := false
+	for i := -1; i < len(n.DockTabs); i++ {
+		tab := n
+		if i >= 0 {
+			tab = n.DockTabs[i]
+		}
+		if tab == nil {
+			continue
+		}
+		if tab.Float != nil {
+			if !tab.Float.Minimized && tab.Kind == kind {
+				return true
+			}
+			continue
+		}
+		if !dockedChecked {
+			dockedChecked = true
+			if rightPaneOpen && tab.Kind == kind {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *mainState) setHostTerminalVisible(visible bool) {
+	s.hostTermVisible.Store(visible)
+	s.hostTermVisibleSynced.Store(true)
+}
+
+func (s *mainState) syncHostTerminalVisible(w *frame.WorkspacePanes, rightPaneOpen bool, rightPaneTab string) {
+	s.setHostTerminalVisible(workspaceKindVisible(w, rightPaneOpen, rightPaneTab, "host-terminal"))
+}
+
 func (s *mainState) hostTerminalVisible() bool {
+	if s.hostTermVisibleSynced.Load() {
+		return s.hostTermVisible.Load()
+	}
 	s.mu.Lock()
 	visible := s.filesPaneOpen && s.rightPaneTab == "host-terminal"
 	s.mu.Unlock()
 	return visible
 }
 
+func (s *mainState) shouldSyncOnBootWindowAttachLocked() bool {
+	return s.sup != nil || s.bootStatus.State != harness.Stopped || s.coldStartSkipped || s.importRecoveryPending || s.sessions != nil
+}
+
 func (s *mainState) completeBootWindowAttach(win *mygo.Window) {
+	s.completeBootWindowAttachWith(win, func(fn func()) {
+		win.Update(fn)
+	})
+}
+
+func (s *mainState) completeBootWindowAttachWith(win *mygo.Window, update func(func())) {
 	s.mu.Lock()
 	s.bootWindowDeferred = false
-	st := s.bootStatus
-	booted := s.sup != nil || st.State != harness.Stopped
+	shouldSync := s.shouldSyncOnBootWindowAttachLocked()
 	sessions := s.sessions
 	s.mu.Unlock()
-	if win == nil || win.IsDestroyed() || (!booted && sessions == nil) {
+	if win == nil || win.IsDestroyed() || !shouldSync || update == nil {
 		return
 	}
-	win.Update(func() {
+	update(func() {
 		s.refreshPetTask()
 		s.refreshDesktopTray()
 		s.refreshStartupUpdateAttention(win)
@@ -2534,6 +2596,7 @@ func main() {
 			state.projectWindowHidden = true
 			state.mu.Unlock()
 			state.projectManager().SetWindowHidden(true)
+			state.setHostTerminalVisible(false)
 			state.hostTerminalUI.Observe(&state.hostTerminals, "", false)
 		})
 		win.OnShow(func() {
@@ -2544,6 +2607,7 @@ func main() {
 			win.Invalidate()
 		})
 		win.OnClosed(func() {
+			state.setHostTerminalVisible(false)
 			state.hostTerminals.Bind(nil, nil, false, nil)
 			state.hostTerminalUI.Observe(&state.hostTerminals, "", false)
 			state.mu.Lock()
@@ -3424,6 +3488,7 @@ func mainView(c *ui.Context) {
 	fileTabs.Bind(fileBindingID, workspaceRoot)
 	fileTabsPaused := sessions == nil || maintenanceOpen || usageOpen || imOpen || marketOpen || scheduleOpen || remoteOpen || webviewOpen || browserPreviewOpen || assistantOpen
 	if fileTabsPaused {
+		state.setHostTerminalVisible(false)
 		state.hostTerminalUI.Observe(&state.hostTerminals, "", false)
 		fileTabs.CancelPlanRead()
 		if sessions != nil {
@@ -6226,7 +6291,10 @@ func mainView(c *ui.Context) {
 					}
 					state.sessionSearch = sessionSearch
 					state.chatPaneTab = chatPaneTab
+					committedRightOpen := state.filesPaneOpen
+					committedRightTab := state.rightPaneTab
 					state.mu.Unlock()
+					state.syncHostTerminalVisible(layout.Workspace, committedRightOpen, committedRightTab)
 					frame.TraceConversationTabWriteback(previousChatPaneTab, chatPaneTab)
 					// Search and lazy trajectory gating synchronously notify the
 					// attached session store. Its refresh callback also takes
