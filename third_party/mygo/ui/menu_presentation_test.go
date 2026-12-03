@@ -345,6 +345,40 @@ func TestMenuPlainContextAnchorRetainsPointerLeaveSubscription(t *testing.T) {
 	if open || tt.rt.menu.overlay != nil {
 		t.Fatal("plain anchor leave retained the menu owner")
 	}
+
+	// Second phase: move 1px inside the anchor after opening so rt.hover
+	// transitions onto the full-screen menu backdrop (matching Linux/macOS and
+	// Windows after pointer movement) before leaving the anchor.
+	base2 := base.Add(time.Second)
+	tt.SetTime(base2)
+	if err := tt.RightClick("Plain anchor"); err != nil {
+		t.Fatal(err)
+	}
+	if !open {
+		t.Fatal("plain context anchor did not reopen")
+	}
+	tt.Frame()
+	anchor, ok := tt.Find("Plain anchor")
+	if !ok {
+		t.Fatal("plain anchor missing")
+	}
+	// Move inside the anchor above/left of the context panel corner so hover
+	// hits the backdrop rather than the menu panel.
+	tt.Move(anchor.X+2, anchor.Y+2)
+	tt.h.requested.Store(false)
+	tt.rt.pointerMove(370, 220)
+	if !tt.h.requested.Load() {
+		t.Fatal("leaving a plain context anchor via overlay backdrop did not request a frame")
+	}
+	tt.settle()
+	tt.SetTime(base2.Add(199 * time.Millisecond))
+	if !open {
+		t.Fatal("plain anchor backdrop leave closed before 200ms")
+	}
+	tt.SetTime(base2.Add(200 * time.Millisecond))
+	if open || tt.rt.menu.overlay != nil {
+		t.Fatal("plain anchor backdrop leave retained the menu owner")
+	}
 }
 
 func TestMenuShortcutLabelIsDisplayOnly(t *testing.T) {

@@ -290,6 +290,18 @@ func (e *node) textParams(width float32) text.Params {
 	return p
 }
 
+// textLayoutParams prepares text layout parameters for a box cw wide.
+// When leafWidths already measured the unconstrained width and cw fits it,
+// disable wrapping while keeping Width for Center/End alignment so trailing
+// whitespace trimming or engine rounding cannot spuriously wrap a fitting line.
+func (e *node) textLayoutParams(cw float32) text.Params {
+	p := e.textParams(max(cw, 1))
+	if e.leafOK && cw >= e.leaf[0] {
+		p.NoWrap = true
+	}
+	return p
+}
+
 // resolvedText merges the text styles of the element and its ancestors.
 func (e *node) resolvedText() textStyle {
 	var out textStyle
@@ -489,7 +501,7 @@ func heightAt(e *node, w, cbH float32) float32 {
 func contentHeight(e *node, cw float32) float32 {
 	switch e.kind {
 	case kindText:
-		return textSystem().Layout(e.textParams(max(cw, 1))).Height
+		return textSystem().Layout(e.textLayoutParams(cw)).Height
 	case kindImage, kindIcon:
 		if w, h := e.intrinsicSize(); w > 0 {
 			return cw * h / w
@@ -541,7 +553,7 @@ func layoutBox(e *node, w, h float32) {
 	case kindText:
 		// Lists may build paragraphs while laying out, after the view's pass.
 		e.prepareSelectable()
-		e.tl = textSystem().Layout(e.textParams(max(cw, 1)))
+		e.tl = textSystem().Layout(e.textLayoutParams(cw))
 		if ed := e.st.editor; ed != nil && e.flags&flagSelectable != 0 {
 			// Selectable text hit-tests and selects in what it shows.
 			ed.layout = e.tl

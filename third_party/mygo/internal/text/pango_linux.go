@@ -527,7 +527,7 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 		l.attrListUnref(attrs)
 	}
 	if width > 0 {
-		l.layoutSetWidth(layout, int32(min(float64(width)*pangoScale, math.MaxInt32)))
+		l.layoutSetWidth(layout, int32(min(math.Ceil(float64(width)*pangoScale), math.MaxInt32)))
 		switch {
 		case breakAll:
 			l.layoutSetWrap(layout, pangoWrapChar)
