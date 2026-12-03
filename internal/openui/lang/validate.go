@@ -384,7 +384,7 @@ func (c *vctx) validateObject(v Value, s *Object, component, path string) Value 
 	if out != nil {
 		return out
 	}
-	return obj
+	return v
 }
 
 func containsStr(list []string, s string) bool {
@@ -421,7 +421,7 @@ func (c *vctx) validateArray(v Value, s *Object, component, path string) Value {
 	if changed {
 		return out
 	}
-	return arr
+	return v
 }
 
 func (c *vctx) validateLeaf(v Value, s *Object, component, path string) bool {
@@ -792,7 +792,7 @@ func (c *vctx) validateCompiledObject(v Value, cs *compiledSchema, component str
 	if out != nil {
 		return out
 	}
-	return obj
+	return v
 }
 
 func (c *vctx) validateCompiledArray(v Value, cs *compiledSchema, component string) Value {
@@ -823,5 +823,5 @@ func (c *vctx) validateCompiledArray(v Value, cs *compiledSchema, component stri
 	if changed {
 		return out
 	}
-	return arr
+	return v
 }

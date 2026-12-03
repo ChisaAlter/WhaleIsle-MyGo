@@ -453,32 +453,43 @@ type buildScratch struct {
 	cacheExpr []Node
 	cacheVal  []Node
 	stateHint int
+	unresHint int
 }
 
 func (b *buildScratch) reset(n int) (visited, unreached []bool, cacheExpr, cacheVal []Node) {
 	if b == nil {
 		return make([]bool, n), make([]bool, n), make([]Node, n), make([]Node, n)
 	}
+	growCap := func(curCap int) int {
+		c := curCap * 2
+		if c < 32 {
+			c = 32
+		}
+		if c < n {
+			c = n
+		}
+		return c
+	}
 	if cap(b.visited) < n {
-		b.visited = make([]bool, n)
+		b.visited = make([]bool, n, growCap(cap(b.visited)))
 	} else {
 		b.visited = b.visited[:n]
 		clear(b.visited)
 	}
 	if cap(b.unreached) < n {
-		b.unreached = make([]bool, n)
+		b.unreached = make([]bool, n, growCap(cap(b.unreached)))
 	} else {
 		b.unreached = b.unreached[:n]
 		clear(b.unreached)
 	}
 	if cap(b.cacheExpr) < n {
-		b.cacheExpr = make([]Node, n)
+		b.cacheExpr = make([]Node, n, growCap(cap(b.cacheExpr)))
 	} else {
 		b.cacheExpr = b.cacheExpr[:n]
 		clear(b.cacheExpr)
 	}
 	if cap(b.cacheVal) < n {
-		b.cacheVal = make([]Node, n)
+		b.cacheVal = make([]Node, n, growCap(cap(b.cacheVal)))
 	} else {
 		b.cacheVal = b.cacheVal[:n]
 		clear(b.cacheVal)
@@ -503,13 +514,22 @@ func (p *parser) build(view stmtView, incomplete bool, count int, pref *partialR
 		unreached[i] = true
 	}
 	stateCap := 4
-	if sc != nil && sc.stateHint > stateCap {
-		stateCap = sc.stateHint
+	unresCap := 0
+	if sc != nil {
+		if sc.stateHint > stateCap {
+			stateCap = sc.stateHint
+		}
+		unresCap = sc.unresHint
+	}
+	var unresSlice []string
+	if unresCap > 0 {
+		unresSlice = make([]string, 0, unresCap)
 	}
 	c := &mctx{
 		vctx:         vctx{lib: lib, partial: incomplete, statement: entry},
 		view:         view,
 		visited:      visited,
+		unres:        unresSlice,
 		unreached:    unreached,
 		cacheExpr:    cacheExpr,
 		cacheVal:     cacheVal,
@@ -580,6 +600,7 @@ func (p *parser) build(view stmtView, incomplete bool, count int, pref *partialR
 	res.Fatal = res.Root == nil && res.RootExpr == nil
 	if sc != nil {
 		sc.stateHint = res.StateDefaults.Len()
+		sc.unresHint = len(c.unres)
 	}
 	return res
 }
@@ -662,18 +683,20 @@ func findTailStateRef(s string) string {
 // StreamParser parses a growing program text, reusing completed statements
 // (spec section 4). It is not safe for concurrent use.
 type StreamParser struct {
-	p            *parser
-	buf          string
-	cleaned      string
-	completedEnd int
-	completed    *stmtMap
-	count        int
-	calls        int
-	nodes        int
-	last         *ParseResult
-	matVal       [2]map[string]*matEntry
-	matExpr      [2]map[string]*matEntry
-	scratch      buildScratch
+	p             *parser
+	buf           string
+	cleaned       string
+	completedEnd  int
+	rawCheckedLen int
+	rawHasSpecial bool
+	completed     *stmtMap
+	count         int
+	calls         int
+	nodes         int
+	last          *ParseResult
+	matVal        [2]map[string]*matEntry
+	matExpr       [2]map[string]*matEntry
+	scratch       buildScratch
 }
 
 // NewStreamParser returns a streaming parser for lib.
@@ -703,6 +726,7 @@ func (s *StreamParser) matCaches(incomplete bool) (map[string]*matEntry, map[str
 // Reset discards all cached state.
 func (s *StreamParser) Reset() {
 	s.buf, s.cleaned, s.completedEnd, s.count, s.calls, s.nodes = "", "", 0, 0, 0, 0
+	s.rawCheckedLen, s.rawHasSpecial = 0, false
 	s.completed = newStmtMap()
 	s.clearMatCache()
 }
@@ -736,7 +760,23 @@ func (s *StreamParser) result(complete bool) (res *ParseResult) {
 	if len(s.buf) > s.p.limits.MaxProgramBytes {
 		return budgetResult(&budgetError{phase: "source", limit: s.p.limits.MaxProgramBytes})
 	}
-	next := Preprocess(s.buf)
+	if !s.rawHasSpecial && len(s.buf) >= s.rawCheckedLen {
+		scanFrom := s.rawCheckedLen - 2
+		if scanFrom < 0 {
+			scanFrom = 0
+		}
+		tail := s.buf[scanFrom:]
+		if strings.Contains(tail, "```") || strings.Contains(tail, "//") || strings.IndexByte(tail, '#') >= 0 {
+			s.rawHasSpecial = true
+		}
+		s.rawCheckedLen = len(s.buf)
+	}
+	var next string
+	if !s.rawHasSpecial {
+		next = trimJSSpace(s.buf)
+	} else {
+		next = Preprocess(s.buf)
+	}
 	if !strings.HasPrefix(next, s.cleaned[:s.completedEnd]) {
 		s.completedEnd, s.count, s.calls, s.nodes = 0, 0, 0, 0
 		s.completed = newStmtMap()
@@ -771,7 +811,7 @@ func (s *StreamParser) result(complete bool) (res *ParseResult) {
 		mv, me := s.matCaches(incomplete)
 		return s.p.finish(s.p.build(makeStmtView(s.completed, nil), incomplete, s.count, nil, mv, me, &s.scratch), complete)
 	}
-	var added []*Statement
+	added := make([]*Statement, 0, len(raws))
 	calls, nodes := s.calls, s.nodes
 	for _, r := range raws {
 		if s.completed.has(r.id) && incomplete {

@@ -21,6 +21,7 @@ type evalEnv struct {
 	vctx       vctx
 	argPool    [4]Object
 	argDepth   int
+	builtinBuf [4]Value
 }
 
 type scopeVar struct {
@@ -36,12 +37,6 @@ func (e *evalEnv) lookup(name string) (Value, bool) {
 		}
 	}
 	return nil, false
-}
-
-func (e *evalEnv) with(name string, v Value) *evalEnv {
-	c := *e
-	c.scope = &scopeVar{name: name, value: v, next: e.scope}
-	return &c
 }
 
 func (e *evalEnv) reportf(format string, args ...any) {
@@ -285,29 +280,29 @@ func (e *evalEnv) evalArgs(c *CallNode, params []*Param) *Object {
 
 func (e *evalEnv) evalCall(c *CallNode) Value {
 	if b := builtinFuncs[c.Name]; b != nil {
-		var buf [4]Value
-		var argv []Value
+		var tmp [4]Value
+		var n int
 		if c.HasMapped {
-			argv = buf[:len(b.params)]
+			n = len(b.params)
 			for _, a := range c.Mapped {
 				for i, pn := range b.params {
 					if a.Name == pn {
-						argv[i] = e.eval(a.Value)
+						tmp[i] = e.eval(a.Value)
 						break
 					}
 				}
 			}
 		} else {
-			n := len(b.params)
+			n = len(b.params)
 			if len(c.Args) < n {
 				n = len(c.Args)
 			}
-			argv = buf[:n]
 			for i := 0; i < n; i++ {
-				argv[i] = e.eval(c.Args[i])
+				tmp[i] = e.eval(c.Args[i])
 			}
 		}
-		return b.fn(argv)
+		copy(e.builtinBuf[:n], tmp[:n])
+		return b.fn(e.builtinBuf[:n])
 	}
 	if c.Name == "Each" {
 		return e.evalEach(c)
@@ -458,7 +453,7 @@ func (e *evalEnv) releaseArgObj(o *Object) {
 
 func missesRequired(args *Object, params []*Param) bool {
 	for _, p := range params {
-		if p.Required && args.Value(p.Name) == nil && !p.HasDefault {
+		if p.Required && !p.HasDefault && args.Value(p.Name) == nil {
 			return true
 		}
 	}
@@ -632,23 +627,29 @@ func (e *evalEnv) evalEach(c *CallNode) Value {
 	prev := e.scope
 	sv := scopeVar{name: name, next: prev}
 	e.scope = &sv
-	defer func() { e.scope = prev }()
 	for i, item := range arr {
 		sv.value = item
 		v := e.eval(tmpl)
 		if el, ok := v.(*Element); ok {
-			key := Value(float64(i))
+			var keyStr string
+			hasKey := false
 			if o, ok := item.(*Object); ok {
 				if id := o.Value("id"); id != nil {
-					key = id
+					keyStr = ToString(id)
+					hasKey = true
 				} else if k := o.Value("key"); k != nil {
-					key = k
+					keyStr = ToString(k)
+					hasKey = true
 				}
 			}
-			el.InstanceKey = name + ":" + ToString(key)
+			if !hasKey {
+				keyStr = itoa(i)
+			}
+			el.InstanceKey = name + ":" + keyStr
 		}
 		out[i] = v
 	}
+	e.scope = prev
 	return out
 }
 

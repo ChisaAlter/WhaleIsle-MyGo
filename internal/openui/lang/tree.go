@@ -12,6 +12,7 @@ type renderMemo struct {
 	form           string
 	out            *Element
 	stateDeps      []stateDep
+	depBuf         [2]stateDep
 	usesRef        bool
 	queryVer       uint64
 	errors         []Diagnostic
@@ -241,14 +242,18 @@ func (r *renderer) renderElement(el *Element, form string) *Element {
 				}
 			}
 		}
-	} else {
-		props := NewObject(el.Props.Len())
-		for i, key := range el.Props.Keys() {
-			val := el.Props.vals[i]
+	} else if el.Props != nil {
+		keys := el.Props.keys
+		vals := el.Props.vals
+		var props *Object
+		for i, key := range keys {
+			val := vals[i]
 			// Fast path: plain primitives and action plans cannot panic or bind.
 			switch val.(type) {
 			case nil, bool, float64, string, *ActionPlan:
-				props.appendOrdered(key, val)
+				if props != nil {
+					props.appendOrdered(key, val)
+				}
 				continue
 			}
 			var p *Param
@@ -260,15 +265,35 @@ func (r *renderer) renderElement(el *Element, form string) *Element {
 			v, err := r.safeProp(val, bindable, childForm)
 			if err != nil {
 				r.runtimeError(el, key, err.Error())
+				if props == nil {
+					props = NewObject(len(keys))
+					for j := 0; j < i; j++ {
+						props.appendOrdered(keys[j], vals[j])
+					}
+				}
 				continue
 			}
-			props.appendOrdered(key, v)
+			if props == nil && !sameValueOrNode(v, val) {
+				props = NewObject(len(keys))
+				for j := 0; j < i; j++ {
+					props.appendOrdered(keys[j], vals[j])
+				}
+			}
+			if props != nil {
+				props.appendOrdered(key, v)
+			}
 		}
-		out.Props = props
+		if props != nil {
+			out.Props = props
+		} else {
+			out.Props = el.Props
+		}
+	} else {
+		out.Props = NewObject(0)
 	}
 	r.curEl, r.curKey = prevEl, prevKey
 	if r.lib.Profile.RuntimeValidation && comp != nil {
-		r.validateRuntime(out, comp)
+		r.validateRuntime(out, comp, el.Props)
 	}
 	if r.lib.ValidateElement != nil {
 		if issues := r.lib.ValidateElement(out); len(issues) > 0 {
@@ -296,6 +321,7 @@ func (r *renderer) renderElement(el *Element, form string) *Element {
 			m := el.memo
 			if m == nil {
 				m = &renderMemo{}
+				m.stateDeps = m.depBuf[:0]
 				el.memo = m
 			}
 			m.owner = r.in
@@ -381,6 +407,7 @@ func (r *renderer) evalPlain(v Value) Value {
 }
 
 func (r *renderer) safeProp(v Value, bindable bool, form string) (out Value, err error) {
+	savedScope := r.env.scope
 	savedEvalDepth := r.env.budget.depth
 	savedRenderDepth := r.budget.depth
 	defer func() {
@@ -388,6 +415,7 @@ func (r *renderer) safeProp(v Value, bindable bool, form string) (out Value, err
 			if be, ok := rec.(*budgetError); ok {
 				panic(be)
 			}
+			r.env.scope = savedScope
 			r.env.budget.depth = savedEvalDepth
 			r.budget.depth = savedRenderDepth
 			err = fmt.Errorf("%v", rec)
@@ -419,15 +447,24 @@ func (r *renderer) evalProp(v Value, bindable bool, form string) Value {
 		case *Element:
 			return r.renderElement(x, form)
 		case []Value:
-			out := make([]Value, len(x))
+			var out []Value
 			for i, it := range x {
+				next := it
 				if el, ok := it.(*Element); ok {
-					out[i] = r.renderElement(el, form)
-				} else {
-					out[i] = it
+					next = r.renderElement(el, form)
+				}
+				if out == nil && !sameValueOrNode(next, it) {
+					out = make([]Value, len(x))
+					copy(out[:i], x[:i])
+				}
+				if out != nil {
+					out[i] = next
 				}
 			}
-			return out
+			if out != nil {
+				return out
+			}
+			return res
 		case *Binding:
 			if bindable {
 				return r.binding(x.Target, x.expr)
@@ -436,11 +473,21 @@ func (r *renderer) evalProp(v Value, bindable bool, form string) Value {
 		}
 		return res
 	case []Value:
-		out := make([]Value, len(t))
+		var out []Value
 		for i, x := range t {
-			out[i] = r.evalProp(x, bindable, form)
+			next := r.evalProp(x, bindable, form)
+			if out == nil && !sameValueOrNode(next, x) {
+				out = make([]Value, len(t))
+				copy(out[:i], t[:i])
+			}
+			if out != nil {
+				out[i] = next
+			}
 		}
-		return out
+		if out != nil {
+			return out
+		}
+		return v
 	case *Element:
 		return r.renderElement(t, form)
 	case *ActionPlan:
@@ -498,7 +545,7 @@ func schemaNullable(s *Object) bool {
 }
 
 // validateRuntime checks evaluated props (Whale render-time validation).
-func (r *renderer) validateRuntime(el *Element, comp *Component) {
+func (r *renderer) validateRuntime(el *Element, comp *Component, origProps *Object) {
 	c := &r.vctx
 	c.lib = r.lib
 	c.source = SourceRuntime
@@ -546,12 +593,18 @@ func (r *renderer) validateRuntime(el *Element, comp *Component) {
 		}
 		if isInvalid(m) {
 			g := resolveInvalid(p.Required, p.Default, p.HasDefault)
+			if el.Props == origProps {
+				el.Props = el.Props.Clone()
+			}
 			if isInvalid(g) || isOmit(g) {
 				el.Props.Delete(p.Name)
 			} else {
 				el.Props.Set(p.Name, g)
 			}
 		} else if !isBind && !isOmit(m) && !sameValueOrNode(m, h) {
+			if el.Props == origProps {
+				el.Props = el.Props.Clone()
+			}
 			el.Props.Set(p.Name, m)
 		}
 	}

@@ -22,7 +22,7 @@ import (
 type Value = any
 
 const (
-	smallObjCap  = 3
+	smallObjCap  = 6
 	mapThreshold = 16
 )
 
@@ -335,11 +335,6 @@ type Binding struct {
 }
 
 // ── Type tests and coercion (ECMA-262 semantics where the spec requires) ──
-
-func isPlainObject(v Value) bool {
-	_, ok := v.(*Object)
-	return ok
-}
 
 // isObjectLike reports values that behave as objects in expressions.
 func isObjectLike(v Value) bool {

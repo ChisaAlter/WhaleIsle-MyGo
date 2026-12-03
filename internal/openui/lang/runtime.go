@@ -66,9 +66,21 @@ type Instance struct {
 	queries  *queryManager
 	fields   map[string]map[string]*fieldReg
 	persist  *Object
-	errors   []Diagnostic
-	depLog   []string
-	depSeen  map[string]struct{}
+	errors      []Diagnostic
+	depLog      []string
+	depSeen     map[string]struct{}
+	renderState renderScratch
+}
+
+type renderScratch struct {
+	ready        bool
+	pcg          rand.PCG
+	rng          *rand.Rand
+	r            renderer
+	env          evalEnv
+	fenv         FuncEnv
+	renderBudget budget
+	evalBudget   budget
 }
 
 type fieldReg struct {
@@ -186,34 +198,55 @@ func (in *Instance) Render() (frame *Frame) {
 	}
 	frame.Errors = append(frame.Errors, in.errors...)
 	frame.Errors = append(frame.Errors, in.queries.errors()...)
-	rng := rand.New(rand.NewPCG(in.opts.Seed, 0))
-	r := &renderer{
-		in:       in,
-		store:    in.store,
-		lib:      in.lib,
-		budget:   &budget{phase: "render", maxCount: in.limits.MaxRenderNodes, maxDepth: in.limits.MaxDepth},
-		limits:   &in.limits,
-		useMemo:  len(in.errors) == 0,
-		queryVer: in.queries.version,
-		depLog:   in.depLog[:0],
-		depSeen:  in.depSeen,
+	rs := &in.renderState
+	if !rs.ready {
+		rs.rng = rand.New(&rs.pcg)
+		rs.r = renderer{
+			in:     in,
+			store:  in.store,
+			lib:    in.lib,
+			budget: &rs.renderBudget,
+			limits: &in.limits,
+		}
+		rs.fenv = FuncEnv{
+			Random:       func() float64 { rs.r.impure = true; return rs.rng.Float64() },
+			Now:          func() time.Time { rs.r.impure = true; return in.opts.Now() },
+			Location:     in.opts.Location,
+			Locale:       in.opts.Locale,
+			MaxListItems: in.limits.MaxListItems,
+		}
+		rs.env = evalEnv{
+			lib:        in.lib,
+			getState:   rs.r.getStateTracked,
+			resolveRef: rs.r.resolveRefTracked,
+			budget:     &rs.evalBudget,
+			fenv:       &rs.fenv,
+			limits:     &in.limits,
+			onImpure:   rs.r.markImpure,
+		}
+		rs.r.env = &rs.env
+		rs.ready = true
 	}
-	fenv := &FuncEnv{
-		Random:       func() float64 { r.impure = true; return rng.Float64() },
-		Now:          func() time.Time { r.impure = true; return in.opts.Now() },
-		Location:     in.opts.Location,
-		Locale:       in.opts.Locale,
-		MaxListItems: in.limits.MaxListItems,
-	}
-	r.env = &evalEnv{
-		lib:        in.lib,
-		getState:   r.getStateTracked,
-		resolveRef: r.resolveRefTracked,
-		budget:     &budget{phase: "evaluation", maxCount: in.limits.MaxEvalSteps, maxDepth: in.limits.MaxDepth},
-		fenv:       fenv,
-		limits:     &in.limits,
-		onImpure:   r.markImpure,
-	}
+	rs.pcg.Seed(in.opts.Seed, 0)
+	rs.renderBudget = budget{phase: "render", maxCount: in.limits.MaxRenderNodes, maxDepth: in.limits.MaxDepth}
+	rs.evalBudget = budget{phase: "evaluation", maxCount: in.limits.MaxEvalSteps, maxDepth: in.limits.MaxDepth}
+	r := &rs.r
+	r.errors = r.errors[:0]
+	r.elCount = 0
+	r.curEl = nil
+	r.curKey = ""
+	r.useMemo = len(in.errors) == 0
+	r.queryVer = in.queries.version
+	r.depLog = in.depLog[:0]
+	r.depSeen = in.depSeen
+	r.usesRef = false
+	r.impure = false
+	r.vctx.errors = r.vctx.errors[:0]
+	rs.env.scope = nil
+	rs.env.extra = nil
+	rs.env.report = nil
+	rs.env.argDepth = 0
+	rs.env.vctx.errors = rs.env.vctx.errors[:0]
 	defer func() {
 		in.depLog = r.depLog[:0]
 		in.depSeen = r.depSeen
