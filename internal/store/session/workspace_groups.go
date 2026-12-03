@@ -1,11 +1,11 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 	"whaleisle/internal/dsh/api"
@@ -40,7 +40,7 @@ func (s *Store) workspaceLayoutLocked() WorkspaceLayoutState {
 	if out.ArchivedFilter != "show" && out.ArchivedFilter != "only" {
 		out.ArchivedFilter = "default"
 	}
-	out.Collapsed = map[string]bool{}
+	out.Collapsed = make(map[string]bool, len(s.workspaceLayout.view.Collapsed))
 	for id, v := range s.workspaceLayout.view.Collapsed {
 		out.Collapsed[id] = v
 	}
@@ -174,17 +174,32 @@ func hostPathKey(p string) string {
 	return path.Clean(p)
 }
 func registeredWorkspaceParents(rows []WorkspaceRow) map[string]string {
-	parents := map[string]string{}
-	for _, row := range rows {
-		child := hostPathKey(row.Path)
+	if len(rows) <= 1 {
+		return nil
+	}
+	keys := make([]string, len(rows))
+	prefixes := make([]string, len(rows))
+	for i, row := range rows {
+		k := hostPathKey(row.Path)
+		keys[i] = k
+		if k != "" {
+			prefixes[i] = strings.TrimRight(k, "/") + "/"
+		}
+	}
+	var parents map[string]string
+	for i, row := range rows {
+		child := keys[i]
 		longest := 0
-		for _, candidate := range rows {
+		for j, candidate := range rows {
 			if candidate.WorkspaceID == row.WorkspaceID {
 				continue
 			}
-			parent := hostPathKey(candidate.Path)
-			prefix := strings.TrimRight(parent, "/") + "/"
+			parent := keys[j]
+			prefix := prefixes[j]
 			if parent != "" && child != parent && strings.HasPrefix(child, prefix) && len(parent) > longest {
+				if parents == nil {
+					parents = make(map[string]string, len(rows))
+				}
 				parents[row.WorkspaceID] = candidate.WorkspaceID
 				longest = len(parent)
 			}
@@ -193,8 +208,11 @@ func registeredWorkspaceParents(rows []WorkspaceRow) map[string]string {
 	return parents
 }
 func WorkspaceSessionOwners(workspaces []WorkspaceRow, items []Item) map[string]string {
-	owners := map[string]string{}
-	byID := map[string]Item{}
+	total := len(items)
+	for _, ws := range workspaces {
+		total += len(ws.SessionIDs)
+	}
+	owners := make(map[string]string, total)
 	for _, ws := range workspaces {
 		for _, id := range ws.SessionIDs {
 			if owners[id] == "" {
@@ -202,18 +220,53 @@ func WorkspaceSessionOwners(workspaces []WorkspaceRow, items []Item) map[string]
 			}
 		}
 	}
+	var parentByID map[string]string
+	var seen map[string]bool
 	for _, item := range items {
-		byID[item.SessionID] = item
-	}
-	for _, item := range items {
-		if owners[item.SessionID] != "" {
+		if item.ParentID == "" || owners[item.SessionID] != "" {
 			continue
 		}
-		seen := map[string]bool{}
-		for id := item.ParentID; id != "" && !seen[id]; id = byID[id].ParentID {
-			seen[id] = true
-			if owners[id] != "" {
-				owners[item.SessionID] = owners[id]
+		if parentByID == nil {
+			parentByID = make(map[string]string, len(items))
+			for _, it := range items {
+				parentByID[it.SessionID] = it.ParentID
+			}
+		}
+		var trail [8]string
+		depth := 0
+		for id := item.ParentID; id != ""; id = parentByID[id] {
+			if depth < len(trail) {
+				dup := false
+				for i := 0; i < depth; i++ {
+					if trail[i] == id {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					break
+				}
+				trail[depth] = id
+				depth++
+			} else {
+				if seen == nil {
+					seen = make(map[string]bool, 16)
+				} else if depth == len(trail) {
+					clear(seen)
+				}
+				if depth == len(trail) {
+					for i := 0; i < len(trail); i++ {
+						seen[trail[i]] = true
+					}
+				}
+				if seen[id] {
+					break
+				}
+				seen[id] = true
+				depth++
+			}
+			if owner := owners[id]; owner != "" {
+				owners[item.SessionID] = owner
 				break
 			}
 		}
@@ -230,7 +283,11 @@ func buildWorkspaceGroupsForSidebar(snap ViewState, items []Item, hoistPinned bo
 	}
 	// Accounts come from complete Host membership, never parent lineage or cwd.
 	// Hidden and missing rows retain their browser-local manual-order slots.
-	owners := map[string]string{}
+	ownerCap := 0
+	for _, ws := range snap.Workspaces {
+		ownerCap += len(ws.SessionIDs)
+	}
+	owners := make(map[string]string, ownerCap)
 	for _, ws := range snap.Workspaces {
 		for _, id := range ws.SessionIDs {
 			if _, accounted := owners[id]; !accounted {
@@ -255,29 +312,41 @@ func buildWorkspaceGroupsForSidebar(snap ViewState, items []Item, hoistPinned bo
 		}
 	}
 	orderIndex := newWorkspaceOrderIndex(snap)
-	accountOrder := func(memberIDs []string, key string) []string {
-		return orderIndex.order(snap, memberIDs, key)
-	}
-	var flatMembers, scratchMembers []string
-	for _, item := range snap.Items {
-		if listed(item) {
-			flatMembers = append(flatMembers, item.SessionID)
-		}
-		if _, member := owners[item.SessionID]; !member {
-			scratchMembers = append(scratchMembers, item.SessionID)
-		}
-	}
 	if snap.WorkspaceLayout.GroupBy == "flat" {
-		return []WorkspaceGroup{{Key: "::flat", Kind: "flat", Workspace: WorkspaceRow{SessionIDs: accountOrder(flatMembers, "::flat")}, Items: visible}}
+		flatMembers := make([]string, 0, len(snap.Items))
+		for _, item := range snap.Items {
+			if listed(item) {
+				flatMembers = append(flatMembers, item.SessionID)
+			}
+		}
+		return []WorkspaceGroup{{Key: "::flat", Kind: "flat", Workspace: WorkspaceRow{SessionIDs: orderIndex.order(snap, flatMembers, "::flat")}, Items: visible}}
 	}
-	byGroup := map[string][]Item{}
+	byGroup := make(map[string][]Item, len(snap.Workspaces))
 	var scratch []Item
-	pinned := map[string]Item{}
+	usePinned := hoistPinned && snap.WorkspaceLayout.ArchivedFilter != "only" && len(snap.PinnedSessionIDs) > 0
+	var pinned map[string]Item
+	var pinnedSet map[string]struct{}
+	if usePinned {
+		pinned = make(map[string]Item, len(snap.PinnedSessionIDs))
+		if len(snap.PinnedSessionIDs) > 8 {
+			pinnedSet = make(map[string]struct{}, len(snap.PinnedSessionIDs))
+			for _, id := range snap.PinnedSessionIDs {
+				pinnedSet[id] = struct{}{}
+			}
+		}
+	}
 	for _, item := range visible {
-		if hoistPinned && snap.WorkspaceLayout.ArchivedFilter != "only" && !item.Blank &&
-			slices.Contains(snap.PinnedSessionIDs, item.SessionID) && !slices.Contains(snap.ArchivedSessionIDs, item.SessionID) {
-			pinned[item.SessionID] = item
-			continue
+		if usePinned && !item.Blank && !orderIndex.archived[item.SessionID] {
+			isPinned := false
+			if pinnedSet != nil {
+				_, isPinned = pinnedSet[item.SessionID]
+			} else {
+				isPinned = PinRank(item.SessionID, snap.PinnedSessionIDs) >= 0
+			}
+			if isPinned {
+				pinned[item.SessionID] = item
+				continue
+			}
 		}
 		if id, member := owners[item.SessionID]; member {
 			byGroup[id] = append(byGroup[id], item)
@@ -285,13 +354,14 @@ func buildWorkspaceGroupsForSidebar(snap ViewState, items []Item, hoistPinned bo
 			scratch = append(scratch, item)
 		}
 	}
-	parents := map[string]string{}
+	var parents map[string]string
 	if snap.WorkspaceLayout.GroupBy == "workspace-tree" {
 		parents = registeredWorkspaceParents(snap.Workspaces)
 	}
-	var out []WorkspaceGroup
+	out := make([]WorkspaceGroup, 0, len(snap.Workspaces)+2)
 	if len(pinned) > 0 {
-		group := WorkspaceGroup{Key: PinnedWorkspaceGroup, Kind: "pinned"}
+		group := WorkspaceGroup{Key: PinnedWorkspaceGroup, Kind: "pinned", Items: make([]Item, 0, len(pinned))}
+		group.Workspace.SessionIDs = make([]string, 0, len(pinned))
 		for _, id := range snap.PinnedSessionIDs {
 			if item, ok := pinned[id]; ok {
 				group.Items = append(group.Items, item)
@@ -301,7 +371,7 @@ func buildWorkspaceGroupsForSidebar(snap ViewState, items []Item, hoistPinned bo
 		}
 		out = append(out, group)
 	}
-	visited := map[string]bool{}
+	visited := make(map[string]bool, len(snap.Workspaces))
 	var emit func(string, int)
 	emit = func(parent string, depth int) {
 		for _, ws := range snap.Workspaces {
@@ -309,57 +379,96 @@ func buildWorkspaceGroupsForSidebar(snap ViewState, items []Item, hoistPinned bo
 				continue
 			}
 			visited[ws.WorkspaceID] = true
-			ws.SessionIDs = accountOrder(ws.SessionIDs, ws.WorkspaceID)
+			ws.SessionIDs = orderIndex.order(snap, ws.SessionIDs, ws.WorkspaceID)
 			out = append(out, WorkspaceGroup{Key: ws.WorkspaceID, Kind: "workspace", Workspace: ws, ParentID: parent, Depth: depth, Items: byGroup[ws.WorkspaceID]})
 			emit(ws.WorkspaceID, depth+1)
 		}
 	}
 	emit("", 0)
 	if len(scratch) > 0 {
-		out = append(out, WorkspaceGroup{Key: "::scratch", Kind: "scratch", Workspace: WorkspaceRow{SessionIDs: accountOrder(scratchMembers, "::scratch")}, Items: scratch})
+		scratchMembers := make([]string, 0, len(scratch))
+		for _, item := range snap.Items {
+			if _, member := owners[item.SessionID]; !member {
+				scratchMembers = append(scratchMembers, item.SessionID)
+			}
+		}
+		out = append(out, WorkspaceGroup{Key: "::scratch", Kind: "scratch", Workspace: WorkspaceRow{SessionIDs: orderIndex.order(snap, scratchMembers, "::scratch")}, Items: scratch})
 	}
 	return out
 }
 func OrderedWorkspaceSessionRows(items []Item, manual, pinned []string, order string, flat bool) []WorkspaceSessionRow {
-	items = append([]Item(nil), items...)
-	ranks := map[string]int{}
-	for i, id := range manual {
-		if _, present := ranks[id]; !present {
-			ranks[id] = i
+	if len(items) == 0 {
+		return []WorkspaceSessionRow{}
+	}
+	var ranks map[string]int
+	if order == "manual" && len(manual) > 0 {
+		ranks = make(map[string]int, len(manual))
+		for i, id := range manual {
+			if _, present := ranks[id]; !present {
+				ranks[id] = i
+			}
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		a, b := items[i], items[j]
-		if order == "manual" {
-			ra, oka := ranks[a.SessionID]
-			rb, okb := ranks[b.SessionID]
-			if oka != okb {
-				return oka
-			}
-			if oka && ra != rb {
-				return ra < rb
-			}
+	var pinnedSet map[string]struct{}
+	if len(pinned) > 8 {
+		pinnedSet = make(map[string]struct{}, len(pinned))
+		for _, id := range pinned {
+			pinnedSet[id] = struct{}{}
 		}
-		if a.UpdatedAt != b.UpdatedAt {
-			return a.UpdatedAt > b.UpdatedAt
+	}
+	type orderRow struct {
+		orig       int
+		manualRank int
+		part       uint8
+		hasRank    bool
+	}
+	keys := make([]orderRow, len(items))
+	for i := range items {
+		it := &items[i]
+		part := uint8(2)
+		if it.Blank {
+			part = 0
+		} else if pinnedSet != nil {
+			if _, ok := pinnedSet[it.SessionID]; ok {
+				part = 1
+			}
+		} else if PinRank(it.SessionID, pinned) >= 0 {
+			part = 1
 		}
-		return a.SessionID < b.SessionID
+		var rank int
+		var hasRank bool
+		if ranks != nil {
+			rank, hasRank = ranks[it.SessionID]
+		}
+		keys[i] = orderRow{orig: i, manualRank: rank, part: part, hasRank: hasRank}
+	}
+	slices.SortStableFunc(keys, func(a, b orderRow) int {
+		if a.part != b.part {
+			return cmp.Compare(a.part, b.part)
+		}
+		if a.hasRank != b.hasRank {
+			if a.hasRank {
+				return -1
+			}
+			return 1
+		}
+		if a.hasRank && a.manualRank != b.manualRank {
+			return cmp.Compare(a.manualRank, b.manualRank)
+		}
+		ia, ib := &items[a.orig], &items[b.orig]
+		if ia.UpdatedAt != ib.UpdatedAt {
+			if ia.UpdatedAt > ib.UpdatedAt {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(ia.SessionID, ib.SessionID)
 	})
 	// sectionMembers keeps each partition's account order. ParentID is fork
 	// metadata, not indentation or a reason to move saved rows.
-	out := make([]WorkspaceSessionRow, 0, len(items))
-	for _, partition := range []int{0, 1, 2} {
-		for _, item := range items {
-			part := 2
-			if item.Blank {
-				part = 0
-			} else if PinRank(item.SessionID, pinned) >= 0 {
-				part = 1
-			}
-			if part == partition {
-				out = append(out, WorkspaceSessionRow{Item: item})
-			}
-		}
+	out := make([]WorkspaceSessionRow, len(items))
+	for i, k := range keys {
+		out[i].Item = items[k.orig]
 	}
 	return out
 }

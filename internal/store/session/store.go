@@ -404,6 +404,8 @@ type Store struct {
 	viewCache                     ViewState
 	viewCacheValid                bool
 	viewCacheFrameClaimed         bool
+	viewCacheClaimOwner           *FrameSnapshot
+	viewCacheClaimSeq             uint64
 	snapshotBuilds                uint64
 	snapshotHits                  uint64
 	workflowBoundaries            map[float64]json.RawMessage
@@ -928,10 +930,7 @@ func (s *Store) Snapshot() ViewState {
 }
 
 type historyMessage struct {
-	seq     float64
-	raw     string
-	content string
-	msg     Message
+	msg Message
 }
 
 // historyEdgeGuard is a zero-allocation O(1) guard over the first and last
@@ -1124,14 +1123,19 @@ func (s *Store) rememberVolatilesLocked(volatile []Message) {
 		s.historyVolatiles = make([]historyMessage, len(volatile))
 	}
 	for i, message := range volatile {
-		cloned := cloneMessage(message)
-		cloned.Raw = nil
-		cloned.ContentBlock = nil
+		// volatileMessagesMatchLocked only inspects lightweight header fields and
+		// conversation coordinates; avoid cloning raw JSON and nested tool trees.
 		s.historyVolatiles[i] = historyMessage{
-			seq:     message.Seq,
-			raw:     string(message.Raw),
-			content: string(message.ContentBlock),
-			msg:     cloned,
+			msg: Message{
+				ID:               message.ID,
+				Body:             message.Body,
+				Role:             message.Role,
+				Kind:             message.Kind,
+				TurnSeq:          message.TurnSeq,
+				EventType:        message.EventType,
+				ConversationTurn: cloneFloat64Ptr(message.ConversationTurn),
+				ConversationStep: cloneFloat64Ptr(message.ConversationStep),
+			},
 		}
 	}
 	s.cachedStreamRev = s.streamRev
@@ -1310,7 +1314,7 @@ func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, re
 			for _, vm := range volatile {
 				for _, pm := range projectAssistantMessage(vm) {
 					if t := live[pm.ID]; t != nil {
-						pm.TrajectoryTime = cloneTrajectoryTiming(t)
+						pm.TrajectoryTime = t
 					}
 					tail = append(tail, cloneMessage(pm))
 				}
@@ -1357,7 +1361,7 @@ func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, re
 	for _, vm := range volatile {
 		for _, pm := range projectAssistantMessage(vm) {
 			if t := live[pm.ID]; t != nil {
-				pm.TrajectoryTime = cloneTrajectoryTiming(t)
+				pm.TrajectoryTime = t
 			}
 			out = append(out, cloneMessage(pm))
 		}
@@ -1816,7 +1820,11 @@ func (s *Store) ensureViewCacheLocked() {
 	st.rosterProjection = s.rosterProjectionKeyLocked(rosterChanged)
 	// A state-only revision can reuse the old message arrays. Its first frame
 	// must not claim them again while a handle from the old revision owns them.
-	s.viewCacheFrameClaimed = s.viewCacheFrameClaimed && !msgProjChanged
+	if msgProjChanged {
+		s.viewCacheFrameClaimed = false
+		s.viewCacheClaimOwner = nil
+		s.viewCacheClaimSeq++
+	}
 	if streamOnly {
 		s.viewCache = st
 	} else {
@@ -1841,10 +1849,11 @@ func (s *Store) ensureViewCacheLocked() {
 // (hover, scroll) from one clone. A write invalidated under that mutex is visible
 // on the next read, including during the frame.
 type FrameSnapshot struct {
-	store *Store
-	view  ViewState
-	rev   uint64
-	valid bool
+	store    *Store
+	view     ViewState
+	rev      uint64
+	claimSeq uint64
+	valid    bool
 }
 
 // BeginFrame creates a pass bound to this particular store. There is no global
@@ -1870,8 +1879,12 @@ func (f *FrameSnapshot) View() ViewState {
 		// revision writes into either projection's backing storage.
 		f.view = s.viewCache
 		s.viewCacheFrameClaimed = true
+		s.viewCacheClaimOwner = f
+		s.viewCacheClaimSeq++
+		f.claimSeq = s.viewCacheClaimSeq
 	} else {
 		f.view = cloneFramePassView(s.viewCache)
+		f.claimSeq = 0
 	}
 	f.rev = s.viewRev
 	f.valid = true
@@ -1890,6 +1903,11 @@ func (f *FrameSnapshot) EndFrame() {
 	s.mu.Lock()
 	f.view = ViewState{}
 	f.valid = false
+	if s.viewCacheFrameClaimed && s.viewCacheClaimOwner == f && f.claimSeq == s.viewCacheClaimSeq {
+		s.viewCacheFrameClaimed = false
+		s.viewCacheClaimOwner = nil
+	}
+	f.claimSeq = 0
 	s.mu.Unlock()
 }
 

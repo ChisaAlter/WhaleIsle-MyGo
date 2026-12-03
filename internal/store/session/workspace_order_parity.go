@@ -1,8 +1,8 @@
 package session
 
 import (
+	"cmp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -16,8 +16,8 @@ func (s *Store) activeWorkspaceSessionOrdersLocked() map[string][]string {
 		ScratchCwd: s.scratchCwd, WorkspaceMembers: s.workspaceMembersLocked(),
 		PinnedSessionIDs: s.pinnedSessionIDs, ArchivedSessionIDs: s.archivedSessionIDs,
 	}
-	orders := map[string][]string{}
-	accounted := map[string]bool{}
+	orders := make(map[string][]string, len(snap.Workspaces)+2)
+	accounted := make(map[string]bool, len(snap.Items))
 	index := newWorkspaceOrderIndex(snap)
 	for _, workspace := range snap.Workspaces {
 		orders[workspace.WorkspaceID] = index.order(snap, workspace.SessionIDs, workspace.WorkspaceID)
@@ -129,14 +129,19 @@ func (s *Store) InsertSessionBeforeForHost(generation uint64, workspaceID, sessi
 // Callers order every account of one view, so build it once per view: rebuilding
 // it from every session for each workspace dominated the sidebar's frame cost.
 type workspaceOrderIndex struct {
-	byID     map[string]Item
+	items    []Item
+	byID     map[string]int
 	archived map[string]bool
 }
 
 func newWorkspaceOrderIndex(snap ViewState) workspaceOrderIndex {
-	idx := workspaceOrderIndex{byID: make(map[string]Item, len(snap.Items)), archived: make(map[string]bool, len(snap.ArchivedSessionIDs))}
-	for _, item := range snap.Items {
-		idx.byID[item.SessionID] = item
+	idx := workspaceOrderIndex{
+		items:    snap.Items,
+		byID:     make(map[string]int, len(snap.Items)),
+		archived: make(map[string]bool, len(snap.ArchivedSessionIDs)),
+	}
+	for i, item := range snap.Items {
+		idx.byID[item.SessionID] = i
 	}
 	for _, id := range snap.ArchivedSessionIDs {
 		idx.archived[id] = true
@@ -144,50 +149,54 @@ func newWorkspaceOrderIndex(snap ViewState) workspaceOrderIndex {
 	return idx
 }
 
-func workspaceAccountSessionOrder(snap ViewState, memberIDs []string, key string) []string {
-	return newWorkspaceOrderIndex(snap).order(snap, memberIDs, key)
-}
-
 // order needs an index built from the same snap; it only reads the index.
 func (idx workspaceOrderIndex) order(snap ViewState, memberIDs []string, key string) []string {
 	byID, archived := idx.byID, idx.archived
-	members, included := map[string]bool{}, map[string]bool{}
-	for _, id := range memberIDs {
-		members[id] = true
-	}
-	// Sort extracted keys: fetching both Items per comparison dominated. byID is
-	// keyed by SessionID, so the id is the item's SessionID.
+	members := make(map[string]struct{}, len(memberIDs))
 	type recent struct {
 		id        string
 		updatedAt float64
 	}
-	var ranked []recent
-	for id := range members {
-		if item, known := byID[id]; known {
-			ranked = append(ranked, recent{id, item.UpdatedAt})
+	ranked := make([]recent, 0, len(memberIDs))
+	for _, id := range memberIDs {
+		if _, dup := members[id]; dup {
+			continue
+		}
+		members[id] = struct{}{}
+		if itemIdx, known := byID[id]; known {
+			ranked = append(ranked, recent{id, idx.items[itemIdx].UpdatedAt})
 		}
 	}
-	sort.Slice(ranked, func(i, j int) bool {
-		if ranked[i].updatedAt != ranked[j].updatedAt {
-			return ranked[i].updatedAt > ranked[j].updatedAt
+	slices.SortFunc(ranked, func(a, b recent) int {
+		if a.updatedAt != b.updatedAt {
+			if a.updatedAt > b.updatedAt {
+				return -1
+			}
+			return 1
 		}
-		return ranked[i].id < ranked[j].id
+		return cmp.Compare(a.id, b.id)
 	})
 	var recency []string
-	for _, r := range ranked {
-		recency = append(recency, r.id)
+	if len(ranked) > 0 {
+		recency = make([]string, len(ranked))
+		for i, r := range ranked {
+			recency[i] = r.id
+		}
 	}
 	result := recency
 	if snap.WorkspaceLayout.OrderBy == "manual" {
+		included := make(map[string]bool, len(recency))
 		var saved, pins, ordinary, archives []string
 		for _, id := range snap.WorkspaceLayout.SessionOrders[key] {
-			if members[id] && !included[id] {
+			if _, ok := members[id]; ok && !included[id] {
 				saved = append(saved, id)
 				included[id] = true
 			}
 		}
 		for _, id := range snap.PinnedSessionIDs {
-			if _, known := byID[id]; members[id] && known && !included[id] && !archived[id] {
+			_, member := members[id]
+			_, known := byID[id]
+			if member && known && !included[id] && !archived[id] {
 				pins = append(pins, id)
 				included[id] = true
 			}
@@ -202,53 +211,67 @@ func (idx workspaceOrderIndex) order(snap ViewState, memberIDs []string, key str
 				ordinary = append(ordinary, id)
 			}
 		}
-		result = make([]string, 0, len(pins)+len(saved)+len(ordinary)+len(archives))
-		result = append(result, pins...)
-		result = append(result, saved...)
-		result = append(result, ordinary...)
-		result = append(result, archives...)
-		pending := map[string]bool{}
-		for _, id := range ordinary {
-			pending[id] = true
+		if total := len(pins) + len(saved) + len(ordinary) + len(archives); total > 0 {
+			result = make([]string, 0, total)
+			result = append(result, pins...)
+			result = append(result, saved...)
+			result = append(result, ordinary...)
+			result = append(result, archives...)
+		} else {
+			result = nil
 		}
-		index := func(id string) int {
-			for i, candidate := range result {
-				if candidate == id {
-					return i
+		if len(ordinary) > 0 {
+			pending := make(map[string]bool, len(ordinary))
+			for _, id := range ordinary {
+				pending[id] = true
+			}
+			index := func(id string) int {
+				for i, candidate := range result {
+					if candidate == id {
+						return i
+					}
 				}
+				return -1
 			}
-			return -1
-		}
-		var placeFork func(string)
-		placeFork = func(id string) {
-			if !pending[id] {
-				return
+			var placeFork func(string)
+			placeFork = func(id string) {
+				if !pending[id] {
+					return
+				}
+				delete(pending, id)
+				itemIdx, known := byID[id]
+				if !known {
+					return
+				}
+				parent := idx.items[itemIdx].ParentID
+				if parent == "" || parent == id || index(parent) < 0 {
+					return
+				}
+				placeFork(parent)
+				at := index(id)
+				result = append(result[:at], result[at+1:]...)
+				at = index(parent)
+				result = append(result, "")
+				copy(result[at+1:], result[at:])
+				result[at] = id
 			}
-			delete(pending, id)
-			parent := byID[id].ParentID
-			if parent == "" || parent == id || index(parent) < 0 {
-				return
+			for i := len(ordinary) - 1; i >= 0; i-- {
+				placeFork(ordinary[i])
 			}
-			placeFork(parent)
-			at := index(id)
-			result = append(result[:at], result[at+1:]...)
-			at = index(parent)
-			result = append(result, "")
-			copy(result[at+1:], result[at:])
-			result[at] = id
-		}
-		for i := len(ordinary) - 1; i >= 0; i-- {
-			placeFork(ordinary[i])
 		}
 	}
-	if current, known := byID[snap.SelectedID]; known && current.Blank && members[current.SessionID] {
-		out := []string{current.SessionID}
-		for _, id := range result {
-			if id != current.SessionID {
-				out = append(out, id)
+	if itemIdx, known := byID[snap.SelectedID]; known && idx.items[itemIdx].Blank {
+		currentID := idx.items[itemIdx].SessionID
+		if _, ok := members[currentID]; ok {
+			out := make([]string, 1, len(result))
+			out[0] = currentID
+			for _, id := range result {
+				if id != currentID {
+					out = append(out, id)
+				}
 			}
+			result = out
 		}
-		result = out
 	}
 	return result
 }

@@ -320,40 +320,244 @@ func cloneTurnUsageMap(in map[float64]TurnUsage) map[float64]TurnUsage {
 	return out
 }
 
-func cloneTrajectoryRequests(in []TrajectoryRequest, schemas bool) []TrajectoryRequest {
-	if in == nil {
+func cloneRawSlab(src json.RawMessage, slab []byte, off *int) json.RawMessage {
+	if src == nil {
 		return nil
 	}
-	out := make([]TrajectoryRequest, len(in))
-	for i := range in {
-		out[i] = cloneTrajectoryRequest(in[i], schemas)
+	if len(src) == 0 {
+		return json.RawMessage{}
+	}
+	start := *off
+	end := start + len(src)
+	dst := slab[start:end:end]
+	copy(dst, src)
+	*off = end
+	return dst
+}
+
+func cloneRawSliceSlab(src []json.RawMessage, sliceSlab []json.RawMessage, sliceOff *int, byteSlab []byte, byteOff *int) []json.RawMessage {
+	if src == nil {
+		return nil
+	}
+	if len(src) == 0 {
+		return []json.RawMessage{}
+	}
+	start := *sliceOff
+	end := start + len(src)
+	out := sliceSlab[start:end:end]
+	*sliceOff = end
+	for i := range src {
+		out[i] = cloneRawSlab(src[i], byteSlab, byteOff)
 	}
 	return out
 }
 
-func cloneTrajectoryRequest(in TrajectoryRequest, schemas bool) TrajectoryRequest {
-	out := in
-	out.Turn = cloneFloat64Ptr(in.Turn)
-	out.Step = cloneFloat64Ptr(in.Step)
-	out.StartedAt = cloneFloat64Ptr(in.StartedAt)
-	out.CompletedAt = cloneFloat64Ptr(in.CompletedAt)
-	out.ResultSeq = cloneFloat64Ptr(in.ResultSeq)
-	out.ReplacementSeq = cloneFloat64Ptr(in.ReplacementSeq)
-	if in.ProviderMetadata != nil {
-		metadata := *in.ProviderMetadata
-		out.ProviderMetadata = &metadata
+func cloneFloatSlab(src *float64, slab []float64, off *int) *float64 {
+	if src == nil {
+		return nil
 	}
-	out.Usage = cloneRawMessage(in.Usage)
-	out.RequestConfig = cloneRawMessage(in.RequestConfig)
-	out.Header = cloneTrajectoryRequestHeaderPtr(in.Header, schemas)
-	out.RawOutput = cloneStringPtr(in.RawOutput)
-	out.SummaryBlocks = cloneRawMessage(in.SummaryBlocks)
-	out.RawOutputBlocks = cloneRawMessage(in.RawOutputBlocks)
-	out.Error = cloneStringPtr(in.Error)
-	out.Retries = cloneRetryAttempts(in.Retries)
-	out.Attempts = cloneTrajectoryAttempts(in.Attempts)
-	out.LiveAttempt = cloneTrajectoryLiveAttempt(in.LiveAttempt)
-	out.Events = cloneRawMessages(in.Events)
+	idx := *off
+	slab[idx] = *src
+	*off = idx + 1
+	return &slab[idx]
+}
+
+func cloneStringSlab(src *string, slab []string, off *int) *string {
+	if src == nil {
+		return nil
+	}
+	idx := *off
+	slab[idx] = *src
+	*off = idx + 1
+	return &slab[idx]
+}
+
+func cloneTrajectoryRequests(in []TrajectoryRequest, schemas bool) []TrajectoryRequest {
+	if in == nil {
+		return nil
+	}
+	if len(in) == 0 {
+		return []TrajectoryRequest{}
+	}
+	var floatCount, strCount, byteCount, rawMsgCount, retryCount, attemptCount, metaCount, hdrCount, cfgCount, liveCount int
+	for i := range in {
+		r := &in[i]
+		if r.Turn != nil {
+			floatCount++
+		}
+		if r.Step != nil {
+			floatCount++
+		}
+		if r.StartedAt != nil {
+			floatCount++
+		}
+		if r.CompletedAt != nil {
+			floatCount++
+		}
+		if r.ResultSeq != nil {
+			floatCount++
+		}
+		if r.ReplacementSeq != nil {
+			floatCount++
+		}
+		if r.RawOutput != nil {
+			strCount++
+		}
+		if r.Error != nil {
+			strCount++
+		}
+		if r.ProviderMetadata != nil {
+			metaCount++
+		}
+		byteCount += len(r.Usage) + len(r.RequestConfig) + len(r.SummaryBlocks) + len(r.RawOutputBlocks)
+		if r.Header != nil {
+			hdrCount++
+			if cfg := r.Header.Header.Config; cfg != nil {
+				cfgCount++
+				if cfg.MaxTokens != nil {
+					floatCount++
+				}
+				if cfg.ReasoningEffort != nil {
+					strCount++
+				}
+			}
+		}
+		retryCount += len(r.Retries)
+		for j := range r.Retries {
+			byteCount += len(r.Retries[j].Failure)
+		}
+		attemptCount += len(r.Attempts)
+		for j := range r.Attempts {
+			byteCount += len(r.Attempts[j].Raw)
+		}
+		if r.LiveAttempt != nil {
+			liveCount++
+			rawMsgCount += len(r.LiveAttempt.Stream)
+			for j := range r.LiveAttempt.Stream {
+				byteCount += len(r.LiveAttempt.Stream[j])
+			}
+		}
+		rawMsgCount += len(r.Events)
+		for j := range r.Events {
+			byteCount += len(r.Events[j])
+		}
+	}
+	var floatSlab []float64
+	if floatCount > 0 {
+		floatSlab = make([]float64, floatCount)
+	}
+	var strSlab []string
+	if strCount > 0 {
+		strSlab = make([]string, strCount)
+	}
+	var byteSlab []byte
+	if byteCount > 0 {
+		byteSlab = make([]byte, byteCount)
+	}
+	var rawMsgSlab []json.RawMessage
+	if rawMsgCount > 0 {
+		rawMsgSlab = make([]json.RawMessage, rawMsgCount)
+	}
+	var retrySlab []RetryAttempt
+	if retryCount > 0 {
+		retrySlab = make([]RetryAttempt, retryCount)
+	}
+	var attemptSlab []TrajectoryAttemptEvidence
+	if attemptCount > 0 {
+		attemptSlab = make([]TrajectoryAttemptEvidence, attemptCount)
+	}
+	var metaSlab []TrajectoryProviderMetadata
+	if metaCount > 0 {
+		metaSlab = make([]TrajectoryProviderMetadata, metaCount)
+	}
+	var hdrSlab []TrajectoryRequestHeader
+	if hdrCount > 0 {
+		hdrSlab = make([]TrajectoryRequestHeader, hdrCount)
+	}
+	var cfgSlab []events.RequestHeaderDataHeaderConfig
+	if cfgCount > 0 {
+		cfgSlab = make([]events.RequestHeaderDataHeaderConfig, cfgCount)
+	}
+	var liveSlab []TrajectoryLiveAttempt
+	if liveCount > 0 {
+		liveSlab = make([]TrajectoryLiveAttempt, liveCount)
+	}
+
+	out := make([]TrajectoryRequest, len(in))
+	var floatOff, strOff, byteOff, rawMsgOff, retryOff, attemptOff, metaOff, hdrOff, cfgOff, liveOff int
+	for i := range in {
+		src := &in[i]
+		dst := &out[i]
+		*dst = *src
+		dst.Turn = cloneFloatSlab(src.Turn, floatSlab, &floatOff)
+		dst.Step = cloneFloatSlab(src.Step, floatSlab, &floatOff)
+		dst.StartedAt = cloneFloatSlab(src.StartedAt, floatSlab, &floatOff)
+		dst.CompletedAt = cloneFloatSlab(src.CompletedAt, floatSlab, &floatOff)
+		dst.ResultSeq = cloneFloatSlab(src.ResultSeq, floatSlab, &floatOff)
+		dst.ReplacementSeq = cloneFloatSlab(src.ReplacementSeq, floatSlab, &floatOff)
+		if src.ProviderMetadata != nil {
+			metaSlab[metaOff] = *src.ProviderMetadata
+			dst.ProviderMetadata = &metaSlab[metaOff]
+			metaOff++
+		}
+		dst.Usage = cloneRawSlab(src.Usage, byteSlab, &byteOff)
+		dst.RequestConfig = cloneRawSlab(src.RequestConfig, byteSlab, &byteOff)
+		if src.Header != nil {
+			hdr := &hdrSlab[hdrOff]
+			*hdr = *src.Header
+			hdrOff++
+			if cfg := src.Header.Header.Config; cfg != nil {
+				c := &cfgSlab[cfgOff]
+				*c = *cfg
+				cfgOff++
+				c.MaxTokens = cloneFloatSlab(cfg.MaxTokens, floatSlab, &floatOff)
+				c.ReasoningEffort = cloneStringSlab(cfg.ReasoningEffort, strSlab, &strOff)
+				c.Stop = cloneSlice(cfg.Stop)
+				hdr.Header.Config = c
+			}
+			hdr.Header.Tools = cloneInspectionTools(src.Header.Header.Tools, schemas)
+			dst.Header = hdr
+		}
+		dst.RawOutput = cloneStringSlab(src.RawOutput, strSlab, &strOff)
+		dst.SummaryBlocks = cloneRawSlab(src.SummaryBlocks, byteSlab, &byteOff)
+		dst.RawOutputBlocks = cloneRawSlab(src.RawOutputBlocks, byteSlab, &byteOff)
+		dst.Error = cloneStringSlab(src.Error, strSlab, &strOff)
+		if src.Retries != nil {
+			if len(src.Retries) == 0 {
+				dst.Retries = []RetryAttempt{}
+			} else {
+				rs := retrySlab[retryOff : retryOff+len(src.Retries) : retryOff+len(src.Retries)]
+				retryOff += len(src.Retries)
+				for j := range src.Retries {
+					rs[j] = src.Retries[j]
+					rs[j].Failure = cloneRawSlab(src.Retries[j].Failure, byteSlab, &byteOff)
+				}
+				dst.Retries = rs
+			}
+		}
+		if src.Attempts != nil {
+			if len(src.Attempts) == 0 {
+				dst.Attempts = []TrajectoryAttemptEvidence{}
+			} else {
+				as := attemptSlab[attemptOff : attemptOff+len(src.Attempts) : attemptOff+len(src.Attempts)]
+				attemptOff += len(src.Attempts)
+				for j := range src.Attempts {
+					as[j] = src.Attempts[j]
+					as[j].Raw = cloneRawSlab(src.Attempts[j].Raw, byteSlab, &byteOff)
+				}
+				dst.Attempts = as
+			}
+		}
+		if src.LiveAttempt != nil {
+			la := &liveSlab[liveOff]
+			*la = *src.LiveAttempt
+			liveOff++
+			la.Usage = cloneStringFloat64Map(src.LiveAttempt.Usage)
+			la.Stream = cloneRawSliceSlab(src.LiveAttempt.Stream, rawMsgSlab, &rawMsgOff, byteSlab, &byteOff)
+			dst.LiveAttempt = la
+		}
+		dst.Events = cloneRawSliceSlab(src.Events, rawMsgSlab, &rawMsgOff, byteSlab, &byteOff)
+	}
 	return out
 }
 
@@ -369,28 +573,6 @@ func cloneRetryAttempts(in []RetryAttempt) []RetryAttempt {
 	return out
 }
 
-func cloneTrajectoryAttempts(in []TrajectoryAttemptEvidence) []TrajectoryAttemptEvidence {
-	if in == nil {
-		return nil
-	}
-	out := make([]TrajectoryAttemptEvidence, len(in))
-	for i := range in {
-		out[i] = in[i]
-		out[i].Raw = cloneRawMessage(in[i].Raw)
-	}
-	return out
-}
-
-func cloneTrajectoryLiveAttempt(in *TrajectoryLiveAttempt) *TrajectoryLiveAttempt {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	out.Usage = cloneStringFloat64Map(in.Usage)
-	out.Stream = cloneRawMessages(in.Stream)
-	return &out
-}
-
 func cloneTrajectoryRequestHeaders(in []TrajectoryRequestHeader, schemas bool) []TrajectoryRequestHeader {
 	if in == nil {
 		return nil
@@ -402,17 +584,24 @@ func cloneTrajectoryRequestHeaders(in []TrajectoryRequestHeader, schemas bool) [
 	return out
 }
 
-func cloneTrajectoryRequestHeaderPtr(in *TrajectoryRequestHeader, schemas bool) *TrajectoryRequestHeader {
-	if in == nil {
-		return nil
-	}
-	out := cloneTrajectoryRequestHeader(*in, schemas)
-	return &out
-}
-
 func cloneTrajectoryRequestHeader(in TrajectoryRequestHeader, schemas bool) TrajectoryRequestHeader {
 	out := in
 	out.Header = cloneRequestInspectionHeader(in.Header, schemas)
+	return out
+}
+
+func cloneInspectionTools(in []events.RequestHeaderDataHeaderToolsItem, schemas bool) []events.RequestHeaderDataHeaderToolsItem {
+	if in == nil {
+		return nil
+	}
+	out := make([]events.RequestHeaderDataHeaderToolsItem, len(in))
+	for i := range in {
+		out[i] = in[i]
+		out[i].DeferLoading = cloneBoolPtr(in[i].DeferLoading)
+		if schemas {
+			out[i].Parameters = cloneJSONObject(in[i].Parameters)
+		}
+	}
 	return out
 }
 
@@ -426,16 +615,7 @@ func cloneRequestInspectionHeader(in RequestInspectionHeader, schemas bool) Requ
 		config.Stop = cloneSlice(in.Config.Stop)
 		out.Config = &config
 	}
-	if in.Tools != nil {
-		out.Tools = make([]events.RequestHeaderDataHeaderToolsItem, len(in.Tools))
-		for i := range in.Tools {
-			out.Tools[i] = in.Tools[i]
-			out.Tools[i].DeferLoading = cloneBoolPtr(in.Tools[i].DeferLoading)
-			if schemas {
-				out.Tools[i].Parameters = cloneJSONObject(in.Tools[i].Parameters)
-			}
-		}
-	}
+	out.Tools = cloneInspectionTools(in.Tools, schemas)
 	return out
 }
 
@@ -643,32 +823,13 @@ func cloneAgentMetrics(in AgentMetrics) AgentMetrics {
 	return out
 }
 
-func cloneMessages(in []Message) []Message {
-	if in == nil {
-		return nil
-	}
-	out := make([]Message, len(in))
-	for i := range in {
-		out[i] = cloneMessage(in[i])
-	}
-	return out
-}
-
-func cloneMessage(in Message) Message {
-	out := in
+func cloneMessageRareFields(out, in *Message) {
 	out.AutomaticCompaction = cloneManualCompactionView(in.AutomaticCompaction)
 	if in.Retry != nil {
 		retry := RetryStatus{Attempts: cloneRetryAttempts(in.Retry.Attempts)}
 		out.Retry = &retry
 	}
 	out.TurnDelivery = cloneTurnDelivery(in.TurnDelivery)
-	if in.TrajectoryTime != nil {
-		timing := *in.TrajectoryTime
-		timing.StartedAt = cloneFloat64Ptr(in.TrajectoryTime.StartedAt)
-		timing.CompletedAt = cloneFloat64Ptr(in.TrajectoryTime.CompletedAt)
-		timing.FirstTokenAt = cloneFloat64Ptr(in.TrajectoryTime.FirstTokenAt)
-		out.TrajectoryTime = &timing
-	}
 	if in.Workflow != nil {
 		workflow := cloneWorkflowRun(*in.Workflow)
 		out.Workflow = &workflow
@@ -676,16 +837,114 @@ func cloneMessage(in Message) Message {
 	out.Submission = clonePendingSubmission(in.Submission)
 	out.Tool = cloneToolCallView(in.Tool)
 	out.Command = cloneCommandView(in.Command)
-	out.ConversationTurn = cloneFloat64Ptr(in.ConversationTurn)
-	out.ConversationStep = cloneFloat64Ptr(in.ConversationStep)
-	out.ContentBlock = cloneRawMessage(in.ContentBlock)
-	out.Raw = cloneRawMessage(in.Raw)
-	out.Files = cloneSlice(in.Files)
 	if in.Web != nil {
 		web := *in.Web
 		web.Sources = cloneSlice(in.Web.Sources)
 		out.Web = &web
 	}
+}
+
+func cloneMessages(in []Message) []Message {
+	if in == nil {
+		return nil
+	}
+	if len(in) == 0 {
+		return []Message{}
+	}
+	var rawBytes, fileCount, timingCount, floatCount int
+	for i := range in {
+		m := &in[i]
+		rawBytes += len(m.ContentBlock) + len(m.Raw)
+		fileCount += len(m.Files)
+		if m.ConversationTurn != nil {
+			floatCount++
+		}
+		if m.ConversationStep != nil {
+			floatCount++
+		}
+		if m.TrajectoryTime != nil {
+			timingCount++
+			if m.TrajectoryTime.StartedAt != nil {
+				floatCount++
+			}
+			if m.TrajectoryTime.CompletedAt != nil {
+				floatCount++
+			}
+			if m.TrajectoryTime.FirstTokenAt != nil {
+				floatCount++
+			}
+		}
+	}
+	var byteSlab []byte
+	if rawBytes > 0 {
+		byteSlab = make([]byte, rawBytes)
+	}
+	var fileSlab []string
+	if fileCount > 0 {
+		fileSlab = make([]string, fileCount)
+	}
+	var timingSlab []TrajectoryTiming
+	if timingCount > 0 {
+		timingSlab = make([]TrajectoryTiming, timingCount)
+	}
+	var floatSlab []float64
+	if floatCount > 0 {
+		floatSlab = make([]float64, floatCount)
+	}
+
+	out := make([]Message, len(in))
+	copy(out, in)
+	var byteOff, fileOff, timingOff, floatOff int
+	for i := range in {
+		src := &in[i]
+		dst := &out[i]
+		if src.AutomaticCompaction != nil || src.Retry != nil || src.TurnDelivery != nil ||
+			src.Workflow != nil || src.Submission != nil || src.Tool != nil ||
+			src.Command != nil || src.Web != nil {
+			cloneMessageRareFields(dst, src)
+		}
+		if src.TrajectoryTime != nil {
+			t := &timingSlab[timingOff]
+			*t = *src.TrajectoryTime
+			timingOff++
+			t.StartedAt = cloneFloatSlab(src.TrajectoryTime.StartedAt, floatSlab, &floatOff)
+			t.CompletedAt = cloneFloatSlab(src.TrajectoryTime.CompletedAt, floatSlab, &floatOff)
+			t.FirstTokenAt = cloneFloatSlab(src.TrajectoryTime.FirstTokenAt, floatSlab, &floatOff)
+			dst.TrajectoryTime = t
+		}
+		dst.ConversationTurn = cloneFloatSlab(src.ConversationTurn, floatSlab, &floatOff)
+		dst.ConversationStep = cloneFloatSlab(src.ConversationStep, floatSlab, &floatOff)
+		dst.ContentBlock = cloneRawSlab(src.ContentBlock, byteSlab, &byteOff)
+		dst.Raw = cloneRawSlab(src.Raw, byteSlab, &byteOff)
+		if src.Files != nil {
+			if len(src.Files) == 0 {
+				dst.Files = []string{}
+			} else {
+				fs := fileSlab[fileOff : fileOff+len(src.Files) : fileOff+len(src.Files)]
+				copy(fs, src.Files)
+				fileOff += len(src.Files)
+				dst.Files = fs
+			}
+		}
+	}
+	return out
+}
+
+func cloneMessage(in Message) Message {
+	out := in
+	cloneMessageRareFields(&out, &in)
+	if in.TrajectoryTime != nil {
+		timing := *in.TrajectoryTime
+		timing.StartedAt = cloneFloat64Ptr(in.TrajectoryTime.StartedAt)
+		timing.CompletedAt = cloneFloat64Ptr(in.TrajectoryTime.CompletedAt)
+		timing.FirstTokenAt = cloneFloat64Ptr(in.TrajectoryTime.FirstTokenAt)
+		out.TrajectoryTime = &timing
+	}
+	out.ConversationTurn = cloneFloat64Ptr(in.ConversationTurn)
+	out.ConversationStep = cloneFloat64Ptr(in.ConversationStep)
+	out.ContentBlock = cloneRawMessage(in.ContentBlock)
+	out.Raw = cloneRawMessage(in.Raw)
+	out.Files = cloneSlice(in.Files)
 	return out
 }
 
