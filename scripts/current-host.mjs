@@ -6,11 +6,12 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {applyReadinessGuard, inspectReadinessGuard} from './current-host-readiness.mjs';
+import {buildProfileForVersion, defaultSourceCommit, supportedSourceCommits as provenanceSourceCommits} from './host-provenance.mjs';
 import {verifyStagedSessionRuntime} from './session-runtime.mjs';
 import {stageThirdPartyPlugins} from './stage-third-party-plugins.mjs';
-export const commit = '90465b67ec16765631d54c195af19d9ff3c3a770';
+export const commit = defaultSourceCommit;
 // New pins are opt-in: existing 904 builds and callers retain their selection.
-export const supportedCommits = Object.freeze([commit, 'e9f584be6d3b491ce777bb6823f30bc2bbc6f195']);
+export const supportedCommits = provenanceSourceCommits;
 const manifestName = 'current-host-build.json';
 export const artifacts = [
  'deepseek-harness/apps/cli/lib/bin.js', 'deepseek-harness/apps/web/dist/index.html',
@@ -83,7 +84,7 @@ export async function verifyRuntime(root) {
   const installed=await verifyStagedSessionRuntime(root);
   const project=['dsh-project/package.json','dsh-project/lib/index.js','dsh-project/lib/transport.js','dsh-project/client/client.js'];
   for(const relative of project)if(!fs.statSync(path.join(root,relative),{throwIfNoEntry:false})?.isFile())throw Error(`Installed Host Project artifact missing: ${relative}`);
-  const buildProfile = {'0.2.1-rc.2': 'installed-rc2', '0.2.1-rc.4': 'installed-rc4', '0.2.2-rc.2': 'installed-0.2.2-rc.2', '0.2.2-rc.5': 'installed-0.2.2-rc.5'}[installed.cliVersion];
+  const buildProfile = buildProfileForVersion(installed.cliVersion);
   return {...installed,sourceCommit:installed.harnessPin.sha,buildProfile,platform:'win32',arch:process.arch};
 }
 export function stage(work,legacyVendor,target) {

@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {verify as verifyHost, supportedCommits} from './current-host.mjs';
+import {defaultSourceCommit, sourceBuildGuard} from './host-provenance.mjs';
 
 export const macOSApplication = 'whaleisle-mygo';
 export const macOSBundleIdentifier = 'ai.deepseek.harness.gui.mygo';
 export const macOSExecutable = 'Contents/MacOS/whaleisle';
 export const macOSPackageManifest = 'Contents/Resources/native-macos-package.json';
-export const hostSourceCommit = '90465b67ec16765631d54c195af19d9ff3c3a770';
-export const hostReadinessGuard = 'mygo-visual-readiness-v1';
+export const hostSourceCommit = defaultSourceCommit;
+export const hostReadinessGuard = sourceBuildGuard;
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 export async function sha256(file) {

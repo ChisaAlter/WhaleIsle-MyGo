@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"whaleisle/internal/harness"
+	"whaleisle/internal/hostprovenance"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/store/storelocale"
 )
@@ -181,8 +182,8 @@ func readHostBundle(root string) (HostBundleManifest, error) {
 	if manifest.SchemaVersion != 1 || manifest.Application != "whaleisle-mygo-host" ||
 		manifest.Platform != "darwin" || manifest.Arch != runtime.GOARCH ||
 		manifest.RuntimeDirectory != "runtime" || !hostBundleVersion.MatchString(manifest.Version) ||
-		(manifest.HostSourceCommit != harness.CurrentHostSourceCommit && manifest.HostSourceCommit != harness.CurrentHostE9SourceCommit) ||
-		manifest.HostReadinessGuard != harness.CurrentHostReadinessGuardID {
+		!hostprovenance.IsSourceBuildCommit(manifest.HostSourceCommit) ||
+		manifest.HostReadinessGuard != hostprovenance.SourceBuildGuard() {
 		return manifest, errors.New(storelocale.T(storelocale.KeyStoreComponentsTheHostOfflineBundleDoesNotMatchTheC))
 	}
 	return manifest, nil

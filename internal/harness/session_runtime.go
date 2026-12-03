@@ -12,14 +12,19 @@ import (
 	"strings"
 	"sync"
 
+	"whaleisle/internal/hostprovenance"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/startuptrace"
 )
 
 const sessionRuntimeManifestName = "host-session-runtime.json"
-const sessionRuntimeHarnessCommit = "687f282e8625c6b8d11ff58211a90524be2e4317"
-const sessionRuntimeRC4Commit = "504a01a9578abc2c6f1fb896b1dc322c9fe24f66"
-const sessionRuntimeRC5Commit = "9c2670d3bce5275e0d1610272958121af87787bb"
+
+var (
+	sessionRuntimeHarnessCommit = mustSessionRuntimeCommit("0.2.1-rc.2")
+	sessionRuntimeRC4Commit     = mustSessionRuntimeCommit("0.2.1-rc.4")
+	rc2SessionRuntimeSafety     = mustSessionRuntimeSafety("0.2.1-rc.2")
+	rc4SessionRuntimeSafety     = mustSessionRuntimeSafety("0.2.1-rc.4")
+)
 
 type sessionRuntimeSafety struct {
 	ID           string `json:"id"`
@@ -28,32 +33,44 @@ type sessionRuntimeSafety struct {
 	OutputSHA256 string `json:"outputSHA256"`
 }
 
-var rc2SessionRuntimeSafety = sessionRuntimeSafety{
-	ID:           "mygo-session-runtime-readiness-v1",
-	BaseSHA256:   "b58fda1a53692c10f85f07ad1758cfdc5937062f721315e1b9d55427b34372d8",
-	PatchSHA256:  "ed43fdb62635abf846038af45a1cb4a6d45f29147851ce8573c5dc8b41d08d5f",
-	OutputSHA256: "8278107b486c56cd4519232f29e265f84f07943b51d469acd38cc0c6f694ec9b",
+func mustSessionRuntimeCommit(version string) string {
+	rt, ok := hostprovenance.SessionRuntimeByVersion(version)
+	if !ok {
+		panic("missing hostprovenance session runtime for " + version)
+	}
+	return rt.Commit
 }
 
-var rc4SessionRuntimeSafety = sessionRuntimeSafety{
-	ID:           "mygo-session-runtime-readiness-v1",
-	BaseSHA256:   "270c0b7a152a8f137ce255073c76cedce1aec68c2403a0033c17a57ee97ebd23",
-	PatchSHA256:  "ed43fdb62635abf846038af45a1cb4a6d45f29147851ce8573c5dc8b41d08d5f",
-	OutputSHA256: "00dd3a8aed5fe4f98f852d4d5a81d910cd1dbed01922cfa23a1004d7d364abb3",
+func mustSessionRuntimeSafety(version string) sessionRuntimeSafety {
+	rt, ok := hostprovenance.SessionRuntimeByVersion(version)
+	if !ok {
+		panic("missing hostprovenance safety profile for " + version)
+	}
+	return sessionRuntimeSafety{
+		ID:           rt.Safety.ID,
+		BaseSHA256:   rt.Safety.BaseSHA256,
+		PatchSHA256:  rt.Safety.PatchSHA256,
+		OutputSHA256: rt.Safety.OutputSHA256,
+	}
 }
 
 func sessionRuntimeProfile(version string) (string, sessionRuntimeSafety, bool) {
+	rt, ok := hostprovenance.SessionRuntimeByVersion(version)
+	if !ok {
+		return "", sessionRuntimeSafety{}, false
+	}
 	switch version {
 	case "0.2.1-rc.2":
-		return sessionRuntimeHarnessCommit, rc2SessionRuntimeSafety, true
-	case "0.2.1-rc.4":
-		return sessionRuntimeRC4Commit, rc4SessionRuntimeSafety, true
-	case "0.2.2-rc.2":
-		return "ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c", rc4SessionRuntimeSafety, true
-	case "0.2.2-rc.5":
-		return sessionRuntimeRC5Commit, rc4SessionRuntimeSafety, true
+		return rt.Commit, rc2SessionRuntimeSafety, true
+	case "0.2.1-rc.4", "0.2.2-rc.2", "0.2.2-rc.5":
+		return rt.Commit, rc4SessionRuntimeSafety, true
 	default:
-		return "", sessionRuntimeSafety{}, false
+		return rt.Commit, sessionRuntimeSafety{
+			ID:           rt.Safety.ID,
+			BaseSHA256:   rt.Safety.BaseSHA256,
+			PatchSHA256:  rt.Safety.PatchSHA256,
+			OutputSHA256: rt.Safety.OutputSHA256,
+		}, true
 	}
 }
 
@@ -105,9 +122,10 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 		return fmt.Errorf("compatible Host runtime provenance: %w", err)
 	}
 	commit, safety, supported := sessionRuntimeProfile(manifest.CLIVersion)
+	rt, _ := hostprovenance.SessionRuntimeByVersion(manifest.CLIVersion)
 	if manifest.SchemaVersion != 1 || !supported ||
-		manifest.HarnessPin.SHA != commit || manifest.HarnessPin.Ref != "dsh-v"+manifest.CLIVersion ||
-		manifest.HarnessPin.Npm != manifest.CLIVersion || manifest.HarnessPin.Repo != "https://github.com/deepseek-ai/deepseek-harness.git" ||
+		manifest.HarnessPin.SHA != commit || manifest.HarnessPin.Ref != rt.Ref ||
+		manifest.HarnessPin.Npm != rt.Version || manifest.HarnessPin.Repo != hostprovenance.UpstreamRepo() ||
 		manifest.SafetyPatch != safety {
 		return fmt.Errorf("compatible Host runtime has unsupported provenance or visual-readiness patch")
 	}
@@ -118,8 +136,8 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 		return err
 	}
 	requiredTypes := desktopSessionEventTypes
-	if strings.HasPrefix(manifest.CLIVersion, "0.2.2-") {
-		requiredTypes = append(append([]string(nil), requiredTypes...), "team/mode", "subagent/catalog", "assistant/attempt")
+	if len(rt.ExtraEventTypes) > 0 {
+		requiredTypes = append(append([]string(nil), requiredTypes...), rt.ExtraEventTypes...)
 	}
 	for _, required := range requiredTypes {
 		found := false

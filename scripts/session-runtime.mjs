@@ -11,6 +11,11 @@ import {
   applySessionRuntimeReadiness, readinessProfile,
   bundlePath as readinessBundlePath, recordFile as readinessRecordFile,
 } from './session-runtime-readiness.mjs';
+import {
+  extraAdmissionTypesFor,
+  sessionRuntimePins as supportedHarnessPins,
+  upstreamRepo,
+} from './host-provenance.mjs';
 
 export const sessionAdmissionTypes = Object.freeze([
   'job/registered', 'job/settled', 'conversation/next-prompt-request',
@@ -21,28 +26,13 @@ const artifactPaths = Object.freeze({
   session: 'packages/core/session/lib/index.js',
   persistence: 'packages/session/session-persistence/lib/index.js',
 });
-const supportedHarnessPins = Object.freeze([{
-  repo: 'https://github.com/deepseek-ai/deepseek-harness.git',
-  ref: 'dsh-v0.2.1-rc.2', sha: '687f282e8625c6b8d11ff58211a90524be2e4317', npm: '0.2.1-rc.2',
-}, {
-  repo: 'https://github.com/deepseek-ai/deepseek-harness.git',
-  ref: 'dsh-v0.2.1-rc.4', sha: '504a01a9578abc2c6f1fb896b1dc322c9fe24f66', npm: '0.2.1-rc.4',
-}, {
-  repo: 'https://github.com/deepseek-ai/deepseek-harness.git',
-  ref: 'dsh-v0.2.2-rc.2', sha: 'ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c', npm: '0.2.2-rc.2',
-}, {
-  repo: 'https://github.com/deepseek-ai/deepseek-harness.git',
-  ref: 'dsh-v0.2.2-rc.5', sha: '9c2670d3bce5275e0d1610272958121af87787bb', npm: '0.2.2-rc.5',
-}]);
-const sharedDesktopAdmissionTypes = ['team/mode', 'subagent/catalog', 'assistant/attempt'];
 function admissionTypesFor(version) {
-  // rc.3 through rc.5 changed no Session source (packages/core/session and
-  // session-persistence differ only in package.json), so the whole 0.2.2 line
-  // carries the same versioned catalog facts.
-  return version.startsWith('0.2.2-') ? [...sessionAdmissionTypes, ...sharedDesktopAdmissionTypes] : sessionAdmissionTypes;
+  const extra = extraAdmissionTypesFor(version);
+  return extra.length ? [...sessionAdmissionTypes, ...extra] : sessionAdmissionTypes;
 }
 function supportedPin(version, pin) {
   return supportedHarnessPins.find(candidate => candidate.npm === version &&
+    candidate.repo === upstreamRepo &&
     Object.entries(candidate).every(([key, value]) => pin?.[key] === value));
 }
 const requiredArtifacts = [...Object.values(artifactPaths).map(value => 'deepseek-harness/' + value), readinessBundlePath, 'harness-upstream.json'];
