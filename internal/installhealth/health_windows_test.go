@@ -4,6 +4,7 @@ package installhealth
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -187,4 +188,63 @@ func main(){if len(os.Args)==1 {c:=exec.Command(os.Args[0],"child");if c.Start()
 	if r.Passed || !r.ProcessesExited || !r.ProfileRemoved {
 		t.Fatalf("timeout did not retire entire job/profile: %s", raw)
 	}
+}
+
+func TestCheckAccepts83ShortPathAndRejectsJunction(t *testing.T) {
+	parent := t.TempDir()
+
+	t.Run("rejects directory junction", func(t *testing.T) {
+		junction := filepath.Join(parent, "linked-install")
+		target := filepath.Join(parent, "real-install")
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("cmd.exe", "/c", "mklink", "/J", junction, target)
+		if raw, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("junction: %v: %s", err, raw)
+		}
+		junctionReport := filepath.Join(parent, "junction-report.json")
+		if err := Check(junction, junctionReport); err == nil || !strings.Contains(err.Error(), "unlinked directory") {
+			t.Fatalf("expected junction rejection, got %v", err)
+		}
+	})
+
+	t.Run("accepts 8.3 short path", func(t *testing.T) {
+		longDir := filepath.Join(parent, "WhaleIsle Short Path Test")
+		if err := os.MkdirAll(longDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		in, err := windows.UTF16PtrFromString(longDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]uint16, 1024)
+		n, err := windows.GetShortPathName(in, &buf[0], uint32(len(buf)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		shortDir := windows.UTF16ToString(buf[:n])
+		if strings.EqualFold(shortDir, longDir) {
+			t.Skip("NTFS 8.3 short names disabled on test volume")
+		}
+		shortReport := filepath.Join(parent, "short-report.json")
+		err = Check(shortDir, shortReport)
+		if err != nil && strings.Contains(err.Error(), "unlinked directory") {
+			t.Fatalf("Check rejected 8.3 short path %q as linked: %v", shortDir, err)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected missing component check after accepting 8.3 path, got %v", err)
+		}
+		raw, readErr := os.ReadFile(shortReport)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var r result
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.EqualFold(r.Installation, longDir) {
+			t.Fatalf("report installation = %q, want canonical %q", r.Installation, longDir)
+		}
+	})
 }

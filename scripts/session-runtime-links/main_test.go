@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -283,5 +284,124 @@ func TestRuntimeLinksLongPathWindows(t *testing.T) {
 		if err := operate(cmd, root); err != nil {
 			t.Fatalf("long-path %s failed (target=%d link=%d): %v", cmd, len(targetAbs), len(linkAbs), err)
 		}
+	}
+}
+
+func TestVerifyExemptsLegacyDshdRemoteDebugLogOnlyWhenGraphHasDshdRemote(t *testing.T) {
+	t.Run("legacy graph permits untracked regular dshd-remote/debug.log", func(t *testing.T) {
+		root, g := fixtureGraph(t)
+		legacyDir := filepath.Join(root, "dshd-remote")
+		if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		payload := []byte("// legacy dshd-remote\n")
+		if err := os.WriteFile(filepath.Join(legacyDir, "index.js"), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(payload)
+		g.Files["dshd-remote/index.js"] = hex.EncodeToString(sum[:])
+		saveGraph(t, root, g)
+		if err := operate("restore", root); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(legacyDir, "debug.log"), []byte("runtime log\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := operate("verify", root); err != nil {
+			t.Fatalf("legacy graph rejected dshd-remote/debug.log: %v", err)
+		}
+		if err := operate("detach", root); err != nil {
+			t.Fatalf("detach failed with dshd-remote/debug.log: %v", err)
+		}
+	})
+
+	t.Run("legacy graph still rejects other untracked files under dshd-remote", func(t *testing.T) {
+		root, g := fixtureGraph(t)
+		legacyDir := filepath.Join(root, "dshd-remote")
+		if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		payload := []byte("// legacy dshd-remote\n")
+		if err := os.WriteFile(filepath.Join(legacyDir, "index.js"), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(payload)
+		g.Files["dshd-remote/index.js"] = hex.EncodeToString(sum[:])
+		saveGraph(t, root, g)
+		if err := operate("restore", root); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(legacyDir, "extra.txt"), []byte("unexpected\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := operate("verify", root); err == nil || !strings.Contains(err.Error(), "untracked runtime file: dshd-remote/extra.txt") {
+			t.Fatalf("expected untracked extra.txt rejection, got %v", err)
+		}
+	})
+
+	t.Run("modern graph rejects untracked dshd-remote/debug.log", func(t *testing.T) {
+		root, _ := fixtureGraph(t)
+		if err := operate("restore", root); err != nil {
+			t.Fatal(err)
+		}
+		legacyDir := filepath.Join(root, "dshd-remote")
+		if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(legacyDir, "debug.log"), []byte("unexpected\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := operate("verify", root); err == nil || !strings.Contains(err.Error(), "untracked runtime file: dshd-remote/debug.log") {
+			t.Fatalf("modern graph must reject dshd-remote/debug.log, got %v", err)
+		}
+	})
+
+	t.Run("legacy graph rejects redirected dshd-remote/debug.log junction", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("Windows directory junction test")
+		}
+		root, g := fixtureGraph(t)
+		legacyDir := filepath.Join(root, "dshd-remote")
+		if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		payload := []byte("// legacy dshd-remote\n")
+		if err := os.WriteFile(filepath.Join(legacyDir, "index.js"), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(payload)
+		g.Files["dshd-remote/index.js"] = hex.EncodeToString(sum[:])
+		saveGraph(t, root, g)
+		if err := operate("restore", root); err != nil {
+			t.Fatal(err)
+		}
+		target := t.TempDir()
+		if err := createDirectoryLink(target, filepath.Join(legacyDir, "debug.log")); err != nil {
+			t.Fatal(err)
+		}
+		if err := operate("verify", root); err == nil {
+			t.Fatal("accepted reparse point disguised as dshd-remote/debug.log")
+		}
+	})
+}
+
+func TestVerifyHashesEachManagedFileOnce(t *testing.T) {
+	root, g := fixtureGraph(t)
+	if err := operate("restore", root); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	previous := digestFn
+	digestFn = func(filename string) (string, error) {
+		calls.Add(1)
+		return previous(filename)
+	}
+	t.Cleanup(func() { digestFn = previous })
+
+	if err := operate("verify", root); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := calls.Load(), int64(len(g.Files)); got != want {
+		t.Fatalf("verify digest calls = %d, want %d (single pass)", got, want)
 	}
 }

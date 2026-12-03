@@ -155,6 +155,8 @@ func load(root string) (graph, error) {
 	}
 	return g, nil
 }
+var digestFn = digest
+
 func digest(filename string) (string, error) {
 	f, err := os.Open(filename)
 	if err != nil {
@@ -277,7 +279,7 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 			if !ok {
 				return fmt.Errorf("untracked runtime file: %s", name)
 			}
-			actual, err := digest(filename)
+			actual, err := digestFn(filename)
 			if err != nil || actual != expected {
 				return fmt.Errorf("runtime file changed: %s", name)
 			}
@@ -293,7 +295,7 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 			if err := ordinaryParents(root, filename, false); err != nil {
 				return err
 			}
-			actual, err := digest(filename)
+			actual, err := digestFn(filename)
 			if err != nil || actual != expected {
 				return fmt.Errorf("runtime file missing or changed: %s", name)
 			}
