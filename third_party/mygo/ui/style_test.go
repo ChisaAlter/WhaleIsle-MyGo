@@ -722,3 +722,17 @@ func TestReviewedEdges(t *testing.T) {
 		t.Error("Enter pressed an invisible button")
 	}
 }
+
+func TestRowFlexBasisGrowRespectsMinContent(t *testing.T) {
+	b := boxes(t, func(c *context) {
+		coreRow(c).Width(300).Children(func() {
+			coreRow(c).Basis(50).Grow(1).Height(20).Label("a").Children(func() {
+				coreBox(c).Size(200, 10)
+			})
+			coreBox(c).Basis(200).Grow(1).Height(20).Label("b")
+		})
+	}, 320, 40, "a", "b")
+	if !nearRect(b["a"], Rect{0, 0, 200, 20}) || !nearRect(b["b"], Rect{200, 0, 100, 20}) {
+		t.Fatalf("row flex basis+grow min-content violated: a=%v b=%v", b["a"], b["b"])
+	}
+}

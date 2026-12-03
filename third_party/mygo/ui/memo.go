@@ -89,6 +89,7 @@ type memoRegion struct {
 	// flags of what the region holds.
 	texts, observers, selectables bool
 	scrollables, hasInnerMemo     bool
+	hasGhosts                     bool
 	// The layout the region's children had in the last frame: the size of
 	// the element holding them, its layout properties and text style, and
 	// the size of its content when it scrolls.
@@ -423,7 +424,7 @@ func (rt *engine) buildRegion(r *memoRegion, e *node, fn func(), print *memoPrin
 	clear(r.states)
 	r.nodes, r.states = r.nodes[:0], r.states[:0]
 	r.texts, r.observers, r.selectables = false, false, false
-	r.scrollables, r.hasInnerMemo = false, false
+	r.scrollables, r.hasInnerMemo, r.hasGhosts = false, false, false
 	for ch := e.first; ch != nil; ch = ch.next {
 		r.collect(ch)
 	}
@@ -533,12 +534,18 @@ func keptLayout(e *node, w, h float32) bool {
 	if p := memoLayoutOf(e); r.lw != w || r.lh != h || r.lprops != p {
 		// Laid out anew: what its elements measured at the old size goes.
 		tsChanged := p.ts != r.lprops.ts
+		hasInner := r.hasInnerMemo
 		r.placed, r.visValid = false, false
 		for _, n := range r.nodes {
 			n.nmeasure = 0
 			if tsChanged {
 				n.intrinsOK = 0
 				n.leafOK = 0
+			}
+			if hasInner && n.memoOn {
+				if in := rt.memos[n.id]; in != nil {
+					in.placed, in.visValid = false, false
+				}
 			}
 		}
 		return false
@@ -547,22 +554,25 @@ func keptLayout(e *node, w, h float32) bool {
 		e.contentW, e.contentH = r.contentW, r.contentH
 	}
 	if !(r.placed && r.steadyLayout(e) && !e.scrolls()) {
-		r.placed, r.visValid = false, false
-		for _, n := range r.nodes {
-			n.x, n.y = n.rx, n.ry
-		}
+		r.unplace(rt)
 	}
 	rt.memoLaid++
 	return true
 }
 
 func (r *memoRegion) steadyLayout(e *node) bool {
-	return !r.scrollables && !r.observers && len(r.transitions) == 0 && !e.ghosts && e.followX == nil && e.flags&flagInvisible == 0
+	return !r.scrollables && !r.observers && !r.hasGhosts && len(r.transitions) == 0 && !e.ghosts && e.followX == nil && e.flags&flagInvisible == 0
 }
 
-func (r *memoRegion) unplace() {
+func (r *memoRegion) unplace(rt *engine) {
+	hasInner := r.hasInnerMemo
 	for _, n := range r.nodes {
 		n.x, n.y = n.rx, n.ry
+		if hasInner && n.memoOn {
+			if in := rt.memos[n.id]; in != nil {
+				in.placed, in.visValid = false, false
+			}
+		}
 	}
 	r.placed, r.visValid = false, false
 }
@@ -572,7 +582,7 @@ func unplaceAncestors(e *node) {
 	for p := e; p != nil; p = p.parent {
 		if p.memoOn {
 			if r := rt.memos[p.id]; r != nil && r.seen == rt.frame && r.placed {
-				r.unplace()
+				r.unplace(rt)
 			}
 		}
 	}

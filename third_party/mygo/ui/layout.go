@@ -707,7 +707,7 @@ type flexItem struct {
 	marginMain, marginCr float32
 	line                 int
 	deferMin             bool
-	widthOK, basisOK     bool
+	widthOK              bool
 	hasCross             bool
 	resolvedW            float32
 }
@@ -794,7 +794,6 @@ func flexLayout(e *node, cw, ch float32, commit bool) (usedW, usedH float32) {
 				it.base = heightAt(c, it.cross, ch)
 			}
 		}
-		it.basisOK = basisOK
 		// The automatic minimum is the content's, unless it scrolls or
 		// clips that way.
 		it.minMain, it.maxMain = 0, inf
@@ -805,7 +804,7 @@ func flexLayout(e *node, cw, ch float32, commit bool) (usedW, usedH float32) {
 			if v, ok := c.minW.resolve(base(cw)); ok {
 				it.minMain = v
 			} else if !c.scrolls() && c.flags&flagClipX == 0 {
-				if it.maxMain < it.base || (!finite(mainSize) && basisOK) || (e.wrap && finite(mainSize) && basisOK) || (finite(mainSize) && basisOK && c.grow == 0) {
+				if basisOK || it.maxMain < it.base {
 					if basisOK && !it.widthOK {
 						if v, ok := c.width.resolve(base(cw)); ok {
 							it.widthOK, it.resolvedW = true, v
@@ -878,20 +877,9 @@ func flexLayout(e *node, cw, ch float32, commit bool) (usedW, usedH float32) {
 		if row && ln.main-gaps > mainSize-gaps {
 			for i := range its {
 				it := &its[i]
-				if it.deferMin && (it.e.shrink > 0 || it.basisOK) {
-					if it.basisOK && !it.widthOK {
-						if v, ok := it.e.width.resolve(base(cw)); ok {
-							it.widthOK, it.resolvedW = true, v
-						}
-					}
+				if it.deferMin && it.e.shrink > 0 {
 					it.minMain = rowAutoMinMain(it)
 					it.deferMin = false
-					hyp := max(it.minMain, min(it.base, it.maxMain))
-					if hyp != it.hyp {
-						ln.main += hyp - it.hyp
-						it.hyp = hyp
-						it.main = hyp
-					}
 				}
 			}
 		}

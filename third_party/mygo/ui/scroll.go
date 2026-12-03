@@ -125,7 +125,7 @@ func revealAll(root *node, ids []uint64) {
 	walk = func(e *node) {
 		if e.memoOn {
 			if r := e.c.rt.memos[e.id]; r != nil && r.seen == e.c.rt.frame && r.placed {
-				r.unplace()
+				r.unplace(e.c.rt)
 			}
 		}
 		if i := slices.Index(ids, e.id); i >= 0 && found[i] == nil {

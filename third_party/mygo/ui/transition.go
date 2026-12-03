@@ -515,6 +515,20 @@ func (rt *engine) animateExits(root *node, now time.Time, still bool) {
 		g.next = nil
 		p.add(g)
 		p.ghosts = true
+		if p.st != nil && p.st.memo != 0 {
+			rt.memoDirty(p.st.memo)
+		}
+		if p.memoOn {
+			rt.memoDirty(p.id)
+		}
+		for anc := p; anc != nil; anc = anc.parent {
+			if anc.memoOn {
+				if mr := rt.memos[anc.id]; mr != nil {
+					mr.hasGhosts = true
+					mr.placed, mr.visValid = false, false
+				}
+			}
+		}
 		layoutBox(g, r.gone.w, r.gone.h)
 		if s.scale != 1 {
 			w, h := max(s.w, 0)*max(s.scale, 0), max(s.h, 0)*max(s.scale, 0)
@@ -568,13 +582,13 @@ func (rt *engine) snapshotExits() {
 		}
 		if r.snapRoot != nil {
 			if mr != nil && mr.reused && mr.seen == rt.frame && mr.laid &&
-				!e.ghosts && !mr.scrollables && len(mr.transitions) == 0 &&
-				r.snapMemoID == mr.id && r.snapMemoGen == mr.snapGen &&
+				!e.ghosts && !mr.scrollables && !mr.hasGhosts && len(mr.transitions) == 0 &&
+				r.snapMemoID != 0 && r.snapMemoID == mr.id && r.snapMemoGen == mr.snapGen &&
 				mr.scrollsAsCommitted() && snapNodeSelf(e, r.snapRoot) {
 				continue
 			}
 			if snapMatch(e, r.snapRoot) {
-				if mr != nil && mr.seen == rt.frame && mr.laid && !e.ghosts && !mr.scrollables && len(mr.transitions) == 0 {
+				if mr != nil && mr.seen == rt.frame && mr.laid && !e.ghosts && !mr.scrollables && !mr.hasGhosts && len(mr.transitions) == 0 {
 					r.snapMemoID, r.snapMemoGen = mr.id, mr.snapGen
 				} else {
 					r.snapMemoID, r.snapMemoGen = 0, 0
@@ -583,12 +597,43 @@ func (rt *engine) snapshotExits() {
 			}
 		}
 		r.snapshot(e)
-		if mr != nil && mr.seen == rt.frame && mr.laid && !e.ghosts && !mr.scrollables && len(mr.transitions) == 0 {
+		if mr != nil && mr.seen == rt.frame && mr.laid && !e.ghosts && !mr.scrollables && !mr.hasGhosts && len(mr.transitions) == 0 && snapStaticSubtree(e) {
 			r.snapMemoID, r.snapMemoGen = mr.id, mr.snapGen
 		} else {
 			r.snapMemoID, r.snapMemoGen = 0, 0
 		}
 	}
+}
+
+func snapStaticNode(e *node) bool {
+	if e == nil || e.st == nil {
+		return false
+	}
+	if e.paintFn != nil || e.paintAfterFn != nil || e.styleFn != nil ||
+		e.textClient != nil || e.overflow != nil || e.list != nil ||
+		e.rowsOf != nil || e.followX != nil || e.popover != nil ||
+		e.activeDescendant != nil || e.nameFrom != nil || e.field != nil ||
+		e.form != nil || e.colFit != nil || e.gridFit != nil {
+		return false
+	}
+	if e.st.editor != nil || e.st.spans != nil ||
+		len(e.st.locals) > 0 || len(e.st.anims) > 0 ||
+		len(e.frags) > 0 || len(e.spans) > 0 {
+		return false
+	}
+	return true
+}
+
+func snapStaticSubtree(e *node) bool {
+	if !snapStaticNode(e) {
+		return false
+	}
+	for c := e.first; c != nil; c = c.next {
+		if c.leaving == 0 && !snapStaticSubtree(c) {
+			return false
+		}
+	}
+	return true
 }
 
 func snapMatch(e, g *node) bool {
@@ -612,18 +657,9 @@ func snapNodeSelf(e, g *node) bool {
 	if e == nil || g == nil || e.id != g.id || e.kind != g.kind {
 		return false
 	}
-	if e.paintFn != nil || e.paintAfterFn != nil || e.styleFn != nil ||
-		e.textClient != nil || e.overflow != nil || e.list != nil ||
-		e.rowsOf != nil || e.followX != nil || e.popover != nil ||
-		e.activeDescendant != nil || e.nameFrom != nil || e.field != nil ||
-		e.form != nil || e.colFit != nil || e.gridFit != nil {
-		return false
-	}
-	if e.st == nil || g.st == nil || e.st.id != g.st.id ||
-		e.st.editor != nil || g.st.editor != nil ||
-		e.st.spans != nil || g.st.spans != nil ||
-		len(e.st.locals) > 0 || len(g.st.locals) > 0 ||
-		len(e.st.anims) > 0 || len(g.st.anims) > 0 ||
+	if !snapStaticNode(e) || g.st == nil || e.st.id != g.st.id ||
+		g.st.editor != nil || g.st.spans != nil ||
+		len(g.st.locals) > 0 || len(g.st.anims) > 0 ||
 		e.st.flags != g.st.flags ||
 		e.st.scrollX != g.st.scrollX || e.st.scrollY != g.st.scrollY ||
 		e.st.barInset != g.st.barInset || e.st.barVisible != g.st.barVisible {

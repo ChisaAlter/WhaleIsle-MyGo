@@ -487,3 +487,40 @@ func TestMemoAnimationInsideWhileAnimating(t *testing.T) {
 		t.Fatalf("built %v while region 1 animates", a.builds)
 	}
 }
+
+func TestNestedMemoUnplaceOnAttachTo(t *testing.T) {
+	var anchorRef Handle
+	outerTop := float32(0)
+	showPop := false
+	tt := coreNewTester(func(c *context) {
+		coreColumn(c).Padding(outerTop, 0, 0, 0).Children(func() {
+			coreColumn(c).Memo(1).Children(func() {
+				coreColumn(c).Padding(60, 0, 0, 0).Children(func() {
+					coreRow(c).Memo(1).Children(func() {
+						b := coreBox(c).Size(80, 24).Label("Anchor")
+						wrapElement(b).Bind(&anchorRef)
+					})
+				})
+			})
+		})
+		if showPop {
+			pop := coreBox(c).Absolute().Size(60, 20).Label("Popover")
+			wrapElement(pop).AttachTo(anchorRef.binding(c.rt, false).element, AnchorBottomLeft, AnchorTopLeft)
+		}
+	}, 300, 300)
+	tt.Frame()
+	showPop = true
+	tt.Frame()
+	ab, okA := tt.Find("Anchor")
+	pb, okP := tt.Find("Popover")
+	if !okA || !okP || ab.Y != 60 || pb.Y != 84 {
+		t.Fatalf("nested memo AttachTo mislaid: anchor=%v(%v) popover=%v(%v)", ab, okA, pb, okP)
+	}
+	outerTop = 30
+	tt.Frame()
+	ab2, _ := tt.Find("Anchor")
+	pb2, _ := tt.Find("Popover")
+	if ab2.Y != 90 || pb2.Y != 114 {
+		t.Fatalf("moved nested memo AttachTo mislaid: anchor=%v popover=%v", ab2, pb2)
+	}
+}
