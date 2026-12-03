@@ -190,3 +190,57 @@ func TestFileSHA256DiskCacheReusesAndInvalidates(t *testing.T) {
 		t.Fatalf("invalidated sum3 = %q err=%v want %x", sum3, err, want3)
 	}
 }
+
+func TestValidateSessionRuntimeNodeRejectsEqualLengthMtimeManifestRewrite(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv(paths.EnvUserData, filepath.Join(base, "user-data"))
+	vendor := filepath.Join(base, "vendor")
+	if err := os.MkdirAll(vendor, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nodePath := filepath.Join(base, "node.exe")
+	nodeBytes := []byte("stub-node-binary")
+	if err := os.WriteFile(nodePath, nodeBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(nodeBytes)
+	origSHA := hex.EncodeToString(sum[:])
+	manifestPath := filepath.Join(vendor, sessionRuntimeManifestName)
+	raw, err := json.Marshal(map[string]any{
+		"schemaVersion": 1,
+		"node": map[string]string{
+			"sha256": origSHA,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateSessionRuntimeNode(vendor, nodePath); err != nil {
+		t.Fatalf("initial validateSessionRuntimeNode failed: %v", err)
+	}
+	tamperedSHA := strings.Repeat("a", len(origSHA))
+	if tamperedSHA == origSHA {
+		tamperedSHA = strings.Repeat("b", len(origSHA))
+	}
+	tampered := strings.Replace(string(raw), origSHA, tamperedSHA, 1)
+	if len(tampered) != len(raw) || tampered == string(raw) {
+		t.Fatalf("failed to create equal-length tampered manifest")
+	}
+	if err := os.WriteFile(manifestPath, []byte(tampered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(manifestPath, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	err = validateSessionRuntimeNode(vendor, nodePath)
+	if err == nil || !strings.Contains(err.Error(), "differs from the verified Host session runtime") {
+		t.Fatalf("equal-length same-mtime node.sha256 rewrite was accepted: err=%v", err)
+	}
+}
