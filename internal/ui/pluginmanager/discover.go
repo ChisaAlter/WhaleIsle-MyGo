@@ -65,13 +65,13 @@ func discoverView(c *ui.Context, p *page) {
 
 // toolbarMenu is a toolbar menu button: an outline small trigger with a
 // chevron and its menu, closing after a choice.
-func toolbarMenu(c *ui.Context, key, label, name string, items []coss.MenuItem) string {
+func toolbarMenuLazy(c *ui.Context, key, label, name string, itemsFn func() []coss.MenuItem) string {
 	trigger := coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, TrailingIcon: coss.IconChevronDown, Key: key}).MaxWidth(240)
 	if name != "" {
 		trigger.Label(name)
 	}
 	open := ui.Local(trigger, "open", func() bool { return false })
-	id := coss.Menu(c, trigger, open, items, coss.MenuOptions{Label: label})
+	id := coss.MenuLazy(c, trigger, open, itemsFn, coss.MenuOptions{Label: label})
 	if id != "" {
 		*open = false
 	}
@@ -83,8 +83,10 @@ func discoverToolbar(c *ui.Context, p *page) {
 	d := s.Discover
 	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		selected := ""
-		items := make([]coss.MenuItem, 0, len(d.Indexes)+2)
 		for _, index := range d.Indexes {
+			if index.URL != d.Selected {
+				continue
+			}
 			label := index.Title.Resolve(i18n.Locale())
 			if label == "" {
 				label = index.URL
@@ -92,21 +94,37 @@ func discoverToolbar(c *ui.Context, p *page) {
 					label = parsed.Host
 				}
 			}
-			// Duplicate localized titles stay distinct choices.
 			for _, other := range d.Indexes {
 				if other.URL != index.URL && other.Title.Resolve(i18n.Locale()) == index.Title.Resolve(i18n.Locale()) {
 					label += " · " + index.URL
 					break
 				}
 			}
-			if index.URL == d.Selected {
-				selected = label
-			}
-			on := index.URL == d.Selected
-			items = append(items, coss.MenuItem{Kind: coss.MenuCheckbox, ID: "index:" + index.URL, Label: label, Checked: &on})
+			selected = label
+			break
 		}
-		items = append(items, coss.MenuItem{Kind: coss.MenuSeparator}, coss.MenuItem{ID: "sources", Label: copyText("管理索引源…", "Manage index sources…")})
-		switch id := toolbarMenu(c, "discover-market", selected, fmt.Sprintf(copyText("切换插件市场，当前为 %s", "Switch plugin market, currently %s"), selected), items); {
+		switch id := toolbarMenuLazy(c, "discover-market", selected, fmt.Sprintf(copyText("切换插件市场，当前为 %s", "Switch plugin market, currently %s"), selected), func() []coss.MenuItem {
+			items := make([]coss.MenuItem, 0, len(d.Indexes)+2)
+			for _, index := range d.Indexes {
+				label := index.Title.Resolve(i18n.Locale())
+				if label == "" {
+					label = index.URL
+					if parsed, err := url.Parse(index.URL); err == nil && parsed.Host != "" {
+						label = parsed.Host
+					}
+				}
+				// Duplicate localized titles stay distinct choices.
+				for _, other := range d.Indexes {
+					if other.URL != index.URL && other.Title.Resolve(i18n.Locale()) == index.Title.Resolve(i18n.Locale()) {
+						label += " · " + index.URL
+						break
+					}
+				}
+				on := index.URL == d.Selected
+				items = append(items, coss.MenuItem{Kind: coss.MenuCheckbox, ID: "index:" + index.URL, Label: label, Checked: &on})
+			}
+			return append(items, coss.MenuItem{Kind: coss.MenuSeparator}, coss.MenuItem{ID: "sources", Label: copyText("管理索引源…", "Manage index sources…")})
+		}); {
 		case id == "sources":
 			a.ToggleSources()
 		case strings.HasPrefix(id, "index:"):
@@ -140,16 +158,18 @@ func labelFilter(c *ui.Context, p *page) {
 	if len(d.Query.Labels) > 0 {
 		filter = fmt.Sprintf(copyText("标签 · %d", "Labels · %d"), len(d.Query.Labels))
 	}
-	keys := declarationKeys(d.Listing.Metadata.Labels)
-	items := make([]coss.MenuItem, 0, len(keys))
-	for _, id := range keys {
-		on := false
-		for _, v := range d.Query.Labels {
-			on = on || v == id
+	id := toolbarMenuLazy(c, "discover-labels", filter, "", func() []coss.MenuItem {
+		keys := declarationKeys(d.Listing.Metadata.Labels)
+		items := make([]coss.MenuItem, 0, len(keys))
+		for _, id := range keys {
+			on := false
+			for _, v := range d.Query.Labels {
+				on = on || v == id
+			}
+			items = append(items, coss.MenuItem{Kind: coss.MenuCheckbox, ID: id, Label: d.Listing.Metadata.Labels[id].Title.Resolve(i18n.Locale()), Checked: &on})
 		}
-		items = append(items, coss.MenuItem{Kind: coss.MenuCheckbox, ID: id, Label: d.Listing.Metadata.Labels[id].Title.Resolve(i18n.Locale()), Checked: &on})
-	}
-	id := toolbarMenu(c, "discover-labels", filter, "", items)
+		return items
+	})
 	if id == "" {
 		return
 	}
@@ -171,35 +191,48 @@ func labelFilter(c *ui.Context, p *page) {
 
 func sortMenu(c *ui.Context, p *page) {
 	d := p.s.Discover
-	sorts := []manager.MarketSort{{Kind: "index"}, {Kind: "published", Direction: "desc"}}
-	names := []string{copyText("默认顺序", "Default order"), copyText("发布时间", "Publish date")}
-	if strings.TrimSpace(d.Query.Text) != "" {
-		sorts = append([]manager.MarketSort{{Kind: "relevance"}}, sorts...)
-		names = append([]string{copyText("最佳匹配", "Best match")}, names...)
-	}
-	for _, id := range declarationKeys(d.Listing.Metadata.SortKeys) {
-		meta := d.Listing.Metadata.SortKeys[id]
-		sorts = append(sorts, manager.MarketSort{Kind: "key", ID: id, Direction: meta.Order})
-		names = append(names, meta.Title.Resolve(i18n.Locale()))
-	}
-	sortName := names[0]
-	items := make([]coss.MenuItem, 0, len(sorts)+2)
-	for i, sort := range sorts {
-		on := sort == d.Query.Sort
-		if on {
-			sortName = names[i]
+	sortName := copyText("默认顺序", "Default order")
+	switch d.Query.Sort.Kind {
+	case "relevance":
+		if strings.TrimSpace(d.Query.Text) != "" {
+			sortName = copyText("最佳匹配", "Best match")
 		}
-		items = append(items, coss.MenuItem{Kind: coss.MenuCheckbox, ID: fmt.Sprint(i), Label: names[i], Checked: &on})
-	}
-	directed := d.Query.Sort.Kind == "published" || d.Query.Sort.Kind == "key"
-	if directed {
-		label := copyText("改为升序", "Switch to ascending")
-		if d.Query.Sort.Direction == "asc" {
-			label = copyText("改为降序", "Switch to descending")
+	case "published":
+		sortName = copyText("发布时间", "Publish date")
+	case "key":
+		if meta, ok := d.Listing.Metadata.SortKeys[d.Query.Sort.ID]; ok {
+			sortName = meta.Title.Resolve(i18n.Locale())
 		}
-		items = append(items, coss.MenuItem{Kind: coss.MenuSeparator}, coss.MenuItem{ID: "direction", Label: label})
 	}
-	id := toolbarMenu(c, "discover-sort", fmt.Sprintf(copyText("排序：%s", "Sort: %s"), sortName), "", items)
+	var sorts []manager.MarketSort
+	buildItems := func() []coss.MenuItem {
+		sorts = []manager.MarketSort{{Kind: "index"}, {Kind: "published", Direction: "desc"}}
+		names := []string{copyText("默认顺序", "Default order"), copyText("发布时间", "Publish date")}
+		if strings.TrimSpace(d.Query.Text) != "" {
+			sorts = append([]manager.MarketSort{{Kind: "relevance"}}, sorts...)
+			names = append([]string{copyText("最佳匹配", "Best match")}, names...)
+		}
+		for _, id := range declarationKeys(d.Listing.Metadata.SortKeys) {
+			meta := d.Listing.Metadata.SortKeys[id]
+			sorts = append(sorts, manager.MarketSort{Kind: "key", ID: id, Direction: meta.Order})
+			names = append(names, meta.Title.Resolve(i18n.Locale()))
+		}
+		items := make([]coss.MenuItem, 0, len(sorts)+2)
+		for i, sort := range sorts {
+			on := sort == d.Query.Sort
+			items = append(items, coss.MenuItem{Kind: coss.MenuCheckbox, ID: fmt.Sprint(i), Label: names[i], Checked: &on})
+		}
+		directed := d.Query.Sort.Kind == "published" || d.Query.Sort.Kind == "key"
+		if directed {
+			label := copyText("改为升序", "Switch to ascending")
+			if d.Query.Sort.Direction == "asc" {
+				label = copyText("改为降序", "Switch to descending")
+			}
+			items = append(items, coss.MenuItem{Kind: coss.MenuSeparator}, coss.MenuItem{ID: "direction", Label: label})
+		}
+		return items
+	}
+	id := toolbarMenuLazy(c, "discover-sort", fmt.Sprintf(copyText("排序：%s", "Sort: %s"), sortName), "", buildItems)
 	if id == "" {
 		return
 	}

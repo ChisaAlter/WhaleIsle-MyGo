@@ -2,6 +2,7 @@ package market
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,6 +14,42 @@ import (
 // replace it with a service they drive.
 var marketMedia = media.Default
 
+const (
+	maxDataURLCacheSize   = 128
+	maxDataURLSourceBytes = 128 << 10
+)
+
+type cachedDataURL struct {
+	key media.Key
+	src media.Source
+}
+
+var dataURLCache = struct {
+	mu      sync.RWMutex
+	entries map[string]cachedDataURL
+}{}
+
+func cachedMediaDataURL(source string) (media.Key, media.Source) {
+	if len(source) > maxDataURLSourceBytes {
+		return media.DataURL(source)
+	}
+	dataURLCache.mu.RLock()
+	if entry, ok := dataURLCache.entries[source]; ok {
+		dataURLCache.mu.RUnlock()
+		return entry.key, entry.src
+	}
+	dataURLCache.mu.RUnlock()
+
+	key, src := media.DataURL(source)
+	dataURLCache.mu.Lock()
+	if dataURLCache.entries == nil || len(dataURLCache.entries) >= maxDataURLCacheSize {
+		dataURLCache.entries = make(map[string]cachedDataURL, 16)
+	}
+	dataURLCache.entries[source] = cachedDataURL{key: key, src: src}
+	dataURLCache.mu.Unlock()
+	return key, src
+}
+
 // requestImage asks the media service for a data: URL or public http(s)
 // image, sized for a w×h DIP slot (zero: intrinsic). Build code only reads the
 // returned handle: decoding, base64 and downloads run on media workers.
@@ -21,7 +58,7 @@ func requestImage(owner *media.Owner, source string, w, h float32) *media.Handle
 	var src media.Source
 	switch {
 	case strings.HasPrefix(source, "data:image/"):
-		key, src = media.DataURL(source)
+		key, src = cachedMediaDataURL(source)
 	case imgcache.IsHTTPURL(source):
 		key, src = media.Remote(source)
 	default:

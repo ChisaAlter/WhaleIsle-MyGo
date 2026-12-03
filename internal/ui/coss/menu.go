@@ -64,6 +64,15 @@ type menuState struct {
 // returns the ID of the row chosen in this frame, "" otherwise; actions
 // close the menu, checkbox and radio rows keep it open.
 func Menu(c *ui.Context, trigger ui.Element, open *bool, items []MenuItem, o MenuOptions) string {
+	return menuCore(c, trigger, open, items, nil, o)
+}
+
+// MenuLazy behaves like Menu, but builds menu items only while open is true.
+func MenuLazy(c *ui.Context, trigger ui.Element, open *bool, itemsFn func() []MenuItem, o MenuOptions) string {
+	return menuCore(c, trigger, open, nil, itemsFn, o)
+}
+
+func menuCore(c *ui.Context, trigger ui.Element, open *bool, items []MenuItem, itemsFn func() []MenuItem, o MenuOptions) string {
 	t := tok(c)
 	chosen := ""
 	trigger.Expanded(*open)
@@ -72,6 +81,9 @@ func Menu(c *ui.Context, trigger ui.Element, open *bool, items []MenuItem, o Men
 	}
 	align := o.Align
 	ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
+		if itemsFn != nil {
+			items = itemsFn()
+		}
 		place(panel, trigger, o.Side, align, 4)
 		chosen = menuPanel(c, t, panel, items, o, open, 0)
 		popoverReveal(c, panel)
@@ -91,6 +103,16 @@ func MenuPanel(c *ui.Context, items []MenuItem, o MenuOptions) string {
 // the menu key / Shift+F10 pressed while it has the focus), with the menu's
 // look and keys. It returns the chosen row's ID.
 func ContextMenu(c *ui.Context, target ui.Element, items []MenuItem, o MenuOptions) string {
+	return contextMenuCore(c, target, items, nil, o)
+}
+
+// ContextMenuLazy behaves like ContextMenu, but evaluates itemsFn only when the
+// context menu is open.
+func ContextMenuLazy(c *ui.Context, target ui.Element, itemsFn func() []MenuItem, o MenuOptions) string {
+	return contextMenuCore(c, target, nil, itemsFn, o)
+}
+
+func contextMenuCore(c *ui.Context, target ui.Element, items []MenuItem, itemsFn func() []MenuItem, o MenuOptions) string {
 	t := tok(c)
 	st := ui.Local(target, "coss.context", func() contextState { return contextState{} })
 	if target.RightClicked() {
@@ -104,6 +126,9 @@ func ContextMenu(c *ui.Context, target ui.Element, items []MenuItem, o MenuOptio
 	}
 	if !st.open {
 		return ""
+	}
+	if itemsFn != nil {
+		items = itemsFn()
 	}
 	chosen := ""
 	ui.Overlay(c, func() {

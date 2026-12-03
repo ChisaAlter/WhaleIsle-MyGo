@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -283,11 +284,21 @@ func artwork(c *ui.Context, p *page, source string) {
 func artworkSized(c *ui.Context, p *page, frame, size float32, source string) {
 	t := design.For(c)
 	ui.Box(c).Size(frame, frame).Shrink(0).Center().Radius(design.RadiusLG).Border(design.BorderWidth, t.Border).Background(t.Card).Clip().Children(func() {
-		for _, src := range [2]string{source, builtInArtwork("default")} {
-			if src == "" {
-				continue
+		if source == webSearchArtworkToken {
+			if bmp := searchArtworkBitmap(); bmp != nil {
+				ui.Image(c, bmp).Size(size, size).Fit(ui.Contain)
+				return
 			}
-			shown, h := marketui.PluginImageHandle(c, src, size, size, p.m.Media)
+		}
+		if source != "" {
+			shown, h := marketui.PluginImageHandle(c, source, size, size, p.m.Media)
+			if shown {
+				return
+			}
+			p.watch.Track(h)
+		}
+		if def := builtInArtwork("default"); def != "" && def != source {
+			shown, h := marketui.PluginImageHandle(c, def, size, size, p.m.Media)
 			if shown {
 				return
 			}
@@ -297,23 +308,74 @@ func artworkSized(c *ui.Context, p *page, frame, size float32, source string) {
 	})
 }
 
+type installedPartitionCache struct {
+	rev, epoch uint64
+	contribKey uint64
+	packages   []manager.Package
+	basic      []Contribution
+	official   []manager.Package
+	bundles    []manager.Package
+	offersMore bool
+}
+
+func contributionsPartitionKey(items []Contribution) uint64 {
+	v := pagekit.NewVersion().Uint(uint64(len(items)))
+	for _, item := range items {
+		v = v.String(item.Kind).String(item.Key).String(item.Title).String(item.Summary).Uint(uint64(item.Order))
+	}
+	return v.Key()
+}
+
 func installedView(c *ui.Context, p *page) {
 	s, a, m := p.s, p.a, p.m
 	version := p.version()
 	list := ui.Column(c).Key("plugins-installed").FillWidth().MinWidth(0).Gap(design.Sp(6)).Memo(version)
 	list.Children(func() {
-		packages := make([]manager.Package, 0, len(s.Packages))
-		for _, pkg := range s.Packages {
-			if manager.Listed(pkg) {
-				packages = append(packages, pkg)
+		cache := ui.Local(list, "installed-partition", func() installedPartitionCache { return installedPartitionCache{} })
+		contribKey := contributionsPartitionKey(m.Contributions)
+		if cache.rev != p.rev || cache.epoch != p.epoch || cache.contribKey != contribKey {
+			packages := make([]manager.Package, 0, len(s.Packages))
+			for _, pkg := range s.Packages {
+				if manager.Listed(pkg) {
+					packages = append(packages, pkg)
+				}
 			}
+			sort.SliceStable(packages, func(i, j int) bool {
+				if packages[i].Official != packages[j].Official {
+					return packages[i].Official
+				}
+				return packages[i].Official && manager.OfficialRank(packages[i].Name) < manager.OfficialRank(packages[j].Name)
+			})
+			items := append([]Contribution{}, m.Contributions...)
+			sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
+			var bundles, official []manager.Package
+			offersMore := false
+			for _, pkg := range packages {
+				if pkg.Official {
+					offersMore = true
+					if manager.Pinned(pkg) {
+						official = append(official, pkg)
+					}
+					continue
+				}
+				bundles = append(bundles, pkg)
+			}
+			var basic []Contribution
+			for _, item := range items {
+				if item.Kind == "item" {
+					basic = append(basic, item)
+				}
+			}
+			cache.rev = p.rev
+			cache.epoch = p.epoch
+			cache.contribKey = contribKey
+			cache.packages = packages
+			cache.basic = basic
+			cache.official = official
+			cache.bundles = bundles
+			cache.offersMore = offersMore
 		}
-		sort.SliceStable(packages, func(i, j int) bool {
-			if packages[i].Official != packages[j].Official {
-				return packages[i].Official
-			}
-			return packages[i].Official && manager.OfficialRank(packages[i].Name) < manager.OfficialRank(packages[j].Name)
-		})
+		packages, basic, official, bundles, offersMore := cache.packages, cache.basic, cache.official, cache.bundles, cache.offersMore
 		if s.View.Kind == "more" {
 			rows(c, func() {
 				for _, pkg := range packages {
@@ -323,26 +385,6 @@ func installedView(c *ui.Context, p *page) {
 				}
 			})
 			return
-		}
-		items := append([]Contribution{}, m.Contributions...)
-		sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
-		var bundles, official []manager.Package
-		offersMore := false
-		for _, pkg := range packages {
-			if pkg.Official {
-				offersMore = true
-				if manager.Pinned(pkg) {
-					official = append(official, pkg)
-				}
-				continue
-			}
-			bundles = append(bundles, pkg)
-		}
-		var basic []Contribution
-		for _, item := range items {
-			if item.Kind == "item" {
-				basic = append(basic, item)
-			}
 		}
 		if len(basic) > 0 {
 			pagekit.Section(c, copyText("内置插件配置", "Built-in plugin settings"), nil, func() {
@@ -445,6 +487,12 @@ func itemRow(c *ui.Context, p *page, item Contribution) {
 // packageRow is one installed package: artwork, name and badges, summary
 // and source line, the enable switch and the actions menu. It is a memo
 // region of its own, so the pointer over one row rebuilds that row alone.
+type packageMenuSlot struct {
+	pkg manager.Package
+	s   manager.State
+	fn  func() []coss.MenuItem
+}
+
 func packageRow(c *ui.Context, p *page, pkg manager.Package, version uint64) {
 	s, a := p.s, p.a
 	t := design.For(c)
@@ -461,7 +509,14 @@ func packageRow(c *ui.Context, p *page, pkg manager.Package, version uint64) {
 		}
 		c.After(time.Until(time.Unix(0, s.HighlightUntil)))
 	}
-	if id := coss.ContextMenu(c, row, packageMenu(pkg, s), coss.MenuOptions{Label: copyText("插件操作", "Plugin actions")}); id != "" {
+	menuSlot := ui.Local(row, "pkg-menu-slot", func() packageMenuSlot { return packageMenuSlot{} })
+	menuSlot.pkg = pkg
+	menuSlot.s = s
+	if menuSlot.fn == nil {
+		slot := menuSlot
+		menuSlot.fn = func() []coss.MenuItem { return packageMenu(slot.pkg, slot.s) }
+	}
+	if id := coss.ContextMenuLazy(c, row, menuSlot.fn, coss.MenuOptions{Label: copyText("插件操作", "Plugin actions")}); id != "" {
 		runPackageAction(a, pkg, id)
 	}
 	row.Memo(version).Children(func() {
@@ -491,17 +546,17 @@ func packageRow(c *ui.Context, p *page, pkg manager.Package, version uint64) {
 			if coss.Switch(c, &value, "", coss.CheckOptions{Label: copyText("启用 ", "Enable ") + pkg.Name, Disabled: s.ActionBusy(pkg.Name) || pkg.SwitchLocked()}).Changed() {
 				a.Enable(pkg.Name, value)
 			}
-			moreMenu(c, pkg, s, a)
+			moreMenu(c, pkg, menuSlot.fn, a)
 		})
 	})
 }
 
 // moreMenu is a row's ⋯ menu button.
-func moreMenu(c *ui.Context, pkg manager.Package, s manager.State, a manager.Actions) {
+func moreMenu(c *ui.Context, pkg manager.Package, menuFn func() []coss.MenuItem, a manager.Actions) {
 	label := copyText("更多操作", "More actions")
 	trigger := coss.Button(c, "", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonIconSM, Icon: coss.IconEllipsis, Label: label}).Tooltip(label)
 	open := ui.Local(trigger, "open", func() bool { return false })
-	if id := coss.Menu(c, trigger, open, packageMenu(pkg, s), coss.MenuOptions{Align: coss.AlignEnd, Label: label}); id != "" {
+	if id := coss.MenuLazy(c, trigger, open, menuFn, coss.MenuOptions{Align: coss.AlignEnd, Label: label}); id != "" {
 		runPackageAction(a, pkg, id)
 	}
 }
@@ -632,13 +687,28 @@ func sortedKeys[V any](values map[string]V) []string {
 	return keys
 }
 
+var (
+	declarationCollateMu sync.Mutex
+	declarationCollators = map[string]*collate.Collator{}
+)
+
 func declarationKeys(values map[string]manager.NamedMetadata) []string {
 	keys := sortedKeys(values)
-	order := collate.New(language.Make(i18n.Locale()))
+	if len(keys) <= 1 {
+		return keys
+	}
+	locale := i18n.Locale()
+	declarationCollateMu.Lock()
+	order := declarationCollators[locale]
+	if order == nil {
+		order = collate.New(language.Make(locale))
+		declarationCollators[locale] = order
+	}
 	sort.SliceStable(keys, func(i, j int) bool {
-		comparison := order.CompareString(values[keys[i]].Title.Resolve(i18n.Locale()), values[keys[j]].Title.Resolve(i18n.Locale()))
+		comparison := order.CompareString(values[keys[i]].Title.Resolve(locale), values[keys[j]].Title.Resolve(locale))
 		return comparison < 0 || comparison == 0 && keys[i] < keys[j]
 	})
+	declarationCollateMu.Unlock()
 	return keys
 }
 
