@@ -158,14 +158,6 @@ func (s parsedSchema) kindAt(path []string, want string) bool {
 	return walk(s.root, path, 0)
 }
 
-func schemaKind(raw json.RawMessage, path []string, want string) bool {
-	s, ok := parseSchema(raw)
-	if !ok {
-		return false
-	}
-	return s.kindAt(path, want)
-}
-
 func fieldPath(r Row, field string) []string { return append(append([]string(nil), r.Path...), field) }
 
 func appendFieldPath(buf []string, base []string, field string) []string {

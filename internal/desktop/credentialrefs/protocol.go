@@ -130,6 +130,8 @@ func parseSchema(raw json.RawMessage) (parsedSchema, bool) {
 	return parsedSchema{root: root, refs: refs}, true
 }
 
+// stringAt resolves inline and serialized schemastery nodes. Only an
+// adapter-declared string credential-reference field can become a write target.
 func (s parsedSchema) stringAt(path []string) bool {
 	var walk func(any, []string, int) bool
 	walk = func(node any, remaining []string, depth int) bool {
@@ -286,14 +288,4 @@ func load(call request) ([]Row, error) {
 		}
 	}
 	return rows, nil
-}
-
-// schemaStringAt resolves inline and serialized schemastery nodes. Only an
-// adapter-declared string credential-reference field can become a write target.
-func schemaStringAt(raw json.RawMessage, path []string) bool {
-	s, ok := parseSchema(raw)
-	if !ok {
-		return false
-	}
-	return s.stringAt(path)
 }
