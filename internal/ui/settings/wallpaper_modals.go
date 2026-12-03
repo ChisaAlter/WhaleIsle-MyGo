@@ -118,6 +118,7 @@ func wallpaperImagePreference(c *ui.Context, g *WallpaperEditor, fg, muted ui.Co
 		key = key.Sized(1440, 360)
 		key.Cover = true
 		handle := media.Default().Request(holder.owner, key, src)
+		g.previewPending = handle.State() == media.Pending
 		previewBitmap := handle.Bitmap()
 		preview.Children(func() {
 			if g.currentPreferences().Glass >= 90 {
@@ -282,13 +283,14 @@ func wallpaperGalleryBody(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color)
 		coss.Spinner(c, coss.SpinnerOptions{})
 	}
 	grid := ui.Grid(c.Key("wallpaper-image-grid")).FillWidth().MinWidth(0).Gap(design.Sp(3))
-	width := grid.Bounds().W
+	width := settingsContentWidth(c, grid, 0)
+	columns := max(1, int((width+12)/188))
 	grid.Draw(func(_ *ui.Painter, r ui.Rect) {
-		if width != r.W {
+		if max(1, int((r.W+12)/188)) != columns {
 			c.Invalidate()
 		}
 	})
-	grid.Columns(max(1, int((width+12)/188))).Children(func() {
+	grid.Columns(columns).Children(func() {
 		for _, item := range g.visible() {
 			item := item
 			card := kSurface(c, ui.Column(c.Key(item.SourceID+"/"+item.ID)).MinWidth(0).Clip())

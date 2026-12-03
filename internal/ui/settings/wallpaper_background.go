@@ -64,6 +64,7 @@ type WallpaperEditor struct {
 	downloadItem                                          *wallpapers.Item
 	pointerPreview                                        *ui.DecorativePreview
 	backgroundPreview                                     *chrome.BackgroundEffectPreview
+	previewPending                                        bool
 	LowPowerGPU                                           bool
 }
 
@@ -125,28 +126,6 @@ func (g *WallpaperEditor) AcceptHost(p wallpapers.Preferences) {
 }
 func NewWallpaperEditor(p wallpapers.Preferences, dir string, save func(wallpapers.Preferences) error, apply func(string) error, run func(func() func())) *WallpaperEditor {
 	return &WallpaperEditor{Prefs: p.Clone(), Saved: p.Clone(), Directory: dir, Save: save, Apply: apply, Run: run, Source: "bing", Category: "100", Year: "最近", Page: 1, Thumbs: map[string]*ui.Bitmap{}}
-}
-func (g *WallpaperEditor) commit() bool {
-	if g.Prefs.Effect != g.currentPreferences().Effect {
-		g.Prefs.EffectExplicit = true
-	}
-	if g.Save == nil {
-		g.Status = providerCopy("背景设置为只读。", "Background settings are read-only.")
-		return false
-	}
-	if err := g.Save(g.Prefs); err != nil {
-		g.Status = errcopy.Sentence(err)
-		g.failure = g.Status
-		return false
-	}
-	if g.Pending != nil && g.Pending() {
-		pending := g.Prefs.Clone()
-		g.pendingPreferences = &pending
-	} else {
-		g.Saved = g.Prefs.Clone()
-	}
-	g.Status = ""
-	return true
 }
 
 // Catalog actions save their own fields without committing an unfinished

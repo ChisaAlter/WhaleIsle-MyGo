@@ -9,8 +9,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/pet"
+	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/state"
 	"whaleisle/internal/store/settings"
+	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -308,14 +311,8 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 	// The search hit pulse fills with the same sidebar-accent wash.
 	settingsSearchJumpState(c).HitFill = t.SidebarAccent
 	glassActive := settingsGlassActive(t)
-	groups := navigationGroups(m, snap)
 	key := newMemoKey(m.rev()).u(design.Revision()).u(theme.Revision()).s(string(active), i18n.Locale()).b(searching, glassActive, t.IsDark())
-	for _, group := range groups {
-		key.s(group.label)
-		for _, entry := range group.entries {
-			key.s(string(entry.id), navigationLabel(m, entry.id), entry.icon)
-		}
-	}
+	navigationMemoKey(key, m, snap)
 	railBg := t.Sidebar
 	if glassActive {
 		railBg = settingsRailGlassFill(t.IsDark())
@@ -332,6 +329,7 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 		// the inner column rather than ui.Scroll so scroll state stays live.
 		ui.Scroll(c.Key("settings-rail-scroll")).FillWidth().Grow(1).MinHeight(0).Padding(0, design.Sp(4), 0, design.Sp(2)).Children(func() {
 			ui.Column(c.Key("settings-rail-groups")).FillWidth().MinWidth(0).Memo(key.sum()).Children(func() {
+				groups := navigationGroups(m, snap)
 				for _, group := range groups {
 					ui.Column(c.Key("settings-group-"+group.label)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(0, 0, design.Sp(2), 0).Children(func() {
 						ui.Row(c).FillWidth().Height(design.Sp(8)).Shrink(0).PaddingX(design.Sp(2)).AlignItems(ui.Center).Children(func() {
@@ -606,6 +604,37 @@ func boolPtrMemo(k *memoKey, p *bool) {
 	k.b(true, *p)
 }
 
+func strPtrMemo(k *memoKey, p *string) {
+	if p == nil {
+		k.b(false)
+		return
+	}
+	k.b(true).s(*p)
+}
+
+func dataLocationMemo(k *memoKey, d *DataLocationAccess) {
+	if d == nil {
+		k.b(false)
+		return
+	}
+	k.b(true, d.RecordBroken, d.ReadOnly, d.ImportAvailable, d.ImportChecking,
+		d.OnChange != nil, d.OnOpen != nil, d.OnReset != nil, d.OnImport != nil, d.OnImportPrevious != nil).
+		s(d.Current, d.Default, d.Recorded, d.ReadOnlyReason, d.Err, d.LastAction, d.PreviousPath)
+}
+
+func wallpaperPrefsMemo(k *memoKey, p wallpapers.Preferences) {
+	k.s(p.Original, p.Effect, p.Preset, p.Variant, p.CursorEffect, p.CursorPreset).
+		f(p.Glass).f(p.Terminal).f(p.Blur).f(p.Pixelate).f(p.Speed).f(p.CursorSpeed).f(p.CursorSize).
+		u(uint64(p.Count)).
+		b(p.Transparent, p.HideSidebarMask, p.SkinWallpaperEnabled, p.MetallicButtons, p.EffectExplicit, p.CursorEnabled)
+	for i := range p.Colors {
+		k.s(p.Colors[i])
+	}
+	for i := range p.CursorColors {
+		k.s(p.CursorColors[i])
+	}
+}
+
 // formPaneMemoKey returns a complete content-addressed memo version for
 // settings sections whose full view state is enumerable. Sections backed by
 // arbitrary callbacks, live meters, or async background state return ok=false.
@@ -614,7 +643,7 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 		return 0, false
 	}
 	jump := settingsSearchJumpState(c)
-	if jump.Pending || c.Now().Before(jump.HighlightUntil) {
+	if jump.Pending || jump.FilterQuery != "" || c.Now().Before(jump.HighlightUntil) {
 		return 0, false
 	}
 	t := tk(c)
@@ -626,6 +655,102 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 		u(uint64(*settingsPaneWidthHintState(c) * 10))
 
 	switch {
+	case active == SectionGeneral && !m.CredentialsActive && m.Desktop != nil && !m.AccountActive:
+		d := m.Desktop
+		if d.Shortcuts != nil && (d.Shortcuts.ReferenceOpen || d.Shortcuts.Recording != "" || d.Shortcuts.ResetPending) {
+			return 0, false
+		}
+		if m.FilterPtr != nil && *m.FilterPtr != "" {
+			return 0, false
+		}
+		bodySettingsAccessMemo(k, d.Host)
+		k.b(d.Shortcuts != nil, d.UpdateBusy,
+			d.OnSave != nil, d.OnSetLocale != nil, d.OnSetCloseToTray != nil, d.OnSetAutoStartDesktop != nil,
+			d.OnSetRestartPreference != nil, d.OnDetectElectron != nil, d.OnCheckUpdates != nil,
+			d.OnBrowseWorkspace != nil, d.OnOpenComponents != nil, d.OnOpenImport != nil,
+			d.OnOpenHostDiagnostics != nil, d.OnOpenUpdatePreferences != nil).
+			s(d.Version, d.LastAction, d.Err)
+		boolPtrMemo(k, d.AutoStartDesktop)
+		boolPtrMemo(k, d.Fields.CloseToTray)
+		boolPtrMemo(k, d.Fields.HarnessAutoRestart)
+		boolPtrMemo(k, d.Fields.OpenAtLogin)
+		strPtrMemo(k, d.Fields.Locale)
+		strPtrMemo(k, d.Fields.Workspace)
+		strPtrMemo(k, d.Fields.Port)
+		strPtrMemo(k, d.Fields.Theme)
+		strPtrMemo(k, d.Fields.WallpaperPath)
+		strPtrMemo(k, d.Fields.HarnessRestartMaxAttempts)
+		strPtrMemo(k, d.Fields.HarnessRestartBaseDelayMs)
+		if d.RestartPolicy != nil {
+			k.b(true, d.RestartPolicy.AutoRestart).u(uint64(d.RestartPolicy.MaxAttempts)).u(uint64(d.RestartPolicy.BaseDelayMs))
+		} else {
+			k.b(false)
+		}
+		dataLocationMemo(k, d.DataLocation)
+		if d.Preferences != nil {
+			e := d.Preferences
+			k.b(true, e.OnSave != nil).s(e.Status, e.StatusDetail, e.Saved.Interface.Family, e.Saved.Code.Family, e.Saved.Terminal.Family).
+				f(float64(e.Draft.Chat.Size)).f(float64(e.Draft.Code.Size)).f(float64(e.Draft.Terminal.Size))
+		} else {
+			k.b(false)
+		}
+		accountSignIn := m.Account != nil && !usagestore.AccountStatusSignedIn(m.Account.Status) && (m.OnSignIn != nil || m.OnSelectAccount != nil)
+		k.b(accountSignIn, m.OnSignIn != nil, m.OnSelectAccount != nil, m.OnSelectDesktop != nil,
+			m.OnSelectNamespace != nil, m.Credentials != nil && m.OnSelectCredentials != nil,
+			m.About == nil && hasDesktopDiagnostics(d), m.Store != nil, m.FilterPtr != nil).
+			s(snap.SelectedNS).u(uint64(len(snap.Namespaces)))
+		return k.sum(), true
+
+	case active == SectionAppearance && m.Appearance != nil:
+		a := m.Appearance
+		if a.Preferences != nil && a.Preferences.Selected != "" {
+			return 0, false
+		}
+		if a.Background != nil {
+			g := a.Background
+			if g.galleryOpen || g.sourcesOpen || g.sourceEditOpen || g.cropOpen || g.Busy || g.filterKey != "" || g.Status != "" || g.previewPending || g.failure != "" {
+				return 0, false
+			}
+			prefs := g.currentPreferences()
+			wallpaperPrefsMemo(k, prefs)
+			k.b(true, g.LowPowerGPU, g.Save != nil, g.Apply != nil, g.Run != nil).
+				s(g.explicitWallpaper()).u(uint64(len(g.Items))).u(uint64(len(g.Thumbs)))
+		} else {
+			k.b(false)
+		}
+		bodySettingsAccessMemo(k, a.Host)
+		k.b(renderpolicy.Minimal(), a.LowPowerGPU, a.OnBrowseWallpaper != nil, a.OnSetTheme != nil, a.OnSave != nil).
+			s(a.LastAction, a.Err).u(uint64(len(a.WallpaperChoices)))
+		strPtrMemo(k, a.Theme)
+		strPtrMemo(k, a.WallpaperPath)
+		if a.Minimal != nil {
+			k.b(true, a.Minimal.OnToggle != nil, a.Minimal.OnToggleSuggestions != nil)
+			boolPtrMemo(k, a.Minimal.Enabled)
+			boolPtrMemo(k, a.Minimal.Suggestions)
+		} else {
+			k.b(false)
+		}
+		if a.Glass != nil {
+			k.b(true, a.Glass.OnToggle != nil)
+			boolPtrMemo(k, a.Glass.Enabled)
+		} else {
+			k.b(false)
+		}
+		if a.Preferences != nil {
+			e := a.Preferences
+			k.b(true, e.OnSave != nil, e.OnImport != nil).
+				s(e.Status, e.StatusDetail, e.Draft.Light, e.Draft.Dark, e.Saved.Light, e.Saved.Dark,
+					e.Draft.Interface.Family, e.Draft.Code.Family, e.Draft.Composer.Family, e.Draft.Terminal.Family).
+				f(float64(e.Draft.Interface.Size)).f(float64(e.Draft.Code.Size)).
+				u(uint64(len(e.Draft.Custom))).u(uint64(len(e.Saved.Custom)))
+			for _, f := range e.Draft.Custom {
+				k.s(f.ID, f.Name, f.Light.Background, f.Light.Foreground, f.Light.Accent, f.Dark.Background, f.Dark.Foreground, f.Dark.Accent)
+			}
+		} else {
+			k.b(false)
+		}
+		return k.sum(), true
+
 	case active == SectionPlugins && m.Plugins != nil && len(m.Plugins.Tabs) == 0:
 		a := m.Plugins
 		k.b(a.HasListRPC, a.ClientReady, a.Loading, a.Busy, a.CanRestart,

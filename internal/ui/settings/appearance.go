@@ -38,6 +38,7 @@ func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	a := m.Appearance
+	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	bodyHostState(c, a.Host, muted)
 	// Minimal mode leads the page: it pauses the effects the rest of it edits.
 	minimalModePane(c, a.Minimal, fg, muted)
@@ -56,7 +57,7 @@ func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 					if selected {
 						// ColorSchemeTiles.themeCube.selected: module-platform fill
 						// and the same .5 DIP border in neutral-bluish-400.
-						button.Background(theme.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).SelectorFill)).Border(.5, tk(c).Ring)
+						button.Background(theme.Color(colors.SelectorFill)).Border(.5, tk(c).Ring)
 					} else if button.Hovered() {
 						button.Background(c.Theme().SurfaceHover)
 					}
@@ -79,7 +80,7 @@ func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 		}
 		settingsAlert(c, "appearance:72", schemeError.failed(), schemeError.sentence, schemeError.detail)
 	})
-	themeLibraryPane(c, a.Preferences, theme.Resolve(m.ThemeID).Active(m.SystemDark), fg, muted)
+	themeLibraryPane(c, a.Preferences, colors, fg, muted)
 	if a.Background != nil {
 		if a.LowPowerGPU {
 			a.Background.LowPowerGPU = true

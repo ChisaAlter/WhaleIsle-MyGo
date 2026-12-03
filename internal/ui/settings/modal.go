@@ -69,7 +69,7 @@ func ModalView(c *ui.Context, m Model) {
 		panel.Children(func() {
 			modalW := settingsModalWidthHintState(c)
 			prevW := *modalW
-			*modalW = w
+			*modalW = max(float32(0), w-2*borderWidth)
 			defer func() { *modalW = prevW }()
 			View(c, m)
 		})
