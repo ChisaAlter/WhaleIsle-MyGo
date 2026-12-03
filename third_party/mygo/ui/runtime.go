@@ -287,14 +287,16 @@ type engine struct {
 	// assistive technology asked for the content.
 	dropOver uint64
 	access   bool
-	// accBuild is the tree for assistive technology being built, into
-	// nodes kept from frame to frame, accLast the tree the host got last,
-	// numbered accSeq, and accChanged the indexes of the nodes that
-	// changed since (updateAccess).
-	accBuild   platform.AccessTree
+	// accTrees hold the last frame's and current frame's accessibility trees
+	// (alternated by accSlot) to reuse backing slices cleanly, accLast points
+	// to the tree the host got last (numbered accSeq), and accChanged tracks
+	// the node indexes that changed since (updateAccess).
+	accTrees   [2]platform.AccessTree
+	accDeltas  [2]platform.AccessDelta
+	accChanged [2][]int
 	accLast    *platform.AccessTree
+	accSlot    uint8
 	accSeq     uint64
-	accChanged []int
 	accPainted [3]float32
 	blinkStart time.Time
 	inFrame    bool
@@ -993,6 +995,11 @@ func listCoversViewport(e *node, dy float32) bool {
 func shiftSubtree(e *node, dx, dy float32) {
 	e.x += dx
 	e.y += dy
+	if e.memoOn {
+		if r := e.c.rt.memos[e.id]; r != nil && r.placed {
+			r.shiftPlacedCoords(dx, dy)
+		}
+	}
 	if e.hasVisRect {
 		e.visRect.X += dx
 		e.visRect.Y += dy

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -87,6 +88,7 @@ type memoRegion struct {
 	transitions []transitionUse
 	// flags of what the region holds.
 	texts, observers, selectables bool
+	scrollables, hasInnerMemo     bool
 	// The layout the region's children had in the last frame: the size of
 	// the element holding them, its layout properties and text style, and
 	// the size of its content when it scrolls.
@@ -94,6 +96,15 @@ type memoRegion struct {
 	lw, lh             float32
 	lprops             memoLayout
 	contentW, contentH float64
+	placed             bool
+	px, py, ex, ey     float32
+	visValid           bool
+	visAxisClip        bool
+	visBox             Rect
+	visFlags           uint32
+	childVis           Rect
+	childHasVis        bool
+	snapGen            uint64
 	// The commit of the region's children: where the region was, against
 	// which clip, scope and page, and what they added to the hit list, the
 	// focus order and the labels; bounds is the union of the hits, which
@@ -109,7 +120,6 @@ type memoRegion struct {
 	focusOrder  []uint64
 	focusScopes []focusScope
 	labels      []labelNode
-	selTexts    []*state
 	bounds      Rect
 	// scrolls are the scroll containers in the region, with their offsets
 	// as it committed, which its hits and nodes follow.
@@ -310,6 +320,9 @@ func (rt *engine) inRegion(s *state, id uint64) bool {
 func (rt *engine) keepRegion(r *memoRegion, e *node) {
 	c := &rt.c
 	e.first, e.last, e.nchild = r.first, r.last, r.nchild
+	if e.last != nil {
+		e.last.next = nil
+	}
 	for ch := e.first; ch != nil; ch = ch.next {
 		ch.parent = e
 	}
@@ -319,25 +332,27 @@ func (rt *engine) keepRegion(r *memoRegion, e *node) {
 		}
 		r.depth = d
 	}
-	for _, n := range r.nodes {
+	base := len(c.slots)
+	c.slots = slices.Grow(c.slots, len(r.nodes))[:base+len(r.nodes)]
+	hasInner := r.hasInnerMemo
+	for i, n := range r.nodes {
 		// A handle made now for a kept element is this pass's; those made
 		// as it was built expire, as handles do.
-		c.slots = append(c.slots, n)
-		n.serial = int32(len(c.slots))
+		c.slots[base+i] = n
+		n.serial = int32(base+i) + 1
 		n.epoch = rt.epoch
-	}
-	for _, s := range r.states {
-		if !(s.seen == rt.frame && s.pass == rt.pass) {
-			rt.touched = append(rt.touched, s)
-		}
-		s.seen, s.pass = rt.frame, rt.pass
-	}
-	for _, n := range r.nodes {
-		if n.memoOn {
+		if hasInner && n.memoOn {
 			// A region inside, kept with this one.
 			if in := rt.memos[n.id]; in != nil {
 				in.seen, in.seenPass, in.reused = rt.frame, rt.pass, true
 			}
+		}
+	}
+	rt.touched = slices.Grow(rt.touched, len(r.states))
+	for _, s := range r.states {
+		if !(s.seen == rt.frame && s.pass == rt.pass) {
+			rt.touched = append(rt.touched, s)
+			s.seen, s.pass = rt.frame, rt.pass
 		}
 	}
 	rt.nextRegs = append(rt.nextRegs, r.regs...)
@@ -383,6 +398,8 @@ func (rt *engine) buildRegion(r *memoRegion, e *node, fn func(), print *memoPrin
 	r.version, r.print = e.memoVersion, *print
 	r.seen, r.seenPass, r.reused = rt.frame, rt.pass, false
 	r.dirty, r.laid, r.committed, r.described = false, false, false, false
+	r.placed, r.visValid = false, false
+	r.snapGen++
 	r.measured, r.heights, r.selPrepared = [2]bool{}, r.heights[:0], false
 	r.focus = false
 	r.live = after.consumed || after.animating || !after.wake.Equal(before.wake) ||
@@ -406,6 +423,7 @@ func (rt *engine) buildRegion(r *memoRegion, e *node, fn func(), print *memoPrin
 	clear(r.states)
 	r.nodes, r.states = r.nodes[:0], r.states[:0]
 	r.texts, r.observers, r.selectables = false, false, false
+	r.scrollables, r.hasInnerMemo = false, false
 	for ch := e.first; ch != nil; ch = ch.next {
 		r.collect(ch)
 	}
@@ -436,6 +454,12 @@ func (r *memoRegion) collect(e *node) {
 	}
 	if e.observeLayout != nil || e.offsetAfterLayout != nil {
 		r.observers = true
+	}
+	if e.scrolls() || e.list != nil || e.followX != nil {
+		r.scrollables = true
+	}
+	if e.memoOn {
+		r.hasInnerMemo = true
 	}
 	// What refers to elements outside the region, or holds what lists,
 	// tables, toolbars and forms make as they lay out, is not kept.
@@ -506,21 +530,91 @@ func keptLayout(e *node, w, h float32) bool {
 	if r == nil || !r.reused || !r.laid || r.seen != rt.frame || r.first != e.first || e.grid && len(e.cols)+len(e.rows) > 0 {
 		return false
 	}
-	if r.lw != w || r.lh != h || r.lprops != memoLayoutOf(e) {
+	if p := memoLayoutOf(e); r.lw != w || r.lh != h || r.lprops != p {
 		// Laid out anew: what its elements measured at the old size goes.
+		tsChanged := p.ts != r.lprops.ts
+		r.placed, r.visValid = false, false
 		for _, n := range r.nodes {
 			n.nmeasure = 0
+			if tsChanged {
+				n.intrinsOK = 0
+				n.leafOK = 0
+			}
 		}
 		return false
-	}
-	for _, n := range r.nodes {
-		n.x, n.y = n.rx, n.ry
 	}
 	if e.scrolls() {
 		e.contentW, e.contentH = r.contentW, r.contentH
 	}
+	if !(r.placed && r.steadyLayout(e) && !e.scrolls()) {
+		r.placed, r.visValid = false, false
+		for _, n := range r.nodes {
+			n.x, n.y = n.rx, n.ry
+		}
+	}
 	rt.memoLaid++
 	return true
+}
+
+func (r *memoRegion) steadyLayout(e *node) bool {
+	return !r.scrollables && !r.observers && len(r.transitions) == 0 && !e.ghosts && e.followX == nil && e.flags&flagInvisible == 0
+}
+
+func (r *memoRegion) unplace() {
+	for _, n := range r.nodes {
+		n.x, n.y = n.rx, n.ry
+	}
+	r.placed, r.visValid = false, false
+}
+
+func unplaceAncestors(e *node) {
+	rt := e.c.rt
+	for p := e; p != nil; p = p.parent {
+		if p.memoOn {
+			if r := rt.memos[p.id]; r != nil && r.seen == rt.frame && r.placed {
+				r.unplace()
+			}
+		}
+	}
+}
+
+func shiftMemoPlaced(rt *engine, r *memoRegion, dx, dy float32) {
+	hasInner := r.hasInnerMemo
+	for _, n := range r.nodes {
+		n.x += dx
+		n.y += dy
+		if n.hasVisRect {
+			n.visRect.X += dx
+			n.visRect.Y += dy
+		}
+		for i := range n.frags {
+			n.frags[i].X += dx
+			n.frags[i].Y += dy
+		}
+		if hasInner && n.memoOn {
+			if in := rt.memos[n.id]; in != nil && in.placed {
+				in.shiftPlacedCoords(dx, dy)
+			}
+		}
+	}
+	r.shiftPlacedCoords(dx, dy)
+}
+
+func (r *memoRegion) shiftPlacedCoords(dx, dy float32) {
+	r.px += dx
+	r.py += dy
+	r.ex += dx
+	r.ey += dy
+	if r.visValid {
+		if r.visAxisClip {
+			r.visBox.X += dx
+			r.visBox.Y += dy
+		}
+		if r.childVis.W > 0 && r.childVis.H > 0 {
+			r.childVis.X += dx
+			r.childVis.Y += dy
+		}
+	}
 }
 
 // noteLayout notes the layout of the children of e, a memo region, which
@@ -533,6 +627,8 @@ func noteLayout(e *node, w, h float32) {
 	}
 	r.laid, r.lw, r.lh, r.lprops = true, w, h, memoLayoutOf(e)
 	r.contentW, r.contentH = e.contentW, e.contentH
+	r.placed, r.visValid = false, false
+	r.snapGen++
 }
 
 // memoInput marks the regions an event reaches, which build again in the
@@ -777,13 +873,14 @@ func (rt *engine) describeKept(t *platform.AccessTree, e *node, parent int, scro
 		return false
 	}
 	start := len(t.Nodes)
-	for _, n := range r.access {
-		if n.Parent == -2 {
-			n.Parent = parent
+	t.Nodes = append(t.Nodes, r.access...)
+	dst := t.Nodes[start:]
+	for i := range dst {
+		if dst[i].Parent == -2 {
+			dst[i].Parent = parent
 		} else {
-			n.Parent += start
+			dst[i].Parent += start
 		}
-		t.Nodes = append(t.Nodes, n)
 	}
 	rt.memoDescribed++
 	return true
@@ -825,7 +922,15 @@ func measuresOf(e *node) *memoRegion {
 		return nil
 	}
 	if p := memoLayoutOf(e); p != r.mprops {
+		tsChanged := p.ts != r.mprops.ts
 		r.mprops, r.measured, r.heights = p, [2]bool{}, r.heights[:0]
+		e.intrinsOK = 0
+		for _, n := range r.nodes {
+			n.intrinsOK = 0
+			if tsChanged {
+				n.leafOK = 0
+			}
+		}
 	}
 	return r
 }

@@ -75,6 +75,8 @@ type windowHost struct {
 	rt        *engine
 	requested atomic.Bool
 	zoom      float64
+	zoomAcc   [2]platform.AccessTree
+	zoomSlot  uint8
 	gpu       gpuRenderer
 	// gpuTried tells that the first frame tried the GPU, onGPU that its
 	// renderer drew on a GPU, degraded that one drawing in software took
@@ -526,13 +528,17 @@ func (h *windowHost) setTextInput(t platform.TextInputState) {
 func (h *windowHost) updateAccessibility(tree *platform.AccessTree) {
 	if z := h.zoomFactor(); tree != nil && z != 1 {
 		// The engine keeps the tree it gave, in DIPs of the content: zoom a
-		// copy.
-		copyTree := *tree
-		copyTree.Nodes = append([]platform.AccessNode(nil), tree.Nodes...)
+		// copy in alternating buffers so consecutive trees never alias.
+		slot := h.zoomSlot
+		copyTree := &h.zoomAcc[slot]
+		nodes := copyTree.Nodes[:0]
+		*copyTree = *tree
+		copyTree.Nodes = append(nodes, tree.Nodes...)
 		for i := range copyTree.Nodes {
 			copyTree.Nodes[i].Bounds = zoomRect(copyTree.Nodes[i].Bounds, z)
 		}
-		tree = &copyTree
+		h.zoomSlot = slot ^ 1
+		tree = copyTree
 	}
 	notifyAccessTreeHook(tree)
 	h.conn.Surface.UpdateAccessibility(tree)

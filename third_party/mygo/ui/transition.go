@@ -147,9 +147,11 @@ type transition struct {
 	// snapRoot is a copy of the element as the last frame that built it
 	// showed it, made in snapNodes and snapStates, which becomes the ghost
 	// when the element goes.
-	snapRoot   *node
-	snapNodes  []node
-	snapStates []state
+	snapRoot    *node
+	snapNodes   []node
+	snapStates  []state
+	snapMemoID  uint64
+	snapMemoGen uint64
 }
 
 func (r *transition) duration() time.Duration {
@@ -555,11 +557,134 @@ func (rt *engine) snapshotExits() {
 				clear(r.snapNodes)
 				clear(r.snapStates)
 				r.snapRoot = nil
+				r.snapMemoID, r.snapMemoGen = 0, 0
 			}
 			continue
 		}
-		r.snapshot(r.elem)
+		e := r.elem
+		var mr *memoRegion
+		if e.memoOn {
+			mr = rt.memos[e.id]
+		}
+		if r.snapRoot != nil {
+			if mr != nil && mr.reused && mr.seen == rt.frame && mr.laid &&
+				!e.ghosts && !mr.scrollables && len(mr.transitions) == 0 &&
+				r.snapMemoID == mr.id && r.snapMemoGen == mr.snapGen &&
+				mr.scrollsAsCommitted() && snapNodeSelf(e, r.snapRoot) {
+				continue
+			}
+			if snapMatch(e, r.snapRoot) {
+				if mr != nil && mr.seen == rt.frame && mr.laid && !e.ghosts && !mr.scrollables && len(mr.transitions) == 0 {
+					r.snapMemoID, r.snapMemoGen = mr.id, mr.snapGen
+				} else {
+					r.snapMemoID, r.snapMemoGen = 0, 0
+				}
+				continue
+			}
+		}
+		r.snapshot(e)
+		if mr != nil && mr.seen == rt.frame && mr.laid && !e.ghosts && !mr.scrollables && len(mr.transitions) == 0 {
+			r.snapMemoID, r.snapMemoGen = mr.id, mr.snapGen
+		} else {
+			r.snapMemoID, r.snapMemoGen = 0, 0
+		}
 	}
+}
+
+func snapMatch(e, g *node) bool {
+	if !snapNodeSelf(e, g) {
+		return false
+	}
+	gc := g.first
+	for c := e.first; c != nil; c = c.next {
+		if c.leaving != 0 {
+			continue
+		}
+		if gc == nil || !snapMatch(c, gc) {
+			return false
+		}
+		gc = gc.next
+	}
+	return gc == nil
+}
+
+func snapNodeSelf(e, g *node) bool {
+	if e == nil || g == nil || e.id != g.id || e.kind != g.kind {
+		return false
+	}
+	if e.paintFn != nil || e.paintAfterFn != nil || e.styleFn != nil ||
+		e.textClient != nil || e.overflow != nil || e.list != nil ||
+		e.rowsOf != nil || e.followX != nil || e.popover != nil ||
+		e.activeDescendant != nil || e.nameFrom != nil || e.field != nil ||
+		e.form != nil || e.colFit != nil || e.gridFit != nil {
+		return false
+	}
+	if e.st == nil || g.st == nil || e.st.id != g.st.id ||
+		e.st.editor != nil || g.st.editor != nil ||
+		e.st.spans != nil || g.st.spans != nil ||
+		len(e.st.locals) > 0 || len(g.st.locals) > 0 ||
+		len(e.st.anims) > 0 || len(g.st.anims) > 0 ||
+		e.st.flags != g.st.flags ||
+		e.st.scrollX != g.st.scrollX || e.st.scrollY != g.st.scrollY ||
+		e.st.barInset != g.st.barInset || e.st.barVisible != g.st.barVisible {
+		return false
+	}
+	if (e.flags&^(flagModal|flagPage|flagFocusTarget))|flagInert != g.flags {
+		return false
+	}
+	if e.w != g.w || e.h != g.h ||
+		e.contentW != g.contentW || e.contentH != g.contentH ||
+		e.scrollBase != g.scrollBase || e.barInset != g.barInset || e.barVisible != g.barVisible {
+		return false
+	}
+	if e.row != g.row || e.scrollOverflowX != g.scrollOverflowX ||
+		e.wrap != g.wrap || e.reverse != g.reverse || e.wrapReverse != g.wrapReverse ||
+		e.grid != g.grid || e.baselines != g.baselines || e.collapsed != g.collapsed ||
+		e.justify != g.justify || e.align != g.align || e.self != g.self ||
+		e.alignContent != g.alignContent || e.justifyItems != g.justifyItems ||
+		e.justifySelf != g.justifySelf || e.cell != g.cell ||
+		e.gapX != g.gapX || e.gapY != g.gapY ||
+		e.pad != g.pad || e.margin != g.margin ||
+		e.width != g.width || e.height != g.height ||
+		e.minW != g.minW || e.minH != g.minH || e.maxW != g.maxW || e.maxH != g.maxH ||
+		e.grow != g.grow || e.shrink != g.shrink || e.basis != g.basis ||
+		e.inset != g.inset || e.aspect != g.aspect || e.place != g.place || e.ts != g.ts {
+		return false
+	}
+	if e.bg != g.bg || e.fill != g.fill || e.grad != g.grad || e.stripes != g.stripes ||
+		e.border != g.border || e.borderC != g.borderC || e.borderStyle != g.borderStyle ||
+		e.radius != g.radius || e.material != g.material ||
+		e.opacity != g.opacity || e.opacitySet != g.opacitySet || e.disabledAlpha != g.disabledAlpha ||
+		e.fade != g.fade || e.fadeInset != g.fadeInset || e.fadeOverflow != g.fadeOverflow ||
+		e.decorativeButton != g.decorativeButton ||
+		e.checked != g.checked || e.highlighted != g.highlighted || e.expanded != g.expanded ||
+		e.vertical != g.vertical || e.sort != g.sort || e.invalid != g.invalid {
+		return false
+	}
+	if (len(e.shadows) != 0 || len(g.shadows) != 0) && !slices.Equal(e.shadows, g.shadows) {
+		return false
+	}
+	if (len(e.cols) != 0 || len(g.cols) != 0 || len(e.rows) != 0 || len(g.rows) != 0) &&
+		(!slices.Equal(e.cols, g.cols) || !slices.Equal(e.rows, g.rows)) {
+		return false
+	}
+	if len(e.frags) != 0 || len(g.frags) != 0 || len(e.spans) != 0 || len(g.spans) != 0 {
+		return false
+	}
+	switch e.kind {
+	case kindText:
+		if e.text != g.text || e.ownText != g.ownText || e.spansKey != g.spansKey ||
+			e.paragraph != g.paragraph || e.merged != g.merged || e.runes != g.runes ||
+			e.maxLines != g.maxLines || e.single != g.single ||
+			e.noWrap != g.noWrap || e.breakAll != g.breakAll || e.ellipsis != g.ellipsis {
+			return false
+		}
+	case kindImage, kindIcon:
+		if e.image != g.image || e.svg != g.svg || e.fit != g.fit || e.gray != g.gray || e.rotate != g.rotate {
+			return false
+		}
+	}
+	return true
 }
 
 // snapshot copies e and the elements inside it into the transition's
@@ -616,7 +741,7 @@ func ghostInto(e *node, nodes []node, states []state, i *int) *node {
 	// did.
 	g.regionEscape, g.valueInput = nil, nil
 	g.observeLayout, g.offsetAfterLayout = nil, nil
-	g.tl, g.nmeasure, g.leafOK = nil, 0, false
+	g.tl, g.nmeasure, g.leafOK, g.intrinsOK = nil, 0, 0, 0
 	g.flags = g.flags&^(flagModal|flagPage|flagFocusTarget) | flagInert
 	g.ghost = true
 	for c := e.first; c != nil; c = c.next {

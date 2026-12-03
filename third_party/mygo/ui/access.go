@@ -224,38 +224,45 @@ func leafRole(r platform.AccessRole) bool {
 // innerText returns the texts of an element and those inside it, joined
 // by spaces.
 func (e *node) innerText() string {
+	if e.flags&flagInvisible != 0 {
+		return ""
+	}
+	if e.kind == kindText {
+		return e.text
+	}
 	// The text of one element, as most have, is taken as it is; only
 	// several are joined.
 	var first string
 	var b strings.Builder
-	var walk func(e *node)
-	walk = func(e *node) {
-		if e.flags&flagInvisible != 0 {
-			return
-		}
-		if e.kind == kindText {
-			switch {
-			case e.text == "":
-			case first == "" && b.Len() == 0:
-				first = e.text
-			default:
-				if b.Len() == 0 {
-					b.WriteString(first)
-				}
-				b.WriteByte(' ')
-				b.WriteString(e.text)
-			}
-			return // its text holds that of the elements inside it
-		}
-		for ch := e.first; ch != nil; ch = ch.next {
-			walk(ch)
-		}
-	}
-	walk(e)
+	appendInnerText(e, &first, &b)
 	if b.Len() == 0 {
 		return first
 	}
 	return b.String()
+}
+
+func appendInnerText(e *node, first *string, b *strings.Builder) {
+	for ch := e.first; ch != nil; ch = ch.next {
+		if ch.flags&flagInvisible != 0 {
+			continue
+		}
+		if ch.kind == kindText {
+			if ch.text == "" {
+				continue
+			}
+			if *first == "" && b.Len() == 0 {
+				*first = ch.text
+			} else {
+				if b.Len() == 0 {
+					b.WriteString(*first)
+				}
+				b.WriteByte(' ')
+				b.WriteString(ch.text)
+			}
+			continue // its text holds that of the elements inside it
+		}
+		appendInnerText(ch, first, b)
+	}
 }
 
 // accessTree describes the last frame for assistive technology.
@@ -376,7 +383,12 @@ func (rt *engine) accessElement(t *platform.AccessTree, e *node, parent int, scr
 
 // accessDetails fills in the name, value, states and actions of a node.
 func (rt *engine) accessDetails(e *node, n *platform.AccessNode) {
-	disabled := e.IsDisabled()
+	var disabled bool
+	if e.st != nil && e.st.seen == rt.frame {
+		disabled = e.st.flags&flagDisabled != 0
+	} else {
+		disabled = e.IsDisabled()
+	}
 	if disabled {
 		n.States |= platform.AccessDisabled
 	}
@@ -605,8 +617,9 @@ func (rt *engine) focusOn(s *state) {
 // it differs, so the host can apply only that. full sends it whatever it
 // is, without a delta, as for a host that starts again.
 func (rt *engine) updateAccess(full bool) {
-	t := &rt.accBuild
-	t.Nodes, t.Focus, t.Announcements = t.Nodes[:0], 0, nil
+	slot := rt.accSlot
+	t := &rt.accTrees[slot]
+	t.Nodes, t.Focus, t.Announcements, t.Delta = t.Nodes[:0], 0, nil, nil
 	rt.describe(t)
 	if rt.accPainted != rt.painted {
 		// Bounds the host shows scaled or zoomed may change though the
@@ -616,37 +629,41 @@ func (rt *engine) updateAccess(full bool) {
 	last := rt.accLast
 	var delta *platform.AccessDelta
 	if !full && last != nil {
-		delta = accessDelta(last.Nodes, t.Nodes, rt.accChanged[:0])
-		rt.accChanged = delta.Changed
-		if !delta.Structure && len(delta.Changed) == 0 && t.Focus == last.Focus && len(t.Announcements) == 0 {
+		d := &rt.accDeltas[slot]
+		*d = platform.AccessDelta{}
+		changed := accessDeltaInto(d, last.Nodes, t.Nodes, rt.accChanged[slot][:0])
+		rt.accChanged[slot] = changed
+		if !d.Structure && len(changed) == 0 && t.Focus == last.Focus && len(t.Announcements) == 0 {
 			return // as the host has it
 		}
-		delta.Base = last.Seq
-		delta.Changed = slices.Clone(delta.Changed)
+		d.Base = last.Seq
+		delta = d
 	}
 	rt.accSeq++
-	sent := &platform.AccessTree{Nodes: slices.Clone(t.Nodes), Focus: t.Focus, Announcements: t.Announcements, Seq: rt.accSeq, Delta: delta}
-	rt.accLast = sent
-	rt.host.updateAccessibility(sent)
+	t.Seq = rt.accSeq
+	t.Delta = delta
+	rt.accLast = t
+	rt.accSlot = slot ^ 1
+	rt.host.updateAccessibility(t)
 }
 
-// accessDelta tells how the nodes cur differ from prev, appending the
+// accessDeltaInto tells how the nodes cur differ from prev into d, appending the
 // indexes of those that changed to changed.
-func accessDelta(prev, cur []platform.AccessNode, changed []int) *platform.AccessDelta {
-	d := &platform.AccessDelta{Changed: changed}
+func accessDeltaInto(d *platform.AccessDelta, prev, cur []platform.AccessNode, changed []int) []int {
 	if len(prev) != len(cur) {
-		d.Structure, d.Changed = true, changed[:0]
-		return d
+		d.Structure = true
+		return changed[:0]
 	}
 	for i := range cur {
 		p, n := &prev[i], &cur[i]
 		if p.ID != n.ID || p.Parent != n.Parent {
-			d.Structure, d.Changed = true, changed[:0]
-			return d
+			d.Structure = true
+			return changed[:0]
 		}
 		if *p != *n {
-			d.Changed = append(d.Changed, i)
+			changed = append(changed, i)
 		}
 	}
-	return d
+	d.Changed = changed
+	return changed
 }

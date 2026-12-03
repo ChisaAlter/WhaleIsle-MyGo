@@ -147,6 +147,30 @@ func computeVisRects(e *node) {
 		e.hasVisRect = false
 		return
 	}
+	var memoR *memoRegion
+	if e.memoOn {
+		rt := e.c.rt
+		if r := rt.memos[e.id]; r != nil && r.seen == rt.frame && r.placed && r.first == e.first && !e.scrolls() && r.steadyLayout(e) {
+			memoR = r
+			if r.visValid {
+				box := expandedOwnBox(e)
+				clipAll := e.flags&(flagScrollX|flagScrollY) != 0 || e.flags&flagClip == flagClip
+				if clipAll {
+					e.visRect, e.hasVisRect = box, true
+					return
+				}
+				clipX, clipY := e.flags&flagClipX != 0, e.flags&flagClipY != 0
+				if !clipX && !clipY && !r.visAxisClip {
+					e.visRect, e.hasVisRect = unionNonEmpty(box, r.childVis), r.childHasVis
+					return
+				}
+				if r.visAxisClip && e.flags&(flagClipX|flagClipY) == r.visFlags && box == r.visBox {
+					e.visRect, e.hasVisRect = r.childVis, r.childHasVis
+					return
+				}
+			}
+		}
+	}
 	for ch := e.first; ch != nil; ch = ch.next {
 		computeVisRects(ch)
 	}
@@ -158,6 +182,8 @@ func computeVisRects(e *node) {
 	}
 	has := true
 	clipX, clipY := e.flags&flagClipX != 0, e.flags&flagClipY != 0
+	var childUnion Rect
+	origBox := box
 	for ch := e.first; ch != nil; ch = ch.next {
 		if ch.flags&flagInvisible != 0 || ch.isInline() {
 			continue
@@ -180,8 +206,22 @@ func computeVisRects(e *node) {
 			}
 		}
 		box = unionNonEmpty(box, cr)
+		if memoR != nil && !clipX && !clipY {
+			childUnion = unionNonEmpty(childUnion, cr)
+		}
 	}
 	e.visRect, e.hasVisRect = box, has
+	if memoR != nil {
+		if !clipX && !clipY {
+			memoR.visAxisClip = false
+			memoR.childVis, memoR.childHasVis = childUnion, has
+		} else {
+			memoR.visAxisClip = true
+			memoR.visBox, memoR.visFlags = origBox, e.flags&(flagClipX|flagClipY)
+			memoR.childVis, memoR.childHasVis = box, has
+		}
+		memoR.visValid = true
+	}
 }
 
 // lateInput forgets the input of the rows built as their lists laid out,
@@ -242,6 +282,28 @@ func place(e *node, x, y float32) {
 		placeInline(e, e, 0)
 		return
 	}
+	if e.memoOn {
+		rt := e.c.rt
+		if r := rt.memos[e.id]; r != nil && r.seen == rt.frame && r.laid && r.first == e.first && !e.scrolls() && r.steadyLayout(e) {
+			if r.placed {
+				dx, dy := cx-r.px, cy-r.py
+				if dx != 0 || dy != 0 {
+					shiftMemoPlaced(rt, r, dx, dy)
+				}
+				r.px, r.py, r.ex, r.ey = cx, cy, e.x, e.y
+				return
+			}
+			for ch := e.first; ch != nil; ch = ch.next {
+				if ch.flags&flagAbsolute != 0 && ch.leaving != 1 {
+					place(ch, e.x, e.y)
+				} else {
+					place(ch, cx, cy)
+				}
+			}
+			r.placed, r.px, r.py, r.ex, r.ey = true, cx, cy, e.x, e.y
+			return
+		}
+	}
 	for ch := e.first; ch != nil; ch = ch.next {
 		// A copy of an element leaving the flow stays where the flow was.
 		if ch.flags&flagAbsolute != 0 && ch.leaving != 1 {
@@ -296,7 +358,7 @@ func (e *node) textParams(width float32) text.Params {
 // whitespace trimming or engine rounding cannot spuriously wrap a fitting line.
 func (e *node) textLayoutParams(cw float32) text.Params {
 	p := e.textParams(max(cw, 1))
-	if e.leafOK && cw >= e.leaf[0] {
+	if e.leafOK&1 != 0 && cw >= e.leaf[0] {
 		p.NoWrap = true
 	}
 	return p
@@ -361,44 +423,64 @@ func (e *node) resolvedText() textStyle {
 	return out
 }
 
-// leafWidths returns the max-content and min-content widths of the
+// leafWidth returns the max-content or min-content width of the
 // element's own content (text, image, input), without padding.
-func (e *node) leafWidths() (maxW, minW float32) {
+func (e *node) leafWidth(maxContent bool) float32 {
 	switch e.kind {
 	case kindText:
 		if e.text == "" {
-			return 0, 0
+			return 0
 		}
-		// Measured once a frame: the layout asks for both widths a few
-		// times.
-		if e.leafOK {
-			return e.leaf[0], e.leaf[1]
+		if maxContent {
+			if e.leafOK&1 != 0 {
+				return e.leaf[0]
+			}
+			p := e.textParams(0)
+			p.MaxLines = 0
+			full := textSystem().Layout(p).Width
+			e.leaf[0] = full
+			e.leafOK |= 1
+			return full
 		}
-		sys := textSystem()
-		p := e.textParams(0)
-		p.MaxLines = 0
-		full := sys.Layout(p).Width
-		min := float32(0)
+		if e.leafOK&2 != 0 {
+			return e.leaf[1]
+		}
+		var min float32
 		switch {
 		case e.noWrap:
-			min = full
+			min = e.leafWidth(true)
 		case !e.single:
+			p := e.textParams(0)
+			p.MaxLines = 0
 			p.Width, p.NoBreakWords = 1, !p.BreakAll
-			min = sys.Layout(p).Width
+			min = textSystem().Layout(p).Width
 		}
-		e.leaf, e.leafOK = [2]float32{full, min}, true
-		return full, min
+		e.leaf[1] = min
+		e.leafOK |= 2
+		return min
 	case kindImage:
-		w, _ := e.intrinsicSize()
-		return w, 0
+		if maxContent {
+			w, _ := e.intrinsicSize()
+			return w
+		}
+		return 0
 	case kindIcon:
 		// Icons keep their size where room is short, as text does.
 		w, _ := e.intrinsicSize()
-		return w, w
+		return w
 	case kindInput:
-		return 200, 0
+		if maxContent {
+			return 200
+		}
+		return 0
 	}
-	return 0, 0
+	return 0
+}
+
+// leafWidths returns the max-content and min-content widths of the
+// element's own content (text, image, input), without padding.
+func (e *node) leafWidths() (maxW, minW float32) {
+	return e.leafWidth(true), e.leafWidth(false)
 }
 
 // intrinsic returns the element's max-content or min-content width, its
@@ -413,14 +495,17 @@ func intrinsic(e *node, maxContent bool) float32 {
 	if v, ok := e.width.resolve(-1); ok {
 		return e.clampW(v, inf)
 	}
+	bit := uint8(1)
+	if !maxContent {
+		bit = 2
+	}
+	if e.intrinsOK&bit != 0 {
+		return e.intrins[bit>>1]
+	}
 	var w float32
 	switch {
 	case e.kind != kindBox:
-		mx, mn := e.leafWidths()
-		w = mn
-		if maxContent {
-			w = mx
-		}
+		w = e.leafWidth(maxContent)
 	case e.grid:
 		w = gridIntrinsic(e, maxContent)
 		if !maxContent && e.scrolls() {
@@ -451,7 +536,10 @@ func intrinsic(e *node, maxContent bool) float32 {
 			w = 0
 		}
 	}
-	return e.clampW(w+e.padX(), inf)
+	out := e.clampW(w+e.padX(), inf)
+	e.intrins[bit>>1] = out
+	e.intrinsOK |= bit
+	return out
 }
 
 // fitWidth returns the width of an element sized by its content within
@@ -618,13 +706,24 @@ type flexItem struct {
 	frozen               bool
 	marginMain, marginCr float32
 	line                 int
+	deferMin             bool
+	widthOK, basisOK     bool
+	hasCross             bool
+	resolvedW            float32
+}
+
+func rowAutoMinMain(it *flexItem) float32 {
+	m := intrinsic(it.e, false)
+	if it.widthOK {
+		m = min(m, it.resolvedW)
+	}
+	return m
 }
 
 type flexLine struct {
 	start, end int
 	main       float32 // sum of outer main sizes and gaps
 	cross      float32
-	pos        float32 // where it starts across the container
 }
 
 // flexScratch holds the items and lines of the flex containers being laid
@@ -678,43 +777,59 @@ func flexLayout(e *node, cw, ch float32, commit bool) (usedW, usedH float32) {
 			it.marginMain, it.marginCr = c.marginY(), c.marginX()
 		}
 		// The flex base size.
+		var basisOK, heightOK bool
 		if v, ok := c.basis.resolve(base(mainSize)); ok {
-			it.base = v
+			it.base, basisOK = v, true
 		} else if row {
 			if v, ok := c.width.resolve(base(cw)); ok {
-				it.base = v
+				it.base, it.widthOK, it.resolvedW = v, true, v
 			} else {
 				it.base = intrinsic(c, true)
 			}
 		} else {
 			if v, ok := c.height.resolve(base(ch)); ok {
-				it.base = v
+				it.base, heightOK = v, true
 			} else {
-				it.base = heightAt(c, crossOf(c, cw, align), ch)
+				it.cross, it.hasCross = crossOf(c, cw, align), true
+				it.base = heightAt(c, it.cross, ch)
 			}
 		}
+		it.basisOK = basisOK
 		// The automatic minimum is the content's, unless it scrolls or
 		// clips that way.
 		it.minMain, it.maxMain = 0, inf
 		if row {
+			if v, ok := c.maxW.resolve(base(cw)); ok {
+				it.maxMain = v
+			}
 			if v, ok := c.minW.resolve(base(cw)); ok {
 				it.minMain = v
 			} else if !c.scrolls() && c.flags&flagClipX == 0 {
-				it.minMain = intrinsic(c, false)
-				if v, ok := c.width.resolve(base(cw)); ok {
-					it.minMain = min(it.minMain, v)
+				if it.maxMain < it.base || (!finite(mainSize) && basisOK) || (e.wrap && finite(mainSize) && basisOK) || (finite(mainSize) && basisOK && c.grow == 0) {
+					if basisOK && !it.widthOK {
+						if v, ok := c.width.resolve(base(cw)); ok {
+							it.widthOK, it.resolvedW = true, v
+						}
+					}
+					it.minMain = rowAutoMinMain(&it)
+				} else {
+					it.deferMin = true
 				}
-			}
-			if v, ok := c.maxW.resolve(base(cw)); ok {
-				it.maxMain = v
 			}
 		} else {
 			if v, ok := c.minH.resolve(base(ch)); ok {
 				it.minMain = v
 			} else if !c.scrolls() && c.flags&flagClipY == 0 && c.grow == 0 {
-				it.minMain = heightAt(c, crossOf(c, cw, align), inf)
-				if v, ok := c.height.resolve(base(ch)); ok {
-					it.minMain = min(it.minMain, v)
+				if !basisOK && !heightOK && c.height.u != unitPercent && c.minH.u != unitPercent && c.maxH.u != unitPercent {
+					it.minMain = it.base
+				} else {
+					if !it.hasCross {
+						it.cross, it.hasCross = crossOf(c, cw, align), true
+					}
+					it.minMain = heightAt(c, it.cross, inf)
+					if v, ok := c.height.resolve(base(ch)); ok {
+						it.minMain = min(it.minMain, v)
+					}
 				}
 			}
 			if v, ok := c.maxH.resolve(base(ch)); ok {
@@ -759,7 +874,28 @@ func flexLayout(e *node, cw, ch float32, commit bool) (usedW, usedH float32) {
 			continue
 		}
 		gaps := gap * float32(len(its)-1)
-		resolveFlexible(its, mainSize-gaps, ln.main-gaps < mainSize-gaps)
+		growing := ln.main-gaps < mainSize-gaps
+		if row && ln.main-gaps > mainSize-gaps {
+			for i := range its {
+				it := &its[i]
+				if it.deferMin && (it.e.shrink > 0 || it.basisOK) {
+					if it.basisOK && !it.widthOK {
+						if v, ok := it.e.width.resolve(base(cw)); ok {
+							it.widthOK, it.resolvedW = true, v
+						}
+					}
+					it.minMain = rowAutoMinMain(it)
+					it.deferMin = false
+					hyp := max(it.minMain, min(it.base, it.maxMain))
+					if hyp != it.hyp {
+						ln.main += hyp - it.hyp
+						it.hyp = hyp
+						it.main = hyp
+					}
+				}
+			}
+		}
+		resolveFlexible(its, mainSize-gaps, growing)
 		ln.main = gaps
 		for _, it := range its {
 			ln.main += it.main + it.marginMain
@@ -774,14 +910,8 @@ func flexLayout(e *node, cw, ch float32, commit bool) (usedW, usedH float32) {
 			c := it.e
 			if row {
 				it.cross = heightAt(c, it.main, ch)
-			} else {
-				if v, ok := c.width.resolve(base(cw)); ok {
-					it.cross = c.clampW(v, cw)
-				} else if stretches(c, align, false) && finite(cw) {
-					it.cross = c.clampW(cw-it.marginCr, cw)
-				} else {
-					it.cross = fitWidth(c, cw-it.marginCr, cw)
-				}
+			} else if !it.hasCross {
+				it.cross = crossOf(c, cw, align)
 			}
 			ln.cross = max(ln.cross, it.cross+it.marginCr)
 		}
@@ -1171,6 +1301,9 @@ func alongTarget(t0, tsize, at, self, size, off, limit float32) float32 {
 // out, in the window: its position and those of the elements around it,
 // less the offsets of the scroll containers among them.
 func laidOutOrigin(e *node) (x, y float32) {
+	if e.c != nil && e.c.rt.memoLaid > 0 {
+		unplaceAncestors(e)
+	}
 	x, y = e.x, e.y
 	for ch, p := e, e.parent; p != nil; ch, p = p, p.parent {
 		if ch.flags&flagAbsolute == 0 || ch.leaving == 1 {
