@@ -11,8 +11,8 @@ import (
 )
 
 type recordingCaller struct {
-	calls   []string
-	args    []map[string]any
+	calls  []string
+	args   []map[string]any
 	values map[string]any
 	err    error
 }

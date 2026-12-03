@@ -17,7 +17,7 @@ func perfPluginManagerModel(t testing.TB, tab string) (*media.Service, Model) {
 		f.bundles = append(f.bundles, manager.Bundle{
 			Name: "fixture-bundle-" + string(rune('a'+i)), Version: "1.2.0", Availability: "profile",
 			Installed: true, Removable: true, Enabled: i%2 == 0,
-			Official: i < 4,
+			Official:    i < 4,
 			Description: "Bundle description for benchmarking",
 			Meta:        &manager.Meta{Title: manager.Text(`"Plugin Bundle"`), Icon: builtInArtwork("default")},
 		})

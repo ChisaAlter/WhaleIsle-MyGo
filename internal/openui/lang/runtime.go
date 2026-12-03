@@ -53,19 +53,19 @@ type Frame struct {
 // effects are returned from ActionRun.Next and PendingFetches.
 // An Instance is not safe for concurrent use.
 type Instance struct {
-	lib      *Library
-	limits   Limits
-	opts     Options
-	sp       *StreamParser
-	store    *Store
-	result   *ParseResult
-	revision uint64
-	program  string
-	stream   bool
-	actRand  *rand.Rand
-	queries  *queryManager
-	fields   map[string]map[string]*fieldReg
-	persist  *Object
+	lib         *Library
+	limits      Limits
+	opts        Options
+	sp          *StreamParser
+	store       *Store
+	result      *ParseResult
+	revision    uint64
+	program     string
+	stream      bool
+	actRand     *rand.Rand
+	queries     *queryManager
+	fields      map[string]map[string]*fieldReg
+	persist     *Object
 	errors      []Diagnostic
 	depLog      []string
 	depSeen     map[string]struct{}

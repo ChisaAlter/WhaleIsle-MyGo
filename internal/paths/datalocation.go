@@ -85,9 +85,9 @@ var (
 	// whether or not it can be used, and locationPrevious is the location it
 	// replaced; settings shows both to explain a fallback and to offer the old
 	// profile as an import source.
-	locationDir      string
-	locationRecorded string
-	locationPrevious string
+	locationDir         string
+	locationRecorded    string
+	locationPrevious    string
 	locationBroken      bool
 	locationNotWritable bool
 )

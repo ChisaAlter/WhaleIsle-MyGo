@@ -94,6 +94,7 @@ func LegacySharedBinding(raw string) (*shortcutprefs.Binding, error) {
 	}
 	return b, nil
 }
+
 type sharedProfileItem struct {
 	id         string
 	hasBinding bool
