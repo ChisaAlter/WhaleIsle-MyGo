@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"whaleisle/internal/dsh/api"
 )
@@ -90,25 +91,102 @@ func profileRef(value json.RawMessage, path []string) string {
 	if json.Unmarshal(value, &node) != nil {
 		return ""
 	}
-	for _, key := range append(append([]string(nil), path...), "apiKeyEnv") {
+	return profileRefParsed(node, path)
+}
+
+func profileRefParsed(node any, path []string) string {
+	for _, key := range path {
 		m, ok := node.(map[string]any)
 		if !ok {
 			return ""
 		}
 		node = m[key]
 	}
-	ref, _ := node.(string)
+	m, ok := node.(map[string]any)
+	if !ok {
+		return ""
+	}
+	ref, _ := m["apiKeyEnv"].(string)
 	return ref
 }
+
+type parsedSchema struct {
+	root any
+	refs map[string]any
+}
+
+func parseSchema(raw json.RawMessage) (parsedSchema, bool) {
+	var root any
+	if json.Unmarshal(raw, &root) != nil {
+		return parsedSchema{}, false
+	}
+	var refs map[string]any
+	if env, ok := root.(map[string]any); ok {
+		if r, ok := env["refs"].(map[string]any); ok {
+			refs = r
+			root = env["uid"]
+		}
+	}
+	return parsedSchema{root: root, refs: refs}, true
+}
+
+func (s parsedSchema) stringAt(path []string) bool {
+	var walk func(any, []string, int) bool
+	walk = func(node any, remaining []string, depth int) bool {
+		if depth > 64 {
+			return false
+		}
+		m, ok := node.(map[string]any)
+		if !ok {
+			key := ""
+			switch x := node.(type) {
+			case string:
+				key = x
+			case float64:
+				if i := int64(x); float64(i) == x {
+					key = strconv.FormatInt(i, 10)
+				} else {
+					b, _ := json.Marshal(x)
+					key = string(b)
+				}
+			default:
+				return false
+			}
+			return walk(s.refs[key], remaining, depth+1)
+		}
+		kind, _ := m["type"].(string)
+		if len(remaining) == 0 {
+			return kind == "string"
+		}
+		switch kind {
+		case "object":
+			dict, _ := m["dict"].(map[string]any)
+			return walk(dict[remaining[0]], remaining[1:], depth+1)
+		case "dict":
+			return walk(m["inner"], remaining[1:], depth+1)
+		case "intersect", "union":
+			list, _ := m["list"].([]any)
+			for _, part := range list {
+				if walk(part, remaining, depth+1) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(s.root, path, 0)
+}
+
 func rowsFrom(view settingsView, directory []provider) []Row {
 	rows := []Row{}
 	seen := map[string]bool{}
-	add := func(ns namespace, p provider, fallback string) {
-		path := append(append([]string(nil), p.Path...), "apiKeyEnv")
-		if !schemaStringAt(ns.Schema, path) {
+	pathBuf := make([]string, 0, 8)
+	add := func(ns namespace, schema parsedSchema, valueRoot any, p provider, fallback string) {
+		pathBuf = append(append(pathBuf[:0], p.Path...), "apiKeyEnv")
+		if !schema.stringAt(pathBuf) {
 			return
 		}
-		ref := profileRef(ns.Value, p.Path)
+		ref := profileRefParsed(valueRoot, p.Path)
 		named := ref != ""
 		bind := ref == "" && ns.NS == "llm-pi-ai"
 		if ref == "" {
@@ -131,11 +209,18 @@ func rowsFrom(view settingsView, directory []provider) []Row {
 		rows = append(rows, r)
 	}
 	for _, ns := range view.Namespaces {
-		if ns.NS == "web-search-deepseek" || ns.NS == "web-deepseek-api" {
-			add(ns, provider{Provider: ns.NS, DisplayName: "Web Search", Namespace: ns.NS}, "DEEPSEEK_API_KEY")
+		isWebSearch := ns.NS == "web-search-deepseek" || ns.NS == "web-deepseek-api"
+		if !isWebSearch && ns.NS != "llm-deepseek" && ns.NS != "llm-deepseek-api-key" && ns.NS != "llm-pi-ai" {
 			continue
 		}
-		if ns.NS != "llm-deepseek" && ns.NS != "llm-deepseek-api-key" && ns.NS != "llm-pi-ai" {
+		schema, ok := parseSchema(ns.Schema)
+		if !ok {
+			continue
+		}
+		var valueRoot any
+		_ = json.Unmarshal(ns.Value, &valueRoot)
+		if isWebSearch {
+			add(ns, schema, valueRoot, provider{Provider: ns.NS, DisplayName: "Web Search", Namespace: ns.NS}, "DEEPSEEK_API_KEY")
 			continue
 		}
 		for _, p := range directory {
@@ -144,7 +229,7 @@ func rowsFrom(view settingsView, directory []provider) []Row {
 				if ns.NS == "llm-deepseek" || ns.NS == "llm-deepseek-api-key" {
 					fallback = "DEEPSEEK_API_KEY"
 				}
-				add(ns, p, fallback)
+				add(ns, schema, valueRoot, p, fallback)
 			}
 		}
 	}
@@ -206,55 +291,9 @@ func load(call request) ([]Row, error) {
 // schemaStringAt resolves inline and serialized schemastery nodes. Only an
 // adapter-declared string credential-reference field can become a write target.
 func schemaStringAt(raw json.RawMessage, path []string) bool {
-	var root any
-	if json.Unmarshal(raw, &root) != nil {
+	s, ok := parseSchema(raw)
+	if !ok {
 		return false
 	}
-	refs := map[string]any{}
-	if env, ok := root.(map[string]any); ok {
-		if r, ok := env["refs"].(map[string]any); ok {
-			refs = r
-			root = env["uid"]
-		}
-	}
-	var walk func(any, []string, int) bool
-	walk = func(node any, remaining []string, depth int) bool {
-		if depth > 64 {
-			return false
-		}
-		if _, ok := node.(map[string]any); !ok {
-			key := ""
-			switch x := node.(type) {
-			case string:
-				key = x
-			case float64:
-				b, _ := json.Marshal(x)
-				key = string(b)
-			default:
-				return false
-			}
-			return walk(refs[key], remaining, depth+1)
-		}
-		m := node.(map[string]any)
-		kind, _ := m["type"].(string)
-		if len(remaining) == 0 {
-			return kind == "string"
-		}
-		switch kind {
-		case "object":
-			dict, _ := m["dict"].(map[string]any)
-			return walk(dict[remaining[0]], remaining[1:], depth+1)
-		case "dict":
-			return walk(m["inner"], remaining[1:], depth+1)
-		case "intersect", "union":
-			list, _ := m["list"].([]any)
-			for _, part := range list {
-				if walk(part, remaining, depth+1) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return walk(root, path, 0)
+	return s.stringAt(path)
 }

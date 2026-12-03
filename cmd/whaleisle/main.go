@@ -6308,40 +6308,45 @@ func mainView(c *ui.Context) {
 			}
 
 		}
-		navAccountUsage := usagestore.ViewState{}
-		if state.usage != nil {
-			navAccountUsage = state.usage.Snapshot().Value
-		}
-		navigationModel := frame.Model{
-			Store: sessions, Sizes: &layout, ThemeID: themeID, SystemDark: systemDark,
-			FrameView:     sessionViews.view(sessions),
-			SessionSearch: &sessionSearch, RenameSessionID: &renameSessionID, RenameDraft: &renameDraft,
-			Interactions: interactions, HideArchivedList: cfgHideArchivedList, RightPaneTab: &rightPaneTab,
-			OnToggleTools: func() {
-				state.mu.Lock()
-				next := !state.filesPaneOpen
-				state.mu.Unlock()
-				state.setFilesPaneOpen(next)
-			},
-			WorkspaceRoot: workspaceRoot, WorkspacePage: sharedNativeCaption && desktopChromeLocked,
-			GitWorkbench: &gitWorkbench,
-			Account:      state.sidebarAccount(navAccountUsage, win),
-		}
-		if navigationModel.WorkspacePage {
-			state.bindGlobalWorkspace(win, &navigationModel, workspaceRoot, systemDark)
-			if setStore != nil {
-				navigationModel.TitlebarPreferences = settingsstore.TitlebarPreferencesFrom(currentSettingsView())
+		var navigationModel frame.Model
+		var navigationPtr *frame.Model
+		if sharedNavigation {
+			navAccountUsage := usagestore.ViewState{}
+			if state.usage != nil {
+				navAccountUsage = state.usage.Snapshot().Value
 			}
-			state.bindWorkspaceTrailing(win, &navigationModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
+			navigationModel = frame.Model{
+				Store: sessions, Sizes: &layout, ThemeID: themeID, SystemDark: systemDark,
+				FrameView:     sessionViews.view(sessions),
+				SessionSearch: &sessionSearch, RenameSessionID: &renameSessionID, RenameDraft: &renameDraft,
+				Interactions: interactions, HideArchivedList: cfgHideArchivedList, RightPaneTab: &rightPaneTab,
+				OnToggleTools: func() {
+					state.mu.Lock()
+					next := !state.filesPaneOpen
+					state.mu.Unlock()
+					state.setFilesPaneOpen(next)
+				},
+				WorkspaceRoot: workspaceRoot, WorkspacePage: sharedNativeCaption && desktopChromeLocked,
+				GitWorkbench: &gitWorkbench,
+				Account:      state.sidebarAccount(navAccountUsage, win),
+			}
+			if navigationModel.WorkspacePage {
+				state.bindGlobalWorkspace(win, &navigationModel, workspaceRoot, systemDark)
+				if setStore != nil {
+					navigationModel.TitlebarPreferences = settingsstore.TitlebarPreferencesFrom(currentSettingsView())
+				}
+				state.bindWorkspaceTrailing(win, &navigationModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
+			}
+			navigationPtr = &navigationModel
 		}
-		state.withMainNavigation(c, sharedNavigation, navigationModel, func() {
+		state.withMainNavigation(c, sharedNavigation, navigationPtr, func() {
 			if settingsOpen && setStore != nil && settingsEmbeddedSectionFrame != "" {
 				ui.Box(c).Fill().Background(chrome.BackdropCanvas(chrome.Color(colors.BG)))
 				return
 			}
 			paintMainContent("")
 		})
-		if navigationModel.WorkspacePage {
+		if sharedNavigation && navigationModel.WorkspacePage {
 			state.commitGitWorkbenchByRev(wbStart.revs.gitWorkbench, gitWorkbench)
 		}
 		paintSettingsOverlay()

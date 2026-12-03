@@ -179,7 +179,7 @@ func TestSessionSearchNavigationFrameNotifyReentersCommittedState(t *testing.T) 
 	sizes := frame.DefaultLayout()
 	query, renameID, renameDraft := "", "", ""
 	tt := ui.NewTester(func(c *ui.Context) {
-		s.withMainNavigation(c, true, frame.Model{
+		s.withMainNavigation(c, true, &frame.Model{
 			Store: store, Sizes: &sizes, ThemeID: theme.IDDeepseekLight,
 			SessionSearch: &query, RenameSessionID: &renameID, RenameDraft: &renameDraft,
 		}, func() { ui.Text(c, "Synthetic preserved conversation") })

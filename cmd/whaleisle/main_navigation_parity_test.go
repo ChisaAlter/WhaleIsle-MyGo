@@ -39,7 +39,7 @@ func TestMainNavigationRendersCurrentRouteAndCommittedShortcut(t *testing.T) {
 	sizes := frame.DefaultLayout()
 	query, rename, draft := "", "", ""
 	tt := ui.NewTester(func(c *ui.Context) {
-		s.withMainNavigation(c, true, frame.Model{
+		s.withMainNavigation(c, true, &frame.Model{
 			Store: store, Sizes: &sizes, ThemeID: "deepseek.light", SessionSearch: &query,
 			RenameSessionID: &rename, RenameDraft: &draft,
 		}, func() { ui.Text(c, "Resident conversation fixture") })
