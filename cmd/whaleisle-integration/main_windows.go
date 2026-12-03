@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,34 @@ import (
 func main() {
 	if len(os.Args) == 4 && os.Args[1] == "--check-installation" {
 		if err := installhealth.Check(os.Args[2], os.Args[3]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 4 && len(os.Args) <= 5 && os.Args[1] == "--quiesce-installation" {
+		report := ""
+		if len(os.Args) == 5 {
+			report = os.Args[4]
+		}
+		_, err := installhealth.Quiesce(installhealth.QuiesceOptions{
+			Installation: os.Args[2],
+			Mode:         installhealth.QuiesceMode(os.Args[3]),
+			ReportPath:   report,
+		})
+		if errors.Is(err, installhealth.ErrOwnedProcessesActive) {
+			os.Exit(3)
+		}
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 4 && len(os.Args) <= 5 && os.Args[1] == "--diagnose-locks" {
+		summary := ""
+		if len(os.Args) == 5 {
+			summary = os.Args[4]
+		}
+		if _, err := installhealth.DiagnoseLocks(os.Args[2], os.Args[3], summary); err != nil {
 			os.Exit(1)
 		}
 		return
