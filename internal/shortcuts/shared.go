@@ -3,7 +3,6 @@ package shortcuts
 import (
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"whaleisle/internal/shortcutprefs"
@@ -95,51 +94,110 @@ func LegacySharedBinding(raw string) (*shortcutprefs.Binding, error) {
 	}
 	return b, nil
 }
-func cloneShortcutBinding(b shortcutprefs.Binding) shortcutprefs.Binding {
-	if b.Modifiers != nil {
-		b.Modifiers = slices.Clone(b.Modifiers)
-	}
-	return b
+type sharedProfileItem struct {
+	id         string
+	hasBinding bool
+	binding    shortcutprefs.Binding
+	fixed      []shortcutprefs.Binding
 }
 
-func cloneShortcutDefinitions(in []shortcutprefs.Definition) []shortcutprefs.Definition {
-	out := make([]shortcutprefs.Definition, len(in))
-	for i, d := range in {
-		out[i] = shortcutprefs.Definition{ID: d.ID}
-		if d.Defaults != nil {
-			out[i].Defaults = make(map[string]shortcutprefs.Binding, len(d.Defaults))
-			for k, b := range d.Defaults {
-				out[i].Defaults[k] = cloneShortcutBinding(b)
+type sharedProfileEntry struct {
+	profile   string
+	items     []sharedProfileItem
+	totalMods int
+	totalFix  int
+}
+
+func cloneModsSlab(mods []string, slab []string, off *int) []string {
+	if mods == nil {
+		return nil
+	}
+	if len(mods) == 0 {
+		return []string{}
+	}
+	start := *off
+	end := start + len(mods)
+	dst := slab[start:end:end]
+	copy(dst, mods)
+	*off = end
+	return dst
+}
+
+func cloneProfileDefinitions(entry *sharedProfileEntry) []shortcutprefs.Definition {
+	out := make([]shortcutprefs.Definition, len(entry.items))
+	var modSlab []string
+	if entry.totalMods > 0 {
+		modSlab = make([]string, entry.totalMods)
+	}
+	var fixSlab []shortcutprefs.Binding
+	if entry.totalFix > 0 {
+		fixSlab = make([]shortcutprefs.Binding, entry.totalFix)
+	}
+	modOff, fixOff := 0, 0
+	for i := range entry.items {
+		item := &entry.items[i]
+		d := shortcutprefs.Definition{ID: item.id}
+		if item.hasBinding {
+			b := item.binding
+			b.Modifiers = cloneModsSlab(b.Modifiers, modSlab, &modOff)
+			m := make(map[string]shortcutprefs.Binding, 1)
+			m[entry.profile] = b
+			d.Defaults = m
+		} else {
+			d.Defaults = map[string]shortcutprefs.Binding{}
+		}
+		if item.fixed != nil {
+			if len(item.fixed) == 0 {
+				d.Fixed = []shortcutprefs.Binding{}
+			} else {
+				fs := fixSlab[fixOff : fixOff+len(item.fixed) : fixOff+len(item.fixed)]
+				fixOff += len(item.fixed)
+				for j, b := range item.fixed {
+					b.Modifiers = cloneModsSlab(b.Modifiers, modSlab, &modOff)
+					fs[j] = b
+				}
+				d.Fixed = fs
 			}
 		}
-		if d.Fixed != nil {
-			out[i].Fixed = make([]shortcutprefs.Binding, len(d.Fixed))
-			for j, b := range d.Fixed {
-				out[i].Fixed[j] = cloneShortcutBinding(b)
-			}
-		}
+		out[i] = d
 	}
 	return out
 }
 
 func SharedDefinitions(profile string) []shortcutprefs.Definition {
 	if cached, ok := sharedDefinitionsCache.Load(profile); ok {
-		return cloneShortcutDefinitions(cached.([]shortcutprefs.Definition))
+		return cloneProfileDefinitions(cached.(*sharedProfileEntry))
 	}
 	defaults := cachedSharedDefaults()
 	fixed := FixedDefinitions()
-	defs := make([]shortcutprefs.Definition, 0, len(defaults)+len(fixed))
+	items := make([]sharedProfileItem, 0, len(platformCommands)+len(fixed))
+	totalMods, totalFix := 0, 0
 	for _, c := range platformCommands {
 		v := defaults[c.ID]
-		d := shortcutprefs.Definition{ID: CanonicalID(c.ID), Defaults: make(map[string]shortcutprefs.Binding, 1)}
+		item := sharedProfileItem{id: CanonicalID(c.ID)}
 		if b, _ := SharedBinding(v); b != nil {
-			d.Defaults[profile] = *b
+			item.hasBinding = true
+			item.binding = *b
+			totalMods += len(b.Modifiers)
 		}
-		defs = append(defs, d)
+		items = append(items, item)
 	}
-	defs = append(defs, fixed...)
-	sharedDefinitionsCache.Store(profile, defs)
-	return cloneShortcutDefinitions(defs)
+	for _, fd := range fixed {
+		item := sharedProfileItem{id: fd.ID, fixed: fd.Fixed}
+		totalFix += len(fd.Fixed)
+		for _, b := range fd.Fixed {
+			totalMods += len(b.Modifiers)
+		}
+		items = append(items, item)
+	}
+	entry := &sharedProfileEntry{
+		profile:   profile,
+		items:     items,
+		totalMods: totalMods,
+		totalFix:  totalFix,
+	}
+	sharedDefinitionsCache.Store(profile, entry)
+	return cloneProfileDefinitions(entry)
 }
 
 // Fixed font commands keep the product's durable role-font semantics distinct

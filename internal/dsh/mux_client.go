@@ -1,6 +1,7 @@
 package dsh
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -150,6 +151,7 @@ func (q *frameQueue) len() int {
 
 type logicalStream struct {
 	inbox    *frameQueue
+	inboxBuf frameQueue
 	overflow chan struct{} // closed once when the read loop drops the stream
 }
 
@@ -284,7 +286,9 @@ func (m *Mux) Open(ctx context.Context, endpoint string, payload any) (*Stream, 
 		return nil, fmt.Errorf("%w: not connected", ErrCarrierLost)
 	}
 	id := newID()
-	ls := &logicalStream{inbox: newFrameQueue(), overflow: make(chan struct{})}
+	ls := &logicalStream{overflow: make(chan struct{})}
+	ls.inboxBuf.notify = make(chan struct{}, 1)
+	ls.inbox = &ls.inboxBuf
 	m.streams[id] = ls
 	conn := m.conn
 	done := m.done
@@ -605,20 +609,87 @@ func (m *Mux) removeStream(id string) {
 	delete(m.streams, id)
 }
 
-func (m *Mux) sendTo(ctx context.Context, frame ClientFrame) error {
-	m.mu.Lock()
-	conn := m.conn
-	closed := m.closed
-	m.mu.Unlock()
-	if closed || conn == nil {
-		return fmt.Errorf("dsh mux: not connected")
+var frameBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 256)
+		return &b
+	},
+}
+
+func appendJSONASCIIOrFallback(dst []byte, s string) ([]byte, bool) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return dst, false
+		}
 	}
-	return m.send(ctx, conn, frame)
+	dst = append(dst, '"')
+	dst = append(dst, s...)
+	dst = append(dst, '"')
+	return dst, true
+}
+
+func appendCompactRaw(dst []byte, raw json.RawMessage) ([]byte, bool) {
+	if !json.Valid(raw) {
+		return dst, false
+	}
+	if bytes.IndexAny(raw, " \t\r\n") < 0 {
+		return append(dst, raw...), true
+	}
+	var cb bytes.Buffer
+	cb.Grow(len(raw))
+	if json.Compact(&cb, raw) != nil {
+		return dst, false
+	}
+	return append(dst, cb.Bytes()...), true
+}
+
+func marshalClientFrameFast(buf []byte, f ClientFrame) ([]byte, bool) {
+	buf = append(buf, `{"type":`...)
+	var ok bool
+	buf, ok = appendJSONASCIIOrFallback(buf, f.Type)
+	if !ok {
+		return nil, false
+	}
+	buf = append(buf, `,"streamId":`...)
+	buf, ok = appendJSONASCIIOrFallback(buf, f.StreamID)
+	if !ok {
+		return nil, false
+	}
+	if f.Endpoint != "" {
+		buf = append(buf, `,"endpoint":`...)
+		buf, ok = appendJSONASCIIOrFallback(buf, f.Endpoint)
+		if !ok {
+			return nil, false
+		}
+	}
+	if len(f.Payload) > 0 {
+		buf = append(buf, `,"payload":`...)
+		buf, ok = appendCompactRaw(buf, f.Payload)
+		if !ok {
+			return nil, false
+		}
+	}
+	if len(f.Value) > 0 {
+		buf = append(buf, `,"value":`...)
+		buf, ok = appendCompactRaw(buf, f.Value)
+		if !ok {
+			return nil, false
+		}
+	}
+	buf = append(buf, '}')
+	return buf, true
 }
 
 func (m *Mux) send(ctx context.Context, conn *websocket.Conn, frame ClientFrame) error {
 	if err := frame.Validate(); err != nil {
 		return err
+	}
+	bp := frameBufPool.Get().(*[]byte)
+	buf, fastOK := marshalClientFrameFast((*bp)[:0], frame)
+	if !fastOK {
+		*bp = (*bp)[:0]
+		frameBufPool.Put(bp)
 	}
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
@@ -628,6 +699,14 @@ func (m *Mux) send(ctx context.Context, conn *websocket.Conn, frame ClientFrame)
 	// cancel frames included.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), carrierWriteTimeout)
 	defer cancel()
+	if fastOK {
+		err := conn.Write(writeCtx, websocket.MessageText, buf)
+		if cap(buf) <= 64*1024 {
+			*bp = buf[:0]
+			frameBufPool.Put(bp)
+		}
+		return err
+	}
 	return wsjson.Write(writeCtx, conn, frame)
 }
 

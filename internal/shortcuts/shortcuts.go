@@ -265,24 +265,47 @@ func validateAndParse(values map[string]string, wantParsed bool) (map[string]str
 func Resolve(values map[string]string) map[string]Chord {
 	resolveMemo.Lock()
 	if resolveMemo.out != nil && maps.Equal(resolveMemo.values, values) {
-		out := cloneChords(resolveMemo.out)
+		out := cloneChords(resolveMemo.out, resolveMemo.mods)
 		resolveMemo.Unlock()
 		return out
 	}
 	resolveMemo.Unlock()
 	out := resolve(values)
+	mods := countChordModifiers(out)
+	memoOut := cloneChords(out, mods)
 	resolveMemo.Lock()
-	resolveMemo.values, resolveMemo.out = maps.Clone(values), cloneChords(out)
+	resolveMemo.values, resolveMemo.out, resolveMemo.mods = maps.Clone(values), memoOut, mods
 	resolveMemo.Unlock()
 	return out
 }
 
+func countChordModifiers(in map[string]Chord) int {
+	total := 0
+	for _, c := range in {
+		total += len(c.Modifiers)
+	}
+	return total
+}
+
 // cloneChords keeps a nil Modifiers nil and an empty one empty.
-func cloneChords(in map[string]Chord) map[string]Chord {
+func cloneChords(in map[string]Chord, totalMods int) map[string]Chord {
 	out := make(map[string]Chord, len(in))
+	var modSlab []string
+	if totalMods > 0 {
+		modSlab = make([]string, totalMods)
+	}
+	modOff := 0
 	for id, c := range in {
 		if c.Modifiers != nil {
-			c.Modifiers = append(make([]string, 0, len(c.Modifiers)), c.Modifiers...)
+			if len(c.Modifiers) == 0 {
+				c.Modifiers = []string{}
+			} else {
+				next := modOff + len(c.Modifiers)
+				ms := modSlab[modOff:next:next]
+				copy(ms, c.Modifiers)
+				c.Modifiers = ms
+				modOff = next
+			}
 		}
 		out[id] = c
 	}
@@ -295,6 +318,7 @@ var resolveMemo struct {
 	sync.Mutex
 	values map[string]string
 	out    map[string]Chord
+	mods   int
 }
 
 func resolve(values map[string]string) map[string]Chord {

@@ -177,8 +177,8 @@ func (c *Client) FollowEvents(ctx context.Context, mux *Mux, handler EventsHandl
 			}
 			return err
 		}
-		var env eventEnvelope
-		if err := json.Unmarshal(raw, &env); err != nil {
+		env, err := decodeEventEnvelope(raw)
+		if err != nil {
 			return fmt.Errorf("dsh events: item: %w", err)
 		}
 		if env.Type == EventWaterfall {
@@ -239,11 +239,242 @@ func (c *Client) FollowEvents(ctx context.Context, mux *Mux, handler EventsHandl
 }
 
 func (s *EventsSession) dispatch(ctx context.Context, handler EventsHandler, raw json.RawMessage) error {
-	var env eventEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
+	env, err := decodeEventEnvelope(raw)
+	if err != nil {
 		return fmt.Errorf("dsh events: item: %w", err)
 	}
 	return s.dispatchEnvelope(ctx, handler, env)
+}
+
+func decodeEventEnvelope(raw json.RawMessage) (eventEnvelope, error) {
+	if env, ok := parseFastEmitEnvelope(raw); ok {
+		return env, nil
+	}
+	var env eventEnvelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return eventEnvelope{}, err
+	}
+	return env, nil
+}
+
+func skipJSONWhitespace(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') {
+		i++
+	}
+	return i
+}
+
+func scanPlainJSONString(b []byte, i int) (s, e, next int, ok bool) {
+	if i >= len(b) || b[i] != '"' {
+		return 0, 0, i, false
+	}
+	i++
+	start := i
+	for i < len(b) {
+		c := b[i]
+		if c == '"' {
+			return start, i, i + 1, true
+		}
+		if c == '\\' || c < 0x20 {
+			return 0, 0, i, false
+		}
+		i++
+	}
+	return 0, 0, i, false
+}
+
+func scanJSONValueSpan(b []byte, i int) (end int, ok bool) {
+	if i >= len(b) {
+		return i, false
+	}
+	switch b[i] {
+	case '"':
+		i++
+		for i < len(b) {
+			if b[i] == '\\' {
+				i += 2
+				continue
+			}
+			if b[i] == '"' {
+				return i + 1, true
+			}
+			i++
+		}
+		return i, false
+	case '{', '[':
+		depth := 1
+		i++
+		inStr := false
+		for i < len(b) && depth > 0 {
+			c := b[i]
+			if inStr {
+				if c == '\\' {
+					i += 2
+					continue
+				}
+				if c == '"' {
+					inStr = false
+				}
+				i++
+				continue
+			}
+			switch c {
+			case '"':
+				inStr = true
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+			i++
+		}
+		return i, depth == 0
+	default:
+		for i < len(b) {
+			switch b[i] {
+			case ',', ']', '}', ' ', '\t', '\r', '\n':
+				return i, true
+			}
+			i++
+		}
+		return i, true
+	}
+}
+
+// parseFastEmitEnvelope decodes valid top-level emit frames without reflection,
+// falling back to encoding/json for escaped keys/strings or other event types.
+func parseFastEmitEnvelope(raw []byte) (eventEnvelope, bool) {
+	if !json.Valid(raw) {
+		return eventEnvelope{}, false
+	}
+	i := skipJSONWhitespace(raw, 0)
+	if i >= len(raw) || raw[i] != '{' {
+		return eventEnvelope{}, false
+	}
+	i = skipJSONWhitespace(raw, i+1)
+	if i < len(raw) && raw[i] == '}' {
+		return eventEnvelope{}, false
+	}
+	var (
+		hasType, hasEvent, hasArgs bool
+		env                        eventEnvelope
+		argsStart, argsEnd         int
+	)
+	for {
+		ks, ke, next, ok := scanPlainJSONString(raw, i)
+		if !ok {
+			return eventEnvelope{}, false
+		}
+		key := raw[ks:ke]
+		i = skipJSONWhitespace(raw, next)
+		if i >= len(raw) || raw[i] != ':' {
+			return eventEnvelope{}, false
+		}
+		i = skipJSONWhitespace(raw, i+1)
+		switch string(key) {
+		case "type":
+			if hasType {
+				return eventEnvelope{}, false
+			}
+			vs, ve, vnext, ok := scanPlainJSONString(raw, i)
+			if !ok || string(raw[vs:ve]) != EventEmit {
+				return eventEnvelope{}, false
+			}
+			hasType = true
+			env.Type = EventEmit
+			i = vnext
+		case "event":
+			if hasEvent {
+				return eventEnvelope{}, false
+			}
+			vs, ve, vnext, ok := scanPlainJSONString(raw, i)
+			if !ok {
+				return eventEnvelope{}, false
+			}
+			hasEvent = true
+			env.Event = string(raw[vs:ve])
+			i = vnext
+		case "args":
+			if hasArgs {
+				return eventEnvelope{}, false
+			}
+			hasArgs = true
+			if i+4 <= len(raw) && string(raw[i:i+4]) == "null" {
+				argsStart, argsEnd = -1, -1
+				i += 4
+			} else if i < len(raw) && raw[i] == '[' {
+				vnext, ok := scanJSONValueSpan(raw, i)
+				if !ok {
+					return eventEnvelope{}, false
+				}
+				argsStart, argsEnd = i+1, vnext-1
+				i = vnext
+			} else {
+				return eventEnvelope{}, false
+			}
+		default:
+			return eventEnvelope{}, false
+		}
+		i = skipJSONWhitespace(raw, i)
+		if i >= len(raw) {
+			return eventEnvelope{}, false
+		}
+		if raw[i] == ',' {
+			i = skipJSONWhitespace(raw, i+1)
+			continue
+		}
+		if raw[i] == '}' {
+			i = skipJSONWhitespace(raw, i+1)
+			break
+		}
+		return eventEnvelope{}, false
+	}
+	if i != len(raw) || !hasType {
+		return eventEnvelope{}, false
+	}
+	if hasArgs && argsStart >= 0 {
+		pos := skipJSONWhitespace(raw[:argsEnd], argsStart)
+		if pos == argsEnd {
+			env.Args = []json.RawMessage{}
+		} else {
+			count, totalBytes := 0, 0
+			p := pos
+			for {
+				end, ok := scanJSONValueSpan(raw[:argsEnd], p)
+				if !ok {
+					return eventEnvelope{}, false
+				}
+				count++
+				totalBytes += end - p
+				p = skipJSONWhitespace(raw[:argsEnd], end)
+				if p == argsEnd {
+					break
+				}
+				if raw[p] != ',' {
+					return eventEnvelope{}, false
+				}
+				p = skipJSONWhitespace(raw[:argsEnd], p+1)
+			}
+			args := make([]json.RawMessage, count)
+			slab := make([]byte, totalBytes)
+			off := 0
+			p = pos
+			for idx := 0; idx < count; idx++ {
+				end, _ := scanJSONValueSpan(raw[:argsEnd], p)
+				n := end - p
+				dst := slab[off : off+n : off+n]
+				copy(dst, raw[p:end])
+				args[idx] = dst
+				off += n
+				if idx+1 < count {
+					p = skipJSONWhitespace(raw[:argsEnd], end)
+					p = skipJSONWhitespace(raw[:argsEnd], p+1)
+				}
+			}
+			env.Args = args
+		}
+	}
+	return env, true
 }
 
 func (s *EventsSession) dispatchEnvelope(ctx context.Context, handler EventsHandler, env eventEnvelope) error {
