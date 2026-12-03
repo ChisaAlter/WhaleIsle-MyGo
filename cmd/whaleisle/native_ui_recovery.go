@@ -404,6 +404,24 @@ type nativeUIRecoveryController struct {
 	inFlightBeat    atomic.Bool
 	activeUntilNano atomic.Int64
 	armCh           chan struct{}
+	stopFn          func()
+	exited          <-chan struct{}
+}
+
+func (c *nativeUIRecoveryController) stopAndWait() {
+	if c == nil {
+		return
+	}
+	if c.stopFn != nil {
+		c.stopFn()
+	}
+	if c.exited == nil {
+		return
+	}
+	select {
+	case <-c.exited:
+	case <-time.After(time.Second):
+	}
 }
 
 func newNativeUIRecoveryController() *nativeUIRecoveryController {
@@ -483,7 +501,6 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 		return
 	}
 	ctrl := newNativeUIRecoveryController()
-	s.nativeRecovery.Store(ctrl)
 	queue := make(chan nativeRecoveryMessage, 8)
 	done := make(chan struct{})
 	exited := make(chan struct{})
@@ -495,16 +512,9 @@ func (s *mainState) startNativeUIRecovery(win *mygo.Window) {
 			input.Close()
 		})
 	}
-	stopAndWait := func() {
-		stop()
-		select {
-		case <-exited:
-		case <-time.After(time.Second):
-		}
-	}
-	s.mu.Lock()
-	s.stopNativeRecovery = stopAndWait
-	s.mu.Unlock()
+	ctrl.stopFn = stop
+	ctrl.exited = exited
+	s.nativeRecovery.Store(ctrl)
 	win.OnClosed(stop)
 	win.OnHide(s.pauseNativeUIRecovery)
 	win.OnMinimize(s.pauseNativeUIRecovery)
@@ -636,11 +646,7 @@ func (s *mainState) stopNativeUIRecovery() {
 	if s == nil {
 		return
 	}
-	s.mu.Lock()
-	stop := s.stopNativeRecovery
-	s.stopNativeRecovery = nil
-	s.mu.Unlock()
-	if stop != nil {
-		stop()
+	if ctrl := s.nativeRecovery.Swap(nil); ctrl != nil {
+		ctrl.stopAndWait()
 	}
 }

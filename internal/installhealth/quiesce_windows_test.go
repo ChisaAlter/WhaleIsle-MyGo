@@ -3,9 +3,7 @@
 package installhealth
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,7 +17,9 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/egoist/mygo/singleinstance"
 	"golang.org/x/sys/windows"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/product"
 )
 
@@ -102,6 +102,12 @@ func main() {
 		}
 		time.Sleep(350 * time.Millisecond)
 		os.Exit(0)
+	case "grandparent-shell":
+		bridge := exec.Command(os.Args[2], append([]string{"bridge"}, os.Args[3:]...)...)
+		if err := bridge.Start(); err != nil {
+			os.Exit(22)
+		}
+		time.Sleep(5 * time.Minute)
 	case "bridge":
 		readyFile := os.Args[2]
 		outFile := os.Args[3]
@@ -196,13 +202,13 @@ func TestQuiesceStructLayoutAndStrictDirContainment(t *testing.T) {
 	if got := unsafe.Sizeof(rmProcessInfo{}); got != 668 {
 		t.Fatalf("sizeof(rmProcessInfo) = %d, want 668 to match Win32 RM_PROCESS_INFO", got)
 	}
-	if !isStrictlyWithinDir(`C:\Programs\WhaleIsle-MyGo`, `c:\programs\whaleisle-mygo\whaleisle.exe`) {
+	if !paths.IsStrictlyWithinDir(`C:\Programs\WhaleIsle-MyGo`, `c:\programs\whaleisle-mygo\whaleisle.exe`) {
 		t.Fatal("case-insensitive child inside root was rejected")
 	}
-	if isStrictlyWithinDir(`C:\Programs\WhaleIsle`, `C:\Programs\WhaleIsle2\whaleisle.exe`) {
+	if paths.IsStrictlyWithinDir(`C:\Programs\WhaleIsle`, `C:\Programs\WhaleIsle2\whaleisle.exe`) {
 		t.Fatal("prefix sibling directory leaked past strict containment")
 	}
-	if isStrictlyWithinDir(`C:\Programs\WhaleIsle`, `C:\Programs\WhaleIsle`) {
+	if paths.IsStrictlyWithinDir(`C:\Programs\WhaleIsle`, `C:\Programs\WhaleIsle`) {
 		t.Fatal("root directory itself treated as executable child")
 	}
 }
@@ -215,10 +221,6 @@ func TestQuiesceGracefulViaAFUnixSocket(t *testing.T) {
 	if err := os.MkdirAll(sockDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	listenDir := sockDir
-	if s := shortPath(sockDir); s != "" && len(s) < len(listenDir) {
-		listenDir = s
-	}
 	t.Setenv("XDG_RUNTIME_DIR", sockDir)
 	t.Setenv("TEMP", sockDir)
 	t.Setenv("TMP", sockDir)
@@ -228,9 +230,7 @@ func TestQuiesceGracefulViaAFUnixSocket(t *testing.T) {
 	shellExe := filepath.Join(installRoot, "whaleisle.exe")
 	copyBinaryFile(t, helper, shellExe)
 
-	sum := sha256.Sum256([]byte(product.Name))
-	sockFile := fmt.Sprintf("mygo-%d-%s.sock", os.Getuid(), hex.EncodeToString(sum[:6]))
-	sockPath := filepath.Join(listenDir, sockFile)
+	sockPath := singleinstance.SocketPath(product.Name)
 	if len(sockPath) >= 107 {
 		shortRoot, err := os.MkdirTemp("", "wi-")
 		if err != nil {
@@ -238,12 +238,11 @@ func TestQuiesceGracefulViaAFUnixSocket(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(shortRoot) })
 		sockDir = shortRoot
-		listenDir = shortRoot
-		sockPath = filepath.Join(listenDir, sockFile)
 		t.Setenv("XDG_RUNTIME_DIR", sockDir)
 		t.Setenv("TEMP", sockDir)
 		t.Setenv("TMP", sockDir)
 		t.Setenv("LOCALAPPDATA", sockDir)
+		sockPath = singleinstance.SocketPath(product.Name)
 	}
 	readyFile := filepath.Join(work, "sock.ready")
 
@@ -454,5 +453,87 @@ func TestQuiesceAncestorStubVsDirectParentViaIntegrationCLI(t *testing.T) {
 	}
 	if !strings.Contains(qr.Error, "direct parent") {
 		t.Fatalf("unexpected direct parent error: %+v", qr)
+	}
+
+	shellExe := filepath.Join(installRoot, "whaleisle.exe")
+	copyBinaryFile(t, helper, shellExe)
+	readyGS := filepath.Join(work, "gs.ready")
+	outGS := filepath.Join(work, "gs.out")
+	repGS := filepath.Join(work, "gs-report.json")
+	gsCmd := exec.Command(shellExe, "grandparent-shell", bridgeExe, readyGS, outGS, integrationExe, "--quiesce-installation", installRoot, "graceful", repGS)
+	if err := gsCmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if gsCmd.Process != nil {
+			_ = gsCmd.Process.Kill()
+		}
+		_ = gsCmd.Wait()
+	}()
+	waitForFile(t, readyGS, 10*time.Second)
+	gsCode, _, _ := strings.Cut(waitForFile(t, outGS, 2*time.Second), "\n")
+	if strings.TrimSpace(gsCode) != "3" {
+		t.Fatalf("ancestor whaleisle.exe graceful quiesce exited %q, want 3 (prompt required)", strings.TrimSpace(gsCode))
+	}
+	if !processAlive(uint32(gsCmd.Process.Pid)) {
+		t.Fatal("graceful quiesce killed live ancestor whaleisle.exe without force mode")
+	}
+	rawGS, err := os.ReadFile(repGS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gsReport QuiesceReport
+	if err := json.Unmarshal(rawGS, &gsReport); err != nil {
+		t.Fatal(err)
+	}
+	if len(gsReport.Remaining) == 0 || gsReport.Remaining[0].Role != string(roleShell) {
+		t.Fatalf("expected ancestor whaleisle.exe recorded as roleShell, got %+v", gsReport.Remaining)
+	}
+}
+
+func TestQuiesceGracefulDoesNotForceKillOrphanedRuntimeChild(t *testing.T) {
+	work := t.TempDir()
+	helper := buildTestHelperExe(t, work)
+	installRoot := filepath.Join(work, "install")
+	nodeExe := filepath.Join(installRoot, "runtime", "node", "node.exe")
+	copyBinaryFile(t, helper, nodeExe)
+
+	child := exec.Command(nodeExe, "sleep")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if child.Process != nil {
+			_ = child.Process.Kill()
+		}
+		_ = child.Wait()
+	}()
+	childPID := uint32(child.Process.Pid)
+
+	report, err := Quiesce(QuiesceOptions{
+		Installation: installRoot,
+		Mode:         QuiesceGraceful,
+		InitialWait:  30 * time.Millisecond,
+		GraceTimeout: 100 * time.Millisecond,
+	})
+	if !errors.Is(err, ErrOwnedProcessesActive) {
+		t.Fatalf("expected ErrOwnedProcessesActive for remaining child in graceful mode, got %v", err)
+	}
+	if !processAlive(childPID) {
+		t.Fatal("graceful mode terminated orphaned runtime child without force mode")
+	}
+	if len(report.Remaining) != 1 || report.Remaining[0].PID != childPID {
+		t.Fatalf("unexpected remaining processes: %+v", report.Remaining)
+	}
+
+	if _, err := Quiesce(QuiesceOptions{
+		Installation:  installRoot,
+		Mode:          QuiesceForce,
+		TerminateWait: 3 * time.Second,
+	}); err != nil {
+		t.Fatalf("Quiesce force failed: %v", err)
+	}
+	if processAlive(childPID) {
+		t.Fatal("force mode left runtime child alive")
 	}
 }

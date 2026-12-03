@@ -3,21 +3,17 @@
 package installhealth
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unsafe"
 
+	"github.com/egoist/mygo/singleinstance"
 	"golang.org/x/sys/windows"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/product"
@@ -67,7 +63,6 @@ type OwnedProcess struct {
 	PID       uint32 `json:"pid"`
 	ImagePath string `json:"imagePath"`
 	Role      string `json:"role"`
-	Action    string `json:"action,omitempty"`
 }
 
 // QuiesceReport records what Quiesce observed and stopped under Installation.
@@ -149,14 +144,14 @@ func Quiesce(opts QuiesceOptions) (report QuiesceReport, failure error) {
 	if opts.Mode != QuiesceGraceful && opts.Mode != QuiesceForce {
 		return report, fmt.Errorf("invalid quiesce mode: %s", opts.Mode)
 	}
-	if !filepath.IsAbs(paths.StripExtendedPrefix(strings.TrimSpace(opts.Installation))) {
-		return report, errors.New("installation must be absolute")
-	}
 	canonRoot, err := paths.CanonicalUnlinkedDir(opts.Installation)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			report.Installation = paths.CanonicalLongPath(opts.Installation)
 			return report, nil
+		}
+		if strings.TrimSpace(opts.Installation) != "" && !filepath.IsAbs(paths.StripExtendedPrefix(strings.TrimSpace(opts.Installation))) {
+			return report, errors.New("installation must be absolute")
 		}
 		return report, fmt.Errorf("installation must be an unlinked directory: %s", paths.CanonicalLongPath(opts.Installation))
 	}
@@ -170,13 +165,25 @@ func Quiesce(opts QuiesceOptions) (report QuiesceReport, failure error) {
 	if len(owned) == 0 {
 		return report, nil
 	}
-	if hasDirectParent(owned) {
+	hasDirect := slices.ContainsFunc(owned, func(p ownedHandle) bool { return p.role == roleSelfOrDirectParent })
+	if hasDirect {
 		closeOwnedHandles(owned)
 		return report, ErrDirectParentOwned
 	}
 
+	onlyStub := !slices.ContainsFunc(owned, func(p ownedHandle) bool { return p.role != roleExitingAncestorStub })
+	if opts.Mode == QuiesceForce {
+		if onlyStub {
+			waitHandlesExit(owned, opts.AncestorWait)
+		}
+		closeOwnedHandles(owned)
+		rem, stopErr := terminateShellsBeforeChildren(canonRoot, opts)
+		report.Remaining = rem
+		return report, stopErr
+	}
+
 	drainWait := opts.InitialWait
-	if onlyRole(owned, roleExitingAncestorStub) {
+	if onlyStub {
 		drainWait = opts.AncestorWait
 	}
 	waitHandlesExit(owned, drainWait)
@@ -189,38 +196,26 @@ func Quiesce(opts QuiesceOptions) (report QuiesceReport, failure error) {
 		return report, nil
 	}
 
-	if opts.Mode == QuiesceGraceful {
-		if shellPaths := rawPathsForRole(owned, roleShell); len(shellPaths) > 0 {
-			if sendSingleInstanceStopViaSocket(canonRoot, shellPaths) {
-				report.SignaledIPC = true
-			}
-		}
-		owned, err = waitUntilDrained(canonRoot, owned, opts.GraceTimeout)
-		if err != nil {
-			closeOwnedHandles(owned)
-			return report, err
-		}
-		if len(owned) == 0 {
-			return report, nil
-		}
-		if hasRole(owned, roleShell) || hasDirectParent(owned) {
-			report.Remaining = toPublicProcesses(owned)
-			closeOwnedHandles(owned)
-			if hasDirectParent(owned) {
-				return report, ErrDirectParentOwned
-			}
-			return report, ErrOwnedProcessesActive
+	if shellPaths := rawPathsForRole(owned, roleShell); len(shellPaths) > 0 {
+		if sendSingleInstanceStopViaSocket(canonRoot, shellPaths) {
+			report.SignaledIPC = true
 		}
 	}
-
-	closeOwnedHandles(owned)
-	if err := terminateShellsBeforeChildren(canonRoot, opts); err != nil {
-		rem, _ := snapshotOwned(canonRoot)
-		report.Remaining = toPublicProcesses(rem)
-		closeOwnedHandles(rem)
+	owned, err = waitUntilDrained(canonRoot, owned, opts.GraceTimeout)
+	if err != nil {
+		closeOwnedHandles(owned)
 		return report, err
 	}
-	return report, nil
+	if len(owned) == 0 {
+		return report, nil
+	}
+	report.Remaining = toPublicProcesses(owned)
+	hasDirect = slices.ContainsFunc(owned, func(p ownedHandle) bool { return p.role == roleSelfOrDirectParent })
+	closeOwnedHandles(owned)
+	if hasDirect {
+		return report, ErrDirectParentOwned
+	}
+	return report, ErrOwnedProcessesActive
 }
 
 func waitUntilDrained(canonRoot string, current []ownedHandle, timeout time.Duration) ([]ownedHandle, error) {
@@ -245,59 +240,63 @@ func waitUntilDrained(canonRoot string, current []ownedHandle, timeout time.Dura
 	return current, nil
 }
 
-func terminateShellsBeforeChildren(canonRoot string, opts QuiesceOptions) error {
+func terminateShellsBeforeChildren(canonRoot string, opts QuiesceOptions) ([]OwnedProcess, error) {
 	for round := 0; round < 3; round++ {
 		owned, err := snapshotOwned(canonRoot)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(owned) == 0 {
-			return nil
+			return nil, nil
 		}
-		if hasDirectParent(owned) {
+		if slices.ContainsFunc(owned, func(p ownedHandle) bool { return p.role == roleSelfOrDirectParent }) {
+			rem := toPublicProcesses(owned)
 			closeOwnedHandles(owned)
-			return ErrDirectParentOwned
+			return rem, ErrDirectParentOwned
 		}
 
-		shells := filterRole(owned, roleShell)
-		if len(shells) > 0 {
-			for _, proc := range shells {
-				if err := terminateVerified(proc, canonRoot); err != nil {
-					closeOwnedHandles(owned)
-					return err
-				}
+		var targets []ownedHandle
+		hasShells := false
+		for _, p := range owned {
+			if p.role == roleShell {
+				hasShells = true
+				targets = append(targets, p)
 			}
-			if !waitHandlesExit(shells, opts.TerminateWait) {
-				closeOwnedHandles(owned)
-				return ErrOwnedProcessesActive
-			}
-			closeOwnedHandles(owned)
-			time.Sleep(opts.ShellStopWait)
-			continue
 		}
-
-		others := filterNotRole(owned, roleSelfOrDirectParent)
-		for _, proc := range others {
+		if !hasShells {
+			targets = owned
+		}
+		for _, proc := range targets {
 			if err := terminateVerified(proc, canonRoot); err != nil {
+				rem := toPublicProcesses(owned)
 				closeOwnedHandles(owned)
-				return err
+				return rem, err
 			}
 		}
-		if !waitHandlesExit(others, opts.TerminateWait) {
+		if !waitHandlesExit(targets, opts.TerminateWait) {
 			closeOwnedHandles(owned)
-			return fmt.Errorf("owned child processes did not exit cleanly")
+			rem, snapErr := snapshotOwned(canonRoot)
+			if snapErr != nil {
+				return nil, ErrOwnedProcessesActive
+			}
+			pub := toPublicProcesses(rem)
+			closeOwnedHandles(rem)
+			return pub, ErrOwnedProcessesActive
 		}
 		closeOwnedHandles(owned)
+		if hasShells {
+			time.Sleep(opts.ShellStopWait)
+		}
 	}
 	rem, err := snapshotOwned(canonRoot)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer closeOwnedHandles(rem)
 	if len(rem) > 0 {
-		return ErrOwnedProcessesActive
+		return toPublicProcesses(rem), ErrOwnedProcessesActive
 	}
-	return nil
+	return nil, nil
 }
 
 func terminateVerified(proc ownedHandle, canonRoot string) error {
@@ -323,7 +322,7 @@ func terminateVerified(proc ownedHandle, canonRoot string) error {
 		return nil
 	}
 	canonPath := paths.CanonicalLongPath(rawPath)
-	if !isStrictlyWithinDir(canonRoot, canonPath) {
+	if !paths.IsStrictlyWithinDir(canonRoot, canonPath) {
 		return nil
 	}
 	if err := windows.TerminateProcess(termHandle, 1); err != nil {
@@ -364,19 +363,6 @@ func waitHandlesExit(list []ownedHandle, timeout time.Duration) bool {
 	return true
 }
 
-func isStrictlyWithinDir(canonRoot, canonCandidate string) bool {
-	root := strings.ToLower(paths.StripExtendedPrefix(filepath.Clean(canonRoot)))
-	cand := strings.ToLower(paths.StripExtendedPrefix(filepath.Clean(canonCandidate)))
-	if root == "" || cand == "" {
-		return false
-	}
-	rel, err := filepath.Rel(root, cand)
-	if err != nil || filepath.IsAbs(rel) {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 func snapshotOwned(canonRoot string) ([]ownedHandle, error) {
 	selfPID := uint32(os.Getpid())
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -413,7 +399,7 @@ func snapshotOwned(canonRoot string) ([]ownedHandle, error) {
 			continue
 		}
 		canonPath := paths.CanonicalLongPath(rawPath)
-		if !isStrictlyWithinDir(canonRoot, canonPath) {
+		if !paths.IsStrictlyWithinDir(canonRoot, canonPath) {
 			_ = windows.CloseHandle(h)
 			continue
 		}
@@ -425,10 +411,10 @@ func snapshotOwned(canonRoot string) ([]ownedHandle, error) {
 		role := roleManagedRuntime
 		if pid == directParentPID && (directParentCreated == 0 || created == directParentCreated) {
 			role = roleSelfOrDirectParent
-		} else if wantCreated, isAnc := higherAncestors[pid]; isAnc && created == wantCreated {
-			role = roleExitingAncestorStub
 		} else if strings.EqualFold(canonPath, shellTarget) {
 			role = roleShell
+		} else if wantCreated, isAnc := higherAncestors[pid]; isAnc && created == wantCreated {
+			role = roleExitingAncestorStub
 		}
 		owned = append(owned, ownedHandle{
 			pid:      pid,
@@ -495,49 +481,6 @@ func queryCreationTime(h windows.Handle) (uint64, bool) {
 	return uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime), true
 }
 
-func hasDirectParent(list []ownedHandle) bool { return hasRole(list, roleSelfOrDirectParent) }
-
-func hasRole(list []ownedHandle, role processRole) bool {
-	for _, p := range list {
-		if p.role == role {
-			return true
-		}
-	}
-	return false
-}
-
-func onlyRole(list []ownedHandle, role processRole) bool {
-	if len(list) == 0 {
-		return false
-	}
-	for _, p := range list {
-		if p.role != role {
-			return false
-		}
-	}
-	return true
-}
-
-func filterRole(list []ownedHandle, role processRole) []ownedHandle {
-	var out []ownedHandle
-	for _, p := range list {
-		if p.role == role {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func filterNotRole(list []ownedHandle, role processRole) []ownedHandle {
-	var out []ownedHandle
-	for _, p := range list {
-		if p.role != role {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func rawPathsForRole(list []ownedHandle, role processRole) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -574,51 +517,18 @@ func sendSingleInstanceStopViaSocket(canonRoot string, rawShellPaths []string) b
 			targets = append(targets, canonExe)
 		}
 		for _, target := range targets {
-			payload, err := json.Marshal(struct {
-				Args       []string `json:"args"`
-				WorkingDir string   `json:"workingDir"`
-			}{
+			msg := singleinstance.Message{
 				Args:       []string{"--managed-launcher-stop", target},
 				WorkingDir: canonRoot,
-			})
-			if err != nil {
-				continue
 			}
 			for _, sock := range sockets {
-				if handOverStopMessage(sock, payload) {
+				if singleinstance.HandOver(sock, msg, 500*time.Millisecond, singleinstance.HandshakeTimeout) {
 					acked = true
 				}
 			}
 		}
 	}
 	return acked
-}
-
-func handOverStopMessage(sockPath string, payload []byte) bool {
-	info, err := os.Lstat(sockPath)
-	if err != nil || info.IsDir() {
-		return false
-	}
-	conn, err := net.DialTimeout("unix", sockPath, 500*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-	if _, err := conn.Write(payload); err != nil {
-		return false
-	}
-	if uc, ok := conn.(*net.UnixConn); ok {
-		if err := uc.CloseWrite(); err != nil {
-			return false
-		}
-	}
-	const wantAck = "ok\n"
-	ack := make([]byte, len(wantAck))
-	if _, err := io.ReadFull(conn, ack); err != nil {
-		return false
-	}
-	return string(ack) == wantAck
 }
 
 func candidateSingleInstanceSockets() []string {
@@ -630,69 +540,16 @@ func candidateSingleInstanceSockets() []string {
 		product.LegacyNativeName,
 		product.EnglishName,
 	}
-	dirs := candidateSocketDirs()
 	seen := map[string]bool{}
 	var out []string
-	uid := strconv.Itoa(os.Getuid())
 	for _, key := range keys {
-		sum := sha256.Sum256([]byte(key))
-		file := "mygo-" + uid + "-" + hex.EncodeToString(sum[:6]) + ".sock"
-		for _, dir := range dirs {
-			p := filepath.Join(dir, file)
-			if len(p) >= 108 || seen[strings.ToLower(p)] {
-				continue
+		for _, candidate := range singleinstance.CandidateSocketPaths(key) {
+			lower := strings.ToLower(candidate)
+			if !seen[lower] {
+				seen[lower] = true
+				out = append(out, candidate)
 			}
-			seen[strings.ToLower(p)] = true
-			out = append(out, p)
 		}
 	}
 	return out
-}
-
-func candidateSocketDirs() []string {
-	var raw []string
-	if v := os.Getenv("XDG_RUNTIME_DIR"); v != "" {
-		raw = append(raw, v)
-	}
-	if tempDir := os.TempDir(); tempDir != "" {
-		raw = append(raw, tempDir)
-	}
-	if local := os.Getenv("LOCALAPPDATA"); local != "" {
-		raw = append(raw, filepath.Join(local, "Temp"))
-	}
-	if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
-		raw = append(raw, filepath.Join(sysRoot, "Temp"))
-	}
-	raw = append(raw, `\tmp`)
-
-	seen := map[string]bool{}
-	var out []string
-	add := func(d string) {
-		d = filepath.Clean(d)
-		if d == "" || seen[strings.ToLower(d)] {
-			return
-		}
-		seen[strings.ToLower(d)] = true
-		out = append(out, d)
-	}
-	for _, d := range raw {
-		add(d)
-		if short := shortPath(d); short != "" {
-			add(short)
-		}
-	}
-	return out
-}
-
-func shortPath(p string) string {
-	ptr, err := windows.UTF16PtrFromString(p)
-	if err != nil {
-		return ""
-	}
-	buf := make([]uint16, 1024)
-	n, err := windows.GetShortPathName(ptr, &buf[0], uint32(len(buf)))
-	if err != nil || n == 0 || int(n) >= len(buf) {
-		return ""
-	}
-	return windows.UTF16ToString(buf[:n])
 }

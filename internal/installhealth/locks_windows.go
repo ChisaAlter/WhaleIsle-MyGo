@@ -82,11 +82,11 @@ func DiagnoseLocks(installation, reportPath, summaryPath string) (report LockRep
 		}
 	}()
 
-	if !filepath.IsAbs(paths.StripExtendedPrefix(strings.TrimSpace(installation))) {
-		return report, errors.New("installation must be absolute")
-	}
 	canonRoot, err := paths.CanonicalUnlinkedDir(installation)
 	if err != nil {
+		if !filepath.IsAbs(paths.StripExtendedPrefix(strings.TrimSpace(installation))) {
+			return report, errors.New("installation must be absolute")
+		}
 		return report, err
 	}
 	report.Installation = canonRoot
@@ -201,6 +201,9 @@ func queryRestartManagerHolders(canonRoot string, files []string) ([]LockHolder,
 		count = needed
 		infos = make([]rmProcessInfo, needed)
 	}
+	if rc != 0 {
+		return nil, syscall.Errno(rc)
+	}
 	if count == 0 {
 		return nil, nil
 	}
@@ -220,7 +223,7 @@ func queryRestartManagerHolders(canonRoot string, files []string) ([]LockHolder,
 		if h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid); err == nil {
 			if raw, ok := queryImagePath(h); ok {
 				exePath = paths.CanonicalLongPath(raw)
-				owned = isStrictlyWithinDir(canonRoot, exePath)
+				owned = paths.IsStrictlyWithinDir(canonRoot, exePath)
 				if appName == "" {
 					appName = filepath.Base(exePath)
 				}
@@ -242,8 +245,7 @@ func formatLockSummary(holders []LockHolder, maxRunes int) string {
 	if len(holders) == 0 {
 		return ""
 	}
-	seen := map[string]bool{}
-	var parts []string
+	parts := make([]string, 0, len(holders))
 	for _, h := range holders {
 		name := strings.TrimSpace(h.AppName)
 		if name == "" && h.ExePath != "" {
@@ -252,12 +254,7 @@ func formatLockSummary(holders []LockHolder, maxRunes int) string {
 		if name == "" {
 			name = "unknown"
 		}
-		entry := fmt.Sprintf("%s (PID %d)", name, h.PID)
-		if seen[entry] {
-			continue
-		}
-		seen[entry] = true
-		parts = append(parts, entry)
+		parts = append(parts, fmt.Sprintf("%s (PID %d)", name, h.PID))
 	}
 	joined := strings.Join(parts, ", ")
 	runes := []rune(joined)

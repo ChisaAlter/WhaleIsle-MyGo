@@ -161,24 +161,21 @@ type mainState struct {
 	wallpaperChoicesGen         uint64
 	// shortcutBindingsCache holds the accepted bindings for this state; see
 	// pageShortcutBindings.
-	shortcutBindingsMu         sync.Mutex
-	shortcutBindingsCache      shortcutBindingsCache
-	projectWindowHidden        bool
-	nativeRecovery             atomic.Pointer[nativeUIRecoveryController]
-	stopNativeRecovery         func()
-	onPostFinalizeStartFailure func(win *mygo.Window, title string, err error)
-	onFinalQuit                func()
-	voice                      *composerVoiceOperation
-	featurePreferences         featurePreferenceState
-	resumeStore                *recovery.Store
-	resumeCheckpoint           *resumeCheckpoint
-	resumeError                string
-	resumePendingSession       string
-	resumeWorkspace            string
-	mu                         sync.Mutex
-	win                        *mygo.Window
-	taskRestartPending         bool
-	quitting                   bool
+	shortcutBindingsMu    sync.Mutex
+	shortcutBindingsCache shortcutBindingsCache
+	projectWindowHidden   bool
+	nativeRecovery        atomic.Pointer[nativeUIRecoveryController]
+	voice                 *composerVoiceOperation
+	featurePreferences    featurePreferenceState
+	resumeStore           *recovery.Store
+	resumeCheckpoint      *resumeCheckpoint
+	resumeError           string
+	resumePendingSession  string
+	resumeWorkspace       string
+	mu                    sync.Mutex
+	win                   *mygo.Window
+	taskRestartPending    bool
+	quitting              bool
 	// relaunchPending makes the quit path restart the application instead of
 	// exiting: a data-location change only takes effect in a new process.
 	relaunchPending bool
@@ -2189,8 +2186,10 @@ func main() {
 		if consumeSystemToastActivation(args) {
 			return
 		}
-		if managedLauncherStop(args) {
-			state.quitDesktopTray()
+		if isManagedLauncherStopRequest(args) {
+			if managedLauncherStop(args) {
+				state.quitDesktopTray()
+			}
 			return
 		}
 		if slices.Contains(args, "--background") {

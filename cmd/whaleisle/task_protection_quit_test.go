@@ -4,7 +4,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/egoist/mygo"
 	"whaleisle/internal/desktop/taskcontrol"
 )
 
@@ -32,24 +31,25 @@ func TestQuitSkipsConfirmationOnlyForAnUninspectableHost(t *testing.T) {
 	}
 }
 
-func TestQuitAndStartExternalOrderAndFailureRecovery(t *testing.T) {
+func TestExternalHandoffOrderAndFailureRecovery(t *testing.T) {
 	t.Setenv("WHALEISLE_ISOLATED", "1")
 	t.Setenv("WHALEISLE_USER_DATA", t.TempDir())
 
 	t.Run("preflight failure leaves running app untouched", func(t *testing.T) {
-		quitCalls := 0
-		s := &mainState{
-			onFinalQuit: func() { quitCalls++ },
-		}
-		preflightCalls := 0
-		startCalls := 0
-		ok := s.quitAndStartExternal(nil, nil, "update", "Install update", "Runtime changed",
-			func() error {
+		s := &mainState{}
+		preflightCalls, startCalls, quitCalls := 0, 0, 0
+		ok := runExternalHandoff(externalHandoff{
+			protect:       func(commit func() error) bool { return commit() == nil },
+			finalize:      func() { s.finalizeQuit(nil) },
+			clearOverlay:  func() { s.clearClosingOverlay(nil) },
+			reportFailure: func(error) { t.Fatal("unexpected post-finalize failure report") },
+			quit:          func() { quitCalls++ },
+			preflight: func() error {
 				preflightCalls++
 				return errors.New("staged file tampered")
 			},
-			func() error { startCalls++; return nil },
-		)
+			start: func() error { startCalls++; return nil },
+		})
 		if ok {
 			t.Fatal("expected preflight failure to return false")
 		}
@@ -60,25 +60,27 @@ func TestQuitAndStartExternalOrderAndFailureRecovery(t *testing.T) {
 
 	t.Run("success finalizes before starting external process", func(t *testing.T) {
 		var order []string
-		s := &mainState{
-			onFinalQuit: func() { order = append(order, "quit") },
-		}
-		ok := s.quitAndStartExternal(nil, nil, "update", "Install update", "Runtime changed",
-			func() error {
+		s := &mainState{}
+		ok := runExternalHandoff(externalHandoff{
+			protect:      func(commit func() error) bool { return commit() == nil },
+			finalize:     func() { s.finalizeQuit(nil) },
+			clearOverlay: func() { s.clearClosingOverlay(nil) },
+			quit:         func() { order = append(order, "quit") },
+			preflight: func() error {
 				order = append(order, "preflight")
 				if s.quitting {
 					t.Fatal("quitting set before preflight finished")
 				}
 				return nil
 			},
-			func() error {
+			start: func() error {
 				if !s.quitting || !s.quitCleanupFinished {
 					t.Fatal("start ran before finalizeQuit finished")
 				}
 				order = append(order, "start")
 				return nil
 			},
-		)
+		})
 		if !ok {
 			t.Fatal("expected success")
 		}
@@ -88,18 +90,17 @@ func TestQuitAndStartExternalOrderAndFailureRecovery(t *testing.T) {
 	})
 
 	t.Run("post-finalize start failure clears overlay, notifies, and still exits", func(t *testing.T) {
-		noticeCalls := 0
-		quitCalls := 0
-		s := &mainState{
-			onPostFinalizeStartFailure: func(_ *mygo.Window, title string, err error) {
-				noticeCalls++
-			},
-			onFinalQuit: func() { quitCalls++ },
-		}
-		ok := s.quitAndStartExternal(nil, nil, "quit", "Uninstall", "Runtime changed",
-			func() error { return nil },
-			func() error { return errors.New("CreateProcess blocked") },
-		)
+		noticeCalls, quitCalls := 0, 0
+		s := &mainState{}
+		ok := runExternalHandoff(externalHandoff{
+			protect:       func(commit func() error) bool { return commit() == nil },
+			finalize:      func() { s.finalizeQuit(nil) },
+			clearOverlay:  func() { s.clearClosingOverlay(nil) },
+			reportFailure: func(error) { noticeCalls++ },
+			quit:          func() { quitCalls++ },
+			preflight:     func() error { return nil },
+			start:         func() error { return errors.New("CreateProcess blocked") },
+		})
 		if ok {
 			t.Fatal("expected start failure to return false")
 		}

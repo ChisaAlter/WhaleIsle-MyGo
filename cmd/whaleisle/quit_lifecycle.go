@@ -56,13 +56,8 @@ func (s *mainState) quitAfterCleanup() {
 	s.mu.Lock()
 	finished := s.quitCleanupFinished
 	relaunch := s.relaunchPending
-	onQuit := s.onFinalQuit
 	s.mu.Unlock()
 	if !finished {
-		return
-	}
-	if onQuit != nil {
-		onQuit()
 		return
 	}
 	if relaunch {

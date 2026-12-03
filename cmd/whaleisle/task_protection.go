@@ -308,10 +308,6 @@ func (s *mainState) clearClosingOverlay(win *mygo.Window) {
 
 func (s *mainState) reportPostFinalizeStartFailure(win *mygo.Window, title string, err error) {
 	log.Printf("post-quit handoff failed (%s): %v", title, err)
-	if s.onPostFinalizeStartFailure != nil {
-		s.onPostFinalizeStartFailure(win, title, err)
-		return
-	}
 	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
 		Parent:  win,
 		Type:    mygo.MessageError,
@@ -320,37 +316,69 @@ func (s *mainState) reportPostFinalizeStartFailure(win *mygo.Window, title strin
 	})
 }
 
-func (s *mainState) quitAndStartExternal(win *mygo.Window, sup *harness.Supervisor, operation, failTitle, changedMsg string, preflight, start func() error) bool {
+type externalHandoff struct {
+	protect       func(commit func() error) bool
+	finalize      func()
+	clearOverlay  func()
+	reportFailure func(error)
+	quit          func()
+	preflight     func() error
+	start         func() error
+}
+
+func runExternalHandoff(h externalHandoff) bool {
 	finalized := false
 	var startErr error
-	did := s.withTaskProtection(win, sup, operation, func() error {
-		s.mu.Lock()
-		changed := s.launcherImportBusy || s.quitting || s.sup != sup
-		s.mu.Unlock()
-		if changed {
-			return localized(changedMsg)
-		}
-		if preflight != nil {
-			if err := preflight(); err != nil {
+	did := h.protect(func() error {
+		if h.preflight != nil {
+			if err := h.preflight(); err != nil {
 				return err
 			}
 		}
 		finalized = true
-		s.finalizeQuit(sup)
-		if start != nil {
-			if err := start(); err != nil {
+		if h.finalize != nil {
+			h.finalize()
+		}
+		if h.start != nil {
+			if err := h.start(); err != nil {
 				startErr = err
-				s.clearClosingOverlay(win)
-				s.reportPostFinalizeStartFailure(win, failTitle, err)
+				if h.clearOverlay != nil {
+					h.clearOverlay()
+				}
+				if h.reportFailure != nil {
+					h.reportFailure(err)
+				}
 				return nil
 			}
 		}
 		return nil
 	})
-	if did || finalized {
-		s.quitAfterCleanup()
+	if finalized && h.quit != nil {
+		h.quit()
 	}
 	return did && startErr == nil
+}
+
+func (s *mainState) quitAndStartExternal(win *mygo.Window, sup *harness.Supervisor, operation, failTitle, changedMsg string, preflight, start func() error) bool {
+	return runExternalHandoff(externalHandoff{
+		protect: func(commit func() error) bool {
+			return s.withTaskProtection(win, sup, operation, func() error {
+				s.mu.Lock()
+				changed := s.launcherImportBusy || s.quitting || s.sup != sup
+				s.mu.Unlock()
+				if changed {
+					return localized(changedMsg)
+				}
+				return commit()
+			})
+		},
+		finalize:      func() { s.finalizeQuit(sup) },
+		clearOverlay:  func() { s.clearClosingOverlay(win) },
+		reportFailure: func(err error) { s.reportPostFinalizeStartFailure(win, failTitle, err) },
+		quit:          func() { s.quitAfterCleanup() },
+		preflight:     preflight,
+		start:         start,
+	})
 }
 
 // confirmedByInstallButton is used only by the explicit, verified Versions
