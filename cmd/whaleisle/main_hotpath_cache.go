@@ -45,10 +45,6 @@ func (s *mainState) markThinkingExpandedMutatedLocked() {
 	s.writebackRevs.thinkingExpanded++
 }
 
-func (s *mainState) markFileExpandedMutatedLocked() {
-	s.writebackRevs.fileExpanded++
-}
-
 func (s *mainState) markWorkspaceProjectionMutatedLocked() {
 	s.writebackRevs.fileTabs++
 	s.writebackRevs.gitWorkbench++

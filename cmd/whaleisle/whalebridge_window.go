@@ -11,8 +11,6 @@ import (
 	"whaleisle/internal/ui/i18n"
 )
 
-const whaleBridgeWindowWidth = 1120
-const whaleBridgeWindowHeight = 780
 const whaleBridgeAccountsAnchor = "#accounts"
 const whaleBridgeAccountsScript = `(function () {
   if (location.hash !== '#accounts') return;

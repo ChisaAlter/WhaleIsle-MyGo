@@ -102,7 +102,7 @@ func TestFunctionalDirectorySourceContract(t *testing.T) {
 		Mode:           "workspace",
 		HostGeneration: sessions.Snapshot().ComposerHostGeneration,
 	})
-	defer s.closeDirectoryPicker(nil)
+	defer s.dirPickerController().Close(nil)
 	wait := func(want string, failed bool) {
 		t.Helper()
 		end := time.Now().Add(15 * time.Second)

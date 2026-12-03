@@ -33,16 +33,8 @@ func (s *mainState) nativePluginController() *manager.Controller {
 	return s.marketCoordinator().NativeController()
 }
 
-func (s *mainState) bindNativePluginManager(client *dsh.Client) {
-	s.marketCoordinator().BindNativePluginManager(client)
-}
-
 func (s *mainState) nativePluginEventHandler(client *dsh.Client) func(dsh.EventsEmit) {
 	return s.marketCoordinator().NativeEventHandler(client)
-}
-
-func (s *mainState) attachPluginInventory(client *dsh.Client) {
-	s.marketCoordinator().AttachInventory(client)
 }
 
 func (s *mainState) refreshPluginInventory() {

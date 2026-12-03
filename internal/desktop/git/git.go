@@ -43,14 +43,6 @@ type runner func(dir string, name string, args ...string) ([]byte, error)
 
 type combinedRunner func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
 
-func execRunner(dir, name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
-	configureGitProcess(cmd)
-	cmd.Dir = dir
-	cmd.Env = gitChildEnv()
-	return cmd.Output()
-}
-
 func combinedExecRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -271,10 +263,6 @@ func runGitDiff(workspaceRoot string, timeout time.Duration, run combinedRunner,
 	defer cancel()
 	out, err := run(ctx, root, "git", args...)
 	return strings.TrimRight(string(out), "\r\n"), err
-}
-
-func runGitDiffCommand(workspaceRoot string, timeout time.Duration, run combinedRunner, subcommand string, extraArgs ...string) (string, error) {
-	return runGitDiffCommandContext(context.Background(), workspaceRoot, timeout, run, subcommand, extraArgs...)
 }
 
 func runGitDiffCommandContext(parent context.Context, workspaceRoot string, timeout time.Duration, run combinedRunner, subcommand string, extraArgs ...string) (string, error) {

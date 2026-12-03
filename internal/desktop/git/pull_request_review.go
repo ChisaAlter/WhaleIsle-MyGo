@@ -32,10 +32,6 @@ type PullRequestResult struct {
 
 var githubRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
-func githubRepository(remote string) (string, error) {
-	_, repo, err := repositoryIdentity(remote)
-	return repo, err
-}
 func repositoryIdentity(remote string) (host, repo string, err error) {
 	target, e := RepositoryWebURL(remote)
 	if e != nil {

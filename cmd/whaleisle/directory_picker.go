@@ -104,10 +104,6 @@ func (s *mainState) openDirectoryPicker(sessions *session.Store, win *mygo.Windo
 	s.dirPickerController().Open(sessions, dirPickerWindowRef(win), mode)
 }
 
-func (s *mainState) closeDirectoryPicker(win *mygo.Window) {
-	s.dirPickerController().Close(dirPickerWindowRef(win))
-}
-
 // The root wiring stays stable; browser state remains owned by Controller.
 func (s *mainState) directoryPickerView(c *ui.Context, win *mygo.Window, sessions *session.Store, themeID string, systemDark bool, onPick func(mode, path string)) {
 	ctl := s.dirPickerController()

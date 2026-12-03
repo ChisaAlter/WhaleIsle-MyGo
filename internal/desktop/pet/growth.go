@@ -99,9 +99,6 @@ func (p *Companion) StartGrowthRefresh(automatic bool) (context.Context, func(st
 // an accepted scan completion. Timer refreshes never invoke it.
 func (p *Companion) FeedTokensAfterRefresh(fresh bool) { p.consumePetTokens(fresh) }
 
-// feedTokens retains the direct internal entry for existing local callers.
-func (p *Companion) feedTokens() { p.consumePetTokens(true) }
-
 // consumePetTokens is synchronous on the native UI thread and never launches a
 // model or an account request. Empty bowls earn no points or care reward.
 func (p *Companion) consumePetTokens(fresh bool) {

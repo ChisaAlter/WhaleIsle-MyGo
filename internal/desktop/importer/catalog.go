@@ -309,11 +309,6 @@ func (c *Catalog) ItemsFor(category string) *[]CatalogItem {
 	}
 }
 
-func scanSessions(src, dst string) []CatalogItem {
-	rows, _ := scanSessionsContext(context.Background(), src, dst)
-	return rows
-}
-
 func scanSessionsContext(ctx context.Context, src, dst string) ([]CatalogItem, error) {
 	srcRoot := filepath.Join(src, "sessions")
 	dstRoot := filepath.Join(dst, "sessions")
@@ -444,43 +439,6 @@ func readPlainSessionLog(ctx context.Context, path string) sessionMeta {
 		}
 	}
 	return meta
-}
-
-func jsonStringField(line, key string) string {
-	needle := `"` + key + `"`
-	idx := strings.Index(line, needle)
-	if idx < 0 {
-		return ""
-	}
-	rest := line[idx+len(needle):]
-	colon := strings.IndexByte(rest, ':')
-	if colon < 0 {
-		return ""
-	}
-	rest = strings.TrimSpace(rest[colon+1:])
-	if !strings.HasPrefix(rest, `"`) {
-		return ""
-	}
-	rest = rest[1:]
-	var b strings.Builder
-	for i := 0; i < len(rest); i++ {
-		ch := rest[i]
-		if ch == '\\' && i+1 < len(rest) {
-			b.WriteByte(rest[i+1])
-			i++
-			continue
-		}
-		if ch == '"' {
-			break
-		}
-		b.WriteByte(ch)
-	}
-	return b.String()
-}
-
-func walkSessionRels(sessionsRoot string) []string {
-	rows, _ := walkSessionRelsContext(context.Background(), sessionsRoot)
-	return rows
 }
 
 func isSafeDirEntry(d os.DirEntry) bool {
@@ -704,64 +662,4 @@ func scanPresets(src, dst string) []CatalogItem {
 		})
 	}
 	return out
-}
-
-func yamlTopLevelIDs(raw string) []string {
-	var ids []string
-	for _, line := range strings.Split(raw, "\n") {
-		if len(line) == 0 || line[0] == ' ' || line[0] == '\t' || line[0] == '#' || line[0] == '-' {
-			continue
-		}
-		if i := strings.IndexByte(line, ':'); i > 0 {
-			key := strings.TrimSpace(line[:i])
-			if key != "" {
-				ids = append(ids, key)
-			}
-		}
-	}
-	return ids
-}
-
-func extractJSONObjectKeys(raw, field string) []string {
-	idx := strings.Index(raw, `"`+field+`"`)
-	if idx < 0 {
-		return nil
-	}
-	rest := raw[idx:]
-	brace := strings.Index(rest, "{")
-	if brace < 0 {
-		return nil
-	}
-	depth := 0
-	end := -1
-	for i := brace; i < len(rest); i++ {
-		switch rest[i] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				end = i
-				i = len(rest)
-			}
-		}
-	}
-	if end < 0 {
-		return nil
-	}
-	body := rest[brace+1 : end]
-	var keys []string
-	for _, part := range strings.Split(body, ",") {
-		part = strings.TrimSpace(part)
-		if !strings.HasPrefix(part, `"`) {
-			continue
-		}
-		part = part[1:]
-		q := strings.IndexByte(part, '"')
-		if q <= 0 {
-			continue
-		}
-		keys = append(keys, part[:q])
-	}
-	return keys
 }

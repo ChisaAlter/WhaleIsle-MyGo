@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"whaleisle/internal/desktop/update"
 	"whaleisle/internal/store/storelocale"
 )
@@ -111,25 +110,6 @@ func whalebridgeRow(dir string) (Row, bool) {
 		State:            state,
 		UpdateAvailable:  update,
 	}, true
-}
-
-// newestVersionDir returns the highest semver-ish subdirectory name under versions/.
-func newestVersionDir(dir string) string {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	best := ""
-	for _, e := range ents {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		name := e.Name()
-		if best == "" || compareVersions(name, best) > 0 {
-			best = name
-		}
-	}
-	return best
 }
 
 func genericRow(dir, id string) (Row, bool) {

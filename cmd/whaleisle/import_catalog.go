@@ -146,13 +146,3 @@ func (s *mainState) cancelImportCatalogScanFor(owner *mygo.Window, id uint64) {
 		cancel()
 	}
 }
-
-func (s *mainState) cancelImportCatalogScanOwner(owner *mygo.Window) {
-	if owner == nil {
-		return
-	}
-	s.mu.Lock()
-	id := s.launcherImportScan.request
-	s.mu.Unlock()
-	s.cancelImportCatalogScanFor(owner, id)
-}

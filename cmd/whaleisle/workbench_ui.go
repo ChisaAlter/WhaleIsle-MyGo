@@ -146,21 +146,6 @@ func (s *mainState) syncMainRouteResources() {
 	r.SyncResources()
 }
 
-// applyMainRouteResources reconciles retired native surfaces on the UI owner
-// thread.
-func (s *mainState) applyMainRouteResources() {
-	if s == nil {
-		return
-	}
-	s.initCtrlMu.Lock()
-	r := s.workbenchCtl
-	s.initCtrlMu.Unlock()
-	if r == nil {
-		return
-	}
-	r.ApplyResources()
-}
-
 func (s *mainState) navigateMainRoute(route mainRoute) {
 	s.workbenchRouter().Navigate(route)
 }

@@ -180,17 +180,6 @@ func classifyDocument(data []byte) (documentKind, error) {
 	return docEnvelope, nil
 }
 
-// decodeCredentialsObject requires a JSON object and only assigns out on
-// success, so a malformed document never leaves partial credentials behind.
-func decodeCredentialsObject(data []byte, out *Credentials) error {
-	_, creds, err := decodeCredentialsRaw(data)
-	if err != nil {
-		return err
-	}
-	*out = creds
-	return nil
-}
-
 func decodeCredentialsRaw(data []byte) (map[string]json.RawMessage, Credentials, error) {
 	var doc json.RawMessage
 	if err := json.Unmarshal(data, &doc); err != nil {
@@ -396,13 +385,6 @@ func preserveMigratedEnvelope(dir, targetVersion string) error {
 	}
 	complete = closeErr == nil
 	return closeErr
-}
-
-// decryptEnvelope decodes a document already classified as docEnvelope. The
-// payload is validated before the Local State key is read.
-func decryptEnvelope(dir string, data []byte) (Credentials, error) {
-	_, creds, err := decryptEnvelopeRaw(dir, data)
-	return creds, err
 }
 
 func decryptEnvelopeRaw(dir string, data []byte) (map[string]json.RawMessage, Credentials, error) {

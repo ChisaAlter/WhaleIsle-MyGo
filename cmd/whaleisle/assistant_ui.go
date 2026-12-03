@@ -256,10 +256,6 @@ func (s *mainState) beginAssistantGroupReply(sessions *session.Store, draft *com
 	s.assistantService().BeginGroupReply(sessions, draft, id, threadID)
 }
 
-func (s *mainState) clearFocusedBotNotifications() {
-	s.assistantService().ClearFocusedBotNotifications()
-}
-
 func (s *mainState) observeWhaleNavLabel(ep harness.Endpoint) {
 	s.assistantService().ObserveWhaleNavLabel(ep)
 }

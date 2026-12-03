@@ -59,7 +59,6 @@ type bootHandoffFakeHost struct {
 	releaseCatalog chan struct{}
 	listFail       atomic.Bool
 
-	mu                  sync.Mutex
 	descStarted         chan struct{}
 	modelCatalogStarted chan struct{}
 }

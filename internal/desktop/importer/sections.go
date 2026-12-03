@@ -241,11 +241,6 @@ func writeMergedFileWithRename(path string, before, data []byte, rename func(str
 	return rename(temp, path)
 }
 
-func mergeSelected(ctx context.Context, cat Catalog, ids []string, mcp, overwrite bool) (copied, skipped int, err error) {
-	copied, skipped, _, err = mergeSelectedWithRefs(ctx, cat, ids, mcp, overwrite)
-	return
-}
-
 func mergeSelectedWithRefs(ctx context.Context, cat Catalog, ids []string, mcp, overwrite bool) (copied, skipped int, refs []string, err error) {
 	file := "settings.yaml"
 	if mcp {

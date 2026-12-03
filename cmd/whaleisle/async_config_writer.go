@@ -241,16 +241,6 @@ func (s *mainState) configWriterFor(store *config.Store) *asyncConfigWriter {
 	return w
 }
 
-func (s *mainState) effectiveConfig() config.Config {
-	s.mu.Lock()
-	store := s.cfgStore
-	s.mu.Unlock()
-	if store == nil {
-		return config.Defaults()
-	}
-	return s.effectiveConfigFor(store)
-}
-
 func (s *mainState) effectiveConfigFor(store *config.Store) config.Config {
 	if store == nil {
 		return config.Defaults()

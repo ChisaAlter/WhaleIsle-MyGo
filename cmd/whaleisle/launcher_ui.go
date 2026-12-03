@@ -14,7 +14,6 @@ import (
 	desktopcomponents "whaleisle/internal/desktop/components"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
-	"whaleisle/internal/startuprec"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/launcher"
@@ -53,24 +52,11 @@ func launcherWindowRef(w *mygo.Window) launcherctl.WindowRef {
 func (s *mainState) checkLauncherUpdate(win *mygo.Window) {
 	s.launcherController().CheckUpdate(launcherWindowRef(win), buildVersion)
 }
-func (s *mainState) installLauncherUpdate(win *mygo.Window, version string) {
-	s.launcherController().InstallUpdate(launcherWindowRef(win), version)
-}
 func (s *mainState) claimStartupSelection(win *mygo.Window, sessions *session.Store, receipt session.InitialWorkspaceSession) bool {
 	return s.launcherController().ClaimStartupSelection(launcherWindowRef(win), sessions, receipt)
 }
 func (s *mainState) maybeStartupBlankSession(win *mygo.Window, sessions *session.Store) {
 	s.launcherController().MaybeStartupBlankSession(launcherWindowRef(win), sessions)
-}
-func (s *mainState) startupDiagnostics() (startuprec.Diagnostics, bool) {
-	s.mu.Lock()
-	sup := s.sup
-	s.mu.Unlock()
-	supID := ""
-	if sup != nil {
-		supID = "sup"
-	}
-	return s.launcherController().StartupDiagnostics(true, supID, nil)
 }
 
 func (s *mainState) withStartupDiagnostics(m launcher.Model) launcher.Model {

@@ -394,10 +394,6 @@ func (c *Controller) currentAttemptLocked(generation, attemptID uint64, key Key,
 	return c.generation == generation && c.attempts[key] == a && a.id == attemptID
 }
 
-func activePhase(phase Phase) bool {
-	return phase == PhaseStarting || phase == PhaseAwaitingBrowser || phase == PhaseAwaitingPrompt
-}
-
 // Start begins one interactive authorization for provider. A terminal attempt
 // can be replaced; a second click while the same key is active is a no-op.
 func (c *Controller) Start(provider string) {
