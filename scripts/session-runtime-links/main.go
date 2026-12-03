@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,8 +12,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type linkSpec struct {
@@ -155,6 +158,7 @@ func load(root string) (graph, error) {
 	}
 	return g, nil
 }
+
 var digestFn = digest
 
 func digest(filename string) (string, error) {
@@ -168,6 +172,31 @@ func digest(filename string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func hasLegacyPhoneRuntime(g graph) bool {
+	for name := range g.Files {
+		if strings.HasPrefix(strings.ToLower(name), "dshd-remote/") {
+			return true
+		}
+	}
+	for name := range g.Links {
+		if strings.HasPrefix(strings.ToLower(name), "dshd-remote/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isExemptUntrackedFile(name string, legacyPhone bool) bool {
+	if name == "runtime-graph.json" {
+		return true
+	}
+	return legacyPhone && strings.EqualFold(name, "dshd-remote/debug.log")
+}
+
+type verifyItem struct {
+	name, filename, expected string
 }
 
 // preflight checks the graph's structure before any mutation. full keeps the
@@ -240,6 +269,13 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 			return fmt.Errorf("runtime link target changed: %s resolved=%q expected=%q: %v", name, resolved, target, err)
 		}
 	}
+	legacyPhone := hasLegacyPhoneRuntime(g)
+	var seenFiles map[string]bool
+	var verifyQueue []verifyItem
+	if full {
+		seenFiles = make(map[string]bool, len(g.Files))
+		verifyQueue = make([]verifyItem, 0, len(g.Files))
+	}
 	// Scan physical entries only. An unlisted link blocks the entire operation
 	// before even one declared junction is removed or created.
 	err := filepath.WalkDir(root, func(filename string, entry os.DirEntry, err error) error {
@@ -271,18 +307,19 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			return fmt.Errorf("unsupported runtime entry: %s", name)
 		}
-		if info.Mode().IsRegular() && full && name != "runtime-graph.json" {
+		if info.Mode().IsRegular() && full {
 			if alias, ok := g.Links[name]; ok && alias.Kind == "file" {
 				return nil
 			}
-			expected, ok := g.Files[name]
-			if !ok {
+			expected, inFiles := g.Files[name]
+			if !inFiles {
+				if isExemptUntrackedFile(name, legacyPhone) {
+					return nil
+				}
 				return fmt.Errorf("untracked runtime file: %s", name)
 			}
-			actual, err := digestFn(filename)
-			if err != nil || actual != expected {
-				return fmt.Errorf("runtime file changed: %s", name)
-			}
+			seenFiles[name] = true
+			verifyQueue = append(verifyQueue, verifyItem{name: name, filename: filename, expected: expected})
 		}
 		return nil
 	})
@@ -290,15 +327,78 @@ func preflight(root string, g graph, full, requireLinks, tolerateGone bool) erro
 		return err
 	}
 	if full {
-		for name, expected := range g.Files {
-			filename, _ := child(root, name)
+		if err := verifyFileDigests(verifyQueue); err != nil {
+			return err
+		}
+		if len(seenFiles) != len(g.Files) {
+			missing := make([]string, 0, len(g.Files)-len(seenFiles))
+			for name := range g.Files {
+				if !seenFiles[name] {
+					missing = append(missing, name)
+				}
+			}
+			sort.Strings(missing)
+			first := missing[0]
+			filename, _ := child(root, first)
 			if err := ordinaryParents(root, filename, false); err != nil {
 				return err
 			}
-			actual, err := digestFn(filename)
-			if err != nil || actual != expected {
-				return fmt.Errorf("runtime file missing or changed: %s", name)
+			return fmt.Errorf("runtime file missing or changed: %s", first)
+		}
+	}
+	return nil
+}
+
+func verifyFileDigests(items []verifyItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	if len(items) < workers {
+		workers = len(items)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errs := make([]error, len(items))
+	jobs := make(chan int, workers*2)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				item := items[idx]
+				actual, err := digestFn(item.filename)
+				if err != nil || actual != item.expected {
+					errs[idx] = fmt.Errorf("runtime file changed: %s", item.name)
+					cancel()
+					return
+				}
 			}
+		}()
+	}
+enqueue:
+	for i := range items {
+		select {
+		case <-ctx.Done():
+			break enqueue
+		case jobs <- i:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
 		}
 	}
 	return nil

@@ -404,4 +404,12 @@ func TestVerifyHashesEachManagedFileOnce(t *testing.T) {
 	if got, want := calls.Load(), int64(len(g.Files)); got != want {
 		t.Fatalf("verify digest calls = %d, want %d (single pass)", got, want)
 	}
+
+	// Confirm single-pass still catches missing files without a second hash pass.
+	if err := os.Remove(filepath.Join(root, "package", "index.js")); err != nil {
+		t.Fatal(err)
+	}
+	if err := operate("verify", root); err == nil || !strings.Contains(err.Error(), "runtime file missing or changed: package/index.js") {
+		t.Fatalf("expected missing file error, got %v", err)
+	}
 }

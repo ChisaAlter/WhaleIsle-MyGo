@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"whaleisle/internal/paths"
 )
 
 // Only the matching installation may accept an external launcher's stop
@@ -16,5 +18,5 @@ func managedLauncherStop(args []string) bool {
 	if err != nil {
 		return false
 	}
-	return filepath.IsAbs(args[1]) && strings.EqualFold(filepath.Clean(args[1]), filepath.Clean(current))
+	return filepath.IsAbs(args[1]) && strings.EqualFold(paths.CanonicalLongPath(args[1]), paths.CanonicalLongPath(current))
 }

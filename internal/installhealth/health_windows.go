@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"whaleisle/internal/desktop/terminalruntime"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/startuptrace"
 )
 
@@ -67,14 +68,15 @@ func Check(installation, reportPath string) (failure error) {
 		}
 		failure = errors.Join(failure, err)
 	}()
-	if !filepath.IsAbs(installation) {
+	if !filepath.IsAbs(paths.StripExtendedPrefix(installation)) {
 		return errors.New("installation must be absolute")
 	}
-	installation = filepath.Clean(installation)
-	resolved, err := filepath.EvalSymlinks(installation)
-	if err != nil || !strings.EqualFold(resolved, installation) {
-		return fmt.Errorf("installation must be an unlinked directory: %s", installation)
+	canonical, err := paths.CanonicalUnlinkedDir(installation)
+	if err != nil {
+		return fmt.Errorf("installation must be an unlinked directory: %s", paths.CanonicalLongPath(installation))
 	}
+	installation = canonical
+	r.Installation = canonical
 	for _, name := range []string{"whaleisle.exe", "whaleisle-preview.exe", "runtime/node/node.exe"} {
 		info, err := os.Lstat(filepath.Join(installation, filepath.FromSlash(name)))
 		if err != nil {
