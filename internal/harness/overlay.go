@@ -337,6 +337,17 @@ func quoteYAMLString(s string) string {
 	return `"` + escaped + `"`
 }
 
+type cordisInsertIDsCacheEntry struct {
+	size        int64
+	modTimeNano int64
+	ids         map[string]bool
+}
+
+var cordisInsertIDsCache struct {
+	mu      sync.Mutex
+	entries map[string]cordisInsertIDsCacheEntry
+}
+
 func baseBundleDeclaredIDs(o PrepareOptions) map[string]bool {
 	harnessRoot := o.HarnessRoot
 	if harnessRoot == "" && o.VendorDir != "" {
@@ -345,11 +356,37 @@ func baseBundleDeclaredIDs(o PrepareOptions) map[string]bool {
 	if harnessRoot == "" {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(harnessRoot, "packages", "bundle", "base", "cordis.patch.yml"))
+	patchPath := filepath.Clean(filepath.Join(harnessRoot, "packages", "bundle", "base", "cordis.patch.yml"))
+	info, err := os.Stat(patchPath)
 	if err != nil {
 		return nil
 	}
-	return parseCordisInsertIDs(string(data))
+	size, modTimeNano := info.Size(), info.ModTime().UnixNano()
+	cordisInsertIDsCache.mu.Lock()
+	if cached, ok := cordisInsertIDsCache.entries[patchPath]; ok && cached.size == size && cached.modTimeNano == modTimeNano {
+		cordisInsertIDsCache.mu.Unlock()
+		return cached.ids
+	}
+	cordisInsertIDsCache.mu.Unlock()
+
+	data, err := os.ReadFile(patchPath)
+	if err != nil {
+		return nil
+	}
+	ids := parseCordisInsertIDs(string(data))
+	if afterInfo, statErr := os.Stat(patchPath); statErr == nil && afterInfo.Size() == size && afterInfo.ModTime().UnixNano() == modTimeNano {
+		cordisInsertIDsCache.mu.Lock()
+		if cordisInsertIDsCache.entries == nil {
+			cordisInsertIDsCache.entries = make(map[string]cordisInsertIDsCacheEntry, 2)
+		}
+		cordisInsertIDsCache.entries[patchPath] = cordisInsertIDsCacheEntry{
+			size:        size,
+			modTimeNano: modTimeNano,
+			ids:         ids,
+		}
+		cordisInsertIDsCache.mu.Unlock()
+	}
+	return ids
 }
 
 func parseCordisInsertIDs(content string) map[string]bool {

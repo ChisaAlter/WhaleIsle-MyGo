@@ -64,6 +64,7 @@ function copyRuntime(source, target) {
     for (const name of fs.readdirSync(source)) copyRuntime(path.join(source, name), path.join(target, name));
   } else {
     if (destination && !destination.isFile()) throw new Error(`Project runtime file contains a directory: ${target}`);
+    if (destination && destination.size === info.size && fs.readFileSync(source).equals(fs.readFileSync(target))) return;
     fs.copyFileSync(source, target);
   }
 }
@@ -121,8 +122,12 @@ async function ensureDesktopDshProject(options = {}) {
     `      name: ${JSON.stringify(pathToFileURL(path.join(runtimeDir, 'lib', 'index.js')).href)}`,
     '',
   ].join('\n');
-  fs.writeFileSync(`${overlayFile}.tmp`, contents, 'utf8');
-  fs.renameSync(`${overlayFile}.tmp`, overlayFile);
+  let existingOverlay = null;
+  try { existingOverlay = fs.readFileSync(overlayFile, 'utf8'); } catch {}
+  if (existingOverlay !== contents) {
+    fs.writeFileSync(`${overlayFile}.tmp`, contents, 'utf8');
+    fs.renameSync(`${overlayFile}.tmp`, overlayFile);
+  }
   return { ok: true, sourceDir, runtimeDir, overlayFile, added, directoryUpdate };
 }
 

@@ -1,9 +1,11 @@
 package harness
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"whaleisle/internal/desktop/openui"
 	"whaleisle/internal/paths"
@@ -30,6 +32,10 @@ func hasACPOverlay(patches []string) bool {
 // PlanStart prepares overlays/junctions under the web profile and resolves
 // a vendored (or fallback) launch plan for the given port in a single Resolve pass.
 func PlanStart(o LaunchOptions, prep PrepareOptions, port int) (StartPlan, error) {
+	return planStartWithLaunchPatches(context.Background(), o, prep, port, nil)
+}
+
+func planStartWithLaunchPatches(ctx context.Context, o LaunchOptions, prep PrepareOptions, port int, readPatches func(context.Context) ([]string, error)) (StartPlan, error) {
 	if o.Home == "" {
 		o.Home = paths.DshHome()
 	}
@@ -57,7 +63,7 @@ func PlanStart(o LaunchOptions, prep PrepareOptions, port int) (StartPlan, error
 	// desktop environment entries are then applied to the resolved plan without
 	// re-running runtime hashing or registry verification.
 	endValidate := startuptrace.Begin("runtime.validate")
-	plan, resolvedOpts, err := resolveLaunchPlanWithOptions(o, port, os.ReadFile)
+	plan, resolvedOpts, err := resolveLaunchPlanWithOptions(o, port, nil)
 	endValidate()
 	if err != nil {
 		return StartPlan{}, err
@@ -65,13 +71,43 @@ func PlanStart(o LaunchOptions, prep PrepareOptions, port int) (StartPlan, error
 	if err := paths.EnsureDshHome(); err != nil {
 		return StartPlan{}, fmt.Errorf("dsh-home: %w", err)
 	}
-	endPrepare := startuptrace.Begin("runtime.profile_prepare")
-	patches, err := Prepare(prep)
-	endPrepare()
-	if err != nil {
-		return StartPlan{}, err
+
+	var (
+		wg            sync.WaitGroup
+		patchedLaunch LaunchOptions
+		patchErr      error
+	)
+	if readPatches != nil && !resolvedOpts.SkipUserPlugins {
+		wg.Add(1)
+		go func(base LaunchOptions) {
+			defer wg.Done()
+			patchedLaunch, patchErr = readLaunchPatches(ctx, base, readPatches)
+		}(resolvedOpts)
+	} else {
+		patchedLaunch = resolvedOpts
 	}
-	o = resolvedOpts
+
+	endPrepare := startuptrace.Begin("runtime.profile_prepare")
+	patches, prepErr := Prepare(prep)
+	endPrepare()
+	var whaleUIHost string
+	var whaleUIErr error
+	if prepErr == nil {
+		whaleUIHost, whaleUIErr = prepareWhaleUIHost(resolvedOpts.Home)
+	}
+	wg.Wait()
+
+	if patchErr != nil {
+		return StartPlan{}, patchErr
+	}
+	if prepErr != nil {
+		return StartPlan{}, prepErr
+	}
+	if whaleUIErr != nil {
+		return StartPlan{}, fmt.Errorf("Whale UI host: %w", whaleUIErr)
+	}
+
+	o = patchedLaunch
 	for _, p := range patches {
 		if p == "" {
 			continue
@@ -83,10 +119,7 @@ func PlanStart(o LaunchOptions, prep PrepareOptions, port int) (StartPlan, error
 		o.PatchFiles = append(o.PatchFiles, abs)
 	}
 	o.DesktopDefaults = true
-	o.WhaleUIHost, err = prepareWhaleUIHost(o.Home)
-	if err != nil {
-		return StartPlan{}, fmt.Errorf("Whale UI host: %w", err)
-	}
+	o.WhaleUIHost = whaleUIHost
 	plan.Args = buildLaunchArgs(o, port, plan.prefixArgs, plan.preloadRoot)
 	plan.Env = childEnv(o)
 	acpMounted := hasACPOverlay(o.PatchFiles)
