@@ -103,9 +103,13 @@ function copy(from, to, filter) {
   }
   relocate(from,to);
 }
-export function prepare(source, work, modelFile = '') {
-  assertDisjointWorkRoot(source, work);
+export function prepare(source, work, modelFile = '', extraProtected = []) {
   const model = modelFile || path.join(source, sourceAssets[0]);
+  assertDisjointWorkRoot(source, work);
+  if (modelFile) assertDisjointWorkRoot(model, work);
+  for (const protectedRoot of extraProtected) {
+    if (protectedRoot && String(protectedRoot).trim()) assertDisjointWorkRoot(protectedRoot, work);
+  }
   if (!fs.statSync(model, {throwIfNoEntry:false})?.isFile()) {
     throw new Error(`Mobile runtime resource missing: ${sourceAssets[0]}. Supply the verified local model using -SileroVadFile or WHALEISLE_SILERO_VAD_FILE.`);
   }
@@ -344,7 +348,7 @@ export function verify(root) {
 if(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [mode,...args] = process.argv.slice(2);
   if(mode === 'prepare-offline-windows') console.log(JSON.stringify(prepareOfflineWindows(...args),null,2));
-  else if(mode === 'prepare') prepare(...args);
+  else if(mode === 'prepare') prepare(args[0], args[1], args[2] || '', args.slice(3));
   else if(mode === 'bundle') bundle(...args);
   else if(mode === 'record') record(...args);
   else if(mode === 'stage') stage(...args);

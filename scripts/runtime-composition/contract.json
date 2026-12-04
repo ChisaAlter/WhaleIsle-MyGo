@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "file": "packages/bundle/base/cordis.patch.yml",
-  "note": "The Host composition a staged runtime must carry, per harness version. src/shared/harness-desktop-forks.js in the 本体 desktop is the authority for these rows, and every supported staging path copies an installed 本体 graph verbatim, so each sha256 below is 本体's file rather than a value MyGo chooses. Update an entry only together with the restage that produced it and the verifier in scripts/session-runtime-composition.mjs (apply_patch stays off; fs-observation-policy is mounted back in an overlay, keeping this contract byte-identical to the desktop).",
+  "note": "The Host composition a staged runtime must carry, per harness version. src/shared/harness-desktop-forks.js in the 本体 desktop is the authority for these rows, and every supported staging path copies an installed 本体 graph verbatim, so each sha256 below is 本体's file rather than a value MyGo chooses. Update an entry only together with the restage that produced it and scripts/session-runtime-composition.mjs. Irreducible invariants: apply_patch stays off; fs-observation-policy stays enabled via overlay (real Host proof: tools/core-host-check -prompt-flow -> write-without-read-refused and stale-edit-refused); derived desktopPackages require node scripts/runtime-fork-audit.mjs <upstream> <desktop>.",
   "versions": {
     "0.2.1-rc.2": {
       "harnessPin": {

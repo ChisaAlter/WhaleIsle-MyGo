@@ -185,27 +185,61 @@ func hasActiveDarwinHostReq(src []byte, want string) bool {
 		return false
 	}
 	found := false
-	ast.Inspect(f, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok {
-			return true
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
 		}
-		for i, lhs := range assign.Lhs {
-			id, ok := lhs.(*ast.Ident)
-			if !ok || id.Name != "hostReq" || i >= len(assign.Rhs) {
-				continue
-			}
-			lit, ok := assign.Rhs[i].(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				continue
-			}
-			if val, err := strconv.Unquote(lit.Value); err == nil && val == want {
-				found = true
+		strVars := map[string]string{}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if found {
 				return false
 			}
-		}
-		return true
-	})
+			switch node := n.(type) {
+			case *ast.AssignStmt:
+				for i, lhs := range node.Lhs {
+					id, ok := lhs.(*ast.Ident)
+					if !ok || i >= len(node.Rhs) {
+						continue
+					}
+					if lit, ok := node.Rhs[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						if val, err := strconv.Unquote(lit.Value); err == nil {
+							strVars[id.Name] = val
+						}
+					}
+				}
+			case *ast.CallExpr:
+				id, ok := node.Fun.(*ast.Ident)
+				if !ok || id.Name != "macCodesign" {
+					return true
+				}
+				for i := 0; i+1 < len(node.Args); i++ {
+					flagLit, ok := node.Args[i].(*ast.BasicLit)
+					if !ok || flagLit.Kind != token.STRING {
+						continue
+					}
+					flagVal, err := strconv.Unquote(flagLit.Value)
+					if err != nil || flagVal != "-R" {
+						continue
+					}
+					argVal := ""
+					switch reqArg := node.Args[i+1].(type) {
+					case *ast.BasicLit:
+						if reqArg.Kind == token.STRING {
+							argVal, _ = strconv.Unquote(reqArg.Value)
+						}
+					case *ast.Ident:
+						argVal = strVars[reqArg.Name]
+					}
+					if argVal == want {
+						found = true
+						return false
+					}
+				}
+			}
+			return true
+		})
+	}
 	return found
 }
 
@@ -311,7 +345,7 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(tmp, "internal", "demo"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		goBad := "package demo\nimport (\n\tmyos \"os\"\n\t\"path/filepath\"\n)\nfunc bad() {\n\tbase := filepath.Join(\"reference\", \"electron\")\n\t_ = myos.RemoveAll(base)\n}\n"
+		goBad := "package demo\nimport (\n\tmyos \"os\"\n\t\"path/filepath\"\n)\nconst (\n\ta = \"reference\"\n\tb = \"electron\"\n)\nfunc bad() {\n\tp1 := filepath.Join(a, b)\n\tp2 := p1\n\tp3 := p2\n\tp4 := p3\n\tp5 := p4\n\t_ = myos.RemoveAll(p5)\n}\n"
 		if err := os.WriteFile(filepath.Join(tmp, "internal", "demo", "bad.go"), []byte(goBad), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -323,7 +357,7 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(uHits) != 2 {
-			t.Fatalf("got %v, want 2 upstream write hits (script + aliased Go RemoveAll)", uHits)
+			t.Fatalf("got %v, want 2 upstream write hits (script + 5-hop constant Join Go RemoveAll)", uHits)
 		}
 		sHits, err := CheckStrayRootScripts(tmp)
 		if err != nil {
@@ -339,10 +373,10 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(tmp, "foo_acceptance_windows_test.go"), []byte("package main\nfunc TestFoo(t *testing.T) {}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(tmp, "bar_acceptance_windows_test.go"), []byte("//go:build windows && go1.27\npackage main\nfunc TestBar(t *testing.T) {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(tmp, "bar_acceptance_windows_test.go"), []byte("//go:build windows && !unix\npackage main\nfunc TestBar(t *testing.T) {}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(tmp, "baz_acceptance_windows_test.go"), []byte("//go:build windows && myacceptance\npackage main\n// isolated comment only\nfunc deadHelper() { _ = \"WHALEISLE_ISOLATED\" }\nfunc TestBaz(t *testing.T) {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(tmp, "baz_acceptance_windows_test.go"), []byte("//go:build windows && myacceptance\npackage main\nfunc TestBaz(t *testing.T) { _ = \"WHALEISLE_ISOLATED\" }\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		hits, err := CheckAcceptanceHarnesses(tmp, nil)
@@ -350,7 +384,7 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(hits) != 5 {
-			t.Fatalf("got %v, want 5 acceptance contract hits (missing tag, default go1.27 tag, unreachable dead helper x3)", hits)
+			t.Fatalf("got %v, want 5 acceptance contract hits (missing tag, windows&&!unix default build, inert literal x3)", hits)
 		}
 	})
 
@@ -361,8 +395,11 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if !hasActiveDeclaration("!define APP_ID \"x\"\n", ";", `!define APP_ID "x"`) {
 			t.Fatal("active declaration should satisfy install identity check")
 		}
-		if hasActiveDarwinHostReq([]byte("package x\n/* func f() { hostReq := `bad` } */\n"), "bad") {
+		if hasActiveDarwinHostReq([]byte("package x\n/* func f() { hostReq := `good` } */\n"), "good") {
 			t.Fatal("block-commented hostReq must not satisfy Darwin identity check")
+		}
+		if hasActiveDarwinHostReq([]byte("package x\nfunc verify(host string) {\n\thostReq := `good`\n\t_ = hostReq\n\tmacCodesign(nil, \"--verify\", \"-R\", `wrong`, host)\n}\n"), "good") {
+			t.Fatal("unused hostReq with different codesign arg must not satisfy Darwin identity check")
 		}
 	})
 }

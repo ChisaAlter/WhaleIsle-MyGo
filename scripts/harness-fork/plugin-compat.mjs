@@ -10,6 +10,16 @@
 // the shipped version nor named here stops the stage, so an unrecorded
 // assertion never reaches a payload; verification is enforced in
 // scripts/session-runtime-composition.mjs alongside scripts/runtime-composition/contract.json.
+//
+// Maintenance contract & proof boundary (migrated from runtime-composition notes):
+// - Carried plugins mount from vendor/, so dependencies stays untouched while
+//   peerDependencies matching dsh versions are widened so Host boot (app-boot
+//   plugin-compatibility) does not disable required rows and stall the 180s
+//   installhealth cold-start inventory gate.
+// - Refuse widening if a plugin declares engines.dsh (Host ignores peers when
+//   engines.dsh is set) or lacks a matching CARRIED_COMPATIBILITY row.
+// - Passing CI or having a row here proves table syntax only; real rc.5 proof
+//   requires `whaleisle-integration.exe --check-installation <tree> <json>` -> passed: true.
 import fs from 'node:fs';
 import path from 'node:path';
 

@@ -1,22 +1,25 @@
 package archguard
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
+	gmast "github.com/yuin/goldmark/ast"
+	gmparser "github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
 )
 
 const maxRootAgentsMarkdownBytes = 1024
 
 var (
-	reMarkdownLink      = regexp.MustCompile(`\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))`)
-	reMarkdownRefDef    = regexp.MustCompile(`(?m)^\s{0,3}\[[^\]]+\]:\s*<?([^>\s]+)>?`)
 	reHTMLAttrRefDouble = regexp.MustCompile(`\b(?:href|src)\s*=\s*"([^"]+)"`)
 	reHTMLAttrRefSingle = regexp.MustCompile(`\b(?:href|src)\s*=\s*'([^']+)'`)
-	reInlineCodeSpan    = regexp.MustCompile("`+[^`\n]*`+")
 	reWinDrivePath      = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
 )
 
@@ -89,50 +92,13 @@ func checkDocSurface(repoRoot string) ([]string, error) {
 			hits = append(hits, fmt.Sprintf("read %s: %v", doc.rel, err))
 			continue
 		}
-		hits = append(hits, checkRelativeDocLinks(repoRoot, realRoot, doc.rel, string(raw))...)
+		hits = append(hits, checkRelativeDocLinks(repoRoot, realRoot, doc.rel, raw)...)
 	}
 
 	return hits, nil
 }
 
-func leadingFenceRun(line string) (char byte, count int) {
-	trimmed := strings.TrimSpace(line)
-	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
-		return 0, 0
-	}
-	ch := trimmed[0]
-	for count < len(trimmed) && trimmed[count] == ch {
-		count++
-	}
-	return ch, count
-}
-
-func stripMarkdownCode(body string) string {
-	var out strings.Builder
-	var fenceChar byte
-	var fenceLen int
-	for _, line := range strings.Split(body, "\n") {
-		trimmed := strings.TrimSpace(line)
-		ch, count := leadingFenceRun(trimmed)
-		if fenceChar == 0 {
-			if count >= 3 {
-				fenceChar, fenceLen = ch, count
-				out.WriteByte('\n')
-				continue
-			}
-			out.WriteString(reInlineCodeSpan.ReplaceAllString(line, ""))
-			out.WriteByte('\n')
-		} else {
-			if ch == fenceChar && count >= fenceLen && strings.TrimSpace(trimmed[count:]) == "" {
-				fenceChar, fenceLen = 0, 0
-			}
-			out.WriteByte('\n')
-		}
-	}
-	return out.String()
-}
-
-func checkRelativeDocLinks(repoRoot, realRoot, docRel, body string) []string {
+func checkRelativeDocLinks(repoRoot, realRoot, docRel string, raw []byte) []string {
 	var hits []string
 	checkTarget := func(rawTarget string) {
 		target := strings.TrimSpace(rawTarget)
@@ -175,18 +141,46 @@ func checkRelativeDocLinks(repoRoot, realRoot, docRel, body string) []string {
 		}
 	}
 
-	stripped := stripMarkdownCode(body)
-	for _, m := range reMarkdownLink.FindAllStringSubmatch(stripped, -1) {
-		if m[1] != "" {
-			checkTarget(m[1])
-		} else {
-			checkTarget(m[2])
+	pc := gmparser.NewContext()
+	doc := goldmark.New().Parser().Parse(text.NewReader(raw), gmparser.WithContext(pc))
+	_ = gmast.Walk(doc, func(n gmast.Node, entering bool) (gmast.WalkStatus, error) {
+		if !entering {
+			return gmast.WalkContinue, nil
 		}
-	}
-	for _, pat := range []*regexp.Regexp{reMarkdownRefDef, reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
-		for _, m := range pat.FindAllStringSubmatch(stripped, -1) {
-			checkTarget(m[1])
+		switch node := n.(type) {
+		case *gmast.Link:
+			checkTarget(string(node.Destination))
+		case *gmast.Image:
+			checkTarget(string(node.Destination))
+		case *gmast.AutoLink:
+			checkTarget(string(node.URL(raw)))
+		case *gmast.HTMLBlock:
+			var buf bytes.Buffer
+			for i := 0; i < node.Lines().Len(); i++ {
+				seg := node.Lines().At(i)
+				buf.Write(seg.Value(raw))
+			}
+			for _, pat := range []*regexp.Regexp{reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
+				for _, m := range pat.FindAllSubmatch(buf.Bytes(), -1) {
+					checkTarget(string(m[1]))
+				}
+			}
+		case *gmast.RawHTML:
+			var buf bytes.Buffer
+			for i := 0; i < node.Segments.Len(); i++ {
+				seg := node.Segments.At(i)
+				buf.Write(seg.Value(raw))
+			}
+			for _, pat := range []*regexp.Regexp{reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
+				for _, m := range pat.FindAllSubmatch(buf.Bytes(), -1) {
+					checkTarget(string(m[1]))
+				}
+			}
 		}
+		return gmast.WalkContinue, nil
+	})
+	for _, ref := range pc.References() {
+		checkTarget(string(ref.Destination()))
 	}
 	return hits
 }
@@ -222,13 +216,21 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		return tmp
 	}
 
-	t.Run("broken-link-ref-spaced-html-drive-and-fence", func(t *testing.T) {
+	t.Run("broken-link-ref-spaced-html-drive-and-indented-code", func(t *testing.T) {
 		tmp := setupClean(t)
 		body := strings.Join([]string{
 			"[arch](ARCHITECTURE.md)",
+			"",
 			"[ref]: missing-ref.md",
+			"",
 			"<img src = 'missing-single.png' />",
+			"",
 			"[drive](<C:/AI/WhaleIsle-MyGo/docs/parity/chrome-metrics-20261024.md>)",
+			"",
+			"    ```",
+			"    [inside-indented-code](missing-ignored.md)",
+			"",
+			"[after-indented](missing-after.md)",
 			"````markdown",
 			"```",
 			"[ignored-after-short-fence](not-a-real-file.md)",
@@ -243,8 +245,8 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hits) != 4 {
-			t.Fatalf("got %v, want 4 broken link hits (inline, ref-def, spaced single-quote HTML, drive path; none inside 4-tick fence or inline code)", hits)
+		if len(hits) != 5 {
+			t.Fatalf("got %v, want 5 broken link hits (inline, ref-def, spaced single-quote HTML, drive path, link after 4-space indented fence-lookalike)", hits)
 		}
 	})
 

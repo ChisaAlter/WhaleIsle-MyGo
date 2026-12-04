@@ -54,7 +54,7 @@ var carrierScan = []struct {
 	{"../sidebar", regexp.MustCompile(`Label\(|Description\(`)},
 	// The native Whale UI renderer paints program text and action failures:
 	// failures go through errcopy (Alert, FieldError), never their own words.
-	{"../openui", regexp.MustCompile(`paragraph\(|text\(|Alert\(|FieldError\(|Label\(`)},
+	{"../openui", regexp.MustCompile(`paragraph\(|text\(|Label\(`)},
 	// hoststate is the copy every surface reads while the local service is not
 	// ready: the sentence itself is the product, so nothing below it may leak a
 	// failure's own words into it.
@@ -73,11 +73,11 @@ var carrierScan = []struct {
 	{"../coss", regexp.MustCompile(`Label\(|Description\(|Error:`)},
 	{"../dirpick", regexp.MustCompile(`Label\(|CreateError|Message:`)},
 	{"../filelink", regexp.MustCompile(`Label\(`)},
-	{"../pagekit", regexp.MustCompile(`Label\(|Note\(`)},
+	{"../pagekit", regexp.MustCompile(`Label\(`)},
 	{"../planpreview", regexp.MustCompile(`Label\(|StatusMessage\(`)},
 	{"../sessioncost", regexp.MustCompile(`Label\(|costText\(`)},
-	{"../usage", regexp.MustCompile(`Label\(|Note\(|usageText\(`)},
-	{"../welcome", regexp.MustCompile(`Label\(|Hint|Note|welcomeNoticeCopy\(`)},
+	{"../usage", regexp.MustCompile(`Label\(|usageText\(`)},
+	{"../welcome", regexp.MustCompile(`Label\(|Hint|\.Note\b|welcomeNoticeCopy\(`)},
 	{"../widgets", regexp.MustCompile(`Label\(|AckLive\(|StatusLine\(`)},
 	{"../widgets/ansi", regexp.MustCompile(`Label\(`)},
 	{"../widgets/diff", regexp.MustCompile(`Label\(`)},
@@ -108,6 +108,7 @@ var carrierScanExemptions = map[string]string{
 // is the transport's, and the two import-catalog fields are the shape this scan
 // was added for, where a scanner's message became a checkbox's second half.
 var rawFailure = regexp.MustCompile(`\.Error\(\)|UnsupportedReason|UnsupportedDetail|\bllm-[a-z0-9._-]+\s*:`)
+var rawLLMDiagnostic = regexp.MustCompile(`\bllm-[a-z0-9._-]+\s*:`)
 
 // verbatimDiagnostics marks the one carrier whose job is to show the failure
 // word for word: the progress panel that offers "copy full error". A person
@@ -234,6 +235,13 @@ func scanASTPaintedCarriers(file string, source []byte) ([]string, error) {
 					if node.Sel.Name == "UnsupportedReason" || node.Sel.Name == "UnsupportedDetail" {
 						bad = true
 						return false
+					}
+				case *ast.BasicLit:
+					if node.Kind == token.STRING {
+						if val, err := strconv.Unquote(node.Value); err == nil && rawLLMDiagnostic.MatchString(val) {
+							bad = true
+							return false
+						}
 					}
 				}
 				return true
@@ -420,7 +428,7 @@ func TestCarrierScannerCatchesRawErrors(t *testing.T) {
 	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 1 {
 		t.Fatalf("expected 1 line carrier violation, got %v", hits)
 	}
-	ok := []byte("ui.Text(c, \"ok\"); log.Print(err.Error())\nLabel(err.Error()) // verbatim-diagnostics\n")
+	ok := []byte("ui.Text(c, \"ok\"); log.Print(err.Error())\ncoss.Alert(c, \"ok\", \"\", coss.AlertOptions{}); log.Print(err.Error())\nLabel(err.Error()) // verbatim-diagnostics\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {
 		t.Fatalf("unexpected line carrier violations: %v", hits)
 	}
@@ -439,7 +447,9 @@ func paint(c *ui.Context, err error) {
 	pk.FaultSentence(c, coss.AlertError, "prefix: "+err.Error(), nil)
 	pk.Muted(c, UnsupportedReason)
 	ui.Text(c, "verbatim-diagnostics: "+err.Error())
+	ui.Text(c, "llm-deepseek: raw provider token overflow")
 	ui.Text(c, "ok"); log.Print(err.Error())
+	coss.Alert(c, "ok", "", coss.AlertOptions{}); log.Print(err.Error())
 	ui.Text(c,
 		err.Error(),
 	) // verbatim-diagnostics
@@ -449,7 +459,7 @@ func paint(c *ui.Context, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(astHits) != 4 {
-		t.Fatalf("expected 4 AST carrier violations (multiline Alert, aliased FaultSentence, UnsupportedReason, string-literal verbatim bypass; 0 false positive on log or real comment), got %v", astHits)
+	if len(astHits) != 5 {
+		t.Fatalf("expected 5 AST carrier violations (multiline Alert, aliased FaultSentence, UnsupportedReason, string-literal verbatim bypass, llm- prefix; 0 false positives on log or real comment), got %v", astHits)
 	}
 }

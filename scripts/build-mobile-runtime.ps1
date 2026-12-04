@@ -40,7 +40,8 @@ try {
     $env:npm_config_runtime = 'node'
     $env:npm_config_target = (& $Node -p 'process.versions.node')
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect bundled Node version' }
-    & $Node $Helper prepare $SourceRoot $Work $SileroVadFile
+    $sileroArg = if ($SileroVadFile) { $SileroVadFile } else { '' }
+    & $Node $Helper prepare $SourceRoot $Work $sileroArg $NodeDir (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness') (Join-Path $ProjectRoot 'runtime\vendor\dshd-remote')
     if ($LASTEXITCODE -ne 0) { throw 'Mobile source preparation failed' }
     $Upstream = Join-Path $Work 'vendor\chisacode-remote'
     Push-Location $Upstream
