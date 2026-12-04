@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
@@ -45,13 +46,41 @@ func runNativeSessionRecovery() error {
 	if !isolatedDesktopRun() || !strings.HasPrefix(id, "session-recovery-fixture-") || !filepath.IsAbs(data) || !filepath.IsAbs(workspace) || !filepath.IsAbs(out) || (phase != "save" && phase != "restore") {
 		return fmt.Errorf("explicit owned session recovery environment required")
 	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	canonicalData, err := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if err != nil {
+		return err
+	}
+	data = canonicalData
+	workspace, err = launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+	if err != nil {
+		return err
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(out), userConfigBase)
+	if err != nil {
+		return err
+	}
+	out, err = launcherctl.ValidatePathWithinRoot(out, outDir)
+	if err != nil {
+		return err
+	}
+	pngOut, err := launcherctl.ValidatePathWithinRoot(strings.TrimSuffix(out, ".json")+".png", outDir)
+	if err != nil {
+		return err
+	}
 	// The env id is a run-scoped nonce, not the session id: session/create is
 	// Host-materialized with a Host-generated id and no seam may force one.
 	// The save phase adopts the auto-created session's real id and hands it to
 	// the restore phase through a sidecar so both phases key drafts and layout
 	// state to the session the Host actually persists. The sidecar name keys on
 	// the nonce because the two phases write distinct result files.
-	sidecar := filepath.Join(filepath.Dir(out), id+".sessionid")
+	sidecar, err := launcherctl.ValidatePathWithinRoot(filepath.Join(outDir, id+".sessionid"), outDir)
+	if err != nil {
+		return err
+	}
 	if phase == "restore" {
 		raw, err := os.ReadFile(sidecar)
 		if err != nil || strings.TrimSpace(string(raw)) == "" {
@@ -73,7 +102,11 @@ func runNativeSessionRecovery() error {
 		}); err != nil {
 			return err
 		}
-		if err = os.WriteFile(filepath.Join(workspace, "owned-note.txt"), []byte("owned disk bytes\n"), 0600); err != nil {
+		ownedNote, err := launcherctl.ValidatePathWithinRoot(filepath.Join(workspace, "owned-note.txt"), workspace)
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(ownedNote, []byte("owned disk bytes\n"), 0600); err != nil {
 			return err
 		}
 	}
@@ -309,7 +342,7 @@ func runNativeSessionRecovery() error {
 					finish(err)
 					return
 				}
-				if err = os.WriteFile(strings.TrimSuffix(out, ".json")+".png", png, 0600); err != nil {
+				if err = os.WriteFile(pngOut, png, 0600); err != nil {
 					finish(err)
 					return
 				}

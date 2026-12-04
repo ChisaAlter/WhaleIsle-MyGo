@@ -22,6 +22,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/desktop/workspacefs"
@@ -364,6 +365,35 @@ func runComposerFlowQA() error {
 	if !isolatedDesktopRun() || !filepath.IsAbs(data) || !filepath.IsAbs(workspace) || !filepath.IsAbs(out) {
 		return fmt.Errorf("explicit owned composer QA environment required")
 	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	canonicalData, err := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if err != nil {
+		return err
+	}
+	data = canonicalData
+	workspace, err = launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+	if err != nil {
+		return err
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(out), userConfigBase)
+	if err != nil {
+		return err
+	}
+	out, err = launcherctl.ValidatePathWithinRoot(out, outDir)
+	if err != nil {
+		return err
+	}
+	probeOut, err := launcherctl.ValidatePathWithinRoot(out+".probe.json", outDir)
+	if err != nil {
+		return err
+	}
+	updatesDir, err := launcherctl.ValidatePathWithinRoot(filepath.Join(data, "updates"), data)
+	if err != nil {
+		return err
+	}
 	model, err := newQAModel()
 	if err != nil {
 		return err
@@ -374,8 +404,11 @@ func runComposerFlowQA() error {
 	for _, key := range []string{"WHALEISLE_API_KEY", "DSH_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
 		os.Unsetenv(key)
 	}
-	notePath := filepath.Join(workspace, "qa-note.txt")
 	if err = os.MkdirAll(workspace, 0o755); err != nil {
+		return err
+	}
+	notePath, err := launcherctl.ValidatePathWithinRoot(filepath.Join(workspace, "qa-note.txt"), workspace)
+	if err != nil {
 		return err
 	}
 	if err = os.WriteFile(notePath, []byte("qa owned attachment bytes\n"), 0o600); err != nil {
@@ -407,7 +440,7 @@ func runComposerFlowQA() error {
 	}); err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(filepath.Join(data, "updates")) }()
+	defer func() { _ = os.RemoveAll(updatesDir) }()
 	type step struct {
 		Name   string `json:"name"`
 		Pass   bool   `json:"pass"`
@@ -555,11 +588,14 @@ func runComposerFlowQA() error {
 			if probeThinking {
 				// Path-based image attachment: the prepare chain loads the bytes,
 				// detects the media type and stamps session/host scope itself.
-				pngPath := filepath.Join(workspace, "qa-probe.png")
-				pngRaw, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
-				_ = os.MkdirAll(workspace, 0755)
-				_ = os.WriteFile(pngPath, pngRaw, 0600)
-				draft.Attachments = []session.ComposerAttachment{{Path: pngPath, Name: "qa-probe.png"}}
+				if pngPath, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(workspace, "qa-probe.png"), workspace); pErr == nil {
+					pngRaw, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+					if mkErr := os.MkdirAll(workspace, 0755); mkErr == nil {
+						if wErr := os.WriteFile(pngPath, pngRaw, 0600); wErr == nil {
+							draft.Attachments = []session.ComposerAttachment{{Path: pngPath, Name: "qa-probe.png"}}
+						}
+					}
+				}
 			}
 			state.mu.Unlock()
 			state.submitComposer(win, sessions, draft, id1, workspace, false, sessions.Snapshot().ComposerHostGeneration)
@@ -614,7 +650,10 @@ func runComposerFlowQA() error {
 				probe["messages"] = append(probe["messages"].([]probeMessage), probeMessage{Kind: string(m.Kind), Role: m.Role, Body: body, ImageRef: m.ImageRef})
 			}
 			raw, _ := json.MarshalIndent(probe, "", "  ")
-			_ = os.WriteFile(out+".probe.json", raw, 0600)
+			if err := os.WriteFile(probeOut, raw, 0600); err != nil {
+				finish(err)
+				return
+			}
 			finish(nil)
 			return
 		}

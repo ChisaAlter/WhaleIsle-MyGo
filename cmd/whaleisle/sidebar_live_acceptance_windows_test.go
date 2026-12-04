@@ -22,6 +22,7 @@ import (
 
 	"github.com/egoist/mygo"
 	mygoui "github.com/egoist/mygo/ui"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/harness"
@@ -54,35 +55,63 @@ func TestSidebarLiveOwnedDesktop(t *testing.T) {
 }
 
 func sidebarAcceptanceUnder(root, path string) bool {
-	if !filepath.IsAbs(path) {
+	if !filepath.IsAbs(root) || !filepath.IsAbs(path) {
 		return false
 	}
-	r, err := filepath.Rel(root, filepath.Clean(path))
+	canonRoot, err := launcherctl.ResolveCanonicalPath(root)
+	if err != nil {
+		return false
+	}
+	canonPath, err := launcherctl.ResolveCanonicalPath(path)
+	if err != nil {
+		return false
+	}
+	r, err := filepath.Rel(canonRoot, canonPath)
 	return err == nil && r != "." && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
 }
 func sidebarCheckEnvironment(root, phase string) error {
-	if !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(root), "sidebar-live-acceptance-") || (phase != "initial" && phase != "restart") || os.Getenv("WHALEISLE_ISOLATED") != "1" {
+	if !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(root), "sidebar-live-acceptance-") || (phase != "initial" && phase != "restart") || os.Getenv("WHALEISLE_ISOLATED") != "1" || !filepath.IsAbs(os.Getenv(paths.EnvUserData)) {
 		return errors.New("explicit isolated owned root/phase required")
 	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	canonRoot, err := launcherctl.ValidateIsolatedOwnedPath(root, "")
+	if err != nil {
+		return err
+	}
+	canonProfile, err := launcherctl.ValidateIsolatedUserDataDir(os.Getenv(paths.EnvUserData), userConfigBase)
+	if err != nil {
+		return err
+	}
+	canonDSH, err := launcherctl.ResolveCanonicalPath(os.Getenv("DSH_HOME"))
+	if err != nil {
+		return err
+	}
 	for _, key := range []string{"WHALEISLE_USER_DATA", "DSH_HOME", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "AGENTS_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "GIT_CONFIG_GLOBAL", "NPM_CONFIG_USERCONFIG"} {
-		if !sidebarAcceptanceUnder(root, os.Getenv(key)) {
+		if !sidebarAcceptanceUnder(canonRoot, os.Getenv(key)) {
 			return fmt.Errorf("%s must be inside owned root", key)
 		}
 	}
 	if !filepath.IsAbs(os.Getenv(paths.EnvVendor)) || !filepath.IsAbs(os.Getenv("WHALEISLE_NODE")) {
 		return errors.New("absolute explicit vendor and Node required")
 	}
-	if !strings.EqualFold(filepath.Clean(os.Getenv(paths.EnvUserData)), filepath.Join(filepath.Clean(root), "profile")) || !strings.EqualFold(filepath.Clean(os.Getenv("DSH_HOME")), filepath.Join(filepath.Clean(root), "profile", "dsh-home")) {
+	if !strings.EqualFold(canonProfile, filepath.Join(canonRoot, "profile")) || !strings.EqualFold(canonDSH, filepath.Join(canonRoot, "profile", "dsh-home")) {
 		return errors.New("unexpected owned profile/home")
 	}
 	return nil
 }
-func sidebarWriteJSON(path string, v any) error {
+func sidebarWriteJSON(root, relName string, v any) error {
+	target, err := launcherctl.ValidatePathWithinRoot(filepath.Join(root, relName), root)
+	if err != nil {
+		return err
+	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0600)
+	return os.WriteFile(target, append(b, '\n'), 0600)
 }
 func sidebarWait(ctx context.Context, predicate func() (bool, error)) error {
 	tick := time.NewTicker(75 * time.Millisecond)
@@ -319,8 +348,19 @@ func runSidebarDesktop(root, phase string) error {
 	if err := sidebarCheckEnvironment(root, phase); err != nil {
 		return err
 	}
-	root = filepath.Clean(root)
-	data := filepath.Join(root, "profile")
+	canonRoot, err := launcherctl.ResolveCanonicalPath(root)
+	if err != nil {
+		return err
+	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	data, err := launcherctl.ValidateIsolatedUserDataDir(filepath.Join(canonRoot, "profile"), userConfigBase)
+	if err != nil {
+		return err
+	}
+	root = canonRoot
 	if phase == "initial" {
 		cfg, err := config.Open(data)
 		if err != nil {
@@ -383,7 +423,9 @@ func runSidebarDesktop(root, phase string) error {
 						out[i] = geoNode{Label: n.Label, Role: n.Role, X: n.X, Y: n.Y, W: n.W, H: n.H}
 					}
 					if b, err := json.Marshal(out); err == nil {
-						_ = os.WriteFile(filepath.Join(root, phase+"-geometry.json"), b, 0600)
+						if geoPath, valErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, phase+"-geometry.json"), root); valErr == nil {
+							_ = os.WriteFile(geoPath, b, 0600)
+						}
 					}
 				}
 			}
@@ -433,7 +475,7 @@ func runSidebarDesktop(root, phase string) error {
 			if e != nil {
 				receipt["error"] = e.Error()
 			}
-			if err := sidebarWriteJSON(filepath.Join(root, phase+"-desktop.json"), receipt); e == nil && err != nil {
+			if err := sidebarWriteJSON(root, phase+"-desktop.json", receipt); e == nil && err != nil {
 				e = err
 			}
 			done <- e
@@ -598,7 +640,7 @@ func runSidebarDesktop(root, phase string) error {
 			return
 		}
 		ready := map[string]any{"pid": os.Getpid(), "hwnd": uint64(handle), "phase": phase, "workspaceOpen": openRow.WorkspaceID, "workspaceClosed": closedRow.WorkspaceID, "windowShownInactive": true, "origin": ownedOrigin, "facts": before}
-		if err = sidebarWriteJSON(filepath.Join(root, phase+"-ready.json"), ready); err != nil {
+		if err = sidebarWriteJSON(root, phase+"-ready.json", ready); err != nil {
 			finish(err)
 			return
 		}
@@ -648,7 +690,9 @@ func runSidebarDesktop(root, phase string) error {
 			var texts []string
 			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
 			if png, cerr := win.CapturePage(); cerr == nil {
-				_ = os.WriteFile(filepath.Join(root, phase+"-uirender-fail.png"), png, 0600)
+				if p, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, phase+"-uirender-fail.png"), root); pErr == nil {
+					_ = os.WriteFile(p, png, 0600)
+				}
 			}
 			finish(fmt.Errorf("main interface never rendered the sidebar view-options control (texts %q)", texts))
 			return
@@ -663,7 +707,9 @@ func runSidebarDesktop(root, phase string) error {
 			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
 			log.Printf("sidebar-harness: click failed, frame texts: %q", texts)
 			if png, cerr := win.CapturePage(); cerr == nil {
-				_ = os.WriteFile(filepath.Join(root, phase+"-clickfail.png"), png, 0600)
+				if p, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, phase+"-clickfail.png"), root); pErr == nil {
+					_ = os.WriteFile(p, png, 0600)
+				}
 			}
 			finish(fmt.Errorf("view options click: %w (texts %q)", err, texts))
 			return
@@ -706,7 +752,9 @@ func runSidebarDesktop(root, phase string) error {
 		receipt["driverChecks"] = true
 		if phase == "initial" {
 			if png, err := win.CapturePage(); err == nil {
-				_ = os.WriteFile(filepath.Join(root, "after-interaction-content.png"), png, 0600)
+				if p, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, "after-interaction-content.png"), root); pErr == nil {
+					_ = os.WriteFile(p, png, 0600)
+				}
 				receipt["contentCaptureSHA256"] = sidebarDigest(png)
 				receipt["captureLayer"] = "MyGo software Content scene, not screen framebuffer"
 			}

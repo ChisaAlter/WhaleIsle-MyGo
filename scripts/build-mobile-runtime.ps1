@@ -8,7 +8,33 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'env.ps1')
-if (-not $SourceRoot) { $SourceRoot = Join-Path $ProjectRoot 'reference\electron' }
+function Assert-SafeRawPath {
+    param(
+        [AllowEmptyString()][string]$RawPath,
+        [Parameter(Mandatory)][string]$Label
+    )
+    if ([string]::IsNullOrWhiteSpace($RawPath)) {
+        throw "$Label must be specified"
+    }
+    if ($RawPath.IndexOf([char]0) -ge 0) {
+        throw "Invalid null byte in $Label"
+    }
+    $winForm = $RawPath -replace '/', '\'
+    if ($winForm -match '^(?:\\\?\?\\|\\\\\.\\)') {
+        throw "Refusing unsupported Windows device namespace for ${Label}: $RawPath"
+    }
+    if ($winForm.StartsWith('\\?\')) {
+        if (-not ($winForm -match '^\\\\\?\\(?:[A-Za-z]:\\|UNC\\[^\\]+\\[^\\]+)')) {
+            throw "Refusing unsupported Windows extended namespace for ${Label}: $RawPath"
+        }
+    } elseif ($winForm -match '^[A-Za-z]:(?:$|[^\\])') {
+        throw "Refusing drive-relative Windows path for ${Label}: $RawPath"
+    }
+}
+if ($PSBoundParameters.ContainsKey('SourceRoot') -or $SourceRoot) { Assert-SafeRawPath $SourceRoot 'Source directory' }
+else { $SourceRoot = Join-Path $ProjectRoot 'reference\electron'; Assert-SafeRawPath $SourceRoot 'Source directory' }
+if ($PSBoundParameters.ContainsKey('SileroVadFile') -or $SileroVadFile) { Assert-SafeRawPath $SileroVadFile 'Model file' }
+if ($PSBoundParameters.ContainsKey('NodeDir') -or $NodeDir) { Assert-SafeRawPath $NodeDir 'Node directory' }
 if (-not $NodeDir) {
     $candidates = @()
     $repoNode = Join-Path $ProjectRoot 'runtime\node'
@@ -29,19 +55,53 @@ $Npm = Join-Path $NodeDir 'npm.cmd'
 $savedPath = $env:PATH
 $savedRuntime = $env:npm_config_runtime
 $savedTarget = $env:npm_config_target
-$ownsWork = -not $WorkRoot
+$savedWorkLockToken = $env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN
+$ownsWork = -not ($PSBoundParameters.ContainsKey('WorkRoot') -or $WorkRoot)
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
 $workPrefix = 'whaleisle-mobile-build-'
-if (-not $WorkRoot) { $Work = Join-Path $tempParent ($workPrefix + [guid]::NewGuid().ToString('N')) }
-else { $Work = [IO.Path]::GetFullPath($WorkRoot) }
+if ($ownsWork) { $Work = Join-Path $tempParent ($workPrefix + [guid]::NewGuid().ToString('N')) }
+else {
+    Assert-SafeRawPath $WorkRoot 'Work directory'
+    $Work = [IO.Path]::GetFullPath($WorkRoot)
+}
 $Helper = Join-Path $PSScriptRoot 'mobile-runtime.mjs'
+$DestRoot = Join-Path $ProjectRoot 'runtime\vendor\dshd-remote'
+Assert-SafeRawPath $DestRoot 'Destination directory'
+$DestStaging = "$DestRoot.staging"
+$workToken = [guid]::NewGuid().ToString('N')
+$workLockHeld = $false
 try {
+    $lockArgs = @(
+      $Helper, 'lock-work',
+      '--work', $Work,
+      '--token', $workToken,
+      '--owner-pid', "$PID",
+      '--source', $SourceRoot,
+      '--protect', $NodeDir,
+      '--protect', (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness'),
+      '--protect', $DestRoot,
+      '--protect', $DestStaging
+    )
+    if ($SileroVadFile) { $lockArgs += @('--model', $SileroVadFile) }
+    & $Node @lockArgs
+    if ($LASTEXITCODE -ne 0) { throw "Failed to acquire mobile build work directory lock or validate disjoint roots for $Work" }
+    $workLockHeld = $true
+    $env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN = $workToken
     $env:PATH = "$NodeDir;$env:PATH"
     $env:npm_config_runtime = 'node'
     $env:npm_config_target = (& $Node -p 'process.versions.node')
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect bundled Node version' }
-    $sileroArg = if ($SileroVadFile) { $SileroVadFile } else { '' }
-    & $Node $Helper prepare $SourceRoot $Work $sileroArg $NodeDir (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness') (Join-Path $ProjectRoot 'runtime\vendor\dshd-remote')
+    $prepArgs = @(
+      $Helper, 'prepare',
+      '--source', $SourceRoot,
+      '--work', $Work,
+      '--protect', $NodeDir,
+      '--protect', (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness'),
+      '--protect', $DestRoot,
+      '--protect', $DestStaging
+    )
+    if ($SileroVadFile) { $prepArgs += @('--model', $SileroVadFile) }
+    & $Node @prepArgs
     if ($LASTEXITCODE -ne 0) { throw 'Mobile source preparation failed' }
     $Upstream = Join-Path $Work 'vendor\chisacode-remote'
     Push-Location $Upstream
@@ -70,16 +130,23 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
 '@
     & $Node -e $Probe $Work
     if ($LASTEXITCODE -ne 0) { throw 'Mobile native modules failed plain Node ABI verification' }
-    & $Node $Helper stage $Work (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness') $NodeDir (Join-Path $ProjectRoot 'runtime\vendor\dshd-remote')
+    & $Node $Helper stage $Work (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness') $NodeDir $DestRoot
     if ($LASTEXITCODE -ne 0) { throw 'Mobile runtime staging failed' }
     Write-Host 'Mobile runtime built and staged; live phone/relay acceptance still required.'
 } finally {
     $env:PATH = $savedPath
     if ($null -eq $savedRuntime) { Remove-Item Env:npm_config_runtime -ErrorAction SilentlyContinue } else { $env:npm_config_runtime = $savedRuntime }
     if ($null -eq $savedTarget) { Remove-Item Env:npm_config_target -ErrorAction SilentlyContinue } else { $env:npm_config_target = $savedTarget }
-    if ($ownsWork) {
-        $active = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) }
-        if ($active) { Write-Warning "Owned mobile build tree still referenced by another process; retained: $Work" }
-        else { & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix }
+    if ($null -eq $savedWorkLockToken) { Remove-Item Env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN = $savedWorkLockToken }
+    try {
+        if ($ownsWork) {
+            $active = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) }
+            if ($active) { Write-Warning "Owned mobile build tree still referenced by another process; retained: $Work" }
+            else { & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix }
+        }
+    } finally {
+        if ($workLockHeld) {
+            try { & $Node $Helper unlock-work --work $Work --token $workToken } catch {}
+        }
     }
 }

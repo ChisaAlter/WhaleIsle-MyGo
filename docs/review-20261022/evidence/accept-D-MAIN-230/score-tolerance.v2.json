@@ -1,0 +1,88 @@
+{
+  "schema_version": 2,
+  "size": {
+    "w": 2160,
+    "h": 1290
+  },
+  "absolute": {
+    "pixels": 2786400,
+    "mean_delta": 49.56,
+    "gt0": 2786047,
+    "ratio_gt0": 0.999873,
+    "gt8": 2705036,
+    "ratio_gt8": 0.9708,
+    "gt16": 2188853,
+    "ratio_gt16": 0.785549
+  },
+  "regions": {
+    "sidebar": {
+      "pixels": 550830,
+      "mean_delta": 60.94,
+      "gt0": 550557,
+      "ratio_gt0": 0.999504,
+      "gt8": 492181,
+      "ratio_gt8": 0.893526,
+      "gt16": 334624,
+      "ratio_gt16": 0.607491
+    },
+    "header": {
+      "pixels": 155970,
+      "mean_delta": 36.4,
+      "gt0": 155912,
+      "ratio_gt0": 0.999628,
+      "gt8": 147708,
+      "ratio_gt8": 0.947028,
+      "gt16": 108198,
+      "ratio_gt16": 0.69371
+    },
+    "hero": {
+      "pixels": 883830,
+      "mean_delta": 55.45,
+      "gt0": 883830,
+      "ratio_gt0": 1.0,
+      "gt8": 883811,
+      "ratio_gt8": 0.999979,
+      "gt16": 799082,
+      "ratio_gt16": 0.904113
+    },
+    "composer": {
+      "pixels": 571890,
+      "mean_delta": 38.19,
+      "gt0": 571890,
+      "ratio_gt0": 1.0,
+      "gt8": 571890,
+      "ratio_gt8": 1.0,
+      "gt16": 467192,
+      "ratio_gt16": 0.816926
+    },
+    "footer": {
+      "pixels": 38430,
+      "mean_delta": 122.17,
+      "gt0": 38404,
+      "ratio_gt0": 0.999323,
+      "gt8": 38393,
+      "ratio_gt8": 0.999037,
+      "gt16": 38359,
+      "ratio_gt16": 0.998152
+    }
+  },
+  "wash_mask": {
+    "mask_mode": "both",
+    "size": {
+      "w": 2160,
+      "h": 1290
+    },
+    "pixels_total": 2786400,
+    "pair_sha256": {
+      "baseline": "4f805b2257f65a7e4a90fb5dc46e48cf2c80023f709dd2e4f59668a64766ea38",
+      "actual": "e8c824743a787e77fc74077a61f36dfdef04888da6cb162a8bf5aad1c3fa3d99"
+    },
+    "masked_pixels": 2508447,
+    "masked_ratio": 0.900247,
+    "post_mask_mismatch_pixels": 277600,
+    "post_mask_mismatch_ratio": 0.099627,
+    "pre_mask_mismatch_pixels": 2786047,
+    "pre_mask_mismatch_ratio": 0.999873,
+    "threshold": 0
+  }
+}

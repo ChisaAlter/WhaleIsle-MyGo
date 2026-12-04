@@ -1,14 +1,29 @@
 #!/usr/bin/env python3
-"""Pixel diff for one acceptance row (contract docs/acceptance-ui-parity.md).
+"""Pixel diff evidence helper for one acceptance row under docs/acceptance-ui-parity.md.
 
 Loads baseline.png (native Electron) and actual.png (MyGo), honours mask.json
 regions, and writes diff.png (mismatches highlighted) plus a JSON summary with
 the mismatch count/ratio and the per-channel maximum delta.
 
-A pixel counts as a mismatch when ANY channel differs by more than the threshold,
-which the contract fixes at 0 (exact equality). Masked regions are excluded from
-the counts but still painted grey in diff.png so a reviewer can see what was
-excluded.
+Current script behavior:
+- Loads baseline.png (native Electron) and actual.png (MyGo); allows at most a
+  1 px dimension delta by cropping both to the common (w, h).
+- Optionally loads rectangles from mask.json (`load_mask` reads x/y/w/h/reason
+  only and does NOT check or enforce any sign-offs).
+- Computes per-channel max difference > threshold, applies registered masks
+  and/or low-frequency wash masks (--mask-mode registered|auto|both), and writes
+  diff.png plus JSON summary (`ok`, `size`, `pair_sha256`, counts, ratios, max delta).
+- Summary JSON "ok": true only confirms the comparison completed without I/O or
+  size error; it does not check mask sign-offs or parity pass thresholds. Note:
+  unmasked_mismatch_pixels records the pre-mask count from binary before masks.
+
+Acceptance contract & process gate:
+- Authoritative parity acceptance rules (threshold == 0 exact per-channel
+  equality, <= 1 px geometry delta, dual-signed volatile mask registration,
+  and G1-G6 delivery gates) remain defined in docs/acceptance-ui-parity.md
+  and tracked by open gate item S31 in docs/parity/gap-matrix-20261025.json.
+- This script produces technical pixel/mask diff artifacts only; it does not
+  check, substitute for, or retire per-row dual sign-offs.
 
 Wallpaper / mica masking
 ------------------------
@@ -36,15 +51,20 @@ without re-deriving the image.
 
 Usage: python scripts/acceptance-diff.py <row-dir> [--threshold N]
            [--mask-mode registered|auto|both] [--out diff.json]
+           [--no-diff-image]
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import pathlib
 import sys
+from typing import TYPE_CHECKING
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+if TYPE_CHECKING:
+    from PIL import Image
 
 WASH_EDGE = 6
 WASH_MEAN = 2
@@ -79,8 +99,20 @@ def load_mask(row: pathlib.Path, size: tuple[int, int]) -> list[dict]:
     return regions
 
 
+def load_image_and_sha256(path: pathlib.Path) -> tuple[Image.Image, str]:
+    from PIL import Image
+
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    with Image.open(io.BytesIO(raw)) as img:
+        rgb = img.convert("RGB")
+    return rgb, digest
+
+
 def wash_mask(worst: Image.Image, threshold: int) -> tuple[Image.Image, dict]:
     """Mask broad low-frequency differences; return the mask and its statistics."""
+    from PIL import ImageChops, ImageFilter
+
     local_max = worst.filter(ImageFilter.MaxFilter(5))
     local_min = worst.filter(ImageFilter.MinFilter(5))
     local_range = ImageChops.subtract(local_max, local_min)
@@ -135,21 +167,80 @@ def top_blocks(image: Image.Image, width: int, height: int, limit: int = 20) -> 
     return rows[:limit]
 
 
+class _HelpRequested(Exception):
+    pass
+
+
+def _parse_args(argv: list[str]) -> tuple[pathlib.Path, int, str, str, bool]:
+    args = argv[1:]
+    row_raw: str | None = None
+    threshold = 0
+    mask_mode = "registered"
+    out_name = "diff.json"
+    write_diff_image = True
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("-h", "--help"):
+            raise _HelpRequested()
+        elif arg == "--threshold":
+            if i + 1 >= len(args):
+                raise ValueError("--threshold requires a non-negative integer argument")
+            try:
+                threshold = int(args[i + 1])
+            except ValueError as exc:
+                raise ValueError(f"invalid --threshold {args[i + 1]!r}: expected non-negative integer") from exc
+            if threshold < 0:
+                raise ValueError(f"invalid --threshold {threshold}: must be >= 0")
+            i += 2
+        elif arg == "--mask-mode":
+            if i + 1 >= len(args):
+                raise ValueError("--mask-mode requires a value")
+            mask_mode = args[i + 1]
+            if mask_mode not in ("registered", "auto", "both"):
+                raise ValueError(f"invalid --mask-mode {mask_mode!r}: expected registered, auto, or both")
+            i += 2
+        elif arg == "--out":
+            if i + 1 >= len(args) or not args[i + 1].strip() or args[i + 1].startswith("-"):
+                raise ValueError("--out requires a non-empty filename (not an option flag)")
+            out_name = args[i + 1]
+            i += 2
+        elif arg == "--no-diff-image":
+            write_diff_image = False
+            i += 1
+        elif arg.startswith("-"):
+            raise ValueError(f"unknown option: {arg}")
+        elif row_raw is None:
+            row_raw = arg
+            i += 1
+        else:
+            raise ValueError(f"unexpected positional argument: {arg}")
+    if row_raw is None:
+        raise ValueError("missing required <row-dir> argument")
+    return pathlib.Path(row_raw).resolve(), threshold, mask_mode, out_name, write_diff_image
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__)
         return 2
-    row = pathlib.Path(argv[1]).resolve()
-    threshold = 0
-    if "--threshold" in argv:
-        threshold = int(argv[argv.index("--threshold") + 1])
-    mask_mode = "registered"
-    if "--mask-mode" in argv:
-        mask_mode = argv[argv.index("--mask-mode") + 1]
-    out_name = argv[argv.index("--out") + 1] if "--out" in argv else "diff.json"
+    try:
+        row, threshold, mask_mode, out_name, write_diff_image = _parse_args(argv)
+    except _HelpRequested:
+        print(__doc__)
+        return 0
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
 
-    baseline = Image.open(row / "baseline.png").convert("RGB")
-    actual = Image.open(row / "actual.png").convert("RGB")
+    from PIL import Image, ImageChops, ImageDraw
+
+    baseline, base_sha = load_image_and_sha256(row / "baseline.png")
+    actual, actual_sha = load_image_and_sha256(row / "actual.png")
+    pair_sha256 = {
+        "baseline": base_sha,
+        "actual": actual_sha,
+    }
     cropped = None
     if baseline.size != actual.size:
         # The contract allows the two clients to differ by at most 1 px; crop both
@@ -202,20 +293,21 @@ def main(argv: list[str]) -> int:
     unmasked_mismatch = sum(1 for value in binary.get_flattened_data() if value)
     total = width * height
 
-    # diff.png: grey where masked, magenta where mismatched, faint grey elsewhere.
-    out = Image.new("RGB", (width, height), (255, 255, 255))
-    out.paste(baseline.point(lambda value: 255 - int((255 - value) * 0.15)), (0, 0))
-    draw_out = ImageDraw.Draw(out)
-    for region in regions:
-        draw_out.rectangle(
-            [region["x"], region["y"], region["x"] + region["w"] - 1, region["y"] + region["h"] - 1],
-            fill=(206, 206, 206),
-        )
-    if mask_mode in ("auto", "both"):
-        out.paste(Image.new("RGB", (width, height), (176, 176, 176)), (0, 0), mask_image)
-    highlight = Image.new("RGB", (width, height), (236, 19, 19))
-    out.paste(highlight, (0, 0), inside)
-    out.save(row / "diff.png")
+    if write_diff_image:
+        # diff.png: grey where masked, magenta where mismatched, faint grey elsewhere.
+        out = Image.new("RGB", (width, height), (255, 255, 255))
+        out.paste(baseline.point(lambda value: 255 - int((255 - value) * 0.15)), (0, 0))
+        draw_out = ImageDraw.Draw(out)
+        for region in regions:
+            draw_out.rectangle(
+                [region["x"], region["y"], region["x"] + region["w"] - 1, region["y"] + region["h"] - 1],
+                fill=(206, 206, 206),
+            )
+        if mask_mode in ("auto", "both"):
+            out.paste(Image.new("RGB", (width, height), (176, 176, 176)), (0, 0), mask_image)
+        highlight = Image.new("RGB", (width, height), (236, 19, 19))
+        out.paste(highlight, (0, 0), inside)
+        out.save(row / "diff.png")
 
     # Remaining mismatch by region of interest, so a reader localises what survived.
     remaining_regions = {}
@@ -239,8 +331,10 @@ def main(argv: list[str]) -> int:
             }
 
     summary = {
+        "schema_version": 2,
         "ok": True,
         "size": {"w": width, "h": height},
+        "pair_sha256": pair_sha256,
         "cropped": cropped,
         "threshold": threshold,
         "mask_mode": mask_mode,

@@ -1,9 +1,15 @@
 package i18n
 
 import (
+	"bytes"
+	"fmt"
 	"go/ast"
+	"go/build"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"go/types"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -77,7 +83,7 @@ var carrierScan = []struct {
 	{"../planpreview", regexp.MustCompile(`Label\(|StatusMessage\(`)},
 	{"../sessioncost", regexp.MustCompile(`Label\(|costText\(`)},
 	{"../usage", regexp.MustCompile(`Label\(|usageText\(`)},
-	{"../welcome", regexp.MustCompile(`Label\(|Hint|\.Note\b|welcomeNoticeCopy\(`)},
+	{"../welcome", regexp.MustCompile(`Label\(|Hint|Note:|\.Note\b|welcomeNoticeCopy\(`)},
 	{"../widgets", regexp.MustCompile(`Label\(|AckLive\(|StatusLine\(`)},
 	{"../widgets/ansi", regexp.MustCompile(`Label\(`)},
 	{"../widgets/diff", regexp.MustCompile(`Label\(`)},
@@ -130,137 +136,1129 @@ func scanRawCarrierViolations(dir, file string, source []byte, carrier *regexp.R
 }
 
 var (
-	paintedUIFuncs      = map[string]bool{"Text": true}
-	paintedPagekitFuncs = map[string]bool{
-		"Title": true, "SectionTitle": true, "Strong": true, "Body": true,
-		"Muted": true, "Caption": true, "Code": true, "Danger": true,
-		"Note": true, "FaultSentence": true,
+	paintedUIFuncs      = map[string][]int{"Text": {1}}
+	paintedPagekitFuncs = map[string][]int{
+		"Title": {1}, "SectionTitle": {1}, "Strong": {1}, "Body": {1},
+		"Muted": {1}, "Caption": {1}, "Code": {1}, "Danger": {1},
+		"Note": {2, 3}, "FaultSentence": {1, 2, 3},
 	}
-	paintedCossFuncs = map[string]bool{"Alert": true, "FieldError": true}
+	paintedCossFuncs = map[string][]int{"Alert": {1, 2}, "FieldError": {1}}
 )
 
-func scanASTPaintedCarriers(file string, source []byte) ([]string, error) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, file, source, parser.ParseComments)
-	if err != nil {
-		return nil, err
-	}
-	aliases := map[string]string{}
-	for _, imp := range f.Imports {
-		pathVal, err := strconv.Unquote(imp.Path.Value)
-		if err != nil {
-			continue
+func exprHasRawError(expr ast.Expr) bool {
+	bad := false
+	ast.Inspect(expr, func(sub ast.Node) bool {
+		if bad {
+			return false
 		}
-		var kind string
-		switch pathVal {
-		case "github.com/egoist/mygo/ui":
-			kind = "ui"
-		case "whaleisle/internal/ui/pagekit":
-			kind = "pagekit"
-		case "whaleisle/internal/ui/coss":
-			kind = "coss"
-		default:
-			continue
-		}
-		local := filepath.Base(pathVal)
-		if imp.Name != nil && imp.Name.Name != "" {
-			if imp.Name.Name == "." || imp.Name.Name == "_" {
-				continue
+		switch node := sub.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.CallExpr:
+			if len(node.Args) == 0 {
+				if innerSel, ok := node.Fun.(*ast.SelectorExpr); ok && innerSel.Sel.Name == "Error" {
+					bad = true
+					return false
+				}
 			}
-			local = imp.Name.Name
-		}
-		aliases[local] = kind
-	}
-
-	hasVerbatimComment := func(startLine, endLine int) bool {
-		for _, cg := range f.Comments {
-			cStart := fset.Position(cg.Pos()).Line
-			cEnd := fset.Position(cg.End()).Line
-			if cEnd < startLine || cStart > endLine {
-				continue
+		case *ast.Ident:
+			if node.Name == "UnsupportedReason" || node.Name == "UnsupportedDetail" {
+				bad = true
+				return false
 			}
-			for _, comment := range cg.List {
-				if strings.Contains(comment.Text, verbatimDiagnostics) {
-					return true
+		case *ast.SelectorExpr:
+			if node.Sel.Name == "UnsupportedReason" || node.Sel.Name == "UnsupportedDetail" {
+				bad = true
+				return false
+			}
+		case *ast.BasicLit:
+			if node.Kind == token.STRING {
+				if val, err := strconv.Unquote(node.Value); err == nil && rawLLMDiagnostic.MatchString(val) {
+					bad = true
+					return false
 				}
 			}
 		}
+		return true
+	})
+	return bad
+}
+
+func scanASTPaintedCarriers(file string, source []byte) ([]string, error) {
+	return scanPackageASTPaintedCarriers(map[string][]byte{file: source})
+}
+
+const welcomePkgImportPath = "whaleisle/internal/ui/welcome"
+
+type carrierTypeImporter struct {
+	pkgs       map[string]*types.Package
+	welcomePkg *types.Package
+}
+
+func newCarrierTypeImporter() *carrierTypeImporter {
+	welcomePkg := types.NewPackage(welcomePkgImportPath, "welcome")
+	noteField := types.NewField(token.NoPos, welcomePkg, "Note", types.Typ[types.String], false)
+	noteErrField := types.NewField(token.NoPos, welcomePkg, "NoteError", types.Typ[types.Bool], false)
+	modelStruct := types.NewStruct([]*types.Var{noteField, noteErrField}, nil)
+	modelObj := types.NewTypeName(token.NoPos, welcomePkg, "Model", nil)
+	_ = types.NewNamed(modelObj, modelStruct, nil)
+	welcomePkg.Scope().Insert(modelObj)
+	welcomePkg.MarkComplete()
+	return &carrierTypeImporter{
+		pkgs:       map[string]*types.Package{welcomePkgImportPath: welcomePkg},
+		welcomePkg: welcomePkg,
+	}
+}
+
+func (imp *carrierTypeImporter) Import(path string) (*types.Package, error) {
+	if pkg, ok := imp.pkgs[path]; ok {
+		return pkg, nil
+	}
+	name := filepath.Base(path)
+	if name == "" || name == "." || name == "/" {
+		name = "pkg"
+	}
+	pkg := types.NewPackage(path, name)
+	pkg.MarkComplete()
+	imp.pkgs[path] = pkg
+	return pkg, nil
+}
+
+func isWelcomeModelGoType(t types.Type, isWelcomePkg bool, checkPkgPath string) bool {
+	for t != nil {
+		t = types.Unalias(t)
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = ptr.Elem()
+			continue
+		}
+		break
+	}
+	named, ok := t.(*types.Named)
+	if !ok {
 		return false
 	}
+	obj := named.Obj()
+	if obj == nil || obj.Name() != "Model" {
+		return false
+	}
+	pkg := obj.Pkg()
+	if pkg == nil {
+		return false
+	}
+	if pkg.Path() == welcomePkgImportPath {
+		return true
+	}
+	return isWelcomePkg && pkg.Path() == checkPkgPath
+}
+
+func selectorTargetsWelcomeModel(sel *ast.SelectorExpr, info *types.Info, isWelcomePkg bool, checkPkgPath string) bool {
+	if sel == nil || info == nil {
+		return false
+	}
+	if isWelcomeModelGoType(info.TypeOf(sel.X), isWelcomePkg, checkPkgPath) {
+		return true
+	}
+	selection := info.Selections[sel]
+	if selection == nil || selection.Kind() != types.FieldVal {
+		return false
+	}
+	idx := selection.Index()
+	if len(idx) < 2 {
+		return false
+	}
+	cur := selection.Recv()
+	for _, fieldIdx := range idx[:len(idx)-1] {
+		for cur != nil {
+			cur = types.Unalias(cur)
+			if ptr, ok := cur.(*types.Pointer); ok {
+				cur = ptr.Elem()
+				continue
+			}
+			break
+		}
+		if cur == nil {
+			return false
+		}
+		st, ok := cur.Underlying().(*types.Struct)
+		if !ok || fieldIdx < 0 || fieldIdx >= st.NumFields() {
+			return false
+		}
+		cur = st.Field(fieldIdx).Type()
+		if isWelcomeModelGoType(cur, isWelcomePkg, checkPkgPath) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	carrierKnownGOOS = map[string]bool{
+		"aix": true, "android": true, "darwin": true, "dragonfly": true,
+		"freebsd": true, "hurd": true, "illumos": true, "ios": true,
+		"js": true, "linux": true, "netbsd": true, "openbsd": true,
+		"plan9": true, "solaris": true, "wasip1": true, "windows": true,
+	}
+	carrierKnownGOARCH = map[string]bool{
+		"386": true, "amd64": true, "arm": true, "arm64": true,
+		"loong64": true, "mips": true, "mips64": true, "mips64le": true,
+		"mipsle": true, "ppc64": true, "ppc64le": true, "riscv64": true,
+		"s390x": true, "wasm": true,
+	}
+)
+
+func isStandardCarrierBuildTag(tag string) bool {
+	if carrierKnownGOOS[tag] || carrierKnownGOARCH[tag] || tag == "unix" ||
+		tag == "gc" || tag == "gccgo" || tag == "cgo" ||
+		tag == "race" || tag == "msan" || tag == "asan" || tag == "ignore" {
+		return true
+	}
+	if strings.HasPrefix(tag, "amd64.v") || strings.HasPrefix(tag, "arm64.v") ||
+		strings.HasPrefix(tag, "go1.") || strings.HasPrefix(tag, "goexperiment.") {
+		return true
+	}
+	for _, tt := range build.Default.ToolTags {
+		if tag == tt {
+			return true
+		}
+	}
+	return false
+}
+
+func carrierToolTagsForArch(arch string) []string {
+	seen := map[string]bool{}
+	var tags []string
+	for _, tt := range build.Default.ToolTags {
+		if strings.HasPrefix(tt, "amd64.v") || strings.HasPrefix(tt, "arm64.v") ||
+			strings.HasPrefix(tt, "386.") || strings.HasPrefix(tt, "ppc64.") || strings.HasPrefix(tt, "riscv64.") {
+			continue
+		}
+		if !seen[tt] {
+			seen[tt] = true
+			tags = append(tags, tt)
+		}
+	}
+	switch arch {
+	case "amd64":
+		if !seen["amd64.v1"] {
+			tags = append(tags, "amd64.v1")
+		}
+	case "arm64":
+		if !seen["arm64.v8.0"] {
+			tags = append(tags, "arm64.v8.0")
+		}
+	}
+	return tags
+}
+
+type fileBuildHints struct {
+	hasConstraint bool
+	oses          []string
+	arches        []string
+	customTags    []string
+	exprs         []constraint.Expr
+}
+
+func carrierFileHasOSArchSuffix(name string) bool {
+	base := strings.TrimSuffix(filepath.Base(name), ".go")
+	if strings.HasSuffix(base, "_test") {
+		base = strings.TrimSuffix(base, "_test")
+	}
+	parts := strings.Split(base, "_")
+	if len(parts) < 2 {
+		return false
+	}
+	last := parts[len(parts)-1]
+	prev := parts[len(parts)-2]
+	if carrierKnownGOOS[last] || carrierKnownGOARCH[last] || last == "unix" {
+		return true
+	}
+	return len(parts) >= 3 && (carrierKnownGOOS[prev] || prev == "unix") && carrierKnownGOARCH[last]
+}
+
+func extractFileBuildHints(name string, src []byte) fileBuildHints {
+	var hints fileBuildHints
+	hints.hasConstraint = carrierFileHasOSArchSuffix(name)
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, name, src, parser.PackageClauseOnly|parser.ParseComments)
+	if err != nil || f == nil {
+		return hints
+	}
+	var goBuildExprs []constraint.Expr
+	var plusBuildExprs []constraint.Expr
+	for _, cg := range f.Comments {
+		for _, c := range cg.List {
+			if f.Package.IsValid() && c.Pos() >= f.Package {
+				break
+			}
+			if constraint.IsGoBuild(c.Text) {
+				if expr, err := constraint.Parse(c.Text); err == nil {
+					goBuildExprs = append(goBuildExprs, expr)
+				}
+			} else if constraint.IsPlusBuild(c.Text) {
+				if expr, err := constraint.Parse(c.Text); err == nil {
+					plusBuildExprs = append(plusBuildExprs, expr)
+				}
+			}
+		}
+	}
+	exprs := goBuildExprs
+	if len(exprs) == 0 {
+		exprs = plusBuildExprs
+	}
+	if len(exprs) > 0 {
+		hints.hasConstraint = true
+		hints.exprs = exprs
+	}
+	seenOS := map[string]bool{}
+	seenArch := map[string]bool{}
+	seenCustom := map[string]bool{}
+	var walk func(e constraint.Expr, negated bool)
+	walk = func(e constraint.Expr, negated bool) {
+		switch node := e.(type) {
+		case *constraint.AndExpr:
+			walk(node.X, negated)
+			walk(node.Y, negated)
+		case *constraint.OrExpr:
+			walk(node.X, negated)
+			walk(node.Y, negated)
+		case *constraint.NotExpr:
+			walk(node.X, !negated)
+		case *constraint.TagExpr:
+			switch {
+			case !negated && carrierKnownGOOS[node.Tag]:
+				if !seenOS[node.Tag] {
+					seenOS[node.Tag] = true
+					hints.oses = append(hints.oses, node.Tag)
+				}
+			case !negated && carrierKnownGOARCH[node.Tag]:
+				if !seenArch[node.Tag] {
+					seenArch[node.Tag] = true
+					hints.arches = append(hints.arches, node.Tag)
+				}
+			case !isStandardCarrierBuildTag(node.Tag):
+				if !seenCustom[node.Tag] {
+					seenCustom[node.Tag] = true
+					hints.customTags = append(hints.customTags, node.Tag)
+				}
+			}
+		}
+	}
+	for _, e := range exprs {
+		walk(e, false)
+	}
+	return hints
+}
+
+func isUnresolvedCarrierType(t types.Type) bool {
+	for t != nil {
+		t = types.Unalias(t)
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = ptr.Elem()
+			continue
+		}
+		break
+	}
+	if t == nil {
+		return true
+	}
+	if basic, ok := t.(*types.Basic); ok {
+		return basic.Kind() == types.Invalid
+	}
+	return false
+}
+
+func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte, error) {
+	if len(files) <= 1 {
+		return []map[string][]byte{files}, nil
+	}
+	var allNames []string
+	byBase := make(map[string][]byte, len(files))
+	fileHints := make(map[string]fileBuildHints, len(files))
+	customTagSet := map[string]bool{}
+	extraOSSet := map[string]bool{}
+	extraArchSet := map[string]bool{}
+	for name, src := range files {
+		allNames = append(allNames, name)
+		byBase[filepath.Base(name)] = src
+	}
+	sort.Strings(allNames)
+	for _, name := range allNames {
+		h := extractFileBuildHints(name, files[name])
+		fileHints[name] = h
+		for _, ct := range h.customTags {
+			customTagSet[ct] = true
+		}
+		for _, osName := range h.oses {
+			if osName != "windows" && osName != "darwin" && osName != "linux" {
+				extraOSSet[osName] = true
+			}
+		}
+		for _, archName := range h.arches {
+			if archName != "amd64" && archName != "arm64" {
+				extraArchSet[archName] = true
+			}
+		}
+	}
+
+	var customTags []string
+	customTagSet["release"] = true
+	for ct := range customTagSet {
+		customTags = append(customTags, ct)
+	}
+	sort.Strings(customTags)
+
+	osArches := [][2]string{
+		{"windows", "amd64"},
+		{"darwin", "amd64"},
+		{"darwin", "arm64"},
+		{"linux", "amd64"},
+	}
+	var extraOSes, extraArches []string
+	for osName := range extraOSSet {
+		extraOSes = append(extraOSes, osName)
+	}
+	sort.Strings(extraOSes)
+	for _, osName := range extraOSes {
+		osArches = append(osArches, [2]string{osName, "amd64"}, [2]string{osName, "arm64"})
+	}
+	for archName := range extraArchSet {
+		extraArches = append(extraArches, archName)
+	}
+	sort.Strings(extraArches)
+	for _, archName := range extraArches {
+		osArches = append(osArches, [2]string{"linux", archName}, [2]string{"windows", archName})
+	}
+
+	releaseTagSet := make(map[string]bool, len(build.Default.ReleaseTags))
+	for _, rt := range build.Default.ReleaseTags {
+		releaseTagSet[rt] = true
+	}
+
+	var tagProfiles [][]string
+	if len(customTags) <= 8 {
+		masks := 1 << len(customTags)
+		for mask := 0; mask < masks; mask++ {
+			var tags []string
+			for i, ct := range customTags {
+				if (mask & (1 << i)) != 0 {
+					tags = append(tags, ct)
+				}
+			}
+			tagProfiles = append(tagProfiles, tags)
+		}
+	} else {
+		const (
+			maxDNFTerms = 256
+			maxProfiles = 1024
+		)
+		type tagTerm struct {
+			pos map[string]bool
+			neg map[string]bool
+		}
+		type tagModel struct {
+			pos []string
+			neg map[string]bool
+		}
+		cloneTerm := func(t tagTerm) tagTerm {
+			out := tagTerm{
+				pos: make(map[string]bool, len(t.pos)),
+				neg: make(map[string]bool, len(t.neg)),
+			}
+			for k := range t.pos {
+				out.pos[k] = true
+			}
+			for k := range t.neg {
+				out.neg[k] = true
+			}
+			return out
+		}
+		mergeTerms := func(a, b tagTerm) (tagTerm, bool) {
+			for k := range a.pos {
+				if b.neg[k] {
+					return tagTerm{}, false
+				}
+			}
+			for k := range b.pos {
+				if a.neg[k] {
+					return tagTerm{}, false
+				}
+			}
+			out := cloneTerm(a)
+			for k := range b.pos {
+				out.pos[k] = true
+			}
+			for k := range b.neg {
+				out.neg[k] = true
+			}
+			return out, true
+		}
+		subsumes := func(a, b tagTerm) bool {
+			if len(a.pos) > len(b.pos) || len(a.neg) > len(b.neg) {
+				return false
+			}
+			for k := range a.pos {
+				if !b.pos[k] {
+					return false
+				}
+			}
+			for k := range a.neg {
+				if !b.neg[k] {
+					return false
+				}
+			}
+			return true
+		}
+		simplifyDNF := func(in []tagTerm) []tagTerm {
+			var out []tagTerm
+			for _, t := range in {
+				covered := false
+				for _, prev := range out {
+					if subsumes(prev, t) {
+						covered = true
+						break
+					}
+				}
+				if covered {
+					continue
+				}
+				kept := out[:0]
+				for _, prev := range out {
+					if !subsumes(t, prev) {
+						kept = append(kept, prev)
+					}
+				}
+				out = append(kept, t)
+			}
+			return out
+		}
+		dnfOr := func(a, b []tagTerm) ([]tagTerm, error) {
+			combined := make([]tagTerm, 0, len(a)+len(b))
+			combined = append(combined, a...)
+			combined = append(combined, b...)
+			out := simplifyDNF(combined)
+			if len(out) > maxDNFTerms {
+				return nil, fmt.Errorf("partitionPackageByBuildConfig: build constraint disjunction exceeded %d DNF terms", maxDNFTerms)
+			}
+			return out, nil
+		}
+		dnfAnd := func(a, b []tagTerm) ([]tagTerm, error) {
+			if len(a) == 0 || len(b) == 0 {
+				return nil, nil
+			}
+			var combined []tagTerm
+			for _, ta := range a {
+				for _, tb := range b {
+					if merged, ok := mergeTerms(ta, tb); ok {
+						combined = append(combined, merged)
+						if len(combined) > maxDNFTerms*4 {
+							combined = simplifyDNF(combined)
+							if len(combined) > maxDNFTerms {
+								return nil, fmt.Errorf("partitionPackageByBuildConfig: build constraint conjunction exceeded %d DNF terms", maxDNFTerms)
+							}
+						}
+					}
+				}
+			}
+			out := simplifyDNF(combined)
+			if len(out) > maxDNFTerms {
+				return nil, fmt.Errorf("partitionPackageByBuildConfig: build constraint conjunction exceeded %d DNF terms", maxDNFTerms)
+			}
+			return out, nil
+		}
+		var exprToDNF func(e constraint.Expr, negated bool, stdEval func(string) (bool, bool)) ([]tagTerm, error)
+		exprToDNF = func(e constraint.Expr, negated bool, stdEval func(string) (bool, bool)) ([]tagTerm, error) {
+			switch node := e.(type) {
+			case *constraint.TagExpr:
+				if val, isStd := stdEval(node.Tag); isStd {
+					if negated {
+						val = !val
+					}
+					if val {
+						return []tagTerm{{}}, nil
+					}
+					return nil, nil
+				}
+				t := tagTerm{pos: map[string]bool{}, neg: map[string]bool{}}
+				if negated {
+					t.neg[node.Tag] = true
+				} else {
+					t.pos[node.Tag] = true
+				}
+				return []tagTerm{t}, nil
+			case *constraint.NotExpr:
+				return exprToDNF(node.X, !negated, stdEval)
+			case *constraint.AndExpr:
+				if !negated {
+					left, err := exprToDNF(node.X, false, stdEval)
+					if err != nil {
+						return nil, err
+					}
+					right, err := exprToDNF(node.Y, false, stdEval)
+					if err != nil {
+						return nil, err
+					}
+					return dnfAnd(left, right)
+				}
+				left, err := exprToDNF(node.X, true, stdEval)
+				if err != nil {
+					return nil, err
+				}
+				right, err := exprToDNF(node.Y, true, stdEval)
+				if err != nil {
+					return nil, err
+				}
+				return dnfOr(left, right)
+			case *constraint.OrExpr:
+				if !negated {
+					left, err := exprToDNF(node.X, false, stdEval)
+					if err != nil {
+						return nil, err
+					}
+					right, err := exprToDNF(node.Y, false, stdEval)
+					if err != nil {
+						return nil, err
+					}
+					return dnfOr(left, right)
+				}
+				left, err := exprToDNF(node.X, true, stdEval)
+				if err != nil {
+					return nil, err
+				}
+				right, err := exprToDNF(node.Y, true, stdEval)
+				if err != nil {
+					return nil, err
+				}
+				return dnfAnd(left, right)
+			default:
+				return nil, fmt.Errorf("partitionPackageByBuildConfig: unsupported constraint node %T", e)
+			}
+		}
+		termToModel := func(t tagTerm) tagModel {
+			pos := make([]string, 0, len(t.pos))
+			for k := range t.pos {
+				pos = append(pos, k)
+			}
+			sort.Strings(pos)
+			neg := make(map[string]bool, len(t.neg))
+			for k := range t.neg {
+				neg[k] = true
+			}
+			return tagModel{pos: pos, neg: neg}
+		}
+		modelKey := func(m tagModel) string {
+			var negList []string
+			for k := range m.neg {
+				negList = append(negList, k)
+			}
+			sort.Strings(negList)
+			return strings.Join(m.pos, ",") + "|" + strings.Join(negList, ",")
+		}
+		compatibleModels := func(a, b tagModel) bool {
+			for _, t := range a.pos {
+				if b.neg[t] {
+					return false
+				}
+			}
+			for _, t := range b.pos {
+				if a.neg[t] {
+					return false
+				}
+			}
+			return true
+		}
+		mergeModels := func(a, b tagModel) tagModel {
+			seenPos := make(map[string]bool, len(a.pos)+len(b.pos))
+			pos := make([]string, 0, len(a.pos)+len(b.pos))
+			for _, t := range a.pos {
+				if !seenPos[t] {
+					seenPos[t] = true
+					pos = append(pos, t)
+				}
+			}
+			for _, t := range b.pos {
+				if !seenPos[t] {
+					seenPos[t] = true
+					pos = append(pos, t)
+				}
+			}
+			sort.Strings(pos)
+			neg := make(map[string]bool, len(a.neg)+len(b.neg))
+			for t := range a.neg {
+				neg[t] = true
+			}
+			for t := range b.neg {
+				neg[t] = true
+			}
+			return tagModel{pos: pos, neg: neg}
+		}
+		extractModels := func(h fileBuildHints) ([]tagModel, error) {
+			if len(h.exprs) == 0 || len(h.customTags) == 0 {
+				return nil, nil
+			}
+			seenModels := map[string]bool{}
+			var models []tagModel
+			for _, oa := range osArches {
+				goos, goarch := oa[0], oa[1]
+				toolSet := map[string]bool{}
+				for _, tt := range carrierToolTagsForArch(goarch) {
+					toolSet[tt] = true
+				}
+				stdEval := func(tag string) (bool, bool) {
+					if !isStandardCarrierBuildTag(tag) {
+						return false, false
+					}
+					switch {
+					case tag == goos || tag == goarch:
+						return true, true
+					case tag == "cgo":
+						return false, true
+					case tag == "unix":
+						return goos != "windows" && goos != "plan9" && goos != "js" && goos != "wasip1", true
+					case tag == "gc":
+						return true, true
+					case strings.HasPrefix(tag, "go1."):
+						return releaseTagSet[tag], true
+					case toolSet[tag]:
+						return true, true
+					default:
+						return false, true
+					}
+				}
+				for _, cgo := range []bool{false, true} {
+					stdEvalCGO := func(tag string) (bool, bool) {
+						if tag == "cgo" {
+							return cgo, true
+						}
+						return stdEval(tag)
+					}
+					dnf := []tagTerm{{}}
+					for _, ex := range h.exprs {
+						ed, err := exprToDNF(ex, false, stdEvalCGO)
+						if err != nil {
+							return nil, err
+						}
+						dnf, err = dnfAnd(dnf, ed)
+						if err != nil {
+							return nil, err
+						}
+					}
+					for _, term := range dnf {
+						m := termToModel(term)
+						k := modelKey(m)
+						if !seenModels[k] {
+							seenModels[k] = true
+							models = append(models, m)
+						}
+					}
+				}
+			}
+			sort.Slice(models, func(i, j int) bool {
+				if len(models[i].pos) != len(models[j].pos) {
+					return len(models[i].pos) < len(models[j].pos)
+				}
+				return modelKey(models[i]) < modelKey(models[j])
+			})
+			return models, nil
+		}
+
+		seenProfile := map[string]bool{}
+		addProfile := func(tags []string) error {
+			norm := append([]string(nil), tags...)
+			sort.Strings(norm)
+			key := strings.Join(norm, "\x00")
+			if seenProfile[key] {
+				return nil
+			}
+			if len(tagProfiles) >= maxProfiles {
+				return fmt.Errorf("partitionPackageByBuildConfig: exceeded maximum %d custom build tag profiles", maxProfiles)
+			}
+			seenProfile[key] = true
+			tagProfiles = append(tagProfiles, norm)
+			return nil
+		}
+
+		if err := addProfile(nil); err != nil {
+			return nil, err
+		}
+		for _, ct := range customTags {
+			if err := addProfile([]string{ct}); err != nil {
+				return nil, err
+			}
+		}
+		var perFileModels [][]tagModel
+		for _, name := range allNames {
+			models, err := extractModels(fileHints[name])
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			if len(models) > 0 {
+				perFileModels = append(perFileModels, models)
+				for _, m := range models {
+					if err := addProfile(m.pos); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+		for i := 0; i < len(perFileModels); i++ {
+			for j := i + 1; j < len(perFileModels); j++ {
+				for _, ma := range perFileModels[i] {
+					for _, mb := range perFileModels[j] {
+						if compatibleModels(ma, mb) {
+							if err := addProfile(mergeModels(ma, mb).pos); err != nil {
+								return nil, err
+							}
+						}
+					}
+				}
+			}
+		}
+		for seedIdx, models := range perFileModels {
+			for _, seed := range models {
+				curF := seed
+				for i := 0; i < len(perFileModels); i++ {
+					if i == seedIdx {
+						continue
+					}
+					for _, cand := range perFileModels[i] {
+						if compatibleModels(curF, cand) {
+							curF = mergeModels(curF, cand)
+							break
+						}
+					}
+				}
+				if err := addProfile(curF.pos); err != nil {
+					return nil, err
+				}
+
+				curB := seed
+				for i := len(perFileModels) - 1; i >= 0; i-- {
+					if i == seedIdx {
+						continue
+					}
+					for _, cand := range perFileModels[i] {
+						if compatibleModels(curB, cand) {
+							curB = mergeModels(curB, cand)
+							break
+						}
+					}
+				}
+				if err := addProfile(curB.pos); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := addProfile(customTags); err != nil {
+			return nil, err
+		}
+	}
+
+	type targetCfg struct {
+		os   string
+		arch string
+		cgo  bool
+		tags []string
+	}
+
+	var subsets []map[string][]byte
+	seenKeys := map[string]bool{}
+	covered := make(map[string]bool, len(allNames))
+	tryConfig := func(cfg targetCfg) {
+		ctxt := build.Context{
+			GOOS:        cfg.os,
+			GOARCH:      cfg.arch,
+			Compiler:    "gc",
+			CgoEnabled:  cfg.cgo,
+			ReleaseTags: build.Default.ReleaseTags,
+			BuildTags:   cfg.tags,
+			ToolTags:    carrierToolTagsForArch(cfg.arch),
+			OpenFile: func(p string) (io.ReadCloser, error) {
+				if src, ok := byBase[filepath.Base(p)]; ok {
+					return io.NopCloser(bytes.NewReader(src)), nil
+				}
+				return nil, os.ErrNotExist
+			},
+		}
+		var matched []string
+		for _, name := range allNames {
+			if ok, err := ctxt.MatchFile(".", filepath.Base(name)); err == nil && ok {
+				matched = append(matched, name)
+				covered[name] = true
+			}
+		}
+		if len(matched) == 0 {
+			return
+		}
+		key := strings.Join(matched, "\x00")
+		if seenKeys[key] {
+			return
+		}
+		seenKeys[key] = true
+		sub := make(map[string][]byte, len(matched))
+		for _, name := range matched {
+			sub[name] = files[name]
+		}
+		subsets = append(subsets, sub)
+	}
+
+	for _, oa := range osArches {
+		for _, cgo := range []bool{false, true} {
+			for _, tags := range tagProfiles {
+				tryConfig(targetCfg{os: oa[0], arch: oa[1], cgo: cgo, tags: tags})
+			}
+		}
+	}
+
+	// Pair any still-unmatched file with all unconstrained package files so it never compiles isolated.
+	var unmatched []string
+	var unconstrained []string
+	for _, name := range allNames {
+		if !covered[name] {
+			unmatched = append(unmatched, name)
+		}
+		if !fileHints[name].hasConstraint {
+			unconstrained = append(unconstrained, name)
+		}
+	}
+	if len(unmatched) > 0 {
+		sub := make(map[string][]byte, len(unmatched)+len(unconstrained))
+		for _, name := range unconstrained {
+			sub[name] = files[name]
+		}
+		for _, name := range unmatched {
+			sub[name] = files[name]
+		}
+		subsets = append(subsets, sub)
+	}
+	if len(subsets) == 0 {
+		return []map[string][]byte{files}, nil
+	}
+	return subsets, nil
+}
+
+func scanPackageASTPaintedCarriers(files map[string][]byte) ([]string, error) {
+	fset := token.NewFileSet()
+	type fileCtx struct {
+		path    string
+		astFile *ast.File
+		aliases map[string]string
+	}
+	var names []string
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var ctxs []*fileCtx
+	var astFiles []*ast.File
+	pkgName := ""
+	declaresModelType := false
+	pkgImportsWelcome := false
+	for _, name := range names {
+		f, err := parser.ParseFile(fset, name, files[name], parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+		if f.Name != nil && pkgName == "" {
+			pkgName = f.Name.Name
+		}
+		if pkgName == "welcome" {
+			for _, decl := range f.Decls {
+				gd, ok := decl.(*ast.GenDecl)
+				if !ok || gd.Tok != token.TYPE {
+					continue
+				}
+				for _, spec := range gd.Specs {
+					if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name != nil && ts.Name.Name == "Model" {
+						declaresModelType = true
+					}
+				}
+			}
+		}
+		fc := &fileCtx{
+			path:    name,
+			astFile: f,
+			aliases: map[string]string{},
+		}
+		for _, imp := range f.Imports {
+			pathVal, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				continue
+			}
+			if pathVal == welcomePkgImportPath && (imp.Name == nil || imp.Name.Name != "_") {
+				pkgImportsWelcome = true
+			}
+			local := filepath.Base(pathVal)
+			if imp.Name != nil && imp.Name.Name != "" {
+				if imp.Name.Name == "." || imp.Name.Name == "_" {
+					continue
+				}
+				local = imp.Name.Name
+			}
+			switch pathVal {
+			case "github.com/egoist/mygo/ui":
+				fc.aliases[local] = "ui"
+			case "whaleisle/internal/ui/pagekit":
+				fc.aliases[local] = "pagekit"
+			case "whaleisle/internal/ui/coss":
+				fc.aliases[local] = "coss"
+			}
+		}
+		ctxs = append(ctxs, fc)
+		astFiles = append(astFiles, f)
+	}
+
+	isWelcomePkg := pkgName == "welcome"
+	checkPkgPath := "carriercheck/" + pkgName
+	if isWelcomePkg {
+		checkPkgPath = welcomePkgImportPath
+	}
+	checkASTs := append([]*ast.File(nil), astFiles...)
+	if isWelcomePkg && !declaresModelType {
+		stub, err := parser.ParseFile(fset, "<welcome_model_stub.go>", "package welcome\ntype Model struct{ Note string; NoteError bool }\n", 0)
+		if err == nil {
+			checkASTs = append(checkASTs, stub)
+		}
+	}
+
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	conf := types.Config{
+		Importer:                 newCarrierTypeImporter(),
+		Error:                    func(error) {},
+		DisableUnusedImportCheck: true,
+	}
+	_, _ = conf.Check(checkPkgPath, fset, checkASTs, info)
 
 	var hits []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		pkgIdent, ok := sel.X.(*ast.Ident)
-		if !ok {
-			return true
-		}
-		kind := aliases[pkgIdent.Name]
-		var match bool
-		switch kind {
-		case "ui":
-			match = paintedUIFuncs[sel.Sel.Name]
-		case "pagekit":
-			match = paintedPagekitFuncs[sel.Sel.Name]
-		case "coss":
-			match = paintedCossFuncs[sel.Sel.Name]
-		}
-		if !match {
-			return true
-		}
-		var bad bool
-		for _, arg := range call.Args {
-			ast.Inspect(arg, func(sub ast.Node) bool {
-				switch node := sub.(type) {
-				case *ast.CallExpr:
-					if len(node.Args) == 0 {
-						if innerSel, ok := node.Fun.(*ast.SelectorExpr); ok && innerSel.Sel.Name == "Error" {
-							bad = true
-							return false
-						}
+	for _, fc := range ctxs {
+		f := fc.astFile
+		file := fc.path
+		hasVerbatimComment := func(startLine, endLine int) bool {
+			for _, cg := range f.Comments {
+				cStart := fset.Position(cg.Pos()).Line
+				cEnd := fset.Position(cg.End()).Line
+				if cEnd < startLine || cStart > endLine {
+					continue
+				}
+				for _, comment := range cg.List {
+					if strings.Contains(comment.Text, verbatimDiagnostics) {
+						return true
 					}
-				case *ast.Ident:
-					if node.Name == "UnsupportedReason" || node.Name == "UnsupportedDetail" {
-						bad = true
-						return false
+				}
+			}
+			return false
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CompositeLit:
+				t := info.TypeOf(node)
+				if t == nil && node.Type != nil {
+					t = info.TypeOf(node.Type)
+				}
+				targetDesc := "welcome.Model.Note"
+				if !isWelcomeModelGoType(t, isWelcomePkg, checkPkgPath) {
+					if !(pkgImportsWelcome || isWelcomePkg) || !isUnresolvedCarrierType(t) {
+						return true
 					}
-				case *ast.SelectorExpr:
-					if node.Sel.Name == "UnsupportedReason" || node.Sel.Name == "UnsupportedDetail" {
-						bad = true
-						return false
+					targetDesc = "unresolved type .Note in welcome-importing package"
+				}
+				for _, elt := range node.Elts {
+					kv, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						continue
 					}
-				case *ast.BasicLit:
-					if node.Kind == token.STRING {
-						if val, err := strconv.Unquote(node.Value); err == nil && rawLLMDiagnostic.MatchString(val) {
-							bad = true
-							return false
-						}
+					keyID, ok := kv.Key.(*ast.Ident)
+					if !ok || keyID.Name != "Note" || !exprHasRawError(kv.Value) {
+						continue
+					}
+					startLine := fset.Position(kv.Pos()).Line
+					endLine := fset.Position(kv.End()).Line
+					if !hasVerbatimComment(startLine, endLine) {
+						hits = append(hits, file+":"+strconvLine(startLine)+" passes raw error to "+targetDesc)
 					}
 				}
 				return true
-			})
-			if bad {
-				break
+			case *ast.AssignStmt:
+				for i, lhs := range node.Lhs {
+					if i >= len(node.Rhs) {
+						continue
+					}
+					for {
+						p, ok := lhs.(*ast.ParenExpr)
+						if !ok {
+							break
+						}
+						lhs = p.X
+					}
+					sel, ok := lhs.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "Note" {
+						continue
+					}
+					targetDesc := "welcome.Model.Note"
+					if !selectorTargetsWelcomeModel(sel, info, isWelcomePkg, checkPkgPath) {
+						if !(pkgImportsWelcome || isWelcomePkg) || !isUnresolvedCarrierType(info.TypeOf(sel.X)) {
+							continue
+						}
+						targetDesc = "unresolved type .Note in welcome-importing package"
+					}
+					if !exprHasRawError(node.Rhs[i]) {
+						continue
+					}
+					startLine := fset.Position(node.Pos()).Line
+					endLine := fset.Position(node.End()).Line
+					if !hasVerbatimComment(startLine, endLine) {
+						hits = append(hits, file+":"+strconvLine(startLine)+" assigns raw error to "+targetDesc)
+					}
+				}
+				return true
+			case *ast.CallExpr:
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				pkgIdent, ok := sel.X.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				kind := fc.aliases[pkgIdent.Name]
+				var copyIdxs []int
+				switch kind {
+				case "ui":
+					copyIdxs = paintedUIFuncs[sel.Sel.Name]
+				case "pagekit":
+					copyIdxs = paintedPagekitFuncs[sel.Sel.Name]
+				case "coss":
+					copyIdxs = paintedCossFuncs[sel.Sel.Name]
+				}
+				if len(copyIdxs) == 0 {
+					return true
+				}
+				var bad bool
+				for _, idx := range copyIdxs {
+					if idx < len(node.Args) && exprHasRawError(node.Args[idx]) {
+						bad = true
+						break
+					}
+				}
+				if !bad {
+					return true
+				}
+				startLine := fset.Position(node.Pos()).Line
+				endLine := fset.Position(node.End()).Line
+				if hasVerbatimComment(startLine, endLine) {
+					return true
+				}
+				hits = append(hits, file+":"+strconvLine(startLine)+" passes raw error to "+pkgIdent.Name+"."+sel.Sel.Name+"()")
+				return true
 			}
-		}
-		if !bad {
 			return true
-		}
-		startLine := fset.Position(call.Pos()).Line
-		endLine := fset.Position(call.End()).Line
-		if hasVerbatimComment(startLine, endLine) {
-			return true
-		}
-		hits = append(hits, file+":"+strconvLine(startLine)+" passes raw error to "+pkgIdent.Name+"."+sel.Sel.Name+"()")
-		return true
-	})
+		})
+	}
 	return hits, nil
 }
 
@@ -306,7 +1304,8 @@ func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 	}
 
 	scanTree := func(root string, skipExemptions bool) error {
-		return filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
+		pkgFiles := map[string]map[string][]byte{}
+		if err := filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
@@ -320,8 +1319,9 @@ func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 				return nil
 			}
+			pkgDir := filepath.Dir(p)
 			if skipExemptions {
-				rel, err := filepath.Rel(root, filepath.Dir(p))
+				rel, err := filepath.Rel(root, pkgDir)
 				if err != nil {
 					return err
 				}
@@ -333,22 +1333,50 @@ func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			astHits, err := scanASTPaintedCarriers(filepath.ToSlash(p), source)
-			if err != nil {
-				t.Errorf("parse %s: %v", p, err)
-				return nil
+			if pkgFiles[pkgDir] == nil {
+				pkgFiles[pkgDir] = map[string][]byte{}
 			}
-			for _, hit := range astHits {
-				t.Errorf("%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
-					hit, verbatimDiagnostics)
-			}
+			pkgFiles[pkgDir][filepath.ToSlash(p)] = source
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		var dirs []string
+		for dir := range pkgFiles {
+			dirs = append(dirs, dir)
+		}
+		sort.Strings(dirs)
+		seenHits := map[string]bool{}
+		for _, dir := range dirs {
+			subsets, err := partitionPackageByBuildConfig(pkgFiles[dir])
+			if err != nil {
+				return fmt.Errorf("partition package %s: %w", dir, err)
+			}
+			for _, subset := range subsets {
+				astHits, err := scanPackageASTPaintedCarriers(subset)
+				if err != nil {
+					t.Errorf("parse package %s: %v", dir, err)
+					continue
+				}
+				for _, hit := range astHits {
+					if seenHits[hit] {
+						continue
+					}
+					seenHits[hit] = true
+					t.Errorf("%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
+						hit, verbatimDiagnostics)
+				}
+			}
+		}
+		return nil
 	}
 	if err := scanTree("..", true); err != nil {
 		t.Fatal(err)
 	}
 	if err := scanTree("../../hoststate", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanTree("../../../cmd/whaleisle", false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -428,6 +1456,19 @@ func TestCarrierScannerCatchesRawErrors(t *testing.T) {
 	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 1 {
 		t.Fatalf("expected 1 line carrier violation, got %v", hits)
 	}
+	var welcomePat *regexp.Regexp
+	for _, entry := range carrierScan {
+		if entry.dir == "../welcome" {
+			welcomePat = entry.carrier
+			break
+		}
+	}
+	if welcomePat == nil {
+		t.Fatal("missing ../welcome entry in carrierScan")
+	}
+	if hits := scanRawCarrierViolations("../welcome", "model.go", []byte("return Model{Note: err.Error()}\n"), welcomePat); len(hits) != 1 {
+		t.Fatalf("expected ../welcome carrierScan to catch Model{Note: err.Error()}, got %v", hits)
+	}
 	ok := []byte("ui.Text(c, \"ok\"); log.Print(err.Error())\ncoss.Alert(c, \"ok\", \"\", coss.AlertOptions{}); log.Print(err.Error())\nLabel(err.Error()) // verbatim-diagnostics\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {
 		t.Fatalf("unexpected line carrier violations: %v", hits)
@@ -455,11 +1496,518 @@ func paint(c *ui.Context, err error) {
 	) // verbatim-diagnostics
 }
 `)
+	assertExactHits := func(t *testing.T, got []string, wantExact []string, forbidSubstrs []string) {
+		t.Helper()
+		seen := make(map[string]bool, len(got))
+		for _, h := range got {
+			seen[h] = true
+		}
+		for _, w := range wantExact {
+			if !seen[w] {
+				t.Fatalf("missing expected carrier hit %q in %v", w, got)
+			}
+		}
+		for _, f := range forbidSubstrs {
+			for _, h := range got {
+				if strings.Contains(h, f) {
+					t.Fatalf("unexpected false-positive carrier hit containing %q: %q", f, h)
+				}
+			}
+		}
+		if len(got) != len(wantExact) {
+			t.Fatalf("got %d carrier hits (%v), want %d (%v)", len(got), got, len(wantExact), wantExact)
+		}
+	}
+
 	astHits, err := scanASTPaintedCarriers("demo.go", astSrc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(astHits) != 5 {
-		t.Fatalf("expected 5 AST carrier violations (multiline Alert, aliased FaultSentence, UnsupportedReason, string-literal verbatim bypass, llm- prefix; 0 false positives on log or real comment), got %v", astHits)
+	assertExactHits(t, astHits, []string{
+		"demo.go:9 passes raw error to coss.Alert()",
+		"demo.go:12 passes raw error to pk.FaultSentence()",
+		"demo.go:13 passes raw error to pk.Muted()",
+		"demo.go:14 passes raw error to ui.Text()",
+		"demo.go:15 passes raw error to ui.Text()",
+	}, []string{"demo.go:16", "demo.go:17", "demo.go:18", "log.Print"})
+
+	welcomePkgAST := []byte(`package welcome
+func build(err error) Model {
+	m := Model{
+		Note: err.Error(),
+	}
+	m.Note = err.Error()
+	return m
+}
+`)
+	wHits, err := scanASTPaintedCarriers("welcome.go", welcomePkgAST)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactHits(t, wHits, []string{
+		"welcome.go:4 passes raw error to welcome.Model.Note",
+		"welcome.go:6 assigns raw error to welcome.Model.Note",
+	}, nil)
+
+	welcomeCallerAST := []byte(`package main
+import (
+	"log"
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/coss"
+	pk "whaleisle/internal/ui/pagekit"
+	"whaleisle/internal/ui/welcome"
+)
+func makeModel() welcome.Model { return welcome.Model{} }
+func build(err error) {
+	m := welcome.Model{
+		Note: err.Error(),
+	}
+	m.Note, m.NoteError = err.Error(), true
+	m = loadUnknownModel()
+	m.Note = err.Error()
+}
+func fromFactory(err error) {
+	m := makeModel()
+	m.Note = err.Error()
+}
+func updateParam(m *welcome.Model, err error) {
+	m.Note = err.Error()
+}
+func callbacksSafeAndPainted(c *ui.Context, err error) {
+	pk.FaultSentence(c, "Title", "Safe copy", "Retry", func() {
+		log.Print(err.Error())
+	})
+	coss.Alert(c, "Safe", "Body", coss.AlertOptions{
+		Action: func() { log.Print(err.Error()) },
+	})
+	pk.FaultSentence(c, "Title", "Safe copy", "Retry", func() {
+		ui.Text(c, err.Error())
+	})
+}
+type welcomeWindow struct{}
+func (w *welcomeWindow) model() welcome.Model { return welcome.Model{} }
+func (w *welcomeWindow) paintBad(err error) {
+	m := w.model()
+	m.Note = err.Error()
+}
+func paintFromCompositeWin(err error) {
+	ww := &welcomeWindow{}
+	m := ww.model()
+	m.Note = err.Error()
+}
+type otherWindow struct{}
+type fakeModel struct{ Note string }
+func (o *otherWindow) model() fakeModel { return fakeModel{} }
+func (o *otherWindow) paintSafe(err error) {
+	m := o.model()
+	m.Note = err.Error()
+	oo := &otherWindow{}
+	m2 := oo.model()
+	m2.Note = err.Error()
+}
+func paintUnknownRecvFailsClosed(err error) {
+	m := externalUnknown.model()
+	m.Note = err.Error()
+}
+func unrelatedSameName(err error) {
+	{
+		scoped := welcome.Model{}
+		_ = scoped
+	}
+	m := struct{ Note string }{}
+	m.Note = err.Error()
+	scoped := struct{ Note string }{}
+	scoped.Note = err.Error()
+}
+`)
+	wcHits, err := scanASTPaintedCarriers("welcome_window.go", welcomeCallerAST)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactHits(t, wcHits, []string{
+		"welcome_window.go:12 passes raw error to welcome.Model.Note",
+		"welcome_window.go:14 assigns raw error to welcome.Model.Note",
+		"welcome_window.go:16 assigns raw error to welcome.Model.Note",
+		"welcome_window.go:20 assigns raw error to welcome.Model.Note",
+		"welcome_window.go:23 assigns raw error to welcome.Model.Note",
+		"welcome_window.go:33 passes raw error to ui.Text()",
+		"welcome_window.go:40 assigns raw error to welcome.Model.Note",
+		"welcome_window.go:45 assigns raw error to welcome.Model.Note",
+		"welcome_window.go:59 assigns raw error to unresolved type .Note in welcome-importing package",
+	}, []string{":27", ":30", ":52", ":55", ":67", ":69"})
+
+	// Cross-file package resolution: method/struct/transitive-alias declared in a.go, called in b.go; unresolved external type fails closed in welcome-importing package.
+	crossHits, err := scanPackageASTPaintedCarriers(map[string][]byte{
+		"a.go": []byte(`package main
+import "whaleisle/internal/ui/welcome"
+type alias2 = aliasModel
+type aliasModel = welcome.Model
+type holder struct {
+	m alias2
+}
+type welcomeWindow struct{}
+func (w *welcomeWindow) model() welcome.Model { return welcome.Model{} }
+func getWin() *welcomeWindow { return &welcomeWindow{} }
+type desktopApp struct {
+	welcome *welcomeWindow
+}
+type otherWindow struct{}
+type fakeModel struct{ Note string }
+func (o *otherWindow) model() fakeModel { return fakeModel{} }
+`),
+		"b.go": []byte(`package main
+func crossBad(app *desktopApp, h *holder, err error) {
+	m1 := getWin().model()
+	m1.Note = err.Error()
+	m2 := app.welcome.model()
+	m2.Note = err.Error()
+	h.m.Note = err.Error()
+}
+func crossSafeAndUnresolved(o *otherWindow, err error) {
+	m1 := o.model()
+	m1.Note = err.Error()
+	m2 := unknownExternalThing.model()
+	m2.Note = err.Error()
+}
+`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactHits(t, crossHits, []string{
+		"b.go:4 assigns raw error to welcome.Model.Note",
+		"b.go:6 assigns raw error to welcome.Model.Note",
+		"b.go:7 assigns raw error to welcome.Model.Note",
+		"b.go:13 assigns raw error to unresolved type .Note in welcome-importing package",
+	}, []string{"b.go:11", "a.go"})
+
+	// Packages that do NOT import welcome stay safe even on external/unresolved .Note assignments.
+	noWelcomeHits, err := scanPackageASTPaintedCarriers(map[string][]byte{
+		"no_welcome.go": []byte(`package other
+func safeWithoutWelcomeImport(err error) {
+	m := unknownExternalThing.model()
+	m.Note = err.Error()
+	x := missingPkg.Config{Note: err.Error()}
+	_ = x
+}
+`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactHits(t, noWelcomeHits, nil, []string{"no_welcome.go"})
+
+	// Defined types keep their own methods/identity distinct from '=' aliases, range elements resolve, and platform build files stay isolated.
+	typeAwareHits, err := scanPackageASTPaintedCarriers(map[string][]byte{
+		"types.go": []byte(`package main
+import "whaleisle/internal/ui/welcome"
+type fakeModel struct{ Note string }
+type definedWrap welcome.Model
+func (d *definedWrap) model() fakeModel { return fakeModel{} }
+type embeddedWrap struct {
+	welcome.Model
+}
+func testTypeAware(dw *definedWrap, ew *embeddedWrap, models []welcome.Model, ptrs []*welcome.Model, byID map[string]welcome.Model, err error) {
+	safeM := dw.model()
+	safeM.Note = err.Error()
+	dw.Note = err.Error()
+	ew.Note = err.Error()
+	for _, m := range models {
+		m.Note = err.Error()
+	}
+	for _, pm := range ptrs {
+		pm.Note = err.Error()
+	}
+	for _, mm := range byID {
+		mm.Note = err.Error()
+	}
+	models[0].Note = err.Error()
+}
+`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactHits(t, typeAwareHits, []string{
+		"types.go:13 assigns raw error to welcome.Model.Note",
+		"types.go:15 assigns raw error to welcome.Model.Note",
+		"types.go:18 assigns raw error to welcome.Model.Note",
+		"types.go:21 assigns raw error to welcome.Model.Note",
+		"types.go:23 assigns raw error to welcome.Model.Note",
+	}, []string{"types.go:11", "types.go:12"})
+
+	// Mutually exclusive build tags in one package never leak signatures across platforms.
+	platPkg := map[string][]byte{
+		"plat_windows.go": []byte(`//go:build windows
+package main
+type fakePlatModel struct{ Note string }
+func platModel() fakePlatModel { return fakePlatModel{} }
+`),
+		"plat_linux.go": []byte(`//go:build linux
+package main
+import "whaleisle/internal/ui/welcome"
+func platModel() welcome.Model { return welcome.Model{} }
+`),
+		"use.go": []byte(`package main
+func usePlat(err error) {
+	m := platModel()
+	m.Note = err.Error()
+}
+`),
+	}
+	var platHits []string
+	seenPlat := map[string]bool{}
+	platSubs, err := partitionPackageByBuildConfig(platPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range platSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenPlat[h] {
+				seenPlat[h] = true
+				platHits = append(platHits, h)
+			}
+		}
+	}
+	assertExactHits(t, platHits, []string{
+		"use.go:4 assigns raw error to welcome.Model.Note",
+	}, []string{"plat_windows.go", "plat_linux.go"})
+
+	// Custom and release build-tagged files compile alongside unconstrained package files.
+	releasePkg := map[string][]byte{
+		"common.go": []byte(`package main
+import "whaleisle/internal/ui/welcome"
+type relWindow struct{}
+func (w *relWindow) model() welcome.Model { return welcome.Model{} }
+type fakeRelModel struct{ Note string }
+func safeRelModel() fakeRelModel { return fakeRelModel{} }
+`),
+		"diag_release.go": []byte(`//go:build release
+package main
+func leakInRelease(w *relWindow, err error) {
+	m := w.model()
+	m.Note = err.Error()
+	safe := safeRelModel()
+	safe.Note = err.Error()
+}
+`),
+		"diag_custom.go": []byte(`//go:build mycustom
+package main
+func leakInCustom(w *relWindow, err error) {
+	m := w.model()
+	m.Note = err.Error()
+}
+`),
+	}
+	var releaseHits []string
+	seenRel := map[string]bool{}
+	releaseSubs, err := partitionPackageByBuildConfig(releasePkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range releaseSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenRel[h] {
+				seenRel[h] = true
+				releaseHits = append(releaseHits, h)
+			}
+		}
+	}
+	assertExactHits(t, releaseHits, []string{
+		"diag_release.go:5 assigns raw error to welcome.Model.Note",
+		"diag_custom.go:5 assigns raw error to welcome.Model.Note",
+	}, []string{"diag_release.go:7", "common.go"})
+
+	// Combinatorial custom build tags (featA && featB active simultaneously) still typecheck together with unconstrained files.
+	comboPkg := map[string][]byte{
+		"common.go": []byte(`package main
+type commonSafe struct{ Note string }
+func makeCommonSafe() commonSafe { return commonSafe{} }
+`),
+		"feat_a.go": []byte(`//go:build featA
+package main
+import "whaleisle/internal/ui/welcome"
+func makeFeatModel() welcome.Model { return welcome.Model{} }
+`),
+		"feat_b.go": []byte(`//go:build featB
+package main
+func leakCombined(err error) {
+	m := makeFeatModel()
+	m.Note = err.Error()
+	s := makeCommonSafe()
+	s.Note = err.Error()
+}
+`),
+		"unmatchable.go": []byte(`//go:build windows && linux
+package main
+func unmatchableSafe(err error) {
+	s := makeCommonSafe()
+	s.Note = err.Error()
+}
+`),
+	}
+	var comboHits []string
+	seenCombo := map[string]bool{}
+	comboSubs, err := partitionPackageByBuildConfig(comboPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range comboSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenCombo[h] {
+				seenCombo[h] = true
+				comboHits = append(comboHits, h)
+			}
+		}
+	}
+	assertExactHits(t, comboHits, []string{
+		"feat_b.go:5 assigns raw error to welcome.Model.Note",
+	}, []string{"feat_b.go:7", "unmatchable.go", "common.go"})
+
+	// Packages with > 8 custom tags still cover compatible multi-tag file combinations with negations.
+	manyTagPkg := map[string][]byte{
+		"common.go": []byte(`package main
+type manySafe struct{ Note string }
+func makeManySafe() manySafe { return manySafe{} }
+`),
+		"types_a.go": []byte(`//go:build t1 && t2 && t3 && !t9
+package main
+import "whaleisle/internal/ui/welcome"
+type aliasWelcome = welcome.Model
+`),
+		"use_b.go": []byte(`//go:build t4 && t5 && t6 && !t10
+package main
+func leakManyTags(err error) {
+	var m aliasWelcome
+	m.Note = err.Error()
+	s := makeManySafe()
+	s.Note = err.Error()
+}
+`),
+		"extra_tags.go": []byte(`//go:build t7 && t8 && t9 && t10
+package main
+func extraSafe(err error) {
+	s := makeManySafe()
+	s.Note = err.Error()
+}
+`),
+	}
+	var manyHits []string
+	seenMany := map[string]bool{}
+	manySubs, err := partitionPackageByBuildConfig(manyTagPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range manySubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenMany[h] {
+				seenMany[h] = true
+				manyHits = append(manyHits, h)
+			}
+		}
+	}
+	assertExactHits(t, manyHits, []string{
+		"use_b.go:5 assigns raw error to welcome.Model.Note",
+	}, []string{"use_b.go:7", "extra_tags.go", "common.go"})
+
+	// darwin/amd64 target matrix entry pairs darwin_amd64 declarations with unconstrained consumers.
+	darwinAMD64Pkg := map[string][]byte{
+		"def_darwin_amd64.go": []byte(`//go:build darwin && amd64
+package main
+import "whaleisle/internal/ui/welcome"
+func darwinAMD64Model() welcome.Model { return welcome.Model{} }
+`),
+		"def_other.go": []byte(`//go:build !(darwin && amd64)
+package main
+type safeDarwinStub struct{ Note string }
+func darwinAMD64Model() safeDarwinStub { return safeDarwinStub{} }
+`),
+		"use_darwin.go": []byte(`package main
+func useDarwinModel(err error) {
+	m := darwinAMD64Model()
+	m.Note = err.Error()
+}
+`),
+	}
+	darwinSubs, err := partitionPackageByBuildConfig(darwinAMD64Pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var darwinHits []string
+	seenDarwin := map[string]bool{}
+	for _, sub := range darwinSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenDarwin[h] {
+				seenDarwin[h] = true
+				darwinHits = append(darwinHits, h)
+			}
+		}
+	}
+	assertExactHits(t, darwinHits, []string{
+		"use_darwin.go:4 assigns raw error to welcome.Model.Note",
+	}, []string{"def_darwin_amd64.go", "def_other.go"})
+
+	// >8 custom tags preserve isolated disjunction branches without collapsing OR into AND,
+	// and fail closed when DNF term budget is exceeded.
+	disjPkg := map[string][]byte{
+		"common.go": []byte(`package main
+import "whaleisle/internal/ui/welcome"
+type aliasWelcome = welcome.Model
+`),
+		"branch_bad.go": []byte(`//go:build (d1 && !d2) || (d2 && d3) || d4 || d5 || d6 || d7 || d8 || d9 || d10
+package main
+func useDisj(err error) {
+	var m aliasWelcome
+	m.Note = err.Error()
+}
+`),
+	}
+	disjSubs, err := partitionPackageByBuildConfig(disjPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disjHits []string
+	for _, sub := range disjSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		disjHits = append(disjHits, subHits...)
+	}
+	assertExactHits(t, disjHits, []string{
+		"branch_bad.go:5 assigns raw error to welcome.Model.Note",
+	}, []string{"common.go"})
+
+	explodePkg := map[string][]byte{
+		"common.go": []byte(`package main
+func xCommon() {}
+`),
+		"explode.go": []byte(`//go:build (e1 || e2) && (e3 || e4) && (e5 || e6) && (e7 || e8) && (e9 || e10) && (e11 || e12) && (e13 || e14) && (e15 || e16) && (e17 || e18) && (e19 || e20)
+package main
+func xExplode() {}
+`),
+	}
+	if _, err := partitionPackageByBuildConfig(explodePkg); err == nil {
+		t.Fatal("expected partitionPackageByBuildConfig to fail closed when DNF budget is exceeded")
 	}
 }

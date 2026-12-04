@@ -4,7 +4,7 @@
   "coverageState": "action-level-supplement-integrated-runtime-acceptance-incomplete",
   "coverageNote": "The stable 367 coarse rows are corrected in place. Supplementary inventories map original installed user actions and omitted capabilities; mappings and action groups overlap, so counts are not additive defects. Runtime and visual acceptance remain incomplete. Conditional/optional/excluded entries and uncovered areas are recorded per source.",
   "actionInventory": {
-    "index": "ACTIONS.md",
+    "index": "5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md",
     "baseline": "installed-0.3.13",
     "totalActionRows": 758,
     "notAnIndependentDefectCount": true,

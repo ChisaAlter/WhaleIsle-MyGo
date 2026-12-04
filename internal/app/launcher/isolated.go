@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"whaleisle/internal/desktop/importer"
@@ -48,7 +49,263 @@ func PrepareIsolatedDesktop(setter NativePathSetter) error {
 	return nil
 }
 
-// ValidateIsolatedUserDataDir rejects empty, relative, or installed-data-aliasing paths.
+func sameOrInsideDir(root, target string) bool {
+	a, b := filepath.Clean(root), filepath.Clean(target)
+	if runtime.GOOS == "windows" {
+		a = strings.ToLower(a)
+		b = strings.ToLower(b)
+	}
+	return relContainsDir(a, b)
+}
+
+func relContainsDir(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+func anyAncestorSameFile(targetInfo os.FileInfo, candidate string) bool {
+	cur := filepath.Clean(candidate)
+	for {
+		if st, err := os.Stat(cur); err == nil && os.SameFile(targetInfo, st) {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
+	}
+}
+
+type ancestorWithTail struct {
+	dir  string
+	tail string
+	info os.FileInfo
+}
+
+func existingAncestorsWithTails(target string) []ancestorWithTail {
+	cur := filepath.Clean(target)
+	var tailParts []string
+	var out []ancestorWithTail
+	for {
+		if st, err := os.Stat(cur); err == nil {
+			tail := ""
+			if len(tailParts) > 0 {
+				rev := make([]string, len(tailParts))
+				for i := range tailParts {
+					rev[i] = tailParts[len(tailParts)-1-i]
+				}
+				tail = filepath.Join(rev...)
+			}
+			out = append(out, ancestorWithTail{dir: cur, tail: tail, info: st})
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		base := filepath.Base(cur)
+		if base != "" && base != "." && base != string(filepath.Separator) {
+			tailParts = append(tailParts, base)
+		}
+		cur = parent
+	}
+	return out
+}
+
+func toggleOneASCIIAlpha(name string) (string, bool) {
+	b := []byte(name)
+	for i, ch := range b {
+		if ch >= 'a' && ch <= 'z' {
+			b[i] = ch - ('a' - 'A')
+			return string(b), true
+		}
+		if ch >= 'A' && ch <= 'Z' {
+			b[i] = ch + ('a' - 'A')
+			return string(b), true
+		}
+	}
+	return "", false
+}
+
+func volumeIsCaseInsensitive(dir string) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	cur := filepath.Clean(dir)
+	if entries, err := os.ReadDir(cur); err == nil {
+		for _, entry := range entries {
+			if toggled, ok := toggleOneASCIIAlpha(entry.Name()); ok {
+				info1, err1 := os.Stat(filepath.Join(cur, entry.Name()))
+				if err1 != nil {
+					continue
+				}
+				info2, err2 := os.Stat(filepath.Join(cur, toggled))
+				return err2 == nil && os.SameFile(info1, info2)
+			}
+		}
+	}
+	for {
+		if st, err := os.Stat(cur); err == nil {
+			if toggled, ok := toggleOneASCIIAlpha(filepath.Base(cur)); ok {
+				parent := filepath.Dir(cur)
+				if parent != cur {
+					st2, err2 := os.Stat(filepath.Join(parent, toggled))
+					return err2 == nil && os.SameFile(st, st2)
+				}
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return runtime.GOOS == "darwin"
+}
+
+func pathsAliasOrOverlap(installedDir, candidateDir string) bool {
+	if sameOrInsideDir(installedDir, candidateDir) || sameOrInsideDir(candidateDir, installedDir) {
+		return true
+	}
+	if instInfo, err := os.Stat(installedDir); err == nil && anyAncestorSameFile(instInfo, candidateDir) {
+		return true
+	}
+	if candInfo, err := os.Stat(candidateDir); err == nil && anyAncestorSameFile(candInfo, installedDir) {
+		return true
+	}
+	instAncs := existingAncestorsWithTails(installedDir)
+	candAncs := existingAncestorsWithTails(candidateDir)
+	for _, ia := range instAncs {
+		for _, ca := range candAncs {
+			if !os.SameFile(ia.info, ca.info) {
+				continue
+			}
+			if ia.tail == "" || ca.tail == "" {
+				return true
+			}
+			if volumeIsCaseInsensitive(ia.dir) {
+				a := filepath.Join(string(filepath.Separator), strings.ToLower(ia.tail))
+				b := filepath.Join(string(filepath.Separator), strings.ToLower(ca.tail))
+				return relContainsDir(a, b) || relContainsDir(b, a)
+			}
+			return false
+		}
+	}
+	return false
+}
+
+func pathWithinCanonicalRoot(canonicalRoot, canonicalTarget string) bool {
+	if sameOrInsideDir(canonicalRoot, canonicalTarget) {
+		return true
+	}
+	if rootInfo, err := os.Stat(canonicalRoot); err == nil && anyAncestorSameFile(rootInfo, canonicalTarget) {
+		return true
+	}
+	rootAncs := existingAncestorsWithTails(canonicalRoot)
+	candAncs := existingAncestorsWithTails(canonicalTarget)
+	for _, ra := range rootAncs {
+		for _, ca := range candAncs {
+			if !os.SameFile(ra.info, ca.info) {
+				continue
+			}
+			if ra.tail == "" {
+				return true
+			}
+			if ca.tail == "" {
+				continue
+			}
+			if volumeIsCaseInsensitive(ra.dir) {
+				a := filepath.Join(string(filepath.Separator), strings.ToLower(ra.tail))
+				b := filepath.Join(string(filepath.Separator), strings.ToLower(ca.tail))
+				return relContainsDir(a, b)
+			}
+			return false
+		}
+	}
+	return false
+}
+
+// ValidatePathWithinRoot ensures target resolves cleanly inside root (after
+// evaluating symlinks and Windows junctions) and returns the canonical target.
+func ValidatePathWithinRoot(target, root string) (string, error) {
+	target = strings.TrimSpace(target)
+	root = strings.TrimSpace(root)
+	if target == "" || !filepath.IsAbs(target) {
+		return "", fmt.Errorf("target path must be non-empty and absolute: %q", target)
+	}
+	if root == "" || !filepath.IsAbs(root) {
+		return "", fmt.Errorf("root path must be non-empty and absolute: %q", root)
+	}
+	canonicalRoot, err := ResolveCanonicalPath(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve root directory: %w", err)
+	}
+	canonicalTarget, err := ResolveCanonicalPath(target)
+	if err != nil {
+		return "", fmt.Errorf("resolve target path: %w", err)
+	}
+	if !pathWithinCanonicalRoot(canonicalRoot, canonicalTarget) {
+		return "", fmt.Errorf("target path %q escapes root %q", canonicalTarget, canonicalRoot)
+	}
+	return canonicalTarget, nil
+}
+
+func protectedRepoAndUpstreamRoots() []string {
+	var roots []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		roots = append(roots, p)
+	}
+	for _, envKey := range []string{"WHALEISLE_ELECTRON_SOURCE", "WHALEISLE_CURRENT_ELECTRON_SOURCE"} {
+		add(os.Getenv(envKey))
+	}
+	addFromStart := func(startDir string) {
+		if strings.TrimSpace(startDir) == "" {
+			return
+		}
+		cur := filepath.Clean(startDir)
+		for {
+			_, gitErr := os.Stat(filepath.Join(cur, ".git"))
+			_, modErr := os.Stat(filepath.Join(cur, "go.mod"))
+			if gitErr == nil || modErr == nil {
+				add(cur)
+				add(filepath.Join(filepath.Dir(cur), "Deepseek-Harness-Desktop"))
+				if strings.EqualFold(filepath.Base(filepath.Dir(cur)), "wt") {
+					add(filepath.Join(filepath.Dir(filepath.Dir(cur)), "Deepseek-Harness-Desktop"))
+				}
+				break
+			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		addFromStart(wd)
+	}
+	if _, srcFile, _, ok := runtime.Caller(0); ok {
+		addFromStart(filepath.Dir(srcFile))
+	}
+	return roots
+}
+
+var (
+	authoritativeUserConfigDirFn = osAuthoritativeUserConfigDir
+	authoritativeUserHomeDirFn   = osAuthoritativeUserHomeDir
+)
+
+// ValidateIsolatedUserDataDir rejects empty, relative, installed-data-overlapping,
+// or repository/upstream-overlapping paths.
 func ValidateIsolatedUserDataDir(data, userConfigBase string) (string, error) {
 	data = strings.TrimSpace(data)
 	if data == "" || !filepath.IsAbs(data) {
@@ -58,14 +315,94 @@ func ValidateIsolatedUserDataDir(data, userConfigBase string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve isolated %s directory: %w", paths.EnvUserData, err)
 	}
-	installedDir, err := ResolveCanonicalPath(paths.DefaultUserDataDirUnder(userConfigBase))
-	if err != nil {
-		return "", fmt.Errorf("resolve installed data directory: %w", err)
+
+	var rawProtected []string
+	if strings.TrimSpace(userConfigBase) != "" {
+		rawProtected = append(rawProtected, paths.DefaultUserDataDirUnder(userConfigBase))
+		recorded, err := paths.RecordedDataDirsUnder(userConfigBase)
+		if err != nil {
+			return "", fmt.Errorf("read data location record under config base: %w", err)
+		}
+		rawProtected = append(rawProtected, recorded...)
 	}
-	if strings.EqualFold(canonicalData, installedDir) {
-		return "", fmt.Errorf("WHALEISLE_ISOLATED cannot use the installed application's data directory")
+
+	sysBase, sysErr := authoritativeUserConfigDirFn()
+	if sysErr != nil {
+		return "", fmt.Errorf("resolve authoritative user config directory: %w", sysErr)
+	}
+	if strings.TrimSpace(sysBase) == "" {
+		return "", fmt.Errorf("resolve authoritative user config directory: empty path")
+	}
+	rawProtected = append(rawProtected, paths.DefaultUserDataDirUnder(sysBase))
+	sysRecorded, recErr := paths.RecordedDataDirsUnder(sysBase)
+	if recErr != nil {
+		return "", fmt.Errorf("read authoritative data location record: %w", recErr)
+	}
+	rawProtected = append(rawProtected, sysRecorded...)
+
+	for _, rawDir := range rawProtected {
+		protDir, resolveErr := ResolveCanonicalPath(rawDir)
+		if resolveErr != nil {
+			protDir = filepath.Clean(rawDir)
+		}
+		if pathsAliasOrOverlap(protDir, canonicalData) {
+			return "", fmt.Errorf("WHALEISLE_ISOLATED cannot alias or overlap the installed application's data directory")
+		}
+	}
+	for _, rawRoot := range protectedRepoAndUpstreamRoots() {
+		protDir, resolveErr := ResolveCanonicalPath(rawRoot)
+		if resolveErr != nil {
+			protDir = filepath.Clean(rawRoot)
+		}
+		if pathsAliasOrOverlap(protDir, canonicalData) {
+			return "", fmt.Errorf("isolated path %q overlaps protected tree %q", canonicalData, protDir)
+		}
 	}
 	return canonicalData, nil
+}
+
+// ValidateIsolatedOwnedPath validates an auxiliary isolated directory (such as a QA
+// workspace or output directory) against installed profile dirs, filesystem/home
+// roots, config bases, and protected repo/upstream trees.
+func ValidateIsolatedOwnedPath(target, userConfigBase string) (string, error) {
+	canonicalTarget, err := ValidateIsolatedUserDataDir(target, userConfigBase)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Dir(canonicalTarget) == canonicalTarget {
+		return "", fmt.Errorf("isolated path cannot be a filesystem root: %q", canonicalTarget)
+	}
+	sysBase, sysErr := authoritativeUserConfigDirFn()
+	if sysErr != nil {
+		return "", fmt.Errorf("resolve authoritative user config directory: %w", sysErr)
+	}
+	if strings.TrimSpace(sysBase) == "" {
+		return "", fmt.Errorf("resolve authoritative user config directory: empty path")
+	}
+	sysHome, homeErr := authoritativeUserHomeDirFn()
+	if homeErr != nil {
+		return "", fmt.Errorf("resolve authoritative user home directory: %w", homeErr)
+	}
+	if strings.TrimSpace(sysHome) == "" {
+		return "", fmt.Errorf("resolve authoritative user home directory: empty path")
+	}
+	nonAncestors := []string{sysBase, sysHome}
+	if strings.TrimSpace(userConfigBase) != "" {
+		nonAncestors = append(nonAncestors, userConfigBase)
+		if homeDir, err := os.UserHomeDir(); err == nil && strings.TrimSpace(homeDir) != "" {
+			nonAncestors = append(nonAncestors, homeDir)
+		}
+	}
+	for _, rawProtected := range nonAncestors {
+		protDir, resolveErr := ResolveCanonicalPath(rawProtected)
+		if resolveErr != nil {
+			protDir = filepath.Clean(rawProtected)
+		}
+		if pathWithinCanonicalRoot(canonicalTarget, protDir) {
+			return "", fmt.Errorf("isolated path %q cannot equal or contain protected directory %q", canonicalTarget, protDir)
+		}
+	}
+	return canonicalTarget, nil
 }
 
 // ResolveCanonicalPath evaluates symlinks and NTFS junctions across existing

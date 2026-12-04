@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/sys/windows"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/app/updater"
 	"whaleisle/internal/config"
 	desktopwebview "whaleisle/internal/desktop/webview"
@@ -168,6 +169,45 @@ func runNativeA2Desktop(output string) error {
 	if !isolatedDesktopHidden() || !filepath.IsAbs(data) || !filepath.IsAbs(vendor) || !filepath.IsAbs(workspace) || !filepath.IsAbs(output) || os.Getenv("LOCALAPPDATA") != data {
 		return errors.New("A2 requires hidden isolation, absolute owned data/workspace/vendor/output and LOCALAPPDATA=data")
 	}
+	userConfigBase, cfgErr := os.UserConfigDir()
+	if cfgErr != nil {
+		return cfgErr
+	}
+	canonicalData, valErr := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if valErr != nil {
+		return valErr
+	}
+	data = canonicalData
+	if err := os.Setenv(paths.EnvUserData, data); err != nil {
+		return err
+	}
+	if err := os.Setenv("LOCALAPPDATA", data); err != nil {
+		return err
+	}
+	workspace, valErr = launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+	if valErr != nil {
+		return valErr
+	}
+	outDir, valErr := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(output), userConfigBase)
+	if valErr != nil {
+		return valErr
+	}
+	output, valErr = launcherctl.ValidatePathWithinRoot(output, outDir)
+	if valErr != nil {
+		return valErr
+	}
+	nativeCaptureOut, valErr := launcherctl.ValidatePathWithinRoot(output+".native.png", outDir)
+	if valErr != nil {
+		return valErr
+	}
+	panelCaptureOut, valErr := launcherctl.ValidatePathWithinRoot(output+".panel.png", outDir)
+	if valErr != nil {
+		return valErr
+	}
+	welcomePath, valErr := launcherctl.ValidatePathWithinRoot(filepath.Join(data, "welcome-shown"), data)
+	if valErr != nil {
+		return valErr
+	}
 	entries, err := os.ReadDir(data)
 	if err != nil {
 		return fmt.Errorf("A2 cannot inspect caller-owned profile %q: %w", data, err)
@@ -182,7 +222,7 @@ func runNativeA2Desktop(output string) error {
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(output), 0700); err != nil {
+	if err := os.MkdirAll(outDir, 0700); err != nil {
 		return err
 	}
 	cfg, err := config.Open(data)
@@ -202,7 +242,9 @@ func runNativeA2Desktop(output string) error {
 	}); err != nil {
 		return err
 	}
-	_ = os.WriteFile(filepath.Join(data, "welcome-shown"), nil, 0600)
+	if err = os.WriteFile(welcomePath, nil, 0600); err != nil {
+		return err
+	}
 	if err = os.Setenv(updater.EnvDisableAutoUpdate, "1"); err != nil {
 		return err
 	}
@@ -298,7 +340,7 @@ func runNativeA2Desktop(output string) error {
 		if png, e := win.CapturePage(); e != nil {
 			finish(e)
 			return
-		} else if e = os.WriteFile(output+".native.png", png, 0600); e != nil {
+		} else if e = os.WriteFile(nativeCaptureOut, png, 0600); e != nil {
 			finish(e)
 			return
 		}
@@ -506,11 +548,11 @@ func runNativeA2Desktop(output string) error {
 			if png, e := child.CapturePage(); e != nil {
 				finish(e)
 				return
-			} else if e = os.WriteFile(output+".panel.png", png, 0600); e != nil {
+			} else if e = os.WriteFile(panelCaptureOut, png, 0600); e != nil {
 				finish(e)
 				return
 			}
-			record["panelCapture"] = output + ".panel.png"
+			record["panelCapture"] = panelCaptureOut
 			started := time.Now()
 			if e = call(func() error { return driver.Click(i18n.T(i18n.KeyWebViewBack)) }); e != nil {
 				finish(e)

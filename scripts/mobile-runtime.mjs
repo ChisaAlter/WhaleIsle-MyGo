@@ -1,11 +1,13 @@
 ﻿// Build/staging utilities only. Never import the daemon or create a device identity.
 import fs from 'node:fs';
+import os from 'node:os';
 import {prepare as prepareOfflineWindows} from './offline-windows-runtime.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import {spawnSync} from 'node:child_process';
+import {Worker} from 'node:worker_threads';
 import {inventoryGraph, verifyGraph, safeChild, inside} from './session-runtime-graph.mjs';
 
 export const shellFiles = [
@@ -33,19 +35,77 @@ const nodeRelative = platform => platform === 'win32' ? 'node.exe' : 'bin/node';
 const installedHostVersions = {'installed-rc2': '0.2.1-rc.2', 'installed-rc4': '0.2.1-rc.4', 'installed-0.2.2-rc.2': '0.2.2-rc.2', 'installed-0.2.2-rc.5': '0.2.2-rc.5'};
 const platformRequired = platform => required.map(f => f === 'node/node.exe' ? `node/${nodeRelative(platform)}` : f);
 function supportedPlatform(platform) { if (!['win32','linux','darwin'].includes(platform)) throw new Error(`Unsupported mobile build platform: ${platform}`); }
+const repoRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const WORK_OWNERSHIP_MARKER = '.whaleisle-mobile-runtime-work.json';
+const STAGE_TX_OWNER = 'whaleisle-mobile-stage';
+const STAGE_CANDIDATE_MARKER = '.whaleisle-stage-candidate.json';
+function getUpstreamProtectedRoots() {
+  const roots = [
+    path.join(repoRootDir, 'reference', 'electron'),
+    path.join(repoRootDir, 'runtime', 'vendor', 'deepseek-harness'),
+    path.resolve(repoRootDir, '..', 'Deepseek-Harness-Desktop'),
+  ];
+  if (process.platform === 'win32') {
+    roots.push('C:\\AI\\Deepseek-Harness-Desktop');
+  }
+  if (path.basename(path.dirname(repoRootDir)).toLowerCase() === 'wt') {
+    roots.push(path.resolve(repoRootDir, '..', '..', 'Deepseek-Harness-Desktop'));
+  }
+  for (const envKey of ['WHALEISLE_ELECTRON_SOURCE', 'WHALEISLE_CURRENT_ELECTRON_SOURCE']) {
+    const val = process.env[envKey];
+    if (typeof val === 'string' && val.trim()) roots.push(val.trim());
+  }
+  return roots;
+}
+function getWorkProtectedRoots() {
+  return [
+    ...getUpstreamProtectedRoots(),
+    path.join(repoRootDir, 'runtime', 'vendor', 'dshd-remote'),
+    path.join(repoRootDir, 'runtime', 'vendor', 'dshd-remote.staging'),
+  ];
+}
 function stripWinExtendedPrefix(p) {
   if (process.platform !== 'win32') return p;
-  if (/^\\\\\?\\UNC\\/i.test(p)) return '\\\\' + p.slice(8);
-  if (p.startsWith('\\\\?\\')) return p.slice(4);
+  if (/^\\\\\?\\UNC\\[^\\]+\\[^\\]+/i.test(p)) return '\\\\' + p.slice(8);
+  if (/^\\\\\?\\[A-Za-z]:\\/.test(p)) return p.slice(4);
+  if (/^(?:\\\\\?\\|\\\\\.\\|\\\?\?\\)/i.test(p)) {
+    throw new Error(`Refusing unresolved Windows namespace path: ${p}`);
+  }
   return p;
 }
-function realOrAncestor(target) {
-  const abs = stripWinExtendedPrefix(path.resolve(stripWinExtendedPrefix(target)));
+function normalizeSafePath(rawPath, label) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    throw new Error(`${label} must be specified`);
+  }
+  if (rawPath.includes('\0')) {
+    throw new Error(`Invalid null byte in ${label}`);
+  }
+  let candidate = rawPath;
+  if (process.platform === 'win32') {
+    const winForm = rawPath.replace(/\//g, '\\');
+    if (/^(?:\\\?\?\\|\\\\\.\\)/i.test(winForm)) {
+      throw new Error(`Refusing unsupported Windows device namespace for ${label}: ${rawPath}`);
+    }
+    if (winForm.startsWith('\\\\?\\')) {
+      if (/^\\\\\?\\UNC\\[^\\]+\\[^\\]+/i.test(winForm)) {
+        candidate = '\\\\' + winForm.slice(8);
+      } else if (/^\\\\\?\\[A-Za-z]:\\/.test(winForm)) {
+        candidate = winForm.slice(4);
+      } else {
+        throw new Error(`Refusing unsupported Windows extended namespace for ${label}: ${rawPath}`);
+      }
+    } else if (/^[A-Za-z]:(?:$|[^\\])/.test(winForm)) {
+      throw new Error(`Refusing drive-relative Windows path for ${label}: ${rawPath}`);
+    }
+  }
+  return stripWinExtendedPrefix(path.resolve(candidate));
+}
+function realOrAncestor(resolvedAbs) {
   const tail = [];
-  let cur = abs;
+  let cur = resolvedAbs;
   while (!fs.existsSync(cur)) {
     const parent = path.dirname(cur);
-    if (parent === cur) return abs;
+    if (parent === cur) return resolvedAbs;
     tail.unshift(path.basename(cur));
     cur = parent;
   }
@@ -59,193 +119,1588 @@ function sameOrInsidePath(root, target) {
   const rel = path.relative(a, b);
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep));
 }
-function assertDisjointWorkRoot(source, work) {
-  if (!work || !String(work).trim()) throw new Error('Work directory must be specified');
-  if (!source || !String(source).trim()) throw new Error('Source directory must be specified');
-  const resolvedSource = stripWinExtendedPrefix(path.resolve(stripWinExtendedPrefix(source)));
-  const resolvedWork = stripWinExtendedPrefix(path.resolve(stripWinExtendedPrefix(work)));
-  if (resolvedWork === stripWinExtendedPrefix(path.parse(resolvedWork).root)) throw new Error('Refusing filesystem root as work directory');
+function assertDisjointWorkRoot(source, work, workLabel = 'Work directory') {
+  const lowerLabel = workLabel.toLowerCase();
+  const resolvedSource = normalizeSafePath(source, 'Source directory');
+  const resolvedWork = normalizeSafePath(work, workLabel);
   const st = fs.lstatSync(resolvedWork, {throwIfNoEntry: false});
-  if (st && st.isSymbolicLink()) throw new Error(`Refusing symbolic-link or junction work directory: ${work}`);
-  const srcStat = fs.statSync(resolvedSource, {throwIfNoEntry: false, bigint: true});
-  const workStat = fs.statSync(resolvedWork, {throwIfNoEntry: false, bigint: true});
-  if (srcStat && workStat && srcStat.ino !== 0n && srcStat.dev === workStat.dev && srcStat.ino === workStat.ino) {
-    throw new Error(`Work directory must be disjoint from source tree: ${work}`);
-  }
+  if (st && st.isSymbolicLink()) throw new Error(`Refusing symbolic-link or junction ${lowerLabel}: ${work}`);
   const sourceReal = realOrAncestor(resolvedSource);
   const workReal = realOrAncestor(resolvedWork);
-  if (sameOrInsidePath(sourceReal, workReal) || sameOrInsidePath(workReal, sourceReal)) {
-    throw new Error(`Work directory must be disjoint from source tree: ${work}`);
+  if (workReal === stripWinExtendedPrefix(path.parse(workReal).root)) throw new Error(`Refusing filesystem root as ${lowerLabel}`);
+  const realSt = fs.lstatSync(workReal, {throwIfNoEntry: false});
+  if (realSt && realSt.isSymbolicLink()) throw new Error(`Refusing symbolic-link or junction ${lowerLabel}: ${work}`);
+  const srcStat = fs.statSync(sourceReal, {throwIfNoEntry: false, bigint: true});
+  const workStat = fs.statSync(workReal, {throwIfNoEntry: false, bigint: true});
+  if (srcStat && workStat && srcStat.ino !== 0n && srcStat.dev === workStat.dev && srcStat.ino === workStat.ino) {
+    throw new Error(`${workLabel} must be disjoint from source tree: ${work}`);
   }
+  if (sameOrInsidePath(sourceReal, workReal) || sameOrInsidePath(workReal, sourceReal)) {
+    throw new Error(`${workLabel} must be disjoint from source tree: ${work}`);
+  }
+  return workReal;
 }
 const sha = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 function assertFiles(root, files) {
-  for (const f of files) if (!fs.statSync(path.join(root, f), {throwIfNoEntry:false})?.isFile())
-    throw new Error(`Mobile runtime resource missing: ${f}`);
-}
-function copy(from, to, filter) {
-  fs.mkdirSync(path.dirname(to), {recursive:true});
-  fs.cpSync(from, to, {recursive:true, verbatimSymlinks:true, filter});
-  // Keep dependency topology without expanding pnpm's graph into duplicate trees.
-  // Relocate absolute npm workspace junctions; relative links stay relative.
-  function relocate(source, target) {
-    const st=fs.lstatSync(target);
-    if(st.isSymbolicLink()) {
-      const link=fs.readlinkSync(target);
-      if(path.isAbsolute(link)) {
-        const relative=path.relative(path.resolve(from),path.resolve(link));
-        if(relative.startsWith('..'+path.sep) || relative==='..' || path.isAbsolute(relative)) throw new Error(`External dependency link cannot be staged: ${source}`);
-        const resolved=path.resolve(to,relative);
-        fs.unlinkSync(target);
-        fs.symlinkSync(path.relative(path.dirname(target),resolved),target,process.platform==='win32' && fs.statSync(source).isDirectory()?'junction':undefined);
-      }
-    } else if(st.isDirectory()) for(const name of fs.readdirSync(target)) relocate(path.join(source,name),path.join(target,name));
+  const rootReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(root)));
+  for (const f of files) {
+    const target = safeChild(rootReal, f);
+    if (!fs.statSync(target, {throwIfNoEntry: false})?.isFile()) {
+      throw new Error(`Mobile runtime resource missing: ${f}`);
+    }
+    if (!sameOrInsidePath(rootReal, realOrAncestor(target))) {
+      throw new Error(`Mobile runtime resource escapes source tree: ${f}`);
+    }
   }
-  relocate(from,to);
+}
+function assertNoSymlinkEscapeInAncestors(rootReal, targetPath) {
+  const bound = stripWinExtendedPrefix(path.resolve(rootReal));
+  const target = stripWinExtendedPrefix(path.resolve(targetPath));
+  if (!sameOrInsidePath(bound, target)) {
+    throw new Error(`Target escapes root boundary (${bound}): ${targetPath}`);
+  }
+  const boundSt = fs.lstatSync(bound, {throwIfNoEntry: false});
+  if (boundSt && boundSt.isSymbolicLink()) {
+    throw new Error(`Refusing symbolic-link or junction root: ${bound}`);
+  }
+  const rel = path.relative(bound, target);
+  if (!rel) return;
+  let cur = bound;
+  for (const seg of rel.split(path.sep)) {
+    if (!seg || seg === '.') continue;
+    cur = path.join(cur, seg);
+    const st = fs.lstatSync(cur, {throwIfNoEntry: false});
+    if (!st) break;
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing symbolic-link ancestor along target path: ${cur}`);
+    }
+  }
+}
+function isHexSHA256(value) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
+}
+function sameResolvedPath(a, b) {
+  return process.platform === 'win32'
+    ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+    : path.resolve(a) === path.resolve(b);
+}
+const OS_HANDLE_LOCK_WORKER = `
+const net = require('node:net');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { workerData, parentPort } = require('node:worker_threads');
+
+const ctrl = new Int32Array(workerData.sab);
+const errBytes = new Uint8Array(workerData.errSab);
+
+function notifyWithError(err) {
+  const encoded = Buffer.from(String(err && err.message ? err.message : err), 'utf8');
+  const len = Math.min(encoded.length, errBytes.length);
+  errBytes.set(encoded.subarray(0, len), 0);
+  Atomics.store(ctrl, 3, len);
+  Atomics.store(ctrl, 0, 3);
+  Atomics.notify(ctrl, 0);
+}
+
+try {
+  const deadline = Date.now() + workerData.timeoutMs;
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    const listenSpec = { path: workerData.ipcPath, exclusive: true };
+    const tryListen = () => {
+      const server = net.createServer();
+      server.once('error', (err) => {
+        if (err && (err.code === 'EADDRINUSE' || err.code === 'EACCES')) {
+          if (Date.now() >= deadline) {
+            Atomics.store(ctrl, 0, 2);
+            Atomics.notify(ctrl, 0);
+            process.exit(0);
+          }
+          setTimeout(tryListen, 15);
+          return;
+        }
+        notifyWithError(err);
+        process.exit(0);
+      });
+      server.listen(listenSpec, () => {
+        Atomics.store(ctrl, 0, 1);
+        Atomics.notify(ctrl, 0);
+        parentPort.once('message', () => {
+          server.close(() => {
+            Atomics.store(ctrl, 2, 1);
+            Atomics.notify(ctrl, 2);
+            process.exit(0);
+          });
+        });
+      });
+    };
+    tryListen();
+  } else {
+    fs.mkdirSync(path.dirname(workerData.lockPath), { recursive: true });
+    const tryFlock = () => {
+      const pyScript = 'import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_CREAT|os.O_RDWR,0o644);\\ntry:\\n fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)\\nexcept BlockingIOError:\\n sys.exit(42)\\nsys.stdout.write("OK\\\\n"); sys.stdout.flush(); sys.stdin.read()';
+      const perlScript = 'use Fcntl qw(:flock); open(my $fh, "+>>", $ARGV[0]) or die $!; flock($fh, LOCK_EX|LOCK_NB) or exit 42; $|=1; print "OK\\n"; local $/; <STDIN>;';
+      const tryLang = (cmd, args, onMissing) => {
+        const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+        let out = '';
+        let errOut = '';
+        let settled = false;
+        child.once('error', (err) => {
+          if (settled) return;
+          settled = true;
+          if (err && err.code === 'ENOENT' && onMissing) return onMissing();
+          notifyWithError(err);
+          process.exit(0);
+        });
+        child.stdout.on('data', (chunk) => {
+          out += chunk.toString('utf8');
+          if (!settled && out.includes('OK')) {
+            settled = true;
+            Atomics.store(ctrl, 0, 1);
+            Atomics.notify(ctrl, 0);
+            parentPort.once('message', () => {
+              try { child.stdin.end(); } catch {}
+              child.once('exit', () => {
+                Atomics.store(ctrl, 2, 1);
+                Atomics.notify(ctrl, 2);
+                process.exit(0);
+              });
+            });
+          }
+        });
+        child.stderr.on('data', (chunk) => { errOut += chunk.toString('utf8'); });
+        child.once('exit', (code) => {
+          if (settled) return;
+          settled = true;
+          if (code === 42) {
+            if (Date.now() >= deadline) {
+              Atomics.store(ctrl, 0, 2);
+              Atomics.notify(ctrl, 0);
+              process.exit(0);
+            }
+            setTimeout(tryFlock, 15);
+            return;
+          }
+          notifyWithError(new Error(errOut.trim() || ('flock helper exited with code ' + code)));
+          process.exit(0);
+        });
+      };
+      tryLang('perl', ['-e', perlScript, workerData.lockPath], () => {
+        tryLang('python3', ['-c', pyScript, workerData.lockPath], null);
+      });
+    };
+    tryFlock();
+  }
+} catch (err) {
+  notifyWithError(err);
+  process.exit(0);
+}
+`;
+
+export function withOSHandleLock(lockPath, label, timeoutMs, fn) {
+  const resolved = realOrAncestor(normalizeSafePath(lockPath, label));
+  const canonKey = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  const hash = crypto.createHash('sha256').update(canonKey).digest('hex').slice(0, 32);
+  const ipcPath = process.platform === 'win32'
+    ? `\\\\.\\pipe\\whaleisle-mlock-${hash}`
+    : `\0whaleisle-mlock-${hash}`;
+  const sab = new SharedArrayBuffer(16);
+  const errSab = new SharedArrayBuffer(1024);
+  const ctrl = new Int32Array(sab);
+  const errBytes = new Uint8Array(errSab);
+  const worker = new Worker(OS_HANDLE_LOCK_WORKER, {
+    eval: true,
+    execArgv: [],
+    workerData: { sab, errSab, ipcPath, lockPath: resolved, timeoutMs: Math.max(0, Number(timeoutMs) || 0) },
+  });
+  let workerErr = '';
+  worker.on('error', (e) => {
+    workerErr = e?.message || String(e);
+  });
+  try {
+    const waitResult = Atomics.wait(ctrl, 0, 0, Math.max((Number(timeoutMs) || 0) + 10000, 10000));
+    const status = Atomics.load(ctrl, 0);
+    if (status === 2) {
+      throw new Error(`${label} lock already held: ${lockPath}`);
+    }
+    if (status !== 1) {
+      const len = Atomics.load(ctrl, 3);
+      const detail = len > 0
+        ? Buffer.from(errBytes.subarray(0, len)).toString('utf8')
+        : (workerErr || `wait=${waitResult}`);
+      throw new Error(`${label} lock failed: ${detail}`);
+    }
+    return fn();
+  } finally {
+    if (Atomics.load(ctrl, 0) === 1) {
+      worker.postMessage('release');
+      Atomics.wait(ctrl, 2, 0, 5000);
+    }
+    worker.terminate();
+  }
+}
+function normalizeWorkLockRoot(work) {
+  const resolved = normalizeSafePath(work, 'Work directory');
+  const st = fs.lstatSync(resolved, {throwIfNoEntry: false});
+  if (st && st.isSymbolicLink()) {
+    throw new Error(`Refusing symbolic-link or junction work directory: ${work}`);
+  }
+  const realWork = realOrAncestor(resolved);
+  if (realWork === stripWinExtendedPrefix(path.parse(realWork).root)) {
+    throw new Error('Refusing filesystem root as work directory');
+  }
+  const realSt = fs.lstatSync(realWork, {throwIfNoEntry: false});
+  if (realSt && realSt.isSymbolicLink()) {
+    throw new Error(`Refusing symbolic-link or junction work directory: ${work}`);
+  }
+  return realWork;
+}
+function isProcessAlive(pid) {
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+function resolveOwnerPid(rawOwnerPid, fallbackPid) {
+  const pid = rawOwnerPid === undefined || rawOwnerPid === null || rawOwnerPid === ''
+    ? fallbackPid
+    : Number(rawOwnerPid);
+  if (!Number.isInteger(pid) || pid <= 0 || !isProcessAlive(pid)) {
+    throw new Error(`Work lock owner PID is invalid or not alive: ${rawOwnerPid ?? fallbackPid}`);
+  }
+  return pid;
+}
+function getWorkLeaseRegistryDir() {
+  const override = process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR;
+  const regDir = (typeof override === 'string' && override.trim())
+    ? normalizeSafePath(override, 'Work lease registry directory')
+    : stripWinExtendedPrefix(path.resolve(os.tmpdir(), 'whaleisle-mobile-work-leases'));
+  const st = fs.lstatSync(regDir, {throwIfNoEntry: false});
+  if (st && st.isSymbolicLink()) {
+    throw new Error(`Refusing symbolic-link or junction Work lease registry directory: ${regDir}`);
+  }
+  for (const protectedRoot of getWorkProtectedRoots()) {
+    if (protectedRoot && String(protectedRoot).trim()) {
+      const protPath = realOrAncestor(normalizeSafePath(String(protectedRoot), 'Protected directory'));
+      assertDisjointWorkRoot(protPath, regDir, 'Work lease registry directory');
+    }
+  }
+  return regDir;
+}
+function withRegistryLock(fn) {
+  const regDir = getWorkLeaseRegistryDir();
+  fs.mkdirSync(regDir, {recursive: true});
+  return withOSHandleLock(path.join(regDir, 'registry.lock'), 'Work lease registry', 5000, () => fn(regDir));
+}
+function readWorkLeases(regDir) {
+  const leasesFile = path.join(regDir, 'leases.json');
+  const st = fs.lstatSync(leasesFile, {throwIfNoEntry: false});
+  if (!st || !st.isFile() || st.isSymbolicLink()) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(leasesFile, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+function writeWorkLeases(regDir, entries) {
+  const leasesFile = path.join(regDir, 'leases.json');
+  const tmpFile = path.join(regDir, `leases.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`);
+  fs.writeFileSync(tmpFile, JSON.stringify(entries, null, 2) + '\n');
+  fs.renameSync(tmpFile, leasesFile);
+}
+function readLockMetadata(lockPath) {
+  const st = fs.lstatSync(lockPath, {throwIfNoEntry: false});
+  if (!st) return {exists: false, data: null};
+  if (!st.isFile() || st.isSymbolicLink()) return {exists: true, data: null};
+  try {
+    return {exists: true, data: JSON.parse(fs.readFileSync(lockPath, 'utf8'))};
+  } catch {
+    return {exists: true, data: null};
+  }
+}
+function hasMatchingWorkLeaseUnsafe(workPath, token) {
+  if (typeof token !== 'string' || !token.trim()) return false;
+  const {data} = readLockMetadata(`${workPath}.lock`);
+  if (
+    !data ||
+    data.owner !== 'whaleisle-mobile-work' ||
+    data.token !== token ||
+    typeof data.work !== 'string' ||
+    !sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath) ||
+    !isProcessAlive(data.pid)
+  ) {
+    return false;
+  }
+  const regDir = getWorkLeaseRegistryDir();
+  const entries = readWorkLeases(regDir);
+  return entries.some((entry) =>
+    entry &&
+    entry.token === token &&
+    typeof entry.work === 'string' &&
+    sameResolvedPath(entry.work, workPath) &&
+    isProcessAlive(entry.ownerPid)
+  );
+}
+function hasMatchingWorkLease(workPath, token) {
+  if (typeof token !== 'string' || !token.trim()) return false;
+  return withRegistryLock(() => hasMatchingWorkLeaseUnsafe(workPath, token));
+}
+function resolveDefaultSourceModelPath(sourcePath) {
+  const rawDefaultModel = path.join(sourcePath, sourceAssets[0]);
+  assertNoSymlinkEscapeInAncestors(sourcePath, rawDefaultModel);
+  const resolvedModel = realOrAncestor(rawDefaultModel);
+  if (!sameOrInsidePath(sourcePath, resolvedModel)) {
+    throw new Error(`Mobile runtime default resource escapes source tree: ${sourceAssets[0]}`);
+  }
+  return resolvedModel;
+}
+function validateWorkDisjointness(workInput, options = {}) {
+  const {source = '', modelFile = '', extraProtected = []} = options;
+  let sourcePath = '';
+  if (typeof source === 'string' && source.trim()) {
+    sourcePath = realOrAncestor(normalizeSafePath(source, 'Source directory'));
+    assertDisjointWorkRoot(sourcePath, workInput);
+  }
+  const workPath = normalizeWorkLockRoot(workInput);
+  if (typeof modelFile === 'string' && modelFile.trim()) {
+    const modelPath = realOrAncestor(normalizeSafePath(modelFile, 'Model file'));
+    assertDisjointWorkRoot(modelPath, workPath);
+  } else if (sourcePath) {
+    const rawDefaultModel = path.join(sourcePath, sourceAssets[0]);
+    if (fs.lstatSync(rawDefaultModel, {throwIfNoEntry: false})) {
+      const modelPath = resolveDefaultSourceModelPath(sourcePath);
+      assertDisjointWorkRoot(modelPath, workPath);
+    }
+  }
+  for (const protectedRoot of [...getWorkProtectedRoots(), ...(extraProtected || [])]) {
+    if (protectedRoot && String(protectedRoot).trim()) {
+      const protPath = realOrAncestor(normalizeSafePath(String(protectedRoot), 'Protected directory'));
+      assertDisjointWorkRoot(protPath, workPath);
+    }
+  }
+  return workPath;
+}
+export function acquireWorkLock(work, token, options = {}) {
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error('Work lock token must be specified');
+  }
+  const workPath = validateWorkDisjointness(work, options);
+  const ownerPid = resolveOwnerPid(options.ownerPid, process.pid);
+  const createdAt = Date.now();
+  return withRegistryLock((regDir) => {
+    const existingEntries = readWorkLeases(regDir);
+    const liveEntries = [];
+    for (const entry of existingEntries) {
+      if (!entry || typeof entry.work !== 'string' || typeof entry.token !== 'string') continue;
+      if (isProcessAlive(entry.ownerPid)) {
+        liveEntries.push(entry);
+        continue;
+      }
+      const staleLockPath = `${entry.work}.lock`;
+      const {data: staleData} = readLockMetadata(staleLockPath);
+      if (
+        staleData &&
+        staleData.owner === 'whaleisle-mobile-work' &&
+        staleData.token === entry.token &&
+        typeof staleData.work === 'string' &&
+        sameResolvedPath(staleData.work, entry.work)
+      ) {
+        fs.rmSync(staleLockPath, {force: true});
+      }
+    }
+    writeWorkLeases(regDir, liveEntries);
+
+    for (const entry of liveEntries) {
+      if (sameResolvedPath(entry.work, workPath)) {
+        throw new Error(`Work directory lock already held: ${workPath}.lock`);
+      }
+      if (sameOrInsidePath(entry.work, workPath) || sameOrInsidePath(workPath, entry.work)) {
+        throw new Error(`Work directory ${workPath} overlaps active build lease: ${entry.work} (pid ${entry.ownerPid})`);
+      }
+    }
+
+    const fsRoot = stripWinExtendedPrefix(path.parse(workPath).root);
+    let cur = path.dirname(workPath);
+    while (cur && !sameResolvedPath(cur, fsRoot)) {
+      const ancLockPath = `${cur}.lock`;
+      const {exists: ancExists, data: ancData} = readLockMetadata(ancLockPath);
+      if (ancExists) {
+        if (ancData && ancData.owner === 'whaleisle-mobile-work' && typeof ancData.pid === 'number' && !isProcessAlive(ancData.pid)) {
+          fs.rmSync(ancLockPath, {force: true});
+        } else {
+          throw new Error(`Work directory ${workPath} overlaps existing ancestor lock: ${ancLockPath}`);
+        }
+      }
+      const next = path.dirname(cur);
+      if (next === cur) break;
+      cur = next;
+    }
+
+    const lockPath = `${workPath}.lock`;
+    const lockAcquirePath = `${lockPath}.acquire`;
+    const lockParent = path.dirname(lockPath);
+    fs.mkdirSync(lockParent, {recursive: true});
+
+    withOSHandleLock(lockAcquirePath, 'Work directory lock', 5000, () => {
+      const {exists: selfExists, data: selfData} = readLockMetadata(lockPath);
+      if (selfExists && selfData && selfData.owner === 'whaleisle-mobile-work' && typeof selfData.pid === 'number' && !isProcessAlive(selfData.pid)) {
+        fs.rmSync(lockPath, {force: true});
+      } else if (selfExists) {
+        throw new Error(`Work directory lock already held: ${lockPath}`);
+      }
+
+      const tmpPrefix = `${path.basename(lockPath)}.tmp.`;
+      if (fs.existsSync(lockParent)) {
+        for (const entry of fs.readdirSync(lockParent, {withFileTypes: true})) {
+          if (!entry.name.startsWith(tmpPrefix) || entry.isSymbolicLink() || !entry.isFile()) continue;
+          const rest = entry.name.slice(tmpPrefix.length);
+          const dot = rest.indexOf('.');
+          if (dot <= 0) continue;
+          const pidNum = Number(rest.slice(0, dot));
+          if (Number.isInteger(pidNum) && pidNum > 0 && !isProcessAlive(pidNum)) {
+            fs.rmSync(path.join(lockParent, entry.name), {force: true});
+          }
+        }
+      }
+
+      const tmpLockPath = `${lockPath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+      const payload = JSON.stringify({
+        owner: 'whaleisle-mobile-work',
+        token,
+        pid: ownerPid,
+        work: workPath,
+        createdAt,
+      }) + '\n';
+      let lockFd;
+      let published = false;
+      try {
+        lockFd = fs.openSync(tmpLockPath, 'wx');
+        fs.writeFileSync(lockFd, payload);
+        fs.closeSync(lockFd);
+        lockFd = undefined;
+        try {
+          fs.linkSync(tmpLockPath, lockPath);
+        } catch (linkErr) {
+          if (linkErr && linkErr.code === 'EEXIST') {
+            throw new Error(`Work directory lock already held: ${lockPath}`);
+          }
+          if (linkErr && ['EPERM', 'EXDEV', 'ENOTSUP'].includes(linkErr.code)) {
+            let exclusiveFd;
+            try {
+              exclusiveFd = fs.openSync(lockPath, 'wx');
+              fs.writeFileSync(exclusiveFd, payload);
+            } catch (wxErr) {
+              if (wxErr && wxErr.code === 'EEXIST') {
+                throw new Error(`Work directory lock already held: ${lockPath}`);
+              }
+              throw wxErr;
+            } finally {
+              if (exclusiveFd !== undefined) {
+                try {
+                  fs.closeSync(exclusiveFd);
+                } catch {}
+              }
+            }
+          } else {
+            throw linkErr;
+          }
+        }
+        published = true;
+        writeWorkLeases(regDir, [...liveEntries, {token, work: workPath, ownerPid, createdAt}]);
+      } catch (err) {
+        if (lockFd !== undefined) {
+          try {
+            fs.closeSync(lockFd);
+          } catch {}
+        }
+        if (published) {
+          fs.rmSync(lockPath, {force: true});
+        }
+        throw err;
+      } finally {
+        fs.rmSync(tmpLockPath, {force: true});
+      }
+    });
+    return lockPath;
+  });
+}
+export function releaseWorkLock(work, token) {
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error('Work lock token must be specified');
+  }
+  const workPath = normalizeWorkLockRoot(work);
+  const lockPath = `${workPath}.lock`;
+  withRegistryLock((regDir) => {
+    const acquireAction = () => {
+      const {data} = readLockMetadata(lockPath);
+      if (
+        data &&
+        data.owner === 'whaleisle-mobile-work' &&
+        data.token === token &&
+        typeof data.work === 'string' &&
+        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
+      ) {
+        fs.rmSync(lockPath, {force: true});
+      }
+      const entries = readWorkLeases(regDir);
+      const remaining = entries.filter((entry) => !(
+        entry &&
+        entry.token === token &&
+        typeof entry.work === 'string' &&
+        sameResolvedPath(entry.work, workPath)
+      ));
+      if (remaining.length !== entries.length) {
+        writeWorkLeases(regDir, remaining);
+      }
+    };
+    if (fs.existsSync(path.dirname(lockPath))) {
+      withOSHandleLock(`${lockPath}.acquire`, 'Work directory lock', 5000, acquireAction);
+    } else {
+      acquireAction();
+    }
+  });
+}
+function withWorkLease(workPath, fn, lockOptions = {}) {
+  const envToken = process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN || '';
+  if (hasMatchingWorkLease(workPath, envToken)) {
+    return fn();
+  }
+  const token = crypto.randomBytes(16).toString('hex');
+  acquireWorkLock(workPath, token, {...lockOptions, ownerPid: process.pid});
+  try {
+    return fn();
+  } finally {
+    releaseWorkLock(workPath, token);
+  }
+}
+function isOwnedRegularFileWithSHA(rootReal, relPath, expectedHex) {
+  if (typeof relPath !== 'string' || !relPath || path.isAbsolute(relPath) || relPath.split(/[\\/]/).includes('..')) {
+    return false;
+  }
+  if (!isHexSHA256(expectedHex)) return false;
+  const candidate = safeChild(rootReal, relPath);
+  assertNoSymlinkEscapeInAncestors(rootReal, candidate);
+  const st = fs.lstatSync(candidate, {throwIfNoEntry: false});
+  if (!st || !st.isFile() || st.isSymbolicLink()) return false;
+  return sha(candidate).toLowerCase() === expectedHex.toLowerCase();
+}
+function assertOwnedOrFreshWorkDir(workPath) {
+  const st = fs.lstatSync(workPath, {throwIfNoEntry: false});
+  if (!st) return;
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Refusing non-directory work root: ${workPath}`);
+  }
+  const entries = fs.readdirSync(workPath);
+  if (entries.length === 0) return;
+  const workReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(workPath)));
+  const markerPath = path.join(workReal, WORK_OWNERSHIP_MARKER);
+  const markerSt = fs.lstatSync(markerPath, {throwIfNoEntry: false});
+  if (markerSt && markerSt.isFile() && !markerSt.isSymbolicLink()) {
+    try {
+      const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+      if (marker && marker.owner === 'whaleisle-mobile-runtime' && marker.format === 1) return;
+    } catch {}
+  }
+  const provPath = path.join(workReal, 'source-provenance.json');
+  const provSt = fs.lstatSync(provPath, {throwIfNoEntry: false});
+  if (provSt && provSt.isFile() && !provSt.isSymbolicLink()) {
+    try {
+      const prov = JSON.parse(fs.readFileSync(provPath, 'utf8'));
+      if (
+        prov &&
+        Array.isArray(prov.assets) &&
+        prov.assets.length > 0 &&
+        isOwnedRegularFileWithSHA(workReal, 'vendor/chisacode-remote/package-lock.json', prov.lockSHA256) &&
+        isOwnedRegularFileWithSHA(workReal, 'src/main/dshd-remote.js', prov.managerSHA256) &&
+        prov.assets.every((asset) => isOwnedRegularFileWithSHA(workReal, asset?.stagedPath, asset?.sha256))
+      ) {
+        return;
+      }
+    } catch {}
+  }
+  throw new Error(`Refusing to delete existing unowned non-empty work directory: ${workPath}`);
+}
+function verifyDestOwnershipIdentity(destReal, manifest, build) {
+  if (!build || typeof build !== 'object') {
+    throw new Error('Missing mobile node-build metadata');
+  }
+  supportedPlatform(build.platform);
+  if (typeof build.arch !== 'string' || !build.arch.trim() || !isHexSHA256(build.nodeSHA256)) {
+    throw new Error('Invalid mobile Node build identity');
+  }
+  if (!manifest || typeof manifest !== 'object' || ![1, 2, 3].includes(manifest.format) || !manifest.files || typeof manifest.files !== 'object') {
+    throw new Error('Invalid mobile staging manifest');
+  }
+  if ((manifest.format === 2 || manifest.format === 3) && (manifest.platform !== build.platform || manifest.arch !== build.arch)) {
+    throw new Error('Mobile staging platform mismatch');
+  }
+  if (!fs.statSync(safeChild(destReal, shellFiles[0]), {throwIfNoEntry: false})?.isFile()) {
+    throw new Error(`Mobile runtime resource missing: ${shellFiles[0]}`);
+  }
+  if (!isOwnedRegularFileWithSHA(destReal, shellFiles[0], manifest.files[shellFiles[0]])) {
+    throw new Error(`Mobile runtime identity file tampered: ${shellFiles[0]}`);
+  }
+  if (manifest.format === 3) {
+    if (
+      !Object.hasOwn(installedHostVersions, manifest.profile) ||
+      !['node', 'electron'].includes(build.runtime) ||
+      manifest.harnessPeer?.path !== '../deepseek-harness' ||
+      typeof manifest.nodePath !== 'string'
+    ) {
+      throw new Error('Mobile Node build provenance mismatch');
+    }
+    if (!fs.statSync(safeChild(destReal, manifest.nodePath), {throwIfNoEntry: false})?.isFile()) {
+      throw new Error(`Mobile runtime resource missing: ${manifest.nodePath}`);
+    }
+    if (
+      typeof manifest.files[manifest.nodePath] !== 'string' ||
+      manifest.files[manifest.nodePath].toLowerCase() !== build.nodeSHA256.toLowerCase() ||
+      !isOwnedRegularFileWithSHA(destReal, manifest.nodePath, build.nodeSHA256)
+    ) {
+      throw new Error('Mobile Node build provenance mismatch');
+    }
+    return;
+  }
+  if (!fs.statSync(safeChild(destReal, 'node-build.json'), {throwIfNoEntry: false})?.isFile()) {
+    throw new Error('Mobile runtime resource missing: node-build.json');
+  }
+  const nodeRel = `node/${nodeRelative(build.platform)}`;
+  if (!fs.statSync(safeChild(destReal, nodeRel), {throwIfNoEntry: false})?.isFile()) {
+    throw new Error(`Mobile runtime resource missing: ${nodeRel}`);
+  }
+  if (
+    !isOwnedRegularFileWithSHA(destReal, 'node-build.json', manifest.files['node-build.json']) ||
+    typeof manifest.files[nodeRel] !== 'string' ||
+    manifest.files[nodeRel].toLowerCase() !== build.nodeSHA256.toLowerCase() ||
+    !isOwnedRegularFileWithSHA(destReal, nodeRel, build.nodeSHA256)
+  ) {
+    throw new Error('Mobile Node build provenance mismatch');
+  }
+}
+function assertOwnedOrFreshDestDir(destPath) {
+  const st = fs.lstatSync(destPath, {throwIfNoEntry: false});
+  if (!st) return;
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Refusing symbolic-link or non-directory destination directory: ${destPath}`);
+  }
+  const entries = fs.readdirSync(destPath);
+  if (entries.length === 0) return;
+  const destReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(destPath)));
+  const manifestPath = path.join(destReal, 'staging-manifest.json');
+  const buildPath = path.join(destReal, 'node-build.json');
+  const mSt = fs.lstatSync(manifestPath, {throwIfNoEntry: false});
+  const bSt = fs.lstatSync(buildPath, {throwIfNoEntry: false});
+  if (mSt && mSt.isFile() && !mSt.isSymbolicLink() && bSt && bSt.isFile() && !bSt.isSymbolicLink()) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const build = JSON.parse(fs.readFileSync(buildPath, 'utf8'));
+      verifyDestOwnershipIdentity(destReal, manifest, build);
+      return;
+    } catch {}
+  }
+  throw new Error(`Refusing to replace existing unowned non-empty destination directory: ${destPath}`);
+}
+function validateSourceSymlinks(from, to, workRoot, filter, sourceBoundRoot = from) {
+  const srcBoundReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(sourceBoundRoot)));
+  const srcRoot = stripWinExtendedPrefix(path.resolve(from));
+  assertNoSymlinkEscapeInAncestors(srcBoundReal, srcRoot);
+  const realSrcRoot = realOrAncestor(srcRoot);
+  if (!sameOrInsidePath(srcBoundReal, realSrcRoot)) {
+    throw new Error(`Resolved source subtree escapes verified source root (${srcBoundReal}): ${from}`);
+  }
+  const dstRoot = stripWinExtendedPrefix(path.resolve(to));
+  const workReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(workRoot)));
+  assertNoSymlinkEscapeInAncestors(workReal, dstRoot);
+  const walk = (srcCur, dstCur) => {
+    if (filter && !filter(srcCur)) return;
+    const st = fs.lstatSync(srcCur);
+    if (st.isSymbolicLink()) {
+      const link = fs.readlinkSync(srcCur);
+      const lexicalTarget = path.isAbsolute(link)
+        ? stripWinExtendedPrefix(path.resolve(link))
+        : stripWinExtendedPrefix(path.resolve(path.dirname(srcCur), link));
+      if (!sameOrInsidePath(srcRoot, lexicalTarget) && !(path.isAbsolute(link) && sameOrInsidePath(realSrcRoot, lexicalTarget))) {
+        throw new Error(`Source dependency link escapes target subtree (${from}): ${srcCur} -> ${link}`);
+      }
+      const realTarget = realOrAncestor(lexicalTarget);
+      if (!sameOrInsidePath(realSrcRoot, realTarget) || !sameOrInsidePath(srcBoundReal, realTarget)) {
+        throw new Error(`Resolved dependency link escapes target subtree (${from}): ${srcCur} -> ${link}`);
+      }
+      assertNoSymlinkEscapeInAncestors(workReal, path.dirname(dstCur));
+      return;
+    }
+    if (st.isDirectory()) {
+      for (const name of fs.readdirSync(srcCur)) {
+        walk(path.join(srcCur, name), path.join(dstCur, name));
+      }
+    }
+  };
+  walk(srcRoot, dstRoot);
+}
+function copy(from, to, filter, workRoot = to, sourceBoundRoot = from) {
+  const fromAbs = stripWinExtendedPrefix(path.resolve(from));
+  const fromReal = realOrAncestor(fromAbs);
+  const toAbs = stripWinExtendedPrefix(path.resolve(to));
+  const rootAbs = realOrAncestor(stripWinExtendedPrefix(path.resolve(workRoot)));
+  assertNoSymlinkEscapeInAncestors(rootAbs, toAbs);
+  validateSourceSymlinks(fromAbs, toAbs, rootAbs, filter, sourceBoundRoot);
+  fs.mkdirSync(path.dirname(toAbs), {recursive:true});
+  const toReal = realOrAncestor(toAbs);
+
+  // Copy explicitly rather than calling Node's filtered fs.cpSync: on Windows,
+  // Node's filtered fallback calls symlinkSync on directory junctions without
+  // 'junction' and fails with EPERM, while also keeping link targets bounded.
+  function copyTree(srcCur, dstCur) {
+    if (filter && !filter(srcCur)) return;
+    assertNoSymlinkEscapeInAncestors(rootAbs, path.dirname(dstCur));
+    const st = fs.lstatSync(srcCur);
+    if (st.isSymbolicLink()) {
+      const link = fs.readlinkSync(srcCur);
+      let isDirTarget = false;
+      try {
+        isDirTarget = fs.statSync(srcCur).isDirectory();
+      } catch {}
+      fs.mkdirSync(path.dirname(dstCur), {recursive: true});
+      if (path.isAbsolute(link)) {
+        const linkAbs = stripWinExtendedPrefix(path.resolve(link));
+        let relative = path.relative(fromAbs, linkAbs);
+        if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) {
+          const relFromReal = path.relative(fromReal, linkAbs);
+          if (!relFromReal.startsWith('..' + path.sep) && relFromReal !== '..' && !path.isAbsolute(relFromReal)) {
+            relative = relFromReal;
+          } else {
+            throw new Error(`External dependency link cannot be staged: ${srcCur}`);
+          }
+        }
+        const resolved = stripWinExtendedPrefix(path.resolve(toAbs, relative));
+        if (!sameOrInsidePath(toReal, realOrAncestor(resolved))) {
+          throw new Error(`Relocated dependency link escapes staged subtree: ${srcCur} -> ${link}`);
+        }
+        assertNoSymlinkEscapeInAncestors(toReal, path.dirname(resolved));
+        if (process.platform === 'win32' && isDirTarget) {
+          fs.symlinkSync(resolved, dstCur, 'junction');
+        } else {
+          fs.symlinkSync(path.relative(path.dirname(dstCur), resolved), dstCur, isDirTarget ? 'dir' : undefined);
+        }
+      } else {
+        const resolved = stripWinExtendedPrefix(path.resolve(path.dirname(dstCur), link));
+        if (!sameOrInsidePath(toReal, realOrAncestor(resolved))) {
+          throw new Error(`Relative dependency link escapes staged subtree: ${srcCur} -> ${link}`);
+        }
+        assertNoSymlinkEscapeInAncestors(toReal, path.dirname(resolved));
+        if (process.platform === 'win32' && isDirTarget) {
+          try {
+            fs.symlinkSync(link, dstCur, 'dir');
+          } catch {
+            fs.symlinkSync(resolved, dstCur, 'junction');
+          }
+        } else {
+          fs.symlinkSync(link, dstCur, isDirTarget ? 'dir' : undefined);
+        }
+      }
+      return;
+    }
+    if (st.isDirectory()) {
+      fs.mkdirSync(dstCur, {recursive: true});
+      for (const name of fs.readdirSync(srcCur)) {
+        copyTree(path.join(srcCur, name), path.join(dstCur, name));
+      }
+      return;
+    }
+    fs.mkdirSync(path.dirname(dstCur), {recursive: true});
+    fs.copyFileSync(srcCur, dstCur);
+    if (process.platform !== 'win32') {
+      fs.chmodSync(dstCur, st.mode & 0o777);
+    }
+  }
+  copyTree(fromAbs, toAbs);
 }
 export function prepare(source, work, modelFile = '', extraProtected = []) {
-  const model = modelFile || path.join(source, sourceAssets[0]);
-  assertDisjointWorkRoot(source, work);
-  if (modelFile) assertDisjointWorkRoot(model, work);
-  for (const protectedRoot of extraProtected) {
-    if (protectedRoot && String(protectedRoot).trim()) assertDisjointWorkRoot(protectedRoot, work);
+  const sourcePath = realOrAncestor(normalizeSafePath(source, 'Source directory'));
+  const workPath = assertDisjointWorkRoot(sourcePath, work);
+  const hasModelFile = typeof modelFile === 'string' && modelFile.trim() !== '';
+  const modelPath = hasModelFile
+    ? realOrAncestor(normalizeSafePath(modelFile, 'Model file'))
+    : resolveDefaultSourceModelPath(sourcePath);
+  assertDisjointWorkRoot(modelPath, workPath);
+  for (const protectedRoot of [...getWorkProtectedRoots(), ...extraProtected]) {
+    if (protectedRoot && String(protectedRoot).trim()) {
+      const protPath = realOrAncestor(normalizeSafePath(String(protectedRoot), 'Protected directory'));
+      assertDisjointWorkRoot(protPath, workPath);
+    }
   }
-  if (!fs.statSync(model, {throwIfNoEntry:false})?.isFile()) {
-    throw new Error(`Mobile runtime resource missing: ${sourceAssets[0]}. Supply the verified local model using -SileroVadFile or WHALEISLE_SILERO_VAD_FILE.`);
-  }
-  if (fs.statSync(model).size !== assetPin.bytes || sha(model) !== assetPin.sha256) {
-    throw new Error('Silero VAD model checksum mismatch; expected the pinned original asset. Source/work trees were not modified.');
-  }
-  assertFiles(source, [...shellFiles, 'mobile/web/index.html', 'scripts/bundle-chisacode-mobile-client.mjs',
-    'vendor/chisacode-remote/package.json', 'vendor/chisacode-remote/package-lock.json']);
-  // A fresh work tree prevents stale dist/native outputs from qualifying as a build.
-  fs.rmSync(work, {recursive:true, force:true});
-  for (const f of shellFiles) copy(path.join(source,f), path.join(work,f));
-  copy(path.join(source,'mobile/web'), path.join(work,'mobile/web'));
-  copy(path.join(source,'scripts/bundle-chisacode-mobile-client.mjs'), path.join(work,'scripts/bundle-chisacode-mobile-client.mjs'));
-  copy(path.join(source,'vendor/chisacode-remote'), path.join(work,'vendor/chisacode-remote'),
-    p => !['node_modules','.git','.tmp','dist'].includes(path.basename(p)));
-  copy(model, path.join(work, sourceAssets[0]));
-  const supplements = [];
-  const qrPath='vendor/chisacode-remote/packages/server/src/share/QRCode.ts';
-  if(!fs.existsSync(path.join(work,qrPath))) {
-    const anchor=path.join(work,'vendor/chisacode-remote/packages/server/src/server/pairing-qr.ts');
-    const original=fileURLToPath(new URL('./mobile-runtime-source/QRCode.ts',import.meta.url));
-    if(sha(anchor)!=='dccaf9a9b2d992cfe40e7e816aa6f3c27bf093e9b7bf8aca9fa1630eaa03737d' || sha(original)!=='fc57907f2bbd8797c8ed9f3cb8b2f7d2d413f4bc30e2e56b4e7869206603fcf0') throw new Error('Missing QRCode source does not match the pinned supported snapshot');
-    copy(original,path.join(work,qrPath));
-    supplements.push({path:qrPath,repository:'https://github.com/ChisaAlter/WhaleIsle',commit:'90465b67ec16765631d54c195af19d9ff3c3a770',sha256:sha(original),reason:'Missing original shared source; importing pairing-qr.ts matches the fixed source byte-for-byte.'});
-  }
-  const pkg = JSON.parse(fs.readFileSync(path.join(work,'vendor/chisacode-remote/package.json')));
-  fs.writeFileSync(path.join(work,'source-provenance.json'), JSON.stringify({
-    repository:pkg.repository, version:pkg.version, sourceSupplements:supplements,
-    lockSHA256:sha(path.join(work,'vendor/chisacode-remote/package-lock.json')),
-    managerSHA256:sha(path.join(work,'src/main/dshd-remote.js')),
-    assets: [{...assetPin, suppliedVia: modelFile ? 'explicit-local-file' : 'source-snapshot', stagedPath: sourceAssets[0]}],
-  },null,2));
+  return withWorkLease(workPath, () => {
+    assertOwnedOrFreshWorkDir(workPath);
+    if (!fs.statSync(modelPath, {throwIfNoEntry:false})?.isFile()) {
+      throw new Error(`Mobile runtime resource missing: ${sourceAssets[0]}. Supply the verified local model using -SileroVadFile or WHALEISLE_SILERO_VAD_FILE.`);
+    }
+    if (fs.statSync(modelPath).size !== assetPin.bytes || sha(modelPath) !== assetPin.sha256) {
+      throw new Error('Silero VAD model checksum mismatch; expected the pinned original asset. Source/work trees were not modified.');
+    }
+    assertFiles(sourcePath, [...shellFiles, 'mobile/web/index.html', 'scripts/bundle-chisacode-mobile-client.mjs',
+      'vendor/chisacode-remote/package.json', 'vendor/chisacode-remote/package-lock.json']);
+    // A fresh work tree prevents stale dist/native outputs from qualifying as a build.
+    fs.rmSync(workPath, {recursive:true, force:true});
+    fs.mkdirSync(workPath, {recursive:true});
+    fs.writeFileSync(path.join(workPath, WORK_OWNERSHIP_MARKER), JSON.stringify({
+      owner: 'whaleisle-mobile-runtime',
+      format: 1,
+      pid: process.pid,
+    }, null, 2));
+    for (const f of shellFiles) copy(path.join(sourcePath,f), path.join(workPath,f), undefined, workPath, sourcePath);
+    copy(path.join(sourcePath,'mobile/web'), path.join(workPath,'mobile/web'), undefined, workPath, sourcePath);
+    copy(path.join(sourcePath,'scripts/bundle-chisacode-mobile-client.mjs'), path.join(workPath,'scripts/bundle-chisacode-mobile-client.mjs'), undefined, workPath, sourcePath);
+    copy(path.join(sourcePath,'vendor/chisacode-remote'), path.join(workPath,'vendor/chisacode-remote'),
+      p => !['node_modules','.git','.tmp','dist'].includes(path.basename(p)), workPath, sourcePath);
+    copy(modelPath, path.join(workPath, sourceAssets[0]), undefined, workPath, modelPath);
+    const supplements = [];
+    const qrPath='vendor/chisacode-remote/packages/server/src/share/QRCode.ts';
+    const qrDest = path.join(workPath, qrPath);
+    assertNoSymlinkEscapeInAncestors(workPath, qrDest);
+    if(!fs.existsSync(qrDest)) {
+      const anchor=path.join(workPath,'vendor/chisacode-remote/packages/server/src/server/pairing-qr.ts');
+      assertNoSymlinkEscapeInAncestors(workPath, anchor);
+      const original=fileURLToPath(new URL('./mobile-runtime-source/QRCode.ts',import.meta.url));
+      if(sha(anchor)!=='dccaf9a9b2d992cfe40e7e816aa6f3c27bf093e9b7bf8aca9fa1630eaa03737d' || sha(original)!=='fc57907f2bbd8797c8ed9f3cb8b2f7d2d413f4bc30e2e56b4e7869206603fcf0') throw new Error('Missing QRCode source does not match the pinned supported snapshot');
+      copy(original, qrDest, undefined, workPath, original);
+      supplements.push({path:qrPath,repository:'https://github.com/ChisaAlter/WhaleIsle',commit:'90465b67ec16765631d54c195af19d9ff3c3a770',sha256:sha(original),reason:'Missing original shared source; importing pairing-qr.ts matches the fixed source byte-for-byte.'});
+    }
+    const provDest = path.join(workPath,'source-provenance.json');
+    assertNoSymlinkEscapeInAncestors(workPath, provDest);
+    const pkg = JSON.parse(fs.readFileSync(path.join(workPath,'vendor/chisacode-remote/package.json')));
+    fs.writeFileSync(provDest, JSON.stringify({
+      repository:pkg.repository, version:pkg.version, sourceSupplements:supplements,
+      lockSHA256:sha(path.join(workPath,'vendor/chisacode-remote/package-lock.json')),
+      managerSHA256:sha(path.join(workPath,'src/main/dshd-remote.js')),
+      assets: [{...assetPin, suppliedVia: hasModelFile ? 'explicit-local-file' : 'source-snapshot', stagedPath: sourceAssets[0]}],
+    },null,2));
+  });
 }
 // Use the official JS API: esbuild/bin/esbuild can become a native ELF/Mach-O
 // executable after install, so passing that entry to `node` is not portable.
 export function bundle(work) {
-  work=path.resolve(work);
-  const nm=path.join(work,'vendor/chisacode-remote/node_modules');
-  const require=createRequire(path.join(work,'vendor/chisacode-remote/package.json'));
-  require('esbuild').buildSync({entryPoints:[path.join(work,'mobile/web/chisacode/entry.mjs')],
-    outfile:path.join(work,'mobile/web/chisacode/daemon-client.bundle.js'),bundle:true,
-    format:'esm',platform:'browser',target:'es2022',sourcemap:true,nodePaths:[nm]});
+  const workPath = normalizeWorkLockRoot(work);
+  return withWorkLease(workPath, () => {
+    const nm=path.join(workPath,'vendor/chisacode-remote/node_modules');
+    const require=createRequire(path.join(workPath,'vendor/chisacode-remote/package.json'));
+    require('esbuild').buildSync({entryPoints:[path.join(workPath,'mobile/web/chisacode/entry.mjs')],
+      outfile:path.join(workPath,'mobile/web/chisacode/daemon-client.bundle.js'),bundle:true,
+      format:'esm',platform:'browser',target:'es2022',sourcemap:true,nodePaths:[nm]});
+  });
 }
 export function record(work) {
-  work=path.resolve(work);
-  const require=createRequire(path.join(work,'vendor/chisacode-remote/package.json'));
-  const Database=require('better-sqlite3');
-  const db=new Database(':memory:');
-  try {db.prepare('select 1').get();} finally {db.close();}
-  require('node-pty'); // Load the binding, never create a terminal/process.
-  fs.writeFileSync(path.join(work,'node-build.json'),JSON.stringify({platform:process.platform,
-    arch:process.arch,node:process.version,abi:process.versions.modules,nodeSHA256:sha(process.execPath)},null,2));
+  const workPath = normalizeWorkLockRoot(work);
+  return withWorkLease(workPath, () => {
+    const require=createRequire(path.join(workPath,'vendor/chisacode-remote/package.json'));
+    const Database=require('better-sqlite3');
+    const db=new Database(':memory:');
+    try {db.prepare('select 1').get();} finally {db.close();}
+    require('node-pty'); // Load the binding, never create a terminal/process.
+    fs.writeFileSync(path.join(workPath,'node-build.json'),JSON.stringify({platform:process.platform,
+      arch:process.arch,node:process.version,abi:process.versions.modules,nodeSHA256:sha(process.execPath)},null,2));
+  });
 }
-function composeHarnessScope(root) {
+export function composeHarnessScope(root, stageBoundRoot = root) {
+  const boundReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(stageBoundRoot)));
+  const rootReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(root)));
+  assertNoSymlinkEscapeInAncestors(boundReal, rootReal);
   const names=required.filter(f=>f.startsWith('vendor/deepseek-harness/node_modules/@deepseek-ai/')).map(f=>f.split('/')[4]);
   const packages=new Map();
   for(const category of fs.readdirSync(path.join(root,'packages'))) {
     const dir=path.join(root,'packages',category);
-    if(!fs.statSync(dir).isDirectory()) continue;
+    if(fs.lstatSync(dir).isSymbolicLink() || !fs.statSync(dir).isDirectory()) continue;
     for(const name of fs.readdirSync(dir)) {
       const packageDir=path.join(dir,name), manifest=path.join(packageDir,'package.json');
-      if(fs.statSync(manifest,{throwIfNoEntry:false})?.isFile()) packages.set(JSON.parse(fs.readFileSync(manifest)).name,packageDir);
+      if(!fs.lstatSync(packageDir).isSymbolicLink() && fs.statSync(manifest,{throwIfNoEntry:false})?.isFile()) packages.set(JSON.parse(fs.readFileSync(manifest)).name,packageDir);
     }
   }
   for(const name of names) {
     const link=path.join(root,'node_modules/@deepseek-ai',name);
-    if(fs.existsSync(path.join(link,'lib/index.js'))) continue;
+    assertNoSymlinkEscapeInAncestors(boundReal, path.dirname(link));
+    const entryPath = path.join(link, 'lib', 'index.js');
+    if(fs.existsSync(entryPath)) {
+      const realPkg = realOrAncestor(stripWinExtendedPrefix(path.resolve(link)));
+      const realEntry = realOrAncestor(stripWinExtendedPrefix(path.resolve(entryPath)));
+      if (!sameOrInsidePath(rootReal, realPkg) || !sameOrInsidePath(rootReal, realEntry) || !sameOrInsidePath(boundReal, realEntry)) {
+        throw new Error(`Resolved Harness package escapes target subtree (${root}): ${link}`);
+      }
+      const entryStat = fs.statSync(realEntry, {throwIfNoEntry: false});
+      if (!entryStat || !entryStat.isFile()) {
+        throw new Error(`Harness package entry is not a regular file: ${entryPath}`);
+      }
+      continue;
+    }
     const source=packages.get('@deepseek-ai/'+name);
     if(!source) throw new Error(`Built Harness package missing: ${name}`);
+    assertNoSymlinkEscapeInAncestors(rootReal, source);
     assertFiles(source,['lib/index.js']);
     if(fs.lstatSync(link,{throwIfNoEntry:false})) throw new Error(`Incomplete existing Harness package link: ${name}`);
     fs.mkdirSync(path.dirname(link),{recursive:true});
+    assertNoSymlinkEscapeInAncestors(boundReal, path.dirname(link));
     fs.symlinkSync(path.relative(path.dirname(link),source),link,process.platform==='win32'?'junction':undefined);
   }
 }
-export function stage(work, harness, nodeDir, destination) {
-  assertFiles(work, [...shellFiles,'mobile/web/index.html','mobile/web/chisacode/daemon-client.bundle.js','node-build.json']);
-  assertFiles(harness, ['apps/cli/lib/bin.js']);
-  const build = JSON.parse(fs.readFileSync(path.join(work,'node-build.json')));
-  supportedPlatform(build.platform);
-  const node=nodeRelative(build.platform);
-  assertFiles(nodeDir,[node]);
-  if (build.nodeSHA256 !== sha(path.join(nodeDir,node)))
-    throw new Error('Mobile runtime must use the exact same-platform Node executable used to build its native modules');
-  destination=path.resolve(destination);
-  const temp = `${destination}.staging`;
-  for (const inputRoot of [work, harness, nodeDir]) {
-    assertDisjointWorkRoot(inputRoot, destination);
-    assertDisjointWorkRoot(inputRoot, temp);
-  }
-  fs.rmSync(temp,{recursive:true,force:true});
+function writeStageTx(txPath, record) {
+  const tmpTx = `${txPath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  fs.writeFileSync(tmpTx, JSON.stringify(record, null, 2) + '\n');
+  fs.renameSync(tmpTx, txPath);
+}
+
+function writeStageCandidateMarker(dirPath, txId, destReal) {
+  const dirReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(dirPath)));
+  const markerPath = safeChild(dirReal, STAGE_CANDIDATE_MARKER);
+  assertNoSymlinkEscapeInAncestors(dirReal, markerPath);
+  const tmpMarkerPath = safeChild(dirReal, `${STAGE_CANDIDATE_MARKER}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`);
+  assertNoSymlinkEscapeInAncestors(dirReal, tmpMarkerPath);
+  const payload = JSON.stringify({
+    owner: STAGE_TX_OWNER,
+    format: 1,
+    txId,
+    dest: destReal,
+    pid: process.pid,
+    createdAt: Date.now(),
+  }, null, 2) + '\n';
+  let fd;
   try {
-    for (const f of shellFiles) copy(path.join(work,f),path.join(temp,f));
-    copy(path.join(work,'mobile/web'),path.join(temp,'mobile/web'));
-    // Preserve the lockfile workspace topology, dereferencing workspace junctions.
-    // Deliberately no production pruning: it can silently remove native optional deps.
-    copy(path.join(work,'vendor/chisacode-remote'),path.join(temp,'vendor/chisacode-remote'));
-    // CLI test profiles are not runtime inputs; one fixed-source fixture is an
-    // intentionally external snapshot link and must not escape the package.
-    const cliTests=path.resolve(harness,'apps/cli/tests');
-    copy(harness,path.join(temp,'vendor/deepseek-harness'),p=>path.resolve(p)!==cliTests);
-    composeHarnessScope(path.join(temp,'vendor/deepseek-harness'));
-    copy(nodeDir,path.join(temp,'node'));
-    for (const f of ['source-provenance.json','node-build.json']) copy(path.join(work,f),path.join(temp,f));
-    assertFiles(temp,platformRequired(build.platform));
-    const pty = path.join(temp,'vendor/chisacode-remote/node_modules/node-pty');
-    const ptyName=build.platform==='win32'?'conpty.node':'pty.node';
-    const nativePty=['build/Release','build/Debug',`prebuilds/${build.platform}-${build.arch}`].map(dir=>path.join(pty,dir,ptyName)).find(file=>fs.statSync(file,{throwIfNoEntry:false})?.isFile());
-    if (!nativePty) throw new Error(`Mobile runtime node-pty native output missing for ${build.platform}-${build.arch}`);
-    const files = {}, links = {};
-    function scan(dir) {
-      for(const e of fs.readdirSync(dir,{withFileTypes:true})) {
-        const p = path.join(dir,e.name);
-        const key=path.relative(temp,p).split(path.sep).join('/');
-        if(e.isSymbolicLink()) links[key]=fs.readlinkSync(p);
-        else if(e.isDirectory()) scan(p); else files[key] = sha(p);
+    fd = fs.openSync(tmpMarkerPath, 'wx');
+    fs.writeFileSync(fd, payload);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmpMarkerPath, markerPath);
+  } catch (err) {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    fs.rmSync(tmpMarkerPath, {force: true});
+    throw err;
+  }
+}
+
+function isDeadStageMarkerTmpEntry(entry) {
+  if (!entry || entry.isSymbolicLink() || !entry.isFile()) return false;
+  const prefix = `${STAGE_CANDIDATE_MARKER}.tmp.`;
+  if (!entry.name.startsWith(prefix)) return false;
+  const rest = entry.name.slice(prefix.length);
+  const dot = rest.indexOf('.');
+  if (dot <= 0) return false;
+  const pidNum = Number(rest.slice(0, dot));
+  const hex = rest.slice(dot + 1);
+  return Number.isInteger(pidNum) && pidNum > 0 && /^[0-9a-f]+$/i.test(hex) && !isProcessAlive(pidNum);
+}
+
+function isOwnedStageCandidateDir(dirPath, destReal, txId, {allowEmpty = false} = {}) {
+  const st = fs.lstatSync(dirPath, {throwIfNoEntry: false});
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return false;
+  const dirReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(dirPath)));
+  const markerPath = path.join(dirReal, STAGE_CANDIDATE_MARKER);
+  const mSt = fs.lstatSync(markerPath, {throwIfNoEntry: false});
+  if (mSt) {
+    if (!mSt.isFile() || mSt.isSymbolicLink()) return false;
+    try {
+      const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+      return Boolean(
+        marker &&
+        marker.owner === STAGE_TX_OWNER &&
+        marker.format === 1 &&
+        marker.txId === txId &&
+        typeof marker.dest === 'string' &&
+        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(marker.dest))), destReal)
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (!allowEmpty) return false;
+  const entries = fs.readdirSync(dirReal, {withFileTypes: true});
+  return entries.length === 0 || entries.every(isDeadStageMarkerTmpEntry);
+}
+
+function isOwnedStagedRuntimeDir(dirPath) {
+  const st = fs.lstatSync(dirPath, {throwIfNoEntry: false});
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return false;
+  const dirReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(dirPath)));
+  const manifestPath = path.join(dirReal, 'staging-manifest.json');
+  const buildPath = path.join(dirReal, 'node-build.json');
+  const mSt = fs.lstatSync(manifestPath, {throwIfNoEntry: false});
+  const bSt = fs.lstatSync(buildPath, {throwIfNoEntry: false});
+  if (!mSt || !mSt.isFile() || mSt.isSymbolicLink() || !bSt || !bSt.isFile() || bSt.isSymbolicLink()) {
+    return false;
+  }
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const build = JSON.parse(fs.readFileSync(buildPath, 'utf8'));
+    verifyDestOwnershipIdentity(dirReal, manifest, build);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveStrictSiblingDir(destReal, candidatePath, suffixMarker) {
+  if (candidatePath === undefined || candidatePath === null || candidatePath === '') return '';
+  if (typeof candidatePath !== 'string' || !candidatePath.trim()) {
+    throw new Error(`Invalid stage transaction sibling path for ${suffixMarker}`);
+  }
+  const parentReal = realOrAncestor(path.dirname(destReal));
+  const resolved = stripWinExtendedPrefix(path.resolve(candidatePath));
+  if (!sameResolvedPath(realOrAncestor(path.dirname(resolved)), parentReal)) {
+    throw new Error(`Stage transaction path escapes destination parent: ${candidatePath}`);
+  }
+  if (!path.basename(resolved).startsWith(`${path.basename(destReal)}${suffixMarker}`)) {
+    throw new Error(`Stage transaction path has unexpected prefix for ${suffixMarker}: ${candidatePath}`);
+  }
+  const st = fs.lstatSync(resolved, {throwIfNoEntry: false});
+  if (!st) return '';
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Refusing non-directory or link sibling in stage transaction: ${resolved}`);
+  }
+  return resolved;
+}
+
+function stripLinkPrefixAndResolve(rawLink, baseDir) {
+  let cleaned = rawLink;
+  if (process.platform === 'win32') {
+    if (/^\\\?\?\\UNC\\[^\\]+\\[^\\]+/i.test(cleaned)) cleaned = '\\\\' + cleaned.slice(8);
+    else if (/^\\\?\?\\[A-Za-z]:\\/.test(cleaned)) cleaned = cleaned.slice(4);
+  }
+  const resolved = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(baseDir, cleaned);
+  return stripWinExtendedPrefix(resolved);
+}
+
+function relativeInsidePath(root, target) {
+  if (!sameOrInsidePath(root, target)) return null;
+  let rel = path.relative(root, target);
+  if (process.platform === 'win32' && (rel.startsWith('..' + path.sep) || rel === '..' || path.isAbsolute(rel))) {
+    rel = path.relative(root.toLowerCase(), target.toLowerCase());
+  }
+  if (rel.startsWith('..' + path.sep) || rel === '..' || path.isAbsolute(rel)) return null;
+  return rel;
+}
+
+export function verifyBackupForDest(backupPath, destPath) {
+  const bSt = fs.lstatSync(backupPath, {throwIfNoEntry: false});
+  if (!bSt || bSt.isSymbolicLink() || !bSt.isDirectory()) {
+    throw new Error(`Backup path is not a regular directory: ${backupPath}`);
+  }
+  const backupReal = fs.realpathSync(backupPath);
+  const destReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(destPath)));
+  assertFiles(backupReal, ['node-build.json', 'staging-manifest.json']);
+  const build = JSON.parse(fs.readFileSync(path.join(backupReal, 'node-build.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(backupReal, 'staging-manifest.json'), 'utf8'));
+  verifyDestOwnershipIdentity(backupReal, manifest, build);
+  if (manifest.format === 3) {
+    return verifyInstalled(backupReal, manifest, build);
+  }
+  const requiredForBuild = platformRequired(build.platform);
+  for (const [f, hash] of Object.entries(manifest.files)) {
+    if (path.isAbsolute(f) || f.split('/').includes('..')) {
+      throw new Error('Unsafe mobile staging manifest path');
+    }
+    if (!isOwnedRegularFileWithSHA(backupReal, f, hash)) {
+      throw new Error(`Mobile backup changed after build: ${f}`);
+    }
+  }
+  const remappedLinks = [];
+  for (const [f, link] of Object.entries(manifest.links || {})) {
+    if (path.isAbsolute(f) || f.split('/').includes('..')) {
+      throw new Error('Unsafe mobile dependency path');
+    }
+    const p = safeChild(backupReal, f);
+    assertNoSymlinkEscapeInAncestors(backupReal, path.dirname(p));
+    const lst = fs.lstatSync(p, {throwIfNoEntry: false});
+    if (!lst || !lst.isSymbolicLink() || fs.readlinkSync(p) !== link) {
+      throw new Error(`Mobile dependency link changed: ${f}`);
+    }
+    const normLinkRel = f.split('\\').join('/');
+    if (path.isAbsolute(link) || /^\\\?\?\\/i.test(link)) {
+      const linkAbs = stripLinkPrefixAndResolve(link, path.dirname(p));
+      const relToDest = relativeInsidePath(destReal, linkAbs);
+      if (relToDest === null) {
+        throw new Error(`Mobile backup dependency escapes staged runtime (${destReal}): ${f} -> ${link}`);
+      }
+      const relToDestPosix = relToDest.split(path.sep).join('/');
+      const inBackupTarget = relToDestPosix ? safeChild(backupReal, relToDestPosix) : backupReal;
+      assertNoSymlinkEscapeInAncestors(backupReal, inBackupTarget);
+      if (!sameOrInsidePath(backupReal, realOrAncestor(inBackupTarget)) || !fs.statSync(inBackupTarget, {throwIfNoEntry: false})) {
+        throw new Error(`Mobile backup dependency target missing inside backup: ${f} -> ${relToDestPosix}`);
+      }
+      remappedLinks.push([normLinkRel, relToDestPosix]);
+    } else {
+      const targetAbs = stripLinkPrefixAndResolve(link, path.dirname(p));
+      if (!sameOrInsidePath(backupReal, realOrAncestor(targetAbs)) || !fs.statSync(p, {throwIfNoEntry: false})) {
+        throw new Error(`Mobile backup dependency escapes backup runtime: ${f}`);
+      }
+      const relInBackup = relativeInsidePath(backupReal, targetAbs);
+      if (relInBackup === null) {
+        throw new Error(`Mobile backup dependency escapes backup runtime: ${f}`);
+      }
+      remappedLinks.push([normLinkRel, relInBackup.split(path.sep).join('/')]);
+    }
+  }
+  for (const reqRel of [...requiredForBuild, 'node-build.json']) {
+    if (manifest.files[reqRel]) continue;
+    let covered = false;
+    for (const [linkRel, targetRel] of remappedLinks) {
+      if (!reqRel.startsWith(linkRel + '/')) continue;
+      const suffix = reqRel.slice(linkRel.length + 1);
+      const remapped = targetRel ? `${targetRel}/${suffix}` : suffix;
+      if (manifest.files[remapped] && isOwnedRegularFileWithSHA(backupReal, remapped, manifest.files[remapped])) {
+        covered = true;
+        break;
       }
     }
-    scan(temp);
-    fs.writeFileSync(path.join(temp,'staging-manifest.json'), JSON.stringify({format:2,platform:build.platform,arch:build.arch,files,links},null,2));
-    verify(temp);
-    fs.rmSync(destination,{recursive:true,force:true});
-    fs.renameSync(temp,destination);
-    // Windows directory junctions store absolute targets. Rebase those after
-    // the atomic directory move, then verify the final package again.
-    for(const [name,link] of Object.entries(links)) {
-      if(!path.isAbsolute(link)) continue;
-      const target=path.join(destination,path.relative(temp,link));
-      const item=path.join(destination,name);
-      fs.unlinkSync(item);
-      fs.symlinkSync(target,item,process.platform==='win32' && fs.statSync(target).isDirectory()?'junction':undefined);
-      links[name]=fs.readlinkSync(item);
+    if (!covered) {
+      throw new Error(`Untracked mobile resource: ${reqRel}`);
     }
-    fs.writeFileSync(path.join(destination,'staging-manifest.json'),JSON.stringify({format:2,platform:build.platform,arch:build.arch,files,links},null,2));
-    verify(destination);
-  } catch(e) { fs.rmSync(temp,{recursive:true,force:true}); throw e; }
+  }
+}
+
+function removeOrQuarantineDest(destPath) {
+  try {
+    fs.rmSync(destPath, {recursive: true, force: true});
+  } catch {}
+  if (fs.lstatSync(destPath, {throwIfNoEntry: false})) {
+    const failedDest = `${destPath}.failed.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+    fs.renameSync(destPath, failedDest);
+  }
+}
+
+function assertTxOwnership(tx, txPath, destReal) {
+  if (
+    !tx ||
+    typeof tx !== 'object' ||
+    tx.owner !== STAGE_TX_OWNER ||
+    tx.format !== 1 ||
+    typeof tx.txId !== 'string' ||
+    !/^[0-9a-f]{32}$/.test(tx.txId) ||
+    typeof tx.dest !== 'string' ||
+    !tx.dest.trim() ||
+    !sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(tx.dest))), destReal)
+  ) {
+    throw new Error(`Refusing unowned or mismatched stage transaction: ${txPath}`);
+  }
+}
+
+function recoverInterruptedStage(destPath, txPath) {
+  const destReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(destPath)));
+  const txStat = fs.lstatSync(txPath, {throwIfNoEntry: false});
+  if (txStat) {
+    if (txStat.isSymbolicLink() || !txStat.isFile()) {
+      throw new Error(`Refusing non-regular stage transaction file: ${txPath}`);
+    }
+    const tx = JSON.parse(fs.readFileSync(txPath, 'utf8'));
+    assertTxOwnership(tx, txPath, destReal);
+    const backupPath = resolveStrictSiblingDir(destReal, tx.backup, '.prev.');
+    const candPath = resolveStrictSiblingDir(destReal, tx.candidate, '.staging.');
+    const cleanupCandidate = ({allowEmpty = false} = {}) => {
+      if (!candPath) return;
+      if (!isOwnedStageCandidateDir(candPath, destReal, tx.txId, {allowEmpty})) {
+        throw new Error(`Refusing to delete unowned staging candidate directory: ${candPath}`);
+      }
+      fs.rmSync(candPath, {recursive: true, force: true});
+    };
+    const cleanupBackup = () => {
+      if (!backupPath) return;
+      if (!isOwnedStagedRuntimeDir(backupPath)) {
+        throw new Error(`Refusing to delete unowned backup directory: ${backupPath}`);
+      }
+      fs.rmSync(backupPath, {recursive: true, force: true});
+    };
+    const destStat = fs.lstatSync(destReal, {throwIfNoEntry: false});
+
+    if (tx.state === 'assembling') {
+      cleanupCandidate({allowEmpty: true});
+      fs.rmSync(txPath, {force: true});
+      return;
+    }
+
+    if (tx.state === 'committed') {
+      cleanupBackup();
+      cleanupCandidate();
+      fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
+      fs.rmSync(txPath, {force: true});
+      return;
+    }
+
+    if (tx.state === 'swapping' || tx.state === 'rollback-failed') {
+      if (!destStat && backupPath) {
+        verifyBackupForDest(backupPath, destReal);
+        fs.renameSync(backupPath, destReal);
+        verify(destReal);
+        cleanupCandidate();
+        fs.rmSync(txPath, {force: true});
+        return;
+      }
+      if (destStat && backupPath) {
+        let destValid = false;
+        if (tx.state === 'swapping' && !destStat.isSymbolicLink() && destStat.isDirectory()) {
+          try {
+            verify(destReal);
+            destValid = true;
+          } catch {}
+        }
+        if (destValid) {
+          cleanupBackup();
+          cleanupCandidate();
+          fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
+          fs.rmSync(txPath, {force: true});
+          return;
+        }
+        verifyBackupForDest(backupPath, destReal);
+        if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId) && !isOwnedStagedRuntimeDir(destReal)) {
+          throw new Error(`Refusing to remove unowned destination during stage recovery: ${destReal}`);
+        }
+        removeOrQuarantineDest(destReal);
+        fs.renameSync(backupPath, destReal);
+        verify(destReal);
+        cleanupCandidate();
+        fs.rmSync(txPath, {force: true});
+        return;
+      }
+      if (destStat && !backupPath) {
+        let destValid = false;
+        if (!destStat.isSymbolicLink() && destStat.isDirectory()) {
+          try {
+            verify(destReal);
+            destValid = true;
+          } catch {}
+        }
+        if (destValid) {
+          cleanupCandidate();
+          fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
+          fs.rmSync(txPath, {force: true});
+          return;
+        }
+        if (
+          tx.priorEmpty === true &&
+          !destStat.isSymbolicLink() &&
+          destStat.isDirectory() &&
+          fs.readdirSync(destReal).length === 0
+        ) {
+          cleanupCandidate();
+          fs.rmSync(txPath, {force: true});
+          return;
+        }
+        if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId)) {
+          throw new Error(`Refusing to delete unowned destination without backup: ${destReal}`);
+        }
+        removeOrQuarantineDest(destReal);
+        cleanupCandidate();
+        if (tx.priorEmpty === true) {
+          fs.mkdirSync(destReal, {recursive: true});
+        }
+        fs.rmSync(txPath, {force: true});
+        return;
+      }
+      cleanupCandidate();
+      if (tx.priorEmpty === true) {
+        fs.mkdirSync(destReal, {recursive: true});
+      }
+      fs.rmSync(txPath, {force: true});
+      return;
+    }
+    throw new Error(`Unsupported stage transaction state (${tx.state ?? 'unknown'}): ${txPath}`);
+  }
+
+  // Missing txPath & missing destPath: recover from a unique verified .prev sibling left by a pre-tx kill.
+  if (!fs.lstatSync(destReal, {throwIfNoEntry: false}) && fs.existsSync(path.dirname(destReal))) {
+    const parent = path.dirname(destReal);
+    const prevPrefix = `${path.basename(destReal)}.prev.`;
+    const prevCandidates = fs.readdirSync(parent, {withFileTypes: true})
+      .filter((e) => e.name.startsWith(prevPrefix) && !e.isSymbolicLink() && e.isDirectory())
+      .map((e) => path.join(parent, e.name));
+    if (prevCandidates.length === 1) {
+      let valid = false;
+      try {
+        verifyBackupForDest(prevCandidates[0], destReal);
+        valid = true;
+      } catch {}
+      if (valid) {
+        fs.renameSync(prevCandidates[0], destReal);
+        verify(destReal);
+      }
+    }
+  }
+}
+
+export function stage(work, harness, nodeDir, destination) {
+  const workPath = realOrAncestor(normalizeSafePath(work, 'Work directory'));
+  const harnessPath = realOrAncestor(normalizeSafePath(harness, 'Harness directory'));
+  const nodeDirPath = realOrAncestor(normalizeSafePath(nodeDir, 'Node directory'));
+  const destPath = assertDisjointWorkRoot(workPath, destination, 'Destination directory');
+  const legacyStagingPrefix = `${destPath}.staging`;
+  const temp = `${legacyStagingPrefix}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  const lockPath = `${destPath}.lock`;
+  const txPath = `${destPath}.stage-tx.json`;
+  for (const inputRoot of [workPath, harnessPath, nodeDirPath]) {
+    assertDisjointWorkRoot(inputRoot, destPath, 'Destination directory');
+    assertDisjointWorkRoot(inputRoot, legacyStagingPrefix, 'Staging directory');
+    assertDisjointWorkRoot(inputRoot, temp, 'Staging directory');
+  }
+  for (const protectedRoot of getUpstreamProtectedRoots()) {
+    if (protectedRoot && String(protectedRoot).trim()) {
+      const protPath = realOrAncestor(normalizeSafePath(String(protectedRoot), 'Protected directory'));
+      assertDisjointWorkRoot(protPath, destPath, 'Destination directory');
+      assertDisjointWorkRoot(protPath, legacyStagingPrefix, 'Staging directory');
+      assertDisjointWorkRoot(protPath, temp, 'Staging directory');
+    }
+  }
+  return withWorkLease(workPath, () => {
+    fs.mkdirSync(path.dirname(destPath), {recursive: true});
+    return withOSHandleLock(lockPath, 'Mobile runtime staging', 0, () => {
+      recoverInterruptedStage(destPath, txPath);
+      assertFiles(workPath, [...shellFiles,'mobile/web/index.html','mobile/web/chisacode/daemon-client.bundle.js','node-build.json']);
+      assertFiles(harnessPath, ['apps/cli/lib/bin.js']);
+      const build = JSON.parse(fs.readFileSync(path.join(workPath,'node-build.json')));
+      supportedPlatform(build.platform);
+      const node=nodeRelative(build.platform);
+      assertFiles(nodeDirPath,[node]);
+      if (build.nodeSHA256 !== sha(path.join(nodeDirPath,node)))
+        throw new Error('Mobile runtime must use the exact same-platform Node executable used to build its native modules');
+      const txId = crypto.randomBytes(16).toString('hex');
+      let backup = '';
+      let priorEmpty = false;
+      let movedToDest = false;
+      let committed = false;
+      let tempCreated = false;
+      let tempRemoved = false;
+      const cleanupTemp = () => {
+        if (tempCreated && !tempRemoved) {
+          fs.rmSync(temp, {recursive: true, force: true});
+          tempRemoved = true;
+        }
+      };
+
+      // Phase A: Register assembling candidate, then assemble and self-verify completely inside temp before touching destPath.
+      let buildManifest;
+      try {
+        writeStageTx(txPath, {
+          owner: STAGE_TX_OWNER,
+          format: 1,
+          txId,
+          state: 'assembling',
+          pid: process.pid,
+          dest: destPath,
+          backup: '',
+          candidate: temp,
+          updatedAt: Date.now(),
+        });
+        fs.mkdirSync(temp);
+        tempCreated = true;
+        const tempReal = realOrAncestor(temp);
+        writeStageCandidateMarker(tempReal, txId, destPath);
+        for (const f of shellFiles) copy(path.join(workPath,f), path.join(temp,f), undefined, tempReal, workPath);
+        copy(path.join(workPath,'mobile/web'), path.join(temp,'mobile/web'), undefined, tempReal, workPath);
+        // Preserve the lockfile workspace topology, dereferencing workspace junctions.
+        // Deliberately no production pruning: it can silently remove native optional deps.
+        copy(path.join(workPath,'vendor/chisacode-remote'), path.join(temp,'vendor/chisacode-remote'), undefined, tempReal, workPath);
+        // CLI test profiles are not runtime inputs; one fixed-source fixture is an
+        // intentionally external snapshot link and must not escape the package.
+        const cliTests=path.resolve(harnessPath,'apps/cli/tests');
+        const harnessDest = path.join(temp,'vendor/deepseek-harness');
+        copy(harnessPath, harnessDest, p=>path.resolve(p)!==cliTests, tempReal, harnessPath);
+        composeHarnessScope(harnessDest, tempReal);
+        copy(nodeDirPath, path.join(temp,'node'), undefined, tempReal, nodeDirPath);
+        for (const f of ['source-provenance.json','node-build.json']) copy(path.join(workPath,f), path.join(temp,f), undefined, tempReal, workPath);
+        assertFiles(temp,platformRequired(build.platform));
+        const pty = path.join(temp,'vendor/chisacode-remote/node_modules/node-pty');
+        const ptyName=build.platform==='win32'?'conpty.node':'pty.node';
+        const nativePty=['build/Release','build/Debug',`prebuilds/${build.platform}-${build.arch}`].map(dir=>path.join(pty,dir,ptyName)).find(file=>fs.statSync(file,{throwIfNoEntry:false})?.isFile());
+        if (!nativePty) throw new Error(`Mobile runtime node-pty native output missing for ${build.platform}-${build.arch}`);
+        const files = {}, links = {};
+        function scan(dir) {
+          for(const e of fs.readdirSync(dir,{withFileTypes:true})) {
+            if (dir === temp && e.name === STAGE_CANDIDATE_MARKER) continue;
+            const p = path.join(dir,e.name);
+            const key=path.relative(temp,p).split(path.sep).join('/');
+            if(e.isSymbolicLink()) links[key]=fs.readlinkSync(p);
+            else if(e.isDirectory()) scan(p); else files[key] = sha(p);
+          }
+        }
+        scan(temp);
+        buildManifest = (manifestLinks) => JSON.stringify({format:2,platform:build.platform,arch:build.arch,files,links:manifestLinks},null,2);
+        const tempManifestPath = path.join(temp,'staging-manifest.json');
+        assertNoSymlinkEscapeInAncestors(tempReal, tempManifestPath);
+        fs.writeFileSync(tempManifestPath, buildManifest(links));
+        verify(temp);
+
+        assertOwnedOrFreshDestDir(destPath);
+
+        // Windows directory junctions store absolute targets. Plan all targets first
+        // while every link resolves inside temp, then rebind in one batch before rename.
+        const destReal = realOrAncestor(destPath);
+        const rebindPlan = [];
+        for(const [name,link] of Object.entries(links)) {
+          if(!path.isAbsolute(link)) continue;
+          const linkAbs = stripWinExtendedPrefix(path.resolve(link));
+          let relTarget = path.relative(tempReal, linkAbs);
+          if (relTarget.startsWith('..'+path.sep) || relTarget === '..' || path.isAbsolute(relTarget)) {
+            relTarget = path.relative(temp, linkAbs);
+          }
+          if (relTarget.startsWith('..'+path.sep) || relTarget === '..' || path.isAbsolute(relTarget)) {
+            throw new Error(`Rebased dependency link escapes staged subtree: ${name} -> ${link}`);
+          }
+          const finalTarget = stripWinExtendedPrefix(path.resolve(destReal, relTarget));
+          if (!sameOrInsidePath(destReal, finalTarget)) {
+            throw new Error(`Rebased dependency target escapes destination subtree: ${finalTarget}`);
+          }
+          const tempTarget = path.join(tempReal, relTarget);
+          assertNoSymlinkEscapeInAncestors(tempReal, path.dirname(tempTarget));
+          const isDir = fs.statSync(tempTarget).isDirectory();
+          const item = safeChild(tempReal, name);
+          assertNoSymlinkEscapeInAncestors(tempReal, path.dirname(item));
+          rebindPlan.push({name, item, finalTarget, isDir});
+        }
+        for (const {name, item, finalTarget, isDir} of rebindPlan) {
+          fs.unlinkSync(item);
+          fs.symlinkSync(finalTarget, item, process.platform === 'win32' && isDir ? 'junction' : undefined);
+          links[name] = fs.readlinkSync(item);
+        }
+        if (rebindPlan.length > 0) {
+          fs.writeFileSync(tempManifestPath, buildManifest(links));
+        }
+      } catch (err) {
+        cleanupTemp();
+        try {
+          const curTx = fs.lstatSync(txPath, {throwIfNoEntry: false});
+          if (curTx && curTx.isFile() && !curTx.isSymbolicLink()) {
+            const parsed = JSON.parse(fs.readFileSync(txPath, 'utf8'));
+            if (parsed && parsed.owner === STAGE_TX_OWNER && parsed.txId === txId) {
+              fs.rmSync(txPath, {force: true});
+            }
+          }
+        } catch {}
+        throw err;
+      }
+
+      // Phase B: Atomic swap + verify up to explicit commit point; any failure restores and verifies exact prior state.
+      try {
+        const destStat = fs.lstatSync(destPath, {throwIfNoEntry: false});
+        let destHasFiles = false;
+        let destWasEmpty = false;
+        if (destStat) {
+          destHasFiles = fs.readdirSync(destPath).length > 0;
+          destWasEmpty = !destHasFiles;
+          if (destHasFiles) {
+            backup = `${destPath}.prev.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+          }
+        }
+        priorEmpty = destWasEmpty;
+        writeStageTx(txPath, {
+          owner: STAGE_TX_OWNER,
+          format: 1,
+          txId,
+          state: 'swapping',
+          pid: process.pid,
+          dest: destPath,
+          backup,
+          priorEmpty,
+          candidate: temp,
+          updatedAt: Date.now(),
+        });
+        if (destHasFiles) {
+          fs.renameSync(destPath, backup);
+        } else if (destWasEmpty) {
+          fs.rmdirSync(destPath);
+        }
+        fs.renameSync(temp, destPath);
+        movedToDest = true;
+        tempRemoved = true;
+        verify(destPath);
+        writeStageTx(txPath, {
+          owner: STAGE_TX_OWNER,
+          format: 1,
+          txId,
+          state: 'committed',
+          pid: process.pid,
+          dest: destPath,
+          backup,
+          priorEmpty,
+          candidate: temp,
+          updatedAt: Date.now(),
+        });
+        committed = true;
+      } catch (err) {
+        if (!committed) {
+          const rollbackErrors = [];
+          if (movedToDest) {
+            try {
+              fs.rmSync(destPath, {recursive: true, force: true});
+            } catch (rmErr) {
+              rollbackErrors.push(`remove unverified candidate at ${destPath} failed: ${rmErr?.message || rmErr}`);
+            }
+            if (fs.existsSync(destPath)) {
+              const failedDest = `${destPath}.failed.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+              try {
+                fs.renameSync(destPath, failedDest);
+                rollbackErrors.push(`unverified candidate quarantined at ${failedDest}`);
+              } catch (quarantineErr) {
+                rollbackErrors.push(`unverified candidate still remains at ${destPath}: ${quarantineErr?.message || quarantineErr}`);
+              }
+            }
+          }
+          if (backup && fs.existsSync(backup)) {
+            if (fs.existsSync(destPath)) {
+              rollbackErrors.push(`rollback skipped restore because ${destPath} is still occupied; known-good backup retained at ${backup}`);
+            } else {
+              try {
+                fs.renameSync(backup, destPath);
+                if (!fs.existsSync(destPath) || fs.existsSync(backup)) {
+                  rollbackErrors.push(`restore from backup ${backup} to ${destPath} did not complete; backup exists=${fs.existsSync(backup)}`);
+                }
+              } catch (restoreErr) {
+                rollbackErrors.push(`restore backup ${backup} to ${destPath} failed: ${restoreErr?.message || restoreErr}; known-good backup retained at ${backup}`);
+              }
+            }
+          } else if (!backup && priorEmpty && !fs.lstatSync(destPath, {throwIfNoEntry: false})) {
+            try {
+              fs.mkdirSync(destPath, {recursive: false});
+            } catch (restoreEmptyErr) {
+              rollbackErrors.push(`restore empty destination ${destPath} failed: ${restoreEmptyErr?.message || restoreEmptyErr}`);
+            }
+          }
+          try {
+            cleanupTemp();
+          } catch (tempErr) {
+            rollbackErrors.push(`cleanup temp ${temp} failed: ${tempErr?.message || tempErr}`);
+          }
+          if (rollbackErrors.length > 0) {
+            try {
+              writeStageTx(txPath, {
+                owner: STAGE_TX_OWNER,
+                format: 1,
+                txId,
+                state: 'rollback-failed',
+                pid: process.pid,
+                dest: destPath,
+                backup,
+                priorEmpty,
+                candidate: temp,
+                rollbackErrors,
+                updatedAt: Date.now(),
+              });
+            } catch {}
+            throw new Error(`${err?.message || err}; rollback incomplete (${rollbackErrors.join('; ')})`, {cause: err});
+          }
+          fs.rmSync(txPath, {force: true});
+        }
+        throw err;
+      }
+
+      // Phase C: Post-commit backup/marker cleanup outside rollback handling; destPath is already committed.
+      fs.rmSync(path.join(destPath, STAGE_CANDIDATE_MARKER), {force: true});
+      if (backup) {
+        fs.rmSync(backup, {recursive: true, force: true});
+      }
+      fs.rmSync(txPath, {force: true});
+    });
+  });
 }
 const installedRequired = [
   ...shellFiles, 'mobile/web/index.html', 'mobile/web/chisacode/daemon-client.bundle.js',
@@ -324,18 +1779,16 @@ export function verify(root) {
   root=fs.realpathSync(root);
   const build = JSON.parse(fs.readFileSync(path.join(root,'node-build.json')));
   const manifest = JSON.parse(fs.readFileSync(path.join(root,'staging-manifest.json')));
+  verifyDestOwnershipIdentity(root, manifest, build);
   if(manifest.format===3)return verifyInstalled(root,manifest,build);
-  supportedPlatform(build.platform);
   const requiredForBuild=platformRequired(build.platform);
   assertFiles(root,requiredForBuild);
-  if(![1,2].includes(manifest.format) || !manifest.files) throw new Error('Invalid mobile staging manifest');
   for(const f of [...requiredForBuild,'node-build.json']) if(!manifest.files[f] && !Object.keys(manifest.links || {}).some(link => f.startsWith(link+'/'))) throw new Error(`Untracked mobile resource: ${f}`);
   for(const [f,hash] of Object.entries(manifest.files)) {
     if(path.isAbsolute(f) || f.split('/').includes('..')) throw new Error('Unsafe mobile staging manifest path');
     assertFiles(root,[f]);
     if(sha(path.join(root,f)) !== hash) throw new Error(`Mobile runtime changed after build: ${f}`);
   }
-  if(manifest.format===2 && (manifest.platform!==build.platform || manifest.arch!==build.arch)) throw new Error('Mobile staging platform mismatch');
   for(const [f,link] of Object.entries(manifest.links || {})) {
     if(path.isAbsolute(f) || f.split('/').includes('..')) throw new Error('Unsafe mobile dependency path');
     const p=path.join(root,f);
@@ -343,17 +1796,203 @@ export function verify(root) {
     const relative=path.relative(fs.realpathSync(root),fs.realpathSync(p));
     if(relative==='..' || relative.startsWith('..'+path.sep) || path.isAbsolute(relative)) throw new Error(`Mobile dependency escapes staged runtime: ${f}`);
   }
-  if(build.nodeSHA256 !== sha(path.join(root,'node',nodeRelative(build.platform)))) throw new Error('Mobile Node build provenance mismatch');
+}
+export function parsePrepareCLIArgs(args) {
+  if (!args[0]?.startsWith('--')) {
+    if (args.some((arg) => typeof arg === 'string' && arg.startsWith('--'))) {
+      throw new Error('Cannot mix positional prepare arguments with -- flags');
+    }
+    if (args.length < 2 || !String(args[0]).trim() || !String(args[1]).trim()) {
+      throw new Error('prepare requires --source and --work flags (or >=2 positional args)');
+    }
+    return {
+      source: args[0],
+      work: args[1],
+      modelFile: args[2] || '',
+      extraProtected: args.slice(3),
+    };
+  }
+  let source = '';
+  let work = '';
+  let modelFile = '';
+  const extraProtected = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('--')) {
+      throw new Error(`Unexpected positional argument for prepare: ${arg}`);
+    }
+    const eq = arg.indexOf('=');
+    const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+    let value = eq >= 0 ? arg.slice(eq + 1) : '';
+    if (eq < 0) {
+      if (i + 1 >= args.length || args[i + 1].startsWith('--')) {
+        throw new Error(`Missing value for ${flag}`);
+      }
+      value = args[++i];
+    }
+    if (!value || !String(value).trim()) {
+      throw new Error(`Empty value for ${flag}`);
+    }
+    if (flag === '--source') {
+      if (source) throw new Error('Duplicate --source flag');
+      source = value;
+    } else if (flag === '--work') {
+      if (work) throw new Error('Duplicate --work flag');
+      work = value;
+    } else if (flag === '--model') {
+      if (modelFile) throw new Error('Duplicate --model flag');
+      modelFile = value;
+    } else if (flag === '--protect') {
+      extraProtected.push(value);
+    } else {
+      throw new Error(`Unknown prepare flag: ${flag}`);
+    }
+  }
+  if (!source || !work) {
+    throw new Error('prepare requires non-empty --source and --work flags');
+  }
+  return { source, work, modelFile, extraProtected };
+}
+export function parseWorkLockCLIArgs(args) {
+  let work = '';
+  let token = '';
+  let source = '';
+  let modelFile = '';
+  let ownerPid;
+  const extraProtected = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('--')) {
+      throw new Error(`Unexpected positional argument for work-lock: ${arg}`);
+    }
+    const eq = arg.indexOf('=');
+    const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+    let value = eq >= 0 ? arg.slice(eq + 1) : '';
+    if (eq < 0) {
+      if (i + 1 >= args.length || args[i + 1].startsWith('--')) {
+        throw new Error(`Missing value for ${flag}`);
+      }
+      value = args[++i];
+    }
+    if (!value || !String(value).trim()) {
+      throw new Error(`Empty value for ${flag}`);
+    }
+    if (flag === '--work') {
+      if (work) throw new Error('Duplicate --work flag');
+      work = value;
+    } else if (flag === '--token') {
+      if (token) throw new Error('Duplicate --token flag');
+      token = value;
+    } else if (flag === '--source') {
+      if (source) throw new Error('Duplicate --source flag');
+      source = value;
+    } else if (flag === '--model') {
+      if (modelFile) throw new Error('Duplicate --model flag');
+      modelFile = value;
+    } else if (flag === '--protect') {
+      extraProtected.push(value);
+    } else if (flag === '--owner-pid') {
+      if (ownerPid !== undefined) throw new Error('Duplicate --owner-pid flag');
+      ownerPid = value;
+    } else {
+      throw new Error(`Unknown work-lock flag: ${flag}`);
+    }
+  }
+  if (!work || !token) {
+    throw new Error('work-lock requires non-empty --work and --token flags');
+  }
+  return { work, token, source, modelFile, extraProtected, ownerPid };
+}
+export function parseExecWorkCLIArgs(args) {
+  const sep = args.indexOf('--');
+  if (sep < 0 || sep >= args.length - 1) {
+    throw new Error('exec-work requires `-- <command> [args...]`');
+  }
+  const flagArgs = args.slice(0, sep);
+  const command = args[sep + 1];
+  const commandArgs = args.slice(sep + 2);
+  let work = '';
+  let source = '';
+  let modelFile = '';
+  const extraProtected = [];
+  for (let i = 0; i < flagArgs.length; i++) {
+    const arg = flagArgs[i];
+    if (!arg.startsWith('--')) {
+      throw new Error(`Unexpected positional argument for exec-work: ${arg}`);
+    }
+    const eq = arg.indexOf('=');
+    const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+    let value = eq >= 0 ? arg.slice(eq + 1) : '';
+    if (eq < 0) {
+      if (i + 1 >= flagArgs.length || flagArgs[i + 1].startsWith('--')) {
+        throw new Error(`Missing value for ${flag}`);
+      }
+      value = flagArgs[++i];
+    }
+    if (!value || !String(value).trim()) {
+      throw new Error(`Empty value for ${flag}`);
+    }
+    if (flag === '--work') {
+      if (work) throw new Error('Duplicate --work flag');
+      work = value;
+    } else if (flag === '--source') {
+      if (source) throw new Error('Duplicate --source flag');
+      source = value;
+    } else if (flag === '--model') {
+      if (modelFile) throw new Error('Duplicate --model flag');
+      modelFile = value;
+    } else if (flag === '--protect') {
+      extraProtected.push(value);
+    } else {
+      throw new Error(`Unknown exec-work flag: ${flag}`);
+    }
+  }
+  if (!work || !command) {
+    throw new Error('exec-work requires --work and a command');
+  }
+  return { work, source, modelFile, extraProtected, command, commandArgs };
+}
+export function execWorkTransaction({ work, source = '', modelFile = '', extraProtected = [], command, commandArgs = [] }) {
+  const workPath = validateWorkDisjointness(work, { source, modelFile, extraProtected });
+  const token = crypto.randomBytes(16).toString('hex');
+  acquireWorkLock(workPath, token, { source, modelFile, extraProtected, ownerPid: process.pid });
+  try {
+    const res = spawnSync(command, commandArgs, {
+      stdio: 'inherit',
+      env: { ...process.env, WHALEISLE_MOBILE_WORK_LOCK_TOKEN: token },
+      windowsHide: false,
+    });
+    if (res.error) throw res.error;
+    return res.status ?? (res.signal ? 1 : 0);
+  } finally {
+    releaseWorkLock(workPath, token);
+  }
 }
 if(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [mode,...args] = process.argv.slice(2);
   if(mode === 'prepare-offline-windows') console.log(JSON.stringify(prepareOfflineWindows(...args),null,2));
-  else if(mode === 'prepare') prepare(args[0], args[1], args[2] || '', args.slice(3));
+  else if(mode === 'prepare') {
+    const { source, work, modelFile, extraProtected } = parsePrepareCLIArgs(args);
+    prepare(source, work, modelFile, extraProtected);
+  }
+  else if(mode === 'lock-work') {
+    const { work, token, source, modelFile, extraProtected, ownerPid } = parseWorkLockCLIArgs(args);
+    const defaultOwner = process.ppid > 1 && isProcessAlive(process.ppid) ? process.ppid : process.pid;
+    acquireWorkLock(work, token, { source, modelFile, extraProtected, ownerPid: ownerPid ?? defaultOwner });
+  }
+  else if(mode === 'unlock-work') {
+    const { work, token } = parseWorkLockCLIArgs(args);
+    releaseWorkLock(work, token);
+  }
+  else if(mode === 'exec-work') {
+    const exitStatus = execWorkTransaction(parseExecWorkCLIArgs(args));
+    if (exitStatus !== 0) process.exitCode = exitStatus;
+  }
   else if(mode === 'bundle') bundle(...args);
   else if(mode === 'record') record(...args);
   else if(mode === 'stage') stage(...args);
   else if(mode === 'verify') console.log(JSON.stringify(verify(...args) || {verified:true}));
   else if(mode === 'record-installed') console.log(JSON.stringify(recordInstalled(...args),null,2));
   else if(mode === 'probe') console.log(JSON.stringify(probeNative(...args),null,2));
-  else throw new Error('Expected prepare-offline-windows, prepare, bundle, record, stage, verify, record-installed, or probe');
+  else throw new Error('Expected prepare-offline-windows, prepare, lock-work, unlock-work, exec-work, bundle, record, stage, verify, record-installed, or probe');
 }

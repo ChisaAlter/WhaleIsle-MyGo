@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,12 +81,233 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, data := range []string{"", "relative", paths.DefaultUserDataDirUnder(base)} {
+	for _, data := range []string{"", "relative", paths.DefaultUserDataDirUnder(base), filepath.Join(paths.DefaultUserDataDirUnder(base), "nested"), base} {
 		t.Setenv(paths.EnvUserData, data)
 		if err := PrepareIsolatedDesktop(&fakePathSetter{}); err == nil {
 			t.Fatalf("accepted non-isolated data dir: %q", data)
 		}
 	}
+
+	// Migrated official data-location record protects the recorded directory, children, and ancestors.
+	migratedBase := t.TempDir()
+	migratedDir := filepath.Join(t.TempDir(), "custom-migrated-profile")
+	if err := os.MkdirAll(filepath.Join(migratedBase, config.AppDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recRaw, err := json.Marshal(map[string]string{"dataDir": migratedDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migratedBase, config.AppDirName, "data-location.json"), recRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, badMigrated := range []string{migratedDir, filepath.Join(migratedDir, "child"), filepath.Dir(migratedDir)} {
+		if _, err := ValidateIsolatedUserDataDir(badMigrated, migratedBase); err == nil {
+			t.Fatalf("accepted path overlapping migrated official profile %q", badMigrated)
+		}
+	}
+	// Corrupt data-location record fails closed.
+	corruptBase := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(corruptBase, config.AppDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(corruptBase, config.AppDirName, "data-location.json"), []byte("{not-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateIsolatedUserDataDir(t.TempDir(), corruptBase); err == nil {
+		t.Fatal("accepted isolated run despite corrupt data-location.json")
+	}
+	// Rewriting APPDATA does not defeat OS-authoritative official dir protection.
+	if sysBase, err := osAuthoritativeUserConfigDir(); err == nil && strings.TrimSpace(sysBase) != "" {
+		fakeBase := t.TempDir()
+		if _, err := ValidateIsolatedUserDataDir(paths.DefaultUserDataDirUnder(sysBase), fakeBase); err == nil {
+			t.Fatal("accepted OS-authoritative official data dir when caller supplied rewritten config base")
+		}
+	}
+	// Failing or empty authoritative config lookup must fail closed rather than skip protection.
+	origAuthFn := authoritativeUserConfigDirFn
+	t.Cleanup(func() { authoritativeUserConfigDirFn = origAuthFn })
+	authoritativeUserConfigDirFn = func() (string, error) { return "", errors.New("authoritative lookup unavailable") }
+	if _, err := ValidateIsolatedUserDataDir(t.TempDir(), base); err == nil {
+		t.Fatal("accepted isolated run when authoritative config lookup returned error")
+	}
+	for _, blank := range []string{"", "   "} {
+		blank := blank
+		authoritativeUserConfigDirFn = func() (string, error) { return blank, nil }
+		if _, err := ValidateIsolatedUserDataDir(t.TempDir(), base); err == nil {
+			t.Fatalf("accepted isolated run when authoritative config lookup returned %q", blank)
+		}
+	}
+	authCorrupt := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(authCorrupt, config.AppDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(authCorrupt, config.AppDirName, "data-location.json"), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	authoritativeUserConfigDirFn = func() (string, error) { return authCorrupt, nil }
+	if _, err := ValidateIsolatedUserDataDir(t.TempDir(), base); err == nil {
+		t.Fatal("accepted isolated run despite corrupt authoritative data-location.json")
+	}
+	authoritativeUserConfigDirFn = origAuthFn
+
+	// ValidatePathWithinRoot and ValidateIsolatedOwnedPath enforce write containment and protected trees.
+	rootDir := filepath.Join(t.TempDir(), "root")
+	outsideDir := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(rootDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	validNested := filepath.Join(rootDir, "dsh-home", "data", "whale", "settings.json")
+	if got, err := ValidatePathWithinRoot(validNested, rootDir); err != nil || !strings.HasSuffix(got, filepath.Join("dsh-home", "data", "whale", "settings.json")) {
+		t.Fatalf("expected valid nested path inside root, got=%q err=%v", got, err)
+	}
+	if _, err := ValidatePathWithinRoot(filepath.Join(rootDir, "..", "escape.json"), rootDir); err == nil {
+		t.Fatal("expected .. traversal outside root to be rejected")
+	}
+	if _, err := ValidatePathWithinRoot(filepath.Dir(rootDir), rootDir); err == nil {
+		t.Fatal("expected parent directory of root to be rejected")
+	}
+	linkHome := filepath.Join(rootDir, "dsh-home")
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", linkHome, outsideDir).CombinedOutput(); err != nil {
+			t.Skipf("mklink /J unavailable: %v (%s)", err, string(out))
+		}
+	} else if err := os.Symlink(outsideDir, linkHome); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(linkHome) })
+	if _, err := ValidatePathWithinRoot(linkHome, rootDir); err == nil {
+		t.Fatalf("expected direct escaping link %q to be rejected", linkHome)
+	}
+	if _, err := ValidatePathWithinRoot(filepath.Join(linkHome, "data", "whale", "settings.json"), rootDir); err == nil {
+		t.Fatalf("expected nested target under escaping link %q to be rejected", linkHome)
+	}
+
+	safeOwned := filepath.Join(t.TempDir(), "qa-workspace")
+	if got, err := ValidateIsolatedOwnedPath(safeOwned, base); err != nil || got == "" {
+		t.Fatalf("expected isolated temp workspace to pass, got=%q err=%v", got, err)
+	}
+	if _, err := ValidateIsolatedOwnedPath(filepath.VolumeName(safeOwned)+string(filepath.Separator), base); err == nil {
+		t.Fatal("expected filesystem root to be rejected by ValidateIsolatedOwnedPath")
+	}
+	if homeDir, homeErr := os.UserHomeDir(); homeErr == nil && strings.TrimSpace(homeDir) != "" {
+		if _, err := ValidateIsolatedOwnedPath(homeDir, base); err == nil {
+			t.Fatalf("expected home root %q to be rejected", homeDir)
+		}
+	}
+	if wd, wdErr := os.Getwd(); wdErr == nil && strings.TrimSpace(wd) != "" {
+		if _, err := ValidateIsolatedOwnedPath(wd, base); err == nil {
+			t.Fatalf("expected repository dir %q to be rejected", wd)
+		}
+		if _, err := ValidateIsolatedUserDataDir(wd, base); err == nil {
+			t.Fatalf("expected repository dir %q to be rejected by ValidateIsolatedUserDataDir", wd)
+		}
+	}
+	upstreamSim := filepath.Join(t.TempDir(), "upstream-electron-src")
+	t.Setenv("WHALEISLE_ELECTRON_SOURCE", upstreamSim)
+	if _, err := ValidateIsolatedOwnedPath(filepath.Join(upstreamSim, "README.md"), base); err == nil {
+		t.Fatal("expected child inside WHALEISLE_ELECTRON_SOURCE to be rejected")
+	}
+	if _, err := ValidateIsolatedUserDataDir(filepath.Join(upstreamSim, "qa-profile"), base); err == nil {
+		t.Fatal("expected child inside WHALEISLE_ELECTRON_SOURCE to be rejected by ValidateIsolatedUserDataDir")
+	}
+	if _, err := ValidateIsolatedOwnedPath(paths.DefaultUserDataDirUnder(base), base); err == nil {
+		t.Fatal("expected installed data dir to be rejected by ValidateIsolatedOwnedPath")
+	}
+
+	// Failing or empty authoritative home lookup must fail closed in ValidateIsolatedOwnedPath.
+	origHomeFn := authoritativeUserHomeDirFn
+	t.Cleanup(func() { authoritativeUserHomeDirFn = origHomeFn })
+	authoritativeUserHomeDirFn = func() (string, error) { return "", errors.New("home lookup unavailable") }
+	if _, err := ValidateIsolatedOwnedPath(safeOwned, base); err == nil {
+		t.Fatal("accepted isolated owned path when authoritative home lookup returned error")
+	}
+	for _, blank := range []string{"", "   "} {
+		blank := blank
+		authoritativeUserHomeDirFn = func() (string, error) { return blank, nil }
+		if _, err := ValidateIsolatedOwnedPath(safeOwned, base); err == nil {
+			t.Fatalf("accepted isolated owned path when authoritative home lookup returned %q", blank)
+		}
+	}
+	authoritativeUserHomeDirFn = origHomeFn
+
+	// Redirected APPDATA/HOME/USERPROFILE inside an owned sidebar root is permitted via
+	// empty userConfigBase while host-authoritative config and home dirs remain blocked.
+	sidebarRoot := filepath.Join(t.TempDir(), "sidebar-live-acceptance-unit")
+	if err := os.MkdirAll(filepath.Join(sidebarRoot, "owned", "APPDATA"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APPDATA", filepath.Join(sidebarRoot, "owned", "APPDATA"))
+	t.Setenv("HOME", filepath.Join(sidebarRoot, "owned", "HOME"))
+	t.Setenv("USERPROFILE", filepath.Join(sidebarRoot, "owned", "USERPROFILE"))
+	if got, err := ValidateIsolatedOwnedPath(sidebarRoot, ""); err != nil || got == "" {
+		t.Fatalf("expected sidebar owned root with redirected APPDATA/HOME to pass, got=%q err=%v", got, err)
+	}
+	if sysHome, err := osAuthoritativeUserHomeDir(); err == nil && strings.TrimSpace(sysHome) != "" {
+		if _, err := ValidateIsolatedOwnedPath(sysHome, ""); err == nil {
+			t.Fatalf("expected OS-authoritative home %q to be rejected even when APPDATA/HOME env redirected", sysHome)
+		}
+	}
+	if sysBase, err := osAuthoritativeUserConfigDir(); err == nil && strings.TrimSpace(sysBase) != "" {
+		if _, err := ValidateIsolatedOwnedPath(sysBase, ""); err == nil {
+			t.Fatalf("expected OS-authoritative config dir %q to be rejected even when APPDATA env redirected", sysBase)
+		}
+	}
+
+	t.Run("leaf-file-symlink-escape", func(t *testing.T) {
+		outsideSecret := filepath.Join(outsideDir, "secret.json")
+		if err := os.WriteFile(outsideSecret, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		leafLink := filepath.Join(rootDir, "leaf-escape.json")
+		if err := os.Symlink(outsideSecret, leafLink); err != nil {
+			t.Skipf("file symlink creation unavailable in environment: %v", err)
+		}
+		if _, err := ValidatePathWithinRoot(leafLink, rootDir); err == nil {
+			t.Fatalf("expected escaping leaf file symlink %q to be rejected", leafLink)
+		}
+	})
+
+	t.Run("fresh-process-env-override", func(t *testing.T) {
+		wantHome, err := osAuthoritativeUserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCfg, err := osAuthoritativeUserConfigDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fakeRoot := filepath.Join(t.TempDir(), "nonexistent-redirect")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperAuthoritativeDirsUnderRedirectedEnv$")
+		env := append([]string{}, os.Environ()...)
+		for _, k := range []string{"APPDATA", "LOCALAPPDATA", "HOME", "USERPROFILE", "TEMP", "TMP", "XDG_CONFIG_HOME"} {
+			env = append(env, k+"="+filepath.Join(fakeRoot, k))
+		}
+		env = append(env, "GO_WANT_HELPER_AUTHORITATIVE_DIRS=1")
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("cold helper process failed: %v\n%s", err, string(out))
+		}
+		var gotHome, gotCfg string
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "AUTH_HOME=") {
+				gotHome = strings.TrimPrefix(line, "AUTH_HOME=")
+			} else if strings.HasPrefix(line, "AUTH_CFG=") {
+				gotCfg = strings.TrimPrefix(line, "AUTH_CFG=")
+			}
+		}
+		if !sameOrInsideDir(wantHome, gotHome) || !sameOrInsideDir(gotHome, wantHome) {
+			t.Fatalf("authoritative home changed under env redirect: got %q, want %q", gotHome, wantHome)
+		}
+		if !sameOrInsideDir(wantCfg, gotCfg) || !sameOrInsideDir(gotCfg, wantCfg) {
+			t.Fatalf("authoritative config changed under env redirect: got %q, want %q", gotCfg, wantCfg)
+		}
+	})
 
 	data := t.TempDir()
 	t.Setenv(paths.EnvUserData, data)
@@ -253,4 +476,19 @@ func TestCommitDraftsDifferentialGuardAndStartupSelection(t *testing.T) {
 	if sc.ClaimStartupSelection(w, sess, receipt) {
 		t.Fatal("claimed while exclusive panel open")
 	}
+}
+
+func TestHelperAuthoritativeDirsUnderRedirectedEnv(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_AUTHORITATIVE_DIRS") != "1" {
+		return
+	}
+	home, err := osAuthoritativeUserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		t.Fatalf("osAuthoritativeUserHomeDir: %q err=%v", home, err)
+	}
+	cfg, err := osAuthoritativeUserConfigDir()
+	if err != nil || strings.TrimSpace(cfg) == "" {
+		t.Fatalf("osAuthoritativeUserConfigDir: %q err=%v", cfg, err)
+	}
+	_, _ = os.Stdout.WriteString("AUTH_HOME=" + home + "\nAUTH_CFG=" + cfg + "\n")
 }

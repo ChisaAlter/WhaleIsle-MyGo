@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {stage, verify, prepare, required, shellFiles} from './mobile-runtime.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
+import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, withOSHandleLock, required, shellFiles} from './mobile-runtime.mjs';
 
 test('one isolated staging fixture: complete inventory, repeat build, missing resources fail closed',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'mobile-staging-'));
@@ -21,7 +23,8 @@ test('one isolated staging fixture: complete inventory, repeat build, missing re
     fs.mkdirSync(path.join(harness,'packages'),{recursive:true});
     put(path.join(work,'source-provenance.json'),'{}');
     put(path.join(work,'node-build.json'),JSON.stringify({platform:process.platform,arch:process.arch,nodeSHA256:crypto.createHash('sha256').update(fs.readFileSync(path.join(node,nodeRel))).digest('hex')}));
-    put(path.join(work,'vendor/chisacode-remote/node_modules/node-pty/prebuilds/win32-x64/conpty.node'));
+    const ptyName = process.platform === 'win32' ? 'conpty.node' : 'pty.node';
+    put(path.join(work, `vendor/chisacode-remote/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/${ptyName}`));
     stage(work,harness,node,dest); verify(dest);
     stage(work,harness,node,dest); verify(dest);
     const m=JSON.parse(fs.readFileSync(path.join(dest,'staging-manifest.json')));
@@ -53,7 +56,14 @@ test('prepare and stage reject overlapping, .staging-colliding, extended-prefix,
     assert.equal(fs.readFileSync(embeddedModel,'utf8'),'vad-fixture');
     assert.throws(()=>prepare(source,protectedExtra,'',[protectedExtra]),/disjoint/);
     assert.equal(fs.readFileSync(path.join(protectedExtra,'keep.txt'),'utf8'),'keep');
-    if(process.platform==='win32') assert.throws(()=>prepare(source,`\\\\?\\${source}`),/disjoint/);
+    if(process.platform==='win32') {
+      assert.throws(()=>prepare(source,`\\\\?\\${source}`),/disjoint/);
+      assert.throws(()=>prepare(source,'\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\foo'),/unsupported Windows .*namespace/i);
+      assert.throws(()=>prepare(source,'\\\\.\\C:\\tmp-bad'),/unsupported Windows .*namespace/i);
+      assert.throws(()=>prepare(source,'//?/C:'),/unsupported Windows .*namespace/i);
+      assert.throws(()=>prepare(source,'\\\\?\\C:'),/unsupported Windows .*namespace/i);
+      assert.throws(()=>prepare(source,'C:'),/drive-relative Windows path/i);
+    }
     const linkWork=path.join(tmp,'link-work');
     let linked=false;
     try {
@@ -74,9 +84,1246 @@ test('prepare and stage reject overlapping, .staging-colliding, extended-prefix,
     for(const badDest of [work, harness, node, path.join(work,'mobile'), path.join(tmp,'work')]) {
       assert.throws(()=>stage(work,harness,node,badDest),/disjoint/);
     }
-    if(process.platform==='win32') assert.throws(()=>stage(work,harness,node,`\\\\?\\${work}`),/disjoint/);
+    assert.throws(()=>stage(work,harness,node,''),/Destination directory must be specified/);
+    assert.throws(()=>stage(work,harness,node,'   '),/Destination directory must be specified/);
+    if(process.platform==='win32') {
+      assert.throws(()=>stage(work,harness,node,`\\\\?\\${work}`),/disjoint/);
+      assert.throws(()=>stage(work,harness,node,'\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\foo'),/unsupported Windows .*namespace/i);
+      assert.throws(()=>stage(work,harness,node,'//?/C:'),/unsupported Windows .*namespace/i);
+      assert.throws(()=>stage(work,harness,node,'C:'),/drive-relative Windows path/i);
+    }
+    const repoRootForDirect=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+    for (const protectedSub of ['dshd-remote','dshd-remote.staging']) {
+      const target=path.join(repoRootForDirect,'runtime','vendor',protectedSub);
+      const existed=fs.existsSync(target);
+      assert.throws(()=>prepare(source,target),/disjoint/);
+      assert.equal(fs.existsSync(target),existed);
+    }
     assert.equal(fs.readFileSync(path.join(work,'mobile/web/index.html'),'utf8'),'fixture, never executable');
     assert.equal(fs.readFileSync(path.join(harness,'apps/cli/lib/bin.js'),'utf8'),'fixture, never executable');
     assert.ok(fs.existsSync(path.join(node,nodeRel)));
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});
+const { test: cliTest } = await import('node:test');
+cliTest('parsePrepareCLIArgs handles explicit flags and legacy positional args', async () => {
+  const { parsePrepareCLIArgs } = await import('./mobile-runtime.mjs');
+  assert.deepEqual(
+    parsePrepareCLIArgs(['--source', 'src', '--work', 'wk', '--protect', 'p1', '--protect=p2']),
+    { source: 'src', work: 'wk', modelFile: '', extraProtected: ['p1', 'p2'] }
+  );
+  assert.deepEqual(
+    parsePrepareCLIArgs(['--source', 'src', '--work', 'wk', '--model', 'vad.onnx']),
+    { source: 'src', work: 'wk', modelFile: 'vad.onnx', extraProtected: [] }
+  );
+  assert.deepEqual(
+    parsePrepareCLIArgs(['src', 'wk']),
+    { source: 'src', work: 'wk', modelFile: '', extraProtected: [] }
+  );
+  assert.deepEqual(
+    parsePrepareCLIArgs(['src', 'wk', 'vad.onnx']),
+    { source: 'src', work: 'wk', modelFile: 'vad.onnx', extraProtected: [] }
+  );
+  assert.deepEqual(
+    parsePrepareCLIArgs(['src', 'wk', '', 'prot1', 'prot2']),
+    { source: 'src', work: 'wk', modelFile: '', extraProtected: ['prot1', 'prot2'] }
+  );
+  assert.throws(() => parsePrepareCLIArgs(['src', 'wk', '--protect', 'keep']), /Cannot mix positional/);
+  assert.throws(() => parsePrepareCLIArgs(['src', 'wk', '', '--scratch']), /Cannot mix positional/);
+  assert.throws(() => parsePrepareCLIArgs(['src']), />=2 positional args/);
+  assert.throws(() => parsePrepareCLIArgs(['--source', 'src', 'wk']), /Unexpected positional/);
+  assert.throws(() => parsePrepareCLIArgs(['--source', 'src', '--work']), /Missing value/);
+  assert.throws(() => parsePrepareCLIArgs(['--source', 'src', '--work', 'wk', '--unknown', 'x']), /Unknown prepare flag/);
+  assert.throws(() => parsePrepareCLIArgs(['--source', 'src', '--work', 'wk', '--model=']), /Empty value/);
+});
+cliTest('prepare CLI honors --protect flags without shifting when --model is omitted', async () => {
+  const os = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const scriptPath = fileURLToPath(new URL('./mobile-runtime.mjs', import.meta.url));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mygo-mprep-'));
+  try {
+    const src = path.join(tmp, 'src');
+    const wk = path.join(tmp, 'wk');
+    const protA = path.join(tmp, 'protect-a');
+    const protB = path.join(tmp, 'protect-b');
+    fs.mkdirSync(src, { recursive: true });
+    fs.mkdirSync(wk, { recursive: true });
+    fs.mkdirSync(protA, { recursive: true });
+    fs.mkdirSync(protB, { recursive: true });
+    assert.throws(
+      () => execFileSync(process.execPath, [scriptPath, 'prepare', '--source', src, '--work', wk, '--protect', protA, '--protect', wk], { encoding: 'utf8', stdio: 'pipe' }),
+      (err) => /disjoint/.test(String(err.stderr || err.message))
+    );
+    if (process.platform === 'win32') {
+      const nodeDir = path.dirname(process.execPath);
+      const psScriptPath = fileURLToPath(new URL('./build-mobile-runtime.ps1', import.meta.url));
+      const spacedSrc = path.join(tmp, 'src with space');
+      const spacedWk = path.join(tmp, 'work with space');
+      const spacedVad = path.join(spacedSrc, 'vendor', 'chisacode-remote', 'packages', 'server', 'src', 'server', 'speech', 'providers', 'local', 'sherpa', 'assets', 'silero_vad.onnx');
+      fs.mkdirSync(path.dirname(spacedVad), { recursive: true });
+      fs.mkdirSync(spacedWk, { recursive: true });
+      fs.writeFileSync(spacedVad, 'not-the-pinned-vad-asset', 'utf8');
+      assert.throws(
+        () => execFileSync('powershell.exe', [
+          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath,
+          '-SourceRoot', spacedSrc, '-NodeDir', nodeDir, '-WorkRoot', spacedWk,
+        ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, WHALEISLE_SILERO_VAD_FILE: '' } }),
+        (err) => {
+          const msg = `${err.stdout || ''}\n${err.stderr || err.message || ''}`;
+          return /Silero VAD model checksum mismatch/.test(msg);
+        }
+      );
+      const emptySrc = path.join(tmp, 'empty src');
+      const emptyWk = path.join(tmp, 'empty work');
+      fs.mkdirSync(emptySrc, { recursive: true });
+      fs.mkdirSync(emptyWk, { recursive: true });
+      assert.throws(
+        () => execFileSync('powershell.exe', [
+          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath,
+          '-SourceRoot', emptySrc, '-NodeDir', nodeDir, '-WorkRoot', emptyWk,
+        ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, WHALEISLE_SILERO_VAD_FILE: '' } }),
+        (err) => {
+          const msg = `${err.stdout || ''}\n${err.stderr || err.message || ''}`;
+          return /Mobile runtime resource missing: vendor\/chisacode-remote\/packages\/server\/src\/server\/speech\/providers\/local\/sherpa\/assets\/silero_vad\.onnx/.test(msg);
+        }
+      );
+      const nodeJunc = path.join(tmp, 'node-junction');
+      fs.symlinkSync(nodeDir, nodeJunc, 'junction');
+      try {
+        assert.throws(
+          () => execFileSync('powershell.exe', [
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath,
+            '-SourceRoot', spacedSrc, '-NodeDir', nodeJunc, '-WorkRoot', path.join(nodeJunc, 'nested-work'),
+          ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, WHALEISLE_SILERO_VAD_FILE: '' } }),
+          (err) => {
+            const msg = `${err.stdout || ''}\n${err.stderr || err.message || ''}`;
+            return /disjoint/.test(msg);
+          }
+        );
+      } finally {
+        try {
+          fs.rmdirSync(nodeJunc);
+        } catch {
+          fs.unlinkSync(nodeJunc);
+        }
+      }
+      const repoRoot = path.resolve(path.dirname(psScriptPath), '..');
+      const dshdStaging = path.join(repoRoot, 'runtime', 'vendor', 'dshd-remote.staging');
+      const stagingExisted = fs.existsSync(dshdStaging);
+      assert.throws(
+        () => execFileSync('powershell.exe', [
+          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath,
+          '-SourceRoot', spacedSrc, '-NodeDir', nodeDir, '-WorkRoot', dshdStaging,
+        ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, WHALEISLE_SILERO_VAD_FILE: '' } }),
+        (err) => {
+          const msg = `${err.stdout || ''}\n${err.stderr || err.message || ''}`;
+          return /disjoint/.test(msg);
+        }
+      );
+      assert.equal(fs.existsSync(dshdStaging), stagingExisted);
+      assert.throws(
+        () => execFileSync('powershell.exe', [
+          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psScriptPath,
+          '-SourceRoot', spacedSrc, '-NodeDir', nodeDir, '-WorkRoot', 'C:',
+        ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, WHALEISLE_SILERO_VAD_FILE: '' } }),
+        (err) => /drive-relative Windows path/i.test(`${err.stdout || ''}\n${err.stderr || ''}\n${err.message || ''}`)
+      );
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock, and rollback', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mygo-msafe-'));
+  const put = (p, value = 'fixture') => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, value, 'utf8');
+  };
+  const makePreparedSource = (srcRoot) => {
+    for (const f of shellFiles) put(path.join(srcRoot, f), `// ${f}`);
+    put(path.join(srcRoot, 'mobile/web/index.html'), '<html>ok</html>');
+    put(path.join(srcRoot, 'scripts/bundle-chisacode-mobile-client.mjs'), '// bundle');
+    put(path.join(srcRoot, 'vendor/chisacode-remote/package.json'), JSON.stringify({ name: 'cr', version: '1.0.0', repository: 'https://example.invalid/cr' }));
+    put(path.join(srcRoot, 'vendor/chisacode-remote/package-lock.json'), '{}');
+    put(path.join(srcRoot, 'vendor/chisacode-remote/packages/server/src/server/pairing-qr.ts'), 'export {};');
+    put(path.join(srcRoot, 'vendor/chisacode-remote/packages/server/src/share/QRCode.ts'), 'export {};');
+  };
+  const makeStageFixture = (root) => {
+    const work = path.join(root, 'work');
+    const harness = path.join(root, 'harness');
+    const node = path.join(root, 'node');
+    const dest = path.join(root, 'dest');
+    const nodeRel = process.platform === 'win32' ? 'node.exe' : 'bin/node';
+    for (const f of required) {
+      if (f === 'node/node.exe') put(path.join(node, nodeRel), 'node-bin');
+      else if (f.startsWith('node/')) put(path.join(node, f.slice(5)));
+      else if (f.startsWith('vendor/deepseek-harness/')) put(path.join(harness, f.slice('vendor/deepseek-harness/'.length)));
+      else put(path.join(work, f), `work:${f}`);
+    }
+    fs.mkdirSync(path.join(harness, 'packages'), { recursive: true });
+    put(path.join(work, 'source-provenance.json'), '{}');
+    const origCreate = crypto.createHash;
+    const nodeHash = origCreate('sha256').update(fs.readFileSync(path.join(node, nodeRel))).digest('hex');
+    put(path.join(work, 'node-build.json'), JSON.stringify({ platform: process.platform, arch: process.arch, nodeSHA256: nodeHash }));
+    const ptyName = process.platform === 'win32' ? 'conpty.node' : 'pty.node';
+    put(path.join(work, `vendor/chisacode-remote/node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/${ptyName}`));
+    return { work, harness, node, dest, nodeRel };
+  };
+  try {
+    const testLeaseDir = path.join(tmp, 'work-lease-registry');
+    const savedLeaseDirEnv = process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR;
+    process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = testLeaseDir;
+    try {
+    const assetPin = JSON.parse(fs.readFileSync(new URL('./mobile-runtime-assets.json', import.meta.url))).sileroVad;
+    const source = path.join(tmp, 'source');
+    makePreparedSource(source);
+    const sentinel = path.join(tmp, 'outside-secret.txt');
+    put(sentinel, 'do-not-clobber');
+
+    // (a) Non-empty unrelated or forged-provenance existing work directories must be refused before any delete or hash check.
+    const unowned = path.join(tmp, 'unowned-work');
+    put(path.join(unowned, 'important.txt'), 'user-data');
+    assert.throws(() => prepare(source, unowned), /unowned non-empty work directory/i);
+    assert.equal(fs.readFileSync(path.join(unowned, 'important.txt'), 'utf8'), 'user-data');
+
+    const forgedProvWork = path.join(tmp, 'forged-prov-work');
+    put(path.join(forgedProvWork, 'user-notes.txt'), 'keep-me');
+    put(path.join(forgedProvWork, 'source-provenance.json'), JSON.stringify({
+      lockSHA256: 'a'.repeat(64),
+      managerSHA256: 'b'.repeat(64),
+      assets: [{ stagedPath: 'vendor/foo.onnx', sha256: 'c'.repeat(64) }],
+    }));
+    assert.throws(() => prepare(source, forgedProvWork), /unowned non-empty work directory/i);
+    assert.equal(fs.readFileSync(path.join(forgedProvWork, 'user-notes.txt'), 'utf8'), 'keep-me');
+
+    // (a2) Explicit WorkRoot lease lock refuses concurrent prepare() without matching token, and allows valid lease token.
+    const leasedWork = path.join(tmp, 'leased-work');
+    fs.mkdirSync(leasedWork, { recursive: true });
+    acquireWorkLock(leasedWork, 'lease-tok-1');
+    const prevLeaseEnv = process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN;
+    try {
+      delete process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN;
+      assert.throws(() => prepare(source, leasedWork), /Work directory lock already held/i);
+    } finally {
+      if (prevLeaseEnv === undefined) delete process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN;
+      else process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN = prevLeaseEnv;
+      releaseWorkLock(leasedWork, 'lease-tok-1');
+    }
+
+    // (b) Prepare allows fresh, empty, and previously prepare()-owned work dirs (writing ownership marker).
+    const modelFile = path.join(tmp, 'pinned-vad.onnx');
+    const fakeVadBuf = Buffer.alloc(assetPin.bytes, 0x42);
+    fs.writeFileSync(modelFile, fakeVadBuf);
+    const origCreateHash = crypto.createHash.bind(crypto);
+    const mockHash = t.mock.method(crypto, 'createHash', (alg) => {
+      const h = origCreateHash(alg);
+      let isPinned = false;
+      const origUpdate = h.update.bind(h);
+      const origDigest = h.digest.bind(h);
+      h.update = (data, ...rest) => {
+        if (alg === 'sha256' && Buffer.isBuffer(data) && data.length === assetPin.bytes && data[0] === 0x42 && data[1] === 0x42) {
+          isPinned = true;
+        }
+        return origUpdate(data, ...rest);
+      };
+      h.digest = (enc) => (isPinned && enc === 'hex' ? assetPin.sha256 : origDigest(enc));
+      return h;
+    });
+    try {
+      const emptyWork = path.join(tmp, 'empty-work');
+      fs.mkdirSync(emptyWork, { recursive: true });
+      prepare(source, emptyWork, modelFile);
+      const markerPath = path.join(emptyWork, '.whaleisle-mobile-runtime-work.json');
+      assert.equal(JSON.parse(fs.readFileSync(markerPath, 'utf8')).owner, 'whaleisle-mobile-runtime');
+      put(path.join(emptyWork, 'stale.txt'), 'stale');
+      prepare(source, emptyWork, modelFile);
+      assert.equal(fs.existsSync(path.join(emptyWork, 'stale.txt')), false);
+      assert.equal(fs.existsSync(markerPath), true);
+
+      // Previously owned work identified solely via prepare()'s source-provenance.json is also permitted.
+      fs.unlinkSync(markerPath);
+      put(path.join(emptyWork, 'stale2.txt'), 'stale2');
+      prepare(source, emptyWork, modelFile);
+      assert.equal(fs.existsSync(path.join(emptyWork, 'stale2.txt')), false);
+
+      // Caller-held WorkRoot lease allows prepare() when env token matches and leaves outer lock alive afterward.
+      const leaseWorkOk = path.join(tmp, 'leased-ok-work');
+      acquireWorkLock(leaseWorkOk, 'outer-tok');
+      const savedLeaseTok = process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN;
+      process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN = 'outer-tok';
+      try {
+        prepare(source, leaseWorkOk, modelFile);
+        assert.equal(fs.existsSync(`${leaseWorkOk}.lock`), true);
+      } finally {
+        if (savedLeaseTok === undefined) delete process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN;
+        else process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN = savedLeaseTok;
+        releaseWorkLock(leaseWorkOk, 'outer-tok');
+      }
+      assert.equal(fs.existsSync(`${leaseWorkOk}.lock`), false);
+
+      // (d) Relative symlink escaping copied source subtree must fail before writing to work/outside.
+      const escapedSrc = path.join(tmp, 'escaped-source');
+      makePreparedSource(escapedSrc);
+      const relLink = path.join(escapedSrc, 'mobile', 'web', 'escape-dir');
+      let canSymlink = false;
+      try {
+        fs.symlinkSync(path.relative(path.dirname(relLink), tmp), relLink, process.platform === 'win32' ? 'junction' : 'dir');
+        canSymlink = true;
+      } catch {}
+      if (canSymlink) {
+        const escapeWork = path.join(tmp, 'escape-work');
+        assert.throws(() => prepare(escapedSrc, escapeWork, modelFile), /link escapes target subtree/i);
+        assert.equal(fs.existsSync(path.join(escapeWork, 'mobile', 'web', 'escape-dir')), false);
+      }
+    } finally {
+      mockHash.mock.restore();
+    }
+
+    // (e) Stage refuses relative escaping links and pre-existing symlinked ancestor directories in harness/work.
+    const stBase = makeStageFixture(path.join(tmp, 'stage-e'));
+    const linkWork = path.join(stBase.work, 'mobile', 'web', 'bad-rel');
+    let stageSym = false;
+    try {
+      fs.symlinkSync('../../../dest', linkWork, process.platform === 'win32' ? 'dir' : 'dir');
+      stageSym = true;
+    } catch {}
+    if (stageSym) {
+      assert.throws(() => stage(stBase.work, stBase.harness, stBase.node, stBase.dest), /link escapes target subtree/i);
+      fs.unlinkSync(linkWork);
+    } else {
+      const symAnc = path.join(stBase.harness, 'apps', 'cli', 'sym-anc');
+      let ancLinked = false;
+      try {
+        fs.symlinkSync(tmp, symAnc, 'junction');
+        ancLinked = true;
+      } catch {}
+      if (ancLinked) {
+        assert.throws(() => stage(stBase.work, stBase.harness, stBase.node, stBase.dest), /link escapes target subtree/i);
+        fs.rmdirSync(symAnc);
+      }
+    }
+
+    // (f) Stage preserves prior valid/absent destPath on failures, refuses unowned dest, enforces .lock, and separates post-commit cleanup.
+    const stFirstFail = makeStageFixture(path.join(tmp, 'stage-first-fail'));
+    const origRenameFirst = fs.renameSync.bind(fs);
+    const origReadFirst = fs.readFileSync.bind(fs);
+    let firstPromoted = false;
+    const spyRenameFirst = t.mock.method(fs, 'renameSync', (oldP, newP) => {
+      if (path.resolve(String(newP)) === path.resolve(stFirstFail.dest)) firstPromoted = true;
+      return origRenameFirst(oldP, newP);
+    });
+    const failFirstVerify = t.mock.method(fs, 'readFileSync', (filePath, ...rest) => {
+      if (firstPromoted && path.resolve(String(filePath)) === path.resolve(path.join(stFirstFail.dest, 'staging-manifest.json'))) {
+        throw new Error('simulated first-publish verify failure');
+      }
+      return origReadFirst(filePath, ...rest);
+    });
+    try {
+      assert.throws(() => stage(stFirstFail.work, stFirstFail.harness, stFirstFail.node, stFirstFail.dest), /simulated first-publish verify failure/);
+    } finally {
+      failFirstVerify.mock.restore();
+      spyRenameFirst.mock.restore();
+    }
+    assert.equal(fs.existsSync(stFirstFail.dest), false);
+    assert.equal(fs.existsSync(`${stFirstFail.dest}.lock`), false);
+
+    // Stage must refuse to overwrite an unowned non-empty destination directory.
+    const unownedDest = path.join(tmp, 'unowned-dest');
+    put(path.join(unownedDest, 'customer-db.sqlite'), 'precious');
+    assert.throws(() => stage(stFirstFail.work, stFirstFail.harness, stFirstFail.node, unownedDest), /unowned non-empty destination directory/i);
+    assert.equal(fs.readFileSync(path.join(unownedDest, 'customer-db.sqlite'), 'utf8'), 'precious');
+
+    const stGood = makeStageFixture(path.join(tmp, 'stage-f'));
+    stage(stGood.work, stGood.harness, stGood.node, stGood.dest);
+    verify(stGood.dest);
+    const v1Marker = 'v1-sentinel';
+    put(path.join(stGood.work, shellFiles[0]), v1Marker);
+    stage(stGood.work, stGood.harness, stGood.node, stGood.dest);
+    assert.equal(fs.readFileSync(path.join(stGood.dest, shellFiles[0]), 'utf8'), v1Marker);
+
+    // Lock metadata write failures must close fd and remove .lock independently for BOTH work lock and dest lock.
+    const origOpenLock = fs.openSync.bind(fs);
+    const origWriteMeta = fs.writeFileSync.bind(fs);
+    let capturedWorkFd = -1;
+    const spyWorkOpen = t.mock.method(fs, 'openSync', (p, flags, ...rest) => {
+      const fd = origOpenLock(p, flags, ...rest);
+      const resolved = path.resolve(String(p));
+      const workLockBase = path.resolve(`${stGood.work}.lock`);
+      if (flags === 'wx' && (resolved === workLockBase || resolved.startsWith(`${workLockBase}.tmp.`))) {
+        capturedWorkFd = fd;
+      }
+      return fd;
+    });
+    const failWorkLockWrite = t.mock.method(fs, 'writeFileSync', (target, ...rest) => {
+      if (typeof target === 'number' && target === capturedWorkFd) {
+        capturedWorkFd = -1;
+        throw new Error('simulated work lock write failure');
+      }
+      return origWriteMeta(target, ...rest);
+    });
+    try {
+      assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, stGood.dest), /simulated work lock write failure/);
+    } finally {
+      failWorkLockWrite.mock.restore();
+      spyWorkOpen.mock.restore();
+    }
+    assert.equal(fs.existsSync(`${stGood.work}.lock`), false);
+    assert.equal(fs.existsSync(`${stGood.dest}.lock`), false);
+
+    // Cross-process OS-handle lock contention refuses concurrent stage without altering destPath, and releases immediately on SIGKILL.
+    const moduleUrl = pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'mobile-runtime.mjs')).href;
+    const holdDestScript = `
+      import { withOSHandleLock } from ${JSON.stringify(moduleUrl)};
+      withOSHandleLock(process.argv[1], 'Mobile runtime staging', 0, () => {
+        process.stdout.write('LOCKED\\n');
+        const holdSab = new Int32Array(new SharedArrayBuffer(4));
+        Atomics.wait(holdSab, 0, 0);
+      });
+    `;
+    const destHolder = spawn(process.execPath, ['--input-type=module', '-e', holdDestScript, `${stGood.dest}.lock`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    try {
+      await new Promise((resolve, reject) => {
+        let out = '';
+        let errOut = '';
+        const timer = setTimeout(() => reject(new Error('timed out waiting for child dest lock: ' + errOut)), 5000);
+        destHolder.stdout.on('data', (d) => {
+          out += d.toString('utf8');
+          if (out.includes('LOCKED')) { clearTimeout(timer); resolve(); }
+        });
+        destHolder.stderr.on('data', (d) => { errOut += d.toString('utf8'); });
+        destHolder.once('exit', (code) => { clearTimeout(timer); reject(new Error('holder exited early: ' + code + ' ' + errOut)); });
+      });
+      put(path.join(stGood.work, shellFiles[0]), 'v2-blocked');
+      assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, stGood.dest), /lock already held/i);
+      assert.equal(fs.readFileSync(path.join(stGood.dest, shellFiles[0]), 'utf8'), v1Marker);
+    } finally {
+      if (destHolder.exitCode === null) {
+        destHolder.kill('SIGKILL');
+        await new Promise((resolve) => destHolder.once('exit', resolve));
+      }
+    }
+    stage(stGood.work, stGood.harness, stGood.node, stGood.dest);
+    assert.equal(fs.readFileSync(path.join(stGood.dest, shellFiles[0]), 'utf8'), 'v2-blocked');
+    put(path.join(stGood.work, shellFiles[0]), v1Marker);
+    stage(stGood.work, stGood.harness, stGood.node, stGood.dest);
+    assert.equal(fs.readFileSync(path.join(stGood.dest, shellFiles[0]), 'utf8'), v1Marker);
+
+    // Upgrade publish: post-promote verify(destPath) failure before commit point must roll back intact v1.
+    const origRenameUpg = fs.renameSync.bind(fs);
+    const origReadUpg = fs.readFileSync.bind(fs);
+    let upgradePromoted = false;
+    const spyRenameUpg = t.mock.method(fs, 'renameSync', (oldP, newP) => {
+      if (path.resolve(String(newP)) === path.resolve(stGood.dest)) upgradePromoted = true;
+      return origRenameUpg(oldP, newP);
+    });
+    const failUpgradeVerify = t.mock.method(fs, 'readFileSync', (filePath, ...rest) => {
+      if (upgradePromoted && path.resolve(String(filePath)) === path.resolve(path.join(stGood.dest, 'staging-manifest.json'))) {
+        throw new Error('simulated upgrade verify failure');
+      }
+      return origReadUpg(filePath, ...rest);
+    });
+    try {
+      assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, stGood.dest), /simulated upgrade verify failure/);
+    } finally {
+      failUpgradeVerify.mock.restore();
+      spyRenameUpg.mock.restore();
+    }
+    assert.equal(fs.readFileSync(path.join(stGood.dest, shellFiles[0]), 'utf8'), v1Marker);
+    verify(stGood.dest);
+
+    // Post-commit backup cleanup failure must NOT delete committed v2 or restore old v1.
+    const v2Marker = 'v2-committed';
+    put(path.join(stGood.work, shellFiles[0]), v2Marker);
+    const origRmBackup = fs.rmSync.bind(fs);
+    let rejectedBackupPath = '';
+    const failBackupRm = t.mock.method(fs, 'rmSync', (target, ...rest) => {
+      const targetStr = String(target);
+      if (path.basename(targetStr).startsWith(`${path.basename(stGood.dest)}.prev.`)) {
+        rejectedBackupPath = targetStr;
+        throw new Error('simulated post-commit backup cleanup failure');
+      }
+      return origRmBackup(target, ...rest);
+    });
+    try {
+      assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, stGood.dest), /simulated post-commit backup cleanup failure/);
+    } finally {
+      failBackupRm.mock.restore();
+      if (rejectedBackupPath) fs.rmSync(rejectedBackupPath, { recursive: true, force: true });
+    }
+    assert.equal(fs.readFileSync(path.join(stGood.dest, shellFiles[0]), 'utf8'), v2Marker);
+    verify(stGood.dest);
+
+    // (g) Stage preserves valid internal links in @chisacode and @deepseek-ai Harness packages, and composes missing @deepseek-ai links cleanly.
+    const stInternal = makeStageFixture(path.join(tmp, 'stage-internal-link'));
+    const pkgTarget = path.join(stInternal.work, 'vendor', 'chisacode-remote', 'packages', 'shared-util');
+    put(path.join(pkgTarget, 'index.js'), 'export const ok = true;\n');
+    const pkgLink = path.join(stInternal.work, 'vendor', 'chisacode-remote', 'node_modules', '@chisacode', 'shared-util');
+    fs.mkdirSync(path.dirname(pkgLink), { recursive: true });
+    let internalLinkMode = process.platform === 'win32' ? 'junction' : 'dir';
+    if (process.platform === 'win32') {
+      try {
+        fs.symlinkSync(path.relative(path.dirname(pkgLink), pkgTarget), pkgLink, 'dir');
+        internalLinkMode = 'dir';
+      } catch {
+        fs.symlinkSync(pkgTarget, pkgLink, 'junction');
+      }
+    } else {
+      fs.symlinkSync(path.relative(path.dirname(pkgLink), pkgTarget), pkgLink, 'dir');
+    }
+
+    // Exercise existing linked @deepseek-ai/dsh-llm-deepseek (internal junction/relative symlink) AND composed dsh-sandbox-local.
+    const preLinkedSrc = path.join(stInternal.harness, 'packages', 'core', 'dsh-llm-deepseek');
+    put(path.join(preLinkedSrc, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-llm-deepseek' }));
+    put(path.join(preLinkedSrc, 'lib', 'index.js'), `work:vendor/deepseek-harness/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js`);
+    const preLinkedDst = path.join(stInternal.harness, 'node_modules', '@deepseek-ai', 'dsh-llm-deepseek');
+    fs.rmSync(preLinkedDst, { recursive: true, force: true });
+    fs.symlinkSync(
+      process.platform === 'win32' ? preLinkedSrc : path.relative(path.dirname(preLinkedDst), preLinkedSrc),
+      preLinkedDst,
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
+
+    const composedSrc = path.join(stInternal.harness, 'packages', 'core', 'dsh-sandbox-local');
+    put(path.join(composedSrc, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-sandbox-local' }));
+    put(path.join(composedSrc, 'lib', 'index.js'), 'export const composed = true;\n');
+    fs.rmSync(path.join(stInternal.harness, 'node_modules', '@deepseek-ai', 'dsh-sandbox-local'), { recursive: true, force: true });
+
+    stage(stInternal.work, stInternal.harness, stInternal.node, stInternal.dest);
+    verify(stInternal.dest);
+    const stagedLink = path.join(stInternal.dest, 'vendor', 'chisacode-remote', 'node_modules', '@chisacode', 'shared-util');
+    const destReal = fs.realpathSync(stInternal.dest);
+    const workReal = fs.realpathSync(stInternal.work);
+    const stagedTargetReal = fs.realpathSync(stagedLink);
+    assert.equal(
+      stagedTargetReal.startsWith(destReal + path.sep),
+      true,
+      `expected staged internal link target ${stagedTargetReal} to stay inside ${destReal}`
+    );
+    assert.equal(stagedTargetReal.startsWith(workReal + path.sep), false);
+    if (internalLinkMode === 'dir' || fs.lstatSync(stagedLink).isSymbolicLink()) {
+      assert.equal(fs.lstatSync(stagedLink).isSymbolicLink(), true);
+    }
+    assert.equal(fs.readFileSync(path.join(stagedLink, 'index.js'), 'utf8'), 'export const ok = true;\n');
+
+    const stagedComposed = path.join(stInternal.dest, 'vendor', 'deepseek-harness', 'node_modules', '@deepseek-ai', 'dsh-sandbox-local');
+    assert.equal(fs.lstatSync(stagedComposed).isSymbolicLink(), true);
+    assert.equal(fs.realpathSync(stagedComposed).startsWith(destReal + path.sep), true);
+    const stagedPreLinked = path.join(stInternal.dest, 'vendor', 'deepseek-harness', 'node_modules', '@deepseek-ai', 'dsh-llm-deepseek');
+    assert.equal(fs.realpathSync(stagedPreLinked).startsWith(destReal + path.sep), true);
+
+    // (h) composeHarnessScope allows valid internal package links (junction / relative dir) and rejects escaping links directly.
+    const chStage = makeStageFixture(path.join(tmp, 'compose-scope-direct'));
+    const hDir = chStage.harness;
+    const hPkgSrc = path.join(hDir, 'packages', 'core', 'dsh-llm-deepseek');
+    put(path.join(hPkgSrc, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-llm-deepseek' }));
+    put(path.join(hPkgSrc, 'lib', 'index.js'), 'export const inTree = true;\n');
+    const hPkgLink = path.join(hDir, 'node_modules', '@deepseek-ai', 'dsh-llm-deepseek');
+    fs.rmSync(hPkgLink, { recursive: true, force: true });
+    fs.symlinkSync(
+      process.platform === 'win32' ? hPkgSrc : path.relative(path.dirname(hPkgLink), hPkgSrc),
+      hPkgLink,
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
+    composeHarnessScope(hDir, hDir);
+
+    const outsidePkg = path.join(tmp, 'outside-harness-pkg');
+    put(path.join(outsidePkg, 'lib', 'index.js'), 'export const escaped = true;\n');
+    const badLink = path.join(hDir, 'node_modules', '@deepseek-ai', 'dsh-sandbox-local');
+    fs.rmSync(badLink, { recursive: true, force: true });
+    fs.symlinkSync(
+      process.platform === 'win32' ? outsidePkg : path.relative(path.dirname(badLink), outsidePkg),
+      badLink,
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
+    assert.throws(() => composeHarnessScope(hDir, hDir), /escapes target subtree/i);
+
+    // (i) Nested work-root mutual exclusion, dead-PID reclamation, and exec-work live lease transaction.
+    const parentWork = path.join(tmp, 'nested-parent-work');
+    const nestedChildWork = path.join(parentWork, 'nested-child');
+    fs.mkdirSync(nestedChildWork, { recursive: true });
+    put(path.join(nestedChildWork, 'keep.txt'), 'child-active');
+    acquireWorkLock(parentWork, 'parent-tok');
+    try {
+      assert.throws(() => acquireWorkLock(nestedChildWork, 'child-tok'), /overlaps active build lease/i);
+    } finally {
+      releaseWorkLock(parentWork, 'parent-tok');
+    }
+    acquireWorkLock(nestedChildWork, 'child-tok');
+    try {
+      assert.throws(() => prepare(source, parentWork, modelFile), /overlaps active build lease/i);
+      assert.equal(fs.readFileSync(path.join(nestedChildWork, 'keep.txt'), 'utf8'), 'child-active');
+      assert.equal(fs.existsSync(`${nestedChildWork}.lock`), true);
+    } finally {
+      releaseWorkLock(nestedChildWork, 'child-tok');
+    }
+
+    const { execFileSync } = await import('node:child_process');
+    const { once } = await import('node:events');
+    const sleeper = spawn(process.execPath, ['-e', 'setInterval(()=>{}, 1000)'], { stdio: 'ignore' });
+    const deadWork = path.join(tmp, 'reclaim-dead-work');
+    fs.mkdirSync(deadWork, { recursive: true });
+    acquireWorkLock(deadWork, 'dead-holder-tok', { ownerPid: sleeper.pid });
+    sleeper.kill();
+    await once(sleeper, 'exit');
+    assert.throws(() => acquireWorkLock(deadWork, 'bad-pid-tok', { ownerPid: sleeper.pid }), /invalid or not alive/i);
+    acquireWorkLock(path.join(deadWork, 'child-after-crash'), 'reclaimed-tok');
+    assert.equal(fs.existsSync(`${deadWork}.lock`), false);
+    releaseWorkLock(path.join(deadWork, 'child-after-crash'), 'reclaimed-tok');
+
+    const execScriptPath = fileURLToPath(new URL('./mobile-runtime.mjs', import.meta.url));
+    const execWorkDir = path.join(tmp, 'exec-work-dir');
+    execFileSync(process.execPath, [
+      execScriptPath, 'exec-work', '--work', execWorkDir, '--',
+      process.execPath, '-e',
+      'const fs=require("fs"); if(!process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN) process.exit(2); if(!fs.existsSync(process.argv[1])) process.exit(3);',
+      `${execWorkDir}.lock`,
+    ], { stdio: 'pipe', env: process.env });
+    assert.equal(fs.existsSync(`${execWorkDir}.lock`), false);
+
+    // (j) Sub-copy intermediate symlink/junction escape & default model junction into WorkRoot rejected before cleanup.
+    const extWeb = path.join(tmp, 'external-mobile', 'web');
+    put(path.join(extWeb, 'index.html'), '<html>external</html>');
+    const symSrc = path.join(tmp, 'sym-mobile-source');
+    for (const f of shellFiles) put(path.join(symSrc, f), `// ${f}`);
+    put(path.join(symSrc, 'scripts/bundle-chisacode-mobile-client.mjs'), '// bundle');
+    put(path.join(symSrc, 'vendor/chisacode-remote/package.json'), JSON.stringify({ name: 'cr', version: '1.0.0' }));
+    put(path.join(symSrc, 'vendor/chisacode-remote/package-lock.json'), '{}');
+    let symSrcLinked = false;
+    try {
+      fs.symlinkSync(path.dirname(extWeb), path.join(symSrc, 'mobile'), process.platform === 'win32' ? 'junction' : 'dir');
+      symSrcLinked = true;
+    } catch {}
+    if (symSrcLinked) {
+      const symSrcWork = path.join(tmp, 'sym-src-work');
+      const mockVadHash = t.mock.method(crypto, 'createHash', (alg) => {
+        const h = origCreateHash(alg);
+        let isPinned = false;
+        const origUpdate = h.update.bind(h);
+        const origDigest = h.digest.bind(h);
+        h.update = (data, ...rest) => {
+          if (alg === 'sha256' && Buffer.isBuffer(data) && data.length === assetPin.bytes && data[0] === 0x42 && data[1] === 0x42) {
+            isPinned = true;
+          }
+          return origUpdate(data, ...rest);
+        };
+        h.digest = (enc) => (isPinned && enc === 'hex' ? assetPin.sha256 : origDigest(enc));
+        return h;
+      });
+      try {
+        assert.throws(() => prepare(symSrc, symSrcWork, modelFile), /symbolic-link|symlink|junction|escapes/i);
+      } finally {
+        mockVadHash.mock.restore();
+      }
+      assert.equal(fs.existsSync(path.join(symSrcWork, 'mobile')), false);
+    }
+
+    const stSubSym = makeStageFixture(path.join(tmp, 'stage-sub-sym'));
+    fs.rmSync(path.join(stSubSym.work, 'mobile'), { recursive: true, force: true });
+    let subSymLinked = false;
+    try {
+      fs.symlinkSync(path.dirname(extWeb), path.join(stSubSym.work, 'mobile'), process.platform === 'win32' ? 'junction' : 'dir');
+      subSymLinked = true;
+    } catch {}
+    if (subSymLinked) {
+      assert.throws(() => stage(stSubSym.work, stSubSym.harness, stSubSym.node, stSubSym.dest), /symbolic-link|symlink|ancestor|escapes/i);
+      assert.equal(fs.existsSync(stSubSym.dest), false);
+    }
+
+    const defModelWork = path.join(tmp, 'default-model-target-work');
+    put(path.join(defModelWork, 'preserve.txt'), 'keep');
+    const badDefModel = path.join(defModelWork, 'real-vad.onnx');
+    put(badDefModel, 'vad-inside-work');
+    const defSrc = path.join(tmp, 'default-model-link-src');
+    makePreparedSource(defSrc);
+    const defVadPath = path.join(defSrc, 'vendor/chisacode-remote/packages/server/src/server/speech/providers/local/sherpa/assets/silero_vad.onnx');
+    fs.mkdirSync(path.dirname(defVadPath), { recursive: true });
+    let defModelLinked = false;
+    try {
+      fs.rmSync(path.dirname(defVadPath), { recursive: true, force: true });
+      fs.symlinkSync(defModelWork, path.dirname(defVadPath), process.platform === 'win32' ? 'junction' : 'dir');
+      defModelLinked = true;
+    } catch {}
+    if (defModelLinked) {
+      assert.throws(() => prepare(defSrc, defModelWork), /symbolic-link|symlink|disjoint|escapes/i);
+      assert.equal(fs.readFileSync(path.join(defModelWork, 'preserve.txt'), 'utf8'), 'keep');
+    }
+
+    // (k) Phase B rollback failure reports occupied candidate & retained good backup without destroying backup.
+    const stRb = makeStageFixture(path.join(tmp, 'stage-rollback-err'));
+    put(path.join(stRb.work, shellFiles[0]), 'good-v1');
+    stage(stRb.work, stRb.harness, stRb.node, stRb.dest);
+    verify(stRb.dest);
+    put(path.join(stRb.work, shellFiles[0]), 'bad-v2');
+    const origRenameRb = fs.renameSync.bind(fs);
+    const origReadRb = fs.readFileSync.bind(fs);
+    const origRmRb = fs.rmSync.bind(fs);
+    let rbPromoted = false;
+    let retainedBackup = '';
+    const spyRenameRb = t.mock.method(fs, 'renameSync', (oldP, newP) => {
+      if (path.basename(String(newP)).startsWith(`${path.basename(stRb.dest)}.prev.`)) retainedBackup = String(newP);
+      if (path.resolve(String(newP)) === path.resolve(stRb.dest)) rbPromoted = true;
+      if (rbPromoted && path.resolve(String(oldP)) === path.resolve(stRb.dest)) {
+        throw new Error('EACCES quarantine locked');
+      }
+      return origRenameRb(oldP, newP);
+    });
+    const failRbVerify = t.mock.method(fs, 'readFileSync', (filePath, ...rest) => {
+      if (rbPromoted && path.resolve(String(filePath)) === path.resolve(path.join(stRb.dest, 'staging-manifest.json'))) {
+        throw new Error('simulated rb verify fail');
+      }
+      return origReadRb(filePath, ...rest);
+    });
+    const failRbRm = t.mock.method(fs, 'rmSync', (target, ...rest) => {
+      if (rbPromoted && path.resolve(String(target)) === path.resolve(stRb.dest)) {
+        throw new Error('EACCES dest locked');
+      }
+      return origRmRb(target, ...rest);
+    });
+    try {
+      assert.throws(
+        () => stage(stRb.work, stRb.harness, stRb.node, stRb.dest),
+        (err) => /simulated rb verify fail/.test(err.message) && /rollback incomplete/.test(err.message) && /known-good backup retained at/i.test(err.message)
+      );
+    } finally {
+      failRbRm.mock.restore();
+      failRbVerify.mock.restore();
+      spyRenameRb.mock.restore();
+    }
+    assert.ok(retainedBackup && fs.existsSync(retainedBackup));
+    verify(retainedBackup);
+    assert.equal(fs.readFileSync(path.join(retainedBackup, shellFiles[0]), 'utf8'), 'good-v1');
+    fs.rmSync(stRb.dest, { recursive: true, force: true });
+    fs.rmSync(retainedBackup, { recursive: true, force: true });
+
+    // (l) Chained internal links (linkA -> linkB -> targetDir) succeed cleanly on first-time stage().
+    const stChain = makeStageFixture(path.join(tmp, 'stage-chain'));
+    const chainLeaf = path.join(stChain.work, 'vendor/chisacode-remote/packages/chain-leaf');
+    put(path.join(chainLeaf, 'index.js'), 'export const chained = 1;\n');
+    const chainB = path.join(stChain.work, 'vendor/chisacode-remote/node_modules/@chisacode/chain-b');
+    const chainA = path.join(stChain.work, 'vendor/chisacode-remote/node_modules/@chisacode/chain-a');
+    fs.mkdirSync(path.dirname(chainB), { recursive: true });
+    fs.symlinkSync(
+      process.platform === 'win32' ? chainLeaf : path.relative(path.dirname(chainB), chainLeaf),
+      chainB,
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
+    fs.symlinkSync(
+      process.platform === 'win32' ? chainB : path.relative(path.dirname(chainA), chainB),
+      chainA,
+      process.platform === 'win32' ? 'junction' : 'dir'
+    );
+    stage(stChain.work, stChain.harness, stChain.node, stChain.dest);
+    verify(stChain.dest);
+    const stagedChainA = path.join(stChain.dest, 'vendor/chisacode-remote/node_modules/@chisacode/chain-a');
+    const chainDestReal = fs.realpathSync(stChain.dest);
+    assert.equal(fs.realpathSync(stagedChainA).startsWith(chainDestReal + path.sep), true);
+    assert.equal(fs.readFileSync(path.join(stagedChainA, 'index.js'), 'utf8'), 'export const chained = 1;\n');
+
+    // (m) Dest ownership check rejects tampered format-2 node binary and mismatched format-3 nodeSHA256, and stage() protects reference/electron.
+    const stTamper2 = makeStageFixture(path.join(tmp, 'stage-tamper-f2'));
+    stage(stTamper2.work, stTamper2.harness, stTamper2.node, stTamper2.dest);
+    put(path.join(stTamper2.dest, 'node', stTamper2.nodeRel), 'tampered-node-bytes');
+    assert.throws(() => stage(stTamper2.work, stTamper2.harness, stTamper2.node, stTamper2.dest), /unowned non-empty destination directory/i);
+
+    const f3Dest = path.join(tmp, 'tampered-f3-dest');
+    put(path.join(f3Dest, shellFiles[0]), 'shell-v3');
+    const f3ShellHash = crypto.createHash('sha256').update('shell-v3').digest('hex');
+    put(path.join(f3Dest, 'node.exe'), 'node-v3');
+    const f3NodeHash = crypto.createHash('sha256').update('node-v3').digest('hex');
+    put(path.join(f3Dest, 'staging-manifest.json'), JSON.stringify({
+      format: 3,
+      profile: 'installed-0.2.2-rc.5',
+      platform: process.platform,
+      arch: process.arch,
+      nodePath: 'node.exe',
+      files: { [shellFiles[0]]: f3ShellHash, 'node.exe': 'f'.repeat(64) },
+      harnessPeer: { path: '../deepseek-harness' },
+    }));
+    put(path.join(f3Dest, 'node-build.json'), JSON.stringify({
+      platform: process.platform,
+      arch: process.arch,
+      runtime: 'node',
+      nodeSHA256: f3NodeHash,
+    }));
+    assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, f3Dest), /unowned non-empty destination directory/i);
+
+    const repoRootRef = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'reference', 'electron');
+    if (fs.existsSync(repoRootRef)) {
+      assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, repoRootRef), /disjoint/i);
+    }
+
+    // (n) Cross-process registry lock serializes concurrent processes and recovers cleanly after SIGKILL.
+    const regLockPath = path.join(process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR, 'registry.lock');
+    const regLog = path.join(tmp, 'reg-order.log');
+    const regWorkerScript = `
+      import fs from 'node:fs';
+      import { withOSHandleLock } from ${JSON.stringify(moduleUrl)};
+      const [lockPath, logPath, tag] = process.argv.slice(1);
+      withOSHandleLock(lockPath, 'Work lease registry', 5000, () => {
+        fs.appendFileSync(logPath, tag + ':start\\n');
+        const sab = new Int32Array(new SharedArrayBuffer(4));
+        Atomics.wait(sab, 0, 0, 120);
+        fs.appendFileSync(logPath, tag + ':end\\n');
+      });
+    `;
+    const regChildA = spawn(process.execPath, ['--input-type=module', '-e', regWorkerScript, regLockPath, regLog, 'A'], { stdio: 'pipe' });
+    const regChildB = spawn(process.execPath, ['--input-type=module', '-e', regWorkerScript, regLockPath, regLog, 'B'], { stdio: 'pipe' });
+    await Promise.all([
+      new Promise((resolve, reject) => regChildA.once('exit', (c) => (c === 0 ? resolve() : reject(new Error('regChildA exited ' + c))))),
+      new Promise((resolve, reject) => regChildB.once('exit', (c) => (c === 0 ? resolve() : reject(new Error('regChildB exited ' + c))))),
+    ]);
+    const regEvents = fs.readFileSync(regLog, 'utf8').trim().split(/\r?\n/);
+    assert.equal(regEvents.length, 4);
+    assert.equal(regEvents[0].split(':')[0], regEvents[1].split(':')[0]);
+    assert.equal(regEvents[2].split(':')[0], regEvents[3].split(':')[0]);
+    assert.notEqual(regEvents[0].split(':')[0], regEvents[2].split(':')[0]);
+
+    const regKiller = spawn(process.execPath, ['--input-type=module', '-e', holdDestScript, regLockPath], { stdio: ['ignore', 'pipe', 'pipe'] });
+    try {
+      await new Promise((resolve, reject) => {
+        let out = '';
+        let errOut = '';
+        const timer = setTimeout(() => reject(new Error('timed out waiting for reg lock killer: ' + errOut)), 5000);
+        regKiller.stdout.on('data', (d) => {
+          out += d.toString('utf8');
+          if (out.includes('LOCKED')) { clearTimeout(timer); resolve(); }
+        });
+        regKiller.stderr.on('data', (d) => { errOut += d.toString('utf8'); });
+        regKiller.once('exit', (code) => { clearTimeout(timer); reject(new Error('regKiller exited ' + code + ' ' + errOut)); });
+      });
+    } finally {
+      if (regKiller.exitCode === null) {
+        regKiller.kill('SIGKILL');
+        await new Promise((resolve) => regKiller.once('exit', resolve));
+      }
+    }
+    const afterRegKillWork = path.join(tmp, 'after-reg-kill-work');
+    fs.mkdirSync(afterRegKillWork, { recursive: true });
+    acquireWorkLock(afterRegKillWork, 'after-kill-tok');
+    releaseWorkLock(afterRegKillWork, 'after-kill-tok');
+
+    // (o) Crash mid-swap recovers intact prior runtime even if the next stage aborts early or replaces corrupt candidate.
+    const stageTxOwner = 'whaleisle-mobile-stage';
+    const candidateMarkerName = '.whaleisle-stage-candidate.json';
+    const writeMarker = (dir, txId, destReal) => {
+      put(path.join(dir, candidateMarkerName), JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId,
+        dest: destReal,
+        pid: 99999,
+      }));
+    };
+
+    const stCrashPrev = makeStageFixture(path.join(tmp, 'stage-crash-prev'));
+    put(path.join(stCrashPrev.work, shellFiles[0]), 'crash-v1');
+    stage(stCrashPrev.work, stCrashPrev.harness, stCrashPrev.node, stCrashPrev.dest);
+    const destRealCrashPrev = fs.realpathSync(stCrashPrev.dest);
+    const simulatedPrev = `${stCrashPrev.dest}.prev.99999.deadbeef`;
+    fs.renameSync(stCrashPrev.dest, simulatedPrev);
+    const simulatedCand = `${stCrashPrev.dest}.staging.99999.beefcafe`;
+    const txIdCrashPrev = '0123456789abcdef0123456789abcdef';
+    put(path.join(simulatedCand, 'partial.txt'), 'leftover-staging');
+    writeMarker(simulatedCand, txIdCrashPrev, destRealCrashPrev);
+    fs.writeFileSync(`${stCrashPrev.dest}.stage-tx.json`, JSON.stringify({
+      owner: stageTxOwner,
+      format: 1,
+      txId: txIdCrashPrev,
+      state: 'swapping',
+      pid: 99999,
+      dest: destRealCrashPrev,
+      backup: simulatedPrev,
+      candidate: simulatedCand,
+    }));
+    const savedHtml = fs.readFileSync(path.join(stCrashPrev.work, 'mobile/web/index.html'));
+    fs.unlinkSync(path.join(stCrashPrev.work, 'mobile/web/index.html'));
+    assert.throws(() => stage(stCrashPrev.work, stCrashPrev.harness, stCrashPrev.node, stCrashPrev.dest), /resource missing/i);
+    verify(stCrashPrev.dest);
+    assert.equal(fs.readFileSync(path.join(stCrashPrev.dest, shellFiles[0]), 'utf8'), 'crash-v1');
+    assert.equal(fs.existsSync(simulatedPrev), false);
+    assert.equal(fs.existsSync(simulatedCand), false);
+    assert.equal(fs.existsSync(`${stCrashPrev.dest}.stage-tx.json`), false);
+    fs.writeFileSync(path.join(stCrashPrev.work, 'mobile/web/index.html'), savedHtml);
+    put(path.join(stCrashPrev.work, shellFiles[0]), 'crash-v2');
+    stage(stCrashPrev.work, stCrashPrev.harness, stCrashPrev.node, stCrashPrev.dest);
+    assert.equal(fs.readFileSync(path.join(stCrashPrev.dest, shellFiles[0]), 'utf8'), 'crash-v2');
+
+    // Corrupt partially promoted owned candidate with backup present rolls back cleanly before next staging.
+    const stCrashBadDest = makeStageFixture(path.join(tmp, 'stage-crash-baddest'));
+    put(path.join(stCrashBadDest.work, shellFiles[0]), 'good-before-corrupt');
+    stage(stCrashBadDest.work, stCrashBadDest.harness, stCrashBadDest.node, stCrashBadDest.dest);
+    const destRealBadDest = fs.realpathSync(stCrashBadDest.dest);
+    const corruptBackup = `${stCrashBadDest.dest}.prev.99998.cafebabe`;
+    fs.renameSync(stCrashBadDest.dest, corruptBackup);
+    const txIdBadDest = 'fedcba9876543210fedcba9876543210';
+    put(path.join(stCrashBadDest.dest, 'broken.txt'), 'corrupt-incomplete');
+    writeMarker(stCrashBadDest.dest, txIdBadDest, destRealBadDest);
+    fs.writeFileSync(`${stCrashBadDest.dest}.stage-tx.json`, JSON.stringify({
+      owner: stageTxOwner,
+      format: 1,
+      txId: txIdBadDest,
+      state: 'swapping',
+      pid: 99998,
+      dest: destRealBadDest,
+      backup: corruptBackup,
+      candidate: '',
+    }));
+    const badHtml = fs.readFileSync(path.join(stCrashBadDest.work, 'mobile/web/index.html'));
+    fs.unlinkSync(path.join(stCrashBadDest.work, 'mobile/web/index.html'));
+    assert.throws(() => stage(stCrashBadDest.work, stCrashBadDest.harness, stCrashBadDest.node, stCrashBadDest.dest), /resource missing/i);
+    verify(stCrashBadDest.dest);
+    assert.equal(fs.readFileSync(path.join(stCrashBadDest.dest, shellFiles[0]), 'utf8'), 'good-before-corrupt');
+    assert.equal(fs.existsSync(corruptBackup), false);
+
+    // Pre-tx fallback: single verified .prev sibling without tx file also restores.
+    const noTxPrev = `${stCrashBadDest.dest}.prev.99997.feedface`;
+    fs.renameSync(stCrashBadDest.dest, noTxPrev);
+    assert.throws(() => stage(stCrashBadDest.work, stCrashBadDest.harness, stCrashBadDest.node, stCrashBadDest.dest), /resource missing/i);
+    verify(stCrashBadDest.dest);
+    assert.equal(fs.readFileSync(path.join(stCrashBadDest.dest, shellFiles[0]), 'utf8'), 'good-before-corrupt');
+    fs.writeFileSync(path.join(stCrashBadDest.work, 'mobile/web/index.html'), badHtml);
+
+    // (o2) Real Windows junction / harness link backup recovers cleanly across both missing-dest and occupied-dest crashes, plus pre-tx fallback.
+    const stJunc = makeStageFixture(path.join(tmp, 'stage-crash-junction'));
+    const juncPkgName = 'dsh-llm-deepseek';
+    fs.rmSync(path.join(stJunc.harness, 'node_modules', '@deepseek-ai', juncPkgName), { recursive: true, force: true });
+    put(path.join(stJunc.harness, 'packages', 'core', 'llm', 'package.json'), JSON.stringify({ name: `@deepseek-ai/${juncPkgName}` }));
+    put(path.join(stJunc.harness, 'packages', 'core', 'llm', 'lib', 'index.js'), 'export const junctionPkg = "v1";\n');
+    put(path.join(stJunc.work, shellFiles[0]), 'junc-v1');
+    stage(stJunc.work, stJunc.harness, stJunc.node, stJunc.dest);
+    const juncLinkRel = `vendor/deepseek-harness/node_modules/@deepseek-ai/${juncPkgName}`;
+    assert.equal(fs.lstatSync(path.join(stJunc.dest, juncLinkRel)).isSymbolicLink(), true);
+    const destRealJunc = fs.realpathSync(stJunc.dest);
+
+    const juncPrev1 = `${stJunc.dest}.prev.99991.aaaaaaaa`;
+    fs.renameSync(stJunc.dest, juncPrev1);
+    const juncTxId1 = '11112222333344445555666677778888';
+    fs.writeFileSync(`${stJunc.dest}.stage-tx.json`, JSON.stringify({
+      owner: stageTxOwner,
+      format: 1,
+      txId: juncTxId1,
+      state: 'swapping',
+      pid: 99991,
+      dest: destRealJunc,
+      backup: juncPrev1,
+      candidate: '',
+    }));
+    const savedJuncHtml = fs.readFileSync(path.join(stJunc.work, 'mobile/web/index.html'));
+    fs.unlinkSync(path.join(stJunc.work, 'mobile/web/index.html'));
+    assert.throws(() => stage(stJunc.work, stJunc.harness, stJunc.node, stJunc.dest), /resource missing/i);
+    verify(stJunc.dest);
+    assert.equal(fs.readFileSync(path.join(stJunc.dest, shellFiles[0]), 'utf8'), 'junc-v1');
+
+    // Junction backup also recovers when an owned partial candidate currently occupies dest, AND via pre-tx fallback.
+    const juncPrev2 = `${stJunc.dest}.prev.99992.bbbbbbbb`;
+    fs.renameSync(stJunc.dest, juncPrev2);
+    put(path.join(stJunc.dest, shellFiles[0]), 'corrupt-junc-v2');
+    const juncTxId2 = '88887777666655554444333322221111';
+    writeMarker(stJunc.dest, juncTxId2, destRealJunc);
+    fs.writeFileSync(`${stJunc.dest}.stage-tx.json`, JSON.stringify({
+      owner: stageTxOwner,
+      format: 1,
+      txId: juncTxId2,
+      state: 'swapping',
+      pid: 99992,
+      dest: destRealJunc,
+      backup: juncPrev2,
+      candidate: '',
+    }));
+    assert.throws(() => stage(stJunc.work, stJunc.harness, stJunc.node, stJunc.dest), /resource missing/i);
+    verify(stJunc.dest);
+    assert.equal(fs.readFileSync(path.join(stJunc.dest, shellFiles[0]), 'utf8'), 'junc-v1');
+
+    const juncPreTxPrev = `${stJunc.dest}.prev.99993.cccccccc`;
+    fs.renameSync(stJunc.dest, juncPreTxPrev);
+    assert.throws(() => stage(stJunc.work, stJunc.harness, stJunc.node, stJunc.dest), /resource missing/i);
+    verify(stJunc.dest);
+    assert.equal(fs.readFileSync(path.join(stJunc.dest, shellFiles[0]), 'utf8'), 'junc-v1');
+    fs.writeFileSync(path.join(stJunc.work, 'mobile/web/index.html'), savedJuncHtml);
+
+    // (o3) Recovery refuses unowned/mismatched transactions and preserves unowned stranger directories.
+    const stStranger = makeStageFixture(path.join(tmp, 'stage-stranger-guard'));
+    const strangerCand = `${stStranger.dest}.staging.99994.stranger`;
+    put(path.join(strangerCand, 'keep.txt'), 'stranger-staging');
+    const badTxId = 'abcdefabcdefabcdefabcdefabcdefab';
+    fs.writeFileSync(`${stStranger.dest}.stage-tx.json`, JSON.stringify({
+      owner: 'wrong-owner',
+      format: 1,
+      txId: badTxId,
+      state: 'assembling',
+      pid: 99994,
+      dest: stStranger.dest,
+      backup: '',
+      candidate: strangerCand,
+    }));
+    assert.throws(() => stage(stStranger.work, stStranger.harness, stStranger.node, stStranger.dest), /unowned or mismatched stage transaction/i);
+    assert.equal(fs.readFileSync(path.join(strangerCand, 'keep.txt'), 'utf8'), 'stranger-staging');
+
+    fs.mkdirSync(stStranger.dest, { recursive: true });
+    const destRealStranger = fs.realpathSync(stStranger.dest);
+    fs.rmSync(stStranger.dest, { recursive: true, force: true });
+    // Even with a matching tx header, recovery refuses deleting an unowned stranger .staging dir or backup-less unowned dest.
+    fs.writeFileSync(`${stStranger.dest}.stage-tx.json`, JSON.stringify({
+      owner: stageTxOwner,
+      format: 1,
+      txId: badTxId,
+      state: 'assembling',
+      pid: 99994,
+      dest: destRealStranger,
+      backup: '',
+      candidate: strangerCand,
+    }));
+    assert.throws(() => stage(stStranger.work, stStranger.harness, stStranger.node, stStranger.dest), /unowned staging candidate directory/i);
+    assert.equal(fs.readFileSync(path.join(strangerCand, 'keep.txt'), 'utf8'), 'stranger-staging');
+    fs.rmSync(`${stStranger.dest}.stage-tx.json`, { force: true });
+
+    put(path.join(stStranger.dest, 'user-owned.txt'), 'do-not-delete');
+    fs.writeFileSync(`${stStranger.dest}.stage-tx.json`, JSON.stringify({
+      owner: stageTxOwner,
+      format: 1,
+      txId: badTxId,
+      state: 'swapping',
+      pid: 99994,
+      dest: destRealStranger,
+      backup: '',
+      candidate: '',
+    }));
+    assert.throws(() => stage(stStranger.work, stStranger.harness, stStranger.node, stStranger.dest), /unowned destination without backup/i);
+    assert.equal(fs.readFileSync(path.join(stStranger.dest, 'user-owned.txt'), 'utf8'), 'do-not-delete');
+    fs.rmSync(`${stStranger.dest}.stage-tx.json`, { force: true });
+    fs.rmSync(stStranger.dest, { recursive: true, force: true });
+
+    // (o4) Interrupted assembling-phase candidate is reclaimed cleanly without leaving orphan staging trees or touching dest.
+    put(path.join(stStranger.work, shellFiles[0]), 'assemble-v1');
+    stage(stStranger.work, stStranger.harness, stStranger.node, stStranger.dest);
+    const orphanCand = `${stStranger.dest}.staging.99995.orphan`;
+    const assembleTxId = 'aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb';
+    put(path.join(orphanCand, 'partial-copy.txt'), 'aborted-assembly');
+    writeMarker(orphanCand, assembleTxId, fs.realpathSync(stStranger.dest));
+    fs.writeFileSync(`${stStranger.dest}.stage-tx.json`, JSON.stringify({
+      owner: stageTxOwner,
+      format: 1,
+      txId: assembleTxId,
+      state: 'assembling',
+      pid: 99995,
+      dest: fs.realpathSync(stStranger.dest),
+      backup: '',
+      candidate: orphanCand,
+    }));
+    put(path.join(stStranger.work, shellFiles[0]), 'assemble-v2');
+    stage(stStranger.work, stStranger.harness, stStranger.node, stStranger.dest);
+    verify(stStranger.dest);
+    assert.equal(fs.existsSync(orphanCand), false);
+    assert.equal(fs.readFileSync(path.join(stStranger.dest, shellFiles[0]), 'utf8'), 'assemble-v2');
+
+    // (p) Upstream checkout C:/AI/Deepseek-Harness-Desktop and sibling checkout remain protected even with env vars unset, including lease registry dir.
+    const savedES = process.env.WHALEISLE_ELECTRON_SOURCE;
+    const savedCES = process.env.WHALEISLE_CURRENT_ELECTRON_SOURCE;
+    delete process.env.WHALEISLE_ELECTRON_SOURCE;
+    delete process.env.WHALEISLE_CURRENT_ELECTRON_SOURCE;
+    try {
+      if (process.platform === 'win32') {
+        assert.throws(() => prepare(source, 'C:/AI/Deepseek-Harness-Desktop/work-escape', modelFile), /disjoint/i);
+        assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, 'C:/AI/Deepseek-Harness-Desktop/dest-escape'), /disjoint/i);
+      }
+      const siblingCheckout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'Deepseek-Harness-Desktop');
+      assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, path.join(siblingCheckout, 'dest-escape')), /disjoint/i);
+
+      const leaseTargetWork = path.join(tmp, 'lease-guard-work');
+      fs.mkdirSync(leaseTargetWork, { recursive: true });
+      const prevLeaseEnvForGuard = process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR;
+      try {
+        if (process.platform === 'win32') {
+          const evilLeaseWin = 'C:/AI/Deepseek-Harness-Desktop/evil-leases';
+          process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = evilLeaseWin;
+          assert.throws(() => acquireWorkLock(leaseTargetWork, 'evil-lease-tok'), /disjoint/i);
+          assert.equal(fs.existsSync(evilLeaseWin), false);
+        }
+        const siblingLease = path.join(siblingCheckout, 'evil-sibling-leases');
+        process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = siblingLease;
+        assert.throws(() => acquireWorkLock(leaseTargetWork, 'evil-sib-tok'), /disjoint/i);
+        assert.equal(fs.existsSync(siblingLease), false);
+        if (fs.existsSync(repoRootRef)) {
+          process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = path.join(repoRootRef, 'evil-ref-leases');
+          assert.throws(() => acquireWorkLock(leaseTargetWork, 'evil-ref-tok'), /disjoint/i);
+        }
+      } finally {
+        if (prevLeaseEnvForGuard === undefined) delete process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR;
+        else process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = prevLeaseEnvForGuard;
+      }
+
+      // (q) Atomic work lock sweeps orphaned dead .tmp lock files and refuses corrupt external .lock files.
+      const deadTmpSleeper = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+      await once(deadTmpSleeper, 'exit');
+      const orphanTmpLock = `${leaseTargetWork}.lock.tmp.${deadTmpSleeper.pid}.deadbeef`;
+      fs.writeFileSync(orphanTmpLock, '{"partial":true');
+      acquireWorkLock(leaseTargetWork, 'clean-tmp-tok');
+      assert.equal(fs.existsSync(orphanTmpLock), false);
+      releaseWorkLock(leaseTargetWork, 'clean-tmp-tok');
+
+      const externalLockWork = path.join(tmp, 'external-corrupt-lock-work');
+      fs.mkdirSync(externalLockWork, { recursive: true });
+      fs.writeFileSync(`${externalLockWork}.lock`, 'external-non-json');
+      assert.throws(() => acquireWorkLock(externalLockWork, 'ext-tok'), /Work directory lock already held/i);
+      assert.equal(fs.readFileSync(`${externalLockWork}.lock`, 'utf8'), 'external-non-json');
+
+      // (r) Empty dest staging and crash recovery across all Phase B crash windows (never creates unverified empty .prev backup).
+      const stEmpty = makeStageFixture(path.join(tmp, 'stage-empty-dest'));
+      fs.mkdirSync(stEmpty.dest, { recursive: true });
+      stage(stEmpty.work, stEmpty.harness, stEmpty.node, stEmpty.dest);
+      verify(stEmpty.dest);
+
+      // Simulate crash after Phase B swapping tx record while dest is still empty (before rmdirSync).
+      const stEmptyCrash1 = makeStageFixture(path.join(tmp, 'stage-empty-crash1'));
+      fs.mkdirSync(stEmptyCrash1.dest, { recursive: true });
+      const emptyDestReal1 = fs.realpathSync(stEmptyCrash1.dest);
+      const emptyTxId1 = 'cccccccccccccccc1111111111111111';
+      const emptyCand1 = `${stEmptyCrash1.dest}.staging.99996.empty1`;
+      put(path.join(emptyCand1, 'partial.bin'), 'cand1');
+      writeMarker(emptyCand1, emptyTxId1, emptyDestReal1);
+      fs.writeFileSync(`${stEmptyCrash1.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: emptyTxId1,
+        state: 'swapping',
+        pid: 99996,
+        dest: emptyDestReal1,
+        backup: '',
+        priorEmpty: true,
+        candidate: emptyCand1,
+      }));
+      stage(stEmptyCrash1.work, stEmptyCrash1.harness, stEmptyCrash1.node, stEmptyCrash1.dest);
+      verify(stEmptyCrash1.dest);
+      assert.equal(fs.existsSync(emptyCand1), false);
+
+      // Simulate crash after rmdirSync(dest) and before renameSync(temp, dest).
+      const stEmptyCrash2 = makeStageFixture(path.join(tmp, 'stage-empty-crash2'));
+      const emptyParent2 = path.dirname(stEmptyCrash2.dest);
+      fs.mkdirSync(emptyParent2, { recursive: true });
+      const emptyDestAbs2 = path.join(fs.realpathSync(emptyParent2), path.basename(stEmptyCrash2.dest));
+      const emptyTxId2 = 'dddddddddddddddd2222222222222222';
+      const emptyCand2 = `${stEmptyCrash2.dest}.staging.99997.empty2`;
+      put(path.join(emptyCand2, 'partial.bin'), 'cand2');
+      writeMarker(emptyCand2, emptyTxId2, emptyDestAbs2);
+      fs.writeFileSync(`${stEmptyCrash2.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: emptyTxId2,
+        state: 'swapping',
+        pid: 99997,
+        dest: emptyDestAbs2,
+        backup: '',
+        priorEmpty: true,
+        candidate: emptyCand2,
+      }));
+      stage(stEmptyCrash2.work, stEmptyCrash2.harness, stEmptyCrash2.node, stEmptyCrash2.dest);
+      verify(stEmptyCrash2.dest);
+      assert.equal(fs.existsSync(emptyCand2), false);
+
+      // Simulate crash after renameSync(temp, dest) while candidate at dest fails verification.
+      const stEmptyCrash3 = makeStageFixture(path.join(tmp, 'stage-empty-crash3'));
+      put(path.join(stEmptyCrash3.dest, 'bad.txt'), 'unverified-candidate');
+      const emptyDestReal3 = fs.realpathSync(stEmptyCrash3.dest);
+      const emptyTxId3 = 'eeeeeeeeeeeeeeee3333333333333333';
+      writeMarker(emptyDestReal3, emptyTxId3, emptyDestReal3);
+      fs.writeFileSync(`${stEmptyCrash3.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: emptyTxId3,
+        state: 'swapping',
+        pid: 99998,
+        dest: emptyDestReal3,
+        backup: '',
+        priorEmpty: true,
+        candidate: '',
+      }));
+      stage(stEmptyCrash3.work, stEmptyCrash3.harness, stEmptyCrash3.node, stEmptyCrash3.dest);
+      verify(stEmptyCrash3.dest);
+
+      // (s) Phase A temp EEXIST must not delete pre-existing directory; assembling with dead marker .tmp cleans up.
+      const stTempOwn = makeStageFixture(path.join(tmp, 'stage-temp-ownership'));
+      const foreignDir = path.join(tmp, 'preexisting-temp-dir');
+      put(path.join(foreignDir, 'precious.txt'), 'keep-me');
+      const origMkdir = fs.mkdirSync.bind(fs);
+      let injectedTempCollision = false;
+      const failMkdirTemp = t.mock.method(fs, 'mkdirSync', (p, opts) => {
+        if (!injectedTempCollision && String(p).includes('.staging.')) {
+          injectedTempCollision = true;
+          const e = new Error('EEXIST: file already exists');
+          e.code = 'EEXIST';
+          fs.cpSync(foreignDir, String(p), { recursive: true });
+          throw e;
+        }
+        return origMkdir(p, opts);
+      });
+      try {
+        assert.throws(() => stage(stTempOwn.work, stTempOwn.harness, stTempOwn.node, stTempOwn.dest), /EEXIST/);
+      } finally {
+        failMkdirTemp.mock.restore();
+      }
+      const leftoverStaging = fs.readdirSync(path.dirname(stTempOwn.dest)).filter((n) => n.startsWith(`${path.basename(stTempOwn.dest)}.staging.`));
+      assert.equal(leftoverStaging.length, 1);
+      assert.equal(fs.readFileSync(path.join(path.dirname(stTempOwn.dest), leftoverStaging[0], 'precious.txt'), 'utf8'), 'keep-me');
+      fs.rmSync(path.join(path.dirname(stTempOwn.dest), leftoverStaging[0]), { recursive: true, force: true });
+
+      const partialMarkerCand = `${stTempOwn.dest}.staging.${deadTmpSleeper.pid}.partmark`;
+      const partialMarkerTxId = 'ffffffffffffffff4444444444444444';
+      put(path.join(partialMarkerCand, `.whaleisle-stage-candidate.json.tmp.${deadTmpSleeper.pid}.deadbeef`), '{"partial":true');
+      fs.mkdirSync(stTempOwn.dest, { recursive: true });
+      const tempOwnDestReal = fs.realpathSync(stTempOwn.dest);
+      fs.rmSync(stTempOwn.dest, { recursive: true, force: true });
+      fs.writeFileSync(`${stTempOwn.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: partialMarkerTxId,
+        state: 'assembling',
+        pid: deadTmpSleeper.pid,
+        dest: tempOwnDestReal,
+        backup: '',
+        candidate: partialMarkerCand,
+      }));
+      stage(stTempOwn.work, stTempOwn.harness, stTempOwn.node, stTempOwn.dest);
+      verify(stTempOwn.dest);
+      assert.equal(fs.existsSync(partialMarkerCand), false);
+
+      // (t) Hardlink fallback (EPERM/EXDEV/ENOTSUP) uses exclusive 'wx' create and never overwrites an existing .lock.
+      const fallbackWork = path.join(tmp, 'fallback-wx-work');
+      fs.mkdirSync(fallbackWork, { recursive: true });
+      const origLink = fs.linkSync.bind(fs);
+      const mockLinkEperm = t.mock.method(fs, 'linkSync', (src, dst) => {
+        if (String(dst).endsWith('.lock')) {
+          const e = new Error('EPERM: operation not permitted');
+          e.code = 'EPERM';
+          throw e;
+        }
+        return origLink(src, dst);
+      });
+      try {
+        acquireWorkLock(fallbackWork, 'wx-fallback-tok');
+        const lockedMeta = JSON.parse(fs.readFileSync(`${fallbackWork}.lock`, 'utf8'));
+        assert.equal(lockedMeta.token, 'wx-fallback-tok');
+        releaseWorkLock(fallbackWork, 'wx-fallback-tok');
+        assert.equal(fs.existsSync(`${fallbackWork}.lock`), false);
+
+        fs.writeFileSync(`${fallbackWork}.lock`, 'existing-holder');
+        assert.throws(() => acquireWorkLock(fallbackWork, 'wx-collide-tok'), /Work directory lock already held/i);
+        assert.equal(fs.readFileSync(`${fallbackWork}.lock`, 'utf8'), 'existing-holder');
+        fs.rmSync(`${fallbackWork}.lock`, { force: true });
+      } finally {
+        mockLinkEperm.mock.restore();
+      }
+    } finally {
+      if (savedES === undefined) delete process.env.WHALEISLE_ELECTRON_SOURCE;
+      else process.env.WHALEISLE_ELECTRON_SOURCE = savedES;
+      if (savedCES === undefined) delete process.env.WHALEISLE_CURRENT_ELECTRON_SOURCE;
+      else process.env.WHALEISLE_CURRENT_ELECTRON_SOURCE = savedCES;
+    }
+    } finally {
+      if (savedLeaseDirEnv === undefined) delete process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR;
+      else process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = savedLeaseDirEnv;
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

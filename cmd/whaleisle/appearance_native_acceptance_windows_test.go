@@ -25,6 +25,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
@@ -60,11 +61,61 @@ func runNativeAppearanceAcceptance(output string) (failure error) {
 	if !filepath.IsAbs(output) || !filepath.IsAbs(stage) {
 		return errors.New("absolute output and verified runtime stage required")
 	}
-	root, err := os.MkdirTemp(filepath.Dir(filepath.Dir(output)), "appearance-native-fresh-")
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(output), userConfigBase)
+	if err != nil {
+		return err
+	}
+	output, err = launcherctl.ValidatePathWithinRoot(output, outDir)
+	if err != nil {
+		return err
+	}
+	rootBase, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(outDir), userConfigBase)
+	if err != nil {
+		return err
+	}
+	root, err := os.MkdirTemp(rootBase, "appearance-native-fresh-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(root) }()
+	prevUserData, hadUserData := os.LookupEnv(paths.EnvUserData)
+	prevDSHHome, hadDSHHome := os.LookupEnv("DSH_HOME")
+	prevIsolated, hadIsolated := os.LookupEnv("WHALEISLE_ISOLATED")
+	restoreEnv := func(key, prev string, had bool) error {
+		if had {
+			return os.Setenv(key, prev)
+		}
+		return os.Unsetenv(key)
+	}
+	defer func() {
+		failure = errors.Join(
+			failure,
+			restoreEnv("WHALEISLE_ISOLATED", prevIsolated, hadIsolated),
+			restoreEnv("DSH_HOME", prevDSHHome, hadDSHHome),
+			restoreEnv(paths.EnvUserData, prevUserData, hadUserData),
+		)
+	}()
+	userData, err := launcherctl.ValidateIsolatedUserDataDir(filepath.Join(root, "user-data"), userConfigBase)
+	if err != nil {
+		return err
+	}
+	home := filepath.Join(userData, "dsh-home")
+	if err = os.MkdirAll(userData, 0700); err != nil {
+		return err
+	}
+	if err = os.Setenv("WHALEISLE_ISOLATED", "1"); err != nil {
+		return err
+	}
+	if err = os.Setenv(paths.EnvUserData, userData); err != nil {
+		return err
+	}
+	if err = os.Setenv("DSH_HOME", home); err != nil {
+		return err
+	}
 	record := map[string]any{"schemaVersion": 1, "ownedRoot": root, "runtimeStage": stage, "matrix": []string{"SET-05", "SET-06"},
 		"scope":         "real isolated config/controller persistence, real Host UI-only settings and restart, public MyGo native page/state rendering; no native pointer/keyboard injection",
 		"modelRequests": 0, "credentialsRead": false, "userSettingsChanged": false, "rawOSHelper": false,
@@ -84,7 +135,10 @@ func runNativeAppearanceAcceptance(output string) (failure error) {
 			failure = errors.Join(failure, e)
 		}
 	}()
-	ownedConfig := filepath.Join(root, "config")
+	ownedConfig, err := launcherctl.ValidateIsolatedUserDataDir(filepath.Join(root, "config"), userConfigBase)
+	if err != nil {
+		return err
+	}
 	if err = os.Mkdir(ownedConfig, 0700); err != nil {
 		return err
 	}
@@ -230,7 +284,10 @@ func runNativeAppearanceAcceptance(output string) (failure error) {
 						h.Write([]byte{byte(r >> 8), byte(g >> 8), byte(b >> 8), byte(a >> 8)})
 					}
 				}
-				path := filepath.Join(filepath.Dir(output), name+".png")
+				path, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(filepath.Dir(output), name+".png"), filepath.Dir(output))
+				if pErr != nil {
+					return "", pErr
+				}
 				if e = os.WriteFile(path, data, 0600); e != nil {
 					return "", e
 				}
@@ -401,12 +458,13 @@ func (a *appearanceRPC) RoundTrip(r *http.Request) (*http.Response, error) {
 func appearanceHostSettings(stage, root string, record map[string]any) (*settingsstore.Store, func(), error) {
 	userData := filepath.Join(root, "user-data")
 	home := filepath.Join(userData, "dsh-home")
-	workspace := filepath.Join(root, "workspace")
+	workspace, wErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, "workspace"), root)
+	if wErr != nil {
+		return nil, nil, wErr
+	}
 	if e := os.MkdirAll(workspace, 0700); e != nil {
 		return nil, nil, e
 	}
-	os.Setenv(paths.EnvUserData, userData)
-	os.Setenv("DSH_HOME", home)
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return nil, nil, e

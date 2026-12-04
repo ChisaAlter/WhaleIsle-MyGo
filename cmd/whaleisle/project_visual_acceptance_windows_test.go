@@ -23,9 +23,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/sys/windows"
+	launcherctl "whaleisle/internal/app/launcher"
 	projectctl "whaleisle/internal/app/project"
 	"whaleisle/internal/desktop/previewprocess"
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/projects"
@@ -228,6 +230,26 @@ func runProjectVisualAcceptance() (failure error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(output) || os.Getenv("WHALEISLE_ISOLATED") != "1" {
 		return errors.New("absolute owned root/output and WHALEISLE_ISOLATED=1 required")
 	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	root, err = launcherctl.ValidateIsolatedOwnedPath(root, userConfigBase)
+	if err != nil {
+		return err
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(output), userConfigBase)
+	if err != nil {
+		return err
+	}
+	output, err = launcherctl.ValidatePathWithinRoot(output, outDir)
+	if err != nil {
+		return err
+	}
+	userData, err := launcherctl.ValidateIsolatedUserDataDir(filepath.Join(root, "user-data"), userConfigBase)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("Project visual root must be fresh and absent")
 	}
@@ -277,6 +299,22 @@ func runProjectVisualAcceptance() (failure error) {
 	if err = os.Mkdir(root, 0700); err != nil {
 		return err
 	}
+	if err = os.MkdirAll(userData, 0700); err != nil {
+		return err
+	}
+	prevUserData, hadUserData := os.LookupEnv(paths.EnvUserData)
+	if err = os.Setenv(paths.EnvUserData, userData); err != nil {
+		return err
+	}
+	defer func() {
+		var rErr error
+		if hadUserData {
+			rErr = os.Setenv(paths.EnvUserData, prevUserData)
+		} else {
+			rErr = os.Unsetenv(paths.EnvUserData)
+		}
+		failure = errors.Join(failure, rErr)
+	}()
 	mygo.App.SetName("Project visual lifecycle acceptance")
 	mygo.App.SetPath(mygo.PathUserData, filepath.Join(root, "native"))
 	mygo.App.SetPath(mygo.PathCache, filepath.Join(root, "cache"))

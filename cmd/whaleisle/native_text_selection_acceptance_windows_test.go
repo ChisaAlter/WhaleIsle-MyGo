@@ -22,7 +22,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/desktop/git"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/diffsurface"
 	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/i18n"
@@ -173,8 +175,28 @@ func runNativeTextAcceptance(root, output string) (failure error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(output) || os.Getenv("WHALEISLE_ISOLATED") != "1" {
 		return errors.New("absolute owned root/output and WHALEISLE_ISOLATED=1 required")
 	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	root, err = launcherctl.ValidateIsolatedOwnedPath(root, userConfigBase)
+	if err != nil {
+		return err
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(output), userConfigBase)
+	if err != nil {
+		return err
+	}
+	output, err = launcherctl.ValidatePathWithinRoot(output, outDir)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("acceptance root must be fresh and absent")
+	}
+	userData, err := launcherctl.ValidateIsolatedUserDataDir(filepath.Join(root, "user-data"), userConfigBase)
+	if err != nil {
+		return err
 	}
 	visible := os.Getenv("WHALEISLE_TEXT_ACCEPTANCE_MODE") == "visible"
 	if visible && os.Getenv("WHALEISLE_ISOLATED_VISIBLE") != "1" {
@@ -214,6 +236,22 @@ func runNativeTextAcceptance(root, output string) (failure error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(userData, 0700); err != nil {
+		return err
+	}
+	prevUserData, hadUserData := os.LookupEnv(paths.EnvUserData)
+	if err := os.Setenv(paths.EnvUserData, userData); err != nil {
+		return err
+	}
+	defer func() {
+		var rErr error
+		if hadUserData {
+			rErr = os.Setenv(paths.EnvUserData, prevUserData)
+		} else {
+			rErr = os.Unsetenv(paths.EnvUserData)
+		}
+		failure = errors.Join(failure, rErr)
+	}()
 	// The invoking task owns this one directory and removes it after this
 	// process exits, including any test executable placed beside it.
 	record["ownedRoot"] = root
@@ -254,7 +292,11 @@ func nativeTextSelectionScenarios(root, output string, checks *[]string, record 
 	}
 	text := strings.Join(lines, "\n") + "\n"
 	path := "selection.go"
-	if err := os.WriteFile(filepath.Join(root, path), []byte(text), 0600); err != nil {
+	selPath, err := launcherctl.ValidatePathWithinRoot(filepath.Join(root, path), root)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(selPath, []byte(text), 0600); err != nil {
 		return err
 	}
 	tab := &files.FileTab{Path: path, Preview: text, Draft: text}
@@ -368,7 +410,11 @@ func nativeTextSelectionScenarios(root, output string, checks *[]string, record 
 		if err != nil || img.Bounds().Dx() < 500 || img.Bounds().Dy() < 300 {
 			return fmt.Errorf("invalid scene capture %s: %v", name, err)
 		}
-		return os.WriteFile(filepath.Join(filepath.Dir(output), name+".png"), raw, 0600)
+		capturePath, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(filepath.Dir(output), name+".png"), filepath.Dir(output))
+		if pErr != nil {
+			return pErr
+		}
+		return os.WriteFile(capturePath, raw, 0600)
 	}
 	if hasText(lines[count-1]) {
 		return errors.New("file tail mounted before initial selection")

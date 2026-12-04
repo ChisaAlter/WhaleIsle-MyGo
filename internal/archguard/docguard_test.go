@@ -2,7 +2,9 @@ package archguard
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,15 +15,37 @@ import (
 	gmast "github.com/yuin/goldmark/ast"
 	gmparser "github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"golang.org/x/net/html"
 )
 
 const maxRootAgentsMarkdownBytes = 1024
 
 var (
-	reHTMLAttrRefDouble = regexp.MustCompile(`\b(?:href|src)\s*=\s*"([^"]+)"`)
-	reHTMLAttrRefSingle = regexp.MustCompile(`\b(?:href|src)\s*=\s*'([^']+)'`)
 	reWinDrivePath      = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+	reArchivedGitRef    = regexp.MustCompile(`^([0-9a-f]{7,40}):(.+)$`)
+	reTrailingLineRange = regexp.MustCompile(`:\d+(?:-\d+)?$`)
+	reDocsArtifactRef   = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?docs/[A-Za-z0-9._/-]+\.(?:md|json)(?::\d+(?:-\d+)?)?`)
 )
+
+func extractHTMLRefTargets(raw []byte) []string {
+	var targets []string
+	tk := html.NewTokenizer(bytes.NewReader(raw))
+	for {
+		switch tk.Next() {
+		case html.ErrorToken:
+			return targets
+		case html.StartTagToken, html.SelfClosingTagToken:
+			_, hasAttr := tk.TagName()
+			for hasAttr {
+				key, val, more := tk.TagAttr()
+				hasAttr = more
+				if strings.EqualFold(string(key), "href") || strings.EqualFold(string(key), "src") {
+					targets = append(targets, string(val))
+				}
+			}
+		}
+	}
+}
 
 func checkDocSurface(repoRoot string) ([]string, error) {
 	var hits []string
@@ -95,7 +119,161 @@ func checkDocSurface(repoRoot string) ([]string, error) {
 		hits = append(hits, checkRelativeDocLinks(repoRoot, realRoot, doc.rel, raw)...)
 	}
 
+	hits = append(hits, checkParityJSONRefs(repoRoot, realRoot)...)
+
 	return hits, nil
+}
+
+func checkParityJSONFileRef(repoRoot, realRoot, sourceRel, fieldLabel, rawRef string) string {
+	ref := strings.TrimSpace(rawRef)
+	if ref == "" {
+		return fmt.Sprintf("%s %s is empty", sourceRel, fieldLabel)
+	}
+	if m := reArchivedGitRef.FindStringSubmatch(ref); m != nil {
+		archTarget := reTrailingLineRange.ReplaceAllString(strings.TrimSpace(m[2]), "")
+		if archTarget == "" || reWinDrivePath.MatchString(archTarget) {
+			return fmt.Sprintf("%s %s has invalid archived ref %q", sourceRel, fieldLabel, rawRef)
+		}
+		cleanArch := filepath.ToSlash(filepath.Clean(filepath.FromSlash(archTarget)))
+		if strings.HasPrefix(cleanArch, "..") || filepath.IsAbs(archTarget) {
+			return fmt.Sprintf("%s %s has escaping archived ref %q", sourceRel, fieldLabel, rawRef)
+		}
+		return ""
+	}
+	if reWinDrivePath.MatchString(ref) {
+		return fmt.Sprintf("%s %s contains non-portable drive path %q", sourceRel, fieldLabel, rawRef)
+	}
+	target := reTrailingLineRange.ReplaceAllString(ref, "")
+	var candidate string
+	if strings.HasPrefix(target, "docs/") {
+		candidate = filepath.Join(repoRoot, filepath.FromSlash(target))
+	} else {
+		candidate = filepath.Join(repoRoot, filepath.Dir(filepath.FromSlash(sourceRel)), filepath.FromSlash(target))
+	}
+	clean := filepath.Clean(candidate)
+	rel, err := filepath.Rel(repoRoot, clean)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Sprintf("%s %s references %q outside repository root", sourceRel, fieldLabel, rawRef)
+	}
+	if _, err := os.Stat(clean); err != nil {
+		return fmt.Sprintf("%s %s references missing file %q", sourceRel, fieldLabel, rawRef)
+	}
+	realTarget, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return fmt.Sprintf("%s %s failed realpath resolution for %q: %v", sourceRel, fieldLabel, rawRef, err)
+	}
+	realRel, err := filepath.Rel(realRoot, realTarget)
+	if err != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
+		return fmt.Sprintf("%s %s references %q resolving outside repository root", sourceRel, fieldLabel, rawRef)
+	}
+	return ""
+}
+
+func checkParityJSONRefs(repoRoot, realRoot string) []string {
+	var hits []string
+
+	readOptional := func(rel string) ([]byte, bool) {
+		raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil, false
+			}
+			hits = append(hits, fmt.Sprintf("read %s: %v", rel, err))
+			return nil, false
+		}
+		return raw, true
+	}
+
+	const covRel = "docs/parity/full-audit-20261102/coverage.json"
+	if raw, ok := readOptional(covRel); ok {
+		var cov struct {
+			ActionInventory struct {
+				Index   string `json:"index"`
+				Domains []struct {
+					File string `json:"file"`
+				} `json:"domains"`
+			} `json:"actionInventory"`
+		}
+		if err := json.Unmarshal(raw, &cov); err != nil {
+			hits = append(hits, fmt.Sprintf("parse %s: %v", covRel, err))
+		} else {
+			if msg := checkParityJSONFileRef(repoRoot, realRoot, covRel, "actionInventory.index", cov.ActionInventory.Index); msg != "" {
+				hits = append(hits, msg)
+			}
+			for i, d := range cov.ActionInventory.Domains {
+				if msg := checkParityJSONFileRef(repoRoot, realRoot, covRel, fmt.Sprintf("actionInventory.domains[%d].file", i), d.File); msg != "" {
+					hits = append(hits, msg)
+				}
+			}
+		}
+	}
+
+	const metricsRel = "docs/parity/chrome-metrics-20261024.json"
+	if raw, ok := readOptional(metricsRel); ok {
+		var metrics struct {
+			Matrix string `json:"matrix"`
+			Repo   struct {
+				Writes []string `json:"writes"`
+			} `json:"repo"`
+			EvidenceLimits string `json:"evidenceLimits"`
+		}
+		if err := json.Unmarshal(raw, &metrics); err != nil {
+			hits = append(hits, fmt.Sprintf("parse %s: %v", metricsRel, err))
+		} else {
+			if msg := checkParityJSONFileRef(repoRoot, realRoot, metricsRel, "matrix", metrics.Matrix); msg != "" {
+				hits = append(hits, msg)
+			}
+			for i, w := range metrics.Repo.Writes {
+				if msg := checkParityJSONFileRef(repoRoot, realRoot, metricsRel, fmt.Sprintf("repo.writes[%d]", i), w); msg != "" {
+					hits = append(hits, msg)
+				}
+			}
+			for _, ref := range reDocsArtifactRef.FindAllString(metrics.EvidenceLimits, -1) {
+				if msg := checkParityJSONFileRef(repoRoot, realRoot, metricsRel, "evidenceLimits", ref); msg != "" {
+					hits = append(hits, msg)
+				}
+			}
+		}
+	}
+
+	const gap25Rel = "docs/parity/gap-matrix-20261025.json"
+	if raw, ok := readOptional(gap25Rel); ok {
+		var gm struct {
+			Method []string `json:"method"`
+			Rows   []struct {
+				ID             string `json:"id"`
+				NativeEvidence string `json:"nativeEvidence"`
+				MyGoEvidence   string `json:"mygoEvidence"`
+				RoundEvidence  string `json:"roundEvidence"`
+			} `json:"rows"`
+		}
+		if err := json.Unmarshal(raw, &gm); err != nil {
+			hits = append(hits, fmt.Sprintf("parse %s: %v", gap25Rel, err))
+		} else {
+			for i, m := range gm.Method {
+				for _, ref := range reDocsArtifactRef.FindAllString(m, -1) {
+					if msg := checkParityJSONFileRef(repoRoot, realRoot, gap25Rel, fmt.Sprintf("method[%d]", i), ref); msg != "" {
+						hits = append(hits, msg)
+					}
+				}
+			}
+			for _, row := range gm.Rows {
+				for field, val := range map[string]string{
+					"nativeEvidence": row.NativeEvidence,
+					"mygoEvidence":   row.MyGoEvidence,
+					"roundEvidence":  row.RoundEvidence,
+				} {
+					for _, ref := range reDocsArtifactRef.FindAllString(val, -1) {
+						if msg := checkParityJSONFileRef(repoRoot, realRoot, gap25Rel, fmt.Sprintf("rows[%s].%s", row.ID, field), ref); msg != "" {
+							hits = append(hits, msg)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return hits
 }
 
 func checkRelativeDocLinks(repoRoot, realRoot, docRel string, raw []byte) []string {
@@ -120,6 +298,12 @@ func checkRelativeDocLinks(repoRoot, realRoot, docRel string, raw []byte) []stri
 		if target == "" {
 			return
 		}
+		unescaped, err := url.PathUnescape(target)
+		if err != nil {
+			hits = append(hits, fmt.Sprintf("%s contains invalid URL escape in link %q: %v", docRel, rawTarget, err))
+			return
+		}
+		target = unescaped
 		resolved := filepath.Clean(filepath.Join(repoRoot, filepath.Dir(filepath.FromSlash(docRel)), filepath.FromSlash(target)))
 		rel, err := filepath.Rel(repoRoot, resolved)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -160,10 +344,8 @@ func checkRelativeDocLinks(repoRoot, realRoot, docRel string, raw []byte) []stri
 				seg := node.Lines().At(i)
 				buf.Write(seg.Value(raw))
 			}
-			for _, pat := range []*regexp.Regexp{reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
-				for _, m := range pat.FindAllSubmatch(buf.Bytes(), -1) {
-					checkTarget(string(m[1]))
-				}
+			for _, refTarget := range extractHTMLRefTargets(buf.Bytes()) {
+				checkTarget(refTarget)
 			}
 		case *gmast.RawHTML:
 			var buf bytes.Buffer
@@ -171,10 +353,8 @@ func checkRelativeDocLinks(repoRoot, realRoot, docRel string, raw []byte) []stri
 				seg := node.Segments.At(i)
 				buf.Write(seg.Value(raw))
 			}
-			for _, pat := range []*regexp.Regexp{reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
-				for _, m := range pat.FindAllSubmatch(buf.Bytes(), -1) {
-					checkTarget(string(m[1]))
-				}
+			for _, refTarget := range extractHTMLRefTargets(buf.Bytes()) {
+				checkTarget(refTarget)
 			}
 		}
 		return gmast.WalkContinue, nil
@@ -308,6 +488,62 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		}
 		if len(hits) != 1 || !strings.Contains(hits[0], "outside repository root") {
 			t.Fatalf("got %v, want outside-repository realpath hit", hits)
+		}
+	})
+
+	t.Run("url-unescape-and-html-variants", func(t *testing.T) {
+		tmp := setupClean(t)
+		if err := os.WriteFile(filepath.Join(tmp, "spaced note.md"), []byte("# spaced\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "unquoted.png"), []byte("png"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		body := strings.Join([]string{
+			"[valid-escaped](spaced%20note.md)",
+			"<IMG SRC=unquoted.png>",
+			"<!-- <A HREF=ignored-comment.md>ignored</A> -->",
+			"<A HREF=missing%20upper.md>broken-upper</A>",
+			"[bad-escape](bad%ZZescape.md)",
+		}, "\n")
+		if err := os.WriteFile(filepath.Join(tmp, "README.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hits, err := checkDocSurface(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 2 {
+			t.Fatalf("got %v, want exactly 2 hits (missing%%20upper.md and invalid URL escape)", hits)
+		}
+	})
+
+	t.Run("parity-json-broken-and-archived-refs", func(t *testing.T) {
+		tmp := setupClean(t)
+		auditDir := filepath.Join(tmp, "docs", "parity", "full-audit-20261102")
+		if err := os.MkdirAll(auditDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(auditDir, "supplement-ok.json"), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "docs", "acceptance-ui-parity.md"), []byte("# ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		covBad := `{"actionInventory":{"index":"ACTIONS.md","domains":[{"file":"supplement-ok.json"},{"file":"missing.json"}]}}`
+		if err := os.WriteFile(filepath.Join(auditDir, "coverage.json"), []byte(covBad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gmBad := `{"method":["see 5ab76ecc:docs/status.md:10 and docs/deleted.md"],"rows":[{"id":"S31","nativeEvidence":"docs/acceptance-ui-parity.md","mygoEvidence":"docs/missing2.md","roundEvidence":""}]}`
+		if err := os.WriteFile(filepath.Join(tmp, "docs", "parity", "gap-matrix-20261025.json"), []byte(gmBad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hits, err := checkDocSurface(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 4 {
+			t.Fatalf("got %v, want 4 broken parity JSON reference hits (ACTIONS.md, missing.json, docs/deleted.md, docs/missing2.md)", hits)
 		}
 	})
 }
