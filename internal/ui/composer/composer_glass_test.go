@@ -3,6 +3,7 @@ package composer
 import (
 	"image"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/wallpapers"
@@ -24,12 +25,12 @@ func TestComposerCardNoOuterShadowAnd12pxMenuRadius(t *testing.T) {
 		var borderCol ui.Color
 		tt := ui.NewTester(func(c *ui.Context) {
 			t := design.For(c)
-			borderCol = composerCardBorder(t, true)
+			borderCol = composerCardBorder(t)
 			menuBounds = menuPanelLook(c, ui.Box(c).Width(160).Height(80)).Bounds()
 		}, 300, 200)
 		tt.Frame()
 		if borderCol.A == 0 {
-			t.Fatal("composerCardBorder focused alpha = 0")
+			t.Fatal("composerCardBorder alpha = 0")
 		}
 		if menuBounds.W != 160 {
 			t.Fatalf("menuPanelLook width=%v, want 160", menuBounds.W)
@@ -154,29 +155,40 @@ func TestPermissionMenuMouseOpenHasNoUnhoveredRowHighlight(t *testing.T) {
 		})
 	}, 720, 420)
 	tt.Frame()
+	now := time.Unix(1000, 0)
+	tt.SetTime(now)
 	if got := composerCardFill(&darkTokens); float32(got.A)/255 < design.ComposerDarkGlassCardFloor-0.01 {
 		t.Fatalf("dark glass composerCardFill alpha = %.2f, want >= %.2f", float32(got.A)/255, design.ComposerDarkGlassCardFloor)
 	}
 	tt.Click("访问模式，当前：" + i18n.T(i18n.KeyComposerPermissionWorkspace))
-	tt.Frame()
-	rowRect, ok := tt.Find(i18n.T(i18n.KeyComposerPermissionWorkspace))
-	if !ok {
-		t.Fatal("selected permission menu row missing after click open")
-	}
-	unhoveredPx := tt.Image().RGBAAt(int(rowRect.X+rowRect.W-10), int(rowRect.Y+6))
-	tt.Key(0, ui.KeyDown)
-	tt.Frame()
+	tt.SetTime(now.Add(300 * time.Millisecond))
 	nextRow, ok := tt.Find(i18n.T(i18n.KeyComposerPermissionFullAccess))
 	if !ok {
 		t.Fatal("full-access menu row missing")
 	}
-	keyHighlightedPx := tt.Image().RGBAAt(int(nextRow.X+nextRow.W-10), int(nextRow.Y+6))
-	diff := int(keyHighlightedPx.R) - int(unhoveredPx.R)
-	if diff < 0 {
-		diff = -diff
+	var rowRect ui.Rect
+	for _, r := range tt.FindAll(i18n.T(i18n.KeyComposerPermissionWorkspace)) {
+		if r.W >= 150 && r.Y < nextRow.Y {
+			rowRect = r
+			break
+		}
 	}
-	if diff < 6 {
-		t.Fatalf("expected clean unhovered row on mouse open vs keyboard highlight (unhovered=%+v key=%+v)", unhoveredPx, keyHighlightedPx)
+	if rowRect.W == 0 {
+		t.Fatal("selected permission menu row missing after click open")
+	}
+	unhoveredPx := tt.Image().RGBAAt(int(rowRect.X+rowRect.W-10), int(rowRect.Y+6))
+	nextBeforePx := tt.Image().RGBAAt(int(nextRow.X+nextRow.W-10), int(nextRow.Y+6))
+	tt.Key(0, ui.KeyDown)
+	tt.SetTime(now.Add(600 * time.Millisecond))
+	keyHighlightedPx := tt.Image().RGBAAt(int(nextRow.X+nextRow.W-10), int(nextRow.Y+6))
+	absDiff := func(a, b uint8) int {
+		if a > b {
+			return int(a - b)
+		}
+		return int(b - a)
+	}
+	if absDiff(keyHighlightedPx.R, unhoveredPx.R) < 6 || absDiff(keyHighlightedPx.R, nextBeforePx.R) < 6 {
+		t.Fatalf("expected clean unhovered row on mouse open vs keyboard highlight (unhovered=%+v nextBefore=%+v key=%+v)", unhoveredPx, nextBeforePx, keyHighlightedPx)
 	}
 }
 
@@ -212,5 +224,48 @@ func TestDarkBackdropWithoutGlassKeepsComposerCardDark(t *testing.T) {
 	px := tt.Image().RGBAAt(int(card.X+card.W-40), int(card.Y+20))
 	if px.R >= 90 || px.G >= 90 || px.B >= 90 {
 		t.Fatalf("dark backdrop without glass painted bright white/gray card %v, want dark frosted charcoal", px)
+	}
+}
+
+func TestComposerToolbarChipsUseTextChipScale(t *testing.T) {
+	prevLocale := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(prevLocale) })
+
+	m := permissionModelFixture()
+	modelName := "SWE-2.1 · Devin"
+	m.Snapshot.SelectedModel = modelName
+	m.Snapshot.SelectedModelEffort = ""
+	m.Snapshot.ModelLabels = []string{modelName}
+	permLabel := i18n.T(i18n.KeyComposerPermissionWorkspace)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(24).Gap(design.Sp(4)).Children(func() {
+			View(c, m)
+			ui.Row(c).Gap(design.Sp(4)).Children(func() {
+				ui.Text(c, permLabel).Font(c.Theme().Font).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).FontWeight(design.WeightMedium).SingleLine()
+				ui.Text(c, permLabel).Font(c.Theme().Font).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).FontWeight(design.WeightMedium).SingleLine()
+				ui.Text(c, modelName).Font(c.Theme().Font).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).FontWeight(design.WeightNormal).SingleLine()
+				ui.Text(c, modelName).Font(c.Theme().Font).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).FontWeight(design.WeightNormal).SingleLine()
+			})
+		})
+	}, 880, 420)
+
+	permBoxes := tt.FindAll(permLabel)
+	if len(permBoxes) != 3 {
+		t.Fatalf("got %d permission label boxes, want 3 (chip + 2 refs)", len(permBoxes))
+	}
+	permActual, permChipRef, permSMRef := permBoxes[0], permBoxes[1], permBoxes[2]
+	if permActual.W != permChipRef.W || !(permActual.W < permSMRef.W) {
+		t.Fatalf("permission chip width=%.2f want TextChip=%.2f < TextSM=%.2f", permActual.W, permChipRef.W, permSMRef.W)
+	}
+
+	modelBoxes := tt.FindAll(modelName)
+	if len(modelBoxes) != 3 {
+		t.Fatalf("got %d model label boxes, want 3 (chip + 2 refs)", len(modelBoxes))
+	}
+	modelActual, modelChipRef, modelSMRef := modelBoxes[0], modelBoxes[1], modelBoxes[2]
+	if modelActual.W != modelChipRef.W || !(modelActual.W < modelSMRef.W) {
+		t.Fatalf("model chip width=%.2f want TextChip=%.2f < TextSM=%.2f", modelActual.W, modelChipRef.W, modelSMRef.W)
 	}
 }

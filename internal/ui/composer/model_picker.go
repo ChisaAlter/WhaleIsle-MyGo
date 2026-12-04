@@ -77,10 +77,10 @@ func paintModelSeat(c *ui.Context, m Model) {
 	}
 	trigger := chip(c, *open, secondary).Label(label).Tooltip(tooltip + "  ·  " + i18n.T(i18n.KeyComposerShortcutEsc)).MaxWidth(260).MaxWidthPercent(100).Disabled(m.Inert)
 	trigger.Children(func() {
-		modelFlipText(c, "seat-name:"+modelSelectBinding(m.Snapshot), label, secondary, design.TextSM.Size).Grow(1)
+		modelFlipText(c, "seat-name:"+modelSelectBinding(m.Snapshot), label, secondary, design.TextChip.Size).Grow(1)
 		if effortDisplay != "" && !loading {
 			binding := modelSelectBinding(m.Snapshot)
-			modelFlipText(c, "retained-effort:"+binding, effortDisplay, muted, design.TextSM.Size).Shrink(1000)
+			modelFlipText(c, "retained-effort:"+binding, effortDisplay, muted, design.TextChip.Size).Shrink(1000)
 		}
 		chevron(c, *open)
 	})
@@ -102,7 +102,7 @@ func paintModelSeat(c *ui.Context, m Model) {
 				ui.Column(c).FillWidth().Gap(design.Sp(0.5)).Children(func() {
 					ui.Text(c, header).FontSize(design.TextXS.Size).FontWeight(design.WeightMedium).TextColor(muted)
 					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, label).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(design.TextSM.Size).TextColor(t.PopoverForeground)
+						ui.Text(c, label).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(design.TextChip.Size).TextColor(t.PopoverForeground)
 						if effortDisplay != "" {
 							ui.Text(c, effortDisplay).Shrink(0).SingleLine().FontSize(design.TextXS.Size).TextColor(muted)
 						}

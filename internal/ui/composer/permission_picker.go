@@ -81,8 +81,8 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 		widgets.FlipText(c, display, widgets.FlipTextOptions{
 			Key:        "permission-trigger",
 			Color:      chipInk,
-			FontSize:   design.TextSM.Size,
-			LineHeight: design.TextSM.LineHeight,
+			FontSize:   design.TextChip.Size,
+			LineHeight: design.TextChip.LineHeight,
 			FontWeight: design.WeightMedium,
 		}).Grow(1).MinWidth(0)
 		if value == session.PermissionAutoReview {

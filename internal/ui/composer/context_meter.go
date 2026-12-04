@@ -53,7 +53,7 @@ func paintContextMeter(c *ui.Context, snapshot session.ViewState, height float32
 	ui.PopoverBase(c, trigger, &state.Open, func(panel ui.Element) {
 		panel = menuSurface(c, panel.Width(264).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(2)).AttachTo(trigger, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, design.Sp(2), 0))
 		panel.Children(func() {
-			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyComposerContextUsed), reading)).FontSize(design.TextSM.Size).TextColor(t.PopoverForeground)
+			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyComposerContextUsed), reading)).FontSize(design.TextChip.Size).TextColor(t.PopoverForeground)
 			ui.Text(c, fmt.Sprintf("~%s / %s", compactCount(value.UsedTokens), compactCount(value.ContextWindow))).
 				FontSize(design.TextXS.Size).Selectable().TextColor(muted)
 			// The bar length follows pressure; estimates only divide that length.

@@ -77,9 +77,8 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 	radius := design.RadiusXL
 	disabled := v.Disabled || v.ParentOffline
 	root := ui.Column(c.Key("child-composer")).FillWidth().MinWidth(0).Padding(design.Sp(2), 0, 0, 0).Gap(design.Sp(3)).Radius(radius)
-	focused := !disabled && root.FocusWithin()
 	fill := composerCardFill(t)
-	borderCol := composerCardBorder(t, focused)
+	borderCol := composerCardBorder(t)
 	root.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(r, fill, radius)
 	}).DrawOver(func(p *ui.Painter, r ui.Rect) {

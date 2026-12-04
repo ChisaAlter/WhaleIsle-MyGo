@@ -65,15 +65,12 @@ func composerCardFill(t *design.Tokens) ui.Color {
 	return t.Background
 }
 
-func composerCardBorder(t *design.Tokens, focused bool) ui.Color {
-	if focused {
-		return t.InputFocusBorder()
-	}
+func composerCardBorder(t *design.Tokens) ui.Color {
 	return t.Input
 }
 
 // composerCardBorderWidth keeps the composer outline at a crisp 1 physical pixel
-// across both resting and focused states and across DPI scales.
+// across DPI scales.
 func composerCardBorderWidth(p *ui.Painter) float32 {
 	if scale := p.Scale(); scale > 0 {
 		return 1 / scale
