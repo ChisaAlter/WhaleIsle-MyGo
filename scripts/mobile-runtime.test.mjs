@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, withOSHandleLock, required, shellFiles} from './mobile-runtime.mjs';
 
 test('one isolated staging fixture: complete inventory, repeat build, missing resources fail closed',()=>{
@@ -1292,10 +1292,12 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       verify(stTempOwn.dest);
       assert.equal(fs.existsSync(partialMarkerCand), false);
 
-      // (t) Hardlink fallback (EPERM/EXDEV/ENOTSUP) uses exclusive 'wx' create and never overwrites an existing .lock.
+      // (t) Hardlink fallback (EPERM/EXDEV/ENOTSUP) publishes complete tmp metadata via renameSync (never 'wx') and refuses collision.
       const fallbackWork = path.join(tmp, 'fallback-wx-work');
       fs.mkdirSync(fallbackWork, { recursive: true });
       const origLink = fs.linkSync.bind(fs);
+      const origOpenSyncFallback = fs.openSync.bind(fs);
+      let openedFinalWx = false;
       const mockLinkEperm = t.mock.method(fs, 'linkSync', (src, dst) => {
         if (String(dst).endsWith('.lock')) {
           const e = new Error('EPERM: operation not permitted');
@@ -1304,8 +1306,15 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         }
         return origLink(src, dst);
       });
+      const spyNoWx = t.mock.method(fs, 'openSync', (p, flags, ...rest) => {
+        if (flags === 'wx' && path.resolve(String(p)) === path.resolve(`${fallbackWork}.lock`)) {
+          openedFinalWx = true;
+        }
+        return origOpenSyncFallback(p, flags, ...rest);
+      });
       try {
         acquireWorkLock(fallbackWork, 'wx-fallback-tok');
+        assert.equal(openedFinalWx, false);
         const lockedMeta = JSON.parse(fs.readFileSync(`${fallbackWork}.lock`, 'utf8'));
         assert.equal(lockedMeta.token, 'wx-fallback-tok');
         releaseWorkLock(fallbackWork, 'wx-fallback-tok');
@@ -1316,16 +1325,15 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         assert.equal(fs.readFileSync(`${fallbackWork}.lock`, 'utf8'), 'existing-holder');
         fs.rmSync(`${fallbackWork}.lock`, { force: true });
       } finally {
+        spyNoWx.mock.restore();
         mockLinkEperm.mock.restore();
       }
 
-      // (u) Failed partial write inside 'wx' fallback cleans up the newly created .lock instead of wedging next acquire.
+      // (u) Failed renameSync inside hardlink fallback leaves no partial .lock and cleans tmpLockPath for next acquire.
       const wxPartialWork = path.join(tmp, 'wx-partial-write-work');
       fs.mkdirSync(wxPartialWork, { recursive: true });
-      const origOpenSync2 = fs.openSync.bind(fs);
-      const origWriteSync2 = fs.writeSync.bind(fs);
-      let failOnceWrite = true;
-      let targetWxFd = -1;
+      const origRenameSync2 = fs.renameSync.bind(fs);
+      let failOnceRename = true;
       const mockLinkEperm2 = t.mock.method(fs, 'linkSync', (src, dst) => {
         if (String(dst).endsWith('.lock')) {
           const e = new Error('EPERM: operation not permitted');
@@ -1334,29 +1342,23 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         }
         return origLink(src, dst);
       });
-      const mockOpenWx2 = t.mock.method(fs, 'openSync', (p, flags, ...rest) => {
-        const fd = origOpenSync2(p, flags, ...rest);
-        if (failOnceWrite && flags === 'wx' && path.resolve(String(p)) === path.resolve(`${wxPartialWork}.lock`)) {
-          targetWxFd = fd;
+      const mockRenameFail2 = t.mock.method(fs, 'renameSync', (src, dst) => {
+        if (failOnceRename && path.resolve(String(dst)) === path.resolve(`${wxPartialWork}.lock`)) {
+          failOnceRename = false;
+          throw new Error('simulated atomic rename error');
         }
-        return fd;
-      });
-      const mockWriteFail2 = t.mock.method(fs, 'writeSync', (fd, ...rest) => {
-        if (failOnceWrite && fd === targetWxFd) {
-          failOnceWrite = false;
-          throw new Error('simulated wx partial write error');
-        }
-        return origWriteSync2(fd, ...rest);
+        return origRenameSync2(src, dst);
       });
       try {
-        assert.throws(() => acquireWorkLock(wxPartialWork, 'wx-part-1'), /simulated wx partial write error/);
+        assert.throws(() => acquireWorkLock(wxPartialWork, 'wx-part-1'), /simulated atomic rename error/);
         assert.equal(fs.existsSync(`${wxPartialWork}.lock`), false);
+        const leftoverTmps = fs.readdirSync(tmp).filter((n) => n.startsWith('wx-partial-write-work.lock.tmp.'));
+        assert.equal(leftoverTmps.length, 0);
         acquireWorkLock(wxPartialWork, 'wx-part-2');
         assert.equal(JSON.parse(fs.readFileSync(`${wxPartialWork}.lock`, 'utf8')).token, 'wx-part-2');
         releaseWorkLock(wxPartialWork, 'wx-part-2');
       } finally {
-        mockWriteFail2.mock.restore();
-        mockOpenWx2.mock.restore();
+        mockRenameFail2.mock.restore();
         mockLinkEperm2.mock.restore();
       }
 
@@ -1443,6 +1445,65 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       assert.equal(fs.existsSync(swapPrev), false);
       assert.equal(fs.existsSync(path.join(stPhaseCRec.dest, '.whaleisle-stage-candidate.json')), false);
 
+      // M3: committed state with missing or invalid dest MUST restore verified .prev rather than deleting backup.
+      const stComRestore = makeStageFixture(path.join(tmp, 'stage-committed-restore'));
+      put(path.join(stComRestore.work, shellFiles[0]), 'v1-restore-base');
+      stage(stComRestore.work, stComRestore.harness, stComRestore.node, stComRestore.dest);
+      const comRestoreDestReal = fs.realpathSync(stComRestore.dest);
+      const comRestorePrev = `${stComRestore.dest}.prev.99995.goodprev`;
+      fs.renameSync(stComRestore.dest, comRestorePrev);
+      fs.writeFileSync(`${stComRestore.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'committed',
+        pid: 99995,
+        dest: comRestoreDestReal,
+        backup: comRestorePrev,
+        candidate: '',
+      }));
+      put(path.join(stComRestore.work, shellFiles[0]), 'v2-after-restore');
+      stage(stComRestore.work, stComRestore.harness, stComRestore.node, stComRestore.dest);
+      assert.equal(fs.readFileSync(path.join(stComRestore.dest, shellFiles[0]), 'utf8'), 'v2-after-restore');
+      assert.equal(fs.existsSync(comRestorePrev), false);
+      // Corrupt/missing dest during committed recovery restores v1 first before fail-closed errors if next stage aborts before swap.
+      fs.rmSync(comRestorePrev, { recursive: true, force: true });
+      fs.renameSync(stComRestore.dest, comRestorePrev);
+      put(path.join(stComRestore.dest, 'corrupt.bin'), 'not-staged');
+      put(path.join(stComRestore.dest, '.whaleisle-stage-candidate.json'), JSON.stringify({ owner: stageTxOwner, format: 1, txId: phaseCTx1, dest: comRestoreDestReal }));
+      fs.writeFileSync(`${stComRestore.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'committed',
+        pid: 99996,
+        dest: comRestoreDestReal,
+        backup: comRestorePrev,
+        candidate: '',
+      }));
+      assert.throws(() => stage(path.join(tmp, 'missing-work-ref'), stComRestore.harness, stComRestore.node, stComRestore.dest));
+      assert.equal(fs.readFileSync(path.join(stComRestore.dest, shellFiles[0]), 'utf8'), 'v2-after-restore');
+      verify(stComRestore.dest);
+      assert.equal(fs.existsSync(comRestorePrev), false);
+
+      // M3: rollback-failed/rollback-restored when prior owned v1 is already in dest (no candidate marker) and no backup MUST preserve v1 instead of failing with unowned destination.
+      const rbCandLeftover = `${stComRestore.dest}.staging.99997.leftover`;
+      fs.mkdirSync(rbCandLeftover, { recursive: true });
+      put(path.join(rbCandLeftover, '.whaleisle-stage-candidate.json'), JSON.stringify({ owner: stageTxOwner, format: 1, txId: phaseCTx1, dest: comRestoreDestReal }));
+      fs.writeFileSync(`${stComRestore.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'rollback-failed',
+        pid: 99997,
+        dest: comRestoreDestReal,
+        backup: '',
+        candidate: rbCandLeftover,
+      }));
+      stage(stComRestore.work, stComRestore.harness, stComRestore.node, stComRestore.dest);
+      verify(stComRestore.dest);
+      assert.equal(fs.existsSync(rbCandLeftover), false);
+
       // (w) exec-work tracks live child PID and enforces dead-owner + live-child lease retention across platforms.
       const execAliveWork = path.join(tmp, 'exec-wrapper-kill-work');
       fs.mkdirSync(execAliveWork, { recursive: true });
@@ -1452,6 +1513,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         'process.stdout.write("CHILD_PID:" + process.pid + "\\n"); setInterval(() => {}, 1000);',
       ], { stdio: ['ignore', 'pipe', 'pipe'] });
       let childPid = 0;
+      let trackedPids = [];
       try {
         childPid = await new Promise((resolve, reject) => {
           let buf = '';
@@ -1483,6 +1545,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         }
         const lmBeforeKill = JSON.parse(fs.readFileSync(`${execAliveWork}.lock`, 'utf8'));
         assert.ok(Array.isArray(lmBeforeKill.childPids) && lmBeforeKill.childPids.includes(childPid));
+        trackedPids = lmBeforeKill.childPids.filter((p) => Number.isInteger(p) && p > 0);
         const leasesBeforeKill = JSON.parse(fs.readFileSync(leasesJsonPath, 'utf8'));
         assert.ok(Array.isArray(leasesBeforeKill) && leasesBeforeKill.some((e) => e && e.token === lmBeforeKill.token && Array.isArray(e.childPids) && e.childPids.includes(childPid)));
         assert.throws(() => acquireWorkLock(execAliveWork, 'hijack-while-running'), /Work directory lock already held|overlaps active build lease/i);
@@ -1500,17 +1563,23 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
           assert.throws(() => acquireWorkLock(execAliveWork, 'hijack-tok'), /Work directory lock already held|overlaps active build lease/i);
         }
       } finally {
-        if (childPid > 0) {
-          try { process.kill(childPid); } catch {}
-          const deadWait = Date.now() + 5000;
-          while (Date.now() < deadWait) {
-            try {
-              process.kill(childPid, 0);
-              await new Promise((r) => setTimeout(r, 25));
-            } catch {
-              break;
-            }
+        for (const p of [childPid, ...trackedPids]) {
+          if (p > 0) {
+            try { process.kill(p); } catch {}
           }
+        }
+        const deadWait = Date.now() + 5000;
+        while (Date.now() < deadWait) {
+          let anyAlive = false;
+          for (const p of [childPid, ...trackedPids]) {
+            if (p <= 0) continue;
+            try {
+              process.kill(p, 0);
+              anyAlive = true;
+            } catch {}
+          }
+          if (!anyAlive) break;
+          await new Promise((r) => setTimeout(r, 25));
         }
       }
       acquireWorkLock(execAliveWork, 'after-child-exit-tok');
@@ -1559,6 +1628,55 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       }
       acquireWorkLock(execDeadOwnerWork, 'after-sleeper-exit');
       releaseWorkLock(execDeadOwnerWork, 'after-sleeper-exit');
+
+      // M4: _exec-gate MUST NOT start target command when parent dies/closes fd 3 with EOF before writing 'G'.
+      const gateSentinel = path.join(tmp, 'gate-must-not-run.txt');
+      const gateHolder = spawn(process.execPath, [
+        execScriptPath, '_exec-gate', '--',
+        process.execPath, '-e', `require("node:fs").writeFileSync(${JSON.stringify(gateSentinel)}, "RAN");`,
+      ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+      gateHolder.stdio[3].end();
+      const [gateExit] = await once(gateHolder, 'exit');
+      assert.notEqual(gateExit, 0);
+      assert.equal(fs.existsSync(gateSentinel), false);
+
+      // M4: register-work-children CLI registers live external child PID against matching work lease.
+      const regDeadProc = spawn(process.execPath, ['-e', 'process.exit(0);'], { stdio: 'ignore' });
+      const regDeadPid = regDeadProc.pid;
+      await once(regDeadProc, 'exit');
+      const regWork = path.join(tmp, 'register-children-work');
+      fs.mkdirSync(regWork, { recursive: true });
+      const regSleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+      try {
+        acquireWorkLock(regWork, 'reg-cli-tok');
+        const regRes = spawnSync(process.execPath, [
+          execScriptPath, 'register-work-children', '--work', regWork, '--token', 'reg-cli-tok', '--pid', String(regSleeper.pid),
+        ], { encoding: 'utf8', env: { ...process.env, WHALEISLE_MOBILE_WORK_LEASE_DIR: testLeaseDir } });
+        assert.equal(regRes.status, 0, regRes.stderr);
+        const regLockMeta = JSON.parse(fs.readFileSync(`${regWork}.lock`, 'utf8'));
+        regLockMeta.pid = regDeadPid;
+        fs.writeFileSync(`${regWork}.lock`, JSON.stringify(regLockMeta) + '\n');
+        const leasesNow = JSON.parse(fs.readFileSync(path.join(testLeaseDir, 'leases.json'), 'utf8'));
+        for (const e of leasesNow) {
+          if (e && e.token === 'reg-cli-tok') e.ownerPid = regDeadPid;
+        }
+        fs.writeFileSync(path.join(testLeaseDir, 'leases.json'), JSON.stringify(leasesNow, null, 2) + '\n');
+        assert.throws(() => acquireWorkLock(regWork, 'reg-hijack'), /Work directory lock already held|overlaps active build lease/i);
+      } finally {
+        try { regSleeper.kill(); } catch {}
+        try { await Promise.race([once(regSleeper, 'exit'), new Promise((r) => setTimeout(r, 3000))]); } catch {}
+      }
+      acquireWorkLock(regWork, 'reg-reclaim');
+      releaseWorkLock(regWork, 'reg-reclaim');
+
+      // M4: build-mobile-runtime.ps1 wraps prepare/bundle/probe/stage in exec-work and skips unlock-work when retaining active tree.
+      const psScript = fs.readFileSync(path.join(path.dirname(execScriptPath), 'build-mobile-runtime.ps1'), 'utf8');
+      assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node @prepArgs/);
+      assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper bundle \$Work/);
+      assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node -e \$Probe \$Work/);
+      assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper stage \$Work/);
+      assert.match(psScript, /register-work-children/);
+      assert.match(psScript, /if \(\$workLockHeld -and -not \$keepLockForActiveProcess\)/);
     } finally {
       if (savedES === undefined) delete process.env.WHALEISLE_ELECTRON_SOURCE;
       else process.env.WHALEISLE_ELECTRON_SOURCE = savedES;

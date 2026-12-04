@@ -2,4 +2,4 @@
 
 package main
 
-func startRaiseTrace() {}
+func startRaiseTrace() error { return nil }

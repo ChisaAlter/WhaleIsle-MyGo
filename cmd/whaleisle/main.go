@@ -2176,31 +2176,47 @@ func connectionBanner(st harness.Status, muxReady, muxLost bool) string {
 	return ""
 }
 
-func main() {
-	// WHALEISLE_STACK_DUMP is a diagnostic hook: it periodically writes every
-	// goroutine's stack to PID-qualified files, so a wedged UI thread can be
-	// inspected from a headless run. Installed before the recovery-process
-	// branch so supervised children are covered too. Unset in normal operation.
-	if dump := strings.TrimSpace(os.Getenv("WHALEISLE_STACK_DUMP")); dump != "" {
-		go func() {
-			for i := 0; i < 10; i++ {
-				time.Sleep(20 * time.Second)
-				if f, err := os.Create(fmt.Sprintf("%s.%d.%d", dump, os.Getpid(), i)); err == nil {
-					_ = pprof.Lookup("goroutine").WriteTo(f, 2)
-					_ = f.Close()
-				}
-			}
-		}()
+func startStackDump() error {
+	dump := strings.TrimSpace(os.Getenv("WHALEISLE_STACK_DUMP"))
+	if dump == "" {
+		return nil
 	}
+	probeTarget := fmt.Sprintf("%s.%d.0", dump, os.Getpid())
+	if launcherctl.IsolatedDesktopRun() {
+		if _, err := launcherctl.ValidateIsolatedDiagnosticPath(probeTarget); err != nil {
+			return fmt.Errorf("stack dump path %q: %w", probeTarget, err)
+		}
+	}
+	go func() {
+		for i := 0; i < 10; i++ {
+			time.Sleep(20 * time.Second)
+			target := fmt.Sprintf("%s.%d.%d", dump, os.Getpid(), i)
+			var (
+				f   *os.File
+				err error
+			)
+			if launcherctl.IsolatedDesktopRun() {
+				f, _, err = launcherctl.OpenIsolatedDiagnosticFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+			} else {
+				f, err = os.Create(target)
+			}
+			if err == nil {
+				_ = pprof.Lookup("goroutine").WriteTo(f, 2)
+				_ = f.Close()
+			}
+		}
+	}()
+	return nil
+}
+
+func main() {
 	if handleNativeRecoveryProcess() {
 		return
 	}
 	// WHALEISLE_STARTUP_TRACE is the opt-in cold-start phase timer; this is the
 	// earliest Go code the process runs.
 	startuptrace.Mark("process.start")
-	startUIDiagnostics()
 	startEditorProbe()
-	startRaiseTrace()
 	mygo.App.SetName(product.Name)
 	// A theme switch reaches the window over the interface's transition
 	// duration instead of in one frame.
@@ -2212,6 +2228,20 @@ func main() {
 	configureDesktopName()
 	if err := prepareIsolatedDesktop(); err != nil {
 		log.Println("isolated desktop:", err)
+		return
+	}
+	// Diagnostics and log hooks only open/truncate files after isolated profile
+	// containment has been established.
+	if err := startUIDiagnostics(); err != nil {
+		log.Println("ui diagnostics:", err)
+		return
+	}
+	if err := startStackDump(); err != nil {
+		log.Println("stack dump:", err)
+		return
+	}
+	if err := startRaiseTrace(); err != nil {
+		log.Println("raise trace:", err)
 		return
 	}
 	startuptrace.Mark("shell.prepared")

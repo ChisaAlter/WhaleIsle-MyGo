@@ -27,7 +27,7 @@ var (
 	reArchivedGitRef         = regexp.MustCompile(`^([0-9a-f]{7,40}):(.+)$`)
 	reTrailingLineRange      = regexp.MustCompile(`:\d+(?:-\d+)?$`)
 	reDocsArtifactRef        = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?docs/[A-Za-z0-9._/-]+\.(?:md|json)(?::\d+(?:-\d+)?)?`)
-	reArchivedGitRefAnywhere = regexp.MustCompile(`\b[0-9a-f]{7,40}:(?:docs|tools|internal|scripts|vendor)/[A-Za-z0-9._/-]+(?::\d+(?:-\d+)?)?`)
+	reArchivedGitRefAnywhere = regexp.MustCompile(`\b[0-9a-f]{7,40}:(?:(?:docs|tools|internal|scripts|vendor)/[A-Za-z0-9._/-]+|[A-Za-z0-9][A-Za-z0-9._-]*\.(?:md|json|txt|go|mjs|cjs|js|ps1|py|yml|yaml))(?::\d+(?:-\d+)?)?`)
 	reParityDocRef           = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?(?:(?:docs|tools|internal)/[A-Za-z0-9._/-]+\.md|(?:ACTIONS|AUDIT-CONTRACT|RUNTIME-ACCEPTANCE|IMPLEMENTATION|COMPATIBILITY|NATIVE-ACTIONS|YOUTUBE-MEDIA)\.md)(?::\d+(?:-\d+)?)?`)
 )
 
@@ -699,7 +699,7 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(parityDir, "ok.json"), []byte(okJSON), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		badJSON := fmt.Sprintf(`{"badTree":"%s:docs/review-20261022/round127-157","badCommit":"deadbeef:docs/status.md","missingActions":"see ACTIONS.md","missingDeleted":"see docs/deleted.md"}`, sha)
+		badJSON := fmt.Sprintf(`{"badTree":"%s:docs/review-20261022/round127-157","badCommit":"deadbeef:docs/status.md","badRootFile":"%s:MISSING-ROOT.md","missingActions":"see ACTIONS.md","missingDeleted":"see docs/deleted.md"}`, sha, sha)
 		if err := os.WriteFile(filepath.Join(parityDir, "other.json"), []byte(badJSON), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -708,10 +708,10 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hits) != 4 {
-			t.Fatalf("got %v, want 4 broken ref hits in other.json", hits)
+		if len(hits) != 5 {
+			t.Fatalf("got %v, want 5 broken ref hits in other.json", hits)
 		}
-		for _, sub := range []string{"round127-157", "deadbeef:docs/status.md", "ACTIONS.md", "docs/deleted.md"} {
+		for _, sub := range []string{"round127-157", "deadbeef:docs/status.md", "MISSING-ROOT.md", "ACTIONS.md", "docs/deleted.md"} {
 			found := false
 			for _, h := range hits {
 				if strings.Contains(h, sub) {

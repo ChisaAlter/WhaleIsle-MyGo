@@ -318,25 +318,29 @@ def main() -> int:
         report["regions"][name] = region_stats(worst, box)
 
     wash = None
+    has_wash = False
     if wash_arg is not None:
         wash_path = row / wash_arg
         if not wash_path.exists():
             raise FileNotFoundError(f"Requested wash report not found: {wash_path}")
         wash = json.loads(wash_path.read_text(encoding="utf-8-sig"))
+        has_wash = True
     else:
         std_path = row / "diff-wash.json"
         v2_path = row / "diff-wash.v2.json"
         if std_path.exists():
             std_wash = json.loads(std_path.read_text(encoding="utf-8-sig"))
+            has_wash = True
             if isinstance(std_wash, dict) and type(std_wash.get("schema_version")) is int and std_wash["schema_version"] == 2:
                 wash = std_wash
-            elif v2_path.exists():
+            elif isinstance(std_wash, dict) and v2_path.exists():
                 wash = json.loads(v2_path.read_text(encoding="utf-8-sig"))
             else:
                 wash = std_wash
         elif v2_path.exists():
             wash = json.loads(v2_path.read_text(encoding="utf-8-sig"))
-    if wash is not None:
+            has_wash = True
+    if has_wash:
         report["wash_mask"] = parse_wash_report(wash, (w, h), pair_sha256)
     pathlib.Path(row / out_name).write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"

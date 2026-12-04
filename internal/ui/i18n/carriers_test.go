@@ -425,12 +425,12 @@ func extractFileBuildHints(name string, src []byte) fileBuildHints {
 			walk(node.X, !negated)
 		case *constraint.TagExpr:
 			switch {
-			case !negated && carrierKnownGOOS[node.Tag]:
+			case carrierKnownGOOS[node.Tag]:
 				if !seenOS[node.Tag] {
 					seenOS[node.Tag] = true
 					hints.oses = append(hints.oses, node.Tag)
 				}
-			case !negated && carrierKnownGOARCH[node.Tag]:
+			case carrierKnownGOARCH[node.Tag]:
 				if !seenArch[node.Tag] {
 					seenArch[node.Tag] = true
 					hints.arches = append(hints.arches, node.Tag)
@@ -544,11 +544,22 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 	}
 	sort.Strings(customTags)
 
-	osArches := [][2]string{
+	var osArches [][2]string
+	seenOA := map[[2]string]bool{}
+	addOA := func(osName, archName string) {
+		k := [2]string{osName, archName}
+		if !seenOA[k] {
+			seenOA[k] = true
+			osArches = append(osArches, k)
+		}
+	}
+	for _, oa := range [][2]string{
 		{"windows", "amd64"},
 		{"darwin", "amd64"},
 		{"darwin", "arm64"},
 		{"linux", "amd64"},
+	} {
+		addOA(oa[0], oa[1])
 	}
 	var extraOSes, extraArches []string
 	for osName := range extraOSSet {
@@ -556,14 +567,26 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 	}
 	sort.Strings(extraOSes)
 	for _, osName := range extraOSes {
-		osArches = append(osArches, [2]string{osName, "amd64"}, [2]string{osName, "arm64"})
+		addOA(osName, "amd64")
+		addOA(osName, "arm64")
 	}
+	allOSes := map[string]bool{"windows": true, "darwin": true, "linux": true}
+	for osName := range extraOSSet {
+		allOSes[osName] = true
+	}
+	var allOSList []string
+	for osName := range allOSes {
+		allOSList = append(allOSList, osName)
+	}
+	sort.Strings(allOSList)
 	for archName := range extraArchSet {
 		extraArches = append(extraArches, archName)
 	}
 	sort.Strings(extraArches)
-	for _, archName := range extraArches {
-		osArches = append(osArches, [2]string{"linux", archName}, [2]string{"windows", archName})
+	for _, osName := range allOSList {
+		for _, archName := range extraArches {
+			addOA(osName, archName)
+		}
 	}
 
 	const maxSubsets = 512
@@ -846,7 +869,6 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 			sort.Strings(neg)
 			return strings.Join(pos, ",") + "|" + strings.Join(neg, ",")
 		}
-		steps := 0
 		for _, oa := range osArches {
 			goos, goarch := oa[0], oa[1]
 			toolSet := map[string]bool{}
@@ -854,12 +876,14 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 				toolSet[tt] = true
 			}
 			for _, cgo := range []bool{false, true} {
+				steps := 0
 				stdEvalCGO := func(tag string) (bool, bool) {
 					return evalStdCarrierTag(tag, goos, goarch, cgo, toolSet, releaseTagSet)
 				}
 				type fileDNFEntry struct {
-					name string
-					dnf  []tagTerm
+					name   string
+					posDNF []tagTerm
+					negDNF []tagTerm
 				}
 				var constrained []fileDNFEntry
 				for _, name := range allNames {
@@ -867,19 +891,28 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 					if len(h.exprs) == 0 || len(h.customTags) == 0 {
 						continue
 					}
-					dnf := []tagTerm{{}}
+					posDNF := []tagTerm{{}}
+					var negDNF []tagTerm
 					for _, ex := range h.exprs {
-						ed, err := exprToDNF(ex, false, stdEvalCGO)
+						posEx, err := exprToDNF(ex, false, stdEvalCGO)
 						if err != nil {
 							return nil, fmt.Errorf("%s: %w", name, err)
 						}
-						dnf, err = dnfAnd(dnf, ed)
+						posDNF, err = dnfAnd(posDNF, posEx)
+						if err != nil {
+							return nil, fmt.Errorf("%s: %w", name, err)
+						}
+						negEx, err := exprToDNF(ex, true, stdEvalCGO)
+						if err != nil {
+							return nil, fmt.Errorf("%s: %w", name, err)
+						}
+						negDNF, err = dnfOr(negDNF, negEx)
 						if err != nil {
 							return nil, fmt.Errorf("%s: %w", name, err)
 						}
 					}
-					if len(dnf) > 0 {
-						constrained = append(constrained, fileDNFEntry{name: name, dnf: dnf})
+					if len(posDNF) > 0 {
+						constrained = append(constrained, fileDNFEntry{name: name, posDNF: posDNF, negDNF: negDNF})
 					}
 				}
 				visited := map[string]bool{}
@@ -897,14 +930,21 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 					if idx == len(constrained) {
 						return tryConfig(targetCfg{os: goos, arch: goarch, cgo: cgo, tags: termPos(cur)})
 					}
-					for _, t := range constrained[idx].dnf {
+					for _, t := range constrained[idx].posDNF {
 						if merged, ok := mergeTerms(cur, t); ok {
 							if err := search(idx+1, merged); err != nil {
 								return err
 							}
 						}
 					}
-					return search(idx+1, cur)
+					for _, nt := range constrained[idx].negDNF {
+						if merged, ok := mergeTerms(cur, nt); ok {
+							if err := search(idx+1, merged); err != nil {
+								return err
+							}
+						}
+					}
+					return nil
 				}
 				if err := search(0, tagTerm{}); err != nil {
 					return nil, err
@@ -1998,4 +2038,79 @@ func useOnAndroid(err error) {
 	assertExactHits(t, andHits, []string{
 		"use_linux.go:5 assigns raw error to welcome.Model.Note",
 	}, []string{"def_android.go"})
+
+	// M6: exclusion constraint must explore all-9-tags-true subset even when common.go has no build tags.
+	nineExclPkg := map[string][]byte{
+		"common.go": []byte(`package main
+import "whaleisle/internal/ui/welcome"
+type fakeNineModel struct{ Note string }
+func useNineExcl(err error) {
+	m := getNineModel()
+	m.Note = err.Error()
+}
+`),
+		"safe_nine.go": []byte(`//go:build !t1 || !t2 || !t3 || !t4 || !t5 || !t6 || !t7 || !t8 || !t9
+package main
+func getNineModel() fakeNineModel { return fakeNineModel{} }
+`),
+	}
+	nineExclSubs, err := partitionPackageByBuildConfig(nineExclPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nineExclHits []string
+	seenNineExcl := map[string]bool{}
+	for _, sub := range nineExclSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenNineExcl[h] {
+				seenNineExcl[h] = true
+				nineExclHits = append(nineExclHits, h)
+			}
+		}
+	}
+	assertExactHits(t, nineExclHits, []string{
+		"common.go:6 assigns raw error to unresolved type .Note in welcome-importing package",
+	}, []string{"safe_nine.go"})
+
+	// M6: negated GOOS tag (!android) must include android in target matrix even without positive android tag.
+	negAndroidPkg := map[string][]byte{
+		"use_linux.go": []byte(`//go:build linux
+package main
+import "whaleisle/internal/ui/welcome"
+type safeNegAndModel struct{ Note string }
+func useOnNegAndroid(err error) {
+	m := getLinuxNegAndModel()
+	m.Note = err.Error()
+}
+`),
+		"safe_non_android.go": []byte(`//go:build linux && !android
+package main
+func getLinuxNegAndModel() safeNegAndModel { return safeNegAndModel{} }
+`),
+	}
+	negAndSubs, err := partitionPackageByBuildConfig(negAndroidPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var negAndHits []string
+	seenNegAnd := map[string]bool{}
+	for _, sub := range negAndSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenNegAnd[h] {
+				seenNegAnd[h] = true
+				negAndHits = append(negAndHits, h)
+			}
+		}
+	}
+	assertExactHits(t, negAndHits, []string{
+		"use_linux.go:7 assigns raw error to unresolved type .Note in welcome-importing package",
+	}, []string{"safe_non_android.go"})
 }

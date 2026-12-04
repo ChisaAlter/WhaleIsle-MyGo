@@ -4648,7 +4648,11 @@ func collectPoisonedJSBindings(maskedStr, noCommentStr string, stmts []jsCodeSpa
 		}
 	}
 
-	// Pass 1c: multiple top-level declarations for the same binding invalidate static resolution.
+	// Pass 1c: multiple top-level declarations for the same binding invalidate static resolution;
+	// shadowing global require() via any top-level declaration also disables static require() resolution.
+	if topDeclCount["require"] > 0 {
+		poisoned["require"] = true
+	}
 	for name, cnt := range topDeclCount {
 		if cnt > 1 {
 			poisoned[name] = true
@@ -4715,6 +4719,9 @@ func (b *jsFSBindings) applySingleBinding(lhs, rhs string, poisoned map[string]b
 		return
 	}
 	if m := jsRequireCallRe.FindStringSubmatch(rhs); m != nil {
+		if poisoned["require"] {
+			return
+		}
 		mod := m[1]
 		if mod == "" {
 			mod = m[2]
@@ -4776,6 +4783,9 @@ func (b *jsFSBindings) applyDestructuredBinding(inner, rhsRaw string, poisoned m
 		return
 	}
 	if m := jsRequireCallRe.FindStringSubmatch(rhs); m != nil {
+		if poisoned["require"] {
+			return
+		}
 		mod := m[1]
 		if mod == "" {
 			mod = m[2]

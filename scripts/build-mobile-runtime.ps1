@@ -101,7 +101,7 @@ try {
       '--protect', $DestStaging
     )
     if ($SileroVadFile) { $prepArgs += @('--model', $SileroVadFile) }
-    & $Node @prepArgs
+    & $Node $Helper exec-work --work $Work --token $workToken -- $Node @prepArgs
     if ($LASTEXITCODE -ne 0) { throw 'Mobile source preparation failed' }
     $Upstream = Join-Path $Work 'vendor\chisacode-remote'
     $NpmCli = Join-Path $NodeDir 'node_modules\npm\bin\npm-cli.js'
@@ -124,7 +124,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Mobile server build failed' }
         }
     } finally { Pop-Location }
-    & $Node $Helper bundle $Work
+    & $Node $Helper exec-work --work $Work --token $workToken -- $Node $Helper bundle $Work
     if ($LASTEXITCODE -ne 0) { throw 'Mobile browser bundle build failed' }
     # Load native modules only. No daemon, listening socket, home or credentials.
     $Probe = @'
@@ -138,9 +138,9 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
   nodeSHA256:crypto.createHash('sha256').update(fs.readFileSync(process.execPath)).digest('hex')
 },null,2));
 '@
-    & $Node -e $Probe $Work
+    & $Node $Helper exec-work --work $Work --token $workToken -- $Node -e $Probe $Work
     if ($LASTEXITCODE -ne 0) { throw 'Mobile native modules failed plain Node ABI verification' }
-    & $Node $Helper stage $Work (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness') $NodeDir $DestRoot
+    & $Node $Helper exec-work --work $Work --token $workToken -- $Node $Helper stage $Work (Join-Path $ProjectRoot 'runtime\vendor\deepseek-harness') $NodeDir $DestRoot
     if ($LASTEXITCODE -ne 0) { throw 'Mobile runtime staging failed' }
     Write-Host 'Mobile runtime built and staged; live phone/relay acceptance still required.'
 } finally {
@@ -148,14 +148,22 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
     if ($null -eq $savedRuntime) { Remove-Item Env:npm_config_runtime -ErrorAction SilentlyContinue } else { $env:npm_config_runtime = $savedRuntime }
     if ($null -eq $savedTarget) { Remove-Item Env:npm_config_target -ErrorAction SilentlyContinue } else { $env:npm_config_target = $savedTarget }
     if ($null -eq $savedWorkLockToken) { Remove-Item Env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN = $savedWorkLockToken }
+    $keepLockForActiveProcess = $false
     try {
         if ($ownsWork) {
-            $active = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) }
-            if ($active) { Write-Warning "Owned mobile build tree still referenced by another process; retained: $Work" }
-            else { & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix }
+            $active = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) })
+            if ($active.Count -gt 0) {
+                $keepLockForActiveProcess = $true
+                $regArgs = @($Helper, 'register-work-children', '--work', $Work, '--token', $workToken)
+                foreach ($proc in $active) {
+                    $regArgs += @('--pid', "$($proc.ProcessId)")
+                }
+                try { & $Node @regArgs } catch {}
+                Write-Warning "Owned mobile build tree still referenced by another process; retained (and lease held): $Work"
+            } else { & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix }
         }
     } finally {
-        if ($workLockHeld) {
+        if ($workLockHeld -and -not $keepLockForActiveProcess) {
             try { & $Node $Helper unlock-work --work $Work --token $workToken } catch {}
         }
     }

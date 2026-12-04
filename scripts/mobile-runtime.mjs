@@ -612,35 +612,10 @@ export function acquireWorkLock(work, token, options = {}) {
             throw new Error(`Work directory lock already held: ${lockPath}`);
           }
           if (linkErr && ['EPERM', 'EXDEV', 'ENOTSUP'].includes(linkErr.code)) {
-            let exclusiveFd;
-            let createdExclusive = false;
-            try {
-              exclusiveFd = fs.openSync(lockPath, 'wx');
-              createdExclusive = true;
-              const buf = Buffer.from(payload, 'utf8');
-              const written = fs.writeSync(exclusiveFd, buf, 0, buf.length, 0);
-              if (written !== buf.length) {
-                throw new Error(`Incomplete write to work directory lock file ${lockPath}: ${written}/${buf.length}`);
-              }
-              fs.closeSync(exclusiveFd);
-              exclusiveFd = undefined;
-            } catch (wxErr) {
-              if (exclusiveFd !== undefined) {
-                try {
-                  fs.closeSync(exclusiveFd);
-                } catch {}
-                exclusiveFd = undefined;
-              }
-              if (createdExclusive) {
-                try {
-                  fs.rmSync(lockPath, {force: true});
-                } catch {}
-              }
-              if (wxErr && wxErr.code === 'EEXIST') {
-                throw new Error(`Work directory lock already held: ${lockPath}`);
-              }
-              throw wxErr;
+            if (fs.lstatSync(lockPath, {throwIfNoEntry: false})) {
+              throw new Error(`Work directory lock already held: ${lockPath}`);
             }
+            fs.renameSync(tmpLockPath, lockPath);
           } else {
             throw linkErr;
           }
@@ -1484,7 +1459,36 @@ function recoverInterruptedStage(destPath, txPath) {
       }
       removeOwnedDirMarkerLast(backupReal, STAGE_BACKUP_CLEANUP_MARKER);
     };
+    const isVerifiedDestDir = (dirPath) => {
+      const st = fs.lstatSync(dirPath, {throwIfNoEntry: false});
+      if (!st || st.isSymbolicLink() || !st.isDirectory()) return false;
+      try {
+        verify(dirPath);
+        return true;
+      } catch {
+        return false;
+      }
+    };
     const finishCommittedCleanup = () => {
+      const curDestStat = fs.lstatSync(destReal, {throwIfNoEntry: false});
+      if (!isVerifiedDestDir(destReal)) {
+        if (backupPath) {
+          verifyBackupForDest(backupPath, destReal);
+          if (curDestStat) {
+            if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId) && !isOwnedStagedRuntimeDir(destReal)) {
+              throw new Error(`Refusing to replace unowned destination during committed recovery: ${destReal}`);
+            }
+            removeOrQuarantineDest(destReal);
+          }
+          fs.renameSync(backupPath, destReal);
+          verify(destReal);
+          cleanupCandidate();
+          fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
+          fs.rmSync(txPath, {force: true});
+          return;
+        }
+        throw new Error(`Committed stage destination is missing or invalid without backup: ${destReal}`);
+      }
       cleanupBackup({allowEmpty: true});
       cleanupCandidate();
       fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
@@ -1503,7 +1507,7 @@ function recoverInterruptedStage(destPath, txPath) {
       return;
     }
 
-    if (tx.state === 'swapping' || tx.state === 'rollback-failed') {
+    if (tx.state === 'swapping' || tx.state === 'rollback-restored' || tx.state === 'rollback-failed') {
       if (!destStat && backupPath) {
         verifyBackupForDest(backupPath, destReal);
         fs.renameSync(backupPath, destReal);
@@ -1538,17 +1542,21 @@ function recoverInterruptedStage(destPath, txPath) {
         return;
       }
       if (destStat && !backupPath) {
-        let destValid = false;
-        if (tx.state === 'swapping' && !destStat.isSymbolicLink() && destStat.isDirectory()) {
-          try {
-            verify(destReal);
-            destValid = true;
-          } catch {}
-        }
-        if (destValid) {
+        const destHasThisTxMarker = isOwnedStageCandidateDir(destReal, destReal, tx.txId);
+        if (tx.state === 'swapping' && isVerifiedDestDir(destReal)) {
           tx = { ...tx, state: 'committed', updatedAt: Date.now() };
           writeStageTx(txPath, tx);
           finishCommittedCleanup();
+          return;
+        }
+        if (
+          (tx.state === 'rollback-restored' || tx.state === 'rollback-failed') &&
+          !destHasThisTxMarker &&
+          isOwnedStagedRuntimeDir(destReal) &&
+          isVerifiedDestDir(destReal)
+        ) {
+          cleanupCandidate();
+          fs.rmSync(txPath, {force: true});
           return;
         }
         if (
@@ -1561,7 +1569,7 @@ function recoverInterruptedStage(destPath, txPath) {
           fs.rmSync(txPath, {force: true});
           return;
         }
-        if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId)) {
+        if (!destHasThisTxMarker) {
           throw new Error(`Refusing to delete unowned destination without backup: ${destReal}`);
         }
         removeOrQuarantineDest(destReal);
@@ -1803,6 +1811,7 @@ export function stage(work, harness, nodeDir, destination) {
       } catch (err) {
         if (!committed) {
           const rollbackErrors = [];
+          let backupRestored = false;
           if (movedToDest) {
             try {
               fs.rmSync(destPath, {recursive: true, force: true});
@@ -1827,6 +1836,13 @@ export function stage(work, harness, nodeDir, destination) {
                 fs.renameSync(backup, destPath);
                 if (!fs.existsSync(destPath) || fs.existsSync(backup)) {
                   rollbackErrors.push(`restore from backup ${backup} to ${destPath} did not complete; backup exists=${fs.existsSync(backup)}`);
+                } else {
+                  try {
+                    verify(destPath);
+                    backupRestored = true;
+                  } catch (verifyRestoreErr) {
+                    rollbackErrors.push(`restored backup verification failed: ${verifyRestoreErr?.message || verifyRestoreErr}`);
+                  }
                 }
               } catch (restoreErr) {
                 rollbackErrors.push(`restore backup ${backup} to ${destPath} failed: ${restoreErr?.message || restoreErr}; known-good backup retained at ${backup}`);
@@ -1835,6 +1851,7 @@ export function stage(work, harness, nodeDir, destination) {
           } else if (!backup && priorEmpty && !fs.lstatSync(destPath, {throwIfNoEntry: false})) {
             try {
               fs.mkdirSync(destPath, {recursive: false});
+              backupRestored = true;
             } catch (restoreEmptyErr) {
               rollbackErrors.push(`restore empty destination ${destPath} failed: ${restoreEmptyErr?.message || restoreEmptyErr}`);
             }
@@ -1850,10 +1867,10 @@ export function stage(work, harness, nodeDir, destination) {
                 owner: STAGE_TX_OWNER,
                 format: 1,
                 txId,
-                state: 'rollback-failed',
+                state: backupRestored ? 'rollback-restored' : 'rollback-failed',
                 pid: process.pid,
                 dest: destPath,
-                backup,
+                backup: backupRestored ? '' : backup,
                 priorEmpty,
                 candidate: temp,
                 rollbackErrors,
@@ -2131,6 +2148,139 @@ export function parseExecWorkCLIArgs(args) {
   }
   return { work, token, source, modelFile, extraProtected, command, commandArgs };
 }
+export function parseWorkChildrenCLIArgs(args) {
+  let work = '';
+  let token = '';
+  const pids = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('--')) {
+      throw new Error(`Unexpected positional argument for register-work-children: ${arg}`);
+    }
+    const eq = arg.indexOf('=');
+    const flag = eq >= 0 ? arg.slice(0, eq) : arg;
+    let value = eq >= 0 ? arg.slice(eq + 1) : '';
+    if (eq < 0) {
+      if (i + 1 >= args.length || args[i + 1].startsWith('--')) {
+        throw new Error(`Missing value for ${flag}`);
+      }
+      value = args[++i];
+    }
+    if (!value || !String(value).trim()) {
+      throw new Error(`Empty value for ${flag}`);
+    }
+    if (flag === '--work') {
+      if (work) throw new Error('Duplicate --work flag');
+      work = value;
+    } else if (flag === '--token') {
+      if (token) throw new Error('Duplicate --token flag');
+      token = value;
+    } else if (flag === '--pid') {
+      const pidNum = Number(value);
+      if (!Number.isInteger(pidNum) || pidNum <= 0) {
+        throw new Error(`Invalid child PID for register-work-children: ${value}`);
+      }
+      pids.push(pidNum);
+    } else {
+      throw new Error(`Unknown register-work-children flag: ${flag}`);
+    }
+  }
+  if (!work || !token) {
+    throw new Error('register-work-children requires non-empty --work and --token flags');
+  }
+  return { work, token, pids };
+}
+export function registerWorkChildren(work, token, pids = []) {
+  const workPath = normalizeWorkLockRoot(work);
+  if (!hasMatchingWorkLease(workPath, token)) {
+    throw new Error(`Work directory lock token is invalid or expired: ${workPath}`);
+  }
+  for (const pid of pids) {
+    if (Number.isInteger(pid) && pid > 0) {
+      updateWorkLeaseChild(workPath, token, pid, undefined, 'add');
+    }
+  }
+}
+async function runExecGate(args) {
+  const sep = args.indexOf('--');
+  if (sep < 0 || sep >= args.length - 1) {
+    throw new Error('_exec-gate requires `-- <command> [args...]`');
+  }
+  const metaArgs = args.slice(0, sep);
+  let gateWork = '';
+  let gateToken = '';
+  for (let i = 0; i < metaArgs.length; i += 2) {
+    if (metaArgs[i] === '--work' && i + 1 < metaArgs.length) gateWork = metaArgs[i + 1];
+    else if (metaArgs[i] === '--token' && i + 1 < metaArgs.length) gateToken = metaArgs[i + 1];
+    else throw new Error(`Unknown _exec-gate flag: ${metaArgs[i]}`);
+  }
+  const command = args[sep + 1];
+  const commandArgs = args.slice(sep + 2);
+  const b = Buffer.alloc(1);
+  let released = false;
+  while (true) {
+    try {
+      const n = fs.readSync(3, b, 0, 1, null);
+      if (n === 0) break;
+      if (b[0] === 0x47) {
+        released = true;
+        break;
+      }
+    } catch (err) {
+      if (err && (err.code === 'EAGAIN' || err.code === 'EINTR')) continue;
+      break;
+    }
+  }
+  try { fs.closeSync(3); } catch {}
+  if (!released) return 1;
+  const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command);
+  const child = spawn(command, commandArgs, {
+    stdio: 'inherit',
+    shell: useShell,
+    windowsHide: false,
+  });
+  let innerPid = 0;
+  if (gateWork && gateToken && Number.isInteger(child.pid) && child.pid > 0) {
+    innerPid = child.pid;
+    try {
+      updateWorkLeaseChild(gateWork, gateToken, innerPid, undefined, 'add');
+    } catch {}
+  }
+  try {
+    return await new Promise((resolve, reject) => {
+      let settled = false;
+      const forwardSignal = (sig) => {
+        try { child.kill(sig); } catch {}
+      };
+      const onSigInt = () => forwardSignal('SIGINT');
+      const onSigTerm = () => forwardSignal('SIGTERM');
+      const cleanupSignals = () => {
+        process.off('SIGINT', onSigInt);
+        process.off('SIGTERM', onSigTerm);
+      };
+      process.on('SIGINT', onSigInt);
+      process.on('SIGTERM', onSigTerm);
+      child.once('error', (err) => {
+        if (settled) return;
+        settled = true;
+        cleanupSignals();
+        reject(err);
+      });
+      child.once('exit', (code, signal) => {
+        if (settled) return;
+        settled = true;
+        cleanupSignals();
+        resolve(code ?? (signal ? 1 : 0));
+      });
+    });
+  } finally {
+    if (innerPid && gateWork && gateToken) {
+      try {
+        updateWorkLeaseChild(gateWork, gateToken, innerPid, undefined, 'remove');
+      } catch {}
+    }
+  }
+}
 export async function execWorkTransaction({ work, token: externalToken = '', source = '', modelFile = '', extraProtected = [], command, commandArgs = [] }) {
   const workPath = normalizeWorkLockRoot(work);
   let effectiveToken = typeof externalToken === 'string' ? externalToken.trim() : '';
@@ -2144,21 +2294,20 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
   }
   let registeredChildPid = 0;
   let registeredPgid;
+  let drainFailed = false;
   try {
-    const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command);
-    const child = spawn(command, commandArgs, {
-      stdio: 'inherit',
-      detached: process.platform !== 'win32',
-      shell: useShell,
-      env: { ...process.env, WHALEISLE_MOBILE_WORK_LOCK_TOKEN: effectiveToken },
-      windowsHide: false,
-    });
-    if (Number.isInteger(child.pid) && child.pid > 0) {
-      registeredChildPid = child.pid;
-      registeredPgid = process.platform !== 'win32' ? child.pid : undefined;
-      updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'add');
-    }
-    return await new Promise((resolve, reject) => {
+    const selfScript = fileURLToPath(import.meta.url);
+    const child = spawn(
+      process.execPath,
+      [selfScript, '_exec-gate', '--work', workPath, '--token', effectiveToken, '--', command, ...commandArgs],
+      {
+        stdio: ['inherit', 'inherit', 'inherit', 'pipe'],
+        detached: process.platform !== 'win32',
+        env: { ...process.env, WHALEISLE_MOBILE_WORK_LOCK_TOKEN: effectiveToken },
+        windowsHide: false,
+      }
+    );
+    const exitPromise = new Promise((resolve, reject) => {
       let settled = false;
       const forwardSignal = (sig) => {
         if (!registeredChildPid) return;
@@ -2191,7 +2340,32 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
         resolve(code ?? (signal ? 1 : 0));
       });
     });
+    if (Number.isInteger(child.pid) && child.pid > 0) {
+      registeredChildPid = child.pid;
+      registeredPgid = process.platform !== 'win32' ? child.pid : undefined;
+      updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'add');
+    }
+    const gateStream = child.stdio && child.stdio[3];
+    if (gateStream && typeof gateStream.end === 'function') {
+      try {
+        gateStream.end('G\n');
+      } catch {}
+    }
+    return await exitPromise;
   } finally {
+    if (process.platform !== 'win32' && registeredPgid) {
+      const deadline = Date.now() + 15000;
+      while (isProcessGroupAlive(registeredPgid)) {
+        if (Date.now() >= deadline) {
+          drainFailed = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    }
+    if (drainFailed) {
+      throw new Error(`Process group ${registeredPgid} remained alive after child exit; retaining lease on ${workPath}`);
+    }
     if (registeredChildPid) {
       try {
         updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'remove');
@@ -2218,9 +2392,17 @@ if(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.met
     const { work, token } = parseWorkLockCLIArgs(args);
     releaseWorkLock(work, token);
   }
+  else if(mode === 'register-work-children') {
+    const { work, token, pids } = parseWorkChildrenCLIArgs(args);
+    registerWorkChildren(work, token, pids);
+  }
   else if(mode === 'exec-work') {
     const exitStatus = await execWorkTransaction(parseExecWorkCLIArgs(args));
     if (exitStatus !== 0) process.exitCode = exitStatus;
+  }
+  else if(mode === '_exec-gate') {
+    const gateStatus = await runExecGate(args);
+    if (gateStatus !== 0) process.exitCode = gateStatus;
   }
   else if(mode === 'bundle') bundle(...args);
   else if(mode === 'record') record(...args);
@@ -2228,5 +2410,5 @@ if(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.met
   else if(mode === 'verify') console.log(JSON.stringify(verify(...args) || {verified:true}));
   else if(mode === 'record-installed') console.log(JSON.stringify(recordInstalled(...args),null,2));
   else if(mode === 'probe') console.log(JSON.stringify(probeNative(...args),null,2));
-  else throw new Error('Expected prepare-offline-windows, prepare, lock-work, unlock-work, exec-work, bundle, record, stage, verify, record-installed, or probe');
+  else throw new Error('Expected prepare-offline-windows, prepare, lock-work, unlock-work, register-work-children, exec-work, bundle, record, stage, verify, record-installed, or probe');
 }

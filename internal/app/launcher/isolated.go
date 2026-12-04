@@ -198,11 +198,10 @@ func pathsAliasOrOverlap(installedDir, candidateDir string) bool {
 }
 
 func pathWithinCanonicalRoot(canonicalRoot, canonicalTarget string) bool {
-	if sameOrInsideDir(canonicalRoot, canonicalTarget) {
-		return true
-	}
-	if rootInfo, err := os.Stat(canonicalRoot); err == nil && anyAncestorSameFile(rootInfo, canonicalTarget) {
-		return true
+	canonicalRoot = filepath.Clean(canonicalRoot)
+	canonicalTarget = filepath.Clean(canonicalTarget)
+	if rootInfo, err := os.Stat(canonicalRoot); err == nil {
+		return anyAncestorSameFile(rootInfo, canonicalTarget)
 	}
 	rootAncs := existingAncestorsWithTails(canonicalRoot)
 	candAncs := existingAncestorsWithTails(canonicalTarget)
@@ -217,15 +216,24 @@ func pathWithinCanonicalRoot(canonicalRoot, canonicalTarget string) bool {
 			if ca.tail == "" {
 				continue
 			}
-			if volumeIsCaseInsensitive(ra.dir) {
-				a := filepath.Join(string(filepath.Separator), strings.ToLower(ra.tail))
-				b := filepath.Join(string(filepath.Separator), strings.ToLower(ca.tail))
-				return relContainsDir(a, b)
-			}
-			return false
+			return strictTailContains(ra.tail, ca.tail)
 		}
 	}
 	return false
+}
+
+func strictTailContains(rootTail, targetTail string) bool {
+	a := splitPathSegments(rootTail)
+	b := splitPathSegments(targetTail)
+	if len(b) < len(a) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidatePathWithinRoot ensures target resolves cleanly inside root (after
@@ -468,6 +476,228 @@ func ValidateIsolatedOwnedPath(target, userConfigBase string) (string, error) {
 		}
 	}
 	return canonicalTarget, nil
+}
+
+func validateCanonicalTargetNotProtected(canonicalTarget string) error {
+	var rawProtected []string
+	sysBase, sysErr := authoritativeUserConfigDirFn()
+	if sysErr != nil {
+		return fmt.Errorf("resolve authoritative user config directory: %w", sysErr)
+	}
+	if strings.TrimSpace(sysBase) == "" {
+		return fmt.Errorf("resolve authoritative user config directory: empty path")
+	}
+	sysHome, homeErr := authoritativeUserHomeDirFn()
+	if homeErr != nil {
+		return fmt.Errorf("resolve authoritative user home directory: %w", homeErr)
+	}
+	if strings.TrimSpace(sysHome) == "" {
+		return fmt.Errorf("resolve authoritative user home directory: empty path")
+	}
+	rawProtected = append(rawProtected, paths.DefaultUserDataDirUnder(sysBase))
+	sysRecorded, recErr := paths.RecordedDataDirsUnder(sysBase)
+	if recErr != nil {
+		return fmt.Errorf("read authoritative data location record: %w", recErr)
+	}
+	rawProtected = append(rawProtected, sysRecorded...)
+	for _, rawDir := range rawProtected {
+		protDir, resolveErr := ResolveCanonicalPath(rawDir)
+		if resolveErr != nil {
+			protDir = filepath.Clean(rawDir)
+		}
+		if pathsAliasOrOverlap(protDir, canonicalTarget) {
+			return fmt.Errorf("isolated path %q cannot alias or overlap installed application data directory %q", canonicalTarget, protDir)
+		}
+	}
+	for _, rawRoot := range protectedRepoAndUpstreamRoots() {
+		protDir, resolveErr := ResolveCanonicalPath(rawRoot)
+		if resolveErr != nil {
+			protDir = filepath.Clean(rawRoot)
+		}
+		if pathsAliasOrOverlap(protDir, canonicalTarget) {
+			return fmt.Errorf("isolated path %q overlaps protected tree %q", canonicalTarget, protDir)
+		}
+	}
+	canonDir := filepath.Dir(canonicalTarget)
+	if canonDir == canonicalTarget {
+		return fmt.Errorf("isolated diagnostic target cannot be a filesystem root: %q", canonicalTarget)
+	}
+	canonSysBase, err := ResolveCanonicalPath(sysBase)
+	if err != nil {
+		canonSysBase = filepath.Clean(sysBase)
+	}
+	if pathWithinCanonicalRoot(canonicalTarget, canonSysBase) || pathWithinCanonicalRoot(canonSysBase, canonicalTarget) {
+		return fmt.Errorf("isolated diagnostic path %q cannot overlap authoritative user config directory %q", canonicalTarget, canonSysBase)
+	}
+	canonSysHome, err := ResolveCanonicalPath(sysHome)
+	if err != nil {
+		canonSysHome = filepath.Clean(sysHome)
+	}
+	if pathWithinCanonicalRoot(canonicalTarget, canonSysHome) {
+		return fmt.Errorf("isolated diagnostic path %q cannot equal or contain home directory %q", canonicalTarget, canonSysHome)
+	}
+	if homeSt, herr := os.Stat(canonSysHome); herr == nil {
+		if dirSt, derr := os.Stat(canonDir); derr == nil && os.SameFile(homeSt, dirSt) {
+			return fmt.Errorf("isolated diagnostic path %q cannot reside directly inside home directory %q", canonicalTarget, canonSysHome)
+		}
+	}
+	if sameOrInsideDir(canonSysHome, canonDir) && sameOrInsideDir(canonDir, canonSysHome) {
+		return fmt.Errorf("isolated diagnostic path %q cannot reside directly inside home directory %q", canonicalTarget, canonSysHome)
+	}
+	return nil
+}
+
+func validateCleanRelPath(relPath string) (string, error) {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" || filepath.IsAbs(trimmed) || filepath.VolumeName(trimmed) != "" {
+		return "", fmt.Errorf("relative isolated path must be non-empty and relative: %q", relPath)
+	}
+	cleanRel := filepath.Clean(filepath.FromSlash(trimmed))
+	if cleanRel == "." || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) || filepath.IsAbs(cleanRel) || filepath.VolumeName(cleanRel) != "" {
+		return "", fmt.Errorf("relative isolated path escapes root: %q", relPath)
+	}
+	return cleanRel, nil
+}
+
+func openVerifiedRootHandle(dir string, create bool) (*os.Root, error) {
+	lSt, lErr := os.Lstat(dir)
+	if lErr != nil {
+		if !os.IsNotExist(lErr) || !create {
+			return nil, lErr
+		}
+		if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+			return nil, mkErr
+		}
+		lSt, lErr = os.Lstat(dir)
+		if lErr != nil {
+			return nil, lErr
+		}
+	}
+	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() {
+		return nil, fmt.Errorf("isolated root %q must be a non-symlink directory", dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	rSt, rErr := root.Stat(".")
+	if rErr != nil || !os.SameFile(lSt, rSt) {
+		_ = root.Close()
+		if rErr != nil {
+			return nil, rErr
+		}
+		return nil, fmt.Errorf("isolated root %q changed identity while opening", dir)
+	}
+	return root, nil
+}
+
+// OpenIsolatedFileWithinRoot validates rootDir as an isolated owned directory and opens
+// relPath inside a kernel-confined os.Root directory handle without symlink/junction escape.
+func OpenIsolatedFileWithinRoot(rootDir, relPath string, flag int, perm os.FileMode) (*os.File, string, error) {
+	cleanRel, err := validateCleanRelPath(relPath)
+	if err != nil {
+		return nil, "", err
+	}
+	canonicalRoot, err := ValidateIsolatedOwnedPath(rootDir, "")
+	if err != nil {
+		return nil, "", err
+	}
+	root, err := openVerifiedRootHandle(canonicalRoot, flag&os.O_CREATE != 0)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	if relDir := filepath.Dir(cleanRel); relDir != "." && relDir != "" && flag&os.O_CREATE != 0 {
+		if err := root.MkdirAll(relDir, 0o755); err != nil {
+			return nil, "", err
+		}
+	}
+	f, err := root.OpenFile(cleanRel, flag, perm)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, filepath.Join(canonicalRoot, cleanRel), nil
+}
+
+func prepareIsolatedDiagnosticAnchor(targetPath string) (anchorDir, cleanRel, canonicalTarget string, err error) {
+	trimmed := strings.TrimSpace(targetPath)
+	if trimmed == "" || !filepath.IsAbs(trimmed) {
+		return "", "", "", fmt.Errorf("isolated diagnostic target must be non-empty and absolute: %q", targetPath)
+	}
+	absTarget := filepath.Clean(trimmed)
+	if filepath.Dir(absTarget) == absTarget {
+		return "", "", "", fmt.Errorf("isolated diagnostic target cannot be a filesystem root: %q", absTarget)
+	}
+	if st, lerr := os.Lstat(absTarget); lerr == nil {
+		if st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || st.IsDir() {
+			return "", "", "", fmt.Errorf("isolated diagnostic target %q cannot be a symlink or directory", absTarget)
+		}
+	} else if !os.IsNotExist(lerr) {
+		return "", "", "", lerr
+	}
+	canonicalTarget, err = ResolveCanonicalPath(absTarget)
+	if err != nil {
+		return "", "", "", fmt.Errorf("resolve diagnostic path %q: %w", absTarget, err)
+	}
+	if err := validateCanonicalTargetNotProtected(canonicalTarget); err != nil {
+		return "", "", "", err
+	}
+	cur := filepath.Dir(absTarget)
+	for {
+		st, lerr := os.Lstat(cur)
+		if lerr == nil && st.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 && st.IsDir() {
+			anchorDir = cur
+			break
+		}
+		if lerr != nil && !os.IsNotExist(lerr) {
+			return "", "", "", lerr
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", "", "", fmt.Errorf("no clean directory anchor found for %q", absTarget)
+		}
+		cur = parent
+	}
+	rel, rerr := filepath.Rel(anchorDir, absTarget)
+	if rerr != nil {
+		return "", "", "", rerr
+	}
+	cleanRel, verr := validateCleanRelPath(rel)
+	if verr != nil {
+		return "", "", "", verr
+	}
+	return anchorDir, cleanRel, canonicalTarget, nil
+}
+
+// ValidateIsolatedDiagnosticPath verifies targetPath for isolated diagnostic output
+// without touching or opening the destination path.
+func ValidateIsolatedDiagnosticPath(targetPath string) (string, error) {
+	_, _, canonicalTarget, err := prepareIsolatedDiagnosticAnchor(targetPath)
+	return canonicalTarget, err
+}
+
+// OpenIsolatedDiagnosticFile validates targetPath against protected trees and opens it
+// through a kernel-confined os.Root handle anchored at the deepest clean ancestor directory.
+func OpenIsolatedDiagnosticFile(targetPath string, flag int, perm os.FileMode) (*os.File, string, error) {
+	anchorDir, cleanRel, canonicalTarget, err := prepareIsolatedDiagnosticAnchor(targetPath)
+	if err != nil {
+		return nil, "", err
+	}
+	root, err := openVerifiedRootHandle(anchorDir, false)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	if relDir := filepath.Dir(cleanRel); relDir != "." && relDir != "" && flag&os.O_CREATE != 0 {
+		if err := root.MkdirAll(relDir, 0o755); err != nil {
+			return nil, "", err
+		}
+	}
+	f, err := root.OpenFile(cleanRel, flag, perm)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, canonicalTarget, nil
 }
 
 // ResolveCanonicalPath evaluates symlinks and NTFS junctions across existing

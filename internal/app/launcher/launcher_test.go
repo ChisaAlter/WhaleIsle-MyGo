@@ -375,6 +375,75 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 		}
 	})
 
+	t.Run("non-existent-path-case-strict-and-open-root", func(t *testing.T) {
+		parent := t.TempDir()
+		uncreatedRoot := filepath.Join(parent, "CaseRoot")
+		uncreatedDiffCase := filepath.Join(parent, "caseroot", "logs", "app.log")
+		if pathWithinCanonicalRoot(uncreatedRoot, uncreatedDiffCase) {
+			t.Fatalf("expected non-existent root %q not to match differently-cased %q via string case-folding", uncreatedRoot, uncreatedDiffCase)
+		}
+
+		realRoot := filepath.Join(t.TempDir(), "open-root")
+		if err := os.MkdirAll(realRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f, gotPath, err := OpenIsolatedFileWithinRoot(realRoot, filepath.Join("logs", "ok.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatalf("OpenIsolatedFileWithinRoot clean path failed: %v", err)
+		}
+		_, _ = f.WriteString("ok\n")
+		_ = f.Close()
+		if !strings.HasSuffix(gotPath, filepath.Join("logs", "ok.log")) {
+			t.Fatalf("unexpected resolved path %q", gotPath)
+		}
+
+		// Escaping junction inside realRoot must fail at os.OpenRoot.
+		outside := filepath.Join(t.TempDir(), "outside-junc")
+		if err := os.MkdirAll(outside, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		juncPath := filepath.Join(realRoot, "escape-junc")
+		if runtime.GOOS == "windows" {
+			if out, mkErr := exec.Command("cmd", "/c", "mklink", "/J", juncPath, outside).CombinedOutput(); mkErr == nil {
+				t.Cleanup(func() { _ = os.Remove(juncPath) })
+				if _, _, err := OpenIsolatedFileWithinRoot(realRoot, filepath.Join("escape-junc", "x.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+					t.Fatal("expected OpenIsolatedFileWithinRoot to reject junction escape")
+				}
+				_ = os.Remove(juncPath)
+			} else {
+				_ = out
+			}
+		} else if mkErr := os.Symlink(outside, juncPath); mkErr == nil {
+			t.Cleanup(func() { _ = os.Remove(juncPath) })
+			if _, _, err := OpenIsolatedFileWithinRoot(realRoot, filepath.Join("escape-junc", "x.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+				t.Fatal("expected OpenIsolatedFileWithinRoot to reject symlink escape")
+			}
+			_ = os.Remove(juncPath)
+		}
+
+		// OpenIsolatedDiagnosticFile allows independent temp dir and refuses repo/installed/protected targets.
+		diagOK := filepath.Join(t.TempDir(), "diag-qa", "app.log")
+		df, _, err := OpenIsolatedDiagnosticFile(diagOK, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			t.Fatalf("OpenIsolatedDiagnosticFile clean temp dir failed: %v", err)
+		}
+		_, _ = df.WriteString("diag\n")
+		_ = df.Close()
+
+		for _, rawProt := range protectedRepoAndUpstreamRoots() {
+			protFile := filepath.Join(rawProt, "should-not-write.log")
+			if _, _, err := OpenIsolatedDiagnosticFile(protFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+				t.Fatalf("expected OpenIsolatedDiagnosticFile to refuse protected root file %q", protFile)
+			}
+		}
+		if sysBase, err := osAuthoritativeUserConfigDir(); err == nil && strings.TrimSpace(sysBase) != "" {
+			instFile := filepath.Join(paths.DefaultUserDataDirUnder(sysBase), "app.log")
+			if _, _, err := OpenIsolatedDiagnosticFile(instFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+				t.Fatalf("expected OpenIsolatedDiagnosticFile to refuse installed app data file %q", instFile)
+			}
+		}
+	})
+
 	data := t.TempDir()
 	t.Setenv(paths.EnvUserData, data)
 	setter := &fakePathSetter{}

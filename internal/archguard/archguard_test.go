@@ -1315,6 +1315,12 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_func_decl_shadow_fs_bad.mjs"), []byte("import fs from 'node:fs';\nconst out = 'reference/electron/out.txt';\nfunction fs() {}\nfs.openSync(out, fs.constants.O_RDONLY);\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_shadowed_require_const_bad.mjs"), []byte("const require = fakeRequire;\nconst fs = require('node:fs');\nconst out = 'reference/electron/out.txt';\nfs.openSync(out, fs.constants.O_RDONLY);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_reassigned_require_destruct_bad.mjs"), []byte("import fs from 'node:fs';\nrequire = fakeRequire;\nconst { O_RDONLY } = require('fs').constants;\nconst out = 'reference/electron/out.txt';\nfs.openSync(out, O_RDONLY);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_obj_method_write_bad.mjs"), []byte("const obj = {\n  run() {\n    const out = 'reference/electron/x';\n    fs.writeFileSync(out, 'bad');\n  },\n};\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1509,6 +1515,8 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 			"scripts/js_branch_reassign_fs_bad.mjs:4",
 			"scripts/js_obj_method_param_shadow_bad.mjs:5",
 			"scripts/js_func_decl_shadow_fs_bad.mjs:4",
+			"scripts/js_shadowed_require_const_bad.mjs:4",
+			"scripts/js_reassigned_require_destruct_bad.mjs:5",
 			"scripts/js_obj_method_write_bad.mjs:4",
 			"scripts/copyfile_bad.mjs:1",
 			"scripts/nsis/bad_inc.nsh:2",
@@ -1551,8 +1559,8 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 				}
 			}
 		}
-		if len(uHits) != 44 {
-			t.Fatalf("got %d upstream write hits (%v), want 44", len(uHits), uHits)
+		if len(uHits) != 46 {
+			t.Fatalf("got %d upstream write hits (%v), want 46", len(uHits), uHits)
 		}
 		sHits, err := CheckStrayRootScripts(tmp)
 		if err != nil {
