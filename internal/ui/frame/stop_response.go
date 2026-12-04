@@ -20,10 +20,6 @@ func cancelCapturedResponseKeys(store *session.Store, selectedID string, hostGen
 	store.CancelSession(context.Background(), selectedID)
 }
 
-func cancelCapturedResponseStore(store *session.Store, snap session.ViewState) {
-	cancelCapturedResponseKeys(store, snap.SelectedID, snap.ComposerHostGeneration, snap.StopGeneration, snap.StopTurnSeq)
-}
-
 func bindChatStopRegion(area ui.Element, m *Model, snap session.ViewState) {
 	client := m.ComposerTextInput
 	if client == nil && m.ComposerState != nil {

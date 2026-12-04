@@ -20,16 +20,11 @@ import (
 	schedstore "whaleisle/internal/store/schedule"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
-	"whaleisle/internal/ui/agents"
 	"whaleisle/internal/ui/browserpreview"
-	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/composer"
-	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/diffsurface"
-	"whaleisle/internal/ui/filelink"
 	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/i18n"
-	interui "whaleisle/internal/ui/interaction"
 	"whaleisle/internal/ui/planpreview"
 	"whaleisle/internal/ui/projects"
 	remoteui "whaleisle/internal/ui/remote"
@@ -505,49 +500,63 @@ func View(c *ui.Context, m Model) {
 	m.ViewportW, m.ViewportH = viewport, viewportHeight
 	m.Sizes.observeSidebarGeometry(c, viewport, viewportHeight)
 	m.Sizes.ObserveSidebarSessionSelection(m.Store.Published().Value)
-	b := frameBridgeFor(c)
-	b.m = m
-	mp := &b.m
+	mp := &m
 	registerPageCommandsPtr(c, mp)
-	th := theme.Resolve(mp.ThemeID)
-	colors := th.Active(mp.SystemDark)
+	th := theme.Resolve(m.ThemeID)
+	colors := th.Active(m.SystemDark)
 	t := tk(c)
 	border := t.Border
 	muted := t.MutedForeground
-	if mp.DisableDeveloperTools && !mp.DeveloperToolsPending && mp.ChatPaneTab != nil && *mp.ChatPaneTab == "trajectory" {
-		selectConversationView(*mp, "chat")
+	if m.DisableDeveloperTools && !m.DeveloperToolsPending && m.ChatPaneTab != nil && *m.ChatPaneTab == "trajectory" {
+		selectConversationView(m, "chat")
 	}
-	mp.Store.LoadStopSequenceConfig()
-	b.snap = renderSnapshot(*mp)
-	b.snap.AgentPresetLabels = mp.Store.AgentPresetLabelsForDeveloperTools(!mp.DisableDeveloperTools)
-	if mp.HostTerminalUI != nil {
-		observeHostTerminalPanes(*mp)
+	m.Store.LoadStopSequenceConfig()
+	snap := renderSnapshot(m)
+	snap.AgentPresetLabels = m.Store.AgentPresetLabelsForDeveloperTools(!m.DisableDeveloperTools)
+	if m.HostTerminalUI != nil {
+		observeHostTerminalPanes(m)
 	}
-	if mp.FileTabs != nil {
-		mp.FileTabs.SyncPlanSession(b.snap.SelectedID)
+	if m.FileTabs != nil {
+		m.FileTabs.SyncPlanSession(snap.SelectedID)
 	}
-	if mp.Interactions != nil {
-		SyncSessionInteractions(mp.Store, mp.Interactions, b.snap)
+	if m.Interactions != nil {
+		SyncSessionInteractions(m.Store, m.Interactions, snap)
 	}
-	if mp.Sizes == nil {
+	if m.Sizes == nil {
 		fallback := DefaultLayout()
-		mp.Sizes = &fallback
+		m.Sizes = &fallback
 	}
-	cols := mp.Sizes.resolveColumnsWithReserve(viewport, mp.RightOverlayReserve, mp.RightPaneOpen)
+	cols := m.Sizes.resolveColumnsWithReserve(viewport, m.RightOverlayReserve, m.RightPaneOpen)
 	// Below 768 the right dock derives fullscreen from the live frame width.
 	// At larger widths an explicit delivery still needs a visible fallback if
 	// the normal details track cannot fit. Failed previews never change mode.
-	if preview := mp.OnPreviewDeliverable; preview != nil {
-		b.previewFn = preview
-		b.previewSizes = mp.Sizes
-		b.previewViewport = viewport
-		b.previewReserve = mp.RightOverlayReserve
-		mp.OnPreviewDeliverable = b.previewDeliverable
+	if preview := m.OnPreviewDeliverable; preview != nil {
+		sizes := m.Sizes
+		reserve := m.RightOverlayReserve
+		m.OnPreviewDeliverable = func(path string) error {
+			if err := preview(path); err != nil {
+				return err
+			}
+			// Compute against a copy: opening the drawer updates responsive state,
+			// but this check must not mutate the live frame's layout preferences.
+			proposed := *sizes
+			if sizes.Responsive != nil {
+				responsive := *sizes.Responsive
+				proposed.Responsive = &responsive
+			}
+			if viewport >= workspaceAutoFullscreenWidth && proposed.resolveColumnsWithReserve(viewport, reserve, true).Details == 0 {
+				w := sizes.Workspace
+				if w != nil && w.Fullscreen == "" && w.Root != nil && w.Root.find(w.Active) != nil {
+					w.Fullscreen = w.Active
+				}
+			}
+			return nil
+		}
 	}
-	if mp.FilePaneWidth == nil {
-		mp.FilePaneWidth = &cols.Details
+	if m.FilePaneWidth == nil {
+		m.FilePaneWidth = &cols.Details
 	} else {
-		*mp.FilePaneWidth = cols.Details
+		*m.FilePaneWidth = cols.Details
 	}
 
 	// Grow below titlebar without percent-height double counting. Theme BG is
@@ -555,20 +564,19 @@ func View(c *ui.Context, m Model) {
 	shell := ui.Column(c).Grow(1).MinHeight(0)
 	// ExternalNavigation's outer NavigationShell already owns the common canvas
 	// when flat; under a live backdrop each column owns its own single layer.
-	if !mp.ExternalNavigation && !frameSplitBackdropColumns(*mp) {
+	if !m.ExternalNavigation && !frameSplitBackdropColumns(m) {
 		shell.Background(frameCanvasFill(t))
 	}
 	workspaceFloatDropSurfacePtr(c, mp, shell)
 	_, height := viewportDIP(c)
 	// The titlebar is above this shell. Its previous-frame origin remains
 	// stable during a window resize; preserve a visible terminal below it.
-	mp.centerHeight = maxf(0, height-shell.Bounds().Y)
-	b.colors = colors
-	b.border = border
-	b.muted = muted
-	shell.Children(b.shellChildren)
-	if !jobsMounted && mp.Store != nil {
-		mp.Store.UnmountNativeJobs()
+	m.centerHeight = maxf(0, height-shell.Bounds().Y)
+	shell.Children(func() {
+		mainRowPtr(c, mp, snap, colors, border, muted)
+	})
+	if !jobsMounted && m.Store != nil {
+		m.Store.UnmountNativeJobs()
 	}
 	workflowMemberDialog(c, mp)
 }
@@ -656,31 +664,41 @@ func navigationView(c *ui.Context, m Model, snap session.ViewState) {
 }
 
 func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
-	b := frameBridgeFor(c)
 	store := m.Store
 	sizes := m.Sizes
 	projectsCopy := m.Projects
-	selectRoot := m.OnSelectSession
-	if selectRoot == nil {
-		selectRoot = store.Select
+	selectSession := m.OnSelectSession
+	if selectSession == nil {
+		selectSession = store.Select
 	}
-	b.navStore = store
-	b.navSizes = sizes
-	b.navProjects = projectsCopy
-	b.navHostGen = snap.WorkspaceLayout.HostGeneration
-	b.navSelectRoot = selectRoot
-	b.navCreateFn = m.OnCreateSession
-	b.navCreatePluginFn = m.OnCreatePluginDraft
-	b.navToggleTools = m.OnToggleTools
-	b.navRightPaneOpen = m.RightPaneOpen
-	b.navRightPaneTab = m.RightPaneTab
-
+	selectRoot := selectSession
+	selectSession = func(id string) {
+		for _, item := range store.Published().Value.Items {
+			if item.SessionID == id && routeRegisteredSessionOpenPtr(&Model{Store: store, Projects: projectsCopy}, item) {
+				return
+			}
+		}
+		if sizes != nil && sizes.Workspace != nil {
+			sizes.Workspace.closeMainChild()
+		}
+		store.MarkMainConversationViewed(id)
+		selectRoot(id)
+	}
+	createSession := m.OnCreateSession
+	if createSession == nil {
+		createSession = func() { store.CreateSession(context.Background()) }
+	}
 	rename := store.SessionRename()
 	projectModel := projectsCopy
 	projectModel.SearchQuery = derefString(m.SessionSearch)
 	projectModel.OnResolvedFile = m.OnOpenDeliverable
 	if sizes != nil || m.OnToggleTools != nil {
-		projectModel.OnObserver = b.navObserver
+		onToggleTools := m.OnToggleTools
+		rightPaneOpen := m.RightPaneOpen
+		rightPaneTab := m.RightPaneTab
+		projectModel.OnObserver = func(id string) {
+			openProjectObserver(Model{Store: store, Sizes: sizes, Projects: projectsCopy, RightPaneOpen: rightPaneOpen, RightPaneTab: rightPaneTab, OnToggleTools: onToggleTools}, id)
+		}
 	}
 	schedules := schedstore.ViewState{}
 	if m.ScheduleStore != nil {
@@ -695,43 +713,46 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 		activePanel = "assistant"
 	}
 	var onCreatePlugin func()
-	if m.OnCreatePluginDraft != nil {
-		onCreatePlugin = b.navCreatePlugin
+	if fn := m.OnCreatePluginDraft; fn != nil {
+		onCreatePlugin = func() { fn("leftbar") }
 	}
+	hostGen := snap.WorkspaceLayout.HostGeneration
 	sidebar.View(c, sidebar.Model{
-		ActivePanel:           activePanel,
-		NewSessionShortcut:    newSessionShortcut,
-		MenuShortcutLabels:    menuShortcutLabels,
-		PendingStatuses:       sidebarPendingStatuses(*m),
-		Batch:                 store.SessionBatch(),
-		OnBatchEdit:           store.EditSessionBatch,
-		OnBatchRequest:        store.RequestSessionBatch,
-		OnBatchConfirm:        b.navBatchConfirm,
-		OnBatchCancel:         store.CancelSessionBatch,
-		ArchiveUndo:           store.ArchiveUndoNotice(),
-		OnUndoArchive:         store.UndoArchive,
-		HideArchivedList:      m.HideArchivedList,
-		Account:               resolveNavigationAccount(*m),
-		Schedules:             schedules,
-		Projects:              projectModel,
-		Collapsed:             sizes.sidebarCollapsed(),
-		ViewportW:             m.ViewportW,
-		ViewportH:             m.ViewportH,
-		OnToggle:              sizes.ToggleSidebar,
-		Snapshot:              snap,
-		ThemeID:               m.ThemeID,
-		SystemDark:            m.SystemDark,
-		SearchQuery:           m.SessionSearch,
-		SearchFocus:           m.SessionSearchFocus,
-		WorkspaceLabel:        store.WorkspaceCwd(),
-		RenameSessionID:       rename.SessionID,
-		RenameDraft:           &rename.Draft,
-		RenameBusy:            rename.Busy,
-		RenameError:           rename.Error,
-		OnRenameDraftChanged:  store.EditSessionRename,
-		OnSelect:              b.navSelectSession,
-		OnRefresh:             b.navRefresh,
-		OnCreate:              b.navCreateSession,
+		ActivePanel:          activePanel,
+		NewSessionShortcut:   newSessionShortcut,
+		MenuShortcutLabels:   menuShortcutLabels,
+		PendingStatuses:      sidebarPendingStatuses(*m),
+		Batch:                store.SessionBatch(),
+		OnBatchEdit:          store.EditSessionBatch,
+		OnBatchRequest:       store.RequestSessionBatch,
+		OnBatchConfirm:       func(token uint64) { store.ConfirmSessionBatch(context.Background(), token) },
+		OnBatchCancel:        store.CancelSessionBatch,
+		ArchiveUndo:          store.ArchiveUndoNotice(),
+		OnUndoArchive:        store.UndoArchive,
+		HideArchivedList:     m.HideArchivedList,
+		Account:              resolveNavigationAccount(*m),
+		Schedules:            schedules,
+		Projects:             projectModel,
+		Collapsed:            sizes.sidebarCollapsed(),
+		ViewportW:            m.ViewportW,
+		ViewportH:            m.ViewportH,
+		OnToggle:             sizes.ToggleSidebar,
+		Snapshot:             snap,
+		ThemeID:              m.ThemeID,
+		SystemDark:           m.SystemDark,
+		SearchQuery:          m.SessionSearch,
+		SearchFocus:          m.SessionSearchFocus,
+		WorkspaceLabel:       store.WorkspaceCwd(),
+		RenameSessionID:      rename.SessionID,
+		RenameDraft:          &rename.Draft,
+		RenameBusy:           rename.Busy,
+		RenameError:          rename.Error,
+		OnRenameDraftChanged: store.EditSessionRename,
+		OnSelect:             selectSession,
+		OnRefresh: func() {
+			store.RefreshList(context.Background())
+		},
+		OnCreate:              createSession,
 		OnOpenMarket:          m.OnOpenMarket,
 		PluginEntries:         m.SidebarPlugins,
 		OnOpenPlugin:          m.OnOpenSidebarPlugin,
@@ -747,40 +768,84 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 		OnReconnect:             m.OnReconnect,
 		DesktopUpdateInstalling: m.DesktopUpdateInstalling,
 		DesktopUpdatePhase:      m.DesktopUpdatePhase, DesktopUpdateDetail: m.DesktopUpdateDetail, OnOpenDesktopUpdate: m.OnOpenDesktopUpdate,
-		OnContactAccount:             m.OnContactAccount,
-		OnRetryWorkspacePreferences:  store.RetryWorkspacePreferences,
-		OnDropWorkspaceBefore:        b.navDropWorkspaceBefore,
-		OnSelectWorkspace:            m.OnSelectWorkspace,
-		OnCreateWorkspaceSession:     m.OnCreateWorkspaceSession,
-		OnManageWorkspace:            store.BeginWorkspaceManagement,
-		OnBeginWorkspaceRename:       store.BeginWorkspaceRename,
-		OnBeginWorkspaceRemoval:      store.BeginWorkspaceRemoval,
-		OnWorkspaceGrouping:          store.SetWorkspaceGrouping,
-		OnWorkspaceOrdering:          store.SetWorkspaceOrdering,
-		OnArchivedFilter:             store.SetWorkspaceArchivedFilter,
-		OnToggleWorkspaceGroup:       store.ToggleWorkspaceGroup,
-		OnMoveWorkspaceBefore:        b.navMoveWorkspaceBefore,
-		OnMoveLocalSessionBefore:     store.InsertLocalSessionBefore,
-		OnMoveWorkspaceSessionBefore: b.navMoveWorkspaceSessionBefore,
-		OnBrowseWorkspace:            m.OnBrowseWorkspace,
-		DirectoryActions:             m.DirectoryActions,
-		OnNoDirectory:                m.OnNoDirectory,
-		OnRevealWorkspace:            m.OnRevealWorkspace,
-		OnRenameWorkspace:            m.OnRenameWorkspace,
-		OnDeleteWorkspace:            m.OnDeleteWorkspace,
-		OnMoveSessionBefore:          m.OnMoveSessionBefore,
-		WorkspaceRenameDraft:         m.WorkspaceRenameDraft,
-		WorkspaceMenuOpen:            m.WorkspaceMenuOpen,
-		OnBeginRename:                b.navBeginRename,
-		OnCommitRename:               store.SubmitSessionRename,
-		OnCancelRename:               store.CancelSessionRename,
-		OnArchive:                    b.navArchive,
-		OnUnarchive:                  b.navUnarchive,
-		OnDelete:                     b.navDelete,
-		OnPin:                        b.navPin,
-		OnUnpin:                      b.navUnpin,
-		OnCopySessionID:              b.navCopySessionID,
-		OnFork:                       b.navFork,
+		OnContactAccount:            m.OnContactAccount,
+		OnRetryWorkspacePreferences: store.RetryWorkspacePreferences,
+		OnDropWorkspaceBefore: func(generation uint64, id, before string) {
+			store.InsertWorkspaceBeforeForHost(context.Background(), generation, id, before)
+		},
+		OnSelectWorkspace:        m.OnSelectWorkspace,
+		OnCreateWorkspaceSession: m.OnCreateWorkspaceSession,
+		OnManageWorkspace:        store.BeginWorkspaceManagement,
+		OnBeginWorkspaceRename:   store.BeginWorkspaceRename,
+		OnBeginWorkspaceRemoval:  store.BeginWorkspaceRemoval,
+		OnWorkspaceGrouping:      store.SetWorkspaceGrouping,
+		OnWorkspaceOrdering:      store.SetWorkspaceOrdering,
+		OnArchivedFilter:         store.SetWorkspaceArchivedFilter,
+		OnToggleWorkspaceGroup:   store.ToggleWorkspaceGroup,
+		OnMoveWorkspaceBefore:    func(id, before string) { store.InsertWorkspaceBefore(context.Background(), id, before) },
+		OnMoveLocalSessionBefore: store.InsertLocalSessionBefore,
+		OnMoveWorkspaceSessionBefore: func(workspaceID, id, before string) {
+			store.InsertSessionBeforeForHost(hostGen, workspaceID, id, before)
+		},
+		OnBrowseWorkspace:    m.OnBrowseWorkspace,
+		DirectoryActions:     m.DirectoryActions,
+		OnNoDirectory:        m.OnNoDirectory,
+		OnRevealWorkspace:    m.OnRevealWorkspace,
+		OnRenameWorkspace:    m.OnRenameWorkspace,
+		OnDeleteWorkspace:    m.OnDeleteWorkspace,
+		OnMoveSessionBefore:  m.OnMoveSessionBefore,
+		WorkspaceRenameDraft: m.WorkspaceRenameDraft,
+		WorkspaceMenuOpen:    m.WorkspaceMenuOpen,
+		OnBeginRename: func(id, title string) {
+			beginConversationRenamePtr(&Model{Store: store, Projects: projectsCopy}, id, title)
+		},
+		OnCommitRename: store.SubmitSessionRename,
+		OnCancelRename: store.CancelSessionRename,
+		OnArchive: func(sessionID string) {
+			archiveConversationPtr(&Model{Store: store, Projects: projectsCopy}, sessionID, false)
+		},
+		OnUnarchive: func(sessionID string) {
+			archiveConversationPtr(&Model{Store: store, Projects: projectsCopy}, sessionID, true)
+		},
+		OnDelete: func(sessionID string) {
+			// Electron session delete: confirm before session/delete.
+			title := sessionID
+			for _, item := range store.Published().Value.Items {
+				if item.SessionID == sessionID && item.Title != "" {
+					title = item.Title
+					break
+				}
+			}
+			choice, err := mygo.Dialog.Message(mygo.MessageOptions{
+				Type:          mygo.MessageWarning,
+				Title:         i18n.T(i18n.KeySidebarDelete),
+				Message:       fmt.Sprintf(i18n.T(i18n.KeySidebarDeleteConfirm), title),
+				Buttons:       []string{i18n.T(i18n.KeySidebarDelete), i18n.T(i18n.KeySidebarRenameCancel)},
+				DefaultButton: 1,
+				CancelButton:  1,
+			})
+			if err != nil || choice.Button != 0 {
+				return
+			}
+			store.DeleteSession(context.Background(), sessionID)
+		},
+		OnPin: func(sessionID string) {
+			store.PinSession(context.Background(), sessionID)
+		},
+		OnUnpin: func(sessionID string) {
+			store.UnpinSession(context.Background(), sessionID)
+		},
+		OnCopySessionID: func(sessionID string) {
+			if strings.TrimSpace(sessionID) != "" {
+				mygo.Clipboard.WriteText(sessionID)
+				store.SetLastAction(i18n.T(i18n.KeySidebarCopyID) + ": " + sessionID)
+			}
+		},
+		OnFork: func(sessionID string) {
+			if item, ok := conversationActionItemPtr(&Model{Store: store}, sessionID); ok && !routeProjectConversationActionPtr(&Model{Store: store, Projects: projectsCopy}, item, "fork") {
+				store.ForkSession(context.Background(), sessionID)
+			}
+		},
 	})
 	archiveConfirmation(c, m)
 	sessionFeedbackDialog(c, m)
@@ -792,439 +857,43 @@ func mainRow(c *ui.Context, m Model, snap session.ViewState, colors theme.Colors
 }
 
 func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Colors, border, muted ui.Color) {
-	b := frameBridgeFor(c)
-	if m != &b.m {
-		b.m = *m
-		m = &b.m
-	}
-	b.snap = snap
-	b.colors = colors
-	b.border = border
-	b.muted = muted
-	b.inspectToolCall = toolCallNavigationFrame(c, m, snap)
-	if m.ExternalNavigation || workspaceAutoFullscreen(*m) {
-		mainRowBodyBridge(b)
-		return
-	}
-	sidebarColumns(c, m.Sizes, b.navSidebarWrap, b.mainWithNavBody)
-}
-
-// The visible takeover follows the pending-interaction registry, before the
-// selected pending value is passed to composer slots. Larger precedence wins:
-// plan review 2, question 1, approval 0; newest publication wins within a rank.
-// Continued late-answer cards are history and do not hide the draft.
-func composerInteraction(snap interaction.ViewState) (interaction.ViewState, bool) {
-	return interui.SelectComposerInteraction(snap)
-}
-
-func derefString(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
-// conversationContentWidth is the shared raw width axis from ConversationRoot:
-// clamp(680, 64% column, 920). Each seat clamps its own rendered envelope, so
-// transcript W and input-card W+32 remain aligned even on a narrow column.
-func conversationContentWidth(colW float32) float32 {
-	return min(float32(920), maxf(680, colW*0.64))
-}
-
-func rightPane(c *ui.Context, m Model) {
-	t := tk(c)
-	border := t.Border
-
-	tab := "files"
-	if m.RightPaneTab != nil {
-		switch *m.RightPaneTab {
-		case "guide", "project-team", "custom-panels", "session-inspector-log", "changes-review", "subagentchat", "plan", "diff", "agents", "team", "browser", "host-terminal", "schedule-task":
-			tab = *m.RightPaneTab
+	inspectToolCall := toolCallNavigationFrame(c, m, snap)
+	withNavigation := func(body func()) {
+		if m.ExternalNavigation || workspaceAutoFullscreen(*m) {
+			body()
+			return
 		}
-	}
-
-	artifact := ui.Column(c.Key("frame-right-pane:" + tab)).Label("Skin artifact boundary").Fill().MinWidth(0)
-	prefs := chrome.BackdropPreferences()
-	transparentBackdrop := prefs.Transparent && chrome.BackdropHasWallpaper()
-	glassRightPane := chrome.BackdropActive() && !transparentBackdrop
-	rightGlassHairline := false
-	rightHairlineColor := border
-	if layout := theme.ResolvedSkinLayout(m.ThemeID, m.SystemDark); layout.Active() {
-		if layout.Skin != theme.SkinCodex && chrome.BackdropActive() {
-			if glassRightPane {
-				chrome.GlassSurface(artifact, t.Sidebar, chrome.MaterialPanel).Radius(0).Padding(0).Clip()
-			} else {
-				artifact.Background(ui.Transparent).Radius(0).Padding(0).Clip()
-			}
-			rightGlassHairline = true
-			rightHairlineColor = theme.Color(layout.SidebarBorderColor)
-		} else {
-			artifact.Background(theme.Color(layout.ChatBackground)).Radius(0).Padding(0).Clip()
-			artifact.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: layout.SidebarBorder, H: r.H}, theme.Color(layout.SidebarBorderColor), 0)
+		sidebarColumns(c, m.Sizes, func() {
+			ui.Column(c.Key("frame-sidebar-pane")).Fill().MinWidth(0).MinHeight(0).Children(func() {
+				navigationViewPtr(c, m, snap)
 			})
-		}
-	} else {
-		if m.workspacePane == nil || m.workspacePane.Kind != "project-observer" {
-			// Right pane keeps its translucent panel fill independently of the
-			// left rail's HideSidebarMask setting, with zero full-height GPU blur.
-			if chrome.BackdropActive() {
-				if glassRightPane {
-					chrome.GlassSurface(artifact, t.Sidebar, chrome.MaterialPanel)
-				} else {
-					artifact.Background(ui.Transparent)
-				}
-				rightGlassHairline = true
-			} else {
-				artifact.Background(t.Sidebar)
-				if t.Glass {
-					rightGlassHairline = true
-				}
-			}
-		}
+		}, body)
 	}
-	artifact.Children(func() {
-		if rightGlassHairline {
-			ui.Box(c.Key("right-pane-glass-hairline")).Absolute().Left(0).Top(0).Bottom(0).Width(1).
-				BorderWidth(0, 0, 0, design.BorderWidth*0.5).BorderColor(rightHairlineColor).PassThrough()
+	withNavigation(func() {
+		rawInteractionSnapshot := interaction.ViewState{}
+		if m.Interactions != nil {
+			rawInteractionSnapshot = m.Interactions.SnapshotForAgent(snap.SelectedID)
 		}
-		if m.workspacePane != nil && m.workspacePane.Kind == "project-observer" {
-			workspaceProjectRequirements(c, m)
-			return
+		hero := conversationPhase(snap, viewHasSessionInteractions(rawInteractionSnapshot)) == conversationHero
+		paintHeader := func() {
+			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero, rawInteractionSnapshot)
+			m.centerHeight = max(float32(0), m.centerHeight-headerHeight)
 		}
-		workspacePaneControls(c, m)
-		if t.Glass || chrome.BackdropActive() {
-			ui.Box(c).FillWidth().Height(1).BorderWidth(0, 0, design.BorderWidth*0.5, 0).BorderColor(border)
-		} else {
-			ui.Box(c).Fill().Height(1).Draw(func(p *ui.Painter, r ui.Rect) {
-				design.DrawHairline(p, r, false, border)
-			})
+		// Electron desktop defaults to 2-column (rail | chat). Files/diff mounts
+		// only when FilePaneWidth > 0 (tools toggle); otherwise chat fills.
+		paintChat := func() {
+			paintConversationAreaPtr(c, m, snap, rawInteractionSnapshot, colors, muted, inspectToolCall)
 		}
-		if tab == "guide" {
-			workspaceResourceGuide(c, m)
-			return
-		}
-		if tab == "project-team" {
-			workspaceProjectTeam(c, m)
-			return
-		}
-		if tab == "browser" && m.BrowserContent != nil {
-			m.BrowserContent(c)
-			return
-		}
-		if m.OnHideBrowser != nil {
-			m.OnHideBrowser()
-		}
-		if tab == "custom-panels" && m.CustomPanelContent != nil {
-			m.CustomPanelContent(c)
-			return
-		}
-		if tab == "changes-review" {
-			changesReviewPane(c, m)
-			return
-		}
-		if tab == "session-inspector-log" {
-			sessionInspectorPane(c, m)
-			return
-		}
-		if tab == "subagentchat" {
-			subagentChatPane(c, m)
-			return
-		}
-		if tab == "schedule-task" {
-			scheduleTaskPane(c, m)
-			return
-		}
-		if tab == "host-terminal" && m.Store != nil {
-			m = hostTerminalPaneModel(m)
-			termui.HostView(c, m.HostTerminalUI, m.HostTerminalStore, m.Store.SelectedSessionID(), m.ThemeID, m.SystemDark, hostTerminalActions(m))
-			return
-		}
-		if tab == "team" {
-			workspaceOrdinaryTeam(c, m)
-			return
-		}
-		if tab == "agents" && m.Store != nil {
-			store := m.Store
-			navigation := store
-			if m.AgentNavigationStore != nil {
-				navigation = m.AgentNavigationStore
-			}
-			agents.ViewWithJobs(c, agents.Model{
-				ChatPreferences:    m.ChatPreferences,
-				OnOpenChat:         subagentChatOpener(m),
-				OnOpenConversation: subagentConversationOpener(m),
-				Interactions:       m.Interactions,
-				OnOpenPlanResource: m.OnOpenPlanResource,
-				Store:              navigation,
-				Manager:            m.AgentPresetManager,
-				PresetManagerOpen:  m.AgentsPresetManagerOpen,
-				Snapshot:           renderSnapshot(m),
-				ThemeID:            m.ThemeID,
-				SystemDark:         m.SystemDark,
-				PromptDraft:        m.AgentsPromptDraft,
-				ChildDraft:         m.ChildDraft,
-				BusyEnter:          m.ChildBusyEnter,
-				ComposerOverride: func(c *ui.Context, address session.AgentSessionAddress) bool {
-					return projects.ConversationComposer(c, m.Projects, address.ChildSessionID, address.ParentSessionID)
-				},
-				OnOpenURL: m.OnOpenCitationURL,
-				OnInterrupt: func(parentID, childID string) {
-					navigation.InterruptChild(context.Background(), parentID, childID, "")
-				},
-				OnOpenDocument: m.OnOpenAgentDocument,
-				OnClose: func() {
-					if m.workspacePane != nil {
-						workspacePaneClose(m, m.workspacePane)
-					} else if m.RightPaneTab != nil {
-						*m.RightPaneTab = "files"
-					}
-				},
-			}, func(ctx *ui.Context) { workspaceAgentJobs(ctx, m) })
-			return
-		}
-		if tab == "diff" {
-			diffsurface.View(c, diffsurface.Model{
-				OnOpenFile: func(path string) error {
-					return openWorkspaceFileResource(m, files.Model{
-						Tabs:                m.FileTabs,
-						BindingID:           m.FileBindingID,
-						SessionID:           m.Store.SelectedSessionID(),
-						WorkspaceRoot:       m.WorkspaceRoot,
-						SelectedFile:        m.SelectedFile,
-						Preview:             m.FilePreview,
-						PreviewErr:          m.FilePreviewErr,
-						Editing:             m.FileEditing,
-						EditDraft:           m.FileEditDraft,
-						EditStatus:          m.FileEditStatus,
-						StatNote:            m.FileStatNote,
-						ReadRemote:          m.OnReadWorkspaceFile,
-						ReadRemoteContext:   m.OnReadWorkspaceFileContext,
-						ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
-						OpenDocumentViewer:  m.OnOpenDocumentViewer,
-						ReadTableContext:    m.OnReadWorkspaceTableContext,
-						ImageGeneration:     m.FileImageGeneration,
-						StatRemoteContext:   m.OnStatWorkspaceFileContext,
-						StatRemote:          m.OnStatWorkspaceFile,
-					}, path)
-				},
-				Workbench:     m.GitWorkbench,
-				WorkspaceRoot: m.WorkspaceRoot,
-				ThemeID:       m.ThemeID,
-				SystemDark:    m.SystemDark,
-				PathFilter:    m.DiffPath,
-				Text:          m.DiffText,
-				ErrMsg:        m.DiffErr,
-			})
-			return
-		}
-		if m.workspacePane != nil {
-			if tab == "files" && m.RemoteFilesContent != nil && (m.workspacePane.Files == nil || m.workspacePane.Files.ResourcePath == "") {
-				m.workspacePane.remoteFilesRendered = true
-				if m.workspacePane.RemoteFiles == nil {
-					m.workspacePane.RemoteFiles = remoteui.NewFileWorkspaceState()
-				}
-				if m.RemoteFilesContent(c, m.Store, m.workspacePane.RemoteFiles) {
-					remote := m.workspacePane.RemoteFiles.Files
-					bindWorkspacePageRefresh(m, func() {
-						if remote != nil {
-							view := remote.Published().Value
-							if view.Resolved && !view.Busy && !view.Local && view.RootPath != "" {
-								remote.Browse(view.RootPath)
-							}
-						}
-					})
-					return
-				}
-			}
-			m.workspacePane.Files.rendered = true
-		}
-		treeSplit := m.FileTreeSplit
-		if treeSplit == nil {
-			treeSplit = &m.Sizes.RightTree
-		}
-		resourceOnly := m.workspacePane != nil && m.workspacePane.Files != nil && m.workspacePane.Files.ResourcePath != ""
-		fileModel := files.Model{
-			TreeOnly:            tab == "files" && !resourceOnly,
-			ResourceOnly:        resourceOnly,
-			Media:               m.Media,
-			PlanOnly:            tab == "plan",
-			AllowPageShortcuts:  m.FileShortcuts,
-			OnNewTab:            m.OnOpenFilePicker,
-			PlanSnapshot:        renderSnapshot(m),
-			OnLoadPlanHistory:   func() { m.Store.LoadEarlierHistory(context.Background()) },
-			ReadSubagentPlan:    m.Store.ReadSubagentPlan,
-			Tabs:                m.FileTabs,
-			BindingID:           m.FileBindingID,
-			SessionID:           m.Store.SelectedSessionID(),
-			OnReferenceFile:     func(ref filelink.Reference) error { return insertWorkspaceReference(m, ref) },
-			WorkspaceRoot:       m.WorkspaceRoot,
-			ThemeID:             m.ThemeID,
-			SystemDark:          m.SystemDark,
-			Expanded:            m.FileExpanded,
-			SelectedFile:        m.SelectedFile,
-			Filter:              m.FileFilter,
-			Preview:             m.FilePreview,
-			PreviewErr:          m.FilePreviewErr,
-			PreviewList:         m.FilePreviewList,
-			PreviewSplit:        treeSplit,
-			Editing:             m.FileEditing,
-			EditDraft:           m.FileEditDraft,
-			EditStatus:          m.FileEditStatus,
-			EditViewMode:        m.FileEditViewMode,
-			EditSplit:           m.FileEditSplit,
-			PaneWidth:           m.FilePaneWidth,
-			ListRemote:          m.OnListWorkspaceFiles,
-			ListRemoteContext:   m.OnListWorkspaceFilesContext,
-			WatchRemoteContext:  m.OnWatchWorkspaceDirectoryContext,
-			ReadRemote:          m.OnReadWorkspaceFile,
-			ReadRemoteContext:   m.OnReadWorkspaceFileContext,
-			ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
-			OpenDocumentViewer:  m.OnOpenDocumentViewer,
-			ReadTableContext:    m.OnReadWorkspaceTableContext,
-			ImageGeneration:     m.FileImageGeneration,
-			StatRemoteContext:   m.OnStatWorkspaceFileContext,
-			StatRemote:          m.OnStatWorkspaceFile,
-			StatNote:            m.FileStatNote,
-			OnShowDiff: func(rel string) {
-				if m.RightPaneTab != nil {
-					*m.RightPaneTab = "diff"
-				}
-				if m.DiffPath != nil {
-					*m.DiffPath = rel
-				}
-				diffsurface.StartDiffAsync(m.GitWorkbench, m.WorkspaceRoot, rel, m.DiffText, m.DiffErr, c.Services().Invalidate)
-			},
-			OnSaveEdit: func(rel, text string) error {
-				full, err := workspacefs.JoinRoot(m.WorkspaceRoot, rel)
-				if err != nil {
-					return err
-				}
-				return workspacefs.WriteFileText(full, text)
-			},
-			OnOpenFloatingDoc:   m.OnOpenFloatingDoc,
-			OnOpenDoc:           m.OnOpenDoc,
-			OnOpenMedia:         m.OnOpenMedia,
-			OnReveal:            m.OnRevealFile,
-			OnOpenWith:          m.OnOpenWithApp,
-			OpenWithApps:        m.FileOpenWithApps,
-			OpenWithState:       m.FileOpenWithState,
-			OnRefreshOpenWith:   m.OnRefreshFileOpenWith,
-			ReadImageContext:    m.OnReadWorkspaceImageContext,
-			OnOpenWithEditor:    m.OnOpenWithEditor,
-			EditorApps:          m.FileEditorApps,
-			OnRenderPDF:         m.OnRenderOfficePDF,
-			OfficePreviewStatus: m.OfficePreviewStatus,
-			OnAddToChat:         m.OnAddSelectionToChat,
-			CanAddToChat:        m.CanAddSelectionToChat,
-			OnOpenLink:          m.OnOpenCitationURL,
-		}
-		fileModel.OnOpenResource = func(path string) error { return openWorkspaceFileResource(m, fileModel, path) }
-		if resourceOnly {
-			fileModel.OnNewTab = nil
-		}
-		if tab == "files" {
-			bindWorkspacePageRefresh(m, func() {
-				if fileModel.TreeOnly {
-					files.RefreshExplorer(fileModel)
-				} else {
-					files.ReloadSelectedFile(fileModel)
-				}
-			})
-		}
-		files.View(c, fileModel)
-	})
-}
-
-var (
-	telemetrySpeedSVG = ui.MustParseSVG([]byte(`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" stroke-width="1"><path d="M3.4041 13.096C2.49514 12.187 1.87614 11.0288 1.62537 9.76798C1.37459 8.50716 1.50331 7.20028 1.99525 6.01261C2.48719 4.82494 3.32025 3.80981 4.3891 3.09557C5.45795 2.38134 6.71458 2.00008 8.0001 2C9.28563 2.00008 10.5423 2.38134 11.6111 3.09557C12.68 3.80981 13.513 4.82494 14.005 6.01261C14.4969 7.20028 14.6256 8.50716 14.3748 9.76798C14.1241 11.0288 13.5051 12.187 12.5961 13.096" stroke="currentColor"/><path d="M8 8.49994L11.6114 4.88855" stroke="currentColor"/><path d="M8 9.75C8.69036 9.75 9.25 9.19036 9.25 8.5C9.25 7.80964 8.69036 7.25 8 7.25C7.30964 7.25 6.75 7.80964 6.75 8.5C6.75 9.19036 7.30964 9.75 8 9.75Z" fill="currentColor"/></svg>`))
-	telemetryCacheSVG = ui.MustParseSVG([]byte(`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" stroke-width="1"><path d="M13.1967 5.1869C13.7232 4.77378 14.0003 4.30517 14.0001 3.82819C14.0003 3.3512 13.7232 2.88259 13.1967 2.46947C12.6702 2.05635 11.9128 1.71328 11.0006 1.47475C10.0885 1.23621 9.05371 1.11062 8.00039 1.1106C6.94707 1.11057 5.9123 1.23612 5.00009 1.47461C4.08742 1.71301 3.32948 2.05604 2.80249 2.46919C2.2755 2.88235 1.99805 3.35106 1.99805 3.82819C1.99805 4.30531 2.2755 4.77402 2.80249 5.18718C3.32948 5.60033 4.08742 5.94336 5.00009 6.18176C5.9123 6.42025 6.94707 6.5458 8.00039 6.54578C9.05371 6.54575 10.0885 6.42016 11.0006 6.18163C11.9128 5.94309 12.6702 5.60002 13.1967 5.1869Z" stroke="currentColor"/><path d="M2 3.80371V11.7848" stroke="currentColor"/><path d="M14 3.80371V11.7848" stroke="currentColor"/><path d="M2 7.81396C2 8.60524 2.63214 9.36411 3.75736 9.92363C4.88258 10.4832 6.4087 10.7975 8 10.7975C9.5913 10.7975 11.1174 10.4832 12.2426 9.92363C13.3679 9.36411 14 8.60524 14 7.81396" stroke="currentColor"/><path d="M2 11.7847C2 12.6081 2.63214 13.3977 3.75736 13.98C4.88258 14.5622 6.4087 14.8893 8 14.8893C9.5913 14.8893 11.1174 14.5622 12.2426 13.98C13.3679 13.3977 14 12.6081 14 11.7847" stroke="currentColor"/></svg>`))
-)
-
-func composerTelemetryDock(c *ui.Context, snap session.ViewState, m costui.Model, muted ui.Color) bool {
-	if snap.SelectedID == "" || m.State == nil {
-		return false
-	}
-	for _, ns := range m.Preferences.Namespaces {
-		if ns.NS == "ui-conversation" {
-			raw := strings.ReplaceAll(string(ns.Value), " ", "")
-			if strings.Contains(raw, `"sessionCost":true`) || strings.Contains(raw, `"statsLine":false`) {
-				return false
-			}
-			break
-		}
-	}
-	memo := ui.Local(c.Root(), "dock-performance-history-derived", func() session.HistoryDerivedMemo { return session.HistoryDerivedMemo{} })
-	perfTokens, perfMS, _ := memo.RecordedPerformance(snap)
-	var prompt, hit float64
-	for _, source := range snap.CostSources {
-		if source.ID != snap.SelectedID || source.Usage == nil {
-			continue
-		}
-		for _, route := range source.Usage.Models {
-			if route.Peak != nil {
-				prompt += route.Peak.Miss + route.Peak.Hit
-				hit += route.Peak.Hit
-			}
-			if route.OffPeak != nil {
-				prompt += route.OffPeak.Miss + route.OffPeak.Hit
-				hit += route.OffPeak.Hit
-			}
-		}
-	}
-	if prompt <= 0 {
-		for _, source := range snap.CostSources {
-			if source.Usage == nil {
-				continue
-			}
-			for _, route := range source.Usage.Models {
-				if route.Peak != nil {
-					prompt += route.Peak.Miss + route.Peak.Hit
-					hit += route.Peak.Hit
-				}
-				if route.OffPeak != nil {
-					prompt += route.OffPeak.Miss + route.OffPeak.Hit
-					hit += route.OffPeak.Hit
-				}
-			}
-		}
-	}
-	hasSpeed := perfMS > 0 && perfTokens > 0
-	hasCache := prompt > 0
-	if !hasSpeed && !hasCache {
-		return false
-	}
-	// InputBar .dock keeps its 24px stat row 4px under the card and 4px above
-	// the window edge; the region's own 4 DIP bottom pad ends the strip.
-	ui.Column(c).Key("composer-dock").Label("Composer dock").FillWidth().MinHeight(28).Padding(design.Sp(1), design.Sp(2), 0, design.Sp(2)).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Key("composer-dock-stats").FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(design.Sp(3)).Children(func() {
-			if hasSpeed {
-				ui.Row(c).AlignItems(ui.Center).Gap(design.Sp(1.5)).Padding(design.BorderWidth, design.Sp(2)).Children(func() {
-					ui.Icon(c, telemetrySpeedSVG).Size(14, 14).TextColor(muted)
-					ui.Text(c, fmt.Sprintf("%.0f %s", perfTokens*1000/perfMS, i18n.T(i18n.KeyComposerDockSpeedUnit))).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(muted)
+		paintCenter := func() {
+			centerTerminalColumnPtr(c, m, paintChat, func() {
+				termui.View(c, termui.Model{
+					Panel: m.Terminal, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
+					ShellsNote: m.TerminalShellsNote, OnRestart: m.OnRestartTerminal, OnClose: m.OnCloseTerminal,
+					OnAddToChat: m.OnAddSelectionToChat, CanAddToChat: m.CanAddSelectionToChat,
+					TargetBinding: m.FileBindingID, OnOpenTarget: m.OnOpenTerminalTarget, OnOpenShortcuts: m.OnOpenSettings,
 				})
-			}
-			if hasCache {
-				pct := 100 * hit / prompt
-				pctText := fmt.Sprintf("%.0f%%", math.Round(pct))
-				if pct < 100 && math.Round(pct) >= 100 {
-					pctText = fmt.Sprintf("%.1f%%", pct)
-				}
-				ui.Row(c).AlignItems(ui.Center).Gap(design.Sp(1.5)).Padding(design.BorderWidth, design.Sp(2)).Children(func() {
-					ui.Icon(c, telemetryCacheSVG).Size(14, 14).TextColor(muted)
-					ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyComposerDockCacheHit), pctText)).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(muted)
-				})
-			}
-		})
-	})
-	return true
-}
-
-func selectedConversationParent(snap session.ViewState) string {
-	for _, item := range snap.Items {
-		if item.SessionID == snap.SelectedID {
-			return item.ParentID
+			})
 		}
-	}
-	return ""
+		workspaceColumnsPtr(c, m, paintCenter, paintHeader)
+	})
 }
