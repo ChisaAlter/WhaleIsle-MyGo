@@ -226,3 +226,74 @@ func TestSettingsFormPaneMemoKeyTracksTypographyAndNamespaces(t *testing.T) {
 		t.Fatal("changing snap.Namespaces[1].NS did not change SectionGeneral memo key")
 	}
 }
+
+func TestSettingsAppearanceMemoKeepsBackgroundWiringAndHashesFullState(t *testing.T) {
+	_, appearance := perfFixtureModels()
+	wpPath := "wall-a.png"
+	called := 0
+	appearance.Appearance.LowPowerGPU = true
+	appearance.Appearance.WallpaperPath = &wpPath
+	appearance.Appearance.WallpaperChoices = []string{"wall-a.png", "wall-b.png"}
+	appearance.Appearance.OnBrowseWallpaper = func() { called = 1 }
+	appearance.Appearance.Background = &WallpaperEditor{}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		ModalView(c, appearance)
+	}, 1440, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+
+	// Swap the browse callback while keeping OnBrowseWallpaper non-nil so the
+	// memo key matches; syncAppearanceBackground must still run on memo hit.
+	appearance.Appearance.OnBrowseWallpaper = func() { called = 2 }
+	tt.Frame()
+	if !appearance.Appearance.Background.LowPowerGPU {
+		t.Fatal("LowPowerGPU was not wired onto Appearance.Background")
+	}
+	if appearance.Appearance.Background.ExplicitImage == nil {
+		t.Fatal("ExplicitImage was not wired onto Appearance.Background")
+	}
+	if got := appearance.Appearance.Background.ExplicitImage(); got != "wall-a.png" {
+		t.Fatalf("ExplicitImage() mismatch on memo hit: got %q", got)
+	}
+	if appearance.Appearance.Background.OnBrowse == nil {
+		t.Fatal("OnBrowse was not wired onto Appearance.Background")
+	}
+	appearance.Appearance.Background.OnBrowse()
+	if called != 2 {
+		t.Fatalf("expected refreshed OnBrowse callback to run on memo hit, got called=%d", called)
+	}
+
+	var key uint64
+	snap := store.ViewState{SelectedNS: "general"}
+	probe := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill()
+		var ok bool
+		key, ok = formPaneMemoKey(c, appearance, snap, SectionAppearance, "")
+		if !ok {
+			t.Fatal("expected appearance memo key to be valid")
+		}
+	}, 600, 400)
+	probe.Frame()
+	prev := key
+
+	appearance.Appearance.Background.hostFailure = "load failed"
+	probe.Frame()
+	if key == prev {
+		t.Fatal("changing Background.hostFailure did not invalidate appearance memo key")
+	}
+	prev = key
+
+	appearance.Appearance.Background.Prefs.Blur = 12
+	probe.Frame()
+	if key == prev {
+		t.Fatal("changing Background.Prefs did not invalidate appearance memo key")
+	}
+	prev = key
+
+	appearance.Appearance.WallpaperChoices[1] = "wall-c.png"
+	probe.Frame()
+	if key == prev {
+		t.Fatal("changing WallpaperChoices element did not invalidate appearance memo key")
+	}
+}

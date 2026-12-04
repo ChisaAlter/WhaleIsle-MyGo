@@ -33,6 +33,22 @@ type AppearanceAccess struct {
 	LowPowerGPU       bool
 }
 
+func syncAppearanceBackground(a *AppearanceAccess) {
+	if a == nil || a.Background == nil {
+		return
+	}
+	if a.LowPowerGPU {
+		a.Background.LowPowerGPU = true
+	}
+	a.Background.OnBrowse = a.OnBrowseWallpaper
+	a.Background.ExplicitImage = func() string {
+		if a.WallpaperPath != nil {
+			return *a.WallpaperPath
+		}
+		return ""
+	}
+}
+
 func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 	if m.Appearance == nil {
 		return
@@ -82,16 +98,7 @@ func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 	})
 	themeLibraryPane(c, a.Preferences, colors, fg, muted)
 	if a.Background != nil {
-		if a.LowPowerGPU {
-			a.Background.LowPowerGPU = true
-		}
-		a.Background.OnBrowse = a.OnBrowseWallpaper
-		a.Background.ExplicitImage = func() string {
-			if a.WallpaperPath != nil {
-				return *a.WallpaperPath
-			}
-			return ""
-		}
+		syncAppearanceBackground(a)
 	} else if a.LowPowerGPU {
 		ui.Text(c, i18n.T(i18n.KeySettingsParityThemeEffectLowPowerGPU)).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		if i18n.Locale() == i18n.LocaleEN {
