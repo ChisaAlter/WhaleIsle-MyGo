@@ -2,7 +2,6 @@ package updater
 
 import (
 	"fmt"
-	"runtime"
 
 	"whaleisle/internal/desktop/update"
 	"whaleisle/internal/startuprec"
@@ -10,14 +9,17 @@ import (
 )
 
 type attentionState struct {
-	hold         bool
-	tracker      startuprec.UpdateAttention
-	vendorReady  bool
-	notice       NoticeHandle
-	noticeWindow WindowRef
-	noticeTicket startuprec.UpdateAttentionTicket
-	watchWindow  WindowRef
-	watchOff     func()
+	hold               bool
+	tracker            startuprec.UpdateAttention
+	vendorReady        bool
+	vendorReadySet     bool
+	vendorReadySeq     uint64
+	vendorReadyApplied uint64
+	notice             NoticeHandle
+	noticeWindow       WindowRef
+	noticeTicket       startuprec.UpdateAttentionTicket
+	watchWindow        WindowRef
+	watchOff           func()
 }
 
 func (c *Center) windowContext(win WindowRef) (owned bool, winKey string) {
@@ -34,10 +36,11 @@ func (c *Center) startupUpdateScopeLocked(env ShellEnvironment, ownedByShell boo
 	if win == nil || !owned || env.Quitting || env.LauncherStartBusy || env.LauncherImportBusy {
 		return empty, update.NativeRelease{}
 	}
-	route := env.DownloadRoute
+	route := c.effectiveRouteLocked(env.DownloadRoute)
 	current := &c.releases
-	if snapshot.Busy || snapshot.Paused || snapshot.Err != "" || snapshot.CatalogRoute != snapshot.Route || route != snapshot.Route ||
-		current.Busy || current.Paused || current.Err != "" || current.Route != snapshot.Route || current.CatalogRoute != snapshot.CatalogRoute ||
+	if snapshot.Busy || snapshot.Refreshing || snapshot.Paused || snapshot.Err != "" || snapshot.CatalogFault != nil || snapshot.CatalogLookupFailed || snapshot.RouteRefreshPending || snapshot.CatalogRoute != snapshot.Route || snapshot.CatalogRouteGeneration != snapshot.RouteGeneration || route != snapshot.Route ||
+		current.Busy || current.Refreshing || current.Paused || current.Err != "" || current.CatalogFault != nil || current.CatalogLookupFailed || current.RouteRefreshPending || current.Route != snapshot.Route || current.CatalogRoute != snapshot.CatalogRoute ||
+		current.CatalogRouteGeneration != current.RouteGeneration || current.RouteGeneration != snapshot.RouteGeneration ||
 		current.AttentionGeneration != snapshot.AttentionGeneration {
 		return empty, update.NativeRelease{}
 	}
@@ -46,7 +49,7 @@ func (c *Center) startupUpdateScopeLocked(env ShellEnvironment, ownedByShell boo
 		return empty, update.NativeRelease{}
 	}
 	release := verdict.LatestInstallable
-	if release.Validate(runtime.GOOS, runtime.GOARCH, !vendorReady) != nil {
+	if c.validateReleaseFnLocked()(release, !vendorReady) != nil {
 		return empty, update.NativeRelease{}
 	}
 	if snapshot.StagedTag == release.Tag {
@@ -64,7 +67,7 @@ func (c *Center) startupUpdateScopeLocked(env ShellEnvironment, ownedByShell boo
 }
 
 func (c *Center) startupUpdateCurrentLocked(env ShellEnvironment, ownedByShell bool, win WindowRef, winKey string, ticket startuprec.UpdateAttentionTicket) bool {
-	scope, _ := c.startupUpdateScopeLocked(env, ownedByShell, win, winKey, c.releases, c.attention.vendorReady)
+	scope, _ := c.startupUpdateScopeLocked(env, ownedByShell, win, winKey, c.releases, !c.catalogRequireRuntimeLocked())
 	return c.attention.tracker.Current(ticket) && ticket.Scope == scope && env.AskOnUpdate
 }
 
@@ -76,9 +79,8 @@ func (c *Center) RefreshAttention(win WindowRef) {
 	c.mu.Lock()
 	snapshot := c.releases
 	snapshot.Rows = append([]update.NativeRelease(nil), snapshot.Rows...)
-	vendorReady := c.attention.vendorReady
 	c.mu.Unlock()
-	c.MaybeAskStartupUpdate(win, snapshot, vendorReady)
+	c.maybeAskStartupUpdate(win, snapshot)
 }
 
 // ClearAttentionNotice closes any transient startup update notification without
@@ -213,6 +215,14 @@ func (c *Center) showAttentionNotice(win WindowRef, ticket startuprec.UpdateAtte
 // MaybeAskStartupUpdate raises a foreground confirmation dialog (or background
 // attention reminder) for an available update matching AskOnUpdate policy.
 func (c *Center) MaybeAskStartupUpdate(win WindowRef, snapshot ReleaseState, vendorReady bool) {
+	if c == nil {
+		return
+	}
+	c.SetVendorReady(vendorReady)
+	c.maybeAskStartupUpdate(win, snapshot)
+}
+
+func (c *Center) maybeAskStartupUpdate(win WindowRef, snapshot ReleaseState) {
 	if c == nil || c.bridge == nil || win == nil || !c.bridge.WindowAlive(win) {
 		return
 	}
@@ -239,8 +249,8 @@ func (c *Center) MaybeAskStartupUpdate(win WindowRef, snapshot ReleaseState, ven
 	ownedWin, winKey := c.windowContext(win)
 
 	c.mu.Lock()
-	c.attention.vendorReady = vendorReady
-	scope, release := c.startupUpdateScopeLocked(env, ownedWin, win, winKey, snapshot, vendorReady)
+	liveVendorReady := !c.catalogRequireRuntimeLocked()
+	scope, _ := c.startupUpdateScopeLocked(env, ownedWin, win, winKey, snapshot, liveVendorReady)
 	ticket, remind := c.attention.tracker.Observe(scope, env.AskOnUpdate, focused)
 	obsolete := c.attention.noticeWindow != nil && c.attention.noticeTicket != ticket
 	can := startuprec.CanPromptUpdate(
@@ -272,11 +282,14 @@ func (c *Center) MaybeAskStartupUpdate(win WindowRef, snapshot ReleaseState, ven
 		curOwned, curWinKey := c.windowContext(win)
 		visibleFocused := alive && vis && foc
 		c.mu.Lock()
-		stillCan := visibleFocused && curEnv.WorkbenchCanPrompt && !c.releases.ModalOpen && c.attention.tracker.Prompting() && c.startupUpdateCurrentLocked(curEnv, curOwned, win, curWinKey, ticket)
+		liveVendorReady := !c.catalogRequireRuntimeLocked()
+		scope2, freshRelease := c.startupUpdateScopeLocked(curEnv, curOwned, win, curWinKey, c.releases, liveVendorReady)
+		stillCan := visibleFocused && curEnv.WorkbenchCanPrompt && !c.releases.ModalOpen && c.attention.tracker.Prompting() && c.attention.tracker.Current(ticket) && ticket.Scope == scope2 && curEnv.AskOnUpdate
 		if !stillCan {
 			c.attention.tracker.CancelPrompt(ticket)
 		}
-		rows := append([]update.NativeRelease(nil), snapshot.Rows...)
+		requireRuntime := !liveVendorReady
+		rows := append([]update.NativeRelease(nil), c.releases.Rows...)
 		c.mu.Unlock()
 		if !stillCan {
 			return
@@ -286,17 +299,17 @@ func (c *Center) MaybeAskStartupUpdate(win WindowRef, snapshot ReleaseState, ven
 			Owner:            win,
 			Width:            640,
 			Title:            i18n.T(i18n.KeyCmdMygoUpdateAvailable),
-			Body:             update.NativeReleasePrompt(curEnv.BuildVersion, release, rows, i18n.Locale() != i18n.LocaleEN),
+			Body:             update.NativeReleasePrompt(curEnv.BuildVersion, freshRelease, rows, requireRuntime, i18n.Locale() != i18n.LocaleEN),
 			ConfirmLabel:     i18n.T(i18n.KeyCmdReviewVersionsAndDownloads),
 			CancelLabel:      i18n.T(i18n.KeyCmdLater),
-			TechnicalDetails: NativeReleaseDetail(release),
-			Run:              func() { c.finishStartupUpdatePrompt(win, ticket, release, true) },
-			Cancel:           func() { c.finishStartupUpdatePrompt(win, ticket, release, false) },
+			TechnicalDetails: NativeReleaseDetail(freshRelease),
+			Run:              func() { c.finishStartupUpdatePrompt(win, ticket, freshRelease, true) },
+			Cancel:           func() { c.finishStartupUpdatePrompt(win, ticket, freshRelease, false) },
 		})
 	})
 }
 
-func (c *Center) finishStartupUpdatePrompt(win WindowRef, ticket startuprec.UpdateAttentionTicket, release update.NativeRelease, review bool) {
+func (c *Center) finishStartupUpdatePrompt(win WindowRef, ticket startuprec.UpdateAttentionTicket, _ update.NativeRelease, review bool) {
 	if c == nil || c.bridge == nil || win == nil {
 		return
 	}
@@ -306,7 +319,8 @@ func (c *Center) finishStartupUpdatePrompt(win WindowRef, ticket startuprec.Upda
 	ownedWin, winKey := c.windowContext(win)
 
 	c.mu.Lock()
-	current := c.startupUpdateCurrentLocked(env, ownedWin, win, winKey, ticket)
+	scope, freshRelease := c.startupUpdateScopeLocked(env, ownedWin, win, winKey, c.releases, !c.catalogRequireRuntimeLocked())
+	current := c.attention.tracker.Current(ticket) && ticket.Scope == scope && env.AskOnUpdate
 	resolved := false
 	if current {
 		resolved = c.attention.tracker.Resolve(ticket)
@@ -315,7 +329,7 @@ func (c *Center) finishStartupUpdatePrompt(win WindowRef, ticket startuprec.Upda
 	}
 	allowed := current && resolved && review && visible
 	if allowed {
-		c.releases.Selected = release.PackageKey()
+		c.releases.Selected = freshRelease.PackageKey()
 		c.attention.hold = true
 	}
 	c.mu.Unlock()

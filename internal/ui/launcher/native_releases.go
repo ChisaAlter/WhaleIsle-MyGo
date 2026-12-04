@@ -16,7 +16,7 @@ func releaseText(zh, en string) string {
 
 // releaseIdle reports whether no download, install or result state is active.
 func releaseIdle(m Model) bool {
-	return m.ReleaseStatus == "" && m.ReleaseError == "" && m.ReleaseStagedTag == "" && !m.ReleaseBusy && !m.ReleasePaused
+	return m.ReleaseStatus == "" && m.ReleaseError == "" && m.ReleaseStagedTag == "" && !m.ReleaseBusy && !m.ReleaseRefreshing && !m.ReleasePaused
 }
 
 // releaseStrip is the single slot for download/install state: one bordered
@@ -65,17 +65,17 @@ func releaseStripContent(c *ui.Context, pal launcherPalette, m Model) {
 	ui.Row(c).Gap(design.Sp(2)).Wrap().Children(func() {
 		switch {
 		case m.ReleasePaused:
-			if m.OnResumeRelease != nil && primaryBtn(c, pal, releaseText("继续下载", "Resume download")).Clicked() {
+			if m.OnResumeRelease != nil && primaryBtn(c.Key("release-paused-resume-"+m.ReleaseSelectedPackage), pal, releaseText("继续下载", "Resume download")).Clicked() {
 				m.OnResumeRelease()
 			}
-			if m.OnCancelRelease != nil && ghostSmall(c, pal, releaseText("取消", "Cancel")).Clicked() {
+			if m.OnCancelRelease != nil && ghostSmall(c.Key("release-paused-cancel-"+m.ReleaseSelectedPackage), pal, releaseText("取消", "Cancel")).Clicked() {
 				m.OnCancelRelease()
 			}
 		case m.ReleaseBusy && m.ReleasePhase != "installing":
-			if m.ReleasePhase == "downloading" && m.OnPauseRelease != nil && ghostSmall(c, pal, releaseText("暂停", "Pause")).Clicked() {
+			if m.ReleasePhase == "downloading" && m.OnPauseRelease != nil && ghostSmall(c.Key("release-busy-pause-"+m.ReleaseSelectedPackage), pal, releaseText("暂停", "Pause")).Clicked() {
 				m.OnPauseRelease()
 			}
-			if m.OnCancelRelease != nil && ghostSmall(c, pal, releaseText("取消", "Cancel")).Clicked() {
+			if m.OnCancelRelease != nil && ghostSmall(c.Key("release-busy-cancel-"+m.ReleaseSelectedPackage), pal, releaseText("取消", "Cancel")).Clicked() {
 				m.OnCancelRelease()
 			}
 		case !m.ReleaseBusy && m.ReleaseStagedTag != "":
@@ -86,21 +86,29 @@ func releaseStripContent(c *ui.Context, pal launcherPalette, m Model) {
 			if runtime.GOOS == "darwin" {
 				action = releaseText("打开磁盘映像并退出", "Open disk image and quit")
 			}
-			if primaryBtn(c, pal, action).Clicked() && m.OnStartStagedRelease != nil {
+			if primaryBtn(c.Key("release-staged-install-"+m.ReleaseStagedTag), pal, action).Clicked() && m.OnStartStagedRelease != nil {
 				m.OnStartStagedRelease()
 			}
-		case !m.ReleaseBusy && (m.ReleaseError != "" || m.ReleaseStatus != ""):
-			if m.ReleaseError != "" || (m.ReleasePhase != "incompatible" && m.ReleasePhase != "current") {
+		case m.ReleaseRefreshing:
+			if m.OnCancelRefresh != nil && ghostSmall(c.Key(fmt.Sprintf("release-refresh-cancel-%d", m.ReleaseRefreshSequence)), pal, releaseText("取消", "Cancel")).Clicked() {
+				m.OnCancelRefresh()
+			}
+		case !m.ReleaseBusy && !m.ReleaseRefreshing && (m.ReleaseError != "" || m.ReleaseStatus != ""):
+			if m.ReleaseCatalogRetry {
+				if m.OnRefreshReleases != nil && ghostSmall(c.Key("release-retry-refresh"), pal, releaseText("重试", "Retry")).Clicked() {
+					m.OnRefreshReleases()
+				}
+			} else if m.ReleaseError != "" || (m.ReleasePhase != "incompatible" && m.ReleasePhase != "current") {
 				if m.OnInstallRelease != nil && m.ReleaseSelectedPackage != "" {
 					pkg := m.ReleaseSelectedPackage
-					if ghostSmall(c, pal, releaseText("重试", "Retry")).Clicked() {
+					if ghostSmall(c.Key("release-retry-"+pkg), pal, releaseText("重试", "Retry")).Clicked() {
 						m.OnInstallRelease(pkg)
 					}
-				} else if m.OnInstallRuntime != nil && ghostSmall(c, pal, releaseText("重试", "Retry")).Clicked() {
+				} else if m.OnInstallRuntime != nil && ghostSmall(c.Key("release-retry-runtime"), pal, releaseText("重试", "Retry")).Clicked() {
 					m.OnInstallRuntime()
 				}
 			}
-			if m.OnDismissRelease != nil && ghostSmall(c, pal, releaseText("清除", "Dismiss")).Clicked() {
+			if m.OnDismissRelease != nil && ghostSmall(c.Key("release-dismiss"), pal, releaseText("清除", "Dismiss")).Clicked() {
 				m.OnDismissRelease()
 			}
 		}

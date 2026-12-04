@@ -8,7 +8,7 @@ import (
 
 // NativeReleasePrompt summarizes the already fetched, prepared Versions catalog.
 // It performs no network, download or installation operation.
-func NativeReleasePrompt(current string, release NativeRelease, rows []NativeRelease, chinese bool) string {
+func NativeReleasePrompt(current string, release NativeRelease, rows []NativeRelease, requireRuntime, chinese bool) string {
 	text := func(zh, en string) string {
 		if chinese {
 			return zh
@@ -19,7 +19,7 @@ func NativeReleasePrompt(current string, release NativeRelease, rows []NativeRel
 	methods := []string{}
 	seen := map[string]bool{}
 	for _, row := range rows {
-		if row.Tag != release.Tag || row.Platform != release.Platform || row.Arch != release.Arch || row.UnavailableReason != "" {
+		if row.Tag != release.Tag || row.Platform != release.Platform || row.Arch != release.Arch || !row.IsAvailable() || (requireRuntime && !row.RuntimeIncluded) {
 			continue
 		}
 		kind := text(storelocale.T(storelocale.KeyStoreUpdateFull), "Full")

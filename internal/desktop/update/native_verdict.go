@@ -3,6 +3,7 @@ package update
 import (
 	"errors"
 	"runtime"
+	"strings"
 )
 
 // IncompatibilityKind classifies why a native release cannot be installed
@@ -121,7 +122,7 @@ func isInstallableRelease(row NativeRelease, requireRuntime bool) bool {
 	return row.IsAvailable() && (!requireRuntime || row.RuntimeIncluded)
 }
 
-func releasePreferenceScore(row NativeRelease, requireRuntime bool) int {
+func publishedPreferenceScore(row NativeRelease, requireRuntime bool) int {
 	score := 0
 	if row.Platform == runtime.GOOS && row.Arch == runtime.GOARCH {
 		score += 4
@@ -135,9 +136,42 @@ func releasePreferenceScore(row NativeRelease, requireRuntime bool) int {
 	return score
 }
 
-func betterReleaseCandidate(candidate, current NativeRelease, requireRuntime bool) bool {
+func betterPublishedCandidate(candidate, current NativeRelease, requireRuntime bool) bool {
 	cmp := CompareVersions(candidate.Version, current.Version)
-	return cmp > 0 || (cmp == 0 && releasePreferenceScore(candidate, requireRuntime) > releasePreferenceScore(current, requireRuntime))
+	return cmp > 0 || (cmp == 0 && publishedPreferenceScore(candidate, requireRuntime) > publishedPreferenceScore(current, requireRuntime))
+}
+
+func compareInstallableOrder(a, b NativeRelease, goos, arch string) int {
+	if cmp := CompareVersions(a.Version, b.Version); cmp != 0 {
+		return cmp
+	}
+	aHost := a.Platform == goos && a.Arch == arch
+	bHost := b.Platform == goos && b.Arch == arch
+	if aHost != bHost {
+		if aHost {
+			return 1
+		}
+		return -1
+	}
+	if a.RuntimeIncluded != b.RuntimeIncluded {
+		if !a.RuntimeIncluded {
+			return 1
+		}
+		return -1
+	}
+	if aBytes, bBytes := a.DownloadBytes(), b.DownloadBytes(); aBytes != bBytes {
+		if aBytes < bBytes {
+			return 1
+		}
+		return -1
+	}
+	if a.IsDelta() != b.IsDelta() {
+		if !a.IsDelta() {
+			return 1
+		}
+		return -1
+	}
+	return strings.Compare(b.PackageKey(), a.PackageKey())
 }
 
 // SummarizeNativeCatalog computes the verdict for pre-annotated catalog rows
@@ -158,13 +192,13 @@ func SummarizeNativeCatalog(rows []NativeRelease, currentVersion string, require
 		if row.Prerelease || CompareVersions(row.Version, currentVersion) <= 0 {
 			continue
 		}
-		if !hasNewerStable || betterReleaseCandidate(row, latestPublished, requireRuntime) {
+		if !hasNewerStable || betterPublishedCandidate(row, latestPublished, requireRuntime) {
 			hasNewerStable = true
 			latestPublished = row
 		}
 
 		if isInstallableRelease(row, requireRuntime) {
-			if !hasInstallable || betterReleaseCandidate(row, latestInstall, requireRuntime) {
+			if !hasInstallable || compareInstallableOrder(row, latestInstall, runtime.GOOS, runtime.GOARCH) > 0 {
 				hasInstallable = true
 				latestInstall = row
 			}

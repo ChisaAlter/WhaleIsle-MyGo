@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"strings"
 	"whaleisle/internal/errcopy"
@@ -158,8 +157,7 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 		skipUserPlugins = rec.SkipUserPlugins
 		pluginRecoveryReason = rec.Reason
 	}
-	binJS := filepath.Join(paths.VendorDir(), "deepseek-harness", "apps", "cli", "lib", "bin.js")
-	vendorReady := l.VendorReady(binJS, s.launcherSurfaceInvalidator(win))
+	vendorReady := s.readVendorReady(win)
 
 	panelSnap := l.PanelState(cfgPtr, host.Workspace)
 	if route == routeComponents && !panelSnap.ComponentsFresh {
@@ -178,6 +176,7 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 	importAttachVal := draftsBefore.ImportAttachments
 
 	commitLauncherDrafts := func() {
+		prevRoute := draftsBefore.DownloadRoute
 		l.CommitDrafts(&draftsBefore, launcherctl.Drafts{
 			Workspace:         wsDraft,
 			WorkspaceGen:      draftsBefore.WorkspaceGen,
@@ -190,6 +189,9 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 			ImportOverwrite:   importOverwriteVal,
 			ImportAttachments: importAttachVal,
 		})
+		if routeVal != prevRoute {
+			s.updaterCenter().SetDownloadRoute(s.updateDownloadRoute())
+		}
 	}
 
 	m := launcher.Model{
@@ -299,10 +301,12 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 				return
 			}
 			saved := l.PanelState(nil, "").Drafts
+			s.updaterCenter().SetDownloadRoute(saved.DownloadRoute)
 			err := cfgStore.Update(func(c *config.Config) {
 				c.AskOnUpdate = saved.AskOnUpdate
 				c.DownloadRoute = saved.DownloadRoute
 			})
+			s.updaterCenter().SetDownloadRoute(s.updateDownloadRoute())
 			if err != nil {
 				l.SetPrefsError(errcopy.Sentence(err))
 			} else {
@@ -406,5 +410,3 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 	launcher.Maintenance(c, page, m)
 	commitLauncherDrafts()
 }
-
-var launcherVendorProbe backgroundProbe[bool]

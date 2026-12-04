@@ -1,7 +1,7 @@
 // Offline cross-target preparation only. Never executes a target binary.
 import fs from 'node:fs';
 import {normalizeWindowsLayout} from './offline-windows-layout.mjs';
-import {supportedSourceCommits} from './host-provenance.mjs';
+import {verifyOfficialHostArtifacts} from './current-host-readiness.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -19,12 +19,11 @@ function clone(from,to,filter=()=>true) {
 function walk(root,fn){for(const e of fs.readdirSync(root,{withFileTypes:true})){const p=path.join(root,e.name);if(e.isDirectory())walk(p,fn);else fn(p,e);}}
 function peX64(p){const fd=fs.openSync(p,'r');try{const b=Buffer.alloc(64);if(fs.readSync(fd,b,0,64,0)<64||b.toString('ascii',0,2)!=='MZ')return false;const o=b.readUInt32LE(60),h=Buffer.alloc(6);fs.readSync(fd,h,0,6,o);return h.toString('ascii',0,4)==='PE\0\0'&&h.readUInt16LE(4)===0x8664;}finally{fs.closeSync(fd);}}
 function nonTarget(p){const fd=fs.openSync(p,'r'),b=Buffer.alloc(4);try{fs.readSync(fd,b,0,4,0);}finally{fs.closeSync(fd);}return b.equals(Buffer.from([127,69,76,70]))||[0xfeedface,0xfeedfacf,0xcafebabe,0xcefaedfe,0xcffaedfe].includes(b.readUInt32BE(0));}
-export function prepare(configFile) {
+export function prepare(configFile,opts={}) {
  const c=read(configFile);
  if(c.targetPlatform!=='win32'||c.targetArch!=='x64')throw Error('Only explicit win32/x64 supported');
  const hostManifest=read(path.join(c.inputs.host,'current-host-build.json'));
- if(!supportedSourceCommits.includes(hostManifest.sourceCommit)||!hostManifest.safetyPatch)throw Error('Expected guarded fixed Host build');
- for(const [file,hash] of Object.entries(hostManifest.artifacts||{}))if(sha(path.join(c.inputs.host,file))!==hash)throw Error(`Changed Host input: ${file}`);
+ verifyOfficialHostArtifacts(c.inputs.host,hostManifest,opts);
  const mobileBuild=read(path.join(c.inputs.mobile,'node-build.json'));
  if(mobileBuild.node!=='v24.19.0'||String(mobileBuild.abi)!=='137')throw Error('This offline recipe requires the verified Node 24.19.0 / ABI137 source build');
  const target=path.resolve(c.destination);if(fs.existsSync(target))throw Error('Use a fresh candidate destination');

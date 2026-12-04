@@ -130,6 +130,9 @@ type Model struct {
 	OnCheckUpdate                                                         func()
 	Releases                                                              []update.NativeRelease
 	ReleaseBusy                                                           bool
+	ReleaseRefreshing                                                     bool
+	ReleaseRefreshSequence                                                uint64
+	ReleaseCatalogRetry                                                   bool
 	ReleasePaused, ReleaseAutoDownload                                    bool
 	ReleasePhase                                                          string
 	OnPauseRelease, OnResumeRelease                                       func()
@@ -140,6 +143,7 @@ type Model struct {
 	OnSelectRelease                                                       func(packageID string)
 	OnInstallRuntime                                                      func()
 	OnInstallRelease                                                      func(packageID string)
+	OnCancelRefresh                                                       func()
 	OnCancelRelease                                                       func()
 	OnDismissRelease                                                      func()
 	OnStartStagedRelease                                                  func()

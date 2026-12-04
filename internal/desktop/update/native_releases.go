@@ -287,9 +287,12 @@ func DecodeNativeCatalog(body []byte, goos, arch string) ([]NativeRelease, error
 			continue
 		}
 		target, ok := full[r.Delta.FullPackageID]
-		if !ok || !target.IsAvailable() || target.Version != r.Version || target.Size != r.Size || !strings.EqualFold(target.SHA256, r.SHA256) || target.RuntimeIncluded != r.RuntimeIncluded || target.HostSourceCommit != r.HostSourceCommit || target.HostReadinessGuard != r.HostReadinessGuard {
-			kind := IncompatDeltaBase
-			if ok && !target.IsAvailable() && target.UnavailableKind != IncompatNone {
+		matches := ok && target.Version == r.Version && target.Size == r.Size &&
+			strings.EqualFold(target.SHA256, r.SHA256) && target.RuntimeIncluded == r.RuntimeIncluded &&
+			target.HostSourceCommit == r.HostSourceCommit && target.HostReadinessGuard == r.HostReadinessGuard
+		if !matches || !target.IsAvailable() {
+			kind := IncompatMetadata
+			if matches && !target.IsAvailable() && target.UnavailableKind != IncompatNone {
 				kind = target.UnavailableKind
 			}
 			r.UnavailableKind = kind
@@ -300,13 +303,7 @@ func DecodeNativeCatalog(body []byte, goos, arch string) ([]NativeRelease, error
 		if rows[i].Prerelease != rows[j].Prerelease {
 			return !rows[i].Prerelease
 		}
-		if cmp := CompareVersions(rows[i].Version, rows[j].Version); cmp != 0 {
-			return cmp > 0
-		}
-		if rows[i].RuntimeIncluded != rows[j].RuntimeIncluded {
-			return !rows[i].RuntimeIncluded
-		}
-		return rows[i].DownloadBytes() < rows[j].DownloadBytes()
+		return compareInstallableOrder(rows[i], rows[j], goos, arch) > 0
 	})
 	return rows, nil
 }
@@ -540,6 +537,11 @@ func SelectNativeReleaseForVersion(rows []NativeRelease, selection, currentVersi
 }
 
 func SelectNativeRelease(rows []NativeRelease, selection, goos, arch string, requireRuntime bool) (NativeRelease, error) {
+	var best NativeRelease
+	found := false
+	var matchErr error
+	matchScore := -1
+	matchVersion := ""
 	for _, r := range rows {
 		if selection != "" && selection != r.PackageKey() && selection != r.Tag {
 			continue
@@ -547,10 +549,50 @@ func SelectNativeRelease(rows []NativeRelease, selection, goos, arch string, req
 		if selection == "" && r.Prerelease {
 			continue
 		}
-		if !r.IsAvailable() || r.Validate(goos, arch, requireRuntime) != nil {
+		var rowErr error
+		if !r.IsAvailable() {
+			kind := r.UnavailableKind
+			if kind == IncompatNone {
+				kind = IncompatMetadata
+			}
+			rowErr = &ValidationError{Kind: kind, Detail: r.UnavailableReason}
+		} else {
+			rowErr = r.Validate(goos, arch, requireRuntime)
+		}
+		if rowErr != nil {
+			score := 0
+			if selection != "" && r.PackageKey() == selection {
+				score += 16
+			}
+			if IncompatibilityOf(rowErr) != IncompatAlreadyInstalled {
+				score += 8
+			}
+			if r.Platform == goos && r.Arch == arch {
+				score += 4
+			}
+			if requireRuntime && r.RuntimeIncluded {
+				score += 2
+			}
+			if !r.IsDelta() {
+				score++
+			}
+			if score > matchScore || (score == matchScore && CompareVersions(r.Version, matchVersion) > 0) {
+				matchErr = rowErr
+				matchScore = score
+				matchVersion = r.Version
+			}
 			continue
 		}
-		return r, nil
+		if !found || compareInstallableOrder(r, best, goos, arch) > 0 {
+			best = r
+			found = true
+		}
+	}
+	if found {
+		return best, nil
+	}
+	if matchErr != nil {
+		return NativeRelease{}, matchErr
 	}
 	return NativeRelease{}, fmt.Errorf("no compatible native package for this selection; a full runtime package is required when Host is missing")
 }

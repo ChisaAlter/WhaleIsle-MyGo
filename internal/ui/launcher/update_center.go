@@ -43,7 +43,7 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 			} else {
 				ui.Box(c).Grow(1)
 			}
-			if ghostSmall(c, pal, releaseText("检查更新", "Check for updates")).Disabled(m.ReleaseBusy).Clicked() && m.OnRefreshReleases != nil {
+			if ghostSmall(c, pal, releaseText("检查更新", "Check for updates")).Disabled(m.ReleaseBusy || m.ReleaseRefreshing).Clicked() && m.OnRefreshReleases != nil {
 				m.OnRefreshReleases()
 			}
 		})
@@ -85,9 +85,17 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 		for _, release := range m.Releases {
 			r := release
 			row := ui.Column(c.Key("release-"+r.PackageKey())).FillWidth().MinWidth(0).Border(1, pal.borderL2).Radius(theme.ContextRadii(c).LG).Clip()
+			shouldAutoExpand := verdict.Kind == update.CatalogIncompatible && r.PackageKey() == verdict.LatestPublished.PackageKey()
 			expanded := ui.Local(row, "expanded", func() bool {
-				return verdict.Kind == update.CatalogIncompatible && r.PackageKey() == verdict.LatestPublished.PackageKey()
+				return shouldAutoExpand
 			})
+			lastAuto := ui.Local(row, "autoExpanded", func() bool {
+				return shouldAutoExpand
+			})
+			if shouldAutoExpand && !*lastAuto {
+				*expanded = true
+			}
+			*lastAuto = shouldAutoExpand
 			row.Children(func() {
 				header := coss.Button(c, "", coss.ButtonOptions{
 					Variant: coss.ButtonGhost,
@@ -146,10 +154,12 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 					if r.UnavailableKind != update.IncompatNone {
 						if code := r.UnavailableKind.ErrCopyCode(); code != "" {
 							unavailable = errcopy.SentenceFor(code, "")
+						} else {
+							unavailable = errcopy.SentenceFor(update.IncompatMetadata.ErrCopyCode(), "")
 						}
 					}
-					if unavailable == "" {
-						unavailable = r.UnavailableReason
+					if unavailable == "" && r.UnavailableReason != "" {
+						unavailable = errcopy.SentenceFor(update.IncompatMetadata.ErrCopyCode(), "")
 					}
 					if unavailable == "" && !m.VendorReady && !r.RuntimeIncluded {
 						unavailable = errcopy.SentenceFor(update.IncompatRuntimeRequired.ErrCopyCode(), "")
@@ -157,7 +167,8 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 					if unavailable != "" {
 						ui.Text(c, unavailable).FontSize(theme.InterfaceSize(12)).TextColor(pal.secondary)
 					}
-					if primaryBtn(c, pal, releaseText("下载此版本", "Download this version")).Disabled(m.ReleaseBusy || unavailable != "").Clicked() && m.OnInstallRelease != nil {
+					canDownload := r.IsAvailable() && (m.VendorReady || r.RuntimeIncluded) && unavailable == ""
+					if primaryBtn(c, pal, releaseText("下载此版本", "Download this version")).Disabled(m.ReleaseBusy || m.ReleaseRefreshing || !canDownload).Clicked() && m.OnInstallRelease != nil {
 						if m.OnSelectRelease != nil {
 							m.OnSelectRelease(r.PackageKey())
 						}
@@ -166,7 +177,7 @@ func updateCenter(c *ui.Context, m Model, fixedFooter bool) {
 				})
 			})
 		}
-		if len(m.Releases) == 0 && !m.ReleaseBusy {
+		if len(m.Releases) == 0 && !m.ReleaseBusy && !m.ReleaseRefreshing {
 			ui.Text(c, releaseText("暂无兼容发布。", "No compatible releases available.")).TextColor(pal.tertiary)
 		}
 	})

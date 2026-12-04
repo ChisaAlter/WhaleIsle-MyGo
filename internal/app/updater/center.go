@@ -41,6 +41,86 @@ func trimVersionPrefix(version string) string {
 	return strings.TrimPrefix(strings.TrimSpace(version), "v")
 }
 
+func displayReleaseErr(r ReleaseState) string {
+	errText := strings.TrimSpace(r.Err)
+	catalogErr := strings.TrimSpace(r.CatalogFault.SentenceText())
+	switch {
+	case errText == "":
+		return catalogErr
+	case catalogErr == "" || errText == catalogErr:
+		return errText
+	default:
+		return errText + "\n" + catalogErr
+	}
+}
+
+func hasPinnedTransfer(r ReleaseState) bool {
+	return r.Busy || r.Installing || r.Paused || r.Staged.Path != "" || r.Active.Tag != ""
+}
+
+var errRouteSuperseded = errors.New("route changed before transfer pinned")
+
+func catalogMatchesRouteGeneration(r ReleaseState, activeRoute string) bool {
+	if r.CatalogRouteGeneration != r.RouteGeneration {
+		return false
+	}
+	if activeRoute != "" && r.CatalogRoute != "" && r.CatalogRoute != activeRoute {
+		return false
+	}
+	return true
+}
+
+func currentCatalogRows(r ReleaseState, activeRoute string) []update.NativeRelease {
+	if !catalogMatchesRouteGeneration(r, activeRoute) {
+		return nil
+	}
+	return r.Rows
+}
+
+func (c *Center) catalogRequireRuntimeLocked() bool {
+	if c.attention.vendorReadySet {
+		return !c.attention.vendorReady
+	}
+	return c.releases.RequireRuntime
+}
+
+func (c *Center) validateReleaseFnLocked() func(update.NativeRelease, bool) error {
+	if c.validateRelease != nil {
+		return c.validateRelease
+	}
+	return func(r update.NativeRelease, requireRuntime bool) error {
+		return r.Validate(runtime.GOOS, runtime.GOARCH, requireRuntime)
+	}
+}
+
+func prepareCatalogRows(rows []update.NativeRelease, buildVer, cacheDir string, validateFn func(update.NativeRelease, bool) error) []update.NativeRelease {
+	rows = update.PrepareNativeReleases(rows, buildVer, cacheDir)
+	for i := range rows {
+		if rows[i].UnavailableKind != update.IncompatNone {
+			log.Printf("[updater] release %s unavailable (%s): %s", rows[i].Tag, rows[i].UnavailableKind.ErrCopyCode(), rows[i].UnavailableReason)
+			msg := localizedIncompatibility(rows[i].UnavailableKind)
+			if msg == "" {
+				msg = localizedIncompatibility(update.IncompatMetadata)
+			}
+			rows[i].UnavailableReason = msg
+			continue
+		}
+		if rows[i].UnavailableReason != "" {
+			log.Printf("[updater] release %s unavailable (%s): %s", rows[i].Tag, update.IncompatMetadata.ErrCopyCode(), rows[i].UnavailableReason)
+			rows[i].UnavailableKind = update.IncompatMetadata
+			rows[i].UnavailableReason = localizedIncompatibility(update.IncompatMetadata)
+			continue
+		}
+		if verr := validateFn(rows[i], false); verr != nil {
+			log.Printf("[updater] release %s validation failed: %v", rows[i].Tag, verr)
+			kind := update.IncompatibilityOrDefault(verr, update.IncompatMetadata)
+			rows[i].UnavailableKind = kind
+			rows[i].UnavailableReason = localizedIncompatibility(kind)
+		}
+	}
+	return rows
+}
+
 const (
 	backgroundFirstCheck   = time.Minute
 	backgroundInterval     = 6 * time.Hour
@@ -49,43 +129,54 @@ const (
 
 // ReleaseState holds the updater's full native release download and staging state.
 type ReleaseState struct {
-	ModalOwner          WindowRef
-	ModalParent         WindowRef
-	ModalTemporary      bool
-	ModalOff            func()
-	ModalOpen           bool
-	ReadyNotified       string
-	ReadyNotice         NoticeHandle
-	ReadyNoticeOff      func()
-	Initialized         bool
-	AttentionGeneration uint64
-	Route               string
-	CatalogRoute        string
-	Rows                []update.NativeRelease
-	Selected            string
-	Busy                bool
-	Installing          bool
-	Phase               string
-	Cancel              context.CancelFunc
-	Status              string
-	Err                 string
-	Received, Total     int64
-	Staged              update.ApplyResult
-	StagedTag           string
-	StagedTitle         string
-	CenterLoaded        bool
-	CenterLoading       bool
-	AutoDownload        bool
-	Paused              bool
-	PauseRequested      bool
-	CancelRequested     bool
-	Active              update.NativeRelease
-	Staging             string
-	RequireRuntime      bool
-	BackgroundCancel    context.CancelFunc
-	BackgroundSequence  uint64
-	ExplicitVersion     bool
-	InstallRequested    bool
+	ModalOwner             WindowRef
+	ModalParent            WindowRef
+	ModalTemporary         bool
+	ModalOff               func()
+	ModalOpen              bool
+	ReadyNotified          string
+	ReadyNotice            NoticeHandle
+	ReadyNoticeOff         func()
+	Initialized            bool
+	AttentionGeneration    uint64
+	DesiredRoute           string
+	DesiredRouteSet        bool
+	RouteGeneration        uint64
+	CatalogRouteGeneration uint64
+	RouteRefreshPending    bool
+	Route                  string
+	CatalogRoute           string
+	Rows                   []update.NativeRelease
+	Selected               string
+	Busy                   bool
+	Installing             bool
+	Refreshing             bool
+	Phase                  string
+	Cancel                 context.CancelFunc
+	RefreshCancel          context.CancelFunc
+	RefreshSequence        uint64
+	Status                 string
+	Err                    string
+	CatalogFault           *state.Fault
+	CatalogLookupFailed    bool
+	CatalogRetry           bool
+	Received, Total        int64
+	Staged                 update.ApplyResult
+	StagedTag              string
+	StagedTitle            string
+	CenterLoaded           bool
+	CenterLoading          bool
+	AutoDownload           bool
+	Paused                 bool
+	PauseRequested         bool
+	CancelRequested        bool
+	Active                 update.NativeRelease
+	Staging                string
+	RequireRuntime         bool
+	BackgroundCancel       context.CancelFunc
+	BackgroundSequence     uint64
+	ExplicitVersion        bool
+	InstallRequested       bool
 }
 
 // AboutSnapshot is a read-only view of updater status for Settings > About.
@@ -113,6 +204,11 @@ type LauncherSnapshot struct {
 	Rows                []update.NativeRelease
 	RouteUnavailable    map[string]string
 	Busy                bool
+	Refreshing          bool
+	RefreshSequence     uint64
+	CatalogLookupFailed bool
+	CatalogRetry        bool
+	VendorReady         bool
 	Installing          bool
 	Status              string
 	Err                 string
@@ -159,12 +255,14 @@ type Center struct {
 	diskMu sync.Mutex // Acquired strictly before mu; never inside mu.
 	mu     sync.Mutex
 
-	releases      ReleaseState
-	checkPending  bool
-	progress      *ProgressState
-	attention     attentionState
-	notifyAt      atomic.Int64
-	fallbackRoute string
+	releases        ReleaseState
+	checkPending    bool
+	progress        *ProgressState
+	attention       attentionState
+	notifyAt        atomic.Int64
+	fallbackRoute   string
+	listReleases    func(context.Context, string) ([]update.NativeRelease, error)
+	validateRelease func(update.NativeRelease, bool) error
 
 	journal journalBook
 }
@@ -204,16 +302,112 @@ func (c *Center) RestoreReleaseState(r ReleaseState) {
 	c.mu.Unlock()
 }
 
+// NextVendorReadySeq issues a strictly monotonic sequence token shared between
+// asynchronous disk probes and direct SetVendorReady updates.
+func (c *Center) NextVendorReadySeq() uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	c.attention.vendorReadySeq++
+	seq := c.attention.vendorReadySeq
+	c.mu.Unlock()
+	return seq
+}
+
+func (c *Center) applyVendorReadyLocked(ready bool, seq uint64, buildVer string) {
+	c.attention.vendorReady = ready
+	c.attention.vendorReadySet = true
+	c.attention.vendorReadyApplied = seq
+	if !hasPinnedTransfer(c.releases) {
+		c.releases.RequireRuntime = !ready
+	}
+	if c.releases.Initialized && !hasPinnedTransfer(c.releases) && !c.releases.Refreshing {
+		c.releases.Phase = settledNativeReleasePhaseWithRuntime(c.releases, buildVer, c.catalogRequireRuntimeLocked())
+	}
+}
+
 // SetVendorReady updates whether the bundled DSH vendor runtime is present.
 func (c *Center) SetVendorReady(ready bool) {
 	buildVer := c.env().BuildVersion
 	c.mu.Lock()
-	c.attention.vendorReady = ready
-	c.releases.RequireRuntime = !ready
-	if c.releases.Initialized {
-		c.releases.Phase = settledNativeReleasePhase(c.releases, buildVer)
+	c.attention.vendorReadySeq++
+	c.applyVendorReadyLocked(ready, c.attention.vendorReadySeq, buildVer)
+	c.mu.Unlock()
+}
+
+// SetVendorReadyObservation records a probe observation only if its monotonic
+// sequence is newer than all previously applied observations. It returns
+// whether the effective readiness state changed.
+func (c *Center) SetVendorReadyObservation(ready bool, seq uint64) bool {
+	if seq == 0 {
+		return false
+	}
+	buildVer := c.env().BuildVersion
+	c.mu.Lock()
+	if seq > c.attention.vendorReadySeq {
+		c.attention.vendorReadySeq = seq
+	}
+	changed := false
+	if !c.attention.vendorReadySet || seq > c.attention.vendorReadyApplied {
+		changed = !c.attention.vendorReadySet || c.attention.vendorReady != ready
+		c.applyVendorReadyLocked(ready, seq, buildVer)
 	}
 	c.mu.Unlock()
+	return changed
+}
+
+func (c *Center) effectiveRouteLocked(envRoute string) string {
+	if c.releases.DesiredRouteSet {
+		return c.releases.DesiredRoute
+	}
+	return envRoute
+}
+
+// SetDownloadRoute records a user download route preference change under c.mu,
+// cancelling any in-flight refresh for the previous route and invalidating any
+// in-flight automatic download or startup attention decision for that route.
+func (c *Center) SetDownloadRoute(route string) {
+	if c == nil {
+		return
+	}
+	env := c.env()
+	buildVer := env.BuildVersion
+	c.mu.Lock()
+	r := &c.releases
+	prevRoute := c.effectiveRouteLocked(env.DownloadRoute)
+	changed := prevRoute != route || (r.Initialized && r.Route != route)
+	r.DesiredRoute = route
+	r.DesiredRouteSet = true
+	var refreshCancel, lookupCancel context.CancelFunc
+	if changed {
+		r.RouteGeneration++
+		r.AttentionGeneration++
+		r.RouteRefreshPending = true
+		c.attention.tracker.Clear()
+		if r.Refreshing {
+			r.RefreshSequence++
+			r.Refreshing = false
+			refreshCancel = r.RefreshCancel
+			r.RefreshCancel = nil
+		}
+		if r.Busy && r.Active.Tag == "" && r.Staged.Path == "" && !r.Installing {
+			lookupCancel = r.Cancel
+		}
+		if !hasPinnedTransfer(*r) {
+			r.Phase = settledNativeReleasePhaseWithRuntime(*r, buildVer, c.catalogRequireRuntimeLocked())
+		}
+	}
+	c.mu.Unlock()
+	if refreshCancel != nil {
+		refreshCancel()
+	}
+	if lookupCancel != nil {
+		lookupCancel()
+	}
+	if changed {
+		c.ClearAttentionNotice()
+	}
 }
 
 // Hold reports whether startup launcher auto-close is currently held by update review.
@@ -253,12 +447,14 @@ func (c *Center) TraySnapshot() TraySnapshot {
 
 // FrameSnapshot returns a lightweight status summary for frame/header consumers.
 func (c *Center) FrameSnapshot() FrameSnapshot {
-	ver := c.env().BuildVersion
+	env := c.env()
+	ver := env.BuildVersion
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	detail := strings.TrimSpace(c.releases.Status + " " + c.releases.Err)
+	route := c.effectiveRouteLocked(env.DownloadRoute)
+	detail := strings.TrimSpace(strings.TrimSpace(c.releases.Status) + " " + displayReleaseErr(c.releases))
 	if c.releases.Phase == "incompatible" {
-		verdict := update.SummarizeNativeCatalog(c.releases.Rows, ver, c.releases.RequireRuntime)
+		verdict := update.SummarizeNativeCatalog(currentCatalogRows(c.releases, route), ver, c.catalogRequireRuntimeLocked())
 		if verdict.Kind == update.CatalogIncompatible {
 			detail = fmt.Sprintf(i18n.T(i18n.KeyCmdMygoUpdateIncompatible), trimVersionPrefix(verdict.LatestPublished.Version), localizedIncompatibility(verdict.IncompatibleKind))
 		}
@@ -267,7 +463,7 @@ func (c *Center) FrameSnapshot() FrameSnapshot {
 		Installing: c.releases.Installing,
 		Phase:      c.releases.Phase,
 		Detail:     detail,
-		Busy:       c.releases.Busy || c.checkPending,
+		Busy:       c.releases.Busy || c.releases.Refreshing || c.checkPending,
 		Checking:   c.checkPending,
 	}
 }
@@ -294,15 +490,19 @@ func (c *Center) AboutSnapshot(win WindowRef) AboutSnapshot {
 	} else {
 		c.EnsureLoaded()
 	}
-	ver := c.env().BuildVersion
+	env := c.env()
+	ver := env.BuildVersion
 	c.mu.Lock()
 	releases := c.releases
-	rows := append([]update.NativeRelease(nil), releases.Rows...)
+	route := c.effectiveRouteLocked(env.DownloadRoute)
+	catalogReq := c.catalogRequireRuntimeLocked()
+	catalogCurrent := catalogMatchesRouteGeneration(releases, route)
+	rows := append([]update.NativeRelease(nil), currentCatalogRows(releases, route)...)
 	checking := c.checkPending
 	c.mu.Unlock()
 
 	snap := AboutSnapshot{
-		UpdateBusy:     releases.Busy || checking || releases.CenterLoading,
+		UpdateBusy:     releases.Busy || releases.Refreshing || checking || releases.CenterLoading,
 		UpdateStatus:   strings.TrimSpace(releases.Status),
 		UpdatePhase:    releases.Phase,
 		ActiveTag:      releases.Active.Tag,
@@ -315,10 +515,10 @@ func (c *Center) AboutSnapshot(win WindowRef) AboutSnapshot {
 		Checking:       checking,
 		Installing:     releases.Installing,
 	}
-	if message := strings.TrimSpace(releases.Err); message != "" && !strings.Contains(snap.UpdateStatus, message) {
+	if message := displayReleaseErr(releases); message != "" && !strings.Contains(snap.UpdateStatus, message) {
 		snap.UpdateStatus = strings.TrimSpace(snap.UpdateStatus + "\n" + message)
 	}
-	if checking && (snap.UpdatePhase == "" || snap.UpdatePhase == "idle") {
+	if (checking || releases.Refreshing) && (snap.UpdatePhase == "" || snap.UpdatePhase == "idle") {
 		snap.UpdatePhase = "checking"
 	}
 	if releases.Installing {
@@ -329,7 +529,7 @@ func (c *Center) AboutSnapshot(win WindowRef) AboutSnapshot {
 	} else if releases.StagedTag != "" && (snap.UpdatePhase == "ready" || snap.UpdatePhase == "installing") {
 		snap.UpdateVersion = trimVersionPrefix(releases.StagedTag)
 	} else if snap.UpdatePhase == "" || snap.UpdatePhase == "idle" || snap.UpdatePhase == "current" || snap.UpdatePhase == "available" || snap.UpdatePhase == "incompatible" {
-		verdict := update.SummarizeNativeCatalog(rows, ver, releases.RequireRuntime)
+		verdict := update.SummarizeNativeCatalog(rows, ver, catalogReq)
 		switch verdict.Kind {
 		case update.CatalogAvailable:
 			snap.UpdateVersion = trimVersionPrefix(verdict.LatestInstallable.Version)
@@ -343,7 +543,7 @@ func (c *Center) AboutSnapshot(win WindowRef) AboutSnapshot {
 				snap.UpdatePhase = "incompatible"
 			}
 		case update.CatalogUpToDate:
-			if releases.Initialized && (snap.UpdatePhase == "" || snap.UpdatePhase == "idle") {
+			if releases.Initialized && catalogCurrent && (snap.UpdatePhase == "" || snap.UpdatePhase == "idle") {
 				snap.UpdatePhase = "current"
 			}
 		}
@@ -362,44 +562,61 @@ func (c *Center) AboutSnapshot(win WindowRef) AboutSnapshot {
 func (c *Center) PrepareLauncherModel(win WindowRef, vendorReady bool) LauncherSnapshot {
 	c.EnsureLoadedAsync(win)
 	env := c.env()
-	route := env.DownloadRoute
 
 	c.mu.Lock()
-	c.attention.vendorReady = vendorReady
-	c.releases.RequireRuntime = !vendorReady
-	if c.releases.Initialized {
-		c.releases.Phase = settledNativeReleasePhase(c.releases, env.BuildVersion)
+	route := c.effectiveRouteLocked(env.DownloadRoute)
+	requireRuntime := !vendorReady
+	if c.attention.vendorReadySet {
+		requireRuntime = !c.attention.vendorReady
 	}
-	refresh := c.releases.CenterLoaded && !c.releases.Busy && (!c.releases.Initialized || c.releases.Route != route)
+	if !hasPinnedTransfer(c.releases) {
+		c.releases.RequireRuntime = requireRuntime
+	}
+	if c.releases.Initialized && !hasPinnedTransfer(c.releases) && !c.releases.Refreshing {
+		c.releases.Phase = settledNativeReleasePhaseWithRuntime(c.releases, env.BuildVersion, requireRuntime)
+	}
+	refresh := c.releases.CenterLoaded && !c.releases.Busy && !c.releases.Refreshing &&
+		(!c.releases.Initialized || c.releases.Route != route || c.releases.RouteRefreshPending)
 	snapshot := c.releases
 	snapshot.Rows = append([]update.NativeRelease(nil), snapshot.Rows...)
 	c.mu.Unlock()
 
+	refreshSeq := snapshot.RefreshSequence
+	startedRefresh := false
 	if refresh {
-		c.Refresh(win)
+		if started, seq := c.refreshOwnedWithSequence(win, c.lifecycleContext(), nil, true); started {
+			startedRefresh = true
+			refreshSeq = seq
+		}
 	}
 
+	visibleRows := append([]update.NativeRelease(nil), currentCatalogRows(snapshot, route)...)
 	out := LauncherSnapshot{
-		NeedsRefresh:     refresh,
-		Rows:             snapshot.Rows,
-		RouteUnavailable: c.RouteAvailability(),
-		Busy:             snapshot.Busy || refresh,
-		Installing:       snapshot.Installing,
-		Status:           snapshot.Status,
-		Err:              snapshot.Err,
-		Selected:         snapshot.Selected,
-		Received:         snapshot.Received,
-		Total:            snapshot.Total,
-		Phase:            snapshot.Phase,
-		Paused:           snapshot.Paused,
-		AutoDownload:     snapshot.AutoDownload,
-		StagedTag:        snapshot.StagedTag,
-		StagedTitle:      snapshot.StagedTitle,
+		NeedsRefresh:        startedRefresh,
+		Rows:                visibleRows,
+		RouteUnavailable:    c.RouteAvailability(),
+		Busy:                snapshot.Busy,
+		Refreshing:          snapshot.Refreshing || startedRefresh,
+		RefreshSequence:     refreshSeq,
+		CatalogLookupFailed: snapshot.CatalogLookupFailed || snapshot.CatalogFault != nil,
+		CatalogRetry:        snapshot.CatalogRetry || (snapshot.CatalogFault != nil && snapshot.Err == ""),
+		VendorReady:         !requireRuntime,
+		Installing:          snapshot.Installing,
+		Status:              snapshot.Status,
+		Err:                 displayReleaseErr(snapshot),
+		Selected:            snapshot.Selected,
+		Received:            snapshot.Received,
+		Total:               snapshot.Total,
+		Phase:               snapshot.Phase,
+		Paused:              snapshot.Paused,
+		AutoDownload:        snapshot.AutoDownload,
+		StagedTag:           snapshot.StagedTag,
+		StagedTitle:         snapshot.StagedTitle,
 	}
 	if out.StagedTitle == "" {
 		out.StagedTitle = snapshot.StagedTag
 	}
-	verdict := update.SummarizeNativeCatalog(snapshot.Rows, env.BuildVersion, !vendorReady)
+	verdict := update.SummarizeNativeCatalog(visibleRows, env.BuildVersion, requireRuntime)
 	switch verdict.Kind {
 	case update.CatalogAvailable:
 		out.UpdateAvailable = true
@@ -407,7 +624,7 @@ func (c *Center) PrepareLauncherModel(win WindowRef, vendorReady bool) LauncherS
 	case update.CatalogIncompatible:
 		out.IncompatibleReason = localizedIncompatibility(verdict.IncompatibleKind)
 	}
-	c.MaybeAskStartupUpdate(win, snapshot, vendorReady)
+	c.maybeAskStartupUpdate(win, snapshot)
 	c.mu.Lock()
 	pendingUpdate := c.attention.tracker.Pending()
 	c.mu.Unlock()
@@ -421,7 +638,7 @@ func (c *Center) PrepareLauncherModel(win WindowRef, vendorReady bool) LauncherS
 // SelectRelease sets the active selected package key when idle.
 func (c *Center) SelectRelease(win WindowRef, packageID string) {
 	c.mu.Lock()
-	if !c.releases.Busy {
+	if !c.releases.Busy && !c.releases.Refreshing {
 		c.releases.Selected = packageID
 	}
 	c.mu.Unlock()
@@ -436,8 +653,12 @@ func (c *Center) DismissRelease(win WindowRef) {
 	c.mu.Lock()
 	r := &c.releases
 	r.Err = ""
+	r.CatalogFault = nil
+	r.CatalogRetry = false
 	r.Status = ""
-	r.Phase = settledNativeReleasePhase(*r, ver)
+	if !r.Busy && !r.Installing && !r.Refreshing {
+		r.Phase = settledNativeReleasePhaseWithRuntime(*r, ver, c.catalogRequireRuntimeLocked())
+	}
 	c.mu.Unlock()
 	c.Notify(win)
 }
@@ -519,8 +740,11 @@ func (c *Center) StopBackground() {
 	c.mu.Lock()
 	r := &c.releases
 	r.BackgroundSequence++
-	background, active := r.BackgroundCancel, r.Cancel
+	r.RefreshSequence++
+	background, active, refreshCancel := r.BackgroundCancel, r.Cancel, r.RefreshCancel
 	r.BackgroundCancel = nil
+	r.Refreshing = false
+	r.RefreshCancel = nil
 	if r.Busy && !r.Installing && r.Phase == "downloading" {
 		r.PauseRequested = true
 	}
@@ -530,6 +754,9 @@ func (c *Center) StopBackground() {
 	c.mu.Unlock()
 	if background != nil {
 		background()
+	}
+	if refreshCancel != nil {
+		refreshCancel()
 	}
 	if active != nil {
 		active()
@@ -543,28 +770,49 @@ func (c *Center) Refresh(win WindowRef) {
 
 // RefreshOwned starts a catalog lookup under parent context if admissible.
 func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled func(error)) bool {
+	ok, _ := c.refreshOwnedWithSequence(win, parent, settled, false)
+	return ok
+}
+
+func (c *Center) refreshOwnedWithSequence(win WindowRef, parent context.Context, settled func(error), onlyIfLazy bool) (bool, uint64) {
 	if c == nil {
-		return false
+		return false, 0
 	}
 	c.EnsureLoaded()
 	env := c.env()
-	route := env.DownloadRoute
 	c.mu.Lock()
-	if c.releases.Busy || env.Quitting || env.LauncherImportBusy || env.LauncherStartBusy || env.TaskRestartPending || parent.Err() != nil {
+	route := c.effectiveRouteLocked(env.DownloadRoute)
+	if onlyIfLazy && c.releases.Initialized && c.releases.Route == route && !c.releases.RouteRefreshPending {
+		seq := c.releases.RefreshSequence
 		c.mu.Unlock()
-		return false
+		return false, seq
+	}
+	if c.releases.Busy || c.releases.Refreshing || env.Quitting || env.LauncherImportBusy || env.LauncherStartBusy || env.TaskRestartPending || parent.Err() != nil {
+		c.mu.Unlock()
+		return false, 0
 	}
 	ctx, cancel := context.WithCancel(parent)
-	transferActive := c.releases.Paused || c.releases.Staged.Path != ""
+	transferActive := hasPinnedTransfer(c.releases)
 	savedStatus := c.releases.Status
+	listFn := c.listReleases
+	if listFn == nil {
+		listFn = update.ListNativeReleases
+	}
+	validateFn := c.validateReleaseFnLocked()
 	c.releases.AttentionGeneration++
 	c.releases.Initialized = true
 	c.releases.Route = route
-	c.releases.Busy, c.releases.Cancel = true, cancel
+	c.releases.RouteRefreshPending = false
+	routeGen := c.releases.RouteGeneration
+	c.releases.RefreshSequence++
+	seq := c.releases.RefreshSequence
+	c.releases.Refreshing, c.releases.RefreshCancel = true, cancel
 	if !transferActive {
 		c.releases.Status = i18n.T(i18n.KeyCmdLoadingMygoReleaseCatalog)
 		c.releases.Phase = "checking"
 		c.releases.Err = ""
+		c.releases.CatalogFault = nil
+		c.releases.CatalogRetry = false
 		c.releases.Received, c.releases.Total = 0, 0
 	}
 	c.mu.Unlock()
@@ -573,44 +821,53 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 	buildVer := env.BuildVersion
 	go func() {
 		defer cancel()
-		rows, err := update.ListNativeReleases(ctx, route)
-		if err == nil {
-			rows = update.PrepareNativeReleases(rows, buildVer, update.NativeInstallerCacheDir(filepath.Join(userDataDir, "updates")))
+		rows, err := listFn(ctx, route)
+		var lookupFault *state.Fault
+		if err != nil {
+			log.Printf("[updater] releases.list: %v", err)
+			lookupFault = state.FaultOf(err)
+		} else {
+			rows = prepareCatalogRows(rows, buildVer, update.NativeInstallerCacheDir(filepath.Join(userDataDir, "updates")), validateFn)
 		}
 		c.mu.Lock()
 		r := &c.releases
-		r.Busy, r.Cancel = false, nil
+		if r.RefreshSequence != seq || r.RouteGeneration != routeGen || c.effectiveRouteLocked(route) != route {
+			c.mu.Unlock()
+			if settled != nil {
+				settled(err)
+			}
+			return
+		}
+		r.Refreshing, r.RefreshCancel = false, nil
 		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				r.CatalogLookupFailed = true
+			}
 			if transferActive {
 				r.Status = savedStatus
+				if !errors.Is(err, context.Canceled) {
+					r.CatalogFault = lookupFault
+				}
 			} else {
-				r.Err = updaterFaultText("releases.list", err)
+				r.Err = ""
+				r.CatalogFault = lookupFault
+				r.CatalogRetry = true
 				r.Status = i18n.T(i18n.KeyCmdCatalogLookupFailedThePreviousListAnd)
 				if errors.Is(err, context.Canceled) {
 					r.Status = i18n.T(i18n.KeyCmdReleaseLookupCancelled)
 				}
 			}
 		} else {
-			requireRuntime := !c.attention.vendorReady
-			r.RequireRuntime = requireRuntime
-			for i := range rows {
-				if rows[i].UnavailableKind != update.IncompatNone {
-					log.Printf("[updater] release %s unavailable (%s): %s", rows[i].Tag, rows[i].UnavailableKind.ErrCopyCode(), rows[i].UnavailableReason)
-					if msg := localizedIncompatibility(rows[i].UnavailableKind); msg != "" {
-						rows[i].UnavailableReason = msg
-					}
-					continue
-				}
-				if rows[i].UnavailableReason == "" {
-					if verr := rows[i].Validate(runtime.GOOS, runtime.GOARCH, false); verr != nil {
-						kind := update.IncompatibilityOrDefault(verr, update.IncompatMetadata)
-						rows[i].UnavailableKind = kind
-						rows[i].UnavailableReason = localizedIncompatibility(kind)
-					}
-				}
+			requireRuntime := c.catalogRequireRuntimeLocked()
+			if !hasPinnedTransfer(*r) {
+				r.RequireRuntime = requireRuntime
 			}
 			r.Rows = rows
 			r.CatalogRoute = route
+			r.CatalogRouteGeneration = routeGen
+			r.CatalogFault = nil
+			r.CatalogLookupFailed = false
+			r.CatalogRetry = false
 			if transferActive {
 				r.Status = savedStatus
 			} else if len(rows) == 0 {
@@ -643,7 +900,9 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 				}
 			}
 		}
-		r.Phase = settledNativeReleasePhase(*r, buildVer)
+		if !transferActive && !hasPinnedTransfer(*r) {
+			r.Phase = settledNativeReleasePhaseWithRuntime(*r, buildVer, c.catalogRequireRuntimeLocked())
+		}
 		c.mu.Unlock()
 		c.Notify(win)
 		c.MaybeAutoDownload(win)
@@ -652,23 +911,44 @@ func (c *Center) RefreshOwned(win WindowRef, parent context.Context, settled fun
 		}
 	}()
 	c.Notify(win)
-	return true
+	return true, seq
+}
+
+type autoDownloadGuard struct {
+	attentionGen   uint64
+	routeGen       uint64
+	route          string
+	requireRuntime bool
 }
 
 // Download begins downloading, verifying, and staging the selected or newest compatible release.
 func (c *Center) Download(win WindowRef, tag string, requireRuntime bool, expected ...startuprec.UpdateAttentionScope) {
+	c.download(win, tag, requireRuntime, expected, nil)
+}
+
+func (c *Center) download(win WindowRef, tag string, requireRuntime bool, expected []startuprec.UpdateAttentionScope, autoGuard *autoDownloadGuard) {
 	if c == nil {
 		return
 	}
 	c.EnsureLoaded()
 	env := c.env()
 	ownedWin, winKey := c.windowContext(win)
-	route := env.DownloadRoute
 	userDataDir := c.userDataDir()
 	buildVer := env.BuildVersion
 
 	c.mu.Lock()
 	r := &c.releases
+	route := c.effectiveRouteLocked(env.DownloadRoute)
+	var pinned *update.NativeRelease
+	if r.Paused && tag == r.Active.PackageKey() && r.Active.Tag != "" {
+		cp := r.Active
+		pinned = &cp
+	}
+	if pinned != nil {
+		requireRuntime = r.RequireRuntime
+	} else if autoGuard == nil && c.attention.vendorReadySet && !c.attention.vendorReady {
+		requireRuntime = true
+	}
 	if len(expected) > 0 {
 		scope, _ := c.startupUpdateScopeLocked(env, ownedWin, win, winKey, *r, !requireRuntime)
 		if scope != expected[0] || route != expected[0].Route || tag != expected[0].Tag || !env.AskOnUpdate {
@@ -676,6 +956,16 @@ func (c *Center) Download(win WindowRef, tag string, requireRuntime bool, expect
 			return
 		}
 		c.attention.hold = true
+	}
+	if autoGuard != nil {
+		if !r.AutoDownload || r.Busy || r.Refreshing || r.Paused || r.Err != "" || r.CatalogFault != nil || r.CatalogLookupFailed || r.RouteRefreshPending ||
+			r.CatalogRoute != route || r.CatalogRouteGeneration != r.RouteGeneration || r.Route != route || route != autoGuard.route || r.Staged.Path != "" ||
+			r.RouteGeneration != autoGuard.routeGen || r.AttentionGeneration != autoGuard.attentionGen ||
+			c.catalogRequireRuntimeLocked() != autoGuard.requireRuntime ||
+			env.Quitting || env.LauncherImportBusy || env.LauncherStartBusy || env.TaskRestartPending {
+			c.mu.Unlock()
+			return
+		}
 	}
 	if r.Busy || env.Quitting || env.LauncherImportBusy || env.LauncherStartBusy || env.TaskRestartPending {
 		c.mu.Unlock()
@@ -688,20 +978,32 @@ func (c *Center) Download(win WindowRef, tag string, requireRuntime bool, expect
 		c.Notify(win)
 		return
 	}
+	unpinned := pinned == nil
 	rows := append([]update.NativeRelease(nil), r.Rows...)
-	var pinned *update.NativeRelease
-	if r.Paused && tag == r.Active.PackageKey() && r.Active.Tag != "" {
-		cp := r.Active
-		pinned = &cp
-	}
-	if r.CatalogRoute != route {
+	if unpinned && !catalogMatchesRouteGeneration(*r, route) {
 		rows = nil
+	}
+	routeGen := r.RouteGeneration
+	validateFn := c.validateReleaseFnLocked()
+	catalogListFn := c.listReleases
+	if catalogListFn == nil {
+		catalogListFn = update.ListNativeReleases
+	}
+	var refreshCancel context.CancelFunc
+	if r.Refreshing {
+		r.RefreshSequence++
+		r.Refreshing = false
+		refreshCancel = r.RefreshCancel
+		r.RefreshCancel = nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.AttentionGeneration++
 	c.attention.tracker.DismissCurrent()
-	r.Initialized, r.Route, r.Busy, r.Cancel = true, route, true, cancel
-	r.Status, r.Err = i18n.T(i18n.KeyCmdSelectingAndVerifyingAMygoInstaller), ""
+	if unpinned {
+		r.Initialized, r.Route = true, route
+	}
+	r.Busy, r.Cancel = true, cancel
+	r.Status, r.Err, r.CatalogFault, r.CatalogRetry = i18n.T(i18n.KeyCmdSelectingAndVerifyingAMygoInstaller), "", nil, false
 	r.Paused, r.PauseRequested, r.CancelRequested = false, false, false
 	r.Phase = ""
 	if len(rows) == 0 {
@@ -709,22 +1011,33 @@ func (c *Center) Download(win WindowRef, tag string, requireRuntime bool, expect
 	}
 	r.Received, r.Total = 0, 0
 	c.mu.Unlock()
+	if refreshCancel != nil {
+		refreshCancel()
+	}
 
 	go func() {
 		defer cancel()
 		var selected update.NativeRelease
 		var staged update.ApplyResult
 		var staging string
+		fetchOutcome := catalogFetchNone
+		var fetchFault *state.Fault
 		err := func() error {
 			if len(rows) == 0 && pinned == nil {
 				var err error
-				rows, err = update.ListNativeReleases(ctx, route)
+				rows, err = catalogListFn(ctx, route)
 				if err != nil {
+					if !errors.Is(err, context.Canceled) {
+						log.Printf("[updater] download.listReleases: %v", err)
+						fetchOutcome = catalogFetchFailed
+						fetchFault = state.FaultOf(err)
+					}
 					return err
 				}
+				fetchOutcome = catalogFetchSucceeded
 			}
 			cacheDir := update.NativeInstallerCacheDir(filepath.Join(userDataDir, "updates"))
-			rows = update.PrepareNativeReleases(rows, buildVer, cacheDir)
+			rows = prepareCatalogRows(rows, buildVer, cacheDir, validateFn)
 			var selectErr error
 			if pinned != nil {
 				selected = *pinned
@@ -736,6 +1049,11 @@ func (c *Center) Download(win WindowRef, tag string, requireRuntime bool, expect
 				return selectErr
 			}
 			c.mu.Lock()
+			if unpinned && (c.releases.RouteGeneration != routeGen || c.effectiveRouteLocked(route) != route) {
+				c.mu.Unlock()
+				selected = update.NativeRelease{}
+				return errRouteSuperseded
+			}
 			c.releases.Selected = selected.PackageKey()
 			c.releases.Active = selected
 			c.releases.RequireRuntime = requireRuntime
@@ -803,7 +1121,7 @@ func (c *Center) Download(win WindowRef, tag string, requireRuntime bool, expect
 			return ctx.Err()
 		}()
 
-		journal := c.completeDownload(userDataDir, buildVer, route, rows, selected, staged, err)
+		journal := c.completeDownloadResult(userDataDir, buildVer, route, rows, routeGen, fetchOutcome, fetchFault, unpinned, selected, staged, err)
 		if journal.Phase != "" {
 			c.RecordState(journal)
 		}
@@ -850,6 +1168,38 @@ func (c *Center) Resume(win WindowRef) {
 	c.Download(win, key, requireRuntime)
 }
 
+// CancelRefresh aborts only the in-flight catalog lookup matching sequence.
+// Superseded or already-finished lookup tokens never affect active transfers or staged installers.
+func (c *Center) CancelRefresh(win WindowRef, sequence uint64) {
+	if c == nil || sequence == 0 {
+		return
+	}
+	ver := c.env().BuildVersion
+	c.mu.Lock()
+	r := &c.releases
+	if !r.Refreshing || r.RefreshSequence != sequence {
+		c.mu.Unlock()
+		return
+	}
+	r.RefreshSequence++
+	r.Refreshing = false
+	refreshCancel := r.RefreshCancel
+	r.RefreshCancel = nil
+	if !hasPinnedTransfer(*r) {
+		r.Err = ""
+		r.CatalogFault = nil
+		r.CatalogRetry = true
+		r.Status = i18n.T(i18n.KeyCmdReleaseLookupCancelled)
+		r.RequireRuntime = c.catalogRequireRuntimeLocked()
+		r.Phase = settledNativeReleasePhaseWithRuntime(*r, ver, r.RequireRuntime)
+	}
+	c.mu.Unlock()
+	if refreshCancel != nil {
+		refreshCancel()
+	}
+	c.Notify(win)
+}
+
 // Cancel aborts a download or clears staged installer state unless installation is in progress.
 func (c *Center) Cancel(win WindowRef) {
 	if c == nil {
@@ -872,6 +1222,14 @@ func (c *Center) Cancel(win WindowRef) {
 		}
 		return
 	}
+	hadTransfer := hasPinnedTransfer(*r)
+	var refreshCancel context.CancelFunc
+	if r.Refreshing {
+		r.RefreshSequence++
+		r.Refreshing = false
+		refreshCancel = r.RefreshCancel
+		r.RefreshCancel = nil
+	}
 	dir := r.Staging
 	r.Active = update.NativeRelease{}
 	r.Staged, r.StagedTag, r.StagedTitle = update.ApplyResult{}, "", ""
@@ -879,17 +1237,33 @@ func (c *Center) Cancel(win WindowRef) {
 	r.Paused = false
 	r.Received, r.Total = 0, 0
 	r.Err = ""
-	r.Status = lifecycleText("下载已取消。", "Download cancelled.")
-	r.Phase = settledNativeReleasePhase(*r, ver)
+	r.CatalogFault = nil
+	if !hadTransfer && refreshCancel != nil {
+		r.CatalogRetry = true
+		r.Status = i18n.T(i18n.KeyCmdReleaseLookupCancelled)
+	} else {
+		r.CatalogRetry = false
+		r.Status = lifecycleText("下载已取消。", "Download cancelled.")
+	}
+	r.RequireRuntime = c.catalogRequireRuntimeLocked()
+	r.Phase = settledNativeReleasePhaseWithRuntime(*r, ver, r.RequireRuntime)
 	c.mu.Unlock()
+	if refreshCancel != nil {
+		refreshCancel()
+	}
+	if !hadTransfer && refreshCancel != nil {
+		c.Notify(win)
+		return
+	}
 	if dir != "" {
 		c.diskMu.Lock()
 		discardErr := DiscardNativePartial(c.userDataDir(), dir)
 		c.diskMu.Unlock()
 		if discardErr != nil {
+			faultText := updaterFaultText("releases.discardPartial", discardErr)
 			c.mu.Lock()
 			if !c.releases.Busy && c.releases.Active.Tag == "" && c.releases.Staged.Path == "" {
-				c.releases.Err = updaterFaultText("releases.discardPartial", discardErr)
+				c.releases.Err = faultText
 				c.releases.Phase = "error"
 			}
 			c.mu.Unlock()
@@ -907,8 +1281,9 @@ func (c *Center) SetAutoDownload(win WindowRef, enabled bool) {
 	c.EnsureLoaded()
 	if c.bridge != nil {
 		if err := c.bridge.SetAutoDownloadPref(enabled); err != nil {
+			faultText := updaterFaultText("releases.autoDownloadPref", err)
 			c.mu.Lock()
-			c.releases.Err = lifecycleText("保存自动下载偏好失败：", "Could not save automatic download preference: ") + updaterFaultText("releases.autoDownloadPref", err)
+			c.releases.Err = lifecycleText("保存自动下载偏好失败：", "Could not save automatic download preference: ") + faultText
 			c.mu.Unlock()
 			c.Notify(win)
 			return
@@ -932,16 +1307,26 @@ func (c *Center) MaybeAutoDownload(win WindowRef) {
 	env := c.env()
 	c.mu.Lock()
 	r := c.releases
-	requireRuntime := !c.attention.vendorReady
-	allowed := r.AutoDownload && !r.Busy && !r.Paused && r.Err == "" && r.CatalogRoute == r.Route && r.Staged.Path == "" && !env.Quitting && !env.LauncherImportBusy && !env.LauncherStartBusy && !env.TaskRestartPending
+	route := c.effectiveRouteLocked(env.DownloadRoute)
+	requireRuntime := c.catalogRequireRuntimeLocked()
+	allowed := r.AutoDownload && !r.Busy && !r.Refreshing && !r.Paused && r.Err == "" && r.CatalogFault == nil && !r.CatalogLookupFailed && !r.RouteRefreshPending && r.CatalogRoute == r.Route && r.CatalogRouteGeneration == r.RouteGeneration && r.Route == route && r.Staged.Path == "" && !env.Quitting && !env.LauncherImportBusy && !env.LauncherStartBusy && !env.TaskRestartPending
 	available := false
+	var guard autoDownloadGuard
 	if allowed {
 		verdict := update.SummarizeNativeCatalog(r.Rows, env.BuildVersion, requireRuntime)
 		available = verdict.Kind == update.CatalogAvailable
+		if available {
+			guard = autoDownloadGuard{
+				attentionGen:   r.AttentionGeneration,
+				routeGen:       r.RouteGeneration,
+				route:          route,
+				requireRuntime: requireRuntime,
+			}
+		}
 	}
 	c.mu.Unlock()
 	if available {
-		c.Download(win, "", requireRuntime)
+		c.download(win, "", requireRuntime, nil, &guard)
 	}
 }
 
@@ -970,10 +1355,20 @@ func (c *Center) StartStaged(win WindowRef) {
 		c.mu.Unlock()
 		return
 	}
+	var refreshCancel context.CancelFunc
+	if c.releases.Refreshing {
+		c.releases.RefreshSequence++
+		c.releases.Refreshing = false
+		refreshCancel = c.releases.RefreshCancel
+		c.releases.RefreshCancel = nil
+	}
 	c.releases.Busy = true
 	c.releases.Installing = true
 	c.releases.Phase = "installing"
 	c.mu.Unlock()
+	if refreshCancel != nil {
+		refreshCancel()
+	}
 
 	buildVer := env.BuildVersion
 	go func() {
@@ -1087,16 +1482,23 @@ func nativeUpdateNetworkError(err error) bool {
 }
 
 func settledNativeReleasePhase(r ReleaseState, buildVersion string) string {
+	return settledNativeReleasePhaseWithRuntime(r, buildVersion, r.RequireRuntime)
+}
+
+func settledNativeReleasePhaseWithRuntime(r ReleaseState, buildVersion string, requireRuntime bool) string {
 	if r.Paused {
 		return "paused"
-	}
-	if r.Err != "" {
-		return "error"
 	}
 	if r.Staged.Path != "" {
 		return "ready"
 	}
-	verdict := update.SummarizeNativeCatalog(r.Rows, buildVersion, r.RequireRuntime)
+	if r.Err != "" || r.CatalogFault != nil {
+		return "error"
+	}
+	if !catalogMatchesRouteGeneration(r, r.Route) {
+		return ""
+	}
+	verdict := update.SummarizeNativeCatalog(r.Rows, buildVersion, requireRuntime)
 	switch verdict.Kind {
 	case update.CatalogAvailable:
 		return "available"
