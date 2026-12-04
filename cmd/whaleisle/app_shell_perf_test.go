@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/app/dirpicker"
 	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
@@ -586,5 +587,42 @@ func TestStoreRefreshDispatcherUpgradesPendingQuietRefreshToRedraw(t *testing.T)
 	d.dispatch(true, func() { quietCalls++ }, func() { redrawCalls++ })
 	if redrawCalls != 2 {
 		t.Fatalf("post-drain redraw dispatch failed: redraw=%d", redrawCalls)
+	}
+}
+
+func TestRemoteMachinesVisibleCoversSettingsEmbeddedSection(t *testing.T) {
+	s := &mainState{}
+	if s.remoteMachinesVisible() {
+		t.Fatal("default conversation route should not mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.setMainRouteLocked(routeRemote)
+	s.mu.Unlock()
+	if !s.remoteMachinesVisible() {
+		t.Fatal("routeRemote must mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.setMainRouteLocked(routeSettings)
+	s.settingsEmbeddedSection = settings.SectionMarket
+	s.mu.Unlock()
+	if s.remoteMachinesVisible() {
+		t.Fatal("settings market section should not mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.settingsEmbeddedSection = settings.SectionRemoteWorkspace
+	s.mu.Unlock()
+	if !s.remoteMachinesVisible() {
+		t.Fatal("settings embedded remote-workspace section must mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.setMainRouteLocked(routeConversation)
+	s.mu.Unlock()
+	s.dirPickerController().SetState(dirpicker.State{Open: true})
+	if !s.remoteMachinesVisible() {
+		t.Fatal("open directory picker must mark remoteMachines visible")
 	}
 }

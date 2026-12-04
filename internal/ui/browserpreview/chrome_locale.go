@@ -117,7 +117,6 @@ var previewEnCatalog = map[string]string{
 	"viewportDimensions":    "Viewport dimensions",
 	"viewportLock":          "Lock aspect ratio",
 	"viewportUnlock":        "Unlock aspect ratio",
-	"viewportSoutheast":     "Drag to resize viewport height and width",
 	"viewportResponsive":    "Responsive",
 	"viewportRailWest":      "Resize viewport from the left edge",
 	"viewportRailEast":      "Resize viewport from the right edge",

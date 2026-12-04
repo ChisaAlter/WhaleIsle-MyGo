@@ -1525,6 +1525,20 @@ func (s *mainState) hostTerminalVisible() bool {
 	return visible
 }
 
+func (s *mainState) remoteMachinesVisible() bool {
+	r := s.currentRoute()
+	if r == routeRemote || s.dirPickerController().IsOpen() {
+		return true
+	}
+	if !r.IsSettings() {
+		return false
+	}
+	s.mu.Lock()
+	embedded := s.settingsEmbeddedSection
+	s.mu.Unlock()
+	return embedded == settings.SectionRemoteWorkspace
+}
+
 func (s *mainState) shouldSyncOnBootWindowAttachLocked() bool {
 	return s.sup != nil || s.bootStatus.State != harness.Stopped || s.coldStartSkipped || s.importRecoveryPending || s.sessions != nil
 }
@@ -1806,9 +1820,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	usageStore.SetOnCredentialsChanged(func(status string) {
 		handleAccountCredentialsChanged(ctx, sessions, status)
 	})
-	remoteMachines.Attach(client, refreshIf(func() bool {
-		return s.currentRoute() == routeRemote || s.dirPickerController().IsOpen()
-	}))
+	remoteMachines.Attach(client, refreshIf(s.remoteMachinesVisible))
 	imStore.Attach(client, refreshIf(func() bool {
 		r := s.currentRoute()
 		return r == routeIM || r.IsSettings()
