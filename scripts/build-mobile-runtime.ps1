@@ -162,8 +162,14 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
                 Write-Warning "Failed to register active processes referencing ${Work}; retaining work lock ${workToken}"
             }
             Write-Warning "Mobile build tree still referenced by another process; retained (and lease held): $Work"
-        } elseif ($ownsWork) {
-            & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix
+        } elseif ($workLockHeld) {
+            & $Node $Helper assert-work-drained --work $Work --token $workToken
+            if ($LASTEXITCODE -ne 0) {
+                $keepLockForActiveProcess = $true
+                Write-Warning "Work directory lease did not confirm process tree drain; retaining directory and lock: $Work"
+            } elseif ($ownsWork) {
+                & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix
+            }
         }
     } finally {
         if ($workLockHeld -and -not $keepLockForActiveProcess) {

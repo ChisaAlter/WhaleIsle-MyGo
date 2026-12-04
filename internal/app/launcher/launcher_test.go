@@ -443,17 +443,43 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 			}
 		}
 
-		// Handle binding TOCTOU regressions: switching an ancestor junction after validation or
-		// open must never redirect writes into a protected directory on either Windows or POSIX.
-		swapDirLink := func(linkPath, targetDir string) error {
-			_ = os.Remove(linkPath)
+		// Handle binding TOCTOU regressions, hard-link protection, legacy Electron profile rejection,
+		// and bound isolated profile guarantees.
+		mustSwapDirLink := func(t *testing.T, linkPath, targetDir string) error {
+			t.Helper()
+			if rmErr := os.Remove(linkPath); rmErr != nil && !os.IsNotExist(rmErr) {
+				return rmErr
+			}
 			if runtime.GOOS == "windows" {
 				if out, err := exec.Command("cmd", "/c", "mklink", "/J", linkPath, targetDir).CombinedOutput(); err != nil {
 					return errors.New(strings.TrimSpace(string(out)))
 				}
-				return nil
+			} else if err := os.Symlink(targetDir, linkPath); err != nil {
+				return err
 			}
-			return os.Symlink(targetDir, linkPath)
+			linkSt, err := os.Stat(linkPath)
+			if err != nil {
+				return err
+			}
+			targetSt, err := os.Stat(targetDir)
+			if err != nil {
+				return err
+			}
+			if !os.SameFile(linkSt, targetSt) {
+				return errors.New("swapped link identity mismatch")
+			}
+			resolvedLink, err := ResolveCanonicalPath(linkPath)
+			if err != nil {
+				return err
+			}
+			resolvedTarget, err := ResolveCanonicalPath(targetDir)
+			if err != nil {
+				return err
+			}
+			if resolvedLink != resolvedTarget {
+				return errors.New("swapped link canonical target mismatch")
+			}
+			return nil
 		}
 
 		tmpRace := t.TempDir()
@@ -462,11 +488,12 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 		mockCfg := filepath.Join(tmpRace, "mock-cfg")
 		mockHome := filepath.Join(tmpRace, "mock-home")
 		protectedAppData := paths.DefaultUserDataDirUnder(mockCfg)
+		protectedElectron := filepath.Join(mockCfg, config.ElectronDataDirName)
 		protectedNested := filepath.Join(protectedAppData, "nested")
 		protectedFixture := filepath.Join(protectedNested, "keep.txt")
 		linkWork := filepath.Join(tmpRace, "work")
 		linkPath := filepath.Join(linkWork, "link")
-		for _, d := range []string{safeNested, mockHome, protectedNested, linkWork} {
+		for _, d := range []string{safeNested, mockHome, protectedNested, protectedElectron, linkWork} {
 			if err := os.MkdirAll(d, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -474,12 +501,13 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 		if err := os.WriteFile(protectedFixture, []byte("intact-secret"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := swapDirLink(linkPath, safeTarget); err != nil {
+		if err := mustSwapDirLink(t, linkPath, safeTarget); err != nil {
 			t.Skipf("directory link creation unavailable: %v", err)
 		}
 		t.Cleanup(func() {
 			afterIsolatedRootOpenedHook = nil
 			afterIsolatedRootValidatedHook = nil
+			paths.ClearBoundIsolatedUserData()
 			_ = os.Remove(linkPath)
 		})
 
@@ -492,18 +520,85 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 			authoritativeUserHomeDirFn = origHomeFn
 		})
 
+		// High 3: Electron legacy profile directory must be rejected across all isolated APIs.
+		for _, elecTarget := range []string{protectedElectron, filepath.Join(protectedElectron, "sub")} {
+			if _, err := ValidateIsolatedUserDataDir(elecTarget, mockCfg); err == nil {
+				t.Fatalf("ValidateIsolatedUserDataDir accepted legacy Electron profile %q", elecTarget)
+			}
+			if _, err := ValidateIsolatedOwnedPath(elecTarget, mockCfg); err == nil {
+				t.Fatalf("ValidateIsolatedOwnedPath accepted legacy Electron profile %q", elecTarget)
+			}
+			diagFile := filepath.Join(elecTarget, "app.log")
+			if _, err := ValidateIsolatedDiagnosticPath(diagFile); err == nil {
+				t.Fatalf("ValidateIsolatedDiagnosticPath accepted legacy Electron profile target %q", diagFile)
+			}
+			if _, _, err := OpenIsolatedDiagnosticFile(diagFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+				t.Fatalf("OpenIsolatedDiagnosticFile accepted legacy Electron profile target %q", diagFile)
+			}
+			if err := WriteIsolatedDiagnosticFileAtomic(diagFile, []byte("{}"), 0o600); err == nil {
+				t.Fatalf("WriteIsolatedDiagnosticFileAtomic accepted legacy Electron profile target %q", diagFile)
+			}
+			if _, _, err := OpenIsolatedFileWithinRoot(elecTarget, "app.log", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+				t.Fatalf("OpenIsolatedFileWithinRoot accepted legacy Electron profile %q", elecTarget)
+			}
+		}
+
+		// High 1: Hard-linked targets to a protected file must never be truncated or appended in place,
+		// and atomic trace writes must only rename-replace (leaving the protected hard-linked inode intact).
+		hlDiag := filepath.Join(safeNested, "hardlinked-diag.log")
+		if hlErr := os.Link(protectedFixture, hlDiag); hlErr == nil {
+			t.Cleanup(func() { _ = os.Remove(hlDiag) })
+			if _, _, err := OpenIsolatedDiagnosticFile(hlDiag, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+				t.Fatal("expected OpenIsolatedDiagnosticFile to refuse truncating hard-linked protected file")
+			}
+			if _, _, err := OpenIsolatedFileWithinRoot(safeNested, "hardlinked-diag.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+				t.Fatal("expected OpenIsolatedFileWithinRoot to refuse appending hard-linked protected file")
+			}
+			if got, err := os.ReadFile(protectedFixture); err != nil || string(got) != "intact-secret" {
+				t.Fatalf("hard-linked protected fixture mutated by open: %q err=%v", string(got), err)
+			}
+			if err := WriteIsolatedDiagnosticFileAtomic(hlDiag, []byte(`{"atomic":true}`), 0o600); err != nil {
+				t.Fatalf("WriteIsolatedDiagnosticFileAtomic rename over hard link failed: %v", err)
+			}
+			if got, err := os.ReadFile(protectedFixture); err != nil || string(got) != "intact-secret" {
+				t.Fatalf("hard-linked protected fixture mutated by atomic rename: %q err=%v", string(got), err)
+			}
+			if got, err := os.ReadFile(hlDiag); err != nil || string(got) != `{"atomic":true}` {
+				t.Fatalf("expected atomic rename content in %q, got=%q err=%v", hlDiag, string(got), err)
+			}
+			_ = os.Remove(hlDiag)
+		}
+
 		// 1) Switch ancestor junction work/link -> protectedAppData AFTER validation, BEFORE write:
 		// protected dir must remain untouched and write must stay in already-bound safeTarget/nested.
-		afterIsolatedRootValidatedHook = func() {
-			_ = swapDirLink(linkPath, protectedAppData)
+		var swapRan bool
+		var swapErr error
+		setValidatedSwapHook := func(target string) {
+			swapRan = false
+			swapErr = nil
+			afterIsolatedRootValidatedHook = func() {
+				swapRan = true
+				swapErr = mustSwapDirLink(t, linkPath, target)
+			}
 		}
+		assertValidatedSwapHook := func(label string) {
+			afterIsolatedRootValidatedHook = nil
+			if !swapRan || swapErr != nil {
+				t.Fatalf("%s hook did not perform verified swap (ran=%v err=%v)", label, swapRan, swapErr)
+			}
+		}
+
+		if err := mustSwapDirLink(t, linkPath, safeTarget); err != nil {
+			t.Fatal(err)
+		}
+		setValidatedSwapHook(protectedAppData)
 		rf, _, err := OpenIsolatedDiagnosticFile(filepath.Join(linkPath, "nested", "diag.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		assertValidatedSwapHook("OpenIsolatedDiagnosticFile")
 		if err != nil {
 			t.Fatalf("OpenIsolatedDiagnosticFile with post-validation ancestor swap failed: %v", err)
 		}
 		_, _ = rf.WriteString("bound-diag\n")
 		_ = rf.Close()
-		afterIsolatedRootValidatedHook = nil
 
 		if _, statErr := os.Stat(filepath.Join(protectedNested, "diag.log")); !os.IsNotExist(statErr) {
 			t.Fatal("protected fixture directory received diagnostic file after post-validation ancestor swap")
@@ -512,14 +607,15 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 			t.Fatalf("expected bound write in safeNested %q, got=%q err=%v", safeNested, string(got), rerr)
 		}
 
-		_ = swapDirLink(linkPath, safeTarget)
-		afterIsolatedRootValidatedHook = func() {
-			_ = swapDirLink(linkPath, protectedAppData)
+		if err := mustSwapDirLink(t, linkPath, safeTarget); err != nil {
+			t.Fatal(err)
 		}
-		if err := WriteIsolatedDiagnosticFileAtomic(filepath.Join(linkPath, "nested", "atomic.json"), []byte(`{"ok":true}`), 0o600); err != nil {
+		setValidatedSwapHook(protectedAppData)
+		err = WriteIsolatedDiagnosticFileAtomic(filepath.Join(linkPath, "nested", "atomic.json"), []byte(`{"ok":true}`), 0o600)
+		assertValidatedSwapHook("WriteIsolatedDiagnosticFileAtomic")
+		if err != nil {
 			t.Fatalf("WriteIsolatedDiagnosticFileAtomic with post-validation ancestor swap failed: %v", err)
 		}
-		afterIsolatedRootValidatedHook = nil
 		if _, statErr := os.Stat(filepath.Join(protectedNested, "atomic.json")); !os.IsNotExist(statErr) {
 			t.Fatal("protected dir received atomic trace after post-validation ancestor swap")
 		}
@@ -527,17 +623,17 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 			t.Fatalf("expected atomic write in safeNested %q, got=%q err=%v", safeNested, string(got), rerr)
 		}
 
-		_ = swapDirLink(linkPath, safeTarget)
-		afterIsolatedRootValidatedHook = func() {
-			_ = swapDirLink(linkPath, protectedAppData)
+		if err := mustSwapDirLink(t, linkPath, safeTarget); err != nil {
+			t.Fatal(err)
 		}
+		setValidatedSwapHook(protectedAppData)
 		rfRoot, _, err := OpenIsolatedFileWithinRoot(filepath.Join(linkPath, "nested"), filepath.Join("sub", "app.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		assertValidatedSwapHook("OpenIsolatedFileWithinRoot")
 		if err != nil {
 			t.Fatalf("OpenIsolatedFileWithinRoot with post-validation ancestor swap failed: %v", err)
 		}
 		_, _ = rfRoot.WriteString("root-bound\n")
 		_ = rfRoot.Close()
-		afterIsolatedRootValidatedHook = nil
 		if _, statErr := os.Stat(filepath.Join(protectedNested, "sub", "app.log")); !os.IsNotExist(statErr) {
 			t.Fatal("protected dir received root log after post-validation ancestor swap")
 		}
@@ -545,46 +641,319 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 			t.Fatalf("expected root log write in safeNested %q, got=%q err=%v", safeNested, string(got), rerr)
 		}
 
+		// High 2: PrepareIsolatedDesktop + paths.Ensure* + ClaimDesktopProfile bind canonical
+		// identity and handle through the swap, never writing into protectedAppData.
+		if err := mustSwapDirLink(t, linkPath, safeTarget); err != nil {
+			t.Fatal(err)
+		}
+		boundEnvDir := filepath.Join(linkPath, "nested")
+		t.Setenv("WHALEISLE_ISOLATED", "1")
+		t.Setenv(paths.EnvUserData, boundEnvDir)
+		setValidatedSwapHook(protectedAppData)
+		prepSetter := &fakePathSetter{}
+		prepErr := PrepareIsolatedDesktop(prepSetter)
+		assertValidatedSwapHook("PrepareIsolatedDesktop")
+		if prepErr != nil {
+			t.Fatalf("PrepareIsolatedDesktop with post-validation ancestor swap failed: %v", prepErr)
+		}
+		wantCanonProfile, rErr := ResolveCanonicalPath(safeNested)
+		if rErr != nil {
+			t.Fatal(rErr)
+		}
+		if prepSetter.userData != filepath.Join(wantCanonProfile, "native") {
+			t.Fatalf("setter userData = %q, want canonical %q", prepSetter.userData, filepath.Join(wantCanonProfile, "native"))
+		}
+		if paths.UserDataDir() != wantCanonProfile {
+			t.Fatalf("paths.UserDataDir() = %q, want bound canonical %q", paths.UserDataDir(), wantCanonProfile)
+		}
+		if err := paths.EnsureUserData(); err != nil {
+			t.Fatalf("paths.EnsureUserData: %v", err)
+		}
+		if err := paths.EnsureDshHome(); err != nil {
+			t.Fatalf("paths.EnsureDshHome: %v", err)
+		}
+		if err := paths.EnsureRuntimeDir(); err != nil {
+			t.Fatalf("paths.EnsureRuntimeDir: %v", err)
+		}
+		relClaim, claimErr := ClaimDesktopProfile()
+		if claimErr != nil {
+			t.Fatalf("ClaimDesktopProfile: %v", claimErr)
+		}
+		relClaim()
+		paths.ClearBoundIsolatedUserData()
+		for _, sub := range []string{"native", "dsh-home", "runtime"} {
+			if _, statErr := os.Stat(filepath.Join(protectedNested, sub)); !os.IsNotExist(statErr) {
+				t.Fatalf("PrepareIsolatedDesktop/Ensure touched protected dir %q subdir %s", protectedNested, sub)
+			}
+			if st, statErr := os.Stat(filepath.Join(safeNested, sub)); statErr != nil || !st.IsDir() {
+				t.Fatalf("expected subdir %s inside safeNested %q: %v", sub, safeNested, statErr)
+			}
+		}
+		if _, statErr := os.Stat(filepath.Join(protectedNested, "lockfile")); !os.IsNotExist(statErr) {
+			t.Fatal("ClaimDesktopProfile created lockfile inside protectedNested after ancestor swap")
+		}
+		if runtime.GOOS == "windows" {
+			t.Run("windows-claim-profile-guards", func(t *testing.T) {
+				// 1) Hard-linked lockfile to external sentinel must fail without falling back to native/lockfile.
+				hlRoot := t.TempDir()
+				t.Cleanup(paths.ClearBoundIsolatedUserData)
+				hlProfile := filepath.Join(hlRoot, "hl-profile")
+				if err := os.MkdirAll(hlProfile, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				sentinel := filepath.Join(hlRoot, "sentinel.txt")
+				if err := os.WriteFile(sentinel, []byte("sentinel-keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("WHALEISLE_ISOLATED", "1")
+				t.Setenv(paths.EnvUserData, hlProfile)
+				if err := PrepareIsolatedDesktop(&fakePathSetter{}); err != nil {
+					t.Fatalf("PrepareIsolatedDesktop(hardlink): %v", err)
+				}
+				hlCanon, err := ResolveCanonicalPath(hlProfile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Link(sentinel, filepath.Join(hlCanon, "lockfile")); err != nil {
+					t.Fatalf("os.Link sentinel->lockfile: %v", err)
+				}
+				if rel, err := ClaimDesktopProfile(); err == nil {
+					rel()
+					t.Fatal("ClaimDesktopProfile succeeded on hard-linked lockfile")
+				}
+				if _, statErr := os.Stat(filepath.Join(hlCanon, "native", "lockfile")); !os.IsNotExist(statErr) {
+					t.Fatal("ClaimDesktopProfile fell back to native/lockfile on hard-linked lockfile")
+				}
+				if got, err := os.ReadFile(sentinel); err != nil || string(got) != "sentinel-keep" {
+					t.Fatalf("sentinel tampered via lockfile hard link: got=%q err=%v", string(got), err)
+				}
+				paths.ClearBoundIsolatedUserData()
+
+				// 2) Directory named lockfile must fail without falling back to native/lockfile.
+				dirRoot := t.TempDir()
+				t.Cleanup(paths.ClearBoundIsolatedUserData)
+				dirProfile := filepath.Join(dirRoot, "dir-profile")
+				if err := os.MkdirAll(dirProfile, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("WHALEISLE_ISOLATED", "1")
+				t.Setenv(paths.EnvUserData, dirProfile)
+				if err := PrepareIsolatedDesktop(&fakePathSetter{}); err != nil {
+					t.Fatalf("PrepareIsolatedDesktop(dir-lockfile): %v", err)
+				}
+				dirCanon, err := ResolveCanonicalPath(dirProfile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(dirCanon, "lockfile"), 0o700); err != nil {
+					t.Fatalf("os.Mkdir lockfile dir: %v", err)
+				}
+				if rel, err := ClaimDesktopProfile(); err == nil {
+					rel()
+					t.Fatal("ClaimDesktopProfile succeeded when lockfile is a directory")
+				}
+				if _, statErr := os.Stat(filepath.Join(dirCanon, "native", "lockfile")); !os.IsNotExist(statErr) {
+					t.Fatal("ClaimDesktopProfile fell back to native/lockfile when lockfile is a directory")
+				}
+				paths.ClearBoundIsolatedUserData()
+
+				// 3a) Diverged direct junction and ancestor junction against bound *os.Root must fail
+				// without creating any lockfile inside victim directories.
+				swapRoot := t.TempDir()
+				t.Cleanup(paths.ClearBoundIsolatedUserData)
+				realProfile := filepath.Join(swapRoot, "real-profile")
+				victimDirect := filepath.Join(swapRoot, "victim-direct")
+				victimSub := filepath.Join(swapRoot, "victim-parent", "sub")
+				junctionDir := filepath.Join(swapRoot, "junction-dir")
+				ancLink := filepath.Join(swapRoot, "anc-link")
+				for _, d := range []string{realProfile, victimDirect, victimSub} {
+					if err := os.MkdirAll(d, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := mustSwapDirLink(t, junctionDir, victimDirect); err != nil {
+					t.Fatalf("swap %q -> %q: %v", junctionDir, victimDirect, err)
+				}
+				if err := mustSwapDirLink(t, ancLink, filepath.Join(swapRoot, "victim-parent")); err != nil {
+					t.Fatalf("swap %q -> victim-parent: %v", ancLink, err)
+				}
+				t.Cleanup(func() {
+					_ = os.Remove(junctionDir)
+					_ = os.Remove(ancLink)
+				})
+				realRoot, err := os.OpenRoot(realProfile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				realInfo, err := realRoot.Stat(".")
+				if err != nil {
+					_ = realRoot.Close()
+					t.Fatal(err)
+				}
+				paths.SetBoundIsolatedUserData(junctionDir, junctionDir, realRoot, realInfo)
+				t.Setenv("WHALEISLE_ISOLATED", "1")
+				t.Setenv(paths.EnvUserData, junctionDir)
+				if rel, err := ClaimDesktopProfile(); err == nil {
+					rel()
+					t.Fatal("ClaimDesktopProfile succeeded on direct junction against bound root")
+				}
+				if _, statErr := os.Stat(filepath.Join(victimDirect, "lockfile")); !os.IsNotExist(statErr) {
+					t.Fatal("ClaimDesktopProfile created lockfile inside victimDirect")
+				}
+
+				realRoot2, err := os.OpenRoot(realProfile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				realInfo2, err := realRoot2.Stat(".")
+				if err != nil {
+					_ = realRoot2.Close()
+					t.Fatal(err)
+				}
+				ancSub := filepath.Join(ancLink, "sub")
+				paths.SetBoundIsolatedUserData(ancSub, ancSub, realRoot2, realInfo2)
+				t.Setenv(paths.EnvUserData, ancSub)
+				if rel, err := ClaimDesktopProfile(); err == nil {
+					rel()
+					t.Fatal("ClaimDesktopProfile succeeded on ancestor junction against bound root")
+				}
+				if _, statErr := os.Stat(filepath.Join(victimSub, "lockfile")); !os.IsNotExist(statErr) {
+					t.Fatal("ClaimDesktopProfile created lockfile inside victimSub via ancestor junction")
+				}
+				paths.ClearBoundIsolatedUserData()
+
+				// 3b) Post-PrepareIsolatedDesktop "native" fallback junction swap under real ErrSharedProfileBusy
+				// must reject the "native" junction without creating lockfile inside victimNative.
+				busyRoot := t.TempDir()
+				t.Cleanup(paths.ClearBoundIsolatedUserData)
+				isoProfile := filepath.Join(busyRoot, "iso-profile")
+				victimNative := filepath.Join(busyRoot, "victim-native")
+				for _, d := range []string{isoProfile, victimNative} {
+					if err := os.MkdirAll(d, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				t.Setenv("WHALEISLE_ISOLATED", "1")
+				t.Setenv(paths.EnvUserData, isoProfile)
+				if err := PrepareIsolatedDesktop(&fakePathSetter{}); err != nil {
+					t.Fatalf("PrepareIsolatedDesktop(native-busy-swap): %v", err)
+				}
+				isoCanon, err := ResolveCanonicalPath(isoProfile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rel1, err := ClaimDesktopProfile()
+				if err != nil {
+					t.Fatalf("initial ClaimDesktopProfile: %v", err)
+				}
+				t.Cleanup(rel1)
+				nativeSub := filepath.Join(isoCanon, "native")
+				if err := os.RemoveAll(nativeSub); err != nil {
+					t.Fatalf("remove native subdir: %v", err)
+				}
+				if err := mustSwapDirLink(t, nativeSub, victimNative); err != nil {
+					t.Fatalf("swap %q -> %q: %v", nativeSub, victimNative, err)
+				}
+				t.Cleanup(func() { _ = os.Remove(nativeSub) })
+				if rel2, err := ClaimDesktopProfile(); err == nil {
+					rel2()
+					t.Fatal("ClaimDesktopProfile fallback succeeded on native junction")
+				}
+				if _, statErr := os.Stat(filepath.Join(victimNative, "lockfile")); !os.IsNotExist(statErr) {
+					t.Fatal("ClaimDesktopProfile created lockfile inside victimNative via fallback")
+				}
+				rel1()
+				paths.ClearBoundIsolatedUserData()
+			})
+		}
+
 		// 1b) Inject a junction into a previously non-existent subpath AFTER validation: must be
 		// rejected by walkVerifiedSubdirs and leave protectedNested untouched.
-		injLink := filepath.Join(linkWork, "injected")
+		injWork := filepath.Join(tmpRace, "inj-work")
+		if err := os.MkdirAll(injWork, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		injLink := filepath.Join(injWork, "injected")
 		_ = os.Remove(injLink)
 		t.Cleanup(func() { _ = os.Remove(injLink) })
 		afterIsolatedRootValidatedHook = func() {
-			_ = swapDirLink(injLink, protectedAppData)
+			swapRan = true
+			swapErr = mustSwapDirLink(t, injLink, protectedAppData)
 		}
+		swapRan, swapErr = false, nil
 		if _, _, err := OpenIsolatedDiagnosticFile(filepath.Join(injLink, "nested", "diag.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
 			t.Fatal("expected post-validation injected diagnostic junction to be rejected")
 		}
+		if !swapRan || swapErr != nil {
+			t.Fatalf("injected diag junction swap did not execute: ran=%v err=%v", swapRan, swapErr)
+		}
 		_ = os.Remove(injLink)
+		swapRan, swapErr = false, nil
 		if err := WriteIsolatedDiagnosticFileAtomic(filepath.Join(injLink, "nested", "atomic.json"), []byte("{}"), 0o600); err == nil {
 			t.Fatal("expected post-validation injected atomic junction to be rejected")
 		}
+		if !swapRan || swapErr != nil {
+			t.Fatalf("injected atomic junction swap did not execute: ran=%v err=%v", swapRan, swapErr)
+		}
 		_ = os.Remove(injLink)
-		if _, _, err := OpenIsolatedFileWithinRoot(linkWork, filepath.Join("injected", "nested", "app.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+		swapRan, swapErr = false, nil
+		if _, _, err := OpenIsolatedFileWithinRoot(injWork, filepath.Join("injected", "nested", "app.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
 			t.Fatal("expected post-validation injected root junction to be rejected")
 		}
 		afterIsolatedRootValidatedHook = nil
+		if !swapRan || swapErr != nil {
+			t.Fatalf("injected root junction swap did not execute: ran=%v err=%v", swapRan, swapErr)
+		}
 		_ = os.Remove(injLink)
 
 		// 2) Flip ancestor junction AFTER OpenRoot, BEFORE canonical validation: must unconditionally
 		// fail with identity mismatch and touch neither protectedNested nor safeNested.
-		_ = swapDirLink(linkPath, protectedAppData)
-		afterIsolatedRootOpenedHook = func() {
-			_ = swapDirLink(linkPath, safeTarget)
+		var flipRan bool
+		var flipErr error
+		setOpenedFlipHook := func() {
+			flipRan = false
+			flipErr = nil
+			afterIsolatedRootOpenedHook = func() {
+				flipRan = true
+				flipErr = mustSwapDirLink(t, linkPath, safeTarget)
+			}
 		}
-		if _, _, err := OpenIsolatedDiagnosticFile(filepath.Join(linkPath, "nested", "flip-diag.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+		assertOpenedFlip := func(label string) {
+			afterIsolatedRootOpenedHook = nil
+			if !flipRan || flipErr != nil {
+				t.Fatalf("%s opened-hook did not swap linkPath (ran=%v err=%v)", label, flipRan, flipErr)
+			}
+		}
+
+		if err := mustSwapDirLink(t, linkPath, protectedAppData); err != nil {
+			t.Fatal(err)
+		}
+		setOpenedFlipHook()
+		_, _, errDiag := OpenIsolatedDiagnosticFile(filepath.Join(linkPath, "nested", "flip-diag.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		assertOpenedFlip("OpenIsolatedDiagnosticFile")
+		if errDiag == nil {
 			t.Fatal("expected OpenIsolatedDiagnosticFile to reject TOCTOU ancestor flip after OpenRoot")
 		}
-		_ = swapDirLink(linkPath, protectedAppData)
-		if err := WriteIsolatedDiagnosticFileAtomic(filepath.Join(linkPath, "nested", "flip-atomic.json"), []byte("{}"), 0o600); err == nil {
+
+		if err := mustSwapDirLink(t, linkPath, protectedAppData); err != nil {
+			t.Fatal(err)
+		}
+		setOpenedFlipHook()
+		errAtomic := WriteIsolatedDiagnosticFileAtomic(filepath.Join(linkPath, "nested", "flip-atomic.json"), []byte("{}"), 0o600)
+		assertOpenedFlip("WriteIsolatedDiagnosticFileAtomic")
+		if errAtomic == nil {
 			t.Fatal("expected WriteIsolatedDiagnosticFileAtomic to reject TOCTOU ancestor flip after OpenRoot")
 		}
-		_ = swapDirLink(linkPath, protectedAppData)
-		if _, _, err := OpenIsolatedFileWithinRoot(filepath.Join(linkPath, "nested"), filepath.Join("sub", "flip-root.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+
+		if err := mustSwapDirLink(t, linkPath, protectedAppData); err != nil {
+			t.Fatal(err)
+		}
+		setOpenedFlipHook()
+		_, _, errRoot := OpenIsolatedFileWithinRoot(filepath.Join(linkPath, "nested"), filepath.Join("sub", "flip-root.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		assertOpenedFlip("OpenIsolatedFileWithinRoot")
+		if errRoot == nil {
 			t.Fatal("expected OpenIsolatedFileWithinRoot to reject TOCTOU ancestor flip after OpenRoot")
 		}
-		afterIsolatedRootOpenedHook = nil
 		for _, untouched := range []string{
 			filepath.Join(safeNested, "flip-diag.log"),
 			filepath.Join(safeNested, "flip-atomic.json"),
@@ -606,15 +975,20 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 	})
 
 	data := t.TempDir()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
 	t.Setenv(paths.EnvUserData, data)
 	setter := &fakePathSetter{}
 	if err := PrepareIsolatedDesktop(setter); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(setter.name, product.Name+" Isolated ") || setter.userData != filepath.Join(data, "native") {
+	wantCanonData, err := ResolveCanonicalPath(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(setter.name, product.Name+" Isolated ") || setter.userData != filepath.Join(wantCanonData, "native") {
 		t.Fatalf("unexpected isolated setter outputs: %+v", setter)
 	}
-	if roots := DesktopComponentRoots(); !reflect.DeepEqual(roots, []string{data}) {
+	if roots := DesktopComponentRoots(); !reflect.DeepEqual(roots, []string{wantCanonData}) {
 		t.Fatalf("roots = %#v", roots)
 	}
 	for _, tc := range []struct {

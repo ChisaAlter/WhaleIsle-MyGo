@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, registerWorkChildren, withOSHandleLock, required, shellFiles} from './mobile-runtime.mjs';
+import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, registerWorkChildren, execWorkTransaction, withOSHandleLock, required, shellFiles} from './mobile-runtime.mjs';
 
 test('one isolated staging fixture: complete inventory, repeat build, missing resources fail closed',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'mobile-staging-'));
@@ -763,6 +763,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     const origRenameRb = fs.renameSync.bind(fs);
     const origReadRb = fs.readFileSync.bind(fs);
     const origRmRb = fs.rmSync.bind(fs);
+    const origRmdirRb = fs.rmdirSync.bind(fs);
     let rbPromoted = false;
     let retainedBackup = '';
     const spyRenameRb = t.mock.method(fs, 'renameSync', (oldP, newP) => {
@@ -785,12 +786,19 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       }
       return origRmRb(target, ...rest);
     });
+    const failRbRmdir = t.mock.method(fs, 'rmdirSync', (target, ...rest) => {
+      if (rbPromoted && path.resolve(String(target)) === path.resolve(stRb.dest)) {
+        throw new Error('EACCES dest locked');
+      }
+      return origRmdirRb(target, ...rest);
+    });
     try {
       assert.throws(
         () => stage(stRb.work, stRb.harness, stRb.node, stRb.dest),
         (err) => /simulated rb verify fail/.test(err.message) && /rollback incomplete/.test(err.message) && /known-good backup retained at/i.test(err.message)
       );
     } finally {
+      failRbRmdir.mock.restore();
       failRbRm.mock.restore();
       failRbVerify.mock.restore();
       spyRenameRb.mock.restore();
@@ -1839,15 +1847,104 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         releaseWorkLock(winKillWork, 'after-win-kill');
       }
 
-      // M4: build-mobile-runtime.ps1 wraps prepare/bundle/probe/stage in exec-work, scans external active procs for both owned/$WorkRoot, and skips unlock-work when retaining active tree.
+      // Medium 2 (Round-10): Phase B candidate removal preserves candidate marker until last so interrupted
+      // rollback/committed cleanup leaves either identifiable marker or empty dest dir, restoring verified .prev.
+      const phaseBPartialTx = 'abcdef0123456789abcdef0123456789';
+      const stPhaseBPartial = makeStageFixture(path.join(tmp, 'phase-b-marker-last-restore'));
+      put(path.join(stPhaseBPartial.work, shellFiles[0]), 'v1-good-backup');
+      stage(stPhaseBPartial.work, stPhaseBPartial.harness, stPhaseBPartial.node, stPhaseBPartial.dest);
+      const pbDestReal = fs.realpathSync(stPhaseBPartial.dest);
+      const pbPrev = `${stPhaseBPartial.dest}.prev.99990.good`;
+      fs.renameSync(stPhaseBPartial.dest, pbPrev);
+      // Case 1: dest had manifest/files deleted mid-rollback, only candidate marker survives.
+      put(path.join(stPhaseBPartial.dest, '.whaleisle-stage-candidate.json'), JSON.stringify({ owner: stageTxOwner, format: 1, txId: phaseBPartialTx, dest: pbDestReal }));
+      fs.writeFileSync(`${stPhaseBPartial.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseBPartialTx,
+        state: 'rollback-failed',
+        pid: 99990,
+        dest: pbDestReal,
+        backup: pbPrev,
+        candidate: '',
+      }));
+      put(path.join(stPhaseBPartial.work, shellFiles[0]), 'v2-after-pb');
+      stage(stPhaseBPartial.work, stPhaseBPartial.harness, stPhaseBPartial.node, stPhaseBPartial.dest);
+      assert.equal(fs.readFileSync(path.join(stPhaseBPartial.dest, shellFiles[0]), 'utf8'), 'v2-after-pb');
+      verify(stPhaseBPartial.dest);
+      assert.equal(fs.existsSync(pbPrev), false);
+      // Case 2: marker deleted right before rmdirSync leaving empty dest beside verified .prev.
+      const pbPrev2 = `${stPhaseBPartial.dest}.prev.99991.empty`;
+      fs.renameSync(stPhaseBPartial.dest, pbPrev2);
+      fs.mkdirSync(stPhaseBPartial.dest, { recursive: true });
+      fs.writeFileSync(`${stPhaseBPartial.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseBPartialTx,
+        state: 'swapping',
+        pid: 99991,
+        dest: pbDestReal,
+        backup: pbPrev2,
+        candidate: '',
+      }));
+      stage(stPhaseBPartial.work, stPhaseBPartial.harness, stPhaseBPartial.node, stPhaseBPartial.dest);
+      verify(stPhaseBPartial.dest);
+      assert.equal(fs.existsSync(pbPrev2), false);
+
+      // M4: build-mobile-runtime.ps1 wraps prepare/bundle/probe/stage in exec-work, verifies assert-work-drained BEFORE deleting $Work, and scans external active procs.
       const psScript = fs.readFileSync(path.join(path.dirname(execScriptPath), 'build-mobile-runtime.ps1'), 'utf8');
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node @prepArgs/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper bundle \$Work/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node -e \$Probe \$Work/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper stage \$Work/);
       assert.match(psScript, /register-work-children/);
+      assert.match(psScript, /assert-work-drained --work \$Work --token \$workToken/);
       assert.match(psScript, /elseif \(\$ownsWork\)/);
       assert.match(psScript, /if \(\$workLockHeld -and -not \$keepLockForActiveProcess\)/);
+      const drainIdx = psScript.indexOf('assert-work-drained');
+      const deleteIdx = psScript.indexOf('owned-dir $Work');
+      assert.ok(drainIdx > 0 && deleteIdx > drainIdx, 'assert-work-drained must execute BEFORE deleting $Work');
+
+      // Medium 1 & High 4 (Round-10): stale/released lease cannot register children or run execWorkTransaction,
+      // and inFlightExecs / drainFailed blocks assertWorkLeaseDrained and releaseWorkLock.
+      const staleLeaseWork = path.join(tmp, 'stale-lease-reject-work');
+      fs.mkdirSync(staleLeaseWork, { recursive: true });
+      acquireWorkLock(staleLeaseWork, 'stale-tok');
+      releaseWorkLock(staleLeaseWork, 'stale-tok');
+      const sentinelNotRun = path.join(tmp, 'stale-must-not-run.txt');
+      assert.throws(() => registerWorkChildren(staleLeaseWork, 'stale-tok', [process.pid]), /missing, mismatched, or expired|invalid or expired/i);
+      await assert.rejects(
+        () => execWorkTransaction({
+          work: staleLeaseWork,
+          token: 'stale-tok',
+          command: process.execPath,
+          commandArgs: ['-e', `require("node:fs").writeFileSync(${JSON.stringify(sentinelNotRun)}, "RAN");`],
+        }),
+        /missing, mismatched, or expired|invalid or expired/i
+      );
+      assert.equal(fs.existsSync(sentinelNotRun), false);
+
+      const unconfirmedWork = path.join(tmp, 'unconfirmed-drain-work');
+      fs.mkdirSync(unconfirmedWork, { recursive: true });
+      acquireWorkLock(unconfirmedWork, 'drain-flag-tok');
+      // Corrupting lock to simulate drainFailed / unconfirmed inFlightExecs must block assert-work-drained and unlock-work.
+      const unconfirmedLock = `${unconfirmedWork}.lock`;
+      const ulMeta = JSON.parse(fs.readFileSync(unconfirmedLock, 'utf8'));
+      ulMeta.drainFailed = true;
+      ulMeta.inFlightExecs = ['exec-still-running'];
+      fs.writeFileSync(unconfirmedLock, JSON.stringify(ulMeta) + '\n');
+      assert.throws(() => assertWorkLeaseDrained(unconfirmedWork, 'drain-flag-tok'), /drain failed|in-flight/i);
+      const cliDrainRes = spawnSync(process.execPath, [execScriptPath, 'assert-work-drained', '--work', unconfirmedWork, '--token', 'drain-flag-tok'], {
+        encoding: 'utf8',
+        env: { ...process.env, WHALEISLE_MOBILE_WORK_LEASE_DIR: testLeaseDir },
+      });
+      assert.notEqual(cliDrainRes.status, 0);
+      assert.throws(() => releaseWorkLock(unconfirmedWork, 'drain-flag-tok'), /drain failed|in-flight/i);
+      delete ulMeta.drainFailed;
+      delete ulMeta.inFlightExecs;
+      fs.writeFileSync(unconfirmedLock, JSON.stringify(ulMeta) + '\n');
+      assertWorkLeaseDrained(unconfirmedWork, 'drain-flag-tok');
+      releaseWorkLock(unconfirmedWork, 'drain-flag-tok');
     } finally {
       if (savedES === undefined) delete process.env.WHALEISLE_ELECTRON_SOURCE;
       else process.env.WHALEISLE_ELECTRON_SOURCE = savedES;

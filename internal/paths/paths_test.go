@@ -163,3 +163,47 @@ func TestVendorDirPrefersPairedRuntime022OverRC4(t *testing.T) {
 		t.Fatalf("with WHALEISLE_NODE_DIR set, got %q, want %q", got, want)
 	}
 }
+
+func TestBoundIsolatedUserDataPinsEnsureDirs(t *testing.T) {
+	base := t.TempDir()
+	realProfile := filepath.Join(base, "real-profile")
+	if err := os.MkdirAll(realProfile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(realProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(ClearBoundIsolatedUserData)
+
+	aliasEnv := filepath.Join(base, "alias-env")
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	t.Setenv(EnvUserData, aliasEnv)
+	SetBoundIsolatedUserData(aliasEnv, realProfile, root, info)
+
+	if got := UserDataDir(); got != realProfile {
+		t.Fatalf("UserDataDir() = %q, want bound canonical %q", got, realProfile)
+	}
+	if err := EnsureUserData(); err != nil {
+		t.Fatalf("EnsureUserData: %v", err)
+	}
+	if err := EnsureDshHome(); err != nil {
+		t.Fatalf("EnsureDshHome: %v", err)
+	}
+	if err := EnsureRuntimeDir(); err != nil {
+		t.Fatalf("EnsureRuntimeDir: %v", err)
+	}
+	if _, err := os.Stat(aliasEnv); !os.IsNotExist(err) {
+		t.Fatalf("Ensure* created unverified alias path %q instead of bound %q", aliasEnv, realProfile)
+	}
+	for _, sub := range []string{"dsh-home", "runtime"} {
+		if st, err := os.Stat(filepath.Join(realProfile, sub)); err != nil || !st.IsDir() {
+			t.Fatalf("expected %s in bound profile %q: %v", sub, realProfile, err)
+		}
+	}
+}

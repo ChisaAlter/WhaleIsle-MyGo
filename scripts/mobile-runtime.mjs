@@ -639,6 +639,74 @@ export function acquireWorkLock(work, token, options = {}) {
     return lockPath;
   });
 }
+function assertLeaseRecordsCleanForUnlock(workPath, data, matchingEntries, { requireMatchingLease = false } = {}) {
+  const lockMatches = Boolean(
+    data &&
+    data.owner === 'whaleisle-mobile-work' &&
+    typeof data.work === 'string' &&
+    sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
+  );
+  if (requireMatchingLease && (!lockMatches || !Array.isArray(matchingEntries) || matchingEntries.length === 0)) {
+    throw new Error(`Work directory lock token is missing, mismatched, or expired: ${workPath}`);
+  }
+  const aliveChildren = [];
+  const seenAlive = new Set();
+  for (const rec of [data, ...matchingEntries]) {
+    if (!rec || typeof rec !== 'object') continue;
+    if (rec.drainFailed) {
+      throw new Error(`Refusing to unlock or clean work directory ${workPath}: previous process drain failed (${rec.drainReason || 'unknown'})`);
+    }
+    if (Array.isArray(rec.inFlightExecs) && rec.inFlightExecs.length > 0) {
+      throw new Error(`Refusing to unlock or clean work directory ${workPath}: unconfirmed in-flight work transactions remain (${rec.inFlightExecs.join(', ')})`);
+    }
+    if (typeof rec.pgid === 'number' && Number.isInteger(rec.pgid) && rec.pgid > 0 && isProcessGroupAlive(rec.pgid)) {
+      throw new Error(`Refusing to release work lock ${workPath}: process group ${rec.pgid} still alive`);
+    }
+    if (Array.isArray(rec.childPids)) {
+      for (const pid of rec.childPids) {
+        if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid) && !seenAlive.has(pid)) {
+          seenAlive.add(pid);
+          aliveChildren.push(pid);
+        }
+      }
+    }
+  }
+  if (aliveChildren.length > 0) {
+    throw new Error(`Refusing to release work lock ${workPath}: tracked child PIDs still alive (${aliveChildren.join(', ')})`);
+  }
+}
+export function assertWorkLeaseDrained(work, token) {
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error('Work lock token must be specified');
+  }
+  const workPath = normalizeWorkLockRoot(work);
+  const lockPath = `${workPath}.lock`;
+  withRegistryLock((regDir) => {
+    const checkAction = () => {
+      const {data} = readLockMetadata(lockPath);
+      const validData = (
+        data &&
+        data.owner === 'whaleisle-mobile-work' &&
+        data.token === token &&
+        typeof data.work === 'string' &&
+        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
+      ) ? data : null;
+      const entries = readWorkLeases(regDir);
+      const matchingEntries = entries.filter((entry) => (
+        entry &&
+        entry.token === token &&
+        typeof entry.work === 'string' &&
+        sameResolvedPath(entry.work, workPath)
+      ));
+      assertLeaseRecordsCleanForUnlock(workPath, validData, matchingEntries, { requireMatchingLease: true });
+    };
+    if (fs.existsSync(path.dirname(lockPath))) {
+      withOSHandleLock(`${lockPath}.acquire`, 'Work directory lock', 5000, checkAction);
+    } else {
+      throw new Error(`Work directory lock parent does not exist: ${lockPath}`);
+    }
+  });
+}
 export function releaseWorkLock(work, token) {
   if (typeof token !== 'string' || !token.trim()) {
     throw new Error('Work lock token must be specified');
@@ -648,6 +716,13 @@ export function releaseWorkLock(work, token) {
   withRegistryLock((regDir) => {
     const acquireAction = () => {
       const {data} = readLockMetadata(lockPath);
+      const validData = (
+        data &&
+        data.owner === 'whaleisle-mobile-work' &&
+        data.token === token &&
+        typeof data.work === 'string' &&
+        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
+      ) ? data : null;
       const entries = readWorkLeases(regDir);
       const matchingEntries = entries.filter((entry) => (
         entry &&
@@ -655,32 +730,8 @@ export function releaseWorkLock(work, token) {
         typeof entry.work === 'string' &&
         sameResolvedPath(entry.work, workPath)
       ));
-      const aliveChildren = [];
-      const seenAlive = new Set();
-      for (const rec of [data, ...matchingEntries]) {
-        if (!rec || typeof rec !== 'object') continue;
-        if (typeof rec.pgid === 'number' && Number.isInteger(rec.pgid) && rec.pgid > 0 && isProcessGroupAlive(rec.pgid)) {
-          throw new Error(`Refusing to release work lock ${workPath}: process group ${rec.pgid} still alive`);
-        }
-        if (Array.isArray(rec.childPids)) {
-          for (const pid of rec.childPids) {
-            if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid) && !seenAlive.has(pid)) {
-              seenAlive.add(pid);
-              aliveChildren.push(pid);
-            }
-          }
-        }
-      }
-      if (aliveChildren.length > 0) {
-        throw new Error(`Refusing to release work lock ${workPath}: tracked child PIDs still alive (${aliveChildren.join(', ')})`);
-      }
-      if (
-        data &&
-        data.owner === 'whaleisle-mobile-work' &&
-        data.token === token &&
-        typeof data.work === 'string' &&
-        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
-      ) {
+      assertLeaseRecordsCleanForUnlock(workPath, validData, matchingEntries, { requireMatchingLease: false });
+      if (validData) {
         fs.rmSync(lockPath, {force: true});
       }
       const remaining = entries.filter((entry) => !(
@@ -713,58 +764,44 @@ function withWorkLease(workPath, fn, lockOptions = {}) {
     releaseWorkLock(workPath, token);
   }
 }
-function updateWorkLeaseChild(workPath, token, childPid, pgid, action) {
-  if (!Number.isInteger(childPid) || childPid <= 0) return;
+function mutateWorkLeaseState(workPath, token, mutator, { requireMatch = true } = {}) {
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error(`Work directory lock token is missing or invalid: ${workPath}`);
+  }
   const lockPath = `${workPath}.lock`;
   withRegistryLock((regDir) => {
     const updateBody = () => {
       const entries = readWorkLeases(regDir);
-      let changedLease = false;
+      let matchedLease = false;
       const nextEntries = entries.map((entry) => {
         if (!entry || entry.token !== token || typeof entry.work !== 'string' || !sameResolvedPath(entry.work, workPath)) {
           return entry;
         }
-        const curChildren = Array.isArray(entry.childPids) ? entry.childPids.filter((p) => Number.isInteger(p) && p > 0) : [];
-        let nextChildren;
-        let nextPgid = entry.pgid;
-        if (action === 'add') {
-          nextChildren = curChildren.includes(childPid) ? curChildren : [...curChildren, childPid];
-          if (Number.isInteger(pgid) && pgid > 0) nextPgid = pgid;
-        } else {
-          nextChildren = curChildren.filter((p) => p !== childPid);
-          if (nextChildren.length === 0) nextPgid = undefined;
+        if (requireMatch && !isLeaseHolderAlive(entry)) {
+          return entry;
         }
-        changedLease = true;
-        const updated = { ...entry, childPids: nextChildren };
-        if (nextPgid !== undefined) updated.pgid = nextPgid;
-        else delete updated.pgid;
-        return updated;
+        matchedLease = true;
+        return mutator({ ...entry });
       });
-      if (changedLease) {
-        writeWorkLeases(regDir, nextEntries);
-      }
 
       const {data} = readLockMetadata(lockPath);
-      if (
+      const lockMatches = Boolean(
         data &&
         data.owner === 'whaleisle-mobile-work' &&
         data.token === token &&
         typeof data.work === 'string' &&
-        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
-      ) {
-        const curChildren = Array.isArray(data.childPids) ? data.childPids.filter((p) => Number.isInteger(p) && p > 0) : [];
-        let nextChildren;
-        let nextPgid = data.pgid;
-        if (action === 'add') {
-          nextChildren = curChildren.includes(childPid) ? curChildren : [...curChildren, childPid];
-          if (Number.isInteger(pgid) && pgid > 0) nextPgid = pgid;
-        } else {
-          nextChildren = curChildren.filter((p) => p !== childPid);
-          if (nextChildren.length === 0) nextPgid = undefined;
-        }
-        const updatedLock = { ...data, childPids: nextChildren };
-        if (nextPgid !== undefined) updatedLock.pgid = nextPgid;
-        else delete updatedLock.pgid;
+        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath) &&
+        (!requireMatch || isLeaseHolderAlive(data))
+      );
+
+      if (requireMatch && (!matchedLease || !lockMatches)) {
+        throw new Error(`Work directory lock token is missing, mismatched, or expired: ${workPath}`);
+      }
+      if (matchedLease) {
+        writeWorkLeases(regDir, nextEntries);
+      }
+      if (lockMatches) {
+        const updatedLock = mutator({ ...data });
         const tmpMeta = `${lockPath}.meta.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
         try {
           fs.writeFileSync(tmpMeta, JSON.stringify(updatedLock) + '\n');
@@ -776,10 +813,56 @@ function updateWorkLeaseChild(workPath, token, childPid, pgid, action) {
     };
     if (fs.existsSync(path.dirname(lockPath))) {
       withOSHandleLock(`${lockPath}.acquire`, 'Work directory lock', 5000, updateBody);
+    } else if (requireMatch) {
+      throw new Error(`Work directory lock parent does not exist: ${lockPath}`);
     } else {
       updateBody();
     }
   });
+}
+function updateWorkLeaseChild(workPath, token, childPid, pgid, action) {
+  if (!Number.isInteger(childPid) || childPid <= 0) {
+    if (action === 'add') {
+      throw new Error(`Invalid child PID for work lease registration: ${childPid}`);
+    }
+    return;
+  }
+  mutateWorkLeaseState(workPath, token, (rec) => {
+    const curChildren = Array.isArray(rec.childPids) ? rec.childPids.filter((p) => Number.isInteger(p) && p > 0) : [];
+    let nextChildren;
+    let nextPgid = rec.pgid;
+    if (action === 'add') {
+      nextChildren = curChildren.includes(childPid) ? curChildren : [...curChildren, childPid];
+      if (Number.isInteger(pgid) && pgid > 0) nextPgid = pgid;
+    } else {
+      nextChildren = curChildren.filter((p) => p !== childPid);
+      if (nextChildren.length === 0) nextPgid = undefined;
+    }
+    const updated = { ...rec, childPids: nextChildren };
+    if (nextPgid !== undefined) updated.pgid = nextPgid;
+    else delete updated.pgid;
+    return updated;
+  }, { requireMatch: action === 'add' });
+}
+function markWorkLeaseExecInFlight(workPath, token, execId, action) {
+  if (!execId) return;
+  mutateWorkLeaseState(workPath, token, (rec) => {
+    const cur = Array.isArray(rec.inFlightExecs) ? rec.inFlightExecs.filter((id) => typeof id === 'string' && id) : [];
+    const next = action === 'add'
+      ? (cur.includes(execId) ? cur : [...cur, execId])
+      : cur.filter((id) => id !== execId);
+    const updated = { ...rec };
+    if (next.length > 0) updated.inFlightExecs = next;
+    else delete updated.inFlightExecs;
+    return updated;
+  }, { requireMatch: action === 'add' });
+}
+function markWorkLeaseDrainFailed(workPath, token, reason) {
+  mutateWorkLeaseState(workPath, token, (rec) => ({
+    ...rec,
+    drainFailed: true,
+    drainReason: String(reason || 'Process tree drain did not complete'),
+  }), { requireMatch: false });
 }
 function isOwnedRegularFileWithSHA(rootReal, relPath, expectedHex) {
   if (typeof relPath !== 'string' || !relPath || path.isAbsolute(relPath) || relPath.split(/[\\/]/).includes('..')) {
@@ -1417,7 +1500,12 @@ export function verifyBackupForDest(backupPath, destPath) {
 
 function removeOrQuarantineDest(destPath) {
   try {
-    fs.rmSync(destPath, {recursive: true, force: true});
+    const markerPath = path.join(destPath, STAGE_CANDIDATE_MARKER);
+    if (fs.lstatSync(markerPath, {throwIfNoEntry: false})) {
+      removeOwnedDirMarkerLast(destPath, STAGE_CANDIDATE_MARKER);
+    } else {
+      fs.rmSync(destPath, {recursive: true, force: true});
+    }
   } catch {}
   if (fs.lstatSync(destPath, {throwIfNoEntry: false})) {
     const failedDest = `${destPath}.failed.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
@@ -1500,7 +1588,7 @@ function recoverInterruptedStage(destPath, txPath) {
         if (backupPath) {
           verifyBackupForDest(backupPath, destReal);
           if (curDestStat) {
-            if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId) && !isOwnedStagedRuntimeDir(destReal)) {
+            if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId, {allowEmpty: true}) && !isOwnedStagedRuntimeDir(destReal)) {
               throw new Error(`Refusing to replace unowned destination during committed recovery: ${destReal}`);
             }
             removeOrQuarantineDest(destReal);
@@ -1556,7 +1644,7 @@ function recoverInterruptedStage(destPath, txPath) {
           return;
         }
         verifyBackupForDest(backupPath, destReal);
-        if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId) && !isOwnedStagedRuntimeDir(destReal)) {
+        if (!isOwnedStageCandidateDir(destReal, destReal, tx.txId, {allowEmpty: true}) && !isOwnedStagedRuntimeDir(destReal)) {
           throw new Error(`Refusing to remove unowned destination during stage recovery: ${destReal}`);
         }
         removeOrQuarantineDest(destReal);
@@ -1839,7 +1927,12 @@ export function stage(work, harness, nodeDir, destination) {
           let backupRestored = false;
           if (movedToDest) {
             try {
-              fs.rmSync(destPath, {recursive: true, force: true});
+              const markerPath = path.join(destPath, STAGE_CANDIDATE_MARKER);
+              if (fs.lstatSync(markerPath, {throwIfNoEntry: false})) {
+                removeOwnedDirMarkerLast(destPath, STAGE_CANDIDATE_MARKER);
+              } else {
+                fs.rmSync(destPath, {recursive: true, force: true});
+              }
             } catch (rmErr) {
               rollbackErrors.push(`remove unverified candidate at ${destPath} failed: ${rmErr?.message || rmErr}`);
             }
@@ -2620,16 +2713,22 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
   }
   const envDrainMs = Number(process.env.WHALEISLE_MOBILE_DRAIN_TIMEOUT_MS);
   const drainTimeoutMs = (Number.isInteger(envDrainMs) && envDrainMs > 0) ? envDrainMs : 15000;
+  const execId = crypto.randomBytes(8).toString('hex');
+  let markedInFlight = false;
   let registeredChildPid = 0;
   let registeredPgid;
   let winHolder = null;
   let winHolderPid = 0;
   let winTerminatePromise = null;
   let drainFailed = false;
+  let drainConfirmed = false;
   let drainErrorMessage = '';
   let receivedSignal = false;
+  let spawnedGate = false;
   let gateChild = null;
   try {
+    markWorkLeaseExecInFlight(workPath, effectiveToken, execId, 'add');
+    markedInFlight = true;
     const selfScript = fileURLToPath(import.meta.url);
     const child = spawn(
       process.execPath,
@@ -2641,6 +2740,7 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
         windowsHide: false,
       }
     );
+    spawnedGate = true;
     gateChild = child;
     const exitPromise = new Promise((resolve, reject) => {
       let settled = false;
@@ -2728,33 +2828,44 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
     const exitCode = await exitPromise;
     return exitCode;
   } finally {
-    if (process.platform === 'win32' && winHolder && !drainErrorMessage) {
-      try {
-        const resp = await (winTerminatePromise || winHolder.sendCommand(receivedSignal ? 'TERMINATE' : 'DRAIN', drainTimeoutMs + 8000));
-        await winHolder.waitExit();
-        if (resp === 'DRAINED') {
-          // Process tree drained cleanly.
-        } else if (resp.startsWith('TERMINATED:')) {
-          if (!receivedSignal) {
-            const terminatedPids = resp.slice('TERMINATED:'.length);
-            drainErrorMessage = `Windows process tree exceeded drain timeout (${drainTimeoutMs}ms) and was terminated by Job Object (pids: ${terminatedPids || 'unknown'}) for ${workPath}`;
+    if (!spawnedGate) {
+      drainConfirmed = true;
+    } else if (process.platform === 'win32') {
+      if (winHolder && !drainFailed) {
+        try {
+          const [resp, holderRes] = await Promise.all([
+            winTerminatePromise || winHolder.sendCommand(receivedSignal ? 'TERMINATE' : 'DRAIN', drainTimeoutMs + 8000),
+            winHolder.waitExit(),
+          ]);
+          if (resp === 'DRAINED' && holderRes?.code === 0) {
+            drainConfirmed = true;
+          } else if (resp.startsWith('TERMINATED:') && holderRes?.code === 0) {
+            drainConfirmed = true;
+            if (!receivedSignal) {
+              const terminatedPids = resp.slice('TERMINATED:'.length);
+              drainErrorMessage = `Windows process tree exceeded drain timeout (${drainTimeoutMs}ms) and was terminated by Job Object (pids: ${terminatedPids || 'unknown'}) for ${workPath}`;
+            }
+          } else if (resp.startsWith('ALIVE:')) {
+            const aliveList = resp.slice('ALIVE:'.length).split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
+            for (const apid of aliveList) {
+              try {
+                updateWorkLeaseChild(workPath, effectiveToken, apid, undefined, 'add');
+              } catch {}
+            }
+            drainFailed = true;
+            drainErrorMessage = `Windows process tree remained alive after TerminateJobObject (${aliveList.join(',')}); retaining lease on ${workPath}`;
+          } else {
+            drainFailed = true;
+            drainErrorMessage = `Unexpected Windows Job Object outcome (resp=${resp}, code=${holderRes?.code}); retaining lease on ${workPath}`;
           }
-        } else if (resp.startsWith('ALIVE:')) {
-          const aliveList = resp.slice('ALIVE:'.length).split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
-          for (const apid of aliveList) {
-            updateWorkLeaseChild(workPath, effectiveToken, apid, undefined, 'add');
-          }
+        } catch (winErr) {
           drainFailed = true;
-          drainErrorMessage = `Windows process tree remained alive after TerminateJobObject (${aliveList.join(',')}); retaining lease on ${workPath}`;
-        } else {
-          drainFailed = true;
-          drainErrorMessage = `Unexpected Windows Job Object response (${resp}); retaining lease on ${workPath}`;
+          drainErrorMessage = `Windows Job Object drain failed: ${winErr?.message || winErr}; retaining lease on ${workPath}`;
         }
-      } catch (winErr) {
+      } else {
         drainFailed = true;
-        drainErrorMessage = `Windows Job Object drain failed: ${winErr?.message || winErr}; retaining lease on ${workPath}`;
       }
-    } else if (process.platform !== 'win32' && registeredPgid) {
+    } else if (registeredPgid) {
       const deadline = Date.now() + drainTimeoutMs;
       while (isProcessGroupAlive(registeredPgid)) {
         if (Date.now() >= deadline) {
@@ -2764,8 +2875,14 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
         }
         await new Promise((r) => setTimeout(r, 25));
       }
+      if (!drainFailed) {
+        drainConfirmed = true;
+      }
+    } else {
+      drainFailed = true;
     }
-    if (!drainFailed) {
+
+    if (drainConfirmed && !drainFailed) {
       if (winHolderPid) {
         try {
           updateWorkLeaseChild(workPath, effectiveToken, winHolderPid, undefined, 'remove');
@@ -2776,11 +2893,23 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
           updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'remove');
         } catch {}
       }
+      if (markedInFlight) {
+        try {
+          markWorkLeaseExecInFlight(workPath, effectiveToken, execId, 'remove');
+        } catch {}
+      }
       if (ownsLease) {
         releaseWorkLock(workPath, effectiveToken);
       }
-    } else if (gateChild) {
-      try { gateChild.stdio?.[3]?.destroy(); } catch {}
+    } else {
+      if (markedInFlight) {
+        try {
+          markWorkLeaseDrainFailed(workPath, effectiveToken, drainErrorMessage || `Process drain unconfirmed for ${workPath}`);
+        } catch {}
+      }
+      if (gateChild) {
+        try { gateChild.stdio?.[3]?.destroy(); } catch {}
+      }
     }
     if (drainErrorMessage) {
       throw new Error(drainErrorMessage);
@@ -2802,6 +2931,10 @@ if(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.met
   else if(mode === 'unlock-work') {
     const { work, token } = parseWorkLockCLIArgs(args);
     releaseWorkLock(work, token);
+  }
+  else if(mode === 'assert-work-drained') {
+    const { work, token } = parseWorkLockCLIArgs(args);
+    assertWorkLeaseDrained(work, token);
   }
   else if(mode === 'register-work-children') {
     const { work, token, pids } = parseWorkChildrenCLIArgs(args);

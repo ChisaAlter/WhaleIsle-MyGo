@@ -308,8 +308,7 @@ var (
 
 func isStandardCarrierBuildTag(tag string) bool {
 	if carrierKnownGOOS[tag] || carrierKnownGOARCH[tag] || tag == "unix" ||
-		tag == "gc" || tag == "gccgo" || tag == "cgo" ||
-		tag == "race" || tag == "msan" || tag == "asan" || tag == "ignore" {
+		tag == "gc" || tag == "gccgo" || tag == "cgo" || tag == "ignore" {
 		return true
 	}
 	if strings.HasPrefix(tag, "amd64.v") || strings.HasPrefix(tag, "arm64.v") ||
@@ -2159,5 +2158,77 @@ func getArmModel() armModel { return armModel{} }
 		assertExactHits(t, hits, []string{
 			"common.go:6 assigns raw error to unresolved type .Note in welcome-importing package",
 		}, []string{"helper.go"})
+	}
+
+	// Medium 3 (Round-10): sanitizer tags (race, msan, asan) must be varied across subsets
+	// rather than treated as fixed standard tags so !race helpers and race-only files are covered.
+	for _, sanitizerTag := range []string{"race", "msan", "asan"} {
+		negSanPkg := map[string][]byte{
+			"common.go": []byte(`package main
+import "whaleisle/internal/ui/welcome"
+type sanModel struct{ Note string }
+func useSan(err error) {
+	m := getSanModel()
+	m.Note = err.Error()
+}
+`),
+			"helper.go": []byte("//go:build !" + sanitizerTag + `
+package main
+func getSanModel() sanModel { return sanModel{} }
+`),
+		}
+		subs, err := partitionPackageByBuildConfig(negSanPkg)
+		if err != nil {
+			t.Fatalf("!%s partition: %v", sanitizerTag, err)
+		}
+		var hits []string
+		seen := map[string]bool{}
+		for _, sub := range subs {
+			subHits, err := scanPackageASTPaintedCarriers(sub)
+			if err != nil {
+				t.Fatalf("!%s scan: %v", sanitizerTag, err)
+			}
+			for _, h := range subHits {
+				if !seen[h] {
+					seen[h] = true
+					hits = append(hits, h)
+				}
+			}
+		}
+		assertExactHits(t, hits, []string{
+			"common.go:6 assigns raw error to unresolved type .Note in welcome-importing package",
+		}, []string{"helper.go"})
+
+		posSanPkg := map[string][]byte{
+			"use_san.go": []byte("//go:build " + sanitizerTag + `
+package main
+import "whaleisle/internal/ui/welcome"
+func useSanViolation(err error) {
+	var m welcome.Model
+	m.Note = err.Error()
+}
+`),
+		}
+		posSubs, err := partitionPackageByBuildConfig(posSanPkg)
+		if err != nil {
+			t.Fatalf("%s partition: %v", sanitizerTag, err)
+		}
+		var posHits []string
+		seenPos := map[string]bool{}
+		for _, sub := range posSubs {
+			subHits, err := scanPackageASTPaintedCarriers(sub)
+			if err != nil {
+				t.Fatalf("%s scan: %v", sanitizerTag, err)
+			}
+			for _, h := range subHits {
+				if !seenPos[h] {
+					seenPos[h] = true
+					posHits = append(posHits, h)
+				}
+			}
+		}
+		assertExactHits(t, posHits, []string{
+			"use_san.go:6 assigns raw error to welcome.Model.Note",
+		}, nil)
 	}
 }

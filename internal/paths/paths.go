@@ -9,6 +9,7 @@
 package paths
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,6 +27,9 @@ const EnvUserData = "WHALEISLE_USER_DATA"
 // back to the default and logs why. It does not create the directory; see
 // EnsureUserData.
 func UserDataDir() string {
+	if canonical, _, _, ok := BoundIsolatedUserData(); ok {
+		return canonical
+	}
 	if override := strings.TrimSpace(os.Getenv(EnvUserData)); override != "" {
 		return override
 	}
@@ -168,19 +172,78 @@ func WebProfileDir() string {
 	return filepath.Join(DshHome(), "profiles", "web")
 }
 
+func verifyBoundRootIdentity(canonical string, root *os.Root, info os.FileInfo) error {
+	rSt, err := root.Stat(".")
+	if err != nil {
+		return fmt.Errorf("verify bound user data directory %q: %w", canonical, err)
+	}
+	if !rSt.IsDir() || (info != nil && !os.SameFile(info, rSt)) {
+		return fmt.Errorf("bound user data directory %q changed identity", canonical)
+	}
+	return nil
+}
+
+func ensureBoundSubdir(rel string) (bool, error) {
+	canonical, root, info, ok := BoundIsolatedUserData()
+	if !ok {
+		return false, nil
+	}
+	if err := verifyBoundRootIdentity(canonical, root, info); err != nil {
+		return true, err
+	}
+	lSt, lErr := root.Lstat(rel)
+	if lErr != nil {
+		if !os.IsNotExist(lErr) {
+			return true, lErr
+		}
+		if mkErr := root.Mkdir(rel, 0o755); mkErr != nil && !os.IsExist(mkErr) {
+			return true, mkErr
+		}
+		lSt, lErr = root.Lstat(rel)
+		if lErr != nil {
+			return true, lErr
+		}
+	}
+	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() {
+		return true, fmt.Errorf("isolated subdirectory %q in %q must be a non-symlink directory", rel, canonical)
+	}
+	sub, openErr := root.OpenRoot(rel)
+	if openErr != nil {
+		return true, openErr
+	}
+	defer sub.Close()
+	sSt, statErr := sub.Stat(".")
+	if statErr != nil || !os.SameFile(lSt, sSt) {
+		if statErr != nil {
+			return true, statErr
+		}
+		return true, fmt.Errorf("isolated subdirectory %q in %q changed identity while opening", rel, canonical)
+	}
+	return true, nil
+}
+
 // EnsureUserData creates the user data directory if it is missing.
 func EnsureUserData() error {
+	if canonical, root, info, ok := BoundIsolatedUserData(); ok {
+		return verifyBoundRootIdentity(canonical, root, info)
+	}
 	return os.MkdirAll(UserDataDir(), 0o755)
 }
 
 // EnsureDshHome creates the dsh home directory, and the user data
 // directory above it, if they are missing.
 func EnsureDshHome() error {
+	if handled, err := ensureBoundSubdir("dsh-home"); handled {
+		return err
+	}
 	return os.MkdirAll(DshHome(), 0o755)
 }
 
 // EnsureRuntimeDir creates the runtime directory, and the user data
 // directory above it, if they are missing.
 func EnsureRuntimeDir() error {
+	if handled, err := ensureBoundSubdir("runtime"); handled {
+		return err
+	}
 	return os.MkdirAll(RuntimeDir(), 0o755)
 }

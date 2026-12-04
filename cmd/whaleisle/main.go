@@ -2230,6 +2230,7 @@ func main() {
 		log.Println("isolated desktop:", err)
 		return
 	}
+	defer paths.ClearBoundIsolatedUserData()
 	if err := startuptrace.ArmOutput(&startuptrace.IsolatedOutputPolicy{
 		Validate:    launcherctl.ValidateIsolatedDiagnosticPath,
 		WriteAtomic: launcherctl.WriteIsolatedDiagnosticFileAtomic,
