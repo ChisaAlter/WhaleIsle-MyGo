@@ -1,9 +1,9 @@
 package sidebar
 
 import (
+	"maps"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
@@ -26,28 +26,8 @@ func workspaceText(zh, en string) string {
 	return i18n.Pick(zh, en)
 }
 
-var visibleWorkspaceGroupsMemo struct {
-	sync.Mutex
-	valid   bool
-	filter  string
-	snapSig sidebarSnapshotSig
-	items   sidebarItemsSig
-	groups  []session.WorkspaceGroup
-}
-
 func visibleWorkspaceGroups(m Model, items []session.Item) []session.WorkspaceGroup {
 	filter := browseArchiveFilter(m)
-	visibleWorkspaceGroupsMemo.Lock()
-	if visibleWorkspaceGroupsMemo.valid &&
-		visibleWorkspaceGroupsMemo.filter == filter &&
-		visibleWorkspaceGroupsMemo.snapSig.matches(m.Snapshot) &&
-		visibleWorkspaceGroupsMemo.items.matches(items) {
-		cached := visibleWorkspaceGroupsMemo.groups
-		visibleWorkspaceGroupsMemo.Unlock()
-		return cached
-	}
-	visibleWorkspaceGroupsMemo.Unlock()
-
 	var out []session.WorkspaceGroup
 	groups := session.BuildSidebarWorkspaceGroups(m.Snapshot, items)
 	if filter != "only" {
@@ -78,15 +58,6 @@ func visibleWorkspaceGroups(m Model, items []session.Item) []session.WorkspaceGr
 			out = append(out, group)
 		}
 	}
-	snapSig := captureSidebarSnapshotSig(m.Snapshot, false)
-	itemsSig := captureSidebarItemsSig(items)
-	visibleWorkspaceGroupsMemo.Lock()
-	visibleWorkspaceGroupsMemo.valid = true
-	visibleWorkspaceGroupsMemo.filter = filter
-	visibleWorkspaceGroupsMemo.snapSig = snapSig
-	visibleWorkspaceGroupsMemo.items = itemsSig
-	visibleWorkspaceGroupsMemo.groups = out
-	visibleWorkspaceGroupsMemo.Unlock()
 	return out
 }
 
@@ -124,8 +95,12 @@ type groupedVirtualRow struct {
 }
 
 type workspaceGroupsViewKey struct {
-	snapSig         sidebarSnapshotSig
-	itemsSig        sidebarItemsSig
+	rosterKey       session.ProjectionKey
+	projKey         session.ProjectionKey
+	selectedID      string
+	itemsLen        int
+	workspacesLen   int
+	hostGeneration  uint64
 	locale          string
 	archiveFilter   string
 	searchQuery     string
@@ -135,6 +110,7 @@ type workspaceGroupsViewKey struct {
 	revealID        string
 	moveBefore      bool
 	pendingStatuses map[string]string
+	subagent        map[string]session.SidebarSubagentActivity
 	watermarkGen    uint64
 	watermarkVer    uint64
 	watermarkLen    int
@@ -164,9 +140,24 @@ func trimmedSearchQuery(q *string) string {
 }
 
 func (k *workspaceGroupsViewKey) matches(m *Model, items []session.Item) bool {
-	if k.locale != string(i18n.Locale()) ||
+	rosterKey := m.Snapshot.RosterProjectionKey()
+	searchQuery := trimmedSearchQuery(m.SearchQuery)
+	if !rosterKey.Valid() || k.rosterKey != rosterKey {
+		return false
+	}
+	if searchQuery != "" {
+		projKey := m.Snapshot.ProjectionKey()
+		if !projKey.Valid() || k.projKey != projKey {
+			return false
+		}
+	}
+	if k.selectedID != m.Snapshot.SelectedID ||
+		k.itemsLen != len(items) ||
+		k.workspacesLen != len(m.Snapshot.Workspaces) ||
+		k.hostGeneration != m.Snapshot.WorkspaceLayout.HostGeneration ||
+		k.locale != string(i18n.Locale()) ||
 		k.archiveFilter != browseArchiveFilter(*m) ||
-		k.searchQuery != trimmedSearchQuery(m.SearchQuery) ||
+		k.searchQuery != searchQuery ||
 		k.activePanel != m.ActivePanel ||
 		k.collapsed != m.Collapsed ||
 		k.batchEnabled != m.Batch.Enabled ||
@@ -184,13 +175,10 @@ func (k *workspaceGroupsViewKey) matches(m *Model, items []session.Item) bool {
 	if k.watermarkGen != wmGen || k.watermarkVer != wmVer || k.watermarkLen != wmLen {
 		return false
 	}
-	if !sameStringMap(k.pendingStatuses, m.PendingStatuses) {
+	if !maps.Equal(k.pendingStatuses, m.PendingStatuses) {
 		return false
 	}
-	if !k.snapSig.matches(m.Snapshot) {
-		return false
-	}
-	return k.itemsSig.matches(items)
+	return maps.Equal(k.subagent, m.Snapshot.SidebarSubagentActivity)
 }
 
 func workspaceRowsView(c *ui.Context, m Model, items []session.Item, fg, muted, border ui.Color) {
@@ -218,7 +206,9 @@ func workspaceRowsViewHasGroups(c *ui.Context, m *Model, items []session.Item, f
 		return workspaceGroupsViewModel{}
 	})
 	onMoveWorkspaceSessionBefore := m.OnMoveWorkspaceSessionBefore
-	if !vm.valid || !vm.key.matches(m, items) {
+	searchQuery := trimmedSearchQuery(m.SearchQuery)
+	canCache := m.Snapshot.RosterProjectionKey().Valid() && (searchQuery == "" || m.Snapshot.ProjectionKey().Valid())
+	if !canCache || !vm.valid || !vm.key.matches(m, items) {
 		groups := visibleWorkspaceGroups(*m, items)
 		highlights := workspaceGroupHighlights(*m, groups)
 		owners := session.WorkspaceSessionOwnersForView(m.Snapshot, items)
@@ -350,30 +340,44 @@ func workspaceRowsViewHasGroups(c *ui.Context, m *Model, items []session.Item, f
 			vm.revealIdx = revealIdx
 		}
 
-		var wmGen, wmVer uint64
-		var wmLen int
-		if m.workspaceWatermarks != nil {
-			wmGen = m.workspaceWatermarks.HostGeneration
-			wmVer = m.workspaceWatermarks.Version
-			wmLen = len(m.workspaceWatermarks.Marks)
+		if canCache {
+			var wmGen, wmVer uint64
+			var wmLen int
+			if m.workspaceWatermarks != nil {
+				wmGen = m.workspaceWatermarks.HostGeneration
+				wmVer = m.workspaceWatermarks.Version
+				wmLen = len(m.workspaceWatermarks.Marks)
+			}
+			var projKey session.ProjectionKey
+			if searchQuery != "" {
+				projKey = m.Snapshot.ProjectionKey()
+			}
+			vm.key = workspaceGroupsViewKey{
+				rosterKey:       m.Snapshot.RosterProjectionKey(),
+				projKey:         projKey,
+				selectedID:      m.Snapshot.SelectedID,
+				itemsLen:        len(items),
+				workspacesLen:   len(m.Snapshot.Workspaces),
+				hostGeneration:  m.Snapshot.WorkspaceLayout.HostGeneration,
+				locale:          string(i18n.Locale()),
+				archiveFilter:   browseArchiveFilter(*m),
+				searchQuery:     searchQuery,
+				activePanel:     m.ActivePanel,
+				collapsed:       m.Collapsed,
+				batchEnabled:    m.Batch.Enabled,
+				revealID:        workspaceReveal(*m),
+				moveBefore:      onMoveWorkspaceSessionBefore != nil,
+				pendingStatuses: maps.Clone(m.PendingStatuses),
+				subagent:        maps.Clone(m.Snapshot.SidebarSubagentActivity),
+				watermarkGen:    wmGen,
+				watermarkVer:    wmVer,
+				watermarkLen:    wmLen,
+			}
+			vm.valid = true
+		} else {
+			vm.key = workspaceGroupsViewKey{}
+			vm.valid = false
 		}
-		vm.key = workspaceGroupsViewKey{
-			snapSig:         captureSidebarSnapshotSig(m.Snapshot, true),
-			itemsSig:        captureSidebarItemsSig(items),
-			locale:          string(i18n.Locale()),
-			archiveFilter:   browseArchiveFilter(*m),
-			searchQuery:     trimmedSearchQuery(m.SearchQuery),
-			activePanel:     m.ActivePanel,
-			collapsed:       m.Collapsed,
-			batchEnabled:    m.Batch.Enabled,
-			revealID:        workspaceReveal(*m),
-			moveBefore:      onMoveWorkspaceSessionBefore != nil,
-			pendingStatuses: cloneStringMap(m.PendingStatuses),
-			watermarkGen:    wmGen,
-			watermarkVer:    wmVer,
-			watermarkLen:    wmLen,
-		}
-		vm.valid = true
 	}
 
 	groups := vm.groups

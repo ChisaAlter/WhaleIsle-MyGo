@@ -18,8 +18,7 @@ type workspaceListMotionState struct {
 	Initialized    bool
 	Signature      string
 	GlideUntil     time.Time
-	SnapValid      bool
-	SnapSig        sidebarSnapshotSig
+	SnapKey        session.ProjectionKey
 }
 
 func workspaceGroupMotionSignature(groups []session.WorkspaceGroup) string {
@@ -49,7 +48,8 @@ func workspaceGroupListMotionWithSig(c *ui.Context, list ui.Element, hostGenerat
 
 func workspaceArchiveSectionMotion(c *ui.Context, section ui.Element, snap session.ViewState) ui.ElementTransition {
 	state := ui.Local(section, "workspace-archive-motion", func() workspaceListMotionState { return workspaceListMotionState{} })
-	if state.SnapValid && state.SnapSig.matches(snap) {
+	key := snap.RosterProjectionKey()
+	if key.Valid() && state.SnapKey == key {
 		return advanceWorkspaceMotion(c, state, snap.WorkspaceLayout.HostGeneration, state.Signature)
 	}
 	var b strings.Builder
@@ -68,8 +68,7 @@ func workspaceArchiveSectionMotion(c *ui.Context, section ui.Element, snap sessi
 		b.WriteByte('\t')
 		b.WriteString(id)
 	}
-	state.SnapSig = captureSidebarSnapshotSig(snap, false)
-	state.SnapValid = true
+	state.SnapKey = key
 	return advanceWorkspaceMotion(c, state, snap.WorkspaceLayout.HostGeneration, b.String())
 }
 

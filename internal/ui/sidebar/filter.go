@@ -9,17 +9,10 @@ import (
 
 var sidebarFilterMemo struct {
 	sync.Mutex
-	valid          bool
-	key            session.ProjectionKey
-	sig            sidebarSnapshotSig
-	query          string
-	filter         string
-	searchLoading  bool
-	searchUseLocal bool
-	searchErrNil   bool
-	searchRPCQuery string
-	searchHits     map[string]bool
-	items          []session.Item
+	key    session.ProjectionKey
+	query  string
+	filter string
+	items  []session.Item
 }
 
 func sidebarItems(snap session.ViewState, queryPtr *string) []session.Item {
@@ -35,31 +28,15 @@ func sidebarItemsForArchiveFilter(snap session.ViewState, queryPtr *string, filt
 	if q != "" {
 		projKey = snap.ProjectionKey()
 	}
-	sidebarFilterMemo.Lock()
-	if sidebarFilterMemo.valid && sidebarFilterMemo.query == q && sidebarFilterMemo.filter == filter {
-		searchOK := true
-		if q != "" {
-			searchOK = sidebarFilterMemo.searchLoading == snap.SearchLoading &&
-				sidebarFilterMemo.searchUseLocal == snap.SearchUseLocal &&
-				sidebarFilterMemo.searchErrNil == (snap.SearchErr == nil) &&
-				sidebarFilterMemo.searchRPCQuery == snap.SearchRPCQuery &&
-				sameBoolMap(sidebarFilterMemo.searchHits, snap.SearchHitIDs)
+	if projKey.Valid() {
+		sidebarFilterMemo.Lock()
+		if sidebarFilterMemo.key == projKey && sidebarFilterMemo.query == q && sidebarFilterMemo.filter == filter {
+			cached := sidebarFilterMemo.items
+			sidebarFilterMemo.Unlock()
+			return cached
 		}
-		if searchOK {
-			hit := false
-			if projKey.Valid() {
-				hit = sidebarFilterMemo.key == projKey && sidebarFilterMemo.sig.matches(snap)
-			} else if !sidebarFilterMemo.key.Valid() {
-				hit = sidebarFilterMemo.sig.matches(snap)
-			}
-			if hit {
-				cached := sidebarFilterMemo.items
-				sidebarFilterMemo.Unlock()
-				return cached
-			}
-		}
+		sidebarFilterMemo.Unlock()
 	}
-	sidebarFilterMemo.Unlock()
 
 	archived := make(map[string]bool, len(snap.ArchivedSessionIDs))
 	for _, id := range snap.ArchivedSessionIDs {
@@ -97,24 +74,14 @@ func sidebarItemsForArchiveFilter(snap session.ViewState, queryPtr *string, filt
 			items = filterItems(items, q)
 		}
 	}
-	sig := captureSidebarSnapshotSig(snap, false)
-	var searchHits map[string]bool
-	if q != "" {
-		searchHits = cloneBoolMap(snap.SearchHitIDs)
+	if projKey.Valid() {
+		sidebarFilterMemo.Lock()
+		sidebarFilterMemo.key = projKey
+		sidebarFilterMemo.query = q
+		sidebarFilterMemo.filter = filter
+		sidebarFilterMemo.items = items
+		sidebarFilterMemo.Unlock()
 	}
-	sidebarFilterMemo.Lock()
-	sidebarFilterMemo.valid = true
-	sidebarFilterMemo.key = projKey
-	sidebarFilterMemo.sig = sig
-	sidebarFilterMemo.query = q
-	sidebarFilterMemo.filter = filter
-	sidebarFilterMemo.searchLoading = snap.SearchLoading
-	sidebarFilterMemo.searchUseLocal = snap.SearchUseLocal
-	sidebarFilterMemo.searchErrNil = snap.SearchErr == nil
-	sidebarFilterMemo.searchRPCQuery = snap.SearchRPCQuery
-	sidebarFilterMemo.searchHits = searchHits
-	sidebarFilterMemo.items = items
-	sidebarFilterMemo.Unlock()
 	return items
 }
 
@@ -130,7 +97,6 @@ func isArchived(snap session.ViewState, id string) bool {
 var sidebarArchivedMemo struct {
 	sync.Mutex
 	key              session.ProjectionKey
-	sig              sidebarSnapshotSig
 	filter           string
 	hideArchivedList bool
 	rows             []session.Item
@@ -148,21 +114,16 @@ func archivedSectionItems(m Model) []session.Item {
 		return nil
 	}
 	projKey := m.Snapshot.RosterProjectionKey()
-	sidebarArchivedMemo.Lock()
-	if sidebarArchivedMemo.valid && sidebarArchivedMemo.filter == filter && sidebarArchivedMemo.hideArchivedList == m.HideArchivedList {
-		hit := false
-		if projKey.Valid() {
-			hit = sidebarArchivedMemo.key == projKey && sidebarArchivedMemo.sig.matches(m.Snapshot)
-		} else if !sidebarArchivedMemo.key.Valid() {
-			hit = sidebarArchivedMemo.sig.matches(m.Snapshot)
-		}
-		if hit {
+	if projKey.Valid() {
+		sidebarArchivedMemo.Lock()
+		if sidebarArchivedMemo.valid && sidebarArchivedMemo.key == projKey &&
+			sidebarArchivedMemo.filter == filter && sidebarArchivedMemo.hideArchivedList == m.HideArchivedList {
 			rows := sidebarArchivedMemo.rows
 			sidebarArchivedMemo.Unlock()
 			return rows
 		}
+		sidebarArchivedMemo.Unlock()
 	}
-	sidebarArchivedMemo.Unlock()
 
 	members := make(map[string]bool, len(m.Snapshot.Items))
 	for _, workspace := range m.Snapshot.Workspaces {
@@ -189,15 +150,15 @@ func archivedSectionItems(m Model) []session.Item {
 		}
 		rows = append(rows, item)
 	}
-	sig := captureSidebarSnapshotSig(m.Snapshot, false)
-	sidebarArchivedMemo.Lock()
-	sidebarArchivedMemo.key = projKey
-	sidebarArchivedMemo.sig = sig
-	sidebarArchivedMemo.filter = filter
-	sidebarArchivedMemo.hideArchivedList = m.HideArchivedList
-	sidebarArchivedMemo.rows = rows
-	sidebarArchivedMemo.valid = true
-	sidebarArchivedMemo.Unlock()
+	if projKey.Valid() {
+		sidebarArchivedMemo.Lock()
+		sidebarArchivedMemo.key = projKey
+		sidebarArchivedMemo.filter = filter
+		sidebarArchivedMemo.hideArchivedList = m.HideArchivedList
+		sidebarArchivedMemo.rows = rows
+		sidebarArchivedMemo.valid = true
+		sidebarArchivedMemo.Unlock()
+	}
 	return rows
 }
 

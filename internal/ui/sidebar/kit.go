@@ -1,8 +1,6 @@
 package sidebar
 
 import (
-	"bytes"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -111,42 +109,10 @@ func drawSidebarCrawlClip(p *ui.Painter, clipR ui.Rect, fadeL, fadeR float32, fn
 	p.ClipFade(clipR, fadeL, fadeR, fn)
 }
 
-var activeScheduleMemo struct {
-	sync.Mutex
-	valid  bool
-	origin string
-	rows   []schedstore.Entry
-	out    map[string][]schedstore.Entry
-}
-
-func sameScheduleRows(a, b []schedstore.Entry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].ID != b[i].ID || a[i].SessionID != b[i].SessionID || a[i].Origin != b[i].Origin ||
-			a[i].Status != b[i].Status || a[i].ScheduledAt != b[i].ScheduledAt || a[i].Title != b[i].Title ||
-			a[i].Detail != b[i].Detail || a[i].Prompt != b[i].Prompt || a[i].TimeZone != b[i].TimeZone ||
-			!bytes.Equal(a[i].Raw, b[i].Raw) {
-			return false
-		}
-	}
-	return true
-}
-
 func buildActiveScheduleMap(view schedstore.ViewState) map[string][]schedstore.Entry {
 	if !view.ClientReady || !view.CatalogSettled || len(view.Rows) == 0 {
 		return nil
 	}
-	activeScheduleMemo.Lock()
-	if activeScheduleMemo.valid && activeScheduleMemo.origin == view.Origin &&
-		sameScheduleRows(activeScheduleMemo.rows, view.Rows) {
-		cached := activeScheduleMemo.out
-		activeScheduleMemo.Unlock()
-		return cached
-	}
-	activeScheduleMemo.Unlock()
-
 	var out map[string][]schedstore.Entry
 	for _, row := range view.Rows {
 		if row.Origin != view.Origin || row.SessionID == "" || row.Status != "active" {
@@ -160,17 +126,6 @@ func buildActiveScheduleMap(view schedstore.ViewState) map[string][]schedstore.E
 	for id, rows := range out {
 		out[id] = schedstore.FilterEntries(rows, "", "active")
 	}
-	ownedRows := make([]schedstore.Entry, len(view.Rows))
-	for i := range view.Rows {
-		ownedRows[i] = view.Rows[i]
-		ownedRows[i].Raw = bytes.Clone(view.Rows[i].Raw)
-	}
-	activeScheduleMemo.Lock()
-	activeScheduleMemo.valid = true
-	activeScheduleMemo.origin = view.Origin
-	activeScheduleMemo.rows = ownedRows
-	activeScheduleMemo.out = out
-	activeScheduleMemo.Unlock()
 	return out
 }
 

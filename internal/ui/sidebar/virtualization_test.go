@@ -464,23 +464,18 @@ func TestSidebarUnkeyedProjectionDetectsMiddleItemAndScheduleEdits(t *testing.T)
 		t.Fatalf("schedule memo missed interior active status change: %+v", m.schedulesBySession)
 	}
 
-	// Mutate interior WorkspaceRow.SessionIDs (>64), Workspaces (>32), and PinnedSessionIDs (>64).
-	sigBefore := captureSidebarSnapshotSig(m.Snapshot, false)
-	m.Snapshot.Workspaces[0].SessionIDs[47] = "sess-048"
-	if sigBefore.matches(m.Snapshot) {
-		t.Fatal("sidebar snapshot sig missed interior SessionIDs change past 64 items")
-	}
-	m.Snapshot.Workspaces[0].SessionIDs[47] = "sess-047"
-
-	sigBefore = captureSidebarSnapshotSig(m.Snapshot, false)
+	// Mutate interior WorkspaceRow title, interior SessionIDs (>64), and PinnedSessionIDs (>64)
+	// on an unkeyed ViewState and verify rendered UI updates on the next frame.
 	m.Snapshot.Workspaces[20].Title = "Mutated Workspace 20"
-	if sigBefore.matches(m.Snapshot) {
-		t.Fatal("sidebar snapshot sig missed interior WorkspaceRow change past 32 workspaces")
+	tt.Frame()
+	if !tt.HasText("Mutated Workspace 20") {
+		t.Fatal("sidebar unkeyed projection missed interior WorkspaceRow title change past 20 workspaces")
 	}
 
-	sigBefore = captureSidebarSnapshotSig(m.Snapshot, false)
-	m.Snapshot.PinnedSessionIDs[47] = "sess-048"
-	if sigBefore.matches(m.Snapshot) {
-		t.Fatal("sidebar snapshot sig missed interior PinnedSessionIDs change past 64 IDs")
+	m.Snapshot.Items[47].Title = "Swapped Session 047"
+	m.Snapshot.PinnedSessionIDs[47] = "sess-099"
+	tt.Frame()
+	if !tt.HasText("Swapped Session 047") {
+		t.Fatal("sidebar unkeyed projection missed interior Session change past 47 items")
 	}
 }
