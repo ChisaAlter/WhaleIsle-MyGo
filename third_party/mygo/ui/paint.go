@@ -201,12 +201,22 @@ func (p *Painter) elementBody(e *node) {
 	}
 	box := Rect{e.x, e.y, e.w, e.h}
 	savedOpaque, under := p.opaque, len(p.under)
-	if e.fill == fillColor && e.bg.A == 255 && p.opacity >= 1 {
-		p.under = append(p.under, box)
+	var savedUnder []Rect
+	if e.fill == fillMaterial {
+		// Translucent backdrop materials blend over dynamic pixels behind them,
+		// so children must use grayscale AA instead of ClearType fringing unless
+		// an opaque child surface covers them.
+		savedUnder = p.under
+		p.under = nil
+		p.opaque = false
+	} else {
+		if e.fill == fillColor && e.bg.A == 255 && p.opacity >= 1 {
+			p.under = append(p.under, box)
+		}
+		// What the element paints lands on an opaque background when all of
+		// it that shows does.
+		p.opaque = p.covered(intersect(box, p.clip))
 	}
-	// What the element paints lands on an opaque background when all of
-	// it that shows does.
-	p.opaque = p.covered(intersect(box, p.clip))
 	margin := float32(0)
 	for _, sh := range e.shadows {
 		margin = max(margin, abs32(sh.x)+abs32(sh.y)+sh.blur+sh.spread)
@@ -308,7 +318,12 @@ func (p *Painter) elementBody(e *node) {
 		p.FocusRing(box, e.radius)
 	}
 	p.opacity = saved
-	p.opaque, p.under = savedOpaque, p.under[:under]
+	p.opaque = savedOpaque
+	if savedUnder != nil {
+		p.under = savedUnder
+	} else {
+		p.under = p.under[:under]
+	}
 }
 
 // covered reports whether an opaque background around the element painting

@@ -295,8 +295,13 @@ func newSessionButton(c *ui.Context, m Model) {
 		}
 		return
 	}
+	glassMode := t.Glass || chrome.BackdropActive()
+	variant := coss.ButtonOutline
+	if glassMode {
+		variant = coss.ButtonGhost
+	}
 	btn := coss.Button(c, "", coss.ButtonOptions{
-		Variant: coss.ButtonOutline,
+		Variant: variant,
 		Size:    coss.ButtonLG,
 		Label:   label,
 		Key:     "sidebar-new-session",
@@ -306,6 +311,21 @@ func newSessionButton(c *ui.Context, m Model) {
 		TextColor(fg).FontSize(fs(14)).FontWeight(design.WeightMedium).
 		Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).
 		Justify(ui.Center).AlignItems(ui.Center).Gap(design.Sp(1.5)).Tooltip(tip)
+	if glassMode {
+		if t.IsDark() {
+			fill := design.SidebarNewSessionDarkGlassFill
+			if btn.Hovered() || btn.Pressed() {
+				fill = design.SidebarNewSessionDarkGlassHover
+			}
+			btn.Background(fill).Border(design.BorderWidth, design.DarkGlassSurfaceRim)
+		} else {
+			fill := design.SidebarNewSessionLightGlassFill
+			if btn.Hovered() || btn.Pressed() {
+				fill = design.SidebarNewSessionLightGlassHover
+			}
+			btn.Background(fill)
+		}
+	}
 	btn.Children(func() {
 		ui.Icon(c, newSessionIcon).Key("sidebar-new-icon").Size(14, 14).Shrink(0).TextColor(fg)
 		ui.Text(c, label).Key("sidebar-new-label").Role(ui.RoleNone).FontSize(fs(14)).FontWeight(design.WeightMedium).

@@ -492,8 +492,8 @@ func applyGlassRim(e ui.Element, t *design.Tokens, radius float32, tier glassTie
 	rim := design.TW.White.Alpha(0.38)
 	top := design.TW.White.Alpha(0.58)
 	if dark {
-		rim = design.TW.White.Alpha(0.09)
-		top = design.TW.White.Alpha(0.16)
+		rim = design.DarkGlassSurfaceRim
+		top = design.DarkGlassPopoverRim
 	}
 	drawerOnlyTop := tier == glassTierDrawer
 	e.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -533,8 +533,8 @@ func applyGlassElevation(t *design.Tokens, sh *shadowList, d *deco, tier glassTi
 		}
 	case glassTierPopup:
 		if dark {
-			sh.add(0, 18, 44, -4, black.Alpha(0.46))
-			sh.add(0, 3, 10, 0, black.Alpha(0.24))
+			sh.add(0, 14, 34, -4, design.DarkGlassShadowColor)
+			sh.add(0, 2, 8, 0, black.Alpha(0.20))
 		} else {
 			sh.add(0, 14, 36, -4, black.Alpha(0.14))
 			sh.add(0, 2, 6, 0, black.Alpha(0.06))

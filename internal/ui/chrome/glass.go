@@ -475,8 +475,8 @@ func DrawGlassRim(p *ui.Painter, r ui.Rect, radius float32) {
 	rim := design.TW.White.Alpha(0.38)
 	top := design.TW.White.Alpha(0.58)
 	if p.Theme().Dark {
-		rim = design.TW.White.Alpha(0.09)
-		top = design.TW.White.Alpha(0.16)
+		rim = design.DarkGlassSurfaceRim
+		top = design.DarkGlassPopoverRim
 	}
 	inner := ui.Rect{X: r.X + px, Y: r.Y + px, W: r.W - 2*px, H: r.H - 2*px}
 	innerR := max(0, radius-px)
@@ -591,10 +591,14 @@ func applyTokenGlassSurface(e ui.Element, t *design.Tokens, radius float32, floa
 		return e
 	}
 	e.Border(design.BorderWidth, t.Border).Background(t.Popover)
+	shadowAlpha := float32(0.05)
+	if t.IsDark() {
+		shadowAlpha = 0.32
+	}
 	for i := len(design.ShadowLg) - 1; i >= 0; i-- {
 		s := design.ShadowLg[i]
 		if s.Blur > 0 || s.Spread > 0 {
-			e.Shadow(s.X, s.Y, s.Blur, s.Spread, s.Color.Alpha(0.05))
+			e.Shadow(s.X, s.Y, s.Blur, s.Spread, s.Color.Alpha(shadowAlpha))
 		}
 	}
 	return e
@@ -664,8 +668,8 @@ func MenuShadow(p *ui.Painter, rect ui.Rect, radius float32) {
 
 func menuElevationFor(e ui.Element, dark bool) ui.Element {
 	if dark {
-		return e.Shadow(0, 18, 44, -4, design.TW.Black.Alpha(.46)).
-			Shadow(0, 3, 10, 0, design.TW.Black.Alpha(.24))
+		return e.Shadow(0, 14, 34, -4, design.DarkGlassShadowColor).
+			Shadow(0, 2, 8, 0, design.TW.Black.Alpha(.20))
 	}
 	return e.Shadow(0, 14, 36, -4, design.TW.Black.Alpha(.14)).
 		Shadow(0, 2, 6, 0, design.TW.Black.Alpha(.06))

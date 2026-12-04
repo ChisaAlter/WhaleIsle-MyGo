@@ -50,34 +50,19 @@ func applyShadows(e ui.Element, sc design.Shadows, col ui.Color, alpha float32) 
 
 func composerCardFill(t *design.Tokens) ui.Color {
 	if t.Glass {
+		if t.IsDark() {
+			alpha := float32(t.Card.A) / 255
+			if alpha < design.ComposerDarkGlassCardFloor {
+				alpha = design.ComposerDarkGlassCardFloor
+			}
+			return chrome.MaterialFill(design.DarkGlassCardBase, alpha)
+		}
 		return t.Card
 	}
 	if t.IsDark() {
 		return t.Input.Alpha(0.32)
 	}
 	return t.Background
-}
-
-const (
-	composerFocusBorderAlphaLight = float32(0.95)
-	composerFocusBorderAlphaDark  = float32(0.88)
-	composerFocusHaloSpread       = float32(2)
-	composerFocusHaloBlur         = float32(2)
-	composerFocusHaloAlphaLight   = float32(0.22)
-	composerFocusHaloAlphaDark    = float32(0.26)
-)
-
-// composerFocusBase returns the full-opacity focus hue so the composer card's
-// border and halo alphas stay calibrated whether t.Ring is opaque or translucent.
-func composerFocusBase(t *design.Tokens) ui.Color {
-	base := t.Ring
-	if base.A == 0 {
-		base = t.Primary
-	}
-	if base.A > 0 {
-		base.A = 255
-	}
-	return base
 }
 
 func composerCardBorder(t *design.Tokens, focused bool) ui.Color {
@@ -116,8 +101,8 @@ func menuSurface(c *ui.Context, e ui.Element) ui.Element {
 // coss accent hover/pressed fill, and the shared 34 DIP rhythm.
 func menuRow(c *ui.Context) ui.Element {
 	t := design.For(c)
-	row := ui.ButtonBase(c).FillWidth().MinHeight(menuRowHeight).Padding(design.Sp(1.5), design.Sp(2)).Gap(design.Sp(1.5)).
-		Radius(design.RadiusLG).FocusRing(false).Cursor(ui.CursorPointer).Justify(ui.Start).AlignItems(ui.Center)
+	row := ui.ButtonBase(c).FillWidth().MinHeight(menuRowHeight).Padding(design.Sp(1.5), design.Sp(2.5)).Gap(design.Sp(1.5)).
+		Radius(design.RadiusMD).FocusRing(false).Cursor(ui.CursorPointer).Justify(ui.Start).AlignItems(ui.Center)
 	tr := design.TransitionFor("button/button")
 	row.Transition(ui.ElementTransition{Duration: tr.Duration, Ease: design.EaseInOut, Colors: true})
 	if row.Pressed() || row.Hovered() {
@@ -173,8 +158,10 @@ func chip(c *ui.Context, open bool, textColor ui.Color) ui.Element {
 	trigger := ui.ButtonBase(c).Height(chipHeight).Radius(design.RadiusMD).Padding(0, design.Sp(1), 0, design.Sp(2)).
 		Gap(design.Sp(1)).AlignItems(ui.Center).MinWidth(0).MaxWidth(220).
 		TextColor(textColor).FocusRing(false).Cursor(ui.CursorPointer)
-	if trigger.Hovered() || trigger.Pressed() || open {
+	if trigger.Hovered() || trigger.Pressed() {
 		trigger.Background(t.Accent).TextColor(t.AccentForeground)
+	} else if open {
+		trigger.TextColor(t.Foreground)
 	}
 	return trigger
 }

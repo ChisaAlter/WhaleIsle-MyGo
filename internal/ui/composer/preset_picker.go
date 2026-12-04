@@ -46,12 +46,13 @@ type presetOptions struct {
 }
 
 type presetNavigation struct {
-	Active       int
-	HoveredIndex int
-	ScrollActive bool
-	Focused      bool
-	Rows         []*ui.Handle
-	Anchor       ui.Handle
+	Active          int
+	HoveredIndex    int
+	ScrollActive    bool
+	Focused         bool
+	HighlightActive bool
+	Rows            []*ui.Handle
+	Anchor          ui.Handle
 }
 
 // presetSelect renders one closed-chip picker: a 28px capsule showing the
@@ -110,10 +111,12 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 		nav.Focused = false
 		nav.HoveredIndex = -1
 		nav.ScrollActive = true
+		nav.HighlightActive = trigger.FocusVisible()
 	}
 	if !*open {
 		nav.Focused = false
 		nav.HoveredIndex = -1
+		nav.HighlightActive = false
 		return trigger
 	}
 	if len(nav.Rows) != len(options) {
@@ -133,16 +136,18 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 		nav.Active = 0
 	}
 	ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-		panel = menuSurface(c, panel.Padding(design.Sp(1)).Gap(0).MinWidth(144).MaxWidth(360).
+		panel = menuSurface(c, panel.Padding(design.Sp(1)).Gap(0).MinWidth(160).MaxWidth(360).
 			AttachTo(trigger, ui.AnchorBottomLeft, ui.AnchorTopLeft).Margin(design.Sp(1), 0, 0, 0))
 		if panel.Shortcut(0, ui.KeyDown) {
 			nav.Active = (nav.Active + 1) % len(options)
 			nav.ScrollActive = true
+			nav.HighlightActive = true
 			nav.Rows[nav.Active].RequestFocus(c)
 		}
 		if panel.Shortcut(0, ui.KeyUp) {
 			nav.Active = (nav.Active + len(options) - 1) % len(options)
 			nav.ScrollActive = true
+			nav.HighlightActive = true
 			nav.Rows[nav.Active].RequestFocus(c)
 		}
 		panel.Children(func() {
@@ -153,12 +158,13 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 					row := menuRow(c).Bind(nav.Rows[i])
 					if row.Hovered() {
 						hoveredRow = i
+						nav.HighlightActive = true
 						if nav.HoveredIndex != i {
 							nav.HoveredIndex = i
 							nav.Active = i
 						}
 					}
-					if i == nav.Active {
+					if i == nav.Active && nav.HighlightActive {
 						row = row.Background(t.Accent).TextColor(t.AccentForeground)
 						if nav.ScrollActive {
 							row.ScrollIntoView()
@@ -167,7 +173,7 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 					}
 					row.Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).MaxWidth(280).Gap(design.Sp(0.5)).Children(func() {
-							label := ui.Text(c, o.Label).MinWidth(0).SingleLine().FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight)
+							label := ui.Text(c, o.Label).MinWidth(0).SingleLine().FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight)
 							if opt.Text.A != 0 {
 								label.TextColor(opt.Text)
 							}
@@ -187,6 +193,9 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 					}
 				}
 				if hoveredRow < 0 {
+					if nav.HoveredIndex >= 0 {
+						nav.HighlightActive = false
+					}
 					nav.HoveredIndex = -1
 				}
 			}).FillWidth().MaxHeight(300)

@@ -410,7 +410,9 @@ func View(c *ui.Context, m Model) {
 		}
 		beamState := ui.Local(card, "composer-beam-timeline", func() beamTimeline { return beamTimeline{} })
 		card.Draw(func(p *ui.Painter, r ui.Rect) {
-			if chrome.BackdropActive() {
+			if t.Glass && t.IsDark() && !transparentActive {
+				p.Fill(r, cardFill, cardRadius)
+			} else if chrome.BackdropActive() {
 				chrome.DrawGlass(p, r, cardFill, chrome.MaterialPanel, cardRadius)
 			} else {
 				p.Fill(r, cardFill, cardRadius)
@@ -418,6 +420,13 @@ func View(c *ui.Context, m Model) {
 			paintComposerBeam(p, r, beam, beamState, showBeam, reducedMotion)
 		})
 		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if t.Glass && t.IsDark() && !focused {
+				px := composerCardBorderWidth(p)
+				inner := ui.Rect{X: r.X + px, Y: r.Y + px, W: r.W - 2*px, H: r.H - 2*px}
+				if inner.W > 0 && inner.H > 0 {
+					p.Stroke(inner, design.DarkGlassSurfaceRim, max(0, cardRadius-px), px)
+				}
+			}
 			p.Stroke(r, cardBorder, cardRadius, composerCardBorderWidth(p))
 		})
 		card.Children(func() {
@@ -558,7 +567,7 @@ func View(c *ui.Context, m Model) {
 					paintVoiceControls(c, m, chipHeight)
 					paintPlanModeControl(c, m, muted, chipHeight)
 					// InputBar .select: permission scope (not PromptMode queue/steer).
-					paintPermissionPicker(c, m, muted)
+					paintPermissionPicker(c, m, t.SecondaryForeground)
 				})
 				ui.Row(c).Label("Composer trailing controls").MaxWidthPercent(100).MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Margin(0, 0, 0, ui.Auto).Children(func() {
 					if m.ExtraActions != nil {
@@ -599,13 +608,17 @@ func View(c *ui.Context, m Model) {
 						}
 					}
 					if !primaryStops {
+						sendDisabled := composerSendDisabled(m)
 						send := coss.Button(c, "", coss.ButtonOptions{
 							Variant:  coss.ButtonDefault,
 							Size:     coss.ButtonIcon,
 							Icon:     coss.IconArrowUp,
 							Label:    i18n.T(i18n.KeyComposerSend),
-							Disabled: composerSendDisabled(m),
+							Disabled: sendDisabled,
 						}).Radius(design.RadiusFull).Tooltip(i18n.T(i18n.KeyComposerSend) + "  ·  " + i18n.T(i18n.KeyComposerShortcutEnter))
+						if sendDisabled {
+							send.DisabledOpacity(design.ComposerDisabledSendOpacity)
+						}
 						if send.Clicked() && (handleModelCommand(m) || m.Draft != nil && refuseCommandAttachments(m, *m.Draft)) {
 							// Local entry or attachment refusal consumes no prompt or attachment.
 						} else if send.Clicked() && m.OnSubmitGesture != nil {

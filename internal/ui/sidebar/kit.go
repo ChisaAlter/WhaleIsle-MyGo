@@ -60,7 +60,10 @@ func withSidebarTheme(c *ui.Context, m Model) func() {
 
 func sbSelectedBg(t *design.Tokens) ui.Color {
 	if t.Glass || chrome.BackdropActive() {
-		return chrome.Color(theme.ResolveWithSystem(theme.IDSystem, t.IsDark()).Active(t.IsDark()).Pressed)
+		if t.IsDark() {
+			return design.SidebarGlassSelectedDark
+		}
+		return design.SidebarGlassSelectedLight
 	}
 	if t.IsDark() {
 		return design.TW.White.Alpha(0.11)
@@ -70,7 +73,10 @@ func sbSelectedBg(t *design.Tokens) ui.Color {
 
 func sbHoverBg(t *design.Tokens) ui.Color {
 	if t.Glass || chrome.BackdropActive() {
-		return chrome.Color(theme.ResolveWithSystem(theme.IDSystem, t.IsDark()).Active(t.IsDark()).Hover)
+		if t.IsDark() {
+			return design.SidebarGlassHoverDark
+		}
+		return design.SidebarGlassHoverLight
 	}
 	if t.SidebarAccent.A > 0 {
 		return t.SidebarAccent

@@ -46,41 +46,6 @@ func Base(s Scheme) Palette {
 	return cossLight
 }
 
-// AccessibleRing returns an opaque 1px focus/selection stroke color derived
-// from accent that satisfies WCAG 2.1 SC 1.4.11 (>= 3:1 non-text contrast)
-// against both the scheme's solid canvas and typical frosted glass surfaces.
-// Accents that already meet the floor are returned unchanged.
-func AccessibleRing(s Scheme, accent ui.Color) ui.Color {
-	base := accent
-	if base.A == 0 {
-		base = Base(s).Ring
-	}
-	base.A = 255
-	bg := Base(s).Background
-	glassBg := ui.Color{R: 208, G: 220, B: 229, A: 255}
-	pole := ui.Color{A: 255} // black in light mode
-	if s == Dark {
-		glassBg = ui.Color{R: 32, G: 34, B: 40, A: 255}
-		pole = ui.Color{R: 255, G: 255, B: 255, A: 255}
-	}
-	ok := func(c ui.Color) bool {
-		return Contrast(c, bg) >= 3.6 && Contrast(c, glassBg) >= 3.1
-	}
-	if ok(base) {
-		return base
-	}
-	lo, hi := float32(0), float32(1)
-	for range 14 {
-		mid := (lo + hi) / 2
-		if ok(base.Mix(pole, mid)) {
-			hi = mid
-		} else {
-			lo = mid
-		}
-	}
-	return base.Mix(pole, hi)
-}
-
 // SwitchPalette holds track, thumb, and focus ring colors for toggle switches.
 type SwitchPalette struct {
 	OnTrack   ui.Color

@@ -5,7 +5,10 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/dsh"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 )
 
 func TestComposerCardNoOuterShadowAnd12pxMenuRadius(t *testing.T) {
@@ -103,5 +106,71 @@ func TestComposerSuppressBackdropBlurAndEditStatusGlassSurface(t *testing.T) {
 	}
 	if blurredEditSpan >= plainEditSpan/2 || plainEditSpan < 40 {
 		t.Fatalf("composer-edit-status did not apply unified glass blur surface: blurredSpan=%d plainSpan=%d", blurredEditSpan, plainEditSpan)
+	}
+}
+
+func TestPermissionMenuMouseOpenHasNoUnhoveredRowHighlight(t *testing.T) {
+	prevLocale := i18n.Locale()
+	t.Cleanup(func() {
+		i18n.SetLocale(prevLocale)
+		design.SetGlass(false, nil)
+	})
+	i18n.SetLocale(i18n.LocaleZH)
+	design.SetGlass(true, func(_ design.Scheme, p *design.Palette) {
+		p.Card = p.Card.Alpha(0.40)
+		p.Popover = p.Popover.Alpha(0.65)
+	})
+	d := NewDraftState("")
+	m := Model{
+		State: d,
+		Draft: &d.Text,
+		PermissionOptions: []session.PermissionOption{
+			{Value: "read-only", Label: "Read Only"},
+			{Value: "workspace-write", Label: "Workspace Write"},
+			{Value: session.PermissionFullAccess, Label: "Full access"},
+		},
+		OnPermissionChange: func(string) {},
+		Snapshot: session.ViewState{
+			SelectedID:              "s1",
+			SelectedPermission:      "Workspace Write",
+			SelectedPermissionValue: "workspace-write",
+			NativeContributions: dsh.NativeContributions{
+				Known:             true,
+				PermissionCommand: true,
+			},
+		},
+	}
+	var darkTokens design.Tokens
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(ui.DarkTheme())
+		darkTokens = *design.For(c)
+		ui.Column(c).Fill().Background(ui.RGB(18, 28, 38)).Padding(240, 24, 24, 24).Children(func() {
+			View(c, m)
+		})
+	}, 720, 420)
+	tt.Frame()
+	if got := composerCardFill(&darkTokens); float32(got.A)/255 < design.ComposerDarkGlassCardFloor-0.01 {
+		t.Fatalf("dark glass composerCardFill alpha = %.2f, want >= %.2f", float32(got.A)/255, design.ComposerDarkGlassCardFloor)
+	}
+	tt.Click("访问模式，当前：" + i18n.T(i18n.KeyComposerPermissionWorkspace))
+	tt.Frame()
+	rowRect, ok := tt.Find(i18n.T(i18n.KeyComposerPermissionWorkspace))
+	if !ok {
+		t.Fatal("selected permission menu row missing after click open")
+	}
+	unhoveredPx := tt.Image().RGBAAt(int(rowRect.X+rowRect.W-10), int(rowRect.Y+6))
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	nextRow, ok := tt.Find(i18n.T(i18n.KeyComposerPermissionFullAccess))
+	if !ok {
+		t.Fatal("full-access menu row missing")
+	}
+	keyHighlightedPx := tt.Image().RGBAAt(int(nextRow.X+nextRow.W-10), int(nextRow.Y+6))
+	diff := int(keyHighlightedPx.R) - int(unhoveredPx.R)
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff < 6 {
+		t.Fatalf("expected clean unhovered row on mouse open vs keyboard highlight (unhovered=%+v key=%+v)", unhoveredPx, keyHighlightedPx)
 	}
 }
