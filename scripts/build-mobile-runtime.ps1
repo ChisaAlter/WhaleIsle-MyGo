@@ -150,17 +150,20 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
     if ($null -eq $savedWorkLockToken) { Remove-Item Env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN = $savedWorkLockToken }
     $keepLockForActiveProcess = $false
     try {
-        if ($ownsWork) {
-            $active = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) })
-            if ($active.Count -gt 0) {
-                $keepLockForActiveProcess = $true
-                $regArgs = @($Helper, 'register-work-children', '--work', $Work, '--token', $workToken)
-                foreach ($proc in $active) {
-                    $regArgs += @('--pid', "$($proc.ProcessId)")
-                }
-                try { & $Node @regArgs } catch {}
-                Write-Warning "Owned mobile build tree still referenced by another process; retained (and lease held): $Work"
-            } else { & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix }
+        $active = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) })
+        if ($active.Count -gt 0) {
+            $keepLockForActiveProcess = $true
+            $regArgs = @($Helper, 'register-work-children', '--work', $Work, '--token', $workToken)
+            foreach ($proc in $active) {
+                $regArgs += @('--pid', "$($proc.ProcessId)")
+            }
+            & $Node @regArgs
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Failed to register active processes referencing ${Work}; retaining work lock ${workToken}"
+            }
+            Write-Warning "Mobile build tree still referenced by another process; retained (and lease held): $Work"
+        } elseif ($ownsWork) {
+            & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix
         }
     } finally {
         if ($workLockHeld -and -not $keepLockForActiveProcess) {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, withOSHandleLock, required, shellFiles} from './mobile-runtime.mjs';
+import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, registerWorkChildren, withOSHandleLock, required, shellFiles} from './mobile-runtime.mjs';
 
 test('one isolated staging fixture: complete inventory, repeat build, missing resources fail closed',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'mobile-staging-'));
@@ -1486,6 +1486,31 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       verify(stComRestore.dest);
       assert.equal(fs.existsSync(comRestorePrev), false);
 
+      // M3: Phase C interruption before backup cleanup removes backup cleanly on recovery even if dest manifest/build becomes damaged (because dest still carries candidate marker).
+      const phaseCTx2 = '11223344556677889900aabbccddeeff';
+      const stComCorruptAfterBackupRetain = makeStageFixture(path.join(tmp, 'phase-c-keep-marker-until-backup-gone'));
+      stage(stComCorruptAfterBackupRetain.work, stComCorruptAfterBackupRetain.harness, stComCorruptAfterBackupRetain.node, stComCorruptAfterBackupRetain.dest);
+      const corruptPrev = `${stComCorruptAfterBackupRetain.dest}.prev.99998.abcd`;
+      fs.renameSync(stComCorruptAfterBackupRetain.dest, corruptPrev);
+      put(path.join(stComCorruptAfterBackupRetain.dest, 'damaged.bin'), 'corrupt-dest');
+      const corruptDestReal = fs.realpathSync(stComCorruptAfterBackupRetain.dest);
+      put(path.join(stComCorruptAfterBackupRetain.dest, '.whaleisle-stage-candidate.json'), JSON.stringify({ owner: stageTxOwner, format: 1, txId: phaseCTx2, dest: corruptDestReal }));
+      fs.writeFileSync(`${stComCorruptAfterBackupRetain.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx2,
+        state: 'committed',
+        pid: 99998,
+        dest: corruptDestReal,
+        backup: corruptPrev,
+        candidate: '',
+      }));
+      put(path.join(stComCorruptAfterBackupRetain.work, shellFiles[0]), 'v3-recovered');
+      stage(stComCorruptAfterBackupRetain.work, stComCorruptAfterBackupRetain.harness, stComCorruptAfterBackupRetain.node, stComCorruptAfterBackupRetain.dest);
+      assert.equal(fs.readFileSync(path.join(stComCorruptAfterBackupRetain.dest, shellFiles[0]), 'utf8'), 'v3-recovered');
+      verify(stComCorruptAfterBackupRetain.dest);
+      assert.equal(fs.existsSync(corruptPrev), false);
+
       // M3: rollback-failed/rollback-restored when prior owned v1 is already in dest (no candidate marker) and no backup MUST preserve v1 instead of failing with unowned destination.
       const rbCandLeftover = `${stComRestore.dest}.staging.99997.leftover`;
       fs.mkdirSync(rbCandLeftover, { recursive: true });
@@ -1503,6 +1528,23 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       stage(stComRestore.work, stComRestore.harness, stComRestore.node, stComRestore.dest);
       verify(stComRestore.dest);
       assert.equal(fs.existsSync(rbCandLeftover), false);
+
+      // M3: rollback-restored where candidate dir was already emptied (marker deleted right before rmdirSync crash) MUST clean the empty sibling candidate dir cleanly.
+      const rbEmptyCand = `${stComRestore.dest}.staging.99999.empty`;
+      fs.mkdirSync(rbEmptyCand, { recursive: true });
+      fs.writeFileSync(`${stComRestore.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'rollback-restored',
+        pid: 99999,
+        dest: comRestoreDestReal,
+        backup: '',
+        candidate: rbEmptyCand,
+      }));
+      stage(stComRestore.work, stComRestore.harness, stComRestore.node, stComRestore.dest);
+      verify(stComRestore.dest);
+      assert.equal(fs.existsSync(rbEmptyCand), false);
 
       // (w) exec-work tracks live child PID and enforces dead-owner + live-child lease retention across platforms.
       const execAliveWork = path.join(tmp, 'exec-wrapper-kill-work');
@@ -1669,13 +1711,142 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       acquireWorkLock(regWork, 'reg-reclaim');
       releaseWorkLock(regWork, 'reg-reclaim');
 
-      // M4: build-mobile-runtime.ps1 wraps prepare/bundle/probe/stage in exec-work and skips unlock-work when retaining active tree.
+      // M4: releaseWorkLock refuses to unlock while any tracked child PID in lease/lock is still alive.
+      const releaseGuardWork = path.join(tmp, 'release-guard-alive-child');
+      fs.mkdirSync(releaseGuardWork, { recursive: true });
+      const releaseSleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+      try {
+        acquireWorkLock(releaseGuardWork, 'release-guard-tok');
+        registerWorkChildren(releaseGuardWork, 'release-guard-tok', [releaseSleeper.pid]);
+        assert.throws(() => releaseWorkLock(releaseGuardWork, 'release-guard-tok'), /tracked child PIDs still alive/i);
+      } finally {
+        try { releaseSleeper.kill(); } catch {}
+        try { await Promise.race([once(releaseSleeper, 'exit'), new Promise((r) => setTimeout(r, 3000))]); } catch {}
+        const gWait = Date.now() + 3000;
+        while (Date.now() < gWait) {
+          try { process.kill(releaseSleeper.pid, 0); await new Promise((r) => setTimeout(r, 25)); } catch { break; }
+        }
+      }
+      releaseWorkLock(releaseGuardWork, 'release-guard-tok');
+
+      // M4 (Windows Job Object): detached grandchildren whose argv does not mention work dir
+      // stay under the Windows lease until natural drain, get terminated on drain timeout,
+      // and die under KILL_ON_JOB_CLOSE if exec-work itself is hard-killed.
+      if (process.platform === 'win32') {
+        const isAlivePid = (p) => {
+          if (!Number.isInteger(p) || p <= 0) return false;
+          try { process.kill(p, 0); return true; } catch (e) { return Boolean(e && e.code === 'EPERM'); }
+        };
+        const waitDeadPid = async (p, timeoutMs = 5000) => {
+          const end = Date.now() + timeoutMs;
+          while (Date.now() < end) {
+            if (!isAlivePid(p)) return true;
+            await new Promise((r) => setTimeout(r, 25));
+          }
+          return !isAlivePid(p);
+        };
+
+        // 1) Detached grandchild with cwd=work and no work path in argv drains cleanly and holds lock while alive.
+        const winDrainWork = path.join(tmp, 'win-job-drain-work');
+        fs.mkdirSync(winDrainWork, { recursive: true });
+        const gcPidFile = path.join(tmp, 'win-gc-drain.pid');
+        const drainProc = spawn(process.execPath, [
+          execScriptPath, 'exec-work', '--work', winDrainWork, '--',
+          process.execPath, '-e',
+          `const {spawn}=require('node:child_process'),fs=require('node:fs');` +
+          `const gc=spawn(process.execPath,['-e','setTimeout(()=>process.exit(0),700)'],{cwd:${JSON.stringify(winDrainWork)},detached:true,stdio:'ignore'});` +
+          `fs.writeFileSync(${JSON.stringify(gcPidFile)},String(gc.pid));gc.unref();process.exit(0);`,
+        ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WHALEISLE_MOBILE_WORK_LEASE_DIR: testLeaseDir } });
+        let drainStderr = '';
+        drainProc.stderr.on('data', (d) => { drainStderr += d.toString('utf8'); });
+        const gcWaitEnd = Date.now() + 10000;
+        let drainGcPid = 0;
+        while (Date.now() < gcWaitEnd) {
+          if (fs.existsSync(gcPidFile)) {
+            drainGcPid = Number(fs.readFileSync(gcPidFile, 'utf8').trim());
+            if (Number.isInteger(drainGcPid) && drainGcPid > 0) break;
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        assert.ok(drainGcPid > 0, 'expected detached grandchild PID');
+        if (isAlivePid(drainGcPid)) {
+          assert.throws(() => acquireWorkLock(winDrainWork, 'hijack-during-gc-drain'), /Work directory lock already held|overlaps active build lease/i);
+        }
+        const [drainCode] = await once(drainProc, 'exit');
+        assert.equal(drainCode, 0, drainStderr);
+        assert.equal(isAlivePid(drainGcPid), false);
+        acquireWorkLock(winDrainWork, 'after-win-drain');
+        releaseWorkLock(winDrainWork, 'after-win-drain');
+
+        // 2) Detached long-lived grandchild exceeds WHALEISLE_MOBILE_DRAIN_TIMEOUT_MS and is terminated by Job Object.
+        const winTimeoutWork = path.join(tmp, 'win-job-timeout-work');
+        fs.mkdirSync(winTimeoutWork, { recursive: true });
+        const timeoutPidFile = path.join(tmp, 'win-gc-timeout.pid');
+        const timeoutRes = spawnSync(process.execPath, [
+          execScriptPath, 'exec-work', '--work', winTimeoutWork, '--',
+          process.execPath, '-e',
+          `const {spawn}=require('node:child_process'),fs=require('node:fs');` +
+          `const gc=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{cwd:${JSON.stringify(winTimeoutWork)},detached:true,stdio:'ignore'});` +
+          `fs.writeFileSync(${JSON.stringify(timeoutPidFile)},String(gc.pid));gc.unref();process.exit(0);`,
+        ], {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            WHALEISLE_MOBILE_WORK_LEASE_DIR: testLeaseDir,
+            WHALEISLE_MOBILE_DRAIN_TIMEOUT_MS: '250',
+          },
+        });
+        assert.notEqual(timeoutRes.status, 0);
+        assert.match(timeoutRes.stderr, /exceeded drain timeout/i);
+        const timeoutGcPid = Number(fs.readFileSync(timeoutPidFile, 'utf8').trim());
+        assert.ok(timeoutGcPid > 0);
+        try {
+          assert.equal(await waitDeadPid(timeoutGcPid, 5000), true);
+        } finally {
+          try { process.kill(timeoutGcPid, 'SIGKILL'); } catch {}
+        }
+
+        // 3) Hard-killing exec-work terminates the detached grandchild via KILL_ON_JOB_CLOSE.
+        const winKillWork = path.join(tmp, 'win-job-kill-work');
+        fs.mkdirSync(winKillWork, { recursive: true });
+        const killPidFile = path.join(tmp, 'win-gc-kill.pid');
+        const killProc = spawn(process.execPath, [
+          execScriptPath, 'exec-work', '--work', winKillWork, '--',
+          process.execPath, '-e',
+          `const {spawn}=require('node:child_process'),fs=require('node:fs');` +
+          `const gc=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{cwd:${JSON.stringify(winKillWork)},detached:true,stdio:'ignore'});` +
+          `fs.writeFileSync(${JSON.stringify(killPidFile)},String(gc.pid));gc.unref();setInterval(()=>{},1000);`,
+        ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WHALEISLE_MOBILE_WORK_LEASE_DIR: testLeaseDir } });
+        let killGcPid = 0;
+        const killWaitEnd = Date.now() + 10000;
+        while (Date.now() < killWaitEnd) {
+          if (fs.existsSync(killPidFile)) {
+            killGcPid = Number(fs.readFileSync(killPidFile, 'utf8').trim());
+            if (Number.isInteger(killGcPid) && killGcPid > 0) break;
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        assert.ok(killGcPid > 0, 'expected kill test detached grandchild PID');
+        try {
+          killProc.kill('SIGKILL');
+          await once(killProc, 'exit');
+          assert.equal(await waitDeadPid(killGcPid, 5000), true);
+        } finally {
+          try { killProc.kill('SIGKILL'); } catch {}
+          try { process.kill(killGcPid, 'SIGKILL'); } catch {}
+        }
+        acquireWorkLock(winKillWork, 'after-win-kill');
+        releaseWorkLock(winKillWork, 'after-win-kill');
+      }
+
+      // M4: build-mobile-runtime.ps1 wraps prepare/bundle/probe/stage in exec-work, scans external active procs for both owned/$WorkRoot, and skips unlock-work when retaining active tree.
       const psScript = fs.readFileSync(path.join(path.dirname(execScriptPath), 'build-mobile-runtime.ps1'), 'utf8');
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node @prepArgs/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper bundle \$Work/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node -e \$Probe \$Work/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper stage \$Work/);
       assert.match(psScript, /register-work-children/);
+      assert.match(psScript, /elseif \(\$ownsWork\)/);
       assert.match(psScript, /if \(\$workLockHeld -and -not \$keepLockForActiveProcess\)/);
     } finally {
       if (savedES === undefined) delete process.env.WHALEISLE_ELECTRON_SOURCE;

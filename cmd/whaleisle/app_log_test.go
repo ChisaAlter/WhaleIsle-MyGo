@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"log"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	launcherctl "whaleisle/internal/app/launcher"
+	"whaleisle/internal/paths"
+	"whaleisle/internal/startuptrace"
 )
 
 type failingLogWriter struct{ err error }
@@ -200,5 +203,137 @@ func TestStartUIDiagnosticsIsolatedRefusesProtectedAndEscapingLogsWithoutTruncat
 			t.Fatalf("expected startAppLog to refuse escaping profile/logs symlink")
 		}
 		_ = os.Remove(logsEscape)
+	}
+}
+
+func TestOrdinaryStartupIgnoresDiagnosticOutputErrors(t *testing.T) {
+	prevWriter := log.Writer()
+	prevFlags := log.Flags()
+	prevDiagFile := uiDiagLogFile
+	prevAppFile := appLogFile
+	prevRaiseFile := raiseTraceFile.file
+	prevPortable := paths.SetPortableDesktopRoot("")
+	t.Cleanup(func() {
+		paths.SetPortableDesktopRoot(prevPortable)
+		log.SetOutput(prevWriter)
+		log.SetFlags(prevFlags)
+		if uiDiagLogFile != nil && uiDiagLogFile != prevDiagFile {
+			_ = uiDiagLogFile.Close()
+		}
+		uiDiagLogFile = prevDiagFile
+		if appLogFile != nil && appLogFile != prevAppFile {
+			_ = appLogFile.Close()
+		}
+		appLogFile = prevAppFile
+		if raiseTraceFile.file != nil && raiseTraceFile.file != prevRaiseFile {
+			_ = raiseTraceFile.file.Close()
+		}
+		raiseTraceFile.file = prevRaiseFile
+	})
+
+	t.Setenv("WHALEISLE_ISOLATED", "")
+	t.Setenv("WHALEISLE_CPU_PROFILE", "")
+	t.Setenv("WHALEISLE_ALLOC_PROFILE", "")
+	t.Setenv("WHALEISLE_UI_SAMPLE", "")
+
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+
+	missingLog := filepath.Join(t.TempDir(), "missing-parent", "app.log")
+	t.Setenv("WHALEISLE_LOG_FILE", missingLog)
+	if err := startUIDiagnostics(); err != nil {
+		t.Fatalf("non-isolated startUIDiagnostics failed on missing parent: %v", err)
+	}
+	if log.Writer() != &logBuf {
+		t.Fatal("non-isolated startUIDiagnostics disturbed default logger after open failure")
+	}
+
+	missingTrace := filepath.Join(t.TempDir(), "missing-parent", "raise.log")
+	t.Setenv("MYGO_TRACE_FILE", missingTrace)
+	if err := startRaiseTrace(); err != nil {
+		t.Fatalf("non-isolated startRaiseTrace failed on missing parent: %v", err)
+	}
+	if log.Writer() != &logBuf {
+		t.Fatal("non-isolated startRaiseTrace disturbed default logger after open failure")
+	}
+}
+
+func TestStartupTraceIsolatedLauncherPolicyEndToEnd(t *testing.T) {
+	if mode := os.Getenv("WHALEISLE_TEST_STARTUP_TRACE_E2E"); mode != "" {
+		startuptrace.Mark("boot.test")
+		err := startuptrace.ArmOutput(&startuptrace.IsolatedOutputPolicy{
+			Validate:    launcherctl.ValidateIsolatedDiagnosticPath,
+			WriteAtomic: launcherctl.WriteIsolatedDiagnosticFileAtomic,
+		})
+		switch mode {
+		case "reject":
+			if err == nil {
+				os.Exit(2)
+			}
+			startuptrace.Finish("rejected")
+			return
+		case "allow":
+			if err != nil {
+				os.Exit(3)
+			}
+			startuptrace.Finish("ready")
+			return
+		default:
+			os.Exit(4)
+		}
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Protected repo subdir must be rejected and zero directories created.
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forbiddenDir := filepath.Join(repoRoot, "uncreated-startuptrace-dir-should-never-exist")
+	forbiddenPath := filepath.Join(forbiddenDir, "trace.json")
+	cmdReject := exec.Command(exe, "-test.run=^TestStartupTraceIsolatedLauncherPolicyEndToEnd$")
+	cmdReject.Env = append(os.Environ(),
+		"WHALEISLE_TEST_STARTUP_TRACE_E2E=reject",
+		"WHALEISLE_ISOLATED=1",
+		startuptrace.EnvPath+"="+forbiddenPath,
+	)
+	if out, err := cmdReject.CombinedOutput(); err != nil {
+		t.Fatalf("reject mode failed: %v\n%s", err, string(out))
+	}
+	if _, statErr := os.Stat(forbiddenDir); !os.IsNotExist(statErr) {
+		_ = os.RemoveAll(forbiddenDir)
+		t.Fatalf("rejected startup trace created directory inside repo: %s", forbiddenDir)
+	}
+
+	// 2) Clean temp subdir writes atomically via os.Root with no leftover temp files.
+	cleanDir := filepath.Join(t.TempDir(), "nested", "trace-out")
+	cleanPath := filepath.Join(cleanDir, "startup-trace.json")
+	cmdAllow := exec.Command(exe, "-test.run=^TestStartupTraceIsolatedLauncherPolicyEndToEnd$")
+	cmdAllow.Env = append(os.Environ(),
+		"WHALEISLE_TEST_STARTUP_TRACE_E2E=allow",
+		"WHALEISLE_ISOLATED=1",
+		startuptrace.EnvPath+"="+cleanPath,
+	)
+	if out, err := cmdAllow.CombinedOutput(); err != nil {
+		t.Fatalf("allow mode failed: %v\n%s", err, string(out))
+	}
+	raw, err := os.ReadFile(cleanPath)
+	if err != nil {
+		t.Fatalf("expected atomic trace file %q: %v", cleanPath, err)
+	}
+	var rep startuptrace.Report
+	if err := json.Unmarshal(raw, &rep); err != nil || !rep.Finished || rep.Reason != "ready" {
+		t.Fatalf("unexpected trace payload: %+v err=%v", rep, err)
+	}
+	entries, err := os.ReadDir(cleanDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "startup-trace.json" {
+		t.Fatalf("expected clean trace dir with single file, got %v", entries)
 	}
 }

@@ -2230,6 +2230,13 @@ func main() {
 		log.Println("isolated desktop:", err)
 		return
 	}
+	if err := startuptrace.ArmOutput(&startuptrace.IsolatedOutputPolicy{
+		Validate:    launcherctl.ValidateIsolatedDiagnosticPath,
+		WriteAtomic: launcherctl.WriteIsolatedDiagnosticFileAtomic,
+	}); err != nil {
+		log.Println("startup trace:", err)
+		return
+	}
 	// Diagnostics and log hooks only open/truncate files after isolated profile
 	// containment has been established.
 	if err := startUIDiagnostics(); err != nil {

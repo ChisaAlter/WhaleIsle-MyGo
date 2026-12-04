@@ -1,8 +1,11 @@
 package launcherctl
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,7 +18,7 @@ import (
 
 // IsolatedDesktopRun reports whether the process runs in isolated QA or portable mode.
 func IsolatedDesktopRun() bool {
-	return os.Getenv("WHALEISLE_ISOLATED") == "1" || PortableDesktopRoot() != ""
+	return paths.IsolatedDesktopRun()
 }
 
 // IsolatedDesktopHidden reports whether isolated QA mode keeps windows hidden.
@@ -370,8 +373,10 @@ func ValidateIsolatedTreeClean(root string) error {
 }
 
 var (
-	authoritativeUserConfigDirFn = osAuthoritativeUserConfigDir
-	authoritativeUserHomeDirFn   = osAuthoritativeUserHomeDir
+	authoritativeUserConfigDirFn   = osAuthoritativeUserConfigDir
+	authoritativeUserHomeDirFn     = osAuthoritativeUserHomeDir
+	afterIsolatedRootOpenedHook    func()
+	afterIsolatedRootValidatedHook func()
 )
 
 // ValidateIsolatedUserDataDir rejects empty, relative, installed-data-overlapping,
@@ -478,6 +483,46 @@ func ValidateIsolatedOwnedPath(target, userConfigBase string) (string, error) {
 	return canonicalTarget, nil
 }
 
+func validateAnchorInfoNotProtected(anchorInfo os.FileInfo, label string, allowHomeAncestor bool) error {
+	if anchorInfo == nil {
+		return nil
+	}
+	sysBase, sysErr := authoritativeUserConfigDirFn()
+	if sysErr != nil {
+		return fmt.Errorf("resolve authoritative user config directory: %w", sysErr)
+	}
+	if strings.TrimSpace(sysBase) == "" {
+		return fmt.Errorf("resolve authoritative user config directory: empty path")
+	}
+	sysHome, homeErr := authoritativeUserHomeDirFn()
+	if homeErr != nil {
+		return fmt.Errorf("resolve authoritative user home directory: %w", homeErr)
+	}
+	if strings.TrimSpace(sysHome) == "" {
+		return fmt.Errorf("resolve authoritative user home directory: empty path")
+	}
+	rawProtected := []string{sysBase, paths.DefaultUserDataDirUnder(sysBase)}
+	if !allowHomeAncestor {
+		rawProtected = append(rawProtected, sysHome)
+	}
+	sysRecorded, recErr := paths.RecordedDataDirsUnder(sysBase)
+	if recErr != nil {
+		return fmt.Errorf("read authoritative data location record: %w", recErr)
+	}
+	rawProtected = append(rawProtected, sysRecorded...)
+	rawProtected = append(rawProtected, protectedRepoAndUpstreamRoots()...)
+	for _, rawDir := range rawProtected {
+		protDir, resolveErr := ResolveCanonicalPath(rawDir)
+		if resolveErr != nil {
+			protDir = filepath.Clean(rawDir)
+		}
+		if pSt, err := os.Stat(protDir); err == nil && os.SameFile(pSt, anchorInfo) {
+			return fmt.Errorf("isolated path %q aliases protected directory %q", label, protDir)
+		}
+	}
+	return nil
+}
+
 func validateCanonicalTargetNotProtected(canonicalTarget string) error {
 	var rawProtected []string
 	sysBase, sysErr := authoritativeUserConfigDirFn()
@@ -559,145 +604,380 @@ func validateCleanRelPath(relPath string) (string, error) {
 	return cleanRel, nil
 }
 
-func openVerifiedRootHandle(dir string, create bool) (*os.Root, error) {
-	lSt, lErr := os.Lstat(dir)
+func findDeepestCleanAnchor(absPath string) (string, []string, error) {
+	cur := filepath.Clean(absPath)
+	var reversed []string
+	for {
+		lSt, lErr := os.Lstat(cur)
+		if lErr == nil {
+			if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 && lSt.IsDir() {
+				tail := make([]string, len(reversed))
+				for i := range reversed {
+					tail[i] = reversed[len(reversed)-1-i]
+				}
+				return cur, tail, nil
+			}
+			// Skip symlinks/junctions or regular files and anchor at a clean ancestor
+			// so walkVerifiedSubdirs / verifyNoSymlinksAlongExisting rejects the traversal.
+		} else if !os.IsNotExist(lErr) {
+			return "", nil, lErr
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", nil, fmt.Errorf("no clean non-symlink anchor directory found for %q", absPath)
+		}
+		reversed = append(reversed, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func openAndBindAnchorRoot(anchorDir string) (*os.Root, os.FileInfo, string, error) {
+	root, err := os.OpenRoot(anchorDir)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	rootInfo, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, nil, "", err
+	}
+	if afterIsolatedRootOpenedHook != nil {
+		afterIsolatedRootOpenedHook()
+	}
+	lSt, lErr := os.Lstat(anchorDir)
+	if lErr != nil {
+		_ = root.Close()
+		return nil, nil, "", fmt.Errorf("re-lstat isolated anchor %q: %w", anchorDir, lErr)
+	}
+	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() || !os.SameFile(lSt, rootInfo) {
+		_ = root.Close()
+		return nil, nil, "", fmt.Errorf("isolated anchor %q changed identity while opening", anchorDir)
+	}
+	canonAnchor, rErr := ResolveCanonicalPath(anchorDir)
+	if rErr != nil {
+		_ = root.Close()
+		return nil, nil, "", fmt.Errorf("resolve isolated anchor %q: %w", anchorDir, rErr)
+	}
+	clSt, clErr := os.Lstat(canonAnchor)
+	if clErr != nil {
+		_ = root.Close()
+		return nil, nil, "", fmt.Errorf("lstat canonical anchor %q: %w", canonAnchor, clErr)
+	}
+	if clSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !clSt.IsDir() {
+		_ = root.Close()
+		return nil, nil, "", fmt.Errorf("canonical anchor %q must be a non-symlink directory", canonAnchor)
+	}
+	if !os.SameFile(clSt, rootInfo) {
+		_ = root.Close()
+		return nil, nil, "", fmt.Errorf("isolated anchor %q diverged from canonical directory %q", anchorDir, canonAnchor)
+	}
+	return root, rootInfo, canonAnchor, nil
+}
+
+func stepIntoVerifiedSubdir(curRoot *os.Root, seg string, create bool, dirPerm os.FileMode) (*os.Root, error) {
+	lSt, lErr := curRoot.Lstat(seg)
 	if lErr != nil {
 		if !os.IsNotExist(lErr) || !create {
 			return nil, lErr
 		}
-		if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+		if mkErr := curRoot.Mkdir(seg, dirPerm); mkErr != nil && !os.IsExist(mkErr) {
 			return nil, mkErr
 		}
-		lSt, lErr = os.Lstat(dir)
+		lSt, lErr = curRoot.Lstat(seg)
 		if lErr != nil {
 			return nil, lErr
 		}
 	}
 	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() {
-		return nil, fmt.Errorf("isolated root %q must be a non-symlink directory", dir)
+		return nil, fmt.Errorf("isolated path segment %q must be a non-symlink directory", seg)
 	}
-	root, err := os.OpenRoot(dir)
+	nextRoot, err := curRoot.OpenRoot(seg)
 	if err != nil {
 		return nil, err
 	}
-	rSt, rErr := root.Stat(".")
-	if rErr != nil || !os.SameFile(lSt, rSt) {
-		_ = root.Close()
-		if rErr != nil {
-			return nil, rErr
+	nextInfo, statErr := nextRoot.Stat(".")
+	if statErr != nil || !os.SameFile(lSt, nextInfo) {
+		_ = nextRoot.Close()
+		if statErr != nil {
+			return nil, statErr
 		}
-		return nil, fmt.Errorf("isolated root %q changed identity while opening", dir)
+		return nil, fmt.Errorf("isolated path segment %q changed identity while opening", seg)
 	}
-	return root, nil
+	return nextRoot, nil
+}
+
+func walkVerifiedSubdirs(startRoot *os.Root, segs []string, create bool, dirPerm os.FileMode) (*os.Root, error) {
+	cur := startRoot
+	for _, seg := range segs {
+		next, err := stepIntoVerifiedSubdir(cur, seg, create, dirPerm)
+		if err != nil {
+			_ = cur.Close()
+			return nil, err
+		}
+		_ = cur.Close()
+		cur = next
+	}
+	return cur, nil
+}
+
+func verifyNoSymlinksAlongExisting(anchorRoot *os.Root, dirParts []string, leafName string) error {
+	cur := anchorRoot
+	defer func() {
+		if cur != nil {
+			_ = cur.Close()
+		}
+	}()
+	for _, seg := range dirParts {
+		lSt, lErr := cur.Lstat(seg)
+		if lErr != nil {
+			if os.IsNotExist(lErr) {
+				return nil
+			}
+			return lErr
+		}
+		if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() {
+			return fmt.Errorf("isolated path segment %q cannot be a symlink or non-directory", seg)
+		}
+		next, err := cur.OpenRoot(seg)
+		if err != nil {
+			return err
+		}
+		nextInfo, statErr := next.Stat(".")
+		if statErr != nil || !os.SameFile(lSt, nextInfo) {
+			_ = next.Close()
+			if statErr != nil {
+				return statErr
+			}
+			return fmt.Errorf("isolated path segment %q changed identity while inspecting", seg)
+		}
+		_ = cur.Close()
+		cur = next
+	}
+	if lSt, lErr := cur.Lstat(leafName); lErr == nil {
+		if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || lSt.IsDir() {
+			return fmt.Errorf("isolated diagnostic target %q cannot be a symlink or directory", leafName)
+		}
+	} else if !os.IsNotExist(lErr) {
+		return lErr
+	}
+	return nil
+}
+
+func ensureLeafRegularWritable(leafRoot *os.Root, leafName string) error {
+	lSt, lErr := leafRoot.Lstat(leafName)
+	if lErr != nil {
+		if os.IsNotExist(lErr) {
+			return nil
+		}
+		return lErr
+	}
+	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || lSt.IsDir() {
+		return fmt.Errorf("isolated target %q cannot be a symlink or directory", leafName)
+	}
+	return nil
 }
 
 // OpenIsolatedFileWithinRoot validates rootDir as an isolated owned directory and opens
-// relPath inside a kernel-confined os.Root directory handle without symlink/junction escape.
+// relPath inside a kernel-confined os.Root directory handle bound directly to the validated anchor.
 func OpenIsolatedFileWithinRoot(rootDir, relPath string, flag int, perm os.FileMode) (*os.File, string, error) {
 	cleanRel, err := validateCleanRelPath(relPath)
 	if err != nil {
 		return nil, "", err
 	}
-	canonicalRoot, err := ValidateIsolatedOwnedPath(rootDir, "")
+	trimmedRoot := strings.TrimSpace(rootDir)
+	if trimmedRoot == "" || !filepath.IsAbs(trimmedRoot) {
+		return nil, "", fmt.Errorf("WHALEISLE_ISOLATED requires an absolute %s directory", paths.EnvUserData)
+	}
+	absRoot := filepath.Clean(trimmedRoot)
+	if filepath.Dir(absRoot) == absRoot {
+		return nil, "", fmt.Errorf("isolated path cannot be a filesystem root: %q", absRoot)
+	}
+	anchorDir, rootTailParts, err := findDeepestCleanAnchor(absRoot)
 	if err != nil {
 		return nil, "", err
 	}
-	root, err := openVerifiedRootHandle(canonicalRoot, flag&os.O_CREATE != 0)
+	anchorRoot, anchorInfo, canonAnchor, err := openAndBindAnchorRoot(anchorDir)
 	if err != nil {
 		return nil, "", err
 	}
-	defer root.Close()
-	if relDir := filepath.Dir(cleanRel); relDir != "." && relDir != "" && flag&os.O_CREATE != 0 {
-		if err := root.MkdirAll(relDir, 0o755); err != nil {
-			return nil, "", err
-		}
+	rootElems := make([]string, 0, 1+len(rootTailParts))
+	rootElems = append(rootElems, canonAnchor)
+	rootElems = append(rootElems, rootTailParts...)
+	canonRoot := filepath.Clean(filepath.Join(rootElems...))
+	if _, err := ValidateIsolatedOwnedPath(canonRoot, ""); err != nil {
+		_ = anchorRoot.Close()
+		return nil, "", err
 	}
-	f, err := root.OpenFile(cleanRel, flag, perm)
+	if err := validateAnchorInfoNotProtected(anchorInfo, canonRoot, len(rootTailParts) > 0); err != nil {
+		_ = anchorRoot.Close()
+		return nil, "", err
+	}
+	if afterIsolatedRootValidatedHook != nil {
+		afterIsolatedRootValidatedHook()
+	}
+	create := flag&os.O_CREATE != 0
+	profileRoot, err := walkVerifiedSubdirs(anchorRoot, rootTailParts, create, 0o700)
 	if err != nil {
 		return nil, "", err
 	}
-	return f, filepath.Join(canonicalRoot, cleanRel), nil
+	var relDirParts []string
+	if relDir := filepath.Dir(cleanRel); relDir != "." && relDir != "" {
+		relDirParts = splitPathSegments(relDir)
+	}
+	leafRoot, err := walkVerifiedSubdirs(profileRoot, relDirParts, create, 0o755)
+	if err != nil {
+		return nil, "", err
+	}
+	defer leafRoot.Close()
+	leafName := filepath.Base(cleanRel)
+	if err := ensureLeafRegularWritable(leafRoot, leafName); err != nil {
+		return nil, "", err
+	}
+	f, err := leafRoot.OpenFile(leafName, flag, perm)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, filepath.Join(canonRoot, cleanRel), nil
 }
 
-func prepareIsolatedDiagnosticAnchor(targetPath string) (anchorDir, cleanRel, canonicalTarget string, err error) {
+func prepareAndValidateDiagnosticAnchor(targetPath string) (*os.Root, os.FileInfo, []string, string, string, error) {
 	trimmed := strings.TrimSpace(targetPath)
 	if trimmed == "" || !filepath.IsAbs(trimmed) {
-		return "", "", "", fmt.Errorf("isolated diagnostic target must be non-empty and absolute: %q", targetPath)
+		return nil, nil, nil, "", "", fmt.Errorf("isolated diagnostic target must be non-empty and absolute: %q", targetPath)
 	}
 	absTarget := filepath.Clean(trimmed)
 	if filepath.Dir(absTarget) == absTarget {
-		return "", "", "", fmt.Errorf("isolated diagnostic target cannot be a filesystem root: %q", absTarget)
+		return nil, nil, nil, "", "", fmt.Errorf("isolated diagnostic target cannot be a filesystem root: %q", absTarget)
 	}
-	if st, lerr := os.Lstat(absTarget); lerr == nil {
-		if st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || st.IsDir() {
-			return "", "", "", fmt.Errorf("isolated diagnostic target %q cannot be a symlink or directory", absTarget)
-		}
-	} else if !os.IsNotExist(lerr) {
-		return "", "", "", lerr
-	}
-	canonicalTarget, err = ResolveCanonicalPath(absTarget)
+	leafName := filepath.Base(absTarget)
+	anchorDir, dirTailParts, err := findDeepestCleanAnchor(filepath.Dir(absTarget))
 	if err != nil {
-		return "", "", "", fmt.Errorf("resolve diagnostic path %q: %w", absTarget, err)
+		return nil, nil, nil, "", "", err
 	}
+	anchorRoot, anchorInfo, canonAnchor, err := openAndBindAnchorRoot(anchorDir)
+	if err != nil {
+		return nil, nil, nil, "", "", err
+	}
+	elems := make([]string, 0, 2+len(dirTailParts))
+	elems = append(elems, canonAnchor)
+	elems = append(elems, dirTailParts...)
+	elems = append(elems, leafName)
+	canonicalTarget := filepath.Clean(filepath.Join(elems...))
 	if err := validateCanonicalTargetNotProtected(canonicalTarget); err != nil {
-		return "", "", "", err
+		_ = anchorRoot.Close()
+		return nil, nil, nil, "", "", err
 	}
-	cur := filepath.Dir(absTarget)
-	for {
-		st, lerr := os.Lstat(cur)
-		if lerr == nil && st.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 && st.IsDir() {
-			anchorDir = cur
-			break
-		}
-		if lerr != nil && !os.IsNotExist(lerr) {
-			return "", "", "", lerr
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", "", "", fmt.Errorf("no clean directory anchor found for %q", absTarget)
-		}
-		cur = parent
+	if err := validateAnchorInfoNotProtected(anchorInfo, canonicalTarget, len(dirTailParts) > 0); err != nil {
+		_ = anchorRoot.Close()
+		return nil, nil, nil, "", "", err
 	}
-	rel, rerr := filepath.Rel(anchorDir, absTarget)
-	if rerr != nil {
-		return "", "", "", rerr
+	return anchorRoot, anchorInfo, dirTailParts, leafName, canonicalTarget, nil
+}
+
+func openValidatedDiagnosticLeafDir(targetPath string, createDirs bool) (*os.Root, string, string, error) {
+	anchorRoot, _, dirTailParts, leafName, canonicalTarget, err := prepareAndValidateDiagnosticAnchor(targetPath)
+	if err != nil {
+		return nil, "", "", err
 	}
-	cleanRel, verr := validateCleanRelPath(rel)
-	if verr != nil {
-		return "", "", "", verr
+	if afterIsolatedRootValidatedHook != nil {
+		afterIsolatedRootValidatedHook()
 	}
-	return anchorDir, cleanRel, canonicalTarget, nil
+	leafRoot, err := walkVerifiedSubdirs(anchorRoot, dirTailParts, createDirs, 0o755)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if err := ensureLeafRegularWritable(leafRoot, leafName); err != nil {
+		_ = leafRoot.Close()
+		return nil, "", "", err
+	}
+	return leafRoot, leafName, canonicalTarget, nil
 }
 
 // ValidateIsolatedDiagnosticPath verifies targetPath for isolated diagnostic output
-// without touching or opening the destination path.
+// without touching or creating directories at the destination path.
 func ValidateIsolatedDiagnosticPath(targetPath string) (string, error) {
-	_, _, canonicalTarget, err := prepareIsolatedDiagnosticAnchor(targetPath)
-	return canonicalTarget, err
+	anchorRoot, _, dirTailParts, leafName, canonicalTarget, err := prepareAndValidateDiagnosticAnchor(targetPath)
+	if err != nil {
+		return "", err
+	}
+	if err := verifyNoSymlinksAlongExisting(anchorRoot, dirTailParts, leafName); err != nil {
+		return "", err
+	}
+	return canonicalTarget, nil
 }
 
 // OpenIsolatedDiagnosticFile validates targetPath against protected trees and opens it
-// through a kernel-confined os.Root handle anchored at the deepest clean ancestor directory.
+// through a kernel-confined os.Root handle bound directly to the validated ancestor directory.
 func OpenIsolatedDiagnosticFile(targetPath string, flag int, perm os.FileMode) (*os.File, string, error) {
-	anchorDir, cleanRel, canonicalTarget, err := prepareIsolatedDiagnosticAnchor(targetPath)
+	leafRoot, leafName, canonicalTarget, err := openValidatedDiagnosticLeafDir(targetPath, flag&os.O_CREATE != 0)
 	if err != nil {
 		return nil, "", err
 	}
-	root, err := openVerifiedRootHandle(anchorDir, false)
-	if err != nil {
-		return nil, "", err
-	}
-	defer root.Close()
-	if relDir := filepath.Dir(cleanRel); relDir != "." && relDir != "" && flag&os.O_CREATE != 0 {
-		if err := root.MkdirAll(relDir, 0o755); err != nil {
-			return nil, "", err
-		}
-	}
-	f, err := root.OpenFile(cleanRel, flag, perm)
+	defer leafRoot.Close()
+	f, err := leafRoot.OpenFile(leafName, flag, perm)
 	if err != nil {
 		return nil, "", err
 	}
 	return f, canonicalTarget, nil
+}
+
+// WriteIsolatedDiagnosticFileAtomic writes data to targetPath strictly inside a validated
+// kernel-confined os.Root handle using a temp file rename (with confined direct-write fallback).
+func WriteIsolatedDiagnosticFileAtomic(targetPath string, data []byte, perm os.FileMode) error {
+	leafRoot, leafName, _, err := openValidatedDiagnosticLeafDir(targetPath, true)
+	if err != nil {
+		return err
+	}
+	defer leafRoot.Close()
+
+	var suffix [8]byte
+	if _, rErr := rand.Read(suffix[:]); rErr != nil {
+		return rErr
+	}
+	tmpName := fmt.Sprintf(".%s.%d.%s.tmp", leafName, os.Getpid(), hex.EncodeToString(suffix[:]))
+	f, err := leafRoot.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	removeTmp := true
+	defer func() {
+		if removeTmp {
+			_ = leafRoot.Remove(tmpName)
+		}
+	}()
+	n, writeErr := f.Write(data)
+	if writeErr == nil && n != len(data) {
+		writeErr = io.ErrShortWrite
+	}
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if renameErr := leafRoot.Rename(tmpName, leafName); renameErr == nil {
+		removeTmp = false
+		return nil
+	}
+	// If Windows prevents replacing an actively-read trace file via rename, re-verify the
+	// leaf inside the same confined handle and fall back to confined overwrite.
+	if err := ensureLeafRegularWritable(leafRoot, leafName); err != nil {
+		return err
+	}
+	df, openErr := leafRoot.OpenFile(leafName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if openErr != nil {
+		return openErr
+	}
+	dn, dwErr := df.Write(data)
+	if dwErr == nil && dn != len(data) {
+		dwErr = io.ErrShortWrite
+	}
+	dcErr := df.Close()
+	if dwErr != nil {
+		return dwErr
+	}
+	return dcErr
 }
 
 // ResolveCanonicalPath evaluates symlinks and NTFS junctions across existing

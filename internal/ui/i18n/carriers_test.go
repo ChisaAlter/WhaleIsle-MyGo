@@ -555,9 +555,11 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 	}
 	for _, oa := range [][2]string{
 		{"windows", "amd64"},
+		{"windows", "arm64"},
 		{"darwin", "amd64"},
 		{"darwin", "arm64"},
 		{"linux", "amd64"},
+		{"linux", "arm64"},
 	} {
 		addOA(oa[0], oa[1])
 	}
@@ -2113,4 +2115,49 @@ func getLinuxNegAndModel() safeNegAndModel { return safeNegAndModel{} }
 	assertExactHits(t, negAndHits, []string{
 		"use_linux.go:7 assigns raw error to unresolved type .Note in welcome-importing package",
 	}, []string{"safe_non_android.go"})
+
+	// M6: supported windows/arm64 and linux/arm64 pairs must remain covered even with !os || !arm64 helpers.
+	for _, tc := range []struct {
+		name      string
+		helperTag string
+	}{
+		{"linux-arm64", "//go:build !linux || !arm64"},
+		{"windows-arm64", "//go:build !windows || !arm64"},
+	} {
+		pkg := map[string][]byte{
+			"common.go": []byte(`package main
+import "whaleisle/internal/ui/welcome"
+type armModel struct{ Note string }
+func useArm(err error) {
+	m := getArmModel()
+	m.Note = err.Error()
+}
+`),
+			"helper.go": []byte(tc.helperTag + `
+package main
+func getArmModel() armModel { return armModel{} }
+`),
+		}
+		subs, err := partitionPackageByBuildConfig(pkg)
+		if err != nil {
+			t.Fatalf("%s partition: %v", tc.name, err)
+		}
+		var hits []string
+		seen := map[string]bool{}
+		for _, sub := range subs {
+			subHits, err := scanPackageASTPaintedCarriers(sub)
+			if err != nil {
+				t.Fatalf("%s scan: %v", tc.name, err)
+			}
+			for _, h := range subHits {
+				if !seen[h] {
+					seen[h] = true
+					hits = append(hits, h)
+				}
+			}
+		}
+		assertExactHits(t, hits, []string{
+			"common.go:6 assigns raw error to unresolved type .Note in welcome-importing package",
+		}, []string{"helper.go"})
+	}
 }

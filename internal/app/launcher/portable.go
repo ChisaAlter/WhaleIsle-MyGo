@@ -6,32 +6,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 )
 
-var (
-	portableRootMu sync.RWMutex
-	portableRoot   string
-)
-
 // PortableDesktopRoot returns the verified adjacent portable bundle root, if active.
 func PortableDesktopRoot() string {
-	portableRootMu.RLock()
-	defer portableRootMu.RUnlock()
-	return portableRoot
+	return paths.PortableDesktopRoot()
 }
 
 // SetPortableDesktopRoot swaps the stored portable root (primarily for tests) and returns the previous value.
 func SetPortableDesktopRoot(root string) string {
-	portableRootMu.Lock()
-	prev := portableRoot
-	portableRoot = root
-	portableRootMu.Unlock()
-	return prev
+	return paths.SetPortableDesktopRoot(root)
 }
 
 // PortableDesktopManifest defines the fixed contract inside portable-package.json.

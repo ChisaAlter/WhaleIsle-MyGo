@@ -27,7 +27,7 @@ var (
 	reArchivedGitRef         = regexp.MustCompile(`^([0-9a-f]{7,40}):(.+)$`)
 	reTrailingLineRange      = regexp.MustCompile(`:\d+(?:-\d+)?$`)
 	reDocsArtifactRef        = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?docs/[A-Za-z0-9._/-]+\.(?:md|json)(?::\d+(?:-\d+)?)?`)
-	reArchivedGitRefAnywhere = regexp.MustCompile(`\b[0-9a-f]{7,40}:(?:(?:docs|tools|internal|scripts|vendor)/[A-Za-z0-9._/-]+|[A-Za-z0-9][A-Za-z0-9._-]*\.(?:md|json|txt|go|mjs|cjs|js|ps1|py|yml|yaml))(?::\d+(?:-\d+)?)?`)
+	reArchivedGitRefAnywhere = regexp.MustCompile(`\b[0-9a-f]{7,40}:(?:[A-Za-z0-9._-][A-Za-z0-9._/-]*[A-Za-z0-9_-]|[A-Za-z0-9_-])(?::\d+(?:-\d+)?)?`)
 	reParityDocRef           = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?(?:(?:docs|tools|internal)/[A-Za-z0-9._/-]+\.md|(?:ACTIONS|AUDIT-CONTRACT|RUNTIME-ACCEPTANCE|IMPLEMENTATION|COMPATIBILITY|NATIVE-ACTIONS|YOUTUBE-MEDIA)\.md)(?::\d+(?:-\d+)?)?`)
 )
 
@@ -233,6 +233,36 @@ func isParityRefSubpathPrefix(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '.' || b == '_' || b == '-'
 }
 
+func isASCIIAlphaNumOrDash(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
+func hasParityRefContinuation(s string, endIdx int) bool {
+	if endIdx < 0 || endIdx >= len(s) {
+		return false
+	}
+	b := s[endIdx]
+	if isASCIIAlphaNumOrDash(b) || b == '/' {
+		return true
+	}
+	if b == '.' && endIdx+1 < len(s) {
+		return isASCIIAlphaNumOrDash(s[endIdx+1])
+	}
+	return false
+}
+
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func checkParityJSONRefs(repoRoot, realRoot string) []string {
 	var hits []string
 	gitChecker := newGitRefChecker(repoRoot)
@@ -358,7 +388,18 @@ func checkParityJSONRefs(repoRoot, realRoot string) []string {
 				}
 			case string:
 				seenInStr := map[string]bool{}
-				for _, m := range reArchivedGitRefAnywhere.FindAllString(node, -1) {
+				var archSpans [][2]int
+				for _, loc := range reArchivedGitRefAnywhere.FindAllStringIndex(node, -1) {
+					m := node[loc[0]:loc[1]]
+					sub := reArchivedGitRef.FindStringSubmatch(m)
+					if len(sub) != 3 {
+						continue
+					}
+					targetOnly := reTrailingLineRange.ReplaceAllString(strings.TrimSpace(sub[2]), "")
+					if isDigitsOnly(targetOnly) {
+						continue
+					}
+					archSpans = append(archSpans, [2]int{loc[0], loc[1]})
 					if seenInStr[m] {
 						continue
 					}
@@ -366,6 +407,16 @@ func checkParityJSONRefs(repoRoot, realRoot string) []string {
 					recordRef(rel, fieldPath, m)
 				}
 				for _, loc := range reParityDocRef.FindAllStringIndex(node, -1) {
+					overlapsArch := false
+					for _, sp := range archSpans {
+						if loc[0] < sp[1] && loc[1] > sp[0] {
+							overlapsArch = true
+							break
+						}
+					}
+					if overlapsArch || hasParityRefContinuation(node, loc[1]) {
+						continue
+					}
 					ref := node[loc[0]:loc[1]]
 					if !reArchivedGitRef.MatchString(ref) && loc[0] > 0 && isParityRefSubpathPrefix(node[loc[0]-1]) {
 						continue
@@ -677,6 +728,15 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		if err := os.WriteFile(roundDoc, []byte("# round 133\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		for name, body := range map[string]string{
+			"go.mod":     "module example.com/test\n\ngo 1.24\n",
+			".gitignore": "*.tmp\n",
+			"README.md":  "# Test\n",
+		} {
+			if err := os.WriteFile(filepath.Join(tmp, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if out, err := exec.Command("git", "-C", tmp, "init").CombinedOutput(); err != nil {
 			t.Fatalf("git init failed: %v\n%s", err, string(out))
 		}
@@ -695,11 +755,11 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		okJSON := fmt.Sprintf(`{"tree":"%s:docs/review-20261022","file":"%s:docs/review-20261022/round133.md"}`, sha, sha)
+		okJSON := fmt.Sprintf(`{"tree":"%s:docs/review-20261022","file":"%s:docs/review-20261022/round133.md","gomod":"%s:go.mod","ignore":"%s:.gitignore","readme":"%s:README.md","port":"%s:8080"}`, sha, sha, sha, sha, sha, sha)
 		if err := os.WriteFile(filepath.Join(parityDir, "ok.json"), []byte(okJSON), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		badJSON := fmt.Sprintf(`{"badTree":"%s:docs/review-20261022/round127-157","badCommit":"deadbeef:docs/status.md","badRootFile":"%s:MISSING-ROOT.md","missingActions":"see ACTIONS.md","missingDeleted":"see docs/deleted.md"}`, sha, sha)
+		badJSON := fmt.Sprintf(`{"badTree":"%s:docs/review-20261022/round127-157","badCommit":"deadbeef:docs/status.md","badRootFile":"%s:MISSING-ROOT.md","badBackup":"%s:README.md.backup","badGoMod":"%s:go.mod.backup","badDot":"%s:.missing-dotfile","missingActions":"see ACTIONS.md","missingDeleted":"see docs/deleted.md"}`, sha, sha, sha, sha, sha)
 		if err := os.WriteFile(filepath.Join(parityDir, "other.json"), []byte(badJSON), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -708,10 +768,10 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hits) != 5 {
-			t.Fatalf("got %v, want 5 broken ref hits in other.json", hits)
+		if len(hits) != 8 {
+			t.Fatalf("got %v, want 8 broken ref hits in other.json", hits)
 		}
-		for _, sub := range []string{"round127-157", "deadbeef:docs/status.md", "MISSING-ROOT.md", "ACTIONS.md", "docs/deleted.md"} {
+		for _, sub := range []string{"round127-157", "deadbeef:docs/status.md", "MISSING-ROOT.md", "README.md.backup", "go.mod.backup", ".missing-dotfile", "ACTIONS.md", "docs/deleted.md"} {
 			found := false
 			for _, h := range hits {
 				if strings.Contains(h, sub) {

@@ -63,14 +63,18 @@ func startUIDiagnostics() error {
 	if path := strings.TrimSpace(os.Getenv("WHALEISLE_LOG_FILE")); path != "" {
 		f, err := openDiagnosticOutputFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
-			return fmt.Errorf("ui diagnostics: log file %q: %w", path, err)
+			if launcherctl.IsolatedDesktopRun() {
+				return fmt.Errorf("ui diagnostics: log file %q: %w", path, err)
+			}
+			log.Printf("ui diagnostics: log file %q: %v", path, err)
+		} else {
+			if uiDiagLogFile != nil {
+				_ = uiDiagLogFile.Close()
+			}
+			uiDiagLogFile = f
+			log.SetOutput(f)
+			log.SetFlags(log.Ltime | log.Lmicroseconds)
 		}
-		if uiDiagLogFile != nil {
-			_ = uiDiagLogFile.Close()
-		}
-		uiDiagLogFile = f
-		log.SetOutput(f)
-		log.SetFlags(log.Ltime | log.Lmicroseconds)
 	}
 	if path := strings.TrimSpace(os.Getenv("WHALEISLE_CPU_PROFILE")); path != "" {
 		if launcherctl.IsolatedDesktopRun() {

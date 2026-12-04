@@ -40,7 +40,10 @@ func startRaiseTrace() error {
 	}
 	if err != nil {
 		log.Println("polite trace:", err)
-		return err
+		if launcherctl.IsolatedDesktopRun() {
+			return err
+		}
+		return nil
 	}
 	raiseTraceFile.file = file
 	mygo.RaiseTrace = func(call string, inactiveOnly bool, stack []byte) {

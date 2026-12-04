@@ -648,6 +648,32 @@ export function releaseWorkLock(work, token) {
   withRegistryLock((regDir) => {
     const acquireAction = () => {
       const {data} = readLockMetadata(lockPath);
+      const entries = readWorkLeases(regDir);
+      const matchingEntries = entries.filter((entry) => (
+        entry &&
+        entry.token === token &&
+        typeof entry.work === 'string' &&
+        sameResolvedPath(entry.work, workPath)
+      ));
+      const aliveChildren = [];
+      const seenAlive = new Set();
+      for (const rec of [data, ...matchingEntries]) {
+        if (!rec || typeof rec !== 'object') continue;
+        if (typeof rec.pgid === 'number' && Number.isInteger(rec.pgid) && rec.pgid > 0 && isProcessGroupAlive(rec.pgid)) {
+          throw new Error(`Refusing to release work lock ${workPath}: process group ${rec.pgid} still alive`);
+        }
+        if (Array.isArray(rec.childPids)) {
+          for (const pid of rec.childPids) {
+            if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && isProcessAlive(pid) && !seenAlive.has(pid)) {
+              seenAlive.add(pid);
+              aliveChildren.push(pid);
+            }
+          }
+        }
+      }
+      if (aliveChildren.length > 0) {
+        throw new Error(`Refusing to release work lock ${workPath}: tracked child PIDs still alive (${aliveChildren.join(', ')})`);
+      }
       if (
         data &&
         data.owner === 'whaleisle-mobile-work' &&
@@ -657,7 +683,6 @@ export function releaseWorkLock(work, token) {
       ) {
         fs.rmSync(lockPath, {force: true});
       }
-      const entries = readWorkLeases(regDir);
       const remaining = entries.filter((entry) => !(
         entry &&
         entry.token === token &&
@@ -1482,7 +1507,7 @@ function recoverInterruptedStage(destPath, txPath) {
           }
           fs.renameSync(backupPath, destReal);
           verify(destReal);
-          cleanupCandidate();
+          cleanupCandidate({allowEmpty: true});
           fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
           fs.rmSync(txPath, {force: true});
           return;
@@ -1490,7 +1515,7 @@ function recoverInterruptedStage(destPath, txPath) {
         throw new Error(`Committed stage destination is missing or invalid without backup: ${destReal}`);
       }
       cleanupBackup({allowEmpty: true});
-      cleanupCandidate();
+      cleanupCandidate({allowEmpty: true});
       fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
       fs.rmSync(txPath, {force: true});
     };
@@ -1512,7 +1537,7 @@ function recoverInterruptedStage(destPath, txPath) {
         verifyBackupForDest(backupPath, destReal);
         fs.renameSync(backupPath, destReal);
         verify(destReal);
-        cleanupCandidate();
+        cleanupCandidate({allowEmpty: true});
         fs.rmSync(txPath, {force: true});
         return;
       }
@@ -1537,7 +1562,7 @@ function recoverInterruptedStage(destPath, txPath) {
         removeOrQuarantineDest(destReal);
         fs.renameSync(backupPath, destReal);
         verify(destReal);
-        cleanupCandidate();
+        cleanupCandidate({allowEmpty: true});
         fs.rmSync(txPath, {force: true});
         return;
       }
@@ -1555,7 +1580,7 @@ function recoverInterruptedStage(destPath, txPath) {
           isOwnedStagedRuntimeDir(destReal) &&
           isVerifiedDestDir(destReal)
         ) {
-          cleanupCandidate();
+          cleanupCandidate({allowEmpty: true});
           fs.rmSync(txPath, {force: true});
           return;
         }
@@ -1565,7 +1590,7 @@ function recoverInterruptedStage(destPath, txPath) {
           destStat.isDirectory() &&
           fs.readdirSync(destReal).length === 0
         ) {
-          cleanupCandidate();
+          cleanupCandidate({allowEmpty: true});
           fs.rmSync(txPath, {force: true});
           return;
         }
@@ -1573,14 +1598,14 @@ function recoverInterruptedStage(destPath, txPath) {
           throw new Error(`Refusing to delete unowned destination without backup: ${destReal}`);
         }
         removeOrQuarantineDest(destReal);
-        cleanupCandidate();
+        cleanupCandidate({allowEmpty: true});
         if (tx.priorEmpty === true) {
           fs.mkdirSync(destReal, {recursive: true});
         }
         fs.rmSync(txPath, {force: true});
         return;
       }
-      cleanupCandidate();
+      cleanupCandidate({allowEmpty: true});
       if (tx.priorEmpty === true) {
         fs.mkdirSync(destReal, {recursive: true});
       }
@@ -1884,12 +1909,13 @@ export function stage(work, harness, nodeDir, destination) {
         throw err;
       }
 
-      // Phase C: Post-commit marker/backup cleanup outside rollback handling; destPath is already committed.
-      fs.rmSync(path.join(destPath, STAGE_CANDIDATE_MARKER), {force: true});
+      // Phase C: Retire verified backup BEFORE removing destPath's candidate ownership marker
+      // so interrupted cleanup still recognizes destPath as owned while .prev exists.
       if (backup && fs.lstatSync(backup, {throwIfNoEntry: false})) {
         writeStageBackupCleanupMarker(backup, txId, destPath);
         removeOwnedDirMarkerLast(backup, STAGE_BACKUP_CLEANUP_MARKER);
       }
+      fs.rmSync(path.join(destPath, STAGE_CANDIDATE_MARKER), {force: true});
       fs.rmSync(txPath, {force: true});
     });
   });
@@ -2244,7 +2270,10 @@ async function runExecGate(args) {
     innerPid = child.pid;
     try {
       updateWorkLeaseChild(gateWork, gateToken, innerPid, undefined, 'add');
-    } catch {}
+    } catch (regErr) {
+      try { child.kill('SIGKILL'); } catch {}
+      throw new Error(`Failed to register child PID ${innerPid} on work lease ${gateWork}: ${regErr?.message || regErr}`, { cause: regErr });
+    }
   }
   try {
     return await new Promise((resolve, reject) => {
@@ -2281,6 +2310,303 @@ async function runExecGate(args) {
     }
   }
 }
+function startWinJobHolder(childPid, parentPid, drainTimeoutMs) {
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+$cs = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class MobileWinJobHolder {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct IO_COUNTERS {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION {
+        public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string lpName);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, uint length);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool QueryInformationJobObject(IntPtr hJob, int infoClass, IntPtr buf, uint len, out uint retLen);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool TerminateJobObject(IntPtr hJob, uint uExitCode);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint WaitForSingleObject(IntPtr handle, uint ms);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr handle);
+
+    private static uint QueryActiveProcesses(IntPtr job) {
+        int sz = Marshal.SizeOf(typeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION));
+        IntPtr ptr = Marshal.AllocHGlobal(sz);
+        try {
+            uint ret;
+            if (!QueryInformationJobObject(job, 1, ptr, (uint)sz, out ret)) {
+                throw new InvalidOperationException("QueryInformationJobObject(Accounting) failed: " + Marshal.GetLastWin32Error());
+            }
+            var acc = (JOBOBJECT_BASIC_ACCOUNTING_INFORMATION)Marshal.PtrToStructure(ptr, typeof(JOBOBJECT_BASIC_ACCOUNTING_INFORMATION));
+            return acc.ActiveProcesses;
+        } finally {
+            Marshal.FreeHGlobal(ptr);
+        }
+    }
+
+    private static long[] QueryProcessIds(IntPtr job) {
+        int slots = 256;
+        while (true) {
+            int sz = 8 + slots * IntPtr.Size;
+            IntPtr ptr = Marshal.AllocHGlobal(sz);
+            try {
+                uint ret;
+                if (QueryInformationJobObject(job, 3, ptr, (uint)sz, out ret)) {
+                    int inList = Marshal.ReadInt32(ptr, 4);
+                    var pids = new long[inList];
+                    for (int i = 0; i < inList; i++) {
+                        pids[i] = Marshal.ReadIntPtr(ptr, 8 + i * IntPtr.Size).ToInt64();
+                    }
+                    return pids;
+                }
+                int err = Marshal.GetLastWin32Error();
+                if (err == 234) {
+                    int assigned = Marshal.ReadInt32(ptr, 0);
+                    slots = Math.Max(slots * 2, assigned + 64);
+                    continue;
+                }
+                return new long[0];
+            } finally {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+    }
+
+    private static int WaitZeroActive(IntPtr job, int timeoutMs) {
+        Stopwatch sw = Stopwatch.StartNew();
+        while (true) {
+            uint active = QueryActiveProcesses(job);
+            if (active == 0) return 0;
+            if (sw.ElapsedMilliseconds >= timeoutMs) return (int)active;
+            Thread.Sleep(25);
+        }
+    }
+
+    public static int Run(uint childPid, uint parentPid, int drainTimeoutMs) {
+        IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
+        if (job == IntPtr.Zero) throw new InvalidOperationException("CreateJobObjectW failed: " + Marshal.GetLastWin32Error());
+        bool jobClosed = false;
+        int shuttingDown = 0;
+        try {
+            var ext = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+            ext.BasicLimitInformation.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (no breakaway allowed)
+            if (!SetInformationJobObject(job, 9, ref ext, (uint)Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)))) {
+                throw new InvalidOperationException("SetInformationJobObject failed: " + Marshal.GetLastWin32Error());
+            }
+            IntPtr hChild = OpenProcess(0x00100101u, false, childPid); // SYNCHRONIZE | PROCESS_SET_QUOTA | PROCESS_TERMINATE
+            if (hChild == IntPtr.Zero) {
+                throw new InvalidOperationException("OpenProcess(child) failed: " + Marshal.GetLastWin32Error());
+            }
+            try {
+                if (!AssignProcessToJobObject(job, hChild)) {
+                    throw new InvalidOperationException("AssignProcessToJobObject failed: " + Marshal.GetLastWin32Error());
+                }
+            } finally {
+                CloseHandle(hChild);
+            }
+            IntPtr hParent = OpenProcess(0x00100000u, false, parentPid); // SYNCHRONIZE
+            if (hParent == IntPtr.Zero) {
+                TerminateJobObject(job, 1);
+                throw new InvalidOperationException("OpenProcess(parent) failed: " + Marshal.GetLastWin32Error());
+            }
+            Thread parentWatch = new Thread(() => {
+                try {
+                    WaitForSingleObject(hParent, 0xFFFFFFFFu);
+                } finally {
+                    CloseHandle(hParent);
+                }
+                if (Interlocked.CompareExchange(ref shuttingDown, 1, 0) == 0) {
+                    TerminateJobObject(job, 1);
+                    CloseHandle(job);
+                    Environment.Exit(1);
+                }
+            });
+            parentWatch.IsBackground = true;
+            parentWatch.Start();
+
+            Console.Out.WriteLine("ASSIGNED");
+            Console.Out.Flush();
+
+            string cmd;
+            while ((cmd = Console.In.ReadLine()) != null) {
+                cmd = cmd.Trim();
+                if (cmd == "TERMINATE") {
+                    Interlocked.Exchange(ref shuttingDown, 1);
+                    TerminateJobObject(job, 1);
+                    int rem = WaitZeroActive(job, 5000);
+                    if (rem == 0) {
+                        Console.Out.WriteLine("TERMINATED:");
+                        Console.Out.Flush();
+                        return 0;
+                    }
+                    long[] alive = QueryProcessIds(job);
+                    Console.Out.WriteLine("ALIVE:" + string.Join(",", alive));
+                    Console.Out.Flush();
+                    return 2;
+                }
+                if (cmd == "DRAIN") {
+                    Interlocked.Exchange(ref shuttingDown, 1);
+                    int rem = WaitZeroActive(job, drainTimeoutMs);
+                    if (rem == 0) {
+                        Console.Out.WriteLine("DRAINED");
+                        Console.Out.Flush();
+                        return 0;
+                    }
+                    long[] preTermPids = QueryProcessIds(job);
+                    TerminateJobObject(job, 1);
+                    int remAfter = WaitZeroActive(job, 5000);
+                    if (remAfter == 0) {
+                        Console.Out.WriteLine("TERMINATED:" + string.Join(",", preTermPids));
+                        Console.Out.Flush();
+                        return 0;
+                    }
+                    long[] alive = QueryProcessIds(job);
+                    Console.Out.WriteLine("ALIVE:" + string.Join(",", alive));
+                    Console.Out.Flush();
+                    return 2;
+                }
+            }
+            if (Interlocked.CompareExchange(ref shuttingDown, 1, 0) == 0) {
+                TerminateJobObject(job, 1);
+            }
+            return 1;
+        } finally {
+            Interlocked.Exchange(ref shuttingDown, 1);
+            if (!jobClosed) {
+                CloseHandle(job);
+            }
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $cs
+$code = [MobileWinJobHolder]::Run([uint32]${Number(childPid)}, [uint32]${Number(parentPid)}, [int]${Number(drainTimeoutMs)})
+exit $code
+`;
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: false,
+    windowsHide: true,
+  });
+  let outBuf = '';
+  let errBuf = '';
+  const lineQueue = [];
+  const lineWaiters = [];
+  const pushLine = (line) => {
+    if (lineWaiters.length > 0) {
+      const waiter = lineWaiters.shift();
+      waiter.resolve(line);
+    } else {
+      lineQueue.push(line);
+    }
+  };
+  let exited = false;
+  let exitInfo = null;
+  const flushWaitersWithError = (err) => {
+    while (lineWaiters.length > 0) {
+      lineWaiters.shift().reject(err);
+    }
+  };
+  holder.stdout.on('data', (chunk) => {
+    outBuf += chunk.toString('utf8');
+    while (true) {
+      const nl = outBuf.indexOf('\n');
+      if (nl < 0) break;
+      const line = outBuf.slice(0, nl).trim();
+      outBuf = outBuf.slice(nl + 1);
+      if (line) pushLine(line);
+    }
+  });
+  holder.stderr.on('data', (chunk) => {
+    errBuf += chunk.toString('utf8');
+  });
+  const exitPromise = new Promise((resolve) => {
+    holder.once('exit', (code, signal) => {
+      exited = true;
+      exitInfo = { code, signal };
+      flushWaitersWithError(new Error(`Windows Job Object holder exited unexpectedly (code=${code}, signal=${signal}): ${errBuf.trim()}`));
+      resolve(exitInfo);
+    });
+    holder.once('error', (err) => {
+      exited = true;
+      exitInfo = { code: 1, error: err };
+      flushWaitersWithError(err);
+      resolve(exitInfo);
+    });
+  });
+  const nextLine = (timeoutMs) => new Promise((resolve, reject) => {
+    if (lineQueue.length > 0) {
+      resolve(lineQueue.shift());
+      return;
+    }
+    if (exited) {
+      reject(new Error(`Windows Job Object holder exited before response: ${errBuf.trim() || exitInfo?.code}`));
+      return;
+    }
+    const timer = setTimeout(() => {
+      const idx = lineWaiters.indexOf(entry);
+      if (idx >= 0) lineWaiters.splice(idx, 1);
+      reject(new Error(`Timed out waiting for Windows Job Object holder: ${errBuf.trim()}`));
+    }, timeoutMs);
+    const entry = {
+      resolve: (val) => { clearTimeout(timer); resolve(val); },
+      reject: (err) => { clearTimeout(timer); reject(err); },
+    };
+    lineWaiters.push(entry);
+  });
+  return {
+    pid: holder.pid || 0,
+    ready: () => nextLine(15000).then((line) => {
+      if (line !== 'ASSIGNED') {
+        throw new Error(`Unexpected Windows Job Object holder status: ${line} ${errBuf.trim()}`);
+      }
+    }),
+    sendCommand: (cmd, timeoutMs) => {
+      try {
+        holder.stdin.write(`${cmd}\n`);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+      return nextLine(timeoutMs);
+    },
+    kill: () => { try { holder.kill('SIGKILL'); } catch {} },
+    waitExit: () => exitPromise,
+  };
+}
 export async function execWorkTransaction({ work, token: externalToken = '', source = '', modelFile = '', extraProtected = [], command, commandArgs = [] }) {
   const workPath = normalizeWorkLockRoot(work);
   let effectiveToken = typeof externalToken === 'string' ? externalToken.trim() : '';
@@ -2292,9 +2618,17 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
   } else if (!hasMatchingWorkLease(workPath, effectiveToken)) {
     throw new Error(`Work directory lock token is invalid or expired: ${workPath}`);
   }
+  const envDrainMs = Number(process.env.WHALEISLE_MOBILE_DRAIN_TIMEOUT_MS);
+  const drainTimeoutMs = (Number.isInteger(envDrainMs) && envDrainMs > 0) ? envDrainMs : 15000;
   let registeredChildPid = 0;
   let registeredPgid;
+  let winHolder = null;
+  let winHolderPid = 0;
+  let winTerminatePromise = null;
   let drainFailed = false;
+  let drainErrorMessage = '';
+  let receivedSignal = false;
+  let gateChild = null;
   try {
     const selfScript = fileURLToPath(import.meta.url);
     const child = spawn(
@@ -2307,14 +2641,20 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
         windowsHide: false,
       }
     );
+    gateChild = child;
     const exitPromise = new Promise((resolve, reject) => {
       let settled = false;
       const forwardSignal = (sig) => {
-        if (!registeredChildPid) return;
+        receivedSignal = true;
         try {
-          if (process.platform !== 'win32' && registeredPgid) {
+          if (process.platform === 'win32' && winHolder) {
+            if (!winTerminatePromise) {
+              winTerminatePromise = winHolder.sendCommand('TERMINATE', 7000);
+              void winTerminatePromise.catch(() => {});
+            }
+          } else if (process.platform !== 'win32' && registeredPgid) {
             process.kill(-registeredPgid, sig);
-          } else {
+          } else if (registeredChildPid) {
             child.kill(sig);
           }
         } catch {}
@@ -2340,39 +2680,110 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
         resolve(code ?? (signal ? 1 : 0));
       });
     });
-    if (Number.isInteger(child.pid) && child.pid > 0) {
-      registeredChildPid = child.pid;
-      registeredPgid = process.platform !== 'win32' ? child.pid : undefined;
-      updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'add');
+    if (!Number.isInteger(child.pid) || child.pid <= 0) {
+      try { child.kill('SIGKILL'); } catch {}
+      throw new Error(`Failed to obtain PID for work transaction process (${command})`);
     }
+    registeredChildPid = child.pid;
+    registeredPgid = process.platform !== 'win32' ? child.pid : undefined;
+    try {
+      updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'add');
+    } catch (regErr) {
+      try { child.kill('SIGKILL'); } catch {}
+      try { child.stdio?.[3]?.destroy(); } catch {}
+      throw regErr;
+    }
+
+    if (process.platform === 'win32') {
+      winHolder = startWinJobHolder(registeredChildPid, process.pid, drainTimeoutMs);
+      if (Number.isInteger(winHolder.pid) && winHolder.pid > 0) {
+        winHolderPid = winHolder.pid;
+        try {
+          updateWorkLeaseChild(workPath, effectiveToken, winHolderPid, undefined, 'add');
+        } catch (regHolderErr) {
+          try { child.kill('SIGKILL'); } catch {}
+          try { child.stdio?.[3]?.destroy(); } catch {}
+          try { winHolder.kill(); } catch {}
+          throw regHolderErr;
+        }
+      }
+      try {
+        await winHolder.ready();
+      } catch (holderErr) {
+        drainFailed = true;
+        drainErrorMessage = `Failed to bind Windows Job Object for ${workPath}: ${holderErr?.message || holderErr}`;
+        try { child.kill('SIGKILL'); } catch {}
+        try { child.stdio?.[3]?.destroy(); } catch {}
+        try { winHolder.kill(); } catch {}
+        throw new Error(drainErrorMessage, { cause: holderErr });
+      }
+    }
+
     const gateStream = child.stdio && child.stdio[3];
     if (gateStream && typeof gateStream.end === 'function') {
       try {
         gateStream.end('G\n');
       } catch {}
     }
-    return await exitPromise;
+    const exitCode = await exitPromise;
+    return exitCode;
   } finally {
-    if (process.platform !== 'win32' && registeredPgid) {
-      const deadline = Date.now() + 15000;
+    if (process.platform === 'win32' && winHolder && !drainErrorMessage) {
+      try {
+        const resp = await (winTerminatePromise || winHolder.sendCommand(receivedSignal ? 'TERMINATE' : 'DRAIN', drainTimeoutMs + 8000));
+        await winHolder.waitExit();
+        if (resp === 'DRAINED') {
+          // Process tree drained cleanly.
+        } else if (resp.startsWith('TERMINATED:')) {
+          if (!receivedSignal) {
+            const terminatedPids = resp.slice('TERMINATED:'.length);
+            drainErrorMessage = `Windows process tree exceeded drain timeout (${drainTimeoutMs}ms) and was terminated by Job Object (pids: ${terminatedPids || 'unknown'}) for ${workPath}`;
+          }
+        } else if (resp.startsWith('ALIVE:')) {
+          const aliveList = resp.slice('ALIVE:'.length).split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
+          for (const apid of aliveList) {
+            updateWorkLeaseChild(workPath, effectiveToken, apid, undefined, 'add');
+          }
+          drainFailed = true;
+          drainErrorMessage = `Windows process tree remained alive after TerminateJobObject (${aliveList.join(',')}); retaining lease on ${workPath}`;
+        } else {
+          drainFailed = true;
+          drainErrorMessage = `Unexpected Windows Job Object response (${resp}); retaining lease on ${workPath}`;
+        }
+      } catch (winErr) {
+        drainFailed = true;
+        drainErrorMessage = `Windows Job Object drain failed: ${winErr?.message || winErr}; retaining lease on ${workPath}`;
+      }
+    } else if (process.platform !== 'win32' && registeredPgid) {
+      const deadline = Date.now() + drainTimeoutMs;
       while (isProcessGroupAlive(registeredPgid)) {
         if (Date.now() >= deadline) {
           drainFailed = true;
+          drainErrorMessage = `Process group ${registeredPgid} remained alive after child exit; retaining lease on ${workPath}`;
           break;
         }
         await new Promise((r) => setTimeout(r, 25));
       }
     }
-    if (drainFailed) {
-      throw new Error(`Process group ${registeredPgid} remained alive after child exit; retaining lease on ${workPath}`);
+    if (!drainFailed) {
+      if (winHolderPid) {
+        try {
+          updateWorkLeaseChild(workPath, effectiveToken, winHolderPid, undefined, 'remove');
+        } catch {}
+      }
+      if (registeredChildPid) {
+        try {
+          updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'remove');
+        } catch {}
+      }
+      if (ownsLease) {
+        releaseWorkLock(workPath, effectiveToken);
+      }
+    } else if (gateChild) {
+      try { gateChild.stdio?.[3]?.destroy(); } catch {}
     }
-    if (registeredChildPid) {
-      try {
-        updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'remove');
-      } catch {}
-    }
-    if (ownsLease) {
-      releaseWorkLock(workPath, effectiveToken);
+    if (drainErrorMessage) {
+      throw new Error(drainErrorMessage);
     }
   }
 }
