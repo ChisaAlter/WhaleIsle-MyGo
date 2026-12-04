@@ -3,14 +3,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {safetyHashesForVersion, sessionRuntimeGuard} from './host-provenance.mjs';
 
-export const guardID = 'mygo-session-runtime-readiness-v1';
+const rc2Safety = safetyHashesForVersion('0.2.1-rc.2');
+export const guardID = sessionRuntimeGuard;
 export const bundlePath = 'deepseek-harness/packages/client/ui-visual-replies/lib/index.js';
 export const recordFile = 'session-runtime-readiness.json';
-export const baseSHA256 = 'b58fda1a53692c10f85f07ad1758cfdc5937062f721315e1b9d55427b34372d8';
-export const outputSHA256 = '8278107b486c56cd4519232f29e265f84f07943b51d469acd38cc0c6f694ec9b';
-const rc4BaseSHA256 = '270c0b7a152a8f137ce255073c76cedce1aec68c2403a0033c17a57ee97ebd23';
-const rc4OutputSHA256 = '00dd3a8aed5fe4f98f852d4d5a81d910cd1dbed01922cfa23a1004d7d364abb3';
+export const baseSHA256 = rc2Safety.baseSHA256;
+export const outputSHA256 = rc2Safety.outputSHA256;
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const original = `function requireEnabled(config) {
 \tif (!config.enabled.get()) throw new Error("Visual replies are disabled. Enable Visual replies in Settings to create a preview or publish a page.");
@@ -40,13 +40,9 @@ const newCall = '\t\t\tawait requireEnabled(config, exec.signal);';
 export const patchSHA256 = hash(replacement + '\n' + oldCall + ' => ' + newCall + '\n7 calls');
 
 export function readinessProfile(version) {
-  if (version === '0.2.1-rc.2') return {id: guardID, baseSHA256, patchSHA256, outputSHA256};
-  // Every published 0.2.1-rc.4 and 0.2.2 release ships identical compiled
-  // visual-reply bytes. rc.5 has no desktop release yet, so these values are
-  // inherited from rc.2's fork; a restage with different bytes refuses at
-  // patchSessionReadinessSource instead of shipping an unverified gate.
-  if (['0.2.1-rc.4', '0.2.2-rc.2', '0.2.2-rc.5'].includes(version)) return {id: guardID, baseSHA256: rc4BaseSHA256, patchSHA256, outputSHA256: rc4OutputSHA256};
-  throw new Error(`Unsupported Session runtime readiness version: ${version}`);
+  const hashes = safetyHashesForVersion(version);
+  if (!hashes) throw new Error(`Unsupported Session runtime readiness version: ${version}`);
+  return {id: hashes.id || guardID, baseSHA256: hashes.baseSHA256, patchSHA256, outputSHA256: hashes.outputSHA256};
 }
 
 /** A byte-bound patch of the one released compiled bundle; no tool is executed. */

@@ -5,20 +5,15 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {applyReadinessGuard, inspectReadinessGuard} from './current-host-readiness.mjs';
+import {applyReadinessGuard, inspectReadinessGuard, verifyOfficialHostArtifacts} from './current-host-readiness.mjs';
+import {assertPinnedSourceBuild, buildProfileForVersion, defaultSourceCommit, hostBuildArtifacts, supportedSourceCommits as provenanceSourceCommits} from './host-provenance.mjs';
 import {verifyStagedSessionRuntime} from './session-runtime.mjs';
 import {stageThirdPartyPlugins} from './stage-third-party-plugins.mjs';
-export const commit = '90465b67ec16765631d54c195af19d9ff3c3a770';
-// New pins are opt-in: existing 904 builds and callers retain their selection.
-export const supportedCommits = Object.freeze([commit, 'e9f584be6d3b491ce777bb6823f30bc2bbc6f195']);
+export {assertPinnedSourceBuild};
+export const commit = defaultSourceCommit;
+export const supportedCommits = provenanceSourceCommits;
 const manifestName = 'current-host-build.json';
-export const artifacts = [
- 'deepseek-harness/apps/cli/lib/bin.js', 'deepseek-harness/apps/web/dist/index.html',
- ...['experimental/agent-team','experimental/agent-team-profile','experimental/tool-agent-team',
- 'experimental/client-ui-agent-team','client/ui-visual-replies','api/session-controller'].map(p => `deepseek-harness/packages/${p}/lib/index.js`),
- 'deepseek-harness/packages/client/ui-visual-replies/lib/client.js',
- 'dsh-project/lib/index.js', 'dsh-project/lib/transport.js', 'dsh-project/client/client.js',
-];
+export const artifacts = hostBuildArtifacts;
 const digest = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 const read = p => JSON.parse(fs.readFileSync(p, 'utf8'));
 function git(source, args) {
@@ -58,6 +53,7 @@ export function finalize(work) {
  const selection=read(path.join(work,'source-selection.json'));
  if(!supportedCommits.includes(selection.sourceCommit) || selection.lockSHA256 !== digest(path.join(work,'deepseek-harness/pnpm-lock.yaml'))) throw new Error('Source/lock selection changed during build');
  const safetyPatch=inspectReadinessGuard(work);
+ assertPinnedSourceBuild(selection.sourceCommit, safetyPatch);
  const hashes={};
  for(const f of artifacts) hashes[f]=digest(path.join(work,f));
  const manifest={schemaVersion:1,sourceCommit:selection.sourceCommit,sourcePath:selection.sourcePath,lockSHA256:selection.lockSHA256,packageManager:selection.packageManager,buildProfile:'official',safetyPatch,platform:process.platform,arch:process.arch,node:process.version,artifacts:hashes,
@@ -68,11 +64,8 @@ export function finalize(work) {
 }
 export function verify(root) {
  const m=read(path.join(root,manifestName));
- if(m.schemaVersion!==1 || !supportedCommits.includes(m.sourceCommit) || m.buildProfile!=='official') throw new Error('Unsupported current Host build provenance');
- const safetyPatch=inspectReadinessGuard(root);
- if(JSON.stringify(m.safetyPatch)!==JSON.stringify(safetyPatch)) throw new Error('Current Host build is missing the matching visual readiness safety patch');
+ verifyOfficialHostArtifacts(root, m);
  if(m.platform!==process.platform || m.arch!==process.arch) throw new Error('Current Host build platform/architecture does not match this runtime');
- for(const f of artifacts) if(!m.artifacts?.[f] || digest(path.join(root,f))!==m.artifacts[f]) throw new Error(`Current Host artifact missing or changed: ${f}`);
  return m;
 }
 // Both provenance profiles retain their own exact readiness/hash contract. A
@@ -83,7 +76,7 @@ export async function verifyRuntime(root) {
   const installed=await verifyStagedSessionRuntime(root);
   const project=['dsh-project/package.json','dsh-project/lib/index.js','dsh-project/lib/transport.js','dsh-project/client/client.js'];
   for(const relative of project)if(!fs.statSync(path.join(root,relative),{throwIfNoEntry:false})?.isFile())throw Error(`Installed Host Project artifact missing: ${relative}`);
-  const buildProfile = {'0.2.1-rc.2': 'installed-rc2', '0.2.1-rc.4': 'installed-rc4', '0.2.2-rc.2': 'installed-0.2.2-rc.2', '0.2.2-rc.5': 'installed-0.2.2-rc.5'}[installed.cliVersion];
+  const buildProfile = buildProfileForVersion(installed.cliVersion);
   return {...installed,sourceCommit:installed.harnessPin.sha,buildProfile,platform:'win32',arch:process.arch};
 }
 export function stage(work,legacyVendor,target) {

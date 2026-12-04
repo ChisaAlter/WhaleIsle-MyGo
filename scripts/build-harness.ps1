@@ -35,8 +35,7 @@ param(
     [string]$HarnessForkWork,
     [string]$DesktopResources,
     [string]$CurrentSourceRoot = $env:WHALEISLE_CURRENT_ELECTRON_SOURCE,
-    [ValidateSet('90465b67ec16765631d54c195af19d9ff3c3a770', 'e9f584be6d3b491ce777bb6823f30bc2bbc6f195')]
-    [string]$SourceCommit = '90465b67ec16765631d54c195af19d9ff3c3a770',
+    [string]$SourceCommit = '',
     [string]$NodeDir = $env:WHALEISLE_NODE_DIR,
     [switch]$UnifiedShortcuts,
     [switch]$BuildOnly,
@@ -132,7 +131,13 @@ if ($RuntimeSourceResources) {
 }
 if ($SourceMode -eq 'current') {
     if (-not $CurrentSourceRoot) { throw 'CurrentSourceRoot must point to the selected fixed official source checkout.' }
-    & (Join-Path $PSScriptRoot 'build-current-host.ps1') -SourceRoot $CurrentSourceRoot -SourceCommit $SourceCommit -BuildOnly:$BuildOnly -UnifiedShortcuts:$UnifiedShortcuts
+    $BuildArgs = @{
+        SourceRoot       = $CurrentSourceRoot
+        BuildOnly        = $BuildOnly
+        UnifiedShortcuts = $UnifiedShortcuts
+    }
+    if ($SourceCommit) { $BuildArgs.SourceCommit = $SourceCommit }
+    & (Join-Path $PSScriptRoot 'build-current-host.ps1') @BuildArgs
     return
 }
 if ($BuildOnly) { throw 'BuildOnly is supported by the isolated current source mode only.' }

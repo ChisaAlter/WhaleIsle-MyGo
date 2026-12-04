@@ -1,13 +1,17 @@
 // Explicit Windows-only native verification. Never starts desktop/Host/mobile.
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import crypto from 'node:crypto';import {spawnSync} from 'node:child_process';import {fileURLToPath,pathToFileURL} from 'node:url';
-import {restore} from './restore-offline-links.mjs';
+import {restore, verifyCandidateIntegrity} from './restore-offline-links.mjs';
+import {verifyOfficialHostArtifacts} from './current-host-readiness.mjs';
 const sha=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+export function verifyCandidateHostBeforeProbe(vendor,status,opts={}){
+ return verifyOfficialHostArtifacts(vendor,status?.sourceBuilds?.host,opts);
+}
 export function assertRuntime(platform,arch,node,abi){if(platform!=='win32'||arch!=='x64'||node!=='v24.19.0'||abi!=='137')throw Error('Activation requires actual Windows x64 Node24.19.0 ABI137');}
 export async function activate(root){assertRuntime(process.platform,process.arch,process.version,process.versions.modules);root=fs.realpathSync(root);const node=path.join(root,'runtime/node/node.exe');if(fs.realpathSync(process.execPath).toLowerCase()!==fs.realpathSync(node).toLowerCase()||sha(node)!=='3602f2bb1a10f2cbab4c36886218a33c1ab3db87290e73b033c46c77147d0237')throw Error('Run with the exact bundled official Node');
  const vendor=path.join(root,'runtime/vendor'),mobile=path.join(vendor,'dshd-remote'),statusFile=path.join(root,'candidate-status.json'),status=JSON.parse(fs.readFileSync(statusFile));
  const records=[path.join(vendor,'current-host-build.json'),path.join(mobile,'node-build.json'),path.join(mobile,'staging-manifest.json'),path.join(root,'.runtime-staged')];if(status.runtime_verified!==false||records.some(p=>fs.existsSync(p)))throw Error('Expected fresh prepared candidate without activation records');
  const created=[];let temp;
- try{restore(root);temp=fs.mkdtempSync(path.join(root,'.native-verification-'));for(const d of ['home','tmp','config','data','cache'])fs.mkdirSync(path.join(temp,d));
+ try{verifyCandidateIntegrity(root,status);restore(root);temp=fs.mkdtempSync(path.join(root,'.native-verification-'));for(const d of ['home','tmp','config','data','cache'])fs.mkdirSync(path.join(temp,d));
  const env={SystemRoot:process.env.SystemRoot||'C:\\Windows',WINDIR:process.env.WINDIR||'C:\\Windows',PATH:path.dirname(node)+';'+path.join(process.env.SystemRoot||'C:\\Windows','System32'),HOME:path.join(temp,'home'),USERPROFILE:path.join(temp,'home'),APPDATA:path.join(temp,'config'),LOCALAPPDATA:path.join(temp,'data'),PSModuleAnalysisCachePath:path.join(temp,'data','Microsoft','Windows','PowerShell','ModuleAnalysisCache'),DSH_HOME:path.join(temp,'home'),DSHD_HOME:path.join(temp,'home'),XDG_CONFIG_HOME:path.join(temp,'config'),XDG_DATA_HOME:path.join(temp,'data'),XDG_CACHE_HOME:path.join(temp,'cache'),TEMP:path.join(temp,'tmp'),TMP:path.join(temp,'tmp'),DSH_TELEMETRY_DISABLED:'1',DO_NOT_TRACK:'1'};
  const probe=spawnSync(node,[fileURLToPath(new URL('./verify-offline-native.mjs',import.meta.url)),root],{cwd:temp,env,encoding:'utf8',timeout:120000,windowsHide:true,maxBuffer:4*1024*1024});
  if(probe.status!==0||probe.error)throw Error(`Native verification failed: ${probe.error?.message||probe.stderr||probe.stdout}`);

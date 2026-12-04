@@ -192,4 +192,32 @@ func TestAboutUpdateCenterContextualPhasesAndActions(t *testing.T) {
 	if resumes != 2 {
 		t.Fatal("error state lost its recovery action")
 	}
+
+	var opened []string
+	i18n.SetLocale(i18n.LocaleEN)
+	incompat := &AboutAccess{
+		AppName:                  "Whale Isle",
+		Version:                  "0.3.0",
+		UpdatePhase:              "incompatible",
+		UpdateVersion:            "0.4.0",
+		UpdateIncompatibleReason: "Custom localized incompatibility reason.",
+		OnOpenLink: func(url string) error {
+			opened = append(opened, url)
+			return nil
+		},
+	}
+	ttIncompat := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(16).Children(func() {
+			aboutPane(c, Model{About: incompat}, c.Theme().Text, c.Theme().TextMuted)
+		})
+	}, 620, 1000)
+	if !ttIncompat.HasText("New version v0.4.0 (manual update)") || !ttIncompat.HasText("Custom localized incompatibility reason.") {
+		t.Fatalf("missing incompatible copy: %v", ttIncompat.Texts())
+	}
+	if err := ttIncompat.Click("Open Releases"); err != nil {
+		t.Fatalf("click Open Releases: %v", err)
+	}
+	if len(opened) != 1 || opened[0] != aboutLinks()[0].URL {
+		t.Fatalf("Open Releases invoked unexpected URLs: %v", opened)
+	}
 }

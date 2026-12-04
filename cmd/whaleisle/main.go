@@ -135,6 +135,8 @@ type mainState struct {
 	voiceDevices                *composerVoiceDevices
 	workspaceOpenInApp          *frame.WorkspaceOpenInAppState
 	initCtrlMu                  sync.Mutex
+	vendorStatMu                sync.Mutex
+	vendorProbe                 backgroundProbe[bool]
 	updaterCtl                  *updater.Center
 	marketCtl                   *marketctl.Coordinator
 	launcherCtl                 *launcherctl.Controller

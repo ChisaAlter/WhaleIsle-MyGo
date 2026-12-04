@@ -3,14 +3,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {verify as verifyHost, supportedCommits} from './current-host.mjs';
+import {verify as verifyHost} from './current-host.mjs';
+import {defaultSourceCommit, sourceBuildForCommit, sourceBuildGuard} from './host-provenance.mjs';
 
 export const macOSApplication = 'whaleisle-mygo';
 export const macOSBundleIdentifier = 'ai.deepseek.harness.gui.mygo';
 export const macOSExecutable = 'Contents/MacOS/whaleisle';
 export const macOSPackageManifest = 'Contents/Resources/native-macos-package.json';
-export const hostSourceCommit = '90465b67ec16765631d54c195af19d9ff3c3a770';
-export const hostReadinessGuard = 'mygo-visual-readiness-v1';
+export const hostSourceCommit = defaultSourceCommit;
+export const hostReadinessGuard = sourceBuildGuard;
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 export async function sha256(file) {
@@ -59,11 +60,23 @@ export function inspectDMG(file) {
   return {size: stat.size};
 }
 
+export function assertMacOSHost(host, nodeArch) {
+  const sourcePin = sourceBuildForCommit(host.sourceCommit);
+  if (
+    host.platform !== 'darwin' ||
+    host.arch !== nodeArch ||
+    sourcePin === undefined ||
+    !sourcePin.platforms.includes('darwin') ||
+    host.safetyPatch?.id !== sourcePin.readinessGuard ||
+    host.safetyPatch?.patchSHA256 !== sourcePin.readinessPatchSHA256 ||
+    host.safetyPatch?.sourceSHA256 !== sourcePin.readinessSourceSHA256
+  ) throw Error('Host does not match the native macOS package target');
+}
 export async function inspectMacOSRuntime(runtimeDir, arch) {
   const nodeArch = arch === 'amd64' ? 'x64' : arch;
   const vendor = path.join(runtimeDir, 'vendor');
   const host = verifyHost(vendor);
-  if (host.platform !== 'darwin' || host.arch !== nodeArch || !supportedCommits.includes(host.sourceCommit) || host.safetyPatch?.id !== hostReadinessGuard) throw Error('Host does not match the native macOS package target');
+  assertMacOSHost(host, nodeArch);
   const build = readJSON(path.join(runtimeDir, 'node', 'node-build.json'));
   if (build.platform !== 'darwin' || build.arch !== nodeArch) throw Error('Host Node targets a different platform/architecture');
   const node = path.join(runtimeDir, 'node', 'node');

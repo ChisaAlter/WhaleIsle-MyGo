@@ -102,6 +102,7 @@ func (s *mainState) wireSettingsBodies(m *settings.Model) {
 		m.About.UpdateStatus = aboutSnap.UpdateStatus
 		m.About.UpdatePhase = aboutSnap.UpdatePhase
 		m.About.UpdateVersion = aboutSnap.UpdateVersion
+		m.About.UpdateIncompatibleReason = aboutSnap.IncompatibleReason
 		m.About.UpdatePercent = aboutSnap.UpdatePercent
 		m.About.OnDownloadUpdate = func() { u.OpenCenter(aboutRef) }
 		m.About.OnResumeUpdate = func() { u.OpenCenter(aboutRef) }

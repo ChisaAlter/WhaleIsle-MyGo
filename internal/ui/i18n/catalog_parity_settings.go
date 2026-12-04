@@ -15,19 +15,20 @@ func SettingsParityFormat(key string, kv ...string) string {
 
 const (
 	// 1. dsh-client-ui-settings-general
-	KeySettingsParityNavGroupAgent          = "settings_parity.general.nav.group.agent"
-	KeySettingsParitySearchResults          = "settings_parity.general.search.results"
-	KeySettingsParityAboutCenterOpen        = "settings_parity.general.about.center.open"
-	KeySettingsParityAboutCenterIdle        = "settings_parity.general.about.center.idle"
-	KeySettingsParityAboutCenterCurrent     = "settings_parity.general.about.center.current"
-	KeySettingsParityAboutCenterAvailable   = "settings_parity.general.about.center.available"
-	KeySettingsParityAboutCenterDownloading = "settings_parity.general.about.center.downloading"
-	KeySettingsParityAboutCenterPaused      = "settings_parity.general.about.center.paused"
-	KeySettingsParityAboutCenterVerifying   = "settings_parity.general.about.center.verifying"
-	KeySettingsParityAboutCenterReady       = "settings_parity.general.about.center.ready"
-	KeySettingsParityAboutCenterInstalling  = "settings_parity.general.about.center.installing"
-	KeySettingsParityAboutCenterError       = "settings_parity.general.about.center.error"
-	KeySettingsParityAboutCenterErrorAlt    = "settings_parity.general.about.center.error.alt"
+	KeySettingsParityNavGroupAgent           = "settings_parity.general.nav.group.agent"
+	KeySettingsParitySearchResults           = "settings_parity.general.search.results"
+	KeySettingsParityAboutCenterOpen         = "settings_parity.general.about.center.open"
+	KeySettingsParityAboutCenterIdle         = "settings_parity.general.about.center.idle"
+	KeySettingsParityAboutCenterCurrent      = "settings_parity.general.about.center.current"
+	KeySettingsParityAboutCenterAvailable    = "settings_parity.general.about.center.available"
+	KeySettingsParityAboutCenterIncompatible = "settings_parity.general.about.center.incompatible"
+	KeySettingsParityAboutCenterDownloading  = "settings_parity.general.about.center.downloading"
+	KeySettingsParityAboutCenterPaused       = "settings_parity.general.about.center.paused"
+	KeySettingsParityAboutCenterVerifying    = "settings_parity.general.about.center.verifying"
+	KeySettingsParityAboutCenterReady        = "settings_parity.general.about.center.ready"
+	KeySettingsParityAboutCenterInstalling   = "settings_parity.general.about.center.installing"
+	KeySettingsParityAboutCenterError        = "settings_parity.general.about.center.error"
+	KeySettingsParityAboutCenterErrorAlt     = "settings_parity.general.about.center.error.alt"
 
 	// 2. dsh-client-ui-settings-remote
 
@@ -52,6 +53,7 @@ func init() {
 	Register(KeySettingsParityAboutCenterIdle, "当前版本 {current}", "Current version {current}")
 	Register(KeySettingsParityAboutCenterCurrent, "已是最新版本（{current}）", "Up to date ({current})")
 	Register(KeySettingsParityAboutCenterAvailable, "发现新版本 {version}", "Version {version} is available")
+	Register(KeySettingsParityAboutCenterIncompatible, "检测到新版本 v{version}，当前版本无法自动安装，请前往发布页手动下载安装。", "Version v{version} is available, but this build cannot auto-install it. Open the Releases page to download manually.")
 	Register(KeySettingsParityAboutCenterDownloading, "正在下载 {version} · {percent}%", "Downloading {version} · {percent}%")
 	Register(KeySettingsParityAboutCenterPaused, "{version} 下载已暂停 · {percent}%", "{version} download paused · {percent}%")
 	Register(KeySettingsParityAboutCenterVerifying, "正在校验 {version}", "Verifying {version}")

@@ -152,10 +152,6 @@ func (c *Center) EnsureLoaded() {
 	if record.Active.Tag != "" && record.Active.Validate(runtime.GOOS, runtime.GOARCH, false) == nil {
 		r.Active = record.Active
 		r.Active.DownloadRoute = record.Route
-		r.Route = record.Route
-		r.Rows = []update.NativeRelease{r.Active}
-		r.CatalogRoute = record.Route
-		r.Initialized = true
 		r.RequireRuntime = record.RequiredRuntime
 		r.ExplicitVersion, r.InstallRequested = record.ExplicitVersion, record.InstallRequested
 		r.Selected = r.Active.PackageKey()

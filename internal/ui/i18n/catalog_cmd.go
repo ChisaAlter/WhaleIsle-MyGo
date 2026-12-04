@@ -131,6 +131,7 @@ const (
 	KeyCmdTheUpdateHasBeenDownloadedAndVerified  = "cmd.the_update_has_been_downloaded_and_verified"
 	KeyCmdInstallAndQuit                         = "cmd.install_and_quit"
 	KeyCmdMygoIsAvailable                        = "cmd.mygo_is_available"
+	KeyCmdMygoUpdateIncompatible                 = "cmd.mygo_update_incompatible"
 	KeyCmdAwaitingConfirmationChooseLaterOrDownl = "cmd.awaiting_confirmation_choose_later_or_downlo"
 	KeyCmdLoadingMygoReleaseCatalog              = "cmd.loading_mygo_release_catalog"
 	KeyCmdCatalogLookupFailedThePreviousListAnd  = "cmd.catalog_lookup_failed_the_previous_list_and"
@@ -436,6 +437,7 @@ func init() {
 	Register(KeyCmdTheUpdateHasBeenDownloadedAndVerified, "更新已下载并校验。继续会启动安装器，停止 Host 并退出桌面应用。", "The update has been downloaded and verified. Continuing starts the installer, stops the Host and quits the desktop application.")
 	Register(KeyCmdInstallAndQuit, "安装并退出", "Install and quit")
 	Register(KeyCmdMygoIsAvailable, "可安装 MyGo %s", "MyGo %s is available")
+	Register(KeyCmdMygoUpdateIncompatible, "发现新版本 v%s，当前版本无法自动安装：%s", "New version v%s found, but this build cannot auto-install it: %s")
 	Register(KeyCmdAwaitingConfirmationChooseLaterOrDownl, "，等待确认。请在更新中心选择稍后或下载。", "; awaiting confirmation. Choose Later or Download in Update Center.")
 	Register(KeyCmdLoadingMygoReleaseCatalog, "正在读取 MyGo 发布目录…", "Loading MyGo release catalog…")
 	Register(KeyCmdCatalogLookupFailedThePreviousListAnd, "目录读取失败；已保留此前列表和下载。", "Catalog lookup failed; the previous list and download were kept.")

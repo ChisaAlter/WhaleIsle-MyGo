@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {assertPinnedSourceBuild, hostBuildArtifacts} from './host-provenance.mjs';
 export const guardID = 'mygo-visual-readiness-v1';
 export const toolsPath = 'deepseek-harness/packages/client/ui-visual-replies/src/tools.ts';
 export const indexPath = 'deepseek-harness/packages/client/ui-visual-replies/lib/index.js';
@@ -59,4 +60,57 @@ export function inspectReadinessGuard(root) {
  const built=fs.readFileSync(path.join(root,indexPath),'utf8');
  if(!built.includes(marker) || !built.includes('/desktop/html-preview/status')) throw new Error('Visual readiness source patch has not been compiled into the Host artifact');
  return record;
+}
+export function verifyOfficialHostArtifacts(root, manifest, opts = {}) {
+ if (manifest?.schemaVersion !== 1 || manifest?.buildProfile !== 'official') {
+  throw new Error('Unsupported current Host build provenance');
+ }
+	assertPinnedSourceBuild(manifest.sourceCommit, manifest.safetyPatch);
+	const safetyPatch = (opts.inspectReadinessGuard || inspectReadinessGuard)(root);
+	if (
+		manifest.safetyPatch?.id !== safetyPatch.id ||
+		manifest.safetyPatch?.baseSHA256 !== safetyPatch.baseSHA256 ||
+		manifest.safetyPatch?.patchSHA256 !== safetyPatch.patchSHA256 ||
+		manifest.safetyPatch?.sourceSHA256 !== safetyPatch.sourceSHA256
+	) {
+		throw new Error('Current Host build is missing the matching visual readiness safety patch');
+	}
+	assertPinnedSourceBuild(manifest.sourceCommit, safetyPatch);
+	if (!manifest.artifacts || typeof manifest.artifacts !== 'object' || Array.isArray(manifest.artifacts)) {
+		throw new Error('Current Host artifacts manifest is missing');
+	}
+	const rootReal = fs.realpathSync(path.resolve(root));
+	const verifyArtifact = (rel, expected) => {
+		if (
+			typeof rel !== 'string' ||
+			!rel ||
+			rel.includes('\\') ||
+			path.isAbsolute(rel) ||
+			rel.split('/').some(s => !s || s === '.' || s === '..' || s.includes(':'))
+		) {
+			throw new Error(`Unsafe Host artifact path: ${rel}`);
+		}
+		if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) {
+			throw new Error(`Current Host artifact missing or changed: ${rel}`);
+		}
+		const filePath = path.join(rootReal, ...rel.split('/'));
+		const st = fs.lstatSync(filePath, {throwIfNoEntry: false});
+		if (!st?.isFile()) {
+			throw new Error(`Current Host artifact missing or changed: ${rel}`);
+		}
+		const relFromRoot = path.relative(rootReal, fs.realpathSync(filePath));
+		if (!relFromRoot || relFromRoot === '..' || relFromRoot.startsWith('..' + path.sep) || path.isAbsolute(relFromRoot)) {
+			throw new Error(`Unsafe Host artifact path: ${rel}`);
+		}
+		if (hash(fs.readFileSync(filePath)) !== expected) {
+			throw new Error(`Current Host artifact missing or changed: ${rel}`);
+		}
+	};
+	for (const rel of hostBuildArtifacts) {
+		verifyArtifact(rel, manifest.artifacts[rel]);
+	}
+	for (const [rel, expected] of Object.entries(manifest.artifacts)) {
+		verifyArtifact(rel, expected);
+	}
+	return {safetyPatch};
 }
