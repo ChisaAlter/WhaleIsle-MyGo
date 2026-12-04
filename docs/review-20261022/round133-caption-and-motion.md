@@ -1,6 +1,6 @@
 # Round133 · 标题带上沿与弹层动效 token
 
-本轮按 [chrome 指标核对](<C:/AI/WhaleIsle-MyGo/docs/parity/chrome-metrics-20261024.md>) 修两处可证实的差异：标题带按钮上沿（G02，4 DIP）和 popover/overlay 的时长与位移（G50）。G01「标题带 48 vs 12」经核对是**测量错误**，不动 48 的带高。
+本轮按历史指标基线（`docs/parity/chrome-metrics-20261024.md`，归档于提交 `5ab76ecc`）修两处可证实的差异：标题带按钮上沿（G02，4 DIP）和 popover/overlay 的时长与位移（G50）。G01「标题带 48 vs 12」经核对是**测量错误**，不动 48 的带高。
 
 ## 1. 事实核对（为何不是 36 DIP）
 

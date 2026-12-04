@@ -24,7 +24,9 @@ def render(d):
     for ident in ['WT05','CP08','CH12','PR07','PR06','AX203','CH68','WT08']:
         i=by[ident];lines += [f"### {ident} · {i['status']}",'']
         for v in i.get('implemented',[]): lines.append('- 已有源码：'+v)
-        for v in i.get('remaining',[]): lines.append('- 当前剩余：'+v)
+        for v in i.get('remaining',[]):
+            cleaned = v.replace('detailed in tools/openui-runtime/COMPATIBILITY.md', 'recorded in the historical OpenUI audit archived at commit 5ab76ecc (source lives under tools/openui-runtime)')
+            lines.append('- 当前剩余：'+cleaned)
         for s in i.get('delivery_stages',[]):
             shas=[v if isinstance(v,str) else v.get('sha','') for v in s.get('publication_commits',[])]
             lines.append('- 阶段 '+s['stage']+'：'+s.get('publication_status','unreconciled')+('；'+', '.join(shas) if shas else '；SHA 待实证补齐'))
@@ -49,7 +51,7 @@ def render(d):
         b=i.get('verification_boundary',{})
         for path in b.get('unpublished_test_files',[]): lines.append('- '+i['id']+' 尚未发布的测试文件：`'+path+'`。')
         if b.get('api_and_image_native_sdk_compile')=='not-run': lines.append('- '+i['id']+' API/图片增量尚未做原生 SDK 编译；此前 inline/streaming 成功 CI 不覆盖该增量。')
-    lines += ['- OpenUI 已默认内嵌已许可SDK加自有源码的运行时及栅格地图；原版应用包未再分发。组件实现与兼容边界以 `internal/ui/openui` 为准，真实运行仍待验证。', '']
+    lines += ['- OpenUI 已默认内嵌已许可SDK加自有源码的运行时及栅格地图（源码位于 `tools/openui-runtime`）；原版应用包未再分发。历史兼容明细归档于提交 `5ab76ecc`，真实运行仍待验证。', '']
     return '\n'.join(lines)
 
 def apply(d,r):

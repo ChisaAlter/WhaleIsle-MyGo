@@ -32,15 +32,16 @@ test('one isolated staging fixture: complete inventory, repeat build, missing re
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 });
 
-test('prepare and stage reject overlapping or linked work destinations without deleting source files',()=>{
+test('prepare and stage reject overlapping, .staging-colliding, extended-prefix, or linked destinations without deleting source files',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'mobile-disjoint-'));
   const source=path.join(tmp,'source'), sentinel=path.join(source,'sentinel.txt');
-  fs.mkdirSync(source,{recursive:true});
-  fs.writeFileSync(sentinel,'preserve');
+  const put=(p,value='fixture, never executable')=>{fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,value);};
+  put(sentinel,'preserve');
   try {
     assert.throws(()=>prepare(source,source),/disjoint/);
     assert.throws(()=>prepare(source,path.join(source,'nested-work')),/disjoint/);
     assert.throws(()=>prepare(source,tmp),/disjoint/);
+    if(process.platform==='win32') assert.throws(()=>prepare(source,`\\\\?\\${source}`),/disjoint/);
     const linkWork=path.join(tmp,'link-work');
     let linked=false;
     try {
@@ -49,5 +50,20 @@ test('prepare and stage reject overlapping or linked work destinations without d
     } catch {}
     if(linked) assert.throws(()=>prepare(source,linkWork),/symbolic-link|junction|disjoint/);
     assert.equal(fs.readFileSync(sentinel,'utf8'),'preserve');
+
+    const work=path.join(tmp,'work.staging'), harness=path.join(tmp,'harness'), node=path.join(tmp,'node');
+    for(const f of required) {
+      if(f.startsWith('node/')) put(path.join(node,f.slice(5)));
+      else if(f.startsWith('vendor/deepseek-harness/')) put(path.join(harness,f.slice('vendor/deepseek-harness/'.length)));
+      else put(path.join(work,f));
+    }
+    put(path.join(work,'node-build.json'),JSON.stringify({platform:process.platform==='win32'?'win32':process.platform,arch:process.arch,nodeSHA256:crypto.createHash('sha256').update(fs.readFileSync(path.join(node,process.platform==='win32'?'node.exe':'bin/node'))).digest('hex')}));
+    for(const badDest of [work, harness, node, path.join(work,'mobile'), path.join(tmp,'work')]) {
+      assert.throws(()=>stage(work,harness,node,badDest),/disjoint/);
+    }
+    if(process.platform==='win32') assert.throws(()=>stage(work,harness,node,`\\\\?\\${work}`),/disjoint/);
+    assert.equal(fs.readFileSync(path.join(work,'mobile/web/index.html'),'utf8'),'fixture, never executable');
+    assert.equal(fs.readFileSync(path.join(harness,'apps/cli/lib/bin.js'),'utf8'),'fixture, never executable');
+    assert.ok(fs.existsSync(path.join(node,process.platform==='win32'?'node.exe':'bin/node')));
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 });

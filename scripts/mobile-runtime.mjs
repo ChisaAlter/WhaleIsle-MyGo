@@ -33,8 +33,14 @@ const nodeRelative = platform => platform === 'win32' ? 'node.exe' : 'bin/node';
 const installedHostVersions = {'installed-rc2': '0.2.1-rc.2', 'installed-rc4': '0.2.1-rc.4', 'installed-0.2.2-rc.2': '0.2.2-rc.2', 'installed-0.2.2-rc.5': '0.2.2-rc.5'};
 const platformRequired = platform => required.map(f => f === 'node/node.exe' ? `node/${nodeRelative(platform)}` : f);
 function supportedPlatform(platform) { if (!['win32','linux','darwin'].includes(platform)) throw new Error(`Unsupported mobile build platform: ${platform}`); }
+function stripWinExtendedPrefix(p) {
+  if (process.platform !== 'win32') return p;
+  if (/^\\\\\?\\UNC\\/i.test(p)) return '\\\\' + p.slice(8);
+  if (p.startsWith('\\\\?\\')) return p.slice(4);
+  return p;
+}
 function realOrAncestor(target) {
-  const abs = path.resolve(target);
+  const abs = stripWinExtendedPrefix(path.resolve(stripWinExtendedPrefix(target)));
   const tail = [];
   let cur = abs;
   while (!fs.existsSync(cur)) {
@@ -43,7 +49,9 @@ function realOrAncestor(target) {
     tail.unshift(path.basename(cur));
     cur = parent;
   }
-  return path.join(fs.realpathSync(cur), ...tail);
+  const realFn = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
+  const realCur = stripWinExtendedPrefix(realFn(cur));
+  return tail.length ? path.join(realCur, ...tail) : realCur;
 }
 function sameOrInsidePath(root, target) {
   const a = process.platform === 'win32' ? root.toLowerCase() : root;
@@ -53,11 +61,18 @@ function sameOrInsidePath(root, target) {
 }
 function assertDisjointWorkRoot(source, work) {
   if (!work || !String(work).trim()) throw new Error('Work directory must be specified');
-  const resolvedWork = path.resolve(work);
-  if (resolvedWork === path.parse(resolvedWork).root) throw new Error('Refusing filesystem root as work directory');
+  if (!source || !String(source).trim()) throw new Error('Source directory must be specified');
+  const resolvedSource = stripWinExtendedPrefix(path.resolve(stripWinExtendedPrefix(source)));
+  const resolvedWork = stripWinExtendedPrefix(path.resolve(stripWinExtendedPrefix(work)));
+  if (resolvedWork === stripWinExtendedPrefix(path.parse(resolvedWork).root)) throw new Error('Refusing filesystem root as work directory');
   const st = fs.lstatSync(resolvedWork, {throwIfNoEntry: false});
   if (st && st.isSymbolicLink()) throw new Error(`Refusing symbolic-link or junction work directory: ${work}`);
-  const sourceReal = realOrAncestor(source);
+  const srcStat = fs.statSync(resolvedSource, {throwIfNoEntry: false, bigint: true});
+  const workStat = fs.statSync(resolvedWork, {throwIfNoEntry: false, bigint: true});
+  if (srcStat && workStat && srcStat.ino !== 0n && srcStat.dev === workStat.dev && srcStat.ino === workStat.ino) {
+    throw new Error(`Work directory must be disjoint from source tree: ${work}`);
+  }
+  const sourceReal = realOrAncestor(resolvedSource);
   const workReal = realOrAncestor(resolvedWork);
   if (sameOrInsidePath(sourceReal, workReal) || sameOrInsidePath(workReal, sourceReal)) {
     throw new Error(`Work directory must be disjoint from source tree: ${work}`);

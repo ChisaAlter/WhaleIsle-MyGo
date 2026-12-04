@@ -3,9 +3,14 @@ package archguard
 import (
 	"encoding/json"
 	"flag"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -138,28 +143,70 @@ func TestInstallIdentityConsistency(t *testing.T) {
 		{"scripts/nsis/whaleisle.nsi", ";", `!define APP_ID "` + product.AppID + `"`},
 		{"scripts/nsis/whaleisle.nsi", ";", `InstallDir "$LOCALAPPDATA\Programs\` + product.InstallDir + `"`},
 		{"scripts/macos-native-artifacts.mjs", "//", `export const macOSBundleIdentifier = '` + product.AppID + `';`},
-		{"internal/desktop/previewprocess/identity_darwin.go", "//", `hostReq := ` + "`" + `anchor apple generic and identifier "` + product.AppID + `"` + "`"},
 	}
 	for _, tc := range checks {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(tc.rel)))
 		if err != nil {
 			t.Fatalf("read %s: %v", tc.rel, err)
 		}
-		found := false
-		for _, line := range strings.Split(string(data), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "" || strings.HasPrefix(trimmed, tc.comment) || strings.HasPrefix(trimmed, "#") {
-				continue
-			}
-			if trimmed == tc.want {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !hasActiveDeclaration(string(data), tc.comment, tc.want) {
 			t.Fatalf("%s missing active declaration %q", tc.rel, tc.want)
 		}
 	}
+	darwinData, err := os.ReadFile(filepath.Join(root, "internal", "desktop", "previewprocess", "identity_darwin.go"))
+	if err != nil {
+		t.Fatalf("read identity_darwin.go: %v", err)
+	}
+	if !hasActiveDarwinHostReq(darwinData, `anchor apple generic and identifier "`+product.AppID+`"`) {
+		t.Fatal("identity_darwin.go missing active AST hostReq assignment for product.AppID")
+	}
+}
+
+var reBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+
+func hasActiveDeclaration(src, lineComment, want string) bool {
+	cleaned := reBlockComment.ReplaceAllString(src, "")
+	for _, line := range strings.Split(cleaned, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, lineComment) || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if trimmed == want {
+			return true
+		}
+	}
+	return false
+}
+
+func hasActiveDarwinHostReq(src []byte, want string) bool {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "identity_darwin.go", src, 0)
+	if err != nil {
+		return false
+	}
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, lhs := range assign.Lhs {
+			id, ok := lhs.(*ast.Ident)
+			if !ok || id.Name != "hostReq" || i >= len(assign.Rhs) {
+				continue
+			}
+			lit, ok := assign.Rhs[i].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				continue
+			}
+			if val, err := strconv.Unquote(lit.Value); err == nil && val == want {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }
 
 func TestProtectedStructuralFilesExist(t *testing.T) {
@@ -261,6 +308,13 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(tmp, "scripts", "bad.ps1"), []byte("Copy-Item x 'reference/electron/foo'\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.MkdirAll(filepath.Join(tmp, "internal", "demo"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		goBad := "package demo\nimport (\n\tmyos \"os\"\n\t\"path/filepath\"\n)\nfunc bad() {\n\tbase := filepath.Join(\"reference\", \"electron\")\n\t_ = myos.RemoveAll(base)\n}\n"
+		if err := os.WriteFile(filepath.Join(tmp, "internal", "demo", "bad.go"), []byte(goBad), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(tmp, "codemod.mjs"), []byte("console.log(1)\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -268,8 +322,8 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(uHits) != 1 {
-			t.Fatalf("got %v, want 1 upstream write hit", uHits)
+		if len(uHits) != 2 {
+			t.Fatalf("got %v, want 2 upstream write hits (script + aliased Go RemoveAll)", uHits)
 		}
 		sHits, err := CheckStrayRootScripts(tmp)
 		if err != nil {
@@ -285,10 +339,10 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(tmp, "foo_acceptance_windows_test.go"), []byte("package main\nfunc TestFoo(t *testing.T) {}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(tmp, "bar_acceptance_windows_test.go"), []byte("//go:build windows\npackage main\nfunc TestBar(t *testing.T) {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(tmp, "bar_acceptance_windows_test.go"), []byte("//go:build windows && go1.27\npackage main\nfunc TestBar(t *testing.T) {}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(tmp, "baz_acceptance_windows_test.go"), []byte("//go:build windows && myacceptance\npackage main\n// isolated comment only\nfunc TestBaz(t *testing.T) {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(tmp, "baz_acceptance_windows_test.go"), []byte("//go:build windows && myacceptance\npackage main\n// isolated comment only\nfunc deadHelper() { _ = \"WHALEISLE_ISOLATED\" }\nfunc TestBaz(t *testing.T) {}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		hits, err := CheckAcceptanceHarnesses(tmp, nil)
@@ -296,7 +350,19 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(hits) != 5 {
-			t.Fatalf("got %v, want 5 acceptance contract hits (missing tag, plain windows tag, missing isolation x3)", hits)
+			t.Fatalf("got %v, want 5 acceptance contract hits (missing tag, default go1.27 tag, unreachable dead helper x3)", hits)
+		}
+	})
+
+	t.Run("commented-install-identity", func(t *testing.T) {
+		if hasActiveDeclaration("/* !define APP_ID \"x\" */\n; !define APP_ID \"x\"\n", ";", `!define APP_ID "x"`) {
+			t.Fatal("commented declarations must not satisfy install identity check")
+		}
+		if !hasActiveDeclaration("!define APP_ID \"x\"\n", ";", `!define APP_ID "x"`) {
+			t.Fatal("active declaration should satisfy install identity check")
+		}
+		if hasActiveDarwinHostReq([]byte("package x\n/* func f() { hostReq := `bad` } */\n"), "bad") {
+			t.Fatal("block-commented hostReq must not satisfy Darwin identity check")
 		}
 	})
 }

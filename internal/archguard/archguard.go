@@ -258,43 +258,55 @@ func CheckUpstreamReadOnly(repoRoot string) ([]string, error) {
 		if parseErr != nil {
 			return parseErr
 		}
+		osAliases := map[string]bool{}
+		joinAliases := map[string]bool{}
+		for _, imp := range f.Imports {
+			pVal, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				continue
+			}
+			local := filepath.Base(pVal)
+			if imp.Name != nil && imp.Name.Name != "" {
+				if imp.Name.Name == "." || imp.Name.Name == "_" {
+					continue
+				}
+				local = imp.Name.Name
+			}
+			switch pVal {
+			case "os":
+				osAliases[local] = true
+			case "path/filepath", "path":
+				joinAliases[local] = true
+			}
+		}
+		if len(osAliases) == 0 {
+			return nil
+		}
+		tainted := collectTaintedUpstreamExprs(f, joinAliases)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			callee := ""
-			switch fn := call.Fun.(type) {
-			case *ast.SelectorExpr:
-				if pkg, ok := fn.X.(*ast.Ident); ok {
-					callee = pkg.Name + "." + fn.Sel.Name
-				}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
 			}
-			switch callee {
-			case "os.WriteFile", "os.Create", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll", "os.Rename", "os.OpenFile":
+			pkgIdent, ok := sel.X.(*ast.Ident)
+			if !ok || !osAliases[pkgIdent.Name] {
+				return true
+			}
+			switch sel.Sel.Name {
+			case "WriteFile", "Create", "Mkdir", "MkdirAll", "Remove", "RemoveAll", "Rename", "OpenFile":
 			default:
 				return true
 			}
+			callee := pkgIdent.Name + "." + sel.Sel.Name
 			for _, arg := range call.Args {
-				var argTouchesUpstream bool
-				ast.Inspect(arg, func(sub ast.Node) bool {
-					lit, ok := sub.(*ast.BasicLit)
-					if !ok || lit.Kind != token.STRING {
-						return true
-					}
-					val, err := strconv.Unquote(lit.Value)
-					if err != nil {
-						return true
-					}
-					if strings.Contains(val, "Deepseek-Harness-Desktop") || strings.Contains(val, "reference/electron") || strings.Contains(val, `reference\electron`) {
-						argTouchesUpstream = true
-						return false
-					}
-					return true
-				})
-				if argTouchesUpstream {
+				if exprTouchesUpstream(arg, tainted, joinAliases) {
 					pos := fset.Position(call.Pos())
 					hits = append(hits, fmt.Sprintf("%s:%d calls %s with upstream path", rel, pos.Line, callee))
+					break
 				}
 			}
 			return true
@@ -348,18 +360,29 @@ func CheckUpstreamReadOnly(repoRoot string) ([]string, error) {
 
 // CheckAcceptanceHarnesses verifies every *_acceptance*_test.go file under
 // cmd/whaleisle carries a dedicated opt-in //go:build tag and every non-exempt
-// live-desktop acceptance entry enforces WHALEISLE_ISOLATED / WHALEISLE_USER_DATA
-// isolation in executable Go AST nodes rather than comments.
+// acceptance entrypoint reaches WHALEISLE_ISOLATED / WHALEISLE_USER_DATA
+// isolation in the executable call graph rather than comments or dead helpers.
 func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]string) ([]string, error) {
 	entries, err := os.ReadDir(cmdDir)
 	if err != nil {
 		return nil, err
 	}
-	defaultWindowsTags := func(tag string) bool {
-		return tag == "windows" || tag == "amd64" || tag == "gc"
-	}
 	var hits []string
 	seen := map[string]bool{}
+	type fnInfo struct {
+		file          string
+		directIsolate bool
+		directHost    bool
+		calls         []string
+	}
+	type cohort struct {
+		files     []string
+		funcs     map[string]*fnInfo
+		testMains []string
+		tests     []string
+	}
+	cohorts := map[string]*cohort{}
+
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, "_test.go") || !strings.Contains(name, "acceptance") {
@@ -391,8 +414,8 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 			}
 			continue
 		}
-		if buildExpr == nil || buildExpr.Eval(defaultWindowsTags) {
-			hits = append(hits, name+": acceptance harness must require a dedicated opt-in //go:build tag (cannot run under plain windows unit tests)")
+		if buildExpr == nil || buildExpr.Eval(isDefaultGoBuildTag) {
+			hits = append(hits, name+": acceptance harness must require a dedicated opt-in //go:build tag (cannot run under default Go build tags)")
 		}
 
 		fset := token.NewFileSet()
@@ -400,42 +423,106 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		hasTestEntry := false
-		hasIsolation := false
+		tagKey := "<untagged:" + name + ">"
+		if buildExpr != nil {
+			tagKey = buildExpr.String()
+		}
+		c := cohorts[tagKey]
+		if c == nil {
+			c = &cohort{funcs: map[string]*fnInfo{}}
+			cohorts[tagKey] = c
+		}
+		c.files = append(c.files, name)
 		for _, decl := range fileAST.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil {
+			if !ok || fn.Recv != nil || fn.Body == nil {
 				continue
 			}
-			if fn.Name.Name == "TestMain" || strings.HasPrefix(fn.Name.Name, "Test") {
-				hasTestEntry = true
-			}
-		}
-		if hasTestEntry {
-			ast.Inspect(fileAST, func(n ast.Node) bool {
+			info := &fnInfo{file: name}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch node := n.(type) {
-				case *ast.Ident:
-					if node.Name == "isolatedDesktopRun" || node.Name == "isolatedDesktopHidden" {
-						hasIsolation = true
-						return false
+				case *ast.CallExpr:
+					switch callee := node.Fun.(type) {
+					case *ast.Ident:
+						info.calls = append(info.calls, callee.Name)
+						if callee.Name == "isolatedDesktopRun" || callee.Name == "isolatedDesktopHidden" {
+							info.directIsolate = true
+						}
+					case *ast.SelectorExpr:
+						if pkg, ok := callee.X.(*ast.Ident); ok {
+							if (pkg.Name == "harness" && callee.Sel.Name == "New") || (pkg.Name == "mygo" && callee.Sel.Name == "NewApp") {
+								info.directHost = true
+							}
+						}
 					}
 				case *ast.SelectorExpr:
 					if pkg, ok := node.X.(*ast.Ident); ok && pkg.Name == "paths" && node.Sel.Name == "EnvUserData" {
-						hasIsolation = true
-						return false
+						info.directIsolate = true
 					}
 				case *ast.BasicLit:
 					if node.Kind == token.STRING {
 						if val, err := strconv.Unquote(node.Value); err == nil && (val == "WHALEISLE_ISOLATED" || val == "WHALEISLE_USER_DATA") {
-							hasIsolation = true
-							return false
+							info.directIsolate = true
 						}
 					}
 				}
 				return true
 			})
-			if !hasIsolation {
-				hits = append(hits, name+": acceptance harness must enforce WHALEISLE_ISOLATED / WHALEISLE_USER_DATA isolation in code")
+			c.funcs[fn.Name.Name] = info
+			if fn.Name.Name == "TestMain" {
+				c.testMains = append(c.testMains, fn.Name.Name)
+			} else if strings.HasPrefix(fn.Name.Name, "Test") {
+				c.tests = append(c.tests, fn.Name.Name)
+			}
+		}
+	}
+
+	reachesIsolation := func(c *cohort, start string) (isolated, startsHost bool) {
+		queue := []string{start}
+		visited := map[string]bool{start: true}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			info := c.funcs[cur]
+			if info == nil {
+				continue
+			}
+			if info.directIsolate {
+				isolated = true
+			}
+			if info.directHost {
+				startsHost = true
+			}
+			for _, next := range info.calls {
+				if !visited[next] {
+					visited[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		return isolated, startsHost
+	}
+
+	for _, c := range cohorts {
+		if len(c.testMains) > 0 {
+			for _, tm := range c.testMains {
+				isolated, _ := reachesIsolation(c, tm)
+				if !isolated {
+					hits = append(hits, c.funcs[tm].file+": TestMain does not reach WHALEISLE_ISOLATED / WHALEISLE_USER_DATA isolation")
+				}
+			}
+			for _, tn := range c.tests {
+				isolated, startsHost := reachesIsolation(c, tn)
+				if startsHost && !isolated {
+					hits = append(hits, fmt.Sprintf("%s (%s): starts Host/App without reaching isolation guard", c.funcs[tn].file, tn))
+				}
+			}
+			continue
+		}
+		for _, tn := range c.tests {
+			isolated, _ := reachesIsolation(c, tn)
+			if !isolated {
+				hits = append(hits, fmt.Sprintf("%s (%s): acceptance test must reach WHALEISLE_ISOLATED / WHALEISLE_USER_DATA isolation", c.funcs[tn].file, tn))
 			}
 		}
 	}
@@ -446,6 +533,98 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 	}
 	sort.Strings(hits)
 	return hits, nil
+}
+
+func isDefaultGoBuildTag(tag string) bool {
+	switch tag {
+	case "windows", "linux", "darwin", "unix", "amd64", "arm64", "386", "arm", "gc", "gccgo", "cgo":
+		return true
+	default:
+		return strings.HasPrefix(tag, "go1.")
+	}
+}
+
+func isUpstreamSnippet(s string) bool {
+	return strings.Contains(s, "Deepseek-Harness-Desktop") || strings.Contains(s, "reference/electron") || strings.Contains(s, `reference\electron`)
+}
+
+func exprTouchesUpstream(expr ast.Expr, tainted map[string]bool, joinAliases map[string]bool) bool {
+	var hit bool
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if hit {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.BasicLit:
+			if node.Kind == token.STRING {
+				if val, err := strconv.Unquote(node.Value); err == nil && isUpstreamSnippet(val) {
+					hit = true
+					return false
+				}
+			}
+		case *ast.Ident:
+			if tainted[node.Name] {
+				hit = true
+				return false
+			}
+		case *ast.CallExpr:
+			if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
+				if pkg, ok := sel.X.(*ast.Ident); ok && joinAliases[pkg.Name] && sel.Sel.Name == "Join" {
+					var joined []string
+					for _, a := range node.Args {
+						if lit, ok := a.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+							if val, err := strconv.Unquote(lit.Value); err == nil {
+								joined = append(joined, val)
+							}
+						}
+					}
+					if isUpstreamSnippet(strings.Join(joined, "/")) {
+						hit = true
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+	return hit
+}
+
+func collectTaintedUpstreamExprs(f *ast.File, joinAliases map[string]bool) map[string]bool {
+	tainted := map[string]bool{}
+	for pass := 0; pass < 4; pass++ {
+		changed := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch stmt := n.(type) {
+			case *ast.ValueSpec:
+				for i, name := range stmt.Names {
+					if name.Name == "_" || i >= len(stmt.Values) {
+						continue
+					}
+					if !tainted[name.Name] && exprTouchesUpstream(stmt.Values[i], tainted, joinAliases) {
+						tainted[name.Name] = true
+						changed = true
+					}
+				}
+			case *ast.AssignStmt:
+				for i, lhs := range stmt.Lhs {
+					ident, ok := lhs.(*ast.Ident)
+					if !ok || ident.Name == "_" || i >= len(stmt.Rhs) {
+						continue
+					}
+					if !tainted[ident.Name] && exprTouchesUpstream(stmt.Rhs[i], tainted, joinAliases) {
+						tainted[ident.Name] = true
+						changed = true
+					}
+				}
+			}
+			return true
+		})
+		if !changed {
+			break
+		}
+	}
+	return tainted
 }
 
 // CheckStrayRootScripts returns script filenames placed directly in repoRoot.

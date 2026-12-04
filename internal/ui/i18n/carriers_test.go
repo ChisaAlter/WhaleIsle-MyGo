@@ -31,14 +31,14 @@ var carrierScan = []struct {
 	{"../diffsurface", regexp.MustCompile(`\.Status|ScanError|CompareError|GenerationError|RepositoryStatusError|errMsg|BranchStatus|SetDetails`)},
 	{"../theme", regexp.MustCompile(`\.Status = `)},
 	{"../frame", regexp.MustCompile(`NavigationError|closeError|JSONError|\.message = |fail\(`)},
-	{"../projects", regexp.MustCompile(`NavigationError|Description:|ui\.Text\(c, `)},
+	{"../projects", regexp.MustCompile(`NavigationError|Description:`)},
 	{"../im", regexp.MustCompile(`copyError|\.err = `)},
 	{"../schedule", regexp.MustCompile(`\.status = `)},
 	{"../assistant", regexp.MustCompile(`return err\.Error|ReviewText`)},
 	{"../widgets/markdown", regexp.MustCompile(`label = `)},
 	// The import wizard paints a session row's reason itself, so the launcher
 	// owes every row a sentence rather than a string from below.
-	{"../launcher", regexp.MustCompile(`label|ui\.Text\(c, |releaseText`)},
+	{"../launcher", regexp.MustCompile(`label|releaseText`)},
 	// The importer is the row's model: it classifies a session it cannot copy
 	// and hands over a category. Text put on an item here has no reader but
 	// the screen, so it must not come from a failure.
@@ -46,42 +46,42 @@ var carrierScan = []struct {
 	// boot is where a second classifier grew last time, and no CI job runs its
 	// tests: the page's status line and its failure pane come from a failed
 	// start, so this walk is the only thing watching them.
-	{"../boot", regexp.MustCompile(`ui\.Text\(c, |StatusText = |Label\(`)},
+	{"../boot", regexp.MustCompile(`StatusText = |Label\(`)},
 	// The chat speaks a turn's failure and the sidebar speaks a Session's title,
 	// and both take strings the Host wrote: the same walk keeps a new surface
 	// from painting the transport's own text.
-	{"../chat", regexp.MustCompile(`ui\.Text\(c, |ui\.Span\{Text:|Label\(`)},
-	{"../sidebar", regexp.MustCompile(`ui\.Text\(c, |Label\(|Description\(`)},
+	{"../chat", regexp.MustCompile(`ui\.Span\{Text:|Label\(`)},
+	{"../sidebar", regexp.MustCompile(`Label\(|Description\(`)},
 	// The native Whale UI renderer paints program text and action failures:
 	// failures go through errcopy (Alert, FieldError), never their own words.
 	{"../openui", regexp.MustCompile(`paragraph\(|text\(|Alert\(|FieldError\(|Label\(`)},
 	// hoststate is the copy every surface reads while the local service is not
 	// ready: the sentence itself is the product, so nothing below it may leak a
 	// failure's own words into it.
-	{"../../hoststate", regexp.MustCompile(`Line:|Note:|Placeholder:|Action:|ui\.Text\(c, `)},
+	{"../../hoststate", regexp.MustCompile(`Line:|Note:|Placeholder:|Action:`)},
 	// Audited UI packages whose painted status, alerts and labels must route
 	// failures through internal/errcopy instead of painting raw error strings.
-	{"../agents", regexp.MustCompile(`ui\.Text\(c, |Label\(|Description\(`)},
-	{"../webview", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../browserpreview", regexp.MustCompile(`ui\.Text\(c, |ActionMessage\s*=|\.Error\s*=|Label\(`)},
-	{"../market", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../pluginmanager", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../interaction", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../custompanel", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../settings", regexp.MustCompile(`ui\.Text\(c, |kText\(c, |kHint\(c, |kBody\(c, |kError\(c, |settingsNotice\(|settingsAuthoredFailure\(`)},
-	{"../chrome", regexp.MustCompile(`ui\.Text\(c, |Label\(|Description\(|GenerateError|StatusText`)},
-	{"../coss", regexp.MustCompile(`ui\.Text\(c, |Label\(|Description\(|FieldError\(|Alert\(|Error:`)},
-	{"../dirpick", regexp.MustCompile(`ui\.Text\(c, |Label\(|CreateError|Message:|Alert\(`)},
-	{"../filelink", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../pagekit", regexp.MustCompile(`ui\.Text\(c, |Label\(|FaultSentence\(|Note\(|Alert\(`)},
-	{"../planpreview", regexp.MustCompile(`ui\.Text\(c, |Label\(|StatusMessage\(`)},
-	{"../sessioncost", regexp.MustCompile(`ui\.Text\(c, |Label\(|FieldError\(|Alert\(|costText\(`)},
-	{"../usage", regexp.MustCompile(`ui\.Text\(c, |Label\(|FaultSentence\(|Note\(|usageText\(`)},
-	{"../welcome", regexp.MustCompile(`ui\.Text\(c, |Label\(|Hint|Note|welcomeNoticeCopy\(`)},
-	{"../widgets", regexp.MustCompile(`ui\.Text\(c, |Label\(|Alert\(|AckLive\(|StatusLine\(`)},
-	{"../widgets/ansi", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../widgets/diff", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
-	{"../workspacepicker", regexp.MustCompile(`ui\.Text\(c, |Label\(|registrationFailureText|managementFailureText|ui\.Text`)},
+	{"../agents", regexp.MustCompile(`Label\(|Description\(`)},
+	{"../webview", regexp.MustCompile(`Label\(`)},
+	{"../browserpreview", regexp.MustCompile(`ActionMessage\s*=|\.Error\s*=|Label\(`)},
+	{"../market", regexp.MustCompile(`Label\(`)},
+	{"../pluginmanager", regexp.MustCompile(`Label\(`)},
+	{"../interaction", regexp.MustCompile(`Label\(`)},
+	{"../custompanel", regexp.MustCompile(`Label\(`)},
+	{"../settings", regexp.MustCompile(`kText\(c, |kHint\(c, |kBody\(c, |kError\(c, |settingsNotice\(|settingsAuthoredFailure\(`)},
+	{"../chrome", regexp.MustCompile(`Label\(|Description\(|GenerateError|StatusText`)},
+	{"../coss", regexp.MustCompile(`Label\(|Description\(|Error:`)},
+	{"../dirpick", regexp.MustCompile(`Label\(|CreateError|Message:`)},
+	{"../filelink", regexp.MustCompile(`Label\(`)},
+	{"../pagekit", regexp.MustCompile(`Label\(|Note\(`)},
+	{"../planpreview", regexp.MustCompile(`Label\(|StatusMessage\(`)},
+	{"../sessioncost", regexp.MustCompile(`Label\(|costText\(`)},
+	{"../usage", regexp.MustCompile(`Label\(|Note\(|usageText\(`)},
+	{"../welcome", regexp.MustCompile(`Label\(|Hint|Note|welcomeNoticeCopy\(`)},
+	{"../widgets", regexp.MustCompile(`Label\(|AckLive\(|StatusLine\(`)},
+	{"../widgets/ansi", regexp.MustCompile(`Label\(`)},
+	{"../widgets/diff", regexp.MustCompile(`Label\(`)},
+	{"../workspacepicker", regexp.MustCompile(`Label\(|registrationFailureText|managementFailureText`)},
 }
 
 // localCarrierGuardFiles lists UI packages that enforce raw-error prohibition
@@ -107,10 +107,7 @@ var carrierScanExemptions = map[string]string{
 // painted line may match it only when the words never reach the screen: .Error()
 // is the transport's, and the two import-catalog fields are the shape this scan
 // was added for, where a scanner's message became a checkbox's second half.
-var (
-	rawFailure            = regexp.MustCompile(`\.Error\(\)|UnsupportedReason|UnsupportedDetail|\bllm-[a-z0-9._-]+\s*:`)
-	commonPaintedCarriers = regexp.MustCompile(`pagekit\.(?:Title|SectionTitle|Strong|Body|Muted|Caption|Code|Danger|Note|FaultSentence)\(|coss\.(?:Alert|FieldError)\(`)
-)
+var rawFailure = regexp.MustCompile(`\.Error\(\)|UnsupportedReason|UnsupportedDetail|\bllm-[a-z0-9._-]+\s*:`)
 
 // verbatimDiagnostics marks the one carrier whose job is to show the failure
 // word for word: the progress panel that offers "copy full error". A person
@@ -120,7 +117,7 @@ const verbatimDiagnostics = "verbatim-diagnostics"
 func scanRawCarrierViolations(dir, file string, source []byte, carrier *regexp.Regexp) []string {
 	var hits []string
 	for index, line := range strings.Split(string(source), "\n") {
-		if !rawFailure.MatchString(line) || (!carrier.MatchString(line) && !commonPaintedCarriers.MatchString(line)) {
+		if !rawFailure.MatchString(line) || !carrier.MatchString(line) {
 			continue
 		}
 		if strings.Contains(line, verbatimDiagnostics) {
@@ -174,17 +171,17 @@ func scanASTPaintedCarriers(file string, source []byte) ([]string, error) {
 		aliases[local] = kind
 	}
 
-	lines := strings.Split(string(source), "\n")
-	hasVerbatim := func(startLine, endLine int) bool {
-		if startLine < 1 {
-			startLine = 1
-		}
-		if endLine > len(lines) {
-			endLine = len(lines)
-		}
-		for ln := startLine; ln <= endLine; ln++ {
-			if strings.Contains(lines[ln-1], verbatimDiagnostics) {
-				return true
+	hasVerbatimComment := func(startLine, endLine int) bool {
+		for _, cg := range f.Comments {
+			cStart := fset.Position(cg.Pos()).Line
+			cEnd := fset.Position(cg.End()).Line
+			if cEnd < startLine || cStart > endLine {
+				continue
+			}
+			for _, comment := range cg.List {
+				if strings.Contains(comment.Text, verbatimDiagnostics) {
+					return true
+				}
 			}
 		}
 		return false
@@ -250,7 +247,7 @@ func scanASTPaintedCarriers(file string, source []byte) ([]string, error) {
 		}
 		startLine := fset.Position(call.Pos()).Line
 		endLine := fset.Position(call.End()).Line
-		if hasVerbatim(startLine, endLine) {
+		if hasVerbatimComment(startLine, endLine) {
 			return true
 		}
 		hits = append(hits, file+":"+strconvLine(startLine)+" passes raw error to "+pkgIdent.Name+"."+sel.Sel.Name+"()")
@@ -300,44 +297,50 @@ func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 		t.Fatal("scanned no source files")
 	}
 
-	err := filepath.WalkDir("..", func(p string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
+	scanTree := func(root string, skipExemptions bool) error {
+		return filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if d.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			if skipExemptions {
+				rel, err := filepath.Rel(root, filepath.Dir(p))
+				if err != nil {
+					return err
+				}
+				if carrierScanExemptions["../"+filepath.ToSlash(rel)] != "" {
+					return nil
+				}
+			}
+			source, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			astHits, err := scanASTPaintedCarriers(filepath.ToSlash(p), source)
+			if err != nil {
+				t.Errorf("parse %s: %v", p, err)
+				return nil
+			}
+			for _, hit := range astHits {
+				t.Errorf("%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
+					hit, verbatimDiagnostics)
 			}
 			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			return nil
-		}
-		rel, err := filepath.Rel("..", filepath.Dir(p))
-		if err != nil {
-			return err
-		}
-		pkgKey := "../" + filepath.ToSlash(rel)
-		if carrierScanExemptions[pkgKey] != "" {
-			return nil
-		}
-		source, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		astHits, err := scanASTPaintedCarriers(filepath.ToSlash(p), source)
-		if err != nil {
-			t.Errorf("parse %s: %v", p, err)
-			return nil
-		}
-		for _, hit := range astHits {
-			t.Errorf("%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
-				hit, verbatimDiagnostics)
-		}
-		return nil
-	})
-	if err != nil {
+		})
+	}
+	if err := scanTree("..", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanTree("../../hoststate", false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -412,14 +415,14 @@ func TestAllUIPackagesCoveredByCarrierGuard(t *testing.T) {
 }
 
 func TestCarrierScannerCatchesRawErrors(t *testing.T) {
-	pat := regexp.MustCompile(`ui\.Text\(c, |Label\(`)
-	bad := []byte("ui.Text(c, err.Error())\nLabel(\"fail: \" + err.Error())\npagekit.Muted(c, err.Error())\npagekit.Danger(c, err.Error())\npagekit.FaultSentence(c, coss.AlertError, err.Error(), nil)\ncoss.Alert(c, err.Error(), \"\", coss.AlertOptions{})\n")
-	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 6 {
-		t.Fatalf("expected 6 carrier violations, got %v", hits)
+	pat := regexp.MustCompile(`Label\(`)
+	bad := []byte("Label(\"fail: \" + err.Error())\n")
+	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 1 {
+		t.Fatalf("expected 1 line carrier violation, got %v", hits)
 	}
-	ok := []byte("ui.Text(c, errcopy.Sentence(err))\npagekit.Muted(c, errcopy.Sentence(err))\nui.Text(c, err.Error()) // verbatim-diagnostics\n")
+	ok := []byte("ui.Text(c, \"ok\"); log.Print(err.Error())\nLabel(err.Error()) // verbatim-diagnostics\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {
-		t.Fatalf("unexpected carrier violations: %v", hits)
+		t.Fatalf("unexpected line carrier violations: %v", hits)
 	}
 
 	astSrc := []byte(`package demo
@@ -435,6 +438,7 @@ func paint(c *ui.Context, err error) {
 		coss.AlertOptions{})
 	pk.FaultSentence(c, coss.AlertError, "prefix: "+err.Error(), nil)
 	pk.Muted(c, UnsupportedReason)
+	ui.Text(c, "verbatim-diagnostics: "+err.Error())
 	ui.Text(c, "ok"); log.Print(err.Error())
 	ui.Text(c,
 		err.Error(),
@@ -445,7 +449,7 @@ func paint(c *ui.Context, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(astHits) != 3 {
-		t.Fatalf("expected 3 AST carrier violations (multiline Alert, aliased FaultSentence, UnsupportedReason; no false positive on log or verbatim), got %v", astHits)
+	if len(astHits) != 4 {
+		t.Fatalf("expected 4 AST carrier violations (multiline Alert, aliased FaultSentence, UnsupportedReason, string-literal verbatim bypass; 0 false positive on log or real comment), got %v", astHits)
 	}
 }

@@ -12,11 +12,12 @@ import (
 const maxRootAgentsMarkdownBytes = 1024
 
 var (
-	reMarkdownLink      = regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)`)
+	reMarkdownLink      = regexp.MustCompile(`\[[^\]]*\]\((?:<([^>]+)>|([^)\s]+))`)
 	reMarkdownRefDef    = regexp.MustCompile(`(?m)^\s{0,3}\[[^\]]+\]:\s*<?([^>\s]+)>?`)
-	reHTMLAttrRefDouble = regexp.MustCompile(`\b(?:href|src)="([^"]+)"`)
-	reHTMLAttrRefSingle = regexp.MustCompile(`\b(?:href|src)='([^']+)'`)
+	reHTMLAttrRefDouble = regexp.MustCompile(`\b(?:href|src)\s*=\s*"([^"]+)"`)
+	reHTMLAttrRefSingle = regexp.MustCompile(`\b(?:href|src)\s*=\s*'([^']+)'`)
 	reInlineCodeSpan    = regexp.MustCompile("`+[^`\n]*`+")
+	reWinDrivePath      = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
 )
 
 func checkDocSurface(repoRoot string) ([]string, error) {
@@ -76,6 +77,8 @@ func checkDocSurface(repoRoot string) ([]string, error) {
 		{"README.md", false},
 		{"README.en.md", false},
 		{"docs/review-20261020/CLOSURE-AUDIT.md", false},
+		{"docs/review-20261022/round133-caption-and-motion.md", false},
+		{"docs/review-20261022/round136-caption-inset-and-easing.md", false},
 	}
 	for _, doc := range checkedDocs {
 		raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(doc.rel)))
@@ -92,27 +95,36 @@ func checkDocSurface(repoRoot string) ([]string, error) {
 	return hits, nil
 }
 
+func leadingFenceRun(line string) (char byte, count int) {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return 0, 0
+	}
+	ch := trimmed[0]
+	for count < len(trimmed) && trimmed[count] == ch {
+		count++
+	}
+	return ch, count
+}
+
 func stripMarkdownCode(body string) string {
 	var out strings.Builder
-	var fence string
+	var fenceChar byte
+	var fenceLen int
 	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if fence == "" {
-			if strings.HasPrefix(trimmed, "```") {
-				fence = "```"
-				out.WriteByte('\n')
-				continue
-			}
-			if strings.HasPrefix(trimmed, "~~~") {
-				fence = "~~~"
+		ch, count := leadingFenceRun(trimmed)
+		if fenceChar == 0 {
+			if count >= 3 {
+				fenceChar, fenceLen = ch, count
 				out.WriteByte('\n')
 				continue
 			}
 			out.WriteString(reInlineCodeSpan.ReplaceAllString(line, ""))
 			out.WriteByte('\n')
 		} else {
-			if strings.HasPrefix(trimmed, fence) {
-				fence = ""
+			if ch == fenceChar && count >= fenceLen && strings.TrimSpace(trimmed[count:]) == "" {
+				fenceChar, fenceLen = 0, 0
 			}
 			out.WriteByte('\n')
 		}
@@ -129,6 +141,10 @@ func checkRelativeDocLinks(repoRoot, realRoot, docRel, body string) []string {
 		}
 		lower := strings.ToLower(target)
 		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "mailto:") {
+			return
+		}
+		if reWinDrivePath.MatchString(target) {
+			hits = append(hits, fmt.Sprintf("%s contains non-portable drive path link %q", docRel, rawTarget))
 			return
 		}
 		if idx := strings.IndexAny(target, "#?"); idx >= 0 {
@@ -160,7 +176,14 @@ func checkRelativeDocLinks(repoRoot, realRoot, docRel, body string) []string {
 	}
 
 	stripped := stripMarkdownCode(body)
-	for _, pat := range []*regexp.Regexp{reMarkdownLink, reMarkdownRefDef, reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
+	for _, m := range reMarkdownLink.FindAllStringSubmatch(stripped, -1) {
+		if m[1] != "" {
+			checkTarget(m[1])
+		} else {
+			checkTarget(m[2])
+		}
+	}
+	for _, pat := range []*regexp.Regexp{reMarkdownRefDef, reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
 		for _, m := range pat.FindAllStringSubmatch(stripped, -1) {
 			checkTarget(m[1])
 		}
@@ -199,15 +222,18 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		return tmp
 	}
 
-	t.Run("broken-link-ref-and-codeblock", func(t *testing.T) {
+	t.Run("broken-link-ref-spaced-html-drive-and-fence", func(t *testing.T) {
 		tmp := setupClean(t)
 		body := strings.Join([]string{
 			"[arch](ARCHITECTURE.md)",
 			"[ref]: missing-ref.md",
-			"<img src='missing-single.png' />",
-			"```markdown",
-			"[ignored-in-fence](not-a-real-file.md)",
+			"<img src = 'missing-single.png' />",
+			"[drive](<C:/AI/WhaleIsle-MyGo/docs/parity/chrome-metrics-20261024.md>)",
+			"````markdown",
 			"```",
+			"[ignored-after-short-fence](not-a-real-file.md)",
+			"```",
+			"````",
 			"`[ignored-inline](also-not-real.md)`",
 		}, "\n")
 		if err := os.WriteFile(filepath.Join(tmp, "README.md"), []byte(body), 0o644); err != nil {
@@ -217,8 +243,8 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hits) != 3 {
-			t.Fatalf("got %v, want 3 broken link hits (inline, ref-def, single-quote HTML; none from code)", hits)
+		if len(hits) != 4 {
+			t.Fatalf("got %v, want 4 broken link hits (inline, ref-def, spaced single-quote HTML, drive path; none inside 4-tick fence or inline code)", hits)
 		}
 	})
 
