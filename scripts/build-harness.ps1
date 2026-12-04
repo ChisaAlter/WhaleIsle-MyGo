@@ -202,7 +202,7 @@ if (-not $nodeCmd -or -not $npmCmd) {
 }
 
 if (-not (Test-Path (Join-Path $HarnessDir 'package.json'))) {
-    throw "Harness sources not found at $HarnessDir - copy them from reference\electron\vendor first (robocopy /E, see docs/plan.md M0)."
+    throw "Harness sources not found at $HarnessDir - copy them from reference\electron\vendor first (robocopy /E)."
 }
 
 # The build embeds a short commit hash into client artifacts and reads it via

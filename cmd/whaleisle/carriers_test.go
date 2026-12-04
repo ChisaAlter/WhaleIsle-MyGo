@@ -171,7 +171,7 @@ func TestCmdNeverPaintsARawError(t *testing.T) {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		for _, f := range findings {
-			t.Errorf("%s:%d [%s] keeps a raw error: %s", f.file, f.line, f.rule, f.text)
+			t.Errorf("%s:%d [%s] keeps a raw error: %s\n  use internal/errcopy.Sentence/Under for user-visible copy, or annotate non-UI logs with // %s <reason>", f.file, f.line, f.rule, f.text, rawOK)
 		}
 	}
 	if scanned == 0 {

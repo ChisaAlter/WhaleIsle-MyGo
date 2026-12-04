@@ -17,8 +17,8 @@
 //
 // # Host surface
 //
-// MyGo鲸屿's plan (docs/plan.md) is a borderless WebView2 child window
-// aligned to a native panel rectangle inside the main Content window.
+// Host creates a borderless WebView2 child window aligned to a native panel
+// rectangle inside the main Content window.
 //
 //	type Host struct { /* opaque */ }
 //	func NewHost(parent *mygo.Window, opts HostOptions) (*Host, error)

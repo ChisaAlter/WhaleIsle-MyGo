@@ -12,7 +12,7 @@ type FieldOptions struct {
 	Description string
 	// Error shows below the control in destructive-foreground and marks
 	// the control invalid. It must be a sentence from internal/errcopy,
-	// never a raw error (docs/error-copy.md).
+	// never a raw error.
 	Error    string
 	Disabled bool
 	Key      any

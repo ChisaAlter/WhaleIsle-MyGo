@@ -2,7 +2,7 @@
 // immutable view (Published), an ownership lease for async work (LeaseOwner)
 // and a classified failure safe for view state (Fault). They replace the
 // per-store deep-copy snapshots, ad-hoc generation counters and raw error
-// strings described in ARCHITECTURE.md §8.2.
+// strings.
 package state
 
 import (

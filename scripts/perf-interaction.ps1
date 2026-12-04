@@ -10,7 +10,7 @@
 #   the real ones; the input is a posted message, not a hardware event.
 # - Trace: the engine's own per-frame trace (MYGO_FRAME_TRACE); the report
 #   (scripts/perf-interaction-report.mjs) aligns it with the step timestamps and
-#   checks the interaction gates in ARCHITECTURE.md section 11.
+#   checks the interaction GATES defined there.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\perf-interaction.ps1 -Exe tmp\latest-direct\whaleisle.exe -Label before
 #   ... -UserData <dir>      use this isolated profile instead of a snapshot of the real one

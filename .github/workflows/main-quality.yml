@@ -131,6 +131,7 @@ jobs:
             ./internal/accountlogout \
             ./internal/app/gitwork \
             ./internal/app/startup \
+            ./internal/archguard \
             ./internal/cicoverage \
             ./internal/desktop/beamraster \
             ./internal/desktop/terminalruntime \

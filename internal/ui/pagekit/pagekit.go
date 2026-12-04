@@ -1,7 +1,7 @@
 // Package pagekit holds the page-level pieces the tool pages (Plugins,
 // Plugin Market, Scheduled Tasks, Usage) share on top of internal/ui/coss:
 // the page frame and header, the coss type ramp for running text, inline
-// failure feedback that never shows a raw error (docs/error-copy.md), loading
+// failure feedback that never shows a raw error (via internal/errcopy), loading
 // skeletons, and the memo-region versions those pages key their lists by.
 //
 // Everything here reads design.For(c); nothing does I/O, starts goroutines

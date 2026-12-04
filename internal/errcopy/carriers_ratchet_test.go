@@ -27,8 +27,8 @@ var ratchetDirs = []string{"../store", "../app", "../ui/sidebar"}
 
 // carrierViolation is one assignment of a failure's own text into a field:
 // x.Err = err.Error(), Err: err.Error(), or a fmt string built from an
-// error. These are the shapes a view-state/snapshot struct uses to carry a
-// failure, and they are exactly what docs/error-copy.md forbids there.
+// error. View-state/snapshot structs must carry *state.Fault or errcopy copy,
+// never raw failure wording.
 type carrierViolation struct {
 	file string
 	line int

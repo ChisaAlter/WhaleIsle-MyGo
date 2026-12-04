@@ -8,8 +8,8 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-// Dock motion tokens matching docs/motion.md, docs/features/composer-dock-stability.md,
-// TaskDock.module.css, GoalBar.module.css, and QueueDock.tsx/QueueDock.module.css.
+// Dock motion tokens matching TaskDock.module.css, GoalBar.module.css,
+// and QueueDock.tsx/QueueDock.module.css.
 const (
 	DockSlideDuration        = widgets.DefaultDuration // 200ms clipped vertical slide
 	PlanLeavingMaxDuration   = 8000 * time.Millisecond

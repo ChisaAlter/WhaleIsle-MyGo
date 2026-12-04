@@ -2,7 +2,7 @@
 // decides when each subsystem starts. The shell reports facts (Host
 // transport, $events, workbench baselines); this package turns them into one
 // observable level per Host generation and releases deferred work against it
-// (ARCHITECTURE.md §8.2: native first frame, Host Ready, workspace Ready).
+// (native first frame, Host Ready, workspace Ready).
 package startup
 
 import (

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// SectionID is one of the fifteen harness settings areas from docs/plan.md §3.2,
+// SectionID identifies one of the harness settings areas,
 // plus SectionOther for namespaces that do not map to a known section.
 type SectionID string
 

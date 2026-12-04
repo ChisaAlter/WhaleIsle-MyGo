@@ -2,7 +2,9 @@ package i18n
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -63,6 +65,38 @@ var carrierScan = []struct {
 	{"../interaction", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
 	{"../custompanel", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
 	{"../settings", regexp.MustCompile(`ui\.Text\(c, |kText\(c, |kHint\(c, |kBody\(c, |kError\(c, |settingsNotice\(|settingsAuthoredFailure\(`)},
+	{"../chrome", regexp.MustCompile(`ui\.Text\(c, |Label\(|Description\(|GenerateError|StatusText`)},
+	{"../coss", regexp.MustCompile(`ui\.Text\(c, |Label\(|Description\(|FieldError\(|Alert\(|Error:`)},
+	{"../dirpick", regexp.MustCompile(`ui\.Text\(c, |Label\(|CreateError|Message:|Alert\(`)},
+	{"../filelink", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
+	{"../pagekit", regexp.MustCompile(`ui\.Text\(c, |Label\(|FaultSentence\(|Note\(|Alert\(`)},
+	{"../planpreview", regexp.MustCompile(`ui\.Text\(c, |Label\(|StatusMessage\(`)},
+	{"../sessioncost", regexp.MustCompile(`ui\.Text\(c, |Label\(|FieldError\(|Alert\(|costText\(`)},
+	{"../usage", regexp.MustCompile(`ui\.Text\(c, |Label\(|FaultSentence\(|Note\(|usageText\(`)},
+	{"../welcome", regexp.MustCompile(`ui\.Text\(c, |Label\(|Hint|Note|welcomeNoticeCopy\(`)},
+	{"../widgets", regexp.MustCompile(`ui\.Text\(c, |Label\(|Alert\(|AckLive\(|StatusLine\(`)},
+	{"../widgets/ansi", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
+	{"../widgets/diff", regexp.MustCompile(`ui\.Text\(c, |Label\(`)},
+	{"../workspacepicker", regexp.MustCompile(`ui\.Text\(c, |Label\(|registrationFailureText|managementFailureText|ui\.Text`)},
+}
+
+// localCarrierGuardFiles lists UI packages that enforce raw-error prohibition
+// in their own dedicated test files rather than carrierScan.
+var localCarrierGuardFiles = map[string]string{
+	"../chat":     "copy_test.go",
+	"../composer": "copy_test.go",
+	"../files":    "carrier_guard_test.go",
+}
+
+// carrierScanExemptions lists non-painting packages under internal/ui that
+// intentionally do not carry painted user error copy.
+var carrierScanExemptions = map[string]string{
+	"../design":                 "design tokens only; renders no UI",
+	"../design/gen":             "CLI code generator for design tokens",
+	"../designguard":            "design literal AST guard package",
+	"../i18n":                   "translation catalog and carrier guard package itself",
+	"../settings/failurepolicy": "AST guard helper for settings failures",
+	"../toastpolicy":            "AST guard helper prohibiting floating toasts",
 }
 
 // rawFailure is every field or call that carries a failure's own words. A
@@ -75,6 +109,34 @@ var rawFailure = regexp.MustCompile(`\.Error\(\)|UnsupportedReason|UnsupportedDe
 // word for word: the progress panel that offers "copy full error". A person
 // asking for the log text gets the log text there, and nowhere else.
 const verbatimDiagnostics = "verbatim-diagnostics"
+
+func scanRawCarrierViolations(dir, file string, source []byte, carrier *regexp.Regexp) []string {
+	var hits []string
+	for index, line := range strings.Split(string(source), "\n") {
+		if !rawFailure.MatchString(line) || !carrier.MatchString(line) {
+			continue
+		}
+		if strings.Contains(line, verbatimDiagnostics) {
+			continue
+		}
+		hits = append(hits, file+":"+strconvLine(index+1)+" paints a raw error: "+strings.TrimSpace(line))
+	}
+	return hits
+}
+
+func strconvLine(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
 
 func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 	scanned := 0
@@ -93,19 +155,94 @@ func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 				t.Fatalf("read %s/%s: %v", scan.dir, name, err)
 			}
 			scanned++
-			for index, line := range strings.Split(string(source), "\n") {
-				if !rawFailure.MatchString(line) || !scan.carrier.MatchString(line) {
-					continue
-				}
-				if strings.Contains(line, verbatimDiagnostics) {
-					continue
-				}
-				t.Errorf("%s/%s:%d paints a raw error: %s\n  use internal/errcopy.Sentence for the sentence, or translate a classified category, and keep the raw text for the log",
-					scan.dir, name, index+1, strings.TrimSpace(line))
+			for _, hit := range scanRawCarrierViolations(scan.dir, name, source, scan.carrier) {
+				t.Errorf("%s/%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
+					scan.dir, hit, verbatimDiagnostics)
 			}
 		}
 	}
 	if scanned == 0 {
 		t.Fatal("scanned no source files")
+	}
+}
+
+// TestAllUIPackagesCoveredByCarrierGuard enforces that every Go package under
+// internal/ui with production source files is registered in carrierScan, has a
+// local carrier guard test, or carries an explicit reason in carrierScanExemptions.
+func TestAllUIPackagesCoveredByCarrierGuard(t *testing.T) {
+	covered := make(map[string]bool, len(carrierScan)+len(localCarrierGuardFiles)+len(carrierScanExemptions))
+	for _, scan := range carrierScan {
+		covered[scan.dir] = true
+	}
+	for dir, guardFile := range localCarrierGuardFiles {
+		if _, err := os.Stat(filepath.Join(dir, guardFile)); err != nil {
+			t.Fatalf("local carrier guard %s/%s missing: %v", dir, guardFile, err)
+		}
+		covered[dir] = true
+	}
+
+	uiRoot := ".."
+	prodDirs := map[string]bool{}
+	err := filepath.WalkDir(uiRoot, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(uiRoot, filepath.Dir(p))
+		if err != nil {
+			return err
+		}
+		prodDirs["../"+filepath.ToSlash(rel)] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var missing []string
+	for dir := range prodDirs {
+		if !covered[dir] && carrierScanExemptions[dir] == "" {
+			missing = append(missing, dir)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Fatalf("UI packages missing raw-error carrier guard coverage: %v\nRegister each painting package in internal/ui/i18n/carriers_test.go carrierScan (or explain why it renders no copy in carrierScanExemptions).", missing)
+	}
+
+	var stale []string
+	for dir, reason := range carrierScanExemptions {
+		if strings.TrimSpace(reason) == "" {
+			stale = append(stale, dir+" (empty reason)")
+		} else if !prodDirs[dir] {
+			stale = append(stale, dir+" (no production .go files)")
+		} else if covered[dir] {
+			stale = append(stale, dir+" (already covered by carrierScan/local guard)")
+		}
+	}
+	sort.Strings(stale)
+	if len(stale) > 0 {
+		t.Fatalf("stale carrierScanExemptions entries: %v", stale)
+	}
+}
+
+func TestCarrierScannerCatchesRawErrors(t *testing.T) {
+	pat := regexp.MustCompile(`ui\.Text\(c, |Label\(`)
+	bad := []byte("ui.Text(c, err.Error())\nLabel(\"fail: \" + err.Error())\n")
+	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 2 {
+		t.Fatalf("expected 2 carrier violations, got %v", hits)
+	}
+	ok := []byte("ui.Text(c, errcopy.Sentence(err))\nui.Text(c, err.Error()) // verbatim-diagnostics\n")
+	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {
+		t.Fatalf("unexpected carrier violations: %v", hits)
 	}
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reads one scripts/perf-interaction.ps1 run (run.json + frames.csv) and checks
-// the interaction gates of ARCHITECTURE.md section 11.
+// the interaction GATES defined below.
 //
 //   node scripts/perf-interaction-report.mjs <run dir>
 //   node scripts/perf-interaction-report.mjs <before dir> <after dir>   (adds a comparison)
