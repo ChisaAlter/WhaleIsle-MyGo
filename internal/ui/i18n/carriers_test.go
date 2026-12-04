@@ -103,7 +103,10 @@ var carrierScanExemptions = map[string]string{
 // painted line may match it only when the words never reach the screen: .Error()
 // is the transport's, and the two import-catalog fields are the shape this scan
 // was added for, where a scanner's message became a checkbox's second half.
-var rawFailure = regexp.MustCompile(`\.Error\(\)|UnsupportedReason|UnsupportedDetail|\bllm-[a-z0-9._-]+\s*:`)
+var (
+	rawFailure            = regexp.MustCompile(`\.Error\(\)|UnsupportedReason|UnsupportedDetail|\bllm-[a-z0-9._-]+\s*:`)
+	commonPaintedCarriers = regexp.MustCompile(`pagekit\.(?:Title|SectionTitle|Strong|Body|Muted|Caption|Code|Danger|Note)\(|coss\.(?:Alert|FieldError)\(`)
+)
 
 // verbatimDiagnostics marks the one carrier whose job is to show the failure
 // word for word: the progress panel that offers "copy full error". A person
@@ -113,7 +116,7 @@ const verbatimDiagnostics = "verbatim-diagnostics"
 func scanRawCarrierViolations(dir, file string, source []byte, carrier *regexp.Regexp) []string {
 	var hits []string
 	for index, line := range strings.Split(string(source), "\n") {
-		if !rawFailure.MatchString(line) || !carrier.MatchString(line) {
+		if !rawFailure.MatchString(line) || (!carrier.MatchString(line) && !commonPaintedCarriers.MatchString(line)) {
 			continue
 		}
 		if strings.Contains(line, verbatimDiagnostics) {
@@ -237,11 +240,11 @@ func TestAllUIPackagesCoveredByCarrierGuard(t *testing.T) {
 
 func TestCarrierScannerCatchesRawErrors(t *testing.T) {
 	pat := regexp.MustCompile(`ui\.Text\(c, |Label\(`)
-	bad := []byte("ui.Text(c, err.Error())\nLabel(\"fail: \" + err.Error())\n")
-	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 2 {
-		t.Fatalf("expected 2 carrier violations, got %v", hits)
+	bad := []byte("ui.Text(c, err.Error())\nLabel(\"fail: \" + err.Error())\npagekit.Muted(c, err.Error())\npagekit.Danger(c, err.Error())\ncoss.Alert(c, err.Error(), \"\", coss.AlertOptions{})\n")
+	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 5 {
+		t.Fatalf("expected 5 carrier violations, got %v", hits)
 	}
-	ok := []byte("ui.Text(c, errcopy.Sentence(err))\nui.Text(c, err.Error()) // verbatim-diagnostics\n")
+	ok := []byte("ui.Text(c, errcopy.Sentence(err))\npagekit.Muted(c, errcopy.Sentence(err))\nui.Text(c, err.Error()) // verbatim-diagnostics\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {
 		t.Fatalf("unexpected carrier violations: %v", hits)
 	}

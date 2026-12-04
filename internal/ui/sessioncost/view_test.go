@@ -264,3 +264,34 @@ func TestSessionCostIdleZeroInvalidateOver5Seconds(t *testing.T) {
 		t.Fatalf("expected updated SettingsVersion to invalidate cache: r1=%v r2=%v", r1.Cents, r2.Cents)
 	}
 }
+
+func TestSessionCostPopoverHandlesNilBuckets(t *testing.T) {
+	oldLocale := i18n.Locale()
+	defer i18n.SetLocale(oldLocale)
+	i18n.SetLocale(i18n.LocaleEN)
+
+	m := Model{
+		Snapshot: session.ViewState{
+			SelectedID:  "root",
+			ClientReady: true,
+			CostSources: []cost.Source{{
+				ID: "root",
+				Usage: &cost.Projection{Models: []cost.Route{
+					{Provider: "custom", Model: "nil-buckets", Peak: nil, OffPeak: nil},
+				}},
+			}},
+		},
+		Billing: usage.BillingView{Loaded: true},
+		Preferences: settings.ViewState{Namespaces: []settings.Namespace{{
+			NS:    "ui-conversation",
+			Value: json.RawMessage(`{"statsLine":true,"sessionCost":true}`),
+		}}},
+		State: &State{SessionID: "root", Open: true},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m, ui.RGB(0x81, 0x85, 0x8c))
+	}, 900, 500)
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "custom/nil-buckets") {
+		t.Fatalf("expected custom/nil-buckets row in popover: %v", tt.Texts())
+	}
+}

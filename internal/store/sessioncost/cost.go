@@ -129,8 +129,12 @@ func Calculate(id string, sources []Source, settings usage.BillingSettings) Resu
 				result.Rows = append(result.Rows, Row{Route: Route{Provider: r.Provider, Model: r.Model, Peak: &a, OffPeak: &b}})
 			}
 			row := &result.Rows[i]
-			*row.Peak = add(*row.Peak, *r.Peak)
-			*row.OffPeak = add(*row.OffPeak, *r.OffPeak)
+			if r.Peak != nil {
+				*row.Peak = add(*row.Peak, *r.Peak)
+			}
+			if r.OffPeak != nil {
+				*row.OffPeak = add(*row.OffPeak, *r.OffPeak)
+			}
 		}
 	}
 	if !seen[id] {

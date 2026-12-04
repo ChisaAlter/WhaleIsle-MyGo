@@ -445,10 +445,14 @@ func View(c *ui.Context, m Model, muted ui.Color) {
 								price = fmt.Sprintf(costText("费用 ¥%.2f", "Cost ¥%.2f"), row.Cents/100)
 							}
 							ui.Text(c, name+" · "+price).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-							ui.Text(c, usageBucketLine(true, *row.Peak)).
-								FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-							ui.Text(c, usageBucketLine(false, *row.OffPeak)).
-								FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+							if row.Peak != nil {
+								ui.Text(c, usageBucketLine(true, *row.Peak)).
+									FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+							}
+							if row.OffPeak != nil {
+								ui.Text(c, usageBucketLine(false, *row.OffPeak)).
+									FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+							}
 							if row.Priced {
 								if row.PriceSource == "official" {
 									ui.Text(c, costText("官方价格", "Official prices")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)

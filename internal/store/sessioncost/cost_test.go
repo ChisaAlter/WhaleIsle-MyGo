@@ -42,3 +42,14 @@ func TestOfficialPricesAndCustomIdleDerivation(t *testing.T) {
 		t.Fatalf("custom missing idle must derive half peak: %+v", got)
 	}
 }
+
+func TestCalculateHandlesNilRouteBuckets(t *testing.T) {
+	sources := []Source{{
+		ID:    "root",
+		Usage: &Projection{Models: []Route{{Provider: "custom", Model: "sparse", Peak: nil, OffPeak: nil}}},
+	}}
+	got := Calculate("root", sources, usage.BillingSettings{})
+	if !got.Available || len(got.Rows) != 1 || got.Rows[0].Peak == nil || got.Rows[0].OffPeak == nil {
+		t.Fatalf("unexpected nil bucket normalization: %+v", got)
+	}
+}

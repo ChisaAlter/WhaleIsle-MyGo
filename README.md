@@ -138,7 +138,7 @@ $env:WHALEISLE_VERSION = '0.2.2'
 .\scripts\package.ps1 -CleanStage
 ```
 
-Go 默认使用用户级共享缓存，显式设置的 `GOCACHE`、`GOMODCACHE` 等仍有效。`-CleanStage` 只在安装包和更新元数据生成成功后回收本轮打包副本；需要保留副本时省略它，`-StageOnly` 也继续保留输出。临时验收用法见 [构建产物管理](docs/build-storage.md)。
+Go 默认使用用户级共享缓存，显式设置的 `GOCACHE`、`GOMODCACHE` 等仍有效。`-CleanStage` 只在安装包和更新元数据生成成功后回收本轮打包副本；需要保留副本时省略它，`-StageOnly` 也继续保留输出。临时验收目录可使用 `.\scripts\with-build-workspace.ps1` 自动回收，多工作树共享运行时可用 `.\scripts\package-shared-local.ps1`。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -152,7 +152,7 @@ Go 默认使用用户级共享缓存，显式设置的 `GOCACHE`、`GOMODCACHE` 
 
 ## 开发技术路线
 
-后续开发遵循 [核心架构与技术路线](ARCHITECTURE.md)：**原生核心工作台 + DSH 前端插件兼容容器**。核心编码体验优先，同时承接 DSH 插件、左侧自定义扩展空间、会话 View 与右侧工具；不要求插件作者另写 Go 界面。文档区分目标设计、现有实现和验收条件。
+后续开发遵循路线 A：**原生核心工作台 + DSH 前端插件兼容容器**。核心编码体验优先，同时承接 DSH 插件、左侧自定义扩展空间、会话 View 与右侧工具；不要求插件作者另写 Go 界面。
 
 ## 反馈与致谢
 
