@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 // DefaultMaxBytes is the maximum accepted image body size (8 MiB).
@@ -51,6 +53,7 @@ const (
 // Cache stores remote images under Dir as sha256(URL) files.
 type Cache struct {
 	dir        string
+	root       *os.Root
 	maxBytes   int64
 	diskBudget int64
 	maxEntries int
@@ -71,8 +74,14 @@ type entry struct {
 
 // New creates a Cache rooted at dir (typically Dir(userData)).
 func New(dir string) *Cache {
+	return NewInRoot(dir, nil)
+}
+
+// NewInRoot creates a Cache reading and writing strictly inside root when non-nil.
+func NewInRoot(dir string, root *os.Root) *Cache {
 	return &Cache{
 		dir:        dir,
+		root:       root,
 		maxBytes:   DefaultMaxBytes,
 		diskBudget: DefaultDiskBudget,
 		maxEntries: DefaultMaxEntries,
@@ -248,23 +257,38 @@ func (c *Cache) pruneDisk(keepPath string) {
 	c.mu.Lock()
 	budget := c.diskBudget
 	dir := c.dir
+	root := c.root
 	c.mu.Unlock()
 	if budget <= 0 {
 		budget = DefaultDiskBudget
 	}
-	entries, err := os.ReadDir(dir)
+	var (
+		entries []os.DirEntry
+		err     error
+	)
+	if root != nil {
+		var df *os.File
+		df, err = root.Open(".")
+		if err == nil {
+			entries, err = df.ReadDir(-1)
+			_ = df.Close()
+		}
+	} else {
+		entries, err = os.ReadDir(dir)
+	}
 	if err != nil {
 		return
 	}
 	type diskItem struct {
 		path    string
+		name    string
 		size    int64
 		modTime time.Time
 	}
 	var items []diskItem
 	var total int64
 	for _, de := range entries {
-		if de.IsDir() || strings.HasSuffix(de.Name(), ".tmp") {
+		if de.IsDir() || de.Type()&os.ModeSymlink != 0 || strings.HasSuffix(de.Name(), ".tmp") {
 			continue
 		}
 		info, err := de.Info()
@@ -274,7 +298,7 @@ func (c *Cache) pruneDisk(keepPath string) {
 		p := filepath.Join(dir, de.Name())
 		sz := info.Size()
 		total += sz
-		items = append(items, diskItem{path: p, size: sz, modTime: info.ModTime()})
+		items = append(items, diskItem{path: p, name: de.Name(), size: sz, modTime: info.ModTime()})
 	}
 	if total <= budget {
 		return
@@ -290,7 +314,13 @@ func (c *Cache) pruneDisk(keepPath string) {
 		if keepPath != "" && it.path == keepPath {
 			continue
 		}
-		if os.Remove(it.path) == nil {
+		var rmErr error
+		if root != nil {
+			rmErr = root.Remove(it.name)
+		} else {
+			rmErr = os.Remove(it.path)
+		}
+		if rmErr == nil {
 			total -= it.size
 			if removed == nil {
 				removed = make(map[string]bool)
@@ -330,7 +360,16 @@ func (c *Cache) Lookup(rawURL string) (string, bool) {
 		return e.path, true
 	}
 	path := c.FilePath(rawURL)
-	if st, err := os.Stat(path); err == nil && !st.IsDir() && st.Size() > 0 {
+	var (
+		st  os.FileInfo
+		err error
+	)
+	if c.root != nil {
+		st, err = c.root.Stat(filepath.Base(path))
+	} else {
+		st, err = os.Stat(path)
+	}
+	if err == nil && !st.IsDir() && st.Size() > 0 {
 		c.putEntryLocked(rawURL, &entry{status: StatusReady, path: path})
 		return path, true
 	}
@@ -413,8 +452,10 @@ func (c *Cache) Fetch(ctx context.Context, rawURL string) (string, error) {
 	if path, ok := c.Lookup(rawURL); ok {
 		return path, nil
 	}
-	if err := os.MkdirAll(c.dir, 0o755); err != nil {
-		return "", err
+	if c.root == nil {
+		if err := os.MkdirAll(c.dir, 0o755); err != nil {
+			return "", err
+		}
 	}
 
 	c.mu.Lock()
@@ -456,15 +497,30 @@ func (c *Cache) Fetch(ctx context.Context, rawURL string) (string, error) {
 	}
 
 	dest := c.FilePath(rawURL)
-	f, err := os.CreateTemp(c.dir, filepath.Base(dest)+".*.tmp")
+	destName := filepath.Base(dest)
+	var (
+		f       *os.File
+		tmpName string
+	)
+	if c.root != nil {
+		f, tmpName, err = rootio.CreateTemp(c.root, destName+".", ".tmp", 0o600)
+	} else {
+		f, err = os.CreateTemp(c.dir, destName+".*.tmp")
+		if err == nil {
+			tmpName = f.Name()
+		}
+	}
 	if err != nil {
 		return "", err
 	}
-	tmp := f.Name()
 	cleanupTmp := true
 	defer func() {
 		if cleanupTmp {
-			_ = os.Remove(tmp)
+			if c.root != nil {
+				_ = c.root.Remove(tmpName)
+			} else {
+				_ = os.Remove(tmpName)
+			}
 		}
 	}()
 	n, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
@@ -481,7 +537,11 @@ func (c *Cache) Fetch(ctx context.Context, rawURL string) (string, error) {
 	if n == 0 {
 		return "", errors.New("imgcache: empty body")
 	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if c.root != nil {
+		if err := c.root.Rename(tmpName, destName); err != nil {
+			return "", err
+		}
+	} else if err := os.Rename(tmpName, dest); err != nil {
 		return "", err
 	}
 	cleanupTmp = false

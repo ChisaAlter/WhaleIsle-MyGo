@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"whaleisle/internal/errcopy"
@@ -33,6 +34,9 @@ func desktopSystemIntegration(apply func() error) error {
 func desktopComponentRoots() []string { return launcherctl.DesktopComponentRoots() }
 func (s *mainState) openStartupRecovery(dir string, cfg *config.Store) {
 	s.launcherController().OpenStartupRecovery(dir, cfg, buildVersion)
+}
+func (s *mainState) openStartupRecoveryInRoot(dir string, root *os.Root, cfg *config.Store) {
+	s.launcherController().OpenStartupRecoveryInRoot(dir, root, cfg, buildVersion)
 }
 func (s *mainState) coldStartupAllowed(cfg config.Config, importReady bool) bool {
 	return s.launcherController().ColdStartupAllowed(cfg, importReady)

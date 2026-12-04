@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 // diskCache keeps rasterised outputs (PNG bytes) under dir/<2 hex>/<hex>.png
@@ -14,6 +16,7 @@ import (
 // file's modification time, and pruning removes the oldest files.
 type diskCache struct {
 	dir    string
+	root   *os.Root
 	budget int64
 
 	mu      sync.Mutex
@@ -25,6 +28,10 @@ func newDiskCache(dir string, budget int64) *diskCache {
 	return &diskCache{dir: dir, budget: budget}
 }
 
+func newDiskCacheInRoot(dir string, root *os.Root, budget int64) *diskCache {
+	return &diskCache{dir: dir, root: root, budget: budget}
+}
+
 func (d *diskCache) path(name string) string {
 	return filepath.Join(d.dir, name[:2], name+".png")
 }
@@ -32,6 +39,18 @@ func (d *diskCache) path(name string) string {
 func (d *diskCache) get(name string) []byte {
 	if d == nil || len(name) < 3 {
 		return nil
+	}
+	if d.root != nil {
+		shardRoot, err := rootio.StepIntoVerifiedSubdir(d.root, name[:2], false, 0o700)
+		if err != nil {
+			return nil
+		}
+		defer shardRoot.Close()
+		data, err := shardRoot.ReadFile(name + ".png")
+		if err != nil {
+			return nil
+		}
+		return data
 	}
 	p := d.path(name)
 	data, err := os.ReadFile(p)
@@ -47,19 +66,31 @@ func (d *diskCache) put(name string, data []byte) {
 	if d == nil || len(name) < 3 || int64(len(data)) > d.budget/4 {
 		return
 	}
-	p := d.path(name)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".media-*")
-	if err != nil {
-		return
-	}
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil || os.Rename(tmp.Name(), p) != nil {
-		_ = os.Remove(tmp.Name())
-		return
+	if d.root != nil {
+		shardRoot, err := rootio.StepIntoVerifiedSubdir(d.root, name[:2], true, 0o700)
+		if err != nil {
+			return
+		}
+		wErr := rootio.WriteFileAtomic(shardRoot, name+".png", data, 0o600)
+		_ = shardRoot.Close()
+		if wErr != nil {
+			return
+		}
+	} else {
+		p := d.path(name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(p), ".media-*")
+		if err != nil {
+			return
+		}
+		_, werr := tmp.Write(data)
+		cerr := tmp.Close()
+		if werr != nil || cerr != nil || os.Rename(tmp.Name(), p) != nil {
+			_ = os.Remove(tmp.Name())
+			return
+		}
 	}
 	d.mu.Lock()
 	d.total += int64(len(data))
@@ -74,12 +105,82 @@ func (d *diskCache) put(name string, data []byte) {
 // it fits. Only files this cache names (.png, .media-* leftovers) are touched.
 func (d *diskCache) prune() {
 	type file struct {
-		path string
-		size int64
-		mod  time.Time
+		path  string
+		shard string
+		name  string
+		size  int64
+		mod   time.Time
 	}
 	var files []file
 	var total int64
+	if d.root != nil {
+		rf, err := d.root.Open(".")
+		if err != nil {
+			return
+		}
+		entries, err := rf.ReadDir(-1)
+		_ = rf.Close()
+		if err != nil {
+			return
+		}
+		for _, shard := range entries {
+			if !shard.IsDir() || shard.Type()&os.ModeSymlink != 0 || len(shard.Name()) != 2 {
+				continue
+			}
+			sr, err := rootio.StepIntoVerifiedSubdir(d.root, shard.Name(), false, 0o700)
+			if err != nil {
+				continue
+			}
+			sf, sErr := sr.Open(".")
+			var items []os.DirEntry
+			if sErr == nil {
+				items, err = sf.ReadDir(-1)
+				_ = sf.Close()
+			} else {
+				err = sErr
+			}
+			if err != nil {
+				_ = sr.Close()
+				continue
+			}
+			for _, item := range items {
+				name := item.Name()
+				if item.IsDir() || item.Type()&os.ModeSymlink != 0 || !(strings.HasSuffix(name, ".png") || strings.HasPrefix(name, ".media-")) {
+					continue
+				}
+				info, err := item.Info()
+				if err != nil || !info.Mode().IsRegular() {
+					continue
+				}
+				if strings.HasPrefix(name, ".media-") && time.Since(info.ModTime()) > time.Hour {
+					_ = sr.Remove(name)
+					continue
+				}
+				files = append(files, file{shard: shard.Name(), name: name, size: info.Size(), mod: info.ModTime()})
+				total += info.Size()
+			}
+			_ = sr.Close()
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+		for _, f := range files {
+			if total <= d.budget*9/10 {
+				break
+			}
+			sr, err := rootio.StepIntoVerifiedSubdir(d.root, f.shard, false, 0o700)
+			if err != nil {
+				continue
+			}
+			rmErr := sr.Remove(f.name)
+			_ = sr.Close()
+			if rmErr == nil {
+				total -= f.size
+			}
+		}
+		d.mu.Lock()
+		d.scanned, d.total = true, total
+		d.mu.Unlock()
+		return
+	}
 	entries, err := os.ReadDir(d.dir)
 	if err != nil {
 		return
@@ -106,7 +207,7 @@ func (d *diskCache) prune() {
 				_ = os.Remove(filepath.Join(dir, name))
 				continue
 			}
-			files = append(files, file{filepath.Join(dir, name), info.Size(), info.ModTime()})
+			files = append(files, file{path: filepath.Join(dir, name), size: info.Size(), mod: info.ModTime()})
 			total += info.Size()
 		}
 	}

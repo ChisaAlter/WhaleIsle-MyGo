@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, registerWorkChildren, execWorkTransaction, withOSHandleLock, required, shellFiles} from './mobile-runtime.mjs';
+import {stage, verify, prepare, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, beginWorkCleanup, registerWorkChildren, execWorkTransaction, withOSHandleLock, removeOwnedDirMarkerLast, matchPosixWorkProcesses, required, shellFiles} from './mobile-runtime.mjs';
 
 test('one isolated staging fixture: complete inventory, repeat build, missing resources fail closed',()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'mobile-staging-'));
@@ -536,10 +536,11 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     const v2Marker = 'v2-committed';
     put(path.join(stGood.work, shellFiles[0]), v2Marker);
     const origRmBackup = fs.rmSync.bind(fs);
+    const origUnlinkBackup = fs.unlinkSync.bind(fs);
+    const origRmdirBackup = fs.rmdirSync.bind(fs);
     let rejectedBackupPath = '';
     const prevPrefix = `${path.basename(stGood.dest)}.prev.`;
-    const failBackupRm = t.mock.method(fs, 'rmSync', (target, ...rest) => {
-      const targetStr = String(target);
+    const checkPrevCleanupTarget = (targetStr) => {
       if (path.basename(targetStr).startsWith(prevPrefix)) {
         rejectedBackupPath = targetStr;
         throw new Error('simulated post-commit backup cleanup failure');
@@ -548,11 +549,24 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         rejectedBackupPath = path.dirname(targetStr);
         throw new Error('simulated post-commit backup cleanup failure');
       }
+    };
+    const failBackupRm = t.mock.method(fs, 'rmSync', (target, ...rest) => {
+      checkPrevCleanupTarget(String(target));
       return origRmBackup(target, ...rest);
+    });
+    const failBackupUnlink = t.mock.method(fs, 'unlinkSync', (target, ...rest) => {
+      checkPrevCleanupTarget(String(target));
+      return origUnlinkBackup(target, ...rest);
+    });
+    const failBackupRmdir = t.mock.method(fs, 'rmdirSync', (target, ...rest) => {
+      checkPrevCleanupTarget(String(target));
+      return origRmdirBackup(target, ...rest);
     });
     try {
       assert.throws(() => stage(stGood.work, stGood.harness, stGood.node, stGood.dest), /simulated post-commit backup cleanup failure/);
     } finally {
+      failBackupRmdir.mock.restore();
+      failBackupUnlink.mock.restore();
       failBackupRm.mock.restore();
       if (rejectedBackupPath) fs.rmSync(rejectedBackupPath, { recursive: true, force: true });
     }
@@ -1632,8 +1646,12 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
           await new Promise((r) => setTimeout(r, 25));
         }
       }
-      acquireWorkLock(execAliveWork, 'after-child-exit-tok');
-      releaseWorkLock(execAliveWork, 'after-child-exit-tok');
+      // High 2 (Round-11): hard-killing exec-work leaves unconfirmed inFlightExecs, so even after tracked
+      // PIDs die, acquireWorkLock must remain fail-closed rather than silently stealing the lock.
+      assert.throws(
+        () => acquireWorkLock(execAliveWork, 'after-child-exit-tok'),
+        /Work directory lock already held.*unconfirmed in-flight work transactions remain/i
+      );
 
       // Cross-platform contract: dead owner PID + live child PID keeps lease held until child exits.
       const deadProc = spawn(process.execPath, ['-e', 'process.exit(0);'], { stdio: 'ignore' });
@@ -1843,8 +1861,10 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
           try { killProc.kill('SIGKILL'); } catch {}
           try { process.kill(killGcPid, 'SIGKILL'); } catch {}
         }
-        acquireWorkLock(winKillWork, 'after-win-kill');
-        releaseWorkLock(winKillWork, 'after-win-kill');
+        assert.throws(
+          () => acquireWorkLock(winKillWork, 'after-win-kill'),
+          /Work directory lock already held.*unconfirmed in-flight work transactions remain/i
+        );
       }
 
       // Medium 2 (Round-10): Phase B candidate removal preserves candidate marker until last so interrupted
@@ -1898,12 +1918,12 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node -e \$Probe \$Work/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper stage \$Work/);
       assert.match(psScript, /register-work-children/);
-      assert.match(psScript, /assert-work-drained --work \$Work --token \$workToken/);
+      assert.match(psScript, /begin-work-cleanup --work \$Work --token \$workToken/);
       assert.match(psScript, /elseif \(\$ownsWork\)/);
       assert.match(psScript, /if \(\$workLockHeld -and -not \$keepLockForActiveProcess\)/);
-      const drainIdx = psScript.indexOf('assert-work-drained');
+      const cleanupIdx = psScript.indexOf('begin-work-cleanup');
       const deleteIdx = psScript.indexOf('owned-dir $Work');
-      assert.ok(drainIdx > 0 && deleteIdx > drainIdx, 'assert-work-drained must execute BEFORE deleting $Work');
+      assert.ok(cleanupIdx > 0 && deleteIdx > cleanupIdx, 'begin-work-cleanup must execute BEFORE deleting $Work');
 
       // Medium 1 & High 4 (Round-10): stale/released lease cannot register children or run execWorkTransaction,
       // and inFlightExecs / drainFailed blocks assertWorkLeaseDrained and releaseWorkLock.
@@ -1945,6 +1965,148 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       fs.writeFileSync(unconfirmedLock, JSON.stringify(ulMeta) + '\n');
       assertWorkLeaseDrained(unconfirmedWork, 'drain-flag-tok');
       releaseWorkLock(unconfirmedWork, 'drain-flag-tok');
+
+      // High 2 (Round-11): dead owner with drainFailed=true or non-empty inFlightExecs MUST NOT be reclaimed by acquireWorkLock or prepare.
+      const reuseBlockedWork = path.join(tmp, 'reuse-blocked-drain-work');
+      fs.mkdirSync(reuseBlockedWork, { recursive: true });
+      put(path.join(reuseBlockedWork, 'keep-evidence.txt'), 'retain-on-unconfirmed-drain');
+      acquireWorkLock(reuseBlockedWork, 'dead-drain-tok');
+      const deadOwnerLock = `${reuseBlockedWork}.lock`;
+      const deadLockObj = JSON.parse(fs.readFileSync(deadOwnerLock, 'utf8'));
+      deadLockObj.pid = 99999991;
+      deadLockObj.drainFailed = true;
+      deadLockObj.drainReason = 'simulated crash during drain';
+      deadLockObj.inFlightExecs = ['exec-aborted-1'];
+      fs.writeFileSync(deadOwnerLock, JSON.stringify(deadLockObj) + '\n');
+      const regJsonPath = path.join(testLeaseDir, 'leases.json');
+      const regArr = JSON.parse(fs.readFileSync(regJsonPath, 'utf8')).map((e) => (
+        e.token === 'dead-drain-tok'
+          ? { ...e, ownerPid: 99999991, drainFailed: true, drainReason: 'simulated crash during drain', inFlightExecs: ['exec-aborted-1'] }
+          : e
+      ));
+      fs.writeFileSync(regJsonPath, JSON.stringify(regArr, null, 2) + '\n');
+      assert.throws(() => acquireWorkLock(reuseBlockedWork, 'steal-after-dead-owner'), /already held or blocked|drain failed|in-flight/i);
+      const prepBlockedSrc = path.join(tmp, 'prep-blocked-src');
+      makePreparedSource(prepBlockedSrc);
+      assert.throws(() => prepare(prepBlockedSrc, reuseBlockedWork), /already held or blocked|drain failed|in-flight/i);
+      assert.equal(fs.readFileSync(path.join(reuseBlockedWork, 'keep-evidence.txt'), 'utf8'), 'retain-on-unconfirmed-drain');
+      // Clean up the synthetic dead record so temp cleanup stays tidy.
+      delete deadLockObj.drainFailed;
+      delete deadLockObj.inFlightExecs;
+      fs.writeFileSync(deadOwnerLock, JSON.stringify(deadLockObj) + '\n');
+      const regCleared = JSON.parse(fs.readFileSync(regJsonPath, 'utf8')).map((e) => {
+        if (e.token !== 'dead-drain-tok') return e;
+        const copy = { ...e };
+        delete copy.drainFailed;
+        delete copy.inFlightExecs;
+        return copy;
+      });
+      fs.writeFileSync(regJsonPath, JSON.stringify(regCleared, null, 2) + '\n');
+      acquireWorkLock(reuseBlockedWork, 'reclaim-after-clear');
+      releaseWorkLock(reuseBlockedWork, 'reclaim-after-clear');
+
+      // High 3 (Round-11): removeOwnedDirMarkerLast refuses symlink/junction root and unlinks nested junction without entering target.
+      const mLastTx = '0123456789abcdef0123456789abcdef';
+      const externalKeepDir = path.join(tmp, 'external-junction-keep');
+      put(path.join(externalKeepDir, 'precious.txt'), 'do-not-delete');
+      const linkRootDest = path.join(tmp, 'link-root-dest');
+      const realOwnedDir = path.join(tmp, 'real-owned-dir');
+      const realOwnedDest = path.join(tmp, 'real-owned-dest');
+      fs.mkdirSync(realOwnedDir, { recursive: true });
+      fs.mkdirSync(realOwnedDest, { recursive: true });
+      let linkRootCreated = false;
+      try {
+        fs.symlinkSync(externalKeepDir, linkRootDest, process.platform === 'win32' ? 'junction' : 'dir');
+        linkRootCreated = true;
+      } catch {}
+      if (linkRootCreated) {
+        assert.throws(
+          () => removeOwnedDirMarkerLast(linkRootDest, '.whaleisle-stage-candidate.json', { destReal: realOwnedDest, txId: mLastTx, allowEmpty: true }),
+          /symlink|non-directory/i
+        );
+        assert.equal(fs.readFileSync(path.join(externalKeepDir, 'precious.txt'), 'utf8'), 'do-not-delete');
+      }
+      put(path.join(realOwnedDir, 'inner', 'leaf.txt'), 'ok');
+      put(path.join(realOwnedDir, '.whaleisle-stage-candidate.json'), JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: mLastTx,
+        dest: fs.realpathSync(realOwnedDest),
+      }));
+      let nestedLinkCreated = false;
+      try {
+        fs.symlinkSync(externalKeepDir, path.join(realOwnedDir, 'nested-link'), process.platform === 'win32' ? 'junction' : 'dir');
+        nestedLinkCreated = true;
+      } catch {}
+      removeOwnedDirMarkerLast(realOwnedDir, '.whaleisle-stage-candidate.json', { destReal: realOwnedDest, txId: mLastTx, allowEmpty: false });
+      assert.equal(fs.existsSync(realOwnedDir), false);
+      if (nestedLinkCreated) {
+        assert.equal(fs.readFileSync(path.join(externalKeepDir, 'precious.txt'), 'utf8'), 'do-not-delete');
+      }
+
+      // Medium 1 (Round-11): beginWorkCleanup transitions lease to cleaning and rejects new exec/prepare/register, while releaseWorkLock succeeds.
+      const cleanGateWork = path.join(tmp, 'begin-cleanup-gate-work');
+      fs.mkdirSync(cleanGateWork, { recursive: true });
+      acquireWorkLock(cleanGateWork, 'clean-tok');
+      beginWorkCleanup(cleanGateWork, 'clean-tok');
+      assert.throws(() => registerWorkChildren(cleanGateWork, 'clean-tok', [process.pid]), /missing, mismatched, or expired|invalid or expired/i);
+      await assert.rejects(
+        () => execWorkTransaction({
+          work: cleanGateWork,
+          token: 'clean-tok',
+          command: process.execPath,
+          commandArgs: ['-e', 'process.exit(0)'],
+        }),
+        /invalid or expired/i
+      );
+      releaseWorkLock(cleanGateWork, 'clean-tok');
+
+      // Medium 2 (Round-11): Phase B rolling-back recovery cleans interrupted empty dest even when priorEmpty === false and no backup.
+      const stNoBackupRb = makeStageFixture(path.join(tmp, 'phase-b-rolling-back-nobackup'));
+      const nbTx = 'fedcba9876543210fedcba9876543210';
+      fs.mkdirSync(stNoBackupRb.dest, { recursive: true });
+      fs.writeFileSync(`${stNoBackupRb.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: nbTx,
+        state: 'rolling-back',
+        pid: 99992,
+        dest: fs.realpathSync(stNoBackupRb.dest),
+        backup: '',
+        priorEmpty: false,
+        candidate: '',
+      }));
+      stage(stNoBackupRb.work, stNoBackupRb.harness, stNoBackupRb.node, stNoBackupRb.dest);
+      verify(stNoBackupRb.dest);
+
+      // Medium 3 (Round-11): rapid-exit child in execWorkTransaction receives clean DRAINED + exit 0 without exit-before-stdout race.
+      if (process.platform === 'win32') {
+        const rapidWork = path.join(tmp, 'win-rapid-exit-work');
+        fs.mkdirSync(rapidWork, { recursive: true });
+        for (let iter = 0; iter < 3; iter += 1) {
+          const code = await execWorkTransaction({
+            work: rapidWork,
+            command: process.execPath,
+            commandArgs: ['-e', 'process.exit(0)'],
+          });
+          assert.equal(code, 0);
+        }
+      }
+
+      // Medium 4 (Round-11): matchPosixWorkProcesses catches setsid()-detached grandchild by execId / cwd / PPID even when PGID vanished.
+      const escapedPids = matchPosixWorkProcesses([
+        { pid: 1001, ppid: 1, pgid: 9001, cmdline: 'detached-gc', environ: 'WHALEISLE_MOBILE_WORK_EXEC_ID=exec-xyz\nFOO=1', cwd: '/tmp/other' },
+        { pid: 1002, ppid: 1001, pgid: 9002, cmdline: 'grand-child', environ: '', cwd: '/tmp/other' },
+        { pid: 1003, ppid: 1, pgid: 1003, cmdline: 'cwd-in-work', environ: '', cwd: '/tmp/work-tree-1/sub' },
+        { pid: 1004, ppid: 1, pgid: 1004, cmdline: 'unrelated', environ: 'WHALEISLE_MOBILE_WORK_EXEC_ID=other', cwd: '/tmp/unrelated' },
+      ], {
+        rootPid: 500,
+        pgid: 500,
+        execId: 'exec-xyz',
+        workPath: '/tmp/work-tree-1',
+        selfPid: 9999,
+      });
+      assert.deepEqual(escapedPids, [1001, 1002, 1003]);
     } finally {
       if (savedES === undefined) delete process.env.WHALEISLE_ELECTRON_SOURCE;
       else process.env.WHALEISLE_ELECTRON_SOURCE = savedES;

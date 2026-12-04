@@ -319,8 +319,10 @@ func (o *Owner) changed() {
 
 // Config tunes a Service.
 type Config struct {
-	// CacheDir holds rasterised outputs; empty disables the disk cache.
+	// CacheDir holds rasterised outputs; empty disables the disk cache unless CacheRoot is set.
 	CacheDir string
+	// CacheRoot binds disk cache operations strictly inside an already-verified directory handle.
+	CacheRoot *os.Root
 	// DiskBudget caps CacheDir (default 256 MiB).
 	DiskBudget int64
 	// MemoryBudget caps decoded pictures (default 192 MiB).
@@ -370,7 +372,9 @@ func New(cfg Config) *Service {
 		cfg.Workers = 2
 	}
 	s := &Service{cfg: cfg, entries: map[Key]*Handle{}, wake: make(chan struct{}, 1)}
-	if cfg.CacheDir != "" {
+	if cfg.CacheRoot != nil {
+		s.disk = newDiskCacheInRoot(cfg.CacheDir, cfg.CacheRoot, cfg.DiskBudget)
+	} else if cfg.CacheDir != "" {
 		s.disk = newDiskCache(cfg.CacheDir, cfg.DiskBudget)
 	}
 	return s

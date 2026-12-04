@@ -3,7 +3,6 @@ package config
 import (
 	"bytes"
 	"encoding/json"
-	"path/filepath"
 )
 
 const unifiedShortcutsKey = "goUnifiedShortcuts"
@@ -21,7 +20,7 @@ func (s *Store) ReloadShortcutDocument() ([]byte, error) {
 	defer s.mu.Unlock()
 	commitMu.Lock()
 	defer commitMu.Unlock()
-	fresh, err := Open(filepath.Dir(s.path))
+	fresh, err := s.openFreshLocked()
 	if err != nil {
 		return nil, err
 	}
@@ -42,14 +41,14 @@ func (s *Store) shortcutSnapshotLocked() (map[string]json.RawMessage, fileBaseli
 		return s.raw, s.baseline, nil
 	}
 	view := s.shortcutReload
-	current, err := view.baseline.matches(s.path)
+	current, err := view.baseline.matchesAt(s.path, s.root)
 	if err != nil {
 		return nil, fileBaseline{}, err
 	}
 	if !current {
 		// A normal accepted write in this same Store may advance the disk.
 		// Only that exact accepted baseline can refresh this shortcut view.
-		current, err = s.baseline.matches(s.path)
+		current, err = s.baseline.matchesAt(s.path, s.root)
 		if err != nil {
 			return nil, fileBaseline{}, err
 		}
@@ -114,14 +113,14 @@ func (s *Store) writeShortcutDocument(data []byte, initialize bool) error {
 		return err
 	}
 	defer unlock()
-	current, err := baseline.matches(s.path)
+	current, err := baseline.matchesAt(s.path, s.root)
 	if err != nil {
 		return err
 	}
 	if !current {
 		return ErrConflict
 	}
-	if err = writeAtomic(s.path, encoded, s.guardedRenameFor(baseline)); err != nil {
+	if err = s.writeAtomicCommitted(baseline, encoded); err != nil {
 		return err
 	}
 	next := fileBaseline{exists: true, data: encoded}

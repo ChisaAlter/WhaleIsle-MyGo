@@ -146,3 +146,64 @@ func TestIsHTTPURL(t *testing.T) {
 		t.Fatal("local rejected")
 	}
 }
+
+func TestNewInRootPreservesHardLinkedTarget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("png-bytes"))
+	}))
+	t.Cleanup(srv.Close)
+
+	base := t.TempDir()
+	cacheDir := filepath.Join(base, "cache")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	c := NewInRoot(cacheDir, root)
+	c.SetHTTPClient(srv.Client())
+	sentinel := filepath.Join(base, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("keep-sentinel"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := c.FilePath(srv.URL)
+	if err := os.Link(sentinel, dest); err != nil {
+		t.Fatal(err)
+	}
+	// Trigger overwrite via Fetch? First remove or verify Lookup + Fetch on uncached URL.
+	url2 := srv.URL + "/fresh"
+	if _, err := c.Fetch(context.Background(), url2); err != nil {
+		t.Fatalf("Fetch in root: %v", err)
+	}
+	if _, ok := c.Lookup(url2); !ok {
+		t.Fatal("Lookup failed after NewInRoot Fetch")
+	}
+	if err := os.Remove(dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(sentinel, dest); err != nil {
+		t.Fatal(err)
+	}
+	// Direct cache entry missing in memory & size 0 replacement test: reset sentinel to 0 bytes or invoke prune/Fetch:
+	// Create empty hard-linked placeholder so Lookup treats it as missing (size == 0) and Fetch overwrites via rename.
+	if err := os.Remove(dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sentinel, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(sentinel, dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Fetch(context.Background(), srv.URL); err != nil {
+		t.Fatalf("Fetch replace hardlink: %v", err)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || len(got) != 0 {
+		t.Fatalf("sentinel modified by imgcache NewInRoot rename: %q err=%v", string(got), err)
+	}
+}

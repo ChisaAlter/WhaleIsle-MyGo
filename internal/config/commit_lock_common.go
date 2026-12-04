@@ -4,8 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 const (
@@ -16,6 +20,45 @@ const (
 type commitLockMetadata struct {
 	PID       int   `json:"pid"`
 	CreatedAt int64 `json:"createdAt"`
+}
+
+func openCommitLockFileInRoot(root *os.Root) (*os.File, error) {
+	file, err := root.OpenFile(".config.lock", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err == nil {
+		return file, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	lSt, lErr := root.Lstat(".config.lock")
+	if lErr != nil {
+		return nil, lErr
+	}
+	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular() {
+		return nil, fmt.Errorf("config: lockfile must be a regular non-symlink file")
+	}
+	file, err = root.OpenFile(".config.lock", os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	fSt, statErr := file.Stat()
+	if statErr != nil || !fSt.Mode().IsRegular() || !os.SameFile(lSt, fSt) {
+		_ = file.Close()
+		if statErr != nil {
+			return nil, statErr
+		}
+		return nil, fmt.Errorf("config: lockfile changed identity while opening")
+	}
+	nlink, linkErr := rootio.FileHardLinkCount(file)
+	if linkErr != nil {
+		_ = file.Close()
+		return nil, linkErr
+	}
+	if nlink != 1 {
+		_ = file.Close()
+		return nil, fmt.Errorf("config: lockfile has %d hard links; refusing lock", nlink)
+	}
+	return file, nil
 }
 
 func acquireWithRetry(tryLock func() (func(), error)) (func(), error) {

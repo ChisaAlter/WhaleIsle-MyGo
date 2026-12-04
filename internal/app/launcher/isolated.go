@@ -1,11 +1,8 @@
 package launcherctl
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +12,7 @@ import (
 	"whaleisle/internal/desktop/importer"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/product"
+	"whaleisle/internal/rootio"
 )
 
 // IsolatedDesktopRun reports whether the process runs in isolated QA or portable mode.
@@ -27,20 +25,20 @@ func IsolatedDesktopHidden() bool {
 	return os.Getenv("WHALEISLE_ISOLATED") == "1" && os.Getenv("WHALEISLE_ISOLATED_VISIBLE") != "1"
 }
 
-func ensureBoundNativeDirs(profileRoot *os.Root) error {
-	nativeRoot, err := stepIntoVerifiedSubdir(profileRoot, "native", true, 0o700)
+func ensureBoundNativeDirs(profileRoot *os.Root) (*os.Root, error) {
+	nativeRoot, err := rootio.StepIntoVerifiedSubdir(profileRoot, "native", true, 0o700)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer nativeRoot.Close()
 	for _, sub := range []string{"cache", "logs"} {
-		r, err := stepIntoVerifiedSubdir(nativeRoot, sub, true, 0o700)
+		r, err := rootio.StepIntoVerifiedSubdir(nativeRoot, sub, true, 0o700)
 		if err != nil {
-			return err
+			_ = nativeRoot.Close()
+			return nil, err
 		}
 		_ = r.Close()
 	}
-	return nil
+	return nativeRoot, nil
 }
 
 // PrepareIsolatedDesktop configures an isolated data directory, distinct single-instance
@@ -85,7 +83,7 @@ func PrepareIsolatedDesktop(setter NativePathSetter) error {
 	if afterIsolatedRootValidatedHook != nil {
 		afterIsolatedRootValidatedHook()
 	}
-	profileRoot, err := walkVerifiedSubdirs(anchorRoot, tailParts, true, 0o700)
+	profileRoot, err := rootio.WalkVerifiedSubdirs(anchorRoot, tailParts, true, 0o700)
 	if err != nil {
 		return err
 	}
@@ -98,17 +96,21 @@ func PrepareIsolatedDesktop(setter NativePathSetter) error {
 		_ = profileRoot.Close()
 		return fmt.Errorf("isolated data path %q must be a directory", canonicalData)
 	}
-	if err := ensureBoundNativeDirs(profileRoot); err != nil {
+	nativeRoot, err := ensureBoundNativeDirs(profileRoot)
+	if err != nil {
 		_ = profileRoot.Close()
 		return err
 	}
-	paths.SetBoundIsolatedUserData(data, canonicalData, profileRoot, profileInfo)
+	paths.SetBoundIsolatedUserData(data, canonicalData, profileRoot, profileInfo, nativeRoot)
 	sum := sha256.Sum256([]byte(strings.ToLower(canonicalData)))
 	if setter != nil {
 		setter.SetName(fmt.Sprintf("%s Isolated %x", product.Name, sum[:6]))
 		setter.SetUserDataPath(filepath.Join(canonicalData, "native"))
 		setter.SetCachePath(filepath.Join(canonicalData, "native", "cache"))
 		setter.SetLogsPath(filepath.Join(canonicalData, "native", "logs"))
+		if rs, ok := setter.(NativeRootSetter); ok {
+			rs.SetUserDataRoot(nativeRoot)
+		}
 	}
 	return nil
 }
@@ -743,52 +745,6 @@ func openAndBindAnchorRoot(anchorDir string) (*os.Root, os.FileInfo, string, err
 	return root, rootInfo, canonAnchor, nil
 }
 
-func stepIntoVerifiedSubdir(curRoot *os.Root, seg string, create bool, dirPerm os.FileMode) (*os.Root, error) {
-	lSt, lErr := curRoot.Lstat(seg)
-	if lErr != nil {
-		if !os.IsNotExist(lErr) || !create {
-			return nil, lErr
-		}
-		if mkErr := curRoot.Mkdir(seg, dirPerm); mkErr != nil && !os.IsExist(mkErr) {
-			return nil, mkErr
-		}
-		lSt, lErr = curRoot.Lstat(seg)
-		if lErr != nil {
-			return nil, lErr
-		}
-	}
-	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() {
-		return nil, fmt.Errorf("isolated path segment %q must be a non-symlink directory", seg)
-	}
-	nextRoot, err := curRoot.OpenRoot(seg)
-	if err != nil {
-		return nil, err
-	}
-	nextInfo, statErr := nextRoot.Stat(".")
-	if statErr != nil || !os.SameFile(lSt, nextInfo) {
-		_ = nextRoot.Close()
-		if statErr != nil {
-			return nil, statErr
-		}
-		return nil, fmt.Errorf("isolated path segment %q changed identity while opening", seg)
-	}
-	return nextRoot, nil
-}
-
-func walkVerifiedSubdirs(startRoot *os.Root, segs []string, create bool, dirPerm os.FileMode) (*os.Root, error) {
-	cur := startRoot
-	for _, seg := range segs {
-		next, err := stepIntoVerifiedSubdir(cur, seg, create, dirPerm)
-		if err != nil {
-			_ = cur.Close()
-			return nil, err
-		}
-		_ = cur.Close()
-		cur = next
-	}
-	return cur, nil
-}
-
 func verifyNoSymlinksAlongExisting(anchorRoot *os.Root, dirParts []string, leafName string) error {
 	cur := anchorRoot
 	defer func() {
@@ -846,82 +802,26 @@ func ensureLeafRegularWritable(leafRoot *os.Root, leafName string) error {
 	return nil
 }
 
-func openVerifiedRegularLeaf(leafRoot *os.Root, leafName string, flag int, perm os.FileMode) (*os.File, error) {
-	if flag&os.O_CREATE != 0 {
-		f, err := leafRoot.OpenFile(leafName, (flag&^os.O_TRUNC)|os.O_CREATE|os.O_EXCL, perm)
-		if err == nil {
-			return f, nil
-		}
-		if !os.IsExist(err) || flag&os.O_EXCL != 0 {
-			return nil, err
-		}
-	}
-	lSt, lErr := leafRoot.Lstat(leafName)
-	if lErr != nil {
-		return nil, lErr
-	}
-	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular() {
-		return nil, fmt.Errorf("isolated target %q must be a non-symlink regular file", leafName)
-	}
-	openFlag := flag &^ (os.O_TRUNC | os.O_CREATE | os.O_EXCL)
-	f, err := leafRoot.OpenFile(leafName, openFlag, perm)
-	if err != nil {
-		return nil, err
-	}
-	fSt, statErr := f.Stat()
-	if statErr != nil || !fSt.Mode().IsRegular() || !os.SameFile(lSt, fSt) {
-		_ = f.Close()
-		if statErr != nil {
-			return nil, statErr
-		}
-		return nil, fmt.Errorf("isolated target %q changed identity while opening", leafName)
-	}
-	if flag&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_TRUNC) != 0 {
-		nlink, linkErr := fileHardLinkCount(f)
-		if linkErr != nil {
-			_ = f.Close()
-			return nil, linkErr
-		}
-		if nlink != 1 {
-			_ = f.Close()
-			return nil, fmt.Errorf("isolated target %q has %d hard links; refusing write", leafName, nlink)
-		}
-	}
-	if flag&os.O_TRUNC != 0 {
-		if err := f.Truncate(0); err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-	}
-	return f, nil
-}
-
-// OpenIsolatedFileWithinRoot validates rootDir as an isolated owned directory and opens
-// relPath inside a kernel-confined os.Root directory handle bound directly to the validated anchor.
-func OpenIsolatedFileWithinRoot(rootDir, relPath string, flag int, perm os.FileMode) (*os.File, string, error) {
+func openValidatedWithinRootLeafDir(rootDir, relPath string, create bool) (*os.Root, string, string, error) {
 	cleanRel, err := validateCleanRelPath(relPath)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	trimmedRoot := strings.TrimSpace(rootDir)
 	if trimmedRoot == "" || !filepath.IsAbs(trimmedRoot) {
-		return nil, "", fmt.Errorf("WHALEISLE_ISOLATED requires an absolute %s directory", paths.EnvUserData)
+		return nil, "", "", fmt.Errorf("WHALEISLE_ISOLATED requires an absolute %s directory", paths.EnvUserData)
 	}
 	absRoot := filepath.Clean(trimmedRoot)
 	if filepath.Dir(absRoot) == absRoot {
-		return nil, "", fmt.Errorf("isolated path cannot be a filesystem root: %q", absRoot)
+		return nil, "", "", fmt.Errorf("isolated path cannot be a filesystem root: %q", absRoot)
 	}
 	anchorDir, rootTailParts, err := findDeepestCleanAnchor(absRoot)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	anchorRoot, anchorInfo, canonAnchor, err := openAndBindAnchorRoot(anchorDir)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	rootElems := make([]string, 0, 1+len(rootTailParts))
 	rootElems = append(rootElems, canonAnchor)
@@ -929,35 +829,57 @@ func OpenIsolatedFileWithinRoot(rootDir, relPath string, flag int, perm os.FileM
 	canonRoot := filepath.Clean(filepath.Join(rootElems...))
 	if _, err := ValidateIsolatedOwnedPath(canonRoot, ""); err != nil {
 		_ = anchorRoot.Close()
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if err := validateAnchorInfoNotProtected(anchorInfo, canonRoot, len(rootTailParts) > 0); err != nil {
 		_ = anchorRoot.Close()
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if afterIsolatedRootValidatedHook != nil {
 		afterIsolatedRootValidatedHook()
 	}
-	create := flag&os.O_CREATE != 0
-	profileRoot, err := walkVerifiedSubdirs(anchorRoot, rootTailParts, create, 0o700)
+	profileRoot, err := rootio.WalkVerifiedSubdirs(anchorRoot, rootTailParts, create, 0o700)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	var relDirParts []string
 	if relDir := filepath.Dir(cleanRel); relDir != "." && relDir != "" {
 		relDirParts = splitPathSegments(relDir)
 	}
-	leafRoot, err := walkVerifiedSubdirs(profileRoot, relDirParts, create, 0o755)
+	leafRoot, err := rootio.WalkVerifiedSubdirs(profileRoot, relDirParts, create, 0o755)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return leafRoot, filepath.Base(cleanRel), filepath.Join(canonRoot, cleanRel), nil
+}
+
+// OpenIsolatedFileWithinRoot validates rootDir as an isolated owned directory and opens
+// relPath inside a kernel-confined os.Root directory handle bound directly to the validated anchor.
+func OpenIsolatedFileWithinRoot(rootDir, relPath string, flag int, perm os.FileMode) (*os.File, string, error) {
+	leafRoot, leafName, fullCanon, err := openValidatedWithinRootLeafDir(rootDir, relPath, flag&os.O_CREATE != 0)
 	if err != nil {
 		return nil, "", err
 	}
 	defer leafRoot.Close()
-	leafName := filepath.Base(cleanRel)
-	f, err := openVerifiedRegularLeaf(leafRoot, leafName, flag, perm)
+	f, err := rootio.OpenVerifiedRegularLeaf(leafRoot, leafName, flag, perm)
 	if err != nil {
 		return nil, "", err
 	}
-	return f, filepath.Join(canonRoot, cleanRel), nil
+	return f, fullCanon, nil
+}
+
+// WriteIsolatedFileWithinRootAtomic validates rootDir as an isolated owned directory and
+// atomically writes data to relPath strictly inside a kernel-confined os.Root handle.
+func WriteIsolatedFileWithinRootAtomic(rootDir, relPath string, data []byte, perm os.FileMode) error {
+	leafRoot, leafName, _, err := openValidatedWithinRootLeafDir(rootDir, relPath, true)
+	if err != nil {
+		return err
+	}
+	defer leafRoot.Close()
+	if err := ensureLeafRegularWritable(leafRoot, leafName); err != nil {
+		return err
+	}
+	return rootio.WriteFileAtomic(leafRoot, leafName, data, perm)
 }
 
 func prepareAndValidateDiagnosticAnchor(targetPath string) (*os.Root, os.FileInfo, []string, string, string, error) {
@@ -1002,7 +924,7 @@ func openValidatedDiagnosticLeafDir(targetPath string, createDirs bool) (*os.Roo
 	if afterIsolatedRootValidatedHook != nil {
 		afterIsolatedRootValidatedHook()
 	}
-	leafRoot, err := walkVerifiedSubdirs(anchorRoot, dirTailParts, createDirs, 0o755)
+	leafRoot, err := rootio.WalkVerifiedSubdirs(anchorRoot, dirTailParts, createDirs, 0o755)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -1034,7 +956,7 @@ func OpenIsolatedDiagnosticFile(targetPath string, flag int, perm os.FileMode) (
 		return nil, "", err
 	}
 	defer leafRoot.Close()
-	f, err := openVerifiedRegularLeaf(leafRoot, leafName, flag, perm)
+	f, err := rootio.OpenVerifiedRegularLeaf(leafRoot, leafName, flag, perm)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1049,38 +971,7 @@ func WriteIsolatedDiagnosticFileAtomic(targetPath string, data []byte, perm os.F
 		return err
 	}
 	defer leafRoot.Close()
-
-	var suffix [8]byte
-	if _, rErr := rand.Read(suffix[:]); rErr != nil {
-		return rErr
-	}
-	tmpName := fmt.Sprintf(".%s.%d.%s.tmp", leafName, os.Getpid(), hex.EncodeToString(suffix[:]))
-	f, err := leafRoot.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
-	if err != nil {
-		return err
-	}
-	removeTmp := true
-	defer func() {
-		if removeTmp {
-			_ = leafRoot.Remove(tmpName)
-		}
-	}()
-	n, writeErr := f.Write(data)
-	if writeErr == nil && n != len(data) {
-		writeErr = io.ErrShortWrite
-	}
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if renameErr := leafRoot.Rename(tmpName, leafName); renameErr != nil {
-		return renameErr
-	}
-	removeTmp = false
-	return nil
+	return rootio.WriteFileAtomic(leafRoot, leafName, data, perm)
 }
 
 // ResolveCanonicalPath evaluates symlinks and NTFS junctions across existing

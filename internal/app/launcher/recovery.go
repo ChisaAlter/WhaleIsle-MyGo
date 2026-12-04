@@ -1,6 +1,7 @@
 package launcherctl
 
 import (
+	"os"
 	"strings"
 
 	"whaleisle/internal/config"
@@ -22,7 +23,20 @@ type RecoveryState struct {
 
 // OpenStartupRecovery opens startup recovery state and reconciles plugin recovery against buildVersion.
 func (c *Controller) OpenStartupRecovery(dir string, cfg *config.Store, buildVersion string) {
-	store, err := startuprec.Open(dir)
+	c.OpenStartupRecoveryInRoot(dir, nil, cfg, buildVersion)
+}
+
+// OpenStartupRecoveryInRoot opens startup recovery state strictly inside root when provided.
+func (c *Controller) OpenStartupRecoveryInRoot(dir string, root *os.Root, cfg *config.Store, buildVersion string) {
+	var (
+		store *startuprec.Store
+		err   error
+	)
+	if root != nil {
+		store, err = startuprec.OpenInRoot(dir, root)
+	} else {
+		store, err = startuprec.Open(dir)
+	}
 	if err == nil && cfg != nil {
 		err = cfg.ReconcilePluginRecovery(buildVersion)
 	}

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 const FileName = "go-resume.json"
@@ -57,13 +59,26 @@ type State struct {
 type Store struct {
 	mu       sync.Mutex
 	path     string
+	root     *os.Root
 	data     State
 	baseline []byte
 	exists   bool
 }
 
 func read(path string) ([]byte, bool, error) {
-	f, err := os.Open(path)
+	return readAt(path, nil)
+}
+
+func readAt(path string, root *os.Root) ([]byte, bool, error) {
+	var (
+		f   *os.File
+		err error
+	)
+	if root != nil {
+		f, err = root.Open(FileName)
+	} else {
+		f, err = os.Open(path)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
@@ -81,8 +96,20 @@ func read(path string) ([]byte, bool, error) {
 // Open is read-only. Invalid/newer files are left exactly where they were;
 // callers must show the error rather than silently replace them with defaults.
 func Open(dir string) (*Store, error) {
-	s := &Store{path: filepath.Join(dir, FileName), data: State{Version: 1}}
-	b, exists, err := read(s.path)
+	return openStore(dir, nil)
+}
+
+// OpenInRoot reads and persists go-resume.json strictly inside root.
+func OpenInRoot(dir string, root *os.Root) (*Store, error) {
+	if root == nil {
+		return nil, errors.New("resume: bound root handle is required")
+	}
+	return openStore(dir, root)
+}
+
+func openStore(dir string, root *os.Root) (*Store, error) {
+	s := &Store{path: filepath.Join(dir, FileName), root: root, data: State{Version: 1}}
+	b, exists, err := readAt(s.path, s.root)
 	if err != nil {
 		return nil, fmt.Errorf("resume: %w", err)
 	}
@@ -131,15 +158,17 @@ func (s *Store) Update(fn func(*State)) error {
 	if len(b) > MaxBytes {
 		return fmt.Errorf("resume snapshot exceeds %d MiB; nothing was discarded", MaxBytes>>20)
 	}
-	if err = os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
-		return err
+	if s.root == nil {
+		if err = os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+			return err
+		}
 	}
-	release, err := acquireLock(s.path + ".lock")
+	release, err := acquireLockAt(s.path+".lock", s.root)
 	if err != nil {
 		return err
 	}
 	defer release()
-	current, exists, err := read(s.path)
+	current, exists, err := readAt(s.path, s.root)
 	if err != nil {
 		return err
 	}
@@ -149,24 +178,30 @@ func (s *Store) Update(fn func(*State)) error {
 	if bytes.Equal(b, s.baseline) {
 		return nil
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".go-resume-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err = tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmp.Name(), s.path); err != nil {
-		return err
+	if s.root != nil {
+		if err = rootio.WriteFileAtomic(s.root, FileName, b, 0o600); err != nil {
+			return err
+		}
+	} else {
+		tmp, err := os.CreateTemp(filepath.Dir(s.path), ".go-resume-*.json")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(tmp.Name())
+		if _, err = tmp.Write(b); err != nil {
+			tmp.Close()
+			return err
+		}
+		if err = tmp.Sync(); err != nil {
+			tmp.Close()
+			return err
+		}
+		if err = tmp.Close(); err != nil {
+			return err
+		}
+		if err = os.Rename(tmp.Name(), s.path); err != nil {
+			return err
+		}
 	}
 	s.data, s.baseline, s.exists = clone(next), b, true
 	return nil
@@ -178,10 +213,23 @@ type lockOwnerInfo struct {
 }
 
 func acquireLock(lockPath string) (func(), error) {
+	return acquireLockAt(lockPath, nil)
+}
+
+func acquireLockAt(lockPath string, root *os.Root) (func(), error) {
+	const lockName = FileName + ".lock"
 	for attempt := 0; attempt < 2; attempt++ {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		var (
+			f   *os.File
+			err error
+		)
+		if root != nil {
+			f, err = root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		} else {
+			f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		}
 		if errors.Is(err, os.ErrExist) {
-			if attempt == 0 && reclaimStaleLock(lockPath) {
+			if attempt == 0 && reclaimStaleLockAt(lockPath, root) {
 				continue
 			}
 			return nil, ErrBusy
@@ -189,25 +237,32 @@ func acquireLock(lockPath string) (func(), error) {
 		if err != nil {
 			return nil, err
 		}
+		rmLock := func() {
+			if root != nil {
+				_ = root.Remove(lockName)
+			} else {
+				_ = os.Remove(lockPath)
+			}
+		}
 		payload, err := json.Marshal(lockOwnerInfo{
 			PID:       os.Getpid(),
 			CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		})
 		if err != nil {
 			_ = f.Close()
-			_ = os.Remove(lockPath)
+			rmLock()
 			return nil, err
 		}
 		if _, err := f.Write(append(payload, '\n')); err != nil {
 			_ = f.Close()
-			_ = os.Remove(lockPath)
+			rmLock()
 			return nil, err
 		}
 		if err := f.Close(); err != nil {
-			_ = os.Remove(lockPath)
+			rmLock()
 			return nil, err
 		}
-		return func() { _ = os.Remove(lockPath) }, nil
+		return rmLock, nil
 	}
 	return nil, ErrBusy
 }
@@ -216,7 +271,20 @@ func acquireLock(lockPath string) (func(), error) {
 // whose process is confirmed dead. Empty/malformed locks or locks owned by a
 // live process (including the current PID) are preserved and rejected as ErrBusy.
 func reclaimStaleLock(lockPath string) bool {
-	raw, err := os.ReadFile(lockPath)
+	return reclaimStaleLockAt(lockPath, nil)
+}
+
+func reclaimStaleLockAt(lockPath string, root *os.Root) bool {
+	const lockName = FileName + ".lock"
+	var (
+		raw []byte
+		err error
+	)
+	if root != nil {
+		raw, err = root.ReadFile(lockName)
+	} else {
+		raw, err = os.ReadFile(lockPath)
+	}
 	if err != nil {
 		return errors.Is(err, os.ErrNotExist)
 	}
@@ -226,6 +294,14 @@ func reclaimStaleLock(lockPath string) bool {
 	}
 	if owner.PID == os.Getpid() || lockProcessAlive(owner.PID) {
 		return false
+	}
+	if root != nil {
+		staleName := fmt.Sprintf("%s.stale.%d.%d", lockName, os.Getpid(), time.Now().UnixNano())
+		if err := root.Rename(lockName, staleName); err != nil {
+			return errors.Is(err, os.ErrNotExist)
+		}
+		_ = root.Remove(staleName)
+		return true
 	}
 	// Atomically move the stale lock aside before removing so two concurrent
 	// reclaimers cannot unlink a newly acquired live lock.

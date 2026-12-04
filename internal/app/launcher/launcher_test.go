@@ -27,16 +27,18 @@ import (
 )
 
 type fakePathSetter struct {
-	name     string
-	userData string
-	cache    string
-	logs     string
+	name         string
+	userData     string
+	cache        string
+	logs         string
+	userDataRoot *os.Root
 }
 
-func (f *fakePathSetter) SetName(n string)         { f.name = n }
-func (f *fakePathSetter) SetUserDataPath(p string) { f.userData = p }
-func (f *fakePathSetter) SetCachePath(p string)    { f.cache = p }
-func (f *fakePathSetter) SetLogsPath(p string)     { f.logs = p }
+func (f *fakePathSetter) SetName(n string)           { f.name = n }
+func (f *fakePathSetter) SetUserDataPath(p string)   { f.userData = p }
+func (f *fakePathSetter) SetCachePath(p string)      { f.cache = p }
+func (f *fakePathSetter) SetLogsPath(p string)       { f.logs = p }
+func (f *fakePathSetter) SetUserDataRoot(r *os.Root) { f.userDataRoot = r }
 
 type stubSelectionDeps struct {
 	envMu sync.Mutex
@@ -663,6 +665,30 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 		if prepSetter.userData != filepath.Join(wantCanonProfile, "native") {
 			t.Fatalf("setter userData = %q, want canonical %q", prepSetter.userData, filepath.Join(wantCanonProfile, "native"))
 		}
+		if nr, ok := paths.BoundIsolatedNativeRoot(); !ok || nr == nil || prepSetter.userDataRoot != nr {
+			t.Fatalf("expected setter userDataRoot to match BoundIsolatedNativeRoot (ok=%v nr=%v got=%v)", ok, nr, prepSetter.userDataRoot)
+		}
+		if err := WriteIsolatedFileWithinRootAtomic(safeNested, "sub/within-atomic.json", []byte(`{"ok":true}`), 0o600); err != nil {
+			t.Fatalf("WriteIsolatedFileWithinRootAtomic: %v", err)
+		}
+		if err := os.Link(protectedFixture, filepath.Join(safeNested, "sub", "within-atomic.json")); err == nil {
+			t.Fatal("expected WriteIsolatedFileWithinRootAtomic target to already exist as unique file; test fixture setup")
+		}
+		if err := WriteIsolatedFileWithinRootAtomic(safeNested, "sub/within-hl.json", []byte(`before`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(filepath.Join(safeNested, "sub", "within-hl.json"))
+		if err := os.Link(protectedFixture, filepath.Join(safeNested, "sub", "within-hl.json")); err == nil {
+			if wErr := WriteIsolatedFileWithinRootAtomic(safeNested, "sub/within-hl.json", []byte(`replaced`), 0o600); wErr != nil {
+				t.Fatalf("WriteIsolatedFileWithinRootAtomic over hardlink: %v", wErr)
+			}
+			if got, rErr := os.ReadFile(protectedFixture); rErr != nil || string(got) != "intact-secret" {
+				t.Fatalf("hard-linked protected fixture mutated by WriteIsolatedFileWithinRootAtomic: %q err=%v", string(got), rErr)
+			}
+		}
+		if err := WriteIsolatedFileWithinRootAtomic(linkPath, "escaped.json", []byte(`{}`), 0o600); err == nil {
+			t.Fatal("expected WriteIsolatedFileWithinRootAtomic to reject swapped junction root")
+		}
 		if paths.UserDataDir() != wantCanonProfile {
 			t.Fatalf("paths.UserDataDir() = %q, want bound canonical %q", paths.UserDataDir(), wantCanonProfile)
 		}
@@ -790,7 +816,7 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 					_ = realRoot.Close()
 					t.Fatal(err)
 				}
-				paths.SetBoundIsolatedUserData(junctionDir, junctionDir, realRoot, realInfo)
+				paths.SetBoundIsolatedUserData(junctionDir, junctionDir, realRoot, realInfo, nil)
 				t.Setenv("WHALEISLE_ISOLATED", "1")
 				t.Setenv(paths.EnvUserData, junctionDir)
 				if rel, err := ClaimDesktopProfile(); err == nil {
@@ -811,7 +837,7 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 					t.Fatal(err)
 				}
 				ancSub := filepath.Join(ancLink, "sub")
-				paths.SetBoundIsolatedUserData(ancSub, ancSub, realRoot2, realInfo2)
+				paths.SetBoundIsolatedUserData(ancSub, ancSub, realRoot2, realInfo2, nil)
 				t.Setenv(paths.EnvUserData, ancSub)
 				if rel, err := ClaimDesktopProfile(); err == nil {
 					rel()

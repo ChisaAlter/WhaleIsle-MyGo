@@ -74,6 +74,7 @@ jobs:
           # workflow ran them.
           go test -race -count=1 \
             ./internal/paths \
+            ./internal/rootio \
             ./internal/config \
             ./internal/credentials \
             ./internal/desktop/schemastery \
@@ -340,6 +341,7 @@ jobs:
             ./internal/desktop/workspacefs \
             ./internal/installhealth \
             ./internal/paths \
+            ./internal/rootio \
             ./internal/processutil \
             ./scripts/nsis \
             ./scripts/session-runtime-links \

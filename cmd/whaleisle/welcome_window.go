@@ -520,6 +520,23 @@ func welcomeKeyAssignment(key string) bool {
 // profile that skipped or completed it is never gated again. Failures are
 // logged only: the marker is a convenience, never a startup condition.
 func writeWelcomeMarker(dir string) {
+	if paths.IsolatedDesktopRun() {
+		root, _, err := paths.OpenBoundIsolatedSubdir("", false)
+		if err != nil {
+			log.Println("welcome marker:", err)
+			return
+		}
+		defer root.Close()
+		f, err := root.OpenFile(welcomeMarker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				log.Println("welcome marker:", err)
+			}
+			return
+		}
+		_ = f.Close()
+		return
+	}
 	path := filepath.Join(dir, welcomeMarker)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		log.Println("welcome marker:", err)

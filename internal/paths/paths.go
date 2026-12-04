@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"whaleisle/internal/rootio"
 )
 
 // EnvUserData, when set, overrides the user data directory. Tests use it
@@ -191,34 +193,11 @@ func ensureBoundSubdir(rel string) (bool, error) {
 	if err := verifyBoundRootIdentity(canonical, root, info); err != nil {
 		return true, err
 	}
-	lSt, lErr := root.Lstat(rel)
-	if lErr != nil {
-		if !os.IsNotExist(lErr) {
-			return true, lErr
-		}
-		if mkErr := root.Mkdir(rel, 0o755); mkErr != nil && !os.IsExist(mkErr) {
-			return true, mkErr
-		}
-		lSt, lErr = root.Lstat(rel)
-		if lErr != nil {
-			return true, lErr
-		}
+	sub, err := rootio.StepIntoVerifiedSubdir(root, rel, true, 0o755)
+	if err != nil {
+		return true, err
 	}
-	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() {
-		return true, fmt.Errorf("isolated subdirectory %q in %q must be a non-symlink directory", rel, canonical)
-	}
-	sub, openErr := root.OpenRoot(rel)
-	if openErr != nil {
-		return true, openErr
-	}
-	defer sub.Close()
-	sSt, statErr := sub.Stat(".")
-	if statErr != nil || !os.SameFile(lSt, sSt) {
-		if statErr != nil {
-			return true, statErr
-		}
-		return true, fmt.Errorf("isolated subdirectory %q in %q changed identity while opening", rel, canonical)
-	}
+	_ = sub.Close()
 	return true, nil
 }
 

@@ -2231,6 +2231,10 @@ func main() {
 		return
 	}
 	defer paths.ClearBoundIsolatedUserData()
+	defer func() {
+		mygo.App.SetPathRoot(mygo.PathUserData, nil)
+		session.SetAttachmentCacheRoot("", nil)
+	}()
 	if err := startuptrace.ArmOutput(&startuptrace.IsolatedOutputPolicy{
 		Validate:    launcherctl.ValidateIsolatedDiagnosticPath,
 		WriteAtomic: launcherctl.WriteIsolatedDiagnosticFileAtomic,
@@ -2348,27 +2352,76 @@ func main() {
 		state.offerFirstRunImport()
 		if err := paths.EnsureUserData(); err != nil {
 			log.Println("userdata:", err)
+			if paths.IsolatedDesktopRun() {
+				mygo.App.Quit()
+				return
+			}
 		}
 		userData := paths.UserDataDir()
+		var profileRoot *os.Root
+		if paths.IsolatedDesktopRun() {
+			boundCanon, root, _, ok := paths.BoundIsolatedUserData()
+			if !ok || root == nil {
+				log.Println("isolated desktop: bound user data handle unavailable")
+				mygo.App.Quit()
+				return
+			}
+			userData = boundCanon
+			profileRoot = root
+		}
 		if err := startAppLog(userData); err != nil {
 			log.Println("app log:", err)
 		}
 		state.mu.Lock()
 		state.coldStoresDir = userData
 		state.mu.Unlock()
-		imgDir := imgcache.Dir(userData)
-		if err := os.MkdirAll(imgDir, 0o755); err != nil {
-			log.Println("imgcache:", err)
-			media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media")})
+		if profileRoot != nil {
+			var cacheFetch func(context.Context, string) (string, error)
+			if imgRoot, imgDir, imgErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "images"), true); imgErr != nil {
+				log.Println("imgcache:", imgErr)
+			} else {
+				paths.RegisterBoundIsolatedRoot(imgRoot)
+				cache := imgcache.NewInRoot(imgDir, imgRoot)
+				chat.SetRemoteImageCache(cache)
+				cacheFetch = cache.Fetch
+			}
+			mediaRoot, mediaDir, mediaErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "media"), true)
+			if mediaErr != nil {
+				log.Println("media:", mediaErr)
+				media.Init(media.Config{})
+			} else {
+				paths.RegisterBoundIsolatedRoot(mediaRoot)
+				media.Init(media.Config{CacheDir: mediaDir, CacheRoot: mediaRoot, Fetch: cacheFetch})
+			}
+			if attRoot, attDir, attErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "attachments"), true); attErr != nil {
+				log.Println("attachments:", attErr)
+			} else {
+				paths.RegisterBoundIsolatedRoot(attRoot)
+				session.SetAttachmentCacheRoot(attDir, attRoot)
+			}
 		} else {
-			cache := imgcache.New(imgDir)
-			media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media"), Fetch: cache.Fetch})
-			chat.SetRemoteImageCache(cache)
-			attDir := filepath.Join(userData, "cache", "attachments")
-			session.SetAttachmentCacheDir(attDir)
+			imgDir := imgcache.Dir(userData)
+			if err := os.MkdirAll(imgDir, 0o755); err != nil {
+				log.Println("imgcache:", err)
+				media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media")})
+			} else {
+				cache := imgcache.New(imgDir)
+				media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media"), Fetch: cache.Fetch})
+				chat.SetRemoteImageCache(cache)
+				attDir := filepath.Join(userData, "cache", "attachments")
+				session.SetAttachmentCacheDir(attDir)
+			}
 		}
 
-		cfgStore, err := config.Open(userData)
+		var (
+			cfgStore *config.Store
+			err      error
+		)
+		if profileRoot != nil {
+			cfgStore, err = config.OpenInRoot(userData, profileRoot)
+		} else {
+			cfgStore, err = config.Open(userData)
+		}
 		if err != nil {
 			// The parse failure itself is for the log; the dialog names the
 			// file and what to do about it.
@@ -2394,7 +2447,7 @@ func main() {
 		desktopwebview.SetDevToolsShortcutAllowed(func() bool {
 			return !mygo.App.IsPackaged() || cfgStore.Get().OpenDevTools
 		})
-		state.openStartupRecovery(userData, cfgStore)
+		state.openStartupRecoveryInRoot(userData, profileRoot, cfgStore)
 		// A value left over from an older build names a Host this app was not
 		// built against; correcting it here keeps a fallback launch honest
 		// without asking the operator what that field means.
@@ -2422,7 +2475,12 @@ func main() {
 			// Electron welcome-window gate: a profile without a stored API key
 			// sees the welcome window before the workbench opens.
 			state.credsMissing = strings.TrimSpace(creds.APIKey) == ""
-			_, markerErr := os.Stat(filepath.Join(userData, welcomeMarker))
+			var markerErr error
+			if profileRoot != nil {
+				_, markerErr = profileRoot.Stat(welcomeMarker)
+			} else {
+				_, markerErr = os.Stat(filepath.Join(userData, welcomeMarker))
+			}
 			state.welcomeDone = markerErr == nil
 			state.mu.Unlock()
 		}
@@ -2494,7 +2552,7 @@ func main() {
 		state.trajActualDur = false // dsh.trajectory.duration default (sequence view)
 		state.trajDetailTab = "overview"
 		state.mu.Unlock()
-		state.openResume(userData)
+		state.openResumeInRoot(userData, profileRoot)
 		stateKey := "main"
 		if isolatedDesktopRun() {
 			stateKey = ""

@@ -2,6 +2,7 @@ package launcherctl
 
 import (
 	"context"
+	"os"
 
 	"whaleisle/internal/app/updater"
 	"whaleisle/internal/config"
@@ -40,6 +41,11 @@ type NativePathSetter interface {
 	SetUserDataPath(path string)
 	SetCachePath(path string)
 	SetLogsPath(path string)
+}
+
+// NativeRootSetter binds an open kernel-confined root directory handle for native user data.
+type NativeRootSetter interface {
+	SetUserDataRoot(root *os.Root)
 }
 
 // HostDeps abstracts shell, task-protection, and sibling-controller hooks.

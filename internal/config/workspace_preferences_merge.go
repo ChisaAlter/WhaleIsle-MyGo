@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -23,7 +21,7 @@ func (s *Store) ReadWorkspaceNavigationPreferences(hostKey string) (WorkspaceNav
 	s.mu.Unlock()
 
 	commitMu.Lock()
-	cur, err := readBaseline(s.path)
+	cur, err := readBaselineAt(s.path, s.root)
 	commitMu.Unlock()
 	if err != nil {
 		return WorkspaceNavigationPreferences{}, err
@@ -70,15 +68,16 @@ func (s *Store) Merge(fn func(*Config)) error {
 	}
 	defer unlock()
 	var latest *Store
-	if ok, matchErr := s.baseline.matches(s.path); matchErr == nil && ok {
+	if ok, matchErr := s.baseline.matchesAt(s.path, s.root); matchErr == nil && ok {
 		latest = &Store{
 			path:     s.path,
+			root:     s.root,
 			raw:      s.raw,
 			cfg:      s.cfg,
 			baseline: s.baseline,
 		}
 	} else {
-		latest, err = Open(filepath.Dir(s.path))
+		latest, err = s.openFreshLocked()
 		if err != nil {
 			return err
 		}
@@ -110,17 +109,7 @@ func (s *Store) Merge(fn func(*Config)) error {
 	if err := latest.checkBaseline(); err != nil {
 		return err
 	}
-	rename := s.rename
-	if rename == nil {
-		rename = os.Rename
-	}
-	guardedRename := func(oldpath, newpath string) error {
-		if err := latest.checkBaseline(); err != nil {
-			return err
-		}
-		return rename(oldpath, newpath)
-	}
-	if err := writeAtomic(s.path, data, guardedRename); err != nil {
+	if err := s.writeAtomicCommitted(latest.baseline, data); err != nil {
 		return err
 	}
 	s.raw = merged
@@ -149,15 +138,16 @@ func (s *Store) MergeWorkspaceNavigationPreferences(hostKey string, base, next W
 	}
 	defer unlock()
 	var latest *Store
-	if ok, matchErr := s.baseline.matches(s.path); matchErr == nil && ok {
+	if ok, matchErr := s.baseline.matchesAt(s.path, s.root); matchErr == nil && ok {
 		latest = &Store{
 			path:     s.path,
+			root:     s.root,
 			raw:      s.raw,
 			cfg:      s.cfg,
 			baseline: s.baseline,
 		}
 	} else {
-		latest, err = Open(filepath.Dir(s.path))
+		latest, err = s.openFreshLocked()
 		if err != nil {
 			return WorkspaceNavigationPreferences{}, err
 		}
@@ -227,17 +217,7 @@ func (s *Store) MergeWorkspaceNavigationPreferences(hostKey string, base, next W
 	if err = latest.checkBaseline(); err != nil {
 		return WorkspaceNavigationPreferences{}, err
 	}
-	rename := s.rename
-	if rename == nil {
-		rename = os.Rename
-	}
-	guardedRename := func(oldpath, newpath string) error {
-		if err := latest.checkBaseline(); err != nil {
-			return err
-		}
-		return rename(oldpath, newpath)
-	}
-	if err = writeAtomic(s.path, data, guardedRename); err != nil {
+	if err = s.writeAtomicCommitted(latest.baseline, data); err != nil {
 		return WorkspaceNavigationPreferences{}, err
 	}
 	s.raw = merged

@@ -184,7 +184,7 @@ func TestBoundIsolatedUserDataPinsEnsureDirs(t *testing.T) {
 	aliasEnv := filepath.Join(base, "alias-env")
 	t.Setenv("WHALEISLE_ISOLATED", "1")
 	t.Setenv(EnvUserData, aliasEnv)
-	SetBoundIsolatedUserData(aliasEnv, realProfile, root, info)
+	SetBoundIsolatedUserData(aliasEnv, realProfile, root, info, nil)
 
 	if got := UserDataDir(); got != realProfile {
 		t.Fatalf("UserDataDir() = %q, want bound canonical %q", got, realProfile)
@@ -205,5 +205,30 @@ func TestBoundIsolatedUserDataPinsEnsureDirs(t *testing.T) {
 		if st, err := os.Stat(filepath.Join(realProfile, sub)); err != nil || !st.IsDir() {
 			t.Fatalf("expected %s in bound profile %q: %v", sub, realProfile, err)
 		}
+	}
+
+	subRoot, subPath, err := OpenBoundIsolatedSubdir("cache/images", true)
+	if err != nil {
+		t.Fatalf("OpenBoundIsolatedSubdir: %v", err)
+	}
+	RegisterBoundIsolatedRoot(subRoot)
+	if subPath != filepath.Join(realProfile, "cache", "images") {
+		t.Fatalf("subPath = %q, want %q", subPath, filepath.Join(realProfile, "cache", "images"))
+	}
+	sentinel := filepath.Join(base, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(sentinel, filepath.Join(subPath, "blob.dat")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicInRoot(subRoot, "blob.dat", []byte("new-blob"), 0o600); err != nil {
+		t.Fatalf("WriteFileAtomicInRoot: %v", err)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "keep" {
+		t.Fatalf("sentinel modified by WriteFileAtomicInRoot: %q err=%v", string(got), err)
+	}
+	if _, _, err := OpenBoundIsolatedSubdir("../escape", true); err == nil {
+		t.Fatal("OpenBoundIsolatedSubdir accepted parent traversal")
 	}
 }

@@ -2200,6 +2200,9 @@ func getSanModel() sanModel { return sanModel{} }
 		}, []string{"helper.go"})
 
 		posSanPkg := map[string][]byte{
+			"base.go": []byte(`package main
+func baseOK() {}
+`),
 			"use_san.go": []byte("//go:build " + sanitizerTag + `
 package main
 import "whaleisle/internal/ui/welcome"
@@ -2212,6 +2215,20 @@ func useSanViolation(err error) {
 		posSubs, err := partitionPackageByBuildConfig(posSanPkg)
 		if err != nil {
 			t.Fatalf("%s partition: %v", sanitizerTag, err)
+		}
+		var sawWithoutTag, sawWithTag bool
+		for _, sub := range posSubs {
+			_, hasBase := sub["base.go"]
+			_, hasUse := sub["use_san.go"]
+			if hasBase && !hasUse {
+				sawWithoutTag = true
+			}
+			if hasBase && hasUse {
+				sawWithTag = true
+			}
+		}
+		if !sawWithoutTag || !sawWithTag {
+			t.Fatalf("%s partition did not cover both disabled and enabled states: sawWithout=%v sawWith=%v len=%d", sanitizerTag, sawWithoutTag, sawWithTag, len(posSubs))
 		}
 		var posHits []string
 		seenPos := map[string]bool{}

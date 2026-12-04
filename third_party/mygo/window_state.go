@@ -1,7 +1,11 @@
 package mygo
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -44,6 +48,12 @@ func loadWindowStates() {
 	}
 	windowStates.loaded = true
 	windowStates.byKey = map[string]savedWindow{}
+	if root := App.PathRoot(PathUserData); root != nil {
+		if data, err := root.ReadFile(windowStateFile); err == nil {
+			_ = json.Unmarshal(data, &windowStates.byKey) // a damaged file is ignored
+		}
+		return
+	}
 	dir, err := App.Path(PathUserData)
 	if err != nil {
 		return
@@ -53,23 +63,77 @@ func loadWindowStates() {
 	}
 }
 
+func writeFileAtomicInRoot(root *os.Root, name string, data []byte, perm os.FileMode) error {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return err
+	}
+	tmpName := fmt.Sprintf(".%s.%d.%s.tmp", name, os.Getpid(), hex.EncodeToString(raw[:]))
+	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	removeTmp := true
+	defer func() {
+		if removeTmp {
+			_ = root.Remove(tmpName)
+		}
+	}()
+	n, wErr := f.Write(data)
+	if wErr == nil && n != len(data) {
+		wErr = io.ErrShortWrite
+	}
+	cErr := f.Close()
+	if wErr != nil {
+		return wErr
+	}
+	if cErr != nil {
+		return cErr
+	}
+	if err := root.Rename(tmpName, name); err != nil {
+		return err
+	}
+	removeTmp = false
+	return nil
+}
+
 // saveWindowStates writes the state file if it changed.
 func saveWindowStates() {
 	if !windowStates.dirty {
-		return
-	}
-	dir, err := App.Path(PathUserData)
-	if err != nil {
 		return
 	}
 	data, err := json.MarshalIndent(windowStates.byKey, "", "  ")
 	if err != nil {
 		return
 	}
+	if root := App.PathRoot(PathUserData); root != nil {
+		err = writeFileAtomicInRoot(root, windowStateFile, data, 0o644)
+		windowStates.dirty = err != nil
+		return
+	}
+	dir, err := App.Path(PathUserData)
+	if err != nil {
+		return
+	}
 	path := filepath.Join(dir, windowStateFile)
-	err = os.WriteFile(path+".tmp", data, 0o644)
+	tmp, err := os.CreateTemp(dir, "."+windowStateFile+".*.tmp")
 	if err == nil {
-		err = os.Rename(path+".tmp", path)
+		tmpName := tmp.Name()
+		n, wErr := tmp.Write(data)
+		if wErr == nil && n != len(data) {
+			wErr = io.ErrShortWrite
+		}
+		cErr := tmp.Close()
+		if wErr != nil {
+			err = wErr
+		} else if cErr != nil {
+			err = cErr
+		} else {
+			err = os.Rename(tmpName, path)
+		}
+		if err != nil {
+			_ = os.Remove(tmpName)
+		}
 	}
 	// Windows cannot replace a file that another program has open, such as
 	// antivirus software scanning it: the next save tries again, at the

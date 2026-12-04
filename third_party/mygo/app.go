@@ -40,6 +40,7 @@ type Application struct {
 	menu      *Menu
 	menuSet   bool
 	paths     map[PathName]string
+	pathRoots map[PathName]*os.Root
 	finished  sync.Once
 
 	// quitting is only touched on the main thread.

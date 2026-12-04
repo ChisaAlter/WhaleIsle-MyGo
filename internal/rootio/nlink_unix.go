@@ -1,6 +1,6 @@
 //go:build !windows
 
-package launcherctl
+package rootio
 
 import (
 	"fmt"
@@ -8,10 +8,11 @@ import (
 	"syscall"
 )
 
-func fileHardLinkCount(f *os.File) (uint64, error) {
+// FileHardLinkCount returns the hard link count on the opened file handle.
+func FileHardLinkCount(f *os.File) (uint64, error) {
 	info, err := f.Stat()
 	if err != nil {
-		return 0, fmt.Errorf("stat isolated output file: %w", err)
+		return 0, fmt.Errorf("stat file handle: %w", err)
 	}
 	sys, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || sys == nil {

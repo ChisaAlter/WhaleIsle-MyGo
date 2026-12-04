@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -553,9 +554,10 @@ func (d mainLauncherDeps) InvalidateSurface(win launcherctl.WindowRef) {
 
 type mygoNativePathSetter struct{}
 
-func (mygoNativePathSetter) SetName(n string)         { mygo.App.SetName(n) }
-func (mygoNativePathSetter) SetUserDataPath(p string) { mygo.App.SetPath(mygo.PathUserData, p) }
-func (mygoNativePathSetter) SetCachePath(p string)    { mygo.App.SetPath(mygo.PathCache, p) }
-func (mygoNativePathSetter) SetLogsPath(p string)     { mygo.App.SetPath(mygo.PathLogs, p) }
+func (mygoNativePathSetter) SetName(n string)           { mygo.App.SetName(n) }
+func (mygoNativePathSetter) SetUserDataPath(p string)   { mygo.App.SetPath(mygo.PathUserData, p) }
+func (mygoNativePathSetter) SetUserDataRoot(r *os.Root) { mygo.App.SetPathRoot(mygo.PathUserData, r) }
+func (mygoNativePathSetter) SetCachePath(p string)      { mygo.App.SetPath(mygo.PathCache, p) }
+func (mygoNativePathSetter) SetLogsPath(p string)       { mygo.App.SetPath(mygo.PathLogs, p) }
 
 var _ = theme.Resolve

@@ -104,15 +104,11 @@ func sidebarCheckEnvironment(root, phase string) error {
 	return nil
 }
 func sidebarWriteJSON(root, relName string, v any) error {
-	target, err := launcherctl.ValidatePathWithinRoot(filepath.Join(root, relName), root)
-	if err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(target, append(b, '\n'), 0600)
+	return launcherctl.WriteIsolatedFileWithinRootAtomic(root, relName, append(b, '\n'), 0600)
 }
 func sidebarWait(ctx context.Context, predicate func() (bool, error)) error {
 	tick := time.NewTicker(75 * time.Millisecond)
@@ -443,9 +439,7 @@ func runSidebarDesktop(root, phase string) error {
 						out[i] = geoNode{Label: n.Label, Role: n.Role, X: n.X, Y: n.Y, W: n.W, H: n.H}
 					}
 					if b, err := json.Marshal(out); err == nil {
-						if geoPath, valErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, phase+"-geometry.json"), root); valErr == nil {
-							_ = os.WriteFile(geoPath, b, 0600)
-						}
+						_ = launcherctl.WriteIsolatedFileWithinRootAtomic(root, phase+"-geometry.json", b, 0600)
 					}
 				}
 			}
@@ -710,9 +704,7 @@ func runSidebarDesktop(root, phase string) error {
 			var texts []string
 			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
 			if png, cerr := win.CapturePage(); cerr == nil {
-				if p, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, phase+"-uirender-fail.png"), root); pErr == nil {
-					_ = os.WriteFile(p, png, 0600)
-				}
+				_ = launcherctl.WriteIsolatedFileWithinRootAtomic(root, phase+"-uirender-fail.png", png, 0600)
 			}
 			finish(fmt.Errorf("main interface never rendered the sidebar view-options control (texts %q)", texts))
 			return
@@ -727,9 +719,7 @@ func runSidebarDesktop(root, phase string) error {
 			mygo.RunOnMain(func() { driver.Frame(); texts = driver.Texts() })
 			log.Printf("sidebar-harness: click failed, frame texts: %q", texts)
 			if png, cerr := win.CapturePage(); cerr == nil {
-				if p, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, phase+"-clickfail.png"), root); pErr == nil {
-					_ = os.WriteFile(p, png, 0600)
-				}
+				_ = launcherctl.WriteIsolatedFileWithinRootAtomic(root, phase+"-clickfail.png", png, 0600)
 			}
 			finish(fmt.Errorf("view options click: %w (texts %q)", err, texts))
 			return
@@ -772,9 +762,7 @@ func runSidebarDesktop(root, phase string) error {
 		receipt["driverChecks"] = true
 		if phase == "initial" {
 			if png, err := win.CapturePage(); err == nil {
-				if p, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(root, "after-interaction-content.png"), root); pErr == nil {
-					_ = os.WriteFile(p, png, 0600)
-				}
+				_ = launcherctl.WriteIsolatedFileWithinRootAtomic(root, "after-interaction-content.png", png, 0600)
 				receipt["contentCaptureSHA256"] = sidebarDigest(png)
 				receipt["captureLayer"] = "MyGo software Content scene, not screen framebuffer"
 			}

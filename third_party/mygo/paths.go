@@ -79,6 +79,28 @@ func (a *Application) SetPath(name PathName, path string) {
 	a.mu.Unlock()
 }
 
+// SetPathRoot binds an open kernel-confined root directory handle for name.
+// Passing nil removes any existing binding without closing the caller's handle.
+func (a *Application) SetPathRoot(name PathName, root *os.Root) {
+	a.mu.Lock()
+	if a.pathRoots == nil {
+		a.pathRoots = map[PathName]*os.Root{}
+	}
+	if root == nil {
+		delete(a.pathRoots, name)
+	} else {
+		a.pathRoots[name] = root
+	}
+	a.mu.Unlock()
+}
+
+// PathRoot returns any root directory handle bound via SetPathRoot for name.
+func (a *Application) PathRoot(name PathName) *os.Root {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.pathRoots[name]
+}
+
 func defaultPath(name PathName) (path string, create bool, err error) {
 	home, _ := os.UserHomeDir()
 	switch name {
