@@ -21,13 +21,16 @@ func TestComposerCardNoOuterShadowAnd12pxMenuRadius(t *testing.T) {
 			p.Popover = p.Popover.Alpha(0.70)
 		})
 		var menuBounds ui.Rect
+		var borderCol ui.Color
 		tt := ui.NewTester(func(c *ui.Context) {
 			t := design.For(c)
-			card := ui.Box(c).Width(200).Height(60)
-			composerCardElevation(card, t, false, false)
+			borderCol = composerCardBorder(t, true)
 			menuBounds = menuPanelLook(c, ui.Box(c).Width(160).Height(80)).Bounds()
 		}, 300, 200)
 		tt.Frame()
+		if borderCol.A == 0 {
+			t.Fatal("composerCardBorder focused alpha = 0")
+		}
 		if menuBounds.W != 160 {
 			t.Fatalf("menuPanelLook width=%v, want 160", menuBounds.W)
 		}

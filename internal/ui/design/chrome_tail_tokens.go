@@ -59,10 +59,10 @@ var (
 	// FocusRingLight is the neutral graphite-silver focus ring for light mode.
 	FocusRingLight = ui.RGB(115, 120, 128)
 
-	// InputFocusBorderDark is the 1px pale-silver border on focused dark inputs.
+	// InputFocusBorderDark is the pale-silver border color on focused dark inputs.
 	InputFocusBorderDark = ui.RGBA(212, 218, 226, 0.56)
 
-	// InputFocusBorderLight is the 1px neutral-silver border on focused light inputs.
+	// InputFocusBorderLight is the neutral-silver border color on focused light inputs.
 	InputFocusBorderLight = ui.RGBA(76, 82, 90, 0.90)
 
 	// SidebarNewSessionDarkGlassFill is the frosted dark-glass pill fill for "新会话".

@@ -108,6 +108,7 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	if trigger.Clicked() {
 		picker.open = !picker.open
 		picker.nav.Focused = false
+		picker.nav.HoveredIndex = -1
 		picker.nav.HighlightActive = trigger.FocusVisible()
 		picker.pointerPresent = false
 		picker.nav.Active = 0
@@ -120,6 +121,7 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	}
 	if !picker.open {
 		picker.nav.Focused = false
+		picker.nav.HoveredIndex = -1
 		picker.nav.HighlightActive = false
 		return
 	}
@@ -166,13 +168,18 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 				}
 			}
 			coss.ScrollArea(c, coss.ScrollAreaOptions{}, func() {
+				hoveredRow := -1
 				for i, option := range options {
 					i, option := i, option
 					row := menuRow(c).Label(option.Label).Tooltip(option.Description).Bind(picker.nav.Rows[i])
-					if pointerMoved && row.Hovered() {
-						picker.nav.Active = i
-						picker.nav.HighlightActive = true
-						reveal = false
+					if row.Hovered() {
+						hoveredRow = i
+						if pointerMoved {
+							picker.nav.Active = i
+							picker.nav.HoveredIndex = i
+							picker.nav.HighlightActive = true
+							reveal = false
+						}
 					}
 					if i == picker.nav.Active && picker.nav.HighlightActive {
 						row = row.Background(t.Accent).TextColor(t.AccentForeground)
@@ -205,6 +212,10 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 							m.OnPermissionChange(option.ID)
 						}
 					}
+				}
+				if pointerMoved && hoveredRow < 0 && picker.nav.HoveredIndex >= 0 {
+					picker.nav.HighlightActive = false
+					picker.nav.HoveredIndex = -1
 				}
 			}).FillWidth().MaxHeight(320)
 		})

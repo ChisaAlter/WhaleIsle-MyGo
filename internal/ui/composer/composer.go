@@ -397,7 +397,6 @@ func View(c *ui.Context, m Model) {
 		if glassMode && !transparentActive && !m.SuppressBackdropBlur {
 			card.Material(glass.Blur{Radius: 24, Saturation: 0.50, Dither: true})
 		}
-		composerCardElevation(card, t, focused, inputDisabled)
 		collapsedPill := m.Collapsed && !m.Hero && !inputDisabled
 		prevFocused := ui.Local(card, "composer-collapse-prev-focused", func() bool { return false })
 		newlyFocused := focused && !*prevFocused

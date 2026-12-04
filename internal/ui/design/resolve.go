@@ -55,8 +55,8 @@ type SwitchPalette struct {
 	FocusRing ui.Color
 }
 
-// FocusRing returns the neutral monochrome focus ring color for scheme s so
-// keyboard outlines stay pale silver in dark mode regardless of Host accent.
+// FocusRing returns the neutral monochrome focus ring color for scheme s
+// regardless of Host accent.
 func FocusRing(s Scheme) ui.Color {
 	if s == Dark {
 		return FocusRingDark
@@ -64,7 +64,7 @@ func FocusRing(s Scheme) ui.Color {
 	return FocusRingLight
 }
 
-// InputFocusBorder returns the 1px pale-silver border color for focused inputs.
+// InputFocusBorder returns the monochrome border color for focused inputs.
 func (t *Tokens) InputFocusBorder() ui.Color {
 	if t != nil && t.Scheme == Dark {
 		return InputFocusBorderDark

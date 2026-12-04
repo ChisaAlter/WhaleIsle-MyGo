@@ -80,7 +80,6 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 	focused := !disabled && root.FocusWithin()
 	fill := composerCardFill(t)
 	borderCol := composerCardBorder(t, focused)
-	composerCardElevation(root, t, focused, disabled)
 	root.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(r, fill, radius)
 	}).DrawOver(func(p *ui.Painter, r ui.Rect) {

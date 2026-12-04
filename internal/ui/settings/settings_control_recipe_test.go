@@ -68,11 +68,6 @@ func TestSettingsSelectedRailPaintsTheSidebarAccentWash(t *testing.T) {
 	}
 }
 
-// TestSettingsSwitchSourceBranchesKeepInteractionAndColors pins the coss
-// switch contract: the labelled row switch is the 30×18 track itself while the
-// input branch keeps a wider 44×28 hit box with the track drawn centered, the
-// on track paints the monochrome SwitchColors().OnTrack token in both schemes, and keyboard, pointer and
-// the disabled state behave identically on both branches.
 func TestSettingsSwitchSourceBranchesKeepInteractionAndColors(t *testing.T) {
 	previous := theme.CurrentPreferences()
 	t.Cleanup(func() { theme.SetPreferences(previous) })

@@ -185,10 +185,14 @@ func TestSettingsGlassSwitchThumbAndFocusContrast(t *testing.T) {
 						t.Fatalf("%s bounds missing", kind)
 					}
 					img := tt.Image()
-					// 1. Opaque switch knob center (x+21, y+9) must achieve >= 3.5:1 on its monochrome ON track.
-					trackPx := img.RGBAAt(int(rect.X)+6, int(rect.Y)+9)
+					const (
+						exposedTrackSampleX  = 6
+						onThumbCenterSampleX = 21
+						trackMidSampleY      = 9
+					)
+					trackPx := img.RGBAAt(int(rect.X)+exposedTrackSampleX, int(rect.Y)+trackMidSampleY)
 					trackCol := ui.RGBA(trackPx.R, trackPx.G, trackPx.B, 1)
-					knobPx := img.RGBAAt(int(rect.X)+21, int(rect.Y)+9)
+					knobPx := img.RGBAAt(int(rect.X)+onThumbCenterSampleX, int(rect.Y)+trackMidSampleY)
 					knobCol := ui.RGBA(knobPx.R, knobPx.G, knobPx.B, 1)
 					if c := design.Contrast(knobCol, trackCol); c < 3.5 {
 						t.Fatalf("%s glass ON thumb %v on track %v contrast %.2f < 3.5", kind, knobPx, trackPx, c)

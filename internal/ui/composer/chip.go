@@ -81,9 +81,6 @@ func composerCardBorderWidth(p *ui.Painter) float32 {
 	return design.BorderWidth
 }
 
-func composerCardElevation(e ui.Element, t *design.Tokens, focused, disabled bool) {
-}
-
 // menuPanelLook gives a popup the shared coss popover look: popover fill,
 // border, and lv3 shadow without an enter/position transition.
 func menuPanelLook(c *ui.Context, e ui.Element) ui.Element {

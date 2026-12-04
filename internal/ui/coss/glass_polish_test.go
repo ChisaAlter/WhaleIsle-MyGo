@@ -642,11 +642,14 @@ func TestCossInputSliderAndSwitchWCAGContrastAndOpaqueThumbInGlass(t *testing.T)
 			if c := design.Contrast(borderCol, tc.bg); c < 3.0 {
 				t.Fatalf("%s focused Input border %v on %v contrast %.2f < 3.0", tc.name, borderPx, tc.bg, c)
 			}
-			// Switch ON thumb must stay opaque with >= 3.5:1 against its monochrome track.
-			// Track is 30x18; ON thumb sits at [x+13, x+29] (center x+21, y+9), exposed track at x+6, y+9.
-			trackPx := img.RGBAAt(int(swRect.X)+6, int(swRect.Y)+9)
+			const (
+				exposedTrackSampleX = 6
+				onThumbCenterSampleX = 21
+				trackMidSampleY     = 9
+			)
+			trackPx := img.RGBAAt(int(swRect.X)+exposedTrackSampleX, int(swRect.Y)+trackMidSampleY)
 			trackCol := ui.RGBA(trackPx.R, trackPx.G, trackPx.B, 1)
-			thumbPx := img.RGBAAt(int(swRect.X)+21, int(swRect.Y)+9)
+			thumbPx := img.RGBAAt(int(swRect.X)+onThumbCenterSampleX, int(swRect.Y)+trackMidSampleY)
 			thumbCol := ui.RGBA(thumbPx.R, thumbPx.G, thumbPx.B, 1)
 			if c := design.Contrast(thumbCol, trackCol); c < 3.5 {
 				t.Fatalf("%s glass Switch ON thumb %v on track %v contrast %.2f < 3.5", tc.name, thumbPx, trackPx, c)

@@ -436,7 +436,7 @@ func popupGlassTint(t *design.Tokens) ui.Color {
 		return t.Popover
 	}
 	if t.IsDark() {
-		return ui.Color{R: 32, G: 34, B: 40, A: 255}.Alpha(0.48)
+		return design.DarkGlassPopoverBase.Alpha(0.48)
 	}
 	return white.Alpha(0.44)
 }
