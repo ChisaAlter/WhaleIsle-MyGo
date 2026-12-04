@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 // switchTest builds one switch at (20, 20) in a 200×100 window.
@@ -53,33 +54,35 @@ func TestSwitchFlipsByClickAndSpace(t *testing.T) {
 
 func TestSwitchShowsItsState(t *testing.T) {
 	on := false
-	tt, theme := switchTest(t, &on)
+	tt, _ := switchTest(t, &on)
 	base := time.Unix(0, 0)
 	tt.SetTime(base)
-	off := theme.Border.Mix(theme.TextMuted, 0.7)
+	swColors := (&design.Tokens{Palette: design.Base(design.Light), Scheme: design.Light}).SwitchColors()
 	// The thumb rests on the left, so the right of the track shows the track.
-	if got := at(tt.Image(), 50, 30); !near(got, rgb(off), 2) {
-		t.Fatalf("the off track is %v, want %v", got, rgb(off))
+	offOverBg := swColors.OffTrack.Over(design.Base(design.Light).Background)
+	if got := at(tt.Image(), 50, 30); !near(got, rgb(offOverBg), 2) {
+		t.Fatalf("the off track is %v, want %v", got, rgb(offOverBg))
 	}
 	tt.Click("Wrap lines")
 	tt.SetTime(base.Add(300 * time.Millisecond))
-	if got := at(tt.Image(), 24, 30); !near(got, rgb(theme.Accent), 2) {
-		t.Fatalf("the on track is %v, want the accent %v", got, rgb(theme.Accent))
+	if got := at(tt.Image(), 24, 30); !near(got, rgb(swColors.OnTrack), 2) {
+		t.Fatalf("the on track is %v, want %v", got, rgb(swColors.OnTrack))
 	}
 	// The thumb slid to the right end: 36 wide, 2 of padding, a 16 thumb.
-	if got := at(tt.Image(), 46, 30); !near(got, rgb(ui.RGB(255, 255, 255)), 2) {
+	if got := at(tt.Image(), 46, 30); !near(got, rgb(swColors.OnThumb), 2) {
 		t.Fatalf("the thumb is not at the right: %v", got)
 	}
 }
 
 func TestSwitchJumpsWithReduceMotion(t *testing.T) {
 	on := false
-	tt, theme := switchTest(t, &on)
+	tt, _ := switchTest(t, &on)
+	swColors := (&design.Tokens{Palette: design.Base(design.Light), Scheme: design.Light}).SwitchColors()
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	base := time.Unix(0, 0)
 	tt.SetTime(base)
 	tt.Click("Wrap lines")
-	if got := at(tt.Image(), 24, 30); !near(got, rgb(theme.Accent), 2) {
+	if got := at(tt.Image(), 24, 30); !near(got, rgb(swColors.OnTrack), 2) {
 		t.Fatalf("with reduce motion the thumb still slides: %v", got)
 	}
 }

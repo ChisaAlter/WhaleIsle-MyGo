@@ -63,7 +63,7 @@ var (
 	InputFocusBorderDark = ui.RGBA(212, 218, 226, 0.56)
 
 	// InputFocusBorderLight is the 1px neutral-silver border on focused light inputs.
-	InputFocusBorderLight = ui.RGBA(114, 119, 126, 0.80)
+	InputFocusBorderLight = ui.RGBA(76, 82, 90, 0.90)
 
 	// SidebarNewSessionDarkGlassFill is the frosted dark-glass pill fill for "新会话".
 	SidebarNewSessionDarkGlassFill = ui.RGBA(255, 255, 255, 0.08)

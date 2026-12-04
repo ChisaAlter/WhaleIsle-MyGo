@@ -95,7 +95,7 @@ func coreTimeInput(c *context, tm *time.Time) *node {
 	})
 	f.styleFn = func(f *node) {
 		if segs[0].Focused() || segs[1].Focused() {
-			f.borderC = t.Accent
+			f.borderC = t.Focus
 		}
 	}
 	return f

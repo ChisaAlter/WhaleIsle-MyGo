@@ -82,11 +82,7 @@ func composerFocusBase(t *design.Tokens) ui.Color {
 
 func composerCardBorder(t *design.Tokens, focused bool) ui.Color {
 	if focused {
-		alpha := composerFocusBorderAlphaLight
-		if t.IsDark() {
-			alpha = composerFocusBorderAlphaDark
-		}
-		return composerFocusBase(t).Alpha(alpha)
+		return t.InputFocusBorder()
 	}
 	return t.Input
 }
@@ -101,14 +97,6 @@ func composerCardBorderWidth(p *ui.Painter) float32 {
 }
 
 func composerCardElevation(e ui.Element, t *design.Tokens, focused, disabled bool) {
-	if disabled || !focused {
-		return
-	}
-	alpha := composerFocusHaloAlphaLight
-	if t.IsDark() {
-		alpha = composerFocusHaloAlphaDark
-	}
-	e.Shadow(0, 0, composerFocusHaloBlur, composerFocusHaloSpread, composerFocusBase(t).Alpha(alpha))
 }
 
 // menuPanelLook gives a popup the shared coss popover look: popover fill,
