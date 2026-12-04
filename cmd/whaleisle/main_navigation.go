@@ -48,7 +48,11 @@ func (s *mainState) revealMainConversation() {
 
 // withMainNavigation is the stable parent of both chat and the three native
 // global panels. Settings overlay this stable shell; guest/PDF views bypass it.
-func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m frame.Model, content func()) {
+func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Model, content func()) {
+	if !enabled || m == nil {
+		content()
+		return
+	}
 	m.PageShortcutBindings = s.pageShortcutBindings()
 	m.SessionSearchFocus = &s.commandSearchFocus
 	m.OnOpenWorkspaceFiles = func() {
@@ -57,10 +61,6 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m frame.Mode
 		s.filesPaneOpen = true
 		s.rightPaneTab = "files"
 		s.mu.Unlock()
-	}
-	if !enabled {
-		content()
-		return
 	}
 	uFrame := s.updaterCenter().FrameSnapshot()
 	assistantOpen := s.assistantService().Open()
@@ -93,7 +93,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m frame.Mode
 		m.Store = s.sessions
 	}
 	s.mu.Unlock()
-	s.bindShellParity(c, &m, win)
+	s.bindShellParity(c, m, win)
 	sessions := m.Store
 	if m.ActivePanel == "" && sessions != nil {
 		snap := sessions.Published().Value
@@ -116,7 +116,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m frame.Mode
 			win.Update(func() {})
 		}
 	}
-	s.bindProjectModel(win, &m)
+	s.bindProjectModel(win, m)
 	s.bindProjectNativeConsumers(win, &m.Projects)
 	projectOpen := m.Projects.OnOpen
 	m.Projects.OnOpen = func(id string) {
@@ -147,7 +147,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m frame.Mode
 	}
 	m.OnOpenSchedule = func() { s.selectMainPanel("schedule") }
 	m.OnOpenAssistant = func() { s.openWhaleFromSidebar(win) }
-	s.gateAssistantNavigation(&m)
+	s.gateAssistantNavigation(m)
 	m.OnOpenDesktopSettings = s.openWorkbenchSettings
 	m.OnOpenDesktopUpdate = func() { s.openNativeUpdateCenter(win) }
 	m.Account.OnOpen = s.openAccountSettings
@@ -214,7 +214,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m frame.Mode
 		s.mu.Unlock()
 		sessions.UpdateSessionSearch(context.Background(), *m.SessionSearch)
 	}()
-	frame.NavigationShell(c, s.navigationFileDropModel(m), content)
+	frame.NavigationShell(c, s.navigationFileDropModel(*m), content)
 }
 
 // A Project reference selected from the persistent rail is delivered to the

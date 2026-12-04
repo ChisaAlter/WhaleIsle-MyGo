@@ -94,7 +94,6 @@ func clampPetPosition(area mygo.Rectangle, x, y int) (int, int) {
 	}
 	return min(max(x, area.X), area.X+max(0, area.Width-PetStageWidth)), min(max(y, area.Y), area.Y+max(0, area.Height-PetStageHeight))
 }
-func petWorkArea() mygo.Rectangle { return primaryPetDisplay(petDisplays()).WorkArea }
 func (p *Companion) petBounds() mygo.Rectangle {
 	b := p.stage
 	if b.Width <= 0 || b.Height <= 0 {

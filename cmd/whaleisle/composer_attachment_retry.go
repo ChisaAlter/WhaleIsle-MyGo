@@ -22,10 +22,6 @@ func (s *mainState) prepareComposerFile(win *mygo.Window, sessions *session.Stor
 
 // Both native and plugin retries retain the target captured at admission.
 // post owns UI progress/completion; no worker mutates a resident draft directly.
-func prepareComposerAttachment(owner *session.ComposerTarget, d *composer.DraftState, index int, retry bool, post func(func())) bool {
-	return prepareComposerAttachmentContext(context.Background(), owner, d, index, retry, post)
-}
-
 func prepareComposerAttachmentContext(parent context.Context, owner *session.ComposerTarget, d *composer.DraftState, index int, retry bool, post func(func())) bool {
 	if owner == nil || d == nil || post == nil || !owner.Current() {
 		return false

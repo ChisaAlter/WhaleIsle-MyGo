@@ -37,11 +37,12 @@ func sidebarItemsForArchiveFilter(snap session.ViewState, queryPtr *string, filt
 		}
 		sidebarFilterMemo.Unlock()
 	}
+
 	archived := make(map[string]bool, len(snap.ArchivedSessionIDs))
 	for _, id := range snap.ArchivedSessionIDs {
 		archived[id] = true
 	}
-	members := make(map[string]bool)
+	members := make(map[string]bool, len(snap.Items))
 	for _, workspace := range snap.Workspaces {
 		for _, id := range workspace.SessionIDs {
 			members[id] = true
@@ -123,7 +124,8 @@ func archivedSectionItems(m Model) []session.Item {
 		}
 		sidebarArchivedMemo.Unlock()
 	}
-	members := map[string]bool{}
+
+	members := make(map[string]bool, len(m.Snapshot.Items))
 	for _, workspace := range m.Snapshot.Workspaces {
 		for _, id := range workspace.SessionIDs {
 			members[id] = true

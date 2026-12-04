@@ -16,13 +16,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func themeFontPane(c *ui.Context, e *theme.Editor) {
-	if e == nil {
-		return
-	}
-	themeLibraryPane(c, e, theme.Resolve(theme.IDDeepseekLight).Light, c.Theme().Text, c.Theme().TextMuted)
-	themeTypographyPane(c, e, c.Theme().Text, c.Theme().TextMuted)
-}
 func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, muted ui.Color) {
 	if e == nil {
 		return
@@ -67,26 +60,30 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 			gridWrap.Memo(themeGridMemoKey(c, e, colors, columns, families))
 		}
 		gridWrap.Children(func() {
+			dark := c.Theme().Dark
+			radius := themeLibraryRadius(e.Draft, dark)
+			border := chrome.Color(colors.BorderL1)
+			hoverBorder := chrome.Color(colors.Border)
+			surface := themeLibrarySurface(colors, dark)
+			brand := themeLibraryBrand(colors, dark)
 			grid := ui.Grid(c.Key("theme-grid")).FillWidth().MinWidth(0).Gap(design.Sp(3.5))
 			grid.Columns(columns).Children(func() {
 				for _, f := range families {
 					family := f
 					currentLight := e.Draft.Light == family.ID
 					currentDark := e.Draft.Dark == family.ID
-					radius := themeLibraryRadius(e.Draft, c.Theme().Dark)
-					border := chrome.Color(colors.BorderL1)
-					card := ui.Column(c.Key("theme-card-"+family.ID)).Label("Theme card "+family.LocalizedName()).MinWidth(0).Gap(0).Radius(radius).Clip().Border(.5, border).Background(themeLibrarySurface(colors, c.Theme().Dark))
+					card := ui.Column(c.Key("theme-card-"+family.ID)).Label("Theme card "+family.LocalizedName()).MinWidth(0).Gap(0).Radius(radius).Clip().Border(.5, border).Background(surface)
 					hovered := card.Hovered()
 					if hovered {
-						card.BorderColor(chrome.Color(colors.Border)).Shadow(0, 6, 20, 0, design.SettingsThemeCardHoverShadow)
+						card.BorderColor(hoverBorder).Shadow(0, 6, 20, 0, design.SettingsThemeCardHoverShadow)
 					}
 					actionsVisible := hovered || card.FocusWithin()
 					card.Children(func() {
 						ui.Row(c).FillWidth().Height(88).Children(func() {
-							themePreviewHalf(c, family, family.Light, "light", currentLight, e.OnSave == nil, colors, radius, func() {
+							themePreviewHalf(c, family, family.Light, "light", currentLight, e.OnSave == nil, brand, radius, func() {
 								e.SelectThemeHalf(false, family.ID)
 							})
-							themePreviewHalf(c, family, family.Dark, "dark", currentDark, e.OnSave == nil, colors, radius, func() {
+							themePreviewHalf(c, family, family.Dark, "dark", currentDark, e.OnSave == nil, brand, radius, func() {
 								e.SelectThemeHalf(true, family.ID)
 							})
 						})
@@ -255,11 +252,10 @@ func themePreviewSelectionColors(brand, bg, ink, seedAccent ui.Color) (badgeBg, 
 
 // themePreviewHalf keeps its pressed semantics without inheriting MyGo's button
 // layout or face. The installed preview is 88px high with a per-half inset ring.
-func themePreviewHalf(c *ui.Context, family theme.Family, seed theme.Seed, scheme string, current, disabled bool, colors theme.Colors, radius float32, onPick func()) {
+func themePreviewHalf(c *ui.Context, family theme.Family, seed theme.Seed, scheme string, current, disabled bool, brand ui.Color, radius float32, onPick func()) {
 	bg := chrome.Color(seed.Background)
 	ink := chrome.Color(seed.Foreground)
 	seedAccent := chrome.Color(seed.Accent)
-	brand := themeLibraryBrand(colors, c.Theme().Dark)
 	badgeBg, checkInk := themePreviewSelectionColors(brand, bg, ink, seedAccent)
 	root := ui.ButtonBase(c.Key("theme-half-"+family.ID+"-"+scheme)).Label(family.LocalizedName()+" "+scheme).
 		Basis(0).Grow(1).MinWidth(0).Height(88).Padding(design.Sp(2.5), design.Sp(3)).BorderWidth(0).
@@ -283,7 +279,10 @@ func themePreviewHalf(c *ui.Context, family theme.Family, seed theme.Seed, schem
 					ui.Box(c).Size(28, 5).Shrink(0).Radius(design.SettingsRadiusSwatchBar).Background(ink.Alpha(.25))
 				})
 			})
-			switchText := providerCopy(map[string]string{"light": "浅色", "dark": "深色"}[scheme], map[string]string{"light": "Light", "dark": "Dark"}[scheme])
+			switchText := providerCopy("浅色", "Light")
+			if scheme == "dark" {
+				switchText = providerCopy("深色", "Dark")
+			}
 			ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Opacity(.75).Children(func() {
 				ui.Text(c, switchText).SingleLine().FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(11)).TextColor(ink)
 				if (scheme == "dark") == c.Theme().Dark {

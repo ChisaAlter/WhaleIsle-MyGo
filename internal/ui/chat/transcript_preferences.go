@@ -37,25 +37,6 @@ func transcriptEventCoordinates(msg session.Message) (turn, step float64, known 
 	return memoizedTranscriptCoordinates(msg)
 }
 
-// decodeTranscriptCoordinates reads one row's turn/step from its durable raw,
-// falling back to the tool call it projects. See render_memo.go for the memo.
-func decodeTranscriptCoordinates(msg session.Message) (turn, step float64, known bool) {
-	var e struct {
-		Data struct {
-			Turn *float64 `json:"turn"`
-			Step float64  `json:"step"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(msg.Raw, &e)
-	if e.Data.Turn != nil {
-		return *e.Data.Turn, e.Data.Step, true
-	}
-	if msg.Tool != nil && msg.Tool.Call != nil {
-		return transcriptEventCoordinates(*msg.Tool.Call)
-	}
-	return 0, 0, false
-}
-
 func transcriptProcess(msg session.Message) bool {
 	return msg.Kind == session.MessageKindThinking || msg.Kind == session.MessageKindTool || msg.Kind == session.MessageKindCompaction || msg.Kind == session.MessageKindCommand || msg.Role == "assistant" && msg.Kind == session.MessageKindText
 }

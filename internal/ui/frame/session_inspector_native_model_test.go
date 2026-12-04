@@ -198,7 +198,9 @@ func TestInspectorNativeTypedTreeLazyPagingMapKeysBytesAndCycles(t *testing.T) {
 		t.Fatal("invalid source data disappeared")
 	}
 	calls := 0
-	rows = (&inspectorObjectTreeState{}).rows(inspectorObject{Value: inspectorNativeMethodProbe{Calls: &calls}}, nil)
+	probe := inspectorNativeMethodProbe{Calls: &calls}
+	_ = probe.hidden
+	rows = (&inspectorObjectTreeState{}).rows(inspectorObject{Value: probe}, nil)
 	if calls != 0 || rows[len(rows)-1].label != "<unexported>" {
 		t.Fatal("inspection invoked a method or misrepresented an inaccessible field")
 	}

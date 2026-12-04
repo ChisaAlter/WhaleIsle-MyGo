@@ -10,7 +10,8 @@ import "sync"
 // determine them.
 var workspaceGroupsMemo struct {
 	sync.Mutex
-	entries []workspaceGroupsEntry // most recently used first
+	entries [workspaceGroupsMemoSize]workspaceGroupsEntry // most recently used first
+	count   int
 }
 
 type workspaceGroupsEntry struct {
@@ -41,7 +42,8 @@ func memoWorkspaceGroups(snap ViewState, items []Item, hoistPinned bool) []Works
 		return buildWorkspaceGroupsForSidebar(snap, items, hoistPinned)
 	}
 	workspaceGroupsMemo.Lock()
-	for i, e := range workspaceGroupsMemo.entries {
+	for i := 0; i < workspaceGroupsMemo.count; i++ {
+		e := workspaceGroupsMemo.entries[i]
 		if e.key == key && e.hoistPinned == hoistPinned && sameItemIDs(e.ids, items) {
 			copy(workspaceGroupsMemo.entries[1:i+1], workspaceGroupsMemo.entries[:i])
 			workspaceGroupsMemo.entries[0] = e
@@ -56,11 +58,13 @@ func memoWorkspaceGroups(snap ViewState, items []Item, hoistPinned bool) []Works
 		ids[i] = it.SessionID
 	}
 	workspaceGroupsMemo.Lock()
-	entries := append([]workspaceGroupsEntry{{key: key, ids: ids, out: out, hoistPinned: hoistPinned}}, workspaceGroupsMemo.entries...)
-	if len(entries) > workspaceGroupsMemoSize {
-		entries = entries[:workspaceGroupsMemoSize]
+	n := workspaceGroupsMemo.count
+	if n < workspaceGroupsMemoSize {
+		n++
 	}
-	workspaceGroupsMemo.entries = entries
+	copy(workspaceGroupsMemo.entries[1:n], workspaceGroupsMemo.entries[:n-1])
+	workspaceGroupsMemo.entries[0] = workspaceGroupsEntry{key: key, ids: ids, out: out, hoistPinned: hoistPinned}
+	workspaceGroupsMemo.count = n
 	workspaceGroupsMemo.Unlock()
 	return out
 }

@@ -308,14 +308,8 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 	// The search hit pulse fills with the same sidebar-accent wash.
 	settingsSearchJumpState(c).HitFill = t.SidebarAccent
 	glassActive := settingsGlassActive(t)
-	groups := navigationGroups(m, snap)
 	key := newMemoKey(m.rev()).u(design.Revision()).u(theme.Revision()).s(string(active), i18n.Locale()).b(searching, glassActive, t.IsDark())
-	for _, group := range groups {
-		key.s(group.label)
-		for _, entry := range group.entries {
-			key.s(string(entry.id), navigationLabel(m, entry.id), entry.icon)
-		}
-	}
+	navigationMemoKey(key, m, snap)
 	railBg := t.Sidebar
 	if glassActive {
 		railBg = settingsRailGlassFill(t.IsDark())
@@ -332,6 +326,7 @@ func nsList(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border u
 		// the inner column rather than ui.Scroll so scroll state stays live.
 		ui.Scroll(c.Key("settings-rail-scroll")).FillWidth().Grow(1).MinHeight(0).Padding(0, design.Sp(4), 0, design.Sp(2)).Children(func() {
 			ui.Column(c.Key("settings-rail-groups")).FillWidth().MinWidth(0).Memo(key.sum()).Children(func() {
+				groups := navigationGroups(m, snap)
 				for _, group := range groups {
 					ui.Column(c.Key("settings-group-"+group.label)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(0, 0, design.Sp(2), 0).Children(func() {
 						ui.Row(c).FillWidth().Height(design.Sp(8)).Shrink(0).PaddingX(design.Sp(2)).AlignItems(ui.Center).Children(func() {
@@ -549,6 +544,9 @@ func formPane(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border
 		namespaceForm(c, m, snap, fg, muted)
 	}
 	pane.Children(func() {
+		if active == SectionAppearance && m.Appearance != nil {
+			syncAppearanceBackground(m.Appearance)
+		}
 		if bodyMemoKey, ok := formPaneMemoKey(c, m, snap, active, *query); ok {
 			// Keep Memo on an inner column (never ui.Scroll itself) so scroll
 			// offsets and post-scroll hit-testing stay completely live.
@@ -557,131 +555,6 @@ func formPane(c *ui.Context, m Model, snap settings.ViewState, fg, muted, border
 		}
 		renderBody()
 	})
-}
-
-func bodySettingsAccessMemo(k *memoKey, a *BodySettingsAccess) {
-	if a == nil {
-		k.b(false)
-		return
-	}
-	s := a.Snapshot
-	k.b(true, a.OnChange != nil, a.OnPatch != nil,
-		s.ClientReady, s.HasDocument, s.Described, s.Loading, s.Saving, s.Writable, s.Dirty).
-		u(a.Owner).s(s.Err, s.LastAction, s.SelectedNS).
-		u(uint64(len(s.Namespaces))).u(uint64(len(s.PreferencePending))).u(uint64(len(s.PreferenceErrors)))
-	for _, ns := range s.Namespaces {
-		k.s(ns.NS, string(ns.Value)).f(ns.Revision).u(uint64(len(ns.Fields)))
-	}
-	var pendingXor uint64
-	for fieldKey, pending := range s.PreferencePending {
-		if pending {
-			pendingXor ^= newMemoKey(1).s(fieldKey).sum()
-		}
-	}
-	k.u(pendingXor)
-	var errXor uint64
-	for fieldKey, errText := range s.PreferenceErrors {
-		errXor ^= newMemoKey(2).s(fieldKey, errText, s.PreferenceErrorDetails[fieldKey]).sum()
-	}
-	k.u(errXor)
-	k.b(s.PermissionDefaults.Loaded).s(s.PermissionDefaults.DefaultPreset, s.PermissionDefaults.Err).u(uint64(len(s.PermissionDefaults.Options)))
-	for _, opt := range s.PermissionDefaults.Options {
-		k.s(opt.Value, opt.Name, opt.Description)
-	}
-}
-
-func projectPreferenceMemo(k *memoKey, a *ProjectPreferenceAccess) {
-	if a == nil {
-		k.b(false)
-		return
-	}
-	k.b(true, a.OnSet != nil, a.State.Enabled, a.State.Busy, a.State.RestartCancelled).s(a.State.Error)
-}
-
-func boolPtrMemo(k *memoKey, p *bool) {
-	if p == nil {
-		k.b(false)
-		return
-	}
-	k.b(true, *p)
-}
-
-// formPaneMemoKey returns a complete content-addressed memo version for
-// settings sections whose full view state is enumerable. Sections backed by
-// arbitrary callbacks, live meters, or async background state return ok=false.
-func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active SectionID, query string) (uint64, bool) {
-	if strings.TrimSpace(query) != "" || (m.SectionContent != nil && m.ActiveSection != "") {
-		return 0, false
-	}
-	jump := settingsSearchJumpState(c)
-	if jump.Pending || c.Now().Before(jump.HighlightUntil) {
-		return 0, false
-	}
-	t := tk(c)
-	notices := preferenceErrorNotices(c)
-	k := newMemoKey(m.rev()).u(design.Revision()).u(theme.Revision()).
-		s(string(active), i18n.Locale(), query, jump.FilterQuery, jump.Target, string(jump.Section), string(jump.Active), m.ThemeID).
-		b(t.Glass, t.IsDark(), chrome.BackdropActive(), c.Theme().Dark, m.SystemDark, notices.closed).
-		u(uint64(len(jump.Revealed))).u(uint64(len(notices.rows))).
-		u(uint64(*settingsPaneWidthHintState(c) * 10))
-
-	switch {
-	case active == SectionPlugins && m.Plugins != nil && len(m.Plugins.Tabs) == 0:
-		a := m.Plugins
-		k.b(a.HasListRPC, a.ClientReady, a.Loading, a.Busy, a.CanRestart,
-			a.Activation.Pending, a.Activation.Failed, a.Activation.Restarting,
-			a.OnRestart != nil, a.OnRefresh != nil, a.OnOpenMarket != nil, a.OnOpenManager != nil,
-			a.OnSetDisabled != nil, a.OnInspect != nil, a.OnOpenView != nil).
-			s(a.Err, a.LastAction, a.OperationMessage).
-			u(uint64(len(a.Rows))).
-			u(pluginInventoryMemoKey(c, a.Inventory, *settingsPaneWidthHintState(c)))
-		for _, row := range a.Rows {
-			k.s(row.Name, row.Status, row.ReadOnlyReason, row.Error).b(row.Disabled, row.CanToggle)
-		}
-		return k.sum(), true
-
-	case active == SectionConversation && m.Conversation != nil:
-		bodySettingsAccessMemo(k, m.Conversation.Host)
-		return k.sum(), true
-
-	case active == SectionInterface && m.Interface != nil:
-		a := m.Interface
-		failure := ui.Local(c.Root(), "interface-write-failure", func() settingsRefusal { return settingsRefusal{} })
-		bodySettingsAccessMemo(k, a.Host)
-		boolPtrMemo(k, a.ShowArchivedList)
-		boolPtrMemo(k, a.ShowViewTabs)
-		boolPtrMemo(k, a.AutoAllowTools)
-		projectPreferenceMemo(k, a.Project)
-		k.b(a.OnSetShowArchivedList != nil, a.OnSetViewTabs != nil, a.OnSetAutoAllowTools != nil, failure.failed()).
-			s(failure.sentence, failure.detail)
-		return k.sum(), true
-
-	case active == SectionFeatures && m.Features != nil:
-		a := m.Features
-		boolPtrMemo(k, a.AssistantEnabled)
-		boolPtrMemo(k, a.RemoteWorkspaceEnabled)
-		projectPreferenceMemo(k, a.Project)
-		projectPreferenceMemo(k, a.Assistant)
-		projectPreferenceMemo(k, a.RemoteWorkspace)
-		k.b(a.OnSetAssistant != nil, a.OnSetRemoteWorkspace != nil, m.Interface != nil)
-		if m.Interface != nil {
-			boolPtrMemo(k, m.Interface.DshbotEnabled)
-			k.b(m.Interface.OnSetDshbot != nil)
-		}
-		return k.sum(), true
-
-	case active != SectionGeneral && active != SectionAccount && active != SectionAppearance &&
-		active != SectionModels && active != SectionPlugins && active != SectionSkills &&
-		active != SectionAgentPresets && active != SectionMCP && active != SectionAbout &&
-		snap.SelectedNS != "pet" && snap.SelectedNS != "live2d" &&
-		m.Store != nil && m.ReferencedCredentials == nil:
-		k.s(snap.SelectedNS, snap.Err, snap.LastAction).
-			b(snap.Writable, snap.Dirty, snap.Loading, snap.Saving, m.DraftPtr != nil, m.BoolPtr != nil, m.OnDraft != nil).
-			u(uint64(len(snap.Drafts))).u(uint64(len(snap.Resets)))
-		boolPtrMemo(k, m.RevealSecrets)
-		return k.sum(), true
-	}
-	return 0, false
 }
 
 // RequestReplace confirms (optional) then posts a full settings/replace from drafts.

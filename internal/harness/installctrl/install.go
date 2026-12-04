@@ -79,10 +79,6 @@ func PNPMInstallContext(ctx context.Context, cfg InstallConfig) InstallFunc {
 	}
 }
 
-func runPluginInstall(cfg InstallConfig, spec string, opts InstallOpts) Result {
-	return runPluginInstallContext(context.Background(), cfg, spec, opts)
-}
-
 func runPluginInstallContext(parent context.Context, cfg InstallConfig, spec string, opts InstallOpts) Result {
 	if parent == nil {
 		parent = context.Background()

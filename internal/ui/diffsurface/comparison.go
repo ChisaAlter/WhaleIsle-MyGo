@@ -36,10 +36,6 @@ func (w *Workbench) CancelComparison() {
 	}
 }
 
-func beginComparison(m Model, path string) {
-	beginComparisonForce(m, path, false)
-}
-
 func beginComparisonForce(m Model, path string, force bool) {
 	w := m.Workbench
 	if w == nil {

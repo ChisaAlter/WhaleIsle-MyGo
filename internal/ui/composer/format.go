@@ -30,9 +30,3 @@ func compactCount(value float64) string {
 		return scaled(value/1e9) + "B"
 	}
 }
-
-// compactPercent renders a percentage with one decimal, dropping a trailing .0.
-func compactPercent(value float64) string {
-	text := strconv.FormatFloat(value, 'f', 1, 64)
-	return strings.TrimSuffix(text, ".0") + "%"
-}

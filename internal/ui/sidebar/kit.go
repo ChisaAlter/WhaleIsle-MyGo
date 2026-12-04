@@ -152,24 +152,6 @@ func sbPopoverSurface(e ui.Element, t *design.Tokens, radius float32) ui.Element
 	return e
 }
 
-func sbGhostIconButton(c *ui.Context, label string, size float32, disabled bool, icon *ui.SVG, iconSize float32, ink ui.Color, key string) ui.Element {
-	btn := coss.Button(c, "", coss.ButtonOptions{
-		Variant:  coss.ButtonGhost,
-		Size:     coss.ButtonIconSM,
-		Disabled: disabled,
-		Label:    label,
-		Key:      key,
-		Content:  func() {},
-	}).Size(size, size).Radius(design.RadiusMD).Padding(0).BorderWidth(0).Center()
-	if label != "" {
-		btn.Tooltip(label)
-	}
-	btn.Children(func() {
-		ui.Icon(c, icon).Size(iconSize, iconSize).TextColor(ink)
-	})
-	return btn
-}
-
 type sbAckState struct {
 	text  string
 	until time.Time

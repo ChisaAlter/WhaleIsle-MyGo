@@ -72,7 +72,7 @@ func TestB17RendererCompletionOnlyStages(t *testing.T) {
 	if strings.Contains(stage, "target.AppendAnnotation(") || strings.Contains(stage, "appendPreparedAnnotation(") || !strings.Contains(stage, "op.ready = true") {
 		t.Fatal("renderer completion bypassed native confirmation")
 	}
-	data, err = os.ReadFile("actions.go")
+	data, err = os.ReadFile("tools_menu.go")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -33,6 +33,7 @@ func (m *Manager) LaunchAccess(initial config.Config) (func(context.Context, map
 	var bridgeMu sync.Mutex
 	openPath := m.deps.OpenWorkspaceDirectory
 	bridge := harness.NewProjectBridge(initial.NodeBin, paths.DshHome(), initial.Workspace, openPath, m.SelectDirectory)
+	bridgeNode, bridgeWorkspace := initial.NodeBin, initial.Workspace
 	currentConfig := func() config.Config {
 		cfg := initial
 		if store := m.configStore(); store != nil {
@@ -48,14 +49,15 @@ func (m *Manager) LaunchAccess(initial config.Config) (func(context.Context, map
 		if !harness.ReadCurrentHostCapabilities(paths.VendorDir(), harness.CurrentHostBridges{}).ArtifactsReady {
 			return nil, nil
 		}
-		candidate := harness.NewProjectBridge(cfg.NodeBin, paths.DshHome(), cfg.Workspace, openPath, m.SelectDirectory)
-		available := candidate.Ready(ctx)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		bridgeMu.Lock()
+		candidate := bridge
+		needNew := cfg.NodeBin != bridgeNode || cfg.Workspace != bridgeWorkspace
+		bridgeMu.Unlock()
+		if needNew {
+			candidate = harness.NewProjectBridge(cfg.NodeBin, paths.DshHome(), cfg.Workspace, openPath, m.SelectDirectory)
 		}
-		if !available {
-			return nil, nil
-		}
+		// PrepareOverlayDetailed validates both Node >= 22 + project-environment.js
+		// readiness and overlay staging in one subprocess instead of probing Ready first.
 		preparation, err := candidate.PrepareOverlayDetailed(ctx, filepath.Join(paths.VendorDir(), "dsh-project"), paths.WebProfileDir(), paths.HarnessRoot())
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -68,9 +70,12 @@ func (m *Manager) LaunchAccess(initial config.Config) (func(context.Context, map
 			log.Printf("Project directory update unavailable: desktop overlay did not install directory/update (%s)", preparation.DirectoryUpdateReason)
 		}
 		overlay := preparation.Path
-		bridgeMu.Lock()
-		bridge = candidate
-		bridgeMu.Unlock()
+		if needNew {
+			bridgeMu.Lock()
+			bridge = candidate
+			bridgeNode, bridgeWorkspace = cfg.NodeBin, cfg.Workspace
+			bridgeMu.Unlock()
+		}
 		return []string{overlay}, nil
 	}
 	dispatch := func(ctx context.Context, payload map[string]any) map[string]any {

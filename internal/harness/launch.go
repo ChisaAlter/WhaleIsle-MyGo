@@ -82,7 +82,7 @@ var lookPath = exec.LookPath
 // Resolve chooses the launcher: configured DshBin, then vendored harness
 // (node + bin.js), then dsh on PATH, then optionally npx.
 func Resolve(o LaunchOptions, port int) (Plan, error) {
-	return resolveWithRegistryReader(o, port, os.ReadFile)
+	return resolveWithRegistryReader(o, port, nil)
 }
 
 func resolveWithRegistryReader(o LaunchOptions, port int, read sessionRuntimeRegistryReader) (Plan, error) {

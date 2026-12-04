@@ -109,16 +109,6 @@ func isRuntimeExpr(n Node) bool {
 	return false
 }
 
-// mappedArg returns a mapped argument.
-func (c *CallNode) mappedArg(name string) (Node, bool) {
-	for _, a := range c.Mapped {
-		if a.Name == name {
-			return a.Value, true
-		}
-	}
-	return nil, false
-}
-
 // walkAST visits every node depth-first.
 func walkAST(n Node, visit func(Node)) {
 	if n == nil {

@@ -225,6 +225,13 @@ func builtinSort(a []Value) Value {
 	if !ok {
 		return argAt(a, 0)
 	}
+	n := len(arr)
+	if n == 0 {
+		return []Value{}
+	}
+	if n == 1 {
+		return []Value{arr[0]}
+	}
 	f := ""
 	if fv := argAt(a, 1); fv != nil {
 		f = ToString(fv)
@@ -233,12 +240,8 @@ func builtinSort(a []Value) Value {
 	if dv := argAt(a, 2); dv != nil {
 		desc = ToString(dv) == "desc"
 	}
-	n := len(arr)
 	out := make([]Value, n)
 	copy(out, arr)
-	if n <= 1 {
-		return out
-	}
 	if f == "" {
 		sort.SliceStable(out, func(i, j int) bool {
 			return sortCompare(out[i], out[j], desc) < 0
@@ -311,7 +314,7 @@ func sortCompare(av, bv Value, desc bool) int {
 
 func builtinFilter(a []Value) Value {
 	arr, ok := argAt(a, 0).([]Value)
-	if !ok {
+	if !ok || len(arr) == 0 {
 		return []Value{}
 	}
 	f := ""

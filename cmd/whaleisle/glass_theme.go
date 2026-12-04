@@ -265,11 +265,11 @@ var errGlassThemeUnavailable = errors.New("glass theme: the settings store is no
 
 // migrateGlassTheme stores the effective switch once, so a profile from
 // before the switch keeps the decision its own wallpaper choice implied.
-func migrateGlassTheme(store *config.Store) bool {
+func (s *mainState) migrateGlassTheme(store *config.Store) bool {
 	cfg := store.Get()
 	on := cfg.GlassThemeOn()
 	if cfg.GlassTheme == nil {
-		_ = store.Update(func(c *config.Config) { v := on; c.GlassTheme = &v })
+		s.enqueueConfigUpdate(store, func(c *config.Config) { v := on; c.GlassTheme = &v })
 	}
 	return on
 }

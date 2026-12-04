@@ -1,6 +1,7 @@
 package frame
 
 import (
+	"bytes"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -12,11 +13,24 @@ const inspectorPulseDuration = 700 * time.Millisecond
 
 type inspectorPulseState struct {
 	arrivals         map[string]time.Time
+	arrivalsKeys     []string
 	initialized      bool
 	revealKey        string
 	revealGeneration uint64
 	paintGeneration  uint64
 	mounted          map[string]*inspectorRowPulse
+}
+
+func arrivalsKeysMatch(prev []string, rows []session.InspectorRecord) bool {
+	if len(prev) != len(rows) {
+		return false
+	}
+	for i := range rows {
+		if prev[i] != rows[i].Key {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *inspectorPulseState) updateRows(rows []session.InspectorRecord, now time.Time) {
@@ -26,43 +40,79 @@ func (s *inspectorPulseState) updateRows(rows []session.InspectorRecord, now tim
 			delete(s.mounted, key)
 		}
 	}
-	next := make(map[string]time.Time, len(rows))
+	if s.arrivals != nil && arrivalsKeysMatch(s.arrivalsKeys, rows) {
+		if len(rows) > 0 {
+			s.initialized = true
+		}
+		return
+	}
+	n := len(rows)
+	next := make(map[string]time.Time, n)
+	keys := s.arrivalsKeys[:0]
+	if cap(keys) < n {
+		keys = make([]string, 0, n)
+	}
 	for _, row := range rows {
 		arrival, exists := s.arrivals[row.Key]
 		if !exists && s.initialized {
 			arrival = now
 		}
 		next[row.Key] = arrival
+		keys = append(keys, row.Key)
 	}
-	if len(rows) > 0 {
+	if n > 0 {
 		s.initialized = true
 	}
 	s.arrivals = next
-}
-
-type inspectorPulseRecord struct {
-	identity, location, kind, raw, summary string
-	time                                   float64
-}
-
-func inspectorPulseValue(row session.InspectorRecord) inspectorPulseRecord {
-	return inspectorPulseRecord{row.Identity, row.Location, row.Type, string(row.Raw), row.CollapsedSummary, row.Time}
+	s.arrivalsKeys = keys
 }
 
 type inspectorRowPulse struct {
-	record     inspectorPulseRecord
-	added      bool
-	flash      bool
-	generation uint64
-	started    time.Time
-	lastPaint  uint64
+	identity, location, kind, summary string
+	time                              float64
+	raw                               []byte
+	added                             bool
+	flash                             bool
+	generation                        uint64
+	started                           time.Time
+	lastPaint                         uint64
+}
+
+func newInspectorRowPulse(row session.InspectorRecord) inspectorRowPulse {
+	var p inspectorRowPulse
+	p.setRow(row)
+	return p
+}
+
+func (s *inspectorRowPulse) matchesRow(row session.InspectorRecord) bool {
+	return s.identity == row.Identity &&
+		s.location == row.Location &&
+		s.kind == row.Type &&
+		s.summary == row.CollapsedSummary &&
+		s.time == row.Time &&
+		bytes.Equal(s.raw, row.Raw)
+}
+
+func (s *inspectorRowPulse) setRow(row session.InspectorRecord) {
+	s.identity = row.Identity
+	s.location = row.Location
+	s.kind = row.Type
+	s.summary = row.CollapsedSummary
+	s.time = row.Time
+	if len(row.Raw) == 0 {
+		s.raw = s.raw[:0]
+	} else {
+		s.raw = append(s.raw[:0], row.Raw...)
+	}
 }
 
 func (s *inspectorRowPulse) update(row session.InspectorRecord, added, flash, reduced bool, generation uint64, now time.Time) {
-	value := inspectorPulseValue(row)
-	changed, navigated := s.record != value, generation > 0 && s.generation != generation
+	changed, navigated := !s.matchesRow(row), generation > 0 && s.generation != generation
 	effect := changed || s.added != added || s.flash != flash || s.generation != generation
-	s.record, s.added, s.flash, s.generation = value, added, flash, generation
+	if changed {
+		s.setRow(row)
+	}
+	s.added, s.flash, s.generation = added, flash, generation
 	if !effect {
 		return
 	}
@@ -85,7 +135,8 @@ func (s *inspectorPulseState) paint(c *ui.Context, rowElement ui.Element, row se
 	}
 	local := s.mounted[row.Key]
 	if local == nil {
-		local = &inspectorRowPulse{record: inspectorPulseValue(row)}
+		local = &inspectorRowPulse{}
+		local.setRow(row)
 		s.mounted[row.Key] = local
 	}
 	local.lastPaint = s.paintGeneration

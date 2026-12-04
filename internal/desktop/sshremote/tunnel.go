@@ -65,7 +65,6 @@ type TunnelSession struct {
 	knownHostsFile    string // empty → KnownHostsPath(paths.UserDataDir())
 	tofu              bool   // Trust-On-First-Use for unknown hosts (default true)
 	hostKeyMode       HostKeyMode
-	forwards          map[string]*activeForward
 	onChange          func()
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
@@ -82,18 +81,12 @@ func (t *TunnelSession) changed() {
 	}
 }
 
-type activeForward struct {
-	spec     ForwardSpec
-	listener net.Listener
-	cancel   context.CancelFunc
-}
-
 // NewTunnelSession returns an idle session. Unknown host keys are accepted
 // and stored under userData/ssh/known_hosts (TOFU); the desktop connect flow
 // calls SetTrustOnFirstUse(false) so the user sees the fingerprint prompt
 // first and AcceptHostKey records the chosen key.
 func NewTunnelSession() *TunnelSession {
-	return &TunnelSession{state: TunnelIdle, tofu: true, hostKeyMode: HostKeyAcceptNew, forwards: make(map[string]*activeForward)}
+	return &TunnelSession{state: TunnelIdle, tofu: true, hostKeyMode: HostKeyAcceptNew}
 }
 
 // SetKnownHostsFile sets the OpenSSH known_hosts path used for host-key
@@ -226,10 +219,6 @@ func saveTunnelConfig(userData string, cfg TunnelConfig, shared bool) error {
 		}
 	}
 	return writeSanitizedTunnelFile(ConfigPath(userData), cfg)
-}
-
-func writeSSHTunnelSecrets(userData string, sec tunnelSecrets) error {
-	return writeSSHTunnelProfileSecrets(userData, sec, false)
 }
 
 func writeSSHTunnelProfileSecrets(userData string, sec tunnelSecrets, shared bool) error {

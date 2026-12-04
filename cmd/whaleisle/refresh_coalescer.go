@@ -111,3 +111,43 @@ func (c *storeRefreshCoalescer) Close() {
 	}
 	c.mu.Unlock()
 }
+
+// storeRefreshDispatcher coordinates quiet (RunOnMain) and redraw (win.Update)
+// store refreshes so an already-pending quiet refresh never drops a subsequent
+// redraw-worthy transition (e.g. a startup error or handoff completion).
+type storeRefreshDispatcher struct {
+	mu           sync.Mutex
+	queuedQuiet  bool
+	queuedRedraw bool
+}
+
+func (d *storeRefreshDispatcher) dispatch(needsRedraw bool, scheduleQuiet, scheduleRedraw func()) {
+	d.mu.Lock()
+	if needsRedraw {
+		if d.queuedRedraw {
+			d.mu.Unlock()
+			return
+		}
+		d.queuedRedraw = true
+		d.mu.Unlock()
+		scheduleRedraw()
+		return
+	}
+	if d.queuedQuiet || d.queuedRedraw {
+		d.mu.Unlock()
+		return
+	}
+	d.queuedQuiet = true
+	d.mu.Unlock()
+	scheduleQuiet()
+}
+
+func (d *storeRefreshDispatcher) beginWork(fromRedraw bool) {
+	d.mu.Lock()
+	if fromRedraw {
+		d.queuedRedraw = false
+	} else {
+		d.queuedQuiet = false
+	}
+	d.mu.Unlock()
+}

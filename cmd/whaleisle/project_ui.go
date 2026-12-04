@@ -63,10 +63,6 @@ func (s *mainState) projectPreferenceAccess() *settings.ProjectPreferenceAccess 
 	return s.projectManager().PreferenceAccess()
 }
 
-func (s *mainState) setProjectPreference(next bool) {
-	s.projectManager().SetPreference(next)
-}
-
 func (s *mainState) ordinaryTeamModel(win *mygo.Window) projects.OrdinaryTeamModel {
 	return s.projectManager().OrdinaryTeamModel(projectWindowRef(win))
 }
@@ -100,10 +96,6 @@ func (s *mainState) projectFileAccessCurrent(sessions *session.Store, client *ds
 
 func projectMountEnabled(cfg config.Config, environment string) bool {
 	return projectctl.MountEnabled(cfg, environment)
-}
-
-func projectDevelopmentOverride() string {
-	return projectctl.DevelopmentOverride()
 }
 
 func validateProjectRelativeFile(root, canonicalPath string) (string, error) {

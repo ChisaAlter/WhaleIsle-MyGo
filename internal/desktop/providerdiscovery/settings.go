@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"strings"
+	"slices"
+
+	"whaleisle/internal/desktop/schemastery"
 )
 
 type Caller interface {
@@ -46,6 +47,10 @@ func profileAt(raw json.RawMessage, path []string) map[string]any {
 	if json.Unmarshal(raw, &node) != nil {
 		return nil
 	}
+	return profileAtParsed(node, path)
+}
+
+func profileAtParsed(node any, path []string) map[string]any {
 	for _, part := range path {
 		object, ok := node.(map[string]any)
 		if !ok {
@@ -75,61 +80,13 @@ func cloneModels(in []map[string]any) []map[string]any {
 	}
 	return out
 }
-func schemaKind(raw json.RawMessage, path []string, want string) bool {
-	var root any
-	if json.Unmarshal(raw, &root) != nil {
-		return false
-	}
-	refs := map[string]any{}
-	if env, ok := root.(map[string]any); ok {
-		if r, ok := env["refs"].(map[string]any); ok {
-			refs = r
-			root = env["uid"]
-		}
-	}
-	var walk func(any, []string, int) bool
-	walk = func(node any, remaining []string, depth int) bool {
-		if depth > 64 {
-			return false
-		}
-		m, ok := node.(map[string]any)
-		if !ok {
-			b, _ := json.Marshal(node)
-			key := strings.Trim(string(b), `"`)
-			return walk(refs[key], remaining, depth+1)
-		}
-		kind := textOf(m["type"])
-		if len(remaining) == 0 && kind == want {
-			return true
-		}
-		switch kind {
-		case "object":
-			if len(remaining) == 0 {
-				return false
-			}
-			dict, _ := m["dict"].(map[string]any)
-			return walk(dict[remaining[0]], remaining[1:], depth+1)
-		case "dict":
-			if len(remaining) == 0 {
-				return false
-			}
-			return walk(m["inner"], remaining[1:], depth+1)
-		case "union", "intersect":
-			list, _ := m["list"].([]any)
-			for _, sub := range list {
-				if walk(sub, remaining, depth+1) {
-					return true
-				}
-			}
-		case "const":
-			_, isString := m["value"].(string)
-			return len(remaining) == 0 && want == "string" && isString
-		}
-		return false
-	}
-	return walk(root, path, 0)
-}
+
 func fieldPath(r Row, field string) []string { return append(append([]string(nil), r.Path...), field) }
+
+func appendFieldPath(buf []string, base []string, field string) []string {
+	return append(append(buf[:0], base...), field)
+}
+
 func load(call request) ([]Row, error) {
 	var view settingsView
 	if call("settings/describe", nil, &view) != nil {
@@ -139,6 +96,14 @@ func load(call request) ([]Row, error) {
 	if call("llm/listConfigurableProviders", nil, &directory) != nil {
 		return nil, errors.New("Unable to read the Host provider directory.")
 	}
+	type parsedNamespace struct {
+		ready     bool
+		schemaOK  bool
+		schema    schemastery.Schema
+		valueRoot any
+	}
+	nsCache := make([]parsedNamespace, len(view.Namespaces))
+	pathBuf := make([]string, 0, 8)
 	rows := []Row{}
 	seen := map[string]bool{}
 	for _, p := range directory {
@@ -146,7 +111,8 @@ func load(call request) ([]Row, error) {
 		if p.Namespace != "llm-pi-ai" || p.Provider == "" {
 			continue
 		}
-		for _, ns := range view.Namespaces {
+		for ni := range view.Namespaces {
+			ns := &view.Namespaces[ni]
 			if ns.NS != p.Namespace {
 				continue
 			}
@@ -156,13 +122,26 @@ func load(call request) ([]Row, error) {
 				continue
 			}
 			seen[id] = true
-			profile := profileAt(ns.Value, p.Path)
+			entry := &nsCache[ni]
+			if !entry.ready {
+				entry.schema, entry.schemaOK = schemastery.Parse(ns.Schema)
+				_ = json.Unmarshal(ns.Value, &entry.valueRoot)
+				entry.ready = true
+			}
+			profile := profileAtParsed(entry.valueRoot, p.Path)
 			r := Row{ID: id, Name: p.Name, Provider: p.Provider, Namespace: p.Namespace, Path: append([]string(nil), p.Path...), Revision: ns.Revision, Writable: view.Writable, Endpoint: textOf(profile["baseURL"]), Protocol: textOf(profile["api"]), Ref: textOf(profile["apiKeyEnv"]), Models: modelsAt(profile)}
 			if r.Name == "" {
 				r.Name = r.Provider
 			}
 			r.ProtocolConfigured = r.Protocol != ""
-			if !schemaKind(ns.Schema, fieldPath(r, "models"), "array") || !schemaKind(ns.Schema, fieldPath(r, "baseURL"), "string") || !schemaKind(ns.Schema, fieldPath(r, "api"), "string") {
+			pathModels := appendFieldPath(pathBuf, r.Path, "models")
+			modelsOK := entry.schemaOK && entry.schema.HasKindAt(pathModels, "array")
+			pathBaseURL := appendFieldPath(pathModels[:0], r.Path, "baseURL")
+			baseURLOK := entry.schemaOK && entry.schema.HasStringOrConstAt(pathBaseURL)
+			pathAPI := appendFieldPath(pathBaseURL[:0], r.Path, "api")
+			apiOK := entry.schemaOK && entry.schema.HasStringOrConstAt(pathAPI)
+			pathBuf = pathAPI[:0]
+			if !modelsOK || !baseURLOK || !apiOK {
 				r.Blocked = "The Host schema does not expose the supported provider model fields."
 			}
 			if overrides, ok := profile["modelOverrides"].(map[string]any); ok && len(overrides) > 0 {
@@ -173,12 +152,12 @@ func load(call request) ([]Row, error) {
 					continue
 				}
 				for _, field := range []string{"models", "baseURL", "api"} {
-					path := fieldPath(r, field)
-					n := len(path)
+					pathBuf = appendFieldPath(pathBuf, r.Path, field)
+					n := len(pathBuf)
 					if len(secret.Path) < n {
 						n = len(secret.Path)
 					}
-					if reflect.DeepEqual(path[:n], secret.Path[:n]) {
+					if slices.Equal(pathBuf[:n], secret.Path[:n]) {
 						r.Blocked = "This provider has hidden values inside the edited fields. Use the owning settings editor to preserve them."
 					}
 				}

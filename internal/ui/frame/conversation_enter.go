@@ -89,15 +89,6 @@ func (s *conversationEnterState) beginLazy(now time.Time, sessionID string, hero
 	}
 }
 
-func conversationEnterLegacy(c *ui.Context, owner ui.Element, sessionID string, hero, promptAttempted bool, structure string) *conversationEnterState {
-	s := ui.Local(owner, "conversation-first-send", func() conversationEnterState { return conversationEnterState{} })
-	s.begin(c.Now(), sessionID, hero, promptAttempted, structure, c.Preferences().ReduceMotion)
-	if s.pending || s.running || s.swapping {
-		c.AnimationFrame()
-	}
-	return s
-}
-
 func (s *conversationEnterState) begin(now time.Time, sessionID string, hero, attempted bool, structure string, reduced bool) {
 	if !s.initialized || s.session != sessionID {
 		*s = conversationEnterState{session: sessionID, structure: structure, hero: hero, initialized: true}

@@ -1,23 +1,22 @@
 package pluginmanager
 
 import (
-	"bytes"
-	"encoding/base64"
 	"image"
 	"image/color"
-	"image/png"
 	"math"
 	"sync"
+
+	"github.com/egoist/mygo/ui"
 )
 
-var searchArtworkOnce sync.Once
-var searchArtworkSource string
+var searchArtworkBitmapOnce sync.Once
+var searchArtworkCached *ui.Bitmap
 
 // The original search artwork uses foreignObject solely for its conic-gradient
-// ring. Paint that fixed local geometry here; package images keep the existing
-// SVG policy and do not gain arbitrary HTML/foreignObject support.
-func searchArtwork() string {
-	searchArtworkOnce.Do(func() {
+// ring. Paint that fixed local geometry here directly into a cached bitmap;
+// package images keep the existing SVG policy and do not gain arbitrary HTML/foreignObject support.
+func searchArtworkBitmap() *ui.Bitmap {
+	searchArtworkBitmapOnce.Do(func() {
 		const scale = 4
 		pixels := image.NewNRGBA(image.Rect(0, 0, 36*scale, 36*scale))
 		rotation := math.Atan2(-.00173904, .0119394)
@@ -45,10 +44,7 @@ func searchArtwork() string {
 				pixels.SetNRGBA(x, y, ink)
 			}
 		}
-		var encoded bytes.Buffer
-		if png.Encode(&encoded, pixels) == nil {
-			searchArtworkSource = "data:image/png;base64," + base64.StdEncoding.EncodeToString(encoded.Bytes())
-		}
+		searchArtworkCached = ui.NewBitmap(pixels)
 	})
-	return searchArtworkSource
+	return searchArtworkCached
 }

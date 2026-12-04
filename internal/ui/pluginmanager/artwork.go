@@ -46,6 +46,8 @@ func embeddedDataURL(path string) string {
 	return v.(string)
 }
 
+const webSearchArtworkToken = "builtin:web-search"
+
 func itemArtwork(id string) string {
 	switch id {
 	case "shell":
@@ -55,7 +57,7 @@ func itemArtwork(id string) string {
 	case "subagent":
 		return builtInArtwork("subagent")
 	case "web-search":
-		return searchArtwork()
+		return webSearchArtworkToken
 	}
 	return builtInArtwork("default")
 }

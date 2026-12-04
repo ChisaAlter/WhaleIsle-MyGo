@@ -138,7 +138,6 @@ type scheduleCardsCache struct {
 	lastID   string
 	cards    map[float64][]schedstore.Entry
 	cardIDs  []string
-	hasStore bool
 }
 
 // prepareScheduleContextCached reuses ScheduleCards in O(1) while the store's

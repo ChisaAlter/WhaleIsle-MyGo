@@ -318,3 +318,50 @@ func TestDescribeBatchesFollowHostLimit(t *testing.T) {
 		t.Fatal("expected bounded describe batches")
 	}
 }
+
+func BenchmarkRowsFromSchemaReuse(b *testing.B) {
+	schemaJSON, err := json.Marshal(map[string]any{
+		"uid": 1,
+		"refs": map[string]any{
+			"1": map[string]any{"type": "object", "dict": map[string]any{"providers": 2}},
+			"2": map[string]any{"type": "dict", "inner": 3},
+			"3": map[string]any{"type": "object", "dict": map[string]any{"apiKeyEnv": map[string]any{"type": "string"}}},
+		},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	valuesMap := make(map[string]any, 25)
+	directory := make([]provider, 0, 25)
+	for i := 0; i < 25; i++ {
+		name := fmt.Sprintf("route-%02d", i)
+		directory = append(directory, provider{
+			Provider:    name,
+			DisplayName: name,
+			Namespace:   "llm-pi-ai",
+			Path:        []string{"providers", name},
+		})
+		valuesMap[name] = map[string]any{"apiKeyEnv": fmt.Sprintf("ROUTE_%02d_KEY", i)}
+	}
+	valueJSON, err := json.Marshal(map[string]any{"providers": valuesMap})
+	if err != nil {
+		b.Fatal(err)
+	}
+	view := settingsView{
+		Writable: true,
+		Namespaces: []namespace{{
+			NS:       "llm-pi-ai",
+			Revision: 7,
+			Schema:   schemaJSON,
+			Value:    valueJSON,
+		}},
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rows := rowsFrom(view, directory)
+		if len(rows) != 25 {
+			b.Fatalf("rowsFrom len = %d, want 25", len(rows))
+		}
+	}
+}

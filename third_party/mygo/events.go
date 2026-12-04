@@ -122,12 +122,6 @@ func (l *listeners[F]) len() int {
 	return len(l.list)
 }
 
-func (l *listeners[F]) clear() {
-	l.mu.Lock()
-	l.list = nil
-	l.mu.Unlock()
-}
-
 // fire calls listeners of an event without arguments.
 func fire(l *listeners[func()]) {
 	for _, fn := range l.snapshot() {

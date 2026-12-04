@@ -2,8 +2,6 @@ package frame
 
 import (
 	"context"
-	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/shortcuts"
 	"whaleisle/internal/store/session"
 )
 
@@ -32,13 +30,6 @@ func selectNeighborSession(m *Model, delta int) {
 	}
 }
 
-// Retain the existing package-private helper used by existing callers.
-func nativePageChord(chord shortcuts.Chord) (ui.Modifiers, ui.Key) { return NativeCommandChord(chord) }
-
-func conversationActionItem(m Model, id string) (session.Item, bool) {
-	return conversationActionItemPtr(&m, id)
-}
-
 func conversationActionItemPtr(m *Model, id string) (session.Item, bool) {
 	if m.Store == nil || id == "" {
 		return session.Item{}, false
@@ -53,10 +44,6 @@ func conversationActionItemPtr(m *Model, id string) (session.Item, bool) {
 
 // Owner-specific presentation is not a generic Session mutation permission.
 // A Project whose catalog is still loading must not fall through to Session.
-func routeProjectConversationAction(m Model, item session.Item, action string) bool {
-	return routeProjectConversationActionPtr(&m, item, action)
-}
-
 func routeProjectConversationActionPtr(m *Model, item session.Item, action string) bool {
 	if p := item.Presentation; p != nil && p.Owner != "" && p.Owner != "project" && p.Owner != "whaleisle" {
 		// Withdrawing a source revokes its actions, not its ownership.
@@ -103,20 +90,12 @@ func routeRegisteredSessionOpenPtr(m *Model, item session.Item) bool {
 	return routeProjectConversationActionPtr(m, item, "open")
 }
 
-func beginConversationRename(m Model, id, title string) {
-	beginConversationRenamePtr(&m, id, title)
-}
-
 func beginConversationRenamePtr(m *Model, id, title string) {
 	item, ok := conversationActionItemPtr(m, id)
 	if !ok || routeProjectConversationActionPtr(m, item, "rename") {
 		return
 	}
 	m.Store.BeginSessionRename(id, title)
-}
-
-func archiveConversation(m Model, id string, restore bool) {
-	archiveConversationPtr(&m, id, restore)
 }
 
 func archiveConversationPtr(m *Model, id string, restore bool) {

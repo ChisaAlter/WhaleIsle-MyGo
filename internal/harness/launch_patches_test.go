@@ -3,8 +3,12 @@ package harness
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"whaleisle/internal/paths"
 )
 
 func TestLaunchPatchesRefreshAcrossOwnedAttempts(t *testing.T) {
@@ -74,5 +78,67 @@ func TestProjectRestartWaitsForExactRuntimeGeneration(t *testing.T) {
 	s.mu.Unlock()
 	if err := <-done; err == nil {
 		t.Fatal("replacement runtime satisfied old Project switch")
+	}
+}
+
+func TestPlanStartNormalizesRelativeLaunchPatchesFromCallback(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv(paths.EnvUserData, filepath.Join(base, "user-data"))
+	vendor := filepath.Join(base, "vendor")
+	profile := filepath.Join(base, "profile")
+	harnessRoot := filepath.Join(vendor, "deepseek-harness")
+	writeSessionRuntimeRegistry(t, harnessRoot, desktopSessionEventTypes)
+	for _, rel := range []string{"apps/cli/lib/bin.js", "apps/web/dist/index.html"} {
+		full := filepath.Join(harnessRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("// fixture"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"dsh-task-control", "dsh-platform-session", "dsh-usage-panel", "dsh-im"} {
+		dir := filepath.Join(vendor, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+name+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dshBin := filepath.Join(base, "dsh.exe")
+	if err := os.WriteFile(dshBin, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	relPatch := filepath.Join("relative-overlays", "project.patch.yml")
+	wantAbs, err := filepath.Abs(relPatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(context.Context) ([]string, error) {
+		return []string{relPatch}, nil
+	}
+	start, err := planStartWithLaunchPatches(
+		context.Background(),
+		LaunchOptions{DshBin: dshBin, Home: filepath.Join(base, "dsh-home"), VendorDir: vendor, HarnessRoot: harnessRoot},
+		PrepareOptions{VendorDir: vendor, ProfileDir: profile, DshHome: filepath.Join(base, "dsh-home"), HarnessRoot: harnessRoot, RemoteSet: true, Remote: false},
+		3180,
+		read,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(start.PatchFiles) == 0 || start.PatchFiles[0] != wantAbs {
+		t.Fatalf("PatchFiles[0] = %v, want %q", start.PatchFiles, wantAbs)
+	}
+	found := false
+	for i := 0; i+1 < len(start.Args); i++ {
+		if start.Args[i] == "--patch" && start.Args[i+1] == wantAbs {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("args missing normalized --patch %q: %v", wantAbs, start.Args)
 	}
 }

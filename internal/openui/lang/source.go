@@ -219,7 +219,7 @@ func StripFences(input string) string {
 // stripComments removes // and # line comments outside strings. A string
 // may span lines; its state carries across lines.
 func stripComments(input string) string {
-	if !strings.ContainsAny(input, "/#") {
+	if !strings.Contains(input, "//") && strings.IndexByte(input, '#') < 0 {
 		return input
 	}
 	var inStr byte

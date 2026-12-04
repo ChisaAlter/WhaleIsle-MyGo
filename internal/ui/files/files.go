@@ -640,13 +640,6 @@ func paintEditBody(c *ui.Context, m Model, sel, draft string, mode EditViewMode,
 	}
 }
 
-func splitLines(s string) []string {
-	if s == "" {
-		return []string{""}
-	}
-	return strings.Split(s, "\n")
-}
-
 func isExpanded(m Model, rel string) bool {
 	if m.Expanded == nil {
 		return false

@@ -63,6 +63,11 @@ func applyLayoutOffsets(e *node) {
 func shiftLayoutSubtree(e *node, dx, dy float32) {
 	e.x += dx
 	e.y += dy
+	if e.memoOn {
+		if r := e.c.rt.memos[e.id]; r != nil {
+			r.placed, r.visValid = false, false
+		}
+	}
 	for child := e.first; child != nil; child = child.next {
 		shiftLayoutSubtree(child, dx, dy)
 	}

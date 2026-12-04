@@ -28,46 +28,9 @@ var (
     <path d="M7.99976 14.0889C9.23509 14.0889 10.1743 11.3629 10.1743 8.00006C10.1743 4.63739 9.23509 1.91138 7.99976 1.91138" stroke="currentColor" />
     <path d="M7.99973 14.0889C6.76445 14.0889 5.8252 11.3629 5.8252 8.00006C5.8252 4.63739 6.76445 1.91138 7.99973 1.91138" stroke="currentColor" />
   </svg>`))
-	toolIconTodo = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1">
-    <path d="M2 4.5L3.6 6L6 3.5" stroke="currentColor" />
-    <path d="M2 11.5L3.6 13L6 10.5" stroke="currentColor" />
-    <path d="M8.5 4.5H14" stroke="currentColor" />
-    <path d="M8.5 11.5H14" stroke="currentColor" />
-  </svg>`))
-	toolIconAsk = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1">
-    <path d="M13.5 8.2C13.5 10.8 11 12.9 8 12.9C7.3 12.9 6.6 12.8 6 12.6L2.5 14L3.5 11.4C2.6 10.5 2 9.4 2 8.2C2 5.6 4.5 3.5 8 3.5S13.5 5.6 13.5 8.2Z" stroke="currentColor" />
-  </svg>`))
-	toolIconAgent = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1">
-    <circle cx="4" cy="4" r="2.2" stroke="currentColor" />
-    <circle cx="12" cy="12" r="2.2" stroke="currentColor" />
-    <path d="M4 6.2V9C4 10.1 4.9 11 6 11H9.6" stroke="currentColor" />
-  </svg>`))
 	toolIconGeneric = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1">
     <path d="M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z" stroke="currentColor" />
     <path d="M12.375 1.55823C12.375 3.39156 13.2917 4.30823 15.125 4.30823C13.2917 4.30823 12.375 5.22489 12.375 7.05823C12.375 5.22489 11.4583 4.30823 9.625 4.30823C11.4583 4.30823 12.375 3.39156 12.375 1.55823Z" stroke="currentColor" />
     <path d="M12.375 10.4418C12.375 11.7751 13.0417 12.4418 14.375 12.4418C13.0417 12.4418 12.375 13.1084 12.375 14.4418C12.375 13.1084 11.7083 12.4418 10.375 12.4418C11.7083 12.4418 12.375 11.7751 12.375 10.4418Z" stroke="currentColor" />
   </svg>`))
 )
-
-func toolKindIcon(kind ToolKind) *ui.SVG {
-	switch kind {
-	case ToolKindBash:
-		return toolIconTerminal
-	case ToolKindRead:
-		return toolIconRead
-	case ToolKindWrite:
-		return toolIconWrite
-	case ToolKindSearch:
-		return toolIconSearch
-	case ToolKindWeb:
-		return toolIconWeb
-	case ToolKindTodo:
-		return toolIconTodo
-	case ToolKindAsk:
-		return toolIconAsk
-	case ToolKindSubagent:
-		return toolIconAgent
-	default:
-		return toolIconGeneric
-	}
-}

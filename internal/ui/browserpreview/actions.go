@@ -5,10 +5,7 @@ import (
 	"errors"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	desktop "whaleisle/internal/desktop/webview"
-	"whaleisle/internal/ui/coss"
-	"whaleisle/internal/ui/design"
 )
 
 // ActionTarget is captured on the UI thread at the user's gesture. Valid and
@@ -179,48 +176,5 @@ func (b *Controller) startAction(t *Tab, kind string) {
 	}
 	op.host.StartCaptureScreenshot(ctx, func(path string, err error) {
 		finish("", path, err)
-	})
-}
-
-func (b *Controller) actionControls(c *ui.Context, t *Tab, state desktop.State) {
-	if t.Document != nil || t.HTML != nil || t.Media != nil {
-		return
-	}
-	busy := b.operation != nil
-	disabled := t.Host == nil || state.Loading || busy || b.recording != nil
-	ui.ScrollHorizontal(c).Height(28).FillWidth().Children(func() {
-		ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
-			b.recordingControls(c, t, disabled)
-			if coss.Button(c, browserChromeLabel("可视批注", "Visual annotation"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: disabled}).Clicked() {
-				b.startAnnotation(t)
-			}
-			if op := b.operation; op != nil && op.ready {
-				if coss.Button(c, browserChromeLabel("查看批注截图", "View annotated screenshot"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
-					mygo.Shell.ShowItemInFolder(op.attachmentPath)
-				}
-				if coss.Button(c, browserChromeLabel("复制批注", "Copy annotation"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
-					mygo.Clipboard.WriteText(op.annotation)
-				}
-				if coss.Button(c, browserChromeLabel("批注和截图加入草稿", "Add annotation and screenshot to draft"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonXS}).Tooltip(truncate(op.annotation, 2000)).Clicked() {
-					b.appendAnnotation(op)
-				}
-			}
-			if coss.Button(c, browserChromeLabel("选择元素", "Select element"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: disabled}).Clicked() {
-				b.startAction(t, "pick")
-			}
-			if coss.Button(c, browserChromeLabel("网页截图", "Screenshot"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: disabled}).Clicked() {
-				b.startAction(t, "screenshot")
-			}
-			if busy && coss.Button(c, browserChromeLabel("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Clicked() {
-				b.CancelAction()
-			}
-			if t.ArtifactPath != "" && coss.Button(c, browserChromeLabel("显示截图", "Show screenshot"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
-				if desktop.RegularFileExists(t.ArtifactPath) {
-					mygo.Shell.ShowItemInFolder(t.ArtifactPath)
-				} else {
-					t.Error = browserChromeLabel("截图文件已移除，请重新截图", "Screenshot file was removed; take another screenshot")
-				}
-			}
-		})
 	})
 }

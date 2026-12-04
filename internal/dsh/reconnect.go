@@ -583,22 +583,6 @@ func (m *Mux) watchReadiness(o *muxMaintainer, a *muxAttempt, config RecoveryCon
 func jitterDelay(cap time.Duration) time.Duration {
 	return time.Duration(float64(cap) * (0.5 + rand.Float64()*0.5))
 }
-func sleepBackoff(ctx context.Context, d time.Duration) error {
-	_, err := waitMuxRetry(ctx, nil, d)
-	return err
-}
-func waitMuxRetry(ctx context.Context, requests <-chan struct{}, d time.Duration) (bool, error) {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false, ctx.Err()
-	case <-requests:
-		return true, nil
-	case <-timer.C:
-		return false, nil
-	}
-}
 func nextDelay(cur time.Duration, b Backoff) time.Duration {
 	next := float64(cur) * b.Factor
 	if next >= float64(b.Max) {

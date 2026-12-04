@@ -214,15 +214,6 @@ type voiceWaveformHistory struct {
 	Values           []float32
 }
 
-// composerVoiceConfigured reports a usable speech selection, which is what
-// lets the hero show the microphone instead of hiding the unconfigured seat.
-func composerVoiceConfigured(m Model) bool {
-	if m.OnStartVoice == nil || !m.Snapshot.ClientReady || strings.TrimSpace(m.Snapshot.SpeechSelection) == "" {
-		return false
-	}
-	return !m.Snapshot.SpeechReadinessKnown || m.Snapshot.SpeechReady
-}
-
 func voiceNeedsSetup(m Model) bool {
 	return m.OnStartVoice == nil || !m.Snapshot.ClientReady || m.Snapshot.SpeechSelection == "" || m.Snapshot.SpeechReadinessKnown && !m.Snapshot.SpeechReady
 }

@@ -23,14 +23,17 @@ function load(name) {
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Project requires Node.js 22 or newer');
   load('shared/dsh-home.js').setDesktopDshHome(input.home);
-  const { createWorkspaceAuthority, filterRegisteredWorkspaceRoots, readHarnessRegisteredWorkspacePaths } = load('main/workspace-authority.js');
-  const authority = createWorkspaceAuthority({ workspace: filterRegisteredWorkspaceRoots([input.workspace])[0] || '',
-    listRegisteredWorkspaces: () => filterRegisteredWorkspaceRoots(readHarnessRegisteredWorkspacePaths(input.home)) });
   if (input.action === 'ready') {
     load('main/project-environment.js'); load('main/dsh-project-desktop.js');
     return { ok: true, available: true };
   }
-  if (input.action === 'overlay') return load('main/dsh-project-desktop.js').ensureDesktopDshProject({ sourceDir: input.sourceDir, profileDir: input.profileDir, harnessRoot: input.harnessRoot, directoryUpdateSource: input.sources['main/dsh-project-directory-update.js'] });
+  if (input.action === 'overlay') {
+    if (input.verifyReady) load('main/project-environment.js');
+    return load('main/dsh-project-desktop.js').ensureDesktopDshProject({ sourceDir: input.sourceDir, profileDir: input.profileDir, harnessRoot: input.harnessRoot, directoryUpdateSource: input.sources['main/dsh-project-directory-update.js'] });
+  }
+  const { createWorkspaceAuthority, filterRegisteredWorkspaceRoots, readHarnessRegisteredWorkspacePaths } = load('main/workspace-authority.js');
+  const authority = createWorkspaceAuthority({ workspace: filterRegisteredWorkspaceRoots([input.workspace])[0] || '',
+    listRegisteredWorkspaces: () => filterRegisteredWorkspaceRoots(readHarnessRegisteredWorkspacePaths(input.home)) });
   const payload = input.payload;
   // Host's create endpoint is authenticated but is not a native directory picker.
   // A new directory must first be chosen/registered through MyGo's explicit UI.

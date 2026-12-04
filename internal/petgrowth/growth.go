@@ -7,12 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"regexp"
 	"time"
 )
 
 const MaxCount int64 = 9007199254740991 // interoperable with Electron's JS integers
-var hashKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var Levels = []struct {
 	At   int64
 	Name string

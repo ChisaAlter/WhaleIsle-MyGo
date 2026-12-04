@@ -189,6 +189,12 @@ func workspaceDropVirtualGroupsTarget(list ui.Element, m Model, spans []workspac
 	if m.Snapshot.WorkspaceLayout.Reordering || m.OnDropWorkspaceBefore == nil || len(spans) == 0 {
 		return
 	}
+	v, over := ui.DragOver[workspaceDrag](list)
+	activeMarker := m.sidebarDrag != nil && m.sidebarDrag.Workspace != nil
+	dv, dx, dy, dropped := ui.DropAt[workspaceDrag](list)
+	if !over && !activeMarker && !dropped {
+		return
+	}
 	groups := make([]session.WorkspaceGroup, len(spans))
 	bounds := make([]ui.Rect, len(spans))
 	for i := range spans {
@@ -209,7 +215,7 @@ func workspaceDropVirtualGroupsTarget(list ui.Element, m Model, spans []workspac
 			insertionMarker(spans[edge].firstEl, false, highlight)
 		}
 	}
-	if v, over := ui.DragOver[workspaceDrag](list); over {
+	if over {
 		x, y, _ := list.PointerPosition()
 		r := list.Bounds()
 		target, edge, after, _, ok := workspaceDropPlacement(groups, bounds, v.ID, r.X+x, r.Y+y)
@@ -221,7 +227,7 @@ func workspaceDropVirtualGroupsTarget(list ui.Element, m Model, spans []workspac
 		} else if m.sidebarDrag != nil {
 			m.sidebarDrag.Workspace = nil
 		}
-	} else if m.sidebarDrag != nil && m.sidebarDrag.Workspace != nil {
+	} else if activeMarker {
 		marker := m.sidebarDrag.Workspace
 		if marker.Scope == currentSidebarDragScope(m) {
 			for i, group := range groups {
@@ -241,13 +247,13 @@ func workspaceDropVirtualGroupsTarget(list ui.Element, m Model, spans []workspac
 			}
 		}
 	}
-	if v, x, y, dropped := ui.DropAt[workspaceDrag](list); dropped {
+	if dropped {
 		if m.sidebarDrag != nil {
 			m.sidebarDrag.Workspace = nil
 		}
-		if v.HostGeneration == m.Snapshot.WorkspaceLayout.HostGeneration && v.Scope == currentSidebarDragScope(m) {
-			if _, _, _, before, ok := workspaceDropPlacement(groups, bounds, v.ID, x, y); ok {
-				m.OnDropWorkspaceBefore(v.HostGeneration, v.ID, before)
+		if dv.HostGeneration == m.Snapshot.WorkspaceLayout.HostGeneration && dv.Scope == currentSidebarDragScope(m) {
+			if _, _, _, before, ok := workspaceDropPlacement(groups, bounds, dv.ID, dx, dy); ok {
+				m.OnDropWorkspaceBefore(dv.HostGeneration, dv.ID, before)
 			}
 		}
 	}

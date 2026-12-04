@@ -301,12 +301,6 @@ func shortcutDialogSearch(c *ui.Context, e *shortcuts.Editor, p shortcutPalette)
 
 // Application entries and the read-only input/menu/approval directories are
 // deliberately separate from dispatch: bare Enter/Escape are context actions.
-func shortcutDialogRows(c *ui.Context, e *shortcuts.Editor, p shortcutPalette, target *string) {
-	cache := &shortcutDialogCache{}
-	cache.refresh(e)
-	shortcutDialogRowsCached(c, e, p, target, cache)
-}
-
 func shortcutDialogRowsCached(c *ui.Context, e *shortcuts.Editor, p shortcutPalette, target *string, cache *shortcutDialogCache) {
 	rows := cache.rows
 	fixed := cache.fixed
@@ -365,17 +359,6 @@ func shortcutFixedReferenceRow(c *ui.Context, command shortcuts.Command, p short
 		ui.Text(c, shortcutCommandLabel(command)).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(13)).TextColor(p.fg)
 		ui.Text(c, shortcutDisplay(command.Default)).Padding(design.Sp(1), design.Sp(3)).Radius(design.RadiusLG).Background(p.field).FontSize(fonttheme.InterfaceSize(12)).TextColor(p.muted).SingleLine()
 	})
-}
-func shortcutFixedRows(c *ui.Context, query string, p shortcutPalette) int {
-	initShortcutStatic()
-	count := 0
-	for _, command := range shortcutFixedList {
-		if shortcutReferenceMatches(command, query, "") {
-			shortcutFixedReferenceRow(c, command, p)
-			count++
-		}
-	}
-	return count
 }
 
 func shortcutCommandLabel(command shortcuts.Command) string {
@@ -504,12 +487,6 @@ func shortcutTextAction(c *ui.Context, text, label string, color ui.Color, disab
 		Disabled: disabled,
 	}).Label(label).Shrink(0)
 	return button.Clicked()
-}
-
-func shortcutDialogFooter(c *ui.Context, e *shortcuts.Editor, p shortcutPalette, target *string) {
-	cache := &shortcutDialogCache{}
-	cache.refresh(e)
-	shortcutDialogFooterCached(c, e, p, target, cache)
 }
 
 func shortcutDialogFooterCached(c *ui.Context, e *shortcuts.Editor, p shortcutPalette, target *string, cache *shortcutDialogCache) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -85,8 +86,54 @@ var sessionRuntimeArtifacts = []string{
 // Validate the copied released runtime independently of the older source-build
 // profiles. The visual-readiness boundary is still byte-pinned, not waived just
 // because a newer Session reader is needed.
+type fileStamp struct {
+	size  int64
+	mtime int64
+}
+
+func statFileStamp(path string) (fileStamp, bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return fileStamp{}, false
+	}
+	return fileStamp{size: info.Size(), mtime: info.ModTime().UnixNano()}, true
+}
+
+func stagedSessionRuntimeStamps(vendorDir string) ([7]fileStamp, bool) {
+	var stamps [7]fileStamp
+	var ok bool
+	if stamps[0], ok = statFileStamp(filepath.Join(vendorDir, sessionRuntimeManifestName)); !ok {
+		return stamps, false
+	}
+	if stamps[1], ok = statFileStamp(filepath.Join(filepath.Dir(vendorDir), "node", "node.exe")); !ok {
+		return stamps, false
+	}
+	for i, artifact := range sessionRuntimeArtifacts {
+		if stamps[2+i], ok = statFileStamp(filepath.Join(vendorDir, filepath.FromSlash(artifact))); !ok {
+			return stamps, false
+		}
+	}
+	return stamps, true
+}
+
+type verifiedNodeEntry struct {
+	manifest    fileStamp
+	manifestRaw string
+	node        fileStamp
+}
+
+type verifiedStagedRuntimeEntry struct {
+	stamps      [7]fileStamp
+	manifestRaw string
+}
+
+var (
+	verifiedStagedRuntimeCache sync.Map // string(clean vendorDir) -> verifiedStagedRuntimeEntry
+	verifiedRuntimeNodeCache   sync.Map // string(clean vendorDir + "\x00" + clean node) -> verifiedNodeEntry
+)
+
 func validateStagedSessionRuntime(vendorDir string) error {
-	return validateStagedSessionRuntimeWithReader(vendorDir, os.ReadFile)
+	return validateStagedSessionRuntimeWithReader(vendorDir, nil)
 }
 
 // sessionRuntimeRegistryReader is scoped to one validation/Resolve call. Only
@@ -95,6 +142,24 @@ func validateStagedSessionRuntime(vendorDir string) error {
 type sessionRuntimeRegistryReader func(string) ([]byte, error)
 
 func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntimeRegistryReader) error {
+	cleanVendor := filepath.Clean(vendorDir)
+	useProcessCache := read == nil
+	if read == nil {
+		read = os.ReadFile
+	}
+	var beforeStamps [7]fileStamp
+	hasBefore := false
+	if useProcessCache {
+		if beforeStamps, hasBefore = stagedSessionRuntimeStamps(cleanVendor); hasBefore {
+			if cached, ok := verifiedStagedRuntimeCache.Load(cleanVendor); ok {
+				if prior, ok := cached.(verifiedStagedRuntimeEntry); ok && prior.stamps == beforeStamps {
+					if manifestNow, readErr := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName)); readErr == nil && string(manifestNow) == prior.manifestRaw {
+						return nil
+					}
+				}
+			}
+		}
+	}
 	endValidate := startuptrace.Begin("runtime.validate.session_runtime")
 	defer endValidate()
 	var manifest struct {
@@ -114,7 +179,7 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 			SHA256 string `json:"sha256"`
 		} `json:"node"`
 	}
-	data, err := os.ReadFile(filepath.Join(vendorDir, sessionRuntimeManifestName))
+	data, err := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName))
 	if err != nil {
 		return fmt.Errorf("compatible Host runtime provenance: %w", err)
 	}
@@ -132,7 +197,7 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 	if manifest.Node.Path != "node/node.exe" {
 		return fmt.Errorf("compatible Host runtime has no matching bundled Node")
 	}
-	if err := validateSessionRuntimeNode(vendorDir, filepath.Join(filepath.Dir(vendorDir), "node", "node.exe")); err != nil {
+	if err := validateSessionRuntimeNode(cleanVendor, filepath.Join(filepath.Dir(cleanVendor), "node", "node.exe")); err != nil {
 		return err
 	}
 	requiredTypes := desktopSessionEventTypes
@@ -149,7 +214,7 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 		}
 	}
 	for _, artifact := range sessionRuntimeArtifacts {
-		file := filepath.Join(vendorDir, filepath.FromSlash(artifact))
+		file := filepath.Join(cleanVendor, filepath.FromSlash(artifact))
 		if _, err := os.Stat(file); err != nil {
 			return fmt.Errorf("compatible Host runtime artifact %s: %w", artifact, err)
 		}
@@ -164,15 +229,44 @@ func validateStagedSessionRuntimeWithReader(vendorDir string, read sessionRuntim
 			return fmt.Errorf("compatible Host runtime visual-readiness gate is not the pinned build")
 		}
 	}
-	return validateSessionRuntimeForLaunchWithReader(filepath.Join(vendorDir, "deepseek-harness"), read)
+	if err := validateSessionRuntimeForLaunchWithReader(filepath.Join(cleanVendor, "deepseek-harness"), read); err != nil {
+		return err
+	}
+	if useProcessCache && hasBefore {
+		if afterStamps, hasAfter := stagedSessionRuntimeStamps(cleanVendor); hasAfter && afterStamps == beforeStamps {
+			verifiedStagedRuntimeCache.Store(cleanVendor, verifiedStagedRuntimeEntry{
+				stamps:      beforeStamps,
+				manifestRaw: string(data),
+			})
+		}
+	}
+	return nil
 }
 
 // Explicit overrides remain explicit, but cannot silently break the selected
 // runtime's Node identity. A different location with identical bytes is valid.
 func validateSessionRuntimeNode(vendorDir, node string) error {
+	manifestPath := filepath.Join(vendorDir, sessionRuntimeManifestName)
+	manifestStamp, hasManifest := statFileStamp(manifestPath)
+	if !hasManifest {
+		if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
+			return nil // Older pinned source-build profiles own their existing checks.
+		}
+	}
+	nodeStamp, hasNode := statFileStamp(node)
+	cacheKey := filepath.Clean(vendorDir) + "\x00" + filepath.Clean(node)
+	if hasManifest && hasNode {
+		if cached, ok := verifiedRuntimeNodeCache.Load(cacheKey); ok {
+			if prior, ok := cached.(verifiedNodeEntry); ok && prior.manifest == manifestStamp && prior.node == nodeStamp {
+				if manifestNow, readErr := os.ReadFile(manifestPath); readErr == nil && string(manifestNow) == prior.manifestRaw {
+					return nil
+				}
+			}
+		}
+	}
 	endHash := startuptrace.Begin("runtime.verify.node", node)
 	defer endHash()
-	data, err := os.ReadFile(filepath.Join(vendorDir, sessionRuntimeManifestName))
+	data, err := os.ReadFile(manifestPath)
 	if os.IsNotExist(err) {
 		return nil // Older pinned source-build profiles own their existing checks.
 	}
@@ -193,6 +287,17 @@ func validateSessionRuntimeNode(vendorDir, node string) error {
 	}
 	if manifest.Node.SHA256 != digest {
 		return fmt.Errorf("selected Node differs from the verified Host session runtime; use its matching bundled Node")
+	}
+	if hasManifest && hasNode {
+		afterManifest, okM := statFileStamp(manifestPath)
+		afterNode, okN := statFileStamp(node)
+		if okM && okN && afterManifest == manifestStamp && afterNode == nodeStamp {
+			verifiedRuntimeNodeCache.Store(cacheKey, verifiedNodeEntry{
+				manifest:    manifestStamp,
+				manifestRaw: string(data),
+				node:        nodeStamp,
+			})
+		}
 	}
 	return nil
 }
@@ -314,12 +419,21 @@ func fileSHA256(path string) (string, error) {
 		fileDigestCache.Store(key, stamp)
 		return stamp.sum, nil
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	stamp.sum = hex.EncodeToString(sum[:])
+	h := sha256.New()
+	buf := make([]byte, 1<<20)
+	_, copyErr := io.CopyBuffer(h, f, buf)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	stamp.sum = hex.EncodeToString(h.Sum(nil))
 	fileDigestCache.Store(key, stamp)
 	saveDiskDigest(key, stamp.size, stamp.mtime, stamp.sum)
 	return stamp.sum, nil
@@ -344,6 +458,9 @@ func ValidateSessionRuntimeForLaunch(harnessRoot string) error {
 }
 
 func validateSessionRuntimeForLaunchWithReader(harnessRoot string, read sessionRuntimeRegistryReader) error {
+	if read == nil {
+		read = os.ReadFile
+	}
 	file := filepath.Join(harnessRoot, "packages", "core", "session", "lib", "index.js")
 	data, err := read(file)
 	if err != nil {

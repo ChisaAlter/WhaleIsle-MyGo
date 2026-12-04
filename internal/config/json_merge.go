@@ -26,17 +26,6 @@ func structJSONFields[T any]() map[string]bool {
 	return fields
 }
 
-// mergeStructObject encodes next and merges its modeled fields onto any JSON
-// object in existingRaw, preserving unknown sibling keys and dropping modeled
-// omitempty keys that are omitted in next.
-func mergeStructObject[T any](existingRaw json.RawMessage, next T) (json.RawMessage, error) {
-	encoded, err := json.Marshal(next)
-	if err != nil {
-		return nil, err
-	}
-	return mergeKnownFieldsObject(existingRaw, encoded, structJSONFields[T](), nil)
-}
-
 func mergeKnownFieldsObject(existingRaw, nextRaw json.RawMessage, knownFields map[string]bool, nested func(map[string]json.RawMessage, map[string]json.RawMessage) error) (json.RawMessage, error) {
 	existing := decodeJSONObjectMap(existingRaw)
 	var nextObj map[string]json.RawMessage

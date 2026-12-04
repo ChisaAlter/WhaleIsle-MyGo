@@ -49,7 +49,6 @@ func child(root, relative string) (string, error) {
 	}
 	return result, nil
 }
-func isLink(info os.FileInfo) bool { return info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 }
 func ordinaryParents(root, filename string, include bool) error {
 	return checkParents(root, filename, include, false)
 }

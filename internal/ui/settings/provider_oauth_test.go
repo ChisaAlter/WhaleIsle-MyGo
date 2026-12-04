@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -103,7 +102,6 @@ type uiOAuthStart struct {
 }
 
 type uiOAuthHost struct {
-	mu       sync.Mutex
 	start    chan uiOAuthStart
 	cancels  chan provideroauth.Key
 	responds chan string

@@ -203,17 +203,6 @@ func cloneFloatMap(in map[float64]float64) map[float64]float64 {
 	return out
 }
 
-func cloneStepIndicesMap(in map[string][]int) map[string][]int {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string][]int, len(in))
-	for k, v := range in {
-		out[k] = append([]int(nil), v...)
-	}
-	return out
-}
-
 // saveCurrentSessionToLRULocked snapshots the currently selected session's
 // authoritative durable history into the bounded LRU cache before switching away.
 func (s *Store) saveCurrentSessionToLRULocked() {

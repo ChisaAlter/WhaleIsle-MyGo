@@ -167,20 +167,6 @@ func TodoPanelView(c *ui.Context, m TodoPanelModel) {
 	})
 }
 
-func todoCompletedFraction(todos []session.PlanTodo) string {
-	if len(todos) == 0 {
-		return ""
-	}
-	done := 0
-	for _, t := range todos {
-		switch strings.ToLower(strings.TrimSpace(t.Status)) {
-		case "completed", "complete", "done":
-			done++
-		}
-	}
-	return todoCompletedFractionCount(done, len(todos))
-}
-
 func todoCompletedFractionCount(done, total int) string {
 	return fmt.Sprintf("%d/%d %s", done, total, historyNavigationText("已完成", "completed"))
 }
@@ -208,18 +194,4 @@ func todoProgressLabel(todos []session.PlanTodo) string {
 		parts = append(parts, fmt.Sprintf("%d %s", pending, historyNavigationText("待处理", "pending")))
 	}
 	return strings.Join(parts, "\u2002·\u2002")
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [12]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }

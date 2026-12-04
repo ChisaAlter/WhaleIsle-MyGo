@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	"whaleisle/internal/hostprovenance"
 	"whaleisle/internal/startuptrace"
@@ -93,18 +94,74 @@ var installedProjectArtifacts = []string{
 	"dsh-project/package.json",
 }
 
+type installedCapabilitiesEntry struct {
+	stamps       [12]fileStamp
+	manifestRaw  string
+	readinessRaw string
+	sourceCommit string
+}
+
+var verifiedInstalledCapsCache sync.Map // string(clean vendorDir) -> installedCapabilitiesEntry
+
+func installedCapabilitiesStamps(vendorDir string) ([12]fileStamp, bool) {
+	var stamps [12]fileStamp
+	staged, ok := stagedSessionRuntimeStamps(vendorDir)
+	if !ok {
+		return stamps, false
+	}
+	copy(stamps[:7], staged[:])
+	if stamps[7], ok = statFileStamp(filepath.Join(vendorDir, installedReadinessRecordName)); !ok {
+		return stamps, false
+	}
+	for i, name := range installedProjectArtifacts {
+		if stamps[8+i], ok = statFileStamp(filepath.Join(vendorDir, filepath.FromSlash(name))); !ok {
+			return stamps, false
+		}
+	}
+	return stamps, true
+}
+
+func buildInstalledCapabilities(commit string, bridges CurrentHostBridges) CurrentHostCapabilities {
+	c := CurrentHostCapabilities{
+		SourceCommit:        commit,
+		ArtifactsReady:      true,
+		VisualReplyReader:   true,
+		ReadinessGuardReady: true,
+		Project:             bridges.Project && bridges.ProjectOverlay,
+	}
+	c.Team = c.Project
+	c.VisualReplies = c.ReadinessGuardReady && bridges.HTMLPreview && bridges.VisualReplyIsolation
+	if !c.Project || !c.VisualReplies {
+		c.Reason = "Installed Host artifacts are staged; desktop bridge, Project overlay, or HTML isolation is not ready"
+	}
+	return c
+}
+
 // readInstalledRuntimeCapabilities proves an installed rc.2 runtime. Every check
 // fails closed with a Reason; nothing here trusts a self-declared file alone.
 func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridges) CurrentHostCapabilities {
+	cleanVendor := filepath.Clean(vendorDir)
+	beforeStamps, hasBefore := installedCapabilitiesStamps(cleanVendor)
+	if hasBefore {
+		if cached, ok := verifiedInstalledCapsCache.Load(cleanVendor); ok {
+			if prior, ok := cached.(installedCapabilitiesEntry); ok && prior.stamps == beforeStamps {
+				manifestNow, errM := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName))
+				readinessNow, errR := os.ReadFile(filepath.Join(cleanVendor, installedReadinessRecordName))
+				if errM == nil && errR == nil && string(manifestNow) == prior.manifestRaw && string(readinessNow) == prior.readinessRaw {
+					return buildInstalledCapabilities(prior.sourceCommit, bridges)
+				}
+			}
+		}
+	}
 	c := CurrentHostCapabilities{}
 	fail := func(reason string) CurrentHostCapabilities { c.Reason = reason; return c }
 	// 1. The staged session runtime: release pins, bundled Node, its five hashed
 	// artifacts (ui-visual-replies must be the pinned readiness output) and the
 	// desktop session event vocabulary. Reused, never duplicated.
-	if err := validateStagedSessionRuntime(vendorDir); err != nil {
+	if err := validateStagedSessionRuntime(cleanVendor); err != nil {
 		return fail("Installed Host runtime does not prove a supported release assembly: " + err.Error())
 	}
-	manifestBytes, err := os.ReadFile(filepath.Join(vendorDir, sessionRuntimeManifestName))
+	manifestBytes, err := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName))
 	var manifest struct {
 		CLIVersion string `json:"cliVersion"`
 	}
@@ -116,7 +173,7 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 		return fail("Installed Host release is unsupported")
 	}
 	// 2. The readiness record must name the same pinned triple.
-	raw, err := os.ReadFile(filepath.Join(vendorDir, installedReadinessRecordName))
+	raw, err := os.ReadFile(filepath.Join(cleanVendor, installedReadinessRecordName))
 	if err != nil {
 		return fail("Installed Host readiness record is missing: " + installedReadinessRecordName)
 	}
@@ -125,7 +182,7 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 		return fail("Installed Host readiness record does not pin the visual-readiness gate")
 	}
 	// 3. The hashed bundle must still carry the gate itself.
-	bundle, err := os.ReadFile(filepath.Join(vendorDir, filepath.FromSlash(installedVisualRepliesBundle)))
+	bundle, err := os.ReadFile(filepath.Join(cleanVendor, filepath.FromSlash(installedVisualRepliesBundle)))
 	if err != nil {
 		return fail("Installed Host visual-replies bundle is missing")
 	}
@@ -136,23 +193,23 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 	}
 	// 4. The Project package the desktop bridge stages into the profile.
 	for _, name := range installedProjectArtifacts {
-		if st, err := os.Stat(filepath.Join(vendorDir, filepath.FromSlash(name))); err != nil || st.IsDir() {
+		if st, err := os.Stat(filepath.Join(cleanVendor, filepath.FromSlash(name))); err != nil || st.IsDir() {
 			return fail("Installed Host Project package is incomplete: " + name)
+		}
+	}
+	if hasBefore {
+		if afterStamps, hasAfter := installedCapabilitiesStamps(cleanVendor); hasAfter && afterStamps == beforeStamps {
+			verifiedInstalledCapsCache.Store(cleanVendor, installedCapabilitiesEntry{
+				stamps:       beforeStamps,
+				manifestRaw:  string(manifestBytes),
+				readinessRaw: string(raw),
+				sourceCommit: commit,
+			})
 		}
 	}
 	// Provenance is the release commit the session runtime pins; the source
 	// build's sourceCommit is not claimed here.
-	c.SourceCommit = commit
-	c.ArtifactsReady = true
-	c.VisualReplyReader = true
-	c.ReadinessGuardReady = true
-	c.Project = bridges.Project && bridges.ProjectOverlay
-	c.Team = c.Project
-	c.VisualReplies = c.ReadinessGuardReady && bridges.HTMLPreview && bridges.VisualReplyIsolation
-	if !c.Project || !c.VisualReplies {
-		c.Reason = "Installed Host artifacts are staged; desktop bridge, Project overlay, or HTML isolation is not ready"
-	}
-	return c
+	return buildInstalledCapabilities(commit, bridges)
 }
 
 // ReadCurrentHostCapabilities reports only the pinned, successfully built
@@ -229,7 +286,7 @@ func ReadCurrentHostCapabilities(vendorDir string, bridges CurrentHostBridges) C
 // an old current-source runtime that predates the per-operation readiness gate.
 // Legacy customized runtimes without visual-replies are left unchanged.
 func ValidateCurrentHostForLaunch(harnessRoot string) error {
-	_, err := validateCurrentHostForLaunch(harnessRoot, os.ReadFile)
+	_, err := validateCurrentHostForLaunch(harnessRoot, nil)
 	return err
 }
 

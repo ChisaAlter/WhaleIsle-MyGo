@@ -21,9 +21,6 @@ const (
 	conversationScrollMargin   = float32(2)
 	conversationScrollbarWidth = float32(5)
 	conversationScrollGutter   = conversationScrollMargin + conversationScrollbarWidth
-	// composerCardMaxWidth is the installed InputBar card's `max-width: 774.4px`
-	// (probed at 1440x860 and 1440x920: card 774.39 wide, 114 tall).
-	composerCardMaxWidth = float32(774.39)
 	// HeroShell.stack leaves 12 DIP below the headline for its empty body;
 	// ConversationRoot.composerStack adds an 8-DIP gap before the workspace row.
 	conversationHeroHeadlineFoot = float32(12 + 8)

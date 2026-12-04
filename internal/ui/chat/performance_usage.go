@@ -55,12 +55,6 @@ func turnStatusRowStatus(msg session.Message) rowStatus {
 	}
 }
 
-// completedTurnStatus keeps the legacy helper for callers that only need the
-// finished/unfinished distinction. It returns a stable kind, not localized copy.
-func completedTurnStatus(msg session.Message) string {
-	return turnStatusKind(msg)
-}
-
 // TurnUsageView is the compact action pill and its anchored exact-accounting
 // dialog. Details never expand the transcript's row height.
 func TurnUsageView(c *ui.Context, m Model, msg session.Message, _ ui.Color) {

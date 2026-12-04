@@ -51,19 +51,67 @@ func navigationLabel(m Model, id SectionID) string {
 	return sectionLabel(id)
 }
 
+func sectionEnabled(m Model, snap store.ViewState, id SectionID) bool {
+	switch id {
+	case SectionAccount:
+		return m.Account != nil && (usagestore.AccountStatusSignedIn(m.Account.Status) || m.AccountActive)
+	case SectionUsageStats:
+		return m.OnOpenUsage != nil
+	case SectionGeneral:
+		return true
+	case SectionAppearance:
+		return m.Appearance != nil
+	case SectionInterface:
+		return m.Interface != nil
+	case SectionConversation:
+		return m.Conversation != nil
+	case SectionModels:
+		return m.Models != nil
+	case SectionAgentPresets:
+		return m.AgentPresets != nil
+	case SectionSkills:
+		return m.Skills != nil
+	case SectionMCP:
+		return m.MCP != nil
+	case SectionPlugins:
+		return m.Plugins != nil
+	case SectionMarket:
+		return m.OnOpenMarket != nil
+	case SectionFeatures:
+		return m.Features != nil
+	case SectionVoice:
+		return m.OnSelectVoice != nil
+	case SectionDeepSeekAPIs:
+		return m.OnSelectDeepSeekAPIs != nil
+	case SectionPet:
+		return m.Pet != nil
+	case SectionRemoteWorkspace:
+		return m.OnOpenRemoteWorkspace != nil
+	case SectionAbout:
+		return m.About != nil
+	}
+	for _, contribution := range m.ContributedSections {
+		if contribution.ID == id && contribution.ID != "" && contribution.ID != SectionAbout && contribution.Label != "" && contribution.OnSelect != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func activeSection(m Model, snap store.ViewState) (active SectionID) {
 	defer func() {
-		entries := primaryNavigation(m, snap)
-		for _, entry := range entries {
-			if entry.id == active {
-				return
-			}
+		if sectionEnabled(m, snap, active) {
+			return
 		}
-		if len(entries) > 0 {
-			active = entries[0].id
-		} else {
-			active = SectionGeneral
+		if m.Account != nil && (usagestore.AccountStatusSignedIn(m.Account.Status) || m.AccountActive) {
+			active = SectionAccount
+			return
 		}
+		if m.OnOpenUsage != nil {
+			active = SectionUsageStats
+			return
+		}
+		active = SectionGeneral
 	}()
 	if m.ActiveSection != "" && m.SectionContent != nil {
 		return m.ActiveSection
@@ -88,6 +136,38 @@ func activeSection(m Model, snap store.ViewState) (active SectionID) {
 		return SectionPet
 	}
 	return SectionGeneral
+}
+
+func navigationMemoKey(k *memoKey, m Model, snap store.ViewState) {
+	k.b(
+		m.Account != nil && (usagestore.AccountStatusSignedIn(m.Account.Status) || m.AccountActive),
+		m.OnOpenUsage != nil,
+		m.Appearance != nil,
+		m.Interface != nil,
+		m.Conversation != nil,
+		m.Models != nil,
+		m.AgentPresets != nil,
+		m.Skills != nil,
+		m.MCP != nil,
+		m.Plugins != nil,
+		m.OnOpenMarket != nil,
+		m.Features != nil,
+		m.OnSelectVoice != nil,
+		m.OnSelectDeepSeekAPIs != nil,
+		m.Pet != nil,
+		m.OnOpenRemoteWorkspace != nil,
+		m.About != nil,
+		m.Desktop != nil,
+		m.OnSelectDesktop != nil,
+		m.OnSelectNamespace != nil,
+		m.Store != nil,
+	).u(uint64(len(m.ContributedSections)))
+	if len(m.ContributedSections) > 0 {
+		for _, c := range m.ContributedSections {
+			k.s(string(c.ID), c.Label).b(c.OnSelect != nil)
+		}
+	}
+	k.s(generalNamespace(snap))
 }
 
 // ActiveSectionID reports the same effective destination the settings body

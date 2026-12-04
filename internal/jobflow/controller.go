@@ -310,7 +310,6 @@ func (c *Controller) rowLocked(id string) *Job {
 	}
 	return nil
 }
-func (c *Controller) hasRowLocked(id string) bool { return c.rowLocked(id) != nil }
 func (c *Controller) stopObservationLocked() {
 	if c.observationCancel != nil {
 		c.observationCancel()

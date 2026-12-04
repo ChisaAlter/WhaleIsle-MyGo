@@ -12,11 +12,6 @@ import (
 	"whaleisle/internal/ui/i18n"
 )
 
-// webOnly are the components that stay on the web engine in the daily path
-// (ARCHITECTURE.md §7): they open only in the A2 compatibility workbench,
-// after a click.
-var webOnly = map[string]bool{"HtmlView": true, "YouTube": true}
-
 // OpenCompatLabel is the placeholder action.
 func OpenCompatLabel() string {
 	return i18n.Pick("在兼容工作台中打开", "Open in compatibility workbench")

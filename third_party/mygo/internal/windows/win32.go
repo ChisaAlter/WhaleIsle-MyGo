@@ -153,9 +153,7 @@ var (
 	procRegisterWindowMessageW        = user32.NewProc("RegisterWindowMessageW")
 	procOpenClipboard                 = user32.NewProc("OpenClipboard")
 	procCloseClipboard                = user32.NewProc("CloseClipboard")
-	procEmptyClipboard                = user32.NewProc("EmptyClipboard")
 	procGetClipboardData              = user32.NewProc("GetClipboardData")
-	procSetClipboardData              = user32.NewProc("SetClipboardData")
 	procIsClipboardFormatAvailable    = user32.NewProc("IsClipboardFormatAvailable")
 	procRegisterClipboardFormatW      = user32.NewProc("RegisterClipboardFormatW")
 	procEnumClipboardFormats          = user32.NewProc("EnumClipboardFormats")
@@ -195,7 +193,6 @@ var (
 	procCoTaskMemAlloc        = ole32.NewProc("CoTaskMemAlloc")
 	procCoTaskMemFree         = ole32.NewProc("CoTaskMemFree")
 	procCreateStreamOnHGlobal = ole32.NewProc("CreateStreamOnHGlobal")
-	procGetHGlobalFromStream  = ole32.NewProc("GetHGlobalFromStream")
 
 	// shell32
 	procShellExecuteW               = shell32.NewProc("ShellExecuteW")

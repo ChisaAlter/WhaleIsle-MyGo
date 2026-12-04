@@ -228,7 +228,6 @@ type genericProc struct {
 	attempts     int
 	timer        *time.Timer
 	exited       bool
-	exitCode     int
 }
 
 type genericService struct {

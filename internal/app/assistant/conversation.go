@@ -294,7 +294,7 @@ func (s *Service) openConversationIntent(ep harness.Endpoint, mode assiststore.M
 				// Ownership moves to the visible canonical draft. Failed/uncertain sends
 				// stay in the standard composer/submission UI and are never auto-retried.
 				asst.AcceptPrompt(text)
-				snap := sessions.Snapshot()
+				snap := sessions.Published().Value
 				host.SubmitComposer(win, sessions, sid, snap.ScratchCwd, snap.ComposerHostGeneration)
 			}
 			if !sessions.SelectionSummary().ListLoading {

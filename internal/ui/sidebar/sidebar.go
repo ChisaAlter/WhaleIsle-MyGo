@@ -515,8 +515,8 @@ func View(c *ui.Context, m Model) {
 						showArchived := (filter == "default" && !m.HideArchivedList) || len(archivedItems) > 0
 						m.sidebarBodyFill = true
 						ui.Column(c.Key("sidebar-tree-body")).FillWidth().Grow(1).MinHeight(0).Gap(design.Sp(0.5)).Children(func() {
-							workspaceRowsViewPtr(c, &m, items, fg, muted, border)
-							workspaceListFeedback(c, m, items, fg, muted)
+							hasGroups := workspaceRowsViewHasGroups(c, &m, items, fg, muted, border)
+							workspaceListFeedbackWithRows(c, m, hasGroups || len(archivedItems) > 0, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
 							if showArchived {

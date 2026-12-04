@@ -13,11 +13,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/app/dirpicker"
 	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/config"
+	"whaleisle/internal/harness"
 	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/diffsurface"
 	"whaleisle/internal/ui/files"
+	"whaleisle/internal/ui/frame"
 	"whaleisle/internal/ui/settings"
 )
 
@@ -434,4 +437,192 @@ func TestAccountQuotaAndUpdaterModalUseCossButtons(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestDeferredBootWindowGatingDoesNotAffectNormalState(t *testing.T) {
+	var s mainState
+	if _, ready := s.currentBootWindow(); ready {
+		t.Fatal("nil window unexpectedly reported boot-ready")
+	}
+
+	// Non-deferred state (existing tests constructing &mainState{win: ...} directly)
+	// must consider boot window gating inactive by default.
+	s.mu.Lock()
+	s.bootWindowDeferred = true
+	s.mu.Unlock()
+	if _, ready := s.currentBootWindow(); ready {
+		t.Fatal("deferred boot state reported ready with nil window")
+	}
+	s.completeBootWindowAttach(nil)
+	if _, ready := s.currentBootWindow(); ready {
+		t.Fatal("nil window reported ready after completeBootWindowAttach")
+	}
+	s.mu.Lock()
+	deferred := s.bootWindowDeferred
+	s.mu.Unlock()
+	if deferred {
+		t.Fatal("completeBootWindowAttach did not clear bootWindowDeferred")
+	}
+
+	// Early boot exit paths (declined auto-start or pending import recovery)
+	// before state.win is assigned have sup == nil and sessions == nil, yet
+	// must still request a window catch-up update on attach.
+	for _, tc := range []struct {
+		name string
+		prep func(*mainState)
+		want bool
+	}{
+		{name: "idle_no_boot", prep: func(*mainState) {}, want: false},
+		{name: "cold_start_skipped", prep: func(st *mainState) { st.coldStartSkipped = true }, want: true},
+		{name: "import_recovery_pending", prep: func(st *mainState) { st.importRecoveryPending = true }, want: true},
+		{name: "boot_starting", prep: func(st *mainState) { st.bootStatus.State = harness.Starting }, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var st mainState
+			st.mu.Lock()
+			st.bootWindowDeferred = true
+			tc.prep(&st)
+			got := st.shouldSyncOnBootWindowAttachLocked()
+			st.mu.Unlock()
+			if got != tc.want {
+				t.Fatalf("%s: shouldSyncOnBootWindowAttachLocked = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostTerminalVisibleCoversDockedSplitAndFloatingPanes(t *testing.T) {
+	var s mainState
+	if s.hostTerminalVisible() {
+		t.Fatal("zero state should not report host terminal visible")
+	}
+
+	// Split dock where active rightPaneTab is "files", but the second split
+	// group displays a docked host-terminal leaf.
+	split := &frame.WorkspacePanes{
+		Root: &frame.WorkspacePane{
+			ID:    "split-1",
+			Axis:  "horizontal",
+			First: &frame.WorkspacePane{ID: "p1", Kind: "files"},
+			Second: &frame.WorkspacePane{
+				ID:   "p2",
+				Kind: "host-terminal",
+			},
+		},
+	}
+	s.syncHostTerminalVisible(split, true, "files")
+	if !s.hostTerminalVisible() {
+		t.Fatal("split docked host-terminal leaf must keep hostTerminalVisible=true")
+	}
+	s.syncHostTerminalVisible(split, false, "files")
+	if s.hostTerminalVisible() {
+		t.Fatal("closed right dock without floating terminal should report false")
+	}
+
+	// Non-minimized floating terminal stays visible even when right dock is closed
+	// and when another tab is docked in front.
+	floating := &frame.WorkspacePanes{
+		Root: &frame.WorkspacePane{
+			ID:   "p1",
+			Kind: "files",
+			DockTabs: []*frame.WorkspacePane{
+				{ID: "term-float", Kind: "host-terminal", Float: &frame.WorkspaceFloat{Minimized: false}},
+			},
+		},
+	}
+	s.syncHostTerminalVisible(floating, false, "files")
+	if !s.hostTerminalVisible() {
+		t.Fatal("open floating host-terminal must keep hostTerminalVisible=true when dock is closed")
+	}
+
+	// Minimized floating terminal must pause host-terminal refreshes when dock has no visible terminal.
+	floating.Root.DockTabs[0].Float.Minimized = true
+	s.syncHostTerminalVisible(floating, true, "files")
+	if s.hostTerminalVisible() {
+		t.Fatal("minimized floating host-terminal should not report visible")
+	}
+}
+
+func TestStoreRefreshDispatcherUpgradesPendingQuietRefreshToRedraw(t *testing.T) {
+	var d storeRefreshDispatcher
+	var quietCalls, redrawCalls int
+	var pendingQuiet []func()
+	var pendingRedraw []func()
+
+	// Quiet startup refresh queues RunOnMain without a redraw.
+	d.dispatch(false, func() {
+		quietCalls++
+		pendingQuiet = append(pendingQuiet, func() { d.beginWork(false) })
+	}, func() {
+		redrawCalls++
+		pendingRedraw = append(pendingRedraw, func() { d.beginWork(true) })
+	})
+	if quietCalls != 1 || redrawCalls != 0 {
+		t.Fatalf("unexpected initial dispatch counts: quiet=%d redraw=%d", quietCalls, redrawCalls)
+	}
+
+	// Second quiet refresh coalesces while quiet work is still pending.
+	d.dispatch(false, func() { quietCalls++ }, func() { redrawCalls++ })
+	if quietCalls != 1 {
+		t.Fatalf("duplicate quiet refresh was not coalesced: %d", quietCalls)
+	}
+
+	// Redraw-worthy refresh (e.g. startup workspace/list error) arrives before the
+	// quiet RunOnMain task drains: it must NOT be dropped.
+	d.dispatch(true, func() { quietCalls++ }, func() {
+		redrawCalls++
+		pendingRedraw = append(pendingRedraw, func() { d.beginWork(true) })
+	})
+	if redrawCalls != 1 {
+		t.Fatalf("redraw-worthy refresh was dropped behind pending quiet refresh: redraw=%d", redrawCalls)
+	}
+
+	// Draining both tasks clears state cleanly so subsequent quiet and redraw cycles work.
+	for _, fn := range pendingQuiet {
+		fn()
+	}
+	for _, fn := range pendingRedraw {
+		fn()
+	}
+	d.dispatch(true, func() { quietCalls++ }, func() { redrawCalls++ })
+	if redrawCalls != 2 {
+		t.Fatalf("post-drain redraw dispatch failed: redraw=%d", redrawCalls)
+	}
+}
+
+func TestRemoteMachinesVisibleCoversSettingsEmbeddedSection(t *testing.T) {
+	s := &mainState{}
+	if s.remoteMachinesVisible() {
+		t.Fatal("default conversation route should not mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.setMainRouteLocked(routeRemote)
+	s.mu.Unlock()
+	if !s.remoteMachinesVisible() {
+		t.Fatal("routeRemote must mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.setMainRouteLocked(routeSettings)
+	s.settingsEmbeddedSection = settings.SectionMarket
+	s.mu.Unlock()
+	if s.remoteMachinesVisible() {
+		t.Fatal("settings market section should not mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.settingsEmbeddedSection = settings.SectionRemoteWorkspace
+	s.mu.Unlock()
+	if !s.remoteMachinesVisible() {
+		t.Fatal("settings embedded remote-workspace section must mark remoteMachines visible")
+	}
+
+	s.mu.Lock()
+	s.setMainRouteLocked(routeConversation)
+	s.mu.Unlock()
+	s.dirPickerController().SetState(dirpicker.State{Open: true})
+	if !s.remoteMachinesVisible() {
+		t.Fatal("open directory picker must mark remoteMachines visible")
+	}
 }

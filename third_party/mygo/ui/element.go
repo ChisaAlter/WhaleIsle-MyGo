@@ -403,7 +403,9 @@ type node struct {
 	measures   [4]measure
 	nmeasure   int
 	leaf       [2]float32 // the max-content and min-content widths of text
-	leafOK     bool
+	leafOK     uint8      // bit 0: max-content valid, bit 1: min-content valid
+	intrins    [2]float32 // border-box max-content [0] and min-content [1] intrinsic widths
+	intrinsOK  uint8      // bit 0: max-content valid, bit 1: min-content valid
 	// leaving marks a copy of an element gone, which its exit transition
 	// animates (1 if it was in its parent's flow, 2 if absolute), and
 	// ghosts an element holding such copies. ghost marks the copy itself
@@ -428,7 +430,7 @@ type node struct {
 }
 
 type measure struct {
-	availW, availH, w, h float32
+	availW, h float32
 }
 
 // Rect is a rectangle in DIPs.

@@ -85,19 +85,6 @@ func (o *ObserverState) Project(m Model) (projectflow.Project, bool) {
 	}
 	return projectflow.Project{}, false
 }
-func (o *ObserverState) navigate(m Model, section string) bool {
-	if m.Busy {
-		return false
-	}
-	o.Section = section
-	if m.OnObserverSection != nil {
-		m.OnObserverSection(o.ProjectID, section)
-	}
-	if m.RequestProjectID != o.ProjectID && m.OnRequests != nil {
-		m.OnRequests(o.ProjectID)
-	}
-	return true
-}
 func (o *ObserverState) RefreshCatalog() {
 	o.CatalogLoaded = map[string]bool{}
 	o.CatalogErrors = map[string]string{}
@@ -324,29 +311,6 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 			}
 		}
 	}
-}
-func observerLoad(c *ui.Context, m Model, load func()) {
-	if pPrimary(c, tr("读取此项目内容", "Load this Project"), m.Busy).Clicked() {
-		load()
-	}
-}
-
-// projectStateLabel is the observer header's one-word status: paused wins, then
-// the coordinator's activity, then the lifecycle stage.
-func projectStateLabel(p projectflow.Project) string {
-	switch {
-	case p.Paused:
-		return tr("已暂停", "Paused")
-	case p.Archiving:
-		return tr("归档中", "Archiving")
-	case p.Activity.Running > 0:
-		return tr("运行中", "Running")
-	case p.Activity.Queued > 0:
-		return tr("排队中", "Queued")
-	case p.Lifecycle != "":
-		return p.Lifecycle
-	}
-	return ""
 }
 
 func syncWorkbenchPreview(m Model, o *ObserverState, p projectflow.Project) {

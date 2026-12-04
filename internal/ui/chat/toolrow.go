@@ -26,29 +26,6 @@ const (
 	toolRowRevealDuration = 200 * time.Millisecond
 )
 
-func toolKindTitle(kind ToolKind) string {
-	switch kind {
-	case ToolKindBash:
-		return i18n.T(i18n.KeyChatToolRun)
-	case ToolKindRead:
-		return i18n.T(i18n.KeyChatToolRead)
-	case ToolKindWrite:
-		return i18n.T(i18n.KeyChatToolWrite)
-	case ToolKindSearch:
-		return i18n.T(i18n.KeyChatToolSearch)
-	case ToolKindWeb:
-		return i18n.T(i18n.KeyChatToolWeb)
-	case ToolKindTodo:
-		return i18n.T(i18n.KeyChatToolTodo)
-	case ToolKindAsk:
-		return i18n.T(i18n.KeyChatToolAsk)
-	case ToolKindSubagent:
-		return i18n.T(i18n.KeyChatToolAgent)
-	default:
-		return i18n.T(i18n.KeyChatToolGeneric)
-	}
-}
-
 // toolRowStatus maps the lifecycle state onto the shared status language.
 func toolRowStatus(status string) rowStatus {
 	switch strings.ToLower(strings.TrimSpace(status)) {
@@ -92,35 +69,6 @@ var argumentFields = map[ToolKind][]string{
 	ToolKindAsk:      {"question", "header", "prompt"},
 	ToolKindSubagent: {"description", "prompt", "agent", "task"},
 	ToolKindGeneric:  {"command", "path", "query", "url", "description", "arguments"},
-}
-
-// toolArgSummary picks the row's one-line argument summary. JSON arguments are
-// read by field; free-form arguments collapse to their first line.
-func toolArgSummary(arguments, name string) string {
-	arguments = strings.TrimSpace(arguments)
-	if arguments == "" {
-		return ""
-	}
-	kind, _ := ClassifyToolName(name)
-	if strings.HasPrefix(arguments, "{") || strings.HasPrefix(arguments, "[") {
-		var payload map[string]any
-		if json.Unmarshal([]byte(arguments), &payload) == nil {
-			for _, key := range argumentFields[kind] {
-				value, ok := payload[key]
-				if !ok {
-					continue
-				}
-				if text := jsonValueSummary(value); text != "" {
-					return clipRunes(text, toolRowSummaryRunes)
-				}
-			}
-			// A command-style payload may nest arguments as a JSON string.
-			if nested, ok := payload["arguments"].(string); ok && nested != "" {
-				return toolArgSummary(nested, name)
-			}
-		}
-	}
-	return clipRunes(collapseSpace(arguments), toolRowSummaryRunes)
 }
 
 func jsonValueSummary(value any) string {

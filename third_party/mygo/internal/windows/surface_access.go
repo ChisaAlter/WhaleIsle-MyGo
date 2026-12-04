@@ -52,6 +52,7 @@ var (
 
 	// The callbacks of the methods that take doubles, which the thunks
 	// call with their bits as integers.
+	//lint:ignore U1000 referenced from assembly (uia_amd64.s, uia_arm64.s)
 	uiaFromPointCallback, uiaSetValueCallback uintptr
 )
 
@@ -59,7 +60,11 @@ var (
 func uiaThunks() (fromPoint, setValue uintptr)
 
 // The thunks, in assembly, called by UI Automation only.
+//
+//lint:ignore U1000 referenced from assembly (uia_amd64.s, uia_arm64.s)
 func uiaFromPointThunk()
+
+//lint:ignore U1000 referenced from assembly (uia_amd64.s, uia_arm64.s)
 func uiaSetValueThunk()
 
 // The interfaces of elements.

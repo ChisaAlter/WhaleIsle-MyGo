@@ -5,10 +5,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/store/interaction"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
+	interui "whaleisle/internal/ui/interaction"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -23,10 +26,6 @@ func lh(s design.TextStyle) float32 { return theme.InterfaceSize(s.LineHeight) }
 
 func frameText(c *ui.Context, text string, style design.TextStyle, weight int, col ui.Color) ui.Element {
 	return ui.Text(c, text).FontSize(fs(style)).FixedLineHeight(lh(style)).FontWeight(weight).TextColor(col)
-}
-
-func frameLabel(c *ui.Context, text string, style design.TextStyle, weight int, col ui.Color) ui.Element {
-	return ui.Text(c, text).FontSize(fs(style)).FixedLineHeight(lh(style)).FontWeight(weight).TextColor(col).NoWrap()
 }
 
 func frameInsetBg(t *design.Tokens) ui.Color {
@@ -155,4 +154,28 @@ func frameErrorAlert(c *ui.Context, o frameAlertOptions) {
 			frameText(c, o.Detail, design.TextXS, design.WeightNormal, tk(c).MutedForeground).FillWidth().MinWidth(0).Selectable() // verbatim-diagnostics
 		}
 	})
+}
+
+// The visible takeover follows the pending-interaction registry, before the
+// selected pending value is passed to composer slots. Larger precedence wins:
+// plan review 2, question 1, approval 0; newest publication wins within a rank.
+// Continued late-answer cards are history and do not hide the draft.
+func composerInteraction(snap interaction.ViewState) (interaction.ViewState, bool) {
+	return interui.SelectComposerInteraction(snap)
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func selectedConversationParent(snap session.ViewState) string {
+	for _, item := range snap.Items {
+		if item.SessionID == snap.SelectedID {
+			return item.ParentID
+		}
+	}
+	return ""
 }

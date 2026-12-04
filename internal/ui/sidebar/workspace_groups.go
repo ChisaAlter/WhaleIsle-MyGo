@@ -1,6 +1,7 @@
 package sidebar
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -25,42 +26,37 @@ func workspaceText(zh, en string) string {
 	return i18n.Pick(zh, en)
 }
 
-func workspaceViewOptions(c *ui.Context, m Model) {
-	items, run := workspaceViewOptionsItems(m)
-	if chosen := coss.MenuPanel(c, items, coss.MenuOptions{MinWidth: 200}); chosen != "" {
-		run(chosen)
-	}
-}
 func visibleWorkspaceGroups(m Model, items []session.Item) []session.WorkspaceGroup {
-	groups := session.BuildSidebarWorkspaceGroups(m.Snapshot, items)
-	if browseArchiveFilter(m) != "only" {
-		if len(items) == 0 && (len(m.Snapshot.Workspaces) == 0 || m.Snapshot.WorkspaceLayout.GroupBy == "flat") {
-			return nil
-		}
-		return groups
-	}
-	visible := make(map[string]bool, len(groups))
-	parents := make(map[string]string, len(groups))
-	for _, group := range groups {
-		visible[group.Key] = len(group.Items) > 0
-		parents[group.Key] = group.ParentID
-	}
+	filter := browseArchiveFilter(m)
 	var out []session.WorkspaceGroup
-	for _, group := range groups {
-		if !visible[group.Key] {
-			continue
+	groups := session.BuildSidebarWorkspaceGroups(m.Snapshot, items)
+	if filter != "only" {
+		if len(items) > 0 || (len(m.Snapshot.Workspaces) > 0 && m.Snapshot.WorkspaceLayout.GroupBy != "flat") {
+			out = groups
 		}
-		group.ParentID = ""
-		group.Depth = 0
-		for parent := parents[group.Key]; parent != ""; parent = parents[parent] {
-			if visible[parent] {
-				if group.ParentID == "" {
-					group.ParentID = parent
-				}
-				group.Depth++
+	} else {
+		visible := make(map[string]bool, len(groups))
+		parents := make(map[string]string, len(groups))
+		for _, group := range groups {
+			visible[group.Key] = len(group.Items) > 0
+			parents[group.Key] = group.ParentID
+		}
+		for _, group := range groups {
+			if !visible[group.Key] {
+				continue
 			}
+			group.ParentID = ""
+			group.Depth = 0
+			for parent := parents[group.Key]; parent != ""; parent = parents[parent] {
+				if visible[parent] {
+					if group.ParentID == "" {
+						group.ParentID = parent
+					}
+					group.Depth++
+				}
+			}
+			out = append(out, group)
 		}
-		out = append(out, group)
 	}
 	return out
 }
@@ -74,16 +70,115 @@ const (
 )
 
 type groupedVirtualRow struct {
-	kind      groupedVirtualKind
-	spanIndex int
-	group     session.WorkspaceGroup
-	collapsed bool
-	topGap    bool
-	row       session.WorkspaceSessionRow
-	groupRows []session.WorkspaceSessionRow
-	hidden    int
-	watermark int
-	baseline  int
+	kind         groupedVirtualKind
+	spanIndex    int
+	group        session.WorkspaceGroup
+	collapsed    bool
+	topGap       bool
+	row          session.WorkspaceSessionRow
+	groupRows    []session.WorkspaceSessionRow
+	hidden       int
+	watermark    int
+	baseline     int
+	itemKey      any
+	slotKey      any
+	rowKey       any
+	title        string
+	toggleLabel  string
+	chevronLabel string
+	folderLabel  string
+	chevronKey   string
+	folderKey    string
+	overflowKey  string
+	overflowText string
+	overflowAcc  string
+}
+
+type workspaceGroupsViewKey struct {
+	rosterKey       session.ProjectionKey
+	projKey         session.ProjectionKey
+	selectedID      string
+	itemsLen        int
+	workspacesLen   int
+	hostGeneration  uint64
+	locale          string
+	archiveFilter   string
+	searchQuery     string
+	activePanel     string
+	collapsed       bool
+	batchEnabled    bool
+	revealID        string
+	moveBefore      bool
+	pendingStatuses map[string]string
+	subagent        map[string]session.SidebarSubagentActivity
+	watermarkGen    uint64
+	watermarkVer    uint64
+	watermarkLen    int
+}
+
+type workspaceGroupsViewModel struct {
+	valid           bool
+	key             workspaceGroupsViewKey
+	groups          []session.WorkspaceGroup
+	highlights      map[string]bool
+	owners          map[string]string
+	workspaceTitles map[string]string
+	prevByWorkspace map[string]map[string]string
+	flatVisible     workspaceWatermarkRows
+	spanGroups      []session.WorkspaceGroup
+	spansScratch    []workspaceGroupSpan
+	vrows           []groupedVirtualRow
+	revealIdx       int
+	motionSig       string
+}
+
+func trimmedSearchQuery(q *string) string {
+	if q == nil {
+		return ""
+	}
+	return strings.TrimSpace(*q)
+}
+
+func (k *workspaceGroupsViewKey) matches(m *Model, items []session.Item) bool {
+	rosterKey := m.Snapshot.RosterProjectionKey()
+	searchQuery := trimmedSearchQuery(m.SearchQuery)
+	if !rosterKey.Valid() || k.rosterKey != rosterKey {
+		return false
+	}
+	if searchQuery != "" {
+		projKey := m.Snapshot.ProjectionKey()
+		if !projKey.Valid() || k.projKey != projKey {
+			return false
+		}
+	}
+	if k.selectedID != m.Snapshot.SelectedID ||
+		k.itemsLen != len(items) ||
+		k.workspacesLen != len(m.Snapshot.Workspaces) ||
+		k.hostGeneration != m.Snapshot.WorkspaceLayout.HostGeneration ||
+		k.locale != string(i18n.Locale()) ||
+		k.archiveFilter != browseArchiveFilter(*m) ||
+		k.searchQuery != searchQuery ||
+		k.activePanel != m.ActivePanel ||
+		k.collapsed != m.Collapsed ||
+		k.batchEnabled != m.Batch.Enabled ||
+		k.revealID != workspaceReveal(*m) ||
+		k.moveBefore != (m.OnMoveWorkspaceSessionBefore != nil) {
+		return false
+	}
+	var wmGen, wmVer uint64
+	var wmLen int
+	if m.workspaceWatermarks != nil {
+		wmGen = m.workspaceWatermarks.HostGeneration
+		wmVer = m.workspaceWatermarks.Version
+		wmLen = len(m.workspaceWatermarks.Marks)
+	}
+	if k.watermarkGen != wmGen || k.watermarkVer != wmVer || k.watermarkLen != wmLen {
+		return false
+	}
+	if !maps.Equal(k.pendingStatuses, m.PendingStatuses) {
+		return false
+	}
+	return maps.Equal(k.subagent, m.Snapshot.SidebarSubagentActivity)
 }
 
 func workspaceRowsView(c *ui.Context, m Model, items []session.Item, fg, muted, border ui.Color) {
@@ -91,34 +186,15 @@ func workspaceRowsView(c *ui.Context, m Model, items []session.Item, fg, muted, 
 }
 
 func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, muted, border ui.Color) {
+	workspaceRowsViewHasGroups(c, m, items, fg, muted, border)
+}
+
+func workspaceRowsViewHasGroups(c *ui.Context, m *Model, items []session.Item, fg, muted, border ui.Color) bool {
 	if m.schedulesBySession == nil && len(m.Schedules.Rows) > 0 {
 		m.schedulesBySession = buildActiveScheduleMap(m.Schedules)
 	}
-	groups := visibleWorkspaceGroups(*m, items)
-	highlights := workspaceGroupHighlights(*m, groups)
 	layout := m.Snapshot.WorkspaceLayout
-	owners := session.WorkspaceSessionOwnersForView(m.Snapshot, items)
-	workspaceTitles := make(map[string]string, len(m.Snapshot.Workspaces))
-	for _, workspace := range m.Snapshot.Workspaces {
-		workspaceTitles[workspace.WorkspaceID] = session.WorkspaceDisplayTitle(workspace.Title, workspace.Path)
-	}
-	var prevByWorkspace map[string]map[string]string
-	onMoveWorkspaceSessionBefore := m.OnMoveWorkspaceSessionBefore
-	if onMoveWorkspaceSessionBefore != nil {
-		prevByWorkspace = make(map[string]map[string]string, len(m.Snapshot.Workspaces))
-		for _, ws := range m.Snapshot.Workspaces {
-			if len(ws.SessionIDs) <= 1 {
-				continue
-			}
-			mPrev := make(map[string]string, len(ws.SessionIDs)-1)
-			for i := 1; i < len(ws.SessionIDs); i++ {
-				mPrev[ws.SessionIDs[i]] = ws.SessionIDs[i-1]
-			}
-			prevByWorkspace[ws.WorkspaceID] = mPrev
-		}
-	}
 	workspaceRowsStatus(c, *m, fg)
-	flatHost := len(groups) == 1 && groups[0].Kind == "flat"
 	list := ui.Column(c.Key("workspace-drop-list")).FillWidth().Gap(design.Sp(0.5))
 	if m.sidebarBodyFill {
 		list.Grow(1).MinHeight(0)
@@ -126,10 +202,194 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 		list.Shrink(0)
 	}
 	*m = workspaceDragModel(list, *m)
-	hoverState := workspaceHoverGroup(c, list, *m)
-	hoverAnchors := make([]workspaceHoverAnchor, 0, len(groups))
+	vm := ui.Local(list, "workspace-groups-view-model", func() workspaceGroupsViewModel {
+		return workspaceGroupsViewModel{}
+	})
+	onMoveWorkspaceSessionBefore := m.OnMoveWorkspaceSessionBefore
+	searchQuery := trimmedSearchQuery(m.SearchQuery)
+	canCache := m.Snapshot.RosterProjectionKey().Valid() && (searchQuery == "" || m.Snapshot.ProjectionKey().Valid())
+	if !canCache || !vm.valid || !vm.key.matches(m, items) {
+		groups := visibleWorkspaceGroups(*m, items)
+		highlights := workspaceGroupHighlights(*m, groups)
+		owners := session.WorkspaceSessionOwnersForView(m.Snapshot, items)
+		workspaceTitles := make(map[string]string, len(m.Snapshot.Workspaces))
+		for _, workspace := range m.Snapshot.Workspaces {
+			workspaceTitles[workspace.WorkspaceID] = session.WorkspaceDisplayTitle(workspace.Title, workspace.Path)
+		}
+		var prevByWorkspace map[string]map[string]string
+		if onMoveWorkspaceSessionBefore != nil {
+			prevByWorkspace = make(map[string]map[string]string, len(m.Snapshot.Workspaces))
+			for _, ws := range m.Snapshot.Workspaces {
+				if len(ws.SessionIDs) <= 1 {
+					continue
+				}
+				mPrev := make(map[string]string, len(ws.SessionIDs)-1)
+				for i := 1; i < len(ws.SessionIDs); i++ {
+					mPrev[ws.SessionIDs[i]] = ws.SessionIDs[i-1]
+				}
+				prevByWorkspace[ws.WorkspaceID] = mPrev
+			}
+		}
 
-	renderSessionRow := func(rc *ui.Context, g session.WorkspaceGroup, rows []session.WorkspaceSessionRow, r session.WorkspaceSessionRow) ui.Element {
+		vm.groups = groups
+		vm.highlights = highlights
+		vm.owners = owners
+		vm.workspaceTitles = workspaceTitles
+		vm.prevByWorkspace = prevByWorkspace
+		vm.motionSig = ""
+
+		flatHost := len(groups) == 1 && groups[0].Kind == "flat"
+		if flatHost {
+			vm.flatVisible = visibleWorkspaceSessionRowsWithAttention(*m, groups[0], nil)
+			vm.spanGroups = nil
+			vm.vrows = nil
+			vm.revealIdx = -1
+		} else {
+			vm.flatVisible = workspaceWatermarkRows{}
+			hiddenParents := make(map[string]bool, len(groups))
+			spanGroups := make([]session.WorkspaceGroup, 0, len(groups))
+			vrows := make([]groupedVirtualRow, 0, len(groups)*4)
+			revealIdx := -1
+			revealID := workspaceReveal(*m)
+			searchActive := trimmedSearchQuery(m.SearchQuery) != ""
+			var sharedAttention map[string]bool
+			for _, group := range groups {
+				g := group
+				if hiddenParents[g.ParentID] {
+					hiddenParents[g.Key] = true
+					continue
+				}
+				collapsed := !searchActive && session.WorkspaceGroupCollapsed(m.Snapshot, g.Key)
+				spanIdx := len(spanGroups)
+				spanGroups = append(spanGroups, g)
+				topGap := spanIdx > 0
+				title := session.WorkspaceDisplayTitle(g.Workspace.Title, i18n.T(i18n.KeyWSDefaultWorkspaceTitle))
+				if title == "" {
+					title = g.Workspace.Path
+				}
+				if g.Kind == "scratch" {
+					title = workspaceText("无工作目录", "No working directory")
+				}
+				if g.Kind == "pinned" {
+					title = workspaceText("已置顶", "Pinned")
+				}
+				if g.Kind == "other" {
+					title = workspaceText("其他会话", "Other sessions")
+				}
+				vrows = append(vrows, groupedVirtualRow{
+					kind:         vrowGroupHeader,
+					spanIndex:    spanIdx,
+					group:        g,
+					collapsed:    collapsed,
+					topGap:       topGap,
+					itemKey:      workspaceRowKey{HostGeneration: layout.HostGeneration, ID: g.Key},
+					title:        title,
+					toggleLabel:  workspaceText("折叠工作区 ", "Toggle workspace ") + g.Key,
+					chevronLabel: workspaceText("展开箭头 ", "Workspace chevron ") + g.Key,
+					folderLabel:  workspaceText("工作区文件夹 ", "Workspace folder ") + g.Key,
+					chevronKey:   "ws-chevron-slot:" + g.Key,
+					folderKey:    "ws-folder-slot:" + g.Key,
+				})
+				if collapsed {
+					resetWorkspaceWatermark(*m, g.Key, groups)
+					hiddenParents[g.Key] = true
+					continue
+				}
+				if sharedAttention == nil {
+					sharedAttention = workspaceWatermarkAttention(*m)
+				}
+				visible := visibleWorkspaceSessionRowsWithAttention(*m, g, sharedAttention)
+				retainWorkspaceWatermark(*m, g.Key, visible.Watermark)
+				for _, r := range visible.Rows {
+					if revealID != "" && revealIdx < 0 && r.Item.SessionID == revealID {
+						revealIdx = len(vrows)
+					}
+					vrows = append(vrows, groupedVirtualRow{
+						kind:      vrowSession,
+						spanIndex: spanIdx,
+						group:     g,
+						row:       r,
+						groupRows: visible.Rows,
+						itemKey:   sessionRowKey{layout.HostGeneration, g.Key, r.Item.SessionID},
+						slotKey:   sessionRowKey{layout.HostGeneration, g.Key, "slot/" + r.Item.SessionID},
+						rowKey:    sessionRowKey{layout.HostGeneration, g.Key, r.Item.SessionID},
+					})
+				}
+				if visible.Hidden > 0 || visible.Watermark > visible.Baseline {
+					label := i18n.WSf(i18n.KeyWSSessionsExpand, "n", strconv.Itoa(visible.Hidden))
+					accessible := workspaceText("显示更多", "Show more") + " " + g.Key
+					if visible.Hidden == 0 {
+						label, accessible = i18n.T(i18n.KeyWSSessionsCollapse), workspaceText("收起会话", "Show less")+" "+g.Key
+					}
+					vrows = append(vrows, groupedVirtualRow{
+						kind:         vrowGroupOverflow,
+						spanIndex:    spanIdx,
+						group:        g,
+						hidden:       visible.Hidden,
+						watermark:    visible.Watermark,
+						baseline:     visible.Baseline,
+						itemKey:      workspaceRowKey{HostGeneration: layout.HostGeneration, ID: "overflow/" + g.Key},
+						overflowKey:  "workspace-overflow/" + g.Key,
+						overflowText: label,
+						overflowAcc:  accessible,
+					})
+				}
+			}
+			vm.spanGroups = spanGroups
+			vm.vrows = vrows
+			vm.revealIdx = revealIdx
+		}
+
+		if canCache {
+			var wmGen, wmVer uint64
+			var wmLen int
+			if m.workspaceWatermarks != nil {
+				wmGen = m.workspaceWatermarks.HostGeneration
+				wmVer = m.workspaceWatermarks.Version
+				wmLen = len(m.workspaceWatermarks.Marks)
+			}
+			var projKey session.ProjectionKey
+			if searchQuery != "" {
+				projKey = m.Snapshot.ProjectionKey()
+			}
+			vm.key = workspaceGroupsViewKey{
+				rosterKey:       m.Snapshot.RosterProjectionKey(),
+				projKey:         projKey,
+				selectedID:      m.Snapshot.SelectedID,
+				itemsLen:        len(items),
+				workspacesLen:   len(m.Snapshot.Workspaces),
+				hostGeneration:  m.Snapshot.WorkspaceLayout.HostGeneration,
+				locale:          string(i18n.Locale()),
+				archiveFilter:   browseArchiveFilter(*m),
+				searchQuery:     searchQuery,
+				activePanel:     m.ActivePanel,
+				collapsed:       m.Collapsed,
+				batchEnabled:    m.Batch.Enabled,
+				revealID:        workspaceReveal(*m),
+				moveBefore:      onMoveWorkspaceSessionBefore != nil,
+				pendingStatuses: maps.Clone(m.PendingStatuses),
+				subagent:        maps.Clone(m.Snapshot.SidebarSubagentActivity),
+				watermarkGen:    wmGen,
+				watermarkVer:    wmVer,
+				watermarkLen:    wmLen,
+			}
+			vm.valid = true
+		} else {
+			vm.key = workspaceGroupsViewKey{}
+			vm.valid = false
+		}
+	}
+
+	groups := vm.groups
+	highlights := vm.highlights
+	owners := vm.owners
+	workspaceTitles := vm.workspaceTitles
+	prevByWorkspace := vm.prevByWorkspace
+	flatHost := len(groups) == 1 && groups[0].Kind == "flat"
+	hoverState := workspaceHoverGroup(c, list, *m)
+	hoverAnchors := make([]workspaceHoverAnchor, 0, min(len(groups), 16))
+
+	renderSessionRow := func(rc *ui.Context, g session.WorkspaceGroup, rows []session.WorkspaceSessionRow, r session.WorkspaceSessionRow, slotKey, rowKey any) ui.Element {
 		local := g.Kind == "flat" || g.Kind == "scratch" || g.Kind == "other"
 		rowModel := *m
 		rowModel.OnMoveSessionBefore = nil
@@ -159,16 +419,22 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 		if g.Kind != "flat" {
 			depth += g.Depth
 		}
-		rowSlot := ui.Column(rc.Key(sessionRowKey{layout.HostGeneration, g.Key, "slot/" + r.Item.SessionID})).FillWidth().Shrink(0)
+		if slotKey == nil {
+			slotKey = sessionRowKey{layout.HostGeneration, g.Key, "slot/" + r.Item.SessionID}
+		}
+		if rowKey == nil {
+			rowKey = sessionRowKey{layout.HostGeneration, g.Key, r.Item.SessionID}
+		}
+		rowSlot := ui.Column(rc.Key(slotKey)).FillWidth().Shrink(0)
 		rowSlot.Children(func() {
 			if isArchived(m.Snapshot, r.Item.SessionID) {
 				title := r.Item.Title
 				if strings.TrimSpace(title) == "" {
 					title = i18n.T(i18n.KeySidebarNewSessionFallback)
 				}
-				rowArchivedSession(rc.Key(sessionRowKey{layout.HostGeneration, g.Key, r.Item.SessionID}), r.Item.SessionID, title, depth, rowModel, muted)
+				rowArchivedSession(rc.Key(rowKey), r.Item.SessionID, title, depth, rowModel, muted)
 			} else {
-				rowSession(rc.Key(sessionRowKey{layout.HostGeneration, g.Key, r.Item.SessionID}), r.Item, depth, rowModel, fg, muted, border)
+				rowSession(rc.Key(rowKey), r.Item, depth, rowModel, fg, muted, border)
 			}
 		})
 		return rowSlot
@@ -176,6 +442,7 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 
 	if flatHost {
 		g := groups[0]
+		visible := vm.flatVisible
 		list.Children(func() {
 			block := ui.Column(c.Key(workspaceRowKey{HostGeneration: layout.HostGeneration, ID: "group/" + g.Key})).FillWidth().Gap(design.Sp(0.5))
 			if m.sidebarBodyFill {
@@ -184,7 +451,6 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 				block.Shrink(0)
 			}
 			block.Children(func() {
-				visible := visibleWorkspaceSessionRows(*m, g)
 				rows := visible.Rows
 				flatLimit := ui.Local(block, workspaceRowKey{HostGeneration: layout.HostGeneration, ID: "flat-limit"}, func() int { return flatSessionPageBase })
 				if *flatLimit < flatSessionPageBase {
@@ -242,7 +508,7 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 						if sidebarVirtualRowHook != nil {
 							sidebarVirtualRowHook("flat", lr.Index, r.Item.SessionID)
 						}
-						renderSessionRow(lr.Context, g, rows, r)
+						renderSessionRow(lr.Context, g, rows, r, nil, nil)
 					})
 				}
 				if flatHidden > 0 || (len(visible.Rows) > flatSessionPageBase && *flatLimit > flatSessionPageBase) {
@@ -264,79 +530,26 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 			})
 		})
 		registerWorkspaceHover(c, *m, list, hoverState, hoverAnchors)
-		return
+		return len(groups) > 0
 	}
 
 	// Flatten visible workspace groups, session rows, and per-group pagination
 	// toggles into a single virtualized ui.List so large workspaces only build
 	// the rows currently inside the viewport.
-	hiddenParents := map[string]bool{}
-	spans := make([]workspaceGroupSpan, 0, len(groups))
-	vrows := make([]groupedVirtualRow, 0, len(groups)*4)
-	revealIdx := -1
-	revealID := ""
-	if m.searchState != nil {
-		revealID = m.searchState.Reveal
-	}
-	var intrinsicH float32
-	for _, group := range groups {
-		g := group
-		if hiddenParents[g.ParentID] {
-			hiddenParents[g.Key] = true
-			continue
+	vrows := vm.vrows
+	revealIdx := vm.revealIdx
+	trackSpans := !layout.Reordering && m.OnDropWorkspaceBefore != nil && len(vm.spanGroups) > 0
+	var spans []workspaceGroupSpan
+	if trackSpans {
+		if cap(vm.spansScratch) < len(vm.spanGroups) {
+			vm.spansScratch = make([]workspaceGroupSpan, len(vm.spanGroups))
+		} else {
+			vm.spansScratch = vm.spansScratch[:len(vm.spanGroups)]
 		}
-		collapsed := session.WorkspaceGroupCollapsed(m.Snapshot, g.Key)
-		if m.SearchQuery != nil && strings.TrimSpace(*m.SearchQuery) != "" {
-			collapsed = false
+		spans = vm.spansScratch
+		for i, sg := range vm.spanGroups {
+			spans[i] = workspaceGroupSpan{group: sg}
 		}
-		spanIdx := len(spans)
-		spans = append(spans, workspaceGroupSpan{group: g})
-		topGap := spanIdx > 0
-		vrows = append(vrows, groupedVirtualRow{
-			kind:      vrowGroupHeader,
-			spanIndex: spanIdx,
-			group:     g,
-			collapsed: collapsed,
-			topGap:    topGap,
-		})
-		intrinsicH += 34
-		if topGap {
-			intrinsicH += 2
-		}
-		if collapsed {
-			resetWorkspaceWatermark(*m, g.Key, groups)
-			hiddenParents[g.Key] = true
-			continue
-		}
-		visible := visibleWorkspaceSessionRows(*m, g)
-		retainWorkspaceWatermark(*m, g.Key, visible.Watermark)
-		for _, r := range visible.Rows {
-			if revealID != "" && revealIdx < 0 && r.Item.SessionID == revealID {
-				revealIdx = len(vrows)
-			}
-			vrows = append(vrows, groupedVirtualRow{
-				kind:      vrowSession,
-				spanIndex: spanIdx,
-				group:     g,
-				row:       r,
-				groupRows: visible.Rows,
-			})
-			intrinsicH += 32
-		}
-		if visible.Hidden > 0 || visible.Watermark > visible.Baseline {
-			vrows = append(vrows, groupedVirtualRow{
-				kind:      vrowGroupOverflow,
-				spanIndex: spanIdx,
-				group:     g,
-				hidden:    visible.Hidden,
-				watermark: visible.Watermark,
-				baseline:  visible.Baseline,
-			})
-			intrinsicH += 28
-		}
-	}
-	if len(vrows) > 1 {
-		intrinsicH += float32(len(vrows)-1) * 2
 	}
 
 	list.Children(func() {
@@ -345,7 +558,10 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 		}
 		var rowTransition ui.ElementTransition
 		if !m.sidebarBodyFill {
-			rowTransition = workspaceGroupListMotion(c, list, layout.HostGeneration, groups)
+			if vm.motionSig == "" {
+				vm.motionSig = workspaceGroupMotionSignature(groups)
+			}
+			rowTransition = workspaceGroupListMotionWithSig(c, list, layout.HostGeneration, vm.motionSig)
 		}
 		renderVirtualRow := func(rc *ui.Context, index int) {
 			vr := vrows[index]
@@ -356,23 +572,11 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 					sidebarVirtualRowHook("workspace", index, "group:"+g.Key)
 				}
 				t := tok(rc)
-				title := session.WorkspaceDisplayTitle(g.Workspace.Title, i18n.T(i18n.KeyWSDefaultWorkspaceTitle))
-				if title == "" {
-					title = g.Workspace.Path
-				}
-				if g.Kind == "scratch" {
-					title = workspaceText("无工作目录", "No working directory")
-				}
-				if g.Kind == "pinned" {
-					title = workspaceText("已置顶", "Pinned")
-				}
-				if g.Kind == "other" {
-					title = workspaceText("其他会话", "Other sessions")
-				}
+				title := vr.title
 				// The 34-DIP header carries the group's accessible name and
 				// treeitem role; non-first headers add 2 DIP top margin so
 				// collapsed group pitch matches the reference 38 DIP (34+2+2).
-				header := ui.Row(rc.Key(workspaceRowKey{HostGeneration: layout.HostGeneration, ID: g.Key})).
+				header := ui.Row(rc.Key(vr.itemKey)).
 					Role(ui.RoleTreeItem).Label(title).FillWidth().Height(34).Gap(0).AlignItems(ui.Center).
 					Padding(0, design.Sp(2), 0, design.Sp(2)+float32(g.Depth)*design.Sp(3)).Radius(design.RadiusMD)
 				if vr.topGap {
@@ -392,7 +596,7 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 					lead := coss.Button(rc, "", coss.ButtonOptions{
 						Variant: coss.ButtonGhost,
 						Size:    coss.ButtonIconXS,
-						Label:   workspaceText("折叠工作区 ", "Toggle workspace ") + g.Key,
+						Label:   vr.toggleLabel,
 						Content: func() {},
 					}).Size(16, 20).Shrink(0).Padding(0).BorderWidth(0).Background(ui.Transparent).Center()
 					lead.Children(func() {
@@ -401,15 +605,15 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 							if holdsSelection {
 								ink = t.Primary
 							}
-							groupChevronIcon(rc, lead, collapsed, size, ink, workspaceText("展开箭头 ", "Workspace chevron ")+g.Key)
+							groupChevronIcon(rc, lead, collapsed, size, ink, vr.chevronLabel)
 							return
 						}
-						chevronSlot := ui.Box(rc.Key("ws-chevron-slot:" + g.Key)).Absolute().Fill().Center()
+						chevronSlot := ui.Box(rc.Key(vr.chevronKey)).Absolute().Fill().Center()
 						if !hovered {
 							chevronSlot.Invisible()
 						}
 						chevronSlot.Children(func() {
-							groupChevronIcon(rc, lead, collapsed, 12, muted, workspaceText("展开箭头 ", "Workspace chevron ")+g.Key)
+							groupChevronIcon(rc, lead, collapsed, 12, muted, vr.chevronLabel)
 						})
 						ink := muted
 						if holdsSelection {
@@ -419,13 +623,13 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 						if !collapsed {
 							folder = workspaceFolderOpenArtwork
 						}
-						folderSlot := ui.Box(rc.Key("ws-folder-slot:" + g.Key)).Absolute().Fill().Center()
+						folderSlot := ui.Box(rc.Key(vr.folderKey)).Absolute().Fill().Center()
 						if hovered {
 							folderSlot.Invisible()
 						}
 						folderSlot.Children(func() {
 							ui.Icon(rc, folder).Size(design.IconSM, design.IconSM).TextColor(ink).
-								Label(workspaceText("工作区文件夹 ", "Workspace folder ") + g.Key)
+								Label(vr.folderLabel)
 						})
 					})
 					if lead.Clicked() && m.OnToggleWorkspaceGroup != nil {
@@ -468,27 +672,26 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 					resetWorkspaceWatermark(*m, g.Key, groups)
 					m.OnToggleWorkspaceGroup(g.Key)
 				}
-				spans[vr.spanIndex].include(header)
+				if trackSpans {
+					spans[vr.spanIndex].include(header)
+				}
 
 			case vrowSession:
 				if sidebarVirtualRowHook != nil {
 					sidebarVirtualRowHook("workspace", index, vr.row.Item.SessionID)
 				}
-				el := renderSessionRow(rc, g, vr.groupRows, vr.row)
-				spans[vr.spanIndex].include(el)
+				el := renderSessionRow(rc, g, vr.groupRows, vr.row, vr.slotKey, vr.rowKey)
+				if trackSpans {
+					spans[vr.spanIndex].include(el)
+				}
 
 			case vrowGroupOverflow:
 				if sidebarVirtualRowHook != nil {
 					sidebarVirtualRowHook("workspace", index, "overflow:"+g.Key)
 				}
-				label := i18n.WSf(i18n.KeyWSSessionsExpand, "n", strconv.Itoa(vr.hidden))
-				accessible := workspaceText("显示更多", "Show more") + " " + g.Key
-				if vr.hidden == 0 {
-					label, accessible = i18n.T(i18n.KeyWSSessionsCollapse), workspaceText("收起会话", "Show less")+" "+g.Key
-				}
 				slot := ui.Box(rc).FillWidth().Shrink(0)
 				slot.Children(func() {
-					if sidebarPaginationToggle(rc, "workspace-overflow/"+g.Key, label, accessible, muted) {
+					if sidebarPaginationToggle(rc, vr.overflowKey, vr.overflowText, vr.overflowAcc, muted) {
 						if vr.hidden == 0 {
 							resetWorkspaceWatermark(*m, g.Key, nil)
 						} else {
@@ -496,7 +699,9 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 						}
 					}
 				})
-				spans[vr.spanIndex].include(slot)
+				if trackSpans {
+					spans[vr.spanIndex].include(slot)
+				}
 			}
 		}
 
@@ -520,17 +725,7 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 			}
 			capH := sidebarListMaxHeight(*m, c, capRatio)
 			vlist := ui.List(c.Key(workspaceRowKey{HostGeneration: layout.HostGeneration, ID: "workspace-vlist"}), &vstate.list, len(vrows)).
-				ItemKey(func(i int) any {
-					vr := vrows[i]
-					switch vr.kind {
-					case vrowGroupHeader:
-						return workspaceRowKey{HostGeneration: layout.HostGeneration, ID: vr.group.Key}
-					case vrowGroupOverflow:
-						return workspaceRowKey{HostGeneration: layout.HostGeneration, ID: "overflow/" + vr.group.Key}
-					default:
-						return sessionRowKey{layout.HostGeneration, vr.group.Key, vr.row.Item.SessionID}
-					}
-				}).
+				ItemKey(func(i int) any { return vrows[i].itemKey }).
 				FillWidth().MinWidth(0).Grow(1).MinHeight(0).Gap(design.Sp(0.5)).
 				MaxHeight(capH).
 				ScrollbarsVisible(m.scrollbarsVisible)
@@ -545,4 +740,5 @@ func workspaceRowsViewPtr(c *ui.Context, m *Model, items []session.Item, fg, mut
 		workspaceDropVirtualGroupsTarget(list, *m, spans, fg)
 	})
 	registerWorkspaceHover(c, *m, list, hoverState, hoverAnchors)
+	return len(groups) > 0
 }

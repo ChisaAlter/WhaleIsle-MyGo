@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark"
@@ -21,7 +20,6 @@ import (
 
 // Display-only limits: neither journal records nor cursor/stream state change.
 const readOnlyMessageByteLimit = 64 << 10
-const readOnlyHistoryByteLimit = 512 << 10
 
 // ReadOnlyHistoryScope prevents disclosure state crossing Hosts, child address
 // dimensions, or a new navigation/page. JSON avoids delimiter collisions.
@@ -234,16 +232,6 @@ func readOnlyMessageBytes(msg session.Message) int {
 		size += len(msg.Command.Name) + len(msg.Command.Args) + len(msg.Command.Text) + len(msg.Command.State)
 	}
 	return size
-}
-func clipReadOnlyText(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	end := limit
-	for end > 0 && !utf8.RuneStart(value[end]) {
-		end--
-	}
-	return value[:end]
 }
 
 // Preserve all Markdown destinations, including relative/attachment/file URLs,

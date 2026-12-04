@@ -215,7 +215,7 @@ func TestTrajectorySelectionSurvivesProductionFrame(t *testing.T) {
 						query, renameID, renameDraft := s.sessionSearch, s.renameSessionID, s.renameDraft
 						s.mu.Unlock()
 						ui.Column(c).Fill().Children(func() {
-							s.withMainNavigation(c, true, frame.Model{
+							s.withMainNavigation(c, true, &frame.Model{
 								Store: store, Sizes: &layout, ThemeID: theme.IDDeepseekLight,
 								SessionSearch: &query, RenameSessionID: &renameID, RenameDraft: &renameDraft,
 							}, func() {

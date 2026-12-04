@@ -75,8 +75,8 @@ func TestDeepSeekAPIsToggleWritesImmediately(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLocale(previous) })
 	a := deepSeekAPIsFixture()
 	type staged struct {
-		field, value string
-		b            bool
+		field string
+		b     bool
 	}
 	var toggles []staged
 	a.OnToggle = func(field string, value bool) { toggles = append(toggles, staged{field: field, b: value}) }

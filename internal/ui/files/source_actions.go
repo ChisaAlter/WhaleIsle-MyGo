@@ -250,18 +250,6 @@ func sourceRangesFor(m Model, path, text string, style markdown.Style) []ui.Text
 	return cachedSourceRanges(key, text, style)
 }
 
-// The syntax highlighter normalizes trailing newlines. Only use its colors
-// when all other source bytes still match, and clamp spans to the source.
-func sourceRanges(path, text string, style markdown.Style) []ui.TextRange {
-	key := sourceRangeCacheKey{
-		path:         path,
-		draftVersion: fnv64aString(text),
-		dark:         int(style.FG.R)+int(style.FG.G)+int(style.FG.B) > 384,
-		fontSize:     style.FontSize,
-	}
-	return cachedSourceRanges(key, text, style)
-}
-
 func cachedSourceRanges(key sourceRangeCacheKey, text string, style markdown.Style) []ui.TextRange {
 	sourceRangeMu.Lock()
 	if entry, ok := sourceRangeMap[key]; ok && len(entry.text) == len(text) && entry.text == text {

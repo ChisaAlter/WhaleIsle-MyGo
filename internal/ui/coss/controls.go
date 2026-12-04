@@ -239,11 +239,10 @@ type ToggleOptions struct {
 	Key      any
 	// joined is set by ToggleGroup's outline variant: which outer corners
 	// stay round, and whether the left border is dropped.
-	joined     bool
-	first      bool
-	last       bool
-	vertical   bool
-	groupColor bool
+	joined   bool
+	first    bool
+	last     bool
+	vertical bool
 }
 
 func (s ToggleSize) metrics() (h, padX float32) {

@@ -277,7 +277,7 @@ func (s *Service) ProactiveModel() assistantui.ProactiveModel {
 	spec := proactive.RunSpec{HostHome: dshHome}
 	if sessions != nil {
 		spec.Cwd = sessions.WorkspaceCwd()
-		for _, row := range sessions.Snapshot().Workspaces {
+		for _, row := range sessions.Published().Value.Workspaces {
 			if row.Path == spec.Cwd {
 				spec.WorkspaceID = row.WorkspaceID
 				break

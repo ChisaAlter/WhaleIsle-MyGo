@@ -204,10 +204,6 @@ func selectedPreset(presets []Preset, chosen string) string {
 	return ""
 }
 
-func localized(raw json.RawMessage, locale string) string {
-	return parseLocalized(raw).resolve(locale)
-}
-
 func rowMatchesQuery(query string, r Row, title, desc string) bool {
 	if query == "" {
 		return true

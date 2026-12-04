@@ -76,24 +76,6 @@ var surfacesLocaleCatalog = map[string]frameLocaleEntry{
 	"unsaved.close":             {zh: "关闭", en: "Close"},
 }
 
-// dsh-client-ui-titlebar/lib/types/client/locales.js
-var titlebarLocaleCatalog = map[string]frameLocaleEntry{
-	"terminal.toggle":                     {zh: "切换终端抽屉", en: "Toggle terminal drawer"},
-	"terminal.unavailable":                {zh: "终端抽屉不可用", en: "Terminal drawer is unavailable"},
-	"surfaces.toggle":                     {zh: "切换右侧栏", en: "Toggle right panel"},
-	"shortcut.terminal":                   {zh: "Ctrl+`", en: "Ctrl+`"},
-	"shortcut.surfaces":                   {zh: "Ctrl+\\", en: "Ctrl+\\"},
-	"settings.terminalToggle.title":       {zh: "终端抽屉开关", en: "Terminal drawer toggle"},
-	"settings.terminalToggle.description": {zh: "在标题栏显示终端抽屉按钮。关闭后仍可使用 Ctrl+` 切换。", en: "Show the terminal drawer button in the titlebar. Turning this off still leaves Ctrl+` available."},
-	"settings.surfacesToggle.title":       {zh: "右侧栏按钮", en: "Right Sidebar button"},
-	"settings.surfacesToggle.description": {zh: "在标题栏显示右侧栏按钮。关闭后仍可使用 Ctrl+\\ 开合同一条右栏。", en: "Show the right Sidebar button in the titlebar. Turning this off still leaves Ctrl+\\ for the same Sidebar."},
-}
-
-// dsh-client-ui-layout/lib/types/client/shortcut-locales.js
-var layoutShortcutLocaleCatalog = map[string]frameLocaleEntry{
-	"toggle": {zh: "展开／收起左侧栏", en: "Toggle left sidebar"},
-}
-
 func frameLookupText(catalog map[string]frameLocaleEntry, key string) string {
 	entry, ok := catalog[key]
 	if !ok {
@@ -108,22 +90,4 @@ func sidebarRightText(key string) string {
 
 func surfacesText(key string) string {
 	return frameLookupText(surfacesLocaleCatalog, key)
-}
-
-func titlebarText(key string) string {
-	return frameLookupText(titlebarLocaleCatalog, key)
-}
-
-func layoutShortcutText(key string) string {
-	return frameLookupText(layoutShortcutLocaleCatalog, key)
-}
-
-func (w *WorkspacePanes) splitDisabledReason(leaf *WorkspacePane) string {
-	if w == nil || leaf == nil || leaf.Float != nil {
-		return sidebarRightText("command.float")
-	}
-	if !w.canSplit(leaf) {
-		return sidebarRightText("dock.splitPaneDisabled")
-	}
-	return ""
 }

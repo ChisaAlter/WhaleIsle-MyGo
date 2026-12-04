@@ -151,9 +151,6 @@ func channelHealthDetails(c *ui.Context, b imonboard.Bot, fg, muted, accent ui.C
 		ui.Text(c, i18n.T(i18n.KeyMiscImOccurred)+occurred).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 	}
 }
-func renderPairingQR(c *ui.Context, source string) {
-	renderPairingQRSize(c, source, 260)
-}
 
 func renderPairingQRSize(c *ui.Context, source string, size float32) {
 	header, body, ok := strings.Cut(source, ",")

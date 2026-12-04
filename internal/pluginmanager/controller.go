@@ -43,7 +43,6 @@ type Controller struct {
 type action struct {
 	kind, target, spec, runtime string
 	enabled                     bool
-	urls                        []string
 	options                     InstallOptions
 	owner, revision             uint64
 	capabilityKind              CapabilityKind

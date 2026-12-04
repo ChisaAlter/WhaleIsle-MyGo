@@ -109,8 +109,6 @@ func (s *Store) applyWorkspaceFollowFrame(raw json.RawMessage) {
 	}
 }
 func (s *Store) applyWorkspaceBaseline(raw json.RawMessage) { s.applyWorkspaceFollowFrame(raw) }
-func (s *Store) applyWorkspacePinned(raw json.RawMessage)   { s.applyWorkspaceFollowFrame(raw) }
-func (s *Store) applyWorkspaceArchived(raw json.RawMessage) { s.applyWorkspaceFollowFrame(raw) }
 func (s *Store) applyWorkspaceFrameLocked(raw json.RawMessage) bool {
 	var frame struct {
 		Type  string `json:"type"`

@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"errors"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -913,8 +914,20 @@ func (s *Surface) SetTextInput(t platform.TextInputState) {
 }
 
 func (s *Surface) UpdateAccessibility(tree *platform.AccessTree) {
+	var stored *platform.AccessTree
+	if tree != nil {
+		cp := *tree
+		cp.Nodes = slices.Clone(tree.Nodes)
+		cp.Announcements = slices.Clone(tree.Announcements)
+		if tree.Delta != nil {
+			d := *tree.Delta
+			d.Changed = slices.Clone(tree.Delta.Changed)
+			cp.Delta = &d
+		}
+		stored = &cp
+	}
 	s.mu.Lock()
-	s.access = tree
+	s.access = stored
 	s.accessN++
 	s.mu.Unlock()
 }

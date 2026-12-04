@@ -685,28 +685,30 @@ func (s *Supervisor) run(gen int) {
 		return
 	}
 	startuptrace.Mark("host.port_selected", strconv.Itoa(port))
-	launch, err = readLaunchPatches(launchCtx, launch, readPatches)
-	if err != nil {
-		s.set(gen, Status{State: Failed, Err: err})
-		return
-	}
 	var plan Plan
 	var patches []string
 	acpMounted := false
-	endPlan := startuptrace.Begin("host.plan")
 	if launch.DshBin != "" {
+		launch, err = readLaunchPatches(launchCtx, launch, readPatches)
+		if err != nil {
+			s.set(gen, Status{State: Failed, Err: err})
+			return
+		}
+		endPlan := startuptrace.Begin("host.plan")
 		// Configured / test launchers skip desktop overlay preparation.
 		plan, err = Resolve(launch, port)
 		acpMounted = hasACPOverlay(launch.PatchFiles)
+		endPlan()
 	} else {
+		endPlan := startuptrace.Begin("host.plan")
 		s.mu.Lock()
 		prep := s.opts.Prepare
 		s.mu.Unlock()
 		var start StartPlan
-		start, err = PlanStart(launch, prep, port)
+		start, err = planStartWithLaunchPatches(launchCtx, launch, prep, port, readPatches)
 		plan, patches, acpMounted = start.Plan, start.PatchFiles, start.ACPMounted
+		endPlan()
 	}
-	endPlan()
 	if err != nil {
 		s.set(gen, Status{State: Failed, Err: err})
 		return

@@ -50,6 +50,32 @@ var onReadyNodeProbe func()
 
 func New(opts Options) *Bridge { return &Bridge{opts: opts} }
 
+var (
+	bundledSources = func() map[string]string {
+		sources := map[string]string{}
+		_ = fs.WalkDir(bundled, "source", func(name string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(name, ".js") {
+				return err
+			}
+			if raw, e := bundled.ReadFile(name); e == nil {
+				sources[strings.TrimPrefix(name, "source/")] = string(raw)
+			}
+			return nil
+		})
+		return sources
+	}()
+	bundledRunnerScript = func() string {
+		raw, _ := bundled.ReadFile("runner.js")
+		return string(raw)
+	}()
+)
+
+func (b *Bridge) recordReady(st os.FileInfo) {
+	b.readyMu.Lock()
+	b.readyNode, b.readySize, b.readyMod, b.readyOK = b.opts.NodeBin, st.Size(), st.ModTime().UnixNano(), true
+	b.readyMu.Unlock()
+}
+
 // Ready probes only module loading; it never starts Host or runs Git.
 // A verified ready check for the exact Node binary (path, size, modtime) is
 // memoized so repeated launcher/settings checks avoid redundant Node spawns.
@@ -76,9 +102,7 @@ func (b *Bridge) Ready(ctx context.Context) bool {
 	result := b.call(ctx, map[string]any{"action": "ready"})
 	ok := result["ok"] == true && result["available"] == true
 	if ok {
-		b.readyMu.Lock()
-		b.readyNode, b.readySize, b.readyMod, b.readyOK = b.opts.NodeBin, st.Size(), st.ModTime().UnixNano(), true
-		b.readyMu.Unlock()
+		b.recordReady(st)
 	}
 	return ok
 }
@@ -96,13 +120,22 @@ type OverlayPreparation struct {
 func (b *Bridge) PrepareOverlayDetailed(ctx context.Context, sourceDir, profileDir, harnessRoot string) (OverlayPreparation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	result := b.call(ctx, map[string]any{"action": "overlay", "sourceDir": sourceDir, "profileDir": profileDir, "harnessRoot": harnessRoot})
+	result := b.call(ctx, map[string]any{
+		"action":      "overlay",
+		"verifyReady": true,
+		"sourceDir":   sourceDir,
+		"profileDir":  profileDir,
+		"harnessRoot": harnessRoot,
+	})
 	if result["ok"] != true {
 		return OverlayPreparation{}, errors.New("Project overlay unavailable")
 	}
 	overlay, _ := result["overlayFile"].(string)
 	if overlay == "" {
 		return OverlayPreparation{}, errors.New("Project overlay unavailable")
+	}
+	if st, err := os.Stat(b.opts.NodeBin); err == nil && st.Mode().IsRegular() {
+		b.recordReady(st)
 	}
 	preparation := OverlayPreparation{Path: overlay, DirectoryUpdateReason: "missing-directory-update-result"}
 	if directoryUpdate, ok := result["directoryUpdate"].(map[string]any); ok {
@@ -290,32 +323,17 @@ func (b *Bridge) call(parent context.Context, envelope map[string]any) map[strin
 	if b.opts.NodeBin == "" || b.opts.Home == "" {
 		return failure("Project desktop bridge unavailable")
 	}
-	sources := map[string]string{}
-	err := fs.WalkDir(bundled, "source", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && strings.HasSuffix(name, ".js") {
-			raw, e := bundled.ReadFile(name)
-			if e != nil {
-				return e
-			}
-			sources[strings.TrimPrefix(name, "source/")] = string(raw)
-		}
-		return nil
-	})
-	if err != nil {
+	if len(bundledSources) == 0 || bundledRunnerScript == "" {
 		return failure("Project desktop sources unavailable")
 	}
-	envelope["sources"], envelope["home"], envelope["workspace"] = sources, b.opts.Home, b.opts.Workspace
+	envelope["sources"], envelope["home"], envelope["workspace"] = bundledSources, b.opts.Home, b.opts.Workspace
 	input, err := json.Marshal(envelope)
 	if err != nil {
 		return failure("invalid Project request")
 	}
-	script, _ := bundled.ReadFile("runner.js")
 	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 	defer cancel()
-	cmd := processutil.CommandContext(ctx, b.opts.NodeBin, "-e", string(script))
+	cmd := processutil.CommandContext(ctx, b.opts.NodeBin, "-e", bundledRunnerScript)
 	processutil.BackgroundTree(cmd)
 	cmd.Stdin = bytes.NewReader(input)
 	// Prevent ambient Node injection and inherited control-plane credentials.

@@ -685,25 +685,6 @@ func TestInputPasswordToggles(t *testing.T) {
 	}
 }
 
-// inkSpan is the first and last columns of `name`'s box with dark pixels in them.
-func inkSpan(tt *Tester, name string) (first, last int, box Rect) {
-	img := tt.Image()
-	box, _ = tt.Find(name)
-	first, last = -1, -1
-	for x := int(box.X); x < int(box.X+box.W); x++ {
-		for y := int(box.Y); y < int(box.Y+box.H); y++ {
-			if px := img.RGBAAt(x, y); px.R < 160 && px.G < 160 && px.B < 160 {
-				if first < 0 {
-					first = x
-				}
-				last = x
-				break
-			}
-		}
-	}
-	return first, last, box
-}
-
 // A single-line input's placeholder stays on its line, cut off at the box, where a wrapped one
 // would stop at the last word that fits; a text area's wraps.
 func TestInputPlaceholderStaysOnItsLine(t *testing.T) {

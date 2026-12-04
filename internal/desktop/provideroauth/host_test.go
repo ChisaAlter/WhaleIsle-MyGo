@@ -11,11 +11,10 @@ import (
 )
 
 type recordingCaller struct {
-	calls   []string
-	args    []map[string]any
-	values  map[string]any
-	err     error
-	errOnce bool
+	calls  []string
+	args   []map[string]any
+	values map[string]any
+	err    error
 }
 
 func (c *recordingCaller) Call(ctx context.Context, method string, args, out any) error {

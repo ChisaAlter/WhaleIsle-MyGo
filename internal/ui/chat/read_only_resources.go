@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"encoding/json"
 	"net/url"
 	"path/filepath"
 	"sort"
@@ -50,59 +49,6 @@ func readOnlyResourceLink(c *ui.Context, ref string, opts ReadOnlyResourceOption
 	}
 	if stdButton(c, st.Colors, label, buttonGhost, read.Busy).Clicked() {
 		opts.OnRead(ref, false)
-	}
-}
-func readOnlyToolResources(c *ui.Context, msg session.Message, opts ReadOnlyResourceOptions, st ToolCardStyle) {
-	seen := map[string]bool{}
-	emit := func(ref string) {
-		if ref != "" && !seen[ref] {
-			seen[ref] = true
-			readOnlyResourceLink(c, ref, opts, st)
-		}
-	}
-	var visit func(any)
-	visit = func(value any) {
-		switch v := value.(type) {
-		case map[string]any:
-			if id, ok := v["attachmentId"].(string); ok {
-				emit("attachment:" + id)
-			}
-			for k, x := range v {
-				if k == "text" || k == "url" {
-					if str, ok := x.(string); ok {
-						for _, r := range readOnlyReferences(str) {
-							emit(r)
-						}
-						if k == "url" {
-							emit(str)
-						}
-					}
-				}
-				visit(x)
-			}
-		case []any:
-			for _, x := range v {
-				visit(x)
-			}
-		}
-	}
-	parse := func(raw json.RawMessage) {
-		var value any
-		if json.Unmarshal(raw, &value) == nil {
-			visit(value)
-		}
-	}
-	parse(msg.Raw)
-	if msg.Tool != nil {
-		stack := []*session.ToolCallView{msg.Tool}
-		for len(stack) > 0 {
-			call := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			for _, e := range call.Events {
-				parse(e.Raw)
-			}
-			stack = append(stack, call.Children...)
-		}
 	}
 }
 

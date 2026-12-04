@@ -254,28 +254,6 @@ func (p *Companion) setMotionPosition(position motionPoint) {
 	p.publishLayout()
 }
 
-func (p *Companion) motionMoved(now time.Time) {
-	m := &p.motion
-	position := p.petPosition()
-	contact := now.Before(m.contactUntil) || m.manualPending
-	if !m.moves.manual(position, contact) {
-		return
-	}
-	// Native app-region dragging may consume page pointer events. Once a real
-	// contacted move begins, each native move renews the interaction lease.
-	p.touchRest(now)
-	m.lastContact = now
-	m.contactUntil = now.Add(2 * time.Second)
-	m.glide = nil
-	m.nextAt = now.Add(wanderInterval(p.Store.DesktopPet().Behavior.Activity, rand.Float64()))
-	bounds := p.petBounds()
-	if area, ok := motionWorkArea(bounds); ok {
-		m.manualPosition = clampMotionPoint(position, float64(bounds.Width), float64(bounds.Height), area)
-		m.manualPending = true
-		m.manualSaveAt = now.Add(600 * time.Millisecond)
-	}
-}
-
 const motionAnchorSaveDebounce = 150 * time.Millisecond
 
 // motionAnchorSaver coalesces drag-drop anchor updates and persists them on a

@@ -497,8 +497,6 @@ func (g *genui) tabs(o *lang.Object, path string) {
 	})
 }
 
-type openSet map[int]bool
-
 func (g *genui) accordion(o *lang.Object, path string) {
 	r := g.r
 	items := garr(o, "items")

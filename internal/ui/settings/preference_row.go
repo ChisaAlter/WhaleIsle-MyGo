@@ -101,11 +101,6 @@ func settingsFieldBlock(c *ui.Context, key, title, hint string, fg, muted ui.Col
 	return block
 }
 
-// settingsGroupTitle starts a group of rows inside one page.
-func settingsGroupTitle(c *ui.Context, title string, fg ui.Color) {
-	kHeading(c, title).Padding(design.Sp(6), 0, design.Sp(1), 0)
-}
-
 // settingsStatusLine is the small inline feedback line a settings page shows
 // next to its save action.
 func settingsStatusLine(c *ui.Context, text string, color ui.Color) {

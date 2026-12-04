@@ -91,10 +91,3 @@ func CompactionView(c *ui.Context, msg session.Message, fg, muted, field ui.Colo
 		}
 	})
 }
-
-func compactionCaptionColor(_ bool, fallback ui.Color) ui.Color {
-	if fallback.A != 0 {
-		return fallback
-	}
-	return design.Base(design.Light).MutedForeground
-}

@@ -224,11 +224,6 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 	w.trackTask(asyncTask)
 }
 
-// A preparation captures this value before any worker begins; no widget state
-// or mutable selection is accessed by the worker.
-func safelyAcknowledgesLarge(p git.SelectedCommitPlan, ack bool) bool {
-	return len(p.LargeFiles) == 0 || ack
-}
 func paintCommitPreparation(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
 	finishCommitPreparation(m)

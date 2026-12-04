@@ -6,7 +6,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/internal/scene"
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/transfer"
 )
@@ -559,8 +558,6 @@ type state struct {
 	valueBinding any
 	locals       map[any]any
 	anims        map[any]*anim
-	shortcuts    []shortcut
-	delivered    []shortcut
 
 	// input, caret and takesText are those of the last frame's element
 	// (HandleInput, TextCaret).
@@ -627,6 +624,3 @@ func (rt *engine) lookState(id uint64) (s *state, built bool) {
 
 // textSystem is the shared text system.
 func textSystem() *text.System { return text.Shared() }
-
-// sceneColor converts a color for the scene.
-func sceneColor(c Color) scene.Color { return c.scene() }

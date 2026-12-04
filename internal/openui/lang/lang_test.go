@@ -601,6 +601,55 @@ m = Mutation("make", {s: $s})`
 	}
 }
 
+func TestQueryUpdateIsolatesEachScopeAfterBudgetPanic(t *testing.T) {
+	lib := loadFixtureLibrary(t)
+	t.Run("scope", func(t *testing.T) {
+		in := NewInstance(lib, Options{Limits: Limits{MaxListItems: 2}})
+		prog := `root = Stack([Metric("a", @Count(q1)), Metric("b", @Count(q2))])
+q1 = Query("t1", @Each([1, 2], "x", @Each([1, 2, 3], "y", x)))
+q2 = Query("t2", {seen: x})`
+		in.Update(Update{Program: prog})
+		var q2Args Value
+		var found bool
+		for _, req := range in.PendingFetches() {
+			if req.Tool == "t2" {
+				q2Args = req.Args
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing t2 pending fetch")
+		}
+		if got := string(EncodeJSON(q2Args)); got != `{"seen":null}` {
+			t.Fatalf("leaked Each scope across Query after budget panic: q2.Args = %s", got)
+		}
+	})
+	t.Run("depth", func(t *testing.T) {
+		in := NewInstance(lib, Options{Limits: Limits{MaxListItems: 2, MaxDepth: 6}})
+		prog := `root = Text("ok")
+q1 = Query("t1", @Each([1, 2], "x", @Each([1, 2, 3], "y", x)))
+q2 = Query("t2", @Each([1, 2], "x", @Each([1, 2, 3], "y", x)))
+q3 = Query("t3", @Each([1, 2], "x", @Each([1, 2, 3], "y", x)))
+m1 = Mutation("do")`
+		in.Update(Update{Program: prog})
+		m := in.queries.mutations["m1"]
+		if m == nil || m.tool != "do" {
+			t.Fatalf("leaked budget depth into Mutation after Query panics: m1=%+v", m)
+		}
+	})
+	t.Run("mutation_scope", func(t *testing.T) {
+		in := NewInstance(lib, Options{Limits: Limits{MaxListItems: 2}})
+		prog := `root = Text("ok")
+m1 = Mutation(@Each(["a", "b"], "x", @Each([1, 2, 3], "y", x)))
+m2 = Mutation(x)`
+		in.Update(Update{Program: prog})
+		m := in.queries.mutations["m2"]
+		if m == nil || m.tool != "" {
+			t.Fatalf("leaked Each scope across Mutation after budget panic: m2=%+v", m)
+		}
+	})
+}
+
 // FuzzParse checks that arbitrary input never panics and that streaming in
 // two chunks equals a batch parse.
 func FuzzParse(f *testing.F) {

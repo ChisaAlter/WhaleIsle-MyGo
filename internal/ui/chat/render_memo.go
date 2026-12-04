@@ -1129,16 +1129,25 @@ func projectedLatestEditable(snap session.ViewState) (seq float64, textOnly bool
 // message on every render pass.
 func projectChatMessageSources(snap session.ViewState) []session.Message {
 	cp := chatProjectionOf(snap)
-	total := 0
-	cacheable := true
-	for i := range snap.Messages {
-		total += len(snap.Messages[i].Raw) + len(snap.Messages[i].Body)
-		cacheable = cacheable && plainProjectionMessage(snap.Messages[i])
+	n := len(snap.Messages)
+	runCount := len(snap.WorkflowRuns)
+	cp.mu.Lock()
+	if cp.ready && cp.key.count == n && cp.key.runs == runCount && cp.key.selected == snap.SelectedID && cp.key.total <= chatSourceByteLimit && sameMessageSources(cp.source, snap.Messages) && sameWorkflowSources(cp.runs, snap.WorkflowRuns) {
+		out := cp.project
+		cp.mu.Unlock()
+		return out
 	}
-	// Complex presentation metadata has its own mutable lifecycle. Until it has
-	// an explicit owned identity, rebuild rather than reuse a stale projection.
-	if !cacheable {
-		return buildChatMessages(snap)
+	cp.mu.Unlock()
+
+	total := 0
+	for i := range snap.Messages {
+		msg := &snap.Messages[i]
+		total += len(msg.Raw) + len(msg.Body)
+		if !plainProjectionMessage(msg) {
+			// Complex presentation metadata has its own mutable lifecycle. Until it has
+			// an explicit owned identity, rebuild rather than reuse a stale projection.
+			return buildChatMessages(snap)
+		}
 	}
 	// The source copy below keeps every record's bytes a second time. Past the
 	// limit, rebuild per call instead of pinning that much memory; the coordinate
@@ -1151,14 +1160,7 @@ func projectChatMessageSources(snap session.ViewState) []session.Message {
 		}
 		return out
 	}
-	key := chatProjectionKey{count: len(snap.Messages), total: total, runs: len(snap.WorkflowRuns), selected: snap.SelectedID}
-	cp.mu.Lock()
-	if cp.ready && cp.key == key && sameMessageSources(cp.source, snap.Messages) && sameWorkflowSources(cp.runs, snap.WorkflowRuns) {
-		out := cp.project
-		cp.mu.Unlock()
-		return out
-	}
-	cp.mu.Unlock()
+	key := chatProjectionKey{count: n, total: total, runs: runCount, selected: snap.SelectedID}
 	out := buildChatMessages(snap)
 	// Existing delivery rows pass through the builders unchanged. Own their
 	// nested data so later caller edits cannot change an already returned view.
@@ -1166,8 +1168,9 @@ func projectChatMessageSources(snap session.ViewState) []session.Message {
 		out[i].TurnDelivery = ownProjectionDelivery(out[i].TurnDelivery)
 		out[i].Files = ownProjectionFiles(out[i].Files)
 	}
-	source := make([]chatMessageSource, len(snap.Messages))
-	for i, msg := range snap.Messages {
+	source := make([]chatMessageSource, n)
+	for i := range snap.Messages {
+		msg := snap.Messages[i]
 		source[i] = chatMessageSource{message: plainProjectionValue(msg), raw: string(msg.Raw), content: string(msg.ContentBlock), timing: ownProjectionTiming(msg.TrajectoryTime), delivery: ownProjectionDelivery(msg.TurnDelivery), files: ownProjectionFiles(msg.Files)}
 	}
 	runs := ownWorkflowSources(snap.WorkflowRuns)
@@ -1190,7 +1193,7 @@ type chatMessageSource struct {
 	files    []string
 }
 
-func plainProjectionMessage(msg session.Message) bool {
+func plainProjectionMessage(msg *session.Message) bool {
 	return msg.AutomaticCompaction == nil && msg.Retry == nil && msg.Workflow == nil && msg.Submission == nil && msg.Tool == nil && msg.Command == nil && msg.ConversationTurn == nil && msg.ConversationStep == nil && msg.Web == nil
 }
 
@@ -1203,14 +1206,29 @@ func plainProjectionValue(msg session.Message) session.Message {
 	return msg
 }
 
+func sameSingleMessageSource(previous *chatMessageSource, msg *session.Message) bool {
+	if !plainProjectionMessage(msg) {
+		return false
+	}
+	a := &previous.message
+	if a.ContextWaking != msg.ContextWaking || a.ID != msg.ID || a.SourceMessageID != msg.SourceMessageID || a.ImageRef != msg.ImageRef || a.Kind != msg.Kind || a.Role != msg.Role || a.Seq != msg.Seq || a.EventType != msg.EventType || a.TurnSeq != msg.TurnSeq || a.TurnOpening != msg.TurnOpening || a.Streaming != msg.Streaming || a.Model != msg.Model || a.Args != msg.Args || a.EventTime != msg.EventTime || a.Body != msg.Body || len(previous.raw) != len(msg.Raw) || len(previous.content) != len(msg.ContentBlock) {
+		return false
+	}
+	if len(msg.Raw) > 0 && !bytes.Equal([]byte(previous.raw), msg.Raw) {
+		return false
+	}
+	if len(msg.ContentBlock) > 0 && !bytes.Equal([]byte(previous.content), msg.ContentBlock) {
+		return false
+	}
+	return sameProjectionTiming(previous.timing, msg.TrajectoryTime) && sameProjectionDelivery(previous.delivery, msg.TurnDelivery) && sameProjectionFiles(previous.files, msg.Files)
+}
+
 func sameMessageSources(source []chatMessageSource, messages []session.Message) bool {
 	if len(source) != len(messages) {
 		return false
 	}
-	for i, msg := range messages {
-		previous := source[i]
-		a, b := previous.message, msg
-		if a.ContextWaking != b.ContextWaking || a.ID != b.ID || a.SourceMessageID != b.SourceMessageID || a.ImageRef != b.ImageRef || a.Kind != b.Kind || a.Role != b.Role || a.Body != b.Body || a.Seq != b.Seq || a.EventType != b.EventType || a.TurnSeq != b.TurnSeq || a.TurnOpening != b.TurnOpening || a.Streaming != b.Streaming || a.Model != b.Model || a.Args != b.Args || a.EventTime != b.EventTime || !bytes.Equal([]byte(previous.raw), msg.Raw) || !bytes.Equal([]byte(previous.content), msg.ContentBlock) || !sameProjectionTiming(previous.timing, msg.TrajectoryTime) || !sameProjectionDelivery(previous.delivery, msg.TurnDelivery) || !sameProjectionFiles(previous.files, msg.Files) {
+	for i := range messages {
+		if !sameSingleMessageSource(&source[i], &messages[i]) {
 			return false
 		}
 	}

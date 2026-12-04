@@ -530,3 +530,88 @@ func lenientTester(view func(c *context), width, height int) *Tester {
 	t.settle()
 	return t
 }
+
+func TestExitSnapshotRefreshesWhenMemoChildHasPaintClosure(t *testing.T) {
+	show := true
+	fill := RGB(220, 0, 0)
+	tt, now := clockTester(func(c *context) {
+		coreColumn(c).Size(100, 100).Children(func() {
+			if show {
+				coreBox(c).Key("card").Size(60, 40).Memo(1).Transition(ElementTransition{
+					ExitDuration: 100 * time.Millisecond,
+					Exit:         &Motion{Opacity: 0.5},
+				}).Children(func() {
+					coreBox(c).Size(60, 40).Draw(func(p *Painter, r Rect) {
+						p.Fill(r, fill, 0)
+					})
+				})
+			}
+		})
+	}, 100, 100)
+	var cardID uint64
+	for id, tr := range tt.rt.trans {
+		if tr.t.Exit != nil {
+			cardID = id
+		}
+	}
+	if cardID == 0 || tt.rt.trans[cardID].snapMemoID != 0 {
+		t.Fatalf("paint closure child cached memo snap ID: %+v", tt.rt.trans[cardID])
+	}
+	fill = RGB(0, 200, 0)
+	tt.Frame()
+	show = false
+	tt.Frame()
+	*now = now.Add(50 * time.Millisecond)
+	tt.Frame()
+	px := tt.Image().RGBAAt(20, 20)
+	if px.G <= px.R {
+		t.Fatalf("exiting ghost inside Memo painted stale color instead of refreshed Draw closure: %+v", px)
+	}
+}
+
+func TestExitGhostInsideKeptOuterMemoPlacesAndAnimates(t *testing.T) {
+	items := []string{"stay", "gone"}
+	ver := uint64(1)
+	builds := 0
+	tt, now := clockTester(func(c *context) {
+		coreColumn(c).Memo(ver).Children(func() {
+			builds++
+			coreColumn(c).Key("inner").Children(func() {
+				for _, s := range items {
+					coreText(c, s).Key(s).Size(80, 24).Transition(ElementTransition{
+						ExitDuration: 100 * time.Millisecond,
+						Exit:         &Motion{Opacity: 0, Collapse: true},
+					})
+				}
+			})
+		})
+	}, 200, 120)
+	if builds != 1 {
+		t.Fatalf("initial builds=%d", builds)
+	}
+	items = []string{"stay"}
+	ver = 2
+	tt.Frame()
+	inner := tt.rt.c.root.first.first
+	if inner.nchild != 2 || !inner.ghosts {
+		t.Fatalf("expected live+ghost under inner, got nchild=%d ghosts=%v", inner.nchild, inner.ghosts)
+	}
+	*now = now.Add(50 * time.Millisecond)
+	tt.Frame()
+	inner = tt.rt.c.root.first.first
+	if inner.nchild != 2 || inner.last.leaving == 0 || inner.last.y != 24 || inner.last.h >= 24 || inner.last.h <= 0 {
+		t.Fatalf("kept outer Memo failed to place/animate inner ghost: nchild=%d last=(leaving=%d y=%v h=%v)", inner.nchild, inner.last.leaving, inner.last.y, inner.last.h)
+	}
+	*now = now.Add(60 * time.Millisecond)
+	tt.Frame()
+	inner = tt.rt.c.root.first.first
+	if inner.nchild != 1 || inner.ghosts {
+		t.Fatalf("finished exit ghost left behind: nchild=%d ghosts=%v", inner.nchild, inner.ghosts)
+	}
+	beforeSteady := builds
+	tt.Frame()
+	tt.Frame()
+	if builds != beforeSteady {
+		t.Fatalf("outer Memo did not return to steady reuse after exit finished: %d -> %d", beforeSteady, builds)
+	}
+}

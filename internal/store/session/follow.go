@@ -404,17 +404,6 @@ func (s *Store) applyFollowFrame(raw json.RawMessage) {
 	}
 }
 
-// fireFollowFrame publishes the revision a followed frame produced. An
-// assistant-stream frame only moves the streaming message state; anything it
-// does beyond that invalidates the full view itself while it holds the lock.
-func (s *Store) fireFollowFrame(parsed parsedFollowFrame) {
-	if parsed.kindOK && parsed.kind == "assistant-stream" {
-		s.fireStream()
-		return
-	}
-	s.fire()
-}
-
 func (s *Store) applyFollowFrameLocked(raw json.RawMessage) bool {
 	return s.applyFollowFrameParsedLocked(parseFollowFrame(raw))
 }

@@ -138,17 +138,21 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 				}
 				if len(visibleRows) > 0 {
 					grid := ui.Grid(c.Key("preset-grid/" + title)).FillWidth().MinWidth(0).Gap(design.Sp(3))
-					width := grid.Bounds().W
-					grid.Draw(func(_ *ui.Painter, bounds ui.Rect) {
-						if bounds.W != width {
-							c.Invalidate()
-						}
-					})
+					width := settingsContentWidth(c, grid, 0)
 					// Two cards per row at the reference width, one on narrow panes.
 					columns := 2
 					if width < 548 {
 						columns = 1
 					}
+					grid.Draw(func(_ *ui.Painter, bounds ui.Rect) {
+						nextCols := 2
+						if bounds.W < 548 {
+							nextCols = 1
+						}
+						if nextCols != columns {
+							c.Invalidate()
+						}
+					})
 					cardWidth := (width - float32(columns-1)*12) / float32(columns)
 					grid.Columns(columns)
 					if columns > 1 {
@@ -257,10 +261,6 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 		}
 	})
 }
-
-// presetBookIcon is the handbook glyph at the right edge of a preset card's
-// action row; it opens the same guide view as the text actions.
-var presetBookIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 4.1C6.9 3.3 5.4 3 2.8 3v8.6c2.6 0 4.1.3 5.2 1.1 1.1-.8 2.6-1.1 5.2-1.1V3c-2.6 0-4.1.3-5.2 1.1z" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><path d="M8 4.1v8.6" stroke="currentColor" stroke-width="1"/></svg>`))
 
 // presetDocIcon is the outlined document glyph of the 0.3.13 "view
 // configuration" button (a 12 x 13.3 outline inside the 16 DIP box).

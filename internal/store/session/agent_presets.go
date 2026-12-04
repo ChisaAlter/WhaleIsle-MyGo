@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"whaleisle/internal/dsh/api"
-	"whaleisle/internal/dsh/events"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/storelocale"
 )
@@ -304,27 +302,6 @@ func (s *Store) selectAgentPresetIDForSession(ctx context.Context, targetID, pre
 		s.mu.Unlock()
 		s.fire()
 	}()
-}
-
-func (s *Store) applyAgentPresetSelectedEvent(raw json.RawMessage) bool {
-	var ev events.AgentPresetSelected
-	if err := json.Unmarshal(raw, &ev); err != nil || ev.Type != events.TypeAgentPresetSelected {
-		return false
-	}
-	id := ev.Data.AgentPreset
-	if id == "" {
-		return true
-	}
-	s.mu.Lock()
-	if lbl := labelForAgentPresetID(id, s.agentPresetOptions); lbl != "" {
-		s.selectedAgentPresetLabel = lbl
-		s.invalidateCommandsLocked()
-		s.invalidateSkillOptionsLocked()
-		go s.RefreshSkills(context.Background())
-	}
-	s.mu.Unlock()
-	s.fire()
-	return true
 }
 
 // AgentPresetLabelsForDeveloperTools projects the same roster without altering

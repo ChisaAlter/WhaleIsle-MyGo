@@ -385,8 +385,6 @@ func blockReusable(old *os.File, oldSize int64, b BlockEntry) bool {
 	return got == want
 }
 
-func hashFile(path string) (string, int64, error) { return hashFileBounded(path, 512<<20) }
-
 func hashFileBounded(path string, maxBytes int64) (string, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {

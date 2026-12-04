@@ -37,7 +37,6 @@ type demo struct {
 	volume   float64
 	choice   string
 	size     string
-	notes    string
 	selected int
 }
 

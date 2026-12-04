@@ -384,9 +384,32 @@ func (s *Store) trajectoryRequestsViewLocked() []TrajectoryRequest {
 	for i := range out {
 		r := &out[i]
 		if r.Purpose == "assistant" && r.Status == "running" && targetID == r.ID {
-			stream := make([]json.RawMessage, len(a.Stream))
-			for j := range a.Stream {
-				stream[j] = append(json.RawMessage(nil), a.Stream[j]...)
+			var stream []json.RawMessage
+			if a.Stream != nil {
+				stream = make([]json.RawMessage, len(a.Stream))
+				totalBytes := 0
+				for j := range a.Stream {
+					totalBytes += len(a.Stream[j])
+				}
+				var byteSlab []byte
+				if totalBytes > 0 {
+					byteSlab = make([]byte, totalBytes)
+				}
+				off := 0
+				for j := range a.Stream {
+					chunk := a.Stream[j]
+					if chunk == nil {
+						continue
+					}
+					if len(chunk) == 0 {
+						stream[j] = json.RawMessage{}
+						continue
+					}
+					dst := byteSlab[off : off+len(chunk) : off+len(chunk)]
+					copy(dst, chunk)
+					stream[j] = dst
+					off += len(chunk)
+				}
 			}
 			r.LiveAttempt = &TrajectoryLiveAttempt{AttemptID: a.AttemptID, StartedAfterSeq: a.StartedAfterSeq, NextIndex: a.NextIndex, Stream: stream, Usage: a.currentLiveUsage()}
 		}
@@ -447,15 +470,6 @@ func (a *assistantStreamAttempt) currentLiveUsage() map[string]float64 {
 		out[k] = v
 	}
 	return out
-}
-
-// Usage chunks are additive within this exact active attempt. Missing fields
-// remain absent; this is not a fabricated aggregate across previous retries.
-func trajectoryLiveUsage(stream []json.RawMessage) map[string]float64 {
-	var result map[string]float64
-	chunks, _ := expandAssistantStream(stream)
-	addTrajectoryLiveUsage(&result, chunks)
-	return result
 }
 
 func addTrajectoryLiveUsage(result *map[string]float64, chunks []assistantTimedChunk) {

@@ -11,11 +11,6 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
-// The question options are selectable cards, not bare checkboxes: a 20 DIP
-// index badge, the label and its description, and an accent border plus tint
-// once chosen (Original UserQuestionsPanel option rows).
-const questionOptionBadge = 20
-
 var questionOptionCheckIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
     <path d="m3.4 8.4 3 3 6.2-6.8"/>
   </svg>`))

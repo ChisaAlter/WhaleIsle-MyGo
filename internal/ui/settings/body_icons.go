@@ -43,18 +43,3 @@ func bodyIconAction(c *ui.Context, label, icon string, disabled bool) bool {
 	}).Tooltip(label)
 	return button.Clicked()
 }
-
-// bodyIconAction32 is bodyIconAction at the 32 DIP size the installed build uses
-// in page headers.
-func bodyIconAction32(c *ui.Context, label, icon string, disabled bool) bool {
-	button := coss.Button(c, "", coss.ButtonOptions{
-		Variant:  coss.ButtonGhost,
-		Size:     coss.ButtonIcon,
-		Label:    label,
-		Disabled: disabled,
-		Content: func() {
-			ui.Icon(c, bodyIcon(icon)).Size(design.IconSM, design.IconSM).Shrink(0).TextColor(tk(c).Foreground).PassThrough()
-		},
-	}).Tooltip(label)
-	return button.Clicked()
-}

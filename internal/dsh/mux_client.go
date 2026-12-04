@@ -150,6 +150,7 @@ func (q *frameQueue) len() int {
 
 type logicalStream struct {
 	inbox    *frameQueue
+	inboxBuf frameQueue
 	overflow chan struct{} // closed once when the read loop drops the stream
 }
 
@@ -284,7 +285,9 @@ func (m *Mux) Open(ctx context.Context, endpoint string, payload any) (*Stream, 
 		return nil, fmt.Errorf("%w: not connected", ErrCarrierLost)
 	}
 	id := newID()
-	ls := &logicalStream{inbox: newFrameQueue(), overflow: make(chan struct{})}
+	ls := &logicalStream{overflow: make(chan struct{})}
+	ls.inboxBuf.notify = make(chan struct{}, 1)
+	ls.inbox = &ls.inboxBuf
 	m.streams[id] = ls
 	conn := m.conn
 	done := m.done
@@ -603,17 +606,6 @@ func (m *Mux) removeStream(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.streams, id)
-}
-
-func (m *Mux) sendTo(ctx context.Context, frame ClientFrame) error {
-	m.mu.Lock()
-	conn := m.conn
-	closed := m.closed
-	m.mu.Unlock()
-	if closed || conn == nil {
-		return fmt.Errorf("dsh mux: not connected")
-	}
-	return m.send(ctx, conn, frame)
 }
 
 func (m *Mux) send(ctx context.Context, conn *websocket.Conn, frame ClientFrame) error {

@@ -60,7 +60,7 @@ func TestSettingsNavigationLoadsWithoutOpeningDocument(t *testing.T) {
 	sizes := frame.DefaultLayout()
 	search, renameID, renameDraft := "", "", ""
 	tt := ui.NewTester(func(c *ui.Context) {
-		s.withMainNavigation(c, true, frame.Model{
+		s.withMainNavigation(c, true, &frame.Model{
 			Store: sessions, Sizes: &sizes, ThemeID: theme.IDDeepseekLight,
 			SessionSearch: &search, RenameSessionID: &renameID, RenameDraft: &renameDraft,
 		}, func() { ui.Text(c, "Preserved conversation") })

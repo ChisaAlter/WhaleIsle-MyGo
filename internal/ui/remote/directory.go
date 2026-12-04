@@ -182,15 +182,6 @@ func directoryBreadcrumb(c *ui.Context, m Model, d remotestore.DirectorySnapshot
 	})
 }
 
-func splitRemotePath(path string) []string {
-	crumbs := remoteBreadcrumbs(path)
-	names := make([]string, len(crumbs))
-	for index, crumb := range crumbs {
-		names[index] = crumb.name
-	}
-	return names
-}
-
 // directoryRow is one entry: a kind icon, the name, and the single action that
 // applies to it.
 func directoryRow(c *ui.Context, m Model, entry remotestore.DirectoryEntry, disabled bool, muted ui.Color) {

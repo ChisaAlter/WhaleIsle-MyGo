@@ -1,6 +1,8 @@
 package providerdiscovery
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 
 	"whaleisle/internal/dsh/api"
@@ -83,6 +85,73 @@ func TestDiscoverCleansHostDisplayNames(t *testing.T) {
 	for id, name := range want {
 		if got[id] != name {
 			t.Fatalf("discovered name for %s = %q, want %q (all %#v)", id, got[id], name, got)
+		}
+	}
+}
+
+func BenchmarkLoadSchemaReuse(b *testing.B) {
+	schemaJSON, err := json.Marshal(map[string]any{
+		"uid": 1,
+		"refs": map[string]any{
+			"1": map[string]any{"type": "object", "dict": map[string]any{"providers": 2}},
+			"2": map[string]any{"type": "dict", "inner": 3},
+			"3": map[string]any{"type": "object", "dict": map[string]any{
+				"models":    map[string]any{"type": "array"},
+				"baseURL":   map[string]any{"type": "string"},
+				"api":       map[string]any{"type": "string"},
+				"apiKeyEnv": map[string]any{"type": "string"},
+			}},
+		},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	valuesMap := make(map[string]any, 25)
+	providers := make([]provider, 0, 25)
+	for i := 0; i < 25; i++ {
+		id := fmt.Sprintf("provider-%02d", i)
+		providers = append(providers, provider{
+			Provider:  id,
+			Name:      id,
+			Namespace: "llm-pi-ai",
+			Path:      []string{"providers", id},
+		})
+		valuesMap[id] = map[string]any{
+			"baseURL":   "https://example.invalid/v1",
+			"api":       "openai-completions",
+			"apiKeyEnv": fmt.Sprintf("PROVIDER_%02d_KEY", i),
+			"models":    []any{map[string]any{"id": "model-a"}},
+		}
+	}
+	valueJSON, err := json.Marshal(map[string]any{"providers": valuesMap})
+	if err != nil {
+		b.Fatal(err)
+	}
+	view := settingsView{
+		Writable: true,
+		Namespaces: []namespace{{
+			NS:       "llm-pi-ai",
+			Revision: 7,
+			Schema:   schemaJSON,
+			Value:    valueJSON,
+		}},
+	}
+	call := func(method string, _ any, out any) error {
+		switch method {
+		case "settings/describe":
+			*(out.(*settingsView)) = view
+		case "llm/listConfigurableProviders":
+			*(out.(*[]provider)) = providers
+		case "credentials/describe":
+		}
+		return nil
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rows, err := load(call)
+		if err != nil || len(rows) != 25 || rows[0].Blocked != "" {
+			b.Fatalf("unexpected load result: len=%d err=%v", len(rows), err)
 		}
 	}
 }

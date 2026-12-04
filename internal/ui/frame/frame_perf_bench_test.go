@@ -72,6 +72,67 @@ func TestInspectorRenderCacheReusesAndInvalidatesOnDisclosureChange(t *testing.T
 	}
 }
 
+func TestInspectorRenderCacheInvalidatesLargeSliceMiddleAndDisclosure(t *testing.T) {
+	const turns = 500 // 1000 records (> 512)
+	records := make([]session.InspectorRecord, 0, turns*2)
+	for i := 0; i < turns; i++ {
+		turnKey := fmt.Sprintf("turn:%d", i)
+		records = append(records,
+			session.InspectorRecord{
+				Key:        turnKey,
+				Type:       "turn/start",
+				Seq:        float64(i*2 + 1),
+				Disclosure: "open",
+				Raw:        json.RawMessage(fmt.Sprintf(`{"type":"turn/start","seq":%d,"data":{"turn":%d}}`, i*2+1, i)),
+			},
+			session.InspectorRecord{
+				Key:    fmt.Sprintf("evt:%d", i),
+				Parent: turnKey,
+				Type:   "assistant/message",
+				Seq:    float64(i*2 + 2),
+				Raw:    json.RawMessage(fmt.Sprintf(`{"type":"assistant/message","seq":%d,"data":{"turn":%d,"mark":"a"}}`, i*2+2, i)),
+			},
+		)
+	}
+	source := session.InspectorSnapshot{
+		Binding:   "bind-large",
+		SessionID: "sess-large",
+		Records:   records,
+	}
+	p := &SessionInspectorPaneState{}
+
+	_, obj1 := p.cachedSourceProjection(source)
+	_, obj2 := p.cachedSourceProjection(source)
+	obj1["__probe__"] = inspectorObject{Key: "__probe__"}
+	if _, ok := obj2["__probe__"]; !ok {
+		t.Fatal("expected large unchanged source projection reuse")
+	}
+	delete(obj1, "__probe__")
+
+	_, _, _, shown1 := p.cachedTableProjection(records)
+	_, _, _, shown2 := p.cachedTableProjection(records)
+	if len(shown1) != len(records) || &shown1[0] != &shown2[0] {
+		t.Fatal("expected large unchanged table projection reuse")
+	}
+
+	// Same-length in-place Disclosure mutation on row 600 (> 512).
+	records[600].Disclosure = "shut"
+	_, _, _, shown3 := p.cachedTableProjection(records)
+	if &shown3[0] == &shown2[0] || shown3[600].Disclosure != "shut" {
+		t.Fatalf("large slice missed in-place Disclosure change at index 600: %q", shown3[600].Disclosure)
+	}
+
+	// Same-length in-place Raw byte mutation at index 601 (> 512).
+	records[600].Disclosure = "open"
+	p.cachedSourceProjection(source)
+	rawBytes := records[601].Raw
+	copy(rawBytes[len(rawBytes)-5:], `"b"}}`)
+	_, obj3 := p.cachedSourceProjection(source)
+	if got := string(obj3[records[601].Key].Raw); got != string(records[601].Raw) {
+		t.Fatalf("large slice missed in-place Raw mutation at index 601: %s", got)
+	}
+}
+
 func BenchmarkFrameViewSteadyWithoutInspector(b *testing.B) {
 	store := session.New()
 	layout := DefaultLayout()

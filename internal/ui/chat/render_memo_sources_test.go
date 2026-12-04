@@ -211,3 +211,34 @@ func TestChatProjectionMemoWorkflowReplacementAtSameCount(t *testing.T) {
 		t.Fatal("workflow content changed at the same run count without rebuilding projection")
 	}
 }
+
+func TestChatProjectionMemoDetectsMiddleInPlaceMutationOnLongUnkeyedSlice(t *testing.T) {
+	messages := longHistoryLinearFixture(200)
+	messages[73].Raw = json.RawMessage(`{"type":"assistant/message","data":{"value":"a"}}`)
+	snap := session.ViewState{SelectedID: "unkeyed-middle", Messages: messages}
+	first := projectChatMessages(snap)
+	cached := projectChatMessages(snap)
+	if &first[0] != &cached[0] {
+		t.Fatal("unchanged unkeyed messages did not reuse projection")
+	}
+	// Same-length in-place body mutation on an interior element outside fixed boundaries.
+	messages[73].Body = "edited middle body"
+	current := projectChatMessages(snap)
+	if &current[0] == &cached[0] || current[73].Body != "edited middle body" {
+		t.Fatalf("failed to detect interior Body mutation: %q", current[73].Body)
+	}
+	cached = current
+	// Same-length in-place Raw byte mutation at interior element.
+	copy(messages[73].Raw, `{"type":"assistant/message","data":{"value":"b"}}`)
+	current = projectChatMessages(snap)
+	if &current[0] == &cached[0] || string(current[73].Raw) != `{"type":"assistant/message","data":{"value":"b"}}` {
+		t.Fatalf("failed to detect interior Raw mutation: %s", current[73].Raw)
+	}
+	cached = current
+	// Complex metadata attached in place to an interior row must bypass cache immediately.
+	messages[73].Tool = &session.ToolCallView{}
+	current = projectChatMessages(snap)
+	if &current[0] == &cached[0] || current[73].Tool == nil {
+		t.Fatal("failed to detect interior Tool attachment on unkeyed snapshot")
+	}
+}

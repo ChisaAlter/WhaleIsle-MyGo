@@ -85,13 +85,10 @@ var (
 	// whether or not it can be used, and locationPrevious is the location it
 	// replaced; settings shows both to explain a fallback and to offer the old
 	// profile as an import source.
-	locationDir      string
-	locationRecorded string
-	locationPrevious string
-	locationBroken   bool
-	// locationProbed caches the one write probe of the recorded directory
-	// that the settings row asks for; the render thread never repeats it.
-	locationProbed      bool
+	locationDir         string
+	locationRecorded    string
+	locationPrevious    string
+	locationBroken      bool
 	locationNotWritable bool
 )
 
@@ -159,7 +156,6 @@ func loadLocationLocked() {
 	// that exists but rejects writes is as unusable as a missing one. Caching
 	// it as the active location would make every later "continue with the
 	// default" answer keep writing to the very directory the warning named.
-	locationProbed = true
 	if probeErr := probeDir(record.DataDir); probeErr != nil {
 		locationNotWritable = true
 		log.Printf("data location: recorded directory %s rejected a write (%v); using %s", record.DataDir, probeErr, DefaultUserDataDir())
@@ -359,7 +355,6 @@ func InvalidateDataLocation() {
 	locationRecorded = ""
 	locationPrevious = ""
 	locationBroken = false
-	locationProbed = false
 	locationNotWritable = false
 	locationMu.Unlock()
 }

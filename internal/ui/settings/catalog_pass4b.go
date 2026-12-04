@@ -1,9 +1,6 @@
 package settings
 
-import (
-	"whaleisle/internal/ui/design"
-	"whaleisle/internal/ui/i18n"
-)
+import "whaleisle/internal/ui/i18n"
 
 // Pass 4 batch B copy for the Agent preset, usage and About pages. It lives in
 // this package so the shared catalog literals stay untouched.
@@ -64,7 +61,3 @@ func init() {
 	i18n.Register(KeyPass4CredentialStorage, "凭据存储：%s", "Credential storage: %s")
 	i18n.Register(KeyPass4RuntimeDir, "运行目录 %s", "Runtime folder %s")
 }
-
-// pass4InstallBadgeFill is the reference's near-black installer badge
-// (#4b5563). It stays dark when disabled so the control still reads as a badge.
-var pass4InstallBadgeFill = design.SettingsInstallBadgeFill

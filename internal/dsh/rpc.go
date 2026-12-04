@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -219,10 +221,22 @@ func checkMethod(method string) error {
 	return nil
 }
 
+var (
+	idPrefix [8]byte
+	idSeq    atomic.Uint64
+)
+
+func init() {
+	_, _ = rand.Read(idPrefix[:])
+}
+
 func newID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+	var raw [16]byte
+	copy(raw[:8], idPrefix[:])
+	binary.BigEndian.PutUint64(raw[8:], idSeq.Add(1))
+	var hexBuf [32]byte
+	hex.Encode(hexBuf[:], raw[:])
+	return string(hexBuf[:])
 }
 
 func clip(b []byte, n int) string {

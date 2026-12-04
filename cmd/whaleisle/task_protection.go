@@ -290,12 +290,6 @@ func (s *mainState) stopProtected(win *mygo.Window, sup *harness.Supervisor) {
 	}
 }
 
-// installStagedUpdate hands off only verified bytes and uses the already-held
-// lifecycle lock for final cleanup, without reentering quitProtected.
-func (s *mainState) installStagedUpdate(win *mygo.Window, staged desktopupdate.ApplyResult) bool {
-	return s.installStagedUpdateWithConsent(win, staged, false)
-}
-
 func (s *mainState) clearClosingOverlay(win *mygo.Window) {
 	s.mu.Lock()
 	s.closingOverlay = false

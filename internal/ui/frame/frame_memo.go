@@ -183,6 +183,8 @@ type inspectorSourceCacheKey struct {
 	sessionID   string
 	recordCount int
 	recordHash  uint64
+	chatCount   int
+	chatHash    uint64
 	nodeCount   int
 	nodeHash    uint64
 	groupCount  int
@@ -194,11 +196,17 @@ func makeInspectorSourceCacheKey(source session.InspectorSnapshot, nav *chat.Ins
 	for i := range source.Records {
 		rh = hashInspectorRecord(rh, &source.Records[i])
 	}
+	ch := frameFNVOffset64
+	for i := range source.Chat {
+		ch = hashInspectorRecord(ch, &source.Chat[i])
+	}
 	k := inspectorSourceCacheKey{
 		binding:     source.Binding,
 		sessionID:   source.SessionID,
 		recordCount: len(source.Records),
 		recordHash:  rh,
+		chatCount:   len(source.Chat),
+		chatHash:    ch,
 	}
 	if nav != nil {
 		nh := frameFNVOffset64
@@ -252,16 +260,29 @@ func makeInspectorTableCacheKey(rows []session.InspectorRecord, filter string, c
 	}
 }
 
+type inspectorRowDisplay struct {
+	ready     bool
+	identity  string
+	location  string
+	timeText  string
+	preview   string
+	lowerType string
+	rowLabel  string
+}
+
 type inspectorRenderCache struct {
 	sourceValid bool
 	sourceKey   inspectorSourceCacheKey
 	chatRows    []session.InspectorRecord
 	objects     map[string]inspectorObject
 
-	tableValid bool
-	tableKey   inspectorTableCacheKey
-	depths     map[string]int
-	filtered   []session.InspectorRecord
-	branches   map[string]bool
-	shown      []session.InspectorRecord
+	tableValid   bool
+	tableKey     inspectorTableCacheKey
+	depths       map[string]int
+	filtered     []session.InspectorRecord
+	branches     map[string]bool
+	shown        []session.InspectorRecord
+	shownIndex   map[string]int
+	shownDisplay []inspectorRowDisplay
+	filterLower  string
 }

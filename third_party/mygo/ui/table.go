@@ -417,7 +417,7 @@ func (tf *tableFit) apply() {
 	tf.done, tf.drag.fit = true, ""
 	var w float32
 	for _, cell := range tf.cells {
-		cell.width = length{}
+		cell.width, cell.intrinsOK = length{}, 0
 		w = max(w, intrinsic(cell, true))
 	}
 	for _, cell := range tf.cells {

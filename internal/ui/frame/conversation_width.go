@@ -1,8 +1,11 @@
 package frame
 
 import (
-	"github.com/egoist/mygo/ui"
 	"math"
+
+	"github.com/egoist/mygo/ui"
+
+	"whaleisle/internal/ui/theme"
 )
 
 // TranscriptWidth is the committed local preference. The gesture never writes
@@ -162,4 +165,51 @@ func paintConversationWidthControlsPtr(c *ui.Context, m *Model, body ui.Element,
 			}
 		})
 	}
+}
+
+// conversationContentWidth is the shared raw width axis from ConversationRoot:
+// clamp(680, 64% column, 920). Each seat clamps its own rendered envelope, so
+// transcript W and input-card W+32 remain aligned even on a narrow column.
+func conversationContentWidth(colW float32) float32 {
+	return min(float32(920), maxf(680, colW*0.64))
+}
+
+func resolveConversationAxes(c *ui.Context, m *Model, emptyHero bool) (colW, contentAxis, chatContentW, composerOuterW float32) {
+	if m.Sizes != nil {
+		colW = m.Sizes.Center
+	}
+	// The drawer band reserves no sidebar track, so the conversation
+	// column owns the full width even though the resolved Center still
+	// subtracts one; sizing the hero seat from it would clip the
+	// headline badge at the right edge.
+	if m.Sizes != nil && m.Sizes.drawerMode() {
+		if width, _ := viewportDIP(c); width > 0 {
+			colW = maxf(0, width-m.RightOverlayReserve)
+		}
+	}
+	axisColumn := colW
+	if m.Sizes != nil && m.Sizes.Right <= 0 && !m.Sizes.drawerMode() {
+		if width, _ := viewportDIP(c); width > 0 {
+			axisColumn = maxf(colW, width-m.Sizes.Sidebar-m.RightOverlayReserve)
+		}
+	}
+	contentAxis = conversationContentWidth(axisColumn)
+	if m.Sizes != nil {
+		if emptyHero || m.Sizes.transcriptGesture.binding != m.FileBindingID {
+			m.Sizes.transcriptGesture.side = ""
+		}
+		contentAxis = m.Sizes.conversationWidth(axisColumn)
+	}
+	if skinLayout := theme.ResolvedSkinLayout(m.ThemeID, m.SystemDark); skinLayout.Active() {
+		contentAxis = skinLayout.ContentWidth
+	} else if m.ConversationPreferences.ComposerResize && m.ComposerResize != nil && m.ComposerResize.Width >= 680 && (m.Sizes == nil || m.Sizes.TranscriptWidth <= 0) {
+		contentAxis = m.ComposerResize.Width - 32
+	}
+	contentViewportW := maxf(0, colW-conversationScrollGutter)
+	chatContentW = min(contentAxis, maxf(0, contentViewportW-64))
+	composerOuterW = min(conversationComposerStackWidth(contentAxis), contentViewportW)
+	if m.ConversationPreferences.ComposerResize && m.ComposerResize != nil && m.ComposerResize.Width > 0 {
+		composerOuterW = min(m.ComposerResize.Width+32, contentViewportW)
+	}
+	return colW, contentAxis, chatContentW, composerOuterW
 }

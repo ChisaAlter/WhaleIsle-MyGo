@@ -890,13 +890,6 @@ func kv(c *ui.Context, pal launcherPalette, label, value string) {
 	})
 }
 
-func onOff(v bool) string {
-	if v {
-		return i18n.T(i18n.KeyLauncherOn)
-	}
-	return i18n.T(i18n.KeyLauncherOff)
-}
-
 func nonempty(s, fallback string) string {
 	if s == "" {
 		return fallback

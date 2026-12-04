@@ -59,12 +59,16 @@ func bootTicker(c *ui.Context, m Model, palette *scenePalette, openLog ...func()
 			Label:   bootText("全部日志", "All logs"),
 			Content: func() {
 				dot := ui.Box(c).Key("boot-ticker-dot").Size(5, 5).Radius(design.RadiusFull).Shrink(0)
-				alpha := float32(1)
-				if !c.Preferences().ReduceMotion {
-					c.After(motionWait(c.Now()))
-					alpha = 1 - .65*ui.Bounce(ui.EaseInOut)(loopPhase(c.Now(), tickerPulse))
-				}
-				dot.Background(dotColor.Alpha(alpha))
+				reduced := c.Preferences().ReduceMotion
+				dot.Draw(func(p *ui.Painter, r ui.Rect) {
+					alpha := float32(1)
+					if !reduced {
+						now := p.Now()
+						p.After(motionWait(now))
+						alpha = 1 - .65*ui.Bounce(ui.EaseInOut)(loopPhase(now, tickerPulse))
+					}
+					p.Fill(r, dotColor.Alpha(alpha), design.RadiusFull)
+				})
 				ui.Text(c, line).Font(bootCodeFont).FontSize(size).FixedLineHeight(18).
 					TextColor(lineColor).MinWidth(0).SingleLine().Ellipsis("…")
 				// L 00: the count the drawer's title repeats (boot.js updateLogCount).

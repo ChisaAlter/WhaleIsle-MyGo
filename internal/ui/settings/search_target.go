@@ -96,11 +96,6 @@ func settingsSearchReveal(c *ui.Context, key string) bool {
 	return false
 }
 
-func settingsSearchHighlighted(c *ui.Context, target string) bool {
-	jump := settingsSearchJumpState(c)
-	return target != "" && (jump.HighlightedKey == target || jump.HighlightedTitle == target)
-}
-
 // settingsHitDuration is the original's settingsHit animation length; its
 // keyframe holds the accent through 40% and eases out over the rest.
 const (

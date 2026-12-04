@@ -13,7 +13,6 @@ import (
 var (
 	buttonGhost   = coss.ButtonGhost
 	buttonPrimary = coss.ButtonDefault
-	buttonOutline = coss.ButtonOutline
 	buttonDanger  = coss.ButtonDestructive
 )
 

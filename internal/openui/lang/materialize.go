@@ -277,9 +277,16 @@ func nilIfVal(valueMode bool, name string) Value {
 }
 
 func nameArgs(args []Node, params []*Param) []NamedArg {
-	out := make([]NamedArg, 0, len(params))
-	for i := 0; i < len(params) && i < len(args); i++ {
-		out = append(out, NamedArg{Name: params[i].Name, Value: args[i]})
+	n := len(params)
+	if len(args) < n {
+		n = len(args)
+	}
+	if n == 0 {
+		return nil
+	}
+	out := make([]NamedArg, n)
+	for i := 0; i < n; i++ {
+		out[i] = NamedArg{Name: params[i].Name, Value: args[i]}
 	}
 	return out
 }
@@ -649,7 +656,11 @@ func (c *mctx) materializeCallValue(t *CallNode) Value {
 		c.unknownComponent(name)
 		return nil
 	}
-	props := NewObject(len(def.Params))
+	propCap := len(t.Args)
+	if len(def.Params) < propCap {
+		propCap = len(def.Params)
+	}
+	props := NewObject(propCap)
 	drop := false
 	for i := 0; i < len(def.Params) && i < len(t.Args); i++ {
 		p := def.Params[i]
@@ -676,8 +687,11 @@ func (c *mctx) materializeCallValue(t *CallNode) Value {
 	}
 	var still []*Param
 	for _, p := range def.Params {
+		if !p.Required {
+			continue
+		}
 		v, present := props.Get(p.Name)
-		if p.Required && (!present || v == nil) {
+		if !present || v == nil {
 			if p.HasDefault {
 				props.Set(p.Name, p.Default)
 				continue

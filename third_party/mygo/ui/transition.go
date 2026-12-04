@@ -147,9 +147,11 @@ type transition struct {
 	// snapRoot is a copy of the element as the last frame that built it
 	// showed it, made in snapNodes and snapStates, which becomes the ghost
 	// when the element goes.
-	snapRoot   *node
-	snapNodes  []node
-	snapStates []state
+	snapRoot    *node
+	snapNodes   []node
+	snapStates  []state
+	snapMemoID  uint64
+	snapMemoGen uint64
 }
 
 func (r *transition) duration() time.Duration {
@@ -513,6 +515,20 @@ func (rt *engine) animateExits(root *node, now time.Time, still bool) {
 		g.next = nil
 		p.add(g)
 		p.ghosts = true
+		if p.st != nil && p.st.memo != 0 {
+			rt.memoDirty(p.st.memo)
+		}
+		if p.memoOn {
+			rt.memoDirty(p.id)
+		}
+		for anc := p; anc != nil; anc = anc.parent {
+			if anc.memoOn {
+				if mr := rt.memos[anc.id]; mr != nil {
+					mr.hasGhosts = true
+					mr.placed, mr.visValid = false, false
+				}
+			}
+		}
 		layoutBox(g, r.gone.w, r.gone.h)
 		if s.scale != 1 {
 			w, h := max(s.w, 0)*max(s.scale, 0), max(s.h, 0)*max(s.scale, 0)
@@ -555,11 +571,66 @@ func (rt *engine) snapshotExits() {
 				clear(r.snapNodes)
 				clear(r.snapStates)
 				r.snapRoot = nil
+				r.snapMemoID, r.snapMemoGen = 0, 0
 			}
 			continue
 		}
-		r.snapshot(r.elem)
+		e := r.elem
+		var mr *memoRegion
+		if e.memoOn {
+			mr = rt.memos[e.id]
+		}
+		if r.snapRoot != nil {
+			if mr != nil && mr.reused && mr.seen == rt.frame && mr.laid &&
+				!e.ghosts && !mr.scrollables && !mr.hasGhosts && len(mr.transitions) == 0 &&
+				r.snapMemoID != 0 && r.snapMemoID == mr.id && r.snapMemoGen == mr.snapGen &&
+				mr.scrollsAsCommitted() && snapStaticNode(e) &&
+				e.x == r.snapRoot.x && e.y == r.snapRoot.y && e.w == r.snapRoot.w && e.h == r.snapRoot.h {
+				g := r.snapRoot
+				first, last, nchild := g.first, g.last, g.nchild
+				copyGhostNode(g, g.st, e)
+				g.first, g.last, g.nchild = first, last, nchild
+				continue
+			}
+		}
+		r.snapshot(e)
+		if mr != nil && mr.seen == rt.frame && mr.laid && !e.ghosts && !mr.scrollables && !mr.hasGhosts && len(mr.transitions) == 0 && snapStaticSubtree(e) {
+			r.snapMemoID, r.snapMemoGen = mr.id, mr.snapGen
+		} else {
+			r.snapMemoID, r.snapMemoGen = 0, 0
+		}
 	}
+}
+
+func snapStaticNode(e *node) bool {
+	if e == nil || e.st == nil {
+		return false
+	}
+	if e.paintFn != nil || e.paintAfterFn != nil || e.styleFn != nil ||
+		e.textClient != nil || e.overflow != nil || e.list != nil ||
+		e.rowsOf != nil || e.followX != nil || e.popover != nil ||
+		e.activeDescendant != nil || e.nameFrom != nil || e.field != nil ||
+		e.form != nil || e.colFit != nil || e.gridFit != nil {
+		return false
+	}
+	if e.st.editor != nil || e.st.spans != nil ||
+		len(e.st.locals) > 0 || len(e.st.anims) > 0 ||
+		len(e.frags) > 0 || len(e.spans) > 0 {
+		return false
+	}
+	return true
+}
+
+func snapStaticSubtree(e *node) bool {
+	if !snapStaticNode(e) {
+		return false
+	}
+	for c := e.first; c != nil; c = c.next {
+		if c.leaving == 0 && !snapStaticSubtree(c) {
+			return false
+		}
+	}
+	return true
 }
 
 // snapshot copies e and the elements inside it into the transition's
@@ -592,13 +663,7 @@ func ghostSize(e *node) int {
 	return n
 }
 
-// ghostInto copies e, an element of the frame, and the elements inside it
-// into nodes and states from *i on, for its exit transition. The copy only
-// shows: it refers to no other element nor to the app's state, has states
-// of its own, and is inert.
-func ghostInto(e *node, nodes []node, states []state, i *int) *node {
-	g, st := &nodes[*i], &states[*i]
-	*i++
+func copyGhostNode(g *node, st *state, e *node) {
 	shadows, cols, rows, frags := g.shadows[:0], g.cols[:0], g.rows[:0], g.frags[:0]
 	*g = *e
 	*st = *e.st
@@ -616,9 +681,19 @@ func ghostInto(e *node, nodes []node, states []state, i *int) *node {
 	// did.
 	g.regionEscape, g.valueInput = nil, nil
 	g.observeLayout, g.offsetAfterLayout = nil, nil
-	g.tl, g.nmeasure, g.leafOK = nil, 0, false
+	g.tl, g.nmeasure, g.leafOK, g.intrinsOK = nil, 0, 0, 0
 	g.flags = g.flags&^(flagModal|flagPage|flagFocusTarget) | flagInert
 	g.ghost = true
+}
+
+// ghostInto copies e, an element of the frame, and the elements inside it
+// into nodes and states from *i on, for its exit transition. The copy only
+// shows: it refers to no other element nor to the app's state, has states
+// of its own, and is inert.
+func ghostInto(e *node, nodes []node, states []state, i *int) *node {
+	g, st := &nodes[*i], &states[*i]
+	*i++
+	copyGhostNode(g, st, e)
 	for c := e.first; c != nil; c = c.next {
 		if c.leaving == 0 {
 			g.add(ghostInto(c, nodes, states, i))
