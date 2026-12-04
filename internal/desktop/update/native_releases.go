@@ -16,17 +16,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"whaleisle/internal/hostprovenance"
 )
 
 const NativeApplication = "whaleisle-mygo"
-
-// These must match the native Host launch contract in harness/current_host.go.
-const NativeHostSourceCommit = "90465b67ec16765631d54c195af19d9ff3c3a770"
-const NativeHostE9SourceCommit = "e9f584be6d3b491ce777bb6823f30bc2bbc6f195"
-const NativeHostReadinessGuard = "mygo-visual-readiness-v1"
-const NativeHostRC2SourceCommit = "687f282e8625c6b8d11ff58211a90524be2e4317"
-const NativeHostRC2ReadinessGuard = "mygo-session-runtime-readiness-v1"
-const NativeHostRC4SourceCommit = "504a01a9578abc2c6f1fb896b1dc322c9fe24f66"
 const NativeCNBRepository = "ayasealter/WhaleIsleMyGo"
 const NativeCatalogAsset = "WhaleIsle-MyGo-releases.json"
 const NativeMaxInstallerBytes int64 = 8 << 30
@@ -55,24 +49,25 @@ type NativeDelta struct {
 
 type NativeRelease struct {
 	Feed
-	PackageID          string            `json:"packageID,omitempty"`
-	PackageKind        string            `json:"packageKind,omitempty"`
-	DownloadURLs       map[string]string `json:"downloadURLs,omitempty"`
-	Delta              *NativeDelta      `json:"delta,omitempty"`
-	DownloadRoute      string            `json:"-"`
-	BasePath           string            `json:"-"`
-	PublishedAt        string            `json:"publishedAt,omitempty"`
-	NotesZH            string            `json:"notesZH,omitempty"`
-	NotesEN            string            `json:"notesEN,omitempty"`
-	Tag                string            `json:"tag"`
-	Platform           string            `json:"platform"`
-	Arch               string            `json:"arch"`
-	Format             string            `json:"format"`
-	Prerelease         bool              `json:"prerelease,omitempty"`
-	RuntimeIncluded    bool              `json:"runtimeIncluded"`
-	HostSourceCommit   string            `json:"hostSourceCommit,omitempty"`
-	HostReadinessGuard string            `json:"hostReadinessGuard,omitempty"`
-	UnavailableReason  string            `json:"-"`
+	PackageID          string              `json:"packageID,omitempty"`
+	PackageKind        string              `json:"packageKind,omitempty"`
+	DownloadURLs       map[string]string   `json:"downloadURLs,omitempty"`
+	Delta              *NativeDelta        `json:"delta,omitempty"`
+	DownloadRoute      string              `json:"-"`
+	BasePath           string              `json:"-"`
+	PublishedAt        string              `json:"publishedAt,omitempty"`
+	NotesZH            string              `json:"notesZH,omitempty"`
+	NotesEN            string              `json:"notesEN,omitempty"`
+	Tag                string              `json:"tag"`
+	Platform           string              `json:"platform"`
+	Arch               string              `json:"arch"`
+	Format             string              `json:"format"`
+	Prerelease         bool                `json:"prerelease,omitempty"`
+	RuntimeIncluded    bool                `json:"runtimeIncluded"`
+	HostSourceCommit   string              `json:"hostSourceCommit,omitempty"`
+	HostReadinessGuard string              `json:"hostReadinessGuard,omitempty"`
+	UnavailableKind    IncompatibilityKind `json:"-"`
+	UnavailableReason  string              `json:"-"`
 }
 
 var nativeTag = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -173,83 +168,75 @@ func nativeHTTPS(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-type authoredValidationError string
-
-func (e authoredValidationError) Error() string        { return string(e) }
-func (e authoredValidationError) AuthoredCopy() string { return string(e) }
-
 // Validate binds version, tag, architecture, installer and Host provenance. A
 // first runtime installation must use the full native NSIS package, not an
 // Electron setup, component binary, source ZIP or unverified portable candidate.
 func (r NativeRelease) Validate(goos, arch string, requireRuntime bool) error {
 	if !nativeTag.MatchString(r.Tag) || strings.TrimSpace(r.Version) == "" || strings.TrimSpace(r.Version) != r.Version {
-		return authoredValidationError("release is missing a valid tag or version")
+		return &ValidationError{Kind: IncompatMetadata, Detail: "release is missing a valid tag or version"}
 	}
 	if r.Tag != r.Version && r.Tag != "v"+r.Version && r.Tag != "mygo-v"+r.Version {
-		return authoredValidationError("release tag does not identify its declared version")
+		return &ValidationError{Kind: IncompatMetadata, Detail: "release tag does not identify its declared version"}
 	}
 	if r.Platform != goos || r.Arch != arch || !((r.Platform == "windows" && r.Format == "nsis") || (r.Platform == "darwin" && r.Format == "dmg")) {
-		return authoredValidationError(fmt.Sprintf("no compatible MyGo native installer for %s/%s", goos, arch))
+		return &ValidationError{Kind: IncompatPlatform, Detail: fmt.Sprintf("no compatible MyGo native installer for %s/%s", goos, arch)}
 	}
 	if r.Arch != "amd64" && r.Arch != "arm64" {
-		return authoredValidationError("unsupported native installer architecture")
+		return &ValidationError{Kind: IncompatPlatform, Detail: "unsupported native installer architecture"}
 	}
 	hash, err := hex.DecodeString(r.SHA256)
 	if err != nil || len(hash) != 32 || r.Size <= 0 || r.Size > NativeMaxInstallerBytes {
-		return authoredValidationError("native installer requires SHA-256 and a bounded exact size")
+		return &ValidationError{Kind: IncompatMetadata, Detail: "native installer requires SHA-256 and a bounded exact size"}
 	}
 	if r.PackageKind != "" && r.PackageKind != "full" && r.PackageKind != "delta" {
-		return authoredValidationError("unsupported native package kind")
+		return &ValidationError{Kind: IncompatMetadata, Detail: "unsupported native package kind"}
 	}
 	if r.PackageID != "" && r.PackageID != r.PackageKey() {
-		return authoredValidationError("native package identity does not match its target and variant")
+		return &ValidationError{Kind: IncompatMetadata, Detail: "native package identity does not match its target and variant"}
 	}
 	if err := nativeInstallerURL(r.URL, r.Tag, r.Format); err != nil {
-		return authoredValidationError(err.Error())
+		return &ValidationError{Kind: IncompatMetadata, Detail: err.Error()}
 	}
 	for route, address := range r.DownloadURLs {
 		if route != "github" && route != "cnb" {
-			return authoredValidationError("unsupported native mirror route")
+			return &ValidationError{Kind: IncompatMetadata, Detail: "unsupported native mirror route"}
 		}
 		if err := nativeInstallerURL(address, r.Tag, r.Format); err != nil {
-			return authoredValidationError(err.Error())
+			return &ValidationError{Kind: IncompatMetadata, Detail: err.Error()}
 		}
 	}
 	if r.IsDelta() {
 		d := r.Delta
 		if r.Platform != "windows" || d == nil || d.Algorithm != "sha256-range-v1" {
-			return authoredValidationError("unsupported native delta reconstruction contract")
+			return &ValidationError{Kind: IncompatMetadata, Detail: "unsupported native delta reconstruction contract"}
 		}
 		digest, err := hex.DecodeString(d.BaseSHA256)
 		if err != nil || len(digest) != 32 || d.BaseSize <= 0 || d.BaseSize > NativeMaxInstallerBytes || strings.TrimSpace(d.BaseVersion) == "" || d.BaseVersion != strings.TrimSpace(d.BaseVersion) || d.BaseVersion == r.Version || d.BasePackageID == "" || d.FullPackageID != r.FullPackageKey() {
-			return authoredValidationError("native delta requires an exact base identity and matching full package")
+			return &ValidationError{Kind: IncompatMetadata, Detail: "native delta requires an exact base identity and matching full package"}
 		}
 		if d.BlockMap.FileSize != r.Size || len(d.BlockMap.Blocks) == 0 || d.DownloadSize < 0 || d.DownloadSize >= r.Size {
-			return authoredValidationError("native delta must reuse bytes and reconstruct the complete installer")
+			return &ValidationError{Kind: IncompatMetadata, Detail: "native delta must reuse bytes and reconstruct the complete installer"}
 		}
 		var end int64
 		for _, b := range d.BlockMap.Blocks {
 			digest, err := hex.DecodeString(b.SHA256)
 			if err != nil || len(digest) != 32 || b.Offset != end || b.Size <= 0 || b.Size > maxRangeBytes || b.Size > r.Size-end {
-				return authoredValidationError("native delta block map must cover the installer exactly")
+				return &ValidationError{Kind: IncompatMetadata, Detail: "native delta block map must cover the installer exactly"}
 			}
 			end += b.Size
 		}
 		if end != r.Size {
-			return authoredValidationError("native delta block map is incomplete")
+			return &ValidationError{Kind: IncompatMetadata, Detail: "native delta block map is incomplete"}
 		}
 	} else if r.Delta != nil {
-		return authoredValidationError("full package cannot carry a delta recipe")
+		return &ValidationError{Kind: IncompatMetadata, Detail: "full package cannot carry a delta recipe"}
 	}
 	if requireRuntime && !r.RuntimeIncluded {
-		return authoredValidationError("selected release is shell-only and cannot install the Host runtime")
+		return &ValidationError{Kind: IncompatRuntimeRequired, Detail: "selected release is shell-only and cannot install the Host runtime"}
 	}
 	if r.RuntimeIncluded {
-		sourceBuild := (r.HostSourceCommit == NativeHostSourceCommit || r.HostSourceCommit == NativeHostE9SourceCommit) && r.HostReadinessGuard == NativeHostReadinessGuard
-		installedRC2 := r.Platform == "windows" && r.HostSourceCommit == NativeHostRC2SourceCommit && r.HostReadinessGuard == NativeHostRC2ReadinessGuard
-		installedRC4 := r.Platform == "windows" && r.HostSourceCommit == NativeHostRC4SourceCommit && r.HostReadinessGuard == NativeHostRC2ReadinessGuard
-		if !sourceBuild && !installedRC2 && !installedRC4 {
-			return authoredValidationError("bundled Host does not match this MyGo build's source and readiness guard")
+		if err := hostprovenance.ValidateCatalogHostProvenance(r.Platform, r.HostSourceCommit, r.HostReadinessGuard); err != nil {
+			return &ValidationError{Kind: IncompatHostMismatch, Detail: err.Error()}
 		}
 	}
 	return nil
@@ -282,6 +269,7 @@ func DecodeNativeCatalog(body []byte, goos, arch string) ([]NativeRelease, error
 		}
 		seen[key] = true
 		if err := r.Validate(goos, arch, false); err != nil {
+			r.UnavailableKind = IncompatibilityOrDefault(err, IncompatMetadata)
 			r.UnavailableReason = err.Error()
 		}
 	}
@@ -295,11 +283,19 @@ func DecodeNativeCatalog(body []byte, goos, arch string) ([]NativeRelease, error
 	}
 	for i := range rows {
 		r := &rows[i]
-		if !r.IsDelta() || r.UnavailableReason != "" {
+		if !r.IsDelta() || !r.IsAvailable() {
 			continue
 		}
 		target, ok := full[r.Delta.FullPackageID]
-		if !ok || target.UnavailableReason != "" || target.Version != r.Version || target.Size != r.Size || !strings.EqualFold(target.SHA256, r.SHA256) || target.RuntimeIncluded != r.RuntimeIncluded || target.HostSourceCommit != r.HostSourceCommit || target.HostReadinessGuard != r.HostReadinessGuard {
+		matches := ok && target.Version == r.Version && target.Size == r.Size &&
+			strings.EqualFold(target.SHA256, r.SHA256) && target.RuntimeIncluded == r.RuntimeIncluded &&
+			target.HostSourceCommit == r.HostSourceCommit && target.HostReadinessGuard == r.HostReadinessGuard
+		if !matches || !target.IsAvailable() {
+			kind := IncompatMetadata
+			if matches && !target.IsAvailable() && target.UnavailableKind != IncompatNone {
+				kind = target.UnavailableKind
+			}
+			r.UnavailableKind = kind
 			r.UnavailableReason = "native delta has no matching full installer"
 		}
 	}
@@ -307,13 +303,7 @@ func DecodeNativeCatalog(body []byte, goos, arch string) ([]NativeRelease, error
 		if rows[i].Prerelease != rows[j].Prerelease {
 			return !rows[i].Prerelease
 		}
-		if cmp := CompareVersions(rows[i].Version, rows[j].Version); cmp != 0 {
-			return cmp > 0
-		}
-		if rows[i].RuntimeIncluded != rows[j].RuntimeIncluded {
-			return !rows[i].RuntimeIncluded
-		}
-		return rows[i].DownloadBytes() < rows[j].DownloadBytes()
+		return compareInstallableOrder(rows[i], rows[j], goos, arch) > 0
 	})
 	return rows, nil
 }
@@ -369,7 +359,8 @@ func ListNativeReleases(ctx context.Context, route string) ([]NativeRelease, err
 		} // Legacy route-specific catalog.
 		address, ok := r.DownloadURLs[selectedRoute]
 		if !ok {
-			if r.UnavailableReason == "" {
+			if r.IsAvailable() {
+				r.UnavailableKind = IncompatMissingMirror
 				r.UnavailableReason = "selected route has no mirror for this exact native package"
 			}
 			continue
@@ -426,7 +417,10 @@ func validateNativeVersionUpgrade(candidate, current string) error {
 		return nil
 	}
 	if CompareVersions(candidate, current) < 0 {
-		return fmt.Errorf("native release %s is older than current version %s; version downgrades are not allowed", candidate, current)
+		return &ValidationError{
+			Kind:   IncompatAlreadyInstalled,
+			Detail: fmt.Sprintf("native release %s is older than current version %s; version downgrades are not allowed", candidate, current),
+		}
 	}
 	return nil
 }
@@ -456,8 +450,12 @@ func nativeSignatureRequired(publisher string) bool {
 }
 
 func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, opt NativeStageOptions) (ApplyResult, error) {
-	if release.UnavailableReason != "" {
-		return ApplyResult{}, fmt.Errorf("%s", release.UnavailableReason)
+	if !release.IsAvailable() {
+		kind := release.UnavailableKind
+		if kind == IncompatNone {
+			kind = IncompatMetadata
+		}
+		return ApplyResult{}, &ValidationError{Kind: kind, Detail: release.UnavailableReason}
 	}
 	if err := validateNativeVersionUpgrade(release.Version, opt.CurrentVersion); err != nil {
 		return ApplyResult{}, err
@@ -474,7 +472,10 @@ func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, o
 		reportStagePhase(ctx, opt.OnPhase, StageVerifying)
 		base, baseErr := nativeCachedBase(release, opt.CurrentVersion, opt.CacheDir, true)
 		if baseErr != nil {
-			return ApplyResult{}, fmt.Errorf("native delta unavailable: %w; select the full package", baseErr)
+			return ApplyResult{}, &ValidationError{
+				Kind:   IncompatDeltaBase,
+				Detail: fmt.Sprintf("native delta unavailable: %v; select the full package", baseErr),
+			}
 		}
 		result, err = ApplyBlockPatchOpts(ctx, PatchOptions{Resume: opt.Resume, OldPath: base, Feed: release.Feed, BlockMap: release.Delta.BlockMap, DestDir: opt.DestDir,
 			HTTPClient: client, RequireSignature: requireSignature, ExpectedPublisher: publisher, MaxBytes: NativeMaxInstallerBytes, OnProgress: opt.OnProgress, OnPhase: opt.OnPhase})
@@ -504,14 +505,16 @@ func PrepareNativeReleases(rows []NativeRelease, currentVersion, cacheDir string
 	out := append([]NativeRelease(nil), rows...)
 	for i := range out {
 		r := &out[i]
-		if err := validateNativeVersionUpgrade(r.Version, currentVersion); err != nil && r.UnavailableReason == "" {
+		if err := validateNativeVersionUpgrade(r.Version, currentVersion); err != nil && r.IsAvailable() {
+			r.UnavailableKind = IncompatibilityOrDefault(err, IncompatAlreadyInstalled)
 			r.UnavailableReason = err.Error()
 		}
-		if !r.IsDelta() || r.UnavailableReason != "" {
+		if !r.IsDelta() || !r.IsAvailable() {
 			continue
 		}
 		base, err := nativeCachedBase(*r, currentVersion, cacheDir, false)
 		if err != nil {
+			r.UnavailableKind = IncompatDeltaBase
 			r.UnavailableReason = err.Error() + "; use the full package"
 		} else {
 			r.BasePath = base
@@ -534,6 +537,11 @@ func SelectNativeReleaseForVersion(rows []NativeRelease, selection, currentVersi
 }
 
 func SelectNativeRelease(rows []NativeRelease, selection, goos, arch string, requireRuntime bool) (NativeRelease, error) {
+	var best NativeRelease
+	found := false
+	var matchErr error
+	matchScore := -1
+	matchVersion := ""
 	for _, r := range rows {
 		if selection != "" && selection != r.PackageKey() && selection != r.Tag {
 			continue
@@ -541,10 +549,50 @@ func SelectNativeRelease(rows []NativeRelease, selection, goos, arch string, req
 		if selection == "" && r.Prerelease {
 			continue
 		}
-		if r.UnavailableReason != "" || r.Validate(goos, arch, requireRuntime) != nil {
+		var rowErr error
+		if !r.IsAvailable() {
+			kind := r.UnavailableKind
+			if kind == IncompatNone {
+				kind = IncompatMetadata
+			}
+			rowErr = &ValidationError{Kind: kind, Detail: r.UnavailableReason}
+		} else {
+			rowErr = r.Validate(goos, arch, requireRuntime)
+		}
+		if rowErr != nil {
+			score := 0
+			if selection != "" && r.PackageKey() == selection {
+				score += 16
+			}
+			if IncompatibilityOf(rowErr) != IncompatAlreadyInstalled {
+				score += 8
+			}
+			if r.Platform == goos && r.Arch == arch {
+				score += 4
+			}
+			if requireRuntime && r.RuntimeIncluded {
+				score += 2
+			}
+			if !r.IsDelta() {
+				score++
+			}
+			if score > matchScore || (score == matchScore && CompareVersions(r.Version, matchVersion) > 0) {
+				matchErr = rowErr
+				matchScore = score
+				matchVersion = r.Version
+			}
 			continue
 		}
-		return r, nil
+		if !found || compareInstallableOrder(r, best, goos, arch) > 0 {
+			best = r
+			found = true
+		}
+	}
+	if found {
+		return best, nil
+	}
+	if matchErr != nil {
+		return NativeRelease{}, matchErr
 	}
 	return NativeRelease{}, fmt.Errorf("no compatible native package for this selection; a full runtime package is required when Host is missing")
 }

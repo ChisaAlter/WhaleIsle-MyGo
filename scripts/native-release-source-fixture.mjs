@@ -5,9 +5,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import {artifacts, supportedCommits} from './current-host.mjs';
-import {toolsPath,indexPath,marker,guardID,baseSHA256,patchSHA256} from './current-host-readiness.mjs';
+import {applyReadinessGuard, toolsPath, indexPath, marker} from './current-host-readiness.mjs';
 import {buildCatalog} from './native-release-catalog.mjs';
 import {inspectMacOSRuntime} from './macos-native-artifacts.mjs';
+const original=process.argv[2] || process.env.WHALEISLE_CURRENT_ELECTRON_SOURCE;
+if(!original) throw new Error('Pass the fixed official source checkout to this configuration fixture.');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'mygo-native-source-'));
 const platform=Object.getOwnPropertyDescriptor(process,'platform'),arch=Object.getOwnPropertyDescriptor(process,'arch');
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
@@ -16,9 +18,10 @@ try {
  const write=(name,data)=>{const file=path.join(vendor,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data);};
  const hashes={};
  for(const name of artifacts){const data=name===indexPath?marker+' /desktop/html-preview/status':'inert';write(name,data);hashes[name]=digest(data);}
- write(toolsPath,'inert source');
- const safetyPatch={id:guardID,baseSHA256,patchSHA256,sourceSHA256:digest('inert source')};
- write('visual-readiness-patch.json',JSON.stringify(safetyPatch));
+ fs.mkdirSync(path.dirname(path.join(vendor,toolsPath)),{recursive:true});
+ fs.copyFileSync(path.join(original,'vendor/deepseek-harness/packages/client/ui-visual-replies/src/tools.ts'),path.join(vendor,toolsPath));
+ fs.chmodSync(path.join(vendor,toolsPath),0o644);
+ const safetyPatch=applyReadinessGuard(vendor);
  const m={schemaVersion:1,sourceCommit:supportedCommits[0],buildProfile:'official',platform:'win32',arch:'x64',safetyPatch,artifacts:hashes};
  const save=()=>write('current-host-build.json',JSON.stringify(m));
  const pe=Buffer.alloc(128);pe.write('MZ');pe.writeUInt32LE(64,60);pe.writeUInt32LE(0x4550,64);pe.writeUInt16LE(0x8664,68);

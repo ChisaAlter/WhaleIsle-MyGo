@@ -79,8 +79,10 @@ console.log('Release-input source contract and missing-THA4 staging fixture pass
 const pin = JSON.parse(read('scripts/runtime-pin.json'));
 assert.match(pin.version, /^0\.2\.2-rc\./);
 assert.ok(Array.isArray(pin.stageDirNames) && pin.stageDirNames.length >= 1);
+const provenance = JSON.parse(read('internal/hostprovenance/host-provenance.json'));
+assert.ok(provenance.sessionRuntimes.some(entry => entry.version === pin.version), `host-provenance.json does not know ${pin.version}`);
 const sessionRuntime = read('scripts/session-runtime.mjs');
-assert.ok(sessionRuntime.includes(`'${pin.version}'`), `session-runtime.mjs pin table does not know ${pin.version}`);
+assert.match(sessionRuntime, /\.\/host-provenance\.mjs/);
 const perf = read('scripts/perf-interaction.ps1');
 const qaGate = read('scripts/qa-gate-zero-webview.ps1');
 const uiCompare = read('scripts/ui-compare/run.mjs');

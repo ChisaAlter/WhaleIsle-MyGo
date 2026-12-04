@@ -8,18 +8,29 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"whaleisle/internal/hostprovenance"
 	"whaleisle/internal/startuptrace"
 )
 
-const CurrentHostReadinessGuardID = "mygo-visual-readiness-v1"
-const CurrentHostReadinessPatchSHA256 = "87b97484bbed6adc2d727e49922766af96579a6b4337a44da799cc993b13d3b3"
+var (
+	CurrentHostReadinessGuardID     = hostprovenance.SourceBuildGuard()
+	CurrentHostReadinessPatchSHA256 = hostprovenance.DefaultSourceBuild().ReadinessPatchSHA
 
-// Retain the original default; selecting e9 artifacts is explicit and never upgrades an installed runtime.
-const CurrentHostSourceCommit = "90465b67ec16765631d54c195af19d9ff3c3a770"
-const CurrentHostE9SourceCommit = "e9f584be6d3b491ce777bb6823f30bc2bbc6f195"
+	CurrentHostSourceCommit   = hostprovenance.DefaultSourceBuild().Commit
+	CurrentHostE9SourceCommit = mustSourceBuildCommitByID("e9")
+)
+
+func mustSourceBuildCommitByID(id string) string {
+	for _, src := range hostprovenance.SourceBuilds() {
+		if src.ID == id {
+			return src.Commit
+		}
+	}
+	panic("missing hostprovenance source build " + id)
+}
 
 func supportedCurrentHostSource(commit string) bool {
-	return commit == CurrentHostSourceCommit || commit == CurrentHostE9SourceCommit
+	return hostprovenance.IsSourceBuildCommit(commit)
 }
 
 // Bridge readiness must come from the running desktop implementation, not a
@@ -205,7 +216,8 @@ func ReadCurrentHostCapabilities(vendorDir string, bridges CurrentHostBridges) C
 	c.VisualReplyReader = true
 	c.Project = bridges.Project && bridges.ProjectOverlay
 	c.Team = c.Project
-	c.ReadinessGuardReady = m.SafetyPatch.ID == CurrentHostReadinessGuardID && m.SafetyPatch.PatchSHA256 == CurrentHostReadinessPatchSHA256 && m.SafetyPatch.SourceSHA256 == "8c73f32eb14e9ba46d3712bcbc569b2effe74c28bc60fbfa299e08c920bf2812"
+	srcPin, ok := hostprovenance.SourceBuildByCommit(m.SourceCommit)
+	c.ReadinessGuardReady = ok && m.SafetyPatch.ID == srcPin.ReadinessGuard && m.SafetyPatch.PatchSHA256 == srcPin.ReadinessPatchSHA && m.SafetyPatch.SourceSHA256 == srcPin.ReadinessSourceSHA
 	c.VisualReplies = c.ReadinessGuardReady && bridges.HTMLPreview && bridges.VisualReplyIsolation
 	if !c.Project || !c.VisualReplies {
 		c.Reason = "Matching Host artifacts are staged; desktop bridge, Project overlay, or HTML isolation is not ready"

@@ -95,8 +95,8 @@ func settingsConnectionTrigger(c *ui.Context, m Model, compact bool) {
 	status, opacity := state.project(c.Now(), m.ConnectionEpoch, phase)
 	if m.DesktopUpdateInstalling || m.DesktopUpdatePhase == "installing" {
 		status, opacity = "installing", 1
-	} else if status == "" && m.DesktopUpdatePhase != "" && m.DesktopUpdatePhase != "idle" {
-		status, opacity = "update:"+m.DesktopUpdatePhase, 1
+	} else if upd := connectionTriggerUpdatePhase(m); status == "" && upd != "" {
+		status, opacity = "update:"+upd, 1
 	}
 	reduced := c.Preferences().ReduceMotion
 	if reduced {
@@ -229,17 +229,28 @@ func connectionStatusSeat(c *ui.Context, m Model, status string) {
 	}
 }
 
+func connectionTriggerUpdatePhase(m Model) string {
+	if phase := sidebarUpdatePhase(m); phase != "" {
+		return phase
+	}
+	if m.DesktopUpdatePhase == "error" {
+		return "error"
+	}
+	return ""
+}
+
 // The sidebar is a status projection, not the update center. Only actual
 // updater changes should wake the workbench, including during a slow check.
 func desktopUpdateSeat(c *ui.Context, m Model, phase string) {
 	labels := map[string]string{
-		"checking":    workspaceText("正在检查更新…", "Checking for updates…"),
-		"available":   workspaceText("有可用更新", "Update available"),
-		"downloading": workspaceText("正在下载更新…", "Downloading update…"),
-		"verifying":   workspaceText("正在校验更新…", "Verifying update…"),
-		"installing":  workspaceText("正在准备重启…", "Preparing to restart…"),
-		"ready":       workspaceText("安装并重启", "Install and Restart"),
-		"error":       workspaceText("重试更新", "Retry update"),
+		"checking":     workspaceText("正在检查更新…", "Checking for updates…"),
+		"available":    workspaceText("有可用更新", "Update available"),
+		"incompatible": workspaceText("有新版本（需手动更新）", "New version (manual update)"),
+		"downloading":  workspaceText("正在下载更新…", "Downloading update…"),
+		"verifying":    workspaceText("正在校验更新…", "Verifying update…"),
+		"installing":   workspaceText("正在准备重启…", "Preparing to restart…"),
+		"ready":        workspaceText("安装并重启", "Install and Restart"),
+		"error":        workspaceText("重试更新", "Retry update"),
 	}
 	label := labels[phase]
 	if label == "" {
@@ -254,6 +265,8 @@ func desktopUpdateSeat(c *ui.Context, m Model, phase string) {
 	ink := t.Primary
 	if busy {
 		ink = t.MutedForeground
+	} else if phase == "incompatible" {
+		ink = t.WarningForeground
 	}
 	button := coss.Button(c, "", coss.ButtonOptions{
 		Variant:  coss.ButtonGhost,

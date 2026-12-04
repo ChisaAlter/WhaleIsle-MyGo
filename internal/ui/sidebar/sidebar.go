@@ -46,7 +46,7 @@ func sidebarUpdatePhase(m Model) string {
 		return "installing"
 	}
 	switch m.DesktopUpdatePhase {
-	case "checking", "available", "downloading", "verifying", "installing", "ready":
+	case "checking", "available", "incompatible", "downloading", "verifying", "installing", "ready":
 		return m.DesktopUpdatePhase
 	}
 	return ""

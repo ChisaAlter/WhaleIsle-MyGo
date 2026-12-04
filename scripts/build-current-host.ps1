@@ -2,8 +2,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$SourceRoot,
     [string]$WorkRoot,
-    [ValidateSet('90465b67ec16765631d54c195af19d9ff3c3a770', 'e9f584be6d3b491ce777bb6823f30bc2bbc6f195')]
-    [string]$SourceCommit = '90465b67ec16765631d54c195af19d9ff3c3a770',
+    [string]$SourceCommit = '',
     [string]$VendorTarget,
     [switch]$UnifiedShortcuts,
     [switch]$BuildOnly
@@ -11,6 +10,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'env.ps1')
+$ProvenanceFile = Join-Path $ProjectRoot 'internal\hostprovenance\host-provenance.json'
+$Provenance = Get-Content -LiteralPath $ProvenanceFile -Raw -Encoding UTF8 | ConvertFrom-Json
+$AllowedSourceCommits = @($Provenance.sourceBuilds | ForEach-Object { $_.commit })
+if (-not $SourceCommit) {
+    $DefaultBuilds = @($Provenance.sourceBuilds | Where-Object { $_.default -eq $true })
+    if ($DefaultBuilds.Count -ne 1) { throw "Expected exactly 1 default source build in $ProvenanceFile, found $($DefaultBuilds.Count)" }
+    $SourceCommit = $DefaultBuilds[0].commit
+} elseif ($AllowedSourceCommits -notcontains $SourceCommit) {
+    throw "Unsupported SourceCommit '$SourceCommit'. Allowed commits from ${ProvenanceFile}: $($AllowedSourceCommits -join ', ')"
+}
 $ownsWork = -not $PSBoundParameters.ContainsKey('WorkRoot')
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
 $workPrefix = 'whaleisle-current-host-'
@@ -44,6 +53,8 @@ try {
     } finally { Pop-Location }
     & node $Helper finalize $WorkRoot
     if ($LASTEXITCODE -ne 0) { throw 'Current Host artifact verification failed' }
+    & node $Helper verify $WorkRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Current Host build verification failed' }
     if (-not $BuildOnly) {
         $baseVendor = Join-Path $ProjectRoot 'runtime-rc4\vendor'
         if (-not (Test-Path $baseVendor)) { $baseVendor = Join-Path $ProjectRoot 'runtime\vendor' }

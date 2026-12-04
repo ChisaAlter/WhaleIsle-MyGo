@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "upstreamRepo": "https://github.com/deepseek-ai/deepseek-harness.git",
+  "readinessGuards": {
+    "sourceBuild": "mygo-visual-readiness-v1",
+    "sessionRuntime": "mygo-session-runtime-readiness-v1"
+  },
+  "sourceBuilds": [
+    {
+      "id": "default",
+      "default": true,
+      "commit": "90465b67ec16765631d54c195af19d9ff3c3a770",
+      "readinessGuard": "mygo-visual-readiness-v1",
+      "readinessPatchSHA256": "87b97484bbed6adc2d727e49922766af96579a6b4337a44da799cc993b13d3b3",
+      "readinessSourceSHA256": "8c73f32eb14e9ba46d3712bcbc569b2effe74c28bc60fbfa299e08c920bf2812",
+      "platforms": ["windows", "darwin"]
+    },
+    {
+      "id": "e9",
+      "commit": "e9f584be6d3b491ce777bb6823f30bc2bbc6f195",
+      "readinessGuard": "mygo-visual-readiness-v1",
+      "readinessPatchSHA256": "87b97484bbed6adc2d727e49922766af96579a6b4337a44da799cc993b13d3b3",
+      "readinessSourceSHA256": "8c73f32eb14e9ba46d3712bcbc569b2effe74c28bc60fbfa299e08c920bf2812",
+      "platforms": ["windows", "darwin"]
+    }
+  ],
+  "sessionRuntimes": [
+    {
+      "version": "0.2.1-rc.2",
+      "ref": "dsh-v0.2.1-rc.2",
+      "commit": "687f282e8625c6b8d11ff58211a90524be2e4317",
+      "buildProfile": "installed-rc2",
+      "readinessGuard": "mygo-session-runtime-readiness-v1",
+      "platforms": ["windows"],
+      "safety": {
+        "id": "mygo-session-runtime-readiness-v1",
+        "baseSHA256": "b58fda1a53692c10f85f07ad1758cfdc5937062f721315e1b9d55427b34372d8",
+        "patchSHA256": "ed43fdb62635abf846038af45a1cb4a6d45f29147851ce8573c5dc8b41d08d5f",
+        "outputSHA256": "8278107b486c56cd4519232f29e265f84f07943b51d469acd38cc0c6f694ec9b"
+      },
+      "extraEventTypes": []
+    },
+    {
+      "version": "0.2.1-rc.4",
+      "ref": "dsh-v0.2.1-rc.4",
+      "commit": "504a01a9578abc2c6f1fb896b1dc322c9fe24f66",
+      "buildProfile": "installed-rc4",
+      "readinessGuard": "mygo-session-runtime-readiness-v1",
+      "platforms": ["windows"],
+      "safety": {
+        "id": "mygo-session-runtime-readiness-v1",
+        "baseSHA256": "270c0b7a152a8f137ce255073c76cedce1aec68c2403a0033c17a57ee97ebd23",
+        "patchSHA256": "ed43fdb62635abf846038af45a1cb4a6d45f29147851ce8573c5dc8b41d08d5f",
+        "outputSHA256": "00dd3a8aed5fe4f98f852d4d5a81d910cd1dbed01922cfa23a1004d7d364abb3"
+      },
+      "extraEventTypes": []
+    },
+    {
+      "version": "0.2.2-rc.2",
+      "ref": "dsh-v0.2.2-rc.2",
+      "commit": "ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c",
+      "buildProfile": "installed-0.2.2-rc.2",
+      "readinessGuard": "mygo-session-runtime-readiness-v1",
+      "platforms": ["windows"],
+      "safety": {
+        "id": "mygo-session-runtime-readiness-v1",
+        "baseSHA256": "270c0b7a152a8f137ce255073c76cedce1aec68c2403a0033c17a57ee97ebd23",
+        "patchSHA256": "ed43fdb62635abf846038af45a1cb4a6d45f29147851ce8573c5dc8b41d08d5f",
+        "outputSHA256": "00dd3a8aed5fe4f98f852d4d5a81d910cd1dbed01922cfa23a1004d7d364abb3"
+      },
+      "extraEventTypes": ["team/mode", "subagent/catalog", "assistant/attempt"]
+    },
+    {
+      "version": "0.2.2-rc.5",
+      "ref": "dsh-v0.2.2-rc.5",
+      "commit": "9c2670d3bce5275e0d1610272958121af87787bb",
+      "buildProfile": "installed-0.2.2-rc.5",
+      "readinessGuard": "mygo-session-runtime-readiness-v1",
+      "platforms": ["windows"],
+      "safety": {
+        "id": "mygo-session-runtime-readiness-v1",
+        "baseSHA256": "270c0b7a152a8f137ce255073c76cedce1aec68c2403a0033c17a57ee97ebd23",
+        "patchSHA256": "ed43fdb62635abf846038af45a1cb4a6d45f29147851ce8573c5dc8b41d08d5f",
+        "outputSHA256": "00dd3a8aed5fe4f98f852d4d5a81d910cd1dbed01922cfa23a1004d7d364abb3"
+      },
+      "extraEventTypes": ["team/mode", "subagent/catalog", "assistant/attempt"]
+    }
+  ]
+}

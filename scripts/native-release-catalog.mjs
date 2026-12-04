@@ -4,11 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {verifyRuntime as verifyHost, supportedCommits} from './current-host.mjs';
-import {guardID as sessionGuard} from './session-runtime-readiness.mjs';
+import {verifyRuntime as verifyHost} from './current-host.mjs';
+import {sessionRuntimeForCommit, sourceBuildForCommit} from './host-provenance.mjs';
 
 const application = 'whaleisle-mygo';
-const guard = 'mygo-visual-readiness-v1';
 const tagPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const maxInstallerBytes = 8 * 2**30;
 const blockBytes = 4 * 2**20;
@@ -56,6 +55,26 @@ function downloadURLs(config, installer, tag) {
   }
   return {url: urls[route], downloadURLs: urls};
 }
+export function assertWindowsCatalogHost(host, arch) {
+  const sourcePin = sourceBuildForCommit(host.sourceCommit);
+  const sessionPin = sessionRuntimeForCommit(host.sourceCommit);
+  const guarded =
+    sourcePin !== undefined &&
+      sourcePin.platforms.includes('windows') &&
+      host.safetyPatch?.id === sourcePin.readinessGuard &&
+      host.safetyPatch?.patchSHA256 === sourcePin.readinessPatchSHA256 &&
+      host.safetyPatch?.sourceSHA256 === sourcePin.readinessSourceSHA256 ||
+    sessionPin !== undefined &&
+      sessionPin.platforms.includes('windows') &&
+      host.buildProfile === sessionPin.buildProfile &&
+      host.safetyPatch?.id === sessionPin.readinessGuard &&
+      host.safetyPatch?.baseSHA256 === sessionPin.safety.baseSHA256 &&
+      host.safetyPatch?.patchSHA256 === sessionPin.safety.patchSHA256 &&
+      host.safetyPatch?.outputSHA256 === sessionPin.safety.outputSHA256;
+  if (!guarded || host.platform !== 'win32' || host.arch !== (arch === 'amd64' ? 'x64' : 'arm64')) {
+    throw Error('Host is not the native MyGo-compatible runtime');
+  }
+}
 async function inspectWindows(stage, installer, arch) {
   const expectedMachine = arch === 'amd64' ? 0x8664 : 0xaa64;
   if (peMachine(path.join(stage, 'whaleisle.exe')) !== expectedMachine) throw Error('MyGo executable target mismatch');
@@ -66,14 +85,7 @@ async function inspectWindows(stage, installer, arch) {
   if (fs.readFileSync(path.join(stage, '.runtime-staged'), 'utf8').trim() !== '1') throw Error('Invalid runtime staging marker');
   const vendor = path.join(stage, 'runtime/vendor');
   const host = await verifyHost(vendor);
-  const installedProfile = {
-    '687f282e8625c6b8d11ff58211a90524be2e4317': 'installed-rc2',
-    '504a01a9578abc2c6f1fb896b1dc322c9fe24f66': 'installed-rc4',
-    'ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c': 'installed-0.2.2-rc.2',
-    '9c2670d3bce5275e0d1610272958121af87787bb': 'installed-0.2.2-rc.5',
-  }[host.sourceCommit];
-  const guarded = supportedCommits.includes(host.sourceCommit) && host.safetyPatch?.id === guard || installedProfile !== undefined && host.buildProfile === installedProfile && host.safetyPatch?.id === sessionGuard;
-  if (!guarded || host.platform !== 'win32' || host.arch !== (arch === 'amd64' ? 'x64' : 'arm64')) throw Error('Host is not the native MyGo-compatible runtime');
+  assertWindowsCatalogHost(host, arch);
   if (peMachine(path.join(stage, 'runtime/node/node.exe')) !== expectedMachine) throw Error('Bundled Node target mismatch');
   return {runtimeIncluded, hostSourceCommit: host.sourceCommit, hostReadinessGuard: host.safetyPatch.id};
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/app/updater"
 	desktopupdate "whaleisle/internal/desktop/update"
+	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
@@ -29,12 +31,52 @@ func (s *mainState) ensureNativeUpdateCenter() { s.updaterCenter().EnsureLoaded(
 func (s *mainState) ensureNativeUpdateCenterAsync(w *mygo.Window) {
 	s.updaterCenter().EnsureLoadedAsync(updaterWindow(w))
 }
+func vendorBinJSPath() string {
+	return filepath.Join(paths.VendorDir(), "deepseek-harness", "apps", "cli", "lib", "bin.js")
+}
+
+func probeVendorBinJS(binJS string) bool {
+	info, err := os.Stat(binJS)
+	return err == nil && !info.IsDir()
+}
+
+func (s *mainState) probeVendorReadyObserved(binJS string) (bool, uint64) {
+	s.vendorStatMu.Lock()
+	defer s.vendorStatMu.Unlock()
+	seq := s.updaterCenter().NextVendorReadySeq()
+	return probeVendorBinJS(binJS), seq
+}
+
+func (s *mainState) publishVendorReady(ready bool, obs uint64) bool {
+	return s.updaterCenter().SetVendorReadyObservation(ready, obs)
+}
+
+func (s *mainState) readVendorReady(win *mygo.Window) bool {
+	binJS := vendorBinJSPath()
+	ready, obs, fresh := s.vendorProbe.getObserved(binJS, time.Second, func() (bool, uint64) {
+		return s.probeVendorReadyObserved(binJS)
+	}, func(next bool, nextObs uint64, changed bool) {
+		centerChanged := s.publishVendorReady(next, nextObs)
+		if changed || centerChanged {
+			s.launcherSurfaceInvalidator(win)()
+		}
+	})
+	if fresh && s.publishVendorReady(ready, obs) {
+		s.launcherSurfaceInvalidator(win)()
+	}
+	return ready
+}
+
 func (s *mainState) startNativeUpdateCenter(w *mygo.Window) {
 	u := s.updaterCenter()
 	go func() {
-		binJS := filepath.Join(paths.VendorDir(), "deepseek-harness", "apps", "cli", "lib", "bin.js")
-		info, err := os.Stat(binJS)
-		u.SetVendorReady(err == nil && !info.IsDir())
+		binJS := vendorBinJSPath()
+		ready, obs, fresh := s.vendorProbe.refreshObserved(binJS, func() (bool, uint64) {
+			return s.probeVendorReadyObserved(binJS)
+		})
+		if fresh && s.publishVendorReady(ready, obs) {
+			s.launcherSurfaceInvalidator(w)()
+		}
 		u.StartBackground(updaterWindow(w))
 	}()
 }
@@ -56,13 +98,19 @@ func (s *mainState) refreshStartupUpdateAttention(w *mygo.Window) {
 	s.updaterCenter().RefreshAttention(updaterWindow(w))
 }
 
+const nativeReleasesURL = "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases"
+
 func (s *mainState) withNativeReleases(win *mygo.Window, m launcher.Model) launcher.Model {
 	u := s.updaterCenter()
 	winRef := updaterWindow(win)
 	snap := u.PrepareLauncherModel(winRef, m.VendorReady)
+	m.VendorReady = snap.VendorReady
 	m.Releases = snap.Rows
 	m.RouteUnavailable = snap.RouteUnavailable
 	m.ReleaseBusy = snap.Busy
+	m.ReleaseRefreshing = snap.Refreshing
+	m.ReleaseRefreshSequence = snap.RefreshSequence
+	m.ReleaseCatalogRetry = snap.CatalogRetry
 	m.ReleaseStatus = snap.Status
 	m.ReleaseError = snap.Err
 	m.ReleaseSelectedPackage = snap.Selected
@@ -81,9 +129,17 @@ func (s *mainState) withNativeReleases(win *mygo.Window, m launcher.Model) launc
 	m.OnInstallRelease = func(packageID string) { u.Download(winRef, packageID, !m.VendorReady) }
 	m.OnInstallUpdate = func() { u.Download(winRef, "", !m.VendorReady) }
 	m.OnSelectRelease = func(packageID string) { u.SelectRelease(winRef, packageID) }
+	refreshSeq := snap.RefreshSequence
+	m.OnCancelRefresh = func() { u.CancelRefresh(winRef, refreshSeq) }
 	m.OnCancelRelease = func() { u.Cancel(winRef) }
 	m.OnDismissRelease = func() { u.DismissRelease(winRef) }
 	m.OnStartStagedRelease = func() { u.StartStaged(winRef) }
+	m.OnOpenReleasesPage = func() {
+		if err := desktopwebview.OpenExternal(nativeReleasesURL); err != nil {
+			log.Printf("[updater] open releases page: %v", err)
+		}
+	}
+	m.UpdateIncompatibleReason = snap.IncompatibleReason
 	m.UpdateAvailable = snap.UpdateAvailable
 	if snap.UpdateStatus != "" {
 		m.UpdateStatus = snap.UpdateStatus
@@ -104,11 +160,7 @@ func (s *mainState) syncNativeUpdateModal(c *ui.Context, owner *mygo.Window) {
 	themeID := s.themeID
 	s.mu.Unlock()
 	open := true
-	binJS := filepath.Join(paths.VendorDir(), "deepseek-harness", "apps", "cli", "lib", "bin.js")
-	vendorReady := launcherVendorProbe.get(binJS, time.Second, func() bool {
-		info, err := os.Stat(binJS)
-		return err == nil && !info.IsDir()
-	}, s.launcherSurfaceInvalidator(owner))
+	vendorReady := s.readVendorReady(owner)
 	resolved := theme.ResolveWithSystem(themeID, mygo.Theme.IsDark())
 	dark := resolved.Scheme == theme.SchemeDark
 	colors := resolved.Active(dark)
