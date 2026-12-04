@@ -81,26 +81,85 @@ func AccessibleRing(s Scheme, accent ui.Color) ui.Color {
 	return base.Mix(pole, hi)
 }
 
-// Resolve returns the tokens of scheme with accent as primary, ring and the
-// sidebar's primary/ring. onAccent is the Host theme's on-accent foreground
+// SwitchPalette holds track, thumb, and focus ring colors for toggle switches.
+type SwitchPalette struct {
+	OnTrack   ui.Color
+	OnThumb   ui.Color
+	OffTrack  ui.Color
+	OffThumb  ui.Color
+	FocusRing ui.Color
+}
+
+// FocusRing returns the neutral monochrome focus ring color for scheme s so
+// keyboard outlines stay pale silver in dark mode regardless of Host accent.
+func FocusRing(s Scheme) ui.Color {
+	if s == Dark {
+		return FocusRingDark
+	}
+	return FocusRingLight
+}
+
+// InputFocusBorder returns the 1px pale-silver border color for focused inputs.
+func (t *Tokens) InputFocusBorder() ui.Color {
+	if t != nil && t.Scheme == Dark {
+		return InputFocusBorderDark
+	}
+	return InputFocusBorderLight
+}
+
+// SwitchColors returns monochrome toggle colors so dark-mode switches render
+// white tracks instead of Host accent blue.
+func (t *Tokens) SwitchColors() SwitchPalette {
+	scheme := Light
+	glassActive := false
+	input := Base(Light).Input
+	if t != nil {
+		scheme = t.Scheme
+		glassActive = t.Glass
+		input = t.Input
+	}
+	base := Base(scheme)
+	ring := FocusRing(scheme)
+	if scheme == Dark {
+		return SwitchPalette{
+			OnTrack:   base.Primary,
+			OnThumb:   base.PrimaryForeground,
+			OffTrack:  DarkSwitchOffTrack,
+			OffThumb:  DarkSwitchOffThumb,
+			FocusRing: ring,
+		}
+	}
+	offTrack := input
+	if glassActive || offTrack.A == 0 {
+		offTrack = LightSwitchOffTrack
+	}
+	return SwitchPalette{
+		OnTrack:   base.Primary,
+		OnThumb:   base.Background,
+		OffTrack:  offTrack,
+		OffThumb:  base.Background,
+		FocusRing: ring,
+	}
+}
+
+// Resolve returns the tokens of scheme with accent as primary and the
+// sidebar's primary, while keeping focus rings monochrome via FocusRing(s).
+// onAccent is the Host theme's on-accent foreground
 // (--dsw-alias-label-primary-foreground): upstream DSH decides what reads on
 // its accent, so it wins when present; a computed ReadableOn pick is the
-// fallback for an empty foreground. A transparent accent keeps coss's own
-// primary while ensuring ring contrast meets WCAG 3:1.
+// fallback for an empty foreground.
 func Resolve(s Scheme, accent, onAccent ui.Color) Tokens {
 	t := Tokens{Palette: Base(s), Scheme: s}
+	ring := FocusRing(s)
+	t.Ring, t.SidebarRing = ring, ring
 	if accent.A > 0 {
 		accent.A = 255
 		fg := onAccent
 		if fg.A == 0 {
 			fg = ReadableOn(accent)
 		}
-		ring := AccessibleRing(s, accent)
-		t.Primary, t.PrimaryForeground, t.Ring = accent, fg, ring
-		t.SidebarPrimary, t.SidebarPrimaryForeground, t.SidebarRing = accent, fg, ring
-	} else {
-		t.Ring = AccessibleRing(s, t.Ring)
-		t.SidebarRing = AccessibleRing(s, t.SidebarRing)
+		t.Primary, t.PrimaryForeground = accent, fg
+		t.SidebarPrimary, t.SidebarPrimaryForeground = accent, fg
 	}
 	if g := glass.Load(); g != nil && g.enabled && g.filter != nil {
 		t.Glass = true

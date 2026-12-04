@@ -29,8 +29,65 @@ var (
 	// DarkGlassDialogBase is the dark-mode frosted modal panel tint base.
 	DarkGlassDialogBase = ui.RGB(30, 32, 38)
 
+	// DarkGlassCardBase is the dark-mode frosted card tint base.
+	DarkGlassCardBase = ui.RGB(42, 44, 48)
+
 	// DarkGlassPopoverBase is the dark-mode frosted menu/popover tint base.
-	DarkGlassPopoverBase = ui.RGB(32, 34, 40)
+	DarkGlassPopoverBase = ui.RGB(42, 44, 50)
+
+	// DarkGlassSurfaceRim is the default dark-glass container inner rim.
+	DarkGlassSurfaceRim = ui.RGBA(255, 255, 255, 0.11)
+
+	// DarkGlassPopoverRim is the dark-glass floating menu inner rim.
+	DarkGlassPopoverRim = ui.RGBA(255, 255, 255, 0.14)
+
+	// DarkGlassShadowColor is the dark-glass elevated surface shadow tint.
+	DarkGlassShadowColor = ui.RGBA(0, 0, 0, 0.40)
+
+	// DarkSwitchOffTrack is the dark-mode unchecked switch track wash.
+	DarkSwitchOffTrack = ui.RGBA(255, 255, 255, 0.16)
+
+	// DarkSwitchOffThumb is the dark-mode unchecked switch silver knob.
+	DarkSwitchOffThumb = ui.RGB(173, 178, 184)
+
+	// LightSwitchOffTrack is the light-glass unchecked switch track wash.
+	LightSwitchOffTrack = ui.RGBA(0, 0, 0, 0.16)
+
+	// FocusRingDark is the monochrome pale-silver focus ring for dark mode.
+	FocusRingDark = ui.RGB(184, 189, 197)
+
+	// FocusRingLight is the neutral graphite-silver focus ring for light mode.
+	FocusRingLight = ui.RGB(115, 120, 128)
+
+	// InputFocusBorderDark is the 1px pale-silver border on focused dark inputs.
+	InputFocusBorderDark = ui.RGBA(212, 218, 226, 0.56)
+
+	// InputFocusBorderLight is the 1px neutral-silver border on focused light inputs.
+	InputFocusBorderLight = ui.RGBA(114, 119, 126, 0.80)
+
+	// SidebarNewSessionDarkGlassFill is the frosted dark-glass pill fill for "新会话".
+	SidebarNewSessionDarkGlassFill = ui.RGBA(255, 255, 255, 0.08)
+
+	// SidebarNewSessionDarkGlassHover is the hovered frosted dark-glass fill for "新会话".
+	SidebarNewSessionDarkGlassHover = ui.RGBA(255, 255, 255, 0.13)
+
+	// SidebarNewSessionLightGlassFill is the frosted light-glass pill fill for "新会话".
+	SidebarNewSessionLightGlassFill = ui.RGBA(0, 0, 0, 0.06)
+
+	// SidebarNewSessionLightGlassHover is the hovered frosted light-glass fill for "新会话".
+	SidebarNewSessionLightGlassHover = ui.RGBA(0, 0, 0, 0.10)
+
+	// SidebarGlassSelectedDark is the calm dark-glass active sidebar row wash.
+	SidebarGlassSelectedDark = ui.RGBA(255, 255, 255, 0.095)
+
+	// SidebarGlassHoverDark is the calm dark-glass hovered sidebar row wash.
+	SidebarGlassHoverDark = ui.RGBA(255, 255, 255, 0.055)
+
+	// SidebarGlassSelectedLight is the calm light-glass active sidebar row wash.
+	SidebarGlassSelectedLight = ui.RGBA(0, 0, 0, 0.095)
+
+	// SidebarGlassHoverLight is the calm light-glass hovered sidebar row wash.
+	SidebarGlassHoverLight = ui.RGBA(0, 0, 0, 0.055)
 
 	// CursorFallbackColor keeps pointer decoration visible when no theme accent
 	// has resolved yet.
