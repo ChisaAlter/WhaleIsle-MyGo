@@ -30,7 +30,6 @@ const (
 //
 // A nil pointer shows an off switch that does nothing.
 func Switch(c *ui.Context, on *bool) ui.Element {
-	t := c.Theme()
 	live := on != nil
 	if !live {
 		on = new(bool)
@@ -40,11 +39,13 @@ func Switch(c *ui.Context, on *bool) ui.Element {
 		sw.Disabled(true)
 	}
 	// The thumb slides on the swap motion; without motion it is already there.
+	dt := design.For(c)
+	swColors := dt.SwitchColors()
 	pos := SwapMotion.Animate(sw, "thumb", boolF32(*on))
-	track := t.Border.Mix(t.TextMuted, 0.7)
-	face := design.TW.White
+	track := swColors.OffTrack.Mix(swColors.OnTrack, pos)
+	face := swColors.OffThumb.Mix(swColors.OnThumb, pos)
 	sw.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(r, track.Mix(t.Accent, pos), r.H/2)
+		p.Fill(r, track, r.H/2)
 		x := r.X + switchPadding + (r.W-2*switchPadding-switchThumb)*pos
 		p.Fill(ui.Rect{X: x, Y: r.Y + (r.H-switchThumb)/2, W: switchThumb, H: switchThumb}, face, switchThumb/2)
 	})

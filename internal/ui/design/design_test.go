@@ -19,13 +19,47 @@ func TestPalettesMatchSpec(t *testing.T) {
 	}
 }
 
+func TestMonochromeSwitchAndFocusTokens(t *testing.T) {
+	accent := ui.Hex("#7aaaff")
+	for _, s := range []Scheme{Light, Dark} {
+		tk := Resolve(s, accent, ui.Color{})
+		sw := tk.SwitchColors()
+		bg := Base(s).Background
+		if c := Contrast(sw.OnThumb, sw.OnTrack); c < 3.5 {
+			t.Fatalf("scheme %d switch ON contrast %.2f < 3.5 (thumb=%+v track=%+v)", s, c, sw.OnThumb, sw.OnTrack)
+		}
+		if s == Dark {
+			if sw.OnTrack != Base(Dark).Primary {
+				t.Fatalf("dark switch ON track = %+v, want neutral white %+v", sw.OnTrack, Base(Dark).Primary)
+			}
+			if sw.OffTrack == (ui.Color{}) || sw.OffThumb != DarkSwitchOffThumb {
+				t.Fatalf("dark switch OFF = (%+v, %+v), want visible track + %+v", sw.OffTrack, sw.OffThumb, DarkSwitchOffThumb)
+			}
+		}
+		if tk.Primary != accent {
+			t.Fatalf("scheme %d Primary = %+v, want Host accent %+v", s, tk.Primary, accent)
+		}
+		if tk.Ring != FocusRing(s) || tk.SidebarRing != FocusRing(s) {
+			t.Fatalf("scheme %d Ring=%+v SidebarRing=%+v, want FocusRing %+v", s, tk.Ring, tk.SidebarRing, FocusRing(s))
+		}
+		if c := Contrast(tk.Ring.Over(bg), bg); c < 3.0 {
+			t.Fatalf("scheme %d FocusRing %+v on %+v contrast %.2f < 3.0", s, tk.Ring, bg, c)
+		}
+		border := tk.InputFocusBorder()
+		cardBg := Base(s).Card
+		if c := Contrast(border.Over(cardBg), cardBg); c < 3.0 {
+			t.Fatalf("scheme %d InputFocusBorder %+v on %+v contrast %.2f < 3.0", s, border, cardBg, c)
+		}
+	}
+}
+
 func TestAccentOverrideIsReadable(t *testing.T) {
 	for _, accent := range []ui.Color{
 		ui.Hex("#4176e6"), ui.Hex("#4d6bfe"), ui.Hex("#7aaaff"), ui.Hex("#52525b"), ui.Hex("#ffff00"), ui.Hex("#777777"), ui.Hex("#000000"), ui.Hex("#ffffff"), ui.Hex("#e11d48"),
 	} {
 		for _, s := range []Scheme{Light, Dark} {
 			tk := Resolve(s, accent, ui.Color{})
-			wantRing := AccessibleRing(s, accent)
+			wantRing := FocusRing(s)
 			if tk.Primary != accent || tk.Ring != wantRing || tk.SidebarRing != wantRing {
 				t.Fatalf("scheme %d accent %v: primary=%v ring=%v sidebarRing=%v wantRing=%v", s, accent, tk.Primary, tk.Ring, tk.SidebarRing, wantRing)
 			}

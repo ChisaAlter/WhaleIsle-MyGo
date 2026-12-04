@@ -77,11 +77,15 @@ func paintVoiceControls(c *ui.Context, m Model, height float32) {
 			return
 		}
 		if glyph == "microphone" {
-			control := ui.ButtonBase(c).Label(label).Tooltip(label).
-				Width(height).Height(height).Padding(0).Radius(design.RadiusFull).
-				Background(t.Secondary).BorderWidth(0).TextColor(t.SecondaryForeground).
-				Cursor(ui.CursorPointer).Center().Disabled(disabled)
-			control.Children(func() { ui.Icon(c, voiceMicrophoneIcon).Size(design.IconMD, design.IconMD).PassThrough() })
+			control := coss.Button(c, "", coss.ButtonOptions{
+				Variant:  coss.ButtonSecondary,
+				Size:     coss.ButtonIconSM,
+				Label:    label,
+				Disabled: disabled,
+				Content: func() {
+					ui.Icon(c, voiceMicrophoneIcon).Size(design.IconSM, design.IconSM).TextColor(t.SecondaryForeground).PassThrough()
+				},
+			}).Tooltip(label).Width(height).Height(height).Radius(design.RadiusFull)
 			if control.Clicked() {
 				action()
 			}

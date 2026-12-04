@@ -13,8 +13,20 @@ func TestChromeTailTokensExactValues(t *testing.T) {
 	if got, want := DarkGlassDialogBase, ui.RGB(30, 32, 38); got != want {
 		t.Fatalf("DarkGlassDialogBase = %+v, want %+v", got, want)
 	}
-	if got, want := DarkGlassPopoverBase, ui.RGB(32, 34, 40); got != want {
+	if got, want := DarkGlassCardBase, ui.RGB(42, 44, 48); got != want {
+		t.Fatalf("DarkGlassCardBase = %+v, want %+v", got, want)
+	}
+	if got, want := DarkGlassPopoverBase, ui.RGB(42, 44, 50); got != want {
 		t.Fatalf("DarkGlassPopoverBase = %+v, want %+v", got, want)
+	}
+	if got, want := DarkSwitchOffThumb, ui.RGB(173, 178, 184); got != want {
+		t.Fatalf("DarkSwitchOffThumb = %+v, want %+v", got, want)
+	}
+	if DarkSwitchOffTrack.A == 0 {
+		t.Fatalf("DarkSwitchOffTrack must be visible, got %+v", DarkSwitchOffTrack)
+	}
+	if SidebarNewSessionDarkGlassFill.A == 0 || SidebarGlassSelectedDark.A == 0 || SidebarGlassHoverDark.A == 0 {
+		t.Fatalf("sidebar dark-glass tokens must be non-transparent")
 	}
 	if got, want := ContrastDarkInk, ui.RGB(15, 17, 21); got != want {
 		t.Fatalf("ContrastDarkInk = %+v, want %+v", got, want)

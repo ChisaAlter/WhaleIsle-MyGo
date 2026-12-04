@@ -68,13 +68,19 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	label := composerText("访问模式，当前：", "Access mode, current: ") + display
 	trigger := chip(c, picker.open, ink).Label(label).Tooltip(description).
 		Disabled(locked).Bind(&picker.nav.Anchor)
+	chipInk := ink
+	if trigger.Hovered() || trigger.Pressed() {
+		chipInk = t.AccentForeground
+	} else if picker.open {
+		chipInk = t.Foreground
+	}
 	trigger.Children(func() {
 		if icon := permissionMenuIcon(value); icon != nil {
-			ui.Icon(c, icon).Size(design.IconXS, design.IconXS).Shrink(0)
+			ui.Icon(c, icon).Size(design.IconSM, design.IconSM).TextColor(chipInk).Shrink(0)
 		}
 		widgets.FlipText(c, display, widgets.FlipTextOptions{
 			Key:        "permission-trigger",
-			Color:      ink,
+			Color:      chipInk,
 			FontSize:   design.TextSM.Size,
 			LineHeight: design.TextSM.LineHeight,
 			FontWeight: design.WeightMedium,
@@ -102,6 +108,8 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	if trigger.Clicked() {
 		picker.open = !picker.open
 		picker.nav.Focused = false
+		picker.nav.HoveredIndex = -1
+		picker.nav.HighlightActive = trigger.FocusVisible()
 		picker.pointerPresent = false
 		picker.nav.Active = 0
 		for i, option := range options {
@@ -113,6 +121,8 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	}
 	if !picker.open {
 		picker.nav.Focused = false
+		picker.nav.HoveredIndex = -1
+		picker.nav.HighlightActive = false
 		return
 	}
 	if len(picker.nav.Rows) != len(options) {
@@ -126,7 +136,7 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	}
 	menuIconColor := t.PopoverForeground
 	ui.PopoverBase(c, trigger, &picker.open, func(panel ui.Element) {
-		panel = menuSurface(c, panel.Padding(design.Sp(1)).Gap(0).MinWidth(144).MaxWidth(360).
+		panel = menuSurface(c, panel.Padding(design.Sp(1)).Gap(0).MinWidth(160).MaxWidth(360).
 			AttachTo(trigger, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0, 0, design.Sp(1), 0))
 		pointerX, pointerY, pointerPresent := panel.PointerPosition()
 		pointerMoved := pointerPresent && (!picker.pointerPresent || picker.pointerX != pointerX || picker.pointerY != pointerY)
@@ -135,11 +145,13 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 		if len(options) > 0 {
 			if panel.Shortcut(0, ui.KeyDown) {
 				picker.nav.Active = (picker.nav.Active + 1) % len(options)
+				picker.nav.HighlightActive = true
 				picker.nav.Rows[picker.nav.Active].RequestFocus(c)
 				reveal = true
 			}
 			if panel.Shortcut(0, ui.KeyUp) {
 				picker.nav.Active = (picker.nav.Active + len(options) - 1) % len(options)
+				picker.nav.HighlightActive = true
 				picker.nav.Rows[picker.nav.Active].RequestFocus(c)
 				reveal = true
 			}
@@ -156,14 +168,20 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 				}
 			}
 			coss.ScrollArea(c, coss.ScrollAreaOptions{}, func() {
+				hoveredRow := -1
 				for i, option := range options {
 					i, option := i, option
 					row := menuRow(c).Label(option.Label).Tooltip(option.Description).Bind(picker.nav.Rows[i])
-					if pointerMoved && row.Hovered() {
-						picker.nav.Active = i
-						reveal = false
+					if row.Hovered() {
+						hoveredRow = i
+						if pointerMoved {
+							picker.nav.Active = i
+							picker.nav.HoveredIndex = i
+							picker.nav.HighlightActive = true
+							reveal = false
+						}
 					}
-					if i == picker.nav.Active {
+					if i == picker.nav.Active && picker.nav.HighlightActive {
 						row = row.Background(t.Accent).TextColor(t.AccentForeground)
 						if reveal {
 							row.ScrollIntoView()
@@ -174,7 +192,7 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 							ui.Icon(c, icon).Size(design.IconXS, design.IconXS).Shrink(0).TextColor(menuIconColor)
 						}
 						ui.Row(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, option.Label).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(t.PopoverForeground).MinWidth(0).SingleLine()
+							ui.Text(c, option.Label).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(t.PopoverForeground).MinWidth(0).SingleLine()
 							if option.ID == session.PermissionAutoReview {
 								coss.Badge(c, "EXP", coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeSM}).Shrink(0)
 							}
@@ -194,6 +212,10 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 							m.OnPermissionChange(option.ID)
 						}
 					}
+				}
+				if pointerMoved && hoveredRow < 0 && picker.nav.HoveredIndex >= 0 {
+					picker.nav.HighlightActive = false
+					picker.nav.HoveredIndex = -1
 				}
 			}).FillWidth().MaxHeight(320)
 		})

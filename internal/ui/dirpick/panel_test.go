@@ -385,3 +385,33 @@ func TestEditPathSubmitsTheTypedDraftOnEnter(t *testing.T) {
 		t.Fatalf("Enter did not submit the typed path: %v", submitted)
 	}
 }
+
+func TestNativeModeSwitchRendersSingleLabelAndToggles(t *testing.T) {
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(i18n.DefaultLocale)
+	s := fixtureBrowser()
+	var toggled []bool
+	m := Model{
+		State:        &s,
+		OnNativeMode: func(next bool) { toggled = append(toggled, next) },
+	}
+	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 680, 500)
+	var sw *ui.InteractiveBox
+	for _, b := range tt.Interactives() {
+		if b.Role == ui.RoleSwitch && b.Label == "Windows folder picker" {
+			b := b
+			sw = &b
+			break
+		}
+	}
+	if sw == nil {
+		t.Fatal("missing RoleSwitch for Windows folder picker")
+	}
+	if sw.Rect.W > 34 {
+		t.Fatalf("Windows folder picker switch width = %.1f, want <= 34 (duplicate visible label inside coss.Switch)", sw.Rect.W)
+	}
+	tt.ClickAt(sw.Rect.X+sw.Rect.W/2, sw.Rect.Y+sw.Rect.H/2)
+	if len(toggled) != 1 || !toggled[0] {
+		t.Fatalf("OnNativeMode calls = %v, want [true]", toggled)
+	}
+}

@@ -47,7 +47,16 @@ const (
 	InvalidRingAlphaDark  float32 = 0.24
 	// BorderWidth is the 1 DIP `border`.
 	BorderWidth float32 = 1
+
+	// ComposerDisabledSendOpacity dims the send trigger when the draft cannot submit.
+	ComposerDisabledSendOpacity float32 = 0.42
+
+	// ComposerDarkGlassCardFloor keeps the dark-glass composer card visibly frosted.
+	ComposerDarkGlassCardFloor float32 = 0.58
 )
+
+// TextChip is the compact 13/20 metadata chip and dropdown menu label scale.
+var TextChip = TextStyle{Size: 13, LineHeight: 20}
 
 // Opacity rules (tokens.json opacity).
 const (

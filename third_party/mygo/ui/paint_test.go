@@ -400,3 +400,41 @@ func TestBorderOneClipZeroSizedChildPaintsNoGhostPixels(t *testing.T) {
 		}
 	}
 }
+
+type noopMaterial struct{}
+
+func (noopMaterial) PaintMaterial(*Painter, Rect, [4]float32) {}
+
+func TestMaterialResetsOpaqueUntilOpaqueChild(t *testing.T) {
+	opaque := map[string]bool{}
+	probe := func(c *context, name string) *node {
+		return coreBox(c).Height(16).FillWidth().Draw(func(p *Painter, r Rect) {
+			opaque[name] = p.opaque
+		})
+	}
+	tt := coreNewTester(func(c *context) {
+		coreColumn(c).Fill().Background(RGB(20, 22, 26)).Children(func() {
+			probe(c, "before")
+			coreColumn(c).FillWidth().Height(80).Material(noopMaterial{}).Children(func() {
+				probe(c, "inside-material")
+				coreColumn(c).FillWidth().Height(24).Background(RGB(42, 44, 50)).Children(func() {
+					probe(c, "inside-opaque-child")
+				})
+			})
+			probe(c, "after")
+		})
+	}, 200, 140)
+	tt.Frame()
+	if !opaque["before"] {
+		t.Fatal("probe before fillMaterial should be opaque")
+	}
+	if opaque["inside-material"] {
+		t.Fatal("probe directly inside fillMaterial should disable ClearType subpixel AA (opaque=false)")
+	}
+	if !opaque["inside-opaque-child"] {
+		t.Fatal("probe inside opaque child of fillMaterial should restore opaque=true")
+	}
+	if !opaque["after"] {
+		t.Fatal("probe after fillMaterial should restore outer opaque=true")
+	}
+}

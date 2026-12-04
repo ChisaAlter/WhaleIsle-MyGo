@@ -234,7 +234,7 @@ func View(c *ui.Context, m Model) {
 					label := dirText("Windows 系统选择器", "Windows folder picker")
 					ui.Text(c, label).FontSize(theme.InterfaceSize(13)).TextColor(muted).SingleLine()
 					native := s.UseNative
-					if ui.Switch(c, &native).Label(label).Disabled(inert).Changed() {
+					if coss.Switch(c, &native, "", coss.CheckOptions{Label: label, Disabled: inert}).Changed() {
 						m.OnNativeMode(native)
 					}
 				})

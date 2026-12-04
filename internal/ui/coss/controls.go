@@ -169,10 +169,11 @@ func Switch(c *ui.Context, on *bool, label string, o CheckOptions) ui.Element {
 	row.Children(func() {
 		track := ui.Box(c).Size(2*thumb-2, thumb+2).Padding(1).Radius(design.RadiusFull).Shrink(0).
 			Transition(ui.ElementTransition{Colors: true, Duration: design.MotionFast, Ease: design.EaseInOut})
+		sw := t.SwitchColors()
 		if *on {
-			track.Background(t.Primary)
+			track.Background(sw.OnTrack)
 		} else {
-			track.Background(t.Input)
+			track.Background(sw.OffTrack)
 		}
 		var sh shadowList
 		var d deco
@@ -194,12 +195,9 @@ func Switch(c *ui.Context, on *bool, label string, o CheckOptions) ui.Element {
 			}
 		}
 		track.Children(func() {
-			thumbCol := t.Background
-			if thumbCol.A < 255 {
-				thumbCol = design.Base(t.Scheme).Background
-			}
-			if design.Contrast(thumbCol, t.Primary) < 3.5 {
-				thumbCol = design.ReadableOn(t.Primary)
+			thumbCol := sw.OffThumb
+			if *on {
+				thumbCol = sw.OnThumb
 			}
 			th := ui.Box(c).Size(w, thumb).Radius(design.RadiusFull).Background(thumbCol).Margin(0, 0, 0, x)
 			var ts shadowList

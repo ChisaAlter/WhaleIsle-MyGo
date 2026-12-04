@@ -92,10 +92,7 @@ func controlLook(e ui.Element, t *design.Tokens, s State, radius float32) {
 	case invalid:
 		bc = t.Destructive.Alpha(0.36)
 	case focus:
-		bc = t.Ring
-		base := t.Ring
-		base.A = 255
-		sh.add(0, 0, 1, design.InputRingWidth, base.Alpha(design.InputRingAlpha))
+		bc = t.InputFocusBorder()
 	case disabled:
 	default:
 		if !t.Glass {

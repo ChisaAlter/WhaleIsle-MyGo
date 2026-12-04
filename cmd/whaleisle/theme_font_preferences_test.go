@@ -37,8 +37,8 @@ func TestAppearanceFrameMapsNativeInteractiveTokens(t *testing.T) {
 			if dark {
 				scheme = design.Dark
 			}
-			if wantFocus := design.AccessibleRing(scheme, native.Accent); native.Focus != wantFocus {
-				t.Fatalf("native focus=%+v, want WCAG-compliant focus %+v", native.Focus, wantFocus)
+			if wantFocus := design.FocusRing(scheme); native.Focus != wantFocus {
+				t.Fatalf("native focus=%+v, want monochrome focus %+v", native.Focus, wantFocus)
 			}
 			if c := design.Contrast(native.Focus.Over(native.Background), native.Background); c < 3.0 {
 				t.Fatalf("native focus %+v contrast on %+v = %.2f < 3.0", native.Focus, native.Background, c)

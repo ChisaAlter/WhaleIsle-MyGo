@@ -22,9 +22,10 @@ const (
 func settingsToggle(c *ui.Context, title string, value *bool, disabled bool) ui.Element {
 	t := tk(c)
 	on := value != nil && *value
-	track := t.Input
+	sw := t.SwitchColors()
+	track := sw.OffTrack
 	if on {
-		track = t.Primary
+		track = sw.OnTrack
 	}
 	toggle := ui.ButtonBase(c).Label(title).Width(toggleWidth).Height(toggleHeight).Shrink(0).
 		Radius(design.RadiusFull).Padding(0).Gap(0).AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).Checked(on)
@@ -33,7 +34,10 @@ func settingsToggle(c *ui.Context, title string, value *bool, disabled bool) ui.
 	}
 	x := toggle.AnimateWith("settings-toggle-thumb", b01(on)*(toggleKnob-4), design.MotionFast, design.EaseInOut)
 	focus := toggle.FocusVisible() && !disabled
-	thumb, ring := switchThumbColor(t), t.Ring
+	thumb, ring := sw.OffThumb, sw.FocusRing
+	if on {
+		thumb = sw.OnThumb
+	}
 	shadow := design.TW.Black.Alpha(0.05)
 	// The track and the thumb are painted, not laid out: a child box would take
 	// the pointer hit before the button sees it and the switch would stop
@@ -55,17 +59,6 @@ func settingsToggle(c *ui.Context, title string, value *bool, disabled bool) ui.
 		p.Fill(knob, thumb, toggleKnob/2)
 	})
 	return toggle
-}
-
-func switchThumbColor(t *design.Tokens) ui.Color {
-	bg := t.Background
-	if bg.A < 255 {
-		bg = design.Base(t.Scheme).Background
-	}
-	if design.Contrast(bg, t.Primary) >= 3.5 {
-		return bg
-	}
-	return design.ReadableOn(t.Primary)
 }
 
 func b01(on bool) float32 {

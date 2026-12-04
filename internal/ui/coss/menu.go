@@ -401,17 +401,22 @@ func menuRow(c *ui.Context, t *design.Tokens, it *MenuItem, i int, autofocus boo
 func menuSwitch(c *ui.Context, t *design.Tokens, on bool) {
 	const thumb = 12
 	track := ui.Box(c).Size(2*thumb-2, thumb+2).Padding(1).Radius(design.RadiusFull).Shrink(0)
+	sw := t.SwitchColors()
 	if on {
-		track.Background(t.Primary)
+		track.Background(sw.OnTrack)
 	} else {
-		track.Background(t.Input)
+		track.Background(sw.OffTrack)
 	}
 	var sh shadowList
 	sh.inset(0, 1, 0, 0, black.Alpha(0.04))
 	d := deco{radius: design.RadiusFull}
 	finish(track, &sh, &d)
 	track.Children(func() {
-		th := ui.Box(c).Size(thumb, thumb).Radius(design.RadiusFull).Background(t.Background).Margin(0, 0, 0, b2f(on)*(thumb-4))
+		thumbCol := sw.OffThumb
+		if on {
+			thumbCol = sw.OnThumb
+		}
+		th := ui.Box(c).Size(thumb, thumb).Radius(design.RadiusFull).Background(thumbCol).Margin(0, 0, 0, b2f(on)*(thumb-4))
 		var ts shadowList
 		ts.scale(design.ShadowSm, black, 0.05)
 		finish(th, &ts, nil)

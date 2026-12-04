@@ -5,7 +5,12 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/dsh"
+	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 )
 
 func TestComposerCardNoOuterShadowAnd12pxMenuRadius(t *testing.T) {
@@ -16,13 +21,16 @@ func TestComposerCardNoOuterShadowAnd12pxMenuRadius(t *testing.T) {
 			p.Popover = p.Popover.Alpha(0.70)
 		})
 		var menuBounds ui.Rect
+		var borderCol ui.Color
 		tt := ui.NewTester(func(c *ui.Context) {
 			t := design.For(c)
-			card := ui.Box(c).Width(200).Height(60)
-			composerCardElevation(card, t, false, false)
+			borderCol = composerCardBorder(t, true)
 			menuBounds = menuPanelLook(c, ui.Box(c).Width(160).Height(80)).Bounds()
 		}, 300, 200)
 		tt.Frame()
+		if borderCol.A == 0 {
+			t.Fatal("composerCardBorder focused alpha = 0")
+		}
 		if menuBounds.W != 160 {
 			t.Fatalf("menuPanelLook width=%v, want 160", menuBounds.W)
 		}
@@ -103,5 +111,106 @@ func TestComposerSuppressBackdropBlurAndEditStatusGlassSurface(t *testing.T) {
 	}
 	if blurredEditSpan >= plainEditSpan/2 || plainEditSpan < 40 {
 		t.Fatalf("composer-edit-status did not apply unified glass blur surface: blurredSpan=%d plainSpan=%d", blurredEditSpan, plainEditSpan)
+	}
+}
+
+func TestPermissionMenuMouseOpenHasNoUnhoveredRowHighlight(t *testing.T) {
+	prevLocale := i18n.Locale()
+	t.Cleanup(func() {
+		i18n.SetLocale(prevLocale)
+		design.SetGlass(false, nil)
+	})
+	i18n.SetLocale(i18n.LocaleZH)
+	design.SetGlass(true, func(_ design.Scheme, p *design.Palette) {
+		p.Card = p.Card.Alpha(0.40)
+		p.Popover = p.Popover.Alpha(0.65)
+	})
+	d := NewDraftState("")
+	m := Model{
+		State: d,
+		Draft: &d.Text,
+		PermissionOptions: []session.PermissionOption{
+			{Value: "read-only", Label: "Read Only"},
+			{Value: "workspace-write", Label: "Workspace Write"},
+			{Value: session.PermissionFullAccess, Label: "Full access"},
+		},
+		OnPermissionChange: func(string) {},
+		Snapshot: session.ViewState{
+			SelectedID:              "s1",
+			SelectedPermission:      "Workspace Write",
+			SelectedPermissionValue: "workspace-write",
+			NativeContributions: dsh.NativeContributions{
+				Known:             true,
+				PermissionCommand: true,
+			},
+		},
+	}
+	var darkTokens design.Tokens
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(ui.DarkTheme())
+		darkTokens = *design.For(c)
+		ui.Column(c).Fill().Background(ui.RGB(18, 28, 38)).Padding(240, 24, 24, 24).Children(func() {
+			View(c, m)
+		})
+	}, 720, 420)
+	tt.Frame()
+	if got := composerCardFill(&darkTokens); float32(got.A)/255 < design.ComposerDarkGlassCardFloor-0.01 {
+		t.Fatalf("dark glass composerCardFill alpha = %.2f, want >= %.2f", float32(got.A)/255, design.ComposerDarkGlassCardFloor)
+	}
+	tt.Click("访问模式，当前：" + i18n.T(i18n.KeyComposerPermissionWorkspace))
+	tt.Frame()
+	rowRect, ok := tt.Find(i18n.T(i18n.KeyComposerPermissionWorkspace))
+	if !ok {
+		t.Fatal("selected permission menu row missing after click open")
+	}
+	unhoveredPx := tt.Image().RGBAAt(int(rowRect.X+rowRect.W-10), int(rowRect.Y+6))
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	nextRow, ok := tt.Find(i18n.T(i18n.KeyComposerPermissionFullAccess))
+	if !ok {
+		t.Fatal("full-access menu row missing")
+	}
+	keyHighlightedPx := tt.Image().RGBAAt(int(nextRow.X+nextRow.W-10), int(nextRow.Y+6))
+	diff := int(keyHighlightedPx.R) - int(unhoveredPx.R)
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff < 6 {
+		t.Fatalf("expected clean unhovered row on mouse open vs keyboard highlight (unhovered=%+v key=%+v)", unhoveredPx, keyHighlightedPx)
+	}
+}
+
+func TestDarkBackdropWithoutGlassKeepsComposerCardDark(t *testing.T) {
+	t.Cleanup(func() {
+		chrome.ConfigureBackdrop("", wallpapers.Defaults())
+		design.SetGlass(false, nil)
+	})
+	design.SetGlass(false, nil)
+	chrome.ConfigureBackdrop("builtin-ambient", wallpapers.Defaults())
+	d := NewDraftState("")
+	m := Model{
+		State: d,
+		Draft: &d.Text,
+		Hero:  true,
+		Snapshot: session.ViewState{
+			SelectedID:     "s1",
+			WorkspaceReady: true,
+		},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(ui.DarkTheme())
+		ui.Column(c).Fill().Background(ui.RGB(14, 44, 48)).Padding(80, 24, 24, 24).Children(func() {
+			View(c, m)
+		})
+	}, 640, 320)
+	tt.SetDark(true)
+	tt.Frame()
+	card, ok := tt.Find("Composer card")
+	if !ok {
+		t.Fatal("composer card missing")
+	}
+	px := tt.Image().RGBAAt(int(card.X+card.W-40), int(card.Y+20))
+	if px.R >= 90 || px.G >= 90 || px.B >= 90 {
+		t.Fatalf("dark backdrop without glass painted bright white/gray card %v, want dark frosted charcoal", px)
 	}
 }

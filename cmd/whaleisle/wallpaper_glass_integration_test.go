@@ -682,11 +682,11 @@ func TestLightFlatNoBackdropDisablesGlassAndAcrylicCurvesMatchReference(t *testi
 	if pal.Sidebar != chrome.MaterialFill(ui.RGB(27, 27, 28), chrome.ShowThroughAlpha(prefs, true)) {
 		t.Fatalf("Acrylic Sidebar = %+v, want #1b1b1c @ ShowThroughAlpha", pal.Sidebar)
 	}
-	if pal.Card != chrome.MaterialFill(ui.RGB(32, 32, 35), 0.80) {
-		t.Fatalf("Acrylic Card = %+v, want #202023 @ 0.80", pal.Card)
+	if pal.Card != chrome.MaterialFill(design.DarkGlassCardBase, 0.80) {
+		t.Fatalf("Acrylic Card = %+v, want DarkGlassCardBase @ 0.80", pal.Card)
 	}
-	if pal.Popover != chrome.MaterialFill(ui.RGB(38, 39, 43), 0.48) {
-		t.Fatalf("Acrylic Popover = %+v, want rgb(38,39,43) @ 0.48", pal.Popover)
+	if pal.Popover != chrome.MaterialFill(design.DarkGlassPopoverBase, 0.48) {
+		t.Fatalf("Acrylic Popover = %+v, want DarkGlassPopoverBase @ 0.48", pal.Popover)
 	}
 }
 

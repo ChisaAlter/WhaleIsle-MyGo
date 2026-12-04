@@ -239,7 +239,7 @@ func machineEditor(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEdi
 		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 			coss.Checkbox(c, &o.UseAgent, label("使用 SSH Agent", "Use SSH agent"), coss.CheckOptions{Disabled: s.Busy})
 			coss.Checkbox(c, &o.KeyboardInteractive, label("键盘交互（OTP/二次验证）", "Keyboard-interactive (OTP/2FA)"), coss.CheckOptions{Disabled: s.Busy})
-			ui.Switch(c, &o.EncryptPassword).Label(label("存入系统钥匙串", "Store in system keychain")).Disabled(s.Busy)
+			coss.Switch(c, &o.EncryptPassword, label("存入系统钥匙串", "Store in system keychain"), coss.CheckOptions{Disabled: s.Busy})
 		})
 		ui.Text(c, label("跳板机", "Jump host")).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600)
 		editorField(c, label("跳板主机", "Jump host"), &o.ProxyHost, s.Busy, "", false, border)

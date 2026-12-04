@@ -9,30 +9,24 @@ import (
 
 func TestComposerFocusBorderSoftAndInvariant(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		scheme    design.Scheme
-		accent    ui.Color
-		ring      ui.Color
-		wantAlpha uint8
+		name   string
+		scheme design.Scheme
+		accent ui.Color
 	}{
-		{"light-deepseek-opaque-ring", design.Light, ui.RGB(65, 118, 230), ui.RGB(65, 118, 230), 242},
-		{"light-deepseek-translucent-ring", design.Light, ui.RGB(65, 118, 230), ui.RGBA(65, 118, 230, 0.35), 242},
-		{"dark-deepseek-opaque-ring", design.Dark, ui.RGB(122, 170, 255), ui.RGB(122, 170, 255), 224},
-		{"dark-deepseek-translucent-ring", design.Dark, ui.RGB(122, 170, 255), ui.RGBA(122, 170, 255, 0.35), 224},
-		{"dark-neutral-gray", design.Dark, ui.Hex("#52525b"), ui.Color{}, 224},
-		{"light-neutral-gray", design.Light, ui.Hex("#52525b"), ui.Color{}, 242},
+		{"light-deepseek", design.Light, ui.RGB(65, 118, 230)},
+		{"dark-deepseek", design.Dark, ui.RGB(122, 170, 255)},
+		{"dark-neutral-gray", design.Dark, ui.Hex("#52525b")},
+		{"light-neutral-gray", design.Light, ui.Hex("#52525b")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tok := design.Resolve(tc.scheme, tc.accent, ui.Color{})
-			if tc.ring.A > 0 {
-				tok.Ring = tc.ring
-			}
 			got := composerCardBorder(&tok, true)
-			if tc.ring.A > 0 && (got.R != tc.ring.R || got.G != tc.ring.G || got.B != tc.ring.B) {
-				t.Fatalf("focused border RGB=%v want RGB from %v", got, tc.ring)
+			want := tok.InputFocusBorder()
+			if got != want {
+				t.Fatalf("focused border=%v want InputFocusBorder=%v", got, want)
 			}
-			if got.A < tc.wantAlpha-2 || got.A > tc.wantAlpha+2 {
-				t.Fatalf("focused border alpha=%d want ~%d", got.A, tc.wantAlpha)
+			if tc.scheme == design.Dark && got.B-got.R > 18 {
+				t.Fatalf("dark focused border %v stays overly blue", got)
 			}
 			bg := design.Base(tc.scheme).Background
 			if c := design.Contrast(got.Over(bg), bg); c < 3.0 {

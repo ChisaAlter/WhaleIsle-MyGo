@@ -83,8 +83,8 @@ func lightGlassMenuAlpha(prefs wallpapers.Preferences) float32 {
 func applyDarkGlassPalette(p *design.Palette, canvasA, sidebarA, panelA, menuA float32) {
 	p.Background = chrome.MaterialFill(ui.RGB(21, 21, 23), canvasA)
 	p.Sidebar = chrome.MaterialFill(ui.RGB(27, 27, 28), sidebarA)
-	p.Card = chrome.MaterialFill(ui.RGB(32, 32, 35), panelA)
-	p.Popover = chrome.MaterialFill(ui.RGB(38, 39, 43), menuA)
+	p.Card = chrome.MaterialFill(design.DarkGlassCardBase, panelA)
+	p.Popover = chrome.MaterialFill(design.DarkGlassPopoverBase, menuA)
 	p.Code = ui.RGB(27, 27, 28)
 	p.Border = ui.RGBA(255, 255, 255, 0.07)
 	p.SidebarBorder = ui.RGBA(255, 255, 255, 0.055)
