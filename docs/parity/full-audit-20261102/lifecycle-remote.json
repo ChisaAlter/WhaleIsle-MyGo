@@ -214,8 +214,8 @@
       "mygoEvidence": [
         "tmp/stabilize-20261102/package-result.json: version/appSourceCommit/installerSourceCommit: 正式 app 为 5549e627、安装器为 4863a0de",
         "runtime/vendor/harness-upstream.json:1-6: Host 0.2.1-rc.2 / 687f282e 来源",
-        "docs/parity/full-audit-20261102/AUDIT-CONTRACT.md: 固定当前源码+轨迹工作树及 trajectory.1 诊断程序边界",
-        "docs/release-stabilization-20261102.md: 当前候选及验收边界"
+        "5ab76ecc:docs/parity/full-audit-20261102/AUDIT-CONTRACT.md: 固定当前源码+轨迹工作树及 trajectory.1 诊断程序边界",
+        "5ab76ecc:docs/release-stabilization-20261102.md: 当前候选及验收边界"
       ],
       "finding": "原正式 installer 未包含本轮轨迹 phase 与诊断日志改动；源码工作树、正式 rc.3 与当前诊断程序不是同一候选。包内 Host 仍为 rc.2，不应由桌面 rc.3 推断 Host 升级。",
       "evidenceLevel": "historical-evidence",
@@ -283,7 +283,7 @@
         "third_party/mygo/single_instance.go:184-204: MyGo 使用 name/package identifier 派生自己的 socket，与 Electron 锁不互通",
         "internal/harness/prepare.go:16-53: 启动会准备共享 web profile",
         "internal/config/config.go:426-430: 只对合作 writer 加锁；明确 Electron 不是合作 writer",
-        "docs/status.md:537: 已记录两个版本不能同时运行"
+        "5ab76ecc:docs/status.md:537: 已记录两个版本不能同时运行"
       ],
       "finding": "同 MyGo 二次启动有保护；跨 Electron/MyGo 默认同数据目录但锁协议不同，已审启动链未发现拒绝原版正在占用该 profile 的产品 guard。配置有外部修改检测，仍不能把它扩大为 Host/profile/session 全域互斥或无竞争写保证。",
       "evidenceLevel": "code",
@@ -751,7 +751,7 @@
         "internal/desktop/update/native_releases.go:134-159: GitHub 默认源，CNB 没配置返回错误",
         "internal/desktop/update/native_releases.go:174-243: tag/platform/format/hash/size/Host provenance 校验",
         "scripts/native-release-catalog.mjs: 描述已构建/签名原生包、source/runtime 验证；不发布",
-        "docs/release-stabilization-20261102.md: 候选为本地未签名、未发布"
+        "5ab76ecc:docs/release-stabilization-20261102.md: 候选为本地未签名、未发布"
       ],
       "finding": "原生专用 catalog 正确避免错装原版，但 MyGo CNB 分发源仍要额外环境配置；本轮正式包只在本地，没有发布/默认 feed 可用证据。不能把“支持渠道字段”当成用户可直接更新。",
       "evidenceLevel": "code",
@@ -798,7 +798,7 @@
       "mygoEvidence": [
         "internal/desktop/components/generic_catalog.go:72-164: 真磁盘 samples/registry 及 orphan rows",
         "internal/desktop/components/generic.go:77-180,217-306: lazy Node worker、实际动作/进度",
-        "internal/desktop/components/generic-source/README.md:1-19: 固定来源与无制造 catalog 约束",
+        "5ab76ecc:internal/desktop/components/generic-source/README.md:1-19: 固定来源与无制造 catalog 约束",
         "cmd/whaleisle/generic_components.go:33-113; cmd/whaleisle/component_changes.go:21-155: claim/busy、保护动作与反馈",
         "internal/ui/launcher/panel.go:619-790: 真实动作和错误展示"
       ],
@@ -873,7 +873,7 @@
         "internal/ui/remote/phone.go:139-205; settings_body.go:172-294,505-543: 实际offer gate、QR/复制和网卡失效提示",
         "internal/desktop/phoneremote/runtime.go:83-175,230-252,330-381: 资源验证/代际/过期处理",
         "internal/desktop/phoneremote/bridge.cjs:20-33,97-120: manager真实snapshot与有效offer",
-        "docs/release-stabilization-20261102.md: TestPackagedMobileBuiltFixture 消费最终stage通过；未做真机"
+        "5ab76ecc:docs/release-stabilization-20261102.md: TestPackagedMobileBuiltFixture 消费最终stage通过；未做真机"
       ],
       "finding": "最终包资源消费者已有通过证据；真正手机扫码、第二设备网络、relay、TLS信任和往返消息都未验收。UI与控制链有实现，不可记“手机远程已可用”。",
       "evidenceLevel": "external-blocked",
@@ -1165,13 +1165,13 @@
       "scope": "原版版本/来源识别；没有执行原版或重提取"
     },
     {
-      "command": "只读读取 tmp/stabilize-20261102/packaged-headless/report.json、install-result.json、package-result.json、docs/release-stabilization-20261102.md",
+      "command": "只读读取 tmp/stabilize-20261102/packaged-headless/report.json、install-result.json、package-result.json、5ab76ecc:docs/release-stabilization-20261102.md",
       "result": "复用真实packaged Host8项、独立GUID完整安装/升级/卸载范围证据；未重跑",
       "scope": "已存在scoped/historical证据；不认证桌面、真实模型或原安装接管"
     }
   ],
   "summary": "生命周期/远程完成40项能力审查。确定代码差距包括设置检查更新仍走未配置旧Feed、缺原版durable更新中心、导入压缩/最新标题和unsupported/mixed库存语义、缺长期手机配对链接撤销、原生SSH转发失败被成功文案遮住、安装器品牌不一致、更新HTTP未接系统代理/PAC；共享profile跨Electron/MyGo互斥和界面故障恢复为部分保护。已有8项Host/独立GUID安装通过仅在其范围有效。P0数据后果路径（退出草稿/共享数据迁移/远程写入）和所有真实系统/手机/SSH验收仍未完成。原项目dirty Whale任务准入delta单列，不算当前安装差距。",
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-lifecycle-actions.json"
   ]

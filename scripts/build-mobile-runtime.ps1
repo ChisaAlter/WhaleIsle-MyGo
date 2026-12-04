@@ -104,15 +104,25 @@ try {
     & $Node @prepArgs
     if ($LASTEXITCODE -ne 0) { throw 'Mobile source preparation failed' }
     $Upstream = Join-Path $Work 'vendor\chisacode-remote'
+    $NpmCli = Join-Path $NodeDir 'node_modules\npm\bin\npm-cli.js'
     Push-Location $Upstream
     try {
         # Locked dependency graph; enable only the required native build scripts.
-        & $Npm ci --ignore-scripts --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw 'Mobile npm ci failed' }
-        & $Npm rebuild esbuild better-sqlite3 node-pty
-        if ($LASTEXITCODE -ne 0) { throw 'Mobile Node ABI rebuild failed' }
-        & $Npm run build:server
-        if ($LASTEXITCODE -ne 0) { throw 'Mobile server build failed' }
+        if (Test-Path -LiteralPath $NpmCli -PathType Leaf) {
+            & $Node $Helper exec-work --work $Work --token $workToken -- $Node $NpmCli ci --ignore-scripts --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'Mobile npm ci failed' }
+            & $Node $Helper exec-work --work $Work --token $workToken -- $Node $NpmCli rebuild esbuild better-sqlite3 node-pty
+            if ($LASTEXITCODE -ne 0) { throw 'Mobile Node ABI rebuild failed' }
+            & $Node $Helper exec-work --work $Work --token $workToken -- $Node $NpmCli run build:server
+            if ($LASTEXITCODE -ne 0) { throw 'Mobile server build failed' }
+        } else {
+            & $Node $Helper exec-work --work $Work --token $workToken -- $Npm ci --ignore-scripts --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'Mobile npm ci failed' }
+            & $Node $Helper exec-work --work $Work --token $workToken -- $Npm rebuild esbuild better-sqlite3 node-pty
+            if ($LASTEXITCODE -ne 0) { throw 'Mobile Node ABI rebuild failed' }
+            & $Node $Helper exec-work --work $Work --token $workToken -- $Npm run build:server
+            if ($LASTEXITCODE -ne 0) { throw 'Mobile server build failed' }
+        }
     } finally { Pop-Location }
     & $Node $Helper bundle $Work
     if ($LASTEXITCODE -ne 0) { throw 'Mobile browser bundle build failed' }

@@ -215,7 +215,7 @@
     }
   ],
   "summary": "顶部结构与原版确有硬差异，局部测试反而固化了错误合同；窄列和扩展视图另有可达性缺口。当前产品可用性不能从无桌面接口通过推定。",
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-navigation-actions.json"
   ]

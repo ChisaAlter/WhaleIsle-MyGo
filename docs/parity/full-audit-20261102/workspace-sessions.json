@@ -86,7 +86,7 @@
         "date": "2026-11-02",
         "result": "FAIL",
         "level": "production Go Store + actual delivered Host + compiled production sidebar filter",
-        "report": "RUNTIME-ACCEPTANCE.md",
+        "report": "5ab76ecc:docs/parity/full-audit-20261102/RUNTIME-ACCEPTANCE.md",
         "receipt": "evidence/runtime-acceptance.json"
       }
     },
@@ -965,7 +965,7 @@
   ],
   "checksRun": [
     {
-      "command": "Read AUDIT-CONTRACT.md; inspect numbered production source and installed rc.2 client libraries; no product code execution",
+      "command": "Read 5ab76ecc:docs/parity/full-audit-20261102/AUDIT-CONTRACT.md; inspect numbered production source and installed rc.2 client libraries; no product code execution",
       "result": "完成41项功能入口/状态/Host/持久化/失败路径记录；发现P0中文删除取消和全局新会话归属错误，用户行内新会话失败仍有效",
       "scope": "只读源码审查，不是运行通过"
     },
@@ -981,7 +981,7 @@
     }
   ],
   "summary": "本领域不能验收为可用。41项能力已逐项记录；最高风险为：WS-003中文永久删除确认的Esc/×可触发删除；WS-002全局新会话省略workspaceId导致Host不挂成员而侧栏隐藏；WS-001用户新建工作区后新会话无反应为当前有效P0失败、根因unknown。另有注册失败无可见错误、工作区采纳未接会话/草稿和默认初始化覆盖已有空选择，以及界面偏好旧draft覆盖新工作区等P1。目录底层真实Host历史验收只覆盖窄范围，不能继续宣称完整工作区→新会话用户路径已通过。",
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-navigation-actions.json",
     "supplement-chat-actions.json",

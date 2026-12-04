@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	launcherctl "whaleisle/internal/app/launcher"
 )
 
 // appLogFile holds the log's file open for the life of the process; without a
@@ -42,6 +44,13 @@ func startAppLog(userData string) error {
 		return nil
 	}
 	path := appLogPath(userData)
+	if launcherctl.IsolatedDesktopRun() {
+		checked, err := launcherctl.ValidatePathWithinRoot(path, userData)
+		if err != nil {
+			return err
+		}
+		path = checked
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

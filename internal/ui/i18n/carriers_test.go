@@ -467,6 +467,43 @@ func isUnresolvedCarrierType(t types.Type) bool {
 	return false
 }
 
+func isUnixCarrierGOOS(goos string) bool {
+	switch goos {
+	case "aix", "android", "darwin", "dragonfly", "freebsd", "hurd",
+		"illumos", "ios", "linux", "netbsd", "openbsd", "solaris":
+		return true
+	}
+	return false
+}
+
+func evalStdCarrierTag(tag, goos, goarch string, cgo bool, toolSet, releaseTagSet map[string]bool) (val, isStd bool) {
+	if !isStandardCarrierBuildTag(tag) {
+		return false, false
+	}
+	switch {
+	case tag == goos || tag == goarch:
+		return true, true
+	case goos == "android" && tag == "linux":
+		return true, true
+	case goos == "ios" && tag == "darwin":
+		return true, true
+	case goos == "illumos" && tag == "solaris":
+		return true, true
+	case tag == "cgo":
+		return cgo, true
+	case tag == "unix":
+		return isUnixCarrierGOOS(goos), true
+	case tag == "gc":
+		return true, true
+	case strings.HasPrefix(tag, "go1."):
+		return releaseTagSet[tag], true
+	case toolSet[tag]:
+		return true, true
+	default:
+		return false, true
+	}
+}
+
 func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte, error) {
 	if len(files) <= 1 {
 		return []map[string][]byte{files}, nil
@@ -529,13 +566,60 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 		osArches = append(osArches, [2]string{"linux", archName}, [2]string{"windows", archName})
 	}
 
-	releaseTagSet := make(map[string]bool, len(build.Default.ReleaseTags))
-	for _, rt := range build.Default.ReleaseTags {
-		releaseTagSet[rt] = true
+	const maxSubsets = 512
+	type targetCfg struct {
+		os   string
+		arch string
+		cgo  bool
+		tags []string
+	}
+	var subsets []map[string][]byte
+	seenKeys := map[string]bool{}
+	covered := make(map[string]bool, len(allNames))
+	tryConfig := func(cfg targetCfg) error {
+		ctxt := build.Context{
+			GOOS:        cfg.os,
+			GOARCH:      cfg.arch,
+			Compiler:    "gc",
+			CgoEnabled:  cfg.cgo,
+			ReleaseTags: build.Default.ReleaseTags,
+			BuildTags:   cfg.tags,
+			ToolTags:    carrierToolTagsForArch(cfg.arch),
+			OpenFile: func(p string) (io.ReadCloser, error) {
+				if src, ok := byBase[filepath.Base(p)]; ok {
+					return io.NopCloser(bytes.NewReader(src)), nil
+				}
+				return nil, os.ErrNotExist
+			},
+		}
+		var matched []string
+		for _, name := range allNames {
+			if ok, err := ctxt.MatchFile(".", filepath.Base(name)); err == nil && ok {
+				matched = append(matched, name)
+				covered[name] = true
+			}
+		}
+		if len(matched) == 0 {
+			return nil
+		}
+		key := strings.Join(matched, "\x00")
+		if seenKeys[key] {
+			return nil
+		}
+		if len(subsets) >= maxSubsets {
+			return fmt.Errorf("partitionPackageByBuildConfig: exceeded maximum %d build file subsets", maxSubsets)
+		}
+		seenKeys[key] = true
+		sub := make(map[string][]byte, len(matched))
+		for _, name := range matched {
+			sub[name] = files[name]
+		}
+		subsets = append(subsets, sub)
+		return nil
 	}
 
-	var tagProfiles [][]string
 	if len(customTags) <= 8 {
+		var tagProfiles [][]string
 		masks := 1 << len(customTags)
 		for mask := 0; mask < masks; mask++ {
 			var tags []string
@@ -546,17 +630,26 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 			}
 			tagProfiles = append(tagProfiles, tags)
 		}
+		for _, oa := range osArches {
+			for _, cgo := range []bool{false, true} {
+				for _, tags := range tagProfiles {
+					if err := tryConfig(targetCfg{os: oa[0], arch: oa[1], cgo: cgo, tags: tags}); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
 	} else {
 		const (
-			maxDNFTerms = 256
-			maxProfiles = 1024
+			maxDNFTerms    = 256
+			maxSearchSteps = 4096
 		)
+		releaseTagSet := make(map[string]bool, len(build.Default.ReleaseTags))
+		for _, rt := range build.Default.ReleaseTags {
+			releaseTagSet[rt] = true
+		}
 		type tagTerm struct {
 			pos map[string]bool
-			neg map[string]bool
-		}
-		type tagModel struct {
-			pos []string
 			neg map[string]bool
 		}
 		cloneTerm := func(t tagTerm) tagTerm {
@@ -611,14 +704,14 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 		simplifyDNF := func(in []tagTerm) []tagTerm {
 			var out []tagTerm
 			for _, t := range in {
-				covered := false
+				coveredTerm := false
 				for _, prev := range out {
 					if subsumes(prev, t) {
-						covered = true
+						coveredTerm = true
 						break
 					}
 				}
-				if covered {
+				if coveredTerm {
 					continue
 				}
 				kept := out[:0]
@@ -733,278 +826,89 @@ func partitionPackageByBuildConfig(files map[string][]byte) ([]map[string][]byte
 				return nil, fmt.Errorf("partitionPackageByBuildConfig: unsupported constraint node %T", e)
 			}
 		}
-		termToModel := func(t tagTerm) tagModel {
+		termPos := func(t tagTerm) []string {
+			if len(t.pos) == 0 {
+				return nil
+			}
 			pos := make([]string, 0, len(t.pos))
 			for k := range t.pos {
 				pos = append(pos, k)
 			}
 			sort.Strings(pos)
-			neg := make(map[string]bool, len(t.neg))
+			return pos
+		}
+		termKey := func(t tagTerm) string {
+			pos := termPos(t)
+			var neg []string
 			for k := range t.neg {
-				neg[k] = true
+				neg = append(neg, k)
 			}
-			return tagModel{pos: pos, neg: neg}
+			sort.Strings(neg)
+			return strings.Join(pos, ",") + "|" + strings.Join(neg, ",")
 		}
-		modelKey := func(m tagModel) string {
-			var negList []string
-			for k := range m.neg {
-				negList = append(negList, k)
+		steps := 0
+		for _, oa := range osArches {
+			goos, goarch := oa[0], oa[1]
+			toolSet := map[string]bool{}
+			for _, tt := range carrierToolTagsForArch(goarch) {
+				toolSet[tt] = true
 			}
-			sort.Strings(negList)
-			return strings.Join(m.pos, ",") + "|" + strings.Join(negList, ",")
-		}
-		compatibleModels := func(a, b tagModel) bool {
-			for _, t := range a.pos {
-				if b.neg[t] {
-					return false
+			for _, cgo := range []bool{false, true} {
+				stdEvalCGO := func(tag string) (bool, bool) {
+					return evalStdCarrierTag(tag, goos, goarch, cgo, toolSet, releaseTagSet)
 				}
-			}
-			for _, t := range b.pos {
-				if a.neg[t] {
-					return false
+				type fileDNFEntry struct {
+					name string
+					dnf  []tagTerm
 				}
-			}
-			return true
-		}
-		mergeModels := func(a, b tagModel) tagModel {
-			seenPos := make(map[string]bool, len(a.pos)+len(b.pos))
-			pos := make([]string, 0, len(a.pos)+len(b.pos))
-			for _, t := range a.pos {
-				if !seenPos[t] {
-					seenPos[t] = true
-					pos = append(pos, t)
-				}
-			}
-			for _, t := range b.pos {
-				if !seenPos[t] {
-					seenPos[t] = true
-					pos = append(pos, t)
-				}
-			}
-			sort.Strings(pos)
-			neg := make(map[string]bool, len(a.neg)+len(b.neg))
-			for t := range a.neg {
-				neg[t] = true
-			}
-			for t := range b.neg {
-				neg[t] = true
-			}
-			return tagModel{pos: pos, neg: neg}
-		}
-		extractModels := func(h fileBuildHints) ([]tagModel, error) {
-			if len(h.exprs) == 0 || len(h.customTags) == 0 {
-				return nil, nil
-			}
-			seenModels := map[string]bool{}
-			var models []tagModel
-			for _, oa := range osArches {
-				goos, goarch := oa[0], oa[1]
-				toolSet := map[string]bool{}
-				for _, tt := range carrierToolTagsForArch(goarch) {
-					toolSet[tt] = true
-				}
-				stdEval := func(tag string) (bool, bool) {
-					if !isStandardCarrierBuildTag(tag) {
-						return false, false
-					}
-					switch {
-					case tag == goos || tag == goarch:
-						return true, true
-					case tag == "cgo":
-						return false, true
-					case tag == "unix":
-						return goos != "windows" && goos != "plan9" && goos != "js" && goos != "wasip1", true
-					case tag == "gc":
-						return true, true
-					case strings.HasPrefix(tag, "go1."):
-						return releaseTagSet[tag], true
-					case toolSet[tag]:
-						return true, true
-					default:
-						return false, true
-					}
-				}
-				for _, cgo := range []bool{false, true} {
-					stdEvalCGO := func(tag string) (bool, bool) {
-						if tag == "cgo" {
-							return cgo, true
-						}
-						return stdEval(tag)
+				var constrained []fileDNFEntry
+				for _, name := range allNames {
+					h := fileHints[name]
+					if len(h.exprs) == 0 || len(h.customTags) == 0 {
+						continue
 					}
 					dnf := []tagTerm{{}}
 					for _, ex := range h.exprs {
 						ed, err := exprToDNF(ex, false, stdEvalCGO)
 						if err != nil {
-							return nil, err
+							return nil, fmt.Errorf("%s: %w", name, err)
 						}
 						dnf, err = dnfAnd(dnf, ed)
 						if err != nil {
-							return nil, err
+							return nil, fmt.Errorf("%s: %w", name, err)
 						}
 					}
-					for _, term := range dnf {
-						m := termToModel(term)
-						k := modelKey(m)
-						if !seenModels[k] {
-							seenModels[k] = true
-							models = append(models, m)
-						}
+					if len(dnf) > 0 {
+						constrained = append(constrained, fileDNFEntry{name: name, dnf: dnf})
 					}
 				}
-			}
-			sort.Slice(models, func(i, j int) bool {
-				if len(models[i].pos) != len(models[j].pos) {
-					return len(models[i].pos) < len(models[j].pos)
-				}
-				return modelKey(models[i]) < modelKey(models[j])
-			})
-			return models, nil
-		}
-
-		seenProfile := map[string]bool{}
-		addProfile := func(tags []string) error {
-			norm := append([]string(nil), tags...)
-			sort.Strings(norm)
-			key := strings.Join(norm, "\x00")
-			if seenProfile[key] {
-				return nil
-			}
-			if len(tagProfiles) >= maxProfiles {
-				return fmt.Errorf("partitionPackageByBuildConfig: exceeded maximum %d custom build tag profiles", maxProfiles)
-			}
-			seenProfile[key] = true
-			tagProfiles = append(tagProfiles, norm)
-			return nil
-		}
-
-		if err := addProfile(nil); err != nil {
-			return nil, err
-		}
-		for _, ct := range customTags {
-			if err := addProfile([]string{ct}); err != nil {
-				return nil, err
-			}
-		}
-		var perFileModels [][]tagModel
-		for _, name := range allNames {
-			models, err := extractModels(fileHints[name])
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-			if len(models) > 0 {
-				perFileModels = append(perFileModels, models)
-				for _, m := range models {
-					if err := addProfile(m.pos); err != nil {
-						return nil, err
+				visited := map[string]bool{}
+				var search func(idx int, cur tagTerm) error
+				search = func(idx int, cur tagTerm) error {
+					stateKey := fmt.Sprintf("%d:%s", idx, termKey(cur))
+					if visited[stateKey] {
+						return nil
 					}
-				}
-			}
-		}
-		for i := 0; i < len(perFileModels); i++ {
-			for j := i + 1; j < len(perFileModels); j++ {
-				for _, ma := range perFileModels[i] {
-					for _, mb := range perFileModels[j] {
-						if compatibleModels(ma, mb) {
-							if err := addProfile(mergeModels(ma, mb).pos); err != nil {
-								return nil, err
+					visited[stateKey] = true
+					steps++
+					if steps > maxSearchSteps {
+						return fmt.Errorf("partitionPackageByBuildConfig: cross-file build-constraint search exceeded %d steps", maxSearchSteps)
+					}
+					if idx == len(constrained) {
+						return tryConfig(targetCfg{os: goos, arch: goarch, cgo: cgo, tags: termPos(cur)})
+					}
+					for _, t := range constrained[idx].dnf {
+						if merged, ok := mergeTerms(cur, t); ok {
+							if err := search(idx+1, merged); err != nil {
+								return err
 							}
 						}
 					}
+					return search(idx+1, cur)
 				}
-			}
-		}
-		for seedIdx, models := range perFileModels {
-			for _, seed := range models {
-				curF := seed
-				for i := 0; i < len(perFileModels); i++ {
-					if i == seedIdx {
-						continue
-					}
-					for _, cand := range perFileModels[i] {
-						if compatibleModels(curF, cand) {
-							curF = mergeModels(curF, cand)
-							break
-						}
-					}
-				}
-				if err := addProfile(curF.pos); err != nil {
+				if err := search(0, tagTerm{}); err != nil {
 					return nil, err
 				}
-
-				curB := seed
-				for i := len(perFileModels) - 1; i >= 0; i-- {
-					if i == seedIdx {
-						continue
-					}
-					for _, cand := range perFileModels[i] {
-						if compatibleModels(curB, cand) {
-							curB = mergeModels(curB, cand)
-							break
-						}
-					}
-				}
-				if err := addProfile(curB.pos); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if err := addProfile(customTags); err != nil {
-			return nil, err
-		}
-	}
-
-	type targetCfg struct {
-		os   string
-		arch string
-		cgo  bool
-		tags []string
-	}
-
-	var subsets []map[string][]byte
-	seenKeys := map[string]bool{}
-	covered := make(map[string]bool, len(allNames))
-	tryConfig := func(cfg targetCfg) {
-		ctxt := build.Context{
-			GOOS:        cfg.os,
-			GOARCH:      cfg.arch,
-			Compiler:    "gc",
-			CgoEnabled:  cfg.cgo,
-			ReleaseTags: build.Default.ReleaseTags,
-			BuildTags:   cfg.tags,
-			ToolTags:    carrierToolTagsForArch(cfg.arch),
-			OpenFile: func(p string) (io.ReadCloser, error) {
-				if src, ok := byBase[filepath.Base(p)]; ok {
-					return io.NopCloser(bytes.NewReader(src)), nil
-				}
-				return nil, os.ErrNotExist
-			},
-		}
-		var matched []string
-		for _, name := range allNames {
-			if ok, err := ctxt.MatchFile(".", filepath.Base(name)); err == nil && ok {
-				matched = append(matched, name)
-				covered[name] = true
-			}
-		}
-		if len(matched) == 0 {
-			return
-		}
-		key := strings.Join(matched, "\x00")
-		if seenKeys[key] {
-			return
-		}
-		seenKeys[key] = true
-		sub := make(map[string][]byte, len(matched))
-		for _, name := range matched {
-			sub[name] = files[name]
-		}
-		subsets = append(subsets, sub)
-	}
-
-	for _, oa := range osArches {
-		for _, cgo := range []bool{false, true} {
-			for _, tags := range tagProfiles {
-				tryConfig(targetCfg{os: oa[0], arch: oa[1], cgo: cgo, tags: tags})
 			}
 		}
 	}
@@ -2010,4 +1914,88 @@ func xExplode() {}
 	if _, err := partitionPackageByBuildConfig(explodePkg); err == nil {
 		t.Fatal("expected partitionPackageByBuildConfig to fail closed when DNF budget is exceeded")
 	}
+
+	// Codex 3-file cross-file conjunction with blocking disjunction files must not miss a & b & c & !release.
+	threeFileChainPkg := map[string][]byte{
+		"common.go": []byte(`package main
+type safeChain struct{ Note string }
+`),
+		"z_block0.go": []byte(`//go:build (!a || !b || !c) && x1 && x2
+package main
+func b0() {}
+`),
+		"f1.go": []byte(`//go:build a && !release
+package main
+import "whaleisle/internal/ui/welcome"
+type aliasA = welcome.Model
+`),
+		"f2.go": []byte(`//go:build b && !release
+package main
+type aliasB = aliasA
+`),
+		"f3.go": []byte(`//go:build c && !release
+package main
+func useThreeChain(err error) {
+	var m aliasB
+	m.Note = err.Error()
+}
+`),
+		"z_block1.go": []byte(`//go:build (!a || !b || !c) && x3 && x4 && x5 && x6
+package main
+func b1() {}
+`),
+	}
+	chainSubs, err := partitionPackageByBuildConfig(threeFileChainPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chainHits []string
+	seenChain := map[string]bool{}
+	for _, sub := range chainSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range subHits {
+			if !seenChain[h] {
+				seenChain[h] = true
+				chainHits = append(chainHits, h)
+			}
+		}
+	}
+	assertExactHits(t, chainHits, []string{
+		"f3.go:5 assigns raw error to welcome.Model.Note",
+		"f3.go:5 assigns raw error to unresolved type .Note in welcome-importing package",
+	}, []string{"common.go", "z_block0.go", "z_block1.go"})
+
+	// android GOOS satisfies //go:build linux in go/build.
+	androidLinuxPkg := map[string][]byte{
+		"def_android.go": []byte(`//go:build android
+package main
+import "whaleisle/internal/ui/welcome"
+func makeAndroidModel() welcome.Model { return welcome.Model{} }
+`),
+		"use_linux.go": []byte(`//go:build linux
+package main
+func useOnAndroid(err error) {
+	m := makeAndroidModel()
+	m.Note = err.Error()
+}
+`),
+	}
+	andSubs, err := partitionPackageByBuildConfig(androidLinuxPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var andHits []string
+	for _, sub := range andSubs {
+		subHits, err := scanPackageASTPaintedCarriers(sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		andHits = append(andHits, subHits...)
+	}
+	assertExactHits(t, andHits, []string{
+		"use_linux.go:5 assigns raw error to welcome.Model.Note",
+	}, []string{"def_android.go"})
 }

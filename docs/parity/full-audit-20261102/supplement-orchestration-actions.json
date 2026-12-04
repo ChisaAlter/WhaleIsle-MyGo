@@ -4616,7 +4616,7 @@
   ],
   "checksRun": [
     {
-      "command": "完整读取 orchestration.json 49 项与 AUDIT-CONTRACT.md；只读当前 git status",
+      "command": "完整读取 orchestration.json 49 项与 5ab76ecc:docs/parity/full-audit-20261102/AUDIT-CONTRACT.md；只读当前 git status",
       "result": "旧问题、安装基线、44 dirty 扩展及额外 MyGo 合同分离。",
       "scope": "本轮源码审查初始化，无产品写入。"
     },

@@ -1007,8 +1007,7 @@ func scanJSUpstreamWrites(rel, src string) []string {
 	}
 	noCommentStr := string(noComment)
 	maskedStr := string(masked)
-	type span struct{ start, end int }
-	var stmts []span
+	var stmts []jsCodeSpan
 	isExprOrPatternBrace := func(seg string) bool {
 		seg = strings.TrimSpace(seg)
 		if seg == "" {
@@ -1022,7 +1021,7 @@ func scanJSUpstreamWrites(rel, src string) []string {
 		return strings.HasPrefix(seg, "import ") || seg == "import" || strings.HasPrefix(seg, "import\t") || strings.HasPrefix(seg, "import\n")
 	}
 
-	parenDepth, bracketDepth, exprBraceDepth := 0, 0, 0
+	parenDepth, bracketDepth, exprBraceDepth, curBlockDepth := 0, 0, 0, 0
 	stmtStart := 0
 	for i := 0; i < len(masked); i++ {
 		ch := masked[i]
@@ -1045,9 +1044,10 @@ func scanJSUpstreamWrites(rel, src string) []string {
 					exprBraceDepth++
 				} else {
 					if strings.TrimSpace(maskedStr[stmtStart:i]) != "" {
-						stmts = append(stmts, span{stmtStart, i})
+						stmts = append(stmts, jsCodeSpan{start: stmtStart, end: i, blkDepth: curBlockDepth})
 					}
 					stmtStart = i + 1
+					curBlockDepth++
 				}
 			}
 		case '}':
@@ -1056,15 +1056,18 @@ func scanJSUpstreamWrites(rel, src string) []string {
 					exprBraceDepth--
 				} else {
 					if strings.TrimSpace(maskedStr[stmtStart:i]) != "" {
-						stmts = append(stmts, span{stmtStart, i})
+						stmts = append(stmts, jsCodeSpan{start: stmtStart, end: i, blkDepth: curBlockDepth})
 					}
 					stmtStart = i + 1
+					if curBlockDepth > 0 {
+						curBlockDepth--
+					}
 				}
 			}
 		case ';':
 			if parenDepth == 0 && bracketDepth == 0 && exprBraceDepth == 0 {
 				if strings.TrimSpace(maskedStr[stmtStart:i]) != "" {
-					stmts = append(stmts, span{stmtStart, i})
+					stmts = append(stmts, jsCodeSpan{start: stmtStart, end: i, blkDepth: curBlockDepth})
 				}
 				stmtStart = i + 1
 			}
@@ -1082,7 +1085,7 @@ func scanJSUpstreamWrites(rel, src string) []string {
 						}
 					}
 					if !prevContinues && nextNonWS != '.' && nextNonWS != '(' && nextNonWS != '[' && nextNonWS != '?' {
-						stmts = append(stmts, span{stmtStart, i})
+						stmts = append(stmts, jsCodeSpan{start: stmtStart, end: i, blkDepth: curBlockDepth})
 						stmtStart = i + 1
 					}
 				}
@@ -1090,11 +1093,17 @@ func scanJSUpstreamWrites(rel, src string) []string {
 		}
 	}
 	if strings.TrimSpace(maskedStr[stmtStart:]) != "" {
-		stmts = append(stmts, span{stmtStart, len(masked)})
+		stmts = append(stmts, jsCodeSpan{start: stmtStart, end: len(masked), blkDepth: curBlockDepth})
 	}
 
 	seenWriteHit := map[string]bool{}
+	poisonedBindings, topConstSpans, safeImportSpans := collectPoisonedJSBindings(maskedStr, noCommentStr, stmts)
 	fsBindings := newJSFSBindings()
+	for idx, st := range stmts {
+		if safeImportSpans[idx] {
+			fsBindings.updateFromSafeImport(noCommentStr[st.start:st.end], poisonedBindings)
+		}
+	}
 	inspectCallsInRange := func(lo, hi int) {
 		for _, loc := range jsWriteCallHead.FindAllStringSubmatchIndex(maskedStr[lo:hi], -1) {
 			op := maskedStr[lo+loc[2] : lo+loc[3]]
@@ -1132,10 +1141,12 @@ func scanJSUpstreamWrites(rel, src string) []string {
 	}
 
 	assignRe := regexp.MustCompile(`^(?:\s*(?:export\s+)?(?:const|let|var)\s+|\s*)([A-Za-z_$][\w$]*)\s*(\+)?=`)
-	for _, st := range stmts {
+	for idx, st := range stmts {
 		subMasked := maskedStr[st.start:st.end]
 		subNoComment := noCommentStr[st.start:st.end]
-		fsBindings.updateFromStmt(subNoComment)
+		if topConstSpans[idx] {
+			fsBindings.updateFromSafeTopConst(subNoComment, poisonedBindings)
+		}
 		if m := assignRe.FindStringSubmatchIndex(subMasked); m != nil {
 			vName := subMasked[m[2]:m[3]]
 			isAdd := m[4] >= 0
@@ -4011,15 +4022,640 @@ var (
 		"O_NOCTTY":    true,
 	}
 	jsImportFromRe    = regexp.MustCompile(`^(?s)(?:export\s+)?import\s+(.+?)\s+from\s+(?:'([^']+)'|"([^"]+)")\s*$`)
-	jsDeclPrefixRe    = regexp.MustCompile(`^(?:export\s+)?(?:const|let|var)\s+(.+)$`)
+	jsDeclPrefixRe    = regexp.MustCompile(`^(?:export\s+)?const\s+(.+)$`)
 	jsDestructDeclRe  = regexp.MustCompile(`^\{([^}]*)\}\s*=\s*(.+)$`)
-	jsArrayDestructRe = regexp.MustCompile(`^\[([^\]]*)\]\s*=`)
-	jsAssignDeclRe    = regexp.MustCompile(`^([A-Za-z_$][\w$]*)\s*(\+)?=(.*)$`)
+	jsAssignDeclRe    = regexp.MustCompile(`^([A-Za-z_$][\w$]*)\s*=(.*)$`)
 	jsRequireCallRe   = regexp.MustCompile(`^require\(\s*(?:'([^']+)'|"([^"]+)")\s*\)(?:\s*\.\s*([A-Za-z_$][\w$]*))?$`)
-	jsForVarRe        = regexp.MustCompile(`\bfor\s*(?:await\s*)?\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)`)
-	jsFuncParamRe     = regexp.MustCompile(`(?:\bfunction(?:\s+[A-Za-z_$][\w$]*)?\s*\(([^)]*)\)|\(([^)]*)\)\s*=>|\b([A-Za-z_$][\w$]*)\s*=>)`)
+	jsForHeadRe       = regexp.MustCompile(`\bfor\s*(?:await\s*)?\(`)
+	jsCatchHeadRe     = regexp.MustCompile(`\bcatch\s*\(`)
+	jsFuncHeadRe      = regexp.MustCompile(`\bfunction\b(?:\s*\*|\s+[A-Za-z_$][\w$]*)?\s*\(`)
+	jsFuncDeclNameRe  = regexp.MustCompile(`\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(`)
+	jsClassDeclNameRe = regexp.MustCompile(`\bclass\s+([A-Za-z_$][\w$]*)\b`)
+	jsDeclKeywordRe   = regexp.MustCompile(`\b(?:const|let|var)\b`)
+	jsIncDecPreRe     = regexp.MustCompile(`(?:\+\+|--)\s*([A-Za-z_$][\w$]*)`)
+	jsIncDecPostRe    = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*(?:\+\+|--)`)
 	jsIdentTokenRe    = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
 )
+
+type jsCodeSpan struct {
+	start, end int
+	blkDepth   int
+}
+
+func isJSIdentByte(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '$'
+}
+
+var jsNonBindingKeywords = map[string]bool{
+	"if": true, "for": true, "while": true, "switch": true, "with": true, "catch": true,
+	"function": true, "return": true, "throw": true, "typeof": true, "void": true,
+	"delete": true, "await": true, "else": true, "do": true, "try": true,
+	"import": true, "export": true, "new": true, "yield": true, "case": true,
+	"default": true, "in": true, "of": true, "instanceof": true, "extends": true,
+	"class": true, "const": true, "let": true, "var": true, "as": true, "from": true,
+	"async": true, "static": true, "true": true, "false": true, "null": true, "undefined": true,
+}
+
+var jsControlKeywords = map[string]bool{
+	"if": true, "for": true, "while": true, "switch": true, "with": true, "catch": true,
+	"function": true, "return": true, "throw": true, "typeof": true, "void": true,
+	"delete": true, "await": true, "else": true, "do": true, "try": true,
+	"import": true, "export": true, "new": true, "yield": true, "case": true,
+	"default": true, "in": true, "of": true, "instanceof": true, "extends": true, "class": true,
+}
+
+func splitTopLevelJSChunkSpans(s string) [][2]int {
+	var out [][2]int
+	quote := byte(0)
+	depth := 0
+	start := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && quote != '`' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, [2]int{start, i})
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, [2]int{start, len(s)})
+	return out
+}
+
+func topLevelJSEqIndex(s string) int {
+	quote := byte(0)
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && quote != '`' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"', '`':
+			quote = ch
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case '=':
+			if depth != 0 {
+				continue
+			}
+			if i > 0 && (s[i-1] == '=' || s[i-1] == '!' || s[i-1] == '<' || s[i-1] == '>' || s[i-1] == '+' || s[i-1] == '-' || s[i-1] == '*' || s[i-1] == '/' || s[i-1] == '%' || s[i-1] == '&' || s[i-1] == '|' || s[i-1] == '^' || s[i-1] == '?') {
+				continue
+			}
+			if i+1 < len(s) && (s[i+1] == '=' || s[i+1] == '>') {
+				continue
+			}
+			return i
+		}
+	}
+	return -1
+}
+
+func topLevelJSColonIndex(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func findBalancedDelimClose(s string, openIdx int, openCh, closeCh byte) int {
+	if openIdx < 0 || openIdx >= len(s) || s[openIdx] != openCh {
+		return -1
+	}
+	depth := 0
+	for i := openIdx; i < len(s); i++ {
+		switch s[i] {
+		case openCh:
+			depth++
+		case closeCh:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func findBalancedDelimOpenBackward(s string, closeIdx int, openCh, closeCh byte) int {
+	if closeIdx < 0 || closeIdx >= len(s) || s[closeIdx] != closeCh {
+		return -1
+	}
+	depth := 0
+	for i := closeIdx; i >= 0; i-- {
+		switch s[i] {
+		case closeCh:
+			depth++
+		case openCh:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func collectJSBoundIdents(pat string, counts map[string]int) {
+	if eq := topLevelJSEqIndex(pat); eq >= 0 {
+		pat = pat[:eq]
+	}
+	pat = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(pat), "..."))
+	if pat == "" {
+		return
+	}
+	if pat[0] == '{' && findBalancedDelimClose(pat, 0, '{', '}') == len(pat)-1 {
+		inner := pat[1 : len(pat)-1]
+		for _, sp := range splitTopLevelJSChunkSpans(inner) {
+			item := strings.TrimSpace(inner[sp[0]:sp[1]])
+			if eq := topLevelJSEqIndex(item); eq >= 0 {
+				item = strings.TrimSpace(item[:eq])
+			}
+			if item == "" {
+				continue
+			}
+			if col := topLevelJSColonIndex(item); col >= 0 {
+				collectJSBoundIdents(item[col+1:], counts)
+			} else {
+				collectJSBoundIdents(item, counts)
+			}
+		}
+		return
+	}
+	if pat[0] == '[' && findBalancedDelimClose(pat, 0, '[', ']') == len(pat)-1 {
+		inner := pat[1 : len(pat)-1]
+		for _, sp := range splitTopLevelJSChunkSpans(inner) {
+			collectJSBoundIdents(inner[sp[0]:sp[1]], counts)
+		}
+		return
+	}
+	for _, tok := range jsIdentTokenRe.FindAllString(pat, -1) {
+		if !jsNonBindingKeywords[tok] {
+			counts[tok]++
+		}
+	}
+}
+
+func findJSDeclStmtEnd(masked string, declStart int) int {
+	depth := 0
+	lastNonWS := byte(0)
+	for i := declStart; i < len(masked); i++ {
+		ch := masked[i]
+		switch ch {
+		case '(', '[', '{':
+			depth++
+			lastNonWS = ch
+		case ')', ']', '}':
+			if ch == '}' && depth == 0 {
+				return i
+			}
+			if depth > 0 {
+				depth--
+			}
+			lastNonWS = ch
+		case ';':
+			if depth == 0 {
+				return i
+			}
+		case '\n':
+			if depth == 0 && lastNonWS != 0 && lastNonWS != '=' && lastNonWS != ',' && lastNonWS != '(' && lastNonWS != '[' && lastNonWS != '{' && lastNonWS != '+' && lastNonWS != '.' {
+				return i
+			}
+		default:
+			if depth == 0 && (ch == 'i' || ch == 'o') && (i == declStart || !isJSIdentByte(masked[i-1])) {
+				if strings.HasPrefix(masked[i:], "in") && (i+2 == len(masked) || !isJSIdentByte(masked[i+2])) {
+					return i
+				}
+				if strings.HasPrefix(masked[i:], "of") && (i+2 == len(masked) || !isJSIdentByte(masked[i+2])) {
+					return i
+				}
+			}
+			if ch != ' ' && ch != '\t' && ch != '\r' {
+				lastNonWS = ch
+			}
+		}
+	}
+	return len(masked)
+}
+
+func collectPoisonedJSBindings(maskedStr, noCommentStr string, stmts []jsCodeSpan) (poisoned map[string]bool, topConstSpans map[int]bool, safeImportSpans map[int]bool) {
+	poisoned = map[string]bool{}
+	topConstSpans = map[int]bool{}
+	safeImportSpans = map[int]bool{}
+	topDeclCount := map[string]int{}
+	safeTopConstKeywords := map[int]bool{}
+	safeConstAssignEqOffsets := map[int]bool{}
+
+	poisonPat := func(p string) {
+		tmp := map[string]int{}
+		collectJSBoundIdents(p, tmp)
+		for k := range tmp {
+			poisoned[k] = true
+		}
+	}
+	poisonParamList := func(raw string) {
+		for _, sp := range splitTopLevelJSChunkSpans(raw) {
+			poisonPat(raw[sp[0]:sp[1]])
+		}
+	}
+
+	// Pass 1a: collect clean top-level (blkDepth == 0) import and const statements.
+	for idx, st := range stmts {
+		if st.blkDepth != 0 {
+			continue
+		}
+		p := st.start
+		for p < st.end && (maskedStr[p] == ' ' || maskedStr[p] == '\t' || maskedStr[p] == '\r' || maskedStr[p] == '\n') {
+			p++
+		}
+		if p >= st.end {
+			continue
+		}
+		if strings.HasPrefix(maskedStr[p:st.end], "export") && p+6 < st.end && !isJSIdentByte(maskedStr[p+6]) {
+			p += 6
+			for p < st.end && (maskedStr[p] == ' ' || maskedStr[p] == '\t' || maskedStr[p] == '\r' || maskedStr[p] == '\n') {
+				p++
+			}
+		}
+		switch {
+		case strings.HasPrefix(maskedStr[p:st.end], "import") && p+6 < st.end && (maskedStr[p+6] == ' ' || maskedStr[p+6] == '\t' || maskedStr[p+6] == '\n' || maskedStr[p+6] == '\r' || maskedStr[p+6] == '{' || maskedStr[p+6] == '*'):
+			safeImportSpans[idx] = true
+			rawStmt := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(noCommentStr[st.start:st.end]), ";"))
+			if m := jsImportFromRe.FindStringSubmatch(rawStmt); m != nil {
+				clause := strings.TrimSpace(m[1])
+				if lb := strings.IndexByte(clause, '{'); lb >= 0 {
+					if rb := strings.LastIndexByte(clause, '}'); rb > lb {
+						for _, item := range splitTopLevelCommas(clause[lb+1 : rb]) {
+							parts := strings.Fields(strings.TrimSpace(item))
+							if len(parts) == 0 {
+								continue
+							}
+							local := parts[0]
+							if len(parts) == 3 && parts[1] == "as" {
+								local = parts[2]
+							}
+							topDeclCount[local]++
+						}
+						clause = strings.TrimSpace(clause[:lb] + clause[rb+1:])
+					}
+				}
+				for _, rawPart := range splitTopLevelCommas(clause) {
+					part := strings.TrimSpace(rawPart)
+					if part == "" {
+						continue
+					}
+					if strings.HasPrefix(part, "*") {
+						fields := strings.Fields(part)
+						if len(fields) == 3 && fields[0] == "*" && fields[1] == "as" {
+							topDeclCount[fields[2]]++
+						}
+						continue
+					}
+					topDeclCount[part]++
+				}
+			}
+		case strings.HasPrefix(maskedStr[p:st.end], "const") && p+5 < st.end && (maskedStr[p+5] == ' ' || maskedStr[p+5] == '\t' || maskedStr[p+5] == '\n' || maskedStr[p+5] == '\r' || maskedStr[p+5] == '{' || maskedStr[p+5] == '['):
+			safeTopConstKeywords[p] = true
+			topConstSpans[idx] = true
+			declBase := p + 5
+			for _, sp := range splitTopLevelJSChunkSpans(maskedStr[declBase:st.end]) {
+				chunk := maskedStr[declBase+sp[0] : declBase+sp[1]]
+				if eqRel := topLevelJSEqIndex(chunk); eqRel >= 0 {
+					safeConstAssignEqOffsets[declBase+sp[0]+eqRel] = true
+					collectJSBoundIdents(chunk[:eqRel], topDeclCount)
+				} else {
+					collectJSBoundIdents(chunk, topDeclCount)
+				}
+			}
+		}
+	}
+
+	// Pass 1b: poison any let/var, block/nested const, for/catch/fn/arrow/method params, ++/--, and reassignments.
+	for _, loc := range jsDeclKeywordRe.FindAllStringIndex(maskedStr, -1) {
+		kwOff, kwEnd := loc[0], loc[1]
+		if kwOff > 0 && maskedStr[kwOff-1] == '.' {
+			continue
+		}
+		if maskedStr[kwOff:kwEnd] == "const" && safeTopConstKeywords[kwOff] {
+			continue
+		}
+		declEnd := findJSDeclStmtEnd(maskedStr, kwEnd)
+		for _, sp := range splitTopLevelJSChunkSpans(maskedStr[kwEnd:declEnd]) {
+			poisonPat(maskedStr[kwEnd+sp[0] : kwEnd+sp[1]])
+		}
+	}
+	for _, loc := range jsForHeadRe.FindAllStringIndex(maskedStr, -1) {
+		closeIdx := findBalancedDelimClose(maskedStr, loc[1]-1, '(', ')')
+		if closeIdx < 0 {
+			continue
+		}
+		head := maskedStr[loc[1]:closeIdx]
+		if semis := strings.IndexByte(head, ';'); semis >= 0 {
+			poisonParamList(head[:semis])
+		} else {
+			// for..in / for..of
+			inOfIdx := -1
+			depth := 0
+			for i := 0; i < len(head); i++ {
+				switch head[i] {
+				case '(', '[', '{':
+					depth++
+				case ')', ']', '}':
+					if depth > 0 {
+						depth--
+					}
+				default:
+					if depth == 0 && (i == 0 || !isJSIdentByte(head[i-1])) {
+						if (strings.HasPrefix(head[i:], "in") && (i+2 == len(head) || !isJSIdentByte(head[i+2]))) ||
+							(strings.HasPrefix(head[i:], "of") && (i+2 == len(head) || !isJSIdentByte(head[i+2]))) {
+							inOfIdx = i
+						}
+					}
+				}
+				if inOfIdx >= 0 {
+					break
+				}
+			}
+			if inOfIdx >= 0 {
+				poisonPat(head[:inOfIdx])
+			} else {
+				poisonPat(head)
+			}
+		}
+	}
+	for _, loc := range jsCatchHeadRe.FindAllStringIndex(maskedStr, -1) {
+		closeIdx := findBalancedDelimClose(maskedStr, loc[1]-1, '(', ')')
+		if closeIdx >= 0 {
+			poisonPat(maskedStr[loc[1]:closeIdx])
+		}
+	}
+	for _, loc := range jsFuncHeadRe.FindAllStringIndex(maskedStr, -1) {
+		closeIdx := findBalancedDelimClose(maskedStr, loc[1]-1, '(', ')')
+		if closeIdx >= 0 {
+			poisonParamList(maskedStr[loc[1]:closeIdx])
+		}
+	}
+	for _, m := range jsFuncDeclNameRe.FindAllStringSubmatchIndex(maskedStr, -1) {
+		pre := m[0] - 1
+		for pre >= 0 && (maskedStr[pre] == ' ' || maskedStr[pre] == '\t' || maskedStr[pre] == '\r' || maskedStr[pre] == '\n') {
+			pre--
+		}
+		if pre < 0 || maskedStr[pre] != '.' {
+			poisoned[maskedStr[m[2]:m[3]]] = true
+		}
+	}
+	for _, m := range jsClassDeclNameRe.FindAllStringSubmatchIndex(maskedStr, -1) {
+		pre := m[0] - 1
+		for pre >= 0 && (maskedStr[pre] == ' ' || maskedStr[pre] == '\t' || maskedStr[pre] == '\r' || maskedStr[pre] == '\n') {
+			pre--
+		}
+		if pre < 0 || maskedStr[pre] != '.' {
+			poisoned[maskedStr[m[2]:m[3]]] = true
+		}
+	}
+	// Arrows: "(...) =>" and "x =>".
+	for i := 0; i+1 < len(maskedStr); i++ {
+		if maskedStr[i] != '=' || maskedStr[i+1] != '>' {
+			continue
+		}
+		j := i - 1
+		for j >= 0 && (maskedStr[j] == ' ' || maskedStr[j] == '\t' || maskedStr[j] == '\r' || maskedStr[j] == '\n') {
+			j--
+		}
+		if j < 0 {
+			continue
+		}
+		if maskedStr[j] == ')' {
+			if openIdx := findBalancedDelimOpenBackward(maskedStr, j, '(', ')'); openIdx >= 0 {
+				poisonParamList(maskedStr[openIdx+1 : j])
+			}
+		} else if isJSIdentByte(maskedStr[j]) {
+			start := j
+			for start > 0 && isJSIdentByte(maskedStr[start-1]) {
+				start--
+			}
+			ident := maskedStr[start : j+1]
+			if jsIdentTokenRe.FindString(ident) == ident && !jsNonBindingKeywords[ident] {
+				poisoned[ident] = true
+			}
+		}
+	}
+	// Object/class method parameters: "name(params) {" and computed "[sym](params) {".
+	for i := 0; i < len(maskedStr); i++ {
+		if maskedStr[i] != '(' {
+			continue
+		}
+		j := i - 1
+		for j >= 0 && (maskedStr[j] == ' ' || maskedStr[j] == '\t' || maskedStr[j] == '\r' || maskedStr[j] == '\n') {
+			j--
+		}
+		if j < 0 {
+			continue
+		}
+		if maskedStr[j] != ']' {
+			if !isJSIdentByte(maskedStr[j]) {
+				continue
+			}
+			start := j
+			for start > 0 && isJSIdentByte(maskedStr[start-1]) {
+				start--
+			}
+			ident := maskedStr[start : j+1]
+			if jsIdentTokenRe.FindString(ident) != ident || jsControlKeywords[ident] {
+				continue
+			}
+			beforeIdent := start - 1
+			for beforeIdent >= 0 && (maskedStr[beforeIdent] == ' ' || maskedStr[beforeIdent] == '\t' || maskedStr[beforeIdent] == '\r' || maskedStr[beforeIdent] == '\n') {
+				beforeIdent--
+			}
+			if beforeIdent >= 0 && maskedStr[beforeIdent] == '.' {
+				continue
+			}
+		}
+		closeIdx := findBalancedDelimClose(maskedStr, i, '(', ')')
+		if closeIdx < 0 {
+			continue
+		}
+		k := closeIdx + 1
+		for k < len(maskedStr) && (maskedStr[k] == ' ' || maskedStr[k] == '\t' || maskedStr[k] == '\r' || maskedStr[k] == '\n') {
+			k++
+		}
+		if k < len(maskedStr) && maskedStr[k] == '{' {
+			poisonParamList(maskedStr[i+1 : closeIdx])
+		}
+	}
+	for _, m := range jsIncDecPreRe.FindAllStringSubmatchIndex(maskedStr, -1) {
+		k := m[2] - 1
+		for k >= 0 && (maskedStr[k] == ' ' || maskedStr[k] == '\t') {
+			k--
+		}
+		if k < 0 || maskedStr[k] != '.' {
+			poisoned[maskedStr[m[2]:m[3]]] = true
+		}
+	}
+	for _, m := range jsIncDecPostRe.FindAllStringSubmatchIndex(maskedStr, -1) {
+		k := m[2] - 1
+		for k >= 0 && (maskedStr[k] == ' ' || maskedStr[k] == '\t') {
+			k--
+		}
+		if k < 0 || maskedStr[k] != '.' {
+			poisoned[maskedStr[m[2]:m[3]]] = true
+		}
+	}
+	// Any non-excluded assignment LHS in maskedStr.
+	for i := 0; i < len(maskedStr); i++ {
+		if maskedStr[i] != '=' || safeConstAssignEqOffsets[i] {
+			continue
+		}
+		if i+1 < len(maskedStr) && (maskedStr[i+1] == '=' || maskedStr[i+1] == '>') {
+			continue
+		}
+		if i > 0 && (maskedStr[i-1] == '=' || maskedStr[i-1] == '!' || maskedStr[i-1] == '<' || maskedStr[i-1] == '>') {
+			continue
+		}
+		j := i - 1
+		// Strip optional compound assignment operators: **, <<, >>, >>>, &&, ||, ??, +,-,*,/,%,&,|,^
+		if j >= 0 {
+			switch maskedStr[j] {
+			case '+', '-', '/', '%', '^':
+				j--
+			case '*':
+				if j > 0 && maskedStr[j-1] == '*' {
+					j -= 2
+				} else {
+					j--
+				}
+			case '&', '|', '?':
+				if j > 0 && maskedStr[j-1] == maskedStr[j] {
+					j -= 2
+				} else if maskedStr[j] != '?' {
+					j--
+				}
+			case '>':
+				if j >= 2 && maskedStr[j-1] == '>' && maskedStr[j-2] == '>' {
+					j -= 3
+				} else if j >= 1 && maskedStr[j-1] == '>' {
+					j -= 2
+				}
+			case '<':
+				if j >= 1 && maskedStr[j-1] == '<' {
+					j -= 2
+				}
+			}
+		}
+		for j >= 0 && (maskedStr[j] == ' ' || maskedStr[j] == '\t' || maskedStr[j] == '\r' || maskedStr[j] == '\n') {
+			j--
+		}
+		if j < 0 {
+			continue
+		}
+		switch maskedStr[j] {
+		case '}':
+			if openIdx := findBalancedDelimOpenBackward(maskedStr, j, '{', '}'); openIdx >= 0 {
+				poisonPat(maskedStr[openIdx : j+1])
+			}
+		case ']':
+			if openIdx := findBalancedDelimOpenBackward(maskedStr, j, '[', ']'); openIdx >= 0 {
+				poisonPat(maskedStr[openIdx : j+1])
+			}
+		default:
+			if !isJSIdentByte(maskedStr[j]) {
+				continue
+			}
+			// Trace dotted member chain or plain variable assignment.
+			var parts []string
+			cur := j
+			for {
+				endTok := cur + 1
+				startTok := cur
+				for startTok > 0 && isJSIdentByte(maskedStr[startTok-1]) {
+					startTok--
+				}
+				tok := maskedStr[startTok:endTok]
+				if jsIdentTokenRe.FindString(tok) != tok {
+					break
+				}
+				parts = append(parts, tok)
+				pre := startTok - 1
+				for pre >= 0 && (maskedStr[pre] == ' ' || maskedStr[pre] == '\t' || maskedStr[pre] == '\r' || maskedStr[pre] == '\n') {
+					pre--
+				}
+				if pre < 0 || maskedStr[pre] != '.' {
+					break
+				}
+				cur = pre - 1
+				for cur >= 0 && (maskedStr[cur] == ' ' || maskedStr[cur] == '\t' || maskedStr[cur] == '\r' || maskedStr[cur] == '\n') {
+					cur--
+				}
+				if cur < 0 || !isJSIdentByte(maskedStr[cur]) {
+					parts = append(parts, "")
+					break
+				}
+			}
+			if len(parts) == 1 {
+				if !jsNonBindingKeywords[parts[0]] {
+					poisoned[parts[0]] = true
+				}
+			} else if len(parts) >= 2 && parts[len(parts)-1] != "" {
+				root := parts[len(parts)-1]
+				leaf := parts[0]
+				if leaf == "constants" || leaf == "openSync" || leaf == "open" || leaf == "promises" || jsReadOnlyFlagNames[leaf] || (len(parts) == 3 && parts[1] == "constants") {
+					poisoned[root] = true
+				}
+			}
+		}
+	}
+
+	// Pass 1c: multiple top-level declarations for the same binding invalidate static resolution.
+	for name, cnt := range topDeclCount {
+		if cnt > 1 {
+			poisoned[name] = true
+		}
+	}
+	return poisoned, topConstSpans, safeImportSpans
+}
 
 type jsFSBindings struct {
 	fsAliases    map[string]bool
@@ -4069,8 +4705,11 @@ func parseJSDestructuredEntries(inner string) [][2]string {
 	return out
 }
 
-func (b *jsFSBindings) applySingleBinding(lhs, rhs string) {
+func (b *jsFSBindings) applySingleBinding(lhs, rhs string, poisoned map[string]bool) {
 	b.invalidate(lhs)
+	if poisoned[lhs] {
+		return
+	}
 	rhs = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rhs), ";"))
 	if rhs == "" {
 		return
@@ -4098,6 +4737,9 @@ func (b *jsFSBindings) applySingleBinding(lhs, rhs string) {
 			return
 		}
 	}
+	if poisoned[parts[0]] {
+		return
+	}
 	switch len(parts) {
 	case 1:
 		switch {
@@ -4124,7 +4766,7 @@ func (b *jsFSBindings) applySingleBinding(lhs, rhs string) {
 	}
 }
 
-func (b *jsFSBindings) applyDestructuredBinding(inner, rhsRaw string) {
+func (b *jsFSBindings) applyDestructuredBinding(inner, rhsRaw string, poisoned map[string]bool) {
 	entries := parseJSDestructuredEntries(inner)
 	for _, entry := range entries {
 		b.invalidate(entry[1])
@@ -4144,13 +4786,13 @@ func (b *jsFSBindings) applyDestructuredBinding(inner, rhsRaw string) {
 		switch m[3] {
 		case "":
 			for _, entry := range entries {
-				if entry[0] == "constants" {
+				if entry[0] == "constants" && !poisoned[entry[1]] {
 					b.constAliases[entry[1]] = true
 				}
 			}
 		case "constants":
 			for _, entry := range entries {
-				if jsReadOnlyFlagNames[entry[0]] {
+				if jsReadOnlyFlagNames[entry[0]] && !poisoned[entry[1]] {
 					b.flagConsts[entry[1]] = entry[0]
 				}
 			}
@@ -4164,12 +4806,15 @@ func (b *jsFSBindings) applyDestructuredBinding(inner, rhsRaw string) {
 			return
 		}
 	}
+	if poisoned[parts[0]] {
+		return
+	}
 	var isConstantsObj bool
 	switch len(parts) {
 	case 1:
 		if b.fsAliases[parts[0]] {
 			for _, entry := range entries {
-				if entry[0] == "constants" {
+				if entry[0] == "constants" && !poisoned[entry[1]] {
 					b.constAliases[entry[1]] = true
 				}
 			}
@@ -4181,121 +4826,91 @@ func (b *jsFSBindings) applyDestructuredBinding(inner, rhsRaw string) {
 	}
 	if isConstantsObj {
 		for _, entry := range entries {
-			if jsReadOnlyFlagNames[entry[0]] {
+			if jsReadOnlyFlagNames[entry[0]] && !poisoned[entry[1]] {
 				b.flagConsts[entry[1]] = entry[0]
 			}
 		}
 	}
 }
 
-func (b *jsFSBindings) updateFromStmt(rawStmt string) {
-	for _, m := range jsForVarRe.FindAllStringSubmatch(rawStmt, -1) {
-		b.invalidate(m[1])
-	}
-	for _, m := range jsFuncParamRe.FindAllStringSubmatch(rawStmt, -1) {
-		rawParams := m[1]
-		if rawParams == "" {
-			rawParams = m[2]
-		}
-		if rawParams == "" {
-			rawParams = m[3]
-		}
-		for _, tok := range jsIdentTokenRe.FindAllString(rawParams, -1) {
-			b.invalidate(tok)
-		}
-	}
+func (b *jsFSBindings) updateFromSafeImport(rawStmt string, poisoned map[string]bool) {
 	stmt := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rawStmt), ";"))
 	if stmt == "" {
 		return
 	}
-	if m := jsImportFromRe.FindStringSubmatch(stmt); m != nil {
-		mod := m[2]
-		if mod == "" {
-			mod = m[3]
-		}
-		clause := strings.TrimSpace(m[1])
-		trusted := isTrustedNodeFSModule(mod)
-		if lb := strings.IndexByte(clause, '{'); lb >= 0 {
-			if rb := strings.LastIndexByte(clause, '}'); rb > lb {
-				named := clause[lb+1 : rb]
-				for _, item := range splitTopLevelCommas(named) {
-					parts := strings.Fields(strings.TrimSpace(item))
-					if len(parts) == 0 {
-						continue
-					}
-					orig := parts[0]
-					local := orig
-					if len(parts) == 3 && parts[1] == "as" {
-						local = parts[2]
-					}
-					b.invalidate(local)
-					if trusted && orig == "constants" {
-						b.constAliases[local] = true
-					}
-				}
-				clause = strings.TrimSpace(clause[:lb] + clause[rb+1:])
-			}
-		}
-		for _, rawPart := range splitTopLevelCommas(clause) {
-			part := strings.TrimSpace(rawPart)
-			if part == "" {
-				continue
-			}
-			if strings.HasPrefix(part, "*") {
-				fields := strings.Fields(part)
-				if len(fields) == 3 && fields[0] == "*" && fields[1] == "as" {
-					b.invalidate(fields[2])
-					if trusted {
-						b.fsAliases[fields[2]] = true
-					}
-				}
-				continue
-			}
-			b.invalidate(part)
-			if trusted {
-				b.fsAliases[part] = true
-			}
-		}
+	m := jsImportFromRe.FindStringSubmatch(stmt)
+	if m == nil {
 		return
 	}
-	if m := jsDeclPrefixRe.FindStringSubmatch(stmt); m != nil {
-		for _, decl := range splitTopLevelCommas(strings.TrimSpace(m[1])) {
-			d := strings.TrimSpace(decl)
-			if dm := jsDestructDeclRe.FindStringSubmatch(d); dm != nil {
-				b.applyDestructuredBinding(dm[1], dm[2])
-			} else if am := jsArrayDestructRe.FindStringSubmatch(d); am != nil {
-				for _, tok := range jsIdentTokenRe.FindAllString(am[1], -1) {
-					b.invalidate(tok)
+	mod := m[2]
+	if mod == "" {
+		mod = m[3]
+	}
+	clause := strings.TrimSpace(m[1])
+	trusted := isTrustedNodeFSModule(mod)
+	if lb := strings.IndexByte(clause, '{'); lb >= 0 {
+		if rb := strings.LastIndexByte(clause, '}'); rb > lb {
+			named := clause[lb+1 : rb]
+			for _, item := range splitTopLevelCommas(named) {
+				parts := strings.Fields(strings.TrimSpace(item))
+				if len(parts) == 0 {
+					continue
 				}
-			} else if sm := jsAssignDeclRe.FindStringSubmatch(d); sm != nil && sm[2] == "" {
-				if !strings.HasPrefix(sm[3], "=") && !strings.HasPrefix(sm[3], ">") {
-					b.applySingleBinding(sm[1], sm[3])
+				orig := parts[0]
+				local := orig
+				if len(parts) == 3 && parts[1] == "as" {
+					local = parts[2]
 				}
-			} else if jsIdentTokenRe.FindString(d) == d {
-				b.invalidate(d)
+				b.invalidate(local)
+				if trusted && orig == "constants" && !poisoned[local] {
+					b.constAliases[local] = true
+				}
 			}
+			clause = strings.TrimSpace(clause[:lb] + clause[rb+1:])
 		}
+	}
+	for _, rawPart := range splitTopLevelCommas(clause) {
+		part := strings.TrimSpace(rawPart)
+		if part == "" {
+			continue
+		}
+		if strings.HasPrefix(part, "*") {
+			fields := strings.Fields(part)
+			if len(fields) == 3 && fields[0] == "*" && fields[1] == "as" {
+				b.invalidate(fields[2])
+				if trusted && !poisoned[fields[2]] {
+					b.fsAliases[fields[2]] = true
+				}
+			}
+			continue
+		}
+		b.invalidate(part)
+		if trusted && !poisoned[part] {
+			b.fsAliases[part] = true
+		}
+	}
+}
+
+func (b *jsFSBindings) updateFromSafeTopConst(rawStmt string, poisoned map[string]bool) {
+	stmt := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rawStmt), ";"))
+	if stmt == "" {
 		return
 	}
-	if dm := jsDestructDeclRe.FindStringSubmatch(stmt); dm != nil {
-		b.applyDestructuredBinding(dm[1], dm[2])
+	m := jsDeclPrefixRe.FindStringSubmatch(stmt)
+	if m == nil {
 		return
 	}
-	if am := jsArrayDestructRe.FindStringSubmatch(stmt); am != nil {
-		for _, tok := range jsIdentTokenRe.FindAllString(am[1], -1) {
-			b.invalidate(tok)
+	for _, decl := range splitTopLevelCommas(strings.TrimSpace(m[1])) {
+		d := strings.TrimSpace(decl)
+		if dm := jsDestructDeclRe.FindStringSubmatch(d); dm != nil {
+			b.applyDestructuredBinding(dm[1], dm[2], poisoned)
+		} else if sm := jsAssignDeclRe.FindStringSubmatch(d); sm != nil {
+			if !strings.HasPrefix(sm[2], "=") && !strings.HasPrefix(sm[2], ">") {
+				b.applySingleBinding(sm[1], sm[2], poisoned)
+			}
+		} else if jsIdentTokenRe.FindString(d) == d {
+			b.invalidate(d)
 		}
-		return
-	}
-	if sm := jsAssignDeclRe.FindStringSubmatch(stmt); sm != nil {
-		if strings.HasPrefix(sm[3], "=") || strings.HasPrefix(sm[3], ">") {
-			return
-		}
-		if sm[2] != "" {
-			b.invalidate(sm[1])
-			return
-		}
-		b.applySingleBinding(sm[1], sm[3])
 	}
 }
 

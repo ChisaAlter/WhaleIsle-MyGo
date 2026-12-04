@@ -93,7 +93,7 @@
         "internal/desktop/pet/companion.go:182-197: 神经资源及降级信息",
         "internal/desktop/pet/neural.go:23-57,66-95: 固定相邻资源校验及路由",
         "internal/desktop/pet/assets/pet-runtime.js:254-345,371-385: 首帧、串行推理、缓存呈现和失败切换",
-        "docs/parity/feature-matrix-20261026.md:117: 历史自有 WebGPU/Anime4K 4.226 秒、66 张不同 RGBA 的限定记录",
+        "5ab76ecc:docs/parity/feature-matrix-20261026.md:117: 历史自有 WebGPU/Anime4K 4.226 秒、66 张不同 RGBA 的限定记录",
         "tmp/pet-cadence-gui/result.json:1: 历史测试专用 exe 的 provider=webgpu、renderer=neural、pass=true"
       ],
       "finding": "渲染链和 rc.3 stage 的模型/ORT 文件均存在。历史报告证明当时专用测试窗口短时神经渲染，不证明 rc.3 安装入口、所有显卡、长时资源或完整桌宠操作。",
@@ -169,7 +169,7 @@
         "internal/desktop/pet/geometry_windows.go:73-118: 物理放置、DPI及旧位置迁移",
         "internal/desktop/pet/hit_regions.go:59-118: 可见区域命中及鼠标穿透",
         "internal/desktop/pet/recovery.go:9-44: 渲染器退出/显示器变化/恢复/解锁重建",
-        "docs/parity/acceptance-round-20261026.md:9-13: 历史150%和100%双屏、8次边界加4次回程限定结果"
+        "5ab76ecc:docs/parity/acceptance-round-20261026.md:9-13: 历史150%和100%双屏、8次边界加4次回程限定结果"
       ],
       "finding": "有针对混合 DPI 的真实历史窗口证据，但只对应当时构建和两屏配置；它没有验收当前完整卡片命中、所有分辨率、拔屏和睡眠恢复。",
       "evidenceLevel": "historical-evidence",
@@ -1084,8 +1084,8 @@
       "scope": "资源存在，不代表校验、GPU首帧或安装运行通过"
     }
   ],
-  "summary": "实施前审查34个可独立验收的动作/紧密能力。最高风险为PET-004社区皮肤到最终画图尺寸合同断裂、PET-012主动通知藏在默认关闭的状态卡、PET-010粮碗使用旧继承/日志代次语义。另有Magpie计量迁移、每日问候、独立聊天关卡上下文、旧视觉路线及真实录音波形缺口。PET-003的原版独立表情资源假设已由实际安装manifest反证撤回。实现与新定向证据见IMPLEMENTATION.md；其余生产装配存在但实际用户路径仍须验收，历史WebGPU和双屏证据不能签当前完整可用。",
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "summary": "实施前审查34个可独立验收的动作/紧密能力。最高风险为PET-004社区皮肤到最终画图尺寸合同断裂、PET-012主动通知藏在默认关闭的状态卡、PET-010粮碗使用旧继承/日志代次语义。另有Magpie计量迁移、每日问候、独立聊天关卡上下文、旧视觉路线及真实录音波形缺口。PET-003的原版独立表情资源假设已由实际安装manifest反证撤回。实现与新定向证据见 5ab76ecc:docs/parity/full-audit-20261102/IMPLEMENTATION.md；其余生产装配存在但实际用户路径仍须验收，历史WebGPU和双屏证据不能签当前完整可用。",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-pet-actions.json"
   ]

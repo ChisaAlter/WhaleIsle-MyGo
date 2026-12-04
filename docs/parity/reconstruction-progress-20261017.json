@@ -1069,12 +1069,12 @@
         "ch12-resource-images-manifest.json",
         "audit-20261017-chat/ch12-native-api-images/manifest.json",
         "ch12-map-boundary-manifest.json",
-        "current/source/docs/openui-runtime-license-status-20261017.md",
-        "tools/openui-runtime/COMPATIBILITY.md",
-        "docs/openui-native-actions-host-20261017.md",
-        "docs/openui-htmlview-windows-source-20261017.md",
-        "tools/openui-runtime/NATIVE-ACTIONS.md",
-        "tools/openui-runtime/YOUTUBE-MEDIA.md",
+        "current/source (5ab76ecc:docs/openui-runtime-license-status-20261017.md)",
+        "5ab76ecc:tools/openui-runtime/COMPATIBILITY.md",
+        "5ab76ecc:docs/openui-native-actions-host-20261017.md",
+        "5ab76ecc:docs/openui-htmlview-windows-source-20261017.md",
+        "5ab76ecc:tools/openui-runtime/NATIVE-ACTIONS.md",
+        "5ab76ecc:tools/openui-runtime/YOUTUBE-MEDIA.md",
         "internal/desktop/webview/youtube.go"
       ],
       "implemented": [
@@ -1100,7 +1100,7 @@
       ],
       "remaining": [
         "External CDN scripts in HtmlView and external Image/Markdown image URLs remain unsupported under the current isolated renderer resource policy. YouTube now has source integration, but actual service playback, generated Referer, native clipping/input, codec/network/embed restrictions and desktop/remote acceptance remain unverified.",
-        "Other component variants, state/function edge semantics and action confirmation differences are detailed in tools/openui-runtime/COMPATIBILITY.md; registry counts are not full parity. Undefined stacked pie/donut/scatter combinations are parameter boundaries, not proven original-only missing features.",
+        "Other component variants, state/function edge semantics and action confirmation differences are detailed in 5ab76ecc:tools/openui-runtime/COMPATIBILITY.md; registry counts are not full parity. Undefined stacked pie/donut/scatter combinations are parameter boundaries, not proven original-only missing features.",
         "Public JSON process caching and owned raster tile caching are implemented. Original browser HTTP bitmap-cache behavior is not claimed; the optional legacy MapLibre bundle remains unshipped/unsupported.",
         "Only latest received state is persisted; undelivered queued state can be lost on close. Native compilation and actual renderer/resource/state/action acceptance for the newly embedded runtime remain unverified."
       ],
@@ -5054,7 +5054,7 @@
         "pr02-platform-manifest.json",
         "parent-delivery-reconciliation-2026-10-17",
         "pr02-compat-manifest.json",
-        "pr02-compat-frozen/docs/platform-deployment-compatibility.md"
+        "pr02-compat-frozen (5ab76ecc:docs/platform-deployment-compatibility.md)"
       ],
       "implemented": [
         "Account-scoped embedded usage/top-up bridge.",
@@ -14783,7 +14783,7 @@
         "mobile/README.md"
       ],
       "mygo_evidence": [
-        "docs/parity/android-remote-interoperability.md:53-75"
+        "5ab76ecc:docs/parity/android-remote-interoperability.md:53-75"
       ],
       "current_progress_refs": [
         "AX204"
@@ -15384,7 +15384,7 @@
       "mygo_evidence": [
         "internal/store/custompanel/store.go:57-279",
         "internal/ui/custompanel/panel.go",
-        "docs/parity/custom-panel-library.md"
+        "5ab76ecc:docs/parity/custom-panel-library.md"
       ]
     },
     {
@@ -15402,7 +15402,7 @@
       "mygo_evidence": [
         "internal/store/custompanel/store.go:143-279",
         "cmd/whaleisle/assistant_conversation.go",
-        "docs/parity/custom-panel-library.md"
+        "5ab76ecc:docs/parity/custom-panel-library.md"
       ]
     },
     {

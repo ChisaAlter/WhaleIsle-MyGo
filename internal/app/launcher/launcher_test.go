@@ -283,7 +283,7 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 		fakeRoot := filepath.Join(t.TempDir(), "nonexistent-redirect")
 		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperAuthoritativeDirsUnderRedirectedEnv$")
 		env := append([]string{}, os.Environ()...)
-		for _, k := range []string{"APPDATA", "LOCALAPPDATA", "HOME", "USERPROFILE", "TEMP", "TMP", "XDG_CONFIG_HOME"} {
+		for _, k := range []string{"APPDATA", "LOCALAPPDATA", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP", "XDG_CONFIG_HOME"} {
 			env = append(env, k+"="+filepath.Join(fakeRoot, k))
 		}
 		env = append(env, "GO_WANT_HELPER_AUTHORITATIVE_DIRS=1")
@@ -306,6 +306,72 @@ func TestIsolatedDesktopGuardsAndVisibilityCombinations(t *testing.T) {
 		}
 		if !sameOrInsideDir(wantCfg, gotCfg) || !sameOrInsideDir(gotCfg, wantCfg) {
 			t.Fatalf("authoritative config changed under env redirect: got %q, want %q", gotCfg, wantCfg)
+		}
+	})
+
+	t.Run("isolated-tree-clean-containment", func(t *testing.T) {
+		prof := filepath.Join(t.TempDir(), "isolated-profile")
+		internalTarget := filepath.Join(prof, "dsh-home", "real-logs")
+		if err := os.MkdirAll(internalTarget, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(prof, "logs-ok"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ValidateIsolatedUserDataDir(prof, base); err != nil || got == "" {
+			t.Fatalf("expected clean profile to pass, got=%q err=%v", got, err)
+		}
+		// An internal directory link resolving strictly inside the isolated root is allowed.
+		internalLink := filepath.Join(prof, "logs-internal")
+		if runtime.GOOS == "windows" {
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", internalLink, internalTarget).CombinedOutput(); err == nil {
+				t.Cleanup(func() { _ = os.Remove(internalLink) })
+				if _, err := ValidateIsolatedUserDataDir(prof, base); err != nil {
+					t.Fatalf("expected internal link inside profile to pass, err=%v", err)
+				}
+				_ = os.Remove(internalLink)
+			} else {
+				_ = out
+			}
+		} else if err := os.Symlink(internalTarget, internalLink); err == nil {
+			t.Cleanup(func() { _ = os.Remove(internalLink) })
+			if _, err := ValidateIsolatedUserDataDir(prof, base); err != nil {
+				t.Fatalf("expected internal symlink inside profile to pass, err=%v", err)
+			}
+			_ = os.Remove(internalLink)
+		}
+
+		// A pre-existing escaping junction at profile/logs must be rejected by ValidateIsolatedUserDataDir.
+		outsideLogs := filepath.Join(t.TempDir(), "outside-logs")
+		if err := os.MkdirAll(outsideLogs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		escapingLogs := filepath.Join(prof, "logs")
+		if runtime.GOOS == "windows" {
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", escapingLogs, outsideLogs).CombinedOutput(); err != nil {
+				t.Skipf("mklink /J unavailable: %v (%s)", err, string(out))
+			}
+		} else if err := os.Symlink(outsideLogs, escapingLogs); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Remove(escapingLogs) })
+		if _, err := ValidateIsolatedUserDataDir(prof, base); err == nil {
+			t.Fatalf("expected escaping profile/logs junction %q to be rejected", escapingLogs)
+		}
+
+		// ValidateIsolatedUserDataDir must also reject escaping leaf file symlinks like config.json.
+		profFileEscape := filepath.Join(t.TempDir(), "isolated-file-escape")
+		if err := os.MkdirAll(profFileEscape, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		outsideCfg := filepath.Join(t.TempDir(), "outside-config.json")
+		if err := os.WriteFile(outsideCfg, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideCfg, filepath.Join(profFileEscape, "config.json")); err == nil {
+			if _, err := ValidateIsolatedUserDataDir(profFileEscape, base); err == nil {
+				t.Fatal("expected escaping profile/config.json symlink to be rejected")
+			}
 		}
 	})
 

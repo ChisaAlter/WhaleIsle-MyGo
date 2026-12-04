@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {Worker} from 'node:worker_threads';
 import {inventoryGraph, verifyGraph, safeChild, inside} from './session-runtime-graph.mjs';
 
@@ -39,6 +39,7 @@ const repoRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const WORK_OWNERSHIP_MARKER = '.whaleisle-mobile-runtime-work.json';
 const STAGE_TX_OWNER = 'whaleisle-mobile-stage';
 const STAGE_CANDIDATE_MARKER = '.whaleisle-stage-candidate.json';
+const STAGE_BACKUP_CLEANUP_MARKER = '.whaleisle-stage-cleanup.json';
 function getUpstreamProtectedRoots() {
   const roots = [
     path.join(repoRootDir, 'reference', 'electron'),
@@ -364,6 +365,28 @@ function isProcessAlive(pid) {
     return Boolean(err && err.code === 'EPERM');
   }
 }
+function isProcessGroupAlive(pgid) {
+  if (process.platform === 'win32') return false;
+  if (typeof pgid !== 'number' || !Number.isInteger(pgid) || pgid <= 0) return false;
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+function isLeaseHolderAlive(meta) {
+  if (!meta || typeof meta !== 'object') return false;
+  const ownerPid = meta.ownerPid ?? meta.pid;
+  if (isProcessAlive(ownerPid)) return true;
+  if (Array.isArray(meta.childPids) && meta.childPids.some((pid) => isProcessAlive(pid))) {
+    return true;
+  }
+  if (typeof meta.pgid === 'number' && Number.isInteger(meta.pgid) && meta.pgid > 0 && isProcessGroupAlive(meta.pgid)) {
+    return true;
+  }
+  return false;
+}
 function resolveOwnerPid(rawOwnerPid, fallbackPid) {
   const pid = rawOwnerPid === undefined || rawOwnerPid === null || rawOwnerPid === ''
     ? fallbackPid
@@ -431,7 +454,7 @@ function hasMatchingWorkLeaseUnsafe(workPath, token) {
     data.token !== token ||
     typeof data.work !== 'string' ||
     !sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath) ||
-    !isProcessAlive(data.pid)
+    !isLeaseHolderAlive(data)
   ) {
     return false;
   }
@@ -442,7 +465,7 @@ function hasMatchingWorkLeaseUnsafe(workPath, token) {
     entry.token === token &&
     typeof entry.work === 'string' &&
     sameResolvedPath(entry.work, workPath) &&
-    isProcessAlive(entry.ownerPid)
+    isLeaseHolderAlive(entry)
   );
 }
 function hasMatchingWorkLease(workPath, token) {
@@ -496,7 +519,7 @@ export function acquireWorkLock(work, token, options = {}) {
     const liveEntries = [];
     for (const entry of existingEntries) {
       if (!entry || typeof entry.work !== 'string' || typeof entry.token !== 'string') continue;
-      if (isProcessAlive(entry.ownerPid)) {
+      if (isLeaseHolderAlive(entry)) {
         liveEntries.push(entry);
         continue;
       }
@@ -529,7 +552,7 @@ export function acquireWorkLock(work, token, options = {}) {
       const ancLockPath = `${cur}.lock`;
       const {exists: ancExists, data: ancData} = readLockMetadata(ancLockPath);
       if (ancExists) {
-        if (ancData && ancData.owner === 'whaleisle-mobile-work' && typeof ancData.pid === 'number' && !isProcessAlive(ancData.pid)) {
+        if (ancData && ancData.owner === 'whaleisle-mobile-work' && (typeof ancData.pid === 'number' || Array.isArray(ancData.childPids)) && !isLeaseHolderAlive(ancData)) {
           fs.rmSync(ancLockPath, {force: true});
         } else {
           throw new Error(`Work directory ${workPath} overlaps existing ancestor lock: ${ancLockPath}`);
@@ -547,7 +570,7 @@ export function acquireWorkLock(work, token, options = {}) {
 
     withOSHandleLock(lockAcquirePath, 'Work directory lock', 5000, () => {
       const {exists: selfExists, data: selfData} = readLockMetadata(lockPath);
-      if (selfExists && selfData && selfData.owner === 'whaleisle-mobile-work' && typeof selfData.pid === 'number' && !isProcessAlive(selfData.pid)) {
+      if (selfExists && selfData && selfData.owner === 'whaleisle-mobile-work' && (typeof selfData.pid === 'number' || Array.isArray(selfData.childPids)) && !isLeaseHolderAlive(selfData)) {
         fs.rmSync(lockPath, {force: true});
       } else if (selfExists) {
         throw new Error(`Work directory lock already held: ${lockPath}`);
@@ -590,20 +613,33 @@ export function acquireWorkLock(work, token, options = {}) {
           }
           if (linkErr && ['EPERM', 'EXDEV', 'ENOTSUP'].includes(linkErr.code)) {
             let exclusiveFd;
+            let createdExclusive = false;
             try {
               exclusiveFd = fs.openSync(lockPath, 'wx');
-              fs.writeFileSync(exclusiveFd, payload);
-            } catch (wxErr) {
-              if (wxErr && wxErr.code === 'EEXIST') {
-                throw new Error(`Work directory lock already held: ${lockPath}`);
+              createdExclusive = true;
+              const buf = Buffer.from(payload, 'utf8');
+              const written = fs.writeSync(exclusiveFd, buf, 0, buf.length, 0);
+              if (written !== buf.length) {
+                throw new Error(`Incomplete write to work directory lock file ${lockPath}: ${written}/${buf.length}`);
               }
-              throw wxErr;
-            } finally {
+              fs.closeSync(exclusiveFd);
+              exclusiveFd = undefined;
+            } catch (wxErr) {
               if (exclusiveFd !== undefined) {
                 try {
                   fs.closeSync(exclusiveFd);
                 } catch {}
+                exclusiveFd = undefined;
               }
+              if (createdExclusive) {
+                try {
+                  fs.rmSync(lockPath, {force: true});
+                } catch {}
+              }
+              if (wxErr && wxErr.code === 'EEXIST') {
+                throw new Error(`Work directory lock already held: ${lockPath}`);
+              }
+              throw wxErr;
             }
           } else {
             throw linkErr;
@@ -676,6 +712,74 @@ function withWorkLease(workPath, fn, lockOptions = {}) {
   } finally {
     releaseWorkLock(workPath, token);
   }
+}
+function updateWorkLeaseChild(workPath, token, childPid, pgid, action) {
+  if (!Number.isInteger(childPid) || childPid <= 0) return;
+  const lockPath = `${workPath}.lock`;
+  withRegistryLock((regDir) => {
+    const updateBody = () => {
+      const entries = readWorkLeases(regDir);
+      let changedLease = false;
+      const nextEntries = entries.map((entry) => {
+        if (!entry || entry.token !== token || typeof entry.work !== 'string' || !sameResolvedPath(entry.work, workPath)) {
+          return entry;
+        }
+        const curChildren = Array.isArray(entry.childPids) ? entry.childPids.filter((p) => Number.isInteger(p) && p > 0) : [];
+        let nextChildren;
+        let nextPgid = entry.pgid;
+        if (action === 'add') {
+          nextChildren = curChildren.includes(childPid) ? curChildren : [...curChildren, childPid];
+          if (Number.isInteger(pgid) && pgid > 0) nextPgid = pgid;
+        } else {
+          nextChildren = curChildren.filter((p) => p !== childPid);
+          if (nextChildren.length === 0) nextPgid = undefined;
+        }
+        changedLease = true;
+        const updated = { ...entry, childPids: nextChildren };
+        if (nextPgid !== undefined) updated.pgid = nextPgid;
+        else delete updated.pgid;
+        return updated;
+      });
+      if (changedLease) {
+        writeWorkLeases(regDir, nextEntries);
+      }
+
+      const {data} = readLockMetadata(lockPath);
+      if (
+        data &&
+        data.owner === 'whaleisle-mobile-work' &&
+        data.token === token &&
+        typeof data.work === 'string' &&
+        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
+      ) {
+        const curChildren = Array.isArray(data.childPids) ? data.childPids.filter((p) => Number.isInteger(p) && p > 0) : [];
+        let nextChildren;
+        let nextPgid = data.pgid;
+        if (action === 'add') {
+          nextChildren = curChildren.includes(childPid) ? curChildren : [...curChildren, childPid];
+          if (Number.isInteger(pgid) && pgid > 0) nextPgid = pgid;
+        } else {
+          nextChildren = curChildren.filter((p) => p !== childPid);
+          if (nextChildren.length === 0) nextPgid = undefined;
+        }
+        const updatedLock = { ...data, childPids: nextChildren };
+        if (nextPgid !== undefined) updatedLock.pgid = nextPgid;
+        else delete updatedLock.pgid;
+        const tmpMeta = `${lockPath}.meta.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+        try {
+          fs.writeFileSync(tmpMeta, JSON.stringify(updatedLock) + '\n');
+          fs.renameSync(tmpMeta, lockPath);
+        } finally {
+          fs.rmSync(tmpMeta, {force: true});
+        }
+      }
+    };
+    if (fs.existsSync(path.dirname(lockPath))) {
+      withOSHandleLock(`${lockPath}.acquire`, 'Work directory lock', 5000, updateBody);
+    } else {
+      updateBody();
+    }
+  });
 }
 function isOwnedRegularFileWithSHA(rootReal, relPath, expectedHex) {
   if (typeof relPath !== 'string' || !relPath || path.isAbsolute(relPath) || relPath.split(/[\\/]/).includes('..')) {
@@ -1050,11 +1154,11 @@ function writeStageTx(txPath, record) {
   fs.renameSync(tmpTx, txPath);
 }
 
-function writeStageCandidateMarker(dirPath, txId, destReal) {
+function writeStageMarkerFile(dirPath, markerName, txId, destReal) {
   const dirReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(dirPath)));
-  const markerPath = safeChild(dirReal, STAGE_CANDIDATE_MARKER);
+  const markerPath = safeChild(dirReal, markerName);
   assertNoSymlinkEscapeInAncestors(dirReal, markerPath);
-  const tmpMarkerPath = safeChild(dirReal, `${STAGE_CANDIDATE_MARKER}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`);
+  const tmpMarkerPath = safeChild(dirReal, `${markerName}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`);
   assertNoSymlinkEscapeInAncestors(dirReal, tmpMarkerPath);
   const payload = JSON.stringify({
     owner: STAGE_TX_OWNER,
@@ -1080,6 +1184,56 @@ function writeStageCandidateMarker(dirPath, txId, destReal) {
     fs.rmSync(tmpMarkerPath, {force: true});
     throw err;
   }
+}
+
+function writeStageCandidateMarker(dirPath, txId, destReal) {
+  writeStageMarkerFile(dirPath, STAGE_CANDIDATE_MARKER, txId, destReal);
+}
+
+function writeStageBackupCleanupMarker(dirPath, txId, destReal) {
+  writeStageMarkerFile(dirPath, STAGE_BACKUP_CLEANUP_MARKER, txId, destReal);
+}
+
+function isOwnedDirWithMarker(dirPath, markerName, destReal, txId) {
+  const st = fs.lstatSync(dirPath, {throwIfNoEntry: false});
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return false;
+  const dirReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(dirPath)));
+  const markerPath = path.join(dirReal, markerName);
+  const mSt = fs.lstatSync(markerPath, {throwIfNoEntry: false});
+  if (!mSt || !mSt.isFile() || mSt.isSymbolicLink()) return false;
+  try {
+    const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+    return Boolean(
+      marker &&
+      marker.owner === STAGE_TX_OWNER &&
+      marker.format === 1 &&
+      marker.txId === txId &&
+      typeof marker.dest === 'string' &&
+      sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(marker.dest))), destReal)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isOwnedBackupCleanupDir(dirPath, destReal, txId) {
+  return isOwnedDirWithMarker(dirPath, STAGE_BACKUP_CLEANUP_MARKER, destReal, txId);
+}
+
+function removeOwnedDirMarkerLast(dirPath, markerName) {
+  const st = fs.lstatSync(dirPath, {throwIfNoEntry: false});
+  if (!st) return;
+  const dirReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(dirPath)));
+  assertNoSymlinkEscapeInAncestors(path.dirname(dirReal), dirReal);
+  for (const entry of fs.readdirSync(dirReal, {withFileTypes: true})) {
+    if (entry.name === markerName) continue;
+    fs.rmSync(path.join(dirReal, entry.name), {recursive: true, force: true});
+  }
+  const markerPath = path.join(dirReal, markerName);
+  if (fs.lstatSync(markerPath, {throwIfNoEntry: false})) {
+    fs.rmSync(markerPath, {force: true});
+  }
+  fs.rmdirSync(dirReal);
 }
 
 function isDeadStageMarkerTmpEntry(entry) {
@@ -1294,23 +1448,47 @@ function recoverInterruptedStage(destPath, txPath) {
     if (txStat.isSymbolicLink() || !txStat.isFile()) {
       throw new Error(`Refusing non-regular stage transaction file: ${txPath}`);
     }
-    const tx = JSON.parse(fs.readFileSync(txPath, 'utf8'));
+    let tx = JSON.parse(fs.readFileSync(txPath, 'utf8'));
     assertTxOwnership(tx, txPath, destReal);
     const backupPath = resolveStrictSiblingDir(destReal, tx.backup, '.prev.');
     const candPath = resolveStrictSiblingDir(destReal, tx.candidate, '.staging.');
     const cleanupCandidate = ({allowEmpty = false} = {}) => {
       if (!candPath) return;
+      if (!fs.lstatSync(candPath, {throwIfNoEntry: false})) return;
       if (!isOwnedStageCandidateDir(candPath, destReal, tx.txId, {allowEmpty})) {
         throw new Error(`Refusing to delete unowned staging candidate directory: ${candPath}`);
       }
-      fs.rmSync(candPath, {recursive: true, force: true});
+      removeOwnedDirMarkerLast(candPath, STAGE_CANDIDATE_MARKER);
     };
-    const cleanupBackup = () => {
+    const cleanupBackup = ({allowEmpty = false} = {}) => {
       if (!backupPath) return;
-      if (!isOwnedStagedRuntimeDir(backupPath)) {
+      const bSt = fs.lstatSync(backupPath, {throwIfNoEntry: false});
+      if (!bSt) return;
+      if (bSt.isSymbolicLink() || !bSt.isDirectory()) {
+        throw new Error(`Refusing to delete non-directory backup directory: ${backupPath}`);
+      }
+      const backupReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(backupPath)));
+      if (fs.readdirSync(backupReal).length === 0) {
+        if (!allowEmpty) {
+          throw new Error(`Refusing empty backup directory outside committed cleanup: ${backupPath}`);
+        }
+        fs.rmdirSync(backupReal);
+        return;
+      }
+      const hasCleanupMarker = isOwnedBackupCleanupDir(backupReal, destReal, tx.txId);
+      if (!hasCleanupMarker && !isOwnedStagedRuntimeDir(backupReal)) {
         throw new Error(`Refusing to delete unowned backup directory: ${backupPath}`);
       }
-      fs.rmSync(backupPath, {recursive: true, force: true});
+      if (!hasCleanupMarker) {
+        writeStageBackupCleanupMarker(backupReal, tx.txId, destReal);
+      }
+      removeOwnedDirMarkerLast(backupReal, STAGE_BACKUP_CLEANUP_MARKER);
+    };
+    const finishCommittedCleanup = () => {
+      cleanupBackup({allowEmpty: true});
+      cleanupCandidate();
+      fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
+      fs.rmSync(txPath, {force: true});
     };
     const destStat = fs.lstatSync(destReal, {throwIfNoEntry: false});
 
@@ -1321,10 +1499,7 @@ function recoverInterruptedStage(destPath, txPath) {
     }
 
     if (tx.state === 'committed') {
-      cleanupBackup();
-      cleanupCandidate();
-      fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
-      fs.rmSync(txPath, {force: true});
+      finishCommittedCleanup();
       return;
     }
 
@@ -1346,10 +1521,9 @@ function recoverInterruptedStage(destPath, txPath) {
           } catch {}
         }
         if (destValid) {
-          cleanupBackup();
-          cleanupCandidate();
-          fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
-          fs.rmSync(txPath, {force: true});
+          tx = { ...tx, state: 'committed', updatedAt: Date.now() };
+          writeStageTx(txPath, tx);
+          finishCommittedCleanup();
           return;
         }
         verifyBackupForDest(backupPath, destReal);
@@ -1365,16 +1539,16 @@ function recoverInterruptedStage(destPath, txPath) {
       }
       if (destStat && !backupPath) {
         let destValid = false;
-        if (!destStat.isSymbolicLink() && destStat.isDirectory()) {
+        if (tx.state === 'swapping' && !destStat.isSymbolicLink() && destStat.isDirectory()) {
           try {
             verify(destReal);
             destValid = true;
           } catch {}
         }
         if (destValid) {
-          cleanupCandidate();
-          fs.rmSync(path.join(destReal, STAGE_CANDIDATE_MARKER), {force: true});
-          fs.rmSync(txPath, {force: true});
+          tx = { ...tx, state: 'committed', updatedAt: Date.now() };
+          writeStageTx(txPath, tx);
+          finishCommittedCleanup();
           return;
         }
         if (
@@ -1693,10 +1867,11 @@ export function stage(work, harness, nodeDir, destination) {
         throw err;
       }
 
-      // Phase C: Post-commit backup/marker cleanup outside rollback handling; destPath is already committed.
+      // Phase C: Post-commit marker/backup cleanup outside rollback handling; destPath is already committed.
       fs.rmSync(path.join(destPath, STAGE_CANDIDATE_MARKER), {force: true});
-      if (backup) {
-        fs.rmSync(backup, {recursive: true, force: true});
+      if (backup && fs.lstatSync(backup, {throwIfNoEntry: false})) {
+        writeStageBackupCleanupMarker(backup, txId, destPath);
+        removeOwnedDirMarkerLast(backup, STAGE_BACKUP_CLEANUP_MARKER);
       }
       fs.rmSync(txPath, {force: true});
     });
@@ -1912,6 +2087,7 @@ export function parseExecWorkCLIArgs(args) {
   const command = args[sep + 1];
   const commandArgs = args.slice(sep + 2);
   let work = '';
+  let token = '';
   let source = '';
   let modelFile = '';
   const extraProtected = [];
@@ -1935,6 +2111,9 @@ export function parseExecWorkCLIArgs(args) {
     if (flag === '--work') {
       if (work) throw new Error('Duplicate --work flag');
       work = value;
+    } else if (flag === '--token') {
+      if (token) throw new Error('Duplicate --token flag');
+      token = value;
     } else if (flag === '--source') {
       if (source) throw new Error('Duplicate --source flag');
       source = value;
@@ -1950,22 +2129,77 @@ export function parseExecWorkCLIArgs(args) {
   if (!work || !command) {
     throw new Error('exec-work requires --work and a command');
   }
-  return { work, source, modelFile, extraProtected, command, commandArgs };
+  return { work, token, source, modelFile, extraProtected, command, commandArgs };
 }
-export function execWorkTransaction({ work, source = '', modelFile = '', extraProtected = [], command, commandArgs = [] }) {
-  const workPath = validateWorkDisjointness(work, { source, modelFile, extraProtected });
-  const token = crypto.randomBytes(16).toString('hex');
-  acquireWorkLock(workPath, token, { source, modelFile, extraProtected, ownerPid: process.pid });
+export async function execWorkTransaction({ work, token: externalToken = '', source = '', modelFile = '', extraProtected = [], command, commandArgs = [] }) {
+  const workPath = normalizeWorkLockRoot(work);
+  let effectiveToken = typeof externalToken === 'string' ? externalToken.trim() : '';
+  const ownsLease = !effectiveToken;
+  if (ownsLease) {
+    validateWorkDisjointness(work, { source, modelFile, extraProtected });
+    effectiveToken = crypto.randomBytes(16).toString('hex');
+    acquireWorkLock(workPath, effectiveToken, { source, modelFile, extraProtected, ownerPid: process.pid });
+  } else if (!hasMatchingWorkLease(workPath, effectiveToken)) {
+    throw new Error(`Work directory lock token is invalid or expired: ${workPath}`);
+  }
+  let registeredChildPid = 0;
+  let registeredPgid;
   try {
-    const res = spawnSync(command, commandArgs, {
+    const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command);
+    const child = spawn(command, commandArgs, {
       stdio: 'inherit',
-      env: { ...process.env, WHALEISLE_MOBILE_WORK_LOCK_TOKEN: token },
+      detached: process.platform !== 'win32',
+      shell: useShell,
+      env: { ...process.env, WHALEISLE_MOBILE_WORK_LOCK_TOKEN: effectiveToken },
       windowsHide: false,
     });
-    if (res.error) throw res.error;
-    return res.status ?? (res.signal ? 1 : 0);
+    if (Number.isInteger(child.pid) && child.pid > 0) {
+      registeredChildPid = child.pid;
+      registeredPgid = process.platform !== 'win32' ? child.pid : undefined;
+      updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'add');
+    }
+    return await new Promise((resolve, reject) => {
+      let settled = false;
+      const forwardSignal = (sig) => {
+        if (!registeredChildPid) return;
+        try {
+          if (process.platform !== 'win32' && registeredPgid) {
+            process.kill(-registeredPgid, sig);
+          } else {
+            child.kill(sig);
+          }
+        } catch {}
+      };
+      const onSigInt = () => forwardSignal('SIGINT');
+      const onSigTerm = () => forwardSignal('SIGTERM');
+      const cleanupSignals = () => {
+        process.off('SIGINT', onSigInt);
+        process.off('SIGTERM', onSigTerm);
+      };
+      process.on('SIGINT', onSigInt);
+      process.on('SIGTERM', onSigTerm);
+      child.once('error', (err) => {
+        if (settled) return;
+        settled = true;
+        cleanupSignals();
+        reject(err);
+      });
+      child.once('exit', (code, signal) => {
+        if (settled) return;
+        settled = true;
+        cleanupSignals();
+        resolve(code ?? (signal ? 1 : 0));
+      });
+    });
   } finally {
-    releaseWorkLock(workPath, token);
+    if (registeredChildPid) {
+      try {
+        updateWorkLeaseChild(workPath, effectiveToken, registeredChildPid, registeredPgid, 'remove');
+      } catch {}
+    }
+    if (ownsLease) {
+      releaseWorkLock(workPath, effectiveToken);
+    }
   }
 }
 if(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -1985,7 +2219,7 @@ if(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.met
     releaseWorkLock(work, token);
   }
   else if(mode === 'exec-work') {
-    const exitStatus = execWorkTransaction(parseExecWorkCLIArgs(args));
+    const exitStatus = await execWorkTransaction(parseExecWorkCLIArgs(args));
     if (exitStatus !== 0) process.exitCode = exitStatus;
   }
   else if(mode === 'bundle') bundle(...args);

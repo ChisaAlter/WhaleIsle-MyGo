@@ -3,7 +3,7 @@
   "head": "9290c9b9",
   "reference": "Electron Whale Isle 0.3.9（安装版只读）+ reference/electron 只读快照 + 安装版 rc.2 runtime",
   "method": [
-    "以 5ab76ecc:docs/status.md:223-352（round126-159 登记）、5ab76ecc:docs/review-20261022/round127-157、docs/parity/chrome-metrics-20261024.json 为闭环证据来源",
+    "以 5ab76ecc:docs/status.md:223-352（round126-159 登记）、round127-157 历史文档（5ab76ecc:docs/review-20261022）、docs/parity/chrome-metrics-20261024.json 为闭环证据来源",
     "每条闭环结论都回读 MyGo 代码/脚本/实机证据文件（window-geometry-pass273/274.json、harness-start-pass275/276/278/279.json、native-web-shot.mjs、round 文档的 file:line）",
     "新 sweep：枚举 reference/electron/src/main 的 284 个模块，按 24 个能力面归并，逐个在 internal/、cmd/ 中找对应实现；找不到即记为 open 并给验证方法",
     "状态三档：closed（有代码+轮次证据或实机证据）/ open（无实现、实现不同、或未取证）/ measurement-error（原矩阵判定本身错误）",

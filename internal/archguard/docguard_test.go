@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -21,10 +23,12 @@ import (
 const maxRootAgentsMarkdownBytes = 1024
 
 var (
-	reWinDrivePath      = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
-	reArchivedGitRef    = regexp.MustCompile(`^([0-9a-f]{7,40}):(.+)$`)
-	reTrailingLineRange = regexp.MustCompile(`:\d+(?:-\d+)?$`)
-	reDocsArtifactRef   = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?docs/[A-Za-z0-9._/-]+\.(?:md|json)(?::\d+(?:-\d+)?)?`)
+	reWinDrivePath           = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+	reArchivedGitRef         = regexp.MustCompile(`^([0-9a-f]{7,40}):(.+)$`)
+	reTrailingLineRange      = regexp.MustCompile(`:\d+(?:-\d+)?$`)
+	reDocsArtifactRef        = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?docs/[A-Za-z0-9._/-]+\.(?:md|json)(?::\d+(?:-\d+)?)?`)
+	reArchivedGitRefAnywhere = regexp.MustCompile(`\b[0-9a-f]{7,40}:(?:docs|tools|internal|scripts|vendor)/[A-Za-z0-9._/-]+(?::\d+(?:-\d+)?)?`)
+	reParityDocRef           = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?(?:(?:docs|tools|internal)/[A-Za-z0-9._/-]+\.md|(?:ACTIONS|AUDIT-CONTRACT|RUNTIME-ACCEPTANCE|IMPLEMENTATION|COMPATIBILITY|NATIVE-ACTIONS|YOUTUBE-MEDIA)\.md)(?::\d+(?:-\d+)?)?`)
 )
 
 func extractHTMLRefTargets(raw []byte) []string {
@@ -124,7 +128,58 @@ func checkDocSurface(repoRoot string) ([]string, error) {
 	return hits, nil
 }
 
-func checkParityJSONFileRef(repoRoot, realRoot, sourceRel, fieldLabel, rawRef string) string {
+type gitRefChecker struct {
+	repoRoot string
+	hasGit   bool
+	shallow  bool
+	commits  map[string]bool
+	objects  map[string]bool
+}
+
+func newGitRefChecker(repoRoot string) *gitRefChecker {
+	c := &gitRefChecker{
+		repoRoot: repoRoot,
+		commits:  map[string]bool{},
+		objects:  map[string]bool{},
+	}
+	if _, err := os.Stat(filepath.Join(repoRoot, ".git")); err != nil {
+		return c
+	}
+	c.hasGit = true
+	if out, err := exec.Command("git", "-C", repoRoot, "rev-parse", "--is-shallow-repository").Output(); err == nil {
+		c.shallow = strings.TrimSpace(string(out)) == "true"
+	}
+	return c
+}
+
+func (c *gitRefChecker) verify(sha, archPath string) string {
+	if !c.hasGit {
+		return ""
+	}
+	hasCommit, seenCommit := c.commits[sha]
+	if !seenCommit {
+		hasCommit = exec.Command("git", "-C", c.repoRoot, "cat-file", "-e", sha+"^{commit}").Run() == nil
+		c.commits[sha] = hasCommit
+	}
+	if !hasCommit {
+		if c.shallow {
+			return ""
+		}
+		return fmt.Sprintf("commit %q not found in local git history", sha)
+	}
+	spec := sha + ":" + archPath
+	hasObj, seenObj := c.objects[spec]
+	if !seenObj {
+		hasObj = exec.Command("git", "-C", c.repoRoot, "cat-file", "-e", spec).Run() == nil
+		c.objects[spec] = hasObj
+	}
+	if !hasObj {
+		return fmt.Sprintf("path %q not found at commit %q", archPath, sha)
+	}
+	return ""
+}
+
+func checkParityJSONFileRef(repoRoot, realRoot, sourceRel, fieldLabel, rawRef string, gitChecker *gitRefChecker) string {
 	ref := strings.TrimSpace(rawRef)
 	if ref == "" {
 		return fmt.Sprintf("%s %s is empty", sourceRel, fieldLabel)
@@ -138,6 +193,11 @@ func checkParityJSONFileRef(repoRoot, realRoot, sourceRel, fieldLabel, rawRef st
 		if strings.HasPrefix(cleanArch, "..") || filepath.IsAbs(archTarget) {
 			return fmt.Sprintf("%s %s has escaping archived ref %q", sourceRel, fieldLabel, rawRef)
 		}
+		if gitChecker != nil {
+			if reason := gitChecker.verify(m[1], cleanArch); reason != "" {
+				return fmt.Sprintf("%s %s has broken archived ref %q (%s)", sourceRel, fieldLabel, rawRef, reason)
+			}
+		}
 		return ""
 	}
 	if reWinDrivePath.MatchString(ref) {
@@ -145,7 +205,7 @@ func checkParityJSONFileRef(repoRoot, realRoot, sourceRel, fieldLabel, rawRef st
 	}
 	target := reTrailingLineRange.ReplaceAllString(ref, "")
 	var candidate string
-	if strings.HasPrefix(target, "docs/") {
+	if strings.HasPrefix(target, "docs/") || strings.HasPrefix(target, "tools/") || strings.HasPrefix(target, "internal/") {
 		candidate = filepath.Join(repoRoot, filepath.FromSlash(target))
 	} else {
 		candidate = filepath.Join(repoRoot, filepath.Dir(filepath.FromSlash(sourceRel)), filepath.FromSlash(target))
@@ -169,8 +229,24 @@ func checkParityJSONFileRef(repoRoot, realRoot, sourceRel, fieldLabel, rawRef st
 	return ""
 }
 
+func isParityRefSubpathPrefix(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '.' || b == '_' || b == '-'
+}
+
 func checkParityJSONRefs(repoRoot, realRoot string) []string {
 	var hits []string
+	gitChecker := newGitRefChecker(repoRoot)
+	seen := map[string]bool{}
+	recordRef := func(sourceRel, fieldLabel, rawRef string) {
+		key := sourceRel + "\x00" + fieldLabel + "\x00" + rawRef
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		if msg := checkParityJSONFileRef(repoRoot, realRoot, sourceRel, fieldLabel, rawRef, gitChecker); msg != "" {
+			hits = append(hits, msg)
+		}
+	}
 
 	readOptional := func(rel string) ([]byte, bool) {
 		raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
@@ -197,13 +273,9 @@ func checkParityJSONRefs(repoRoot, realRoot string) []string {
 		if err := json.Unmarshal(raw, &cov); err != nil {
 			hits = append(hits, fmt.Sprintf("parse %s: %v", covRel, err))
 		} else {
-			if msg := checkParityJSONFileRef(repoRoot, realRoot, covRel, "actionInventory.index", cov.ActionInventory.Index); msg != "" {
-				hits = append(hits, msg)
-			}
+			recordRef(covRel, "actionInventory.index", cov.ActionInventory.Index)
 			for i, d := range cov.ActionInventory.Domains {
-				if msg := checkParityJSONFileRef(repoRoot, realRoot, covRel, fmt.Sprintf("actionInventory.domains[%d].file", i), d.File); msg != "" {
-					hits = append(hits, msg)
-				}
+				recordRef(covRel, fmt.Sprintf("actionInventory.domains[%d].file", i), d.File)
 			}
 		}
 	}
@@ -215,62 +287,106 @@ func checkParityJSONRefs(repoRoot, realRoot string) []string {
 			Repo   struct {
 				Writes []string `json:"writes"`
 			} `json:"repo"`
-			EvidenceLimits string `json:"evidenceLimits"`
 		}
 		if err := json.Unmarshal(raw, &metrics); err != nil {
 			hits = append(hits, fmt.Sprintf("parse %s: %v", metricsRel, err))
 		} else {
-			if msg := checkParityJSONFileRef(repoRoot, realRoot, metricsRel, "matrix", metrics.Matrix); msg != "" {
-				hits = append(hits, msg)
-			}
+			recordRef(metricsRel, "matrix", metrics.Matrix)
 			for i, w := range metrics.Repo.Writes {
-				if msg := checkParityJSONFileRef(repoRoot, realRoot, metricsRel, fmt.Sprintf("repo.writes[%d]", i), w); msg != "" {
-					hits = append(hits, msg)
-				}
-			}
-			for _, ref := range reDocsArtifactRef.FindAllString(metrics.EvidenceLimits, -1) {
-				if msg := checkParityJSONFileRef(repoRoot, realRoot, metricsRel, "evidenceLimits", ref); msg != "" {
-					hits = append(hits, msg)
-				}
+				recordRef(metricsRel, fmt.Sprintf("repo.writes[%d]", i), w)
 			}
 		}
 	}
 
-	const gap25Rel = "docs/parity/gap-matrix-20261025.json"
-	if raw, ok := readOptional(gap25Rel); ok {
-		var gm struct {
-			Method []string `json:"method"`
-			Rows   []struct {
-				ID             string `json:"id"`
-				NativeEvidence string `json:"nativeEvidence"`
-				MyGoEvidence   string `json:"mygoEvidence"`
-				RoundEvidence  string `json:"roundEvidence"`
-			} `json:"rows"`
+	parityDir := filepath.Join(repoRoot, "docs", "parity")
+	if _, err := os.Stat(parityDir); err != nil {
+		return hits
+	}
+	skipKeys := map[string]bool{
+		"currentOriginal":               true,
+		"original":                      true,
+		"originalEvidence":              true,
+		"originalFeatureNotes":          true,
+		"dirtyAtAuditStart":             true,
+		"dirtyPaths":                    true,
+		"originalContributionInventory": true,
+		"currentOriginalSupplement":     true,
+		"exclusions":                    true,
+		"originalClientPackages":        true,
+	}
+	err := filepath.WalkDir(parityDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		if err := json.Unmarshal(raw, &gm); err != nil {
-			hits = append(hits, fmt.Sprintf("parse %s: %v", gap25Rel, err))
-		} else {
-			for i, m := range gm.Method {
-				for _, ref := range reDocsArtifactRef.FindAllString(m, -1) {
-					if msg := checkParityJSONFileRef(repoRoot, realRoot, gap25Rel, fmt.Sprintf("method[%d]", i), ref); msg != "" {
-						hits = append(hits, msg)
+		if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
+			return nil
+		}
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			hits = append(hits, fmt.Sprintf("read %s: %v", rel, err))
+			return nil
+		}
+		raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+		var root any
+		if err := json.Unmarshal(raw, &root); err != nil {
+			hits = append(hits, fmt.Sprintf("parse %s: %v", rel, err))
+			return nil
+		}
+		var walkVal func(v any, fieldPath, parentKey string)
+		walkVal = func(v any, fieldPath, parentKey string) {
+			switch node := v.(type) {
+			case map[string]any:
+				for k, child := range node {
+					if skipKeys[k] {
+						continue
 					}
+					nextPath := k
+					if fieldPath != "" {
+						nextPath = fieldPath + "." + k
+					}
+					walkVal(child, nextPath, k)
+				}
+			case []any:
+				for i, child := range node {
+					nextPath := fmt.Sprintf("%s[%d]", fieldPath, i)
+					walkVal(child, nextPath, parentKey)
+				}
+			case string:
+				seenInStr := map[string]bool{}
+				for _, m := range reArchivedGitRefAnywhere.FindAllString(node, -1) {
+					if seenInStr[m] {
+						continue
+					}
+					seenInStr[m] = true
+					recordRef(rel, fieldPath, m)
+				}
+				for _, loc := range reParityDocRef.FindAllStringIndex(node, -1) {
+					ref := node[loc[0]:loc[1]]
+					if !reArchivedGitRef.MatchString(ref) && loc[0] > 0 && isParityRefSubpathPrefix(node[loc[0]-1]) {
+						continue
+					}
+					if parentKey == "nativeEvidence" && !reArchivedGitRef.MatchString(ref) &&
+						!strings.HasPrefix(ref, "docs/acceptance-") && !strings.HasPrefix(ref, "docs/parity/") {
+						continue
+					}
+					if seenInStr[ref] {
+						continue
+					}
+					seenInStr[ref] = true
+					recordRef(rel, fieldPath, ref)
 				}
 			}
-			for _, row := range gm.Rows {
-				for field, val := range map[string]string{
-					"nativeEvidence": row.NativeEvidence,
-					"mygoEvidence":   row.MyGoEvidence,
-					"roundEvidence":  row.RoundEvidence,
-				} {
-					for _, ref := range reDocsArtifactRef.FindAllString(val, -1) {
-						if msg := checkParityJSONFileRef(repoRoot, realRoot, gap25Rel, fmt.Sprintf("rows[%s].%s", row.ID, field), ref); msg != "" {
-							hits = append(hits, msg)
-						}
-					}
-				}
-			}
 		}
+		walkVal(root, "", "")
+		return nil
+	})
+	if err != nil {
+		hits = append(hits, fmt.Sprintf("walk docs/parity: %v", err))
 	}
 
 	return hits
@@ -544,6 +660,68 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		}
 		if len(hits) != 4 {
 			t.Fatalf("got %v, want 4 broken parity JSON reference hits (ACTIONS.md, missing.json, docs/deleted.md, docs/missing2.md)", hits)
+		}
+	})
+
+	t.Run("archived-git-ref-verified-with-git-cat-file", func(t *testing.T) {
+		tmp := setupClean(t)
+		revDir := filepath.Join(tmp, "docs", "review-20261022")
+		parityDir := filepath.Join(tmp, "docs", "parity")
+		if err := os.MkdirAll(revDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(parityDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		roundDoc := filepath.Join(revDir, "round133.md")
+		if err := os.WriteFile(roundDoc, []byte("# round 133\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("git", "-C", tmp, "init").CombinedOutput(); err != nil {
+			t.Fatalf("git init failed: %v\n%s", err, string(out))
+		}
+		if out, err := exec.Command("git", "-C", tmp, "add", "-A").CombinedOutput(); err != nil {
+			t.Fatalf("git add failed: %v\n%s", err, string(out))
+		}
+		if out, err := exec.Command("git", "-C", tmp, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "init").CombinedOutput(); err != nil {
+			t.Fatalf("git commit failed: %v\n%s", err, string(out))
+		}
+		shaBytes, err := exec.Command("git", "-C", tmp, "rev-parse", "--short=8", "HEAD").Output()
+		if err != nil {
+			t.Fatalf("git rev-parse failed: %v", err)
+		}
+		sha := strings.TrimSpace(string(shaBytes))
+		if err := os.Remove(roundDoc); err != nil {
+			t.Fatal(err)
+		}
+
+		okJSON := fmt.Sprintf(`{"tree":"%s:docs/review-20261022","file":"%s:docs/review-20261022/round133.md"}`, sha, sha)
+		if err := os.WriteFile(filepath.Join(parityDir, "ok.json"), []byte(okJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		badJSON := fmt.Sprintf(`{"badTree":"%s:docs/review-20261022/round127-157","badCommit":"deadbeef:docs/status.md","missingActions":"see ACTIONS.md","missingDeleted":"see docs/deleted.md"}`, sha)
+		if err := os.WriteFile(filepath.Join(parityDir, "other.json"), []byte(badJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		hits, err := checkDocSurface(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 4 {
+			t.Fatalf("got %v, want 4 broken ref hits in other.json", hits)
+		}
+		for _, sub := range []string{"round127-157", "deadbeef:docs/status.md", "ACTIONS.md", "docs/deleted.md"} {
+			found := false
+			for _, h := range hits {
+				if strings.Contains(h, sub) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("missing expected hit %q in %v", sub, hits)
+			}
 		}
 	})
 }

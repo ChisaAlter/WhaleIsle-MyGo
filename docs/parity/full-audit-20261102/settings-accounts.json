@@ -49,7 +49,7 @@
         "date": "2026-11-02",
         "result": "FAIL",
         "level": "actual delivered Host bundle method, no external sign-in",
-        "report": "RUNTIME-ACCEPTANCE.md",
+        "report": "5ab76ecc:docs/parity/full-audit-20261102/RUNTIME-ACCEPTANCE.md",
         "receipt": "evidence/runtime-acceptance.json"
       }
     },
@@ -2155,7 +2155,7 @@
     "total": 55,
     "sectionIDs": 22
   },
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-settings-actions.json",
     "supplement-pet-actions.json"

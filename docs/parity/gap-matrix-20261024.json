@@ -76,10 +76,10 @@
     "unverified": 6
   },
   "docDrift": [
-    "docs/status.md:229-248 的 11 项缺失中，应用菜单、在线壁纸目录、手机远程运行时、task-control peer、桌宠窗口、dsh-remote 注册表在 HEAD 已有可运行代码（见 G54 与 §6）",
+    "5ab76ecc:docs/status.md:229-248 的 11 项缺失中，应用菜单、在线壁纸目录、手机远程运行时、task-control peer、桌宠窗口、dsh-remote 注册表在 HEAD 已有可运行代码（见 G54 与 §6）",
     "docs/review-20261022/round126-missing-features.md:9 称 Welcome 为「720×560 面板」，实际 cmd/whaleisle/welcome_window.go:87-88 为 600×700（与 native 一致）",
     "round126-missing-features.md:46 仍列「作业/团队/会话/Cordis/workflow/ralph 详情族」未对齐；其中作业（job_list/output/kill）已在 tool_details_model.go:94-99,548-630 实现，团队/会话/Cordis/workflow/ralph 确实缺失",
-    "docs/status.md:187 称壁纸「仅本地目录画廊」，与 internal/desktop/wallpapers/catalog.go:40-42 的 Bing/Wallhaven 不符"
+    "5ab76ecc:docs/status.md:187 称壁纸「仅本地目录画廊」，与 internal/desktop/wallpapers/catalog.go:40-42 的 Bing/Wallhaven 不符"
   ],
   "formerShellItems": [
     {
@@ -108,7 +108,7 @@
       "residual": "remote shell/git dispatch 未逐项取证（G46）"
     },
     {
-      "evidence": "上游 vendor 无 im/* typert；本地 IM 走 cordis 通道（docs/status.md:191-193）",
+      "evidence": "上游 vendor 无 im/* typert；本地 IM 走 cordis 通道（5ab76ecc:docs/status.md:191-193）",
       "item": "空壳 6：internal/store/im 的 im/* 通路",
       "residual": "完整 IM 仍靠 dsh-im WebView（上游/平台边界）"
     },
@@ -118,7 +118,7 @@
       "residual": "无"
     },
     {
-      "evidence": "internal/store/hostterminal 已按 harness 线协议（terminal/follow + 一元 write/resize）接线（docs/status.md:273）",
+      "evidence": "internal/store/hostterminal 已按 harness 线协议（terminal/follow + 一元 write/resize）接线（5ab76ecc:docs/status.md:273）",
       "item": "原 #8：terminal/follow 流（已修）",
       "residual": "已闭环，不计缺失"
     }
@@ -724,7 +724,7 @@
       "nativeEvidence": "以 reference/electron/src 与安装版为准",
       "section": "H. 口径",
       "status": "文档过时（需 Lead 决定是否更新 status.md）",
-      "surface": "docs/status.md「审查修正」11 缺失 / 7 空壳清单的时效性",
+      "surface": "5ab76ecc:docs/status.md「审查修正」11 缺失 / 7 空壳清单的时效性",
       "verify": "按本矩阵逐条重跑 grep"
     }
   ],

@@ -293,10 +293,72 @@ func protectedRepoAndUpstreamRoots() []string {
 	if wd, err := os.Getwd(); err == nil {
 		addFromStart(wd)
 	}
+	if exe, err := os.Executable(); err == nil {
+		addFromStart(filepath.Dir(exe))
+	}
 	if _, srcFile, _, ok := runtime.Caller(0); ok {
 		addFromStart(filepath.Dir(srcFile))
 	}
 	return roots
+}
+
+// ValidateIsolatedTreeClean walks an existing directory tree without following
+// symlinks or junctions and rejects any link whose resolved target escapes root.
+func ValidateIsolatedTreeClean(root string) error {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return fmt.Errorf("isolated root cannot be empty")
+	}
+	canonRoot, err := ResolveCanonicalPath(root)
+	if err != nil {
+		return fmt.Errorf("resolve isolated root %q: %w", root, err)
+	}
+	rootSt, err := os.Lstat(canonRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if rootSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !rootSt.IsDir() {
+		return fmt.Errorf("isolated root %q must be a non-symlink directory", canonRoot)
+	}
+	queue := []string{canonRoot}
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		entries, readErr := os.ReadDir(dir)
+		if readErr != nil {
+			if os.IsNotExist(readErr) {
+				continue
+			}
+			return readErr
+		}
+		for _, entry := range entries {
+			entryPath := filepath.Join(dir, entry.Name())
+			est, lerr := os.Lstat(entryPath)
+			if lerr != nil {
+				if os.IsNotExist(lerr) {
+					continue
+				}
+				return lerr
+			}
+			if est.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+				resolved, rerr := ResolveCanonicalPath(entryPath)
+				if rerr != nil {
+					return fmt.Errorf("isolated entry %q has unresolvable link target: %w", entryPath, rerr)
+				}
+				if !pathWithinCanonicalRoot(canonRoot, resolved) {
+					return fmt.Errorf("isolated entry %q escapes root %q (resolved %q)", entryPath, canonRoot, resolved)
+				}
+				continue
+			}
+			if est.IsDir() {
+				queue = append(queue, entryPath)
+			}
+		}
+	}
+	return nil
 }
 
 var (
@@ -357,6 +419,9 @@ func ValidateIsolatedUserDataDir(data, userConfigBase string) (string, error) {
 		if pathsAliasOrOverlap(protDir, canonicalData) {
 			return "", fmt.Errorf("isolated path %q overlaps protected tree %q", canonicalData, protDir)
 		}
+	}
+	if err := ValidateIsolatedTreeClean(canonicalData); err != nil {
+		return "", err
 	}
 	return canonicalData, nil
 }

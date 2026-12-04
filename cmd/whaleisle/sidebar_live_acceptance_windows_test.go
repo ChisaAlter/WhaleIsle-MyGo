@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -328,6 +329,25 @@ func TestSidebarAcceptanceEnvironmentAndDriverAllowlist(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv(paths.EnvUserData, filepath.Join(root, "profile"))
+	if err := os.MkdirAll(filepath.Join(root, "profile"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outsideLogs := filepath.Join(t.TempDir(), "outside-sidebar-logs")
+	if err := os.MkdirAll(outsideLogs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	escapingLogs := filepath.Join(root, "profile", "logs")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", escapingLogs, outsideLogs).CombinedOutput(); err == nil {
+		t.Cleanup(func() { _ = os.Remove(escapingLogs) })
+		if err := sidebarCheckEnvironment(root, "initial"); err == nil {
+			t.Fatalf("expected escaping profile/logs junction %q to be rejected by sidebarCheckEnvironment", escapingLogs)
+		}
+		_ = os.Remove(escapingLogs)
+	} else {
+		t.Logf("skipping junction check (mklink /J unavailable): %s", string(out))
+	}
+
 	t.Setenv(paths.EnvUserData, filepath.Dir(root))
 	if err := sidebarCheckEnvironment(root, "initial"); err == nil {
 		t.Fatal("outside profile accepted")

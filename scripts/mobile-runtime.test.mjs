@@ -537,10 +537,15 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     put(path.join(stGood.work, shellFiles[0]), v2Marker);
     const origRmBackup = fs.rmSync.bind(fs);
     let rejectedBackupPath = '';
+    const prevPrefix = `${path.basename(stGood.dest)}.prev.`;
     const failBackupRm = t.mock.method(fs, 'rmSync', (target, ...rest) => {
       const targetStr = String(target);
-      if (path.basename(targetStr).startsWith(`${path.basename(stGood.dest)}.prev.`)) {
+      if (path.basename(targetStr).startsWith(prevPrefix)) {
         rejectedBackupPath = targetStr;
+        throw new Error('simulated post-commit backup cleanup failure');
+      }
+      if (path.basename(path.dirname(targetStr)).startsWith(prevPrefix)) {
+        rejectedBackupPath = path.dirname(targetStr);
         throw new Error('simulated post-commit backup cleanup failure');
       }
       return origRmBackup(target, ...rest);
@@ -1313,6 +1318,247 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       } finally {
         mockLinkEperm.mock.restore();
       }
+
+      // (u) Failed partial write inside 'wx' fallback cleans up the newly created .lock instead of wedging next acquire.
+      const wxPartialWork = path.join(tmp, 'wx-partial-write-work');
+      fs.mkdirSync(wxPartialWork, { recursive: true });
+      const origOpenSync2 = fs.openSync.bind(fs);
+      const origWriteSync2 = fs.writeSync.bind(fs);
+      let failOnceWrite = true;
+      let targetWxFd = -1;
+      const mockLinkEperm2 = t.mock.method(fs, 'linkSync', (src, dst) => {
+        if (String(dst).endsWith('.lock')) {
+          const e = new Error('EPERM: operation not permitted');
+          e.code = 'EPERM';
+          throw e;
+        }
+        return origLink(src, dst);
+      });
+      const mockOpenWx2 = t.mock.method(fs, 'openSync', (p, flags, ...rest) => {
+        const fd = origOpenSync2(p, flags, ...rest);
+        if (failOnceWrite && flags === 'wx' && path.resolve(String(p)) === path.resolve(`${wxPartialWork}.lock`)) {
+          targetWxFd = fd;
+        }
+        return fd;
+      });
+      const mockWriteFail2 = t.mock.method(fs, 'writeSync', (fd, ...rest) => {
+        if (failOnceWrite && fd === targetWxFd) {
+          failOnceWrite = false;
+          throw new Error('simulated wx partial write error');
+        }
+        return origWriteSync2(fd, ...rest);
+      });
+      try {
+        assert.throws(() => acquireWorkLock(wxPartialWork, 'wx-part-1'), /simulated wx partial write error/);
+        assert.equal(fs.existsSync(`${wxPartialWork}.lock`), false);
+        acquireWorkLock(wxPartialWork, 'wx-part-2');
+        assert.equal(JSON.parse(fs.readFileSync(`${wxPartialWork}.lock`, 'utf8')).token, 'wx-part-2');
+        releaseWorkLock(wxPartialWork, 'wx-part-2');
+      } finally {
+        mockWriteFail2.mock.restore();
+        mockOpenWx2.mock.restore();
+        mockLinkEperm2.mock.restore();
+      }
+
+      // (v) Phase C interrupted backup deletion with cleanup marker or empty .prev recovers cleanly, while stranger non-empty .prev is still refused; swapping-to-committed transition stays consistent.
+      const stPhaseCRec = makeStageFixture(path.join(tmp, 'stage-phasec-recovery'));
+      stage(stPhaseCRec.work, stPhaseCRec.harness, stPhaseCRec.node, stPhaseCRec.dest);
+      const phaseCDestReal = fs.realpathSync(stPhaseCRec.dest);
+      const phaseCTx1 = '12121212121212121212121212121212';
+      const partialPrev = `${stPhaseCRec.dest}.prev.99991.partial`;
+      put(path.join(partialPrev, 'leftover.bin'), 'leftover-bytes');
+      put(path.join(partialPrev, '.whaleisle-stage-cleanup.json'), JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        dest: phaseCDestReal,
+        pid: 99991,
+      }));
+      fs.writeFileSync(`${stPhaseCRec.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'committed',
+        pid: 99991,
+        dest: phaseCDestReal,
+        backup: partialPrev,
+        candidate: '',
+      }));
+      stage(stPhaseCRec.work, stPhaseCRec.harness, stPhaseCRec.node, stPhaseCRec.dest);
+      verify(stPhaseCRec.dest);
+      assert.equal(fs.existsSync(partialPrev), false);
+
+      // Empty .prev in committed state (marker already deleted right before rmdirSync) also finishes cleanup cleanly.
+      const emptyPrev = `${stPhaseCRec.dest}.prev.99992.emptyprev`;
+      fs.mkdirSync(emptyPrev, { recursive: true });
+      fs.writeFileSync(`${stPhaseCRec.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'committed',
+        pid: 99992,
+        dest: phaseCDestReal,
+        backup: emptyPrev,
+        candidate: '',
+      }));
+      stage(stPhaseCRec.work, stPhaseCRec.harness, stPhaseCRec.node, stPhaseCRec.dest);
+      verify(stPhaseCRec.dest);
+      assert.equal(fs.existsSync(emptyPrev), false);
+
+      // Unowned non-empty .prev without manifest OR matching cleanup marker is still refused.
+      const badPrev = `${stPhaseCRec.dest}.prev.99993.strangerprev`;
+      put(path.join(badPrev, 'stranger.txt'), 'do-not-delete');
+      fs.writeFileSync(`${stPhaseCRec.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'committed',
+        pid: 99993,
+        dest: phaseCDestReal,
+        backup: badPrev,
+        candidate: '',
+      }));
+      assert.throws(() => stage(stPhaseCRec.work, stPhaseCRec.harness, stPhaseCRec.node, stPhaseCRec.dest), /unowned backup directory/i);
+      assert.equal(fs.readFileSync(path.join(badPrev, 'stranger.txt'), 'utf8'), 'do-not-delete');
+      fs.rmSync(`${stPhaseCRec.dest}.stage-tx.json`, { force: true });
+      fs.rmSync(badPrev, { recursive: true, force: true });
+
+      // Swapping state with verified dest transitions through explicit committed cleanup safely (marker-last cleanup of previous backup).
+      stage(stPhaseCRec.work, stPhaseCRec.harness, stPhaseCRec.node, stPhaseCRec.dest);
+      const swapPrev = `${stPhaseCRec.dest}.prev.99994.swapprev`;
+      fs.cpSync(stPhaseCRec.dest, swapPrev, { recursive: true });
+      put(path.join(stPhaseCRec.dest, '.whaleisle-stage-candidate.json'), JSON.stringify({ owner: stageTxOwner, format: 1, txId: phaseCTx1, dest: phaseCDestReal }));
+      fs.writeFileSync(`${stPhaseCRec.dest}.stage-tx.json`, JSON.stringify({
+        owner: stageTxOwner,
+        format: 1,
+        txId: phaseCTx1,
+        state: 'swapping',
+        pid: 99994,
+        dest: phaseCDestReal,
+        backup: swapPrev,
+        candidate: '',
+      }));
+      stage(stPhaseCRec.work, stPhaseCRec.harness, stPhaseCRec.node, stPhaseCRec.dest);
+      verify(stPhaseCRec.dest);
+      assert.equal(fs.existsSync(swapPrev), false);
+      assert.equal(fs.existsSync(path.join(stPhaseCRec.dest, '.whaleisle-stage-candidate.json')), false);
+
+      // (w) exec-work tracks live child PID and enforces dead-owner + live-child lease retention across platforms.
+      const execAliveWork = path.join(tmp, 'exec-wrapper-kill-work');
+      fs.mkdirSync(execAliveWork, { recursive: true });
+      const execHolder = spawn(process.execPath, [
+        execScriptPath, 'exec-work', '--work', execAliveWork, '--',
+        process.execPath, '-e',
+        'process.stdout.write("CHILD_PID:" + process.pid + "\\n"); setInterval(() => {}, 1000);',
+      ], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let childPid = 0;
+      try {
+        childPid = await new Promise((resolve, reject) => {
+          let buf = '';
+          let errBuf = '';
+          const timer = setTimeout(() => reject(new Error('timed out waiting for exec-work child: ' + buf + ' / ' + errBuf)), 8000);
+          execHolder.stdout.on('data', (d) => {
+            buf += d.toString('utf8');
+            const m = /CHILD_PID:(\d+)/.exec(buf);
+            if (m) { clearTimeout(timer); resolve(Number(m[1])); }
+          });
+          execHolder.stderr.on('data', (d) => { errBuf += d.toString('utf8'); });
+          execHolder.once('exit', (c) => { clearTimeout(timer); reject(new Error('exec-work exited early: ' + c + ' ' + errBuf)); });
+        });
+        const leasesJsonPath = path.join(testLeaseDir, 'leases.json');
+        const pollDeadline = Date.now() + 3000;
+        while (Date.now() < pollDeadline) {
+          try {
+            const lm = JSON.parse(fs.readFileSync(`${execAliveWork}.lock`, 'utf8'));
+            const leases = JSON.parse(fs.readFileSync(leasesJsonPath, 'utf8'));
+            const matchingLease = Array.isArray(leases) && leases.find((e) => e && e.token === lm.token);
+            if (
+              Array.isArray(lm.childPids) && lm.childPids.includes(childPid) &&
+              matchingLease && Array.isArray(matchingLease.childPids) && matchingLease.childPids.includes(childPid)
+            ) {
+              break;
+            }
+          } catch {}
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        const lmBeforeKill = JSON.parse(fs.readFileSync(`${execAliveWork}.lock`, 'utf8'));
+        assert.ok(Array.isArray(lmBeforeKill.childPids) && lmBeforeKill.childPids.includes(childPid));
+        const leasesBeforeKill = JSON.parse(fs.readFileSync(leasesJsonPath, 'utf8'));
+        assert.ok(Array.isArray(leasesBeforeKill) && leasesBeforeKill.some((e) => e && e.token === lmBeforeKill.token && Array.isArray(e.childPids) && e.childPids.includes(childPid)));
+        assert.throws(() => acquireWorkLock(execAliveWork, 'hijack-while-running'), /Work directory lock already held|overlaps active build lease/i);
+
+        execHolder.kill('SIGKILL');
+        await once(execHolder, 'exit');
+        await new Promise((r) => setTimeout(r, 150));
+
+        let childAlive = false;
+        try { process.kill(childPid, 0); childAlive = true; } catch (e) { childAlive = e && e.code === 'EPERM'; }
+        if (process.platform !== 'win32') {
+          assert.equal(childAlive, true);
+        }
+        if (childAlive) {
+          assert.throws(() => acquireWorkLock(execAliveWork, 'hijack-tok'), /Work directory lock already held|overlaps active build lease/i);
+        }
+      } finally {
+        if (childPid > 0) {
+          try { process.kill(childPid); } catch {}
+          const deadWait = Date.now() + 5000;
+          while (Date.now() < deadWait) {
+            try {
+              process.kill(childPid, 0);
+              await new Promise((r) => setTimeout(r, 25));
+            } catch {
+              break;
+            }
+          }
+        }
+      }
+      acquireWorkLock(execAliveWork, 'after-child-exit-tok');
+      releaseWorkLock(execAliveWork, 'after-child-exit-tok');
+
+      // Cross-platform contract: dead owner PID + live child PID keeps lease held until child exits.
+      const deadProc = spawn(process.execPath, ['-e', 'process.exit(0);'], { stdio: 'ignore' });
+      const deadPid = deadProc.pid;
+      await once(deadProc, 'exit');
+      assert.throws(() => process.kill(deadPid, 0));
+
+      const execDeadOwnerWork = path.join(tmp, 'exec-dead-owner-live-child');
+      fs.mkdirSync(execDeadOwnerWork, { recursive: true });
+      const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+      try {
+        acquireWorkLock(execDeadOwnerWork, 'dead-owner-tok');
+        const deadLockPath = `${execDeadOwnerWork}.lock`;
+        const lockMeta = JSON.parse(fs.readFileSync(deadLockPath, 'utf8'));
+        lockMeta.pid = deadPid;
+        lockMeta.childPids = [sleeper.pid];
+        fs.writeFileSync(deadLockPath, JSON.stringify(lockMeta) + '\n');
+
+        const leasesJsonPath = path.join(testLeaseDir, 'leases.json');
+        const leases = JSON.parse(fs.readFileSync(leasesJsonPath, 'utf8'));
+        for (const entry of leases) {
+          if (entry && entry.token === 'dead-owner-tok') {
+            entry.ownerPid = deadPid;
+            entry.childPids = [sleeper.pid];
+          }
+        }
+        fs.writeFileSync(leasesJsonPath, JSON.stringify(leases, null, 2) + '\n');
+
+        assert.throws(() => acquireWorkLock(execDeadOwnerWork, 'hijack-live-child'), /Work directory lock already held|overlaps active build lease/i);
+      } finally {
+        try { sleeper.kill(); } catch {}
+        try { await Promise.race([once(sleeper, 'exit'), new Promise((r) => setTimeout(r, 3000))]); } catch {}
+        const sleepWait = Date.now() + 3000;
+        while (Date.now() < sleepWait) {
+          try {
+            process.kill(sleeper.pid, 0);
+            await new Promise((r) => setTimeout(r, 25));
+          } catch {
+            break;
+          }
+        }
+      }
+      acquireWorkLock(execDeadOwnerWork, 'after-sleeper-exit');
+      releaseWorkLock(execDeadOwnerWork, 'after-sleeper-exit');
     } finally {
       if (savedES === undefined) delete process.env.WHALEISLE_ELECTRON_SOURCE;
       else process.env.WHALEISLE_ELECTRON_SOURCE = savedES;

@@ -1194,7 +1194,7 @@
     }
   ],
   "summary": "确认 4 个具体功能/安全缺陷或分支错误：PR收件仓库/base/fork语义（WB-027）、离线外部打开经cmd解释路径（WB-019）、Open-with晚到owner/离线静默分支（WB-020）、顶部View PR不打开浏览器（WB-029）；终端Ctrl+click绕过产品路由列partial（WB-034）。默认Markdown图片、图片预算、HTML交互默认也非等价。其余动作多有生产链，均保留当前原生可用性验收缺口；历史测试不能覆盖用户报告的基本入口失败。",
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-workbench-actions.json"
   ]

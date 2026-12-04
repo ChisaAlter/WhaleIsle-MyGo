@@ -11,7 +11,11 @@ scores the same pair several ways and labels what each proves:
              remaining mismatches are text ink, antialiasing and layout edges
   delta>16   only strong disagreements: wrong glyphs, wrong surfaces, displacement
   wash-mask  acceptance-diff.py --mask-mode auto|both (low-frequency wash removed)
-             When diff-wash.json is present, requires ok is True, mask_mode in
+             Auto-discovery (when --wash is omitted) prefers a schema_version==2
+             diff-wash.json over diff-wash.v2.json, falling back to
+             diff-wash.v2.json when diff-wash.json is absent or legacy non-v2
+             (and failing closed if legacy diff-wash.json appears alone).
+             When a wash report is present, requires ok is True, mask_mode in
              ("auto", "both"), positive integer dimensions matching (w, h),
              pixels_total == w * h, valid non-bool integer counts
              (0 <= masked <= total and 0 <= mismatch <= unmasked_mismatch <= total),
@@ -26,7 +30,7 @@ scores the same pair several ways and labels what each proves:
 
 Per-region numbers are reported for every mode plus the mean absolute delta.
 
-Usage: python scripts/score-thresholds.py <row-dir> [--out score-tolerance.json] [--wash diff-wash.v2.json]
+Usage: python scripts/score-thresholds.py <row-dir> [--out score-tolerance.json] [--wash diff-wash.json]
 """
 
 from __future__ import annotations
@@ -313,15 +317,26 @@ def main() -> int:
         )
         report["regions"][name] = region_stats(worst, box)
 
+    wash = None
     if wash_arg is not None:
         wash_path = row / wash_arg
         if not wash_path.exists():
             raise FileNotFoundError(f"Requested wash report not found: {wash_path}")
-    else:
-        v2_path = row / "diff-wash.v2.json"
-        wash_path = v2_path if v2_path.exists() else (row / "diff-wash.json")
-    if wash_path.exists():
         wash = json.loads(wash_path.read_text(encoding="utf-8-sig"))
+    else:
+        std_path = row / "diff-wash.json"
+        v2_path = row / "diff-wash.v2.json"
+        if std_path.exists():
+            std_wash = json.loads(std_path.read_text(encoding="utf-8-sig"))
+            if isinstance(std_wash, dict) and type(std_wash.get("schema_version")) is int and std_wash["schema_version"] == 2:
+                wash = std_wash
+            elif v2_path.exists():
+                wash = json.loads(v2_path.read_text(encoding="utf-8-sig"))
+            else:
+                wash = std_wash
+        elif v2_path.exists():
+            wash = json.loads(v2_path.read_text(encoding="utf-8-sig"))
+    if wash is not None:
         report["wash_mask"] = parse_wash_report(wash, (w, h), pair_sha256)
     pathlib.Path(row / out_name).write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"

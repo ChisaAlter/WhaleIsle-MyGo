@@ -1303,6 +1303,18 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_reassigned_fs_rdonly_bad.mjs"), []byte("import fs from 'node:fs';\nconst out = 'reference/electron/out.txt';\nfs = fakeFS;\nfs.openSync(out, fs.constants.O_RDONLY);\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_block_shadow_fs_bad.mjs"), []byte("const out = 'reference/electron/out.txt';\nif (cond) {\n  const fs = require('node:fs');\n}\nfs.openSync(out, fs.constants.O_RDONLY);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_branch_reassign_fs_bad.mjs"), []byte("import fs from 'node:fs';\nconst out = 'reference/electron/out.txt';\nif (cond) fs = fakeFS;\nfs.openSync(out, fs.constants.O_RDONLY);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_obj_method_param_shadow_bad.mjs"), []byte("import fs from 'node:fs';\nconst obj = {\n  run(fs) {\n    const out = 'reference/electron/out.txt';\n    fs.openSync(out, fs.constants.O_RDONLY);\n  },\n};\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_func_decl_shadow_fs_bad.mjs"), []byte("import fs from 'node:fs';\nconst out = 'reference/electron/out.txt';\nfunction fs() {}\nfs.openSync(out, fs.constants.O_RDONLY);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(tmp, "scripts", "js_obj_method_write_bad.mjs"), []byte("const obj = {\n  run() {\n    const out = 'reference/electron/x';\n    fs.writeFileSync(out, 'bad');\n  },\n};\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1493,6 +1505,10 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 			"scripts/js_fake_obj_rdonly_bad.mjs:4",
 			"scripts/js_local_const_rdonly_bad.mjs:4",
 			"scripts/js_reassigned_fs_rdonly_bad.mjs:4",
+			"scripts/js_block_shadow_fs_bad.mjs:5",
+			"scripts/js_branch_reassign_fs_bad.mjs:4",
+			"scripts/js_obj_method_param_shadow_bad.mjs:5",
+			"scripts/js_func_decl_shadow_fs_bad.mjs:4",
 			"scripts/js_obj_method_write_bad.mjs:4",
 			"scripts/copyfile_bad.mjs:1",
 			"scripts/nsis/bad_inc.nsh:2",
@@ -1535,8 +1551,8 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 				}
 			}
 		}
-		if len(uHits) != 40 {
-			t.Fatalf("got %d upstream write hits (%v), want 40", len(uHits), uHits)
+		if len(uHits) != 44 {
+			t.Fatalf("got %d upstream write hits (%v), want 44", len(uHits), uHits)
 		}
 		sHits, err := CheckStrayRootScripts(tmp)
 		if err != nil {
