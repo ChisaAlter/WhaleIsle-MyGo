@@ -31,3 +31,23 @@ test('one isolated staging fixture: complete inventory, repeat build, missing re
     assert.throws(()=>prepare(work,path.join(tmp,'new-work')),/silero_vad.onnx/);
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('prepare and stage reject overlapping or linked work destinations without deleting source files',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'mobile-disjoint-'));
+  const source=path.join(tmp,'source'), sentinel=path.join(source,'sentinel.txt');
+  fs.mkdirSync(source,{recursive:true});
+  fs.writeFileSync(sentinel,'preserve');
+  try {
+    assert.throws(()=>prepare(source,source),/disjoint/);
+    assert.throws(()=>prepare(source,path.join(source,'nested-work')),/disjoint/);
+    assert.throws(()=>prepare(source,tmp),/disjoint/);
+    const linkWork=path.join(tmp,'link-work');
+    let linked=false;
+    try {
+      fs.symlinkSync(source,linkWork,process.platform==='win32'?'junction':'dir');
+      linked=true;
+    } catch {}
+    if(linked) assert.throws(()=>prepare(source,linkWork),/symbolic-link|junction|disjoint/);
+    assert.equal(fs.readFileSync(sentinel,'utf8'),'preserve');
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});

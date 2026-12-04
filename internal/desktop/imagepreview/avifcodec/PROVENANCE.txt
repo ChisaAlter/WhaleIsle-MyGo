@@ -1,0 +1,17 @@
+AVIF native image codec provenance (retained alongside binary artifacts)
+
+Upstream module: github.com/gen2brain/avif v0.6.0
+Commit: 1fd2a9a51895ca03a192dd49917840794c8a77a1
+Source archive: https://proxy.golang.org/github.com/gen2brain/avif/@v/v0.6.0.zip
+Compressed WASM (avif.wasm.gz): 1,292,476 bytes (decompressed: 3,462,314 bytes)
+Compressed SHA-256: 92ffd604d276359c2df829effc615cd9f286c36ece5761644929e4396eb97360
+
+Bundled upstream dependency notices retained in this directory:
+- github.com/gen2brain/avif wrapper/fixtures/orientation: MIT (LICENSE.gen2brain)
+- libavif v1.4.2: BSD-2-Clause (LICENSE.libavif)
+- dav1d 1.5.3: BSD-2-Clause (LICENSE.dav1d)
+- aom v3.14.1: BSD-3-Clause (LICENSE.aom)
+- libyuv stable: BSD-3-Clause (LICENSE.libyuv)
+
+Note: The C ABI and compressed WASM binary are unmodified upstream bytes from
+the published module and executed solely via wazero in-memory WASM sandbox.

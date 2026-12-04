@@ -131,21 +131,33 @@ func TestInstallIdentityConsistency(t *testing.T) {
 	}
 
 	checks := []struct {
-		rel  string
-		want string
+		rel     string
+		comment string
+		want    string
 	}{
-		{"scripts/nsis/whaleisle.nsi", `!define APP_ID "` + product.AppID + `"`},
-		{"scripts/nsis/whaleisle.nsi", `InstallDir "$LOCALAPPDATA\Programs\` + product.InstallDir + `"`},
-		{"scripts/macos-native-artifacts.mjs", `'` + product.AppID + `'`},
-		{"internal/desktop/previewprocess/identity_darwin.go", `identifier "` + product.AppID + `"`},
+		{"scripts/nsis/whaleisle.nsi", ";", `!define APP_ID "` + product.AppID + `"`},
+		{"scripts/nsis/whaleisle.nsi", ";", `InstallDir "$LOCALAPPDATA\Programs\` + product.InstallDir + `"`},
+		{"scripts/macos-native-artifacts.mjs", "//", `export const macOSBundleIdentifier = '` + product.AppID + `';`},
+		{"internal/desktop/previewprocess/identity_darwin.go", "//", `hostReq := ` + "`" + `anchor apple generic and identifier "` + product.AppID + `"` + "`"},
 	}
 	for _, tc := range checks {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(tc.rel)))
 		if err != nil {
 			t.Fatalf("read %s: %v", tc.rel, err)
 		}
-		if !strings.Contains(string(data), tc.want) {
-			t.Fatalf("%s missing expected identity snippet %q", tc.rel, tc.want)
+		found := false
+		for _, line := range strings.Split(string(data), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, tc.comment) || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if trimmed == tc.want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing active declaration %q", tc.rel, tc.want)
 		}
 	}
 }
@@ -270,15 +282,21 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 
 	t.Run("untagged-or-unisolated-acceptance", func(t *testing.T) {
 		tmp := t.TempDir()
-		if err := os.WriteFile(filepath.Join(tmp, "foo_acceptance_windows_test.go"), []byte("package main\nfunc TestFoo() {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(tmp, "foo_acceptance_windows_test.go"), []byte("package main\nfunc TestFoo(t *testing.T) {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "bar_acceptance_windows_test.go"), []byte("//go:build windows\npackage main\nfunc TestBar(t *testing.T) {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "baz_acceptance_windows_test.go"), []byte("//go:build windows && myacceptance\npackage main\n// isolated comment only\nfunc TestBaz(t *testing.T) {}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		hits, err := CheckAcceptanceHarnesses(tmp, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hits) != 2 {
-			t.Fatalf("got %v, want 2 acceptance contract hits", hits)
+		if len(hits) != 5 {
+			t.Fatalf("got %v, want 5 acceptance contract hits (missing tag, plain windows tag, missing isolation x3)", hits)
 		}
 	})
 }

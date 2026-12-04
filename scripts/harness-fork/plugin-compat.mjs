@@ -8,9 +8,8 @@
 // assertion's record: one row per plugin, naming the exact peer requirements
 // the stage widens. A carried plugin whose requirement is neither satisfied by
 // the shipped version nor named here stops the stage, so an unrecorded
-// assertion never reaches a payload. The reason and the proof for each row live
-// in scripts/runtime-composition/README.md under "Carried plugin compatibility
-// is widened at the stage".
+// assertion never reaches a payload; verification is enforced in
+// scripts/session-runtime-composition.mjs alongside scripts/runtime-composition/contract.json.
 import fs from 'node:fs';
 import path from 'node:path';
 

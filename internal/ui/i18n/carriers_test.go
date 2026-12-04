@@ -1,10 +1,14 @@
 package i18n
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -105,7 +109,7 @@ var carrierScanExemptions = map[string]string{
 // was added for, where a scanner's message became a checkbox's second half.
 var (
 	rawFailure            = regexp.MustCompile(`\.Error\(\)|UnsupportedReason|UnsupportedDetail|\bllm-[a-z0-9._-]+\s*:`)
-	commonPaintedCarriers = regexp.MustCompile(`pagekit\.(?:Title|SectionTitle|Strong|Body|Muted|Caption|Code|Danger|Note)\(|coss\.(?:Alert|FieldError)\(`)
+	commonPaintedCarriers = regexp.MustCompile(`pagekit\.(?:Title|SectionTitle|Strong|Body|Muted|Caption|Code|Danger|Note|FaultSentence)\(|coss\.(?:Alert|FieldError)\(`)
 )
 
 // verbatimDiagnostics marks the one carrier whose job is to show the failure
@@ -125,6 +129,134 @@ func scanRawCarrierViolations(dir, file string, source []byte, carrier *regexp.R
 		hits = append(hits, file+":"+strconvLine(index+1)+" paints a raw error: "+strings.TrimSpace(line))
 	}
 	return hits
+}
+
+var (
+	paintedUIFuncs      = map[string]bool{"Text": true}
+	paintedPagekitFuncs = map[string]bool{
+		"Title": true, "SectionTitle": true, "Strong": true, "Body": true,
+		"Muted": true, "Caption": true, "Code": true, "Danger": true,
+		"Note": true, "FaultSentence": true,
+	}
+	paintedCossFuncs = map[string]bool{"Alert": true, "FieldError": true}
+)
+
+func scanASTPaintedCarriers(file string, source []byte) ([]string, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, file, source, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	aliases := map[string]string{}
+	for _, imp := range f.Imports {
+		pathVal, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		var kind string
+		switch pathVal {
+		case "github.com/egoist/mygo/ui":
+			kind = "ui"
+		case "whaleisle/internal/ui/pagekit":
+			kind = "pagekit"
+		case "whaleisle/internal/ui/coss":
+			kind = "coss"
+		default:
+			continue
+		}
+		local := filepath.Base(pathVal)
+		if imp.Name != nil && imp.Name.Name != "" {
+			if imp.Name.Name == "." || imp.Name.Name == "_" {
+				continue
+			}
+			local = imp.Name.Name
+		}
+		aliases[local] = kind
+	}
+
+	lines := strings.Split(string(source), "\n")
+	hasVerbatim := func(startLine, endLine int) bool {
+		if startLine < 1 {
+			startLine = 1
+		}
+		if endLine > len(lines) {
+			endLine = len(lines)
+		}
+		for ln := startLine; ln <= endLine; ln++ {
+			if strings.Contains(lines[ln-1], verbatimDiagnostics) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var hits []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pkgIdent, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		kind := aliases[pkgIdent.Name]
+		var match bool
+		switch kind {
+		case "ui":
+			match = paintedUIFuncs[sel.Sel.Name]
+		case "pagekit":
+			match = paintedPagekitFuncs[sel.Sel.Name]
+		case "coss":
+			match = paintedCossFuncs[sel.Sel.Name]
+		}
+		if !match {
+			return true
+		}
+		var bad bool
+		for _, arg := range call.Args {
+			ast.Inspect(arg, func(sub ast.Node) bool {
+				switch node := sub.(type) {
+				case *ast.CallExpr:
+					if len(node.Args) == 0 {
+						if innerSel, ok := node.Fun.(*ast.SelectorExpr); ok && innerSel.Sel.Name == "Error" {
+							bad = true
+							return false
+						}
+					}
+				case *ast.Ident:
+					if node.Name == "UnsupportedReason" || node.Name == "UnsupportedDetail" {
+						bad = true
+						return false
+					}
+				case *ast.SelectorExpr:
+					if node.Sel.Name == "UnsupportedReason" || node.Sel.Name == "UnsupportedDetail" {
+						bad = true
+						return false
+					}
+				}
+				return true
+			})
+			if bad {
+				break
+			}
+		}
+		if !bad {
+			return true
+		}
+		startLine := fset.Position(call.Pos()).Line
+		endLine := fset.Position(call.End()).Line
+		if hasVerbatim(startLine, endLine) {
+			return true
+		}
+		hits = append(hits, file+":"+strconvLine(startLine)+" passes raw error to "+pkgIdent.Name+"."+sel.Sel.Name+"()")
+		return true
+	})
+	return hits, nil
 }
 
 func strconvLine(n int) string {
@@ -166,6 +298,47 @@ func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 	}
 	if scanned == 0 {
 		t.Fatal("scanned no source files")
+	}
+
+	err := filepath.WalkDir("..", func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel("..", filepath.Dir(p))
+		if err != nil {
+			return err
+		}
+		pkgKey := "../" + filepath.ToSlash(rel)
+		if carrierScanExemptions[pkgKey] != "" {
+			return nil
+		}
+		source, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		astHits, err := scanASTPaintedCarriers(filepath.ToSlash(p), source)
+		if err != nil {
+			t.Errorf("parse %s: %v", p, err)
+			return nil
+		}
+		for _, hit := range astHits {
+			t.Errorf("%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
+				hit, verbatimDiagnostics)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -240,12 +413,39 @@ func TestAllUIPackagesCoveredByCarrierGuard(t *testing.T) {
 
 func TestCarrierScannerCatchesRawErrors(t *testing.T) {
 	pat := regexp.MustCompile(`ui\.Text\(c, |Label\(`)
-	bad := []byte("ui.Text(c, err.Error())\nLabel(\"fail: \" + err.Error())\npagekit.Muted(c, err.Error())\npagekit.Danger(c, err.Error())\ncoss.Alert(c, err.Error(), \"\", coss.AlertOptions{})\n")
-	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 5 {
-		t.Fatalf("expected 5 carrier violations, got %v", hits)
+	bad := []byte("ui.Text(c, err.Error())\nLabel(\"fail: \" + err.Error())\npagekit.Muted(c, err.Error())\npagekit.Danger(c, err.Error())\npagekit.FaultSentence(c, coss.AlertError, err.Error(), nil)\ncoss.Alert(c, err.Error(), \"\", coss.AlertOptions{})\n")
+	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 6 {
+		t.Fatalf("expected 6 carrier violations, got %v", hits)
 	}
 	ok := []byte("ui.Text(c, errcopy.Sentence(err))\npagekit.Muted(c, errcopy.Sentence(err))\nui.Text(c, err.Error()) // verbatim-diagnostics\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {
 		t.Fatalf("unexpected carrier violations: %v", hits)
+	}
+
+	astSrc := []byte(`package demo
+import (
+	"log"
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/coss"
+	pk "whaleisle/internal/ui/pagekit"
+)
+func paint(c *ui.Context, err error) {
+	coss.Alert(c, "Failed",
+		err.Error(),
+		coss.AlertOptions{})
+	pk.FaultSentence(c, coss.AlertError, "prefix: "+err.Error(), nil)
+	pk.Muted(c, UnsupportedReason)
+	ui.Text(c, "ok"); log.Print(err.Error())
+	ui.Text(c,
+		err.Error(),
+	) // verbatim-diagnostics
+}
+`)
+	astHits, err := scanASTPaintedCarriers("demo.go", astSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(astHits) != 3 {
+		t.Fatalf("expected 3 AST carrier violations (multiline Alert, aliased FaultSentence, UnsupportedReason; no false positive on log or verbatim), got %v", astHits)
 	}
 }

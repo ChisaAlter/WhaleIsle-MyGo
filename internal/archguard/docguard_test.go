@@ -12,12 +12,19 @@ import (
 const maxRootAgentsMarkdownBytes = 1024
 
 var (
-	reMarkdownLink = regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)`)
-	reHTMLAttrRef  = regexp.MustCompile(`\b(?:href|src)="([^"]+)"`)
+	reMarkdownLink      = regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)`)
+	reMarkdownRefDef    = regexp.MustCompile(`(?m)^\s{0,3}\[[^\]]+\]:\s*<?([^>\s]+)>?`)
+	reHTMLAttrRefDouble = regexp.MustCompile(`\b(?:href|src)="([^"]+)"`)
+	reHTMLAttrRefSingle = regexp.MustCompile(`\b(?:href|src)='([^']+)'`)
+	reInlineCodeSpan    = regexp.MustCompile("`+[^`\n]*`+")
 )
 
 func checkDocSurface(repoRoot string) ([]string, error) {
 	var hits []string
+	realRoot, err := filepath.EvalSymlinks(repoRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve repo root: %w", err)
+	}
 
 	agentsPath := filepath.Join(repoRoot, "AGENTS.md")
 	agentsRaw, err := os.ReadFile(agentsPath)
@@ -61,22 +68,59 @@ func checkDocSurface(repoRoot string) ([]string, error) {
 		}
 	}
 
-	for _, doc := range []string{"AGENTS.md", "README.md", "README.en.md"} {
-		raw, err := os.ReadFile(filepath.Join(repoRoot, doc))
+	checkedDocs := []struct {
+		rel      string
+		required bool
+	}{
+		{"AGENTS.md", true},
+		{"README.md", false},
+		{"README.en.md", false},
+		{"docs/review-20261020/CLOSURE-AUDIT.md", false},
+	}
+	for _, doc := range checkedDocs {
+		raw, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(doc.rel)))
 		if err != nil {
-			if os.IsNotExist(err) && strings.HasPrefix(doc, "README") {
+			if os.IsNotExist(err) && !doc.required {
 				continue
 			}
-			hits = append(hits, fmt.Sprintf("read %s: %v", doc, err))
+			hits = append(hits, fmt.Sprintf("read %s: %v", doc.rel, err))
 			continue
 		}
-		hits = append(hits, checkRelativeDocLinks(repoRoot, doc, string(raw))...)
+		hits = append(hits, checkRelativeDocLinks(repoRoot, realRoot, doc.rel, string(raw))...)
 	}
 
 	return hits, nil
 }
 
-func checkRelativeDocLinks(repoRoot, docRel, body string) []string {
+func stripMarkdownCode(body string) string {
+	var out strings.Builder
+	var fence string
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if fence == "" {
+			if strings.HasPrefix(trimmed, "```") {
+				fence = "```"
+				out.WriteByte('\n')
+				continue
+			}
+			if strings.HasPrefix(trimmed, "~~~") {
+				fence = "~~~"
+				out.WriteByte('\n')
+				continue
+			}
+			out.WriteString(reInlineCodeSpan.ReplaceAllString(line, ""))
+			out.WriteByte('\n')
+		} else {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func checkRelativeDocLinks(repoRoot, realRoot, docRel, body string) []string {
 	var hits []string
 	checkTarget := func(rawTarget string) {
 		target := strings.TrimSpace(rawTarget)
@@ -102,14 +146,24 @@ func checkRelativeDocLinks(repoRoot, docRel, body string) []string {
 		}
 		if _, err := os.Stat(resolved); err != nil {
 			hits = append(hits, fmt.Sprintf("%s contains broken relative link %q", docRel, rawTarget))
+			return
+		}
+		realTarget, err := filepath.EvalSymlinks(resolved)
+		if err != nil {
+			hits = append(hits, fmt.Sprintf("%s target %q failed realpath resolution: %v", docRel, rawTarget, err))
+			return
+		}
+		realRel, err := filepath.Rel(realRoot, realTarget)
+		if err != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
+			hits = append(hits, fmt.Sprintf("%s references %q resolving outside repository root", docRel, rawTarget))
 		}
 	}
 
-	for _, m := range reMarkdownLink.FindAllStringSubmatch(body, -1) {
-		checkTarget(m[1])
-	}
-	for _, m := range reHTMLAttrRef.FindAllStringSubmatch(body, -1) {
-		checkTarget(m[1])
+	stripped := stripMarkdownCode(body)
+	for _, pat := range []*regexp.Regexp{reMarkdownLink, reMarkdownRefDef, reHTMLAttrRefDouble, reHTMLAttrRefSingle} {
+		for _, m := range pat.FindAllStringSubmatch(stripped, -1) {
+			checkTarget(m[1])
+		}
 	}
 	return hits
 }
@@ -145,17 +199,26 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		return tmp
 	}
 
-	t.Run("broken-link", func(t *testing.T) {
+	t.Run("broken-link-ref-and-codeblock", func(t *testing.T) {
 		tmp := setupClean(t)
-		if err := os.WriteFile(filepath.Join(tmp, "README.md"), []byte("[arch](ARCHITECTURE.md)\n"), 0o644); err != nil {
+		body := strings.Join([]string{
+			"[arch](ARCHITECTURE.md)",
+			"[ref]: missing-ref.md",
+			"<img src='missing-single.png' />",
+			"```markdown",
+			"[ignored-in-fence](not-a-real-file.md)",
+			"```",
+			"`[ignored-inline](also-not-real.md)`",
+		}, "\n")
+		if err := os.WriteFile(filepath.Join(tmp, "README.md"), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		hits, err := checkDocSurface(tmp)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hits) != 1 || !strings.Contains(hits[0], "broken relative link") {
-			t.Fatalf("got %v, want broken relative link hit", hits)
+		if len(hits) != 3 {
+			t.Fatalf("got %v, want 3 broken link hits (inline, ref-def, single-quote HTML; none from code)", hits)
 		}
 	})
 
@@ -194,6 +257,29 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 		}
 		if len(hits) != 3 {
 			t.Fatalf("got %v, want 3 hits", hits)
+		}
+	})
+
+	t.Run("symlink-escape-outside-repo", func(t *testing.T) {
+		tmp := setupClean(t)
+		outside := t.TempDir()
+		secret := filepath.Join(outside, "secret.txt")
+		if err := os.WriteFile(secret, []byte("outside\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		linkPath := filepath.Join(tmp, "escape")
+		if err := os.Symlink(outside, linkPath); err != nil {
+			t.Skipf("symlink creation unavailable in environment: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "README.md"), []byte("[leak](escape/secret.txt)\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hits, err := checkDocSurface(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 1 || !strings.Contains(hits[0], "outside repository root") {
+			t.Fatalf("got %v, want outside-repository realpath hit", hits)
 		}
 	})
 }

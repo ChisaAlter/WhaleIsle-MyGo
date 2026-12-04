@@ -1,7 +1,7 @@
 # MyGo鲸屿 对比审查 · 修复闭合审计（2026-10-20）
 
-> 对照：[ui-parity-review-20261020.md](ui-parity-review-20261020.md) 与五个分册（`review-20261020/01..05`）。
-> 执行记录：[fix-plan-20261020.md](../fix-plan-20261020.md)（Wave 1–8）。
+> 对照：五个分册（`review-20261020/` [01](01-shell-nav.md) · [02](02-conversation.md) · [03](03-composer.md) · [04](04-surfaces.md) · [05](05-visual-system.md)）。
+> 执行记录：Wave 1–8 历史修复计划（归档于基线提交 `5ab76ecc` 前的 `docs/fix-plan-20261020.md`）。
 > 说明：这是「实现是否落地」的审计，不是逐像素验收；实机证据在 `review-20261020/evidence/after/`。
 
 ## 0. 总量

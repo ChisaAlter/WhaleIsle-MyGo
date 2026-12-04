@@ -33,6 +33,36 @@ const nodeRelative = platform => platform === 'win32' ? 'node.exe' : 'bin/node';
 const installedHostVersions = {'installed-rc2': '0.2.1-rc.2', 'installed-rc4': '0.2.1-rc.4', 'installed-0.2.2-rc.2': '0.2.2-rc.2', 'installed-0.2.2-rc.5': '0.2.2-rc.5'};
 const platformRequired = platform => required.map(f => f === 'node/node.exe' ? `node/${nodeRelative(platform)}` : f);
 function supportedPlatform(platform) { if (!['win32','linux','darwin'].includes(platform)) throw new Error(`Unsupported mobile build platform: ${platform}`); }
+function realOrAncestor(target) {
+  const abs = path.resolve(target);
+  const tail = [];
+  let cur = abs;
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) return abs;
+    tail.unshift(path.basename(cur));
+    cur = parent;
+  }
+  return path.join(fs.realpathSync(cur), ...tail);
+}
+function sameOrInsidePath(root, target) {
+  const a = process.platform === 'win32' ? root.toLowerCase() : root;
+  const b = process.platform === 'win32' ? target.toLowerCase() : target;
+  const rel = path.relative(a, b);
+  return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep));
+}
+function assertDisjointWorkRoot(source, work) {
+  if (!work || !String(work).trim()) throw new Error('Work directory must be specified');
+  const resolvedWork = path.resolve(work);
+  if (resolvedWork === path.parse(resolvedWork).root) throw new Error('Refusing filesystem root as work directory');
+  const st = fs.lstatSync(resolvedWork, {throwIfNoEntry: false});
+  if (st && st.isSymbolicLink()) throw new Error(`Refusing symbolic-link or junction work directory: ${work}`);
+  const sourceReal = realOrAncestor(source);
+  const workReal = realOrAncestor(resolvedWork);
+  if (sameOrInsidePath(sourceReal, workReal) || sameOrInsidePath(workReal, sourceReal)) {
+    throw new Error(`Work directory must be disjoint from source tree: ${work}`);
+  }
+}
 const sha = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 function assertFiles(root, files) {
   for (const f of files) if (!fs.statSync(path.join(root, f), {throwIfNoEntry:false})?.isFile())
@@ -59,6 +89,7 @@ function copy(from, to, filter) {
   relocate(from,to);
 }
 export function prepare(source, work, modelFile = '') {
+  assertDisjointWorkRoot(source, work);
   const model = modelFile || path.join(source, sourceAssets[0]);
   if (!fs.statSync(model, {throwIfNoEntry:false})?.isFile()) {
     throw new Error(`Mobile runtime resource missing: ${sourceAssets[0]}. Supply the verified local model using -SileroVadFile or WHALEISLE_SILERO_VAD_FILE.`);
@@ -146,6 +177,10 @@ export function stage(work, harness, nodeDir, destination) {
     throw new Error('Mobile runtime must use the exact same-platform Node executable used to build its native modules');
   destination=path.resolve(destination);
   const temp = `${destination}.staging`;
+  for (const inputRoot of [work, harness, nodeDir]) {
+    assertDisjointWorkRoot(inputRoot, destination);
+    assertDisjointWorkRoot(inputRoot, temp);
+  }
   fs.rmSync(temp,{recursive:true,force:true});
   try {
     for (const f of shellFiles) copy(path.join(work,f),path.join(temp,f));

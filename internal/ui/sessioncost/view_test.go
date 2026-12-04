@@ -294,4 +294,21 @@ func TestSessionCostPopoverHandlesNilBuckets(t *testing.T) {
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "custom/nil-buckets") {
 		t.Fatalf("expected custom/nil-buckets row in popover: %v", tt.Texts())
 	}
+
+	// Exercise the row renderer directly with nil Peak and nil OffPeak pointers,
+	// bypassing Calculate's bucket normalization so view.go's nil guards remain covered.
+	rowTester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Children(func() {
+			renderModelRow(c, cost.Row{
+				Route: cost.Route{Provider: "custom", Model: "direct-nil-buckets", Peak: nil, OffPeak: nil},
+			}, ui.RGB(0x81, 0x85, 0x8c))
+			renderModelRow(c, cost.Row{
+				Route: cost.Route{Provider: "custom", Model: "direct-peak-only", Peak: &cost.Bucket{Hit: 500}, OffPeak: nil},
+			}, ui.RGB(0x81, 0x85, 0x8c))
+		})
+	}, 600, 200)
+	rendered := strings.Join(rowTester.Texts(), "\n")
+	if !strings.Contains(rendered, "custom/direct-nil-buckets") || !strings.Contains(rendered, "custom/direct-peak-only") {
+		t.Fatalf("missing direct nil-bucket rows: %q", rendered)
+	}
 }

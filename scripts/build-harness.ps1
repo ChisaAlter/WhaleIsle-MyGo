@@ -21,7 +21,7 @@
 # (scripts/harness-fork/pin.json) instead of copying an installed graph, so a
 # harness bump is one merge plus one build. It needs no desktop source checkout;
 # -DesktopResources still supplies the desktop plugins, which are not harness
-# source. See scripts/runtime-composition/README.md.
+# source. See scripts/runtime-composition/contract.json and scripts/session-runtime-composition.mjs.
 
 param(
     [string]$RuntimeSourceResources,

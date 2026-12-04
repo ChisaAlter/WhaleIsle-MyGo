@@ -5,6 +5,8 @@ package archguard
 
 import (
 	"fmt"
+	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"os"
@@ -251,6 +253,52 @@ func CheckUpstreamReadOnly(repoRoot string) ([]string, error) {
 			return err
 		}
 		checkLines(rel, string(raw))
+		fset := token.NewFileSet()
+		f, parseErr := parser.ParseFile(fset, p, raw, 0)
+		if parseErr != nil {
+			return parseErr
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			callee := ""
+			switch fn := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				if pkg, ok := fn.X.(*ast.Ident); ok {
+					callee = pkg.Name + "." + fn.Sel.Name
+				}
+			}
+			switch callee {
+			case "os.WriteFile", "os.Create", "os.Mkdir", "os.MkdirAll", "os.Remove", "os.RemoveAll", "os.Rename", "os.OpenFile":
+			default:
+				return true
+			}
+			for _, arg := range call.Args {
+				var argTouchesUpstream bool
+				ast.Inspect(arg, func(sub ast.Node) bool {
+					lit, ok := sub.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						return true
+					}
+					val, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						return true
+					}
+					if strings.Contains(val, "Deepseek-Harness-Desktop") || strings.Contains(val, "reference/electron") || strings.Contains(val, `reference\electron`) {
+						argTouchesUpstream = true
+						return false
+					}
+					return true
+				})
+				if argTouchesUpstream {
+					pos := fset.Position(call.Pos())
+					hits = append(hits, fmt.Sprintf("%s:%d calls %s with upstream path", rel, pos.Line, callee))
+				}
+			}
+			return true
+		})
 		return nil
 	}); err != nil {
 		return nil, err
@@ -299,12 +347,16 @@ func CheckUpstreamReadOnly(repoRoot string) ([]string, error) {
 }
 
 // CheckAcceptanceHarnesses verifies every *_acceptance*_test.go file under
-// cmd/whaleisle carries a //go:build tag and every live-desktop acceptance file
-// enforces isolated environment variables instead of touching real user data.
+// cmd/whaleisle carries a dedicated opt-in //go:build tag and every non-exempt
+// live-desktop acceptance entry enforces WHALEISLE_ISOLATED / WHALEISLE_USER_DATA
+// isolation in executable Go AST nodes rather than comments.
 func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]string) ([]string, error) {
 	entries, err := os.ReadDir(cmdDir)
 	if err != nil {
 		return nil, err
+	}
+	defaultWindowsTags := func(tag string) bool {
+		return tag == "windows" || tag == "amd64" || tag == "gc"
 	}
 	var hits []string
 	seen := map[string]bool{}
@@ -314,30 +366,77 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 			continue
 		}
 		seen[name] = true
-		raw, err := os.ReadFile(filepath.Join(cmdDir, name))
+		fullPath := filepath.Join(cmdDir, name)
+		raw, err := os.ReadFile(fullPath)
 		if err != nil {
 			return nil, err
 		}
 		src := string(raw)
-		hasBuildTag := false
+		var buildExpr constraint.Expr
 		for _, line := range strings.Split(src, "\n") {
-			if strings.HasPrefix(line, "//go:build ") {
-				hasBuildTag = true
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "//go:build ") {
+				expr, parseErr := constraint.Parse(trimmed)
+				if parseErr != nil {
+					hits = append(hits, fmt.Sprintf("%s: invalid //go:build constraint: %v", name, parseErr))
+					break
+				}
+				buildExpr = expr
 				break
 			}
 		}
-		if !hasBuildTag {
-			hits = append(hits, name+": acceptance test missing //go:build tag (must not run in plain unit suite)")
-		}
 		if reason := liveDesktopExemptions[name]; reason != "" {
+			if buildExpr == nil {
+				hits = append(hits, name+": acceptance test missing //go:build tag (must declare platform constraint)")
+			}
 			continue
 		}
-		hasIsolation := strings.Contains(src, "WHALEISLE_ISOLATED") ||
-			strings.Contains(src, "WHALEISLE_USER_DATA") ||
-			strings.Contains(src, "paths.EnvUserData") ||
-			strings.Contains(strings.ToLower(src), "isolated")
-		if !hasIsolation {
-			hits = append(hits, name+": acceptance harness must enforce WHALEISLE_ISOLATED / WHALEISLE_USER_DATA isolation")
+		if buildExpr == nil || buildExpr.Eval(defaultWindowsTags) {
+			hits = append(hits, name+": acceptance harness must require a dedicated opt-in //go:build tag (cannot run under plain windows unit tests)")
+		}
+
+		fset := token.NewFileSet()
+		fileAST, parseErr := parser.ParseFile(fset, fullPath, raw, 0)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		hasTestEntry := false
+		hasIsolation := false
+		for _, decl := range fileAST.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil {
+				continue
+			}
+			if fn.Name.Name == "TestMain" || strings.HasPrefix(fn.Name.Name, "Test") {
+				hasTestEntry = true
+			}
+		}
+		if hasTestEntry {
+			ast.Inspect(fileAST, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.Ident:
+					if node.Name == "isolatedDesktopRun" || node.Name == "isolatedDesktopHidden" {
+						hasIsolation = true
+						return false
+					}
+				case *ast.SelectorExpr:
+					if pkg, ok := node.X.(*ast.Ident); ok && pkg.Name == "paths" && node.Sel.Name == "EnvUserData" {
+						hasIsolation = true
+						return false
+					}
+				case *ast.BasicLit:
+					if node.Kind == token.STRING {
+						if val, err := strconv.Unquote(node.Value); err == nil && (val == "WHALEISLE_ISOLATED" || val == "WHALEISLE_USER_DATA") {
+							hasIsolation = true
+							return false
+						}
+					}
+				}
+				return true
+			})
+			if !hasIsolation {
+				hits = append(hits, name+": acceptance harness must enforce WHALEISLE_ISOLATED / WHALEISLE_USER_DATA isolation in code")
+			}
 		}
 	}
 	for name, reason := range liveDesktopExemptions {
