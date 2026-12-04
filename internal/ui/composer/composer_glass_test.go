@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
@@ -172,5 +174,40 @@ func TestPermissionMenuMouseOpenHasNoUnhoveredRowHighlight(t *testing.T) {
 	}
 	if diff < 6 {
 		t.Fatalf("expected clean unhovered row on mouse open vs keyboard highlight (unhovered=%+v key=%+v)", unhoveredPx, keyHighlightedPx)
+	}
+}
+
+func TestDarkBackdropWithoutGlassKeepsComposerCardDark(t *testing.T) {
+	t.Cleanup(func() {
+		chrome.ConfigureBackdrop("", wallpapers.Defaults())
+		design.SetGlass(false, nil)
+	})
+	design.SetGlass(false, nil)
+	chrome.ConfigureBackdrop("builtin-ambient", wallpapers.Defaults())
+	d := NewDraftState("")
+	m := Model{
+		State: d,
+		Draft: &d.Text,
+		Hero:  true,
+		Snapshot: session.ViewState{
+			SelectedID:     "s1",
+			WorkspaceReady: true,
+		},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(ui.DarkTheme())
+		ui.Column(c).Fill().Background(ui.RGB(14, 44, 48)).Padding(80, 24, 24, 24).Children(func() {
+			View(c, m)
+		})
+	}, 640, 320)
+	tt.SetDark(true)
+	tt.Frame()
+	card, ok := tt.Find("Composer card")
+	if !ok {
+		t.Fatal("composer card missing")
+	}
+	px := tt.Image().RGBAAt(int(card.X+card.W-40), int(card.Y+20))
+	if px.R >= 90 || px.G >= 90 || px.B >= 90 {
+		t.Fatalf("dark backdrop without glass painted bright white/gray card %v, want dark frosted charcoal", px)
 	}
 }

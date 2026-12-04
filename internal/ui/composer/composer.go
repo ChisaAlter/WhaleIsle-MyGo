@@ -413,7 +413,11 @@ func View(c *ui.Context, m Model) {
 			if t.Glass && t.IsDark() && !transparentActive {
 				p.Fill(r, cardFill, cardRadius)
 			} else if chrome.BackdropActive() {
-				chrome.DrawGlass(p, r, cardFill, chrome.MaterialPanel, cardRadius)
+				base := cardFill
+				if t.IsDark() && !t.Glass {
+					base = design.DarkGlassCardBase
+				}
+				chrome.DrawGlass(p, r, base, chrome.MaterialPanel, cardRadius)
 			} else {
 				p.Fill(r, cardFill, cardRadius)
 			}
