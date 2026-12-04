@@ -643,9 +643,9 @@ func TestCossInputSliderAndSwitchWCAGContrastAndOpaqueThumbInGlass(t *testing.T)
 				t.Fatalf("%s focused Input border %v on %v contrast %.2f < 3.0", tc.name, borderPx, tc.bg, c)
 			}
 			const (
-				exposedTrackSampleX = 6
+				exposedTrackSampleX  = 6
 				onThumbCenterSampleX = 21
-				trackMidSampleY     = 9
+				trackMidSampleY      = 9
 			)
 			trackPx := img.RGBAAt(int(swRect.X)+exposedTrackSampleX, int(swRect.Y)+trackMidSampleY)
 			trackCol := ui.RGBA(trackPx.R, trackPx.G, trackPx.B, 1)
