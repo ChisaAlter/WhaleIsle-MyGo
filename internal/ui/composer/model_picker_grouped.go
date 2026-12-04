@@ -191,12 +191,12 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 		trigger := chip(c, state.Open, secondary).Bind(triggerFocus).Label("Model catalog").Tooltip(caption + "  ·  " + i18n.T(i18n.KeyComposerShortcutEsc)).MaxWidth(260).MaxWidthPercent(100).Disabled(m.Inert)
 		trigger.Children(func() {
 			if hasCurrentChoice {
-				ModelLabel(c, m.Snapshot, selectionLabel, ModelLabelTrigger, true, secondary, design.TextSM.Size).Grow(1)
+				ModelLabel(c, m.Snapshot, selectionLabel, ModelLabelTrigger, true, secondary, design.TextChip.Size).Grow(1)
 			} else {
-				modelFlipText(c, "unknown-current:"+binding, name, secondary, design.TextSM.Size).Grow(1)
+				modelFlipText(c, "unknown-current:"+binding, name, secondary, design.TextChip.Size).Grow(1)
 			}
 			if m.Snapshot.SelectedModelEffort != "" {
-				modelFlipText(c, "trigger-effort:"+binding, formatEffortDisplay(m.Snapshot.SelectedModelEffort), muted, design.TextSM.Size).Shrink(1000)
+				modelFlipText(c, "trigger-effort:"+binding, formatEffortDisplay(m.Snapshot.SelectedModelEffort), muted, design.TextChip.Size).Shrink(1000)
 			}
 			chevron(c, state.Open)
 		})
@@ -247,9 +247,9 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 						}
 						button := menuRow(c).Label("Agent  " + name + "  ›")
 						button.Children(func() {
-							ui.Text(c, "Agent").FontSize(design.TextSM.Size).TextColor(popoverFg)
+							ui.Text(c, "Agent").FontSize(design.TextChip.Size).TextColor(popoverFg)
 							ui.Box(c).Grow(1)
-							ui.Text(c, name+"  ›").FontSize(design.TextSM.Size).TextColor(muted)
+							ui.Text(c, name+"  ›").FontSize(design.TextChip.Size).TextColor(muted)
 						})
 						buttons = append(buttons, button)
 						if state.RootFocus == "agent" {
@@ -262,9 +262,9 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 					modelButton := menuRow(c).Label(i18n.T(i18n.KeyComposerModelMenuModel) + "  " + m.Snapshot.SelectedModel + "  ›").Disabled(m.Inert)
 					modelButton.Children(func() {
 						ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(1.5)).Children(func() {
-							ui.Text(c, i18n.T(i18n.KeyComposerModelMenuModel)).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(popoverFg).Shrink(0)
+							ui.Text(c, i18n.T(i18n.KeyComposerModelMenuModel)).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(popoverFg).Shrink(0)
 							ui.Box(c).Grow(1)
-							ModelLabel(c, m.Snapshot, selectionLabel, ModelLabelMenu, true, muted, design.TextSM.Size)
+							ModelLabel(c, m.Snapshot, selectionLabel, ModelLabelMenu, true, muted, design.TextChip.Size)
 							cossIcon(c, coss.IconChevronRight, design.IconXS, muted)
 						})
 					})
@@ -279,9 +279,9 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 						effortButton := menuRow(c).Label(i18n.T(i18n.KeyComposerModelMenuEffort) + "  " + m.Snapshot.SelectedModelEffort + "  ›").Disabled(m.Inert)
 						effortButton.Children(func() {
 							ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(1.5)).Children(func() {
-								ui.Text(c, i18n.T(i18n.KeyComposerModelMenuEffort)).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(popoverFg).Shrink(0)
+								ui.Text(c, i18n.T(i18n.KeyComposerModelMenuEffort)).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(popoverFg).Shrink(0)
 								ui.Box(c).Grow(1)
-								ui.Text(c, formatEffortDisplay(m.Snapshot.SelectedModelEffort)).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(muted).SingleLine()
+								ui.Text(c, formatEffortDisplay(m.Snapshot.SelectedModelEffort)).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(muted).SingleLine()
 								cossIcon(c, coss.IconChevronRight, design.IconXS, muted)
 							})
 						})
@@ -299,7 +299,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 				if hasCurrentChoice || externalAgents {
 					back := menuRow(c).Label(i18n.T(i18n.KeyComposerModelBack))
 					back.Children(func() {
-						ui.Text(c, i18n.T(i18n.KeyComposerModelBack)).Grow(1).SingleLine().FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(popoverFg)
+						ui.Text(c, i18n.T(i18n.KeyComposerModelBack)).Grow(1).SingleLine().FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(popoverFg)
 					})
 					if back.Clicked() {
 						state.Pane, state.Query = "root", ""
@@ -311,7 +311,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 						selected := effort == m.Snapshot.SelectedModelEffort
 						button := menuRow(c).Label("Choose effort " + effort).Disabled(m.Snapshot.ModelSelectionBusy)
 						button.Children(func() {
-							ui.Text(c, effort).Grow(1).SingleLine().FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(popoverFg)
+							ui.Text(c, effort).Grow(1).SingleLine().FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(popoverFg)
 							if selected {
 								cossIcon(c, coss.IconCheck, design.IconXS, popoverFg)
 							}
@@ -339,7 +339,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 					}
 					for _, g := range choices {
 						button := menuRow(c).Label("Choose agent " + g.Name)
-						button.Children(func() { ui.Text(c, g.Name).FontSize(design.TextSM.Size).TextColor(popoverFg) })
+						button.Children(func() { ui.Text(c, g.Name).FontSize(design.TextChip.Size).TextColor(popoverFg) })
 						buttons = append(buttons, button)
 						if g.Provider == state.Agent {
 							button.AutoFocus()
@@ -465,7 +465,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 								}
 								button.Children(func() {
 									ui.Row(c).Grow(1).MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
-										ModelLabel(c, m.Snapshot, choice.Label, ModelLabelOption, selected, popoverFg, design.TextSM.Size).Grow(1)
+										ModelLabel(c, m.Snapshot, choice.Label, ModelLabelOption, selected, popoverFg, design.TextChip.Size).Grow(1)
 										if externalAgents {
 											for _, effort := range choice.EffortLabels {
 												paintInlineModelEffortChip(c, t, m.Snapshot, choice.Label, effort, m.Inert || m.Snapshot.ModelSelectionBusy, chooseEffort)

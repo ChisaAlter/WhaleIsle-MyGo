@@ -339,7 +339,7 @@ func View(c *ui.Context, m Model) {
 				}
 				workspace.Children(func() {
 					ui.Icon(c, folderIcon).Size(design.IconSM, design.IconSM).TextColor(muted).Shrink(0)
-					ui.Text(c, wsLabel).FontSize(design.TextSM.Size).FontWeight(design.WeightMedium).TextColor(fg).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
+					ui.Text(c, wsLabel).FontSize(design.TextChip.Size).FontWeight(design.WeightMedium).TextColor(fg).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
 					chevron(c, wsOpen)
 				})
 				if workspace.Clicked() && m.OnPickHeroWorkspace != nil {
@@ -358,7 +358,7 @@ func View(c *ui.Context, m Model) {
 					presetSelect(c, presetLabel, agentPresetChoices(m.AgentPresetOptions), m.OnAgentPresetChange, presetOptions{
 						Leading:  func() { paintPresetIntroduction(c, m, presetLabel, fg) },
 						Text:     fg,
-						FontSize: design.TextSM.Size,
+						FontSize: design.TextChip.Size,
 						Weight:   design.WeightMedium,
 					})
 				} else {
@@ -367,7 +367,7 @@ func View(c *ui.Context, m Model) {
 						widgets.FlipText(c, presetLabel, widgets.FlipTextOptions{
 							Key:        "hero-preset-fallback",
 							Color:      fg,
-							FontSize:   design.TextSM.Size,
+							FontSize:   design.TextChip.Size,
 							FontWeight: design.WeightMedium,
 						})
 						ui.Icon(c, coss.IconChevronDown.SVG()).Size(design.IconXS, design.IconXS).TextColor(muted)
@@ -390,7 +390,7 @@ func View(c *ui.Context, m Model) {
 		}
 		focused := !inputDisabled && card.FocusWithin()
 		cardFill := composerCardFill(t)
-		cardBorder := composerCardBorder(t, focused)
+		cardBorder := composerCardBorder(t)
 		glassMode := t.Glass || chrome.BackdropActive()
 		prefs := chrome.BackdropPreferences()
 		transparentActive := prefs.Transparent && chrome.BackdropHasWallpaper()
@@ -423,7 +423,7 @@ func View(c *ui.Context, m Model) {
 			paintComposerBeam(p, r, beam, beamState, showBeam, reducedMotion)
 		})
 		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if t.Glass && t.IsDark() && !focused {
+			if t.Glass && t.IsDark() {
 				px := composerCardBorderWidth(p)
 				inner := ui.Rect{X: r.X + px, Y: r.Y + px, W: r.W - 2*px, H: r.H - 2*px}
 				if inner.W > 0 && inner.H > 0 {
@@ -1322,7 +1322,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 						}
 					}
 					itemRow.Children(func() {
-						ui.Text(c, it.label).Grow(1).MinWidth(0).SingleLine().FontSize(design.TextSM.Size).TextColor(rowFg)
+						ui.Text(c, it.label).Grow(1).MinWidth(0).SingleLine().FontSize(design.TextChip.Size).TextColor(rowFg)
 						if it.drill != "" {
 							kbd := ui.Row(c).Shrink(0).AlignItems(ui.Center).PassThrough()
 							if i != sel {

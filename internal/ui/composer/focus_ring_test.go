@@ -1,13 +1,17 @@
 package composer
 
 import (
+	"fmt"
+	"image"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/design"
 )
 
-func TestComposerFocusBorderSoftAndInvariant(t *testing.T) {
+func TestComposerCardBorderUnchangedOnFocus(t *testing.T) {
+	t.Cleanup(func() { design.SetGlass(false, nil) })
 	for _, tc := range []struct {
 		name   string
 		scheme design.Scheme
@@ -20,27 +24,125 @@ func TestComposerFocusBorderSoftAndInvariant(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tok := design.Resolve(tc.scheme, tc.accent, ui.Color{})
-			got := composerCardBorder(&tok, true)
-			want := tok.InputFocusBorder()
-			if got != want {
-				t.Fatalf("focused border=%v want InputFocusBorder=%v", got, want)
-			}
-			if tc.scheme == design.Dark && got.B-got.R > 18 {
-				t.Fatalf("dark focused border %v stays overly blue", got)
-			}
-			bg := design.Base(tc.scheme).Background
-			if c := design.Contrast(got.Over(bg), bg); c < 3.0 {
-				t.Fatalf("focused border %v contrast on %v = %.2f < 3.0", got, bg, c)
-			}
-			resting := composerCardBorder(&tok, false)
-			if resting != tok.Input {
-				t.Fatalf("resting border=%v want t.Input=%v", resting, tok.Input)
+			if got := composerCardBorder(&tok); got != tok.Input {
+				t.Fatalf("composerCardBorder=%v want t.Input=%v", got, tok.Input)
 			}
 		})
 	}
+
+	assertCardEdgePixelsInvariant := func(t *testing.T, label string, render func(*ui.Context)) {
+		t.Helper()
+		tt := ui.NewTester(render, 560, 420)
+		tt.Frame()
+		if err := tt.Click("Outside focus target"); err != nil {
+			t.Fatalf("focus outside control: %v", err)
+		}
+		if tt.Focused("Composer draft") {
+			t.Fatal("Composer draft unexpectedly focused after clicking outside control")
+		}
+		card, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("card %q not found", label)
+		}
+		unfocused := copyRGBA(tt.Image())
+		if err := tt.Click("Composer draft"); err != nil {
+			t.Fatalf("focus composer draft: %v", err)
+		}
+		if !tt.Focused("Composer draft") {
+			t.Fatal("Composer draft did not gain focus")
+		}
+		focused := copyRGBA(tt.Image())
+
+		cx := int(card.X + card.W/2)
+		cy := int(card.Y + card.H/2)
+		topY := int(card.Y)
+		bottomY := int(card.Y+card.H) - 1
+		leftX := int(card.X)
+		rightX := int(card.X+card.W) - 1
+
+		for dx := -10; dx <= 10; dx++ {
+			for _, y := range []int{topY, topY + 1, bottomY - 1, bottomY} {
+				if a, b := unfocused.RGBAAt(cx+dx, y), focused.RGBAAt(cx+dx, y); a != b {
+					t.Fatalf("%s horizontal border pixel (%d,%d) changed on focus: unfocused=%+v focused=%+v (card=%+v)", label, cx+dx, y, a, b, card)
+				}
+			}
+		}
+		for dy := -10; dy <= 10; dy++ {
+			for _, x := range []int{leftX, leftX + 1, rightX - 1, rightX} {
+				if a, b := unfocused.RGBAAt(x, cy+dy), focused.RGBAAt(x, cy+dy); a != b {
+					t.Fatalf("%s vertical border pixel (%d,%d) changed on focus: unfocused=%+v focused=%+v (card=%+v)", label, x, cy+dy, a, b, card)
+				}
+			}
+		}
+	}
+
+	paintOutsideTarget := func(c *ui.Context) {
+		ui.Box(c).Label("Outside focus target").Size(120, 24).Focusable().FocusRing(false).Cursor(ui.CursorPointer)
+	}
+
+	for _, dark := range []bool{false, true} {
+		for _, glass := range []bool{false, true} {
+			name := fmt.Sprintf("dark=%v/glass=%v", dark, glass)
+			t.Run("Composer/"+name, func(t *testing.T) {
+				design.SetGlass(glass, func(_ design.Scheme, p *design.Palette) {
+					p.Card = p.Card.Alpha(0.80)
+					p.Popover = p.Popover.Alpha(0.70)
+				})
+				d := NewDraftState("")
+				assertCardEdgePixelsInvariant(t, "Composer card", func(c *ui.Context) {
+					if dark {
+						c.SetTheme(ui.DarkTheme())
+					} else {
+						c.SetTheme(ui.LightTheme())
+					}
+					ui.Column(c).Fill().Background(design.For(c).Background).Padding(24).Gap(84).Children(func() {
+						paintOutsideTarget(c)
+						View(c, Model{
+							State:              d,
+							Draft:              &d.Text,
+							TextInput:          d.Client,
+							UseTextInputClient: true,
+							SystemDark:         dark,
+							Snapshot:           session.ViewState{SelectedID: "s", ClientReady: true},
+						})
+					})
+				})
+			})
+			t.Run("ChildEditor/"+name, func(t *testing.T) {
+				design.SetGlass(glass, func(_ design.Scheme, p *design.Palette) {
+					p.Card = p.Card.Alpha(0.80)
+					p.Popover = p.Popover.Alpha(0.70)
+				})
+				d := NewDraftState("")
+				assertCardEdgePixelsInvariant(t, "Child card", func(c *ui.Context) {
+					if dark {
+						c.SetTheme(ui.DarkTheme())
+					} else {
+						c.SetTheme(ui.LightTheme())
+					}
+					ui.Column(c).Fill().Background(design.For(c).Background).Padding(24).Gap(84).Children(func() {
+						paintOutsideTarget(c)
+						ui.Column(c).Label("Child card").FillWidth().Children(func() {
+							ChildEditor(c, ChildEditorModel{
+								Draft:      d,
+								SystemDark: dark,
+								OnSend:     func(string) {},
+							})
+						})
+					})
+				})
+			})
+		}
+	}
 }
 
-func TestComposerFocusZeroShiftAndRefinedHalo(t *testing.T) {
+func copyRGBA(src *image.RGBA) *image.RGBA {
+	dst := image.NewRGBA(src.Bounds())
+	copy(dst.Pix, src.Pix)
+	return dst
+}
+
+func TestComposerFocusZeroShift(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		d := NewDraftState("")
 		tt := ui.NewTester(func(c *ui.Context) {
