@@ -6,8 +6,8 @@ import (
 	"errors"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
+	"whaleisle/internal/desktop/schemastery"
 	"whaleisle/internal/dsh/api"
 )
 
@@ -110,82 +110,13 @@ func profileRefParsed(node any, path []string) string {
 	return ref
 }
 
-type parsedSchema struct {
-	root any
-	refs map[string]any
-}
-
-func parseSchema(raw json.RawMessage) (parsedSchema, bool) {
-	var root any
-	if json.Unmarshal(raw, &root) != nil {
-		return parsedSchema{}, false
-	}
-	var refs map[string]any
-	if env, ok := root.(map[string]any); ok {
-		if r, ok := env["refs"].(map[string]any); ok {
-			refs = r
-			root = env["uid"]
-		}
-	}
-	return parsedSchema{root: root, refs: refs}, true
-}
-
-// stringAt resolves inline and serialized schemastery nodes. Only an
-// adapter-declared string credential-reference field can become a write target.
-func (s parsedSchema) stringAt(path []string) bool {
-	var walk func(any, []string, int) bool
-	walk = func(node any, remaining []string, depth int) bool {
-		if depth > 64 {
-			return false
-		}
-		m, ok := node.(map[string]any)
-		if !ok {
-			key := ""
-			switch x := node.(type) {
-			case string:
-				key = x
-			case float64:
-				if i := int64(x); float64(i) == x {
-					key = strconv.FormatInt(i, 10)
-				} else {
-					b, _ := json.Marshal(x)
-					key = string(b)
-				}
-			default:
-				return false
-			}
-			return walk(s.refs[key], remaining, depth+1)
-		}
-		kind, _ := m["type"].(string)
-		if len(remaining) == 0 {
-			return kind == "string"
-		}
-		switch kind {
-		case "object":
-			dict, _ := m["dict"].(map[string]any)
-			return walk(dict[remaining[0]], remaining[1:], depth+1)
-		case "dict":
-			return walk(m["inner"], remaining[1:], depth+1)
-		case "intersect", "union":
-			list, _ := m["list"].([]any)
-			for _, part := range list {
-				if walk(part, remaining, depth+1) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return walk(s.root, path, 0)
-}
-
 func rowsFrom(view settingsView, directory []provider) []Row {
 	rows := []Row{}
 	seen := map[string]bool{}
 	pathBuf := make([]string, 0, 8)
-	add := func(ns namespace, schema parsedSchema, valueRoot any, p provider, fallback string) {
+	add := func(ns namespace, schema schemastery.Schema, valueRoot any, p provider, fallback string) {
 		pathBuf = append(append(pathBuf[:0], p.Path...), "apiKeyEnv")
-		if !schema.stringAt(pathBuf) {
+		if !schema.StringAt(pathBuf) {
 			return
 		}
 		ref := profileRefParsed(valueRoot, p.Path)
@@ -215,7 +146,7 @@ func rowsFrom(view settingsView, directory []provider) []Row {
 		if !isWebSearch && ns.NS != "llm-deepseek" && ns.NS != "llm-deepseek-api-key" && ns.NS != "llm-pi-ai" {
 			continue
 		}
-		schema, ok := parseSchema(ns.Schema)
+		schema, ok := schemastery.Parse(ns.Schema)
 		if !ok {
 			continue
 		}

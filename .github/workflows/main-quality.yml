@@ -76,6 +76,7 @@ jobs:
             ./internal/paths \
             ./internal/config \
             ./internal/credentials \
+            ./internal/desktop/schemastery \
             ./internal/pluginmanager \
             ./internal/harness \
             ./internal/harness/installctrl \

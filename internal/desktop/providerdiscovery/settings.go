@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strconv"
-	"strings"
+
+	"whaleisle/internal/desktop/schemastery"
 )
 
 type Caller interface {
@@ -81,83 +81,6 @@ func cloneModels(in []map[string]any) []map[string]any {
 	return out
 }
 
-type parsedSchema struct {
-	root any
-	refs map[string]any
-}
-
-func parseSchema(raw json.RawMessage) (parsedSchema, bool) {
-	var root any
-	if json.Unmarshal(raw, &root) != nil {
-		return parsedSchema{}, false
-	}
-	var refs map[string]any
-	if env, ok := root.(map[string]any); ok {
-		if r, ok := env["refs"].(map[string]any); ok {
-			refs = r
-			root = env["uid"]
-		}
-	}
-	return parsedSchema{root: root, refs: refs}, true
-}
-
-func (s parsedSchema) kindAt(path []string, want string) bool {
-	var walk func(any, []string, int) bool
-	walk = func(node any, remaining []string, depth int) bool {
-		if depth > 64 {
-			return false
-		}
-		m, ok := node.(map[string]any)
-		if !ok {
-			var key string
-			switch x := node.(type) {
-			case string:
-				key = x
-			case float64:
-				if i := int64(x); float64(i) == x {
-					key = strconv.FormatInt(i, 10)
-				} else {
-					b, _ := json.Marshal(x)
-					key = string(b)
-				}
-			default:
-				b, _ := json.Marshal(node)
-				key = strings.Trim(string(b), `"`)
-			}
-			return walk(s.refs[key], remaining, depth+1)
-		}
-		kind := textOf(m["type"])
-		if len(remaining) == 0 && kind == want {
-			return true
-		}
-		switch kind {
-		case "object":
-			if len(remaining) == 0 {
-				return false
-			}
-			dict, _ := m["dict"].(map[string]any)
-			return walk(dict[remaining[0]], remaining[1:], depth+1)
-		case "dict":
-			if len(remaining) == 0 {
-				return false
-			}
-			return walk(m["inner"], remaining[1:], depth+1)
-		case "union", "intersect":
-			list, _ := m["list"].([]any)
-			for _, sub := range list {
-				if walk(sub, remaining, depth+1) {
-					return true
-				}
-			}
-		case "const":
-			_, isString := m["value"].(string)
-			return len(remaining) == 0 && want == "string" && isString
-		}
-		return false
-	}
-	return walk(s.root, path, 0)
-}
-
 func fieldPath(r Row, field string) []string { return append(append([]string(nil), r.Path...), field) }
 
 func appendFieldPath(buf []string, base []string, field string) []string {
@@ -176,7 +99,7 @@ func load(call request) ([]Row, error) {
 	type parsedNamespace struct {
 		ready     bool
 		schemaOK  bool
-		schema    parsedSchema
+		schema    schemastery.Schema
 		valueRoot any
 	}
 	nsCache := make([]parsedNamespace, len(view.Namespaces))
@@ -201,7 +124,7 @@ func load(call request) ([]Row, error) {
 			seen[id] = true
 			entry := &nsCache[ni]
 			if !entry.ready {
-				entry.schema, entry.schemaOK = parseSchema(ns.Schema)
+				entry.schema, entry.schemaOK = schemastery.Parse(ns.Schema)
 				_ = json.Unmarshal(ns.Value, &entry.valueRoot)
 				entry.ready = true
 			}
@@ -212,11 +135,11 @@ func load(call request) ([]Row, error) {
 			}
 			r.ProtocolConfigured = r.Protocol != ""
 			pathModels := appendFieldPath(pathBuf, r.Path, "models")
-			modelsOK := entry.schemaOK && entry.schema.kindAt(pathModels, "array")
+			modelsOK := entry.schemaOK && entry.schema.HasKindAt(pathModels, "array")
 			pathBaseURL := appendFieldPath(pathModels[:0], r.Path, "baseURL")
-			baseURLOK := entry.schemaOK && entry.schema.kindAt(pathBaseURL, "string")
+			baseURLOK := entry.schemaOK && entry.schema.HasStringOrConstAt(pathBaseURL)
 			pathAPI := appendFieldPath(pathBaseURL[:0], r.Path, "api")
-			apiOK := entry.schemaOK && entry.schema.kindAt(pathAPI, "string")
+			apiOK := entry.schemaOK && entry.schema.HasStringOrConstAt(pathAPI)
 			pathBuf = pathAPI[:0]
 			if !modelsOK || !baseURLOK || !apiOK {
 				r.Blocked = "The Host schema does not expose the supported provider model fields."
