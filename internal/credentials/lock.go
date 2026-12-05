@@ -153,7 +153,7 @@ func acquireCredentialsLockInRoot(dir string, root *os.Root) (func(), error) {
 	}
 	readLock := func() ([]byte, error) {
 		if root != nil {
-			rf, err := rootio.OpenVerifiedRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
+			rf, err := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -231,6 +231,13 @@ func acquireCredentialsLockInRoot(dir string, root *os.Root) (func(), error) {
 			if lSt, lErr := root.Lstat(lockFileName); lErr == nil && (lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular()) {
 				return nil, fmt.Errorf("credentials: lockfile must be a regular non-symlink file")
 			}
+			if rf, rErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0); rErr != nil {
+				if errors.Is(rErr, rootio.ErrMultipleHardLinks) {
+					return nil, rErr
+				}
+			} else {
+				_ = rf.Close()
+			}
 		}
 
 		if exists && tryCleanup() {
@@ -264,7 +271,7 @@ func tryCleanupStaleLockInRoot(root *os.Root) bool {
 	if statErr != nil || lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular() {
 		return false
 	}
-	f, openErr := rootio.OpenVerifiedRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
+	f, openErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
 	if openErr != nil {
 		return false
 	}
@@ -273,7 +280,7 @@ func tryCleanupStaleLockInRoot(root *os.Root) bool {
 	if readErr != nil || !isLockMetadataStale(raw, lSt.ModTime(), time.Now()) {
 		return false
 	}
-	cf, openErr := rootio.OpenVerifiedRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
+	cf, openErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
 	if openErr != nil {
 		return false
 	}

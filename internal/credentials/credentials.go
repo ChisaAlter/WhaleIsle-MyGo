@@ -400,7 +400,7 @@ func preserveMigratedEnvelopeInRoot(dir string, root *os.Root, targetVersion str
 	)
 	if root != nil {
 		var f *os.File
-		f, err = rootio.OpenVerifiedRegularLeaf(root, FileName, os.O_RDONLY, 0)
+		f, err = rootio.OpenVerifiedExclusiveRegularLeaf(root, FileName, os.O_RDONLY, 0)
 		if err == nil {
 			data, err = io.ReadAll(f)
 			_ = f.Close()
@@ -426,7 +426,7 @@ func preserveMigratedEnvelopeInRoot(dir string, root *os.Root, targetVersion str
 	if root != nil {
 		backup, err = root.OpenFile(backupName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
-			pf, rErr := rootio.OpenVerifiedRegularLeaf(root, backupName, os.O_RDONLY, 0)
+			pf, rErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, backupName, os.O_RDONLY, 0)
 			if rErr != nil {
 				return rErr
 			}
@@ -544,7 +544,7 @@ func loadOrCreateLocalStateKeyInRoot(dir string, root *os.Root, create bool) ([]
 	)
 	if root != nil {
 		var f *os.File
-		f, err = rootio.OpenVerifiedRegularLeaf(root, LocalStateName, os.O_RDONLY, 0)
+		f, err = rootio.OpenVerifiedExclusiveRegularLeaf(root, LocalStateName, os.O_RDONLY, 0)
 		if err == nil {
 			data, err = io.ReadAll(f)
 			_ = f.Close()

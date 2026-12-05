@@ -208,3 +208,25 @@ func OpenVerifiedRegularLeaf(leafRoot *os.Root, leafName string, flag int, perm 
 	}
 	return f, nil
 }
+
+// ErrMultipleHardLinks marks an isolated regular leaf that shares an inode with another directory entry.
+var ErrMultipleHardLinks = errors.New("multiple hard links")
+
+// OpenVerifiedExclusiveRegularLeaf opens leafName strictly inside leafRoot and
+// requires single-hard-link ownership even for read-only access.
+func OpenVerifiedExclusiveRegularLeaf(leafRoot *os.Root, leafName string, flag int, perm os.FileMode) (*os.File, error) {
+	f, err := OpenVerifiedRegularLeaf(leafRoot, leafName, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	nlink, linkErr := FileHardLinkCount(f)
+	if linkErr != nil {
+		_ = f.Close()
+		return nil, linkErr
+	}
+	if nlink != 1 {
+		_ = f.Close()
+		return nil, fmt.Errorf("isolated target %q has %d hard links; refusing access (%w)", leafName, nlink, ErrMultipleHardLinks)
+	}
+	return f, nil
+}

@@ -55,7 +55,7 @@ func readBytesAndBaselineInRoot(root *os.Root, dir string) ([]byte, fileBaseline
 	if root == nil {
 		return readBytesAndBaseline(filepath.Join(dir, FileName))
 	}
-	f, err := rootio.OpenVerifiedRegularLeaf(root, FileName, os.O_RDONLY, 0)
+	f, err := rootio.OpenVerifiedExclusiveRegularLeaf(root, FileName, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, fileBaseline{}, err
 	}

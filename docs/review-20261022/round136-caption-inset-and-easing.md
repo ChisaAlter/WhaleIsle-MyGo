@@ -1,6 +1,6 @@
 # Round136 · 标题带内容内边距、设计缓动与 overlay 退场
 
-Closes the G02 content-position remainder and the G50 curve remainder from the archived `docs/parity/chrome-metrics-20261024.md` baseline (archived at commit `5ab76ecc`, §4.2 and §4.4). The
+Closes the G02 content-position remainder and the G50 curve remainder from the archived `5ab76ecc:docs/parity/chrome-metrics-20261024.md` baseline (§4.2 and §4.4). The
 caption band stays 48; the overlay-exit half of §4.4 is blocked in the toolkit and is recorded, not faked.
 
 ## 1. Caption content row: centre 24 → the plate's 12 / 32 / 4

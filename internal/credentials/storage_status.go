@@ -81,7 +81,7 @@ func inspectStorageUncached(dir string, root *os.Root) StorageStatus {
 	)
 	if root != nil {
 		var f *os.File
-		f, err = rootio.OpenVerifiedRegularLeaf(root, FileName, os.O_RDONLY, 0)
+		f, err = rootio.OpenVerifiedExclusiveRegularLeaf(root, FileName, os.O_RDONLY, 0)
 		if err == nil {
 			data, err = io.ReadAll(f)
 			_ = f.Close()

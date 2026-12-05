@@ -349,4 +349,28 @@ func TestDiskCacheInRootPreservesLRUEviction(t *testing.T) {
 	if got := dc.get("bbb1"); got != nil {
 		t.Fatalf("oldest unread entry bbb1 survived LRU prune: %q", got)
 	}
+
+	// Hard-linked .png inside isolated media cache must be refused without altering sentinel bytes or mtime.
+	extFile := filepath.Join(t.TempDir(), "outside.png")
+	if err := os.WriteFile(extFile, []byte("outside-png-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extTime := time.Now().Add(-4 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(extFile, extTime, extTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "hh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(extFile, filepath.Join(dir, "hh", "hhh1.png")); err == nil {
+		if got := dc.get("hhh1"); got != nil {
+			t.Fatalf("get(hhh1) accepted hard-linked entry: %q", got)
+		}
+		if raw, err := os.ReadFile(extFile); err != nil || string(raw) != "outside-png-bytes" {
+			t.Fatalf("hard-linked external bytes mutated: %q err=%v", string(raw), err)
+		}
+		if st, err := os.Stat(extFile); err != nil || !st.ModTime().Equal(extTime) {
+			t.Fatalf("hard-linked external mtime mutated: got=%v want=%v err=%v", st.ModTime(), extTime, err)
+		}
+	}
 }

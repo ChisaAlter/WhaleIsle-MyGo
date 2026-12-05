@@ -2,6 +2,8 @@ package credentials
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,20 +13,20 @@ import (
 )
 
 func normCredentialsDir(dir string) string {
-	cleaned := filepath.Clean(strings.TrimSpace(dir))
-	if cleaned == "" || cleaned == "." {
-		return cleaned
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ""
 	}
-	if abs, err := filepath.Abs(cleaned); err == nil {
-		cleaned = filepath.Clean(abs)
+	if abs, err := filepath.Abs(trimmed); err == nil {
+		return filepath.Clean(abs)
 	}
-	return cleaned
+	return filepath.Clean(trimmed)
 }
 
 func sameCredentialsDir(a, b string) bool {
 	na := normCredentialsDir(a)
 	nb := normCredentialsDir(b)
-	if na == "" || nb == "" || na == "." || nb == "." {
+	if na == "" || nb == "" {
 		return false
 	}
 	if runtime.GOOS == "windows" {
@@ -33,20 +35,96 @@ func sameCredentialsDir(a, b string) bool {
 	return na == nb
 }
 
-func targetsIsolatedProfile(dir string, boundCanon string, boundOK bool) bool {
-	if boundOK && sameCredentialsDir(dir, boundCanon) {
-		return true
+func resolvePathWithExistingAncestor(p string) (string, error) {
+	cleaned := normCredentialsDir(p)
+	if cleaned == "" {
+		return "", nil
 	}
-	if ud := strings.TrimSpace(paths.UserDataDir()); ud != "" && sameCredentialsDir(dir, ud) {
-		return true
+	var tail []string
+	cur := cleaned
+	for {
+		lSt, lErr := os.Lstat(cur)
+		if lErr == nil {
+			if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+				return "", fmt.Errorf("credentials: directory ancestor %q is a symlink or irregular entry", cur)
+			}
+			resolved, rErr := filepath.EvalSymlinks(cur)
+			if rErr != nil {
+				return "", rErr
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !errors.Is(lErr, fs.ErrNotExist) {
+			return "", lErr
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
 	}
-	if envUD := strings.TrimSpace(os.Getenv(paths.EnvUserData)); envUD != "" && sameCredentialsDir(dir, envUD) {
-		return true
+}
+
+func isolatedProfileCandidates(boundCanon string, boundOK bool) []string {
+	var candidates []string
+	if boundOK && strings.TrimSpace(boundCanon) != "" {
+		candidates = append(candidates, boundCanon)
 	}
-	if pRoot := strings.TrimSpace(paths.PortableDesktopRoot()); pRoot != "" && sameCredentialsDir(dir, filepath.Join(pRoot, "data")) {
-		return true
+	if ud := strings.TrimSpace(paths.UserDataDir()); ud != "" {
+		candidates = append(candidates, ud)
 	}
-	return false
+	if envUD := strings.TrimSpace(os.Getenv(paths.EnvUserData)); envUD != "" {
+		candidates = append(candidates, envUD)
+	}
+	if pRoot := strings.TrimSpace(paths.PortableDesktopRoot()); pRoot != "" {
+		candidates = append(candidates, filepath.Join(pRoot, "data"))
+	}
+	return candidates
+}
+
+func targetsIsolatedProfile(dir, boundCanon string, boundInfo os.FileInfo, boundOK bool) (bool, error) {
+	normDir := normCredentialsDir(dir)
+	if normDir == "" {
+		return false, nil
+	}
+	candidates := isolatedProfileCandidates(boundCanon, boundOK)
+
+	lSt, lErr := os.Lstat(normDir)
+	if lErr != nil && !errors.Is(lErr, fs.ErrNotExist) {
+		return false, fmt.Errorf("credentials: cannot verify directory %q in isolated mode: %w", dir, lErr)
+	}
+	if lErr == nil {
+		if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.IsDir() {
+			return false, fmt.Errorf("credentials: refusing symlink or non-directory %q in isolated mode", dir)
+		}
+		if boundOK && boundInfo != nil && os.SameFile(boundInfo, lSt) {
+			return true, nil
+		}
+		for _, cand := range candidates {
+			if cSt, cErr := os.Stat(normCredentialsDir(cand)); cErr == nil && os.SameFile(cSt, lSt) {
+				return true, nil
+			}
+		}
+	}
+
+	resolvedDir, resErr := resolvePathWithExistingAncestor(normDir)
+	if resErr != nil {
+		return false, resErr
+	}
+	for _, cand := range candidates {
+		if sameCredentialsDir(normDir, cand) {
+			return true, nil
+		}
+		resolvedCand, candErr := resolvePathWithExistingAncestor(cand)
+		if candErr == nil && resolvedDir != "" && resolvedCand != "" && sameCredentialsDir(resolvedDir, resolvedCand) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func resolveCredentialsRoot(dir string, root *os.Root) (string, *os.Root, error) {
@@ -59,8 +137,12 @@ func resolveCredentialsRoot(dir string, root *os.Root) (string, *os.Root, error)
 	if !paths.IsolatedDesktopRun() {
 		return dir, nil, nil
 	}
-	boundCanon, boundRoot, _, boundOK := paths.BoundIsolatedUserData()
-	if !targetsIsolatedProfile(dir, boundCanon, boundOK) {
+	boundCanon, boundRoot, boundInfo, boundOK := paths.BoundIsolatedUserData()
+	isIso, err := targetsIsolatedProfile(dir, boundCanon, boundInfo, boundOK)
+	if err != nil {
+		return "", nil, err
+	}
+	if !isIso {
 		return dir, nil, nil
 	}
 	if !boundOK || boundRoot == nil {

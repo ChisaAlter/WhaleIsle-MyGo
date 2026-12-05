@@ -1,6 +1,6 @@
 # Round129 · 关闭遮罩（G40）
 
-本轮补上原生退出时覆盖主窗口的「关闭中」层。矩阵 `docs/parity/gap-matrix-20261024.md` 把 G40 记为缺失：MyGo 的 `finalizeQuit` 直接 `sup.Stop()`，窗口停在最后一帧，用户看不到「正在停止本机 Harness 服务」的反馈；原生在停服前先显示这层遮罩。
+本轮按原生退出时覆盖主窗口的「关闭中」层补齐实现。历史矩阵 `5ab76ecc:docs/parity/gap-matrix-20261024.md` 把 G40 记为缺失：MyGo 的 `finalizeQuit` 直接 `sup.Stop()`，窗口停在最后一帧，用户看不到「正在停止本机 Harness 服务」的反馈；原生在停服前先显示这层遮罩。
 
 ## 1. 原生对照
 
@@ -32,4 +32,4 @@
 - **旋转未做**：原生 `0.85s linear infinite`；MyGo 只画静态环。遮罩只活到 500ms 绘制预算 + 停服，进程随即退出，第二帧在多数退出路径上到不了屏幕。若后续引入退出期动效时钟，再补逐帧旋转；矩阵 G40 的动画差异按此登记。
 - 无实机窗口截图：`PrintWindow(PW_RENDERFULLCONTENT)` 会让 WebView2 窗口卡死（本轮实测 `Responding=False`，只能杀进程），实机像素证据仍受 Host 门禁与 150% DPI 限制。
 - 本轮不校验真实 harness 停止时长；测试用假 supervisor 覆盖「先遮罩后停服」的顺序与超时边界。
-- 矩阵 `gap-matrix-20261024.md` 是 4c08edfc 时点的快照，G40 行未改；以本文与 `docs/status.md` 为准。
+- 历史矩阵 `5ab76ecc:docs/parity/gap-matrix-20261024.md` 与 `5ab76ecc:docs/status.md` 为 `5ab76ecc` 时点的归档快照（G40 行未改），现行代码与本轮复核以本文及现行实现为准。

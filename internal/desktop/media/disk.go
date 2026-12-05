@@ -1,7 +1,9 @@
 package media
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,9 +22,10 @@ type diskCache struct {
 	root   *os.Root
 	budget int64
 
-	mu      sync.Mutex
-	scanned bool
-	total   int64
+	mu       sync.Mutex
+	scanned  bool
+	total    int64
+	accessed map[string]time.Time
 }
 
 func newDiskCache(dir string, budget int64) *diskCache {
@@ -48,18 +51,30 @@ func (d *diskCache) get(name string) []byte {
 		}
 		defer shardRoot.Close()
 		leafName := name + ".png"
-		f, err := rootio.OpenVerifiedRegularLeaf(shardRoot, leafName, os.O_RDONLY, 0)
+		writable := true
+		f, err := rootio.OpenVerifiedExclusiveRegularLeaf(shardRoot, leafName, os.O_RDWR, 0)
+		if err != nil && errors.Is(err, fs.ErrPermission) {
+			writable = false
+			f, err = rootio.OpenVerifiedExclusiveRegularLeaf(shardRoot, leafName, os.O_RDONLY, 0)
+		}
 		if err != nil {
 			return nil
 		}
 		data, readErr := io.ReadAll(f)
+		if readErr == nil {
+			now := time.Now()
+			if !writable || rootio.SetOpenFileTimes(f, now, now) != nil {
+				d.mu.Lock()
+				if d.accessed == nil {
+					d.accessed = map[string]time.Time{}
+				}
+				d.accessed[name[:2]+"/"+leafName] = now
+				d.mu.Unlock()
+			}
+		}
 		_ = f.Close()
 		if readErr != nil {
 			return nil
-		}
-		if lSt, lErr := shardRoot.Lstat(leafName); lErr == nil && lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 && lSt.Mode().IsRegular() {
-			now := time.Now()
-			_ = shardRoot.Chtimes(leafName, now, now)
 		}
 		return data
 	}
@@ -167,7 +182,13 @@ func (d *diskCache) prune() {
 					_ = sr.Remove(name)
 					continue
 				}
-				files = append(files, file{shard: shard.Name(), name: name, size: info.Size(), mod: info.ModTime()})
+				modTime := info.ModTime()
+				d.mu.Lock()
+				if tAcc, ok := d.accessed[shard.Name()+"/"+name]; ok && tAcc.After(modTime) {
+					modTime = tAcc
+				}
+				d.mu.Unlock()
+				files = append(files, file{shard: shard.Name(), name: name, size: info.Size(), mod: modTime})
 				total += info.Size()
 			}
 			_ = sr.Close()

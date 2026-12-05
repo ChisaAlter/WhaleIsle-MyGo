@@ -1159,6 +1159,61 @@ func TestPortableInitBindsRootAndPreservesHardLinkedConfig(t *testing.T) {
 	}
 }
 
+func TestPortableRejectsProtectedLocationBeforeCreatingDataDir(t *testing.T) {
+	prev := SetPortableDesktopRoot("")
+	t.Cleanup(func() { SetPortableDesktopRoot(prev) })
+	t.Setenv(paths.EnvUserData, "")
+	t.Setenv(paths.EnvVendor, "")
+	t.Setenv("WHALEISLE_ISOLATED", "")
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
+
+	origResolve := portableHarnessResolve
+	portableHarnessResolve = func(harness.LaunchOptions, int) (harness.Plan, error) {
+		return harness.Plan{}, nil
+	}
+	t.Cleanup(func() { portableHarnessResolve = origResolve })
+
+	fakeCfgBase := t.TempDir()
+	origCfgFn := authoritativeUserConfigDirFn
+	authoritativeUserConfigDirFn = func() (string, error) { return fakeCfgBase, nil }
+	t.Cleanup(func() { authoritativeUserConfigDirFn = origCfgFn })
+
+	// Place the portable bundle inside the simulated installed user-data directory, without a pre-existing data/ dir.
+	root := filepath.Join(paths.DefaultUserDataDirUnder(fakeCfgBase), "portable-candidate")
+	pnpm := filepath.Join(root, "runtime", "pnpm", "pnpm.exe")
+	nodeExe := filepath.Join(root, "runtime", "node", "node.exe")
+	vendor := filepath.Join(root, "runtime", "vendor")
+	for _, rel := range []string{
+		pnpm, nodeExe,
+		filepath.Join(vendor, "host-session-runtime.json"),
+		filepath.Join(vendor, "harness-upstream.json"),
+		filepath.Join(vendor, "deepseek-harness", "apps", "cli", "lib", "bin.js"),
+		filepath.Join(vendor, "deepseek-harness", "apps", "web", "dist", "index.html"),
+		filepath.Join(vendor, "deepseek-harness", "packages", "core", "session", "lib", "index.js"),
+		filepath.Join(vendor, "deepseek-harness", "packages", "session", "session-persistence", "lib", "index.js"),
+		filepath.Join(vendor, "deepseek-harness", "packages", "client", "ui-visual-replies", "lib", "index.js"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rel, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifestRaw, _ := json.Marshal(PortableDesktopManifest{SchemaVersion: 1, Kind: "whaleisle-isolated-portable", UserData: "data", Runtime: "runtime", Entry: "WhaleIsle.exe"})
+	if err := os.WriteFile(filepath.Join(root, "portable-package.json"), manifestRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := PreparePortableDesktopAt(filepath.Join(root, "WhaleIsle.exe"))
+	if err == nil {
+		t.Fatal("PreparePortableDesktopAt succeeded inside protected directory")
+	}
+	if _, statErr := os.Lstat(filepath.Join(root, "data")); !os.IsNotExist(statErr) {
+		t.Fatalf("data directory was created despite protected-path rejection: statErr=%v", statErr)
+	}
+}
+
 func TestLauncherUpdateProbeIsNonBlockingAndDeduplicates(t *testing.T) {
 	var requests atomic.Int32
 	requested := make(chan struct{}, 4)

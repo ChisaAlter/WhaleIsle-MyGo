@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,8 +14,12 @@ import (
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/rootio"
 )
+
+// ErrIsolatedAttachmentCacheUnavailable is returned when isolated desktop mode runs without a bound attachment cache root.
+var ErrIsolatedAttachmentCacheUnavailable = errors.New("session: isolated attachment cache root handle unavailable")
 
 const maxAttachmentCacheEntries = 512
 
@@ -42,19 +47,31 @@ func SetAttachmentCacheRoot(dir string, root *os.Root) {
 	attachmentCache.mu.Unlock()
 }
 
-func currentAttachmentCacheTarget() (string, *os.Root) {
+func currentAttachmentCacheTarget() (string, *os.Root, error) {
 	attachmentCache.mu.Lock()
 	dir := attachmentCache.dir
 	root := attachmentCache.root
 	attachmentCache.mu.Unlock()
+	if root != nil {
+		if dir == "" {
+			dir = root.Name()
+		}
+		return dir, root, nil
+	}
+	if paths.IsolatedDesktopRun() {
+		return "", nil, ErrIsolatedAttachmentCacheUnavailable
+	}
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), "whaleisle-attachments")
 	}
-	return dir, root
+	return dir, nil, nil
 }
 
 func writeAttachmentBlob(fileName string, raw []byte, perm os.FileMode) (string, error) {
-	dir, root := currentAttachmentCacheTarget()
+	dir, root, err := currentAttachmentCacheTarget()
+	if err != nil {
+		return "", err
+	}
 	if root != nil {
 		if err := rootio.WriteFileAtomic(root, fileName, raw, perm); err != nil {
 			return "", err

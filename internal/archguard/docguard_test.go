@@ -29,6 +29,7 @@ var (
 	reDocsArtifactRef        = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?docs/[A-Za-z0-9._/-]+\.(?:md|json)(?::\d+(?:-\d+)?)?`)
 	reArchivedGitRefAnywhere = regexp.MustCompile(`\b[0-9a-f]{7,40}:(?:[A-Za-z0-9._-][A-Za-z0-9._/-]*[A-Za-z0-9_-]|[A-Za-z0-9_-])(?::\d+(?:-\d+)?)?`)
 	reParityDocRef           = regexp.MustCompile(`(?:[0-9a-f]{7,40}:)?(?:(?:docs|tools|internal)/[A-Za-z0-9._/-]+\.md|(?:ACTIONS|AUDIT-CONTRACT|RUNTIME-ACCEPTANCE|IMPLEMENTATION|COMPATIBILITY|NATIVE-ACTIONS|YOUTUBE-MEDIA)\.md)(?::\d+(?:-\d+)?)?`)
+	reRetainedPrunedDocRef   = regexp.MustCompile(`(?:docs/(?:status|error-copy|build-storage)|docs/parity/[A-Za-z0-9._-]+|ARCHITECTURE|GLOSSARY|CLEANUP)\.md`)
 )
 
 func extractHTMLRefTargets(raw []byte) []string {
@@ -124,8 +125,87 @@ func checkDocSurface(repoRoot string) ([]string, error) {
 	}
 
 	hits = append(hits, checkParityJSONRefs(repoRoot, realRoot)...)
+	hits = append(hits, checkRetainedReviewDocRefs(repoRoot, realRoot)...)
 
 	return hits, nil
+}
+
+func checkRetainedReviewDocRefs(repoRoot, realRoot string) []string {
+	var hits []string
+	gitChecker := newGitRefChecker(repoRoot)
+	seen := map[string]bool{}
+	for _, sub := range []string{"docs/review-20261020", "docs/review-20261022"} {
+		dir := filepath.Join(repoRoot, filepath.FromSlash(sub))
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+				return nil
+			}
+			rel, relErr := filepath.Rel(repoRoot, path)
+			if relErr != nil {
+				return relErr
+			}
+			rel = filepath.ToSlash(rel)
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil {
+				hits = append(hits, fmt.Sprintf("read %s: %v", rel, readErr))
+				return nil
+			}
+			textStr := string(raw)
+			var archSpans [][2]int
+			for _, loc := range reArchivedGitRefAnywhere.FindAllStringIndex(textStr, -1) {
+				m := textStr[loc[0]:loc[1]]
+				subMatch := reArchivedGitRef.FindStringSubmatch(m)
+				if len(subMatch) != 3 {
+					continue
+				}
+				targetOnly := reTrailingLineRange.ReplaceAllString(strings.TrimSpace(subMatch[2]), "")
+				if isDigitsOnly(targetOnly) {
+					continue
+				}
+				archSpans = append(archSpans, [2]int{loc[0], loc[1]})
+				key := rel + "\x00arch\x00" + m
+				if !seen[key] {
+					seen[key] = true
+					if msg := checkParityJSONFileRef(repoRoot, realRoot, rel, "archived ref", m, gitChecker); msg != "" {
+						hits = append(hits, msg)
+					}
+				}
+			}
+			for _, loc := range reRetainedPrunedDocRef.FindAllStringIndex(textStr, -1) {
+				overlapsArch := false
+				for _, sp := range archSpans {
+					if loc[0] < sp[1] && loc[1] > sp[0] {
+						overlapsArch = true
+						break
+					}
+				}
+				if overlapsArch {
+					continue
+				}
+				ref := textStr[loc[0]:loc[1]]
+				key := rel + "\x00pruned\x00" + ref
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				targetPath := filepath.Join(repoRoot, filepath.FromSlash(ref))
+				if _, statErr := os.Stat(targetPath); statErr != nil {
+					hits = append(hits, fmt.Sprintf("%s references un-archived pruned doc %q", rel, ref))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			hits = append(hits, fmt.Sprintf("walk %s: %v", sub, err))
+		}
+	}
+	return hits
 }
 
 type gitRefChecker struct {
@@ -782,6 +862,68 @@ func TestDocSurfaceGuardNegatives(t *testing.T) {
 			if !found {
 				t.Fatalf("missing expected hit %q in %v", sub, hits)
 			}
+		}
+	})
+
+	t.Run("retained-review-doc-pruned-and-archived-refs", func(t *testing.T) {
+		tmp := setupClean(t)
+		revDir := filepath.Join(tmp, "docs", "review-20261022")
+		if err := os.MkdirAll(revDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(tmp, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		statusFile := filepath.Join(tmp, "docs", "status.md")
+		if err := os.WriteFile(statusFile, []byte("# old status\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{
+			"go.mod":    "module example.com/test\n\ngo 1.24\n",
+			"README.md": "# Test\n",
+		} {
+			if err := os.WriteFile(filepath.Join(tmp, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if out, err := exec.Command("git", "-C", tmp, "init").CombinedOutput(); err != nil {
+			t.Fatalf("git init failed: %v\n%s", err, string(out))
+		}
+		if out, err := exec.Command("git", "-C", tmp, "add", "-A").CombinedOutput(); err != nil {
+			t.Fatalf("git add failed: %v\n%s", err, string(out))
+		}
+		if out, err := exec.Command("git", "-C", tmp, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "init").CombinedOutput(); err != nil {
+			t.Fatalf("git commit failed: %v\n%s", err, string(out))
+		}
+		shaBytes, err := exec.Command("git", "-C", tmp, "rev-parse", "--short=8", "HEAD").Output()
+		if err != nil {
+			t.Fatalf("git rev-parse failed: %v", err)
+		}
+		sha := strings.TrimSpace(string(shaBytes))
+		if err := os.Remove(statusFile); err != nil {
+			t.Fatal(err)
+		}
+
+		// Valid archived ref passes.
+		okDoc := filepath.Join(revDir, "round-ok.md")
+		if err := os.WriteFile(okDoc, []byte("archived ref `"+sha+":docs/status.md` ok.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if hits, err := checkDocSurface(tmp); err != nil || len(hits) != 0 {
+			t.Fatalf("valid archived ref produced unexpected hits: %v (err=%v)", hits, err)
+		}
+
+		// Bare pruned doc ref and broken archived ref fail.
+		badDoc := filepath.Join(revDir, "round-bad.md")
+		if err := os.WriteFile(badDoc, []byte("see docs/status.md and docs/parity/gap-matrix-20261024.md and "+sha+":docs/missing.md\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hits, err := checkDocSurface(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 3 {
+			t.Fatalf("got %v, want 3 hits for bare pruned/missing refs", hits)
 		}
 	})
 }

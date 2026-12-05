@@ -6,8 +6,13 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"golang.org/x/crypto/pbkdf2"
 )
@@ -67,9 +72,32 @@ func sealLegacyMac(plaintext, password []byte) ([]byte, error) {
 }
 
 const (
-	macSafeStorageService = "Whale Isle Safe Storage"
-	macSafeStorageAccount = "Whale Isle"
+	macSafeStorageService         = "Whale Isle Safe Storage"
+	macSafeStorageAccount         = "Whale Isle"
+	isolatedMacSafeStorageService = "WhaleIsle-MyGo Isolated Safe Storage"
 )
+
+func macSafeStorageIdentity(dir string, root *os.Root) (service, account string, err error) {
+	if root == nil {
+		return macSafeStorageService, macSafeStorageAccount, nil
+	}
+	target := strings.TrimSpace(root.Name())
+	if target == "" {
+		target = strings.TrimSpace(dir)
+	}
+	if target == "" {
+		return "", "", errors.New("credentials: isolated macOS Keychain root path is required")
+	}
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return "", "", err
+	}
+	clean := filepath.Clean(abs)
+	if resolved, rErr := filepath.EvalSymlinks(clean); rErr == nil {
+		clean = filepath.Clean(resolved)
+	}
+	return isolatedMacSafeStorageService, fmt.Sprintf("isolated-%x", sha256.Sum256([]byte(clean))), nil
+}
 
 // getMacSafeStoragePassword reads only the original application's identity.
 // Creation is allowed for a new/plaintext profile or a successfully decoded

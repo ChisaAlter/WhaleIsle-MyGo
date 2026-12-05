@@ -156,9 +156,9 @@ jobs:
             ./tools/gen-api \
             ./tools/gen-events \
             ./tools/rich-history-check
-      - name: Test build storage contracts
+      - name: Test build storage and mobile runtime contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/build-storage.test.mjs
+        run: node --test scripts/build-storage.test.mjs scripts/mobile-runtime.test.mjs
       - name: Test MyGo UI scroll invariants
         if: ${{ !cancelled() }}
         working-directory: third_party/mygo

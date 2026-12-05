@@ -218,7 +218,19 @@ func run(stage, root string, visualOnly bool, r *report) error {
 		return errors.New("session switch reused prior receipt")
 	}
 	r.Checks["sessionOwnerIsolation"] = "pass; same owner reused receipt, second idle session obtained a distinct fresh receipt"
-	session.SetAttachmentCacheDir(filepath.Join(root, "attachment-cache"))
+	attDir := filepath.Join(root, "attachment-cache")
+	if mkErr := os.MkdirAll(attDir, 0o700); mkErr != nil {
+		return mkErr
+	}
+	attRoot, openAttErr := os.OpenRoot(attDir)
+	if openAttErr != nil {
+		return openAttErr
+	}
+	defer func() {
+		session.SetAttachmentCacheRoot("", nil)
+		_ = attRoot.Close()
+	}()
+	session.SetAttachmentCacheRoot(attDir, attRoot)
 	store.Select(a)
 	fetched, e := store.FetchAttachment(ctx, first.Upload.File.AttachmentId)
 	if e != nil {

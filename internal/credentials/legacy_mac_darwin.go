@@ -9,13 +9,28 @@ package credentials
 #include <stdlib.h>
 #include <string.h>
 
-// Read only the original application's documented identity. Existing items and
-// their ACLs are never changed; a new profile may add this exact shared identity.
-static OSStatus legacyWhaleRead(void **out, long *length) {
- const void *keys[] = {kSecClass, kSecAttrService, kSecAttrAccount, kSecReturnData, kSecMatchLimit};
- const void *values[] = {kSecClassGenericPassword, CFSTR("Whale Isle Safe Storage"), CFSTR("Whale Isle"), kCFBooleanTrue, kSecMatchLimitOne};
- CFDictionaryRef query = CFDictionaryCreate(NULL, keys, values, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+static CFMutableDictionaryRef legacySafeStorageQuery(const char *service, const char *account) {
+ CFStringRef svc = CFStringCreateWithCString(NULL, service, kCFStringEncodingUTF8);
+ if (!svc) return NULL;
+ CFStringRef acct = CFStringCreateWithCString(NULL, account, kCFStringEncodingUTF8);
+ if (!acct) { CFRelease(svc); return NULL; }
+ CFMutableDictionaryRef query = CFDictionaryCreateMutable(NULL, 0,
+  &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+ if (query) {
+  CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
+  CFDictionarySetValue(query, kSecAttrService, svc);
+  CFDictionarySetValue(query, kSecAttrAccount, acct);
+ }
+ CFRelease(acct);
+ CFRelease(svc);
+ return query;
+}
+
+static OSStatus legacyWhaleRead(const char *service, const char *account, void **out, long *length) {
+ CFMutableDictionaryRef query = legacySafeStorageQuery(service, account);
  if (!query) return errSecAllocate;
+ CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
+ CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
  CFTypeRef result = NULL;
  OSStatus status = SecItemCopyMatching(query, &result);
  CFRelease(query);
@@ -35,13 +50,9 @@ static OSStatus legacyWhaleRead(void **out, long *length) {
  return status;
 }
 
-static OSStatus legacyWhaleAdd(const void *password, long length) {
- CFMutableDictionaryRef query = CFDictionaryCreateMutable(NULL, 0,
-  &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+static OSStatus legacyWhaleAdd(const char *service, const char *account, const void *password, long length) {
+ CFMutableDictionaryRef query = legacySafeStorageQuery(service, account);
  if (!query) return errSecAllocate;
- CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
- CFDictionarySetValue(query, kSecAttrService, CFSTR("Whale Isle Safe Storage"));
- CFDictionarySetValue(query, kSecAttrAccount, CFSTR("Whale Isle"));
  CFDataRef data = CFDataCreate(NULL, password, length);
  if (!data) { CFRelease(query); return errSecAllocate; }
  CFDictionarySetValue(query, kSecValueData, data);
@@ -57,18 +68,14 @@ import (
 	"unsafe"
 )
 
-func decryptSafeStorage(dir string, blob []byte) ([]byte, error) {
-	return openLegacyMacWithKeychain(blob, readMacSafeStoragePassword)
-}
-
-func decryptSafeStorageInRoot(dir string, _ *os.Root, blob []byte) ([]byte, error) {
-	return decryptSafeStorage(dir, blob)
-}
-
-func readMacSafeStoragePassword() ([]byte, error) {
+func readMacSafeStoragePasswordFor(service, account string) ([]byte, error) {
+	cSvc := C.CString(service)
+	defer C.free(unsafe.Pointer(cSvc))
+	cAcct := C.CString(account)
+	defer C.free(unsafe.Pointer(cAcct))
 	var data unsafe.Pointer
 	var length C.long
-	status := C.legacyWhaleRead(&data, &length)
+	status := C.legacyWhaleRead(cSvc, cAcct, &data, &length)
 	if data != nil {
 		defer func() { C.memset(data, 0, C.size_t(length)); C.free(data) }()
 	}
@@ -78,12 +85,43 @@ func readMacSafeStoragePassword() ([]byte, error) {
 	return C.GoBytes(data, C.int(length)), nil
 }
 
-func macSafeStorageSeal(_ string, plaintext []byte, create bool) (string, []byte, error) {
-	password, err := getMacSafeStoragePassword(create, readMacSafeStoragePassword, func(password []byte) error {
-		data := C.CBytes(password)
-		defer func() { C.memset(data, 0, C.size_t(len(password))); C.free(data) }()
-		return keychainStatus(C.legacyWhaleAdd(data, C.long(len(password))))
+func addMacSafeStoragePasswordFor(service, account string, password []byte) error {
+	cSvc := C.CString(service)
+	defer C.free(unsafe.Pointer(cSvc))
+	cAcct := C.CString(account)
+	defer C.free(unsafe.Pointer(cAcct))
+	data := C.CBytes(password)
+	defer func() { C.memset(data, 0, C.size_t(len(password))); C.free(data) }()
+	return keychainStatus(C.legacyWhaleAdd(cSvc, cAcct, data, C.long(len(password))))
+}
+
+func decryptSafeStorage(dir string, blob []byte) ([]byte, error) {
+	return decryptSafeStorageInRoot(dir, nil, blob)
+}
+
+func decryptSafeStorageInRoot(dir string, root *os.Root, blob []byte) ([]byte, error) {
+	service, account, err := macSafeStorageIdentity(dir, root)
+	if err != nil {
+		return nil, err
+	}
+	return openLegacyMacWithKeychain(blob, func() ([]byte, error) {
+		return readMacSafeStoragePasswordFor(service, account)
 	})
+}
+
+func macSafeStorageSeal(dir string, plaintext []byte, create bool) (string, []byte, error) {
+	return macSafeStorageSealInRoot(dir, nil, plaintext, create)
+}
+
+func macSafeStorageSealInRoot(dir string, root *os.Root, plaintext []byte, create bool) (string, []byte, error) {
+	service, account, err := macSafeStorageIdentity(dir, root)
+	if err != nil {
+		return "", nil, err
+	}
+	password, err := getMacSafeStoragePassword(create,
+		func() ([]byte, error) { return readMacSafeStoragePasswordFor(service, account) },
+		func(password []byte) error { return addMacSafeStoragePasswordFor(service, account, password) },
+	)
 	defer clear(password)
 	if err != nil {
 		return "", nil, err

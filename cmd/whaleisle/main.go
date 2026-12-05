@@ -2395,6 +2395,7 @@ func main() {
 			}
 			if attRoot, attDir, attErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "attachments"), true); attErr != nil {
 				log.Println("attachments:", attErr)
+				session.SetAttachmentCacheRoot("", nil)
 			} else {
 				paths.RegisterBoundIsolatedRoot(attRoot)
 				session.SetAttachmentCacheRoot(attDir, attRoot)

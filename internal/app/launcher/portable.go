@@ -150,16 +150,19 @@ func PreparePortableDesktopAt(executable string) error {
 		return fmt.Errorf("portable package requires its bundled native pnpm executable")
 	}
 
+	if err := validateAnchorInfoNotProtected(bundleInfo, root, true); err != nil {
+		return err
+	}
+	canonData, err := ValidateIsolatedUserDataDir(userData, base)
+	if err != nil {
+		return err
+	}
+
 	dataRoot, err := rootio.StepIntoVerifiedSubdir(bundleRoot, "data", true, 0o700)
 	if err != nil {
 		return err
 	}
 	dataInfo, err := dataRoot.Stat(".")
-	if err != nil {
-		_ = dataRoot.Close()
-		return err
-	}
-	canonData, err := ValidateIsolatedUserDataDir(userData, base)
 	if err != nil {
 		_ = dataRoot.Close()
 		return err

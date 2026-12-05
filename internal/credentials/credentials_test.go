@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"whaleisle/internal/paths"
+	"whaleisle/internal/rootio"
 )
 
 func sampleCreds() Credentials {
@@ -479,15 +480,59 @@ func TestCredentialsInRootLockWriteAndLocalStatePreserveHardLinks(t *testing.T) 
 	}
 	t.Cleanup(func() { _ = root.Close() })
 
-	// Loading against hard-linked credentials.json and stale .credentials.lock works without altering sentinels.
-	if _, err := LoadInRoot(dir, root); err != nil {
-		if strings.Contains(err.Error(), "DPAPI") {
-			t.Skipf("DPAPI unavailable: %v", err)
-		}
-		t.Fatalf("LoadInRoot: %v", err)
+	// Loading, locking, or inspecting hard-linked credentials.json or .credentials.lock inside a bound root must be rejected without mutating sentinels.
+	if _, err := LoadInRoot(dir, root); !errors.Is(err, rootio.ErrMultipleHardLinks) {
+		t.Fatalf("LoadInRoot accepted hard-linked credentials.json: err=%v, want ErrMultipleHardLinks", err)
 	}
+	if st := InspectStorageInRoot(dir, root); st.Mode == "encrypted" || st.Error == "" {
+		t.Fatalf("InspectStorageInRoot did not reject hard-linked credentials.json: %+v", st)
+	}
+	_ = root.Remove(FileName)
 	want := sampleCreds()
 	if runtime.GOOS == "windows" {
+		if err := SaveSharedProfileInRoot(dir, root, want); !errors.Is(err, rootio.ErrMultipleHardLinks) {
+			t.Fatalf("SaveSharedProfileInRoot did not reject hard-linked lockfile: err=%v", err)
+		}
+	} else {
+		if err := SaveInRoot(dir, root, want); !errors.Is(err, rootio.ErrMultipleHardLinks) {
+			t.Fatalf("SaveInRoot did not reject hard-linked lockfile: err=%v", err)
+		}
+	}
+	_ = root.Remove(lockFileName)
+	if raw, err := os.ReadFile(credSentinel); err != nil || string(raw) != `{"sentinel":"cred"}` {
+		t.Fatalf("external credentials hard-link sentinel mutated: %q err=%v", string(raw), err)
+	}
+	if raw, err := os.ReadFile(lockSentinel); err != nil || string(raw) != `{"pid":99999999,"token":"stale","createdAt":1}` {
+		t.Fatalf("external lock hard-link sentinel mutated: %q err=%v", string(raw), err)
+	}
+
+	if runtime.GOOS == "windows" {
+		lsStage := filepath.Join(base, "ls-stage")
+		if err := os.MkdirAll(lsStage, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeLocalState(t, lsStage)
+		lsSentinel := filepath.Join(lsStage, LocalStateName)
+		lsBefore, err := os.ReadFile(lsSentinel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(lsSentinel, filepath.Join(dir, LocalStateName)); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveSharedProfileInRoot(dir, root, want); err != nil && !errors.Is(err, rootio.ErrMultipleHardLinks) {
+			if strings.Contains(err.Error(), "DPAPI") {
+				t.Skipf("DPAPI unavailable: %v", err)
+			}
+			t.Fatalf("SaveSharedProfileInRoot with hard-linked Local State = %v, want ErrMultipleHardLinks", err)
+		} else if err == nil {
+			t.Fatal("SaveSharedProfileInRoot accepted hard-linked Local State")
+		}
+		if lsAfter, err := os.ReadFile(lsSentinel); err != nil || !bytes.Equal(lsAfter, lsBefore) {
+			t.Fatalf("Local State hard-link sentinel mutated")
+		}
+		_ = root.Remove(LocalStateName)
+
 		if err := SaveSharedProfileInRoot(dir, root, want); err != nil {
 			if strings.Contains(err.Error(), "DPAPI") {
 				t.Skipf("DPAPI unavailable: %v", err)
@@ -509,12 +554,6 @@ func TestCredentialsInRootLockWriteAndLocalStatePreserveHardLinks(t *testing.T) 
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
-	}
-	if raw, err := os.ReadFile(credSentinel); err != nil || string(raw) != `{"sentinel":"cred"}` {
-		t.Fatalf("external credentials hard-link sentinel mutated: %q err=%v", string(raw), err)
-	}
-	if raw, err := os.ReadFile(lockSentinel); err != nil || string(raw) != `{"pid":99999999,"token":"stale","createdAt":1}` {
-		t.Fatalf("external lock hard-link sentinel mutated: %q err=%v", string(raw), err)
 	}
 
 	var store *Store
@@ -654,9 +693,27 @@ func TestIsolatedDesktopModeAutoBindsAndFailsClosedWithoutRoot(t *testing.T) {
 	}
 	paths.SetBoundIsolatedUserData(isoDir, isoDir, isoRoot, isoInfo, nil)
 
-	if _, err := Load(isoDir); err != nil {
-		t.Fatalf("Load(isoDir) bound: %v", err)
+	// Shared hard links inside the isolated profile must be rejected even via legacy entry points.
+	if _, err := Load(isoDir); !errors.Is(err, rootio.ErrMultipleHardLinks) {
+		t.Fatalf("legacy Load(isoDir) accepted hard-linked credentials.json: err=%v", err)
 	}
+	if runtime.GOOS == "windows" {
+		if err := SaveSharedProfile(isoDir, want); !errors.Is(err, rootio.ErrMultipleHardLinks) {
+			t.Fatalf("SaveSharedProfile(isoDir) accepted hard-linked credentials.json: err=%v", err)
+		}
+	} else {
+		if err := Save(isoDir, want); !errors.Is(err, rootio.ErrMultipleHardLinks) {
+			t.Fatalf("Save(isoDir) accepted hard-linked credentials.json: err=%v", err)
+		}
+	}
+	if raw, err := os.ReadFile(credSentinel); err != nil || string(raw) != `{"sentinel":"iso"}` {
+		t.Fatalf("isolated sentinel mutated via non-InRoot entry: %q err=%v", string(raw), err)
+	}
+	if st := InspectStorage(isoDir); st.Mode == "encrypted" || st.Error == "" {
+		t.Fatalf("InspectStorage(isoDir) did not reject hard-linked credentials.json: %+v", st)
+	}
+	_ = isoRoot.Remove(FileName)
+
 	if runtime.GOOS == "windows" {
 		if err := SaveSharedProfile(isoDir, want); err != nil {
 			t.Fatalf("SaveSharedProfile(isoDir) bound: %v", err)
@@ -676,9 +733,6 @@ func TestIsolatedDesktopModeAutoBindsAndFailsClosedWithoutRoot(t *testing.T) {
 			t.Fatalf("UpdateNamespace(isoDir) bound: %v", err)
 		}
 	}
-	if raw, err := os.ReadFile(credSentinel); err != nil || string(raw) != `{"sentinel":"iso"}` {
-		t.Fatalf("isolated sentinel mutated via non-InRoot entry: %q err=%v", string(raw), err)
-	}
 	if got, err := Load(isoDir); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load(isoDir) after bound save = %+v, %v", got, err)
 	}
@@ -687,6 +741,26 @@ func TestIsolatedDesktopModeAutoBindsAndFailsClosedWithoutRoot(t *testing.T) {
 	}
 	if st := InspectStorage(isoDir); st.Mode != "encrypted" {
 		t.Fatalf("InspectStorage(isoDir) bound = %+v, want encrypted", st)
+	}
+
+	// "." resolved from isoDir routes by directory identity rather than literal spelling.
+	t.Chdir(isoDir)
+	if gotDot, err := Load("."); err != nil || !reflect.DeepEqual(gotDot, want) {
+		t.Fatalf("Load(\".\") while cwd=isoDir = %+v, %v", gotDot, err)
+	}
+	if stDot := InspectStorage("."); stDot.Mode != "encrypted" {
+		t.Fatalf("InspectStorage(\".\") while cwd=isoDir = %+v, want encrypted", stDot)
+	}
+
+	// Symlink directory alias cannot silently downgrade to root=nil in isolated mode.
+	aliasDir := filepath.Join(base, "alias-iso")
+	if symDirErr := os.Symlink(isoDir, aliasDir); symDirErr == nil {
+		if _, err := Load(aliasDir); err == nil {
+			t.Fatal("legacy Load accepted symlink directory alias in isolated mode")
+		}
+		if stAlias := InspectStorage(aliasDir); stAlias.Mode == "encrypted" || stAlias.Error == "" {
+			t.Fatalf("InspectStorage(aliasDir) did not fail closed on symlink dir: %+v", stAlias)
+		}
 	}
 
 	// Replacing credentials.json inside bound isoDir with a symlink is rejected without mutating the target.

@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -109,5 +111,44 @@ func TestMacSafeStoragePasswordCreationRaceReadsWinner(t *testing.T) {
 	}
 	if !bytes.Equal(loser, make([]byte, len(loser))) {
 		t.Fatal("discarded password was not cleared")
+	}
+}
+
+func TestMacSafeStorageIdentitySeparatesIsolatedFromOfficial(t *testing.T) {
+	svcOff, acctOff, err := macSafeStorageIdentity(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("official identity: %v", err)
+	}
+	if svcOff != macSafeStorageService || acctOff != macSafeStorageAccount {
+		t.Fatalf("unexpected official identity: %q / %q", svcOff, acctOff)
+	}
+
+	dirA := t.TempDir()
+	rootA, err := os.OpenRoot(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rootA.Close() })
+
+	dirB := t.TempDir()
+	rootB, err := os.OpenRoot(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rootB.Close() })
+
+	svcA, acctA, err := macSafeStorageIdentity(dirA, rootA)
+	if err != nil {
+		t.Fatalf("isolated identity A: %v", err)
+	}
+	svcB, acctB, err := macSafeStorageIdentity(dirB, rootB)
+	if err != nil {
+		t.Fatalf("isolated identity B: %v", err)
+	}
+	if svcA == macSafeStorageService || !strings.HasPrefix(acctA, "isolated-") {
+		t.Fatalf("isolated identity leaked official namespace: %q / %q", svcA, acctA)
+	}
+	if svcA != svcB || acctA == acctB {
+		t.Fatalf("distinct isolated profiles did not derive distinct accounts: A=(%q,%q) B=(%q,%q)", svcA, acctA, svcB, acctB)
 	}
 }

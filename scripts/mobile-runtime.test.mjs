@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import {stage, verify, prepare, bundle, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, beginWorkCleanup, registerWorkChildren, execWorkTransaction, withOSHandleLock, removeOwnedDirMarkerLast, matchPosixWorkProcesses, required, shellFiles} from './mobile-runtime.mjs';
+import {stage, verify, prepare, bundle, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, beginWorkCleanup, registerWorkChildren, execWorkTransaction, withOSHandleLock, removeOwnedDirMarkerLast, removeOwnedWorkDir, cleanWorkDirectory, matchPosixWorkProcesses, parseMacKernProcArgs2, parseWinDeleterResponseLine, required, shellFiles} from './mobile-runtime.mjs';
 
 function sleepSyncMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -410,6 +410,20 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       put(path.join(emptyWork, 'stale2.txt'), 'stale2');
       prepare(source, emptyWork, modelFile);
       assert.equal(fs.existsSync(path.join(emptyWork, 'stale2.txt')), false);
+
+      // R14-#8: prepare() resets owned work directory via handle-relative removal without following nested external junction/symlink.
+      const prepExtTarget = path.join(tmp, 'prep-ext-target');
+      put(path.join(prepExtTarget, 'keep.txt'), 'keep-prep-ext');
+      const prepLink = path.join(emptyWork, 'nested-dir', 'ext-link');
+      fs.mkdirSync(path.dirname(prepLink), { recursive: true });
+      fs.symlinkSync(
+        process.platform === 'win32' ? prepExtTarget : path.relative(path.dirname(prepLink), prepExtTarget),
+        prepLink,
+        process.platform === 'win32' ? 'junction' : 'dir'
+      );
+      prepare(source, emptyWork, modelFile);
+      assert.equal(fs.existsSync(prepLink), false);
+      assert.equal(fs.readFileSync(path.join(prepExtTarget, 'keep.txt'), 'utf8'), 'keep-prep-ext');
 
       // Caller-held WorkRoot lease allows prepare() when env token matches and leaves outer lock alive afterward.
       const leaseWorkOk = path.join(tmp, 'leased-ok-work');
@@ -1981,23 +1995,24 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       verify(stPhaseBPartial.dest);
       assert.equal(fs.existsSync(pbPrev2), false);
 
-      // M4: build-mobile-runtime.ps1 wraps prepare/bundle/probe/stage in exec-work, verifies begin-work-cleanup BEFORE deleting $Work with $Node, and retains lock if cleanup fails or $Work survives.
+      // M4: build-mobile-runtime.ps1 wraps prepare/bundle/probe/stage in exec-work, transitions begin-work-cleanup BEFORE clean-work, and retains lock if cleanup fails or $Work survives.
       const psScript = fs.readFileSync(path.join(path.dirname(execScriptPath), 'build-mobile-runtime.ps1'), 'utf8');
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node @prepArgs/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper bundle \$Work/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node -e \$Probe \$Work/);
       assert.match(psScript, /exec-work --work \$Work --token \$workToken -- \$Node \$Helper stage \$Work/);
       assert.match(psScript, /register-work-children/);
-      assert.match(psScript, /begin-work-cleanup --work \$Work --token \$workToken/);
-      assert.match(psScript, /elseif \(\$ownsWork\)/);
-      assert.match(psScript, /&\s*\$Node\s+\(Join-Path\s+\$PSScriptRoot\s+['"]?build-storage\.mjs['"]?\)\s+owned-dir\s+\$Work/);
+      assert.match(psScript, /begin-work-cleanup --work \$Work --token \$workToken --require-clean/);
+      assert.match(psScript, /clean-work --work \$Work --token \$workToken --parent \$tempParent --prefix \$workPrefix/);
+      assert.match(psScript, /begin-work-cleanup --work \$Work --token \$workToken --drain-only/);
+      assert.doesNotMatch(psScript, /build-storage\.mjs['"]?\s+owned-dir/);
       assert.doesNotMatch(psScript, /(?:^|[\r\n])\s*&\s+node\s+/i);
       assert.doesNotMatch(psScript, /(?:^|[\r\n])\s*node\s+.*owned-dir/i);
       assert.match(psScript, /if\s*\(\(\$LASTEXITCODE -ne 0\)\s*-or\s*\(Test-Path -LiteralPath \$Work\)\)[\s\S]*?\$keepLockForActiveProcess\s*=\s*\$true/);
       assert.match(psScript, /if \(\$workLockHeld -and -not \$keepLockForActiveProcess\)/);
-      const cleanupIdx = psScript.indexOf('begin-work-cleanup');
-      const deleteIdx = psScript.indexOf('owned-dir $Work');
-      assert.ok(cleanupIdx > 0 && deleteIdx > cleanupIdx, 'begin-work-cleanup must execute BEFORE deleting $Work');
+      const cleanupIdx = psScript.indexOf('begin-work-cleanup --work $Work --token $workToken --require-clean');
+      const deleteIdx = psScript.indexOf('clean-work --work $Work --token $workToken --parent $tempParent --prefix $workPrefix');
+      assert.ok(cleanupIdx > 0 && deleteIdx > cleanupIdx, 'begin-work-cleanup must execute BEFORE clean-work');
 
       // Medium 1 & High 4 (Round-10): stale/released lease cannot register children or run execWorkTransaction,
       // and inFlightExecs / drainFailed blocks assertWorkLeaseDrained and releaseWorkLock.
@@ -2118,9 +2133,14 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         assert.equal(fs.readFileSync(path.join(externalKeepDir, 'precious.txt'), 'utf8'), 'do-not-delete');
       }
 
-      // Medium 1 (Round-11): beginWorkCleanup transitions lease to cleaning and rejects new exec/prepare/register, while releaseWorkLock succeeds.
+      // Medium 1 (Round-11) & R14-#12: beginWorkCleanup rejects new exec/prepare/register, and default requireClean blocks releaseWorkLock until cleanWorkDirectory marks cleaned=true.
       const cleanGateWork = path.join(tmp, 'begin-cleanup-gate-work');
       fs.mkdirSync(cleanGateWork, { recursive: true });
+      put(path.join(cleanGateWork, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({
+        owner: 'whaleisle-mobile-runtime',
+        format: 1,
+        pid: process.pid,
+      }));
       acquireWorkLock(cleanGateWork, 'clean-tok');
       beginWorkCleanup(cleanGateWork, 'clean-tok');
       assert.throws(() => registerWorkChildren(cleanGateWork, 'clean-tok', [process.pid]), /missing, mismatched, or expired|invalid or expired/i);
@@ -2133,6 +2153,9 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         }),
         /invalid, expired, or cleaning|invalid or expired/i
       );
+      assert.throws(() => releaseWorkLock(cleanGateWork, 'clean-tok'), /cleanup did not complete/i);
+      cleanWorkDirectory(cleanGateWork, 'clean-tok', { parent: path.dirname(cleanGateWork), prefix: 'begin-cleanup-gate-' });
+      assert.equal(fs.existsSync(cleanGateWork), false);
       releaseWorkLock(cleanGateWork, 'clean-tok');
 
       // Medium 2 (Round-11): Phase B rolling-back recovery cleans interrupted empty dest even when priorEmpty === false and no backup.
@@ -2313,7 +2336,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         try {
           assert.throws(() => prepare(m2Source, m2Work, m2MissingModel), /Mobile runtime resource missing/i);
           assert.equal(m2HookObserved, true);
-          beginWorkCleanup(m2Work, m2Token);
+          beginWorkCleanup(m2Work, m2Token, { requireClean: false });
           m2StatHits = 0;
           assert.throws(() => prepare(m2Source, m2Work, m2MissingModel), /invalid, expired, or cleaning/i);
           assert.equal(m2StatHits, 0, 'prepare after beginWorkCleanup must fail at lease admission before model stat');
@@ -2359,6 +2382,256 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       assert.equal(fs.readFileSync(path.join(stM3.dest, shellFiles[0]), 'utf8'), 'm3-v2');
       assert.equal(fs.existsSync(m3CandDir), false);
       assert.equal(fs.existsSync(m3TxPath), false);
+
+      // R14-#6: Windows deleter reqId protocol & timeout kill/reset (real OS powershell.exe check on Windows).
+      assert.deepEqual(parseWinDeleterResponseLine('RESP\t12\tOK:DONE', 12), { reqId: 12, payload: 'DONE' });
+      assert.throws(() => parseWinDeleterResponseLine('RESP\t11\tOK:DONE', 12), /Stale or mismatched/i);
+      assert.throws(() => parseWinDeleterResponseLine('OK:DONE', 12), /Unexpected deleter response/i);
+      if (process.platform === 'win32') {
+        const warmDir = path.join(tmp, 'r14-h6-warm');
+        put(path.join(warmDir, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
+        assert.equal(removeOwnedWorkDir(warmDir, { allowEmpty: true }), true);
+        const listChildPsPids = () => {
+          const psQuery = spawnSync('powershell.exe', [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid} AND Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*FromBase64String*' } | Select-Object -ExpandProperty ProcessId`,
+          ], { encoding: 'utf8', windowsHide: true });
+          assert.equal(psQuery.status, 0);
+          return String(psQuery.stdout || '').split(/\r?\n/).map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
+        };
+        const beforePsPids = listChildPsPids();
+        assert.equal(beforePsPids.length, 1);
+        const origAtomicsWait = Atomics.wait.bind(Atomics);
+        let forcedTimeoutOnce = false;
+        const mockWait = t.mock.method(Atomics, 'wait', (arr, idx, val, timeout) => {
+          if (!forcedTimeoutOnce && idx === 0 && val === 0 && typeof timeout === 'number' && timeout >= 5000) {
+            forcedTimeoutOnce = true;
+            return 'timed-out';
+          }
+          return origAtomicsWait(arr, idx, val, timeout);
+        });
+        const stuckDir = path.join(tmp, 'r14-h6-stuck');
+        put(path.join(stuckDir, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
+        try {
+          assert.throws(() => removeOwnedWorkDir(stuckDir, { allowEmpty: true }), /timed out/i);
+        } finally {
+          mockWait.mock.restore();
+        }
+        assert.equal(forcedTimeoutOnce, true);
+        assert.throws(() => process.kill(beforePsPids[0], 0), /ESRCH/i);
+        assert.equal(removeOwnedWorkDir(stuckDir, { allowEmpty: true }), true);
+        assert.equal(fs.existsSync(stuckDir), false);
+        const afterPsPids = listChildPsPids();
+        assert.equal(afterPsPids.length, 1);
+        assert.notEqual(afterPsPids[0], beforePsPids[0]);
+      }
+
+      // R14-#7: POSIX non-blocking marker open rejects FIFO immediately without hanging + timeout env validation.
+      if (process.platform !== 'win32') {
+        const fifoStageDir = path.join(tmp, 'r14-fifo-stage');
+        fs.mkdirSync(fifoStageDir, { recursive: true });
+        const mkfifoRes = spawnSync('mkfifo', [path.join(fifoStageDir, '.whaleisle-stage-candidate.json')], { encoding: 'utf8' });
+        assert.equal(mkfifoRes.status, 0);
+        const tStart = Date.now();
+        assert.throws(
+          () => removeOwnedDirMarkerLast(fifoStageDir, '.whaleisle-stage-candidate.json', {
+            destReal: path.join(tmp, 'r14-fifo-dest'),
+            txId: '0123456789abcdef0123456789abcdef',
+          }),
+          /regular\/link-count/i
+        );
+        assert.ok(Date.now() - tStart < 5000, 'FIFO marker rejection must be immediate with O_NONBLOCK');
+        const prevPyTo = process.env.WHALEISLE_MOBILE_POSIX_DELETER_TIMEOUT_MS;
+        process.env.WHALEISLE_MOBILE_POSIX_DELETER_TIMEOUT_MS = '0';
+        try {
+          assert.throws(() => removeOwnedWorkDir(path.join(tmp, 'r14-fifo-work-empty')), /Invalid positive integer milliseconds/i);
+        } finally {
+          if (prevPyTo === undefined) delete process.env.WHALEISLE_MOBILE_POSIX_DELETER_TIMEOUT_MS;
+          else process.env.WHALEISLE_MOBILE_POSIX_DELETER_TIMEOUT_MS = prevPyTo;
+        }
+      }
+
+      // R14-#8b & #10 & #11 & #12: isolated work-lease security invariants.
+      const prevR14LeaseDir = process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR;
+      const r14LeaseDir = path.join(tmp, 'r14-leases');
+      fs.mkdirSync(r14LeaseDir, { recursive: true });
+      process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = r14LeaseDir;
+      try {
+        const r14LeasesJson = path.join(r14LeaseDir, 'leases.json');
+
+        // R14-#8b: cleanWorkDirectory boundary enforcement & cleaned persistence.
+        const r8Work = path.join(tmp, 'r14-c8-work-dir');
+        put(path.join(r8Work, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
+        put(path.join(r8Work, 'artifact.txt'), 'temp-artifact');
+        acquireWorkLock(r8Work, 'r8-tok');
+        beginWorkCleanup(r8Work, 'r8-tok', { requireClean: true });
+        assert.throws(() => cleanWorkDirectory(r8Work, 'r8-tok', { parent: tmp, prefix: 'wrong-prefix-' }), /Cleanup requires an owned directory/i);
+        assert.equal(fs.existsSync(r8Work), true);
+        const cleanRes = cleanWorkDirectory(r8Work, 'r8-tok', { parent: tmp, prefix: 'r14-c8-' });
+        assert.equal(cleanRes.cleaned, true);
+        assert.equal(fs.existsSync(r8Work), false);
+        const lockAfterClean = JSON.parse(fs.readFileSync(`${r8Work}.lock`, 'utf8'));
+        assert.equal(lockAfterClean.cleaned, true);
+        releaseWorkLock(r8Work, 'r8-tok');
+
+        // R14-#9: POSIX env NUL-splitting rejects value-with-spaces spoofing; macOS KERN_PROCARGS2 skips spoofed argv.
+        assert.deepEqual(
+          matchPosixWorkProcesses([
+            { pid: 3001, ppid: 1, pgid: 3001, environ: 'USER_NOTE=hello WHALEISLE_MOBILE_WORK_EXEC_ID=exec-9' },
+            { pid: 3002, ppid: 1, pgid: 3002, envEntries: ['USER_NOTE=ok', 'WHALEISLE_MOBILE_WORK_EXEC_ID=exec-9'] },
+            { pid: 3003, ppid: 1, pgid: 3003, environ: 'A=1\0WHALEISLE_MOBILE_WORK_EXEC_ID=exec-9\0B=2' },
+          ], { execId: 'exec-9', selfPid: 9999 }),
+          [3002, 3003]
+        );
+        const makeKernProcArgs2Buf = (execPath, argv, envp, endian) => {
+          const head = Buffer.alloc(4);
+          if (endian === 'BE') head.writeInt32BE(argv.length, 0);
+          else head.writeInt32LE(argv.length, 0);
+          return Buffer.concat([
+            head,
+            Buffer.from(`${execPath}\0\0\0`, 'utf8'),
+            Buffer.from(argv.map((s) => `${s}\0`).join(''), 'utf8'),
+            Buffer.from(envp.map((s) => `${s}\0`).join('') + '\0', 'utf8'),
+          ]);
+        };
+        for (const end of ['LE', 'BE']) {
+          const kaBuf = makeKernProcArgs2Buf(
+            '/usr/local/bin/node',
+            ['node', 'WHALEISLE_MOBILE_WORK_EXEC_ID=spoof-argv'],
+            ['PATH=/usr/bin', 'WHALEISLE_MOBILE_WORK_EXEC_ID=real-envp', 'LANG=C'],
+            end
+          );
+          const envEntries = parseMacKernProcArgs2(kaBuf, end);
+          assert.deepEqual(envEntries, ['PATH=/usr/bin', 'WHALEISLE_MOBILE_WORK_EXEC_ID=real-envp', 'LANG=C']);
+          assert.deepEqual(
+            matchPosixWorkProcesses([{ pid: 4001, ppid: 1, pgid: 4001, envEntries }], { execId: 'spoof-argv', selfPid: 9999 }),
+            []
+          );
+          assert.deepEqual(
+            matchPosixWorkProcesses([{ pid: 4001, ppid: 1, pgid: 4001, envEntries }], { execId: 'real-envp', selfPid: 9999 }),
+            [4001]
+          );
+        }
+
+        // R14-#10: schema validation for leases.json & strict descendant lock scanning.
+        const r10Work = path.join(tmp, 'r14-c10-work');
+        const badSchemaLeases = [
+          [{ work: r10Work, token: 'tok', inFlightExecs: 'not-an-array' }],
+          [{ work: r10Work, token: 'tok', childPids: [-1] }],
+          [{ work: r10Work, token: 'tok', cleaningFailed: 'yes' }],
+          [{ work: r10Work, token: 'tok', state: 'unknown-state' }],
+        ];
+        for (const bad of badSchemaLeases) {
+          fs.writeFileSync(r14LeasesJson, JSON.stringify(bad));
+          assert.throws(() => acquireWorkLock(r10Work, 'tok-new'), /malformed entry/i);
+          assert.throws(() => beginWorkCleanup(r10Work, 'tok-new'), /malformed entry/i);
+        }
+        fs.rmSync(r14LeasesJson, { force: true });
+        const dirShapedLock = path.join(r10Work, 'nested', 'sub.lock');
+        fs.mkdirSync(dirShapedLock, { recursive: true });
+        assert.throws(() => acquireWorkLock(r10Work, 'tok-new'), /directory-shaped lock entry/i);
+        fs.rmSync(dirShapedLock, { recursive: true, force: true });
+        const emptyJsonLock = path.join(r10Work, 'nested', 'unknown.lock');
+        put(emptyJsonLock, '{}');
+        assert.throws(() => acquireWorkLock(r10Work, 'tok-new'), /malformed descendant work lock/i);
+        fs.rmSync(emptyJsonLock, { force: true });
+        put(path.join(r10Work, 'composer.lock'), JSON.stringify({ _readme: ['composer'], packages: [] }));
+        put(path.join(r10Work, 'flake.lock'), JSON.stringify({ nodes: {}, root: 'root' }));
+        acquireWorkLock(r10Work, 'tok-ok');
+        beginWorkCleanup(r10Work, 'tok-ok', { requireClean: false });
+        releaseWorkLock(r10Work, 'tok-ok');
+
+        // R14-#11: atomic dual-copy commit rolls back .lock on leases.json rename failure and refuses partial commit.
+        const r11Work = path.join(tmp, 'r14-c11-work');
+        const r11Lock = `${r11Work}.lock`;
+        fs.mkdirSync(r11Work, { recursive: true });
+        acquireWorkLock(r11Work, 'tok-11');
+        const origRename = fs.renameSync.bind(fs);
+        const failOnLockRename = t.mock.method(fs, 'renameSync', (from, to) => {
+          if (path.resolve(to) === path.resolve(r11Lock)) {
+            throw new Error('simulated first-write lock rename failure');
+          }
+          return origRename(from, to);
+        });
+        try {
+          await assert.rejects(
+            () => execWorkTransaction({
+              work: r11Work,
+              token: 'tok-11',
+              command: process.execPath,
+              commandArgs: ['-e', 'process.exit(0)'],
+            }),
+            /simulated first-write lock rename failure/i
+          );
+        } finally {
+          failOnLockRename.mock.restore();
+        }
+        assert.equal(JSON.parse(fs.readFileSync(r11Lock, 'utf8')).inFlightExecs, undefined);
+        assert.equal(JSON.parse(fs.readFileSync(r14LeasesJson, 'utf8')).find((e) => e.token === 'tok-11')?.inFlightExecs, undefined);
+
+        const failOnLeasesRename = t.mock.method(fs, 'renameSync', (from, to) => {
+          if (path.resolve(to) === path.resolve(r14LeasesJson)) {
+            throw new Error('simulated second-write leases rename failure');
+          }
+          return origRename(from, to);
+        });
+        try {
+          await assert.rejects(
+            () => execWorkTransaction({
+              work: r11Work,
+              token: 'tok-11',
+              command: process.execPath,
+              commandArgs: ['-e', 'process.exit(0)'],
+            }),
+            /simulated second-write leases rename failure/i
+          );
+          assert.throws(() => beginWorkCleanup(r11Work, 'tok-11', { requireClean: false }), /simulated second-write leases rename failure/i);
+        } finally {
+          failOnLeasesRename.mock.restore();
+        }
+        const rolledLock = JSON.parse(fs.readFileSync(r11Lock, 'utf8'));
+        assert.equal(rolledLock.inFlightExecs, undefined);
+        assert.equal(rolledLock.cleaning, undefined);
+        assert.equal(JSON.parse(fs.readFileSync(r14LeasesJson, 'utf8')).find((e) => e.token === 'tok-11')?.cleaning, undefined);
+        beginWorkCleanup(r11Work, 'tok-11', { requireClean: false });
+        releaseWorkLock(r11Work, 'tok-11');
+
+        // R14-#12: cleaningFailed and incomplete dead-holder cleaning block both acquireWorkLock & releaseWorkLock.
+        const r12FailWork = path.join(tmp, 'r14-c12-failed-work');
+        put(path.join(r12FailWork, 'unowned-keep.txt'), 'preserve');
+        acquireWorkLock(r12FailWork, 'tok-12-fail');
+        beginWorkCleanup(r12FailWork, 'tok-12-fail', { requireClean: true });
+        assert.throws(() => cleanWorkDirectory(r12FailWork, 'tok-12-fail'), /unowned non-empty work directory/i);
+        assert.equal(fs.readFileSync(path.join(r12FailWork, 'unowned-keep.txt'), 'utf8'), 'preserve');
+        assert.throws(() => releaseWorkLock(r12FailWork, 'tok-12-fail'), /directory cleanup failed/i);
+        const deadFailLock = JSON.parse(fs.readFileSync(`${r12FailWork}.lock`, 'utf8'));
+        deadFailLock.pid = 999999;
+        deadFailLock.ownerPid = 999999;
+        fs.writeFileSync(`${r12FailWork}.lock`, JSON.stringify(deadFailLock));
+        const failLeases = JSON.parse(fs.readFileSync(r14LeasesJson, 'utf8')).map((e) => e.token === 'tok-12-fail' ? { ...e, ownerPid: 999999 } : e);
+        fs.writeFileSync(r14LeasesJson, JSON.stringify(failLeases));
+        assert.throws(() => acquireWorkLock(r12FailWork, 'tok-12-other'), /previous directory cleanup failed/i);
+        assert.throws(() => releaseWorkLock(r12FailWork, 'tok-12-fail'), /directory cleanup failed/i);
+
+        const r12IncWork = path.join(tmp, 'r14-c12-incomplete-work');
+        fs.mkdirSync(r12IncWork, { recursive: true });
+        acquireWorkLock(r12IncWork, 'tok-12-inc');
+        beginWorkCleanup(r12IncWork, 'tok-12-inc', { requireClean: true });
+        assert.throws(() => releaseWorkLock(r12IncWork, 'tok-12-inc'), /cleanup did not complete/i);
+        const deadIncLock = JSON.parse(fs.readFileSync(`${r12IncWork}.lock`, 'utf8'));
+        deadIncLock.pid = 999999;
+        deadIncLock.ownerPid = 999999;
+        fs.writeFileSync(`${r12IncWork}.lock`, JSON.stringify(deadIncLock));
+        const incLeases = JSON.parse(fs.readFileSync(r14LeasesJson, 'utf8')).map((e) => e.token === 'tok-12-inc' ? { ...e, ownerPid: 999999 } : e);
+        fs.writeFileSync(r14LeasesJson, JSON.stringify(incLeases));
+        assert.throws(() => acquireWorkLock(r12IncWork, 'tok-12-inc-other'), /previous cleanup did not complete/i);
+        assert.throws(() => releaseWorkLock(r12IncWork, 'tok-12-inc'), /cleanup did not complete/i);
+      } finally {
+        if (prevR14LeaseDir === undefined) delete process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR;
+        else process.env.WHALEISLE_MOBILE_WORK_LEASE_DIR = prevR14LeaseDir;
+      }
     } finally {
       if (savedES === undefined) delete process.env.WHALEISLE_ELECTRON_SOURCE;
       else process.env.WHALEISLE_ELECTRON_SOURCE = savedES;
