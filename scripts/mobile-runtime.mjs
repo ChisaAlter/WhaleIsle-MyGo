@@ -5105,13 +5105,15 @@ function parseLinuxProcStat(rawStat) {
   const state = rest[0];
   const ppid = Number(rest[1]);
   const pgid = Number(rest[2]);
-  return { pid, state, ppid: Number.isInteger(ppid) ? ppid : 0, pgid: Number.isInteger(pgid) ? pgid : 0 };
+  const startTime = rest.length >= 20 && /^\d+$/.test(rest[19]) ? BigInt(rest[19]) : null;
+  return { pid, state, ppid: Number.isInteger(ppid) ? ppid : 0, pgid: Number.isInteger(pgid) ? pgid : 0, startTime };
 }
 
 export function readLinuxProcRecords({
   procRoot = '/proc',
   uid = typeof process.getuid === 'function' ? process.getuid() : -1,
   selfPid = process.pid,
+  selfStartTime = undefined,
   readdirSync = fs.readdirSync,
   statSync = fs.statSync,
   readFileSync = fs.readFileSync,
@@ -5121,6 +5123,17 @@ export function readLinuxProcRecords({
   const records = [];
   const isGoneErr = (err, pid) => Boolean(err && (err.code === 'ENOENT' || err.code === 'ESRCH')) || !isAlive(pid);
   const joinProc = (...parts) => (procRoot === '/proc' ? path.posix.join(procRoot, ...parts) : path.join(procRoot, ...parts));
+  let resolvedSelfStartTime = null;
+  if (typeof selfStartTime === 'bigint' || (typeof selfStartTime === 'number' && Number.isInteger(selfStartTime))) {
+    resolvedSelfStartTime = BigInt(selfStartTime);
+  } else if (Number.isInteger(selfPid) && selfPid > 0) {
+    try {
+      const selfStat = parseLinuxProcStat(readFileSync(joinProc(String(selfPid), 'stat'), 'utf8'));
+      if (selfStat && selfStat.pid === selfPid) {
+        resolvedSelfStartTime = selfStat.startTime ?? null;
+      }
+    } catch {}
+  }
   for (const e of entries) {
     const name = typeof e === 'string' ? e : e?.name;
     if (typeof name !== 'string' || !/^\d+$/.test(name)) continue;
@@ -5157,7 +5170,12 @@ export function readLinuxProcRecords({
       envEntries = rawEnv ? rawEnv.split('\0').filter((item) => item.length > 0 && item.includes('=')) : [];
     } catch (err) {
       if (isGoneErr(err, pid)) continue;
-      if (sameUid || (err?.code !== 'EACCES' && err?.code !== 'EPERM')) {
+      const startedBeforeSelf = (
+        resolvedSelfStartTime !== null &&
+        parsed.startTime !== null &&
+        parsed.startTime < resolvedSelfStartTime
+      );
+      if ((sameUid && !startedBeforeSelf) || (err?.code !== 'EACCES' && err?.code !== 'EPERM')) {
         throw new Error(`Failed to read /proc/${name}/environ for live pid ${pid}: ${err?.code || err?.message || err}`);
       }
     }

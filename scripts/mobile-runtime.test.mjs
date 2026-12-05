@@ -12,6 +12,11 @@ function sleepSyncMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+function canonTestPath(p) {
+  const resolved = resolveNonSymlinkCanonicalPath(String(p));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 function lockFileOrDirForDeleteFailure(targetFile, workTmpDir, containerRoot) {
   if (process.platform === 'win32') {
     const tag = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
@@ -63,7 +68,7 @@ function lockFileOrDirForDeleteFailure(targetFile, workTmpDir, containerRoot) {
     };
   }
   const rawParent = path.dirname(targetFile);
-  const subDir = path.resolve(rawParent) === path.resolve(containerRoot)
+  const subDir = canonTestPath(rawParent) === canonTestPath(containerRoot)
     ? path.join(containerRoot, 'vendor')
     : rawParent;
   fs.chmodSync(subDir, 0o500);
@@ -516,11 +521,11 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     const origReadFirst = fs.readFileSync.bind(fs);
     let firstPromoted = false;
     const spyRenameFirst = t.mock.method(fs, 'renameSync', (oldP, newP) => {
-      if (path.resolve(String(newP)) === path.resolve(stFirstFail.dest)) firstPromoted = true;
+      if (canonTestPath(newP) === canonTestPath(stFirstFail.dest)) firstPromoted = true;
       return origRenameFirst(oldP, newP);
     });
     const failFirstVerify = t.mock.method(fs, 'readFileSync', (filePath, ...rest) => {
-      if (firstPromoted && path.resolve(String(filePath)) === path.resolve(path.join(stFirstFail.dest, 'staging-manifest.json'))) {
+      if (firstPromoted && canonTestPath(filePath) === canonTestPath(path.join(stFirstFail.dest, 'staging-manifest.json'))) {
         throw new Error('simulated first-publish verify failure');
       }
       return origReadFirst(filePath, ...rest);
@@ -554,8 +559,8 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     let capturedWorkFd = -1;
     const spyWorkOpen = t.mock.method(fs, 'openSync', (p, flags, ...rest) => {
       const fd = origOpenLock(p, flags, ...rest);
-      const resolved = path.resolve(String(p));
-      const workLockBase = path.resolve(`${stGood.work}.lock`);
+      const resolved = canonTestPath(p);
+      const workLockBase = canonTestPath(`${stGood.work}.lock`);
       if (flags === 'wx' && (resolved === workLockBase || resolved.startsWith(`${workLockBase}.tmp.`))) {
         capturedWorkFd = fd;
       }
@@ -620,11 +625,11 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     const origReadUpg = fs.readFileSync.bind(fs);
     let upgradePromoted = false;
     const spyRenameUpg = t.mock.method(fs, 'renameSync', (oldP, newP) => {
-      if (path.resolve(String(newP)) === path.resolve(stGood.dest)) upgradePromoted = true;
+      if (canonTestPath(newP) === canonTestPath(stGood.dest)) upgradePromoted = true;
       return origRenameUpg(oldP, newP);
     });
     const failUpgradeVerify = t.mock.method(fs, 'readFileSync', (filePath, ...rest) => {
-      if (upgradePromoted && path.resolve(String(filePath)) === path.resolve(path.join(stGood.dest, 'staging-manifest.json'))) {
+      if (upgradePromoted && canonTestPath(filePath) === canonTestPath(path.join(stGood.dest, 'staging-manifest.json'))) {
         throw new Error('simulated upgrade verify failure');
       }
       return origReadUpg(filePath, ...rest);
@@ -651,7 +656,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       if (path.basename(String(newP)).startsWith(prevPrefix)) {
         rejectedBackupPath = String(newP);
       }
-      if (path.resolve(String(newP)) === path.resolve(stGood.dest)) {
+      if (canonTestPath(newP) === canonTestPath(stGood.dest)) {
         v2Promoted = true;
       }
       return origRenameBackup(oldP, newP);
@@ -660,7 +665,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
       if (
         v2Promoted &&
         !releaseBackupLock &&
-        path.resolve(String(filePath)) === path.resolve(path.join(stGood.dest, 'staging-manifest.json'))
+        canonTestPath(filePath) === canonTestPath(path.join(stGood.dest, 'staging-manifest.json'))
       ) {
         const prevDir = rejectedBackupPath || (() => {
           const parentDir = path.dirname(stGood.dest);
@@ -900,14 +905,14 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     let releaseRbLock = null;
     const spyRenameRb = t.mock.method(fs, 'renameSync', (oldP, newP) => {
       if (path.basename(String(newP)).startsWith(`${path.basename(stRb.dest)}.prev.`)) retainedBackup = String(newP);
-      if (path.resolve(String(newP)) === path.resolve(stRb.dest)) rbPromoted = true;
-      if (process.platform !== 'win32' && rbPromoted && path.resolve(String(oldP)) === path.resolve(stRb.dest)) {
+      if (canonTestPath(newP) === canonTestPath(stRb.dest)) rbPromoted = true;
+      if (process.platform !== 'win32' && rbPromoted && canonTestPath(oldP) === canonTestPath(stRb.dest)) {
         throw new Error('EACCES quarantine locked');
       }
       return origRenameRb(oldP, newP);
     });
     const failRbVerify = t.mock.method(fs, 'readFileSync', (filePath, ...rest) => {
-      if (rbPromoted && path.resolve(String(filePath)) === path.resolve(path.join(stRb.dest, 'staging-manifest.json'))) {
+      if (rbPromoted && canonTestPath(filePath) === canonTestPath(path.join(stRb.dest, 'staging-manifest.json'))) {
         if (!releaseRbLock) {
           releaseRbLock = lockFileOrDirForDeleteFailure(path.join(stRb.dest, shellFiles[0]), tmp, stRb.dest);
         }
@@ -1441,7 +1446,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         return origLink(src, dst);
       });
       const spyNoWx = t.mock.method(fs, 'openSync', (p, flags, ...rest) => {
-        if (flags === 'wx' && path.resolve(String(p)) === path.resolve(`${fallbackWork}.lock`)) {
+        if (flags === 'wx' && canonTestPath(p) === canonTestPath(`${fallbackWork}.lock`)) {
           openedFinalWx = true;
         }
         return origOpenSyncFallback(p, flags, ...rest);
@@ -1477,7 +1482,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         return origLink(src, dst);
       });
       const mockRenameFail2 = t.mock.method(fs, 'renameSync', (src, dst) => {
-        if (failOnceRename && path.resolve(String(dst)) === path.resolve(`${wxPartialWork}.lock`)) {
+        if (failOnceRename && canonTestPath(dst) === canonTestPath(`${wxPartialWork}.lock`)) {
           failOnceRename = false;
           throw new Error('simulated atomic rename error');
         }
@@ -2351,7 +2356,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         const spyStatM2 = t.mock.method(fs, 'statSync', (targetP, ...rest) => {
           const opts = rest[0];
           const isModelStatInsideLease = !opts || !opts.bigint;
-          if (isModelStatInsideLease && path.resolve(String(targetP)) === path.resolve(m2MissingModel)) {
+          if (isModelStatInsideLease && canonTestPath(targetP) === canonTestPath(m2MissingModel)) {
             m2StatHits++;
             if (!m2HookObserved) {
               m2HookObserved = true;
@@ -2718,6 +2723,43 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
           }),
           /same-UID|Failed to read/i
         );
+        const mkStat22 = (pid, startTime) => `${pid} (daemon) S 1 ${pid} ${pid} 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 ${startTime} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0`;
+        const preSelfSameUidProc = readLinuxProcRecords({
+          procRoot: '/proc',
+          uid: 1000,
+          selfPid: 9999,
+          readdirSync: () => [{ name: '1355' }, { name: '9999' }],
+          statSync: () => ({ uid: 1000 }),
+          readFileSync: (p) => {
+            if (String(p).endsWith('/1355/stat')) return mkStat22(1355, 300);
+            if (String(p).endsWith('/9999/stat')) return mkStat22(9999, 12000);
+            const err = new Error('permission denied');
+            err.code = 'EACCES';
+            throw err;
+          },
+          isAlive: () => true,
+        });
+        assert.equal(preSelfSameUidProc.length, 1);
+        assert.equal(preSelfSameUidProc[0].pid, 1355);
+        assert.deepEqual(preSelfSameUidProc[0].envEntries, []);
+        assert.throws(
+          () => readLinuxProcRecords({
+            procRoot: '/proc',
+            uid: 1000,
+            selfPid: 9999,
+            readdirSync: () => [{ name: '12050' }, { name: '9999' }],
+            statSync: () => ({ uid: 1000 }),
+            readFileSync: (p) => {
+              if (String(p).endsWith('/12050/stat')) return mkStat22(12050, 12050);
+              if (String(p).endsWith('/9999/stat')) return mkStat22(9999, 12000);
+              const err = new Error('permission denied');
+              err.code = 'EACCES';
+              throw err;
+            },
+            isAlive: () => true,
+          }),
+          /Failed to read/i
+        );
         const diffUidProc = readLinuxProcRecords({
           procRoot: '/proc',
           uid: 1000,
@@ -2872,7 +2914,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         acquireWorkLock(r11Work, 'tok-11');
         const origRename = fs.renameSync.bind(fs);
         const failOnLockRename = t.mock.method(fs, 'renameSync', (from, to) => {
-          if (path.resolve(to) === path.resolve(r11Lock)) {
+          if (canonTestPath(to) === canonTestPath(r11Lock)) {
             throw new Error('simulated first-write lock rename failure');
           }
           return origRename(from, to);
@@ -2894,7 +2936,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         assert.equal(JSON.parse(fs.readFileSync(r14LeasesJson, 'utf8')).find((e) => e.token === 'tok-11')?.inFlightExecs, undefined);
 
         const failOnLeasesRename = t.mock.method(fs, 'renameSync', (from, to) => {
-          if (path.resolve(to) === path.resolve(r14LeasesJson)) {
+          if (canonTestPath(to) === canonTestPath(r14LeasesJson)) {
             throw new Error('simulated second-write leases rename failure');
           }
           return origRename(from, to);
@@ -2937,7 +2979,7 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         const staleTriggerWork = path.join(tmp, 'r15-stale-trigger-work');
         let failStaleLeasesOnce = true;
         const mockStaleLeasesFail = t.mock.method(fs, 'renameSync', (from, to) => {
-          if (failStaleLeasesOnce && path.resolve(to) === path.resolve(r14LeasesJson)) {
+          if (failStaleLeasesOnce && canonTestPath(to) === canonTestPath(r14LeasesJson)) {
             failStaleLeasesOnce = false;
             throw new Error('simulated stale cleanup leases rename failure');
           }
@@ -2955,10 +2997,10 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
         // Double-failure (second-stage leases rename fails + rollback lock rename fails): surface combined error, keep pending-commit.json, and auto-recover on next registry lock entry.
         let r11RenameCount = 0;
         const failDouble = t.mock.method(fs, 'renameSync', (from, to) => {
-          if (path.resolve(to) === path.resolve(r14LeasesJson)) {
+          if (canonTestPath(to) === canonTestPath(r14LeasesJson)) {
             throw new Error('simulated second-stage failure');
           }
-          if (path.resolve(to) === path.resolve(r11Lock)) {
+          if (canonTestPath(to) === canonTestPath(r11Lock)) {
             r11RenameCount += 1;
             if (r11RenameCount >= 2) {
               throw new Error('simulated rollback lock failure');

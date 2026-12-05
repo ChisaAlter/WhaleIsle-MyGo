@@ -587,6 +587,27 @@ func TestEasingAndLoop(t *testing.T) {
 	}
 }
 
+func TestLoopResetsWhenClockStepsBack(t *testing.T) {
+	var values []float32
+	tt := coreNewTester(func(c *context) {
+		e := coreBox(c)
+		values = append(values, e.Loop("pulse", 1500*time.Millisecond, Bounce(EaseInOut)))
+	}, 50, 50)
+	values = nil
+	base := time.Unix(0, 0)
+	tt.SetTime(base)
+	if len(values) == 0 {
+		t.Fatal("SetTime did not evaluate view")
+	}
+	if v1 := values[len(values)-1]; v1 != 0 {
+		t.Fatalf("after clock step-back got %v, want 0", v1)
+	}
+	tt.SetTime(base.Add(700 * time.Millisecond))
+	if v2 := values[len(values)-1]; !(v2 > 0.5 && v2 <= 1) {
+		t.Fatalf("after +700ms got %v, want in (0.5, 1]", v2)
+	}
+}
+
 func TestIconRotates(t *testing.T) {
 	bar := MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="0" y="10" width="24" height="4"/></svg>`))
 	draw := func(deg float32) *image.RGBA {

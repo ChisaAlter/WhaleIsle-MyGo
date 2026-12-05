@@ -98,7 +98,7 @@ func (e *node) Loop(key any, period time.Duration, ease Easing) float32 {
 	}
 	a := st.anims[key]
 	now := e.c.now
-	if a == nil {
+	if a == nil || now.Before(a.start) {
 		a = &anim{start: now}
 		st.anims[key] = a
 	}
