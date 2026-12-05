@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import {stage, verify, prepare, bundle, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, beginWorkCleanup, registerWorkChildren, execWorkTransaction, withOSHandleLock, removeOwnedDirMarkerLast, removeOwnedWorkDir, cleanWorkDirectory, matchPosixWorkProcesses, parseMacKernProcArgs2, parseWinDeleterResponseLine, reapWinDeleterProcessTree, readLinuxProcRecords, applyDarwinProcArgs2Results, parsePosixPsOutput, required, shellFiles} from './mobile-runtime.mjs';
+import {stage, verify, prepare, bundle, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, beginWorkCleanup, registerWorkChildren, execWorkTransaction, withOSHandleLock, removeOwnedDirMarkerLast, removeOwnedWorkDir, cleanWorkDirectory, matchPosixWorkProcesses, parseMacKernProcArgs2, parseWinDeleterResponseLine, reapWinDeleterProcessTree, readLinuxProcRecords, applyDarwinProcArgs2Results, parsePosixPsOutput, resolveNonSymlinkCanonicalPath, required, shellFiles} from './mobile-runtime.mjs';
 
 function sleepSyncMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -300,6 +300,7 @@ cliTest('prepare CLI honors --protect flags without shifting when --model is omi
 
 cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock, and rollback', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mygo-msafe-'));
+  const realNative = (p) => (typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(p) : fs.realpathSync(p));
   const put = (p, value = 'fixture') => {
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, value, 'utf8');
@@ -729,9 +730,9 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     stage(stInternal.work, stInternal.harness, stInternal.node, stInternal.dest);
     verify(stInternal.dest);
     const stagedLink = path.join(stInternal.dest, 'vendor', 'chisacode-remote', 'node_modules', '@chisacode', 'shared-util');
-    const destReal = fs.realpathSync(stInternal.dest);
-    const workReal = fs.realpathSync(stInternal.work);
-    const stagedTargetReal = fs.realpathSync(stagedLink);
+    const destReal = realNative(stInternal.dest);
+    const workReal = realNative(stInternal.work);
+    const stagedTargetReal = realNative(stagedLink);
     assert.equal(
       stagedTargetReal.startsWith(destReal + path.sep),
       true,
@@ -745,9 +746,9 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
 
     const stagedComposed = path.join(stInternal.dest, 'vendor', 'deepseek-harness', 'node_modules', '@deepseek-ai', 'dsh-sandbox-local');
     assert.equal(fs.lstatSync(stagedComposed).isSymbolicLink(), true);
-    assert.equal(fs.realpathSync(stagedComposed).startsWith(destReal + path.sep), true);
+    assert.equal(realNative(stagedComposed).startsWith(destReal + path.sep), true);
     const stagedPreLinked = path.join(stInternal.dest, 'vendor', 'deepseek-harness', 'node_modules', '@deepseek-ai', 'dsh-llm-deepseek');
-    assert.equal(fs.realpathSync(stagedPreLinked).startsWith(destReal + path.sep), true);
+    assert.equal(realNative(stagedPreLinked).startsWith(destReal + path.sep), true);
 
     // (h) composeHarnessScope allows valid internal package links (junction / relative dir) and rejects escaping links directly.
     const chStage = makeStageFixture(path.join(tmp, 'compose-scope-direct'));
@@ -954,8 +955,8 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
     stage(stChain.work, stChain.harness, stChain.node, stChain.dest);
     verify(stChain.dest);
     const stagedChainA = path.join(stChain.dest, 'vendor/chisacode-remote/node_modules/@chisacode/chain-a');
-    const chainDestReal = fs.realpathSync(stChain.dest);
-    assert.equal(fs.realpathSync(stagedChainA).startsWith(chainDestReal + path.sep), true);
+    const chainDestReal = realNative(stChain.dest);
+    assert.equal(realNative(stagedChainA).startsWith(chainDestReal + path.sep), true);
     assert.equal(fs.readFileSync(path.join(stagedChainA, 'index.js'), 'utf8'), 'export const chained = 1;\n');
 
     // (m) Dest ownership check rejects tampered format-2 node binary and mismatched format-3 nodeSHA256, and stage() protects reference/electron.
@@ -2512,30 +2513,68 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
             resolve();
           });
         });
-        const recoverDir = path.join(tmp, 'r15-poisoned-blocked');
         if (process.platform === 'win32') {
+          const recoverDir = path.join(tmp, 'r15-poisoned-blocked');
           assert.equal(removeOwnedWorkDir(recoverDir, { allowEmpty: true }), true);
           assert.equal(fs.existsSync(recoverDir), false);
 
-          // R15-CI-Win: handle cleanup MUST resolve parent via realpathSync.native (expanding DOS 8.3 short paths like RUNNER~1) to match GetFinalPathNameByHandleW.
-          const shortParentLong = path.join(tmp, 'win8dot3-long-parent-directory');
-          const shortWork = path.join(shortParentLong, 'owned-work-8dot3');
-          put(path.join(shortWork, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
-          const origRealpath = fs.realpathSync;
-          const origRealpathNative = fs.realpathSync.native;
-          const fakeShortFn = (p, ...rest) => {
-            if (String(p).includes('win8dot3-long-parent-directory')) {
-              return String(p).replace('win8dot3-long-parent-directory', 'WIN8DO~1');
-            }
-            return origRealpath(p, ...rest);
+          // R15-CI-Win: real DOS 8.3 short paths (e.g. RUNNER~1) must expand non-symlink prefixes consistently across parentReal, absDir, and assertNoSymlinkEscapeInAncestors, while never dereferencing symlinks/junctions.
+          const getWinShortPath = (targetPath) => {
+            const res = spawnSync(
+              'cmd.exe',
+              ['/d', '/c', 'for %I in ("%WHALEISLE_SHORT_TARGET%") do @echo %~sI'],
+              { windowsVerbatimArguments: true, env: { ...process.env, WHALEISLE_SHORT_TARGET: targetPath }, encoding: 'utf8' }
+            );
+            assert.equal(res.status, 0, res.stderr || res.error?.message);
+            return String(res.stdout || '').trim();
           };
-          fakeShortFn.native = origRealpathNative;
-          const mockRealpath = t.mock.method(fs, 'realpathSync', fakeShortFn);
+          const shortParentLong = path.join(tmp, 'win8dot3-long-parent-directory');
+          const shortWorkAncestor = path.join(shortParentLong, 'owned-work-8dot3-ancestor');
+          const shortWorkLeaf = path.join(shortParentLong, 'owned-work-8dot3-leaf-longname');
+          put(path.join(shortWorkAncestor, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
+          put(path.join(shortWorkLeaf, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
           try {
-            assert.equal(removeOwnedWorkDir(shortWork, { allowEmpty: true }), true);
-            assert.equal(fs.existsSync(shortWork), false);
+            const realShortParent = getWinShortPath(shortParentLong);
+            if (realShortParent && realShortParent.toLowerCase() !== shortParentLong.toLowerCase()) {
+              const ancestorInput = path.join(realShortParent, 'owned-work-8dot3-ancestor');
+              assert.equal(removeOwnedWorkDir(ancestorInput, { allowEmpty: true }), true);
+              assert.equal(fs.existsSync(shortWorkAncestor), false);
+
+              const realShortLeaf = getWinShortPath(shortWorkLeaf);
+              assert.ok(realShortLeaf && realShortLeaf.toLowerCase() !== shortWorkLeaf.toLowerCase(), `expected 8.3 short leaf for ${shortWorkLeaf}, got ${realShortLeaf}`);
+              assert.equal(removeOwnedWorkDir(realShortLeaf, { allowEmpty: true }), true);
+              assert.equal(fs.existsSync(shortWorkLeaf), false);
+
+              const victimTargetRoot = path.join(tmp, 'win8dot3-victim-target');
+              const victimOwned = path.join(victimTargetRoot, 'owned-victim');
+              put(path.join(victimOwned, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
+              put(path.join(victimOwned, 'keep.txt'), 'preserve-victim');
+              const juncParent = path.join(shortParentLong, 'junc-parent');
+              fs.symlinkSync(victimTargetRoot, juncParent, 'junction');
+              try {
+                const juncViaShort = path.join(realShortParent, 'junc-parent', 'owned-victim');
+                const canonBeforeJunc = resolveNonSymlinkCanonicalPath(juncViaShort);
+                const parentCanonical = realNative(shortParentLong);
+                assert.equal(
+                  canonBeforeJunc.toLowerCase().startsWith(path.join(parentCanonical, 'junc-parent').toLowerCase()),
+                  true,
+                  `expected non-symlink prefix expanded without dereferencing junction: ${canonBeforeJunc}`
+                );
+                assert.equal(canonBeforeJunc.toLowerCase().includes('win8dot3-victim-target'), false);
+                assert.throws(
+                  () => removeOwnedWorkDir(juncViaShort, { allowEmpty: true }),
+                  /symbolic-link|escapes root boundary|diverges from parent/i
+                );
+                assert.equal(fs.readFileSync(path.join(victimOwned, 'keep.txt'), 'utf8'), 'preserve-victim');
+              } finally {
+                fs.rmdirSync(juncParent);
+                fs.rmSync(victimTargetRoot, { recursive: true, force: true });
+              }
+            } else if (fs.existsSync('C:\\PROGRA~1')) {
+              assert.equal(resolveNonSymlinkCanonicalPath('C:\\PROGRA~1').toLowerCase(), fs.realpathSync.native('C:\\PROGRA~1').toLowerCase());
+            }
           } finally {
-            mockRealpath.mock.restore();
+            fs.rmSync(shortParentLong, { recursive: true, force: true });
           }
         }
       } finally {

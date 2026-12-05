@@ -105,6 +105,34 @@ function realpathNative(resolvedPath) {
   const realFn = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
   return stripWinExtendedPrefix(realFn(resolvedPath));
 }
+export function resolveNonSymlinkCanonicalPath(targetPath) {
+  const abs = stripWinExtendedPrefix(path.resolve(targetPath));
+  if (process.platform !== 'win32') return abs;
+  const fsRoot = stripWinExtendedPrefix(path.parse(abs).root);
+  const rel = path.relative(fsRoot, abs);
+  if (!rel) return fsRoot;
+  const segs = rel.split(path.sep).filter((s) => s && s !== '.');
+  let cur = fsRoot;
+  let lastCleanPrefix = fsRoot;
+  let cleanCount = 0;
+  for (let i = 0; i < segs.length; i += 1) {
+    const next = path.join(cur, segs[i]);
+    let st;
+    try {
+      st = fs.lstatSync(next, { throwIfNoEntry: false });
+    } catch {
+      break;
+    }
+    if (!st || st.isSymbolicLink()) break;
+    cur = next;
+    lastCleanPrefix = next;
+    cleanCount = i + 1;
+  }
+  if (cleanCount === 0) return abs;
+  const realPrefix = realpathNative(lastCleanPrefix);
+  const tail = segs.slice(cleanCount);
+  return tail.length ? path.join(realPrefix, ...tail) : realPrefix;
+}
 function realOrAncestor(resolvedAbs) {
   const tail = [];
   let cur = resolvedAbs;
@@ -158,8 +186,8 @@ function assertFiles(root, files) {
   }
 }
 function assertNoSymlinkEscapeInAncestors(rootReal, targetPath) {
-  const bound = stripWinExtendedPrefix(path.resolve(rootReal));
-  const target = stripWinExtendedPrefix(path.resolve(targetPath));
+  const bound = resolveNonSymlinkCanonicalPath(rootReal);
+  const target = resolveNonSymlinkCanonicalPath(targetPath);
   if (!sameOrInsidePath(bound, target)) {
     throw new Error(`Target escapes root boundary (${bound}): ${targetPath}`);
   }
@@ -1753,13 +1781,13 @@ function assertOwnedOrFreshDestDir(destPath) {
 }
 function validateSourceSymlinks(from, to, workRoot, filter, sourceBoundRoot = from) {
   const srcBoundReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(sourceBoundRoot)));
-  const srcRoot = stripWinExtendedPrefix(path.resolve(from));
+  const srcRoot = resolveNonSymlinkCanonicalPath(from);
   assertNoSymlinkEscapeInAncestors(srcBoundReal, srcRoot);
   const realSrcRoot = realOrAncestor(srcRoot);
   if (!sameOrInsidePath(srcBoundReal, realSrcRoot)) {
     throw new Error(`Resolved source subtree escapes verified source root (${srcBoundReal}): ${from}`);
   }
-  const dstRoot = stripWinExtendedPrefix(path.resolve(to));
+  const dstRoot = resolveNonSymlinkCanonicalPath(to);
   const workReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(workRoot)));
   assertNoSymlinkEscapeInAncestors(workReal, dstRoot);
   const walk = (srcCur, dstCur) => {
@@ -1768,7 +1796,7 @@ function validateSourceSymlinks(from, to, workRoot, filter, sourceBoundRoot = fr
     if (st.isSymbolicLink()) {
       const link = fs.readlinkSync(srcCur);
       const lexicalTarget = path.isAbsolute(link)
-        ? stripWinExtendedPrefix(path.resolve(link))
+        ? resolveNonSymlinkCanonicalPath(link)
         : stripWinExtendedPrefix(path.resolve(path.dirname(srcCur), link));
       if (!sameOrInsidePath(srcRoot, lexicalTarget) && !(path.isAbsolute(link) && sameOrInsidePath(realSrcRoot, lexicalTarget))) {
         throw new Error(`Source dependency link escapes target subtree (${from}): ${srcCur} -> ${link}`);
@@ -1789,9 +1817,9 @@ function validateSourceSymlinks(from, to, workRoot, filter, sourceBoundRoot = fr
   walk(srcRoot, dstRoot);
 }
 function copy(from, to, filter, workRoot = to, sourceBoundRoot = from) {
-  const fromAbs = stripWinExtendedPrefix(path.resolve(from));
+  const fromAbs = resolveNonSymlinkCanonicalPath(from);
   const fromReal = realOrAncestor(fromAbs);
-  const toAbs = stripWinExtendedPrefix(path.resolve(to));
+  const toAbs = resolveNonSymlinkCanonicalPath(to);
   const rootAbs = realOrAncestor(stripWinExtendedPrefix(path.resolve(workRoot)));
   assertNoSymlinkEscapeInAncestors(rootAbs, toAbs);
   validateSourceSymlinks(fromAbs, toAbs, rootAbs, filter, sourceBoundRoot);
@@ -1813,7 +1841,7 @@ function copy(from, to, filter, workRoot = to, sourceBoundRoot = from) {
       } catch {}
       fs.mkdirSync(path.dirname(dstCur), {recursive: true});
       if (path.isAbsolute(link)) {
-        const linkAbs = stripWinExtendedPrefix(path.resolve(link));
+        const linkAbs = resolveNonSymlinkCanonicalPath(link);
         let relative = path.relative(fromAbs, linkAbs);
         if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) {
           const relFromReal = path.relative(fromReal, linkAbs);
@@ -1957,8 +1985,8 @@ export function composeHarnessScope(root, stageBoundRoot = root) {
   assertNoSymlinkEscapeInAncestors(boundReal, rootReal);
   const names=required.filter(f=>f.startsWith('vendor/deepseek-harness/node_modules/@deepseek-ai/')).map(f=>f.split('/')[4]);
   const packages=new Map();
-  for(const category of fs.readdirSync(path.join(root,'packages'))) {
-    const dir=path.join(root,'packages',category);
+  for(const category of fs.readdirSync(path.join(rootReal,'packages'))) {
+    const dir=path.join(rootReal,'packages',category);
     if(fs.lstatSync(dir).isSymbolicLink() || !fs.statSync(dir).isDirectory()) continue;
     for(const name of fs.readdirSync(dir)) {
       const packageDir=path.join(dir,name), manifest=path.join(packageDir,'package.json');
@@ -1966,7 +1994,7 @@ export function composeHarnessScope(root, stageBoundRoot = root) {
     }
   }
   for(const name of names) {
-    const link=path.join(root,'node_modules/@deepseek-ai',name);
+    const link=path.join(rootReal,'node_modules/@deepseek-ai',name);
     assertNoSymlinkEscapeInAncestors(boundReal, path.dirname(link));
     const entryPath = path.join(link, 'lib', 'index.js');
     if(fs.existsSync(entryPath)) {
@@ -3276,7 +3304,7 @@ function isDeadStageMarkerTmpName(name) {
 }
 
 function resolveHandleDeleteDirParts(dirPath) {
-  const absDir = stripWinExtendedPrefix(path.resolve(dirPath));
+  const absDir = resolveNonSymlinkCanonicalPath(dirPath);
   const st = fs.lstatSync(absDir, {throwIfNoEntry: false});
   if (!st) return { missing: true, absDir };
   if (st.isSymbolicLink() || !st.isDirectory()) {
@@ -4597,13 +4625,14 @@ async function runExecGate(args) {
   const commandArgs = args.slice(sep + 2);
   const b = Buffer.alloc(1);
   let released = false;
-  while (true) {
+  let drainedBytes = 0;
+  while (drainedBytes < 64) {
     try {
       const n = fs.readSync(3, b, 0, 1, null);
       if (n === 0) break;
+      drainedBytes += n;
       if (b[0] === 0x47) {
         released = true;
-        break;
       }
     } catch (err) {
       if (err && (err.code === 'EAGAIN' || err.code === 'EINTR')) continue;
@@ -5330,6 +5359,10 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
     );
     spawnedGate = true;
     gateChild = child;
+    const gateStream = child.stdio && child.stdio[3];
+    if (gateStream && typeof gateStream.on === 'function') {
+      gateStream.on('error', () => {});
+    }
     const exitPromise = new Promise((resolve, reject) => {
       let settled = false;
       const forwardSignal = (sig) => {
@@ -5407,10 +5440,9 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
       }
     }
 
-    const gateStream = child.stdio && child.stdio[3];
     if (gateStream && typeof gateStream.end === 'function') {
       try {
-        gateStream.end('G\n');
+        gateStream.end('G');
       } catch {}
     }
     const exitCode = await exitPromise;
