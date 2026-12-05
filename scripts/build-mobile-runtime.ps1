@@ -168,7 +168,11 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
                 $keepLockForActiveProcess = $true
                 Write-Warning "Work directory lease did not confirm process tree drain or cleanup transition; retaining directory and lock: $Work"
             } elseif ($ownsWork) {
-                & node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix
+                & $Node (Join-Path $PSScriptRoot 'build-storage.mjs') owned-dir $Work $tempParent $workPrefix
+                if (($LASTEXITCODE -ne 0) -or (Test-Path -LiteralPath $Work)) {
+                    $keepLockForActiveProcess = $true
+                    Write-Warning "Failed to clean owned mobile build directory cleanly (exit=$LASTEXITCODE); retaining lock: $Work"
+                }
             }
         }
     } finally {

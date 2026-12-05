@@ -19,6 +19,10 @@ func sharedProfileWriteSupport() error { return nil }
 
 func acquirePrivateProfileWrite(dir string) (func(), error) { return acquireProfileWrite(dir) }
 
+func acquirePrivateProfileWriteInRoot(dir string, root *os.Root) (func(), error) {
+	return acquireProfileWriteInRoot(dir, root)
+}
+
 var heldDesktopProfiles = struct {
 	sync.Mutex
 	paths map[string]*desktopProfileLease
@@ -288,4 +292,30 @@ func acquireProfileWrite(dir string) (func(), error) {
 	}
 	heldDesktopProfiles.Unlock()
 	return ClaimDesktopProfileWriter(dir)
+}
+
+func acquireProfileWriteInRoot(dir string, root *os.Root) (func(), error) {
+	if root == nil {
+		return acquireProfileWrite(dir)
+	}
+	tSt, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	dlSt, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if dlSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !dlSt.IsDir() || !os.SameFile(tSt, dlSt) {
+		return nil, fmt.Errorf("isolated credentials directory %q diverged from bound root", dir)
+	}
+	key := profileKey(dir)
+	heldDesktopProfiles.Lock()
+	if lease := heldDesktopProfiles.paths[key]; lease != nil {
+		lease.refs++
+		heldDesktopProfiles.Unlock()
+		return profileReleaser(key, lease), nil
+	}
+	heldDesktopProfiles.Unlock()
+	return ClaimDesktopProfileWriterInRoot(root, dir, "")
 }

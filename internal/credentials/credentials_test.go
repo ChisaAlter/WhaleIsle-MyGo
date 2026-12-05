@@ -9,8 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/paths"
 )
 
 func sampleCreds() Credentials {
@@ -433,5 +436,271 @@ func TestSaveIfAbsentNeverReplacesAnExistingFile(t *testing.T) {
 	}
 	if loaded.APIKey == "sk-replacement-marker" {
 		t.Fatal("replacement credentials reached the store")
+	}
+}
+
+func TestCredentialsInRootLockWriteAndLocalStatePreserveHardLinks(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "profile")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		old := credentialOS
+		t.Cleanup(func() { credentialOS = old })
+		key := bytes.Repeat([]byte{0x42}, 32)
+		credentialOS = credentialProvider{
+			version:   EnvelopeVersion,
+			backend:   "fixture",
+			supported: true,
+			key:       func(string, bool) ([]byte, error) { return bytes.Clone(key), nil },
+			keyInRoot: func(string, *os.Root, bool) ([]byte, error) { return bytes.Clone(key), nil },
+		}
+	}
+
+	credSentinel := filepath.Join(base, "cred-sentinel.json")
+	if err := os.WriteFile(credSentinel, []byte(`{"sentinel":"cred"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockSentinel := filepath.Join(base, "lock-sentinel.json")
+	if err := os.WriteFile(lockSentinel, []byte(`{"pid":99999999,"token":"stale","createdAt":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(credSentinel, filepath.Join(dir, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(lockSentinel, filepath.Join(dir, lockFileName)); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	// Loading against hard-linked credentials.json and stale .credentials.lock works without altering sentinels.
+	if _, err := LoadInRoot(dir, root); err != nil {
+		if strings.Contains(err.Error(), "DPAPI") {
+			t.Skipf("DPAPI unavailable: %v", err)
+		}
+		t.Fatalf("LoadInRoot: %v", err)
+	}
+	want := sampleCreds()
+	if runtime.GOOS == "windows" {
+		if err := SaveSharedProfileInRoot(dir, root, want); err != nil {
+			if strings.Contains(err.Error(), "DPAPI") {
+				t.Skipf("DPAPI unavailable: %v", err)
+			}
+			t.Fatalf("SaveSharedProfileInRoot: %v", err)
+		}
+		if _, err := root.Lstat(LocalStateName); err != nil {
+			t.Fatalf("Local State not written through root: %v", err)
+		}
+	} else {
+		if err := SaveInRoot(dir, root, want); err != nil {
+			t.Fatalf("SaveInRoot: %v", err)
+		}
+	}
+
+	got, err := LoadInRoot(dir, root)
+	if err != nil {
+		t.Fatalf("LoadInRoot after save: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if raw, err := os.ReadFile(credSentinel); err != nil || string(raw) != `{"sentinel":"cred"}` {
+		t.Fatalf("external credentials hard-link sentinel mutated: %q err=%v", string(raw), err)
+	}
+	if raw, err := os.ReadFile(lockSentinel); err != nil || string(raw) != `{"pid":99999999,"token":"stale","createdAt":1}` {
+		t.Fatalf("external lock hard-link sentinel mutated: %q err=%v", string(raw), err)
+	}
+
+	var store *Store
+	if runtime.GOOS == "windows" {
+		store, err = OpenSharedProfileInRoot(dir, root)
+	} else {
+		store, err = OpenInRoot(dir, root)
+	}
+	if err != nil {
+		t.Fatalf("Open*InRoot: %v", err)
+	}
+	edited, err := store.CommitFields(Fields{APIKey: "sk-updated-root", BaseURL: want.BaseURL, GithubToken: want.GithubToken})
+	if err != nil {
+		t.Fatalf("CommitFields in root: %v", err)
+	}
+	if edited.APIKey != "sk-updated-root" {
+		t.Fatalf("unexpected updated key: %q", edited.APIKey)
+	}
+	if st := InspectStorageInRoot(dir, root); st.Mode != "encrypted" {
+		t.Fatalf("InspectStorageInRoot mode = %q, want encrypted", st.Mode)
+	}
+
+	// Symlink credentials.json inside a bound root must be rejected without mutating link target.
+	symDir := filepath.Join(base, "sym-profile")
+	if err := os.MkdirAll(symDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	extCred := filepath.Join(base, "outside-cred.json")
+	if err := os.WriteFile(extCred, []byte(`{"apiKey":"keep"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if symErr := os.Symlink(extCred, filepath.Join(symDir, FileName)); symErr == nil {
+		symRoot, err := os.OpenRoot(symDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer symRoot.Close()
+		if _, loadErr := LoadInRoot(symDir, symRoot); loadErr == nil {
+			t.Fatal("LoadInRoot accepted symlink credentials.json")
+		}
+		if raw, err := os.ReadFile(extCred); err != nil || string(raw) != `{"apiKey":"keep"}` {
+			t.Fatalf("symlink target mutated: %q err=%v", string(raw), err)
+		}
+	}
+}
+
+func TestIsolatedDesktopModeAutoBindsAndFailsClosedWithoutRoot(t *testing.T) {
+	base := t.TempDir()
+	isoDir := filepath.Join(base, "iso-profile")
+	otherDir := filepath.Join(base, "unrelated-profile")
+	if err := os.MkdirAll(isoDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(otherDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		old := credentialOS
+		t.Cleanup(func() { credentialOS = old })
+		key := bytes.Repeat([]byte{0x33}, 32)
+		credentialOS = credentialProvider{
+			version:   EnvelopeVersion,
+			backend:   "fixture",
+			supported: true,
+			key:       func(string, bool) ([]byte, error) { return bytes.Clone(key), nil },
+			keyInRoot: func(string, *os.Root, bool) ([]byte, error) { return bytes.Clone(key), nil },
+		}
+	}
+
+	paths.ClearBoundIsolatedUserData()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	t.Setenv(paths.EnvUserData, isoDir)
+
+	want := sampleCreds()
+	var nsOut map[string]string
+	checkUnboundErr := func(name string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "bound user data handle unavailable") {
+			t.Fatalf("%s: expected fail-closed bound-handle error, got %v", name, err)
+		}
+	}
+	_, loadErr := Load(isoDir)
+	checkUnboundErr("Load", loadErr)
+	checkUnboundErr("Save", Save(isoDir, want))
+	checkUnboundErr("SaveSharedProfile", SaveSharedProfile(isoDir, want))
+	_, saveAbsentErr := SaveIfAbsent(isoDir, want)
+	checkUnboundErr("SaveIfAbsent", saveAbsentErr)
+	_, openErr := Open(isoDir)
+	checkUnboundErr("Open", openErr)
+	_, openSharedErr := OpenSharedProfile(isoDir)
+	checkUnboundErr("OpenSharedProfile", openSharedErr)
+	_, loadNSErr := LoadNamespace(isoDir, "ns_check", &nsOut)
+	checkUnboundErr("LoadNamespace", loadNSErr)
+	_, readSharedNSErr := ReadSharedProfileNamespace(isoDir, "ns_check", &nsOut)
+	checkUnboundErr("ReadSharedProfileNamespace", readSharedNSErr)
+	checkUnboundErr("UpdateNamespace", UpdateNamespace(isoDir, "ns_check", func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"k":"v"}`), nil
+	}))
+	checkUnboundErr("UpdateSharedProfileNamespace", UpdateSharedProfileNamespace(isoDir, "ns_check", func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"k":"v"}`), nil
+	}))
+	if st := InspectStorage(isoDir); st.Mode != "unknown" || !strings.Contains(st.Error, "bound user data handle unavailable") {
+		t.Fatalf("InspectStorage unbound = %+v, want unknown + bound handle error", st)
+	}
+	if stAsync := InspectStorageAsync(isoDir, nil); stAsync.Mode != "unknown" || !strings.Contains(stAsync.Error, "bound user data handle unavailable") {
+		t.Fatalf("InspectStorageAsync unbound = %+v, want unknown + bound handle error", stAsync)
+	}
+
+	// Non-isolated unrelated directory (e.g. import source) remains unaffected.
+	if err := Save(otherDir, want); err != nil {
+		if strings.Contains(err.Error(), "DPAPI") {
+			t.Skipf("DPAPI unavailable: %v", err)
+		}
+		t.Fatalf("Save(otherDir): %v", err)
+	}
+	if gotOther, err := Load(otherDir); err != nil || !reflect.DeepEqual(gotOther, want) {
+		t.Fatalf("Load(otherDir) = %+v, %v", gotOther, err)
+	}
+
+	// Once isolated profile root is bound, legacy non-InRoot entry points route through boundRoot automatically.
+	credSentinel := filepath.Join(base, "iso-sentinel.json")
+	if err := os.WriteFile(credSentinel, []byte(`{"sentinel":"iso"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(credSentinel, filepath.Join(isoDir, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	isoRoot, err := os.OpenRoot(isoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isoInfo, err := isoRoot.Stat(".")
+	if err != nil {
+		_ = isoRoot.Close()
+		t.Fatal(err)
+	}
+	paths.SetBoundIsolatedUserData(isoDir, isoDir, isoRoot, isoInfo, nil)
+
+	if _, err := Load(isoDir); err != nil {
+		t.Fatalf("Load(isoDir) bound: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := SaveSharedProfile(isoDir, want); err != nil {
+			t.Fatalf("SaveSharedProfile(isoDir) bound: %v", err)
+		}
+		if err := UpdateSharedProfileNamespace(isoDir, "test_ns", func(json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{"mode":"bound"}`), nil
+		}); err != nil {
+			t.Fatalf("UpdateSharedProfileNamespace(isoDir) bound: %v", err)
+		}
+	} else {
+		if err := Save(isoDir, want); err != nil {
+			t.Fatalf("Save(isoDir) bound: %v", err)
+		}
+		if err := UpdateNamespace(isoDir, "test_ns", func(json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{"mode":"bound"}`), nil
+		}); err != nil {
+			t.Fatalf("UpdateNamespace(isoDir) bound: %v", err)
+		}
+	}
+	if raw, err := os.ReadFile(credSentinel); err != nil || string(raw) != `{"sentinel":"iso"}` {
+		t.Fatalf("isolated sentinel mutated via non-InRoot entry: %q err=%v", string(raw), err)
+	}
+	if got, err := Load(isoDir); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Load(isoDir) after bound save = %+v, %v", got, err)
+	}
+	if ok, err := ReadSharedProfileNamespace(isoDir, "test_ns", &nsOut); err != nil || !ok || nsOut["mode"] != "bound" {
+		t.Fatalf("ReadSharedProfileNamespace(isoDir) = ok=%v out=%v err=%v", ok, nsOut, err)
+	}
+	if st := InspectStorage(isoDir); st.Mode != "encrypted" {
+		t.Fatalf("InspectStorage(isoDir) bound = %+v, want encrypted", st)
+	}
+
+	// Replacing credentials.json inside bound isoDir with a symlink is rejected without mutating the target.
+	_ = isoRoot.Remove(FileName)
+	extTarget := filepath.Join(base, "iso-outside.json")
+	if err := os.WriteFile(extTarget, []byte(`{"apiKey":"keep-outside"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if symErr := os.Symlink(extTarget, filepath.Join(isoDir, FileName)); symErr == nil {
+		if _, loadErr := Load(isoDir); loadErr == nil {
+			t.Fatal("legacy Load accepted symlink inside bound isolated dir")
+		}
+		if raw, err := os.ReadFile(extTarget); err != nil || string(raw) != `{"apiKey":"keep-outside"}` {
+			t.Fatalf("symlink target mutated: %q err=%v", string(raw), err)
+		}
 	}
 }

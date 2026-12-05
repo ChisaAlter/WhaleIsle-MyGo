@@ -41,6 +41,20 @@ func ensureBoundNativeDirs(profileRoot *os.Root) (*os.Root, error) {
 	return nativeRoot, nil
 }
 
+func applyIsolatedNativeSetter(setter NativePathSetter, canonicalData string, nativeRoot *os.Root) {
+	if setter == nil {
+		return
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(canonicalData)))
+	setter.SetName(fmt.Sprintf("%s Isolated %x", product.Name, sum[:6]))
+	setter.SetUserDataPath(filepath.Join(canonicalData, "native"))
+	setter.SetCachePath(filepath.Join(canonicalData, "native", "cache"))
+	setter.SetLogsPath(filepath.Join(canonicalData, "native", "logs"))
+	if rs, ok := setter.(NativeRootSetter); ok {
+		rs.SetUserDataRoot(nativeRoot)
+	}
+}
+
 // PrepareIsolatedDesktop configures an isolated data directory, distinct single-instance
 // identity, and native runtime paths bound to the validated directory handle.
 func PrepareIsolatedDesktop(setter NativePathSetter) error {
@@ -54,6 +68,14 @@ func PrepareIsolatedDesktop(setter NativePathSetter) error {
 	absData := filepath.Clean(data)
 	if filepath.Dir(absData) == absData {
 		return fmt.Errorf("isolated path cannot be a filesystem root: %q", absData)
+	}
+	if boundCanon, _, _, ok := paths.BoundIsolatedUserData(); ok {
+		if nativeRoot, nativeOK := paths.BoundIsolatedNativeRoot(); nativeOK && PortableDesktopRoot() != "" {
+			if samePortablePath(absData, filepath.Join(PortableDesktopRoot(), "data")) || samePortablePath(absData, boundCanon) {
+				applyIsolatedNativeSetter(setter, boundCanon, nativeRoot)
+				return nil
+			}
+		}
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -102,16 +124,7 @@ func PrepareIsolatedDesktop(setter NativePathSetter) error {
 		return err
 	}
 	paths.SetBoundIsolatedUserData(data, canonicalData, profileRoot, profileInfo, nativeRoot)
-	sum := sha256.Sum256([]byte(strings.ToLower(canonicalData)))
-	if setter != nil {
-		setter.SetName(fmt.Sprintf("%s Isolated %x", product.Name, sum[:6]))
-		setter.SetUserDataPath(filepath.Join(canonicalData, "native"))
-		setter.SetCachePath(filepath.Join(canonicalData, "native", "cache"))
-		setter.SetLogsPath(filepath.Join(canonicalData, "native", "logs"))
-		if rs, ok := setter.(NativeRootSetter); ok {
-			rs.SetUserDataRoot(nativeRoot)
-		}
-	}
+	applyIsolatedNativeSetter(setter, canonicalData, nativeRoot)
 	return nil
 }
 

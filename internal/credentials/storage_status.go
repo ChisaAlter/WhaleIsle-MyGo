@@ -3,12 +3,15 @@ package credentials
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 // StorageStatus contains format metadata only. It never contains credential
@@ -70,9 +73,22 @@ func storeStorageStatusCacheIfCurrent(dir string, s StorageStatus, expectedGloba
 	storageStatusCache.mu.Unlock()
 }
 
-func inspectStorageUncached(dir string) StorageStatus {
+func inspectStorageUncached(dir string, root *os.Root) StorageStatus {
 	s := defaultStorageStatus()
-	data, err := readStorageFile(filepath.Join(dir, FileName))
+	var (
+		data []byte
+		err  error
+	)
+	if root != nil {
+		var f *os.File
+		f, err = rootio.OpenVerifiedRegularLeaf(root, FileName, os.O_RDONLY, 0)
+		if err == nil {
+			data, err = io.ReadAll(f)
+			_ = f.Close()
+		}
+	} else {
+		data, err = readStorageFile(filepath.Join(dir, FileName))
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		s.Mode = "missing"
 		return s
@@ -110,13 +126,22 @@ func inspectStorageUncached(dir string) StorageStatus {
 // InspectStorage reads credential storage metadata synchronously from disk and
 // refreshes the in-memory cache if no invalidation superseded this read.
 func InspectStorage(dir string) StorageStatus {
-	key := storageStatusCacheKey(dir)
+	return InspectStorageInRoot(dir, nil)
+}
+
+// InspectStorageInRoot reads credential storage metadata strictly inside root when non-nil.
+func InspectStorageInRoot(dir string, root *os.Root) StorageStatus {
+	targetDir, targetRoot, err := resolveCredentialsRoot(dir, root)
+	if err != nil {
+		return StorageStatus{Mode: "unknown", Error: err.Error()}
+	}
+	key := storageStatusCacheKey(targetDir)
 	storageStatusCache.mu.Lock()
 	startGlobal := storageStatusCache.globalGen
 	startKey := storageStatusCache.keyGen[key]
 	storageStatusCache.mu.Unlock()
-	s := inspectStorageUncached(dir)
-	storeStorageStatusCacheIfCurrent(dir, s, startGlobal, startKey, true)
+	s := inspectStorageUncached(targetDir, targetRoot)
+	storeStorageStatusCacheIfCurrent(targetDir, s, startGlobal, startKey, true)
 	return s
 }
 
@@ -140,7 +165,11 @@ func InspectStorageCached(dir string) (StorageStatus, bool) {
 // disk inspection, updating the cache only if no InvalidateStorageStatusCache
 // occurred while the read was in flight.
 func InspectStorageAsync(dir string, onUpdate func(StorageStatus)) StorageStatus {
-	key := storageStatusCacheKey(dir)
+	targetDir, targetRoot, err := resolveCredentialsRoot(dir, nil)
+	if err != nil {
+		return StorageStatus{Mode: "unknown", Error: err.Error()}
+	}
+	key := storageStatusCacheKey(targetDir)
 	now := time.Now()
 	storageStatusCache.mu.Lock()
 	entry, ok := storageStatusCache.entries[key]
@@ -169,7 +198,7 @@ func InspectStorageAsync(dir string, onUpdate func(StorageStatus)) StorageStatus
 
 	if !running {
 		go func() {
-			fresh := inspectStorageUncached(dir)
+			fresh := inspectStorageUncached(targetDir, targetRoot)
 			storageStatusCache.mu.Lock()
 			if storageStatusCache.globalGen == startGlobal && storageStatusCache.keyGen[key] == startKey {
 				if storageStatusCache.entries == nil {

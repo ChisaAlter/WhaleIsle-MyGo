@@ -1,6 +1,7 @@
 package media
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -46,9 +47,19 @@ func (d *diskCache) get(name string) []byte {
 			return nil
 		}
 		defer shardRoot.Close()
-		data, err := shardRoot.ReadFile(name + ".png")
+		leafName := name + ".png"
+		f, err := rootio.OpenVerifiedRegularLeaf(shardRoot, leafName, os.O_RDONLY, 0)
 		if err != nil {
 			return nil
+		}
+		data, readErr := io.ReadAll(f)
+		_ = f.Close()
+		if readErr != nil {
+			return nil
+		}
+		if lSt, lErr := shardRoot.Lstat(leafName); lErr == nil && lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 && lSt.Mode().IsRegular() {
+			now := time.Now()
+			_ = shardRoot.Chtimes(leafName, now, now)
 		}
 		return data
 	}

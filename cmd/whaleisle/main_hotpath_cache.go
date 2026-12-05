@@ -323,7 +323,11 @@ func (s *mainState) loadCredentialsDraftAsync(ctx context.Context, gen uint64, d
 		s.mu.Unlock()
 		return
 	}
-	editor, err := credentials.OpenSharedProfile(dir)
+	targetDir, root, err := isolatedCredentialsTarget(dir)
+	var editor *credentials.Store
+	if err == nil {
+		editor, err = credentials.OpenSharedProfileInRoot(targetDir, root)
+	}
 	s.mu.Lock()
 	if s.credsSeedGen != gen {
 		s.mu.Unlock()

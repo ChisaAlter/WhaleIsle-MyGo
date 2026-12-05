@@ -2,6 +2,8 @@
 
 package credentials
 
+import "os"
+
 func decryptSafeStorage(_ string, blob []byte) ([]byte, error) {
 	return openLegacyMacWithKeychain(blob, func() ([]byte, error) {
 		a, err := loadKeychainAPI()
@@ -10,6 +12,10 @@ func decryptSafeStorage(_ string, blob []byte) ([]byte, error) {
 		}
 		return a.read(macSafeStorageService, macSafeStorageAccount, 1, 4096)
 	})
+}
+
+func decryptSafeStorageInRoot(dir string, _ *os.Root, blob []byte) ([]byte, error) {
+	return decryptSafeStorage(dir, blob)
 }
 
 func macSafeStorageSeal(_ string, plaintext []byte, create bool) (string, []byte, error) {

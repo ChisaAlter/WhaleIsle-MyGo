@@ -35,8 +35,8 @@ func (s *Store) CommitFields(edited Fields) (Credentials, error) {
 	var rawAfter map[string]json.RawMessage
 	var baselineAfter fileBaseline
 	defer func() { clearRawMap(rawAfter) }()
-	err := withProfileDirLock(s.dir, true, s.shared, func() error {
-		raw, create, baseline, err := readExistingRawForSave(s.dir)
+	err := withProfileDirLockInRoot(s.dir, s.root, true, s.shared, func() error {
+		raw, create, baseline, err := readExistingRawForSaveInRoot(s.dir, s.root)
 		if err != nil {
 			return err
 		}
@@ -73,10 +73,10 @@ func (s *Store) CommitFields(edited Fields) (Credentials, error) {
 			}
 		}
 		if changed {
-			if err := sealAndWriteRaw(s.dir, raw, create, guardedRename(filepath.Join(s.dir, FileName), baseline)); err != nil {
+			if err := sealAndWriteRawInRoot(s.dir, s.root, raw, create, guardedRename(filepath.Join(s.dir, FileName), baseline), guardedRenameInRoot(s.root, s.dir, baseline)); err != nil {
 				return err
 			}
-			baseline, err = readFileBaseline(s.path)
+			baseline, err = readFileBaselineInRoot(s.root, s.dir)
 			if err != nil {
 				return err
 			}

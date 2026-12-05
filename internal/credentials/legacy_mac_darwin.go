@@ -52,10 +52,17 @@ static OSStatus legacyWhaleAdd(const void *password, long length) {
 }
 */
 import "C"
-import "unsafe"
+import (
+	"os"
+	"unsafe"
+)
 
 func decryptSafeStorage(dir string, blob []byte) ([]byte, error) {
 	return openLegacyMacWithKeychain(blob, readMacSafeStoragePassword)
+}
+
+func decryptSafeStorageInRoot(dir string, _ *os.Root, blob []byte) ([]byte, error) {
+	return decryptSafeStorage(dir, blob)
 }
 
 func readMacSafeStoragePassword() ([]byte, error) {

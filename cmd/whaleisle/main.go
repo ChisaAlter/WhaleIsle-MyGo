@@ -2221,6 +2221,11 @@ func main() {
 	// A theme switch reaches the window over the interface's transition
 	// duration instead of in one frame.
 	theme.EnablePaletteReveal()
+	defer paths.ClearBoundIsolatedUserData()
+	defer func() {
+		mygo.App.SetPathRoot(mygo.PathUserData, nil)
+		session.SetAttachmentCacheRoot("", nil)
+	}()
 	if err := preparePortableDesktop(); err != nil {
 		log.Println("portable desktop:", err)
 		return
@@ -2230,11 +2235,6 @@ func main() {
 		log.Println("isolated desktop:", err)
 		return
 	}
-	defer paths.ClearBoundIsolatedUserData()
-	defer func() {
-		mygo.App.SetPathRoot(mygo.PathUserData, nil)
-		session.SetAttachmentCacheRoot("", nil)
-	}()
 	if err := startuptrace.ArmOutput(&startuptrace.IsolatedOutputPolicy{
 		Validate:    launcherctl.ValidateIsolatedDiagnosticPath,
 		WriteAtomic: launcherctl.WriteIsolatedDiagnosticFileAtomic,
@@ -2468,7 +2468,7 @@ func main() {
 		state.mu.Unlock()
 		state.launcherController().SetCloseToTray(cfg.CloseToTray)
 
-		if creds, err := credentials.Load(userData); err != nil {
+		if creds, err := credentials.LoadInRoot(userData, profileRoot); err != nil {
 			log.Println("credentials:", err)
 		} else {
 			state.mu.Lock()
@@ -4196,14 +4196,20 @@ func mainView(c *ui.Context) {
 				aboutSection := &settings.AboutAccess{}
 				if aboutActive && !embeddedActive {
 					aboutSection = &settings.AboutAccess{
-						ReadCredentialStorage: func() credentials.StorageStatus { return credentials.InspectStorage(paths.UserDataDir()) },
-						OnOpenLink:            desktopwebview.OpenExternal,
-						AppName:               i18n.T(i18n.KeyAppName),
-						Version:               buildVersion,
-						Identifier:            product.AppID,
-						UserData:              paths.UserDataDir(),
-						VendorRoot:            paths.VendorDir(),
-						AnalyticsEnabled:      state.analyticsEnabled,
+						ReadCredentialStorage: func() credentials.StorageStatus {
+							targetDir, credRoot, err := isolatedCredentialsTarget(paths.UserDataDir())
+							if err != nil {
+								return credentials.StorageStatus{Mode: "unknown", Error: errcopy.Sentence(err)}
+							}
+							return credentials.InspectStorageInRoot(targetDir, credRoot)
+						},
+						OnOpenLink:       desktopwebview.OpenExternal,
+						AppName:          i18n.T(i18n.KeyAppName),
+						Version:          buildVersion,
+						Identifier:       product.AppID,
+						UserData:         paths.UserDataDir(),
+						VendorRoot:       paths.VendorDir(),
+						AnalyticsEnabled: state.analyticsEnabled,
 						OnRevealUserData: func() error {
 							return desktopcomponents.OpenInFileManager(paths.UserDataDir())
 						},

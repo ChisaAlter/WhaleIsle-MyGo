@@ -441,13 +441,33 @@ function withRegistryLock(fn) {
 function readWorkLeases(regDir) {
   const leasesFile = path.join(regDir, 'leases.json');
   const st = fs.lstatSync(leasesFile, {throwIfNoEntry: false});
-  if (!st || !st.isFile() || st.isSymbolicLink()) return [];
-  try {
-    const parsed = JSON.parse(fs.readFileSync(leasesFile, 'utf8'));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  if (!st) return [];
+  if (!st.isFile() || st.isSymbolicLink()) {
+    throw new Error(`Refusing corrupted or non-regular work lease registry: ${leasesFile}`);
   }
+  const raw = fs.readFileSync(leasesFile, 'utf8');
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Work lease registry is unreadable or corrupted JSON (${leasesFile}): ${err?.message || err}`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Work lease registry must be a JSON array: ${leasesFile}`);
+  }
+  for (const entry of parsed) {
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      typeof entry.work !== 'string' ||
+      !entry.work.trim() ||
+      typeof entry.token !== 'string' ||
+      !entry.token.trim()
+    ) {
+      throw new Error(`Work lease registry contains malformed entry: ${leasesFile}`);
+    }
+  }
+  return parsed;
 }
 function writeWorkLeases(regDir, entries) {
   const leasesFile = path.join(regDir, 'leases.json');
@@ -603,6 +623,69 @@ export function acquireWorkLock(work, token, options = {}) {
       const next = path.dirname(cur);
       if (next === cur) break;
       cur = next;
+    }
+
+    const THIRD_PARTY_NON_JSON_LOCK_BASENAMES = new Set([
+      'yarn.lock',
+      'cargo.lock',
+      'uv.lock',
+      'bun.lock',
+      'poetry.lock',
+      'gemfile.lock',
+      'podfile.lock',
+      'pdm.lock',
+      'mix.lock',
+      'composer.lock',
+      'flake.lock',
+    ]);
+    const workDirSt = fs.lstatSync(workPath, {throwIfNoEntry: false});
+    if (workDirSt && !workDirSt.isSymbolicLink() && workDirSt.isDirectory()) {
+      const walkDescLocks = (dir) => {
+        for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+          const full = path.join(dir, entry.name);
+          const eSt = fs.lstatSync(full, {throwIfNoEntry: false});
+          if (!eSt) continue;
+          const isLockName = entry.name.toLowerCase().endsWith('.lock');
+          if (eSt.isSymbolicLink()) {
+            if (isLockName) {
+              throw new Error(`Work directory ${workPath} contains symbolic-link lock file: ${full}`);
+            }
+            continue;
+          }
+          if (eSt.isDirectory()) {
+            walkDescLocks(full);
+            continue;
+          }
+          if (!isLockName) continue;
+          const {data: descData} = readLockMetadata(full);
+          if (!descData) {
+            const lowerName = entry.name.toLowerCase();
+            const hasSiblingWorkDir = Boolean(fs.lstatSync(full.slice(0, -5), {throwIfNoEntry: false}));
+            let isSafeThirdPartyLock = false;
+            if (THIRD_PARTY_NON_JSON_LOCK_BASENAMES.has(lowerName) && !hasSiblingWorkDir) {
+              try {
+                const raw = fs.readFileSync(full, 'utf8');
+                isSafeThirdPartyLock = !raw.includes('whaleisle-mobile-work');
+              } catch {
+                isSafeThirdPartyLock = false;
+              }
+            }
+            if (isSafeThirdPartyLock) continue;
+            throw new Error(`Work directory ${workPath} overlaps unreadable or corrupted descendant lock: ${full}`);
+          }
+          if (descData.owner === 'whaleisle-mobile-work') {
+            if ((typeof descData.pid === 'number' || Array.isArray(descData.childPids)) && isLeaseRecordReclaimable(descData)) {
+              fs.rmSync(full, {force: true});
+            } else {
+              const descReason = getLeaseUnreclaimableReason(descData);
+              throw new Error(`Work directory ${workPath} overlaps existing descendant lock${descReason ? ` (${descReason})` : ''}: ${full}`);
+            }
+          } else if (typeof descData === 'object' && ('work' in descData || 'token' in descData)) {
+            throw new Error(`Work directory ${workPath} overlaps malformed descendant work lock (unexpected owner): ${full}`);
+          }
+        }
+      };
+      walkDescLocks(workPath);
     }
 
     const lockPath = `${workPath}.lock`;
@@ -842,10 +925,85 @@ export function releaseWorkLock(work, token) {
     }
   });
 }
+function tryEnterExistingWorkLease(workPath, token, opId, { requireEnter = false } = {}) {
+  if (typeof token !== 'string' || !token.trim()) {
+    if (requireEnter) {
+      throw new Error(`Work directory lock token is invalid or expired: ${workPath}`);
+    }
+    return false;
+  }
+  const lockPath = `${workPath}.lock`;
+  return withRegistryLock((regDir) => {
+    const attemptEnter = () => {
+      const entries = readWorkLeases(regDir);
+      const {exists: lockExists, data} = readLockMetadata(lockPath);
+      const matchingEntries = entries.filter((entry) => (
+        entry &&
+        entry.token === token &&
+        typeof entry.work === 'string' &&
+        sameResolvedPath(entry.work, workPath)
+      ));
+      const lockTokenMatches = Boolean(
+        lockExists &&
+        data &&
+        data.owner === 'whaleisle-mobile-work' &&
+        data.token === token &&
+        typeof data.work === 'string' &&
+        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(data.work))), workPath)
+      );
+      if (matchingEntries.length === 0 && !lockTokenMatches) {
+        if (requireEnter) {
+          throw new Error(`Work directory lock token is invalid or expired: ${workPath}`);
+        }
+        return false;
+      }
+      const activeEntryOk = matchingEntries.length > 0 && matchingEntries.every((e) => isLeaseHolderAlive(e) && !isLeaseClosedForCleanup(e));
+      const activeLockOk = lockTokenMatches && isLeaseHolderAlive(data) && !isLeaseClosedForCleanup(data);
+      if (!activeEntryOk || !activeLockOk) {
+        throw new Error(`Work directory lock token is invalid, expired, or cleaning: ${workPath}`);
+      }
+      const nextEntries = entries.map((entry) => {
+        if (!entry || entry.token !== token || typeof entry.work !== 'string' || !sameResolvedPath(entry.work, workPath)) {
+          return entry;
+        }
+        const cur = Array.isArray(entry.inFlightExecs) ? entry.inFlightExecs.filter((id) => typeof id === 'string' && id) : [];
+        const next = cur.includes(opId) ? cur : [...cur, opId];
+        return { ...entry, inFlightExecs: next };
+      });
+      const curLockOps = Array.isArray(data.inFlightExecs) ? data.inFlightExecs.filter((id) => typeof id === 'string' && id) : [];
+      const nextLockOps = curLockOps.includes(opId) ? curLockOps : [...curLockOps, opId];
+      const updatedLock = { ...data, inFlightExecs: nextLockOps };
+      writeWorkLeases(regDir, nextEntries);
+      const tmpMeta = `${lockPath}.meta.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+      try {
+        fs.writeFileSync(tmpMeta, JSON.stringify(updatedLock) + '\n');
+        fs.renameSync(tmpMeta, lockPath);
+      } finally {
+        fs.rmSync(tmpMeta, {force: true});
+      }
+      return true;
+    };
+    if (fs.existsSync(path.dirname(lockPath))) {
+      return withOSHandleLock(`${lockPath}.acquire`, 'Work directory lock', 5000, attemptEnter);
+    }
+    if (requireEnter) {
+      throw new Error(`Work directory lock parent does not exist: ${lockPath}`);
+    }
+    return false;
+  });
+}
+
 function withWorkLease(workPath, fn, lockOptions = {}) {
-  const envToken = process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN || '';
-  if (hasMatchingWorkLease(workPath, envToken)) {
-    return fn();
+  const envToken = (process.env.WHALEISLE_MOBILE_WORK_LOCK_TOKEN || '').trim();
+  if (envToken) {
+    const opId = `op-${crypto.randomBytes(8).toString('hex')}`;
+    if (tryEnterExistingWorkLease(workPath, envToken, opId, { requireEnter: false })) {
+      try {
+        return fn();
+      } finally {
+        markWorkLeaseExecInFlight(workPath, envToken, opId, 'remove');
+      }
+    }
   }
   const token = crypto.randomBytes(16).toString('hex');
   acquireWorkLock(workPath, token, {...lockOptions, ownerPid: process.pid});
@@ -1394,66 +1552,704 @@ function isOwnedBackupCleanupDir(dirPath, destReal, txId) {
   return isOwnedDirWithMarker(dirPath, STAGE_BACKUP_CLEANUP_MARKER, destReal, txId);
 }
 
-function isDeadDirChildSymlinkOrReparse(childPath, curReal, entryName, lSt) {
-  if (lSt.isSymbolicLink()) return true;
-  if (lSt.isDirectory()) {
-    try {
-      const childReal = fs.realpathSync(childPath);
-      return !sameResolvedPath(childReal, path.join(curReal, entryName));
-    } catch {
-      return true;
+const MOBILE_WIN_OWNED_DIR_DELETER_PS = String.raw`
+$ErrorActionPreference = 'Stop'
+$cs = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class MobileWinOwnedDirDeleter {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct UNICODE_STRING {
+        public ushort Length, MaximumLength;
+        public IntPtr Buffer;
     }
-  }
-  return false;
-}
-
-function removeLinkEntryNoFollow(linkPath) {
-  try {
-    fs.unlinkSync(linkPath);
-  } catch (err) {
-    if (process.platform === 'win32' && err && (err.code === 'EPERM' || err.code === 'EISDIR')) {
-      fs.rmdirSync(linkPath);
-      return;
+    [StructLayout(LayoutKind.Sequential)]
+    public struct OBJECT_ATTRIBUTES {
+        public int Length;
+        public IntPtr RootDirectory, ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor, SecurityQualityOfService;
     }
-    throw err;
-  }
-}
+    [StructLayout(LayoutKind.Sequential)]
+    public struct IO_STATUS_BLOCK {
+        public IntPtr Status, Information;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BY_HANDLE_FILE_INFORMATION {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime, LastAccessTime, LastWriteTime;
+        public uint VolumeSerialNumber, FileSizeHigh, FileSizeLow, NumberOfLinks, FileIndexHigh, FileIndexLow;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FILE_DISPOSITION_INFO {
+        [MarshalAs(UnmanagedType.U1)]
+        public bool DeleteFile;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FILE_BASIC_INFO {
+        public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+        public uint FileAttributes;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FILE_FULL_DIR_INFO {
+        public uint NextEntryOffset, FileIndex;
+        public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime, EndOfFile, AllocationSize;
+        public uint FileAttributes, FileNameLength, EaSize;
+        public char FileName;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("ntdll.dll")]
+    public static extern uint NtOpenFile(out IntPtr handle, uint access, ref OBJECT_ATTRIBUTES oa, out IO_STATUS_BLOCK iosb, uint share, uint opts);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetFileInformationByHandle(IntPtr h, out BY_HANDLE_FILE_INFORMATION info);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetFileInformationByHandleEx(IntPtr h, int cls, IntPtr buf, uint sz);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetFileInformationByHandle(IntPtr h, int cls, IntPtr buf, uint sz);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool ReadFile(IntPtr h, byte[] buf, uint toRead, out uint read, IntPtr overlapped);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint GetFinalPathNameByHandleW(IntPtr h, StringBuilder buf, uint len, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr h);
 
-function assertPinnedRootDirUnchanged(rootPath, rootStat) {
-  const cur = fs.lstatSync(rootPath, {throwIfNoEntry: false});
-  if (!cur || cur.isSymbolicLink() || !cur.isDirectory() || cur.dev !== rootStat.dev || cur.ino !== rootStat.ino) {
-    throw new Error(`Owned cleanup directory changed identity or became symlink during deletion: ${rootPath}`);
-  }
-}
+    private static IntPtr hParent = IntPtr.Zero;
+    private static IntPtr hRoot = IntPtr.Zero;
+    private static IntPtr hMarker = IntPtr.Zero;
+    private static BY_HANDLE_FILE_INFORMATION rootInfo;
+    private static BY_HANDLE_FILE_INFORMATION markerInfo;
 
-function removeDirChildrenNoFollow(curDir, curStat, curReal, rootPath, rootStat, skipName) {
-  assertPinnedRootDirUnchanged(rootPath, rootStat);
-  const cCheck = fs.lstatSync(curDir, {throwIfNoEntry: false});
-  if (!cCheck || cCheck.isSymbolicLink() || !cCheck.isDirectory() || cCheck.dev !== curStat.dev || cCheck.ino !== curStat.ino) {
-    throw new Error(`Owned cleanup subdirectory changed identity during deletion: ${curDir}`);
-  }
-  for (const entry of fs.readdirSync(curDir, {withFileTypes: true})) {
-    if (curDir === rootPath && entry.name === skipName) continue;
-    const childPath = path.join(curDir, entry.name);
-    const cSt = fs.lstatSync(childPath, {throwIfNoEntry: false});
-    if (!cSt) continue;
-    assertPinnedRootDirUnchanged(rootPath, rootStat);
-    if (isDeadDirChildSymlinkOrReparse(childPath, curReal, entry.name, cSt)) {
-      removeLinkEntryNoFollow(childPath);
-    } else if (cSt.isDirectory()) {
-      const childReal = path.join(curReal, entry.name);
-      removeDirChildrenNoFollow(childPath, cSt, childReal, rootPath, rootStat, '');
-      const cAfter = fs.lstatSync(childPath, {throwIfNoEntry: false});
-      if (cAfter) {
-        if (cAfter.isSymbolicLink() || !cAfter.isDirectory() || cAfter.dev !== cSt.dev || cAfter.ino !== cSt.ino) {
-          throw new Error(`Owned cleanup subdirectory changed identity before rmdir: ${childPath}`);
+    private static void CloseIfValid(ref IntPtr h) {
+        if (h != IntPtr.Zero && h != new IntPtr(-1)) {
+            CloseHandle(h);
         }
-        fs.rmdirSync(childPath);
-      }
-    } else {
-      fs.unlinkSync(childPath);
+        h = IntPtr.Zero;
     }
+
+    public static void Abort() {
+        CloseIfValid(ref hMarker);
+        CloseIfValid(ref hRoot);
+        CloseIfValid(ref hParent);
+    }
+
+    private static string StripExtended(string p) {
+        if (p.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + p.Substring(8);
+        if (p.StartsWith(@"\\?\")) return p.Substring(4);
+        return p;
+    }
+
+    private static string GetFinalPath(IntPtr h) {
+        var sb = new StringBuilder(32768);
+        uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+        if (n == 0 || n >= sb.Capacity) throw new IOException("GetFinalPathNameByHandleW failed: " + Marshal.GetLastWin32Error());
+        return StripExtended(sb.ToString());
+    }
+
+    private static uint TryOpenRel(IntPtr parent, string name, uint access, uint share, uint opts, out IntPtr handle) {
+        handle = IntPtr.Zero;
+        if (string.IsNullOrEmpty(name) || name == "." || name == ".." || name.IndexOfAny(new char[] { '\\', '/' }) >= 0) {
+            throw new IOException("Invalid relative entry name: " + name);
+        }
+        IntPtr strBuf = Marshal.StringToHGlobalUni(name);
+        IntPtr usBuf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UNICODE_STRING)));
+        try {
+            var us = new UNICODE_STRING { Length = (ushort)(name.Length * 2), MaximumLength = (ushort)(name.Length * 2 + 2), Buffer = strBuf };
+            Marshal.StructureToPtr(us, usBuf, false);
+            var oa = new OBJECT_ATTRIBUTES { Length = Marshal.SizeOf(typeof(OBJECT_ATTRIBUTES)), RootDirectory = parent, ObjectName = usBuf, Attributes = 0x40u };
+            IO_STATUS_BLOCK iosb;
+            return NtOpenFile(out handle, access, ref oa, out iosb, share, opts);
+        } finally {
+            Marshal.FreeHGlobal(usBuf);
+            Marshal.FreeHGlobal(strBuf);
+        }
+    }
+
+    private static IntPtr OpenRel(IntPtr parent, string name, uint access, uint share, uint opts) {
+        IntPtr h;
+        uint st = TryOpenRel(parent, name, access, share, opts, out h);
+        if (st != 0) throw new IOException("NtOpenFile failed 0x" + st.ToString("X8") + " for " + name);
+        return h;
+    }
+
+    private static void DeleteByHandle(IntPtr h, uint attrs) {
+        if ((attrs & 0x1u) != 0) {
+            int bsz = Marshal.SizeOf(typeof(FILE_BASIC_INFO));
+            IntPtr bptr = Marshal.AllocHGlobal(bsz);
+            try {
+                uint nextAttrs = attrs & ~0x1u;
+                if (nextAttrs == 0) nextAttrs = 0x80u;
+                var basic = new FILE_BASIC_INFO { FileAttributes = nextAttrs };
+                Marshal.StructureToPtr(basic, bptr, false);
+                if (!SetFileInformationByHandle(h, 0, bptr, (uint)bsz)) throw new IOException("ClearReadOnly failed: " + Marshal.GetLastWin32Error());
+            } finally { Marshal.FreeHGlobal(bptr); }
+        }
+        int sz = Marshal.SizeOf(typeof(FILE_DISPOSITION_INFO));
+        IntPtr ptr = Marshal.AllocHGlobal(sz);
+        try {
+            Marshal.WriteByte(ptr, 0, 1);
+            if (!SetFileInformationByHandle(h, 4, ptr, (uint)sz)) throw new IOException("FileDispositionInfo failed: " + Marshal.GetLastWin32Error());
+        } finally { Marshal.FreeHGlobal(ptr); }
+    }
+
+    private sealed class DirEntryItem {
+        public string Name;
+        public uint Attrs;
+    }
+
+    private static List<DirEntryItem> ListRel(IntPtr hd) {
+        var list = new List<DirEntryItem>();
+        int bufSz = 65536;
+        IntPtr buf = Marshal.AllocHGlobal(bufSz);
+        int nameOff = (int)Marshal.OffsetOf(typeof(FILE_FULL_DIR_INFO), "FileName");
+        try {
+            int cls = 15; // FileFullDirectoryRestartInfo
+            while (true) {
+                if (!GetFileInformationByHandleEx(hd, cls, buf, (uint)bufSz)) {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == 18 || err == 2) break;
+                    throw new IOException("GetFileInformationByHandleEx failed: " + err);
+                }
+                cls = 14; // FileFullDirectoryInfo
+                int off = 0;
+                while (true) {
+                    var info = (FILE_FULL_DIR_INFO)Marshal.PtrToStructure(new IntPtr(buf.ToInt64() + off), typeof(FILE_FULL_DIR_INFO));
+                    string name = Marshal.PtrToStringUni(new IntPtr(buf.ToInt64() + off + nameOff), (int)(info.FileNameLength / 2));
+                    if (name != "." && name != "..") {
+                        list.Add(new DirEntryItem { Name = name, Attrs = info.FileAttributes });
+                    }
+                    if (info.NextEntryOffset == 0) break;
+                    off += (int)info.NextEntryOffset;
+                }
+            }
+        } finally { Marshal.FreeHGlobal(buf); }
+        return list;
+    }
+
+    private static byte[] ReadHandleAll(IntPtr h) {
+        using (var ms = new MemoryStream()) {
+            byte[] chunk = new byte[16384];
+            uint nRead;
+            while (true) {
+                if (!ReadFile(h, chunk, (uint)chunk.Length, out nRead, IntPtr.Zero)) {
+                    throw new IOException("ReadFile failed: " + Marshal.GetLastWin32Error());
+                }
+                if (nRead == 0) break;
+                ms.Write(chunk, 0, (int)nRead);
+                if (ms.Length > 16 * 1024 * 1024) throw new IOException("Ownership marker exceeds 16 MiB");
+            }
+            return ms.ToArray();
+        }
+    }
+
+    private static void CleanDirRel(IntPtr hd, string skipName) {
+        foreach (var item in ListRel(hd)) {
+            if (!string.IsNullOrEmpty(skipName) && string.Equals(item.Name, skipName, StringComparison.OrdinalIgnoreCase)) continue;
+            IntPtr hc = OpenRel(hd, item.Name, 0x00110181u, 3u, 0x00200020u);
+            try {
+                BY_HANDLE_FILE_INFORMATION cfi;
+                if (!GetFileInformationByHandle(hc, out cfi)) throw new IOException("GetFileInformationByHandle(child) failed: " + Marshal.GetLastWin32Error());
+                if ((cfi.FileAttributes & 0x400u) != 0) {
+                    DeleteByHandle(hc, cfi.FileAttributes);
+                } else if ((cfi.FileAttributes & 0x10u) != 0) {
+                    CleanDirRel(hc, null);
+                    DeleteByHandle(hc, cfi.FileAttributes);
+                } else {
+                    DeleteByHandle(hc, cfi.FileAttributes);
+                }
+            } finally { CloseHandle(hc); }
+        }
+        foreach (var rem in ListRel(hd)) {
+            if (!string.IsNullOrEmpty(skipName) && string.Equals(rem.Name, skipName, StringComparison.OrdinalIgnoreCase)) continue;
+            throw new IOException("Unexpected leftover entry after handle cleanup: " + rem.Name);
+        }
+    }
+
+    private static void VerifyPinnedRoot() {
+        BY_HANDLE_FILE_INFORMATION cur;
+        if (!GetFileInformationByHandle(hRoot, out cur)) throw new IOException("Root handle verification failed: " + Marshal.GetLastWin32Error());
+        if (cur.VolumeSerialNumber != rootInfo.VolumeSerialNumber || cur.FileIndexHigh != rootInfo.FileIndexHigh || cur.FileIndexLow != rootInfo.FileIndexLow) {
+            throw new IOException("Owned cleanup directory identity changed");
+        }
+    }
+
+    public static string BeginInspect(string parentReal, string baseName, string markerName) {
+        Abort();
+        IntPtr hp = CreateFileW(parentReal, 0x00100001u, 7u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
+        if (hp == new IntPtr(-1)) {
+            int err = Marshal.GetLastWin32Error();
+            if (err == 2 || err == 3) return "MISSING";
+            throw new IOException("CreateFileW(parent) failed: " + err);
+        }
+        hParent = hp;
+        BY_HANDLE_FILE_INFORMATION pfi;
+        if (!GetFileInformationByHandle(hParent, out pfi)) throw new IOException("Parent handle info failed: " + Marshal.GetLastWin32Error());
+        if ((pfi.FileAttributes & 0x400u) != 0 || (pfi.FileAttributes & 0x10u) == 0) {
+            throw new IOException("Cleanup parent directory is symlink or non-directory");
+        }
+        string finalParent = GetFinalPath(hParent);
+        if (!string.Equals(finalParent.TrimEnd('\\'), parentReal.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) {
+            throw new IOException("Cleanup parent realpath mismatch");
+        }
+
+        IntPtr hr;
+        uint st = TryOpenRel(hParent, baseName, 0x00110181u, 3u, 0x00200021u, out hr);
+        if (st == 0xC0000034u || st == 0xC000003Au) {
+            Abort();
+            return "MISSING";
+        }
+        if (st == 0xC0000103u || st == 0xC0000275u) {
+            Abort();
+            throw new IOException("Refusing to delete symlink or non-directory cleanup root");
+        }
+        if (st != 0) {
+            Abort();
+            throw new IOException("NtOpenFile(root) failed: 0x" + st.ToString("X8"));
+        }
+        hRoot = hr;
+        if (!GetFileInformationByHandle(hRoot, out rootInfo)) throw new IOException("Root handle info failed: " + Marshal.GetLastWin32Error());
+        if ((rootInfo.FileAttributes & 0x400u) != 0 || (rootInfo.FileAttributes & 0x10u) == 0) {
+            throw new IOException("Refusing to delete symlink or non-directory cleanup root");
+        }
+        string finalRoot = GetFinalPath(hRoot);
+        string expectedFinalRoot = Path.Combine(finalParent, baseName);
+        if (!string.Equals(finalRoot.TrimEnd('\\'), expectedFinalRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) {
+            throw new IOException("Cleanup directory realpath diverged from parent path");
+        }
+
+        IntPtr hm;
+        uint mst = TryOpenRel(hRoot, markerName, 0x00110181u, 3u, 0x00200020u, out hm);
+        if (mst == 0xC0000034u) {
+            var entries = ListRel(hRoot);
+            var sb = new StringBuilder();
+            sb.Append("[");
+            for (int i = 0; i < entries.Count; i++) {
+                if (i > 0) sb.Append(",");
+                var e = entries[i];
+                bool isDir = (e.Attrs & 0x10u) != 0;
+                bool isReparse = (e.Attrs & 0x400u) != 0;
+                sb.Append("{\"name\":\"").Append(e.Name.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append("\",\"isDir\":").Append(isDir ? "true" : "false").Append(",\"isReparse\":").Append(isReparse ? "true" : "false").Append("}");
+            }
+            sb.Append("]");
+            return "NO_MARKER:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(sb.ToString()));
+        }
+        if (mst != 0) throw new IOException("NtOpenFile(marker) failed: 0x" + mst.ToString("X8"));
+        hMarker = hm;
+        if (!GetFileInformationByHandle(hMarker, out markerInfo)) throw new IOException("Marker handle info failed: " + Marshal.GetLastWin32Error());
+        if ((markerInfo.FileAttributes & 0x410u) != 0) throw new IOException("Refusing non-regular or symlink ownership marker");
+        if (markerInfo.NumberOfLinks != 1) throw new IOException("Ownership marker failed link-count verification");
+        byte[] rawMarker = ReadHandleAll(hMarker);
+        return "MARKER:" + Convert.ToBase64String(rawMarker);
+    }
+
+    public static void CommitMarker(string markerName) {
+        try {
+            VerifyPinnedRoot();
+            CleanDirRel(hRoot, markerName);
+            VerifyPinnedRoot();
+            DeleteByHandle(hMarker, markerInfo.FileAttributes);
+            CloseIfValid(ref hMarker);
+            VerifyPinnedRoot();
+            DeleteByHandle(hRoot, rootInfo.FileAttributes);
+        } finally {
+            Abort();
+        }
+    }
+
+    public static void CommitEmpty(HashSet<string> allowedNames) {
+        try {
+            VerifyPinnedRoot();
+            foreach (var item in ListRel(hRoot)) {
+                if (allowedNames == null || !allowedNames.Contains(item.Name)) {
+                    throw new IOException("Refusing unvalidated entry appeared before empty cleanup commit: " + item.Name);
+                }
+                IntPtr hc = OpenRel(hRoot, item.Name, 0x00110181u, 3u, 0x00200020u);
+                try {
+                    BY_HANDLE_FILE_INFORMATION cfi;
+                    if (!GetFileInformationByHandle(hc, out cfi)) throw new IOException("Entry handle info failed: " + Marshal.GetLastWin32Error());
+                    if ((cfi.FileAttributes & 0x410u) != 0 || cfi.NumberOfLinks != 1) {
+                        throw new IOException("Refusing unexpected non-regular entry in empty cleanup dir: " + item.Name);
+                    }
+                    DeleteByHandle(hc, cfi.FileAttributes);
+                } finally { CloseHandle(hc); }
+            }
+            if (ListRel(hRoot).Count != 0) throw new IOException("Directory not empty before root removal");
+            VerifyPinnedRoot();
+            DeleteByHandle(hRoot, rootInfo.FileAttributes);
+        } finally {
+            Abort();
+        }
+    }
+
+    public static void Loop(uint parentPid) {
+        IntPtr hOwner = OpenProcess(0x00100000u, false, parentPid);
+        if (hOwner != IntPtr.Zero) {
+            Thread w = new Thread(() => {
+                try { WaitForSingleObject(hOwner, 0xFFFFFFFFu); } finally { CloseHandle(hOwner); }
+                Abort();
+                Environment.Exit(0);
+            });
+            w.IsBackground = true;
+            w.Start();
+        }
+        Console.Out.WriteLine("READY");
+        Console.Out.Flush();
+        string line;
+        while ((line = Console.In.ReadLine()) != null) {
+            string resp;
+            try {
+                string[] parts = line.Split('\t');
+                string cmd = parts[0];
+                if (cmd == "BEGIN") {
+                    string pReal = Encoding.UTF8.GetString(Convert.FromBase64String(parts[1]));
+                    string bName = Encoding.UTF8.GetString(Convert.FromBase64String(parts[2]));
+                    string mName = Encoding.UTF8.GetString(Convert.FromBase64String(parts[3]));
+                    resp = "OK:" + BeginInspect(pReal, bName, mName);
+                } else if (cmd == "COMMIT_MARKER") {
+                    string mName = Encoding.UTF8.GetString(Convert.FromBase64String(parts[1]));
+                    CommitMarker(mName);
+                    resp = "OK:DONE";
+                } else if (cmd == "COMMIT_EMPTY") {
+                    var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 1; i < parts.Length; i++) {
+                        if (!string.IsNullOrEmpty(parts[i])) {
+                            allowed.Add(Encoding.UTF8.GetString(Convert.FromBase64String(parts[i])));
+                        }
+                    }
+                    CommitEmpty(allowed);
+                    resp = "OK:DONE";
+                } else if (cmd == "ABORT") {
+                    Abort();
+                    resp = "OK:ABORTED";
+                } else {
+                    Abort();
+                    resp = "ERR:Unknown command";
+                }
+            } catch (Exception ex) {
+                Abort();
+                resp = "ERR:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(ex.Message));
+            }
+            Console.Out.WriteLine(resp);
+            Console.Out.Flush();
+        }
+        Abort();
+    }
+}
+'@
+Add-Type -TypeDefinition $cs
+[MobileWinOwnedDirDeleter]::Loop([uint32]__PARENT_PID__)
+`;
+
+const WIN_OWNED_DIR_DELETE_WORKER = `
+const { parentPort, workerData } = require('node:worker_threads');
+const { spawn } = require('node:child_process');
+
+const sab = workerData.sab;
+const ctrl = new Int32Array(sab);
+const sharedBuf = Buffer.from(sab, 16);
+
+const reportWorkerError = (err) => {
+  const msg = Buffer.from(String(err && err.message ? err.message : err), 'utf8');
+  const len = Math.min(msg.length, sharedBuf.length);
+  msg.copy(sharedBuf, 0, 0, len);
+  Atomics.store(ctrl, 1, len);
+  Atomics.store(ctrl, 0, 2);
+  Atomics.notify(ctrl, 0);
+};
+process.on('uncaughtException', reportWorkerError);
+
+try {
+  const bootstrap = '$b=[Console]::In.ReadLine(); &([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b))))';
+  const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', bootstrap], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  ps.unref();
+  let outBuf = '';
+  let errBuf = '';
+  const waiters = [];
+  const lines = [];
+  ps.stdout.on('data', (chunk) => {
+    outBuf += chunk.toString('utf8');
+    while (true) {
+      const nl = outBuf.indexOf('\\n');
+      if (nl < 0) break;
+      const line = outBuf.slice(0, nl).trim();
+      outBuf = outBuf.slice(nl + 1);
+      if (!line) continue;
+      if (waiters.length > 0) waiters.shift().resolve(line);
+      else lines.push(line);
+    }
+  });
+  ps.stderr.on('data', (chunk) => { errBuf += chunk.toString('utf8'); });
+  const failAll = (msg) => {
+    while (waiters.length > 0) waiters.shift().reject(new Error(msg));
+  };
+  ps.once('close', (code) => failAll('Win owned-dir deleter exited (' + code + '): ' + errBuf.trim()));
+  ps.once('error', (err) => failAll(err.message));
+
+  const nextResp = () => {
+    if (lines.length > 0) return Promise.resolve(lines.shift());
+    return new Promise((resolve, reject) => waiters.push({ resolve, reject }));
+  };
+  const sendCmd = (cmdLine) => {
+    ps.stdin.write(cmdLine + '\\n');
+    return nextResp();
+  };
+  const decodeResp = (line) => {
+    if (line.startsWith('ERR:')) {
+      const msgB64 = line.slice(4);
+      try { throw new Error(Buffer.from(msgB64, 'base64').toString('utf8')); }
+      catch (e) { throw (e && e.message) ? e : new Error(line); }
+    }
+    if (line.startsWith('OK:')) return line.slice(3);
+    throw new Error('Unexpected deleter response: ' + line);
+  };
+
+  ps.stdin.write(Buffer.from(workerData.psCode, 'utf8').toString('base64') + '\\n');
+
+  (async () => {
+    const ready = await nextResp();
+    if (ready !== 'READY') throw new Error('Win deleter failed to start: ' + ready + ' ' + errBuf);
+    parentPort.on('message', async (req) => {
+      try {
+        if (req && req.shutdown) {
+          try { ps.kill(); } catch {}
+          return;
+        }
+        const resStr = decodeResp(await sendCmd(req.cmd));
+        const enc = Buffer.from(resStr, 'utf8');
+        if (enc.length > sharedBuf.length) {
+          throw new Error('Deleter response exceeded shared buffer capacity (' + enc.length + ')');
+        }
+        enc.copy(sharedBuf, 0);
+        Atomics.store(ctrl, 1, enc.length);
+        Atomics.store(ctrl, 0, 1);
+        Atomics.notify(ctrl, 0);
+      } catch (err) {
+        reportWorkerError(err);
+      }
+    });
+    Atomics.store(ctrl, 0, 1);
+    Atomics.notify(ctrl, 0);
+  })().catch(reportWorkerError);
+} catch (err) {
+  reportWorkerError(err);
+}
+`;
+
+let winDeleterState = null;
+function callWinOwnedDirDeleter(cmd) {
+  if (!winDeleterState) {
+    const sab = new SharedArrayBuffer(4 * 1024 * 1024);
+    const ctrl = new Int32Array(sab);
+    const worker = new Worker(WIN_OWNED_DIR_DELETE_WORKER, {
+      eval: true,
+      execArgv: [],
+      workerData: {
+        sab,
+        psCode: MOBILE_WIN_OWNED_DIR_DELETER_PS.replace('__PARENT_PID__', String(process.pid)),
+      },
+    });
+    worker.on('error', () => {});
+    worker.unref();
+    const waitRes = Atomics.wait(ctrl, 0, 0, 20000);
+    const st = Atomics.load(ctrl, 0);
+    if (st !== 1) {
+      const len = Atomics.load(ctrl, 1);
+      const msg = len > 0 ? Buffer.from(sab, 16, len).toString('utf8') : `init wait=${waitRes}`;
+      worker.terminate();
+      throw new Error(`Failed to initialize Windows handle deleter: ${msg}`);
+    }
+    winDeleterState = { sab, ctrl, worker };
+    process.once('exit', () => {
+      try { worker.postMessage({ shutdown: true }); } catch {}
+      try { worker.terminate(); } catch {}
+    });
   }
+  const { sab, ctrl, worker } = winDeleterState;
+  Atomics.store(ctrl, 0, 0);
+  worker.postMessage({ cmd });
+  const waitRes = Atomics.wait(ctrl, 0, 0, 60000);
+  const st = Atomics.load(ctrl, 0);
+  const len = Atomics.load(ctrl, 1);
+  const payload = len > 0 ? Buffer.from(sab, 16, len).toString('utf8') : '';
+  if (st !== 1) {
+    throw new Error(payload || `Windows handle deleter failed (wait=${waitRes}, status=${st})`);
+  }
+  return payload;
+}
+
+const POSIX_OWNED_DIR_DELETE_PY = `
+import json, os, re, stat, sys
+
+parent_real, base_name, marker_name, expected_dest_real, tx_id, allow_empty_s = sys.argv[1:7]
+allow_empty = allow_empty_s == '1'
+o_dir = getattr(os, 'O_DIRECTORY', 0)
+o_nofol = getattr(os, 'O_NOFOLLOW', 0)
+
+if not base_name or base_name in ('.', '..') or '/' in base_name or '\\\\' in base_name:
+    raise RuntimeError(f'Invalid cleanup directory name: {base_name}')
+
+def open_ancestors(real_path):
+    parts = [p for p in real_path.split('/') if p]
+    fd = os.open('/', os.O_RDONLY | o_dir | o_nofol)
+    try:
+        for seg in parts:
+            nxt = os.open(seg, os.O_RDONLY | o_dir | o_nofol, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+def is_pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+parent_fd = open_ancestors(parent_real)
+root_fd = None
+marker_fd = None
+try:
+    try:
+        pst = os.lstat(base_name, dir_fd=parent_fd)
+    except FileNotFoundError:
+        sys.exit(0)
+    if stat.S_ISLNK(pst.st_mode) or not stat.S_ISDIR(pst.st_mode):
+        raise RuntimeError(f'Refusing to delete symlink or non-directory cleanup root: {base_name}')
+    root_fd = os.open(base_name, os.O_RDONLY | o_dir | o_nofol, dir_fd=parent_fd)
+    rst = os.fstat(root_fd)
+    if not stat.S_ISDIR(rst.st_mode) or (rst.st_dev, rst.st_ino) != (pst.st_dev, pst.st_ino):
+        raise RuntimeError('Owned cleanup directory changed identity while opening')
+
+    try:
+        marker_fd = os.open(marker_name, os.O_RDONLY | o_nofol, dir_fd=root_fd)
+    except FileNotFoundError:
+        marker_fd = None
+
+    if marker_fd is not None:
+        mst = os.fstat(marker_fd)
+        if not stat.S_ISREG(mst.st_mode) or mst.st_nlink != 1:
+            raise RuntimeError(f'Ownership marker failed regular/link-count check: {marker_name}')
+        chunks = []
+        total = 0
+        limit = 16 * 1024 * 1024
+        while total <= limit:
+            chunk = os.read(marker_fd, min(65536, limit + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        raw = b''.join(chunks)
+        if len(raw) > 16 * 1024 * 1024:
+            raise RuntimeError('Ownership marker too large')
+        m = json.loads(raw.decode('utf-8'))
+        dest_val = m.get('dest', '') if isinstance(m, dict) else ''
+        valid = (
+            isinstance(m, dict)
+            and m.get('owner') == 'whaleisle-mobile-stage'
+            and m.get('format') == 1
+            and m.get('txId') == tx_id
+            and isinstance(dest_val, str)
+            and bool(dest_val.strip())
+            and os.path.realpath(dest_val) == expected_dest_real
+        )
+        if not valid:
+            raise RuntimeError(f'Refusing directory deletion with mismatched ownership marker metadata: {marker_name}')
+
+        def clean_fd(dfd, skip_name):
+            for name in os.listdir(dfd):
+                if skip_name and name == skip_name:
+                    continue
+                cst = os.lstat(name, dir_fd=dfd)
+                if stat.S_ISLNK(cst.st_mode):
+                    os.unlink(name, dir_fd=dfd)
+                elif stat.S_ISDIR(cst.st_mode):
+                    sub_fd = os.open(name, os.O_RDONLY | o_dir | o_nofol, dir_fd=dfd)
+                    try:
+                        sst = os.fstat(sub_fd)
+                        if (sst.st_dev, sst.st_ino) != (cst.st_dev, cst.st_ino):
+                            raise RuntimeError(f'Subdirectory changed identity while opening: {name}')
+                        clean_fd(sub_fd, None)
+                    finally:
+                        os.close(sub_fd)
+                    after = os.lstat(name, dir_fd=dfd)
+                    if (after.st_dev, after.st_ino) != (cst.st_dev, cst.st_ino):
+                        raise RuntimeError(f'Subdirectory changed identity before rmdir: {name}')
+                    os.rmdir(name, dir_fd=dfd)
+                else:
+                    os.unlink(name, dir_fd=dfd)
+
+        clean_fd(root_fd, marker_name)
+        left = os.listdir(root_fd)
+        if any(x != marker_name for x in left):
+            raise RuntimeError('Unexpected entry remained before marker unlink')
+        ma = os.lstat(marker_name, dir_fd=root_fd)
+        if (ma.st_dev, ma.st_ino) != (mst.st_dev, mst.st_ino):
+            raise RuntimeError('Ownership marker changed identity before unlink')
+        os.close(marker_fd)
+        marker_fd = None
+        os.unlink(marker_name, dir_fd=root_fd)
+    else:
+        if not allow_empty:
+            raise RuntimeError(f'Refusing to delete directory missing required ownership marker {marker_name}')
+        names = os.listdir(root_fd)
+        pat = re.compile(r'^\\.whaleisle-stage-candidate\\.json\\.tmp\\.(\\d+)\\.([0-9a-fA-F]+)$')
+        for name in names:
+            cst = os.lstat(name, dir_fd=root_fd)
+            if stat.S_ISLNK(cst.st_mode) or not stat.S_ISREG(cst.st_mode) or cst.st_nlink != 1:
+                raise RuntimeError(f'Refusing unexpected non-regular entry in empty cleanup dir: {name}')
+            mt = pat.match(name)
+            if not mt or is_pid_alive(int(mt.group(1))):
+                raise RuntimeError(f'Refusing to delete unowned entry in directory missing marker: {name}')
+        for name in names:
+            cst = os.lstat(name, dir_fd=root_fd)
+            if stat.S_ISLNK(cst.st_mode) or not stat.S_ISREG(cst.st_mode) or cst.st_nlink != 1:
+                raise RuntimeError(f'Entry changed type before unlink: {name}')
+            os.unlink(name, dir_fd=root_fd)
+
+    if os.listdir(root_fd):
+        raise RuntimeError('Cleanup directory still non-empty before rmdir')
+    os.close(root_fd)
+    root_fd = None
+    pa = os.lstat(base_name, dir_fd=parent_fd)
+    if (pa.st_dev, pa.st_ino) != (rst.st_dev, rst.st_ino):
+        raise RuntimeError('Owned cleanup directory changed identity before rmdir')
+    os.rmdir(base_name, dir_fd=parent_fd)
+finally:
+    if marker_fd is not None:
+        try: os.close(marker_fd)
+        except OSError: pass
+    if root_fd is not None:
+        try: os.close(root_fd)
+        except OSError: pass
+    os.close(parent_fd)
+`;
+
+function isDeadStageMarkerTmpName(name) {
+  const prefix = `${STAGE_CANDIDATE_MARKER}.tmp.`;
+  if (typeof name !== 'string' || !name.startsWith(prefix)) return false;
+  const rest = name.slice(prefix.length);
+  const dot = rest.indexOf('.');
+  if (dot <= 0) return false;
+  const pidNum = Number(rest.slice(0, dot));
+  const hex = rest.slice(dot + 1);
+  return Number.isInteger(pidNum) && pidNum > 0 && /^[0-9a-f]+$/i.test(hex) && !isProcessAlive(pidNum);
 }
 
 export function removeOwnedDirMarkerLast(dirPath, markerName, { destReal = '', txId = '', allowEmpty = false } = {}) {
@@ -1468,96 +2264,85 @@ export function removeOwnedDirMarkerLast(dirPath, markerName, { destReal = '', t
     throw new Error(`Refusing to delete symlink or non-directory cleanup root: ${absDir}`);
   }
   const absParent = path.dirname(absDir);
+  const baseName = path.basename(absDir);
   const parentReal = fs.realpathSync(absParent);
-  const expectedSelfReal = path.join(parentReal, path.basename(absDir));
+  const expectedSelfReal = path.join(parentReal, baseName);
   const selfReal = fs.realpathSync(absDir);
   if (!sameResolvedPath(selfReal, expectedSelfReal)) {
     throw new Error(`Refusing cleanup directory whose realpath diverges from parent path: ${absDir}`);
   }
+  assertNoSymlinkEscapeInAncestors(parentReal, absDir);
 
-  const markerPath = path.join(absDir, markerName);
-  const mSt = fs.lstatSync(markerPath, {throwIfNoEntry: false});
-  if (mSt) {
-    if (mSt.isSymbolicLink() || !mSt.isFile()) {
-      throw new Error(`Refusing non-regular or symlink ownership marker: ${markerPath}`);
-    }
-    let markerFd;
-    let mfSt;
-    try {
-      const openFlags = process.platform === 'win32' ? fs.constants.O_RDONLY : (fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-      markerFd = fs.openSync(markerPath, openFlags);
-      mfSt = fs.fstatSync(markerFd);
-      if (mfSt.isSymbolicLink() || !mfSt.isFile() || mfSt.dev !== mSt.dev || mfSt.ino !== mSt.ino || mfSt.nlink !== 1) {
-        throw new Error(`Ownership marker failed handle identity or link-count verification: ${markerPath}`);
+  if (process.platform === 'win32') {
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+    const inspectResp = callWinOwnedDirDeleter(`BEGIN\t${b64(parentReal)}\t${b64(baseName)}\t${b64(markerName)}`);
+    if (inspectResp === 'MISSING') return;
+    if (inspectResp.startsWith('MARKER:')) {
+      let validMarker = false;
+      try {
+        const markerRaw = Buffer.from(inspectResp.slice('MARKER:'.length), 'base64').toString('utf8');
+        const marker = JSON.parse(markerRaw);
+        validMarker = Boolean(
+          marker &&
+          marker.owner === STAGE_TX_OWNER &&
+          marker.format === 1 &&
+          marker.txId === txId &&
+          typeof marker.dest === 'string' &&
+          marker.dest.trim() &&
+          sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(marker.dest))), expectedDestReal)
+        );
+      } catch {
+        validMarker = false;
       }
-      assertPinnedRootDirUnchanged(absDir, st);
-      const markerReal = fs.realpathSync(markerPath);
-      if (!sameResolvedPath(markerReal, path.join(selfReal, markerName))) {
-        throw new Error(`Ownership marker realpath escaped owned directory: ${markerPath}`);
-      }
-      const marker = JSON.parse(fs.readFileSync(markerFd, 'utf8'));
-      const validMarker = Boolean(
-        marker &&
-        marker.owner === STAGE_TX_OWNER &&
-        marker.format === 1 &&
-        marker.txId === txId &&
-        typeof marker.dest === 'string' &&
-        marker.dest.trim() &&
-        sameResolvedPath(realOrAncestor(stripWinExtendedPrefix(path.resolve(marker.dest))), expectedDestReal)
-      );
       if (!validMarker) {
-        throw new Error(`Refusing directory deletion with mismatched ownership marker metadata: ${markerPath}`);
+        try { callWinOwnedDirDeleter('ABORT'); } catch {}
+        throw new Error(`Refusing directory deletion with mismatched ownership marker metadata: ${path.join(absDir, markerName)}`);
       }
-      removeDirChildrenNoFollow(absDir, st, selfReal, absDir, st, markerName);
-    } finally {
-      if (markerFd !== undefined) {
-        try { fs.closeSync(markerFd); } catch {}
-        markerFd = undefined;
-      }
+      callWinOwnedDirDeleter(`COMMIT_MARKER\t${b64(markerName)}`);
+      return;
     }
-    assertPinnedRootDirUnchanged(absDir, st);
-    const mAfter = fs.lstatSync(markerPath, {throwIfNoEntry: false});
-    if (mAfter) {
-      if (mAfter.isSymbolicLink() || !mAfter.isFile() || mAfter.dev !== mfSt.dev || mAfter.ino !== mfSt.ino) {
-        throw new Error(`Ownership marker changed identity before unlink: ${markerPath}`);
+    if (inspectResp.startsWith('NO_MARKER:')) {
+      let entries = [];
+      try {
+        entries = JSON.parse(Buffer.from(inspectResp.slice('NO_MARKER:'.length), 'base64').toString('utf8'));
+      } catch (err) {
+        try { callWinOwnedDirDeleter('ABORT'); } catch {}
+        throw err;
       }
-      fs.unlinkSync(markerPath);
+      if (!allowEmpty) {
+        try { callWinOwnedDirDeleter('ABORT'); } catch {}
+        throw new Error(`Refusing to delete directory missing required ownership marker ${markerName}: ${absDir}`);
+      }
+      const allDeadTmp = entries.every((e) => e && !e.isDir && !e.isReparse && isDeadStageMarkerTmpName(e.name));
+      if (!allDeadTmp) {
+        try { callWinOwnedDirDeleter('ABORT'); } catch {}
+        throw new Error(`Refusing to delete non-empty directory missing ownership marker ${markerName}: ${absDir}`);
+      }
+      callWinOwnedDirDeleter(
+        entries.length > 0
+          ? `COMMIT_EMPTY\t${entries.map((e) => b64(e.name)).join('\t')}`
+          : 'COMMIT_EMPTY'
+      );
+      return;
     }
-    assertPinnedRootDirUnchanged(absDir, st);
-    fs.rmdirSync(absDir);
-    return;
+    try { callWinOwnedDirDeleter('ABORT'); } catch {}
+    throw new Error(`Unexpected inspection response from Windows handle deleter: ${inspectResp}`);
   }
 
-  if (!allowEmpty) {
-    throw new Error(`Refusing to delete directory missing required ownership marker ${markerName}: ${absDir}`);
+  const pyRes = spawnSync(
+    'python3',
+    ['-c', POSIX_OWNED_DIR_DELETE_PY, parentReal, baseName, markerName, expectedDestReal, txId, allowEmpty ? '1' : '0'],
+    { encoding: 'utf8' }
+  );
+  if (pyRes.error || pyRes.status !== 0) {
+    throw new Error(
+      `POSIX handle-relative directory deletion failed for ${absDir}: ${pyRes.stderr?.trim() || pyRes.error?.message || `exit ${pyRes.status}`}`
+    );
   }
-  const entries = fs.readdirSync(absDir, {withFileTypes: true});
-  if (entries.length > 0 && !entries.every(isDeadStageMarkerTmpEntry)) {
-    throw new Error(`Refusing to delete non-empty directory missing ownership marker ${markerName}: ${absDir}`);
-  }
-  for (const entry of entries) {
-    const ep = path.join(absDir, entry.name);
-    const eSt = fs.lstatSync(ep, {throwIfNoEntry: false});
-    if (!eSt) continue;
-    if (eSt.isSymbolicLink() || !eSt.isFile()) {
-      throw new Error(`Refusing unexpected non-regular entry in empty cleanup dir: ${ep}`);
-    }
-    fs.unlinkSync(ep);
-  }
-  assertPinnedRootDirUnchanged(absDir, st);
-  fs.rmdirSync(absDir);
 }
 
 function isDeadStageMarkerTmpEntry(entry) {
-  if (!entry || entry.isSymbolicLink() || !entry.isFile()) return false;
-  const prefix = `${STAGE_CANDIDATE_MARKER}.tmp.`;
-  if (!entry.name.startsWith(prefix)) return false;
-  const rest = entry.name.slice(prefix.length);
-  const dot = rest.indexOf('.');
-  if (dot <= 0) return false;
-  const pidNum = Number(rest.slice(0, dot));
-  const hex = rest.slice(dot + 1);
-  return Number.isInteger(pidNum) && pidNum > 0 && /^[0-9a-f]+$/i.test(hex) && !isProcessAlive(pidNum);
+  return Boolean(entry && !entry.isSymbolicLink() && entry.isFile() && isDeadStageMarkerTmpName(entry.name));
 }
 
 function isOwnedStageCandidateDir(dirPath, destReal, txId, {allowEmpty = false} = {}) {
@@ -1900,7 +2685,7 @@ function recoverInterruptedStage(destPath, txPath) {
           return;
         }
         if (
-          (tx.state === 'rollback-restored' || tx.state === 'rollback-failed') &&
+          (tx.state === 'rolling-back' || tx.state === 'rollback-restored' || tx.state === 'rollback-failed') &&
           !destHasThisTxMarker &&
           isOwnedStagedRuntimeDir(destReal) &&
           isVerifiedDestDir(destReal)
@@ -2957,24 +3742,6 @@ exit $code
     waitExit: () => exitPromise,
   };
 }
-function normalizePosixMatchPath(rawPath) {
-  if (typeof rawPath !== 'string' || !rawPath.trim()) return '';
-  let norm = path.posix.normalize(rawPath.replace(/\\/g, '/'));
-  if (norm.length > 1 && norm.endsWith('/')) {
-    norm = norm.slice(0, -1);
-  }
-  return norm;
-}
-
-function sameOrInsidePosixPath(rootNorm, rawTarget) {
-  if (!rootNorm) return false;
-  const targetNorm = normalizePosixMatchPath(rawTarget);
-  if (!targetNorm) return false;
-  if (targetNorm === rootNorm) return true;
-  const prefix = rootNorm === '/' ? '/' : `${rootNorm}/`;
-  return targetNorm.startsWith(prefix);
-}
-
 export function matchPosixWorkProcesses(records, { rootPid = 0, pgid = 0, execId = '', token = '', workPath = '', selfPid = process.pid } = {}) {
   const childrenByPpid = new Map();
   for (const r of records || []) {
@@ -3003,20 +3770,17 @@ export function matchPosixWorkProcesses(records, { rootPid = 0, pgid = 0, execId
   }
   const matched = new Set();
   const execNeedle = execId ? `WHALEISLE_MOBILE_WORK_EXEC_ID=${execId}` : '';
-  const workNorm = normalizePosixMatchPath(workPath);
   for (const r of records || []) {
     if (!r || !Number.isInteger(r.pid) || r.pid <= 0 || r.pid === selfPid) continue;
     if (
       treePids.has(r.pid) ||
       (Number.isInteger(pgid) && pgid > 0 && r.pgid === pgid) ||
-      (execNeedle && typeof r.environ === 'string' && r.environ.split(/[\s\0]+/).includes(execNeedle)) ||
-      (workNorm && typeof r.cwd === 'string' && r.cwd && sameOrInsidePosixPath(workNorm, r.cwd)) ||
-      (workNorm && typeof r.cmdline === 'string' && r.cmdline.includes(workNorm))
+      (execNeedle && typeof r.environ === 'string' && r.environ.split(/[\s\0]+/).includes(execNeedle))
     ) {
       matched.add(r.pid);
     }
   }
-  // Transitive closure over descendants of all initially matched processes (e.g., setsid children that cleared env).
+  // Transitive closure over descendants of all provably owned processes (e.g., setsid children that cleared env).
   const closureQueue = [...matched];
   while (closureQueue.length > 0) {
     const cur = closureQueue.shift();
@@ -3110,17 +3874,17 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
   const workPath = normalizeWorkLockRoot(work);
   let effectiveToken = typeof externalToken === 'string' ? externalToken.trim() : '';
   const ownsLease = !effectiveToken;
+  const execId = crypto.randomBytes(8).toString('hex');
   if (ownsLease) {
     validateWorkDisjointness(work, { source, modelFile, extraProtected });
     effectiveToken = crypto.randomBytes(16).toString('hex');
     acquireWorkLock(workPath, effectiveToken, { source, modelFile, extraProtected, ownerPid: process.pid });
-  } else if (!hasMatchingWorkLease(workPath, effectiveToken)) {
-    throw new Error(`Work directory lock token is invalid or expired: ${workPath}`);
+  } else {
+    tryEnterExistingWorkLease(workPath, effectiveToken, execId, { requireEnter: true });
   }
   const envDrainMs = Number(process.env.WHALEISLE_MOBILE_DRAIN_TIMEOUT_MS);
   const drainTimeoutMs = (Number.isInteger(envDrainMs) && envDrainMs > 0) ? envDrainMs : 15000;
-  const execId = crypto.randomBytes(8).toString('hex');
-  let markedInFlight = false;
+  let markedInFlight = !ownsLease;
   let registeredChildPid = 0;
   let registeredPgid;
   let winHolder = null;
@@ -3133,8 +3897,10 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
   let spawnedGate = false;
   let gateChild = null;
   try {
-    markWorkLeaseExecInFlight(workPath, effectiveToken, execId, 'add');
-    markedInFlight = true;
+    if (!markedInFlight) {
+      markWorkLeaseExecInFlight(workPath, effectiveToken, execId, 'add');
+      markedInFlight = true;
+    }
     const selfScript = fileURLToPath(import.meta.url);
     const child = spawn(
       process.execPath,
@@ -3277,9 +4043,9 @@ export async function execWorkTransaction({ work, token: externalToken = '', sou
       }
     } else if (registeredPgid) {
       // Supported POSIX contract: without OS subreaper/cgroup isolation (Windows Job Objects),
-      // POSIX drain tracking requires descendants to remain identifiable via PGID, PPID tree,
-      // inherited WHALEISLE_MOBILE_WORK_EXEC_ID env, or cwd/cmdline within workPath, and fails
-      // closed if process enumeration errors or any matching descendant survives cleanup.
+      // POSIX drain tracking terminates only provably owned processes via PGID, PPID tree,
+      // inherited WHALEISLE_MOBILE_WORK_EXEC_ID env, and their descendants, and fails closed
+      // if process enumeration errors or any owned descendant survives cleanup.
       const posixFilter = { rootPid: registeredChildPid, pgid: registeredPgid, execId, token: effectiveToken, workPath };
       const deadline = Date.now() + drainTimeoutMs;
       let scanResult = findRemainingPosixWorkProcesses(posixFilter);

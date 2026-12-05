@@ -1070,6 +1070,95 @@ func TestPortableManifestValidationAndContainment(t *testing.T) {
 	}
 }
 
+func TestPortableInitBindsRootAndPreservesHardLinkedConfig(t *testing.T) {
+	prev := SetPortableDesktopRoot("")
+	t.Cleanup(func() { SetPortableDesktopRoot(prev) })
+	t.Setenv(paths.EnvUserData, "")
+	t.Setenv(paths.EnvVendor, "")
+	t.Setenv("WHALEISLE_ISOLATED", "")
+	for _, key := range []string{"PATH", "NPM_CONFIG_USERCONFIG", "NPM_CONFIG_GLOBALCONFIG", "NPM_CONFIG_STORE_DIR"} {
+		t.Setenv(key, os.Getenv(key))
+	}
+
+	baseTmp := t.TempDir()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
+	root := filepath.Join(baseTmp, "bundle")
+	if err := os.MkdirAll(filepath.Join(root, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pnpm := filepath.Join(root, "runtime", "pnpm", "pnpm.exe")
+	nodeExe := filepath.Join(root, "runtime", "node", "node.exe")
+	vendor := filepath.Join(root, "runtime", "vendor")
+	for _, rel := range []string{
+		pnpm, nodeExe,
+		filepath.Join(vendor, "host-session-runtime.json"),
+		filepath.Join(vendor, "harness-upstream.json"),
+		filepath.Join(vendor, "deepseek-harness", "apps", "cli", "lib", "bin.js"),
+		filepath.Join(vendor, "deepseek-harness", "apps", "web", "dist", "index.html"),
+		filepath.Join(vendor, "deepseek-harness", "packages", "core", "session", "lib", "index.js"),
+		filepath.Join(vendor, "deepseek-harness", "packages", "session", "session-persistence", "lib", "index.js"),
+		filepath.Join(vendor, "deepseek-harness", "packages", "client", "ui-visual-replies", "lib", "index.js"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rel, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifestRaw, _ := json.Marshal(PortableDesktopManifest{SchemaVersion: 1, Kind: "whaleisle-isolated-portable", UserData: "data", Runtime: "runtime", Entry: "WhaleIsle.exe"})
+	if err := os.WriteFile(filepath.Join(root, "portable-package.json"), manifestRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hard-linked config sentinel: portable init binds *os.Root before creating/updating config or workspace.
+	origResolve := portableHarnessResolve
+	portableHarnessResolve = func(harness.LaunchOptions, int) (harness.Plan, error) {
+		return harness.Plan{}, nil
+	}
+	t.Cleanup(func() { portableHarnessResolve = origResolve })
+
+	sentinel := filepath.Join(baseTmp, "external-sentinel.json")
+	if err := os.WriteFile(sentinel, []byte(`{"sentinel":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := PreparePortableDesktopAt(filepath.Join(root, "WhaleIsle.exe")); err != nil {
+		t.Fatalf("PreparePortableDesktopAt: %v", err)
+	}
+	canonData, boundRoot, _, ok := paths.BoundIsolatedUserData()
+	if !ok || boundRoot == nil {
+		t.Fatal("PreparePortableDesktopAt did not bind isolated profile root")
+	}
+	nativeRoot, nativeOK := paths.BoundIsolatedNativeRoot()
+	if !nativeOK || nativeRoot == nil {
+		t.Fatal("PreparePortableDesktopAt did not bind native sub-root")
+	}
+	setter := &fakePathSetter{}
+	if err := PrepareIsolatedDesktop(setter); err != nil {
+		t.Fatalf("PrepareIsolatedDesktop after portable bind: %v", err)
+	}
+	if setter.userDataRoot != nativeRoot {
+		t.Fatalf("PrepareIsolatedDesktop did not reuse bound nativeRoot (got=%v want=%v)", setter.userDataRoot, nativeRoot)
+	}
+	// Verify store writes through boundRoot preserve hard-link isolation.
+	if err := boundRoot.Remove(config.FileName); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(sentinel, filepath.Join(canonData, config.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	store, err := config.OpenInRoot(canonData, boundRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *config.Config) { c.Theme = "dark" }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != `{"sentinel":true}` {
+		t.Fatalf("portable hard-linked sentinel mutated: %q err=%v", string(got), err)
+	}
+}
+
 func TestLauncherUpdateProbeIsNonBlockingAndDeduplicates(t *testing.T) {
 	var requests atomic.Int32
 	requested := make(chan struct{}, 4)

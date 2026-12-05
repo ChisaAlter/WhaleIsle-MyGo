@@ -261,14 +261,16 @@ func (w *welcomeWindow) saveAPIKey() {
 	w.refresh()
 	win := w.win
 	go func() {
-		dir := paths.UserDataDir()
-		existing, err := credentials.Load(dir)
-		if err != nil {
-			err = fmt.Errorf("%s: %w", i18n.T(i18n.KeyCmdCouldNotReadTheExistingCredentials), err)
-		}
+		targetDir, profileRoot, err := isolatedCredentialsTarget(paths.UserDataDir())
+		var existing credentials.Credentials
 		if err == nil {
-			existing.APIKey = key
-			err = credentials.SaveSharedProfile(dir, existing)
+			existing, err = credentials.LoadInRoot(targetDir, profileRoot)
+			if err != nil {
+				err = fmt.Errorf("%s: %w", i18n.T(i18n.KeyCmdCouldNotReadTheExistingCredentials), err)
+			} else {
+				existing.APIKey = key
+				err = credentials.SaveSharedProfileInRoot(targetDir, profileRoot, existing)
+			}
 		}
 		if win == nil || win.IsDestroyed() {
 			return

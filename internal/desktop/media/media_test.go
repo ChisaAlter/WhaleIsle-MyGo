@@ -310,3 +310,43 @@ func TestFileRevisionKeysDistinctPictures(t *testing.T) {
 		t.Fatal("same revision must share the key")
 	}
 }
+
+func TestDiskCacheInRootPreservesLRUEviction(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	// Budget 40 allows max entry 10 bytes and prunes to <= 36 bytes when exceeded.
+	dc := newDiskCacheInRoot(dir, root, 40)
+	payload := []byte("012345678") // 9 bytes
+	dc.put("aaa1", payload)
+	dc.put("bbb1", payload)
+
+	oldA := time.Now().Add(-3 * time.Hour)
+	oldB := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "aa", "aaa1.png"), oldA, oldA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(dir, "bb", "bbb1.png"), oldB, oldB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading aaa1 through the root-bound cache refreshes its timestamp for LRU.
+	if got := dc.get("aaa1"); !bytes.Equal(got, payload) {
+		t.Fatalf("get(aaa1) = %q, want %q", got, payload)
+	}
+
+	dc.put("ccc1", payload)
+	dc.put("ddd1", payload)
+	dc.put("eee1", payload) // Total 45 > 40 triggers prune; bbb1 must be evicted instead of aaa1.
+
+	if got := dc.get("aaa1"); !bytes.Equal(got, payload) {
+		t.Fatalf("recently read entry aaa1 was evicted instead of bbb1; got=%v", got)
+	}
+	if got := dc.get("bbb1"); got != nil {
+		t.Fatalf("oldest unread entry bbb1 survived LRU prune: %q", got)
+	}
+}
