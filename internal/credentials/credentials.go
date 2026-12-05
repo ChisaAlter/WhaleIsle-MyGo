@@ -497,17 +497,21 @@ func decryptEnvelopeRawInRoot(dir string, root *os.Root, data []byte) (map[strin
 		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
 	}
 	var (
-		key, plaintext []byte
-		usedLegacy     bool
+		key, plaintext        []byte
+		usedLegacy, decrypted bool
 	)
-	if env.Version == EnvelopeVersion {
-		plaintext, usedLegacy, err = decryptSafeStorageInRoot(dir, root, blob)
-	} else if env.Version == credentialOS.version {
+	if env.Version == credentialOS.version {
 		if root != nil && credentialOS.keyInRoot != nil {
 			key, err = credentialOS.keyInRoot(dir, root, false)
-		} else {
+		} else if credentialOS.key != nil {
 			key, err = credentialOS.key(dir, false)
+		} else {
+			plaintext, usedLegacy, err = decryptSafeStorageInRoot(dir, root, blob)
+			decrypted = true
 		}
+	} else if env.Version == EnvelopeVersion {
+		plaintext, usedLegacy, err = decryptSafeStorageInRoot(dir, root, blob)
+		decrypted = true
 	} else {
 		return nil, Credentials{}, false, ErrUnsupportedEnvelopeVersion
 	}
@@ -515,7 +519,7 @@ func decryptEnvelopeRawInRoot(dir string, root *os.Root, data []byte) (map[strin
 	if err != nil {
 		return nil, Credentials{}, false, err
 	}
-	if env.Version != EnvelopeVersion {
+	if !decrypted {
 		plaintext, err = open(key, blob)
 	}
 	if err != nil {

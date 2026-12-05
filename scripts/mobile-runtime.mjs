@@ -101,6 +101,10 @@ function normalizeSafePath(rawPath, label) {
   }
   return stripWinExtendedPrefix(path.resolve(candidate));
 }
+function realpathNative(resolvedPath) {
+  const realFn = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
+  return stripWinExtendedPrefix(realFn(resolvedPath));
+}
 function realOrAncestor(resolvedAbs) {
   const tail = [];
   let cur = resolvedAbs;
@@ -110,8 +114,7 @@ function realOrAncestor(resolvedAbs) {
     tail.unshift(path.basename(cur));
     cur = parent;
   }
-  const realFn = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
-  const realCur = stripWinExtendedPrefix(realFn(cur));
+  const realCur = realpathNative(cur);
   return tail.length ? path.join(realCur, ...tail) : realCur;
 }
 function sameOrInsidePath(root, target) {
@@ -3121,7 +3124,10 @@ try:
             marker_fd = os.open('source-provenance.json', os.O_RDONLY | o_nofol | o_nonblock, dir_fd=root_fd)
         except FileNotFoundError:
             raise RuntimeError(f'Refusing to delete existing unowned non-empty work directory: {base_name}')
-        validate_provenance_fd(root_fd, marker_fd)
+        try:
+            validate_provenance_fd(root_fd, marker_fd)
+        except Exception as exc:
+            raise RuntimeError(f'Refusing to delete existing unowned non-empty work directory ({exc}): {base_name}') from exc
         sys.exit(0)
 
     unlink_name = marker_name
@@ -3139,7 +3145,10 @@ try:
 
     if marker_fd is not None:
         if unlink_name == 'source-provenance.json' or mode == 'work-prov':
-            mst = validate_provenance_fd(root_fd, marker_fd)
+            try:
+                mst = validate_provenance_fd(root_fd, marker_fd)
+            except Exception as exc:
+                raise RuntimeError(f'Refusing to delete existing unowned non-empty work directory ({exc}): {base_name}') from exc
         else:
             mst, raw = read_reg_fd_bounded(marker_fd, unlink_name)
             m = json.loads(raw.decode('utf-8'))
@@ -3275,9 +3284,9 @@ function resolveHandleDeleteDirParts(dirPath) {
   }
   const absParent = path.dirname(absDir);
   const baseName = path.basename(absDir);
-  const parentReal = fs.realpathSync(absParent);
+  const parentReal = realpathNative(absParent);
   const expectedSelfReal = path.join(parentReal, baseName);
-  const selfReal = fs.realpathSync(absDir);
+  const selfReal = realpathNative(absDir);
   if (!sameResolvedPath(selfReal, expectedSelfReal)) {
     throw new Error(`Refusing cleanup directory whose realpath diverges from parent path: ${absDir}`);
   }
@@ -3623,7 +3632,7 @@ export function verifyBackupForDest(backupPath, destPath) {
   if (!bSt || bSt.isSymbolicLink() || !bSt.isDirectory()) {
     throw new Error(`Backup path is not a regular directory: ${backupPath}`);
   }
-  const backupReal = fs.realpathSync(backupPath);
+  const backupReal = realpathNative(backupPath);
   const destReal = realOrAncestor(stripWinExtendedPrefix(path.resolve(destPath)));
   assertFiles(backupReal, ['node-build.json', 'staging-manifest.json']);
   const build = JSON.parse(fs.readFileSync(path.join(backupReal, 'node-build.json'), 'utf8'));
@@ -4248,7 +4257,7 @@ function bundledNode(root) {
   return ['node.exe','node/node.exe','node/bin/node'].map(relative => path.join(root,relative)).find(file => fs.statSync(file,{throwIfNoEntry:false})?.isFile());
 }
 export function probeNative(root, output) {
-  root=fs.realpathSync(root);
+  root=realpathNative(root);
   const executable=bundledNode(root);
   if(!executable)throw Error('Mobile runtime resource missing: bundled Node');
   const env={...process.env,ELECTRON_RUN_AS_NODE:'1'};
@@ -4261,7 +4270,7 @@ export function probeNative(root, output) {
   return build;
 }
 export function recordInstalled(root) {
-  root=fs.realpathSync(root);
+  root=realpathNative(root);
   assertFiles(root,installedRequired);
   if(fs.existsSync(path.join(root,'staging-manifest.json'))||fs.existsSync(path.join(root,'node-build.json')))throw Error('Record installed mobile runtime only in a fresh unrecorded copy');
   const buildPath=path.join(root,'node-build.json');
@@ -4269,7 +4278,7 @@ export function recordInstalled(root) {
     const build=probeNative(root,buildPath);
     if(build.runtime==='electron')assertFiles(root,electronResources);
     const peer=path.join(path.dirname(root),'deepseek-harness'),harnessArtifacts={};
-    for(const relative of peerArtifacts) {const filename=path.join(peer,relative);if(!inside(path.dirname(root),fs.realpathSync(filename)))throw Error('Mobile Host peer escapes vendor graph');harnessArtifacts[relative]=sha(filename);}
+    for(const relative of peerArtifacts) {const filename=path.join(peer,relative);if(!inside(path.dirname(root),realpathNative(filename)))throw Error('Mobile Host peer escapes vendor graph');harnessArtifacts[relative]=sha(filename);}
     const graph=inventoryGraph(root,['staging-manifest.json','debug.log']);
     const version=JSON.parse(fs.readFileSync(path.join(peer,'package.json'),'utf8')).version;
     const profile=Object.keys(installedHostVersions).find(key=>installedHostVersions[key]===version);
@@ -4295,20 +4304,20 @@ export function verifyInstalled(root,manifest,build) {
   if(!native.some(name=>name.endsWith('better_sqlite3.node'))||!native.some(name=>/(?:conpty|pty)\.node$/.test(name)))throw Error('Mobile runtime has no actual SQLite/PTY ABI load proof');
   for(const [relative,expected] of Object.entries(build.nativeArtifacts))if(manifest.files[relative]!==expected||sha(safeChild(root,relative))!==expected)throw Error(`Mobile native binding proof changed: ${relative}`);
   if(manifest.harnessPeer?.path!=='../deepseek-harness')throw Error('Mobile runtime is missing its exact Host peer');
-  const vendor=fs.realpathSync(path.dirname(root)),peer=path.join(vendor,'deepseek-harness');
+  const vendor=realpathNative(path.dirname(root)),peer=path.join(vendor,'deepseek-harness');
   if(manifest.profile!=='installed-rc2') {
     if(JSON.parse(fs.readFileSync(path.join(peer,'package.json'),'utf8')).version!==installedHostVersions[manifest.profile])throw Error('Mobile Host version mismatch');
     assertFiles(root,['mobile/web/whale-ui/viewer.html', ...['standalone-runtime','icons','mermaid','three','echarts-core','echarts-full'].map(name=>`mobile/web/whale-ui/assets/${name}.js`)]);
   }
   for(const relative of peerArtifacts) {
     const filename=safeChild(peer,relative);
-    if(!inside(vendor,fs.realpathSync(filename))||sha(filename)!==manifest.harnessPeer.artifacts?.[relative])throw Error(`Mobile Host peer changed: ${relative}`);
+    if(!inside(vendor,realpathNative(filename))||sha(filename)!==manifest.harnessPeer.artifacts?.[relative])throw Error(`Mobile Host peer changed: ${relative}`);
   }
   return build;
 }
 export function verify(root) {
   assertFiles(root,['node-build.json','staging-manifest.json']);
-  root=fs.realpathSync(root);
+  root=realpathNative(root);
   const build = JSON.parse(fs.readFileSync(path.join(root,'node-build.json')));
   const manifest = JSON.parse(fs.readFileSync(path.join(root,'staging-manifest.json')));
   verifyDestOwnershipIdentity(root, manifest, build);
@@ -4325,7 +4334,7 @@ export function verify(root) {
     if(path.isAbsolute(f) || f.split('/').includes('..')) throw new Error('Unsafe mobile dependency path');
     const p=path.join(root,f);
     if(!fs.lstatSync(p).isSymbolicLink() || fs.readlinkSync(p)!==link) throw new Error(`Mobile dependency link changed: ${f}`);
-    const relative=path.relative(fs.realpathSync(root),fs.realpathSync(p));
+    const relative=path.relative(realpathNative(root),realpathNative(p));
     if(relative==='..' || relative.startsWith('..'+path.sep) || path.isAbsolute(relative)) throw new Error(`Mobile dependency escapes staged runtime: ${f}`);
   }
 }
@@ -5220,15 +5229,13 @@ export function applyDarwinProcArgs2Results(
   return records;
 }
 
-function listPosixProcessesViaPs() {
-  const psRes = spawnSync('ps', ['-ax', '-o', 'pid=,ppid=,pgid=,uid='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-  if (psRes.error || psRes.status !== 0) {
-    throw new Error(`ps process enumeration failed (${psRes.error?.message || `exit ${psRes.status}`})`);
-  }
+export function parsePosixPsOutput(stdout) {
   const records = [];
-  for (const line of String(psRes.stdout || '').split(/\r?\n/)) {
-    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/);
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)$/);
     if (!m) continue;
+    const state = m[5];
+    if (state.startsWith('Z') || state.startsWith('X')) continue;
     const pid = Number(m[1]);
     records.push({
       pid,
@@ -5238,6 +5245,15 @@ function listPosixProcessesViaPs() {
       envEntries: [],
     });
   }
+  return records;
+}
+
+function listPosixProcessesViaPs() {
+  const psRes = spawnSync('ps', ['-ax', '-o', 'pid=,ppid=,pgid=,uid=,state='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (psRes.error || psRes.status !== 0) {
+    throw new Error(`ps process enumeration failed (${psRes.error?.message || `exit ${psRes.status}`})`);
+  }
+  const records = parsePosixPsOutput(psRes.stdout);
   if (process.platform === 'darwin' && records.length > 0) {
     const pyRes = spawnSync('python3', ['-c', DARWIN_KERN_PROCARGS2_PY], {
       input: records.map((r) => r.pid).join('\n'),

@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import {stage, verify, prepare, bundle, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, beginWorkCleanup, registerWorkChildren, execWorkTransaction, withOSHandleLock, removeOwnedDirMarkerLast, removeOwnedWorkDir, cleanWorkDirectory, matchPosixWorkProcesses, parseMacKernProcArgs2, parseWinDeleterResponseLine, reapWinDeleterProcessTree, readLinuxProcRecords, applyDarwinProcArgs2Results, required, shellFiles} from './mobile-runtime.mjs';
+import {stage, verify, prepare, bundle, composeHarnessScope, acquireWorkLock, releaseWorkLock, assertWorkLeaseDrained, beginWorkCleanup, registerWorkChildren, execWorkTransaction, withOSHandleLock, removeOwnedDirMarkerLast, removeOwnedWorkDir, cleanWorkDirectory, matchPosixWorkProcesses, parseMacKernProcArgs2, parseWinDeleterResponseLine, reapWinDeleterProcessTree, readLinuxProcRecords, applyDarwinProcArgs2Results, parsePosixPsOutput, required, shellFiles} from './mobile-runtime.mjs';
 
 function sleepSyncMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -2512,10 +2512,31 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
             resolve();
           });
         });
+        const recoverDir = path.join(tmp, 'r15-poisoned-blocked');
         if (process.platform === 'win32') {
-          const recoverDir = path.join(tmp, 'r15-poisoned-blocked');
           assert.equal(removeOwnedWorkDir(recoverDir, { allowEmpty: true }), true);
           assert.equal(fs.existsSync(recoverDir), false);
+
+          // R15-CI-Win: handle cleanup MUST resolve parent via realpathSync.native (expanding DOS 8.3 short paths like RUNNER~1) to match GetFinalPathNameByHandleW.
+          const shortParentLong = path.join(tmp, 'win8dot3-long-parent-directory');
+          const shortWork = path.join(shortParentLong, 'owned-work-8dot3');
+          put(path.join(shortWork, '.whaleisle-mobile-runtime-work.json'), JSON.stringify({ owner: 'whaleisle-mobile-runtime', format: 1 }));
+          const origRealpath = fs.realpathSync;
+          const origRealpathNative = fs.realpathSync.native;
+          const fakeShortFn = (p, ...rest) => {
+            if (String(p).includes('win8dot3-long-parent-directory')) {
+              return String(p).replace('win8dot3-long-parent-directory', 'WIN8DO~1');
+            }
+            return origRealpath(p, ...rest);
+          };
+          fakeShortFn.native = origRealpathNative;
+          const mockRealpath = t.mock.method(fs, 'realpathSync', fakeShortFn);
+          try {
+            assert.equal(removeOwnedWorkDir(shortWork, { allowEmpty: true }), true);
+            assert.equal(fs.existsSync(shortWork), false);
+          } finally {
+            mockRealpath.mock.restore();
+          }
         }
       } finally {
         try { survivingGrandchild.kill('SIGKILL'); } catch {}
@@ -2720,6 +2741,10 @@ cliTest('prepare and stage enforce work ownership, symlink bounds, staging lock,
           },
           { myUid: 501, selfPid: 9999, isAlive: () => true }
         ));
+        assert.deepEqual(
+          parsePosixPsOutput('  7001     1  7001   501 Z\n  7002     1  7002   501 Z+\n  7003     1  7003   501 X\n  7004     1  7004   501 Ss\n'),
+          [{ pid: 7004, ppid: 1, pgid: 7004, uid: 501, envEntries: [] }]
+        );
 
         // R14-#10 & R15-#10: strict lease schema (required PID), uniform path<->data.work reclaim check, and typed 3rd-party lock schemas.
         const r10Work = path.join(tmp, 'r14-c10-work');
