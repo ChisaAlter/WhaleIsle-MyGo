@@ -99,6 +99,22 @@ func macSafeStorageIdentity(dir string, root *os.Root) (service, account string,
 	return isolatedMacSafeStorageService, fmt.Sprintf("isolated-%x", sha256.Sum256([]byte(clean))), nil
 }
 
+func openMacSafeStorageWithFallback(
+	blob []byte,
+	readPrimary func() ([]byte, error),
+	readLegacy func() ([]byte, error),
+) ([]byte, bool, error) {
+	plaintext, err := openLegacyMacWithKeychain(blob, readPrimary)
+	if err == nil || readLegacy == nil {
+		return plaintext, false, err
+	}
+	legacyPlain, legacyErr := openLegacyMacWithKeychain(blob, readLegacy)
+	if legacyErr == nil {
+		return legacyPlain, true, nil
+	}
+	return nil, false, err
+}
+
 // getMacSafeStoragePassword reads only the original application's identity.
 // Creation is allowed for a new/plaintext profile or a successfully decoded
 // MyGo-format migration, never to replace a missing key for an existing CBC file.

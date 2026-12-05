@@ -219,9 +219,171 @@ func (imp *carrierTypeImporter) Import(path string) (*types.Package, error) {
 		name = "pkg"
 	}
 	pkg := types.NewPackage(path, name)
+	registerPainted := func(specs map[string][]int) {
+		anySlice := types.NewSlice(types.Universe.Lookup("any").Type())
+		param := types.NewVar(token.NoPos, pkg, "args", anySlice)
+		sig := types.NewSignatureType(nil, nil, nil, types.NewTuple(param), nil, true)
+		for fnName := range specs {
+			pkg.Scope().Insert(types.NewFunc(token.NoPos, pkg, fnName, sig))
+		}
+	}
+	switch path {
+	case "github.com/egoist/mygo/ui":
+		registerPainted(paintedUIFuncs)
+	case "whaleisle/internal/ui/pagekit":
+		registerPainted(paintedPagekitFuncs)
+	case "whaleisle/internal/ui/coss":
+		registerPainted(paintedCossFuncs)
+	}
 	pkg.MarkComplete()
 	imp.pkgs[path] = pkg
 	return pkg, nil
+}
+
+type paintedTarget struct {
+	pkgKind string
+	name    string
+	idxs    []int
+}
+
+func paintedTargetByPkgPath(pkgPath, fnName string) (paintedTarget, bool) {
+	switch pkgPath {
+	case "github.com/egoist/mygo/ui":
+		if idxs := paintedUIFuncs[fnName]; len(idxs) > 0 {
+			return paintedTarget{pkgKind: "ui", name: fnName, idxs: idxs}, true
+		}
+	case "whaleisle/internal/ui/pagekit":
+		if idxs := paintedPagekitFuncs[fnName]; len(idxs) > 0 {
+			return paintedTarget{pkgKind: "pagekit", name: fnName, idxs: idxs}, true
+		}
+	case "whaleisle/internal/ui/coss":
+		if idxs := paintedCossFuncs[fnName]; len(idxs) > 0 {
+			return paintedTarget{pkgKind: "coss", name: fnName, idxs: idxs}, true
+		}
+	}
+	return paintedTarget{}, false
+}
+
+func unwrapParen(expr ast.Expr) ast.Expr {
+	for {
+		p, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = p.X
+	}
+}
+
+func resolvePaintedCallee(expr ast.Expr, info *types.Info, localVars map[types.Object]paintedTarget, aliases map[string]string) (string, []int, paintedTarget, bool) {
+	expr = unwrapParen(expr)
+	switch node := expr.(type) {
+	case *ast.SelectorExpr:
+		if info != nil {
+			if obj := info.Uses[node.Sel]; obj != nil {
+				if fn, ok := obj.(*types.Func); ok && fn.Pkg() != nil {
+					if pt, matched := paintedTargetByPkgPath(fn.Pkg().Path(), fn.Name()); matched {
+						prefix := node.Sel.Name
+						if id, ok := unwrapParen(node.X).(*ast.Ident); ok {
+							prefix = id.Name + "." + node.Sel.Name
+						}
+						return prefix, pt.idxs, pt, true
+					}
+				}
+				return "", nil, paintedTarget{}, false
+			}
+			if pkgIdent, ok := unwrapParen(node.X).(*ast.Ident); ok {
+				if pkgObj := info.Uses[pkgIdent]; pkgObj != nil {
+					pkgName, isPkg := pkgObj.(*types.PkgName)
+					if !isPkg {
+						return "", nil, paintedTarget{}, false
+					}
+					if pt, matched := paintedTargetByPkgPath(pkgName.Imported().Path(), node.Sel.Name); matched {
+						return pkgIdent.Name + "." + node.Sel.Name, pt.idxs, pt, true
+					}
+					return "", nil, paintedTarget{}, false
+				}
+			}
+		}
+		pkgIdent, ok := unwrapParen(node.X).(*ast.Ident)
+		if !ok {
+			return "", nil, paintedTarget{}, false
+		}
+		kind := aliases[pkgIdent.Name]
+		var copyIdxs []int
+		switch kind {
+		case "ui":
+			copyIdxs = paintedUIFuncs[node.Sel.Name]
+		case "pagekit":
+			copyIdxs = paintedPagekitFuncs[node.Sel.Name]
+		case "coss":
+			copyIdxs = paintedCossFuncs[node.Sel.Name]
+		}
+		if len(copyIdxs) == 0 {
+			return "", nil, paintedTarget{}, false
+		}
+		return pkgIdent.Name + "." + node.Sel.Name, copyIdxs, paintedTarget{pkgKind: kind, name: node.Sel.Name, idxs: copyIdxs}, true
+	case *ast.Ident:
+		if info == nil {
+			return "", nil, paintedTarget{}, false
+		}
+		obj := info.Uses[node]
+		if obj == nil {
+			return "", nil, paintedTarget{}, false
+		}
+		if fn, ok := obj.(*types.Func); ok && fn.Pkg() != nil {
+			if pt, matched := paintedTargetByPkgPath(fn.Pkg().Path(), fn.Name()); matched {
+				return node.Name, pt.idxs, pt, true
+			}
+			return "", nil, paintedTarget{}, false
+		}
+		if pt, ok := localVars[obj]; ok {
+			return node.Name + " (" + pt.pkgKind + "." + pt.name + ")", pt.idxs, pt, true
+		}
+	}
+	return "", nil, paintedTarget{}, false
+}
+
+func collectLocalPaintedFuncVars(f *ast.File, info *types.Info, aliases map[string]string) map[types.Object]paintedTarget {
+	localVars := map[types.Object]paintedTarget{}
+	if info == nil {
+		return localVars
+	}
+	record := func(lhs ast.Expr, rhs ast.Expr) {
+		id, ok := unwrapParen(lhs).(*ast.Ident)
+		if !ok || id.Name == "_" {
+			return
+		}
+		obj := info.Defs[id]
+		if obj == nil {
+			obj = info.Uses[id]
+		}
+		if obj == nil {
+			return
+		}
+		if _, _, pt, matched := resolvePaintedCallee(rhs, info, localVars, aliases); matched {
+			localVars[obj] = pt
+		}
+	}
+	for pass := 0; pass < 2; pass++ {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch stmt := n.(type) {
+			case *ast.AssignStmt:
+				for i, lhs := range stmt.Lhs {
+					if i < len(stmt.Rhs) {
+						record(lhs, stmt.Rhs[i])
+					}
+				}
+			case *ast.ValueSpec:
+				for i, nameIdent := range stmt.Names {
+					if i < len(stmt.Values) {
+						record(nameIdent, stmt.Values[i])
+					}
+				}
+			}
+			return true
+		})
+	}
+	return localVars
 }
 
 func isWelcomeModelGoType(t types.Type, isWelcomePkg bool, checkPkgPath string) bool {
@@ -1083,6 +1245,7 @@ func scanPackageASTPaintedCarriers(files map[string][]byte) ([]string, error) {
 	for _, fc := range ctxs {
 		f := fc.astFile
 		file := fc.path
+		localVars := collectLocalPaintedFuncVars(f, info, fc.aliases)
 		hasVerbatimComment := func(startLine, endLine int) bool {
 			for _, cg := range f.Comments {
 				cStart := fset.Position(cg.Pos()).Line
@@ -1162,25 +1325,8 @@ func scanPackageASTPaintedCarriers(files map[string][]byte) ([]string, error) {
 				}
 				return true
 			case *ast.CallExpr:
-				sel, ok := node.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				pkgIdent, ok := sel.X.(*ast.Ident)
-				if !ok {
-					return true
-				}
-				kind := fc.aliases[pkgIdent.Name]
-				var copyIdxs []int
-				switch kind {
-				case "ui":
-					copyIdxs = paintedUIFuncs[sel.Sel.Name]
-				case "pagekit":
-					copyIdxs = paintedPagekitFuncs[sel.Sel.Name]
-				case "coss":
-					copyIdxs = paintedCossFuncs[sel.Sel.Name]
-				}
-				if len(copyIdxs) == 0 {
+				calleeName, copyIdxs, _, matched := resolvePaintedCallee(node.Fun, info, localVars, fc.aliases)
+				if !matched || len(copyIdxs) == 0 {
 					return true
 				}
 				var bad bool
@@ -1198,7 +1344,7 @@ func scanPackageASTPaintedCarriers(files map[string][]byte) ([]string, error) {
 				if hasVerbatimComment(startLine, endLine) {
 					return true
 				}
-				hits = append(hits, file+":"+strconvLine(startLine)+" passes raw error to "+pkgIdent.Name+"."+sel.Sel.Name+"()")
+				hits = append(hits, file+":"+strconvLine(startLine)+" passes raw error to "+calleeName+"()")
 				return true
 			}
 			return true
@@ -2248,4 +2394,33 @@ func useSanViolation(err error) {
 			"use_san.go:6 assigns raw error to welcome.Model.Note",
 		}, nil)
 	}
+
+	// Shadowing an import alias with a local struct/var must not false-positive; function values pointing at ui/pagekit funcs must be flagged.
+	identityHits, err := scanPackageASTPaintedCarriers(map[string][]byte{
+		"shadow_and_fnval.go": []byte(`package shadowfn
+import (
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/pagekit"
+)
+type fakeUI struct{ Text func(any, string) }
+func check(err error, ctx any) {
+	{
+		ui := fakeUI{Text: func(any, string) {}}
+		ui.Text(ctx, err.Error())
+	}
+	draw := ui.Text
+	draw(ctx, err.Error())
+	var warn = pagekit.Danger
+	warnAlias := warn
+	warnAlias(ctx, err.Error())
+}
+`),
+	})
+	if err != nil {
+		t.Fatalf("shadow_and_fnval scan: %v", err)
+	}
+	assertExactHits(t, identityHits, []string{
+		"shadow_and_fnval.go:13 passes raw error to draw (ui.Text)()",
+		"shadow_and_fnval.go:16 passes raw error to warnAlias (pagekit.Danger)()",
+	}, nil)
 }

@@ -67,20 +67,22 @@ func TestFetchAttachment(t *testing.T) {
 }
 
 func TestIsolatedDesktopAttachmentCacheFailsClosedWithoutBoundRoot(t *testing.T) {
+	fakeTemp := t.TempDir()
+	t.Setenv("TMP", fakeTemp)
+	t.Setenv("TEMP", fakeTemp)
+	t.Setenv("TMPDIR", fakeTemp)
 	t.Setenv("WHALEISLE_ISOLATED", "1")
 	SetAttachmentCacheRoot("", nil)
 	t.Cleanup(func() { SetAttachmentCacheRoot("", nil) })
 
 	markerName := "isolated-failclosed-test-marker.bin"
-	sharedCandidate := filepath.Join(os.TempDir(), "whaleisle-attachments", markerName)
-	_ = os.Remove(sharedCandidate)
-	t.Cleanup(func() { _ = os.Remove(sharedCandidate) })
+	fallbackCandidate := filepath.Join(os.TempDir(), "whaleisle-attachments", markerName)
 
 	if gotPath, err := writeAttachmentBlob(markerName, []byte("secret-blob"), 0o600); !errors.Is(err, ErrIsolatedAttachmentCacheUnavailable) || gotPath != "" {
 		t.Fatalf("writeAttachmentBlob without bound root = (%q, %v), want ErrIsolatedAttachmentCacheUnavailable", gotPath, err)
 	}
-	if _, statErr := os.Lstat(sharedCandidate); !os.IsNotExist(statErr) {
-		t.Fatalf("shared temp attachment file created on isolated failure: %v", statErr)
+	if _, statErr := os.Lstat(fallbackCandidate); !os.IsNotExist(statErr) {
+		t.Fatalf("fallback temp attachment file created on isolated failure: %v", statErr)
 	}
 
 	// Setting an unrooted dir in isolated mode must still fail closed.

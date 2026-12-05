@@ -130,22 +130,23 @@ func loadRawUnlockedInRoot(dir string, root *os.Root) (map[string]json.RawMessag
 	if err != nil {
 		return nil, Credentials{}, err
 	}
-	return decodeDocumentBytesInRoot(dir, root, path, data)
+	raw, creds, _, err := decodeDocumentBytesInRoot(dir, root, path, data)
+	return raw, creds, err
 }
 
-func decodeDocumentBytesInRoot(dir string, root *os.Root, path string, data []byte) (map[string]json.RawMessage, Credentials, error) {
+func decodeDocumentBytesInRoot(dir string, root *os.Root, path string, data []byte) (map[string]json.RawMessage, Credentials, bool, error) {
 	kind, err := classifyDocument(data)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, err)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, err)
 	}
 	if kind == docEnvelope {
 		return decryptEnvelopeRawInRoot(dir, root, data)
 	}
 	raw, creds, err := decodeCredentialsRaw(data)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, err)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, err)
 	}
-	return raw, creds, nil
+	return raw, creds, false, nil
 }
 
 // documentKind is how a credentials.json document must be decoded.
@@ -326,9 +327,12 @@ func readExistingRawForSaveInRoot(dir string, root *os.Root) (map[string]json.Ra
 			create = false
 		}
 	}
-	raw, _, err := decodeDocumentBytesInRoot(dir, root, path, data)
+	raw, _, usedLegacy, err := decodeDocumentBytesInRoot(dir, root, path, data)
 	if err != nil {
 		return nil, false, fileBaseline{}, err
+	}
+	if usedLegacy {
+		create = true
 	}
 	return raw, create, baseline, nil
 }
@@ -482,19 +486,22 @@ func preserveMigratedEnvelopeInRoot(dir string, root *os.Root, targetVersion str
 	return closeErr
 }
 
-func decryptEnvelopeRawInRoot(dir string, root *os.Root, data []byte) (map[string]json.RawMessage, Credentials, error) {
+func decryptEnvelopeRawInRoot(dir string, root *os.Root, data []byte) (map[string]json.RawMessage, Credentials, bool, error) {
 	path := filepath.Join(dir, FileName)
 	var env envelope
 	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
 	}
 	blob, err := base64.StdEncoding.DecodeString(env.Payload)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
 	}
-	var key, plaintext []byte
+	var (
+		key, plaintext []byte
+		usedLegacy     bool
+	)
 	if env.Version == EnvelopeVersion {
-		plaintext, err = decryptSafeStorageInRoot(dir, root, blob)
+		plaintext, usedLegacy, err = decryptSafeStorageInRoot(dir, root, blob)
 	} else if env.Version == credentialOS.version {
 		if root != nil && credentialOS.keyInRoot != nil {
 			key, err = credentialOS.keyInRoot(dir, root, false)
@@ -502,24 +509,24 @@ func decryptEnvelopeRawInRoot(dir string, root *os.Root, data []byte) (map[strin
 			key, err = credentialOS.key(dir, false)
 		}
 	} else {
-		return nil, Credentials{}, ErrUnsupportedEnvelopeVersion
+		return nil, Credentials{}, false, ErrUnsupportedEnvelopeVersion
 	}
 	defer clear(key)
 	if err != nil {
-		return nil, Credentials{}, err
+		return nil, Credentials{}, false, err
 	}
 	if env.Version != EnvelopeVersion {
 		plaintext, err = open(key, blob)
 	}
 	if err != nil {
-		return nil, Credentials{}, err
+		return nil, Credentials{}, false, err
 	}
 	defer clear(plaintext)
 	raw, creds, err := decodeCredentialsRaw(plaintext)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: decrypted envelope: %w", path, err)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: decrypted envelope: %w", path, err)
 	}
-	return raw, creds, nil
+	return raw, creds, usedLegacy, nil
 }
 
 // loadLocalStateKey reads Local State next to credentials.json and returns

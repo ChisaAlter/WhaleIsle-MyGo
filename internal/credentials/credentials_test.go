@@ -743,13 +743,36 @@ func TestIsolatedDesktopModeAutoBindsAndFailsClosedWithoutRoot(t *testing.T) {
 		t.Fatalf("InspectStorage(isoDir) bound = %+v, want encrypted", st)
 	}
 
-	// "." resolved from isoDir routes by directory identity rather than literal spelling.
+	// "." and "" resolved from isoDir both route by directory identity rather than literal spelling.
 	t.Chdir(isoDir)
-	if gotDot, err := Load("."); err != nil || !reflect.DeepEqual(gotDot, want) {
-		t.Fatalf("Load(\".\") while cwd=isoDir = %+v, %v", gotDot, err)
+	for _, spelling := range []string{".", ""} {
+		if gotDot, err := Load(spelling); err != nil || !reflect.DeepEqual(gotDot, want) {
+			t.Fatalf("Load(%q) while cwd=isoDir = %+v, %v", spelling, gotDot, err)
+		}
+		if stDot := InspectStorage(spelling); stDot.Mode != "encrypted" {
+			t.Fatalf("InspectStorage(%q) while cwd=isoDir = %+v, want encrypted", spelling, stDot)
+		}
 	}
-	if stDot := InspectStorage("."); stDot.Mode != "encrypted" {
-		t.Fatalf("InspectStorage(\".\") while cwd=isoDir = %+v, want encrypted", stDot)
+
+	// Ancestor symlink parents cannot escape to unrelated root=nil or silently bypass isolated containment.
+	for _, tc := range []struct {
+		name   string
+		target string
+		sub    string
+	}{
+		{name: "ancestor-to-unrelated", target: otherDir, sub: "sub"},
+		{name: "ancestor-to-isolated", target: isoDir, sub: "sub"},
+	} {
+		linkParent := filepath.Join(base, tc.name)
+		if symErr := os.Symlink(tc.target, linkParent); symErr == nil {
+			nested := filepath.Join(linkParent, tc.sub)
+			if _, err := Load(nested); err == nil {
+				t.Fatalf("legacy Load(%q) accepted user symlink ancestor in isolated mode", nested)
+			}
+			if stNested := InspectStorage(nested); stNested.Mode == "encrypted" || stNested.Error == "" {
+				t.Fatalf("InspectStorage(%q) did not fail closed on user symlink ancestor: %+v", nested, stNested)
+			}
+		}
 	}
 
 	// Symlink directory alias cannot silently downgrade to root=nil in isolated mode.

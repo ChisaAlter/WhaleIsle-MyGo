@@ -53,7 +53,7 @@ func (d *diskCache) get(name string) []byte {
 		leafName := name + ".png"
 		writable := true
 		f, err := rootio.OpenVerifiedExclusiveRegularLeaf(shardRoot, leafName, os.O_RDWR, 0)
-		if err != nil && errors.Is(err, fs.ErrPermission) {
+		if err != nil && (errors.Is(err, fs.ErrPermission) || isReadOnlyFSError(err)) {
 			writable = false
 			f, err = rootio.OpenVerifiedExclusiveRegularLeaf(shardRoot, leafName, os.O_RDONLY, 0)
 		}
@@ -205,6 +205,9 @@ func (d *diskCache) prune() {
 			rmErr := sr.Remove(f.name)
 			_ = sr.Close()
 			if rmErr == nil {
+				d.mu.Lock()
+				delete(d.accessed, f.shard+"/"+f.name)
+				d.mu.Unlock()
 				total -= f.size
 			}
 		}

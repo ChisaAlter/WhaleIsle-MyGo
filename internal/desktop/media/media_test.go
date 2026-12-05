@@ -339,6 +339,29 @@ func TestDiskCacheInRootPreservesLRUEviction(t *testing.T) {
 		t.Fatalf("get(aaa1) = %q, want %q", got, payload)
 	}
 
+	// Read-only entry falls back to O_RDONLY + in-memory accessed tracking and is purged from memory on eviction.
+	roPath := filepath.Join(dir, "bb", "bbb1.png")
+	if err := os.Chmod(roPath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roPath, 0o600) })
+	if got := dc.get("bbb1"); !bytes.Equal(got, payload) {
+		t.Fatalf("get(bbb1) read-only fallback = %q, want %q", got, payload)
+	}
+	dc.mu.Lock()
+	_, trackedRo := dc.accessed["bb/bbb1.png"]
+	dc.mu.Unlock()
+	if !trackedRo {
+		t.Fatal("read-only cache read was not tracked in d.accessed")
+	}
+	_ = os.Chmod(roPath, 0o600)
+	if err := os.Chtimes(filepath.Join(dir, "aa", "aaa1.png"), time.Now(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	dc.mu.Lock()
+	dc.accessed["bb/bbb1.png"] = oldB
+	dc.mu.Unlock()
+
 	dc.put("ccc1", payload)
 	dc.put("ddd1", payload)
 	dc.put("eee1", payload) // Total 45 > 40 triggers prune; bbb1 must be evicted instead of aaa1.
@@ -348,6 +371,12 @@ func TestDiskCacheInRootPreservesLRUEviction(t *testing.T) {
 	}
 	if got := dc.get("bbb1"); got != nil {
 		t.Fatalf("oldest unread entry bbb1 survived LRU prune: %q", got)
+	}
+	dc.mu.Lock()
+	_, staleTracked := dc.accessed["bb/bbb1.png"]
+	dc.mu.Unlock()
+	if staleTracked {
+		t.Fatal("evicted entry key remained in d.accessed map")
 	}
 
 	// Hard-linked .png inside isolated media cache must be refused without altering sentinel bytes or mtime.

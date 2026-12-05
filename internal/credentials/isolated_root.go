@@ -23,6 +23,90 @@ func normCredentialsDir(dir string) string {
 	return filepath.Clean(trimmed)
 }
 
+func normCredentialsTargetDir(dir string) string {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		trimmed = "."
+	}
+	return normCredentialsDir(trimmed)
+}
+
+func isDarwinSystemSymlinkPrefix(p string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	clean := filepath.Clean(p)
+	return clean == "/tmp" || clean == "/var" || clean == "/etc"
+}
+
+func rejectUserSymlinkAncestors(cleaned string) error {
+	if cleaned == "" {
+		return nil
+	}
+	vol := filepath.VolumeName(cleaned)
+	rest := strings.TrimPrefix(cleaned, vol)
+	sep := string(filepath.Separator)
+	var cur string
+	if vol != "" {
+		if strings.HasPrefix(rest, sep) {
+			cur = vol + sep
+			rest = strings.TrimPrefix(rest, sep)
+		} else {
+			cur = vol
+		}
+	} else if strings.HasPrefix(rest, sep) {
+		cur = sep
+		rest = strings.TrimPrefix(rest, sep)
+	}
+	checkSegment := func(p string, isFinal bool) (bool, error) {
+		lSt, lErr := os.Lstat(p)
+		if errors.Is(lErr, fs.ErrNotExist) {
+			return false, nil
+		}
+		if lErr != nil {
+			return false, fmt.Errorf("credentials: cannot verify directory %q in isolated mode: %w", cleaned, lErr)
+		}
+		if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			if isDarwinSystemSymlinkPrefix(p) {
+				return true, nil
+			}
+			return false, fmt.Errorf("credentials: refusing symlink or irregular ancestor %q in isolated mode", p)
+		}
+		if !lSt.IsDir() && isFinal {
+			return false, fmt.Errorf("credentials: refusing non-directory %q in isolated mode", cleaned)
+		}
+		if !lSt.IsDir() {
+			return false, fmt.Errorf("credentials: refusing non-directory ancestor %q in isolated mode", p)
+		}
+		return true, nil
+	}
+	parts := strings.Split(rest, sep)
+	var nonEmpty []string
+	for _, part := range parts {
+		if part != "" {
+			nonEmpty = append(nonEmpty, part)
+		}
+	}
+	if cur != "" {
+		cont, err := checkSegment(cur, len(nonEmpty) == 0)
+		if err != nil || !cont {
+			return err
+		}
+	}
+	for idx, seg := range nonEmpty {
+		if cur == "" {
+			cur = seg
+		} else {
+			cur = filepath.Join(cur, seg)
+		}
+		cont, err := checkSegment(cur, idx == len(nonEmpty)-1)
+		if err != nil || !cont {
+			return err
+		}
+	}
+	return nil
+}
+
 func sameCredentialsDir(a, b string) bool {
 	na := normCredentialsDir(a)
 	nb := normCredentialsDir(b)
@@ -87,9 +171,12 @@ func isolatedProfileCandidates(boundCanon string, boundOK bool) []string {
 }
 
 func targetsIsolatedProfile(dir, boundCanon string, boundInfo os.FileInfo, boundOK bool) (bool, error) {
-	normDir := normCredentialsDir(dir)
+	normDir := normCredentialsTargetDir(dir)
 	if normDir == "" {
 		return false, nil
+	}
+	if err := rejectUserSymlinkAncestors(normDir); err != nil {
+		return false, err
 	}
 	candidates := isolatedProfileCandidates(boundCanon, boundOK)
 

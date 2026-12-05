@@ -192,7 +192,7 @@ func (s *Store) Reload() error {
 			return readErr
 		} else {
 			var decErr error
-			raw, creds, decErr = decodeDocumentBytesInRoot(s.dir, s.root, s.path, data)
+			raw, creds, _, decErr = decodeDocumentBytesInRoot(s.dir, s.root, s.path, data)
 			if decErr != nil {
 				return decErr
 			}

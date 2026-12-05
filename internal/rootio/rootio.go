@@ -172,7 +172,7 @@ func OpenVerifiedRegularLeaf(leafRoot *os.Root, leafName string, flag int, perm 
 	if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular() {
 		return nil, fmt.Errorf("isolated target %q must be a non-symlink regular file", leafName)
 	}
-	openFlag := flag &^ (os.O_TRUNC | os.O_CREATE | os.O_EXCL)
+	openFlag := (flag &^ (os.O_TRUNC | os.O_CREATE | os.O_EXCL)) | openNonBlockingFlag()
 	f, err := leafRoot.OpenFile(leafName, openFlag, perm)
 	if err != nil {
 		return nil, err
@@ -184,6 +184,10 @@ func OpenVerifiedRegularLeaf(leafRoot *os.Root, leafName string, flag int, perm 
 			return nil, statErr
 		}
 		return nil, fmt.Errorf("isolated target %q changed identity while opening", leafName)
+	}
+	if err := clearNonBlocking(f); err != nil {
+		_ = f.Close()
+		return nil, err
 	}
 	if flag&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_TRUNC) != 0 {
 		nlink, linkErr := FileHardLinkCount(f)

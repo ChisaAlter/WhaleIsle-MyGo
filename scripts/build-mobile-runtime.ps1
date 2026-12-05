@@ -83,6 +83,7 @@ try {
       '--protect', $DestStaging
     )
     if ($SileroVadFile) { $lockArgs += @('--model', $SileroVadFile) }
+    if ($ownsWork) { $lockArgs += '--require-clean' }
     & $Node @lockArgs
     if ($LASTEXITCODE -ne 0) { throw "Failed to acquire mobile build work directory lock or validate disjoint roots for $Work" }
     $workLockHeld = $true
@@ -148,11 +149,10 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
     if ($null -eq $savedRuntime) { Remove-Item Env:npm_config_runtime -ErrorAction SilentlyContinue } else { $env:npm_config_runtime = $savedRuntime }
     if ($null -eq $savedTarget) { Remove-Item Env:npm_config_target -ErrorAction SilentlyContinue } else { $env:npm_config_target = $savedTarget }
     if ($null -eq $savedWorkLockToken) { Remove-Item Env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:WHALEISLE_MOBILE_WORK_LOCK_TOKEN = $savedWorkLockToken }
-    $keepLockForActiveProcess = $false
+    $allowUnlock = $false
     try {
-        $active = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) })
+        $active = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ProcessId -ne $PID -and (($_.ExecutablePath + ' ' + $_.CommandLine).IndexOf($Work, [StringComparison]::OrdinalIgnoreCase) -ge 0) })
         if ($active.Count -gt 0) {
-            $keepLockForActiveProcess = $true
             $regArgs = @($Helper, 'register-work-children', '--work', $Work, '--token', $workToken)
             foreach ($proc in $active) {
                 $regArgs += @('--pid', "$($proc.ProcessId)")
@@ -166,25 +166,29 @@ fs.writeFileSync(path.join(root,'node-build.json'),JSON.stringify({
             if ($ownsWork) {
                 & $Node $Helper begin-work-cleanup --work $Work --token $workToken --require-clean
                 if ($LASTEXITCODE -ne 0) {
-                    $keepLockForActiveProcess = $true
                     Write-Warning "Work directory lease did not confirm process tree drain or cleanup transition; retaining directory and lock: $Work"
                 } else {
                     & $Node $Helper clean-work --work $Work --token $workToken --parent $tempParent --prefix $workPrefix
                     if (($LASTEXITCODE -ne 0) -or (Test-Path -LiteralPath $Work)) {
-                        $keepLockForActiveProcess = $true
                         Write-Warning "Failed to clean owned mobile build directory cleanly (exit=$LASTEXITCODE); retaining lock: $Work"
+                    } else {
+                        $allowUnlock = $true
                     }
                 }
             } else {
                 & $Node $Helper begin-work-cleanup --work $Work --token $workToken --drain-only
                 if ($LASTEXITCODE -ne 0) {
-                    $keepLockForActiveProcess = $true
                     Write-Warning "Work directory lease did not confirm process tree drain; retaining lock: $Work"
+                } else {
+                    $allowUnlock = $true
                 }
             }
         }
+    } catch {
+        $allowUnlock = $false
+        Write-Warning "Failed to inspect active processes for ${Work}; retaining work lock ${workToken}: $_"
     } finally {
-        if ($workLockHeld -and -not $keepLockForActiveProcess) {
+        if ($workLockHeld -and $allowUnlock) {
             try { & $Node $Helper unlock-work --work $Work --token $workToken } catch {}
         }
     }

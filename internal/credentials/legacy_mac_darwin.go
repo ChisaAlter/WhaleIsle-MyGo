@@ -96,17 +96,26 @@ func addMacSafeStoragePasswordFor(service, account string, password []byte) erro
 }
 
 func decryptSafeStorage(dir string, blob []byte) ([]byte, error) {
-	return decryptSafeStorageInRoot(dir, nil, blob)
+	plain, _, err := decryptSafeStorageInRoot(dir, nil, blob)
+	return plain, err
 }
 
-func decryptSafeStorageInRoot(dir string, root *os.Root, blob []byte) ([]byte, error) {
+func decryptSafeStorageInRoot(dir string, root *os.Root, blob []byte) ([]byte, bool, error) {
 	service, account, err := macSafeStorageIdentity(dir, root)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return openLegacyMacWithKeychain(blob, func() ([]byte, error) {
-		return readMacSafeStoragePasswordFor(service, account)
-	})
+	var readLegacy func() ([]byte, error)
+	if root != nil && (service != macSafeStorageService || account != macSafeStorageAccount) {
+		readLegacy = func() ([]byte, error) {
+			return readMacSafeStoragePasswordFor(macSafeStorageService, macSafeStorageAccount)
+		}
+	}
+	return openMacSafeStorageWithFallback(
+		blob,
+		func() ([]byte, error) { return readMacSafeStoragePasswordFor(service, account) },
+		readLegacy,
+	)
 }
 
 func macSafeStorageSeal(dir string, plaintext []byte, create bool) (string, []byte, error) {
