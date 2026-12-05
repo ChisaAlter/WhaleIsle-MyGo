@@ -163,3 +163,72 @@ func TestVendorDirPrefersPairedRuntime022OverRC4(t *testing.T) {
 		t.Fatalf("with WHALEISLE_NODE_DIR set, got %q, want %q", got, want)
 	}
 }
+
+func TestBoundIsolatedUserDataPinsEnsureDirs(t *testing.T) {
+	base := t.TempDir()
+	realProfile := filepath.Join(base, "real-profile")
+	if err := os.MkdirAll(realProfile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(realProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(ClearBoundIsolatedUserData)
+
+	aliasEnv := filepath.Join(base, "alias-env")
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	t.Setenv(EnvUserData, aliasEnv)
+	SetBoundIsolatedUserData(aliasEnv, realProfile, root, info, nil)
+
+	if got := UserDataDir(); got != realProfile {
+		t.Fatalf("UserDataDir() = %q, want bound canonical %q", got, realProfile)
+	}
+	if err := EnsureUserData(); err != nil {
+		t.Fatalf("EnsureUserData: %v", err)
+	}
+	if err := EnsureDshHome(); err != nil {
+		t.Fatalf("EnsureDshHome: %v", err)
+	}
+	if err := EnsureRuntimeDir(); err != nil {
+		t.Fatalf("EnsureRuntimeDir: %v", err)
+	}
+	if _, err := os.Stat(aliasEnv); !os.IsNotExist(err) {
+		t.Fatalf("Ensure* created unverified alias path %q instead of bound %q", aliasEnv, realProfile)
+	}
+	for _, sub := range []string{"dsh-home", "runtime"} {
+		if st, err := os.Stat(filepath.Join(realProfile, sub)); err != nil || !st.IsDir() {
+			t.Fatalf("expected %s in bound profile %q: %v", sub, realProfile, err)
+		}
+	}
+
+	subRoot, subPath, err := OpenBoundIsolatedSubdir("cache/images", true)
+	if err != nil {
+		t.Fatalf("OpenBoundIsolatedSubdir: %v", err)
+	}
+	RegisterBoundIsolatedRoot(subRoot)
+	if subPath != filepath.Join(realProfile, "cache", "images") {
+		t.Fatalf("subPath = %q, want %q", subPath, filepath.Join(realProfile, "cache", "images"))
+	}
+	sentinel := filepath.Join(base, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(sentinel, filepath.Join(subPath, "blob.dat")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomicInRoot(subRoot, "blob.dat", []byte("new-blob"), 0o600); err != nil {
+		t.Fatalf("WriteFileAtomicInRoot: %v", err)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "keep" {
+		t.Fatalf("sentinel modified by WriteFileAtomicInRoot: %q err=%v", string(got), err)
+	}
+	if _, _, err := OpenBoundIsolatedSubdir("../escape", true); err == nil {
+		t.Fatal("OpenBoundIsolatedSubdir accepted parent traversal")
+	}
+}

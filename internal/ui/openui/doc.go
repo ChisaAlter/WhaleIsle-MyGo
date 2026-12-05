@@ -4,7 +4,7 @@
 // (internal/ui/design). No web engine runs on this path; only HtmlView,
 // YouTube and other components without a native view show a placeholder
 // whose button opens the card in the A2 compatibility workbench
-// (ARCHITECTURE.md §7, 2026-11-23).
+// (pure native OpenUI rendering path).
 //
 // # Model
 //
@@ -42,7 +42,7 @@
 // clicks while the element's action runs and clicks while the program is
 // still streaming. Failures show as errcopy sentences under the control;
 // diagnostics of a frame that cannot render show as one classified
-// sentence. Raw errors never reach the screen (docs/error-copy.md).
+// sentence via internal/errcopy; raw errors never reach the screen.
 //
 // Pictures come from the media service (internal/desktop/media) through
 // Runtime.Image and SearchImage; the bytes come from the public image

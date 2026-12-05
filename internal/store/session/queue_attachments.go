@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"os"
-	"path/filepath"
 	"whaleisle/internal/dsh/api"
 )
 
@@ -97,19 +95,10 @@ func (s *Store) QueueImageLoader(sessionID, scope string) func(context.Context, 
 		if !valid {
 			return "", fmt.Errorf("queue image owner changed")
 		}
-		attachmentCache.mu.Lock()
-		dir := attachmentCache.dir
-		attachmentCache.mu.Unlock()
-		if dir == "" {
-			dir = filepath.Join(os.TempDir(), "whaleisle-attachments")
-		}
-		if err = os.MkdirAll(dir, 0755); err != nil {
-			return "", err
-		}
 		key := sha256.Sum256([]byte(scope + "\x00" + id))
-		path := filepath.Join(dir, fmt.Sprintf("queue-%x.image", key))
-		if err = os.WriteFile(path, raw, 0600); err != nil {
-			return "", err
+		path, wErr := writeAttachmentBlob(fmt.Sprintf("queue-%x.image", key), raw, 0600)
+		if wErr != nil {
+			return "", wErr
 		}
 		return path, nil
 	}

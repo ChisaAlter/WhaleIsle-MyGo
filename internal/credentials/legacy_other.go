@@ -2,10 +2,18 @@
 
 package credentials
 
+import "os"
+
 func decryptSafeStorage(dir string, blob []byte) ([]byte, error) {
-	key, err := loadLocalStateKey(dir)
+	plain, _, err := decryptSafeStorageInRoot(dir, nil, blob)
+	return plain, err
+}
+
+func decryptSafeStorageInRoot(dir string, root *os.Root, blob []byte) ([]byte, bool, error) {
+	key, err := loadLocalStateKeyInRoot(dir, root)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return open(key, blob)
+	plain, err := open(key, blob)
+	return plain, false, err
 }

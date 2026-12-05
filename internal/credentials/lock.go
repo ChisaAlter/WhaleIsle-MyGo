@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 const lockFileName = ".credentials.lock"
@@ -51,24 +54,46 @@ func dirLock(dir string) *sync.Mutex {
 // exists (or createDir is true), acquires the cross-process .credentials.lock
 // with bounded backoff retry and stale lock cleanup.
 func withDirLock(dir string, createDir bool, fn func() error) error {
-	return withProfileDirLock(dir, createDir, false, fn)
+	return withProfileDirLockInRoot(dir, nil, createDir, false, fn)
+}
+
+func withDirLockInRoot(dir string, root *os.Root, createDir bool, fn func() error) error {
+	return withProfileDirLockInRoot(dir, root, createDir, false, fn)
 }
 
 // shared marks the desktop profile, whose file may also be written by Electron.
 // Private stores retain their existing participating-writer lock contract.
 func withProfileDirLock(dir string, createDir, shared bool, fn func() error) error {
+	return withProfileDirLockInRoot(dir, nil, createDir, shared, fn)
+}
+
+func withProfileDirLockInRoot(dir string, root *os.Root, createDir, shared bool, fn func() error) error {
+	if dir == "" && root != nil {
+		dir = root.Name()
+	}
 	mu := dirLock(dir)
 	mu.Lock()
 	defer mu.Unlock()
 
 	if !createDir {
-		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-			return fn()
-		}
-		_, lockErr := os.Stat(filepath.Join(dir, lockFileName))
-		_, fileErr := os.Stat(filepath.Join(dir, FileName))
-		if errors.Is(lockErr, fs.ErrNotExist) && errors.Is(fileErr, fs.ErrNotExist) {
-			return fn()
+		if root != nil {
+			if _, err := root.Stat("."); errors.Is(err, fs.ErrNotExist) {
+				return fn()
+			}
+			_, lockErr := root.Lstat(lockFileName)
+			_, fileErr := root.Lstat(FileName)
+			if errors.Is(lockErr, fs.ErrNotExist) && errors.Is(fileErr, fs.ErrNotExist) {
+				return fn()
+			}
+		} else {
+			if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+				return fn()
+			}
+			_, lockErr := os.Stat(filepath.Join(dir, lockFileName))
+			_, fileErr := os.Stat(filepath.Join(dir, FileName))
+			if errors.Is(lockErr, fs.ErrNotExist) && errors.Is(fileErr, fs.ErrNotExist) {
+				return fn()
+			}
 		}
 	} else {
 		if shared {
@@ -76,21 +101,33 @@ func withProfileDirLock(dir string, createDir, shared bool, fn func() error) err
 				return err
 			}
 		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
+		if root != nil {
+			acquire := acquirePrivateProfileWriteInRoot
+			if shared {
+				acquire = acquireProfileWriteInRoot
+			}
+			releaseProfile, err := acquire(dir, root)
+			if err != nil {
+				return err
+			}
+			defer releaseProfile()
+		} else {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+			acquire := acquirePrivateProfileWrite
+			if shared {
+				acquire = acquireProfileWrite
+			}
+			releaseProfile, err := acquire(dir)
+			if err != nil {
+				return err
+			}
+			defer releaseProfile()
 		}
-		acquire := acquirePrivateProfileWrite
-		if shared {
-			acquire = acquireProfileWrite
-		}
-		releaseProfile, err := acquire(dir)
-		if err != nil {
-			return err
-		}
-		defer releaseProfile()
 	}
 
-	release, err := acquireCredentialsLock(dir)
+	release, err := acquireCredentialsLockInRoot(dir, root)
 	if err != nil {
 		return err
 	}
@@ -103,7 +140,42 @@ func withProfileDirLock(dir string, createDir, shared bool, fn func() error) err
 var lockMetadataWrite = func(f *os.File, data []byte) (int, error) { return f.Write(data) }
 
 func acquireCredentialsLock(dir string) (func(), error) {
+	return acquireCredentialsLockInRoot(dir, nil)
+}
+
+func acquireCredentialsLockInRoot(dir string, root *os.Root) (func(), error) {
 	lockPath := filepath.Join(dir, lockFileName)
+	openNewLock := func() (*os.File, error) {
+		if root != nil {
+			return root.OpenFile(lockFileName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		}
+		return os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	}
+	readLock := func() ([]byte, error) {
+		if root != nil {
+			rf, err := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
+			if err != nil {
+				return nil, err
+			}
+			defer rf.Close()
+			return io.ReadAll(rf)
+		}
+		return os.ReadFile(lockPath)
+	}
+	removeLock := func() {
+		if root != nil {
+			_ = root.Remove(lockFileName)
+			return
+		}
+		_ = os.Remove(lockPath)
+	}
+	tryCleanup := func() bool {
+		if root != nil {
+			return tryCleanupStaleLockInRoot(root)
+		}
+		return tryCleanupStaleLock(lockPath)
+	}
+
 	tokenBytes := make([]byte, 16)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return nil, err
@@ -114,7 +186,7 @@ func acquireCredentialsLock(dir string) (func(), error) {
 	backoff := 2 * time.Millisecond
 
 	for attempt := 0; ; attempt++ {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		f, err := openNewLock()
 		if err == nil {
 			meta, marshalErr := json.Marshal(lockMetadata{
 				PID:       os.Getpid(),
@@ -123,30 +195,30 @@ func acquireCredentialsLock(dir string) (func(), error) {
 			})
 			if marshalErr != nil {
 				_ = f.Close()
-				_ = os.Remove(lockPath)
+				removeLock()
 				return nil, fmt.Errorf("credentials: encode lock metadata: %w", marshalErr)
 			}
 			// A lock file without its PID and token cannot be identified, so a
 			// concurrent instance may treat it as stale and delete a held lock.
 			if _, writeErr := lockMetadataWrite(f, append(meta, '\n')); writeErr != nil {
 				_ = f.Close()
-				_ = os.Remove(lockPath)
+				removeLock()
 				return nil, fmt.Errorf("credentials: write lock metadata: %w", writeErr)
 			}
 			if syncErr := f.Sync(); syncErr != nil {
 				_ = f.Close()
-				_ = os.Remove(lockPath)
+				removeLock()
 				return nil, fmt.Errorf("credentials: sync lock metadata: %w", syncErr)
 			}
 			if closeErr := f.Close(); closeErr != nil {
-				_ = os.Remove(lockPath)
+				removeLock()
 				return nil, closeErr
 			}
 			return func() {
-				if current, readErr := os.ReadFile(lockPath); readErr == nil {
+				if current, readErr := readLock(); readErr == nil {
 					var cur lockMetadata
 					if json.Unmarshal(current, &cur) == nil && cur.Token == token {
-						_ = os.Remove(lockPath)
+						removeLock()
 					}
 				}
 			}, nil
@@ -155,8 +227,20 @@ func acquireCredentialsLock(dir string) (func(), error) {
 		if !exists && !lockCreationContended(err) {
 			return nil, fmt.Errorf("credentials: acquire lock: %w", err)
 		}
+		if exists && root != nil {
+			if lSt, lErr := root.Lstat(lockFileName); lErr == nil && (lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular()) {
+				return nil, fmt.Errorf("credentials: lockfile must be a regular non-symlink file")
+			}
+			if rf, rErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0); rErr != nil {
+				if errors.Is(rErr, rootio.ErrMultipleHardLinks) {
+					return nil, rErr
+				}
+			} else {
+				_ = rf.Close()
+			}
+		}
 
-		if exists && tryCleanupStaleLock(lockPath) {
+		if exists && tryCleanup() {
 			continue
 		}
 
@@ -180,6 +264,32 @@ func acquireCredentialsLock(dir string) (func(), error) {
 		}
 		_ = attempt
 	}
+}
+
+func tryCleanupStaleLockInRoot(root *os.Root) bool {
+	lSt, statErr := root.Lstat(lockFileName)
+	if statErr != nil || lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular() {
+		return false
+	}
+	f, openErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
+	if openErr != nil {
+		return false
+	}
+	raw, readErr := io.ReadAll(f)
+	_ = f.Close()
+	if readErr != nil || !isLockMetadataStale(raw, lSt.ModTime(), time.Now()) {
+		return false
+	}
+	cf, openErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, lockFileName, os.O_RDONLY, 0)
+	if openErr != nil {
+		return false
+	}
+	confirm, readErr := io.ReadAll(cf)
+	_ = cf.Close()
+	if readErr != nil || !bytes.Equal(raw, confirm) {
+		return false
+	}
+	return root.Remove(lockFileName) == nil
 }
 
 func tryCleanupStaleLock(lockPath string) bool {

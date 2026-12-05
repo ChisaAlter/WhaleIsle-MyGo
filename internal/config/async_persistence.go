@@ -201,6 +201,7 @@ func (s *Store) flushAsyncLocked(syncCaller bool) error {
 		merged := cloneRawMap(s.raw)
 		expected := s.baseline
 		path := s.path
+		root := s.root
 		commitLock := s.commitLock
 		rename := s.rename
 		s.mu.Unlock()
@@ -208,7 +209,7 @@ func (s *Store) flushAsyncLocked(syncCaller bool) error {
 		// Perform serialization, advisory lock, baseline verification, fsync and
 		// atomic rename completely outside s.mu so readers and UI threads never
 		// stall behind disk I/O.
-		baseline, err := commitRawWithSeams(path, expected, merged, commitLock, rename)
+		baseline, err := commitRawWithSeams(path, root, expected, merged, commitLock, rename)
 
 		var errHandler func(error)
 		s.mu.Lock()
@@ -267,6 +268,7 @@ func (s *Store) flushPendingBeforeSync() error {
 // commitRawWithSeams commits a merged raw config map without holding s.mu.
 func commitRawWithSeams(
 	path string,
+	root *os.Root,
 	expected fileBaseline,
 	merged map[string]json.RawMessage,
 	commitLock func(string) (func(), error),
@@ -276,42 +278,19 @@ func commitRawWithSeams(
 	if err != nil {
 		return fileBaseline{}, err
 	}
-	commitMu.Lock()
-	lock := commitLock
-	if lock == nil {
-		lock = acquireCommitLock
-	}
-	release, err := lock(path)
+	unlock, err := lockCommitFor(path, root, commitLock)
 	if err != nil {
-		commitMu.Unlock()
 		return fileBaseline{}, err
 	}
-	defer func() {
-		release()
-		commitMu.Unlock()
-	}()
-	ok, err := expected.matches(path)
+	defer unlock()
+	ok, err := expected.matchesAt(path, root)
 	if err != nil {
 		return fileBaseline{}, err
 	}
 	if !ok {
 		return fileBaseline{}, ErrConflict
 	}
-	r := rename
-	if r == nil {
-		r = os.Rename
-	}
-	guarded := func(oldpath, newpath string) error {
-		ok, err := expected.matches(path)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return ErrConflict
-		}
-		return r(oldpath, newpath)
-	}
-	if err := writeAtomic(path, data, guarded); err != nil {
+	if err := writeAtomicWithSeams(path, root, expected, data, rename); err != nil {
 		return fileBaseline{}, err
 	}
 	return fileBaseline{exists: true, data: data}, nil

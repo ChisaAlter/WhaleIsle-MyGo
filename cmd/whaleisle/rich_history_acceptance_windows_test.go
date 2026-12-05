@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
@@ -34,6 +35,39 @@ func nativeRichHistory() error {
 	data := os.Getenv(paths.EnvUserData)
 	if !isolatedDesktopRun() || !strings.HasPrefix(id, "rich-history-fixture-") || !filepath.IsAbs(data) || !filepath.IsAbs(workspace) || !filepath.IsAbs(out) {
 		return fmt.Errorf("explicit owned rich-history environment required")
+	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	canonicalData, err := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if err != nil {
+		return err
+	}
+	data = canonicalData
+	workspace, err = launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+	if err != nil {
+		return err
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(out), userConfigBase)
+	if err != nil {
+		return err
+	}
+	out, err = launcherctl.ValidatePathWithinRoot(out, outDir)
+	if err != nil {
+		return err
+	}
+	pngOut, err := launcherctl.ValidatePathWithinRoot(out+".png", outDir)
+	if err != nil {
+		return err
+	}
+	tmpProof, err := launcherctl.ValidatePathWithinRoot(out+".json.tmp", outDir)
+	if err != nil {
+		return err
+	}
+	jsonOut, err := launcherctl.ValidatePathWithinRoot(out+".json", outDir)
+	if err != nil {
+		return err
 	}
 	cfg, err := config.Open(data)
 	if err != nil {
@@ -148,7 +182,7 @@ func nativeRichHistory() error {
 				finish(err)
 				return
 			}
-			if err = os.WriteFile(out+".png", png, 0600); err != nil {
+			if err = os.WriteFile(pngOut, png, 0600); err != nil {
 				finish(err)
 				return
 			}
@@ -169,12 +203,11 @@ func nativeRichHistory() error {
 			}
 			proof := map[string]any{"kind": kind, "layer": "production hidden Windows mainView + real Host on synthetic persisted state", "historyReady": true, "messageCount": len(snap.Messages), "workflowRuns": len(snap.WorkflowRuns), "promptBusy": snap.PromptBusy, "modelRequests": 0, "nativeQuestionOrApprovalResponseInvoked": false, "livePendingInteractions": livePending, "localDisclosuresExpandedProgrammatically": true, "windowHidden": true, "originalPixelParityClaim": false}
 			raw, _ := json.MarshalIndent(proof, "", "  ")
-			tmpProof := out + ".json.tmp"
 			if writeErr := os.WriteFile(tmpProof, append(raw, '\n'), 0600); writeErr != nil {
 				finish(writeErr)
 				return
 			}
-			finish(os.Rename(tmpProof, out+".json"))
+			finish(os.Rename(tmpProof, jsonOut))
 			return
 		}
 		finish(fmt.Errorf("owned native rich history readiness timeout"))

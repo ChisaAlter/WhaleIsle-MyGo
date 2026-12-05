@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"whaleisle/internal/rootio"
 )
 
 // ErrConflict is returned by Store writes when credentials.json changed on disk
@@ -48,8 +51,39 @@ func readBytesAndBaseline(path string) ([]byte, fileBaseline, error) {
 	}, nil
 }
 
+func readBytesAndBaselineInRoot(root *os.Root, dir string) ([]byte, fileBaseline, error) {
+	if root == nil {
+		return readBytesAndBaseline(filepath.Join(dir, FileName))
+	}
+	f, err := rootio.OpenVerifiedExclusiveRegularLeaf(root, FileName, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, fileBaseline{}, err
+	}
+	data, readErr := io.ReadAll(f)
+	closeErr := f.Close()
+	if readErr != nil {
+		return nil, fileBaseline{}, readErr
+	}
+	if closeErr != nil {
+		return nil, fileBaseline{}, closeErr
+	}
+	return data, fileBaseline{
+		exists: true,
+		size:   int64(len(data)),
+		sha256: sha256.Sum256(data),
+	}, nil
+}
+
 func readFileBaseline(path string) (fileBaseline, error) {
 	data, err := os.ReadFile(path)
+	return baselineFromBytes(data, err)
+}
+
+func readFileBaselineInRoot(root *os.Root, dir string) (fileBaseline, error) {
+	if root == nil {
+		return readFileBaseline(filepath.Join(dir, FileName))
+	}
+	data, _, err := readBytesAndBaselineInRoot(root, dir)
 	return baselineFromBytes(data, err)
 }
 
@@ -67,11 +101,23 @@ func guardedRename(path string, expected fileBaseline) func(string, string) erro
 	}
 }
 
+func guardedRenameInRoot(root *os.Root, dir string, expected fileBaseline) func(*os.Root, string) error {
+	path := filepath.Join(dir, FileName)
+	return func(r *os.Root, tmpName string) error {
+		disk, err := readFileBaselineInRoot(r, dir)
+		if err != nil || !expected.matches(disk) {
+			return fmt.Errorf("%w (%s)", ErrConflict, path)
+		}
+		return r.Rename(tmpName, FileName)
+	}
+}
+
 // Store holds an in-memory snapshot of credentials.json with its disk baseline
 // and unmodeled JSON fields preserved across updates.
 type Store struct {
 	mu       sync.RWMutex
 	dir      string
+	root     *os.Root
 	path     string
 	creds    Credentials
 	raw      map[string]json.RawMessage
@@ -83,18 +129,33 @@ type Store struct {
 // Desktop callers sharing with Electron must use OpenSharedProfile instead.
 // Missing files yield an empty Store without creating files or directories.
 func Open(dir string) (*Store, error) {
-	return openStore(dir, false)
+	return openStoreInRoot(dir, nil, false)
+}
+
+// OpenInRoot loads a private credentials store bound strictly inside root.
+func OpenInRoot(dir string, root *os.Root) (*Store, error) {
+	return openStoreInRoot(dir, root, false)
 }
 
 // OpenSharedProfile reads the desktop profile without requiring write access.
 // Every subsequent Store write must acquire the platform's shared write lease.
 func OpenSharedProfile(dir string) (*Store, error) {
-	return openStore(dir, true)
+	return openStoreInRoot(dir, nil, true)
 }
 
-func openStore(dir string, shared bool) (*Store, error) {
+// OpenSharedProfileInRoot opens the shared desktop profile bound strictly inside root.
+func OpenSharedProfileInRoot(dir string, root *os.Root) (*Store, error) {
+	return openStoreInRoot(dir, root, true)
+}
+
+func openStoreInRoot(dir string, root *os.Root, shared bool) (*Store, error) {
+	dir, root, err := resolveCredentialsRoot(dir, root)
+	if err != nil {
+		return nil, err
+	}
 	s := &Store{
 		dir:    dir,
+		root:   root,
 		path:   filepath.Join(dir, FileName),
 		raw:    map[string]json.RawMessage{},
 		shared: shared,
@@ -117,13 +178,13 @@ func (s *Store) WriteAccessError() error {
 // Reload refreshes the Store snapshot, preserved unmodeled JSON fields, and
 // disk baseline under the cross-process credentials lock.
 func (s *Store) Reload() error {
-	return withDirLock(s.dir, false, func() error {
+	return withDirLockInRoot(s.dir, s.root, false, func() error {
 		var (
 			creds    Credentials
 			raw      map[string]json.RawMessage
 			baseline fileBaseline
 		)
-		data, b, readErr := readBytesAndBaseline(s.path)
+		data, b, readErr := readBytesAndBaselineInRoot(s.root, s.dir)
 		baseline = b
 		if errors.Is(readErr, fs.ErrNotExist) {
 			raw = map[string]json.RawMessage{}
@@ -131,7 +192,7 @@ func (s *Store) Reload() error {
 			return readErr
 		} else {
 			var decErr error
-			raw, creds, decErr = decodeDocumentBytes(s.dir, s.path, data)
+			raw, creds, _, decErr = decodeDocumentBytesInRoot(s.dir, s.root, s.path, data)
 			if decErr != nil {
 				return decErr
 			}
@@ -194,8 +255,8 @@ func (s *Store) UpdateChecked(fn func(*Credentials) error) error {
 	defer func() {
 		clearRawMap(committedRaw)
 	}()
-	err := withProfileDirLock(s.dir, true, s.shared, func() error {
-		diskRaw, create, diskBaseline, readErr := readExistingRawForSave(s.dir)
+	err := withProfileDirLockInRoot(s.dir, s.root, true, s.shared, func() error {
+		diskRaw, create, diskBaseline, readErr := readExistingRawForSaveInRoot(s.dir, s.root)
 		if readErr != nil {
 			return readErr
 		}
@@ -214,10 +275,10 @@ func (s *Store) UpdateChecked(fn func(*Credentials) error) error {
 		}
 		defer clearRawMap(merged)
 
-		if err := sealAndWriteRaw(s.dir, merged, create, guardedRename(s.path, diskBaseline)); err != nil {
+		if err := sealAndWriteRawInRoot(s.dir, s.root, merged, create, guardedRename(s.path, diskBaseline), guardedRenameInRoot(s.root, s.dir, diskBaseline)); err != nil {
 			return err
 		}
-		committedBaseline, readErr = readFileBaseline(s.path)
+		committedBaseline, readErr = readFileBaselineInRoot(s.root, s.dir)
 		if readErr != nil {
 			return readErr
 		}
@@ -238,15 +299,24 @@ func (s *Store) UpdateChecked(fn func(*Credentials) error) error {
 // LoadNamespace decodes a single encrypted namespace key from credentials.json
 // without creating directories or files when absent.
 func LoadNamespace(dir, key string, out any) (bool, error) {
+	return LoadNamespaceInRoot(dir, nil, key, out)
+}
+
+// LoadNamespaceInRoot decodes a namespace key strictly inside root when non-nil.
+func LoadNamespaceInRoot(dir string, root *os.Root, key string, out any) (bool, error) {
 	if key == "" {
 		return false, errors.New("credentials: namespace key required")
+	}
+	dir, root, err := resolveCredentialsRoot(dir, root)
+	if err != nil {
+		return false, err
 	}
 	var (
 		found bool
 		entry json.RawMessage
 	)
-	err := withDirLock(dir, false, func() error {
-		raw, _, loadErr := loadRawUnlocked(dir)
+	err = withDirLockInRoot(dir, root, false, func() error {
+		raw, _, loadErr := loadRawUnlockedInRoot(dir, root)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -281,26 +351,45 @@ func ReadSharedProfileNamespace(dir, key string, out any) (bool, error) {
 	return LoadNamespace(dir, key, out)
 }
 
+// ReadSharedProfileNamespaceInRoot decodes a shared profile namespace key strictly inside root when non-nil.
+func ReadSharedProfileNamespaceInRoot(dir string, root *os.Root, key string, out any) (bool, error) {
+	return LoadNamespaceInRoot(dir, root, key, out)
+}
+
 // UpdateNamespace atomically updates a single namespace key inside encrypted
 // credentials.json while preserving all sibling credential and unknown fields.
 // Returning nil or empty bytes deletes the namespace key. Shared desktop
 // profiles must use UpdateSharedProfileNamespace instead.
 func UpdateNamespace(dir, key string, fn func(existing json.RawMessage) (json.RawMessage, error)) error {
-	return updateNamespace(dir, key, false, fn)
+	return updateNamespaceInRoot(dir, nil, key, false, fn)
+}
+
+// UpdateNamespaceInRoot atomically updates a namespace key strictly inside root.
+func UpdateNamespaceInRoot(dir string, root *os.Root, key string, fn func(existing json.RawMessage) (json.RawMessage, error)) error {
+	return updateNamespaceInRoot(dir, root, key, false, fn)
 }
 
 // UpdateSharedProfileNamespace preserves the encrypted namespace contract and
 // additionally requires write ownership of the desktop's shared profile.
 func UpdateSharedProfileNamespace(dir, key string, fn func(existing json.RawMessage) (json.RawMessage, error)) error {
-	return updateNamespace(dir, key, true, fn)
+	return updateNamespaceInRoot(dir, nil, key, true, fn)
 }
 
-func updateNamespace(dir, key string, shared bool, fn func(existing json.RawMessage) (json.RawMessage, error)) error {
+// UpdateSharedProfileNamespaceInRoot updates a shared profile namespace key strictly inside root.
+func UpdateSharedProfileNamespaceInRoot(dir string, root *os.Root, key string, fn func(existing json.RawMessage) (json.RawMessage, error)) error {
+	return updateNamespaceInRoot(dir, root, key, true, fn)
+}
+
+func updateNamespaceInRoot(dir string, root *os.Root, key string, shared bool, fn func(existing json.RawMessage) (json.RawMessage, error)) error {
 	if key == "" {
 		return errors.New("credentials: namespace key required")
 	}
-	return withProfileDirLock(dir, true, shared, func() error {
-		raw, create, baseline, err := readExistingRawForSave(dir)
+	dir, root, err := resolveCredentialsRoot(dir, root)
+	if err != nil {
+		return err
+	}
+	return withProfileDirLockInRoot(dir, root, true, shared, func() error {
+		raw, create, baseline, err := readExistingRawForSaveInRoot(dir, root)
 		if err != nil {
 			return err
 		}
@@ -325,6 +414,6 @@ func updateNamespace(dir, key string, shared bool, fn func(existing json.RawMess
 			}
 			raw[key] = bytes.Clone(trimmed)
 		}
-		return sealAndWriteRaw(dir, raw, create, guardedRename(filepath.Join(dir, FileName), baseline))
+		return sealAndWriteRawInRoot(dir, root, raw, create, guardedRename(filepath.Join(dir, FileName), baseline), guardedRenameInRoot(root, dir, baseline))
 	})
 }

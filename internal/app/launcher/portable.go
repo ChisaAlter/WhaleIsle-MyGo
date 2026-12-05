@@ -3,35 +3,25 @@ package launcherctl
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
-)
-
-var (
-	portableRootMu sync.RWMutex
-	portableRoot   string
+	"whaleisle/internal/rootio"
 )
 
 // PortableDesktopRoot returns the verified adjacent portable bundle root, if active.
 func PortableDesktopRoot() string {
-	portableRootMu.RLock()
-	defer portableRootMu.RUnlock()
-	return portableRoot
+	return paths.PortableDesktopRoot()
 }
 
 // SetPortableDesktopRoot swaps the stored portable root (primarily for tests) and returns the previous value.
 func SetPortableDesktopRoot(root string) string {
-	portableRootMu.Lock()
-	prev := portableRoot
-	portableRoot = root
-	portableRootMu.Unlock()
-	return prev
+	return paths.SetPortableDesktopRoot(root)
 }
 
 // PortableDesktopManifest defines the fixed contract inside portable-package.json.
@@ -42,6 +32,8 @@ type PortableDesktopManifest struct {
 	Runtime       string `json:"runtime"`
 	Entry         string `json:"entry"`
 }
+
+var portableHarnessResolve = harness.Resolve
 
 // PreparePortableDesktop checks the running executable's directory for a portable package manifest.
 func PreparePortableDesktop() error {
@@ -62,20 +54,44 @@ func PreparePortableDesktopAt(executable string) error {
 	if err != nil {
 		return err
 	}
+	bundleRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return fmt.Errorf("portable package root %q: %w", root, err)
+	}
+	defer bundleRoot.Close()
+	bundleLSt, err := os.Lstat(root)
+	if err != nil {
+		return fmt.Errorf("portable package root %q: %w", root, err)
+	}
+	bundleInfo, err := bundleRoot.Stat(".")
+	if err != nil {
+		return fmt.Errorf("portable package root %q: %w", root, err)
+	}
+	if bundleLSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !bundleInfo.IsDir() || !os.SameFile(bundleLSt, bundleInfo) {
+		return fmt.Errorf("portable package root %q must be a non-symlink directory", root)
+	}
 	manifestPath := filepath.Join(root, "portable-package.json")
-	_, err = os.Lstat(manifestPath)
+	mLSt, err := bundleRoot.Lstat("portable-package.json")
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("portable package: %w", err)
 	}
-	if err := PortableContainedPath(root, manifestPath, false); err != nil {
-		return err
+	if mLSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !mLSt.Mode().IsRegular() {
+		return fmt.Errorf("portable package manifest must be a regular non-symlink file")
 	}
-	data, err := os.ReadFile(manifestPath)
+	mf, err := rootio.OpenVerifiedRegularLeaf(bundleRoot, "portable-package.json", os.O_RDONLY, 0)
 	if err != nil {
 		return fmt.Errorf("portable package: %w", err)
+	}
+	data, readErr := io.ReadAll(mf)
+	_ = mf.Close()
+	if readErr != nil {
+		return fmt.Errorf("portable package: %w", readErr)
+	}
+	if err := PortableContainedPath(root, manifestPath, false); err != nil {
+		return err
 	}
 	var manifest PortableDesktopManifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
@@ -127,13 +143,58 @@ func PreparePortableDesktopAt(executable string) error {
 			return fmt.Errorf("portable package requires a private verified session runtime: %w", err)
 		}
 	}
-	if _, err := harness.Resolve(harness.LaunchOptions{Host: "127.0.0.1", VendorDir: vendor, HarnessRoot: filepath.Join(vendor, "deepseek-harness"), NodeBin: node}, 3080); err != nil {
+	if _, err := portableHarnessResolve(harness.LaunchOptions{Host: "127.0.0.1", VendorDir: vendor, HarnessRoot: filepath.Join(vendor, "deepseek-harness"), NodeBin: node}, 3080); err != nil {
 		return fmt.Errorf("portable runtime: %w", err)
 	}
 	if stat, err := os.Stat(pnpm); err != nil || !stat.Mode().IsRegular() {
 		return fmt.Errorf("portable package requires its bundled native pnpm executable")
 	}
-	store, err := config.Open(userData)
+
+	if err := validateAnchorInfoNotProtected(bundleInfo, root, true); err != nil {
+		return err
+	}
+	canonData, err := ValidateIsolatedUserDataDir(userData, base)
+	if err != nil {
+		return err
+	}
+
+	dataRoot, err := rootio.StepIntoVerifiedSubdir(bundleRoot, "data", true, 0o700)
+	if err != nil {
+		return err
+	}
+	dataInfo, err := dataRoot.Stat(".")
+	if err != nil {
+		_ = dataRoot.Close()
+		return err
+	}
+	dlSt, err := os.Lstat(canonData)
+	if err != nil {
+		_ = dataRoot.Close()
+		return err
+	}
+	if dlSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !dlSt.IsDir() || !os.SameFile(dataInfo, dlSt) {
+		_ = dataRoot.Close()
+		return fmt.Errorf("portable data directory %q diverged from bound root handle", canonData)
+	}
+	if err := validateAnchorInfoNotProtected(dataInfo, canonData, false); err != nil {
+		_ = dataRoot.Close()
+		return err
+	}
+	nativeRoot, err := ensureBoundNativeDirs(dataRoot)
+	if err != nil {
+		_ = dataRoot.Close()
+		return err
+	}
+	// Bind *os.Root handles before any portable config/workspace/package-manager writes occur.
+	paths.SetBoundIsolatedUserData(userData, canonData, dataRoot, dataInfo, nativeRoot)
+	committed := false
+	defer func() {
+		if !committed {
+			paths.ClearBoundIsolatedUserData()
+		}
+	}()
+
+	store, err := config.OpenInRoot(canonData, dataRoot)
 	if err != nil {
 		return err
 	}
@@ -143,21 +204,23 @@ func PreparePortableDesktopAt(executable string) error {
 			return fmt.Errorf("portable config refuses external %s; clear the override in its private config", choice.name)
 		}
 	}
-	if _, err := os.Stat(store.Path()); os.IsNotExist(err) {
-		workspace := filepath.Join(userData, "workspace")
-		if err := PortableContainedPath(userData, workspace, true); err != nil {
-			return err
+	cfgSt, statErr := dataRoot.Lstat(config.FileName)
+	if os.IsNotExist(statErr) {
+		wsRoot, wsErr := rootio.StepIntoVerifiedSubdir(dataRoot, "workspace", true, 0o700)
+		if wsErr != nil {
+			return wsErr
 		}
-		if err := os.MkdirAll(workspace, 0o700); err != nil {
-			return err
-		}
+		_ = wsRoot.Close()
+		workspace := filepath.Join(canonData, "workspace")
 		if err := store.Update(func(c *config.Config) { *c = config.Defaults(); c.Workspace = workspace }); err != nil {
 			return err
 		}
-	} else if err != nil {
-		return err
+	} else if statErr != nil {
+		return statErr
+	} else if cfgSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !cfgSt.Mode().IsRegular() {
+		return fmt.Errorf("portable config %q must be a regular non-symlink file", config.FileName)
 	}
-	if err := preparePortablePackageTools(root, userData); err != nil {
+	if err := preparePortablePackageToolsInRoot(root, canonData, dataRoot); err != nil {
 		return err
 	}
 	if err := os.Setenv(paths.EnvUserData, userData); err != nil {
@@ -167,32 +230,35 @@ func PreparePortableDesktopAt(executable string) error {
 		return err
 	}
 	SetPortableDesktopRoot(root)
+	committed = true
 	return nil
 }
 
-func preparePortablePackageTools(root, userData string) error {
+func preparePortablePackageToolsInRoot(root, userData string, dataRoot *os.Root) error {
+	pmRoot, err := rootio.StepIntoVerifiedSubdir(dataRoot, "package-manager", true, 0o700)
+	if err != nil {
+		return err
+	}
+	defer pmRoot.Close()
 	manager := filepath.Join(userData, "package-manager")
-	if err := PortableContainedPath(userData, manager, true); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(manager, 0o700); err != nil {
-		return err
-	}
 	for variable, name := range map[string]string{"NPM_CONFIG_USERCONFIG": "user.npmrc", "NPM_CONFIG_GLOBALCONFIG": "global.npmrc"} {
-		filename := filepath.Join(manager, name)
-		if err := PortableContainedPath(userData, filename, true); err != nil {
-			return err
+		f, openErr := pmRoot.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if openErr == nil {
+			openErr = f.Close()
+		} else if os.IsExist(openErr) {
+			lSt, lErr := pmRoot.Lstat(name)
+			if lErr != nil {
+				return lErr
+			}
+			if lSt.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lSt.Mode().IsRegular() {
+				return fmt.Errorf("portable package manager config %q must be a regular non-symlink file", name)
+			}
+			openErr = nil
 		}
-		file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			err = file.Close()
-		} else if os.IsExist(err) {
-			err = nil
+		if openErr != nil {
+			return openErr
 		}
-		if err != nil {
-			return err
-		}
-		if err := os.Setenv(variable, filename); err != nil {
+		if err := os.Setenv(variable, filepath.Join(manager, name)); err != nil {
 			return err
 		}
 	}

@@ -110,11 +110,50 @@ func TestIsolatedDesktopRejectsJunctionToInstalledDataDir(t *testing.T) {
 		"",
 		"relative-dir",
 		installed,
-		strings.ToLower(installed),
+		filepath.Join(installed, "nested"),
+		userConfigBase,
 	} {
 		if _, err := launcherctl.ValidateIsolatedUserDataDir(bad, userConfigBase); err == nil {
 			t.Fatalf("expected rejection for %q", bad)
 		}
+	}
+	lowerInstalled := strings.ToLower(installed)
+	if lowerInstalled != installed {
+		stOrig, errOrig := os.Stat(installed)
+		stLower, errLower := os.Stat(lowerInstalled)
+		sameVolume := errOrig == nil && errLower == nil && os.SameFile(stOrig, stLower)
+		_, valErr := launcherctl.ValidateIsolatedUserDataDir(lowerInstalled, userConfigBase)
+		if sameVolume && valErr == nil {
+			t.Fatalf("expected rejection for case-folding alias %q on case-insensitive volume", lowerInstalled)
+		}
+		if sameVolume {
+			if _, err := launcherctl.ValidateIsolatedUserDataDir(filepath.Join(lowerInstalled, "nested"), userConfigBase); err == nil {
+				t.Fatalf("expected rejection for nested child under case-folding alias %q", lowerInstalled)
+			}
+		} else if !sameVolume && valErr != nil {
+			t.Fatalf("expected distinct case path %q to pass on case-sensitive volume: %v", lowerInstalled, valErr)
+		}
+	}
+	// Non-existent case variant on case-insensitive volume vs case-sensitive volume.
+	uncreatedBase := t.TempDir()
+	uncreatedInstalled := paths.DefaultUserDataDirUnder(uncreatedBase)
+	if _, err := launcherctl.ValidateIsolatedUserDataDir(uncreatedInstalled, uncreatedBase); err == nil {
+		t.Fatalf("expected rejection for uncreated default dir %q", uncreatedInstalled)
+	}
+	uncreatedLower := filepath.Join(uncreatedBase, strings.ToLower(config.AppDirName), strings.ToLower(config.DefaultDataDirName))
+	probeUpper := filepath.Join(uncreatedBase, "CaseProbeDir")
+	if err := os.Mkdir(probeUpper, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stB, errB := os.Stat(probeUpper)
+	stBL, errBL := os.Stat(filepath.Join(uncreatedBase, "caseprobedir"))
+	uncreatedCaseInsensitive := errB == nil && errBL == nil && os.SameFile(stB, stBL)
+	_, uncreatedValErr := launcherctl.ValidateIsolatedUserDataDir(uncreatedLower, uncreatedBase)
+	if uncreatedCaseInsensitive && uncreatedValErr == nil {
+		t.Fatalf("expected rejection for uncreated case variant %q on case-insensitive volume", uncreatedLower)
+	}
+	if !uncreatedCaseInsensitive && uncreatedValErr != nil {
+		t.Fatalf("expected uncreated case variant %q to pass on case-sensitive volume: %v", uncreatedLower, uncreatedValErr)
 	}
 	good := filepath.Join(root, "isolated-profile", "child")
 	if canonical, err := launcherctl.ValidateIsolatedUserDataDir(good, userConfigBase); err != nil || canonical == "" {
@@ -150,7 +189,7 @@ func TestIsolatedDesktopRejectsJunctionToInstalledDataDir(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(linkParent) })
 
-	aliasedInstalledChild := filepath.Join(paths.DefaultUserDataDirUnder(userConfigBase), "sub")
+	aliasedInstalledChild := filepath.Join(paths.DefaultUserDataDirUnder(linkParent), "sub")
 	resolvedChild, err := launcherctl.ResolveCanonicalPath(aliasedInstalledChild)
 	if err != nil {
 		t.Fatalf("ResolveCanonicalPath failed: %v", err)
@@ -158,9 +197,36 @@ func TestIsolatedDesktopRejectsJunctionToInstalledDataDir(t *testing.T) {
 	if !strings.EqualFold(resolvedChild, subInstalled) {
 		t.Fatalf("expected canonical child %q, got %q", subInstalled, resolvedChild)
 	}
-	aliasedInstalled := paths.DefaultUserDataDirUnder(userConfigBase)
+	aliasedInstalled := paths.DefaultUserDataDirUnder(linkParent)
 	if _, err := launcherctl.ValidateIsolatedUserDataDir(aliasedInstalled, userConfigBase); err == nil {
 		t.Fatalf("expected alias via parent junction %q to be rejected", aliasedInstalled)
+	}
+
+	// Escaping dsh-home subpaths and repo/workspace write targets must be rejected.
+	dshRoot := filepath.Join(root, "data-root")
+	dshEscape := filepath.Join(root, "escape-target")
+	if err := os.MkdirAll(dshRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dshEscape, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dshLink := filepath.Join(dshRoot, "dsh-home")
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", dshLink, dshEscape).CombinedOutput(); err != nil {
+			t.Skipf("mklink /J dsh-home unavailable: %v (%s)", err, string(out))
+		}
+	} else if err := os.Symlink(dshEscape, dshLink); err != nil {
+		t.Skipf("symlink dsh-home unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(dshLink) })
+	if _, err := launcherctl.ValidatePathWithinRoot(filepath.Join(dshLink, "data", "whale", "settings.json"), dshRoot); err == nil {
+		t.Fatalf("expected escaping dsh-home target %q to be rejected", dshLink)
+	}
+	if wd, wdErr := os.Getwd(); wdErr == nil && strings.TrimSpace(wd) != "" {
+		if _, err := launcherctl.ValidateIsolatedOwnedPath(wd, userConfigBase); err == nil {
+			t.Fatalf("expected repo dir %q to be rejected by ValidateIsolatedOwnedPath", wd)
+		}
 	}
 }
 

@@ -65,6 +65,8 @@ import "C"
 
 import (
 	"fmt"
+	"os"
+	"strings"
 	"unsafe"
 )
 
@@ -76,7 +78,15 @@ func platformCredentialProvider() credentialProvider {
 		backend:   "macOS Keychain + Electron safeStorage",
 		supported: true,
 		key:       func(dir string, create bool) ([]byte, error) { return keychainKey(nativeKeychain{}, dir, create) },
-		seal:      macSafeStorageSeal,
+		keyInRoot: func(dir string, root *os.Root, create bool) ([]byte, error) {
+			target := dir
+			if root != nil && strings.TrimSpace(root.Name()) != "" {
+				target = root.Name()
+			}
+			return keychainKey(nativeKeychain{}, target, create)
+		},
+		seal:       macSafeStorageSeal,
+		sealInRoot: macSafeStorageSealInRoot,
 	}
 }
 

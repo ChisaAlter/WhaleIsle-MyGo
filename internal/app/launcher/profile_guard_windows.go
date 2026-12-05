@@ -3,6 +3,7 @@
 package launcherctl
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -15,6 +16,22 @@ import (
 // root, falling back to the native sub-profile lock when running side-by-side
 // with Electron whaleisle.
 func ClaimDesktopProfile() (func(), error) {
+	if paths.IsolatedDesktopRun() {
+		canonDir, root, _, ok := paths.BoundIsolatedUserData()
+		if !ok || root == nil {
+			return nil, fmt.Errorf("isolated desktop profile must be prepared and bound before claiming")
+		}
+		release, err := credentials.ClaimDesktopProfileWriterInRoot(root, canonDir, "")
+		if err == nil {
+			return release, nil
+		}
+		if errors.Is(err, credentials.ErrSharedProfileBusy) {
+			if releaseSub, subErr := credentials.ClaimDesktopProfileWriterInRoot(root, canonDir, "native"); subErr == nil {
+				return releaseSub, nil
+			}
+		}
+		return nil, err
+	}
 	release, err := ClaimDesktopProfileAt(paths.UserDataDir())
 	if err == nil {
 		return release, nil

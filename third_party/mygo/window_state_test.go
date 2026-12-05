@@ -105,7 +105,10 @@ func TestWindowState(t *testing.T) {
 
 	// A save that fails, as when Windows cannot replace a file that another
 	// program has open, keeps the states for the next one.
-	if err := os.Mkdir(file+".tmp", 0o755); err != nil { // no temporary file can be written
+	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(file, "blocker"), 0o755); err != nil { // destination cannot be replaced
 		t.Fatal(err)
 	}
 	want := savedWindow{X: 1, Y: 2, Width: 300, Height: 200}
@@ -118,7 +121,7 @@ func TestWindowState(t *testing.T) {
 	if !kept {
 		t.Error("a failed save drops the states")
 	}
-	if err := os.Remove(file + ".tmp"); err != nil {
+	if err := os.RemoveAll(file); err != nil {
 		t.Fatal(err)
 	}
 	onMain(saveWindowStates)
@@ -215,5 +218,65 @@ func TestPrintToPDFOptions(t *testing.T) {
 	want = platform.PDFOptions{Landscape: true, PageWidth: 8.27, PageHeight: 11.69, Background: true}
 	if got := onMainValue(func() platform.PDFOptions { return fw.PDF }); got != want {
 		t.Errorf("options = %+v, want %+v", got, want)
+	}
+}
+
+func TestWindowStateBoundRootPreservesHardLink(t *testing.T) {
+	base := t.TempDir()
+	boundDir := filepath.Join(base, "bound")
+	aliasDir := filepath.Join(base, "alias")
+	for _, d := range []string{boundDir, aliasDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sentinel := filepath.Join(base, "sentinel.txt")
+	if err := os.WriteFile(sentinel, []byte("keep-sentinel"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(sentinel, filepath.Join(boundDir, windowStateFile)); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(boundDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	App.SetPath(PathUserData, aliasDir)
+	App.SetPathRoot(PathUserData, root)
+	forget := func() { windowStates.loaded, windowStates.byKey, windowStates.dirty = false, nil, false }
+	onMain(forget)
+	t.Cleanup(func() {
+		onMain(forget)
+		App.SetPathRoot(PathUserData, nil)
+		App.SetPath(PathUserData, "")
+	})
+
+	onMain(func() {
+		windowStates.loaded = true
+		windowStates.byKey = map[string]savedWindow{
+			"main": {X: 120, Y: 140, Width: 900, Height: 650},
+		}
+		windowStates.dirty = true
+		saveWindowStates()
+	})
+	if onMainValue(func() bool { return windowStates.dirty }) {
+		t.Fatal("saveWindowStates remained dirty on bound root write")
+	}
+	if _, err := os.Stat(filepath.Join(aliasDir, windowStateFile)); !os.IsNotExist(err) {
+		t.Fatalf("saveWindowStates wrote to alias dir %q instead of bound root %q", aliasDir, boundDir)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "keep-sentinel" {
+		t.Fatalf("sentinel modified by window_state write: %q err=%v", string(got), err)
+	}
+	onMain(func() {
+		windowStates.loaded = false
+		windowStates.byKey = nil
+		loadWindowStates()
+	})
+	got := onMainValue(func() savedWindow { return windowStates.byKey["main"] })
+	if got != (savedWindow{X: 120, Y: 140, Width: 900, Height: 650}) {
+		t.Fatalf("reloaded bound window state = %+v", got)
 	}
 }

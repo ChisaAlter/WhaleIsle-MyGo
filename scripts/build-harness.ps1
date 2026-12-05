@@ -21,7 +21,7 @@
 # (scripts/harness-fork/pin.json) instead of copying an installed graph, so a
 # harness bump is one merge plus one build. It needs no desktop source checkout;
 # -DesktopResources still supplies the desktop plugins, which are not harness
-# source. See scripts/runtime-composition/README.md.
+# source. See scripts/runtime-composition/contract.json and scripts/session-runtime-composition.mjs.
 
 param(
     [string]$RuntimeSourceResources,
@@ -202,7 +202,7 @@ if (-not $nodeCmd -or -not $npmCmd) {
 }
 
 if (-not (Test-Path (Join-Path $HarnessDir 'package.json'))) {
-    throw "Harness sources not found at $HarnessDir - copy them from reference\electron\vendor first (robocopy /E, see docs/plan.md M0)."
+    throw "Harness sources not found at $HarnessDir - copy them from reference\electron\vendor first (robocopy /E)."
 }
 
 # The build embeds a short commit hash into client artifacts and reads it via

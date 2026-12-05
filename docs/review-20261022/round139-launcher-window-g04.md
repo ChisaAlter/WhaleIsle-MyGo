@@ -1,6 +1,6 @@
 # Round 139 — launcher as its own native window (G04 phase 1)
 
-Date: 2026-10-24. Task: task-12. Plan: `docs/parity/launcher-boot-plan-20261024.md` §3.1–3.3.
+Date: 2026-10-24. Task: task-12. Plan: `5ab76ecc:docs/parity/launcher-boot-plan-20261024.md` §3.1–3.3.
 Scope used: `cmd/whaleisle/` (main.go launch block, new `launcher_window.go`, tests, welcome hand-over, quit cleanup) + this doc. No commit.
 
 ## 1. Reference behaviour (read-only evidence)

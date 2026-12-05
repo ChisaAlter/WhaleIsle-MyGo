@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
@@ -56,7 +57,28 @@ func nativeSettingsAcceptance() error {
 	if !isolatedDesktopRun() || !filepath.IsAbs(out) || !filepath.IsAbs(workspace) || !filepath.IsAbs(data) {
 		return fmt.Errorf("explicit owned settings QA paths required")
 	}
-	if _, err := os.Stat(filepath.Join(data, "credentials.json")); !os.IsNotExist(err) {
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	canonicalData, err := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if err != nil {
+		return err
+	}
+	data = canonicalData
+	out, err = launcherctl.ValidateIsolatedOwnedPath(out, userConfigBase)
+	if err != nil {
+		return err
+	}
+	workspace, err = launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+	if err != nil {
+		return err
+	}
+	credPath, err := launcherctl.ValidatePathWithinRoot(filepath.Join(data, "credentials.json"), data)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(credPath); !os.IsNotExist(err) {
 		return fmt.Errorf("settings QA requires no credential document")
 	}
 	cfg, err := config.Open(data)
@@ -208,7 +230,11 @@ func nativeSettingsAcceptance() error {
 			if err != nil {
 				return nil, err
 			}
-			if err = os.WriteFile(filepath.Join(out, name+".png"), png, 0600); err != nil {
+			pngOut, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(out, name+".png"), out)
+			if pErr != nil {
+				return nil, pErr
+			}
+			if err = os.WriteFile(pngOut, png, 0600); err != nil {
 				return nil, err
 			}
 			cfg, err := pngcodec.DecodeConfig(bytes.NewReader(png))
@@ -396,7 +422,12 @@ func nativeSettingsAcceptance() error {
 		skillCount := len(sessions.Snapshot().SkillCatalog.Skills)
 		proof := map[string]any{"layer": "real production native mainView and Host; production callbacks driven by public ui.Tester", "captures": proofs, "describedNamespacesAfterOwnedHostStop": len(setStore.Snapshot().Value.Namespaces), "skillRows": skillCount, "focusReturnLayer": "production mainView ui.Tester only", "openerFocusRestored": focused, "nativeKeyboardFocusVerified": false, "modelRequests": 0, "settingsMutations": 0, "promptCalls": 0, "externalLinksOpened": false, "credentialDocumentAbsent": true, "originalPixelParityClaim": false, "nativeScreenshotsRequireIndependentVisualReview": true, "notVerified": []string{"Models/model discovery", "Account/sign-in", "Credentials and secret reveal", "remote authorization", "public market network/install", "update checking/install", "OS keyboard focus/IME", "scrolling all subpage content through native input"}}
 		raw, _ := json.MarshalIndent(proof, "", "  ")
-		finish(os.WriteFile(filepath.Join(out, "settings-native.json"), append(raw, '\n'), 0600))
+		nativeOut, nErr := launcherctl.ValidatePathWithinRoot(filepath.Join(out, "settings-native.json"), out)
+		if nErr != nil {
+			finish(nErr)
+			return
+		}
+		finish(os.WriteFile(nativeOut, append(raw, '\n'), 0600))
 	}()
 	main()
 	select {
@@ -436,7 +467,11 @@ func settingsQANarrowDiagnostic(win *mygo.Window, tt *ui.Tester, out string, act
 				return err
 			}
 			name := fmt.Sprintf("%s-native-%d.png", page, delay.Milliseconds())
-			if err = os.WriteFile(filepath.Join(out, name), png, 0600); err != nil {
+			outFile, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(out, name), out)
+			if pErr != nil {
+				return pErr
+			}
+			if err = os.WriteFile(outFile, png, 0600); err != nil {
 				return err
 			}
 		}
@@ -449,7 +484,11 @@ func settingsQANarrowDiagnostic(win *mygo.Window, tt *ui.Tester, out string, act
 			focused = tt.Focused(page)
 			_ = pngcodec.Encode(&reference, tt.Image())
 		})
-		if err := os.WriteFile(filepath.Join(out, page+"-reference.png"), reference.Bytes(), 0600); err != nil {
+		refFile, rErr := launcherctl.ValidatePathWithinRoot(filepath.Join(out, page+"-reference.png"), out)
+		if rErr != nil {
+			return rErr
+		}
+		if err := os.WriteFile(refFile, reference.Bytes(), 0600); err != nil {
 			return err
 		}
 		observations = append(observations, map[string]any{"page": page, "actualContentSizeDIP": []int{w, h}, "testerTargetNodeBoundsDIP": bounds, "testerTargetFocused": focused, "nativeKeyboardFocusVerified": false, "nativeCapturesAreObservationsRequiringVisualReview": true, "timing": "0ms,300ms,1000ms cumulative after Invalidate"})
@@ -496,5 +535,9 @@ func settingsQANarrowDiagnostic(win *mygo.Window, tt *ui.Tester, out string, act
 		return err
 	}
 	raw, _ := json.MarshalIndent(map[string]any{"mode": "narrow-only resumed owned profile", "observations": observations, "controllerRoutesVerified": true, "nativeScreenshotsRequireIndependentVisualReview": true, "nativeKeyboardFocusVerified": false, "settingsMutations": 0, "promptCalls": 0, "modelDiscoveryActionInvoked": false, "publicNativeAPIOnly": true, "offlineControllerError": state.mcpController().Snapshot().Err}, "", "  ")
-	return os.WriteFile(filepath.Join(out, "settings-narrow-diagnostic.json"), append(raw, '\n'), 0600)
+	diagOut, dErr := launcherctl.ValidatePathWithinRoot(filepath.Join(out, "settings-narrow-diagnostic.json"), out)
+	if dErr != nil {
+		return dErr
+	}
+	return os.WriteFile(diagOut, append(raw, '\n'), 0600)
 }

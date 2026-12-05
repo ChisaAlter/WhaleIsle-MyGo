@@ -22,7 +22,10 @@ func portableTestEnvironment(t *testing.T) {
 		t.Setenv(key, os.Getenv(key))
 	}
 	previous := launcherctl.SetPortableDesktopRoot("")
-	t.Cleanup(func() { launcherctl.SetPortableDesktopRoot(previous) })
+	t.Cleanup(func() {
+		paths.ClearBoundIsolatedUserData()
+		launcherctl.SetPortableDesktopRoot(previous)
+	})
 }
 
 func writePortableManifest(t *testing.T, root string, manifest launcherctl.PortableDesktopManifest) {
@@ -46,6 +49,7 @@ func TestPortableMissingManifestLeavesInstalledStartupAlone(t *testing.T) {
 	t.Setenv(paths.EnvUserData, data)
 	t.Setenv(paths.EnvVendor, vendor)
 	root := t.TempDir()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
 	if err := launcherctl.PreparePortableDesktopAt(filepath.Join(root, "whaleisle.exe")); err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +63,7 @@ func TestPortableRejectsOtherManifestPathsAndEntryBeforeInitialization(t *testin
 		t.Run(field, func(t *testing.T) {
 			portableTestEnvironment(t)
 			root := t.TempDir()
+			t.Cleanup(paths.ClearBoundIsolatedUserData)
 			manifest := validPortableManifest()
 			entry := "WhaleIsle.exe"
 			switch field {
@@ -91,6 +96,7 @@ func TestPortableRejectsExternalOverridesAndUnverifiedRuntime(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			portableTestEnvironment(t)
 			root := t.TempDir()
+			t.Cleanup(paths.ClearBoundIsolatedUserData)
 			writePortableManifest(t, root, validPortableManifest())
 			if key != "missing-runtime" {
 				t.Setenv(key, t.TempDir())
@@ -107,6 +113,7 @@ func TestPortableRejectsExternalOverridesAndUnverifiedRuntime(t *testing.T) {
 
 func TestPortablePrivatePathBoundsAndFreshChildren(t *testing.T) {
 	root := t.TempDir()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
 	private := filepath.Join(root, "data")
 	if err := launcherctl.PortableContainedPath(private, filepath.Join(private, "config.json"), true); err != nil {
 		t.Fatalf("fresh private child rejected: %v", err)
@@ -125,6 +132,7 @@ func TestPortableVerifiedRuntimeInitializesAndPreservesPrivateConfig(t *testing.
 		t.Skip("explicit verified runtime fixture directory required")
 	}
 	root := t.TempDir()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
 	pnpm := os.Getenv("WHALEISLE_PORTABLE_TEST_PNPM")
 	if pnpm == "" {
 		t.Fatal("explicit native pnpm fixture required with verified runtime")

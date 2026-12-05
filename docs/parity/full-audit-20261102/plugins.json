@@ -1076,7 +1076,7 @@
       "mygoEvidence": [
         "internal/desktop/pluginui/session.js:104-108: elected composer将原完整composer当可选seat",
         "cmd/whaleisle/plugin_session_frame.go:51-115: 只插入轮尾和header，不替换native composer",
-        "docs/features/native-plugin-slots.md:36: 现有实现明确browser draft与native draft/attachments/edits/submission不镜像"
+        "5ab76ecc:docs/features/native-plugin-slots.md:36: 现有实现明确browser draft与native draft/attachments/edits/submission不镜像"
       ],
       "finding": "替换composer插件不是正常native输入区的直接替换；它在另一个原browser owner中运行，两份草稿/附件/编辑/提交状态不合并。这是交互合同差异，不是仅少一个控件。",
       "evidenceLevel": "code",
@@ -1200,7 +1200,7 @@
         "date": "2026-11-02",
         "result": "FAIL",
         "level": "current production Go controller, not visible window",
-        "report": "RUNTIME-ACCEPTANCE.md",
+        "report": "5ab76ecc:docs/parity/full-audit-20261102/RUNTIME-ACCEPTANCE.md",
         "receipt": "evidence/runtime-acceptance.json"
       }
     },
@@ -1466,7 +1466,7 @@
       "scope": "代码证据；未运行产品、安装、浏览器或模型。"
     },
     {
-      "command": "只读 docs/features/native-plugin-slots.md 及 tmp/plugin-inline-production-p2/text-81de49b8421947ad892cbc36dce249f3/EVIDENCE.md",
+      "command": "只读 5ab76ecc:docs/features/native-plugin-slots.md 及 tmp/plugin-inline-production-p2/text-81de49b8421947ad892cbc36dce249f3/EVIDENCE.md",
       "result": "采用其中原始fixture与失败/未认证边界，未把历史通过重标为本轮通过。",
       "scope": "历史两轮tail、长行、显式portal及单独文本输入收据。"
     },
@@ -1487,7 +1487,7 @@
     }
   ],
   "summary": "本领域不能判定功能齐全或整体可用。确认四处代码缺陷：通用Discover/索引源被原生导航断路（P1）；MCP顶部添加必然Edit空ID后直接返回（P1）；默认预设缺当前空会话同步（P2）；pluginrpc漏校验响应身份（P2）。更大的交互缺口是动态插件仅特定slot/native文字投影与显式开启的browser/轮尾位图路径，未自动等价原版完整slot树、composer、右栏、任意portal和富控件。安装/市场/技能/MCP/预设存在大量真实Host接线，但在当前用户发行路径仍是wired-unverified，不能用源码、元数据或旧fixture验收代替。 补充renderer收尾：73公共组件、50 Genui类型、14 builtin与59库函数已与实际0.3.13产物做静态对照，版本本身未造成组件/DSL缺项；6个engine同源，差异主要为Card/HtmlView外观和6个native替换。明确Genui远程image/audio/video缺消费者且受CSP阻断；新增确认默认自管Host未启用Whale UI指南/render_ui注册（PLUG-033，P1）。源码库存已闭合，真实GUI/网络/模型/媒体/保存验收仍未执行。",
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-chat-actions.json",
     "supplement-settings-actions.json",

@@ -74,6 +74,7 @@ jobs:
           # workflow ran them.
           go test -race -count=1 \
             ./internal/paths \
+            ./internal/rootio \
             ./internal/config \
             ./internal/credentials \
             ./internal/desktop/schemastery \
@@ -131,6 +132,7 @@ jobs:
             ./internal/accountlogout \
             ./internal/app/gitwork \
             ./internal/app/startup \
+            ./internal/archguard \
             ./internal/cicoverage \
             ./internal/desktop/beamraster \
             ./internal/desktop/terminalruntime \
@@ -154,9 +156,9 @@ jobs:
             ./tools/gen-api \
             ./tools/gen-events \
             ./tools/rich-history-check
-      - name: Test build storage contracts
+      - name: Test build storage and mobile runtime contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/build-storage.test.mjs
+        run: node --test scripts/build-storage.test.mjs scripts/mobile-runtime.test.mjs
       - name: Test MyGo UI scroll invariants
         if: ${{ !cancelled() }}
         working-directory: third_party/mygo
@@ -339,6 +341,7 @@ jobs:
             ./internal/desktop/workspacefs \
             ./internal/installhealth \
             ./internal/paths \
+            ./internal/rootio \
             ./internal/processutil \
             ./scripts/nsis \
             ./scripts/session-runtime-links \

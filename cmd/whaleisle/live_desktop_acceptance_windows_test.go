@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	assistantctl "whaleisle/internal/app/assistant"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
@@ -53,23 +54,68 @@ func runLiveDesktopAcceptance() error {
 	if !isolatedDesktopRun() || !filepath.IsAbs(out) || !filepath.IsAbs(workspace) || !filepath.IsAbs(data) {
 		return fmt.Errorf("explicit isolated paths required: out=%q workspace=%q data=%q", out, workspace, data)
 	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	canonicalData, err := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if err != nil {
+		return err
+	}
+	data = canonicalData
+	out, err = launcherctl.ValidateIsolatedOwnedPath(out, userConfigBase)
+	if err != nil {
+		return err
+	}
+	workspace, err = launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+	if err != nil {
+		return err
+	}
+	if err := os.Setenv(paths.EnvUserData, data); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("# Live Desktop QA Workspace\n"), 0o644); err != nil {
+	readmePath, err := launcherctl.ValidatePathWithinRoot(filepath.Join(workspace, "README.md"), workspace)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(readmePath, []byte("# Live Desktop QA Workspace\n"), 0o644); err != nil {
 		return err
 	}
 	// Remove stale resume snapshot and startup failure marker so cold-start layout and auto-start are tested cleanly.
-	_ = os.Remove(filepath.Join(data, "go-resume.json"))
-	_ = os.Remove(filepath.Join(data, "go-resume.json.lock"))
-	_ = os.Remove(filepath.Join(data, "last-desktop-start.json"))
+	for _, staleName := range []string{"go-resume.json", "go-resume.json.lock", "last-desktop-start.json"} {
+		stalePath, pathErr := launcherctl.ValidatePathWithinRoot(filepath.Join(data, staleName), data)
+		if pathErr != nil {
+			return pathErr
+		}
+		if rmErr := os.Remove(stalePath); rmErr != nil && !os.IsNotExist(rmErr) {
+			return rmErr
+		}
+	}
 	// Seed custom Whale Assistant name ("Claude Duts") in dsh-home/data/whale/settings.json to match user's real profile
-	whaleDataDir := filepath.Join(paths.DshHome(), "data", "whale")
-	_ = os.MkdirAll(whaleDataDir, 0o755)
-	_ = os.WriteFile(filepath.Join(whaleDataDir, "settings.json"), []byte("{\n  \"name\": \"Claude Duts\",\n  \"enabled\": true\n}\n"), 0o644)
+	dshHome, err := launcherctl.ValidatePathWithinRoot(paths.DshHome(), data)
+	if err != nil {
+		return err
+	}
+	whaleDataDir, err := launcherctl.ValidatePathWithinRoot(filepath.Join(dshHome, "data", "whale"), data)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(whaleDataDir, 0o755); err != nil {
+		return err
+	}
+	whaleSettings, err := launcherctl.ValidatePathWithinRoot(filepath.Join(whaleDataDir, "settings.json"), data)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(whaleSettings, []byte("{\n  \"name\": \"Claude Duts\",\n  \"enabled\": true\n}\n"), 0o644); err != nil {
+		return err
+	}
 	cfg, err := config.Open(data)
 	if err != nil {
 		return err
@@ -192,7 +238,10 @@ func runLiveDesktopAcceptance() error {
 			if err != nil {
 				return fmt.Errorf("DecodeConfig(%s): %w", stepName, err)
 			}
-			file := filepath.Join(out, stepName+".png")
+			file, err := launcherctl.ValidatePathWithinRoot(filepath.Join(out, stepName+".png"), out)
+			if err != nil {
+				return err
+			}
 			if err := os.WriteFile(file, png, 0o644); err != nil {
 				return err
 			}
@@ -631,7 +680,12 @@ func runLiveDesktopAcceptance() error {
 			"finalSessionID": sessions.Snapshot().SelectedID,
 			"steps":          stepsLog,
 		}, "", "  ")
-		finish(os.WriteFile(filepath.Join(out, "live-desktop-report.json"), append(raw, '\n'), 0o644))
+		reportPath, rErr := launcherctl.ValidatePathWithinRoot(filepath.Join(out, "live-desktop-report.json"), out)
+		if rErr != nil {
+			finish(rErr)
+			return
+		}
+		finish(os.WriteFile(reportPath, append(raw, '\n'), 0o644))
 	}()
 
 	main()

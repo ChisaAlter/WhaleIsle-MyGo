@@ -16,7 +16,11 @@ import (
 // resolver, including safeStorage; never copy a credential into page state.
 func newPetDirectChat(cfg *config.Store, userData, home string) *petdirect.Client {
 	return &petdirect.Client{Load: func() (petdirect.Config, error) {
-		creds, err := credentials.Load(userData)
+		targetDir, root, err := isolatedCredentialsTarget(userData)
+		if err != nil {
+			return petdirect.Config{}, petdirect.ErrCredentials
+		}
+		creds, err := credentials.LoadInRoot(targetDir, root)
 		if err != nil {
 			return petdirect.Config{}, petdirect.ErrCredentials
 		}

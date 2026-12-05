@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,5 +63,47 @@ func TestFetchAttachment(t *testing.T) {
 	}
 	if CachedAttachmentPath("a1") != "" {
 		t.Fatal("session attachment escaped its owner namespace")
+	}
+}
+
+func TestIsolatedDesktopAttachmentCacheFailsClosedWithoutBoundRoot(t *testing.T) {
+	fakeTemp := t.TempDir()
+	t.Setenv("TMP", fakeTemp)
+	t.Setenv("TEMP", fakeTemp)
+	t.Setenv("TMPDIR", fakeTemp)
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	SetAttachmentCacheRoot("", nil)
+	t.Cleanup(func() { SetAttachmentCacheRoot("", nil) })
+
+	markerName := "isolated-failclosed-test-marker.bin"
+	fallbackCandidate := filepath.Join(os.TempDir(), "whaleisle-attachments", markerName)
+
+	if gotPath, err := writeAttachmentBlob(markerName, []byte("secret-blob"), 0o600); !errors.Is(err, ErrIsolatedAttachmentCacheUnavailable) || gotPath != "" {
+		t.Fatalf("writeAttachmentBlob without bound root = (%q, %v), want ErrIsolatedAttachmentCacheUnavailable", gotPath, err)
+	}
+	if _, statErr := os.Lstat(fallbackCandidate); !os.IsNotExist(statErr) {
+		t.Fatalf("fallback temp attachment file created on isolated failure: %v", statErr)
+	}
+
+	// Setting an unrooted dir in isolated mode must still fail closed.
+	SetAttachmentCacheDir(t.TempDir())
+	if _, err := writeAttachmentBlob(markerName, []byte("secret-blob"), 0o600); !errors.Is(err, ErrIsolatedAttachmentCacheUnavailable) {
+		t.Fatalf("writeAttachmentBlob with nil root in isolated mode = %v, want ErrIsolatedAttachmentCacheUnavailable", err)
+	}
+
+	attDir := t.TempDir()
+	attRoot, err := os.OpenRoot(attDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = attRoot.Close() })
+	SetAttachmentCacheRoot(attDir, attRoot)
+
+	writtenPath, err := writeAttachmentBlob(markerName, []byte("isolated-blob"), 0o600)
+	if err != nil {
+		t.Fatalf("writeAttachmentBlob with bound root: %v", err)
+	}
+	if got, err := os.ReadFile(writtenPath); err != nil || string(got) != "isolated-blob" {
+		t.Fatalf("bound attachment bytes = %q, err=%v", string(got), err)
 	}
 }

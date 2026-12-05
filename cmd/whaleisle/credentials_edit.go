@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"whaleisle/internal/errcopy"
 
 	"whaleisle/internal/credentials"
@@ -59,6 +60,17 @@ func keepCredentialEdits(current *credentialsDraft, comparison credentials.Field
 	}
 }
 
+func isolatedCredentialsTarget(fallbackDir string) (string, *os.Root, error) {
+	if !paths.IsolatedDesktopRun() {
+		return fallbackDir, nil, nil
+	}
+	canon, root, _, ok := paths.BoundIsolatedUserData()
+	if !ok || root == nil {
+		return "", nil, errors.New("isolated desktop: bound user data handle unavailable")
+	}
+	return canon, root, nil
+}
+
 // retryCredentialsLoad is an explicit file reload. Existing local edits are
 // retained against a new baseline and require a separate Save gesture.
 func (s *mainState) retryCredentialsLoad() {
@@ -79,7 +91,11 @@ func (s *mainState) retryCredentialsLoad() {
 	s.credsSeedLoading = true
 	s.mu.Unlock()
 	go func() {
-		editor, err := credentials.OpenSharedProfile(dir)
+		targetDir, root, err := isolatedCredentialsTarget(dir)
+		var editor *credentials.Store
+		if err == nil {
+			editor, err = credentials.OpenSharedProfileInRoot(targetDir, root)
+		}
 		s.mu.Lock()
 		if gen != s.credsSeedGen {
 			s.mu.Unlock()

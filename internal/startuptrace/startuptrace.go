@@ -14,6 +14,8 @@ package startuptrace
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"whaleisle/internal/paths"
 	"whaleisle/internal/startuprec"
 )
 
@@ -59,16 +62,26 @@ type Report struct {
 	Events    []Event           `json:"events"`
 }
 
+// IsolatedOutputPolicy supplies validation and confined atomic file writing for isolated runs.
+type IsolatedOutputPolicy struct {
+	Validate    func(targetPath string) (string, error)
+	WriteAtomic func(targetPath string, data []byte, perm os.FileMode) error
+}
+
 type traceRecorder struct {
-	mu      sync.Mutex
-	path    string
-	started time.Time
-	report  *Report
-	dirty   bool
-	written int64
-	logs    int
-	stopCh  chan struct{}
-	doneCh  chan struct{}
+	mu          sync.Mutex
+	path        string
+	started     time.Time
+	report      *Report
+	dirty       bool
+	written     int64
+	logs        int
+	diskArmed   bool
+	isolated    bool
+	disarmed    bool
+	writeAtomic func(targetPath string, data []byte, perm os.FileMode) error
+	stopCh      chan struct{}
+	doneCh      chan struct{}
 }
 
 var defaultRecorder *traceRecorder
@@ -78,10 +91,10 @@ func init() {
 	if raw == "" {
 		return
 	}
-	defaultRecorder = startRecorder(raw)
+	defaultRecorder = newDeferredRecorder(raw)
 }
 
-func startRecorder(raw string) *traceRecorder {
+func newRecorder(raw string, armed bool) *traceRecorder {
 	abs, err := filepath.Abs(raw)
 	if err != nil {
 		abs = raw
@@ -96,12 +109,73 @@ func startRecorder(raw string) *traceRecorder {
 			StartedAt: now.Format(time.RFC3339Nano),
 			Meta:      map[string]string{},
 		},
-		stopCh: make(chan struct{}),
-		doneCh: make(chan struct{}),
+		diskArmed: armed,
 	}
-	_ = os.MkdirAll(filepath.Dir(r.path), 0o755)
-	go r.writer(r.stopCh, r.doneCh)
+	if armed {
+		r.stopCh = make(chan struct{})
+		r.doneCh = make(chan struct{})
+		go r.writer(r.stopCh, r.doneCh)
+	}
 	return r
+}
+
+func newDeferredRecorder(raw string) *traceRecorder {
+	return newRecorder(raw, false)
+}
+
+func startRecorder(raw string) *traceRecorder {
+	return newRecorder(raw, true)
+}
+
+// ArmOutput validates the trace destination under isolated runs, arms disk
+// persistence, and starts the background writer goroutine.
+func ArmOutput(policy *IsolatedOutputPolicy) error {
+	if defaultRecorder == nil {
+		return nil
+	}
+	return defaultRecorder.arm(policy)
+}
+
+func (r *traceRecorder) arm(policy *IsolatedOutputPolicy) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.disarmed {
+		return errors.New("startup trace is disarmed")
+	}
+	if r.diskArmed {
+		return nil
+	}
+	if paths.IsolatedDesktopRun() {
+		rawPath := r.path
+		if policy == nil || policy.Validate == nil || policy.WriteAtomic == nil {
+			r.disarmed = true
+			r.report = nil
+			r.path = ""
+			r.dirty = false
+			r.writeAtomic = nil
+			return errors.New("isolated startup trace requires a non-nil output policy")
+		}
+		canon, err := policy.Validate(rawPath)
+		if err != nil {
+			r.disarmed = true
+			r.report = nil
+			r.path = ""
+			r.dirty = false
+			r.writeAtomic = nil
+			return fmt.Errorf("startup trace path %q: %w", rawPath, err)
+		}
+		r.path = canon
+		r.isolated = true
+		r.writeAtomic = policy.WriteAtomic
+	}
+	r.diskArmed = true
+	r.stopCh = make(chan struct{})
+	r.doneCh = make(chan struct{})
+	go r.writer(r.stopCh, r.doneCh)
+	if r.dirty {
+		r.flushLocked()
+	}
+	return nil
 }
 
 // Enabled reports whether tracing is on.
@@ -211,7 +285,11 @@ func Finish(reason string) {
 func (r *traceRecorder) finish(reason string) {
 	r.mark("trace.finish", reason)
 	r.mu.Lock()
-	if r.report != nil {
+	if !r.diskArmed && !r.disarmed && !paths.IsolatedDesktopRun() {
+		r.diskArmed = true
+	}
+	isolatedUnarmed := paths.IsolatedDesktopRun() && (!r.diskArmed || !r.isolated || r.writeAtomic == nil)
+	if r.report != nil && r.diskArmed && !r.disarmed && !isolatedUnarmed {
 		r.report.Finished = true
 		r.report.Reason = truncate(reason)
 		r.dirty = true
@@ -220,6 +298,7 @@ func (r *traceRecorder) finish(reason string) {
 	stop := r.stopCh
 	r.stopCh = nil
 	done := r.doneCh
+	r.doneCh = nil
 	r.mu.Unlock()
 	if stop != nil {
 		close(stop)
@@ -228,7 +307,7 @@ func (r *traceRecorder) finish(reason string) {
 		<-done
 	}
 	r.mu.Lock()
-	if r.dirty {
+	if r.dirty && r.diskArmed && !r.disarmed && !isolatedUnarmed {
 		r.flushLocked()
 	}
 	r.mu.Unlock()
@@ -267,7 +346,7 @@ func (r *traceRecorder) writer(stop <-chan struct{}, done chan<- struct{}) {
 // flushLocked writes through a temporary file so a reader never sees a partial
 // report. Callers hold r.mu.
 func (r *traceRecorder) flushLocked() {
-	if r.report == nil || r.path == "" {
+	if !r.diskArmed || r.disarmed || r.report == nil || r.path == "" {
 		return
 	}
 	r.report.UpdatedAt = time.Now().Format(time.RFC3339Nano)
@@ -278,6 +357,18 @@ func (r *traceRecorder) flushLocked() {
 	}
 	r.dirty = false
 	payload := append(data, '\n')
+	if r.isolated || paths.IsolatedDesktopRun() {
+		if r.writeAtomic == nil {
+			return
+		}
+		if err := r.writeAtomic(r.path, payload, 0o644); err != nil {
+			r.dirty = true
+			return
+		}
+		r.written++
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(r.path), 0o755)
 	f, err := os.CreateTemp(filepath.Dir(r.path), "."+filepath.Base(r.path)+"-*.tmp")
 	if err != nil {
 		// A lock held by a reader is not fatal: retry on the next tick.

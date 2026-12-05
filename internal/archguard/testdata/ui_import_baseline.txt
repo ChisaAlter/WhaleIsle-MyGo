@@ -1,0 +1,10 @@
+whaleisle/internal/ui/boot -> whaleisle/internal/harness
+whaleisle/internal/ui/browserpreview -> whaleisle/internal/desktop/webview
+whaleisle/internal/ui/chat -> whaleisle/internal/desktop/webview
+whaleisle/internal/ui/chrome -> whaleisle/internal/desktop/git
+whaleisle/internal/ui/diffsurface -> whaleisle/internal/desktop/git
+whaleisle/internal/ui/diffsurface -> whaleisle/internal/desktop/webview
+whaleisle/internal/ui/launcher -> whaleisle/internal/desktop/importer
+whaleisle/internal/ui/launcher -> whaleisle/internal/harness
+whaleisle/internal/ui/settings -> whaleisle/internal/credentials
+whaleisle/internal/ui/settings -> whaleisle/internal/desktop/webview

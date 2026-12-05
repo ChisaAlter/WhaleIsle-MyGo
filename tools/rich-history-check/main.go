@@ -235,7 +235,19 @@ func run(stage, base, native, reuse string, r *report) error {
 	}); err != nil {
 		return err
 	}
-	session.SetAttachmentCacheDir(filepath.Join(root, "attachment-cache"))
+	attDir := filepath.Join(root, "attachment-cache")
+	if mkErr := os.MkdirAll(attDir, 0o700); mkErr != nil {
+		return mkErr
+	}
+	attRoot, openAttErr := os.OpenRoot(attDir)
+	if openAttErr != nil {
+		return openAttErr
+	}
+	defer func() {
+		session.SetAttachmentCacheRoot("", nil)
+		_ = attRoot.Close()
+	}()
+	session.SetAttachmentCacheRoot(attDir, attRoot)
 	for _, row := range manifest.Rows {
 		s.Select(row.ID)
 		if err = wait(ctx, func() (bool, error) {

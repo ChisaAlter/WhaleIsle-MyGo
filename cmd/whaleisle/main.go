@@ -2176,35 +2176,56 @@ func connectionBanner(st harness.Status, muxReady, muxLost bool) string {
 	return ""
 }
 
-func main() {
-	// WHALEISLE_STACK_DUMP is a diagnostic hook: it periodically writes every
-	// goroutine's stack to PID-qualified files, so a wedged UI thread can be
-	// inspected from a headless run. Installed before the recovery-process
-	// branch so supervised children are covered too. Unset in normal operation.
-	if dump := strings.TrimSpace(os.Getenv("WHALEISLE_STACK_DUMP")); dump != "" {
-		go func() {
-			for i := 0; i < 10; i++ {
-				time.Sleep(20 * time.Second)
-				if f, err := os.Create(fmt.Sprintf("%s.%d.%d", dump, os.Getpid(), i)); err == nil {
-					_ = pprof.Lookup("goroutine").WriteTo(f, 2)
-					_ = f.Close()
-				}
-			}
-		}()
+func startStackDump() error {
+	dump := strings.TrimSpace(os.Getenv("WHALEISLE_STACK_DUMP"))
+	if dump == "" {
+		return nil
 	}
+	probeTarget := fmt.Sprintf("%s.%d.0", dump, os.Getpid())
+	if launcherctl.IsolatedDesktopRun() {
+		if _, err := launcherctl.ValidateIsolatedDiagnosticPath(probeTarget); err != nil {
+			return fmt.Errorf("stack dump path %q: %w", probeTarget, err)
+		}
+	}
+	go func() {
+		for i := 0; i < 10; i++ {
+			time.Sleep(20 * time.Second)
+			target := fmt.Sprintf("%s.%d.%d", dump, os.Getpid(), i)
+			var (
+				f   *os.File
+				err error
+			)
+			if launcherctl.IsolatedDesktopRun() {
+				f, _, err = launcherctl.OpenIsolatedDiagnosticFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+			} else {
+				f, err = os.Create(target)
+			}
+			if err == nil {
+				_ = pprof.Lookup("goroutine").WriteTo(f, 2)
+				_ = f.Close()
+			}
+		}
+	}()
+	return nil
+}
+
+func main() {
 	if handleNativeRecoveryProcess() {
 		return
 	}
 	// WHALEISLE_STARTUP_TRACE is the opt-in cold-start phase timer; this is the
 	// earliest Go code the process runs.
 	startuptrace.Mark("process.start")
-	startUIDiagnostics()
 	startEditorProbe()
-	startRaiseTrace()
 	mygo.App.SetName(product.Name)
 	// A theme switch reaches the window over the interface's transition
 	// duration instead of in one frame.
 	theme.EnablePaletteReveal()
+	defer paths.ClearBoundIsolatedUserData()
+	defer func() {
+		mygo.App.SetPathRoot(mygo.PathUserData, nil)
+		session.SetAttachmentCacheRoot("", nil)
+	}()
 	if err := preparePortableDesktop(); err != nil {
 		log.Println("portable desktop:", err)
 		return
@@ -2212,6 +2233,27 @@ func main() {
 	configureDesktopName()
 	if err := prepareIsolatedDesktop(); err != nil {
 		log.Println("isolated desktop:", err)
+		return
+	}
+	if err := startuptrace.ArmOutput(&startuptrace.IsolatedOutputPolicy{
+		Validate:    launcherctl.ValidateIsolatedDiagnosticPath,
+		WriteAtomic: launcherctl.WriteIsolatedDiagnosticFileAtomic,
+	}); err != nil {
+		log.Println("startup trace:", err)
+		return
+	}
+	// Diagnostics and log hooks only open/truncate files after isolated profile
+	// containment has been established.
+	if err := startUIDiagnostics(); err != nil {
+		log.Println("ui diagnostics:", err)
+		return
+	}
+	if err := startStackDump(); err != nil {
+		log.Println("stack dump:", err)
+		return
+	}
+	if err := startRaiseTrace(); err != nil {
+		log.Println("raise trace:", err)
 		return
 	}
 	startuptrace.Mark("shell.prepared")
@@ -2310,27 +2352,77 @@ func main() {
 		state.offerFirstRunImport()
 		if err := paths.EnsureUserData(); err != nil {
 			log.Println("userdata:", err)
+			if paths.IsolatedDesktopRun() {
+				mygo.App.Quit()
+				return
+			}
 		}
 		userData := paths.UserDataDir()
+		var profileRoot *os.Root
+		if paths.IsolatedDesktopRun() {
+			boundCanon, root, _, ok := paths.BoundIsolatedUserData()
+			if !ok || root == nil {
+				log.Println("isolated desktop: bound user data handle unavailable")
+				mygo.App.Quit()
+				return
+			}
+			userData = boundCanon
+			profileRoot = root
+		}
 		if err := startAppLog(userData); err != nil {
 			log.Println("app log:", err)
 		}
 		state.mu.Lock()
 		state.coldStoresDir = userData
 		state.mu.Unlock()
-		imgDir := imgcache.Dir(userData)
-		if err := os.MkdirAll(imgDir, 0o755); err != nil {
-			log.Println("imgcache:", err)
-			media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media")})
+		if profileRoot != nil {
+			var cacheFetch func(context.Context, string) (string, error)
+			if imgRoot, imgDir, imgErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "images"), true); imgErr != nil {
+				log.Println("imgcache:", imgErr)
+			} else {
+				paths.RegisterBoundIsolatedRoot(imgRoot)
+				cache := imgcache.NewInRoot(imgDir, imgRoot)
+				chat.SetRemoteImageCache(cache)
+				cacheFetch = cache.Fetch
+			}
+			mediaRoot, mediaDir, mediaErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "media"), true)
+			if mediaErr != nil {
+				log.Println("media:", mediaErr)
+				media.Init(media.Config{})
+			} else {
+				paths.RegisterBoundIsolatedRoot(mediaRoot)
+				media.Init(media.Config{CacheDir: mediaDir, CacheRoot: mediaRoot, Fetch: cacheFetch})
+			}
+			if attRoot, attDir, attErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "attachments"), true); attErr != nil {
+				log.Println("attachments:", attErr)
+				session.SetAttachmentCacheRoot("", nil)
+			} else {
+				paths.RegisterBoundIsolatedRoot(attRoot)
+				session.SetAttachmentCacheRoot(attDir, attRoot)
+			}
 		} else {
-			cache := imgcache.New(imgDir)
-			media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media"), Fetch: cache.Fetch})
-			chat.SetRemoteImageCache(cache)
-			attDir := filepath.Join(userData, "cache", "attachments")
-			session.SetAttachmentCacheDir(attDir)
+			imgDir := imgcache.Dir(userData)
+			if err := os.MkdirAll(imgDir, 0o755); err != nil {
+				log.Println("imgcache:", err)
+				media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media")})
+			} else {
+				cache := imgcache.New(imgDir)
+				media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media"), Fetch: cache.Fetch})
+				chat.SetRemoteImageCache(cache)
+				attDir := filepath.Join(userData, "cache", "attachments")
+				session.SetAttachmentCacheDir(attDir)
+			}
 		}
 
-		cfgStore, err := config.Open(userData)
+		var (
+			cfgStore *config.Store
+			err      error
+		)
+		if profileRoot != nil {
+			cfgStore, err = config.OpenInRoot(userData, profileRoot)
+		} else {
+			cfgStore, err = config.Open(userData)
+		}
 		if err != nil {
 			// The parse failure itself is for the log; the dialog names the
 			// file and what to do about it.
@@ -2356,7 +2448,7 @@ func main() {
 		desktopwebview.SetDevToolsShortcutAllowed(func() bool {
 			return !mygo.App.IsPackaged() || cfgStore.Get().OpenDevTools
 		})
-		state.openStartupRecovery(userData, cfgStore)
+		state.openStartupRecoveryInRoot(userData, profileRoot, cfgStore)
 		// A value left over from an older build names a Host this app was not
 		// built against; correcting it here keeps a fallback launch honest
 		// without asking the operator what that field means.
@@ -2377,14 +2469,19 @@ func main() {
 		state.mu.Unlock()
 		state.launcherController().SetCloseToTray(cfg.CloseToTray)
 
-		if creds, err := credentials.Load(userData); err != nil {
+		if creds, err := credentials.LoadInRoot(userData, profileRoot); err != nil {
 			log.Println("credentials:", err)
 		} else {
 			state.mu.Lock()
 			// Electron welcome-window gate: a profile without a stored API key
 			// sees the welcome window before the workbench opens.
 			state.credsMissing = strings.TrimSpace(creds.APIKey) == ""
-			_, markerErr := os.Stat(filepath.Join(userData, welcomeMarker))
+			var markerErr error
+			if profileRoot != nil {
+				_, markerErr = profileRoot.Stat(welcomeMarker)
+			} else {
+				_, markerErr = os.Stat(filepath.Join(userData, welcomeMarker))
+			}
 			state.welcomeDone = markerErr == nil
 			state.mu.Unlock()
 		}
@@ -2456,7 +2553,7 @@ func main() {
 		state.trajActualDur = false // dsh.trajectory.duration default (sequence view)
 		state.trajDetailTab = "overview"
 		state.mu.Unlock()
-		state.openResume(userData)
+		state.openResumeInRoot(userData, profileRoot)
 		stateKey := "main"
 		if isolatedDesktopRun() {
 			stateKey = ""
@@ -4100,14 +4197,20 @@ func mainView(c *ui.Context) {
 				aboutSection := &settings.AboutAccess{}
 				if aboutActive && !embeddedActive {
 					aboutSection = &settings.AboutAccess{
-						ReadCredentialStorage: func() credentials.StorageStatus { return credentials.InspectStorage(paths.UserDataDir()) },
-						OnOpenLink:            desktopwebview.OpenExternal,
-						AppName:               i18n.T(i18n.KeyAppName),
-						Version:               buildVersion,
-						Identifier:            product.AppID,
-						UserData:              paths.UserDataDir(),
-						VendorRoot:            paths.VendorDir(),
-						AnalyticsEnabled:      state.analyticsEnabled,
+						ReadCredentialStorage: func() credentials.StorageStatus {
+							targetDir, credRoot, err := isolatedCredentialsTarget(paths.UserDataDir())
+							if err != nil {
+								return credentials.StorageStatus{Mode: "unknown", Error: errcopy.Sentence(err)}
+							}
+							return credentials.InspectStorageInRoot(targetDir, credRoot)
+						},
+						OnOpenLink:       desktopwebview.OpenExternal,
+						AppName:          i18n.T(i18n.KeyAppName),
+						Version:          buildVersion,
+						Identifier:       product.AppID,
+						UserData:         paths.UserDataDir(),
+						VendorRoot:       paths.VendorDir(),
+						AnalyticsEnabled: state.analyticsEnabled,
 						OnRevealUserData: func() error {
 							return desktopcomponents.OpenInFileManager(paths.UserDataDir())
 						},

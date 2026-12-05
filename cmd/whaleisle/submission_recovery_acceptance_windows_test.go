@@ -25,9 +25,11 @@ import (
 	"github.com/coder/websocket"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/processutil"
 	"whaleisle/internal/recovery"
 	"whaleisle/internal/store/session"
@@ -42,8 +44,26 @@ func runSubmissionRecoveryAcceptance() (err error) {
 		return runSubmissionRecoveryDesktop(phase)
 	}
 	root, output := os.Getenv("WHALEISLE_COMPOSER_QA_WORKSPACE"), os.Getenv("WHALEISLE_COMPOSER_QA_OUT")
-	if !isolatedDesktopHidden() || !filepath.IsAbs(root) || !filepath.IsAbs(output) {
+	if !isolatedDesktopHidden() || !filepath.IsAbs(os.Getenv(paths.EnvUserData)) || !filepath.IsAbs(root) || !filepath.IsAbs(output) {
 		return errors.New("hidden owned recovery environment required")
+	}
+	userConfigBase, cfgErr := os.UserConfigDir()
+	if cfgErr != nil {
+		return cfgErr
+	}
+	if _, valErr := launcherctl.ValidateIsolatedUserDataDir(os.Getenv(paths.EnvUserData), userConfigBase); valErr != nil {
+		return valErr
+	}
+	if _, valErr := launcherctl.ValidateIsolatedOwnedPath(root, userConfigBase); valErr != nil {
+		return valErr
+	}
+	outDir, outErr := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(output), userConfigBase)
+	if outErr != nil {
+		return outErr
+	}
+	output, outErr = launcherctl.ValidatePathWithinRoot(output, outDir)
+	if outErr != nil {
+		return outErr
 	}
 	model, err := newQAModel()
 	if err != nil {
@@ -68,7 +88,12 @@ func runSubmissionRecoveryAcceptance() (err error) {
 		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestComposerFlowAcceptance$", "-test.v", "-test.timeout=140s")
 		cmd.Env = append(os.Environ(), "WHALEISLE_RECOVERY_PHASE="+phase, "WHALEISLE_RECOVERY_MODEL=http://"+model.addr+"/anthropic")
 		processutil.BackgroundTree(cmd)
-		log, openErr := os.Create(output + "." + phase + ".log")
+		logPath, logErr := launcherctl.ValidatePathWithinRoot(output+"."+phase+".log", outDir)
+		if logErr != nil {
+			cancel()
+			return logErr
+		}
+		log, openErr := os.Create(logPath)
 		if openErr != nil {
 			cancel()
 			return openErr
@@ -78,7 +103,11 @@ func runSubmissionRecoveryAcceptance() (err error) {
 		cancel()
 		_ = log.Close()
 		var child map[string]any
-		body, readErr := os.ReadFile(output + "." + phase + ".json")
+		phaseJSONPath, jsonErr := launcherctl.ValidatePathWithinRoot(output+"."+phase+".json", outDir)
+		if jsonErr != nil {
+			return jsonErr
+		}
+		body, readErr := os.ReadFile(phaseJSONPath)
 		if readErr == nil {
 			readErr = json.Unmarshal(body, &child)
 		}
@@ -458,6 +487,31 @@ func runSubmissionRecoveryDesktop(phase string) (failure error) {
 	if !isolatedDesktopHidden() || !filepath.IsAbs(data) || !filepath.IsAbs(workspace) || !filepath.IsAbs(output) {
 		return errors.New("owned hidden recovery paths required")
 	}
+	userConfigBase, cfgErr := os.UserConfigDir()
+	if cfgErr != nil {
+		return cfgErr
+	}
+	canonicalData, err := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if err != nil {
+		return err
+	}
+	data = canonicalData
+	workspace, err = launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+	if err != nil {
+		return err
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(output), userConfigBase)
+	if err != nil {
+		return err
+	}
+	output, err = launcherctl.ValidatePathWithinRoot(output, outDir)
+	if err != nil {
+		return err
+	}
+	phaseOutput, err := launcherctl.ValidatePathWithinRoot(output+"."+phase+".json", outDir)
+	if err != nil {
+		return err
+	}
 	modelURL := os.Getenv("WHALEISLE_RECOVERY_MODEL")
 	if !strings.HasPrefix(modelURL, "http://127.0.0.1:") {
 		return errors.New("owned loopback model required")
@@ -485,8 +539,17 @@ func runSubmissionRecoveryDesktop(phase string) (failure error) {
 	}); err != nil {
 		return err
 	}
-	_ = os.WriteFile(filepath.Join(data, "welcome-shown"), nil, 0600)
-	expectedFile := filepath.Join(workspace, "recovery-expected.json")
+	welcomePath, err := launcherctl.ValidatePathWithinRoot(filepath.Join(data, "welcome-shown"), data)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(welcomePath, nil, 0600); err != nil {
+		return err
+	}
+	expectedFile, err := launcherctl.ValidatePathWithinRoot(filepath.Join(workspace, "recovery-expected.json"), workspace)
+	if err != nil {
+		return err
+	}
 	var expected recoveryExpected
 	if phase == "restore" {
 		body, e := os.ReadFile(expectedFile)
@@ -528,7 +591,9 @@ func runSubmissionRecoveryDesktop(phase string) (failure error) {
 			}
 			report["passed"], report["error"] = err == nil, fmt.Sprint(err)
 			body, _ := json.MarshalIndent(report, "", "  ")
-			_ = os.WriteFile(output+"."+phase+".json", append(body, '\n'), 0600)
+			if wErr := os.WriteFile(phaseOutput, append(body, '\n'), 0600); wErr != nil && err == nil {
+				err = wErr
+			}
 			state.mu.Lock()
 			state.quitting = true
 			state.quitCleanupFinished = true

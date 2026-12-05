@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 // ErrConflict reports that config.json changed on disk since this Store last
@@ -22,15 +24,19 @@ var ErrConflict = errors.New("config: configuration changed on disk since it was
 // outside that lock; the baseline check detects their edits made before it.
 var commitMu sync.Mutex
 
-// lockCommit protects every config.json writer, including namespace-only saves.
-// The caller holds s.mu and must retain the returned lock through replacement.
-func (s *Store) lockCommit() (func(), error) {
+func lockCommitFor(path string, root *os.Root, lockSeam func(string) (func(), error)) (func(), error) {
 	commitMu.Lock()
-	lock := s.commitLock
-	if lock == nil {
-		lock = acquireCommitLock
+	var (
+		release func()
+		err     error
+	)
+	if lockSeam != nil {
+		release, err = lockSeam(path)
+	} else if root != nil {
+		release, err = acquireCommitLockInRoot(root)
+	} else {
+		release, err = acquireCommitLock(path)
 	}
-	release, err := lock(s.path)
 	if err != nil {
 		commitMu.Unlock()
 		return nil, err
@@ -39,6 +45,19 @@ func (s *Store) lockCommit() (func(), error) {
 		release()
 		commitMu.Unlock()
 	}, nil
+}
+
+// lockCommit protects every config.json writer, including namespace-only saves.
+// The caller holds s.mu and must retain the returned lock through replacement.
+func (s *Store) lockCommit() (func(), error) {
+	return lockCommitFor(s.path, s.root, s.commitLock)
+}
+
+func (s *Store) openFreshLocked() (*Store, error) {
+	if s.root != nil {
+		return OpenInRoot(filepath.Dir(s.path), s.root)
+	}
+	return Open(filepath.Dir(s.path))
 }
 
 // fileBaseline is the exact on-disk state a Store last observed. It is
@@ -50,10 +69,18 @@ type fileBaseline struct {
 }
 
 func readBaseline(path string) (fileBaseline, error) {
+	return readBaselineAt(path, nil)
+}
+
+func readBaselineAt(path string, root *os.Root) (fileBaseline, error) {
 	var data []byte
 	var err error
 	for attempt := 0; attempt < 8; attempt++ {
-		data, err = os.ReadFile(path)
+		if root != nil {
+			data, err = root.ReadFile(FileName)
+		} else {
+			data, err = os.ReadFile(path)
+		}
 		if err == nil {
 			return fileBaseline{exists: true, data: data}, nil
 		}
@@ -70,7 +97,11 @@ func readBaseline(path string) (fileBaseline, error) {
 // A read error other than "not exist" is returned so callers stop instead of
 // guessing.
 func (b fileBaseline) matches(path string) (bool, error) {
-	cur, err := readBaseline(path)
+	return b.matchesAt(path, nil)
+}
+
+func (b fileBaseline) matchesAt(path string, root *os.Root) (bool, error) {
+	cur, err := readBaselineAt(path, root)
 	if err != nil {
 		return false, err
 	}
@@ -81,12 +112,15 @@ func (b fileBaseline) matches(path string) (bool, error) {
 // config.json immediately before replacing it, aborting with ErrConflict if an
 // external edit landed in between.
 func (s *Store) guardedRenameFor(expected fileBaseline) func(oldpath, newpath string) error {
-	rename := s.rename
+	return guardedRenameWithSeams(s.path, s.root, expected, s.rename)
+}
+
+func guardedRenameWithSeams(path string, root *os.Root, expected fileBaseline, rename func(oldpath, newpath string) error) func(oldpath, newpath string) error {
 	if rename == nil {
 		rename = os.Rename
 	}
 	return func(oldpath, newpath string) error {
-		ok, err := expected.matches(s.path)
+		ok, err := expected.matchesAt(path, root)
 		if err != nil {
 			return err
 		}
@@ -95,6 +129,55 @@ func (s *Store) guardedRenameFor(expected fileBaseline) func(oldpath, newpath st
 		}
 		return rename(oldpath, newpath)
 	}
+}
+
+func (s *Store) writeAtomicCommitted(expected fileBaseline, data []byte) error {
+	return writeAtomicWithSeams(s.path, s.root, expected, data, s.rename)
+}
+
+func writeAtomicWithSeams(path string, root *os.Root, expected fileBaseline, data []byte, rename func(oldpath, newpath string) error) error {
+	if root != nil {
+		tmpFile, tmpName, err := rootio.CreateTemp(root, ".config-", ".json", 0o600)
+		if err != nil {
+			return err
+		}
+		defer root.Remove(tmpName)
+		if _, err := tmpFile.Write(data); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		if err := tmpFile.Sync(); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		if err := tmpFile.Close(); err != nil {
+			return err
+		}
+		var errRename error
+		for attempt := 0; attempt < 8; attempt++ {
+			ok, mErr := expected.matchesAt(path, root)
+			if mErr != nil {
+				return mErr
+			}
+			if !ok {
+				return ErrConflict
+			}
+			if rename != nil {
+				errRename = rename(filepath.Join(filepath.Dir(path), tmpName), path)
+			} else {
+				errRename = root.Rename(tmpName, FileName)
+			}
+			if errRename == nil {
+				return nil
+			}
+			if errors.Is(errRename, ErrConflict) {
+				return errRename
+			}
+			time.Sleep(jitteredDuration(time.Duration(attempt+1) * 5 * time.Millisecond))
+		}
+		return errRename
+	}
+	return writeAtomic(path, data, guardedRenameWithSeams(path, nil, expected, rename))
 }
 
 // commitRawLocked commits a merged raw config map under lockCommit with
@@ -109,14 +192,14 @@ func (s *Store) commitRawLocked(expected fileBaseline, merged map[string]json.Ra
 		return fileBaseline{}, err
 	}
 	defer unlock()
-	ok, err := expected.matches(s.path)
+	ok, err := expected.matchesAt(s.path, s.root)
 	if err != nil {
 		return fileBaseline{}, err
 	}
 	if !ok {
 		return fileBaseline{}, ErrConflict
 	}
-	if err := writeAtomic(s.path, data, s.guardedRenameFor(expected)); err != nil {
+	if err := s.writeAtomicCommitted(expected, data); err != nil {
 		return fileBaseline{}, err
 	}
 	return fileBaseline{exists: true, data: data}, nil

@@ -23,7 +23,19 @@ func resumeText(zh, en string) string {
 // openResume runs after the ordinary layout defaults, before starting the Host.
 // Loading a resume file never writes an editor buffer or executes a command.
 func (s *mainState) openResume(dir string) {
-	store, err := recovery.Open(dir)
+	s.openResumeInRoot(dir, nil)
+}
+
+func (s *mainState) openResumeInRoot(dir string, root *os.Root) {
+	var (
+		store *recovery.Store
+		err   error
+	)
+	if root != nil {
+		store, err = recovery.OpenInRoot(dir, root)
+	} else {
+		store, err = recovery.Open(dir)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
@@ -33,7 +45,13 @@ func (s *mainState) openResume(dir string) {
 	}
 	s.resumeStore = store
 	saved := store.Snapshot()
-	if _, err := os.Stat(store.Path()); err != nil {
+	var statErr error
+	if root != nil {
+		_, statErr = root.Stat(recovery.FileName)
+	} else {
+		_, statErr = os.Stat(store.Path())
+	}
+	if statErr != nil {
 		return
 	}
 	s.resumePendingSession = saved.SelectedSession

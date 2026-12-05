@@ -310,3 +310,96 @@ func TestFileRevisionKeysDistinctPictures(t *testing.T) {
 		t.Fatal("same revision must share the key")
 	}
 }
+
+func TestDiskCacheInRootPreservesLRUEviction(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	// Budget 40 allows max entry 10 bytes and prunes to <= 36 bytes when exceeded.
+	dc := newDiskCacheInRoot(dir, root, 40)
+	payload := []byte("012345678") // 9 bytes
+	dc.put("aaa1", payload)
+	dc.put("bbb1", payload)
+
+	oldA := time.Now().Add(-3 * time.Hour)
+	oldB := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "aa", "aaa1.png"), oldA, oldA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(dir, "bb", "bbb1.png"), oldB, oldB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading aaa1 through the root-bound cache refreshes its timestamp for LRU.
+	if got := dc.get("aaa1"); !bytes.Equal(got, payload) {
+		t.Fatalf("get(aaa1) = %q, want %q", got, payload)
+	}
+
+	// Read-only entry falls back to O_RDONLY + in-memory accessed tracking and is purged from memory on eviction.
+	roPath := filepath.Join(dir, "bb", "bbb1.png")
+	if err := os.Chmod(roPath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roPath, 0o600) })
+	if got := dc.get("bbb1"); !bytes.Equal(got, payload) {
+		t.Fatalf("get(bbb1) read-only fallback = %q, want %q", got, payload)
+	}
+	dc.mu.Lock()
+	_, trackedRo := dc.accessed["bb/bbb1.png"]
+	dc.mu.Unlock()
+	if !trackedRo {
+		t.Fatal("read-only cache read was not tracked in d.accessed")
+	}
+	_ = os.Chmod(roPath, 0o600)
+	if err := os.Chtimes(filepath.Join(dir, "aa", "aaa1.png"), time.Now(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	dc.mu.Lock()
+	dc.accessed["bb/bbb1.png"] = oldB
+	dc.mu.Unlock()
+
+	dc.put("ccc1", payload)
+	dc.put("ddd1", payload)
+	dc.put("eee1", payload) // Total 45 > 40 triggers prune; bbb1 must be evicted instead of aaa1.
+
+	if got := dc.get("aaa1"); !bytes.Equal(got, payload) {
+		t.Fatalf("recently read entry aaa1 was evicted instead of bbb1; got=%v", got)
+	}
+	if got := dc.get("bbb1"); got != nil {
+		t.Fatalf("oldest unread entry bbb1 survived LRU prune: %q", got)
+	}
+	dc.mu.Lock()
+	_, staleTracked := dc.accessed["bb/bbb1.png"]
+	dc.mu.Unlock()
+	if staleTracked {
+		t.Fatal("evicted entry key remained in d.accessed map")
+	}
+
+	// Hard-linked .png inside isolated media cache must be refused without altering sentinel bytes or mtime.
+	extFile := filepath.Join(t.TempDir(), "outside.png")
+	if err := os.WriteFile(extFile, []byte("outside-png-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extTime := time.Now().Add(-4 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(extFile, extTime, extTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "hh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(extFile, filepath.Join(dir, "hh", "hhh1.png")); err == nil {
+		if got := dc.get("hhh1"); got != nil {
+			t.Fatalf("get(hhh1) accepted hard-linked entry: %q", got)
+		}
+		if raw, err := os.ReadFile(extFile); err != nil || string(raw) != "outside-png-bytes" {
+			t.Fatalf("hard-linked external bytes mutated: %q err=%v", string(raw), err)
+		}
+		if st, err := os.Stat(extFile); err != nil || !st.ModTime().Equal(extTime) {
+			t.Fatalf("hard-linked external mtime mutated: got=%v want=%v err=%v", st.ModTime(), extTime, err)
+		}
+	}
+}

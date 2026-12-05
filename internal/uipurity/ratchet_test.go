@@ -73,7 +73,7 @@ func TestViewPurityRatchet(t *testing.T) {
 	sort.Strings(improved)
 
 	if len(regressed) > 0 {
-		t.Fatalf("view-purity regression — new work entered the build path:\n%s\n\nView code must read prepared snapshots; move I/O, deep copies, goroutines and timers into an owning background module (ARCHITECTURE.md §8.2).", strings.Join(regressed, "\n"))
+		t.Fatalf("view-purity regression — new work entered the build path:\n%s\n\nView code must read prepared snapshots; move I/O, deep copies, goroutines and timers into an owning background module (internal/state).", strings.Join(regressed, "\n"))
 	}
 	if len(improved) > 0 {
 		t.Fatalf("view-purity improved — lock it by running `go test ./internal/uipurity -update`:\n%s", strings.Join(improved, "\n"))

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/taskcontrol"
 	"whaleisle/internal/dsh"
@@ -99,25 +100,54 @@ func nativeReconnectFacts(v nativeReconnectObservation) map[string]any {
 }
 
 func runNativeReconnectDesktop(output string) error {
-	if os.Getenv("WHALEISLE_ISOLATED") != "1" || !filepath.IsAbs(os.Getenv(paths.EnvUserData)) || !filepath.IsAbs(os.Getenv(paths.EnvVendor)) || !filepath.IsAbs(output) {
+	data := os.Getenv(paths.EnvUserData)
+	if os.Getenv("WHALEISLE_ISOLATED") != "1" || !filepath.IsAbs(data) || !filepath.IsAbs(os.Getenv(paths.EnvVendor)) || !filepath.IsAbs(output) {
 		return errors.New("explicit hidden isolation, absolute owned data/vendor/output required")
 	}
 	if os.Getenv("WHALEISLE_ACCEPTANCE_OUTPUT") != "" {
 		return errors.New("reconnect acceptance and existing core acceptance are mutually exclusive")
 	}
-	if err := os.MkdirAll(filepath.Dir(output), 0700); err != nil {
+	userConfigBase, cfgErr := os.UserConfigDir()
+	if cfgErr != nil {
+		return cfgErr
+	}
+	canonicalData, valErr := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if valErr != nil {
+		return valErr
+	}
+	data = canonicalData
+	if err := os.Setenv(paths.EnvUserData, data); err != nil {
+		return err
+	}
+	outDir, valErr := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(output), userConfigBase)
+	if valErr != nil {
+		return valErr
+	}
+	output, valErr = launcherctl.ValidatePathWithinRoot(output, outDir)
+	if valErr != nil {
+		return valErr
+	}
+	outputJSON, valErr := launcherctl.ValidatePathWithinRoot(output+".json", outDir)
+	if valErr != nil {
+		return valErr
+	}
+	if err := os.MkdirAll(outDir, 0700); err != nil {
 		return err
 	}
 	// The owned desktop refuses to launch its Host without a configured
 	// workspace (launcher gates on cfg.Workspace). Seed one like the composer
 	// QA does so Host readiness reflects Host health, not a missing config.
 	if workspace := os.Getenv("WHALEISLE_ACCEPTANCE_WORKSPACE"); filepath.IsAbs(workspace) {
-		if err := os.MkdirAll(workspace, 0o755); err != nil {
+		canonWS, wsErr := launcherctl.ValidateIsolatedOwnedPath(workspace, userConfigBase)
+		if wsErr != nil {
+			return wsErr
+		}
+		if err := os.MkdirAll(canonWS, 0o755); err != nil {
 			return err
 		}
-		if cfg, err := config.Open(os.Getenv(paths.EnvUserData)); err == nil {
+		if cfg, err := config.Open(data); err == nil {
 			_ = cfg.Update(func(c *config.Config) {
-				c.Workspace = workspace
+				c.Workspace = canonWS
 				c.NodeBin = os.Getenv("WHALEISLE_NODE")
 				c.AutoDownloadUpdates = false
 			})
@@ -186,7 +216,7 @@ func runNativeReconnectDesktop(output string) error {
 			}
 			raw, writeErr := json.MarshalIndent(receipt, "", "  ")
 			if writeErr == nil {
-				writeErr = os.WriteFile(output+".json", raw, 0600)
+				writeErr = os.WriteFile(outputJSON, raw, 0600)
 			}
 			if err == nil {
 				err = writeErr

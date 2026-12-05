@@ -112,31 +112,3 @@ func TestCmdInlineCopyUsesCatalog(t *testing.T) {
 		}
 	}
 }
-
-// TestCmdInlineTextAuditDocumentExists keeps the audit deliverable in tree and
-// makes sure every migrated key is listed there, so the "30-50 migrated" claim
-// is traceable without rerunning the scanner.
-func TestCmdInlineTextAuditDocumentExists(t *testing.T) {
-	const path = "../../docs/parity/cmd-inline-text-audit-20261026.md"
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read audit document: %v", err)
-	}
-	doc := string(data)
-	for _, want := range []string{
-		"# cmd/ inline Chinese text audit",
-		"## 1. How the scan works",
-		"## 2. Per-file inventory",
-		"## 3. Migrated to internal/ui/i18n",
-		"## 4. Remaining items and why",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Fatalf("audit document is missing section %q", want)
-		}
-	}
-	for _, key := range auditedCmdCopyKeys {
-		if !strings.Contains(doc, key) {
-			t.Fatalf("audit document does not list migrated key %s", key)
-		}
-	}
-}

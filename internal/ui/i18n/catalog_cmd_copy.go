@@ -7,8 +7,7 @@ package i18n
 //
 // Scope: 45 user-visible messages only — confirmation dialogs, plugin/office/
 // media preview status, empty states and onboarding-style errors. Internal
-// logs, protocol constants and developer diagnostics intentionally stay inline
-// and are listed with reasons in docs/parity/cmd-inline-text-audit-20261026.md.
+// logs, protocol constants and developer diagnostics intentionally stay inline.
 const (
 	// Git push review dialog.
 	KeyCmdConfirmPushDestination  = "cmd.confirm_push_destination"

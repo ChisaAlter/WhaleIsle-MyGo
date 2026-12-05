@@ -1,4 +1,4 @@
-# Acceptance capture pipeline (contract: docs/acceptance-ui-parity.md).
+# Acceptance capture pipeline for desktop UI parity comparison.
 #
 # Produces one screen row under %TEMP%\whaleisle-accept-<UTC date>\<ID>\:
 #   baseline.png (native Electron)  actual.png (MyGo)  geom.json  controls.json

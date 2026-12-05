@@ -246,6 +246,7 @@ func Defaults() Config {
 // Store loads and saves one config.json, keeping keys it does not know.
 type Store struct {
 	path string
+	root *os.Root
 
 	mu               sync.Mutex
 	raw              map[string]json.RawMessage
@@ -304,9 +305,29 @@ func cloneConfig(c Config) Config {
 // keep their default value; explicitly stored values (including false and
 // zero) are honored as written.
 func Open(dir string) (*Store, error) {
-	s := &Store{path: filepath.Join(dir, FileName), raw: map[string]json.RawMessage{}}
+	return openStore(dir, nil)
+}
+
+// OpenInRoot reads and persists config.json strictly inside the bound root handle.
+func OpenInRoot(dir string, root *os.Root) (*Store, error) {
+	if root == nil {
+		return nil, errors.New("config: bound root handle is required")
+	}
+	return openStore(dir, root)
+}
+
+func openStore(dir string, root *os.Root) (*Store, error) {
+	s := &Store{path: filepath.Join(dir, FileName), root: root, raw: map[string]json.RawMessage{}}
 	s.setCfgLocked(Defaults())
-	data, err := os.ReadFile(s.path)
+	var (
+		data []byte
+		err  error
+	)
+	if root != nil {
+		data, err = root.ReadFile(FileName)
+	} else {
+		data, err = os.ReadFile(s.path)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		s.firstRun = true
 		return s, nil
@@ -455,7 +476,7 @@ func (s *Store) UpdateChecked(fn func(*Config) error) error {
 	if err := s.checkBaseline(); err != nil {
 		return err
 	}
-	if err := writeAtomic(s.path, data, s.guardedRenameFor(s.baseline)); err != nil {
+	if err := s.writeAtomicCommitted(s.baseline, data); err != nil {
 		return err
 	}
 	s.raw = merged
@@ -468,7 +489,7 @@ func (s *Store) UpdateChecked(fn func(*Config) error) error {
 // final pre-write check must run under lockCommit so cooperating writers cannot
 // change the file between that comparison and replacement.
 func (s *Store) checkBaseline() error {
-	ok, err := s.baseline.matches(s.path)
+	ok, err := s.baseline.matchesAt(s.path, s.root)
 	if err != nil {
 		return err
 	}

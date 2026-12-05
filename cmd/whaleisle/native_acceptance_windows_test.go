@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/app/updater"
 	"whaleisle/internal/config"
 	"whaleisle/internal/dsh"
@@ -137,8 +138,20 @@ func TestNativeCoreRecoveryDesktop(t *testing.T) {
 }
 
 func runNativeCoreRecoveryDesktop() error {
-	if !isolatedDesktopRun() || os.Getenv("WHALEISLE_USER_DATA") == "" || os.Getenv("WHALEISLE_VENDOR") == "" {
+	data := os.Getenv(paths.EnvUserData)
+	if !isolatedDesktopRun() || !filepath.IsAbs(data) || os.Getenv("WHALEISLE_VENDOR") == "" {
 		return fmt.Errorf("explicit isolated data and verified vendor are required")
+	}
+	userConfigBase, cfgErr := os.UserConfigDir()
+	if cfgErr != nil {
+		return cfgErr
+	}
+	canonicalData, valErr := launcherctl.ValidateIsolatedUserDataDir(data, userConfigBase)
+	if valErr != nil {
+		return valErr
+	}
+	if err := os.Setenv(paths.EnvUserData, canonicalData); err != nil {
+		return err
 	}
 	if os.Getenv(updater.EnvDisableAutoUpdate) == "" {
 		_ = os.Setenv(updater.EnvDisableAutoUpdate, "1")
@@ -146,6 +159,18 @@ func runNativeCoreRecoveryDesktop() error {
 	out := os.Getenv("WHALEISLE_ACCEPTANCE_OUTPUT")
 	if !filepath.IsAbs(out) {
 		return fmt.Errorf("absolute acceptance output required")
+	}
+	outDir, outErr := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(out), userConfigBase)
+	if outErr != nil {
+		return outErr
+	}
+	out, outErr = launcherctl.ValidatePathWithinRoot(out, outDir)
+	if outErr != nil {
+		return outErr
+	}
+	metaOut, outErr := launcherctl.ValidatePathWithinRoot(out+".json", outDir)
+	if outErr != nil {
+		return outErr
 	}
 	result := make(chan error, 1)
 	go func() {
@@ -239,7 +264,7 @@ func runNativeCoreRecoveryDesktop() error {
 				}
 				if err == nil {
 					meta, _ := json.MarshalIndent(map[string]any{"host": "ready", "mux": "ready", "sessionList": "ready", "workspace": "ready", "historyReady": snap.HistoryReady, "messageCount": len(snap.Messages), "preferencesConcurrentEdit": preferencesVerified, "readSmoke": reads, "contentSizeDIP": []int{contentWidth, contentHeight}, "windowSizeDIP": []int{windowWidth, windowHeight}, "imagePixels": []int{imageSize.Width, imageSize.Height}, "windowHidden": true, "view": "production mainView", "data": "isolated profile", "modelRequests": 0}, "", "  ")
-					err = os.WriteFile(out+".json", meta, 0o600)
+					err = os.WriteFile(metaOut, meta, 0o600)
 				}
 				result <- err
 				stopNativeAcceptance()

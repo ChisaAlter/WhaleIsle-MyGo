@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -109,5 +111,104 @@ func TestMacSafeStoragePasswordCreationRaceReadsWinner(t *testing.T) {
 	}
 	if !bytes.Equal(loser, make([]byte, len(loser))) {
 		t.Fatal("discarded password was not cleared")
+	}
+}
+
+func TestMacSafeStorageIdentitySeparatesIsolatedFromOfficial(t *testing.T) {
+	svcOff, acctOff, err := macSafeStorageIdentity(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("official identity: %v", err)
+	}
+	if svcOff != macSafeStorageService || acctOff != macSafeStorageAccount {
+		t.Fatalf("unexpected official identity: %q / %q", svcOff, acctOff)
+	}
+
+	dirA := t.TempDir()
+	rootA, err := os.OpenRoot(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rootA.Close() })
+
+	dirB := t.TempDir()
+	rootB, err := os.OpenRoot(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rootB.Close() })
+
+	svcA, acctA, err := macSafeStorageIdentity(dirA, rootA)
+	if err != nil {
+		t.Fatalf("isolated identity A: %v", err)
+	}
+	svcB, acctB, err := macSafeStorageIdentity(dirB, rootB)
+	if err != nil {
+		t.Fatalf("isolated identity B: %v", err)
+	}
+	if svcA == macSafeStorageService || !strings.HasPrefix(acctA, "isolated-") {
+		t.Fatalf("isolated identity leaked official namespace: %q / %q", svcA, acctA)
+	}
+	if svcA != svcB || acctA == acctB {
+		t.Fatalf("distinct isolated profiles did not derive distinct accounts: A=(%q,%q) B=(%q,%q)", svcA, acctA, svcB, acctB)
+	}
+
+	// Legacy official-key isolated envelope decrypts read-only via fallback and migrates to isolated key on save.
+	legacyPwd := []byte("official-legacy-pass")
+	payload, err := sealLegacyMac([]byte(`{"apiKey":"legacy-iso-key"}`), legacyPwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keychainStore := map[string][]byte{
+		macSafeStorageService + "\x00" + macSafeStorageAccount: legacyPwd,
+	}
+	readKC := func(svc, acct string) ([]byte, error) {
+		v, ok := keychainStore[svc+"\x00"+acct]
+		if !ok {
+			return nil, errKeychainNotFound
+		}
+		return bytes.Clone(v), nil
+	}
+	addKC := func(svc, acct string, pw []byte) error {
+		k := svc + "\x00" + acct
+		if _, exists := keychainStore[k]; exists {
+			return errKeychainDuplicate
+		}
+		keychainStore[k] = bytes.Clone(pw)
+		return nil
+	}
+
+	plain, usedLegacy, err := openMacSafeStorageWithFallback(
+		payload,
+		func() ([]byte, error) { return readKC(svcA, acctA) },
+		func() ([]byte, error) { return readKC(macSafeStorageService, macSafeStorageAccount) },
+	)
+	if err != nil || !usedLegacy || string(plain) != `{"apiKey":"legacy-iso-key"}` {
+		t.Fatalf("legacy isolated fallback = (%q, usedLegacy=%v, err=%v)", string(plain), usedLegacy, err)
+	}
+	if _, exists := keychainStore[svcA+"\x00"+acctA]; exists {
+		t.Fatal("read-only fallback must not create isolated Keychain entry")
+	}
+
+	// Save re-seals into the isolated identity when create=true (triggered by usedLegacy).
+	isoPwd, err := getMacSafeStoragePassword(usedLegacy,
+		func() ([]byte, error) { return readKC(svcA, acctA) },
+		func(pw []byte) error { return addKC(svcA, acctA, pw) },
+	)
+	if err != nil {
+		t.Fatalf("create isolated password during upgrade: %v", err)
+	}
+	migratedPayload, err := sealLegacyMac([]byte(`{"apiKey":"legacy-iso-key"}`), isoPwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(keychainStore, macSafeStorageService+"\x00"+macSafeStorageAccount)
+
+	migratedPlain, usedLegacyAfter, err := openMacSafeStorageWithFallback(
+		migratedPayload,
+		func() ([]byte, error) { return readKC(svcA, acctA) },
+		func() ([]byte, error) { return readKC(macSafeStorageService, macSafeStorageAccount) },
+	)
+	if err != nil || usedLegacyAfter || string(migratedPlain) != `{"apiKey":"legacy-iso-key"}` {
+		t.Fatalf("migrated isolated open = (%q, usedLegacy=%v, err=%v)", string(migratedPlain), usedLegacyAfter, err)
 	}
 }

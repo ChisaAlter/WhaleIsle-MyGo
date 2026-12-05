@@ -45,6 +45,7 @@ func TestIsolatedDesktopRequiresExplicitNonInstalledData(t *testing.T) {
 func TestIsolatedDesktopSeparatesNativePathsLockNameAndComponentDiscovery(t *testing.T) {
 	t.Setenv("WHALEISLE_ISOLATED", "1")
 	data := t.TempDir()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
 	t.Setenv(paths.EnvUserData, data)
 	originalApp := mygo.App
 	mygo.App = &mygo.Application{}

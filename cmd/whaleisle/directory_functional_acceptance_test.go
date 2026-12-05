@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/app/dirpicker"
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
@@ -35,18 +36,49 @@ func TestFunctionalDirectorySourceContract(t *testing.T) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(stage) || !filepath.IsAbs(out) {
 		t.Fatal("absolute isolated paths required")
 	}
+	userConfigBase, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = launcherctl.ValidateIsolatedOwnedPath(root, userConfigBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outDir, err := launcherctl.ValidateIsolatedOwnedPath(filepath.Dir(out), userConfigBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = launcherctl.ValidatePathWithinRoot(out, outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := launcherctl.ValidateIsolatedUserDataDir(filepath.Join(root, "data"), userConfigBase)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal("fresh root required:", err)
 	}
-	workspace := filepath.Join(root, "workspace")
+	workspace, err := launcherctl.ValidatePathWithinRoot(filepath.Join(root, "workspace"), root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{".private", "spaced child", "visible"} {
-		if err := os.MkdirAll(filepath.Join(workspace, name), 0700); err != nil {
+		dirPath, pErr := launcherctl.ValidatePathWithinRoot(filepath.Join(workspace, name), root)
+		if pErr != nil {
+			t.Fatal(pErr)
+		}
+		if err := os.MkdirAll(dirPath, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	data, vendor := filepath.Join(root, "data"), filepath.Join(stage, "vendor")
+	vendor := filepath.Join(stage, "vendor")
 	home, node := filepath.Join(data, "dsh-home"), filepath.Join(stage, "node", "node.exe")
 	hr := filepath.Join(vendor, "deepseek-harness")
+	if err := os.MkdirAll(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WHALEISLE_ISOLATED", "1")
 	t.Setenv(paths.EnvUserData, data)
 	t.Setenv(paths.EnvVendor, vendor)
 	t.Setenv("DSH_HOME", home)

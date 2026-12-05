@@ -88,7 +88,7 @@ Controls: 64 named native nodes, 44 named MyGo nodes; 37 native-only, 27 MyGo-on
 The two clean clusters explain the whole residual, i.e. after fixing the origin there is **no 36 DIP band
 shift**: the caption triad sits +4.67 lower in MyGo (8 vs 12.67 DIP button top) and the sidebar header row
 sits +6.67 lower (250 vs 256.67). Both are 4–7 DIP, matching the chrome findings in
-`docs/parity/chrome-metrics-20261024.md` (native caption button top 12 vs MyGo 8; band equal at 48).
+`5ab76ecc:docs/parity/chrome-metrics-20261024.md` (native caption button top 12 vs MyGo 8; band equal at 48).
 
 ### 2.2 Pixel — masked vs unmasked
 
@@ -174,7 +174,7 @@ Three conclusions, in order of confidence:
    client coordinates; `dx = +2800` made every control fail regardless of layout. Comparing in window space
    turns that into 4/22, and the residual is two small clusters (+4.67 caption, +6.67 sidebar header) plus
    the known S27 composer/hero offsets — not a 36 DIP band shift. This matches
-   `docs/parity/chrome-metrics-20261024.md`: the band is 48 DIP in both clients; only the caption contents
+   `5ab76ecc:docs/parity/chrome-metrics-20261024.md`: the band is 48 DIP in both clients; only the caption contents
    sit ~4 DIP differently.
 2. **The pixel criterion is currently insensitive, not passed.** A 91.35 % mask means the test is mostly
    measuring the background material, and the surviving 8.64 % is concentrated on content that legitimately

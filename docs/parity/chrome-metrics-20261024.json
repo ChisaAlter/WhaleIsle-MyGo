@@ -1,11 +1,11 @@
 {
   "report": "chrome-metrics",
   "date": "2026-10-24",
-  "matrix": "docs/parity/gap-matrix-20261024.md",
+  "matrix": "docs/parity/gap-matrix-20261024.json",
   "rows": ["G01", "G02", "G50"],
-  "repo": { "branch": "main", "head": "3ee88ae5", "tree": "clean", "writes": ["docs/parity/chrome-metrics-20261024.md", "docs/parity/chrome-metrics-20261024.json"] },
+  "repo": { "branch": "main", "head": "3ee88ae5", "tree": "clean", "writes": ["5ab76ecc:docs/parity/chrome-metrics-20261024.md", "docs/parity/chrome-metrics-20261024.json"] },
   "evidenceClass": "source-only",
-  "evidenceLimits": "No pixel measurement of the packaged Electron window (host provenance + 150% DPI gate, gap-matrix-20261024.md:169). MyGo band is render-measured through ui.NewTester.",
+  "evidenceLimits": "No pixel measurement of the packaged Electron window (host provenance + 150% DPI gate, 5ab76ecc:docs/parity/gap-matrix-20261024.md:169). MyGo band is render-measured through ui.NewTester.",
 
   "deadExport": {
     "symbol": "TITLEBAR_HEIGHT",

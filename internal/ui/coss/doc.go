@@ -13,7 +13,7 @@
 //
 // View code here never does I/O, starts goroutines or timers: animation
 // runs on Element.Animate/Loop and the toolkit's transitions. There is no
-// toast: the app gives feedback inline (docs/error-copy.md), with Alert and
+// toast: the app gives feedback inline via internal/errcopy, with Alert and
 // Field errors.
 //
 // Bound values update only when pending input is applied: a response query

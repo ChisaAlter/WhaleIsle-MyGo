@@ -227,7 +227,11 @@ func CachedDataLocationIssue() (DataLocationIssue, bool) {
 // parseLocationRecord reads and validates the record's shape: an empty record
 // for a missing file, an error for a document this package cannot use.
 func parseLocationRecord() (locationRecord, error) {
-	raw, err := os.ReadFile(LocationFile())
+	return parseLocationRecordFile(LocationFile())
+}
+
+func parseLocationRecordFile(path string) (locationRecord, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return locationRecord{}, nil
@@ -254,6 +258,30 @@ func parseLocationRecord() (locationRecord, error) {
 		rec.Previous = ""
 	}
 	return rec, nil
+}
+
+// RecordedDataDirsUnder reads the persisted data-location record under a
+// configuration base directory without caching or write probes. Missing records
+// yield nil, nil; unreadable or corrupt records fail closed with an error.
+func RecordedDataDirsUnder(base string) ([]string, error) {
+	var configRoot string
+	if strings.TrimSpace(base) == "" {
+		configRoot = filepath.Dir(DefaultUserDataDirUnder(""))
+	} else {
+		configRoot = filepath.Join(base, config.AppDirName)
+	}
+	rec, err := parseLocationRecordFile(filepath.Join(configRoot, locationFileName))
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	if rec.DataDir != "" {
+		dirs = append(dirs, rec.DataDir)
+	}
+	if rec.Previous != "" && rec.Previous != rec.DataDir {
+		dirs = append(dirs, rec.Previous)
+	}
+	return dirs, nil
 }
 
 // SetStoredDataDir records dir as the user data directory and drops the cached

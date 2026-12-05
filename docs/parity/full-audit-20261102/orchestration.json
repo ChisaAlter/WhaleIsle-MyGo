@@ -371,7 +371,7 @@
         "date": "2026-11-02",
         "result": "FAIL",
         "level": "current production Go dispatch, not packaged EXE UI",
-        "report": "RUNTIME-ACCEPTANCE.md",
+        "report": "5ab76ecc:docs/parity/full-audit-20261102/RUNTIME-ACCEPTANCE.md",
         "receipt": "evidence/runtime-acceptance.json"
       }
     },
@@ -1636,7 +1636,7 @@
   ],
   "checksRun": [
     {
-      "command": "Get-Content docs/parity/full-audit-20261102/AUDIT-CONTRACT.md -Encoding UTF8; git status --short",
+      "command": "Get-Content 5ab76ecc:docs/parity/full-audit-20261102/AUDIT-CONTRACT.md -Encoding UTF8; git status --short",
       "result": "读取固定基线与只审查边界；当前dirty产品文件保留，未执行产品写入。",
       "scope": "本领域初始化与恢复；没有用户profile访问。"
     },
@@ -1765,7 +1765,7 @@
     "currentOriginal": "9ac095515f506ef719478f6a0d1bdb2325aeb7e8 plus dirty worktree; extra features kept separate",
     "reportStage": "read-only source audit; runtime acceptance not performed"
   },
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "actionSupplements": [
     "supplement-orchestration-actions.json"
   ]

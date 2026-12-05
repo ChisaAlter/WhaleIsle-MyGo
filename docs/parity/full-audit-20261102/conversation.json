@@ -2119,7 +2119,7 @@
       "coverage": "沿生产frame装配，而非孤立View/test fixture确认入口；主生命周期恢复/重连最终准入归LIFE。"
     }
   ],
-  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and ACTIONS.md; code wiring is not runtime acceptance.",
+  "coverageMeaning": "Stable coarse capability rows, not the full original user-action denominator. See supplement records and 5ab76ecc:docs/parity/full-audit-20261102/ACTIONS.md; code wiring is not runtime acceptance.",
   "counts": {
     "features": 63,
     "status": {

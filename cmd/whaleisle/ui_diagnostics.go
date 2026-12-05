@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/startuptrace"
 	"whaleisle/internal/store/session"
 )
@@ -46,23 +47,48 @@ func uiDiagSeconds(name string, fallback int) int {
 	return n
 }
 
+func openDiagnosticOutputFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	if launcherctl.IsolatedDesktopRun() {
+		f, _, err := launcherctl.OpenIsolatedDiagnosticFile(path, flag, perm)
+		return f, err
+	}
+	return os.OpenFile(path, flag, perm)
+}
+
+var uiDiagLogFile *os.File
+
 // startUIDiagnostics installs the hooks named by the environment. It is called
-// once from main before the application loop starts.
-func startUIDiagnostics() {
+// once from main after isolated profile containment has been validated.
+func startUIDiagnostics() error {
 	if path := strings.TrimSpace(os.Getenv("WHALEISLE_LOG_FILE")); path != "" {
-		if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+		f, err := openDiagnosticOutputFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			if launcherctl.IsolatedDesktopRun() {
+				return fmt.Errorf("ui diagnostics: log file %q: %w", path, err)
+			}
+			log.Printf("ui diagnostics: log file %q: %v", path, err)
+		} else {
+			if uiDiagLogFile != nil {
+				_ = uiDiagLogFile.Close()
+			}
+			uiDiagLogFile = f
 			log.SetOutput(f)
 			log.SetFlags(log.Ltime | log.Lmicroseconds)
 		}
 	}
 	if path := strings.TrimSpace(os.Getenv("WHALEISLE_CPU_PROFILE")); path != "" {
+		if launcherctl.IsolatedDesktopRun() {
+			if _, err := launcherctl.ValidateIsolatedDiagnosticPath(path); err != nil {
+				return fmt.Errorf("ui diagnostics: cpu profile %q: %w", path, err)
+			}
+		}
 		delay := uiDiagSeconds("WHALEISLE_CPU_PROFILE_DELAY", 0)
 		seconds := uiDiagSeconds("WHALEISLE_CPU_PROFILE_SECONDS", 120)
 		go func() {
 			if delay > 0 {
 				time.Sleep(time.Duration(delay) * time.Second)
 			}
-			f, err := os.Create(path)
+			f, err := openDiagnosticOutputFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 			if err != nil {
 				log.Printf("ui diagnostics: cpu profile: %v", err)
 				return
@@ -79,10 +105,15 @@ func startUIDiagnostics() {
 		}()
 	}
 	if path := strings.TrimSpace(os.Getenv("WHALEISLE_ALLOC_PROFILE")); path != "" {
+		if launcherctl.IsolatedDesktopRun() {
+			if _, err := launcherctl.ValidateIsolatedDiagnosticPath(path); err != nil {
+				return fmt.Errorf("ui diagnostics: alloc profile %q: %w", path, err)
+			}
+		}
 		delay := uiDiagSeconds("WHALEISLE_ALLOC_PROFILE_DELAY", 60)
 		go func() {
 			time.Sleep(time.Duration(delay) * time.Second)
-			f, err := os.Create(path)
+			f, err := openDiagnosticOutputFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 			if err != nil {
 				log.Printf("ui diagnostics: alloc profile: %v", err)
 				return
@@ -93,12 +124,17 @@ func startUIDiagnostics() {
 		}()
 	}
 	if path := strings.TrimSpace(os.Getenv("WHALEISLE_UI_SAMPLE")); path != "" {
+		if launcherctl.IsolatedDesktopRun() {
+			if _, err := launcherctl.ValidateIsolatedDiagnosticPath(path); err != nil {
+				return fmt.Errorf("ui diagnostics: ui sample %q: %w", path, err)
+			}
+		}
 		interval := time.Duration(uiDiagSeconds("WHALEISLE_UI_SAMPLE_MS", 250)) * time.Millisecond
 		if interval < 20*time.Millisecond {
 			interval = 20 * time.Millisecond
 		}
 		go func() {
-			f, err := os.Create(path)
+			f, err := openDiagnosticOutputFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 			if err != nil {
 				log.Printf("ui diagnostics: ui sample: %v", err)
 				return
@@ -125,6 +161,7 @@ func startUIDiagnostics() {
 			}
 		}()
 	}
+	return nil
 }
 
 // recordViewFrame records one mainView build for the sampler. It is deferred

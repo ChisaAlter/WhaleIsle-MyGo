@@ -2,7 +2,10 @@
 
 package credentials
 
-import "runtime"
+import (
+	"os"
+	"runtime"
+)
 
 func platformCredentialProvider() credentialProvider {
 	return credentialProvider{
@@ -11,6 +14,9 @@ func platformCredentialProvider() credentialProvider {
 		supported: runtime.GOOS == "windows",
 		key: func(dir string, create bool) ([]byte, error) {
 			return loadOrCreateLocalStateKey(dir, create)
+		},
+		keyInRoot: func(dir string, root *os.Root, create bool) ([]byte, error) {
+			return loadOrCreateLocalStateKeyInRoot(dir, root, create)
 		},
 	}
 }

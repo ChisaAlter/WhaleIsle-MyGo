@@ -264,3 +264,51 @@ func TestSessionCostIdleZeroInvalidateOver5Seconds(t *testing.T) {
 		t.Fatalf("expected updated SettingsVersion to invalidate cache: r1=%v r2=%v", r1.Cents, r2.Cents)
 	}
 }
+
+func TestSessionCostPopoverHandlesNilBuckets(t *testing.T) {
+	oldLocale := i18n.Locale()
+	defer i18n.SetLocale(oldLocale)
+	i18n.SetLocale(i18n.LocaleEN)
+
+	m := Model{
+		Snapshot: session.ViewState{
+			SelectedID:  "root",
+			ClientReady: true,
+			CostSources: []cost.Source{{
+				ID: "root",
+				Usage: &cost.Projection{Models: []cost.Route{
+					{Provider: "custom", Model: "nil-buckets", Peak: nil, OffPeak: nil},
+				}},
+			}},
+		},
+		Billing: usage.BillingView{Loaded: true},
+		Preferences: settings.ViewState{Namespaces: []settings.Namespace{{
+			NS:    "ui-conversation",
+			Value: json.RawMessage(`{"statsLine":true,"sessionCost":true}`),
+		}}},
+		State: &State{SessionID: "root", Open: true},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m, ui.RGB(0x81, 0x85, 0x8c))
+	}, 900, 500)
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "custom/nil-buckets") {
+		t.Fatalf("expected custom/nil-buckets row in popover: %v", tt.Texts())
+	}
+
+	// Exercise the row renderer directly with nil Peak and nil OffPeak pointers,
+	// bypassing Calculate's bucket normalization so view.go's nil guards remain covered.
+	rowTester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Children(func() {
+			renderModelRow(c, cost.Row{
+				Route: cost.Route{Provider: "custom", Model: "direct-nil-buckets", Peak: nil, OffPeak: nil},
+			}, ui.RGB(0x81, 0x85, 0x8c))
+			renderModelRow(c, cost.Row{
+				Route: cost.Route{Provider: "custom", Model: "direct-peak-only", Peak: &cost.Bucket{Hit: 500}, OffPeak: nil},
+			}, ui.RGB(0x81, 0x85, 0x8c))
+		})
+	}, 600, 200)
+	rendered := strings.Join(rowTester.Texts(), "\n")
+	if !strings.Contains(rendered, "custom/direct-nil-buckets") || !strings.Contains(rendered, "custom/direct-peak-only") {
+		t.Fatalf("missing direct nil-bucket rows: %q", rendered)
+	}
+}

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 const FileName = "last-desktop-start.json"
@@ -54,22 +56,51 @@ func (o Outcome) clone() Outcome {
 type Store struct {
 	mu       sync.Mutex
 	path     string
+	root     *os.Root
 	baseline []byte
 	exists   bool
 	outcome  Outcome
 }
 
 func Open(dir string) (*Store, error) {
-	s := &Store{path: filepath.Join(dir, FileName)}
-	f, err := os.Open(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
+	return openStore(dir, nil)
+}
+
+// OpenInRoot reads and persists last-desktop-start.json strictly inside root.
+func OpenInRoot(dir string, root *os.Root) (*Store, error) {
+	if root == nil {
+		return nil, errors.New("startuprec: bound root handle is required")
 	}
-	if err != nil {
-		return nil, err
+	return openStore(dir, root)
+}
+
+func openStore(dir string, root *os.Root) (*Store, error) {
+	s := &Store{path: filepath.Join(dir, FileName), root: root}
+	var (
+		b   []byte
+		err error
+	)
+	if root != nil {
+		f, openErr := root.Open(FileName)
+		if errors.Is(openErr, os.ErrNotExist) {
+			return s, nil
+		}
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer f.Close()
+		b, err = io.ReadAll(io.LimitReader(f, 256*1024+1))
+	} else {
+		f, openErr := os.Open(s.path)
+		if errors.Is(openErr, os.ErrNotExist) {
+			return s, nil
+		}
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer f.Close()
+		b, err = io.ReadAll(io.LimitReader(f, 256*1024+1))
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 256*1024+1))
 	if err != nil {
 		return nil, err
 	}
@@ -99,44 +130,80 @@ func (s *Store) Record(ok bool, reason string, logs []string, version string) er
 	if err != nil {
 		return err
 	}
-	existing, err := os.ReadFile(s.path)
+	payload := append(b, '\n')
+	readCur := func() ([]byte, error) {
+		if s.root != nil {
+			return s.root.ReadFile(FileName)
+		}
+		return os.ReadFile(s.path)
+	}
+	existing, err := readCur()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if (err == nil) != s.exists || !bytes.Equal(existing, s.baseline) {
 		return ErrConflict
 	}
-	if err = os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
-		return err
+	if s.root != nil {
+		f, tmpName, cErr := rootio.CreateTemp(s.root, ".desktop-start-", ".json", 0o600)
+		if cErr != nil {
+			return cErr
+		}
+		defer s.root.Remove(tmpName)
+		if _, wErr := f.Write(payload); wErr != nil {
+			_ = f.Close()
+			return wErr
+		}
+		if sErr := f.Sync(); sErr != nil {
+			_ = f.Close()
+			return sErr
+		}
+		if clErr := f.Close(); clErr != nil {
+			return clErr
+		}
+		again, e := readCur()
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if (e == nil) != s.exists || !bytes.Equal(again, s.baseline) {
+			return ErrConflict
+		}
+		if rErr := s.root.Rename(tmpName, FileName); rErr != nil {
+			return rErr
+		}
+	} else {
+		if err = os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+			return err
+		}
+		f, err := os.CreateTemp(filepath.Dir(s.path), ".desktop-start-*.json")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f.Name())
+		if _, err = f.Write(payload); err != nil {
+			f.Close()
+			return err
+		}
+		if err = f.Sync(); err != nil {
+			f.Close()
+			return err
+		}
+		if err = f.Close(); err != nil {
+			return err
+		}
+		// A second comparison avoids overwriting an edit made while serializing.
+		again, e := readCur()
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+		if (e == nil) != s.exists || !bytes.Equal(again, s.baseline) {
+			return ErrConflict
+		}
+		if err = os.Rename(f.Name(), s.path); err != nil {
+			return err
+		}
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".desktop-start-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(append(b, '\n')); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	// A second comparison avoids overwriting an edit made while serializing.
-	again, e := os.ReadFile(s.path)
-	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return e
-	}
-	if (e == nil) != s.exists || !bytes.Equal(again, s.baseline) {
-		return ErrConflict
-	}
-	if err = os.Rename(f.Name(), s.path); err != nil {
-		return err
-	}
-	s.baseline = append(b, '\n')
+	s.baseline = payload
 	s.exists = true
 	s.outcome = next
 	return nil

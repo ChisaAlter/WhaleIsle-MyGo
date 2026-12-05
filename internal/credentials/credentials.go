@@ -31,10 +31,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 // FileName is the secrets file inside the user data directory.
@@ -93,10 +96,19 @@ type localState struct {
 // ErrUnsupportedEnvelopeVersion; it is never reinterpreted as plaintext.
 // Loading never writes and never returns partial credentials with an error.
 func Load(dir string) (Credentials, error) {
+	return LoadInRoot(dir, nil)
+}
+
+// LoadInRoot reads credentials.json bound strictly inside root when non-nil.
+func LoadInRoot(dir string, root *os.Root) (Credentials, error) {
+	dir, root, err := resolveCredentialsRoot(dir, root)
+	if err != nil {
+		return Credentials{}, err
+	}
 	var creds Credentials
-	err := withDirLock(dir, false, func() error {
+	err = withDirLockInRoot(dir, root, false, func() error {
 		var loadErr error
-		_, creds, loadErr = loadRawUnlocked(dir)
+		_, creds, loadErr = loadRawUnlockedInRoot(dir, root)
 		return loadErr
 	})
 	if err != nil {
@@ -106,30 +118,35 @@ func Load(dir string) (Credentials, error) {
 }
 
 func loadRawUnlocked(dir string) (map[string]json.RawMessage, Credentials, error) {
+	return loadRawUnlockedInRoot(dir, nil)
+}
+
+func loadRawUnlockedInRoot(dir string, root *os.Root) (map[string]json.RawMessage, Credentials, error) {
 	path := filepath.Join(dir, FileName)
-	data, err := os.ReadFile(path)
+	data, _, err := readBytesAndBaselineInRoot(root, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, Credentials{}, nil
 	}
 	if err != nil {
 		return nil, Credentials{}, err
 	}
-	return decodeDocumentBytes(dir, path, data)
+	raw, creds, _, err := decodeDocumentBytesInRoot(dir, root, path, data)
+	return raw, creds, err
 }
 
-func decodeDocumentBytes(dir, path string, data []byte) (map[string]json.RawMessage, Credentials, error) {
+func decodeDocumentBytesInRoot(dir string, root *os.Root, path string, data []byte) (map[string]json.RawMessage, Credentials, bool, error) {
 	kind, err := classifyDocument(data)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, err)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, err)
 	}
 	if kind == docEnvelope {
-		return decryptEnvelopeRaw(dir, data)
+		return decryptEnvelopeRawInRoot(dir, root, data)
 	}
 	raw, creds, err := decodeCredentialsRaw(data)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, err)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, err)
 	}
-	return raw, creds, nil
+	return raw, creds, false, nil
 }
 
 // documentKind is how a credentials.json document must be decoded.
@@ -241,18 +258,32 @@ func mergeCredentialsIntoRaw(base map[string]json.RawMessage, creds Credentials)
 // Sync + Close + retry rename in the same directory) and preserves unmodeled fields.
 // This entry is for private stores; shared desktop callers use SaveSharedProfile.
 func Save(dir string, creds Credentials) error {
-	return saveProfile(dir, creds, false)
+	return saveProfileInRoot(dir, nil, creds, false)
+}
+
+// SaveInRoot writes an encrypted envelope strictly inside root when non-nil.
+func SaveInRoot(dir string, root *os.Root, creds Credentials) error {
+	return saveProfileInRoot(dir, root, creds, false)
 }
 
 // SaveSharedProfile writes the file shared with Electron only while the caller
 // owns the platform's common profile lease. Reading does not need that lease.
 func SaveSharedProfile(dir string, creds Credentials) error {
-	return saveProfile(dir, creds, true)
+	return saveProfileInRoot(dir, nil, creds, true)
 }
 
-func saveProfile(dir string, creds Credentials, shared bool) error {
-	return withProfileDirLock(dir, true, shared, func() error {
-		existingRaw, create, _, err := readExistingRawForSave(dir)
+// SaveSharedProfileInRoot writes the shared desktop credentials file strictly inside root.
+func SaveSharedProfileInRoot(dir string, root *os.Root, creds Credentials) error {
+	return saveProfileInRoot(dir, root, creds, true)
+}
+
+func saveProfileInRoot(dir string, root *os.Root, creds Credentials, shared bool) error {
+	dir, root, err := resolveCredentialsRoot(dir, root)
+	if err != nil {
+		return err
+	}
+	return withProfileDirLockInRoot(dir, root, true, shared, func() error {
+		existingRaw, create, _, err := readExistingRawForSaveInRoot(dir, root)
 		if err != nil {
 			return err
 		}
@@ -262,7 +293,7 @@ func saveProfile(dir string, creds Credentials, shared bool) error {
 			return err
 		}
 		defer clearRawMap(merged)
-		return sealAndWriteRaw(dir, merged, create, nil)
+		return sealAndWriteRawInRoot(dir, root, merged, create, nil, nil)
 	})
 }
 
@@ -273,9 +304,9 @@ func clearRawMap(m map[string]json.RawMessage) {
 	}
 }
 
-func readExistingRawForSave(dir string) (map[string]json.RawMessage, bool, fileBaseline, error) {
+func readExistingRawForSaveInRoot(dir string, root *os.Root) (map[string]json.RawMessage, bool, fileBaseline, error) {
 	path := filepath.Join(dir, FileName)
-	data, baseline, err := readBytesAndBaseline(path)
+	data, baseline, err := readBytesAndBaselineInRoot(root, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]json.RawMessage{}, true, fileBaseline{}, nil
 	}
@@ -292,18 +323,28 @@ func readExistingRawForSave(dir string) (map[string]json.RawMessage, bool, fileB
 		if err := json.Unmarshal(data, &env); err != nil {
 			return nil, false, fileBaseline{}, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
 		}
-		if env.Version == EnvelopeVersion || env.Version == credentialOS.version && credentialOS.seal == nil {
+		if env.Version == EnvelopeVersion || env.Version == credentialOS.version && credentialOS.seal == nil && credentialOS.sealInRoot == nil {
 			create = false
 		}
 	}
-	raw, _, err := decodeDocumentBytes(dir, path, data)
+	raw, _, usedLegacy, err := decodeDocumentBytesInRoot(dir, root, path, data)
 	if err != nil {
 		return nil, false, fileBaseline{}, err
+	}
+	if usedLegacy {
+		create = true
 	}
 	return raw, create, baseline, nil
 }
 
-func sealAndWriteRaw(dir string, raw map[string]json.RawMessage, create bool, rename func(string, string) error) error {
+func sealAndWriteRawInRoot(
+	dir string,
+	root *os.Root,
+	raw map[string]json.RawMessage,
+	create bool,
+	rename func(string, string) error,
+	renameInRoot func(*os.Root, string) error,
+) error {
 	plaintext, err := json.Marshal(raw)
 	defer clear(plaintext)
 	if err != nil {
@@ -311,11 +352,18 @@ func sealAndWriteRaw(dir string, raw map[string]json.RawMessage, create bool, re
 	}
 	version := credentialOS.version
 	var payload []byte
-	if credentialOS.seal != nil {
+	switch {
+	case root != nil && credentialOS.sealInRoot != nil:
+		version, payload, err = credentialOS.sealInRoot(dir, root, plaintext, create)
+	case credentialOS.seal != nil:
 		version, payload, err = credentialOS.seal(dir, plaintext, create)
-	} else {
+	default:
 		var key []byte
-		key, err = credentialOS.key(dir, create)
+		if root != nil && credentialOS.keyInRoot != nil {
+			key, err = credentialOS.keyInRoot(dir, root, create)
+		} else {
+			key, err = credentialOS.key(dir, create)
+		}
 		defer clear(key)
 		if err == nil {
 			payload, err = seal(key, plaintext)
@@ -328,13 +376,19 @@ func sealAndWriteRaw(dir string, raw map[string]json.RawMessage, create bool, re
 	if err != nil {
 		return err
 	}
-	if credentialOS.seal != nil {
-		if err := preserveMigratedEnvelope(dir, version); err != nil {
+	if credentialOS.sealInRoot != nil || credentialOS.seal != nil {
+		if err := preserveMigratedEnvelopeInRoot(dir, root, version); err != nil {
 			return err
 		}
 	}
-	if err := writeAtomic(filepath.Join(dir, FileName), data, rename); err != nil {
-		return err
+	if root != nil {
+		if err := writeAtomicInRoot(root, FileName, data, renameInRoot); err != nil {
+			return err
+		}
+	} else {
+		if err := writeAtomic(filepath.Join(dir, FileName), data, rename); err != nil {
+			return err
+		}
 	}
 	InvalidateStorageStatusCache(dir)
 	return nil
@@ -342,9 +396,22 @@ func sealAndWriteRaw(dir string, raw map[string]json.RawMessage, create bool, re
 
 // preserveMigratedEnvelope keeps the earlier encrypted bytes once, beside the
 // shared file. A previous migration backup is never replaced with newer data.
-func preserveMigratedEnvelope(dir, targetVersion string) error {
-	path := filepath.Join(dir, FileName)
-	data, err := os.ReadFile(path)
+func preserveMigratedEnvelopeInRoot(dir string, root *os.Root, targetVersion string) error {
+	backupName := FileName + ".mygo-keychain-backup"
+	var (
+		data []byte
+		err  error
+	)
+	if root != nil {
+		var f *os.File
+		f, err = rootio.OpenVerifiedExclusiveRegularLeaf(root, FileName, os.O_RDONLY, 0)
+		if err == nil {
+			data, err = io.ReadAll(f)
+			_ = f.Close()
+		}
+	} else {
+		data, err = os.ReadFile(filepath.Join(dir, FileName))
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -355,25 +422,57 @@ func preserveMigratedEnvelope(dir, targetVersion string) error {
 	if json.Unmarshal(data, &env) != nil || env.Version != KeychainEnvelopeVersion || env.Version == targetVersion {
 		return nil
 	}
-	backupPath := path + ".mygo-keychain-backup"
-	backup, err := os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		previous, readErr := os.ReadFile(backupPath)
-		if readErr != nil {
-			return readErr
+	var (
+		backup     *os.File
+		backupPath string
+		removeTmp  func()
+	)
+	if root != nil {
+		backup, err = root.OpenFile(backupName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			pf, rErr := rootio.OpenVerifiedExclusiveRegularLeaf(root, backupName, os.O_RDONLY, 0)
+			if rErr != nil {
+				return rErr
+			}
+			previous, readErr := io.ReadAll(pf)
+			_ = pf.Close()
+			if readErr != nil {
+				return readErr
+			}
+			if bytes.Equal(previous, data) {
+				return nil
+			}
+			backup, backupPath, err = rootio.CreateTemp(root, FileName+".mygo-keychain-backup-", "", 0o600)
+		} else {
+			backupPath = backupName
 		}
-		if bytes.Equal(previous, data) {
-			return nil
+		removeTmp = func() { _ = root.Remove(backupPath) }
+	} else {
+		backupPath = filepath.Join(dir, backupName)
+		backup, err = os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			previous, readErr := os.ReadFile(backupPath)
+			if readErr != nil {
+				return readErr
+			}
+			if bytes.Equal(previous, data) {
+				return nil
+			}
+			backup, err = os.CreateTemp(dir, FileName+".mygo-keychain-backup-*")
 		}
-		backup, err = os.CreateTemp(dir, FileName+".mygo-keychain-backup-*")
+		removeTmp = func() {
+			if backup != nil {
+				_ = os.Remove(backup.Name())
+			}
+		}
 	}
 	if err != nil {
 		return err
 	}
 	complete := false
 	defer func() {
-		if !complete {
-			_ = os.Remove(backup.Name())
+		if !complete && removeTmp != nil {
+			removeTmp()
 		}
 	}()
 	if _, err = backup.Write(data); err == nil {
@@ -387,54 +486,86 @@ func preserveMigratedEnvelope(dir, targetVersion string) error {
 	return closeErr
 }
 
-func decryptEnvelopeRaw(dir string, data []byte) (map[string]json.RawMessage, Credentials, error) {
+func decryptEnvelopeRawInRoot(dir string, root *os.Root, data []byte) (map[string]json.RawMessage, Credentials, bool, error) {
 	path := filepath.Join(dir, FileName)
 	var env envelope
 	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
 	}
 	blob, err := base64.StdEncoding.DecodeString(env.Payload)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: %w", path, ErrInvalidCredentialsFormat)
 	}
-	var key, plaintext []byte
-	if env.Version == EnvelopeVersion {
-		plaintext, err = decryptSafeStorage(dir, blob)
-	} else if env.Version == credentialOS.version {
-		key, err = credentialOS.key(dir, false)
+	var (
+		key, plaintext        []byte
+		usedLegacy, decrypted bool
+	)
+	if env.Version == credentialOS.version {
+		if root != nil && credentialOS.keyInRoot != nil {
+			key, err = credentialOS.keyInRoot(dir, root, false)
+		} else if credentialOS.key != nil {
+			key, err = credentialOS.key(dir, false)
+		} else {
+			plaintext, usedLegacy, err = decryptSafeStorageInRoot(dir, root, blob)
+			decrypted = true
+		}
+	} else if env.Version == EnvelopeVersion {
+		plaintext, usedLegacy, err = decryptSafeStorageInRoot(dir, root, blob)
+		decrypted = true
 	} else {
-		return nil, Credentials{}, ErrUnsupportedEnvelopeVersion
+		return nil, Credentials{}, false, ErrUnsupportedEnvelopeVersion
 	}
 	defer clear(key)
 	if err != nil {
-		return nil, Credentials{}, err
+		return nil, Credentials{}, false, err
 	}
-	if env.Version != EnvelopeVersion {
+	if !decrypted {
 		plaintext, err = open(key, blob)
 	}
 	if err != nil {
-		return nil, Credentials{}, err
+		return nil, Credentials{}, false, err
 	}
 	defer clear(plaintext)
 	raw, creds, err := decodeCredentialsRaw(plaintext)
 	if err != nil {
-		return nil, Credentials{}, fmt.Errorf("credentials: %s: decrypted envelope: %w", path, err)
+		return nil, Credentials{}, false, fmt.Errorf("credentials: %s: decrypted envelope: %w", path, err)
 	}
-	return raw, creds, nil
+	return raw, creds, usedLegacy, nil
 }
 
 // loadLocalStateKey reads Local State next to credentials.json and returns
 // the DPAPI-unprotected os_crypt AES-256 key.
 func loadLocalStateKey(dir string) ([]byte, error) {
-	return loadOrCreateLocalStateKey(dir, false)
+	return loadOrCreateLocalStateKeyInRoot(dir, nil, false)
+}
+
+func loadLocalStateKeyInRoot(dir string, root *os.Root) ([]byte, error) {
+	return loadOrCreateLocalStateKeyInRoot(dir, root, false)
 }
 
 func loadOrCreateLocalStateKey(dir string, create bool) ([]byte, error) {
+	return loadOrCreateLocalStateKeyInRoot(dir, nil, create)
+}
+
+func loadOrCreateLocalStateKeyInRoot(dir string, root *os.Root, create bool) ([]byte, error) {
 	path := filepath.Join(dir, LocalStateName)
-	data, err := os.ReadFile(path)
+	var (
+		data []byte
+		err  error
+	)
+	if root != nil {
+		var f *os.File
+		f, err = rootio.OpenVerifiedExclusiveRegularLeaf(root, LocalStateName, os.O_RDONLY, 0)
+		if err == nil {
+			data, err = io.ReadAll(f)
+			_ = f.Close()
+		}
+	} else {
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) && create {
-			return createLocalStateKey(path)
+			return createLocalStateKeyInRoot(path, root)
 		}
 		return nil, fmt.Errorf("credentials: %s: %w", path, err)
 	}
@@ -460,7 +591,7 @@ func loadOrCreateLocalStateKey(dir string, create bool) ([]byte, error) {
 	return key, nil
 }
 
-func createLocalStateKey(path string) ([]byte, error) {
+func createLocalStateKeyInRoot(path string, root *os.Root) ([]byte, error) {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		clear(key)
@@ -482,7 +613,12 @@ func createLocalStateKey(path string) ([]byte, error) {
 		clear(key)
 		return nil, err
 	}
-	if err := writeAtomic(path, append(data, '\n'), nil); err != nil {
+	if root != nil {
+		err = writeAtomicInRoot(root, LocalStateName, append(data, '\n'), nil)
+	} else {
+		err = writeAtomic(path, append(data, '\n'), nil)
+	}
+	if err != nil {
 		clear(key)
 		return nil, err
 	}
@@ -535,32 +671,22 @@ func open(key, blob []byte) ([]byte, error) {
 	return plaintext, nil
 }
 
-func writeAtomic(path string, data []byte, rename func(oldpath, newpath string) error) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".credentials-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
+func writeTempFileAndRetryPublish(tmp *os.File, data []byte, removeTmp func(), publish func() error) error {
+	defer removeTmp()
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if rename == nil {
-		rename = os.Rename
-	}
 	var errRename error
 	for attempt := 0; attempt < 8; attempt++ {
-		errRename = rename(tmp.Name(), path)
+		errRename = publish()
 		if errRename == nil {
 			return nil
 		}
@@ -572,6 +698,44 @@ func writeAtomic(path string, data []byte, rename func(oldpath, newpath string) 
 	return errRename
 }
 
+func writeAtomic(path string, data []byte, rename func(oldpath, newpath string) error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".credentials-*.json")
+	if err != nil {
+		return err
+	}
+	if rename == nil {
+		rename = os.Rename
+	}
+	return writeTempFileAndRetryPublish(tmp, data, func() { _ = os.Remove(tmp.Name()) }, func() error {
+		return rename(tmp.Name(), path)
+	})
+}
+
+func writeAtomicInRoot(root *os.Root, name string, data []byte, renameInRoot func(*os.Root, string) error) error {
+	if root == nil {
+		return errors.New("credentials: root handle is required")
+	}
+	leaf, err := rootio.ValidateSingleName(name)
+	if err != nil {
+		return err
+	}
+	tmp, tmpName, err := rootio.CreateTemp(root, ".credentials-", ".json", 0o600)
+	if err != nil {
+		return err
+	}
+	if renameInRoot == nil {
+		renameInRoot = func(r *os.Root, src string) error {
+			return r.Rename(src, leaf)
+		}
+	}
+	return writeTempFileAndRetryPublish(tmp, data, func() { _ = root.Remove(tmpName) }, func() error {
+		return renameInRoot(root, tmpName)
+	})
+}
+
 // SaveIfAbsent writes creds only when the destination has no credentials file
 // at all, reporting whether this call created it. The existence decision and
 // the publish both happen inside the profile directory lock, and the publish
@@ -579,20 +743,37 @@ func writeAtomic(path string, data []byte, rename func(oldpath, newpath string) 
 // its own bytes. First-run import uses this so the "never overwrite" contract
 // is a fact of the write path rather than a caller precheck.
 func SaveIfAbsent(dir string, creds Credentials) (bool, error) {
+	return SaveIfAbsentInRoot(dir, nil, creds)
+}
+
+// SaveIfAbsentInRoot performs SaveIfAbsent bound strictly inside root when non-nil.
+func SaveIfAbsentInRoot(dir string, root *os.Root, creds Credentials) (bool, error) {
+	dir, root, err := resolveCredentialsRoot(dir, root)
+	if err != nil {
+		return false, err
+	}
 	created := false
-	err := withProfileDirLock(dir, true, false, func() error {
-		path := filepath.Join(dir, FileName)
-		if _, err := os.Lstat(path); err == nil {
-			return nil
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
+	err = withProfileDirLockInRoot(dir, root, true, false, func() error {
+		if root != nil {
+			if _, err := root.Lstat(FileName); err == nil {
+				return nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		} else {
+			path := filepath.Join(dir, FileName)
+			if _, err := os.Lstat(path); err == nil {
+				return nil
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 		}
 		merged, err := mergeCredentialsIntoRaw(map[string]json.RawMessage{}, creds)
 		if err != nil {
 			return err
 		}
 		defer clearRawMap(merged)
-		if err := sealAndWriteRaw(dir, merged, true, linkCreateOnly); err != nil {
+		if err := sealAndWriteRawInRoot(dir, root, merged, true, linkCreateOnly, linkCreateOnlyInRoot); err != nil {
 			if errors.Is(err, errCreateOnlyExists) {
 				return nil
 			}
@@ -622,6 +803,19 @@ func linkCreateOnly(oldpath, newpath string) error {
 			return errCreateOnlyExists
 		}
 		if renameErr := os.Rename(oldpath, newpath); renameErr == nil {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func linkCreateOnlyInRoot(root *os.Root, tmpName string) error {
+	if err := root.Link(tmpName, FileName); err != nil {
+		if _, statErr := root.Lstat(FileName); statErr == nil {
+			return errCreateOnlyExists
+		}
+		if renameErr := root.Rename(tmpName, FileName); renameErr == nil {
 			return nil
 		}
 		return err

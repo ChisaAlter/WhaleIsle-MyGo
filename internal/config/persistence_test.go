@@ -374,3 +374,50 @@ func TestUpdateLockErrorPrecedesWrite(t *testing.T) {
 		t.Fatalf("memory changed despite lock failure: %+v", s.Get())
 	}
 }
+
+func TestOpenInRootRejectsHardLinkedLockAndPreservesHardLinkedConfig(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "cfg")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockSentinel := filepath.Join(base, "lock-sentinel.txt")
+	if err := os.WriteFile(lockSentinel, []byte("lock-keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(lockSentinel, filepath.Join(dir, ".config.lock")); err != nil {
+		t.Fatal(err)
+	}
+	cfgSentinel := filepath.Join(base, "cfg-sentinel.txt")
+	if err := os.WriteFile(cfgSentinel, []byte(`{"port":4000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(cfgSentinel, filepath.Join(dir, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	s, err := OpenInRoot(dir, root)
+	if err != nil {
+		t.Fatalf("OpenInRoot: %v", err)
+	}
+	if err := s.Update(func(c *Config) { c.Port = 5000 }); err == nil {
+		t.Fatal("expected Update via OpenInRoot to reject hard-linked .config.lock")
+	}
+	if got, err := os.ReadFile(lockSentinel); err != nil || string(got) != "lock-keep" {
+		t.Fatalf("lock sentinel modified: %q err=%v", string(got), err)
+	}
+	if err := os.Remove(filepath.Join(dir, ".config.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(c *Config) { c.Port = 5000 }); err != nil {
+		t.Fatalf("Update over hard-linked config.json via OpenInRoot: %v", err)
+	}
+	if got, err := os.ReadFile(cfgSentinel); err != nil || string(got) != `{"port":4000}` {
+		t.Fatalf("config sentinel modified: %q err=%v", string(got), err)
+	}
+}
