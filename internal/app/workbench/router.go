@@ -158,8 +158,8 @@ type HostDeps struct {
 	CancelImportCatalogScan      func()
 	NoteRouteUse                 func(route Route)
 	SetAssistantOpen             func(open bool)
-	SuspendBrowser             func()
-	StopInteractiveVisualReply func()
+	SuspendBrowser               func()
+	StopInteractiveVisualReply   func()
 }
 
 // Router owns the active workbench destination, navigation epoch, and resource

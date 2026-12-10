@@ -141,4 +141,3 @@ func visualReplySurfaceSeat(c *ui.Context, surface session.VisualReplySurface, t
 		p.After(100 * time.Millisecond)
 	})
 }
-

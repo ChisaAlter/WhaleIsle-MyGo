@@ -123,4 +123,3 @@ func (s *Store) ReadVisualReplyPageSnapshot(ctx context.Context, sid, id string)
 	}
 	return VisualReplyPageSnapshot{Publication: pub, HTML: out.HTML}, valid, nil
 }
-

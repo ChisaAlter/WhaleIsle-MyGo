@@ -110,8 +110,8 @@ func TestRouterNavigateDisposesPriorSurfacesAndDispatchesOnMain(t *testing.T) {
 		CancelImportCatalogScan:      func() { cancelImport++ },
 		NoteRouteUse:                 func(route Route) { noted = append(noted, route) },
 		SetAssistantOpen:             func(open bool) { assistantOpen = open },
-		SuspendBrowser:             func() { suspendBrowser++ },
-		StopInteractiveVisualReply: func() { retireVisuals++ },
+		SuspendBrowser:               func() { suspendBrowser++ },
+		StopInteractiveVisualReply:   func() { retireVisuals++ },
 	})
 
 	r.Navigate(RouteAssistant)
