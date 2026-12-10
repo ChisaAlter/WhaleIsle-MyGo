@@ -45,6 +45,17 @@ type connectivityHint struct {
 	ApproachingLimit, OverLimit, Roaming, Padding byte
 }
 
+func availabilityForLevel(level uint32) Availability {
+	switch level {
+	case 1, 5:
+		return Offline // None / Hidden, as Chromium's modern Windows path.
+	case 2, 3, 4:
+		return Online // Local / Internet / Constrained Internet access.
+	default:
+		return Unknown
+	}
+}
+
 func readAvailability() (Availability, error) {
 	var hint connectivityHint
 	code, _, _ := getHint.Call(uintptr(unsafe.Pointer(&hint)))
@@ -52,14 +63,7 @@ func readAvailability() (Availability, error) {
 	if code != 0 {
 		return Unknown, fmt.Errorf("network availability: GetNetworkConnectivityHint: %w", syscall.Errno(code))
 	}
-	switch hint.Level {
-	case 1, 5:
-		return Offline, nil // None / Hidden, as Chromium's modern Windows path.
-	case 2, 3, 4:
-		return Online, nil // Local / Internet / Constrained Internet access.
-	default:
-		return Unknown, nil
-	}
+	return availabilityForLevel(hint.Level), nil
 }
 
 // Watch subscribes before reading the initial local snapshot, so the caller

@@ -90,4 +90,3 @@ func TestUnifiedDiffRowsSelectionExcludesGutter(t *testing.T) {
 		}
 	}
 }
-
