@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
+
+const remoteWalkWorkers = 8
 
 // RemoteDirectoryLister preserves the existing Host workspaceFiles/list route
 // while allowing a cancelled/obsolete search to stop its outstanding request.
@@ -30,8 +33,6 @@ func walkRelPaths(ctx context.Context, root, needle string, remote RemoteDirecto
 }
 
 func walkRelPathsWithSource(ctx context.Context, root, needle string, remote RemoteDirectoryLister, includeDirs, hostOnly bool) ([]string, error) {
-	var out []string
-	pending := []string{""}
 	// Choose the local or Host source once at the root. A failed nested local
 	// read must not accidentally jump into a different Host workspace.
 	local := !hostOnly
@@ -54,51 +55,142 @@ func walkRelPathsWithSource(ctx context.Context, root, needle string, remote Rem
 	}
 	if local {
 		// A local tree is walked a level at a time, asking git about the whole level at
-		// once. The remote lister below stays one request per directory.
+		// once. Remote trees use a bounded concurrent worker pool below.
 		return walkLocalLevels(ctx, root, needle, first, includeDirs)
 	}
-	for len(pending) > 0 {
+	return walkRemoteConcurrent(ctx, needle, first, remote, includeDirs)
+}
+
+func sortPaths(out []string) {
+	sort.Slice(out, func(i, j int) bool {
+		li := strings.ToLower(out[i])
+		lj := strings.ToLower(out[j])
+		if li != lj {
+			return li < lj
+		}
+		return out[i] < out[j]
+	})
+}
+
+func walkRemoteConcurrent(ctx context.Context, needle string, first []Entry, remote RemoteDirectoryLister, includeDirs bool) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	entries, err := validatedEntries(first)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	var queue []string
+	for _, entry := range entries {
+		if entry.Other {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rel := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		entries := first
-		if rel != "" {
-			if local {
-				entries, err = ListWorkspaceDir(ctx, root, rel)
-			} else {
-				entries, err = remote(ctx, rel)
-			}
+		path := entry.Name
+		if entry.IsDir {
+			queue = append(queue, path)
 		}
-		if err != nil {
-			return nil, err
-		}
-		entries, err = validatedEntries(entries)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if entry.Other {
-				continue
-			}
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			name := entry.Name
-			path := name
-			if rel != "" {
-				path = rel + "/" + name
-			}
-			if entry.IsDir {
-				pending = append(pending, path)
-			}
-			if (includeDirs || !entry.IsDir) && matchesFileSearch(path, needle) {
-				out = append(out, path)
-			}
+		if (includeDirs || !entry.IsDir) && matchesFileSearch(path, needle) {
+			out = append(out, path)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
+	if len(queue) == 0 {
+		sortPaths(out)
+		return out, nil
+	}
+
+	walkCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu       sync.Mutex
+		cond     = sync.NewCond(&mu)
+		active   int
+		firstErr error
+	)
+	stopWake := context.AfterFunc(walkCtx, func() {
+		mu.Lock()
+		cond.Broadcast()
+		mu.Unlock()
+	})
+	defer stopWake()
+
+	var wg sync.WaitGroup
+	wg.Add(remoteWalkWorkers)
+	for range remoteWalkWorkers {
+		go func() {
+			defer wg.Done()
+			for {
+				mu.Lock()
+				for len(queue) == 0 && active > 0 && firstErr == nil && walkCtx.Err() == nil {
+					cond.Wait()
+				}
+				if firstErr != nil || walkCtx.Err() != nil || len(queue) == 0 {
+					mu.Unlock()
+					return
+				}
+				rel := queue[len(queue)-1]
+				queue = queue[:len(queue)-1]
+				active++
+				mu.Unlock()
+
+				listed, err := remote(walkCtx, rel)
+				if err == nil {
+					listed, err = validatedEntries(listed)
+				}
+
+				var subDirs []string
+				var matches []string
+				if err == nil {
+					for _, entry := range listed {
+						if entry.Other {
+							continue
+						}
+						path := rel + "/" + entry.Name
+						if entry.IsDir {
+							subDirs = append(subDirs, path)
+						}
+						if (includeDirs || !entry.IsDir) && matchesFileSearch(path, needle) {
+							matches = append(matches, path)
+						}
+					}
+				}
+
+				mu.Lock()
+				active--
+				if err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					cond.Broadcast()
+					mu.Unlock()
+					cancel()
+					return
+				}
+				if len(matches) > 0 {
+					out = append(out, matches...)
+				}
+				if len(subDirs) > 0 {
+					queue = append(queue, subDirs...)
+				}
+				if len(subDirs) > 0 || (len(queue) == 0 && active == 0) {
+					cond.Broadcast()
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	sortPaths(out)
 	return out, nil
 }
 
@@ -160,6 +252,6 @@ func walkLocalLevels(ctx context.Context, root, needle string, first []Entry, in
 			return nil, err
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
+	sortPaths(out)
 	return out, nil
 }

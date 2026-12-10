@@ -4,9 +4,13 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
-const SearchPageSize = 200
+const (
+	SearchPageSize = 200
+	searchIndexTTL = 30 * time.Second
+)
 
 type SearchSnapshot struct {
 	Paths []string
@@ -17,6 +21,9 @@ type SearchSnapshot struct {
 
 // Search owns cancellable enumeration and presentation paging. Background work
 // never mutates UI pointers; only the current generation can publish a result.
+//
+// Workspace index state is keyed by (key, root, hostOnly) separately from query
+// state so subsequent filter edits reuse the warm index without re-walking.
 type Search struct {
 	mu               sync.Mutex
 	published        atomic.Pointer[SearchSnapshot]
@@ -28,6 +35,59 @@ type Search struct {
 	busy             bool
 	hostOnly         bool
 	problem          string
+
+	indexPaths []string
+	indexReady bool
+	indexAt    time.Time
+	indexBusy  bool
+	notify     func()
+
+	// Optional test hooks; zero values use time.Now and searchIndexTTL.
+	now      func() time.Time
+	indexTTL time.Duration
+}
+
+func (s *Search) nowTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *Search) ttl() time.Duration {
+	if s.indexTTL > 0 {
+		return s.indexTTL
+	}
+	return searchIndexTTL
+}
+
+func (s *Search) isIndexExpiredLocked(now time.Time) bool {
+	if !s.indexReady {
+		return false
+	}
+	return now.Sub(s.indexAt) >= s.ttl()
+}
+
+func (s *Search) clearIndexLocked() {
+	s.indexPaths = nil
+	s.indexReady = false
+	s.indexAt = time.Time{}
+	s.indexBusy = false
+	s.notify = nil
+}
+
+func filterIndexedPaths(indexed []string, query string) []string {
+	needle := normalizeFileSearch(query)
+	if needle == "" {
+		return indexed
+	}
+	var out []string
+	for _, path := range indexed {
+		if matchesFileSearch(path, needle) {
+			out = append(out, path)
+		}
+	}
+	return out
 }
 
 func (s *Search) publishLocked() {
@@ -49,49 +109,111 @@ func (s *Search) Ensure(binding, root, query string, remote RemoteDirectoryListe
 // a matching path happens to exist on the desktop. Ensure remains local-first.
 func (s *Search) EnsureHostOnly(binding, root, query string, remote RemoteDirectoryLister, notify func(), hostOnly bool) {
 	s.mu.Lock()
-	if s.key == binding && s.root == root && s.query == query && s.hostOnly == hostOnly {
+	sameWorkspace := s.key == binding && s.root == root && s.hostOnly == hostOnly
+	if sameWorkspace && s.indexReady && s.isIndexExpiredLocked(s.nowTime()) {
+		s.indexPaths = nil
+		s.indexReady = false
+		s.indexAt = time.Time{}
+	}
+	if sameWorkspace && s.query == query {
+		if query == "" || root == "" || s.indexReady || s.indexBusy || s.problem != "" {
+			s.mu.Unlock()
+			return
+		}
+	}
+	if !sameWorkspace {
+		if s.cancel != nil {
+			s.cancel()
+			s.cancel = nil
+		}
+		s.generation++
+		s.clearIndexLocked()
+		s.key, s.root, s.hostOnly = binding, root, hostOnly
+	}
+	s.query = query
+	s.visible = SearchPageSize
+	s.problem = ""
+	if query == "" || root == "" {
+		s.paths = nil
+		s.busy = false
+		s.publishLocked()
 		s.mu.Unlock()
 		return
 	}
-	if s.cancel != nil {
-		s.cancel()
-		s.cancel = nil
+	if s.indexReady {
+		s.paths = filterIndexedPaths(s.indexPaths, query)
+		s.busy = false
+		s.publishLocked()
+		s.mu.Unlock()
+		return
 	}
-	s.generation++
-	s.key, s.root, s.query = binding, root, query
-	s.hostOnly = hostOnly
-	s.paths = nil
-	s.visible = SearchPageSize
-	s.problem = ""
-	s.busy = query != "" && root != ""
-	if !s.busy {
+	if s.indexBusy {
+		if notify != nil {
+			s.notify = notify
+		}
+		s.paths = nil
+		s.busy = true
 		s.publishLocked()
 		s.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
+	s.indexBusy = true
+	s.notify = notify
+	s.paths = nil
+	s.busy = true
 	generation := s.generation
 	s.publishLocked()
 	s.mu.Unlock()
 	go func() {
 		defer cancel()
-		paths, err := walkRelPathsWithSource(ctx, root, normalizeFileSearch(query), remote, false, hostOnly)
+		indexed, err := walkRelPathsWithSource(ctx, root, "", remote, false, hostOnly)
 		s.mu.Lock()
 		if s.generation != generation || ctx.Err() != nil {
 			s.mu.Unlock()
 			return
 		}
-		s.paths = paths
-		s.busy = false
+		s.indexBusy = false
 		s.cancel = nil
+		cb := s.notify
+		s.notify = nil
 		if err != nil {
-			s.problem = err.Error()
+			s.indexReady = false
+			s.indexPaths = nil
+			s.indexAt = time.Time{}
+			if s.query != "" {
+				s.paths = nil
+				s.busy = false
+				s.problem = err.Error()
+				s.publishLocked()
+				s.mu.Unlock()
+				if cb != nil {
+					cb()
+				}
+				return
+			}
+			s.mu.Unlock()
+			return
 		}
+		s.indexPaths = indexed
+		s.indexReady = true
+		s.indexAt = s.nowTime()
+		if s.query == "" {
+			s.paths = nil
+			s.busy = false
+			s.problem = ""
+			s.publishLocked()
+			s.mu.Unlock()
+			return
+		}
+		s.paths = filterIndexedPaths(s.indexPaths, s.query)
+		s.busy = false
+		s.problem = ""
 		s.publishLocked()
 		s.mu.Unlock()
-		if notify != nil {
-			notify()
+		if cb != nil {
+			cb()
 		}
 	}()
 }
@@ -111,9 +233,12 @@ func (s *Search) Cancel() {
 	s.key = ""
 	s.root = ""
 	s.query = ""
+	s.hostOnly = false
 	s.paths = nil
+	s.visible = SearchPageSize
 	s.busy = false
 	s.problem = ""
+	s.clearIndexLocked()
 }
 
 // View returns the latest published immutable search page without taking s.mu.
