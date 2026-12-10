@@ -38,7 +38,7 @@ func creatorTaskPane(c *ui.Context, a *CreatorTaskAccess, roster session.AgentPr
 			settingsFailureLine(c, "creator-task", providerCopy("没能创建 Creator 任务，请重试。", "The Creator task could not be created. Try again."), s.Error)
 		}
 		if s.Review || s.Attempted {
-			ui.Text(c, fmt.Sprintf("Host: %s\nWorkspace: %s\nSession: %s\nPreset: cordis · %s", s.Host, s.Cwd, s.SessionID, s.Phase)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+			ui.Text(c, fmt.Sprintf(providerCopy("Host：%s\n工作区：%s\n会话：%s\n预设：cordis · %s", "Host: %s\nWorkspace: %s\nSession: %s\nPreset: cordis · %s"), s.Host, s.Cwd, s.SessionID, s.Phase)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 		}
 		if s.Attempted && !s.Opened {
 			ui.Row(c).Gap(design.Sp(2)).Children(func() {

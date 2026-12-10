@@ -50,7 +50,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 		if s.Server.BotID == "" {
 			return
 		}
-		ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · Session: %s", m.HostLabel, s.BotName, s.Scope.BotID, s.SessionID)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+		ui.Text(c, fmt.Sprintf(whaleSectionCopy("Host：%s\nBot：%s (%s) · 会话：%s", "Host: %s\nBot: %s (%s) · Session: %s"), m.HostLabel, s.BotName, s.Scope.BotID, s.SessionID)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 		if !s.Writable {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReadOnlyOrWriteAuthorityUnavailable)).FontSize(fonttheme.InterfaceSize(11)).TextColor(accent)
 		}
@@ -73,7 +73,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 			}
 		} else {
 			active := s.Server.Track(s.Track)
-			ui.Text(c, fmt.Sprintf("Track: %s · %d / %d UTF-16 · Memory revision: %s", s.Track, pluginrpc.WhaleTextLength(active.Text), s.Server.Limit(s.Track), active.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+			ui.Text(c, fmt.Sprintf(whaleSectionCopy("轨道：%s · %d / %d UTF-16 · 记忆版本：%s", "Track: %s · %d / %d UTF-16 · Memory revision: %s"), s.Track, pluginrpc.WhaleTextLength(active.Text), s.Server.Limit(s.Track), active.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantHostRawContent)+active.Text).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 			if len(active.Entries) == 0 {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantNoParsedEntries)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
@@ -121,7 +121,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 			r := s.Review
 			ui.Column(c.Key("bot-memory-review")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewMemoryReplacement)).FontSize(fonttheme.InterfaceSize(13)).Bold().TextColor(fg)
-				ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s · Session: %s\nTrack: %s · Memory revision: %s", m.HostLabel, r.Command.BotID, r.Command.SessionID, r.Command.Track, r.Command.MemoryRevision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+				ui.Text(c, fmt.Sprintf(whaleSectionCopy("Host：%s\nBot：%s · 会话：%s\n轨道：%s · 记忆版本：%s", "Host: %s\nBot: %s · Session: %s\nTrack: %s · Memory revision: %s"), m.HostLabel, r.Command.BotID, r.Command.SessionID, r.Command.Track, r.Command.MemoryRevision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantThisReplacesTheWholeFileForThisTrack)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantUsesTheOriginalEntrySerializationTrimmi)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantBeforeContent)+r.Before+i18n.T(i18n.KeyMiscAssistantAfterContent)+r.Command.Text).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

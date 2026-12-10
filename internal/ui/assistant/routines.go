@@ -167,14 +167,14 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 					return
 				}
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantPrompt)+row.Prompt).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-				ui.Text(c, fmt.Sprintf("Next: %s · Last: %s\nRuns: %d / %s · Outcome: %s", taskTime(row.NextRunAt), taskTime(row.LastRunAt), row.RunCount, routineLimit(row.MaxRuns), firstTaskValue(row.LastOutcome, "—"))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+				ui.Text(c, fmt.Sprintf(whaleSectionCopy("下次运行：%s · 上次运行：%s\n已运行：%d / %s · 结果：%s", "Next: %s · Last: %s\nRuns: %d / %s · Outcome: %s"), taskTime(row.NextRunAt), taskTime(row.LastRunAt), row.RunCount, routineLimit(row.MaxRuns), firstTaskValue(row.LastOutcome, "—"))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 				if row.LastError != "" {
 					ui.Text(c, errcopy.SentenceText(row.LastError)).FontSize(fonttheme.InterfaceSize(12)).TextColor(design.For(c).Destructive).Selectable()
 				}
 				if row.LastOutput != "" {
 					ui.Text(c, i18n.T(i18n.KeyMiscAssistantLastOutput)+row.LastOutput).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				}
-				ui.Text(c, fmt.Sprintf("Context: %s · Silent allowed: %t\nWatch: %s", strings.Join(row.ContextFrom, ", "), row.SilentAllowed, firstTaskValue(string(row.Watch), "—"))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+				ui.Text(c, fmt.Sprintf(whaleSectionCopy("上下文来源：%s · 允许静默：%t\n监听条件：%s", "Context: %s · Silent allowed: %t\nWatch: %s"), strings.Join(row.ContextFrom, ", "), row.SilentAllowed, firstTaskValue(string(row.Watch), "—"))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 				routineTriggerBlock(c, r, blocked, fg, muted, accent)
 				ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 					if r.OnEdit != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantEditRoutine), blocked || !s.Loaded).Clicked() {
@@ -206,7 +206,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 				}
 				for i := len(row.RunHistory) - 1; i >= 0 && i >= len(row.RunHistory)-10; i-- {
 					run := row.RunHistory[i]
-					ui.Text(c, fmt.Sprintf("%s · %s · %s\nCreated: %s · Started: %s · Ended: %s\nSession: %s · Turn: %d", run.RunID, run.Status, run.Trigger, taskTime(run.CreatedAt), taskTime(run.StartedAt), taskTime(run.EndedAt), run.SessionID, run.Turn)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+					ui.Text(c, fmt.Sprintf(whaleSectionCopy("%s · %s · %s\n创建：%s · 开始：%s · 结束：%s\n会话：%s · 轮次：%d", "%s · %s · %s\nCreated: %s · Started: %s · Ended: %s\nSession: %s · Turn: %d"), run.RunID, run.Status, run.Trigger, taskTime(run.CreatedAt), taskTime(run.StartedAt), taskTime(run.EndedAt), run.SessionID, run.Turn)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 					if run.Error != "" {
 						ui.Text(c, errcopy.SentenceText(run.Error)).FontSize(fonttheme.InterfaceSize(11)).TextColor(design.For(c).Destructive).Selectable()
 					}
@@ -218,10 +218,10 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 			cmd := review.Command
 			ui.Column(c.Key("routine-review")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReview)+routineActionLabel(cmd.Action, cmd.EnabledBefore)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
-				ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · Session: %s\nRoutine: %s (%s) · revision %d", r.HostLabel, s.BotName, cmd.BotID, review.SessionID, review.Name, cmd.ID, cmd.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+				ui.Text(c, fmt.Sprintf(whaleSectionCopy("Host：%s\nBot：%s (%s) · 会话：%s\n例行任务：%s (%s) · revision %d", "Host: %s\nBot: %s (%s) · Session: %s\nRoutine: %s (%s) · revision %d"), r.HostLabel, s.BotName, cmd.BotID, review.SessionID, review.Name, cmd.ID, cmd.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, "Prompt: "+review.Prompt+"\nSchedule: "+review.Schedule+" · "+review.Timezone).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				if cmd.Action == "save" {
-					ui.Text(c, fmt.Sprintf("Enabled: %t · Max runs: %s", cmd.Edit.Enabled, routineLimit(cmd.Edit.MaxRuns))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
+					ui.Text(c, fmt.Sprintf(whaleSectionCopy("已启用：%t · 次数上限：%s", "Enabled: %t · Max runs: %s"), cmd.Edit.Enabled, routineLimit(cmd.Edit.MaxRuns))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 				}
 				ui.Text(c, routineImpact(cmd)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 				if cmd.Action != "delete" {

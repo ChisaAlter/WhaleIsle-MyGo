@@ -66,7 +66,7 @@ func botCapabilitiesBlock(c *ui.Context, m BotCapabilityModel, blocked bool, fg,
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · Session: %s · revision %d", m.HostLabel, s.Status.Bot.Name, s.Status.Bot.ID, s.Status.Bot.SessionID, s.Status.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+		ui.Text(c, fmt.Sprintf(whaleSectionCopy("Host：%s\nBot：%s (%s) · 会话：%s · revision %d", "Host: %s\nBot: %s (%s) · Session: %s · revision %d"), m.HostLabel, s.Status.Bot.Name, s.Status.Bot.ID, s.Status.Bot.SessionID, s.Status.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 		if !s.Writable {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantWriteAuthorityUnavailable2)).TextColor(accent)
 		}

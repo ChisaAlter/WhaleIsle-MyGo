@@ -46,7 +46,7 @@ func RegisterSkinFonts() error {
 				err = ui.RegisterFont(data, "")
 			}
 			if err != nil {
-				skinFonts.err = fmt.Errorf("register installed skin font %s: %w", entry.Name(), err)
+				skinFonts.err = fmt.Errorf("register installed skin font %s: %w", entry.Name(), err) // detail-ok: logged Go error, never painted to UI
 				return
 			}
 		}

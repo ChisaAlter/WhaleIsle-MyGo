@@ -95,7 +95,7 @@ func officeSettingsView(c *ui.Context, m Model) {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(4)).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(3)).Padding(design.Sp(4)).Radius(theme.ContextRadii(c).LG).Border(0.5, border).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
-						ui.Text(c, "AI Office Connector").FontSize(theme.InterfaceSize(17)).Bold().TextColor(fg)
+						ui.Text(c, channelText("AI Office 连接器", "AI Office Connector")).FontSize(theme.InterfaceSize(17)).Bold().TextColor(fg)
 						ui.Text(c, channelText("让当前 Host 主动接入 Office，接收任务并回传执行结果。", "Let the current Host connect outbound to Office to receive jobs and return results.")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 					})
 					ui.Row(c).Shrink(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
