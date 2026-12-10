@@ -221,7 +221,7 @@ func paintConversationAreaPtr(
 			v.paneTab = paneTab
 			// The ledger owns its empty/loading states. Chat's hero or
 			// history-error placeholder must not hide the selected view.
-			if paneTab != "trajectory" && (phase == conversationHero || phase == conversationSettling || (snap.HistoryError != nil && len(snap.Messages) == 0)) {
+			if paneTab != "trajectory" && (phase == conversationHero || phase == conversationSettling || (snap.HistoryError != nil && snap.MessageCount() == 0)) {
 				if phase == conversationHero || phase == conversationSettling {
 					// EmptyHero centers inside scrollBody below the
 					// shared titlebar band; here the caption overlays
@@ -278,7 +278,7 @@ func paintConversationTranscript(c *ui.Context, m *Model, snap session.ViewState
 		})
 		ui.Box(c).Grow(sideGrow).MinWidth(0)
 	})
-	if v.paneTab != "trajectory" && len(snap.Messages) > 0 && m.ChatList != nil {
+	if v.paneTab != "trajectory" && snap.MessageCount() > 0 && m.ChatList != nil {
 		ui.Box(c).Key("turn-rail-seat").Attach(ui.AnchorRight, ui.AnchorRight).Right(6).Children(func() {
 			railModel := chat.Model{Snapshot: snap, ThemeID: m.ThemeID, SystemDark: m.SystemDark, List: m.ChatList, Preferences: m.ChatPreferences, ThinkingExpanded: m.ThinkingExpanded, OnLoadEarlier: func() { m.Store.LoadEarlierHistory(context.Background()) }}
 			chat.TurnRailView(c, railModel, transcriptWidth, func(seq float64) {
@@ -294,7 +294,7 @@ func paintConversationTranscript(c *ui.Context, m *Model, snap session.ViewState
 			})
 		})
 	}
-	if v.paneTab != "trajectory" && len(snap.Messages) > 0 && m.ChatList != nil && !m.ChatList.AtEnd() {
+	if v.paneTab != "trajectory" && snap.MessageCount() > 0 && m.ChatList != nil && !m.ChatList.AtEnd() {
 		chat.JumpToLatestButton(c, m.ChatList)
 	}
 	paintConversationWidthControlsPtr(c, m, transcript, v.contentAxis, v.paneTab != "trajectory", &v.enterScroll.scroll)

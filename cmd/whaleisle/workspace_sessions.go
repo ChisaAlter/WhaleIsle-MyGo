@@ -206,6 +206,7 @@ func (s *mainState) disposeWorkspaceSessions() {
 func (s *mainState) newSessionStoreLocked() *session.Store {
 	store := session.New()
 	store.SetTrajectoryEnabled(s.chatPaneTab == "trajectory")
+	store.SetStreamingSplitEnabled(true)
 	return store
 }
 

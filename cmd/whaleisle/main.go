@@ -5143,7 +5143,8 @@ func mainView(c *ui.Context) {
 				if sessions != nil {
 					sessSnap := sessions.Published().Value
 					sessionLastAction = sessSnap.LastAction
-					for _, m := range sessSnap.Messages {
+					for i := 0; i < sessSnap.MessageCount(); i++ {
+						m := sessSnap.MessageAt(i)
 						sessionMsgs = append(sessionMsgs, struct{ Role, Body string }{m.Role, m.Body})
 					}
 				}

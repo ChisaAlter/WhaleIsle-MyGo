@@ -32,7 +32,7 @@ func (r *ChangesReviewState) bind(snapshot session.ViewState) bool {
 	if r.scope.Binding != "" && r.scope != scope {
 		return false
 	}
-	for _, d := range session.TurnDeliveries(snapshot.Messages) {
+	for _, d := range session.TurnDeliveries(snapshot.FlatMessages()) {
 		if d.Changes != nil && d.Changes.Turn == r.Target.Turn && d.Changes.Seq == r.Target.Seq && r.Target.Kind == "changes" {
 			r.scope = scope
 			return true

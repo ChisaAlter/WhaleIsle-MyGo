@@ -33,15 +33,18 @@ func deriveRunningTurnStatus(snap session.ViewState, connectionBanner string) ru
 		return status
 	}
 
+	n := snap.MessageCount()
 	lastEnd := -1
-	for i, msg := range snap.Messages {
-		if msg.EventType == "turn/end" {
+	for i := n - 1; i >= 0; i-- {
+		if snap.MessageAt(i).EventType == "turn/end" {
 			lastEnd = i
+			break
 		}
 	}
 	first := 0.0
 	user := 0.0
-	for _, msg := range snap.Messages[lastEnd+1:] {
+	for i := lastEnd + 1; i < n; i++ {
+		msg := snap.MessageAt(i)
 		if !validRunningEventTime(msg.EventTime) {
 			continue
 		}
