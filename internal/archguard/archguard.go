@@ -53,8 +53,9 @@ func hasPrefixOrExact(imp, prefix string) bool {
 
 // CheckLayerImports inspects production Go files under internal/{dsh,app,store,ui}
 // in repoRoot and returns hard violations (forbidden unconditionally) plus
-// ratcheted UI-to-platform imports (tracked in testdata/ui_import_baseline.txt).
-func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []ImportViolation, err error) {
+// ratcheted UI-to-platform imports (tracked in testdata/ui_import_baseline.txt)
+// and ratcheted non-i18n app-to-UI imports (tracked in testdata/app_import_baseline.txt).
+func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []ImportViolation, appRatchet []ImportViolation, err error) {
 	const modPrefix = "whaleisle/"
 	type layerCheck struct {
 		dir     string
@@ -80,6 +81,9 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 			forbid: []string{
 				modPrefix + "cmd",
 			},
+			ratchet: []string{
+				modPrefix + "internal/ui",
+			},
 		},
 		{
 			dir:   filepath.Join(repoRoot, "internal", "store"),
@@ -100,9 +104,7 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 			},
 			ratchet: []string{
 				modPrefix + "internal/harness",
-				modPrefix + "internal/desktop/webview",
-				modPrefix + "internal/desktop/git",
-				modPrefix + "internal/desktop/importer",
+				modPrefix + "internal/desktop",
 				modPrefix + "internal/credentials",
 			},
 		},
@@ -144,6 +146,7 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 				if unqErr != nil {
 					continue
 				}
+				forbidden := false
 				for _, forbid := range lc.forbid {
 					if !hasPrefixOrExact(imp, forbid) {
 						continue
@@ -151,6 +154,7 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 					if lc.layer == "store" && imp == modPrefix+"internal/ui/i18n" {
 						continue
 					}
+					forbidden = true
 					hard = append(hard, ImportViolation{
 						FromPkg: fromPkg,
 						File:    relFile,
@@ -158,8 +162,25 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 						Reason:  fmt.Sprintf("layer %s must not import %s", lc.layer, forbid),
 					})
 				}
+				if forbidden {
+					continue
+				}
 				for _, rat := range lc.ratchet {
-					if hasPrefixOrExact(imp, rat) {
+					if !hasPrefixOrExact(imp, rat) {
+						continue
+					}
+					if lc.layer == "app" && imp == modPrefix+"internal/ui/i18n" {
+						continue
+					}
+					switch lc.layer {
+					case "app":
+						appRatchet = append(appRatchet, ImportViolation{
+							FromPkg: fromPkg,
+							File:    relFile,
+							ToPkg:   imp,
+							Reason:  "app layer must not grow non-i18n UI coupling; keep presentation types in internal/ui",
+						})
+					default:
 						uiRatchet = append(uiRatchet, ImportViolation{
 							FromPkg: fromPkg,
 							File:    relFile,
@@ -172,10 +193,10 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 			return nil
 		})
 		if walkErr != nil {
-			return nil, nil, walkErr
+			return nil, nil, nil, walkErr
 		}
 	}
-	return hard, uiRatchet, nil
+	return hard, uiRatchet, appRatchet, nil
 }
 
 // CheckRetiredImports scans production Go files under repoRoot for imports of
@@ -2228,18 +2249,80 @@ func CheckUpstreamReadOnly(repoRoot string) ([]string, error) {
 	return hits, nil
 }
 
+// CheckRepoAcceptanceHarnesses walks every Go package directory under cmd/ and
+// tools/ in repoRoot and verifies every *_acceptance*_test.go file carries a
+// dedicated opt-in //go:build tag and executable isolation guard. Entries in
+// liveDesktopExemptions must be keyed by repository-relative slash paths
+// (e.g. "cmd/whaleisle/application_commands_acceptance_windows_test.go").
+func CheckRepoAcceptanceHarnesses(repoRoot string, liveDesktopExemptions map[string]string) ([]string, error) {
+	var hits []string
+	seen := map[string]bool{}
+	for _, rootName := range []string{"cmd", "tools"} {
+		baseDir := filepath.Join(repoRoot, rootName)
+		if _, statErr := os.Stat(baseDir); os.IsNotExist(statErr) {
+			continue
+		}
+		walkErr := filepath.WalkDir(baseDir, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if !d.IsDir() {
+				return nil
+			}
+			switch d.Name() {
+			case "testdata", "vendor", ".git", "node_modules":
+				return filepath.SkipDir
+			}
+			relDir, relErr := filepath.Rel(repoRoot, p)
+			if relErr != nil {
+				return relErr
+			}
+			dirHits, err := checkAcceptanceHarnessDir(p, filepath.ToSlash(relDir), liveDesktopExemptions, seen)
+			if err != nil {
+				return err
+			}
+			hits = append(hits, dirHits...)
+			return nil
+		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
+	}
+	for key, reason := range liveDesktopExemptions {
+		if strings.TrimSpace(reason) == "" || !seen[key] {
+			hits = append(hits, "stale acceptance exemption: "+key)
+		}
+	}
+	sort.Strings(hits)
+	return hits, nil
+}
+
 // CheckAcceptanceHarnesses verifies every *_acceptance*_test.go file under
-// cmd/whaleisle carries a dedicated opt-in //go:build tag (never satisfied by
+// cmdDir carries a dedicated opt-in //go:build tag (never satisfied by
 // default Windows/Linux/macOS Go build profiles) and every non-exempt
 // acceptance entrypoint passes an executable isolation guard before starting
 // any Host or desktop App instance.
 func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]string) ([]string, error) {
+	seen := map[string]bool{}
+	hits, err := checkAcceptanceHarnessDir(cmdDir, "", liveDesktopExemptions, seen)
+	if err != nil {
+		return nil, err
+	}
+	for name, reason := range liveDesktopExemptions {
+		if strings.TrimSpace(reason) == "" || !seen[name] {
+			hits = append(hits, "stale acceptance exemption: "+name)
+		}
+	}
+	sort.Strings(hits)
+	return hits, nil
+}
+
+func checkAcceptanceHarnessDir(cmdDir, relPrefix string, liveDesktopExemptions map[string]string, seen map[string]bool) ([]string, error) {
 	entries, err := os.ReadDir(cmdDir)
 	if err != nil {
 		return nil, err
 	}
 	var hits []string
-	seen := map[string]bool{}
 	maxGoMinor := currentGoMinorVersion()
 	type accFileMeta struct {
 		name            string
@@ -2291,9 +2374,13 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 		if e.IsDir() || !strings.HasSuffix(name, ".go") {
 			continue
 		}
+		displayName := name
+		if relPrefix != "" {
+			displayName = relPrefix + "/" + name
+		}
 		isAcceptance := strings.HasSuffix(name, "_test.go") && strings.Contains(name, "acceptance")
 		if isAcceptance {
-			seen[name] = true
+			seen[displayName] = true
 		}
 		fullPath := filepath.Join(cmdDir, name)
 		raw, err := os.ReadFile(fullPath)
@@ -2303,20 +2390,20 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 		buildExpr, hasBuild, parseErr := parseGoHeaderBuildConstraint(raw)
 		if parseErr != nil {
 			if isAcceptance {
-				hits = append(hits, fmt.Sprintf("%s: invalid //go:build constraint: %v", name, parseErr))
+				hits = append(hits, fmt.Sprintf("%s: invalid //go:build constraint: %v", displayName, parseErr))
 			}
 			buildExpr = nil
 			hasBuild = false
 		}
 		isExempt := false
 		if isAcceptance {
-			if reason := liveDesktopExemptions[name]; reason != "" {
+			if reason := liveDesktopExemptions[displayName]; reason != "" {
 				if !hasBuild || buildExpr == nil {
-					hits = append(hits, name+": acceptance test missing //go:build tag (must declare platform constraint)")
+					hits = append(hits, displayName+": acceptance test missing //go:build tag (must declare platform constraint)")
 				}
 				isExempt = true
 			} else if !hasBuild || buildExpr == nil || satisfiesAnyDefaultBuildProfile(name, raw, maxGoMinor) {
-				hits = append(hits, name+": acceptance harness must require a dedicated opt-in //go:build tag (cannot run under default Go build tags)")
+				hits = append(hits, displayName+": acceptance harness must require a dedicated opt-in //go:build tag (cannot run under default Go build tags)")
 			}
 		}
 
@@ -2381,7 +2468,7 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 			launcherAliases["launcher"] = true
 		}
 		parsedFiles = append(parsedFiles, &accFileMeta{
-			name:            name,
+			name:            displayName,
 			pkgName:         pkgName,
 			fset:            fset,
 			astFile:         fileAST,
@@ -3217,11 +3304,6 @@ func CheckAcceptanceHarnesses(cmdDir string, liveDesktopExemptions map[string]st
 			if !res.isoOut.both() || res.unguardedHost {
 				addAccHit(fmt.Sprintf("%s (%s): acceptance test must enforce executable WHALEISLE_ISOLATED / WHALEISLE_USER_DATA isolation before startup", c.funcs[tn].file, tn))
 			}
-		}
-	}
-	for name, reason := range liveDesktopExemptions {
-		if strings.TrimSpace(reason) == "" || !seen[name] {
-			hits = append(hits, "stale acceptance exemption: "+name)
 		}
 	}
 	sort.Strings(hits)

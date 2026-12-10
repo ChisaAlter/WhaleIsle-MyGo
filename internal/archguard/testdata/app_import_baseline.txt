@@ -1,0 +1,6 @@
+whaleisle/internal/app/assistant -> whaleisle/internal/ui/assistant
+whaleisle/internal/app/dirpicker -> whaleisle/internal/ui/dirpick
+whaleisle/internal/app/project -> whaleisle/internal/ui/projects
+whaleisle/internal/app/project -> whaleisle/internal/ui/settings
+whaleisle/internal/app/project -> whaleisle/internal/ui/workspacepicker
+whaleisle/internal/app/skills -> whaleisle/internal/ui/settings
