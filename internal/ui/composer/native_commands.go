@@ -457,7 +457,11 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 						button := ui.ButtonBase(c).Label(row.Label).FillWidth().MinHeight(menuRowHeight).Padding(design.Sp(1.5), design.Sp(2)).Radius(design.RadiusLG).
 							AlignItems(ui.Center).Justify(ui.Start).Gap(design.Sp(1.5)).FocusRing(false).Cursor(ui.CursorPointer).
 							Disabled(p.busy || p.loading || p.confirmation != nil)
+						focused := (button.FocusVisible() || button.Focused()) && !p.busy && !p.loading && p.confirmation == nil
 						if pointerMoved && button.Hovered() && !p.busy && !p.loading {
+							p.active, p.reveal = i, false
+						}
+						if focused {
 							p.active, p.reveal = i, false
 						}
 						rowFg := fg
@@ -468,6 +472,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 								button.ScrollIntoView()
 							}
 						}
+						coss.ApplyFocusRing(c, button, coss.FocusRingOptions{Radius: design.RadiusLG, Inset: true, Visible: &focused})
 						button.Children(func() {
 							ui.Column(c).FillWidth().Gap(design.Sp(0.5)).Children(func() {
 								ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {

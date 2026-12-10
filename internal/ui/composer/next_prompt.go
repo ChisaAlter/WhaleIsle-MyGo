@@ -84,6 +84,7 @@ func paintNextPrompt(c *ui.Context, m Model, ink ui.Color) bool {
 	hint := NextPromptHint()
 	button := ui.ButtonBase(c).Label(NextPromptAcceptLabel(m.NextPrompt.Text)).
 		Tooltip(NextPromptTooltip(m.NextPrompt.Text)).FillWidth().FocusRing(false).Cursor(ui.CursorPointer)
+	coss.ApplyFocusRing(c, button, coss.FocusRingOptions{Radius: design.RadiusMD, Inset: true})
 	button.Children(func() {
 		ui.Row(c).Label(composerText("采纳下一条消息建议", "Accept next prompt")).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).PassThrough().Children(func() {
 			ui.Text(c, m.NextPrompt.Text).Grow(1).MinWidth(0).SingleLine().FontSize(design.TextSM.Size).FixedLineHeight(22).TextColor(ink).PassThrough()

@@ -227,19 +227,24 @@ func (d *deco) setRing(c *ui.Context, e ui.Element, t *design.Tokens, on bool, r
 	}
 }
 
+func (d *deco) ringAmount(p *ui.Painter) float32 {
+	if d.ring == nil && d.ringForce <= 0 {
+		return 0
+	}
+	amt := d.ringForce
+	if d.ring != nil {
+		now := p.Now()
+		amt = d.ring.eval(now)
+		if d.ring.animating(now) {
+			p.After(16 * time.Millisecond)
+		}
+	}
+	return amt
+}
+
 func (d *deco) paint(p *ui.Painter, r ui.Rect) {
-	if d.ring != nil || d.ringForce > 0 {
-		amt := d.ringForce
-		if d.ring != nil {
-			now := p.Now()
-			amt = d.ring.eval(now)
-			if d.ring.animating(now) {
-				p.After(16 * time.Millisecond)
-			}
-		}
-		if amt > 0 {
-			p.Shadow(r, d.radius, 0, 0, 0.5, design.RingWidth, d.ringColor.Alpha(amt))
-		}
+	if amt := d.ringAmount(p); amt > 0 {
+		p.Shadow(r, d.radius, 0, 0, 0.5, design.RingWidth, d.ringColor.Alpha(amt))
 	}
 	scale := p.Scale()
 	if scale <= 0 {

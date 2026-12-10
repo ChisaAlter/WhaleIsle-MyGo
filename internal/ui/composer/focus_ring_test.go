@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
@@ -166,4 +167,60 @@ func TestComposerFocusZeroShift(t *testing.T) {
 		tt.Frame()
 		ui.AssertHoverFocusZeroShift(t, tt)
 	}
+}
+
+func TestComposerSharedChipAndMenuRowKeyboardFocusRing(t *testing.T) {
+	t.Run("chip outer focus ring", func(t *testing.T) {
+		tt := ui.NewTester(func(c *ui.Context) {
+			c.SetTheme(ui.LightTheme())
+			ui.Box(c).Fill().Background(design.For(c).Background).Padding(20).AlignItems(ui.Start).Children(func() {
+				tr := chip(c, false, design.For(c).MutedForeground).Label("Model picker")
+				tr.Children(func() {
+					ui.Text(c, "DeepSeek").FontSize(design.TextXS.Size).TextColor(design.For(c).Foreground)
+				})
+			})
+		}, 240, 80)
+		tt.Frame()
+		bounds, ok := tt.Find("Model picker")
+		if !ok {
+			t.Fatal("Model picker chip not found")
+		}
+		before := copyRGBA(tt.Image())
+		tt.Key(0, ui.KeyTab)
+		tt.SetTime(time.Now().Add(time.Second))
+		tt.Frame()
+		sampleX := int(bounds.X) - 1
+		sampleY := int(bounds.Y + bounds.H/2)
+		if before.RGBAAt(sampleX, sampleY) == tt.Image().RGBAAt(sampleX, sampleY) {
+			t.Fatalf("Tab focus drew no outer ring on chip at (%d,%d)", sampleX, sampleY)
+		}
+	})
+
+	t.Run("menuRow inset focus ring unclipped", func(t *testing.T) {
+		tt := ui.NewTester(func(c *ui.Context) {
+			c.SetTheme(ui.LightTheme())
+			ui.Box(c).Fill().Background(design.For(c).Background).Children(func() {
+				ui.Column(c).FillWidth().Clip().Children(func() {
+					row := menuRow(c).Label("Option one")
+					row.Children(func() {
+						ui.Text(c, "Option one").FontSize(design.TextChip.Size).TextColor(design.For(c).PopoverForeground)
+					})
+				})
+			})
+		}, 240, 80)
+		tt.Frame()
+		bounds, ok := tt.Find("Option one")
+		if !ok {
+			t.Fatal("Option one menuRow not found")
+		}
+		before := copyRGBA(tt.Image())
+		tt.Key(0, ui.KeyTab)
+		tt.SetTime(time.Now().Add(time.Second))
+		tt.Frame()
+		sampleX := int(bounds.X) + 1
+		sampleY := int(bounds.Y + bounds.H/2)
+		if before.RGBAAt(sampleX, sampleY) == tt.Image().RGBAAt(sampleX, sampleY) {
+			t.Fatalf("Tab focus drew no inset ring on menuRow at (%d,%d)", sampleX, sampleY)
+		}
+	})
 }

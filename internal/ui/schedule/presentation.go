@@ -30,7 +30,7 @@ func detailGutterSp(width float32) float32 {
 func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, epoch uint64, width float32) {
 	t := design.For(c)
 	pagekit.Page(c, pagekit.PageOptions{MaxWidth: 1056, Scroll: &p.catalogScroll}, func() {
-		pagekit.Header(c, scheduleText("自动化任务", "Automation tasks"), "", func() {
+		heading := pagekit.Header(c, scheduleText("自动化任务", "Automation tasks"), "", func() {
 			if m.OnNewTask != nil {
 				if coss.Button(c, scheduleText("新建", "New"), coss.ButtonOptions{
 					Key:      "schedule-new",
@@ -41,6 +41,7 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 				}
 			}
 		}).Bind(&p.headingFocus).Focusable().FocusRing(false)
+		coss.ApplyFocusRing(c, heading, coss.FocusRingOptions{Radius: design.RadiusMD, Inset: true})
 
 		ui.Row(c.Key("schedule-filters")).Label("Task status").FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			for _, option := range []struct{ id, zh, en string }{{"all", "全部", "All"}, {"active", "已开启", "Enabled"}, {"inactive", "已结束", "Inactive"}} {
@@ -219,6 +220,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 	p.mu.Unlock()
 	editable := available && d.row.Status != "inactive" && snap.ClientReady && !snap.Busy && !snap.Loading && !pending
 	detail := ui.Column(c.Key("schedule-detail")).Bind(&p.detailFocus).Label("Task details").Focusable().FocusRing(false).MinWidth(0).MinHeight(0)
+	coss.ApplyFocusRing(c, detail, coss.FocusRingOptions{Inset: true})
 	if p.focusDetail {
 		detail.Focus()
 		p.focusDetail = false

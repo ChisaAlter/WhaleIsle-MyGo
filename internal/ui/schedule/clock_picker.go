@@ -23,6 +23,7 @@ func schedulePickerTrigger(c *ui.Context, key, label, value string, open bool) u
 		FillWidth().MinWidth(0).MinHeight(design.Sp(12)).Padding(0).
 		BorderWidth(0, 0, design.BorderWidth, 0).BorderColor(t.Border).
 		Background(ui.Transparent).FocusRing(false).Cursor(ui.CursorPointer)
+	coss.ApplyFocusRing(c, trigger, coss.FocusRingOptions{Radius: design.RadiusSM, Inset: true})
 	trigger.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 			pagekit.Body(c, label)

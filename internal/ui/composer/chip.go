@@ -104,6 +104,7 @@ func menuRow(c *ui.Context) ui.Element {
 	} else {
 		row.TextColor(t.PopoverForeground)
 	}
+	coss.ApplyFocusRing(c, row, coss.FocusRingOptions{Radius: design.RadiusMD, Inset: true})
 	return row
 }
 
@@ -157,6 +158,7 @@ func chip(c *ui.Context, open bool, textColor ui.Color) ui.Element {
 	} else if open {
 		trigger.TextColor(t.Foreground)
 	}
+	coss.ApplyFocusRing(c, trigger, coss.FocusRingOptions{Radius: design.RadiusMD})
 	return trigger
 }
 

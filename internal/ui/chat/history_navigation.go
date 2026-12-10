@@ -115,6 +115,7 @@ func historyTurnPicker(c *ui.Context, v session.HistoryNavigationView, enabled b
 	if t.IsDark() {
 		trigger.Background(t.Input.Alpha(0.32))
 	}
+	coss.ApplyFocusRing(c, trigger, coss.FocusRingOptions{Radius: design.RadiusLG, Disabled: !enabled})
 	trigger.Disabled(!enabled).Children(func() {
 		ui.Text(c, caption).SingleLine().MinWidth(0).Grow(1).FontSize(design.TextXS.Size).TextColor(t.Foreground)
 		ui.Icon(c, coss.IconChevronDown.SVG()).Size(design.IconXS, design.IconXS).TextColor(t.MutedForeground).Shrink(0)

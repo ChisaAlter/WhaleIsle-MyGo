@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
@@ -38,6 +39,7 @@ func paintContextMeter(c *ui.Context, snapshot session.ViewState, height float32
 	if trigger.Hovered() || state.Open {
 		trigger = trigger.Background(t.Accent).TextColor(t.AccentForeground)
 	}
+	coss.ApplyFocusRing(c, trigger, coss.FocusRingOptions{Radius: design.RadiusMD})
 	track := t.Border
 	filled := t.SecondaryForeground
 	trigger.Children(func() {
