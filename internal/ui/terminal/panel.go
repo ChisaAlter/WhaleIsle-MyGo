@@ -222,7 +222,7 @@ func closePaneFromView(m Model, id uint64) {
 }
 
 func View(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg := chrome.Color(colors.FG)
 	muted := chrome.Color(colors.Muted)
 	border := chrome.Color(colors.Border)
@@ -327,7 +327,7 @@ func View(c *ui.Context, m Model) {
 						shell.term.SetFont(terminalFont(font))
 						shell.appearanceFont = font
 					}
-					colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+					colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 					if shell.appearanceColors != colors {
 						native := terminalTheme(colors, m.SystemDark)
 						shell.term.SetTheme(native, native)

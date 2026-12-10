@@ -144,7 +144,7 @@ func conversationView(c *ui.Context, m Model) {
 		return
 	}
 	th := theme.Resolve(m.ThemeID)
-	colors := th.Active(m.SystemDark)
+	colors := th.ActiveFor(c, m.SystemDark)
 	tokens := design.For(c)
 	fg := tokens.Foreground
 	muted := tokens.MutedForeground

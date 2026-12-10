@@ -17,7 +17,7 @@ import (
 // viewExplorer is the ordinary Files resource. It intentionally does not prepare
 // preview tabs, resume an editor or mount a second set of resource chips.
 func viewExplorer(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	root := strings.TrimSpace(m.WorkspaceRoot)
 	if m.Tabs != nil && root != "" {

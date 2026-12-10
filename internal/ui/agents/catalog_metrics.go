@@ -89,7 +89,7 @@ func catalogKeyboard(buttons []ui.Element, open func(int), back func()) {
 }
 
 func catalogRowsView(c *ui.Context, m Model, v session.AgentNavigationView, muted ui.Color) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg := chrome.Color(colors.FG)
 	nowMs := float64(c.Now().UnixMilli())
 	if len(v.Rows) == 0 && !v.Busy {

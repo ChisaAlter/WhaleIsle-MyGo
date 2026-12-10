@@ -32,7 +32,7 @@ type requestDiffDocument struct {
 // not read the current repository or offer actions against the displayed files.
 func renderRequestChangeScope(c *ui.Context, m Model, scope projectflow.RequestChangeScope) {
 	th := theme.Resolve(m.ThemeID)
-	colors := th.Active(m.SystemDark)
+	colors := th.ActiveFor(c, m.SystemDark)
 	dark := th.Scheme == theme.SchemeDark || th.Scheme == theme.SchemeSystem && m.SystemDark
 	dt := design.ProjectDiffColors(dark)
 	panel, borderL1 := dt.Panel, dt.BorderL1

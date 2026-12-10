@@ -81,7 +81,7 @@ func ConfirmDialog(c *ui.Context, o ConfirmDialogOptions) bool {
 		RevealOverlay(c, backdrop, panel, design.TW.Black.Alpha(mask))
 		FrostSurface(panel.Width(confirmDialogWidth).MaxWidthPercent(92).
 			Padding(design.Sp(6), design.Sp(6), design.Sp(5), design.Sp(6)).Gap(design.Sp(3.5)).
-			Border(0.5, t.Border), theme.ResolveWithSystem(theme.IDSystem, t.Dark).Active(t.Dark), t.Dark, t.Background, theme.ContextRadii(c).Panel).
+			Border(0.5, t.Border), theme.ResolveWithSystem(theme.IDSystem, t.Dark).ActiveFor(c, t.Dark), t.Dark, t.Background, theme.ContextRadii(c).Panel).
 			Shadow(0, 12, 32, 0, design.TW.Black.Alpha(0.24))
 		if name != "" {
 			panel.Label(name)

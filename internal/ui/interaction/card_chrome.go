@@ -21,7 +21,7 @@ const (
 )
 
 func interactionCardSeat(c *ui.Context, key string, warn bool, tint ui.Color) ui.Element {
-	card := chrome.FrostSurface(ui.Column(c.Key(key)).FillWidth().MinWidth(0).MinHeight(0).Clip().Gap(0), theme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, interactionCardRadius)
+	card := chrome.FrostSurface(ui.Column(c.Key(key)).FillWidth().MinWidth(0).MinHeight(0).Clip().Gap(0), theme.Default().ActiveFor(c, c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, interactionCardRadius)
 	if warn {
 		card.Border(1, c.Theme().Warning.Alpha(.45))
 		if residentComposerBounds.W > 0 {

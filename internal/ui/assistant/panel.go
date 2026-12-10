@@ -80,7 +80,7 @@ type Model struct {
 // View paints the M10 assistant / dshbot panel.
 func View(c *ui.Context, m Model) {
 	th := theme.Resolve(m.ThemeID)
-	colors := th.Active(m.SystemDark)
+	colors := th.ActiveFor(c, m.SystemDark)
 	bg := chrome.Color(colors.BG)
 	border := chrome.Color(colors.Border)
 	fg := chrome.Color(colors.FG)

@@ -23,7 +23,7 @@ func requestTablePage(m Model, request workspacefs.XLSXPageRequest) {
 }
 
 func paintTableControls(c *ui.Context, m Model, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	tab := selectedTab(m)
 	if tab == nil || !isTablePreviewPath(tab.Path) {
 		return

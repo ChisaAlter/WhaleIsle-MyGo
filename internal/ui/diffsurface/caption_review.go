@@ -98,7 +98,7 @@ func closeCaptionReview(w *Workbench, seat *captionReviewState) {
 // captured at admission; a new Host, retained Session or cwd retires this seat.
 // Merely painting this modal never prepares a message or executes Git.
 func CaptionReview(c *ui.Context, m Model) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	if w == nil || w.captionReview == nil {
 		return

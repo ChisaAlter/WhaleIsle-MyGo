@@ -25,7 +25,7 @@ func prepareScheduleContext(m Model, memo *session.HistoryDerivedMemo) map[float
 	return cards
 }
 func ScheduleTurnCardsView(c *ui.Context, m Model, rows []schedstore.Entry) {
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	if len(rows) == 0 {
 		return
 	}

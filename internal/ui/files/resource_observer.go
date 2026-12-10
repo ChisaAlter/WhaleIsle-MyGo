@@ -244,7 +244,7 @@ func applyResourceObservation(m Model, tab *FileTab, r textReadResult) {
 	tab.externalChanged = false
 }
 func paintResourceRefreshControls(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	tab := selectedTab(m)
 	if tab == nil || !isAsyncPreviewPath(tab.Path) || tab.document.enabled || (!tab.externalChanged && !tab.hasConflict) {
 		return

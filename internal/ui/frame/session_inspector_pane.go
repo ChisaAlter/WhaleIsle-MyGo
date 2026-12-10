@@ -305,7 +305,7 @@ func sessionInspectorPane(c *ui.Context, m Model) {
 		ui.Text(c, paneLabel("选择会话以检查日志", "Select a session to inspect its log"))
 		return
 	}
-	inspectorPresentation(c, p, source, renderSnapshot(m), theme.Resolve(m.ThemeID).Active(m.SystemDark), func() { m.Store.LoadEarlierHistory(context.Background()) })
+	inspectorPresentation(c, p, source, renderSnapshot(m), theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), func() { m.Store.LoadEarlierHistory(context.Background()) })
 }
 
 func inspectorPresentation(c *ui.Context, p *SessionInspectorPaneState, source session.InspectorSnapshot, state session.ViewState, colors theme.Colors, loadOlder func()) {

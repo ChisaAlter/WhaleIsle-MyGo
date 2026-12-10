@@ -127,7 +127,7 @@ func finishGitOperation(m Model) {
 
 // Returns true while only repository-level controls should be displayed.
 func paintRepositoryActions(c *ui.Context, m Model, fg, muted ui.Color) bool {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	finishGitOperation(m)
 	DrawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil })
@@ -200,7 +200,7 @@ func actionButtonWithReason(c *ui.Context, colors fonttheme.Colors, label string
 }
 
 func paintPublish(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	w.finishPublishPrepare(m)
 	if !w.PublishReview {

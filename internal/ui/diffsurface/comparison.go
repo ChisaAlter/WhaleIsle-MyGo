@@ -130,7 +130,7 @@ func finishComparison(m Model) {
 }
 
 func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	label := word("比较基线…", "Compare branch…")
 	if w.BaseRef != "" {

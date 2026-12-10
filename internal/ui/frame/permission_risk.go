@@ -20,7 +20,7 @@ func permissionRiskConfirmation(c *ui.Context, m *Model) {
 	if request == nil {
 		return
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	title := archiveText("确认启用完全权限？", "Enable Full access?")
 	description := archiveText("启用完全权限后，新会话将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任后续任务时使用。", "Full access lets new sessions reduce confirmation steps and perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust subsequent tasks.")
 	action := archiveText("启用完全权限", "Enable Full access")

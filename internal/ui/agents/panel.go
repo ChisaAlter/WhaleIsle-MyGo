@@ -56,7 +56,7 @@ func View(c *ui.Context, m Model) {
 		return
 	}
 	th := theme.Resolve(m.ThemeID)
-	colors := th.Active(m.SystemDark)
+	colors := th.ActiveFor(c, m.SystemDark)
 	fg := chrome.Color(colors.FG)
 	muted := chrome.Color(colors.Muted)
 	border := chrome.Color(colors.Border)

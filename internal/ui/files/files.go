@@ -213,7 +213,7 @@ func View(c *ui.Context, m Model) {
 		m.Tabs.Tree.Observe(m.WatchRemoteContext, automatic)
 	}
 	th := theme.Resolve(m.ThemeID)
-	colors := th.Active(m.SystemDark)
+	colors := th.ActiveFor(c, m.SystemDark)
 	fg := chrome.Color(colors.FG)
 	muted := chrome.Color(colors.Muted)
 	field := chrome.Color(colors.Field)
@@ -424,7 +424,7 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 // paintDir renders a single directory subtree directly for standalone callers
 // and parity tests; interactive file views use paintVirtualizedFileTree.
 func paintDir(c *ui.Context, m Model, _ string, rel string, depth int, fg, muted, accent ui.Color) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	var rows []fileTreeVirtualRow
 	collectDirTreeRows(m, rel, depth, c.Invalidate, &rows)
 	for _, vr := range rows {
@@ -433,7 +433,7 @@ func paintDir(c *ui.Context, m Model, _ string, rel string, depth int, fg, muted
 }
 
 func paintVirtualizedFileTree(c *ui.Context, m Model, root, filter string, showRootName bool, fg, muted, accent ui.Color) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	var rows []fileTreeVirtualRow
 	if showRootName {
 		rows = append(rows, fileTreeVirtualRow{kind: vtreeRootHeader, key: "root:" + root, name: filepath.Base(root)})
@@ -471,7 +471,7 @@ func rowDir(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acce
 	// narrows with depth; its inner padding stays 8.
 	row := ui.Row(c).Key(workspaceReference(m, rel)).Label("Folder "+rel).Focusable().Margin(0, 0, 0, float32(depth*12)).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).MinWidth(0).Height(28).Radius(design.RadiusMD).AlignItems(ui.Center).ContextMenu(treeDirectoryMenu(m, rel))
 	if row.Hovered() || row.FocusWithin() {
-		row.Background(chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Hover))
+		row.Background(chrome.Color(theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Hover))
 	}
 	row.Children(func() {
 		paintTreeTwist(c, expanded, muted)
@@ -495,7 +495,7 @@ func rowFile(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acc
 		if selected {
 			row.Background(accent.Alpha(0.12))
 		} else if row.Hovered() || row.FocusWithin() {
-			row.Background(chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Hover))
+			row.Background(chrome.Color(theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Hover))
 		}
 		row.Children(func() {
 			ui.Box(c).Width(12)
@@ -511,7 +511,7 @@ func rowFile(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acc
 }
 
 func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	paneBg := field
 	if design.For(c).Glass || chrome.BackdropActive() {
 		paneBg = ui.Transparent
@@ -547,7 +547,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 		}
 		if tab := selectedTab(m); tab != nil && tab.readLoading {
 			// A floating chip: a row in the flow would push the document down while it reads.
-			chrome.FrostSurface(ui.Row(c).Absolute().Top(4).Right(12).Gap(design.Sp(2)).AlignItems(ui.Center).Padding(design.Sp(0.5), design.Sp(2)), theme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().Surface, 8).Children(func() {
+			chrome.FrostSurface(ui.Row(c).Absolute().Top(4).Right(12).Gap(design.Sp(2)).AlignItems(ui.Center).Padding(design.Sp(0.5), design.Sp(2)), theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), m.SystemDark, c.Theme().Surface, 8).Children(func() {
 				ui.Text(c, label("正在读取…", "Reading file…")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 				if widgets.Button(c, colors, label("取消读取", "Cancel read"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 					m.Tabs.stopTextRead(false, false)
@@ -567,7 +567,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 		}
 		paintResourceRefreshControls(c, m)
 		if m.PreviewErr != nil && *m.PreviewErr != "" {
-			ui.Text(c, *m.PreviewErr).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Accent)).
+			ui.Text(c, *m.PreviewErr).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Accent)).
 				Padding(design.Sp(1), design.Sp(3), design.Sp(2), design.Sp(3))
 			return
 		}

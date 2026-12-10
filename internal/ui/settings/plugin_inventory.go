@@ -425,7 +425,7 @@ func pluginInventoryCard(c *ui.Context, a *PluginInventoryAccess, r plugininvent
 			ui.Text(c, pluginsText("元数据错误：", "Metadata error: ")+r.MetadataError).FillWidth().Padding(0, design.Sp(4), design.Sp(2.5), design.Sp(4)).FontSize(fonttheme.InterfaceSize(11)).TextColor(c.Theme().Danger)
 		}
 		if open {
-			ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(2.5), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(1.5)).Background(chrome.FrostInset(fonttheme.Default().Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface)).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(2.5), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(1.5)).Background(chrome.FrostInset(fonttheme.Default().ActiveFor(c, c.Theme().Dark), c.Theme().Dark, c.Theme().Surface)).Children(func() {
 				ui.Text(c, pluginsText("模块：", "Module: ")+r.Module).FillWidth().Selectable().FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 				entryID := r.EntryID
 				if entryID == "" {

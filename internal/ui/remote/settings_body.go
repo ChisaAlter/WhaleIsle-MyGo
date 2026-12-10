@@ -10,7 +10,7 @@ import (
 )
 
 func settingsView(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	border := chrome.Color(colors.Border)
 	content := func() {

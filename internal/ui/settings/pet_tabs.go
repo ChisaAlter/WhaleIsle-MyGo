@@ -37,6 +37,6 @@ func petTabs(c *ui.Context, key string, labels []string, active int, fg ui.Color
 // petGroupLabel is the small group title above a run of rows ("助理").
 func petGroupLabel(c *ui.Context, text string) {
 	dark := c.Theme().Dark
-	secondary := theme.Color(theme.ResolveWithSystem(theme.IDSystem, dark).Active(dark).Secondary)
+	secondary := theme.Color(theme.ResolveWithSystem(theme.IDSystem, dark).ActiveFor(c, dark).Secondary)
 	ui.Text(c, text).FillWidth().Padding(design.Sp(4), 0, 0, 0).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).FontWeight(500).TextColor(secondary)
 }

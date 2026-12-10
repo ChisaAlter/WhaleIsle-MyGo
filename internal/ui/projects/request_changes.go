@@ -73,7 +73,7 @@ func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestC
 		revert = m.RequestRevert(card.ID, ask.Revision)
 	}
 	resolved := theme.Resolve(m.ThemeID)
-	colors := resolved.Active(m.SystemDark)
+	colors := resolved.ActiveFor(c, m.SystemDark)
 	dark := resolved.Scheme == theme.SchemeDark || resolved.Scheme == theme.SchemeSystem && m.SystemDark
 	secondary := design.ProjectSecondaryInk(dark)
 	conflict := strings.Contains(revert.Error, "pluginrpc: revert_conflict:")

@@ -166,7 +166,7 @@ func machineMeta(machine remotestore.Machine) string {
 
 // removeMachineConfirm asks before dropping a machine and its saved credentials.
 func removeMachineConfirm(c *ui.Context, m Model, s remotestore.Snapshot, e *MachineEditor, machine remotestore.Machine, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	title := machine.Name
 	if title == "" {
 		title = machine.Host

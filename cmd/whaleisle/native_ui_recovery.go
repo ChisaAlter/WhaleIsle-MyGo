@@ -269,7 +269,7 @@ func handleNativeRecoveryProcess() bool {
 						mu.Lock()
 						path, problem, ask, busy, targetStopped := diagnostic, failure, recovering, recovering || restarting, stopped
 						mu.Unlock()
-						chrome.FrostSurface(ui.Column(c).Fill().Padding(48, 24, 24, 24).Gap(16), theme.ResolveWithSystem(theme.IDSystem, c.Theme().Dark).Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Background, 0).Children(func() {
+						chrome.FrostSurface(ui.Column(c).Fill().Padding(48, 24, 24, 24).Gap(16), theme.ResolveWithSystem(theme.IDSystem, c.Theme().Dark).ActiveFor(c, c.Theme().Dark), c.Theme().Dark, c.Theme().Background, 0).Children(func() {
 							ui.Box(c).Absolute().Left(0).Top(0).Right(120).Height(48).DragWindow()
 							headline := lifecycleText("桌面界面已超过 20 秒未响应。", "The desktop interface has not responded for over 20 seconds.")
 							if targetStopped {

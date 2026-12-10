@@ -87,7 +87,7 @@ type captionBranchState struct {
 // trigger. It shares the Workbench's cancellable branch read and operation
 // owner; no second Git executor or independent branch cache is introduced.
 func CaptionBranches(c *ui.Context, m Model, anchor ui.Element, open *bool) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	if w == nil || open == nil {
 		return

@@ -23,7 +23,7 @@ func onboardingView(c *ui.Context, m Model) {
 	s := &m.Store.Onboarding
 	v := s.Published().Value
 	copy := copyForChannel(v.Channel)
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	root := ui.Column(c.Key(fmt.Sprintf("im-setup-%d", v.Scope))).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	if !m.Embedded {

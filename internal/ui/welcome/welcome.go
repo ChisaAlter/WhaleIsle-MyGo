@@ -96,7 +96,7 @@ type Model struct {
 // and every backend call; this package only renders.
 func View(c *ui.Context, m Model) {
 	theme.ApplyInterface(c)
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg := chrome.Color(colors.FG)
 	muted := chrome.Color(colors.Muted)
 	bg := chrome.Color(colors.BG)

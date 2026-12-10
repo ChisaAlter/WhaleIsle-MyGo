@@ -296,7 +296,7 @@ func (s *mainState) paintColdLoading(c *ui.Context) bool {
 	s.lastColdDark = m.Dark
 	s.lastColdFailed = m.Status.State == harness.Failed
 	s.mu.Unlock()
-	colors := themed.Active(systemDark)
+	colors := theme.BeginRevealFrame(c, themed.Active(systemDark))
 	defer s.paintClosingOverlayLayer(c, colors)
 	defer s.syncConfirmAsk(c, colors)
 	boot.View(c, m)

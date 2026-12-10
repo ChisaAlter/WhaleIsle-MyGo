@@ -54,7 +54,7 @@ func appearancePane(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	a := m.Appearance
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	bodyHostState(c, a.Host, muted)
 	// Minimal mode leads the page: it pauses the effects the rest of it edits.
 	minimalModePane(c, a.Minimal, fg, muted)

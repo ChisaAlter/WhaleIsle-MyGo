@@ -47,7 +47,7 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 	if !m.NextRefresh.IsZero() {
 		c.After(time.Second)
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	body := ui.Scroll(c.Key("ordinary-team:" + m.SessionID)).FillWidth().MinWidth(0).MinHeight(0)
 	if m.State != nil {

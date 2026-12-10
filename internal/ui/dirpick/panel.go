@@ -42,7 +42,7 @@ func View(c *ui.Context, m Model) {
 		return
 	}
 	s := m.State
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted, border := chrome.Color(colors.FG), chrome.Color(colors.Muted), chrome.Color(colors.Border)
 	inert := m.Busy || s.NativeBusy || s.FolderDraft != nil
 	requestedPathFocus := false
@@ -276,7 +276,7 @@ var nativeFolderArtwork = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill=
 
 func levelColumn(c *ui.Context, m Model, listing api.DirectoryListing, selected, prefix string, width float32, right, inert bool) {
 	s := m.State
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	column := ui.Scroll(c).Width(width).MinWidth(256).FillHeight().Gap(design.Sp(0.5)).Padding(0, design.Sp(2), 0, 0)
 	if right && s.ScrolledChild != listing.Path {
 		column.ScrollIntoView()
@@ -345,7 +345,7 @@ func createDialog(c *ui.Context, m Model) {
 		return
 	}
 	open := true
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w, h := c.Size()
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		chrome.DialogReveal(c, backdrop, panel)

@@ -41,7 +41,7 @@ func whaleUIPanelView(c *ui.Context, m Model) bool {
 		}
 		return false
 	}
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	ui.Row(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 		ui.Text(c, whaleLabel("会话面板", "Conversation panel")).FontSize(13)
 		if stdButton(c, palette, whaleLabel("折叠 / 展开", "Collapse / expand"), buttonGhost, false).Clicked() {

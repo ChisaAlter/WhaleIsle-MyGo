@@ -55,7 +55,7 @@ func (s *FileWorkspaceState) Suspend() {
 // State is retained by the native pane occurrence, so two panes opening
 // the same path do not share edit pointers, close dialogs or resource selection.
 func FileWorkspace(c *ui.Context, m Model) bool {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	anchor := ui.Column(c.Key("remote-file-workspace"))
 	state := m.FileWorkspace
 	if state == nil || state.Files == nil {
@@ -109,7 +109,7 @@ func fileWorkspaceBody(c *ui.Context, m Model) {
 		m.FileEditor.CopiedPath, m.FileEditor.CopyError = "", ""
 	}
 	disabled := s.Busy || !m.HarnessReady || !m.RemoteWorkspaceEnabled
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, label("远程文件", "Remote files")).Bold().Grow(1).MinWidth(0)
 		if coss.Button(c, label("刷新", "Refresh"), coss.ButtonOptions{Variant: coss.ButtonSecondary, Size: coss.ButtonSM, Disabled: disabled}).Clicked() {

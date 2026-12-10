@@ -125,7 +125,7 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 	text := previewText(m)
 	_, lineSpans := t.cachedSourceLines(text)
 	matches, activeIdx := activeFindMatchForTab(t, text, lineSpans)
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 
 	ui.Row(c.Key("preview-find-bar")).FillWidth().Height(34).Shrink(0).Gap(design.Sp(1.5)).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3)).
 		AlignItems(ui.Center).

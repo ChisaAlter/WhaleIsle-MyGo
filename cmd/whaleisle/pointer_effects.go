@@ -18,7 +18,7 @@ func (s *mainState) configurePointerEffects(c *ui.Context) {
 		return
 	}
 	systemDark := mygo.Theme.IsDark()
-	colors := theme.ResolveWithSystem(s.themeID, systemDark).Active(systemDark)
+	colors := theme.ResolveWithSystem(s.themeID, systemDark).ActiveFor(c, systemDark)
 	// Minimal mode pauses the pointer decoration through the same projection the
 	// backdrop uses; the stored preference is what comes back when it is off.
 	chrome.ApplyCursorEffects(c, renderpolicy.Background(g.EffectivePreferences()), chrome.Color(colors.Accent))

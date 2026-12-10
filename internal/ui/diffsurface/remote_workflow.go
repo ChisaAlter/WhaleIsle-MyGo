@@ -143,7 +143,7 @@ func finishRemotePreparation(m Model) {
 	}
 }
 func paintRemoteWorkflow(c *ui.Context, m Model, fg, muted ui.Color) bool {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	finishRemotePreparation(m)
 	s := w.Remote
@@ -208,7 +208,7 @@ func paintRemoteWorkflow(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	return true
 }
 func paintGitFollowups(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	if w.LastStack == nil {
 		return

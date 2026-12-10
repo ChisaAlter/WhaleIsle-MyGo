@@ -102,7 +102,7 @@ func refreshWithForce(m Model, force bool) {
 // View paints scoped or full-workspace git diff output.
 func View(c *ui.Context, m Model) {
 	th := theme.Resolve(m.ThemeID)
-	colors := th.Active(m.SystemDark)
+	colors := th.ActiveFor(c, m.SystemDark)
 	fg := chrome.Color(colors.FG)
 	muted := chrome.Color(colors.Muted)
 	field := chrome.Color(colors.Field)

@@ -58,7 +58,7 @@ func prepareHistoryNavigationLanding(m Model, msgs []session.Message, list *ui.L
 // a keyboard-accessible directory with Host previews and explicit jump/cancel.
 func HistoryNavigationView(c *ui.Context, m Model, list *ui.ListState, _ ui.Color) {
 	t := design.For(c)
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	if m.HistoryStore == nil {
 		return
 	}

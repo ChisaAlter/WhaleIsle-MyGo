@@ -13,7 +13,7 @@ import (
 
 func groupThreadsView(c *ui.Context, m Model) {
 	t := design.For(c)
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	colors := palette
 	fg, muted, border := t.Foreground, t.MutedForeground, t.Border
 	threads := session.ProjectGroupThreads(m.Snapshot.Messages, m.GroupMembers)

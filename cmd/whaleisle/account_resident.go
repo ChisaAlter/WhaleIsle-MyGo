@@ -42,7 +42,7 @@ func (s *mainState) syncResidentAccount(c *ui.Context) {
 	// words, so nothing about it floats over the content the person is reading.
 	login := s.accountLogin.Snapshot()
 	review := s.accountSignOut.Snapshot()
-	colors := theme.Resolve(themeID).Active(mygo.Theme.IsDark())
+	colors := theme.Resolve(themeID).ActiveFor(c, mygo.Theme.IsDark())
 	if store != nil {
 		v := store.Snapshot().Value
 		settings.AccountSignInDialog(c, &settings.AccountAccess{Status: v.AccountStatus, ClientReady: v.ClientReady, SignInBusy: login.Busy, AttemptPhase: v.AttemptPhase, AttemptErrorCode: v.AttemptErrorCode, SignInAttemptID: v.AttemptID, AuthorizeURL: v.AuthorizeURL, Err: login.Error, OnSignIn: s.retryAccountSignIn, OnCopyAuthorize: s.copyAccountAuthorization, OnCancelSignIn: func() { s.cancelAccountSignIn(client, v.AttemptID, store, sessions) }}, login.Visible, s.accountLogin.Finish, s.openAccountAPIKeySettings)

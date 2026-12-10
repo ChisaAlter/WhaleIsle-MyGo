@@ -80,7 +80,7 @@ func (b *Controller) view(c *ui.Context, themeID string, dark bool, onClose func
 	} else {
 		b.stopLocalDiscovery()
 	}
-	colors := theme.Resolve(themeID).Active(dark)
+	colors := theme.Resolve(themeID).ActiveFor(c, dark)
 	state := desktop.State{}
 	if t.Host != nil {
 		state = t.Host.State()

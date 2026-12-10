@@ -116,7 +116,7 @@ func (s *mainState) directoryPickerView(c *ui.Context, win *mygo.Window, session
 	}
 	open := true
 	w, h := c.Size()
-	colors := theme.Resolve(themeID).Active(systemDark)
+	colors := theme.Resolve(themeID).ActiveFor(c, systemDark)
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		chrome.RevealOverlay(c, backdrop, panel, ui.RGBA(0, 0, 0, .4))
 		chrome.FrostSurface(panel.Key("directory-picker-dialog").Column().Width(min(float32(680), max(float32(0), w-48))).Height(min(float32(500), max(float32(0), h-48))).MinWidth(0).MinHeight(0).Padding(0), colors, systemDark, chrome.Color(colors.Field), theme.ContextRadii(c).Panel).Children(func() {

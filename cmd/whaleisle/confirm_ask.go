@@ -174,7 +174,7 @@ func (s *mainState) syncConfirmAskFor(c *ui.Context, owner *mygo.Window, palette
 	if req == nil || req.Owner != owner {
 		return
 	}
-	colors := theme.Resolve(themeID).Active(mygo.Theme.IsDark())
+	colors := theme.Resolve(themeID).ActiveFor(c, mygo.Theme.IsDark())
 	if len(palette) > 0 {
 		colors = palette[0]
 	}

@@ -18,7 +18,7 @@ func HeroOption(c *ui.Context, m Model, snap session.ViewState) {
 	if !m.Listing.Available || snap.SelectedCwd == "" || sameHeroDirectory(snap.SelectedCwd, snap.ScratchCwd) || !sameHeroDirectory(snap.SelectedCwd, m.HeroWorkspace) || m.OnCreateFromDraft == nil {
 		return
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	ink := chrome.Color(colors.Muted)
 	hint := tr("以当前目录开启 Project，已输入的内容会一起带过去", "Start a Project in this directory; your draft comes along")
 	if m.HeroExisting {

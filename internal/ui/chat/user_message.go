@@ -22,7 +22,7 @@ func userBubbleOptions(c *ui.Context, themeID string, systemDark bool) coss.Chat
 	solid := skin == theme.SkinCodex || skin == theme.SkinClaude || renderpolicy.Minimal()
 	var tint ui.Color
 	if design.For(c).Glass || chrome.BackdropActive() || solid {
-		tint = chrome.Color(theme.Resolve(themeID).Active(systemDark).Bubble)
+		tint = chrome.Color(theme.Resolve(themeID).ActiveFor(c, systemDark).Bubble)
 	}
 	return coss.ChatBubbleOptions{
 		Side:       coss.ChatOutgoing,
