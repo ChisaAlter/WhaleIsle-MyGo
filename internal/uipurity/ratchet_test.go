@@ -2,6 +2,7 @@ package uipurity
 
 import (
 	"flag"
+	"go/ast"
 	"os"
 	"path/filepath"
 	"sort"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 )
+
+const mygoUIImportPath = "github.com/egoist/mygo/ui"
 
 var update = flag.Bool("update", false, "rewrite the view-purity baseline with current counts")
 
@@ -18,17 +21,38 @@ var update = flag.Bool("update", false, "rewrite the view-purity baseline with c
 // new file+rule fails; a lower count fails too, because the improvement must
 // be locked by running `go test ./internal/uipurity -update`.
 func TestViewPurityRatchet(t *testing.T) {
-	uiDir := filepath.Join("..", "..", "internal", "ui")
+	roots := []struct {
+		dir  string
+		keep func(*ast.File) bool
+	}{
+		{dir: filepath.Join("..", "..", "internal", "ui")},
+		{
+			dir: filepath.Join("..", "..", "cmd", "whaleisle"),
+			keep: func(f *ast.File) bool {
+				return ImportsPackage(f, mygoUIImportPath)
+			},
+		},
+	}
 	baselinePath := filepath.Join("testdata", "baseline.txt")
 
-	actual, err := Scan(uiDir)
-	if err != nil {
-		t.Fatal(err)
+	var actual []Entry
+	for _, r := range roots {
+		entries, err := ScanFiltered(r.dir, r.keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Store repo-relative paths: the same baseline applies on every OS.
+		for i := range entries {
+			entries[i].File = strings.TrimPrefix(entries[i].File, "../../")
+		}
+		actual = append(actual, entries...)
 	}
-	// Store repo-relative paths: the same baseline applies on every OS.
-	for i := range actual {
-		actual[i].File = strings.TrimPrefix(actual[i].File, "../../")
-	}
+	sort.Slice(actual, func(i, j int) bool {
+		if actual[i].File != actual[j].File {
+			return actual[i].File < actual[j].File
+		}
+		return actual[i].Rule < actual[j].Rule
+	})
 	if *update {
 		if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
 			t.Fatal(err)

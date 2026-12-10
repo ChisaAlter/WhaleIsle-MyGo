@@ -14,11 +14,11 @@ import (
 
 // interactiveLayoutShiftWhitelist lists verified zero-sibling-shift fixed-seat
 // decorative elements that cannot alter the position or size of any sibling:
-//   - chat/turn_rail.go: fixed turnRailWidth right-aligned tick indicator
-//   - sidebar/rail.go: fixed 36×36 collapsed-rail toggle swapping avatar/icon
+//   - internal/ui/chat/turn_rail.go: fixed turnRailWidth right-aligned tick indicator
+//   - internal/ui/sidebar/rail.go: fixed 36×36 collapsed-rail toggle swapping avatar/icon
 var interactiveLayoutShiftWhitelist = map[string]bool{
-	"chat/turn_rail.go": true,
-	"sidebar/rail.go":   true,
+	"internal/ui/chat/turn_rail.go": true,
+	"internal/ui/sidebar/rail.go":   true,
 }
 
 var (
@@ -115,46 +115,28 @@ type animShiftHelper struct {
 }
 
 func TestNoInteractiveLayoutShift(t *testing.T) {
-	root := filepath.Join("..")
 	byDir := map[string][]parsedFile{}
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			switch rel {
-			case "design", "coss", "designguard":
-				return filepath.SkipDir
-			}
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		if interactiveLayoutShiftWhitelist[rel] {
-			return nil
+	for _, gf := range collectGuardFiles(t) {
+		if interactiveLayoutShiftWhitelist[gf.rel] {
+			continue
 		}
 		fs := token.NewFileSet()
-		f, err := parser.ParseFile(fs, path, nil, parser.ParseComments)
+		f, err := parser.ParseFile(fs, gf.path, nil, parser.ParseComments)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
+		generated := false
 		for _, cg := range f.Comments {
 			if strings.Contains(cg.Text(), "Code generated") {
-				return nil
+				generated = true
+				break
 			}
 		}
-		dir := filepath.Dir(rel)
-		byDir[dir] = append(byDir[dir], parsedFile{rel: rel, path: path, fs: fs, file: f})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		if generated {
+			continue
+		}
+		dir := filepath.ToSlash(filepath.Dir(gf.rel))
+		byDir[dir] = append(byDir[dir], parsedFile{rel: gf.rel, path: gf.path, fs: fs, file: f})
 	}
 
 	var violations []guardViolation
