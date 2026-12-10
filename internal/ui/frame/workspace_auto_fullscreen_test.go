@@ -277,8 +277,20 @@ func TestWorkspaceAutoFullscreenNavigationShellKeepsGlobalPageNavigation(t *test
 				t.Fatal("global settings content disappeared")
 			}
 			if height == 400 {
-				if body.X <= 0 {
-					t.Fatal("global landscape navigation rail was bypassed")
+				if SidebarCollapsedWidth() > 0 {
+					if body.X <= 0 {
+						t.Fatal("global landscape navigation rail was bypassed")
+					}
+				} else {
+					// macOS collapses the navigation rail to 0 DIPs; verify the global
+					// landscape shell remained active rather than entering phone drawer
+					// or bypassing NavigationShell.
+					if sizes.drawerMode() || body.Y != workspaceCaptionHeight {
+						t.Fatalf("global landscape shell bypassed on darwin: drawer=%v body=%+v", sizes.drawerMode(), body)
+					}
+					if _, ok := tt.Find(i18n.T(i18n.KeySidebarExpand)); ok {
+						t.Fatal("global landscape shell unexpectedly showed phone drawer opener")
+					}
 				}
 			} else if _, ok := tt.Find(i18n.T(i18n.KeySidebarExpand)); !ok {
 				t.Fatal("global portrait navigation drawer opener disappeared")

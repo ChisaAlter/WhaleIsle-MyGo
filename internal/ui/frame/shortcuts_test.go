@@ -67,7 +67,16 @@ func TestPageCommandsRespectInputOwnership(t *testing.T) {
 	mode = "custom"
 	tt.Frame()
 	pressFramePhysicalKey(tt, ui.Cmd, ui.KeyBackquote, "Backquote")
-	if terminals != wantTerminals+1 || customKeys != 0 {
+	if runtime.GOOS == "darwin" {
+		if terminals != 0 || customKeys != 1 {
+			t.Fatalf("darwin unbound chord should reach custom input: terminal=%d keys=%d", terminals, customKeys)
+		}
+		// A bound page command still takes precedence over custom input on macOS.
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyBackslash, "Backslash")
+		if panels != 3 || customKeys != 1 {
+			t.Fatalf("darwin bound command stolen by custom input: panels=%d keys=%d", panels, customKeys)
+		}
+	} else if terminals != wantTerminals+1 || customKeys != 0 {
 		t.Fatalf("custom input stolen: terminal=%d keys=%d", terminals, customKeys)
 	}
 	mode = "page"
