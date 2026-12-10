@@ -73,7 +73,6 @@ func (b *Controller) view(c *ui.Context, themeID string, dark bool, onClose func
 		b.NewTab("")
 	}
 	t := b.current()
-	b.cancelTabReclaim(t)
 	b.resumeReclaimedTab(t)
 	if browserWebTab(t) && t.toolsExpanded {
 		b.resumeLocalDiscovery(t)

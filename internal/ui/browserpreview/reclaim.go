@@ -2,20 +2,10 @@ package browserpreview
 
 import (
 	"strings"
-	"time"
 
 	desktop "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/ui/chrome"
 )
-
-const defaultBrowserHideTTL = 10 * time.Second
-
-func (b *Controller) effectiveHideTTL() time.Duration {
-	if b.hideTTL > 0 {
-		return b.hideTTL
-	}
-	return defaultBrowserHideTTL
-}
 
 func (b *Controller) createHost(opts desktop.HostOptions) (*desktop.Host, error) {
 	if b.newHostFn != nil {
@@ -68,76 +58,16 @@ func (b *Controller) captureTabResumeStateLocked(t *Tab) {
 	}
 }
 
-func (b *Controller) scheduleTabReclaim(t *Tab) {
+func (b *Controller) reclaimTabNow(t *Tab) {
 	if b == nil || t == nil {
 		return
 	}
 	b.reclaimMu.Lock()
-	if b.closed || t.Host == nil || b.miniTab == t {
+	if t.Host == nil {
 		b.reclaimMu.Unlock()
 		return
 	}
-	if t.hideTimer != nil {
-		t.hideTimer.Stop()
-		t.hideTimer = nil
-	}
-	t.hideGen++
-	gen := t.hideGen
 	host := t.Host
-	ttl := b.effectiveHideTTL()
-	t.hideTimer = desktop.ScheduleReclaim(ttl, func() {
-		b.dispatchReclaimHiddenTab(t, host, gen)
-	})
-	b.reclaimMu.Unlock()
-}
-
-func (b *Controller) cancelTabReclaim(t *Tab) {
-	if b == nil || t == nil {
-		return
-	}
-	b.reclaimMu.Lock()
-	t.hideGen++
-	if t.hideTimer != nil {
-		t.hideTimer.Stop()
-		t.hideTimer = nil
-	}
-	b.reclaimMu.Unlock()
-}
-
-func (b *Controller) stopAllReclaimTimers() {
-	b.reclaimMu.Lock()
-	b.closed = true
-	for _, t := range b.Tabs {
-		if t == nil {
-			continue
-		}
-		t.hideGen++
-		if t.hideTimer != nil {
-			t.hideTimer.Stop()
-			t.hideTimer = nil
-		}
-	}
-	b.reclaimMu.Unlock()
-}
-
-func (b *Controller) dispatchReclaimHiddenTab(t *Tab, host *desktop.Host, gen uint64) {
-	perform := func() {
-		b.reclaimHiddenTab(t, host, gen)
-	}
-	if b.parent != nil && !b.parent.IsDestroyed() {
-		b.parent.Update(perform)
-		return
-	}
-	perform()
-}
-
-func (b *Controller) reclaimHiddenTab(t *Tab, host *desktop.Host, gen uint64) {
-	b.reclaimMu.Lock()
-	if b.closed || t == nil || t.hideGen != gen || t.Host != host || host == nil || b.miniTab == t {
-		b.reclaimMu.Unlock()
-		return
-	}
-	t.hideTimer = nil
 	b.captureTabResumeStateLocked(t)
 	t.Host = nil
 	t.reclaimed = true
@@ -198,26 +128,16 @@ func (b *Controller) tabHostSnapshot(t *Tab) (host *desktop.Host, reclaimed bool
 	return host, reclaimed
 }
 
-// Suspend leaves the standalone browser route. Tab/source descriptors and
-// drafts remain, while hidden hosts are reclaimed immediately. An explicitly
-// detached mini-player keeps its existing independent lifetime.
+// Suspend leaves the browser route or workspace session. Tab/source descriptors
+// and drafts remain, while all live hosts—including any detached mini-player—
+// are closed immediately.
 func (b *Controller) Suspend() {
 	if b == nil {
 		return
 	}
+	b.reclaimMu.Lock()
+	b.hidden = true
+	b.reclaimMu.Unlock()
+	b.CloseMiniPlayer()
 	b.Hide()
-	for _, t := range b.Tabs {
-		b.reclaimMu.Lock()
-		if t == nil || t.Host == nil || b.miniTab == t {
-			b.reclaimMu.Unlock()
-			continue
-		}
-		if t.hideTimer != nil {
-			t.hideTimer.Stop()
-			t.hideTimer = nil
-		}
-		host, gen := t.Host, t.hideGen
-		b.reclaimMu.Unlock()
-		b.reclaimHiddenTab(t, host, gen)
-	}
 }
