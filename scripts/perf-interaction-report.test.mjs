@@ -292,8 +292,19 @@ test('qa-gate-zero-webview.ps1 and long-path-scan.ps1 use in-process Win32 FindF
   assert.match(qaSrc, /function\s+Get-UtcDateTime/)
   assert.doesNotMatch(qaSrc, /\.StartTime\.ToUniversalTime\(/)
   assert.doesNotMatch(qaSrc, /\.CreationDate\.ToUniversalTime\(/)
+  assert.match(qaSrc, /\*whaleisle-preview\*/)
+  assert.match(qaSrc, /DirectoryName\s+'WhaleIslePreview'/)
+  assert.match(qaSrc, /DirectoryName\s+'WhaleIsle\.Preview\.\*'/)
   assert.match(helperSrc, /FindFirstFileW/)
   assert.match(helperSrc, /FILE_ATTRIBUTE_REPARSE_POINT/)
+  assert.match(helperSrc, /EndsWith\("\*"/)
+
+  const workflowSrc = readFileSync(resolve(SCRIPTS_DIR, '..', '.github', 'workflows', 'main-quality.yml'), 'utf8')
+  assert.match(
+    workflowSrc,
+    /scripts\/qa-gate-zero-webview\.ps1[^\r\n]*-WorkbenchOnly[^\r\n]*-Visible/,
+    'windows-zero-webview-gate must pass -Visible so native workbench builds ui.first_view_built',
+  )
 })
 
 function psQuote(value) {
@@ -384,11 +395,26 @@ public static class Program {
                 : new[] { "dsh-home", "sessions", seg, seg, seg, seg, seg, "session-whale-fixture" };
             CreateLongDir(userData, parts);
         }
+        if (!string.IsNullOrEmpty(userData) && mode == "fail-preview-staging") {
+            CreateLongDir(userData, new[] { "Packages", "staging", "WhaleIslePreview" });
+        }
+        if (!string.IsNullOrEmpty(userData) && mode == "fail-preview-profile") {
+            CreateLongDir(userData, new[] { "Packages", "WhaleIsle.Preview.0123456789abcdef" });
+        }
+        if (mode == "fail-preview-process") {
+            string previewExe = Environment.GetEnvironmentVariable("QA_PREVIEW_EXE");
+            if (!string.IsNullOrEmpty(previewExe)) {
+                var psi = new ProcessStartInfo(previewExe) { UseShellExecute = false, CreateNoWindow = true };
+                Process.Start(psi);
+            }
+        }
 
         if (!string.IsNullOrEmpty(tracePath)) {
             string json;
             if (mode == "timeout-trace") {
                 json = "{\\"schema\\":1,\\"pid\\":" + pid + ",\\"finished\\":false,\\"reason\\":\\"\\",\\"events\\":[{\\"stage\\":\\"process.start\\",\\"kind\\":\\"mark\\",\\"atMs\\":10},{\\"stage\\":\\"host.spawned\\",\\"kind\\":\\"mark\\",\\"atMs\\":25,\\"detail\\":\\"99999\\"}]}";
+            } else if (mode == "pass-visible") {
+                json = "{\\"schema\\":1,\\"pid\\":" + pid + ",\\"finished\\":true,\\"reason\\":\\"ready\\",\\"events\\":[{\\"stage\\":\\"process.start\\",\\"kind\\":\\"mark\\",\\"atMs\\":10},{\\"stage\\":\\"window.created\\",\\"kind\\":\\"mark\\",\\"atMs\\":20},{\\"stage\\":\\"ui.first_view_built\\",\\"kind\\":\\"mark\\",\\"atMs\\":35}]}";
             } else {
                 json = "{\\"schema\\":1,\\"pid\\":" + pid + ",\\"finished\\":true,\\"reason\\":\\"ready\\",\\"events\\":[{\\"stage\\":\\"process.start\\",\\"kind\\":\\"mark\\",\\"atMs\\":10},{\\"stage\\":\\"window.created\\",\\"kind\\":\\"mark\\",\\"atMs\\":20}]}";
             }
@@ -407,6 +433,23 @@ Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${p
   })
   assert.equal(built.status, 0, built.stderr || built.stdout)
 
+  const fakePreviewExe = join(work, 'whaleisle-preview.exe')
+  const buildPreviewScript = join(work, 'build-preview-fixture.ps1')
+  writeFileSync(buildPreviewScript, `$ErrorActionPreference = 'Stop'
+$src = @'
+using System.Threading;
+public static class PreviewHelper {
+    public static void Main() { Thread.Sleep(15000); }
+}
+'@
+Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${psQuote(fakePreviewExe)}
+`, 'utf8')
+  const builtPreview = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', buildPreviewScript], {
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  assert.equal(builtPreview.status, 0, builtPreview.stderr || builtPreview.stdout)
+
   const gateTemp = join(work, 'gate-temp')
   mkdirSync(gateTemp, { recursive: true })
 
@@ -418,7 +461,7 @@ Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${p
       {
         encoding: 'utf8',
         windowsHide: true,
-        env: { ...process.env, QA_FIXTURE_MODE: mode, TEMP: gateTemp, TMP: gateTemp },
+        env: { ...process.env, QA_FIXTURE_MODE: mode, QA_PREVIEW_EXE: fakePreviewExe, TEMP: gateTemp, TMP: gateTemp },
       },
     )
     assert.ok(
@@ -455,6 +498,31 @@ Add-Type -TypeDefinition $src -OutputType ConsoleApplication -OutputAssembly ${p
     ['process.start', 'host.spawned'],
     'timeout report must retain captured startup timeline events',
   )
+
+  // 4. Visible workbench mode requires ui.first_view_built and records native-workbench-view-built.
+  const visibleRun = runGate('pass-visible', ['-WorkbenchOnly', '-Visible', '-WarmupSeconds', '1', '-TimeoutSeconds', '8'], 'visible.json')
+  assert.equal(visibleRun.res.status, 0, visibleRun.res.stderr || visibleRun.res.stdout)
+  assert.equal(visibleRun.report.status, 'passed')
+  assert.equal(visibleRun.report.readiness, 'native-workbench-view-built')
+  assert.ok(visibleRun.report.startup.some((e) => e.stage === 'ui.first_view_built'))
+
+  // 5. WhaleIslePreview staging directory fails the gate.
+  const previewStageRun = runGate('fail-preview-staging', ['-WorkbenchOnly', '-WarmupSeconds', '1', '-TimeoutSeconds', '8'], 'preview-stage.json')
+  assert.notEqual(previewStageRun.res.status, 0)
+  assert.equal(previewStageRun.report.status, 'failed')
+  assert.match(previewStageRun.report.error, /WhaleIslePreview/)
+
+  // 6. WhaleIsle.Preview.* AppContainer profile directory fails the gate.
+  const previewProfileRun = runGate('fail-preview-profile', ['-WorkbenchOnly', '-WarmupSeconds', '1', '-TimeoutSeconds', '8'], 'preview-profile.json')
+  assert.notEqual(previewProfileRun.res.status, 0)
+  assert.equal(previewProfileRun.report.status, 'failed')
+  assert.match(previewProfileRun.report.error, /WhaleIsle\.Preview/)
+
+  // 7. Starting a whaleisle-preview descendant process fails the gate.
+  const previewProcRun = runGate('fail-preview-process', ['-WorkbenchOnly', '-WarmupSeconds', '1', '-TimeoutSeconds', '8'], 'preview-proc.json')
+  assert.notEqual(previewProcRun.res.status, 0)
+  assert.equal(previewProcRun.report.status, 'failed')
+  assert.match(previewProcRun.report.error, /whaleisle-preview/)
 })
 
 test('scroll fast-path gate passes when >= 85% of scroll frames use passes=0 and fails when rebuilds dominate', (t) => {
