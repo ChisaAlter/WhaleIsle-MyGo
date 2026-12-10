@@ -94,7 +94,7 @@ import _ "whaleisle/internal/desktop/pet"
 	}
 	writeTestFiles(t, root, files)
 
-	hard, ratchet, err := CheckLayerImports(root)
+	hard, ratchet, _, err := CheckLayerImports(root)
 	if err != nil {
 		t.Fatal(err)
 	}
