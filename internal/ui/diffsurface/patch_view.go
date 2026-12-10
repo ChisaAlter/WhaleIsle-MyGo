@@ -279,7 +279,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 			colMinW := float32(0)
 			if !wrap {
 				colMinW = f.splitColW
-				if total := colMinW*2 + 8; total > maxRowW {
+				if total := colMinW*2 + 8 + diffHunksIndent; total > maxRowW {
 					maxRowW = total
 				}
 			}
@@ -581,7 +581,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			minWidth = item.fileMinW
 		}
 		r := item.splitRow
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch).Children(func() {
 			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st)
 			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st)
 		})
@@ -622,7 +622,7 @@ func splitColumnWidth(rows []patchRow) float32 {
 	longest := 20
 	for _, r := range rows {
 		for _, line := range []string{r.Old, r.New} {
-			if n := len([]rune(line)); n > longest {
+			if n := diffDisplayColumns(line); n > longest {
 				longest = n
 			}
 		}
