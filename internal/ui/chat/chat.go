@@ -752,6 +752,15 @@ type transcriptViewMemoKey struct {
 	expandedSum    uint64
 }
 
+type transcriptTailMeta struct {
+	valid              bool
+	lastVisible        session.Message
+	tailRowIdx         int
+	controlIdx         int
+	controlKey         string
+	earlierRunningTool bool
+}
+
 type transcriptViewMemo struct {
 	ready         bool
 	prefixGen     uint64
@@ -760,6 +769,7 @@ type transcriptViewMemo struct {
 	controls      map[string]transcriptControl
 	actionTargets map[int]assistantActionTarget
 	messageKeys   []transcriptMessageKey
+	tail          transcriptTailMeta
 	turnPrefix    transcriptTurnPrefixViewMemo
 }
 
@@ -1305,14 +1315,154 @@ func spliceTurnPrefixChunks(tp *transcriptTurnPrefixViewMemo, m Model) {
 	tp.actionTargetsHistorical = historicalTargets
 }
 
+func sameStreamingToolMeta(prev, curr *session.ToolCallView) bool {
+	if prev == nil || curr == nil {
+		return prev == curr
+	}
+	return prev.CallID == curr.CallID &&
+		prev.ParentCallID == curr.ParentCallID &&
+		prev.RootCallID == curr.RootCallID &&
+		prev.Name == curr.Name &&
+		prev.State == curr.State &&
+		prev.ParentIssue == curr.ParentIssue &&
+		prev.Call == curr.Call &&
+		prev.Result == curr.Result &&
+		len(prev.Events) == 0 && len(curr.Events) == 0 &&
+		len(prev.Children) == 0 && len(curr.Children) == 0
+}
+
 func canReuseStreamingTranscriptTail(prev, curr session.Message) bool {
-	return prev.Streaming && curr.Streaming &&
-		prev.Kind == session.MessageKindText && curr.Kind == session.MessageKindText &&
-		prev.Role == "assistant" && curr.Role == "assistant" &&
-		prev.Seq == 0 && curr.Seq == 0 &&
-		len(prev.Raw) == 0 && len(curr.Raw) == 0 &&
-		prev.Tool == nil && curr.Tool == nil &&
-		prev.ID == curr.ID && prev.TurnSeq == curr.TurnSeq && prev.EventType == curr.EventType
+	if !prev.Streaming || !curr.Streaming ||
+		prev.Kind != curr.Kind ||
+		prev.Role != curr.Role ||
+		prev.Seq != 0 || curr.Seq != 0 ||
+		len(prev.Raw) != 0 || len(curr.Raw) != 0 ||
+		prev.TurnDelivery != nil || curr.TurnDelivery != nil ||
+		prev.ID != curr.ID || prev.TurnSeq != curr.TurnSeq || prev.EventType != curr.EventType ||
+		!sameProjectionNumber(prev.ConversationTurn, curr.ConversationTurn) ||
+		!sameProjectionNumber(prev.ConversationStep, curr.ConversationStep) {
+		return false
+	}
+	switch curr.Kind {
+	case session.MessageKindText:
+		return prev.Role == "assistant" && prev.Tool == nil && curr.Tool == nil
+	case session.MessageKindThinking:
+		return prev.Tool == nil && curr.Tool == nil
+	case session.MessageKindTool:
+		return prev.Body == curr.Body && sameStreamingToolMeta(prev.Tool, curr.Tool)
+	default:
+		return false
+	}
+}
+
+func groupHasEarlierRunningTool(earlier []session.Message) bool {
+	for _, msg := range earlier {
+		if msg.Kind == session.MessageKindTool && msg.Tool != nil &&
+			(msg.Tool.State == "running" || msg.Tool.State == "preparing") {
+			return true
+		}
+	}
+	return false
+}
+
+func computeTranscriptTailMeta(visible, msgs []session.Message, controls map[string]transcriptControl, m Model) transcriptTailMeta {
+	if len(visible) == 0 || len(msgs) == 0 {
+		return transcriptTailMeta{}
+	}
+	lastVis := visible[len(visible)-1]
+	if !lastVis.Streaming || lastVis.Seq != 0 || len(lastVis.Raw) != 0 || lastVis.TurnDelivery != nil {
+		return transcriptTailMeta{}
+	}
+	lastIdx := len(msgs) - 1
+	switch lastVis.Kind {
+	case session.MessageKindText:
+		if lastVis.Role != "assistant" || lastVis.Tool != nil {
+			return transcriptTailMeta{}
+		}
+		if msgs[lastIdx].Kind == session.MessageKindText && msgs[lastIdx].ID == lastVis.ID && msgs[lastIdx].Streaming {
+			return transcriptTailMeta{
+				valid:       true,
+				lastVisible: lastVis,
+				tailRowIdx:  lastIdx,
+				controlIdx:  -1,
+			}
+		}
+		return transcriptTailMeta{}
+	case session.MessageKindThinking, session.MessageKindTool:
+		if lastVis.Kind == session.MessageKindThinking && lastVis.Tool != nil {
+			return transcriptTailMeta{}
+		}
+		mode := m.Preferences.TranscriptView
+		if mode == "" {
+			mode = "standard"
+		}
+		if mode != "verbose" {
+			scope := m.Snapshot.PlanHistoryBinding + ":" + m.Snapshot.SelectedID
+			expectedKey := fmt.Sprintf("transcript-group:%s:%s:%.0f", scope, lastVis.ID, lastVis.Seq)
+			if ctrl, ok := controls[expectedKey]; ok && len(ctrl.members) > 0 && len(ctrl.members) <= len(visible) {
+				if !ctrl.open && msgs[lastIdx].Kind == transcriptControlKind && msgs[lastIdx].ID == expectedKey {
+					return transcriptTailMeta{
+						valid:              true,
+						lastVisible:        lastVis,
+						tailRowIdx:         -1,
+						controlIdx:         lastIdx,
+						controlKey:         expectedKey,
+						earlierRunningTool: groupHasEarlierRunningTool(visible[len(visible)-len(ctrl.members) : len(visible)-1]),
+					}
+				}
+				controlIdx := lastIdx - len(ctrl.members)
+				if ctrl.open && controlIdx >= 0 &&
+					msgs[controlIdx].Kind == transcriptControlKind && msgs[controlIdx].ID == expectedKey &&
+					msgs[lastIdx].Kind == lastVis.Kind && msgs[lastIdx].ID == lastVis.ID && msgs[lastIdx].Streaming {
+					return transcriptTailMeta{
+						valid:              true,
+						lastVisible:        lastVis,
+						tailRowIdx:         lastIdx,
+						controlIdx:         controlIdx,
+						controlKey:         expectedKey,
+						earlierRunningTool: groupHasEarlierRunningTool(visible[len(visible)-len(ctrl.members) : len(visible)-1]),
+					}
+				}
+			}
+		}
+		if msgs[lastIdx].Kind == lastVis.Kind && msgs[lastIdx].ID == lastVis.ID && msgs[lastIdx].Streaming {
+			return transcriptTailMeta{
+				valid:       true,
+				lastVisible: lastVis,
+				tailRowIdx:  lastIdx,
+				controlIdx:  -1,
+			}
+		}
+		return transcriptTailMeta{}
+	default:
+		return transcriptTailMeta{}
+	}
+}
+
+func streamingProcessGroupLabel(curr session.Message, earlierRunningTool bool) (string, bool) {
+	switch curr.Kind {
+	case session.MessageKindThinking:
+		if earlierRunningTool {
+			return "", false
+		}
+		label := i18n.T(i18n.KeyChatProcessAnalyzing)
+		if curr.Body != "" {
+			label += " · " + thinkingPreview(curr.Body, 120)
+		}
+		return label, true
+	case session.MessageKindTool:
+		if curr.Tool == nil || (curr.Tool.State != "running" && curr.Tool.State != "preparing") {
+			return "", false
+		}
+		kind, _ := ClassifyToolName(curr.Tool.Name)
+		label := processCategory(kind, false)
+		if detail := toolRunningDetail(curr.Tool.Name, curr.Tool.Arguments); detail != "" {
+			label += " · " + detail
+		}
+		return label, true
+	default:
+		return "", false
+	}
 }
 
 func makeTranscriptViewMemoKey(m Model) (transcriptViewMemoKey, bool) {
@@ -1376,9 +1526,28 @@ func (memo *transcriptViewMemo) resolve(m Model) ([]session.Message, map[string]
 	visible := visibleProjectedMessages(m.Snapshot)
 	prefixGen := chatProjectionOf(m.Snapshot).revisionPrefixGen(m.Snapshot)
 	if cacheable && memo.ready && prefixGen > 0 && memo.prefixGen == prefixGen &&
-		key.sameExceptProjKey(memo.key) && len(visible) > 0 && len(memo.msgs) > 0 &&
-		canReuseStreamingTranscriptTail(memo.msgs[len(memo.msgs)-1], visible[len(visible)-1]) {
-		memo.msgs[len(memo.msgs)-1] = visible[len(visible)-1]
+		key.sameExceptProjKey(memo.key) && len(visible) > 0 && memo.tail.valid &&
+		canReuseStreamingTranscriptTail(memo.tail.lastVisible, visible[len(visible)-1]) {
+		curr := visible[len(visible)-1]
+		if memo.tail.tailRowIdx >= 0 && memo.tail.tailRowIdx < len(memo.msgs) {
+			memo.msgs[memo.tail.tailRowIdx] = curr
+		}
+		if memo.tail.controlIdx >= 0 && memo.tail.controlIdx < len(memo.msgs) && memo.tail.controlKey != "" {
+			if ctrl, ok := memo.controls[memo.tail.controlKey]; ok && ctrl.running {
+				mode := m.Preferences.TranscriptView
+				if mode == "" {
+					mode = "standard"
+				}
+				if mode == "standard" {
+					if label, ok := streamingProcessGroupLabel(curr, memo.tail.earlierRunningTool); ok {
+						ctrl.label = label
+						memo.controls[memo.tail.controlKey] = ctrl
+						memo.msgs[memo.tail.controlIdx].Body = label
+					}
+				}
+			}
+		}
+		memo.tail.lastVisible = curr
 		memo.key = key
 		return memo.msgs, memo.controls, memo.actionTargets, memo.messageKeys
 	}
@@ -1505,6 +1674,7 @@ func (memo *transcriptViewMemo) resolve(m Model) ([]session.Message, map[string]
 		memo.controls = tp.workingControls
 		memo.actionTargets = targets
 		memo.messageKeys = keys
+		memo.tail = computeTranscriptTailMeta(visible, memo.msgs, memo.controls, m)
 		return memo.msgs, memo.controls, memo.actionTargets, memo.messageKeys
 	}
 	msgs, controls := projectTranscript(visible, m)
@@ -1519,6 +1689,7 @@ func (memo *transcriptViewMemo) resolve(m Model) ([]session.Message, map[string]
 			controls:      controls,
 			actionTargets: targets,
 			messageKeys:   keys,
+			tail:          computeTranscriptTailMeta(visible, msgs, controls, m),
 		}
 	}
 	return msgs, controls, targets, keys
