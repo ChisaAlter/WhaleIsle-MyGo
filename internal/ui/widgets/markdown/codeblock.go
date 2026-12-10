@@ -110,9 +110,10 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 					bannerLabel = codeCopiedLabel(st)
 				}
 				if coss.Button(c, "", coss.ButtonOptions{
-					Variant: coss.ButtonGhost,
-					Size:    coss.ButtonXS,
-					Label:   bannerLabel,
+					Variant:        coss.ButtonGhost,
+					Size:           coss.ButtonXS,
+					Label:          bannerLabel,
+					FlexibleHeight: true,
 					Content: func() {
 						ui.Text(c, bannerLabel).FontSize(size).FixedLineHeight(bannerLineH).TextColor(st.FG)
 					},

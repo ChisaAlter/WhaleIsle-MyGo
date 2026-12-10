@@ -47,10 +47,11 @@ type patchListItem struct {
 // diffToolButton paints one compact control of the patch tool row.
 func diffToolButton(c *ui.Context, label string, selected bool, onClick func()) ui.Element {
 	button := coss.Button(c, "", coss.ButtonOptions{
-		Variant: coss.ButtonGhost,
-		Size:    coss.ButtonXS,
-		Pressed: selected,
-		Label:   label,
+		Variant:        coss.ButtonGhost,
+		Size:           coss.ButtonXS,
+		Pressed:        selected,
+		Label:          label,
+		FlexibleHeight: true,
 		Content: func() {
 			ui.Text(c, label).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(16)).FontWeight(design.WeightMedium).TextColor(c.Theme().Text).SingleLine()
 		},
