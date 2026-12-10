@@ -150,52 +150,59 @@ func paintRemoteWorkflow(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	if s == nil {
 		return false
 	}
-	if s.Task != nil {
-		ui.Text(c, word("正在准备后续操作…", "Preparing next action…")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
-	} else {
-		if s.Mode == "pr" {
-			draftChanged := coss.Checkbox(c, &s.Draft, word("创建草稿 PR（取消勾选为普通 PR）", "Create draft PR (uncheck for ready PR)"), coss.CheckOptions{}).Changed()
-			titleChanged := coss.Input(c, &s.Title, coss.InputOptions{Size: coss.InputSM, Placeholder: word("PR 标题", "PR title")}).Changed()
-			bodyChanged := coss.Textarea(c, &s.Body, coss.TextareaOptions{Size: coss.InputSM, MaxLines: 6, Placeholder: word("PR 正文", "PR body")}).Changed()
-			if draftChanged || titleChanged || bodyChanged {
-				s.Plan = nil
-				s.PR = nil
-			}
-			paintPRGeneration(c, m, fg, muted)
+	preparing := s.Task != nil
+	if s.Mode == "pr" {
+		draftChanged := coss.Checkbox(c, &s.Draft, word("创建草稿 PR（取消勾选为普通 PR）", "Create draft PR (uncheck for ready PR)"), coss.CheckOptions{Disabled: preparing}).Changed()
+		titleChanged := coss.Input(c, &s.Title, coss.InputOptions{Size: coss.InputSM, Disabled: preparing, Placeholder: word("PR 标题", "PR title")}).Changed()
+		bodyChanged := coss.Textarea(c, &s.Body, coss.TextareaOptions{Size: coss.InputSM, Disabled: preparing, MaxLines: 6, Placeholder: word("PR 正文", "PR body")}).Changed()
+		if draftChanged || titleChanged || bodyChanged {
+			s.Plan = nil
+			s.PR = nil
 		}
-		if s.Plan == nil {
-			if widgets.Button(c, colors, word("准备核对", "Prepare review"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Disabled(s.Generation != nil).Clicked() {
-				beginRemotePreparation(c, m)
+		paintPRGeneration(c, m, fg, muted)
+	}
+	if s.Plan == nil || preparing {
+		prepareFeedback := ""
+		if preparing {
+			prepareFeedback = word("正在准备后续操作…", "Preparing next action…")
+		}
+		if widgets.Button(c, colors, word("准备核对", "Prepare review"), widgets.ButtonSpec{
+			Variant:  widgets.ButtonPrimary,
+			Size:     widgets.ButtonSmall,
+			Disabled: preparing || s.Generation != nil,
+			Busy:     preparing,
+			Feedback: prepareFeedback,
+		}).Clicked() {
+			beginRemotePreparation(c, m)
+		}
+	} else {
+		if s.Mode == "push" {
+			ui.Text(c, pushReviewText(s.Push)).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
+			if s.Push.DefaultBranch {
+				ui.Text(c, GitLocale("confirm.push.title")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
+				ui.Text(c, GitLocaleFormat("confirm.push.description", map[string]string{"branch": s.Push.Target})).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
 			}
-		} else {
-			if s.Mode == "push" {
-				ui.Text(c, pushReviewText(s.Push)).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
-				if s.Push.DefaultBranch {
-					ui.Text(c, GitLocale("confirm.push.title")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
-					ui.Text(c, GitLocaleFormat("confirm.push.description", map[string]string{"branch": s.Push.Target})).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-				}
-			} else if s.PR != nil {
-				paintPRReview(c, *s.PR, fg, muted)
-				if s.Push.DefaultBranch {
-					ui.Text(c, GitLocale("confirm.pr.title")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
-					ui.Text(c, GitLocaleFormat("confirm.pr.description", map[string]string{"branch": s.Push.Target})).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-				}
+		} else if s.PR != nil {
+			paintPRReview(c, *s.PR, fg, muted)
+			if s.Push.DefaultBranch {
+				ui.Text(c, GitLocale("confirm.pr.title")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
+				ui.Text(c, GitLocaleFormat("confirm.pr.description", map[string]string{"branch": s.Push.Target})).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
 			}
-			caption := word("确认仅推送（不重复提交）", "Confirm push only (no new commit)")
-			if s.Mode == "pr" {
-				caption = word("确认创建", "Confirm create ") + pullRequestModeLabel(s.Draft)
+		}
+		caption := word("确认仅推送（不重复提交）", "Confirm push only (no new commit)")
+		if s.Mode == "pr" {
+			caption = word("确认创建", "Confirm create ") + pullRequestModeLabel(s.Draft)
+		}
+		if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM}).Clicked() {
+			if !captionAdmitted(m) {
+				return true
 			}
-			if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM}).Clicked() {
-				if !captionAdmitted(m) {
-					return true
-				}
-				root, plan := m.WorkspaceRoot, *s.Plan
-				w.Remote = nil
-				beginGitOperation(c, w, word("正在执行后续操作", "Running next action"), func(ctx context.Context) gitOperationResult {
-					result, e := git.RunCommitStack(ctx, root, plan)
-					return gitOperationResult{text: result.Output, err: e, stack: &result}
-				})
-			}
+			root, plan := m.WorkspaceRoot, *s.Plan
+			w.Remote = nil
+			beginGitOperation(c, w, word("正在执行后续操作", "Running next action"), func(ctx context.Context) gitOperationResult {
+				result, e := git.RunCommitStack(ctx, root, plan)
+				return gitOperationResult{text: result.Output, err: e, stack: &result}
+			})
 		}
 	}
 	if widgets.Button(c, colors, word("取消后续操作", "Cancel next action"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
