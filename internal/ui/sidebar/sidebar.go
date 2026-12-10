@@ -219,6 +219,10 @@ var workspaceMenuFB bool
 
 // sidebarBrand keeps the caption drag surface outside the non-macOS session button.
 func sidebarBrand(c *ui.Context, m Model, platform string) {
+	sidebarBrandPtr(c, &m, platform)
+}
+
+func sidebarBrandPtr(c *ui.Context, m *Model, platform string) {
 	t := tok(c)
 	fg, muted := t.Foreground, t.MutedForeground
 	skinLayout := theme.ResolvedSkinLayout(m.ThemeID, m.SystemDark)
@@ -270,6 +274,10 @@ func sidebarBrand(c *ui.Context, m Model, platform string) {
 var newSessionIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1"><path d="M2.37091 11.2501C1.58745 9.89288 1.32067 8.29835 1.61969 6.76006C1.91872 5.22177 2.76342 3.8433 3.99826 2.87846C5.2331 1.91362 6.77494 1.42737 8.33988 1.50925C9.90482 1.59113 11.3875 2.23562 12.5149 3.32406C13.6425 4.41269 14.3387 5.87206 14.4754 7.4334C14.612 8.99474 14.18 10.5529 13.2587 11.8209C12.3375 13.0888 10.9891 13.9813 9.46194 14.3337C8.18691 14.628 6.85895 14.5294 5.64989 14.0605C5.1712 13.8748 4.76962 13.4932 4.26534 13.3967C3.67413 13.2835 2.95257 13.5598 2.03794 14.3337"/><path d="M8 5V11M5 8H11"/></svg>`))
 
 func newSessionButton(c *ui.Context, m Model) {
+	newSessionButtonPtr(c, &m)
+}
+
+func newSessionButtonPtr(c *ui.Context, m *Model) {
 	t := tok(c)
 	fg := t.Foreground
 	label := i18n.T(i18n.KeySidebarNewSessionFallback)
@@ -343,7 +351,15 @@ type treeNode struct {
 
 // View paints the left session tree.
 func View(c *ui.Context, m Model) {
-	defer withSidebarTheme(c, m)()
+	ViewPtr(c, &m)
+}
+
+// ViewPtr paints the left session tree using a caller-owned Model pointer.
+func ViewPtr(c *ui.Context, m *Model) {
+	if m == nil {
+		return
+	}
+	defer withSidebarTheme(c, *m)()
 	t := tok(c)
 	fg := t.Foreground
 	muted := t.MutedForeground
@@ -353,7 +369,7 @@ func View(c *ui.Context, m Model) {
 	// regionArea flex:1 min-height:0; footArea flex:none (pinned bottom).
 	skinLayout := theme.ResolvedSkinLayout(m.ThemeID, m.SystemDark)
 	root := ui.Column(c.Key("sidebar-root")).Fill().MinWidth(0).Padding(design.Sp(1.5), skinLayout.SidebarInline, design.Sp(1.5), skinLayout.SidebarInline)
-	m = beginSessionHover(root, m)
+	beginSessionHoverPtr(root, m)
 	m.schedulesBySession = buildActiveScheduleMap(m.Schedules)
 	if skinLayout.Active() {
 		root.FontSize(skinLayout.SidebarFont)
@@ -410,7 +426,7 @@ func View(c *ui.Context, m Model) {
 					Enter:    &ui.Motion{X: 49, Opacity: 0},
 				})
 			}
-			rail.Children(func() { collapsedRail(c, m, fg) })
+			rail.Children(func() { collapsedRail(c, *m, fg) })
 		} else {
 			wide := ui.Column(c.Key("sidebar-wide-content")).FillWidth().Grow(1).MinHeight(0)
 			if !c.Preferences().ReduceMotion {
@@ -423,7 +439,7 @@ func View(c *ui.Context, m Model) {
 			wide.Children(func() {
 				ui.Row(c).Key("sidebar-brand-row").FillWidth().Height(skinLayout.BrandHeight).Margin(0, 0, skinLayout.BrandBottom, 0).Gap(design.Sp(1.5)).AlignItems(ui.Center).
 					DragWindow().Children(func() {
-					sidebarBrand(c, m, runtime.GOOS)
+					sidebarBrandPtr(c, m, runtime.GOOS)
 					if m.OnToggle != nil {
 						collapse := coss.Button(c, "", coss.ButtonOptions{
 							Variant: coss.ButtonGhost,
@@ -431,7 +447,7 @@ func View(c *ui.Context, m Model) {
 							Label:   i18n.T(i18n.KeySidebarCollapse),
 							Key:     "sidebar-collapse",
 							Content: func() {},
-						}).Label(i18n.T(i18n.KeySidebarCollapse)).Tooltip(sidebarToggleTooltip(m, i18n.T(i18n.KeySidebarCollapse))).
+						}).Label(i18n.T(i18n.KeySidebarCollapse)).Tooltip(sidebarToggleTooltip(*m, i18n.T(i18n.KeySidebarCollapse))).
 							Size(28, 28).Shrink(0).Padding(0).Radius(design.RadiusMD).BorderWidth(0).Center()
 						collapseInk := t.MutedForeground
 						if collapse.Hovered() {
@@ -446,7 +462,7 @@ func View(c *ui.Context, m Model) {
 					}
 				})
 				if m.OnCreate != nil {
-					newSessionButton(c, m)
+					newSessionButtonPtr(c, m)
 					if skinLayout.Skin != theme.SkinCodex {
 						ui.Box(c).Height(12)
 					}
@@ -494,17 +510,19 @@ func View(c *ui.Context, m Model) {
 							fn()
 						}
 					}
-					for _, panel := range sidebarPanelRows(m) {
+					for _, panel := range sidebarPanelRows(*m) {
 						panel := panel
 						var menu func(*ui.Menu)
 						if panel.id == "plugins" && m.OnCreatePlugin != nil {
+							onOpenMarket := m.OnOpenMarket
+							onCreatePlugin := m.OnCreatePlugin
 							menu = func(ctxMenu *ui.Menu) {
 								ctxMenu.CloseOnPointerLeave(true)
-								if m.OnOpenMarket != nil && ctxMenu.Item(sidebarLocaleText("panels.browse")).Chosen() {
-									m.OnOpenMarket()
+								if onOpenMarket != nil && ctxMenu.Item(sidebarLocaleText("panels.browse")).Chosen() {
+									onOpenMarket()
 								}
 								if ctxMenu.Item(sidebarLocaleText("panels.create")).Chosen() {
-									m.OnCreatePlugin()
+									onCreatePlugin()
 								}
 							}
 						}
@@ -517,63 +535,63 @@ func View(c *ui.Context, m Model) {
 				}
 				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(design.Sp(1)).Padding(design.Sp(0.6675), 0, 0, 0).Children(func() {
 					sectionInk := t.SidebarForeground
-					workspaceHeading(c, m, menuOpen, fg, sectionInk)
-					batchToolbar(c, m, fg)
+					workspaceHeading(c, *m, menuOpen, fg, sectionInk)
+					batchToolbar(c, *m, fg)
 					m.scrollbarsVisible = sidebarScrollbarLinger(c, root)
 					searchActive := m.SearchQuery != nil && session.NormalizeSessionSearchQuery(*m.SearchQuery) != ""
 					if searchActive {
 						m.sidebarBodyFill = true
 						ui.Column(c.Key("sidebar-search-body")).FillWidth().Grow(1).MinHeight(0).Gap(design.Sp(0.5)).Children(func() {
-							sessionSearchResultsView(c, m, fg, muted)
+							sessionSearchResultsView(c, *m, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
 						})
 					} else {
-						filter := browseArchiveFilter(m)
+						filter := browseArchiveFilter(*m)
 						items := sidebarItemsForArchiveFilter(m.Snapshot, m.SearchQuery, filter)
-						archivedItems := archivedSectionItems(m)
+						archivedItems := archivedSectionItems(*m)
 						showArchived := (filter == "default" && !m.HideArchivedList) || len(archivedItems) > 0
 						m.sidebarBodyFill = true
 						ui.Column(c.Key("sidebar-tree-body")).FillWidth().Grow(1).MinHeight(0).Gap(design.Sp(0.5)).Children(func() {
-							hasGroups := workspaceRowsViewHasGroups(c, &m, items, fg, muted, border)
-							workspaceListFeedbackWithRows(c, m, hasGroups || len(archivedItems) > 0, fg, muted)
+							hasGroups := workspaceRowsViewHasGroups(c, m, items, fg, muted, border)
+							workspaceListFeedbackWithRows(c, *m, hasGroups || len(archivedItems) > 0, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
 							if showArchived {
-								archivedSectionPtr(c, &m, archivedItems, sectionInk, muted)
+								archivedSectionPtr(c, m, archivedItems, sectionInk, muted)
 							}
 						})
 					}
 				})
 			})
 		}
-		batchResultReceipt(c, m)
-		archiveUndoRow(c, m)
+		batchResultReceipt(c, *m)
+		archiveUndoRow(c, *m)
 		ui.Column(c.Key("sidebar-footer")).FillWidth().Padding(design.Sp(2), 0, design.Sp(2), 0).Gap(design.Sp(0.5)).Shrink(0).Children(func() {
 			// The footer's top edge drags the window, like the logo row does.
 			ui.Box(c).Key("sidebar-footer-drag").FillWidth().Height(6).DragWindow()
-			updatePhase := sidebarUpdatePhase(m)
+			updatePhase := sidebarUpdatePhase(*m)
 			footerRow := ui.Row(c.Key("sidebar-footer-row")).FillWidth().AlignItems(ui.Center)
 			if !m.Collapsed && updatePhase != "" {
 				footerRow.Gap(design.Sp(0.5))
 			}
 			footerRow.Children(func() {
 				ui.Column(c.Key("sidebar-footer-account-slot")).Grow(1).MinWidth(0).Children(func() {
-					accountRow(c, m, m.Collapsed)
+					accountRow(c, *m, m.Collapsed)
 				})
 				if !m.Collapsed && updatePhase != "" {
 					ui.Box(c).Key("sidebar-footer-update-seat").Size(36, 36).Shrink(0).Margin(0, design.Sp(0.5), 0, 0).Children(func() {
-						desktopUpdateSeat(c, m, updatePhase)
+						desktopUpdateSeat(c, *m, updatePhase)
 					})
 				}
 			})
 		})
 	})
-	renderSessionHover(c, m, root, m.sessionHover.dragging)
-	sessionRenameDialogPtr(c, &m)
-	sessionArchiveConfirmDialog(c, m)
-	sessionDeleteConfirmDialog(c, m)
-	batchDialogPtr(c, &m)
+	renderSessionHover(c, *m, root, m.sessionHover.dragging)
+	sessionRenameDialogPtr(c, m)
+	sessionArchiveConfirmDialog(c, *m)
+	sessionDeleteConfirmDialog(c, *m)
+	batchDialogPtr(c, m)
 }
 
 // sessionRowActionsWidth returns the exact width of the trailing action cluster
@@ -598,6 +616,10 @@ func sessionRowActionsWidthPtr(m *Model, it session.Item) float32 {
 }
 
 func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, border ui.Color) {
+	rowSessionPtr(c, it, depth, &m, fg, muted, border)
+}
+
+func rowSessionPtr(c *ui.Context, it session.Item, depth int, m *Model, fg, muted, border ui.Color) {
 	label := it.Title
 	if it.Blank {
 		label = i18n.T(i18n.KeySidebarNewSessionFallback)
@@ -606,13 +628,13 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 		label = workspaceText("未命名会话", "Untitled session")
 	}
 	label = sessionRowLabel(label)
-	if batchSessionRow(c, m, it, depth, label, fg, muted) {
+	if batchSessionRow(c, *m, it, depth, label, fg, muted) {
 		return
 	}
 	t := tok(c)
-	selected := it.SessionID == displayedSessionID(m)
+	selected := it.SessionID == displayedSessionID(*m)
 	renaming := m.RenameSessionID == it.SessionID && m.RenameDraft != nil
-	status := sessionStatus(m, it)
+	status := sessionStatus(*m, it)
 	hint := label
 	if it.Cwd != "" {
 		hint += "\n" + it.Cwd
@@ -620,7 +642,7 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 	if text := statusLabel(status); text != "" {
 		hint += "\n" + text
 	}
-	tasks := activeSchedulesForSession(m, it.SessionID)
+	tasks := activeSchedulesForSession(*m, it.SessionID)
 	row := coss.Button(c, "", coss.ButtonOptions{
 		Variant: coss.ButtonGhost,
 		Size:    coss.ButtonSM,
@@ -629,7 +651,7 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 		Content: func() {},
 	}).Description(hint).FillWidth().Height(32).Radius(design.RadiusMD).
 		BorderWidth(0).Padding(0, design.Sp(2), 0, design.Sp(2)+float32(depth)*design.Sp(3)).Clip().AlignItems(ui.Center)
-	revealSessionSearchRow(row, m, it.SessionID)
+	revealSessionSearchRow(row, *m, it.SessionID)
 	showActions := row.Hovered() || row.FocusWithin() || row.MenuOpen()
 	if selected {
 		row.Background(sbSelectedBg(t))
@@ -638,7 +660,7 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 	} else {
 		row.Background(ui.Transparent)
 	}
-	menu := sessionRowMenuPtr(&m, it)
+	menu := sessionRowMenuPtr(m, it)
 	if !it.Blank && !renaming {
 		row.ContextMenu(menu)
 	}
@@ -650,7 +672,7 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 	}
 	reserveRight := float32(0)
 	if showActions && !it.Blank {
-		reserveRight = max(float32(0), sessionRowActionsWidthPtr(&m, it)+4-*trailingW)
+		reserveRight = max(float32(0), sessionRowActionsWidthPtr(m, it)+4-*trailingW)
 	}
 	row.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Height(32).AlignItems(ui.Center).Gap(0).Children(func() {
@@ -671,7 +693,7 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 				// Pressed makes its receiver a click owner. Only query the title
 				// when its rename/select handlers actually own title input.
 				hoverPressed = hoverPressed || title.Pressed()
-				sessionDragSource(title, m, it)
+				sessionDragSource(title, *m, it)
 				if title.DoubleClicked() {
 					m.OnBeginRename(it.SessionID, it.Title)
 				} else if title.Clicked() && m.OnSelect != nil {
@@ -711,13 +733,13 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 						BorderWidth(0).TextColor(muted).Center().Menu(menu)
 					more.Children(func() { ui.Icon(c, menuEllipsisArtwork).Size(design.Sp(3.5), design.Sp(3.5)).TextColor(muted) })
 					sessionRowAction(c, "archive-"+it.SessionID, menuArchiveArtwork, i18n.T(i18n.KeySidebarArchive),
-						i18n.T(i18n.KeySidebarArchive), muted, !showActions, archiveActionPtr(&m, it))
+						i18n.T(i18n.KeySidebarArchive), muted, !showActions, archiveActionPtr(m, it))
 					pinArt := menuPinArtwork
 					if it.Pinned {
 						pinArt = sessionPinArtwork
 					}
 					sessionRowAction(c, "pin-"+it.SessionID, pinArt, sessionPinLabel(it.Pinned),
-						sessionPinTip(it.Pinned), muted, !showActions, pinActionPtr(&m, it))
+						sessionPinTip(it.Pinned), muted, !showActions, pinActionPtr(m, it))
 				})
 			}
 		})
@@ -725,10 +747,10 @@ func rowSession(c *ui.Context, it session.Item, depth int, m Model, fg, muted, b
 	if m.sessionHover != nil {
 		m.sessionHover.dragging = m.sessionHover.dragging || row.Dragging()
 	}
-	sessionHoverCard(c, m, row, it, label, status, hoverPressed)
+	sessionHoverCard(c, *m, row, it, label, status, hoverPressed)
 	if !renaming {
-		sessionDragSource(row, m, it)
-		sessionRowDropTarget(row, m, it, fg)
+		sessionDragSource(row, *m, it)
+		sessionRowDropTarget(row, *m, it, fg)
 		if row.Clicked() && m.OnSelect != nil {
 			m.OnSelect(it.SessionID)
 		}

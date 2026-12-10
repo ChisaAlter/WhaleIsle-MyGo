@@ -214,7 +214,8 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 		s.mu.Unlock()
 		sessions.UpdateSessionSearch(context.Background(), *m.SessionSearch)
 	}()
-	frame.NavigationShell(c, s.navigationFileDropModel(*m), content)
+	s.applyNavigationFileDrop(m)
+	frame.NavigationShellPtr(c, m, content)
 }
 
 // A Project reference selected from the persistent rail is delivered to the

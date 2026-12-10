@@ -27,21 +27,29 @@ func frameCanvasFill(t *design.Tokens) ui.Color {
 // occupy the same center slot; fullscreen settings/guest pages bypass this API.
 // Stores, draft pointers and split preferences remain owned by the caller.
 func NavigationShell(c *ui.Context, m Model, content func()) {
-	if m.Store == nil || m.Sizes == nil {
-		content()
+	NavigationShellPtr(c, &m, content)
+}
+
+// NavigationShellPtr paints the persistent workspace rail using a caller-owned
+// Model pointer.
+func NavigationShellPtr(c *ui.Context, m *Model, content func()) {
+	if m == nil || m.Store == nil || m.Sizes == nil {
+		if content != nil {
+			content()
+		}
 		return
 	}
 	viewport, height := viewportDIP(c)
 	m.ViewportW, m.ViewportH = viewport, height
 	m.Sizes.observeSidebarGeometry(c, viewport, height)
-	m.Sizes.ObserveSidebarSessionSelection(renderSnapshot(m))
+	m.Sizes.ObserveSidebarSessionSelection(renderSnapshot(*m))
 	m.Sizes.resolveColumnsWithReserve(viewport, m.RightOverlayReserve, m.RightPaneOpen)
-	registerPageCommandsPtr(c, &m)
+	registerPageCommandsPtr(c, m)
 	// The production frame lives inside this shell with ExternalNavigation.
 	// A phone rightbar covers the viewport rather than the rail's clipped main
 	// column. Global workspace pages keep their own navigation and caption.
 	canvas := frameCanvasFill(tk(c))
-	splitBackdrop := frameSplitBackdropColumns(m)
+	splitBackdrop := frameSplitBackdropColumns(*m)
 	shellBg := canvas
 	if splitBackdrop {
 		// Under a live wallpaper/gradient, never paint the canvas fill on the
@@ -49,13 +57,13 @@ func NavigationShell(c *ui.Context, m Model, content func()) {
 		// own single translucent layer so surfaces never double-stack white fog.
 		shellBg = ui.Transparent
 	}
-	if !m.WorkspacePage && workspaceAutoFullscreen(m) {
+	if !m.WorkspacePage && workspaceAutoFullscreen(*m) {
 		ui.Column(c).Key("workspace-navigation-shell").Grow(1).MinWidth(0).MinHeight(0).Background(shellBg).Children(func() {
 			content()
 		})
 		return
 	}
-	mp := &m
+	mp := m
 	ui.Column(c).Key("workspace-navigation-shell").Grow(1).MinHeight(0).Background(shellBg).Children(func() {
 		sidebarColumns(c, mp.Sizes, func() { navigationFileDropRail(c, *mp, func() { navigationViewPtr(c, mp, renderSnapshot(*mp)) }) }, func() {
 			if !mp.WorkspacePage {

@@ -5564,7 +5564,8 @@ func mainView(c *ui.Context) {
 					// is not ready: the strip, the sidebar's empty list and the
 					// composer cannot disagree about why there are no sessions.
 					hostReport := hoststate.Of(st)
-					frameModel := frame.Model{
+					frameModel := ui.Local(c.Root(), "main-frame-model", func() frame.Model { return frame.Model{} })
+					*frameModel = frame.Model{
 						ModalOverlayActive:    modalOverlayActive,
 						Media:                 mediaOwner,
 						HostNote:              hostReport.Note,
@@ -6320,22 +6321,22 @@ func mainView(c *ui.Context) {
 						}
 						return nil
 					}
-					state.bindShellParity(c, &frameModel, win)
-					state.bindWorkspaceTrailing(win, &frameModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
+					state.bindShellParity(c, frameModel, win)
+					state.bindWorkspaceTrailing(win, frameModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
 					frameModel.WorkspaceOpenInApp = openInApp
 					frameModel.OnOpenWorkspaceLocal = func() { openInApp.OpenCurrent(sessions) }
-					state.bindProjectModel(win, &frameModel)
+					state.bindProjectModel(win, frameModel)
 					state.bindProjectNativeConsumers(win, &frameModel.Projects)
-					frameModel.OnOpenTerminalTarget = state.terminalTargetHandler(win, frameModel, func(tab string) {
+					frameModel.OnOpenTerminalTarget = state.terminalTargetHandler(win, *frameModel, func(tab string) {
 						state.mu.Lock()
 						state.filesPaneOpen, state.rightPaneTab = true, tab
 						state.mu.Unlock()
 						filesPaneOpen, rightPaneTab = true, tab
 					})
-					state.consumeNavigationFile(frameModel)
-					state.gateAssistantNavigation(&frameModel)
+					state.consumeNavigationFile(*frameModel)
+					state.gateAssistantNavigation(frameModel)
 					nextPromptRendered = true
-					frame.View(c, frameModel)
+					frame.ViewPtr(c, frameModel)
 					state.workspaceNavigationView(c, win, sessions, themeID, systemDark, func() { state.openNoDirectory(win, sessions, activeDraft, snap.SelectedID) })
 					state.directoryPickerView(c, win, sessions, themeID, systemDark, func(mode, path string) {
 						if mode == "mention" {
@@ -6423,14 +6424,14 @@ func mainView(c *ui.Context) {
 			}
 
 		}
-		var navigationModel frame.Model
 		var navigationPtr *frame.Model
 		if sharedNavigation {
+			navigationModel := ui.Local(c.Root(), "main-navigation-model", func() frame.Model { return frame.Model{} })
 			navAccountUsage := usagestore.ViewState{}
 			if state.usage != nil {
 				navAccountUsage = state.usage.Snapshot().Value
 			}
-			navigationModel = frame.Model{
+			*navigationModel = frame.Model{
 				Store: sessions, Sizes: &layout, ThemeID: themeID, SystemDark: systemDark,
 				FrameView:     sessionViews.view(sessions),
 				SessionSearch: &sessionSearch, RenameSessionID: &renameSessionID, RenameDraft: &renameDraft,
@@ -6446,13 +6447,13 @@ func mainView(c *ui.Context) {
 				Account:      state.sidebarAccount(navAccountUsage, win),
 			}
 			if navigationModel.WorkspacePage {
-				state.bindGlobalWorkspace(win, &navigationModel, workspaceRoot, systemDark)
+				state.bindGlobalWorkspace(win, navigationModel, workspaceRoot, systemDark)
 				if setStore != nil {
 					navigationModel.TitlebarPreferences = settingsstore.TitlebarPreferencesFrom(currentSettingsView())
 				}
-				state.bindWorkspaceTrailing(win, &navigationModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
+				state.bindWorkspaceTrailing(win, navigationModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
 			}
-			navigationPtr = &navigationModel
+			navigationPtr = navigationModel
 		}
 		state.withMainNavigation(c, sharedNavigation, navigationPtr, func() {
 			if settingsOpen && setStore != nil && settingsEmbeddedSectionFrame != "" {
@@ -6461,7 +6462,7 @@ func mainView(c *ui.Context) {
 			}
 			paintMainContent("")
 		})
-		if sharedNavigation && navigationModel.WorkspacePage {
+		if sharedNavigation && navigationPtr != nil && navigationPtr.WorkspacePage {
 			state.commitGitWorkbenchByRev(wbStart.revs.gitWorkbench, gitWorkbench)
 		}
 		paintSettingsOverlay()
