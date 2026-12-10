@@ -282,14 +282,21 @@ func TestWorkspaceAutoFullscreenNavigationShellKeepsGlobalPageNavigation(t *test
 						t.Fatal("global landscape navigation rail was bypassed")
 					}
 				} else {
-					// macOS collapses the navigation rail to 0 DIPs; verify the global
+					// macOS collapses the navigation rail to 0 DIPs, while sidebarColumns
+					// still mounts collapsedRail (whose toggle carries KeySidebarExpand)
+					// inside the 0-width clipped sidebar-column. Verify the global
 					// landscape shell remained active rather than entering phone drawer
-					// or bypassing NavigationShell.
+					// or bypassing NavigationShell, and that toggling expands a grid track.
 					if sizes.drawerMode() || body.Y != workspaceCaptionHeight {
 						t.Fatalf("global landscape shell bypassed on darwin: drawer=%v body=%+v", sizes.drawerMode(), body)
 					}
-					if _, ok := tt.Find(i18n.T(i18n.KeySidebarExpand)); ok {
-						t.Fatal("global landscape shell unexpectedly showed phone drawer opener")
+					if _, ok := tt.Find(i18n.T(i18n.KeySidebarExpand)); !ok {
+						t.Fatal("global landscape navigation rail toggle disappeared")
+					}
+					sizes.ToggleSidebar()
+					tt.Frame()
+					if _, ok := tt.Find("Sidebar divider"); !ok || body.X <= 0 {
+						t.Fatalf("global landscape navigation rail did not expand on darwin: body=%+v", body)
 					}
 				}
 			} else if _, ok := tt.Find(i18n.T(i18n.KeySidebarExpand)); !ok {
