@@ -83,44 +83,135 @@ func scan(path string) (counts, error) {
 	return n, nil
 }
 
-// walk counts every non-test Go file of internal/ui outside the design
-// system.
+const mygoUIImportPath = "github.com/egoist/mygo/ui"
+
+type guardFile struct {
+	path string
+	rel  string
+}
+
+// fileImportsPackage reports whether the Go source file at path imports pkgPath.
+func fileImportsPackage(path, pkgPath string) (bool, error) {
+	fs := token.NewFileSet()
+	f, err := parser.ParseFile(fs, path, nil, parser.ImportsOnly)
+	if err != nil {
+		return false, err
+	}
+	for _, spec := range f.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err == nil && p == pkgPath {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// collectGuardFiles returns all non-test Go files in internal/ui (including
+// internal/ui/coss, excluding internal/ui/design, internal/ui/designguard, and
+// testdata) plus non-test Go files in cmd/whaleisle that import
+// github.com/egoist/mygo/ui, keyed by repo-relative slash paths.
+func collectGuardFiles(t *testing.T) []guardFile {
+	t.Helper()
+	repoRoot := filepath.Join("..", "..", "..")
+	roots := []struct {
+		dir            string
+		requireMyGoUI  bool
+		skipSubdirRels map[string]bool
+	}{
+		{
+			dir: filepath.Join(repoRoot, "internal", "ui"),
+			skipSubdirRels: map[string]bool{
+				"internal/ui/design":      true,
+				"internal/ui/designguard": true,
+			},
+		},
+		{
+			dir:           filepath.Join(repoRoot, "cmd", "whaleisle"),
+			requireMyGoUI: true,
+		},
+	}
+
+	var files []guardFile
+	for _, r := range roots {
+		err := filepath.WalkDir(r.dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(repoRoot, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if d.IsDir() {
+				if r.skipSubdirRels[rel] || d.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+				return nil
+			}
+			if r.requireMyGoUI {
+				ok, err := fileImportsPackage(path, mygoUIImportPath)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return nil
+				}
+			}
+			files = append(files, guardFile{path: path, rel: rel})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
+	return files
+}
+
+// walk counts every scanned Go file in internal/ui (outside design/designguard)
+// and UI-importing cmd/whaleisle files.
 func walk(t *testing.T) map[string]counts {
 	t.Helper()
-	root := filepath.Join("..")
 	out := map[string]counts{}
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	for _, gf := range collectGuardFiles(t) {
+		n, err := scan(gf.path)
 		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			switch rel {
-			case "design", "coss", "designguard":
-				return filepath.SkipDir
-			}
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		n, err := scan(path)
-		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		if n != (counts{}) {
-			out[rel] = n
+			out[gf.rel] = n
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	return out
+}
+
+func compareRatchet(got, base map[string]counts) (grew, shrank []string) {
+	files := make([]string, 0, len(got))
+	for f := range got {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		g, b := got[f], base[f]
+		if g.Colors > b.Colors || g.Metrics > b.Metrics {
+			grew = append(grew, f+": colors "+strconv.Itoa(b.Colors)+"→"+strconv.Itoa(g.Colors)+", metrics "+strconv.Itoa(b.Metrics)+"→"+strconv.Itoa(g.Metrics))
+		}
+	}
+	baseFiles := make([]string, 0, len(base))
+	for f := range base {
+		baseFiles = append(baseFiles, f)
+	}
+	sort.Strings(baseFiles)
+	for _, f := range baseFiles {
+		b := base[f]
+		if g := got[f]; g.Colors < b.Colors || g.Metrics < b.Metrics {
+			shrank = append(shrank, f+": colors "+strconv.Itoa(b.Colors)+"→"+strconv.Itoa(g.Colors)+", metrics "+strconv.Itoa(b.Metrics)+"→"+strconv.Itoa(g.Metrics))
+		}
+	}
+	return grew, shrank
 }
 
 const baselinePath = "testdata/baseline.json"
@@ -142,29 +233,70 @@ func TestDesignLiteralsOnlyShrink(t *testing.T) {
 	if err := json.Unmarshal(data, &base); err != nil {
 		t.Fatal(err)
 	}
-	var files []string
-	for f := range got {
-		files = append(files, f)
-	}
-	sort.Strings(files)
-	var grew []string
-	shrank := 0
-	for _, f := range files {
-		g, b := got[f], base[f]
-		if g.Colors > b.Colors || g.Metrics > b.Metrics {
-			grew = append(grew, f+": colors "+strconv.Itoa(b.Colors)+"→"+strconv.Itoa(g.Colors)+", metrics "+strconv.Itoa(b.Metrics)+"→"+strconv.Itoa(g.Metrics))
-		}
-	}
-	for f, b := range base {
-		if g := got[f]; g.Colors < b.Colors || g.Metrics < b.Metrics {
-			shrank++
-		}
-	}
+	grew, shrank := compareRatchet(got, base)
 	if len(grew) > 0 {
-		t.Fatalf("new hard-coded colors or radius/spacing literals in internal/ui; use internal/ui/design tokens or internal/ui/coss components:\n  %s", strings.Join(grew, "\n  "))
+		t.Fatalf("new hard-coded colors or radius/spacing literals; use internal/ui/design tokens or internal/ui/coss components:\n  %s", strings.Join(grew, "\n  "))
 	}
-	if shrank > 0 {
-		t.Logf("%d files have fewer literals than the baseline; lock the gain with DESIGNGUARD_UPDATE=1", shrank)
+	if len(shrank) > 0 {
+		t.Fatalf("%d files have fewer literals than the baseline; lock the gain with DESIGNGUARD_UPDATE=1 go test ./internal/ui/designguard:\n  %s", len(shrank), strings.Join(shrank, "\n  "))
+	}
+}
+
+func TestCompareRatchetFailsOnShrinkAndGrowth(t *testing.T) {
+	base := map[string]counts{
+		"internal/ui/a.go":   {Colors: 3, Metrics: 2},
+		"cmd/whaleisle/b.go": {Colors: 1, Metrics: 0},
+	}
+
+	// Exact match passes.
+	grew, shrank := compareRatchet(map[string]counts{
+		"internal/ui/a.go":   {Colors: 3, Metrics: 2},
+		"cmd/whaleisle/b.go": {Colors: 1, Metrics: 0},
+	}, base)
+	if len(grew) != 0 || len(shrank) != 0 {
+		t.Fatalf("exact match: got grew=%v shrank=%v, want empty", grew, shrank)
+	}
+
+	// Reduction (both partial and reduced to zero/absent) is flagged as shrank.
+	grew, shrank = compareRatchet(map[string]counts{
+		"internal/ui/a.go": {Colors: 2, Metrics: 2},
+	}, base)
+	if len(grew) != 0 {
+		t.Fatalf("shrink case: unexpected grew=%v", grew)
+	}
+	if len(shrank) != 2 {
+		t.Fatalf("shrink case: got %d shrank entries (%v), want 2", len(shrank), shrank)
+	}
+
+	// Growth in existing or new file is flagged as grew.
+	grew, shrank = compareRatchet(map[string]counts{
+		"internal/ui/a.go":   {Colors: 3, Metrics: 3},
+		"cmd/whaleisle/b.go": {Colors: 1, Metrics: 0},
+		"cmd/whaleisle/c.go": {Colors: 1, Metrics: 0},
+	}, base)
+	if len(grew) != 2 || len(shrank) != 0 {
+		t.Fatalf("growth case: got grew=%v shrank=%v, want 2 grew and 0 shrank", grew, shrank)
+	}
+}
+
+func TestFileImportsPackage(t *testing.T) {
+	dir := t.TempDir()
+	uiFile := filepath.Join(dir, "ui_view.go")
+	if err := os.WriteFile(uiFile, []byte("package p\nimport \"github.com/egoist/mygo/ui\"\nvar _ = ui.Box\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nonUIFile := filepath.Join(dir, "main_wiring.go")
+	if err := os.WriteFile(nonUIFile, []byte("package p\nimport \"os\"\nvar _ = os.Args\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := fileImportsPackage(uiFile, mygoUIImportPath)
+	if err != nil || !ok {
+		t.Fatalf("uiFile: got ok=%v err=%v, want true, nil", ok, err)
+	}
+	ok, err = fileImportsPackage(nonUIFile, mygoUIImportPath)
+	if err != nil || ok {
+		t.Fatalf("nonUIFile: got ok=%v err=%v, want false, nil", ok, err)
 	}
 }
 
