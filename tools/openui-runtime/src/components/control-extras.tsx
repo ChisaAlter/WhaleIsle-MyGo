@@ -3,18 +3,12 @@ import React, { useEffect, useId, useRef, useState, type CSSProperties } from "r
 import { action, defineComponent, isReactiveAssign, reactive, useIsStreaming, useStateField, type ActionPlan, type DefinedComponent } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { useControlAction } from "./controls";
+import { ouiTokens, pressableBackgrounds } from "./tokens";
 
 const radii: Record<string, number> = { sm: 4, md: 8, lg: 12, xl: 20, full: 9999 };
-const backgrounds: Record<string, string> = {
-  ink: "var(--oui-ink, #172337)", muted: "var(--oui-muted, #526379)",
-  faint: "var(--oui-faint, #7b899b)", surface: "var(--oui-surface, #f3f6fa)",
-  info: "#eaf2ff", success: "#e8f6ed", warning: "#fff4df", danger: "#ffedf0",
-  purple: "#f2ebff", pink: "#ffedf6", chart1: "#386cc9", chart2: "#188773",
-  chart3: "#ad7226", chart4: "#8451bc", chart5: "#c15371", chart6: "#2484a6",
-};
 const buttonStyle: CSSProperties = {
-  border: "1px solid var(--oui-border, #9ca3af)", borderRadius: 7,
-  padding: "6px 12px", background: "var(--oui-surface, #f3f6fa)",
+  border: `1px solid ${ouiTokens.border}`, borderRadius: 7,
+  padding: "6px 12px", background: ouiTokens.surface,
   color: "inherit", font: "inherit", fontSize: "0.9em", cursor: "pointer",
 };
 
@@ -37,12 +31,12 @@ const Pressable = defineComponent({
     const missingLabel = props.action == null && !label;
     const disabled = behavior.disabled || missingLabel;
     const radius = typeof props.radius === "number" ? Math.max(0, props.radius) : radii[props.radius ?? "md"];
-    const background = props.background && Object.hasOwn(backgrounds, props.background) ? backgrounds[props.background] : props.background;
+    const background = props.background && Object.hasOwn(pressableBackgrounds, props.background) ? pressableBackgrounds[props.background] : props.background;
     const invalidColor = !!background && typeof CSS !== "undefined" && !CSS.supports("color", background);
     const notice = behavior.notice ?? (missingLabel ? "Clickable content without readable text needs an explicit action." : invalidColor ? `Unsupported background color: ${props.background}` : undefined);
     return <div style={{ display: "grid", gap: 5, minWidth: 0 }}>
       <div ref={content} role="button" tabIndex={disabled ? -1 : 0} aria-disabled={disabled} aria-pressed={props.selected}
-        style={{ minWidth: 0, border: props.selected ? "2px solid #2563eb" : "2px solid transparent", borderRadius: radius,
+        style={{ minWidth: 0, border: props.selected ? `2px solid ${ouiTokens.primary}` : "2px solid transparent", borderRadius: radius,
           padding: Math.max(0, props.padding ?? 3) * 4, backgroundColor: invalidColor ? undefined : background,
           cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1 }}
         onClick={event => {

@@ -9,32 +9,21 @@ import { z } from 'zod/v4';
 import { HighlightedCodeBlock, MarkdownCodeBlock } from './highlight';
 import { HostLink } from './native-action-ui';
 import { PublicImage } from './images';
+import { badgeTints, ouiTokens, safeColor as resolveSafeColor } from './tokens';
 
-const ink = 'var(--oui-ink, #172337)';
-const muted = 'var(--oui-muted, #526379)';
-const surface = 'var(--oui-surface, #f3f6fa)';
-const border = 'var(--oui-border, #d9e0e8)';
+const ink = ouiTokens.ink;
+const muted = ouiTokens.muted;
+const surface = ouiTokens.surface;
+const border = ouiTokens.border;
 const mono = 'ui-monospace, SFMono-Regular, Consolas, monospace';
 
 function safeColor(value: unknown, fallback = ink): string {
-  if (typeof value !== 'string') return fallback;
-  const colors: Record<string, string> = {
-    ink, muted, faint: 'var(--oui-faint, #7b899b)', surface,
-    info: '#245fba', success: '#18734d', warning: '#936015', danger: '#b43245',
-    purple: '#7945b7', pink: '#b5357a', chart1: '#386cc9', chart2: '#188773',
-    chart3: '#ad7226', chart4: '#8451bc', chart5: '#c15371', chart6: '#2484a6',
-  };
-  const text = value.trim();
-  if (Object.hasOwn(colors, text)) return colors[text];
-  if (/^#[\da-f]{3,4}$|^#[\da-f]{6}$|^#[\da-f]{8}$/i.test(text)) return text;
-  if (/^[a-z]+$/i.test(text)) return text;
-  if (/^(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\([\d\s.,%/+\-]+\)$/i.test(text)) return text;
-  return fallback;
+  return resolveSafeColor(value, { fallback });
 }
 
 function BlockedLink({ children }: { children: ReactNode }) {
   return (
-    <span role="link" aria-disabled="true" title="Only absolute HTTP(S) links without credentials or control characters are supported." style={{ color: '#245fba', textDecoration: 'underline', textDecorationStyle: 'dotted' }}>
+    <span role="link" aria-disabled="true" title="Only absolute HTTP(S) links without credentials or control characters are supported." style={{ color: ouiTokens.link, textDecoration: 'underline', textDecorationStyle: 'dotted' }}>
       {children}<small style={{ textDecoration: 'none', marginInlineStart: 4, color: muted }}>(link disabled)</small>
     </span>
   );
@@ -158,8 +147,7 @@ const Badge = defineComponent({
   name: 'Badge', props: z.object({ text: z.string(), color: z.enum(['neutral', 'info', 'success', 'warning', 'danger', 'purple', 'pink']).optional(), icon: z.string().optional() }),
   description: 'A small colored tag with an optional local Lucide icon.',
   component: ({ props }) => {
-    const tints = { neutral: surface, info: '#eaf2ff', success: '#e8f6ed', warning: '#fff4df', danger: '#ffedf0', purple: '#f2ebff', pink: '#ffedf6' };
-    return <span className="oui-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', borderRadius: 999, padding: '3px 9px', fontSize: 12, fontWeight: 600, lineHeight: 1.3, color: safeColor(props.color === 'neutral' ? 'muted' : props.color, muted), backgroundColor: tints[props.color || 'neutral'], verticalAlign: 'middle', overflowWrap: 'anywhere' }}>{props.icon ? <NamedIcon name={props.icon} size={13} /> : null}{props.text}</span>;
+    return <span className="oui-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', borderRadius: 999, padding: '3px 9px', fontSize: 12, fontWeight: 600, lineHeight: 1.3, color: safeColor(props.color === 'neutral' ? 'muted' : props.color, muted), backgroundColor: badgeTints[props.color || 'neutral'], verticalAlign: 'middle', overflowWrap: 'anywhere' }}>{props.icon ? <NamedIcon name={props.icon} size={13} /> : null}{props.text}</span>;
   },
 });
 
@@ -206,7 +194,7 @@ function SafeMath({ tex, inline }: { tex: string; inline?: boolean }) {
     }
     return () => { host.current?.replaceChildren(); };
   }, [tex, inline]);
-  return <span className="oui-math" style={{ display: inline ? 'inline-block' : 'block', maxWidth: '100%', overflowX: inline ? undefined : 'auto', verticalAlign: 'middle', paddingBlock: inline ? 0 : 8 }}><span ref={host} />{error ? <span role="note" style={{ color: '#b43245', fontSize: 13 }}>{error} <code style={{ fontFamily: mono }}>{tex.slice(0, 2000)}</code></span> : null}</span>;
+  return <span className="oui-math" style={{ display: inline ? 'inline-block' : 'block', maxWidth: '100%', overflowX: inline ? undefined : 'auto', verticalAlign: 'middle', paddingBlock: inline ? 0 : 8 }}><span ref={host} />{error ? <span role="note" style={{ color: ouiTokens.danger, fontSize: 13 }}>{error} <code style={{ fontFamily: mono }}>{tex.slice(0, 2000)}</code></span> : null}</span>;
 }
 
 const MathComponent = defineComponent({

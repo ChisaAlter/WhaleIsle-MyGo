@@ -17,6 +17,7 @@ import {
 } from "@openuidev/react-lang";
 import { HostActionsContext, ProgramRevisionContext } from "../capabilities";
 import { getActionProgramRevision, prepareNativeActions, performNativeAction, type GestureEvent, type NativeAction } from "../native-actions";
+import { ouiTokens } from "./tokens";
 
 const fieldStyle: CSSProperties = {
   boxSizing: "border-box",
@@ -253,7 +254,8 @@ export function useControlAction(label: string, candidate: ControlAction) {
 }
 
 function buttonStyle(variant = "solid", color = "primary", size = "md", block = false): CSSProperties {
-  const accent = color === "danger" ? "#b91c1c" : color === "success" ? "#166534" : "#1d4ed8";
+  const accent = color === "danger" ? ouiTokens.danger : color === "success" ? ouiTokens.success : ouiTokens.primary;
+  const solidBg = color === "danger" ? ouiTokens.solidDanger : color === "success" ? ouiTokens.solidSuccess : ouiTokens.solidPrimary;
   return {
     display: "inline-flex",
     alignItems: "center",
@@ -264,8 +266,8 @@ function buttonStyle(variant = "solid", color = "primary", size = "md", block = 
     border: variant === "outline" ? `1px solid ${accent}` : "1px solid transparent",
     borderRadius: 8,
     padding: size === "sm" ? "6px 10px" : size === "lg" ? "12px 18px" : "9px 14px",
-    background: variant === "solid" ? accent : variant === "soft" ? `color-mix(in srgb, ${accent} 12%, transparent)` : "transparent",
-    color: variant === "solid" ? "#fff" : accent,
+    background: variant === "solid" ? solidBg : variant === "soft" ? `color-mix(in srgb, ${accent} 12%, transparent)` : "transparent",
+    color: variant === "solid" ? ouiTokens.solidInk : accent,
     font: "inherit",
     fontSize: size === "sm" ? "0.85em" : size === "lg" ? "1.05em" : "0.95em",
     fontWeight: 600,
@@ -500,7 +502,7 @@ const RadioGroup = defineComponent({
         {(props.options ?? []).map((option, index) => {
           const choice = typeof option === "string" ? { value: option, label: option, description: undefined } : option;
           const selected = field.value === choice.value;
-          return <label key={`${choice.value}:${index}`} style={{ display: "flex", gap: 8, alignItems: "baseline", padding: props.variant === "cards" ? 12 : props.variant === "pills" ? "6px 10px" : 0, borderRadius: props.variant === "pills" ? 999 : 8, border: props.variant === "cards" || props.variant === "pills" ? `1px solid ${selected ? "#1d4ed8" : "color-mix(in srgb, currentColor 25%, transparent)"}` : undefined }}>
+          return <label key={`${choice.value}:${index}`} style={{ display: "flex", gap: 8, alignItems: "baseline", padding: props.variant === "cards" ? 12 : props.variant === "pills" ? "6px 10px" : 0, borderRadius: props.variant === "pills" ? 999 : 8, border: props.variant === "cards" || props.variant === "pills" ? `1px solid ${selected ? ouiTokens.primary : "color-mix(in srgb, currentColor 25%, transparent)"}` : undefined }}>
             <input type="radio" name={id} value={choice.value} checked={selected} onChange={() => field.setValue(choice.value)} />
             <span><span>{choice.label}</span>{choice.description && <span style={{ display: "block", opacity: 0.75, fontSize: "0.85em", marginTop: 4 }}>{choice.description}</span>}</span>
           </label>;

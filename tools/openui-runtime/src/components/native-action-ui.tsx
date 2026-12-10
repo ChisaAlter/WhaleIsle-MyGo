@@ -3,10 +3,11 @@ import React, { useContext, useId, useLayoutEffect, useRef, useState, type CSSPr
 import { useIsStreaming } from '@openuidev/react-lang';
 import { HostActionsContext } from '../capabilities';
 import { prepareNativeActions, performNativeAction, type GestureEvent, type NativeAction } from '../native-actions';
+import { ouiTokens } from './tokens';
 
 type ActionState = { phase: 'idle' | 'pending' | 'success' | 'error'; message: string };
 const idleState: ActionState = { phase: 'idle', message: '' };
-const muted = 'var(--oui-muted, #526379)';
+const muted = ouiTokens.muted;
 
 function HostActionControl({ action, label }: { action: NativeAction; label: ReactNode }) {
   const supported = useContext(HostActionsContext);
@@ -64,8 +65,8 @@ function HostActionControl({ action, label }: { action: NativeAction; label: Rea
     : streaming ? 'Available when the response finishes.' : '';
   const message = state.message || unavailable;
   const buttonStyle: CSSProperties = isCopy
-    ? { border: '1px solid var(--oui-border, #d9e0e8)', borderRadius: 5, padding: '3px 8px', background: 'transparent', color: 'var(--oui-ink, #172337)', font: 'inherit' }
-    : { border: 0, padding: 0, background: 'transparent', color: '#245fba', textDecoration: 'underline', font: 'inherit', textAlign: 'inherit', overflowWrap: 'anywhere' };
+    ? { border: `1px solid ${ouiTokens.border}`, borderRadius: 5, padding: '3px 8px', background: 'transparent', color: ouiTokens.ink, font: 'inherit' }
+    : { border: 0, padding: 0, background: 'transparent', color: ouiTokens.link, textDecoration: 'underline', font: 'inherit', textAlign: 'inherit', overflowWrap: 'anywhere' };
   return <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6, maxWidth: '100%' }}>
     <button
       type="button"
@@ -79,7 +80,7 @@ function HostActionControl({ action, label }: { action: NativeAction; label: Rea
       onClick={invoke}
       style={{ ...buttonStyle, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1 }}
     >{label}{!isCopy && <span style={{ position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap', border: 0 }}> (opens in external browser)</span>}</button>
-    <span id={statusId} role={state.phase === 'error' ? 'alert' : 'status'} aria-live={state.phase === 'error' ? 'assertive' : 'polite'} aria-atomic="true" style={{ color: state.phase === 'error' ? 'var(--oui-danger, #b43245)' : muted, fontSize: 12, overflowWrap: 'anywhere' }}>{message}</span>
+    <span id={statusId} role={state.phase === 'error' ? 'alert' : 'status'} aria-live={state.phase === 'error' ? 'assertive' : 'polite'} aria-atomic="true" style={{ color: state.phase === 'error' ? ouiTokens.danger : muted, fontSize: 12, overflowWrap: 'anywhere' }}>{message}</span>
   </span>;
 }
 

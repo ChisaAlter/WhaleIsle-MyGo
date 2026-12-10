@@ -158,7 +158,7 @@ jobs:
             ./tools/rich-history-check
       - name: Test build storage and mobile runtime contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/build-storage.test.mjs scripts/mobile-runtime.test.mjs
+        run: node --test scripts/build-storage.test.mjs scripts/mobile-runtime.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs
       - name: Test MyGo UI scroll invariants
         if: ${{ !cancelled() }}
         working-directory: third_party/mygo
