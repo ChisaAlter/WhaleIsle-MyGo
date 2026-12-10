@@ -391,9 +391,11 @@ type Model struct {
 	OnOpenTerminalTarget  func(string) error
 	CanAddSelectionToChat bool
 
-	ConnectionBanner string
-	HostStatus       func(*ui.Context)
-	ConnectionReady  bool
+	ConnectionBanner  string
+	CheckpointBanner  string
+	OnRetryCheckpoint func()
+	HostStatus        func(*ui.Context)
+	ConnectionReady   bool
 	// HostNote and HostPlaceholder are the sidebar's empty-session line and the
 	// composer's placeholder while the local service is not ready
 	// (internal/hoststate). Empty keeps each surface's own default.

@@ -618,3 +618,238 @@ func TestResumeCheckpointThrottleTimerDoesNotInvalidateUIWhenUnchanged(t *testin
 		t.Fatalf("capture error triggered %d UI invalidations, want 1", invalidations)
 	}
 }
+
+func TestResumeCheckpointBusyRetriesWithBackoffAndPersistsLatest(t *testing.T) {
+	s, q, tab, dir := checkpointFixture(t)
+	clock := &checkpointTestClock{time: time.Unix(2000, 0)}
+	q.now, q.after = clock.now, clock.after
+
+	lockPath := filepath.Join(dir, recovery.FileName+".lock")
+	lockBody, err := json.Marshal(struct {
+		PID       int    `json:"pid"`
+		CreatedAt string `json:"createdAt"`
+	}{PID: os.Getpid(), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, append(lockBody, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(lockPath) })
+
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	clock.advance(resumeCheckpointDelay)
+
+	q.mu.Lock()
+	err1, class1, attempts1, timer1 := q.err, q.errClass, q.retryAttempts, q.writeTimer
+	q.mu.Unlock()
+	if !errors.Is(err1, recovery.ErrBusy) || class1 != resumeCheckpointErrRetryableWrite || attempts1 != 1 || timer1 == nil {
+		t.Fatalf("after initial ErrBusy: err=%v class=%d attempts=%d timer=%v", err1, class1, attempts1, timer1)
+	}
+	if banner := s.resumeCheckpointBanner(); banner != "" {
+		t.Fatalf("transient ErrBusy during backoff should stay silent, got banner %q", banner)
+	}
+
+	// First backoff is 1s: advancing 999ms must not fire retry #1 yet.
+	clock.advance(resumeCheckpointRetryBase - time.Millisecond)
+	q.mu.Lock()
+	attemptsBefore := q.retryAttempts
+	q.mu.Unlock()
+	if attemptsBefore != 1 {
+		t.Fatalf("retry fired early before 1s backoff: attempts=%d", attemptsBefore)
+	}
+	clock.advance(time.Millisecond)
+	q.mu.Lock()
+	attemptsAfter1 := q.retryAttempts
+	q.mu.Unlock()
+	if attemptsAfter1 != 2 {
+		t.Fatalf("retry #1 did not run at 1s backoff: attempts=%d", attemptsAfter1)
+	}
+
+	// A newer edit during the 2s backoff must be retained and written once lock clears.
+	s.composerDrafts["owned-session"].Text, tab.Draft = "latest during busy", "latest editor during busy"
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second backoff is 2s: advancing 1999ms must not fire yet; +1ms persists latest.
+	clock.advance(2*resumeCheckpointRetryBase - time.Millisecond)
+	if _, statErr := os.Stat(filepath.Join(dir, recovery.FileName)); !os.IsNotExist(statErr) {
+		t.Fatal("retry #2 fired before 2s exponential backoff elapsed")
+	}
+	clock.advance(time.Millisecond)
+	if composerText, fileText := savedCheckpointDrafts(t, s.resumeStore.Snapshot()); composerText != "latest during busy" || fileText != "latest editor during busy" {
+		t.Fatalf("recovered write lost latest pending state: composer=%q file=%q", composerText, fileText)
+	}
+	q.mu.Lock()
+	clean := q.err == nil && q.errClass == resumeCheckpointErrNone && q.retryAttempts == 0 && q.retryAt.IsZero() && q.pending == nil
+	q.mu.Unlock()
+	if !clean {
+		t.Fatal("successful retry did not reset backoff and error state")
+	}
+}
+
+func TestResumeCheckpointTransientIOExhaustsBudgetAndResumesOnExplicitRetry(t *testing.T) {
+	s, q, tab, dir := checkpointFixture(t)
+	clock := &checkpointTestClock{time: time.Unix(3000, 0)}
+	q.now, q.after = clock.now, clock.after
+
+	// Place a directory where go-resume.json belongs to trigger a real cross-platform I/O error.
+	blocker := filepath.Join(dir, recovery.FileName)
+	if err := os.Mkdir(blocker, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(blocker) })
+
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	clock.advance(resumeCheckpointDelay)
+
+	// Walk through the exact bounded exponential backoff schedule: 1s, 2s, 4s, 8s, 16s.
+	for attempt := 1; attempt <= resumeCheckpointMaxRetries; attempt++ {
+		q.mu.Lock()
+		gotAttempts, hasTimer := q.retryAttempts, q.writeTimer != nil
+		q.mu.Unlock()
+		if gotAttempts != attempt || !hasTimer {
+			t.Fatalf("before retry %d: attempts=%d hasTimer=%v", attempt, gotAttempts, hasTimer)
+		}
+		if banner := s.resumeCheckpointBanner(); banner != "" {
+			t.Fatalf("banner appeared before retry budget exhausted (attempt %d): %q", attempt, banner)
+		}
+		clock.advance(resumeCheckpointBackoff(attempt))
+	}
+
+	// After retry #5 fails, retry budget is exhausted: no more timers, banner is visible.
+	q.mu.Lock()
+	exhaustedAttempts, exhaustedTimer, exhaustedClass := q.retryAttempts, q.writeTimer, q.errClass
+	q.mu.Unlock()
+	if exhaustedAttempts != resumeCheckpointMaxRetries+1 || exhaustedTimer != nil || exhaustedClass != resumeCheckpointErrRetryableWrite {
+		t.Fatalf("exhausted state unexpected: attempts=%d timer=%v class=%d", exhaustedAttempts, exhaustedTimer, exhaustedClass)
+	}
+	if banner := s.resumeCheckpointBanner(); banner == "" {
+		t.Fatal("exhausted retryable write error did not expose shell checkpoint banner")
+	}
+
+	// Further UI edits must not resume spinning while exhausted.
+	s.composerDrafts["owned-session"].Text, tab.Draft = "edited after exhaustion", "editor after exhaustion"
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	q.mu.Lock()
+	stillStopped := q.writeTimer == nil
+	q.mu.Unlock()
+	if !stillStopped {
+		t.Fatal("UI edit resumed background retries after retry budget was exhausted")
+	}
+
+	// Clear the I/O fault and trigger explicit Retry.
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	s.retryResumeCheckpoint()
+	if banner := s.resumeCheckpointBanner(); banner != "" {
+		t.Fatalf("explicit Retry did not clear latched banner: %q", banner)
+	}
+	if !q.due(clock.now(), nil) {
+		t.Fatal("explicit Retry did not force a fresh UI capture")
+	}
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	clock.advance(resumeCheckpointDelay)
+	if composerText, fileText := savedCheckpointDrafts(t, s.resumeStore.Snapshot()); composerText != "edited after exhaustion" || fileText != "editor after exhaustion" {
+		t.Fatalf("explicit Retry did not persist latest UI state: composer=%q file=%q", composerText, fileText)
+	}
+}
+
+func TestResumeCheckpointOversizedCaptureAutoRecoversWhenTrimmed(t *testing.T) {
+	s, q, tab, dir := checkpointFixture(t)
+	clock := &checkpointTestClock{time: time.Unix(4000, 0)}
+	q.now, q.after = clock.now, clock.after
+
+	// Stage initial valid state A (not yet persisted to disk).
+	a := captureCheckpoint(t, s)
+	q.stage(a, nil, clock.now())
+
+	// Oversized draft exceeds recovery.MaxBytes and latches a capture error.
+	tab.Draft = strings.Repeat("x", recovery.MaxBytes+1024)
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	q.mu.Lock()
+	class, hasDigest, pending := q.errClass, q.hasDigest, q.pending
+	q.mu.Unlock()
+	if class != resumeCheckpointErrCapture || hasDigest || pending != nil {
+		t.Fatalf("oversized capture state unexpected: class=%d hasDigest=%v pending=%v", class, hasDigest, pending)
+	}
+	if banner := s.resumeCheckpointBanner(); banner == "" {
+		t.Fatal("oversized capture error did not expose shell checkpoint banner")
+	}
+	if _, err := os.Stat(filepath.Join(dir, recovery.FileName)); !os.IsNotExist(err) {
+		t.Fatal("oversized capture unexpectedly wrote to disk")
+	}
+
+	// Trimming back to the exact prior valid payload A clears the capture error
+	// automatically without calling retry() and still persists A because hasDigest was false.
+	tab.Draft = "first editor draft"
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	if banner := s.resumeCheckpointBanner(); banner != "" {
+		t.Fatalf("valid capture after oversized draft did not clear banner: %q", banner)
+	}
+	clock.advance(resumeCheckpointDelay)
+	if composerText, fileText := savedCheckpointDrafts(t, s.resumeStore.Snapshot()); composerText != "first composer draft" || fileText != "first editor draft" {
+		t.Fatalf("trimmed valid snapshot was not persisted: composer=%q file=%q", composerText, fileText)
+	}
+}
+
+func TestResumeCheckpointConflictBannerSurvivesSetLastActionAndClearsOnRetry(t *testing.T) {
+	s, q, tab, dir := checkpointFixture(t)
+	s.sessions = session.New()
+	clock := &checkpointTestClock{time: time.Unix(5000, 0)}
+	q.now, q.after = clock.now, clock.after
+
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	clock.advance(resumeCheckpointDelay)
+
+	filename := filepath.Join(dir, recovery.FileName)
+	baseline, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := recovery.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Update(func(state *recovery.State) { state.SelectedSession = "other-window" }); err != nil {
+		t.Fatal(err)
+	}
+
+	s.composerDrafts["owned-session"].Text, tab.Draft = "conflict draft", "conflict editor"
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	clock.advance(resumeCheckpointDelay)
+
+	banner := s.resumeCheckpointBanner()
+	if banner == "" {
+		t.Fatal("ErrConflict did not expose persistent shell checkpoint banner")
+	}
+
+	// Unrelated session LastAction updates must not hide the checkpoint banner.
+	s.sessions.SetLastAction("unrelated action")
+	if got := s.resumeCheckpointBanner(); got != banner {
+		t.Fatalf("SetLastAction hid checkpoint banner: got %q want %q", got, banner)
+	}
+	if got := s.sessions.Snapshot().LastAction; got != "unrelated action" {
+		t.Fatalf("unexpected LastAction overwrite: %q", got)
+	}
+
+	// Resolve conflict and trigger inline Retry wired through mainState.
+	if err := os.WriteFile(filename, baseline, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.retryResumeCheckpoint()
+	if got := s.resumeCheckpointBanner(); got != "" {
+		t.Fatalf("Retry did not clear conflict banner: %q", got)
+	}
+	q.stage(captureCheckpoint(t, s), nil, clock.now())
+	clock.advance(resumeCheckpointDelay)
+	if composerText, fileText := savedCheckpointDrafts(t, s.resumeStore.Snapshot()); composerText != "conflict draft" || fileText != "conflict editor" {
+		t.Fatalf("conflict recovery did not persist latest UI state: composer=%q file=%q", composerText, fileText)
+	}
+	if got := s.resumeCheckpointBanner(); got != "" {
+		t.Fatalf("banner stayed visible after successful write: %q", got)
+	}
+}
