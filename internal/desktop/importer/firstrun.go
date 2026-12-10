@@ -268,29 +268,36 @@ func RunFirstRun(ctx context.Context, plan FirstRunPlan) (FirstRunResult, error)
 			note("credentials.json: copied")
 		}
 	}
-	if entryExists(filepath.Join(plan.Source, "dsh-home"), true) {
-		// The catalog is built here, where the copy needs it, and not in the
-		// plan: planning runs while a page is being drawn, and reading a
-		// session title costs a decode of its log.
-		cat, catErr := BuildCatalogContext(ctx, filepath.Join(plan.Source, "dsh-home"), filepath.Join(plan.Dest, "dsh-home"))
-		selection := SelectionFromCatalog(cat, cat.HasAttachments, false)
-		// A first run has no marketplace session to reinstall plugins with;
-		// the plugin page owns that afterwards.
-		selection.SelectedPluginIDs = nil
-		if catErr == nil && cat.SourceHome != "" && selection.Count() > 0 {
-			applied, err := ApplyCatalogWithPlugins(ctx, cat, selection, nil, nil)
-			result.Copied += applied.Copied
-			result.Skipped += applied.Skipped
-			result.Failed += applied.Failed
-			result.Journal = append(result.Journal, applied.Journal...)
-			if err != nil {
-				// Completed items stay and the marker records the partial run,
-				// so the next launch offers to finish it instead of treating the
-				// destination as a profile the user already chose.
-				result.Message = applied.Message
-				_ = writeFirstRunMarker(plan.Dest, firstRunMarkerFor(result, err))
-				return result, err
-			}
+	// The catalog is built here, where the copy needs it, and not in the
+	// plan: planning runs while a page is being drawn, and reading a
+	// session title costs a decode of its log. Calling BuildCatalogContext
+	// unconditionally ensures a symlinked or unreadable dsh-home surfaces
+	// its scan error instead of being skipped, while a missing dsh-home
+	// returns an empty catalog with a nil error.
+	cat, catErr := BuildCatalogContext(ctx, filepath.Join(plan.Source, "dsh-home"), filepath.Join(plan.Dest, "dsh-home"))
+	if catErr != nil {
+		result.Message = "dsh-home: scan failed: " + catErr.Error()
+		note(result.Message)
+		_ = writeFirstRunMarker(plan.Dest, firstRunMarkerFor(result, catErr))
+		return result, catErr
+	}
+	selection := SelectionFromCatalog(cat, cat.HasAttachments, false)
+	// A first run has no marketplace session to reinstall plugins with;
+	// the plugin page owns that afterwards.
+	selection.SelectedPluginIDs = nil
+	if cat.SourceHome != "" && selection.Count() > 0 {
+		applied, err := ApplyCatalogWithPlugins(ctx, cat, selection, nil, nil)
+		result.Copied += applied.Copied
+		result.Skipped += applied.Skipped
+		result.Failed += applied.Failed
+		result.Journal = append(result.Journal, applied.Journal...)
+		if err != nil {
+			// Completed items stay and the marker records the partial run,
+			// so the next launch offers to finish it instead of treating the
+			// destination as a profile the user already chose.
+			result.Message = applied.Message
+			_ = writeFirstRunMarker(plan.Dest, firstRunMarkerFor(result, err))
+			return result, err
 		}
 	}
 	result.Message = fmt.Sprintf("copied %d, skipped %d, failed %d", result.Copied, result.Skipped, result.Failed)

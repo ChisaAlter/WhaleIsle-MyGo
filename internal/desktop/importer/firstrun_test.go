@@ -2,8 +2,11 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -469,5 +472,191 @@ func TestCopyFileCreateOnlyPublishesAndReportsCreation(t *testing.T) {
 	}
 	if created {
 		t.Fatal("copyFileCreateOnly reported creation over an existing file")
+	}
+}
+
+func TestRunFirstRunRecordsPartialOnCatalogScanCancellation(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	writeFileAll(t, filepath.Join(source, "dsh-home", "sessions", "packed-cwd", "packed-session", "session.v4.jsonl.zstd"), "packed")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	previous := readCompressedSessionMeta
+	readCompressedSessionMeta = func(context.Context, []string) map[string]sessionMeta {
+		cancel()
+		return nil
+	}
+	t.Cleanup(func() { readCompressedSessionMeta = previous })
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("offer missing")
+	}
+
+	result, err := RunFirstRun(ctx, plan)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunFirstRun error = %v, want %v", err, context.Canceled)
+	}
+	if result.Message == "" || !strings.Contains(result.Message, context.Canceled.Error()) {
+		t.Fatalf("result.Message = %q, want cancellation detail", result.Message)
+	}
+	if journal := strings.Join(result.Journal, "\n"); !strings.Contains(journal, context.Canceled.Error()) {
+		t.Fatalf("result.Journal missing cancellation detail:\n%s", journal)
+	}
+	if got := FirstRunStatus(dest); got != FirstRunPartial {
+		t.Fatalf("marker = %q, want %q", got, FirstRunPartial)
+	}
+	if _, err := os.Stat(filepath.Join(dest, config.FileName)); err != nil {
+		t.Fatalf("already-copied config.json did not stay on disk: %v", err)
+	}
+	if _, offered := DetectFirstRun(dest, source); !offered {
+		t.Fatal("launch offer disappeared after catalog scan cancellation")
+	}
+	if _, offered := FirstRunOffer(dest, source); !offered {
+		t.Fatal("Settings offer disappeared after catalog scan cancellation")
+	}
+}
+
+func TestRunFirstRunRecordsPartialOnInvalidCatalogYAMLAndAllowsRetry(t *testing.T) {
+	cases := []struct {
+		name     string
+		file     string
+		badBody  string
+		goodBody string
+	}{
+		{
+			name:     "invalid settings.yaml",
+			file:     "settings.yaml",
+			badBody:  "not valid yaml\n",
+			goodBody: "ui-theme:\n  mode: dark\n",
+		},
+		{
+			name:     "invalid mcp-servers.yaml",
+			file:     "mcp-servers.yaml",
+			badBody:  "servers:\n  - command: echo\n",
+			goodBody: "servers:\n  - id: demo\n    command: echo\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, dest := firstRunFixture(t)
+			target := filepath.Join(source, "dsh-home", tc.file)
+			writeFileAll(t, target, tc.badBody)
+
+			plan, offered := DetectFirstRun(dest, source)
+			if !offered {
+				t.Fatal("offer missing")
+			}
+
+			result, err := RunFirstRun(context.Background(), plan)
+			if err == nil {
+				t.Fatalf("RunFirstRun succeeded despite %s: %+v", tc.name, result)
+			}
+			if result.Message == "" || !strings.Contains(result.Message, err.Error()) {
+				t.Fatalf("result.Message = %q, want %q", result.Message, err.Error())
+			}
+			if journal := strings.Join(result.Journal, "\n"); !strings.Contains(journal, err.Error()) {
+				t.Fatalf("result.Journal missing scan error %q:\n%s", err.Error(), journal)
+			}
+			if got := FirstRunStatus(dest); got != FirstRunPartial {
+				t.Fatalf("marker = %q, want %q", got, FirstRunPartial)
+			}
+			if _, statErr := os.Stat(filepath.Join(dest, config.FileName)); statErr != nil {
+				t.Fatalf("already-copied config.json did not stay on disk: %v", statErr)
+			}
+			if _, offered := DetectFirstRun(dest, source); !offered {
+				t.Fatal("launch offer disappeared after invalid YAML")
+			}
+			if _, offered := FirstRunOffer(dest, source); !offered {
+				t.Fatal("Settings offer disappeared after invalid YAML")
+			}
+
+			// Fixing the source YAML lets the retry complete cleanly as FirstRunDone.
+			writeFileAll(t, target, tc.goodBody)
+			retry, retryErr := RunFirstRun(context.Background(), plan)
+			if retryErr != nil {
+				t.Fatalf("retry RunFirstRun failed after fixing %s: %v (%+v)", tc.file, retryErr, retry.Journal)
+			}
+			if got := FirstRunStatus(dest); got != FirstRunDone {
+				t.Fatalf("marker after retry = %q, want %q", got, FirstRunDone)
+			}
+		})
+	}
+}
+
+func TestRunFirstRunRecordsPartialOnSymlinkedDshHome(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	dshHome := filepath.Join(source, "dsh-home")
+	outside := filepath.Join(t.TempDir(), "outside-dsh-home")
+	if err := os.Rename(dshHome, outside); err != nil {
+		t.Fatal(err)
+	}
+
+	createdLink := false
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", dshHome, outside).CombinedOutput(); err == nil {
+			createdLink = true
+		} else {
+			t.Logf("mklink /J unavailable: %v (%s)", err, out)
+		}
+	}
+	if !createdLink {
+		if err := os.Symlink(outside, dshHome); err == nil {
+			createdLink = true
+		} else {
+			t.Skipf("symlinks and junctions unavailable: %v", err)
+		}
+	}
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("offer missing")
+	}
+
+	result, err := RunFirstRun(context.Background(), plan)
+	if err == nil {
+		t.Fatalf("RunFirstRun succeeded despite symlinked dsh-home: %+v", result)
+	}
+	if result.Message == "" || !strings.Contains(result.Message, err.Error()) {
+		t.Fatalf("result.Message = %q, want %q", result.Message, err.Error())
+	}
+	if journal := strings.Join(result.Journal, "\n"); !strings.Contains(journal, err.Error()) {
+		t.Fatalf("result.Journal missing unsafe dsh-home error %q:\n%s", err.Error(), journal)
+	}
+	if got := FirstRunStatus(dest); got != FirstRunPartial {
+		t.Fatalf("marker = %q, want %q", got, FirstRunPartial)
+	}
+	if _, statErr := os.Stat(filepath.Join(dest, config.FileName)); statErr != nil {
+		t.Fatalf("already-copied config.json did not stay on disk: %v", statErr)
+	}
+	if _, offered := DetectFirstRun(dest, source); !offered {
+		t.Fatal("launch offer disappeared after symlinked dsh-home error")
+	}
+	if _, offered := FirstRunOffer(dest, source); !offered {
+		t.Fatal("Settings offer disappeared after symlinked dsh-home error")
+	}
+}
+
+func TestRunFirstRunCompletesDoneWhenDshHomeIsAbsent(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	if err := os.RemoveAll(filepath.Join(source, "dsh-home")); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("offer missing")
+	}
+
+	result, err := RunFirstRun(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("RunFirstRun failed when dsh-home is absent: %v (%+v)", err, result.Journal)
+	}
+	if got := FirstRunStatus(dest); got != FirstRunDone {
+		t.Fatalf("marker = %q, want %q", got, FirstRunDone)
+	}
+	if _, err := os.Stat(filepath.Join(dest, config.FileName)); err != nil {
+		t.Fatalf("config.json not copied: %v", err)
 	}
 }

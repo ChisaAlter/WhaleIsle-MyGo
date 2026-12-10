@@ -154,3 +154,65 @@ func TestImportLegacyDataDefaultConfirmWithoutWindowIsNonBlocking(t *testing.T) 
 	}
 	t.Fatal("dataLocationImporting was not released when no window owner existed")
 }
+
+func TestImportLegacyDataSurfacesWarningAndPartialStateOnCatalogScanError(t *testing.T) {
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	src := t.TempDir()
+	dst := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "config.json"), []byte(`{"theme":"system"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dshHome := filepath.Join(src, "dsh-home")
+	if err := os.MkdirAll(dshHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dshHome, "settings.yaml"), []byte("not valid yaml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := importer.PlanFirstRun(dst, src)
+
+	s := &mainState{
+		legacyImportKnown: true,
+		confirmDataLocation: func(confirmAskRequest) bool {
+			return true
+		},
+	}
+
+	s.importLegacyData(nil, plan)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		done := !s.dataLocationImporting && s.dataLocationErr != ""
+		s.mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	s.mu.Lock()
+	importing := s.dataLocationImporting
+	errText := s.dataLocationErr
+	action := s.dataLocationAction
+	known := s.legacyImportKnown
+	s.mu.Unlock()
+
+	if importing {
+		t.Fatal("dataLocationImporting stayed true after failed import")
+	}
+	if errText != i18n.T(i18n.KeyDataLocationImportFailed) {
+		t.Fatalf("dataLocationErr = %q, want %q", errText, i18n.T(i18n.KeyDataLocationImportFailed))
+	}
+	if action != "" {
+		t.Fatalf("unexpected success action text on scan failure: %q", action)
+	}
+	if known {
+		t.Fatal("legacyImportKnown was not invalidated after catalog scan failure")
+	}
+	if got := importer.FirstRunStatus(dst); got != importer.FirstRunPartial {
+		t.Fatalf("FirstRunStatus = %q, want %q", got, importer.FirstRunPartial)
+	}
+}
