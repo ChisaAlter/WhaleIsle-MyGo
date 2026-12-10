@@ -1,8 +1,6 @@
 package frame
 
 import (
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,14 +31,7 @@ func TestSidebarNavigationUsesLiveCommandBinding(t *testing.T) {
 	}
 	tt.Move(r.X+r.W/2, r.Y+r.H/2)
 	display := func() string {
-		value := shortcuts.Resolve(m.PageShortcutBindings)["session.new"].String()
-		if runtime.GOOS == "windows" {
-			return strings.Replace(value, "Mod", "Ctrl", 1)
-		}
-		if runtime.GOOS == "darwin" {
-			return strings.Replace(value, "Mod", "Cmd", 1)
-		}
-		return value
+		return shortcuts.FormatDisplay(shortcuts.Resolve(m.PageShortcutBindings)["session.new"].String())
 	}
 	initialHint := display()
 	if tt.HasText(initialHint) {

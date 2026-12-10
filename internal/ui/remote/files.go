@@ -114,8 +114,7 @@ func fileResourceView(c *ui.Context, m Model, s remotestore.FileSnapshot) {
 					m.Files.Save()
 				}
 			}
-			area.OnShortcut(ui.Ctrl, ui.KeyS, save)
-			area.OnShortcut(ui.Super, ui.KeyS, save)
+			area.OnShortcut(ui.Cmd, ui.KeyS, save)
 			area.OnShortcut(0, ui.KeyEscape, func() {
 				if !disabled {
 					m.Files.Discard()

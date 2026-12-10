@@ -3,7 +3,6 @@ package main
 import (
 	"image/color"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -121,14 +120,7 @@ func TestMainNavigationRendersCurrentRouteAndCommittedShortcut(t *testing.T) {
 	}
 	tt.SetTime(now.Add(time.Second))
 	display := func() string {
-		value := shortcuts.Resolve(s.pageShortcutBindings())["session.new"].String()
-		if runtime.GOOS == "windows" {
-			return strings.Replace(value, "Mod", "Ctrl", 1)
-		}
-		if runtime.GOOS == "darwin" {
-			return strings.Replace(value, "Mod", "Cmd", 1)
-		}
-		return value
+		return shortcuts.FormatDisplay(shortcuts.Resolve(s.pageShortcutBindings())["session.new"].String())
 	}
 	initialHint := display()
 	if !tt.HasText(initialHint) {

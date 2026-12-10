@@ -147,6 +147,23 @@ func (c Chord) String() string {
 	}
 	return s + "+" + c.Key
 }
+
+// FormatDisplay renders the portable Mod modifier using the platform-native
+// label (Cmd on macOS, Ctrl on Windows and Linux).
+func FormatDisplay(value string) string {
+	return formatDisplayForPlatform(value, runtime.GOOS)
+}
+
+func formatDisplayForPlatform(value, platform string) string {
+	switch platform {
+	case "darwin", "macos":
+		return strings.Replace(value, "Mod", "Cmd", 1)
+	case "windows", "linux":
+		return strings.Replace(value, "Mod", "Ctrl", 1)
+	}
+	return value
+}
+
 func Parse(raw string) (Chord, error) { return parseForPlatform(raw, runtime.GOOS) }
 func parseForPlatform(raw, platform string) (Chord, error) {
 	if platform == "windows" || platform == "darwin" {
@@ -191,7 +208,7 @@ func parseForPlatform(raw, platform string) (Chord, error) {
 	// outside the supported grammar altogether; modified F1–F12 are supported. No OS hook is installed.
 	// The original native marketplace action owns Mod+Shift+M; plain
 	// Mod+M remains the system minimize chord.
-	if strings.Contains("ACFHMQSVWXYZ", chord.Key) && !((chord.Key == "M" || chord.Key == "A") && chord.Shift && !chord.Alt) && !(chord.Key == "F" && chord.Alt && !chord.Shift) {
+	if strings.Contains("ACFHMQSVXYZ", chord.Key) && !((chord.Key == "M" || chord.Key == "A") && chord.Shift && !chord.Alt) && !(chord.Key == "F" && chord.Alt && !chord.Shift) {
 		return Chord{}, errors.New("此组合由系统或文本编辑操作保留 / This combination is reserved for system or text editing actions")
 	}
 	if platform == "darwin" && ((chord.Key == "`" && !chord.Alt) || (chord.Shift && strings.Contains("3456", chord.Key)) || (chord.Alt && chord.Key == "D")) {
@@ -501,7 +518,9 @@ func (e *Editor) Search(query string) []Command {
 	}
 	out := make([]Command, 0, len(platformCommands))
 	for _, c := range platformCommands {
-		if strings.Contains(strings.ToLower(c.ID+" "+c.ZH+" "+c.EN+" "+c.Default+" "+*e.Draft(c.ID)), query) {
+		def := e.Default(c.ID)
+		draft := *e.Draft(c.ID)
+		if strings.Contains(strings.ToLower(c.ID+" "+c.ZH+" "+c.EN+" "+def+" "+FormatDisplay(def)+" "+draft+" "+FormatDisplay(draft)), query) {
 			out = append(out, c)
 		}
 	}
