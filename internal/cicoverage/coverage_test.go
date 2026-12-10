@@ -47,6 +47,16 @@ func TestAllTestedPackagesCoveredByCI(t *testing.T) {
 			b.WriteString("  " + s + "\n")
 		}
 	}
+	staleSkips, err := StaleSkipPatterns(root, raw)
+	if err != nil {
+		t.Fatalf("StaleSkipPatterns(main-quality.yml): %v", err)
+	}
+	if len(staleSkips) > 0 {
+		b.WriteString("stale -skip patterns in main-quality.yml:\n")
+		for _, s := range staleSkips {
+			b.WriteString("  " + s + "\n")
+		}
+	}
 	if b.Len() > 0 {
 		t.Fatal(b.String())
 	}
@@ -504,7 +514,7 @@ jobs:
     if: ${{ !cancelled() }}
     steps:
       - if: ${{ !cancelled() && steps.go.outcome == 'success' }}
-        run: go test -count=1 -skip '^TestAccountAvatarLoadsAsyncCachesNegativeAndBoundsLRU$' ./internal/ui/settings
+        run: go test -count=1 -skip '^TestSpecificFlakyCase$' ./internal/ui/settings
       - run: go test -skip '^TestFoo/specific_sub$' ./internal/ui/other
 `
 		pats := CoveredPatterns([]byte(wf))
@@ -711,6 +721,10 @@ func TestAllMjsTestFilesCoveredByCI(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := ParseCoveredMjsFiles(raw); err != nil {
+		t.Fatalf("ParseCoveredMjsFiles(main-quality.yml): %v", err)
+	}
+
 	var b strings.Builder
 	if missing := MissingMjsCoverage(files, raw, MjsUncoveredExemptions); len(missing) > 0 {
 		b.WriteString(".test.mjs files not exercised by main-quality.yml:\n")
@@ -725,7 +739,270 @@ func TestAllMjsTestFilesCoveredByCI(t *testing.T) {
 			b.WriteString("  " + s + "\n")
 		}
 	}
+	missingWin, err := MissingWindowsMjsRunner(root, files, raw, MjsUncoveredExemptions)
+	if err != nil {
+		t.Fatalf("MissingWindowsMjsRunner(main-quality.yml): %v", err)
+	}
+	if len(missingWin) > 0 {
+		b.WriteString(".test.mjs files with process.platform !== 'win32' skip guards not run on a Windows runner in main-quality.yml:\n")
+		for _, f := range missingWin {
+			b.WriteString("  " + f + "\n")
+		}
+	}
 	if b.Len() > 0 {
 		t.Fatal(b.String())
+	}
+}
+
+func TestTestPackagesIncludesLocalGoModReplaces(t *testing.T) {
+	root := t.TempDir()
+	goMod := `module example.com/app
+
+go 1.25.0
+
+replace example.com/fork => ./third_party/fork
+
+replace (
+	example.com/other => ./third_party/other // inline comment
+	example.com/remote => github.com/example/remote v1.0.0
+	example.com/escape => ../outside
+)
+`
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(rel string) {
+		t.Helper()
+		dir := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "x_test.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("internal/core")
+	mk("third_party/fork")
+	mk("third_party/fork/ui")
+	mk("third_party/fork/ui/testdata") // Go testdata still excluded
+	mk("third_party/other/sub")
+	mk("third_party/unreplaced/pkg") // unrelated third_party stays excluded
+
+	got, err := TestPackages(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"./internal/core":         true,
+		"./third_party/fork":      true,
+		"./third_party/fork/ui":   true,
+		"./third_party/other/sub": true,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("TestPackages = %v, want keys of %v", got, want)
+	}
+	for _, p := range got {
+		if !want[p] {
+			t.Fatalf("unexpected package %s in %v", p, got)
+		}
+	}
+}
+
+func TestParseCoveredMjsFilesAndCoverage(t *testing.T) {
+	wf := []byte(`
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          # node --test scripts/commented.test.mjs
+          echo node --test scripts/echoed.test.mjs
+          node scripts/not-a-test-runner.test.mjs
+          node --test scripts/active.test.mjs scripts/shared.test.mjs
+          node --test --test-name-pattern foo scripts/filtered.test.mjs
+          node --test scripts/swallowed.test.mjs || true
+      - if: false
+        run: node --test scripts/disabled-step.test.mjs
+      - continue-on-error: true
+        run: node --test scripts/continue-err.test.mjs
+      - working-directory: scripts
+        run: node --test in-workdir.test.mjs
+  win:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test scripts/win-only.test.mjs scripts/shared.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  disabled-job:
+    if: ${{ false }}
+    runs-on: windows-latest
+    steps:
+      - run: node --test scripts/disabled-job.test.mjs
+`)
+	covered, err := ParseCoveredMjsFiles(wf)
+	if err != nil {
+		t.Fatalf("ParseCoveredMjsFiles: %v", err)
+	}
+	wantCovered := []string{
+		"scripts/active.test.mjs",
+		"scripts/shared.test.mjs",
+		"scripts/in-workdir.test.mjs",
+		"scripts/win-only.test.mjs",
+	}
+	for _, f := range wantCovered {
+		if _, ok := covered[f]; !ok {
+			t.Errorf("expected %s to be covered, got %v", f, covered)
+		}
+	}
+	if !covered["scripts/shared.test.mjs"]["ubuntu-latest"] || !covered["scripts/shared.test.mjs"]["windows-latest"] {
+		t.Errorf("expected scripts/shared.test.mjs on both runners, got %v", covered["scripts/shared.test.mjs"])
+	}
+	for _, bad := range []string{
+		"scripts/commented.test.mjs",
+		"scripts/echoed.test.mjs",
+		"scripts/not-a-test-runner.test.mjs",
+		"scripts/filtered.test.mjs",
+		"scripts/swallowed.test.mjs",
+		"scripts/disabled-step.test.mjs",
+		"scripts/continue-err.test.mjs",
+		"scripts/disabled-job.test.mjs",
+	} {
+		if _, ok := covered[bad]; ok {
+			t.Errorf("unexpected file %s leaked into covered set %v", bad, covered)
+		}
+	}
+
+	files := []string{"scripts/active.test.mjs", "scripts/commented.test.mjs", "scripts/exempt.test.mjs"}
+	exemptions := map[string]string{
+		"scripts/exempt.test.mjs":  "requires local fixture",
+		"scripts/active.test.mjs":  "now wired",
+		"scripts/deleted.test.mjs": "removed",
+	}
+	if missing := MissingMjsCoverage(files, wf, exemptions); len(missing) != 1 || missing[0] != "scripts/commented.test.mjs" {
+		t.Fatalf("MissingMjsCoverage = %v, want [scripts/commented.test.mjs]", missing)
+	}
+	stale := StaleMjsExemptions(files, wf, exemptions)
+	if len(stale) != 2 || stale[0] != "scripts/active.test.mjs" || stale[1] != "scripts/deleted.test.mjs" {
+		t.Fatalf("StaleMjsExemptions = %v, want [scripts/active.test.mjs scripts/deleted.test.mjs]", stale)
+	}
+}
+
+func TestRequiresWindowsRunnerAndMissingWindowsMjsRunner(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("scripts/win-opt.test.mjs", `test('win', { skip: process.platform !== 'win32' }, () => {});`)
+	write("scripts/win-ctx.test.mjs", `test('win', (t) => { if (process.platform !== "win32") t.skip('windows only'); });`)
+	write("scripts/cross.test.mjs", `test('cross', () => { const mode = process.platform === 'win32' ? 'junction' : 'dir'; });`)
+	write("scripts/comment-only.test.mjs", `// { skip: process.platform !== 'win32' }\ntest('ok', () => {});`)
+
+	wf := []byte(`
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: node --test scripts/win-opt.test.mjs scripts/cross.test.mjs scripts/comment-only.test.mjs
+  win:
+    runs-on: windows-latest
+    steps:
+      - run: node --test scripts/win-ctx.test.mjs
+`)
+	files := []string{
+		"scripts/win-opt.test.mjs",
+		"scripts/win-ctx.test.mjs",
+		"scripts/cross.test.mjs",
+		"scripts/comment-only.test.mjs",
+	}
+	missing, err := MissingWindowsMjsRunner(root, files, wf, nil)
+	if err != nil {
+		t.Fatalf("MissingWindowsMjsRunner: %v", err)
+	}
+	if len(missing) != 1 || missing[0] != "scripts/win-opt.test.mjs" {
+		t.Fatalf("MissingWindowsMjsRunner = %v, want [scripts/win-opt.test.mjs]", missing)
+	}
+}
+
+func TestStaleSkipPatterns(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("internal/pkg/a_test.go", `package pkg
+import "testing"
+func TestExistingCase(t *testing.T) {}
+func TestWithSubtests(t *testing.T) {}
+`)
+
+	validWF := []byte(`
+jobs:
+  a:
+    steps:
+      - run: go test -skip '^TestExistingCase$' ./internal/pkg
+      - run: go test -skip '^TestWithSubtests/sub_case$' ./internal/...
+`)
+	stale, err := StaleSkipPatterns(root, validWF)
+	if err != nil {
+		t.Fatalf("StaleSkipPatterns(valid): %v", err)
+	}
+	if len(stale) != 0 {
+		t.Fatalf("expected no stale skip patterns, got %v", stale)
+	}
+
+	staleWF := []byte(`
+jobs:
+  a:
+    steps:
+      - run: go test -skip '^TestDeletedCase$' ./internal/pkg
+`)
+	stale, err = StaleSkipPatterns(root, staleWF)
+	if err != nil {
+		t.Fatalf("StaleSkipPatterns(stale): %v", err)
+	}
+	if len(stale) != 1 || !strings.Contains(stale[0], "TestDeletedCase") {
+		t.Fatalf("StaleSkipPatterns = %v, want stale entry for TestDeletedCase", stale)
+	}
+}
+
+func TestMjsTestFilesIncludesTestdata(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("test('ok', () => {});\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("scripts/a.test.mjs")
+	write("internal/desktop/pet/testdata/b.test.mjs")
+	write("third_party/x/c.test.mjs")
+	write("runtime-rc4/d.test.mjs")
+	write("node_modules/e.test.mjs")
+
+	got, err := MjsTestFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "internal/desktop/pet/testdata/b.test.mjs" || got[1] != "scripts/a.test.mjs" {
+		t.Fatalf("MjsTestFiles = %v, want [internal/desktop/pet/testdata/b.test.mjs scripts/a.test.mjs]", got)
 	}
 }

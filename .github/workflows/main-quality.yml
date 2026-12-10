@@ -156,13 +156,52 @@ jobs:
             ./tools/gen-api \
             ./tools/gen-events \
             ./tools/rich-history-check
-      - name: Test build storage and mobile runtime contracts
+      - name: Test mobile runtime and standalone pet renderer contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/build-storage.test.mjs scripts/mobile-runtime.test.mjs
-      - name: Test MyGo UI scroll invariants
+        run: node --test scripts/mobile-runtime.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs
+      - name: Test MyGo fork packages (Linux)
         if: ${{ !cancelled() }}
         working-directory: third_party/mygo
-        run: go test -count=1 ./ui
+        run: |
+          # TestReleaseBuildStripsTestHooks invokes pwsh + scripts/build-release.ps1
+          # and is executed by name on windows-latest in windows-zero-webview-gate.
+          go test -count=1 -skip '^TestReleaseBuildStripsTestHooks$' .
+          go test -count=1 \
+            ./cmd/mygo \
+            ./examples/counter-native \
+            ./examples/effort-slider \
+            ./examples/gallery \
+            ./examples/vibrancy \
+            ./internal/accelerator \
+            ./internal/darwin \
+            ./internal/e2e \
+            ./internal/fake \
+            ./internal/gamut \
+            ./internal/gpu \
+            ./internal/gpu/gl \
+            ./internal/linux \
+            ./internal/platform \
+            ./internal/raster \
+            ./internal/scene \
+            ./internal/svg \
+            ./internal/tsgen \
+            ./internal/uimigrate \
+            ./internal/uivet \
+            ./internal/update \
+            ./internal/windows \
+            ./plugins/fetch \
+            ./plugins/glass \
+            ./plugins/sqlite \
+            ./plugins/terminal \
+            ./plugins/terminal/internal/pty \
+            ./plugins/terminal/internal/vt \
+            ./plugins/updater \
+            ./plugins/updater/internal/markdown \
+            ./plugins/updater/native \
+            ./plugins/websocket \
+            ./singleinstance \
+            ./transfer \
+            ./ui
 
   ui-windows:
     name: UI packages (Windows)
@@ -190,13 +229,7 @@ jobs:
           # job: their tests compile on Linux but exercise layout, rendering and
           # platform copy that have only ever been verified on Windows. Every
           # test added here must pass on a clean runner.
-          # TestAccountAvatarLoadsAsyncCachesNegativeAndBoundsLRU asserts a timing
-          # outcome rather than a contract: it requires the first render to return
-          # before the async avatar decode finishes, and a hosted runner can win
-          # that race. Excluded by name here so the exclusion stays visible where
-          # this job is read, instead of hiding as a skip inside the test.
           go test -count=1 -p 4 \
-            -skip '^TestAccountAvatarLoadsAsyncCachesNegativeAndBoundsLRU$' \
             ./internal/ui/settings \
             ./internal/ui/files \
             ./internal/ui/chat \
@@ -246,10 +279,10 @@ jobs:
           go test -count=1 \
             -run '^TestDirectoryPickerNativeModeAndWorkspacePersistMergeExternalConfigEdit$' \
             ./cmd/whaleisle
-      - name: Test MyGo UI and D3D11 GPU invariants
+      - name: Test MyGo UI, text and D3D11 GPU invariants
         shell: bash
         working-directory: third_party/mygo
-        run: go test -count=1 ./ui ./internal/gpu/...
+        run: go test -count=1 ./ui ./internal/text ./internal/gpu ./internal/gpu/d3d11/...
 
   windows-native-packages:
     name: Windows native packages
@@ -453,7 +486,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test scripts/host-provenance.test.mjs scripts/session-runtime-slim.test.mjs scripts/session-runtime-composition.test.mjs scripts/runtime-fork-audit.test.mjs scripts/stage-third-party-plugins.test.mjs scripts/harness-fork/fork.test.mjs scripts/harness-fork/archive.test.mjs scripts/harness-fork/download.test.mjs scripts/harness-fork/plugin-compat.test.mjs scripts/harness-fork/stage.test.mjs internal/harness/proactive-tools.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/mobile-runtime.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
+          node --test scripts/build-storage.test.mjs scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/mobile-runtime.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The installer replays the runtime's directory links at promotion time.
       # A release that installs the payload without them ships capabilities the
