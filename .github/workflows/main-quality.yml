@@ -347,6 +347,43 @@ jobs:
             ./scripts/session-runtime-links \
             ./tools/core-host-check
 
+  macos-native-packages:
+    name: macOS native packages
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet macOS packages
+        run: go vet ./...
+      - name: Test macOS native packages
+        shell: bash
+        # Exercises unit tests for all packages containing _darwin.go files
+        # without accessing microphone hardware or launching signed UI apps.
+        # In internal/desktop/update, three tests assert Windows-only installer
+        # assumptions ("authenticode ok" message, nsis format, and .exe staged
+        # handoff) and are already covered by windows-native-packages; exclude
+        # only those three by name here so the rest of the package runs on macOS.
+        run: |
+          go test -count=1 \
+            ./internal/credentials \
+            ./internal/desktop/previewprocess \
+            ./internal/desktop/screenglance \
+            ./internal/desktop/voicecapture \
+            ./internal/desktop/webview \
+            ./internal/ui/frame
+          go test -count=1 \
+            -skip '^(TestDownloadAndStageRequireSignature|TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy|TestUpdateProtectionStagedHandoff)$' \
+            ./internal/desktop/update
+
   entry-and-git:
     name: Entry point and git packages
     runs-on: ubuntu-latest
@@ -404,6 +441,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Vet target
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOTOOLCHAIN: local
+        run: go vet ./...
       - name: Compile desktop targets
         shell: pwsh
         env:
