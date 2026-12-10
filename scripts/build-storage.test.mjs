@@ -158,9 +158,32 @@ Write-Output 'cold-cache-restored'`);
   for (const workspace of fs.readFileSync(witness, 'utf8').trim().split(/\r?\n/)) assert.equal(fs.existsSync(workspace), false);
 });
 
+function resolveNsisDir() {
+  const fromEnv = process.env.MAKENSIS?.trim();
+  if (fromEnv) {
+    const resolved = path.resolve(fromEnv);
+    if (fs.existsSync(resolved)) {
+      if (fs.statSync(resolved).isDirectory()) {
+        if (fs.existsSync(path.join(resolved, 'makensis.exe'))) return resolved;
+      } else {
+        return path.dirname(resolved);
+      }
+    }
+  }
+  if (process.env.LOCALAPPDATA) {
+    const pinned = path.join(process.env.LOCALAPPDATA, 'mygo', 'nsis-3.13', 'Bin');
+    if (fs.existsSync(path.join(pinned, 'makensis.exe'))) return pinned;
+  }
+  for (const rawEntry of (process.env.PATH || '').split(path.delimiter)) {
+    const dir = rawEntry.trim().replace(/^"(.*)"$/, '$1');
+    if (dir && fs.existsSync(path.join(dir, 'makensis.exe'))) return dir;
+  }
+  return null;
+}
+
 test('packaging keeps legacy StageOnly, cleans successful installer stage, retains a failed build', { skip: process.platform !== 'win32' }, () => {
-  const nsis = path.join(process.env.LOCALAPPDATA, 'mygo', 'nsis-3.13', 'Bin');
-  assert.equal(fs.existsSync(path.join(nsis, 'makensis.exe')), true, 'Pinned local NSIS is required for real packaging verification');
+  const nsis = resolveNsisDir();
+  assert.ok(nsis, 'NSIS (makensis.exe) is required for real packaging verification (checked MAKENSIS, %LOCALAPPDATA%\\mygo\\nsis-3.13\\Bin, and PATH)');
   const fakeGo = path.join(temporary, 'fixture-go.ps1');
   fs.writeFileSync(fakeGo, String.raw`
 $global:LASTEXITCODE=0

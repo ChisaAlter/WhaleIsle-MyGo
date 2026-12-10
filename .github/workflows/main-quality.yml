@@ -486,7 +486,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test scripts/host-provenance.test.mjs scripts/session-runtime-slim.test.mjs scripts/session-runtime-composition.test.mjs scripts/runtime-fork-audit.test.mjs scripts/stage-third-party-plugins.test.mjs scripts/harness-fork/fork.test.mjs scripts/harness-fork/archive.test.mjs scripts/harness-fork/download.test.mjs scripts/harness-fork/plugin-compat.test.mjs scripts/harness-fork/stage.test.mjs internal/harness/proactive-tools.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test scripts/build-storage.test.mjs scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/mobile-runtime.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
+          node --test scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/mobile-runtime.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The installer replays the runtime's directory links at promotion time.
       # A release that installs the payload without them ships capabilities the
@@ -600,5 +600,15 @@ jobs:
             }
           }
           if (-not $makensis) { throw 'NSIS is unavailable: cache miss, Chocolatey install failed and the winget fallback did not produce makensis.exe.' }
-          $env:PATH = (Split-Path -Parent $makensis) + ';' + $env:PATH
+          $nsisDir = Split-Path -Parent $makensis
+          $env:PATH = $nsisDir + ';' + $env:PATH
+          if ($env:GITHUB_PATH) { Add-Content -Path $env:GITHUB_PATH -Value $nsisDir }
+          if ($env:GITHUB_ENV) { Add-Content -Path $env:GITHUB_ENV -Value "MAKENSIS=$makensis" }
           ./scripts/nsis-runtime-links-fixture.ps1
+      - name: Run build storage and packaging tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --test scripts/build-storage.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
