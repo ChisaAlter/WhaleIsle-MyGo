@@ -139,42 +139,44 @@ func StartForward(ctx context.Context, client *ssh.Client, spec ForwardSpec) (fu
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	var once sync.Once
-	stop := func() { once.Do(cancel) }
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var listener net.Listener
 	if validated.Direction == ForwardReverse {
 		// x/crypto/ssh exposes remote TCP forwarding through ListenTCP. The
 		// listener is consumed by the copy loop below and closes on stop.
 		_, listenIP, _ := validateLoopbackListenHost(validated.ListenHost)
-		remoteListener, err := client.ListenTCP(&net.TCPAddr{IP: listenIP, Port: validated.ListenPort})
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		go func() {
-			<-ctx.Done()
-			_ = remoteListener.Close()
-		}()
-		go bridgeForwardConnections(ctx, remoteListener, validated.TargetHost, validated.TargetPort)
-		return func() {
-			stop()
-			_ = remoteListener.Close()
-		}, nil
+		listener, err = client.ListenTCP(&net.TCPAddr{IP: listenIP, Port: validated.ListenPort})
+	} else {
+		listener, err = net.Listen("tcp", net.JoinHostPort(validated.ListenHost, strconv.Itoa(validated.ListenPort)))
 	}
-	localListener, err := net.Listen("tcp", net.JoinHostPort(validated.ListenHost, strconv.Itoa(validated.ListenPort)))
 	if err != nil {
-		cancel()
 		return nil, err
 	}
-	go func() {
-		<-ctx.Done()
-		_ = localListener.Close()
-	}()
-	go bridgeForwardConnections(ctx, localListener, validated.TargetHost, validated.TargetPort, client)
-	return func() {
+	fwdCtx, cancel := context.WithCancel(ctx)
+	var stopOnce sync.Once
+	closeForward := func() {
+		stopOnce.Do(func() {
+			cancel()
+			_ = listener.Close()
+		})
+	}
+	unregister := context.AfterFunc(fwdCtx, closeForward)
+	stop := func() {
+		unregister()
+		closeForward()
+	}
+	if err := ctx.Err(); err != nil {
 		stop()
-		_ = localListener.Close()
-	}, nil
+		return nil, err
+	}
+	if validated.Direction == ForwardReverse {
+		go bridgeForwardConnections(fwdCtx, listener, validated.TargetHost, validated.TargetPort)
+	} else {
+		go bridgeForwardConnections(fwdCtx, listener, validated.TargetHost, validated.TargetPort, client)
+	}
+	return stop, nil
 }
 
 func bridgeForwardConnections(ctx context.Context, listener net.Listener, targetHost string, targetPort int, clients ...*ssh.Client) {

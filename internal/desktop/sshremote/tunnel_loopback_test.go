@@ -340,19 +340,11 @@ func TestFunctionalOwnedSSHHostKeyForwardAndPeerClose(t *testing.T) {
 			t.Fatal("peer exit timed out instead of closing active forward")
 		}
 	}
-	until = time.Now().Add(time.Second)
-	var reclaimed net.Listener
-	for time.Now().Before(until) {
-		reclaimed, e = net.Listen("tcp", autoAddr)
-		if e == nil {
-			_ = reclaimed.Close()
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	reclaimed, e := net.Listen("tcp", autoAddr)
 	if e != nil {
 		t.Fatal("peer exit retained automatic listener", e)
 	}
+	_ = reclaimed.Close()
 	s.Disconnect()
 	s.Disconnect()
 	// Same endpoint with another synthetic host key must never replace the pin.
@@ -488,4 +480,271 @@ func TestFunctionalOwnedSSHSessionHostKeyPolicy(t *testing.T) {
 		t.Fatal("accept-new did not pin own key", err)
 	}
 	t.Log("explicit own-session verify/off/accept-new policies honored; config override wins; default policy unchanged")
+}
+
+func startLoopbackEcho(t *testing.T) net.Listener {
+	t.Helper()
+	echo, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = echo.Close() })
+	go func() {
+		for {
+			c, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}(c)
+		}
+	}()
+	return echo
+}
+
+func dialAndEchoForward(t *testing.T, addr string, payload []byte) {
+	t.Helper()
+	var conn net.Conn
+	var err error
+	until := time.Now().Add(2 * time.Second)
+	for time.Now().Before(until) {
+		conn, err = net.DialTimeout("tcp", addr, 50*time.Millisecond)
+		if err == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("forward %s did not listen: %v", addr, err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err = conn.Write(payload); err != nil {
+		t.Fatalf("write forward %s: %v", addr, err)
+	}
+	got := make([]byte, len(payload))
+	if _, err = io.ReadFull(conn, got); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("echo forward %s: got=%q err=%v", addr, got, err)
+	}
+}
+
+func TestStartForwardRejectsPreCanceledContext(t *testing.T) {
+	identity, key := loopbackProfile(t)
+	echo := startLoopbackEcho(t)
+	server := newLoopbackSSH(t, echo.Addr().String(), key)
+	s := NewTunnelSession()
+	defer s.Disconnect()
+	s.SetHostKeyMode(HostKeyOff)
+	s.SetConfig(TunnelConfig{
+		Host:         "127.0.0.1",
+		Port:         server.listener.Addr().(*net.TCPAddr).Port,
+		User:         "owned",
+		IdentityFile: identity,
+	})
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+
+	for _, direction := range []ForwardDirection{ForwardLocal, ForwardReverse} {
+		t.Run(string(direction), func(t *testing.T) {
+			listenPort := loopbackPort(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			stop, err := StartForward(ctx, client, ForwardSpec{
+				Direction:  direction,
+				ListenHost: "127.0.0.1",
+				ListenPort: listenPort,
+				TargetHost: "127.0.0.1",
+				TargetPort: echo.Addr().(*net.TCPAddr).Port,
+			})
+			if !errors.Is(err, context.Canceled) {
+				if stop != nil {
+					stop()
+				}
+				t.Fatalf("StartForward with canceled ctx returned stop=%v err=%v, want context.Canceled", stop != nil, err)
+			}
+			if stop != nil {
+				t.Fatal("StartForward returned non-nil stop on canceled ctx")
+			}
+			reclaimed, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(listenPort)))
+			if err != nil {
+				t.Fatalf("canceled StartForward bound port %d: %v", listenPort, err)
+			}
+			_ = reclaimed.Close()
+		})
+	}
+}
+
+func TestTunnelDisconnectReleasesForwardForImmediateReconnect(t *testing.T) {
+	identity, key := loopbackProfile(t)
+	echo := startLoopbackEcho(t)
+	server := newLoopbackSSH(t, echo.Addr().String(), key)
+	fwdPort := loopbackPort(t)
+	fwdAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(fwdPort))
+
+	s := NewTunnelSession()
+	defer s.Disconnect()
+	s.SetHostKeyMode(HostKeyOff)
+	s.SetConfig(TunnelConfig{
+		Host:         "127.0.0.1",
+		Port:         server.listener.Addr().(*net.TCPAddr).Port,
+		User:         "owned",
+		IdentityFile: identity,
+		LocalForward: fmt.Sprintf("%d:127.0.0.1:%d", fwdPort, echo.Addr().(*net.TCPAddr).Port),
+	})
+
+	for cycle := range 3 {
+		if err := s.Connect(context.Background()); err != nil {
+			t.Fatalf("cycle %d Connect: %v", cycle, err)
+		}
+		dialAndEchoForward(t, fwdAddr, []byte(fmt.Sprintf("cycle-%d", cycle)))
+		if _, state, msg := s.Snapshot(); state != TunnelConnected || msg != "" {
+			t.Fatalf("cycle %d unexpected snapshot: state=%s msg=%q", cycle, state, msg)
+		}
+
+		s.Disconnect()
+
+		// Listener must already be released when Disconnect returns.
+		reclaimed, err := net.Listen("tcp", fwdAddr)
+		if err != nil {
+			t.Fatalf("cycle %d Disconnect left forward port bound: %v", cycle, err)
+		}
+		_ = reclaimed.Close()
+	}
+
+	// Final immediate reconnect after Disconnect without probing in between.
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatalf("final reconnect Connect: %v", err)
+	}
+	dialAndEchoForward(t, fwdAddr, []byte("final-reconnect"))
+	if _, state, msg := s.Snapshot(); state != TunnelConnected || msg != "" {
+		t.Fatalf("final reconnect unexpected snapshot: state=%s msg=%q", state, msg)
+	}
+}
+
+func TestTunnelPeerExitReleasesForwardBeforeOnChange(t *testing.T) {
+	identity, key := loopbackProfile(t)
+	echo := startLoopbackEcho(t)
+	server := newLoopbackSSH(t, echo.Addr().String(), key)
+	fwdPort := loopbackPort(t)
+	fwdAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(fwdPort))
+
+	s := NewTunnelSession()
+	defer s.Disconnect()
+	s.SetHostKeyMode(HostKeyOff)
+	s.SetConfig(TunnelConfig{
+		Host:         "127.0.0.1",
+		Port:         server.listener.Addr().(*net.TCPAddr).Port,
+		User:         "owned",
+		IdentityFile: identity,
+		LocalForward: fmt.Sprintf("%d:127.0.0.1:%d", fwdPort, echo.Addr().(*net.TCPAddr).Port),
+	})
+
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dialAndEchoForward(t, fwdAddr, []byte("before-exit"))
+
+	reclaimResult := make(chan error, 1)
+	var once sync.Once
+	s.OnChange(func() {
+		_, state, _ := s.Snapshot()
+		if state == TunnelConnected || state == TunnelConnecting {
+			return
+		}
+		once.Do(func() {
+			ln, err := net.Listen("tcp", fwdAddr)
+			if err == nil {
+				_ = ln.Close()
+			}
+			reclaimResult <- err
+		})
+	})
+
+	server.mu.Lock()
+	for c := range server.connections {
+		_ = c.Close()
+	}
+	server.mu.Unlock()
+
+	select {
+	case err := <-reclaimResult:
+		if err != nil {
+			t.Fatalf("forward listener still bound when OnChange fired after peer exit: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OnChange after peer exit")
+	}
+}
+
+func TestTunnelConcurrentTeardownAndForwardStartupRaces(t *testing.T) {
+	identity, key := loopbackProfile(t)
+	echo := startLoopbackEcho(t)
+	server := newLoopbackSSH(t, echo.Addr().String(), key)
+	localPort := loopbackPort(t)
+	reversePort := loopbackPort(t)
+	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+
+	s := NewTunnelSession()
+	defer s.Disconnect()
+	s.SetHostKeyMode(HostKeyOff)
+	s.SetConfig(TunnelConfig{
+		Host:           "127.0.0.1",
+		Port:           server.listener.Addr().(*net.TCPAddr).Port,
+		User:           "owned",
+		IdentityFile:   identity,
+		LocalForward:   fmt.Sprintf("%d:127.0.0.1:%d", localPort, echo.Addr().(*net.TCPAddr).Port),
+		ReverseForward: fmt.Sprintf("%d:127.0.0.1:%d", reversePort, echo.Addr().(*net.TCPAddr).Port),
+	})
+
+	for i := range 10 {
+		if err := s.Connect(context.Background()); err != nil {
+			t.Fatalf("iter %d Connect: %v", i, err)
+		}
+		// Immediately race Disconnect against forward startup from multiple goroutines.
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.Disconnect()
+			}()
+		}
+		wg.Wait()
+
+		_, state, msg := s.Snapshot()
+		if state != TunnelIdle || msg != "" {
+			t.Fatalf("iter %d post-disconnect snapshot: state=%s msg=%q", i, state, msg)
+		}
+		reclaimed, err := net.Listen("tcp", localAddr)
+		if err != nil {
+			t.Fatalf("iter %d Disconnect left local forward bound: %v", i, err)
+		}
+		_ = reclaimed.Close()
+	}
+
+	// After rapid connect/disconnect races, a clean Connect must immediately reuse
+	// localPort and establish a fresh reverse forward cleanly.
+	freshReversePort := loopbackPort(t)
+	s.SetConfig(TunnelConfig{
+		Host:           "127.0.0.1",
+		Port:           server.listener.Addr().(*net.TCPAddr).Port,
+		User:           "owned",
+		IdentityFile:   identity,
+		LocalForward:   fmt.Sprintf("%d:127.0.0.1:%d", localPort, echo.Addr().(*net.TCPAddr).Port),
+		ReverseForward: fmt.Sprintf("%d:127.0.0.1:%d", freshReversePort, echo.Addr().(*net.TCPAddr).Port),
+	})
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatalf("post-race Connect: %v", err)
+	}
+	dialAndEchoForward(t, localAddr, []byte("post-race-local"))
+	dialAndEchoForward(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(freshReversePort)), []byte("post-race-reverse"))
+	if _, state, msg := s.Snapshot(); state != TunnelConnected || msg != "" {
+		t.Fatalf("post-race snapshot: state=%s msg=%q", state, msg)
+	}
 }
