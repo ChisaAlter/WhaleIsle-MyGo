@@ -129,11 +129,7 @@ func DownloadAndStageOpts(ctx context.Context, opt StageOptions) (ApplyResult, e
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return ApplyResult{}, err
 	}
-	name := filepath.Base(strings.Split(releaseURL, "?")[0])
-	if name == "" || name == "." || name == "/" {
-		name = "WhaleIsle-update.exe"
-	}
-	dest := filepath.Join(destDir, name)
+	dest := stageFileName(destDir, releaseURL)
 	work := dest
 	if opt.Resume {
 		work += ".part"

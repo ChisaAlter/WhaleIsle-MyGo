@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -402,12 +404,60 @@ func hashFileBounded(path string, maxBytes int64) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-func stageFileName(destDir, releaseURL string) string {
-	name := filepath.Base(strings.Split(releaseURL, "?")[0])
-	if name == "" || name == "." || name == "/" {
-		name = "WhaleIsle-update.exe"
+const (
+	defaultStageExeName = "WhaleIsle-update.exe"
+	defaultStageDmgName = "WhaleIsle-update.dmg"
+	maxStageFileNameLen = 128
+)
+
+func sanitizeStageFileName(releaseURL string) string {
+	raw := rawStageBaseName(releaseURL)
+	if isSafeStageFileName(raw) {
+		return raw
 	}
-	return filepath.Join(destDir, name)
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(raw)), ".dmg") {
+		return defaultStageDmgName
+	}
+	return defaultStageExeName
+}
+
+func rawStageBaseName(releaseURL string) string {
+	trimmed := strings.TrimSpace(releaseURL)
+	if trimmed == "" {
+		return ""
+	}
+	if u, err := url.Parse(trimmed); err == nil {
+		if u.Path != "" {
+			return path.Base(u.Path)
+		}
+		if u.Scheme != "" {
+			return ""
+		}
+	}
+	noQuery := strings.SplitN(trimmed, "?", 2)[0]
+	noFrag := strings.SplitN(noQuery, "#", 2)[0]
+	return filepath.Base(noFrag)
+}
+
+func isSafeStageFileName(name string) bool {
+	if name == "" || len(name) > maxStageFileNameLen || name == "." || name == ".." {
+		return false
+	}
+	if name[0] == '.' || name[len(name)-1] == '.' {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func stageFileName(destDir, releaseURL string) string {
+	return filepath.Join(destDir, sanitizeStageFileName(releaseURL))
 }
 
 func sameFilePath(a, b string) bool {

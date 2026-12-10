@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -230,5 +231,126 @@ func TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy(t *testing.T) {
 	t.Setenv("WHALEISLE_UPDATE_REQUIRE_SIGNATURE", "0")
 	if !nativeSignatureRequired("WhaleIsle") {
 		t.Fatal("expected explicit publisher to enforce signature verification")
+	}
+}
+
+func TestStageFileNameSanitizesDisallowedCharacters(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		url  string
+		want string
+	}{
+		{
+			name: "clean exe preserved",
+			url:  "https://example.com/releases/WhaleIsle-1.2.3_x64.exe?sig=abc",
+			want: "WhaleIsle-1.2.3_x64.exe",
+		},
+		{
+			name: "clean dmg preserved",
+			url:  "https://example.com/releases/WhaleIsle-1.2.3-arm64.dmg",
+			want: "WhaleIsle-1.2.3-arm64.dmg",
+		},
+		{
+			name: "left single smart quote U+2018 with semicolon",
+			url:  "https://example.com/releases/setup\u2018;calc.exe",
+			want: defaultStageExeName,
+		},
+		{
+			name: "right single smart quote U+2019 with semicolon",
+			url:  "https://example.com/releases/setup\u2019;whoami.exe",
+			want: defaultStageExeName,
+		},
+		{
+			name: "single low-9 quote U+201A with semicolon",
+			url:  "https://example.com/releases/setup\u201a;cmd.exe",
+			want: defaultStageExeName,
+		},
+		{
+			name: "single high-reversed-9 quote U+201B with semicolon",
+			url:  "https://example.com/releases/setup\u201b;powershell.exe",
+			want: defaultStageExeName,
+		},
+		{
+			name: "percent-encoded U+2019 and semicolon",
+			url:  "https://example.com/releases/setup%E2%80%99%3Bcalc.exe",
+			want: defaultStageExeName,
+		},
+		{
+			name: "malicious dmg falls back to default dmg",
+			url:  "https://example.com/releases/setup\u2019;id.dmg",
+			want: defaultStageDmgName,
+		},
+		{
+			name: "ascii single quote and spaces rejected",
+			url:  "https://example.com/releases/Whale'Isle setup.exe",
+			want: defaultStageExeName,
+		},
+		{
+			name: "control character rejected",
+			url:  "https://example.com/releases/setup%00evil.exe",
+			want: defaultStageExeName,
+		},
+		{
+			name: "trailing dot rejected",
+			url:  "https://example.com/releases/setup.exe.",
+			want: defaultStageExeName,
+		},
+		{
+			name: "empty path falls back",
+			url:  "https://example.com/",
+			want: defaultStageExeName,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := stageFileName(dir, tc.url)
+			want := filepath.Join(dir, tc.want)
+			if got != want {
+				t.Fatalf("stageFileName(%q) = %q, want %q", tc.url, got, want)
+			}
+			// Must be deterministic across resume attempts.
+			if again := stageFileName(dir, tc.url); again != got {
+				t.Fatalf("stageFileName not deterministic: %q != %q", again, got)
+			}
+		})
+	}
+}
+
+func TestDownloadAndStageOptsSanitizesMaliciousURLFilename(t *testing.T) {
+	payload := []byte("installer-bytes")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	var probedPath string
+	origProbe := authenticodeProbe
+	authenticodeProbe = func(ctx context.Context, path string) (SignatureInfo, error) {
+		probedPath = path
+		return SignatureInfo{Status: SignatureValid, Publisher: "CN=WhaleIsle"}, nil
+	}
+	t.Cleanup(func() { authenticodeProbe = origProbe })
+
+	dir := t.TempDir()
+	maliciousURL := srv.URL + "/WhaleIsle%E2%80%99%3Bcalc.exe"
+	res, err := DownloadAndStageOpts(context.Background(), StageOptions{
+		ReleaseURL:       maliciousURL,
+		DestDir:          dir,
+		HTTPClient:       srv.Client(),
+		RequireSignature: true,
+	})
+	if err != nil {
+		t.Fatalf("DownloadAndStageOpts failed: %v", err)
+	}
+	wantPath := filepath.Join(dir, defaultStageExeName)
+	if res.Path != wantPath {
+		t.Fatalf("staged path = %q, want %q", res.Path, wantPath)
+	}
+	if res.Path != stageFileName(dir, maliciousURL) {
+		t.Fatalf("DownloadAndStageOpts path %q != stageFileName %q", res.Path, stageFileName(dir, maliciousURL))
+	}
+	if probedPath != wantPath {
+		t.Fatalf("CheckSignature received %q, want sanitized %q", probedPath, wantPath)
 	}
 }
