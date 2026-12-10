@@ -54,6 +54,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 		return
 	}
 	m.PageShortcutBindings = s.pageShortcutBindings()
+	m.ShortcutInputCaptured = s.shortcutInputCaptured()
 	m.SessionSearchFocus = &s.commandSearchFocus
 	m.OnOpenWorkspaceFiles = func() {
 		s.selectMainPanel("")
