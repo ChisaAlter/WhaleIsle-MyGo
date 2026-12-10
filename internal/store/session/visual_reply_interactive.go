@@ -28,6 +28,7 @@ func (s *Store) ToggleVisualReplyExpanded() {
 
 type visualReplyInteraction struct {
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // OpenInteractiveVisualReply must run off the GUI thread after an explicit
@@ -44,14 +45,23 @@ func (s *Store) OpenInteractiveVisualReply(ctx context.Context, sessionID, attac
 	if token == 0 {
 		return
 	}
+	// Ensure any prior helper finishes closing before mounting the replacement
+	// so at most one isolated preview helper runs at any time.
+	if err := s.WaitInteractiveVisualReplyClosed(ctx); err != nil {
+		return
+	}
 	s.mu.Lock()
 	v := &s.visualReply
-	if ctx.Err() != nil || s.client == nil || s.selectedID != sessionID || v.SessionID != sessionID || v.AttachmentID != attachmentID || v.generation != s.followGeneration || !v.Ready || v.token != token || s.visualReplyToken != token {
+	if ctx.Err() != nil || s.client == nil || s.selectedID != sessionID || v.SessionID != sessionID || v.AttachmentID != attachmentID || v.generation != s.followGeneration || !v.Ready || v.token != token || s.visualReplyToken != token || v.stopGen != s.interactiveVisualReplyStopGen {
 		s.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	op := &visualReplyInteraction{cancel: cancel}
+	op := &visualReplyInteraction{cancel: cancel, done: make(chan struct{})}
+	if s.interactiveVisualReplyOps == nil {
+		s.interactiveVisualReplyOps = make(map[*visualReplyInteraction]struct{})
+	}
+	s.interactiveVisualReplyOps[op] = struct{}{}
 	v.interaction = op
 	v.InteractiveLoading = true
 	v.InteractiveActive = false
@@ -59,7 +69,13 @@ func (s *Store) OpenInteractiveVisualReply(ctx context.Context, sessionID, attac
 	html := v.HTML
 	s.mu.Unlock()
 	s.fire()
-	defer cancel()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		delete(s.interactiveVisualReplyOps, op)
+		s.mu.Unlock()
+		close(op.done)
+	}()
 
 	handle, err := open(ctx, html)
 	if err == nil && handle == nil {
@@ -123,7 +139,11 @@ func (s *Store) ownsInteractiveVisualReplyLocked(op *visualReplyInteraction, ses
 }
 
 func (s *Store) stopInteractiveVisualReplyLocked() {
+	s.interactiveVisualReplyStopGen++
 	if op := s.visualReply.interaction; op != nil {
+		op.cancel()
+	}
+	for op := range s.interactiveVisualReplyOps {
 		op.cancel()
 	}
 	s.visualReply.interaction = nil
@@ -139,4 +159,33 @@ func (s *Store) StopInteractiveVisualReply() {
 	s.stopInteractiveVisualReplyLocked()
 	s.mu.Unlock()
 	s.fire()
+}
+
+// WaitInteractiveVisualReplyClosed waits until all active or closing
+// interactive visual reply helpers have finished handle.Close(), or until ctx
+// expires. Callers must invoke this off the GUI thread (e.g. during shutdown).
+func (s *Store) WaitInteractiveVisualReplyClosed(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		s.mu.Lock()
+		var waitCh <-chan struct{}
+		for op := range s.interactiveVisualReplyOps {
+			waitCh = op.done
+			break
+		}
+		s.mu.Unlock()
+		if waitCh == nil {
+			return nil
+		}
+		select {
+		case <-waitCh:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }

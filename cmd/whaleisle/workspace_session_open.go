@@ -178,7 +178,6 @@ func (s *mainState) openGlobalWorkspaceSession(win *mygo.Window, sessions *sessi
 	if id == "" {
 		s.revealMainConversation()
 		sessions.Select("")
-		retireStaleInlineVisualPages()
 		return
 	}
 	s.openWorkspaceSession(win, sessions, state.WorkspaceLayout.HostGeneration, id)

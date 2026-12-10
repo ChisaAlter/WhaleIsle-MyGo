@@ -1814,7 +1814,6 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		}
 	}
 	sessions.Attach(client, refresh)
-	retireStaleInlineVisualPages()
 	s.bindWorkspacePreferences(sessions, client)
 	chat.SetAttachmentResolver(sessions.CaptureAttachmentRead)
 	setStore.Attach(client, refresh)
@@ -1904,7 +1903,6 @@ func (s *mainState) stopDSH() {
 	s.dshMu.Lock()
 	lease := s.stopDSHLocked()
 	s.dshMu.Unlock()
-	retireStaleInlineVisualPages()
 	closeAccountPlatformLease(lease)
 }
 
@@ -2654,6 +2652,7 @@ func main() {
 		win.OnHide(state.pauseMedia)
 		win.OnMinimize(state.pauseMedia)
 		win.OnClosed(state.pauseMedia)
+		win.OnClosed(state.stopInteractiveVisualReplyAndWait)
 		media.Default().SetProcessNotify(win.Invalidate)
 		win.OnShow(state.resumeMedia)
 		win.OnRestore(state.resumeMedia)
@@ -6140,7 +6139,6 @@ func mainView(c *ui.Context) {
 						VisualReplyBitmap:            publishedHTMLBitmap(visualReplyState),
 						OnPreviewVisualReply:         func(id string) { previewPublishedHTML(sessions, snap.SelectedID, id) },
 						OnInteractVisualReply:        interactivePublishedHTMLHandler(win, sessions, snap.SelectedID, mygo.Theme.IsDark()),
-						OnInlineVisualReply:          inlinePublishedHTMLHandler(win, sessions, snap.SelectedID, mygo.Theme.IsDark()),
 						OpenUIParent:                 openUIParent,
 						OpenUIWindow:                 win,
 						OnStopInteractiveVisualReply: sessions.StopInteractiveVisualReply,

@@ -142,6 +142,7 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 		})
 	}
 	s.closeWebViewHost()
+	s.stopInteractiveVisualReplyAndWait()
 	s.stopDSH()
 	s.closeTerminal()
 	if hasBrowser {
@@ -164,6 +165,26 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	s.mu.Unlock()
 	if release != nil {
 		release()
+	}
+}
+
+const interactiveVisualReplyShutdownTimeout = 6 * time.Second
+
+func (s *mainState) stopInteractiveVisualReplyAndWait() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	sessions := s.sessions
+	s.mu.Unlock()
+	if sessions == nil {
+		return
+	}
+	sessions.StopInteractiveVisualReply()
+	ctx, cancel := context.WithTimeout(context.Background(), interactiveVisualReplyShutdownTimeout)
+	defer cancel()
+	if err := sessions.WaitInteractiveVisualReplyClosed(ctx); err != nil {
+		log.Println("interactive visual reply teardown:", err)
 	}
 }
 

@@ -25,7 +25,7 @@ func VisualReplyView(c *ui.Context, p session.VisualReplyPublication, m Model, f
 		ui.Text(c, p.Title).FontSize(13).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyChatVisualPublished)).FontSize(11).TextColor(muted)
 		ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
-			if m.OnInteractVisualReply != nil && m.OnInlineVisualReply == nil {
+			if m.OnInteractVisualReply != nil {
 				if stdButton(c, palette, i18n.T(i18n.KeyChatVisualInteract), buttonPrimary, active && (state.Loading || state.InteractiveLoading || state.InteractiveActive)).
 					Tooltip(i18n.T(i18n.KeyChatVisualIsolatedTooltip)).Clicked() {
 					m.OnInteractVisualReply(id)
@@ -53,9 +53,6 @@ func VisualReplyView(c *ui.Context, p session.VisualReplyPublication, m Model, f
 				}
 			}
 		})
-		if m.OnInlineVisualReply != nil {
-			inlineVisualReplyView(c, p, m, m.OnInlineVisualReply(id), fg, muted, field)
-		}
 		if !active {
 			return
 		}
@@ -145,52 +142,3 @@ func visualReplySurfaceSeat(c *ui.Context, surface session.VisualReplySurface, t
 	})
 }
 
-func inlineVisualReplyView(c *ui.Context, p session.VisualReplyPublication, m Model, page session.InlineVisualReply, fg, muted, field ui.Color) {
-	t := design.For(c)
-	fg, muted = t.Foreground, t.MutedForeground
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
-	if page.Loading {
-		ui.Text(c, i18n.T(i18n.KeyChatVisualLoadingPage)).TextColor(muted)
-		return
-	}
-	if page.Error != "" {
-		ui.Text(c, page.Error).TextColor(muted)
-		if page.Retry != nil && stdButton(c, palette, i18n.T(i18n.KeyChatImageRetry), buttonGhost, false).Clicked() {
-			page.Retry()
-		}
-		return
-	}
-	if page.Surface == nil {
-		return
-	}
-	// The seat repaints itself to keep the helper presented; the owner asks for
-	// a build when the page's content height changes.
-	height := float32(max(80, min(2000, page.Height)))
-	if !page.Expanded {
-		if stdButton(c, palette, i18n.T(i18n.KeyChatVisualExpand), buttonGhost, false).Clicked() {
-			page.ToggleExpanded()
-		}
-		visualReplySurfaceSeat(c, page.Surface, m.ThemeID, m.SystemDark, height, m.Inspector)
-		return
-	}
-	// Preserve the inline layout while moving the same child to the dialog seat.
-	ui.Box(c).FillWidth().Height(height)
-	open := true
-	// NoExit: the seat presents a native helper surface at window coordinates,
-	// which a fading exit copy cannot move.
-	ui.DialogBaseWithOptions(c, &open, ui.DialogOptions{NoExit: true}, func(backdrop, panel ui.Element) {
-		backdrop.Background(design.TW.Black.Alpha(0.32))
-		chatPopupSurface(c, panel, design.RadiusXL2).Width(960).MaxWidthPercent(94).MaxHeightPercent(90).Padding(design.Sp(3)).Gap(design.Sp(3)).Children(func() {
-			ui.Row(c).FillWidth().Children(func() {
-				ui.Text(c, p.Title).Grow(1).TextColor(fg)
-				if stdButton(c, palette, i18n.T(i18n.KeyChatRowCollapse), buttonGhost, false).Clicked() {
-					open = false
-				}
-			})
-			visualReplySurfaceSeat(c, page.Surface, m.ThemeID, m.SystemDark, 600, nil)
-		})
-	})
-	if !open {
-		page.ToggleExpanded()
-	}
-}
