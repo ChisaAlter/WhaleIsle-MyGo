@@ -220,7 +220,8 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 		if ctx.Err() != nil {
 			return ApplyResult{}, ctx.Err()
 		}
-		if opt.Resume && blockReusable(f, outSize, b) {
+		isFirstNeeded := len(need) > 0 && i == need[0] && firstRange != nil
+		if opt.Resume && !isFirstNeeded && blockReusable(f, outSize, b) {
 			copied++
 			progress(b.Size)
 			continue
@@ -240,8 +241,9 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 			continue
 		}
 		var data []byte
-		if fetched == 0 && firstRange != nil {
+		if isFirstNeeded {
 			data = firstRange
+			firstRange = nil
 		} else {
 			var err error
 			data, err = FetchRange(ctx, releaseURL, b.Offset, b.Size, client)
