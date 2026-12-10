@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"whaleisle/internal/config"
+	"whaleisle/internal/errcopy"
 )
 
 // LoadOriginalDraft is called only by the explicit Settings import button.
@@ -15,7 +16,7 @@ func (p *Companion) LoadOriginalDraft() {
 	}
 	skins, err := Discover(DefaultRoot())
 	if err != nil {
-		p.Error = err.Error()
+		p.Error = errcopy.Sentence(err)
 		return
 	}
 	p.Skins = skins

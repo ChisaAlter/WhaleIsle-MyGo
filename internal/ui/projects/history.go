@@ -112,7 +112,7 @@ func reportsView(c *ui.Context, m Model) {
 		})
 		return
 	}
-	ui.Text(c, fmt.Sprintf("%d workstreams with reports", h.Listing.Total)).FontSize(fonttheme.InterfaceSize(12))
+	ui.Text(c, fmt.Sprintf(tr("共 %d 条工作流有报告", "%d workstreams with reports"), h.Listing.Total)).FontSize(fonttheme.InterfaceSize(12))
 	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
 		ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 			for _, e := range h.Listing.Results {

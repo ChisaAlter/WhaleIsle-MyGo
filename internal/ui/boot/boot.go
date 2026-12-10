@@ -278,7 +278,7 @@ func bootDrawerLines(m Model) []string {
 	if m.Status.Err == nil {
 		return m.Logs
 	}
-	raw := strings.TrimSpace(m.Status.Err.Error())
+	raw := strings.TrimSpace(m.Status.Err.Error()) // verbatim-diagnostics: diagnostic log drawer line
 	if raw == "" {
 		return m.Logs
 	}

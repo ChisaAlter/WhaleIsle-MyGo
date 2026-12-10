@@ -1,10 +1,13 @@
 package settings
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/pet"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
@@ -57,12 +60,19 @@ func TestPetSettingsRenderAssetsDownloadStatesAndActions(t *testing.T) {
 		t.Fatalf("expected 1 cancel callback, got %d", cancels)
 	}
 
+	fault := state.FaultOf(context.DeadlineExceeded)
 	snap = pet.RenderAssetsSnapshot{
 		State:      pet.RenderAssetsError,
 		TotalBytes: 48063128,
-		Error:      "network timeout",
+		Fault:      fault,
 	}
 	tt.Frame()
+	if !tt.HasText(fault.SentenceText()) {
+		t.Fatalf("expected localized fault sentence %q in %v", fault.SentenceText(), tt.Texts())
+	}
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), context.DeadlineExceeded.Error()) {
+		t.Fatalf("raw error string %q leaked into UI texts: %v", context.DeadlineExceeded.Error(), tt.Texts())
+	}
 	retryLabel := providerCopy("重试下载", "Retry download")
 	if _, ok := tt.Find(retryLabel); !ok {
 		t.Fatalf("missing retry button %q in %v", retryLabel, tt.Texts())

@@ -30,7 +30,7 @@ func discoveryMessage(err error) string {
 	if err == nil {
 		return ""
 	}
-	raw := err.Error()
+	raw := err.Error() // detail-ok: lookup key only; unmapped errors fall back to errcopy.Sentence
 	if message := providerdiscovery.Message(raw); message != raw {
 		return message
 	}

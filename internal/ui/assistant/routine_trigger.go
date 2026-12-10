@@ -33,7 +33,7 @@ func routineTriggerBlock(c *ui.Context, m RoutineModel, blocked bool, fg, muted,
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantOpeningThePageOrRefreshingTheCatalogD)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			return
 		}
-		ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · Session: %s\nRoutine: %s (%s) · revision %d", m.HostLabel, m.State.BotName, m.State.Scope.BotID, s.SessionID, s.RoutineName, s.RoutineID, s.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+		ui.Text(c, fmt.Sprintf(whaleSectionCopy("Host：%s\nBot：%s (%s) · 会话：%s\n例行任务：%s (%s) · revision %d", "Host: %s\nBot: %s (%s) · Session: %s\nRoutine: %s (%s) · revision %d"), m.HostLabel, m.State.BotName, m.State.Scope.BotID, s.SessionID, s.RoutineName, s.RoutineID, s.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 		if s.Review {
 			ui.Text(c, routineTriggerImpact()).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantTheConfirmationBindsToTheCurrentlyAuth)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
