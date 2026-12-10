@@ -445,7 +445,7 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 		if patch == "" {
 			ui.Text(c, trajectoryText("已加载历史中没有变化", "No change in loaded history")).TextColor(t.MutedForeground)
 		} else {
-			diff.View(c, patch, diff.Style{FontSize: 12, FG: t.Foreground, Muted: t.MutedForeground, Add: t.SuccessForeground, Del: t.DestructiveForeground, Hunk: t.Primary})
+			diff.View(c, patch, diff.Style{FG: t.Foreground, Muted: t.MutedForeground, Add: t.SuccessForeground, Del: t.DestructiveForeground, Hunk: t.Primary})
 		}
 		return true, patch
 	case "usage":

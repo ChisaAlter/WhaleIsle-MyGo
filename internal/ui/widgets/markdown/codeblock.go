@@ -96,13 +96,15 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 		*copied = time.Time{}
 	}
 	highlight := ui.Local(root, "highlight", func() codeHighlightCache { return codeHighlightCache{} })
+	lineHeight := codeLineHeight(st)
+	bannerLineH := max(float32(18), lineHeight-1)
 	root.Children(func() {
 		if st.PlainCodeBanner {
 			// Original CodeBlock .banner: infostring stays empty for plain
 			// fences, the text copy action inherits the banner's 11/18 font.
-			ui.Row(c).FillWidth().Height(codeBannerH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
+			ui.Row(c).FillWidth().MinHeight(codeBannerH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
 				Padding(codeBannerPadY, codeBannerPadX, codeBannerPadY, codeBannerPadX).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, language).FontSize(size).TextColor(st.FG).Font(font).FixedLineHeight(18).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(c, language).FontSize(size).TextColor(st.FG).Font(font).FixedLineHeight(bannerLineH).SingleLine().Grow(1).MinWidth(0)
 				bannerLabel := codeCopyLabel(st)
 				if !copied.IsZero() && now.Before(*copied) {
 					bannerLabel = codeCopiedLabel(st)
@@ -112,21 +114,21 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 					Size:    coss.ButtonXS,
 					Label:   bannerLabel,
 					Content: func() {
-						ui.Text(c, bannerLabel).FontSize(size).FixedLineHeight(18).TextColor(st.FG)
+						ui.Text(c, bannerLabel).FontSize(size).FixedLineHeight(bannerLineH).TextColor(st.FG)
 					},
-				}).Height(18).Padding(0).Shrink(0).Clicked() {
+				}).MinHeight(18).Padding(0).Shrink(0).Clicked() {
 					c.WriteClipboard(clipboardCode)
 					*copied = now.Add(codeCopiedDelay)
 				}
 			})
 		} else {
-			ui.Row(c).FillWidth().Height(codeHeaderH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
+			ui.Row(c).FillWidth().MinHeight(codeHeaderH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
 				Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 				label := language
 				if label == "" {
 					label = codeLabel(st)
 				}
-				ui.Text(c, label).FontSize(size).TextColor(st.Muted).Font(font).FixedLineHeight(18).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(c, label).FontSize(size).TextColor(st.Muted).Font(font).FixedLineHeight(bannerLineH).SingleLine().Grow(1).MinWidth(0)
 				ui.Row(c).Gap(design.Sp(1)).Shrink(0).AlignItems(ui.Center).Children(func() {
 					// The wrap seat reports the action it performs: wrapped → "preserve
 					// columns", unwrapped → "wrap lines" (Original CodeToolbar).
@@ -150,7 +152,6 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 		// A trailing newline would paint one empty line box; the clipboard keeps
 		// the exact source, the card shows its lines.
 		spans := highlight.update(language, code, st)
-		lineHeight := codeLineHeight(st)
 		paint := func(el ui.Element) ui.Element {
 			return el.Font(font).FontSize(size).FixedLineHeight(lineHeight).TextColor(st.FG).Selectable()
 		}

@@ -156,7 +156,7 @@ func CaptionBranches(c *ui.Context, m Model, anchor ui.Element, open *bool) {
 							Label(b.Name).Justify(ui.Start).Role(ui.RoleMenuItem).Checked(b.Current).
 							Disabled(w.Operation != nil || b.Current || b.Unsupported).Tooltip(hint)
 						row.Children(func() {
-							ui.Text(c, b.Name).Grow(1).SingleLine().FontSize(13).TextColor(c.Theme().Text)
+							ui.Text(c, b.Name).Grow(1).SingleLine().FontSize(fonttheme.InterfaceSize(13)).TextColor(c.Theme().Text)
 						})
 						if row.Clicked() {
 							*open = false

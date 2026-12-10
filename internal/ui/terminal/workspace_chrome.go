@@ -77,7 +77,7 @@ func terminalTabs(c *ui.Context, m Model, fg, muted ui.Color) {
 	if p == nil || len(p.panes) == 0 {
 		return
 	}
-	ui.Box(c).FillWidth().Height(.5).Shrink(0).Background(c.Theme().Border)
+	design.Hairline(c, false, c.Theme().Border)
 	ui.Row(c).FillWidth().Height(32).Shrink(0).MinWidth(0).Gap(design.Sp(1)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.ScrollHorizontal(c).Label(userTerminalText("sessions.list")).Grow(1).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
@@ -88,7 +88,7 @@ func terminalTabs(c *ui.Context, m Model, fg, muted ui.Color) {
 		})
 		terminalActionBar(c, m, false)
 	})
-	ui.Box(c).FillWidth().Height(.5).Shrink(0).Background(c.Theme().Border)
+	design.Hairline(c, false, c.Theme().Border)
 }
 
 // paintTerminalChip paints one pane chip with the same geometry as a file tab.

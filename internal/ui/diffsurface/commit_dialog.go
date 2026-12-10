@@ -122,13 +122,13 @@ func paintCommitChangeRows(c *ui.Context, m Model, fg, muted ui.Color) {
 	for _, change := range w.Changes {
 		ch := change
 		selected := !s.Excluded[ch.Path]
-		row := ui.Row(c.Key("commit-row-"+ch.Path)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Height(28).Padding(0, design.Sp(2)).Radius(design.RadiusSM).AlignItems(ui.Center)
+		row := ui.Row(c.Key("commit-row-"+ch.Path)).FillWidth().MinWidth(0).Gap(design.Sp(2)).MinHeight(28).Padding(0, design.Sp(2)).Radius(design.RadiusSM).AlignItems(ui.Center)
 		if row.Hovered() {
 			row.Background(c.Theme().SurfaceHover)
 		}
 		row.Children(func() {
 			paintCommitCheckbox(c, w, ch.Path)
-			toggle := ui.ButtonBase(c.Key("commit-row-toggle-" + ch.Path)).Grow(1).MinWidth(0).FillHeight().Gap(design.Sp(2)).Radius(design.RadiusSM).
+			toggle := ui.ButtonBase(c.Key("commit-row-toggle-" + ch.Path)).Grow(1).MinWidth(0).MinHeight(28).Gap(design.Sp(2)).Radius(design.RadiusSM).
 				Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleCheckBox).Checked(selected).Label(ch.Path).Tooltip(ch.Path)
 			toggle.Children(func() {
 				ui.Text(c, string([]byte{ch.Index, ch.Worktree})).Width(22).Shrink(0).Font("monospace").FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)

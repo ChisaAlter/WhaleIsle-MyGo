@@ -46,11 +46,15 @@ type patchListItem struct {
 
 // diffToolButton paints one compact control of the patch tool row.
 func diffToolButton(c *ui.Context, label string, selected bool, onClick func()) ui.Element {
-	button := coss.Button(c, label, coss.ButtonOptions{
+	button := coss.Button(c, "", coss.ButtonOptions{
 		Variant: coss.ButtonGhost,
 		Size:    coss.ButtonXS,
 		Pressed: selected,
-	}).Height(26).Selected(selected).Tooltip(label)
+		Label:   label,
+		Content: func() {
+			ui.Text(c, label).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(16)).FontWeight(design.WeightMedium).TextColor(c.Theme().Text).SingleLine()
+		},
+	}).MinHeight(26).Selected(selected).Tooltip(label)
 	if button.Clicked() && onClick != nil {
 		onClick()
 	}
@@ -78,7 +82,7 @@ func paintDiffControls(c *ui.Context, m Model) {
 			view.Split = true
 			view.bumpLayout()
 		})
-		ui.Box(c).Width(0.5).Height(16).Shrink(0).Background(c.Theme().Border)
+		design.Hairline(c, true, c.Theme().Border).Height(16)
 		diffToolButton(c, i18n.T(i18n.KeySurfacesDiffWrap), view.Wrap, func() {
 			view.Wrap = !view.Wrap
 			view.bumpLayout()
@@ -611,7 +615,7 @@ func paintPatchFileActions(c *ui.Context, m Model, path string) {
 				if menu.Item(word("还原…", "Discard file…")).Disabled(busy).Chosen() {
 					reviewDiscard(m, path)
 				}
-			}).Height(24).Shrink(0).FontSize(fonttheme.InterfaceSize(12))
+			}).MinHeight(24).Shrink(0).FontSize(fonttheme.InterfaceSize(12))
 		}
 		return
 	}

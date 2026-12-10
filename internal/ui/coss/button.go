@@ -204,11 +204,11 @@ func Button(c *ui.Context, label string, o ButtonOptions) ui.Element {
 	t := tok(c)
 	m := o.Size.Metrics()
 	disabled := isDisabled(o.Disabled || o.Loading)
-	b := ui.ButtonBase(c).Height(m.Height).Radius(m.Radius).Gap(m.Gap).FocusRing(false).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Radius(m.Radius).Gap(m.Gap).FocusRing(false).Cursor(ui.CursorPointer)
 	if m.Width > 0 {
-		b.Width(m.Width)
+		b.Width(m.Width).Height(m.Height)
 	} else {
-		b.PaddingX(m.PadX)
+		b.MinHeight(m.Height).PaddingX(m.PadX)
 	}
 	// A visible label names the button; icon-only ones take o.Label.
 	if label == "" || m.Width > 0 {

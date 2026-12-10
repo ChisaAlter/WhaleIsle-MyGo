@@ -72,7 +72,7 @@ func DirectoryPicker(c *ui.Context, m DirectoryPickerModel) {
 		}
 		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() { directoryContents(c, model, s) })
 		ui.Column(c).FillWidth().Shrink(0).MinWidth(0).Gap(design.Sp(2)).Children(func() {
-			ui.Box(c).FillWidth().Height(.5).Background(c.Theme().Border)
+			design.Hairline(c, false, c.Theme().Border)
 			ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).Children(func() {
 				if coss.Button(c, label("新建文件夹", "New folder"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: directoryBlocked(model, s) || !s.Directory.CanChoose()}).Clicked() {
 					m.Store.ShowDirectoryCreate(true)

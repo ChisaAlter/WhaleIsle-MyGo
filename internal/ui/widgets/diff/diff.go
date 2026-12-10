@@ -56,16 +56,23 @@ func ExtractPatchText(body string) string {
 	return ""
 }
 
+func resolvedFontSize(st Style) float32 {
+	if st.FontSize > 0 {
+		return st.FontSize
+	}
+	if size := theme.CurrentPreferences().Code.Size; size > 0 {
+		return size
+	}
+	return 12
+}
+
 // Spans turns unified diff text into colored RichText spans.
 func Spans(source string, st Style) []ui.Span {
 	source = strings.TrimSpace(source)
 	if source == "" {
 		return nil
 	}
-	size := theme.CurrentPreferences().Code.Size
-	if size <= 0 {
-		size = 12
-	}
+	size := resolvedFontSize(st)
 	fontFamily := theme.RenderPreferences().Code.Family
 	fg := st.FG
 	add := st.Add
@@ -105,7 +112,7 @@ type diffSpanCache struct {
 // View renders unified diff inside RichText.
 func View(c *ui.Context, source string, st Style) {
 	fontFamily := theme.RenderPreferences().Code.Family
-	codeSize := theme.CurrentPreferences().Code.Size
+	codeSize := resolvedFontSize(st)
 	host := ui.Box(c).FillWidth().MinWidth(0)
 	cache := ui.Local(host, "diff-spans-cache", func() diffSpanCache { return diffSpanCache{} })
 	if !cache.ready || cache.source != source || cache.style != st || cache.font != fontFamily || cache.size != codeSize {

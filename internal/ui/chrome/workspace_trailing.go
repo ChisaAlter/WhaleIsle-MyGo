@@ -217,7 +217,7 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 	})
 }
 func captionGitRule(c *ui.Context) {
-	ui.Box(c).Width(.5).Height(16).Shrink(0).Background(c.Theme().Border)
+	design.Hairline(c, true, c.Theme().Border).Height(16)
 }
 func captionGitControl(c *ui.Context, m WorkspaceTrailingModel, a captionGitAction, label bool) ui.Element {
 	disabled := a.disabled || !captionCanRun(m, a.id)

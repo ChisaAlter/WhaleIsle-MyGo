@@ -36,13 +36,19 @@ func ToolWebBlock(c *ui.Context, data WebData, st Style, labels WebLabels) ui.El
 		tertiary = secondary
 	}
 	root.Children(func() {
+		uiSize13 := theme.InterfaceSize(13)
+		uiSize14 := theme.InterfaceSize(14)
+		uiLine19 := theme.InterfaceSize(19)
+		uiLine20 := theme.InterfaceSize(20)
+		codeLine19 := prefs.Code.Size * 19 / 13
+		markerLine20 := prefs.Chat.Size * 20 / 14
 		if data.Kind == "fetch" {
 			root.Gap(design.Sp(1.5))
-			webResultLink(c.Key("fetch-url"), data.URL, data.URL, prefs.Code.Family, 13, 19, true, st)
+			webResultLink(c.Key("fetch-url"), data.URL, data.URL, prefs.Code.Family, prefs.Code.Size, codeLine19, true, st)
 			ui.Row(c.Key("meta")).MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, labels.HTTP+" "+webStatusNumber(data.StatusCode)).Font(prefs.Interface.Family).FontSize(13).FixedLineHeight(20).TextColor(secondary).NoWrap().Shrink(0)
+				ui.Text(c, labels.HTTP+" "+webStatusNumber(data.StatusCode)).Font(prefs.Interface.Family).FontSize(uiSize13).FixedLineHeight(uiLine20).TextColor(secondary).NoWrap().Shrink(0)
 				if data.Truncated {
-					ui.Text(c, labels.ContentTruncated).Font(prefs.Interface.Family).FontSize(13).FixedLineHeight(20).TextColor(tertiary).NoWrap().Shrink(0)
+					ui.Text(c, labels.ContentTruncated).Font(prefs.Interface.Family).FontSize(uiSize13).FixedLineHeight(uiLine20).TextColor(tertiary).NoWrap().Shrink(0)
 				}
 			})
 			return
@@ -57,7 +63,7 @@ func ToolWebBlock(c *ui.Context, data WebData, st Style, labels WebLabels) ui.El
 		}
 		empty := data.Answer == "" && len(data.Sources) == 0
 		if empty {
-			ui.Text(c, labels.NoResults).Font(prefs.Interface.Family).FontSize(13).FixedLineHeight(20).TextColor(secondary).MinWidth(0).Shrink(0)
+			ui.Text(c, labels.NoResults).Font(prefs.Interface.Family).FontSize(uiSize13).FixedLineHeight(uiLine20).TextColor(secondary).MinWidth(0).Shrink(0)
 		} else {
 			// The marker owns 2.5em of the list's inherited chat font. A separate
 			// column preserves the ordered marker when source text wraps or scrolls.
@@ -65,15 +71,15 @@ func ToolWebBlock(c *ui.Context, data WebData, st Style, labels WebLabels) ui.El
 				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Selectable().Children(func() {
 					for i, source := range data.Sources {
 						ui.Row(c.Key("source:" + strconv.Itoa(i))).FillWidth().MinWidth(0).Shrink(0).AlignItems(ui.Start).Children(func() {
-							ui.Text(c, strconv.Itoa(i+1)+".").Font(prefs.Chat.Family).FontSize(prefs.Chat.Size).FixedLineHeight(20).TextColor(st.FG).Width(prefs.Chat.Size*2.5).Padding(0, design.Sp(1.25), 0, 0).TextAlign(ui.End).NoWrap().Shrink(0).Unselectable()
+							ui.Text(c, strconv.Itoa(i+1)+".").Font(prefs.Chat.Family).FontSize(prefs.Chat.Size).FixedLineHeight(markerLine20).TextColor(st.FG).Width(prefs.Chat.Size*2.5).Padding(0, design.Sp(1.25), 0, 0).TextAlign(ui.End).NoWrap().Shrink(0).Unselectable()
 							ui.Column(c).Grow(1).MinWidth(0).Shrink(1).Children(func() {
-								webResultLink(c.Key("link"), source.URL, WebLinkLabel(source.URL, source.Title), prefs.Interface.Family, 14, 20, false, st)
+								webResultLink(c.Key("link"), source.URL, WebLinkLabel(source.URL, source.Title), prefs.Interface.Family, uiSize14, uiLine20, false, st)
 								pendingMargin := false
 								for _, detail := range []struct {
 									raw    string
 									height float32
 									color  ui.Color
-								}{{source.Snippet, 19, secondary}, {source.PublishedAt, 20, tertiary}} {
+								}{{source.Snippet, uiLine19, secondary}, {source.PublishedAt, uiLine20, tertiary}} {
 									if detail.raw == "" {
 										continue
 									}
@@ -82,7 +88,7 @@ func ToolWebBlock(c *ui.Context, data WebData, st Style, labels WebLabels) ui.El
 										pendingMargin = true
 										continue
 									}
-									ui.Text(c, text).Font(prefs.Interface.Family).FontSize(13).FixedLineHeight(detail.height).TextColor(detail.color).MinWidth(0).Shrink(0).Margin(design.Sp(0.5), 0, 0, 0).Selectable()
+									ui.Text(c, text).Font(prefs.Interface.Family).FontSize(uiSize13).FixedLineHeight(detail.height).TextColor(detail.color).MinWidth(0).Shrink(0).Margin(design.Sp(0.5), 0, 0, 0).Selectable()
 									pendingMargin = false
 								}
 								// Adjacent empty block margins collapse in the installed source li.
@@ -96,7 +102,7 @@ func ToolWebBlock(c *ui.Context, data WebData, st Style, labels WebLabels) ui.El
 			})
 		}
 		if data.Truncated {
-			ui.Text(c, labels.SourcesTruncated).Font(prefs.Interface.Family).FontSize(13).FixedLineHeight(20).TextColor(tertiary).Margin(design.Sp(2), 0, 0, 0).MinWidth(0).Shrink(0)
+			ui.Text(c, labels.SourcesTruncated).Font(prefs.Interface.Family).FontSize(uiSize13).FixedLineHeight(uiLine20).TextColor(tertiary).Margin(design.Sp(2), 0, 0, 0).MinWidth(0).Shrink(0)
 		}
 	})
 	return root
