@@ -41,6 +41,10 @@ func T(key string) string { return ui18n.T(key) }
 // on the language instead of using a full sentence per locale.
 func Locale() string { return ui18n.Locale() }
 
+// HTMLLang maps a locale id or bare language tag onto an allowlisted BCP 47
+// HTML lang attribute value ("zh-CN" or "en").
+func HTMLLang(locale string) string { return ui18n.HTMLLang(locale) }
+
 // Pick returns the Chinese string when the active catalog speaks Chinese and the
 // English one otherwise, for copy this layer chooses per language.
 func Pick(zh, en string) string { return ui18n.Pick(zh, en) }

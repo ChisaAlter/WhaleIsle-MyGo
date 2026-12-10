@@ -2764,6 +2764,16 @@ func Language(locale string) string {
 	return locale
 }
 
+// HTMLLang maps a locale id or bare language tag (such as Locale() or
+// Language()) onto an allowlisted BCP 47 HTML lang attribute value: "zh-CN" for
+// Chinese locales and "en" otherwise.
+func HTMLLang(locale string) string {
+	if Language(locale) == "zh" {
+		return LocaleZH
+	}
+	return LocaleEN
+}
+
 // ActiveLanguage reports the language the active catalog speaks.
 func ActiveLanguage() string {
 	return Language(Locale())

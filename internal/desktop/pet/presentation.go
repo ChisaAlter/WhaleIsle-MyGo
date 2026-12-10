@@ -5,6 +5,7 @@ import (
 	"html"
 	"strings"
 	"whaleisle/internal/config"
+	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -25,4 +26,11 @@ func (p *Companion) presentation() petPresentation {
 func renderPresentationPage(page []byte, v petPresentation) []byte {
 	b, _ := json.Marshal(v)
 	return []byte(strings.ReplaceAll(string(page), "{{PRESENTATION}}", html.EscapeString(string(b))))
+}
+
+func renderLangPage(page []byte, locale string) []byte {
+	if strings.TrimSpace(locale) == "" {
+		locale = storelocale.Locale()
+	}
+	return []byte(strings.Replace(string(page), `<html lang="zh-CN">`, `<html lang="`+storelocale.HTMLLang(locale)+`">`, 1))
 }
