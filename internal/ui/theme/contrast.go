@@ -1,19 +1,21 @@
 package theme
 
-// SecondaryInk returns the shipped palette's secondary label for a scheme
-// (--dsw-alias-label-secondary), as a CSS color.
+// SecondaryInk returns the active resolved palette's secondary label for a
+// scheme (--dsw-alias-label-secondary), as a CSS color.
 func SecondaryInk(dark bool) string {
+	t := Default()
 	if dark {
-		return deepseekDark.Secondary
+		return t.Dark.Secondary
 	}
-	return deepseekLight.Secondary
+	return t.Light.Secondary
 }
 
-// PrimaryInk returns the shipped palette's body label (--dsw-alias-label-primary)
-// for a scheme, as a CSS color.
+// PrimaryInk returns the active resolved palette's body label
+// (--dsw-alias-label-primary) for a scheme, as a CSS color.
 func PrimaryInk(dark bool) string {
+	t := Default()
 	if dark {
-		return deepseekDark.FG
+		return t.Dark.FG
 	}
-	return deepseekLight.FG
+	return t.Light.FG
 }

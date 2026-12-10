@@ -375,11 +375,7 @@ func View(c *ui.Context, m Model) {
 				}
 			})
 		}
-		// InputBar capsule radius (22px; Codex skin uses 18px).
-		cardRadius := theme.ContextRadii(c).Composer
-		if theme.ResolvedSkinLayout(m.ThemeID, m.SystemDark).Skin == theme.SkinCodex {
-			cardRadius = theme.LayoutForSkin(theme.SkinCodex).ComposerRadius
-		}
+		cardRadius := composerCardRadius(c, m.ThemeID, m.SystemDark)
 		card := ui.Column(c.Key("composer-card")).Label("Composer card").FillWidth().
 			Radius(cardRadius).Padding(design.Sp(2), 0, 0, 0).Gap(design.Sp(3))
 		if m.Hero {
@@ -389,14 +385,6 @@ func View(c *ui.Context, m Model) {
 			card.ObserveLayout(m.OnCardLayout)
 		}
 		focused := !inputDisabled && card.FocusWithin()
-		cardFill := composerCardFill(t)
-		cardBorder := composerCardBorder(t)
-		glassMode := t.Glass || chrome.BackdropActive()
-		prefs := chrome.BackdropPreferences()
-		transparentActive := prefs.Transparent && chrome.BackdropHasWallpaper()
-		if glassMode && !transparentActive && !m.SuppressBackdropBlur {
-			card.Material(glass.Blur{Radius: 24, Saturation: 0.50, Dither: true})
-		}
 		collapsedPill := m.Collapsed && !m.Hero && !inputDisabled
 		prevFocused := ui.Local(card, "composer-collapse-prev-focused", func() bool { return false })
 		newlyFocused := focused && !*prevFocused
@@ -408,29 +396,8 @@ func View(c *ui.Context, m Model) {
 			}
 		}
 		beamState := ui.Local(card, "composer-beam-timeline", func() beamTimeline { return beamTimeline{} })
-		card.Draw(func(p *ui.Painter, r ui.Rect) {
-			if t.Glass && t.IsDark() && !transparentActive {
-				p.Fill(r, cardFill, cardRadius)
-			} else if chrome.BackdropActive() {
-				base := cardFill
-				if t.IsDark() && !t.Glass {
-					base = design.DarkGlassCardBase
-				}
-				chrome.DrawGlass(p, r, base, chrome.MaterialPanel, cardRadius)
-			} else {
-				p.Fill(r, cardFill, cardRadius)
-			}
+		cardFill := decorateComposerCard(card, t, cardRadius, m.SuppressBackdropBlur, func(p *ui.Painter, r ui.Rect) {
 			paintComposerBeam(p, r, beam, beamState, showBeam, reducedMotion)
-		})
-		card.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if t.Glass && t.IsDark() {
-				px := composerCardBorderWidth(p)
-				inner := ui.Rect{X: r.X + px, Y: r.Y + px, W: r.W - 2*px, H: r.H - 2*px}
-				if inner.W > 0 && inner.H > 0 {
-					p.Stroke(inner, design.DarkGlassSurfaceRim, max(0, cardRadius-px), px)
-				}
-			}
-			p.Stroke(r, cardBorder, cardRadius, composerCardBorderWidth(p))
 		})
 		card.Children(func() {
 			if !inputDisabled && !collapsedPill {
@@ -1510,4 +1477,54 @@ func isAbsoluteWorkspacePath(p string) bool {
 		return true
 	}
 	return filepath.IsAbs(p)
+}
+
+// composerCardRadius resolves the InputBar capsule radius (22px; Codex skin uses 18px).
+func composerCardRadius(c *ui.Context, themeID string, systemDark bool) float32 {
+	cardRadius := theme.ContextRadii(c).Composer
+	if theme.ResolvedSkinLayout(themeID, systemDark).Skin == theme.SkinCodex {
+		cardRadius = theme.LayoutForSkin(theme.SkinCodex).ComposerRadius
+	}
+	return cardRadius
+}
+
+// decorateComposerCard applies the shared composer backdrop blur, glass surface
+// fill, dark-glass inner rim, and hairline border to both the main composer
+// card and ChildEditor.
+func decorateComposerCard(card ui.Element, t *design.Tokens, cardRadius float32, suppressBackdropBlur bool, drawExtra func(*ui.Painter, ui.Rect)) ui.Color {
+	cardFill := composerCardFill(t)
+	cardBorder := composerCardBorder(t)
+	glassMode := t.Glass || chrome.BackdropActive()
+	prefs := chrome.BackdropPreferences()
+	transparentActive := prefs.Transparent && chrome.BackdropHasWallpaper()
+	if glassMode && !transparentActive && !suppressBackdropBlur {
+		card.Material(glass.Blur{Radius: 24, Saturation: 0.50, Dither: true})
+	}
+	card.Draw(func(p *ui.Painter, r ui.Rect) {
+		if t.Glass && t.IsDark() && !transparentActive {
+			p.Fill(r, cardFill, cardRadius)
+		} else if chrome.BackdropActive() {
+			base := cardFill
+			if t.IsDark() && !t.Glass {
+				base = design.DarkGlassCardBase
+			}
+			chrome.DrawGlass(p, r, base, chrome.MaterialPanel, cardRadius)
+		} else {
+			p.Fill(r, cardFill, cardRadius)
+		}
+		if drawExtra != nil {
+			drawExtra(p, r)
+		}
+	})
+	card.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if t.Glass && t.IsDark() {
+			px := composerCardBorderWidth(p)
+			inner := ui.Rect{X: r.X + px, Y: r.Y + px, W: r.W - 2*px, H: r.H - 2*px}
+			if inner.W > 0 && inner.H > 0 {
+				p.Stroke(inner, design.DarkGlassSurfaceRim, max(0, cardRadius-px), px)
+			}
+		}
+		p.Stroke(r, cardBorder, cardRadius, composerCardBorderWidth(p))
+	})
+	return cardFill
 }

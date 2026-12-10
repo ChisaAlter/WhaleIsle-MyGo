@@ -86,9 +86,15 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 	}
 	trigger = trigger.Label(display).Tooltip(display + "  ·  " + i18n.T(i18n.KeyComposerShortcutEsc))
 	trigger.Bind(&nav.Anchor)
+	triggerInk := textColor
+	if trigger.Hovered() || trigger.Pressed() {
+		triggerInk = t.AccentForeground
+	} else if *open {
+		triggerInk = t.Foreground
+	}
 	trigger.Children(func() {
 		if opt.Icon != nil {
-			ui.Icon(c, opt.Icon).Size(design.IconXS, design.IconXS).Shrink(0)
+			ui.Icon(c, opt.Icon).Size(design.IconXS, design.IconXS).TextColor(triggerInk).Shrink(0)
 		}
 		if opt.Leading != nil {
 			opt.Leading()
@@ -99,7 +105,7 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 			}
 			widgets.FlipText(c, display, widgets.FlipTextOptions{
 				Key:        flipKey,
-				Color:      textColor,
+				Color:      triggerInk,
 				FontSize:   opt.FontSize,
 				FontWeight: opt.Weight,
 			}).Grow(1).MinWidth(0)
@@ -164,9 +170,16 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 							nav.Active = i
 						}
 					}
-					if i == nav.Active && nav.HighlightActive {
+					highlighted := (i == nav.Active && nav.HighlightActive) || row.Hovered() || row.Pressed()
+					labelInk := opt.Text
+					descInk := t.MutedForeground
+					checkInk := t.PopoverForeground
+					if highlighted {
 						row = row.Background(t.Accent).TextColor(t.AccentForeground)
-						if nav.ScrollActive {
+						labelInk = t.AccentForeground
+						descInk = t.AccentForeground
+						checkInk = t.AccentForeground
+						if i == nav.Active && nav.HighlightActive && nav.ScrollActive {
 							row.ScrollIntoView()
 							nav.ScrollActive = false
 						}
@@ -174,15 +187,15 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 					row.Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).MaxWidth(280).Gap(design.Sp(0.5)).Children(func() {
 							label := ui.Text(c, o.Label).MinWidth(0).SingleLine().FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight)
-							if opt.Text.A != 0 {
-								label.TextColor(opt.Text)
+							if labelInk.A != 0 {
+								label.TextColor(labelInk)
 							}
 							if o.Description != "" {
-								ui.Text(c, o.Description).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).MaxLines(2).TextColor(t.MutedForeground)
+								ui.Text(c, o.Description).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).MaxLines(2).TextColor(descInk)
 							}
 						})
 						if o.ID == selectedID {
-							cossIcon(c, coss.IconCheck, design.IconXS, t.PopoverForeground)
+							cossIcon(c, coss.IconCheck, design.IconXS, checkInk)
 						}
 					})
 					if row.Clicked() && pick != nil {

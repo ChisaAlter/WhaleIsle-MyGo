@@ -94,6 +94,9 @@ func terminalPalette(c *ui.Context) ansi.Palette {
 		Warning:          t.WarningForeground,
 		WarningSecondary: t.Warning,
 		Business:         t.Primary,
+		BrightBlue:       t.InfoForeground,
+		Cyan:             t.InfoForeground,
+		BrightCyan:       t.Info,
 	}
 }
 

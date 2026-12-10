@@ -13,20 +13,24 @@ import (
 // Total lexer input is linear in final code size. Settlement always highlights
 // the complete source, including multiline strings and comments.
 type codeHighlightCache struct {
-	language    string
-	code        string
-	checkpoint  string
-	spans       []ui.Span
-	style       Style
-	streaming   bool
-	initialized bool
-	font        string
-	tokenize    func(string, string, Style) []ui.Span
+	language       string
+	code           string
+	checkpoint     string
+	spans          []ui.Span
+	style          Style
+	streaming      bool
+	initialized    bool
+	font           string
+	hasCodeSurface bool
+	themeRev       uint64
+	tokenize       func(string, string, Style) []ui.Span
 }
 
 func (s *codeHighlightCache) update(language, code string, st Style) []ui.Span {
 	code = strings.TrimRight(code, "\n")
-	sameStyle := s.style.Dark == st.Dark && s.style.FontSize == st.FontSize && s.style.FG == st.FG && s.style.Muted == st.Muted && s.style.CodeBG == st.CodeBG && s.style.LineNumbers == st.LineNumbers
+	hasCodeSurface := st.CodeSurface != nil
+	themeRev := theme.Revision()
+	sameStyle := s.style.Dark == st.Dark && s.style.FontSize == st.FontSize && s.style.FG == st.FG && s.style.Muted == st.Muted && s.style.CodeBG == st.CodeBG && s.style.LineNumbers == st.LineNumbers && s.hasCodeSurface == hasCodeSurface && s.themeRev == themeRev
 	reset := !s.initialized || s.language != language || !sameStyle || s.font != theme.RenderPreferences().Code.Family || !strings.HasPrefix(code, s.code)
 	if reset {
 		s.checkpoint = ""
@@ -41,6 +45,8 @@ func (s *codeHighlightCache) update(language, code string, st Style) []ui.Span {
 		s.checkpoint = code
 	}
 	s.language, s.code, s.style, s.streaming, s.initialized = language, code, st, st.Streaming, true
+	s.hasCodeSurface = hasCodeSurface
+	s.themeRev = themeRev
 	s.font = theme.RenderPreferences().Code.Family
 	if len(s.checkpoint) == len(code) {
 		return s.spans
