@@ -2,10 +2,15 @@ package update
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -230,5 +235,285 @@ func TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy(t *testing.T) {
 	t.Setenv("WHALEISLE_UPDATE_REQUIRE_SIGNATURE", "0")
 	if !nativeSignatureRequired("WhaleIsle") {
 		t.Fatal("expected explicit publisher to enforce signature verification")
+	}
+}
+
+func assertNoFilesOutsideDestDir(t *testing.T, workDir, destDir string) {
+	t.Helper()
+	absDest, err := filepath.Abs(filepath.Clean(destDir))
+	if err != nil {
+		t.Fatalf("resolve destDir: %v", err)
+	}
+	err = filepath.WalkDir(workDir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		absPath, err := filepath.Abs(filepath.Clean(p))
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(absDest, absPath)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			t.Errorf("unexpected file created outside DestDir (%s): %s", absDest, absPath)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk workDir: %v", err)
+	}
+}
+
+func TestStageFileNameSanitizationAndContainment(t *testing.T) {
+	destDir := filepath.Join(t.TempDir(), "parent", "staging")
+	cases := []struct {
+		url      string
+		wantLeaf string
+	}{
+		{"https://example.com/release/..", defaultStageFileName},
+		{"https://example.com/release/..?q=1", defaultStageFileName},
+		{"https://example.com/release/..#frag", defaultStageFileName},
+		{"https://example.com/release/.", defaultStageFileName},
+		{"https://example.com/", defaultStageFileName},
+		{"https://example.com/release/", defaultStageFileName},
+		{"https://example.com/C:", defaultStageFileName},
+		{"https://example.com/C:setup.exe", defaultStageFileName},
+		{"https://example.com/release/%2e%2e", defaultStageFileName},
+		{"https://example.com/release/WhaleIsle-Setup.exe", "WhaleIsle-Setup.exe"},
+		{"https://example.com/release/WhaleIsle.dmg?sig=1#top", "WhaleIsle.dmg"},
+	}
+	for _, tc := range cases {
+		if got := stageLeafName(tc.url); got != tc.wantLeaf {
+			t.Errorf("stageLeafName(%q) = %q, want %q", tc.url, got, tc.wantLeaf)
+		}
+		wantPath := filepath.Join(destDir, tc.wantLeaf)
+		if gotPath := stageFileName(destDir, tc.url); gotPath != wantPath {
+			t.Errorf("stageFileName(%q, %q) = %q, want %q", destDir, tc.url, gotPath, wantPath)
+		}
+		if err := ensurePathWithinDir(destDir, wantPath); err != nil {
+			t.Errorf("ensurePathWithinDir(%q, %q) unexpected error: %v", destDir, wantPath, err)
+		}
+	}
+
+	// Containment helper must reject parent escapes, DestDir itself, and nested subpaths.
+	for _, bad := range []string{
+		destDir,
+		filepath.Join(destDir, ".."),
+		filepath.Join(destDir, "..", "parent.part"),
+		filepath.Join(destDir, "nested", "installer.exe"),
+	} {
+		if err := ensurePathWithinDir(destDir, bad); err == nil {
+			t.Errorf("ensurePathWithinDir(%q, %q) unexpectedly succeeded", destDir, bad)
+		}
+	}
+
+	// receiveUpdatePayload must fail before any filesystem read/write on escaping leaf names.
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, badLeaf := range []string{"..", "../parent.part", ".", "sub/file.part"} {
+		if _, _, err := receiveUpdatePayload(context.Background(), StageOptions{
+			Resume:       true,
+			ReleaseURL:   "http://127.0.0.1/release/..",
+			ExpectSHA256: strings.Repeat("a", 64),
+			ExpectSize:   16,
+		}, nil, root, destDir, badLeaf, 1024); err == nil {
+			t.Errorf("receiveUpdatePayload with bad leaf %q unexpectedly succeeded", badLeaf)
+		}
+	}
+	assertNoFilesOutsideDestDir(t, filepath.Dir(filepath.Dir(destDir)), destDir)
+}
+
+func TestDownloadAndStageOptsResumeConfinesTraversalURLs(t *testing.T) {
+	payload := []byte("first-8!remaining-staged-payload")
+	sum := sha256.Sum256(payload)
+	sumHex := hex.EncodeToString(sum[:])
+
+	suffixes := []string{
+		"/release/..",
+		"/release/..?q=1",
+		"/release/..#frag",
+		"/release/.",
+		"/release/",
+		"/C:",
+	}
+	for _, suffix := range suffixes {
+		t.Run(suffix, func(t *testing.T) {
+			var interrupt bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if interrupt {
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write(payload[:8])
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+					<-r.Context().Done()
+					return
+				}
+				if rng := r.Header.Get("Range"); rng == "bytes=8-" {
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes 8-%d/%d", len(payload)-1, len(payload)))
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = w.Write(payload[8:])
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(payload)
+			}))
+			defer srv.Close()
+
+			workDir := t.TempDir()
+			destDir := filepath.Join(workDir, "parent", "staging")
+			releaseURL := srv.URL + suffix
+
+			// First pass: interrupt mid-download with Resume: true to verify .part and .part.json stay inside destDir.
+			interrupt = true
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			_, err := DownloadAndStageOpts(ctx, StageOptions{
+				ReleaseURL:   releaseURL,
+				DestDir:      destDir,
+				Resume:       true,
+				HTTPClient:   srv.Client(),
+				ExpectSHA256: sumHex,
+				ExpectSize:   int64(len(payload)),
+				OnProgress: func(received, _ int64) {
+					if received >= 8 {
+						cancel()
+					}
+				},
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled on interrupted download, got %v", err)
+			}
+			assertNoFilesOutsideDestDir(t, workDir, destDir)
+			wantPart := filepath.Join(destDir, defaultStageFileName+".part")
+			if st, err := os.Stat(wantPart); err != nil || st.Size() != 8 {
+				t.Fatalf("expected 8-byte partial inside destDir at %s, got st=%v err=%v", wantPart, st, err)
+			}
+			if _, err := os.Stat(wantPart + ".json"); err != nil {
+				t.Fatalf("expected resume metadata inside destDir at %s.json, got err=%v", wantPart, err)
+			}
+
+			// Second pass: resume and complete staging strictly inside destDir.
+			interrupt = false
+			res, err := DownloadAndStageOpts(context.Background(), StageOptions{
+				ReleaseURL:   releaseURL,
+				DestDir:      destDir,
+				Resume:       true,
+				HTTPClient:   srv.Client(),
+				ExpectSHA256: sumHex,
+				ExpectSize:   int64(len(payload)),
+			})
+			if err != nil {
+				t.Fatalf("DownloadAndStageOpts(%q) failed: %v", releaseURL, err)
+			}
+			wantDest := filepath.Join(destDir, defaultStageFileName)
+			if res.Path != wantDest {
+				t.Fatalf("staged path = %q, want %q", res.Path, wantDest)
+			}
+			got, err := os.ReadFile(res.Path)
+			if err != nil || string(got) != string(payload) {
+				t.Fatalf("staged payload = %q err=%v, want %q", got, err, payload)
+			}
+			assertNoFilesOutsideDestDir(t, workDir, destDir)
+		})
+	}
+}
+
+func TestApplyBlockPatchOptsResumeConfinesTraversalURLs(t *testing.T) {
+	payload := []byte("AAAAAAAA" + "BBBBBBBB" + "CCCCCCCC")
+	whole := sha256.Sum256(payload)
+	wholeHex := hex.EncodeToString(whole[:])
+	info := BlockMapInfo{FileSize: int64(len(payload))}
+	for off := 0; off < len(payload); off += 8 {
+		blk := sha256.Sum256(payload[off : off+8])
+		info.Blocks = append(info.Blocks, BlockEntry{
+			Offset: int64(off),
+			Size:   8,
+			SHA256: hex.EncodeToString(blk[:]),
+		})
+	}
+
+	suffixes := []string{
+		"/release/..",
+		"/release/..?q=1",
+		"/release/.",
+	}
+	for _, suffix := range suffixes {
+		t.Run(suffix, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				start, end, ok := parseBytesRange(r.Header.Get("Range"), int64(len(payload)))
+				if !ok {
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write(payload)
+					return
+				}
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(payload)))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(payload[start : end+1])
+			}))
+			defer srv.Close()
+
+			oldPath := filepath.Join(t.TempDir(), "base.exe")
+			if err := os.WriteFile(oldPath, []byte("ZZZZZZZZZZZZZZZZZZZZZZZZ"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			workDir := t.TempDir()
+			patchDestDir := filepath.Join(workDir, "parent", "staging")
+			releaseURL := srv.URL + suffix
+
+			// Interrupt after the first block to verify .part stays strictly inside patchDestDir.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			opt := PatchOptions{
+				Resume:  true,
+				OldPath: oldPath,
+				Feed: Feed{
+					URL:    releaseURL,
+					Size:   int64(len(payload)),
+					SHA256: wholeHex,
+				},
+				BlockMap:   info,
+				DestDir:    patchDestDir,
+				HTTPClient: srv.Client(),
+				OnProgress: func(n, _ int64) {
+					if n >= 8 {
+						cancel()
+					}
+				},
+			}
+			if _, err := ApplyBlockPatchOpts(ctx, opt); !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected context.Canceled on paused block patch, got %v", err)
+			}
+			assertNoFilesOutsideDestDir(t, workDir, patchDestDir)
+			wantPart := filepath.Join(patchDestDir, defaultStageFileName+".part")
+			if _, err := os.Stat(wantPart); err != nil {
+				t.Fatalf("expected partial file inside patchDestDir at %s, got err=%v", wantPart, err)
+			}
+
+			// Resume and complete block patch strictly inside patchDestDir.
+			opt.OnProgress = nil
+			res, err := ApplyBlockPatchOpts(context.Background(), opt)
+			if err != nil {
+				t.Fatalf("ApplyBlockPatchOpts(%q) failed: %v", releaseURL, err)
+			}
+			wantDest := filepath.Join(patchDestDir, defaultStageFileName)
+			if res.Path != wantDest {
+				t.Fatalf("patched path = %q, want %q", res.Path, wantDest)
+			}
+			got, err := os.ReadFile(res.Path)
+			if err != nil || string(got) != string(payload) {
+				t.Fatalf("patched payload = %q err=%v, want %q", got, err, payload)
+			}
+			assertNoFilesOutsideDestDir(t, workDir, patchDestDir)
+		})
 	}
 }
