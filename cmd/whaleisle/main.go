@@ -376,8 +376,11 @@ type mainState struct {
 	// startupOrch owns readiness levels and the startup tier plan.
 	startupOrch              startupOrchestration
 	launcherImportCategories map[string]bool
+	launcherImportCategory   string
 	launcherImportCatalog    *importer.Catalog
 	launcherImportScan       importCatalogScan
+	pendingPluginHandoff     importer.PendingPluginHandoff
+	pendingPluginHandoffOK   bool
 	launcherStartCancel      context.CancelFunc
 	quitRequestPending       bool
 	quitCleanupFinished      bool

@@ -167,6 +167,10 @@ type Model struct {
 	ImportAttachments *bool
 	// ImportCategories maps chip id ??found (from importer.Report.CategoryFound).
 	ImportCategories map[string]bool
+	// ImportCategory is the active import category tab id ("sessions", "plugins", ...).
+	// When empty, importPanel falls back to its package-level default.
+	ImportCategory         string
+	OnSelectImportCategory func(string)
 	// ImportCatalog is the live scanImport inventory (item rows + selection).
 	ImportCatalog  *importer.Catalog
 	OnStartImport  func()
@@ -545,6 +549,10 @@ func importPanel(c *ui.Context, m Model) {
 		if m.ImportCatalog != nil {
 			counts = m.ImportCatalog.CategoryCounts()
 		}
+		activeCat := m.ImportCategory
+		if activeCat == "" {
+			activeCat = importCatActive
+		}
 		ui.Row(c).FillWidth().Gap(design.Sp(1.5)).Role(ui.RoleTabList).FocusGroup(ui.Horizontal).Children(func() {
 			for _, cat := range cats {
 				n, d := 0, 0
@@ -558,7 +566,7 @@ func importPanel(c *ui.Context, m Model) {
 				}
 				label := fmt.Sprintf("%s %d/%d", cat.name, n, d)
 				id := cat.id
-				active := importCatActive == id
+				active := activeCat == id
 				variant := coss.ButtonOutline
 				if active {
 					variant = coss.ButtonSecondary
@@ -569,7 +577,11 @@ func importPanel(c *ui.Context, m Model) {
 					Pressed: active,
 				}).Grow(1).MinWidth(0).Role(ui.RoleTab).Checked(active).Padding(design.Sp(1.5), design.Sp(1))
 				if btn.Clicked() {
-					importCatActive = id
+					if m.OnSelectImportCategory != nil {
+						m.OnSelectImportCategory(id)
+					} else {
+						importCatActive = id
+					}
 					c.Invalidate()
 				}
 			}
@@ -580,7 +592,7 @@ func importPanel(c *ui.Context, m Model) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyLauncherImportByDir)).FontSize(theme.InterfaceSize(13)).FontWeight(600).TextColor(pal.primary).Grow(1)
 				if ghostSmall(c, pal, i18n.T(i18n.KeyLauncherImportSelectAll)).Clicked() && m.ImportCatalog != nil {
-					if items := m.ImportCatalog.ItemsFor(importCatActive); items != nil {
+					if items := m.ImportCatalog.ItemsFor(activeCat); items != nil {
 						for i := range *items {
 							if (*items)[i].Blocker.Importable() {
 								(*items)[i].Selected = true
@@ -590,7 +602,7 @@ func importPanel(c *ui.Context, m Model) {
 					c.Invalidate()
 				}
 				if ghostSmall(c, pal, i18n.T(i18n.KeyLauncherImportSelectNone)).Clicked() && m.ImportCatalog != nil {
-					if items := m.ImportCatalog.ItemsFor(importCatActive); items != nil {
+					if items := m.ImportCatalog.ItemsFor(activeCat); items != nil {
 						for i := range *items {
 							(*items)[i].Selected = false
 						}
@@ -603,15 +615,15 @@ func importPanel(c *ui.Context, m Model) {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 					itemsPtr := (*[]importer.CatalogItem)(nil)
 					if m.ImportCatalog != nil {
-						itemsPtr = m.ImportCatalog.ItemsFor(importCatActive)
+						itemsPtr = m.ImportCatalog.ItemsFor(activeCat)
 					}
-					if importCatActive == "plugins" {
+					if activeCat == "plugins" {
 						ui.Text(c, i18n.T(i18n.KeyLauncherImportPluginsNote)).
 							FontSize(12).TextColor(pal.accent)
 					}
 					if itemsPtr == nil || len(*itemsPtr) == 0 {
 						empty := i18n.T(i18n.KeyLauncherImportEmptyItems)
-						switch importCatActive {
+						switch activeCat {
 						case "sessions":
 							empty = i18n.T(i18n.KeyLauncherImportEmptySessions)
 						case "skills":
@@ -626,15 +638,17 @@ func importPanel(c *ui.Context, m Model) {
 							empty = i18n.T(i18n.KeyLauncherImportEmptyPresets)
 						}
 						ui.Text(c, empty).FontSize(theme.InterfaceSize(13)).TextColor(pal.tertiary)
-					} else if importCatActive == "sessions" {
+					} else if activeCat == "sessions" {
 						importSessionGroups(c, pal, *itemsPtr)
+					} else if activeCat == "plugins" {
+						importPluginGroups(c, pal, *itemsPtr)
 					} else {
 						for i := range *itemsPtr {
 							idx := i
 							it := &(*itemsPtr)[idx]
 							ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 								label := it.Label
-								if it.Group != "" && importCatActive == "sessions" {
+								if it.Group != "" && activeCat == "sessions" {
 									label = it.Group + " / " + it.Label
 								} else if it.Group != "" {
 									label = it.Label + " / " + it.Group
