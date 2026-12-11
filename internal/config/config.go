@@ -146,6 +146,9 @@ type Config struct {
 	TerminalHeight float32 `json:"goTerminalHeight"`
 	// HostTerminalShell is a client-local preference, validated by Host discovery.
 	HostTerminalShell string `json:"goHostTerminalShell"`
+	// LocalTerminalShell is a client-local preference for the embedded local
+	// terminal, validated against locally discovered shells.
+	LocalTerminalShell string `json:"goLocalTerminalShell"`
 	// WallpaperPath is an optional local image for the main window backdrop
 	// (Go-native; Electron wallpaper lives in ui-theme host settings).
 	WallpaperPath string `json:"goWallpaperPath"`

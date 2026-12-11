@@ -483,6 +483,12 @@ const (
 	KeyTerminalUnavailable                = "terminal.unavailable"
 	KeyTerminalRestart                    = "terminal.restart"
 	KeyTerminalCopyCwd                    = "terminal.copy_cwd"
+	KeyTerminalClear                      = "terminal.clear"
+	KeyTerminalRename                     = "terminal.rename"
+	KeyTerminalChooseShell                = "terminal.choose_shell"
+	KeyTerminalNewWithShell               = "terminal.new_with_shell"
+	KeyTerminalDefaultShell               = "terminal.default_shell"
+	KeyTerminalSystemDefault              = "terminal.system_default"
 	KeyGitFetch                           = "git.fetch"
 	KeyGitPull                            = "git.pull"
 	KeyGitPush                            = "git.push"
@@ -1547,6 +1553,12 @@ var zhCN = map[string]string{
 	KeyTerminalUnavailable:                "终端不可用",
 	KeyTerminalRestart:                    "重启",
 	KeyTerminalCopyCwd:                    "复制路径",
+	KeyTerminalClear:                      "清屏",
+	KeyTerminalRename:                     "重命名终端",
+	KeyTerminalChooseShell:                "选择 Shell",
+	KeyTerminalNewWithShell:               "新建终端（选择 Shell）",
+	KeyTerminalDefaultShell:               "默认 Shell",
+	KeyTerminalSystemDefault:              "系统默认",
 	KeyGitFetch:                           "取",
 	KeyGitPull:                            "拉",
 	KeyGitPush:                            "推",
@@ -2441,6 +2453,12 @@ var en = map[string]string{
 	KeyTerminalUnavailable:                "Terminal unavailable",
 	KeyTerminalRestart:                    "Restart",
 	KeyTerminalCopyCwd:                    "Copy path",
+	KeyTerminalClear:                      "Clear screen",
+	KeyTerminalRename:                     "Rename terminal",
+	KeyTerminalChooseShell:                "Choose shell",
+	KeyTerminalNewWithShell:               "New terminal (choose shell)",
+	KeyTerminalDefaultShell:               "Default shell",
+	KeyTerminalSystemDefault:              "System default",
 	KeyGitFetch:                           "Fetch",
 	KeyGitPull:                            "Pull",
 	KeyGitPush:                            "Push",

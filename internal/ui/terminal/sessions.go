@@ -4,14 +4,55 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"whaleisle/internal/desktop/terminalruntime"
 )
 
 // Sessions keeps each workspace's PTYs and split groups together. Switching or
 // hiding never kills a shell. CloseWorkspace removes a workspace; Close is for exit.
 // Access is serialized by the main state's lock.
 type Sessions struct {
-	panels map[string]*Panel
-	open   func(string, bool) *Panel
+	panels       map[string]*Panel
+	open         func(string, bool) *Panel
+	shells       []terminalruntime.ShellOption
+	defaultShell terminalruntime.ShellOption
+}
+
+// ConfigureShells installs discovered local shells and resolves the persisted
+// default shell preference. Existing panes keep their running shell; only new
+// panes and splits use the updated default.
+func (s *Sessions) ConfigureShells(shells []terminalruntime.ShellOption, preferred string) string {
+	s.shells = cloneShellOptions(shells)
+	return s.SetDefaultShell(preferred)
+}
+
+// SetDefaultShell updates the default shell for future panes across workspaces.
+// Returns the resolved shell path (empty if system default).
+func (s *Sessions) SetDefaultShell(preferred string) string {
+	resolved, ok := terminalruntime.ResolvePreferredShell(s.shells, preferred)
+	if !ok {
+		s.defaultShell = terminalruntime.ShellOption{}
+	} else {
+		s.defaultShell = resolved
+	}
+	for _, p := range s.panels {
+		if p != nil {
+			p.SetDefaultShell(s.defaultShell)
+		}
+	}
+	return s.defaultShell.Path
+}
+
+func cloneShellOptions(items []terminalruntime.ShellOption) []terminalruntime.ShellOption {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]terminalruntime.ShellOption, len(items))
+	for i, item := range items {
+		item.Args = append([]string(nil), item.Args...)
+		out[i] = item
+	}
+	return out
 }
 
 func workspaceKey(root string) string {
@@ -39,11 +80,15 @@ func (s *Sessions) Get(root string, dark bool) *Panel {
 	if p := s.panels[key]; p != nil {
 		return p
 	}
-	open := s.open
-	if open == nil {
-		open = Open
+	var p *Panel
+	if s.open != nil {
+		p = s.open(strings.TrimSpace(root), dark)
+		if p != nil {
+			p.SetDefaultShell(s.defaultShell)
+		}
+	} else {
+		p = OpenWithShell(strings.TrimSpace(root), dark, s.defaultShell)
 	}
-	p := open(strings.TrimSpace(root), dark)
 	s.panels[key] = p
 	return p
 }

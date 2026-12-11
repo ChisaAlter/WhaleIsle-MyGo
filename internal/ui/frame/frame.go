@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/media"
+	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/desktop/voiceinput"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/store/hostterminal"
@@ -387,6 +388,9 @@ type Model struct {
 	HostTerminalStore     *hostterminal.Store
 	HostTerminalUI        *termui.HostState
 	TerminalShellsNote    string
+	TerminalShells        []terminalruntime.ShellOption
+	TerminalDefaultShell  string
+	OnSelectTerminalShell func(string) error
 	OnAddSelectionToChat  func(string) error
 	OnOpenTerminalTarget  func(string) error
 	CanAddSelectionToChat bool
@@ -888,7 +892,9 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 			centerTerminalColumnPtr(c, m, paintChat, func() {
 				termui.View(c, termui.Model{
 					Panel: m.Terminal, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
-					ShellsNote: m.TerminalShellsNote, OnRestart: m.OnRestartTerminal, OnClose: m.OnCloseTerminal,
+					ShellsNote: m.TerminalShellsNote, Shells: m.TerminalShells,
+					DefaultShell: m.TerminalDefaultShell, OnSelectDefaultShell: m.OnSelectTerminalShell,
+					OnRestart: m.OnRestartTerminal, OnClose: m.OnCloseTerminal,
 					OnAddToChat: m.OnAddSelectionToChat, CanAddToChat: m.CanAddSelectionToChat,
 					TargetBinding: m.FileBindingID, OnOpenTarget: m.OnOpenTerminalTarget, OnOpenShortcuts: m.OnOpenSettings,
 				})
