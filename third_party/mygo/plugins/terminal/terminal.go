@@ -38,6 +38,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal/internal/pty"
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
+	"github.com/egoist/mygo/ui"
 )
 
 // Options configure a terminal.
@@ -129,12 +130,14 @@ type Terminal struct {
 	in   inputQueue
 
 	// mu guards the emulator, which the reader changes and frames read.
-	mu      sync.Mutex
-	term    *vt.Terminal
-	size    gridSize
-	events  events
-	closed  bool
-	clipOut []string // what programs copied, for the view to write
+	mu             sync.Mutex
+	term           *vt.Terminal
+	size           gridSize
+	events         events
+	closed         bool
+	contentVersion uint64
+	search         searchController
+	clipOut        []string // what programs copied, for the view to write
 	// src is the program's pseudo-terminal, or Conn: nil until the
 	// program starts, from launch, its options.
 	src              io.ReadWriteCloser
@@ -165,8 +168,9 @@ type Terminal struct {
 
 	// curTheme is the view's theme, for the program's questions; t.mu
 	// guards it. v is the view's state, on the main thread.
-	curTheme *Theme
-	v        *view
+	curTheme      *Theme
+	v             *view
+	onContextMenu func(*ui.Menu)
 }
 
 // gridSize is the size of the screen in cells and of a cell in pixels.
@@ -391,6 +395,7 @@ func (t *Terminal) write(p []byte) {
 	var title string
 	if t.term != nil {
 		t.term.Write(p)
+		t.contentVersion++
 		ev, t.events = t.events, events{}
 		if ev.title {
 			title = t.term.Title()
@@ -438,6 +443,7 @@ func (t *Terminal) ended() {
 			msg = "\r\n" + msg
 		}
 		t.term.Write([]byte("\x1b[0;2m" + msg + "\x1b[0m"))
+		t.contentVersion++
 	}
 	t.mu.Unlock()
 	t.finish()
@@ -622,10 +628,15 @@ func (t *Terminal) Close() error {
 	// free it under the locks.
 	t.mu.Lock()
 	t.rmu.Lock()
-	t.term.Free()
-	t.term = nil
-	t.rs.Free()
-	t.rs = nil
+	t.clearSearchLocked()
+	if t.term != nil {
+		t.term.Free()
+		t.term = nil
+	}
+	if t.rs != nil {
+		t.rs.Free()
+		t.rs = nil
+	}
 	t.rmu.Unlock()
 	t.mu.Unlock()
 	t.redraw()
@@ -690,6 +701,7 @@ func (t *Terminal) resize(s gridSize) {
 	}
 	t.size = s
 	t.term.Resize(s.cols, s.rows, s.cellW, s.cellH)
+	t.contentVersion++
 	if t.ReadOnly() {
 		return
 	}

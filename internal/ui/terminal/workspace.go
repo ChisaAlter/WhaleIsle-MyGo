@@ -17,6 +17,7 @@ type terminalPane struct {
 	id               uint64
 	term             *myterm.Terminal
 	err              error
+	find             terminalFindState
 }
 
 type terminalGroup struct {
@@ -126,6 +127,7 @@ func (p *Panel) Restart(dark bool) {
 		_ = pane.term.Close()
 		pane.term = nil
 	}
+	pane.find.reset(nil)
 	pane.term, pane.err = openNativeTerminal(p.cwd, dark, p.linkActivator(pane))
 	p.notice = ""
 	p.activate(pane.id)
@@ -137,6 +139,7 @@ func (p *Panel) closePane(id uint64) {
 		return
 	}
 	wasFocused := p.focused == id || (p.focused != 0 && p.active == id)
+	pane.find.reset(nil)
 	if pane.term != nil {
 		_ = pane.term.Close()
 	}

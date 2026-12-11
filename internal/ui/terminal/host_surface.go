@@ -43,6 +43,10 @@ func HostResourceMenu(menu *ui.Menu, h *HostState, store *hostterminal.Store, se
 			}
 		}
 	})
+	if menu.Item(terminalLabel("查找输出", "Find output")).Disabled(h.terminal == nil).Chosen() {
+		h.OpenFind()
+		selected = true
+	}
 	if menu.Item(terminalLabel("终端管理…", "Terminal management…")).Chosen() {
 		h.manageOpen = true
 		selected = true
@@ -76,11 +80,22 @@ func hostSurface(c *ui.Context, h *HostState, store *hostterminal.Store, session
 		}
 		if h.terminal != nil {
 			h.terminal.SetReadOnly(!v.Writable)
+			bg := chrome.Color(colors.BG)
+			dark := bg.R < 128 && bg.G < 128 && bg.B < 128
+			paintTerminalFindBar(c, "host-terminal-find-bar", &h.find, h.terminal, colors, dark, func() {
+				h.focusTerminalPending = true
+			})
+			h.terminal.SetContextMenu(func(menu *ui.Menu) {
+				HostResourceMenu(menu, h, store, session)
+			})
 			termView := myterm.View(c, h.terminal).FillWidth().Grow(1).MinWidth(0).MinHeight(0)
-			if actions.FocusTerminal && !h.manageOpen && !h.confirmClose {
+			if (actions.FocusTerminal || h.focusTerminalPending) && !h.manageOpen && !h.confirmClose && !h.find.open {
 				termView.Focus()
+				h.focusTerminalPending = false
 			}
+			h.focused = termView.Focused()
 		} else {
+			h.focused = false
 			ui.Column(c).Label("Terminal").FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(5), design.Sp(3)).Gap(design.Sp(2)).Children(func() {
 				message := terminalLabel("选择或新建一个终端", "Choose or create a terminal")
 				if !v.ClientReady || session == "" {

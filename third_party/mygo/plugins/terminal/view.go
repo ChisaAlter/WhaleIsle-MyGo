@@ -68,11 +68,14 @@ type view struct {
 	ox, oy                 int
 	cols, rows             int
 
-	colors    vt.Colors
-	cursor    vt.Cursor
-	scrollbar vt.Scrollbar
-	lines     []rowCache
-	shaped    lru
+	colors           vt.Colors
+	cursor           vt.Cursor
+	scrollbar        vt.Scrollbar
+	lines            []rowCache
+	searchSpans      [][]searchSpan
+	searchMarkerRows []int
+	searchActiveRow  int
+	shaped           lru
 
 	keys    *vt.KeyEncoder
 	mouse   *vt.MouseEncoder
@@ -191,6 +194,17 @@ func (v *view) caret() ui.Rect {
 	return ui.Rect{X: x, Y: y, W: cw, H: ch}
 }
 
+// SetContextMenu registers an optional callback that appends embedder-specific
+// menu items to the terminal's right-click context menu.
+func (t *Terminal) SetContextMenu(fn func(m *ui.Menu)) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.onContextMenu = fn
+	t.mu.Unlock()
+}
+
 // menu is the terminal's context menu.
 func (v *view) menu(m *ui.Menu) {
 	t := v.t
@@ -203,6 +217,7 @@ func (v *view) menu(m *ui.Menu) {
 	if t.term != nil {
 		text, selected = t.term.SelectionText()
 	}
+	extra := t.onContextMenu
 	t.mu.Unlock()
 	if m.Item("Copy").Shortcut(cmd, ui.KeyC).Disabled(!selected || text == "" || !t.canCopy()).Chosen() && t.canCopy() {
 		v.services.WriteClipboard(text)
@@ -216,6 +231,10 @@ func (v *view) menu(m *ui.Menu) {
 	m.Separator()
 	if m.Item("Clear Scrollback").Disabled(t.ReadOnly()).Chosen() {
 		t.Feed([]byte("\x1b[3J"))
+	}
+	if extra != nil {
+		m.Separator()
+		extra(m)
 	}
 }
 

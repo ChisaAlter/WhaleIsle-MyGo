@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"testing"
 	"whaleisle/internal/store/session"
+	termui "whaleisle/internal/ui/terminal"
 )
 
 func TestPageCommandsRespectInputOwnership(t *testing.T) {
@@ -90,4 +91,33 @@ func TestPageCommandsRespectInputOwnership(t *testing.T) {
 func pressFramePhysicalKey(tt *ui.Tester, mods ui.Modifiers, key ui.Key, code string) {
 	tt.PhysicalKeyDown(code, key, mods, false, false, false)
 	tt.PhysicalKeyUp(code, key, mods, false)
+}
+
+func TestTerminalFindShortcutDispatchesOnlyWhenTerminalFocused(t *testing.T) {
+	p := termui.Open("", false)
+	defer p.Close()
+	if pageCommandEnabled(&Model{Terminal: p}, false, "terminal.find") {
+		t.Fatal("terminal.find should be disabled when no terminal pane is focused")
+	}
+	h := &termui.HostState{}
+	if pageCommandEnabled(&Model{HostTerminalUI: h}, false, "terminal.find") {
+		t.Fatal("terminal.find should be disabled when Host terminal has no active session")
+	}
+	// Verify terminal scope registration allows dispatching inside a TerminalShortcutScope element.
+	mods := ui.Cmd | ui.Shift
+	if runtime.GOOS == "darwin" {
+		mods = ui.Cmd
+	}
+	triggered := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		termBox := ui.Box(c).Focusable().Focus().Label("Terminal")
+		ui.TerminalShortcutScope(termBox)
+		if c.PhysicalShortcut(mods, "KeyF", "", "terminal.find-test", "terminal") {
+			triggered = true
+		}
+	}, 400, 200)
+	pressFramePhysicalKey(tt, mods, ui.KeyF, "KeyF")
+	if !triggered {
+		t.Fatal("terminal.find physical shortcut did not trigger inside TerminalShortcutScope")
+	}
 }

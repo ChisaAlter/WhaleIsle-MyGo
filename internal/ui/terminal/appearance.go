@@ -47,11 +47,13 @@ const (
 // engine's sixteen colors.
 func terminalTheme(colors theme.Colors, dark bool) *myterm.Theme {
 	th := &myterm.Theme{
-		Background: chrome.Color(colors.BG),
-		Foreground: chrome.Color(colors.FG),
-		Cursor:     terminalCursor(dark),
-		Selection:  terminalSelection(dark),
-		Palette:    ansiColors,
+		Background:        chrome.Color(colors.BG),
+		Foreground:        chrome.Color(colors.FG),
+		Cursor:            terminalCursor(dark),
+		Selection:         terminalSelection(dark),
+		SearchMatch:       design.TerminalSearchMatch(dark),
+		SearchActiveMatch: design.TerminalSearchActiveMatch(dark),
+		Palette:           ansiColors,
 	}
 	// A block cursor is drawn over the glyph it covers, so its text takes the
 	// pane's background, as the reference leaves CursorText to the renderer.
