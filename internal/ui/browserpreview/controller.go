@@ -177,25 +177,48 @@ func (b *Controller) Navigate(raw string) {
 	b.showHost(h)
 	b.update()
 }
-func (b *Controller) Hide() {
-	b.stopLocalDiscovery()
-	b.pauseDocumentReads()
-	b.CancelAction()
-	b.cancelInteractivePreviews()
-	b.reclaimMu.Lock()
-	b.hidden = true
-	b.reclaimMu.Unlock()
+func (b *Controller) hasActivePreviewOperations() bool {
+	if b.discovery != nil || b.operation != nil || b.recording != nil {
+		return true
+	}
 	for _, t := range b.Tabs {
-		if b.mini != nil && b.mini.tab == t {
+		if t == nil {
 			continue
 		}
-		if t.Host != nil {
-			b.reclaimMu.Lock()
-			b.captureTabResumeStateLocked(t)
-			b.reclaimMu.Unlock()
-			t.Host.SetVisible(false)
-			b.scheduleTabReclaim(t)
+		if t.sourceRead != nil || t.interactive != nil || t.tools.resize != nil || t.tools.confirmation != nil || t.tools.operation != nil {
+			return true
 		}
+	}
+	return false
+}
+func (b *Controller) Hide() {
+	if b == nil {
+		return
+	}
+	b.reclaimMu.Lock()
+	wasHidden := b.hidden
+	b.hidden = true
+	b.reclaimMu.Unlock()
+	if !wasHidden || b.hasActivePreviewOperations() {
+		b.stopLocalDiscovery()
+		b.pauseDocumentReads()
+		b.CancelAction()
+		b.cancelInteractivePreviews()
+	}
+	for _, t := range b.Tabs {
+		if t == nil || (b.mini != nil && (b.mini.tab == t || (b.mini.host != nil && t.Host == b.mini.host))) {
+			continue
+		}
+		b.reclaimMu.Lock()
+		if t.Host == nil || t.hideTimer != nil {
+			b.reclaimMu.Unlock()
+			continue
+		}
+		b.captureTabResumeStateLocked(t)
+		host := t.Host
+		b.reclaimMu.Unlock()
+		host.SetVisible(false)
+		b.scheduleTabReclaim(t)
 	}
 }
 func (b *Controller) Select(index int) {

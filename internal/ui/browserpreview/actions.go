@@ -60,15 +60,7 @@ func (b *Controller) EndFrame() {
 		p.host.SetVisible(false)
 	}
 	if !b.rendered {
-		if b.mini != nil && b.mini.rendered {
-			for _, t := range b.Tabs {
-				if t.Host != nil && t.Host != b.mini.host {
-					t.Host.SetVisible(false)
-				}
-			}
-		} else {
-			b.Hide()
-		}
+		b.Hide()
 	}
 }
 

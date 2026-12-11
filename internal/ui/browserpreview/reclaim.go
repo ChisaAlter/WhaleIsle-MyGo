@@ -73,13 +73,9 @@ func (b *Controller) scheduleTabReclaim(t *Tab) {
 		return
 	}
 	b.reclaimMu.Lock()
-	if b.closed || t.Host == nil || b.miniTab == t {
+	if b.closed || t.Host == nil || b.miniTab == t || t.hideTimer != nil {
 		b.reclaimMu.Unlock()
 		return
-	}
-	if t.hideTimer != nil {
-		t.hideTimer.Stop()
-		t.hideTimer = nil
 	}
 	t.hideGen++
 	gen := t.hideGen

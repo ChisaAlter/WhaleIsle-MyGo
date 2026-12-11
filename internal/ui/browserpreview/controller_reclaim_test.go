@@ -245,3 +245,166 @@ func TestControllerSuspendKeepsExplicitMiniPlayerLease(t *testing.T) {
 		t.Fatal("leaving the browser revoked its explicitly detached mini-player")
 	}
 }
+
+func TestControllerHideIdempotentAcrossRepeatedFramesAndTripleHide(t *testing.T) {
+	b := NewController(nil)
+	t.Cleanup(b.Close)
+	b.hideTTL = 25 * time.Millisecond
+
+	var closes atomic.Int32
+	b.closeHostFn = func(h *desktop.Host) error {
+		closes.Add(1)
+		return nil
+	}
+
+	host := &desktop.Host{}
+	tab := &Tab{
+		ID:        1,
+		workspace: browserWorkspace{key: "ws-alpha"},
+		Draft:     "https://example.com/app",
+		Host:      host,
+	}
+	b.Tabs = []*Tab{tab}
+	b.Active = 0
+
+	// Simulate 15 UI frames at 10ms intervals (~150ms = 6x TTL) where each frame
+	// invokes BeginFrame, two OnHideBrowser Hide() calls, and EndFrame (which also calls Hide()).
+	for i := 0; i < 15; i++ {
+		b.BeginFrame()
+		b.Hide()
+		b.Hide()
+		b.EndFrame()
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	b.reclaimMu.Lock()
+	gotGen := tab.hideGen
+	gotHost := tab.Host
+	gotReclaimed := tab.reclaimed
+	b.reclaimMu.Unlock()
+	gotCloses := closes.Load()
+	t.Logf("after 15 triple-Hide frames (hideTTL=%v): closes=%d reclaimed=%v hostNil=%v hideGen=%d",
+		b.hideTTL, gotCloses, gotReclaimed, gotHost == nil, gotGen)
+
+	if gotCloses != 1 || !gotReclaimed || gotHost != nil {
+		t.Fatalf("hidden tab failed to reclaim once under repeated Hide frames: closes=%d reclaimed=%v host=%v hideGen=%d",
+			gotCloses, gotReclaimed, gotHost, gotGen)
+	}
+	if gotGen != 1 {
+		t.Fatalf("hideGen = %d, want 1 (reclaim timer must not be reset on repeated Hide frames)", gotGen)
+	}
+}
+
+func TestControllerSelectSwitchDoesNotResetHiddenTabReclaimTimer(t *testing.T) {
+	b := NewController(nil)
+	t.Cleanup(b.Close)
+	b.hideTTL = 35 * time.Millisecond
+
+	var closes atomic.Int32
+	b.closeHostFn = func(h *desktop.Host) error {
+		closes.Add(1)
+		return nil
+	}
+
+	tab0 := &Tab{ID: 1, Draft: "https://example.com/0", Host: &desktop.Host{}}
+	tab1 := &Tab{ID: 2, Draft: "https://example.com/1", Host: &desktop.Host{}}
+	tab2 := &Tab{ID: 3, Draft: "https://example.com/2", Host: &desktop.Host{}}
+	b.Tabs = []*Tab{tab0, tab1, tab2}
+	b.Active = 0
+
+	// Switching from Tab 0 -> Tab 1 arms Tab 0's reclaim timer once.
+	b.Select(1)
+	b.reclaimMu.Lock()
+	genAfterFirstSwitch := tab0.hideGen
+	timerAfterFirstSwitch := tab0.hideTimer
+	b.reclaimMu.Unlock()
+	if genAfterFirstSwitch != 1 || timerAfterFirstSwitch == nil {
+		t.Fatalf("Select(1) did not arm Tab 0 reclaim timer once: hideGen=%d timer=%v", genAfterFirstSwitch, timerAfterFirstSwitch)
+	}
+
+	// Switching from Tab 1 -> Tab 2 must not reset Tab 0's already-armed reclaim timer.
+	time.Sleep(15 * time.Millisecond)
+	b.Select(2)
+	b.reclaimMu.Lock()
+	genAfterSecondSwitch := tab0.hideGen
+	timerAfterSecondSwitch := tab0.hideTimer
+	b.reclaimMu.Unlock()
+	if genAfterSecondSwitch != 1 || timerAfterSecondSwitch != timerAfterFirstSwitch {
+		t.Fatalf("Select(2) reset already-hidden Tab 0 timer: hideGen=%d (want 1) sameTimer=%v",
+			genAfterSecondSwitch, timerAfterSecondSwitch == timerAfterFirstSwitch)
+	}
+
+	waitReclaimCond(t, time.Second, func() bool {
+		h0, r0 := b.tabHostSnapshot(tab0)
+		h1, r1 := b.tabHostSnapshot(tab1)
+		return h0 == nil && r0 && h1 == nil && r1 && closes.Load() == 2
+	}, "hidden background tabs were not reclaimed after Select switches")
+
+	if h2, r2 := b.tabHostSnapshot(tab2); h2 == nil || r2 {
+		t.Fatalf("active Tab 2 was unexpectedly reclaimed: host=%v reclaimed=%v", h2, r2)
+	}
+}
+
+func TestControllerContinuousFramesKeepMiniPlayerAliveAndReclaimOthers(t *testing.T) {
+	b := NewController(nil)
+	t.Cleanup(b.Close)
+	b.hideTTL = 25 * time.Millisecond
+
+	var closes atomic.Int32
+	b.closeHostFn = func(h *desktop.Host) error {
+		closes.Add(1)
+		return nil
+	}
+
+	miniHost := &desktop.Host{}
+	otherHost := &desktop.Host{}
+	miniTab := &Tab{ID: 1, Draft: "https://example.com/video", Host: miniHost}
+	otherTab := &Tab{ID: 2, Draft: "https://example.com/docs", Host: otherHost}
+	b.Tabs = []*Tab{miniTab, otherTab}
+	b.Active = 0
+	b.mini = &browserMiniPlayer{tab: miniTab, host: miniHost}
+	b.setMiniTab(miniTab)
+
+	// Continuous frames with main browser pane hidden (b.rendered=false) and mini-player
+	// rendered: miniTab stays alive while otherTab reclaims once.
+	for i := 0; i < 10; i++ {
+		b.rendered = false
+		b.mini.rendered = true
+		b.EndFrame()
+		b.Hide()
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if h, r := b.tabHostSnapshot(miniTab); h != miniHost || r {
+		t.Fatalf("active mini-player tab was reclaimed during continuous frames: host=%v reclaimed=%v", h, r)
+	}
+	if h, r := b.tabHostSnapshot(otherTab); h != nil || !r || closes.Load() != 1 {
+		t.Fatalf("other hidden tab was not reclaimed once during continuous frames: host=%v reclaimed=%v closes=%d", h, r, closes.Load())
+	}
+
+	// Closing mini-player schedules reclaim once for miniTab; continued frames must not reset it.
+	b.CloseMiniPlayer()
+	b.reclaimMu.Lock()
+	genAfterClose := miniTab.hideGen
+	b.reclaimMu.Unlock()
+	if genAfterClose != 1 {
+		t.Fatalf("CloseMiniPlayer hideGen = %d, want 1", genAfterClose)
+	}
+
+	for i := 0; i < 10; i++ {
+		b.BeginFrame()
+		b.Hide()
+		b.EndFrame()
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	b.reclaimMu.Lock()
+	finalGen := miniTab.hideGen
+	b.reclaimMu.Unlock()
+	if h, r := b.tabHostSnapshot(miniTab); h != nil || !r || closes.Load() != 2 {
+		t.Fatalf("mini-player tab failed to reclaim after CloseMiniPlayer under continuous frames: host=%v reclaimed=%v closes=%d", h, r, closes.Load())
+	}
+	if finalGen != 1 {
+		t.Fatalf("miniTab hideGen = %d after continued frames, want 1", finalGen)
+	}
+}
