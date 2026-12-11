@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,5 +77,67 @@ func TestGitProgressPreservesUTF8(t *testing.T) {
 	s := p.Snapshot()
 	if len(s.Lines) != 1 || s.Lines[0] != "进度 正常" {
 		t.Fatal(s.Lines)
+	}
+}
+
+func TestGitProgressRecordFailureDetails(t *testing.T) {
+	// Nil receiver and nil error are no-ops.
+	var nilProgress *Progress
+	nilProgress.RecordFailureDetails("out", errors.New("boom"))
+
+	notified := 0
+	p := NewProgress("fixture", "Running", func() { notified++ })
+	p.RecordFailureDetails("ignored output", nil)
+	if s := p.Snapshot(); s.Details != "" || notified != 0 {
+		t.Fatalf("nil error should not mutate details or notify: %+v, notified=%d", s, notified)
+	}
+
+	// Empty details populated from output and error with ANSI stripped.
+	p.RecordFailureDetails("\x1b[31mstderr line\x1b[0m\n", errors.New("\x1b[33mfinal failure\x1b[0m"))
+	s := p.Snapshot()
+	if s.Details != "stderr line\nfinal failure" {
+		t.Fatalf("unexpected details after initial record: %q", s.Details)
+	}
+	if notified != 1 {
+		t.Fatalf("expected 1 notification, got %d", notified)
+	}
+
+	// Deduplicated merge preserves existing details without duplicating substrings.
+	p.RecordFailureDetails("stderr line", errors.New("final failure"))
+	if got := p.Snapshot().Details; got != "stderr line\nfinal failure" {
+		t.Fatalf("duplicate substrings were appended: %q", got)
+	}
+	if notified != 1 {
+		t.Fatalf("duplicate record should not notify again, got %d", notified)
+	}
+
+	// Appends genuinely new error after existing output without losing prior text.
+	p.RecordFailureDetails("stderr line", errors.New("secondary validation failed"))
+	if got := p.Snapshot().Details; got != "stderr line\nfinal failure\nsecondary validation failed" {
+		t.Fatalf("unexpected merged details: %q", got)
+	}
+
+	// Enforces 1 MiB truncation limit while preserving trailing error.
+	big := NewProgress("fixture", "Running", nil)
+	hugeOutput := strings.Repeat("a", (1<<20)+128)
+	big.RecordFailureDetails(hugeOutput, errors.New("tail-marker-error"))
+	bigDetails := big.Snapshot().Details
+	if !strings.HasPrefix(bigDetails, "[earlier output truncated]\n") {
+		t.Fatalf("expected truncation prefix, got prefix %q", bigDetails[:40])
+	}
+	if !strings.HasSuffix(bigDetails, "tail-marker-error") {
+		t.Fatalf("expected trailing error preserved after truncation")
+	}
+	if len(bigDetails) != len("[earlier output truncated]\n")+(1<<20) {
+		t.Fatalf("unexpected truncated length: %d", len(bigDetails))
+	}
+
+	// Ignores late errors after Finish (e.g. user-canceled progress).
+	canceled := NewProgress("fixture", "Preparing", nil)
+	canceled.Finish("Canceled", false)
+	canceled.RecordFailureDetails("late output", errors.New("context canceled"))
+	cs := canceled.Snapshot()
+	if cs.Details != "" || cs.Failed || cs.Phase != "Canceled" {
+		t.Fatalf("late RecordFailureDetails polluted finished progress: %+v", cs)
 	}
 }
