@@ -13,7 +13,7 @@ import (
 // the scroll viewport and margin; the banner sticks to that viewport's top.
 // Copy follows the displayed preformatted text, trimming one final newline.
 func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float32) ui.Element {
-	code = strings.TrimSuffix(code, "\n")
+	copyCode := strings.TrimSuffix(code, "\n")
 	font := theme.RenderPreferences().Code.Family
 	languageInk := st.ToolCodeLanguage
 	if languageInk.A == 0 {
@@ -27,6 +27,9 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 	}
 	wrap := ui.Local(root, "wrap-code", func() bool { return true })
 	copiedUntil := ui.Local(root, "copied-until", func() time.Time { return time.Time{} })
+	highlight := ui.Local(root, "highlight", func() codeHighlightCache {
+		return codeHighlightCache{trimSingleNewline: true, tokenize: toolCodeSpans}
+	})
 	copied := c.Now().Before(*copiedUntil)
 	if copied {
 		c.After(copiedUntil.Sub(c.Now()))
@@ -58,7 +61,7 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 	// short block mounts with a large scrollY.
 	root.Children(func() {
 		ui.Box(c).Height(42).Shrink(0)
-		spans := toolCodeSpans(language, code, st)
+		spans := highlight.update(language, code, st)
 		paint := func() {
 			text := ui.RichText(c, spans...).Font(font).FontSize(11).FixedLineHeight(19).TextColor(st.FG).
 				MinWidth(0).Shrink(0).Selectable().Padding(design.Sp(1.5), design.Sp(5.5), design.Sp(5), design.Sp(5.5))
@@ -122,7 +125,7 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 					icon, label = codeIconCheck, codeCopiedLabel(st)
 				}
 				if toolCodeButton(c.Key("copy"), icon, label, label, st).Clicked() && !copied {
-					c.WriteClipboard(code)
+					c.WriteClipboard(copyCode)
 					*copiedUntil = c.Now().Add(time.Second)
 					c.Invalidate()
 				}
