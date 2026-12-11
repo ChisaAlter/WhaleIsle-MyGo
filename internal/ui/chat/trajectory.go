@@ -517,6 +517,12 @@ type trajRow struct {
 	// TurnNumber is the 1-based gutter marker (#1, #2 …) on the row that
 	// opens a turn; zero means "inside a turn" or "no turn".
 	TurnNumber int
+	// HiddenRecords, HiddenSteps, HiddenToolCalls, and TurnSummary describe
+	// the child rows collapsed under a folded turn header.
+	HiddenRecords   int
+	HiddenSteps     int
+	HiddenToolCalls int
+	TurnSummary     string
 }
 
 func trajectoryAllRows(msgs []session.Message, query string) []trajRow {
