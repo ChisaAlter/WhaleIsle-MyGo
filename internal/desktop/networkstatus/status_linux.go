@@ -133,6 +133,12 @@ func containsNetlinkDoneOrError(b []byte) bool {
 	return false
 }
 
+const (
+	rtmFamilyOffset = unsafe.Offsetof(unix.RtMsg{}.Family)
+	rtmDstLenOffset = unsafe.Offsetof(unix.RtMsg{}.Dst_len)
+	rtmTypeOffset   = unsafe.Offsetof(unix.RtMsg{}.Type)
+)
+
 // hasLinuxDefaultRoute inspects raw RTM_NEWROUTE netlink messages and reports
 // whether at least one IPv4 or IPv6 unicast default route (Dst_len == 0) points
 // to an interface in activeIfaces.
@@ -148,9 +154,9 @@ func hasLinuxDefaultRoute(b []byte, activeIfaces map[int]bool) bool {
 		}
 		if msgType == unix.RTM_NEWROUTE && msgLen >= unix.SizeofNlMsghdr+unix.SizeofRtMsg {
 			payload := b[unix.SizeofNlMsghdr:msgLen]
-			family := payload[0]
-			dstLen := payload[1]
-			routeType := payload[6]
+			family := payload[rtmFamilyOffset]
+			dstLen := payload[rtmDstLenOffset]
+			routeType := payload[rtmTypeOffset]
 			if (family == unix.AF_INET || family == unix.AF_INET6) &&
 				dstLen == 0 &&
 				routeType == unix.RTN_UNICAST {
