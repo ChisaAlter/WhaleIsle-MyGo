@@ -7,8 +7,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 //go:embed host-provenance.json
@@ -52,6 +54,13 @@ type SessionRuntimeProfile struct {
 	ExtraEventTypes []string          `json:"extraEventTypes"`
 }
 
+// DshProjectProfile describes a pinned bundled dsh-project runtime package.
+type DshProjectProfile struct {
+	Version   string            `json:"version"`
+	Platforms []string          `json:"platforms"`
+	Artifacts map[string]string `json:"artifacts"`
+}
+
 // Manifest is the embedded Host provenance registry.
 type Manifest struct {
 	SchemaVersion   int                     `json:"schemaVersion"`
@@ -59,6 +68,17 @@ type Manifest struct {
 	ReadinessGuards ReadinessGuards         `json:"readinessGuards"`
 	SourceBuilds    []SourceBuildProfile    `json:"sourceBuilds"`
 	SessionRuntimes []SessionRuntimeProfile `json:"sessionRuntimes"`
+	DshProjects     []DshProjectProfile     `json:"dshProjects"`
+}
+
+var dshProjectRequiredArtifacts = []string{
+	"package.json",
+	"lib/index.js",
+	"lib/service.js",
+	"lib/presets.js",
+	"lib/requirements.js",
+	"lib/transport.js",
+	"client/client.js",
 }
 
 var (
@@ -70,7 +90,42 @@ var (
 	defaultSource        SourceBuildProfile
 	sourceBuildsByCommit map[string]SourceBuildProfile
 	sessionByVersion     map[string]SessionRuntimeProfile
+	dshProjectByVersion  map[string]DshProjectProfile
 )
+
+func validateDshProjects(projects []DshProjectProfile) (map[string]DshProjectProfile, error) {
+	if len(projects) == 0 {
+		return nil, fmt.Errorf("hostprovenance: missing dshProjects")
+	}
+	byVersion := make(map[string]DshProjectProfile, len(projects))
+	for _, dp := range projects {
+		if strings.TrimSpace(dp.Version) == "" {
+			return nil, fmt.Errorf("hostprovenance: missing dsh-project version")
+		}
+		if len(dp.Platforms) == 0 {
+			return nil, fmt.Errorf("hostprovenance: missing dsh-project platforms for %q", dp.Version)
+		}
+		for _, p := range dp.Platforms {
+			if strings.TrimSpace(p) == "" {
+				return nil, fmt.Errorf("hostprovenance: empty dsh-project platform for %q", dp.Version)
+			}
+		}
+		if _, dup := byVersion[dp.Version]; dup {
+			return nil, fmt.Errorf("hostprovenance: duplicate dsh-project version %s", dp.Version)
+		}
+		if len(dp.Artifacts) != len(dshProjectRequiredArtifacts) {
+			return nil, fmt.Errorf("hostprovenance: invalid dsh-project artifact set for %q", dp.Version)
+		}
+		for _, rel := range dshProjectRequiredArtifacts {
+			digest, ok := dp.Artifacts[rel]
+			if !ok || !hexSHA256Pattern.MatchString(digest) {
+				return nil, fmt.Errorf("hostprovenance: invalid dsh-project artifact %q for %q", rel, dp.Version)
+			}
+		}
+		byVersion[dp.Version] = cloneDshProject(dp)
+	}
+	return byVersion, nil
+}
 
 func init() {
 	if err := json.Unmarshal(rawManifest, &registry); err != nil {
@@ -131,6 +186,18 @@ func init() {
 		seenRefs[rt.Ref] = true
 		sessionByVersion[rt.Version] = cloneSessionRuntime(rt)
 	}
+
+	var err error
+	dshProjectByVersion, err = validateDshProjects(registry.DshProjects)
+	if err != nil {
+		panic(err.Error())
+	}
+}
+
+func cloneDshProject(dp DshProjectProfile) DshProjectProfile {
+	dp.Platforms = slices.Clone(dp.Platforms)
+	dp.Artifacts = maps.Clone(dp.Artifacts)
+	return dp
 }
 
 func cloneSourceBuild(src SourceBuildProfile) SourceBuildProfile {
@@ -196,6 +263,30 @@ func SessionRuntimeByVersion(version string) (SessionRuntimeProfile, bool) {
 		return SessionRuntimeProfile{}, false
 	}
 	return cloneSessionRuntime(rt), true
+}
+
+// DshProjectArtifacts returns a defensive copy of the canonical relative paths
+// pinned for every bundled dsh-project package.
+func DshProjectArtifacts() []string {
+	return slices.Clone(dshProjectRequiredArtifacts)
+}
+
+// DshProjects returns a defensive copy of all registered dsh-project pins.
+func DshProjects() []DshProjectProfile {
+	out := make([]DshProjectProfile, len(registry.DshProjects))
+	for i, dp := range registry.DshProjects {
+		out[i] = cloneDshProject(dp)
+	}
+	return out
+}
+
+// DshProjectByVersion looks up a pinned dsh-project profile by package version.
+func DshProjectByVersion(version string) (DshProjectProfile, bool) {
+	dp, ok := dshProjectByVersion[version]
+	if !ok {
+		return DshProjectProfile{}, false
+	}
+	return cloneDshProject(dp), true
 }
 
 // ValidateCatalogHostProvenance validates the Host provenance metadata declared by a

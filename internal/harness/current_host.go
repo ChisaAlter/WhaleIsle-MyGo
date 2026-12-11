@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	"whaleisle/internal/hostprovenance"
@@ -45,14 +46,16 @@ type CurrentHostBridges struct {
 }
 
 type CurrentHostCapabilities struct {
-	SourceCommit        string `json:"sourceCommit,omitempty"`
-	ArtifactsReady      bool   `json:"artifactsReady"`
-	ReadinessGuardReady bool   `json:"readinessGuardReady"`
-	VisualReplyReader   bool   `json:"visualReplyReader"`
-	Project             bool   `json:"project"`
-	Team                bool   `json:"team"`
-	VisualReplies       bool   `json:"visualReplies"`
-	Reason              string `json:"reason,omitempty"`
+	SourceCommit          string `json:"sourceCommit,omitempty"`
+	ArtifactsReady        bool   `json:"artifactsReady"`
+	ProjectArtifactsReady bool   `json:"projectArtifactsReady"`
+	ReadinessGuardReady   bool   `json:"readinessGuardReady"`
+	VisualReplyReader     bool   `json:"visualReplyReader"`
+	Project               bool   `json:"project"`
+	Team                  bool   `json:"team"`
+	VisualReplies         bool   `json:"visualReplies"`
+	Reason                string `json:"reason,omitempty"`
+	ProjectReason         string `json:"projectReason,omitempty"`
 }
 
 var currentHostArtifacts = []string{
@@ -84,27 +87,83 @@ var installedVisualReplyGateMarkers = []string{
 	"/desktop/html-preview/status",
 }
 
-// installedProjectArtifacts are the files ProjectBridge.PrepareOverlay needs. No
-// manifest covers dsh-project, so they are checked for presence here; the bridge
-// fails closed on its own when the staged copy is incomplete.
-var installedProjectArtifacts = []string{
-	"dsh-project/lib/index.js",
-	"dsh-project/lib/transport.js",
-	"dsh-project/client/client.js",
-	"dsh-project/package.json",
+// installedProjectArtifacts are all pinned dsh-project files verified by
+// version and SHA-256 against host-session-runtime.json and hostprovenance.
+var installedProjectArtifacts = func() []string {
+	rels := hostprovenance.DshProjectArtifacts()
+	out := make([]string, len(rels))
+	for i, rel := range rels {
+		out[i] = "dsh-project/" + rel
+	}
+	return out
+}()
+
+type dshProjectManifest struct {
+	Version   string            `json:"version"`
+	Artifacts map[string]string `json:"artifacts"`
+}
+
+var dshProjectProfileLookup = hostprovenance.DshProjectByVersion
+
+func validateDshProjectArtifacts(vendorDir string, recorded *dshProjectManifest) error {
+	if recorded == nil {
+		return fmt.Errorf("dsh-project provenance record is missing from Host manifest")
+	}
+	pkgPath := filepath.Join(vendorDir, "dsh-project", "package.json")
+	pkgBytes, err := os.ReadFile(pkgPath)
+	if err != nil {
+		return fmt.Errorf("Installed Host Project package is incomplete: dsh-project/package.json")
+	}
+	var pkg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(pkgBytes, &pkg); err != nil || strings.TrimSpace(pkg.Version) == "" {
+		return fmt.Errorf("Installed Host dsh-project/package.json is invalid or missing version")
+	}
+	pin, ok := dshProjectProfileLookup(pkg.Version)
+	if !ok {
+		return fmt.Errorf("Installed Host dsh-project version %q is unsupported", pkg.Version)
+	}
+	if recorded.Version != pkg.Version {
+		return fmt.Errorf("Installed Host dsh-project version mismatch: manifest=%q package=%q", recorded.Version, pkg.Version)
+	}
+	required := hostprovenance.DshProjectArtifacts()
+	if len(recorded.Artifacts) != len(required) {
+		return fmt.Errorf("Installed Host dsh-project manifest artifact hashes are incomplete")
+	}
+	for _, rel := range required {
+		filePath := filepath.Join(vendorDir, "dsh-project", filepath.FromSlash(rel))
+		if st, err := os.Stat(filePath); err != nil || st.IsDir() {
+			return fmt.Errorf("Installed Host Project package is incomplete: dsh-project/%s", rel)
+		}
+		digest, err := fileSHA256(filePath)
+		if err != nil {
+			return fmt.Errorf("Installed Host dsh-project artifact unreadable: dsh-project/%s", rel)
+		}
+		if pin.Artifacts[rel] != digest {
+			return fmt.Errorf("Installed Host dsh-project artifact hash mismatch: dsh-project/%s", rel)
+		}
+		if recorded.Artifacts[rel] != digest {
+			return fmt.Errorf("Installed Host dsh-project manifest hash mismatch: dsh-project/%s", rel)
+		}
+	}
+	return nil
 }
 
 type installedCapabilitiesEntry struct {
-	stamps       [12]fileStamp
-	manifestRaw  string
-	readinessRaw string
-	sourceCommit string
+	stamps           [15]fileStamp
+	manifestRaw      string
+	readinessRaw     string
+	dshProjectPkgRaw string
+	sourceCommit     string
+	projectReady     bool
+	projectReason    string
 }
 
 var verifiedInstalledCapsCache sync.Map // string(clean vendorDir) -> installedCapabilitiesEntry
 
-func installedCapabilitiesStamps(vendorDir string) ([12]fileStamp, bool) {
-	var stamps [12]fileStamp
+func installedCapabilitiesStamps(vendorDir string) ([15]fileStamp, bool) {
+	var stamps [15]fileStamp
 	staged, ok := stagedSessionRuntimeStamps(vendorDir)
 	if !ok {
 		return stamps, false
@@ -121,17 +180,21 @@ func installedCapabilitiesStamps(vendorDir string) ([12]fileStamp, bool) {
 	return stamps, true
 }
 
-func buildInstalledCapabilities(commit string, bridges CurrentHostBridges) CurrentHostCapabilities {
+func buildInstalledCapabilities(commit string, projectReady bool, projectReason string, bridges CurrentHostBridges) CurrentHostCapabilities {
 	c := CurrentHostCapabilities{
-		SourceCommit:        commit,
-		ArtifactsReady:      true,
-		VisualReplyReader:   true,
-		ReadinessGuardReady: true,
-		Project:             bridges.Project && bridges.ProjectOverlay,
+		SourceCommit:          commit,
+		ArtifactsReady:        true,
+		ProjectArtifactsReady: projectReady,
+		VisualReplyReader:     true,
+		ReadinessGuardReady:   true,
+		Project:               projectReady && bridges.Project && bridges.ProjectOverlay,
+		ProjectReason:         projectReason,
 	}
 	c.Team = c.Project
 	c.VisualReplies = c.ReadinessGuardReady && bridges.HTMLPreview && bridges.VisualReplyIsolation
-	if !c.Project || !c.VisualReplies {
+	if !projectReady && projectReason != "" {
+		c.Reason = projectReason
+	} else if !c.Project || !c.VisualReplies {
 		c.Reason = "Installed Host artifacts are staged; desktop bridge, Project overlay, or HTML isolation is not ready"
 	}
 	return c
@@ -147,8 +210,12 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 			if prior, ok := cached.(installedCapabilitiesEntry); ok && prior.stamps == beforeStamps {
 				manifestNow, errM := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName))
 				readinessNow, errR := os.ReadFile(filepath.Join(cleanVendor, installedReadinessRecordName))
-				if errM == nil && errR == nil && string(manifestNow) == prior.manifestRaw && string(readinessNow) == prior.readinessRaw {
-					return buildInstalledCapabilities(prior.sourceCommit, bridges)
+				pkgNow, errP := os.ReadFile(filepath.Join(cleanVendor, "dsh-project", "package.json"))
+				if errM == nil && errR == nil && errP == nil &&
+					string(manifestNow) == prior.manifestRaw &&
+					string(readinessNow) == prior.readinessRaw &&
+					string(pkgNow) == prior.dshProjectPkgRaw {
+					return buildInstalledCapabilities(prior.sourceCommit, prior.projectReady, prior.projectReason, bridges)
 				}
 			}
 		}
@@ -163,7 +230,8 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 	}
 	manifestBytes, err := os.ReadFile(filepath.Join(cleanVendor, sessionRuntimeManifestName))
 	var manifest struct {
-		CLIVersion string `json:"cliVersion"`
+		CLIVersion string              `json:"cliVersion"`
+		DshProject *dshProjectManifest `json:"dshProject"`
 	}
 	if err != nil || json.Unmarshal(manifestBytes, &manifest) != nil {
 		return fail("Installed Host runtime manifest is unavailable")
@@ -192,24 +260,31 @@ func readInstalledRuntimeCapabilities(vendorDir string, bridges CurrentHostBridg
 		}
 	}
 	// 4. The Project package the desktop bridge stages into the profile.
-	for _, name := range installedProjectArtifacts {
-		if st, err := os.Stat(filepath.Join(cleanVendor, filepath.FromSlash(name))); err != nil || st.IsDir() {
-			return fail("Installed Host Project package is incomplete: " + name)
-		}
+	// Provenance failures here are decoupled from core chat readiness so standard
+	// non-project sessions can still start while the Project overlay is skipped.
+	projectReady := true
+	projectReason := ""
+	if err := validateDshProjectArtifacts(cleanVendor, manifest.DshProject); err != nil {
+		projectReady = false
+		projectReason = err.Error()
 	}
-	if hasBefore {
-		if afterStamps, hasAfter := installedCapabilitiesStamps(cleanVendor); hasAfter && afterStamps == beforeStamps {
+	if hasBefore && projectReady {
+		pkgBytes, errP := os.ReadFile(filepath.Join(cleanVendor, "dsh-project", "package.json"))
+		if afterStamps, hasAfter := installedCapabilitiesStamps(cleanVendor); errP == nil && hasAfter && afterStamps == beforeStamps {
 			verifiedInstalledCapsCache.Store(cleanVendor, installedCapabilitiesEntry{
-				stamps:       beforeStamps,
-				manifestRaw:  string(manifestBytes),
-				readinessRaw: string(raw),
-				sourceCommit: commit,
+				stamps:           beforeStamps,
+				manifestRaw:      string(manifestBytes),
+				readinessRaw:     string(raw),
+				dshProjectPkgRaw: string(pkgBytes),
+				sourceCommit:     commit,
+				projectReady:     projectReady,
+				projectReason:    projectReason,
 			})
 		}
 	}
 	// Provenance is the release commit the session runtime pins; the source
 	// build's sourceCommit is not claimed here.
-	return buildInstalledCapabilities(commit, bridges)
+	return buildInstalledCapabilities(commit, projectReady, projectReason, bridges)
 }
 
 // ReadCurrentHostCapabilities reports only the pinned, successfully built
@@ -242,8 +317,9 @@ func ReadCurrentHostCapabilities(vendorDir string, bridges CurrentHostBridges) C
 			PatchSHA256  string `json:"patchSHA256"`
 			SourceSHA256 string `json:"sourceSHA256"`
 		} `json:"safetyPatch"`
-		BuildProfile string            `json:"buildProfile"`
-		Artifacts    map[string]string `json:"artifacts"`
+		BuildProfile string              `json:"buildProfile"`
+		Artifacts    map[string]string   `json:"artifacts"`
+		DshProject   *dshProjectManifest `json:"dshProject"`
 	}
 	if err = json.Unmarshal(raw, &m); err != nil || m.SchemaVersion != 1 || !supportedCurrentHostSource(m.SourceCommit) || m.BuildProfile != "official" {
 		return fail("Current Host build provenance is unsupported")
@@ -271,12 +347,20 @@ func ReadCurrentHostCapabilities(vendorDir string, bridges CurrentHostBridges) C
 	c.SourceCommit = m.SourceCommit
 	c.ArtifactsReady = true
 	c.VisualReplyReader = true
-	c.Project = bridges.Project && bridges.ProjectOverlay
+	if err := validateDshProjectArtifacts(vendorDir, m.DshProject); err != nil {
+		c.ProjectArtifactsReady = false
+		c.ProjectReason = err.Error()
+	} else {
+		c.ProjectArtifactsReady = true
+	}
+	c.Project = c.ProjectArtifactsReady && bridges.Project && bridges.ProjectOverlay
 	c.Team = c.Project
 	srcPin, ok := hostprovenance.SourceBuildByCommit(m.SourceCommit)
 	c.ReadinessGuardReady = ok && m.SafetyPatch.ID == srcPin.ReadinessGuard && m.SafetyPatch.PatchSHA256 == srcPin.ReadinessPatchSHA && m.SafetyPatch.SourceSHA256 == srcPin.ReadinessSourceSHA
 	c.VisualReplies = c.ReadinessGuardReady && bridges.HTMLPreview && bridges.VisualReplyIsolation
-	if !c.Project || !c.VisualReplies {
+	if !c.ProjectArtifactsReady && c.ProjectReason != "" {
+		c.Reason = c.ProjectReason
+	} else if !c.Project || !c.VisualReplies {
 		c.Reason = "Matching Host artifacts are staged; desktop bridge, Project overlay, or HTML isolation is not ready"
 	}
 	return c
