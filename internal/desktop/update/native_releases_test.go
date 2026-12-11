@@ -3,10 +3,13 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"whaleisle/internal/hostprovenance"
@@ -307,4 +310,271 @@ func TestNativeReleaseAcceptsFutureSessionRuntimeCommitForwardCompat(t *testing.
 			t.Fatalf("invalid or frozen guard %q accepted for unknown commit", badGuard)
 		}
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func clearNativeCatalogEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"WHALEISLE_RELEASE_CATALOG",
+		EnvFeedURL,
+		"WHALEISLE_RELEASE_CATALOG_GITHUB",
+		EnvFeedURLGithub,
+		"WHALEISLE_RELEASE_CATALOG_CNB",
+		EnvFeedURLCNB,
+	} {
+		t.Setenv(key, "")
+	}
+}
+
+func TestNativeCatalogURLCNBDefaultAndOverrides(t *testing.T) {
+	clearNativeCatalogEnv(t)
+	want := "https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases?page_size=100"
+	for _, route := range []string{"cnb", "CNB", "gitee", " gitee "} {
+		got, err := NativeCatalogURL(route)
+		if err != nil {
+			t.Fatalf("NativeCatalogURL(%q) error: %v", route, err)
+		}
+		if got != want {
+			t.Fatalf("NativeCatalogURL(%q) = %q, want %q", route, got, want)
+		}
+	}
+
+	for _, envKey := range []string{
+		"WHALEISLE_RELEASE_CATALOG",
+		EnvFeedURL,
+		"WHALEISLE_RELEASE_CATALOG_CNB",
+		EnvFeedURLCNB,
+	} {
+		t.Run(envKey, func(t *testing.T) {
+			clearNativeCatalogEnv(t)
+			custom := "https://mirror.example.com/" + strings.ToLower(envKey) + ".json"
+			t.Setenv(envKey, custom)
+			got, err := NativeCatalogURL("cnb")
+			if err != nil || got != custom {
+				t.Fatalf("NativeCatalogURL(cnb) with %s=%q -> (%q, %v)", envKey, custom, got, err)
+			}
+		})
+	}
+}
+
+func TestNativeInstallerURLCNBPathPinning(t *testing.T) {
+	r := nativeFixture()
+	validCNB := "https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v1.2.3/WhaleIsle-MyGo-Setup-1.2.3.exe"
+	r.URL = validCNB
+	r.DownloadURLs = map[string]string{
+		"github": "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/WhaleIsle-MyGo-Setup-1.2.3.exe",
+		"cnb":    validCNB,
+	}
+	if err := r.Validate("windows", "amd64", true); err != nil {
+		t.Fatalf("valid pinned cnb.cool URL rejected: %v", err)
+	}
+
+	badCNBURLs := []string{
+		"https://cnb.cool/ayasealter/WhaleIsle/-/releases/download/v1.2.3/WhaleIsle-Setup-1.2.3.exe",
+		"https://cnb.cool/other/WhaleIsleMyGo/-/releases/download/v1.2.3/WhaleIsle-MyGo-Setup-1.2.3.exe",
+		"https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v9.9.9/WhaleIsle-MyGo-Setup-1.2.3.exe",
+		"https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v1.2.3/nested/setup.exe",
+		"https://cnb.cool./ayasealter/WhaleIsle/-/releases/download/v1.2.3/setup.exe",
+		"https://cnb.cool/ayasealter/WhaleIsleMyGo/releases/download/v1.2.3/setup.exe",
+	}
+	for _, bad := range badCNBURLs {
+		rr := nativeFixture()
+		rr.URL = bad
+		if err := rr.Validate("windows", "amd64", true); err == nil {
+			t.Fatalf("unpinned cnb.cool primary URL accepted: %s", bad)
+		}
+		rr = nativeFixture()
+		rr.DownloadURLs = map[string]string{"cnb": bad}
+		if err := rr.Validate("windows", "amd64", true); err == nil {
+			t.Fatalf("unpinned cnb.cool mirror URL accepted: %s", bad)
+		}
+	}
+}
+
+func TestListNativeReleasesCNBDiscoveryAndOverrides(t *testing.T) {
+	cnbInstaller := "https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v1.2.3/WhaleIsle-MyGo-Setup-1.2.3.exe"
+	ghInstaller := "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/WhaleIsle-MyGo-Setup-1.2.3.exe"
+	rel := nativeFixture()
+	rel.PackageKind = "full"
+	rel.PackageID = rel.PackageKey()
+	rel.DownloadURLs = map[string]string{
+		"github": ghInstaller,
+		"cnb":    cnbInstaller,
+	}
+	catalogJSON, err := json.Marshal(NativeCatalog{
+		SchemaVersion: 2,
+		Application:   NativeApplication,
+		Releases:      []NativeRelease{rel},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	interceptCNB := func(t *testing.T, srv *httptest.Server) {
+		t.Helper()
+		prev := http.DefaultTransport
+		t.Cleanup(func() { http.DefaultTransport = prev })
+		srvURL, err := url.Parse(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := srv.Client().Transport
+		http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			cloned := req.Clone(req.Context())
+			cloned.URL.Scheme = srvURL.Scheme
+			cloned.URL.Host = srvURL.Host
+			cloned.Host = req.URL.Host
+			return base.RoundTrip(cloned)
+		})
+	}
+
+	t.Run("discovers_latest_non_draft_and_selects_cnb_mirror", func(t *testing.T) {
+		clearNativeCatalogEnv(t)
+		var apiCalls, catalogCalls atomic.Int32
+		var seenAccept string
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/ayasealter/WhaleIsleMyGo/-/releases":
+				apiCalls.Add(1)
+				seenAccept = r.Header.Get("Accept")
+				_ = json.NewEncoder(w).Encode([]cnbRelease{
+					{
+						Tag:   "v9.9.9",
+						Draft: true,
+						Assets: []cnbReleaseAsset{{
+							Name: NativeCatalogAsset,
+							URL:  "https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v9.9.9/" + NativeCatalogAsset,
+						}},
+					},
+					{
+						Tag: "v1.2.2",
+						Assets: []cnbReleaseAsset{{
+							Name:        NativeCatalogAsset,
+							DownloadURL: "https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v1.2.2/" + NativeCatalogAsset,
+						}},
+					},
+					{
+						Tag: "v1.2.3",
+						Assets: []cnbReleaseAsset{{
+							Name:        NativeCatalogAsset,
+							DownloadURL: "https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v1.2.3/" + NativeCatalogAsset,
+						}},
+					},
+				})
+			case "/ayasealter/WhaleIsleMyGo/-/releases/download/v1.2.3/" + NativeCatalogAsset:
+				catalogCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(catalogJSON)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		interceptCNB(t, srv)
+
+		rows, err := ListNativeReleases(context.Background(), "cnb")
+		if err != nil {
+			t.Fatalf("ListNativeReleases(cnb) failed: %v", err)
+		}
+		if apiCalls.Load() != 1 || catalogCalls.Load() != 1 {
+			t.Fatalf("expected 1 API call and 1 catalog call, got api=%d catalog=%d", apiCalls.Load(), catalogCalls.Load())
+		}
+		if seenAccept != "application/vnd.cnb.api+json" {
+			t.Fatalf("CNB API Accept header = %q", seenAccept)
+		}
+		if len(rows) != 1 || rows[0].DownloadRoute != "cnb" || rows[0].URL != cnbInstaller {
+			t.Fatalf("unexpected resolved rows: %+v", rows)
+		}
+	})
+
+	t.Run("missing_catalog_asset_returns_error", func(t *testing.T) {
+		clearNativeCatalogEnv(t)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode([]cnbRelease{
+				{
+					Tag:    "v1.2.3",
+					Assets: []cnbReleaseAsset{{Name: "WhaleIsle-MyGo-Setup-1.2.3.exe", URL: cnbInstaller}},
+				},
+			})
+		}))
+		defer srv.Close()
+		interceptCNB(t, srv)
+
+		if _, err := ListNativeReleases(context.Background(), "cnb"); err == nil {
+			t.Fatal("expected error when CNB releases have no catalog asset")
+		}
+	})
+
+	t.Run("rejects_non_cnb_catalog_asset_host", func(t *testing.T) {
+		clearNativeCatalogEnv(t)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode([]cnbRelease{
+				{
+					Tag: "v1.2.3",
+					Assets: []cnbReleaseAsset{{
+						Name: NativeCatalogAsset,
+						URL:  "https://evil.example.com/" + NativeCatalogAsset,
+					}},
+				},
+			})
+		}))
+		defer srv.Close()
+		interceptCNB(t, srv)
+
+		if _, err := ListNativeReleases(context.Background(), "cnb"); err == nil || !strings.Contains(err.Error(), "cnb.cool") {
+			t.Fatalf("expected cnb.cool host rejection, got %v", err)
+		}
+	})
+
+	t.Run("http_error_returns_CatalogHTTPError", func(t *testing.T) {
+		clearNativeCatalogEnv(t)
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+		interceptCNB(t, srv)
+
+		_, err := ListNativeReleases(context.Background(), "cnb")
+		var httpErr *CatalogHTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected CatalogHTTPError 503, got %v", err)
+		}
+	})
+
+	t.Run("env_override_fetches_directly_without_cnb_api", func(t *testing.T) {
+		clearNativeCatalogEnv(t)
+		var apiCalls, directCalls atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/ayasealter/WhaleIsleMyGo/-/releases":
+				apiCalls.Add(1)
+				http.Error(w, "should not be called", http.StatusInternalServerError)
+			case "/custom/catalog.json":
+				directCalls.Add(1)
+				_, _ = w.Write(catalogJSON)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		prev := http.DefaultTransport
+		t.Cleanup(func() { http.DefaultTransport = prev })
+		http.DefaultTransport = srv.Client().Transport
+
+		t.Setenv("WHALEISLE_RELEASE_CATALOG_CNB", srv.URL+"/custom/catalog.json")
+		rows, err := ListNativeReleases(context.Background(), "cnb")
+		if err != nil {
+			t.Fatalf("ListNativeReleases(cnb) with override failed: %v", err)
+		}
+		if apiCalls.Load() != 0 || directCalls.Load() != 1 {
+			t.Fatalf("override did not bypass CNB API: api=%d direct=%d", apiCalls.Load(), directCalls.Load())
+		}
+		if len(rows) != 1 || rows[0].URL != cnbInstaller {
+			t.Fatalf("unexpected rows from override: %+v", rows)
+		}
+	})
 }

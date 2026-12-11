@@ -23,6 +23,7 @@ import (
 const NativeApplication = "whaleisle-mygo"
 const NativeCNBRepository = "ayasealter/WhaleIsleMyGo"
 const NativeCatalogAsset = "WhaleIsle-MyGo-releases.json"
+const nativeCNBReleasesAPI = "https://cnb.cool/" + NativeCNBRepository + "/-/releases?page_size=100"
 const NativeMaxInstallerBytes int64 = 8 << 30
 
 // NativeCatalog deliberately does not accept an Electron release, legacy feed,
@@ -122,10 +123,17 @@ func nativeInstallerURL(raw, tag, format string) error {
 	if !strings.HasSuffix(strings.ToLower(u.Path), suffix) || u.RawQuery != "" {
 		return fmt.Errorf("native release must reference a pinned installer")
 	}
-	if strings.EqualFold(u.Hostname(), "github.com") {
+	host := normalizedURLHost(u)
+	if host == "github.com" {
 		prefix := "/ChisaAlter/WhaleIsle-MyGo/releases/download/" + tag + "/"
 		if !strings.HasPrefix(u.Path, prefix) || path.Base(u.Path) == "." || strings.Contains(strings.TrimPrefix(u.Path, prefix), "/") {
 			return fmt.Errorf("installer is not pinned to the selected MyGo release tag")
+		}
+	}
+	if host == "cnb.cool" {
+		prefix := "/" + NativeCNBRepository + "/-/releases/download/" + tag + "/"
+		if !strings.HasPrefix(u.Path, prefix) || path.Base(u.Path) == "." || strings.Contains(strings.TrimPrefix(u.Path, prefix), "/") {
+			return fmt.Errorf("installer is not pinned to the selected MyGo CNB release tag")
 		}
 	}
 	return nil
@@ -154,7 +162,7 @@ func NativeCatalogURL(route string) (string, error) {
 				return value, nil
 			}
 		}
-		return "", fmt.Errorf("MyGo CNB release catalog for ayasealter/WhaleIsleMyGo is not yet published/configured; choose GitHub or set WHALEISLE_RELEASE_CATALOG_CNB")
+		return nativeCNBReleasesAPI, nil
 	default:
 		return "", fmt.Errorf("unsupported native release route")
 	}
@@ -315,6 +323,113 @@ func (e *CatalogHTTPError) Error() string {
 	return fmt.Sprintf("MyGo release catalog HTTP %d; a compatible published native installer is required", e.StatusCode)
 }
 
+type cnbReleaseAsset struct {
+	Name        string `json:"name"`
+	URL         string `json:"browser_download_url"`
+	DownloadURL string `json:"download_url"`
+	Size        int64  `json:"size"`
+}
+
+func (a cnbReleaseAsset) address() string {
+	if v := strings.TrimSpace(a.URL); v != "" {
+		return v
+	}
+	return strings.TrimSpace(a.DownloadURL)
+}
+
+type cnbRelease struct {
+	Tag        string            `json:"tag_name"`
+	Draft      bool              `json:"draft"`
+	Prerelease bool              `json:"prerelease"`
+	Assets     []cnbReleaseAsset `json:"assets"`
+}
+
+func isCNBCoolHost(u *url.URL) bool {
+	host := normalizedURLHost(u)
+	return host == "cnb.cool" || strings.HasSuffix(host, ".cnb.cool")
+}
+
+func cnbReleaseTagVersion(tag string) string {
+	v := strings.TrimSpace(tag)
+	v = strings.TrimPrefix(v, "mygo-v")
+	v = strings.TrimPrefix(v, "v")
+	v = strings.TrimPrefix(v, "V")
+	return v
+}
+
+func cnbReleaseNewer(candidate, current cnbRelease) bool {
+	if candidate.Prerelease != current.Prerelease {
+		return !candidate.Prerelease
+	}
+	cv, cur := cnbReleaseTagVersion(candidate.Tag), cnbReleaseTagVersion(current.Tag)
+	if isComparableVersion(cv) && isComparableVersion(cur) {
+		return CompareVersions(cv, cur) > 0
+	}
+	return false
+}
+
+func discoverCNBCatalogURL(ctx context.Context, client *http.Client, endpoint string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/vnd.cnb.api+json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", &CatalogHTTPError{StatusCode: resp.StatusCode}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
+	if err != nil {
+		return "", err
+	}
+	if len(body) > 2<<20 {
+		return "", fmt.Errorf("native CNB releases list exceeds size limit")
+	}
+	var releases []cnbRelease
+	if err := json.Unmarshal(body, &releases); err != nil {
+		return "", fmt.Errorf("invalid CNB releases response: %w", err)
+	}
+	var picked *cnbRelease
+	pickedURL := ""
+	for i := range releases {
+		r := &releases[i]
+		if r.Draft {
+			continue
+		}
+		assetURL := ""
+		for _, a := range r.Assets {
+			if a.Name == NativeCatalogAsset {
+				if addr := a.address(); addr != "" {
+					assetURL = addr
+					break
+				}
+			}
+		}
+		if assetURL == "" {
+			continue
+		}
+		if picked == nil || cnbReleaseNewer(*r, *picked) {
+			picked = r
+			pickedURL = assetURL
+		}
+	}
+	if picked == nil || pickedURL == "" {
+		return "", fmt.Errorf("no published MyGo native release catalog (%s) found on CNB", NativeCatalogAsset)
+	}
+	u, err := nativeHTTPS(pickedURL)
+	if err != nil {
+		return "", err
+	}
+	if !isCNBCoolHost(u) {
+		return "", fmt.Errorf("CNB release catalog asset must be hosted on cnb.cool")
+	}
+	return pickedURL, nil
+}
+
 // ListNativeReleases fetches once and returns immutable pinned entries. Selection
 // installs that exact entry; a subsequent moving "latest" cannot change it.
 func ListNativeReleases(ctx context.Context, route string) ([]NativeRelease, error) {
@@ -326,6 +441,12 @@ func ListNativeReleases(ctx context.Context, route string) ([]NativeRelease, err
 		return nil, err
 	}
 	client := nativeHTTPClient(20 * time.Second)
+	if address == nativeCNBReleasesAPI {
+		address, err = discoverCNBCatalogURL(ctx, client, address)
+		if err != nil {
+			return nil, err
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err

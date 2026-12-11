@@ -8,6 +8,7 @@ import {verifyRuntime as verifyHost} from './current-host.mjs';
 import {sessionRuntimeForCommit, sourceBuildForCommit} from './host-provenance.mjs';
 
 const application = 'whaleisle-mygo';
+const cnbRepository = 'ayasealter/WhaleIsleMyGo';
 const tagPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const maxInstallerBytes = 8 * 2**30;
 const blockBytes = 4 * 2**20;
@@ -42,7 +43,9 @@ function packageID(release) {
 function assetURL(raw, name, tag) {
   const base = new URL(raw);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || !base.pathname.endsWith('/')) throw Error('HTTPS release-directory baseURL is required');
-  if (base.hostname === 'github.com' && base.pathname !== '/ChisaAlter/WhaleIsle-MyGo/releases/download/'+tag+'/') throw Error('GitHub URL must name the exact native repository/tag');
+  const host = base.hostname.toLowerCase().replace(/\.$/, '');
+  if (host === 'github.com' && base.pathname !== '/ChisaAlter/WhaleIsle-MyGo/releases/download/'+tag+'/') throw Error('GitHub URL must name the exact native repository/tag');
+  if (host === 'cnb.cool' && base.pathname !== '/'+cnbRepository+'/-/releases/download/'+tag+'/') throw Error('CNB URL must name the exact native repository/tag');
   return new URL(encodeURIComponent(name), base).href;
 }
 function downloadURLs(config, installer, tag) {

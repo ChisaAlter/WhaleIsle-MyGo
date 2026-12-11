@@ -725,3 +725,56 @@ test('release producers accept every registered sourceBuild and sessionRuntime p
     );
   }
 });
+
+test('native-release-catalog pins cnb.cool paths and emits dual github/cnb downloadURLs', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mygo-cnb-catalog-'));
+  try {
+    const stage = path.join(work, 'stage');
+    fs.mkdirSync(stage, {recursive: true});
+    const pe = Buffer.alloc(128);
+    pe.write('MZ');
+    pe.writeUInt32LE(64, 60);
+    pe.writeUInt32LE(0x4550, 64);
+    pe.writeUInt16LE(0x8664, 68);
+    fs.writeFileSync(path.join(stage, 'whaleisle.exe'), pe);
+    const installer = path.join(work, 'WhaleIsle-MyGo-Setup-1.2.3.exe');
+    fs.writeFileSync(installer, pe);
+
+    const ghBase = 'https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/';
+    const cnbBase = 'https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v1.2.3/';
+    const catalog = await buildCatalog({
+      version: '1.2.3',
+      stage,
+      installer,
+      baseURL: ghBase,
+      mirrorBaseURLs: {cnb: cnbBase},
+    });
+    assert.equal(catalog.releases.length, 1);
+    assert.equal(catalog.releases[0].url, ghBase + 'WhaleIsle-MyGo-Setup-1.2.3.exe');
+    assert.deepEqual(catalog.releases[0].downloadURLs, {
+      github: ghBase + 'WhaleIsle-MyGo-Setup-1.2.3.exe',
+      cnb: cnbBase + 'WhaleIsle-MyGo-Setup-1.2.3.exe',
+    });
+
+    for (const badCNB of [
+      'https://cnb.cool/ayasealter/WhaleIsle/-/releases/download/v1.2.3/',
+      'https://cnb.cool/other/WhaleIsleMyGo/-/releases/download/v1.2.3/',
+      'https://cnb.cool/ayasealter/WhaleIsleMyGo/-/releases/download/v9.9.9/',
+      'https://cnb.cool./ayasealter/WhaleIsle/-/releases/download/v1.2.3/',
+    ]) {
+      await assert.rejects(
+        () =>
+          buildCatalog({
+            version: '1.2.3',
+            stage,
+            installer,
+            baseURL: ghBase,
+            mirrorBaseURLs: {cnb: badCNB},
+          }),
+        /CNB URL must name the exact native repository\/tag/,
+      );
+    }
+  } finally {
+    fs.rmSync(work, {recursive: true, force: true});
+  }
+});

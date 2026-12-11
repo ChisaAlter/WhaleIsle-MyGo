@@ -2678,3 +2678,58 @@ func TestResumedCrossRoutePausedTransferDoesNotRelabelCatalog(t *testing.T) {
 	}
 	t.Fatalf("timed out waiting for cross-route Resume completion: %+v", reopened.ReleaseSnapshot())
 }
+
+func TestRouteAvailabilityEnablesCNBByDefaultAndSwitchSurfacesRetryableFault(t *testing.T) {
+	for _, key := range []string{
+		"WHALEISLE_RELEASE_CATALOG",
+		desktopupdate.EnvFeedURL,
+		"WHALEISLE_RELEASE_CATALOG_CNB",
+		desktopupdate.EnvFeedURLCNB,
+	} {
+		t.Setenv(key, "")
+	}
+	t.Setenv(paths.EnvUserData, t.TempDir())
+
+	c := NewCenterForTest(nil, "0.2.2", "github")
+	if unavailable := c.RouteAvailability(); unavailable["cnb"] != "" {
+		t.Fatalf("expected cnb route enabled by default, got unavailable=%+v", unavailable)
+	}
+
+	c.RestoreReleaseState(ReleaseState{
+		CenterLoaded: true,
+		Initialized:  true,
+		Route:        "github",
+		CatalogRoute: "github",
+		Rows:         []desktopupdate.NativeRelease{testNativeReleaseRow("0.3.0", "", "", false)},
+	})
+
+	var calls atomic.Int32
+	c.mu.Lock()
+	c.listReleases = func(_ context.Context, route string) ([]desktopupdate.NativeRelease, error) {
+		if route != "cnb" {
+			t.Errorf("unexpected route %q after switching to cnb", route)
+		}
+		calls.Add(1)
+		return nil, &desktopupdate.CatalogHTTPError{StatusCode: http.StatusServiceUnavailable}
+	}
+	c.mu.Unlock()
+
+	c.SetDownloadRoute("cnb")
+	launch := c.PrepareLauncherModel(nil, true)
+	if !launch.NeedsRefresh || !launch.Refreshing {
+		t.Fatalf("switching to cnb did not trigger refresh: %+v", launch)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := c.ReleaseSnapshot()
+		if !snap.Refreshing && snap.CatalogFault != nil {
+			if snap.Route != "cnb" || snap.Phase != "error" || !snap.CatalogLookupFailed || !snap.CatalogRetry || calls.Load() != 1 {
+				t.Fatalf("unexpected cnb failure snapshot: %+v calls=%d", snap, calls.Load())
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for retryable CNB CatalogFault: %+v", c.ReleaseSnapshot())
+}
