@@ -228,9 +228,7 @@ func dispatchPageCommand(c *ui.Context, m *Model, id string) {
 			m.OnOpenDesktopSettings()
 		}
 	case "workspace.files":
-		if m.OnOpenWorkspaceFiles != nil {
-			m.OnOpenWorkspaceFiles()
-		}
+		openFocusedWorkspaceFiles(c, m)
 	case "session.search":
 		if m.Sizes != nil && m.Sizes.sidebarPreference() <= 0 {
 			m.Sizes.ToggleSidebar()

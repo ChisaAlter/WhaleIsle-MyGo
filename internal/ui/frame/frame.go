@@ -169,6 +169,15 @@ const TerminalDrawerDefault = float32(280)
 // 180 DIP for it however tall the window is (columns.ts TERMINAL_DRAWER_MIN).
 const terminalDrawerMin = float32(180)
 
+// WorkspaceFilesTarget describes the resolved commandTarget for workspace.files.
+type WorkspaceFilesTarget struct {
+	PaneID          string
+	SessionID       string
+	RootSessionID   string
+	SubagentAddress session.AgentSessionAddress
+	WorkspaceRoot   string
+}
+
 // Model wires the frame to session state and layout handles.
 type Model struct {
 	OnCloseWindow          func()
@@ -203,7 +212,7 @@ type Model struct {
 	// PageShortcutBindings contains committed native overrides; nil uses defaults.
 	PageShortcutBindings map[string]string
 	SessionSearchFocus   *bool
-	OnOpenWorkspaceFiles func()
+	OnOpenWorkspaceFiles func(WorkspaceFilesTarget)
 	BrowserContent       func(*ui.Context)
 	RemoteFilesContent   func(*ui.Context, *session.Store, *remoteui.FileWorkspaceState) bool
 	NewWorkspaceBrowser  func() *browserpreview.Controller

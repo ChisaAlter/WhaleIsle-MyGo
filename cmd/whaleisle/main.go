@@ -366,6 +366,7 @@ type mainState struct {
 	pluginViewResumeAfterRestart     bool
 	pluginViewHostGeneration         int
 	filesPaneOpen                    bool // Electron tools → files/diff right dock
+	workspaceFilesTarget             frame.WorkspaceFilesTarget
 	launcherImport                   string
 	launcherImportJournal            []string
 	launcherImportBusy               bool
@@ -5589,7 +5590,7 @@ func mainView(c *ui.Context) {
 						ExternalNavigation:   sharedNavigation,
 						PageShortcutBindings: state.pageShortcutBindings(),
 						SessionSearchFocus:   &state.commandSearchFocus,
-						OnOpenWorkspaceFiles: func() { filesPaneOpen = true; rightPaneTab = "files" },
+						OnOpenWorkspaceFiles: state.fallbackOpenWorkspaceFiles(&filesPaneOpen, &rightPaneTab),
 						Store:                sessions,
 						FrameView:            sessionViews.view(sessions),
 						ScheduleStore:        schedStore,

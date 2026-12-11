@@ -156,3 +156,81 @@ func TestMainNavigationRendersCurrentRouteAndCommittedShortcut(t *testing.T) {
 		t.Fatal("committed unbind retained stale tooltip hint")
 	}
 }
+
+func TestWorkspaceFilesShortcutRoutesFromExclusivePanelsInPrimaryAndFallback(t *testing.T) {
+	t.Setenv(paths.EnvUserData, t.TempDir())
+	profile := "desktop:" + shortcutPlatform()
+	prefs := shortcutprefs.New(profile, func() ([]byte, error) { return nil, nil }, func([]byte) error { return nil })
+	prefs.SetDefinitions("native", shortcuts.SharedDefinitions(profile))
+	store := session.New()
+	store.Select("sess-main")
+	cfgStore, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &mainState{sessions: store, shortcutPreferences: prefs, cfgStore: cfgStore}
+	s.selectMainPanel("plugins")
+	if !s.currentRoute().IsMarket() {
+		t.Fatal("expected market exclusive panel before triggering workspace.files")
+	}
+	sizes := frame.DefaultLayout()
+	query, rename, draft := "", "", ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		s.withMainNavigation(c, true, &frame.Model{
+			Store: store, Sizes: &sizes, ThemeID: "deepseek.light", WorkspaceRoot: "/workspace/main",
+			SessionSearch: &query, RenameSessionID: &rename, RenameDraft: &draft,
+		}, func() { ui.Button(c, "Plugins surface").Focus() })
+	}, 1200, 800)
+	tt.PhysicalKeyDown("KeyP", ui.KeyP, ui.Cmd, false, false, false)
+	tt.PhysicalKeyUp("KeyP", ui.KeyP, ui.Cmd, false)
+	tt.Frame()
+	if !s.currentRoute().IsConversation() {
+		t.Fatalf("withMainNavigation Mod+P did not exit exclusive panel: route=%v", s.currentRoute())
+	}
+	s.mu.Lock()
+	open, tab, gotTarget := s.filesPaneOpen, s.rightPaneTab, s.workspaceFilesTarget
+	s.mu.Unlock()
+	if !open || tab != "files" {
+		t.Fatalf("withMainNavigation Mod+P state: filesPaneOpen=%v rightPaneTab=%q", open, tab)
+	}
+	if gotTarget.SessionID != "sess-main" || gotTarget.RootSessionID != "sess-main" || gotTarget.WorkspaceRoot != "/workspace/main" {
+		t.Fatalf("withMainNavigation Mod+P target = %+v", gotTarget)
+	}
+
+	s.selectMainPanel("schedule")
+	if !s.currentRoute().IsSchedule() {
+		t.Fatal("expected schedule exclusive panel before fallback callback")
+	}
+	s.mu.Lock()
+	s.filesPaneOpen = false
+	s.rightPaneTab = "diff"
+	s.mu.Unlock()
+	localOpen := false
+	localTab := "diff"
+	wantTarget := frame.WorkspaceFilesTarget{
+		PaneID:        "workspace-pane-9",
+		SessionID:     "sess-child",
+		RootSessionID: "sess-main",
+		SubagentAddress: session.AgentSessionAddress{
+			Kind:            "subagent",
+			ParentSessionID: "sess-main",
+			ChildSessionID:  "sess-child",
+			Mode:            "continuable",
+		},
+		WorkspaceRoot: "/workspace/proj",
+	}
+	fallback := s.fallbackOpenWorkspaceFiles(&localOpen, &localTab)
+	fallback(wantTarget)
+	if !s.currentRoute().IsConversation() {
+		t.Fatalf("fallback callback did not call selectMainPanel(\"\"): route=%v", s.currentRoute())
+	}
+	s.mu.Lock()
+	open, tab, gotTarget = s.filesPaneOpen, s.rightPaneTab, s.workspaceFilesTarget
+	s.mu.Unlock()
+	if !open || tab != "files" || !localOpen || localTab != "files" {
+		t.Fatalf("fallback callback sync: state=(%v,%q) local=(%v,%q)", open, tab, localOpen, localTab)
+	}
+	if gotTarget != wantTarget {
+		t.Fatalf("fallback callback target = %+v, want %+v", gotTarget, wantTarget)
+	}
+}
