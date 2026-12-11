@@ -17,14 +17,15 @@ import (
 
 // ThinkingStyle colors for collapsible thinking blocks.
 type ThinkingStyle struct {
-	Body        func(*ui.Context)
-	HidePreview bool
-	Streaming   bool
-	FG          ui.Color
-	Muted       ui.Color
-	Border      ui.Color
-	Field       ui.Color
-	Size        float32
+	Body          func(*ui.Context)
+	CustomActions bool
+	HidePreview   bool
+	Streaming     bool
+	FG            ui.Color
+	Muted         ui.Color
+	Border        ui.Color
+	Field         ui.Color
+	Size          float32
 	// Duration, when known, renders as the row's trailing label ("思考了 12 秒").
 	Duration time.Duration
 	// Accent and Hover complete the disclosure palette.
@@ -85,7 +86,7 @@ func ThinkingBlockView(c *ui.Context, msgID, body string, expanded *map[string]b
 					bodyStyle.Compact = true
 					markdown.View(c, body, bodyStyle)
 				}
-				if strings.TrimSpace(body) != "" && stdButton(c, theme.Colors{}, i18n.T(i18n.KeyChatCopy), buttonGhost, false).Label("Copy reasoning "+msgID).Clicked() {
+				if !st.CustomActions && strings.TrimSpace(body) != "" && stdButton(c, theme.Colors{}, i18n.T(i18n.KeyChatCopy), buttonGhost, false).Label("Copy reasoning "+msgID).Clicked() {
 					c.WriteClipboard(body)
 				}
 			})

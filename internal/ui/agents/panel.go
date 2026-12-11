@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/store/cottranslation"
 	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
@@ -21,18 +22,19 @@ import (
 
 // Model drives the agents / subagent team list for the active session.
 type Model struct {
-	ChatPreferences    settings.ChatPreferences
-	BusyEnter          string
-	ComposerOverride   func(*ui.Context, session.AgentSessionAddress) bool
-	ChildDraft         func(binding string, address session.AgentSessionAddress) *composer.DraftState
-	MainConversation   bool
-	OnOpenConversation func(uint64, session.AgentSessionAddress)
-	Interactions       *interaction.Store
-	OnOpenPlanResource func(planpreview.Document)
-	ChatOnly           bool
-	OnOpenChat         func(uint64, session.AgentSessionAddress)
-	Store              *session.Store
-	Manager            *session.AgentPresetManager
+	ChatPreferences     settings.ChatPreferences
+	CotTranslationStore *cottranslation.Store
+	BusyEnter           string
+	ComposerOverride    func(*ui.Context, session.AgentSessionAddress) bool
+	ChildDraft          func(binding string, address session.AgentSessionAddress) *composer.DraftState
+	MainConversation    bool
+	OnOpenConversation  func(uint64, session.AgentSessionAddress)
+	Interactions        *interaction.Store
+	OnOpenPlanResource  func(planpreview.Document)
+	ChatOnly            bool
+	OnOpenChat          func(uint64, session.AgentSessionAddress)
+	Store               *session.Store
+	Manager             *session.AgentPresetManager
 	// PresetManagerOpen shows the preset manager when the pane's ⋯ menu turns
 	// it on; nil keeps it hidden, like the original surface does.
 	PresetManagerOpen *bool

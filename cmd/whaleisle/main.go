@@ -75,6 +75,7 @@ import (
 	"whaleisle/internal/startuptrace"
 	appstate "whaleisle/internal/state"
 	assiststore "whaleisle/internal/store/assistant"
+	"whaleisle/internal/store/cottranslation"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/store/hostterminal"
 	imstore "whaleisle/internal/store/im"
@@ -351,6 +352,7 @@ type mainState struct {
 	accountQuotaNotice               accountQuotaNoticeState
 	im                               *imstore.Store
 	schedule                         *schedstore.Store
+	cotTranslation                   *cottranslation.Store
 	pluginContribCache               pluginContributionsCache
 	scheduleHistoryText              string
 	activePluginViewLabel            string
@@ -1729,6 +1731,9 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	if s.schedule == nil {
 		s.schedule = schedstore.New()
 	}
+	if s.cotTranslation == nil {
+		s.cotTranslation = cottranslation.New()
+	}
 	sessions := s.sessions
 	inter := s.interactions
 	setStore := s.settings
@@ -1736,6 +1741,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	remoteMachines := s.remoteMachines
 	imStore := s.im
 	schedStore := s.schedule
+	cotStore := s.cotTranslation
 	s.mu.Unlock()
 	s.dshMu.Unlock()
 	closeAccountPlatformLease(oldLease)
@@ -1829,6 +1835,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	}))
 	s.marketCoordinator().AttachHostForWorkspace(client, s.managedMarketProfile(st), refresh)
 	schedStore.Attach(client, refresh)
+	cotStore.Attach(client, refresh)
 	s.mu.Lock()
 	workspace := ""
 	if s.cfgStore != nil {
@@ -2004,6 +2011,9 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	}
 	if s.schedule != nil {
 		s.schedule.Detach()
+	}
+	if s.cotTranslation != nil {
+		s.cotTranslation.Detach()
 	}
 	return lease
 }
@@ -3381,6 +3391,7 @@ func mainView(c *ui.Context) {
 	usageStore := state.usage
 	imStore := state.im
 	schedStore := state.schedule
+	cotStore := state.cotTranslation
 	usageOpen := mainDestination.IsUsage()
 	accountActionError := state.accountReturn.err
 	imOpen := mainDestination.IsIM()
@@ -5593,6 +5604,7 @@ func mainView(c *ui.Context) {
 						Store:                sessions,
 						FrameView:            sessionViews.view(sessions),
 						ScheduleStore:        schedStore,
+						CotTranslationStore:  cotStore,
 						OnOpenScheduleTask: func(row schedstore.Entry) {
 							state.openScheduleTask(row)
 							state.mu.Lock()

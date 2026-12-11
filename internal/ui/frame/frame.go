@@ -15,6 +15,7 @@ import (
 	"whaleisle/internal/desktop/media"
 	"whaleisle/internal/desktop/voiceinput"
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/store/cottranslation"
 	"whaleisle/internal/store/hostterminal"
 	"whaleisle/internal/store/interaction"
 	schedstore "whaleisle/internal/store/schedule"
@@ -197,6 +198,7 @@ type Model struct {
 	ComposerResize          *composer.ResizeState
 	OnComposerResizeEnd     func(axis string, value float32)
 	ScheduleStore           *schedstore.Store
+	CotTranslationStore     *cottranslation.Store
 	OnOpenScheduleTask      func(schedstore.Entry)
 	OnOpenScheduleSession   func(schedstore.Entry)
 	OnScheduleInvalidate    func()
