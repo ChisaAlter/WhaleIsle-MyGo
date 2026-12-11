@@ -266,6 +266,32 @@ func StartDiscardPrepare(timeout time.Duration, root, path string, prepare func(
 	return AsyncTask{cancel: cancel, done: done}
 }
 
+// StartHunkDiscardPrepare computes a hunk discard impact plan asynchronously.
+func StartHunkDiscardPrepare(timeout time.Duration, root, path, patch string, prepare func(string, string, string) (HunkDiscardPlan, error), onDone func(HunkDiscardPlan, error)) AsyncTask {
+	run := PrepareDiscardHunkContext
+	if prepare != nil {
+		fn := prepare
+		run = func(_ context.Context, r, p, pt string) (HunkDiscardPlan, error) { return fn(r, p, pt) }
+	}
+	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		plan, err := run(ctx, root, path, patch)
+		if ctx.Err() != nil {
+			return
+		}
+		if onDone != nil {
+			onDone(plan, err)
+		}
+	}()
+	return AsyncTask{cancel: cancel, done: done}
+}
+
 // StartPublishPrepare resolves a repository publish target asynchronously.
 func StartPublishPrepare(timeout time.Duration, root string, input PublishInput, prepare func(string, PublishInput) (PublishInput, error), onDone func(PublishInput, error)) AsyncTask {
 	run := PreparePublishContext

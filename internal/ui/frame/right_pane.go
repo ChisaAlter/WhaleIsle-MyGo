@@ -2,6 +2,7 @@ package frame
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/egoist/mygo/ui"
 
@@ -172,27 +173,14 @@ func rightPane(c *ui.Context, m Model) {
 		if tab == "diff" {
 			diffsurface.View(c, diffsurface.Model{
 				OnOpenFile: func(path string) error {
-					return openWorkspaceFileResource(m, files.Model{
-						Tabs:                m.FileTabs,
-						BindingID:           m.FileBindingID,
-						SessionID:           m.Store.SelectedSessionID(),
-						WorkspaceRoot:       m.WorkspaceRoot,
-						SelectedFile:        m.SelectedFile,
-						Preview:             m.FilePreview,
-						PreviewErr:          m.FilePreviewErr,
-						Editing:             m.FileEditing,
-						EditDraft:           m.FileEditDraft,
-						EditStatus:          m.FileEditStatus,
-						StatNote:            m.FileStatNote,
-						ReadRemote:          m.OnReadWorkspaceFile,
-						ReadRemoteContext:   m.OnReadWorkspaceFileContext,
-						ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
-						OpenDocumentViewer:  m.OnOpenDocumentViewer,
-						ReadTableContext:    m.OnReadWorkspaceTableContext,
-						ImageGeneration:     m.FileImageGeneration,
-						StatRemoteContext:   m.OnStatWorkspaceFileContext,
-						StatRemote:          m.OnStatWorkspaceFile,
-					}, path)
+					return openWorkspaceFileResource(m, diffFilesModel(m), path)
+				},
+				OnOpenFileAtLine: func(path string, line int) error {
+					target := path
+					if line > 0 {
+						target = fmt.Sprintf("%s:%d", path, line)
+					}
+					return openWorkspaceFileResource(m, diffFilesModel(m), target)
 				},
 				Workbench:     m.GitWorkbench,
 				WorkspaceRoot: m.WorkspaceRoot,
@@ -320,4 +308,28 @@ func rightPane(c *ui.Context, m Model) {
 		}
 		files.View(c, fileModel)
 	})
+}
+
+func diffFilesModel(m Model) files.Model {
+	return files.Model{
+		Tabs:                m.FileTabs,
+		BindingID:           m.FileBindingID,
+		SessionID:           m.Store.SelectedSessionID(),
+		WorkspaceRoot:       m.WorkspaceRoot,
+		SelectedFile:        m.SelectedFile,
+		Preview:             m.FilePreview,
+		PreviewErr:          m.FilePreviewErr,
+		Editing:             m.FileEditing,
+		EditDraft:           m.FileEditDraft,
+		EditStatus:          m.FileEditStatus,
+		StatNote:            m.FileStatNote,
+		ReadRemote:          m.OnReadWorkspaceFile,
+		ReadRemoteContext:   m.OnReadWorkspaceFileContext,
+		ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
+		OpenDocumentViewer:  m.OnOpenDocumentViewer,
+		ReadTableContext:    m.OnReadWorkspaceTableContext,
+		ImageGeneration:     m.FileImageGeneration,
+		StatRemoteContext:   m.OnStatWorkspaceFileContext,
+		StatRemote:          m.OnStatWorkspaceFile,
+	}
 }

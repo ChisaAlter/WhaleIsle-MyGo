@@ -8,8 +8,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type patchHunk struct {
+	Index     int
+	Header    string
+	OldStart  int
+	NewStart  int
+	StartLine int
+	EndLine   int
+}
+
 type patchFile struct {
 	Path, Source string
+	HeaderLines  []string
+	Hunks        []patchHunk
+	Binary       bool
+	Deleted      bool
 	Rows         []patchRow
 	metricsReady bool
 	splitColW    float32
@@ -19,6 +32,7 @@ type patchFile struct {
 type patchRow struct {
 	Old, New, Meta       string
 	OldNumber, NewNumber int
+	JumpLine             int
 }
 type patchViewState struct {
 	Split, Wrap bool
@@ -266,6 +280,63 @@ func headerPath(line string) string {
 	}
 	return ""
 }
+func parseHunkHeaderStarts(line string) (oldStart, newStart int, ok bool) {
+	if !strings.HasPrefix(line, "@@ ") {
+		return 0, 0, false
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 3 {
+		return 0, 0, false
+	}
+	oldPart := strings.Split(strings.TrimPrefix(fields[1], "-"), ",")[0]
+	newPart := strings.Split(strings.TrimPrefix(fields[2], "+"), ",")[0]
+	oldStart, errOld := strconv.Atoi(oldPart)
+	newStart, errNew := strconv.Atoi(newPart)
+	if errOld != nil || errNew != nil {
+		return 0, 0, false
+	}
+	return oldStart, newStart, true
+}
+
+// ExtractHunkPatch reconstructs a standalone unified diff patch containing
+// file.HeaderLines and only the requested hunk so it can be applied via stdin.
+func ExtractHunkPatch(file patchFile, hunkIndex int) (string, bool) {
+	if file.Binary || hunkIndex < 0 || hunkIndex >= len(file.Hunks) || len(file.HeaderLines) == 0 {
+		return "", false
+	}
+	hasOldHeader, hasNewHeader := false, false
+	for _, line := range file.HeaderLines {
+		if strings.HasPrefix(line, "--- ") {
+			hasOldHeader = true
+		} else if strings.HasPrefix(line, "+++ ") {
+			hasNewHeader = true
+		}
+	}
+	if !hasOldHeader || !hasNewHeader {
+		return "", false
+	}
+	h := file.Hunks[hunkIndex]
+	rawLines := strings.Split(strings.TrimSuffix(file.Source, "\n"), "\n")
+	if h.StartLine < 0 || h.EndLine > len(rawLines) || h.StartLine >= h.EndLine {
+		return "", false
+	}
+	out := make([]string, 0, len(file.HeaderLines)+(h.EndLine-h.StartLine))
+	out = append(out, file.HeaderLines...)
+	out = append(out, rawLines[h.StartLine:h.EndLine]...)
+	return strings.Join(out, "\n") + "\n", true
+}
+
+func hunkJumpLine(file patchFile, hunkIndex int) int {
+	if file.Binary || file.Deleted || hunkIndex < 0 || hunkIndex >= len(file.Hunks) {
+		return 0
+	}
+	h := file.Hunks[hunkIndex]
+	if h.NewStart > 0 {
+		return h.NewStart
+	}
+	return 1
+}
+
 func parsePatchFiles(source string) []patchFile {
 	var files []patchFile
 	var lines []string
@@ -275,19 +346,39 @@ func parsePatchFiles(source string) []patchFile {
 		}
 		file := patchFile{Path: headerPath(lines[0]), Source: strings.Join(lines, "\n")}
 		inHunk := false
-		for _, line := range lines {
+		for i, line := range lines {
 			if strings.HasPrefix(line, "@@") {
+				if inHunk && len(file.Hunks) > 0 {
+					file.Hunks[len(file.Hunks)-1].EndLine = i
+				}
 				inHunk = true
+				oldStart, newStart, _ := parseHunkHeaderStarts(line)
+				file.Hunks = append(file.Hunks, patchHunk{
+					Index:     len(file.Hunks),
+					Header:    line,
+					OldStart:  oldStart,
+					NewStart:  newStart,
+					StartLine: i,
+					EndLine:   len(lines),
+				})
+				continue
 			}
 			if inHunk {
 				continue
 			}
+			file.HeaderLines = append(file.HeaderLines, line)
 			switch {
+			case strings.HasPrefix(line, "GIT binary patch"), strings.HasPrefix(line, "Binary files "):
+				file.Binary = true
 			case strings.HasPrefix(line, "--- "):
 				if p := patchPath(line[4:]); p != "" {
 					file.Path = p
 				}
 			case strings.HasPrefix(line, "+++ "):
+				rawTarget := strings.TrimSpace(line[4:])
+				if rawTarget == "/dev/null" {
+					file.Deleted = true
+				}
 				if p := patchPath(line[4:]); p != "" {
 					file.Path = p
 				}
@@ -315,7 +406,7 @@ func parsePatchFiles(source string) []patchFile {
 func splitPatchRows(source string) []patchRow {
 	var rows []patchRow
 	var removed, added []patchRow
-	oldLine, newLine := 0, 0
+	oldLine, newLine, hunkNewStart := 0, 0, 0
 	inHunk := false
 	flush := func() {
 		n := len(removed)
@@ -327,10 +418,14 @@ func splitPatchRows(source string) []patchRow {
 			if i < len(removed) {
 				r.Old = removed[i].Old
 				r.OldNumber = removed[i].OldNumber
+				r.JumpLine = removed[i].JumpLine
 			}
 			if i < len(added) {
 				r.New = added[i].New
 				r.NewNumber = added[i].NewNumber
+				r.JumpLine = added[i].NewNumber
+			} else if len(added) > 0 {
+				r.JumpLine = added[len(added)-1].NewNumber
 			}
 			rows = append(rows, r)
 		}
@@ -340,10 +435,8 @@ func splitPatchRows(source string) []patchRow {
 	for _, line := range strings.Split(strings.TrimSuffix(source, "\n"), "\n") {
 		if strings.HasPrefix(line, "@@ ") {
 			flush()
-			fields := strings.Fields(line)
-			if len(fields) >= 3 {
-				oldLine, _ = strconv.Atoi(strings.Split(strings.TrimPrefix(fields[1], "-"), ",")[0])
-				newLine, _ = strconv.Atoi(strings.Split(strings.TrimPrefix(fields[2], "+"), ",")[0])
+			if os, ns, ok := parseHunkHeaderStarts(line); ok {
+				oldLine, newLine, hunkNewStart = os, ns, ns
 				inHunk = true
 			}
 			rows = append(rows, patchRow{Meta: line})
@@ -359,14 +452,21 @@ func splitPatchRows(source string) []patchRow {
 			if len(added) > 0 {
 				flush()
 			}
-			removed = append(removed, patchRow{Old: line, OldNumber: oldLine})
+			jump := newLine
+			if jump <= 0 {
+				jump = hunkNewStart
+			}
+			if jump <= 0 {
+				jump = 1
+			}
+			removed = append(removed, patchRow{Old: line, OldNumber: oldLine, JumpLine: jump})
 			oldLine++
 		case '+':
-			added = append(added, patchRow{New: line, NewNumber: newLine})
+			added = append(added, patchRow{New: line, NewNumber: newLine, JumpLine: newLine})
 			newLine++
 		case ' ':
 			flush()
-			rows = append(rows, patchRow{Old: line, New: line, OldNumber: oldLine, NewNumber: newLine})
+			rows = append(rows, patchRow{Old: line, New: line, OldNumber: oldLine, NewNumber: newLine, JumpLine: newLine})
 			oldLine++
 			newLine++
 		default:

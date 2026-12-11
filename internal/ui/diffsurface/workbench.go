@@ -22,6 +22,7 @@ type Workbench struct {
 	CommitOpen                                bool
 	View                                      patchViewState
 	Discard                                   *git.DiscardPlan
+	HunkDiscard                               *git.HunkDiscardPlan
 	Root                                      string
 	BaseRef, CompareQuery, CompareError       string
 	CompareOpen                               bool

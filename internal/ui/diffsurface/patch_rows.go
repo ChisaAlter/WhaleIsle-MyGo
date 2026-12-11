@@ -33,6 +33,10 @@ type diffLine struct {
 	// Hunk is the line's hunk ordinal, set on headers so a folded header can
 	// name the hunk it hides.
 	Hunk int
+	// JumpLine is the 1-based new-file line number to open when the user clicks
+	// this row's line-number gutter (falling back to the adjacent new line for
+	// pure deletions).
+	JumpLine int
 }
 
 // ReviewDiff.module.css `.line` gives every add, del and context row the same
@@ -77,18 +81,18 @@ func unifiedLines(rows []patchRow) []diffLine {
 		switch {
 		case removed && added:
 			lines = append(lines,
-				diffLine{Kind: diffLineDel, OldNumber: row.OldNumber, Text: strings.TrimPrefix(row.Old, "-")},
-				diffLine{Kind: diffLineAdd, NewNumber: row.NewNumber, Text: strings.TrimPrefix(row.New, "+")})
+				diffLine{Kind: diffLineDel, OldNumber: row.OldNumber, JumpLine: row.JumpLine, Text: strings.TrimPrefix(row.Old, "-")},
+				diffLine{Kind: diffLineAdd, NewNumber: row.NewNumber, JumpLine: row.NewNumber, Text: strings.TrimPrefix(row.New, "+")})
 		case removed:
-			lines = append(lines, diffLine{Kind: diffLineDel, OldNumber: row.OldNumber, Text: strings.TrimPrefix(row.Old, "-")})
+			lines = append(lines, diffLine{Kind: diffLineDel, OldNumber: row.OldNumber, JumpLine: row.JumpLine, Text: strings.TrimPrefix(row.Old, "-")})
 		case added:
-			lines = append(lines, diffLine{Kind: diffLineAdd, NewNumber: row.NewNumber, Text: strings.TrimPrefix(row.New, "+")})
+			lines = append(lines, diffLine{Kind: diffLineAdd, NewNumber: row.NewNumber, JumpLine: row.NewNumber, Text: strings.TrimPrefix(row.New, "+")})
 		default:
 			text := row.Old
 			if text == "" {
 				text = row.New
 			}
-			lines = append(lines, diffLine{Kind: diffLineContext, OldNumber: row.OldNumber, NewNumber: row.NewNumber, Text: strings.TrimPrefix(text, " ")})
+			lines = append(lines, diffLine{Kind: diffLineContext, OldNumber: row.OldNumber, NewNumber: row.NewNumber, JumpLine: row.NewNumber, Text: strings.TrimPrefix(text, " ")})
 		}
 	}
 	return lines
@@ -150,10 +154,10 @@ func paintUnifiedRows(c *ui.Context, rows []patchRow, st diff.Style, wrap bool, 
 		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.25)).Selectable().Children(func() {
 			for _, line := range lines {
 				if line.Kind == diffLineHunk {
-					paintHunkHeader(c, line.Text, line.Hunk, st, fold)
+					paintHunkHeader(c, line.Text, line.Hunk, st, fold, hunkHeaderActions{})
 					continue
 				}
-				paintDiffLine(c, line, st, 0, true)
+				paintDiffLine(c, line, st, 0, true, nil)
 			}
 		})
 		return
@@ -228,16 +232,22 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 		if line.Kind == diffLineHunk || line.Kind == diffLineMeta {
 			return
 		}
-		paintDiffNumberCell(c, line.OldNumber, st, numberTint, true)
-		paintDiffNumberCell(c, line.NewNumber, st, numberTint, false)
+		paintDiffNumberCell(c, line.OldNumber, st, numberTint, true, line.JumpLine, nil)
+		paintDiffNumberCell(c, line.NewNumber, st, numberTint, false, line.JumpLine, nil)
 		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center)
+	})
+}
+
+func jumpLineTooltip(line int) string {
+	return DiffLocaleFormat("hunk.jumpTooltip", map[string]string{
+		"line": strconv.Itoa(line),
 	})
 }
 
 // paintDiffNumberCell paints one `.number` grid cell: 3.5em wide, right aligned
 // with the original's 8px right padding, tertiary ink, and the gutter fill the
 // original gives numbers on changed rows.
-func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color, landmark bool) {
+func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color, landmark bool, jumpLine int, onJump func(int)) {
 	cell := ui.Row(c).Width(diffNumberWidth(st)).Shrink(0).FillHeight().AlignItems(ui.Center)
 	if tint.A > 0 {
 		cell.Background(tint)
@@ -250,6 +260,20 @@ func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color
 		if number > 0 {
 			text = strconv.Itoa(number)
 		}
+		if number > 0 && jumpLine > 0 && onJump != nil {
+			tip := jumpLineTooltip(jumpLine)
+			btn := coss.Button(c, "", coss.ButtonOptions{
+				Variant: coss.ButtonGhost,
+				Label:   tip,
+				Content: func() {
+					ui.Text(c, text).Grow(1).Font("monospace").FontSize(st.FontSize-1).TextColor(st.Muted).TextAlign(ui.End).Padding(0, design.Sp(2), 0, 0).Unselectable()
+				},
+			}).Fill().Padding(0).Tooltip(tip)
+			if btn.Clicked() {
+				onJump(jumpLine)
+			}
+			return
+		}
 		ui.Text(c, text).Grow(1).Font("monospace").FontSize(st.FontSize-1).TextColor(st.Muted).TextAlign(ui.End).Padding(0, design.Sp(2), 0, 0).Unselectable()
 	})
 }
@@ -258,7 +282,7 @@ func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color
 // its gutter cell used.
 func paintDiffText(c *ui.Context, line diffLine, st diff.Style, fold hunkFold) {
 	if line.Kind == diffLineHunk {
-		paintHunkHeader(c, line.Text, line.Hunk, st, fold)
+		paintHunkHeader(c, line.Text, line.Hunk, st, fold, hunkHeaderActions{})
 		return
 	}
 	color := st.FG
@@ -287,11 +311,33 @@ type hunkFold struct {
 	onToggle  func(index int)
 }
 
+// hunkHeaderActions describes the compact right-side action buttons rendered on
+// a hunk header band.
+type hunkHeaderActions struct {
+	showStage        bool
+	showUnstage      bool
+	showDiscard      bool
+	showOpen         bool
+	showSwitchScope  bool
+	switchScopeLabel string
+	switchScopeHint  string
+	disabled         bool
+	onStage          func()
+	onUnstage        func()
+	onDiscard        func()
+	onOpen           func()
+	onSwitchScope    func()
+}
+
+func (a hunkHeaderActions) hasAny() bool {
+	return a.showStage || a.showUnstage || a.showDiscard || a.showOpen || a.showSwitchScope
+}
+
 // paintHunkHeader paints one hunk header. A bound fold turns it into a control
 // that hides the hunk's lines; an unbound one stays a static label.
-func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold hunkFold) {
+func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold hunkFold, actions hunkHeaderActions) {
 	folded := fold.collapsed[index]
-	if fold.onToggle == nil {
+	if fold.onToggle == nil && !actions.hasAny() {
 		// ReviewDiff.module.css `.hunkHeader`: plain tertiary code text with
 		// 4px/16px padding — no band, no radius.
 		ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(1), design.Sp(4)).Children(func() {
@@ -299,34 +345,67 @@ func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold 
 		})
 		return
 	}
-	row := ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Height(diffHunkHeaderHeight).Padding(0, design.Sp(4)).AlignItems(ui.Center)
+	row := ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Height(diffHunkHeaderHeight).Padding(0, design.Sp(4)).AlignItems(ui.Center)
 	row.Children(func() {
 		caption := text
 		if folded {
 			caption = text + "  …"
 		}
-		toggle := coss.Button(c, "", coss.ButtonOptions{
-			Variant: coss.ButtonGhost,
-			Label:   text,
-			Content: func() {
-				if folded {
-					ui.Icon(c, diffChevronRightIcon).Size(9, 9).TextColor(st.Muted).PassThrough()
-				} else {
-					ui.Icon(c, diffChevronDownIcon).Size(9, 9).TextColor(st.Muted).PassThrough()
+		if fold.onToggle != nil {
+			toggle := coss.Button(c, "", coss.ButtonOptions{
+				Variant: coss.ButtonGhost,
+				Label:   text,
+				Content: func() {
+					if folded {
+						ui.Icon(c, diffChevronRightIcon).Size(9, 9).TextColor(st.Muted).PassThrough()
+					} else {
+						ui.Icon(c, diffChevronDownIcon).Size(9, 9).TextColor(st.Muted).PassThrough()
+					}
+					ui.Text(c, " "+caption).Font("monospace").FontSize(st.FontSize).TextColor(st.Hunk).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				},
+			}).Grow(1).MinWidth(0).Height(22).Padding(0).AlignItems(ui.Start).Tooltip(text)
+			if toggle.Clicked() {
+				fold.onToggle(index)
+			}
+		} else {
+			ui.Text(c, caption).Font("monospace").FontSize(st.FontSize).TextColor(st.Hunk).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		}
+		if actions.hasAny() {
+			ui.Row(c).Shrink(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
+				if actions.showStage {
+					if coss.Button(c, DiffLocale("hunk.stage"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: actions.disabled}).Shrink(0).Clicked() && actions.onStage != nil {
+						actions.onStage()
+					}
 				}
-				ui.Text(c, " "+caption).Font("monospace").FontSize(st.FontSize).TextColor(st.Hunk).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			},
-		}).FillWidth().Height(22).Padding(0).AlignItems(ui.Start).Tooltip(text)
-		if toggle.Clicked() {
-			fold.onToggle(index)
+				if actions.showDiscard {
+					if coss.Button(c, DiffLocale("hunk.discard"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: actions.disabled}).Shrink(0).Clicked() && actions.onDiscard != nil {
+						actions.onDiscard()
+					}
+				}
+				if actions.showUnstage {
+					if coss.Button(c, DiffLocale("hunk.unstage"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: actions.disabled}).Shrink(0).Clicked() && actions.onUnstage != nil {
+						actions.onUnstage()
+					}
+				}
+				if actions.showSwitchScope {
+					if coss.Button(c, actions.switchScopeLabel, coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: actions.disabled}).Shrink(0).Tooltip(actions.switchScopeHint).Clicked() && actions.onSwitchScope != nil {
+						actions.onSwitchScope()
+					}
+				}
+				if actions.showOpen {
+					if coss.Button(c, DiffLocale("hunk.openLine"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Shrink(0).Clicked() && actions.onOpen != nil {
+						actions.onOpen()
+					}
+				}
+			})
 		}
 	})
 }
 
 // paintDiffLine paints one line band: number gutter, +/- marker, then the text.
-func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32, wrap bool) {
+func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32, wrap bool, onJump func(int)) {
 	if line.Kind == diffLineHunk {
-		paintHunkHeader(c, line.Text, line.Hunk, st, hunkFold{})
+		paintHunkHeader(c, line.Text, line.Hunk, st, hunkFold{}, hunkHeaderActions{})
 		return
 	}
 	if line.Kind == diffLineMeta {
@@ -347,8 +426,8 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 		row.Background(tint)
 	}
 	row.Children(func() {
-		paintDiffNumberCell(c, line.OldNumber, st, tint, true)
-		paintDiffNumberCell(c, line.NewNumber, st, tint, false)
+		paintDiffNumberCell(c, line.OldNumber, st, tint, true, line.JumpLine, onJump)
+		paintDiffNumberCell(c, line.NewNumber, st, tint, false, line.JumpLine, onJump)
 		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
 		text := ui.Text(c, line.Text).Font("monospace").FontSize(st.FontSize).TextColor(color).Grow(1).MinWidth(0)
 		if !wrap {
@@ -359,7 +438,7 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 
 // paintSplitCell paints one side of the split view with the same band height and
 // change tint as the unified view.
-func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth float32, st diff.Style) {
+func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth float32, st diff.Style, jumpLine int, onJump func(int)) {
 	color := st.FG
 	sign := " "
 	var tint ui.Color
@@ -379,7 +458,21 @@ func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth 
 		if number > 0 {
 			label = strconv.Itoa(number)
 		}
-		ui.Text(c, label).Width(diffNumberWidth(st) - 6).Shrink(0).Font("monospace").FontSize(st.FontSize - 1).TextColor(st.Muted).TextAlign(ui.End).Unselectable()
+		if number > 0 && jumpLine > 0 && onJump != nil {
+			tip := jumpLineTooltip(jumpLine)
+			btn := coss.Button(c, "", coss.ButtonOptions{
+				Variant: coss.ButtonGhost,
+				Label:   tip,
+				Content: func() {
+					ui.Text(c, label).Grow(1).Font("monospace").FontSize(st.FontSize - 1).TextColor(st.Muted).TextAlign(ui.End).Unselectable()
+				},
+			}).Width(diffNumberWidth(st) - 6).Shrink(0).FillHeight().Padding(0).Tooltip(tip)
+			if btn.Clicked() {
+				onJump(jumpLine)
+			}
+		} else {
+			ui.Text(c, label).Width(diffNumberWidth(st) - 6).Shrink(0).Font("monospace").FontSize(st.FontSize - 1).TextColor(st.Muted).TextAlign(ui.End).Unselectable()
+		}
 		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
 		body := ui.Text(c, text).Font("monospace").FontSize(st.FontSize).TextColor(color).Grow(1).MinWidth(0)
 		if !wrap {

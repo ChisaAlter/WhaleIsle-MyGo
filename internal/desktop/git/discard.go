@@ -190,3 +190,156 @@ func DiscardReviewed(root string, plan DiscardPlan) (string, error) {
 	}
 	return localCommand(root, "--literal-pathspecs", "checkout", "--", plan.Path)
 }
+
+// HunkDiscardPlan is a review of exactly one unstaged hunk in a tracked file.
+// Its private token binds the repository, HEAD, index entry, status, on-disk
+// file contents, and the exact patch text to reverse-apply.
+type HunkDiscardPlan struct {
+	Path        string
+	Header      string
+	Patch       string
+	root, token string
+}
+
+func normalizeHunkPatch(patch string) (string, error) {
+	if strings.TrimSpace(patch) == "" {
+		return "", errors.New("patch is empty")
+	}
+	if !strings.HasSuffix(patch, "\n") {
+		patch += "\n"
+	}
+	return patch, nil
+}
+
+func extractHunkHeaderLine(patch string) string {
+	for _, line := range strings.Split(patch, "\n") {
+		if strings.HasPrefix(line, "@@") {
+			return line
+		}
+	}
+	return ""
+}
+
+// PrepareDiscardHunk reads state and checks patch reversibility without modifying files.
+func PrepareDiscardHunk(root, path, patch string) (HunkDiscardPlan, error) {
+	return PrepareDiscardHunkContext(context.Background(), root, path, patch)
+}
+
+// PrepareDiscardHunkContext validates path safety, tracked non-conflict status,
+// and reverse patch applicability under ctx, returning a token-bound plan.
+func PrepareDiscardHunkContext(ctx context.Context, root, path, patch string) (HunkDiscardPlan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return HunkDiscardPlan{}, err
+	}
+	normalizedPatch, err := normalizeHunkPatch(patch)
+	if err != nil {
+		return HunkDiscardPlan{}, err
+	}
+	canonical, full, err := discardPath(root, path)
+	if err != nil {
+		return HunkDiscardPlan{}, err
+	}
+	changes, err := ChangesContext(ctx, canonical)
+	if err != nil {
+		return HunkDiscardPlan{}, err
+	}
+	var selected *Change
+	for _, change := range changes {
+		if change.Path == filepath.ToSlash(path) {
+			c := change
+			selected = &c
+			break
+		}
+	}
+	if selected == nil || !selected.Unstaged() {
+		return HunkDiscardPlan{}, errors.New("file has no unstaged changes; refresh before reviewing")
+	}
+	xy := string([]byte{selected.Index, selected.Worktree})
+	if xy == "??" {
+		return HunkDiscardPlan{}, errors.New("untracked files do not support hunk discard")
+	}
+	if strings.ContainsAny(xy, "U") || xy == "AA" || xy == "DD" {
+		return HunkDiscardPlan{}, errors.New("resolve this merge conflict explicitly before discarding")
+	}
+	if _, err := localStdinCommandContext(ctx, canonical, []byte(normalizedPatch), "apply", "--check", "-R", "--unidiff-zero", "-"); err != nil {
+		return HunkDiscardPlan{}, err
+	}
+	gitDir, err := localReadCommandContext(ctx, canonical, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return HunkDiscardPlan{}, err
+	}
+	head, err := localReadCommandContext(ctx, canonical, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		if ctx.Err() != nil {
+			return HunkDiscardPlan{}, ctx.Err()
+		}
+		head = "detached"
+	}
+	oid, _ := localReadCommandContext(ctx, canonical, "rev-parse", "--verify", "HEAD")
+	if ctx.Err() != nil {
+		return HunkDiscardPlan{}, ctx.Err()
+	}
+	index, err := localReadCommandContext(ctx, canonical, "--literal-pathspecs", "ls-files", "--stage", "--", path)
+	if err != nil {
+		return HunkDiscardPlan{}, err
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00", canonical, gitDir, head, oid, path, xy, selected.Original, index, normalizedPatch)
+	info, err := os.Lstat(full)
+	if os.IsNotExist(err) {
+		io.WriteString(h, "missing")
+	} else if err != nil {
+		return HunkDiscardPlan{}, err
+	} else {
+		if !info.Mode().IsRegular() {
+			return HunkDiscardPlan{}, errors.New("file changed; review again")
+		}
+		fmt.Fprintf(h, "%d\x00", info.Mode())
+		file, err := os.Open(full)
+		if err != nil {
+			return HunkDiscardPlan{}, err
+		}
+		opened, statErr := file.Stat()
+		if statErr != nil || !os.SameFile(info, opened) {
+			file.Close()
+			return HunkDiscardPlan{}, errors.New("file changed; review again")
+		}
+		_, readErr := io.Copy(h, file)
+		file.Close()
+		if readErr != nil {
+			return HunkDiscardPlan{}, readErr
+		}
+	}
+	return HunkDiscardPlan{
+		Path:   path,
+		Header: extractHunkHeaderLine(normalizedPatch),
+		Patch:  normalizedPatch,
+		root:   canonical,
+		token:  hex.EncodeToString(h.Sum(nil)),
+	}, nil
+}
+
+// DiscardHunkReviewed reverse-applies one reviewed hunk to the working tree
+// after verifying the repository, index, file contents, and patch have not drifted.
+func DiscardHunkReviewed(root string, plan HunkDiscardPlan) error {
+	release, err := acquireBackgroundWrite(root, WorktreeWrite)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if plan.token == "" || strings.TrimSpace(plan.Patch) == "" {
+		return errors.New("review the selected hunk before discarding")
+	}
+	current, err := PrepareDiscardHunk(root, plan.Path, plan.Patch)
+	if err != nil {
+		return err
+	}
+	if current.root != plan.root || current.token != plan.token {
+		return errors.New("repository or file changed since review; review again before discarding")
+	}
+	_, err = localStdinCommand(root, []byte(plan.Patch), "apply", "-R", "--unidiff-zero", "--whitespace=nowarn", "-")
+	return err
+}

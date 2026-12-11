@@ -252,6 +252,18 @@ var diffLocaleZH = map[string]string{
 	"file.omitted":          "超出面板渲染预算，折叠其他文件后再展开",
 	"file.truncated":        "仅显示前 {count} 行",
 	"diff.highlightSkipped": "部分内容过大，未语法高亮",
+	"hunk.stage":            "暂存区块",
+	"hunk.unstage":          "取消暂存区块",
+	"hunk.discard":          "还原区块…",
+	"hunk.openLine":         "打开行",
+	"hunk.jumpTooltip":      "点击跳转到第 {line} 行",
+	"hunk.switchToUnstaged": "切到未暂存",
+	"hunk.switchToStaged":   "切到已暂存",
+	"hunk.switchScopeHint":  "切换到「未暂存」或「已暂存」视图以按区块暂存或还原",
+	"hunk.discard.title":    "还原此改动区块？",
+	"hunk.discard.body":     "此区块的未暂存更改将被丢弃，无法恢复。",
+	"hunk.discard.impact":   "仅此区块的未暂存磁盘修改将被逆向还原。同文件其余区块、已暂存更改及其他文件保留。未保存的编辑器草稿不会被删除。",
+	"hunk.discard.confirm":  "还原区块",
 }
 
 // diffLocaleEN mirrors @deepseek-ai/dsh-client-ui-diff/lib/types/client/locales.js (en).
@@ -294,6 +306,18 @@ var diffLocaleEN = map[string]string{
 	"file.omitted":          "Over the panel render budget; collapse other files first",
 	"file.truncated":        "Showing the first {count} lines",
 	"diff.highlightSkipped": "Some content is too large to syntax-highlight",
+	"hunk.stage":            "Stage hunk",
+	"hunk.unstage":          "Unstage hunk",
+	"hunk.discard":          "Discard hunk…",
+	"hunk.openLine":         "Open line",
+	"hunk.jumpTooltip":      "Click to jump to line {line}",
+	"hunk.switchToUnstaged": "Switch to unstaged",
+	"hunk.switchToStaged":   "Switch to staged",
+	"hunk.switchScopeHint":  "Switch to Unstaged or Staged view to stage or discard individual hunks",
+	"hunk.discard.title":    "Discard this hunk?",
+	"hunk.discard.body":     "Unstaged changes in this hunk will be lost and cannot be undone.",
+	"hunk.discard.impact":   "Only unstaged disk edits in this hunk will be reverted. Other hunks in this file, staged changes, and other files are preserved. Unsaved editor drafts are retained.",
+	"hunk.discard.confirm":  "Discard hunk",
 }
 
 // GitLocale returns the localized string from the dsh-client-ui-git dictionary.

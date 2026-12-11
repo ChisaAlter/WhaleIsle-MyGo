@@ -38,6 +38,21 @@ func localCommandContext(ctx context.Context, root, command string, args ...stri
 	return out, nil
 }
 
+func localStdinCommand(root string, stdin []byte, command string, args ...string) (string, error) {
+	return localStdinCommandContext(context.Background(), root, stdin, command, args...)
+}
+
+func localStdinCommandContext(ctx context.Context, root string, stdin []byte, command string, args ...string) (string, error) {
+	run := func(c context.Context, dir, name string, argv ...string) ([]byte, error) {
+		return combinedStdinExecRunner(c, dir, stdin, name, argv...)
+	}
+	out, err := runGitCommandContext(ctx, root, 10*time.Second, run, command, args...)
+	if err != nil {
+		return out, fmt.Errorf("git %s: %w: %s", command, err, out)
+	}
+	return out, nil
+}
+
 func localReadCommandContext(ctx context.Context, root, command string, args ...string) (string, error) {
 	out, err := runGitCommandContext(ctx, root, 10*time.Second, combinedReadExecRunner, command, args...)
 	if err != nil {
@@ -227,6 +242,42 @@ func UnstagePaths(root string, paths ...string) (string, error) {
 		return localCommand(root, "--literal-pathspecs", append([]string{"rm", "--cached", "--"}, paths...)...)
 	}
 	return localCommand(root, "--literal-pathspecs", append([]string{"reset", "HEAD", "--"}, paths...)...)
+}
+
+// StageHunk stages a single unified diff hunk for path into the Git index.
+func StageHunk(root, path, patch string) error {
+	if err := literalPath(path); err != nil {
+		return err
+	}
+	normalizedPatch, err := normalizeHunkPatch(patch)
+	if err != nil {
+		return err
+	}
+	release, err := acquireBackgroundWrite(root, WorktreeWrite)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = localStdinCommand(root, []byte(normalizedPatch), "apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-")
+	return err
+}
+
+// UnstageHunk removes a single staged unified diff hunk for path from the Git index.
+func UnstageHunk(root, path, patch string) error {
+	if err := literalPath(path); err != nil {
+		return err
+	}
+	normalizedPatch, err := normalizeHunkPatch(patch)
+	if err != nil {
+		return err
+	}
+	release, err := acquireBackgroundWrite(root, WorktreeWrite)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = localStdinCommand(root, []byte(normalizedPatch), "apply", "--cached", "-R", "--unidiff-zero", "--whitespace=nowarn", "-")
+	return err
 }
 func IndexReview(root string) (text, token string, err error) {
 	text, err = localDiffCommand(root, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv")

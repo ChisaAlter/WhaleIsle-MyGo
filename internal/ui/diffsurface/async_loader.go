@@ -19,19 +19,23 @@ const (
 )
 
 type diffsurfaceGitOps struct {
-	isRepository    func(root string) bool
-	changes         func(root string) ([]git.Change, error)
-	checkLargeFiles func(root string) ([]git.LargeFile, error)
-	diffHEAD        func(root, relPath string) (string, error)
-	diffScope       func(root, relPath string, staged bool) (string, error)
-	compareBranch   func(ctx context.Context, root, path, baseRef string) (string, error)
-	branchesContext func(ctx context.Context, root string) ([]git.Branch, error)
-	readRepoStatus  func(ctx context.Context, root string) (git.RepositoryStatus, error)
-	stagePaths      func(root string, paths ...string) (string, error)
-	unstagePaths    func(root string, paths ...string) (string, error)
-	prepareDiscard  func(root, path string) (git.DiscardPlan, error)
-	discardReviewed func(root string, plan git.DiscardPlan) error
-	preparePublish  func(root string, input git.PublishInput) (git.PublishInput, error)
+	isRepository        func(root string) bool
+	changes             func(root string) ([]git.Change, error)
+	checkLargeFiles     func(root string) ([]git.LargeFile, error)
+	diffHEAD            func(root, relPath string) (string, error)
+	diffScope           func(root, relPath string, staged bool) (string, error)
+	compareBranch       func(ctx context.Context, root, path, baseRef string) (string, error)
+	branchesContext     func(ctx context.Context, root string) ([]git.Branch, error)
+	readRepoStatus      func(ctx context.Context, root string) (git.RepositoryStatus, error)
+	stagePaths          func(root string, paths ...string) (string, error)
+	unstagePaths        func(root string, paths ...string) (string, error)
+	stageHunk           func(root, path, patch string) error
+	unstageHunk         func(root, path, patch string) error
+	prepareDiscard      func(root, path string) (git.DiscardPlan, error)
+	discardReviewed     func(root string, plan git.DiscardPlan) error
+	prepareDiscardHunk  func(root, path, patch string) (git.HunkDiscardPlan, error)
+	discardHunkReviewed func(root string, plan git.HunkDiscardPlan) error
+	preparePublish      func(root string, input git.PublishInput) (git.PublishInput, error)
 }
 
 var gitOps = defaultDiffsurfaceGitOps()
@@ -47,10 +51,13 @@ func defaultDiffsurfaceGitOps() diffsurfaceGitOps {
 		readRepoStatus:  git.ReadRepositoryStatus,
 		stagePaths:      git.StagePaths,
 		unstagePaths:    git.UnstagePaths,
+		stageHunk:       git.StageHunk,
+		unstageHunk:     git.UnstageHunk,
 		discardReviewed: func(root string, plan git.DiscardPlan) error {
 			_, err := git.DiscardReviewed(root, plan)
 			return err
 		},
+		discardHunkReviewed: git.DiscardHunkReviewed,
 	}
 }
 
@@ -134,6 +141,23 @@ type discardPrepResult struct {
 	err  error
 }
 
+type hunkDiscardPrepRequest struct {
+	root   string
+	gen    uint64
+	seq    uint64
+	path   string
+	patch  string
+	cancel context.CancelFunc
+}
+
+type hunkDiscardPrepResult struct {
+	root string
+	gen  uint64
+	seq  uint64
+	plan git.HunkDiscardPlan
+	err  error
+}
+
 type publishPrepRequest struct {
 	root   string
 	gen    uint64
@@ -181,6 +205,10 @@ type workbenchLoader struct {
 	discardPrepSeq      uint64
 	discardPrepInFlight *discardPrepRequest
 	discardPrepPending  *discardPrepResult
+
+	hunkDiscardPrepSeq      uint64
+	hunkDiscardPrepInFlight *hunkDiscardPrepRequest
+	hunkDiscardPrepPending  *hunkDiscardPrepResult
 
 	publishPrepSeq      uint64
 	publishPrepInFlight *publishPrepRequest
@@ -237,6 +265,12 @@ func (l *workbenchLoader) cancelAllLocked() {
 		l.discardPrepInFlight = nil
 	}
 	l.discardPrepPending = nil
+
+	if l.hunkDiscardPrepInFlight != nil {
+		l.hunkDiscardPrepInFlight.cancel()
+		l.hunkDiscardPrepInFlight = nil
+	}
+	l.hunkDiscardPrepPending = nil
 
 	if l.publishPrepInFlight != nil {
 		l.publishPrepInFlight.cancel()
@@ -575,7 +609,9 @@ func (w *Workbench) isDiscardPreparing() bool {
 	l := w.loader
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.discardPrepInFlight != nil && l.discardPrepInFlight.root == w.Root && l.discardPrepInFlight.gen == l.generation
+	fileBusy := l.discardPrepInFlight != nil && l.discardPrepInFlight.root == w.Root && l.discardPrepInFlight.gen == l.generation
+	hunkBusy := l.hunkDiscardPrepInFlight != nil && l.hunkDiscardPrepInFlight.root == w.Root && l.hunkDiscardPrepInFlight.gen == l.generation
+	return fileBusy || hunkBusy
 }
 
 func (w *Workbench) isPublishPreparing() bool {
@@ -1144,6 +1180,120 @@ func (w *Workbench) finishDiscardPrepare(m Model) {
 	w.Status = ""
 }
 
+func (w *Workbench) requestStageHunk(m Model, path, patch string, stage bool) {
+	if w == nil || w.Operation != nil || !safePatchPath(path) || strings.TrimSpace(patch) == "" {
+		return
+	}
+	root := strings.TrimSpace(m.WorkspaceRoot)
+	if root == "" {
+		return
+	}
+	w.bindRoot(root)
+	w.invalidateCommitReview()
+	w.invalidateDiffCache()
+	l := w.ensureLoader()
+	l.mu.Lock()
+	closed := l.closed
+	l.mu.Unlock()
+	if closed {
+		return
+	}
+	label := word("正在暂存区块：", "Staging hunk: ") + path
+	completed := word("已暂存区块：", "Staged hunk: ") + path
+	if !stage {
+		label = word("正在取消暂存区块：", "Unstaging hunk: ") + path
+		completed = word("已取消暂存区块：", "Unstaged hunk: ") + path
+	}
+	ops := gitOps
+	startGitOperation(w, label, true, func(ctx context.Context) gitOperationResult {
+		if err := ctx.Err(); err != nil {
+			return gitOperationResult{err: err}
+		}
+		var err error
+		if stage {
+			err = ops.stageHunk(root, path, patch)
+		} else {
+			err = ops.unstageHunk(root, path, patch)
+		}
+		if err != nil {
+			return gitOperationResult{err: err}
+		}
+		return gitOperationResult{text: completed}
+	})
+}
+
+func (w *Workbench) requestHunkDiscardPrepare(m Model, path, patch string) {
+	if w == nil || !safePatchPath(path) || strings.TrimSpace(patch) == "" {
+		return
+	}
+	root := strings.TrimSpace(m.WorkspaceRoot)
+	if root == "" {
+		return
+	}
+	gen := w.bindRoot(root)
+	l := w.ensureLoader()
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
+	if l.hunkDiscardPrepInFlight != nil && l.hunkDiscardPrepInFlight.root == root && l.hunkDiscardPrepInFlight.gen == gen && l.hunkDiscardPrepInFlight.path == path && l.hunkDiscardPrepInFlight.patch == patch {
+		l.mu.Unlock()
+		return
+	}
+	if l.hunkDiscardPrepInFlight != nil {
+		l.hunkDiscardPrepInFlight.cancel()
+		l.hunkDiscardPrepInFlight = nil
+	}
+	l.hunkDiscardPrepSeq++
+	seq := l.hunkDiscardPrepSeq
+	req := &hunkDiscardPrepRequest{root: root, gen: gen, seq: seq, path: path, patch: patch}
+	l.hunkDiscardPrepInFlight = req
+	ops := gitOps
+	task := git.StartHunkDiscardPrepare(asyncGitReadTimeout, root, path, patch, ops.prepareDiscardHunk, func(plan git.HunkDiscardPlan, err error) {
+		l.mu.Lock()
+		valid := !l.closed && l.generation == gen && l.root == root && l.hunkDiscardPrepInFlight == req
+		if valid {
+			l.hunkDiscardPrepInFlight = nil
+			l.hunkDiscardPrepPending = &hunkDiscardPrepResult{root: root, gen: gen, seq: seq, plan: plan, err: err}
+		}
+		l.mu.Unlock()
+		if valid {
+			l.notify()
+		}
+	})
+	req.cancel = task.Cancel
+	l.trackLocked(task)
+	l.mu.Unlock()
+
+	w.Status = word("正在检查区块还原影响…", "Checking hunk discard impact…")
+}
+
+func (w *Workbench) finishHunkDiscardPrepare(m Model) {
+	if w == nil || w.loader == nil {
+		return
+	}
+	l := w.loader
+	l.mu.Lock()
+	res := l.hunkDiscardPrepPending
+	if res == nil || l.closed || res.gen != l.generation || res.root != l.root || res.root != w.Root || res.root != m.WorkspaceRoot {
+		l.hunkDiscardPrepPending = nil
+		l.mu.Unlock()
+		return
+	}
+	l.hunkDiscardPrepPending = nil
+	l.mu.Unlock()
+
+	if res.err != nil {
+		w.Status = errcopy.Sentence(res.err)
+		w.HunkDiscard = nil
+		return
+	}
+	plan := res.plan
+	w.HunkDiscard = &plan
+	w.Status = ""
+}
+
 func (w *Workbench) requestPublishPrepare(m Model, input git.PublishInput) {
 	if w == nil {
 		return
@@ -1223,6 +1373,7 @@ func (w *Workbench) finishAsync(m Model) {
 	w.finishRepositoryStatus()
 	w.finishCompareBranches()
 	w.finishDiscardPrepare(m)
+	w.finishHunkDiscardPrepare(m)
 	w.finishPublishPrepare(m)
 	finishComparison(m)
 	finishCommitPreparation(m)

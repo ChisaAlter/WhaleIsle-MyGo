@@ -557,8 +557,15 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
 		}
-		ui.Column(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Unselectable().Label("Diff hunk header").Children(func() {
-			paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
+		actions := buildHunkHeaderActions(m, item.file, item.hunk)
+		container := ui.Column(c).MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Unselectable().Label("Diff hunk header")
+		if !view.Wrap && view.viewportW > 24+diffHunksIndent {
+			container.Width(view.viewportW - 24 - diffHunksIndent)
+		} else {
+			container.FillWidth()
+		}
+		container.Children(func() {
+			paintHunkHeader(c, item.line.Text, item.hunk, st, fold, actions)
 		})
 
 	case patchItemMetaLine:
@@ -566,14 +573,14 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if !view.Wrap {
 			minWidth = item.fileMinW
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap)
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, nil)
 
 	case patchItemUnifiedLine:
 		minWidth := float32(0)
 		if !view.Wrap {
 			minWidth = max(listRowMinW, item.fileMinW)
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap)
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, diffLineJumpCallback(m, item.file))
 
 	case patchItemSplitRow:
 		minWidth := float32(0)
@@ -581,11 +588,96 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			minWidth = item.fileMinW
 		}
 		r := item.splitRow
+		onJump := diffLineJumpCallback(m, item.file)
 		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).Children(func() {
-			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st)
-			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st)
+			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, r.JumpLine, onJump)
+			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, r.NewNumber, onJump)
 		})
 	}
+}
+
+func diffLineJumpCallback(m Model, file patchFile) func(int) {
+	if file.Binary || file.Deleted || !canOpenDiffFile(m, file.Path) {
+		return nil
+	}
+	path := file.Path
+	return func(line int) {
+		openDiffFileAtLine(m, path, line)
+	}
+}
+
+func buildHunkHeaderActions(m Model, file patchFile, hunkIndex int) hunkHeaderActions {
+	var actions hunkHeaderActions
+	if canOpenDiffFile(m, file.Path) {
+		if line := hunkJumpLine(file, hunkIndex); line > 0 {
+			actions.showOpen = true
+			actions.onOpen = func() { openDiffFileAtLine(m, file.Path, line) }
+		}
+	}
+	w := m.Workbench
+	if w == nil || w.BaseRef != "" || file.Binary || !safePatchPath(file.Path) {
+		return actions
+	}
+	var matched *changeInfo
+	for _, change := range w.Changes {
+		if change.Path == file.Path {
+			xy := string([]byte{change.Index, change.Worktree})
+			matched = &changeInfo{
+				unstaged:  change.Unstaged(),
+				staged:    change.Staged(),
+				untracked: xy == "??",
+				conflict:  strings.ContainsAny(xy, "U") || xy == "AA" || xy == "DD",
+			}
+			break
+		}
+	}
+	if matched == nil || matched.untracked || matched.conflict {
+		return actions
+	}
+	patch, ok := ExtractHunkPatch(file, hunkIndex)
+	if !ok {
+		return actions
+	}
+	actions.disabled = w.Operation != nil || w.isStagingBusy() || w.isDiscardPreparing()
+	if w.AgainstHEAD {
+		targetStaged := !matched.unstaged && matched.staged
+		actions.showSwitchScope = true
+		actions.switchScopeHint = DiffLocale("hunk.switchScopeHint")
+		if targetStaged {
+			actions.switchScopeLabel = DiffLocale("hunk.switchToStaged")
+		} else {
+			actions.switchScopeLabel = DiffLocale("hunk.switchToUnstaged")
+		}
+		actions.onSwitchScope = func() {
+			rel := ""
+			if m.PathFilter != nil {
+				rel = *m.PathFilter
+			}
+			scopeDiff(m, rel, targetStaged)
+		}
+		return actions
+	}
+	if !w.Staged {
+		if matched.unstaged {
+			actions.showStage = true
+			actions.onStage = func() { w.requestStageHunk(m, file.Path, patch, true) }
+			actions.showDiscard = true
+			actions.onDiscard = func() { reviewDiscardHunk(m, file.Path, patch) }
+		}
+		return actions
+	}
+	if matched.staged {
+		actions.showUnstage = true
+		actions.onUnstage = func() { w.requestStageHunk(m, file.Path, patch, false) }
+	}
+	return actions
+}
+
+type changeInfo struct {
+	unstaged  bool
+	staged    bool
+	untracked bool
+	conflict  bool
 }
 
 // Staging belongs to the file being reviewed, not a context-only action on a

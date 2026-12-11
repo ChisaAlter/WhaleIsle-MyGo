@@ -58,3 +58,61 @@ func TestBinaryRenameKeepsLiteralPathPrefix(t *testing.T) {
 		t.Fatalf("binary rename path: %#v", files)
 	}
 }
+
+func TestExtractHunkPatchAndJumpLines(t *testing.T) {
+	src := "diff --git a/multi.go b/multi.go\nindex 1111111..2222222 100644\n--- a/multi.go\n+++ b/multi.go\n@@ -2,3 +2,4 @@ func a() {\n keep1\n-old1\n+new1\n+new2\n keep2\n@@ -20,3 +21,2 @@ func b() {\n ctx\n-deletedOnly\n tail\n"
+	files := parsePatchFiles(src)
+	if len(files) != 1 {
+		t.Fatalf("expected 1 file, got %d", len(files))
+	}
+	f := files[0]
+	if len(f.Hunks) != 2 {
+		t.Fatalf("expected 2 hunks, got %d", len(f.Hunks))
+	}
+	if f.Hunks[0].NewStart != 2 || f.Hunks[1].NewStart != 21 {
+		t.Fatalf("unexpected hunk NewStart: %+v", f.Hunks)
+	}
+
+	p0, ok := ExtractHunkPatch(f, 0)
+	if !ok {
+		t.Fatal("ExtractHunkPatch(0) failed")
+	}
+	if p0 != "diff --git a/multi.go b/multi.go\nindex 1111111..2222222 100644\n--- a/multi.go\n+++ b/multi.go\n@@ -2,3 +2,4 @@ func a() {\n keep1\n-old1\n+new1\n+new2\n keep2\n" {
+		t.Fatalf("unexpected hunk 0 patch:\n%s", p0)
+	}
+	p1, ok := ExtractHunkPatch(f, 1)
+	if !ok {
+		t.Fatal("ExtractHunkPatch(1) failed")
+	}
+	if p1 != "diff --git a/multi.go b/multi.go\nindex 1111111..2222222 100644\n--- a/multi.go\n+++ b/multi.go\n@@ -20,3 +21,2 @@ func b() {\n ctx\n-deletedOnly\n tail\n" {
+		t.Fatalf("unexpected hunk 1 patch:\n%s", p1)
+	}
+	if _, ok := ExtractHunkPatch(f, -1); ok {
+		t.Fatal("negative hunk index succeeded")
+	}
+	if _, ok := ExtractHunkPatch(f, 2); ok {
+		t.Fatal("out-of-range hunk index succeeded")
+	}
+
+	// Verify jump lines: pure deletion in hunk 1 should jump to adjacent new line 22.
+	foundPureDel := false
+	for _, r := range f.Rows {
+		if r.Old == "-deletedOnly" && r.New == "" {
+			foundPureDel = true
+			if r.JumpLine != 22 {
+				t.Fatalf("pure deletion row JumpLine=%d, want 22", r.JumpLine)
+			}
+		}
+	}
+	if !foundPureDel {
+		t.Fatal("did not find pure deletion row")
+	}
+
+	binFiles := parsePatchFiles("diff --git a/a.bin b/a.bin\nBinary files a/a.bin and b/a.bin differ\n")
+	if len(binFiles) != 1 || !binFiles[0].Binary {
+		t.Fatalf("binary file not flagged: %+v", binFiles)
+	}
+	if _, ok := ExtractHunkPatch(binFiles[0], 0); ok {
+		t.Fatal("binary file should not extract hunk patch")
+	}
+}

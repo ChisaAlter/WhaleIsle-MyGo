@@ -24,6 +24,7 @@ type Model struct {
 	// titlebar gesture. Global-page review modals retain this exact callback.
 	CaptionAdmission func() bool
 	OnOpenFile       func(path string) error
+	OnOpenFileAtLine func(path string, line int) error
 	Workbench        *Workbench
 	WorkspaceRoot    string
 	ThemeID          string
@@ -32,6 +33,27 @@ type Model struct {
 	PathFilter *string // optional repo-relative path; empty means whole tree
 	Text       *string
 	ErrMsg     *string
+}
+
+func canOpenDiffFile(m Model, path string) bool {
+	return (m.OnOpenFileAtLine != nil || m.OnOpenFile != nil) && safePatchPath(path)
+}
+
+func openDiffFileAtLine(m Model, path string, line int) {
+	if !canOpenDiffFile(m, path) {
+		return
+	}
+	var err error
+	if m.OnOpenFileAtLine != nil && line > 0 {
+		err = m.OnOpenFileAtLine(path, line)
+	} else if m.OnOpenFile != nil {
+		err = m.OnOpenFile(path)
+	} else if m.OnOpenFileAtLine != nil {
+		err = m.OnOpenFileAtLine(path, max(1, line))
+	}
+	if err != nil && m.Workbench != nil {
+		m.Workbench.Status = errcopy.Sentence(err)
+	}
 }
 
 // LoadDiff runs git diff for root, optionally limited to relPath.

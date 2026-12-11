@@ -53,6 +53,17 @@ func combinedExecRunner(ctx context.Context, dir, name string, args ...string) (
 	return observedCombinedOutput(ctx, cmd)
 }
 
+func combinedStdinExecRunner(ctx context.Context, dir string, stdin []byte, name string, args ...string) ([]byte, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	cmd := gitCommand(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = gitChildEnv()
+	cmd.Stdin = bytes.NewReader(stdin)
+	return observedCombinedOutput(ctx, cmd)
+}
+
 func combinedReadExecRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
