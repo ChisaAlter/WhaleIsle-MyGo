@@ -28,6 +28,9 @@ func (c *Controller) RefreshWith(root string, read func(context.Context, string)
 		return false
 	}
 	root = strings.TrimSpace(root)
+	if !c.allowsLocal(root) {
+		root = ""
+	}
 	quitting := c.quitting()
 	workbenchBusy := c.workbenchOperating()
 
@@ -70,9 +73,14 @@ func (c *Controller) RefreshWith(root string, read func(context.Context, string)
 
 	go func() {
 		defer cancel()
+		if ctx.Err() != nil || !c.allowsLocal(root) {
+			c.applyRefresh(owner, nil)
+			return
+		}
 		status, err := read(ctx, root)
-		if ctx.Err() != nil {
-			err = ctx.Err()
+		if ctx.Err() != nil || !c.allowsLocal(root) {
+			c.applyRefresh(owner, nil)
+			return
 		}
 		var next *desktopgit.RepositoryStatus
 		if err == nil {

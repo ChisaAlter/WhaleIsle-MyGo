@@ -522,6 +522,8 @@ func (w *Workbench) resetStateForRoot(root string, invalidate func()) {
 	l := w.ensureLoader()
 	operation := w.Operation
 	progress := w.Progress
+	admission := w.localAdmission
+	w.cancelHunkReview()
 	w.cancelBranchList()
 	w.cancelRepositoryStatus()
 	w.cancelCommitPreparation()
@@ -535,12 +537,13 @@ func (w *Workbench) resetStateForRoot(root string, invalidate func()) {
 		l.mu.Unlock()
 	}
 	*w = Workbench{
-		loader:      l,
-		Root:        root,
-		Operation:   operation,
-		Progress:    progress,
-		invalidate:  effectiveInv,
-		AgainstHEAD: true,
+		loader:         l,
+		Root:           root,
+		Operation:      operation,
+		Progress:       progress,
+		invalidate:     effectiveInv,
+		localAdmission: admission,
+		AgainstHEAD:    true,
 	}
 }
 

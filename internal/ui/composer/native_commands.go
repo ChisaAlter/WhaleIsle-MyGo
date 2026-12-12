@@ -377,11 +377,25 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 			continue
 		}
 		height := float32(320)
+		below := false
 		if bounds := card.Bounds(); bounds.W > 0 {
-			height = min(height, max(float32(0), bounds.Y-4))
+			if bounds.Y < 160 {
+				below = true
+				if rootBounds := c.Root().Bounds(); rootBounds.H > 0 {
+					avail := rootBounds.H - (bounds.Y + bounds.H) - 8
+					height = min(height, max(float32(120), avail))
+				}
+			} else {
+				height = min(height, max(float32(120), bounds.Y-8))
+			}
 		}
-		pane := ui.Column(c.Key("native-command:"+p.name)).Absolute().Left(0).Right(0).BottomPercent(100).Margin(0, 0, design.Sp(1), 0).MaxHeight(height).Clip().Padding(design.Sp(1)).Gap(0)
-		pane = menuPanelLook(c, pane)
+		pane := ui.Column(c.Key("native-command:" + p.name)).Absolute().Left(0).Right(0)
+		if below {
+			pane = pane.TopPercent(100).Margin(design.Sp(1), 0, 0, 0)
+		} else {
+			pane = pane.BottomPercent(100).Margin(0, 0, design.Sp(1), 0)
+		}
+		pane = menuPanelLook(c, pane.MaxHeight(height).Clip().Padding(design.Sp(1)).Gap(0))
 		pointerX, pointerY, pointerPresent := pane.PointerPosition()
 		pointerX, pointerY = pointerX+pane.Bounds().X, pointerY+pane.Bounds().Y
 		pointerMoved := pointerPresent && (!p.pointerPresent || pointerX != p.pointerX || pointerY != p.pointerY)
@@ -474,15 +488,15 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 						}
 						coss.ApplyFocusRing(c, button, coss.FocusRingOptions{Radius: design.RadiusLG, Inset: true, Visible: &focused})
 						button.Children(func() {
-							ui.Column(c).FillWidth().Gap(design.Sp(0.5)).Children(func() {
-								ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+							ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 									if p.name == "model" && row.CatalogLabel != "" {
 										ModelLabel(c, m.Snapshot, row.CatalogLabel, ModelLabelOption, row.Active, rowFg, design.TextXS.Size).Grow(1).MinWidth(0)
 									} else {
-										ui.Text(c, nativeOptionLabel(row)).TextColor(rowFg).FontSize(design.TextXS.Size).FixedLineHeight(18).Grow(1)
+										ui.Text(c, nativeOptionLabel(row)).TextColor(rowFg).FontSize(design.TextXS.Size).FixedLineHeight(18).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 									}
 									if row.ID == session.PermissionAutoReview {
-										coss.Badge(c, "EXP", coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeSM})
+										coss.Badge(c, "EXP", coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeSM}).Shrink(0)
 									}
 									if row.Active {
 										ui.Icon(c, coss.IconCheck.SVG()).Size(design.IconSM, design.IconSM).TextColor(rowFg).Shrink(0)
@@ -502,7 +516,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 						}
 					}
 				})
-			}).FillWidth().MinHeight(0).MaxHeight(max(float32(0), height-48))
+			}).FillWidth().MinHeight(0).MaxHeight(max(float32(72), height-48))
 		})
 		p.reveal = false
 		if pane.PressedOutside() {

@@ -1,6 +1,9 @@
 package session
 
-import "whaleisle/internal/state"
+import (
+	"whaleisle/internal/dsh"
+	"whaleisle/internal/state"
+)
 
 // SelectionSummary is the part of the view the shell compares on every render
 // pass. Each field matches the Snapshot() field of the same name (Selected*
@@ -14,6 +17,8 @@ type SelectionSummary struct {
 	ComposerHostGeneration    uint64
 	ComposerSessionGeneration uint64
 	WorkspaceHostGeneration   uint64
+	GitWorkspaceID            string
+	GitWorkspaceCwd           string
 	ClientReady               bool
 	ListLoading               bool
 	ListErr                   *state.Fault
@@ -27,6 +32,34 @@ type SelectionSummary struct {
 func (s *Store) SelectionSummary() SelectionSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.selectionSummaryLocked()
+}
+
+// SelectionSummaryForClient pins the selected CWD to the exact attached Host
+// client instead of assuming that a matching loopback endpoint is the owner.
+func (s *Store) SelectionSummaryForClient(client *dsh.Client) (SelectionSummary, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if client == nil || s.client != client {
+		return SelectionSummary{}, false
+	}
+	out := s.selectionSummaryLocked()
+	if out.SelectedID == "" && s.workspaceReady {
+		if w, exists := s.workspaceMemberships[s.workspaceID]; exists && w.Path == s.cwd {
+			out.GitWorkspaceID, out.GitWorkspaceCwd = w.WorkspaceID, w.Path
+		} else {
+			for id, w := range s.workspaceMemberships {
+				if w.Path == s.cwd {
+					out.GitWorkspaceID, out.GitWorkspaceCwd = id, w.Path
+					break
+				}
+			}
+		}
+	}
+	return out, true
+}
+
+func (s *Store) selectionSummaryLocked() SelectionSummary {
 	out := SelectionSummary{
 		SelectedID:                s.selectedID,
 		ComposerHostGeneration:    s.composerHostGeneration,

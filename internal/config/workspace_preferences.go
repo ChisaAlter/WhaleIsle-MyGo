@@ -8,12 +8,20 @@ import (
 
 const workspaceNavigationKey = "goWorkspaceNavigation"
 
+// WorkspaceSessionTabPreferences holds view positions, not authority to open a session.
+type WorkspaceSessionTabPreferences struct {
+	Open   []string `json:"open,omitempty"`
+	Closed []string `json:"closed,omitempty"`
+}
+
 type WorkspaceNavigationPreferences struct {
-	SessionOrders  map[string][]string `json:"sessionOrders,omitempty"`
-	GroupBy        string              `json:"groupBy"`
-	OrderBy        string              `json:"orderBy"`
-	ArchivedFilter string              `json:"archivedFilter"`
-	Collapsed      map[string]bool     `json:"collapsed"`
+	FileSearch     map[string]WorkspaceFileSearchPreferences `json:"fileSearch,omitempty"`
+	SessionTabs    map[string]WorkspaceSessionTabPreferences `json:"sessionTabs,omitempty"`
+	SessionOrders  map[string][]string                       `json:"sessionOrders,omitempty"`
+	GroupBy        string                                    `json:"groupBy"`
+	OrderBy        string                                    `json:"orderBy"`
+	ArchivedFilter string                                    `json:"archivedFilter"`
+	Collapsed      map[string]bool                           `json:"collapsed"`
 }
 
 func (s *Store) WorkspaceNavigationPreferences(hostKey string) (WorkspaceNavigationPreferences, error) {
