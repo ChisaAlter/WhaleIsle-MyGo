@@ -218,7 +218,7 @@ func TestModelConfigurationReasoningEffortsValidationAndMapping(t *testing.T) {
 	}
 	fields := []store.Field{{Key: "reasoningEfforts"}}
 	tt := ui.NewTester(func(c *ui.Context) {
-		configurationModels(c, m, store.ViewState{Writable: true}, "custom", rows, fields, func(next []any) {
+		configurationModels(c, m, store.ViewState{Writable: true}, "custom", true, rows, fields, func(next []any) {
 			rows = next
 		}, nil, ui.RGB(20, 20, 20), ui.RGB(120, 120, 120))
 	}, 780, 600)

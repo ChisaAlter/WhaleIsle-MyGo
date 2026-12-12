@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -538,6 +539,11 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 		}
 	}
 	at := func(b int32) int { return index[max(0, min(int(b), len(utf8)))] }
+	spacing := pangoLetterSpacings(len(text), style, spans)
+	var bounds Boundaries
+	if spacing != nil {
+		bounds.Reset(text)
+	}
 	n := l.layoutGetLineCount(layout)
 	lines := make([]shapedLine, 0, n)
 	for i := range n {
@@ -547,6 +553,8 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 		}
 		sl := shapedLine{start: at(line.startIndex), end: at(line.startIndex + line.length)}
 		x := int32(0)
+		hasFirstCluster := false
+		firstStart, firstEnd := 0, 0
 		// The runs are in visual order, each with its glyphs.
 		for r := line.runs; r != nil; r = r.next {
 			run := (*pangoGlyphItem)(r.data)
@@ -559,14 +567,34 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 				sr.glyphs = make([]Glyph, len(infos))
 				for j, g := range infos {
 					cluster := at(item.offset + clusters[j])
+					restoredSpace := false
 					// Pango empties the space ending a wrapped line; the
 					// other engines keep it, as editors need.
 					if g.glyph == pangoGlyphEmpty && cluster < len(text) && unicode.IsSpace(text[cluster]) {
 						g.glyph, g.width = e.space(item.font, text[cluster])
+						g.xOffset = 0
+						restoredSpace = true
+					}
+					xOff := g.xOffset
+					if spacing != nil && cluster < len(spacing) {
+						if !hasFirstCluster {
+							firstStart, firstEnd = graphemeRange(bounds.graphemes, cluster)
+							hasFirstCluster = true
+						}
+						// Pango centers each cluster after the first visual
+						// cluster of a line by adding space_left to xOffset.
+						// Subtract it so LetterSpacing is trailing space as
+						// on DirectWrite and CoreText while keeping HarfBuzz
+						// mark offsets intact.
+						if !restoredSpace && (cluster < firstStart || cluster >= firstEnd) && !(j > 0 && clusters[j] == clusters[j-1] && g.width > 0) {
+							if sp := spacing[cluster]; sp != 0 {
+								xOff -= pangoLetterSpaceLeft(sp)
+							}
+						}
 					}
 					sr.glyphs[j] = Glyph{
 						Font: f, ID: g.glyph,
-						X: float32(x+g.xOffset) / pangoScale, Y: float32(g.yOffset) / pangoScale,
+						X: float32(x+xOff) / pangoScale, Y: float32(g.yOffset) / pangoScale,
 						Advance: float32(g.width) / pangoScale,
 						Cluster: cluster, RTL: item.level&1 != 0,
 					}
@@ -578,6 +606,77 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 		lines = append(lines, sl)
 	}
 	return lines
+}
+
+func pangoSpacingUnits(v float32) int32 {
+	if v == 0 {
+		return 0
+	}
+	return int32(math.Round(float64(v) * pangoScale))
+}
+
+// pangoLetterSpacings returns the effective LetterSpacing in Pango units for
+// each rune of a text, matching Span.style and pangoEngine.attributes.
+func pangoLetterSpacings(n int, style Style, spans []Span) []int32 {
+	base := pangoSpacingUnits(style.LetterSpacing)
+	hasSpan := false
+	if len(spans) > 0 {
+		from := 0
+		for _, sp := range spans {
+			to := max(from, min(sp.End, n))
+			if to > from && sp.LetterSpacing != 0 {
+				hasSpan = true
+				break
+			}
+			from = to
+		}
+	}
+	if base == 0 && !hasSpan {
+		return nil
+	}
+	out := make([]int32, n)
+	if base != 0 {
+		for i := range out {
+			out[i] = base
+		}
+	}
+	from := 0
+	for _, sp := range spans {
+		to := max(from, min(sp.End, n))
+		if to > from && sp.LetterSpacing != 0 {
+			u := pangoSpacingUnits(sp.LetterSpacing)
+			for i := from; i < to; i++ {
+				out[i] = u
+			}
+		}
+		from = to
+	}
+	return out
+}
+
+// pangoLetterSpaceLeft returns the left half of letter_spacing that Pango's
+// pango_glyph_item_letter_space adds to xOffset, including its whole-pixel
+// PANGO_UNITS_ROUND hinting.
+func pangoLetterSpaceLeft(spacing int32) int32 {
+	left := spacing / 2
+	if spacing&(pangoScale-1) == 0 {
+		left = (left + pangoScale/2) &^ (pangoScale - 1)
+	}
+	return left
+}
+
+func graphemeRange(bounds []int, index int) (int, int) {
+	if len(bounds) < 2 {
+		return 0, 0
+	}
+	i, ok := slices.BinarySearch(bounds, index)
+	if !ok && i > 0 {
+		i--
+	}
+	if i >= len(bounds)-1 {
+		i = len(bounds) - 2
+	}
+	return bounds[i], bounds[i+1]
 }
 
 // attributes returns Pango's attributes of a style's letter spacing and
@@ -624,7 +723,7 @@ func (e *pangoEngine) attributes(style Style, spans []Span, text []rune) uintptr
 		if v == 0 {
 			return 0
 		}
-		return l.attrLetterSpacingNew(int32(math.Round(float64(v) * pangoScale)))
+		return l.attrLetterSpacingNew(pangoSpacingUnits(v))
 	}
 	add(spacing(style.LetterSpacing), 0, 0)
 	add(features(style.Features), 0, 0)

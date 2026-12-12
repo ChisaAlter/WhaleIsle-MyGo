@@ -21,10 +21,12 @@ import (
 
 // Model drives the agents / subagent team list for the active session.
 type Model struct {
-	ChatPreferences    settings.ChatPreferences
-	BusyEnter          string
-	ComposerOverride   func(*ui.Context, session.AgentSessionAddress) bool
-	ChildDraft         func(binding string, address session.AgentSessionAddress) *composer.DraftState
+	ChatPreferences  settings.ChatPreferences
+	BusyEnter        string
+	ComposerOverride func(*ui.Context, session.AgentSessionAddress) bool
+	ChildDraft       func(binding string, address session.AgentSessionAddress) *composer.DraftState
+	// RestoredPromptOnly reuses the child editor without exposing other actions.
+	RestoredPromptOnly bool
 	MainConversation   bool
 	OnOpenConversation func(uint64, session.AgentSessionAddress)
 	Interactions       *interaction.Store

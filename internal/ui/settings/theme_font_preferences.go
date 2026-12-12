@@ -16,6 +16,31 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type themeLibraryDeletion struct {
+	editor *theme.Editor
+	id     string
+	record string
+	owner  uint64
+}
+
+// A dialog from an older editor, or for a theme replaced while it was open,
+// cannot delete the new record that happens to occupy the same card.
+func themeDeletionBlocked(e *theme.Editor) bool {
+	return e == nil || e.OnSave == nil || e.Pending != nil && e.Pending()
+}
+
+func (d themeLibraryDeletion) current(e *theme.Editor) (theme.Family, bool) {
+	if themeDeletionBlocked(e) || d.editor != e || d.id == "" || d.owner != e.OwnerRevision() {
+		return theme.Family{}, false
+	}
+	for _, family := range e.Saved.Custom {
+		if family.ID == d.id && theme.SerializeFamily(family) == d.record {
+			return family, true
+		}
+	}
+	return theme.Family{}, false
+}
+
 func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, muted ui.Color) {
 	if e == nil {
 		return
@@ -23,6 +48,7 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 	// Installed ThemeLibrary / AppearanceSection.module.css: the library is
 	// one 12px-spaced group. A pane's row spacing must not also enter the grid.
 	library := ui.Column(c.Key("theme-library")).FillWidth().MinWidth(0).Gap(design.Sp(3))
+	deletion := ui.Local(library, "pending-deletion", func() themeLibraryDeletion { return themeLibraryDeletion{} })
 	settingsSearchTarget(c, "theme-library", providerCopy("主题", "Theme"), library)
 	library.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(3)).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
@@ -108,8 +134,8 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 									if themeFamilyAction(c, family, "export", providerCopy("导出主题", "Export theme"), "↗", false) {
 										c.WriteClipboard(theme.SerializeFamily(family))
 									}
-									if themeFamilyAction(c, family, "delete", providerCopy("删除主题", "Delete theme"), "×", e.OnSave == nil) {
-										e.DeleteFamily(family.ID)
+									if themeFamilyAction(c, family, "delete", providerCopy("删除主题", "Delete theme"), "×", themeDeletionBlocked(e)) {
+										*deletion = themeLibraryDeletion{editor: e, id: family.ID, record: theme.SerializeFamily(family), owner: e.OwnerRevision()}
 									}
 									break
 								}
@@ -123,6 +149,28 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 
 	themeCustomEditor(c, e, fg, muted)
 	themeEditorFeedbackKey(c, e, "theme-library-error")
+	target := *deletion
+	if target.id == "" {
+		return
+	}
+	family, current := target.current(e)
+	if !current {
+		*deletion = themeLibraryDeletion{}
+		return
+	}
+	ConfirmDialog(c, ConfirmOptions{
+		Title:        providerCopy("删除此主题？", "Delete this theme?"),
+		Body:         fmt.Sprintf(providerCopy("将移除「%s」。若浅色或深色模式正在使用它，该模式将恢复默认主题。", "“%s” will be removed. If light or dark mode uses it, that mode will return to its default theme."), family.LocalizedName()),
+		ConfirmLabel: providerCopy("删除", "Delete"),
+		Danger:       true,
+		OnCancel:     func() { *deletion = themeLibraryDeletion{} },
+		OnConfirm: func() {
+			*deletion = themeLibraryDeletion{}
+			if _, valid := target.current(e); valid {
+				e.DeleteFamily(target.id)
+			}
+		},
+	})
 }
 
 func themeGridColumns(width float32) int {
@@ -132,7 +180,8 @@ func themeGridColumns(width float32) int {
 func themeGridMemoKey(c *ui.Context, e *theme.Editor, colors theme.Colors, columns int, families []theme.Family) uint64 {
 	t := tk(c)
 	k := newMemoKey(design.Revision()).u(theme.Revision()).s(i18n.Locale()).
-		b(t.Glass, t.IsDark(), chrome.BackdropActive(), c.Theme().Dark, e.OnSave != nil).
+		b(t.Glass, t.IsDark(), chrome.BackdropActive(), c.Theme().Dark, e.OnSave != nil, themeDeletionBlocked(e)).
+		u(e.OwnerRevision()).
 		u(uint64(columns)).u(uint64(len(families))).u(uint64(len(e.Draft.Custom))).
 		f(float64(themeLibraryRadius(e.Draft, c.Theme().Dark))).
 		s(e.Draft.Light, e.Draft.Dark, colors.BorderL1, colors.Border, colors.Field, colors.BrandPrimary)

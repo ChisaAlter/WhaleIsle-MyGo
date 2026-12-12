@@ -58,7 +58,7 @@ func commitDialog(c *ui.Context, m Model, fg, muted ui.Color) {
 						return
 					}
 					paintCommitFileList(c, m, fg, muted)
-					paintCommitSelection(c, m, fg, muted)
+					paintCommitSelectionWithBar(c, m, fg, muted, false)
 					if w.ReviewText != "" {
 						ui.ScrollBoth(c).FillWidth().MinWidth(0).Height(140).Children(func() {
 							ui.Text(c, w.ReviewText).NoWrap().Selectable().Font("monospace").FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
@@ -83,9 +83,9 @@ func paintCommitFileList(c *ui.Context, m Model, fg, muted ui.Color) {
 	if w == nil {
 		return
 	}
-	ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, i18n.T(i18n.KeySurfacesGitCommitFiles)).FontSize(fonttheme.InterfaceSize(12)).FontWeight(500).TextColor(fg).Grow(1)
-		ui.Text(c, formatSelectedCount(len(w.selectedCommitPaths()), len(w.Changes))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, i18n.T(i18n.KeySurfacesGitCommitFiles)).FontSize(fonttheme.InterfaceSize(12)).FontWeight(500).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Text(c, formatSelectedCount(len(w.selectedCommitPaths()), len(w.Changes))).Shrink(0).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		if coss.Button(c, i18n.T(i18n.KeySurfacesGitSelectAll), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Key: "commit-select-all"}).Shrink(0).Clicked() {
 			selectAllCommitFiles(w, true)
 		}

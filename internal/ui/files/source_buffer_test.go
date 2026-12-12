@@ -242,3 +242,28 @@ func TestFilesPendingCloseDisplaysSaveError(t *testing.T) {
 		t.Fatalf("save error not rendered in pending close prompt: %v", tester.Texts())
 	}
 }
+
+func TestFilesNativeSourceIndentationRetainsUndoAndCaret(t *testing.T) {
+	m, tt, _ := nativeDraftFixture(t, "  鲸\n  isle")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyTab)
+	if got := *m.EditDraft; got != "    鲸\n    isle" {
+		t.Fatalf("Tab did not indent both selected lines: %q", got)
+	}
+	tt.Key(ui.Shift, ui.KeyTab)
+	if got := *m.EditDraft; got != "  鲸\n  isle" {
+		t.Fatalf("Shift+Tab lost the selection or outdent: %q", got)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyEnter)
+	if got := *m.EditDraft; got != "    鲸\n    isle\n    " {
+		t.Fatalf("outdent was not one undo step or Enter lost indentation: %q", got)
+	}
+	before := *m.EditDraft
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyTab)
+	if *m.EditDraft != before {
+		t.Fatal("Escape+Tab indented instead of leaving keyboard traversal available")
+	}
+}

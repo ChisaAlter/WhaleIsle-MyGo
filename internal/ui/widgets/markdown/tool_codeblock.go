@@ -13,6 +13,12 @@ import (
 // the scroll viewport and margin; the banner sticks to that viewport's top.
 // Copy follows the displayed preformatted text, trimming one final newline.
 func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float32) ui.Element {
+	return ToolCodeBlockWithWrap(c, language, code, st, scrollY, true, nil)
+}
+
+// ToolCodeBlockWithWrap samples the viewer's default on mount; a local toggle
+// changes the mounted block and can persist the default for the next block.
+func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrollY float32, initialWrap bool, onWrap func(bool)) ui.Element {
 	code = strings.TrimSuffix(code, "\n")
 	font := theme.RenderPreferences().Code.Family
 	languageInk := st.ToolCodeLanguage
@@ -25,7 +31,7 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 	} else {
 		root = root.Background(st.CodeBG)
 	}
-	wrap := ui.Local(root, "wrap-code", func() bool { return true })
+	wrap := ui.Local(root, "wrap-code", func() bool { return initialWrap })
 	copiedUntil := ui.Local(root, "copied-until", func() time.Time { return time.Time{} })
 	copied := c.Now().Before(*copiedUntil)
 	if copied {
@@ -119,6 +125,9 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 				button := toolCodeButton(c.Key("wrap"), icon, wrapLabel, tooltip, st).Role(ui.RoleToggleButton).Checked(*wrap)
 				if button.Clicked() {
 					*wrap = !*wrap
+					if onWrap != nil {
+						onWrap(*wrap)
+					}
 					c.Invalidate()
 				}
 				icon, label := codeIconCopy, codeCopyLabel(st)

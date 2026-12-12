@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -137,6 +138,7 @@ func viewDocumentBlock(c *ui.Context, node ast.Node, source string, st Style) {
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, border, 0)
 		}).Children(func() { viewDocumentBlocks(c, node, source, st, true) })
 	case *ast.List:
+		markerWidth := listMarkerWidth(c, node, st)
 		index := node.Start
 		for item := node.FirstChild(); item != nil; item = item.NextSibling() {
 			marker := "•"
@@ -152,7 +154,7 @@ func viewDocumentBlock(c *ui.Context, node ast.Node, source string, st Style) {
 				}
 			}
 			ui.Row(c).FillWidth().MinWidth(0).Gap(0).Padding(top, 0, 0, 0).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, marker).Width(18).NoWrap().FontSize(st.FontSize).FixedLineHeight(BodyLineHeight(st)).TextColor(listMarkerColor(st))
+				ui.Text(c, marker).Width(markerWidth).NoWrap().Font(proseFont(st)).FontSize(st.FontSize).FixedLineHeight(BodyLineHeight(st)).TextColor(listMarkerColor(st))
 				ui.Column(c).Grow(1).MinWidth(0).Children(func() { viewDocumentBlocks(c, item, source, st, true) })
 			})
 		}
@@ -225,4 +227,28 @@ func viewDocumentInlines(c *ui.Context, node ast.Node, source string, st Style) 
 	} else {
 		viewSpans(c, st, spans, targets, 0)
 	}
+}
+
+const (
+	listMarkerMinWidth = 18
+	listMarkerGap      = 6
+)
+
+func listMarkerWidth(c *ui.Context, list *ast.List, st Style) float32 {
+	width := float32(listMarkerMinWidth)
+	if !list.IsOrdered() {
+		return width
+	}
+	font := proseFont(st)
+	index := list.Start
+	for item := list.FirstChild(); item != nil; item = item.NextSibling() {
+		marker := strconv.Itoa(index) + "."
+		index++
+		measured, _ := c.MeasureText(0, ui.Span{Text: marker, Size: st.FontSize, Font: font})
+		candidate := float32(math.Ceil(float64(measured))) + listMarkerGap
+		if candidate > width {
+			width = candidate
+		}
+	}
+	return width
 }

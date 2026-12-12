@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"whaleisle/internal/hostprovenance"
 	"whaleisle/internal/paths"
@@ -323,6 +324,7 @@ var (
 	diskDigestMu      sync.Mutex
 	diskDigestPath    string
 	diskDigestEntries map[string]persistedDigestEntry
+	onFileSHA256Call  atomic.Pointer[func(string)]
 )
 
 // testingProcess reports whether this binary is a test binary: the testing
@@ -403,6 +405,9 @@ func saveDiskDigest(key string, size, mtimeNano int64, sum string) {
 }
 
 func fileSHA256(path string) (string, error) {
+	if fn := onFileSHA256Call.Load(); fn != nil && *fn != nil {
+		(*fn)(path)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", err

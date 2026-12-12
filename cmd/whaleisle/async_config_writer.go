@@ -20,11 +20,12 @@ type asyncConfigOp struct {
 // edits remain immediately visible to callers via Effective(store), and Flush
 // drains all queued edits synchronously before exit or Host restart.
 type asyncConfigWriter struct {
-	mu       sync.Mutex
-	cond     *sync.Cond
-	store    *config.Store
-	debounce time.Duration
-	onError  func(error)
+	mu        sync.Mutex
+	cond      *sync.Cond
+	store     *config.Store
+	debounce  time.Duration
+	onError   func(error)
+	onSettled func()
 
 	pending  []asyncConfigOp
 	inFlight []asyncConfigOp
@@ -126,6 +127,11 @@ func (w *asyncConfigWriter) drain() {
 // disk I/O so new UI clicks never stall waiting for an fsync in progress.
 // REQUIRES: w.mu held and w.writing == true.
 func (w *asyncConfigWriter) drainLocked() {
+	// The UI may call Flush while holding its own state lock. Never wait for
+	// a window invalidation while holding this lock or the writer flag.
+	if w.onSettled != nil {
+		defer func() { go w.onSettled() }()
+	}
 	for len(w.pending) > 0 {
 		if w.timer != nil {
 			w.timer.Stop()
@@ -139,6 +145,7 @@ func (w *asyncConfigWriter) drainLocked() {
 		w.mu.Unlock()
 
 		var batchErr error
+		var retry []asyncConfigOp
 		if store != nil {
 			// Partition contiguous Update vs Merge ops while preserving order.
 			i := 0
@@ -167,6 +174,8 @@ func (w *asyncConfigWriter) drainLocked() {
 					} else {
 						log.Printf("async config save: %v", err)
 					}
+					retry = batch[i:]
+					break
 				}
 				i = j
 			}
@@ -175,7 +184,24 @@ func (w *asyncConfigWriter) drainLocked() {
 		w.mu.Lock()
 		w.inFlight = nil
 		w.lastErr = batchErr
+		if batchErr != nil {
+			// Preserve only the uncommitted suffix, before newer UI edits. Do
+			// not spin on a full disk or retry a CAS conflict as a merge.
+			w.pending = append(retry, w.pending...)
+			return
+		}
 	}
+}
+
+// saveStatus returns whether edits are still only applied in memory. lastErr
+// is retained until the pending batch really succeeds.
+func (w *asyncConfigWriter) saveStatus() (bool, error) {
+	if w == nil {
+		return false, nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.pending) > 0 || len(w.inFlight) > 0, w.lastErr
 }
 
 // Flush synchronously persists all pending mutations and waits for any active
@@ -230,6 +256,7 @@ func (s *mainState) configWriterFor(store *config.Store) *asyncConfigWriter {
 		s.configWriter = newAsyncConfigWriter(store, asyncConfigDebounce, func(err error) {
 			log.Printf("config: async save failed: %v", err)
 		})
+		s.configWriter.onSettled = s.invalidateMainWindow
 	}
 	w := s.configWriter
 	s.configWriterMu.Unlock()

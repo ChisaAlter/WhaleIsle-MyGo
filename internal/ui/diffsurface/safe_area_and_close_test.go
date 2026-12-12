@@ -44,3 +44,33 @@ func TestGitProgressReservesTitleBarSafeArea(t *testing.T) {
 		})
 	}
 }
+
+func TestCaptionActivityOmitsTitleBarRightPadding(t *testing.T) {
+	old := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	defer i18n.SetLocale(old)
+
+	progress := git.NewProgress("git push", "C:/repo", nil)
+	progress.Finish("Done", false)
+	w := &Workbench{Progress: progress}
+	m := Model{Workbench: w, WorkspaceRoot: "C:/repo"}
+
+	const width = 640
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			CaptionActivity(c, m)
+		})
+	}, width, 300)
+	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+
+	r, ok := tt.Find("关闭进度")
+	if !ok {
+		t.Fatal("missing dismiss button in CaptionActivity")
+	}
+	// CaptionActivity sits below the titlebar inside a right-aligned floating
+	// card (Right(16), Padding(12), drawGitProgress symmetric right padding 12),
+	// so the dismiss button must not be pushed left by the 138+ DIP titlebar safe area.
+	if r.X+r.W < float32(width)-60 {
+		t.Fatalf("CaptionActivity applied titlebar right padding inside card: dismiss=%+v width=%d", r, width)
+	}
+}

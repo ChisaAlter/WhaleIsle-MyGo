@@ -15,6 +15,7 @@ import (
 
 // ImportState is a local preview, never a queue of Host writes.
 type ImportState struct {
+	Open                           bool
 	Text, DefaultName, Err, Notice string
 	Candidates                     []ImportCandidate
 	Selected, Ignored              int
@@ -38,6 +39,22 @@ func cloneImport(s ImportState) ImportState {
 	}
 	return s
 }
+func (c *Controller) OpenImport() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Busy {
+		return
+	}
+	c.state.Import.Open = true
+}
+func (c *Controller) CloseImport() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Busy {
+		return
+	}
+	c.state.Import.Open = false
+}
 func (c *Controller) SetImportInput(text, name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -45,13 +62,13 @@ func (c *Controller) SetImportInput(text, name string) {
 		return
 	}
 	c.importSequence++
-	c.state.Import = ImportState{Text: text, DefaultName: name, Selected: -1, Token: c.importSequence}
+	c.state.Import = ImportState{Open: c.state.Import.Open, Text: text, DefaultName: name, Selected: -1, Token: c.importSequence}
 }
 func (c *Controller) ClearImport() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.importSequence++
-	c.state.Import = ImportState{Selected: -1, Token: c.importSequence}
+	c.state.Import = ImportState{Open: c.state.Import.Open, Selected: -1, Token: c.importSequence}
 }
 func (c *Controller) ParseImport() {
 	c.mu.Lock()
@@ -152,6 +169,7 @@ func (c *Controller) StageImportExpected(token uint64, index int) {
 	c.state.Err = ""
 	c.state.LastAction = ""
 	c.revision++
+	state.Open = false
 	state.StagedID = form.ID
 	state.Err = ""
 	state.Notice = "Loaded " + form.ID + " into the draft. Save explicitly to apply; other preview entries are untouched"

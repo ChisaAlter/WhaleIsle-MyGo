@@ -25,8 +25,12 @@ type mathLayout struct {
 // numerator sits above the shared baseline and its denominator below it.
 // Display formulas take a separate centered line; inline formulas are atomic
 // and wrap with adjacent text. Oversized formula images scale to the column.
-func layoutMathAtoms(atoms []mathAtom, width, lineHeight float32) mathLayout {
+func layoutMathAtoms(atoms []mathAtom, width, lineHeight float32, align ...ui.Align) mathLayout {
 	width = max(1, width)
+	lineAlign := ui.Start
+	if len(align) > 0 {
+		lineAlign = align[0]
+	}
 	var result mathLayout
 	var line []mathAtom
 	var used, ascent, descent, y float32
@@ -38,6 +42,12 @@ func layoutMathAtoms(atoms []mathAtom, width, lineHeight float32) mathLayout {
 			return
 		}
 		x := float32(0)
+		switch lineAlign {
+		case ui.Center:
+			x = max(0, (width-used)/2)
+		case ui.End:
+			x = max(0, width-used)
+		}
 		for _, atom := range line {
 			if atom.display {
 				x = max(0, (width-atom.width)/2)
