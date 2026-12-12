@@ -1,0 +1,103 @@
+name: Native release candidates
+# Production-shaped candidates only. This workflow never signs, installs, or publishes.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Native candidate platform
+        type: choice
+        options: [windows-amd64, darwin-arm64, darwin-amd64]
+        required: true
+      version:
+        description: Exact candidate release version
+        type: string
+        required: true
+      materials_run:
+        description: Trusted same-commit prepared materials run
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  candidate:
+    runs-on: ${{ inputs.target == 'windows-amd64' && 'windows-latest' || (inputs.target == 'darwin-amd64' && 'macos-15-intel' || 'macos-latest') }}
+    timeout-minutes: 60
+    environment: native-release-candidates
+    steps:
+      - name: Require the protected default branch
+        shell: bash
+        env:
+          DEFAULT_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: test "$GITHUB_REF" = "$DEFAULT_REF"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false # independent release builds must not reuse another runner's build artifacts
+      - name: Fetch revision-bound prepared materials
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.materials_run }}
+          BUILD_WORKFLOW: ${{ vars.WHALEISLE_TRUSTED_MATERIALS_WORKFLOW_ID }}
+          TARGET: ${{ inputs.target }}
+        run: node scripts/fetch-acceptance-inputs.mjs "$TARGET" materials
+      - name: Provision the pinned NSIS toolchain
+        if: inputs.target == 'windows-amd64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (!(Test-Path -LiteralPath $nsis) -or ((& $nsis /VERSION | Out-String).Trim() -cne 'v3.13')) {
+            choco install nsis --version=3.13 --yes --no-progress --allow-downgrade
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned NSIS provisioning failed' }
+          }
+          if (!(Test-Path -LiteralPath $nsis) -or ((& $nsis /VERSION | Out-String).Trim() -cne 'v3.13')) { throw 'Expected NSIS v3.13' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Split-Path -Parent $nsis)
+      - name: Build and stage the candidate
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          WHALEISLE_CATALOG_PUBLIC_KEYS: ${{ vars.WHALEISLE_CATALOG_PUBLIC_KEYS }}
+          PREVIOUS_VERSION: ${{ vars.WHALEISLE_PREVIOUS_WINDOWS_VERSION }}
+          PREVIOUS_SHA256: ${{ vars.WHALEISLE_PREVIOUS_WINDOWS_SHA256 }}
+          WHALEISLE_OFFICE_RUNTIME_TREE_SHA256: ${{ vars.WHALEISLE_OFFICE_RUNTIME_TREE_SHA256 }}
+        run: node scripts/build-native-candidate.mjs "$TARGET"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.target == 'windows-amd64'
+        with:
+          name: mygo-acceptance-windows-amd64-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mygo-candidate-output/candidate.exe
+            ${{ runner.temp }}/mygo-candidate-output/previous.exe
+            ${{ runner.temp }}/mygo-candidate-output/inputs.json
+            ${{ runner.temp }}/mygo-candidate-output/stage-identity.json
+            ${{ runner.temp }}/mygo-candidate-output/build-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.target == 'windows-amd64'
+        with:
+          name: mygo-stage-windows-amd64-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mygo-candidate-output/stage.tar
+            ${{ runner.temp }}/mygo-candidate-output/stage-archive.json
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: startsWith(inputs.target, 'darwin-')
+        with:
+          name: mygo-build-${{ inputs.target }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mygo-candidate-output/pre-sign.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: startsWith(inputs.target, 'darwin-')
+        with:
+          name: mygo-presign-${{ inputs.target }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mygo-candidate-output/app.zip
+          if-no-files-found: error
+          compression-level: 0

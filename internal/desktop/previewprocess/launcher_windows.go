@@ -363,6 +363,13 @@ func openPlatform(ctx context.Context, opt Options, doc Document) (_ *Session, e
 	startup.Flags = windows.STARTF_USESTDHANDLES
 	startup.StdInput, startup.StdOutput, startup.StdErr = handles[0], handles[1], handles[2]
 	startup.ProcThreadAttributeList = attrs.List()
+	var desktopPtr *uint16
+	if desktopName := currentThreadDesktopName(); desktopName != "" {
+		if ptr, convErr := windows.UTF16PtrFromString(desktopName); convErr == nil {
+			desktopPtr = ptr
+			startup.Desktop = ptr
+		}
+	}
 	app, err := windows.UTF16PtrFromString(staged)
 	if err != nil {
 		return nil, err
@@ -378,6 +385,7 @@ func openPlatform(ctx context.Context, opt Options, doc Document) (_ *Session, e
 	var process windows.ProcessInformation
 	flags := uint32(windows.CREATE_SUSPENDED | windows.CREATE_UNICODE_ENVIRONMENT | windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NO_WINDOW)
 	err = windows.CreateProcess(app, command, nil, nil, true, flags, &env[0], cwd, &startup.StartupInfo, &process)
+	runtime.KeepAlive(desktopPtr)
 	runtime.KeepAlive(caps)
 	runtime.KeepAlive(handles)
 	runtime.KeepAlive(env)
@@ -615,4 +623,33 @@ func openPlatform(ctx context.Context, opt Options, doc Document) (_ *Session, e
 		}
 	}()
 	return s, nil
+}
+
+// currentThreadDesktopName returns the Win32 "<windowStation>\<desktop>" name
+// of the calling thread so spawned helpers inherit the thread's desktop even
+// when SetThreadDesktop moved the thread onto a non-default private desktop.
+func currentThreadDesktopName() string {
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	getObjectName := func(handle uintptr) string {
+		if handle == 0 {
+			return ""
+		}
+		var buf [256]uint16
+		var needed uint32
+		ok, _, _ := user32.NewProc("GetUserObjectInformationW").Call(
+			handle, 2, uintptr(unsafe.Pointer(&buf[0])), unsafe.Sizeof(buf), uintptr(unsafe.Pointer(&needed)),
+		)
+		if ok == 0 {
+			return ""
+		}
+		return windows.UTF16ToString(buf[:])
+	}
+	winsta, _, _ := user32.NewProc("GetProcessWindowStation").Call()
+	desk, _, _ := user32.NewProc("GetThreadDesktop").Call(uintptr(windows.GetCurrentThreadId()))
+	stationName := getObjectName(winsta)
+	desktopName := getObjectName(desk)
+	if stationName == "" || desktopName == "" {
+		return ""
+	}
+	return stationName + `\` + desktopName
 }

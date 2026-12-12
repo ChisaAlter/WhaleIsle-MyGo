@@ -8,6 +8,7 @@ import (
 )
 
 type Model struct {
+	WorkspaceScope                                *WorkspaceScope
 	ProjectTeam                                   func(string) ProjectTeamModel
 	PlanBoard                                     session.PlanBoard
 	PlanSessionID                                 string

@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "artifactRoot": "C:/AI/artifacts/mygo-release",
+  "catalogPublicKeys": "",
+  "office": {
+    "kind": "primary-runtime",
+    "path": "office/primary-runtime",
+    "treeSHA256": "",
+    "source": {
+      "kind": "approved-materials",
+      "reference": ""
+    }
+  },
+  "windows": {
+    "arch": "amd64",
+    "sourceCommit": "",
+    "candidate": {
+      "path": "windows/candidate.exe",
+      "sha256": "",
+      "source": {
+        "kind": "trusted-build-run",
+        "reference": ""
+      },
+      "version": ""
+    },
+    "previous": {
+      "path": "windows/previous.exe",
+      "sha256": "",
+      "source": {
+        "kind": "verified-release",
+        "reference": ""
+      },
+      "version": ""
+    },
+    "stageIdentity": {
+      "path": "windows/stage-identity.json",
+      "sha256": "",
+      "source": {
+        "kind": "trusted-build-run",
+        "reference": ""
+      }
+    }
+  },
+  "macos": {
+    "arch": "arm64",
+    "sourceCommit": "",
+    "candidateBuildID": "",
+    "team": "",
+    "candidate": {
+      "path": "macos/candidate.dmg",
+      "sha256": "",
+      "source": {
+        "kind": "trusted-signing-run",
+        "reference": ""
+      },
+      "version": ""
+    },
+    "preSign": {
+      "path": "macos/pre-sign.json",
+      "sha256": "",
+      "source": {
+        "kind": "trusted-build-run",
+        "reference": ""
+      }
+    }
+  },
+  "catalog": {
+    "file": {
+      "path": "catalog/WhaleIsle-MyGo-releases.json",
+      "sha256": "",
+      "source": {
+        "kind": "approved-signing-service",
+        "reference": ""
+      }
+    },
+    "signature": {
+      "path": "catalog/WhaleIsle-MyGo-releases.json.sig",
+      "sha256": "",
+      "source": {
+        "kind": "approved-signing-service",
+        "reference": ""
+      }
+    }
+  }
+}
