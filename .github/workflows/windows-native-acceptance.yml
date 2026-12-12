@@ -171,7 +171,7 @@ jobs:
           $env:WHALEISLE_PROJECT_VISUAL_ROOT = $pvRoot
           $env:WHALEISLE_PROJECT_VISUAL_OUTPUT = $workReceipt
 
-          & $pvTest -test.v -test.count=1 -test.run '^TestProjectVisualNativeLifecycle$' *>&1 | Tee-Object -FilePath $logFile
+          & $pvTest '-test.v' '-test.count=1' '-test.run' '^TestProjectVisualNativeLifecycle$' *>&1 | Tee-Object -FilePath $logFile
           $code = $LASTEXITCODE
           if (Test-Path -LiteralPath $workReceipt) {
             Copy-Item -LiteralPath $workReceipt -Destination $artReceipt -Force

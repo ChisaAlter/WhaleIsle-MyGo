@@ -246,7 +246,8 @@ func validFailureStage(stage string) bool {
 
 func validFailureCode(code string) bool {
 	switch code {
-	case "deadline-exceeded", "canceled", "input-closed", "initialization-error":
+	case "deadline-exceeded", "canceled", "input-closed", "initialization-error",
+		"window-closed", "render-crashed", "render-browser-exited", "render-unresponsive", "render-process-gone":
 		return true
 	}
 	return false

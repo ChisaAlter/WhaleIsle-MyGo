@@ -61,28 +61,28 @@ test('clone keeps guarded bytes and relocates links independently of the old sta
   const f = await cloneFixture(t);
   await linkDirectory(path.join(f.harness, 'packages/core/session'), path.join(f.vendor, 'session-alias'));
   const sourceManifest = await fs.readFile(path.join(f.vendor, 'host-session-runtime.json'), 'utf8');
-  const result = await cloneStagedSessionRuntime(f.resources, f.destination);
+  const result = await cloneStagedSessionRuntime(f.resources, f.destination, f.dshProjectOpts);
   assert.equal(result.harnessRoot, path.join(f.destination, 'vendor/deepseek-harness'));
   assert.equal(result.relocatedLinks, 1);
   assert.equal(await fs.realpath(path.join(f.destination, 'vendor/session-alias')), path.join(f.destination, 'vendor/deepseek-harness/packages/core/session'));
   assert.equal(await fs.readFile(path.join(f.vendor, 'host-session-runtime.json'), 'utf8'), sourceManifest);
   assert.deepEqual(await fs.readFile(path.join(f.destination, 'vendor', bundlePath)), await fs.readFile(path.join(f.vendor, bundlePath)));
   await fs.rename(f.resources, path.join(f.root, 'old-stage-unavailable'));
-  assert.equal((await verifyStagedSessionRuntime(path.join(f.destination, 'vendor'))).cliVersion, pin.npm);
+  assert.equal((await verifyStagedSessionRuntime(path.join(f.destination, 'vendor'), f.dshProjectOpts)).cliVersion, pin.npm);
 });
 
 test('clone refuses existing, overlapping and external-link destinations without changing source', async t => {
   const f = await cloneFixture(t);
   await fs.mkdir(f.destination);
   await write(path.join(f.destination, 'keep.txt'), 'keep');
-  await assert.rejects(cloneStagedSessionRuntime(f.resources, f.destination), /must be fresh/);
+  await assert.rejects(cloneStagedSessionRuntime(f.resources, f.destination, f.dshProjectOpts), /must be fresh/);
   assert.equal(await fs.readFile(path.join(f.destination, 'keep.txt'), 'utf8'), 'keep');
-  await assert.rejects(cloneStagedSessionRuntime(f.resources, path.join(f.resources, 'nested')), /overlaps source stage/);
+  await assert.rejects(cloneStagedSessionRuntime(f.resources, path.join(f.resources, 'nested'), f.dshProjectOpts), /overlaps source stage/);
   const external = path.join(f.root, 'outside');
   await fs.mkdir(external);
   await linkDirectory(external, path.join(f.vendor, 'external-link'));
   const fresh = path.join(f.root, 'never-created');
-  await assert.rejects(cloneStagedSessionRuntime(f.resources, fresh), /External or ancestor runtime link/);
+  await assert.rejects(cloneStagedSessionRuntime(f.resources, fresh, f.dshProjectOpts), /External or ancestor runtime link/);
   await assert.rejects(fs.lstat(fresh), {code: 'ENOENT'});
 });
 
@@ -94,7 +94,7 @@ test('clone refreshes a verified release closure after relocating its Host manif
   closure.files['dshd-remote/mobile.txt'] = '0'.repeat(64);
   closure.links['dshd-remote/node_modules'] = {target: 'dshd-remote/vendor/chisacode-remote/node_modules', kind: 'directory'};
   await write(path.join(f.vendor, 'runtime-graph.json'), closure);
-  await cloneStagedSessionRuntime(f.resources, f.destination);
+  await cloneStagedSessionRuntime(f.resources, f.destination, f.dshProjectOpts);
   const vendor = path.join(f.destination, 'vendor');
   const copied = JSON.parse(await fs.readFile(path.join(vendor, 'runtime-graph.json'), 'utf8'));
   assert.notEqual(copied.files['host-session-runtime.json'], closure.files['host-session-runtime.json']);
@@ -103,9 +103,9 @@ test('clone refreshes a verified release closure after relocating its Host manif
   assert.deepEqual(copied.links, Object.fromEntries(Object.entries(closure.links).filter(([relative]) => relative !== 'dshd-remote/node_modules')));
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.vendor, 'runtime-graph.json'), 'utf8')), closure);
   await fs.rename(f.resources, path.join(f.root, 'old-release-unavailable'));
-  assert.equal((await verifyStagedSessionRuntime(vendor)).harnessRoot, path.join(vendor, 'deepseek-harness'));
+  assert.equal((await verifyStagedSessionRuntime(vendor, f.dshProjectOpts)).harnessRoot, path.join(vendor, 'deepseek-harness'));
   await fs.appendFile(path.join(vendor, 'deepseek-harness/packages/core/session/lib/index.js'), '\n// changed');
-  await assert.rejects(verifyStagedSessionRuntime(vendor), /Runtime graph file changed or missing/);
+  await assert.rejects(verifyStagedSessionRuntime(vendor, f.dshProjectOpts), /Runtime graph file changed or missing/);
 });
 
 test('stage copies a complete tiny graph, relocates internal links and verifies the guarded result', async t => {
@@ -118,7 +118,7 @@ test('stage copies a complete tiny graph, relocates internal links and verifies 
   await write(path.join(f.harness, '.dsh-runtime-links.json'), {version: 1, links: [{path: 'node_modules/@deepseek-ai/dsh-session', target: 'packages/core/session'}]});
   await write(path.join(f.vendor, 'dsh-fixture/package.json'), {name: 'same-batch-desktop-plugin'});
   await write(path.join(f.vendor, 'dshd-remote/mobile.txt'), 'removed phone payload');
-  const result = await stageSessionRuntime(f.resources, f.destination);
+  const result = await stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts);
   assert.equal(result.relocatedLinks, 1);
   assert.equal(result.safetyPatch.outputSHA256, outputSHA256);
   assert.deepEqual(result.harnessPin, pin);
@@ -129,13 +129,13 @@ test('stage copies a complete tiny graph, relocates internal links and verifies 
   assert.deepEqual(await fs.readFile(path.join(f.vendor, bundlePath)), originalBundle, 'source visual bundle changed');
   assert.equal((await fs.readFile(path.join(stagedVendor, 'dsh-fixture/package.json'), 'utf8')).includes('same-batch'), true);
   await assert.rejects(fs.lstat(path.join(stagedVendor, 'dshd-remote')), {code: 'ENOENT'});
-  assert.deepEqual(await verifyStagedSessionRuntime(stagedVendor), result);
+  assert.deepEqual(await verifyStagedSessionRuntime(stagedVendor, f.dshProjectOpts), result);
   // Mutating the copy proves the bytes were copied, not hard-linked to source.
   await fs.writeFile(path.join(stagedVendor, 'dsh-fixture/package.json'), 'changed target');
   assert.equal((await fs.readFile(path.join(f.vendor, 'dsh-fixture/package.json'), 'utf8')).includes('same-batch'), true);
   await fs.appendFile(path.join(stagedVendor, 'deepseek-harness/packages/core/session/lib/index.js'), '\n// tampered');
-  await assert.rejects(verifyStagedSessionRuntime(stagedVendor), /artifact hash mismatch/);
-  await assert.rejects(stageSessionRuntime(f.resources, f.destination), /destination must be fresh/);
+  await assert.rejects(verifyStagedSessionRuntime(stagedVendor, f.dshProjectOpts), /artifact hash mismatch/);
+  await assert.rejects(stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts), /destination must be fresh/);
 });
 
 test('staging refuses a Host dependency link into the stripped phone runtime', async t => {
@@ -143,20 +143,20 @@ test('staging refuses a Host dependency link into the stripped phone runtime', a
   await addVisualBytes(f);
   await write(path.join(f.vendor, 'dshd-remote/mobile.txt'), 'removed phone payload');
   await linkDirectory(path.join(f.vendor, 'dshd-remote'), path.join(f.harness, 'node_modules/phone-runtime-link'));
-  await assert.rejects(stageSessionRuntime(f.resources, f.destination), /stripped phone runtime/);
+  await assert.rejects(stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts), /stripped phone runtime/);
   await assert.rejects(fs.lstat(f.destination), {code: 'ENOENT'});
 });
 
 test('verification refuses a changed readiness record even when event admission still passes', async t => {
   const f = await fixture(t);
   await addVisualBytes(f);
-  await stageSessionRuntime(f.resources, f.destination);
+  await stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts);
   const vendor = path.join(f.destination, 'vendor');
   const filename = path.join(vendor, 'host-session-runtime.json');
   const manifest = JSON.parse(await fs.readFile(filename, 'utf8'));
   manifest.safetyPatch.baseSHA256 = '0'.repeat(64);
   await write(filename, manifest);
-  await assert.rejects(verifyStagedSessionRuntime(vendor), /readiness record mismatch/);
+  await assert.rejects(verifyStagedSessionRuntime(vendor, f.dshProjectOpts), /readiness record mismatch/);
 });
 
 test('stage resolves workspace dependency ranges in apps/cli/package.json without mutating source', async t => {
@@ -173,7 +173,7 @@ test('stage resolves workspace dependency ranges in apps/cli/package.json withou
   });
   await linkDirectory(path.join(f.harness, 'packages/core/session'), path.join(f.harness, 'node_modules/@deepseek-ai/dsh-session'));
   await write(path.join(f.harness, '.dsh-runtime-links.json'), {version: 1, links: [{path: 'node_modules/@deepseek-ai/dsh-session', target: 'packages/core/session'}]});
-  await stageSessionRuntime(f.resources, f.destination);
+  await stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts);
   const sourceCli = JSON.parse(await fs.readFile(path.join(f.harness, 'apps/cli/package.json'), 'utf8'));
   const stagedCli = JSON.parse(await fs.readFile(path.join(f.destination, 'vendor/deepseek-harness/apps/cli/package.json'), 'utf8'));
   assert.equal(sourceCli.dependencies['@deepseek-ai/dsh-session'], 'workspace:*');

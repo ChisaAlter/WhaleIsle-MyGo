@@ -41,9 +41,9 @@ test('fresh destination and source overlap are checked without creating links', 
   const f = await fixture(t);
   await fs.mkdir(f.destination);
   await write(path.join(f.destination, 'preserve.txt'), 'existing destination');
-  await assert.rejects(stageSessionRuntime(f.resources, f.destination), /destination must be fresh/);
+  await assert.rejects(stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts), /destination must be fresh/);
   assert.equal(await fs.readFile(path.join(f.destination, 'preserve.txt'), 'utf8'), 'existing destination');
-  await assert.rejects(stageSessionRuntime(f.resources, path.join(f.resources, 'nested-copy')), /overlaps source resources/);
+  await assert.rejects(stageSessionRuntime(f.resources, path.join(f.resources, 'nested-copy'), f.dshProjectOpts), /overlaps source resources/);
   await assert.rejects(fs.lstat(path.join(f.resources, 'nested-copy')), {code: 'ENOENT'});
 });
 
@@ -53,11 +53,11 @@ test('external links and manifest disagreement stop staging before a destination
   await fs.mkdir(outside);
   const link = path.join(f.harness, 'node_modules/external');
   await linkDirectory(outside, link);
-  await assert.rejects(stageSessionRuntime(f.resources, f.destination), /External or ancestor runtime link/);
+  await assert.rejects(stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts), /External or ancestor runtime link/);
   await assert.rejects(fs.lstat(f.destination), {code: 'ENOENT'});
   await fs.unlink(link);
   await linkDirectory(path.join(f.harness, 'packages/core/session'), link);
   await write(path.join(f.harness, '.dsh-runtime-links.json'), {version: 1, links: [{path: 'node_modules/external', target: 'packages/session/session-persistence'}]});
-  await assert.rejects(stageSessionRuntime(f.resources, f.destination), /manifest disagrees/);
+  await assert.rejects(stageSessionRuntime(f.resources, f.destination, f.dshProjectOpts), /manifest disagrees/);
   await assert.rejects(fs.lstat(f.destination), {code: 'ENOENT'});
 });

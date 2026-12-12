@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -51,6 +52,11 @@ func RunHelper(args []string, input io.Reader, output io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	var cancelReason atomic.Value
+	setCancelReason := func(code string) {
+		cancelReason.CompareAndSwap(nil, code)
+		cancel()
+	}
 	result := make(chan error, 1)
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{
@@ -58,10 +64,21 @@ func RunHelper(args []string, input io.Reader, output io.Writer) error {
 			UseContentSize: true, Hidden: true,
 			Page: mygo.PageOptions{IsolatedPreview: true, DisableBindings: true, DevTools: mygo.DevToolsDisabled},
 		})
-		w.OnClosed(cancel)
-		w.Page().OnRenderProcessGone(func(string) { cancel() })
+		w.OnClosed(func() { setCancelReason("window-closed") })
+		w.Page().OnRenderProcessGone(func(reason string) {
+			switch reason {
+			case "crashed":
+				setCancelReason("render-crashed")
+			case "browser-exited":
+				setCancelReason("render-browser-exited")
+			case "unresponsive":
+				setCancelReason("render-unresponsive")
+			default:
+				setCancelReason("render-process-gone")
+			}
+		})
 		go func() {
-			err := serveDocument(ctx, w, input, output, nonce, sid)
+			err := serveDocument(ctx, w, input, output, nonce, sid, &cancelReason)
 			result <- err
 			w.Destroy()
 			mygo.App.Quit()
@@ -124,7 +141,7 @@ func loadHelperBlank(ctx context.Context, w *mygo.Window) error {
 	}
 }
 
-func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output io.Writer, nonce, sid string) (resultErr error) {
+func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output io.Writer, nonce, sid string, cancelReason *atomic.Value) (resultErr error) {
 	phase := "load-blank"
 	defer func() {
 		if resultErr == nil || phase == "" {
@@ -136,6 +153,11 @@ func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output 
 			code = "deadline-exceeded"
 		case errors.Is(resultErr, context.Canceled):
 			code = "canceled"
+			if cancelReason != nil {
+				if reason, ok := cancelReason.Load().(string); ok && validFailureCode(reason) {
+					code = reason
+				}
+			}
 		case errors.Is(resultErr, io.EOF):
 			code = "input-closed"
 		}

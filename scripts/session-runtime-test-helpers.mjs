@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {dshProjectArtifacts} from './host-provenance.mjs';
+import {dshProjectArtifacts, dshProjectPins} from './host-provenance.mjs';
 import {sessionAdmissionTypes} from './session-runtime.mjs';
 
 export const pin = {
@@ -46,7 +46,7 @@ export async function fixture(t, {coreTypes = sessionAdmissionTypes, readerTypes
       return events;
     }`);
   await write(path.join(vendor, 'harness-upstream.json'), pin);
-  const dshProjectVersion = '0.3.13';
+  const dshProjectVersion = dshProjectPins[0].version;
   const dshProjectHashes = {};
   for (const rel of dshProjectArtifacts) {
     const content = rel === 'package.json' ? JSON.stringify({name: 'dsh-project', version: dshProjectVersion}) : `// Synthetic dsh-project ${rel}\n`;

@@ -83,7 +83,10 @@ func runNativeBrowserAcceptance(output string) error {
 	if err := os.Setenv("LOCALAPPDATA", privateBrowserData); err != nil {
 		return err
 	}
-	mygo.App.SetName("WhaleIsle Browser acceptance " + filepath.Base(root))
+	// Keep the synthetic app name short because privateBrowserData is already a
+	// unique temp dir; an overly long app name pushes Chromium's LevelDB
+	// LocalStorage path past Windows MAX_PATH (260 chars).
+	mygo.App.SetName("WhaleIsleBrowserQA")
 	mygo.App.SetPath(mygo.PathUserData, filepath.Join(root, "native"))
 	mygo.App.SetPath(mygo.PathCache, filepath.Join(root, "cache"))
 	mygo.App.SetPath(mygo.PathLogs, filepath.Join(root, "logs"))
@@ -337,6 +340,20 @@ func runNativeBrowserAcceptance(output string) error {
 					return err
 				}
 				if err := beacon("beta:workspace-A"); err != nil {
+					if len(browser.Tabs) > 0 {
+						key := browser.Tabs[0].workspace.key
+						record["resumedPartitionKey"] = key
+						ldb := filepath.Join(privateBrowserData, "WhaleIsleBrowserQA", "WebView2-Browser-Workspaces", key, "EBWebView", "Default", "Local Storage", "leveldb")
+						if ents, readErr := os.ReadDir(ldb); readErr == nil {
+							var names []string
+							for _, e := range ents {
+								names = append(names, e.Name())
+							}
+							record["resumedLevelDBFiles"] = names
+						} else {
+							record["resumedLevelDBError"] = readErr.Error()
+						}
+					}
 					return err
 				}
 				record["nativeWorkspaceStorageIsolation"] = "pass"
