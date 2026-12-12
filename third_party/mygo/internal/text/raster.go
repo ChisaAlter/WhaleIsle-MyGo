@@ -63,11 +63,19 @@ var linear = func() (t [256]float32) {
 	return t
 }()
 
-type glyphKey struct {
+const (
+	// glyphDirectIDs is the number of low glyph IDs (0..glyphDirectIDs-1)
+	// stored in a direct-indexed slice per glyphTable, covering ASCII and
+	// common Latin glyphs with zero hash-map lookups.
+	glyphDirectIDs = 256
+	// glyphDirectSubX is the maximum subpixel position count stored in the
+	// direct-indexed slice (covering Linux 1, macOS 1..5, Windows 1..8).
+	glyphDirectSubX = 8
+)
+
+type glyphTableKey struct {
 	font     *Font
-	id       uint32
 	scale    uint32 // pixels per DIP, in 1/256
-	subX     uint8  // the position within a pixel, of placement.n
 	shade    Shade
 	subpixel bool
 }
@@ -80,10 +88,46 @@ type placement struct {
 	round bool
 }
 
-type placeKey struct {
-	font     *Font
-	scale    uint32
-	subpixel bool
+// quantize returns the subpixel position q (0 <= q < pl.n) and pixel carry
+// for a glyph pen at x device pixels.
+func (pl placement) quantize(x float32) (q int, carry float32) {
+	if pl.n == 1 && !pl.round {
+		return 0, 0
+	}
+	frac := float64(x) - math.Floor(float64(x))
+	if pl.round {
+		if q = int(math.Floor(frac*float64(pl.n) + 0.5)); q == pl.n {
+			return 0, 1
+		}
+		return q, 0
+	}
+	return min(int(frac*float64(pl.n)), pl.n-1), 0
+}
+
+type glyphTable struct {
+	pl       placement
+	directN  int // pl.n when pl.n <= glyphDirectSubX, else 0
+	direct   []*atlasEntry
+	overflow map[uint64]*atlasEntry
+}
+
+func glyphSlotKey(id uint32, q int) uint64 {
+	return uint64(id)<<32 | uint64(uint32(q))
+}
+
+func (t *glyphTable) store(id uint32, q int, e *atlasEntry) {
+	if id < glyphDirectIDs && q < t.directN {
+		t.direct[int(id)*t.directN+q] = e
+		return
+	}
+	if t.overflow == nil {
+		t.overflow = map[uint64]*atlasEntry{}
+	}
+	t.overflow[glyphSlotKey(id, q)] = e
+}
+
+func scaleKey(scale float32) uint32 {
+	return uint32(scale*256 + 0.5)
 }
 
 // GlyphImage is a rasterized glyph in an atlas.
@@ -172,15 +216,27 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 			keep = append(keep, e)
 		}
 	}
-	for k, e := range s.glyphs {
-		if !e.OK || e.inColor() != color {
-			continue // blank glyphs take no room
+	for _, t := range s.glyphTables {
+		for i, e := range t.direct {
+			if e == nil || !e.OK || e.inColor() != color {
+				continue // blank glyphs take no room
+			}
+			if e.used != s.frame {
+				t.direct[i] = nil
+				continue
+			}
+			keep = append(keep, e)
 		}
-		if e.used != s.frame {
-			delete(s.glyphs, k)
-			continue
+		for k, e := range t.overflow {
+			if !e.OK || e.inColor() != color {
+				continue // blank glyphs take no room
+			}
+			if e.used != s.frame {
+				delete(t.overflow, k)
+				continue
+			}
+			keep = append(keep, e)
 		}
-		keep = append(keep, e)
 	}
 	for k, e := range s.runs {
 		if e.inColor() != color {
@@ -206,9 +262,16 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 	pos, ok := a.Repack(rects)
 	if !ok {
 		a.Reset()
-		for k, e := range s.glyphs {
-			if e.OK && e.inColor() == color {
-				delete(s.glyphs, k)
+		for _, t := range s.glyphTables {
+			for i, e := range t.direct {
+				if e != nil && e.OK && e.inColor() == color {
+					t.direct[i] = nil
+				}
+			}
+			for k, e := range t.overflow {
+				if e.OK && e.inColor() == color {
+					delete(t.overflow, k)
+				}
 			}
 		}
 		for k, e := range s.runs {
@@ -226,6 +289,124 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 	}
 }
 
+// GlyphLookup is a locked session for looking up and rasterizing glyphs
+// at one scale and background opacity. Callers must call Close when done
+// and must not call methods on the underlying System while the session is
+// open.
+type GlyphLookup struct {
+	s         *System
+	scale     float32
+	scaleKey  uint32
+	subpixel  bool
+	lastFont  *Font
+	lastShade Shade
+	lastTable *glyphTable
+}
+
+// OpenGlyphs acquires s.mu once and returns a GlyphLookup session scoped to
+// scale and opaque. Call Close when finished painting.
+func (s *System) OpenGlyphs(scale float32, opaque bool) GlyphLookup {
+	s.mu.Lock()
+	return GlyphLookup{
+		s:        s,
+		scale:    scale,
+		scaleKey: scaleKey(scale),
+		subpixel: opaque && s.subpixel,
+	}
+}
+
+// Close releases the session's lock on its System. Calling Close more than
+// once is a no-op.
+func (l *GlyphLookup) Close() {
+	if l.s == nil {
+		return
+	}
+	s := l.s
+	l.s = nil
+	l.lastFont = nil
+	l.lastTable = nil
+	s.mu.Unlock()
+}
+
+// JoinsGlyphs reports whether glyphs of a run whose edges share pixels
+// are drawn joined (GlyphRun).
+func (l *GlyphLookup) JoinsGlyphs() bool {
+	return l.s.engine().join()
+}
+
+// Baseline returns where the system's text stack draws a baseline that is
+// y device pixels from the top: on a whole pixel.
+func (l *GlyphLookup) Baseline(y float32) float32 {
+	return l.s.engine().baseline(y)
+}
+
+func (l *GlyphLookup) table(f *Font, shade Shade) *glyphTable {
+	t := l.lastTable
+	if t == nil || f != l.lastFont || shade != l.lastShade {
+		t = l.s.glyphTable(f, l.scale, l.scaleKey, shade, l.subpixel)
+		l.lastFont = f
+		l.lastShade = shade
+		l.lastTable = t
+	}
+	return t
+}
+
+// Glyph rasterizes or looks up glyph id of f at x device pixels for text
+// of shade, using the session's scale and opacity without re-locking s.mu.
+func (l *GlyphLookup) Glyph(f *Font, id uint32, x float32, shade Shade) GlyphImage {
+	if f == nil {
+		return GlyphImage{}
+	}
+	shade = f.shadeFor(shade)
+	t := l.lastTable
+	if t == nil || f != l.lastFont || shade != l.lastShade {
+		t = l.s.glyphTable(f, l.scale, l.scaleKey, shade, l.subpixel)
+		l.lastFont = f
+		l.lastShade = shade
+		l.lastTable = t
+	}
+	q, carry := t.pl.quantize(x)
+	var e *atlasEntry
+	if id < glyphDirectIDs && q < t.directN {
+		e = t.direct[int(id)*t.directN+q]
+	} else if t.overflow != nil {
+		e = t.overflow[glyphSlotKey(id, q)]
+	}
+	if e == nil {
+		e = l.s.rasterizeInto(t, f, id, l.scale, q, shade, l.subpixel)
+	}
+	e.used = l.s.frame
+	g := e.GlyphImage
+	g.Left += carry
+	return g
+}
+
+func (s *System) glyphTable(f *Font, scale float32, sc uint32, shade Shade, subpixel bool) *glyphTable {
+	tk := glyphTableKey{font: f, scale: sc, shade: shade, subpixel: subpixel}
+	if t, ok := s.glyphTables[tk]; ok {
+		return t
+	}
+	n, round := s.engine().positions(f, scale, subpixel)
+	n = max(n, 1)
+	t := &glyphTable{pl: placement{n: n, round: round}}
+	if n <= glyphDirectSubX {
+		t.directN = n
+		t.direct = make([]*atlasEntry, glyphDirectIDs*n)
+	}
+	s.glyphTables[tk] = t
+	return t
+}
+
+func (s *System) rasterizeInto(t *glyphTable, f *Font, id uint32, scale float32, q int, shade Shade, subpixel bool) *atlasEntry {
+	failed := s.failed
+	g := s.rasterize(f, id, scale, float32(q)/float32(t.pl.n), shade, subpixel)
+	e := &atlasEntry{g, s.frame}
+	if s.failed == failed { // not left out of a full atlas
+		t.store(id, q, e)
+	}
+	return e
+}
+
 // Glyph rasterizes glyph id of a font at scale pixels per DIP whose pen
 // is x device pixels from the left, for text of a shade, placed as the
 // system's text stack places glyphs: at one of the positions within a
@@ -233,49 +414,13 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 // opaque backgrounds may be subpixel ones, when the system's settings
 // (TextParams) ask for subpixel antialiasing.
 func (s *System) Glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if f == nil {
 		return GlyphImage{}
 	}
-	shade = f.shadeFor(shade)
-	subpixel := opaque && s.subpixel
-	q, n, carry := s.place(f, scale, subpixel, x)
-	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel}
-	e, ok := s.glyphs[key]
-	if !ok {
-		failed := s.failed
-		g := s.rasterize(f, id, scale, float32(q)/float32(n), key.shade, key.subpixel)
-		e = &atlasEntry{g, s.frame}
-		if s.failed == failed { // not left out of a full atlas
-			s.glyphs[key] = e
-		}
-	}
-	e.used = s.frame
-	g := e.GlyphImage
-	g.Left += carry
+	l := s.OpenGlyphs(scale, opaque)
+	g := l.Glyph(f, id, x, shade)
+	l.Close()
 	return g
-}
-
-// place returns where the system's text stack draws a glyph of f whose pen
-// is at x: at position q of the n within a pixel, carry pixels right of
-// the pixel x is in.
-func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
-	pk := placeKey{f, uint32(scale*256 + 0.5), subpixel}
-	pl, ok := s.places[pk]
-	if !ok {
-		pl.n, pl.round = s.engine().positions(f, scale, subpixel)
-		pl.n = max(pl.n, 1)
-		s.places[pk] = pl
-	}
-	frac := float64(x) - math.Floor(float64(x))
-	if pl.round {
-		if q = int(math.Floor(frac*float64(pl.n) + 0.5)); q == pl.n {
-			return 0, pl.n, 1
-		}
-		return q, pl.n, 0
-	}
-	return min(int(frac*float64(pl.n)), pl.n-1), pl.n, 0
 }
 
 // Baseline returns where the system's text stack draws a baseline that is
