@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	defaultTunnelHandshakeTimeout  = 12 * time.Second
 	defaultTunnelKeepaliveInterval = 15 * time.Second
 	defaultTunnelKeepaliveTimeout  = 5 * time.Second
 )
@@ -66,6 +67,7 @@ type TunnelSession struct {
 	tofu              bool   // Trust-On-First-Use for unknown hosts (default true)
 	hostKeyMode       HostKeyMode
 	onChange          func()
+	handshakeTimeout  time.Duration
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
 }
@@ -291,6 +293,10 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	kh := t.knownHostsFile
 	tofu := t.tofu
 	mode := t.hostKeyMode
+	handshakeTimeout := t.handshakeTimeout
+	if handshakeTimeout <= 0 {
+		handshakeTimeout = defaultTunnelHandshakeTimeout
+	}
 	t.state = TunnelConnecting
 	t.err = ""
 	t.mu.Unlock()
@@ -344,10 +350,18 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	}
 	if cfg.UseAgent {
 		var err error
-		agentConn, err = dialSSHAgent(2 * time.Second)
+		agentDialTimeout := 2 * time.Second
+		if handshakeTimeout < agentDialTimeout {
+			agentDialTimeout = handshakeTimeout
+		}
+		agentConn, err = dialSSHAgent(ctx, agentDialTimeout)
 		if err != nil {
+			if ctx.Err() != nil {
+				return fail(ctx.Err())
+			}
 			return fail(fmt.Errorf("ssh agent: %w", err))
 		}
+		defer agentConn.Close()
 		auth = append(auth, ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers))
 	}
 	if len(auth) == 0 {
@@ -372,29 +386,45 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	}
 	hostKeyCB, err := NewHostKeyCallback(HostKeyOptions{Path: kh, TrustOnFirstUse: tofu, Mode: mode})
 	if err != nil {
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
 		return fail(err)
 	}
 	sshCfg := &ssh.ClientConfig{
 		User:            cfg.User,
 		Auth:            auth,
 		HostKeyCallback: hostKeyCB,
-		Timeout:         12 * time.Second,
+		Timeout:         handshakeTimeout,
 	}
-	dialer := net.Dialer{Timeout: 12 * time.Second}
+	dialer := net.Dialer{Timeout: handshakeTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		if agentConn != nil {
-			_ = agentConn.Close()
+		if ctx.Err() != nil {
+			err = ctx.Err()
 		}
 		return fail(err)
 	}
 	// ClientConfig.Timeout only covers ssh.Dial's TCP dial, not NewClientConn.
-	// Bound the handshake itself and close the socket on cancellation.
-	_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
-	stopHandshakeCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	// Bound the handshake itself (including any SSH agent I/O) and close both
+	// sockets on cancellation.
+	deadline := time.Now().Add(handshakeTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return fail(err)
+	}
+	if agentConn != nil {
+		if err := agentConn.SetDeadline(deadline); err != nil {
+			_ = conn.Close()
+			return fail(fmt.Errorf("ssh agent deadline: %w", err))
+		}
+	}
+	stopHandshakeCancel := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+	})
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, sshCfg)
 	stopHandshakeCancel()
 	if agentConn != nil {

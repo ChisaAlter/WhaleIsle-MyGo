@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"unicode/utf8"
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
@@ -28,11 +29,15 @@ type skillTestCall struct {
 }
 
 type skillTestRPC struct {
-	mu         sync.Mutex
-	calls      []skillTestCall
-	holdMethod string
-	release    chan struct{}
-	resultName string
+	mu           sync.Mutex
+	calls        []skillTestCall
+	holdMethod   string
+	holdName     string
+	release      chan struct{}
+	resultName   string
+	listSnapshot *api.SkillInventorySnapshot
+	getDetails   map[string]api.SkillInventoryDetail
+	getErrors    map[string]string
 }
 
 func (f *skillTestRPC) roundTrip(r *http.Request) (*http.Response, error) {
@@ -48,14 +53,33 @@ func (f *skillTestRPC) roundTrip(r *http.Request) (*http.Response, error) {
 	if err := json.NewDecoder(r.Body).Decode(&envelope); err != nil {
 		return nil, err
 	}
+	reqName, _ := envelope.Payload.Args.Request["name"].(string)
 	f.mu.Lock()
 	f.calls = append(f.calls, skillTestCall{method: envelope.Method, request: envelope.Payload.Args.Request, ctx: r.Context()})
 	name := f.resultName
-	held, release := envelope.Method == f.holdMethod, f.release
+	held := envelope.Method == f.holdMethod && (f.holdName == "" || f.holdName == reqName)
+	release := f.release
+	listSnap := f.listSnapshot
+	detail, hasDetail := f.getDetails[reqName]
+	errMsg := f.getErrors[reqName]
 	f.mu.Unlock()
 	if held {
 		// Deliberately deliver a late response even after context cancellation.
 		<-release
+	}
+	if envelope.Method == "skillInventory/get" && errMsg != "" {
+		raw, err := json.Marshal(map[string]any{
+			"type":  "server-response",
+			"rpcId": envelope.RPCID,
+			"result": map[string]any{
+				"ok":    false,
+				"error": map[string]any{"code": "E_INTERNAL", "message": errMsg},
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
 	}
 	var value any
 	switch envelope.Method {
@@ -64,7 +88,17 @@ func (f *skillTestRPC) roundTrip(r *http.Request) (*http.Response, error) {
 	case "skillInventory/installHub":
 		value = api.SkillHubInstallResult{Status: "installed", SkillName: name, Directory: "owned-result"}
 	case "skillInventory/list":
-		value = api.SkillInventorySnapshot{}
+		if listSnap != nil {
+			value = *listSnap
+		} else {
+			value = api.SkillInventorySnapshot{}
+		}
+	case "skillInventory/get":
+		if hasDetail {
+			value = detail
+		} else {
+			value = api.SkillInventoryDetail{Name: reqName}
+		}
 	default:
 		value = map[string]any{}
 	}
@@ -390,4 +424,163 @@ func TestAccessProjectsSkillRowsAndCancelsEdit(t *testing.T) {
 	}
 	// Verify SetVisibleGroupInvocation ignores nil/mismatched store cleanly.
 	ctl.SetVisibleGroupInvocation(nil, session.SkillCatalog{}, []settings.SkillRow{row}, true)
+}
+
+func TestInspectReadOnlySkillPreservesFullUTF8AndClearsOnCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := "/bundled/code-review/SKILL.md"
+		dir := "/bundled/code-review"
+		when := "在提交 Pull Request 前使用"
+		longBody := "# code-review\n\n" + strings.Repeat("审查代码变更并指出潜在缺陷、并发竞态与边界条件。", 50) + "\n结尾标记"
+		if len(longBody) <= 800 {
+			t.Fatalf("test fixture body must exceed 800 bytes, got %d", len(longBody))
+		}
+		f := &skillTestRPC{
+			holdMethod: "skillInventory/get",
+			release:    make(chan struct{}),
+			listSnapshot: &api.SkillInventorySnapshot{
+				Skills: []api.SkillInventorySnapshotSkillsItem{{
+					Name:           "code-review",
+					Source:         "bundled",
+					Path:           &path,
+					Directory:      &dir,
+					Description:    "审查代码变更",
+					WhenToUse:      &when,
+					Groups:         []string{"quality"},
+					ModelInvocable: true,
+					UserInvocable:  true,
+					Writable:       false,
+				}},
+			},
+			getDetails: map[string]api.SkillInventoryDetail{
+				"code-review": {
+					Name:           "code-review",
+					Source:         "bundled",
+					Path:           &path,
+					Description:    "审查代码变更",
+					WhenToUse:      &when,
+					Groups:         []string{"quality"},
+					ModelInvocable: true,
+					UserInvocable:  true,
+					Writable:       false,
+					Content:        longBody,
+				},
+			},
+		}
+		defer f.unblock()
+
+		h := newSkillHubHarness(t, f)
+		h.sessions.RefreshSkills(context.Background())
+		synctest.Wait()
+
+		h.ctl.Inspect("code-review")
+		synctest.Wait()
+
+		loading := h.ctl.Snapshot()
+		if !loading.InspectLoading || loading.InspectLoaded || loading.InspectErr != "" || loading.EditName != "code-review" {
+			t.Fatalf("unexpected loading snapshot: %+v", loading)
+		}
+		if loading.EditSource != "bundled" || loading.EditPath != path {
+			t.Fatalf("expected source/path during loading, got source=%q path=%q", loading.EditSource, loading.EditPath)
+		}
+
+		f.unblock()
+		synctest.Wait()
+
+		loaded := h.ctl.Snapshot()
+		if loaded.InspectLoading || !loaded.InspectLoaded || loaded.InspectErr != "" {
+			t.Fatalf("unexpected loaded flags: %+v", loaded)
+		}
+		if loaded.EditWritable {
+			t.Fatal("bundled skill must remain read-only")
+		}
+		if !utf8.ValidString(loaded.EditContent) || loaded.EditContent != longBody {
+			t.Fatalf("read-only body truncated or invalid UTF-8: len=%d want=%d valid=%v", len(loaded.EditContent), len(longBody), utf8.ValidString(loaded.EditContent))
+		}
+		if loaded.EditDesc != "审查代码变更" || loaded.EditWhen != when || !loaded.EditModel || !loaded.EditUser {
+			t.Fatalf("unexpected loaded metadata: %+v", loaded)
+		}
+		if len(loaded.EditGroups) != 1 || loaded.EditGroups[0] != "quality" {
+			t.Fatalf("unexpected loaded groups: %+v", loaded.EditGroups)
+		}
+
+		acc := h.ctl.Access(AccessInput{Sessions: h.sessions, Snapshot: h.sessions.Snapshot()})
+		if !acc.InspectLoaded || acc.InspectLoading || acc.InspectErr != "" || acc.EditWritable {
+			t.Fatalf("unexpected Access inspect projection: %+v", acc)
+		}
+		if acc.EditContent == nil || *acc.EditContent != longBody || acc.EditSource != "bundled" || acc.EditPath != path {
+			t.Fatalf("Access did not project full read-only content/metadata")
+		}
+
+		h.ctl.CancelEdit()
+		cleared := h.ctl.Snapshot()
+		if cleared.EditName != "" || cleared.InspectLoaded || cleared.InspectLoading || cleared.InspectErr != "" || cleared.EditContent != "" || cleared.EditSource != "" || cleared.EditPath != "" {
+			t.Fatalf("CancelEdit did not clear inspect state: %+v", cleared)
+		}
+	})
+}
+
+func TestInspectDiscardsStaleResponseAndReportsErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pathA := "/bundled/alpha/SKILL.md"
+		pathB := "/bundled/beta/SKILL.md"
+		f := &skillTestRPC{
+			holdMethod: "skillInventory/get",
+			holdName:   "alpha",
+			release:    make(chan struct{}),
+			listSnapshot: &api.SkillInventorySnapshot{
+				Skills: []api.SkillInventorySnapshotSkillsItem{
+					{Name: "alpha", Source: "bundled", Path: &pathA, Description: "alpha desc", Writable: false, UserInvocable: true},
+					{Name: "beta", Source: "bundled", Path: &pathB, Description: "beta desc", Writable: false, UserInvocable: false},
+				},
+			},
+			getDetails: map[string]api.SkillInventoryDetail{
+				"alpha": {Name: "alpha", Source: "bundled", Path: &pathA, Description: "alpha desc", Writable: false, Content: "alpha body"},
+				"beta":  {Name: "beta", Source: "bundled", Path: &pathB, Description: "beta desc", Writable: false, Content: "beta body"},
+			},
+			getErrors: map[string]string{},
+		}
+		defer f.unblock()
+
+		h := newSkillHubHarness(t, f)
+		h.sessions.RefreshSkills(context.Background())
+		synctest.Wait()
+
+		// Start inspecting alpha (held), then quickly switch to beta.
+		h.ctl.Inspect("alpha")
+		synctest.Wait()
+		h.ctl.Inspect("beta")
+		synctest.Wait()
+
+		// Release stale alpha response and verify beta remains active.
+		f.unblock()
+		synctest.Wait()
+
+		snap := h.ctl.Snapshot()
+		if snap.EditName != "beta" || snap.EditContent != "beta body" || !snap.InspectLoaded || snap.InspectLoading {
+			t.Fatalf("stale alpha response overwrote beta: %+v", snap)
+		}
+
+		// Verify skillInventory/get error transitions cleanly to InspectErr.
+		f.mu.Lock()
+		f.holdMethod = ""
+		f.getErrors["alpha"] = "permission denied reading bundled skill"
+		f.mu.Unlock()
+
+		h.ctl.Inspect("alpha")
+		synctest.Wait()
+
+		errSnap := h.ctl.Snapshot()
+		if errSnap.InspectLoading || errSnap.InspectLoaded || errSnap.InspectErr == "" {
+			t.Fatalf("expected InspectErr on skillInventory/get failure, got %+v", errSnap)
+		}
+
+		// Verify disconnected controller reports localized disconnected error without staying loading.
+		disconnected := NewController(HostDeps{})
+		disconnected.Inspect("alpha")
+		discSnap := disconnected.Snapshot()
+		if discSnap.InspectLoading || discSnap.InspectLoaded || discSnap.InspectErr != i18n.T(i18n.KeyCmdRuntimeDisconnected) {
+			t.Fatalf("unexpected disconnected inspect snapshot: %+v", discSnap)
+		}
+	})
 }
