@@ -121,6 +121,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 		}
 	}
 	m.ScheduleStore = s.schedule
+	m.CotTranslationStore = s.cotTranslation
 	m.OnOpenScheduleTask = s.openScheduleTask
 	m.OnOpenScheduleSession = s.openScheduleSession
 	m.OnScheduleInvalidate = func() {

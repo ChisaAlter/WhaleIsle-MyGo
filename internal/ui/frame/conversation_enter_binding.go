@@ -18,11 +18,13 @@ func conversationEnterOwner(snap session.ViewState) string {
 // actual card/viewport resizing is measured separately after layout.
 func conversationEnterStructure(m Model, snap session.ViewState, phase conversationLayoutPhase, takeover bool) string {
 	var signature strings.Builder
-	fmt.Fprintf(&signature, "%d:%t:%t:%t:%d:%d:%t:%s", phase, takeover, snap.PromptBusy, snap.HistoryLoading, len(snap.WorkflowRuns), len(snap.Messages), !snap.PlanBoard.Empty(), snap.QueueEditor.ItemID)
+	msgCount := snap.MessageCount()
+	fmt.Fprintf(&signature, "%d:%t:%t:%t:%d:%d:%t:%s", phase, takeover, snap.PromptBusy, snap.HistoryLoading, len(snap.WorkflowRuns), msgCount, !snap.PlanBoard.Empty(), snap.QueueEditor.ItemID)
 	if m.ChatPaneTab != nil {
 		fmt.Fprintf(&signature, ":%s", *m.ChatPaneTab)
 	}
-	for _, msg := range snap.Messages {
+	for i := 0; i < msgCount; i++ {
+		msg := snap.MessageAt(i)
 		fmt.Fprintf(&signature, "|%s:%s:%s:%s:%t:%d", msg.ID, msg.Kind, msg.Role, msg.EventType, msg.Streaming, len(msg.Files))
 	}
 	if m.ComposerState != nil {

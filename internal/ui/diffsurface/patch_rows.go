@@ -3,8 +3,10 @@ package diffsurface
 import (
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/text/width"
 
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -93,6 +95,30 @@ func unifiedLines(rows []patchRow) []diffLine {
 	return lines
 }
 
+// diffDisplayColumns counts monospace display columns for a diff line,
+// expanding tabs to 4 columns and counting East Asian wide/fullwidth runes as 2.
+func diffDisplayColumns(text string) int {
+	cols := 0
+	for _, r := range text {
+		switch {
+		case r == '\t':
+			cols += 4
+		case diffWideRune(r):
+			cols += 2
+		default:
+			cols++
+		}
+	}
+	return cols
+}
+
+func diffWideRune(r rune) bool {
+	kind := width.LookupRune(r).Kind()
+	return kind == width.EastAsianWide || kind == width.EastAsianFullwidth ||
+		unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
+		unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r)
+}
+
 // unifiedMinWidth is the widest rendered line in DIPs, so every band can span
 // the same width inside a horizontal scroller.
 func unifiedMinWidth(rows []patchRow) float32 {
@@ -102,15 +128,7 @@ func unifiedMinWidth(rows []patchRow) float32 {
 func unifiedMinWidthFromLines(lines []diffLine) float32 {
 	longest := 20
 	for _, line := range lines {
-		n := 0
-		for _, r := range line.Text {
-			if r == '\t' {
-				n += 4
-			} else {
-				n++
-			}
-		}
-		if n > longest {
+		if n := diffDisplayColumns(line.Text); n > longest {
 			longest = n
 		}
 	}
@@ -239,8 +257,8 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 		if line.Kind == diffLineHunk || line.Kind == diffLineMeta {
 			return
 		}
-		paintDiffNumberCell(c, line.OldNumber, st, numberTint, true)
-		paintDiffNumberCell(c, line.NewNumber, st, numberTint, false)
+		paintDiffNumberCell(c, line.OldNumber, st, numberTint, true, false)
+		paintDiffNumberCell(c, line.NewNumber, st, numberTint, false, false)
 		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center)
 	})
 }
@@ -248,8 +266,13 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 // paintDiffNumberCell paints one `.number` grid cell: 3.5em wide, right aligned
 // with the original's 8px right padding, tertiary ink, and the gutter fill the
 // original gives numbers on changed rows.
-func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color, landmark bool) {
-	cell := ui.Row(c).Width(diffNumberWidth(st)).Shrink(0).FillHeight().AlignItems(ui.Center)
+func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color, landmark, wrap bool) {
+	cell := ui.Row(c).Width(diffNumberWidth(st)).Shrink(0).FillHeight()
+	if wrap {
+		cell.AlignItems(ui.Start)
+	} else {
+		cell.AlignItems(ui.Center)
+	}
 	if tint.A > 0 {
 		cell.Background(tint)
 	}
@@ -261,7 +284,10 @@ func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color
 		if number > 0 {
 			text = strconv.Itoa(number)
 		}
-		ui.Text(c, text).Grow(1).Font("monospace").FontSize(st.FontSize-1).TextColor(st.Muted).TextAlign(ui.End).Padding(0, design.Sp(2), 0, 0).Unselectable()
+		numText := ui.Text(c, text).Grow(1).Font("monospace").FontSize(st.FontSize-1).TextColor(st.Muted).TextAlign(ui.End).Padding(0, design.Sp(2), 0, 0).Unselectable()
+		if wrap {
+			numText.FixedLineHeight(diffRowHeight)
+		}
 	})
 }
 
@@ -341,7 +367,10 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 		return
 	}
 	if line.Kind == diffLineMeta {
-		ui.Text(c, line.Text).FillWidth().MinWidth(0).Font("monospace").FontSize(st.FontSize).TextColor(st.File).NoWrap().Padding(design.Sp(0.5), design.Sp(2))
+		meta := ui.Text(c, line.Text).FillWidth().MinWidth(0).Font("monospace").FontSize(st.FontSize).TextColor(st.File).Padding(design.Sp(0.5), design.Sp(2))
+		if !wrap {
+			meta.NoWrap()
+		}
 		return
 	}
 	color := st.FG
@@ -353,7 +382,12 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 	case diffLineDel:
 		color, tint, sign = st.Del, st.Del.Alpha(.08), "-"
 	}
-	row := ui.Row(c).FillWidth().MinWidth(minWidth).Height(diffRowHeight).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).AlignItems(ui.Center).Label("Diff line " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label("Diff line " + diffLineKindLabel(line.Kind))
+	if wrap {
+		row.MinHeight(diffRowHeight).AlignItems(ui.Start)
+	} else {
+		row.Height(diffRowHeight).AlignItems(ui.Center)
+	}
 	if tint.A > 0 {
 		row.Background(tint)
 	}
@@ -361,11 +395,14 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 		if reference != nil {
 			reference()
 		}
-		paintDiffNumberCell(c, line.OldNumber, st, tint, true)
-		paintDiffNumberCell(c, line.NewNumber, st, tint, false)
-		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
+		paintDiffNumberCell(c, line.OldNumber, st, tint, true, wrap)
+		paintDiffNumberCell(c, line.NewNumber, st, tint, false, wrap)
+		signText := ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
 		text := ui.Text(c, line.Text).Font("monospace").FontSize(st.FontSize).TextColor(color).Grow(1).MinWidth(0)
-		if !wrap {
+		if wrap {
+			signText.FixedLineHeight(diffRowHeight)
+			text.FixedLineHeight(diffRowHeight)
+		} else {
 			text.NoWrap()
 		}
 	})
@@ -384,7 +421,12 @@ func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth 
 		color, tint, sign = st.Del, st.Del.Alpha(.08), "-"
 	}
 	text := splitCellText(line)
-	row := ui.Row(c).FillWidth().MinWidth(minWidth).Height(diffRowHeight).Gap(design.Sp(1.5)).Padding(0, design.Sp(1)).AlignItems(ui.Center)
+	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(design.Sp(1.5)).Padding(0, design.Sp(1))
+	if wrap {
+		row.MinHeight(diffRowHeight).AlignItems(ui.Start)
+	} else {
+		row.Height(diffRowHeight).AlignItems(ui.Center)
+	}
 	if tint.A > 0 {
 		row.Background(tint)
 	}
@@ -396,10 +438,14 @@ func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth 
 		if number > 0 {
 			label = strconv.Itoa(number)
 		}
-		ui.Text(c, label).Width(diffNumberWidth(st) - 6).Shrink(0).Font("monospace").FontSize(st.FontSize - 1).TextColor(st.Muted).TextAlign(ui.End).Unselectable()
-		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
+		numText := ui.Text(c, label).Width(diffNumberWidth(st) - 6).Shrink(0).Font("monospace").FontSize(st.FontSize - 1).TextColor(st.Muted).TextAlign(ui.End).Unselectable()
+		signText := ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
 		body := ui.Text(c, text).Font("monospace").FontSize(st.FontSize).TextColor(color).Grow(1).MinWidth(0)
-		if !wrap {
+		if wrap {
+			numText.FixedLineHeight(diffRowHeight)
+			signText.FixedLineHeight(diffRowHeight)
+			body.FixedLineHeight(diffRowHeight)
+		} else {
 			body.NoWrap()
 		}
 	})

@@ -443,3 +443,73 @@ func TestPatchViewStandaloneNilWorkbenchVirtualizes(t *testing.T) {
 		t.Fatal("standalone virtualized view built bottom row >500 lines away while at top")
 	}
 }
+
+func TestPatchViewToggleWrapOnNarrowFileRemeasuresVisibleAndScrolledRows(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	// Build a file whose unwrapped width fits inside the 420px viewport so
+	// toggling Wrap keeps the list width equal to the viewport width, while
+	// still wrapping lines in Split+Wrap mode.
+	var b strings.Builder
+	b.WriteString("diff --git a/narrow.go b/narrow.go\n--- a/narrow.go\n+++ b/narrow.go\n@@ -1,40 +1,40 @@\n")
+	for i := range 40 {
+		fmt.Fprintf(&b, "-old_token_%02d_alpha_beta_gamma\n+new_token_%02d_delta_epsilon\n", i, i)
+	}
+	patch := b.String()
+	root := t.TempDir()
+	w := &Workbench{
+		Root:        root,
+		Loaded:      true,
+		Repository:  true,
+		AgainstHEAD: true,
+		Changes:     []git.Change{{Path: "narrow.go", Worktree: 'M'}},
+	}
+	w.View.Split = true
+	defer w.ClosePane()
+
+	m := Model{WorkspaceRoot: root, Workbench: w, Text: &patch}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 420, 320)
+	tt.Frame()
+
+	// Toggle Wrap on via the toolbar button (calls bumpLayout).
+	if err := tt.Click(i18n.T(i18n.KeySurfacesDiffWrap)); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	r0, ok := tt.Find("old_token_00_alpha_beta_gamma")
+	if !ok {
+		t.Fatal("first wrapped row not found")
+	}
+	r1, ok := tt.Find("old_token_01_alpha_beta_gamma")
+	if !ok {
+		t.Fatal("second wrapped row not found")
+	}
+	if r0.H <= diffRowHeight {
+		t.Fatalf("visible wrapped row did not re-measure beyond diffRowHeight: r0=%+v", r0)
+	}
+	if r0.Y+r0.H > r1.Y+0.5 {
+		t.Fatalf("visible wrapped rows overlap after toggling Wrap: r0=%+v r1=%+v", r0, r1)
+	}
+
+	// Scroll to the end and verify scrolled rows also measure without overlap.
+	w.View.list.ScrollToEnd()
+	tt.Frame()
+	r38, ok := tt.Find("old_token_38_alpha_beta_gamma")
+	if !ok {
+		t.Fatal("scrolled row 38 not found")
+	}
+	r39, ok := tt.Find("old_token_39_alpha_beta_gamma")
+	if !ok {
+		t.Fatal("scrolled row 39 not found")
+	}
+	if r38.H <= diffRowHeight {
+		t.Fatalf("scrolled wrapped row did not re-measure beyond diffRowHeight: r38=%+v", r38)
+	}
+	if r38.Y+r38.H > r39.Y+0.5 {
+		t.Fatalf("scrolled wrapped rows overlap after toggling Wrap: r38=%+v r39=%+v", r38, r39)
+	}
+}

@@ -357,8 +357,16 @@ func (s *Store) projectComposerSubmissionsLocked(view *ViewState) bool {
 		} else {
 			inline = append(inline, p)
 			copy := p
-			view.Messages = append(view.Messages, Message{ID: "pending:" + p.RequestID, Kind: MessageKindSubmission, Role: "user", Body: p.Text, Submission: &copy})
+			msg := Message{ID: "pending:" + p.RequestID, Kind: MessageKindSubmission, Role: "user", Body: p.Text, Submission: &copy}
+			if len(view.DurableMessages) > 0 || len(view.StreamingTail) > 0 {
+				view.StreamingTail = append(view.StreamingTail, msg)
+			} else {
+				view.Messages = append(view.Messages, msg)
+			}
 		}
+	}
+	if len(inline) > 0 && len(view.StreamingTail) > 0 {
+		view.StreamingTail = view.StreamingTail[:len(view.StreamingTail):len(view.StreamingTail)]
 	}
 	anyHidden := false
 	for _, q := range view.PlanBoard.Queue {

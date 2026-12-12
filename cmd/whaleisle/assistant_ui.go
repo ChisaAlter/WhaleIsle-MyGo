@@ -199,7 +199,7 @@ func (s *mainState) renderWhaleConversationStatus(c *ui.Context, win *mygo.Windo
 					}
 				}
 			}
-			if isWhale && snap.HistoryError != nil && len(snap.Messages) == 0 {
+			if isWhale && snap.HistoryError != nil && snap.MessageCount() == 0 {
 				whaleHistoryBroken = true
 			} else if !isWhale && openErr != "" && !opening {
 				s.mu.Lock()

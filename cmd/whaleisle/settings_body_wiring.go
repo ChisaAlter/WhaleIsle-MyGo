@@ -77,6 +77,22 @@ func (s *mainState) wireSettingsBodies(m *settings.Model) {
 	}
 	if m.ConversationActive && m.Conversation != nil {
 		m.Conversation.Host = access
+		s.mu.Lock()
+		cotStore := s.cotTranslation
+		s.mu.Unlock()
+		if cotStore != nil {
+			cotSnap := cotStore.Published().Value
+			m.Conversation.CotTranslation = &settings.CotTranslationAccess{
+				Available:          cotSnap.Available,
+				Provider:           cotSnap.Preferences.Provider,
+				TargetLanguage:     cotSnap.Preferences.TargetLanguage,
+				AvailableProviders: cotSnap.AvailableProviders,
+				OnSaved: func(provider, targetLanguage string) {
+					cotStore.ApplyPreferences(provider, targetLanguage)
+					cotStore.RefreshLimits()
+				},
+			}
+		}
 	}
 	if m.FeaturesActive && m.Features != nil {
 		var cfg config.Config

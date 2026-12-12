@@ -91,9 +91,64 @@ func turnAnchors(messages []session.Message) []turnAnchor {
 	return out
 }
 
+func turnAnchorsView(snap session.ViewState) []turnAnchor {
+	n := snap.MessageCount()
+	bySeq := map[float64]*turnAnchor{}
+	for i := 0; i < n; i++ {
+		msg := snap.MessageAt(i)
+		if msg.TurnSeq <= 0 {
+			continue
+		}
+		anchor := bySeq[msg.TurnSeq]
+		if anchor == nil {
+			anchor = &turnAnchor{Seq: msg.TurnSeq, Loaded: true}
+			bySeq[msg.TurnSeq] = anchor
+		}
+		if anchor.Preview == "" && (msg.Role == "user" || msg.ContextWaking) {
+			anchor.Preview = messagePreviewText(msg.Body, 72)
+		}
+		if anchor.Response == "" && msg.Role == "assistant" && msg.Kind == session.MessageKindText {
+			anchor.Response = messagePreviewText(msg.Body, 120)
+		}
+	}
+	if len(bySeq) > 0 {
+		out := make([]turnAnchor, 0, len(bySeq))
+		for _, anchor := range bySeq {
+			out = append(out, *anchor)
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+		for i := range out {
+			out[i].Index = i + 1
+			if out[i].Preview == "" {
+				out[i].Preview = i18n.T(i18n.KeyChatTurnRailEmpty)
+			}
+		}
+		return out
+	}
+	var out []turnAnchor
+	for i := 0; i < n; i++ {
+		msg := snap.MessageAt(i)
+		if msg.Role != "user" {
+			continue
+		}
+		if msg.Kind != session.MessageKindText && msg.Kind != session.MessageKindSubmission {
+			continue
+		}
+		preview := messagePreviewText(msg.Body, 72)
+		if preview == "" && msg.Submission != nil {
+			preview = messagePreviewText(msg.Submission.Text, 72)
+		}
+		if preview == "" {
+			preview = i18n.T(i18n.KeyChatTurnRailEmpty)
+		}
+		out = append(out, turnAnchor{Seq: msg.Seq, Index: len(out) + 1, Preview: preview, Loaded: true})
+	}
+	return out
+}
+
 func turnAnchorsFromSnapshot(snap session.ViewState) []turnAnchor {
 	if len(snap.HistoryNavigation.Turns) == 0 {
-		return turnAnchors(snap.Messages)
+		return turnAnchorsView(snap)
 	}
 	out := make([]turnAnchor, 0, len(snap.HistoryNavigation.Turns))
 	for _, t := range snap.HistoryNavigation.Turns {
