@@ -310,7 +310,11 @@ func petRenderAssetsRow(c *ui.Context, colors theme.Colors, key string, p *pet.C
 		hint = fmt.Sprintf(providerCopy("正在下载校验：%.1f / %.1f MiB (%d%%)", "Downloading & verifying: %.1f / %.1f MiB (%d%%)"),
 			float64(snap.DownloadedBytes)/(1024*1024), float64(snap.TotalBytes)/(1024*1024), pct)
 	case pet.RenderAssetsError:
-		hint = fmt.Sprintf(providerCopy("下载失败（已清理未完成文件）：%s", "Download failed (partial files cleaned): %s"), snap.Error)
+		reason := snap.Fault.SentenceText()
+		if reason == "" {
+			reason = providerCopy("请重试。", "Please try again.")
+		}
+		hint = fmt.Sprintf(providerCopy("下载失败（已清理未完成文件）：%s", "Download failed (partial files cleaned): %s"), reason)
 	default:
 		hint = fmt.Sprintf(providerCopy("未安装高阶渲染包（约 %.1f MiB），当前使用内置轻量动画。", "Optional render pack not installed (~%.1f MiB); using bundled animation."),
 			float64(snap.TotalBytes)/(1024*1024))

@@ -181,5 +181,5 @@ func (e *Editor) failStatus(err error) {
 		e.Status, e.StatusDetail = refused.Sentence, ""
 		return
 	}
-	e.Status, e.StatusDetail = errcopy.Sentence(err), err.Error()
+	e.Status, e.StatusDetail = errcopy.Sentence(err), err.Error() // detail-ok: expandable details disclosure behind 详情
 }

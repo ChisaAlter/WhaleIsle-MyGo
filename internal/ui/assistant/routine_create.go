@@ -74,7 +74,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 			})
 		}
 		ui.Text(c, routineCreateTimingHint(frequency)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-		ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · revision %d", w.HostLabel, w.BotName, s.Scope.BotID, d.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+		ui.Text(c, fmt.Sprintf(whaleSectionCopy("Host：%s\nBot：%s (%s) · revision %d", "Host: %s\nBot: %s (%s) · revision %d"), w.HostLabel, w.BotName, s.Scope.BotID, d.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 		fields := []struct{ id, label, value string }{{"name", i18n.T(i18n.KeyMiscAssistantNewRoutineName), d.Name}}
 		switch frequency {
 		case "hourly":
@@ -173,7 +173,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 			cmd := s.Review.Command
 			ui.Column(c.Key("create-review")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewCreation2)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
-				ui.Text(c, fmt.Sprintf("Host: %s\nBot: %s (%s) · Session: %s\nName: %s · revision %d\nPrompt: %s\nSchedule: %s · %s\nEnabled: %t · Max runs: %s", w.HostLabel, w.BotName, cmd.BotID, cmd.SessionID, cmd.Edit.Name, cmd.Revision, cmd.Edit.Prompt, cmd.Edit.Schedule, cmd.Edit.Timezone, cmd.Edit.Enabled, routineLimit(cmd.Edit.MaxRuns))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+				ui.Text(c, fmt.Sprintf(whaleSectionCopy("Host：%s\nBot：%s (%s) · 会话：%s\n名称：%s · revision %d\n提示词：%s\n计划：%s · %s\n已启用：%t · 次数上限：%s", "Host: %s\nBot: %s (%s) · Session: %s\nName: %s · revision %d\nPrompt: %s\nSchedule: %s · %s\nEnabled: %t · Max runs: %s"), w.HostLabel, w.BotName, cmd.BotID, cmd.SessionID, cmd.Edit.Name, cmd.Revision, cmd.Edit.Prompt, cmd.Edit.Schedule, cmd.Edit.Timezone, cmd.Edit.Enabled, routineLimit(cmd.Edit.MaxRuns))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantFrequency)+routineCreateFrequencyLabel(frequency)+"\n"+routineCreateTimingHint(frequency)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 				ui.Text(c, routineCreateImpact(cmd.Edit.Enabled)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 				routineAdvancedReview(c, RoutineModel{State: dshbotstore.RoutineSnapshot{Routines: w.Routines, Busy: s.Busy}, OnAcknowledgeWatch: w.OnAcknowledgeWatch}, dshbotstore.RoutineReview{Command: pluginrpc.DshbotRoutineCommand{Action: "save", Edit: cmd.Edit, Advanced: cmd.Advanced}, Advanced: s.Review.Advanced, WorkspaceID: s.Review.WorkspaceID, WatchAcknowledged: s.Review.WatchAcknowledged}, fg, muted, accent)

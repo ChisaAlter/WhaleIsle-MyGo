@@ -94,7 +94,7 @@ func roomRuntimeView(c *ui.Context, m RoomRuntimeModel, blocked bool, fg, muted,
 			chrome.GlassSurface(memCard, field, chrome.MaterialPanel, 12)
 			memCard.Children(func() {
 				ui.Text(c, label+" · Bot "+member.BotID).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
-				ui.Text(c, fmt.Sprintf("Room session: %s\nMember session: %s\nHost status: %s", member.RoomSessionID, member.SessionID, status)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+				ui.Text(c, fmt.Sprintf(whaleSectionCopy("群聊会话：%s\n成员会话：%s\nHost 状态：%s", "Room session: %s\nMember session: %s\nHost status: %s"), member.RoomSessionID, member.SessionID, status)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				if pluginrpc.DshbotRoomRuntimeAttention(member) {
 					ui.Text(c, i18n.T(i18n.KeyMiscAssistantNeedsAttention)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 				}

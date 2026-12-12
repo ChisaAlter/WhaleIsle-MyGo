@@ -74,7 +74,7 @@ func executeOpenUINativeAction(ctx context.Context, b *openUIBlock, handle *prev
 		Error string `json:"error,omitempty"`
 	}{OK: err == nil}
 	if err != nil {
-		body.Error = err.Error()
+		body.Error = err.Error() // detail-ok: OpenUI JSON API response payload, not painted UI copy
 		if len(body.Error) > 4096 {
 			body.Error = body.Error[:4096]
 			for !utf8.ValidString(body.Error) {

@@ -2,6 +2,7 @@ package pet
 
 import (
 	"whaleisle/internal/config"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/storelocale"
 )
 
@@ -23,7 +24,7 @@ func (p *Companion) ResetAppearanceBehavior() bool {
 	next.Behavior = config.DefaultPetBehavior()
 	next.PersonalityConfigured = true
 	if err := p.Store.SaveDesktopPet(next); err != nil {
-		p.Error = err.Error()
+		p.Error = errcopy.Sentence(err)
 		return false
 	}
 	// Publish only after the conflict-checked atomic save succeeds. The renderer

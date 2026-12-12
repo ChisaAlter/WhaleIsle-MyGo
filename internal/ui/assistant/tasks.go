@@ -167,7 +167,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 			command := s.Review.Command
 			ui.Column(c.Key("bot-task-review")).Border(.5, accent).Radius(design.Sp(3)).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(1.75)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantConfirm)+taskActionLabel(command.Action)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
-				ui.Text(c, fmt.Sprintf("Bot: %s (%s)\nTask: %s · revision %d", s.BotName, command.BotID, firstTaskValue(command.TaskID, "—"), command.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+				ui.Text(c, fmt.Sprintf(whaleSectionCopy("Bot：%s (%s)\n任务：%s · revision %d", "Bot: %s (%s)\nTask: %s · revision %d"), s.BotName, command.BotID, firstTaskValue(command.TaskID, "—"), command.Revision)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				caveat := i18n.T(i18n.KeyW4AssistantOnlyTheTaskStateChangesCompletedToolF)
 				if command.Action == "retry" {
 					caveat = i18n.T(i18n.KeyW4AssistantCreatesANewTaskAttemptAndWakesTheRec)

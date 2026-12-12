@@ -400,7 +400,7 @@ func init() {
 	Register(KeyChatTurnTruncated, "输出已截断", "Output limit reached")
 	Register(KeyChatUnknownContent, "未知内容", "Unknown content")
 	Register(KeyChatTurnMaxTokens, "已达到输出 token 上限", "Output token limit reached")
-	Register(KeyChatTurnSignedOut, "已停止，因为你已退出 DeepSeek。 [ACCOUNT_SIGNED_OUT]", "Stopped because you signed out of DeepSeek. [ACCOUNT_SIGNED_OUT]")
+	Register(KeyChatTurnSignedOut, "已停止，因为你已退出 DeepSeek。 [ACCOUNT_SIGNED_OUT]", "Stopped because you signed out of DeepSeek. [ACCOUNT_SIGNED_OUT]") // raw-ok: deliberate sign-out diagnostic code in turn status
 
 	// Usage.
 	Register(KeyChatUsageTitle, "本轮用量", "Turn usage")

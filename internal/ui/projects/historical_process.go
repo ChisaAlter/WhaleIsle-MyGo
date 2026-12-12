@@ -38,7 +38,7 @@ func historicalProcessView(c *ui.Context, m Model) {
 	}
 	if b := h.Binding; b != nil {
 		d := b.Delegation
-		ui.Text(c, fmt.Sprintf("delegation: %s\nmessage: %s\nrun: %s\nrequest: %s · revision %d\nscope: %s · phase: %s\n%s\nLead: %s\nmember: %s", d.Ref, d.MessageID, d.RunID, d.RequestID, d.RequestRevision, d.Scope, d.Phase, time.UnixMilli(int64(d.CreatedAt)).Format(time.RFC3339), b.CoordinatorSessionID, b.WorkerSessionID)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
+		ui.Text(c, fmt.Sprintf(tr("派工：%s\n消息：%s\n运行：%s\n请求：%s · revision %d\n范围：%s · 阶段：%s\n%s\n负责人：%s\n成员：%s", "delegation: %s\nmessage: %s\nrun: %s\nrequest: %s · revision %d\nscope: %s · phase: %s\n%s\nLead: %s\nmember: %s"), d.Ref, d.MessageID, d.RunID, d.RequestID, d.RequestRevision, d.Scope, d.Phase, time.UnixMilli(int64(d.CreatedAt)).Format(time.RFC3339), b.CoordinatorSessionID, b.WorkerSessionID)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
 		_, err := b.Address()
 		if err != nil {
 			ui.Text(c, errcopy.Sentence(err)).FontSize(fonttheme.InterfaceSize(12)).Selectable()
