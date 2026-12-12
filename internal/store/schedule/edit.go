@@ -32,6 +32,8 @@ func RuleSnapshot(raw json.RawMessage) (json.RawMessage, error) {
 		keys = append(keys, "time", "timeZone", "weekdays")
 	case "cron":
 		keys = append(keys, "expression", "timeZone")
+	case "rrule":
+		keys = append(keys, "rrule")
 	default:
 		return nil, fmt.Errorf("unsupported schedule kind %q", kind)
 	}
@@ -93,19 +95,34 @@ func resultError(raw json.RawMessage) error {
 
 // Update commits against the record captured when editing began, never a newer list.
 func (s *Store) Update(ctx context.Context, row Entry, title, prompt *string, change json.RawMessage) error {
+	return s.UpdateRuleAndDestination(ctx, row, title, prompt, change, nil)
+}
+
+// UpdateRuleAndDestination keeps native target edits in the existing atomic
+// edit rather than scheduling a second mutation after Save.
+func (s *Store) UpdateRuleAndDestination(ctx context.Context, row Entry, title, prompt *string, change json.RawMessage, target *ScheduleDestination) error {
 	expected, err := RuleSnapshot(row.Raw)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(row.SessionID) == "" || row.ID == "" {
+	s.mu.Lock()
+	if row.ID == "" || strings.TrimSpace(row.SessionID) == "" && !(s.verifiedCleanup && s.catalogEntryLocked(row, true)) {
+		s.mu.Unlock()
 		return fmt.Errorf("missing owning Session or task")
 	}
-	s.mu.Lock()
 	client := s.client
 	conn := s.connL
 	if s.busy || client == nil || (row.Origin != "" && row.Origin != client.Endpoint.Origin) {
 		s.mu.Unlock()
 		return fmt.Errorf("not connected or another schedule write is pending")
+	}
+	if target != nil {
+		allowedPreset := target.Create == nil || target.Create.AgentPreset == "" ||
+			target.Create.CWD == row.Target.Create.CWD && target.Create.AgentPreset == row.Target.Create.AgentPreset
+		if !target.valid() || !allowedPreset || !s.operationsAvailableLocked() || !s.catalogEntryLocked(row, true) {
+			s.mu.Unlock()
+			return fmt.Errorf("schedule destination changed or is unavailable")
+		}
 	}
 	s.busy = true
 	s.lastAction = ""
@@ -113,6 +130,9 @@ func (s *Store) Update(ctx context.Context, row Entry, title, prompt *string, ch
 	s.mu.Unlock()
 	s.fire()
 	patch := map[string]any{}
+	if target != nil {
+		patch["target"] = target
+	}
 	if title != nil {
 		patch["title"] = *title
 	}
@@ -122,21 +142,23 @@ func (s *Store) Update(ctx context.Context, row Entry, title, prompt *string, ch
 	if trimmed := bytes.TrimSpace(change); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		patch["timing"] = change
 	}
+	rpc, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(conn.Context(), cancel)
+	defer func() { stop(); cancel() }()
+	rrule := expectedRRule(change)
 	var out api.ScheduleEditResult
-	err = client.Call(ctx, "schedule/edit", map[string]any{"request": scheduleEditRequest(row, "update", map[string]any{"patch": patch})}, &out)
-	if err == nil {
-		err = resultError(out)
-	}
+	err = client.Call(rpc, "schedule/edit", map[string]any{"request": scheduleEditRequest(row, "update", map[string]any{"patch": patch})}, &out)
 	var committed json.RawMessage
 	if err == nil {
-		var result struct {
-			Record json.RawMessage `json:"record"`
+		var fresh Entry
+		fresh, err = committedEntry(out, row.ID)
+		if err == nil && target != nil && !target.matches(fresh.Target) {
+			err = fmt.Errorf("schedule edit returned no matching destination")
 		}
-		_ = json.Unmarshal(out, &result)
-		committed = bytes.TrimSpace(result.Record)
-		if len(committed) == 0 || bytes.Equal(committed, []byte("null")) || committed[0] != '{' {
-			err = fmt.Errorf("schedule update returned no committed record")
+		if err == nil && rrule != "" && expectedRRule(fresh.Raw) != rrule {
+			err = fmt.Errorf("schedule edit returned no matching recurrence")
 		}
+		committed = fresh.Raw
 	}
 	// The JSON merge runs against the published rows before taking the lock;
 	// the result is adopted only if no catalog replaced those rows meanwhile.
@@ -165,7 +187,7 @@ func (s *Store) Update(ctx context.Context, row Entry, title, prompt *string, ch
 	s.mu.Unlock()
 	s.fire()
 	var failure *ResultError
-	refresh := err == nil || (errors.As(err, &failure) &&
+	refresh := err == nil || target != nil || rrule != "" || (errors.As(err, &failure) &&
 		(failure.Code == "schedule_conflict" || failure.Code == "schedule_ended" || failure.Code == "schedule_not_found"))
 	if refresh && current {
 		s.Refresh(ctx, sid)
@@ -268,7 +290,7 @@ func mergeCommittedRows(rows []Entry, row Entry, expected, committed json.RawMes
 			continue
 		}
 		currentRule, snapshotErr := RuleSnapshot(rows[i].Raw)
-		if snapshotErr != nil || !bytes.Equal(currentRule, expected) {
+		if snapshotErr != nil || !bytes.Equal(currentRule, expected) || rows[i].UpdatedAt != row.UpdatedAt {
 			// A catalog already observed a later rule while this save was
 			// in flight. Its newer CAS baseline must remain authoritative.
 			continue
@@ -280,14 +302,17 @@ func mergeCommittedRows(rows []Entry, row Entry, expected, committed json.RawMes
 			continue
 		}
 		_ = json.Unmarshal(rows[i].Raw, &metadata)
-		for _, key := range []string{"sessionId", "status", "lastDelivery"} {
+		for _, key := range []string{"sessionId", "target", "status", "lastDelivery", "executionActive", "deliveryFloorEndsAt"} {
 			if len(record[key]) == 0 && len(metadata[key]) != 0 {
 				record[key] = metadata[key]
 			}
 		}
 		raw, _ := json.Marshal(record)
 		fresh := parseScheduleList([]json.RawMessage{raw})[0]
-		fresh.Origin, fresh.SessionID, fresh.Status = rows[i].Origin, rows[i].SessionID, rows[i].Status
+		fresh.Origin = rows[i].Origin
+		if !fresh.Target.known() {
+			fresh.SessionID = rows[i].SessionID
+		}
 		if &out[0] == &rows[0] {
 			out = slices.Clone(rows)
 		}

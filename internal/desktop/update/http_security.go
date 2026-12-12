@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -101,7 +102,7 @@ func validateRedirectTarget(initial, prev, next *url.URL) error {
 	return fmt.Errorf("refusing cross-host update redirect from %q to %q", firstHost, nextHost)
 }
 
-func hardenDownloadClient(base *http.Client, defaultTimeout time.Duration) *http.Client {
+func hardenDownloadClient(ctx context.Context, base *http.Client, defaultTimeout time.Duration) *http.Client {
 	var client http.Client
 	if base != nil {
 		client = *base
@@ -110,7 +111,7 @@ func hardenDownloadClient(base *http.Client, defaultTimeout time.Duration) *http
 		client.Timeout = defaultTimeout
 	}
 	if client.Transport == nil {
-		client.Transport = updateTransport()
+		client.Transport = updateTransport(ctx)
 	}
 	prevCheck := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {

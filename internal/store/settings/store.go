@@ -59,6 +59,7 @@ type Namespace struct {
 type ViewState struct {
 	ClientReady            bool
 	HasDocument            bool
+	DocumentOpen           DocumentOpenState
 	Described              bool // This client has a fully accepted settings description.
 	Loading                bool
 	Saving                 bool
@@ -85,12 +86,13 @@ type Store struct {
 	notify                 func()
 	visualReplyEnableCheck func(context.Context, string) error
 
-	loading     bool
-	saving      bool
-	hasDocument bool
-	writable    bool
-	err         error
-	lastAction  string
+	loading      bool
+	saving       bool
+	hasDocument  bool
+	documentOpen DocumentOpenState
+	writable     bool
+	err          error
+	lastAction   string
 
 	namespaces                []Namespace
 	selectedNS                string
@@ -174,6 +176,7 @@ func (s *Store) Attach(client *dsh.Client, notify func()) {
 	s.uploadNotice = ""
 	s.generation++
 	s.hasDocument = false
+	s.resetSettingsDocumentLocked()
 	s.permissionDefaults = PermissionDefaults{}
 	s.modelRoutes = nil
 	s.modelCatalog = api.ModelCatalog{}
@@ -247,6 +250,7 @@ func (s *Store) Detach() {
 	s.viewStale = true
 	s.generation++
 	s.hasDocument = false
+	s.resetSettingsDocumentLocked()
 	s.permissionDefaults = PermissionDefaults{}
 	s.modelRoutes = nil
 	s.modelCatalog = api.ModelCatalog{}
@@ -350,6 +354,7 @@ func (s *Store) viewMatchesLocked(st *ViewState) bool {
 	described := clientReady && s.describedClient == s.client
 	if st.ClientReady != clientReady ||
 		st.HasDocument != s.hasDocument ||
+		st.DocumentOpen != s.documentOpen ||
 		st.Described != described ||
 		st.Loading != s.loading ||
 		st.Saving != (s.saving || s.themeWriteInFlightLocked(s.selectedNS)) ||
@@ -420,6 +425,7 @@ func (s *Store) buildViewLocked() ViewState {
 		PermissionDefaults:     s.permissionDefaults.clone(),
 		ClientReady:            clientReady,
 		HasDocument:            s.hasDocument,
+		DocumentOpen:           s.documentOpen,
 		Described:              clientReady && s.describedClient == s.client,
 		Loading:                s.loading,
 		Saving:                 s.saving || s.themeWriteInFlightLocked(s.selectedNS),
@@ -496,10 +502,14 @@ func (s *Store) RefreshDescribeBackground(ctx context.Context) {
 }
 
 func (s *Store) refreshDescribe(ctx context.Context, background bool) {
+	s.refreshDescribeOwned(ctx, background, nil, 0)
+}
+
+func (s *Store) refreshDescribeOwned(ctx context.Context, background bool, owner *dsh.Client, ownerGeneration uint64) {
 	s.mu.Lock()
 	client := s.client
 	generation := s.generation
-	if client == nil {
+	if client == nil || (owner != nil && (client != owner || generation != ownerGeneration)) {
 		s.unlockPublish()
 		return
 	}
