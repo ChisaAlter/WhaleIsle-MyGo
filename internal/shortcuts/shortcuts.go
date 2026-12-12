@@ -37,7 +37,7 @@ var commands = []Command{
 	{"workspace.files", "打开工作区文件", "Open workspace files", "Mod+P"},
 	{"browser.open", "打开浏览器面板", "Open browser pane", "Mod+T"},
 	{"terminal.host", "打开 Host 终端面板", "Open Host terminal pane", "Mod+Alt+T"},
-	{"terminal.new", "新建 Host 终端", "New Host terminal", ""},
+	{"terminal.new", "新建 Host 终端", "New Host terminal", "Mod+Shift+`"},
 	{"terminal.find", "查找终端输出", "Find in terminal", "Mod+Shift+F"},
 	{"sessions.refresh", "刷新对话列表", "Refresh conversations", "Mod+Alt+R"},
 	{"market.open", "打开市场", "Open marketplace", "Mod+Shift+M"},
@@ -88,6 +88,8 @@ func commandsForPlatform(platform string) []Command {
 			switch out[i].ID {
 			case "terminal.toggle":
 				out[i].Default = ""
+			case "terminal.new":
+				out[i].Default = "Control+Shift+`"
 			case "terminal.find":
 				out[i].Default = "Mod+F"
 			}
