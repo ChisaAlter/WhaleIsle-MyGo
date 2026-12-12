@@ -17,25 +17,28 @@ import (
 
 // Model wires the schedule panel.
 type Model struct {
-	DetailID         string
-	DetailSessionID  string
-	ViewerSessionID  string
-	Store            *schedstore.Store
-	SessionID        string
-	SessionLinks     map[string]string
-	SessionLinkState func(string) string
-	OnNewTask        func()
-	OnOpenSession    func(row schedstore.Entry)
-	ThemeID          string
-	SystemDark       bool
-	OnClose          func()
-	OnInvalidate     func()
-	OnRefresh        func()
-	OnDelete         func(id string)
-	OnHistory        func(id string)
-	OnSaveTitle      func(id, title string)
-	OnSavePrompt     func(id, prompt string)
-	OnCopyHistory    func(text string)
+	DetailID                 string
+	DetailSessionID          string
+	ViewerSessionID          string
+	Store                    *schedstore.Store
+	SessionID                string
+	SessionLinks             map[string]string
+	SessionLinkState         func(string) string
+	DeliveryLocations        []DeliveryLocation
+	ValidateDeliveryLocation func(id, path string) bool
+	// OnNewTask opens a regular conversation with a local, unsent prompt.
+	OnNewTask     func(prompt string)
+	OnOpenSession func(row schedstore.Entry)
+	ThemeID       string
+	SystemDark    bool
+	OnClose       func()
+	OnInvalidate  func()
+	OnRefresh     func()
+	OnDelete      func(id string)
+	OnHistory     func(id string)
+	OnSaveTitle   func(id, title string)
+	OnSavePrompt  func(id, prompt string)
+	OnCopyHistory func(text string)
 	// HistoryText is the last schedule/history JSON preview for the selected id.
 	HistoryText string
 	// EditID / EditTitle / EditPrompt drafts for schedule/update fields.

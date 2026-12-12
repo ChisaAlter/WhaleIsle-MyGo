@@ -416,7 +416,7 @@ const MapComponent = defineComponent({
 
     return <div style={{ display: "grid", gap: 7, minWidth: 0 }}>
       {invalidMarkers > 0 && <div role="status">{invalidMarkers} map {invalidMarkers === 1 ? "marker has" : "markers have"} invalid coordinates or a latitude outside the supported Web Mercator range (±85.0511°).</div>}
-      <div ref={container} role="region" aria-label="Interactive street map. Drag or use arrow keys to move. Pinch or hold Control or Command while scrolling to zoom. Use plus and minus to zoom. Home fits all markers."
+      <div ref={container} className="oui-map-viewport" role="region" aria-label="Interactive street map. Drag or use arrow keys to move. Pinch or hold Control or Command while scrolling to zoom. Use plus and minus to zoom. Home fits all markers."
         tabIndex={0}
         style={{ position: "relative", width: "100%", height, minHeight: 120, overflow: "hidden", borderRadius: 9, border: "1px solid #9ca3af", background: appearance === "dark" ? "#20242a" : "#f1f3f5", color: appearance === "dark" ? "#f3f4f6" : "#1f2937", touchAction: "none", cursor: dragging ? "grabbing" : "grab", userSelect: "none" }}
         onPointerDown={event => {

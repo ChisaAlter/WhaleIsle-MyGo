@@ -9,12 +9,12 @@ import (
 )
 
 type patchFile struct {
-	Path, Source string
-	Rows         []patchRow
-	metricsReady bool
-	splitColW    float32
-	uniMinW      float32
-	uniLines     []diffLine
+	Path, OldPath, Source string
+	Rows                  []patchRow
+	metricsReady          bool
+	splitColW             float32
+	uniMinW               float32
+	uniLines              []diffLine
 }
 type patchRow struct {
 	Old, New, Meta       string
@@ -41,6 +41,7 @@ type patchViewState struct {
 	uiParseCalls   int
 	uiMeasureCalls int
 	uiBuildCalls   int
+	draftReference patchDraftReference
 }
 
 func (s *patchViewState) ensureList() *ui.ListState {
@@ -104,6 +105,7 @@ func (s *patchViewState) applyPrepared(pre *preparedPatchDoc) {
 		s.Folded = map[string]map[int]bool{}
 	}
 	if s.source != pre.source {
+		s.draftReference.clear()
 		s.source = pre.source
 		s.files = pre.files
 		keep := map[string]bool{}
@@ -143,6 +145,7 @@ func (s *patchViewState) update(source string) []patchFile {
 			s.applyPrepared(pre)
 			return s.files
 		}
+		s.draftReference.clear()
 		if pre := lookupPrebuiltPatchFiles(source); pre != nil {
 			s.source = source
 			s.files = pre.files
@@ -286,6 +289,7 @@ func parsePatchFiles(source string) []patchFile {
 			case strings.HasPrefix(line, "--- "):
 				if p := patchPath(line[4:]); p != "" {
 					file.Path = p
+					file.OldPath = p
 				}
 			case strings.HasPrefix(line, "+++ "):
 				if p := patchPath(line[4:]); p != "" {

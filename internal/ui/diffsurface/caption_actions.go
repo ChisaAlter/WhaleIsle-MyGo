@@ -92,6 +92,11 @@ func CaptionBranches(c *ui.Context, m Model, anchor ui.Element, open *bool) {
 	if w == nil || open == nil {
 		return
 	}
+	if m.Unavailable != "" || strings.TrimSpace(m.WorkspaceRoot) == "" || !captionAdmitted(m) {
+		*open = false
+		return
+	}
+	w.localAdmission = m.CaptionAdmission
 	state := ui.Local(anchor, "caption-branch-owner", func() captionBranchState { return captionBranchState{root: m.WorkspaceRoot} })
 	if state.root != m.WorkspaceRoot {
 		if state.open {

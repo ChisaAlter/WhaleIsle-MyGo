@@ -20,6 +20,7 @@ type ProviderDiscoveryAccess struct {
 	OnPick                                 func(uint64, string, bool)
 	OnReview                               func(uint64, bool)
 	OnProbeEditor                          func(providerdiscovery.EditorProbe, func([]providerdiscovery.Candidate, error)) func()
+	OnTestConnection                       func(providerdiscovery.EditorProbe, func(providerdiscovery.ConnectionResult)) func()
 }
 
 func providerDiscoveryPane(c *ui.Context, a *ProviderDiscoveryAccess, fg, muted ui.Color) {

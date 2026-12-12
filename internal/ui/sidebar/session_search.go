@@ -19,6 +19,8 @@ import (
 type sessionSearchState struct {
 	Expanded     bool
 	Focus        bool
+	FocusButton  bool
+	ResultQuery  string
 	Reveal       string
 	RevealSerial uint64
 }
@@ -35,6 +37,14 @@ func revealSessionSearchRow(row ui.Element, m Model, id string) {
 		*shown = m.searchState.RevealSerial
 		m.searchState.Reveal = ""
 	}
+}
+
+// Explicit cancellation returns to the search control. An outside click keeps
+// its own destination, and reopening a result still uses the ordinary tree.
+func closeSessionSearch(query *string, state *sessionSearchState) {
+	*query = ""
+	state.Expanded, state.Focus, state.FocusButton = false, false, true
+	state.ResultQuery = ""
 }
 
 type sessionSearchRow struct {
@@ -54,7 +64,7 @@ func deriveSessionSearchResults(snap session.ViewState, query string, filters ..
 	if len(filters) > 0 {
 		filter = filters[0]
 	}
-	q := strings.ToLower(query)
+	terms := sessionSearchTerms(query)
 	workspaces := map[string]string{}
 	for _, ws := range snap.Workspaces {
 		for _, id := range ws.SessionIDs {
@@ -68,7 +78,11 @@ func deriveSessionSearchResults(snap session.ViewState, query string, filters ..
 		archived[id] = true
 	}
 	byID := map[string]session.Item{}
-	var local []session.Item
+	type rankedMatch struct {
+		item  session.Item
+		score int
+	}
+	var local []rankedMatch
 	for _, it := range snap.Items {
 		if it.Presentation != nil && it.Presentation.Owner != "" && it.Presentation.Owner != "whaleisle" {
 			continue
@@ -84,15 +98,19 @@ func deriveSessionSearchResults(snap session.ViewState, query string, filters ..
 			continue
 		}
 		byID[it.SessionID] = it
-		if strings.Contains(strings.ToLower(strings.TrimSpace(it.Title)), q) || strings.Contains(strings.ToLower(workspaces[it.SessionID]), q) {
-			local = append(local, it)
+		if score := localSessionSearchScore(terms, it.SessionID, it.Title, workspaces[it.SessionID]); score > 0 {
+			local = append(local, rankedMatch{item: it, score: score})
 		}
 	}
 	sort.SliceStable(local, func(i, j int) bool {
-		if local[i].UpdatedAt != local[j].UpdatedAt {
-			return local[i].UpdatedAt > local[j].UpdatedAt
+		a, b := local[i], local[j]
+		if a.score != b.score {
+			return a.score > b.score
 		}
-		return local[i].SessionID < local[j].SessionID
+		if a.item.UpdatedAt != b.item.UpdatedAt {
+			return a.item.UpdatedAt > b.item.UpdatedAt
+		}
+		return a.item.SessionID < b.item.SessionID
 	})
 	ready := !snap.SearchLoading && !snap.SearchUseLocal && snap.SearchErr == nil && snap.SearchRPCQuery == query
 	snippets := map[string]string{}
@@ -112,8 +130,8 @@ func deriveSessionSearchResults(snap session.ViewState, query string, filters ..
 		seen[it.SessionID] = true
 		rows = append(rows, sessionSearchRow{Archived: archived[it.SessionID], Item: it, Workspace: workspaces[it.SessionID], Snippet: snippets[it.SessionID]})
 	}
-	for _, it := range local {
-		include(it)
+	for _, match := range local {
+		include(match.item)
 	}
 	if ready {
 		for _, hit := range snap.SearchResults {
@@ -132,19 +150,54 @@ func deriveSessionSearchResults(snap session.ViewState, query string, filters ..
 // A nonempty query owns a flat results surface; ordinary tree/archive controls
 // resume after clearing or opening a result. Existing selection handles drafts.
 func sessionSearchResultsView(c *ui.Context, m Model, fg, muted ui.Color) bool {
-	if m.SearchQuery == nil || session.NormalizeSessionSearchQuery(*m.SearchQuery) == "" {
+	if m.SearchQuery == nil {
+		return false
+	}
+	norm := session.NormalizeSessionSearchQuery(*m.SearchQuery)
+	if norm == "" {
 		return false
 	}
 	if m.searchState != nil {
 		m.searchState.Reveal = ""
 	}
 	workspaceRowsStatus(c, m, fg)
-	rows, more := deriveSessionSearchResults(m.Snapshot, *m.SearchQuery, searchArchiveFilter(m))
-	if m.Snapshot.SearchErr != nil {
-		ui.Text(c, workspaceText("正文搜索失败，仍显示标题和工作区匹配：", "Content search failed; title and workspace matches remain: ")+m.Snapshot.SearchErr.SentenceText()).FontSize(fs(12)).TextColor(muted)
+	snap := m.Snapshot
+	rows, more := deriveSessionSearchResults(snap, norm, searchArchiveFilter(m))
+	status := func(text string) {
+		ui.Text(c, text).FillWidth().MinWidth(0).FontSize(fs(12)).TextColor(muted).Padding(0, design.Sp(2))
 	}
-	if len(rows) == 0 && !m.Snapshot.SearchLoading {
-		ui.Text(c, i18n.T(i18n.KeyWSSearchNoMatches)).FontSize(fs(12)).TextColor(muted)
+	if len(rows) == 0 && (!snap.WorkspaceReady || snap.ListLoading || snap.ListErr != nil) {
+		workspaceListFeedbackWithRows(c, m, true, fg, muted)
+	} else {
+		switch {
+		case snap.SearchLoading || snap.ClientReady && snap.SearchRPCQuery != norm && !snap.SearchUseLocal && snap.SearchErr == nil:
+			status(workspaceText("正在搜索会话正文…", "Searching conversation content…"))
+		case snap.SearchErr != nil || snap.SearchUseLocal:
+			if snap.SearchErr != nil {
+				status(workspaceText("暂时无法搜索会话正文。", "Conversation content search is unavailable."))
+			}
+			if len(rows) == 0 {
+				status(workspaceText("没有匹配的标题、工作区或会话 ID。", "No matching titles, workspaces, or session IDs."))
+			} else {
+				status(workspaceText("仅显示标题、工作区和会话 ID 匹配。", "Showing title, workspace, and session ID matches only."))
+			}
+		case len(rows) == 0:
+			status(i18n.T(i18n.KeyWSSearchNoMatches))
+		}
+	}
+	focusIndex := -1
+	if m.searchState != nil && m.searchState.ResultQuery != "" {
+		if m.searchState.ResultQuery == norm && !m.Batch.Enabled && m.OnSelect != nil {
+			for i, row := range rows {
+				if !row.Archived {
+					focusIndex = i
+					break
+				}
+			}
+		}
+		if focusIndex < 0 {
+			m.searchState.ResultQuery = ""
+		}
 	}
 	if len(rows) > 0 {
 		searchHost := ui.Column(c.Key("sidebar-search-list-host")).FillWidth().MinWidth(0).Gap(design.Sp(0.5))
@@ -154,6 +207,10 @@ func sessionSearchResultsView(c *ui.Context, m Model, fg, muted ui.Color) bool {
 			searchHost.Shrink(0)
 		}
 		searchHost.Children(func() {
+			if m.searchState != nil && searchHost.FocusWithin() && searchHost.Shortcut(0, ui.KeyEscape) {
+				closeSessionSearch(m.SearchQuery, m.searchState)
+				return
+			}
 			state := ui.Local(searchHost, "search-list-state", func() struct {
 				list  ui.ListState
 				query string
@@ -163,10 +220,12 @@ func sessionSearchResultsView(c *ui.Context, m Model, fg, muted ui.Color) bool {
 					query string
 				}{}
 			})
-			norm := session.NormalizeSessionSearchQuery(*m.SearchQuery)
 			if state.query != norm {
 				state.query = norm
 				state.list.ScrollTo(0, ui.Start)
+			}
+			if focusIndex >= 0 {
+				state.list.ScrollTo(focusIndex, ui.Start)
 			}
 			capH := sidebarListMaxHeight(m, c, 1.0)
 			list := ui.List(c.Key("sidebar-search-results-list"), &state.list, len(rows)).
@@ -191,7 +250,11 @@ func sessionSearchResultsView(c *ui.Context, m Model, fg, muted ui.Color) bool {
 				if sidebarVirtualRowHook != nil {
 					sidebarVirtualRowHook("search", lr.Index, row.Item.SessionID)
 				}
-				renderSearchResultRow(rc, m, row, fg, muted)
+				button := renderSearchResultRow(rc, m, row, fg, muted)
+				if lr.Index == focusIndex {
+					button.Focus()
+					m.searchState.ResultQuery = ""
+				}
 			})
 		})
 	}
@@ -207,7 +270,7 @@ func sessionSearchResultsView(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	return true
 }
 
-func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, muted ui.Color) {
+func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, muted ui.Color) ui.Element {
 	t := tok(c)
 	batch := m.Batch.Enabled
 	locked := batch && (m.Batch.Busy || m.Batch.Confirming || m.OnBatchEdit == nil)
@@ -332,6 +395,7 @@ func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, mut
 		}
 		m.OnSelect(row.Item.SessionID)
 	}
+	return button
 }
 
 // Opening a hit returns to the normal tree. Reveal only its existing group

@@ -13,6 +13,7 @@ import (
 type Workbench struct {
 	captionReview *captionReviewState
 	loader        *workbenchLoader
+	hunkReview    *hunkReviewState
 	Progress      *git.Progress
 	LastStack     *git.StackResult
 	Remote        *remoteWorkflowState
@@ -28,6 +29,7 @@ type Workbench struct {
 	CompareBranches                           []git.Branch
 	comparison                                *comparisonRequest
 	invalidate                                func()
+	localAdmission                            func() bool
 	Changes                                   []git.Change
 	Staged                                    bool
 	AgainstHEAD                               bool

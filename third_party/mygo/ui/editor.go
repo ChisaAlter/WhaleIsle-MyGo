@@ -50,6 +50,8 @@ type editor struct {
 	nativeBufferBefore TextSnapshot
 	queue              []editEvent
 	multiline          bool
+	codeIndent         int
+	tabMovesFocus      bool
 	readOnly           bool   // selectable text: selected and copied, not edited
 	source             string // the text of selectable text
 	password           bool
@@ -166,6 +168,9 @@ func (ed *editor) process(c *context, e *node) {
 		}
 		switch ev.kind {
 		case editKey:
+			if ev.key == KeyTab && ed.codeIndent != 0 && (ed.compositionActive || ed.compose != "") {
+				break // Leave marked text to the input method.
+			}
 			wasComposing := ed.compose != ""
 			ed.commitCompose()
 			if wasComposing && ev.key == KeyEnter {
