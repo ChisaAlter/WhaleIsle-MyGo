@@ -383,16 +383,7 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 			}
 		}
 	})
-	pg.OnRenderProcessGone(func(reason string) {
-		if gateway != nil {
-			gateway.DisconnectClientModules()
-		}
-		h.setError("Page process exited: " + reason)
-		h.reportFailure("process", "Page process exited: "+reason)
-		if localPreview || opts.TransientProfile {
-			_ = h.Close()
-		}
-	})
+	pg.OnRenderProcessGone(h.handleRenderProcessGone)
 	pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
 		h.mu.Lock()
 		h.title = e.Title
@@ -440,17 +431,8 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	})
 	h.offParentShow = opts.Parent.OnShow(h.syncVisibility)
 	h.offParentHide = opts.Parent.OnHide(h.syncVisibility)
-	child.OnClose(func(e *mygo.CloseEvent) {
-		e.PreventDefault()
-		if gateway != nil || localPreview || opts.TransientProfile {
-			_ = h.Close()
-		} else {
-			h.SetVisible(false)
-		}
-	})
-	if localPreview || gateway != nil || opts.TransientProfile {
-		child.OnClosed(func() { _ = h.Close() })
-	}
+	child.OnClose(h.handleChildClose)
+	child.OnClosed(h.handleChildClosed)
 	h.SyncBounds()
 	if initialURL == "" {
 		if initialHTML != "" {
@@ -630,6 +612,30 @@ func (h *Host) SyncBounds() {
 	}
 }
 
+var destroyHostWindow = func(win *mygo.Window) {
+	win.Destroy()
+}
+
+func (h *Host) handleRenderProcessGone(reason string) {
+	if h.gateway != nil {
+		h.gateway.DisconnectClientModules()
+	}
+	h.setError("Page process exited: " + reason)
+	h.reportFailure("process", "Page process exited: "+reason)
+	_ = h.Close()
+}
+
+func (h *Host) handleChildClose(e *mygo.CloseEvent) {
+	if e != nil {
+		e.PreventDefault()
+	}
+	_ = h.Close()
+}
+
+func (h *Host) handleChildClosed() {
+	_ = h.Close()
+}
+
 // Close destroys the child window and unregisters resize sync.
 func (h *Host) Close() error {
 	if h == nil {
@@ -677,7 +683,7 @@ func (h *Host) Close() error {
 		off()
 	}
 	if win != nil && !win.IsDestroyed() {
-		win.Destroy()
+		destroyHostWindow(win)
 	}
 	return nil
 }

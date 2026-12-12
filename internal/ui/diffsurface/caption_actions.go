@@ -156,12 +156,12 @@ func CaptionBranches(c *ui.Context, m Model, anchor ui.Element, open *bool) {
 					if b.Unsupported {
 						hint = branchUnsupportedReason()
 					}
-					ui.Row(c).FillWidth().Tooltip(hint).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Tooltip(hint).Children(func() {
 						row := chrome.MenuRowColors(c, c.Theme().SurfaceHover, c.Theme().SurfacePressed).
-							Label(b.Name).Justify(ui.Start).Role(ui.RoleMenuItem).Checked(b.Current).
+							MinWidth(0).Label(b.Name).Justify(ui.Start).Role(ui.RoleMenuItem).Checked(b.Current).
 							Disabled(w.Operation != nil || b.Current || b.Unsupported).Tooltip(hint)
 						row.Children(func() {
-							ui.Text(c, b.Name).Grow(1).SingleLine().FontSize(13).TextColor(c.Theme().Text)
+							ui.Text(c, b.Name).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).TextColor(c.Theme().Text)
 						})
 						if row.Clicked() {
 							*open = false
@@ -249,7 +249,7 @@ func CaptionActivity(c *ui.Context, m Model) {
 			)
 			progressDone := false
 			panel.Children(func() {
-				progressDone = drawGitProgress(c, w.Progress, c.Theme().Text, c.Theme().TextMuted, func() { w.Progress = nil })
+				progressDone = drawGitProgress(c, w.Progress, c.Theme().Text, c.Theme().TextMuted, func() { w.Progress = nil }, false)
 			})
 			if progressDone && (panel.OverlayShortcut(0, ui.KeyEscape) || c.Shortcut(0, ui.KeyEscape)) {
 				w.Progress = nil

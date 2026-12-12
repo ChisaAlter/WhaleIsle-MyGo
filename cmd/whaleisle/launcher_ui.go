@@ -159,6 +159,10 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 	launcherImportScanBusy := s.launcherImportScan.busy
 
 	importCategories := s.launcherImportCategories
+	importCategory := s.launcherImportCategory
+	if importCategory == "" {
+		importCategory = "sessions"
+	}
 	importCatalog := s.launcherImportCatalog
 	s.mu.Unlock()
 
@@ -237,13 +241,19 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 		ImportOverwrite:      &importOverwriteVal,
 		ImportAttachments:    &importAttachVal,
 		ImportCategories:     importCategories,
-		ImportCatalog:        importCatalog,
-		Components:           panelSnap.Components,
-		ComponentPending:     componentActivity.Pending,
-		ComponentStatus:      componentActivity.Status,
-		LauncherPrefsError:   panelSnap.PrefsError,
-		ComponentBusy:        bridgeChangeActive.Load(),
-		HostRuntimeState:     host.Status.State,
+		ImportCategory:       importCategory,
+		OnSelectImportCategory: func(cat string) {
+			s.mu.Lock()
+			s.launcherImportCategory = cat
+			s.mu.Unlock()
+		},
+		ImportCatalog:      importCatalog,
+		Components:         panelSnap.Components,
+		ComponentPending:   componentActivity.Pending,
+		ComponentStatus:    componentActivity.Status,
+		LauncherPrefsError: panelSnap.PrefsError,
+		ComponentBusy:      bridgeChangeActive.Load(),
+		HostRuntimeState:   host.Status.State,
 		OnRefreshComponents: func() {
 			l.RefreshComponents()
 		},

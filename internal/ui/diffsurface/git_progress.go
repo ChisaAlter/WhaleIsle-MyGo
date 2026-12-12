@@ -1,9 +1,11 @@
 package diffsurface
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"strings"
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/desktop/webview"
 	"whaleisle/internal/ui/chrome"
@@ -15,16 +17,19 @@ import (
 // DrawGitProgress shows bounded, operation-owned progress; dismissal never stops
 // a mutating Git command. Only message preparation has a cancellation action.
 func DrawGitProgress(c *ui.Context, p *git.Progress, fg, muted ui.Color, onDismiss func()) {
-	drawGitProgress(c, p, fg, muted, onDismiss)
+	drawGitProgress(c, p, fg, muted, onDismiss, true)
 }
 
-func drawGitProgress(c *ui.Context, p *git.Progress, fg, muted ui.Color, onDismiss func()) bool {
+func drawGitProgress(c *ui.Context, p *git.Progress, fg, muted ui.Color, onDismiss func(), reserveTitleBar bool) bool {
 	if p == nil {
 		return false
 	}
 	s := p.View()
-	leftPad, rightPad := chrome.TitleBarSafeHorizontalPadding(c.TitleBar(), design.Sp(3))
-	column := ui.Column(c).Key(p).FillWidth().MinWidth(0).Shrink(0).Padding(design.Sp(1), rightPad, design.Sp(1), leftPad).Gap(design.Sp(0.5))
+	leftPad, rightPad := design.Sp(3), design.Sp(3)
+	if reserveTitleBar {
+		leftPad, rightPad = chrome.TitleBarSafeHorizontalPadding(c.TitleBar(), design.Sp(3))
+	}
+	column := ui.Column(c).Key(fmt.Sprintf("%p", p)).FillWidth().MinWidth(0).Shrink(0).Padding(design.Sp(1), rightPad, design.Sp(1), leftPad).Gap(design.Sp(0.5))
 	column.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, s.Phase).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg).Grow(1).MinWidth(0).MaxLines(2)

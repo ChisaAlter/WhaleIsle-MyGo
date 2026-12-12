@@ -187,6 +187,17 @@ func TestDisclosureRowKeepsTrailingCountsWhole(t *testing.T) {
 	if trailing.X < 150 || trailing.X+trailing.W > 300 {
 		t.Fatalf("the counts sit at x=%v, want the end of the line and inside it", trailing.X)
 	}
+	summary, ok := tt.Find("internal/ui/widgets/disclosure.go and a good deal more")
+	if !ok {
+		t.Fatal("the summary is missing")
+	}
+	mid := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	if d := mid(trailing) - mid(summary); d > 1.5 || d < -1.5 {
+		t.Fatalf("trailing badge misaligned vertically with summary: trailing=%+v summary=%+v", trailing, summary)
+	}
+	if gap := trailing.X - (summary.X + summary.W); gap < 7 {
+		t.Fatalf("trailing badge missing left margin from summary: gap=%.1f trailing=%+v summary=%+v", gap, trailing, summary)
+	}
 }
 
 func TestDisclosureRowRunsWithoutState(t *testing.T) {

@@ -167,3 +167,130 @@ func TestSessionBlockedTextSpeaksBothLocales(t *testing.T) {
 		t.Fatalf("a scanner-rejected row got a claim it cannot support: %q", got)
 	}
 }
+
+func TestPluginRowsGroupAndLocalizeSkipReasonsWithoutTokenLeaks(t *testing.T) {
+	source, dest := t.TempDir(), t.TempDir()
+	writeImportSource(t, source, "profiles/web/package.json", `{
+		"dependencies": {
+			"fixture-git": "github:fixture/plugin#v1",
+			"@fixture/npm": "^1.2.3",
+			"@deepseek-ai/dsh-base": "1.0.0",
+			"dshmarket": "1.0.0",
+			"fixture-local": "file:../local",
+			"fixture-tag": "latest"
+		}
+	}`)
+	cat, err := importer.BuildCatalog(source, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		locale string
+		want   []string
+	}{
+		{
+			locale: i18n.LocaleZH,
+			want: []string{
+				"可重装插件  2/2",
+				"需手动处理或已跳过  4",
+				"fixture-git",
+				"@fixture/npm",
+				"内置基础模块",
+				"已由内置功能替代",
+				"本地路径或目录插件",
+				"来源格式不受自动重装支持",
+			},
+		},
+		{
+			locale: i18n.LocaleEN,
+			want: []string{
+				"Reinstallable plugins  2/2",
+				"Manual handling or skipped  4",
+				"fixture-git",
+				"@fixture/npm",
+				"built-in base package",
+				"replaced by built-in features",
+				"local path or directory plugin",
+				"source format is not supported",
+			},
+		},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			previous := i18n.Locale()
+			i18n.SetLocale(tc.locale)
+			t.Cleanup(func() { i18n.SetLocale(previous) })
+
+			snap := cat.Snapshot()
+			tt := ui.NewTester(func(c *ui.Context) {
+				importPanel(c, Model{ImportCatalog: &snap, ImportCategory: "plugins"})
+			}, 1200, 1000)
+			texts := tt.Texts()
+			assertRowCopy(t, texts, tc.locale, tc.want,
+				[]string{"/ template", "/ dropped", "/ local-spec", "/ unsupported", "local-spec", "dropped", "template"})
+		})
+	}
+}
+
+func TestPluginBlockedTextSpeaksBothLocales(t *testing.T) {
+	previous := i18n.Locale()
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+	rawTokens := []string{"template", "dropped", "local-spec", "unsupported"}
+	for _, reason := range []importer.PluginSkipReason{
+		importer.PluginSkipTemplate,
+		importer.PluginSkipDropped,
+		importer.PluginSkipLocalSpec,
+		importer.PluginSkipUnsupported,
+	} {
+		i18n.SetLocale(i18n.LocaleZH)
+		zh := pluginBlockedText(reason)
+		i18n.SetLocale(i18n.LocaleEN)
+		en := pluginBlockedText(reason)
+		if zh == "" || en == "" || zh == en {
+			t.Fatalf("%v: zh=%q en=%q", reason, zh, en)
+		}
+		if hasHan(en) {
+			t.Fatalf("%v: english sentence carries Chinese: %q", reason, en)
+		}
+		for _, tok := range rawTokens {
+			if strings.Contains(strings.ToLower(zh), tok) || strings.Contains(strings.ToLower(en), tok) {
+				t.Fatalf("%v leaked raw token %q: zh=%q en=%q", reason, tok, zh, en)
+			}
+		}
+	}
+	if got := pluginBlockedText(importer.PluginSkipNone); got != "" {
+		t.Fatalf("PluginSkipNone returned non-empty text: %q", got)
+	}
+}
+
+func TestImportPanelUsesModelImportCategoryAndCallback(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+
+	cat := &importer.Catalog{
+		Plugins: []importer.CatalogItem{
+			{ID: "fixture-git", Label: "fixture-git", Selected: true},
+		},
+	}
+	active := "plugins"
+	var selected string
+	tt := ui.NewTester(func(c *ui.Context) {
+		importPanel(c, Model{
+			ImportCatalog:  cat,
+			ImportCategory: active,
+			OnSelectImportCategory: func(next string) {
+				selected = next
+				active = next
+			},
+		})
+	}, 1200, 1000)
+	if !tt.HasText("fixture-git") {
+		t.Fatalf("expected plugins tab content when Model.ImportCategory=plugins: %v", tt.Texts())
+	}
+	if err := tt.Click("Sessions 0/0"); err != nil {
+		t.Fatalf("clicking Sessions tab failed: %v", err)
+	}
+	if selected != "sessions" {
+		t.Fatalf("OnSelectImportCategory got %q, want sessions", selected)
+	}
+}

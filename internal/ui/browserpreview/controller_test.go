@@ -38,8 +38,8 @@ func TestTabsKeepDraftsAndSelection(t *testing.T) {
 	old := b.current()
 	b.openOwnedPopup(old, old.Host, target)
 	current := b.current()
-	if len(b.Tabs) != 2 || current == old || current.Draft != target ||
-		old.Draft != source || old.Host == nil || current.workspace != old.workspace {
+	if len(b.Tabs) != 2 || current == old || current.Draft != target || current.Host == nil ||
+		old.Draft != source || old.Host != nil || !old.reclaimed || old.resumeURL != source || current.workspace != old.workspace {
 		t.Fatal("valid popup replaced its source or moved to another partition")
 	}
 	owner.Cwd = "/fixture/other"

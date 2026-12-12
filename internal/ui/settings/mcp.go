@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"whaleisle/internal/desktop/mcpconfig"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -80,6 +81,7 @@ func mcpPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	}
 	settingsAlert(c, "mcp:82", a.Err != "", providerCopy("没能读取 MCP 服务器，请重试。", "MCP servers could not be read. Try again."), a.Err)
 	settingsNotice(c, "mcp:85", a.LastAction != "", func() string { return settingsActionText(a.LastAction) })
+	settingsNotice(c, "mcp:import-notice", a.Import != nil && a.Import.State.Notice != "", func() string { return mcpconfig.ImportMessage(a.Import.State.Notice) })
 	if a.HealthRefreshFailed {
 		ui.Text(c, mcpCatalogText("自动刷新失败，保留上次状态；可点击刷新重试读取。", "Automatic refresh failed; showing the previous state. Refresh reconnects failed managed servers and reloads the list.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 	}
@@ -138,15 +140,21 @@ func mcpPane(c *ui.Context, m Model, fg, muted ui.Color) {
 			a.OnCancelDelete()
 		}
 	}
-	mcpEditorForms(c, a, fg, muted)
 	bodyDisclosure(c, "mcp-advanced", providerCopy("导入", "Import"), func() {
 		mcpImportPane(c, a.Import, a.Busy, fg, muted)
 	})
+	mcpEditorForms(c, a, fg, muted)
 }
 
 func mcpEditorForms(c *ui.Context, a *MCPAccess, fg, muted ui.Color) {
 	if a.Form != nil {
-		mcpFormEditor(c, a.Form, a.Busy, a.EditingID, fg, muted)
+		form := a.Form
+		if form.Notice == "" && a.Import != nil && a.Import.State.StagedID != "" && a.Import.State.Notice != "" {
+			copy := *form
+			copy.Notice = a.Import.State.Notice
+			form = &copy
+		}
+		mcpFormEditor(c, form, a.Busy, a.EditingID, fg, muted)
 		return
 	}
 	formOpen := mcpFormEditor(c, a.Form, a.Busy, a.EditingID, fg, muted)
@@ -269,6 +277,7 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 	}
 	row := ui.Column(c.Key("mcp-server/"+r.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), 0)
 	details := ui.Local(row, "details", func() bool { return false })
+	toolsDialogOpen := ui.Local(row, "tools-dialog", func() bool { return false })
 	row.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Wrap().AlignItems(ui.Center).Children(func() {
 			// The row's own line is the disclosure target when a catalog can
@@ -320,36 +329,33 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 		})
 		if a.Catalog != nil {
 			snap := a.Catalog.Snapshot
-			if !*details {
-				for _, entry := range snap.Rows {
-					if entry.Id != r.ID || entry.Connection == nil {
-						continue
-					}
-					// A connected server with no tools says so, instead of showing the
-					// same empty row a not-yet-read server shows.
-					if len(entry.Connection.Tools) == 0 {
-						ui.Text(c, providerCopy("没有工具", "no tools")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-						continue
-					}
-					if kButton(c, fmt.Sprintf(providerCopy("%d 个工具", "%d tools"), len(entry.Connection.Tools))).AlignSelf(ui.Start).Clicked() && a.Catalog.OnInspect != nil {
-						a.Catalog.OnInspect(r.ID)
-					}
+			var rowTools []string
+			hasConnection := false
+			for _, entry := range snap.Rows {
+				if entry.Id == r.ID && entry.Connection != nil {
+					hasConnection = true
+					rowTools = entry.Connection.Tools
+					break
 				}
 			}
-			if snap.ExpandedID == r.ID {
-				open := true
-				bodyDialogFooterWidth(c, &open, title+providerCopy(" 可用工具", " tools"), 480, func() {
-					for _, entry := range snap.Rows {
-						if entry.Id == r.ID && entry.Connection != nil {
-							for _, name := range entry.Connection.Tools {
-								ui.Text(c, name).FontSize(fonttheme.InterfaceSize(13)).TextColor(fg)
-							}
-						}
+			if len(rowTools) == 0 {
+				*toolsDialogOpen = false
+			}
+			if !*details && hasConnection {
+				// A connected server with no tools says so, instead of showing the
+				// same empty row a not-yet-read server shows.
+				if len(rowTools) == 0 {
+					ui.Text(c, providerCopy("没有工具", "no tools")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+				} else if kButton(c, fmt.Sprintf(providerCopy("%d 个工具", "%d tools"), len(rowTools))).AlignSelf(ui.Start).Clicked() {
+					*toolsDialogOpen = true
+				}
+			}
+			if *toolsDialogOpen && len(rowTools) > 0 {
+				bodyDialogFooterWidth(c, toolsDialogOpen, title+providerCopy(" 可用工具", " tools"), 480, func() {
+					for _, name := range rowTools {
+						ui.Text(c, name).FontSize(fonttheme.InterfaceSize(13)).TextColor(fg)
 					}
 				}, nil)
-				if !open && a.Catalog.OnInspect != nil {
-					a.Catalog.OnInspect(r.ID)
-				}
 			}
 			if diagnostic, ok := snap.Tests[r.ID]; ok {
 				message := diagnostic.Err
