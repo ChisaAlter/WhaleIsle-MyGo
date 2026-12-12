@@ -483,7 +483,7 @@ type mainState struct {
 	hostTerminals             hostterminal.Store
 	hostTerminalUI            termui.HostState
 	terminalShellsNote        string
-	localTerminalShells       []terminalruntime.ShellOption
+	localTerminalShells       []termui.ShellOption
 	localTerminalDefaultShell string
 	localTerminalShellPrefMu  sync.Mutex
 	saveLocalTerminalShell    func(string) error
@@ -1257,8 +1257,8 @@ func (s *mainState) setFilesPaneOpen(open bool) {
 
 func (s *mainState) configureLocalTerminalShells(shells []terminalruntime.ShellOption, preferred string, save func(string) error) {
 	s.mu.Lock()
-	s.localTerminalShells = append([]terminalruntime.ShellOption(nil), shells...)
 	s.localTerminalDefaultShell = s.terminalSessions.ConfigureShells(shells, preferred)
+	s.localTerminalShells = s.terminalSessions.ShellOptions()
 	s.saveLocalTerminalShell = save
 	s.mu.Unlock()
 }
