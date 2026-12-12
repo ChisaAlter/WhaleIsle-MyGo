@@ -135,9 +135,90 @@ jobs:
 
             $diagLines.Add('=== Non-AppContainer IsolatedPreview probe ===')
             $env:MYGO_PREVIEW_NATIVE_TEST = '1'
-            $probeOut = & go test -v -count=1 ./third_party/mygo/internal/windows -run '^TestPreviewWebViewNativeExitCleanup$' *>&1 | Out-String
+            $probeOut = & go -C third_party/mygo test -v -count=1 ./internal/windows -run '^TestPreviewWebViewNativeExitCleanup$' *>&1 | Out-String
             Remove-Item Env:MYGO_PREVIEW_NATIVE_TEST -ErrorAction SilentlyContinue
             $diagLines.Add($probeOut)
+
+            $diagLines.Add('=== AppContainer stderr & step isolation probe ===')
+            try {
+              # Enable Chromium stderr logging and retain helper stderr across document-eval
+              # purely inside this ephemeral runner diagnostic, then restore working tree.
+              $wv2Path = 'third_party/mygo/internal/windows/webview2.go'
+              $launchPath = 'internal/desktop/previewprocess/launcher_windows.go'
+              $helperPath = 'internal/desktop/previewprocess/helper_windows.go'
+
+              (Get-Content -LiteralPath $wv2Path -Raw).Replace('webView2HighPerfGPUArg = "--force-high-performance-gpu"', 'webView2HighPerfGPUArg = "--force-high-performance-gpu --enable-logging=stderr"') | Set-Content -LiteralPath $wv2Path -NoNewline
+              $launchSrc = Get-Content -LiteralPath $launchPath -Raw
+              $launchSrc = $launchSrc.Replace("startupDiagnostic.finish()`n`t// This is the first point", "// keep stderr open for diag`n`t// This is the first point")
+              $launchSrc = $launchSrc.Replace("startupDiagnostic.finish()`r`n`t// This is the first point", "// keep stderr open for diag`r`n`t// This is the first point")
+              $launchSrc = $launchSrc.Replace('return fmt.Errorf("%w (browserExit=0x%08x peakJobMiB=%d)", cause, browserCode, peakMiB)', 'return fmt.Errorf("%w (browserExit=0x%08x peakJobMiB=%d stderr=%s)", cause, browserCode, peakMiB, startupDiagnostic.finish())')
+              $launchSrc = $launchSrc.Replace('if !d.stopped && len(d.data) < 4096 {', 'if !d.stopped && len(d.data) < 32768 {')
+              $launchSrc = $launchSrc.Replace('4096-len(d.data)', '32768-len(d.data)')
+              Set-Content -LiteralPath $launchPath -Value $launchSrc -NoNewline
+
+              $diagHelper = Join-Path $env:ACCEPT_BIN 'whaleisle-preview-diag.exe'
+              & go build -mod=readonly -trimpath -o $diagHelper ./cmd/whaleisle-preview *>&1 | Out-Null
+
+              $probeTestFile = 'internal/desktop/previewprocess/ci_diag_probe_windows_test.go'
+              @'
+//go:build windows && (amd64 || arm64)
+
+package previewprocess
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestCIDiagTinyHTML(t *testing.T) {
+	helper := os.Getenv("CI_DIAG_HELPER")
+	if helper == "" {
+		t.Skip("CI_DIAG_HELPER not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	s, err := OpenExperimental(ctx, Options{Enabled: true, HelperPath: helper}, Document{
+		HTML:       "<!doctype html><html><body><p>tiny diag</p></body></html>",
+		Width:      390,
+		Appearance: "light",
+		Inline:     true,
+	})
+	if err != nil {
+		t.Fatalf("tiny HTML failed: %v", err)
+	}
+	defer s.Close()
+	t.Log("tiny HTML PASSED")
+}
+'@ | Set-Content -LiteralPath $probeTestFile -Encoding utf8
+
+              $env:CI_DIAG_HELPER = $diagHelper
+              $diagLines.Add('--- Probe 1: with --force-high-performance-gpu --enable-logging=stderr ---')
+              $diagLines.Add((& go test -v -count=1 ./internal/desktop/previewprocess -run '^TestCIDiagTinyHTML$' *>&1 | Out-String))
+
+              # Probe 2: without --force-high-performance-gpu
+              (Get-Content -LiteralPath $wv2Path -Raw).Replace('webView2HighPerfGPUArg = "--force-high-performance-gpu --enable-logging=stderr"', 'webView2HighPerfGPUArg = "--enable-logging=stderr"') | Set-Content -LiteralPath $wv2Path -NoNewline
+              $diagHelperNoGPU = Join-Path $env:ACCEPT_BIN 'whaleisle-preview-diag-nogpu.exe'
+              & go build -mod=readonly -trimpath -o $diagHelperNoGPU ./cmd/whaleisle-preview *>&1 | Out-Null
+              $env:CI_DIAG_HELPER = $diagHelperNoGPU
+              $diagLines.Add('--- Probe 2: without --force-high-performance-gpu ---')
+              $diagLines.Add((& go test -v -count=1 ./internal/desktop/previewprocess -run '^TestCIDiagTinyHTML$' *>&1 | Out-String))
+
+              # Probe 3: step-by-step markers (eval 1+1 -> doc.write no iframe -> writeShellDocument with iframe)
+              $helperSrc = Get-Content -LiteralPath $helperPath -Raw
+              $helperSrc = $helperSrc.Replace('if err := writeShellDocument(startup, w.Page(), shell); err != nil {', 'if _, err := w.Page().EvalContext(startup, "1+1"); err != nil { fmt.Fprintln(os.Stderr, "DIAG: eval-1plus1 FAIL:", err); return err }; fmt.Fprintln(os.Stderr, "DIAG: eval-1plus1 OK"); if _, err := w.Page().EvalContext(startup, "document.open();document.write(\"<!doctype html><p>no-iframe</p>\");document.close();true"); err != nil { fmt.Fprintln(os.Stderr, "DIAG: doc-no-iframe FAIL:", err); return err }; fmt.Fprintln(os.Stderr, "DIAG: doc-no-iframe OK"); if err := writeShellDocument(startup, w.Page(), shell); err != nil {')
+              Set-Content -LiteralPath $helperPath -Value $helperSrc -NoNewline
+              $diagHelperEval = Join-Path $env:ACCEPT_BIN 'whaleisle-preview-diag-eval.exe'
+              & go build -mod=readonly -trimpath -o $diagHelperEval ./cmd/whaleisle-preview *>&1 | Out-Null
+              $env:CI_DIAG_HELPER = $diagHelperEval
+              $diagLines.Add('--- Probe 3: EvalContext("1+1") before writeShellDocument ---')
+              $diagLines.Add((& go test -v -count=1 ./internal/desktop/previewprocess -run '^TestCIDiagTinyHTML$' *>&1 | Out-String))
+            } finally {
+              Remove-Item Env:CI_DIAG_HELPER -ErrorAction SilentlyContinue
+              Remove-Item -LiteralPath 'internal/desktop/previewprocess/ci_diag_probe_windows_test.go' -Force -ErrorAction SilentlyContinue
+              & git checkout -- third_party/mygo/internal/windows/webview2.go internal/desktop/previewprocess/launcher_windows.go internal/desktop/previewprocess/helper_windows.go *>&1 | Out-Null
+            }
 
             $diagText = $diagLines -join "`r`n"
             Set-Content -LiteralPath $diagFile -Value $diagText -Encoding utf8
