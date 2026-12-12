@@ -135,6 +135,7 @@ jobs:
             ./internal/archguard \
             ./internal/cicoverage \
             ./internal/desktop/beamraster \
+            ./internal/desktop/htmldocument \
             ./internal/desktop/terminalruntime \
             ./internal/directorypicker \
             ./internal/openui/card \
