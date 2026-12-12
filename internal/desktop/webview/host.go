@@ -57,9 +57,10 @@ type HostOptions struct {
 	SessionOrigin string
 	SessionCookie string
 	// Untrusted disables all native bindings and app events for browsing.
-	Untrusted bool
-	OnChange  func()
-	OnFocus   func()
+	Untrusted   bool
+	OnChange    func()
+	OnFocus     func()
+	OnFocusExit func(mygo.FocusExitReason)
 	// Parent is the main Content window the host stays above.
 	Parent *mygo.Window
 	// URL is loaded on create (http/https only).
@@ -136,6 +137,7 @@ type Host struct {
 	err              string
 	title            string
 	changed          func()
+	onFocusExit      func(mygo.FocusExitReason)
 	pinTitle         bool
 	failure          func(PageFailure)
 	failureEpoch     uint64
@@ -268,7 +270,7 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 		}
 	}
 
-	h := &Host{pinTitle: opts.PinTitle, initialHTML: initialHTML, initialBaseURL: pageURL, transient: opts.TransientProfile, displayURL: opts.DisplayURL, allowNavigation: opts.AllowNavigation, localPDFViewerURL: opts.LocalPDFViewerURL, localPDFURL: opts.LocalPDFURL, localHTMLURL: opts.LocalHTMLURL, localMediaURL: opts.LocalMediaURL, onClosed: opts.OnClosed, gateway: gateway, parent: opts.Parent, topInset: opts.TopInset, url: raw, changed: opts.OnChange, loading: true}
+	h := &Host{pinTitle: opts.PinTitle, initialHTML: initialHTML, initialBaseURL: pageURL, transient: opts.TransientProfile, displayURL: opts.DisplayURL, allowNavigation: opts.AllowNavigation, localPDFViewerURL: opts.LocalPDFViewerURL, localPDFURL: opts.LocalPDFURL, localHTMLURL: opts.LocalHTMLURL, localMediaURL: opts.LocalMediaURL, onClosed: opts.OnClosed, gateway: gateway, parent: opts.Parent, topInset: opts.TopInset, url: raw, changed: opts.OnChange, onFocusExit: opts.OnFocusExit, loading: true}
 	h.browserProfile = opts.BrowserProfile
 	h.failure = opts.OnFailure
 	h.onShortcutCloseWindow = opts.OnShortcutCloseWindow
@@ -321,6 +323,7 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	}
 	pg := child.Page()
 	h.installDevToolsShortcut(pg)
+	h.installFocusExitHandler(pg)
 	h.trackDevToolsPage(pg)
 	pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		if (opts.AllowNavigation != nil && !opts.AllowNavigation(e.URL)) || (gateway != nil && !gateway.AllowsBrowserURL(e.URL)) || (opts.Untrusted && validateHTTPURL(e.URL) != nil) {
@@ -481,6 +484,7 @@ func (h *Host) Navigate(raw string) error {
 	}
 	pg := win.Page()
 	h.installDevToolsShortcut(pg)
+	h.installFocusExitHandler(pg)
 	h.trackDevToolsPage(pg)
 	if pg == nil {
 		return errors.New("webview: no page")

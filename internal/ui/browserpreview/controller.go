@@ -59,17 +59,18 @@ type Tab struct {
 	Media          *mediapreview.Document
 	interactive    *interactivePreview
 
-	ActionMessage  string
-	ArtifactPath   string
-	RecordingPath  string
-	ID             int
-	Draft, Error   string
-	lastURL        string
-	addressFocused bool
-	resumeURL      string
-	resumeTitle    string
-	reclaimed      bool
-	Host           *desktop.Host
+	ActionMessage       string
+	ArtifactPath        string
+	RecordingPath       string
+	ID                  int
+	Draft, Error        string
+	lastURL             string
+	addressFocused      bool
+	pendingAddressFocus bool
+	resumeURL           string
+	resumeTitle         string
+	reclaimed           bool
+	Host                *desktop.Host
 }
 
 const BrowserChromeHeight = 104
@@ -196,6 +197,7 @@ func (b *Controller) hideTabsExcept(keep *Tab) {
 			continue
 		}
 		t.addressFocused = false
+		t.pendingAddressFocus = false
 		if t == keep {
 			continue
 		}
