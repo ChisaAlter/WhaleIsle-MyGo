@@ -1,0 +1,274 @@
+name: Windows native acceptance
+
+# Runs real Windows native acceptance tests on a GitHub-hosted windows-latest
+# runner outside local exebox sandboxing, without requiring runtime-0.2.2-rc5.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/windows-native-acceptance.yml
+      - cmd/whaleisle/**
+      - cmd/whaleisle-preview/**
+      - internal/desktop/previewprocess/**
+      - internal/desktop/openui/**
+      - internal/desktop/webview/**
+      - internal/desktop/htmldocument/**
+      - internal/ui/browserpreview/**
+      - internal/ui/projects/**
+      - internal/ui/files/**
+      - internal/ui/diffsurface/**
+      - internal/app/project/**
+      - internal/app/launcher/**
+      - third_party/mygo/**
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/windows-native-acceptance.yml
+      - cmd/whaleisle/**
+      - cmd/whaleisle-preview/**
+      - internal/desktop/previewprocess/**
+      - internal/desktop/openui/**
+      - internal/desktop/webview/**
+      - internal/desktop/htmldocument/**
+      - internal/ui/browserpreview/**
+      - internal/ui/projects/**
+      - internal/ui/files/**
+      - internal/ui/diffsurface/**
+      - internal/app/project/**
+      - internal/app/launcher/**
+      - third_party/mygo/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-native-acceptance:
+    name: Windows native acceptance
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build preview helper and acceptance test binaries
+        id: build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $acceptWork = Join-Path $env:RUNNER_TEMP 'wi-win-native-accept'
+          $acceptBin = Join-Path $acceptWork 'bin'
+          $acceptArtifacts = Join-Path $acceptWork 'artifacts'
+          New-Item -ItemType Directory -Force -Path $acceptWork, $acceptBin, $acceptArtifacts | Out-Null
+          "ACCEPT_WORK=$acceptWork" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ACCEPT_BIN=$acceptBin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ACCEPT_ARTIFACTS=$acceptArtifacts" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $helper = Join-Path $acceptBin 'whaleisle-preview.exe'
+          go build -mod=readonly -trimpath -o $helper ./cmd/whaleisle-preview
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build whaleisle-preview.exe (exit $LASTEXITCODE)" }
+
+          # TestProjectVisualNativeLifecycle resolves whaleisle-preview.exe via
+          # previewprocess.HelperPath(os.Executable()), so compile the test binary
+          # right beside whaleisle-preview.exe in ACCEPT_BIN.
+          $pvTest = Join-Path $acceptBin 'projectvisual.test.exe'
+          go test -c -mod=readonly -tags projectvisualacceptance -o $pvTest ./cmd/whaleisle
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile projectvisualacceptance test binary (exit $LASTEXITCODE)" }
+
+      - name: 1. Preview process native hidden height and clip (AppContainer/WebView2)
+        id: preview_openui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $helper = Join-Path $env:ACCEPT_BIN 'whaleisle-preview.exe'
+          $logFile = Join-Path $env:ACCEPT_ARTIFACTS '01-previewprocess-openui.log'
+          $receiptFile = Join-Path $env:ACCEPT_ARTIFACTS '01-previewprocess-openui.json'
+          $env:WHALE_UI_NATIVE_HELPER = $helper
+
+          & go test -v -count=1 ./internal/desktop/previewprocess -run '^TestWhaleUINativeHiddenHeightAndClip$' *>&1 | Tee-Object -FilePath $logFile
+          $code = $LASTEXITCODE
+          $logText = if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile -Raw } else { '' }
+          $passed = ($code -eq 0) -and ($logText -match '--- PASS: TestWhaleUINativeHiddenHeightAndClip')
+          if ($code -eq 0 -and -not $passed) { $code = 1 }
+
+          $receipt = [ordered]@{
+            schemaVersion = 1
+            test          = 'TestWhaleUINativeHiddenHeightAndClip'
+            package       = './internal/desktop/previewprocess'
+            helper        = $helper
+            exitCode      = $code
+            passed        = $passed
+            logFile       = '01-previewprocess-openui.log'
+          }
+          $receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $receiptFile -Encoding utf8
+          exit $code
+
+      - name: 2. Browser workspace acceptance (WebView2 + loopback document lease)
+        id: browser_workspace
+        if: ${{ !cancelled() && (success() || failure()) && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $workDir = Join-Path $env:ACCEPT_WORK 'browser-out'
+          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+          $workReceipt = Join-Path $workDir '02-browser-workspace-receipt.json'
+          $artReceipt = Join-Path $env:ACCEPT_ARTIFACTS '02-browser-workspace-receipt.json'
+          $logFile = Join-Path $env:ACCEPT_ARTIFACTS '02-browser-workspace.log'
+
+          $env:WHALEISLE_BROWSER_ACCEPTANCE_OUTPUT = $workReceipt
+          $env:WHALEISLE_BROWSER_BACKEND_OUTPUT = $workReceipt
+
+          & go test -v -count=1 -tags browser_workspace_acceptance ./internal/ui/browserpreview -run '^(TestFunctionalBrowserDocumentLeaseAndBorrowedClose|TestNativeBrowserWorkspaceAcceptance)$' *>&1 | Tee-Object -FilePath $logFile
+          $code = $LASTEXITCODE
+          if (Test-Path -LiteralPath $workReceipt) {
+            Copy-Item -LiteralPath $workReceipt -Destination $artReceipt -Force
+          } else {
+            [ordered]@{
+              schemaVersion = 1
+              test          = 'TestFunctionalBrowserDocumentLeaseAndBorrowedClose|TestNativeBrowserWorkspaceAcceptance'
+              package       = './internal/ui/browserpreview'
+              exitCode      = $code
+              passed        = $false
+              error         = 'receipt file was not produced'
+              logFile       = '02-browser-workspace.log'
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $artReceipt -Encoding utf8
+          }
+          exit $code
+
+      - name: 3. Project visual native lifecycle (AppContainer/WebView2 + private desktop)
+        id: project_visual
+        if: ${{ !cancelled() && (success() || failure()) && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $pvRoot = Join-Path $env:ACCEPT_WORK 'project-visual-root'
+          $pvOutDir = Join-Path $env:ACCEPT_WORK 'project-visual-out'
+          if (Test-Path -LiteralPath $pvRoot) { Remove-Item -LiteralPath $pvRoot -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $pvOutDir | Out-Null
+          $workReceipt = Join-Path $pvOutDir '03-project-visual-receipt.json'
+          $artReceipt = Join-Path $env:ACCEPT_ARTIFACTS '03-project-visual-receipt.json'
+          $logFile = Join-Path $env:ACCEPT_ARTIFACTS '03-project-visual.log'
+          $pvTest = Join-Path $env:ACCEPT_BIN 'projectvisual.test.exe'
+
+          $env:WHALEISLE_ISOLATED = '1'
+          $env:WHALEISLE_PROJECT_VISUAL_ROOT = $pvRoot
+          $env:WHALEISLE_PROJECT_VISUAL_OUTPUT = $workReceipt
+
+          & $pvTest '-test.v' '-test.count=1' '-test.run' '^TestProjectVisualNativeLifecycle$' *>&1 | Tee-Object -FilePath $logFile
+          $code = $LASTEXITCODE
+          if (Test-Path -LiteralPath $workReceipt) {
+            Copy-Item -LiteralPath $workReceipt -Destination $artReceipt -Force
+          } else {
+            [ordered]@{
+              schemaVersion = 1
+              test          = 'TestProjectVisualNativeLifecycle'
+              package       = './cmd/whaleisle'
+              exitCode      = $code
+              passed        = $false
+              error         = 'receipt file was not produced'
+              logFile       = '03-project-visual.log'
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $artReceipt -Encoding utf8
+          }
+          exit $code
+
+      - name: 4. Native text selection acceptance (private WindowStation + OLE clipboard)
+        id: native_text
+        if: ${{ !cancelled() && (success() || failure()) && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
+          $ntRoot = Join-Path $env:ACCEPT_WORK 'native-text-root'
+          $ntOutDir = Join-Path $env:ACCEPT_WORK 'native-text-out'
+          if (Test-Path -LiteralPath $ntRoot) { Remove-Item -LiteralPath $ntRoot -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $ntOutDir | Out-Null
+          $workReceipt = Join-Path $ntOutDir '04-native-text-selection-receipt.json'
+          $artReceipt = Join-Path $env:ACCEPT_ARTIFACTS '04-native-text-selection-receipt.json'
+          $logFile = Join-Path $env:ACCEPT_ARTIFACTS '04-native-text-selection.log'
+
+          $env:WHALEISLE_ISOLATED = '1'
+          $env:WHALEISLE_TEXT_ACCEPTANCE_ROOT = $ntRoot
+          $env:WHALEISLE_TEXT_ACCEPTANCE_OUTPUT = $workReceipt
+
+          & go test -v -count=1 -tags nativetextacceptance ./cmd/whaleisle -run '^TestNativeTextSelectionAcceptance$' *>&1 | Tee-Object -FilePath $logFile
+          $code = $LASTEXITCODE
+          if (Test-Path -LiteralPath $workReceipt) {
+            Copy-Item -LiteralPath $workReceipt -Destination $artReceipt -Force
+          } else {
+            [ordered]@{
+              schemaVersion = 1
+              test          = 'TestNativeTextSelectionAcceptance'
+              package       = './cmd/whaleisle'
+              exitCode      = $code
+              passed        = $false
+              error         = 'receipt file was not produced'
+              logFile       = '04-native-text-selection.log'
+            } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $artReceipt -Encoding utf8
+          }
+          Get-ChildItem -LiteralPath $ntOutDir -Filter '*.png' -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $env:ACCEPT_ARTIFACTS $_.Name) -Force
+          }
+          exit $code
+
+      - name: Summarize acceptance results
+        if: always()
+        shell: pwsh
+        env:
+          OUTCOME_BUILD: ${{ steps.build.outcome }}
+          OUTCOME_PREVIEW: ${{ steps.preview_openui.outcome }}
+          OUTCOME_BROWSER: ${{ steps.browser_workspace.outcome }}
+          OUTCOME_PROJECT: ${{ steps.project_visual.outcome }}
+          OUTCOME_TEXT: ${{ steps.native_text.outcome }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artDir = if ($env:ACCEPT_ARTIFACTS) { $env:ACCEPT_ARTIFACTS } else { Join-Path (Join-Path $env:RUNNER_TEMP 'wi-win-native-accept') 'artifacts' }
+          New-Item -ItemType Directory -Force -Path $artDir | Out-Null
+          $summary = [ordered]@{
+            schemaVersion = 1
+            commit        = $env:GITHUB_SHA
+            runId         = $env:GITHUB_RUN_ID
+            runAttempt    = $env:GITHUB_RUN_ATTEMPT
+            outcomes      = [ordered]@{
+              build                                = $env:OUTCOME_BUILD
+              TestWhaleUINativeHiddenHeightAndClip = $env:OUTCOME_PREVIEW
+              BrowserWorkspaceAcceptance           = $env:OUTCOME_BROWSER
+              TestProjectVisualNativeLifecycle     = $env:OUTCOME_PROJECT
+              TestNativeTextSelectionAcceptance    = $env:OUTCOME_TEXT
+            }
+          }
+          $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $artDir 'summary.json') -Encoding utf8
+          @"
+          ## Windows Native Acceptance Summary
+          | Check | Outcome |
+          | --- | --- |
+          | Build binaries | ``$env:OUTCOME_BUILD`` |
+          | 1. ``TestWhaleUINativeHiddenHeightAndClip`` | ``$env:OUTCOME_PREVIEW`` |
+          | 2. ``TestFunctionalBrowserDocumentLeaseAndBorrowedClose`` + ``TestNativeBrowserWorkspaceAcceptance`` | ``$env:OUTCOME_BROWSER`` |
+          | 3. ``TestProjectVisualNativeLifecycle`` | ``$env:OUTCOME_PROJECT`` |
+          | 4. ``TestNativeTextSelectionAcceptance`` | ``$env:OUTCOME_TEXT`` |
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Upload native acceptance receipts and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-native-acceptance-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}\wi-win-native-accept\artifacts
+          if-no-files-found: warn

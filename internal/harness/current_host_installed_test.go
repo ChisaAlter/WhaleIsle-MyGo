@@ -279,7 +279,7 @@ func TestInstalledRuntimeProofFailsClosed(t *testing.T) {
 				target := filepath.Join(vendor, "dsh-project", filepath.FromSlash(rel))
 				var modified []byte
 				if rel == "package.json" {
-					modified = []byte(`{"name":"dsh-project","version":"0.3.13","tampered":true}`)
+					modified = []byte(`{"name":"dsh-project","version":"` + hostprovenance.DshProjects()[0].Version + `","tampered":true}`)
 				} else {
 					modified = []byte("// tampered " + rel)
 				}

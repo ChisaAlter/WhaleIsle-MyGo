@@ -73,7 +73,7 @@ jobs:
             const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
             if (got !== process.argv[2].toLowerCase()) throw Error(`Runtime archive SHA-256 mismatch: got ${got}`);
           ' "$work/runtime.tar.gz" "$MATERIALS_RUNTIME_SHA256"
-          tar -xzf "$work/runtime.tar.gz" -C "$work/stage"
+          node scripts/materials-tar.mjs extract "$work/runtime.tar.gz" "$work/stage"
 
           # 3. Platform-specific pinned inputs.
           if [[ "$TARGET" == "windows-amd64" ]]; then
@@ -99,11 +99,11 @@ jobs:
               const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
               if (got !== process.argv[2].toLowerCase()) throw Error(`macOS preview helper SHA-256 mismatch: got ${got}`);
             ' "$work/preview.tar.gz" "$MATERIALS_PREVIEW_SHA256"
-            tar -xzf "$work/preview.tar.gz" -C "$work/stage"
+            node scripts/materials-tar.mjs extract "$work/preview.tar.gz" "$work/stage"
           fi
 
           # 4. Pack preserving symlinks/junction layout and emit materials.json bound to GITHUB_SHA.
-          tar -cf "$out/materials.tar" -C "$work/stage" .
+          node scripts/materials-tar.mjs pack "$work/stage" "$out/materials.tar"
           node -e '
             const fs = require("node:fs"), crypto = require("node:crypto");
             const sha256 = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");

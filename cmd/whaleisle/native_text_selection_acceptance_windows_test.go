@@ -552,7 +552,9 @@ func nativeTextSelectionScenarios(root, output string, checks *[]string, record 
 		return err
 	}
 	mygo.RunOnMain(func() { driver.Key(ui.Cmd, ui.KeyA) })
-	want = []string{"diff --git a/selection.go b/selection.go", "--- a/selection.go", "+++ b/selection.go"}
+	// ReviewDiff drops git file-header noise (diff --git / --- / +++), so
+	// Select All copies the rendered old/new logical rows only.
+	want = make([]string, 0, 2*len(old))
 	for i := range old {
 		want = append(want, old[i], added[i])
 	}

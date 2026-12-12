@@ -133,6 +133,23 @@ func TestWebView2EnvironmentOptionsCOMContract(t *testing.T) {
 	}
 }
 
+func TestPreviewEnvironmentArgsScope(t *testing.T) {
+	if got := previewEnvironmentArgs(true, true); got != webView2AppContainerPreviewArgs {
+		t.Fatalf("previewEnvironmentArgs(true, true) = %q; want %q", got, webView2AppContainerPreviewArgs)
+	}
+	for _, tc := range []struct {
+		isolated, appContainer bool
+	}{
+		{true, false},
+		{false, true},
+		{false, false},
+	} {
+		if got := previewEnvironmentArgs(tc.isolated, tc.appContainer); got != webView2HighPerfGPUArg {
+			t.Fatalf("previewEnvironmentArgs(%v, %v) = %q; want %q", tc.isolated, tc.appContainer, got, webView2HighPerfGPUArg)
+		}
+	}
+}
+
 // TestWebView2NativeHighPerfGPUArgument is an opt-in live WebView2 test that
 // verifies on-demand WebView2 environments launch with the high-performance GPU
 // argument propagated to the browser and GPU child process.

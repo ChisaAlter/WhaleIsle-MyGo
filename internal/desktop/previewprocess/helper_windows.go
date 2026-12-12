@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -51,6 +53,11 @@ func RunHelper(args []string, input io.Reader, output io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	var cancelReason atomic.Value
+	setCancelReason := func(code string) {
+		cancelReason.CompareAndSwap(nil, code)
+		cancel()
+	}
 	result := make(chan error, 1)
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{
@@ -58,10 +65,21 @@ func RunHelper(args []string, input io.Reader, output io.Writer) error {
 			UseContentSize: true, Hidden: true,
 			Page: mygo.PageOptions{IsolatedPreview: true, DisableBindings: true, DevTools: mygo.DevToolsDisabled},
 		})
-		w.OnClosed(cancel)
-		w.Page().OnRenderProcessGone(func(string) { cancel() })
+		w.OnClosed(func() { setCancelReason("window-closed") })
+		w.Page().OnRenderProcessGone(func(reason string) {
+			switch reason {
+			case "crashed":
+				setCancelReason("render-crashed")
+			case "browser-exited":
+				setCancelReason("render-browser-exited")
+			case "unresponsive":
+				setCancelReason("render-unresponsive")
+			default:
+				setCancelReason("render-process-gone")
+			}
+		})
 		go func() {
-			err := serveDocument(ctx, w, input, output, nonce, sid)
+			err := serveDocument(ctx, w, input, output, nonce, sid, &cancelReason)
 			result <- err
 			w.Destroy()
 			mygo.App.Quit()
@@ -124,7 +142,7 @@ func loadHelperBlank(ctx context.Context, w *mygo.Window) error {
 	}
 }
 
-func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output io.Writer, nonce, sid string) (resultErr error) {
+func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output io.Writer, nonce, sid string, cancelReason *atomic.Value) (resultErr error) {
 	phase := "load-blank"
 	defer func() {
 		if resultErr == nil || phase == "" {
@@ -136,6 +154,11 @@ func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output 
 			code = "deadline-exceeded"
 		case errors.Is(resultErr, context.Canceled):
 			code = "canceled"
+			if cancelReason != nil {
+				if reason, ok := cancelReason.Load().(string); ok && validFailureCode(reason) {
+					code = reason
+				}
+			}
 		case errors.Is(resultErr, io.EOF):
 			code = "input-closed"
 		}
@@ -202,10 +225,6 @@ func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output 
 		return err
 	}
 	w.SetContentSize(doc.Width, initialViewportHeight(doc))
-	encoded, err := json.Marshal(shell)
-	if err != nil {
-		return err
-	}
 	if doc.openUIShell {
 		// The mode comes only from the nonce-checked parent document packet,
 		// after token/job/browser identity verification, never from HTML or JS.
@@ -215,7 +234,7 @@ func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output 
 		}
 	}
 	phase = "document-eval"
-	if _, err := w.Page().EvalContext(startup, "document.open();document.write("+string(encoded)+");document.close();true"); err != nil {
+	if err := writeShellDocument(startup, w.Page(), shell); err != nil {
 		return err
 	}
 	phase = "document-ready"
@@ -395,4 +414,62 @@ func serveDocument(ctx context.Context, w *mygo.Window, input io.Reader, output 
 			return err
 		}
 	}
+}
+
+const maxDocumentWriteChunkBytes = 512 * 1024
+
+func splitUTF8Chunks(s string, maxBytes int) []string {
+	if len(s) == 0 {
+		return nil
+	}
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return []string{s}
+	}
+	var chunks []string
+	for start := 0; start < len(s); {
+		end := start + maxBytes
+		if end >= len(s) {
+			chunks = append(chunks, s[start:])
+			break
+		}
+		for end > start && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		if end == start {
+			_, size := utf8.DecodeRuneInString(s[start:])
+			end = start + size
+		}
+		chunks = append(chunks, s[start:end])
+		start = end
+	}
+	return chunks
+}
+
+func writeShellDocument(ctx context.Context, page *mygo.Page, shell string) error {
+	chunks := splitUTF8Chunks(shell, maxDocumentWriteChunkBytes)
+	if len(chunks) <= 1 {
+		encoded, err := json.Marshal(shell)
+		if err != nil {
+			return err
+		}
+		_, err = page.EvalContext(ctx, "document.open();document.write("+string(encoded)+");document.close();true")
+		return err
+	}
+	// Stream multi-megabyte shells (such as OpenUI v2 with bundled libraries) in
+	// bounded chunks so a single CDP Runtime.evaluate call does not spike COM/Mojo
+	// IPC and browser-process commit memory inside the AppContainer job.
+	if _, err := page.EvalContext(ctx, "document.open();true"); err != nil {
+		return err
+	}
+	for _, chunk := range chunks {
+		encoded, err := json.Marshal(chunk)
+		if err != nil {
+			return err
+		}
+		if _, err := page.EvalContext(ctx, "document.write("+string(encoded)+");true"); err != nil {
+			return err
+		}
+	}
+	_, err := page.EvalContext(ctx, "document.close();true")
+	return err
 }
