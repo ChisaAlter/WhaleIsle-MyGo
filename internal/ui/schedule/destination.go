@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
@@ -38,13 +37,13 @@ func (d destinationDraft) request(m Model, original schedstore.DeliveryTarget) (
 	target := schedstore.ScheduleDestination{Kind: d.kind}
 	if d.kind == "session" {
 		if !validDeliverySession(m, d.session) {
-			return target, fmt.Errorf("%s", scheduleText("请选择当前可用且未归档的会话。", "Choose a current, available session that is not archived."))
+			return target, validationError{zh: "请选择当前可用且未归档的会话。", en: "Choose a current, available session that is not archived."}
 		}
 		target.SessionID = d.session
 		return target, nil
 	}
 	if d.kind != "new" && d.kind != "new_once" {
-		return target, fmt.Errorf("%s", scheduleText("请选择投递目标。", "Choose a delivery destination."))
+		return target, validationError{zh: "请选择投递目标。", en: "Choose a delivery destination."}
 	}
 	if d.cwd != "" {
 		current := false
@@ -55,7 +54,7 @@ func (d destinationDraft) request(m Model, original schedstore.DeliveryTarget) (
 			}
 		}
 		if !current {
-			return target, fmt.Errorf("%s", scheduleText("投递工作区已不在当前 Host 的可用目录中；请重新选择。", "This delivery workspace is no longer available on the current Host. Choose it again."))
+			return target, validationError{zh: "投递工作区已不在当前 Host 的可用目录中；请重新选择。", en: "This delivery workspace is no longer available on the current Host. Choose it again."}
 		}
 		target.Create = &schedstore.NewSessionLocation{CWD: d.cwd}
 	}

@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -330,4 +331,24 @@ func TestNativeManagedTaskLifecycle(t *testing.T) {
 		t.Fatalf("history did not open the exact linked session: %q", openedSession)
 	}
 	assertCalls("create,target,rrule,pause,resume,run")
+}
+
+func TestValidationMessageLocalizesTypedValidationWithoutRawLeak(t *testing.T) {
+	old := i18n.Locale()
+	t.Cleanup(func() { i18n.SetLocale(old) })
+
+	err := validationError{zh: "请输入任务内容", en: "Enter a task instruction."}
+	i18n.SetLocale(i18n.LocaleZH)
+	if got := validationMessage(err); got != "请输入任务内容" {
+		t.Fatalf("zh validationMessage = %q", got)
+	}
+	i18n.SetLocale(i18n.LocaleEN)
+	if got := validationMessage(err); got != "Enter a task instruction." {
+		t.Fatalf("en validationMessage = %q", got)
+	}
+
+	raw := errors.New("opaque internal fault token")
+	if got := validationMessage(raw); strings.Contains(got, "opaque internal fault token") || got == "" {
+		t.Fatalf("unexpected raw fallback validationMessage = %q", got)
+	}
 }

@@ -45,9 +45,10 @@ func authoredRRule(value string) (string, error) {
 	}
 	if len(lines) != 2 || !strings.HasPrefix(lines[1], "RRULE:") || len(lines[1]) == len("RRULE:") ||
 		start == nil || (start[2] == "" && start[4] != "Z") || (start[2] != "" && start[4] != "") {
-		return "", fmt.Errorf("%s", scheduleText(
-			"请输入一行 DTSTART（注明时区或 UTC 的 Z 后缀）及一行 RRULE。具体规则由 Host 校验。",
-			"Enter one DTSTART line (with a time zone or a UTC Z suffix) and one RRULE line. The Host validates the rule."))
+		return "", validationError{
+			zh: "请输入一行 DTSTART（注明时区或 UTC 的 Z 后缀）及一行 RRULE。具体规则由 Host 校验。",
+			en: "Enter one DTSTART line (with a time zone or a UTC Z suffix) and one RRULE line. The Host validates the rule.",
+		}
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -138,12 +139,12 @@ func (d *taskDraft) monthlyRecurrence(now time.Time) (string, error) {
 	interval, iok := monthlyNumber(d.MonthInterval, maxMonthlyInterval)
 	day, dok := monthlyNumber(d.MonthDay, 31)
 	if !iok || !dok {
-		return "", fmt.Errorf("%s", scheduleText("请输入有效的月份间隔，以及 1 到 31 日之间的日期。", "Enter a positive month interval and a day from 1 to 31."))
+		return "", validationError{zh: "请输入有效的月份间隔，以及 1 到 31 日之间的日期。", en: "Enter a positive month interval and a day from 1 to 31."}
 	}
 	loc, err := time.LoadLocation(d.Zone)
 	clock, clockErr := time.Parse("15:04:05", d.Clock)
 	if err != nil || clockErr != nil {
-		return "", fmt.Errorf("%s", scheduleText("请选择有效的时区和时间。", "Choose a valid time zone and clock time."))
+		return "", validationError{zh: "请选择有效的时区和时间。", en: "Choose a valid time zone and clock time."}
 	}
 	rule := fmt.Sprintf("FREQ=MONTHLY;INTERVAL=%d;BYMONTHDAY=%d,-1;BYSETPOS=1", interval, day)
 	start := now.In(loc).Format(rruleWallFormat)

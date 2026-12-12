@@ -122,16 +122,16 @@ func (d *taskDraft) anchoredRecurrence() (string, error) {
 	unit := d.AnchorUnit
 	interval, ok := monthlyNumber(d.AnchorInterval, maxMonthlyInterval)
 	if !anchoredUnit(unit) || !ok {
-		return "", fmt.Errorf("%s", scheduleText("请选择有效的周期单位和正数间隔。", "Choose a recurrence unit and a positive interval."))
+		return "", validationError{zh: "请选择有效的周期单位和正数间隔。", en: "Choose a recurrence unit and a positive interval."}
 	}
 	loc, zoneErr := time.LoadLocation(d.Zone)
 	instant, dateErr := time.Parse(time.RFC3339Nano, d.At)
 	if zoneErr != nil || dateErr != nil {
-		return "", fmt.Errorf("%s", scheduleText("请选择有效的起始日期、时间和时区。", "Choose a valid start date, time, and time zone."))
+		return "", validationError{zh: "请选择有效的起始日期、时间和时区。", en: "Choose a valid start date, time, and time zone."}
 	}
 	local := instant.In(loc)
 	if local.Year() < 1 || local.Year() > 9999 {
-		return "", fmt.Errorf("%s", scheduleText("请选择有效的起始日期、时间和时区。", "Choose a valid start date, time, and time zone."))
+		return "", validationError{zh: "请选择有效的起始日期、时间和时区。", en: "Choose a valid start date, time, and time zone."}
 	}
 	rule := fmt.Sprintf("FREQ=%s;INTERVAL=%d", unit, interval)
 	if unit == "WEEKLY" {
@@ -140,7 +140,7 @@ func (d *taskDraft) anchoredRecurrence() (string, error) {
 		for _, part := range strings.Split(d.Weekdays, ",") {
 			n, err := strconv.Atoi(strings.TrimSpace(part))
 			if err != nil || n < 1 || n > 7 || seen[n-1] {
-				return "", fmt.Errorf("%s", scheduleText("请至少选择一个星期，且不要重复。", "Choose at least one weekday without duplicates."))
+				return "", validationError{zh: "请至少选择一个星期，且不要重复。", en: "Choose at least one weekday without duplicates."}
 			}
 			seen[n-1] = true
 			days = append(days, anchorWeekdays[n-1])

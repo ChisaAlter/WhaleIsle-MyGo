@@ -3,8 +3,28 @@ package schedule
 import (
 	"errors"
 
+	"whaleisle/internal/errcopy"
 	schedstore "whaleisle/internal/store/schedule"
 )
+
+type validationError struct {
+	zh, en string
+}
+
+func (e validationError) Error() string {
+	return scheduleText(e.zh, e.en)
+}
+
+func validationMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	var ve validationError
+	if errors.As(err, &ve) {
+		return scheduleText(ve.zh, ve.en)
+	}
+	return errcopy.Sentence(err)
+}
 
 // The Host's recovery code determines the user's next action. Transport/storage
 // diagnostics and wire codes stay out of the normal task editor.

@@ -2,7 +2,6 @@ package schedule
 
 import (
 	"strings"
-	"whaleisle/internal/errcopy"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/coss"
@@ -38,7 +37,7 @@ func (p *Panel) detailFeedback(c *ui.Context, m Model, d *taskDraft, blocked boo
 			if err == nil {
 				p.status, p.actionFailed = "", false
 			} else {
-				p.status = errcopy.Sentence(err)
+				p.status = validationMessage(err)
 			}
 			p.statusDraft = d.draftKey()
 		}
