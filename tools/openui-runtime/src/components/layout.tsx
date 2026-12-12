@@ -3,13 +3,14 @@ import React, { useLayoutEffect, useRef, useState, type CSSProperties } from 're
 import { defineComponent, type DefinedComponent } from '@openuidev/react-lang';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { z } from 'zod/v4';
+import { ouiTokens, safeColor as resolveSafeColor } from './tokens';
 
 const alignment = z.enum(['start', 'center', 'end', 'stretch']);
 const justification = z.enum(['start', 'center', 'end', 'between']);
 const length = z.union([z.number(), z.string()]);
 const radius = z.union([z.enum(['sm', 'md', 'lg', 'xl', 'full']), z.number()]);
-const borderColor = 'var(--oui-border, #d9e0e8)';
-const surfaceColor = 'var(--oui-surface, #f3f6fa)';
+const borderColor = ouiTokens.border;
+const surfaceColor = ouiTokens.surface;
 
 function bounded(value: unknown, fallback: number, ceiling = 10000): number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -34,25 +35,7 @@ function safeLength(value: unknown): CSSProperties['width'] {
 }
 
 function safeColor(value: unknown, background = false): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const colors: Record<string, string> = {
-    ink: 'var(--oui-ink, #172337)', muted: 'var(--oui-muted, #526379)',
-    faint: 'var(--oui-faint, #7b899b)', surface: surfaceColor,
-    info: '#245fba', success: '#18734d', warning: '#936015', danger: '#b43245',
-    purple: '#7945b7', pink: '#b5357a', chart1: '#386cc9', chart2: '#188773',
-    chart3: '#ad7226', chart4: '#8451bc', chart5: '#c15371', chart6: '#2484a6',
-  };
-  const tints: Record<string, string> = {
-    info: '#eaf2ff', success: '#e8f6ed', warning: '#fff4df', danger: '#ffedf0',
-    purple: '#f2ebff', pink: '#ffedf6',
-  };
-  const text = value.trim();
-  if (background && Object.hasOwn(tints, text)) return tints[text];
-  if (Object.hasOwn(colors, text)) return colors[text];
-  if (/^#[\da-f]{3,4}$|^#[\da-f]{6}$|^#[\da-f]{8}$/i.test(text)) return text;
-  if (/^[a-z]+$/i.test(text)) return text;
-  if (/^(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\([\d\s.,%/+\-]+\)$/i.test(text)) return text;
-  return undefined;
+  return resolveSafeColor(value, { background });
 }
 
 function safeRadius(value: unknown): number | undefined {

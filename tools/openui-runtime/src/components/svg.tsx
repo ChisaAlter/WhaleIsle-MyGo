@@ -3,8 +3,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { defineComponent, type DefinedComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { ouiTokens, semanticColors } from './tokens';
 
-const ink = 'var(--oui-ink, #172337)';
+const ink = ouiTokens.ink;
 const names = new Set(['Svg', 'Circle', 'Ellipse', 'Rect', 'Line', 'Path', 'Polyline', 'Polygon', 'G', 'SvgText']);
 const maxMagnitude = 1_000_000;
 const maxGeometryLength = 100_000;
@@ -46,13 +47,7 @@ function length(value: unknown, field: string): string | number | undefined {
   return invalid(field, 'use a non-negative number, a simple CSS length, or auto');
 }
 
-const palette: Record<string, string> = {
-  ink, muted: 'var(--oui-muted, #526379)', faint: 'var(--oui-faint, #7b899b)',
-  surface: 'var(--oui-surface, #f3f6fa)', info: '#245fba', success: '#18734d',
-  warning: '#936015', danger: '#b43245', purple: '#7945b7', pink: '#b5357a',
-  chart1: '#386cc9', chart2: '#188773', chart3: '#ad7226', chart4: '#8451bc',
-  chart5: '#c15371', chart6: '#2484a6',
-};
+const palette: Readonly<Record<string, string>> = semanticColors;
 const namedColors = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor').split(' '));
 
 function paint(value: unknown, field: string): string | undefined {
@@ -179,8 +174,8 @@ function DrawingError({ message }: { message: string }) {
   }, [report, id, message]);
   // The outer HTML summary remains visible even inside an invisible/transformed G.
   return report
-    ? <g role="alert" aria-label={message}><title>{message}</title><text x={4} y={16} fontSize={12} fill="#b43245">{message}</text></g>
-    : <div className="oui-svg-error" role="alert" style={{ color: '#b43245', padding: 12, border: '1px solid currentColor', borderRadius: 6 }}>{message}</div>;
+    ? <g role="alert" aria-label={message}><title>{message}</title><text x={4} y={16} fontSize={12} fill={ouiTokens.danger}>{message}</text></g>
+    : <div className="oui-svg-error" role="alert" style={{ color: ouiTokens.danger, padding: 12, border: '1px solid currentColor', borderRadius: 6 }}>{message}</div>;
 }
 
 function failure(name: string, error: unknown): ReactNode {
@@ -231,7 +226,7 @@ const Svg = defineComponent({
       const messages = [...new Set(Object.values(errors))];
       return <div className="oui-svg-container" style={{ minWidth: 0, maxWidth: '100%' }}>
         <reportContext.Provider value={report}>{drawing}</reportContext.Provider>
-        {messages.length > 0 && <div className="oui-svg-errors" role="alert" style={{ color: '#b43245', padding: 12, border: '1px solid currentColor', borderRadius: 6, marginTop: 8 }}>
+        {messages.length > 0 && <div className="oui-svg-errors" role="alert" style={{ color: ouiTokens.danger, padding: 12, border: '1px solid currentColor', borderRadius: 6, marginTop: 8 }}>
           {messages.map((message) => <div key={message}>{message}</div>)}
         </div>}
       </div>;

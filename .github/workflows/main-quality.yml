@@ -166,7 +166,7 @@ jobs:
         run: go test -race -count=1 -run 'TestBeam|TestEffect' ./internal/ui/composer ./internal/ui/settings
       - name: Test mobile runtime and release acceptance contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs
+        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs
       - name: Test MyGo UI scroll invariants with race detector
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo

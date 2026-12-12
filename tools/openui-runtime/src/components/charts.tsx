@@ -2,10 +2,11 @@
 import React, { useId, useState, type ReactNode } from 'react';
 import { defineComponent, type DefinedComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
+import { ouiTokens } from './tokens';
 
 const palette = ['#386cc9', '#188773', '#ad7226', '#8451bc', '#c15371', '#2484a6'];
-const border = 'var(--oui-border, #d9e0e8)';
-const muted = 'var(--oui-muted, #526379)';
+const border = ouiTokens.border;
+const muted = ouiTokens.muted;
 const cellStyle = { padding: '8px 12px', borderBottom: `1px solid ${border}`, verticalAlign: 'top' } as const;
 const chartSchema = z.object({
   // Key insertion order is the public positional calling convention.
@@ -105,7 +106,7 @@ function Tooltip({ id, props, data, address, display }: {
 }
 
 function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
-  return <div role={error ? 'alert' : 'status'} style={{ padding: 12, border: `1px solid ${error ? '#b43245' : border}`, borderRadius: 8, color: error ? '#b43245' : muted }}>{children}</div>;
+  return <div role={error ? 'alert' : 'status'} style={{ padding: 12, border: `1px solid ${error ? ouiTokens.danger : border}`, borderRadius: 8, color: error ? ouiTokens.danger : muted }}>{children}</div>;
 }
 
 function formatValue(props: ChartProps): (value: number) => string {
