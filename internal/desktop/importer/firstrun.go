@@ -355,61 +355,69 @@ func RunFirstRun(ctx context.Context, plan FirstRunPlan) (FirstRunResult, error)
 			note("credentials.json: copied")
 		}
 	}
+	// The catalog is built here, where the copy needs it, and not in the
+	// plan: planning runs while a page is being drawn, and reading a
+	// session title costs a decode of its log. Calling BuildCatalogContext
+	// unconditionally ensures a symlinked or unreadable dsh-home surfaces
+	// its scan error instead of being skipped, while a missing dsh-home
+	// returns an empty catalog with a nil error.
+	dshSrc := filepath.Join(plan.Source, "dsh-home")
+	cat, catErr := BuildCatalogContext(ctx, dshSrc, filepath.Join(plan.Dest, "dsh-home"))
+	if catErr != nil {
+		result.Message = "dsh-home: scan failed: " + catErr.Error()
+		note(result.Message)
+		_ = writeFirstRunMarker(plan.Dest, firstRunMarkerFor(result, catErr))
+		return result, catErr
+	}
 	var sourceDshHome string
-	if dshSrc := filepath.Join(plan.Source, "dsh-home"); entryExists(dshSrc, true) {
+	if cat.SourceHome != "" {
 		sourceDshHome = dshSrc
-		// The catalog is built here, where the copy needs it, and not in the
-		// plan: planning runs while a page is being drawn, and reading a
-		// session title costs a decode of its log.
-		cat, catErr := BuildCatalogContext(ctx, dshSrc, filepath.Join(plan.Dest, "dsh-home"))
-		if catErr == nil && cat.SourceHome != "" {
-			for _, p := range cat.Plugins {
-				if p.Blocker.Importable() {
-					result.OmittedReinstallablePlugins++
-					note(fmt.Sprintf("plugin %s: omitted during quick copy (reinstallable: %s)", p.ID, PluginReinstallSpec(p.ID, p.Spec)))
-				} else {
-					result.OmittedManualPlugins++
-					reason := p.PluginSkipReason.String()
-					if reason == "" {
-						reason = p.Blocker.String()
-					}
-					note(fmt.Sprintf("plugin %s: omitted during quick copy (%s)", p.ID, reason))
+		for _, p := range cat.Plugins {
+			if p.Blocker.Importable() {
+				result.OmittedReinstallablePlugins++
+				note(fmt.Sprintf("plugin %s: omitted during quick copy (reinstallable: %s)", p.ID, PluginReinstallSpec(p.ID, p.Spec)))
+			} else {
+				result.OmittedManualPlugins++
+				reason := p.PluginSkipReason.String()
+				if reason == "" {
+					reason = p.Blocker.String()
 				}
+				note(fmt.Sprintf("plugin %s: omitted during quick copy (%s)", p.ID, reason))
 			}
 		}
-		selection := SelectionFromCatalog(cat, cat.HasAttachments, false)
-		// A first run has no marketplace session to reinstall plugins with;
-		// Launcher Data Import owns that afterwards.
-		selection.SelectedPluginIDs = nil
-		if catErr == nil && cat.SourceHome != "" && selection.Count() > 0 {
-			applied, err := ApplyCatalogWithPlugins(ctx, cat, selection, nil, nil)
-			// Permanent credential outcomes (a referenced key absent from the
-			// legacy profile or stored in an unsupported/encrypted format)
-			// cannot succeed on retry, matching the credentials.json skip
-			// invariant above. Keep "failed" rows (unreadable, unsafe, or
-			// publication errors) as failures so they stay retryable.
-			skippedCreds := 0
-			for _, row := range applied.Credentials {
-				if row.Status == "missing" || row.Status == "unsupported" {
-					skippedCreds++
-				}
+	}
+	selection := SelectionFromCatalog(cat, cat.HasAttachments, false)
+	// A first run has no marketplace session to reinstall plugins with;
+	// Launcher Data Import owns that afterwards.
+	selection.SelectedPluginIDs = nil
+	if cat.SourceHome != "" && selection.Count() > 0 {
+		applied, err := ApplyCatalogWithPlugins(ctx, cat, selection, nil, nil)
+		// Permanent credential outcomes (a referenced key absent from the
+		// legacy profile or stored in an unsupported/encrypted format)
+		// cannot succeed on retry, matching the credentials.json skip
+		// invariant above. Keep "failed" rows (unreadable, unsafe, or
+		// publication errors) as failures so they stay retryable.
+		skippedCreds := 0
+		for _, row := range applied.Credentials {
+			if row.Status == "missing" || row.Status == "unsupported" {
+				skippedCreds++
 			}
-			appliedFailed := applied.Failed - skippedCreds
-			if appliedFailed < 0 {
-				appliedFailed = 0
-			}
-			result.Copied += applied.Copied
-			result.Skipped += applied.Skipped + skippedCreds
-			result.Failed += appliedFailed
-			result.Journal = append(result.Journal, applied.Journal...)
-			if err != nil {
-				// Completed items stay and the marker records the partial run,
-				// so the next launch offers to finish it instead of treating the
-				// destination as a profile the user already chose.
-				result.Message = applied.Message
-				_ = writeFirstRunMarker(plan.Dest, firstRunMarkerWithHandoff(result, err, sourceDshHome))
-				return result, err
-			}
+		}
+		appliedFailed := applied.Failed - skippedCreds
+		if appliedFailed < 0 {
+			appliedFailed = 0
+		}
+		result.Copied += applied.Copied
+		result.Skipped += applied.Skipped + skippedCreds
+		result.Failed += appliedFailed
+		result.Journal = append(result.Journal, applied.Journal...)
+		if err != nil {
+			// Completed items stay and the marker records the partial run,
+			// so the next launch offers to finish it instead of treating the
+			// destination as a profile the user already chose.
+			result.Message = applied.Message
+			_ = writeFirstRunMarker(plan.Dest, firstRunMarkerWithHandoff(result, err, sourceDshHome))
+			return result, err
 		}
 	}
 	result.Message = fmt.Sprintf("copied %d, skipped %d, failed %d", result.Copied, result.Skipped, result.Failed)
