@@ -1246,10 +1246,16 @@ func (s *mainState) setFilesPaneOpen(open bool) {
 
 func (s *mainState) closeTerminal() {
 	s.mu.Lock()
-	s.terminalSessions.Close()
+	detached := s.terminalSessions.Detach()
 	s.terminalPanel = nil
 	s.terminalShellsNote = ""
 	s.mu.Unlock()
+	if detached == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), terminalCloseTimeout)
+	defer cancel()
+	closeTerminalSessionsWait(ctx, detached)
 }
 
 func (s *mainState) restartTerminal(workspaceRoot string, systemDark bool) {
@@ -2793,6 +2799,7 @@ func main() {
 		// are Tier C (internal/app/startup/plan.go): first use of the
 		// feature or 30 s after WorkbenchReady.
 		state.registerDeferredStartup(win, userData, !isolatedDesktopRun())
+		registerTerminalShutdownHooks(win.OnClosed, mygo.App.OnQuit, &state)
 		mygo.App.OnQuit(state.assistantService().CancelProactiveMonitor)
 		mygo.App.OnQuit(func() {
 			if err := state.flushPendingConfigWrites(); err != nil {
