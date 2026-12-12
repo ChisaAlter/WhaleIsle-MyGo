@@ -150,15 +150,58 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 -run 'TestBeam|TestEffect' ./internal/ui/composer ./internal/ui/settings
-      - name: Test mobile runtime and release acceptance contracts
+      - name: Test mobile runtime, release acceptance and standalone pet renderer contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs
+        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs
       - name: Test MyGo UI scroll invariants with race detector
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 -skip '^TestDiffFrameAllocs$' ./ui
+      - name: Test MyGo fork packages (Linux)
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        working-directory: third_party/mygo
+        run: |
+          # TestReleaseBuildStripsTestHooks invokes pwsh + scripts/build-release.ps1
+          # and is executed by name on windows-latest in windows-zero-webview-gate.
+          go test -count=1 -skip '^TestReleaseBuildStripsTestHooks$' .
+          go test -count=1 \
+            ./cmd/mygo \
+            ./examples/counter-native \
+            ./examples/effort-slider \
+            ./examples/gallery \
+            ./examples/vibrancy \
+            ./internal/accelerator \
+            ./internal/darwin \
+            ./internal/e2e \
+            ./internal/fake \
+            ./internal/gamut \
+            ./internal/gpu \
+            ./internal/gpu/gl \
+            ./internal/linux \
+            ./internal/platform \
+            ./internal/raster \
+            ./internal/scene \
+            ./internal/svg \
+            ./internal/tsgen \
+            ./internal/uimigrate \
+            ./internal/uivet \
+            ./internal/update \
+            ./internal/windows \
+            ./plugins/fetch \
+            ./plugins/glass \
+            ./plugins/sqlite \
+            ./plugins/terminal \
+            ./plugins/terminal/internal/pty \
+            ./plugins/terminal/internal/vt \
+            ./plugins/updater \
+            ./plugins/updater/internal/markdown \
+            ./plugins/updater/native \
+            ./plugins/websocket \
+            ./singleinstance \
+            ./transfer \
+            ./ui
 
   ui-windows:
     name: UI packages (Windows)
@@ -186,13 +229,7 @@ jobs:
           # job: their tests compile on Linux but exercise layout, rendering and
           # platform copy that have only ever been verified on Windows. Every
           # test added here must pass on a clean runner.
-          # TestAccountAvatarLoadsAsyncCachesNegativeAndBoundsLRU asserts a timing
-          # outcome rather than a contract: it requires the first render to return
-          # before the async avatar decode finishes, and a hosted runner can win
-          # that race. Excluded by name here so the exclusion stays visible where
-          # this job is read, instead of hiding as a skip inside the test.
           go test -count=1 -p 4 \
-            -skip '^TestAccountAvatarLoadsAsyncCachesNegativeAndBoundsLRU$' \
             ./internal/ui/settings \
             ./internal/ui/files \
             ./internal/ui/chat \
@@ -242,10 +279,10 @@ jobs:
           go test -count=1 \
             -run '^TestDirectoryPickerNativeModeAndWorkspacePersistMergeExternalConfigEdit$' \
             ./cmd/whaleisle
-      - name: Test MyGo UI and D3D11 GPU invariants
+      - name: Test MyGo UI, text and D3D11 GPU invariants
         shell: bash
         working-directory: third_party/mygo
-        run: go test -count=1 ./ui ./internal/gpu/...
+        run: go test -count=1 ./ui ./internal/text ./internal/gpu ./internal/gpu/d3d11/...
 
   windows-native-packages:
     name: Windows native packages

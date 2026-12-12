@@ -6,6 +6,10 @@
 package cicoverage
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path"
 	"path/filepath"
@@ -45,6 +49,7 @@ var scanExcludedDirs = map[string]bool{
 // whose directory stops containing test files, is stale: the guard fails so
 // the table stays honest instead of quietly hiding coverage regressions.
 var UncoveredExemptions = map[string]string{
+	"./third_party/mygo/internal/gpu/metal":   "build tag darwin only; third_party/mygo Metal GPU tests are not wired into macos-native-packages",
 	"./tools/functional-local-settings-check": "build tag functionalacceptance only; the tests require a staged desktop runtime (WHALEISLE_FUNCTIONAL_RUNTIME with bundled node and vendor/deepseek-harness) plus explicit owned roots, so they run in the manual functional-acceptance harness rather than on a hosted runner",
 }
 
@@ -177,34 +182,55 @@ func DarwinPackages(root string) ([]string, error) {
 	return pkgs, nil
 }
 
-// TestPackages walks root and returns every directory holding at least one
-// *_test.go file as sorted "./"-prefixed slash paths.
+// TestPackages walks root and any local directory replace targets declared in
+// go.mod, returning every directory holding at least one *_test.go file as
+// sorted "./"-prefixed slash paths.
 func TestPackages(root string) ([]string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
 	found := map[string]bool{}
-	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != root {
-				base := d.Name()
-				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if strings.HasSuffix(d.Name(), "_test.go") {
-			rel, err := filepath.Rel(root, filepath.Dir(p))
+	walk := func(scanRoot string) error {
+		return filepath.WalkDir(scanRoot, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			found["./"+filepath.ToSlash(rel)] = true
-		}
-		return nil
-	})
+			if d.IsDir() {
+				if p != scanRoot {
+					base := d.Name()
+					if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			}
+			if strings.HasSuffix(d.Name(), "_test.go") {
+				rel, err := filepath.Rel(absRoot, filepath.Dir(p))
+				if err != nil {
+					return err
+				}
+				relSlash := filepath.ToSlash(rel)
+				if relSlash == "." {
+					found["./"] = true
+				} else {
+					found["./"+relSlash] = true
+				}
+			}
+			return nil
+		})
+	}
+	if err := walk(absRoot); err != nil {
+		return nil, err
+	}
+	replaceDirs, err := localReplaceDirs(absRoot)
 	if err != nil {
 		return nil, err
+	}
+	for _, dir := range replaceDirs {
+		if err := walk(dir); err != nil {
+			return nil, err
+		}
 	}
 	pkgs := make([]string, 0, len(found))
 	for p := range found {
@@ -212,6 +238,101 @@ func TestPackages(root string) ([]string, error) {
 	}
 	sort.Strings(pkgs)
 	return pkgs, nil
+}
+
+// localReplaceDirs parses go.mod in root and returns sorted absolute paths of
+// local directory replace targets that resolve inside root and exist on disk.
+func localReplaceDirs(root string) ([]string, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var dirs []string
+	inBlock := false
+	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = line[:idx]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inBlock {
+			if line == ")" {
+				inBlock = false
+				continue
+			}
+			if dir := resolveLocalReplaceLine(absRoot, line); dir != "" && !seen[dir] {
+				seen[dir] = true
+				dirs = append(dirs, dir)
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "replace") {
+			if len(line) > len("replace") && line[len("replace")] != ' ' && line[len("replace")] != '\t' && line[len("replace")] != '(' {
+				continue
+			}
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "replace"))
+			if strings.HasPrefix(rest, "(") {
+				inBlock = true
+				inner := strings.TrimSpace(strings.TrimPrefix(rest, "("))
+				if strings.HasSuffix(inner, ")") {
+					inBlock = false
+					inner = strings.TrimSpace(strings.TrimSuffix(inner, ")"))
+				}
+				if inner != "" {
+					if dir := resolveLocalReplaceLine(absRoot, inner); dir != "" && !seen[dir] {
+						seen[dir] = true
+						dirs = append(dirs, dir)
+					}
+				}
+				continue
+			}
+			if dir := resolveLocalReplaceLine(absRoot, rest); dir != "" && !seen[dir] {
+				seen[dir] = true
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	sort.Strings(dirs)
+	return dirs, nil
+}
+
+func resolveLocalReplaceLine(absRoot, line string) string {
+	_, rhs, ok := strings.Cut(line, "=>")
+	if !ok {
+		return ""
+	}
+	fields := strings.Fields(strings.TrimSpace(rhs))
+	if len(fields) != 1 {
+		return ""
+	}
+	target := fields[0]
+	if unq, err := strconv.Unquote(target); err == nil {
+		target = unq
+	}
+	target = filepath.ToSlash(target)
+	if !strings.HasPrefix(target, "./") && !strings.HasPrefix(target, "../") {
+		return ""
+	}
+	candidate := filepath.Clean(filepath.Join(absRoot, filepath.FromSlash(target)))
+	rel, err := filepath.Rel(absRoot, candidate)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	info, err := os.Stat(candidate)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return candidate
 }
 
 type workflowDoc struct {
@@ -254,40 +375,27 @@ type workflowStep struct {
 	WorkingDirectory string            `yaml:"working-directory"`
 }
 
-// ParseCoveredPatterns parses workflow with YAML semantics and extracts the
-// package arguments of every full-package `go test` command in active jobs and
-// steps. It returns "./"-prefixed repo-relative patterns; a trailing "/..."
-// marks a subtree wildcard.
-func ParseCoveredPatterns(workflow []byte) (map[string]bool, error) {
-	return parseCoveredPatterns(workflow, nil)
+// GoTestCommand describes a full-package `go test` invocation parsed from an
+// active workflow step, along with any targeted `-skip` patterns applied to it.
+type GoTestCommand struct {
+	Patterns     []string
+	SkipPatterns []string
 }
 
-// ParseMacOSCoveredPatterns parses workflow with YAML semantics and extracts
-// the package arguments of every full-package `go test` command in active jobs
-// running on a macOS runner (runs-on: macos-*).
-func ParseMacOSCoveredPatterns(workflow []byte) (map[string]bool, error) {
-	return parseCoveredPatterns(workflow, func(job workflowJob) bool {
-		return isMacOSRunner(job.RunsOn)
-	})
+// ParseGoTestCommands parses workflow with YAML semantics and extracts every
+// full-package `go test` command in active jobs and steps, preserving each
+// command's resolved package patterns and targeted `-skip` patterns.
+func ParseGoTestCommands(workflow []byte) ([]GoTestCommand, error) {
+	return parseGoTestCommands(workflow, nil)
 }
 
-// MacOSCoveredPatterns extracts full-package `go test` patterns from active
-// macOS jobs, failing closed (empty map) if workflow is malformed YAML.
-func MacOSCoveredPatterns(workflow []byte) map[string]bool {
-	patterns, err := ParseMacOSCoveredPatterns(workflow)
-	if err != nil {
-		return map[string]bool{}
-	}
-	return patterns
-}
-
-func parseCoveredPatterns(workflow []byte, includeJob func(workflowJob) bool) (map[string]bool, error) {
+func parseGoTestCommands(workflow []byte, includeJob func(workflowJob) bool) ([]GoTestCommand, error) {
 	var doc workflowDoc
 	if err := yaml.Unmarshal(workflow, &doc); err != nil {
 		return nil, err
 	}
 	docGoFlags, _ := lookupEnvCI(doc.Env, "GOFLAGS")
-	patterns := map[string]bool{}
+	var cmds []GoTestCommand
 	for _, job := range doc.Jobs {
 		if isDisabledIf(job.If) || isContinueOnError(job.ContinueOnError) {
 			continue
@@ -318,9 +426,48 @@ func parseCoveredPatterns(workflow []byte, includeJob func(workflowJob) bool) (m
 			if wd == "" {
 				wd = jobWD
 			}
-			for _, pat := range goTestPackageArgs(step.Run, wd) {
-				patterns[pat] = true
-			}
+			cmds = append(cmds, goTestCommands(step.Run, wd)...)
+		}
+	}
+	return cmds, nil
+}
+
+// ParseCoveredPatterns parses workflow with YAML semantics and extracts the
+// package arguments of every full-package `go test` command in active jobs and
+// steps. It returns "./"-prefixed repo-relative patterns; a trailing "/..."
+// marks a subtree wildcard.
+func ParseCoveredPatterns(workflow []byte) (map[string]bool, error) {
+	return parseCoveredPatterns(workflow, nil)
+}
+
+// ParseMacOSCoveredPatterns parses workflow with YAML semantics and extracts
+// the package arguments of every full-package `go test` command in active jobs
+// running on a macOS runner (runs-on: macos-*).
+func ParseMacOSCoveredPatterns(workflow []byte) (map[string]bool, error) {
+	return parseCoveredPatterns(workflow, func(job workflowJob) bool {
+		return isMacOSRunner(job.RunsOn)
+	})
+}
+
+// MacOSCoveredPatterns extracts full-package `go test` patterns from active
+// macOS jobs, failing closed (empty map) if workflow is malformed YAML.
+func MacOSCoveredPatterns(workflow []byte) map[string]bool {
+	patterns, err := ParseMacOSCoveredPatterns(workflow)
+	if err != nil {
+		return map[string]bool{}
+	}
+	return patterns
+}
+
+func parseCoveredPatterns(workflow []byte, includeJob func(workflowJob) bool) (map[string]bool, error) {
+	cmds, err := parseGoTestCommands(workflow, includeJob)
+	if err != nil {
+		return nil, err
+	}
+	patterns := map[string]bool{}
+	for _, cmd := range cmds {
+		for _, pat := range cmd.Patterns {
+			patterns[pat] = true
 		}
 	}
 	return patterns, nil
@@ -694,11 +841,10 @@ type heredocSpec struct {
 	stripTabs bool
 }
 
-// goTestPackageArgs finds full-package `go test` commands inside a step script
-// and returns their package arguments resolved against the step's
-// working-directory.
-func goTestPackageArgs(runScript, workDir string) []string {
-	var pats []string
+// goTestCommands finds full-package `go test` commands inside a step script
+// and returns their resolved package patterns and targeted `-skip` flags.
+func goTestCommands(runScript, workDir string) []GoTestCommand {
+	var out []GoTestCommand
 	stepGoFlagsActive := false
 	for _, line := range joinShellLines(runScript) {
 		for _, cmd := range splitShellCommands(line) {
@@ -708,10 +854,12 @@ func goTestPackageArgs(runScript, workDir string) []string {
 			if cmd.followedByOr || stepGoFlagsActive {
 				continue
 			}
-			pats = append(pats, parseGoTestCommand(cmd.tokens, workDir)...)
+			if parsed, ok := parseGoTestCommand(cmd.tokens, workDir); ok {
+				out = append(out, parsed)
+			}
 		}
 	}
-	return pats
+	return out
 }
 
 func updateStepGoFlags(tokens []shellToken, active *bool) bool {
@@ -1069,14 +1217,14 @@ func scanBacktickSubst(s string, start int) int {
 	return len(s)
 }
 
-func parseGoTestCommand(cmd []shellToken, workDir string) []string {
+func parseGoTestCommand(cmd []shellToken, workDir string) (GoTestCommand, bool) {
 	idx := 0
 	for idx < len(cmd) {
 		v := cmd[idx].val
 		if isShellEnvAssign(v) {
 			k, val, _ := strings.Cut(v, "=")
 			if strings.EqualFold(k, "GOFLAGS") && strings.TrimSpace(val) != "" {
-				return nil
+				return GoTestCommand{}, false
 			}
 			idx++
 			continue
@@ -1084,16 +1232,17 @@ func parseGoTestCommand(cmd []shellToken, workDir string) []string {
 		break
 	}
 	if idx+1 >= len(cmd) || cmd[idx].val != "go" || cmd[idx+1].val != "test" {
-		return nil
+		return GoTestCommand{}, false
 	}
 	args := cmd[idx+2:]
 	for _, tok := range args {
 		if tok.hasCmdSubst {
-			return nil
+			return GoTestCommand{}, false
 		}
 	}
 
 	var pats []string
+	var skips []string
 	effectiveWD := workDir
 	seenPkg := false
 	stopPkgs := false
@@ -1111,32 +1260,35 @@ func parseGoTestCommand(cmd []shellToken, workDir string) []string {
 			name = strings.TrimPrefix(name, "test.")
 			if goTestValueFlags[name] && !hasEq {
 				if i+1 >= len(args) {
-					return nil
+					return GoTestCommand{}, false
 				}
 				i++
 				val = args[i].val
 			}
 			switch name {
 			case "run", "list", "exec":
-				return nil
+				return GoTestCommand{}, false
 			case "c", "n":
 				if !(hasEq && strings.EqualFold(val, "false")) {
-					return nil
+					return GoTestCommand{}, false
 				}
 			case "count":
 				n, err := strconv.Atoi(strings.TrimSpace(val))
 				if err != nil || n <= 0 {
-					return nil
+					return GoTestCommand{}, false
 				}
 			case "C":
 				nextWD, ok := resolveSubdir(effectiveWD, val)
 				if !ok {
-					return nil
+					return GoTestCommand{}, false
 				}
 				effectiveWD = nextWD
 			case "skip":
 				if isBroadSkipPattern(val) {
-					return nil
+					return GoTestCommand{}, false
+				}
+				if val != "" {
+					skips = append(skips, val)
 				}
 			}
 			continue
@@ -1148,7 +1300,10 @@ func parseGoTestCommand(cmd []shellToken, workDir string) []string {
 			}
 		}
 	}
-	return pats
+	if len(pats) == 0 {
+		return GoTestCommand{}, false
+	}
+	return GoTestCommand{Patterns: pats, SkipPatterns: skips}, true
 }
 
 func resolveSubdir(baseWD, dirArg string) (string, bool) {
@@ -1322,21 +1477,143 @@ func StaleExemptions(pkgs []string, patterns map[string]bool, exemptions map[str
 	return stale
 }
 
+// StaleSkipPatterns validates every targeted `-skip` flag on full-package
+// `go test` commands in workflow against top-level `Test*` declarations in its
+// target packages. Any `-skip` whose top-level regex matches no existing test
+// function is returned so dead workflow exclusions are removed promptly.
+func StaleSkipPatterns(root string, workflow []byte) ([]string, error) {
+	cmds, err := ParseGoTestCommands(workflow)
+	if err != nil {
+		return nil, err
+	}
+	pkgs, err := TestPackages(root)
+	if err != nil {
+		return nil, err
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	cache := map[string][]string{}
+	loadTests := func(pkg string) ([]string, error) {
+		if names, ok := cache[pkg]; ok {
+			return names, nil
+		}
+		rel := strings.TrimPrefix(pkg, "./")
+		dir := absRoot
+		if rel != "" && rel != "." {
+			dir = filepath.Join(absRoot, filepath.FromSlash(rel))
+		}
+		names, err := packageTestFunctions(dir)
+		if err != nil {
+			return nil, err
+		}
+		cache[pkg] = names
+		return names, nil
+	}
+
+	var stale []string
+	for _, cmd := range cmds {
+		if len(cmd.SkipPatterns) == 0 {
+			continue
+		}
+		var targetPkgs []string
+		for _, pkg := range pkgs {
+			for _, pat := range cmd.Patterns {
+				if Covers(pat, pkg) {
+					targetPkgs = append(targetPkgs, pkg)
+					break
+				}
+			}
+		}
+		for _, skipPat := range cmd.SkipPatterns {
+			topPat := strings.Split(skipPat, "/")[0]
+			re, err := regexp.Compile(topPat)
+			if err != nil {
+				stale = append(stale, fmt.Sprintf("-skip %q (invalid regex: %v)", skipPat, err))
+				continue
+			}
+			matched := false
+			for _, pkg := range targetPkgs {
+				names, err := loadTests(pkg)
+				if err != nil {
+					return nil, err
+				}
+				for _, name := range names {
+					if re.MatchString(name) {
+						matched = true
+						break
+					}
+				}
+				if matched {
+					break
+				}
+			}
+			if !matched {
+				stale = append(stale, fmt.Sprintf("-skip %q matches no Test* function in %s", skipPat, strings.Join(cmd.Patterns, ", ")))
+			}
+		}
+	}
+	sort.Strings(stale)
+	return stale, nil
+}
+
+func packageTestFunctions(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		filePath := filepath.Join(dir, entry.Name())
+		f, err := parser.ParseFile(fset, filePath, nil, 0)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", filePath, err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil {
+				continue
+			}
+			if strings.HasPrefix(fn.Name.Name, "Test") {
+				names = append(names, fn.Name.Name)
+			}
+		}
+	}
+	return names, nil
+}
+
 // MjsUncoveredExemptions lists *.test.mjs files that main-quality.yml
 // deliberately does not run. Every entry needs the reason the file cannot run
 // on a hosted runner. An entry whose file becomes wired into the workflow, or
 // that stops existing, is stale: the guard fails so the table stays honest.
 var MjsUncoveredExemptions = map[string]string{
-	"internal/harness/native-mcp-import.test.mjs":   "imports modules from the expanded runtime-rc4 vendor tree, which a CI checkout does not carry",
-	"internal/harness/native-skill-import.test.mjs": "imports modules from the expanded runtime-rc4 vendor tree, which a CI checkout does not carry",
-	"scripts/session-runtime.test.mjs":              "requires pinned WHALEISLE_SESSION_RUNTIME_STAGED_FIXTURE and WHALEISLE_SESSION_RUNTIME_VISUAL_FIXTURE from the release materials bundle; offline contract tests run in scripts/session-runtime-offline.test.mjs",
-	"scripts/windows-background-runtime.test.mjs":   "reads the expanded runtime/vendor/dsh-remote tree, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/body.test.mjs":               "fixture assertions drifted from current pet-runtime.js/pet-care-animation.js behavior and need pet runtime test realignment",
+	"internal/desktop/pet/testdata/neural-boundary.test.mjs":    "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/neural-cadence.test.mjs":     "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/neural-facing.test.mjs":      "runtime fixture drifted from current pet-runtime.js startup behavior and needs pet runtime test realignment",
+	"internal/desktop/pet/testdata/neural-pickup-body.test.mjs": "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/neural-pickup-pose.test.mjs": "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/neural-rest-pose.test.mjs":   "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/neural-sleep.test.mjs":       "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/neural-zzz.test.mjs":         "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/desktop/pet/testdata/reference-centre.test.mjs":   "compares against the local reference/electron checkout, which a CI checkout does not carry",
+	"internal/harness/native-mcp-import.test.mjs":               "imports modules from the expanded runtime-rc4 vendor tree, which a CI checkout does not carry",
+	"internal/harness/native-skill-import.test.mjs":             "imports modules from the expanded runtime-rc4 vendor tree, which a CI checkout does not carry",
+	"scripts/session-runtime.test.mjs":                          "requires pinned WHALEISLE_SESSION_RUNTIME_STAGED_FIXTURE and WHALEISLE_SESSION_RUNTIME_VISUAL_FIXTURE from the release materials bundle; offline contract tests run in scripts/session-runtime-offline.test.mjs",
+	"scripts/windows-background-runtime.test.mjs":               "reads the expanded runtime/vendor/dsh-remote tree, which a CI checkout does not carry",
 }
 
 // MjsTestFiles walks root and returns every *.test.mjs file as sorted slash
-// paths relative to root. The same machine-noise directories as the Go scan
-// are skipped, plus runtime sibling checkouts (runtime-rc4 and friends, which
-// carry their own vendored test files) and the untracked bin output dir.
+// paths relative to root. Machine-noise directories are skipped, plus runtime
+// sibling checkouts (runtime-rc4 and friends, which carry their own vendored
+// test files) and the untracked bin output dir. Unlike Go packages, testdata
+// directories are scanned so Node test suites placed under testdata cannot
+// silently escape CI coverage.
 func MjsTestFiles(root string) ([]string, error) {
 	found := map[string]bool{}
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -1346,7 +1623,7 @@ func MjsTestFiles(root string) ([]string, error) {
 		if d.IsDir() {
 			if p != root {
 				base := d.Name()
-				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") || strings.HasPrefix(base, "runtime") || base == "bin" {
+				if (base != "testdata" && scanExcludedDirs[base]) || strings.HasPrefix(base, ".") || strings.HasPrefix(base, "runtime") || base == "bin" {
 					return filepath.SkipDir
 				}
 			}
@@ -1372,19 +1649,279 @@ func MjsTestFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-// MissingMjsCoverage returns every file that is neither named in the workflow
-// text nor exempted. Matching is textual: the workflow must reference the
-// file by its repository-relative slash path. A reference that only exists
-// inside a comment still counts, which the ratchet accepts because the
-// failure it exists to catch is a file nobody ever wired.
+// nodeTestValueFlags enumerates Node CLI flags that consume the next argument
+// when not written as `--flag=value`.
+var nodeTestValueFlags = map[string]bool{
+	"r":                         true,
+	"require":                   true,
+	"import":                    true,
+	"loader":                    true,
+	"experimental-loader":       true,
+	"conditions":                true,
+	"C":                         true,
+	"env-file":                  true,
+	"env-file-if-exists":        true,
+	"test-reporter":             true,
+	"test-reporter-destination": true,
+	"test-concurrency":          true,
+	"test-shard":                true,
+	"test-timeout":              true,
+	"test-global-setup":         true,
+}
+
+func jobRunners(node yaml.Node) []string {
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = *node.Alias
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if s := strings.TrimSpace(node.Value); s != "" {
+			return []string{s}
+		}
+	case yaml.SequenceNode:
+		var out []string
+		for _, item := range node.Content {
+			if item == nil {
+				continue
+			}
+			out = append(out, jobRunners(*item)...)
+		}
+		return out
+	}
+	return nil
+}
+
+func isWindowsRunner(runner string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(runner)), "windows")
+}
+
+// ParseCoveredMjsFiles parses workflow with YAML semantics and extracts every
+// `.test.mjs` file executed by an active `node --test` command, mapped to the
+// set of job `runs-on` runner labels where it runs.
+func ParseCoveredMjsFiles(workflow []byte) (map[string]map[string]bool, error) {
+	var doc workflowDoc
+	if err := yaml.Unmarshal(workflow, &doc); err != nil {
+		return nil, err
+	}
+	covered := map[string]map[string]bool{}
+	for _, job := range doc.Jobs {
+		if isDisabledIf(job.If) || isContinueOnError(job.ContinueOnError) {
+			continue
+		}
+		runners := jobRunners(job.RunsOn)
+		jobWD := job.Defaults.Run.WorkingDirectory
+		if jobWD == "" {
+			jobWD = doc.Defaults.Run.WorkingDirectory
+		}
+		for _, step := range job.Steps {
+			if isDisabledIf(step.If) || isContinueOnError(step.ContinueOnError) || strings.TrimSpace(step.Run) == "" {
+				continue
+			}
+			wd := step.WorkingDirectory
+			if wd == "" {
+				wd = jobWD
+			}
+			for _, f := range nodeTestFileArgs(step.Run, wd) {
+				if covered[f] == nil {
+					covered[f] = map[string]bool{}
+				}
+				for _, r := range runners {
+					covered[f][r] = true
+				}
+			}
+		}
+	}
+	return covered, nil
+}
+
+func nodeTestFileArgs(runScript, workDir string) []string {
+	var files []string
+	for _, line := range joinShellLines(runScript) {
+		for _, cmd := range splitShellCommands(line) {
+			if cmd.followedByOr {
+				continue
+			}
+			files = append(files, parseNodeTestCommand(cmd.tokens, workDir)...)
+		}
+	}
+	return files
+}
+
+func parseNodeTestCommand(cmd []shellToken, workDir string) []string {
+	idx := 0
+	for idx < len(cmd) && isShellEnvAssign(cmd[idx].val) {
+		idx++
+	}
+	if idx >= len(cmd) {
+		return nil
+	}
+	bin := strings.ToLower(path.Base(strings.ReplaceAll(cmd[idx].val, "\\", "/")))
+	if bin != "node" && bin != "node.exe" {
+		return nil
+	}
+	args := cmd[idx+1:]
+	for _, tok := range args {
+		if tok.hasCmdSubst {
+			return nil
+		}
+	}
+
+	hasTestFlag := false
+	stopFlags := false
+	var files []string
+	for i := 0; i < len(args); i++ {
+		tok := args[i].val
+		if !stopFlags && tok == "--" {
+			stopFlags = true
+			continue
+		}
+		if !stopFlags && strings.HasPrefix(tok, "-") && tok != "-" {
+			flagPart := strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-")
+			name, _, hasEq := strings.Cut(flagPart, "=")
+			switch name {
+			case "test":
+				hasTestFlag = true
+				continue
+			case "test-name-pattern", "test-skip-pattern", "test-only", "e", "eval", "p", "print", "c", "check":
+				return nil
+			}
+			if nodeTestValueFlags[name] && !hasEq {
+				if i+1 >= len(args) {
+					return nil
+				}
+				i++
+			}
+			continue
+		}
+		if strings.HasSuffix(tok, ".test.mjs") {
+			if normalized := normalizeMjsPath(tok, workDir); normalized != "" {
+				files = append(files, normalized)
+			}
+		}
+	}
+	if !hasTestFlag {
+		return nil
+	}
+	return files
+}
+
+func normalizeMjsPath(tok, workDir string) string {
+	cleanTok := strings.TrimSpace(strings.ReplaceAll(tok, "\\", "/"))
+	if cleanTok == "" || strings.HasPrefix(cleanTok, "/") || (len(cleanTok) >= 2 && cleanTok[1] == ':') {
+		return ""
+	}
+	wd := normalizeWorkDir(workDir)
+	var joined string
+	if wd == "" {
+		joined = path.Clean(cleanTok)
+	} else {
+		joined = path.Clean(wd + "/" + cleanTok)
+	}
+	joined = strings.TrimPrefix(joined, "./")
+	if joined == "" || joined == "." || joined == ".." || strings.HasPrefix(joined, "../") {
+		return ""
+	}
+	return joined
+}
+
+var (
+	win32SkipOptRe  = regexp.MustCompile(`skip\s*:\s*process\.platform\s*!==?\s*['"` + "`" + `]win32['"` + "`" + `]`)
+	win32SkipCallRe = regexp.MustCompile(`if\s*\(\s*process\.platform\s*!==?\s*['"` + "`" + `]win32['"` + "`" + `]\s*\)\s*(?:\{\s*)?(?:return\s+)?[A-Za-z_$][\w$]*\.skip\s*\(`)
+)
+
+// RequiresWindowsRunner reports whether a `.test.mjs` file contains a
+// `process.platform !== 'win32'` skip guard, meaning it must run on a Windows
+// runner to avoid silently skipping tests on Linux/macOS.
+func RequiresWindowsRunner(src []byte) bool {
+	cleaned := stripJSComments(string(src))
+	return win32SkipOptRe.MatchString(cleaned) || win32SkipCallRe.MatchString(cleaned)
+}
+
+func stripJSComments(src string) string {
+	var b strings.Builder
+	b.Grow(len(src))
+	inSingle := false
+	inDouble := false
+	inTemplate := false
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if inSingle {
+			b.WriteByte(ch)
+			if ch == '\\' && i+1 < len(src) {
+				i++
+				b.WriteByte(src[i])
+			} else if ch == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			b.WriteByte(ch)
+			if ch == '\\' && i+1 < len(src) {
+				i++
+				b.WriteByte(src[i])
+			} else if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inTemplate {
+			b.WriteByte(ch)
+			if ch == '\\' && i+1 < len(src) {
+				i++
+				b.WriteByte(src[i])
+			} else if ch == '`' {
+				inTemplate = false
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(src) && src[i+1] == '/' {
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+			if i < len(src) {
+				b.WriteByte('\n')
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(src) && src[i+1] == '*' {
+			i += 2
+			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+				if src[i] == '\n' {
+					b.WriteByte('\n')
+				}
+				i++
+			}
+			i++
+			continue
+		}
+		switch ch {
+		case '\'':
+			inSingle = true
+		case '"':
+			inDouble = true
+		case '`':
+			inTemplate = true
+		}
+		b.WriteByte(ch)
+	}
+	return b.String()
+}
+
+// MissingMjsCoverage returns every file that is neither executed by an active
+// `node --test` command in the workflow nor exempted. Malformed YAML fails
+// closed (every non-exempt file is reported missing).
 func MissingMjsCoverage(files []string, workflowRaw []byte, exemptions map[string]string) []string {
-	text := string(workflowRaw)
+	covered, err := ParseCoveredMjsFiles(workflowRaw)
+	if err != nil {
+		covered = map[string]map[string]bool{}
+	}
 	var missing []string
 	for _, f := range files {
 		if _, exempt := exemptions[f]; exempt {
 			continue
 		}
-		if !strings.Contains(text, f) {
+		if _, ok := covered[f]; !ok {
 			missing = append(missing, f)
 		}
 	}
@@ -1393,20 +1930,57 @@ func MissingMjsCoverage(files []string, workflowRaw []byte, exemptions map[strin
 }
 
 // StaleMjsExemptions returns exemption entries whose file no longer exists or
-// is already wired into the workflow, so the table cannot hide coverage that
-// became real or pin files that were deleted.
+// is already executed by an active `node --test` command in the workflow.
 func StaleMjsExemptions(files []string, workflowRaw []byte, exemptions map[string]string) []string {
-	text := string(workflowRaw)
+	covered, err := ParseCoveredMjsFiles(workflowRaw)
+	if err != nil {
+		covered = map[string]map[string]bool{}
+	}
 	existing := map[string]bool{}
 	for _, f := range files {
 		existing[f] = true
 	}
 	var stale []string
 	for f := range exemptions {
-		if !existing[f] || strings.Contains(text, f) {
+		if _, ok := covered[f]; !existing[f] || ok {
 			stale = append(stale, f)
 		}
 	}
 	sort.Strings(stale)
 	return stale
+}
+
+// MissingWindowsMjsRunner returns non-exempt `.test.mjs` files that contain a
+// `process.platform !== 'win32'` skip guard yet are not executed by any active
+// Windows job in the workflow.
+func MissingWindowsMjsRunner(root string, files []string, workflowRaw []byte, exemptions map[string]string) ([]string, error) {
+	covered, err := ParseCoveredMjsFiles(workflowRaw)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, f := range files {
+		if _, exempt := exemptions[f]; exempt {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+		if err != nil {
+			return nil, err
+		}
+		if !RequiresWindowsRunner(src) {
+			continue
+		}
+		hasWindows := false
+		for runner := range covered[f] {
+			if isWindowsRunner(runner) {
+				hasWindows = true
+				break
+			}
+		}
+		if !hasWindows {
+			missing = append(missing, f)
+		}
+	}
+	sort.Strings(missing)
+	return missing, nil
 }

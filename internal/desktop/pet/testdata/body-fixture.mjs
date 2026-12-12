@@ -33,8 +33,10 @@ export function fixture({old = false, bodyScript = true, renderer = 'neural', fa
     return node;
   }
   function make(name, tag = 'div') {
+    const classes = new Set();
     const element = listeners({id: name, name, tagName: tag.toUpperCase(), hidden: false, isConnected: true, children: [], parentElement: null,
       textContent: '', attrs: {}, width: 192, height: 208, style: {setProperty(key, value) {this[key] = value;}},
+      classList: {add(...c) {c.forEach(x => classes.add(x));}, remove(...c) {c.forEach(x => classes.delete(x));}, contains(c) {return classes.has(c);}, toggle(c, force) {const on = force === undefined ? !classes.has(c) : !!force; if (on) classes.add(c); else classes.delete(c); return on;}},
       box: {x: 120, y: 180, width: 240, height: 260}, captured: new Set(), anims: [],
       getBoundingClientRect() {
         rectReads[name] = (rectReads[name] || 0) + 1;
@@ -42,6 +44,7 @@ export function fixture({old = false, bodyScript = true, renderer = 'neural', fa
         return {...r, left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height};
       },
       appendChild(child) {child.parentElement = this; this.children.push(child); return child;},
+      append(...children) {for (const child of children) if (child && typeof child === 'object') {child.parentElement = this; this.children.push(child);}},
       prepend(child) {child.parentElement = this; this.children.unshift(child);},
       remove() {this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this);},
       replaceChildren(...children) {this.children = children;},
@@ -62,6 +65,7 @@ export function fixture({old = false, bodyScript = true, renderer = 'neural', fa
       },
       closest(selector) {for (let n = this; n; n = n.parentElement) if (n.matches(selector)) return n; return null;},
       querySelector(selector) {return this.children.find(n => n.matches(selector)) || null;},
+      querySelectorAll(selector) {const out = []; const walk = list => {for (const n of list) {if (n.matches(selector)) out.push(n); walk(n.children);}}; walk(this.children); return out;},
       focus() {document.activeElement = this; focus.push(this.id);},
       setPointerCapture(id) {this.captured.add(id); captures.push(['set', this.id, id]);},
       hasPointerCapture(id) {return this.captured.has(id);},
@@ -115,8 +119,10 @@ export function fixture({old = false, bodyScript = true, renderer = 'neural', fa
   class Observer {constructor(callback) {this.callback = callback; this.targets = []; this.closed = false; observers.push(this);} observe(target) {this.targets.push(target.id);} disconnect() {this.closed = true;}}
   const scope = {window, document, location, performance: {now: () => now}, Date: ClockDate, Math: randomMath,
     ResizeObserver:Observer,MutationObserver:Observer,innerWidth:1200,innerHeight:800,Float32Array,Uint8ClampedArray,URL,Set,Map,Number,Object,Promise,Error,AbortController,
+    Event: class {constructor(type, options) {this.type = type; Object.assign(this, options);}},
     CustomEvent: class {constructor(type, options) {this.type = type; Object.assign(this, options);}},
-    getComputedStyle: element => ({display:element.hidden?'none':element.style.display||'block',opacity:element.style.opacity||'1'}),
+    getComputedStyle: element => ({display:element.hidden?'none':element.style.display||'block',opacity:element.style.opacity||'1',getPropertyValue(key) {return element.style[key] || '';}}),
+    matchMedia: () => listeners({matches: false}),
     setTimeout: (fn, ms) => {timers.set(++serial, {fn, ms, interval:false}); return serial;}, clearTimeout: id => timers.delete(id),
     setInterval: (fn, ms) => {timers.set(++serial, {fn, ms, interval:true}); return serial;}, clearInterval: id => timers.delete(id),
     requestAnimationFrame: fn => {rafs.set(++serial, fn); return serial;}, cancelAnimationFrame: id => rafs.delete(id),
