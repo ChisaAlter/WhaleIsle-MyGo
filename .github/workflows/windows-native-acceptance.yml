@@ -160,38 +160,39 @@ jobs:
               & go build -mod=readonly -trimpath -o $diagHelper ./cmd/whaleisle-preview *>&1 | Out-Null
 
               $probeTestFile = 'internal/desktop/previewprocess/ci_diag_probe_windows_test.go'
-              @'
-//go:build windows && (amd64 || arm64)
-
-package previewprocess
-
-import (
-	"context"
-	"os"
-	"testing"
-	"time"
-)
-
-func TestCIDiagTinyHTML(t *testing.T) {
-	helper := os.Getenv("CI_DIAG_HELPER")
-	if helper == "" {
-		t.Skip("CI_DIAG_HELPER not set")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	s, err := OpenExperimental(ctx, Options{Enabled: true, HelperPath: helper}, Document{
-		HTML:       "<!doctype html><html><body><p>tiny diag</p></body></html>",
-		Width:      390,
-		Appearance: "light",
-		Inline:     true,
-	})
-	if err != nil {
-		t.Fatalf("tiny HTML failed: %v", err)
-	}
-	defer s.Close()
-	t.Log("tiny HTML PASSED")
-}
-'@ | Set-Content -LiteralPath $probeTestFile -Encoding utf8
+              $probeTestSrc = @(
+                '//go:build windows && (amd64 || arm64)',
+                '',
+                'package previewprocess',
+                '',
+                'import (',
+                '	"context"',
+                '	"os"',
+                '	"testing"',
+                '	"time"',
+                ')',
+                '',
+                'func TestCIDiagTinyHTML(t *testing.T) {',
+                '	helper := os.Getenv("CI_DIAG_HELPER")',
+                '	if helper == "" {',
+                '		t.Skip("CI_DIAG_HELPER not set")',
+                '	}',
+                '	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)',
+                '	defer cancel()',
+                '	s, err := OpenExperimental(ctx, Options{Enabled: true, HelperPath: helper}, Document{',
+                '		HTML:       "<!doctype html><html><body><p>tiny diag</p></body></html>",',
+                '		Width:      390,',
+                '		Appearance: "light",',
+                '		Inline:     true,',
+                '	})',
+                '	if err != nil {',
+                '		t.Fatalf("tiny HTML failed: %v", err)',
+                '	}',
+                '	defer s.Close()',
+                '	t.Log("tiny HTML PASSED")',
+                '}'
+              ) -join "`n"
+              Set-Content -LiteralPath $probeTestFile -Value $probeTestSrc -Encoding utf8
 
               $env:CI_DIAG_HELPER = $diagHelper
               $diagLines.Add('--- Probe 1: with --force-high-performance-gpu --enable-logging=stderr ---')
