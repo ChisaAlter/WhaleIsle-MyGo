@@ -383,8 +383,11 @@ type mainState struct {
 	// startupOrch owns readiness levels and the startup tier plan.
 	startupOrch              startupOrchestration
 	launcherImportCategories map[string]bool
+	launcherImportCategory   string
 	launcherImportCatalog    *importer.Catalog
 	launcherImportScan       importCatalogScan
+	pendingPluginHandoff     importer.PendingPluginHandoff
+	pendingPluginHandoffOK   bool
 	launcherStartCancel      context.CancelFunc
 	quitRequestPending       bool
 	quitCleanupFinished      bool
@@ -1248,10 +1251,16 @@ func (s *mainState) setFilesPaneOpen(open bool) {
 
 func (s *mainState) closeTerminal() {
 	s.mu.Lock()
-	s.terminalSessions.Close()
+	detached := s.terminalSessions.Detach()
 	s.terminalPanel = nil
 	s.terminalShellsNote = ""
 	s.mu.Unlock()
+	if detached == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), terminalCloseTimeout)
+	defer cancel()
+	closeTerminalSessionsWait(ctx, detached)
 }
 
 func (s *mainState) restartTerminal(workspaceRoot string, systemDark bool) {
@@ -1838,7 +1847,6 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		}
 	}
 	sessions.Attach(client, refresh)
-	retireStaleInlineVisualPages()
 	s.bindWorkspacePreferences(sessions, client)
 	chat.SetAttachmentResolver(sessions.CaptureAttachmentRead)
 	setStore.Attach(client, refresh)
@@ -1929,7 +1937,6 @@ func (s *mainState) stopDSH() {
 	s.dshMu.Lock()
 	lease := s.stopDSHLocked()
 	s.dshMu.Unlock()
-	retireStaleInlineVisualPages()
 	closeAccountPlatformLease(lease)
 }
 
@@ -2696,6 +2703,7 @@ func main() {
 		win.OnHide(state.pauseMedia)
 		win.OnMinimize(state.pauseMedia)
 		win.OnClosed(state.pauseMedia)
+		win.OnClosed(state.stopInteractiveVisualReplyAndWait)
 		media.Default().SetProcessNotify(win.Invalidate)
 		win.OnShow(state.resumeMedia)
 		win.OnRestore(state.resumeMedia)
@@ -2804,6 +2812,7 @@ func main() {
 		// are Tier C (internal/app/startup/plan.go): first use of the
 		// feature or 30 s after WorkbenchReady.
 		state.registerDeferredStartup(win, userData, !isolatedDesktopRun())
+		registerTerminalShutdownHooks(win.OnClosed, mygo.App.OnQuit, &state)
 		mygo.App.OnQuit(state.assistantService().CancelProactiveMonitor)
 		mygo.App.OnQuit(func() {
 			if err := state.flushPendingConfigWrites(); err != nil {
@@ -5670,14 +5679,15 @@ func mainView(c *ui.Context) {
 						OnReplyGroupThread: func(threadID string) {
 							state.beginAssistantGroupReply(sessions, activeDraft, snap.SelectedID, threadID)
 						},
-						ExternalNavigation:   sharedNavigation,
-						PageShortcutBindings: state.pageShortcutBindings(),
-						SessionSearchFocus:   &state.commandSearchFocus,
-						OnOpenWorkspaceFiles: func() { filesPaneOpen = true; rightPaneTab = "files" },
-						Store:                sessions,
-						FrameView:            sessionViews.view(sessions),
-						ScheduleStore:        schedStore,
-						CotTranslationStore:  cotStore,
+						ExternalNavigation:    sharedNavigation,
+						PageShortcutBindings:  state.pageShortcutBindings(),
+						ShortcutInputCaptured: state.shortcutInputCaptured(),
+						SessionSearchFocus:    &state.commandSearchFocus,
+						OnOpenWorkspaceFiles:  func() { filesPaneOpen = true; rightPaneTab = "files" },
+						Store:                 sessions,
+						FrameView:             sessionViews.view(sessions),
+						ScheduleStore:         schedStore,
+						CotTranslationStore:   cotStore,
 						OnOpenScheduleTask: func(row schedstore.Entry) {
 							state.openScheduleTask(row)
 							state.mu.Lock()
@@ -6230,7 +6240,6 @@ func mainView(c *ui.Context) {
 						VisualReplyBitmap:            publishedHTMLBitmap(visualReplyState),
 						OnPreviewVisualReply:         func(id string) { previewPublishedHTML(sessions, snap.SelectedID, id) },
 						OnInteractVisualReply:        interactivePublishedHTMLHandler(win, sessions, snap.SelectedID, mygo.Theme.IsDark()),
-						OnInlineVisualReply:          inlinePublishedHTMLHandler(win, sessions, snap.SelectedID, mygo.Theme.IsDark()),
 						OpenUIParent:                 openUIParent,
 						OpenUIWindow:                 win,
 						OnStopInteractiveVisualReply: sessions.StopInteractiveVisualReply,

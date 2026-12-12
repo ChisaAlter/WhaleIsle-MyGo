@@ -283,19 +283,19 @@ func View(c *ui.Context, m Model) {
 		}
 		paintDraftLinkActions(c, draft, m.OnOpenURL)
 		if !inputDisabled && kind == SuggestSlash && !m.Editing {
-			if m.Snapshot.SlashCommandsLoading {
-				ui.Text(c, i18n.T(i18n.KeyCommandCatalogLoading)).FontSize(design.TextXS.Size).TextColor(muted).Padding(design.Sp(1), design.Sp(2))
-			} else if m.Snapshot.SlashCommandsErr != nil {
-				ui.Row(c).FillWidth().Gap(design.Sp(2)).Padding(design.Sp(1), design.Sp(2)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.Snapshot.SlashCommandsErr.SentenceText()).FontSize(design.TextXS.Size).TextColor(t.DestructiveForeground).Grow(1)
+			ui.Row(c).FillWidth().Height(24).Gap(design.Sp(2)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
+				if m.Snapshot.SlashCommandsLoading {
+					ui.Text(c, i18n.T(i18n.KeyCommandCatalogLoading)).FontSize(design.TextXS.Size).SingleLine().TextColor(muted)
+				} else if m.Snapshot.SlashCommandsErr != nil {
+					ui.Text(c, m.Snapshot.SlashCommandsErr.SentenceText()).FontSize(design.TextXS.Size).SingleLine().TextColor(t.DestructiveForeground).Grow(1)
 					if m.OnRetrySlashCommands != nil && coss.Button(c, i18n.T(i18n.KeyCommandCatalogRetry), coss.ButtonOptions{
 						Variant: coss.ButtonOutline,
 						Size:    coss.ButtonXS,
 					}).Clicked() {
 						m.OnRetrySlashCommands()
 					}
-				})
-			}
+				}
+			})
 			if m.Snapshot.NativeContributions.Error != "" {
 				ui.Text(c, m.Snapshot.NativeContributions.Error).FontSize(design.TextXS.Size).TextColor(t.DestructiveForeground).Padding(design.Sp(1), design.Sp(2))
 			}

@@ -63,6 +63,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 		return
 	}
 	m.PageShortcutBindings = s.pageShortcutBindings()
+	m.ShortcutInputCaptured = s.shortcutInputCaptured()
 	m.SessionSearchFocus = &s.commandSearchFocus
 	m.OnOpenWorkspaceFiles = func() {
 		s.selectMainPanel("")
@@ -144,7 +145,6 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 		s.mu.Unlock()
 		s.selectMainPanel("")
 		sessions.Select(id)
-		retireStaleInlineVisualPages()
 	}
 	m.OnCreateSession = func() { s.openGlobalWorkspaceSession(win, sessions) }
 	m.DirectoryActions = s.projectDirectoryActions(win)

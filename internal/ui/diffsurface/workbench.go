@@ -160,13 +160,24 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 			})
 		} else {
 			drawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil }, false)
+			statusText := ""
+			statusTooltip := ""
 			if !w.Loaded && w.isReloading(m.WorkspaceRoot) {
-				ui.Text(c, word("正在加载仓库状态…", "Loading repository status…")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
+				statusText = word("正在加载仓库状态…", "Loading repository status…")
 			} else if !w.Repository {
-				ui.Text(c, i18n.T(i18n.KeyDiffNotRepo)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
+				statusText = i18n.T(i18n.KeyDiffNotRepo)
 			} else if w.Status != "" {
-				ui.Text(c, w.Status).FillWidth().MinWidth(0).FontSize(theme.InterfaceSize(12)).SingleLine().Ellipsis("…").TextColor(muted).Tooltip(w.Status)
+				statusText = w.Status
+				statusTooltip = w.Status
 			}
+			ui.Row(c).FillWidth().MinWidth(0).Height(18).AlignItems(ui.Center).Children(func() {
+				if statusText != "" {
+					el := ui.Text(c, statusText).FillWidth().MinWidth(0).FontSize(theme.InterfaceSize(12)).SingleLine().Ellipsis("…").TextColor(muted)
+					if statusTooltip != "" {
+						el.Tooltip(statusTooltip)
+					}
+				}
+			})
 		}
 		paintDiscard(c, m, fg, muted)
 		commitDialog(c, m, fg, muted)
