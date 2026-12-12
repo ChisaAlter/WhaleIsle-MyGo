@@ -157,5 +157,5 @@ func (s *mainState) offerFirstRunImport() {
 		return
 	}
 	s.invalidateLegacyImport()
-	s.setDataLocationOutcome("", fmt.Sprintf(i18n.T(i18n.KeyDataLocationImportSummary), result.Copied, result.Skipped, result.Failed))
+	s.setDataLocationOutcome("", formatFirstRunImportSummary(result))
 }

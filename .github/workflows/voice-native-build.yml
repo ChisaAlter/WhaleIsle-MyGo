@@ -47,6 +47,7 @@ jobs:
           export CGO_CFLAGS="-isysroot $SDKROOT"
           export CGO_LDFLAGS="-isysroot $SDKROOT"
           for arch in amd64 arm64; do
+            GOARCH="$arch" go vet -mod=readonly ./internal/desktop/voicecapture
             GOARCH="$arch" go test -c -mod=readonly -o "$RUNNER_TEMP/voicecapture-$arch.test" ./internal/desktop/voicecapture
             test -s "$RUNNER_TEMP/voicecapture-$arch.test"
             file "$RUNNER_TEMP/voicecapture-$arch.test"

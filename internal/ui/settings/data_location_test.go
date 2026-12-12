@@ -220,3 +220,69 @@ func TestDataLocationRowNamesTheBrokenRecordFile(t *testing.T) {
 		t.Fatalf("broken record used the missing-directory sentence: %v", tt.Texts())
 	}
 }
+
+func TestDataLocationRowShowsPluginHandoffAndActions(t *testing.T) {
+	for _, locale := range []string{i18n.LocaleZH, i18n.LocaleEN} {
+		t.Run(locale, func(t *testing.T) {
+			previous := i18n.Locale()
+			i18n.SetLocale(locale)
+			t.Cleanup(func() { i18n.SetLocale(previous) })
+
+			reviewed, dismissed := 0, 0
+			notice := fmt.Sprintf(i18n.T(i18n.KeyDataLocationPluginHandoffNoticeBoth), 2, 1)
+			m := Model{
+				DesktopActive: true,
+				Desktop: &DesktopAccess{
+					DataLocation: &DataLocationAccess{
+						Current:                `C:\data`,
+						Default:                `C:\data`,
+						PendingPluginNotice:    notice,
+						OnReviewPlugins:        func() { reviewed++ },
+						OnDismissPluginHandoff: func() { dismissed++ },
+					},
+				},
+			}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Padding(24).Children(func() {
+					dataLocationRow(c, m.Desktop.DataLocation, c.Theme().Text, c.Theme().TextMuted)
+				})
+			}, 900, 420)
+			if !tt.HasText(notice) {
+				t.Fatalf("missing plugin handoff notice %q: %v", notice, tt.Texts())
+			}
+			if err := tt.Click(i18n.T(i18n.KeyDataLocationPluginHandoffAction)); err != nil {
+				t.Fatalf("review plugins button unreachable: %v", err)
+			}
+			if err := tt.Click(i18n.T(i18n.KeyDataLocationPluginHandoffDismiss)); err != nil {
+				t.Fatalf("dismiss plugin notice button unreachable: %v", err)
+			}
+			if reviewed != 1 || dismissed != 1 {
+				t.Fatalf("handoff callbacks ran %d/%d times", reviewed, dismissed)
+			}
+		})
+	}
+}
+
+func TestDataLocationRowHidesPluginHandoffWhenAbsent(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(previous) })
+
+	m := Model{
+		DesktopActive: true,
+		Desktop: &DesktopAccess{
+			DataLocation: &DataLocationAccess{
+				Current: `C:\data`,
+				Default: `C:\data`,
+			},
+		},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(24).Children(func() {
+			dataLocationRow(c, m.Desktop.DataLocation, c.Theme().Text, c.Theme().TextMuted)
+		})
+	}, 900, 420)
+	if tt.HasText(i18n.T(i18n.KeyDataLocationPluginHandoffAction)) || tt.HasText(i18n.T(i18n.KeyDataLocationPluginHandoffDismiss)) {
+		t.Fatalf("unexpected plugin handoff button when no handoff is pending: %v", tt.Texts())
+	}
+}

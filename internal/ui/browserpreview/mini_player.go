@@ -56,7 +56,6 @@ func (b *Controller) openMiniPlayer(t *Tab) {
 		return
 	}
 	b.CancelAction()
-	b.cancelTabReclaim(t)
 	if b.onMiniOpen != nil {
 		b.onMiniOpen()
 	}
@@ -81,15 +80,14 @@ func (b *Controller) CloseMiniPlayer() {
 		return
 	}
 	tab := b.mini.tab
+	host := b.mini.host
 	b.miniGeometry = b.mini.geometry
-	b.mini.host.SetVisible(false)
 	b.mini = nil
 	b.setMiniTab(nil)
-	if tab != nil && tab.Host != nil && (b.hidden || tab != b.current()) {
-		b.reclaimMu.Lock()
-		b.captureTabResumeStateLocked(tab)
-		b.reclaimMu.Unlock()
-		b.scheduleTabReclaim(tab)
+	if tab != nil && tab.Host != nil {
+		b.reclaimTabNow(tab)
+	} else if host != nil {
+		host.SetVisible(false)
 	}
 	b.update()
 }
@@ -98,7 +96,9 @@ func (b *Controller) restoreMiniPlayer() {
 	if p == nil {
 		return
 	}
-	b.CloseMiniPlayer()
+	b.miniGeometry = p.geometry
+	b.mini = nil
+	b.setMiniTab(nil)
 	for i, t := range b.Tabs {
 		if t == p.tab {
 			b.Select(i)
@@ -108,6 +108,7 @@ func (b *Controller) restoreMiniPlayer() {
 	if b.onMiniRestore != nil {
 		b.onMiniRestore()
 	}
+	b.update()
 }
 func (b *Controller) MiniPlayerBounds() (mygo.Rectangle, bool) {
 	if b.mini == nil || !b.mini.rendered {

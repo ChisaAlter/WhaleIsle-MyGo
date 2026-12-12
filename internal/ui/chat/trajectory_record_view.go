@@ -90,8 +90,14 @@ func trajectoryRecordTitle(row trajRow, kind string) (string, string) {
 		}
 		return trajectoryRecordPreview(row), ""
 	case "user":
+		if row.Folded && row.TurnSummary != "" {
+			return trajectoryRecordPreview(row), "· " + row.TurnSummary
+		}
 		return trajectoryRecordPreview(row), ""
 	default:
+		if row.Folded && row.TurnSummary != "" && strings.HasPrefix(row.FoldKey, "turn:") {
+			return trajectoryRecordPreview(row), "· " + row.TurnSummary
+		}
 		return trajectoryRecordPreview(row), ""
 	}
 }

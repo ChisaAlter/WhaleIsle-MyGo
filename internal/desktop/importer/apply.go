@@ -306,7 +306,7 @@ func ApplyCatalogWithPlugins(ctx context.Context, cat Catalog, sel ApplySelectio
 		record := PluginResult{Name: id, Status: "skipped"}
 		spec := PluginReinstallSpec(row.ID, row.Spec)
 		switch {
-		case !exists || !row.Blocker.Importable() || pluginSkipReason(row.ID, row.Spec) != "" || spec == "":
+		case !exists || !row.Blocker.Importable() || pluginSkipReason(row.ID, row.Spec) != PluginSkipNone || spec == "":
 			record.Reason = "unsupported"
 		default:
 			conflict, err := pluginInstalled(cat.DestHome, id)
