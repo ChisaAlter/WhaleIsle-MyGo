@@ -1,0 +1,25 @@
+{
+  "candidate": {
+    "package": "24a1e46e6e895990d8a48cf4124a6d0d6fbccdbef9fb62309b9e23228ff3427d",
+    "lock": "3e6bdbfac19a8cec587f4f69c0a4e2d3e80e5d869fe0a519dcb00078457c775c",
+    "compiler": "f9ecfbdc93753d2c972d66a8d0d75f5bd737fd4a5f88b422d9091ea282bcb2c7",
+    "sqlite": "2442992c114c9dcaa299c2495370f09a890e02706e96c642f9f8d61ce2998848",
+    "sourceFiles": 52,
+    "source": "970bc50d09038287535e3ae07b4a73a69f55ac4a92ecd407141c65b9996b3b3c",
+    "tsconfig": "03850e627fc458e92262fce6f863497ab146d127ad158fb3e0d0f08c41e8300b",
+    "tsconfigBuild": "7b05f3c06c265a85cdfff6a81cf0a3f271702a59250f81d23447842e222e53f1"
+  },
+  "reference": {
+    "commit": "e06b372c7ecfbb69d0d2b15990ebff73658fb271",
+    "manifest": "6993ff459f2bbb1409ed1f757619dc4c1afd94867109ed7b088c974e25c6a389",
+    "host": {
+      "dsh-cloud/package.json": "ba12ab40d2aec629ddf4e0e2c422bb1207d369f3cd25382f54387010fc13cf66",
+      "dsh-cloud/lib/index.js": "544c79d5527df451957aac8bbdf5b6a247cd0b3ac3ebdd5b2fee80047e92a61d",
+      "dsh-cloud/cordis.patch.yml": "386c82e4e060f7762e948c9bc2c4b30dcea225520ee64e062cca608e72db86dd"
+    }
+  },
+  "runtime": {
+    "node": "5c976096e04e5c2c1f091938926234cc9fbebfe9787ddd149351b3b0ecc707b5",
+    "cliVersion": "0.2.2-rc.5"
+  }
+}

@@ -471,3 +471,196 @@ func TestCopyFileCreateOnlyPublishesAndReportsCreation(t *testing.T) {
 		t.Fatal("copyFileCreateOnly reported creation over an existing file")
 	}
 }
+
+func TestRunFirstRunTreatsMissingCredentialRefAsSkipped(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	writeFileAll(t, filepath.Join(source, "dsh-home", "settings.yaml"), "llm-deepseek:\n  model: deepseek-chat\n")
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("offer missing")
+	}
+	result, err := RunFirstRun(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("RunFirstRun: %v (%+v)", err, result.Journal)
+	}
+	if result.Failed != 0 {
+		t.Fatalf("result.Failed = %d, want 0 (journal: %v)", result.Failed, result.Journal)
+	}
+	if result.Skipped == 0 {
+		t.Fatalf("result.Skipped = 0, want missing DEEPSEEK_API_KEY counted as skipped")
+	}
+	journal := strings.Join(result.Journal, "\n")
+	if !strings.Contains(journal, "DEEPSEEK_API_KEY") || !strings.Contains(journal, "source-ref-missing") {
+		t.Fatalf("journal did not record missing credential ref:\n%s", journal)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "dsh-home", "settings.yaml")); err != nil {
+		t.Fatalf("settings.yaml not imported: %v", err)
+	}
+	if got := FirstRunStatus(dest); got != FirstRunDone {
+		t.Fatalf("marker = %q, want %q", got, FirstRunDone)
+	}
+	if _, offered := DetectFirstRun(dest, source); offered {
+		t.Fatal("completed first-run import was offered again on next launch")
+	}
+	if _, offered := FirstRunOffer(dest, source); offered {
+		t.Fatal("Settings offered legacy import again after FirstRunDone")
+	}
+}
+
+func TestRunFirstRunTreatsUnsupportedCredentialEntryAsSkipped(t *testing.T) {
+	cases := []struct {
+		name      string
+		settings  string
+		credsBody string
+		wantRef   string
+		secret    string
+	}{
+		{
+			name:      "encrypted_value_object",
+			settings:  "llm-pi-ai:\n  providers:\n    encrypted:\n      apiKeyEnv: ENCRYPTED_KEY\n",
+			credsBody: "version: 1\nrefs:\n  ENCRYPTED_KEY: {ciphertext: fixture-encrypted-secret}\n",
+			wantRef:   "ENCRYPTED_KEY",
+			secret:    "fixture-encrypted-secret",
+		},
+		{
+			name:      "unsupported_document_version",
+			settings:  "llm-deepseek:\n  model: deepseek-chat\n",
+			credsBody: "version: encrypted-v2\nrefs:\n  DEEPSEEK_API_KEY: fixture-v2-secret\n",
+			wantRef:   "DEEPSEEK_API_KEY",
+			secret:    "fixture-v2-secret",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, dest := firstRunFixture(t)
+			writeFileAll(t, filepath.Join(source, "dsh-home", "settings.yaml"), tc.settings)
+			writeFileAll(t, filepath.Join(source, "dsh-home", ".credentials.yaml"), tc.credsBody)
+
+			plan, offered := DetectFirstRun(dest, source)
+			if !offered {
+				t.Fatal("offer missing")
+			}
+			result, err := RunFirstRun(context.Background(), plan)
+			if err != nil {
+				t.Fatalf("RunFirstRun: %v (%+v)", err, result.Journal)
+			}
+			if result.Failed != 0 {
+				t.Fatalf("result.Failed = %d, want 0 (journal: %v)", result.Failed, result.Journal)
+			}
+			if result.Skipped == 0 {
+				t.Fatalf("result.Skipped = 0, want unsupported credential counted as skipped")
+			}
+			journal := strings.Join(result.Journal, "\n")
+			if !strings.Contains(journal, tc.wantRef) || !strings.Contains(journal, "unsupported") {
+				t.Fatalf("journal did not record unsupported credential ref:\n%s", journal)
+			}
+			if strings.Contains(journal, tc.secret) || strings.Contains(result.Message, tc.secret) {
+				t.Fatal("credential value leaked into FirstRunResult")
+			}
+			markerRaw, err := os.ReadFile(FirstRunMarkerPath(dest))
+			if err != nil {
+				t.Fatalf("read marker: %v", err)
+			}
+			if strings.Contains(string(markerRaw), tc.secret) {
+				t.Fatal("credential value leaked into first-run-import.json")
+			}
+			if got := FirstRunStatus(dest); got != FirstRunDone {
+				t.Fatalf("marker = %q, want %q", got, FirstRunDone)
+			}
+			if _, offered := DetectFirstRun(dest, source); offered {
+				t.Fatal("completed first-run import was offered again on next launch")
+			}
+			if _, offered := FirstRunOffer(dest, source); offered {
+				t.Fatal("Settings offered legacy import again after FirstRunDone")
+			}
+		})
+	}
+}
+
+func TestRunFirstRunClearsPartialWhenOnlyMissingOrUnsupportedCredentialsRemain(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	settingsBody := "llm-deepseek:\n  model: deepseek-chat\n"
+	writeFileAll(t, filepath.Join(source, "dsh-home", "settings.yaml"), settingsBody)
+
+	// Simulate a profile already stuck in FirstRunPartial from an earlier version
+	// where all eligible files were copied and only the absent DEEPSEEK_API_KEY
+	// credential reference kept failing.
+	writeFileAll(t, filepath.Join(dest, config.FileName), `{"locale":"zh","workspace":"C:\\work"}`)
+	writeFileAll(t, filepath.Join(dest, "dsh-home", "sessions", "fixture-cwd", "fixture-session", "session.jsonl"), `{"type":"session","title":"Fixture session"}`+"\n")
+	writeFileAll(t, filepath.Join(dest, "dsh-home", "settings.yaml"), settingsBody)
+	if err := writeFirstRunMarker(dest, firstRunMarker{Status: FirstRunPartial, Copied: 3, Failed: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("partial profile was not offered migration")
+	}
+	result, err := RunFirstRun(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("RunFirstRun: %v (%+v)", err, result.Journal)
+	}
+	if result.Failed != 0 {
+		t.Fatalf("result.Failed = %d, want 0 (journal: %v)", result.Failed, result.Journal)
+	}
+	if result.Skipped == 0 {
+		t.Fatalf("result.Skipped = 0, want existing files and missing credential counted as skipped")
+	}
+	if got := FirstRunStatus(dest); got != FirstRunDone {
+		t.Fatalf("marker = %q, want %q", got, FirstRunDone)
+	}
+	if _, offered := DetectFirstRun(dest, source); offered {
+		t.Fatal("cleared partial profile was offered again on next launch")
+	}
+	if _, offered := FirstRunOffer(dest, source); offered {
+		t.Fatal("Settings offered legacy import again after partial profile completed")
+	}
+}
+
+func TestRunFirstRunKeepsUnsafeCredentialFailureAsPartial(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	writeFileAll(t, filepath.Join(source, "dsh-home", "settings.yaml"), "llm-deepseek:\n  model: deepseek-chat\n")
+
+	external := filepath.Join(t.TempDir(), "external-credentials.yaml")
+	const secret = "fixture-symlink-secret"
+	writeFile(t, external, "version: 1\nrefs:\n  DEEPSEEK_API_KEY: "+secret+"\n")
+	if err := os.Symlink(external, filepath.Join(source, "dsh-home", ".credentials.yaml")); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("offer missing")
+	}
+	result, err := RunFirstRun(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("RunFirstRun: %v (%+v)", err, result.Journal)
+	}
+	if result.Failed == 0 {
+		t.Fatalf("result.Failed = 0, want > 0 for symlinked .credentials.yaml (journal: %v)", result.Journal)
+	}
+	journal := strings.Join(result.Journal, "\n")
+	if !strings.Contains(journal, "DEEPSEEK_API_KEY") || !strings.Contains(journal, "source-unreadable-or-unsafe") {
+		t.Fatalf("journal did not record unsafe credential failure:\n%s", journal)
+	}
+	if strings.Contains(journal, secret) || strings.Contains(result.Message, secret) {
+		t.Fatal("credential value leaked into FirstRunResult")
+	}
+	markerRaw, err := os.ReadFile(FirstRunMarkerPath(dest))
+	if err != nil {
+		t.Fatalf("read marker: %v", err)
+	}
+	if strings.Contains(string(markerRaw), secret) {
+		t.Fatal("credential value leaked into first-run-import.json")
+	}
+	if got := FirstRunStatus(dest); got != FirstRunPartial {
+		t.Fatalf("marker = %q, want %q", got, FirstRunPartial)
+	}
+	if _, offered := DetectFirstRun(dest, source); !offered {
+		t.Fatal("partial profile with failed credential was not offered again on next launch")
+	}
+	if _, offered := FirstRunOffer(dest, source); !offered {
+		t.Fatal("Settings stopped offering migration for partial profile")
+	}
+}

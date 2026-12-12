@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
 
 // TestSanitizeDownloadNameMatchesNative ports the table from
@@ -66,5 +68,35 @@ func TestUniqueDownloadPathNumbersTakenNames(t *testing.T) {
 	}
 	if got := UniqueDownloadPath(dir, "free.png"); got != filepath.Join(dir, "free.png") {
 		t.Fatalf("free name gave %q", got)
+	}
+}
+
+func TestBrowserGuestAdmission(t *testing.T) {
+	const control = "http://127.0.0.1:6099"
+	const preview = "http://localhost:6100/preview"
+	var openings []string
+	host := &Host{}
+	opts := HostOptions{
+		BrowserProfile: true,
+		AllowNavigation: func(raw string) bool {
+			return BrowserURLAllowed(raw, control)
+		},
+		OnBrowserWindow: func(source *Host, raw string) {
+			if source != host {
+				t.Fatal("a popup was detached from its originating Host")
+			}
+			openings = append(openings, raw)
+		},
+	}
+	event := &mygo.DownloadEvent{}
+	hostDownloadPolicy(opts)(event)
+	if !event.DefaultPrevented() || event.Path != "" {
+		t.Fatal("Browser download was not denied before a save")
+	}
+	dispatchBrowserPopup(opts, host, "file:///owned-preview")
+	dispatchBrowserPopup(opts, host, "http://localhost:6099/")
+	dispatchBrowserPopup(opts, host, preview)
+	if len(openings) != 1 || openings[0] != preview {
+		t.Fatalf("unexpected admitted popup addresses: %q", openings)
 	}
 }

@@ -180,7 +180,7 @@ func configurationCreateProvider(c *ui.Context, m Model, s store.ViewState, prov
 				modelHint(c, providerCopy("请输入 API 密钥；若该提供商以其他方式鉴权，可以留空。", "Enter the API key, or leave the field empty if this provider authenticates another way."), "error")
 			}
 		}
-		configurationModels(c, m, s, "create", rows, models, func(v []any) { draft["models"] = v; save() }, nil, fg, muted)
+		configurationModels(c, m, s, "create", true, rows, models, func(v []any) { draft["models"] = v; save() }, nil, fg, muted)
 		ui.Row(c).FillWidth().Gap(design.Sp(2)).Wrap().Justify(ui.End).Children(func() {
 			if modelPill(c, providerCopy("取消", "Cancel"), false, false, s.Saving).Clicked() {
 				if createOnly && m.Models != nil && m.Models.configurationOnCancel != nil {

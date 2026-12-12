@@ -356,9 +356,222 @@ func newQAModel() (*qaModel, error) {
 	return m, nil
 }
 
+// verifyProjectWorkbench drives an isolated native window plus the shipped Host.
+// Tree, tab and editor gestures go through WindowDriver on this window, never
+// through global OS input.
+func verifyProjectWorkbench(win *mygo.Window, sessions *session.Store, root, original string, mark func(string, bool, string)) error {
+	var driver *ui.WindowDriver
+	mygo.RunOnMain(func() { driver = ui.DriveWindow(win) })
+	if driver == nil {
+		return errors.New("native workspace window has no UI runtime")
+	}
+	withFrame := func(fn func() error) error {
+		var err error
+		mygo.RunOnMain(func() {
+			driver.Frame()
+			err = fn()
+		})
+		return err
+	}
+	wait := func(label string, condition func() bool) error {
+		limit := time.Now().Add(35 * time.Second)
+		for time.Now().Before(limit) {
+			var ok bool
+			_ = withFrame(func() error { ok = condition(); return nil })
+			if ok {
+				return nil
+			}
+			time.Sleep(80 * time.Millisecond)
+		}
+		var texts []string
+		_ = withFrame(func() error { texts = driver.Texts(); return nil })
+		return fmt.Errorf("waiting for %s: window text %q", label, texts)
+	}
+	click := func(label string) error {
+		if err := wait(label, func() bool { _, ok := driver.Find(label); return ok }); err != nil {
+			return err
+		}
+		return withFrame(func() error { return driver.Click(label) })
+	}
+	if err := click("Create Project"); err != nil {
+		return err
+	}
+	var lead string
+	if err := wait("first Project Lead", func() bool {
+		current := sessions.Snapshot()
+		if current.SelectedID == "" || current.SelectedID == original || !current.HistoryReady {
+			return false
+		}
+		lead = current.SelectedID
+		return true
+	}); err != nil {
+		return err
+	}
+	mark("project-create-from-hero", true, "the native Hero created and selected the real Host Project Lead")
+	if err := click("Back to Workspace"); err != nil {
+		return err
+	}
+	if err := wait("source session for Project return", func() bool { return sessions.SelectedSessionID() == original }); err != nil {
+		return err
+	}
+	if err := click("Continue Project"); err != nil {
+		return err
+	}
+	if err := wait("same Project Lead", func() bool { return sessions.SelectedSessionID() == lead }); err != nil {
+		return err
+	}
+	mark("project-reopen", true, "Continue Project reselected the existing Lead")
+	if err := withFrame(func() error {
+		state.mu.Lock()
+		state.filesPaneOpen, state.rightPaneTab = true, "files"
+		state.mu.Unlock()
+		return nil
+	}); err != nil {
+		return err
+	}
+	// The Lead is intentionally scoped to Project materials (charter/notes),
+	// not the Git worktree. Prove the boundary before returning to the
+	// ordinary workspace session to edit tracked files.
+	if err := wait("Project materials shown in Files", func() bool {
+		_, charter := driver.Find("File charter.md")
+		_, left := driver.Find("Folder left")
+		_, right := driver.Find("Folder right")
+		return charter && !left && !right
+	}); err != nil {
+		return err
+	}
+	mark("project-files-scope", true, "the Project Lead showed its own materials rather than the workspace Git tree")
+	if err := withFrame(func() error {
+		state.mu.Lock()
+		state.composerDraftLocked(lead).Text = "lead draft remains private"
+		state.composerDraftLocked(original).Text = "workspace draft remains in the original session"
+		state.mu.Unlock()
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := click("Back to Workspace"); err != nil {
+		return err
+	}
+	if err := wait("ordinary Git workspace after returning from Project", func() bool {
+		current := sessions.Snapshot()
+		return current.SelectedID == original && current.HistoryReady && filepath.Clean(current.SelectedCwd) == filepath.Clean(root)
+	}); err != nil {
+		return err
+	}
+	if err := withFrame(func() error {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		if state.composerDraftLocked(lead).Text != "lead draft remains private" ||
+			state.composerDraftLocked(original).Text != "workspace draft remains in the original session" {
+			return errors.New("Back to Workspace moved or overwrote a draft")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	mark("back-to-original-workspace", true, "the visible Project action returned to the original workspace conversation, preserving both drafts")
+	if err := click("Expand right sidebar"); err != nil {
+		return err
+	}
+	// The workspace remembers its own dock state; select Files after that
+	// state has been restored instead of inheriting the Lead's open dock.
+	if err := withFrame(func() error {
+		state.mu.Lock()
+		state.filesPaneOpen, state.rightPaneTab = true, "files"
+		state.mu.Unlock()
+		return nil
+	}); err != nil {
+		return err
+	}
+	open := func(path string) error {
+		folder := strings.SplitN(path, "/", 2)[0]
+		if err := click("Files"); err != nil {
+			return err
+		}
+		if err := click("Folder " + folder); err != nil {
+			return err
+		}
+		return click("File " + path)
+	}
+	selected := func(path, text string) bool {
+		dock := state.layout.Workspace
+		pane := findFileResourcePane(dock, path)
+		return pane != nil && pane.ID == dock.Active && strings.Contains(pane.Files.Preview, text)
+	}
+	first, second := "left/README.md", "right/README.md"
+	for _, entry := range []struct{ path, text string }{{first, "first readme seed"}, {second, "second readme seed"}} {
+		if err := open(entry.path); err != nil {
+			return err
+		}
+		if err := wait(entry.path+" preview", func() bool { return selected(entry.path, entry.text) }); err != nil {
+			return err
+		}
+	}
+	if err := click(first); err != nil {
+		return err
+	}
+	if err := wait("first README tab selected", func() bool { return selected(first, "first readme seed") }); err != nil {
+		return err
+	}
+	mark("same-name-file-tab", true, "the native qualified tab selected the first README, not its namesake")
+	// Start from an intentionally recovered edit state so the fixture avoids a
+	// platform menu on the locked desktop. Typing targets the real editor.
+	if err := withFrame(func() error {
+		dock := state.layout.Workspace
+		if !seedRecoveredFileDraft(findFileResourcePane(dock, first), first, root, "first readme seed\n") {
+			return errors.New("could not prepare first README editor")
+		}
+		state.mu.Lock()
+		dock.PublishSessionProjection(state.workspaceProjectionLocked())
+		state.mu.Unlock()
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := click("File content"); err != nil {
+		return err
+	}
+	const typed = "handoff editor text"
+	if err := withFrame(func() error {
+		if !driver.Focused("File content") {
+			return errors.New("first README editor did not take input focus")
+		}
+		driver.Key(ui.Cmd, ui.KeyEnd)
+		driver.Type(typed)
+		state.mu.Lock()
+		state.rightPaneTab = "diff"
+		state.mu.Unlock()
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := wait("working tree delta", func() bool {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return strings.Contains(state.diffText, "second diff seed")
+	}); err != nil {
+		return err
+	}
+	mark("seeded-diff", true, "the native diff displayed the second README change from Git")
+	if err := click(first); err != nil {
+		return err
+	}
+	if err := wait("first draft on return", func() bool {
+		dock := state.layout.Workspace
+		pane := findFileResourcePane(dock, first)
+		return pane != nil && dock.Active == pane.ID && pane.Files.Editing && strings.Contains(pane.Files.Draft, typed)
+	}); err != nil {
+		return err
+	}
+	mark("editor-return-draft", true, "native typing and diff handoff preserved the first README draft")
+	return nil
+}
+
 func runComposerFlowQA() error {
 	workspace, out := os.Getenv("WHALEISLE_COMPOSER_QA_WORKSPACE"), os.Getenv("WHALEISLE_COMPOSER_QA_OUT")
 	scenario := os.Getenv("WHALEISLE_COMPOSER_QA_SCENARIO")
+	projectOnly := scenario == "project-workbench"
 	draftConflictOnly := scenario == "draft-conflict"
 	workSurfacesOnly := scenario == "work-surfaces" || draftConflictOnly
 	data := os.Getenv(paths.EnvUserData)
@@ -414,6 +627,17 @@ func runComposerFlowQA() error {
 	if err = os.WriteFile(notePath, []byte("qa owned attachment bytes\n"), 0o600); err != nil {
 		return err
 	}
+	if projectOnly {
+		for _, seed := range []struct{ dir, text string }{{"left", "first readme seed\n"}, {"right", "second readme seed\n"}} {
+			dir := filepath.Join(workspace, seed.dir)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(seed.text), 0o600); err != nil {
+				return err
+			}
+		}
+	}
 	// A git baseline lets the diff scenario exercise the real work surface:
 	// init+commit, then scenarios modify tracked files and open the diff pane.
 	for _, args := range [][]string{
@@ -427,6 +651,11 @@ func runComposerFlowQA() error {
 			return fmt.Errorf("qa workspace git %v: %w", args, gErr)
 		}
 	}
+	if projectOnly {
+		if err := os.WriteFile(filepath.Join(workspace, "right", "README.md"), []byte("second readme seed\nsecond diff seed\n"), 0o600); err != nil {
+			return err
+		}
+	}
 	cfg, err := config.Open(data)
 	if err != nil {
 		return err
@@ -437,6 +666,11 @@ func runComposerFlowQA() error {
 		c.Port = 32197
 		c.NodeBin = os.Getenv("WHALEISLE_NODE")
 		c.AutoDownloadUpdates = false
+		if projectOnly {
+			c.Locale = "en"
+			c.ProjectEnabled = true
+			c.HarnessAutoRestart = false
+		}
 	}); err != nil {
 		return err
 	}
@@ -560,6 +794,14 @@ func runComposerFlowQA() error {
 			return
 		}
 		id1 := sessions.Snapshot().SelectedID
+		if projectOnly {
+			err := verifyProjectWorkbench(win, sessions, filepath.Clean(sessions.Snapshot().SelectedCwd), id1, mark)
+			if requests := model.requests.Load(); requests != 0 {
+				err = errors.Join(err, fmt.Errorf("Project workbench unexpectedly issued %d model requests", requests))
+			}
+			finish(err)
+			return
+		}
 		// A second create gesture while id1 is still blank would correctly
 		// reuse it and collapse the two fixture identities into one. Send one
 		// real loopback message first so the Host no longer considers id1

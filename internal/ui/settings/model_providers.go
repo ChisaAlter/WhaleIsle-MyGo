@@ -117,7 +117,7 @@ func configurationProviders(c *ui.Context, m Model, s store.ViewState, ns store.
 				}
 				configurationProviderOptions(c, m, s, ns, route, p, save, fg, muted)
 			}
-			configurationModels(c, m, s, route, configurationRows(p["models"]), models, func(rows []any) { p["models"] = rows; save() }, func() { delete(p, "models"); save() }, fg, muted)
+			configurationModels(c, m, s, route, true, configurationRows(p["models"]), models, func(rows []any) { p["models"] = rows; save() }, func() { delete(p, "models"); save() }, fg, muted)
 		})
 	}
 	if m.Models == nil || m.Models.configurationProvider == "" {

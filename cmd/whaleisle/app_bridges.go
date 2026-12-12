@@ -74,7 +74,12 @@ func (b mainUpdaterBridge) Environment() updater.ShellEnvironment {
 
 	b.s.mu.Lock()
 	defer b.s.mu.Unlock()
-	ask := b.s.cfgStore != nil && b.s.cfgStore.Get().AskOnUpdate
+	var ask bool
+	var proxy string
+	if cfg := b.s.cfgStore; cfg != nil {
+		prefs := cfg.Get()
+		ask, proxy = prefs.AskOnUpdate, prefs.UpdateProxy
+	}
 	gen := b.s.bootStatus.Generation
 	if b.s.sup != nil {
 		gen = b.s.sup.Status().Generation
@@ -83,6 +88,7 @@ func (b mainUpdaterBridge) Environment() updater.ShellEnvironment {
 	return updater.ShellEnvironment{
 		BuildVersion:       buildVersion,
 		DownloadRoute:      route,
+		UpdateProxy:        proxy,
 		Quitting:           b.s.quitting,
 		WorkbenchCanPrompt: !curRoute.IsSettings() && !curRoute.IsMaintenance() && b.s.welcomeWin == nil && b.s.confirmAsk == nil,
 		LauncherStartBusy:  startBusy,

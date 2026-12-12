@@ -5,7 +5,6 @@ import (
 	"time"
 
 	desktop "whaleisle/internal/desktop/webview"
-	"whaleisle/internal/ui/chrome"
 )
 
 const defaultBrowserHideTTL = 10 * time.Second
@@ -161,18 +160,7 @@ func (b *Controller) resumeReclaimedTab(t *Tab) {
 		return
 	}
 
-	h, err := b.createHost(desktop.HostOptions{
-		Parent:           b.parent,
-		URL:              targetURL,
-		Title:            "Browser",
-		BrowserProfile:   true,
-		BrowserPartition: t.workspace.key,
-		TopInset:         chrome.TitleBarHeight + BrowserChromeHeight,
-		Untrusted:        true,
-		OnChange:         b.update,
-		OnFocus:          b.focus,
-		OnFailure:        b.pageFailure(t),
-	})
+	h, err := b.createBrowserHost(t, targetURL)
 	if err != nil {
 		t.fail("", err)
 		b.update()

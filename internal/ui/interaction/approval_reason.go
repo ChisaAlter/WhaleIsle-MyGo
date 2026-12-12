@@ -45,6 +45,16 @@ func approvalDetailAriaLabel() string {
 	return "Approval details"
 }
 
+// Use the tool's visible name for keyboard and assistive navigation, not the
+// internal request identifier. The scroll region has its own details label.
+func approvalCardFocusLabel(p interaction.Pending) string {
+	label := i18n.Pick("审批请求", "Approval request")
+	if name := strings.TrimSpace(p.Title); name != "" && name != interaction.EventApproval {
+		label += ": " + name
+	}
+	return label
+}
+
 func approvalEscalationText(p interaction.Pending) string {
 	toolName := strings.TrimSpace(p.Title)
 	if toolName == "" || toolName == interaction.EventApproval {
