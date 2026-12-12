@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
@@ -54,6 +55,7 @@ func TurnTriggerView(c *ui.Context, msg session.Message, scope string, palette t
 		header := ui.ButtonBase(c).Label(title).Expanded(*open).Role(ui.RoleDisclosure).
 			FillWidth().MinWidth(0).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2.5)).Radius(design.RadiusXL2).
 			Background(ui.Transparent).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).FocusRing(false)
+		coss.ApplyFocusRing(c, header, coss.FocusRingOptions{Radius: design.RadiusXL2, Inset: true})
 		rootHovered, headerHovered := root.Hovered(), header.Hovered()
 		if rootHovered {
 			root.Background(t.Accent)

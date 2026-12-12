@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
@@ -44,6 +45,7 @@ func paintContextMeter(c *ui.Context, snapshot session.ViewState, height float32
 		filled = t.AccentForeground
 		labelInk = t.AccentForeground
 	}
+	coss.ApplyFocusRing(c, trigger, coss.FocusRingOptions{Radius: design.RadiusMD})
 	trigger.Children(func() {
 		contextRing(c, value.Percent, track, filled)
 		ui.Text(c, reading).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(labelInk)

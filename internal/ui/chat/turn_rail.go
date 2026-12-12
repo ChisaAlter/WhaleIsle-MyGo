@@ -330,6 +330,7 @@ func turnRailMenu(c *ui.Context, anchors []turnAnchor, _ Model, current int, _ u
 					if index == current || item.Hovered() {
 						item.Background(t.Accent)
 					}
+					coss.ApplyFocusRing(c, item, coss.FocusRingOptions{Radius: design.RadiusSM, Inset: true})
 					item.Tooltip(anchor.Response)
 					item.Children(func() {
 						ui.Text(c, itoaFast(anchor.Index)).Width(20).FontSize(11).TextColor(t.MutedForeground)
