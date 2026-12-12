@@ -41,6 +41,21 @@ type VerifyOptions struct {
 // authenticodeProbe is the platform probe. Tests replace it with a stub.
 var authenticodeProbe = probeAuthenticode
 
+// SetAuthenticodeProbeForTest replaces the platform Authenticode/codesign probe
+// for unit tests in other packages and returns a function that restores the
+// previous probe.
+func SetAuthenticodeProbeForTest(probe func(context.Context, string) (SignatureInfo, error)) func() {
+	prev := authenticodeProbe
+	if probe == nil {
+		authenticodeProbe = probeAuthenticode
+	} else {
+		authenticodeProbe = probe
+	}
+	return func() {
+		authenticodeProbe = prev
+	}
+}
+
 // wantsSignatureCheck reports whether opt requests a probe/enforcement step.
 func wantsSignatureCheck(opt VerifyOptions) bool {
 	return opt.RequireSignature || strings.TrimSpace(opt.ExpectedPublisher) != ""

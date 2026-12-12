@@ -31,12 +31,13 @@ import (
 )
 
 const (
-	whaleBridgeID       = "whalebridge"
-	whaleBridgeManifest = "WhaleBridge-component.json"
-	whaleBridgeAsset    = "WhaleBridge-win32-x64.exe"
-	whaleBridgeTag      = "whalebridge-v"
-	whaleBridgeGitHub   = "https://github.com/ChisaAlter/WhaleBridge"
-	whaleBridgeCNB      = "https://cnb.cool/ayasealter/WhaleIsle/-"
+	whaleBridgeID          = "whalebridge"
+	whaleBridgeManifest    = "WhaleBridge-component.json"
+	whaleBridgeManifestSig = whaleBridgeManifest + ".sig"
+	whaleBridgeAsset       = "WhaleBridge-win32-x64.exe"
+	whaleBridgeTag         = "whalebridge-v"
+	whaleBridgeGitHub      = "https://github.com/ChisaAlter/WhaleBridge"
+	whaleBridgeCNB         = "https://cnb.cool/ayasealter/WhaleIsle/-"
 )
 
 var strictVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -284,7 +285,7 @@ func (s *WhaleBridgeService) refreshCatalog(ctx context.Context) (*WhaleBridgeCa
 
 func (s *WhaleBridgeService) refreshGitHub(ctx context.Context) (*WhaleBridgeCatalog, error) {
 	base := whaleBridgeGitHub
-	m, err := s.fetchManifest(ctx, base+"/releases/latest/download/"+whaleBridgeManifest)
+	m, err := s.fetchManifest(ctx, base+"/releases/latest/download/"+whaleBridgeManifest, "")
 	if err != nil {
 		return nil, err
 	}
@@ -329,12 +330,14 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	if picked == nil {
 		return nil, errors.New("no WhaleBridge release on selected route")
 	}
-	var manifestAsset, exeAsset *whaleAsset
+	var manifestAsset, manifestSigAsset, exeAsset *whaleAsset
 	for i := range picked.Assets {
 		a := &picked.Assets[i]
 		switch a.Name {
 		case whaleBridgeManifest:
 			manifestAsset = a
+		case whaleBridgeManifestSig:
+			manifestSigAsset = a
 		case whaleBridgeAsset:
 			exeAsset = a
 		}
@@ -346,7 +349,14 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	if manifestURL == "" {
 		manifestURL = manifestAsset.Alt
 	}
-	m, err := s.fetchManifest(ctx, manifestURL)
+	sigURL := ""
+	if manifestSigAsset != nil {
+		sigURL = manifestSigAsset.URL
+		if sigURL == "" {
+			sigURL = manifestSigAsset.Alt
+		}
+	}
+	m, err := s.fetchManifest(ctx, manifestURL, sigURL)
 	if err != nil {
 		return nil, err
 	}
@@ -367,9 +377,27 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	return &WhaleBridgeCatalog{Manifest: m, URL: assetURL, Route: "cnb"}, nil
 }
 
-func (s *WhaleBridgeService) fetchManifest(ctx context.Context, url string) (WhaleBridgeManifest, error) {
-	b, err := s.fetchJSON(ctx, url, http.Header{"Accept": []string{"application/json"}})
+func (s *WhaleBridgeService) fetchManifest(ctx context.Context, manifestURL, sigURL string) (WhaleBridgeManifest, error) {
+	sigAddress := strings.TrimSpace(sigURL)
+	if sigAddress == "" {
+		var err error
+		sigAddress, err = update.SignatureURL(manifestURL)
+		if err != nil {
+			return WhaleBridgeManifest{}, err
+		}
+	}
+	b, err := s.fetchJSON(ctx, manifestURL, http.Header{"Accept": []string{"application/json"}})
 	if err != nil {
+		return WhaleBridgeManifest{}, err
+	}
+	sig, err := s.fetchJSON(ctx, sigAddress, http.Header{"Accept": []string{"application/octet-stream, text/plain"}})
+	if err != nil {
+		return WhaleBridgeManifest{}, fmt.Errorf("WhaleBridge manifest signature unavailable: %w", err)
+	}
+	if len(sig) > 1024 {
+		return WhaleBridgeManifest{}, errors.New("WhaleBridge manifest signature exceeds 1024 bytes")
+	}
+	if err := update.VerifySignedCatalogBytes(b, sig); err != nil {
 		return WhaleBridgeManifest{}, err
 	}
 	var m WhaleBridgeManifest
@@ -828,7 +856,7 @@ func (s *WhaleBridgeService) stage(ctx context.Context, cat *WhaleBridgeCatalog,
 	defer os.RemoveAll(staging)
 	emitProgress(onProgress, whaleBridgeID, "download", 10, "")
 	file := filepath.Join(staging, whaleBridgeAsset)
-	if cat.Local != "" {
+	if cat.Local != "" && s.devPackage != "" {
 		if err := copyFile(filepath.Join(cat.Local, whaleBridgeAsset), file); err != nil {
 			return "", err
 		}
@@ -864,33 +892,24 @@ func (s *WhaleBridgeService) downloadAsset(ctx context.Context, url, path string
 	if strings.TrimSpace(url) == "" {
 		return errors.New("empty WhaleBridge asset URL")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	staged, err := update.DownloadAndStageOpts(ctx, update.StageOptions{
+		ReleaseURL:        url,
+		DestDir:           filepath.Dir(path),
+		HTTPClient:        s.client,
+		ExpectSize:        expectedSize,
+		ExpectSHA256:      expectedSHA,
+		MaxBytes:          200 << 20,
+		RequireSignature:  true,
+		ExpectedPublisher: bridgeExpectedPublisher(),
+	})
 	if err != nil {
 		return err
 	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("WhaleBridge download HTTP %d", resp.StatusCode)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700)
-	if err != nil {
-		return err
-	}
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 200<<20+1))
-	closeErr := f.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if n != expectedSize || hex.EncodeToString(h.Sum(nil)) != strings.ToLower(expectedSHA) {
-		return fmt.Errorf("WhaleBridge asset size or SHA256 verification failed")
+	if staged.Path != path {
+		if err := os.Rename(staged.Path, path); err != nil {
+			_ = os.Remove(staged.Path)
+			return err
+		}
 	}
 	return nil
 }
