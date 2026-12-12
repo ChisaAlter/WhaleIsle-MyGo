@@ -1,0 +1,10 @@
+# Ratcheted allowlist of production mygo.NewWindow call sites configuring WindowOptions.URL, WindowOptions.Page, or opaque WindowOptions.
+# Daily workbench paths must stay at 0 resident WebView2. Update only after explicit code review.
+cmd/whaleisle/whalebridge_window.go :: (*mainState).openWhaleBridgeWindow
+internal/desktop/browserrecording/encoder_native.go :: newEncoder
+internal/desktop/htmlpreview/capture_windows.go :: captureNative
+internal/desktop/pet/companion.go :: (*Companion).sync
+internal/desktop/previewprocess/helper_linux.go :: RunHelper
+internal/desktop/previewprocess/helper_windows.go :: RunHelper
+internal/desktop/webview/browser_window.go :: createBrowserHostWindow
+internal/ui/browserpreview/picture_in_picture.go :: (*Controller).openPictureInPicture

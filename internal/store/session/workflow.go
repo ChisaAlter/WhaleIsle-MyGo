@@ -9,6 +9,26 @@ import (
 
 const MessageKindWorkflow MessageKind = "workflow"
 
+func isWorkflowEventRaw(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	if typ, ok := peekEventType(raw); ok {
+		return strings.HasPrefix(typ, "tool-workflow/")
+	}
+	return bytes.Contains(raw, []byte("tool-workflow/"))
+}
+
+func isWorkflowMessage(m Message) bool {
+	if len(m.Raw) == 0 {
+		return false
+	}
+	if m.EventType != "" {
+		return strings.HasPrefix(m.EventType, "tool-workflow/")
+	}
+	return isWorkflowEventRaw(m.Raw)
+}
+
 func (s *Store) captureWorkflowBoundaryLocked(raw json.RawMessage) {
 	s.invalidateViewLocked()
 	if typ, ok := peekEventType(raw); ok {
@@ -28,10 +48,17 @@ func (s *Store) captureWorkflowBoundaryLocked(raw json.RawMessage) {
 	if s.workflowBoundaries == nil {
 		s.workflowBoundaries = map[float64]json.RawMessage{}
 	}
+	if isWorkflowEventRaw(raw) {
+		s.hasWorkflowRecords = true
+	}
 	s.workflowBoundaries[e.Seq] = append(json.RawMessage(nil), raw...)
-	s.markWorkflowDirtyLocked()
+	s.workflowRev++
+	s.invalidateViewLocked()
 }
 func (s *Store) workflowRunsLocked(messages []Message) []workflowrun.Run {
+	if s.workflowHasRecordsKnown && !s.hasWorkflowRecords {
+		return []workflowrun.Run{}
+	}
 	raws := make([]json.RawMessage, 0, len(s.workflowBoundaries))
 	for _, raw := range s.workflowBoundaries {
 		raws = append(raws, raw)
@@ -66,6 +93,8 @@ func (s *Store) workflowRunsLocked(messages []Message) []workflowrun.Run {
 			raws = append(raws, m.Raw)
 		}
 	}
+	s.hasWorkflowRecords = hasWorkflow
+	s.workflowHasRecordsKnown = true
 	if !hasWorkflow {
 		return []workflowrun.Run{}
 	}

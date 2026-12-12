@@ -211,3 +211,249 @@ func TestTranscriptSingleThinkingCollapseUpdatesUIWithoutRebuildingPrefix(t *tes
 		t.Fatal("second thinking toggle in UI rebuilt turnPrefix")
 	}
 }
+
+func assertTranscriptResolveMatchesFresh(t *testing.T, label string, m Model, gotMsgs []session.Message, gotControls map[string]transcriptControl, gotTargets map[int]assistantActionTarget, gotKeys []transcriptMessageKey) {
+	t.Helper()
+	visible := visibleProjectedMessages(m.Snapshot)
+	wantMsgs, wantControls := projectTranscript(visible, m)
+	wantTargets := assistantActionTargets(wantMsgs)
+	wantKeys := transcriptMessageKeys(m, wantMsgs)
+
+	if len(gotMsgs) != len(wantMsgs) {
+		t.Fatalf("%s: len(msgs)=%d, want %d", label, len(gotMsgs), len(wantMsgs))
+	}
+	for i := range wantMsgs {
+		if gotMsgs[i].ID != wantMsgs[i].ID ||
+			gotMsgs[i].Kind != wantMsgs[i].Kind ||
+			gotMsgs[i].Role != wantMsgs[i].Role ||
+			gotMsgs[i].Body != wantMsgs[i].Body ||
+			gotMsgs[i].Args != wantMsgs[i].Args ||
+			gotMsgs[i].Streaming != wantMsgs[i].Streaming ||
+			gotMsgs[i].Seq != wantMsgs[i].Seq {
+			t.Fatalf("%s: msg[%d] mismatch:\n got: %+v\nwant: %+v", label, i, gotMsgs[i], wantMsgs[i])
+		}
+		if (gotMsgs[i].Tool == nil) != (wantMsgs[i].Tool == nil) {
+			t.Fatalf("%s: msg[%d].Tool nil mismatch", label, i)
+		}
+		if gotMsgs[i].Tool != nil && (gotMsgs[i].Tool.Name != wantMsgs[i].Tool.Name ||
+			gotMsgs[i].Tool.State != wantMsgs[i].Tool.State ||
+			gotMsgs[i].Tool.Arguments != wantMsgs[i].Tool.Arguments) {
+			t.Fatalf("%s: msg[%d].Tool mismatch:\n got: %+v\nwant: %+v", label, i, gotMsgs[i].Tool, wantMsgs[i].Tool)
+		}
+	}
+	if len(gotControls) != len(wantControls) {
+		t.Fatalf("%s: len(controls)=%d, want %d", label, len(gotControls), len(wantControls))
+	}
+	for k, wc := range wantControls {
+		gc, ok := gotControls[k]
+		if !ok {
+			t.Fatalf("%s: missing control %q", label, k)
+		}
+		if gc.key != wc.key || gc.label != wc.label || gc.open != wc.open || gc.running != wc.running || len(gc.members) != len(wc.members) {
+			t.Fatalf("%s: control %q mismatch:\n got: %+v\nwant: %+v", label, k, gc, wc)
+		}
+	}
+	if len(gotTargets) != len(wantTargets) {
+		t.Fatalf("%s: len(actionTargets)=%d, want %d", label, len(gotTargets), len(wantTargets))
+	}
+	for idx, wt := range wantTargets {
+		gt, ok := gotTargets[idx]
+		if !ok || gt.endSeq != wt.endSeq || gt.latest != wt.latest || gt.message.ID != wt.message.ID || gt.message.Body != wt.message.Body {
+			t.Fatalf("%s: actionTarget[%d] mismatch:\n got: %+v\nwant: %+v", label, idx, gt, wt)
+		}
+	}
+	if len(gotKeys) != len(wantKeys) {
+		t.Fatalf("%s: len(messageKeys)=%d, want %d", label, len(gotKeys), len(wantKeys))
+	}
+	for i := range wantKeys {
+		if gotKeys[i] != wantKeys[i] {
+			t.Fatalf("%s: messageKeys[%d] = %+v, want %+v", label, i, gotKeys[i], wantKeys[i])
+		}
+	}
+}
+
+func TestTranscriptViewMemoStreamingProcessTailEquivalence(t *testing.T) {
+	coords := func(turn, step int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"data":{"turn":%d,"step":%d}}`, turn, step))
+	}
+	basePrefix := func() []session.Message {
+		return []session.Message{
+			{ID: "u0", Seq: 1, Role: "user", Kind: session.MessageKindText, Body: "Turn zero", Raw: coords(0, 0)},
+			{ID: "a0", SourceMessageID: "a0", Seq: 2, Role: "assistant", Kind: session.MessageKindText, Body: "Done zero", Raw: coords(0, 1)},
+			{ID: "e0", Seq: 3, Role: "status", Kind: session.MessageKindText, EventType: "turn/end", Raw: coords(0, 1)},
+			{ID: "u1", Seq: 4, Role: "user", Kind: session.MessageKindText, Body: "Turn one", Raw: coords(1, 0)},
+		}
+	}
+
+	modes := []struct {
+		name     string
+		mode     string
+		openTail bool
+	}{
+		{name: "standard-collapsed", mode: "standard", openTail: false},
+		{name: "standard-expanded", mode: "standard", openTail: true},
+		{name: "detailed", mode: "detailed", openTail: false},
+		{name: "verbose", mode: "verbose", openTail: false},
+	}
+
+	for _, mc := range modes {
+		t.Run("thinking/"+mc.name, func(t *testing.T) {
+			msgs := append(basePrefix(), session.Message{
+				ID:        "live-think",
+				TurnSeq:   4,
+				Role:      "thinking",
+				Kind:      session.MessageKindThinking,
+				Body:      "Initial thought",
+				Streaming: true,
+			})
+			expanded := map[string]bool{}
+			if mc.openTail {
+				expanded["transcript-group:host:sess-think-"+mc.name+":live-think:0"] = true
+			}
+			var memo transcriptViewMemo
+			chunks := []string{
+				"Initial thought",
+				"Initial thought  with\tmore\nwords",
+				strings.Repeat("reasoning ", 40),
+			}
+			var firstPrefixPtr *session.Message
+			for i, body := range chunks {
+				msgs[len(msgs)-1].Body = body
+				snap := session.New().Snapshot()
+				snap.SelectedID = "sess-think-" + mc.name
+				snap.PlanHistoryBinding = "host"
+				snap.Messages = append([]session.Message(nil), msgs...)
+				m := Model{
+					Snapshot:         snap,
+					ThinkingExpanded: &expanded,
+					Preferences: settings.ChatPreferences{
+						TranscriptView: mc.mode,
+						CollapseTiming: "never",
+					},
+				}
+				_ = projectChatMessages(snap)
+				gotMsgs, gotControls, gotTargets, gotKeys := memo.resolve(m)
+				assertTranscriptResolveMatchesFresh(t, fmt.Sprintf("chunk-%d", i), m, gotMsgs, gotControls, gotTargets, gotKeys)
+				if i == 0 && len(memo.turnPrefix.prefixMsgs) > 0 {
+					firstPrefixPtr = &memo.turnPrefix.prefixMsgs[0]
+				} else if firstPrefixPtr != nil && &memo.turnPrefix.prefixMsgs[0] != firstPrefixPtr {
+					t.Fatalf("chunk %d unexpectedly rebuilt turnPrefix", i)
+				}
+			}
+		})
+
+		t.Run("tool/"+mc.name, func(t *testing.T) {
+			msgs := append(basePrefix(), session.Message{
+				ID:        "tool:live-1",
+				TurnSeq:   4,
+				Role:      "tool",
+				Kind:      session.MessageKindTool,
+				Body:      "read_file",
+				Args:      `{"path":"internal/`,
+				Streaming: true,
+				Tool: &session.ToolCallView{
+					CallID:    "live-1",
+					Name:      "read_file",
+					Arguments: `{"path":"internal/`,
+					State:     "preparing",
+				},
+			})
+			expanded := map[string]bool{}
+			if mc.openTail {
+				expanded["transcript-group:host:sess-tool-"+mc.name+":tool:live-1:0"] = true
+			}
+			var memo transcriptViewMemo
+			argChunks := []string{
+				`{"path":"internal/`,
+				`{"path":"internal/ui/chat/`,
+				`{"path":"internal/ui/chat/chat.go"}`,
+				`null`,
+			}
+			for i, args := range argChunks {
+				msgs[len(msgs)-1].Args = args
+				msgs[len(msgs)-1].Tool = &session.ToolCallView{
+					CallID:    "live-1",
+					Name:      "read_file",
+					Arguments: args,
+					State:     "preparing",
+				}
+				snap := session.New().Snapshot()
+				snap.SelectedID = "sess-tool-" + mc.name
+				snap.PlanHistoryBinding = "host"
+				snap.Messages = append([]session.Message(nil), msgs...)
+				m := Model{
+					Snapshot:         snap,
+					ThinkingExpanded: &expanded,
+					Preferences: settings.ChatPreferences{
+						TranscriptView: mc.mode,
+						CollapseTiming: "never",
+					},
+				}
+				_ = projectChatMessages(snap)
+				gotMsgs, gotControls, gotTargets, gotKeys := memo.resolve(m)
+				assertTranscriptResolveMatchesFresh(t, fmt.Sprintf("chunk-%d", i), m, gotMsgs, gotControls, gotTargets, gotKeys)
+			}
+		})
+
+		t.Run("thinking-after-running-tool/"+mc.name, func(t *testing.T) {
+			msgs := append(basePrefix(),
+				session.Message{
+					ID:      "tool:earlier-run",
+					Seq:     5,
+					TurnSeq: 4,
+					Role:    "tool",
+					Kind:    session.MessageKindTool,
+					Body:    "bash",
+					Tool: &session.ToolCallView{
+						CallID:    "earlier-run",
+						Name:      "bash",
+						Arguments: `{"command":"go test ./..."}`,
+						State:     "running",
+					},
+				},
+				session.Message{
+					ID:        "live-think-after-tool",
+					TurnSeq:   4,
+					Role:      "thinking",
+					Kind:      session.MessageKindThinking,
+					Body:      "Waiting for test output",
+					Streaming: true,
+				},
+			)
+			expanded := map[string]bool{}
+			ctrlKey := "transcript-group:host:sess-after-" + mc.name + ":live-think-after-tool:0"
+			if mc.openTail {
+				expanded[ctrlKey] = true
+			}
+			var memo transcriptViewMemo
+			chunks := []string{
+				"Waiting for test output",
+				"Still analyzing test failures across packages",
+			}
+			for i, body := range chunks {
+				msgs[len(msgs)-1].Body = body
+				snap := session.New().Snapshot()
+				snap.SelectedID = "sess-after-" + mc.name
+				snap.PlanHistoryBinding = "host"
+				snap.Messages = append([]session.Message(nil), msgs...)
+				m := Model{
+					Snapshot:         snap,
+					ThinkingExpanded: &expanded,
+					Preferences: settings.ChatPreferences{
+						TranscriptView: mc.mode,
+						CollapseTiming: "never",
+					},
+				}
+				_ = projectChatMessages(snap)
+				gotMsgs, gotControls, gotTargets, gotKeys := memo.resolve(m)
+				assertTranscriptResolveMatchesFresh(t, fmt.Sprintf("chunk-%d", i), m, gotMsgs, gotControls, gotTargets, gotKeys)
+				if mc.mode == "standard" {
+					ctrl, ok := gotControls[ctrlKey]
+					if !ok || !strings.Contains(ctrl.label, "go test ./...") {
+						t.Fatalf("chunk %d: expected earlier running tool label preserved, got %+v", i, ctrl)
+					}
+				}
+			}
+		})
+	}
+}

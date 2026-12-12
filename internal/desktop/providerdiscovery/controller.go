@@ -19,18 +19,21 @@ type Snapshot struct {
 	Connected, Ready, Busy, Dirty, Review                       bool
 }
 type Controller struct {
-	mu              sync.Mutex
-	call            Caller
-	hostContext     context.Context
-	cancel          context.CancelFunc
-	probeCancel     func()
-	visible, saving bool
-	state           Snapshot
+	mu               sync.Mutex
+	call             Caller
+	hostContext      context.Context
+	cancel           context.CancelFunc
+	probeCancel      func()
+	connectionCancel func()
+	connectionTicket uint64
+	visible, saving  bool
+	state            Snapshot
 }
 
 func (c *Controller) Attach(call Caller) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.cancelConnectionLocked()
 	if c.cancel != nil {
 		c.cancel()
 	}
@@ -56,6 +59,7 @@ func (c *Controller) ObserveVisible(visible bool) {
 func (c *Controller) Suspend() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.cancelConnectionLocked()
 	if !c.visible && c.state.Key == "" && !c.state.Review && c.probeCancel == nil {
 		return
 	}

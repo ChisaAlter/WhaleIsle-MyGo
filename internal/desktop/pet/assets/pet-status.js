@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 (function () {
   const card=document.getElementById('pet-status-card'),toggle=document.getElementById('pet-status-toggle'),close=document.getElementById('pet-status-close');
   const characters=window.WhalePetBody?.current.targets||[document.getElementById('sprite'),document.getElementById('fallback')];
@@ -8,19 +8,20 @@
   function show(open){
     card.hidden=!open;toggle.setAttribute('aria-expanded',String(open));
     window.dispatchEvent(new Event('whale-pet-surfaces'));
-    if(open&&document.activeElement===toggle)close.focus();
+    if(open&&(document.activeElement===toggle||characters.includes(document.activeElement)))close.focus();
     else if(!open&&card.contains(document.activeElement))toggle.focus();
   }
   toggle.addEventListener('click',()=>show(card.hidden));close.addEventListener('click',()=>show(false));
   for(const target of characters){
     if(!target)continue;
     target.addEventListener('contextmenu',event=>{event.preventDefault();show(card.hidden);});
+    target.addEventListener('keydown',event=>{if(event.key==='ContextMenu'||(event.key==='F10'&&event.shiftKey)){event.preventDefault();show(card.hidden);}});
     let timer=0;
     target.addEventListener('pointerdown',()=>{clearTimeout(timer);timer=setTimeout(()=>show(true),600);});
     for(const event of ['pointerup','pointerleave','pointercancel'])target.addEventListener(event,()=>clearTimeout(timer));
   }
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!card.hidden){event.preventDefault();show(false);}});
-  card.addEventListener('click',event=>{if(event.target.closest('a[href]'))show(false);});
+  card.addEventListener('click',event=>{if(event.target.closest('a[href],button[data-action]:not(:disabled)'))show(false);});
   const labels={chat:['聊聊','Chat'],look:['看看','Look'],pat:['摸摸','Pat'],settings:['设置','Settings'],hide:['隐藏','Hide'],more:['更多','More'],file:['喂文件','Feed a file'],refresh:['刷新粮仓','Refresh food'],mainChat:['打开主会话','Open main chat']};
   const stats=[['Satiety','饱食','Satiety'],['Mood','心情','Mood'],['Affection','亲密','Bond']].map(([id,a,b])=>{
     const row=document.createElement('div');row.className='pet-stat';
@@ -33,7 +34,12 @@
     set('pet-status-toggle',copy('状态','Status'));card.setAttribute('aria-label',copy('宠物状态','Pet status'));close.setAttribute('aria-label',copy('关闭','Close'));
     for(const node of card.querySelectorAll('[data-label]')){const label=labels[node.dataset.label];node.textContent=copy(...label);}
     const g=task.Growth||{},care=task.Care||{},levels=g.Levels||[],level=Math.max(1,g.Level||1),tier=levels[level-1],base=tier?.At||0;
+    const dark=document.documentElement.style.colorScheme==='dark';
+    const bg=(typeof getComputedStyle==='function'?getComputedStyle(document.body).getPropertyValue('--pet-bg'):'')||(dark?'#151517':'#ffffff');
     card.style.setProperty('--pet-tier',tier?.Color||'var(--pet-accent)');
+    const rawTierText=dark?(tier?.DarkTextColor||tier?.Color):(tier?.TextColor||tier?.Color);
+    const safeTierText=rawTierText&&window.WhalePetContrast?window.WhalePetContrast.ensureContrast(rawTierText,bg,4.6,0.15,tier?.Color):rawTierText;
+    card.style.setProperty('--pet-tier-text',safeTierText||'var(--pet-accent)');
     set('pet-name',copy('鲸鱼娘','Whale'));set('pet-level',`Lv.${level} ${g.LevelName||''}`);
     const bond=Math.max(1,Math.min(5,care.AffectionLevel||1)),thresholds=[0,40,120,260,520];
     set('pet-hearts','♥'.repeat(bond)+'♡'.repeat(5-bond));

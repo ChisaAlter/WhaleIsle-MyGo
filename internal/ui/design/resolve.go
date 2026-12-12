@@ -110,9 +110,9 @@ func (t *Tokens) SwitchColors() SwitchPalette {
 // Resolve returns the tokens of scheme with accent as primary and the
 // sidebar's primary, while keeping focus rings monochrome via FocusRing(s).
 // onAccent is the Host theme's on-accent foreground
-// (--dsw-alias-label-primary-foreground): upstream DSH decides what reads on
-// its accent, so it wins when present; a computed ReadableOn pick is the
-// fallback for an empty foreground.
+// (--dsw-alias-label-primary-foreground): it wins when present and meeting the
+// 4.5:1 WCAG 2.2 AA contrast ratio against accent; otherwise ReadableOn(accent)
+// is used as a fallback.
 func Resolve(s Scheme, accent, onAccent ui.Color) Tokens {
 	t := Tokens{Palette: Base(s), Scheme: s}
 	ring := FocusRing(s)
@@ -120,7 +120,7 @@ func Resolve(s Scheme, accent, onAccent ui.Color) Tokens {
 	if accent.A > 0 {
 		accent.A = 255
 		fg := onAccent
-		if fg.A == 0 {
+		if fg.A == 0 || Contrast(fg.Over(accent), accent) < 4.5 {
 			fg = ReadableOn(accent)
 		}
 		t.Primary, t.PrimaryForeground = accent, fg

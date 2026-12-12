@@ -1924,3 +1924,110 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		}
 	})
 }
+
+func TestChatVisualReplyNoAutoSpawn(t *testing.T) {
+	hits, err := CheckChatVisualReplyNoAutoSpawn(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) > 0 {
+		t.Fatalf("daily chat/main visual reply auto-spawn guard failed:\n  %s", strings.Join(hits, "\n  "))
+	}
+
+	writeFixture := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		dir := t.TempDir()
+		for rel, content := range files {
+			full := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+
+	t.Run("catches_unguarded_interact_call_in_chat", func(t *testing.T) {
+		dir := writeFixture(t, map[string]string{
+			"internal/ui/chat/visual_reply.go": `package chat
+func VisualReplyView(m struct{ OnInteractVisualReply func(string) }) {
+	m.OnInteractVisualReply("id")
+}
+`,
+		})
+		hits, err := CheckChatVisualReplyNoAutoSpawn(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) == 0 {
+			t.Fatal("expected guard to fail when OnInteractVisualReply is called outside .Clicked()")
+		}
+	})
+
+	t.Run("catches_direct_open_experimental_in_main_render", func(t *testing.T) {
+		dir := writeFixture(t, map[string]string{
+			"cmd/whaleisle/main.go": `package main
+import "whaleisle/internal/desktop/previewprocess"
+func renderCard() {
+	_, _ = previewprocess.OpenExperimental(nil, previewprocess.Options{}, previewprocess.Document{})
+}
+`,
+		})
+		hits, err := CheckChatVisualReplyNoAutoSpawn(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) == 0 {
+			t.Fatal("expected guard to fail on direct previewprocess.OpenExperimental in cmd/whaleisle")
+		}
+	})
+
+	t.Run("catches_retired_inline_wiring", func(t *testing.T) {
+		dir := writeFixture(t, map[string]string{
+			"internal/ui/frame/frame.go": `package frame
+type Model struct { OnInlineVisualReply func(string) }
+`,
+		})
+		hits, err := CheckChatVisualReplyNoAutoSpawn(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) == 0 {
+			t.Fatal("expected guard to fail when OnInlineVisualReply is reintroduced")
+		}
+	})
+
+	t.Run("allows_explicit_click_and_single_session_opener", func(t *testing.T) {
+		dir := writeFixture(t, map[string]string{
+			"internal/ui/chat/visual_reply.go": `package chat
+type btn struct{}
+func (btn) Clicked() bool { return false }
+func VisualReplyView(m struct{ OnInteractVisualReply func(string) }) {
+	if (btn{}).Clicked() {
+		m.OnInteractVisualReply("id")
+	}
+}
+`,
+			"cmd/whaleisle/visual_reply.go": `package main
+import "whaleisle/internal/desktop/previewprocess"
+type store struct{}
+func (store) OpenInteractiveVisualReply(fn func() error) { _ = fn() }
+func onClick(s store) {
+	s.OpenInteractiveVisualReply(func() error {
+		_, err := previewprocess.OpenExperimental(nil, previewprocess.Options{}, previewprocess.Document{})
+		return err
+	})
+}
+`,
+		})
+		hits, err := CheckChatVisualReplyNoAutoSpawn(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 0 {
+			t.Fatalf("expected valid explicit click wiring to pass, got: %v", hits)
+		}
+	})
+}

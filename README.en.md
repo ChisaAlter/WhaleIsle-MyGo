@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.2-0A66C2" alt="Release v0.2.2" /></a>
+  <a href="https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/latest"><img src="https://img.shields.io/badge/release-v0.3.1-0A66C2" alt="Release v0.3.1" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT" /></a>
   <img src="https://img.shields.io/badge/UI-Go%20%2B%20MyGo-00ADD8" alt="Go + MyGo" />
   <img src="https://img.shields.io/badge/Windows-x64-0A66C2" alt="Windows x64" />
@@ -45,7 +45,7 @@ Whale Isle MyGo turns [DeepSeek Harness](https://github.com/deepseek-ai/deepseek
 
 | Platform | Installer | Checksums & notes |
 | --- | --- | --- |
-| Windows 10+ · x64 · v0.2.2 | [WhaleIsle-MyGo-Setup-0.2.2.exe](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v0.2.2/WhaleIsle-MyGo-Setup-0.2.2.exe) | [Release page & SHA256SUMS](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/tag/v0.2.2) |
+| Windows 10+ · x64 · v0.3.1 | [WhaleIsle-MyGo-Setup-0.3.1.exe](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v0.3.1/WhaleIsle-MyGo-Setup-0.3.1.exe) | ~188 MiB, bundled runtime included. [Release page & SHA256SUMS](https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/tag/v0.3.1) |
 
 The desktop installer is currently unsigned; if Windows SmartScreen prompts on first launch, choose **More info → Run anyway**. On macOS, you can build and run directly from source below.
 
@@ -118,7 +118,7 @@ Common shortcuts: `Ctrl+N` new session · `Ctrl+B` left sidebar · `Ctrl+\` righ
 
 ## Run from source
 
-Requires Git, Go `1.25+`, and Node.js `22.19+` or `24+` (used to run the local DeepSeek Harness service).
+Requires Git, Go `1.27+`, and Node.js `22.19+` or `24+` (used to run the local DeepSeek Harness service).
 
 ```powershell
 git clone https://github.com/ChisaAlter/WhaleIsle-MyGo.git
@@ -132,7 +132,7 @@ go build ./cmd/whaleisle ./cmd/whaleisle-preview
 .\scripts\with-build-workspace.ps1 { go test ./internal/store/... }
 
 # Optional: package the Windows NSIS installer
-$env:WHALEISLE_VERSION = '0.2.2'
+$env:WHALEISLE_VERSION = '0.3.1'
 .\scripts\package.ps1 -CleanStage
 ```
 

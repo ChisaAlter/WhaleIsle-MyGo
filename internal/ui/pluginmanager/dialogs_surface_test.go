@@ -45,7 +45,8 @@ func assertSharedCard(t *testing.T, tt *ui.Tester, title string) {
 	if card.Y < 23 {
 		t.Fatalf("card starts at %.0f, want at least the reference's 24 DIP inset", card.Y)
 	}
-	closeBox, ok := tt.Find("Close")
+	// The fixture is intentionally Chinese, including icon-only actions.
+	closeBox, ok := tt.Find("关闭")
 	if !ok {
 		t.Fatalf("card %q has no close box: %v", title, tt.Texts())
 	}

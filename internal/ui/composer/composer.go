@@ -283,19 +283,19 @@ func View(c *ui.Context, m Model) {
 		}
 		paintDraftLinkActions(c, draft, m.OnOpenURL)
 		if !inputDisabled && kind == SuggestSlash && !m.Editing {
-			if m.Snapshot.SlashCommandsLoading {
-				ui.Text(c, i18n.T(i18n.KeyCommandCatalogLoading)).FontSize(design.TextXS.Size).TextColor(muted).Padding(design.Sp(1), design.Sp(2))
-			} else if m.Snapshot.SlashCommandsErr != nil {
-				ui.Row(c).FillWidth().Gap(design.Sp(2)).Padding(design.Sp(1), design.Sp(2)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.Snapshot.SlashCommandsErr.SentenceText()).FontSize(design.TextXS.Size).TextColor(t.DestructiveForeground).Grow(1)
+			ui.Row(c).FillWidth().Height(24).Gap(design.Sp(2)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
+				if m.Snapshot.SlashCommandsLoading {
+					ui.Text(c, i18n.T(i18n.KeyCommandCatalogLoading)).FontSize(design.TextXS.Size).SingleLine().TextColor(muted)
+				} else if m.Snapshot.SlashCommandsErr != nil {
+					ui.Text(c, m.Snapshot.SlashCommandsErr.SentenceText()).FontSize(design.TextXS.Size).SingleLine().TextColor(t.DestructiveForeground).Grow(1)
 					if m.OnRetrySlashCommands != nil && coss.Button(c, i18n.T(i18n.KeyCommandCatalogRetry), coss.ButtonOptions{
 						Variant: coss.ButtonOutline,
 						Size:    coss.ButtonXS,
 					}).Clicked() {
 						m.OnRetrySlashCommands()
 					}
-				})
-			}
+				}
+			})
 			if m.Snapshot.NativeContributions.Error != "" {
 				ui.Text(c, m.Snapshot.NativeContributions.Error).FontSize(design.TextXS.Size).TextColor(t.DestructiveForeground).Padding(design.Sp(1), design.Sp(2))
 			}
@@ -553,9 +553,10 @@ func View(c *ui.Context, m Model) {
 			// of dropping beneath the row.
 			tools := ui.Row(c).FillWidth().Gap(design.Sp(3)).AlignItems(ui.Center).Padding(design.Sp(0.5), design.Sp(2), design.Sp(1.5), design.Sp(2)).Disabled(m.Inert)
 			tools.Children(func() {
-				// Keep tools and trailing controls as separate groups; the tools
-				// keep their natural width so only the model chip shrinks.
-				ui.Row(c).Shrink(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
+				// Keep tools and trailing controls as separate groups; allow the
+				// tools group to shrink (e.g. voice waveform/message) before
+				// primary send/stop actions leave the viewport.
+				ui.Row(c).MinWidth(0).Shrink(1).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 					plusDisabled := inputDisabled || m.Editing || suggestionState(m, m.TextInput) == nil || m.State != nil && (m.State.Sending || m.State.Preparing > 0)
 					plus := coss.Button(c, "", coss.ButtonOptions{
 						Variant:  coss.ButtonSecondary,
@@ -645,6 +646,11 @@ func View(c *ui.Context, m Model) {
 					}
 				})
 			})
+			if p := m.Snapshot.PlanModeControl; p.Present && p.Effective && p.Error != "" {
+				ui.Row(c.Key("composer-plan-mode-error")).FillWidth().MinWidth(0).Padding(0, design.Sp(2), design.Sp(1.5), design.Sp(2)).Children(func() {
+					ui.Text(c, p.Error).FillWidth().MinWidth(0).FontSize(design.TextXS.Size).TextColor(t.DestructiveForeground)
+				})
+			}
 			if m.Inert && m.OnRequestWorkspace != nil {
 				// One transparent hit target covers disabled child controls as
 				// well as the editor. No native text/IME owner is registered.

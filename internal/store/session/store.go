@@ -2,6 +2,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -322,11 +323,16 @@ type Store struct {
 	trajectoryBoundaries       map[float64]json.RawMessage
 	usageCacheRev              uint64
 	usageEventsCache           map[float64]usageCacheEntry
+	turnUsageState             turnUsageState
 	trajCacheRev               uint64
 	trajJournalCache           map[float64]json.RawMessage
 	trajEventsCache            map[float64]trajectoryRequestCacheEntry
 	trajHeadersCache           []TrajectoryRequestHeader
 	trajRequestsCache          []TrajectoryRequest
+	trajReqByID                map[string]int
+	trajReqHighSeq             float64
+	trajReqValid               bool
+	trajReqHeadersLen          int
 	trajRequestsRev            uint64
 	trajLiveReqCache           []TrajectoryRequest
 	trajLiveAttemptID          string
@@ -343,6 +349,11 @@ type Store struct {
 	trajTimingParsed           map[float64]trajectoryParsedEvent
 	trajTimingOps              map[string]*TrajectoryTiming
 	trajTimingAnchors          map[string]json.RawMessage
+	trajTimingStarts           map[string]bool
+	trajTimingStartSeqs        map[string]float64
+	trajTimingFinals           map[string]bool
+	trajTimingHighSeq          float64
+	trajTimingValid            bool
 	assistantMsgCache          map[float64]assistantMsgCacheEntry
 	systemPromptRowsCache      []Message
 	promptEventCache           map[float64]promptEventCacheEntry
@@ -350,19 +361,31 @@ type Store struct {
 	durableTimedCache          []Message
 	durableUnmappedCompactions []Message
 	durableStepIndices         map[string][]int
+	durableOpIndices           map[string][]int
+	durableMappedOps           map[string]bool
 	durableHasEdits            bool
+	durableHasContextMsgs      bool
 	durableCacheValid          bool
 	durableTrajMatchesChat     bool
 	streamingSplitOnly         bool
 	trajectoryMessageCache     *trajectoryMessageCache
 	historyRev                 uint64
+	historyResetRev            uint64
 	boundaryRev                uint64
 	workflowRev                uint64
 	streamRev                  uint64
 	cachedHistoryRev           uint64
+	cachedHistoryResetRev      uint64
 	cachedBoundaryRev          uint64
 	cachedWorkflowRev          uint64
 	cachedStreamRev            uint64
+	foldedHighSeq              float64
+	pendingBoundarySeqs        []float64
+	hasWorkflowRecords         bool
+	workflowHasRecordsKnown    bool
+	hasRetryBoundary           bool
+	hasSystemPromptBoundary    bool
+	hasRequestHeaderBoundary   bool
 	cachedDurableLen           int
 	cachedSplitOK              bool
 	cachedMsgPtr               *Message
@@ -458,6 +481,8 @@ type Store struct {
 	feedback                      feedbackState
 	visualReply                   visualReplyRead
 	visualReplyToken              uint64
+	interactiveVisualReplyOps     map[*visualReplyInteraction]struct{}
+	interactiveVisualReplyStopGen uint64
 	queueEditor                   queueEditor
 	queueMutationScope            string
 	queueMutationID               string
@@ -1009,9 +1034,41 @@ func splitVolatileTail(messages []Message) (durable []Message, volatile []Messag
 	return messages[:split], messages[split:], true
 }
 
+type pendingSeqRaw struct {
+	seq          float64
+	raw          json.RawMessage
+	fromBoundary bool
+	boundaryRaw  json.RawMessage
+	fromMsg      bool
+	msgRaw       json.RawMessage
+}
+
+func (s *Store) prefixGuardsMatchLocked(durable []Message) bool {
+	if s.cachedDurableLen == 0 {
+		return true
+	}
+	if len(durable) < s.cachedDurableLen {
+		return false
+	}
+	if s.cachedDurableLen <= len(s.cachedSmallDurable) && s.cachedSmallDurableLen == s.cachedDurableLen {
+		for i := 0; i < s.cachedDurableLen; i++ {
+			if !s.cachedSmallDurable[i].matches(durable[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	if !s.cachedFirstDurable.matches(durable[0]) {
+		return false
+	}
+	if s.cachedDurableLen > 1 && !s.cachedLastDurable.matches(durable[s.cachedDurableLen-1]) {
+		return false
+	}
+	return true
+}
+
 // splitVolatileTailFastLocked avoids scanning the durable prefix on every
-// streaming tick when historyRev has not advanced and the backing slice header
-// is unchanged.
+// streaming tick or monotonic durable append when the cached prefix is intact.
 func (s *Store) splitVolatileTailFastLocked() (durable []Message, volatile []Message, ok bool) {
 	if s.historyValid && s.historyRev == s.cachedHistoryRev && s.cachedSplitOK &&
 		s.cachedDurableLen <= len(s.messages) &&
@@ -1027,7 +1084,109 @@ func (s *Store) splitVolatileTailFastLocked() (durable []Message, volatile []Mes
 			return s.messages[:s.cachedDurableLen], s.messages[s.cachedDurableLen:], true
 		}
 	}
+	if s.historyValid && s.historyResetRev == s.cachedHistoryResetRev && s.cachedSplitOK &&
+		s.cachedDurableLen <= len(s.messages) && s.prefixGuardsMatchLocked(s.messages) {
+		split := len(s.messages)
+		for split > s.cachedDurableLen && volatileMessageRow(s.messages[split-1]) {
+			split--
+		}
+		allDurable := true
+		for i := s.cachedDurableLen; i < split; i++ {
+			if volatileMessageRow(s.messages[i]) {
+				allDurable = false
+				break
+			}
+		}
+		if allDurable {
+			return s.messages[:split], s.messages[split:], true
+		}
+	}
 	return splitVolatileTail(s.messages)
+}
+
+func (s *Store) detectIncrementalAppendLocked() (newDurable []Message, events []pendingSeqRaw, ok bool) {
+	if !s.historyValid || s.historyResetRev != s.cachedHistoryResetRev {
+		return nil, nil, false
+	}
+	if s.selectedID != s.historySelectedID || s.durableHasEdits {
+		return nil, nil, false
+	}
+	durable, _, splitOK := s.splitVolatileTailFastLocked()
+	if !splitOK || len(durable) < s.cachedDurableLen {
+		return nil, nil, false
+	}
+	if !s.prefixGuardsMatchLocked(durable) {
+		return nil, nil, false
+	}
+	newDurable = durable[s.cachedDurableLen:]
+	prevSeq := s.foldedHighSeq
+	for _, m := range newDurable {
+		if m.Seq <= 0 || m.Seq <= prevSeq {
+			return nil, nil, false
+		}
+		prevSeq = m.Seq
+	}
+	if len(s.trajectoryBoundaries) != s.cachedBoundaryLen+len(s.pendingBoundarySeqs) {
+		return nil, nil, false
+	}
+	prevBSeq := s.foldedHighSeq
+	for _, bseq := range s.pendingBoundarySeqs {
+		if bseq <= 0 || bseq <= prevBSeq {
+			return nil, nil, false
+		}
+		if _, exists := s.trajectoryBoundaries[bseq]; !exists {
+			return nil, nil, false
+		}
+		prevBSeq = bseq
+	}
+	if len(newDurable) == 0 && len(s.pendingBoundarySeqs) == 0 {
+		return nil, nil, false
+	}
+	// Merge sorted pendingBoundarySeqs and newDurable into sorted events.
+	events = make([]pendingSeqRaw, 0, len(newDurable)+len(s.pendingBoundarySeqs))
+	bi, mi := 0, 0
+	for bi < len(s.pendingBoundarySeqs) || mi < len(newDurable) {
+		var takeB, takeM bool
+		if bi < len(s.pendingBoundarySeqs) && mi < len(newDurable) {
+			bseq := s.pendingBoundarySeqs[bi]
+			mseq := newDurable[mi].Seq
+			if bseq < mseq {
+				takeB = true
+			} else if mseq < bseq {
+				takeM = true
+			} else {
+				takeB, takeM = true, true
+			}
+		} else if bi < len(s.pendingBoundarySeqs) {
+			takeB = true
+		} else {
+			takeM = true
+		}
+		var ev pendingSeqRaw
+		if takeB {
+			bseq := s.pendingBoundarySeqs[bi]
+			braw := s.trajectoryBoundaries[bseq]
+			ev.seq = bseq
+			ev.raw = braw
+			ev.fromBoundary = true
+			ev.boundaryRaw = braw
+			bi++
+		}
+		if takeM {
+			m := newDurable[mi]
+			ev.seq = m.Seq
+			ev.fromMsg = true
+			ev.msgRaw = m.Raw
+			if len(m.Raw) > 0 {
+				ev.raw = m.Raw
+			}
+			mi++
+		}
+		if len(ev.raw) > 0 || ev.fromBoundary || ev.fromMsg {
+			events = append(events, ev)
+		}
+	}
+	return newDurable, events, true
 }
 
 func (s *Store) boundariesVerifiedLocked() bool {
@@ -1142,12 +1301,13 @@ func (s *Store) rememberVolatilesLocked(volatile []Message) {
 }
 
 func (s *Store) rememberHistoryLocked() {
-	durable, volatile, ok := splitVolatileTail(s.messages)
+	durable, volatile, ok := s.splitVolatileTailFastLocked()
 	if !ok {
 		durable = s.messages
 		volatile = nil
 	}
 	s.cachedHistoryRev = s.historyRev
+	s.cachedHistoryResetRev = s.historyResetRev
 	s.cachedBoundaryRev = s.boundaryRev
 	s.cachedWorkflowRev = s.workflowRev
 	s.cachedDurableLen = len(durable)
@@ -1176,6 +1336,21 @@ func (s *Store) rememberHistoryLocked() {
 	}
 	s.cachedBoundaryLen = len(s.trajectoryBoundaries)
 	s.cachedWorkflowLen = len(s.workflowBoundaries)
+	highSeq := s.foldedHighSeq
+	if s.turnUsageState.valid && s.turnUsageState.highSeq > highSeq {
+		highSeq = s.turnUsageState.highSeq
+	}
+	if s.trajTimingValid && s.trajTimingHighSeq > highSeq {
+		highSeq = s.trajTimingHighSeq
+	}
+	if len(durable) > 0 && durable[len(durable)-1].Seq > highSeq {
+		highSeq = durable[len(durable)-1].Seq
+	}
+	if len(durable) == 0 && len(s.trajectoryBoundaries) == 0 {
+		highSeq = 0
+	}
+	s.foldedHighSeq = highSeq
+	s.pendingBoundarySeqs = s.pendingBoundarySeqs[:0]
 	s.rememberVolatilesLocked(volatile)
 	s.historyValid = true
 	s.boundariesVerifiedRev = s.viewRev
@@ -1248,43 +1423,182 @@ func (s *Store) StreamingSplitEnabled() bool {
 	return s.streamingSplitOnly
 }
 
-func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, rebuildDurable bool) (flat, durablePrefix, streamingTail []Message, ok bool, durableTouched bool) {
-	durableTouched = rebuildDurable
-	if rebuildDurable {
-		if hasMessageEdits(durable) {
-			s.durableHasEdits = true
-			s.durableCacheValid = false
-			s.durableTrajMatchesChat = false
-			return nil, nil, nil, false, true
+func messageMayAffectCommandsOrCompactions(m Message) bool {
+	if m.Kind == MessageKindCommand || m.Kind == MessageKindCompaction || m.Command != nil {
+		return true
+	}
+	if len(m.Raw) > 0 && bytes.Contains(m.Raw, []byte("compactionId")) {
+		return true
+	}
+	return false
+}
+
+func (s *Store) projectDurableAppendLocked(newDurable []Message, changedOps []string, compactionTouched bool, inspDirty bool) bool {
+	if !s.durableCacheValid || s.durableHasEdits || s.durableStepIndices == nil || s.durableOpIndices == nil || s.durableMappedOps == nil {
+		return false
+	}
+	if inspDirty && s.durableHasContextMsgs {
+		return false
+	}
+	if hasMessageEdits(newDurable) {
+		return false
+	}
+	for _, m := range newDurable {
+		if messageMayAffectCommandsOrCompactions(m) {
+			return false
 		}
-		s.durableHasEdits = false
-		base0 := s.projectAssistantMessagesLocked(durable)
-		base := projectCommandMessages(base0)
-		timed, unmapped, stepIndices := s.projectDurableTimingLocked(base)
-		timedWithCtx := s.projectContextTriggersLocked(timed)
-		s.durableTimedCache = cloneMessages(timedWithCtx)
-		s.durableUnmappedCompactions = cloneMessages(unmapped)
-		s.durableStepIndices = stepIndices
-		s.durableCacheValid = true
-		if s.retryRowsCache == nil || !s.boundariesVerifiedLocked() {
-			s.retryRowsCache = cloneMessages(s.computeRetryRowsLocked())
+	}
+	parsed, ops, anchors := s.ensureTrajectoryTimingCacheLocked()
+	oldLen := len(s.durableTimedCache)
+	var base []Message
+	if len(newDurable) > 0 {
+		base = s.projectAssistantMessagesLocked(newDurable)
+		for _, m := range base {
+			if messageMayAffectCommandsOrCompactions(m) {
+				return false
+			}
 		}
-		if s.systemPromptRowsCache == nil || !s.boundariesVerifiedLocked() {
-			s.systemPromptRowsCache = s.computeSystemPromptRowsLocked()
+	}
+	timed := s.projectDurableTimingSliceLocked(base, oldLen, parsed, ops, s.durableStepIndices, s.durableOpIndices, s.durableMappedOps)
+	timedWithCtx := s.projectContextTriggersLocked(timed)
+
+	needCOW := false
+	for _, opID := range changedOps {
+		for _, idx := range s.durableOpIndices[opID] {
+			if idx < oldLen {
+				needCOW = true
+				break
+			}
 		}
-		s.durableTrajMatchesChat = len(unmapped) == 0 &&
+		if needCOW {
+			break
+		}
+	}
+	if needCOW {
+		nextCap := cap(s.durableTimedCache)
+		if nextCap < oldLen+len(timedWithCtx) {
+			nextCap = oldLen + len(timedWithCtx)
+		}
+		next := make([]Message, oldLen, nextCap)
+		copy(next, s.durableTimedCache)
+		for _, opID := range changedOps {
+			t := ops[opID]
+			for _, idx := range s.durableOpIndices[opID] {
+				if idx >= 0 && idx < oldLen {
+					next[idx].TrajectoryTime = cloneTrajectoryTiming(t)
+				}
+			}
+		}
+		s.durableTimedCache = next
+	}
+	for _, m := range timedWithCtx {
+		if m.Kind == MessageKindContext {
+			s.durableHasContextMsgs = true
+		}
+		s.durableTimedCache = append(s.durableTimedCache, cloneMessage(m))
+	}
+	if compactionTouched {
+		s.durableUnmappedCompactions = cloneMessages(computeUnmappedCompactions(ops, anchors, s.durableMappedOps))
+	}
+	if s.retryRowsCache == nil {
+		s.retryRowsCache = cloneMessages(s.computeRetryRowsLocked())
+	}
+	if s.systemPromptRowsCache == nil {
+		s.systemPromptRowsCache = s.computeSystemPromptRowsLocked()
+	}
+	if s.durableTrajMatchesChat {
+		stillMatches := len(s.durableUnmappedCompactions) == 0 &&
 			len(s.retryRowsCache) == 0 &&
 			len(s.systemPromptRowsCache) == 0 &&
-			!messagesCommandChanged(base0, base) &&
-			!messagesContextWakingChanged(timed, timedWithCtx) &&
-			isTrajectorySorted(s.durableTimedCache)
-		if s.durableTrajMatchesChat {
-			s.trajectoryMessageCache = &trajectoryMessageCache{
-				rows:        s.durableTimedCache,
-				stepIndices: s.durableStepIndices,
+			!messagesContextWakingChanged(timed, timedWithCtx)
+		if stillMatches && len(timedWithCtx) > 0 {
+			var prevSeq float64
+			if oldLen > 0 {
+				prevSeq = s.durableTimedCache[oldLen-1].Seq
+				if prevSeq == 0 {
+					stillMatches = false
+				}
 			}
+			for i := oldLen; i < len(s.durableTimedCache) && stillMatches; i++ {
+				seq := s.durableTimedCache[i].Seq
+				if seq == 0 || (i > 0 && seq < prevSeq) {
+					stillMatches = false
+					break
+				}
+				prevSeq = seq
+			}
+		}
+		s.durableTrajMatchesChat = stillMatches
+	}
+	if s.durableTrajMatchesChat {
+		rows := s.durableTimedCache
+		if len(rows) > 0 {
+			rows = rows[:len(rows):len(rows)]
+		}
+		s.trajectoryMessageCache = &trajectoryMessageCache{
+			rows:        rows,
+			stepIndices: s.durableStepIndices,
+		}
+	} else {
+		s.trajectoryMessageCache = nil
+	}
+	return true
+}
+
+func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, rebuildDurable bool, incAppend bool, newDurable []Message, changedOps []string, compactionTouched bool, inspDirty bool) (flat, durablePrefix, streamingTail []Message, ok bool, durableTouched bool) {
+	durableTouched = rebuildDurable
+	if rebuildDurable {
+		if incAppend && s.projectDurableAppendLocked(newDurable, changedOps, compactionTouched, inspDirty) {
+			// Incrementally folded new durable rows into s.durableTimedCache.
 		} else {
-			s.trajectoryMessageCache = nil
+			if hasMessageEdits(durable) {
+				s.durableHasEdits = true
+				s.durableCacheValid = false
+				s.durableTrajMatchesChat = false
+				return nil, nil, nil, false, true
+			}
+			s.durableHasEdits = false
+			base0 := s.projectAssistantMessagesLocked(durable)
+			base := projectCommandMessages(base0)
+			timed, unmapped, stepIndices, opIndices, mappedOps := s.projectDurableTimingLocked(base)
+			timedWithCtx := s.projectContextTriggersLocked(timed)
+			s.durableHasContextMsgs = false
+			for _, m := range timedWithCtx {
+				if m.Kind == MessageKindContext {
+					s.durableHasContextMsgs = true
+					break
+				}
+			}
+			s.durableTimedCache = cloneMessages(timedWithCtx)
+			s.durableUnmappedCompactions = cloneMessages(unmapped)
+			s.durableStepIndices = stepIndices
+			s.durableOpIndices = opIndices
+			s.durableMappedOps = mappedOps
+			s.durableCacheValid = true
+			if s.retryRowsCache == nil || !s.boundariesVerifiedLocked() {
+				s.retryRowsCache = cloneMessages(s.computeRetryRowsLocked())
+			}
+			if s.systemPromptRowsCache == nil || !s.boundariesVerifiedLocked() {
+				s.systemPromptRowsCache = s.computeSystemPromptRowsLocked()
+			}
+			s.durableTrajMatchesChat = len(unmapped) == 0 &&
+				len(s.retryRowsCache) == 0 &&
+				len(s.systemPromptRowsCache) == 0 &&
+				!messagesCommandChanged(base0, base) &&
+				!messagesContextWakingChanged(timed, timedWithCtx) &&
+				isTrajectorySorted(s.durableTimedCache)
+			if s.durableTrajMatchesChat {
+				rows := s.durableTimedCache
+				if len(rows) > 0 {
+					rows = rows[:len(rows):len(rows)]
+				}
+				s.trajectoryMessageCache = &trajectoryMessageCache{
+					rows:        rows,
+					stepIndices: s.durableStepIndices,
+				}
+			} else {
+				s.trajectoryMessageCache = nil
+			}
 		}
 	} else if !s.durableCacheValid || s.durableHasEdits {
 		return nil, nil, nil, false, true
@@ -1504,35 +1818,145 @@ func (s *Store) ensureViewCacheLocked() {
 	if !historyChanged {
 		s.historyVerifiedRev = s.viewRev
 	}
-	if boundariesChanged {
-		s.trajHeadersCache = nil
-		s.trajRequestsCache = nil
-		s.trajLiveReqCache = nil
-		s.trajViewValid = false
-		s.trajectoryMessageCache = nil
-		s.systemPromptRowsCache = nil
-		s.promptEventCache = nil
-		s.retryRowsCache = nil
-	}
-	if historyChanged {
-		s.trajJournalCache = nil
-		s.trajRequestsCache = nil
-		s.trajLiveReqCache = nil
-		s.trajViewValid = false
-		s.trajectoryMessageCache = nil
-		s.promptEventCache = nil
-		s.trajTimingParsed = nil
-		s.trajTimingOps = nil
-		s.trajTimingAnchors = nil
-		s.durableCacheValid = false
-		s.historyNavigation.cachedValid = false
-	}
 	workflowsChanged := !s.workflowBoundariesMatchesLocked()
 	volatileChanged := !s.volatileMessagesMatchLocked()
 	hasRetained := s.assistantStream.retained != nil || s.assistantStream.rebaseline
 	hasStream := s.assistantStream.active != nil || hasRetained
 	inspActive := s.inspector.client == s.client && s.inspector.session == s.selectedID && s.inspector.generation == s.followGeneration
 	inspDirty := (inspActive && s.inspector.contextWaking == nil) || inspActive != s.historyInspActive
+
+	var incAppend bool
+	var newDurable []Message
+	var pendingEvents []pendingSeqRaw
+	var changedTimingOps []string
+	var compactionTouched bool
+	var needHeadersRebuild bool
+	if historyChanged || boundariesChanged {
+		if !hasRetained {
+			newDurable, pendingEvents, incAppend = s.detectIncrementalAppendLocked()
+		}
+		if incAppend {
+			var ok bool
+			changedTimingOps, compactionTouched, ok = s.foldTrajectoryTimingIncrementalLocked(pendingEvents)
+			if !ok {
+				incAppend = false
+			}
+		}
+	}
+	if incAppend {
+		needRetryRebuild := false
+		needSystemPromptRebuild := false
+		for _, ev := range pendingEvents {
+			if !ev.fromBoundary {
+				continue
+			}
+			var typ string
+			var known bool
+			if p, ok := s.trajTimingParsed[ev.seq]; ok && p.ok && p.event.Type != "" {
+				typ, known = p.event.Type, true
+			} else if t, ok := peekEventType(ev.boundaryRaw); ok {
+				typ, known = t, true
+			} else {
+				var h struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(ev.boundaryRaw, &h) == nil && h.Type != "" {
+					typ, known = h.Type, true
+				}
+			}
+			if !known {
+				needRetryRebuild = true
+				needSystemPromptRebuild = true
+				needHeadersRebuild = true
+				break
+			}
+			switch typ {
+			case "llm/retry":
+				s.hasRetryBoundary = true
+				needRetryRebuild = true
+			case "llm/retry-started", "step/end", "turn/end":
+				if s.hasRetryBoundary {
+					needRetryRebuild = true
+				}
+			case "request/header":
+				s.hasRequestHeaderBoundary = true
+				s.hasSystemPromptBoundary = true
+				needHeadersRebuild = true
+				needSystemPromptRebuild = true
+			case "system/message":
+				s.hasSystemPromptBoundary = true
+				needSystemPromptRebuild = true
+			default:
+				if s.hasSystemPromptBoundary && bytes.Contains(ev.boundaryRaw, []byte("surfaceOp")) {
+					needSystemPromptRebuild = true
+				}
+			}
+		}
+		for _, m := range newDurable {
+			if isWorkflowMessage(m) {
+				s.hasWorkflowRecords = true
+				break
+			}
+		}
+		if needHeadersRebuild {
+			s.trajHeadersCache = nil
+		}
+		if needRetryRebuild {
+			s.retryRowsCache = nil
+		}
+		if needSystemPromptRebuild {
+			s.systemPromptRowsCache = nil
+		}
+		s.trajLiveReqCache = nil
+		s.trajViewValid = false
+		if !s.durableTrajMatchesChat {
+			s.trajectoryMessageCache = nil
+		}
+		if s.trajectoryDisabled {
+			s.trajRequestsCache = nil
+			s.trajReqValid = false
+		}
+		s.foldHistoryNavigationIncrementalLocked(newDurable)
+	} else {
+		if boundariesChanged {
+			s.trajHeadersCache = nil
+			s.trajRequestsCache = nil
+			s.trajReqValid = false
+			s.trajLiveReqCache = nil
+			s.trajViewValid = false
+			s.trajectoryMessageCache = nil
+			s.systemPromptRowsCache = nil
+			s.promptEventCache = nil
+			s.retryRowsCache = nil
+			s.hasRetryBoundary = false
+			s.hasSystemPromptBoundary = false
+			s.hasRequestHeaderBoundary = false
+		}
+		if historyChanged {
+			s.trajJournalCache = nil
+			s.trajRequestsCache = nil
+			s.trajReqValid = false
+			s.trajLiveReqCache = nil
+			s.trajViewValid = false
+			s.trajectoryMessageCache = nil
+			s.promptEventCache = nil
+			s.trajTimingParsed = nil
+			s.trajTimingOps = nil
+			s.trajTimingAnchors = nil
+			s.trajTimingStarts = nil
+			s.trajTimingStartSeqs = nil
+			s.trajTimingFinals = nil
+			s.trajTimingValid = false
+			s.turnUsageState.valid = false
+			s.durableCacheValid = false
+			s.durableOpIndices = nil
+			s.durableMappedOps = nil
+			s.historyNavigation.cachedValid = false
+			s.hasWorkflowRecords = false
+			s.workflowHasRecordsKnown = false
+			s.foldedHighSeq = 0
+		}
+	}
 	msgProjChanged := historyChanged || workflowsChanged || volatileChanged || !s.viewCacheValid ||
 		s.selectedID != s.historySelectedID || s.editTurnSeq != s.historyEditTurnSeq || s.historyHasMore != s.historyHasMorePrev ||
 		hasStream || s.historyHadStream || inspDirty
@@ -1556,7 +1980,12 @@ func (s *Store) ensureViewCacheLocked() {
 		st = s.viewCache
 	} else {
 		turnUsage := s.viewCache.TurnUsage
-		if historyChanged || !s.viewCacheValid {
+		if incAppend {
+			tu, tuChanged := s.foldTurnUsageIncrementalLocked(pendingEvents)
+			if tuChanged || !s.viewCacheValid {
+				turnUsage = cloneTurnUsageMap(tu)
+			}
+		} else if historyChanged || !s.viewCacheValid {
 			turnUsage = cloneTurnUsageMap(s.turnUsageLocked())
 		}
 		st = ViewState{
@@ -1642,7 +2071,7 @@ func (s *Store) ensureViewCacheLocked() {
 		var incrementalOK bool
 		var durableTouched bool
 		if splitOK && !hasRetained {
-			st.Messages, st.DurableMessages, st.StreamingTail, incrementalOK, durableTouched = s.projectMessagesIncrementalLocked(durable, volatile, durableProjChanged)
+			st.Messages, st.DurableMessages, st.StreamingTail, incrementalOK, durableTouched = s.projectMessagesIncrementalLocked(durable, volatile, durableProjChanged, incAppend, newDurable, changedTimingOps, compactionTouched, inspDirty)
 			if durableTouched {
 				durableDerivedChanged = true
 			}
@@ -1715,7 +2144,7 @@ func (s *Store) ensureViewCacheLocked() {
 			st.StreamingTrajectoryTail = nil
 			st.TrajectoryMessages = s.trajectoryMessagesViewLocked(historyChanged)
 		}
-		if !boundariesChanged && s.viewCacheValid && s.trajHeadersCache != nil && s.trajViewValid {
+		if (!boundariesChanged || (incAppend && !needHeadersRebuild)) && s.viewCacheValid && s.trajHeadersCache != nil && (s.trajViewValid || incAppend) {
 			st.TrajectoryRequestHeaders = s.trajHeadersCache
 		} else {
 			s.trajHeadersCache = cloneTrajectoryRequestHeaders(s.trajectoryRequestHeadersLocked(), false)
@@ -1725,6 +2154,12 @@ func (s *Store) ensureViewCacheLocked() {
 		if !historyChanged && !boundariesChanged && s.viewCacheValid && s.trajViewValid && !hasLiveAttempt && !s.trajHadLiveAttempt && s.trajViewCache.Requests != nil {
 			st.TrajectoryRequests = s.trajViewCache.Requests
 		} else {
+			if incAppend && !needHeadersRebuild {
+				if !s.foldTrajectoryRequestsIncrementalLocked(pendingEvents, s.trajHeadersCache) {
+					s.trajRequestsCache = nil
+					s.trajReqValid = false
+				}
+			}
 			st.TrajectoryRequests = s.trajectoryRequestsViewLocked()
 		}
 		s.trajHadLiveAttempt = hasLiveAttempt
@@ -2587,16 +3022,45 @@ func (s *Store) invalidateViewLocked() {
 
 func (s *Store) markHistoryDirtyLocked() {
 	s.historyRev++
+	s.historyResetRev++
+	s.pendingBoundarySeqs = s.pendingBoundarySeqs[:0]
+	s.workflowHasRecordsKnown = false
+	s.hasWorkflowRecords = false
 	s.invalidateViewLocked()
+}
+
+func (s *Store) markHistoryAppendLocked(seq float64) {
+	if s.historyValid && s.historyResetRev == s.cachedHistoryResetRev && seq > 0 && seq > s.foldedHighSeq && len(s.messages) > 0 &&
+		(len(s.messages) == 1 || (!volatileMessageRow(s.messages[len(s.messages)-2]) && s.messages[len(s.messages)-2].Seq < seq)) {
+		s.historyRev++
+		s.invalidateViewLocked()
+		return
+	}
+	s.markHistoryDirtyLocked()
 }
 
 func (s *Store) markBoundaryDirtyLocked() {
 	s.boundaryRev++
+	s.historyResetRev++
+	s.pendingBoundarySeqs = s.pendingBoundarySeqs[:0]
 	s.invalidateViewLocked()
+}
+
+func (s *Store) markBoundaryAppendLocked(seq float64, raw json.RawMessage) {
+	if s.historyValid && s.historyResetRev == s.cachedHistoryResetRev && seq > 0 && seq > s.foldedHighSeq &&
+		(len(s.pendingBoundarySeqs) == 0 || seq > s.pendingBoundarySeqs[len(s.pendingBoundarySeqs)-1]) {
+		s.pendingBoundarySeqs = append(s.pendingBoundarySeqs, seq)
+		s.boundaryRev++
+		s.invalidateViewLocked()
+		return
+	}
+	s.markBoundaryDirtyLocked()
 }
 
 func (s *Store) markWorkflowDirtyLocked() {
 	s.workflowRev++
+	s.workflowHasRecordsKnown = false
+	s.hasWorkflowRecords = false
 	s.invalidateViewLocked()
 }
 

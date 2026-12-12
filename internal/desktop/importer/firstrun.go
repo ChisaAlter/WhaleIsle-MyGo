@@ -54,11 +54,33 @@ type FirstRunPlan struct {
 
 // FirstRunResult reports what a migration copied.
 type FirstRunResult struct {
-	Copied  int
-	Skipped int
-	Failed  int
-	Message string
-	Journal []string
+	Copied                      int
+	Skipped                     int
+	Failed                      int
+	OmittedReinstallablePlugins int
+	OmittedManualPlugins        int
+	Message                     string
+	Journal                     []string
+}
+
+// OmittedPlugins returns the total number of legacy plugins excluded from
+// quick copy (both reinstallable and manual-only).
+func (r FirstRunResult) OmittedPlugins() int {
+	return r.OmittedReinstallablePlugins + r.OmittedManualPlugins
+}
+
+// PendingPluginHandoff records legacy plugins excluded from quick copy so
+// Settings can offer a direct handoff to Launcher Data Import pre-scanned for
+// the migrated dsh-home directory.
+type PendingPluginHandoff struct {
+	SourceDshHome string `json:"sourceDshHome"`
+	Reinstallable int    `json:"reinstallable"`
+	Manual        int    `json:"manual"`
+}
+
+// Total returns the total number of omitted plugins in the handoff record.
+func (h PendingPluginHandoff) Total() int {
+	return h.Reinstallable + h.Manual
 }
 
 // FirstRunMarkerPath is the outcome record inside a data directory.
@@ -67,11 +89,76 @@ func FirstRunMarkerPath(dest string) string {
 }
 
 type firstRunMarker struct {
-	Status  string `json:"status"`
-	At      string `json:"at"`
-	Copied  int    `json:"copied"`
-	Skipped int    `json:"skipped"`
-	Failed  int    `json:"failed"`
+	Status         string                `json:"status"`
+	At             string                `json:"at"`
+	Copied         int                   `json:"copied"`
+	Skipped        int                   `json:"skipped"`
+	Failed         int                   `json:"failed"`
+	PendingPlugins *PendingPluginHandoff `json:"pendingPlugins,omitempty"`
+}
+
+// ReadPendingPluginHandoff reads the persisted plugin handoff record from
+// first-run-import.json, if any omitted plugins are still awaiting review.
+func ReadPendingPluginHandoff(dest string) (PendingPluginHandoff, bool) {
+	raw, err := os.ReadFile(FirstRunMarkerPath(filepath.Clean(strings.TrimSpace(dest))))
+	if err != nil {
+		return PendingPluginHandoff{}, false
+	}
+	var marker firstRunMarker
+	if err := json.Unmarshal(raw, &marker); err != nil {
+		return PendingPluginHandoff{}, false
+	}
+	if marker.PendingPlugins == nil {
+		return PendingPluginHandoff{}, false
+	}
+	h := *marker.PendingPlugins
+	h.SourceDshHome = strings.TrimSpace(h.SourceDshHome)
+	if h.SourceDshHome == "" || h.Total() <= 0 {
+		return PendingPluginHandoff{}, false
+	}
+	return h, true
+}
+
+// ClearPendingPluginHandoff removes the pending plugin handoff from
+// first-run-import.json while preserving the recorded FirstRunStatus and counts.
+func ClearPendingPluginHandoff(dest string) error {
+	clean := filepath.Clean(strings.TrimSpace(dest))
+	if clean == "" || clean == "." {
+		return ErrNotDirectory
+	}
+	raw, err := os.ReadFile(FirstRunMarkerPath(clean))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var marker firstRunMarker
+	if err := json.Unmarshal(raw, &marker); err != nil {
+		return err
+	}
+	if marker.PendingPlugins == nil {
+		return nil
+	}
+	marker.PendingPlugins = nil
+	return writeFirstRunMarker(clean, marker)
+}
+
+// ClearPendingPluginHandoffForSource clears the pending plugin handoff only
+// when its recorded SourceDshHome matches sourceDshHome.
+func ClearPendingPluginHandoffForSource(dest, sourceDshHome string) error {
+	sourceDshHome = filepath.Clean(strings.TrimSpace(sourceDshHome))
+	if sourceDshHome == "" || sourceDshHome == "." {
+		return nil
+	}
+	handoff, ok := ReadPendingPluginHandoff(dest)
+	if !ok {
+		return nil
+	}
+	if !strings.EqualFold(filepath.Clean(handoff.SourceDshHome), sourceDshHome) {
+		return nil
+	}
+	return ClearPendingPluginHandoff(dest)
 }
 
 // FirstRunStatus reports the recorded outcome: FirstRunDone, FirstRunSkipped,
@@ -268,37 +355,84 @@ func RunFirstRun(ctx context.Context, plan FirstRunPlan) (FirstRunResult, error)
 			note("credentials.json: copied")
 		}
 	}
-	if entryExists(filepath.Join(plan.Source, "dsh-home"), true) {
+	var sourceDshHome string
+	if dshSrc := filepath.Join(plan.Source, "dsh-home"); entryExists(dshSrc, true) {
+		sourceDshHome = dshSrc
 		// The catalog is built here, where the copy needs it, and not in the
 		// plan: planning runs while a page is being drawn, and reading a
 		// session title costs a decode of its log.
-		cat, catErr := BuildCatalogContext(ctx, filepath.Join(plan.Source, "dsh-home"), filepath.Join(plan.Dest, "dsh-home"))
+		cat, catErr := BuildCatalogContext(ctx, dshSrc, filepath.Join(plan.Dest, "dsh-home"))
+		if catErr == nil && cat.SourceHome != "" {
+			for _, p := range cat.Plugins {
+				if p.Blocker.Importable() {
+					result.OmittedReinstallablePlugins++
+					note(fmt.Sprintf("plugin %s: omitted during quick copy (reinstallable: %s)", p.ID, PluginReinstallSpec(p.ID, p.Spec)))
+				} else {
+					result.OmittedManualPlugins++
+					reason := p.PluginSkipReason.String()
+					if reason == "" {
+						reason = p.Blocker.String()
+					}
+					note(fmt.Sprintf("plugin %s: omitted during quick copy (%s)", p.ID, reason))
+				}
+			}
+		}
 		selection := SelectionFromCatalog(cat, cat.HasAttachments, false)
 		// A first run has no marketplace session to reinstall plugins with;
-		// the plugin page owns that afterwards.
+		// Launcher Data Import owns that afterwards.
 		selection.SelectedPluginIDs = nil
 		if catErr == nil && cat.SourceHome != "" && selection.Count() > 0 {
 			applied, err := ApplyCatalogWithPlugins(ctx, cat, selection, nil, nil)
+			// Permanent credential outcomes (a referenced key absent from the
+			// legacy profile or stored in an unsupported/encrypted format)
+			// cannot succeed on retry, matching the credentials.json skip
+			// invariant above. Keep "failed" rows (unreadable, unsafe, or
+			// publication errors) as failures so they stay retryable.
+			skippedCreds := 0
+			for _, row := range applied.Credentials {
+				if row.Status == "missing" || row.Status == "unsupported" {
+					skippedCreds++
+				}
+			}
+			appliedFailed := applied.Failed - skippedCreds
+			if appliedFailed < 0 {
+				appliedFailed = 0
+			}
 			result.Copied += applied.Copied
-			result.Skipped += applied.Skipped
-			result.Failed += applied.Failed
+			result.Skipped += applied.Skipped + skippedCreds
+			result.Failed += appliedFailed
 			result.Journal = append(result.Journal, applied.Journal...)
 			if err != nil {
 				// Completed items stay and the marker records the partial run,
 				// so the next launch offers to finish it instead of treating the
 				// destination as a profile the user already chose.
 				result.Message = applied.Message
-				_ = writeFirstRunMarker(plan.Dest, firstRunMarkerFor(result, err))
+				_ = writeFirstRunMarker(plan.Dest, firstRunMarkerWithHandoff(result, err, sourceDshHome))
 				return result, err
 			}
 		}
 	}
 	result.Message = fmt.Sprintf("copied %d, skipped %d, failed %d", result.Copied, result.Skipped, result.Failed)
+	if result.OmittedPlugins() > 0 {
+		result.Message += fmt.Sprintf(", omitted plugins: %d reinstallable, %d manual", result.OmittedReinstallablePlugins, result.OmittedManualPlugins)
+	}
 	note(result.Message)
-	if err := writeFirstRunMarker(plan.Dest, firstRunMarkerFor(result, nil)); err != nil {
+	if err := writeFirstRunMarker(plan.Dest, firstRunMarkerWithHandoff(result, nil, sourceDshHome)); err != nil {
 		return result, err
 	}
 	return result, nil
+}
+
+func firstRunMarkerWithHandoff(result FirstRunResult, runErr error, sourceDshHome string) firstRunMarker {
+	marker := firstRunMarkerFor(result, runErr)
+	if result.OmittedPlugins() > 0 && strings.TrimSpace(sourceDshHome) != "" {
+		marker.PendingPlugins = &PendingPluginHandoff{
+			SourceDshHome: filepath.Clean(sourceDshHome),
+			Reinstallable: result.OmittedReinstallablePlugins,
+			Manual:        result.OmittedManualPlugins,
+		}
+	}
+	return marker
 }
 
 // firstRunMarkerFor decides what the next launch should do with this run. Any

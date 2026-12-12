@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Output,
     [string]$Version = '0.0.0-dev',
     [string]$GoExecutable = 'go',
+    [string]$OfficeRuntimeTreeSHA256,
     [switch]$KeepSymbols
 )
 $ErrorActionPreference = 'Stop'
@@ -81,9 +82,31 @@ try {
     $flags = @()
     if (-not $KeepSymbols) { $flags += @($contract.ldflags) }
     if ((Split-Path $packagePath -Leaf) -eq 'whaleisle') { $flags += "-X main.buildVersion=$Version" }
+    if ($OfficeRuntimeTreeSHA256) {
+        if ((Split-Path $packagePath -Leaf) -ne 'whaleisle' -or $targetOS -ne 'windows' -or $targetArch -ne 'amd64' -or $OfficeRuntimeTreeSHA256 -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'An Office carrier trust digest can only be compiled into the Windows x64 desktop.'
+        }
+        $flags += "-X whaleisle/internal/harness.bundledOfficeTreeSHA256=$OfficeRuntimeTreeSHA256"
+    }
+    if ((Split-Path $packagePath -Leaf) -eq 'whaleisle' -and $env:WHALEISLE_CATALOG_PUBLIC_KEYS) {
+        foreach ($key in $env:WHALEISLE_CATALOG_PUBLIC_KEYS.Split(',')) {
+            $bytes = [Convert]::FromBase64String($key)
+            if ($bytes.Length -ne 32 -or [Convert]::ToBase64String($bytes) -cne $key) { throw 'Invalid Ed25519 catalog public key' }
+        }
+        $flags += "-X whaleisle/internal/desktop/update.nativeCatalogPublicKeys=$env:WHALEISLE_CATALOG_PUBLIC_KEYS"
+    }
+    if ((Split-Path $packagePath -Leaf) -eq 'whaleisle' -and $env:WHALEISLE_CANDIDATE_BUILD_ID) {
+        if ($env:WHALEISLE_CANDIDATE_BUILD_ID -notmatch '^[1-9][0-9]*\.[1-9][0-9]*$') { throw 'Invalid candidate run/attempt identity.' }
+        $flags += "-X whaleisle/internal/desktop/update.nativeCatalogCandidateID=$env:WHALEISLE_CANDIDATE_BUILD_ID"
+    }
     if ($targetOS -eq 'windows' -and $contract.windowsGUI) { $flags += '-H windowsgui' }
     $buildArgs = @('build', '-mod=readonly', '-tags', ($contract.tags -join ','))
     if ($contract.trimpath) { $buildArgs += '-trimpath' }
+    # Every catalog-trusting shell must report exact source provenance. An
+    # external run ID is required for signing handoff on macOS only.
+    if ((Split-Path $packagePath -Leaf) -eq 'whaleisle' -and ($env:WHALEISLE_CATALOG_PUBLIC_KEYS -or $env:WHALEISLE_CANDIDATE_BUILD_ID)) {
+        $buildArgs += '-buildvcs=true'
+    }
     if ($flags.Count) { $buildArgs += @('-ldflags', ($flags -join ' ')) }
     if ($targetOS -eq 'windows') {
         $resource = Join-Path $work 'windows.syso'

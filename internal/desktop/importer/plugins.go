@@ -44,25 +44,56 @@ func PluginReinstallSpec(name, spec string) string {
 	return ""
 }
 
-func pluginSkipReason(name, spec string) string {
+// PluginSkipReason classifies why a scanned plugin cannot be reinstalled
+// automatically. PluginSkipNone is the zero value for reinstallable plugins;
+// every other value is translated by the launcher into a localized sentence
+// with recovery instructions instead of surfacing raw tokens to the UI.
+type PluginSkipReason int
+
+const (
+	PluginSkipNone PluginSkipReason = iota
+	PluginSkipTemplate
+	PluginSkipDropped
+	PluginSkipLocalSpec
+	PluginSkipUnsupported
+)
+
+// String returns the internal token for logs and journals. UI code must
+// translate the enum value rather than rendering this string.
+func (r PluginSkipReason) String() string {
+	switch r {
+	case PluginSkipTemplate:
+		return "template"
+	case PluginSkipDropped:
+		return "dropped"
+	case PluginSkipLocalSpec:
+		return "local-spec"
+	case PluginSkipUnsupported:
+		return "unsupported"
+	default:
+		return ""
+	}
+}
+
+func pluginSkipReason(name, spec string) PluginSkipReason {
 	switch name {
 	case "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app":
-		return "template"
+		return PluginSkipTemplate
 	case "@dsh-external/dsh-genui", "@huanlin/dsh-plugin-yet-another-subagent",
 		"dshmarket", "@xmanrui/dsh-im", "dsh-im", "xmanrui-dsh-im",
 		"dsh-usage-panel", "dshbot", "dsh-whale", "dsh-remote":
-		return "dropped"
+		return PluginSkipDropped
 	}
 	value := strings.ToLower(strings.TrimSpace(spec))
 	for _, prefix := range []string{"file:", "link:", "workspace:"} {
 		if strings.HasPrefix(value, prefix) {
-			return "local-spec"
+			return PluginSkipLocalSpec
 		}
 	}
 	if PluginReinstallSpec(name, spec) == "" {
-		return "unsupported"
+		return PluginSkipUnsupported
 	}
-	return ""
+	return PluginSkipNone
 }
 
 func readPluginDependencies(home string) (map[string]json.RawMessage, error) {
@@ -130,8 +161,9 @@ func scanPlugins(src, dst string) []CatalogItem {
 				}
 				out = append(out, CatalogItem{
 					ID: entry.Name(), Label: entry.Name(), Abs: filepath.Join(dir, entry.Name()),
-					Conflict: entryExists(filepath.Join(dst, sub, entry.Name()), true),
-					Blocker:  BlockedRejected, Group: "local-spec",
+					Conflict:         entryExists(filepath.Join(dst, sub, entry.Name()), true),
+					Blocker:          BlockedRejected,
+					PluginSkipReason: PluginSkipLocalSpec,
 				})
 			}
 		}
@@ -153,7 +185,7 @@ func scanPlugins(src, dst string) []CatalogItem {
 		spec = strings.TrimSpace(spec)
 		reason := pluginSkipReason(name, spec)
 		blocker := Supported
-		if reason != "" {
+		if reason != PluginSkipNone {
 			blocker = BlockedRejected
 		}
 		conflict, err := pluginInstalled(dst, name)
@@ -162,8 +194,9 @@ func scanPlugins(src, dst string) []CatalogItem {
 			conflict = true
 		}
 		out = append(out, CatalogItem{
-			ID: name, Label: name, Spec: spec, Group: reason,
-			Blocker: blocker, Conflict: conflict,
+			ID: name, Label: name, Spec: spec,
+			PluginSkipReason: reason,
+			Blocker:          blocker, Conflict: conflict,
 		})
 	}
 	return out

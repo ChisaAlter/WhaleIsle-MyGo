@@ -27,7 +27,7 @@ try {
  const pe=Buffer.alloc(128);pe.write('MZ');pe.writeUInt32LE(64,60);pe.writeUInt32LE(0x4550,64);pe.writeUInt16LE(0x8664,68);
  fs.writeFileSync(path.join(stage,'whaleisle.exe'),pe);fs.writeFileSync(path.join(stage,'.runtime-staged'),'1');
  const installer=path.join(root,'setup.exe');fs.writeFileSync(installer,pe);
- const config={version:'1.2.3',stage,installer,baseURL:'https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/'};
+ const config={version:'1.2.3',catalogPublicKeys:Buffer.alloc(32,1).toString('base64'),stage,installer,baseURL:'https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/'};
  for(const target of ['win32','darwin']){
   Object.defineProperty(process,'platform',{value:target});Object.defineProperty(process,'arch',{value:'x64'});m.platform=target;
   const inspect=()=>target==='win32'?buildCatalog(config):inspectMacOSRuntime(runtime,'amd64');

@@ -134,6 +134,7 @@ type visualReplyRead struct {
 	VisualReplyState
 	generation uint64
 	token      uint64
+	stopGen    uint64
 }
 
 // VisualReplySnapshot never exposes a previous session or previous connection's
@@ -185,7 +186,7 @@ func (s *Store) loadVisualReply(ctx context.Context, sessionID, attachmentID str
 	s.cancelVisualReplyLocked()
 	s.visualReplyToken++
 	token := s.visualReplyToken
-	s.visualReply = visualReplyRead{VisualReplyState: VisualReplyState{SessionID: sessionID, AttachmentID: attachmentID, Name: pub.File.Name, Loading: true}, generation: generation, token: token}
+	s.visualReply = visualReplyRead{VisualReplyState: VisualReplyState{SessionID: sessionID, AttachmentID: attachmentID, Name: pub.File.Name, Loading: true}, generation: generation, token: token, stopGen: s.interactiveVisualReplyStopGen}
 	s.mu.Unlock()
 	s.fire()
 	var out struct {

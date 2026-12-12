@@ -3,7 +3,6 @@
 package harness
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -257,6 +256,9 @@ type Supervisor struct {
 	statusChanged     chan struct{}
 	notify            *notifyWorker
 	prevNotifyDone    <-chan struct{}
+	// wrapPipeReader is an optional test seam to delay or observe child pipe
+	// reads relative to process exit without affecting production behavior.
+	wrapPipeReader func(r io.Reader, exited <-chan struct{}) io.Reader
 }
 
 // New returns a stopped supervisor.
@@ -286,9 +288,15 @@ func (s *Supervisor) Logs() []string {
 
 // CurrentStartLogs returns only evidence from the current process attempt.
 func (s *Supervisor) CurrentStartLogs() []string {
+	_, logs := s.CurrentStartLogSnapshot()
+	return logs
+}
+
+// CurrentStartLogSnapshot reads the attempt status and its retained output together.
+func (s *Supervisor) CurrentStartLogSnapshot() (Status, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string(nil), s.startLogs...)
+	return s.status, append([]string(nil), s.startLogs...)
 }
 
 // SetSkipUserPlugins changes the recovery flag used by the next start.
@@ -483,10 +491,59 @@ func waitExit(exited <-chan struct{}, budget time.Duration) bool {
 	}
 }
 
+// terminateChild is overridden in tests to observe termination calls.
+var terminateChild = terminateWithJob
+
+func childExited(exited <-chan struct{}) bool {
+	if exited == nil {
+		return false
+	}
+	select {
+	case <-exited:
+		return true
+	default:
+		return false
+	}
+}
+
+// claimChild atomically transfers ownership of the current generation's child
+// from the supervisor to the caller so only one goroutine can terminate and
+// close its job handle.
+func (s *Supervisor) claimChild(gen int, cmd *exec.Cmd) (*exec.Cmd, *childJob, <-chan struct{}, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen != gen || s.cmd == nil || s.cmd != cmd {
+		return nil, nil, nil, false
+	}
+	claimedCmd, job, exited := s.cmd, s.job, s.exited
+	s.cmd, s.job, s.exited = nil, nil, nil
+	s.stoppingChildren++
+	return claimedCmd, job, exited, true
+}
+
+func (s *Supervisor) finishClaimedStop(cmd *exec.Cmd, job *childJob, exited <-chan struct{}, forceFirst bool) bool {
+	recordPID := 0
+	if cmd != nil && cmd.Process != nil {
+		recordPID = cmd.Process.Pid
+	}
+	stopped := stopChildWithMode(cmd, job, exited, forceFirst)
+	if stopped && recordPID > 0 {
+		RemoveHostRecord(s.opts.RecordPath, recordPID)
+	}
+	s.mu.Lock()
+	s.stoppingChildren--
+	s.mu.Unlock()
+	return stopped
+}
+
 // The caller retains this exact child until its wait goroutine confirms exit.
 // Every wait is bounded: a Host that never reports exit must cost the window a
 // fixed delay and a log line, not the close itself.
 func stopChild(cmd *exec.Cmd, job *childJob, exited <-chan struct{}) bool {
+	return stopChildWithMode(cmd, job, exited, false)
+}
+
+func stopChildWithMode(cmd *exec.Cmd, job *childJob, exited <-chan struct{}, forceFirst bool) bool {
 	defer func() {
 		if job != nil {
 			job.close()
@@ -495,15 +552,27 @@ func stopChild(cmd *exec.Cmd, job *childJob, exited <-chan struct{}) bool {
 	if cmd == nil {
 		return true
 	}
-	_ = terminateWithJob(cmd, job, false)
-	if waitExit(exited, stopGrace) {
+	if childExited(exited) {
 		return true
 	}
-	_ = terminateWithJob(cmd, job, true)
+	if !forceFirst {
+		_ = terminateChild(cmd, job, false)
+		if waitExit(exited, stopGrace) {
+			return true
+		}
+		if childExited(exited) {
+			return true
+		}
+	}
+	_ = terminateChild(cmd, job, true)
 	if waitExit(exited, stopExitBudget) {
 		return true
 	}
-	log.Printf("harness: Host %d did not report exit within %s after a forced stop; leaving its record for the next launch", cmd.Process.Pid, stopExitBudget)
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+	}
+	log.Printf("harness: Host %d did not report exit within %s after a forced stop; leaving its record for the next launch", pid, stopExitBudget)
 	return false
 }
 
@@ -650,6 +719,7 @@ func (s *Supervisor) run(gen int) {
 	s.logSink = nil
 	launch := s.opts.Launch
 	readPatches := s.opts.ReadLaunchPatches
+	wrapPipeReader := s.wrapPipeReader
 	launchCtx, launchCancel := s.launchCtx, s.launchCancel
 	if launchCtx == nil || launchCancel == nil {
 		launchCtx, launchCancel = context.WithCancel(context.Background())
@@ -779,10 +849,15 @@ func (s *Supervisor) run(gen int) {
 
 	ready := make(chan string, 1)
 	scanDone := make(chan struct{})
+	var pipeReader io.Reader = out
+	if wrapPipeReader != nil {
+		pipeReader = wrapPipeReader(out, exited)
+	}
 	go func() {
 		defer close(scanDone)
-		s.scanWithTokens(out, ready, tokens, gen)
+		s.scanWithTokens(pipeReader, ready, tokens, gen)
 	}()
+	drained := make(chan struct{})
 	var waitErr error
 	go func() {
 		// Reap the Host beside the drain instead of after it. Waiting for stdout
@@ -792,12 +867,15 @@ func (s *Supervisor) run(gen int) {
 		// with the Host.
 		waitErr = cmd.Wait()
 		close(exited)
+		drainTimer := time.NewTimer(stopDrainGrace)
 		select {
 		case <-scanDone:
-		case <-time.After(stopDrainGrace):
+			drainTimer.Stop()
+		case <-drainTimer.C:
 			s.log("Host output pipe still open after exit; closing it", gen)
 		}
 		_ = out.Close()
+		close(drained)
 	}()
 
 	timer := time.NewTimer(s.opts.ReadyTimeout)
@@ -818,9 +896,12 @@ func (s *Supervisor) run(gen int) {
 			endHandshake()
 			cancel()
 			if err != nil {
+				claimedCmd, claimedJob, claimedExited, ok := s.claimChild(gen, cmd)
+				if !ok {
+					return
+				}
 				s.log("auth: "+redactScanLine(err.Error(), tokens), gen)
-				_ = terminateWithJob(cmd, job, true)
-				confirmed := waitExit(exited, stopExitBudget)
+				confirmed := s.finishClaimedStop(claimedCmd, claimedJob, claimedExited, true)
 				s.failWithExit(gen, err, plan.Source, confirmed)
 				return
 			}
@@ -832,15 +913,27 @@ func (s *Supervisor) run(gen int) {
 			if !s.set(gen, Status{State: Ready, Endpoint: ep, Source: plan.Source, ACPMounted: acpMounted}) {
 				return
 			}
-			<-exited
+			select {
+			case <-drained:
+			case <-launchCtx.Done():
+				return
+			}
 			s.exitedUnexpectedly(gen, waitErr, plan.Source)
 			return
 		case <-exited:
+			select {
+			case <-drained:
+			case <-launchCtx.Done():
+				return
+			}
 			s.exitedUnexpectedly(gen, waitErr, plan.Source)
 			return
 		case <-timer.C:
-			_ = terminateWithJob(cmd, job, true)
-			confirmed := waitExit(exited, stopExitBudget)
+			claimedCmd, claimedJob, claimedExited, ok := s.claimChild(gen, cmd)
+			if !ok {
+				return
+			}
+			confirmed := s.finishClaimedStop(claimedCmd, claimedJob, claimedExited, true)
 			s.failWithExit(gen, fmt.Errorf("dsh web did not become ready within %s", s.opts.ReadyTimeout), plan.Source, confirmed)
 			return
 		case <-probeC:
@@ -923,11 +1016,8 @@ func (s *Supervisor) scan(r io.Reader, ready chan<- string, taskToken string, ge
 }
 
 func (s *Supervisor) scanWithTokens(r io.Reader, ready chan<- string, tokens []string, generation ...int) {
-	sc := bufio.NewScanner(crToLF{r})
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	sent := false
-	for sc.Scan() {
-		line := sc.Text()
+	err := readHostOutputLines(crToLF{r}, func(line string) {
 		if url, ok := ParseReady(line); ok && !sent {
 			sent = true
 			ready <- url
@@ -936,6 +1026,9 @@ func (s *Supervisor) scanWithTokens(r io.Reader, ready chan<- string, tokens []s
 		s.notePluginLog(line, generation...)
 		startuptrace.Log(line)
 		s.log(line, generation...)
+	})
+	if err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+		s.log(redactScanLine("host output read: "+err.Error(), tokens), generation...)
 	}
 }
 
