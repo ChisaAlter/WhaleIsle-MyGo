@@ -6,6 +6,8 @@ import (
 	"errors"
 	"html"
 	"strings"
+
+	"whaleisle/internal/store/storelocale"
 )
 
 // The new child protocol is adapted into the existing bounded helper transport.
@@ -30,7 +32,8 @@ func whaleShell(viewer string, r Render, width int, appearance string) (string, 
 	// otherwise blocks even validated bitmaps and packaged engine/font bytes.
 	whaleParentPolicy := "default-src 'none'; script-src 'unsafe-inline' data: blob: https://cdn.jsdelivr.net https://unpkg.com https://esm.sh https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about: data: blob:; connect-src 'none'; worker-src 'none'; object-src 'none'; media-src data: blob:; base-uri 'none'; form-action 'none'"
 	childPolicy := whaleParentPolicy
-	child, _ := json.Marshal(`<meta http-equiv="Content-Security-Policy" content="` + html.EscapeString(childPolicy) + `">` + strings.Replace(isolatedWhaleViewer(viewer), "script-src 'unsafe-inline' data: blob:", "script-src 'unsafe-inline' data: blob: https://cdn.jsdelivr.net https://unpkg.com https://esm.sh https://cdnjs.cloudflare.com", 1))
+	lang := storelocale.HTMLLang(r.Locale)
+	child, _ := json.Marshal(`<meta http-equiv="Content-Security-Policy" content="` + html.EscapeString(childPolicy) + `">` + strings.Replace(isolatedWhaleViewer(viewer, r.Locale), "script-src 'unsafe-inline' data: blob:", "script-src 'unsafe-inline' data: blob: https://cdn.jsdelivr.net https://unpkg.com https://esm.sh https://cdnjs.cloudflare.com", 1))
 	id, _ := json.Marshal(r.InstanceID)
 	bundles := map[string]string{}
 	for name := range bundleNames {
@@ -42,7 +45,7 @@ func whaleShell(viewer string, r Render, width int, appearance string) (string, 
 	}
 	assets, _ := json.Marshal(bundles)
 	enabled, _ := json.Marshal(r.HostActions)
-	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="` + html.EscapeString(whaleParentPolicy) + `"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100vh}</style><script>
+	return `<!doctype html><html lang="` + lang + `"><meta http-equiv="Content-Security-Policy" content="` + html.EscapeString(whaleParentPolicy) + `"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100vh}</style><script>
 'use strict';const instance=` + string(id) + `,render=` + string(initial) + `,assets=` + string(assets) + `,hostActions=` + string(enabled) + `;
 let queue=[],downloads=[],seq=0,ready=false,closed=false;const pending=new Map(),seen=new Set(),nativePending=new Set(),cancelled=new Set();
 window.__previewState={ready:false,height:320,error:'',consoleMessages:[],omitted:0};
@@ -58,10 +61,10 @@ window.__whaleOpenUIHtmlViewSupport=enabled=>{if(typeof enabled!=='boolean')thro
 window.__whaleOpenUIRender=next=>{
  if(!next||next.instanceId!==instance||typeof next.program!=='string'||typeof next.streaming!=='boolean'||bytes(next.program)>262144||!Number.isSafeInteger(next.revision)||next.revision<render.revision)throw Error('Invalid Whale UI update');
  if(next.program!==render.program||next.streaming!==render.streaming){for(const [key,p]of pending){cancelled.add(key);if(p.kind==='action')reject(p.original,'The interface changed before the action completed.')}while(cancelled.size>256)cancelled.delete(cancelled.values().next().value);pending.clear();queue=queue.filter(e=>e.type==='state');downloads=[];seen.clear();}
- if(next.language!==undefined){if(!['whale-ui','dsh-ui','openui','openui-lang'].includes(next.language))throw Error('Invalid Whale UI language');render.language=next.language;}if(next.locale!==undefined){if(!['zh','en'].includes(next.locale))throw Error('Invalid Whale UI locale');render.locale=next.locale;}if(next.variables!==undefined){if(!record(next.variables))throw Error('Invalid Whale UI theme');render.theme.variables=next.variables;}if(next.panel!==undefined)render.panel=next.panel;
+ if(next.language!==undefined){if(!['whale-ui','dsh-ui','openui','openui-lang'].includes(next.language))throw Error('Invalid Whale UI language');render.language=next.language;}if(next.locale!==undefined){if(!['zh','en'].includes(next.locale))throw Error('Invalid Whale UI locale');render.locale=next.locale;if(document.documentElement)document.documentElement.lang=render.locale==='zh'?'zh-CN':'en';}if(next.variables!==undefined){if(!record(next.variables))throw Error('Invalid Whale UI theme');render.theme.variables=next.variables;}if(next.panel!==undefined)render.panel=next.panel;
  render.program=next.program;render.streaming=next.streaming;render.revision=next.revision;post('render',render);return true;
 };
-window.__previewTheme=data=>{if(!data||!['light','dark'].includes(data.appearance))throw Error('Invalid Whale UI theme');const vars={...(data.variables||{})};if(['zh','en'].includes(vars['--whale-locale']))render.locale=vars['--whale-locale'];delete vars['--whale-locale'];render.theme={appearance:data.appearance,variables:{...render.theme.variables,...vars}};if(ready)post('render',render)};
+window.__previewTheme=data=>{if(!data||!['light','dark'].includes(data.appearance))throw Error('Invalid Whale UI theme');const vars={...(data.variables||{})};if(['zh','en'].includes(vars['--whale-locale'])){render.locale=vars['--whale-locale'];if(document.documentElement)document.documentElement.lang=render.locale==='zh'?'zh-CN':'en';}delete vars['--whale-locale'];render.theme={appearance:data.appearance,variables:{...render.theme.variables,...vars}};if(ready)post('render',render)};
 window.__whaleOpenUIAPIResponse=r=>{
  if(r&&r.instanceId===instance&&cancelled.delete(r.requestId))return true;
  if(!r||r.instanceId!==instance||typeof r.requestId!=='string'||!pending.has(r.requestId)||!Number.isInteger(r.status)||r.status<200||r.status>599)throw Error('Invalid Whale UI reply');
@@ -100,5 +103,5 @@ addEventListener('message',e=>{
  }catch(error){if(d.type==='action'&&typeof d.requestId==='string')reject(d.requestId,String(error.message||error));else if(d.type==='resource'&&typeof d.requestId==='string')post('resource-response',{requestId:d.requestId,status:503,body:{error:String(error.message||error)}});else window.__previewState.error=String(error.message||error);}
 });
 addEventListener('pagehide',()=>{closed=true;queue=[];downloads=[];pending.clear()},{once:true});
-frame.srcdoc=` + string(child) + `;addEventListener('DOMContentLoaded',()=>document.body.append(frame),{once:true});</script><body></body>`, nil
+frame.srcdoc=` + string(child) + `;addEventListener('DOMContentLoaded',()=>document.body.append(frame),{once:true});</script><body></body></html>`, nil
 }
