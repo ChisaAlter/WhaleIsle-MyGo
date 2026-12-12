@@ -5666,13 +5666,14 @@ func mainView(c *ui.Context) {
 						OnReplyGroupThread: func(threadID string) {
 							state.beginAssistantGroupReply(sessions, activeDraft, snap.SelectedID, threadID)
 						},
-						ExternalNavigation:   sharedNavigation,
-						PageShortcutBindings: state.pageShortcutBindings(),
-						SessionSearchFocus:   &state.commandSearchFocus,
-						OnOpenWorkspaceFiles: state.fallbackOpenWorkspaceFiles(&filesPaneOpen, &rightPaneTab),
-						Store:                sessions,
-						FrameView:            sessionViews.view(sessions),
-						ScheduleStore:        schedStore,
+						ExternalNavigation:    sharedNavigation,
+						PageShortcutBindings:  state.pageShortcutBindings(),
+						ShortcutInputCaptured: state.shortcutInputCaptured(),
+						SessionSearchFocus:    &state.commandSearchFocus,
+						OnOpenWorkspaceFiles:  state.fallbackOpenWorkspaceFiles(&filesPaneOpen, &rightPaneTab),
+						Store:                 sessions,
+						FrameView:             sessionViews.view(sessions),
+						ScheduleStore:         schedStore,
 						OnOpenScheduleTask: func(row schedstore.Entry) {
 							state.openScheduleTask(row)
 							state.mu.Lock()
