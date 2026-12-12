@@ -97,6 +97,15 @@ var userTerminalZhCatalog = map[string]string{
 	"action.addToChat":             "加入对话",
 	"action.openLink":              "打开链接",
 	"action.openPath":              "打开文件",
+	"action.clear":                 "清屏",
+	"action.rename":                "重命名",
+	"action.chooseShell":           "选择 Shell",
+	"action.newWithShell":          "以 {shell} 新建终端",
+	"action.defaultShell":          "默认 Shell",
+	"action.systemDefaultShell":    "系统默认",
+	"shell.empty":                  "没有可用的 Shell",
+	"rename.label":                 "终端名称",
+	"rename.hint":                  "Enter 保存，Esc 取消",
 }
 
 var userTerminalEnCatalog = map[string]string{
@@ -122,6 +131,15 @@ var userTerminalEnCatalog = map[string]string{
 	"action.addToChat":             "Add to chat",
 	"action.openLink":              "Open link",
 	"action.openPath":              "Open file",
+	"action.clear":                 "Clear screen",
+	"action.rename":                "Rename",
+	"action.chooseShell":           "Choose shell",
+	"action.newWithShell":          "New with {shell}",
+	"action.defaultShell":          "Default shell",
+	"action.systemDefaultShell":    "System default",
+	"shell.empty":                  "No shells available",
+	"rename.label":                 "Terminal name",
+	"rename.hint":                  "Enter saves, Esc cancels",
 }
 
 func sidebarTerminalText(key string) string {
