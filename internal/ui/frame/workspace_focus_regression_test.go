@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/hostterminal"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/browserpreview"
 	termui "whaleisle/internal/ui/terminal"
 )
 
@@ -93,5 +94,39 @@ func TestHostTerminalFocusAlignmentAndRightPaneHideReopenDoesNotStealComposer(t 
 	tt.Frame()
 	if !tt.Focused("Composer") {
 		t.Fatal("reopening right pane stole focus away from Composer")
+	}
+
+	const preview = "http://localhost:6210/workbench"
+	valid := true
+	factory := func() *browserpreview.Controller {
+		b := browserpreview.NewController(nil)
+		b.SetWorkspaceOwner(func() browserpreview.WorkspaceOwner {
+			return browserpreview.WorkspaceOwner{Authority: "fixture", SessionID: store.SelectedSessionID(), Ready: true}
+		})
+		t.Cleanup(b.Close)
+		return b
+	}
+	open := func() error { return w.QueueTerminalPreview(termID, preview, func() bool { return valid }, factory) }
+	if err := open(); err != nil {
+		t.Fatal(err)
+	}
+	valid = false
+	action := w.pending
+	w.pending = nil
+	action()
+	if w.Root.kind("browser") != nil {
+		t.Fatal("terminal link crossed the source-selection boundary")
+	}
+	valid = true
+	if err := open(); err != nil {
+		t.Fatal(err)
+	}
+	action = w.pending
+	w.pending = nil
+	action()
+	browser := w.Root.kind("browser")
+	if browser == nil || browser.browser == nil || len(browser.browser.Tabs) != 1 ||
+		browser.browser.Tabs[0].Draft != preview || store.SelectedSessionID() != "sess-1" || w.Root.find(termID) == nil {
+		t.Fatal("terminal link did not reach the initiating session's native Browser")
 	}
 }

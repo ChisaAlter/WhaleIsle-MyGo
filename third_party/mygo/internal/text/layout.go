@@ -314,8 +314,7 @@ type System struct {
 	// system forgot its layouts (Generation).
 	made, gen uint64
 
-	glyphs map[glyphKey]*atlasEntry
-	places map[placeKey]placement
+	glyphTables map[glyphTableKey]*glyphTable
 	// runs holds joined glyphs (GlyphRun).
 	runs  map[runKey]*atlasEntry
 	masks map[uint64]*atlasEntry
@@ -372,18 +371,17 @@ var shared = sync.OnceValue(func() *System {
 
 func newSystem() *System {
 	return &System{
-		fonts:      map[Style]*Font{},
-		layouts:    map[Params]*cached{},
-		shapes:     map[Params]*cached{},
-		marks:      map[markKey]float32{},
-		glyphs:     map[glyphKey]*atlasEntry{},
-		places:     map[placeKey]placement{},
-		runs:       map[runKey]*atlasEntry{},
-		masks:      map[uint64]*atlasEntry{},
-		transient:  map[uint64]GlyphImage{},
-		recent:     map[uint64]uint64{},
-		MaskAtlas:  scene.NewAtlas(1, 256, 256),
-		ColorAtlas: scene.NewAtlas(4, 1, 1),
+		fonts:       map[Style]*Font{},
+		layouts:     map[Params]*cached{},
+		shapes:      map[Params]*cached{},
+		marks:       map[markKey]float32{},
+		glyphTables: map[glyphTableKey]*glyphTable{},
+		runs:        map[runKey]*atlasEntry{},
+		masks:       map[uint64]*atlasEntry{},
+		transient:   map[uint64]GlyphImage{},
+		recent:      map[uint64]uint64{},
+		MaskAtlas:   scene.NewAtlas(1, 256, 256),
+		ColorAtlas:  scene.NewAtlas(4, 1, 1),
 	}
 }
 
@@ -458,8 +456,7 @@ func (s *System) SetFontRendering(antialias, hinting, subpixels string) {
 		clear(s.fonts)
 		s.clearLayouts()
 		clear(s.marks)
-		clear(s.glyphs)
-		clear(s.places)
+		clear(s.glyphTables)
 		clear(s.runs)
 	}
 }
@@ -531,8 +528,7 @@ func (s *System) EndFrame() {
 		s.clearLayouts()
 		clear(s.marks)
 		clear(s.fonts)
-		clear(s.glyphs)
-		clear(s.places)
+		clear(s.glyphTables)
 		clear(s.runs)
 		f.forgetFonts()
 		return

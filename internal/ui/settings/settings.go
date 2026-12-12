@@ -30,8 +30,8 @@ type Model struct {
 	ThemeID             string
 	SystemDark          bool
 	OnClose             func()
-	// OnOpenConfig opens the configuration file in the host editor; nil renders
-	// the header action disabled with an explanation.
+	// OnOpenConfig explicitly opens the current Host's configuration document;
+	// nil renders the header action disabled with an explanation.
 	OnOpenConfig func()
 	OnDraft      func(key, value string)
 	// DraftPtr returns a stable *string for editing one field in the selected namespace.
@@ -175,6 +175,13 @@ func View(c *ui.Context, m Model) {
 			} else {
 				header(c, m, snap, fg, muted, border)
 			}
+			if snap.DocumentOpen.Failed {
+				message := providerCopy("无法打开配置文件。请重试。", "Could not open the configuration file. Try again.")
+				ui.Column(c.Key("settings-document-failure")).FillWidth().MinWidth(0).Shrink(0).
+					Padding(design.Sp(2), design.Sp(6), 0, design.Sp(6)).Children(func() {
+					kError(c, message)
+				})
+			}
 			formPane(c, m, snap, fg, muted, border, ui.Transparent, query)
 		})
 	})
@@ -193,8 +200,14 @@ func headerWithTitle(c *ui.Context, m Model, title string) {
 	bar.Children(func() {
 		kText(c, title, design.TextBase, design.WeightSemibold, t.Foreground).
 			Grow(1).MinWidth(0).SingleLine().Role(ui.RoleHeading)
-		configButton := kButtonDisabled(c, i18n.T(i18n.KeySurfacesSettingsOpenConfig), m.OnOpenConfig == nil)
-		if m.OnOpenConfig == nil {
+		opening := m.snapshot().DocumentOpen.Opening
+		configButton := coss.Button(c, i18n.T(i18n.KeySurfacesSettingsOpenConfig), coss.ButtonOptions{
+			Key: "open-settings-document", Variant: coss.ButtonOutline, Size: coss.ButtonSM,
+			Disabled: m.OnOpenConfig == nil, Loading: opening,
+		})
+		if opening {
+			configButton.Description(providerCopy("正在打开配置文件…", "Opening the configuration file…"))
+		} else if m.OnOpenConfig == nil {
 			configButton.Tooltip(i18n.T(KeyPass4AConfigUnavailable))
 		} else if configButton.Clicked() {
 			m.OnOpenConfig()

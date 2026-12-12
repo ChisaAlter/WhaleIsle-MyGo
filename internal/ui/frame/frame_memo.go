@@ -65,10 +65,10 @@ func buildMenuShortcutLabels(bindings map[string]string) map[string]string {
 	for id, chord := range resolved {
 		label := chord.String()
 		switch runtime.GOOS {
-		case "windows":
-			label = strings.Replace(label, "Mod", "Ctrl", 1)
 		case "darwin":
 			label = strings.Replace(label, "Mod", "Cmd", 1)
+		default:
+			label = strings.Replace(label, "Mod", "Ctrl", 1)
 		}
 		labels[id] = label
 	}
@@ -115,6 +115,19 @@ func resolvedMenuShortcutLabels(bindings map[string]string) map[string]string {
 	customMenuShortcutsVal = labels
 	customMenuShortcutsMu.Unlock()
 	return labels
+}
+
+// WorkspacePanelShortcuts uses the same effective bindings as the page command
+// dispatcher. Unbound or conflicting chords never become toolbar promises.
+func (m *Model) WorkspacePanelShortcuts() (terminal, surfaces string) {
+	labels := resolvedMenuShortcutLabels(m.PageShortcutBindings)
+	for _, id := range []string{"tools.toggle", "tools.toggle.alternate", "sidebar.right.toggle"} {
+		if label := labels[id]; label != "" {
+			surfaces = label
+			break
+		}
+	}
+	return labels["terminal.toggle"], surfaces
 }
 
 type heroTrackState struct {

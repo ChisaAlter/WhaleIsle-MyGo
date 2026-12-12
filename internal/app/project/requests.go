@@ -127,7 +127,8 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 	c.mgr.mu.Lock()
 	f := &c.flow
 	client := snap.Client
-	if action == "queue" && (len(queueChanges) != 1 || !queueChanges[0].Matches(f, client)) {
+	mutating := action == "queue" || action == "archive" || action == "restore"
+	if mutating && (len(queueChanges) != 1 || !queueChanges[0].Matches(f, client) || f.requestProjectID != id) {
 		c.mgr.mu.Unlock()
 		return
 	}
@@ -158,6 +159,7 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 		return
 	}
 	if f.requestProjectID != id {
+		f.requestArchiveNotice = ""
 		c.closeVisualResultsLocked()
 		f.requestPage = projectflow.RequestPage{}
 		f.requestCard = nil
@@ -186,6 +188,7 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 		cursors = cursors[:len(cursors)-1]
 	case "archive", "restore":
 		cursors = []string{""}
+		f.requestArchiveNotice = ""
 	case "get":
 	case "queue":
 		if project.Queue == nil || len(queueChanges) != 1 || queueChanges[0].Change.RequestID != arg {
@@ -217,6 +220,8 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 		var card projectflow.RequestCard
 		var err error
 		mutated := false
+		archiveUnconfirmed := false
+		pageRefreshed := false
 		var queueResult *projectflow.RequestQueueResult
 		if action == "get" {
 			card, err = rpc.Request(ctx, id, arg)
@@ -232,9 +237,15 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 			if action == "archive" || action == "restore" {
 				err = rpc.SetRequestArchived(ctx, id, arg, action == "archive")
 				mutated = err == nil
+				archiveUnconfirmed = errors.Is(err, projectflow.ErrRequestArchiveUnconfirmed)
 			}
-			if err == nil {
-				page, err = rpc.Requests(ctx, id, kind, cursors[len(cursors)-1])
+			if err == nil || archiveUnconfirmed {
+				var refreshErr error
+				page, refreshErr = rpc.Requests(ctx, id, kind, cursors[len(cursors)-1])
+				pageRefreshed = refreshErr == nil
+				if !archiveUnconfirmed {
+					err = refreshErr
+				}
 				if err == nil && action == "queue" && selectedCard != nil {
 					card, err = rpc.Request(ctx, id, selectedCard.ID)
 				}
@@ -258,6 +269,21 @@ func (c *Controller) runRequests(win any, id, action, arg string, queueChanges .
 						f.listing.Projects[i].Queue = &queueResult.ProjectQueue
 					}
 				}
+			}
+			if archiveUnconfirmed {
+				// A stale card is not proof that a timed-out or malformed response did not commit.
+				f.requestCard, f.assetDiff = nil, nil
+				f.assetNote = ""
+				delete(f.requestCards, requestCardKey(id, arg))
+				f.requestKind, f.requestCursors, f.requestLoaded = kind, cursors, pageRefreshed
+				f.requestPage = projectflow.RequestPage{}
+				if pageRefreshed {
+					f.requestPage = page
+					f.requestArchiveNotice = i18n.Pick("未收到归档操作的确认。已重新读取列表，请核对当前状态。", "Archive or restore was not confirmed. The list was reloaded; check the current state.")
+				} else {
+					f.requestArchiveNotice = i18n.Pick("未收到归档操作的确认。请刷新列表并核对状态后再试。", "Archive or restore was not confirmed. Refresh the list and check the state before retrying.")
+				}
+				return
 			}
 			if err != nil {
 				if mutated {
@@ -815,6 +841,7 @@ func (c *Controller) bindRequirements(win any, m *projects.Model, o *projects.Ob
 		return
 	}
 	o.OnLoadCatalog = func(kind string, delta int) { c.loadRequirementCatalog(win, o, kind, delta) }
+	o.OnSearchRequests = func(query string) { c.searchRequirementCatalog(win, o, query) }
 	m.OnAskAnswer = func(requestID, workstreamID, question, answer string) {
 		c.submitAskAnswer(win, o, requestID, workstreamID, question, answer)
 	}
@@ -932,6 +959,9 @@ func (c *Controller) loadRequirementCatalog(win any, o *projects.ObserverState, 
 	}
 	if delta == 0 {
 		cursors = []string{""}
+	}
+	if f.requestProjectID != o.ProjectID {
+		f.requestArchiveNotice = ""
 	}
 	f.requestProjectID = o.ProjectID
 	ctx, cancel := context.WithTimeout(lc, 30*time.Second)

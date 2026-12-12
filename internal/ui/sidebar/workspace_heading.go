@@ -37,6 +37,10 @@ func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color
 				}).Height(30)
 				if input.Changed() {
 					*m.SearchQuery = session.SanitizeSessionSearchInput(*m.SearchQuery)
+					state.ResultQuery = ""
+				}
+				if !input.Composing() && input.Shortcut(0, ui.KeyDown) {
+					state.ResultQuery = session.NormalizeSessionSearchQuery(*m.SearchQuery)
 				}
 				if focus {
 					input.Focus()
@@ -52,9 +56,8 @@ func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color
 					Label:   i18n.T(i18n.KeyWSSearchClear),
 					Key:     "workspace-search-clear",
 				}).Height(28).BorderWidth(0).TextColor(muted)
-				if input.Shortcut(0, ui.KeyEscape) || clearBtn.Clicked() {
-					*m.SearchQuery = ""
-					*expanded, *pendingFocus = false, false
+				if !input.Composing() && input.Shortcut(0, ui.KeyEscape) || clearBtn.Clicked() {
+					closeSessionSearch(m.SearchQuery, state)
 				}
 			})
 			// The source outside-click boundary excludes the adjacent selection
@@ -85,6 +88,10 @@ func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color
 					searchInk = fg
 				}
 				search.Children(func() { ui.Icon(c, sidebarRailIcons["search"]).Size(design.IconXS, design.IconXS).TextColor(searchInk) })
+				if state.FocusButton {
+					search.Focus()
+					state.FocusButton = false
+				}
 				if search.Clicked() {
 					*expanded = true
 					*pendingFocus = true
