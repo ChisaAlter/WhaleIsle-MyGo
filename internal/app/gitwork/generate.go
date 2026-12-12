@@ -37,7 +37,7 @@ func (c *Controller) TakeGeneratedCommitMessage() (string, bool) {
 // GenerateCommitMessage generates a commit message for uncommitted changes in
 // root and queues it for the next painted frame without clobbering manual edits.
 func (c *Controller) GenerateCommitMessage(win any, root string) {
-	if c == nil || strings.TrimSpace(root) == "" {
+	if !c.allowsLocal(strings.TrimSpace(root)) {
 		return
 	}
 	if c.quitting() {
@@ -57,10 +57,20 @@ func (c *Controller) GenerateCommitMessage(win any, root string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(parentCtx, CommitGenerationTimeout)
 		defer cancel()
+		if !c.allowsLocal(root) {
+			c.mu.Lock()
+			c.commitGenerating = false
+			c.mu.Unlock()
+			c.updateWindow(win, nil)
+			return
+		}
 		generated, err := desktopgit.GenerateWorktreeCommitMessage(ctx, root)
+		current := c.allowsLocal(root)
 		c.mu.Lock()
 		c.commitGenerating = false
-		if err != nil {
+		if !current {
+			c.commitGenPending = nil
+		} else if err != nil {
 			c.commitGenErr = errcopy.Sentence(err)
 		} else if text := strings.TrimSpace(generated.Text()); text != "" {
 			c.commitGenPending = &text

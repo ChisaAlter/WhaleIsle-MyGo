@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -36,6 +37,37 @@ type DialogOptions struct {
 	// Side places a Sheet (SideRight by default) or Drawer (SideBottom).
 	Side Side
 	Key  any
+}
+
+// DialogTitle is the scalable heading shared by Coss dialogs and native
+// editors with their own dialog frame. Keep it distinct from a page title.
+func DialogTitle(c *ui.Context, title string) ui.Element {
+	size := theme.InterfaceSize(design.TextXL.Size)
+	return para(c, title, design.TextStyle{Size: size, LineHeight: size}, design.WeightBold, tok(c).PopoverForeground).
+		FillWidth().MinWidth(0).Role(ui.RoleHeading)
+}
+
+// DialogFooter lays out quiet actions before the primary/destructive answer.
+// It wraps under narrow viewports. Glass frame owners may force the
+// translucent footer when the token alone cannot represent the backdrop.
+func DialogFooter(c *ui.Context, variant FooterVariant, glassFrame bool, bottomRadius float32, actions func()) {
+	t := tok(c)
+	foot := ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().AlignItems(ui.Center).
+		Justify(ui.End).Gap(design.Sp(2))
+	if variant == FooterBare {
+		foot.Padding(design.Sp(4), design.Sp(6), design.Sp(6), design.Sp(6))
+	} else {
+		bg, border := t.Muted.Alpha(0.72), design.BorderWidth
+		if t.Glass || glassFrame {
+			bg, border = black.Alpha(0.03), design.BorderWidth/2
+			if t.IsDark() {
+				bg = black.Alpha(0.14)
+			}
+		}
+		foot.Padding(design.Sp(4), design.Sp(6)).Background(bg).
+			BorderWidth(border, 0, 0, 0).BorderColor(t.Border).Radius(0, 0, bottomRadius, bottomRadius)
+	}
+	foot.Children(actions)
 }
 
 // modalKind picks the frame of a modal panel.
@@ -257,14 +289,19 @@ func modalPanel(c *ui.Context, t *design.Tokens, panel ui.Element, o DialogOptio
 			})
 		}
 		hasHeader := o.Title != "" || o.Description != ""
+		hasClose := !o.NoClose && kind != kindAlert
 		if hasHeader {
-			hdr := ui.Column(c).FillWidth().Gap(design.Sp(2)).Padding(design.Sp(6))
-			if body != nil {
-				hdr.Padding(design.Sp(6), design.Sp(6), design.Sp(3), design.Sp(6))
+			right, bottom := design.Sp(6), design.Sp(6)
+			if hasClose {
+				right = design.Sp(12)
 			}
+			if body != nil {
+				bottom = design.Sp(3)
+			}
+			hdr := ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(6), right, bottom, design.Sp(6))
 			hdr.Children(func() {
 				if o.Title != "" {
-					para(c, o.Title, design.TextStyle{Size: design.TextXL.Size, LineHeight: design.TextXL.Size}, design.WeightBold, t.PopoverForeground).Role(ui.RoleHeading)
+					DialogTitle(c, o.Title)
 				}
 				if o.Description != "" {
 					para(c, o.Description, design.TextSM, design.WeightNormal, t.MutedForeground)
@@ -283,26 +320,12 @@ func modalPanel(c *ui.Context, t *design.Tokens, panel ui.Element, o DialogOptio
 			b.Padding(top, design.Sp(6), bottom, design.Sp(6)).Children(body)
 		}
 		if o.Footer != nil {
-			f := ui.Row(c).FillWidth().Justify(ui.End).Gap(design.Sp(2)).PaddingX(design.Sp(6))
-			if o.FooterVariant == FooterDefault {
-				footBg := t.Muted.Alpha(0.72)
-				if t.Glass {
-					if t.IsDark() {
-						footBg = black.Alpha(0.14)
-					} else {
-						footBg = black.Alpha(0.03)
-					}
-				}
-				f.PaddingY(design.Sp(4)).Background(footBg).BorderWidth(bw, 0, 0, 0).BorderColor(t.Border).
-					Radius(0, 0, footRadius, footRadius)
-			} else {
-				f.Padding(design.Sp(4), design.Sp(6), design.Sp(6), design.Sp(6))
-			}
-			f.Children(o.Footer)
+			DialogFooter(c, o.FooterVariant, false, footRadius, o.Footer)
 		}
-		if !o.NoClose && kind != kindAlert {
+		if hasClose {
+			closeLabel := i18n.Pick("关闭", "Close")
 			ui.Box(c).Absolute().Right(design.Sp(2)).Top(design.Sp(2)).Children(func() {
-				if Button(c, "", ButtonOptions{Variant: ButtonGhost, Size: ButtonIcon, Icon: IconX, Label: "Close", Disabled: o.DismissDisabled}).Clicked() {
+				if Button(c, "", ButtonOptions{Variant: ButtonGhost, Size: ButtonIcon, Icon: IconX, Label: closeLabel, Disabled: o.DismissDisabled}).Tooltip(closeLabel).Clicked() {
 					c.CloseTopDialog()
 				}
 			})

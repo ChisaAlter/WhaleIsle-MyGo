@@ -25,9 +25,9 @@ func formatManagerFrequency(raw json.RawMessage, now time.Time, locale, systemZo
 
 func formatScheduleFrequency(raw json.RawMessage, now time.Time, locale, systemZone string) string {
 	var rule struct {
-		Kind, Time, TimeZone, Expression string
-		EverySeconds                     int64
-		Weekdays                         []int
+		Kind, Time, TimeZone, Expression, RRule string
+		EverySeconds                            int64
+		Weekdays                                []int
 	}
 	if json.Unmarshal(raw, &rule) != nil {
 		return ""
@@ -62,6 +62,25 @@ func formatScheduleFrequency(raw json.RawMessage, now time.Time, locale, systemZ
 		}
 		text := fmt.Sprintf(catalogCopy(locale, "每周%s %s", "Weekly on %s at %s"), strings.Join(days, catalogListJoin(locale)), catalogClock(rule.Time))
 		return managerFrequencyZone(text, rule.TimeZone, now, locale, systemZone)
+	case rawRRuleKind:
+		if monthly, ok := parseGuidedMonthly(rule.RRule); ok {
+			period := catalogCopy(locale, "每月", "Every month")
+			if monthly.interval != "1" {
+				period = fmt.Sprintf(catalogCopy(locale, "每 %s 个月", "Every %s months"), monthly.interval)
+			}
+			description := fmt.Sprintf(catalogCopy(locale, "%s %s 日 · %s", "%s on day %s at %s"), period, monthly.day, catalogClock(monthly.clock))
+			return managerFrequencyZone(description, monthly.zone, now, locale, systemZone)
+		}
+		if anchored, ok := parseAnchoredRRule(rule.RRule); ok {
+			unit := map[string][3]string{"MINUTELY": {"分钟", "minute", "minutes"}, "HOURLY": {"小时", "hour", "hours"}, "DAILY": {"天", "day", "days"}, "WEEKLY": {"周", "week", "weeks"}}[anchored.unit]
+			en := unit[2]
+			if anchored.interval == "1" {
+				en = unit[1]
+			}
+			text := fmt.Sprintf(catalogCopy(locale, "每 %s %s", "Every %s %s"), anchored.interval, catalogCopy(locale, unit[0], en))
+			return managerFrequencyZone(text, anchored.zone, now, locale, systemZone)
+		}
+		return catalogCopy(locale, "自定义 RRULE", "Custom RRULE")
 	case "cron":
 		text := "Cron " + rule.Expression
 		if parsed, err := parseTaskCron(rule.Expression); err == nil {

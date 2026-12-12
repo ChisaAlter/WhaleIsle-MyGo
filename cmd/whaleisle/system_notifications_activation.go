@@ -173,7 +173,11 @@ func setupSystemNotifications() error {
 		// A notification from an earlier process has no per-object listener.
 		// Its only safe default is to reveal the existing desktop; current
 		// notification listeners still own their specific, validated routes.
-		mygo.App.OnNotificationClick(func(id string) { state.showMainWindow() })
+		mygo.App.OnNotificationClick(func(id string) {
+			if genericNotificationMayReveal(id) {
+				state.showMainWindow()
+			}
+		})
 		return nil
 	})
 	if err == nil {
@@ -182,4 +186,10 @@ func setupSystemNotifications() error {
 		systemToastState.Unlock()
 	}
 	return err
+}
+
+// Approval notices are exact in-memory routes. A stale banner from another
+// process must not expose whichever conversation is currently selected.
+func genericNotificationMayReveal(id string) bool {
+	return !strings.HasPrefix(id, approvalNoticePrefix)
 }

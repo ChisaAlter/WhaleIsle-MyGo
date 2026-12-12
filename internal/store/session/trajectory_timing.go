@@ -152,11 +152,17 @@ func (s *Store) captureTrajectoryBoundaryWithSeqLocked(raw json.RawMessage, seqH
 	if s.trajectoryBoundaries == nil {
 		s.trajectoryBoundaries = make(map[float64]json.RawMessage)
 	}
-	if bytes.Equal(s.trajectoryBoundaries[seq], raw) {
+	prev, existed := s.trajectoryBoundaries[seq]
+	if existed && bytes.Equal(prev, raw) {
 		return false
 	}
-	s.trajectoryBoundaries[seq] = append(json.RawMessage(nil), raw...)
-	s.markBoundaryDirtyLocked()
+	rawCopy := append(json.RawMessage(nil), raw...)
+	s.trajectoryBoundaries[seq] = rawCopy
+	if !existed {
+		s.markBoundaryAppendLocked(seq, rawCopy)
+	} else {
+		s.markBoundaryDirtyLocked()
+	}
 	return true
 }
 
@@ -278,12 +284,169 @@ func cloneTrajectoryTiming(t *TrajectoryTiming) *TrajectoryTiming {
 	return &copy
 }
 
+func trajectoryTimingEqual(a, b TrajectoryTiming) bool {
+	return a.OperationID == b.OperationID &&
+		a.Closed == b.Closed &&
+		a.Invalid == b.Invalid &&
+		equalFloat64Ptr(a.StartedAt, b.StartedAt) &&
+		equalFloat64Ptr(a.CompletedAt, b.CompletedAt) &&
+		equalFloat64Ptr(a.FirstTokenAt, b.FirstTokenAt)
+}
+
+func (s *Store) foldTrajectoryTimingEventLocked(seq float64, raw json.RawMessage) (changedOpID string, opChanged bool, compactionTouched bool) {
+	if seq > s.trajTimingHighSeq {
+		s.trajTimingHighSeq = seq
+	}
+	var e trajectoryTimeEvent
+	var p trajectoryParsedEvent
+	var cachedFirstToken *float64
+	if entry, ok := s.trajTimingCache[seq]; ok && bytes.Equal([]byte(entry.raw), raw) {
+		p = entry.parsed
+		e = p.event
+		cachedFirstToken = entry.firstToken
+		if !p.ok {
+			s.trajTimingParsed[seq] = p
+			return "", false, false
+		}
+	} else if typ, ok := peekEventType(raw); ok && isToolTimingEventType(typ) {
+		part, toolOK := readToolLifecycleMemo(seq, raw)
+		if !part.jsonValid || !part.streamValid {
+			p = trajectoryParsedEvent{raw: append(json.RawMessage(nil), raw...)}
+			s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p}
+			s.trajTimingParsed[seq] = p
+			return "", false, false
+		}
+		e = trajectoryTimeEvent{
+			Type: part.eventType,
+			Seq:  part.seq,
+			Time: part.time,
+		}
+		e.Data.Turn = part.turn
+		e.Data.Step = part.step
+		id := ""
+		if toolOK {
+			id = "tool:" + part.id
+		}
+		p = trajectoryParsedEvent{event: e, id: id, raw: append(json.RawMessage(nil), raw...), ok: true}
+		s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p}
+	} else {
+		if json.Unmarshal(raw, &e) != nil || !validRawJSONArrayOrNull(e.Data.Stream) {
+			p = trajectoryParsedEvent{raw: append(json.RawMessage(nil), raw...)}
+			s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p}
+			s.trajTimingParsed[seq] = p
+			return "", false, false
+		}
+		id := ""
+		if e.Type != "session/end-seed" {
+			id = trajectoryEventID(e, raw)
+		}
+		p = trajectoryParsedEvent{event: e, id: id, raw: append(json.RawMessage(nil), raw...), ok: true}
+		if e.Type == "assistant/attempt" || e.Type == "assistant/message" {
+			cachedFirstToken = trajectoryStreamFirstToken(e.Data.Stream)
+		}
+		s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p, firstToken: cachedFirstToken}
+	}
+	// The chat asks for this event's coordinates when it draws the row:
+	// file them while the projection holds the parse.
+	if e.Data.Turn != nil {
+		step := float64(0)
+		if e.Data.Step != nil {
+			step = promptCoordinate(e.Data.Step)
+		}
+		RememberCoordinates(seq, raw, *e.Data.Turn, step, true)
+	} else {
+		RememberCoordinates(seq, raw, 0, 0, false)
+	}
+	if e.Type == "session/end-seed" {
+		s.trajTimingParsed[seq] = p
+		latest, latestSeq := "", float64(-1)
+		for candidate, timing := range s.trajTimingOps {
+			if strings.HasPrefix(candidate, "compaction:") && !timing.Closed && s.trajTimingStartSeqs[candidate] > latestSeq {
+				latest, latestSeq = candidate, s.trajTimingStartSeqs[candidate]
+			}
+		}
+		if latest != "" {
+			prev := *s.trajTimingOps[latest]
+			s.trajTimingOps[latest].CompletedAt, s.trajTimingOps[latest].Closed = trajectoryTimestamp(e.Time), true
+			return latest, !trajectoryTimingEqual(prev, *s.trajTimingOps[latest]), true
+		}
+		return "", false, false
+	}
+	id := p.id
+	s.trajTimingParsed[seq] = p
+	if id == "" {
+		return "", false, false
+	}
+	if strings.HasPrefix(id, "compaction:") {
+		s.trajTimingAnchors[id] = append(json.RawMessage(nil), raw...)
+		compactionTouched = true
+	}
+	t := s.trajTimingOps[id]
+	hadPrev := t != nil
+	var prev TrajectoryTiming
+	if hadPrev {
+		prev = *t
+	} else {
+		t = &TrajectoryTiming{OperationID: id}
+		s.trajTimingOps[id] = t
+	}
+	switch e.Type {
+	case "step/start", "tool/call", "tool/ptc-dispatch-start", "compaction/start":
+		if s.trajTimingStarts[id] {
+			t.Invalid = true
+		}
+		s.trajTimingStarts[id] = true
+		s.trajTimingStartSeqs[id] = seq
+		t.StartedAt = trajectoryTimestamp(e.Time)
+	case "assistant/message", "tool/result", "tool/ptc-dispatch", "compaction/end":
+		if s.trajTimingFinals[id] {
+			t.Invalid = true
+		}
+		s.trajTimingFinals[id] = true
+		t.CompletedAt = trajectoryTimestamp(e.Time)
+		t.Closed = true
+	case "step/end":
+		t.Closed = true
+	}
+	if (e.Type == "assistant/attempt" || e.Type == "assistant/message") && t.FirstTokenAt == nil {
+		t.FirstTokenAt = trajectoryTimestamp(cachedFirstToken)
+	}
+	if hadPrev && !trajectoryTimingEqual(prev, *t) {
+		return id, true, compactionTouched
+	}
+	return "", false, compactionTouched
+}
+
+func (s *Store) foldTrajectoryTimingIncrementalLocked(events []pendingSeqRaw) (changedOps []string, compactionTouched bool, ok bool) {
+	if !s.trajTimingValid || s.trajTimingParsed == nil || s.trajTimingOps == nil || s.trajTimingAnchors == nil ||
+		s.trajTimingStarts == nil || s.trajTimingStartSeqs == nil || s.trajTimingFinals == nil {
+		return nil, false, false
+	}
+	if s.trajTimingCache == nil {
+		s.trajTimingCache = make(map[float64]trajectoryTimingCacheEntry, len(events))
+	}
+	for _, ev := range events {
+		if ev.seq <= s.trajTimingHighSeq {
+			return nil, false, false
+		}
+		changedID, changed, comp := s.foldTrajectoryTimingEventLocked(ev.seq, ev.raw)
+		if changed && changedID != "" {
+			changedOps = append(changedOps, changedID)
+		}
+		if comp {
+			compactionTouched = true
+		}
+	}
+	s.trajTimingRev = s.trajectoryFingerprintLocked()
+	return changedOps, compactionTouched, true
+}
+
 func (s *Store) ensureTrajectoryTimingCacheLocked() (map[float64]trajectoryParsedEvent, map[string]*TrajectoryTiming, map[string]json.RawMessage) {
 	fingerprint := s.trajectoryFingerprintLocked()
 	parsed := s.trajTimingParsed
 	ops := s.trajTimingOps
 	anchors := s.trajTimingAnchors
-	if s.trajTimingRev != fingerprint || parsed == nil || ops == nil || anchors == nil {
+	if s.trajTimingRev != fingerprint || !s.trajTimingValid || parsed == nil || ops == nil || anchors == nil {
 		raws := make(map[float64]json.RawMessage, len(s.trajectoryBoundaries)+len(s.messages))
 		for seq, raw := range s.trajectoryBoundaries {
 			raws[seq] = raw
@@ -298,129 +461,24 @@ func (s *Store) ensureTrajectoryTimingCacheLocked() (map[float64]trajectoryParse
 			seqs = append(seqs, seq)
 		}
 		sort.Float64s(seqs)
-		ops = make(map[string]*TrajectoryTiming)
-		anchors = make(map[string]json.RawMessage)
-		starts := make(map[string]bool)
-		startSeqs := make(map[string]float64)
-		finals := make(map[string]bool)
-		parsed = make(map[float64]trajectoryParsedEvent, len(raws))
+		s.trajTimingOps = make(map[string]*TrajectoryTiming)
+		s.trajTimingAnchors = make(map[string]json.RawMessage)
+		s.trajTimingStarts = make(map[string]bool)
+		s.trajTimingStartSeqs = make(map[string]float64)
+		s.trajTimingFinals = make(map[string]bool)
+		s.trajTimingParsed = make(map[float64]trajectoryParsedEvent, len(raws))
+		s.trajTimingHighSeq = 0
 		if s.trajTimingCache == nil {
 			s.trajTimingCache = make(map[float64]trajectoryTimingCacheEntry, len(raws))
 		}
 		for _, seq := range seqs {
-			raw := raws[seq]
-			var e trajectoryTimeEvent
-			var p trajectoryParsedEvent
-			var cachedFirstToken *float64
-			if entry, ok := s.trajTimingCache[seq]; ok && bytes.Equal([]byte(entry.raw), raw) {
-				p = entry.parsed
-				e = p.event
-				cachedFirstToken = entry.firstToken
-				if !p.ok {
-					parsed[seq] = p
-					continue
-				}
-			} else if typ, ok := peekEventType(raw); ok && isToolTimingEventType(typ) {
-				part, toolOK := readToolLifecycleMemo(seq, raw)
-				if !part.jsonValid || !part.streamValid {
-					p = trajectoryParsedEvent{raw: append(json.RawMessage(nil), raw...)}
-					s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p}
-					parsed[seq] = p
-					continue
-				}
-				e = trajectoryTimeEvent{
-					Type: part.eventType,
-					Seq:  part.seq,
-					Time: part.time,
-				}
-				e.Data.Turn = part.turn
-				e.Data.Step = part.step
-				id := ""
-				if toolOK {
-					id = "tool:" + part.id
-				}
-				p = trajectoryParsedEvent{event: e, id: id, raw: append(json.RawMessage(nil), raw...), ok: true}
-				s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p}
-			} else {
-				if json.Unmarshal(raw, &e) != nil || !validRawJSONArrayOrNull(e.Data.Stream) {
-					p = trajectoryParsedEvent{raw: append(json.RawMessage(nil), raw...)}
-					s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p}
-					parsed[seq] = p
-					continue
-				}
-				id := ""
-				if e.Type != "session/end-seed" {
-					id = trajectoryEventID(e, raw)
-				}
-				p = trajectoryParsedEvent{event: e, id: id, raw: append(json.RawMessage(nil), raw...), ok: true}
-				if e.Type == "assistant/attempt" || e.Type == "assistant/message" {
-					cachedFirstToken = trajectoryStreamFirstToken(e.Data.Stream)
-				}
-				s.trajTimingCache[seq] = trajectoryTimingCacheEntry{raw: string(raw), parsed: p, firstToken: cachedFirstToken}
-			}
-			// The chat asks for this event's coordinates when it draws the row:
-			// file them while the projection holds the parse.
-			if e.Data.Turn != nil {
-				step := float64(0)
-				if e.Data.Step != nil {
-					step = promptCoordinate(e.Data.Step)
-				}
-				RememberCoordinates(seq, raw, *e.Data.Turn, step, true)
-			} else {
-				RememberCoordinates(seq, raw, 0, 0, false)
-			}
-			if e.Type == "session/end-seed" {
-				parsed[seq] = p
-				latest, latestSeq := "", float64(-1)
-				for candidate, timing := range ops {
-					if strings.HasPrefix(candidate, "compaction:") && !timing.Closed && startSeqs[candidate] > latestSeq {
-						latest, latestSeq = candidate, startSeqs[candidate]
-					}
-				}
-				if latest != "" {
-					ops[latest].CompletedAt, ops[latest].Closed = trajectoryTimestamp(e.Time), true
-				}
-				continue
-			}
-			id := p.id
-			parsed[seq] = p
-			if id == "" {
-				continue
-			}
-			if strings.HasPrefix(id, "compaction:") {
-				anchors[id] = append(json.RawMessage(nil), raw...)
-			}
-			t := ops[id]
-			if t == nil {
-				t = &TrajectoryTiming{OperationID: id}
-				ops[id] = t
-			}
-			switch e.Type {
-			case "step/start", "tool/call", "tool/ptc-dispatch-start", "compaction/start":
-				if starts[id] {
-					t.Invalid = true
-				}
-				starts[id] = true
-				startSeqs[id] = seq
-				t.StartedAt = trajectoryTimestamp(e.Time)
-			case "assistant/message", "tool/result", "tool/ptc-dispatch", "compaction/end":
-				if finals[id] {
-					t.Invalid = true
-				}
-				finals[id] = true
-				t.CompletedAt = trajectoryTimestamp(e.Time)
-				t.Closed = true
-			case "step/end":
-				t.Closed = true
-			}
-			if (e.Type == "assistant/attempt" || e.Type == "assistant/message") && t.FirstTokenAt == nil {
-				t.FirstTokenAt = trajectoryTimestamp(cachedFirstToken)
-			}
+			s.foldTrajectoryTimingEventLocked(seq, raws[seq])
 		}
 		s.trajTimingRev = fingerprint
-		s.trajTimingParsed = parsed
-		s.trajTimingOps = ops
-		s.trajTimingAnchors = anchors
+		s.trajTimingValid = true
+		parsed = s.trajTimingParsed
+		ops = s.trajTimingOps
+		anchors = s.trajTimingAnchors
 		if len(s.trajTimingCache) > maxSessionDecodeCacheEntries {
 			keep := make(map[float64]bool, len(raws))
 			for seq := range raws {
@@ -459,11 +517,36 @@ func (s *Store) liveAttemptTimingLocked(ops map[string]*TrajectoryTiming) (strin
 	return liveOpID, liveOp, live
 }
 
-func (s *Store) projectDurableTimingLocked(messages []Message) ([]Message, []Message, map[string][]int) {
-	parsed, ops, anchors := s.ensureTrajectoryTimingCacheLocked()
+func computeUnmappedCompactions(ops map[string]*TrajectoryTiming, anchors map[string]json.RawMessage, mapped map[string]bool) []Message {
+	var unmapped []Message
+	for id, timing := range ops {
+		if !strings.HasPrefix(id, "compaction:") || mapped[id] || timing == nil {
+			continue
+		}
+		raw := anchors[id]
+		var e trajectoryTimeEvent
+		_ = json.Unmarshal(raw, &e)
+		eventTime := float64(0)
+		if e.Time != nil {
+			eventTime = *e.Time
+		}
+		unmapped = append(unmapped, Message{
+			ID: id, Kind: MessageKindCompaction, Role: "system", Seq: e.Seq,
+			EventType: e.Type, Raw: raw, Body: id, EventTime: eventTime,
+			TrajectoryTime: cloneTrajectoryTiming(timing),
+		})
+	}
+	sort.Slice(unmapped, func(i, j int) bool {
+		if unmapped[i].Seq != unmapped[j].Seq {
+			return unmapped[i].Seq < unmapped[j].Seq
+		}
+		return unmapped[i].ID < unmapped[j].ID
+	})
+	return unmapped
+}
+
+func (s *Store) projectDurableTimingSliceLocked(messages []Message, baseIdx int, parsed map[float64]trajectoryParsedEvent, ops map[string]*TrajectoryTiming, stepIndices, opIndices map[string][]int, mapped map[string]bool) []Message {
 	out := append([]Message(nil), messages...)
-	mapped := make(map[string]bool)
-	stepIndices := make(map[string][]int)
 	for i := range out {
 		m := &out[i]
 		m.TrajectoryTime = nil
@@ -487,8 +570,11 @@ func (s *Store) projectDurableTimingLocked(messages []Message) ([]Message, []Mes
 			if timestamp := trajectoryTimestamp(p.event.Time); timestamp != nil {
 				m.EventTime = *timestamp
 			}
+			if p.id != "" && opIndices != nil {
+				opIndices[p.id] = append(opIndices[p.id], baseIdx+i)
+			}
 			if strings.HasPrefix(p.id, "assistant:") {
-				stepIndices[p.id] = append(stepIndices[p.id], i)
+				stepIndices[p.id] = append(stepIndices[p.id], baseIdx+i)
 			}
 			m.TrajectoryTime = cloneTrajectoryTiming(ops[p.id])
 			if m.TrajectoryTime != nil {
@@ -496,25 +582,17 @@ func (s *Store) projectDurableTimingLocked(messages []Message) ([]Message, []Mes
 			}
 		}
 	}
-	var unmapped []Message
-	for id, timing := range ops {
-		if !strings.HasPrefix(id, "compaction:") || mapped[id] || timing == nil {
-			continue
-		}
-		raw := anchors[id]
-		var e trajectoryTimeEvent
-		_ = json.Unmarshal(raw, &e)
-		eventTime := float64(0)
-		if e.Time != nil {
-			eventTime = *e.Time
-		}
-		unmapped = append(unmapped, Message{
-			ID: id, Kind: MessageKindCompaction, Role: "system", Seq: e.Seq,
-			EventType: e.Type, Raw: raw, Body: id, EventTime: eventTime,
-			TrajectoryTime: cloneTrajectoryTiming(timing),
-		})
-	}
-	return out, unmapped, stepIndices
+	return out
+}
+
+func (s *Store) projectDurableTimingLocked(messages []Message) ([]Message, []Message, map[string][]int, map[string][]int, map[string]bool) {
+	parsed, ops, anchors := s.ensureTrajectoryTimingCacheLocked()
+	mapped := make(map[string]bool)
+	stepIndices := make(map[string][]int)
+	opIndices := make(map[string][]int)
+	out := s.projectDurableTimingSliceLocked(messages, 0, parsed, ops, stepIndices, opIndices, mapped)
+	unmapped := computeUnmappedCompactions(ops, anchors, mapped)
+	return out, unmapped, stepIndices, opIndices, mapped
 }
 
 func (s *Store) projectTrajectoryTimingLocked(messages []Message) []Message {

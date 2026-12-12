@@ -36,19 +36,25 @@ type AccessInput struct {
 
 // Snapshot is an immutable view of Controller state for tests and diagnostics.
 type Snapshot struct {
-	Root         string
-	LastAction   string
-	Detail       string
-	EditName     string
-	EditDesc     string
-	EditWhen     string
-	EditContent  string
-	EditGroups   []string
-	EditModel    bool
-	EditUser     bool
-	EditWritable bool
-	EditorSaving bool
-	HubHits      []settings.SkillHubHit
+	Root           string
+	LastAction     string
+	Detail         string
+	InspectVersion uint64
+	InspectLoading bool
+	InspectLoaded  bool
+	InspectErr     string
+	EditName       string
+	EditSource     string
+	EditPath       string
+	EditDesc       string
+	EditWhen       string
+	EditContent    string
+	EditGroups     []string
+	EditModel      bool
+	EditUser       bool
+	EditWritable   bool
+	EditorSaving   bool
+	HubHits        []settings.SkillHubHit
 }
 
 // Controller owns all Settings Skills workflow state and async operations.
@@ -69,6 +75,9 @@ type Controller struct {
 	lastAction     string
 	detail         string
 	inspectVersion uint64
+	inspectLoading bool
+	inspectLoaded  bool
+	inspectErr     string
 	editGroups     []string
 	editWhen       string
 	editTarget     session.SkillEditTarget
@@ -76,6 +85,8 @@ type Controller struct {
 	query          string
 	sourceFilter   string
 	editName       string
+	editSource     string
+	editPath       string
 	editDesc       string
 	editContent    string
 	editModel      bool
@@ -137,19 +148,25 @@ func (c *Controller) Snapshot() Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return Snapshot{
-		Root:         c.root,
-		LastAction:   c.lastAction,
-		Detail:       c.detail,
-		EditName:     c.editName,
-		EditDesc:     c.editDesc,
-		EditWhen:     c.editWhen,
-		EditContent:  c.editContent,
-		EditGroups:   append([]string(nil), c.editGroups...),
-		EditModel:    c.editModel,
-		EditUser:     c.editUser,
-		EditWritable: c.editWritable,
-		EditorSaving: c.editorSaving,
-		HubHits:      append([]settings.SkillHubHit(nil), c.hubHits...),
+		Root:           c.root,
+		LastAction:     c.lastAction,
+		Detail:         c.detail,
+		InspectVersion: c.inspectVersion,
+		InspectLoading: c.inspectLoading,
+		InspectLoaded:  c.inspectLoaded,
+		InspectErr:     c.inspectErr,
+		EditName:       c.editName,
+		EditSource:     c.editSource,
+		EditPath:       c.editPath,
+		EditDesc:       c.editDesc,
+		EditWhen:       c.editWhen,
+		EditContent:    c.editContent,
+		EditGroups:     append([]string(nil), c.editGroups...),
+		EditModel:      c.editModel,
+		EditUser:       c.editUser,
+		EditWritable:   c.editWritable,
+		EditorSaving:   c.editorSaving,
+		HubHits:        append([]settings.SkillHubHit(nil), c.hubHits...),
 	}
 }
 
@@ -224,7 +241,13 @@ func (c *Controller) Access(in AccessInput) *settings.SkillsAccess {
 	editorSaving := c.editorSaving
 	lastAction := c.lastAction
 	detail := c.detail
+	inspectVersion := c.inspectVersion
+	inspectLoading := c.inspectLoading
+	inspectLoaded := c.inspectLoaded
+	inspectErr := c.inspectErr
 	editName := c.editName
+	editSource := c.editSource
+	editPath := c.editPath
 	editWritable := c.editWritable
 	editTarget := c.editTarget
 	targetRoot := c.root
@@ -276,7 +299,13 @@ func (c *Controller) Access(in AccessInput) *settings.SkillsAccess {
 		},
 		CreateName:         in.CreateName,
 		DetailPreview:      detail,
+		InspectVersion:     inspectVersion,
+		InspectLoading:     inspectLoading,
+		InspectLoaded:      inspectLoaded,
+		InspectErr:         inspectErr,
 		EditName:           editName,
+		EditSource:         editSource,
+		EditPath:           editPath,
 		EditDesc:           &c.editDesc,
 		EditContent:        &c.editContent,
 		EditWritable:       editWritable,

@@ -921,7 +921,6 @@ func StaleExemptions(pkgs []string, patterns map[string]bool, exemptions map[str
 var MjsUncoveredExemptions = map[string]string{
 	"internal/harness/native-mcp-import.test.mjs":   "imports modules from the expanded runtime-rc4 vendor tree, which a CI checkout does not carry",
 	"internal/harness/native-skill-import.test.mjs": "imports modules from the expanded runtime-rc4 vendor tree, which a CI checkout does not carry",
-	"scripts/session-runtime.test.mjs":              "its clone/stage/verify cases are gated on WHALEISLE_SESSION_RUNTIME_STAGED_FIXTURE naming a verified staged runtime that only the manual runtime-acceptance harness provisions",
 	"scripts/windows-background-runtime.test.mjs":   "reads the expanded runtime/vendor/dsh-remote tree, which a CI checkout does not carry",
 }
 

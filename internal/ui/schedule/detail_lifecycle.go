@@ -27,6 +27,7 @@ func (p *Panel) Deactivate() {
 	}
 	p.closeDetail()
 	p.initialized = false
+	p.manualTask = nil
 }
 
 func (p *Panel) closeDetail() {
@@ -48,6 +49,9 @@ func (p *Panel) closeDetail() {
 	p.selected, p.detailTab = "", "rule"
 	p.drafts, p.deleting, p.deliveryExpanded = nil, nil, nil
 	p.focusDetail, p.focusDelete = false, false
+	p.cleanupReview, p.focusCleanupCancel = nil, false
+	p.runReview, p.focusRunCancel = nil, false
+	p.operationMessage = ""
 }
 
 func (p *Panel) focusCatalog(c *ui.Context, snap schedstore.ViewState) {
