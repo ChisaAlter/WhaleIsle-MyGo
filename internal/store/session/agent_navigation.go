@@ -45,6 +45,7 @@ type AgentNavigationView struct {
 	Running                                        bool
 	RetainedReadOnly                               bool
 	RetainedPromptAllowed                          bool
+	RestoredPromptAllowed                          bool
 	ImageLimits                                    *ComposerImageLimits
 	imageLimitsSeq                                 float64
 	queueInboxSeq                                  float64
@@ -278,6 +279,9 @@ func (s *Store) startAgentNavigationReadLocked(earlier bool) {
 	if n.cancel != nil {
 		n.cancel()
 	}
+	if l := s.agentRetainedRead; l != nil && l.restoredReadOnly {
+		l.cancelPromptCheck()
+	}
 	n.view = freezeAgentNavigationView(n.view)
 	n.notifyPending = false
 	if !earlier && n.view.Address.validChild() {
@@ -447,6 +451,14 @@ type childPromptGesture struct {
 	preferred   string
 }
 
+func (s *Store) addressedAgentActionAllowedLocked(token uint64, address AgentSessionAddress, prompt, explicit bool) bool {
+	if l := s.agentRetainedRead; l != nil && l.restoredReadOnly {
+		return prompt && explicit && s.restoredAgentPromptAllowedLocked(token, address)
+	}
+	return s.agentPromptActionAdmissionLocked(token, address, explicit) &&
+		(!prompt || s.agentParentCanPromptLocked(address))
+}
+
 func (s *Store) agentNavigationAction(token uint64, addresses []AgentSessionAddress, text string, prompt, retainedPrompt bool, gesture ...childPromptGesture) {
 	s.mu.Lock()
 	n := &s.agentNavigation
@@ -455,13 +467,17 @@ func (s *Store) agentNavigationAction(token uint64, addresses []AgentSessionAddr
 		return
 	}
 	for _, address := range addresses {
-		if !s.agentPromptActionAdmissionLocked(token, address, retainedPrompt) || (prompt && !s.agentParentCanPromptLocked(address)) {
+		if !s.addressedAgentActionAllowedLocked(token, address, prompt, retainedPrompt) {
 			s.mu.Unlock()
 			return
 		}
 	}
 	paths := append([]string(nil), n.view.PromptImages...)
 	imageLimits := cloneChildImageLimits(n.view.ImageLimits)
+	var restored *agentRetainedRead
+	if l := s.agentRetainedRead; l != nil && l.restoredReadOnly {
+		restored, paths, imageLimits = l, nil, nil // restored proof grants only a text follow-up
+	}
 	if prompt && (len(addresses) != 1 || addresses[0] != n.view.Address && len(paths) > 0 || text == "" && len(paths) == 0) {
 		s.mu.Unlock()
 		return
@@ -488,6 +504,11 @@ func (s *Store) agentNavigationAction(token uint64, addresses []AgentSessionAddr
 	if retainedPrompt {
 		actionContext = s.agentReadContextLocked()
 	}
+	var restoredProof *restoredAgentPromptCheck
+	if restored != nil {
+		restoredProof = restored.promptCheck
+		actionContext = restoredProof.ctx
+	}
 	ctx, cancel := context.WithTimeout(actionContext, 15*time.Second)
 	n.actionCancel = cancel
 	n.view.ActionBusy = true
@@ -497,18 +518,29 @@ func (s *Store) agentNavigationAction(token uint64, addresses []AgentSessionAddr
 	go func() {
 		defer cancel()
 		validLocked := func() bool {
-			if ctx.Err() != nil || s.agentNavigation.client != client || s.agentNavigation.generation != generation || s.agentNavigation.actionEpoch != epoch {
+			if ctx.Err() != nil || s.agentNavigation.client != client || s.agentNavigation.generation != generation || s.agentNavigation.actionEpoch != epoch ||
+				(restoredProof != nil && restored.promptCheck != restoredProof) {
 				return false
 			}
 			for _, address := range addresses {
-				if !s.agentPromptActionAdmissionLocked(token, address, retainedPrompt) || (prompt && !s.agentParentCanPromptLocked(address)) {
+				if !s.addressedAgentActionAllowedLocked(token, address, prompt, retainedPrompt) {
 					return false
 				}
 			}
 			return true
 		}
 		var err error
+		if restored != nil {
+			err = recheckRestoredAgentPromptGrant(ctx, restored)
+			if err != nil {
+				s.publishRestoredAgentPromptCheck(restored, restoredProof, false)
+				err = storelocale.Authored("Child follow-up permission could not be verified; nothing was sent")
+			}
+		}
 		for _, address := range addresses {
+			if err != nil {
+				break
+			}
 			s.mu.Lock()
 			valid := validLocked()
 			s.mu.Unlock()

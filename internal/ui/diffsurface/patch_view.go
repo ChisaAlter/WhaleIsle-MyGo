@@ -400,6 +400,8 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 	// virtualization has never built. layoutSeq changes on source replacement
 	// and fold/view changes; row keys keep the remaining endpoints attached.
 	textRows := func(i int) []string { return patchSelectableParagraphs(items[i]) }
+	view.draftReference.bind(m)
+	paintDraftReferenceStatus(c, &view.draftReference)
 	if view.Wrap {
 		ui.List(c, view.ensureList(), len(items)).
 			ItemKey(func(i int) any { return items[i].key }).
@@ -557,8 +559,11 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
 		}
-		ui.Column(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Unselectable().Label("Diff hunk header").Children(func() {
-			paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
+		ui.Row(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(1)).AlignItems(ui.Center).Unselectable().Label("Diff hunk header").Children(func() {
+			hunkReviewButton(c, m, item)
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+				paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
+			})
 		})
 
 	case patchItemMetaLine:
@@ -566,14 +571,14 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if !view.Wrap {
 			minWidth = item.fileMinW
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap)
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, nil)
 
 	case patchItemUnifiedLine:
 		minWidth := float32(0)
 		if !view.Wrap {
 			minWidth = max(listRowMinW, item.fileMinW)
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap)
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, patchReferenceControl(c, m, view, item, unifiedDraftLine(item.line)))
 
 	case patchItemSplitRow:
 		minWidth := float32(0)
@@ -582,8 +587,8 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		}
 		r := item.splitRow
 		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch).Children(func() {
-			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st)
-			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st)
+			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.Old, r.OldNumber, true)))
+			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)))
 		})
 	}
 }

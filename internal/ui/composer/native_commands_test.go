@@ -19,6 +19,7 @@ import (
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -591,5 +592,150 @@ func TestNativePopupKeyboardDismissReturnsComposerFocus(t *testing.T) {
 				t.Fatal("keyboard dismissal did not restore composer focus")
 			}
 		})
+	}
+}
+
+func nativePopupFixtureAt(t *testing.T, text string, rows []NativeCommandOption, width, height int, topSpacer float32) (*DraftState, *Model, *ui.Tester, chan struct{}) {
+	t.Helper()
+	d, m, _ := suggestionFixture(text)
+	m.Snapshot = nativeCommandSnapshot(t)
+	m.WorkspaceRoot = "fixture"
+	changed := make(chan struct{}, 8)
+	m.OnNativeCommandChanged = func() { changed <- struct{}{} }
+	m.OnLoadNativeCommandOptions = func(context.Context, NativeCommandOwner, string) ([]NativeCommandOption, error) {
+		return rows, nil
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			if topSpacer > 0 {
+				ui.Box(c).Height(topSpacer)
+			}
+			View(c, m)
+		})
+	}, width, height)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	t.Cleanup(d.RetireNativeCommands)
+	return d, &m, tt, changed
+}
+
+func TestNativePopupFlipsBelowCardInShortViewport(t *testing.T) {
+	rows := []NativeCommandOption{
+		{ID: "read-only", Label: "Read Only"},
+		{ID: session.PermissionAutoReview, Label: "Auto review", Active: true},
+		{ID: "workspace-write", Label: "Workspace Write"},
+		{ID: session.PermissionFullAccess, Label: "Full access", Confirmation: true},
+	}
+	d, m, tt, changed := nativePopupFixtureAt(t, "/permission", rows, 520, 360, 16)
+	openNativePopup(t, d, m, tt, changed)
+
+	card, ok := tt.Find("Composer card")
+	if !ok {
+		t.Fatal("composer card absent")
+	}
+	if card.Y >= 160 {
+		t.Fatalf("expected card near top (Y < 160), got %+v", card)
+	}
+	search, ok := tt.Find("Search command options")
+	if !ok {
+		t.Fatal("popup search absent")
+	}
+	if search.Y < card.Y+card.H {
+		t.Fatalf("expected popup to flip below card: card=%+v search=%+v", card, search)
+	}
+	if search.X < card.X || search.X+search.W > card.X+card.W+0.1 {
+		t.Fatalf("popup search escaped card width: card=%+v search=%+v", card, search)
+	}
+	optLabel := nativeOptionLabel(rows[1])
+	opt, ok := tt.Find(optLabel)
+	if !ok {
+		t.Fatalf("option %q absent", optLabel)
+	}
+	if opt.H <= 0 || opt.Y < search.Y+search.H || opt.Y+opt.H > 360 {
+		t.Fatalf("flipped option collapsed or escaped viewport: search=%+v opt=%+v", search, opt)
+	}
+
+	// Verify tight viewport caps below-card popup height while keeping a positive
+	// scrollable option list when card.Y <= 52.
+	modelRows := make([]NativeCommandOption, 20)
+	for i := range modelRows {
+		modelRows[i] = testModelRow(fmt.Sprintf("Model %02d", i), i == 0)
+	}
+	d2, m2, tt2, changed2 := nativePopupFixtureAt(t, "/model", modelRows, 520, 280, 12)
+	openNativePopup(t, d2, m2, tt2, changed2)
+
+	card2, ok := tt2.Find("Composer card")
+	if !ok || card2.Y > 52 {
+		t.Fatalf("expected card2.Y <= 52, got ok=%v card=%+v", ok, card2)
+	}
+	search2, ok := tt2.Find("Search command options")
+	if !ok || search2.Y < card2.Y+card2.H {
+		t.Fatalf("expected model popup below card: card=%+v search=%+v", card2, search2)
+	}
+	firstModel, ok := tt2.Find("Model 00")
+	if !ok || firstModel.H <= 0 || firstModel.Y < search2.Y+search2.H || firstModel.Y+firstModel.H > 280 {
+		t.Fatalf("model option collapsed or escaped tight viewport: search=%+v first=%+v", search2, firstModel)
+	}
+}
+
+func TestNativePopupTruncatesLongOptionAndKeepsBadgeAndCheckVisible(t *testing.T) {
+	longLabel := "Auto Review without Sandbox — Experimental Same-Model Tool Review Preset"
+	rows := []NativeCommandOption{
+		{ID: session.PermissionAutoReview, Label: "Auto review", Active: true},
+		{ID: "custom-long-preset", Label: longLabel, Active: true},
+	}
+	d, m, tt, changed := nativePopupFixtureAt(t, "/permission", rows, 200, 420, 16)
+	openNativePopup(t, d, m, tt, changed)
+
+	card, ok := tt.Find("Composer card")
+	if !ok {
+		t.Fatal("composer card absent")
+	}
+	badge, ok := tt.Find("EXP")
+	if !ok {
+		t.Fatal("EXP badge absent")
+	}
+	if badge.W <= 0 || badge.H <= 0 || badge.X < card.X || badge.X+badge.W > card.X+card.W+0.1 {
+		t.Fatalf("EXP badge overflowed popup bounds: card=%+v badge=%+v", card, badge)
+	}
+
+	autoRow, ok := tt.Find(nativeOptionLabel(rows[0]))
+	if !ok {
+		t.Fatal("auto review row absent")
+	}
+	longRow, ok := tt.Find(longLabel)
+	if !ok {
+		t.Fatal("long option row absent")
+	}
+	if longRow.X+longRow.W > card.X+card.W+0.1 {
+		t.Fatalf("long option row overflowed card width: card=%+v row=%+v", card, longRow)
+	}
+
+	findCheckInRow := func(row ui.Rect, minX float32) (ui.Rect, bool) {
+		for _, n := range tt.FlowSnapshot() {
+			r := n.Rect
+			if r.W >= design.IconSM-0.5 && r.W <= design.IconSM+0.5 &&
+				r.H >= design.IconSM-0.5 && r.H <= design.IconSM+0.5 &&
+				r.Y >= row.Y-1 && r.Y+r.H <= row.Y+row.H+1 &&
+				r.X >= minX {
+				return r, true
+			}
+		}
+		return ui.Rect{}, false
+	}
+
+	autoCheck, ok := findCheckInRow(autoRow, badge.X+badge.W-0.5)
+	if !ok {
+		t.Fatalf("IconCheck not found beside EXP badge in auto review row: row=%+v badge=%+v", autoRow, badge)
+	}
+	if autoCheck.X+autoCheck.W > card.X+card.W+0.1 {
+		t.Fatalf("auto review IconCheck clipped outside popup: card=%+v check=%+v", card, autoCheck)
+	}
+
+	longCheck, ok := findCheckInRow(longRow, longRow.X)
+	if !ok {
+		t.Fatalf("IconCheck not found in long option row: row=%+v", longRow)
+	}
+	if longCheck.X+longCheck.W > card.X+card.W+0.1 {
+		t.Fatalf("long option IconCheck clipped outside popup: card=%+v check=%+v", card, longCheck)
 	}
 }

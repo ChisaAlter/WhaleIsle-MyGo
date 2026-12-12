@@ -87,7 +87,7 @@ func TestScheduleCatalogViewHeadlessAndCursors(t *testing.T) {
 		tt := ui.NewTester(func(c *ui.Context) {
 			panel.catalogView(c, Model{
 				ThemeID:   "system",
-				OnNewTask: func() {},
+				OnNewTask: func(string) {},
 			}, snap, 1, 760)
 		}, 760, 480)
 

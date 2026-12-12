@@ -8,8 +8,8 @@ import (
 )
 
 // On x64, structs larger than 8 bytes are passed by reference.
-func putBounds(controller uintptr, r rect) {
-	comCall(controller, ctlPutBounds, uintptr(unsafe.Pointer(&r)))
+func putBounds(controller uintptr, r rect) uintptr {
+	return comCall(controller, ctlPutBounds, uintptr(unsafe.Pointer(&r)))
 }
 
 // Go's Windows x64 calls copy the first integer arguments to the XMM

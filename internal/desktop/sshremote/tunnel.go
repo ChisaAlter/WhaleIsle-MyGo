@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	defaultTunnelHandshakeTimeout  = 12 * time.Second
 	defaultTunnelKeepaliveInterval = 15 * time.Second
 	defaultTunnelKeepaliveTimeout  = 5 * time.Second
 )
@@ -61,11 +62,13 @@ type TunnelSession struct {
 	err               string
 	client            *ssh.Client
 	cancel            context.CancelFunc
+	forwardWG         *sync.WaitGroup
 	generation        uint64
 	knownHostsFile    string // empty → KnownHostsPath(paths.UserDataDir())
 	tofu              bool   // Trust-On-First-Use for unknown hosts (default true)
 	hostKeyMode       HostKeyMode
 	onChange          func()
+	handshakeTimeout  time.Duration
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
 }
@@ -291,6 +294,10 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	kh := t.knownHostsFile
 	tofu := t.tofu
 	mode := t.hostKeyMode
+	handshakeTimeout := t.handshakeTimeout
+	if handshakeTimeout <= 0 {
+		handshakeTimeout = defaultTunnelHandshakeTimeout
+	}
 	t.state = TunnelConnecting
 	t.err = ""
 	t.mu.Unlock()
@@ -344,10 +351,18 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	}
 	if cfg.UseAgent {
 		var err error
-		agentConn, err = dialSSHAgent(2 * time.Second)
+		agentDialTimeout := 2 * time.Second
+		if handshakeTimeout < agentDialTimeout {
+			agentDialTimeout = handshakeTimeout
+		}
+		agentConn, err = dialSSHAgent(ctx, agentDialTimeout)
 		if err != nil {
+			if ctx.Err() != nil {
+				return fail(ctx.Err())
+			}
 			return fail(fmt.Errorf("ssh agent: %w", err))
 		}
+		defer agentConn.Close()
 		auth = append(auth, ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers))
 	}
 	if len(auth) == 0 {
@@ -372,29 +387,45 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	}
 	hostKeyCB, err := NewHostKeyCallback(HostKeyOptions{Path: kh, TrustOnFirstUse: tofu, Mode: mode})
 	if err != nil {
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
 		return fail(err)
 	}
 	sshCfg := &ssh.ClientConfig{
 		User:            cfg.User,
 		Auth:            auth,
 		HostKeyCallback: hostKeyCB,
-		Timeout:         12 * time.Second,
+		Timeout:         handshakeTimeout,
 	}
-	dialer := net.Dialer{Timeout: 12 * time.Second}
+	dialer := net.Dialer{Timeout: handshakeTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		if agentConn != nil {
-			_ = agentConn.Close()
+		if ctx.Err() != nil {
+			err = ctx.Err()
 		}
 		return fail(err)
 	}
 	// ClientConfig.Timeout only covers ssh.Dial's TCP dial, not NewClientConn.
-	// Bound the handshake itself and close the socket on cancellation.
-	_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
-	stopHandshakeCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	// Bound the handshake itself (including any SSH agent I/O) and close both
+	// sockets on cancellation.
+	deadline := time.Now().Add(handshakeTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return fail(err)
+	}
+	if agentConn != nil {
+		if err := agentConn.SetDeadline(deadline); err != nil {
+			_ = conn.Close()
+			return fail(fmt.Errorf("ssh agent deadline: %w", err))
+		}
+	}
+	stopHandshakeCancel := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+	})
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, sshCfg)
 	stopHandshakeCancel()
 	if agentConn != nil {
@@ -410,7 +441,19 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	_ = conn.SetDeadline(time.Time{})
 	client := ssh.NewClient(c, chans, reqs)
 
+	var forwards []string
+	if fwd := strings.TrimSpace(cfg.LocalForward); fwd != "" {
+		forwards = append(forwards, fwd)
+	}
+	if fwd := strings.TrimSpace(cfg.ReverseForward); fwd != "" {
+		if !strings.HasPrefix(strings.ToLower(fwd), "reverse:") {
+			fwd = "reverse:" + fwd
+		}
+		forwards = append(forwards, fwd)
+	}
+
 	lifetime, cancel := context.WithCancel(context.Background())
+	var forwardWG *sync.WaitGroup
 	t.mu.Lock()
 	if t.generation != generation || ctx.Err() != nil {
 		t.mu.Unlock()
@@ -418,21 +461,23 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 		_ = client.Close()
 		return fail(context.Canceled)
 	}
+	if len(forwards) > 0 {
+		forwardWG = &sync.WaitGroup{}
+		forwardWG.Add(len(forwards))
+	}
 	t.client = client
 	t.cancel = cancel
+	t.forwardWG = forwardWG
 	t.state = TunnelConnected
 	t.err = ""
 	t.mu.Unlock()
 
-	go t.watch(lifetime, cancel, client)
-	if fwd := strings.TrimSpace(cfg.LocalForward); fwd != "" {
-		go t.forward(lifetime, client, fwd)
-	}
-	if fwd := strings.TrimSpace(cfg.ReverseForward); fwd != "" {
-		if !strings.HasPrefix(strings.ToLower(fwd), "reverse:") {
-			fwd = "reverse:" + fwd
-		}
-		go t.forward(lifetime, client, fwd)
+	go t.watch(lifetime, cancel, client, forwardWG)
+	for _, fwd := range forwards {
+		go func(spec string) {
+			defer forwardWG.Done()
+			t.forward(lifetime, client, spec)
+		}(fwd)
 	}
 	return nil
 }
@@ -443,8 +488,10 @@ func (t *TunnelSession) Disconnect() {
 	t.generation++
 	cancel := t.cancel
 	client := t.client
+	forwardWG := t.forwardWG
 	t.cancel = nil
 	t.client = nil
+	t.forwardWG = nil
 	t.state = TunnelIdle
 	t.err = ""
 	t.mu.Unlock()
@@ -453,6 +500,9 @@ func (t *TunnelSession) Disconnect() {
 	}
 	if client != nil {
 		_ = client.Close()
+	}
+	if forwardWG != nil {
+		forwardWG.Wait()
 	}
 }
 
@@ -470,7 +520,7 @@ func (t *TunnelSession) keepaliveTiming() (time.Duration, time.Duration) {
 	return interval, timeout
 }
 
-func (t *TunnelSession) watch(ctx context.Context, cancel context.CancelFunc, client *ssh.Client) {
+func (t *TunnelSession) watch(ctx context.Context, cancel context.CancelFunc, client *ssh.Client, forwardWG *sync.WaitGroup) {
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	interval, timeout := t.keepaliveTiming()
 	watchDone := make(chan struct{})
@@ -530,10 +580,14 @@ func (t *TunnelSession) watch(ctx context.Context, cancel context.CancelFunc, cl
 	}
 	canceled := ctx.Err() != nil
 	cancel() // Close forward listeners/channels on peer exit too.
+	if forwardWG != nil {
+		forwardWG.Wait()
+	}
 	t.mu.Lock()
 	if t.client == client {
 		t.client = nil
 		t.cancel = nil
+		t.forwardWG = nil
 		if t.state == TunnelConnected {
 			t.state = TunnelIdle
 			if err != nil && !canceled {
@@ -547,28 +601,43 @@ func (t *TunnelSession) watch(ctx context.Context, cancel context.CancelFunc, cl
 }
 
 func (t *TunnelSession) forward(ctx context.Context, client *ssh.Client, spec string) {
+	if ctx.Err() != nil {
+		return
+	}
 	parsed, err := ParseForwardSpec(spec)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		changed := false
 		t.mu.Lock()
-		if t.client == client {
+		if t.client == client && ctx.Err() == nil {
 			t.err = "forward spec: " + err.Error()
+			changed = true
 		}
 		t.mu.Unlock()
-		t.changed()
+		if changed {
+			t.changed()
+		}
 		return
 	}
 	stop, err := StartForward(ctx, client, parsed)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		changed := false
 		t.mu.Lock()
-		if t.client == client {
+		if t.client == client && ctx.Err() == nil {
 			t.err = "forward listen: " + err.Error()
+			changed = true
 		}
 		t.mu.Unlock()
-		t.changed()
+		if changed {
+			t.changed()
+		}
 		return
 	}
-	go func() {
-		<-ctx.Done()
-		stop()
-	}()
+	<-ctx.Done()
+	stop()
 }

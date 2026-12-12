@@ -862,15 +862,22 @@ func (rt *engine) keyDown(mods Modifiers, key Key, repeat bool) bool {
 	if (key == KeyContextMenu && mods == 0 || key == KeyF10 && mods == Shift) && !rt.claimed(k) && rt.menuKey() {
 		return false
 	}
-	if s := rt.states[rt.focused]; s != nil && s.editor != nil && s.flags&(flagEditable|flagSelectable) != 0 && s.editor.wants(k) {
-		if rt.textSelectionKey(s, k) {
+	if s := rt.states[rt.focused]; s != nil && s.editor != nil && s.flags&(flagEditable|flagSelectable) != 0 {
+		ed := s.editor
+		moveFocus := ed.codeIndent != 0 && ed.tabMovesFocus && key == KeyTab
+		// Escape, then Tab (or Shift+Tab) exits a code editor without a
+		// mouse. Escape itself still reaches the containing UI.
+		ed.tabMovesFocus = ed.codeIndent != 0 && key == KeyEscape && mods == 0 && !ed.compositionActive && ed.compose == ""
+		if !moveFocus && ed.wants(k) {
+			if rt.textSelectionKey(s, k) {
+				rt.requestFrame()
+				return false
+			}
+			ed.queue = append(ed.queue, editEvent{kind: editKey, mods: mods, key: key})
+			rt.blinkStart = time.Now()
 			rt.requestFrame()
 			return false
 		}
-		s.editor.queue = append(s.editor.queue, editEvent{kind: editKey, mods: mods, key: key})
-		rt.blinkStart = time.Now()
-		rt.requestFrame()
-		return false
 	}
 	if s := rt.states[rt.focused]; s != nil && s.flags&flagTypeSelect != 0 && !rt.claimed(k) {
 		// The first letters of a row of a list: they add up while typed

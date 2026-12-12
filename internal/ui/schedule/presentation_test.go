@@ -150,7 +150,7 @@ func (f *scheduleUIFixture) wait(t *testing.T, ready func() bool) {
 
 func (f *scheduleUIFixture) panel() (*Panel, Model) {
 	p := &Panel{initialized: true, connectionEpoch: f.store.Snapshot().Value.ConnectionEpoch, statusFilter: "all", recentZones: []string{"UTC"}}
-	return p, Model{Store: f.store, SessionID: "viewer", ThemeID: "deepseek.light", SessionLinks: map[string]string{"owner-first": "Original morning session"}, OnNewTask: func() {}, OnInvalidate: func() {
+	return p, Model{Store: f.store, SessionID: "viewer", ThemeID: "deepseek.light", SessionLinks: map[string]string{"owner-first": "Original morning session"}, OnNewTask: func(string) {}, OnInvalidate: func() {
 		select {
 		case f.notified <- struct{}{}:
 		default:

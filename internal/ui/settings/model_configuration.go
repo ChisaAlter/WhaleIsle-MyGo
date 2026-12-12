@@ -41,7 +41,7 @@ func configurationField(c *ui.Context, m Model, s store.ViewState, ns store.Name
 	case (ns.NS == "llm-deepseek" || ns.NS == "llm-deepseek-api-key" || ns.NS == "llm-deepseek-account") && f.Key == "models":
 		var rows []any
 		_ = json.Unmarshal([]byte(s.Drafts[f.Key]), &rows)
-		configurationModels(c, m, s, ns.NS, rows, store.ConfigurationFields(ns.Schema, "models", "0"), func(v []any) { configurationWrite(m, f.Key, v) }, func() { configurationReset(m, f.Key) }, fg, muted)
+		configurationModels(c, m, s, ns.NS, true, rows, store.ConfigurationFields(ns.Schema, "models", "0"), func(v []any) { configurationWrite(m, f.Key, v) }, func() { configurationReset(m, f.Key) }, fg, muted)
 		return true
 	case ns.NS == "subagent-model-selection-settings" && f.Key == "allowedModels":
 		configurationSubagent(c, m, s, fg, muted)
