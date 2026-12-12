@@ -37,7 +37,7 @@ var commands = []Command{
 	{"workspace.files", "打开工作区文件", "Open workspace files", "Mod+P"},
 	{"browser.open", "打开浏览器面板", "Open browser pane", "Mod+T"},
 	{"terminal.host", "打开 Host 终端面板", "Open Host terminal pane", "Mod+Alt+T"},
-	{"terminal.new", "新建 Host 终端", "New Host terminal", ""},
+	{"terminal.new", "新建 Host 终端", "New Host terminal", "Mod+Shift+`"},
 	{"sessions.refresh", "刷新对话列表", "Refresh conversations", "Mod+Alt+R"},
 	{"market.open", "打开市场", "Open marketplace", "Mod+Shift+M"},
 	{"schedule.open", "打开日程", "Open schedules", "Mod+Shift+D"},
@@ -84,8 +84,11 @@ func commandsForPlatform(platform string) []Command {
 	out := append([]Command(nil), commands...)
 	if platform == "darwin" {
 		for i := range out {
-			if out[i].ID == "terminal.toggle" {
+			switch out[i].ID {
+			case "terminal.toggle":
 				out[i].Default = ""
+			case "terminal.new":
+				out[i].Default = "Control+Shift+`"
 			}
 		}
 	}
