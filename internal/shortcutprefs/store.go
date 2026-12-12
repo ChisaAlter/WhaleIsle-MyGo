@@ -182,16 +182,41 @@ func (s *Store) Describe(owner, id string, binding *Binding) (string, []string) 
 		doc.Profiles[s.profile] = map[string]*Binding{}
 	}
 	doc.Profiles[s.profile][id] = cloneBinding(binding)
-	for _, row := range Effective(s.catalogLocked(), doc, s.profile) {
+	rows := Effective(s.catalogLocked(), doc, s.profile)
+	found := false
+	issue := ""
+	conflictSet := map[string]bool{}
+	for _, row := range rows {
 		if row.ID == id {
-			issue := ""
+			found = true
 			if row.Issue != nil {
 				issue = *row.Issue
 			}
-			return issue, append([]string{}, row.Conflicts...)
+			for _, cid := range row.Conflicts {
+				conflictSet[cid] = true
+			}
 		}
 	}
-	return "not-ready", nil
+	if !found {
+		return "not-ready", nil
+	}
+	// An explicit edit cannot silently displace another command's default.
+	for _, row := range rows {
+		if row.ID == id {
+			continue
+		}
+		for _, cid := range row.Conflicts {
+			if cid == id {
+				conflictSet[row.ID] = true
+			}
+		}
+	}
+	conflicts := make([]string, 0, len(conflictSet))
+	for cid := range conflictSet {
+		conflicts = append(conflicts, cid)
+	}
+	sort.Strings(conflicts)
+	return issue, conflicts
 }
 
 // Apply commits an atomic batch against the reviewed revision. Callers cannot

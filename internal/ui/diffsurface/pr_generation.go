@@ -113,14 +113,33 @@ func paintPRGeneration(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	ui.Text(c, word("生成会向已配置模型发送此分支已提交的 diff、提交列表和目标分支模板；没有 API key 时按提交历史生成。", "Generation sends this branch's committed diff, commit list and base template to the configured model. Without an API key it uses local commit history.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-	if s.Generation != nil {
-		ui.Text(c, word("正在生成；可继续手写，结果不会覆盖当前内容。", "Generating; you can keep editing. Results will not overwrite your text.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
-		if widgets.Button(c, colors, word("取消生成", "Cancel generation"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
-			w.cancelPRGeneration()
-		}
-	} else if widgets.Button(c, colors, word("自动生成 PR 标题和正文", "Generate PR title and body"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Disabled(s.Task != nil).Clicked() {
-		beginPRGeneration(c, m)
+	generating := s.Generation != nil
+	genFeedback := ""
+	genTooltip := ""
+	if generating {
+		genFeedback = word("正在生成…", "Generating…")
+		genTooltip = word("正在生成；可继续手写，结果不会覆盖当前内容。", "Generating; you can keep editing. Results will not overwrite your text.")
 	}
+	ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+		genBtn := widgets.Button(c, colors, word("自动生成 PR 标题和正文", "Generate PR title and body"), widgets.ButtonSpec{
+			Variant:  widgets.ButtonPrimary,
+			Size:     widgets.ButtonSmall,
+			Disabled: generating || s.Task != nil,
+			Busy:     generating,
+			Feedback: genFeedback,
+		})
+		if genTooltip != "" {
+			genBtn.Tooltip(genTooltip)
+		}
+		if genBtn.Clicked() {
+			beginPRGeneration(c, m)
+		}
+		if generating {
+			if widgets.Button(c, colors, word("取消生成", "Cancel generation"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
+				w.cancelPRGeneration()
+			}
+		}
+	})
 	if s.GenerationError != "" {
 		ui.Text(c, s.GenerationError).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 	}

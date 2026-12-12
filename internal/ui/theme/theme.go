@@ -99,10 +99,10 @@ type Theme struct {
 var deepseekLight = Colors{
 	BG:        "#ffffff",
 	FG:        "#0f1115",
-	Muted:     "#81858c",
+	Muted:     "#666b73",
 	Secondary: "#61666b",
-	Caption:   "#adb2b8",
-	Accent:    "#4176e6",
+	Caption:   "#6c7179",
+	Accent:    "#2f63d4",
 	Border:    "rgba(0, 0, 0, 0.10)",
 	// Raised surface. --dsw-alias-bg-layer-1 is rgb(255, 255, 255) here
 	// (mixWallpaperSurfaces' light "raised" fallback, neutral-bluish-00); this
@@ -119,16 +119,16 @@ var deepseekLight = Colors{
 	Bubble:            "rgb(237, 243, 254)",
 	BubbleHighlight:   "rgb(211, 226, 255)",
 	InputMajor:        "rgba(255, 255, 255, 0.8)",
-	ButtonInfoFill:    "rgb(65, 118, 230)",
-	ButtonInfoHover:   "rgb(122, 170, 255)",
+	ButtonInfoFill:    "rgb(47, 99, 212)",
+	ButtonInfoHover:   "rgb(36, 80, 181)",
 	BrandPrimary:      "#0f1115",         // --dsw-alias-brand-primary (neutral-bluish-1000)
 	BrandPrimaryHover: "rgb(67, 69, 74)", // --dsw-alias-button-primary-hover (neutral-bluish-750)
 	BorderL3:          "rgba(0, 0, 0, 0.12)",
 	BorderL4:          "rgba(0, 0, 0, 0.16)",
 	ToolbarFill:       "rgba(84, 85, 87, 0.5)",
 	ToolbarHover:      "rgba(84, 85, 87, 0.6)",
-	Danger:            "rgb(236, 19, 19)",
-	DangerHover:       "rgb(209, 18, 18)",
+	Danger:            "rgb(209, 18, 18)",
+	DangerHover:       "rgb(184, 16, 16)",
 	SelectorFill:      "rgb(245, 246, 247)",
 	BorderL1:          "rgba(0, 0, 0, 0.04)",
 	CodeBlock:         "#f9fafb",
@@ -142,7 +142,7 @@ var deepseekDark = Colors{
 	FG:        "#f9fafb",
 	Muted:     "#adb2b8",
 	Secondary: "#cfd3d6",
-	Caption:   "#81858c",
+	Caption:   "#8a8e96",
 	// --dsw-alias-state-business-primary: the harness stylesheet resolves it to
 	// --dsw-static-deepseek-400 (rgb(122, 170, 255)) in the dark half. The
 	// app-level dsh-webui-tokens.css copy says rgb(103, 158, 254); the cascaded
@@ -165,7 +165,7 @@ var deepseekDark = Colors{
 	// --dsw-alias-button-info-fill follows state-business-primary here
 	// (--dsw-static-deepseek-400); its hover is deepseek-500.
 	ButtonInfoFill:  "rgb(122, 170, 255)",
-	ButtonInfoHover: "rgb(65, 118, 230)",
+	ButtonInfoHover: "rgb(103, 158, 254)",
 	// --dsw-alias-brand-primary is neutral-bluish-50 in the dark half; the
 	// primary button there is nearly white with dark foreground text.
 	BrandPrimary:      "rgb(249, 250, 251)",

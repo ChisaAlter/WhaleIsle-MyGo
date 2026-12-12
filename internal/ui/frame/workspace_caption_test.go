@@ -2,6 +2,7 @@ package frame
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -9,6 +10,13 @@ import (
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
+
+func expectedCaptionControlsReserve() float32 {
+	if runtime.GOOS == "darwin" {
+		return 8
+	}
+	return 112
+}
 
 func TestSharedCaptionIsOneRowAcrossEveryRoute(t *testing.T) {
 	for _, tc := range []struct {
@@ -54,7 +62,7 @@ func TestSharedCaptionIsOneRowAcrossEveryRoute(t *testing.T) {
 			}
 			// titlebar-density.ts: the cluster sits 12px into the 48px band and
 			// ends at the native caption reserve.
-			if trailing.Y != 12 || trailing.H != 32 || trailing.X+trailing.W != 1200-112 {
+			if trailing.Y != 12 || trailing.H != 32 || trailing.X+trailing.W != 1200-expectedCaptionControlsReserve() {
 				t.Fatalf("native control reserve/trailing: %+v", trailing)
 			}
 			// The reference's content row is the plate's 12 top / 4 bottom inset
@@ -154,7 +162,7 @@ func TestPadReservesBodyWithoutMovingCaptionOrChangingSidebarBreakpoint(t *testi
 	if sizes.Responsive.narrow {
 		t.Fatal("Pad changed full window breakpoint")
 	}
-	if trailing.X+trailing.W != 1200-112 || center.Y != 48 {
+	if trailing.X+trailing.W != 1200-expectedCaptionControlsReserve() || center.Y != 48 {
 		t.Fatalf("caption shifted: trailing=%+v center=%+v", trailing, center)
 	}
 	if center.X+center.W > 1200-reserve || (right > 0 && details.X+details.W > 1200-reserve) {
@@ -186,10 +194,11 @@ func TestCaptionReflowsAfterAsyncToolArrivalAndRemoval(t *testing.T) {
 	if !ok {
 		t.Fatal("missing title seat")
 	}
-	width = 220 // Status arrives after the first mounted frame.
+	controls := expectedCaptionControlsReserve()
+	width = 332 - controls // Status arrives after the first mounted frame (220 on Windows/Linux, 324 on macOS).
 	tt.Frame()
 	after, _ := tt.Find("Conversation session title")
-	if after.W >= before.W || after.X+after.W > 600-112-width-24 {
+	if after.W >= before.W || after.X+after.W > 600-controls-width-24 {
 		t.Fatalf("title did not concede to new tool geometry: before=%+v after=%+v", before, after)
 	}
 	width = 0 // Both panel preferences and Git can leave an empty trailing row.

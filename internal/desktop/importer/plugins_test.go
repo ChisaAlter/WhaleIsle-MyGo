@@ -139,3 +139,50 @@ func TestPluginReinstallSpecRejectsUntrustedChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestScanPluginsSetsTypedSkipReasonWithoutOverloadingGroup(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	source, dest := filepath.Join(root, "source"), filepath.Join(root, "dest")
+	pluginFixture(t, source, `{"dependencies":{"fixture-git":"github:fixture/plugin#v1","@deepseek-ai/dsh-base":"1.0.0","dshmarket":"1.0.0","fixture-local":"file:../local","fixture-tag":"latest"}}`)
+
+	cat, err := BuildCatalog(source, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReasons := map[string]PluginSkipReason{
+		"fixture-git":           PluginSkipNone,
+		"@deepseek-ai/dsh-base": PluginSkipTemplate,
+		"dshmarket":             PluginSkipDropped,
+		"fixture-local":         PluginSkipLocalSpec,
+		"fixture-tag":           PluginSkipUnsupported,
+	}
+	if len(cat.Plugins) != len(wantReasons) {
+		t.Fatalf("got %d plugins, want %d: %+v", len(cat.Plugins), len(wantReasons), cat.Plugins)
+	}
+	for _, row := range cat.Plugins {
+		if row.Group != "" {
+			t.Fatalf("plugin %s overloaded Group=%q", row.ID, row.Group)
+		}
+		if want := wantReasons[row.ID]; row.PluginSkipReason != want {
+			t.Fatalf("plugin %s: PluginSkipReason=%v, want %v", row.ID, row.PluginSkipReason, want)
+		}
+	}
+
+	// Legacy directory-only plugins also use PluginSkipLocalSpec without Group.
+	legacySrc := filepath.Join(root, "legacy-dir-only")
+	if err := os.MkdirAll(filepath.Join(legacySrc, "user-plugins", "my-local-plugin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyCat, err := BuildCatalog(legacySrc, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyCat.Plugins) != 1 {
+		t.Fatalf("legacy dir-only plugins: %+v", legacyCat.Plugins)
+	}
+	if p := legacyCat.Plugins[0]; p.Group != "" || p.PluginSkipReason != PluginSkipLocalSpec || p.Blocker.Importable() {
+		t.Fatalf("legacy dir-only plugin: %+v", p)
+	}
+}

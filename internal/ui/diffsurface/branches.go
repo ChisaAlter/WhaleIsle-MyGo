@@ -107,15 +107,23 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 				w.cancelBranchList()
 			}
 		}
-		if w.BranchesOpen && widgets.Button(c, colors, word("刷新分支", "Refresh branches"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Clicked() {
+		loadingBranches := w.branchesRequest != nil
+		refreshFeedback := ""
+		if loadingBranches {
+			refreshFeedback = word("正在读取分支…", "Loading branches…")
+		}
+		if w.BranchesOpen && widgets.Button(c, colors, word("刷新分支", "Refresh branches"), widgets.ButtonSpec{
+			Variant:  widgets.ButtonToolbar,
+			Size:     widgets.ButtonSmall,
+			Disabled: loadingBranches,
+			Busy:     loadingBranches,
+			Feedback: refreshFeedback,
+		}).Clicked() {
 			w.reloadBranches()
 		}
 	})
 	if !w.BranchesOpen {
 		return
-	}
-	if w.branchesRequest != nil {
-		ui.Text(c, word("正在读取分支…", "Loading branches…")).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 	}
 	ui.Text(c, word("切换分支会更新磁盘文件；未保存草稿会保留，保存时仍核对磁盘变化。", "Switching updates disk files. Unsaved editor drafts are retained and checked for disk changes on Save.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
 	coss.Input(c, &w.BranchQuery, coss.InputOptions{Size: coss.InputSM, Label: word("筛选分支", "Filter branches"), Placeholder: word("搜索分支…", "Search branches…")})
