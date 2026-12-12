@@ -50,6 +50,7 @@ func paintChildAttachments(c *ui.Context, v ChildEditorModel, muted ui.Color) {
 					Disabled(v.Draft.Sending || v.OnRemoveImage == nil).Children(func() {
 					ui.Icon(c, coss.IconX.SVG()).Size(design.IconXS, design.IconXS).TextColor(design.TW.White).PassThrough()
 				})
+				coss.ApplyFocusRing(c, remove, coss.FocusRingOptions{Radius: design.RadiusFull})
 				if !card.Hovered() && !card.FocusWithin() {
 					remove.Opacity(0)
 				}

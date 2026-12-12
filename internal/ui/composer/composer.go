@@ -1058,6 +1058,7 @@ func paintMentionChips(c *ui.Context, m Model, mentions []DraftMention, muted, a
 				TextColor(color).FocusRing(false).Cursor(ui.CursorPointer).Drag(chipDrag{Index: i}).Children(func() {
 				ui.Text(c, label).FontSize(design.TextXS.Size).FontWeight(design.WeightMedium).TextColor(color).SingleLine()
 			})
+			coss.ApplyFocusRing(c, chip, coss.FocusRingOptions{Radius: design.RadiusSM})
 			if _, over := ui.DragOver[chipDrag](chip); over {
 				chip = chip.Background(t.Accent)
 			}
@@ -1274,6 +1275,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 					section = it.section
 					itemRow := ui.ButtonBase(c).FillWidth().MinHeight(menuRowHeight).Padding(design.Sp(1.5), design.Sp(2)).Radius(design.RadiusLG).
 						AlignItems(ui.Center).Justify(ui.Start).Gap(design.Sp(1.5)).FocusRing(false).Cursor(ui.CursorPointer)
+					focused := itemRow.FocusVisible() || itemRow.Focused()
 					if itemRow.Hovered() {
 						hoveredRow = i
 						if nav.HoveredIndex != i {
@@ -1285,6 +1287,13 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 							}
 						}
 					}
+					if focused {
+						sel = i
+						nav.LastSel = i
+						if list != nil && list.Selected != nil {
+							*list.Selected = i
+						}
+					}
 					rowFg := fg
 					if i == sel {
 						itemRow = itemRow.Background(t.Accent)
@@ -1294,6 +1303,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 							scrollActive = false
 						}
 					}
+					coss.ApplyFocusRing(c, itemRow, coss.FocusRingOptions{Radius: design.RadiusLG, Inset: true, Visible: &focused})
 					itemRow.Children(func() {
 						ui.Text(c, it.label).Grow(1).MinWidth(0).SingleLine().FontSize(design.TextChip.Size).TextColor(rowFg)
 						if it.drill != "" {

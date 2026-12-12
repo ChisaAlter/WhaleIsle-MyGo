@@ -4,12 +4,8 @@ package update
 
 import (
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
-	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -115,19 +111,7 @@ func resolveWinHTTPAutoProxy(targetURL string, hasAutoConfigURL bool, autoConfig
 	return proxyString(info.Proxy), proxyString(info.Bypass), nil
 }
 
-func updateProxy(req *http.Request) (*url.URL, error) {
-	host := req.URL.Hostname()
-	if strings.EqualFold(host, "localhost") {
-		return nil, nil
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil, nil
-	}
-	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
-		if os.Getenv(name) != "" {
-			return http.ProxyFromEnvironment(req)
-		}
-	}
+func systemUpdateProxy(req *http.Request) (*url.URL, error) {
 	cfg, found, err := readSystemProxyConfig()
 	if err != nil {
 		return nil, fmt.Errorf("read system update proxy: %w", err)
@@ -150,38 +134,4 @@ func updateProxy(req *http.Request) (*url.URL, error) {
 		proxy, bypass = resolvedProxy, resolvedBypass
 	}
 	return proxyAddress(req.URL, proxy, bypass)
-}
-
-func proxyAddress(target *url.URL, proxies, bypass string) (*url.URL, error) {
-	host := strings.ToLower(target.Hostname())
-	for _, pattern := range strings.FieldsFunc(strings.ToLower(bypass), func(r rune) bool { return r == ';' || r == ',' || r == ' ' }) {
-		if pattern == "<local>" && !strings.Contains(host, ".") {
-			return nil, nil
-		}
-		if matched, _ := filepath.Match(pattern, host); matched {
-			return nil, nil
-		}
-	}
-	selected := ""
-	for _, entry := range strings.FieldsFunc(proxies, func(r rune) bool { return r == ';' || r == ' ' }) {
-		if pair := strings.SplitN(entry, "=", 2); len(pair) == 2 {
-			if strings.EqualFold(pair[0], target.Scheme) {
-				selected = pair[1]
-				break
-			}
-		} else if selected == "" {
-			selected = entry
-		}
-	}
-	if selected == "" || strings.EqualFold(selected, "DIRECT") {
-		return nil, nil
-	}
-	if !strings.Contains(selected, "://") {
-		selected = "http://" + selected
-	}
-	u, err := url.Parse(selected)
-	if err != nil || u.Hostname() == "" {
-		return nil, fmt.Errorf("invalid system update proxy")
-	}
-	return u, nil
 }

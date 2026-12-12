@@ -8,18 +8,21 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/store/cottranslation"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 )
 
 type ReadOnlyResourceOptions struct {
-	TurnUsage   map[float64]session.TurnUsage
-	Scope       string
-	OnReadTable func(string, workspacefs.XLSXPageRequest)
-	OnOpenFile  func(string)
-	OnOpenURL   func(string)
-	OnRead      func(string, bool)
-	Reads       map[string]session.AgentResourceRead
+	TurnUsage           map[float64]session.TurnUsage
+	Scope               string
+	SessionID           string
+	CotTranslationStore *cottranslation.Store
+	OnReadTable         func(string, workspacefs.XLSXPageRequest)
+	OnOpenFile          func(string)
+	OnOpenURL           func(string)
+	OnRead              func(string, bool)
+	Reads               map[string]session.AgentResourceRead
 }
 
 func readOnlyResourceLink(c *ui.Context, ref string, opts ReadOnlyResourceOptions, st ToolCardStyle) {

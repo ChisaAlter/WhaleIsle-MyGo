@@ -78,6 +78,7 @@ import (
 	"whaleisle/internal/startuptrace"
 	appstate "whaleisle/internal/state"
 	assiststore "whaleisle/internal/store/assistant"
+	"whaleisle/internal/store/cottranslation"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/store/hostterminal"
 	imstore "whaleisle/internal/store/im"
@@ -357,6 +358,7 @@ type mainState struct {
 	accountQuotaNotice               accountQuotaNoticeState
 	im                               *imstore.Store
 	schedule                         *schedstore.Store
+	cotTranslation                   *cottranslation.Store
 	pluginContribCache               pluginContributionsCache
 	scheduleHistoryText              string
 	activePluginViewLabel            string
@@ -372,6 +374,7 @@ type mainState struct {
 	pluginViewResumeAfterRestart     bool
 	pluginViewHostGeneration         int
 	filesPaneOpen                    bool // Electron tools → files/diff right dock
+	workspaceFilesTarget             frame.WorkspaceFilesTarget
 	launcherImport                   string
 	launcherImportJournal            []string
 	launcherImportBusy               bool
@@ -1781,6 +1784,9 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	if s.schedule == nil {
 		s.schedule = schedstore.New()
 	}
+	if s.cotTranslation == nil {
+		s.cotTranslation = cottranslation.New()
+	}
 	sessions := s.sessions
 	inter := s.interactions
 	setStore := s.settings
@@ -1788,6 +1794,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	remoteMachines := s.remoteMachines
 	imStore := s.im
 	schedStore := s.schedule
+	cotStore := s.cotTranslation
 	s.mu.Unlock()
 	s.dshMu.Unlock()
 	closeAccountPlatformLease(oldLease)
@@ -1882,6 +1889,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	}))
 	s.marketCoordinator().AttachHostForWorkspace(client, s.managedMarketProfile(st), refresh)
 	schedStore.AttachWithVerifiedCleanup(client, refresh, harness.VerifiedScheduleBulkCleanup(st.Source))
+	cotStore.Attach(client, refresh)
 	s.mu.Lock()
 	workspace := ""
 	if s.cfgStore != nil {
@@ -2056,6 +2064,9 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	}
 	if s.schedule != nil {
 		s.schedule.Detach()
+	}
+	if s.cotTranslation != nil {
+		s.cotTranslation.Detach()
 	}
 	return lease
 }
@@ -3453,6 +3464,7 @@ func mainView(c *ui.Context) {
 	usageStore := state.usage
 	imStore := state.im
 	schedStore := state.schedule
+	cotStore := state.cotTranslation
 	usageOpen := mainDestination.IsUsage()
 	accountActionError := state.accountReturn.err
 	imOpen := mainDestination.IsIM()
@@ -5679,7 +5691,8 @@ func mainView(c *ui.Context) {
 					// is not ready: the strip, the sidebar's empty list and the
 					// composer cannot disagree about why there are no sessions.
 					hostReport := hoststate.Of(st)
-					frameModel := frame.Model{
+					frameModel := ui.Local(c.Root(), "main-frame-model", func() frame.Model { return frame.Model{} })
+					*frameModel = frame.Model{
 						ModalOverlayActive:    modalOverlayActive,
 						Media:                 mediaOwner,
 						HostNote:              hostReport.Note,
@@ -5705,10 +5718,11 @@ func mainView(c *ui.Context) {
 						PageShortcutBindings:  state.pageShortcutBindings(),
 						ShortcutInputCaptured: state.shortcutInputCaptured(),
 						SessionSearchFocus:    &state.commandSearchFocus,
-						OnOpenWorkspaceFiles:  func() { filesPaneOpen = true; rightPaneTab = "files" },
+						OnOpenWorkspaceFiles:  state.fallbackOpenWorkspaceFiles(&filesPaneOpen, &rightPaneTab),
 						Store:                 sessions,
 						FrameView:             sessionViews.view(sessions),
 						ScheduleStore:         schedStore,
+						CotTranslationStore:   cotStore,
 						OnOpenScheduleTask: func(row schedstore.Entry) {
 							state.openScheduleTask(row)
 							state.mu.Lock()
@@ -5741,7 +5755,9 @@ func mainView(c *ui.Context) {
 								c.AutoAllowTools = on
 							})
 						},
-						ConnectionBanner: connBanner,
+						ConnectionBanner:  connBanner,
+						CheckpointBanner:  state.resumeCheckpointBanner(),
+						OnRetryCheckpoint: state.retryResumeCheckpoint,
 						HostStatus: func(c *ui.Context) {
 							if mainDestination == routeConversation {
 								state.workbenchHostStatus(c, win, st, sup, logs)
@@ -6443,22 +6459,22 @@ func mainView(c *ui.Context) {
 						}
 						return nil
 					}
-					state.bindShellParity(c, &frameModel, win)
-					state.bindWorkspaceTrailing(win, &frameModel, gitBadge, gitRepositoryStatus, gitBusy, gitRoot, gitCommitDraft)
+					state.bindShellParity(c, frameModel, win)
+					state.bindWorkspaceTrailing(win, frameModel, gitBadge, gitRepositoryStatus, gitBusy, gitRoot, gitCommitDraft)
 					frameModel.WorkspaceOpenInApp = openInApp
 					frameModel.OnOpenWorkspaceLocal = func() { openInApp.OpenCurrent(sessions) }
-					state.bindProjectModel(win, &frameModel)
+					state.bindProjectModel(win, frameModel)
 					state.bindProjectNativeConsumers(win, &frameModel.Projects)
-					frameModel.OnOpenTerminalTarget = state.terminalTargetHandler(win, frameModel, func(tab string) {
+					frameModel.OnOpenTerminalTarget = state.terminalTargetHandler(win, *frameModel, func(tab string) {
 						state.mu.Lock()
 						state.filesPaneOpen, state.rightPaneTab = true, tab
 						state.mu.Unlock()
 						filesPaneOpen, rightPaneTab = true, tab
 					})
-					state.consumeNavigationFile(frameModel)
-					state.gateAssistantNavigation(&frameModel)
+					state.consumeNavigationFile(*frameModel)
+					state.gateAssistantNavigation(frameModel)
 					nextPromptRendered = true
-					frame.View(c, frameModel)
+					frame.ViewPtr(c, frameModel)
 					state.workspaceNavigationView(c, win, sessions, themeID, systemDark, func() { state.openNoDirectory(win, sessions, activeDraft, snap.SelectedID) })
 					state.directoryPickerView(c, win, sessions, themeID, systemDark, func(mode, path string) {
 						if mode == "mention" {
@@ -6546,14 +6562,14 @@ func mainView(c *ui.Context) {
 			}
 
 		}
-		var navigationModel frame.Model
 		var navigationPtr *frame.Model
 		if sharedNavigation {
+			navigationModel := ui.Local(c.Root(), "main-navigation-model", func() frame.Model { return frame.Model{} })
 			navAccountUsage := usagestore.ViewState{}
 			if state.usage != nil {
 				navAccountUsage = state.usage.Snapshot().Value
 			}
-			navigationModel = frame.Model{
+			*navigationModel = frame.Model{
 				Store: sessions, Sizes: &layout, ThemeID: themeID, SystemDark: systemDark,
 				FrameView:     sessionViews.view(sessions),
 				SessionSearch: &sessionSearch, RenameSessionID: &renameSessionID, RenameDraft: &renameDraft,
@@ -6569,13 +6585,13 @@ func mainView(c *ui.Context) {
 				Account: state.sidebarAccount(navAccountUsage, win),
 			}
 			if navigationModel.WorkspacePage {
-				state.bindGlobalWorkspace(win, &navigationModel, workspaceRoot, systemDark)
+				state.bindGlobalWorkspace(win, navigationModel, workspaceRoot, systemDark)
 				if setStore != nil {
 					navigationModel.TitlebarPreferences = settingsstore.TitlebarPreferencesFrom(currentSettingsView())
 				}
-				state.bindWorkspaceTrailing(win, &navigationModel, gitBadge, gitRepositoryStatus, gitBusy, gitRoot, gitCommitDraft)
+				state.bindWorkspaceTrailing(win, navigationModel, gitBadge, gitRepositoryStatus, gitBusy, gitRoot, gitCommitDraft)
 			}
-			navigationPtr = &navigationModel
+			navigationPtr = navigationModel
 		}
 		state.withMainNavigation(c, sharedNavigation, navigationPtr, func() {
 			if settingsOpen && setStore != nil && settingsEmbeddedSectionFrame != "" {
@@ -6584,7 +6600,7 @@ func mainView(c *ui.Context) {
 			}
 			paintMainContent("")
 		})
-		if sharedNavigation && navigationModel.WorkspacePage {
+		if sharedNavigation && navigationPtr != nil && navigationPtr.WorkspacePage {
 			state.commitGitWorkbenchByRev(wbStart.revs.gitWorkbench, gitWorkbench)
 		}
 		paintSettingsOverlay()

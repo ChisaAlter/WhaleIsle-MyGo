@@ -391,28 +391,38 @@ func workspaceRowsViewHasGroups(c *ui.Context, m *Model, items []session.Item, f
 
 	renderSessionRow := func(rc *ui.Context, g session.WorkspaceGroup, rows []session.WorkspaceSessionRow, r session.WorkspaceSessionRow, slotKey, rowKey any) ui.Element {
 		local := g.Kind == "flat" || g.Kind == "scratch" || g.Kind == "other"
-		rowModel := *m
-		rowModel.OnMoveSessionBefore = nil
-		rowModel.sessionDrag = nil
-		rowModel.pinnedSection = g.Kind == "pinned"
-		if rowModel.pinnedSection {
-			rowModel.sessionContext = workspaceTitles[owners[r.Item.SessionID]]
-			if rowModel.sessionContext == "" {
-				rowModel.sessionContext = workspaceText("无工作目录", "No working directory")
+		origMove := m.OnMoveSessionBefore
+		origDrag := m.sessionDrag
+		origPinned := m.pinnedSection
+		origContext := m.sessionContext
+		defer func() {
+			m.OnMoveSessionBefore = origMove
+			m.sessionDrag = origDrag
+			m.pinnedSection = origPinned
+			m.sessionContext = origContext
+		}()
+		m.OnMoveSessionBefore = nil
+		m.sessionDrag = nil
+		m.pinnedSection = g.Kind == "pinned"
+		m.sessionContext = ""
+		if m.pinnedSection {
+			m.sessionContext = workspaceTitles[owners[r.Item.SessionID]]
+			if m.sessionContext == "" {
+				m.sessionContext = workspaceText("无工作目录", "No working directory")
 			}
 		}
 		if g.Kind == "workspace" && !m.Batch.Enabled && onMoveWorkspaceSessionBefore != nil {
-			rowModel.sessionDrag = &sessionDragContext{Workspace: g.Key, Order: g.Workspace.SessionIDs, Rows: rows}
+			m.sessionDrag = &sessionDragContext{Workspace: g.Key, Order: g.Workspace.SessionIDs, Rows: rows}
 		}
 		if local && !m.Batch.Enabled && m.OnMoveLocalSessionBefore != nil {
-			rowModel.sessionDrag = &sessionDragContext{Local: true, Workspace: g.Key, Order: g.Workspace.SessionIDs, Rows: rows}
+			m.sessionDrag = &sessionDragContext{Local: true, Workspace: g.Key, Order: g.Workspace.SessionIDs, Rows: rows}
 		}
 		// A selected session in another workspace must reorder that workspace,
 		// never whichever cwd happens to be selected for the next new conversation.
 		owner := owners[r.Item.SessionID]
 		if !local && g.Kind != "pinned" && owner != "" && prevByWorkspace != nil {
 			if previous, ok := prevByWorkspace[owner][r.Item.SessionID]; ok && previous != "" {
-				rowModel.OnMoveSessionBefore = func(id, _ string) { onMoveWorkspaceSessionBefore(owner, id, previous) }
+				m.OnMoveSessionBefore = func(id, _ string) { onMoveWorkspaceSessionBefore(owner, id, previous) }
 			}
 		}
 		depth := r.Depth
@@ -432,9 +442,9 @@ func workspaceRowsViewHasGroups(c *ui.Context, m *Model, items []session.Item, f
 				if strings.TrimSpace(title) == "" {
 					title = i18n.T(i18n.KeySidebarNewSessionFallback)
 				}
-				rowArchivedSession(rc.Key(rowKey), r.Item.SessionID, title, depth, rowModel, muted)
+				rowArchivedSession(rc.Key(rowKey), r.Item.SessionID, title, depth, *m, muted)
 			} else {
-				rowSession(rc.Key(rowKey), r.Item, depth, rowModel, fg, muted, border)
+				rowSessionPtr(rc.Key(rowKey), r.Item, depth, m, fg, muted, border)
 			}
 		})
 		return rowSlot

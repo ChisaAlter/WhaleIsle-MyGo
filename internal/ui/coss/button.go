@@ -58,6 +58,10 @@ type ButtonOptions struct {
 	Label string
 	// Content builds custom children instead of the label and icons.
 	Content func()
+	// FlexibleHeight uses MinHeight instead of a fixed Height so buttons with
+	// scaled content can grow vertically while callers that chain a smaller
+	// Height override on standard buttons keep their explicit height.
+	FlexibleHeight bool
 	// Key gives the button a stable identity among its siblings.
 	Key any
 }
@@ -204,11 +208,13 @@ func Button(c *ui.Context, label string, o ButtonOptions) ui.Element {
 	t := tok(c)
 	m := o.Size.Metrics()
 	disabled := isDisabled(o.Disabled || o.Loading)
-	b := ui.ButtonBase(c).Height(m.Height).Radius(m.Radius).Gap(m.Gap).FocusRing(false).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).Radius(m.Radius).Gap(m.Gap).FocusRing(false).Cursor(ui.CursorPointer)
 	if m.Width > 0 {
-		b.Width(m.Width)
+		b.Width(m.Width).Height(m.Height)
+	} else if o.FlexibleHeight {
+		b.MinHeight(m.Height).PaddingX(m.PadX)
 	} else {
-		b.PaddingX(m.PadX)
+		b.Height(m.Height).PaddingX(m.PadX)
 	}
 	// A visible label names the button; icon-only ones take o.Label.
 	if label == "" || m.Width > 0 {

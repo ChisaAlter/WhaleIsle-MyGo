@@ -53,6 +53,92 @@ var UncoveredExemptions = map[string]string{
 	"./tools/functional-local-settings-check": "build tag functionalacceptance only; the tests require a staged desktop runtime (WHALEISLE_FUNCTIONAL_RUNTIME with bundled node and vendor/deepseek-harness) plus explicit owned roots, so they run in the manual functional-acceptance harness rather than on a hosted runner",
 }
 
+// UntestedInternalExemptions lists packages under internal/ that deliberately
+// have no *_test.go files. Every entry needs a reason why the package cannot
+// carry unit tests. An entry whose package gains a test file or stops existing
+// is stale: the guard fails so the table stays honest.
+var UntestedInternalExemptions = map[string]string{}
+
+// InternalPackagesWithoutTests walks root/internal and returns every directory
+// holding at least one non-test .go file and zero *_test.go files as sorted
+// "./"-prefixed slash paths.
+func InternalPackagesWithoutTests(root string) ([]string, error) {
+	internalRoot := filepath.Join(root, "internal")
+	hasGo := map[string]bool{}
+	hasTest := map[string]bool{}
+	err := filepath.WalkDir(internalRoot, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != internalRoot {
+				base := d.Name()
+				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, filepath.Dir(p))
+		if err != nil {
+			return err
+		}
+		pkg := "./" + filepath.ToSlash(rel)
+		if strings.HasSuffix(name, "_test.go") {
+			hasTest[pkg] = true
+		} else {
+			hasGo[pkg] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var untested []string
+	for pkg := range hasGo {
+		if !hasTest[pkg] {
+			untested = append(untested, pkg)
+		}
+	}
+	sort.Strings(untested)
+	return untested, nil
+}
+
+// MissingInternalTests returns sorted internal packages that have no test files
+// and are not listed in exemptions.
+func MissingInternalTests(untested []string, exemptions map[string]string) []string {
+	var missing []string
+	for _, p := range untested {
+		if _, exempt := exemptions[p]; exempt {
+			continue
+		}
+		missing = append(missing, p)
+	}
+	sort.Strings(missing)
+	return missing
+}
+
+// StaleInternalTestExemptions returns exemption entries whose package now has
+// tests or no longer exists under internal/.
+func StaleInternalTestExemptions(untested []string, exemptions map[string]string) []string {
+	untestedSet := map[string]bool{}
+	for _, p := range untested {
+		untestedSet[p] = true
+	}
+	var stale []string
+	for p := range exemptions {
+		if !untestedSet[p] {
+			stale = append(stale, p+" (now has tests or no longer exists — delete the exemption)")
+		}
+	}
+	sort.Strings(stale)
+	return stale
+}
+
 // DarwinUncoveredExemptions lists packages containing *_darwin.go files that
 // main-quality.yml deliberately does not test on macos-latest. Every entry
 // needs a reason why the package cannot run on a hosted macOS runner. Stale

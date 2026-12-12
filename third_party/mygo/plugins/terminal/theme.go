@@ -17,6 +17,10 @@ type Theme struct {
 	// opaque, when zero. SelectionText colors the selected text: its own
 	// colors when zero.
 	Selection, SelectionText ui.Color
+	// SearchMatch highlights visible search matches; a translucent amber when
+	// zero. SearchActiveMatch highlights the active search match; a brighter
+	// amber/orange when zero.
+	SearchMatch, SearchActiveMatch ui.Color
 	// Palette holds the 16 colors of programs: black, red, green, yellow,
 	// blue, magenta, cyan and white, then their bright kinds.
 	Palette [16]ui.Color

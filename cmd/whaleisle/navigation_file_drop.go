@@ -6,17 +6,26 @@ import (
 )
 
 func (s *mainState) navigationFileDropModel(m frame.Model) frame.Model {
+	s.applyNavigationFileDrop(&m)
+	return m
+}
+
+func (s *mainState) applyNavigationFileDrop(m *frame.Model) {
+	if m == nil {
+		return
+	}
 	asstOpen := s.assistantService().Open()
 	s.mu.Lock()
 	blocked := s.currentRoute().IsExclusive() || asstOpen || s.sessions != m.Store
 	if blocked || m.Store == nil {
 		s.mu.Unlock()
-		return m
+		return
 	}
 	// Only the selection is needed here. Snapshot() builds turn usage (JSON
 	// unmarshalling), workspaces and file lists; calling it on every frame kept
 	// the UI thread decoding JSON instead of handling input.
-	selectedID := m.Store.SelectedSessionID()
+	store := m.Store
+	selectedID := store.SelectedSessionID()
 	draft := s.composerDraftLocked(selectedID)
 	win := s.win
 	s.mu.Unlock()
@@ -24,14 +33,13 @@ func (s *mainState) navigationFileDropModel(m frame.Model) frame.Model {
 	m.OnAttachComposerFiles = func(paths []string) {
 		curAsstOpen := s.assistantService().Open()
 		s.mu.Lock()
-		valid := s.sessions == m.Store && s.composerDrafts[selectedID] == draft && s.currentRoute().IsConversation() && !curAsstOpen
+		valid := s.sessions == store && s.composerDrafts[selectedID] == draft && s.currentRoute().IsConversation() && !curAsstOpen
 		s.mu.Unlock()
-		if !valid || m.Store.SelectedSessionID() != selectedID {
+		if !valid || store.SelectedSessionID() != selectedID {
 			return
 		}
-		s.addTransferredComposerFiles(win, m.Store, selectedID, draft, paths)
+		s.addTransferredComposerFiles(win, store, selectedID, draft, paths)
 	}
-	return m
 }
 
 // sessionFrameViews keeps one read-only frame handle per store the render

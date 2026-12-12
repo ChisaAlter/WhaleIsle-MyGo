@@ -159,7 +159,7 @@ func View(c *ui.Context, m Model) {
 		if scope != "" {
 			ui.Text(c, scope).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(0, design.Sp(3), design.Sp(1), design.Sp(3))
 		}
-		ui.Box(c).FillWidth().Height(0.5).Background(border)
+		design.Hairline(c, false, border)
 
 		errMsg := ""
 		if m.ErrMsg != nil {
@@ -192,7 +192,7 @@ func View(c *ui.Context, m Model) {
 
 		tokens := design.For(c)
 		paintPatchFiles(c, m, text, diff.Style{
-			FontSize: 11,
+			FontSize: theme.CodeSize(11),
 			FG:       fg,
 			Add:      tokens.SuccessForeground,
 			Del:      tokens.DestructiveForeground,

@@ -430,7 +430,18 @@ func (t *Terminal) SelectionText() (string, bool) {
 // Text returns the text of the screen and its scrollback, with
 // soft-wrapped lines joined and trailing spaces trimmed.
 func (t *Terminal) Text() string {
-	opts := formatterOptions{size: unsafe.Sizeof(formatterOptions{}), unwrap: true, trim: true}
+	return t.formatPlainText(true)
+}
+
+// LinesText returns the text of the screen and its scrollback preserving
+// visual (wrapped) row boundaries, so each line index corresponds to the
+// terminal's visual row index used by Scrollbar and ScrollToRow.
+func (t *Terminal) LinesText() string {
+	return t.formatPlainText(false)
+}
+
+func (t *Terminal) formatPlainText(unwrap bool) string {
+	opts := formatterOptions{size: unsafe.Sizeof(formatterOptions{}), unwrap: unwrap, trim: true}
 	opts.extra.size = unsafe.Sizeof(opts.extra)
 	opts.extra.screen.size = unsafe.Sizeof(opts.extra.screen)
 	var f uintptr

@@ -153,7 +153,7 @@ func TestMarketReadmeSourceListAndRuleGeometry(t *testing.T) {
 		if first.X-before.X != 18 || nestedFirst.X-first.X != 18 || first.Y-before.Y-before.H != 16 ||
 			nestedFirst.Y-first.Y-first.H != 4 || nestedSecond.Y-nestedFirst.Y-nestedFirst.H != 6 ||
 			second.Y-nestedSecond.Y-nestedSecond.H != 6 || after.Y-second.Y-second.H != 16 ||
-			!ok || rule.H != .5 || rule.Y-after.Y-after.H != 32 || afterRule.Y-rule.Y-rule.H != 32 {
+			!ok || rule.H != 1 || rule.Y-after.Y-after.H != 32 || afterRule.Y-rule.Y-rule.H != 32 {
 			t.Fatalf("source list/rule geometry: before=%+v first=%+v nested1=%+v nested2=%+v second=%+v after=%+v rule=%+v last=%+v", before, first, nestedFirst, nestedSecond, second, after, rule, afterRule)
 		}
 	}

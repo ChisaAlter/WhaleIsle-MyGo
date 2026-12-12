@@ -73,7 +73,7 @@ func proactiveSources(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 						p.OnSourceRefresh(source.ID)
 					}
 				})
-				ui.Box(c).FillWidth().Height(.5).Background(border)
+				design.Hairline(c, false, border)
 			})
 		}
 		ui.Text(c, whaleTaskCopy("添加仓库（owner/name）", "Add repository (owner/name)")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
@@ -167,7 +167,7 @@ func proactiveNotices(c *ui.Context, p ProactiveModel, fg, muted, border, accent
 						})
 					}
 				}
-				ui.Box(c).FillWidth().Height(.5).Background(border)
+				design.Hairline(c, false, border)
 			})
 		}
 	})

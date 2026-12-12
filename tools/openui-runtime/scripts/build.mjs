@@ -52,7 +52,7 @@ const script = (await readFile("dist/viewer.js", "utf8")).replace(/<\/script/gi,
 const style = (await readFile("dist/viewer.css", "utf8")).replace(/<\/style/gi, "<\\/style");
 const embeddedNotices = JSON.stringify({ notices }).replace(/</g, "\\u003c");
 const csp = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'";
-const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>WhaleIsle independent OpenUI viewer</title><style>${style}</style></head><body><div id="fatal" hidden role="alert"></div><div id="viewer"></div><script type="application/json" id="third-party-notices">${embeddedNotices}</script><script>${script}</script></body></html>\n`;
+const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>WhaleIsle independent OpenUI viewer</title><style>${style}</style></head><body><div id="fatal" hidden role="alert"></div><div id="viewer"></div><script type="application/json" id="third-party-notices">${embeddedNotices}</script><script>${script}</script></body></html>\n`;
 if (Buffer.byteLength(html) > 12 * 1024 * 1024) throw new Error("Viewer exceeds the existing 12 MiB host resource limit");
 await writeFile("dist/viewer.html", html);
 const provenance = {

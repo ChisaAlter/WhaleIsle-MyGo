@@ -128,6 +128,54 @@ func TestDSK10DesktopCustomizationAndSystemSafeDefaults(t *testing.T) {
 	}
 }
 
+func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
+	var darwinCmd, windowsCmd, linuxCmd Command
+	for _, c := range commandsForPlatform("darwin") {
+		if c.ID == "terminal.find" {
+			darwinCmd = c
+		}
+	}
+	for _, c := range commandsForPlatform("windows") {
+		if c.ID == "terminal.find" {
+			windowsCmd = c
+		}
+	}
+	for _, c := range commandsForPlatform("linux") {
+		if c.ID == "terminal.find" {
+			linuxCmd = c
+		}
+	}
+	if darwinCmd.ID == "" || darwinCmd.Default != "Mod+F" {
+		t.Fatalf("darwin terminal.find = %+v, want Default=Mod+F", darwinCmd)
+	}
+	if windowsCmd.ID == "" || windowsCmd.Default != "Mod+Shift+F" {
+		t.Fatalf("windows terminal.find = %+v, want Default=Mod+Shift+F", windowsCmd)
+	}
+	if linuxCmd.ID == "" || linuxCmd.Default != "Mod+Shift+F" {
+		t.Fatalf("linux terminal.find = %+v, want Default=Mod+Shift+F", linuxCmd)
+	}
+	if darwinCmd.ZH != "查找终端输出" || darwinCmd.EN != "Find in terminal" {
+		t.Fatalf("unexpected bilingual labels: %+v", darwinCmd)
+	}
+	if got := NativeCommandScope("terminal.find"); got != "terminal" {
+		t.Fatalf("NativeCommandScope(terminal.find) = %q, want terminal", got)
+	}
+	// Fallback grammar (Linux) must accept Mod+Shift+F while keeping Mod+F reserved.
+	if chord, err := parseForPlatform("Mod+Shift+F", "linux"); err != nil || chord.String() != "Mod+Shift+F" {
+		t.Fatalf("linux fallback rejected Mod+Shift+F: chord=%+v err=%v", chord, err)
+	}
+	if _, err := parseForPlatform("Mod+F", "linux"); err == nil {
+		t.Fatal("linux fallback unexpectedly accepted reserved Mod+F")
+	}
+	// Desktop grammar (macOS/Windows) must accept both defaults.
+	if _, err := parseForPlatform("Mod+F", "darwin"); err != nil {
+		t.Fatalf("darwin rejected Mod+F: %v", err)
+	}
+	if _, err := parseForPlatform("Mod+Shift+F", "windows"); err != nil {
+		t.Fatalf("windows rejected Mod+Shift+F: %v", err)
+	}
+}
+
 func TestLinuxModWAndPlatformSharedDefaults(t *testing.T) {
 	chord, err := parseForPlatform("Mod+W", "linux")
 	if err != nil {

@@ -146,7 +146,7 @@ func BenchmarkFrameViewSteadyWithoutInspector(b *testing.B) {
 		ThemeID:      "deepseek.light",
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
-		View(c, m)
+		ViewPtr(c, &m)
 	}, 1280, 800)
 	tt.Frame()
 	b.ReportAllocs()

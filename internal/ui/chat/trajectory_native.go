@@ -574,12 +574,11 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 			return true, ""
 		}
 		diffStyle := diff.Style{
-			FontSize: 12,
-			FG:       t.Foreground,
-			Muted:    t.MutedForeground,
-			Add:      t.SuccessForeground,
-			Del:      t.DestructiveForeground,
-			Hunk:     t.Primary,
+			FG:    t.Foreground,
+			Muted: t.MutedForeground,
+			Add:   t.SuccessForeground,
+			Del:   t.DestructiveForeground,
+			Hunk:  t.Primary,
 		}
 		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 			for _, section := range sections {

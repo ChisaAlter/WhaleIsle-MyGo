@@ -71,13 +71,13 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 						m.OnClose()
 					}
 				})
-				ui.Box(c).FillWidth().Height(0.5).Background(border)
+				design.Hairline(c, false, border)
 			}
 			// Agent preset management stays a pane ⋯ action instead of a fixed
 			// block over the directory.
 			if m.Manager != nil && m.PresetManagerOpen != nil && *m.PresetManagerOpen {
 				presetManagerView(c, m.Manager, fg, muted)
-				ui.Box(c).FillWidth().Height(0.5).Background(border)
+				design.Hairline(c, false, border)
 			}
 			if v.SessionID == "" {
 				ui.Text(c, agentText("等待当前会话连接…", "Waiting for the current session…")).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(2.5), design.Sp(3))

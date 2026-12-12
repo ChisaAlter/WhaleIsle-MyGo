@@ -142,10 +142,10 @@ func accountPane(c *ui.Context, m Model, fg, muted ui.Color) {
 			wallet(providerCopy("充值余额", "Topped-up balance"), a.Details.Balance.Wallets)
 			bonuses := positiveBonusWallets(a.Details.Balance.BonusWallets)
 			if a.Details.Balance.Status != accountdetails.Ready || len(bonuses) > 0 {
-				ui.Box(c).FillWidth().Height(.5).Background(chrome.Color(colors.Border).Alpha(.45))
+				design.Hairline(c, false, chrome.Color(colors.Border).Alpha(.45))
 				wallet(providerCopy("赠金余额", "Granted balance"), bonuses)
 			}
-			ui.Box(c).FillWidth().Height(.5).Background(chrome.Color(colors.Border).Alpha(.45))
+			design.Hairline(c, false, chrome.Color(colors.Border).Alpha(.45))
 			ui.Row(c).FillWidth().Gap(design.Sp(2.5)).Padding(design.Sp(1.5), 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, providerCopy("更多", "More")).Grow(1).FontSize(fonttheme.InterfaceSize(14)).TextColor(muted)
 				if coss.Button(c, providerCopy("查询用量", "View usage"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonLG, Disabled: a.OnOpenUsage == nil || a.UsageURL == ""}).Clicked() {

@@ -30,7 +30,7 @@ func detailGutterSp(width float32) float32 {
 func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, epoch uint64, width float32) {
 	t := design.For(c)
 	pagekit.Page(c, pagekit.PageOptions{MaxWidth: 1056, Scroll: &p.catalogScroll}, func() {
-		pagekit.Header(c, scheduleText("自动化任务", "Automation tasks"), "", func() {
+		heading := pagekit.Header(c, scheduleText("自动化任务", "Automation tasks"), "", func() {
 			p.endedCleanupAction(c, m, snap)
 			p.manualTaskTrigger(c, m, snap)
 			if m.OnNewTask != nil {
@@ -43,6 +43,7 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 				}
 			}
 		}).Bind(&p.headingFocus).Focusable().FocusRing(false)
+		coss.ApplyFocusRing(c, heading, coss.FocusRingOptions{Radius: design.RadiusMD, Inset: true})
 
 		endedCleanupFeedback(c, snap.EndedCleanupNotice)
 		if p.selected == "" || snap.OperationNotice != nil && snap.OperationNotice.Operation == schedstore.CreateTask {
@@ -239,6 +240,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 	p.mu.Unlock()
 	editable := available && d.row.Status != "inactive" && !d.row.ExecutionActive && snap.ClientReady && !snap.Busy && !snap.Loading && !pending
 	detail := ui.Column(c.Key("schedule-detail")).Bind(&p.detailFocus).Label("Task details").Focusable().FocusRing(false).MinWidth(0).MinHeight(0)
+	coss.ApplyFocusRing(c, detail, coss.FocusRingOptions{Inset: true})
 	if p.focusDetail {
 		detail.Focus()
 		p.focusDetail = false

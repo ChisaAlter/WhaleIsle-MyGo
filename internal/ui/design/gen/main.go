@@ -67,13 +67,19 @@ func main() {
 	in := flag.String("in", "../../../docs/design/coss/tokens.json", "tokens.json")
 	out := flag.String("out", "tokens_gen.go", "output Go file")
 	flag.Parse()
-	raw, err := os.ReadFile(*in)
-	if err != nil {
+	if err := generate(*in, *out); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func generate(inPath, outPath string) error {
+	raw, err := os.ReadFile(inPath)
+	if err != nil {
+		return err
 	}
 	var t tokens
 	if err := json.Unmarshal(raw, &t); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	var b bytes.Buffer
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
@@ -119,7 +125,7 @@ func main() {
 			PX string `json:"px"`
 		}
 		if err := json.Unmarshal(t.Radius[k], &e); err != nil {
-			log.Fatalf("radius %s: %v", k, err)
+			return fmt.Errorf("radius %s: %w", k, err)
 		}
 		w("\tRadius%s float32 = %s\n", scaleName(k), num(px(e.PX)))
 	}
@@ -237,11 +243,9 @@ func main() {
 
 	src, err := format.Source(b.Bytes())
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	if err := os.WriteFile(*out, src, 0o644); err != nil {
-		log.Fatal(err)
-	}
+	return os.WriteFile(outPath, src, 0o644)
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -151,7 +151,7 @@ func View(c *ui.Context, m Model) {
 				}
 			})
 		})
-		ui.Box(c).FillWidth().Height(.5).Shrink(0).Background(border)
+		design.Hairline(c, false, border)
 		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(design.Sp(4), design.Sp(4), design.Sp(4), design.Sp(6)).Children(func() {
 			if s.UseNative {
 				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).Gap(design.Sp(3)).Children(func() {
@@ -187,7 +187,7 @@ func View(c *ui.Context, m Model) {
 						levelColumn(c.Key("directory-parent"), m, *s.Parent, selected, leftPrefix, paneWidth, false, inert)
 					}
 					if s.Selected != nil {
-						ui.Box(c).Width(.5).FillHeight().Background(border)
+						design.Hairline(c, true, border).FillHeight()
 						if s.Child != nil {
 							levelColumn(c.Key("directory-child"), m, *s.Child, "", prefix, paneWidth, true, inert)
 						} else {
@@ -203,7 +203,7 @@ func View(c *ui.Context, m Model) {
 				ui.Text(c, dirText("\u52a0\u8f7d\u4e2d\u2026", "Loading\u2026")).Absolute().Right(16).Bottom(8).Padding(design.Sp(0.5), design.Sp(2)).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 			}
 		})
-		ui.Box(c).FillWidth().Height(.5).Shrink(0).Background(border)
+		design.Hairline(c, false, border)
 		ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Wrap().Gap(design.Sp(2)).Padding(design.Sp(4), design.Sp(6)).AlignItems(ui.Center).Children(func() {
 			blocked := inert || m.Loading || s.PathDraft != nil || !directorypicker.SelectablePath(s.TargetPath())
 			if !s.UseNative {

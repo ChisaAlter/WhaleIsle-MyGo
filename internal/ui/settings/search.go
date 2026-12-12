@@ -11,6 +11,7 @@ import (
 
 	store "whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
+	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
@@ -285,6 +286,7 @@ func settingsSearchResults(c *ui.Context, m Model, snap store.ViewState, query s
 			if button.Hovered() {
 				button.Background(hover)
 			}
+			coss.ApplyFocusRing(c, button, coss.FocusRingOptions{Radius: design.SettingsRadiusCard, Inset: true})
 			if button.Clicked() {
 				activateSettingsSearchEntry(c, m, snap, entry, clear)
 			}

@@ -62,6 +62,78 @@ func TestAllTestedPackagesCoveredByCI(t *testing.T) {
 	}
 }
 
+// TestAllInternalPackagesHaveTests is the structural guard: every Go package
+// under internal/ must contain at least one *_test.go file, or carry an
+// explicit reason in UntestedInternalExemptions.
+func TestAllInternalPackagesHaveTests(t *testing.T) {
+	root := filepath.Join("..", "..")
+	untested, err := InternalPackagesWithoutTests(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var b strings.Builder
+	if missing := MissingInternalTests(untested, UntestedInternalExemptions); len(missing) > 0 {
+		b.WriteString("internal packages without *_test.go files:\n")
+		for _, p := range missing {
+			b.WriteString("  " + p + "\n")
+		}
+		b.WriteString("add unit tests for each package (and wire it into main-quality.yml), or record an explicit exemption in internal/cicoverage UntestedInternalExemptions\n")
+	}
+	if stale := StaleInternalTestExemptions(untested, UntestedInternalExemptions); len(stale) > 0 {
+		b.WriteString("stale UntestedInternalExemptions entries:\n")
+		for _, s := range stale {
+			b.WriteString("  " + s + "\n")
+		}
+	}
+	if b.Len() > 0 {
+		t.Fatal(b.String())
+	}
+}
+
+func TestInternalPackagesWithoutTestsAndExemptions(t *testing.T) {
+	root := t.TempDir()
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("internal/tested/a.go", "package tested\n")
+	writeFile("internal/tested/a_test.go", "package tested\n")
+	writeFile("internal/untested/b.go", "package untested\n")
+	writeFile("internal/exempt/c.go", "package exempt\n")
+	writeFile("internal/tested/testdata/fixture.go", "package fixture\n")
+	writeFile("internal/.hidden/h.go", "package hidden\n")
+	writeFile("tools/ignored/main.go", "package main\n")
+
+	untested, err := InternalPackagesWithoutTests(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(untested) != 2 || untested[0] != "./internal/exempt" || untested[1] != "./internal/untested" {
+		t.Fatalf("InternalPackagesWithoutTests = %v, want [./internal/exempt ./internal/untested]", untested)
+	}
+
+	exemptions := map[string]string{
+		"./internal/exempt": "documented reason",
+		"./internal/tested": "now has tests",
+		"./internal/gone":   "deleted package",
+	}
+	missing := MissingInternalTests(untested, exemptions)
+	if len(missing) != 1 || missing[0] != "./internal/untested" {
+		t.Fatalf("MissingInternalTests = %v, want [./internal/untested]", missing)
+	}
+	stale := StaleInternalTestExemptions(untested, exemptions)
+	if len(stale) != 2 || !strings.Contains(stale[0], "./internal/gone") || !strings.Contains(stale[1], "./internal/tested") {
+		t.Fatalf("StaleInternalTestExemptions = %v, want ./internal/gone and ./internal/tested", stale)
+	}
+}
+
 func TestCoveredPatternsParsesBlockAndInlineRuns(t *testing.T) {
 	workflow := `
 jobs:

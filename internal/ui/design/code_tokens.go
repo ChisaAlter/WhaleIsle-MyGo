@@ -28,6 +28,24 @@ func TerminalSelection(dark bool) ui.Color {
 	return ui.RGBA(37, 63, 99, .2)
 }
 
+// TerminalSearchMatch returns the secondary highlight fill for visible terminal
+// search matches, visually distinct from TerminalSelection.
+func TerminalSearchMatch(dark bool) ui.Color {
+	if dark {
+		return ui.RGBA(245, 194, 17, 0.28)
+	}
+	return ui.RGBA(245, 180, 0, 0.28)
+}
+
+// TerminalSearchActiveMatch returns the high-contrast primary highlight fill
+// for the active terminal search match.
+func TerminalSearchActiveMatch(dark bool) ui.Color {
+	if dark {
+		return ui.RGBA(255, 152, 0, 0.62)
+	}
+	return ui.RGBA(245, 130, 0, 0.55)
+}
+
 // SyntaxPalette holds the fixed Shiki syntax highlighting tokens shared by
 // code blocks and tool code viewers.
 type SyntaxPalette struct {

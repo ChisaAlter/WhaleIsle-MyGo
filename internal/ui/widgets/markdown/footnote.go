@@ -25,7 +25,7 @@ func viewFootnotes(c *ui.Context, node *extast.FootnoteList, source string, st S
 		if border.A == 0 {
 			border = c.Theme().Border
 		}
-		ui.Box(c).FillWidth().Height(.5).Background(border)
+		design.Hairline(c, false, border)
 		for footnote := node.FirstChild(); footnote != nil; footnote = footnote.NextSibling() {
 			item := footnote.(*extast.Footnote)
 			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Start).Children(func() {
