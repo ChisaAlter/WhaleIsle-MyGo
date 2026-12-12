@@ -190,3 +190,108 @@ func TestRollbackAndDiscardTopLevelNodeModulesJunction(t *testing.T) {
 		t.Fatalf("after RollbackInstall, sentinel = %q, %v", got, err)
 	}
 }
+
+func TestRollbackWithShellMetacharacterJunctions(t *testing.T) {
+	workDir := t.TempDir()
+	t.Chdir(workDir)
+
+	const markerDir = "pwned_marker_dir"
+	sourceRoot := t.TempDir()
+	metaTarget := filepath.Join(sourceRoot, "pkg&a^%TEMP%")
+	danglingMetaTarget := filepath.Join(sourceRoot, "dangling&mkdir;"+markerDir+"^%TEMP%")
+	if err := os.MkdirAll(metaTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	metaSrcFile := filepath.Join(metaTarget, "index.js")
+	if err := os.WriteFile(metaSrcFile, []byte("meta-source"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	profileDir := t.TempDir()
+	pkgJSONPath := filepath.Join(profileDir, "package.json")
+	if err := os.WriteFile(pkgJSONPath, []byte(`{"name":"orig"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	metaLink := filepath.Join(profileDir, "node_modules", "pkg&mkdir;"+markerDir+"^%USERNAME%")
+	danglingMetaLink := filepath.Join(profileDir, "node_modules", "dangling&link^%TEMP%")
+	if err := createWindowsJunction(metaLink, metaTarget); err != nil {
+		t.Fatalf("createWindowsJunction(%s -> %s): %v", metaLink, metaTarget, err)
+	}
+	if err := createWindowsJunction(danglingMetaLink, danglingMetaTarget); err != nil {
+		t.Fatalf("createWindowsJunction(%s -> %s): %v", danglingMetaLink, danglingMetaTarget, err)
+	}
+
+	snap, err := CaptureInstallSnapshot(profileDir)
+	if err != nil {
+		t.Fatalf("CaptureInstallSnapshot: %v", err)
+	}
+
+	for rel, wantTarget := range map[string]string{
+		filepath.Join("node_modules", filepath.Base(metaLink)):         metaTarget,
+		filepath.Join("node_modules", filepath.Base(danglingMetaLink)): danglingMetaTarget,
+	} {
+		snapPath := filepath.Join(snap.Dir, rel)
+		st, err := os.Lstat(snapPath)
+		if err != nil {
+			t.Fatalf("Lstat(%s): %v", snapPath, err)
+		}
+		if st.Mode()&os.ModeIrregular == 0 || st.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("%s mode = %v, expected Windows junction (ModeIrregular without ModeSymlink)", snapPath, st.Mode())
+		}
+		gotTarget, err := os.Readlink(snapPath)
+		if err != nil {
+			t.Fatalf("Readlink(%s): %v", snapPath, err)
+		}
+		if !strings.EqualFold(filepath.Clean(gotTarget), filepath.Clean(wantTarget)) {
+			t.Fatalf("Readlink(%s) = %q, want %q", snapPath, gotTarget, wantTarget)
+		}
+	}
+
+	// Simulate failed install mutating package.json and removing metacharacter junctions.
+	if err := os.WriteFile(pkgJSONPath, []byte(`{"name":"corrupt"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(metaLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(danglingMetaLink); err != nil {
+		t.Fatal(err)
+	}
+
+	res := RollbackInstall(snap, Result{Spec: "github:acme/meta", Error: "install failed"})
+	if res.OK || !res.RolledBack || res.RollbackError != "" {
+		t.Fatalf("RollbackInstall = %+v", res)
+	}
+
+	if got, err := os.ReadFile(filepath.Join(metaLink, "index.js")); err != nil || string(got) != "meta-source" {
+		t.Fatalf("restored metacharacter junction content = %q, %v", got, err)
+	}
+	if gotTarget, err := os.Readlink(metaLink); err != nil || !strings.EqualFold(filepath.Clean(gotTarget), filepath.Clean(metaTarget)) {
+		t.Fatalf("restored metaLink target = %q, %v", gotTarget, err)
+	}
+	if gotTarget, err := os.Readlink(danglingMetaLink); err != nil || !strings.EqualFold(filepath.Clean(gotTarget), filepath.Clean(danglingMetaTarget)) {
+		t.Fatalf("restored danglingMetaLink target = %q, %v", gotTarget, err)
+	}
+	if _, err := os.Lstat(filepath.Join(workDir, markerDir)); !os.IsNotExist(err) {
+		t.Fatalf("shell command appears to have executed; marker %s exists (err=%v)", markerDir, err)
+	}
+}
+
+func TestCreateWindowsJunctionValidation(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "bad-link")
+	if err := createWindowsJunction(link, "C:\\bad\x00target"); err == nil {
+		t.Fatal("expected error for target containing NUL byte")
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("link directory should not exist after NUL validation error: %v", err)
+	}
+
+	oversizedTarget := `C:\` + strings.Repeat("a", 9000)
+	if err := createWindowsJunction(link, oversizedTarget); err == nil {
+		t.Fatal("expected error for target exceeding 16 KB reparse buffer")
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("link directory should not exist after size validation error: %v", err)
+	}
+}

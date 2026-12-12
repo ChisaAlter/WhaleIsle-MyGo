@@ -241,43 +241,49 @@ func (s *Scheduler) runDeferred(group string) {
 }
 
 func (s *Scheduler) observe(r Readiness) {
-	switch r.Level {
-	case WorkbenchReady:
-		s.stopFallback(r.Generation)
-		s.drain(r.Generation)
-		s.armIdle()
-	case EventsReady:
-		s.armFallback(r.Generation)
-	case NotReady:
-		// The generation stopped: its queued Tier B work belongs to a Host
-		// that is gone.
-		s.mu.Lock()
-		clear(s.queued)
-		s.mu.Unlock()
-		s.stopFallback(r.Generation)
-	}
-}
-
-func (s *Scheduler) armFallback(gen uint64) {
+	// Reports are published before listeners are called; concurrent transitions
+	// can therefore arrive here out of order. Never retire a newer timer.
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.fallback[gen] != nil || s.Fallback <= 0 {
+	if s.tracker.Current() != r {
+		s.mu.Unlock()
 		return
 	}
-	s.fallback[gen] = time.AfterFunc(s.Fallback, func() {
-		if r := s.tracker.Current(); r.Generation == gen && r.Level >= EventsReady {
-			startuptrace.Mark("startup.tier_b_fallback")
-			s.drain(gen)
+	if t := s.fallback[r.Generation]; t != nil {
+		t.Stop()
+		delete(s.fallback, r.Generation)
+	}
+	switch r.Level {
+	case EventsReady:
+		if s.Fallback > 0 {
+			var timer *time.Timer
+			timer = time.AfterFunc(s.Fallback, func() {
+				s.mu.Lock()
+				s.fireFallbackLocked(r, timer)
+			})
+			s.fallback[r.Generation] = timer
 		}
-	})
+	case NotReady:
+		delete(s.queued, r.Generation)
+	}
+	s.mu.Unlock()
+	if r.Level == WorkbenchReady {
+		s.drain(r.Generation)
+		s.armIdle()
+	}
 }
 
-func (s *Scheduler) stopFallback(gen uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if t := s.fallback[gen]; t != nil {
-		t.Stop()
-		delete(s.fallback, gen)
+// fireFallbackLocked consumes the timer and releases s.mu on every path.
+func (s *Scheduler) fireFallbackLocked(r Readiness, timer *time.Timer) {
+	if s.fallback[r.Generation] != timer {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.fallback, r.Generation)
+	current := s.tracker.Current() == r
+	s.mu.Unlock()
+	if current {
+		startuptrace.Mark("startup.tier_b_fallback")
+		s.drain(r.Generation)
 	}
 }
 

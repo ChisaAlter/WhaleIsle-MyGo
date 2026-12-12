@@ -169,8 +169,11 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 			d.OnSetRestartPreference != nil, d.OnDetectElectron != nil, d.OnCheckUpdates != nil,
 			d.OnBrowseWorkspace != nil, d.OnOpenComponents != nil, d.OnOpenImport != nil,
 			d.OnOpenHostDiagnostics != nil, d.OnOpenUpdatePreferences != nil).
-			s(d.Version, d.LastAction, d.Err)
+			s(d.Version, d.LastAction, d.Err, d.PreferenceSaveErr).
+			b(d.PreferencesPending, d.OnRetryPreferences != nil)
 		boolPtrMemo(k, d.AutoStartDesktop)
+		boolPtrMemo(k, d.ApprovalNotifications)
+		k.b(d.OnSetApprovalNotifications != nil)
 		boolPtrMemo(k, d.Fields.CloseToTray)
 		boolPtrMemo(k, d.Fields.HarnessAutoRestart)
 		boolPtrMemo(k, d.Fields.OpenAtLogin)

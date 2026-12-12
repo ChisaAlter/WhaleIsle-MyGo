@@ -22,6 +22,15 @@ func connectionUnavailableMessage(bootstrapError string, offline, lost bool) str
 	return ""
 }
 
+// connectionRetryAction offers a manual retry only after an interrupted or
+// failed connection. Calling it mid-dial would cancel a healthy attempt.
+func connectionRetryAction(st harness.Status, ready, lost bool, failure string, retry func()) func() {
+	if st.State == harness.Ready && !ready && (lost || failure != "") {
+		return retry
+	}
+	return nil
+}
+
 // Main panel selection preserves marketplace, scheduler, assistant and
 // per-session composer drafts while retiring the previous page's surface.
 func (s *mainState) selectMainPanel(panel string) {
@@ -72,9 +81,11 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 	m.ConnectionEpoch = uint64(s.bootStatus.Generation)
 	m.DesktopUpdateInstalling = uFrame.Installing
 	m.DesktopUpdatePhase, m.DesktopUpdateDetail = uFrame.Phase, uFrame.Detail
-	if m.OnReconnect == nil {
-		m.OnReconnect = s.requestConnectionReconnect
+	retry := m.OnReconnect
+	if retry == nil {
+		retry = s.requestConnectionReconnect
 	}
+	m.OnReconnect = connectionRetryAction(s.bootStatus, s.dshMuxReady, s.dshMuxLost, s.dshBootstrapError, retry)
 	curRoute := s.currentRoute()
 	m.RightPaneOpen = s.filesPaneOpen && !curRoute.IsMarket() && !curRoute.IsSchedule() && !assistantOpen
 	m.ActivePanel = ""
