@@ -159,7 +159,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 				})
 			})
 		} else {
-			DrawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil })
+			drawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil }, false)
 			if !w.Loaded && w.isReloading(m.WorkspaceRoot) {
 				ui.Text(c, word("正在加载仓库状态…", "Loading repository status…")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 			} else if !w.Repository {
