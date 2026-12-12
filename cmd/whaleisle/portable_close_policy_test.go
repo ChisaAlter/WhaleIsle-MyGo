@@ -24,3 +24,9 @@ func TestPrivateDesktopCannotHideWithoutTray(t *testing.T) {
 		t.Fatal("isolated QA desktop must not hide without a tray")
 	}
 }
+
+func (s *mainState) shouldCloseToTray() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closeToTray && !isolatedDesktopRun()
+}

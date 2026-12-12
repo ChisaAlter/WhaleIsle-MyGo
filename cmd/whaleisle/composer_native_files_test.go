@@ -1,12 +1,40 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"github.com/egoist/mygo/ui"
 	"os"
 	"path/filepath"
 	"testing"
 	"whaleisle/internal/ui/composer"
+	"whaleisle/internal/ui/i18n"
 )
+
+func insertNativeComposerFiles(d *composer.DraftState, cwd string, paths []string, local bool) ([]string, error) {
+	if d == nil || d.Sending {
+		return nil, errors.New(i18n.T(i18n.KeyCmdComposerWaitSendFiles))
+	}
+	if !local {
+		return paths, nil
+	}
+	files, err := inspectComposerFiles(context.Background(), paths, false)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := planNativeComposerFiles(cwd, files, local)
+	if err != nil {
+		return nil, err
+	}
+	if !d.InsertPreparedReferences(plan.references) {
+		return nil, errors.New(i18n.T(i18n.KeyCmdComposerFinishComposition))
+	}
+	uploads := make([]string, 0, len(plan.uploads))
+	for _, a := range plan.uploads {
+		uploads = append(uploads, a.Path)
+	}
+	return uploads, nil
+}
 
 func TestComposerNativeFilesSelectionAndRouting(t *testing.T) {
 	root := t.TempDir()

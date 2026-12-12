@@ -258,7 +258,6 @@ jobs:
             ./internal/ui/toastpolicy \
             ./internal/ui/usage \
             ./internal/ui/webview \
-            ./internal/ui/welcome \
             ./internal/ui/widgets \
             ./internal/ui/widgets/ansi \
             ./internal/ui/widgets/diff \

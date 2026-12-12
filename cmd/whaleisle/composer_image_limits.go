@@ -9,19 +9,6 @@ import (
 	"whaleisle/internal/ui/i18n"
 )
 
-// Header-only classification and stat sizes avoid loading files just to enforce
-// limits. No Host projection means no invented client-side image limits.
-func validateComposerImageIntake(existing []session.ComposerAttachment, paths []string, limits *session.ComposerImageLimits) error {
-	if limits == nil {
-		return nil
-	}
-	files, err := inspectComposerFiles(context.Background(), paths, false)
-	if err != nil {
-		return err
-	}
-	return validateComposerImageMetadata(context.Background(), existing, files, limits)
-}
-
 func validateComposerImageMetadata(ctx context.Context, existing []session.ComposerAttachment, files []composerFileInfo, limits *session.ComposerImageLimits) error {
 	if limits == nil {
 		return nil

@@ -225,12 +225,9 @@ type mainState struct {
 	desktopCompanionPanel *desktopCompanion
 	trayHideNotice        trayHideNotice
 	trayHideNotification  *mygo.Notification
-	welcomeWin            *welcomeWindow
 	// whaleBridgeWin is the single embedded WhaleBridge management window
 	// (port of reference/electron/src/main/whalebridge-window.js).
 	whaleBridgeWin *whaleBridgeWindow
-	credsMissing   bool
-	welcomeDone    bool
 	bridgeAlerts   *bridgeAlertUI
 	cfgStore       *config.Store
 	// minimalSuggestion observes startup responsiveness once per launch; its
@@ -397,7 +394,6 @@ type mainState struct {
 	workspaceMenuOpen        bool
 	workspacePickerAnchor    ui.Handle
 	workspaceRenameDraft     string
-	pendingDeeplink          deeplink.Target
 	settingsDrafts           []settingsDraftSlot
 	workspaceSessions        workspaceSessionLayouts
 	layout                   frame.LayoutSizes
@@ -1010,7 +1006,6 @@ func (s *mainState) applyDeeplink(t deeplink.Target) {
 		s.assistantService().SuspendViews()
 	}
 	s.mu.Lock()
-	s.pendingDeeplink = t
 	switch t.Action {
 	case deeplink.ActionSettings:
 		s.setMainRouteLocked(routeSettings)
@@ -1074,23 +1069,6 @@ func (s *mainState) applyDeeplink(t deeplink.Target) {
 		s.setMainRouteLocked(routeConversation)
 		s.filesPaneOpen = true
 		s.rightPaneTab = "agents"
-	case deeplink.ActionAuth:
-		s.setMainRouteLocked(routeSettings)
-		// OAuth return from account/startSignIn (callbackOrigin whaleisle://auth).
-		s.settingsEmbeddedSection = ""
-		s.settingsCredentialsActive = false
-		s.settingsDesktopActive = false
-		s.settingsAccountActive = true
-		s.settingsAppearanceActive = false
-		s.settingsInterfaceActive = false
-		s.settingsConversationActive = false
-		s.settingsFeaturesActive = false
-		s.settingsModelsActive = false
-		s.settingsMCPActive = false
-		s.settingsPluginsActive = false
-		s.settingsSkillsActive = false
-		s.settingsAgentPresetsActive = false
-		s.settingsAboutActive = false
 	case deeplink.ActionSession:
 		s.setMainRouteLocked(routeConversation)
 		if s.sessions != nil && t.SessionID != "" {
@@ -1100,18 +1078,9 @@ func (s *mainState) applyDeeplink(t deeplink.Target) {
 		// Raise the current destination without changing its route.
 	}
 	win := s.win
-	usage := s.usage
-	sessions := s.sessions
 	s.mu.Unlock()
 	s.syncMainRouteResources()
 	s.showMainWindow()
-	if t.Action == deeplink.ActionAuth && usage != nil {
-		sid := ""
-		if sessions != nil {
-			sid = sessions.SelectedSessionID()
-		}
-		usage.Refresh(context.Background(), sid)
-	}
 	if win != nil {
 		win.Update(func() {})
 	}
@@ -1332,12 +1301,6 @@ func (s *mainState) updateDownloadRoute() string {
 		return s.cfgStore.Get().DownloadRoute
 	}
 	return ""
-}
-
-func (s *mainState) shouldCloseToTray() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.closeToTray && !isolatedDesktopRun()
 }
 
 // acceptOpenHookPath is a one-shot acceptance driver: write a panel id, app opens it.
@@ -2545,21 +2508,8 @@ func main() {
 		state.mu.Unlock()
 		state.launcherController().SetCloseToTray(cfg.CloseToTray)
 
-		if creds, err := credentials.LoadInRoot(userData, profileRoot); err != nil {
+		if _, err := credentials.LoadInRoot(userData, profileRoot); err != nil {
 			log.Println("credentials:", err)
-		} else {
-			state.mu.Lock()
-			// Electron welcome-window gate: a profile without a stored API key
-			// sees the welcome window before the workbench opens.
-			state.credsMissing = strings.TrimSpace(creds.APIKey) == ""
-			var markerErr error
-			if profileRoot != nil {
-				_, markerErr = profileRoot.Stat(welcomeMarker)
-			} else {
-				_, markerErr = os.Stat(filepath.Join(userData, welcomeMarker))
-			}
-			state.welcomeDone = markerErr == nil
-			state.mu.Unlock()
 		}
 		startuptrace.Mark("config.loaded")
 		// The stored policy is in force before the first frame, so a profile
@@ -2637,8 +2587,7 @@ func main() {
 		endSeed()
 		// Start Host preparation and launch in parallel with mygo.NewWindow
 		// when auto-start is allowed, keeping WorkbenchOnly strict at 0 starts.
-		welcomePending := state.welcomeRequired() && !hidden && !background
-		earlyBoot := cfg.AutoStartDesktop && !cfg.SkipUserPlugins && !welcomePending
+		earlyBoot := cfg.AutoStartDesktop && !cfg.SkipUserPlugins
 		if earlyBoot {
 			state.mu.Lock()
 			state.bootWindowDeferred = true
@@ -2871,12 +2820,7 @@ func main() {
 		}
 		if earlyBoot {
 			state.completeBootWindowAttach(win)
-		}
-
-		// First-run account onboarding is separate from Host startup.
-		if welcomePending {
-			state.openWelcomeWindow(win, cfg)
-		} else if !earlyBoot {
+		} else {
 			state.beginWorkbenchBoot(cfg, win)
 		}
 	})

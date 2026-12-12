@@ -369,7 +369,6 @@ var migratedCmdFiles = []string{
 	"../../internal/app/updater/check.go",
 	"../../internal/app/updater/progress.go",
 	"visual_reply.go",
-	"welcome_window.go",
 	"whalebridge_window.go",
 }
 

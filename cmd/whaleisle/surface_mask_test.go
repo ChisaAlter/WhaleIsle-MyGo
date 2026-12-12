@@ -53,3 +53,21 @@ func TestExclusiveSurfaceMaskHidesOverlappingSurfaces(t *testing.T) {
 		t.Fatalf("dirPicker Open did not mask overlapping surfaces: %+v", mask)
 	}
 }
+
+func (s *mainState) exclusiveSurfaceMask() mainExclusiveSurfaceState {
+	ext := mainExclusiveSurfaceExternal{
+		assistantOpen: s.assistantService().Open(),
+		dirPickOpen:   s.dirPickerOpen(),
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.exclusiveSurfaceMaskLocked(ext)
+}
+
+func (m mainExclusiveSurfaceState) shellOverlayMasked() bool {
+	return m.modalMasked() || m.route.IsShellOverlay()
+}
+
+func (m mainExclusiveSurfaceState) nativeOverlayMasked() bool {
+	return m.modalMasked() || m.route.IsMarket() || m.route.IsSchedule() || m.route.IsAssistant() || m.assistantOpen || m.route.IsUsage() || m.route.IsIM() || m.route.IsRemote() || m.embeddedSection
+}

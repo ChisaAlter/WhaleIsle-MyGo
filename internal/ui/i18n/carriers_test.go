@@ -83,7 +83,6 @@ var carrierScan = []struct {
 	{"../planpreview", regexp.MustCompile(`Label\(|StatusMessage\(`)},
 	{"../sessioncost", regexp.MustCompile(`Label\(|costText\(`)},
 	{"../usage", regexp.MustCompile(`Label\(|usageText\(`)},
-	{"../welcome", regexp.MustCompile(`Label\(|Hint|Note:|\.Note\b|welcomeNoticeCopy\(`)},
 	{"../widgets", regexp.MustCompile(`Label\(|AckLive\(|StatusLine\(`)},
 	{"../widgets/ansi", regexp.MustCompile(`Label\(`)},
 	{"../widgets/diff", regexp.MustCompile(`Label\(`)},
@@ -1546,19 +1545,6 @@ func TestCarrierScannerCatchesRawErrors(t *testing.T) {
 	bad := []byte("Label(\"fail: \" + err.Error())\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", bad, pat); len(hits) != 1 {
 		t.Fatalf("expected 1 line carrier violation, got %v", hits)
-	}
-	var welcomePat *regexp.Regexp
-	for _, entry := range carrierScan {
-		if entry.dir == "../welcome" {
-			welcomePat = entry.carrier
-			break
-		}
-	}
-	if welcomePat == nil {
-		t.Fatal("missing ../welcome entry in carrierScan")
-	}
-	if hits := scanRawCarrierViolations("../welcome", "model.go", []byte("return Model{Note: err.Error()}\n"), welcomePat); len(hits) != 1 {
-		t.Fatalf("expected ../welcome carrierScan to catch Model{Note: err.Error()}, got %v", hits)
 	}
 	ok := []byte("ui.Text(c, \"ok\"); log.Print(err.Error())\ncoss.Alert(c, \"ok\", \"\", coss.AlertOptions{}); log.Print(err.Error())\nLabel(err.Error()) // verbatim-diagnostics\n")
 	if hits := scanRawCarrierViolations("../demo", "demo.go", ok, pat); len(hits) != 0 {

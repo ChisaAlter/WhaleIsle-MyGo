@@ -156,20 +156,17 @@ func TestSettingsMarketUsesModalShellAndReturnsToGeneral(t *testing.T) {
 }
 
 func TestSettingsExternalSelectionReplacesEmbeddedMarket(t *testing.T) {
-	for _, target := range []deeplink.Target{{Action: deeplink.ActionSettings, Section: "models"}, {Action: deeplink.ActionAuth}} {
-		t.Run(string(target.Action)+target.Section, func(t *testing.T) {
-			s := mainState{settingsEmbeddedSection: settings.SectionMarket}
-			s.applyDeeplink(target)
-			m := s.settingsSectionModel(settings.Model{ModelsActive: s.settingsModelsActive, AccountActive: s.settingsAccountActive}, func(*ui.Context, settings.SectionID) {
-				t.Fatal("external settings entry still paints Market")
-			})
-			if s.settingsEmbeddedSection != "" || m.SectionContent != nil || m.ActiveSection != "" || !s.currentRoute().IsSettings() {
-				t.Fatal("external selection retained embedded Market")
-			}
-			if target.Action == deeplink.ActionAuth && !m.AccountActive || target.Section == "models" && !m.ModelsActive {
-				t.Fatal("external selection lost its requested dedicated page")
-			}
-		})
+	target := deeplink.Target{Action: deeplink.ActionSettings, Section: "models"}
+	s := mainState{settingsEmbeddedSection: settings.SectionMarket}
+	s.applyDeeplink(target)
+	m := s.settingsSectionModel(settings.Model{ModelsActive: s.settingsModelsActive, AccountActive: s.settingsAccountActive}, func(*ui.Context, settings.SectionID) {
+		t.Fatal("external settings entry still paints Market")
+	})
+	if s.settingsEmbeddedSection != "" || m.SectionContent != nil || m.ActiveSection != "" || !s.currentRoute().IsSettings() {
+		t.Fatal("external selection retained embedded Market")
+	}
+	if !m.ModelsActive {
+		t.Fatal("external selection lost its requested dedicated page")
 	}
 }
 

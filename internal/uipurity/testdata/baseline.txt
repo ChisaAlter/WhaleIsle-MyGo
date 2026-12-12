@@ -45,10 +45,6 @@ cmd/whaleisle/voice_devices.go	go	1
 cmd/whaleisle/voice_devices.go	snapshot	2
 cmd/whaleisle/wallpaper_background.go	go	2
 cmd/whaleisle/wallpaper_background.go	import	1
-cmd/whaleisle/welcome_window.go	go	4
-cmd/whaleisle/welcome_window.go	import	1
-cmd/whaleisle/welcome_window.go	snapshot	7
-cmd/whaleisle/welcome_window.go	timer	1
 cmd/whaleisle/workbench_host.go	go	1
 cmd/whaleisle/workbench_host.go	import	1
 cmd/whaleisle/workbench_host.go	snapshot	2

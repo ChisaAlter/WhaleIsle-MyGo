@@ -90,7 +90,7 @@ func (b mainUpdaterBridge) Environment() updater.ShellEnvironment {
 		DownloadRoute:      route,
 		UpdateProxy:        proxy,
 		Quitting:           b.s.quitting,
-		WorkbenchCanPrompt: !curRoute.IsSettings() && !curRoute.IsMaintenance() && b.s.welcomeWin == nil && b.s.confirmAsk == nil,
+		WorkbenchCanPrompt: !curRoute.IsSettings() && !curRoute.IsMaintenance() && b.s.confirmAsk == nil,
 		LauncherStartBusy:  startBusy,
 		LauncherImportBusy: b.s.launcherImportBusy,
 		TaskRestartPending: b.s.taskRestartPending,

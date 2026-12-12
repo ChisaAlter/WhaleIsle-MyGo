@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	projectctl "whaleisle/internal/app/project"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -9,13 +10,13 @@ func TestProjectDirectoryContributionAvailabilityLabelsRefusalAndPickerScope(t *
 	locale := i18n.Locale()
 	t.Cleanup(func() { i18n.SetLocale(locale) })
 	state := func(path string) (bool, bool) { return path == "/active", path == "/refused" }
-	if got := projectWorkspaceDirectoryActions(false, state, func(string) {}); len(got) != 0 {
+	if got := projectctl.WorkspaceDirectoryActions(false, state, func(string) {}); len(got) != 0 {
 		t.Fatal("unavailable Project contributed a directory action")
 	}
 	for _, language := range []string{i18n.LocaleZH, i18n.LocaleEN} {
 		i18n.SetLocale(language)
 		var selected string
-		actions := projectWorkspaceDirectoryActions(true, state, func(path string) { selected = path })
+		actions := projectctl.WorkspaceDirectoryActions(true, state, func(path string) { selected = path })
 		if len(actions) != 1 {
 			t.Fatalf("Project contribution count=%d", len(actions))
 		}

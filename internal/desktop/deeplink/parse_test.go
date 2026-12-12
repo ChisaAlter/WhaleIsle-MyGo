@@ -18,7 +18,6 @@ func TestParse(t *testing.T) {
 		{"whaleisle://market", ActionMarket, "", "", true},
 		{"whaleisle://schedule", ActionSchedule, "", "", true},
 		{"whaleisle://agents", ActionAgents, "", "", true},
-		{"whaleisle://auth", ActionAuth, "", "", true},
 		{"whaleisle:///?action=settings&section=desktop", ActionSettings, "", "desktop", true},
 		{"https://example.com", "", "", "", false},
 		{"", "", "", "", false},

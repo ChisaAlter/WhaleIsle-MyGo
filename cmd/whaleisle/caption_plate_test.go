@@ -28,23 +28,3 @@ func TestMainWindowCaptionPlateSitsAtTop12(t *testing.T) {
 		}
 	}
 }
-
-// First-run onboarding retains the same native caption geometry as the workbench.
-func TestWelcomeCaptionPlateSharesTop12(t *testing.T) {
-	platePattern := regexp.MustCompile(`WindowsCaptionButtons:\s*&mygo\.WindowsCaptionButtonOptions\{[^}]*\}`)
-	for _, file := range []string{"welcome_window.go"} {
-		body, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plates := platePattern.FindAllString(string(body), -1)
-		if len(plates) == 0 {
-			t.Fatalf("%s no longer declares a native caption plate", file)
-		}
-		for _, plate := range plates {
-			if !strings.Contains(plate, "Top: 12") || !strings.Contains(plate, "Width: 32") || !strings.Contains(plate, "Height: 32") {
-				t.Fatalf("%s caption plate %q is not the 32x32 top-12 plate", file, plate)
-			}
-		}
-	}
-}
