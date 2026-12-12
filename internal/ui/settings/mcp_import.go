@@ -12,10 +12,18 @@ import (
 
 type MCPImportAccess struct {
 	State                     mcpconfig.ImportState
+	OnOpen, OnClose           func()
 	OnInput                   func(string, string)
 	OnParse, OnClear, OnStage func()
 	OnSelect                  func(int)
 	OnReplace                 func(bool)
+}
+
+func mcpImportFailureSentence(raw, fallback string) string {
+	if message, ok := mcpconfig.ImportKnownMessage(raw); ok {
+		return message
+	}
+	return fallback
 }
 
 func mcpImportContent(c *ui.Context, a *MCPImportAccess, busy bool, fg, muted ui.Color) {
@@ -49,9 +57,10 @@ func mcpImportContent(c *ui.Context, a *MCPImportAccess, busy bool, fg, muted ui
 		}
 	})
 	if s.Err != "" {
-		settingsFailureLine(c, "mcp:import", providerCopy("没能解析这份 MCP 配置，请检查内容后重试。", "The MCP configuration could not be parsed. Check it and try again."), s.Err)
+		fallback := providerCopy("没能解析这份 MCP 配置，请检查内容后重试。", "The MCP configuration could not be parsed. Check it and try again.")
+		settingsFailureLine(c, "mcp:import", mcpImportFailureSentence(s.Err, fallback), s.Err)
 	}
-	settingsNotice(c, "mcp_import:48", s.Notice != "", func() string { return s.Notice })
+	settingsNotice(c, "mcp_import:48", s.Notice != "", func() string { return mcpconfig.ImportMessage(s.Notice) })
 	if !s.Ready {
 		return
 	}
@@ -67,7 +76,8 @@ func mcpImportContent(c *ui.Context, a *MCPImportAccess, busy bool, fg, muted ui
 			a.OnSelect(choice)
 		}
 		if row.Err != "" {
-			settingsFailureLine(c, "mcp:import-row/"+row.ID, providerCopy("这一行没能导入，请检查后重试。", "This row could not be imported. Check it and try again."), row.Err)
+			fallback := providerCopy("这一行没能导入，请检查后重试。", "This row could not be imported. Check it and try again.")
+			settingsFailureLine(c, "mcp:import-row/"+row.ID, mcpImportFailureSentence(row.Err, fallback), row.Err)
 		}
 	}
 	if s.Selected < 0 || s.Selected >= len(s.Candidates) {
@@ -91,7 +101,7 @@ func mcpImportContent(c *ui.Context, a *MCPImportAccess, busy bool, fg, muted ui
 	}
 	kHint(c, fmt.Sprintf(mcpCatalogText("环境变量 %d 项，请求头 %d 项；值在载入后的编辑器中复核。", "%d environment entries, %d headers; review their values in the editor after loading."), selected.EnvCount, selected.HeaderCount))
 	for _, warning := range selected.Warnings {
-		kHint(c, warning)
+		kHint(c, mcpconfig.ImportMessage(warning))
 	}
 	replacement := s.ReplaceExisting
 	if selected.Existing {
@@ -110,11 +120,14 @@ func mcpImportPane(c *ui.Context, a *MCPImportAccess, busy bool, fg, muted ui.Co
 		return
 	}
 	box := ui.Column(c.Key("mcp-import-dialog"))
-	open := ui.Local(box, "open", func() bool { return false })
 	box.Children(func() {
-		if kButtonDisabled(c, mcpCatalogText("从 JSON 导入", "Import from JSON"), busy).AlignSelf(ui.Start).Clicked() {
-			*open = true
+		if kButtonDisabled(c, mcpCatalogText("从 JSON 导入", "Import from JSON"), busy).AlignSelf(ui.Start).Clicked() && a.OnOpen != nil {
+			a.OnOpen()
 		}
-		bodyDialog(c, open, mcpCatalogText("导入 MCP 服务器", "Import MCP server"), func() { mcpImportContent(c, a, busy, fg, muted) })
+		open := a.State.Open
+		bodyDialog(c, &open, mcpCatalogText("导入 MCP 服务器", "Import MCP server"), func() { mcpImportContent(c, a, busy, fg, muted) }, ui.DialogOptions{DismissDisabled: busy})
+		if a.State.Open && !open && !busy && a.OnClose != nil {
+			a.OnClose()
+		}
 	})
 }

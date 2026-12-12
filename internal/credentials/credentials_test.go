@@ -393,6 +393,14 @@ func TestLoadMissingLocalState(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Load(dir)
+	if runtime.GOOS == "darwin" {
+		// macOS safeStorage uses Keychain rather than Chromium's Local State file,
+		// and rejects truncated v10 payloads before querying Keychain.
+		if err == nil || !strings.Contains(err.Error(), "macOS safeStorage") {
+			t.Fatalf("want macOS safeStorage error, got: %v", err)
+		}
+		return
+	}
 	if err == nil || !strings.Contains(err.Error(), "Local State") {
 		t.Fatalf("want missing-Local-State error, got: %v", err)
 	}

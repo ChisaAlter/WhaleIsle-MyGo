@@ -249,24 +249,30 @@ func paintCommitCheckbox(c *ui.Context, w *Workbench, path string) {
 	}
 }
 func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
+	paintCommitSelectionWithBar(c, m, fg, muted, true)
+}
+
+func paintCommitSelectionWithBar(c *ui.Context, m Model, fg, muted ui.Color, showSelectBar bool) {
 	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
 	w := m.Workbench
 	s := w.commitState()
 	ui.Text(c, word("勾选文件将提交其已保存的完整工作副本（含该文件未暂存修改）；未勾选的暂存保持不变。", "Checked files commit their complete saved working copies, including unstaged edits. Unchecked staging is preserved.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
-		if widgets.Button(c, colors, word("全选", "Select all"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
-			s.Excluded = map[string]bool{}
-			s.LargeAcknowledged = false
-			w.invalidateCommitReview()
-		}
-		if widgets.Button(c, colors, word("全不选", "Select none"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
-			for _, ch := range w.Changes {
-				s.Excluded[ch.Path] = true
+	if showSelectBar {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).Children(func() {
+			if widgets.Button(c, colors, word("全选", "Select all"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Shrink(0).Clicked() {
+				s.Excluded = map[string]bool{}
+				s.LargeAcknowledged = false
+				w.invalidateCommitReview()
 			}
-			s.LargeAcknowledged = false
-			w.invalidateCommitReview()
-		}
-	})
+			if widgets.Button(c, colors, word("全不选", "Select none"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Shrink(0).Clicked() {
+				for _, ch := range w.Changes {
+					s.Excluded[ch.Path] = true
+				}
+				s.LargeAcknowledged = false
+				w.invalidateCommitReview()
+			}
+		})
+	}
 	if s.ScanError != "" {
 		ui.Text(c, word("大文件扫描失败：", "Large-file scan failed: ")+s.ScanError).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
 	}
@@ -276,13 +282,13 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 		ui.Text(c, GitLocale("commit.largeFileHint")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
 		for _, file := range s.LargeFiles {
 			f := file
-			ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
-				ui.Text(c, fmt.Sprintf("%s · %.2f MiB", f.Path, float64(f.Size)/(1024*1024))).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(1.5)).Children(func() {
+				ui.Text(c, fmt.Sprintf("%s · %.2f MiB", f.Path, float64(f.Size)/(1024*1024))).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
 				caption := word("排除此文件", "Exclude file")
 				if s.Excluded[f.Path] {
 					caption = word("已排除（点此包含）", "Excluded (include)")
 				}
-				if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
+				if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Shrink(0).Clicked() {
 					s.Excluded[f.Path] = !s.Excluded[f.Path]
 					s.LargeAcknowledged = false
 					w.invalidateCommitReview()
@@ -329,11 +335,11 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 			}
 			return
 		}
-		ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
-			if widgets.Button(c, colors, word("核对所选文件并提交…", "Review selected files to commit…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Clicked() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).Children(func() {
+			if widgets.Button(c, colors, word("核对所选文件并提交…", "Review selected files to commit…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Shrink(0).Clicked() {
 				beginCommitPreparation(c, m, false, false)
 			}
-			if widgets.Button(c, colors, word("核对提交并推送…", "Review commit and push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Clicked() {
+			if widgets.Button(c, colors, word("核对提交并推送…", "Review commit and push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Shrink(0).Clicked() {
 				beginCommitPreparation(c, m, true, false)
 			}
 		})
@@ -363,7 +369,7 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 	if s.PRPlan != nil {
 		paintPRReview(c, *s.PRPlan, fg, muted)
 	}
-	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).Children(func() {
 		caption := word("确认提交所选文件", "Confirm selected commit")
 		if s.Push {
 			caption = word("确认所选提交并推送", "Confirm selected commit and push")
@@ -371,10 +377,10 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 		if s.PRPlan != nil {
 			caption = word("确认提交、推送并创建", "Confirm commit, push and create ") + pullRequestModeLabel(s.PRPlan.Draft)
 		}
-		if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM}).Clicked() {
+		if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM}).Shrink(0).Clicked() {
 			confirmSelectedCommit(c, m)
 		}
-		if widgets.Button(c, colors, word("取消核对", "Cancel review"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
+		if widgets.Button(c, colors, word("取消核对", "Cancel review"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Shrink(0).Clicked() {
 			w.invalidateCommitReview()
 			w.Status = ""
 		}

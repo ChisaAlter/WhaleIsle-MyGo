@@ -106,7 +106,14 @@ func (d mainWorkbenchDeps) hostDeps() workbench.HostDeps {
 				browser.Suspend()
 			}
 		},
-		RetireStaleInlineVisualPages: retireStaleInlineVisualPages,
+		StopInteractiveVisualReply: func() {
+			d.s.mu.Lock()
+			sessions := d.s.sessions
+			d.s.mu.Unlock()
+			if sessions != nil {
+				sessions.StopInteractiveVisualReply()
+			}
+		},
 	}
 }
 
