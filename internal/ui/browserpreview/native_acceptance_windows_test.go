@@ -215,21 +215,23 @@ func runNativeBrowserAcceptance(output string) error {
 				record["pendingOwnedScriptBeacons"] = len(beacons)
 				return fmt.Errorf("Browser load/title timed out: %+v", host.State())
 			}
+			var seenBeacons []string
 			beacon := func(want string) error {
 				timer := time.NewTimer(8 * time.Second)
 				defer timer.Stop()
 				for {
 					select {
 					case got := <-beacons:
+						seenBeacons = append(seenBeacons, got)
 						if got == want {
 							return nil
 						}
 					case <-timer.C:
-						return fmt.Errorf("owned page script/storage beacon missing: %s", want)
+						return fmt.Errorf("owned page script/storage beacon missing: %s (seen=%v)", want, seenBeacons)
 					}
 				}
 			}
-			var first, second *desktop.Host
+			var first, second, resumed *desktop.Host
 			check := func() error {
 				if err := call(func() error {
 					browser.NewTab(server.URL + "/alpha")
@@ -300,8 +302,8 @@ func runNativeBrowserAcceptance(output string) error {
 					owner.Cwd = "workspace-B"
 					browser.Navigate(server.URL + "/beta")
 					second = browser.current().Host
-					if second == nil || second == first || len(browser.Tabs) != 2 || browser.Tabs[0].workspace.key == browser.Tabs[1].workspace.key {
-						return fmt.Errorf("workspace switch did not create a separate native profile")
+					if second == nil || second == first || first.Alive() || len(browser.Tabs) != 2 || browser.Tabs[0].workspace.key == browser.Tabs[1].workspace.key {
+						return fmt.Errorf("workspace switch did not create a separate native profile and reclaim inactive tab")
 					}
 					second.SetViewport(&mygo.Rectangle{Width: 640, Height: 400})
 					return nil
@@ -318,14 +320,21 @@ func runNativeBrowserAcceptance(output string) error {
 					browser.CloseTab(1)
 					owner.Cwd = "workspace-A"
 					browser.Select(0)
+					resumed = browser.current().Host
+					if resumed == nil || resumed == first {
+						return fmt.Errorf("reselecting reclaimed tab did not create a fresh native Host")
+					}
 					browser.Navigate(server.URL + "/beta")
-					first.SetViewport(&mygo.Rectangle{Width: 640, Height: 400})
+					resumed.SetViewport(&mygo.Rectangle{Width: 640, Height: 400})
 					return nil
 				}); err != nil {
 					return err
 				}
-				if second.Alive() || !first.Alive() {
+				if first.Alive() || second.Alive() || !resumed.Alive() {
 					return fmt.Errorf("closing one Browser tab destroyed the wrong Host")
+				}
+				if err := wait(resumed, "/beta", "Beta native Browser"); err != nil {
+					return err
 				}
 				if err := beacon("beta:workspace-A"); err != nil {
 					return err
@@ -333,14 +342,14 @@ func runNativeBrowserAcceptance(output string) error {
 				record["nativeWorkspaceStorageIsolation"] = "pass"
 				if err := call(func() error {
 					browser.Hide()
-					if !first.Alive() {
-						return fmt.Errorf("hiding Browser destroyed its resident page")
+					if resumed.Alive() || browser.Tabs[0].Host != nil {
+						return fmt.Errorf("hiding Browser retained a resident native Host")
 					}
 					parent.SetSize(920, 680)
 					width, height := parent.Size()
 					record["ownedNativeWindowSizeDIP"] = []int{width, height}
 					browser.Close()
-					if first.Alive() || len(browser.Tabs) != 0 {
+					if first.Alive() || second.Alive() || resumed.Alive() || len(browser.Tabs) != 0 {
 						return fmt.Errorf("Browser Close left a native Host or tab resident")
 					}
 					return nil
@@ -354,7 +363,7 @@ func runNativeBrowserAcceptance(output string) error {
 			cleanupErr := call(func() error {
 				record["navigationEvents"] = append([]string(nil), events...)
 				browser.Close()
-				if (first != nil && first.Alive()) || (second != nil && second.Alive()) || len(browser.Tabs) != 0 {
+				if (first != nil && first.Alive()) || (second != nil && second.Alive()) || (resumed != nil && resumed.Alive()) || len(browser.Tabs) != 0 {
 					return fmt.Errorf("owned Browser Host remained alive after Close")
 				}
 				parent.Destroy()

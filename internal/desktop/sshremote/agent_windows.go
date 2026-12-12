@@ -59,8 +59,10 @@ func dialWindowsNamedPipe(ctx context.Context, pipePath string, timeout time.Dur
 		return nil, err
 	}
 	deadline := time.Now().Add(timeout)
+	usedCtxDeadline := false
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
+		usedCtxDeadline = true
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -88,6 +90,11 @@ func dialWindowsNamedPipe(ctx context.Context, pipePath string, timeout time.Dur
 		if remaining <= 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			// time.Until(ctxDeadline) can cross zero microseconds before ctx's timer
+			// goroutine marks ctx.Err() == context.DeadlineExceeded.
+			if usedCtxDeadline {
+				return nil, context.DeadlineExceeded
 			}
 			return nil, fmt.Errorf("windows openssh agent (%s): %w", pipePath, os.ErrDeadlineExceeded)
 		}
