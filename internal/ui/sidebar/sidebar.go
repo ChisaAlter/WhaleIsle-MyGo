@@ -438,37 +438,39 @@ func ViewPtr(c *ui.Context, m *Model) {
 				})
 			}
 			wide.Children(func() {
-				ui.Row(c).Key("sidebar-brand-row").FillWidth().Height(skinLayout.BrandHeight).Margin(0, 0, skinLayout.BrandBottom, 0).Gap(design.Sp(1.5)).AlignItems(ui.Center).
-					DragWindow().Children(func() {
-					sidebarBrandPtr(c, m, runtime.GOOS)
-					if m.OnToggle != nil {
-						collapse := coss.Button(c, "", coss.ButtonOptions{
-							Variant: coss.ButtonGhost,
-							Size:    coss.ButtonIconSM,
-							Label:   i18n.T(i18n.KeySidebarCollapse),
-							Key:     "sidebar-collapse",
-							Content: func() {},
-						}).Label(i18n.T(i18n.KeySidebarCollapse)).Tooltip(sidebarToggleTooltip(*m, i18n.T(i18n.KeySidebarCollapse))).
-							Size(28, 28).Shrink(0).Padding(0).Radius(design.RadiusMD).BorderWidth(0).Center()
-						collapseInk := t.MutedForeground
-						if collapse.Hovered() {
-							collapseInk = fg
+				ui.Column(c.Key("sidebar-brand-memo")).FillWidth().Shrink(0).Memo(sidebarBrandMemoVersion(m)).Children(func() {
+					ui.Row(c).Key("sidebar-brand-row").FillWidth().Height(skinLayout.BrandHeight).Margin(0, 0, skinLayout.BrandBottom, 0).Gap(design.Sp(1.5)).AlignItems(ui.Center).
+						DragWindow().Children(func() {
+						sidebarBrandPtr(c, m, runtime.GOOS)
+						if m.OnToggle != nil {
+							collapse := coss.Button(c, "", coss.ButtonOptions{
+								Variant: coss.ButtonGhost,
+								Size:    coss.ButtonIconSM,
+								Label:   i18n.T(i18n.KeySidebarCollapse),
+								Key:     "sidebar-collapse",
+								Content: func() {},
+							}).Label(i18n.T(i18n.KeySidebarCollapse)).Tooltip(sidebarToggleTooltip(*m, i18n.T(i18n.KeySidebarCollapse))).
+								Size(28, 28).Shrink(0).Padding(0).Radius(design.RadiusMD).BorderWidth(0).Center()
+							collapseInk := t.MutedForeground
+							if collapse.Hovered() {
+								collapseInk = fg
+							}
+							collapse.Children(func() {
+								ui.Icon(c, sidebarRailIcons["panel"]).Size(design.IconSM, design.IconSM).TextColor(collapseInk)
+							})
+							if collapse.Clicked() {
+								m.OnToggle()
+							}
 						}
-						collapse.Children(func() {
-							ui.Icon(c, sidebarRailIcons["panel"]).Size(design.IconSM, design.IconSM).TextColor(collapseInk)
-						})
-						if collapse.Clicked() {
-							m.OnToggle()
+					})
+					if m.OnCreate != nil {
+						newSessionButtonPtr(c, m)
+						if skinLayout.Skin != theme.SkinCodex {
+							ui.Box(c).Height(12)
 						}
 					}
 				})
-				if m.OnCreate != nil {
-					newSessionButtonPtr(c, m)
-					if skinLayout.Skin != theme.SkinCodex {
-						ui.Box(c).Height(12)
-					}
-				}
-				ui.Column(c).Label(sidebarLocaleText("panels.label")).FillWidth().Padding(0, design.Sp(0.5), design.Sp(2), design.Sp(0.5)).Gap(design.Sp(0.5)).Children(func() {
+				ui.Column(c.Key("sidebar-panels-memo")).Label(sidebarLocaleText("panels.label")).FillWidth().Padding(0, design.Sp(0.5), design.Sp(2), design.Sp(0.5)).Gap(design.Sp(0.5)).Memo(sidebarPanelsMemoVersion(m)).Children(func() {
 					nav := func(id, key string, drawIcon func(ui.Color), label string, fn func(), contextMenu func(*ui.Menu)) {
 						row := coss.Button(c, "", coss.ButtonOptions{
 							Variant: coss.ButtonGhost,
@@ -536,7 +538,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 				}
 				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(design.Sp(1)).Padding(design.Sp(0.6675), 0, 0, 0).Children(func() {
 					sectionInk := t.SidebarForeground
-					workspaceHeading(c, *m, menuOpen, fg, sectionInk)
+					workspaceHeadingPtr(c, m, menuOpen, fg, sectionInk)
 					batchToolbar(c, *m, fg)
 					m.scrollbarsVisible = sidebarScrollbarLinger(c, root)
 					searchActive := m.SearchQuery != nil && session.NormalizeSessionSearchQuery(*m.SearchQuery) != ""
@@ -568,7 +570,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 		}
 		batchResultReceipt(c, *m)
 		archiveUndoRow(c, *m)
-		ui.Column(c.Key("sidebar-footer")).FillWidth().Padding(design.Sp(2), 0, design.Sp(2), 0).Gap(design.Sp(0.5)).Shrink(0).Children(func() {
+		ui.Column(c.Key("sidebar-footer")).FillWidth().Padding(design.Sp(2), 0, design.Sp(2), 0).Gap(design.Sp(0.5)).Shrink(0).Memo(sidebarFooterMemoVersion(c, m)).Children(func() {
 			// The footer's top edge drags the window, like the logo row does.
 			ui.Box(c).Key("sidebar-footer-drag").FillWidth().Height(6).DragWindow()
 			updatePhase := sidebarUpdatePhase(*m)

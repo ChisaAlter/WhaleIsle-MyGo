@@ -1,6 +1,7 @@
 package frame
 
 import (
+	"context"
 	"math"
 	"runtime"
 	"time"
@@ -97,10 +98,10 @@ func workspaceSharedCaption(c *ui.Context, m Model, snap session.ViewState, colo
 	if m.Interactions != nil {
 		isnap = m.Interactions.SnapshotForAgent(snap.SelectedID)
 	}
-	return workspaceSharedCaptionPtr(c, &m, snap, colors, hero, isnap)
+	return workspaceSharedCaptionPtr(c, &m, &snap, colors, hero, &isnap)
 }
 
-func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Colors, hero bool, isnap interaction.ViewState) float32 {
+func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap *session.ViewState, colors theme.Colors, hero bool, isnap *interaction.ViewState) float32 {
 	row := ui.Row(c.Key("workspace-shared-caption")).FillWidth().MinHeight(workspaceCaptionHeight).
 		Padding(workspaceCaptionInsetTop, 0, workspaceCaptionInsetBottom, 0).
 		Shrink(0).DragWindow()
@@ -121,8 +122,30 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 	hasTrailing := m.WorkspaceTrailing != nil
 	row.Children(func() {
 		convCol := ui.Column(c.Key("workspace-caption-conversation")).Width(m.Sizes.Center + max(float32(0), m.RightOverlayReserve)).Shrink(0).MinWidth(0)
-		if swap := conversationHeaderSwapOpacity(c, convCol, conversationEnterOwner(snap), hero, snap.PromptAttempted); swap < 1 {
+		swap := conversationHeaderSwapOpacity(c, convCol, conversationEnterOwner(*snap), hero, snap.PromptAttempted)
+		if swap < 1 {
 			convCol = convCol.Opacity(swap)
+		}
+		hasMainChild := m.Sizes != nil && m.Sizes.Workspace != nil && m.Sizes.Workspace.currentMainChildPtr(m) != nil
+		blankHeader := (hero && snap.SelectedID == "") || conversationHeaderHidden(*snap, viewHasPendingStop(*isnap))
+		if swap >= 1 && !hasMainChild && m.ConversationContributions == nil && !m.Projects.Listing.Available {
+			var storeRev, jobsRev, schedRev uint64
+			if m.Store != nil {
+				storeRev = m.Store.Published().Rev
+				if !m.WorkspacePage && !blankHeader && !conversationIsManaged(*snap) {
+					if m.jobsHeaderMounted != nil {
+						*m.jobsHeaderMounted = true
+					}
+					jobsCtrl := m.Store.NativeJobs()
+					jobsCtrl.Mount()
+					jobsRev = jobsCtrl.Published().Rev
+				}
+			}
+			if !m.WorkspacePage && !blankHeader && !conversationIsManaged(*snap) && m.ScheduleStore != nil && snap.ClientReady && snap.SelectedID != "" {
+				m.ScheduleStore.EnsureContext(context.Background(), snap.SelectedID, nil)
+				schedRev = m.ScheduleStore.Published().Rev
+			}
+			convCol.Memo(workspaceCaptionMemoVersion(m, snap, isnap, hero, storeRev, jobsRev, schedRev))
 		}
 		convCol.Children(func() {
 			if m.WorkspacePage {
@@ -132,11 +155,11 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 			if mainSubagentConversationHeaderPtr(c, m, m.captionRightInset) {
 				return
 			}
-			if (hero && snap.SelectedID == "") || conversationHeaderHidden(snap, viewHasPendingStop(isnap)) {
-				conversationBlankHeaderPtr(c, m, snap)
+			if blankHeader {
+				conversationBlankHeaderPtr(c, m, *snap)
 				return
 			}
-			conversationHeaderTitleRow(c, *m, snap, colors)
+			conversationHeaderTitleRow(c, *m, *snap, colors)
 		})
 		// Installed AppFrame keeps clusterVisible true for native desktop
 		// platforms, including narrow windows; label density concedes instead.
@@ -200,7 +223,7 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 	// The header's one hairline sits under the view tabs, not between the title
 	// row and them (ConversationRoot.module.css .header::after vs .tabs), and a
 	// blank header carries none at all (.headerBlank::after).
-	if hero || conversationTabsShownPtr(m, snap, isnap) || conversationHeaderHidden(snap, viewHasPendingStop(isnap)) {
+	if hero || conversationTabsShownPtr(m, snap, isnap) || conversationHeaderHidden(*snap, viewHasPendingStop(*isnap)) {
 		stroke = 0
 	}
 	if layout.Skin == theme.SkinClaude {
@@ -217,10 +240,10 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap session.ViewState, 
 // conversationTabsShownPtr reports whether this frame also paints the 对话/轨迹
 // strip under the band — the same gate frame.go's chat column applies — so the
 // caption knows its bottom edge is not the header's hairline.
-func conversationTabsShownPtr(m *Model, snap session.ViewState, isnap interaction.ViewState) bool {
-	if snap.SelectedID == "" || m.HideChatViewTabs || conversationIsManaged(snap) ||
+func conversationTabsShownPtr(m *Model, snap *session.ViewState, isnap *interaction.ViewState) bool {
+	if snap.SelectedID == "" || m.HideChatViewTabs || conversationIsManaged(*snap) ||
 		(m.Sizes != nil && m.Sizes.Workspace != nil && m.Sizes.Workspace.currentMainChildPtr(m) != nil) ||
-		conversationHeaderHidden(snap, viewHasSessionInteractions(isnap)) {
+		conversationHeaderHidden(*snap, viewHasSessionInteractions(*isnap)) {
 		return false
 	}
 	ids, _ := conversationViewOptionsPtr(m)
