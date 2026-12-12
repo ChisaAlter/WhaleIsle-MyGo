@@ -56,21 +56,91 @@ func TestInstallSuccess(t *testing.T) {
 	}
 }
 
+func flipByte(s string, idx int) string {
+	b := []byte(s)
+	if b[idx] == 'a' {
+		b[idx] = 'b'
+	} else {
+		b[idx] = 'a'
+	}
+	return string(b)
+}
+
 func TestInstallUnauthorized(t *testing.T) {
-	srv := New(Options{Install: StubOKInstall()})
+	srv := New(Options{
+		Install: StubOKInstall(),
+		Desktop: DesktopOps{
+			State: func(context.Context) (any, error) {
+				return map[string]any{"ok": true}, nil
+			},
+		},
+	})
 	if err := srv.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Stop()
 
-	req, _ := http.NewRequest(http.MethodPost, srv.URL()+"/install", bytes.NewReader([]byte(`{"spec":"github:a/b"}`)))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	tok := srv.Token()
+	routes := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{name: "install", method: http.MethodPost, path: "/install", body: `{"spec":"github:a/b"}`},
+		{name: "desktop_state", method: http.MethodGet, path: "/desktop/state"},
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status = %d", resp.StatusCode)
+	cases := []struct {
+		name       string
+		authHeader string
+		wantStatus int
+	}{
+		{name: "missing_authorization", authHeader: "", wantStatus: http.StatusUnauthorized},
+		{name: "short_header", authHeader: "Bear", wantStatus: http.StatusUnauthorized},
+		{name: "bearer_without_space", authHeader: "Bearer", wantStatus: http.StatusUnauthorized},
+		{name: "bearer_empty_token", authHeader: "Bearer ", wantStatus: http.StatusUnauthorized},
+		{name: "wrong_scheme_basic", authHeader: "Basic " + tok, wantStatus: http.StatusUnauthorized},
+		{name: "wrong_scheme_lowercase", authHeader: "bearer " + tok, wantStatus: http.StatusUnauthorized},
+		{name: "shorter_token", authHeader: "Bearer " + tok[:len(tok)-1], wantStatus: http.StatusUnauthorized},
+		{name: "longer_token", authHeader: "Bearer " + tok + "0", wantStatus: http.StatusUnauthorized},
+		{name: "first_byte_mismatch", authHeader: "Bearer " + flipByte(tok, 0), wantStatus: http.StatusUnauthorized},
+		{name: "last_byte_mismatch", authHeader: "Bearer " + flipByte(tok, len(tok)-1), wantStatus: http.StatusUnauthorized},
+		{name: "valid_token", authHeader: "Bearer " + tok, wantStatus: http.StatusOK},
+	}
+
+	for _, route := range routes {
+		for _, tc := range cases {
+			t.Run(route.name+"/"+tc.name, func(t *testing.T) {
+				var bodyReader *bytes.Reader
+				if route.body != "" {
+					bodyReader = bytes.NewReader([]byte(route.body))
+				} else {
+					bodyReader = bytes.NewReader(nil)
+				}
+				req, err := http.NewRequest(route.method, srv.URL()+route.path, bodyReader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.authHeader != "" {
+					req.Header.Set("Authorization", tc.authHeader)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode != tc.wantStatus {
+					t.Fatalf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
+				}
+			})
+		}
+	}
+
+	if validBearerToken("Bearer ", "") {
+		t.Fatal("validBearerToken accepted empty expected token")
+	}
+	if validBearerToken("Bearer abc", "") {
+		t.Fatal("validBearerToken accepted non-empty header against empty expected token")
 	}
 }
 

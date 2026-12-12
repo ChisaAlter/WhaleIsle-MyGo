@@ -383,9 +383,24 @@ func RunFirstRun(ctx context.Context, plan FirstRunPlan) (FirstRunResult, error)
 		selection.SelectedPluginIDs = nil
 		if catErr == nil && cat.SourceHome != "" && selection.Count() > 0 {
 			applied, err := ApplyCatalogWithPlugins(ctx, cat, selection, nil, nil)
+			// Permanent credential outcomes (a referenced key absent from the
+			// legacy profile or stored in an unsupported/encrypted format)
+			// cannot succeed on retry, matching the credentials.json skip
+			// invariant above. Keep "failed" rows (unreadable, unsafe, or
+			// publication errors) as failures so they stay retryable.
+			skippedCreds := 0
+			for _, row := range applied.Credentials {
+				if row.Status == "missing" || row.Status == "unsupported" {
+					skippedCreds++
+				}
+			}
+			appliedFailed := applied.Failed - skippedCreds
+			if appliedFailed < 0 {
+				appliedFailed = 0
+			}
 			result.Copied += applied.Copied
-			result.Skipped += applied.Skipped
-			result.Failed += applied.Failed
+			result.Skipped += applied.Skipped + skippedCreds
+			result.Failed += appliedFailed
 			result.Journal = append(result.Journal, applied.Journal...)
 			if err != nil {
 				// Completed items stay and the marker records the partial run,
