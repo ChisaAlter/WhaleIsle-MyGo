@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type connectionFixtureTransport func(*http.Request) (*http.Response, error)
@@ -17,6 +18,7 @@ func TestOfficialConnectionChecksOnlyExplicitHTTPSContract(t *testing.T) {
 	replyCode, calls := http.StatusOK, 0
 	wire := connectionFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
+		time.Sleep(2 * time.Millisecond)
 		if req.URL.String() != "https://api.openai.com/v1/models" || req.Method != http.MethodGet ||
 			req.Header.Get("Authorization") != "Bearer synthetic-fixture-key" || req.Body != nil {
 			t.Error("diagnostic departed the exact first-party read-only contract")
