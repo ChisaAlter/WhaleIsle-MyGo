@@ -3,7 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {catalogTrustFingerprint,compareCompiledCatalogTrust,expectedCatalogTrust,expectedWindowsCatalogTrust,verifyMacOSAcceptance,verifyWindowsAcceptance,verifyCatalogSignature} from './native-artifact-acceptance.mjs';
 import {fileURLToPath} from 'node:url';
+import {compareUnsignedBuilds} from './release-reproducibility.mjs';
 import {verifyRuntime as verifyHost} from './current-host.mjs';
 import {sessionRuntimeForCommit, sourceBuildForCommit} from './host-provenance.mjs';
 
@@ -121,12 +123,16 @@ async function rangeDelta(installer, baseInstaller, release, base) {
 }
 
 export async function buildCatalog(config) {
+  const catalogTrustSHA256 = catalogTrustFingerprint(config.catalogPublicKeys);
   const version = String(config.version || '');
   const tag = String(config.tag || 'v' + version);
   if (!version.trim() || version.trim() !== version || !tagPattern.test(tag) || ![version, 'v'+version, 'mygo-v'+version].includes(tag)) throw Error('Exact version and matching release tag are required');
   let previous = [];
   if (config.previous) {
-    const old = JSON.parse(fs.readFileSync(config.previous, 'utf8'));
+    const oldBytes = fs.readFileSync(config.previous);
+    if(!config.previousPublicKeys) throw Error('Migrating or retaining a previous catalog requires the configured signing public keys');
+    verifyCatalogSignature(oldBytes, fs.readFileSync(config.previous+'.sig','ascii'), config.previousPublicKeys);
+    const old = JSON.parse(oldBytes.toString('utf8'));
     if (![1, 2].includes(old.schemaVersion) || old.application !== application || !Array.isArray(old.releases)) throw Error('Previous file is not a native catalog');
     previous = old.releases.map(r => ({...r, packageKind: r.packageKind || 'full', packageID: packageID(r)}));
   }
@@ -140,17 +146,41 @@ export async function buildCatalog(config) {
     const stat = regular(installer);
     const format = platform === 'darwin' ? 'dmg' : 'nsis';
     if (!installer.toLowerCase().endsWith(format === 'dmg' ? '.dmg' : '.exe') || stat.size < 1 || stat.size > maxInstallerBytes) throw Error('Invalid native installer size/type');
-    let runtime;
+    let runtime, acceptedDigest;
     if (platform === 'darwin') {
       const {inspectMacOSApp, inspectDMG} = await import('./macos-native-artifacts.mjs');
       inspectDMG(installer);
       const app = await inspectMacOSApp(stage, arch);
       if (app.version !== version) throw Error('macOS application version does not match catalog');
+      if (!spec.acceptance || !spec.preSignBuild || !/^[A-Z0-9]{10}$/.test(spec.expectedTeam || '')) throw Error('Final macOS DMG acceptance, pre-sign trust report and expected signing team are required');
+      const e=JSON.parse(fs.readFileSync(spec.acceptance,'utf8'));
+      acceptedDigest=await hash(installer);
+      const mac=JSON.parse(fs.readFileSync(spec.preSignBuild,'utf8'));
+      const trust=expectedCatalogTrust(version,mac.sourceCommit,mac.candidateBuildID,config.catalogPublicKeys);
+      compareCompiledCatalogTrust(mac,trust);
+      if (!app.runtimeIncluded) throw Error('A macOS release requires its verified Host runtime');
+      verifyMacOSAcceptance(e,{schemaVersion:1,application,platform,arch,version,
+        installerSHA256:acceptedDigest,desktopSHA256:await hash(path.join(stage,app.executable)),
+        hostSourceCommit:app.hostSourceCommit,hostReadinessGuard:app.hostReadinessGuard,
+        team:spec.expectedTeam,catalogTrustSHA256,sourceCommit:trust.sourceCommit,candidateBuildID:trust.candidateBuildID,
+        previewSigned:true,windowShown:true});
       runtime = {runtimeIncluded: app.runtimeIncluded, ...(app.runtimeIncluded ? {hostSourceCommit: app.hostSourceCommit, hostReadinessGuard: app.hostReadinessGuard} : {})};
-    } else runtime = await inspectWindows(stage, installer, arch);
+    } else {
+      runtime = await inspectWindows(stage, installer, arch);
+      if (!runtime.runtimeIncluded) throw Error('A Windows release requires its verified Host runtime');
+      const b = JSON.parse(fs.readFileSync(spec.buildManifest || installer+'.build-manifest.json','utf8'));
+      const trust=expectedWindowsCatalogTrust(version,b.sourceCommit,config.catalogPublicKeys);
+      acceptedDigest = await verifyWindowsAcceptance(spec.acceptance, stage, installer, arch, version, trust);
+      if(b.schemaVersion!==1||b.application!==application||b.platform!==platform||b.version!==version||b.arch!==arch||
+         b.installerSHA256!==acceptedDigest||b.desktopSHA256!==await hash(path.join(stage,'whaleisle.exe'))||!/^go version go/.test(b.go)||
+         b.nsis!=='v3.13'||!/^[a-f0-9]{40,64}$/.test(b.sourceCommit)||!/^[a-f0-9]{64}$/.test(b.goSumSHA256)) throw Error('Final installer differs from the production build manifest');
+      if(catalogTrustFingerprint(b.catalogPublicKeys)!==catalogTrustSHA256) throw Error('Windows build trust does not match the release catalog keyring');
+      if(!spec.reproBuildManifest)throw Error('An independent unsigned reproducibility manifest is required');
+      compareUnsignedBuilds(b,JSON.parse(fs.readFileSync(spec.reproBuildManifest,'utf8')));
+    }
     const publishedAt = spec.publishedAt ? String(spec.publishedAt) : new Date().toISOString();
     if (!/^\d{4}-\d{2}-\d{2}T/.test(publishedAt) || !Number.isFinite(Date.parse(publishedAt))) throw Error('publishedAt must be an ISO release timestamp');
-    const release = {version, tag, ...downloadURLs(spec, installer, tag), sha256: await hash(installer), size: stat.size,
+    const release = {version, tag, ...downloadURLs(spec, installer, tag), sha256: acceptedDigest || await hash(installer), size: stat.size,
       publishedAt, notes: String(spec.notes || ''), notesZH: String(spec.notesZH || ''), notesEN: String(spec.notesEN || ''),
       platform, arch, format, prerelease: spec.prerelease === true, ...runtime, packageKind: 'full'};
     release.packageID = fullID(release);
@@ -173,7 +203,7 @@ export async function buildCatalog(config) {
   const replaced = new Set(emitted.filter(r => r.packageKind === 'full').map(fullID));
   const releases = [...emitted, ...previous.filter(r => !replaced.has(fullID(r)))];
   if (releases.length > 500) throw Error('Catalog exceeds 500 releases');
-  const catalog = {schemaVersion: 2, application, releases};
+  const catalog = {schemaVersion: 2, application, catalogTrustSHA256, releases};
   if (Buffer.byteLength(JSON.stringify(catalog, null, 2)+'\n') > 2**21) throw Error('Catalog exceeds client 2 MiB limit; retain fewer historical delta recipes');
   return catalog;
 }
@@ -182,7 +212,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
     if (!config.output) throw Error('config.output is required');
     const catalog = await buildCatalog(config);
-    fs.writeFileSync(config.output, JSON.stringify(catalog, null, 2)+'\n', {flag:'wx'});
-    console.log('Native catalog created: ' + config.output);
+    const output = config.output+'.unsigned';
+    fs.writeFileSync(output, JSON.stringify(catalog, null, 2)+'\n', {flag:'wx'});
+    console.log('Unsigned candidate only; obtain a detached signature before preparing distribution: ' + output);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

@@ -7,6 +7,7 @@ import (
 	"whaleisle/internal/desktop/providerdiscovery"
 	"whaleisle/internal/errcopy"
 	store "whaleisle/internal/store/settings"
+	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 
@@ -21,6 +22,7 @@ type modelProbeState struct {
 	candidates     []providerdiscovery.Candidate
 	scroll         ui.ScrollState
 	stop           func()
+	connection     modelConnectionState
 }
 
 // discoveryMessage translates the provider controller's own sentences. An
@@ -38,6 +40,7 @@ func discoveryMessage(err error) string {
 }
 
 func (p *modelProbeState) cancel() {
+	p.connection.reset()
 	p.sequence++
 	p.busy, p.message, p.query, p.lastQuery, p.candidates = false, "", "", "", nil
 	p.scroll = ui.ScrollState{}
@@ -197,19 +200,19 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 		ui.Row(c).FillWidth().MinWidth(0).Shrink(0).
 			Padding(design.Sp(5), design.Sp(4), design.Sp(3), design.Sp(6)).
 			Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
-				kText(c, providerCopy("选择模型", "Choose models"), design.TextStyle{Size: design.TextXL.Size, LineHeight: design.TextXL.Size}, design.WeightBold, t.PopoverForeground).
-					FillWidth().Role(ui.RoleHeading)
+			ui.Column(c).Width(0).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
+				coss.DialogTitle(c, providerCopy("选择模型", "Choose models"))
 				kHint(c, providerCopy("勾选要加入当前提供商目录的候选模型。", "Select candidate models to add to this provider's catalog."))
 			})
+			closeLabel := providerCopy("关闭", "Close")
 			closeBtn := coss.Button(c, "", coss.ButtonOptions{
 				Variant:  coss.ButtonGhost,
 				Size:     coss.ButtonIcon,
 				Icon:     coss.IconX,
-				Label:    providerCopy("关闭", "Close"),
+				Label:    closeLabel,
 				Disabled: saving,
 				Key:      "model-picker-close",
-			})
+			}).Tooltip(closeLabel).Shrink(0)
 			closeBtn.Margin(-design.Sp(1), 0, 0, 0)
 			if closeBtn.Clicked() {
 				open = false
@@ -242,14 +245,15 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 			var clearAddon func()
 			if state.query != "" {
 				clearAddon = func() {
+					clearLabel := providerCopy("清除搜索", "Clear search")
 					if coss.Button(c, "", coss.ButtonOptions{
 						Variant:  coss.ButtonGhost,
 						Size:     coss.ButtonIconXS,
 						Icon:     coss.IconX,
-						Label:    providerCopy("清除搜索", "Clear search"),
+						Label:    clearLabel,
 						Disabled: saving,
 						Key:      "model-picker-clear-query",
-					}).Clicked() {
+					}).Tooltip(clearLabel).Clicked() {
 						state.query = ""
 					}
 				}
@@ -273,7 +277,7 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 					summary = fmt.Sprintf(providerCopy("匹配 %d / %d 项 · 已选 %d 项", "%d of %d matching · %d selected"), matchedCount, len(state.candidates), totalPicked)
 				}
 				kText(c, summary, design.TextXS, design.WeightNormal, t.MutedForeground).
-					FontFeatures("tnum").Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+					FontFeatures("tnum").Width(0).Grow(1).MinWidth(0).Role(ui.RoleStatus)
 
 				toggleLabel := providerCopy("全选", "Select all")
 				if query != "" {
@@ -290,7 +294,7 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 					Size:     coss.ButtonSM,
 					Disabled: saving || matchedCount == 0,
 					Key:      "model-picker-toggle-all",
-				}).Clicked() {
+				}).Shrink(0).Clicked() {
 					for i := range state.candidates {
 						if candidateMatches(state.candidates[i], query) {
 							state.candidates[i].Picked = !allMatchedPicked
@@ -324,8 +328,13 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 							Background(t.Muted).Border(design.BorderWidth, t.Border).Children(func() {
 							ui.Icon(c, coss.IconSearch.SVG()).Size(design.IconSM, design.IconSM).TextColor(t.MutedForeground).PassThrough()
 						})
-						kText(c, providerCopy("没有匹配的候选模型", "No matching candidate models"), design.TextSM, design.WeightMedium, t.Foreground).TextAlign(ui.Center)
-						kText(c, providerCopy("尝试更换关键词，或清除搜索查看全部候选。", "Try another keyword, or clear the search to view all candidates."), design.TextXS, design.WeightNormal, t.MutedForeground).TextAlign(ui.Center)
+						if query == "" {
+							settingsEmptyCopy(c, providerCopy("没有可选模型", "No candidate models"),
+								providerCopy("请返回检查供应商配置，然后重新探测。", "Go back, check the provider configuration, then run discovery again."))
+							return
+						}
+						settingsEmptyCopy(c, providerCopy("没有匹配的候选模型", "No matching candidate models"),
+							providerCopy("尝试更换关键词，或清除搜索查看全部候选。", "Try another keyword, or clear the search to view all candidates."))
 						if coss.Button(c, providerCopy("清除搜索", "Clear search"), coss.ButtonOptions{
 							Variant:  coss.ButtonOutline,
 							Size:     coss.ButtonSM,
@@ -353,12 +362,19 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 			})
 		})
 
-		// Footer strip: quiet secondary Cancel on the left, primary Adopt on the right.
-		ui.Row(c).FillWidth().MinWidth(0).Shrink(0).
-			Padding(design.Sp(4), design.Sp(6)).Wrap().Gap(design.Sp(2)).
-			Justify(ui.End).AlignItems(ui.Center).
-			Background(t.Muted.Alpha(0.72)).
-			BorderWidth(design.BorderWidth, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		reason := ""
+		switch {
+		case saving:
+			reason = providerCopy("正在保存模型列表…", "Saving the model list…")
+		case !writable:
+			reason = providerCopy("此模型列表为只读，无法更新。", "This model list is read-only.")
+		case totalPicked == 0:
+			reason = providerCopy("请至少勾选一个候选模型", "Select at least one candidate model")
+		}
+		if reason != "" {
+			kHint(c, reason).Padding(design.Sp(2), design.Sp(6)).Shrink(0).Role(ui.RoleStatus)
+		}
+		coss.DialogFooter(c, coss.FooterDefault, chrome.BackdropActive(), 0, func() {
 			if coss.Button(c, providerCopy("取消", "Cancel"), coss.ButtonOptions{
 				Variant:  coss.ButtonOutline,
 				Disabled: saving,
@@ -371,9 +387,6 @@ func modelCandidateDialog(c *ui.Context, state *modelProbeState, rows []any, sav
 				Disabled: saving || !writable || totalPicked == 0,
 				Key:      "model-picker-adopt",
 			})
-			if totalPicked == 0 && writable && !saving {
-				adopt.Tooltip(providerCopy("请至少勾选一个候选模型", "Select at least one candidate model"))
-			}
 			if adopt.Clicked() {
 				models := []map[string]any{}
 				for _, raw := range rows {
@@ -423,12 +436,14 @@ func modelListDiscovery(c *ui.Context, m Model, s store.ViewState, scope string,
 			}
 		}
 	}
+	target := providerdiscovery.EditorProbe{Namespace: s.SelectedNS, Provider: provider, Endpoint: configurationText(profile["baseURL"]), Protocol: configurationText(profile["api"]), Key: key}
+	providerConnectionControl(c, a, &state.connection, target, s.ClientReady && !s.Saving && !state.busy)
 	ui.Row(c.Key("model-fetch/" + scope)).Shrink(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		label := providerCopy("获取可用模型", "Fetch available models")
 		if state.busy {
 			label = providerCopy("正在获取模型…", "Fetching models…")
 		}
-		if modelLinkPill(c, label, state.busy || !s.ClientReady || s.Saving || !s.Writable).Clicked() {
+		if modelLinkPill(c, label, state.busy || state.connection.pending || !s.ClientReady || s.Saving || !s.Writable).Clicked() {
 			state.sequence++
 			sequence := state.sequence
 			state.busy, state.message, state.query, state.lastQuery, state.candidates = true, "", "", "", nil
@@ -437,7 +452,6 @@ func modelListDiscovery(c *ui.Context, m Model, s store.ViewState, scope string,
 			for _, raw := range rows {
 				known[configurationText(configurationObjectValue(raw)["id"])] = true
 			}
-			target := providerdiscovery.EditorProbe{Namespace: s.SelectedNS, Provider: provider, Endpoint: configurationText(profile["baseURL"]), Protocol: configurationText(profile["api"]), Key: key}
 			state.stop = a.OnProbeEditor(target, func(candidates []providerdiscovery.Candidate, err error) {
 				if state.sequence != sequence {
 					return

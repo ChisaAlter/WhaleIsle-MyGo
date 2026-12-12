@@ -2,27 +2,34 @@
 
 package recovery
 
-import "golang.org/x/sys/windows"
+import (
+	"errors"
+	"os"
+	"sync"
 
-const stillActiveExitCode = 259
+	"golang.org/x/sys/windows"
+)
 
-func lockProcessAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		if err == windows.ERROR_INVALID_PARAMETER {
-			return false
+func lockFile(f *os.File) (func(), error) {
+	var overlap windows.Overlapped
+	if err := windows.LockFileEx(
+		windows.Handle(f.Fd()),
+		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
+		0,
+		1,
+		0,
+		&overlap,
+	); err != nil {
+		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return nil, ErrBusy
 		}
-		// Access denied or other error: fail closed and treat owner as alive.
-		return true
+		return nil, err
 	}
-	defer windows.CloseHandle(h)
-	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err == nil {
-		return code == stillActiveExitCode
-	}
-	status, err := windows.WaitForSingleObject(h, 0)
-	return err != nil || status != windows.WAIT_OBJECT_0
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &overlap)
+			_ = f.Close()
+		})
+	}, nil
 }

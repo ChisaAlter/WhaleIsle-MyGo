@@ -32,6 +32,7 @@ type Model struct {
 	ThemeID       string
 	SystemDark    bool
 
+	WorkspaceSource        remotestore.WorkspaceSource
 	RemoteWorkspaceEnabled bool
 	WorkspaceToggleBusy    bool
 	WorkspaceToggleError   string
@@ -70,6 +71,7 @@ func View(c *ui.Context, m Model) {
 
 		ui.Scroll(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Children(func() {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Children(func() {
+				viewWorkspaceSource(c, m, border)
 				viewConnectionSecurityCard(c, m, border)
 				if m.MachineEditor != nil {
 					ensureToolsLoaded(c, m)

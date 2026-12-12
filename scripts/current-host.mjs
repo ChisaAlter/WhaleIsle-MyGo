@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {applyReadinessGuard, inspectReadinessGuard, verifyOfficialHostArtifacts} from './current-host-readiness.mjs';
-import {assertPinnedSourceBuild, buildProfileForVersion, defaultSourceCommit, hostBuildArtifacts, supportedSourceCommits as provenanceSourceCommits} from './host-provenance.mjs';
+import {assertPinnedSourceBuild, buildProfileForVersion, defaultSourceCommit, hostBuildArtifacts, supportedSourceCommits as provenanceSourceCommits, verifyDshProject} from './host-provenance.mjs';
 import {verifyStagedSessionRuntime} from './session-runtime.mjs';
 import {stageThirdPartyPlugins} from './stage-third-party-plugins.mjs';
 export {assertPinnedSourceBuild};
@@ -49,33 +49,33 @@ export function prepare(source, work, sourceCommit = commit) {
  fs.writeFileSync(path.join(work,'source-selection.json'),JSON.stringify({sourceCommit,sourcePath:source,packageManager:pkg.packageManager,lockSHA256:digest(path.join(work,'deepseek-harness/pnpm-lock.yaml'))},null,2));
  return {work,sourceCommit,packageManager:pkg.packageManager};
 }
-export function finalize(work) {
+export function finalize(work, opts = {}) {
  const selection=read(path.join(work,'source-selection.json'));
  if(!supportedCommits.includes(selection.sourceCommit) || selection.lockSHA256 !== digest(path.join(work,'deepseek-harness/pnpm-lock.yaml'))) throw new Error('Source/lock selection changed during build');
- const safetyPatch=inspectReadinessGuard(work);
+ const safetyPatch=(opts.inspectReadinessGuard || inspectReadinessGuard)(work);
  assertPinnedSourceBuild(selection.sourceCommit, safetyPatch);
+ const dshProject=verifyDshProject(work, null, opts);
  const hashes={};
  for(const f of artifacts) hashes[f]=digest(path.join(work,f));
- const manifest={schemaVersion:1,sourceCommit:selection.sourceCommit,sourcePath:selection.sourcePath,lockSHA256:selection.lockSHA256,packageManager:selection.packageManager,buildProfile:'official',safetyPatch,platform:process.platform,arch:process.arch,node:process.version,artifacts:hashes,
+ const manifest={schemaVersion:1,sourceCommit:selection.sourceCommit,sourcePath:selection.sourcePath,lockSHA256:selection.lockSHA256,packageManager:selection.packageManager,buildProfile:'official',safetyPatch,dshProject,platform:process.platform,arch:process.arch,node:process.version,artifacts:hashes,
  // A successful build is not a working desktop bridge or an authenticated Host.
  capabilities:{project:false,team:false,visualReplies:false}};
  fs.writeFileSync(path.join(work,manifestName),JSON.stringify(manifest,null,2));
  return manifest;
 }
-export function verify(root) {
+export function verify(root, opts = {}) {
  const m=read(path.join(root,manifestName));
- verifyOfficialHostArtifacts(root, m);
+ verifyOfficialHostArtifacts(root, m, opts);
  if(m.platform!==process.platform || m.arch!==process.arch) throw new Error('Current Host build platform/architecture does not match this runtime');
+ verifyDshProject(root, m.dshProject, opts);
  return m;
 }
 // Both provenance profiles retain their own exact readiness/hash contract. A
 // malformed source-build record must never fall through to the installed proof.
-export async function verifyRuntime(root) {
-  if(fs.existsSync(path.join(root,manifestName)))return verify(root);
+export async function verifyRuntime(root, opts = {}) {
+  if(fs.existsSync(path.join(root,manifestName)))return verify(root, opts);
   if(!fs.statSync(path.join(root,'runtime-graph.json'),{throwIfNoEntry:false})?.isFile())throw Error('Installed Host release is missing its closed runtime graph');
-  const installed=await verifyStagedSessionRuntime(root);
-  const project=['dsh-project/package.json','dsh-project/lib/index.js','dsh-project/lib/transport.js','dsh-project/client/client.js'];
-  for(const relative of project)if(!fs.statSync(path.join(root,relative),{throwIfNoEntry:false})?.isFile())throw Error(`Installed Host Project artifact missing: ${relative}`);
+  const installed=await verifyStagedSessionRuntime(root, opts);
   const buildProfile = buildProfileForVersion(installed.cliVersion);
   return {...installed,sourceCommit:installed.harnessPin.sha,buildProfile,platform:'win32',arch:process.arch};
 }
