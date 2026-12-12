@@ -294,3 +294,17 @@ func TestLegacyRemoteDebugLogCleanupRequiresOwnedDirectoryAndRegularFile(t *test
 		`RMDir "$wiRootFS\$R2"`,
 	)
 }
+
+func TestSmokeFastCompressRestrictedToShellOnly(t *testing.T) {
+	source := transactionSource(t, "whaleisle.nsi")
+	requireSourceOrder(t, source,
+		"!ifdef SMOKE_FAST_COMPRESS",
+		"!ifndef SHELL_ONLY",
+		"!error",
+		"!endif",
+		"SetCompressor zlib",
+		"!else",
+		"SetCompressor /SOLID lzma",
+		"!endif",
+	)
+}

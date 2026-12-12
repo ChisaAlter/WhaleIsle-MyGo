@@ -139,10 +139,10 @@ func paintVoiceControls(c *ui.Context, m Model, height float32) {
 	if m.Voice.Message != "" {
 		// Feedback such as "microphone unavailable" stays visible and offers the
 		// settings seat as its recovery, so a failed capture is never a dead end.
-		ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, m.Voice.Message).MaxWidth(180).SingleLine().FontSize(design.TextXS.Size).TextColor(muted).Tooltip(m.Voice.Pending)
+		ui.Row(c).MinWidth(0).Shrink(1).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, m.Voice.Message).MinWidth(0).Shrink(1).MaxWidth(180).SingleLine().Ellipsis("…").FontSize(design.TextXS.Size).TextColor(muted).Tooltip(m.Voice.Pending)
 			if !m.Voice.Busy() && m.OnVoiceSettings != nil {
-				if coss.Button(c, i18n.T(i18n.KeyComposerVoiceSettings), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Clicked() {
+				if coss.Button(c, i18n.T(i18n.KeyComposerVoiceSettings), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Shrink(0).Clicked() {
 					m.OnVoiceSettings()
 				}
 			}

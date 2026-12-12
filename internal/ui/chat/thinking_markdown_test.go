@@ -321,3 +321,38 @@ func TestThinkingBlockCotTranslationUnsupportedAndFailureFallback(t *testing.T) 
 		t.Fatal("raw RPC error leaked to UI")
 	}
 }
+
+func TestThinkingPreviewSinglePassEdgeCases(t *testing.T) {
+	cases := []struct {
+		name     string
+		body     string
+		maxRunes int
+		want     string
+	}{
+		{name: "empty", body: "", maxRunes: 120, want: ""},
+		{name: "unicode whitespace only", body: " \t\n\r\u00a0\u3000\u2003 ", maxRunes: 120, want: ""},
+		{name: "collapses unicode whitespace", body: " \t\u00a0hello\u3000\n\tworld\u2003 ", maxRunes: 120, want: "hello world"},
+		{name: "exact limit no trailing", body: "hello", maxRunes: 5, want: "hello"},
+		{name: "exact limit with trailing whitespace no ellipsis", body: "hello   \t\n\u3000", maxRunes: 5, want: "hello"},
+		{name: "truncates before next word", body: "hello world", maxRunes: 5, want: "hello…"},
+		{name: "truncates on collapsed interior space", body: "hello world", maxRunes: 6, want: "hello …"},
+		{name: "multibyte runes with unicode space", body: "你好\u3000世界测试", maxRunes: 4, want: "你好 世…"},
+		{name: "multibyte exact with trailing space", body: "你好\u3000世界  ", maxRunes: 5, want: "你好 世界"},
+		{name: "non-positive maxRunes returns full normalized", body: "  alpha\t\tbeta\n\ngamma  ", maxRunes: 0, want: "alpha beta gamma"},
+		{name: "negative maxRunes returns full normalized", body: "  alpha\u3000beta  ", maxRunes: -5, want: "alpha beta"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := thinkingPreview(tc.body, tc.maxRunes); got != tc.want {
+				t.Fatalf("thinkingPreview(%q, %d) = %q, want %q", tc.body, tc.maxRunes, got, tc.want)
+			}
+		})
+	}
+
+	longBody := strings.Repeat("thought ", 5000)
+	got := thinkingPreview(longBody, 120)
+	want := strings.Repeat("thought ", 15) + "…"
+	if got != want {
+		t.Fatalf("long payload thinkingPreview = %q (len=%d), want %q (len=%d)", got, len([]rune(got)), want, len([]rune(want)))
+	}
+}

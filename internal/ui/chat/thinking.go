@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
@@ -168,11 +168,42 @@ func toggleThinkingExpanded(expanded *map[string]bool, msgID string) {
 }
 
 func thinkingPreview(body string, maxRunes int) string {
-	body = strings.TrimSpace(body)
-	body = strings.Join(strings.Fields(body), " ")
-	if maxRunes <= 0 || utf8.RuneCountInString(body) <= maxRunes {
-		return body
+	var b strings.Builder
+	count := 0
+	pendingSpace := false
+	truncated := false
+	for _, r := range body {
+		if unicode.IsSpace(r) {
+			if count > 0 {
+				pendingSpace = true
+			}
+			continue
+		}
+		if pendingSpace {
+			if maxRunes > 0 && count >= maxRunes {
+				truncated = true
+				break
+			}
+			b.WriteByte(' ')
+			count++
+			pendingSpace = false
+		}
+		if maxRunes > 0 && count >= maxRunes {
+			truncated = true
+			break
+		}
+		if b.Cap() == 0 {
+			if maxRunes > 0 {
+				b.Grow(min(len(body), maxRunes+len("…")))
+			} else {
+				b.Grow(len(body))
+			}
+		}
+		b.WriteRune(r)
+		count++
 	}
-	r := []rune(body)
-	return string(r[:maxRunes]) + "…"
+	if truncated {
+		b.WriteString("…")
+	}
+	return b.String()
 }
