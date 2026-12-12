@@ -3,6 +3,7 @@ package installctrl
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -214,7 +215,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	token := s.token
 	s.mu.Unlock()
-	if token == "" || r.Header.Get("Authorization") != "Bearer "+token {
+	if !validBearerToken(r.Header.Get("Authorization"), token) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
@@ -261,6 +262,17 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.handleInstall(w, r)
+}
+
+func validBearerToken(header, expected string) bool {
+	if expected == "" {
+		return false
+	}
+	got, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok {
+		return false
+	}
+	return len(got) == len(expected) && subtle.ConstantTimeCompare([]byte(got), []byte(expected)) == 1
 }
 
 type installRequest struct {

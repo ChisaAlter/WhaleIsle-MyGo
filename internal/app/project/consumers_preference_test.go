@@ -2,12 +2,16 @@ package projectctl
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +21,8 @@ import (
 	"whaleisle/internal/desktop/taskcontrol"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
+	"whaleisle/internal/hostprovenance"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/store/session"
 )
@@ -474,4 +480,90 @@ func TestCreateWithDraftCarryAndOccupiedLead(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("expected createError when ApplyWorkspaceAdoption reports Lead occupied")
+}
+
+func TestLaunchAccessSkipsOverlayOnDshProjectProvenanceFailure(t *testing.T) {
+	tmp := t.TempDir()
+	vendor := filepath.Join(tmp, "runtime", "vendor")
+	t.Setenv("WHALE_VENDOR_DIR", vendor)
+	t.Setenv(paths.EnvUserData, filepath.Join(tmp, "user-data"))
+
+	write := func(rel string, data []byte) string {
+		t.Helper()
+		file := filepath.Join(vendor, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
+
+	artifacts := map[string]string{}
+	for _, rel := range []string{
+		"deepseek-harness/apps/cli/lib/bin.js",
+		"deepseek-harness/apps/web/dist/index.html",
+		"deepseek-harness/packages/experimental/agent-team/lib/index.js",
+		"deepseek-harness/packages/experimental/agent-team-profile/lib/index.js",
+		"deepseek-harness/packages/experimental/tool-agent-team/lib/index.js",
+		"deepseek-harness/packages/experimental/client-ui-agent-team/lib/index.js",
+		"deepseek-harness/packages/client/ui-visual-replies/lib/index.js",
+		"deepseek-harness/packages/api/session-controller/lib/index.js",
+		"deepseek-harness/packages/client/ui-visual-replies/lib/client.js",
+		"dsh-project/lib/index.js",
+		"dsh-project/lib/transport.js",
+		"dsh-project/client/client.js",
+	} {
+		artifacts[rel] = write(rel, []byte("// "+rel))
+	}
+	// Stage a downgraded dsh-project package.json so Project provenance fails while core Host artifacts are valid.
+	write("dsh-project/package.json", []byte(`{"name":"dsh-project","version":"0.3.12"}`))
+
+	platform, arch := runtime.GOOS, runtime.GOARCH
+	if platform == "windows" {
+		platform = "win32"
+	}
+	if arch == "amd64" {
+		arch = "x64"
+	}
+	src := hostprovenance.DefaultSourceBuild()
+	manifest, err := json.Marshal(map[string]any{
+		"schemaVersion": 1,
+		"sourceCommit":  src.Commit,
+		"buildProfile":  "official",
+		"platform":      platform,
+		"arch":          arch,
+		"safetyPatch": map[string]string{
+			"id":           src.ReadinessGuard,
+			"patchSHA256":  src.ReadinessPatchSHA,
+			"sourceSHA256": src.ReadinessSourceSHA,
+		},
+		"artifacts": artifacts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("current-host-build.json", manifest)
+
+	caps := harness.ReadCurrentHostCapabilities(vendor, harness.CurrentHostBridges{})
+	if !caps.ArtifactsReady || !caps.ReadinessGuardReady {
+		t.Fatalf("expected core Host artifacts ready despite dsh-project failure, got %+v", caps)
+	}
+	if caps.ProjectArtifactsReady {
+		t.Fatalf("expected ProjectArtifactsReady=false for downgraded dsh-project, got %+v", caps)
+	}
+
+	cfg := config.Defaults()
+	cfg.ProjectEnabled = true
+	mgr := NewManager(HostDeps{})
+	_, readOverlay := mgr.LaunchAccess(cfg)
+	overlays, err := readOverlay(context.Background())
+	if err != nil {
+		t.Fatalf("LaunchAccess readOverlay must not return error on dsh-project provenance failure: %v", err)
+	}
+	if len(overlays) != 0 {
+		t.Fatalf("expected LaunchAccess to skip Project overlay on provenance failure, got %v", overlays)
+	}
 }

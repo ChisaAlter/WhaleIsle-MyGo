@@ -276,6 +276,11 @@ func (t *Terminal) run() {
 	go t.in.run(t.src)
 }
 
+var (
+	startPTY        = pty.Start
+	hangupKillDelay = 2 * time.Second
+)
+
 // start starts the program of launch, which the caller took, in a
 // pseudo-terminal of the screen's size.
 func (t *Terminal) start(o *pty.Options) {
@@ -286,7 +291,7 @@ func (t *Terminal) start(o *pty.Options) {
 	s := t.size
 	t.mu.Unlock()
 	o.Cols, o.Rows, o.Width, o.Height = s.cols, s.rows, s.cols*s.cellW, s.rows*s.cellH
-	proc, err := pty.Start(*o)
+	proc, err := startPTY(*o)
 	if err != nil {
 		t.write([]byte("\x1b[31m" + err.Error() + "\x1b[0m"))
 		t.code.Store(-1)
@@ -296,7 +301,10 @@ func (t *Terminal) start(o *pty.Options) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
+		t.code.Store(-1)
+		go io.Copy(io.Discard, proc)
 		proc.Close()
+		killAfterHangup(proc)
 		t.finish()
 		return
 	}
@@ -614,14 +622,7 @@ func (t *Terminal) Close() error {
 		t.finish()
 	}
 	if proc != nil {
-		// A program that ignores the hangup is killed after a moment.
-		go func() {
-			select {
-			case <-proc.Exited():
-			case <-time.After(2 * time.Second):
-				proc.Kill()
-			}
-		}()
+		killAfterHangup(proc)
 	}
 	t.in.close()
 	// The reader may be writing to the emulator, and a frame drawing it:
@@ -647,6 +648,23 @@ func (t *Terminal) Close() error {
 func (t *Terminal) closeSrc() error {
 	t.srcOnce.Do(func() { t.srcErr = t.src.Close() })
 	return t.srcErr
+}
+
+// killAfterHangup kills proc if it ignores the hangup after closing.
+func killAfterHangup(proc *pty.PTY) {
+	if proc == nil {
+		return
+	}
+	delay := hangupKillDelay
+	go func() {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-proc.Exited():
+		case <-timer.C:
+			proc.Kill()
+		}
+	}()
 }
 
 // resizeConn tells Conn the size of the screen, from a goroutine, the
