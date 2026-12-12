@@ -157,9 +157,9 @@ jobs:
             ./tools/gen-api \
             ./tools/gen-events \
             ./tools/rich-history-check
-      - name: Test build storage and mobile runtime contracts
+      - name: Test mobile runtime and release acceptance contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/build-storage.test.mjs scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs
+        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs
       - name: Test MyGo UI scroll invariants
         if: ${{ !cancelled() }}
         working-directory: third_party/mygo
@@ -348,6 +348,43 @@ jobs:
             ./scripts/session-runtime-links \
             ./tools/core-host-check
 
+  macos-native-packages:
+    name: macOS native packages
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet macOS packages
+        run: go vet ./...
+      - name: Test macOS native packages
+        shell: bash
+        # Exercises unit tests for all packages containing _darwin.go files
+        # without accessing microphone hardware or launching signed UI apps.
+        # In internal/desktop/update, three tests assert Windows-only installer
+        # assumptions ("authenticode ok" message, nsis format, and .exe staged
+        # handoff) and are already covered by windows-native-packages; exclude
+        # only those three by name here so the rest of the package runs on macOS.
+        run: |
+          go test -count=1 \
+            ./internal/credentials \
+            ./internal/desktop/previewprocess \
+            ./internal/desktop/screenglance \
+            ./internal/desktop/voicecapture \
+            ./internal/desktop/webview \
+            ./internal/ui/frame
+          go test -count=1 \
+            -skip '^(TestDownloadAndStageRequireSignature|TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy|TestUpdateProtectionStagedHandoff)$' \
+            ./internal/desktop/update
+
   entry-and-git:
     name: Entry point and git packages
     runs-on: ubuntu-latest
@@ -405,6 +442,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Vet target
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOTOOLCHAIN: local
+        run: go vet ./...
       - name: Compile desktop targets
         shell: pwsh
         env:
@@ -423,7 +468,7 @@ jobs:
   windows-zero-webview-gate:
     name: Windows Zero-WebView2 & Release Strip Gate
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
     steps:
@@ -443,6 +488,21 @@ jobs:
       - name: Run WorkbenchOnly Zero-WebView2 Gate
         shell: pwsh
         run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -WorkbenchOnly -WarmupSeconds 8 -RequireProcessStartEvents
+
+  windows-nsis-packaging-gate:
+    name: Windows NSIS & Packaging Gate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Run packaging and branding offline fixtures
         shell: pwsh
         run: |
@@ -454,7 +514,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test scripts/host-provenance.test.mjs scripts/session-runtime-slim.test.mjs scripts/session-runtime-composition.test.mjs scripts/runtime-fork-audit.test.mjs scripts/stage-third-party-plugins.test.mjs scripts/harness-fork/fork.test.mjs scripts/harness-fork/archive.test.mjs scripts/harness-fork/download.test.mjs scripts/harness-fork/plugin-compat.test.mjs scripts/harness-fork/stage.test.mjs internal/harness/proactive-tools.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/mobile-runtime.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
+          node --test scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/session-runtime-offline.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The installer replays the runtime's directory links at promotion time.
       # A release that installs the payload without them ships capabilities the
@@ -570,8 +630,6 @@ jobs:
           $env:PATH = (Split-Path -Parent $makensis) + ';' + $env:PATH
           if ((& $makensis /VERSION | Out-String).Trim() -cne 'v3.13') { throw 'This gate requires NSIS 3.13' }
           $env:WHALEISLE_NSIS_EXE = $makensis
-          node --test scripts/build-storage.test.mjs scripts/native-artifact-acceptance.test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test --test-name-pattern '^(old runtime|new runtime|a reader|rc2 labels|missing package version|fresh destination|external links and manifest)' scripts/session-runtime.test.mjs
+          node --test scripts/build-storage.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/nsis-runtime-links-fixture.ps1

@@ -229,3 +229,90 @@ func TestOpenUIWorkbenchLoopEventsAndCancel(t *testing.T) {
 		t.Fatal("RunOpenUILoop did not exit on cancel")
 	}
 }
+
+func TestOpenUIWorkbenchCloseAllCancelsLiveSessionAndClearsSlot(t *testing.T) {
+	wb := &OpenUIWorkbench{}
+	defer wb.Reset()
+
+	// Case 1: block with active cancel func.
+	var canceled atomic.Bool
+	sess := newStubWorkbenchSession()
+	b := NewOpenUIWorkbenchBlock("prog", "light", nil, false, sess, 1)
+	b.instanceID = "inst-live"
+	b.cancel = func() { canceled.Store(true) }
+	wb.mu.Lock()
+	wb.block = b
+	wb.mu.Unlock()
+
+	if wb.For("inst-live") != b {
+		t.Fatal("expected live block before CloseAll")
+	}
+	wb.CloseAll()
+	if !canceled.Load() {
+		t.Fatal("CloseAll did not invoke live block cancel func")
+	}
+	if wb.For("inst-live") != nil {
+		t.Fatal("CloseAll did not clear active workbench slot")
+	}
+
+	// Case 2: block with live handle and nil cancel falls back to handle.Close().
+	sess2 := newStubWorkbenchSession()
+	b2 := NewOpenUIWorkbenchBlock("prog", "light", nil, false, sess2, 1)
+	b2.instanceID = "inst-handle-only"
+	wb.mu.Lock()
+	wb.block = b2
+	wb.mu.Unlock()
+
+	wb.CloseAll()
+	select {
+	case <-sess2.Done():
+	default:
+		t.Fatal("CloseAll did not close session handle when cancel was nil")
+	}
+	if wb.For("inst-handle-only") != nil {
+		t.Fatal("CloseAll did not clear slot for handle-only block")
+	}
+}
+
+func TestOpenUIWorkbenchOpenRespectsLifecycleContext(t *testing.T) {
+	wb := &OpenUIWorkbench{}
+	defer wb.Reset()
+
+	// Pre-canceled lifecycle context prevents spawning a helper session.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	wb.SetLifecycleContext(func() context.Context { return canceledCtx })
+
+	var invalidated atomic.Int32
+	wb.Open(OpenUIWorkbenchRequest{
+		InstanceID: "inst-canceled",
+		Capture: func() (func(context.Context, string) error, func() bool, error) {
+			return nil, func() bool { return true }, nil
+		},
+		Invalidate: func() { invalidated.Add(1) },
+	})
+	b := wb.For("inst-canceled")
+	if b == nil {
+		t.Fatal("expected finished block recorded for inst-canceled")
+	}
+	if st := b.Status(); st.Open || st.Err == "" {
+		t.Fatalf("expected closed block when lifecycle context is canceled, got %+v", st)
+	}
+	if invalidated.Load() != 1 {
+		t.Fatalf("expected 1 invalidate call, got %d", invalidated.Load())
+	}
+
+	// Explicit request Context also takes precedence and rejects when canceled.
+	wb.SetLifecycleContext(nil)
+	wb.Open(OpenUIWorkbenchRequest{
+		Context:    canceledCtx,
+		InstanceID: "inst-req-canceled",
+		Capture: func() (func(context.Context, string) error, func() bool, error) {
+			return nil, func() bool { return true }, nil
+		},
+	})
+	b2 := wb.For("inst-req-canceled")
+	if b2 == nil || b2.Status().Open {
+		t.Fatalf("expected closed block when req.Context is canceled, got %+v", b2)
+	}
+}

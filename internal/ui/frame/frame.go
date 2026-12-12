@@ -203,12 +203,15 @@ type Model struct {
 	OnScheduleInvalidate    func()
 	// PageShortcutBindings contains committed native overrides; nil uses defaults.
 	PageShortcutBindings map[string]string
-	SessionSearchFocus   *bool
-	OnOpenWorkspaceFiles func()
-	BrowserContent       func(*ui.Context)
-	RemoteFilesContent   func(*ui.Context, *session.Store, *remoteui.FileWorkspaceState) bool
-	NewWorkspaceBrowser  func() *browserpreview.Controller
-	OnHideBrowser        func()
+	// ShortcutInputCaptured suppresses page commands while the shortcut recorder
+	// or reset confirmation owns keyboard input.
+	ShortcutInputCaptured bool
+	SessionSearchFocus    *bool
+	OnOpenWorkspaceFiles  func()
+	BrowserContent        func(*ui.Context)
+	RemoteFilesContent    func(*ui.Context, *session.Store, *remoteui.FileWorkspaceState) bool
+	NewWorkspaceBrowser   func() *browserpreview.Controller
+	OnHideBrowser         func()
 	// ExternalNavigation reuses NavigationShell instead of mounting a second rail.
 	ExternalNavigation bool
 	// ViewportW/H are the window's client area in DIPs (viewportDIP). Children
@@ -442,7 +445,6 @@ type Model struct {
 	VisualReplyBitmap             *ui.Bitmap
 	OnPreviewVisualReply          func(attachmentID string)
 	OnInteractVisualReply         func(attachmentID string)
-	OnInlineVisualReply           func(attachmentID string) session.InlineVisualReply
 	OnStopInteractiveVisualReply  func()
 	OnReadVisualReply             func(attachmentID string)
 	OnSaveVisualReply             func(attachmentID string)
@@ -702,7 +704,8 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	}
 	createSession := m.OnCreateSession
 	if createSession == nil {
-		createSession = func() { store.CreateSession(context.Background()) }
+		createHostGen := snap.WorkspaceLayout.HostGeneration
+		createSession = func() { store.CreateWorkspaceOrScratchSession(context.Background(), createHostGen) }
 	}
 	rename := store.SessionRename()
 	projectModel := projectsCopy

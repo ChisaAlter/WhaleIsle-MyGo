@@ -249,7 +249,6 @@ func (s *mainState) openGlobalWorkspaceSessionWithPrompt(win *mygo.Window, sessi
 		} else if !s.stageWorkspaceHomePrompt(win, sessions, prompt) {
 			return
 		}
-		retireStaleInlineVisualPages()
 		return
 	}
 	s.openWorkspaceSessionWithPrompt(win, sessions, state.WorkspaceLayout.HostGeneration, id, prompt)

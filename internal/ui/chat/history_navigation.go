@@ -74,7 +74,6 @@ func HistoryNavigationView(c *ui.Context, m Model, list *ui.ListState, _ ui.Colo
 				m.HistoryStore.JumpToHistoryTurn(context.Background(), m.Snapshot.SelectedID, v.Request, selected)
 			}
 			if v.Busy {
-				ui.Text(c, historyNavigationText("正在加载回合…", "Loading turn…")).FontSize(11).TextColor(t.MutedForeground)
 				if stdButton(c, palette, historyNavigationText("取消跳转", "Cancel jump"), buttonGhost, false).Clicked() {
 					m.HistoryStore.CancelHistoryTurnJump(m.Snapshot.SelectedID, v.Request)
 				}
@@ -104,6 +103,9 @@ func historyTurnPicker(c *ui.Context, v session.HistoryNavigationView, enabled b
 			caption = historyTurnCaption(turn)
 			break
 		}
+	}
+	if v.Busy {
+		caption = historyNavigationText("正在加载回合…", "Loading turn…")
 	}
 	// No selected value is retained in the widget: clicking the same turn is an
 	// explicit new jump even after the reader has manually scrolled elsewhere.

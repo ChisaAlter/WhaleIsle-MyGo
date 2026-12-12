@@ -47,12 +47,17 @@ type DataLocationAccess struct {
 	ImportChecking bool
 	// PreviousPath is the location this one replaced. It is offered as an
 	// import source after a change moved the profile.
-	PreviousPath     string
-	OnChange         func()
-	OnOpen           func()
-	OnReset          func()
-	OnImport         func()
-	OnImportPrevious func()
+	PreviousPath string
+	// PendingPluginNotice describes legacy plugins excluded from quick copy
+	// while a handoff to Launcher Data Import is still pending.
+	PendingPluginNotice    string
+	OnChange               func()
+	OnOpen                 func()
+	OnReset                func()
+	OnImport               func()
+	OnImportPrevious       func()
+	OnReviewPlugins        func()
+	OnDismissPluginHandoff func()
 }
 
 // dataLocationRow paints the whole data-location section: the current
@@ -134,6 +139,16 @@ func dataLocationRow(c *ui.Context, d *DataLocationAccess, fg, muted ui.Color) {
 					d.OnImportPrevious()
 				}
 			}
+			if d.OnReviewPlugins != nil {
+				if button(c, i18n.T(i18n.KeyDataLocationPluginHandoffAction), true) {
+					d.OnReviewPlugins()
+				}
+			}
+			if d.OnDismissPluginHandoff != nil {
+				if button(c, i18n.T(i18n.KeyDataLocationPluginHandoffDismiss), true) {
+					d.OnDismissPluginHandoff()
+				}
+			}
 		})
 		// The sources are planned in the background, so the block is painted
 		// before it knows what it can offer. The control holds its place while
@@ -143,6 +158,9 @@ func dataLocationRow(c *ui.Context, d *DataLocationAccess, fg, muted ui.Color) {
 			ui.Text(c, err).FillWidth().MinWidth(0).
 				FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).
 				TextColor(c.Theme().Warning)
+		}
+		if notice := strings.TrimSpace(d.PendingPluginNotice); notice != "" {
+			settingsStatusLine(c, notice, muted)
 		}
 		if action := strings.TrimSpace(d.LastAction); action != "" {
 			settingsStatusLine(c, action, muted)

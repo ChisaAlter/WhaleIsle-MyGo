@@ -30,6 +30,66 @@ func installedBuiltinFamilies(t *testing.T) []Family {
 	return source.Families
 }
 
+// builtinWCAGOverrides records the intentional WCAG 2.2 AA contrast overrides
+// applied to official Codex and Claude built-in families relative to the
+// installed 0.3.10 upstream source fixture. All other tokens must match
+// upstream verbatim.
+var builtinWCAGOverrides = map[string]struct {
+	light map[string]string
+	dark  map[string]string
+}{
+	"codex": {
+		light: map[string]string{
+			"--dsw-alias-label-tertiary": "#696969",
+			"--dsw-alias-label-caption":  "#707070",
+		},
+		dark: map[string]string{
+			"--dsw-alias-label-caption": "#878787",
+		},
+	},
+	"claude": {
+		light: map[string]string{
+			"--dsw-alias-label-tertiary":         "#6d6b64",
+			"--dsw-alias-label-caption":          "#706e67",
+			"--dsw-alias-button-info-fill":       "#ad4e31",
+			"--dsw-alias-state-business-primary": "#ad4e31",
+		},
+		dark: map[string]string{
+			"--dsw-alias-label-tertiary": "#98968d",
+			"--dsw-alias-label-caption":  "#949289",
+		},
+	},
+}
+
+func expectedSeedWithWCAGAllowlist(t *testing.T, familyID string, dark bool, upstream Seed) Seed {
+	t.Helper()
+	allow, ok := builtinWCAGOverrides[familyID]
+	if !ok {
+		return upstream
+	}
+	overrides := allow.light
+	if dark {
+		overrides = allow.dark
+	}
+	if len(overrides) == 0 {
+		return upstream
+	}
+	want := upstream
+	want.Overrides = make(map[string]string, len(upstream.Overrides))
+	for k, v := range upstream.Overrides {
+		want.Overrides[k] = v
+	}
+	for token, accessible := range overrides {
+		if prev, present := want.Overrides[token]; !present {
+			t.Fatalf("%s dark=%v allowlist references missing upstream token %s", familyID, dark, token)
+		} else if prev == accessible {
+			t.Errorf("%s dark=%v stale WCAG allowlist entry for %s", familyID, dark, token)
+		}
+		want.Overrides[token] = accessible
+	}
+	return want
+}
+
 func TestBuiltinLibraryMatchesInstalledSource(t *testing.T) {
 	source := installedBuiltinFamilies(t)
 	got := Library()
@@ -44,8 +104,10 @@ func TestBuiltinLibraryMatchesInstalledSource(t *testing.T) {
 		if FamilySkin(family) != FamilySkin(want) {
 			t.Errorf("%s skin=%q want installed %q", family.ID, FamilySkin(family), FamilySkin(want))
 		}
-		if !reflect.DeepEqual(family.Light, want.Light) || !reflect.DeepEqual(family.Dark, want.Dark) {
-			t.Errorf("%s seeds or overrides differ from installed source", family.ID)
+		wantLight := expectedSeedWithWCAGAllowlist(t, family.ID, false, want.Light)
+		wantDark := expectedSeedWithWCAGAllowlist(t, family.ID, true, want.Dark)
+		if !reflect.DeepEqual(family.Light, wantLight) || !reflect.DeepEqual(family.Dark, wantDark) {
+			t.Errorf("%s seeds or overrides differ from installed source (with WCAG allowlist)", family.ID)
 		}
 	}
 }
@@ -81,9 +143,9 @@ func TestOfficialBuiltinPalettesResolveHostSelectedHalves(t *testing.T) {
 			}
 			SetPreferences(prefs)
 			for _, dark := range []bool{false, true} {
-				seed, pinned := family.Light, IDDeepseekLight
+				seed, pinned := expectedSeedWithWCAGAllowlist(t, family.ID, false, family.Light), IDDeepseekLight
 				if dark {
-					seed, pinned = family.Dark, IDDeepseekDark
+					seed, pinned = expectedSeedWithWCAGAllowlist(t, family.ID, true, family.Dark), IDDeepseekDark
 				}
 				wantScheme := SchemeLight
 				if dark {
