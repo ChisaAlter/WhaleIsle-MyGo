@@ -2707,13 +2707,16 @@ func main() {
 		state.desktopPet.OnRefreshGrowth = state.refreshPetGrowth
 		state.desktopPet.OnAutoRefreshGrowth = state.autoRefreshPetGrowth
 		state.desktopPet.OnFeedTokens = state.feedPetTokens
-		state.desktopPet.SetReady(!isolatedDesktopRun())
+		petReady := desktopPetReadyForRun()
+		startuptrace.Meta("desktopPetReady", strconv.FormatBool(petReady))
+		state.desktopPet.SetReady(petReady)
+		startuptrace.Mark("pet.ready_evaluated")
 		// A main-window recreation (for example, a recovery reload)
 		// closes the companion through OnClosed below; re-arm it when the new
 		// window is shown so an enabled pet comes back instead of staying
 		// closed for the rest of the session.
 		win.OnShow(func() {
-			state.desktopPet.SetReady(!isolatedDesktopRun())
+			state.desktopPet.SetReady(desktopPetReadyForRun())
 			startuptrace.Mark("window.shown")
 		})
 		win.OnClosed(func() { state.desktopPet.Close() })

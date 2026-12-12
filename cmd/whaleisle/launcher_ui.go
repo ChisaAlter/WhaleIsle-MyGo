@@ -21,8 +21,19 @@ import (
 	"whaleisle/internal/ui/launcher"
 )
 
+const envGateExercisePet = "WHALEISLE_GATE_EXERCISE_PET"
+
 func isolatedDesktopRun() bool    { return launcherctl.IsolatedDesktopRun() }
 func isolatedDesktopHidden() bool { return launcherctl.IsolatedDesktopHidden() }
+
+// desktopPetReadyForRun reports whether the desktop pet companion should be
+// armed for the current process. Isolated QA runs normally suppress it, except
+// when WHALEISLE_GATE_EXERCISE_PET=1 is explicitly set by the zero-WebView2
+// gate so CI can verify that default-off pet configuration never creates a
+// WebView2 window under an isolated data directory.
+func desktopPetReadyForRun() bool {
+	return !isolatedDesktopRun() || os.Getenv(envGateExercisePet) == "1"
+}
 func prepareIsolatedDesktop() error {
 	return launcherctl.PrepareIsolatedDesktop(mygoNativePathSetter{})
 }

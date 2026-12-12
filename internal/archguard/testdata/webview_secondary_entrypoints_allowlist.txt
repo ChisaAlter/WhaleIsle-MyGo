@@ -1,0 +1,14 @@
+# Ratcheted allowlist of production secondary WebView2 entrypoint call sites (desktopwebview.NewHost and previewprocess.CaptureExperimental).
+# Daily workbench paths must stay at 0 resident WebView2. Update only after explicit code review.
+cmd/whaleisle/account_platform.go :: (*mainState).openAccountPlatform
+cmd/whaleisle/document_viewer.go :: (*mainState).openDocumentViewer
+cmd/whaleisle/project_ui.go :: (mainProjectDeps).openAuthorizedFile
+cmd/whaleisle/visual_reply.go :: captureHTMLInHelper
+cmd/whaleisle/webview_lifecycle.go :: (*mainState).openMainWebViewURL
+internal/ui/browserpreview/floating_document.go :: (*Controller).openFloatingDocument
+internal/ui/browserpreview/html.go :: (*Controller).openHTMLTab
+internal/ui/browserpreview/media.go :: (*Controller).OpenMedia
+internal/ui/browserpreview/pdf.go :: (*Controller).openPDFTab
+internal/ui/browserpreview/reclaim.go :: (*Controller).createHost
+internal/ui/browserpreview/workspace_documents.go :: (*Controller).finishDocumentRead
+internal/ui/browserpreview/workspace_documents.go :: (*Controller).openSourceMediaTab
