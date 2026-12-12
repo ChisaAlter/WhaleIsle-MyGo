@@ -42,6 +42,7 @@ type OpenUIWorkbenchStatus struct {
 // OpenUIWorkbenchRequest carries the parameters needed to open one A2
 // compatibility workbench window for a conversation block.
 type OpenUIWorkbenchRequest struct {
+	Context                   context.Context
 	InstanceID, StoreKey      string
 	Language, Program, Locale string
 	Appearance                string
@@ -267,12 +268,39 @@ func (b *OpenUIWorkbenchBlock) DismissPendingAction() {
 
 // OpenUIWorkbench manages the single live A2 compatibility workbench window.
 type OpenUIWorkbench struct {
-	mu    sync.Mutex
-	block *OpenUIWorkbenchBlock
+	mu           sync.Mutex
+	block        *OpenUIWorkbenchBlock
+	lifecycleCtx func() context.Context
 }
 
 // DefaultOpenUIWorkbench is the process-wide compatibility workbench slot.
 var DefaultOpenUIWorkbench = &OpenUIWorkbench{}
+
+// SetLifecycleContext binds the application lifecycle context provider so
+// compatibility workbench helper sessions cancel automatically on app quit.
+func (w *OpenUIWorkbench) SetLifecycleContext(fn func() context.Context) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.lifecycleCtx = fn
+	w.mu.Unlock()
+}
+
+func (w *OpenUIWorkbench) parentContext(reqCtx context.Context) context.Context {
+	if reqCtx != nil {
+		return reqCtx
+	}
+	w.mu.Lock()
+	fn := w.lifecycleCtx
+	w.mu.Unlock()
+	if fn != nil {
+		if ctx := fn(); ctx != nil {
+			return ctx
+		}
+	}
+	return context.Background()
+}
 
 // For returns the active workbench block for instanceID, or nil.
 func (w *OpenUIWorkbench) For(instanceID string) *OpenUIWorkbenchBlock {
@@ -340,7 +368,15 @@ func (w *OpenUIWorkbench) Open(req OpenUIWorkbenchRequest) {
 		}
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	parentCtx := w.parentContext(req.Context)
+	if err := parentCtx.Err(); err != nil {
+		b.Finish(err)
+		if req.Invalidate != nil {
+			req.Invalidate()
+		}
+		return
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
 	b.mu.Lock()
 	b.cancel, b.submit, b.valid = cancel, submit, valid
 	b.mu.Unlock()
@@ -358,8 +394,11 @@ func (w *OpenUIWorkbench) Close(instanceID string) {
 	}
 }
 
-// Reset cancels any live workbench and clears the slot (for tests).
-func (w *OpenUIWorkbench) Reset() {
+// CloseAll cancels any live compatibility workbench session and clears the slot.
+func (w *OpenUIWorkbench) CloseAll() {
+	if w == nil {
+		return
+	}
 	w.mu.Lock()
 	b := w.block
 	w.block = nil
@@ -367,11 +406,19 @@ func (w *OpenUIWorkbench) Reset() {
 	if b != nil {
 		b.mu.Lock()
 		cancel := b.cancel
+		handle := b.handle
 		b.mu.Unlock()
 		if cancel != nil {
 			cancel()
+		} else if handle != nil {
+			_ = handle.Close()
 		}
 	}
+}
+
+// Reset cancels any live workbench and clears the slot (for tests).
+func (w *OpenUIWorkbench) Reset() {
+	w.CloseAll()
 }
 
 func (w *OpenUIWorkbench) run(ctx context.Context, b *OpenUIWorkbenchBlock, id, appearance string, invalidate func()) {

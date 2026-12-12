@@ -68,7 +68,16 @@ func TestPageCommandsRespectInputOwnership(t *testing.T) {
 	mode = "custom"
 	tt.Frame()
 	pressFramePhysicalKey(tt, ui.Cmd, ui.KeyBackquote, "Backquote")
-	if terminals != wantTerminals+1 || customKeys != 0 {
+	if runtime.GOOS == "darwin" {
+		if terminals != 0 || customKeys != 1 {
+			t.Fatalf("darwin unbound chord should reach custom input: terminal=%d keys=%d", terminals, customKeys)
+		}
+		// A bound page command still takes precedence over custom input on macOS.
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyBackslash, "Backslash")
+		if panels != 3 || customKeys != 1 {
+			t.Fatalf("darwin bound command stolen by custom input: panels=%d keys=%d", panels, customKeys)
+		}
+	} else if terminals != wantTerminals+1 || customKeys != 0 {
 		t.Fatalf("custom input stolen: terminal=%d keys=%d", terminals, customKeys)
 	}
 	mode = "page"
@@ -146,4 +155,58 @@ func TestGlobalSearchShortcutFocusesActualDrawerOrSidebarInput(t *testing.T) {
 func pressFramePhysicalKey(tt *ui.Tester, mods ui.Modifiers, key ui.Key, code string) {
 	tt.PhysicalKeyDown(code, key, mods, false, false, false)
 	tt.PhysicalKeyUp(code, key, mods, false)
+}
+
+func TestPageCommandsSuppressedWhenShortcutInputCaptured(t *testing.T) {
+	settingsCalls, closeModalCalls, closeWindowCalls, recorderKeys := 0, 0, 0, 0
+	closeKey := ui.KeyW
+	closeCode := "KeyW"
+	var overrides map[string]string
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		// Fallback grammar reserves Mod+W; rebind page.close for non-desktop test hosts.
+		closeKey = ui.KeyF9
+		closeCode = "F9"
+		overrides = map[string]string{"page.close": "Mod+F9"}
+	}
+	model := Model{
+		Store:                 session.New(),
+		PageShortcutBindings:  overrides,
+		ShortcutInputCaptured: true,
+		OnOpenSettings:        func() { settingsCalls++ },
+		OnCloseForegroundModal: func() bool {
+			closeModalCalls++
+			return true
+		},
+		OnCloseWindow: func() { closeWindowCalls++ },
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		registerPageCommands(c, model)
+		ui.Column(c).Focusable().Focus().HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputKeyDown {
+				recorderKeys++
+				return true
+			}
+			return false
+		})
+	}, 600, 400)
+
+	// While captured (recording or reset confirmation), page.close and settings.open
+	// must not fire, and the key reaches the focused input handler.
+	pressFramePhysicalKey(tt, ui.Cmd, closeKey, closeCode)
+	pressFramePhysicalKey(tt, ui.Cmd, ui.KeyComma, "Comma")
+	if closeModalCalls != 0 || closeWindowCalls != 0 || settingsCalls != 0 {
+		t.Fatalf("page commands fired while ShortcutInputCaptured: closeModal=%d closeWindow=%d settings=%d", closeModalCalls, closeWindowCalls, settingsCalls)
+	}
+	if recorderKeys != 2 {
+		t.Fatalf("captured keys did not reach focused handler: got %d, want 2", recorderKeys)
+	}
+
+	// Once released, page commands resume normal dispatch.
+	model.ShortcutInputCaptured = false
+	tt.Frame()
+	pressFramePhysicalKey(tt, ui.Cmd, closeKey, closeCode)
+	pressFramePhysicalKey(tt, ui.Cmd, ui.KeyComma, "Comma")
+	if closeModalCalls != 1 || settingsCalls != 1 {
+		t.Fatalf("page commands did not resume after release: closeModal=%d settings=%d", closeModalCalls, settingsCalls)
+	}
 }

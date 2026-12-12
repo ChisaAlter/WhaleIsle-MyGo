@@ -475,6 +475,87 @@ func TestCopyFileCreateOnlyPublishesAndReportsCreation(t *testing.T) {
 	}
 }
 
+func TestRunFirstRunTracksOmittedPluginsAndPersistsHandoff(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	pluginFixture(t, filepath.Join(source, "dsh-home"), `{
+		"dependencies": {
+			"fixture-git": "github:fixture/plugin#v1",
+			"@fixture/npm": "^1.2.3",
+			"@deepseek-ai/dsh-base": "1.0.0",
+			"dshmarket": "1.0.0",
+			"fixture-local": "file:../local",
+			"fixture-tag": "latest"
+		}
+	}`)
+
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("expected first-run offer")
+	}
+	result, err := RunFirstRun(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("RunFirstRun: %v", err)
+	}
+	if result.OmittedReinstallablePlugins != 2 || result.OmittedManualPlugins != 4 {
+		t.Fatalf("omitted plugins = (%d reinstallable, %d manual), want (2, 4)",
+			result.OmittedReinstallablePlugins, result.OmittedManualPlugins)
+	}
+	journal := strings.Join(result.Journal, "\n")
+	for _, want := range []string{"fixture-git", "@fixture/npm", "@deepseek-ai/dsh-base", "dshmarket", "fixture-local", "fixture-tag"} {
+		if !strings.Contains(journal, want) {
+			t.Fatalf("journal missing omitted plugin %q:\n%s", want, journal)
+		}
+	}
+	if got := FirstRunStatus(dest); got != FirstRunDone {
+		t.Fatalf("FirstRunStatus = %q, want %q", got, FirstRunDone)
+	}
+	handoff, ok := ReadPendingPluginHandoff(dest)
+	if !ok {
+		t.Fatal("expected persisted PendingPluginHandoff")
+	}
+	wantDshHome := filepath.Clean(filepath.Join(source, "dsh-home"))
+	if filepath.Clean(handoff.SourceDshHome) != wantDshHome || handoff.Reinstallable != 2 || handoff.Manual != 4 {
+		t.Fatalf("handoff = %+v, want SourceDshHome=%q Reinstallable=2 Manual=4", handoff, wantDshHome)
+	}
+
+	// Clearing for an unrelated source leaves the handoff intact.
+	if err := ClearPendingPluginHandoffForSource(dest, filepath.Join(t.TempDir(), "other-dsh")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadPendingPluginHandoff(dest); !ok {
+		t.Fatal("clearing unrelated source removed the pending handoff")
+	}
+
+	// Clearing for the matching source removes the handoff while keeping FirstRunDone.
+	if err := ClearPendingPluginHandoffForSource(dest, wantDshHome); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadPendingPluginHandoff(dest); ok {
+		t.Fatal("pending handoff remained after clearing matching source")
+	}
+	if got := FirstRunStatus(dest); got != FirstRunDone {
+		t.Fatalf("FirstRunStatus after clear = %q, want %q", got, FirstRunDone)
+	}
+}
+
+func TestRunFirstRunWithNoPluginsWritesNoHandoff(t *testing.T) {
+	source, dest := firstRunFixture(t)
+	plan, offered := DetectFirstRun(dest, source)
+	if !offered {
+		t.Fatal("expected first-run offer")
+	}
+	result, err := RunFirstRun(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("RunFirstRun: %v", err)
+	}
+	if result.OmittedPlugins() != 0 {
+		t.Fatalf("unexpected omitted plugins: %+v", result)
+	}
+	if handoff, ok := ReadPendingPluginHandoff(dest); ok {
+		t.Fatalf("unexpected pending plugin handoff when source has no plugins: %+v", handoff)
+	}
+}
+
 func TestRunFirstRunTreatsMissingCredentialRefAsSkipped(t *testing.T) {
 	source, dest := firstRunFixture(t)
 	writeFileAll(t, filepath.Join(source, "dsh-home", "settings.yaml"), "llm-deepseek:\n  model: deepseek-chat\n")

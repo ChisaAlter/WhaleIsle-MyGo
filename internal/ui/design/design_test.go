@@ -94,6 +94,38 @@ func TestAccentOverrideIsReadable(t *testing.T) {
 	}
 }
 
+func TestResolveOnAccentContrastGuard(t *testing.T) {
+	// Accessible onAccent (>= 4.5:1) is preserved verbatim.
+	accent := ui.Hex("#2f63d4")
+	goodFG := ui.Hex("#f5f5f5")
+	tk := Resolve(Light, accent, goodFG)
+	if tk.PrimaryForeground != goodFG || tk.SidebarPrimaryForeground != goodFG {
+		t.Fatalf("accessible onAccent %v was replaced with %v / %v", goodFG, tk.PrimaryForeground, tk.SidebarPrimaryForeground)
+	}
+
+	// Low-contrast opaque and translucent onAccent (< 4.5:1) fall back to ReadableOn(accent).
+	for _, tc := range []struct {
+		name     string
+		scheme   Scheme
+		accent   ui.Color
+		onAccent ui.Color
+	}{
+		{"white on light blue", Dark, ui.Hex("#7aaaff"), ui.RGB(255, 255, 255)},
+		{"white on yellow", Light, ui.Hex("#facc15"), ui.RGB(255, 255, 255)},
+		{"dark on dark blue", Light, ui.Hex("#1d4ed8"), ui.Hex("#111827")},
+		{"translucent white on blue", Light, ui.Hex("#2f63d4"), ui.RGBA(255, 255, 255, 0.35)},
+	} {
+		got := Resolve(tc.scheme, tc.accent, tc.onAccent)
+		want := ReadableOn(tc.accent)
+		if got.PrimaryForeground != want || got.SidebarPrimaryForeground != want {
+			t.Errorf("%s: got primaryFG=%v sidebarFG=%v, want ReadableOn %v", tc.name, got.PrimaryForeground, got.SidebarPrimaryForeground, want)
+		}
+		if ratio := Contrast(got.PrimaryForeground, got.Primary); ratio < 4.5 {
+			t.Errorf("%s: fallback contrast %.2f < 4.5", tc.name, ratio)
+		}
+	}
+}
+
 func TestGlassSwitchDefaultsOff(t *testing.T) {
 	if GlassEnabled() {
 		t.Fatal("glass must default off")

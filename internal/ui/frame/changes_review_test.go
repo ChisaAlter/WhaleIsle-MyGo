@@ -86,3 +86,68 @@ func TestChangesReviewPatchLimitAndSingleSided(t *testing.T) {
 		t.Fatal("unbounded comparison")
 	}
 }
+
+func TestChangesReviewPatchCacheHitInvalidateSplitReopenAndExport(t *testing.T) {
+	snap := reviewFixture()
+	target := session.TurnFileTarget{Kind: "changes", Turn: 1, Seq: 3, Index: 0}
+	w := &WorkspacePanes{}
+	if !w.OpenChangesReview(snap, target) {
+		t.Fatal("recorded turn not opened")
+	}
+	r := w.Root.ChangesReview
+
+	diffA := &session.TurnFileDiff{
+		Kind:  "text",
+		Hunks: []session.TurnDiffHunk{{OldStart: 1, OldLines: 1, NewStart: 1, NewLines: 2, Lines: []string{" ctx", "-old", "+new"}}},
+	}
+	p1, trunc1, add1, del1 := r.cachedReviewPatch(diffA)
+	p2, trunc2, add2, del2 := r.cachedReviewPatch(diffA)
+	if p1 == "" || p1 != p2 || trunc1 || trunc2 || !add1 || !add2 || !del1 || !del2 {
+		t.Fatalf("unexpected cachedReviewPatch output: %q / %q", p1, p2)
+	}
+	if r.patchCache.builds != 1 {
+		t.Fatalf("expected 1 reviewPatch build for repeated same pointer, got %d", r.patchCache.builds)
+	}
+
+	// Switching to a different TurnFileDiff pointer invalidates and rebuilds.
+	diffB := &session.TurnFileDiff{
+		Kind:  "text",
+		Hunks: []session.TurnDiffHunk{{OldStart: 1, OldLines: 1, NewStart: 1, NewLines: 1, Lines: []string{"+onlyAdded"}}},
+	}
+	pB, _, addB, delB := r.cachedReviewPatch(diffB)
+	if !strings.Contains(pB, "+onlyAdded") || !addB || delB {
+		t.Fatalf("unexpected diffB output: %q add=%v del=%v", pB, addB, delB)
+	}
+	if r.patchCache.builds != 2 {
+		t.Fatalf("expected 2 builds after switching file diff, got %d", r.patchCache.builds)
+	}
+
+	// Splitting a pane isolates and clears the unexported patchCache on the copy.
+	tab := "changes-review"
+	SplitWorkspacePane(Model{RightPaneOpen: true, RightPaneTab: &tab, Sizes: &LayoutSizes{Workspace: w}}, false)
+	left, right := w.Root.First, w.Root.Second
+	if right == nil || right.ChangesReview == nil {
+		t.Fatal("missing split changes-review pane")
+	}
+	if right.ChangesReview.patchCache.source != nil || right.ChangesReview.patchCache.patch != "" || right.ChangesReview.patchCache.builds != 0 {
+		t.Fatalf("split pane inherited non-empty patchCache: %+v", right.ChangesReview.patchCache)
+	}
+	if left.ChangesReview.patchCache.source != diffB {
+		t.Fatal("split unexpectedly cleared source pane cache")
+	}
+
+	// Export JSON must not include any unexported cache fields or patch content.
+	raw := string(w.Export())
+	if strings.Contains(raw, "patchCache") || strings.Contains(raw, "onlyAdded") {
+		t.Fatalf("WorkspacePanes.Export() leaked review patch cache: %s", raw)
+	}
+
+	// Reopening the same turn via OpenChangesReview clears the cached patch.
+	target.Index = 2
+	if !w.OpenChangesReview(snap, target) {
+		t.Fatal("reopen failed")
+	}
+	if left.ChangesReview.patchCache.source != nil || left.ChangesReview.patchCache.patch != "" {
+		t.Fatalf("OpenChangesReview did not clear patchCache: %+v", left.ChangesReview.patchCache)
+	}
+}
