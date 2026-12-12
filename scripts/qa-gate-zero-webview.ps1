@@ -159,6 +159,13 @@ try {
             if ($selected) { [Environment]::SetEnvironmentVariable($pair[0],$selected,'Process') }
         }
     }
+    $hostPackagesDir = if ($saved['LOCALAPPDATA']) { Join-Path $saved['LOCALAPPDATA'] 'Packages' } else { $null }
+    $baselinePreviewProfiles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($hostPackagesDir -and (Test-Path -LiteralPath $hostPackagesDir -PathType Container)) {
+        foreach ($existingProfile in @(Get-ChildItem -LiteralPath $hostPackagesDir -Directory -Filter 'WhaleIsle.Preview.*' -ErrorAction SilentlyContinue)) {
+            $null = $baselinePreviewProfiles.Add($existingProfile.Name)
+        }
+    }
     $eventCoverage = 'sampled-startup'
     try {
         $watcher = Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $eventSource
@@ -185,6 +192,7 @@ try {
             if ($observed.ContainsKey([uint32]$created.ParentProcessID)) {
                 $observed[[uint32]$created.ProcessID] = [DateTime]::FromFileTimeUtc([int64]$created.TIME_CREATED)
                 if ($created.ProcessName -like '*msedgewebview2*') { throw 'Route A started WebView2 during core startup.' }
+                if ($created.ProcessName -like '*whaleisle-preview*') { throw 'Route A started whaleisle-preview during core startup.' }
             }
             Remove-Event -EventIdentifier $event.EventIdentifier
         }
@@ -192,6 +200,7 @@ try {
             $childStart = Get-UtcDateTime $child.CreationDate
             if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
             if ($child.Name -like '*msedgewebview2*') { throw 'Route A has an active WebView2 process.' }
+            if ($child.Name -like '*whaleisle-preview*') { throw 'Route A has an active whaleisle-preview process.' }
         }
         if ($proc.HasExited) { throw "Target exited before readiness (code $($proc.ExitCode))." }
         if (Test-Path -LiteralPath $tracePath) {
@@ -229,6 +238,7 @@ try {
                 if ($observed.ContainsKey([uint32]$created.ParentProcessID)) {
                     $observed[[uint32]$created.ProcessID] = [DateTime]::FromFileTimeUtc([int64]$created.TIME_CREATED)
                     if ($created.ProcessName -like '*msedgewebview2*') { throw 'Route A started WebView2 during idle observation.' }
+                    if ($created.ProcessName -like '*whaleisle-preview*') { throw 'Route A started whaleisle-preview during idle observation.' }
                 }
                 Remove-Event -EventIdentifier $event.EventIdentifier
             }
@@ -236,10 +246,12 @@ try {
                 $childStart = Get-UtcDateTime $child.CreationDate
                 if ($null -ne $childStart) { $observed[[uint32]$child.ProcessId] = $childStart }
                 if ($child.Name -like '*msedgewebview2*') { throw 'Route A has an active WebView2 process during idle observation.' }
+                if ($child.Name -like '*whaleisle-preview*') { throw 'Route A has an active whaleisle-preview process during idle observation.' }
             }
             $rows = @(Read-OwnedResources $observed ([uint32]$proc.Id) $hostPid)
             if (-not @($rows | Where-Object { $_.role -eq 'desktop' }).Count -or -not @($rows | Where-Object { $_.role -eq 'host' }).Count) { throw 'Desktop or Host exited during the idle observation.' }
             if (@($rows | Where-Object { $_.name -like '*msedgewebview2*' }).Count) { throw 'An owned detached WebView2 survived during idle observation.' }
+            if (@($rows | Where-Object { $_.name -like '*whaleisle-preview*' }).Count) { throw 'An owned detached whaleisle-preview survived during idle observation.' }
             $samples.Add([ordered]@{elapsedSeconds=$idleClock.Elapsed.TotalSeconds; processes=$rows})
             if ($idleClock.Elapsed.TotalSeconds-$samples[0].elapsedSeconds -ge $IdleSeconds) { break }
             Start-Sleep -Milliseconds 1000
@@ -268,7 +280,14 @@ try {
         $null -ne $createdUtc -and $observed.ContainsKey([uint32]$_.ProcessId) -and [Math]::Abs(($createdUtc-$observed[[uint32]$_.ProcessId]).TotalSeconds) -lt 1
     })
     if (@($active | Where-Object { $_.Name -like '*msedgewebview2*' }).Count) { throw 'WebView2 survived in the owned process set.' }
+    if (@($active | Where-Object { $_.Name -like '*whaleisle-preview*' }).Count) { throw 'whaleisle-preview survived in the owned process set.' }
     if (@(Find-LongPathDirectories -RootPath $UserDataDir -DirectoryName 'EBWebView').Count) { throw 'An EBWebView profile was created.' }
+    if (@(Find-LongPathDirectories -RootPath $UserDataDir -DirectoryName 'WhaleIslePreview').Count) { throw 'A WhaleIslePreview staging directory was created.' }
+    if (@(Find-LongPathDirectories -RootPath $UserDataDir -DirectoryName 'WhaleIsle.Preview.*').Count) { throw 'A WhaleIsle.Preview AppContainer profile was created.' }
+    if ($hostPackagesDir -and (Test-Path -LiteralPath $hostPackagesDir -PathType Container)) {
+        $newPreviewProfiles = @(Get-ChildItem -LiteralPath $hostPackagesDir -Directory -Filter 'WhaleIsle.Preview.*' -ErrorAction SilentlyContinue | Where-Object { -not $baselinePreviewProfiles.Contains($_.Name) })
+        if ($newPreviewProfiles.Count) { throw "A WhaleIsle.Preview AppContainer profile was created ($($newPreviewProfiles[0].Name))." }
+    }
     [int64]$workingSet = 0
     [int64]$privateBytes = 0
     foreach ($item in $active) {

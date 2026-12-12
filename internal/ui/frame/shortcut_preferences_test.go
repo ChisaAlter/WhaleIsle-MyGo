@@ -2,6 +2,8 @@ package frame
 
 import (
 	"github.com/egoist/mygo/ui"
+	"runtime"
+	"strings"
 	"testing"
 	"whaleisle/internal/shortcuts"
 )
@@ -86,5 +88,20 @@ func TestDSK10ReboundCommandsKeepInputOwnership(t *testing.T) {
 		if binding == nil || binding.Code == "" || len(binding.Modifiers) == 0 {
 			t.Fatal("default cannot map to a physical native binding", command.ID, binding)
 		}
+	}
+}
+
+func TestBuildMenuShortcutLabelsUsesPlatformPrimaryLabel(t *testing.T) {
+	labels := buildMenuShortcutLabels(nil)
+	wantPrefix := "Ctrl+"
+	if runtime.GOOS == "darwin" {
+		wantPrefix = "Cmd+"
+	}
+	got := labels["sidebar.toggle"]
+	if !strings.HasPrefix(got, wantPrefix) {
+		t.Fatalf("buildMenuShortcutLabels(nil)[sidebar.toggle] = %q, want prefix %q", got, wantPrefix)
+	}
+	if got := labels["page.close"]; !strings.HasPrefix(got, wantPrefix) {
+		t.Fatalf("buildMenuShortcutLabels(nil)[page.close] = %q, want prefix %q", got, wantPrefix)
 	}
 }
