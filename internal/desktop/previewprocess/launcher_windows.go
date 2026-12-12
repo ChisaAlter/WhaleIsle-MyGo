@@ -525,12 +525,32 @@ func openPlatform(ctx context.Context, opt Options, doc Document) (_ *Session, e
 	if err = sendDocument(inputWrite, nonce, doc); err != nil {
 		return nil, err
 	}
+	jobDiagnostic := func(cause error) error {
+		var browserCode uint32
+		hasBrowserCode := false
+		if bh, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, ready.BrowserPID); openErr == nil {
+			if getErr := windows.GetExitCodeProcess(bh, &browserCode); getErr == nil {
+				hasBrowserCode = true
+			}
+			windows.CloseHandle(bh)
+		}
+		var jobInfo windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		var retLen uint32
+		peakMiB := uint64(0)
+		if qErr := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&jobInfo)), uint32(unsafe.Sizeof(jobInfo)), &retLen); qErr == nil {
+			peakMiB = uint64(jobInfo.PeakJobMemoryUsed) / (1024 * 1024)
+		}
+		if hasBrowserCode {
+			return fmt.Errorf("%w (browserExit=0x%08x peakJobMiB=%d)", cause, browserCode, peakMiB)
+		}
+		return fmt.Errorf("%w (peakJobMiB=%d)", cause, peakMiB)
+	}
 	loaded, err := readPacket(outputRead)
 	if err != nil {
-		return nil, err
+		return nil, jobDiagnostic(err)
 	}
 	if err = expect(loaded, "loaded", nonce); err != nil {
-		return nil, err
+		return nil, jobDiagnostic(err)
 	}
 	if loaded.BrowserPID != ready.BrowserPID {
 		return nil, errors.New("preview browser identity changed")

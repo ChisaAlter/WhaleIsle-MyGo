@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -519,6 +520,14 @@ func runProjectVisualAcceptance() (failure error) {
 	s := &mainState{dshClient: &dsh.Client{Endpoint: dsh.Endpoint{Origin: server.URL}, HTTP: server.Client()}}
 	deps := mainProjectDeps{s: s}.hostDeps()
 	deps.VisualReaderAvailable = func() (bool, string) { return true, "" } // Fixture supplies this Host capability only.
+	origNewVisualSurface := deps.NewVisualSurface
+	deps.NewVisualSurface = func(ctx context.Context, win any, opts projectctl.VisualSurfaceOptions) (projectctl.VisualSurface, error) {
+		surf, err := origNewVisualSurface(ctx, win, opts)
+		if err != nil {
+			record["rawVisualSurfaceError"] = err.Error()
+		}
+		return surf, err
+	}
 	mgr := projectctl.NewManager(deps)
 	s.projectCtl = mgr
 	defer mgr.Close()
