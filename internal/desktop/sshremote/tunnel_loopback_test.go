@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 )
 
 // The SSH server implements only TCP forwarding to this test's echo server.
@@ -480,6 +481,245 @@ func TestFunctionalOwnedSSHSessionHostKeyPolicy(t *testing.T) {
 		t.Fatal("accept-new did not pin own key", err)
 	}
 	t.Log("explicit own-session verify/off/accept-new policies honored; config override wins; default policy unchanged")
+}
+
+func testAgentSocketPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sshagent-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "agent.sock")
+}
+
+func TestTunnelStalledSSHAgentTimesOut(t *testing.T) {
+	_, key := loopbackProfile(t)
+	server := newLoopbackSSH(t, "", key)
+	port := server.listener.Addr().(*net.TCPAddr).Port
+
+	for _, tc := range []struct {
+		name             string
+		handshakeTimeout time.Duration
+		ctxTimeout       time.Duration
+		wantCtxDeadline  bool
+	}{
+		{
+			name:             "session handshake timeout",
+			handshakeTimeout: 150 * time.Millisecond,
+		},
+		{
+			name:             "earlier context deadline",
+			handshakeTimeout: 5 * time.Second,
+			ctxTimeout:       120 * time.Millisecond,
+			wantCtxDeadline:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sockPath := testAgentSocketPath(t)
+			agentLn, err := net.Listen("unix", sockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer agentLn.Close()
+
+			agentClosed := make(chan struct{}, 1)
+			go func() {
+				c, err := agentLn.Accept()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				// Read the agent request and stall without replying until the client closes.
+				_, _ = io.Copy(io.Discard, c)
+				agentClosed <- struct{}{}
+			}()
+
+			t.Setenv("SSH_AUTH_SOCK", sockPath)
+			s := NewTunnelSession()
+			defer s.Disconnect()
+			s.SetHostKeyMode(HostKeyOff)
+			s.mu.Lock()
+			s.handshakeTimeout = tc.handshakeTimeout
+			s.mu.Unlock()
+			s.SetConfig(TunnelConfig{
+				Host:     "127.0.0.1",
+				Port:     port,
+				User:     "owned",
+				UseAgent: true,
+			})
+
+			ctx := context.Background()
+			var cancel context.CancelFunc
+			if tc.ctxTimeout > 0 {
+				ctx, cancel = context.WithTimeout(ctx, tc.ctxTimeout)
+				defer cancel()
+			}
+
+			start := time.Now()
+			err = s.Connect(ctx)
+			elapsed := time.Since(start)
+			if err == nil {
+				t.Fatal("expected stalled SSH agent handshake to fail")
+			}
+			if elapsed > 2*time.Second {
+				t.Fatalf("stalled SSH agent handshake took too long: %s (err=%v)", elapsed, err)
+			}
+			if tc.wantCtxDeadline && !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+			}
+			_, state, msg := s.Snapshot()
+			if state != TunnelError || msg == "" {
+				t.Fatalf("expected TunnelError with message, got state=%s msg=%q", state, msg)
+			}
+			select {
+			case <-agentClosed:
+			case <-time.After(time.Second):
+				t.Fatal("stalled agent connection was not closed after timeout")
+			}
+		})
+	}
+}
+
+func TestTunnelStalledSSHAgentCancellationAndDisconnect(t *testing.T) {
+	_, key := loopbackProfile(t)
+	server := newLoopbackSSH(t, "", key)
+	port := server.listener.Addr().(*net.TCPAddr).Port
+
+	for _, disconnect := range []bool{false, true} {
+		t.Run(fmt.Sprintf("disconnect=%v", disconnect), func(t *testing.T) {
+			sockPath := testAgentSocketPath(t)
+			agentLn, err := net.Listen("unix", sockPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer agentLn.Close()
+
+			agentReqReceived := make(chan struct{}, 1)
+			agentClosed := make(chan struct{}, 1)
+			go func() {
+				c, err := agentLn.Accept()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				buf := make([]byte, 1)
+				if _, err := c.Read(buf); err == nil {
+					agentReqReceived <- struct{}{}
+				}
+				// Stall without replying until the client closes agentConn.
+				_, _ = io.Copy(io.Discard, c)
+				agentClosed <- struct{}{}
+			}()
+
+			t.Setenv("SSH_AUTH_SOCK", sockPath)
+			s := NewTunnelSession()
+			defer s.Disconnect()
+			s.SetHostKeyMode(HostKeyOff)
+			s.SetConfig(TunnelConfig{
+				Host:     "127.0.0.1",
+				Port:     port,
+				User:     "owned",
+				UseAgent: true,
+			})
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- s.Connect(ctx) }()
+
+			select {
+			case <-agentReqReceived:
+			case err := <-done:
+				t.Fatalf("Connect exited before reaching SSH agent: %v", err)
+			case <-time.After(2 * time.Second):
+				t.Fatal("stalled agent never received request")
+			}
+
+			if disconnect {
+				s.Disconnect()
+			} else {
+				cancel()
+			}
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("expected context.Canceled, got %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("stalled SSH agent handshake cancellation hung")
+			}
+
+			_, state, msg := s.Snapshot()
+			if disconnect && (state != TunnelIdle || msg != "") {
+				t.Fatalf("late failure overwrote disconnect state: state=%s msg=%q", state, msg)
+			}
+			select {
+			case <-agentClosed:
+			case <-time.After(time.Second):
+				t.Fatal("stalled agent connection was not closed after cancellation")
+			}
+		})
+	}
+}
+
+func TestTunnelHealthySSHAgentAuth(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyring := agent.NewKeyring()
+	if err := keyring.Add(agent.AddedKey{PrivateKey: priv}); err != nil {
+		t.Fatal(err)
+	}
+
+	sockPath := testAgentSocketPath(t)
+	agentLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentLn.Close()
+
+	agentServed := make(chan struct{}, 1)
+	go func() {
+		c, err := agentLn.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = agent.ServeAgent(keyring, c)
+		agentServed <- struct{}{}
+	}()
+
+	server := newLoopbackSSH(t, "", signer.PublicKey())
+	port := server.listener.Addr().(*net.TCPAddr).Port
+
+	t.Setenv("SSH_AUTH_SOCK", sockPath)
+	s := NewTunnelSession()
+	defer s.Disconnect()
+	s.SetHostKeyMode(HostKeyOff)
+	s.SetConfig(TunnelConfig{
+		Host:     "127.0.0.1",
+		Port:     port,
+		User:     "owned",
+		UseAgent: true,
+	})
+
+	if err := s.Connect(context.Background()); err != nil {
+		t.Fatalf("healthy SSH agent Connect failed: %v", err)
+	}
+	awaitTunnel(t, s, func(state TunnelState) bool { return state == TunnelConnected })
+
+	select {
+	case <-agentServed:
+	case <-time.After(time.Second):
+		t.Fatal("agent connection was not closed after handshake completed")
+	}
 }
 
 func startLoopbackEcho(t *testing.T) net.Listener {
