@@ -244,3 +244,47 @@ func TestEffectiveOverridePrecedenceAndTwoKeyPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDescribeReportsUnmodifiedDefaultConflicts(t *testing.T) {
+	s, _ := memoryStore("")
+	s.SetDefinitions("native", []Definition{
+		definition("app.one", "KeyO"),
+		definition("app.two", "KeyP"),
+		{ID: "fixed.escape", Defaults: map[string]Binding{}, Fixed: []Binding{*binding("Escape")}},
+	})
+	issue, conflicts := s.Describe("native", "app.one", binding("KeyP", "primary"))
+	if issue != "" || !reflect.DeepEqual(conflicts, []string{"app.two"}) {
+		t.Fatalf("Describe missed unmodified default conflict: issue=%q conflicts=%v", issue, conflicts)
+	}
+	// Fixed reservation conflict still reported.
+	issue, conflicts = s.Describe("native", "app.one", binding("Escape"))
+	if issue != "" || !reflect.DeepEqual(conflicts, []string{"fixed.escape"}) {
+		t.Fatalf("Describe missed fixed conflict: issue=%q conflicts=%v", issue, conflicts)
+	}
+	// Non-conflicting binding reports no issue and no conflicts.
+	issue, conflicts = s.Describe("native", "app.one", binding("KeyK", "primary"))
+	if issue != "" || len(conflicts) != 0 {
+		t.Fatalf("Describe reported unexpected conflict: issue=%q conflicts=%v", issue, conflicts)
+	}
+}
+
+func TestBindingIssueRejectsBareTabOnDesktopAndAllowsModifiedTab(t *testing.T) {
+	for _, profile := range []string{"desktop:windows", "desktop:macos"} {
+		if got := bindingIssue(*binding("Tab"), profile); got != "reserved" {
+			t.Fatalf("%s: bare Tab issue = %q, want reserved", profile, got)
+		}
+		for _, mod := range []string{"control", "alt", "primary"} {
+			if got := bindingIssue(*binding("Tab", mod), profile); got != "" {
+				t.Fatalf("%s: %s+Tab issue = %q, want empty", profile, mod, got)
+			}
+		}
+	}
+	s, _ := memoryStore("")
+	snap := s.SetDefinitions("native", []Definition{definition("app.one", "KeyO")})
+	if issue, _ := s.Describe("native", "app.one", binding("Tab")); issue != "reserved" {
+		t.Fatalf("Describe bare Tab issue = %q, want reserved", issue)
+	}
+	if res := s.Apply("native", snap.Revision, []Edit{{Type: "set", ID: "app.one", Binding: binding("Tab")}}); res.Status != "conflict" || res.Issue != "reserved" {
+		t.Fatalf("Apply bare Tab = %+v, want conflict/reserved", res)
+	}
+}

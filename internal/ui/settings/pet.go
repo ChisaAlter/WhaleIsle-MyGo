@@ -149,8 +149,12 @@ func petPane(c *ui.Context, colors theme.Colors, p *pet.Companion, fg, muted ui.
 		}
 		if a != nil && a.Busy {
 			disabled = true
-			ui.Text(c, providerCopy("正在保存…", "Saving…")).TextColor(muted)
 		}
+		ui.Row(c).FillWidth().MinWidth(0).Height(18).AlignItems(ui.Center).Children(func() {
+			if a != nil && a.Busy {
+				ui.Text(c, providerCopy("正在保存…", "Saving…")).FontSize(theme.InterfaceSize(12)).SingleLine().TextColor(muted)
+			}
+		})
 		save := func() {
 			p.Behavior = config.NormalizePetBehavior(p.Behavior)
 			if a != nil && a.OnSave != nil {

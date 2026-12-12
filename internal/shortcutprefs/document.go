@@ -401,6 +401,9 @@ func bindingIssue(b Binding, profile string) string {
 	win := strings.HasSuffix(profile, ":windows")
 	web := strings.HasPrefix(profile, "web:")
 	if !web && (mac || win) {
+		if b.Code == "Tab" && b.SecondCode == "" && len(b.Modifiers) == 0 {
+			return "reserved"
+		}
 		return ""
 	}
 	if b.SecondCode != "" {

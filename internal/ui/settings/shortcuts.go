@@ -470,14 +470,26 @@ func shortcutInlineEditor(c *ui.Context, e *shortcuts.Editor, command shortcuts.
 				}
 				shortcutRecorder(c, e, command.ID, func() { *target = "" })
 			})
-			if issue != "" && e.Recording != command.ID {
-				kError(c, issue).MaxWidth(220)
+			persistenceErr := e.Err != "" && isShortcutPersistenceError(e.Err)
+			validationErr := issue
+			if validationErr == "" && e.Err != "" && !persistenceErr {
+				validationErr = e.Err
 			}
-			if e.Err != "" && e.Recording == "" {
+			if validationErr != "" {
+				kError(c, validationErr).MaxWidth(220)
+			}
+			if persistenceErr {
 				settingsFailureLine(c, "shortcut:save", providerCopy("没能保存这个快捷键，请重试。", "This shortcut was not saved. Try again."), e.Err)
 			}
 		})
 	})
+}
+
+func isShortcutPersistenceError(errText string) bool {
+	return strings.HasPrefix(errText, "Save failed; draft retained:") ||
+		strings.HasPrefix(errText, "Cannot review shortcut settings:") ||
+		strings.HasPrefix(errText, "Cannot reload shortcut settings:") ||
+		strings.HasPrefix(errText, "保存失败。")
 }
 
 func shortcutTextAction(c *ui.Context, text, label string, color ui.Color, disabled bool) bool {
