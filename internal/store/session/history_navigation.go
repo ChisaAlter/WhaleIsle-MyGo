@@ -45,6 +45,7 @@ type historyNavigationState struct {
 	cachedOutlineKnown bool
 	cachedBaseSeq      float64
 	cachedBaseKnown    bool
+	cachedViewRev      uint64
 	cachedValid        bool
 }
 
@@ -219,6 +220,68 @@ func (s *Store) historyMessageTurnLocked(m Message) (float64, bool) {
 	return historyMessageTurn(m)
 }
 
+func (s *Store) foldHistoryNavigationIncrementalLocked(newDurable []Message) {
+	n := &s.historyNavigation
+	if !n.cachedValid || n.cachedSelectedID != s.selectedID ||
+		n.cachedOutlineSeq != n.outlineSeq || n.cachedOutlineKnown != n.outlineKnown ||
+		n.cachedBaseSeq != n.baseSeq || n.cachedBaseKnown != n.baseKnown {
+		n.cachedValid = false
+		return
+	}
+	if !n.baseKnown || len(newDurable) == 0 {
+		n.cachedViewRev = s.viewRev
+		return
+	}
+	for _, m := range newDurable {
+		if m.Streaming || m.Seq <= 0 {
+			continue
+		}
+		turn, ok := s.historyMessageTurnLocked(m)
+		if !ok {
+			continue
+		}
+		idx := -1
+		if k := len(n.cachedTurns); k > 0 && n.cachedTurns[k-1].Turn == turn {
+			idx = k - 1
+		} else {
+			for i := len(n.cachedTurns) - 1; i >= 0; i-- {
+				if n.cachedTurns[i].Turn == turn {
+					idx = i
+					break
+				}
+				if n.cachedTurns[i].Turn < turn {
+					break
+				}
+			}
+		}
+		var row HistoryTurn
+		if idx >= 0 {
+			row = n.cachedTurns[idx]
+		} else {
+			if m.TurnSeq <= 0 {
+				continue
+			}
+			row = HistoryTurn{Turn: turn, Seq: m.TurnSeq}
+		}
+		row.Loaded = n.baseSeq <= row.Seq
+		if row.Prompt == "" && isHumanMessage(m) {
+			row.Prompt = historyPreview(m.Body, 50)
+		}
+		if row.Response == "" && m.Role == "assistant" {
+			row.Response = historyPreview(m.Body, 120)
+		}
+		if idx >= 0 {
+			n.cachedTurns[idx] = row
+		} else if len(n.cachedTurns) == 0 || turn > n.cachedTurns[len(n.cachedTurns)-1].Turn {
+			n.cachedTurns = append(n.cachedTurns, row)
+		} else {
+			n.cachedTurns = append(n.cachedTurns, row)
+			sort.Slice(n.cachedTurns, func(i, j int) bool { return n.cachedTurns[i].Turn < n.cachedTurns[j].Turn })
+		}
+	}
+	n.cachedViewRev = s.viewRev
+}
+
 func (s *Store) historyNavigationSnapshotLocked() HistoryNavigationView {
 	v := s.historyNavigation.view
 	v.Turns = nil
@@ -231,7 +294,7 @@ func (s *Store) historyNavigationSnapshotLocked() HistoryNavigationView {
 		}
 	}
 	n := &s.historyNavigation
-	if n.cachedValid && s.historyVerifiedLocked() && n.cachedSelectedID == s.selectedID &&
+	if n.cachedValid && (s.historyVerifiedLocked() || n.cachedViewRev == s.viewRev) && n.cachedSelectedID == s.selectedID &&
 		n.cachedOutlineSeq == n.outlineSeq && n.cachedOutlineKnown == n.outlineKnown &&
 		n.cachedBaseSeq == n.baseSeq && n.cachedBaseKnown == n.baseKnown {
 		v.Turns = cloneSlice(n.cachedTurns)
