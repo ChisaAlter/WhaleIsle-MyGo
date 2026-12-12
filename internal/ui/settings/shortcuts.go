@@ -71,7 +71,7 @@ func initShortcutStatic() {
 			"workspace.add", "session.rename", "session.fork", "session.archive",
 			"settings.open", "fontSize.increase", "fontSize.decrease",
 			"workspace.openLocal", "sidebar.right.toggle", "workspace.files",
-			"browser.open", "terminal.new", "pane.split", "pane.fullscreen.toggle",
+			"browser.open", "terminal.new", "terminal.find", "pane.split", "pane.fullscreen.toggle",
 			"page.refresh", "page.close",
 		}
 		shortcutOrderRankMap = make(map[string]int, len(orderList))

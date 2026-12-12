@@ -25,6 +25,7 @@ var terminalShellChevronIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" 
 var terminalClearIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke-width="1.15"><path d="M2.5 4.2H11.5M2.5 7.6H9.5M2.5 11H7.2M9.8 9.2L13.5 12.9M13.5 9.2L9.8 12.9" stroke="currentColor" stroke-linecap="round"/></svg>`))
 var terminalMaximizeIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M2.33154 9.40576V13.1685C2.3318 13.4444 2.55556 13.6685 2.83154 13.6685H6.49463V14.6685H2.83154C2.00328 14.6685 1.3318 13.9967 1.33154 13.1685V9.40576H2.33154ZM13.1685 1.33154C13.9964 1.33199 14.6683 2.00352 14.6685 2.83154V6.40576H13.6685V2.83154C13.6683 2.5558 13.4441 2.33199 13.1685 2.33154H9.49463V1.33154H13.1685Z" fill="currentColor"/><path d="M9.4292 6.57077L13.914 2.08594M6.57077 9.4292L2.08594 13.914" stroke="currentColor"/></svg>`))
 var terminalTrashIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M1.28149 3.88831H14.7187M5.41602 3.88833V2.47962C5.41602 2.29282 5.52492 2.11366 5.71876 1.98157C5.9126 1.84948 6.17551 1.77527 6.44964 1.77527H9.55053C9.82466 1.77527 10.0876 1.84948 10.2814 1.98157C10.4753 2.11366 10.5842 2.29282 10.5842 2.47962V3.88833M2.57349 3.88831L3.19366 13.2943C3.21937 13.5502 3.33952 13.7872 3.53065 13.9593C3.72178 14.1313 3.97016 14.2259 4.22729 14.2246H11.7728C12.0299 14.2259 12.2783 14.1313 12.4694 13.9593C12.6605 13.7872 12.7807 13.5502 12.8064 13.2943L13.4266 3.88831M6.44946 6.98926V11.1238M9.55054 6.98926V11.1238" stroke="currentColor"/></svg>`))
+var terminalSearchIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke-width="1.3"><circle cx="7" cy="7" r="4.5" stroke="currentColor"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-linecap="round"/></svg>`))
 
 func shellDisplayName(opt terminalruntime.ShellOption) string {
 	if strings.EqualFold(opt.ID, "cmd") {
@@ -80,6 +81,9 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 		}
 		group := p.activeGroup()
 		canSplit := p.cwd != "" && group != nil && len(group.panes) < maxPanesPerGroup
+		if tool(terminalLabel("查找输出", "Find output"), terminalSearchIcon, p.active == 0) {
+			p.OpenFind()
+		}
 		if tool(terminalLabel("左右分屏", "Split horizontal"), terminalSplitIcon, !canSplit) {
 			if p.createPane(m.SystemDark, true, false) == nil {
 				p.focusPending = p.active

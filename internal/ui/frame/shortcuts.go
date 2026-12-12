@@ -143,6 +143,8 @@ func pageCommandEnabled(m *Model, mainChildActive bool, id string) bool {
 		return m.OnOpenHostTerminal != nil
 	case "terminal.new":
 		return m.OnNewHostTerminal != nil
+	case "terminal.find":
+		return (m.Terminal != nil && m.Terminal.CanFind()) || (m.HostTerminalUI != nil && m.HostTerminalUI.CanFind())
 	case "market.open":
 		return m.OnOpenMarket != nil
 	case "schedule.open":
@@ -213,6 +215,14 @@ func dispatchPageCommand(c *ui.Context, m *Model, id string) {
 	case "terminal.new":
 		if m.OnNewHostTerminal != nil {
 			m.OnNewHostTerminal()
+		}
+	case "terminal.find":
+		if m.Terminal != nil && m.Terminal.CanFind() {
+			m.Terminal.OpenFind()
+		} else if m.HostTerminalUI != nil {
+			if target := m.HostTerminalUI.FindTarget(); target != nil {
+				target.OpenFind()
+			}
 		}
 	case "market.open":
 		if m.OnOpenMarket != nil {

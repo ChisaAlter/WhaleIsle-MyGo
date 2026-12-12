@@ -194,6 +194,37 @@ func (p *Panel) FocusActive() {
 	}
 }
 
+// OpenFind opens and focuses the inline find bar on the active terminal pane.
+func (p *Panel) OpenFind() {
+	if p == nil {
+		return
+	}
+	pane := p.pane(p.active)
+	if pane == nil && len(p.panes) > 0 {
+		pane = p.panes[0]
+		p.activate(pane.id)
+	}
+	if pane == nil {
+		return
+	}
+	pane.find.openBar()
+}
+
+// CanFind reports whether this local terminal panel currently owns keyboard
+// focus or already has an open inline find bar on its active pane.
+func (p *Panel) CanFind() bool {
+	if p == nil || len(p.panes) == 0 {
+		return false
+	}
+	if p.focused != 0 {
+		return true
+	}
+	if pane := p.pane(p.active); pane != nil && pane.find.open {
+		return true
+	}
+	return false
+}
+
 // ClearFocus cancels any pending one-shot focus request so collapsing and
 // reopening the terminal drawer never steals focus from the composer, and
 // returns focus if a terminal pane currently held it.
@@ -320,6 +351,9 @@ func View(c *ui.Context, m Model) {
 
 	root := chrome.GlassSurface(ui.Column(c).Fill().MinHeight(0).MinWidth(0), chrome.Color(colors.BG), chrome.MaterialTerminal)
 	root.ContextMenu(func(menu *ui.Menu) {
+		if p != nil && menu.Item(terminalLabel("查找输出", "Find output")).Disabled(p.active == 0).Chosen() {
+			p.OpenFind()
+		}
 		if p != nil && menu.Item(i18n.T(i18n.KeyTerminalRename)).Disabled(p.active == 0).Chosen() {
 			p.beginRenameByID(p.active)
 		}
@@ -409,6 +443,16 @@ func View(c *ui.Context, m Model) {
 						shell.term.SetTheme(native, native)
 						shell.appearanceColors = colors
 					}
+					paneID := shell.id
+					paintTerminalFindBar(c, fmt.Sprintf("terminal-find-bar-%d", paneID), &shell.find, shell.term, colors, m.SystemDark, func() {
+						p.focusPending = paneID
+					})
+					shell.term.SetContextMenu(func(menu *ui.Menu) {
+						if menu.Item(terminalLabel("查找输出", "Find output")).Chosen() {
+							p.activate(paneID)
+							shell.find.openBar()
+						}
+					})
 					surface := myterm.View(c, shell.term).Fill().Grow(1).Margin(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(2))
 					if p.focusPending == shell.id && p.renamingID == 0 {
 						surface.Focus()

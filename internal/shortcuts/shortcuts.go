@@ -38,6 +38,7 @@ var commands = []Command{
 	{"browser.open", "打开浏览器面板", "Open browser pane", "Mod+T"},
 	{"terminal.host", "打开 Host 终端面板", "Open Host terminal pane", "Mod+Alt+T"},
 	{"terminal.new", "新建 Host 终端", "New Host terminal", "Mod+Shift+`"},
+	{"terminal.find", "查找终端输出", "Find in terminal", "Mod+Shift+F"},
 	{"sessions.refresh", "刷新对话列表", "Refresh conversations", "Mod+Alt+R"},
 	{"market.open", "打开市场", "Open marketplace", "Mod+Shift+M"},
 	{"schedule.open", "打开日程", "Open schedules", "Mod+Shift+D"},
@@ -89,6 +90,8 @@ func commandsForPlatform(platform string) []Command {
 				out[i].Default = ""
 			case "terminal.new":
 				out[i].Default = "Control+Shift+`"
+			case "terminal.find":
+				out[i].Default = "Mod+F"
 			}
 		}
 	}
@@ -211,7 +214,7 @@ func parseForPlatform(raw, platform string) (Chord, error) {
 	// outside the supported grammar altogether; modified F1–F12 are supported. No OS hook is installed.
 	// The original native marketplace action owns Mod+Shift+M; plain
 	// Mod+M remains the system minimize chord.
-	if strings.Contains("ACFHMQSVXYZ", chord.Key) && !((chord.Key == "M" || chord.Key == "A") && chord.Shift && !chord.Alt) && !(chord.Key == "F" && chord.Alt && !chord.Shift) {
+	if strings.Contains("ACFHMQSVXYZ", chord.Key) && !((chord.Key == "M" || chord.Key == "A" || chord.Key == "F") && chord.Shift && !chord.Alt) && !(chord.Key == "F" && chord.Alt && !chord.Shift) {
 		return Chord{}, errors.New("此组合由系统或文本编辑操作保留 / This combination is reserved for system or text editing actions")
 	}
 	if platform == "darwin" && ((chord.Key == "`" && !chord.Alt) || (chord.Shift && strings.Contains("3456", chord.Key)) || (chord.Alt && chord.Key == "D")) {

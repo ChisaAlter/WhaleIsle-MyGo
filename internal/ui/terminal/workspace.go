@@ -31,6 +31,7 @@ type terminalPane struct {
 	id               uint64
 	term             *myterm.Terminal
 	err              error
+	find             terminalFindState
 	shellPath        string
 	shellName        string
 	shellCommand     []string
@@ -277,6 +278,7 @@ func (p *Panel) Restart(dark bool) {
 		_ = closeNativeTerminal(pane.term)
 		pane.term = nil
 	}
+	pane.find.reset(nil)
 	pane.term, pane.err = openNativeTerminal(p.cwd, dark, pane.shellCommand, p.linkActivator(pane))
 	p.notice = ""
 	p.activate(pane.id)
@@ -291,6 +293,7 @@ func (p *Panel) closePane(id uint64) {
 		p.cancelRename()
 	}
 	wasFocused := p.focused == id || (p.focused != 0 && p.active == id)
+	pane.find.reset(nil)
 	if pane.term != nil {
 		_ = closeNativeTerminal(pane.term)
 	}

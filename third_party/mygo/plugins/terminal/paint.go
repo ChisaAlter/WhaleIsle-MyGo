@@ -117,6 +117,13 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		t.rs.BeginUpdate(t.term)
 	}
 	v.scrollbar = t.term.Scrollbar()
+	t.maybeRefreshSearchLocked(time.Now())
+	if cap(v.searchSpans) < v.rows {
+		v.searchSpans = make([][]searchSpan, v.rows)
+	} else {
+		v.searchSpans = v.searchSpans[:v.rows]
+	}
+	v.searchMarkerRows, v.searchActiveRow = t.collectVisibleSearchSpansLocked(int(v.scrollbar.Offset), v.rows, v.searchSpans)
 	t.mu.Unlock()
 	rs := t.rs
 	if !held {
@@ -403,11 +410,28 @@ func (v *view) draw(p *ui.Painter, r ui.Rect) {
 	if selection.A == 0 {
 		selection = color(v.colors.Foreground).Alpha(0.3)
 	}
+	searchMatch := v.theme.SearchMatch
+	if searchMatch.A == 0 {
+		searchMatch = ui.RGBA(245, 194, 17, 0.28)
+	}
+	searchActive := v.theme.SearchActiveMatch
+	if searchActive.A == 0 {
+		searchActive = ui.RGBA(255, 152, 0, 0.62)
+	}
 	for y := range v.lines {
 		line := &v.lines[y]
 		ry := oy + float32(y)*ch
 		for _, b := range line.bgs {
 			p.Fill(ui.Rect{X: ox + float32(b.x0)*cw, Y: ry, W: float32(b.x1-b.x0) * cw, H: ch}, b.c, 0)
+		}
+		if y < len(v.searchSpans) {
+			for _, m := range v.searchSpans[y] {
+				fill := searchMatch
+				if m.active {
+					fill = searchActive
+				}
+				p.Fill(ui.Rect{X: ox + float32(m.x0)*cw, Y: ry, W: float32(m.x1-m.x0) * cw, H: ch}, fill, 0)
+			}
 		}
 		if line.sel {
 			p.Fill(ui.Rect{X: ox + float32(line.selA)*cw, Y: ry, W: float32(line.selB-line.selA+1) * cw, H: ch}, selection, 0)
@@ -592,9 +616,36 @@ func (v *view) drawPreedit(p *ui.Painter, ox, oy, cw, ch, base float32) {
 	p.Fill(ui.Rect{X: x, Y: y + ch - 1/v.scale, W: w, H: 1 / v.scale}, fg, 0)
 }
 
-// drawScrollbar shows where the viewport is while it shows the scrollback.
+// drawScrollbar shows where the viewport is while it shows the scrollback,
+// and draws match location ticks when a search has results.
 func (v *view) drawScrollbar(p *ui.Painter, r ui.Rect) {
 	sb := v.scrollbar
+	if len(v.searchMarkerRows) > 0 && sb.Total > 0 {
+		matchTick := v.theme.SearchMatch
+		if matchTick.A == 0 {
+			matchTick = ui.RGBA(245, 194, 17, 0.55)
+		} else {
+			matchTick = matchTick.Alpha(0.75)
+		}
+		activeTick := v.theme.SearchActiveMatch
+		if activeTick.A == 0 {
+			activeTick = ui.RGBA(255, 152, 0, 0.9)
+		} else {
+			activeTick = activeTick.Alpha(0.95)
+		}
+		denom := float32(max(sb.Total, 1))
+		trackH := max(r.H-4, 1)
+		for _, row := range v.searchMarkerRows {
+			y := r.Y + 2 + trackH*float32(row)/denom
+			c := matchTick
+			h := float32(2)
+			if row == v.searchActiveRow {
+				c = activeTick
+				h = 3
+			}
+			p.Fill(ui.Rect{X: r.X + r.W - 7, Y: y, W: 4, H: h}, c, 1)
+		}
+	}
 	if sb.Total <= sb.Len || sb.Offset+sb.Len >= sb.Total {
 		return
 	}

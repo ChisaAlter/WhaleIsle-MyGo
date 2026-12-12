@@ -17,14 +17,17 @@ func HostTitle() string { return terminalLabel("Host 终端", "Host terminal") }
 // in the Store, independently of this view or the local PTY drawer.
 // All HostState methods run on the UI thread.
 type HostState struct {
-	occurrences     map[string]*HostState
-	terminal        *myterm.Terminal
-	attachment      *hostterminal.Attachment
-	closeTarget     string
-	confirmClose    bool
-	manageOpen      bool
-	renderError     string
-	selectionNotice string
+	occurrences          map[string]*HostState
+	terminal             *myterm.Terminal
+	attachment           *hostterminal.Attachment
+	closeTarget          string
+	confirmClose         bool
+	manageOpen           bool
+	renderError          string
+	selectionNotice      string
+	find                 terminalFindState
+	focused              bool
+	focusTerminalPending bool
 }
 
 func (h *HostState) drop() {
@@ -35,6 +38,48 @@ func (h *HostState) drop() {
 	h.attachment = nil
 	h.renderError = ""
 	h.selectionNotice = ""
+	h.find.reset(nil)
+	h.focused = false
+	h.focusTerminalPending = false
+}
+
+// OpenFind opens and focuses the inline find bar for this Host terminal.
+func (h *HostState) OpenFind() {
+	if h == nil || h.terminal == nil {
+		return
+	}
+	h.find.openBar()
+}
+
+// FindTarget returns the HostState (this state or one of its pane occurrences)
+// that currently holds focus or has an open find bar.
+func (h *HostState) FindTarget() *HostState {
+	if h == nil {
+		return nil
+	}
+	if h.terminal != nil && h.focused {
+		return h
+	}
+	for _, child := range h.occurrences {
+		if target := child.FindTarget(); target != nil && target.focused {
+			return target
+		}
+	}
+	if h.terminal != nil && h.find.open {
+		return h
+	}
+	for _, child := range h.occurrences {
+		if target := child.FindTarget(); target != nil {
+			return target
+		}
+	}
+	return nil
+}
+
+// CanFind reports whether any active Host terminal view holds focus or has an
+// open inline find bar.
+func (h *HostState) CanFind() bool {
+	return h.FindTarget() != nil
 }
 func (h *HostState) Observe(store *hostterminal.Store, session string, visible bool) {
 	if store == nil {
