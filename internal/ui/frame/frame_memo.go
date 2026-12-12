@@ -2,8 +2,6 @@ package frame
 
 import (
 	"math"
-	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -63,14 +61,7 @@ func buildMenuShortcutLabels(bindings map[string]string) map[string]string {
 	resolved := shortcuts.Resolve(bindings)
 	labels := make(map[string]string, len(resolved))
 	for id, chord := range resolved {
-		label := chord.String()
-		switch runtime.GOOS {
-		case "darwin":
-			label = strings.Replace(label, "Mod", "Cmd", 1)
-		default:
-			label = strings.Replace(label, "Mod", "Ctrl", 1)
-		}
-		labels[id] = label
+		labels[id] = shortcuts.FormatDisplay(chord.String())
 	}
 	return labels
 }
