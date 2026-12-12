@@ -1,33 +1,125 @@
 {
-  "theme/builtin_official.go": {
-    "colors": 316,
+  "cmd/whaleisle/account_quota_notice.go": {
+    "colors": 1,
+    "metrics": 3
+  },
+  "cmd/whaleisle/app_bridges.go": {
+    "colors": 1,
     "metrics": 0
   },
-  "theme/color.go": {
-    "colors": 7,
+  "cmd/whaleisle/confirm_ask.go": {
+    "colors": 1,
     "metrics": 0
   },
-  "theme/family_palette.go": {
-    "colors": 3,
+  "cmd/whaleisle/directory_picker.go": {
+    "colors": 1,
+    "metrics": 4
+  },
+  "cmd/whaleisle/glass_theme.go": {
+    "colors": 31,
     "metrics": 0
   },
-  "theme/palette_reveal.go": {
+  "cmd/whaleisle/main.go": {
     "colors": 2,
     "metrics": 0
   },
-  "theme/preferences.go": {
+  "cmd/whaleisle/minimal_mode_offer.go": {
+    "colors": 0,
+    "metrics": 13
+  },
+  "cmd/whaleisle/native_ui_recovery.go": {
+    "colors": 1,
+    "metrics": 7
+  },
+  "cmd/whaleisle/plugin_creator_task.go": {
+    "colors": 0,
+    "metrics": 4
+  },
+  "cmd/whaleisle/theme_font_preferences.go": {
+    "colors": 2,
+    "metrics": 0
+  },
+  "cmd/whaleisle/updater_ui.go": {
+    "colors": 2,
+    "metrics": 11
+  },
+  "cmd/whaleisle/wallpaper_background.go": {
+    "colors": 1,
+    "metrics": 0
+  },
+  "cmd/whaleisle/workspace_navigation.go": {
+    "colors": 0,
+    "metrics": 3
+  },
+  "internal/ui/coss/badge.go": {
+    "colors": 0,
+    "metrics": 1
+  },
+  "internal/ui/coss/button.go": {
+    "colors": 0,
+    "metrics": 1
+  },
+  "internal/ui/coss/chat.go": {
+    "colors": 4,
+    "metrics": 1
+  },
+  "internal/ui/coss/composer.go": {
+    "colors": 0,
+    "metrics": 1
+  },
+  "internal/ui/coss/controls.go": {
+    "colors": 0,
+    "metrics": 2
+  },
+  "internal/ui/coss/core.go": {
+    "colors": 3,
+    "metrics": 0
+  },
+  "internal/ui/coss/dialog.go": {
+    "colors": 1,
+    "metrics": 0
+  },
+  "internal/ui/coss/layout.go": {
+    "colors": 0,
+    "metrics": 1
+  },
+  "internal/ui/coss/menu.go": {
+    "colors": 0,
+    "metrics": 1
+  },
+  "internal/ui/coss/select.go": {
+    "colors": 0,
+    "metrics": 2
+  },
+  "internal/ui/theme/builtin_official.go": {
+    "colors": 316,
+    "metrics": 0
+  },
+  "internal/ui/theme/color.go": {
+    "colors": 7,
+    "metrics": 0
+  },
+  "internal/ui/theme/family_palette.go": {
+    "colors": 3,
+    "metrics": 0
+  },
+  "internal/ui/theme/palette_reveal.go": {
+    "colors": 2,
+    "metrics": 0
+  },
+  "internal/ui/theme/preferences.go": {
     "colors": 44,
     "metrics": 0
   },
-  "theme/scrollbar.go": {
+  "internal/ui/theme/scrollbar.go": {
     "colors": 6,
     "metrics": 0
   },
-  "theme/skin_layout.go": {
+  "internal/ui/theme/skin_layout.go": {
     "colors": 4,
     "metrics": 0
   },
-  "theme/theme.go": {
+  "internal/ui/theme/theme.go": {
     "colors": 62,
     "metrics": 0
   }

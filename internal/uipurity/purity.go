@@ -25,7 +25,7 @@ const (
 	// RuleGo counts go statements: background work belongs to an owning
 	// module with a lifecycle, not a goroutine spawned from view code.
 	RuleGo = "go"
-	// RuleTimer counts time.AfterFunc/NewTicker/NewTimer/Tick calls.
+	// RuleTimer counts time.After/AfterFunc/NewTicker/NewTimer/Sleep/Tick calls.
 	RuleTimer = "timer"
 )
 
@@ -42,9 +42,11 @@ var deniedImports = map[string]bool{
 }
 
 var timerCalls = map[string]bool{
+	"After":     true,
 	"AfterFunc": true,
 	"NewTicker": true,
 	"NewTimer":  true,
+	"Sleep":     true,
 	"Tick":      true,
 }
 
@@ -76,6 +78,8 @@ func countSource(name, src string) (Counts, error) {
 
 func countAST(f *ast.File) Counts {
 	out := Counts{}
+	timeAliases := map[string]bool{}
+	dotTime := false
 	for _, spec := range f.Imports {
 		path, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -84,26 +88,54 @@ func countAST(f *ast.File) Counts {
 		if deniedImports[path] {
 			out.add(RuleImport)
 		}
+		if path == "time" {
+			if spec.Name == nil {
+				timeAliases["time"] = true
+			} else {
+				switch spec.Name.Name {
+				case "_":
+					// Blank import cannot be called.
+				case ".":
+					dotTime = true
+				default:
+					timeAliases[spec.Name.Name] = true
+				}
+			}
+		}
 	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.GoStmt:
 			out.add(RuleGo)
 		case *ast.CallExpr:
-			sel, ok := n.Fun.(*ast.SelectorExpr)
-			if !ok {
-				break
-			}
-			if sel.Sel.Name == "Snapshot" && len(n.Args) == 0 {
-				out.add(RuleSnapshot)
-			}
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "time" && timerCalls[sel.Sel.Name] {
-				out.add(RuleTimer)
+			switch fun := n.Fun.(type) {
+			case *ast.SelectorExpr:
+				if fun.Sel.Name == "Snapshot" && len(n.Args) == 0 {
+					out.add(RuleSnapshot)
+				}
+				if id, ok := fun.X.(*ast.Ident); ok && timeAliases[id.Name] && timerCalls[fun.Sel.Name] {
+					out.add(RuleTimer)
+				}
+			case *ast.Ident:
+				if dotTime && timerCalls[fun.Name] {
+					out.add(RuleTimer)
+				}
 			}
 		}
 		return true
 	})
 	return out
+}
+
+// ImportsPackage reports whether f imports the given package path.
+func ImportsPackage(f *ast.File, pkgPath string) bool {
+	for _, spec := range f.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err == nil && path == pkgPath {
+			return true
+		}
+	}
+	return false
 }
 
 // Entry is one baseline line: a file, a rule, the allowed count.
@@ -117,12 +149,24 @@ type Entry struct {
 // with a non-zero count, in baseline order. Test files are skipped: tests may
 // touch what production code may not.
 func Scan(dir string) ([]Entry, error) {
+	return ScanFiltered(dir, nil)
+}
+
+// ScanFiltered walks dir and returns one entry per file+rule with a non-zero
+// count for non-test Go files where keep is nil or returns true.
+func ScanFiltered(dir string, keep func(*ast.File) bool) ([]Entry, error) {
 	var files []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+		if d.IsDir() {
+			if d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
 			return nil
 		}
 		files = append(files, path)
@@ -134,10 +178,15 @@ func Scan(dir string) ([]Entry, error) {
 	sort.Strings(files)
 	var out []Entry
 	for _, path := range files {
-		counts, err := countFile(path)
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			return nil, err
 		}
+		if keep != nil && !keep(f) {
+			continue
+		}
+		counts := countAST(f)
 		rel := filepath.ToSlash(path)
 		for _, rule := range ruleOrder {
 			if counts[rule] > 0 {

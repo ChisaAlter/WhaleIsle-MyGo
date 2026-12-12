@@ -17,10 +17,10 @@ import (
 // an intentional typographic or diff convention (blockquote, diff stripe,
 // openui quote/callout/toned card), NOT a navigation/tab/selection indicator.
 var leftAccentBarWhitelist = map[string]bool{
-	"widgets/markdown/document_layout.go": true,
-	"widgets/markdown/tool_diffblock.go":  true,
-	"openui/text.go":                      true,
-	"openui/genui.go":                     true,
+	"internal/ui/widgets/markdown/document_layout.go": true,
+	"internal/ui/widgets/markdown/tool_diffblock.go":  true,
+	"internal/ui/openui/text.go":                      true,
+	"internal/ui/openui/genui.go":                     true,
 }
 
 type guardViolation struct {
@@ -34,39 +34,16 @@ func (v guardViolation) String() string {
 }
 
 func TestNoLeftAccentBar(t *testing.T) {
-	root := filepath.Join("..")
 	var violations []guardViolation
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	for _, gf := range collectGuardFiles(t) {
+		if leftAccentBarWhitelist[gf.rel] {
+			continue
+		}
+		vs, err := scanLeftAccentBar(gf.path, gf.rel)
 		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			switch rel {
-			case "design", "designguard":
-				return filepath.SkipDir
-			}
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		if leftAccentBarWhitelist[rel] {
-			return nil
-		}
-		vs, err := scanLeftAccentBar(path, rel)
-		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		violations = append(violations, vs...)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	sort.Slice(violations, func(i, j int) bool {
 		if violations[i].File != violations[j].File {
