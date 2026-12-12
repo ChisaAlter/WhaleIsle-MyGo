@@ -346,9 +346,13 @@ func (c *Controller) refreshSnapshot(ctx context.Context, win any, r *refreshLoo
 	}
 	cursor := ""
 	var cursors []string
-	if id != "" && f.team != nil && len(f.team.CurrentCursors) > 0 {
-		cursors = append([]string(nil), f.team.CurrentCursors...)
-		cursor = cursors[len(cursors)-1]
+	var knownModels map[string]string
+	if id != "" && f.team != nil {
+		if len(f.team.CurrentCursors) > 0 {
+			cursors = append([]string(nil), f.team.CurrentCursors...)
+			cursor = cursors[len(cursors)-1]
+		}
+		knownModels = knownTeamModelLabels(f.team.Team)
 	}
 	teamIDAtStart := f.teamID
 	c.mgr.mu.Unlock()
@@ -369,7 +373,12 @@ func (c *Controller) refreshSnapshot(ctx context.Context, win any, r *refreshLoo
 			}
 		}
 		if found {
-			overview, teamErr = rpc.TeamOverviewPage(callCtx, id, cursor)
+			opts := projectflow.TeamEnrichOptions{
+				RunningBySession:   localSessionRunningMap(c.mgr.sessionsStore()),
+				KnownModelLabels:   knownModels,
+				SkipInactiveModels: true,
+			}
+			overview, teamErr = rpc.TeamOverviewPageWithOptions(callCtx, id, cursor, opts)
 			if teamErr == nil && detail != nil {
 				work, detailErr = rpc.WorkDetail(callCtx, id, detail.Workstream.ID, "")
 			}

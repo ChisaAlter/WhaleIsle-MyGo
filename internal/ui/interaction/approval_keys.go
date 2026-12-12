@@ -16,52 +16,73 @@ func approvalHandler(keys *approvalKeys, pending interaction.Pending, store Card
 	}
 }
 
-func (s *approvalKeys) handle(ev ui.InputEvent, pending interaction.Pending, button bool, snapshot func() interaction.ViewState, allow, deny func(string)) bool {
+func (s *approvalKeys) observe(ev ui.InputEvent) {
 	switch ev.Kind {
+	case ui.InputBlur:
+		*s = approvalKeys{}
 	case ui.InputCompose:
 		s.composing = ev.Text != ""
 		s.compositionEnded = !s.composing
-		return false
 	case ui.InputText:
 		if s.composing {
 			s.composing, s.compositionEnded = false, true
 		}
-		return false
 	case ui.InputKeyUp:
 		s.compositionEnded = false
+	}
+}
+
+func (s *approvalKeys) suppressesActivation(ev ui.InputEvent) bool {
+	return ev.Repeat || ev.ShortcutBlocked || s.composing || s.compositionEnded
+}
+
+func (s *approvalKeys) planAction(ev ui.InputEvent) bool {
+	s.observe(ev)
+	return ev.Kind == ui.InputKeyDown && ev.Mods == 0 && (ev.Key == ui.KeyEnter || ev.Key == ui.KeySpace) && s.suppressesActivation(ev)
+}
+
+func (s *approvalKeys) handle(ev ui.InputEvent, pending interaction.Pending, button bool, snapshot func() interaction.ViewState, allow, deny func(string)) bool {
+	s.observe(ev)
+	if ev.Kind != ui.InputKeyDown || ev.Mods != 0 {
 		return false
 	}
-	if ev.Kind != ui.InputKeyDown || ev.Mods != 0 || (ev.Key != ui.KeyEnter && ev.Key != ui.KeyEscape) {
+	buttonActivation := button && (ev.Key == ui.KeyEnter || ev.Key == ui.KeySpace)
+	if ev.Key != ui.KeyEnter && ev.Key != ui.KeyEscape && !buttonActivation {
 		return false
 	}
-	// Enter on an action keeps the normal native button activation, including
-	// Copy and Deny; it must never be reinterpreted as Allow.
-	if button && ev.Key == ui.KeyEnter {
-		return false
-	}
-	if ev.Repeat || s.composing || s.compositionEnded {
+	if s.suppressesActivation(ev) {
 		return true
+	}
+	// Once composition is over, keep the native activation of a focused
+	// action. Enter on Deny, Copy or Retry must not be reinterpreted as Allow.
+	if buttonActivation {
+		return false
 	}
 	if pending.Event != interaction.EventApproval || pending.EventID == "" || pending.AgentID == "" {
 		return true
 	}
-	// Revalidate at dispatch, not only render time. Error cards expose Retry
-	// exclusively, preserving the previously selected outcome after failure.
-	for _, current := range snapshot().Pending {
-		if current.EventID != pending.EventID || current.AgentID != pending.AgentID || current.Event != interaction.EventApproval {
-			continue
-		}
-		if current.Sending || current.Error != nil || current.Continued {
-			return true
-		}
+	if approvalAwaitsDecision(pending, snapshot()) {
 		if ev.Key == ui.KeyEnter {
-			allow(current.EventID)
+			allow(pending.EventID)
 		} else {
-			deny(current.EventID)
+			deny(pending.EventID)
 		}
-		return true
 	}
 	return true
+}
+
+// Pointer and keyboard input can both arrive after the frame that showed
+// fresh choices. A delivery failure leaves only a retry of the stored choice.
+func approvalAwaitsDecision(p interaction.Pending, live interaction.ViewState) bool {
+	if p.Event != interaction.EventApproval || p.EventID == "" || p.AgentID == "" {
+		return false
+	}
+	for _, current := range live.Pending {
+		if current.EventID == p.EventID && current.AgentID == p.AgentID && current.Event == interaction.EventApproval {
+			return !current.Sending && current.Error == nil && !current.Continued
+		}
+	}
+	return false
 }
 
 // Page shortcuts use the previously rendered target so a queued key cannot

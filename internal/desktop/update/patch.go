@@ -95,7 +95,7 @@ func ApplyBlockPatchOpts(ctx context.Context, opt PatchOptions) (ApplyResult, er
 			return ApplyResult{}, err
 		}
 	}
-	opt.HTTPClient = hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
+	opt.HTTPClient = hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
 	client := opt.HTTPClient
 	var partial *os.File
 	var partialSize int64
@@ -154,7 +154,7 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 	if _, err := validateDownloadURL(opt.Feed.URL); err != nil {
 		return ApplyResult{}, err
 	}
-	client := hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
+	client := hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
 	releaseURL := strings.TrimSpace(opt.Feed.URL)
 
 	destDir, destLeaf, _, dest, _, err := resolveStagePaths(opt.DestDir, releaseURL, false)
@@ -231,7 +231,8 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 		if ctx.Err() != nil {
 			return ApplyResult{}, ctx.Err()
 		}
-		if opt.Resume && blockReusable(f, outSize, b) {
+		isFirstNeeded := len(need) > 0 && i == need[0] && firstRange != nil
+		if opt.Resume && !isFirstNeeded && blockReusable(f, outSize, b) {
 			copied++
 			progress(b.Size)
 			continue
@@ -251,8 +252,9 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 			continue
 		}
 		var data []byte
-		if fetched == 0 && firstRange != nil {
+		if isFirstNeeded {
 			data = firstRange
+			firstRange = nil
 		} else {
 			var err error
 			data, err = FetchRange(ctx, releaseURL, b.Offset, b.Size, client)

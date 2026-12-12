@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"whaleisle/internal/desktop/workspacefs"
 )
 
 type ToolCall struct {
@@ -73,9 +75,6 @@ func toolAction(t Task, call ToolCall) string {
 	case "read", "glob", "grep":
 		return "read"
 	case "write", "edit":
-		if call.Cwd != "" && filepath.Clean(call.Cwd) != filepath.Clean(t.Execution.Spec.Cwd) {
-			return "outside_scope"
-		}
 		var args struct {
 			FilePath           string `json:"file_path"`
 			SandboxPermissions string `json:"sandbox_permissions"`
@@ -83,18 +82,68 @@ func toolAction(t Task, call ToolCall) string {
 		if json.Unmarshal(call.Arguments, &args) != nil || args.FilePath == "" || args.SandboxPermissions == "require_escalated" {
 			return "outside_scope"
 		}
-		path := args.FilePath
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(t.Execution.Spec.Cwd, path)
-		}
-		rel, err := filepath.Rel(t.Execution.Spec.Cwd, filepath.Clean(path))
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if !scopedWriteTarget(t.Execution.Spec.Cwd, call.Cwd, args.FilePath) {
 			return "outside_scope"
 		}
 		return "local_write"
 	default:
 		return "unclassified"
 	}
+}
+
+func scopedWriteTarget(specCwd, callCwd, filePath string) bool {
+	if strings.TrimSpace(specCwd) == "" {
+		return false
+	}
+	root := filepath.Clean(specCwd)
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	realRoot = filepath.Clean(realRoot)
+	if callCwd != "" {
+		realCallCwd, err := filepath.EvalSymlinks(filepath.Clean(callCwd))
+		if err != nil || filepath.Clean(realCallCwd) != realRoot {
+			return false
+		}
+	}
+	for _, part := range strings.Split(filepath.ToSlash(filePath), "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	rel, err := relativeWritePath(root, realRoot, filePath)
+	if err != nil {
+		return false
+	}
+	if _, err := workspacefs.JoinRoot(realRoot, rel); err != nil {
+		return false
+	}
+	return true
+}
+
+func relativeWritePath(root, realRoot, filePath string) (string, error) {
+	if !filepath.IsAbs(filePath) {
+		rel, err := filepath.Rel(root, filepath.Clean(filepath.Join(root, filePath)))
+		if err != nil || !validScopedRel(rel) {
+			return "", fmt.Errorf("outside scope")
+		}
+		return rel, nil
+	}
+	cleanPath := filepath.Clean(filePath)
+	if rel, err := filepath.Rel(root, cleanPath); err == nil && validScopedRel(rel) {
+		return rel, nil
+	}
+	if realRoot != root {
+		if rel, err := filepath.Rel(realRoot, cleanPath); err == nil && validScopedRel(rel) {
+			return rel, nil
+		}
+	}
+	return "", fmt.Errorf("outside scope")
+}
+
+func validScopedRel(rel string) bool {
+	return rel != "" && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (s *Service) IsToolApproval(id string) bool {

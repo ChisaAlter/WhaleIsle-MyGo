@@ -120,7 +120,7 @@ func DownloadAndStageOpts(ctx context.Context, opt StageOptions) (ApplyResult, e
 	if maxBytes < 1 || maxBytes > 8<<30 || opt.ExpectSize > maxBytes {
 		return ApplyResult{}, fmt.Errorf("installer exceeds download size limit")
 	}
-	client := hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
+	client := hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
 	destDir, destLeaf, workLeaf, dest, work, err := resolveStagePaths(opt.DestDir, releaseURL, opt.Resume)
 	if err != nil {
 		return ApplyResult{}, err

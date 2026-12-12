@@ -115,6 +115,102 @@ func TestSessionSearchResultHasTwoRowsAndReturnsToExistingTree(t *testing.T) {
 	}
 }
 
+func TestSearchKeyboardFocusAndReopenUsesExistingSession(t *testing.T) {
+	for _, tc := range []struct {
+		locale string
+		width  int
+		dark   bool
+	}{{i18n.LocaleZH, 360, true}, {i18n.LocaleEN, 768, false}} {
+		t.Run(tc.locale, func(t *testing.T) {
+			previous := i18n.Locale()
+			i18n.SetLocale(tc.locale)
+			defer i18n.SetLocale(previous)
+			query, menu, opened := "", false, ""
+			state := sessionSearchState{Focus: true}
+			snap := session.ViewState{
+				WorkspaceReady: true, ClientReady: true, ScratchCwd: "/scratch", SearchRPCQuery: "needle",
+				ArchivedSessionIDs: []string{"old"},
+				WorkspaceLayout:    session.WorkspaceLayoutState{ArchivedFilter: "show"},
+				Items: []session.Item{
+					{SessionID: "old", Title: "Needle archived", Cwd: "/scratch", UpdatedAt: 2},
+					{SessionID: "active", Title: "Needle existing session", Cwd: "/scratch", UpdatedAt: 1},
+				},
+			}
+			m := Model{SearchQuery: &query, searchState: &state, Snapshot: snap, SystemDark: tc.dark,
+				OnSelect: func(id string) { opened = id }}
+			colors := theme.Resolve("system").Active(tc.dark)
+			search := i18n.T(i18n.KeySidebarSearch)
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() {
+					workspaceHeading(c, m, &menu, chrome.Color(colors.FG), chrome.Color(colors.Muted))
+					sessionSearchResultsView(c, m, chrome.Color(colors.FG), chrome.Color(colors.Muted))
+				})
+			}, tc.width, 300)
+			pressDown := func() {
+				t.Helper()
+				tt.Type("needle")
+				tt.Key(0, ui.KeyDown)
+				if !tt.Focused("Open search result active") || opened != "" {
+					t.Fatalf("down arrow did not focus the existing, openable session: %v", tt.Texts())
+				}
+			}
+			pressDown()
+			tt.Key(0, ui.KeyEscape)
+			if !tt.Focused(search) || state.Expanded || query != "" || opened != "" {
+				t.Fatalf("cancelling search did not restore trigger focus: q=%q state=%+v", query, state)
+			}
+			tt.Key(0, ui.KeyEnter)
+			pressDown()
+			tt.Key(0, ui.KeyEnter)
+			if opened != "active" || state.Expanded || state.Reveal != "active" || query != "" {
+				t.Fatalf("keyboard reopen lost exact ID or normal tree: opened=%q state=%+v", opened, state)
+			}
+		})
+	}
+}
+
+func TestSearchFeedbackDistinguishesWaitingPartialAndEmpty(t *testing.T) {
+	for _, locale := range []string{i18n.LocaleZH, i18n.LocaleEN} {
+		t.Run(locale, func(t *testing.T) {
+			previous := i18n.Locale()
+			i18n.SetLocale(locale)
+			defer i18n.SetLocale(previous)
+			query := "new query"
+			m := Model{SearchQuery: &query, Snapshot: session.ViewState{ClientReady: true}}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Width(360).Children(func() {
+					sessionSearchResultsView(c, m, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80))
+				})
+			}, 360, 180)
+			waiting := workspaceText("正在加载会话…", "Loading sessions…")
+			searching := workspaceText("正在搜索会话正文…", "Searching conversation content…")
+			partial := workspaceText("没有匹配的标题、工作区或会话 ID。", "No matching titles, workspaces, or session IDs.")
+			empty := i18n.T(i18n.KeyWSSearchNoMatches)
+			require := func(want string) {
+				t.Helper()
+				tt.Frame()
+				for _, label := range []string{waiting, searching, partial, empty} {
+					if tt.HasText(label) != (label == want) {
+						t.Fatalf("want %q only; got %v", want, tt.Texts())
+					}
+				}
+			}
+			require(waiting)
+			m.Snapshot.WorkspaceReady = true
+			m.Snapshot.SearchRPCQuery = "previous query"
+			require(searching)
+			m.Snapshot.SearchRPCQuery = query
+			m.Snapshot.SearchLoading = true
+			require(searching)
+			m.Snapshot.SearchLoading = false
+			m.Snapshot.SearchUseLocal = true
+			require(partial)
+			m.Snapshot.SearchUseLocal = false
+			require(empty)
+		})
+	}
+}
+
 func TestSessionSearchRevealConsumptionPreservesMarkAndAllowsFoldReset(t *testing.T) {
 	state := sessionSearchState{Reveal: "hit-55", RevealSerial: 1}
 	marks := workspaceWatermarkState{Marks: map[string]int{}}

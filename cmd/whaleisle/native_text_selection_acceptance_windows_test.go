@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/sys/windows"
 	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/paths"
@@ -46,6 +48,14 @@ func TestMain(m *testing.M) {
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(text)
 		os.Exit(0)
+	}
+	if os.Getenv("WHALEISLE_TEXT_ACCEPTANCE_MODE") != "visible" && os.Getenv("WHALEISLE_TEXT_PRIVATE_CHILD") != "1" {
+		code, err := runNativeTextInPrivateDesktopSubprocess()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(code)
 	}
 	// The testing package's own timeout starts in m.Run, after the native main
 	// loop. Bound this earlier phase too; process exit releases its OS objects.
@@ -97,53 +107,106 @@ func TestNativeTextSelectionAcceptance(t *testing.T) {
 	}
 }
 
-func isolateNativeTextClipboard() error {
+func runNativeTextInPrivateDesktopSubprocess() (int, error) {
 	user32 := syscall.NewLazyDLL("user32.dll")
 	previous, _, err := user32.NewProc("GetProcessWindowStation").Call()
 	if previous == 0 {
-		return fmt.Errorf("GetProcessWindowStation: %w", err)
+		return 1, fmt.Errorf("GetProcessWindowStation: %w", err)
 	}
-	// Anonymous stations use a login-session name and can already be occupied.
-	// A process-specific name avoids that collision; Windows may require an
-	// administrator account for named creation. Any denial is terminal: never
-	// reopen an existing station or fall back to the interactive clipboard.
 	stationName := fmt.Sprintf("WhaleIsleTextAcceptance-%d-%d", os.Getpid(), time.Now().UnixNano())
 	stationNameUTF16, _ := syscall.UTF16PtrFromString(stationName)
 	// ACCESSCLIPBOARD | CREATEDESKTOP | ACCESSGLOBALATOMS | READATTRIBUTES.
 	station, _, err := user32.NewProc("CreateWindowStationW").Call(uintptr(unsafe.Pointer(stationNameUTF16)), 1, 0x002e, 0)
 	if station == 0 {
-		return fmt.Errorf("create private window station: %w", err)
+		return 1, fmt.Errorf("create private window station: %w", err)
 	}
-	closeStation := func() { user32.NewProc("CloseWindowStation").Call(station) }
+	defer user32.NewProc("CloseWindowStation").Call(station)
 	type objectFlags struct{ inherit, reserved, flags uint32 }
 	var flags objectFlags
 	var needed uint32
 	ok, _, err := user32.NewProc("GetUserObjectInformationW").Call(station, 1,
 		uintptr(unsafe.Pointer(&flags)), unsafe.Sizeof(flags), uintptr(unsafe.Pointer(&needed)))
 	if ok == 0 || flags.flags&1 != 0 || station == previous {
-		closeStation()
-		return fmt.Errorf("private station is not verified noninteractive: flags=%d error=%v", flags.flags, err)
+		return 1, fmt.Errorf("private station is not verified noninteractive: flags=%d error=%v", flags.flags, err)
 	}
 	ok, _, err = user32.NewProc("SetProcessWindowStation").Call(station)
 	if ok == 0 {
-		closeStation()
-		return fmt.Errorf("SetProcessWindowStation: %w", err)
+		return 1, fmt.Errorf("SetProcessWindowStation: %w", err)
 	}
-	name, _ := syscall.UTF16PtrFromString("WhaleIsleTextAcceptance")
-	desktop, _, err := user32.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(name)), 0, 0, 0, 0x0087, 0)
+	defer user32.NewProc("SetProcessWindowStation").Call(previous)
+	const desktopName = "WhaleIsleTextAcceptance"
+	nameUTF16, _ := syscall.UTF16PtrFromString(desktopName)
+	// DESKTOP_READOBJECTS|CREATEWINDOW|CREATEMENU|HOOKCONTROL|ENUMERATE|WRITEOBJECTS
+	const desktopAccess = 0x00cf
+	desktop, _, err := user32.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(nameUTF16)), 0, 0, 0, desktopAccess, 0)
 	if desktop == 0 {
-		// Nothing from MyGo has initialized; returning to the old station is safe
-		// on this error path, before any clipboard call or native window exists.
-		user32.NewProc("SetProcessWindowStation").Call(previous)
-		closeStation()
-		return fmt.Errorf("CreateDesktopW: %w", err)
+		return 1, fmt.Errorf("CreateDesktopW: %w", err)
 	}
-	ok, _, err = user32.NewProc("SetThreadDesktop").Call(desktop)
-	if ok == 0 {
-		user32.NewProc("CloseDesktop").Call(desktop)
-		user32.NewProc("SetProcessWindowStation").Call(previous)
-		closeStation()
-		return fmt.Errorf("SetThreadDesktop: %w", err)
+	defer user32.NewProc("CloseDesktop").Call(desktop)
+
+	exe, err := os.Executable()
+	if err != nil {
+		return 1, err
+	}
+	app, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return 1, err
+	}
+	cmdLine, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(os.Args))
+	if err != nil {
+		return 1, err
+	}
+	fullDesktop := stationName + `\` + desktopName
+	desktopUTF16, err := windows.UTF16PtrFromString(fullDesktop)
+	if err != nil {
+		return 1, err
+	}
+	envList := append(os.Environ(),
+		"WHALEISLE_TEXT_PRIVATE_CHILD=1",
+		"WHALEISLE_TEXT_PRIVATE_STATION="+stationName,
+		"WHALEISLE_TEXT_PRIVATE_DESKTOP="+desktopName,
+	)
+	var envBlock []uint16
+	for _, entry := range envList {
+		if u, convErr := windows.UTF16FromString(entry); convErr == nil {
+			envBlock = append(envBlock, u...)
+		}
+	}
+	envBlock = append(envBlock, 0)
+
+	var startup windows.StartupInfo
+	startup.Cb = uint32(unsafe.Sizeof(startup))
+	startup.Desktop = desktopUTF16
+	startup.Flags = windows.STARTF_USESTDHANDLES
+	startup.StdInput = windows.Handle(os.Stdin.Fd())
+	startup.StdOutput = windows.Handle(os.Stdout.Fd())
+	startup.StdErr = windows.Handle(os.Stderr.Fd())
+
+	var procInfo windows.ProcessInformation
+	err = windows.CreateProcess(app, cmdLine, nil, nil, true, windows.CREATE_UNICODE_ENVIRONMENT, &envBlock[0], nil, &startup, &procInfo)
+	runtime.KeepAlive(desktopUTF16)
+	runtime.KeepAlive(envBlock)
+	if err != nil {
+		return 1, fmt.Errorf("CreateProcessW(lpDesktop=%q): %w", fullDesktop, err)
+	}
+	defer windows.CloseHandle(procInfo.Process)
+	defer windows.CloseHandle(procInfo.Thread)
+	if _, err := windows.WaitForSingleObject(procInfo.Process, windows.INFINITE); err != nil {
+		return 1, fmt.Errorf("WaitForSingleObject: %w", err)
+	}
+	var exitCode uint32
+	if err := windows.GetExitCodeProcess(procInfo.Process, &exitCode); err != nil {
+		return 1, fmt.Errorf("GetExitCodeProcess: %w", err)
+	}
+	return int(exitCode), nil
+}
+
+func isolateNativeTextClipboard() error {
+	user32 := syscall.NewLazyDLL("user32.dll")
+	stationName := os.Getenv("WHALEISLE_TEXT_PRIVATE_STATION")
+	wantDesktop := os.Getenv("WHALEISLE_TEXT_PRIVATE_DESKTOP")
+	if stationName == "" || wantDesktop == "" {
+		return errors.New("private desktop child missing station/desktop identity")
 	}
 	current, _, _ := user32.NewProc("GetProcessWindowStation").Call()
 	objectName := func(handle uintptr) (string, error) {
@@ -156,18 +219,15 @@ func isolateNativeTextClipboard() error {
 		}
 		return syscall.UTF16ToString(name[:]), nil
 	}
-	createdName, createdErr := objectName(station)
 	currentName, currentErr := objectName(current)
 	thread, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetCurrentThreadId").Call()
 	currentDesktop, _, _ := user32.NewProc("GetThreadDesktop").Call(thread)
 	desktopName, desktopErr := objectName(currentDesktop)
-	if createdErr != nil || currentErr != nil || desktopErr != nil || createdName == "" ||
-		!strings.EqualFold(createdName, stationName) || !strings.EqualFold(createdName, currentName) || strings.EqualFold(currentName, "WinSta0") ||
-		desktopName != "WhaleIsleTextAcceptance" {
+	if currentErr != nil || desktopErr != nil ||
+		!strings.EqualFold(stationName, currentName) || strings.EqualFold(currentName, "WinSta0") ||
+		desktopName != wantDesktop {
 		return errors.New("current process station/thread desktop did not match isolated objects")
 	}
-	// Do not close these handles before process exit: the backend creates its
-	// message window and OLE windows on this desktop after App.Run begins.
 	return nil
 }
 

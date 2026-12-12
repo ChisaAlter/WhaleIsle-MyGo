@@ -153,3 +153,152 @@ func TestNativeDeltaResumeReusesVerifiedPartialBlocks(t *testing.T) {
 		t.Fatal("bad reconstructed installer")
 	}
 }
+
+func TestNativeDeltaResumeZeroFirstNeededBlockWithSecondNeededBlock(t *testing.T) {
+	payload := append(make([]byte, 8), []byte("BBBBBBBB")...)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, end, ok := parseBytesRange(r.Header.Get("Range"), int64(len(payload)))
+		if !ok {
+			t.Error("expected bounded Range")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(payload)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+	defer srv.Close()
+
+	old := filepath.Join(t.TempDir(), "base.exe")
+	if err := os.WriteFile(old, []byte("ZZZZZZZZZZZZZZZZ"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info := BlockMapInfo{FileSize: int64(len(payload))}
+	for off := 0; off < len(payload); off += 8 {
+		info.Blocks = append(info.Blocks, BlockEntry{Offset: int64(off), Size: 8, SHA256: payloadDigest(payload[off : off+8])})
+	}
+	opt := PatchOptions{
+		Resume:     true,
+		OldPath:    old,
+		Feed:       Feed{URL: srv.URL + "/fixture.exe", Size: int64(len(payload)), SHA256: payloadDigest(payload)},
+		BlockMap:   info,
+		DestDir:    t.TempDir(),
+		HTTPClient: srv.Client(),
+	}
+	got, err := ApplyBlockPatchOpts(context.Background(), opt)
+	if err != nil {
+		t.Fatalf("ApplyBlockPatchOpts failed: %v", err)
+	}
+	if !got.UsedRange || got.CopiedBlocks != 0 || got.FetchedBlocks != 2 || calls.Load() != 2 {
+		t.Fatalf("unexpected result: hits=%d result=%+v", calls.Load(), got)
+	}
+	if b, err := os.ReadFile(got.Path); err != nil || string(b) != string(payload) {
+		t.Fatalf("bad reconstructed installer: err=%v got=%x want=%x", err, b, payload)
+	}
+}
+
+func TestNativeDeltaResumeSingleAllZeroNeededBlock(t *testing.T) {
+	payload := append([]byte("AAAAAAAA"), make([]byte, 8)...)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, end, ok := parseBytesRange(r.Header.Get("Range"), int64(len(payload)))
+		if !ok {
+			t.Error("expected bounded Range")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(payload)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+	defer srv.Close()
+
+	old := filepath.Join(t.TempDir(), "base.exe")
+	if err := os.WriteFile(old, []byte("AAAAAAAA"+"ZZZZZZZZ"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info := BlockMapInfo{FileSize: int64(len(payload))}
+	for off := 0; off < len(payload); off += 8 {
+		info.Blocks = append(info.Blocks, BlockEntry{Offset: int64(off), Size: 8, SHA256: payloadDigest(payload[off : off+8])})
+	}
+	opt := PatchOptions{
+		Resume:     true,
+		OldPath:    old,
+		Feed:       Feed{URL: srv.URL + "/fixture.exe", Size: int64(len(payload)), SHA256: payloadDigest(payload)},
+		BlockMap:   info,
+		DestDir:    t.TempDir(),
+		HTTPClient: srv.Client(),
+	}
+	got, err := ApplyBlockPatchOpts(context.Background(), opt)
+	if err != nil {
+		t.Fatalf("ApplyBlockPatchOpts failed: %v", err)
+	}
+	if !got.UsedRange || got.CopiedBlocks != 1 || got.FetchedBlocks != 1 || calls.Load() != 1 {
+		t.Fatalf("unexpected result: hits=%d result=%+v", calls.Load(), got)
+	}
+	if b, err := os.ReadFile(got.Path); err != nil || string(b) != string(payload) {
+		t.Fatalf("bad reconstructed installer: err=%v got=%x want=%x", err, b, payload)
+	}
+}
+
+func TestNativeDeltaResumePausedZeroBlock(t *testing.T) {
+	payload := append(make([]byte, 8), []byte("BBBBBBBB"+"CCCCCCCC")...)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, end, ok := parseBytesRange(r.Header.Get("Range"), int64(len(payload)))
+		if !ok {
+			t.Error("expected bounded Range")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(payload)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[start : end+1])
+	}))
+	defer srv.Close()
+
+	old := filepath.Join(t.TempDir(), "base.exe")
+	if err := os.WriteFile(old, []byte("ZZZZZZZZZZZZZZZZZZZZZZZZ"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info := BlockMapInfo{FileSize: int64(len(payload))}
+	for off := 0; off < len(payload); off += 8 {
+		info.Blocks = append(info.Blocks, BlockEntry{Offset: int64(off), Size: 8, SHA256: payloadDigest(payload[off : off+8])})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opt := PatchOptions{
+		Resume:     true,
+		OldPath:    old,
+		Feed:       Feed{URL: srv.URL + "/fixture.exe", Size: int64(len(payload)), SHA256: payloadDigest(payload)},
+		BlockMap:   info,
+		DestDir:    t.TempDir(),
+		HTTPClient: srv.Client(),
+		OnProgress: func(n, _ int64) {
+			if n == 8 {
+				cancel()
+			}
+		},
+	}
+	if _, err := ApplyBlockPatchOpts(ctx, opt); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pause=%v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("first attempt fetched %d blocks", calls.Load())
+	}
+	opt.OnProgress = nil
+	got, err := ApplyBlockPatchOpts(context.Background(), opt)
+	if err != nil {
+		t.Fatalf("resume failed: %v", err)
+	}
+	if !got.UsedRange || calls.Load() != 3 || got.CopiedBlocks != 1 || got.FetchedBlocks != 2 {
+		t.Fatalf("paused zero-block resume mismatch: hits=%d result=%+v", calls.Load(), got)
+	}
+	if b, err := os.ReadFile(got.Path); err != nil || string(b) != string(payload) {
+		t.Fatalf("bad reconstructed installer: err=%v got=%x want=%x", err, b, payload)
+	}
+}

@@ -129,7 +129,7 @@ func TestDownloadRedirectsBlockDowngradeAndCrossHost(t *testing.T) {
 	}
 
 	// Cross-host header stripping verification via hardened client.
-	hardened := hardenDownloadClient(nil, time.Second)
+	hardened := hardenDownloadClient(context.Background(), nil, time.Second)
 	req := httptest.NewRequest(http.MethodGet, "https://objects.githubusercontent.com/asset", nil)
 	req.Header.Set("Authorization", "Bearer secret")
 	req.Header.Set("Cookie", "sid=123")

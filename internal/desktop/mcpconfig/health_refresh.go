@@ -93,10 +93,11 @@ func (c *Controller) cancelHealthReadLocked() {
 
 func (c *Controller) refreshHealth(loop *healthRefreshLoop, client Caller) bool {
 	c.mu.Lock()
-	if c.healthLoop != loop || loop.ctx.Err() != nil || !c.state.Ready || c.state.Busy || c.healthRead != nil {
+	if c.retired || c.healthLoop != loop || loop.ctx.Err() != nil || !c.state.Ready || c.state.Busy || c.healthRead != nil {
 		c.mu.Unlock()
 		return false
 	}
+	gen := c.hostGen
 	ctx, cancel := context.WithTimeout(loop.ctx, healthReadTimeout)
 	read := &healthRefreshRead{cancel: cancel}
 	c.healthRead = read
@@ -109,7 +110,7 @@ func (c *Controller) refreshHealth(loop *healthRefreshLoop, client Caller) bool 
 	if c.healthRead == read {
 		c.healthRead = nil
 	}
-	if c.healthLoop != loop || loop.ctx.Err() != nil || read.invalidated || ctx.Err() == context.Canceled || c.state.Busy {
+	if c.retired || c.hostGen != gen || c.healthLoop != loop || loop.ctx.Err() != nil || read.invalidated || ctx.Err() == context.Canceled || c.state.Busy {
 		return false
 	}
 	if err == nil {

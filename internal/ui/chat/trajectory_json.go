@@ -57,10 +57,14 @@ func trajectoryJSONCopy(value any, pretty bool) string {
 
 // Raw remains the default and the outer inspector's complete copy source.
 // Structured exploration never rewrites or truncates the retained event.
-func trajectoryPayloadView(c *ui.Context, scope, body string, fg, muted ui.Color) {
+func trajectoryPayloadView(c *ui.Context, scope, body string, fg, muted ui.Color, prefs ...*TrajectoryLineWrap) {
+	var wrap *TrajectoryLineWrap
+	if len(prefs) != 0 {
+		wrap = prefs[0]
+	}
 	value, ok := trajectoryJSONValue(body)
 	if !ok {
-		ui.Text(c, body).FontSize(12).TextColor(fg).Selectable()
+		trajectoryWrappedText(c.Key(scope), body, fg, wrap)
 		return
 	}
 	root := ui.Column(c.Key("trajectory-json:" + scope)).FillWidth().Gap(design.Sp(1)).Selectable()
@@ -74,17 +78,17 @@ func trajectoryPayloadView(c *ui.Context, scope, body string, fg, muted ui.Color
 			*tree = !*tree
 		}
 		if !*tree {
-			ui.Text(c, body).FontSize(12).TextColor(fg).Selectable()
+			trajectoryWrappedText(c.Key("raw"), body, fg, wrap)
 			return
 		}
 		budget := 200
-		trajectoryJSONNode(c, "$", value, 0, &budget, fg, muted)
+		trajectoryJSONNode(c, "$", value, 0, &budget, fg, muted, wrap)
 		if budget <= 0 {
 			ui.Text(c, i18n.T(i18n.KeyChatTrajDisplayLimited)).FontSize(11).TextColor(muted)
 		}
 	})
 }
-func trajectoryJSONNode(c *ui.Context, path string, value any, depth int, budget *int, fg, muted ui.Color) {
+func trajectoryJSONNode(c *ui.Context, path string, value any, depth int, budget *int, fg, muted ui.Color, wrap *TrajectoryLineWrap) {
 	if *budget <= 0 {
 		return
 	}
@@ -127,7 +131,7 @@ func trajectoryJSONNode(c *ui.Context, path string, value any, depth int, budget
 					*open = !*open
 				}
 				if *open {
-					ui.Text(c, text).FontSize(12).TextColor(fg).Selectable()
+					trajectoryWrappedText(c.Key("full"), text, fg, wrap)
 				}
 			}
 			return
@@ -149,14 +153,14 @@ func trajectoryJSONNode(c *ui.Context, path string, value any, depth int, budget
 				if *budget <= 0 {
 					break
 				}
-				trajectoryJSONNode(c, trajectoryJSONPath(path, key), object[key], depth+1, budget, fg, muted)
+				trajectoryJSONNode(c, trajectoryJSONPath(path, key), object[key], depth+1, budget, fg, muted, wrap)
 			}
 		} else {
 			for i, item := range array {
 				if *budget <= 0 {
 					break
 				}
-				trajectoryJSONNode(c, fmt.Sprintf("%s[%d]", path, i), item, depth+1, budget, fg, muted)
+				trajectoryJSONNode(c, fmt.Sprintf("%s[%d]", path, i), item, depth+1, budget, fg, muted, wrap)
 			}
 		}
 	})
