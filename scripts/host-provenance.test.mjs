@@ -7,6 +7,9 @@ import test from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {
   defaultSourceCommit,
+  dshProjectArtifacts,
+  dshProjectForVersion,
+  dshProjectPins,
   provenance,
   resolveProvenanceSource,
   sessionRuntimePins,
@@ -14,6 +17,7 @@ import {
   sourceBuildGuard,
   supportedSourceCommits,
   validateProvenance,
+  verifyDshProject,
 } from './host-provenance.mjs';
 import {
   artifacts as currentHostArtifacts,
@@ -21,7 +25,10 @@ import {
   commit as currentCommit,
   finalize as finalizeCurrentHost,
   supportedCommits as currentSupportedCommits,
+  verify as verifyCurrentHost,
+  verifyRuntime as verifyCurrentHostRuntime,
 } from './current-host.mjs';
+import {verifyStagedSessionRuntime} from './session-runtime.mjs';
 import {
   baseSHA256 as sourceBaseSHA256,
   guardID as sourceGuardID,
@@ -506,6 +513,49 @@ test('host-provenance registry resolution and validation enforce full Go parity 
   const mismatchSafetyId = JSON.parse(JSON.stringify(provenance));
   mismatchSafetyId.sessionRuntimes[0].safety.id = 'wrong-guard';
   assert.throws(() => validateProvenance(mismatchSafetyId), /safety\.id/);
+
+  assert.deepEqual(dshProjectArtifacts, [
+    'package.json',
+    'lib/index.js',
+    'lib/service.js',
+    'lib/presets.js',
+    'lib/requirements.js',
+    'lib/transport.js',
+    'client/client.js',
+  ]);
+  assert.equal(dshProjectPins.length, provenance.dshProjects.length);
+  for (const dp of provenance.dshProjects) {
+    const resolved = dshProjectForVersion(dp.version);
+    assert.deepEqual(resolved, {
+      version: dp.version,
+      platforms: dp.platforms,
+      artifacts: dp.artifacts,
+    });
+    resolved.platforms.push('mutated');
+    resolved.artifacts['package.json'] = 'mutated';
+    assert.notEqual(dshProjectForVersion(dp.version).artifacts['package.json'], 'mutated');
+  }
+  assert.equal(dshProjectForVersion('0.0.0-unknown'), undefined);
+
+  const missingProjects = JSON.parse(JSON.stringify(provenance));
+  delete missingProjects.dshProjects;
+  assert.throws(() => validateProvenance(missingProjects), /missing dshProjects/);
+
+  const dupProjectVersion = JSON.parse(JSON.stringify(provenance));
+  dupProjectVersion.dshProjects.push(JSON.parse(JSON.stringify(dupProjectVersion.dshProjects[0])));
+  assert.throws(() => validateProvenance(dupProjectVersion), /Duplicate dshProjects version/);
+
+  const missingProjectArtifact = JSON.parse(JSON.stringify(provenance));
+  delete missingProjectArtifact.dshProjects[0].artifacts['lib/presets.js'];
+  assert.throws(() => validateProvenance(missingProjectArtifact), /unexpected artifact count/);
+
+  const badProjectDigest = JSON.parse(JSON.stringify(provenance));
+  badProjectDigest.dshProjects[0].artifacts['lib/service.js'] = 'not-sha256';
+  assert.throws(() => validateProvenance(badProjectDigest), /dshProjects\[0\]\.artifacts\[lib\/service\.js\]/);
+
+  const emptyProjectPlatforms = JSON.parse(JSON.stringify(provenance));
+  emptyProjectPlatforms.dshProjects[0].platforms = [];
+  assert.throws(() => validateProvenance(emptyProjectPlatforms), /dshProjects\[0\]\.platforms/);
 });
 
 test('offline preparation, packaging, link restoration, and activation verify full runtime file integrity', () => {
@@ -723,5 +773,180 @@ test('release producers accept every registered sourceBuild and sessionRuntime p
         'amd64',
       ),
     );
+  }
+});
+
+test('current-host finalize/verify-runtime and session-runtime verify enforce dsh-project version and SHA-256 pins', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mygo-dsh-project-pin-'));
+  const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+  try {
+    const pinnedVersion = provenance.dshProjects[0].version;
+    const writeFile = (root, rel, content) => {
+      const target = path.join(root, rel);
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.writeFileSync(target, content);
+      return digest(content);
+    };
+
+    // 1. Source-build current-host finalize + verify + verifyRuntime
+    const srcWork = path.join(work, 'current-host');
+    const pin = sourceBuildForCommit(defaultSourceCommit);
+    const pinnedGuard = {
+      id: sourceGuardID,
+      baseSHA256: sourceBaseSHA256,
+      patchSHA256: sourceBuildPatchSHA256,
+      sourceSHA256: pin.readinessSourceSHA256,
+    };
+    for (const rel of currentHostArtifacts) {
+      const content = rel === sourceIndexPath ? `${sourceMarker} /desktop/html-preview/status` : `// ${rel}\n`;
+      writeFile(srcWork, rel, content);
+    }
+    const projectHashes = {};
+    for (const rel of dshProjectArtifacts) {
+      const content = rel === 'package.json' ? JSON.stringify({name: 'dsh-project', version: pinnedVersion}) : `// ${rel}\n`;
+      projectHashes[rel] = writeFile(srcWork, `dsh-project/${rel}`, content);
+    }
+    const lockContent = 'lock-fixture';
+    writeFile(srcWork, 'deepseek-harness/pnpm-lock.yaml', lockContent);
+    writeFile(srcWork, 'visual-readiness-patch.json', JSON.stringify(pinnedGuard));
+    writeFile(
+      srcWork,
+      'source-selection.json',
+      JSON.stringify({
+        sourceCommit: defaultSourceCommit,
+        sourcePath: 'fixture',
+        packageManager: 'pnpm@11.8.0',
+        lockSHA256: digest(lockContent),
+      }),
+    );
+    const projectOpts = {
+      inspectReadinessGuard: () => pinnedGuard,
+      dshProjectForVersion: version =>
+        version === pinnedVersion ? {version, platforms: ['windows', 'darwin'], artifacts: {...projectHashes}} : undefined,
+    };
+
+    // Exercise finalize recording dshProject into current-host-build.json, then verify & verifyRuntime.
+    const finalized = finalizeCurrentHost(srcWork, projectOpts);
+    assert.equal(finalized.dshProject.version, pinnedVersion);
+    assert.deepEqual(finalized.dshProject.artifacts, projectHashes);
+    const verifiedSource = await verifyCurrentHostRuntime(srcWork, projectOpts);
+    assert.equal(verifiedSource.dshProject.version, pinnedVersion);
+    assert.deepEqual(verifiedSource.dshProject.artifacts, projectHashes);
+
+    // Tamper lib/presets.js -> finalize, verify & verifyRuntime fail immediately.
+    const presetsPath = path.join(srcWork, 'dsh-project/lib/presets.js');
+    const origPresets = fs.readFileSync(presetsPath, 'utf8');
+    fs.writeFileSync(presetsPath, '// tampered presets\n');
+    assert.throws(() => finalizeCurrentHost(srcWork, projectOpts), /dsh-project artifact hash mismatch: dsh-project\/lib\/presets\.js/);
+    assert.throws(() => verifyCurrentHost(srcWork, projectOpts), /dsh-project artifact hash mismatch: dsh-project\/lib\/presets\.js/);
+    await assert.rejects(() => verifyCurrentHostRuntime(srcWork, projectOpts), /dsh-project artifact hash mismatch/);
+    fs.writeFileSync(presetsPath, origPresets);
+
+    // Delete lib/requirements.js -> verifyRuntime fails immediately.
+    const reqPath = path.join(srcWork, 'dsh-project/lib/requirements.js');
+    const origReq = fs.readFileSync(reqPath, 'utf8');
+    fs.unlinkSync(reqPath);
+    await assert.rejects(() => verifyCurrentHostRuntime(srcWork, projectOpts), /dsh-project artifact missing: dsh-project\/lib\/requirements\.js/);
+    fs.writeFileSync(reqPath, origReq);
+
+    // Downgrade package.json -> rejected as unsupported version.
+    const pkgPath = path.join(srcWork, 'dsh-project/package.json');
+    const origPkg = fs.readFileSync(pkgPath, 'utf8');
+    fs.writeFileSync(pkgPath, JSON.stringify({name: 'dsh-project', version: '0.3.12'}));
+    await assert.rejects(() => verifyCurrentHostRuntime(srcWork, projectOpts), /Unsupported dsh-project version: 0\.3\.12/);
+    fs.writeFileSync(pkgPath, origPkg);
+
+    // 2. Installed session runtime verifyStagedSessionRuntime + verifyRuntime
+    const stageRoot = path.join(work, 'installed');
+    const vendor = path.join(stageRoot, 'vendor');
+    const rt = provenance.sessionRuntimes[0];
+    const harnessPin = {repo: provenance.upstreamRepo, ref: rt.ref, sha: rt.commit, npm: rt.version};
+    const coreTypes = ['job/registered', 'job/settled', 'conversation/next-prompt-request', 'team/control', 'working-directory/change'];
+    for (const rel of [
+      'deepseek-harness/package.json',
+      'deepseek-harness/apps/cli/package.json',
+      'deepseek-harness/packages/core/session/package.json',
+      'deepseek-harness/packages/session/session-persistence/package.json',
+    ]) {
+      writeFile(vendor, rel, JSON.stringify({type: 'module', version: rt.version}));
+    }
+    const cliHash = writeFile(vendor, 'deepseek-harness/apps/cli/lib/bin.js', '// bin\n');
+    const sessionHash = writeFile(
+      vendor,
+      'deepseek-harness/packages/core/session/lib/index.js',
+      `export const KNOWN_SESSION_EVENT_TYPES = new Set(${JSON.stringify(coreTypes)});`,
+    );
+    const persistHash = writeFile(
+      vendor,
+      'deepseek-harness/packages/session/session-persistence/lib/index.js',
+      `import {KNOWN_SESSION_EVENT_TYPES} from '../../../core/session/lib/index.js';
+export function validateStoredEvents(meta, events) {
+  for (const event of events) if (!KNOWN_SESSION_EVENT_TYPES.has(event.type) && event.ignorable !== true) {
+    const err = new Error('unknown ' + event.type);
+    err.name = 'SessionFormatUnsupportedError';
+    throw err;
+  }
+  return events;
+}`,
+    );
+    const visualHash = writeFile(vendor, 'deepseek-harness/packages/client/ui-visual-replies/lib/index.js', '// gated visual bundle\n');
+    const upstreamHash = writeFile(vendor, 'harness-upstream.json', JSON.stringify(harnessPin));
+    const nodeHash = writeFile(stageRoot, 'node/node.exe', 'node-stub');
+    const syntheticSafety = {...rt.safety, outputSHA256: visualHash};
+
+    const installedProjectHashes = {};
+    for (const rel of dshProjectArtifacts) {
+      const content = rel === 'package.json' ? JSON.stringify({name: 'dsh-project', version: pinnedVersion}) : `// installed ${rel}\n`;
+      installedProjectHashes[rel] = writeFile(vendor, `dsh-project/${rel}`, content);
+    }
+    const installedOpts = {
+      readinessProfile: () => syntheticSafety,
+      dshProjectForVersion: version =>
+        version === pinnedVersion ? {version, platforms: ['windows', 'darwin'], artifacts: {...installedProjectHashes}} : undefined,
+    };
+    writeFile(vendor, 'session-runtime-readiness.json', JSON.stringify(syntheticSafety));
+    const baseSessionManifest = {
+      schemaVersion: 1,
+      cliVersion: rt.version,
+      harnessPin,
+      requiredEventTypes: coreTypes,
+      artifacts: {
+        'deepseek-harness/apps/cli/lib/bin.js': cliHash,
+        'deepseek-harness/packages/core/session/lib/index.js': sessionHash,
+        'deepseek-harness/packages/session/session-persistence/lib/index.js': persistHash,
+        'deepseek-harness/packages/client/ui-visual-replies/lib/index.js': visualHash,
+        'harness-upstream.json': upstreamHash,
+      },
+      safetyPatch: syntheticSafety,
+      dshProject: {version: pinnedVersion, artifacts: installedProjectHashes},
+      node: {path: 'node/node.exe', sha256: nodeHash},
+    };
+    writeFile(vendor, 'host-session-runtime.json', JSON.stringify(baseSessionManifest));
+
+    // Positive: verifyStagedSessionRuntime passes with valid pinned dsh-project.
+    const verifiedSession = await verifyStagedSessionRuntime(vendor, installedOpts);
+    assert.deepEqual(verifiedSession.dshProject, {version: pinnedVersion, artifacts: installedProjectHashes});
+
+    // Negative: tampering a pinned dsh-project file fails verifyStagedSessionRuntime.
+    const installedService = path.join(vendor, 'dsh-project/lib/service.js');
+    const origInstalledService = fs.readFileSync(installedService, 'utf8');
+    fs.writeFileSync(installedService, '// tampered installed service\n');
+    await assert.rejects(() => verifyStagedSessionRuntime(vendor, installedOpts), /dsh-project artifact hash mismatch: dsh-project\/lib\/service\.js/);
+    fs.writeFileSync(installedService, origInstalledService);
+
+    // Negative: missing dsh-project file fails verifyStagedSessionRuntime.
+    const installedTransport = path.join(vendor, 'dsh-project/lib/transport.js');
+    const origInstalledTransport = fs.readFileSync(installedTransport, 'utf8');
+    fs.unlinkSync(installedTransport);
+    await assert.rejects(() => verifyStagedSessionRuntime(vendor, installedOpts), /dsh-project artifact missing: dsh-project\/lib\/transport\.js/);
+    fs.writeFileSync(installedTransport, origInstalledTransport);
+
+    // Negative: missing dshProject section in host-session-runtime.json fails verifyStagedSessionRuntime.
+    const withoutDshProject = {...baseSessionManifest};
+    delete withoutDshProject.dshProject;
+    writeFile(vendor, 'host-session-runtime.json', JSON.stringify(withoutDshProject));
+    await assert.rejects(() => verifyStagedSessionRuntime(vendor, installedOpts), /missing dsh-project provenance record/);
+  } finally {
+    fs.rmSync(work, {recursive: true, force: true});
   }
 });
