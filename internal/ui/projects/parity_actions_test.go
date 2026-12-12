@@ -61,34 +61,68 @@ func TestParityNativeProjectEntryAndHistoricalActions(t *testing.T) {
 }
 
 func TestParityHeroUsesSessionDirectoryAndRefusal(t *testing.T) {
-	opened := 0
-	m := Model{Listing: projectflow.Listing{Available: true}, Workspace: "/unrelated-config-directory", HeroWorkspace: "/selected", OnCreateFromDraft: func() { opened++ }}
-	snap := session.ViewState{SelectedID: "blank", SelectedCwd: "/selected", ScratchCwd: "/scratch"}
-	tt := ui.NewTester(func(c *ui.Context) { HeroOption(c, m, snap) }, 600, 200)
-	captureParityUI(t, tt, "hero-project-option.png")
-	if err := tt.Click("Project"); err != nil || opened != 1 {
-		t.Fatal("selected directory Hero action missing", err, opened)
-	}
-	m.HeroDirectoryReason = "home"
-	tt = ui.NewTester(func(c *ui.Context) { HeroOption(c, m, snap) }, 600, 200)
-	if !tt.HasText("Project") {
-		t.Fatal("refused directory hid the explanatory disabled option")
-	}
-	_ = tt.Click("Project")
-	if opened != 1 {
-		t.Fatal("refused Project directory was accepted")
-	}
-	m.HeroDirectoryReason = ""
-	snap.SelectedCwd = snap.ScratchCwd
-	tt = ui.NewTester(func(c *ui.Context) { HeroOption(c, m, snap) }, 600, 200)
-	if tt.HasText("Project") {
-		t.Fatal("scratch session exposed a Project start")
-	}
-	snap.SelectedCwd = "/selected"
-	m.Listing.Available = false
-	tt = ui.NewTester(func(c *ui.Context) { HeroOption(c, m, snap) }, 600, 200)
-	if tt.HasText("Project") {
-		t.Fatal("unavailable Project plugin exposed its Hero entry")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+	for _, tc := range []struct{ locale, choose, create, resume, change string }{
+		{i18n.LocaleEN, "Choose a workspace for Project…", "Create Project", "Continue Project", "Choose another workspace…"},
+		{i18n.LocaleZH, "为 Project 选择工作区…", "新建 Project", "继续 Project", "选择其他工作区…"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			i18n.SetLocale(tc.locale)
+			opened, picked := 0, 0
+			m := Model{Listing: projectflow.Listing{Available: true}, Workspace: "/unrelated-config-directory", HeroWorkspace: "/selected", OnCreateFromDraft: func() { opened++ }}
+			snap := session.ViewState{SelectedID: "blank", ScratchCwd: "/scratch"}
+			render := func() *ui.Tester {
+				return ui.NewTester(func(c *ui.Context) {
+					ui.Column(c).Fill().Children(func() { HeroOption(c, m, snap, func() { picked++ }) })
+				}, 360, 220)
+			}
+			for _, cwd := range []string{"", snap.ScratchCwd} {
+				snap.SelectedCwd = cwd
+				tt := render()
+				if button, ok := tt.Find(tc.choose); !ok || button.X < 0 || button.X+button.W > 360 {
+					t.Fatalf("workspace action outside narrow viewport: %+v", button)
+				}
+				if err := tt.Click(tc.choose); err != nil || tt.HasText(tc.create) || opened != 0 {
+					t.Fatalf("no-folder session failed to offer safe setup: %q: %v", cwd, err)
+				}
+			}
+			snap.SelectedCwd = m.HeroWorkspace
+			tt := render()
+			captureParityUI(t, tt, "hero-project-option-"+tc.locale+".png")
+			if err := tt.Click(tc.create); err != nil || opened != 1 {
+				t.Fatal("selected directory action missing", err, opened)
+			}
+			m.HeroExisting = true
+			tt = render()
+			if err := tt.Click(tc.resume); err != nil || opened != 2 || tt.HasText(tc.create) {
+				t.Fatal("existing Project incorrectly offered creation", err, opened)
+			}
+			m.HeroDirectoryReason = "home"
+			tt = render()
+			explanation, ok := tt.Find(directoryRefusalText("home"))
+			if !ok || explanation.X < 0 || explanation.X+explanation.W > 360 || explanation.Y+explanation.H > 220 || tt.HasText(tc.resume) {
+				t.Fatalf("folder restriction must be visible in the narrow viewport: %+v", explanation)
+			}
+			if err := tt.Click(tc.change); err != nil || picked != 3 || opened != 2 {
+				t.Fatal("folder refusal should only choose a replacement", err, picked, opened)
+			}
+			m.HeroDirectoryReason = ""
+			m.Busy = true
+			_ = render().Click(tc.resume)
+			if opened != 2 {
+				t.Fatal("busy Project accepted another request")
+			}
+			m.Busy = false
+			snap.SelectedCwd = "/new-selected"
+			if render().HasText(tc.resume) {
+				t.Fatal("stale directory binding was actionable")
+			}
+			snap.SelectedCwd = snap.ScratchCwd
+			m.Listing.Available = false
+			if render().HasText(tc.choose) {
+				t.Fatal("unavailable Project plugin exposed its Hero entry")
+			}
+		})
 	}
 }
 

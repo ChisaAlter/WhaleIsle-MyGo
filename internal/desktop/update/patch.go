@@ -91,7 +91,7 @@ func ApplyBlockPatchOpts(ctx context.Context, opt PatchOptions) (ApplyResult, er
 			return ApplyResult{}, err
 		}
 	}
-	opt.HTTPClient = hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
+	opt.HTTPClient = hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
 	client := opt.HTTPClient
 	var partial *os.File
 	var partialSize int64
@@ -147,7 +147,7 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 	if _, err := validateDownloadURL(opt.Feed.URL); err != nil {
 		return ApplyResult{}, err
 	}
-	client := hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
+	client := hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
 	releaseURL := strings.TrimSpace(opt.Feed.URL)
 
 	destDir := opt.DestDir

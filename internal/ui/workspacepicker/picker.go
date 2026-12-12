@@ -270,14 +270,28 @@ func pickMenu(c *ui.Context, m Model, snap session.ViewState, request *session.W
 			if !snap.WorkspaceReady {
 				ui.Text(c, i18n.T(i18n.KeyWSPickerLoading)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(1.5), design.Sp(2))
 			}
+			addWorkspace := func() {
+				if m.OnBrowse != nil {
+					row("add-workspace", i18n.T(i18n.KeyWSMenuAddWorkspace), "", false, "add", request.Busy, m.OnBrowse)
+				}
+			}
+			// With no saved folders, Enter should open the folder chooser. Keep
+			// scratch chat available as an explicit alternative just below it.
+			firstWorkspace := len(snap.Workspaces) == 0 && m.OnBrowse != nil
+			if firstWorkspace {
+				if snap.WorkspaceReady {
+					ui.Text(c, text("选择文件夹，在对话中使用其中的文件。", "Choose a folder to work with its files.")).FillWidth().MinWidth(0).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(1.5), design.Sp(2))
+				}
+				addWorkspace()
+			}
 			if m.OnNoDirectory != nil {
 				row("no-directory", i18n.T(i18n.KeyWSMenuNoDirectory), "", m.Store.WorkspaceID() == "" && snap.ScratchCwd != "" && snap.SelectedCwd == snap.ScratchCwd, "chat", request.Busy, func() {
 					m.Store.CancelWorkspaceNavigation(request.Token)
 					m.OnNoDirectory()
 				})
 			}
-			if m.OnBrowse != nil {
-				row("add-workspace", i18n.T(i18n.KeyWSMenuAddWorkspace), "", false, "add", request.Busy, m.OnBrowse)
+			if !firstWorkspace {
+				addWorkspace()
 			}
 			for _, action := range m.DirectoryActions {
 				label, visible := action.Presentation(actionPath, true)
