@@ -2846,6 +2846,9 @@ func main() {
 			if err := state.flushPendingConfigWrites(); err != nil {
 				log.Println("config flush on app quit:", err)
 			}
+			if err := state.flushAndCloseResumeCheckpoint(); err != nil {
+				log.Println("resume checkpoint flush on app quit:", err)
+			}
 		})
 		// Tier OS: the hang watchdog must cover the start itself.
 		state.startNativeUIRecovery(win)

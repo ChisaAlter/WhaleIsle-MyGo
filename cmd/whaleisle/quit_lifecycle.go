@@ -122,6 +122,9 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	if err := s.flushPendingConfigWrites(); err != nil {
 		log.Println("config flush on quit:", err)
 	}
+	if err := s.flushAndCloseResumeCheckpoint(); err != nil {
+		log.Println("resume checkpoint flush on quit:", err)
+	}
 	s.cancelImportCatalogScan()
 	s.stopProactiveMonitor()
 	s.stopNativeUpdateCenter()

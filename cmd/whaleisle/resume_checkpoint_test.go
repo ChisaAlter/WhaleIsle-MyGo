@@ -841,3 +841,233 @@ func TestResumeCheckpointConflictBannerSurvivesSetLastActionAndClearsOnRetry(t *
 		t.Fatalf("banner stayed visible after successful write: %q", got)
 	}
 }
+
+func TestResumeCheckpointCloseWaitsForInFlightWriteAndIsIdempotent(t *testing.T) {
+	s, q, tab, _ := checkpointFixture(t)
+	q.stage(captureCheckpoint(t, s), nil, time.Now().Add(time.Hour))
+
+	held, release, blockerDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		blockerDone <- s.resumeStore.Update(func(state *recovery.State) {
+			close(held)
+			<-release
+		})
+	}()
+	<-held
+
+	go writeCheckpointNow(q)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		q.mu.Lock()
+		running := q.running != nil
+		q.mu.Unlock()
+		if running {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("checkpoint worker did not enter Store.Update")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	s.composerDrafts["owned-session"].Text, tab.Draft = "discarded draft", "discarded editor"
+	q.stage(captureCheckpoint(t, s), nil, time.Now().Add(2*time.Hour))
+
+	closed := make(chan struct{})
+	go func() {
+		q.close()
+		close(closed)
+	}()
+
+	select {
+	case <-closed:
+		close(release)
+		t.Fatal("close returned before in-flight write finished")
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-blockerDone; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("close did not unblock after in-flight write finished")
+	}
+
+	q.mu.Lock()
+	ok := q.closed && q.running == nil && q.pending == nil && q.writeTimer == nil && q.captureTimer == nil
+	q.mu.Unlock()
+	if !ok {
+		t.Fatal("close left checkpoint in non-idle state")
+	}
+	// Repeated close must be idempotent.
+	q.close()
+}
+
+func TestResumeCheckpointFlushAndCloseDrainsInFlightAndPendingInOrder(t *testing.T) {
+	s, q, tab, dir := checkpointFixture(t)
+	q.stage(captureCheckpoint(t, s), nil, time.Now().Add(time.Hour))
+
+	held, release, questionDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		questionDone <- s.resumeStore.Update(func(state *recovery.State) {
+			close(held)
+			<-release
+			state.QuestionDrafts = json.RawMessage(`{"draft":"question before flush"}`)
+		})
+	}()
+	<-held
+
+	go writeCheckpointNow(q)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		q.mu.Lock()
+		running := q.running != nil
+		q.mu.Unlock()
+		if running {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("checkpoint worker did not enter Store.Update")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Stage a newer snapshot while the earlier async write is still in flight.
+	s.composerDrafts["owned-session"].Text, tab.Draft = "pending during quit", "editor pending during quit"
+	q.stage(captureCheckpoint(t, s), nil, time.Now().Add(2*time.Hour))
+
+	flushed := make(chan error, 1)
+	go func() {
+		flushed <- s.flushAndCloseResumeCheckpoint()
+	}()
+
+	select {
+	case err := <-flushed:
+		close(release)
+		t.Fatalf("flushAndClose returned before in-flight write finished: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-questionDone; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-flushed:
+		if err != nil {
+			t.Fatalf("flushAndClose returned unexpected error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("flushAndClose did not finish after in-flight write released")
+	}
+
+	saved := s.resumeStore.Snapshot()
+	if composerText, fileText := savedCheckpointDrafts(t, saved); composerText != "pending during quit" || fileText != "editor pending during quit" {
+		t.Fatalf("flushAndClose lost newer pending snapshot: composer=%q file=%q", composerText, fileText)
+	}
+	if !bytes.Contains(saved.QuestionDrafts, []byte("question before flush")) {
+		t.Fatal("flushAndClose overwrote independent question drafts")
+	}
+
+	q.mu.Lock()
+	quiet := q.closed && q.running == nil && q.pending == nil && q.writeTimer == nil && q.captureTimer == nil
+	q.mu.Unlock()
+	if !quiet {
+		t.Fatal("flushAndClose did not leave checkpoint closed and drained")
+	}
+
+	// Repeated flushAndClose and close calls must be idempotent and not rewrite disk.
+	filename := filepath.Join(dir, recovery.FileName)
+	before, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.flushAndCloseResumeCheckpoint(); err != nil {
+		t.Fatalf("second flushAndClose failed: %v", err)
+	}
+	s.closeResumeCheckpoint()
+	after, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("idempotent flushAndClose/close rewrote resume file")
+	}
+}
+
+func TestResumeCheckpointFlushAndCloseAttemptsFinalWriteAfterInFlightFailureRefillsPending(t *testing.T) {
+	s, q, _, dir := checkpointFixture(t)
+	q.stage(captureCheckpoint(t, s), nil, time.Now().Add(time.Hour))
+
+	lockPath := filepath.Join(dir, recovery.FileName+".lock")
+	releaseLock := holdResumeLockForTest(t, lockPath)
+	t.Cleanup(releaseLock)
+
+	held, release, blockerDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		blockerDone <- s.resumeStore.Update(func(state *recovery.State) {
+			close(held)
+			<-release
+		})
+	}()
+	<-held
+
+	// In-flight write dequeues q.pending (leaving q.pending == nil) and blocks on Store.Update.
+	go writeCheckpointNow(q)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		q.mu.Lock()
+		running := q.running != nil && q.pending == nil
+		q.mu.Unlock()
+		if running {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("checkpoint worker did not dequeue pending and enter Store.Update")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	flushed := make(chan error, 1)
+	go func() {
+		flushed <- q.flushAndClose()
+	}()
+
+	select {
+	case err := <-flushed:
+		close(release)
+		t.Fatalf("flushAndClose returned before in-flight write finished: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	// Releasing Store.Update lets the in-flight write hit ErrBusy and refill q.pending,
+	// after which flushAndClose reads the refilled q.pending and performs one final sync write.
+	close(release)
+	_ = <-blockerDone
+
+	select {
+	case err := <-flushed:
+		if !errors.Is(err, recovery.ErrBusy) {
+			t.Fatalf("expected final sync write ErrBusy after refilled pending, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("flushAndClose did not complete after in-flight failure")
+	}
+
+	q.mu.Lock()
+	attempts, pending, closed := q.retryAttempts, q.pending, q.closed
+	q.mu.Unlock()
+	if attempts != 2 || pending != nil || !closed {
+		t.Fatalf("expected 2 write attempts (in-flight + final sync) and drained closed state, got attempts=%d pending=%v closed=%v", attempts, pending, closed)
+	}
+	// Subsequent flushAndClose is idempotent and does not retry again.
+	if err := q.flushAndClose(); err != nil {
+		t.Fatalf("second flushAndClose after failed final write returned %v, want nil", err)
+	}
+}
