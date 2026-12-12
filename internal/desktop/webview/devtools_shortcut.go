@@ -41,11 +41,32 @@ func SetDevToolsShortcutAllowed(fn func() bool) {
 	applyDevToolsGate()
 }
 
-// installDevToolsShortcut gives one page the window-scoped chord: only that
-// window's devtools toggle, exactly as the native per-webContents listener does
-// (devtools-shortcut.js:1-33). The menu item keeps working; this adds a chord.
+// IsAddressFocusShortcut matches Ctrl+L / Cmd+L / Alt+D (key press only) so
+// keyboard users inside an embedded web page can jump directly back to the
+// native address bar.
+func IsAddressFocusShortcut(in mygo.KeyInput) bool {
+	if !in.Down {
+		return false
+	}
+	if in.Key == "l" && !in.Shift && !in.Alt {
+		return (in.Control && !in.Meta) || (in.Meta && !in.Control)
+	}
+	if in.Key == "d" && in.Alt && !in.Control && !in.Meta && !in.Shift {
+		return true
+	}
+	return false
+}
+
+// installDevToolsShortcut gives one page the window-scoped chords: devtools
+// toggle (when allowed) and browser address-bar focus handoff (Ctrl+L/Alt+D).
+// Both share Page.OnBeforeInput so installing one never overwrites the other.
 func (h *Host) installDevToolsShortcut(pg *mygo.Page) {
-	if h == nil || pg == nil || !devToolsShortcutAllowed() {
+	if h == nil || pg == nil {
+		return
+	}
+	allowDevTools := devToolsShortcutAllowed()
+	hasFocusExit := h.onFocusExit != nil
+	if !allowDevTools && !hasFocusExit {
 		return
 	}
 	h.devToolsMu.Lock()
@@ -56,7 +77,14 @@ func (h *Host) installDevToolsShortcut(pg *mygo.Page) {
 	h.devToolsShortcutPage = pg
 	h.devToolsMu.Unlock()
 	pg.OnBeforeInput(func(in mygo.KeyInput) bool {
-		if !IsDevToolsToggle(in) {
+		if hasFocusExit && IsAddressFocusShortcut(in) {
+			if h.parent != nil && !h.parent.IsDestroyed() {
+				h.parent.Focus()
+			}
+			h.onFocusExit(mygo.FocusExitProgrammatic)
+			return true
+		}
+		if !allowDevTools || !IsDevToolsToggle(in) {
 			return false
 		}
 		h.devToolsMu.Lock()
@@ -69,6 +97,20 @@ func (h *Host) installDevToolsShortcut(pg *mygo.Page) {
 			pg.OpenDevTools()
 		}
 		return true
+	})
+}
+
+func (h *Host) installFocusExitHandler(pg *mygo.Page) {
+	if h == nil || pg == nil || h.onFocusExit == nil {
+		return
+	}
+	onExit := h.onFocusExit
+	parent := h.parent
+	pg.OnFocusExit(func(reason mygo.FocusExitReason) {
+		if parent != nil && !parent.IsDestroyed() {
+			parent.Focus()
+		}
+		onExit(reason)
 	})
 }
 
