@@ -12,11 +12,14 @@ import (
 // beside its copy instead of under it.
 const settingsRowWide = 105 * design.Unit
 
-// settingsRowRule draws the row's 0.5 DIP border-colored bottom hairline: rows
-// of a page are a coss item list, each separated from the next without jumping
-// to 2 physical pixels at 150% DPI.
+// settingsRowRule reserves a 1 DIP bottom slot and paints a pixel-aligned
+// border-colored hairline via design.DrawHairline so rows stay crisp at 1.0x
+// and fractional DPI scales.
 func settingsRowRule(c *ui.Context, row ui.Element) {
-	row.BorderWidth(0, 0, design.BorderWidth/2, 0).BorderColor(tk(c).Border)
+	col := tk(c).Border
+	row.BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		design.DrawHairline(p, ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, false, col)
+	})
 }
 
 // settingsFieldRow paints one row of a schema-driven settings page: the title

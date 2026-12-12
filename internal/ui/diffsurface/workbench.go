@@ -217,5 +217,5 @@ func paintDiffScope(c *ui.Context, m Model) {
 				}
 			}
 		}
-	}).Key(m.WorkspaceRoot).Height(28).Disabled(!w.Repository || w.Operation != nil)
+	}).Key(m.WorkspaceRoot).MinHeight(28).Disabled(!w.Repository || w.Operation != nil)
 }

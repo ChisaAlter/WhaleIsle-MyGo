@@ -145,13 +145,6 @@ var ANSIBasicPalette = [16]ui.Color{
 	ui.RGB(255, 255, 255),
 }
 
-// ANSI semantic blue/cyan projection accents used on transparent backgrounds.
-var (
-	ANSIBrightBlue = ui.RGB(96, 165, 250)
-	ANSICyan       = ui.RGB(37, 99, 235)
-	ANSIBrightCyan = ui.RGB(59, 130, 246)
-)
-
 // BootSceneStop is one vertical color stop in the startup sea/sky backdrop.
 type BootSceneStop struct {
 	At    float32

@@ -122,7 +122,7 @@ func jobsHeaderView(c *ui.Context, controller *jobflow.Controller, compact bool,
 							settledOpen = *s.SettledOpen
 						}
 						if len(live) > 0 {
-							ui.Box(c).FillWidth().Height(design.BorderWidth/2).Margin(design.Sp(1), design.Sp(1), 0, design.Sp(1)).Background(t.Border)
+							design.Hairline(c, false, t.Border).Margin(design.Sp(1), design.Sp(1), 0, design.Sp(1))
 						}
 						ui.Row(c).FillWidth().Gap(design.Sp(1)).Padding(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 							text := fmt.Sprintf(archiveText("已结束 %d", "Finished %d"), len(settled))

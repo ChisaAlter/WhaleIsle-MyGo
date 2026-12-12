@@ -95,7 +95,8 @@ func observePlanHistory(m Model) {
 	if m.Tabs == nil || !m.PlanSnapshot.ClientReady || !planpreview.HistoryMatchesBinding(m.PlanSnapshot.PlanHistoryBinding, m.BindingID) {
 		return
 	}
-	for _, message := range m.PlanSnapshot.Messages {
+	for i := 0; i < m.PlanSnapshot.MessageCount(); i++ {
+		message := m.PlanSnapshot.MessageAt(i)
 		if plan, ok := session.SubmittedPlanFromEvent(message.Raw); ok {
 			m.Tabs.Plans.Observe(planpreview.Document{Address: planpreview.PlanAddress(m.PlanSnapshot.SelectedID, plan.CallID), Title: plan.Title, Markdown: plan.Markdown})
 		}

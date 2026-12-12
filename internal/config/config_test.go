@@ -380,3 +380,41 @@ func TestLoadRejectsMalformedThemeID(t *testing.T) {
 		t.Fatalf("malformed theme kept %q", got)
 	}
 }
+
+func TestLocalTerminalShellPreferenceRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	initial := `{"port": 4000, "untouched": {"keep": true}}`
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(c *Config) {
+		c.LocalTerminalShell = "/bin/zsh"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Get().LocalTerminalShell; got != "/bin/zsh" {
+		t.Fatalf("LocalTerminalShell = %q, want /bin/zsh", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["goLocalTerminalShell"] != "/bin/zsh" {
+		t.Fatalf("json goLocalTerminalShell = %v, want /bin/zsh", m["goLocalTerminalShell"])
+	}
+	if m["untouched"] == nil {
+		t.Fatal("unknown key was dropped when saving LocalTerminalShell")
+	}
+}

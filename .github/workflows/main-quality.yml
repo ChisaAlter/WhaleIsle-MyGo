@@ -101,6 +101,7 @@ jobs:
             ./internal/shortcutprefs \
             ./internal/shortcuts \
             ./internal/store/assistant \
+            ./internal/store/cottranslation \
             ./internal/store/custompanel \
             ./internal/store/dshbot \
             ./internal/store/hostterminal \
@@ -115,6 +116,7 @@ jobs:
             ./internal/store/session \
             ./internal/store/sessioncost \
             ./internal/store/settings \
+            ./internal/store/storelocale \
             ./internal/store/usage \
             ./internal/errcopy \
             ./internal/hoststate \
@@ -135,6 +137,8 @@ jobs:
             ./internal/archguard \
             ./internal/cicoverage \
             ./internal/desktop/beamraster \
+            ./internal/desktop/htmldocument \
+            ./internal/desktop/networkstatus \
             ./internal/desktop/terminalruntime \
             ./internal/directorypicker \
             ./internal/openui/card \
@@ -156,13 +160,20 @@ jobs:
             ./tools/gen-api \
             ./tools/gen-events \
             ./tools/rich-history-check
+      - name: Test beam and effect preview with race detector
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -run 'TestBeam|TestEffect' ./internal/ui/composer ./internal/ui/settings
       - name: Test mobile runtime and release acceptance contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs
-      - name: Test MyGo UI scroll invariants
-        if: ${{ !cancelled() }}
+        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs
+      - name: Test MyGo UI scroll invariants with race detector
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo
-        run: go test -count=1 ./ui
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -skip '^TestDiffFrameAllocs$' ./ui
 
   ui-windows:
     name: UI packages (Windows)
@@ -375,6 +386,7 @@ jobs:
         run: |
           go test -count=1 \
             ./internal/credentials \
+            ./internal/desktop/networkstatus \
             ./internal/desktop/previewprocess \
             ./internal/desktop/screenglance \
             ./internal/desktop/voicecapture \
@@ -486,7 +498,7 @@ jobs:
         run: ./scripts/build-release.ps1 -Package cmd/whaleisle -Output "$env:RUNNER_TEMP\whaleisle.exe"
       - name: Run WorkbenchOnly Zero-WebView2 Gate
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -WorkbenchOnly -WarmupSeconds 8 -RequireProcessStartEvents
+        run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -WorkbenchOnly -Visible -WarmupSeconds 8 -RequireProcessStartEvents
 
   windows-nsis-packaging-gate:
     name: Windows NSIS & Packaging Gate

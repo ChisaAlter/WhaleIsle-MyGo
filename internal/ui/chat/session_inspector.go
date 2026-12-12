@@ -63,7 +63,7 @@ func prepareSessionInspector(m Model, msgs []session.Message, controls map[strin
 		// Copy before appending folded headers, retaining the source slice.
 		n.Nodes = append([]session.Message(nil), projected[0]...)
 	} else {
-		n.Nodes = session.ProjectTurnDeliveryMessages(session.ProjectToolMessages(session.ProjectWorkflowMessages(session.WithSubmittedPlanCards(m.Snapshot.Messages), m.Snapshot.WorkflowRuns)))
+		n.Nodes = session.ProjectTurnDeliveryMessages(session.ProjectToolMessages(session.ProjectWorkflowMessages(session.WithSubmittedPlanCards(m.Snapshot.FlatMessages()), m.Snapshot.WorkflowRuns)))
 	}
 	n.Groups = map[string][]string{}
 	for _, msg := range msgs {

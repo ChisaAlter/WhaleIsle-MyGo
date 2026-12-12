@@ -161,7 +161,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 		}
 	})
 	if w.BaseRef != "" {
-		ui.Text(c, w.BaseRef+"...HEAD · "+word("仅比较共同祖先以来的提交，不含未提交修改。", "Committed changes since the common ancestor; local edits are excluded.")).FontSize(10).TextColor(muted)
+		ui.Text(c, w.BaseRef+"...HEAD · "+word("仅比较共同祖先以来的提交，不含未提交修改。", "Committed changes since the common ancestor; local edits are excluded.")).FontSize(theme.InterfaceSize(10)).TextColor(muted)
 	}
 	if !w.CompareOpen {
 		return
@@ -171,7 +171,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 	ui.Scroll(c).Height(110).FillWidth().Children(func() {
 		ui.Column(c).Gap(design.Sp(0.5)).Children(func() {
 			if len(w.CompareBranches) == 0 && w.isCompareBranchesLoading() {
-				ui.Text(c, word("正在加载分支列表…", "Loading branches…")).FontSize(11).TextColor(muted)
+				ui.Text(c, word("正在加载分支列表…", "Loading branches…")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 			} else {
 				for _, branch := range w.CompareBranches {
 					b := branch
@@ -192,6 +192,6 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 		})
 	})
 	if w.CompareError != "" {
-		ui.Text(c, w.CompareError).FontSize(11).TextColor(fg)
+		ui.Text(c, w.CompareError).FontSize(theme.InterfaceSize(11)).TextColor(fg)
 	}
 }

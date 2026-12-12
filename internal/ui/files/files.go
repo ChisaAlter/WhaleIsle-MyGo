@@ -264,7 +264,7 @@ func View(c *ui.Context, m Model) {
 				}
 			})
 		}
-		ui.Box(c).FillWidth().Height(0.5).Background(border)
+		design.Hairline(c, false, border)
 		if root == "" {
 			ui.Text(c, i18n.T(i18n.KeyFilesNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).
 				Padding(design.Sp(3), design.Sp(3), design.Sp(3), design.Sp(3))
@@ -536,7 +536,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 		paneBg = ui.Transparent
 	}
 	ui.Column(c).Fill().MinHeight(0).Background(paneBg).Label(label("文件预览", "File preview")).Children(func() {
-		ui.Box(c).FillWidth().Height(0.5).Background(border)
+		design.Hairline(c, false, border)
 		if !m.ResourceOnly {
 			paintTabs(c, m, fg, muted)
 		} else if w := tabsFor(m); w != nil && w.PendingClose != "" {

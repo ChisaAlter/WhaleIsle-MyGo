@@ -40,10 +40,14 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 	if copied {
 		c.After(copiedUntil.Sub(c.Now()))
 	}
+	size := CodeSize(st)
+	lineHeight := codeLineHeight(st)
+	bannerLineH := max(float32(18), lineHeight-1)
+	bannerH := max(float32(42), bannerLineH+design.Sp(2.5)+design.Sp(2))
 	rawTop := max(float32(0), scrollY-4)
 	clampedTop := func(h float32) float32 {
 		if h > 0 {
-			return min(rawTop, max(float32(0), h-42))
+			return min(rawTop, max(float32(0), h-bannerH))
 		}
 		return rawTop
 	}
@@ -53,11 +57,11 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 	root.ObserveLayout(func(r ui.Rect) {
 		prevH := bounds.H
 		*bounds = r
-		if r.H != prevH && rawTop > max(float32(0), r.H-42) && inv != nil {
+		if r.H != prevH && rawTop > max(float32(0), r.H-bannerH) && inv != nil {
 			inv()
 		}
 	})
-	// A flow spacer reserves 42px while the overlaid banner follows the owner's
+	// A flow spacer reserves bannerH while the overlaid banner follows the owner's
 	// scroll offset, keeping the source in its original document position.
 	// When scrolled (top > 0), shifting codeClip down by +top and codeContent
 	// back up by -top clips code lines cleanly below the sticky banner without
@@ -66,10 +70,10 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 	// writes bounds.H on the same frame) prevents a blank first frame when a
 	// short block mounts with a large scrollY.
 	root.Children(func() {
-		ui.Box(c).Height(42).Shrink(0)
+		ui.Box(c).Height(bannerH).Shrink(0)
 		spans := highlight.update(language, code, st)
 		paint := func() {
-			text := ui.RichText(c, spans...).Font(font).FontSize(11).FixedLineHeight(19).TextColor(st.FG).
+			text := ui.RichText(c, spans...).Font(font).FontSize(size).FixedLineHeight(lineHeight).TextColor(st.FG).
 				MinWidth(0).Shrink(0).Selectable().Padding(design.Sp(1.5), design.Sp(5.5), design.Sp(5), design.Sp(5.5))
 			if !*wrap {
 				text.NoWrap()
@@ -92,7 +96,7 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 				}
 			})
 		})
-		banner := ui.Row(c.Key("banner")).Absolute().Top(0).Left(0).Right(0).Height(42).Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).
+		banner := ui.Row(c.Key("banner")).Absolute().Top(0).Left(0).Right(0).Height(bannerH).Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).
 			Gap(design.Sp(3)).AlignItems(ui.Center).Radius(design.RadiusXL2, design.RadiusXL2, 0, 0).Label(codeLabel(st))
 		if rawTop > 0 {
 			banner.OffsetAfterLayout(func(ui.Rect) ui.Point { return ui.Point{Y: clampedTop(bounds.H)} })
@@ -114,7 +118,7 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 			})
 		}
 		banner.Children(func() {
-			ui.Text(c, language).Font(font).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Grow(1).MinWidth(0)
+			ui.Text(c, language).Font(font).FontSize(size).FixedLineHeight(bannerLineH).TextColor(languageInk).NoWrap().Grow(1).MinWidth(0)
 			ui.Row(c).Gap(design.Sp(1)).Shrink(0).Children(func() {
 				wrapLabel, unwrapLabel := codeWrapLabels(st)
 				icon, tooltip := codeIconWrap, wrapLabel

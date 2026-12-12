@@ -36,6 +36,12 @@ const observerScript = `(() => {
     if (Number.isFinite(height) && height !== previous) { previous = height; report('height', {height}); }
   };
   const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(measure); } };
+  addEventListener('message', event => {
+    if (event.source !== parent) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data) || data.channel !== channel || data.type !== 'lang') return;
+    if (data.lang === 'zh-CN' || data.lang === 'en') document.documentElement.lang = data.lang;
+  });
   addEventListener('error', () => report('script-error'));
   addEventListener('unhandledrejection', () => report('script-error'));
   addEventListener('securitypolicyviolation', event => {
@@ -57,10 +63,21 @@ const observerScript = `(() => {
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start, {once:true}); else start();
 })();`;
 
-function documentFor(html: string) {
+export function normalizeHtmlLang(raw?: string | null): "zh-CN" | "en" {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (value === "zh" || value.startsWith("zh-")) return "zh-CN";
+  return "en";
+}
+
+function resolveHtmlLang(): "zh-CN" | "en" {
+  return normalizeHtmlLang(typeof document !== "undefined" ? document.documentElement?.lang : undefined);
+}
+
+export function documentFor(html: string, lang?: string) {
   // The policy precedes all supplied markup. Later meta policies only restrict
   // it further. No HTML is inserted into the viewer DOM or rewritten as text.
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><script>${observerScript}</script></head>${html}`;
+  const safeLang = normalizeHtmlLang(lang ?? resolveHtmlLang());
+  return `<!doctype html><html lang="${safeLang}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><script>${observerScript}</script></head>${html}`;
 }
 
 function HtmlDocument({ html, height, title }: { html: string; height?: number; title?: string }) {
@@ -70,7 +87,23 @@ function HtmlDocument({ html, height, title }: { html: string; height?: number; 
   const [ready, setReady] = useState(false);
   const [scriptError, setScriptError] = useState(false);
   const [blocked, setBlocked] = useState<string[]>([]);
-  const source = useMemo(() => documentFor(html), [html]);
+  const [lang, setLang] = useState<"zh-CN" | "en">(() => resolveHtmlLang());
+  const initialLang = useRef(lang);
+  const source = useMemo(() => documentFor(html, initialLang.current), [html]);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.documentElement || typeof MutationObserver !== "function") return;
+    const sync = () => setLang(resolveHtmlLang());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    frame.current?.contentWindow?.postMessage({ channel: CHANNEL, type: "lang", lang }, "*");
+  }, [lang, ready]);
 
   useLayoutEffect(() => {
     const receive = (event: MessageEvent) => {

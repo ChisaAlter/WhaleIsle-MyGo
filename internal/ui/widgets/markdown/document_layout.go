@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"whaleisle/internal/markdownsyntax"
+	"whaleisle/internal/ui/design"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/ast"
@@ -185,7 +186,7 @@ func viewDocumentBlock(c *ui.Context, node ast.Node, source string, st Style) {
 		if border.A == 0 {
 			border = c.Theme().Border
 		}
-		ui.Box(c).Label("Markdown thematic break").FillWidth().Height(.5).Background(border)
+		design.Hairline(c, false, border).Label("Markdown thematic break")
 	default:
 		viewDocumentBlocks(c, node, source, st, true)
 	}

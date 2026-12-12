@@ -65,7 +65,7 @@ func officeSettingsView(c *ui.Context, m Model) {
 					}
 				})
 			})
-			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(border)
+			design.Hairline(c, false, border)
 		}
 		if v.Error != "" {
 			padTop := design.Sp(3)

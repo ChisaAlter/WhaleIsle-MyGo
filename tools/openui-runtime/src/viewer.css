@@ -1,10 +1,62 @@
 html, body { margin: 0; padding: 0; background: transparent; }
-:root { --oui-ink: #172337; --oui-muted: #526379; --oui-faint: #7b899b; --oui-surface: #f3f6fa; --oui-border: #d9e0e8; --oui-focus-ring: #1d4ed8; --oui-focus-halo: #ffffff; }
-:root[data-appearance="dark"] { --oui-ink: #edf2f7; --oui-muted: #b5c0cf; --oui-faint: #8d9aad; --oui-surface: #202b3a; --oui-border: #465466; --oui-focus-ring: #93c5fd; --oui-focus-halo: #0f172a; }
+:root {
+  --oui-ink: #172337;
+  --oui-muted: #526379;
+  --oui-faint: #5d6d82;
+  --oui-surface: #f3f6fa;
+  --oui-border: #d9e0e8;
+  --oui-focus-ring: #1d4ed8;
+  --oui-focus-halo: #ffffff;
+  --oui-primary: #1d4ed8;
+  --oui-info: #1d56b0;
+  --oui-success: #166534;
+  --oui-warning: #85520a;
+  --oui-danger: #b4233a;
+  --oui-purple: #6c39ad;
+  --oui-pink: #a82468;
+  --oui-link: #1d56b0;
+  --oui-tint-info: #eaf2ff;
+  --oui-tint-success: #e8f6ed;
+  --oui-tint-warning: #fff4df;
+  --oui-tint-danger: #ffedf0;
+  --oui-tint-purple: #f2ebff;
+  --oui-tint-pink: #ffedf6;
+  --oui-solid-primary: #1d4ed8;
+  --oui-solid-danger: #b91c1c;
+  --oui-solid-success: #166534;
+  --oui-solid-ink: #ffffff;
+}
+:root[data-appearance="dark"] {
+  --oui-ink: #edf2f7;
+  --oui-muted: #b5c0cf;
+  --oui-faint: #8d9aad;
+  --oui-surface: #202b3a;
+  --oui-border: #465466;
+  --oui-focus-ring: #93c5fd;
+  --oui-focus-halo: #0f172a;
+  --oui-primary: #7db8ff;
+  --oui-info: #7db8ff;
+  --oui-success: #5ee0a4;
+  --oui-warning: #f4be55;
+  --oui-danger: #ff8b9d;
+  --oui-purple: #cba2ff;
+  --oui-pink: #ff92c7;
+  --oui-link: #7db8ff;
+  --oui-tint-info: #182c47;
+  --oui-tint-success: #133329;
+  --oui-tint-warning: #382914;
+  --oui-tint-danger: #3d1b26;
+  --oui-tint-purple: #2b1e42;
+  --oui-tint-pink: #3d1b30;
+  --oui-solid-primary: #7db8ff;
+  --oui-solid-danger: #ff8b9d;
+  --oui-solid-success: #5ee0a4;
+  --oui-solid-ink: #0d1726;
+}
 body { box-sizing: border-box; padding: 12px; color: var(--oui-ink); font-family: system-ui, sans-serif; overflow-wrap: anywhere; }
 #viewer { min-width: 0; }
 .runtime-label { margin-bottom: 10px; font-size: 11px; opacity: .7; }
-.viewer-error, #fatal { white-space: pre-wrap; border: 1px solid #b45309; background: color-mix(in srgb, #f59e0b 12%, transparent); border-radius: 8px; padding: 10px; margin: 0 0 10px; font-size: 13px; }
+.viewer-error, #fatal { white-space: pre-wrap; border: 1px solid var(--oui-warning); background: var(--oui-tint-warning); color: var(--oui-ink); border-radius: 8px; padding: 10px; margin: 0 0 10px; font-size: 13px; }
 [hidden] { display: none !important; }
 pre { overflow-x: auto; }
 img { max-width: 100%; }

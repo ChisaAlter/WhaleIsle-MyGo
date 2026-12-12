@@ -6,13 +6,13 @@
   "assets": [
     {
       "name": "viewer.html",
-      "bytes": 2398449,
-      "sha256": "51022545c586613587a9975ca47f944b08bc0f177af2e15c9159fdbc1626b625"
+      "bytes": 2399651,
+      "sha256": "096b4f674d639c497ae78a12c062e8c16e8199e66655c4d354b0b252d692144e"
     },
     {
       "name": "viewer.js",
-      "bytes": 2211337,
-      "sha256": "d22f20ad846f0fbc269fbf6409742c852cb6c5327e67ca159766393898b60fbe"
+      "bytes": 2212529,
+      "sha256": "9338adf25f165c6b66237e240969fd32d2e989cfa7333185c7ec165a92ef8a69"
     },
     {
       "name": "viewer.css",

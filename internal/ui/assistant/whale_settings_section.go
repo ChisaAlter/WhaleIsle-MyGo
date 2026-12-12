@@ -52,7 +52,7 @@ func whaleSectionRow(c *ui.Context, key, title, hint string, fg, muted, border u
 		} else {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(3.5), 0).Children(body)
 		}
-		ui.Box(c).FillWidth().Height(.5).Background(border)
+		design.Hairline(c, false, border)
 	})
 }
 

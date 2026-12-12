@@ -25,9 +25,18 @@ func childResourceOptions(m Model, v session.AgentNavigationView) chat.ReadOnlyR
 		}
 		m.Store.StartAgentResourceRead(v.Token, v.Address, ref, more)
 	}
-	return chat.ReadOnlyResourceOptions{Scope: chat.ReadOnlyHistoryScope(m.Store.PlanHistoryBinding(), v.Address, v.Token), OnReadTable: func(path string, request workspacefs.XLSXPageRequest) {
-		m.Store.StartAgentWorkbookRead(v.Token, v.Address, path, request)
-	}, OnRead: read, Reads: v.Resources, OnOpenFile: func(path string) { read(path, false) }, OnOpenURL: m.OnOpenURL}
+	return chat.ReadOnlyResourceOptions{
+		Scope:               chat.ReadOnlyHistoryScope(m.Store.PlanHistoryBinding(), v.Address, v.Token),
+		SessionID:           v.SessionID,
+		CotTranslationStore: m.CotTranslationStore,
+		OnReadTable: func(path string, request workspacefs.XLSXPageRequest) {
+			m.Store.StartAgentWorkbookRead(v.Token, v.Address, path, request)
+		},
+		OnRead:     read,
+		Reads:      v.Resources,
+		OnOpenFile: func(path string) { read(path, false) },
+		OnOpenURL:  m.OnOpenURL,
+	}
 }
 func childDeliveriesView(c *ui.Context, m Model, v session.AgentNavigationView, st chat.ToolCardStyle) {
 	deliveries := session.TurnDeliveries(v.Messages)

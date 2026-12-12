@@ -145,7 +145,7 @@ func TestPetAccessibilityTargetSizesAndSemantics(t *testing.T) {
 		".pet-extra button,.pet-extra a{display:inline-flex;align-items:center;min-height:24px;",
 		"color:var(--pet-tier-text,var(--pet-accent))",
 		"button:focus-visible,a:focus-visible,summary:focus-visible,#pet-body-hit:focus-visible",
-		`<div id="pet-body-hit" hidden role="button" tabindex="0" aria-label="Desktop pet body"></div>`,
+		`<div id="pet-body-hit" hidden role="button" tabindex="0" lang="en" aria-label="Desktop pet body"></div>`,
 		`<div class="pet-actions">`,
 	} {
 		if !strings.Contains(html, want) {

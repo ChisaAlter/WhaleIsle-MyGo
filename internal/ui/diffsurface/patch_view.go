@@ -46,11 +46,16 @@ type patchListItem struct {
 
 // diffToolButton paints one compact control of the patch tool row.
 func diffToolButton(c *ui.Context, label string, selected bool, onClick func()) ui.Element {
-	button := coss.Button(c, label, coss.ButtonOptions{
-		Variant: coss.ButtonGhost,
-		Size:    coss.ButtonXS,
-		Pressed: selected,
-	}).Height(26).Selected(selected).Tooltip(label)
+	button := coss.Button(c, "", coss.ButtonOptions{
+		Variant:        coss.ButtonGhost,
+		Size:           coss.ButtonXS,
+		Pressed:        selected,
+		Label:          label,
+		FlexibleHeight: true,
+		Content: func() {
+			ui.Text(c, label).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(16)).FontWeight(design.WeightMedium).TextColor(c.Theme().Text).SingleLine()
+		},
+	}).MinHeight(26).Selected(selected).Tooltip(label)
 	if button.Clicked() && onClick != nil {
 		onClick()
 	}
@@ -78,7 +83,7 @@ func paintDiffControls(c *ui.Context, m Model) {
 			view.Split = true
 			view.bumpLayout()
 		})
-		ui.Box(c).Width(0.5).Height(16).Shrink(0).Background(c.Theme().Border)
+		design.Hairline(c, true, c.Theme().Border).Height(16)
 		diffToolButton(c, i18n.T(i18n.KeySurfacesDiffWrap), view.Wrap, func() {
 			view.Wrap = !view.Wrap
 			view.bumpLayout()
@@ -274,7 +279,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 			colMinW := float32(0)
 			if !wrap {
 				colMinW = f.splitColW
-				if total := colMinW*2 + 8; total > maxRowW {
+				if total := colMinW*2 + 8 + diffHunksIndent; total > maxRowW {
 					maxRowW = total
 				}
 			}
@@ -572,7 +577,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			minWidth = item.fileMinW
 		}
 		r := item.splitRow
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).Children(func() {
+		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch).Children(func() {
 			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.Old, r.OldNumber, true)))
 			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)))
 		})
@@ -602,7 +607,7 @@ func paintPatchFileActions(c *ui.Context, m Model, path string) {
 				if menu.Item(word("还原…", "Discard file…")).Disabled(busy).Chosen() {
 					reviewDiscard(m, path)
 				}
-			}).Height(24).Shrink(0).FontSize(fonttheme.InterfaceSize(12))
+			}).MinHeight(24).Shrink(0).FontSize(fonttheme.InterfaceSize(12))
 		}
 		return
 	}
@@ -613,7 +618,7 @@ func splitColumnWidth(rows []patchRow) float32 {
 	longest := 20
 	for _, r := range rows {
 		for _, line := range []string{r.Old, r.New} {
-			if n := len([]rune(line)); n > longest {
+			if n := diffDisplayColumns(line); n > longest {
 				longest = n
 			}
 		}

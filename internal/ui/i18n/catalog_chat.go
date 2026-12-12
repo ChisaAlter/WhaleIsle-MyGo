@@ -277,6 +277,7 @@ const (
 	KeyChatWorkbookCopyShownTSV  = "chat.workbook.copy_shown_tsv"
 	KeyChatOpenUIRetry           = "chat.openui.retry"
 	KeyChatOpenUIClose           = "chat.openui.close"
+	KeyChatCheckpointRetry       = "chat.checkpoint.retry"
 	KeyChatRetryAuthFailed       = "chat.retry.auth_failed"
 	KeyChatRetrySignedOut        = "chat.retry.signed_out"
 	KeyChatRetrySignIn           = "chat.retry.sign_in"
@@ -618,6 +619,7 @@ func init() {
 	Register(KeyChatWorkbookCopyShownTSV, "复制本页显示 TSV", "Copy displayed page TSV")
 	Register(KeyChatOpenUIRetry, "重试内联 UI", "Retry inline UI")
 	Register(KeyChatOpenUIClose, "关闭交互 UI", "Close interactive UI")
+	Register(KeyChatCheckpointRetry, "重试", "Retry")
 	Register(KeyChatRetryAuthFailed, "API 密钥无效", "API key is invalid")
 	Register(KeyChatRetrySignedOut, "任务已因退出 DeepSeek 登录而停止。", "Stopped because you signed out of DeepSeek.")
 	Register(KeyChatRetrySignIn, "请先登录 DeepSeek，并确认请求地址支持账号认证。", "Sign in to DeepSeek and ensure the request destination supports account authentication.")

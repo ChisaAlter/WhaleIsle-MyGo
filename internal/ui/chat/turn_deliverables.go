@@ -310,7 +310,7 @@ func addressedTurnDeliveryView(c *ui.Context, d session.TurnDelivery, snapshot s
 										ui.Text(c, file.Display).FontSize(12).TextColor(t.Foreground)
 										coss.ScrollArea(c, coss.ScrollAreaOptions{}, func() {
 											if comparison.Diff != nil && comparison.Diff.Kind == "text" {
-												diff.View(c, comparison.Diff.Patch(), diff.Style{FontSize: 11, FG: t.Foreground, Muted: t.MutedForeground, Add: pal.addColor, Del: pal.delColor, Hunk: t.Accent})
+												diff.View(c, comparison.Diff.Patch(), diff.Style{FG: t.Foreground, Muted: t.MutedForeground, Add: pal.addColor, Del: pal.delColor, Hunk: t.Accent})
 											} else if comparison.Error != "" {
 												ui.Text(c, comparison.Error).TextColor(t.MutedForeground)
 											} else if comparison.Diff != nil {
@@ -351,7 +351,7 @@ func addressedTurnDeliveryView(c *ui.Context, d session.TurnDelivery, snapshot s
 										if patch == "" {
 											ui.Text(c, i18n.T(i18n.KeyChatToolNoDiff)).FontSize(11).TextColor(t.MutedForeground)
 										} else {
-											diff.View(c, patch, diff.Style{FontSize: 11, FG: t.Foreground, Muted: t.MutedForeground, Add: pal.addColor, Del: pal.delColor, Hunk: t.Accent})
+											diff.View(c, patch, diff.Style{FG: t.Foreground, Muted: t.MutedForeground, Add: pal.addColor, Del: pal.delColor, Hunk: t.Accent})
 										}
 									}
 								})

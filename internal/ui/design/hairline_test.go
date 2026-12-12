@@ -65,3 +65,63 @@ func TestDrawHairlineConstantPhysicalThicknessAcrossScalesAndParity(t *testing.T
 		}
 	}
 }
+
+func TestHairlineHelperVisibilityAcrossScales(t *testing.T) {
+	scales := []struct {
+		scale  float32
+		wantPx int
+	}{
+		{1.0, 1},
+		{1.25, 1},
+		{1.5, 1},
+		{1.75, 1},
+		{2.0, 2},
+	}
+	for _, sc := range scales {
+		ttH := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() {
+				ui.Box(c).FillWidth().Height(10)
+				Hairline(c, false, ui.RGB(0, 0, 0)).Label("h-hairline")
+			})
+		}, 40, 30)
+		ttH.SetScale(sc.scale)
+		ttH.Frame()
+		r, ok := ttH.Find("h-hairline")
+		if !ok || r.H != 1 {
+			t.Fatalf("horizontal hairline slot rect=%+v ok=%v want H=1", r, ok)
+		}
+		img := ttH.Image()
+		darkRows := 0
+		for y := 0; y < img.Bounds().Dy(); y++ {
+			if img.RGBAAt(20, y).R < 128 {
+				darkRows++
+			}
+		}
+		if darkRows != sc.wantPx {
+			t.Fatalf("Hairline horizontal scale=%g: painted %d physical px rows, want %d", sc.scale, darkRows, sc.wantPx)
+		}
+
+		ttV := ui.NewTester(func(c *ui.Context) {
+			ui.Row(c).Fill().Background(ui.RGB(255, 255, 255)).Children(func() {
+				ui.Box(c).Width(10).Height(30)
+				Hairline(c, true, ui.RGB(0, 0, 0)).Height(30).Label("v-hairline")
+			})
+		}, 30, 30)
+		ttV.SetScale(sc.scale)
+		ttV.Frame()
+		rv, ok := ttV.Find("v-hairline")
+		if !ok || rv.W != 1 {
+			t.Fatalf("vertical hairline slot rect=%+v ok=%v want W=1", rv, ok)
+		}
+		imgV := ttV.Image()
+		darkCols := 0
+		for x := 0; x < imgV.Bounds().Dx(); x++ {
+			if imgV.RGBAAt(x, 15).R < 128 {
+				darkCols++
+			}
+		}
+		if darkCols != sc.wantPx {
+			t.Fatalf("Hairline vertical scale=%g: painted %d physical px cols, want %d", sc.scale, darkCols, sc.wantPx)
+		}
+	}
+}
