@@ -404,12 +404,10 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 		return fail(err)
 	}
 	// ClientConfig.Timeout only covers ssh.Dial's TCP dial, not NewClientConn.
-	// Bound the handshake itself (including any SSH agent I/O) and close both
-	// sockets on cancellation.
+	// Bound the handshake itself via socket deadlines for handshakeTimeout, and
+	// let AfterFunc enforce ctx cancellation/deadlines so an identical ctx
+	// deadline does not race netpoll timers and hide ctx.Err().
 	deadline := time.Now().Add(handshakeTimeout)
-	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-		deadline = ctxDeadline
-	}
 	if err := conn.SetDeadline(deadline); err != nil {
 		_ = conn.Close()
 		return fail(err)

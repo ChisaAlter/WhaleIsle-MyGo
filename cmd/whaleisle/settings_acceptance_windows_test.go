@@ -162,34 +162,63 @@ func nativeSettingsAcceptance() error {
 					label = page
 				}
 				tt.Frame()
-				matches := tt.FindAll(label)
-				if len(matches) == 0 {
+				railRect, hasRail := tt.Find("Settings navigation")
+				if !hasRail {
+					railRect, hasRail = tt.Find("设置导航")
+				}
+				findRailMatch := func() (ui.Rect, bool) {
+					all := tt.FindAll(label)
+					if hasRail {
+						for i := len(all) - 1; i >= 0; i-- {
+							if all[i].X >= railRect.X-2 && all[i].X+all[i].W <= railRect.X+railRect.W+2 {
+								return all[i], true
+							}
+						}
+					}
+					if len(all) == 0 {
+						return ui.Rect{}, false
+					}
+					return all[len(all)-1], true
+				}
+				r, ok := findRailMatch()
+				if !ok {
 					return fmt.Errorf("rail control %q not visible", label)
 				}
-				r := matches[len(matches)-1]
-				// Entries below the rail fold exist in the tree but their
-				// coordinates are clipped away visually, so clicking them hits
-				// whatever is actually painted there. Scroll the rail until the
-				// control sits inside the window; the wheel-sign convention is
-				// probe-and-flip so neither direction is assumed.
+				// Entries outside the rail scroll viewport exist in the layout
+				// tree but are clipped visually, so clicking them misses the
+				// rail. Use the rail's actual clipped viewport when available;
+				// wheel-sign is probe-and-flip so neither direction is assumed.
 				_, wh := win.ContentSize()
-				limit := float32(wh) - 24
+				minY, maxY := float32(4), float32(wh)-24
+				scrollX, scrollY := float32(230), float32(300)
+				if hasRail && railRect.W > 0 && railRect.H > 0 {
+					minY, maxY = railRect.Y+4, railRect.Y+railRect.H-4
+					scrollX, scrollY = railRect.X+railRect.W/2, railRect.Y+railRect.H/2
+				}
+				distOut := func(rect ui.Rect) float32 {
+					if rect.Y < minY {
+						return minY - rect.Y
+					}
+					if rect.Y+rect.H > maxY {
+						return (rect.Y + rect.H) - maxY
+					}
+					return 0
+				}
 				dy := float32(-240)
-				for i := 0; i < 10 && r.Y+r.H > limit; i++ {
-					before := r.Y
-					tt.Scroll(230, 300, 0, dy)
+				for i := 0; i < 12 && distOut(r) > 0; i++ {
+					beforeDist := distOut(r)
+					tt.Scroll(scrollX, scrollY, 0, dy)
 					tt.Frame()
-					matches = tt.FindAll(label)
-					if len(matches) == 0 {
+					r, ok = findRailMatch()
+					if !ok {
 						return fmt.Errorf("rail control %q lost after scroll", label)
 					}
-					r = matches[len(matches)-1]
-					if r.Y >= before {
+					if distOut(r) >= beforeDist {
 						dy = -dy
 					}
 				}
-				if r.Y+r.H > limit {
-					return fmt.Errorf("rail control %q still below fold at y=%v limit=%v", label, r.Y, limit)
+				if distOut(r) > 0 {
+					return fmt.Errorf("rail control %q still outside rail fold [y=%v..%v] at y=%v..%v", label, minY, maxY, r.Y, r.Y+r.H)
 				}
 				tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 				state.mu.Lock()
