@@ -103,11 +103,19 @@ func runProjectVisualInPrivateDesktopSubprocess() (int, error) {
 	}
 	// DESKTOP_READOBJECTS|CREATEWINDOW|CREATEMENU|HOOKCONTROL|ENUMERATE|WRITEOBJECTS
 	const desktopAccess = 0x00cf
-	desktop, _, err := user.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(text)), 0, 0, 0, desktopAccess, 0)
+	const createAccess = desktopAccess | windows.READ_CONTROL | windows.WRITE_DAC
+	desktop, _, err := user.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(text)), 0, 0, 0, createAccess, 0)
 	if desktop == 0 {
 		return 1, fmt.Errorf("CreateDesktopW: %w", err)
 	}
 	defer user.NewProc("CloseDesktop").Call(desktop)
+	// AppContainer preview helpers (S-1-15-2-*) inherit STARTUPINFO.lpDesktop and
+	// need ALL APPLICATION PACKAGES (S-1-15-2-1) granted on this private desktop
+	// just as Windows grants on WinSta0\Default, otherwise user32.dll fails init
+	// with STATUS_DLL_INIT_FAILED (0xC0000142).
+	if err := grantDesktopAccessToAppContainers(desktop, desktopAccess); err != nil {
+		return 1, err
+	}
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -158,6 +166,39 @@ func runProjectVisualInPrivateDesktopSubprocess() (int, error) {
 		return 1, fmt.Errorf("GetExitCodeProcess: %w", err)
 	}
 	return int(exitCode), nil
+}
+
+func grantDesktopAccessToAppContainers(desktop uintptr, access windows.ACCESS_MASK) error {
+	allApps, err := windows.CreateWellKnownSid(windows.WinBuiltinAnyPackageSid)
+	if err != nil {
+		return fmt.Errorf("CreateWellKnownSid(ALL APPLICATION PACKAGES): %w", err)
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(desktop), windows.SE_WINDOW_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("GetSecurityInfo(desktop): %w", err)
+	}
+	existingDACL, _, err := sd.DACL()
+	if err != nil {
+		return fmt.Errorf("DACL(desktop): %w", err)
+	}
+	entries := []windows.EXPLICIT_ACCESS{{
+		AccessPermissions: access,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       windows.NO_INHERITANCE,
+		Trustee: windows.TRUSTEE{
+			TrusteeForm:  windows.TRUSTEE_IS_SID,
+			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+			TrusteeValue: windows.TrusteeValueFromSID(allApps),
+		},
+	}}
+	merged, err := windows.ACLFromEntries(entries, existingDACL)
+	if err != nil {
+		return fmt.Errorf("ACLFromEntries(desktop): %w", err)
+	}
+	if err := windows.SetSecurityInfo(windows.Handle(desktop), windows.SE_WINDOW_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, merged, nil); err != nil {
+		return fmt.Errorf("SetSecurityInfo(desktop): %w", err)
+	}
+	return nil
 }
 
 func utf16EnvBlock(env []string) []uint16 {
