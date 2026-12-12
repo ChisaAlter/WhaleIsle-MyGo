@@ -31,6 +31,26 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.sharesLocked(a, ra, b, rb, r)
+}
+
+// Shares reports whether glyphs a and b, their bitmaps' top-left corners
+// at (ax, ay) and (bx, by) device pixels, both cover a pixel, using the
+// session's held lock.
+func (l *GlyphLookup) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float32) bool {
+	if !a.OK || !b.OK || a.Colored || b.Colored || a.Subpixel != b.Subpixel {
+		return false
+	}
+	ra := image.Rect(int(ax), int(ay), int(ax)+int(a.W), int(ay)+int(a.H))
+	rb := image.Rect(int(bx), int(by), int(bx)+int(b.W), int(by)+int(b.H))
+	r := ra.Intersect(rb)
+	if r.Empty() {
+		return false
+	}
+	return l.s.sharesLocked(a, ra, b, rb, r)
+}
+
+func (s *System) sharesLocked(a GlyphImage, ra image.Rectangle, b GlyphImage, rb image.Rectangle, r image.Rectangle) bool {
 	at := s.MaskAtlas
 	if a.Subpixel {
 		at = s.ColorAtlas
@@ -59,27 +79,38 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 // clamped. The glyphs are for text of a shade, on an opaque background or
 // not, as for Glyph. Left is relative to the pixel the first pen is in.
 func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
-	if len(ids) == 0 || len(ids) != len(xs) {
+	if f == nil || len(ids) == 0 || len(ids) != len(xs) {
 		return GlyphImage{}
 	}
+	l := s.OpenGlyphs(scale, opaque)
+	g := l.GlyphRun(f, ids, xs, shade)
+	l.Close()
+	return g
+}
+
+// GlyphRun returns glyphs ids of f, their pens at xs device pixels from
+// the left, joined using the session's held lock, scale, and opacity.
+func (l *GlyphLookup) GlyphRun(f *Font, ids []uint32, xs []float32, shade Shade) GlyphImage {
+	if f == nil || len(ids) == 0 || len(ids) != len(xs) {
+		return GlyphImage{}
+	}
+	s := l.s
 	// The glyphs, as placed alone, which the key names.
 	gs := make([]GlyphImage, len(ids))
 	for i, id := range ids {
-		gs[i] = s.Glyph(f, id, scale, xs[i], shade, opaque)
+		gs[i] = l.Glyph(f, id, xs[i], shade)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	shade = f.shadeFor(shade)
-	subpixel := opaque && s.subpixel
+	t := l.table(f, shade)
 	origin := math.Floor(float64(xs[0]))
 	var key strings.Builder
-	key.WriteString(strconv.FormatUint(uint64(uint32(scale*256+0.5)), 10))
+	key.WriteString(strconv.FormatUint(uint64(l.scaleKey), 10))
 	key.WriteByte(byte('0' + shade))
-	if subpixel {
+	if l.subpixel {
 		key.WriteByte('s')
 	}
 	for i, id := range ids {
-		q, _, carry := s.place(f, scale, subpixel, xs[i])
+		q, carry := t.pl.quantize(xs[i])
 		key.WriteByte(' ')
 		key.WriteString(strconv.FormatUint(uint64(id), 10))
 		key.WriteByte('@')

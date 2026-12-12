@@ -76,6 +76,81 @@ func (s *mainState) bindProjectModel(win *mygo.Window, m *frame.Model) {
 		return
 	}
 	m.Projects = s.projectManager().BindModel(projectWindowRef(win), m.ThemeID, m.SystemDark)
+	s.bindProjectWorkspaceReturn(win, m)
+}
+
+// The entry is a preference, not authority; Store validates it at the moment
+// the user returns. It is never carried onto another Host or another folder.
+type projectWorkspaceOrigin struct {
+	store *session.Store
+	host  uint64
+	id    string
+}
+
+func (s *mainState) bindProjectWorkspaceReturn(win *mygo.Window, m *frame.Model) {
+	sessions := m.Store
+	if sessions == nil {
+		return
+	}
+	snap := sessions.Published().Value
+	var parent string
+	for _, item := range snap.Items {
+		if item.SessionID == snap.SelectedID {
+			parent = item.ParentID
+			break
+		}
+	}
+	project, known, _ := projects.ConversationProject(m.Projects, snap.SelectedID, parent)
+	if !known {
+		remember := func() {
+			if snap.SelectedID != "" && parent == "" && sessions.SelectedSessionID() == snap.SelectedID &&
+				sessions.WorkspaceHostGeneration() == snap.WorkspaceLayout.HostGeneration {
+				s.mu.Lock()
+				if s.sessions == sessions && s.win == win && !s.quitting {
+					s.projectWorkspaceOrigin = projectWorkspaceOrigin{store: sessions, host: snap.WorkspaceLayout.HostGeneration, id: snap.SelectedID}
+				}
+				s.mu.Unlock()
+			}
+		}
+		if create := m.Projects.OnCreateFromDraft; create != nil {
+			m.Projects.OnCreateFromDraft = func() { remember(); create() }
+		}
+		if open := m.Projects.OnOpen; open != nil {
+			m.Projects.OnOpen = func(id string) { remember(); open(id) }
+		}
+		return
+	}
+	if project.ID == "" || snap.SelectedID == "" {
+		return
+	}
+
+	s.mu.Lock()
+	origin := s.projectWorkspaceOrigin
+	s.mu.Unlock()
+	preferred := ""
+	if origin.store == sessions && origin.host == snap.WorkspaceLayout.HostGeneration {
+		preferred = origin.id
+	}
+	leads := make([]string, 0, len(m.Projects.Listing.Projects))
+	for _, p := range m.Projects.Listing.Projects {
+		leads = append(leads, p.CoordinatorSessionID)
+	}
+	scope := &projects.WorkspaceScope{SessionID: snap.SelectedID}
+	if target := sessions.CaptureWorkspaceReturn(snap.SelectedID, project.CanonicalWorkingDirectory, preferred, leads); target != nil {
+		scope.WorkspaceTitle = session.WorkspaceDisplayTitle(target.Title(), i18n.T(i18n.KeyWSDefaultWorkspaceTitle))
+		scope.OnReturn = func() {
+			s.mu.Lock()
+			current := !s.quitting && s.sessions == sessions && s.win == win && s.currentRoute().IsConversation()
+			s.mu.Unlock()
+			if !current || !target.Select() {
+				return
+			}
+			s.mu.Lock()
+			s.resumePendingSession = ""
+			s.mu.Unlock()
+		}
+	}
+	m.Projects.WorkspaceScope = scope
 }
 
 func (s *mainState) beginProjectPresentationFrame() func() {
@@ -382,21 +457,15 @@ func (d mainProjectDeps) openAuthorizedFile(win any, req projectctl.AuthorizedFi
 	client := req.Client
 	model := files.Model{ThemeID: req.ThemeID, SystemDark: req.SystemDark, ImageGeneration: uint64(req.HostGeneration)}
 	if req.Local {
-		model.OnSaveEdit = func(path, text string) error {
+		model.OnSaveEdit = workspacefs.BindTextWriter(target.Root, func(full string) error {
 			if !req.AccessCurrent() {
 				return errors.New(resumeText("项目文件授权已失效，草稿已保留。", "Project file access expired. Your draft was kept."))
 			}
-			full, err := workspacefs.JoinRoot(target.Root, path)
-			if err != nil {
-				return err
-			}
 			if req.CheckPath != nil {
-				if err = req.CheckPath(full); err != nil {
-					return err
-				}
+				return req.CheckPath(full)
 			}
-			return workspacefs.WriteFileText(full, text)
-		}
+			return nil
+		})
 	} else {
 		model.ReadTextPageContext = func(ctx context.Context, path string, offset int64) (workspacefs.TextPage, error) {
 			full := projectAbsolutePath(target.Root, path)

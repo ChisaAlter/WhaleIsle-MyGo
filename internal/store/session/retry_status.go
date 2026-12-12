@@ -107,5 +107,6 @@ func (s *Store) computeRetryRowsLocked() []Message {
 			}
 		}
 	}
+	s.hasRetryBoundary = len(rows) > 0
 	return rows
 }

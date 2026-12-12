@@ -83,6 +83,54 @@ func BenchmarkSnapshotLongHistory(b *testing.B) {
 	}
 }
 
+// BenchmarkSnapshotDurableAppend measures incremental monotonic durable append
+// latency and allocations via applyPersistenceEventLocked + Published at 500,
+// 2000, and 8000 messages, alongside a full-rebuild baseline for comparison.
+func BenchmarkSnapshotDurableAppend(b *testing.B) {
+	for _, size := range []int{500, 2000, 8000} {
+		b.Run(fmt.Sprintf("messages_%d_incremental", size), func(b *testing.B) {
+			s := benchmarkStore(size)
+			_ = s.Published()
+			seq := float64(size + 1)
+			turn := float64(size/12 + 2)
+			step := float64(1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				var raw string
+				switch i % 4 {
+				case 0:
+					raw = fmt.Sprintf(`{"type":"turn/start","seq":%.0f,"time":%.0f,"data":{"turn":%.0f}}`, seq, 1000+seq, turn)
+				case 1:
+					raw = fmt.Sprintf(`{"type":"step/start","seq":%.0f,"time":%.0f,"data":{"turn":%.0f,"step":%.0f}}`, seq, 1000+seq, turn, step)
+				case 2:
+					raw = fmt.Sprintf(`{"type":"assistant/message","seq":%.0f,"time":%.0f,"data":{"turn":%.0f,"step":%.0f,"text":"chunk %d","usage":{"inputTokens":100,"outputTokens":20,"totalTokens":120}}}`, seq, 1000+seq, turn, step, i)
+				default:
+					raw = fmt.Sprintf(`{"type":"step/end","seq":%.0f,"time":%.0f,"data":{"turn":%.0f,"step":%.0f}}`, seq, 1000+seq, turn, step)
+					turn++
+				}
+				s.mu.Lock()
+				s.applyPersistenceEventLocked(json.RawMessage(raw))
+				s.mu.Unlock()
+				_ = s.Published()
+				seq++
+			}
+		})
+		b.Run(fmt.Sprintf("messages_%d_full_rebuild", size), func(b *testing.B) {
+			s := benchmarkStore(size)
+			_ = s.Published()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.mu.Lock()
+				s.markHistoryDirtyLocked()
+				s.mu.Unlock()
+				_ = s.Published()
+			}
+		})
+	}
+}
+
 // TestSnapshotParseCacheInvalidatesOnAppend guards the cache key: appending a
 // new event must be visible without waiting for anything else to change.
 func TestSnapshotParseCacheInvalidatesOnAppend(t *testing.T) {

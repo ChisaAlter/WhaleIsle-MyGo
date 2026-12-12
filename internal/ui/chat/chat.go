@@ -418,6 +418,7 @@ func conversationView(c *ui.Context, m Model) {
 						case session.MessageKindCommand:
 							CommandCardView(row.Context, msg, m, toolCardStyle(colors, fg, muted, border))
 						case session.MessageKindTool:
+							pluginRecommendationView(row.Context, m, msg)
 							if whaleUIToolView(row.Context, m, msg) {
 								break
 							}

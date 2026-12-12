@@ -27,6 +27,31 @@ func SetBeforeInput(w any, fn func(KeyInput) bool) bool {
 	return true
 }
 
+// FocusExitReason describes why keyboard focus left an embedded web page.
+type FocusExitReason int
+
+const (
+	FocusExitProgrammatic FocusExitReason = iota
+	FocusExitNext
+	FocusExitPrevious
+)
+
+// focusExitWindow is implemented by backend windows that report when keyboard
+// focus moves out of a hosted page (Windows: WebView2 MoveFocusRequested).
+type focusExitWindow interface {
+	SetFocusExit(fn func(FocusExitReason))
+}
+
+// SetFocusExit installs fn on w and reports whether the backend supports it.
+func SetFocusExit(w any, fn func(FocusExitReason)) bool {
+	f, ok := w.(focusExitWindow)
+	if !ok {
+		return false
+	}
+	f.SetFocusExit(fn)
+	return true
+}
+
 // devToolsGater is implemented by backend windows that can turn the web
 // inspector on or off at runtime (Windows: ICoreWebView2Settings
 // AreDevToolsEnabled). A backend without it does not implement the method.

@@ -345,6 +345,21 @@ func (sp *spanPaint) backgrounds(p *Painter, line *text.Line, x, y float32) {
 	})
 }
 
+// hasDecorations reports whether any span in sp paints an underline or
+// strikethrough.
+func (sp *spanPaint) hasDecorations() bool {
+	if sp == nil {
+		return false
+	}
+	for i := range sp.spans {
+		s := &sp.spans[i]
+		if s.Underline || s.WavyUnderline || s.Strikethrough {
+			return true
+		}
+	}
+	return false
+}
+
 // lines draws the underlines and strikethroughs of the spans of line li
 // of l, laid out from (x, y) in DIPs, with the color and thickness of base
 // where the spans set none.

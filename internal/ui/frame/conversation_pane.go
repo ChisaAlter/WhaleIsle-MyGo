@@ -168,6 +168,7 @@ func paintConversationAreaPtr(
 		if conversationTabsShownPtr(m, snap, rawInteraction) {
 			conversationViewTabs(c, *m, colors, false)
 		}
+		projects.ConversationWorkspaceScope(c, m.Projects, snap.SelectedID, m.Sizes.Center)
 		conversationFileDropPtr(c, m, conversationArea, snap.SelectedID)
 		m.Store.MarkMainConversationViewed(snap.SelectedID)
 
@@ -329,6 +330,7 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, 
 			TurnsCollapsed: m.TrajTurnsCollapsed,
 			CallsCollapsed: m.TrajCallsCollapsed,
 			DetailTab:      m.TrajDetailTab,
+			LineWrap:       m.TrajectoryLineWrap,
 			OnLoadEarlier: func() {
 				m.Store.LoadEarlierHistory(context.Background())
 			},
@@ -557,7 +559,7 @@ func paintConversationComposerSeat(c *ui.Context, m *Model, snap session.ViewSta
 				}
 				paintConversationComposer(c, m, snap, v)
 				if v.emptyHero {
-					projects.HeroOption(c, m.Projects, snap)
+					projects.HeroOption(c, m.Projects, snap, m.OnPickHeroWorkspace)
 					// Padding belongs to the centered composerHero item.
 					ui.Box(c).Key("conversation-hero-stack-foot").Height(conversationHeroStackFoot).Shrink(0)
 				} else {

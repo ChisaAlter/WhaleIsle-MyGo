@@ -21,7 +21,7 @@ var browserStopIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="non
 var browserGoIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none"><path d="M3.5 8h9m-4-4 4 4-4 4" stroke="currentColor" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 var browserMoreIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16"><circle cx="4" cy="8" r="1" fill="currentColor"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="12" cy="8" r="1" fill="currentColor"/></svg>`))
 
-func browserChromeTool(c *ui.Context, key, label string, icon *ui.SVG) ui.Element {
+func browserChromeTool(c *ui.Context, key any, label string, icon *ui.SVG) ui.Element {
 	return coss.Button(c, "", coss.ButtonOptions{
 		Variant: coss.ButtonGhost,
 		Size:    coss.ButtonIconSM,
@@ -37,16 +37,60 @@ func browserWebTab(t *Tab) bool {
 	return t != nil && t.source == nil && t.Document == nil && t.HTML == nil && t.Media == nil
 }
 
-func (b *Controller) chromeHeight() int {
+type browserNavLayout uint8
+
+const (
+	browserNavFull browserNavLayout = iota
+	browserNavCompact
+	browserNavTight
+
+	browserDeviceRowHeight = 32
+)
+
+type browserChromeLayout struct {
+	nav               browserNavLayout
+	twoDeviceRows     bool
+	leftPad, rightPad float32
+}
+
+func browserLayout(width, leftPad, rightPad float32) browserChromeLayout {
+	inner := max(float32(0), width-leftPad-rightPad)
+	layout := browserChromeLayout{leftPad: leftPad, rightPad: rightPad, twoDeviceRows: inner < 384}
+	// At full width the address bar follows up to seven 28 DIP actions.
+	// Below the longer row's budget, keep Back/Reload first. On especially
+	// narrow dock splits, only Go and the complete overflow menu stay visible.
+	if inner < 260 {
+		layout.nav = browserNavTight
+	} else if inner < 384 {
+		layout.nav = browserNavCompact
+	}
+	return layout
+}
+
+func (b *Controller) chromeLayout(c *ui.Context, width float32) browserChromeLayout {
+	left, right := design.Sp(2), design.Sp(2)
+	if !b.docked && c != nil {
+		left, right = chrome.TitleBarSafeHorizontalPadding(c.TitleBar(), design.Sp(2))
+	}
+	return browserLayout(width, left, right)
+}
+
+func (b *Controller) chromeHeight(layout browserChromeLayout) int {
 	height := BrowserChromeHeight
 	if b.docked {
 		height = BrowserResourceChromeHeight
 	}
+	// Optional rows and the browser's normal chrome share the same 4 DIP
+	// column gap; reserve it too so a native guest cannot cover the status.
+	extraRowGap := int(design.Sp(1))
 	if t := b.current(); browserWebTab(t) && t.toolsExpanded {
-		height += 30
+		height += 30 + extraRowGap
 	}
 	if t := b.current(); browserWebTab(t) && t.tools.settings.Device {
-		height += 32
+		height += browserDeviceRowHeight + extraRowGap
+		if layout.twoDeviceRows {
+			height += browserDeviceRowHeight
+		}
 	}
 	return height
 }
@@ -59,12 +103,23 @@ func (b *Controller) View(c *ui.Context, themeID string, dark bool, onClose func
 func (b *Controller) viewSeat(c *ui.Context, themeID string, dark bool, onClose func()) {
 	b.frameContext = c
 	seat := ui.Column(c).Key("browser-resource-seat").Fill().MinWidth(0).MinHeight(0)
-	r, height := seat.Bounds(), b.chromeHeight()
+	r := seat.Bounds()
+	width := r.W
+	if width <= 0 {
+		width, _ = c.Size()
+	}
+	layout := b.chromeLayout(c, width)
+	height := b.chromeHeight(layout)
 	b.viewport = &mygo.Rectangle{X: int(r.X), Y: int(r.Y) + height, Width: int(r.W), Height: max(0, int(r.H)-height)}
-	seat.Children(func() { b.view(c, themeID, dark, onClose) })
+	seat.ObserveLayout(func(next ui.Rect) {
+		if next != r {
+			c.Invalidate()
+		}
+	})
+	seat.Children(func() { b.view(c, themeID, dark, layout, height, onClose) })
 }
 
-func (b *Controller) view(c *ui.Context, themeID string, dark bool, onClose func()) {
+func (b *Controller) view(c *ui.Context, themeID string, dark bool, layout browserChromeLayout, height int, onClose func()) {
 	b.rendered = true
 	b.markShown()
 	b.PruneActions()
@@ -84,9 +139,6 @@ func (b *Controller) view(c *ui.Context, themeID string, dark bool, onClose func
 	state := desktop.State{}
 	if t.Host != nil {
 		state = t.Host.State()
-		if browserWebTab(t) && state.URL != "" && state.URL != t.lastURL {
-			t.Draft, t.lastURL = state.URL, state.URL
-		}
 		if state.Title != "" {
 			t.resumeTitle = state.Title
 		}
@@ -94,11 +146,8 @@ func (b *Controller) view(c *ui.Context, themeID string, dark bool, onClose func
 		b.showHost(t.Host)
 	}
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(ui.Transparent).Children(func() {
-		leftPad, rightPad := design.Sp(2), design.Sp(2)
-		if !b.docked {
-			leftPad, rightPad = chrome.TitleBarSafeHorizontalPadding(c.TitleBar(), design.Sp(2))
-		}
-		ui.Column(c).FillWidth().MinWidth(0).Height(float32(b.chromeHeight())).Shrink(0).Padding(design.Sp(1.5), rightPad, design.Sp(1.5), leftPad).Gap(design.Sp(1)).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Height(float32(height)).Shrink(0).
+			Padding(design.Sp(1.5), layout.rightPad, design.Sp(1.5), layout.leftPad).Gap(design.Sp(1)).Children(func() {
 			// DockKit owns the tabs and close control in a workspace resource seat.
 			// The standalone browser keeps its own tab strip.
 			if !b.docked {
@@ -115,14 +164,14 @@ func (b *Controller) view(c *ui.Context, themeID string, dark bool, onClose func
 				case t.source != nil:
 					b.documentSourceControls(c, t)
 				default:
-					b.browserNavigation(c, t, state, onClose)
+					b.browserNavigation(c, t, state, layout.nav, onClose)
 				}
 			})
 			if browserWebTab(t) && t.toolsExpanded {
 				b.localServerControls(c, t)
 			}
 			if browserWebTab(t) {
-				b.toolControls(c, t, state)
+				b.toolControls(c, t, state, layout.twoDeviceRows)
 			}
 			status := t.ActionMessage
 			if status == "" {
@@ -160,71 +209,106 @@ func (b *Controller) view(c *ui.Context, themeID string, dark bool, onClose func
 	})
 }
 
-func (b *Controller) browserNavigation(c *ui.Context, t *Tab, state desktop.State, onClose func()) {
-	if browserChromeTool(c, "browser-back", browserChromeLabel("后退", "Back"), browserBackIcon).Disabled(!state.CanBack).Clicked() && t.Host != nil {
+type browserHistoryAction struct {
+	key, label string
+	icon       *ui.SVG
+	run        func()
+	enabled    bool
+}
+
+func (b *Controller) browserHistory(t *Tab, state desktop.State) [3]browserHistoryAction {
+	clear := func() {
 		b.CancelAction()
 		t.Error, t.ActionMessage = "", ""
-		t.Host.Back()
 	}
-	if browserChromeTool(c, "browser-forward", browserChromeLabel("前进", "Forward"), browserForwardIcon).Disabled(!state.CanForward).Clicked() && t.Host != nil {
-		b.CancelAction()
-		t.Error, t.ActionMessage = "", ""
-		t.Host.Forward()
-	}
+	reload := browserHistoryAction{"browser-reload", browserChromeLabel("刷新", "Reload"), browserReloadIcon,
+		b.RefreshCurrent, t.Host != nil || t.resumeURL != ""}
 	if state.Loading {
-		if browserChromeTool(c, "browser-stop", browserChromeLabel("停止加载", "Stop loading"), browserStopIcon).Clicked() && t.Host != nil {
-			b.CancelAction()
-			t.Host.Stop()
-		}
-	} else if browserChromeTool(c, "browser-reload", browserChromeLabel("刷新", "Reload"), browserReloadIcon).Disabled(t.Host == nil && t.resumeURL == "").Clicked() {
-		b.CancelAction()
-		t.Error, t.ActionMessage = "", ""
-		if t.resumeURL != "" {
-			b.restoreBrowserAddress(t)
-		} else if t.Host != nil {
-			t.Host.Reload()
+		reload = browserHistoryAction{"browser-stop", browserChromeLabel("停止加载", "Stop loading"), browserStopIcon,
+			func() { b.CancelAction(); t.Host.Stop() }, t.Host != nil}
+	}
+	return [3]browserHistoryAction{
+		{"browser-back", browserChromeLabel("后退", "Back"), browserBackIcon, func() { clear(); t.Host.Back() }, t.Host != nil && state.CanBack},
+		{"browser-forward", browserChromeLabel("前进", "Forward"), browserForwardIcon, func() { clear(); t.Host.Forward() }, t.Host != nil && state.CanForward},
+		reload,
+	}
+}
+
+func browserShowsHistory(layout browserNavLayout, index int) bool {
+	return layout == browserNavFull || layout == browserNavCompact && index != 1
+}
+
+func (b *Controller) browserNavigation(c *ui.Context, t *Tab, state desktop.State, layout browserNavLayout, onClose func()) {
+	history := b.browserHistory(t, state)
+	for i, action := range history {
+		if browserShowsHistory(layout, i) && browserChromeTool(c, action.key, action.label, action.icon).Disabled(!action.enabled).Clicked() && action.enabled {
+			action.run()
 		}
 	}
+	t.observeAddress(state.URL)
 	var address ui.Element
-	ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+	ui.Box(c.Key("browser-address-seat")).Grow(1).MinWidth(0).Children(func() {
 		address = coss.Input(c, &t.Draft, coss.InputOptions{
 			Size:        coss.InputSM,
 			Label:       browserChromeLabel("网页地址", "Web address"),
 			Placeholder: browserChromeLabel("输入 HTTP(S) 地址", "Enter an HTTP(S) address"),
 			Key:         "browser-address",
-		})
+		}).MinWidth(0).FillWidth()
 	})
 	goButton := browserChromeTool(c, "browser-go", browserChromeLabel("前往", "Go"), browserGoIcon)
-	if address.Submitted() && !address.Composing() || goButton.Clicked() {
+	if !t.handleAddressInput(c, address, goButton) && (address.Submitted() && !address.Composing() || goButton.Clicked()) {
 		b.Navigate(t.Draft)
 	}
 	currentURL := state.URL
 	if currentURL == "" {
 		currentURL = t.Draft
 	}
-	if clicked, err := externalOpenButton(c, currentURL, desktop.OpenExternal); clicked {
-		if err != nil {
+	openExternal := func(url string) error {
+		if err := desktop.OpenExternal(url); err != nil {
 			t.fail("", err)
-		} else {
-			t.Error, t.ActionMessage = "", browserChromeLabel("已在系统浏览器打开", "Opened in the system browser")
+			return err
 		}
+		t.Error, t.ActionMessage = "", browserChromeLabel("已在系统浏览器打开", "Opened in the system browser")
+		return nil
 	}
-	if b.onMiniRestore != nil {
-		label := browserPreviewText("miniOpen")
+	miniLabel := browserPreviewText("miniOpen")
+	if b.mini != nil {
+		miniLabel = browserPreviewText("miniRestore")
+	}
+	toggleMini := func() {
 		if b.mini != nil {
-			label = browserPreviewText("miniRestore")
-		}
-		if browserChromeTool(c, "browser-mini", label, previewMiniIcon).Disabled(t.Host == nil).Clicked() {
-			if b.mini != nil {
-				b.restoreMiniPlayer()
-			} else {
-				b.openMiniPlayer(t)
-			}
+			b.restoreMiniPlayer()
+		} else {
+			b.openMiniPlayer(t)
 		}
 	}
-	browserChromeTool(c, "browser-options", browserChromeLabel("浏览器选项", "Browser options"), browserMoreIcon).Menu(func(menu *ui.Menu) {
+	if layout == browserNavFull {
+		externalOpenButton(c, currentURL, openExternal)
+		if b.onMiniRestore != nil && browserChromeTool(c, "browser-mini", miniLabel, previewMiniIcon).Disabled(t.Host == nil).Clicked() {
+			toggleMini()
+		}
+	}
+	browserChromeTool(c, struct {
+		kind string
+		tab  int
+	}{"browser-options", t.ID}, browserChromeLabel("浏览器选项", "Browser options"), browserMoreIcon).Menu(func(menu *ui.Menu) {
 		if b.current() != t {
 			return
+		}
+		if layout != browserNavFull {
+			for i, action := range history {
+				if !browserShowsHistory(layout, i) && menu.Item(action.label).Disabled(!action.enabled).Chosen() && action.enabled {
+					action.run()
+				}
+			}
+			url := NormalizeURL(currentURL)
+			if menu.Item(browserChromeLabel("在外部打开", "Open externally")).Disabled(url == "").Chosen() && url != "" {
+				_ = openExternal(url)
+			}
+			if b.onMiniRestore != nil && menu.Item(miniLabel).Disabled(t.Host == nil).Chosen() && t.Host != nil {
+				toggleMini()
+			}
+			menu.Separator()
 		}
 		if menu.Item(browserChromeLabel("复制链接", "Copy URL")).Disabled(strings.TrimSpace(currentURL) == "").Chosen() {
 			mygo.Clipboard.WriteText(currentURL)
@@ -237,7 +321,7 @@ func (b *Controller) browserNavigation(c *ui.Context, t *Tab, state desktop.Stat
 			b.Hide()
 			onClose()
 		}
-	}).Key(t)
+	})
 }
 
 func (b *Controller) documentHeader(c *ui.Context, t *Tab, name string, externalPath func() (string, error), dark bool) {

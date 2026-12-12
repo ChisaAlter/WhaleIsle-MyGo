@@ -2,8 +2,10 @@ package frame
 
 import (
 	"errors"
-	"github.com/egoist/mygo/ui"
 	"strconv"
+
+	"github.com/egoist/mygo/ui"
+
 	termui "whaleisle/internal/ui/terminal"
 )
 
@@ -36,15 +38,15 @@ func hostTerminalActions(m Model) termui.HostActions {
 		CanAddToChat:  m.CanAddSelectionToChat,
 		AddToChat:     m.OnAddSelectionToChat,
 		OpenTarget: func(selection, cwd string) error {
-			openURL := func(url string) error {
-				if m.OnOpenCitationURL == nil {
-					return errors.New("Link opener is unavailable")
-				}
-				m.OnOpenCitationURL(url)
-				return nil
-			}
 			return termui.OpenSelectionTarget(selection, cwd, termui.SelectionTargetActions{
-				Valid: valid, OpenBrowser: openURL, OpenExternal: openURL,
+				Valid: valid,
+				OpenBrowser: func(raw string) error {
+					if m.Sizes == nil || m.Sizes.Workspace == nil || m.workspacePane == nil {
+						return errors.New("Workspace browser is unavailable")
+					}
+					return m.Sizes.Workspace.QueueTerminalPreview(m.workspacePane.ID, raw, valid, m.NewWorkspaceBrowser)
+				},
+				OpenExternal: m.OnOpenTerminalExternalURL,
 				OpenPath: func(path string, line int) error {
 					if m.OnOpenDeliverable == nil {
 						return errors.New("Workspace path opener is unavailable")

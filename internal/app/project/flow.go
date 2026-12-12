@@ -66,6 +66,10 @@ func (c *Controller) Model(win any) projects.Model {
 	initialLoad := f.client != nil && !f.loadAttempted && !f.busy
 	listing := f.listing
 	listing.Projects = append([]projectflow.Project(nil), listing.Projects...)
+	requestError := f.err.SentenceText()
+	if requestError == "" && f.requestProjectID != "" {
+		requestError = f.requestArchiveNotice
+	}
 	m := projects.Model{
 		ArchiveCandidate:  f.archiveCandidate,
 		LifecycleNote:     f.lifecycleNote,
@@ -86,22 +90,10 @@ func (c *Controller) Model(win any) projects.Model {
 		Busy:              f.busy,
 		Loaded:            f.loaded,
 		Listing:           listing,
-		Error:             f.err.SentenceText(),
+		Error:             requestError,
 		Workspace:         workspace,
 		RenameID:          f.renameID,
 		RenameDraft:       &f.renameDraft,
-	}
-	for _, project := range listing.Projects {
-		if strings.TrimSpace(project.CanonicalWorkingDirectory) == "" {
-			continue
-		}
-		reason := c.directoryCheckReason(win, snap.Client, project.CanonicalWorkingDirectory)
-		if reason == "missing" || reason == "not-directory" {
-			if m.ProjectDirectoryReasons == nil {
-				m.ProjectDirectoryReasons = map[string]string{}
-			}
-			m.ProjectDirectoryReasons[project.ID] = reason
-		}
 	}
 	// Ephemeral authenticated Host identity; no credentials enter pane persistence.
 	m.ObserverHost = fmt.Sprintf("%p", f.client)
@@ -127,6 +119,21 @@ func (c *Controller) Model(win any) projects.Model {
 	m.ProcessWatching = f.processCancel != nil
 	m.RefreshNote = refreshStatus(f.refreshLoop != nil, f.refreshNote)
 	c.mgr.mu.Unlock()
+
+	// The listing is our snapshot. Directory preflight owns the manager lock
+	// independently and checks the Host identity again when it publishes.
+	for _, project := range listing.Projects {
+		if strings.TrimSpace(project.CanonicalWorkingDirectory) == "" {
+			continue
+		}
+		reason := c.directoryCheckReason(win, snap.Client, project.CanonicalWorkingDirectory)
+		if reason == "missing" || reason == "not-directory" {
+			if m.ProjectDirectoryReasons == nil {
+				m.ProjectDirectoryReasons = map[string]string{}
+			}
+			m.ProjectDirectoryReasons[project.ID] = reason
+		}
+	}
 
 	if initialLoad {
 		c.runAction(win, "list", "", "")
@@ -318,7 +325,7 @@ func (c *Controller) Model(win any) projects.Model {
 		if archive {
 			action = "archive"
 		}
-		c.runRequests(win, m.RequestProjectID, action, id)
+		c.runRequests(win, m.RequestProjectID, action, id, queueOwner)
 	}
 	m.OnBackRequests = func() {
 		c.mgr.mu.Lock()
@@ -332,6 +339,7 @@ func (c *Controller) Model(win any) projects.Model {
 		c.mgr.mu.Lock()
 		c.closeVisualResultsLocked()
 		c.flow.requestProjectID = ""
+		c.flow.requestArchiveNotice = ""
 		c.flow.requestCard = nil
 		c.flow.assetDiff = nil
 		c.flow.assetNote = ""
