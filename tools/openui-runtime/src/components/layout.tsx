@@ -171,8 +171,8 @@ const Carousel = defineComponent({
       track.scrollBy({ left: direction * track.clientWidth * 0.85, behavior: 'smooth' });
     };
     return (
-      <div className="oui-carousel" role="region" aria-label="Scrollable items" style={{ position: 'relative', minWidth: 0, maxWidth: '100%' }}>
-        <div ref={trackRef} tabIndex={0} style={{ display: 'flex', minWidth: 0, maxWidth: '100%', overflowX: 'auto', gap: spacing(props.gap, 3), paddingBottom: 8, scrollSnapType: 'x proximity', overscrollBehaviorX: 'contain' }}>
+      <div className="oui-carousel" style={{ position: 'relative', minWidth: 0, maxWidth: '100%' }}>
+        <div ref={trackRef} className="oui-carousel-track" role="region" aria-label="Scrollable items" tabIndex={0} style={{ display: 'flex', minWidth: 0, maxWidth: '100%', overflowX: 'auto', gap: spacing(props.gap, 3), paddingBottom: 8, scrollSnapType: 'x proximity', overscrollBehaviorX: 'contain' }}>
           {children.map((child, index) => (
             <div key={index} style={{ flex: `0 0 ${itemWidth}px`, maxWidth: '100%', minWidth: 0, scrollSnapAlign: 'start' }}>
               {renderNode(child)}

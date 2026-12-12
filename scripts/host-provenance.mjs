@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const siblingURL = new URL('./host-provenance.json', import.meta.url);
 const repoURL = new URL('../internal/hostprovenance/host-provenance.json', import.meta.url);
@@ -21,6 +23,16 @@ export const hostBuildArtifacts = Object.freeze([
   'dsh-project/lib/index.js',
   'dsh-project/lib/transport.js',
   'dsh-project/client/client.js',
+]);
+
+export const dshProjectArtifacts = Object.freeze([
+  'package.json',
+  'lib/index.js',
+  'lib/service.js',
+  'lib/presets.js',
+  'lib/requirements.js',
+  'lib/transport.js',
+  'client/client.js',
 ]);
 
 function assertNonEmptyString(value, label) {
@@ -152,6 +164,31 @@ export function validateProvenance(data) {
     assertHexPattern(entry.safety.patchSHA256, hexSHA256, `sessionRuntimes[${i}].safety.patchSHA256`);
     assertHexPattern(entry.safety.outputSHA256, hexSHA256, `sessionRuntimes[${i}].safety.outputSHA256`);
   }
+  if (!Array.isArray(data.dshProjects) || data.dshProjects.length === 0) {
+    throw new Error('Invalid host provenance registry: missing dshProjects');
+  }
+  const projectVersions = new Set();
+  for (const [i, entry] of data.dshProjects.entries()) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`Invalid host provenance dshProjects[${i}]`);
+    }
+    assertNonEmptyString(entry.version, `dshProjects[${i}].version`);
+    if (projectVersions.has(entry.version)) {
+      throw new Error(`Duplicate dshProjects version in host provenance registry: ${entry.version}`);
+    }
+    projectVersions.add(entry.version);
+    assertNonEmptyStringArray(entry.platforms, `dshProjects[${i}].platforms`);
+    if (!entry.artifacts || typeof entry.artifacts !== 'object' || Array.isArray(entry.artifacts)) {
+      throw new Error(`Invalid host provenance dshProjects[${i}].artifacts`);
+    }
+    const keys = Object.keys(entry.artifacts);
+    if (keys.length !== dshProjectArtifacts.length) {
+      throw new Error(`Invalid host provenance dshProjects[${i}].artifacts: unexpected artifact count`);
+    }
+    for (const rel of dshProjectArtifacts) {
+      assertHexPattern(entry.artifacts[rel], hexSHA256, `dshProjects[${i}].artifacts[${rel}]`);
+    }
+  }
   return data;
 }
 
@@ -183,9 +220,20 @@ export const sessionRuntimePins = Object.freeze(
   ),
 );
 
+export const dshProjectPins = Object.freeze(
+  provenance.dshProjects.map(entry =>
+    Object.freeze({
+      version: entry.version,
+      platforms: Object.freeze([...entry.platforms]),
+      artifacts: Object.freeze({...entry.artifacts}),
+    }),
+  ),
+);
+
 const sourceByCommit = new Map(provenance.sourceBuilds.map(entry => [entry.commit, entry]));
 const sessionByVersion = new Map(provenance.sessionRuntimes.map(entry => [entry.version, entry]));
 const sessionByCommit = new Map(provenance.sessionRuntimes.map(entry => [entry.commit, entry]));
+const dshProjectByVersion = new Map(provenance.dshProjects.map(entry => [entry.version, entry]));
 
 export function sourceBuildForCommit(commit) {
   const entry = sourceByCommit.get(commit);
@@ -228,6 +276,94 @@ export function extraAdmissionTypesFor(version) {
 export function safetyHashesForVersion(version) {
   const entry = sessionByVersion.get(version);
   return entry ? {...entry.safety} : undefined;
+}
+
+export function dshProjectForVersion(version) {
+  const entry = dshProjectByVersion.get(version);
+  return entry
+    ? {
+        version: entry.version,
+        platforms: [...entry.platforms],
+        artifacts: {...entry.artifacts},
+      }
+    : undefined;
+}
+
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function regularFileInside(rootReal, ...segments) {
+  const target = path.join(rootReal, ...segments);
+  const st = fs.lstatSync(target, {throwIfNoEntry: false});
+  if (!st?.isFile()) {
+    return null;
+  }
+  const real = fs.realpathSync(target);
+  const rel = path.relative(rootReal, real);
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+    return null;
+  }
+  return real;
+}
+
+export function verifyDshProject(vendorDir, expectedManifest, opts = {}) {
+  const resolvePin = opts.dshProjectForVersion || dshProjectForVersion;
+  const requireManifest = expectedManifest !== null;
+  const vendorReal = fs.realpathSync(path.resolve(vendorDir));
+  const pkgPath = regularFileInside(vendorReal, 'dsh-project', 'package.json');
+  if (!pkgPath) {
+    throw new Error('Staged dsh-project artifact missing: dsh-project/package.json');
+  }
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  } catch (error) {
+    throw new Error(`Invalid dsh-project/package.json: ${error.message}`);
+  }
+  if (typeof pkg?.version !== 'string' || !pkg.version.trim()) {
+    throw new Error('Staged dsh-project/package.json is missing version');
+  }
+  const version = pkg.version;
+  const pin = resolvePin(version);
+  if (!pin || typeof pin !== 'object' || !pin.artifacts || typeof pin.artifacts !== 'object') {
+    throw new Error(`Unsupported dsh-project version: ${version}`);
+  }
+  if (requireManifest) {
+    if (!expectedManifest || typeof expectedManifest !== 'object' || Array.isArray(expectedManifest)) {
+      throw new Error('Staged manifest is missing dsh-project provenance record');
+    }
+    if (expectedManifest.version !== version) {
+      throw new Error(`Staged dsh-project version mismatch: manifest=${expectedManifest.version}, package=${version}`);
+    }
+    if (
+      !expectedManifest.artifacts ||
+      typeof expectedManifest.artifacts !== 'object' ||
+      Array.isArray(expectedManifest.artifacts) ||
+      Object.keys(expectedManifest.artifacts).length !== dshProjectArtifacts.length
+    ) {
+      throw new Error('Staged manifest dsh-project artifact hashes are incomplete');
+    }
+  }
+  const artifacts = {};
+  for (const rel of dshProjectArtifacts) {
+    const filePath = regularFileInside(vendorReal, 'dsh-project', ...rel.split('/'));
+    if (!filePath) {
+      throw new Error(`Staged dsh-project artifact missing: dsh-project/${rel}`);
+    }
+    const actual = sha256File(filePath);
+    if (pin.artifacts[rel] !== actual) {
+      throw new Error(`Staged dsh-project artifact hash mismatch: dsh-project/${rel}`);
+    }
+    if (requireManifest) {
+      const recorded = expectedManifest.artifacts[rel];
+      if (typeof recorded !== 'string' || !hexSHA256.test(recorded) || recorded !== actual) {
+        throw new Error(`Staged dsh-project manifest hash mismatch: dsh-project/${rel}`);
+      }
+    }
+    artifacts[rel] = actual;
+  }
+  return {version, artifacts};
 }
 
 export function assertPinnedSourceBuild(sourceCommit, safetyPatch) {

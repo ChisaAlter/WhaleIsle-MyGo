@@ -18,6 +18,7 @@ import {
 import { HostActionsContext, ProgramRevisionContext } from "../capabilities";
 import { getActionProgramRevision, prepareNativeActions, performNativeAction, type GestureEvent, type NativeAction } from "../native-actions";
 import { ouiTokens } from "./tokens";
+import { FieldLabelProvider, useFieldLabelAssociation } from "./a11y";
 
 const fieldStyle: CSSProperties = {
   boxSizing: "border-box",
@@ -36,11 +37,11 @@ const choiceSchema = z.union([
   z.object({ value: z.string(), label: z.string() }),
 ]);
 
-function Field({ label, children }: { label?: string; children: ReactNode }) {
-  return <label style={fieldGroupStyle}>
-    {label && <span style={{ fontSize: "0.9em", fontWeight: 500 }}>{label}</span>}
+function Field({ label, htmlFor, fieldRef, children }: { label?: string; htmlFor: string; fieldRef?: React.RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  return <div ref={fieldRef} className="oui-field" style={fieldGroupStyle}>
+    {label && <label htmlFor={htmlFor} style={{ fontSize: "0.9em", fontWeight: 500 }}>{label}</label>}
     {children}
-  </label>;
+  </div>;
 }
 
 function controlIcon(name?: string) {
@@ -339,9 +340,12 @@ const Input = defineComponent({
     const id = useId();
     const field = useStateField(statementId ?? id, props.value);
     const streaming = useIsStreaming();
-    return <Field label={props.label}>
+    const { fieldRef, labelledBy } = useFieldLabelAssociation(id, Boolean(props.label));
+    const hasVisibleLabel = Boolean(props.label || labelledBy);
+    return <Field label={props.label} htmlFor={id} fieldRef={fieldRef}>
       <input id={id} type={props.type ?? "text"} value={field.value ?? ""}
-        aria-label={props.label || props.placeholder || (props.type === "number" ? "Number" : "Text")}
+        aria-labelledby={labelledBy}
+        aria-label={hasVisibleLabel ? undefined : (props.placeholder || (props.type === "number" ? "Number" : "Text"))}
         disabled={streaming} placeholder={props.placeholder} style={fieldStyle}
         onChange={(event) => field.setValue(props.type === "number"
           ? Number.isFinite(event.currentTarget.valueAsNumber) ? event.currentTarget.valueAsNumber : ""
@@ -363,9 +367,12 @@ const TextArea = defineComponent({
     const id = useId();
     const field = useStateField(statementId ?? id, props.value);
     const streaming = useIsStreaming();
-    return <Field label={props.label}>
+    const { fieldRef, labelledBy } = useFieldLabelAssociation(id, Boolean(props.label));
+    const hasVisibleLabel = Boolean(props.label || labelledBy);
+    return <Field label={props.label} htmlFor={id} fieldRef={fieldRef}>
       <textarea id={id} value={field.value ?? ""} disabled={streaming}
-        aria-label={props.label || props.placeholder || "Multiline text"}
+        aria-labelledby={labelledBy}
+        aria-label={hasVisibleLabel ? undefined : (props.placeholder || "Multiline text")}
         rows={Math.max(1, Math.min(50, Math.round(props.rows ?? 4)))}
         placeholder={props.placeholder} style={{ ...fieldStyle, resize: "vertical" }}
         onChange={(event) => field.setValue(event.currentTarget.value)} />
@@ -386,12 +393,15 @@ const Select = defineComponent({
     const id = useId();
     const field = useStateField(statementId ?? id, props.value);
     const streaming = useIsStreaming();
+    const { fieldRef, labelledBy } = useFieldLabelAssociation(id, Boolean(props.label));
+    const hasVisibleLabel = Boolean(props.label || labelledBy);
     const choices = (props.options ?? []).map((option) => typeof option === "string" ? { value: option, label: option } : option);
     const currentValue = typeof field.value === "string" ? field.value : "";
     const hasCurrentOption = choices.some((option) => option.value === currentValue);
-    return <Field label={props.label}>
+    return <Field label={props.label} htmlFor={id} fieldRef={fieldRef}>
       <select id={id} value={currentValue} disabled={streaming}
-        aria-label={props.label || props.placeholder || "Select an option"}
+        aria-labelledby={labelledBy}
+        aria-label={hasVisibleLabel ? undefined : (props.placeholder || "Select an option")}
         style={fieldStyle} onChange={(event) => field.setValue(event.currentTarget.value)}>
         {(!hasCurrentOption || (props.placeholder && !choices.some((option) => option.value === ""))) &&
           <option value={hasCurrentOption ? "" : currentValue} disabled>{!hasCurrentOption && currentValue ? `Unknown option: ${currentValue}` : props.placeholder ?? "Select an option"}</option>}
@@ -525,9 +535,11 @@ const DatePicker = defineComponent({
     const id = useId();
     const field = useStateField(statementId ?? id, props.value);
     const streaming = useIsStreaming();
-    return <Field label={props.label}>
+    const { fieldRef, labelledBy } = useFieldLabelAssociation(id, Boolean(props.label));
+    const hasVisibleLabel = Boolean(props.label || labelledBy);
+    return <Field label={props.label} htmlFor={id} fieldRef={fieldRef}>
       <input id={id} type="date" value={field.value ?? ""} min={props.min} max={props.max}
-        disabled={streaming} aria-label={props.label || "Date"} style={fieldStyle}
+        disabled={streaming} aria-labelledby={labelledBy} aria-label={hasVisibleLabel ? undefined : "Date"} style={fieldStyle}
         onChange={(event) => field.setValue(event.currentTarget.value)} />
     </Field>;
   },
@@ -543,9 +555,11 @@ const Form = defineComponent({
     // A group avoids nested HTML forms and accidental browser navigation. The
     // SDK owns the form context and includes current reactive state in actions.
     return <FormNameContext.Provider value={formName}>
-      <div role="group" aria-label="Form" style={{ display: "grid", gap: 14 }}>
-        {renderNode(props.children)}
-      </div>
+      <FieldLabelProvider>
+        <div role="group" aria-label="Form" style={{ display: "grid", gap: 14 }}>
+          {renderNode(props.children)}
+        </div>
+      </FieldLabelProvider>
     </FormNameContext.Provider>;
   },
 });

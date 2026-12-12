@@ -5,6 +5,8 @@ html, body { margin: 0; padding: 0; background: transparent; }
   --oui-faint: #5d6d82;
   --oui-surface: #f3f6fa;
   --oui-border: #d9e0e8;
+  --oui-focus-ring: #1d4ed8;
+  --oui-focus-halo: #ffffff;
   --oui-primary: #1d4ed8;
   --oui-info: #1d56b0;
   --oui-success: #166534;
@@ -30,6 +32,8 @@ html, body { margin: 0; padding: 0; background: transparent; }
   --oui-faint: #8d9aad;
   --oui-surface: #202b3a;
   --oui-border: #465466;
+  --oui-focus-ring: #93c5fd;
+  --oui-focus-halo: #0f172a;
   --oui-primary: #7db8ff;
   --oui-info: #7db8ff;
   --oui-success: #5ee0a4;
@@ -56,3 +60,16 @@ body { box-sizing: border-box; padding: 12px; color: var(--oui-ink); font-family
 [hidden] { display: none !important; }
 pre { overflow-x: auto; }
 img { max-width: 100%; }
+:is(button, a, input, select, textarea, summary, [tabindex], [role="button"], [role="link"], .oui-popover, .oui-pressable, .oui-pressable-backdrop):focus-visible {
+  outline: 2px solid var(--oui-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--oui-focus-halo);
+}
+:is(.oui-map-viewport, .oui-carousel-track, .oui-focus-inset):focus-visible {
+  outline: 2px solid var(--oui-focus-ring);
+  outline-offset: -4px;
+  box-shadow: inset 0 0 0 2px var(--oui-focus-halo), inset 0 0 0 4px var(--oui-focus-ring);
+}
+.oui-pressable-content :is(button, a, input, select, textarea, summary, [contenteditable="true"], [role="button"], [role="link"], [tabindex]:not([tabindex="-1"])) {
+  pointer-events: auto;
+}

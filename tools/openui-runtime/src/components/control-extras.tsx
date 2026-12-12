@@ -1,9 +1,10 @@
 // Independently authored from the public Pressable/Timer component contracts.
-import React, { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { action, defineComponent, isReactiveAssign, reactive, useIsStreaming, useStateField, type ActionPlan, type DefinedComponent } from "@openuidev/react-lang";
 import { z } from "zod/v4";
 import { useControlAction } from "./controls";
 import { ouiTokens, pressableBackgrounds } from "./tokens";
+import { INTERACTIVE_SELECTOR, extractAccessibleText } from "./a11y";
 
 const radii: Record<string, number> = { sm: 4, md: 8, lg: 12, xl: 20, full: 9999 };
 const buttonStyle: CSSProperties = {
@@ -24,9 +25,17 @@ const Pressable = defineComponent({
     radius: z.union([z.enum(["sm", "md", "lg", "xl", "full"]), z.number()]).optional(),
   }),
   component: ({ props, renderNode }) => {
-    const content = useRef<HTMLDivElement>(null);
+    const contentRef = useRef<HTMLElement>(null);
     const [label, setLabel] = useState("");
-    useEffect(() => { setLabel(content.current?.innerText.trim() ?? ""); }, [props.children]);
+    const onlyPrimitives = Array.isArray(props.children) && props.children.every((child) => typeof child === "string" || typeof child === "number");
+    const [hasInteractiveChildren, setHasInteractiveChildren] = useState(!onlyPrimitives);
+    useLayoutEffect(() => {
+      const node = contentRef.current;
+      if (!node) return;
+      const foundInteractive = Boolean(node.querySelector(INTERACTIVE_SELECTOR));
+      if (foundInteractive !== hasInteractiveChildren) setHasInteractiveChildren(foundInteractive);
+      setLabel(extractAccessibleText(node));
+    }, [props.children, hasInteractiveChildren]);
     const behavior = useControlAction(label, props.action);
     const missingLabel = props.action == null && !label;
     const disabled = behavior.disabled || missingLabel;
@@ -34,22 +43,69 @@ const Pressable = defineComponent({
     const background = props.background && Object.hasOwn(pressableBackgrounds, props.background) ? pressableBackgrounds[props.background] : props.background;
     const invalidColor = !!background && typeof CSS !== "undefined" && !CSS.supports("color", background);
     const notice = behavior.notice ?? (missingLabel ? "Clickable content without readable text needs an explicit action." : invalidColor ? `Unsupported background color: ${props.background}` : undefined);
+    const surfaceStyle: CSSProperties = {
+      minWidth: 0,
+      boxSizing: "border-box",
+      border: props.selected ? `2px solid ${ouiTokens.primary}` : "2px solid transparent",
+      borderRadius: radius,
+      padding: Math.max(0, props.padding ?? 3) * 4,
+      backgroundColor: invalidColor ? undefined : background ?? "transparent",
+      opacity: disabled ? 0.6 : 1,
+    };
+    const renderedChildren = renderNode(props.children);
     return <div style={{ display: "grid", gap: 5, minWidth: 0 }}>
-      <div ref={content} role="button" tabIndex={disabled ? -1 : 0} aria-disabled={disabled} aria-pressed={props.selected}
-        style={{ minWidth: 0, border: props.selected ? `2px solid ${ouiTokens.primary}` : "2px solid transparent", borderRadius: radius,
-          padding: Math.max(0, props.padding ?? 3) * 4, backgroundColor: invalidColor ? undefined : background,
-          cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1 }}
-        onClick={event => {
-          const interactive = (event.target as Element).closest("button,a,input,select,textarea,[role=button]");
-          if (!disabled && (!interactive || interactive === event.currentTarget)) void behavior.invoke(event);
-        }}
-        onKeyDown={event => {
-          if (disabled || event.repeat || event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
-          event.preventDefault();
-          void behavior.invoke(event);
-        }}>
-        {renderNode(props.children)}
-      </div>
+      {hasInteractiveChildren ? (
+        <div className="oui-pressable-stack" style={{ ...surfaceStyle, position: "relative" }}>
+          <button
+            type="button"
+            className="oui-pressable-backdrop"
+            disabled={disabled}
+            aria-pressed={props.selected}
+            aria-label={label || "Activate item"}
+            onClick={(event) => { if (!disabled) void behavior.invoke(event); }}
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              border: 0,
+              padding: 0,
+              margin: 0,
+              borderRadius: "inherit",
+              background: "transparent",
+              cursor: disabled ? "not-allowed" : "pointer",
+              zIndex: 0,
+            }}
+          />
+          <div
+            ref={contentRef as React.RefObject<HTMLDivElement>}
+            className="oui-pressable-content"
+            style={{ position: "relative", zIndex: 1, pointerEvents: "none", minWidth: 0 }}
+          >
+            {renderedChildren}
+          </div>
+        </div>
+      ) : (
+        <button
+          ref={contentRef as React.RefObject<HTMLButtonElement>}
+          type="button"
+          className="oui-pressable"
+          disabled={disabled}
+          aria-pressed={props.selected}
+          onClick={(event) => { if (!disabled) void behavior.invoke(event); }}
+          style={{
+            ...surfaceStyle,
+            display: "block",
+            width: "100%",
+            textAlign: "start",
+            color: "inherit",
+            font: "inherit",
+            cursor: disabled ? "not-allowed" : "pointer",
+          }}
+        >
+          {renderedChildren}
+        </button>
+      )}
       {notice && <span role="status" style={{ fontSize: "0.8em" }}>{notice}</span>}
     </div>;
   },
