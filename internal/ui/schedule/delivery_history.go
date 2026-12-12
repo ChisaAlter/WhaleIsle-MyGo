@@ -161,7 +161,9 @@ func (p *Panel) deliveryHistoryView(c *ui.Context, m Model, epoch uint64) {
 				Bool(p.historyRetentionOpen).
 				Uint(measureGen)
 			for _, rec := range h.Page.Records {
-				ver = ver.String(rec.MessageID).String(rec.ScheduledAt).Bool(p.deliveryExpanded[key+"/"+rec.MessageID])
+				ver = ver.String(rec.MessageID).String(rec.ScheduledAt).Bool(p.deliveryExpanded[key+"/"+rec.MessageID]).
+					String(rec.TargetSessionID).String(m.SessionLinks[rec.TargetSessionID]).
+					Bool(m.OnOpenSession != nil && validDeliverySession(m, rec.TargetSessionID))
 			}
 			ui.Column(c.Key("schedule-records-list")).FillWidth().MinWidth(0).
 				Padding(design.Sp(6), design.Sp(6), design.Sp(20), design.Sp(6)).Gap(0).
@@ -198,6 +200,20 @@ func (p *Panel) deliveryHistoryView(c *ui.Context, m Model, epoch uint64) {
 						ui.Icon(c, coss.IconClock.SVG()).Size(design.IconSM, design.IconSM).Margin(design.Sp(1.5), 0, 0, 0).TextColor(t.MutedForeground).Shrink(0)
 						ui.Column(c).Grow(1).MinWidth(0).Padding(design.Sp(0.5), 0).Gap(0).Children(func() {
 							pagekit.Strong(c, deliveryTime(record.ScheduledAt, row.TimeZone)).FillWidth().MinWidth(0)
+							if record.TargetSessionID != "" && m.OnOpenSession != nil {
+								label := m.SessionLinks[record.TargetSessionID]
+								if label == "" {
+									label = scheduleText("打开投递会话", "Open delivery session")
+								}
+								if coss.Button(c, label, coss.ButtonOptions{
+									Key: "delivery-session-" + record.MessageID, Variant: coss.ButtonGhost, Size: coss.ButtonXS,
+									Icon: coss.IconMessage, Disabled: !validDeliverySession(m, record.TargetSessionID),
+								}).AlignSelf(ui.Start).Clicked() {
+									linked := row
+									linked.SessionID = record.TargetSessionID
+									m.OnOpenSession(linked)
+								}
+							}
 							if record.Prompt != nil {
 								expanded := p.deliveryExpanded[key+"/"+record.MessageID]
 								font := theme.RenderPreferences().Interface.Family
