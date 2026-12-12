@@ -41,7 +41,7 @@ type ImportViolation struct {
 }
 
 func (v ImportViolation) Key() string {
-	return v.FromPkg + " -> " + v.ToPkg
+	return v.File + " -> " + v.ToPkg
 }
 
 func (v ImportViolation) String() string {
@@ -52,12 +52,18 @@ func hasPrefixOrExact(imp, prefix string) bool {
 	return imp == prefix || strings.HasPrefix(imp, prefix+"/")
 }
 
-// CheckLayerImports inspects production Go files under internal/{dsh,app,store,ui}
-// in repoRoot and returns hard violations (forbidden unconditionally) plus
-// ratcheted UI-to-platform imports (tracked in testdata/ui_import_baseline.txt)
-// and ratcheted non-i18n app-to-UI imports (tracked in testdata/app_import_baseline.txt).
-func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []ImportViolation, appRatchet []ImportViolation, err error) {
-	const modPrefix = "whaleisle/"
+// CheckLayerImports inspects production Go files under
+// internal/{dsh,app,store,ui,desktop,state,harness} in repoRoot and returns
+// hard violations (forbidden unconditionally) plus ratcheted UI-to-platform
+// imports (tracked in testdata/ui_import_baseline.txt), ratcheted non-i18n
+// app-to-UI imports (tracked in testdata/app_import_baseline.txt), and
+// ratcheted desktop-to-UI imports (tracked in
+// testdata/desktop_ui_import_baseline.txt).
+func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []ImportViolation, appRatchet []ImportViolation, desktopRatchet []ImportViolation, err error) {
+	const (
+		modPrefix = "whaleisle/"
+		mygoUIPkg = "github.com/egoist/mygo/ui"
+	)
 	type layerCheck struct {
 		dir     string
 		layer   string
@@ -107,6 +113,41 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 				modPrefix + "internal/harness",
 				modPrefix + "internal/desktop",
 				modPrefix + "internal/credentials",
+			},
+		},
+		{
+			dir:   filepath.Join(repoRoot, "internal", "desktop"),
+			layer: "desktop",
+			forbid: []string{
+				modPrefix + "internal/app",
+				modPrefix + "cmd",
+			},
+			ratchet: []string{
+				modPrefix + "internal/ui",
+				mygoUIPkg,
+			},
+		},
+		{
+			dir:   filepath.Join(repoRoot, "internal", "state"),
+			layer: "state",
+			forbid: []string{
+				modPrefix + "internal/ui",
+				modPrefix + "internal/app",
+				modPrefix + "internal/store",
+				modPrefix + "internal/harness",
+				modPrefix + "cmd",
+				mygoUIPkg,
+			},
+		},
+		{
+			dir:   filepath.Join(repoRoot, "internal", "harness"),
+			layer: "harness",
+			forbid: []string{
+				modPrefix + "internal/ui",
+				modPrefix + "internal/app",
+				modPrefix + "internal/store",
+				modPrefix + "cmd",
+				mygoUIPkg,
 			},
 		},
 	}
@@ -170,7 +211,7 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 					if !hasPrefixOrExact(imp, rat) {
 						continue
 					}
-					if lc.layer == "app" && imp == modPrefix+"internal/ui/i18n" {
+					if (lc.layer == "app" || lc.layer == "desktop") && imp == modPrefix+"internal/ui/i18n" {
 						continue
 					}
 					switch lc.layer {
@@ -180,6 +221,13 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 							File:    relFile,
 							ToPkg:   imp,
 							Reason:  "app layer must not grow non-i18n UI coupling; keep presentation types in internal/ui",
+						})
+					case "desktop":
+						desktopRatchet = append(desktopRatchet, ImportViolation{
+							FromPkg: fromPkg,
+							File:    relFile,
+							ToPkg:   imp,
+							Reason:  "desktop layer must not grow UI or mygo/ui reverse coupling; keep views in internal/ui",
 						})
 					default:
 						uiRatchet = append(uiRatchet, ImportViolation{
@@ -194,10 +242,10 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 			return nil
 		})
 		if walkErr != nil {
-			return nil, nil, nil, walkErr
+			return nil, nil, nil, nil, walkErr
 		}
 	}
-	return hard, uiRatchet, appRatchet, nil
+	return hard, uiRatchet, appRatchet, desktopRatchet, nil
 }
 
 // CheckRetiredImports scans production Go files under repoRoot for imports of

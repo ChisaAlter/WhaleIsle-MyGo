@@ -94,7 +94,7 @@ import _ "whaleisle/internal/desktop/pet"
 	}
 	writeTestFiles(t, root, files)
 
-	hard, ratchet, _, err := CheckLayerImports(root)
+	hard, ratchet, _, _, err := CheckLayerImports(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,8 +106,8 @@ import _ "whaleisle/internal/desktop/pet"
 		got[v.Key()] = true
 	}
 	for _, want := range []string{
-		"whaleisle/internal/ui/sample -> whaleisle/internal/desktop/previewprocess",
-		"whaleisle/internal/ui/sample -> whaleisle/internal/desktop/pet",
+		"internal/ui/sample/preview.go -> whaleisle/internal/desktop/previewprocess",
+		"internal/ui/sample/pet.go -> whaleisle/internal/desktop/pet",
 	} {
 		if !got[want] {
 			t.Errorf("missing expected UI ratchet edge %q; got %v", want, got)

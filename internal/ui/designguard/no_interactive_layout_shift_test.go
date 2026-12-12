@@ -115,15 +115,29 @@ type animShiftHelper struct {
 }
 
 func TestNoInteractiveLayoutShift(t *testing.T) {
-	byDir := map[string][]parsedFile{}
-	for _, gf := range collectGuardFiles(t) {
-		if interactiveLayoutShiftWhitelist[gf.rel] {
-			continue
+	violations, stale, err := scanInteractiveLayoutShiftFiles(collectGuardFiles(t), interactiveLayoutShiftWhitelist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) > 0 {
+		lines := make([]string, len(violations))
+		for i, v := range violations {
+			lines[i] = v.String()
 		}
+		t.Fatalf("interactive (hover/focus/pressed) layout shift detected (keep geometry/weight/flow children constant; toggle Opacity/Background/BorderColor/Shadow or use an Absolute overlay instead):\n  %s", strings.Join(lines, "\n  "))
+	}
+	if len(stale) > 0 {
+		t.Fatalf("stale interactiveLayoutShiftWhitelist entries no longer match any violation (remove them):\n  %s", strings.Join(stale, "\n  "))
+	}
+}
+
+func scanInteractiveLayoutShiftFiles(guardFiles []guardFile, whitelist map[string]bool) ([]guardViolation, []string, error) {
+	byDir := map[string][]parsedFile{}
+	for _, gf := range guardFiles {
 		fs := token.NewFileSet()
 		f, err := parser.ParseFile(fs, gf.path, nil, parser.ParseComments)
 		if err != nil {
-			t.Fatal(err)
+			return nil, nil, err
 		}
 		generated := false
 		for _, cg := range f.Comments {
@@ -139,9 +153,16 @@ func TestNoInteractiveLayoutShift(t *testing.T) {
 		byDir[dir] = append(byDir[dir], parsedFile{rel: gf.rel, path: gf.path, fs: fs, file: f})
 	}
 
+	usedWhitelist := map[string]bool{}
 	var violations []guardViolation
 	for _, files := range byDir {
-		violations = append(violations, scanPackageInteractiveLayoutShift(files)...)
+		for _, v := range scanPackageInteractiveLayoutShift(files) {
+			if whitelist[v.File] {
+				usedWhitelist[v.File] = true
+				continue
+			}
+			violations = append(violations, v)
+		}
 	}
 	sort.Slice(violations, func(i, j int) bool {
 		if violations[i].File != violations[j].File {
@@ -149,13 +170,14 @@ func TestNoInteractiveLayoutShift(t *testing.T) {
 		}
 		return violations[i].Line < violations[j].Line
 	})
-	if len(violations) > 0 {
-		lines := make([]string, len(violations))
-		for i, v := range violations {
-			lines[i] = v.String()
+	var stale []string
+	for rel := range whitelist {
+		if !usedWhitelist[rel] {
+			stale = append(stale, rel)
 		}
-		t.Fatalf("interactive (hover/focus/pressed) layout shift detected (keep geometry/weight/flow children constant; toggle Opacity/Background/BorderColor/Shadow or use an Absolute overlay instead):\n  %s", strings.Join(lines, "\n  "))
 	}
+	sort.Strings(stale)
+	return violations, stale, nil
 }
 
 func scanInteractiveLayoutShift(path, rel string) ([]guardViolation, error) {
@@ -897,5 +919,36 @@ func f(c *ui.Context) {
 				t.Fatalf("unexpected violation for %s: %v", tc.name, vs)
 			}
 		})
+	}
+}
+
+func TestInteractiveLayoutShiftWhitelistStaleness(t *testing.T) {
+	dir := t.TempDir()
+	cleanPath := filepath.Join(dir, "clean.go")
+	cleanSrc := `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context) {
+	btn := ui.ButtonBase(c)
+	if btn.Hovered() {
+		btn.Opacity(0.8)
+	}
+}
+`
+	if err := os.WriteFile(cleanPath, []byte(cleanSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wl := map[string]bool{
+		"internal/ui/sample/clean.go":   true,
+		"internal/ui/sample/missing.go": true,
+	}
+	vs, stale, err := scanInteractiveLayoutShiftFiles([]guardFile{{path: cleanPath, rel: "internal/ui/sample/clean.go"}}, wl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 0 {
+		t.Fatalf("expected 0 violations, got %v", vs)
+	}
+	if len(stale) != 2 {
+		t.Fatalf("expected 2 stale whitelist entries, got %v", stale)
 	}
 }

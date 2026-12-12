@@ -21,8 +21,9 @@ import (
 )
 
 var (
-	updateUIImports  = flag.Bool("update-ui-imports", false, "rewrite testdata/ui_import_baseline.txt with current edges")
-	updateAppImports = flag.Bool("update-app-imports", false, "rewrite testdata/app_import_baseline.txt with current edges")
+	updateUIImports        = flag.Bool("update-ui-imports", false, "rewrite testdata/ui_import_baseline.txt with current file-level edges")
+	updateAppImports       = flag.Bool("update-app-imports", false, "rewrite testdata/app_import_baseline.txt with current file-level edges")
+	updateDesktopUIImports = flag.Bool("update-desktop-ui-imports", false, "rewrite testdata/desktop_ui_import_baseline.txt with current file-level edges")
 )
 
 func repoRoot(t *testing.T) string {
@@ -48,7 +49,7 @@ func TestRetiredPackagesNeverReturn(t *testing.T) {
 }
 
 func TestLayerImportBoundaries(t *testing.T) {
-	hard, uiRatchet, appRatchet, err := CheckLayerImports(repoRoot(t))
+	hard, uiRatchet, appRatchet, desktopRatchet, err := CheckLayerImports(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +79,40 @@ func TestLayerImportBoundaries(t *testing.T) {
 		"new non-i18n app-to-UI coupling added (keep presentation types in internal/ui instead)",
 		"app-to-UI coupling shrank",
 	)
+	checkImportBaseline(
+		t,
+		desktopRatchet,
+		filepath.Join("testdata", "desktop_ui_import_baseline.txt"),
+		*updateDesktopUIImports,
+		"-update-desktop-ui-imports",
+		"new desktop-to-UI reverse coupling added (keep views in internal/ui instead)",
+		"desktop-to-UI reverse coupling shrank",
+	)
+}
+
+func diffImportBaseline(violations []ImportViolation, baseSet map[string]bool) (grew, shrank []string) {
+	edgeSet := map[string]bool{}
+	for _, v := range violations {
+		edgeSet[v.Key()] = true
+	}
+	edges := make([]string, 0, len(edgeSet))
+	for k := range edgeSet {
+		edges = append(edges, k)
+	}
+	sort.Strings(edges)
+
+	for _, k := range edges {
+		if !baseSet[k] {
+			grew = append(grew, k)
+		}
+	}
+	for k := range baseSet {
+		if !edgeSet[k] {
+			shrank = append(shrank, k)
+		}
+	}
+	sort.Strings(shrank)
+	return grew, shrank
 }
 
 func checkImportBaseline(t *testing.T, violations []ImportViolation, baselinePath string, update bool, updateFlag, growthLabel, shrinkLabel string) {
@@ -119,23 +154,44 @@ func checkImportBaseline(t *testing.T, violations []ImportViolation, baselinePat
 		}
 	}
 
-	var grew, shrank []string
-	for _, k := range edges {
-		if !baseSet[k] {
-			grew = append(grew, k)
-		}
-	}
-	for k := range baseSet {
-		if !edgeSet[k] {
-			shrank = append(shrank, k)
-		}
-	}
-	sort.Strings(shrank)
+	grew, shrank := diffImportBaseline(violations, baseSet)
 	if len(grew) > 0 {
 		t.Fatalf("%s:\n  %s", growthLabel, strings.Join(grew, "\n  "))
 	}
 	if len(shrank) > 0 {
 		t.Fatalf("%s — lock the improvement with `go test ./internal/archguard -run TestLayerImportBoundaries %s`:\n  %s", shrinkLabel, updateFlag, strings.Join(shrank, "\n  "))
+	}
+}
+
+func TestFileLevelImportRatchetRejectsNewFileInExistingPackage(t *testing.T) {
+	tmp := t.TempDir()
+	mustWrite := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("internal/ui/settings/existing.go", "package settings\nimport _ \"whaleisle/internal/desktop/media\"\n")
+	mustWrite("internal/ui/settings/new_leak.go", "package settings\nimport _ \"whaleisle/internal/desktop/media\"\n")
+
+	_, uiRatchet, _, _, err := CheckLayerImports(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]bool{
+		"internal/ui/settings/existing.go -> whaleisle/internal/desktop/media": true,
+	}
+	grew, shrank := diffImportBaseline(uiRatchet, base)
+	if len(shrank) != 0 {
+		t.Fatalf("unexpected shrank edges: %v", shrank)
+	}
+	want := "internal/ui/settings/new_leak.go -> whaleisle/internal/desktop/media"
+	if len(grew) != 1 || grew[0] != want {
+		t.Fatalf("got grew=%v, want [%q]", grew, want)
 	}
 }
 
@@ -1235,19 +1291,50 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 		}
 		mustWrite("internal/dsh/bad.go", "package dsh\nimport _ \"whaleisle/internal/ui/chat\"\n")
 		mustWrite("internal/ui/sample/bad.go", "package sample\nimport (\n\t_ \"whaleisle/internal/harness\"\n\t_ \"whaleisle/internal/desktop/update\"\n\t_ \"whaleisle/internal/desktop/pluginslots\"\n)\n")
+		mustWrite("internal/ui/sample/second.go", "package sample\nimport _ \"whaleisle/internal/desktop/update\"\n")
 		mustWrite("internal/app/sample/bad.go", "package sample\nimport (\n\t_ \"whaleisle/internal/ui/theme\"\n\t_ \"whaleisle/internal/ui/i18n\"\n)\n")
-		hard, uiRatchet, appRatchet, err := CheckLayerImports(tmp)
+		mustWrite("internal/desktop/sample/view.go", "package sample\nimport (\n\t_ \"github.com/egoist/mygo/ui\"\n\t_ \"whaleisle/internal/ui/theme\"\n\t_ \"whaleisle/internal/ui/i18n\"\n\t_ \"whaleisle/internal/app/project\"\n)\n")
+		mustWrite("internal/state/bad.go", "package state\nimport _ \"github.com/egoist/mygo/ui\"\n")
+		mustWrite("internal/harness/bad.go", "package harness\nimport _ \"whaleisle/internal/ui/chat\"\n")
+		hard, uiRatchet, appRatchet, desktopRatchet, err := CheckLayerImports(tmp)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hard) != 2 {
-			t.Fatalf("got hard=%v, want 2 (dsh->ui and ui->pluginslots)", hard)
+		if len(hard) != 5 {
+			t.Fatalf("got hard=%v, want 5 (dsh->ui, ui->pluginslots, desktop->app, state->mygo/ui, harness->ui)", hard)
 		}
-		if len(uiRatchet) != 2 {
-			t.Fatalf("got uiRatchet=%v, want 2 (ui->harness and ui->desktop/update)", uiRatchet)
+		if len(uiRatchet) != 3 {
+			t.Fatalf("got uiRatchet=%v, want 3 (bad.go->harness, bad.go->desktop/update, second.go->desktop/update)", uiRatchet)
 		}
-		if len(appRatchet) != 1 || appRatchet[0].ToPkg != "whaleisle/internal/ui/theme" {
-			t.Fatalf("got appRatchet=%v, want 1 (app->ui/theme, with i18n exempt)", appRatchet)
+		uiKeys := map[string]bool{}
+		for _, v := range uiRatchet {
+			uiKeys[v.Key()] = true
+		}
+		for _, wantKey := range []string{
+			"internal/ui/sample/bad.go -> whaleisle/internal/desktop/update",
+			"internal/ui/sample/second.go -> whaleisle/internal/desktop/update",
+		} {
+			if !uiKeys[wantKey] {
+				t.Fatalf("expected file-level key %q in uiRatchet keys %v", wantKey, uiKeys)
+			}
+		}
+		if len(appRatchet) != 1 || appRatchet[0].Key() != "internal/app/sample/bad.go -> whaleisle/internal/ui/theme" {
+			t.Fatalf("got appRatchet=%v, want 1 file-level edge (app->ui/theme, with i18n exempt)", appRatchet)
+		}
+		if len(desktopRatchet) != 2 {
+			t.Fatalf("got desktopRatchet=%v, want 2 (desktop->mygo/ui and desktop->ui/theme, with i18n exempt)", desktopRatchet)
+		}
+		desktopKeys := map[string]bool{}
+		for _, v := range desktopRatchet {
+			desktopKeys[v.Key()] = true
+		}
+		for _, wantKey := range []string{
+			"internal/desktop/sample/view.go -> github.com/egoist/mygo/ui",
+			"internal/desktop/sample/view.go -> whaleisle/internal/ui/theme",
+		} {
+			if !desktopKeys[wantKey] {
+				t.Fatalf("expected desktop file-level key %q in %v", wantKey, desktopKeys)
+			}
 		}
 	})
 
