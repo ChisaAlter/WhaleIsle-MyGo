@@ -75,7 +75,7 @@ func SourceSpans(path, code string, st Style) []ui.Span {
 	case "csv", "tsv":
 		return []ui.Span{{Text: code, Size: st.FontSize, Color: st.FG, Font: theme.RenderPreferences().Code.Family}}
 	}
-	return highlightedCodeSpans(lang, code, st)
+	return codeSpansWithSize(lang, strings.TrimRight(code, "\n"), st, st.FontSize, nil, nil)
 }
 
 // SourceView paints highlighted source in RichText.

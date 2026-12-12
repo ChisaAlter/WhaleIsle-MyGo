@@ -314,7 +314,7 @@ func proactiveBlock(c *ui.Context, p ProactiveModel, fg, muted, border, accent u
 						})
 					}
 				}
-				ui.Box(c).FillWidth().Height(.5).Background(border)
+				design.Hairline(c, false, border)
 			})
 		}
 	})

@@ -100,7 +100,7 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).Padding(design.Sp(3.5), 0).Children(build)
 		}
 		if !o.Last {
-			ui.Box(c).FillWidth().Height(0.5).Background(t.Border)
+			design.Hairline(c, false, t.Border)
 		}
 	})
 	return root

@@ -95,7 +95,7 @@ func View(c *ui.Context, m Model) {
 				m.OnClose()
 			}
 		})
-		ui.Box(c).Fill().Height(.5).Background(border)
+		design.Hairline(c, false, border)
 
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Padding(design.Sp(3), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(3)).Children(func() {

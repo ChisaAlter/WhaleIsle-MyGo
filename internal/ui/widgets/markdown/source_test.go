@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"testing"
+	"whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -62,5 +63,29 @@ func TestSourceSpansUsesLanguageFromPath(t *testing.T) {
 	md := SourceSpans("README.md", "# Title\n", st)
 	if len(md) == 0 {
 		t.Fatal("expected markdown spans")
+	}
+}
+
+func TestSourceSpansUsesCodeSizeDirectlyWithoutBlockDelta(t *testing.T) {
+	old := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(old) })
+
+	for _, wantSize := range []float32{13, 18, 24} {
+		p := theme.Defaults()
+		p.Code.Size = wantSize
+		theme.SetPreferences(p)
+
+		for _, lineNumbers := range []bool{false, true} {
+			st := Style{FG: ui.RGB(0, 0, 0), Muted: ui.RGB(90, 90, 90), CodeBG: ui.RGB(240, 240, 240), LineNumbers: lineNumbers}
+			spans := SourceSpans("main.go", "package main\nfunc main() {}\n", st)
+			if len(spans) == 0 {
+				t.Fatalf("size=%g lineNumbers=%v: expected spans", wantSize, lineNumbers)
+			}
+			for _, sp := range spans {
+				if sp.Size != wantSize {
+					t.Fatalf("size=%g lineNumbers=%v span=%q: got Size=%g want %g", wantSize, lineNumbers, sp.Text, sp.Size, wantSize)
+				}
+			}
+		}
 	}
 }

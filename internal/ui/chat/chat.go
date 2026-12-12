@@ -494,13 +494,12 @@ func conversationView(c *ui.Context, m Model) {
 							patch := rowMeta.patch
 							if patch != "" {
 								diff.View(row.Context, patch, diff.Style{
-									FontSize: 12,
-									FG:       fg,
-									Add:      tokens.SuccessForeground,
-									Del:      tokens.DestructiveForeground,
-									Hunk:     accent,
-									File:     muted,
-									Muted:    muted,
+									FG:    fg,
+									Add:   tokens.SuccessForeground,
+									Del:   tokens.DestructiveForeground,
+									Hunk:  accent,
+									File:  muted,
+									Muted: muted,
 								})
 							} else if body != "" {
 								paintMarkdown := func(ctx *ui.Context) {

@@ -48,7 +48,12 @@ func TestSkinSidebarMetricsKeepDefaultPreferenceScale(t *testing.T) {
 	}
 	p.Light = "codex"
 	theme.SetPreferences(p)
-	if l := theme.ResolvedSkinLayout(theme.IDSystem, false); l.SidebarFont != 13 || l.NewHeight != 32 || l.BrandHeight != 44 {
-		t.Fatalf("skin absolute source values%+v", l)
+	if l := theme.ResolvedSkinLayout(theme.IDSystem, false); l.SidebarFont != 16.25 || l.NewHeight != 32 || l.BrandHeight != 44 {
+		t.Fatalf("codex skin sidebar font user scale lost%+v", l)
+	}
+	p.Light = "claude"
+	theme.SetPreferences(p)
+	if l := theme.ResolvedSkinLayout(theme.IDSystem, false); l.SidebarFont != 16.25 {
+		t.Fatalf("claude skin sidebar font user scale lost%+v", l)
 	}
 }

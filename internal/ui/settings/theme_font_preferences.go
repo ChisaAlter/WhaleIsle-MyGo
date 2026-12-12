@@ -490,7 +490,7 @@ func generalFontRow(c *ui.Context, key, title, hint string, fg, muted ui.Color, 
 			})
 			control()
 		})
-		ui.Box(c).FillWidth().Height(.5).Background(tk(c).Border)
+		design.Hairline(c, false, tk(c).Border)
 	})
 }
 

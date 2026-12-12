@@ -19,22 +19,28 @@ func highlightedCodeSpans(lang, code string, st Style) []ui.Span {
 // codeSpans shares tokenization while the owner chooses source normalization
 // and token colors. A nil option/color pair retains the shiki-sheet preset.
 func codeSpans(lang, code string, st Style, options *chroma.TokeniseOptions, color func(toks []chroma.Token, i int) ui.Color) []ui.Span {
+	return codeSpansWithSize(lang, code, st, CodeSize(st), options, color)
+}
+
+func codeSpansWithSize(lang, code string, st Style, size float32, options *chroma.TokeniseOptions, color func(toks []chroma.Token, i int) ui.Color) []ui.Span {
 	if code == "" {
 		return nil
 	}
-	size := CodeSize(st)
+	if size <= 0 {
+		size = CodeSize(st)
+	}
 	font := theme.RenderPreferences().Code.Family
 	lexer := lexers.Get(lang)
 	if lexer == nil {
 		lexer = lexers.Analyse(code)
 	}
 	if lexer == nil {
-		return withLineNumbers([]ui.Span{{Text: code, Size: size, Background: codeBodyFill(st), Font: font}}, st)
+		return withLineNumbers([]ui.Span{{Text: code, Size: size, Background: codeBodyFill(st), Font: font}}, st, size)
 	}
 	lexer = chroma.Coalesce(lexer)
 	it, err := lexer.Tokenise(options, code)
 	if err != nil {
-		return withLineNumbers([]ui.Span{{Text: code, Size: size, Background: codeBodyFill(st), Font: font}}, st)
+		return withLineNumbers([]ui.Span{{Text: code, Size: size, Background: codeBodyFill(st), Font: font}}, st, size)
 	}
 	toks := it.Tokens()
 	ctx := shikiCtx{p: newShikiPalette(st.Dark, st.FG), lang: shikiLang(lang), toks: toks}
@@ -56,19 +62,21 @@ func codeSpans(lang, code string, st Style, options *chroma.TokeniseOptions, col
 		})
 	}
 	if len(out) == 0 {
-		return withLineNumbers([]ui.Span{{Text: code, Size: size, Background: codeBodyFill(st), Font: font}}, st)
+		return withLineNumbers([]ui.Span{{Text: code, Size: size, Background: codeBodyFill(st), Font: font}}, st, size)
 	}
-	return withLineNumbers(out, st)
+	return withLineNumbers(out, st, size)
 }
 
 // withLineNumbers prefixes each source line with a right-aligned counter in the
 // code gutter. Numbers are their own muted spans, so the block still renders as
 // one wrapped RichText and stays selectable/copyable as one source.
-func withLineNumbers(spans []ui.Span, st Style) []ui.Span {
+func withLineNumbers(spans []ui.Span, st Style, size float32) []ui.Span {
 	if !st.LineNumbers {
 		return spans
 	}
-	size := CodeSize(st)
+	if size <= 0 {
+		size = CodeSize(st)
+	}
 	font := theme.RenderPreferences().Code.Family
 	width := 2
 	lines := 1

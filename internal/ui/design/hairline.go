@@ -56,3 +56,18 @@ func DrawHairline(p *ui.Painter, r ui.Rect, vertical bool, col ui.Color) {
 	y1 := (y0Px + thickPx) / scale
 	p.Fill(ui.Rect{X: r.X, Y: y0, W: r.W, H: y1 - y0}, col, 0)
 }
+
+// Hairline returns a 1 DIP layout slot that paints a pixel-aligned hairline
+// via DrawHairline, ensuring at least 1 physical pixel at 1.0x DPI and
+// consistent thickness across fractional DPI scales.
+func Hairline(c *ui.Context, vertical bool, col ui.Color) ui.Element {
+	box := ui.Box(c).Shrink(0)
+	if vertical {
+		box.Width(1)
+	} else {
+		box.FillWidth().Height(1)
+	}
+	return box.Draw(func(p *ui.Painter, r ui.Rect) {
+		DrawHairline(p, r, vertical, col)
+	})
+}

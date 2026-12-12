@@ -115,7 +115,7 @@ func View(c *ui.Context, m Model) {
 				}
 			}
 		})
-		ui.Box(c).FillWidth().Height(0.5).Background(border)
+		design.Hairline(c, false, border)
 		if m.Manager != nil && m.PresetManagerOpen != nil && *m.PresetManagerOpen {
 			presetManagerView(c, m.Manager, fg, muted)
 		}

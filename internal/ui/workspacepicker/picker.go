@@ -265,7 +265,7 @@ func pickMenu(c *ui.Context, m Model, snap session.ViewState, request *session.W
 						})
 					}
 				})
-				ui.Box(c).FillWidth().Height(.5).Margin(design.Sp(0.75), design.Sp(0.5)).Background(chrome.Color(colors.Border))
+				design.Hairline(c, false, chrome.Color(colors.Border)).Margin(design.Sp(0.75), design.Sp(0.5))
 			}
 			if !snap.WorkspaceReady {
 				ui.Text(c, i18n.T(i18n.KeyWSPickerLoading)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(1.5), design.Sp(2))

@@ -332,11 +332,11 @@ func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold 
 		// ReviewDiff.module.css `.hunkHeader`: plain tertiary code text with
 		// 4px/16px padding — no band, no radius.
 		ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(1), design.Sp(4)).Children(func() {
-			ui.Text(c, text).Font("monospace").FontSize(st.FontSize).FixedLineHeight(19).TextColor(st.Hunk).NoWrap()
+			ui.Text(c, text).Font("monospace").FontSize(st.FontSize).FixedLineHeight(max(float32(19), st.FontSize+8)).TextColor(st.Hunk).NoWrap()
 		})
 		return
 	}
-	row := ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Height(diffHunkHeaderHeight).Padding(0, design.Sp(4)).AlignItems(ui.Center)
+	row := ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).MinHeight(diffHunkHeaderHeight).Padding(0, design.Sp(4)).AlignItems(ui.Center)
 	row.Children(func() {
 		caption := text
 		if folded {
@@ -353,7 +353,7 @@ func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold 
 				}
 				ui.Text(c, " "+caption).Font("monospace").FontSize(st.FontSize).TextColor(st.Hunk).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			},
-		}).FillWidth().Height(22).Padding(0).AlignItems(ui.Start).Tooltip(text)
+		}).FillWidth().MinHeight(22).Padding(0).AlignItems(ui.Start).Tooltip(text)
 		if toggle.Clicked() {
 			fold.onToggle(index)
 		}

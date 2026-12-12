@@ -314,6 +314,8 @@ func CurrentPreferences() Preferences {
 	return preferenceState.value.Clone()
 }
 func InterfaceSize(base float32) float32 { return base * CurrentPreferences().Interface.Size / 16 }
+func ChatSize(base float32) float32      { return base * CurrentPreferences().Chat.Size / 14 }
+func CodeSize(base float32) float32      { return base * CurrentPreferences().Code.Size / 13 }
 func mix(a, b string, t float64) string {
 	x, _ := strconv.ParseUint(strings.TrimPrefix(a, "#"), 16, 24)
 	y, _ := strconv.ParseUint(strings.TrimPrefix(b, "#"), 16, 24)
