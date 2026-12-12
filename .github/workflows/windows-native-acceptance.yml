@@ -55,9 +55,6 @@ jobs:
     timeout-minutes: 35
     env:
       GOTOOLCHAIN: local
-      ACCEPT_WORK: ${{ runner.temp }}\wi-win-native-accept
-      ACCEPT_BIN: ${{ runner.temp }}\wi-win-native-accept\bin
-      ACCEPT_ARTIFACTS: ${{ runner.temp }}\wi-win-native-accept\artifacts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -72,16 +69,22 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path $env:ACCEPT_WORK, $env:ACCEPT_BIN, $env:ACCEPT_ARTIFACTS | Out-Null
+          $acceptWork = Join-Path $env:RUNNER_TEMP 'wi-win-native-accept'
+          $acceptBin = Join-Path $acceptWork 'bin'
+          $acceptArtifacts = Join-Path $acceptWork 'artifacts'
+          New-Item -ItemType Directory -Force -Path $acceptWork, $acceptBin, $acceptArtifacts | Out-Null
+          "ACCEPT_WORK=$acceptWork" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ACCEPT_BIN=$acceptBin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ACCEPT_ARTIFACTS=$acceptArtifacts" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-          $helper = Join-Path $env:ACCEPT_BIN 'whaleisle-preview.exe'
+          $helper = Join-Path $acceptBin 'whaleisle-preview.exe'
           go build -mod=readonly -trimpath -o $helper ./cmd/whaleisle-preview
           if ($LASTEXITCODE -ne 0) { throw "Failed to build whaleisle-preview.exe (exit $LASTEXITCODE)" }
 
           # TestProjectVisualNativeLifecycle resolves whaleisle-preview.exe via
           # previewprocess.HelperPath(os.Executable()), so compile the test binary
           # right beside whaleisle-preview.exe in ACCEPT_BIN.
-          $pvTest = Join-Path $env:ACCEPT_BIN 'projectvisual.test.exe'
+          $pvTest = Join-Path $acceptBin 'projectvisual.test.exe'
           go test -c -mod=readonly -tags projectvisualacceptance -o $pvTest ./cmd/whaleisle
           if ($LASTEXITCODE -ne 0) { throw "Failed to compile projectvisualacceptance test binary (exit $LASTEXITCODE)" }
 
@@ -235,7 +238,8 @@ jobs:
           OUTCOME_TEXT: ${{ steps.native_text.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path $env:ACCEPT_ARTIFACTS | Out-Null
+          $artDir = if ($env:ACCEPT_ARTIFACTS) { $env:ACCEPT_ARTIFACTS } else { Join-Path (Join-Path $env:RUNNER_TEMP 'wi-win-native-accept') 'artifacts' }
+          New-Item -ItemType Directory -Force -Path $artDir | Out-Null
           $summary = [ordered]@{
             schemaVersion = 1
             commit        = $env:GITHUB_SHA
@@ -249,7 +253,7 @@ jobs:
               TestNativeTextSelectionAcceptance    = $env:OUTCOME_TEXT
             }
           }
-          $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:ACCEPT_ARTIFACTS 'summary.json') -Encoding utf8
+          $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $artDir 'summary.json') -Encoding utf8
           @"
           ## Windows Native Acceptance Summary
           | Check | Outcome |
