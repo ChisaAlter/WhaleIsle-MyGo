@@ -35,30 +35,10 @@ jobs:
           cache: true
       - name: Check formatting
         shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
-            base="$PR_BASE_SHA"
-          elif [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            base="$BEFORE_SHA"
-          elif git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
-            base="HEAD^1"
-          else
-            base=""
-          fi
-          if [[ -n "$base" ]]; then
-            mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "$base" HEAD -- '*.go')
-          else
-            mapfile -t changed < <(git ls-files '*.go')
-          fi
-          if (( ${#changed[@]} > 0 )); then
-            files="$(gofmt -l "${changed[@]}")"
-            test -z "$files" || { printf 'Unformatted changed Go files:\n%s\n' "$files"; exit 1; }
-          fi
+          files="$(gofmt -l cmd internal tools scripts)"
+          test -z "$files" || { printf 'Unformatted Go files:\n%s\n' "$files"; exit 1; }
       - name: Vet
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         run: go vet ./...
@@ -137,6 +117,7 @@ jobs:
             ./internal/archguard \
             ./internal/cicoverage \
             ./internal/desktop/beamraster \
+            ./internal/desktop/clipboardimage \
             ./internal/desktop/htmldocument \
             ./internal/desktop/networkstatus \
             ./internal/desktop/terminalruntime \
@@ -144,9 +125,12 @@ jobs:
             ./internal/openui/card \
             ./internal/openui/lang \
             ./internal/openui/lang/whaleui \
+            ./internal/petcare \
             ./internal/petdirect \
             ./internal/petgrowth \
+            ./internal/petlook \
             ./internal/petwatch \
+            ./internal/product \
             ./internal/projectflow \
             ./internal/renderpolicy \
             ./internal/startupsuggest \
@@ -155,6 +139,7 @@ jobs:
             ./internal/store/internal/storefs \
             ./internal/testwait \
             ./internal/ui/design \
+            ./internal/ui/design/gen \
             ./internal/ui/designguard \
             ./internal/uipurity \
             ./tools/gen-api \
@@ -324,6 +309,7 @@ jobs:
             ./internal/desktop/mcpconfig \
             ./internal/desktop/media \
             ./internal/desktop/mediapreview \
+            ./internal/desktop/networkstatus \
             ./internal/desktop/notifications \
             ./internal/desktop/openui \
             ./internal/desktop/pdfpreview \
