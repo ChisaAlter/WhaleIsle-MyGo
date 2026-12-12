@@ -46,7 +46,15 @@ func (m *Manager) LaunchAccess(initial config.Config) (func(context.Context, map
 		if !MountEnabled(cfg, DevelopmentOverride()) {
 			return nil, nil
 		}
-		if !harness.ReadCurrentHostCapabilities(paths.VendorDir(), harness.CurrentHostBridges{}).ArtifactsReady {
+		caps := harness.ReadCurrentHostCapabilities(paths.VendorDir(), harness.CurrentHostBridges{})
+		if !caps.ArtifactsReady || !caps.ProjectArtifactsReady {
+			if caps.ArtifactsReady && !caps.ProjectArtifactsReady {
+				reason := caps.ProjectReason
+				if reason == "" {
+					reason = caps.Reason
+				}
+				log.Printf("Project unavailable: dsh-project provenance verification failed (%s)", reason)
+			}
 			return nil, nil
 		}
 		bridgeMu.Lock()
