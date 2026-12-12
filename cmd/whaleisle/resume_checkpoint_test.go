@@ -625,17 +625,7 @@ func TestResumeCheckpointBusyRetriesWithBackoffAndPersistsLatest(t *testing.T) {
 	q.now, q.after = clock.now, clock.after
 
 	lockPath := filepath.Join(dir, recovery.FileName+".lock")
-	lockBody, err := json.Marshal(struct {
-		PID       int    `json:"pid"`
-		CreatedAt string `json:"createdAt"`
-	}{PID: os.Getpid(), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lockPath, append(lockBody, '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Remove(lockPath) })
+	releaseLock := holdResumeLockForTest(t, lockPath)
 
 	q.stage(captureCheckpoint(t, s), nil, clock.now())
 	clock.advance(resumeCheckpointDelay)
@@ -669,9 +659,7 @@ func TestResumeCheckpointBusyRetriesWithBackoffAndPersistsLatest(t *testing.T) {
 	// A newer edit during the 2s backoff must be retained and written once lock clears.
 	s.composerDrafts["owned-session"].Text, tab.Draft = "latest during busy", "latest editor during busy"
 	q.stage(captureCheckpoint(t, s), nil, clock.now())
-	if err := os.Remove(lockPath); err != nil {
-		t.Fatal(err)
-	}
+	releaseLock()
 
 	// Second backoff is 2s: advancing 1999ms must not fire yet; +1ms persists latest.
 	clock.advance(2*resumeCheckpointRetryBase - time.Millisecond)
