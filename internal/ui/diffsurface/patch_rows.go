@@ -153,7 +153,7 @@ func paintUnifiedRows(c *ui.Context, rows []patchRow, st diff.Style, wrap bool, 
 					paintHunkHeader(c, line.Text, line.Hunk, st, fold)
 					continue
 				}
-				paintDiffLine(c, line, st, 0, true)
+				paintDiffLine(c, line, st, 0, true, nil)
 			}
 		})
 		return
@@ -324,7 +324,7 @@ func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold 
 }
 
 // paintDiffLine paints one line band: number gutter, +/- marker, then the text.
-func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32, wrap bool) {
+func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32, wrap bool, reference func()) {
 	if line.Kind == diffLineHunk {
 		paintHunkHeader(c, line.Text, line.Hunk, st, hunkFold{})
 		return
@@ -347,6 +347,9 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 		row.Background(tint)
 	}
 	row.Children(func() {
+		if reference != nil {
+			reference()
+		}
 		paintDiffNumberCell(c, line.OldNumber, st, tint, true)
 		paintDiffNumberCell(c, line.NewNumber, st, tint, false)
 		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
@@ -359,7 +362,7 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 
 // paintSplitCell paints one side of the split view with the same band height and
 // change tint as the unified view.
-func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth float32, st diff.Style) {
+func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth float32, st diff.Style, reference func()) {
 	color := st.FG
 	sign := " "
 	var tint ui.Color
@@ -375,6 +378,9 @@ func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth 
 		row.Background(tint)
 	}
 	row.Children(func() {
+		if reference != nil {
+			reference()
+		}
 		label := ""
 		if number > 0 {
 			label = strconv.Itoa(number)
