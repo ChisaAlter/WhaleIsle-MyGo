@@ -250,7 +250,7 @@ func formSpecMode(form FormDraft, editingID string, rows []api.McpServerSnapshot
 		if editingID == "" {
 			issues["id"] = "This ID already exists; use its Edit action"
 		}
-		if !row.Writable {
+		if !rowWritable(row) {
 			issues["id"] = "Server is read-only"
 		}
 		if row.Id == editingID {

@@ -32,19 +32,21 @@ type window struct {
 	// The WebView2 controller is created asynchronously; calls that need
 	// it wait in pending until it exists, or fail with webViewErr, why it
 	// could not be created.
-	beforeInput  func(platform.KeyInput) bool
-	devToolsGate *bool
-	browser      *browserEnvironment
-	isolated     *previewEnvironment
-	controller   uintptr // ICoreWebView2Controller
-	webview      uintptr // ICoreWebView2
-	settings     uintptr // ICoreWebView2Settings
-	ready        bool
-	pending      []pendingCall
-	webViewErr   error
-	webViewFails int // creations that failed
-	closed       bool
-	destroying   bool
+	beforeInput       func(platform.KeyInput) bool
+	focusExit         func(platform.FocusExitReason)
+	browserSeatParent *window
+	devToolsGate      *bool
+	browser           *browserEnvironment
+	isolated          *previewEnvironment
+	controller        uintptr // ICoreWebView2Controller
+	webview           uintptr // ICoreWebView2
+	settings          uintptr // ICoreWebView2Settings
+	ready             bool
+	pending           []pendingCall
+	webViewErr        error
+	webViewFails      int // creations that failed
+	closed            bool
+	destroying        bool
 
 	minW, minH, maxW, maxH int // DIPs
 	movable, closable      bool
