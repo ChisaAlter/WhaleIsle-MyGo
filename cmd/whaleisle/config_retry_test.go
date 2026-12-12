@@ -76,4 +76,9 @@ func TestAsyncPreferencesRetainedOnFailedSaveAndPersistedOnRetry(t *testing.T) {
 	if err != nil || reopened.Get().Locale != "en" {
 		t.Fatalf("retry not durable: %v", err)
 	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+	// Triggering an async retry after Close must be a safe no-op.
+	writer.FlushAsync()
 }

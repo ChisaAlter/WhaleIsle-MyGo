@@ -29,7 +29,6 @@ cmd/whaleisle/remote_view.go	snapshot	1
 cmd/whaleisle/resume_checkpoint.go	timer	1
 cmd/whaleisle/session_log_export.go	go	1
 cmd/whaleisle/session_log_export.go	import	1
-cmd/whaleisle/settings_body_wiring.go	snapshot	1
 cmd/whaleisle/settings_deepseek_apis.go	go	1
 cmd/whaleisle/settings_deepseek_apis.go	snapshot	1
 cmd/whaleisle/settings_sections.go	snapshot	1

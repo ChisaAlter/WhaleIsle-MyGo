@@ -36,7 +36,7 @@ func (s *mainState) wirePreferencePersistence(d *settings.DesktopAccess) {
 	d.PreferenceSaveErr, d.OnRetryPreferences = "", nil
 	if saveErr != nil {
 		d.PreferenceSaveErr = errcopy.Sentence(saveErr)
-		d.OnRetryPreferences = func() { go writer.Flush() }
+		d.OnRetryPreferences = writer.FlushAsync
 	}
 }
 
