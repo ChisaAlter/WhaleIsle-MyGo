@@ -116,6 +116,7 @@ jobs:
             ./internal/store/session \
             ./internal/store/sessioncost \
             ./internal/store/settings \
+            ./internal/store/storelocale \
             ./internal/store/usage \
             ./internal/errcopy \
             ./internal/hoststate \

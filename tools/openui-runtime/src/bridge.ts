@@ -13,6 +13,7 @@ export interface RenderMessage {
   program: string;
   streaming: boolean;
   state: Record<string, unknown>;
+  locale?: "zh" | "en";
   htmlView: boolean;
   hostActions: boolean;
   media: boolean;
@@ -50,6 +51,7 @@ export function connect(receive: (value: RenderMessage) => void, fail: (message:
     if (data.type !== "render") return;
     if (typeof data.program !== "string" || !data.program.trim() || byteLength(data.program) > LIMITS.program ||
         typeof data.streaming !== "boolean" || !isObject(data.state) || !isObject(data.theme) ||
+        (data.locale !== undefined && data.locale !== "zh" && data.locale !== "en") ||
         (data.htmlView !== undefined && typeof data.htmlView !== "boolean") ||
         (data.hostActions !== undefined && typeof data.hostActions !== "boolean") ||
         (data.media !== undefined && typeof data.media !== "boolean") ||
@@ -68,7 +70,9 @@ export function connect(receive: (value: RenderMessage) => void, fail: (message:
       fail("Invalid OpenUI saved state.");
       return;
     }
-    receive({ program: data.program, streaming: data.streaming, state: data.state, htmlView: data.htmlView === true, hostActions: data.hostActions === true,
+    receive({ program: data.program, streaming: data.streaming, state: data.state,
+      ...(data.locale === "zh" || data.locale === "en" ? { locale: data.locale } : {}),
+      htmlView: data.htmlView === true, hostActions: data.hostActions === true,
       media: data.media === true, revision: typeof data.revision === "number" ? data.revision : 0,
       theme: { appearance: data.theme.appearance as "light" | "dark" } });
   };

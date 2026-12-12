@@ -31,6 +31,7 @@
   });
   function update(task){
     zh=!task.Presentation?.Locale||task.Presentation.Locale.startsWith('zh');
+    document.documentElement.lang=zh?'zh-CN':'en';
     set('pet-status-toggle',copy('状态','Status'));card.setAttribute('aria-label',copy('宠物状态','Pet status'));close.setAttribute('aria-label',copy('关闭','Close'));
     for(const node of card.querySelectorAll('[data-label]')){const label=labels[node.dataset.label];node.textContent=copy(...label);}
     const g=task.Growth||{},care=task.Care||{},levels=g.Levels||[],level=Math.max(1,g.Level||1),tier=levels[level-1],base=tier?.At||0;

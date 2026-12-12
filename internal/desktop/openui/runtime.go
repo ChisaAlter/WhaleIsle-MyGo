@@ -12,7 +12,7 @@ import (
 	"strconv"
 )
 
-const ViewerSHA256 = "ee5470ac1f67c50e69e554f6be5d7202625eef572b1f272f2276a1e250876961"
+const ViewerSHA256 = "096b4f674d639c497ae78a12c062e8c16e8199e66655c4d354b0b252d692144e"
 
 // LoadViewer defaults to the owned embedded Whale UI v2 viewer. An explicit
 // path retains the hash-pinned legacy import path; normal startup never probes

@@ -189,6 +189,7 @@ transport = connect(data => {
   }
   document.documentElement.style.colorScheme = data.theme.appearance;
   document.documentElement.dataset.appearance = data.theme.appearance;
+  if (data.locale) document.documentElement.lang = data.locale === "zh" ? "zh-CN" : "en";
   root.render(<Viewer data={data} version={generation} />);
 }, message => report(message, "bridge-error"));
 configureResourceTransport(transport.post);
