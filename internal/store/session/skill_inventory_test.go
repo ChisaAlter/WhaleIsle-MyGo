@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,13 +63,10 @@ func TestSearchAndInstallSkillHub(t *testing.T) {
 	st := New()
 	st.SetWorkspaceCwd("/authorized/project")
 	done := make(chan struct{})
+	var doneOnce sync.Once
 	st.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, func() {
 		if len(st.Snapshot().SkillHubHits) > 0 {
-			select {
-			case <-done:
-			default:
-				close(done)
-			}
+			doneOnce.Do(func() { close(done) })
 		}
 	})
 	st.Select("s1")
@@ -82,13 +80,10 @@ func TestSearchAndInstallSkillHub(t *testing.T) {
 		t.Fatalf("%#v", hits)
 	}
 	instDone := make(chan struct{})
+	var instDoneOnce sync.Once
 	st.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, func() {
 		if strings.Contains(st.Snapshot().LastAction, "skill installed") {
-			select {
-			case <-instDone:
-			default:
-				close(instDone)
-			}
+			instDoneOnce.Do(func() { close(instDone) })
 		}
 	})
 	st.Select("s1")
