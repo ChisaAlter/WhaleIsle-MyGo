@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+
+	"whaleisle/internal/shortcutprefs"
 )
 
 func TestDSK10RegistryValidationAndSearch(t *testing.T) {
@@ -171,6 +173,62 @@ func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
 	}
 	if _, err := parseForPlatform("Mod+Shift+F", "windows"); err != nil {
 		t.Fatalf("windows rejected Mod+Shift+F: %v", err)
+	}
+}
+
+func TestLinuxModWAndPlatformSharedDefaults(t *testing.T) {
+	chord, err := parseForPlatform("Mod+W", "linux")
+	if err != nil {
+		t.Fatalf("parseForPlatform(Mod+W, linux) failed: %v", err)
+	}
+	if chord.String() != "Mod+W" {
+		t.Fatalf("parseForPlatform(Mod+W, linux) = %q, want Mod+W", chord.String())
+	}
+	resolved := Resolve(nil)
+	if got, ok := resolved["page.close"]; !ok || got.String() != "Mod+W" {
+		t.Fatalf("Resolve(nil)[page.close] = (%q, %v), want (Mod+W, true)", got.String(), ok)
+	}
+
+	if got := sharedDefaultsForPlatform("darwin")["terminal.toggle"]; got != "" {
+		t.Fatalf("darwin shared default for terminal.toggle = %q, want empty", got)
+	}
+	for _, platform := range []string{"windows", "linux"} {
+		if got := sharedDefaultsForPlatform(platform)["terminal.toggle"]; got != "Mod+`" {
+			t.Fatalf("%s shared default for terminal.toggle = %q, want Mod+`", platform, got)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if got := SharedDefaults()["terminal.toggle"]; got != "" {
+			t.Fatalf("SharedDefaults()[terminal.toggle] on darwin = %q, want empty", got)
+		}
+	} else {
+		if got := SharedDefaults()["terminal.toggle"]; got != "Mod+`" {
+			t.Fatalf("SharedDefaults()[terminal.toggle] on %s = %q, want Mod+`", runtime.GOOS, got)
+		}
+	}
+}
+
+func TestSharedDisplayTitleCasesSecondaryModifiersAndFormatDisplay(t *testing.T) {
+	// Secondary modifier on macOS is Control; primary (meta) becomes Mod.
+	macBinding := &shortcutprefs.Binding{Code: "KeyK", Modifiers: []string{"control", "shift", "alt"}}
+	if got := SharedDisplay(macBinding, "macos"); got != "Control+Shift+Alt+K" {
+		t.Fatalf("SharedDisplay macOS secondary control = %q, want Control+Shift+Alt+K", got)
+	}
+	// Secondary modifier on Windows/Linux is Meta; primary (control) becomes Mod.
+	for _, platform := range []string{"windows", "linux"} {
+		winBinding := &shortcutprefs.Binding{Code: "KeyK", Modifiers: []string{"meta", "shift", "alt"}}
+		if got := SharedDisplay(winBinding, platform); got != "Meta+Shift+Alt+K" {
+			t.Fatalf("SharedDisplay %s secondary meta = %q, want Meta+Shift+Alt+K", platform, got)
+		}
+	}
+
+	if got := formatDisplayForPlatform("Mod+Shift+K", "darwin"); got != "Cmd+Shift+K" {
+		t.Fatalf("formatDisplayForPlatform darwin = %q, want Cmd+Shift+K", got)
+	}
+	for _, platform := range []string{"windows", "linux"} {
+		if got := formatDisplayForPlatform("Mod+Shift+K", platform); got != "Ctrl+Shift+K" {
+			t.Fatalf("formatDisplayForPlatform %s = %q, want Ctrl+Shift+K", platform, got)
+		}
 	}
 }
 

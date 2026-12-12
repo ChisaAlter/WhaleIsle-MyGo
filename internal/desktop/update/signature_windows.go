@@ -13,9 +13,23 @@ import (
 	"whaleisle/internal/processutil"
 )
 
-func isolatedPowerShellEnv(base []string, tempDir string) []string {
+const authenticodeProbeEnvVar = "WHALEISLE_SIG_TARGET"
+
+const authenticodeProbeScript = `
+$ErrorActionPreference = 'Stop'
+# Go-launched Windows PowerShell can inherit PowerShell 7 module search paths.
+# Load its own built-in module, not an incompatible module found earlier there.
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+$s = Get-AuthenticodeSignature -LiteralPath $env:WHALEISLE_SIG_TARGET
+$pub = ''
+if ($null -ne $s.SignerCertificate) { $pub = [string]$s.SignerCertificate.Subject }
+Write-Output ('STATUS=' + $s.Status.ToString())
+Write-Output ('PUBLISHER=' + $pub)
+`
+
+func isolatedPowerShellEnv(base []string, tempDir, targetPath string) []string {
 	cacheFile := filepath.Join(tempDir, "ModuleAnalysisCache")
-	env := make([]string, 0, len(base)+4)
+	env := make([]string, 0, len(base)+5)
 	hasTemp, hasTmp, hasLocalAppData := false, false, false
 	for _, entry := range base {
 		k, _, ok := strings.Cut(entry, "=")
@@ -23,7 +37,7 @@ func isolatedPowerShellEnv(base []string, tempDir string) []string {
 			continue
 		}
 		switch {
-		case strings.EqualFold(k, "PSModuleAnalysisCachePath"):
+		case strings.EqualFold(k, "PSModuleAnalysisCachePath"), strings.EqualFold(k, authenticodeProbeEnvVar):
 			continue
 		case strings.EqualFold(k, "TEMP"):
 			hasTemp = true
@@ -35,6 +49,9 @@ func isolatedPowerShellEnv(base []string, tempDir string) []string {
 		env = append(env, entry)
 	}
 	env = append(env, "PSModuleAnalysisCachePath="+cacheFile)
+	if targetPath != "" {
+		env = append(env, authenticodeProbeEnvVar+"="+targetPath)
+	}
 	if !hasTemp {
 		env = append(env, "TEMP="+tempDir)
 	}
@@ -49,19 +66,6 @@ func isolatedPowerShellEnv(base []string, tempDir string) []string {
 
 // probeAuthenticode uses PowerShell Get-AuthenticodeSignature (no extra deps).
 func probeAuthenticode(ctx context.Context, path string) (SignatureInfo, error) {
-	psPath := strings.ReplaceAll(path, "'", "''")
-	script := fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-# Go-launched Windows PowerShell can inherit PowerShell 7 module search paths.
-# Load its own built-in module, not an incompatible module found earlier there.
-Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
-$s = Get-AuthenticodeSignature -LiteralPath '%s'
-$pub = ''
-if ($null -ne $s.SignerCertificate) { $pub = [string]$s.SignerCertificate.Subject }
-Write-Output ('STATUS=' + $s.Status.ToString())
-Write-Output ('PUBLISHER=' + $pub)
-`, psPath)
-
 	psTempDir, tmpErr := os.MkdirTemp("", "whaleisle-ps-")
 	if tmpErr == nil {
 		defer os.RemoveAll(psTempDir)
@@ -70,8 +74,8 @@ Write-Output ('PUBLISHER=' + $pub)
 	}
 	cmd := processutil.CommandContext(ctx, "powershell.exe",
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-Command", script)
-	cmd.Env = isolatedPowerShellEnv(os.Environ(), psTempDir)
+		"-Command", authenticodeProbeScript)
+	cmd.Env = isolatedPowerShellEnv(os.Environ(), psTempDir, path)
 	processutil.Background(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
