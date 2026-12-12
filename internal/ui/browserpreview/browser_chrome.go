@@ -128,7 +128,6 @@ func (b *Controller) view(c *ui.Context, themeID string, dark bool, layout brows
 		b.NewTab("")
 	}
 	t := b.current()
-	b.cancelTabReclaim(t)
 	b.resumeReclaimedTab(t)
 	if browserWebTab(t) && t.toolsExpanded {
 		b.resumeLocalDiscovery(t)
@@ -256,7 +255,7 @@ func (b *Controller) browserNavigation(c *ui.Context, t *Tab, state desktop.Stat
 		}).MinWidth(0).FillWidth()
 	})
 	goButton := browserChromeTool(c, "browser-go", browserChromeLabel("前往", "Go"), browserGoIcon)
-	if !t.handleAddressInput(address, goButton) && (address.Submitted() && !address.Composing() || goButton.Clicked()) {
+	if !t.handleAddressInput(c, address, goButton) && (address.Submitted() && !address.Composing() || goButton.Clicked()) {
 		b.Navigate(t.Draft)
 	}
 	currentURL := state.URL

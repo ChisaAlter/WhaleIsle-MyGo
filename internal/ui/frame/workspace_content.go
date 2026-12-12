@@ -980,7 +980,7 @@ func (w *WorkspacePanes) pauseContent(retainReads bool) {
 			n.Files.Tabs.Pause()
 		}
 		if n.browser != nil {
-			n.browser.Hide()
+			n.browser.Suspend()
 		}
 	})
 }

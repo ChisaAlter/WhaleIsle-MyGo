@@ -29,6 +29,7 @@ var RetiredPaths = []string{
 	"internal/pad",
 	"internal/ui/pad",
 	"internal/harness/warmup.go",
+	"cmd/whaleisle/visual_reply_inline.go",
 }
 
 // ImportViolation records one disallowed cross-layer package import.
@@ -101,6 +102,8 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 			ratchet: []string{
 				modPrefix + "internal/harness",
 				modPrefix + "internal/desktop/webview",
+				modPrefix + "internal/desktop/previewprocess",
+				modPrefix + "internal/desktop/pet",
 				modPrefix + "internal/desktop/git",
 				modPrefix + "internal/desktop/importer",
 				modPrefix + "internal/credentials",
@@ -6988,6 +6991,176 @@ func analyzePkgStringBindings(files []*upstreamFileInput) (map[*ast.Ident]*varOb
 		}
 	}
 	return identObj, state
+}
+
+// CheckChatVisualReplyNoAutoSpawn enforces AGENTS.md rule 3 on daily chat and
+// main conversation wiring: published HTML must never auto-spawn WebView2
+// preview helpers during render without an explicit click callback.
+func CheckChatVisualReplyNoAutoSpawn(repoRoot string) ([]string, error) {
+	retiredIdents := map[string]bool{
+		"OnInlineVisualReply":          true,
+		"inlineVisualReplyView":        true,
+		"inlinePublishedHTMLHandler":   true,
+		"loadInlinePublishedHTML":      true,
+		"retireStaleInlineVisualPages": true,
+	}
+	targetDirs := []string{
+		"internal/ui/chat",
+		"internal/ui/frame",
+		"cmd/whaleisle",
+	}
+
+	var hits []string
+	fset := token.NewFileSet()
+	for _, relDir := range targetDirs {
+		absDir := filepath.Join(repoRoot, filepath.FromSlash(relDir))
+		if _, err := os.Stat(absDir); os.IsNotExist(err) {
+			continue
+		}
+		walkErr := filepath.WalkDir(absDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if d.Name() == "testdata" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			f, parseErr := parser.ParseFile(fset, p, nil, 0)
+			if parseErr != nil {
+				return parseErr
+			}
+			relFile, _ := filepath.Rel(repoRoot, p)
+			relFile = filepath.ToSlash(relFile)
+
+			previewAliases := map[string]bool{}
+			for _, spec := range f.Imports {
+				imp, unqErr := strconv.Unquote(spec.Path.Value)
+				if unqErr != nil || imp != "whaleisle/internal/desktop/previewprocess" {
+					continue
+				}
+				alias := "previewprocess"
+				if spec.Name != nil {
+					alias = spec.Name.Name
+				}
+				previewAliases[alias] = true
+			}
+
+			var stack []ast.Node
+			ast.Inspect(f, func(n ast.Node) bool {
+				if n == nil {
+					if len(stack) > 0 {
+						stack = stack[:len(stack)-1]
+					}
+					return false
+				}
+				stack = append(stack, n)
+
+				switch node := n.(type) {
+				case *ast.Ident:
+					if retiredIdents[node.Name] {
+						pos := fset.Position(node.Pos())
+						hits = append(hits, fmt.Sprintf("%s:%d: retired auto-inline visual reply symbol %q must not return", relFile, pos.Line, node.Name))
+					}
+				case *ast.CallExpr:
+					sel, ok := node.Fun.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					// Check 1: previewprocess.OpenExperimental calls.
+					if pkg, ok := sel.X.(*ast.Ident); ok && previewAliases[pkg.Name] && sel.Sel.Name == "OpenExperimental" {
+						pos := fset.Position(node.Pos())
+						if relDir == "internal/ui/chat" || relDir == "internal/ui/frame" {
+							hits = append(hits, fmt.Sprintf("%s:%d: daily chat/frame UI must not call previewprocess.OpenExperimental directly", relFile, pos.Line))
+						} else if !insideExplicitPreviewOpener(stack) {
+							hits = append(hits, fmt.Sprintf("%s:%d: previewprocess.OpenExperimental must only run inside an explicit click-triggered single-session opener", relFile, pos.Line))
+						}
+					}
+					// Check 2: OnInteractVisualReply invocations in chat UI must be guarded by .Clicked().
+					if relDir == "internal/ui/chat" && sel.Sel.Name == "OnInteractVisualReply" {
+						if !insideClickedIfBranch(stack) {
+							pos := fset.Position(node.Pos())
+							hits = append(hits, fmt.Sprintf("%s:%d: OnInteractVisualReply must only be invoked inside an explicit .Clicked() guard", relFile, pos.Line))
+						}
+					}
+				}
+				return true
+			})
+			return nil
+		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
+	}
+	sort.Strings(hits)
+	return hits, nil
+}
+
+func insideClickedIfBranch(stack []ast.Node) bool {
+	for i := len(stack) - 2; i >= 0; i-- {
+		ifStmt, ok := stack[i].(*ast.IfStmt)
+		if !ok {
+			continue
+		}
+		// Ensure the call is in the IfStmt body (not Else or Cond).
+		inBody := false
+		for j := i + 1; j < len(stack); j++ {
+			if stack[j] == ifStmt.Body {
+				inBody = true
+				break
+			}
+		}
+		if !inBody {
+			continue
+		}
+		if exprContainsClickedCall(ifStmt.Cond) {
+			return true
+		}
+	}
+	return false
+}
+
+func exprContainsClickedCall(expr ast.Expr) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found || n == nil {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Clicked" {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func insideExplicitPreviewOpener(stack []ast.Node) bool {
+	// Accept previewprocess.OpenExperimental inside a FuncLit passed to
+	// OpenInteractiveVisualReply (daily chat explicit click handler) or assigned
+	// to NewVisualSurface (explicit project visual surface factory).
+	for i := len(stack) - 2; i >= 0; i-- {
+		switch parent := stack[i].(type) {
+		case *ast.CallExpr:
+			if sel, ok := parent.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "OpenInteractiveVisualReply" {
+				return true
+			}
+		case *ast.KeyValueExpr:
+			if key, ok := parent.Key.(*ast.Ident); ok && key.Name == "NewVisualSurface" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CheckStrayRootScripts returns script filenames placed directly in repoRoot.

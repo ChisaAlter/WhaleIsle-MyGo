@@ -151,7 +151,7 @@ func chevron(c *ui.Context, open bool) ui.Element {
 func chip(c *ui.Context, open bool, textColor ui.Color) ui.Element {
 	t := design.For(c)
 	trigger := ui.ButtonBase(c).Height(chipHeight).Radius(design.RadiusMD).Padding(0, design.Sp(1), 0, design.Sp(2)).
-		Gap(design.Sp(1)).AlignItems(ui.Center).MinWidth(0).MaxWidth(220).
+		Gap(design.Sp(1)).AlignItems(ui.Center).MinWidth(0).Shrink(1).MaxWidth(220).
 		TextColor(textColor).FocusRing(false).Cursor(ui.CursorPointer)
 	if trigger.Hovered() || trigger.Pressed() {
 		trigger.Background(t.Accent).TextColor(t.AccentForeground)

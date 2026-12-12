@@ -3,6 +3,7 @@ package settings
 import (
 	"errors"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func TestShortcutDialogUsesReferenceStructure(t *testing.T) {
 		"切换左侧栏",
 		"恢复全部默认",
 		"1 项已自定义",
-		shortcutDisplay("Mod+Alt+F12"),
+		shortcuts.FormatDisplay("Mod+Alt+F12"),
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("shortcut dialog is missing reference copy %q\n%v", want, tt.Texts())
@@ -125,7 +126,7 @@ func TestShortcutDialogRowRecordsAndPersistsOneRow(t *testing.T) {
 	if *e.Draft("session.search") != "Mod+Alt+F11" || e.Active()["session.search"] == "Mod+Alt+F11" {
 		t.Fatal("recording committed or discarded an unrelated draft")
 	}
-	if !tt.HasText(shortcutDisplay(writes[0]["settings.open"])) {
+	if !tt.HasText(shortcuts.FormatDisplay(writes[0]["settings.open"])) {
 		t.Fatalf("row badge did not show the new binding: %v", tt.Texts())
 	}
 }
@@ -278,6 +279,32 @@ func TestShortcutDialogSearchAndEmptyState(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("没有匹配的快捷键") {
 		t.Fatalf("search empty state missing: %v", tt.Texts())
+	}
+}
+
+func TestShortcutDialogSearchMatchesDisplayedPlatformLabelsAndCustomDrafts(t *testing.T) {
+	e := shortcuts.NewEditor(shortcuts.SharedDefaults(), nil, func(map[string]string) error { return nil })
+	e.UseShared(nil)
+	*e.Draft("settings.open") = "Mod+Alt+F12"
+
+	prefix := "ctrl+"
+	if runtime.GOOS == "darwin" {
+		prefix = "cmd+"
+	}
+
+	e.Query = prefix + "k"
+	tt := shortcutDialogFixture(t, e, 900, 800)
+	if _, ok := tt.Find("shortcut-session.search"); !ok {
+		t.Fatalf("search for %q did not return session.search: %v", e.Query, tt.Texts())
+	}
+
+	e.Query = prefix + "alt+f12"
+	tt.Frame()
+	if _, ok := tt.Find("shortcut-settings.open"); !ok {
+		t.Fatalf("search for customized draft %q did not return settings.open: %v", e.Query, tt.Texts())
+	}
+	if _, ok := tt.Find("shortcut-session.search"); ok {
+		t.Fatalf("search for %q should have filtered out session.search", e.Query)
 	}
 }
 
