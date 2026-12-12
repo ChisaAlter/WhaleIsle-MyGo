@@ -101,6 +101,14 @@ func openBytes(path string, data []byte, valid func() bool, g *resourceGraph) (*
 	return d, nil
 }
 
+func hasWindowsDrivePrefix(path string) bool {
+	if len(path) < 2 || path[1] != ':' {
+		return false
+	}
+	c := path[0]
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
 // Remote dependency names use Host-neutral slash paths. The existing
 // workspaceFileScopeId reader resolves them inside the initiating session;
 // no local cwd or selectedID participates in nested CSS resolution.
@@ -111,11 +119,11 @@ func (g *resourceGraph) readRemote(base, reference, kind string) (resourceFile, 
 	}
 	normalizedBase := strings.ReplaceAll(strings.TrimSpace(base), `\`, "/")
 	cleanBase := pathpkg.Clean(normalizedBase)
-	if strings.HasPrefix(normalizedBase, "/") || strings.HasPrefix(cleanBase, "/") || filepath.VolumeName(base) != "" || cleanBase == ".." || strings.HasPrefix(cleanBase, "../") {
+	if strings.HasPrefix(normalizedBase, "/") || strings.HasPrefix(cleanBase, "/") || hasWindowsDrivePrefix(normalizedBase) || hasWindowsDrivePrefix(cleanBase) || cleanBase == ".." || strings.HasPrefix(cleanBase, "../") {
 		return resourceFile{}, "", "", errors.New(storelocale.T(storelocale.KeyStoreHtmldocumentTheResourceIsOutsideTheAuthorizedWorks))
 	}
 	rel := pathpkg.Join(pathpkg.Dir(cleanBase), ref)
-	if strings.HasPrefix(rel, "/") || filepath.VolumeName(rel) != "" || rel == ".." || strings.HasPrefix(rel, "../") || gitPath(rel) {
+	if strings.HasPrefix(rel, "/") || hasWindowsDrivePrefix(rel) || rel == ".." || strings.HasPrefix(rel, "../") || gitPath(rel) {
 		return resourceFile{}, "", "", errors.New(storelocale.T(storelocale.KeyStoreHtmldocumentTheResourceIsOutsideTheAuthorizedWorks))
 	}
 	ext := strings.ToLower(pathpkg.Ext(rel))

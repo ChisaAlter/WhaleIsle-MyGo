@@ -5255,7 +5255,8 @@ func mainView(c *ui.Context) {
 				if sessions != nil {
 					sessSnap := sessions.Published().Value
 					sessionLastAction = sessSnap.LastAction
-					for _, m := range sessSnap.Messages {
+					for i := 0; i < sessSnap.MessageCount(); i++ {
+						m := sessSnap.MessageAt(i)
 						sessionMsgs = append(sessionMsgs, struct{ Role, Body string }{m.Role, m.Body})
 					}
 				}
@@ -5740,7 +5741,9 @@ func mainView(c *ui.Context) {
 								c.AutoAllowTools = on
 							})
 						},
-						ConnectionBanner: connBanner,
+						ConnectionBanner:  connBanner,
+						CheckpointBanner:  state.resumeCheckpointBanner(),
+						OnRetryCheckpoint: state.retryResumeCheckpoint,
 						HostStatus: func(c *ui.Context) {
 							if mainDestination == routeConversation {
 								state.workbenchHostStatus(c, win, st, sup, logs)

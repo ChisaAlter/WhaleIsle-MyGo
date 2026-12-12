@@ -22,13 +22,7 @@ func trajectoryHistoryMessages(snapshot session.ViewState) []session.Message {
 	if snapshot.TrajectoryMessages != nil {
 		return snapshot.TrajectoryMessages
 	}
-	if len(snapshot.DurableMessages) > 0 || len(snapshot.StreamingTail) > 0 {
-		out := make([]session.Message, 0, len(snapshot.DurableMessages)+len(snapshot.StreamingTail))
-		out = append(out, snapshot.DurableMessages...)
-		out = append(out, snapshot.StreamingTail...)
-		return out
-	}
-	return snapshot.Messages
+	return snapshot.FlatMessages()
 }
 
 func trajectoryMessages(snapshot session.ViewState) []session.Message {
