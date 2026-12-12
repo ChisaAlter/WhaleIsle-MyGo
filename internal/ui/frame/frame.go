@@ -487,6 +487,24 @@ type Model struct {
 
 // View paints the main dialogue shell below the title bar.
 func View(c *ui.Context, m Model) {
+	ViewPtr(c, &m)
+}
+
+// ViewPtr paints the main dialogue shell below the title bar using a caller-owned
+// Model pointer without mutating caller callback fields across reused frames.
+func ViewPtr(c *ui.Context, m *Model) {
+	if m == nil {
+		return
+	}
+	origWorkspaceTrailing := m.WorkspaceTrailing
+	origPreviewDeliverable := m.OnPreviewDeliverable
+	origPreviewPresentation := m.OnPreviewDeliverablePresentation
+	defer func() {
+		m.WorkspaceTrailing = origWorkspaceTrailing
+		m.OnPreviewDeliverable = origPreviewDeliverable
+		m.OnPreviewDeliverablePresentation = origPreviewPresentation
+	}()
+
 	jobsMounted := false
 	m.jobsHeaderMounted = &jobsMounted
 	if m.Interactions != nil {
@@ -503,29 +521,29 @@ func View(c *ui.Context, m Model) {
 	if c != nil {
 		m.invalidate = c.Services().Invalidate
 	}
-	prepareWorkspace(m)
-	m.Sizes.Workspace.beginFileProjectionPtr(&m)
-	defer m.Sizes.Workspace.finishFileProjection(m)
-	if !workspaceVisible(m, "browser") && m.OnHideBrowser != nil {
+	prepareWorkspace(*m)
+	m.Sizes.Workspace.beginFileProjectionPtr(m)
+	defer m.Sizes.Workspace.finishFileProjectionPtr(m)
+	if !workspaceVisible(*m, "browser") && m.OnHideBrowser != nil {
 		m.OnHideBrowser()
 	}
 
-	if m.FileTabs != nil && !workspaceVisible(m, "files") {
+	if m.FileTabs != nil && !workspaceVisible(*m, "files") {
 		m.FileTabs.CancelPlanRead()
 		m.FileTabs.Pause()
 	}
 	if m.Store == nil {
 		return
 	}
-	syncExternalAccount(c, m)
-	if !workspaceVisible(m, "agents") {
+	syncExternalAccount(c, *m)
+	if !workspaceVisible(*m, "agents") {
 		m.Store.CloseAgentNavigation()
 	}
 	viewport, viewportHeight := viewportDIP(c)
 	m.ViewportW, m.ViewportH = viewport, viewportHeight
 	m.Sizes.observeSidebarGeometry(c, viewport, viewportHeight)
 	m.Sizes.ObserveSidebarSessionSelection(m.Store.Published().Value)
-	mp := &m
+	mp := m
 	registerPageCommandsPtr(c, mp)
 	th := theme.Resolve(m.ThemeID)
 	colors := th.Active(m.SystemDark)
@@ -533,13 +551,13 @@ func View(c *ui.Context, m Model) {
 	border := t.Border
 	muted := t.MutedForeground
 	if m.DisableDeveloperTools && !m.DeveloperToolsPending && m.ChatPaneTab != nil && *m.ChatPaneTab == "trajectory" {
-		selectConversationView(m, "chat")
+		selectConversationView(*m, "chat")
 	}
 	m.Store.LoadStopSequenceConfig()
-	snap := renderSnapshot(m)
+	snap := renderSnapshot(*m)
 	snap.AgentPresetLabels = m.Store.AgentPresetLabelsForDeveloperTools(!m.DisableDeveloperTools)
 	if m.HostTerminalUI != nil {
-		observeHostTerminalPanes(m)
+		observeHostTerminalPanes(*m)
 	}
 	if m.FileTabs != nil {
 		m.FileTabs.SyncPlanSession(snap.SelectedID)
@@ -589,7 +607,7 @@ func View(c *ui.Context, m Model) {
 	shell := ui.Column(c).Grow(1).MinHeight(0)
 	// ExternalNavigation's outer NavigationShell already owns the common canvas
 	// when flat; under a live backdrop each column owns its own single layer.
-	if !m.ExternalNavigation && !frameSplitBackdropColumns(m) {
+	if !m.ExternalNavigation && !frameSplitBackdropColumns(*m) {
 		shell.Background(frameCanvasFill(t))
 	}
 	workspaceFloatDropSurfacePtr(c, mp, shell)
@@ -688,18 +706,74 @@ func navigationView(c *ui.Context, m Model, snap session.ViewState) {
 	navigationViewPtr(c, &m, snap)
 }
 
-func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
-	store := m.Store
-	sizes := m.Sizes
-	projectsCopy := m.Projects
-	selectSession := m.OnSelectSession
-	if selectSession == nil {
-		selectSession = store.Select
+type navigationAdapter struct {
+	store *session.Store
+	sizes *LayoutSizes
+
+	projects            projects.Model
+	selectedID          string
+	hostGen             uint64
+	onSelectSession     func(string)
+	onToggleTools       func()
+	rightPaneOpen       bool
+	rightPaneTab        *string
+	onCreatePluginDraft func(string)
+	renameDraft         string
+
+	defaultCreateSession func()
+	onObserver           func(string)
+	onCreatePlugin       func()
+	openInSessionTab     func(string) func()
+
+	sidebar sidebar.Model
+}
+
+func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
+	a.store = store
+	a.sizes = sizes
+	a.sidebar = sidebar.Model{}
+	if sizes != nil {
+		a.sidebar.OnToggle = sizes.ToggleSidebar
 	}
-	selectRoot := selectSession
-	selectSession = func(id string) {
+	if store == nil {
+		a.defaultCreateSession = nil
+		a.onObserver = nil
+		a.onCreatePlugin = nil
+		a.openInSessionTab = nil
+		return
+	}
+	a.defaultCreateSession = func() { store.CreateWorkspaceOrScratchSession(context.Background(), a.hostGen) }
+	a.onObserver = func(id string) {
+		openProjectObserver(Model{
+			Store:         store,
+			Sizes:         sizes,
+			Projects:      a.projects,
+			RightPaneOpen: a.rightPaneOpen,
+			RightPaneTab:  a.rightPaneTab,
+			OnToggleTools: a.onToggleTools,
+		}, id)
+	}
+	a.onCreatePlugin = func() {
+		if a.onCreatePluginDraft != nil {
+			a.onCreatePluginDraft("leftbar")
+		}
+	}
+	a.openInSessionTab = func(id string) func() {
+		tabs := store.CaptureWorkspaceSessionTabs(a.selectedID, a.hostGen)
+		if !tabs.CanOpenInTab(id) {
+			return nil
+		}
+		return func() { tabs.OpenInTab(id) }
+	}
+	a.sidebar.OnBatchEdit = store.EditSessionBatch
+	a.sidebar.OnBatchRequest = store.RequestSessionBatch
+	a.sidebar.OnBatchConfirm = func(token uint64) { store.ConfirmSessionBatch(context.Background(), token) }
+	a.sidebar.OnBatchCancel = store.CancelSessionBatch
+	a.sidebar.OnUndoArchive = store.UndoArchive
+	a.sidebar.OnRenameDraftChanged = store.EditSessionRename
+	a.sidebar.OnSelect = func(id string) {
 		for _, item := range store.Published().Value.Items {
-			if item.SessionID == id && routeRegisteredSessionOpenPtr(&Model{Store: store, Projects: projectsCopy}, item) {
+			if item.SessionID == id && routeRegisteredSessionOpenPtr(&Model{Store: store, Projects: a.projects}, item) {
 				return
 			}
 		}
@@ -707,35 +781,112 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 			sizes.Workspace.closeMainChild()
 		}
 		store.MarkMainConversationViewed(id)
-		selectRoot(id)
-	}
-	var openInSessionTab func(string) func()
-	if workspaceConversationTabsAllowed(m) && snap.WorkspaceReady && snap.SelectedID != "" {
-		openInSessionTab = func(id string) func() {
-			tabs := store.CaptureWorkspaceSessionTabs(snap.SelectedID, snap.WorkspaceLayout.HostGeneration)
-			if !tabs.CanOpenInTab(id) {
-				return nil
-			}
-			return func() { tabs.OpenInTab(id) }
+		if a.onSelectSession != nil {
+			a.onSelectSession(id)
+		} else {
+			store.Select(id)
 		}
 	}
-	createSession := m.OnCreateSession
-	if createSession == nil {
-		createHostGen := snap.WorkspaceLayout.HostGeneration
-		createSession = func() { store.CreateWorkspaceOrScratchSession(context.Background(), createHostGen) }
+	a.sidebar.OnRefresh = func() {
+		store.RefreshList(context.Background())
 	}
+	a.sidebar.OnRetryWorkspacePreferences = store.RetryWorkspacePreferences
+	a.sidebar.OnDropWorkspaceBefore = func(generation uint64, id, before string) {
+		store.InsertWorkspaceBeforeForHost(context.Background(), generation, id, before)
+	}
+	a.sidebar.OnManageWorkspace = store.BeginWorkspaceManagement
+	a.sidebar.OnBeginWorkspaceRename = store.BeginWorkspaceRename
+	a.sidebar.OnBeginWorkspaceRemoval = store.BeginWorkspaceRemoval
+	a.sidebar.OnWorkspaceGrouping = store.SetWorkspaceGrouping
+	a.sidebar.OnWorkspaceOrdering = store.SetWorkspaceOrdering
+	a.sidebar.OnArchivedFilter = store.SetWorkspaceArchivedFilter
+	a.sidebar.OnToggleWorkspaceGroup = store.ToggleWorkspaceGroup
+	a.sidebar.OnMoveWorkspaceBefore = func(id, before string) {
+		store.InsertWorkspaceBefore(context.Background(), id, before)
+	}
+	a.sidebar.OnMoveLocalSessionBefore = store.InsertLocalSessionBefore
+	a.sidebar.OnMoveWorkspaceSessionBefore = func(workspaceID, id, before string) {
+		store.InsertSessionBeforeForHost(a.hostGen, workspaceID, id, before)
+	}
+	a.sidebar.OnBeginRename = func(id, title string) {
+		beginConversationRenamePtr(&Model{Store: store, Projects: a.projects}, id, title)
+	}
+	a.sidebar.OnCommitRename = store.SubmitSessionRename
+	a.sidebar.OnCancelRename = store.CancelSessionRename
+	a.sidebar.OnArchive = func(sessionID string) {
+		archiveConversationPtr(&Model{Store: store, Projects: a.projects}, sessionID, false)
+	}
+	a.sidebar.OnUnarchive = func(sessionID string) {
+		archiveConversationPtr(&Model{Store: store, Projects: a.projects}, sessionID, true)
+	}
+	a.sidebar.OnDelete = func(sessionID string) {
+		// Electron session delete: confirm before session/delete.
+		title := sessionID
+		for _, item := range store.Published().Value.Items {
+			if item.SessionID == sessionID && item.Title != "" {
+				title = item.Title
+				break
+			}
+		}
+		choice, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type:          mygo.MessageWarning,
+			Title:         i18n.T(i18n.KeySidebarDelete),
+			Message:       fmt.Sprintf(i18n.T(i18n.KeySidebarDeleteConfirm), title),
+			Buttons:       []string{i18n.T(i18n.KeySidebarDelete), i18n.T(i18n.KeySidebarRenameCancel)},
+			DefaultButton: 1,
+			CancelButton:  1,
+		})
+		if err != nil || choice.Button != 0 {
+			return
+		}
+		store.DeleteSession(context.Background(), sessionID)
+	}
+	a.sidebar.OnPin = func(sessionID string) {
+		store.PinSession(context.Background(), sessionID)
+	}
+	a.sidebar.OnUnpin = func(sessionID string) {
+		store.UnpinSession(context.Background(), sessionID)
+	}
+	a.sidebar.OnCopySessionID = func(sessionID string) {
+		if strings.TrimSpace(sessionID) != "" {
+			mygo.Clipboard.WriteText(sessionID)
+			store.SetLastAction(i18n.T(i18n.KeySidebarCopyID) + ": " + sessionID)
+		}
+	}
+	a.sidebar.OnFork = func(sessionID string) {
+		if item, ok := conversationActionItemPtr(&Model{Store: store}, sessionID); ok && !routeProjectConversationActionPtr(&Model{Store: store, Projects: a.projects}, item, "fork") {
+			store.ForkSession(context.Background(), sessionID)
+		}
+	}
+}
+
+func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
+	store := m.Store
+	sizes := m.Sizes
+	a := ui.Local(c.Root(), "frame-navigation-adapter", func() navigationAdapter { return navigationAdapter{} })
+	if a.store != store || a.sizes != sizes {
+		a.bind(store, sizes)
+	}
+
+	a.projects = m.Projects
+	a.selectedID = snap.SelectedID
+	a.hostGen = snap.WorkspaceLayout.HostGeneration
+	a.onSelectSession = m.OnSelectSession
+	a.onToggleTools = m.OnToggleTools
+	a.rightPaneOpen = m.RightPaneOpen
+	a.rightPaneTab = m.RightPaneTab
+	a.onCreatePluginDraft = m.OnCreatePluginDraft
+
 	rename := store.SessionRename()
-	projectModel := projectsCopy
+	a.renameDraft = rename.Draft
+
+	projectModel := m.Projects
 	projectModel.SearchQuery = derefString(m.SessionSearch)
 	projectModel.OnResolvedFile = m.OnOpenDeliverable
 	if sizes != nil || m.OnToggleTools != nil {
-		onToggleTools := m.OnToggleTools
-		rightPaneOpen := m.RightPaneOpen
-		rightPaneTab := m.RightPaneTab
-		projectModel.OnObserver = func(id string) {
-			openProjectObserver(Model{Store: store, Sizes: sizes, Projects: projectsCopy, RightPaneOpen: rightPaneOpen, RightPaneTab: rightPaneTab, OnToggleTools: onToggleTools}, id)
-		}
+		projectModel.OnObserver = a.onObserver
 	}
+
 	schedules := schedstore.ViewState{}
 	if m.ScheduleStore != nil {
 		m.ScheduleStore.EnsureContext(context.Background(), snap.SelectedID, nil)
@@ -748,142 +899,78 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	if activePanel == "" && isWhaleAssistantSession(snap) {
 		activePanel = "assistant"
 	}
-	var onCreatePlugin func()
-	if fn := m.OnCreatePluginDraft; fn != nil {
-		onCreatePlugin = func() { fn("leftbar") }
+
+	sb := &a.sidebar
+	sb.ActivePanel = activePanel
+	sb.NewSessionShortcut = newSessionShortcut
+	sb.MenuShortcutLabels = menuShortcutLabels
+	sb.PendingStatuses = sidebarPendingStatuses(*m)
+	sb.Batch = store.SessionBatch()
+	sb.ArchiveUndo = store.ArchiveUndoNotice()
+	sb.HideArchivedList = m.HideArchivedList
+	sb.Account = resolveNavigationAccount(*m)
+	sb.Schedules = schedules
+	sb.Projects = projectModel
+	sb.Collapsed = sizes.sidebarCollapsed()
+	sb.ViewportW = m.ViewportW
+	sb.ViewportH = m.ViewportH
+	sb.Snapshot = snap
+	sb.ThemeID = m.ThemeID
+	sb.SystemDark = m.SystemDark
+	sb.SearchQuery = m.SessionSearch
+	sb.SearchFocus = m.SessionSearchFocus
+	sb.WorkspaceLabel = store.WorkspaceCwd()
+	sb.RenameSessionID = rename.SessionID
+	sb.RenameDraft = &a.renameDraft
+	sb.RenameBusy = rename.Busy
+	sb.RenameError = rename.Error
+	if m.OnCreateSession != nil {
+		sb.OnCreate = m.OnCreateSession
+	} else {
+		sb.OnCreate = a.defaultCreateSession
 	}
-	hostGen := snap.WorkspaceLayout.HostGeneration
-	sidebar.View(c, sidebar.Model{
-		ActivePanel:          activePanel,
-		NewSessionShortcut:   newSessionShortcut,
-		MenuShortcutLabels:   menuShortcutLabels,
-		PendingStatuses:      sidebarPendingStatuses(*m),
-		Batch:                store.SessionBatch(),
-		OnBatchEdit:          store.EditSessionBatch,
-		OnBatchRequest:       store.RequestSessionBatch,
-		OnBatchConfirm:       func(token uint64) { store.ConfirmSessionBatch(context.Background(), token) },
-		OnBatchCancel:        store.CancelSessionBatch,
-		ArchiveUndo:          store.ArchiveUndoNotice(),
-		OnUndoArchive:        store.UndoArchive,
-		HideArchivedList:     m.HideArchivedList,
-		Account:              resolveNavigationAccount(*m),
-		Schedules:            schedules,
-		Projects:             projectModel,
-		Collapsed:            sizes.sidebarCollapsed(),
-		ViewportW:            m.ViewportW,
-		ViewportH:            m.ViewportH,
-		OnToggle:             sizes.ToggleSidebar,
-		Snapshot:             snap,
-		ThemeID:              m.ThemeID,
-		SystemDark:           m.SystemDark,
-		SearchQuery:          m.SessionSearch,
-		SearchFocus:          m.SessionSearchFocus,
-		WorkspaceLabel:       store.WorkspaceCwd(),
-		RenameSessionID:      rename.SessionID,
-		RenameDraft:          &rename.Draft,
-		RenameBusy:           rename.Busy,
-		RenameError:          rename.Error,
-		OnRenameDraftChanged: store.EditSessionRename,
-		OnSelect:             selectSession,
-		OnRefresh: func() {
-			store.RefreshList(context.Background())
-		},
-		OnCreate:              createSession,
-		OnOpenMarket:          m.OnOpenMarket,
-		PluginEntries:         m.SidebarPlugins,
-		OnOpenPlugin:          m.OnOpenSidebarPlugin,
-		OnCreatePlugin:        onCreatePlugin,
-		OnOpenSchedule:        m.OnOpenSchedule,
-		OnOpenAssistant:       m.OnOpenAssistant,
-		OnOpenDesktopSettings: m.OnOpenDesktopSettings,
-		OnOpenSettings:        m.OnOpenSettings,
-		ConnectionReady:       m.ConnectionReady, ConnectionConnecting: m.ConnectionConnecting, ConnectionEpoch: m.ConnectionEpoch,
-		HostNote:                m.HostNote,
-		AssistantName:           m.AssistantName,
-		ConnectionError:         m.ConnectionError,
-		OnReconnect:             m.OnReconnect,
-		DesktopUpdateInstalling: m.DesktopUpdateInstalling,
-		DesktopUpdatePhase:      m.DesktopUpdatePhase, DesktopUpdateDetail: m.DesktopUpdateDetail, OnOpenDesktopUpdate: m.OnOpenDesktopUpdate,
-		OnContactAccount:            m.OnContactAccount,
-		OnRetryWorkspacePreferences: store.RetryWorkspacePreferences,
-		OnDropWorkspaceBefore: func(generation uint64, id, before string) {
-			store.InsertWorkspaceBeforeForHost(context.Background(), generation, id, before)
-		},
-		OnSelectWorkspace:        m.OnSelectWorkspace,
-		OnCreateWorkspaceSession: m.OnCreateWorkspaceSession,
-		OnManageWorkspace:        store.BeginWorkspaceManagement,
-		OnBeginWorkspaceRename:   store.BeginWorkspaceRename,
-		OnBeginWorkspaceRemoval:  store.BeginWorkspaceRemoval,
-		OnWorkspaceGrouping:      store.SetWorkspaceGrouping,
-		OnWorkspaceOrdering:      store.SetWorkspaceOrdering,
-		OnArchivedFilter:         store.SetWorkspaceArchivedFilter,
-		OnToggleWorkspaceGroup:   store.ToggleWorkspaceGroup,
-		OnMoveWorkspaceBefore:    func(id, before string) { store.InsertWorkspaceBefore(context.Background(), id, before) },
-		OnMoveLocalSessionBefore: store.InsertLocalSessionBefore,
-		OnMoveWorkspaceSessionBefore: func(workspaceID, id, before string) {
-			store.InsertSessionBeforeForHost(hostGen, workspaceID, id, before)
-		},
-		OnBrowseWorkspace:    m.OnBrowseWorkspace,
-		DirectoryActions:     m.DirectoryActions,
-		OnNoDirectory:        m.OnNoDirectory,
-		OnRevealWorkspace:    m.OnRevealWorkspace,
-		OnRenameWorkspace:    m.OnRenameWorkspace,
-		OnDeleteWorkspace:    m.OnDeleteWorkspace,
-		OnMoveSessionBefore:  m.OnMoveSessionBefore,
-		WorkspaceRenameDraft: m.WorkspaceRenameDraft,
-		WorkspaceMenuOpen:    m.WorkspaceMenuOpen,
-		OnBeginRename: func(id, title string) {
-			beginConversationRenamePtr(&Model{Store: store, Projects: projectsCopy}, id, title)
-		},
-		OnCommitRename: store.SubmitSessionRename,
-		OnCancelRename: store.CancelSessionRename,
-		OnArchive: func(sessionID string) {
-			archiveConversationPtr(&Model{Store: store, Projects: projectsCopy}, sessionID, false)
-		},
-		OnUnarchive: func(sessionID string) {
-			archiveConversationPtr(&Model{Store: store, Projects: projectsCopy}, sessionID, true)
-		},
-		OnDelete: func(sessionID string) {
-			// Electron session delete: confirm before session/delete.
-			title := sessionID
-			for _, item := range store.Published().Value.Items {
-				if item.SessionID == sessionID && item.Title != "" {
-					title = item.Title
-					break
-				}
-			}
-			choice, err := mygo.Dialog.Message(mygo.MessageOptions{
-				Type:          mygo.MessageWarning,
-				Title:         i18n.T(i18n.KeySidebarDelete),
-				Message:       fmt.Sprintf(i18n.T(i18n.KeySidebarDeleteConfirm), title),
-				Buttons:       []string{i18n.T(i18n.KeySidebarDelete), i18n.T(i18n.KeySidebarRenameCancel)},
-				DefaultButton: 1,
-				CancelButton:  1,
-			})
-			if err != nil || choice.Button != 0 {
-				return
-			}
-			store.DeleteSession(context.Background(), sessionID)
-		},
-		OnPin: func(sessionID string) {
-			store.PinSession(context.Background(), sessionID)
-		},
-		OnUnpin: func(sessionID string) {
-			store.UnpinSession(context.Background(), sessionID)
-		},
-		OpenInSessionTab: openInSessionTab,
-		OnCopySessionID: func(sessionID string) {
-			if strings.TrimSpace(sessionID) != "" {
-				mygo.Clipboard.WriteText(sessionID)
-				store.SetLastAction(i18n.T(i18n.KeySidebarCopyID) + ": " + sessionID)
-			}
-		},
-		OnFork: func(sessionID string) {
-			if item, ok := conversationActionItemPtr(&Model{Store: store}, sessionID); ok && !routeProjectConversationActionPtr(&Model{Store: store, Projects: projectsCopy}, item, "fork") {
-				store.ForkSession(context.Background(), sessionID)
-			}
-		},
-	})
+	sb.OnOpenMarket = m.OnOpenMarket
+	sb.PluginEntries = m.SidebarPlugins
+	sb.OnOpenPlugin = m.OnOpenSidebarPlugin
+	if m.OnCreatePluginDraft != nil {
+		sb.OnCreatePlugin = a.onCreatePlugin
+	} else {
+		sb.OnCreatePlugin = nil
+	}
+	if workspaceConversationTabsAllowed(m) && snap.WorkspaceReady && snap.SelectedID != "" {
+		sb.OpenInSessionTab = a.openInSessionTab
+	} else {
+		sb.OpenInSessionTab = nil
+	}
+	sb.OnOpenSchedule = m.OnOpenSchedule
+	sb.OnOpenAssistant = m.OnOpenAssistant
+	sb.OnOpenDesktopSettings = m.OnOpenDesktopSettings
+	sb.OnOpenSettings = m.OnOpenSettings
+	sb.ConnectionReady = m.ConnectionReady
+	sb.ConnectionConnecting = m.ConnectionConnecting
+	sb.ConnectionEpoch = m.ConnectionEpoch
+	sb.HostNote = m.HostNote
+	sb.AssistantName = m.AssistantName
+	sb.ConnectionError = m.ConnectionError
+	sb.OnReconnect = m.OnReconnect
+	sb.DesktopUpdateInstalling = m.DesktopUpdateInstalling
+	sb.DesktopUpdatePhase = m.DesktopUpdatePhase
+	sb.DesktopUpdateDetail = m.DesktopUpdateDetail
+	sb.OnOpenDesktopUpdate = m.OnOpenDesktopUpdate
+	sb.OnContactAccount = m.OnContactAccount
+	sb.OnSelectWorkspace = m.OnSelectWorkspace
+	sb.OnCreateWorkspaceSession = m.OnCreateWorkspaceSession
+	sb.OnBrowseWorkspace = m.OnBrowseWorkspace
+	sb.DirectoryActions = m.DirectoryActions
+	sb.OnNoDirectory = m.OnNoDirectory
+	sb.OnRevealWorkspace = m.OnRevealWorkspace
+	sb.OnRenameWorkspace = m.OnRenameWorkspace
+	sb.OnDeleteWorkspace = m.OnDeleteWorkspace
+	sb.OnMoveSessionBefore = m.OnMoveSessionBefore
+	sb.WorkspaceRenameDraft = m.WorkspaceRenameDraft
+	sb.WorkspaceMenuOpen = m.WorkspaceMenuOpen
+
+	sidebar.ViewPtr(c, sb)
 	archiveConfirmation(c, m)
 	sessionFeedbackDialog(c, m)
 	permissionRiskConfirmation(c, m)

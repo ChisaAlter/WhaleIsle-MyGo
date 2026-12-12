@@ -779,14 +779,18 @@ func previewWorkspaceRelative(root, path string) (string, bool) {
 }
 
 func (w *WorkspacePanes) finishFileProjection(m Model) {
+	w.finishFileProjectionPtr(&m)
+}
+
+func (w *WorkspacePanes) finishFileProjectionPtr(m *Model) {
 	if diffPane := w.nonProjectActivePane(); diffPane != nil {
 		actual := w.Active
 		w.Active = diffPane.ID
-		w.finishDiffProjection(m)
+		w.finishDiffProjection(*m)
 		w.Active = actual
 	}
 	if n := w.legacyFileOwner(); n != nil {
-		w.fileState(n, m).publish(m)
+		w.fileStatePtr(n, m).publishPtr(m)
 		w.legacyFileID = n.ID
 	}
 }

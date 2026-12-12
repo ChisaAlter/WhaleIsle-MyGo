@@ -91,6 +91,11 @@ type sessionHoverStatus struct {
 // beginSessionHover resets frame-local anchors once on the sidebar root before
 // rows register themselves. Model copies share the same retained owner.
 func beginSessionHover(root ui.Element, m Model) Model {
+	beginSessionHoverPtr(root, &m)
+	return m
+}
+
+func beginSessionHoverPtr(root ui.Element, m *Model) {
 	s := ui.Local(root, "session-hover-state", func() sessionHoverState { return sessionHoverState{} })
 	if s.generation != m.Snapshot.WorkspaceLayout.HostGeneration {
 		*s = sessionHoverState{generation: m.Snapshot.WorkspaceLayout.HostGeneration}
@@ -104,7 +109,6 @@ func beginSessionHover(root ui.Element, m Model) Model {
 	s.workspaceList = ui.Element{}
 	s.dragging = false
 	m.sessionHover = s
-	return m
 }
 
 func (s *sessionHoverState) close() {
