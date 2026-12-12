@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 )
 
 // These tests drive the components through the toolkit's headless Tester
@@ -546,11 +547,11 @@ func TestDialogDismissDisabledDisablesCloseButton(t *testing.T) {
 		})
 	}, 700, 400)
 	for _, box := range tt.Interactives() {
-		if box.Label == "Close" {
+		if box.Label == i18n.Pick("关闭", "Close") {
 			t.Fatalf("Close button remained enabled while DismissDisabled=true: %v", box)
 		}
 	}
-	if err := tt.Click("Close"); err != nil {
+	if err := tt.Click(i18n.Pick("关闭", "Close")); err != nil {
 		t.Fatal(err)
 	}
 	if !open {

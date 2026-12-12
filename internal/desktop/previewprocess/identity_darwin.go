@@ -175,7 +175,13 @@ func verifyMacProcess(pid int, requirement string) (err error) {
 	if err != nil {
 		return err
 	}
-	key := *(*uintptr)(unsafe.Pointer(symbol))
+	if symbol == 0 {
+		return errors.New("missing preview process identity attribute")
+	}
+	key := **(**uintptr)(unsafe.Pointer(&symbol))
+	if key == 0 {
+		return errors.New("missing preview process identity attribute")
+	}
 	nativePID := int32(pid)
 	value := numberCreate(0, 3, unsafe.Pointer(&nativePID))
 	if value == 0 {

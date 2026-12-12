@@ -97,7 +97,7 @@ func sourceTextArea(c *ui.Context, m Model, text *string, readOnly bool, key str
 	var editor ui.Element
 	scroll.Children(func() {
 		if buffer != nil {
-			editor = ui.TextAreaBuffer(c, buffer)
+			editor = ui.TextAreaBuffer(c, buffer).CodeIndent(2)
 		} else {
 			ui.Box(c).Width(width).Shrink(0).FillHeight().MinHeight(0).Children(func() {
 				editor = coss.Textarea(c, text, coss.TextareaOptions{

@@ -3,6 +3,7 @@ package settings
 import (
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 )
@@ -11,6 +12,15 @@ import (
 // bordered card surface with the xl radius and 20 DIPs of padding.
 func bodyCard(c *ui.Context, m Model, content func()) {
 	kSurface(c, ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(design.Sp(4), design.Sp(5))).Children(content)
+}
+
+// settingsEmptyCopy distinguishes an empty result from the next action. Use
+// inside the owning sheet/card so empty states keep native surface spacing.
+func settingsEmptyCopy(c *ui.Context, title, hint string) {
+	kLabel(c, title, tk(c).Foreground).FillWidth().MinWidth(0).TextAlign(ui.Center).Role(ui.RoleStatus)
+	if hint != "" {
+		kHint(c, hint).MinWidth(0).TextAlign(ui.Center)
+	}
 }
 
 // bodyRosterRow keeps metadata above actions at narrow widths without a fixed label column.
@@ -44,12 +54,11 @@ func bodyDialogFooterWidth(c *ui.Context, open *bool, title string, width float3
 		dismissal = options[0]
 	}
 	bodyDialogFrame(c, open, width, func() {
-		t := tk(c)
 		func() {
 			ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Padding(design.Sp(6), design.Sp(3), design.Sp(3), design.Sp(6)).Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {
-				kText(c, title, design.TextStyle{Size: design.TextXL.Size, LineHeight: design.TextXL.Size}, design.WeightBold, t.PopoverForeground).
-					Grow(1).MinWidth(0).Role(ui.RoleHeading)
-				close := coss.Button(c, "", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonIcon, Icon: coss.IconX, Label: providerCopy("关闭", "Close"), Disabled: dismissal.DismissDisabled})
+				coss.DialogTitle(c, title).Width(0).Grow(1)
+				closeLabel := providerCopy("关闭", "Close")
+				close := coss.Button(c, "", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonIcon, Icon: coss.IconX, Label: closeLabel, Disabled: dismissal.DismissDisabled}).Tooltip(closeLabel).Shrink(0)
 				close.Margin(-design.Sp(3), 0, 0, 0)
 				if close.Clicked() {
 					if dismissal.OnDismiss != nil {
@@ -71,9 +80,7 @@ func bodyDialogFooterWidth(c *ui.Context, open *bool, title string, width float3
 				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(1), design.Sp(6), design.Sp(6), design.Sp(6)).Children(content)
 			})
 			if footer != nil {
-				footerBg, footerBorder := dialogFooterStyle(t)
-				ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Padding(design.Sp(4), design.Sp(6)).Wrap().Gap(design.Sp(2)).Justify(ui.End).AlignItems(ui.Center).
-					Background(footerBg).BorderWidth(footerBorder, 0, 0, 0).BorderColor(t.Border).Children(footer)
+				coss.DialogFooter(c, coss.FooterDefault, chrome.BackdropActive(), 0, footer)
 			}
 		}()
 	}, dismissal)

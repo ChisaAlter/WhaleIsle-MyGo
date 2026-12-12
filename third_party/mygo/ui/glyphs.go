@@ -83,16 +83,21 @@ func Shape(s string, f Font) []Glyph {
 // Glyphs draws glyphs that Shape made, from x, on the baseline at y, in
 // color c.
 func (p *Painter) Glyphs(glyphs []Glyph, x, y float32, c Color) {
+	if len(glyphs) == 0 {
+		return
+	}
 	sys := p.rt.text
 	s := p.scale
 	shade := text.ShadeOf(c.R, c.G, c.B)
 	c = c.Alpha(p.opacity)
 	color := c.scene()
-	baseline := sys.Baseline(y * s)
 	start := int32(len(p.s.Glyphs))
 	left, right := p.clip.X*s, (p.clip.X+p.clip.W)*s
+	gl := sys.OpenGlyphs(s, p.opaque)
+	defer gl.Close()
+	baseline := gl.Baseline(y * s)
 	var run *glyphRun
-	if sys.JoinsGlyphs() {
+	if gl.JoinsGlyphs() {
 		run = &glyphRun{}
 	}
 	for _, g := range glyphs {
@@ -110,7 +115,7 @@ func (p *Painter) Glyphs(glyphs []Glyph, x, y float32, c Color) {
 		} else if g.flat {
 			shade = text.Flat
 		}
-		gi := sys.Glyph(g.font, g.id, s, pen, shade, p.opaque)
+		gi := gl.Glyph(g.font, g.id, pen, shade)
 		if !gi.OK {
 			continue
 		}
@@ -120,14 +125,15 @@ func (p *Painter) Glyphs(glyphs []Glyph, x, y float32, c Color) {
 			Color: color, Wide: p.glyphWide(c), Colored: gi.Colored, Subpixel: gi.Subpixel, Thin: gi.Thin,
 		}
 		if run != nil {
-			run.add(p, text.Glyph{Font: g.font, ID: g.id}, gi, pen, sg, shade, baseline)
+			run.add(&gl, p, text.Glyph{Font: g.font, ID: g.id}, gi, pen, sg, shade, baseline)
 			continue
 		}
 		p.s.Glyphs = append(p.s.Glyphs, sg)
 	}
 	if run != nil {
-		run.flush(p, baseline)
+		run.flush(&gl, p, baseline)
 	}
+	gl.Close()
 	if end := int32(len(p.s.Glyphs)); end > start {
 		p.s.Ops = append(p.s.Ops, scene.Op{Kind: scene.OpGlyphs, Start: start, End: end})
 	}

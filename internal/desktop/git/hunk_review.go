@@ -1,0 +1,376 @@
+package git
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var ErrHunkStale = errors.New("Git index, HEAD, or working file changed; refresh and review the hunk again")
+var ErrHunkUnsupported = errors.New("single-hunk staging requires an ordinary tracked text modification")
+
+const hunkVersionByteLimit = 64 << 20
+
+// HunkReview is opaque outside this package. Only a new local Git read can
+// produce the one-file patch and the versions needed to publish it.
+type HunkReview struct {
+	target  hunkTarget
+	version hunkVersion
+	patch   string
+	staged  bool
+}
+
+type hunkTarget struct {
+	root, repo, gitDir, index, repoPath, workspacePath string
+}
+
+type hunkVersion struct {
+	head  string
+	file  [32]byte
+	index [32]byte
+}
+
+// CanReviewHunkSource cheaply identifies the ordinary in-place text patch
+// headers in a displayed file. Actual write admission re-reads Git separately.
+func CanReviewHunkSource(path, source string) bool {
+	_, _, ok := hunkFileHeader(path, source)
+	return ok
+}
+
+func hunkFileHeader(path, source string) (header, body string, ok bool) {
+	if path == "" || strings.ContainsAny(path, "\x00\r\n\t\\:") {
+		return "", "", false
+	}
+	first, rest, found := strings.Cut(source, "\n")
+	if !found || !strings.HasPrefix(first, "diff --git ") {
+		return "", "", false
+	}
+	index, rest, found := strings.Cut(rest, "\n")
+	indexParts := strings.Fields(index)
+	if !found || len(indexParts) != 3 || indexParts[0] != "index" ||
+		(indexParts[2] != "100644" && indexParts[2] != "100755") {
+		return "", "", false
+	}
+	old, rest, found := strings.Cut(rest, "\n")
+	if !found || !matchesHunkPath(old, "--- ", "a/"+path) {
+		return "", "", false
+	}
+	new, rest, found := strings.Cut(rest, "\n")
+	if !found || !matchesHunkPath(new, "+++ ", "b/"+path) || !strings.HasPrefix(rest, "@@ ") {
+		return "", "", false
+	}
+	return first + "\n" + old + "\n" + new + "\n", rest, true
+}
+
+func matchesHunkPath(line, marker, want string) bool {
+	name, found := strings.CutPrefix(line, marker)
+	if !found {
+		return false
+	}
+	name = strings.TrimSuffix(name, "\t")
+	if strings.HasPrefix(name, "\"") {
+		value, err := strconv.Unquote(name)
+		return err == nil && value == want
+	}
+	return name == want
+}
+
+func singleHunk(path, source string, ordinal int) (string, error) {
+	header, body, ok := hunkFileHeader(path, source)
+	if !ok || ordinal < 0 {
+		return "", ErrHunkUnsupported
+	}
+	hunk := -1
+	var selected strings.Builder
+	for line := range strings.SplitSeq(body, "\n") {
+		if strings.HasPrefix(line, "@@ ") {
+			hunk++
+			if hunk > ordinal {
+				break
+			}
+		} else if line == "" || (!strings.ContainsRune(" +-", rune(line[0])) && line != "\\ No newline at end of file") {
+			return "", ErrHunkUnsupported
+		}
+		if hunk == ordinal {
+			selected.WriteString(line)
+			selected.WriteByte('\n')
+		}
+	}
+	if selected.Len() == 0 {
+		return "", ErrHunkStale
+	}
+	return header + selected.String(), nil
+}
+
+// StartHunkReview owns the cancellable Git read off the native UI thread.
+func StartHunkReview(root, path, displayed string, ordinal int, staged bool, onDone func(HunkReview, error)) AsyncTask {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		plan, err := PrepareHunkReview(ctx, root, path, displayed, ordinal, staged)
+		if onDone != nil {
+			onDone(plan, err)
+		}
+	}()
+	return AsyncTask{cancel: cancel, done: done}
+}
+
+// PrepareHunkReview checks the displayed per-file diff and captures both sides
+// before the user confirms. staged is the direction: reverse on confirmation
+// for HEAD->index and forward for index->worktree.
+func PrepareHunkReview(ctx context.Context, root, path, displayed string, ordinal int, staged bool) (HunkReview, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	target, err := resolveHunkTarget(ctx, root, path)
+	if err != nil {
+		return HunkReview{}, err
+	}
+	before, _, err := captureHunkVersion(ctx, target)
+	if err != nil {
+		return HunkReview{}, err
+	}
+	args := []string{"-c", "core.fsmonitor=false", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv"}
+	if staged {
+		args = append(args, "--cached")
+	}
+	args = append(args, "--", target.workspacePath)
+	raw, err := stdoutReadExecRunner(ctx, target.root, "git", args...)
+	if err != nil {
+		return HunkReview{}, err
+	}
+	// Display strips terminal CR/LFs. Compare presentation consistently,
+	// but build the staged patch from the original bytes (including CRLF).
+	source := strings.TrimSuffix(string(raw), "\n")
+	if strings.TrimRight(source, "\r\n") != strings.TrimRight(displayed, "\r\n") {
+		return HunkReview{}, ErrHunkStale
+	}
+	patch, err := singleHunk(path, source, ordinal)
+	if err != nil {
+		return HunkReview{}, err
+	}
+	after, _, err := captureHunkVersion(ctx, target)
+	if err != nil {
+		return HunkReview{}, err
+	}
+	if before != after {
+		return HunkReview{}, ErrHunkStale
+	}
+	return HunkReview{target: target, version: after, patch: patch, staged: staged}, nil
+}
+
+func resolveHunkTarget(ctx context.Context, root, path string) (hunkTarget, error) {
+	if strings.TrimSpace(root) == "" || strings.ContainsAny(path, "\x00\r\n\t\\:") {
+		return hunkTarget{}, ErrHunkUnsupported
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return hunkTarget{}, err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return hunkTarget{}, err
+	}
+	repo, err := selectedText(ctx, root, "", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return hunkTarget{}, err
+	}
+	repo = filepath.Clean(repo)
+	within, err := filepath.Rel(repo, root)
+	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
+		return hunkTarget{}, ErrHunkUnsupported
+	}
+	workspacePath := path
+	if within != "." {
+		prefix := filepath.ToSlash(within) + "/"
+		stripped, inside := strings.CutPrefix(path, prefix)
+		if !inside {
+			return hunkTarget{}, ErrHunkUnsupported
+		}
+		workspacePath = stripped
+	}
+	if err := selectedPath(root, workspacePath); err != nil {
+		return hunkTarget{}, err
+	}
+	gitDir, err := selectedText(ctx, root, "", "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return hunkTarget{}, err
+	}
+	gitDir = filepath.Clean(gitDir)
+	index, err := selectedText(ctx, root, "", "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return hunkTarget{}, err
+	}
+	index = filepath.Clean(index)
+	if writePath(index) != writePath(filepath.Join(gitDir, "index")) {
+		return hunkTarget{}, ErrHunkUnsupported
+	}
+	shared, err := selectedText(ctx, root, "", "rev-parse", "--shared-index-path")
+	if err != nil || shared != "" {
+		return hunkTarget{}, ErrHunkUnsupported
+	}
+	return hunkTarget{root, repo, gitDir, index, path, workspacePath}, nil
+}
+
+func boundedRegularHunkRead(f *os.File) ([]byte, error) {
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > hunkVersionByteLimit {
+		return nil, ErrHunkUnsupported
+	}
+	body, err := io.ReadAll(io.LimitReader(f, hunkVersionByteLimit+1))
+	if err == nil && len(body) > hunkVersionByteLimit {
+		return nil, ErrHunkUnsupported
+	}
+	return body, err
+}
+
+func captureHunkVersion(ctx context.Context, target hunkTarget) (hunkVersion, []byte, error) {
+	head, err := selectedText(ctx, target.root, "", "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return hunkVersion{}, nil, ErrHunkUnsupported
+	}
+	indexInfo, err := os.Lstat(target.index)
+	if err != nil || !indexInfo.Mode().IsRegular() {
+		return hunkVersion{}, nil, ErrHunkUnsupported
+	}
+	indexReader, err := os.Open(target.index)
+	if err != nil {
+		return hunkVersion{}, nil, err
+	}
+	index, err := boundedRegularHunkRead(indexReader)
+	if err != nil {
+		return hunkVersion{}, nil, err
+	}
+	if err := selectedPath(target.root, target.workspacePath); err != nil {
+		return hunkVersion{}, nil, err
+	}
+	bound, err := os.OpenRoot(target.root)
+	if err != nil {
+		return hunkVersion{}, nil, err
+	}
+	defer bound.Close()
+	fileReader, err := bound.Open(filepath.FromSlash(target.workspacePath))
+	if err != nil {
+		return hunkVersion{}, nil, err
+	}
+	file, err := boundedRegularHunkRead(fileReader)
+	if err != nil {
+		return hunkVersion{}, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return hunkVersion{}, nil, err
+	}
+	return hunkVersion{head: head, file: sha256.Sum256(file), index: sha256.Sum256(index)}, index, nil
+}
+
+// ApplyReviewedHunk applies an explicitly confirmed patch only to a copy of
+// the current index. Git's real index lock covers revalidation and atomic
+// replacement; no user file or other hunk is staged, unstaged or modified.
+func ApplyReviewedHunk(ctx context.Context, review HunkReview) error {
+	if review.patch == "" || review.target.index == "" {
+		return ErrHunkUnsupported
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	target := review.target
+	ctx, release, err := AcquireWrite(ctx, target.root, WorktreeWrite)
+	if err != nil {
+		return err
+	}
+	defer release()
+	current, err := resolveHunkTarget(ctx, target.root, target.repoPath)
+	if err != nil || current != target {
+		return ErrHunkStale
+	}
+	lockPath := target.index + ".lock"
+	lock, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("repository index is busy: %w", err)
+	}
+	published := false
+	defer func() {
+		_ = lock.Close()
+		if !published {
+			_ = os.Remove(lockPath)
+		}
+	}()
+	version, original, err := captureHunkVersion(ctx, target)
+	if err != nil || version != review.version {
+		return ErrHunkStale
+	}
+	scratch, err := os.CreateTemp(target.gitDir, "mygo-hunk-index-*")
+	if err != nil {
+		return err
+	}
+	defer removeIndex(scratch.Name())
+	_, writeErr := scratch.Write(original)
+	closeErr := scratch.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return err
+	}
+	// A post-index-change hook must not observe or act on a scratch index.
+	hooks, err := os.MkdirTemp(target.gitDir, "mygo-hunk-empty-hooks-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(hooks)
+	args := []string{"-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "core.hooksPath=" + hooks, "apply", "--cached", "--whitespace=nowarn"}
+	if review.staged {
+		args = append(args, "--reverse")
+	}
+	cmd := gitCommand(ctx, "git", append(args, "-")...)
+	cmd.Dir = target.repo
+	cmd.Env = append(gitChildEnv(), "GIT_INDEX_FILE="+scratch.Name(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Stdin = strings.NewReader(review.patch)
+	if _, err := cmd.Output(); err != nil {
+		return fmt.Errorf("Git rejected the reviewed hunk; refresh the difference: %w", err)
+	}
+	indexReader, err := os.Open(scratch.Name())
+	if err != nil {
+		return err
+	}
+	updated, err := boundedRegularHunkRead(indexReader)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(original, updated) {
+		return ErrHunkStale
+	}
+	if _, err := lock.Write(updated); err != nil {
+		return err
+	}
+	if err := lock.Sync(); err != nil {
+		return err
+	}
+	if err := lock.Close(); err != nil {
+		return err
+	}
+	latest, _, err := captureHunkVersion(ctx, target)
+	if err != nil || latest != review.version {
+		return ErrHunkStale
+	}
+	if err := os.Rename(lockPath, target.index); err != nil {
+		return fmt.Errorf("could not publish the reviewed hunk to the index: %w", err)
+	}
+	published = true
+	return nil
+}

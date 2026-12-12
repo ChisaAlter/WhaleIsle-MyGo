@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/desktop/webview"
 	browserpreviewui "whaleisle/internal/ui/browserpreview"
 	"whaleisle/internal/ui/composer"
 )
@@ -20,6 +21,12 @@ func (s *mainState) newBrowserController(win *mygo.Window) *browserpreviewui.Con
 	})
 	browser.SetActionTarget(s.browserActionTarget)
 	browser.SetWorkspaceOwner(s.browserWorkspaceOwner)
+	browser.SetNavigationPolicy(func(raw string) bool {
+		s.mu.Lock()
+		origin, quitting := s.bootStatus.Endpoint.Origin, s.quitting
+		s.mu.Unlock()
+		return !quitting && webview.BrowserURLAllowed(raw, origin)
+	})
 	browser.SetPageFailureHandler(s.onEmbeddedPageFailure)
 	browser.SetDocumentLoader(s.workspaceDocumentReady, s.readWorkspaceDocument)
 	return browser

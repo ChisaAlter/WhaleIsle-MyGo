@@ -33,7 +33,14 @@ InstallDir "$LOCALAPPDATA\Programs\WhaleIsle-MyGo"
 InstallDirRegKey HKCU "Software\${APP_ID}" "InstallLocation"
 RequestExecutionLevel user
 Unicode true
-SetCompressor /SOLID lzma
+!ifdef SMOKE_FAST_COMPRESS
+!ifndef SHELL_ONLY
+  !error "SMOKE_FAST_COMPRESS is restricted to SHELL_ONLY development smoke builds."
+!endif
+  SetCompressor zlib
+!else
+  SetCompressor /SOLID lzma
+!endif
 
 ; Same MUI2 page and resource contract as the original assisted installer.
 ; Resource provenance is recorded beside these byte-for-byte source assets.
