@@ -289,7 +289,7 @@ func queueCountNumber(n int) string {
 // icon seats; the expanded board keeps the same order with more room.
 func paintQueueRows(c *ui.Context, m PlanBoardModel, fg, muted, accent, border ui.Color, compact bool) {
 	t := design.For(c)
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	rowsOwner := ui.Box(c.Key("queue-rows-owner")).Size(0, 0).PassThrough()
 	moveFailed := ui.Local(rowsOwner, "queue-move-failed", func() bool { return false })
 	dispatchMove := func(itemID string, toIndex int) {

@@ -236,7 +236,7 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 	}
 
 	codeFont := theme.RenderPreferences().Code
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	accent := chrome.Color(colors.Accent)
 	matchBG := accent.Alpha(0.25)
 	wrap := previewPreferences(m).WordWrap

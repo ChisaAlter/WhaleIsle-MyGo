@@ -70,7 +70,7 @@ func NavigationShellPtr(c *ui.Context, m *Model, content func()) {
 				content()
 				return
 			}
-			colors := theme.Resolve(mp.ThemeID).Active(mp.SystemDark)
+			colors := theme.Resolve(mp.ThemeID).ActiveFor(c, mp.SystemDark)
 			ui.Column(c.Key("global-workspace-rows")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 				workspaceHeaderBand(c, func() {
 					rs := renderSnapshot(*mp)

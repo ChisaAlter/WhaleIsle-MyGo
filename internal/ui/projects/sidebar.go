@@ -15,7 +15,7 @@ import (
 // View keeps navigation in the sidebar while reader/editor routes occupy their
 // own modal layer. Collapsing the section never withdraws an open route.
 func View(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	visible := filteredProjects(m.Listing.Projects, m.SearchQuery, m.History)
 	// Keep the first-load and first-create entry reachable before any Project

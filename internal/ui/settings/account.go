@@ -77,7 +77,7 @@ func accountPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		})
 		return
 	}
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	ui.Column(c.Key("account-summary")).FillWidth().MinWidth(0).Gap(design.Sp(4)).Padding(design.Sp(2), 0).Children(func() {
 		bodyCard(c, m, func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {

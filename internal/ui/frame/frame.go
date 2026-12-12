@@ -546,7 +546,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 	mp := m
 	registerPageCommandsPtr(c, mp)
 	th := theme.Resolve(m.ThemeID)
-	colors := th.Active(m.SystemDark)
+	colors := th.ActiveFor(c, m.SystemDark)
 	t := tk(c)
 	border := t.Border
 	muted := t.MutedForeground

@@ -48,7 +48,7 @@ func paneRunning(pane *terminalPane) bool {
 // terminalClosePrompt asks before ending a running terminal. It closes itself
 // when the pane is already gone, so a prompt can never outlive its pane.
 func terminalClosePrompt(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	p := m.Panel
 	if p == nil || p.pendingClose == 0 {
 		return

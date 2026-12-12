@@ -202,7 +202,7 @@ func PlanBoardView(c *ui.Context, m PlanBoardModel) {
 }
 
 func paintPlanGoal(c *ui.Context, m PlanBoardModel, fg, muted, accent, subtleBorder, cardBG ui.Color) {
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	if m.Board.Goal == nil {
 		ui.Text(c, i18n.T(i18n.KeyPlanBoardNoGoal)).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 		if m.GoalDraft != nil && m.OnCreateGoal != nil {
@@ -355,7 +355,7 @@ func todoStatusGlyph(status string) string {
 }
 
 func paintQueueEditor(c *ui.Context, m PlanBoardModel, fg, muted ui.Color) {
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	e := m.QueueEditor
 	if e.ItemID == "" {
 		return

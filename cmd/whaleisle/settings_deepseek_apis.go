@@ -102,6 +102,6 @@ func (s *mainState) settingsDeepSeekAPIsAccess() *settings.DeepSeekToolsAccess {
 func (s *mainState) renderDeepSeekAPIsSection(c *ui.Context) {
 	access := s.settingsDeepSeekAPIsAccess()
 	dark := mygo.Theme.IsDark()
-	colors := theme.ResolveWithSystem(theme.IDSystem, dark).Active(dark)
+	colors := theme.ResolveWithSystem(theme.IDSystem, dark).ActiveFor(c, dark)
 	settings.DeepSeekToolsPane(c, access, theme.Color(colors.FG), theme.Color(colors.Muted))
 }

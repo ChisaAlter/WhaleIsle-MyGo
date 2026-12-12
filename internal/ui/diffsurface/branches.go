@@ -92,7 +92,7 @@ func (w *Workbench) finishBranchList() {
 }
 
 func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	if w == nil {
 		return

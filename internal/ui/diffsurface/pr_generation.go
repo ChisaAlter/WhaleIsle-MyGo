@@ -105,7 +105,7 @@ func (w *Workbench) applyGeneratedPR() {
 	s.GenerationError = ""
 }
 func paintPRGeneration(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	finishPRGeneration(m)
 	s := w.Remote

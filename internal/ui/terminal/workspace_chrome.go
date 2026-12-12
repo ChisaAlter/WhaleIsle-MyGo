@@ -66,7 +66,7 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 	if compact {
 		size, glyph = 22, 12
 	}
-	bar := chrome.FrostSurface(ui.Row(c).Height(size).Shrink(0).Gap(0), theme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().Surface, 6).Border(0.5, c.Theme().Border)
+	bar := chrome.FrostSurface(ui.Row(c).Height(size).Shrink(0).Gap(0), theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), m.SystemDark, c.Theme().Surface, 6).Border(0.5, c.Theme().Border)
 	bar.Children(func() {
 		tool := func(caption string, icon *ui.SVG, disabled bool) bool {
 			button := coss.Button(c, "", coss.ButtonOptions{

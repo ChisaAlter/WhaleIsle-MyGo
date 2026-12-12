@@ -112,7 +112,7 @@ func (f *floatingPreview) view(c *ui.Context) {
 
 	theme.ApplyInterface(c)
 	dark := mygo.Theme.IsDark()
-	colors := theme.Resolve(f.themeID).Active(dark)
+	colors := theme.Resolve(f.themeID).ActiveFor(c, dark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	border := chrome.Color(colors.Border)
 	m := Model{Tabs: &f.tabs, WorkspaceRoot: f.snapshot.Root, SelectedFile: &f.snapshot.Path, Preview: &f.snapshot.Text, EditDraft: &f.snapshot.Text, ThemeID: f.themeID, SystemDark: dark, ReadImageContext: f.readImage, notify: c.Invalidate}

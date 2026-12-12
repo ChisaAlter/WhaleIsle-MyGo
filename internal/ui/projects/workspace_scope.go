@@ -20,7 +20,7 @@ func ConversationWorkspaceScope(c *ui.Context, m Model, sessionID string, width 
 	if scope == nil || sessionID == "" || scope.SessionID != sessionID {
 		return
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	layout := ui.Row(c.Key("project-workspace-scope")).AlignItems(ui.Center)
 	if width < 440 {
 		layout = ui.Column(c.Key("project-workspace-scope-narrow")).AlignItems(ui.Start)

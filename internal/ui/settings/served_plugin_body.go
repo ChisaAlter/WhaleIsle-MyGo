@@ -20,7 +20,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 	if m.Store == nil {
 		return false
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	var names []string
 	switch key {

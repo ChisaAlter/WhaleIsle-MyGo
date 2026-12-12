@@ -446,7 +446,7 @@ func paintPreviewSelectionActions(c *ui.Context, m Model, path string) {
 }
 
 func paintPreviewLineNavigation(c *ui.Context, m Model, open *bool) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	t := selectedTab(m)
 	if t == nil {
 		*open = false

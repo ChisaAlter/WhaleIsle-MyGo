@@ -2294,9 +2294,6 @@ func main() {
 	previewprocess.DefaultOpenUIWorkbench.SetLifecycleContext(state.lifecycleContext)
 	startEditorProbe()
 	mygo.App.SetName(product.Name)
-	// A theme switch reaches the window over the interface's transition
-	// duration instead of in one frame.
-	theme.EnablePaletteReveal()
 	defer paths.ClearBoundIsolatedUserData()
 	defer func() {
 		mygo.App.SetPathRoot(mygo.PathUserData, nil)
@@ -3319,7 +3316,6 @@ func (s *mainState) tryHydrateViewTabsFromHarness(setStore *settingsstore.Store,
 }
 
 func mainView(c *ui.Context) {
-	theme.RevealFrame(c)
 	state.syncMainRouteResources()
 	defer state.beginProjectPresentationFrame()()
 	// Recorded first so the deferred call runs after every layer, and the
@@ -3743,7 +3739,7 @@ func mainView(c *ui.Context) {
 	th := theme.Resolve(themeID)
 	systemDark := mygo.Theme.IsDark()
 	mediaOwner := state.mediaOwner(win, sessions)
-	colors := th.Active(systemDark)
+	colors := th.ActiveFor(c, systemDark)
 	// The quit layer paints from the same palette as everything above it.
 	closingColors = colors
 	var gitBadge *chrome.GitBadge

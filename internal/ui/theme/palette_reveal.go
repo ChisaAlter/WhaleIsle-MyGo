@@ -13,89 +13,111 @@ import (
 // not move at a speed nothing else in it does.
 const PaletteRevealDuration = 200 * time.Millisecond
 
+// paletteRevealKey keys the per-window paletteSwitch state stored on c.Root().
+type paletteRevealKey struct{}
+
 // paletteSwitch is the switch a window is showing: where its palette came from,
 // where it goes, and what it shows now.
 type paletteSwitch struct {
-	enabled bool
-	primed  bool
-	on      bool
-	from    Colors
-	shown   Colors
-	to      Colors
-	now     time.Time
-	start   time.Time
+	primed bool
+	on     bool
+	from   Colors
+	shown  Colors
+	to     Colors
+	start  time.Time
 }
 
-var paletteReveal paletteSwitch
-
-// EnablePaletteReveal makes a switched theme reach the window over
-// PaletteRevealDuration instead of in one frame. The app calls this once at
-// startup; a process that does not keeps switching palettes in one frame, as
-// the tests that read exact palette values expect.
-func EnablePaletteReveal() { paletteReveal.enabled = true }
-
-// RevealFrame moves a running palette switch on and keeps the frames coming
-// until it lands. A window calls this once per frame, before it reads a
-// palette; a window that does not never starts a reveal.
-func RevealFrame(c *ui.Context) {
-	paletteReveal.now = c.Now()
-	if !paletteReveal.on {
-		return
+// BeginRevealFrame drives a window's palette reveal toward target for the
+// current frame and returns the palette this window should paint now. A window
+// calls this once per frame at its root; each native window keeps isolated
+// reveal state on c.Root() so secondary windows, static previews, and
+// background goroutines never interfere with one another.
+func BeginRevealFrame(c *ui.Context, target Colors) Colors {
+	if c == nil {
+		return target
 	}
-	k, done := paletteReveal.progress()
+	st := ui.Local(c.Root(), paletteRevealKey{}, func() paletteSwitch { return paletteSwitch{} })
+	if st == nil {
+		return target
+	}
+	if !st.primed {
+		// The first palette of a window arrives as it is: nothing else has
+		// painted in this window yet.
+		st.primed = true
+		st.on = false
+		st.from = target
+		st.shown = target
+		st.to = target
+		return target
+	}
+	if c.Preferences().ReduceMotion {
+		st.on = false
+		st.from = target
+		st.shown = target
+		st.to = target
+		return target
+	}
+	now := c.Now()
+	if target != st.to {
+		if st.on {
+			// Switched again before the last switch landed: start from what
+			// the window shows now.
+			st.from = st.shown
+		} else {
+			st.from = st.to
+		}
+		st.to = target
+		st.on = true
+		st.start = now
+		st.shown = st.from
+		c.AnimationFrame()
+		return st.shown
+	}
+	if !st.on {
+		return st.shown
+	}
+	k, done := st.progress(now)
 	if done {
-		paletteReveal.on, paletteReveal.shown = false, paletteReveal.to
-		return
+		st.on = false
+		st.from = st.to
+		st.shown = st.to
+		return st.shown
 	}
-	paletteReveal.shown = mixPalettes(paletteReveal.from, paletteReveal.to, k)
+	st.shown = mixPalettes(st.from, st.to, k)
 	c.AnimationFrame()
+	return st.shown
+}
+
+// ShownColors returns the window's active revealed palette from c.Root()
+// without mutating transition state, or fallback when c is nil or no reveal
+// state has been primed on c.Root().
+func ShownColors(c *ui.Context, fallback Colors) Colors {
+	if c == nil {
+		return fallback
+	}
+	st := ui.Local(c.Root(), paletteRevealKey{}, func() paletteSwitch { return paletteSwitch{} })
+	if st == nil || !st.primed {
+		return fallback
+	}
+	return st.shown
+}
+
+// ActiveFor returns the window's active revealed palette for c when a palette
+// reveal has been primed on c.Root(), falling back to t.Active(systemDark)
+// otherwise. It never mutates transition state.
+func (t Theme) ActiveFor(c *ui.Context, systemDark bool) Colors {
+	return ShownColors(c, t.Active(systemDark))
 }
 
 // progress returns how far the switch has gone, and whether it has landed.
-func (s *paletteSwitch) progress() (float32, bool) {
-	k := float32(s.now.Sub(s.start)) / float32(PaletteRevealDuration)
+func (s *paletteSwitch) progress(now time.Time) (float32, bool) {
+	k := float32(now.Sub(s.start)) / float32(PaletteRevealDuration)
 	if k >= 1 {
 		return 1, true
 	}
 	// Eased, so the window spends its time at the two palettes rather than at
 	// the color between them, which is the one nobody chose.
 	return ui.EaseInOut(max(k, 0)), false
-}
-
-// shownPalette returns what a window switching to palette to draws now. It
-// starts the switch the first time a window asks for a palette other than the
-// one it showed, and returns that one until the next frame moves it on.
-func shownPalette(to Colors) Colors {
-	if !paletteReveal.enabled {
-		return to
-	}
-	if paletteReveal.on {
-		if paletteReveal.to == to {
-			return paletteReveal.shown
-		}
-		// Switched again before the last switch landed: start from what the
-		// window shows.
-		paletteReveal.from = paletteReveal.shown
-	} else if paletteReveal.primed {
-		if paletteReveal.to == to {
-			// The switch landed on this palette: asking for it again is no
-			// switch. Starting one from a palette to itself kept every frame
-			// that came within 200 ms of the last one animating for another
-			// 200 ms, so a window with any periodic frame (the boot page's
-			// tick, a store refresh) never stopped redrawing.
-			return to
-		}
-		paletteReveal.from = paletteReveal.to
-	}
-	if !paletteReveal.primed {
-		// The first palette of the process arrives as it is: no window is
-		// showing anything else yet.
-		paletteReveal.primed, paletteReveal.shown, paletteReveal.to = true, to, to
-		return to
-	}
-	paletteReveal.to, paletteReveal.on, paletteReveal.start = to, true, paletteReveal.now
-	paletteReveal.shown = paletteReveal.from
-	return paletteReveal.from
 }
 
 // mixPalettes returns the palette k of the way from a to b, every color mixed

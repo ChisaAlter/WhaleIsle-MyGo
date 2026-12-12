@@ -225,7 +225,7 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 }
 
 func paintCommitPreparation(c *ui.Context, m Model, fg, muted ui.Color) bool {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	finishCommitPreparation(m)
 	w := m.Workbench
 	if w.Commit == nil || w.Commit.Task == nil {
@@ -253,7 +253,7 @@ func paintCommitSelection(c *ui.Context, m Model, fg, muted ui.Color) {
 }
 
 func paintCommitSelectionWithBar(c *ui.Context, m Model, fg, muted ui.Color, showSelectBar bool) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	s := w.commitState()
 	ui.Text(c, word("勾选文件将提交其已保存的完整工作副本（含该文件未暂存修改）；未勾选的暂存保持不变。", "Checked files commit their complete saved working copies, including unstaged edits. Unchecked staging is preserved.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)

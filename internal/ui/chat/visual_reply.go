@@ -17,7 +17,7 @@ import (
 func VisualReplyView(c *ui.Context, p session.VisualReplyPublication, m Model, fg, muted, border, field ui.Color) {
 	t := design.For(c)
 	fg, muted = t.Foreground, t.MutedForeground
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	id := p.File.AttachmentID
 	state := m.VisualReply
 	active := state.SessionID == m.Snapshot.SelectedID && state.AttachmentID == id
@@ -118,7 +118,7 @@ func VisualReplyView(c *ui.Context, p session.VisualReplyPublication, m Model, f
 
 func visualReplySurfaceSeat(c *ui.Context, surface session.VisualReplySurface, themeID string, dark bool, height float32, inspector *InspectorNavigation) {
 	resolved := theme.Resolve(themeID)
-	colors := resolved.Active(dark)
+	colors := resolved.ActiveFor(c, dark)
 	appearance := "light"
 	if resolved.Scheme == theme.SchemeDark || (resolved.Scheme == theme.SchemeSystem && dark) {
 		appearance = "dark"

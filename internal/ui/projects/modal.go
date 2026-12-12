@@ -180,7 +180,7 @@ func projectModals(c *ui.Context, m Model) {
 			}
 		}
 		open := true
-		colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+		colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 		width, height := c.Size()
 		ui.DialogBase(c, &open, func(back, panel ui.Element) {
 			projectModalSurface(c, back, panel.Label(route.title).Width(min(760, max(1, width-32))).MaxHeight(min(height*.8, max(1, height-48))).MinHeight(0).Padding(0, 0, design.Sp(6), 0), colors).Children(func() {
@@ -254,7 +254,7 @@ func projectModals(c *ui.Context, m Model) {
 }
 
 func projectModalHeader(c *ui.Context, m Model, title string, close func(), disabled, autofocus bool) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	ui.Row(c).FillWidth().MinWidth(0).Shrink(0).Padding(design.Sp(5.5), design.Sp(3.5), design.Sp(3), design.Sp(6)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, title).FontSize(theme.InterfaceSize(16)).FontWeight(500).TextColor(chrome.Color(colors.FG)).Grow(1).MinWidth(0).SingleLine()
 		button := pIconButton(c, "project-modal-close", tr("关闭", "Close"), disabled, func() { projectIcon(c, "close", 16, chrome.Color(colors.Muted), false) })
@@ -299,7 +299,7 @@ func materialTransitionDialog(c *ui.Context, m Model, state *projectPresentation
 		return
 	}
 	open := true
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	ui.DialogBase(c, &open, func(back, panel ui.Element) {
 		projectModalSurface(c, back, panel.Width(380).MaxWidthPercent(94).Padding(0, 0, design.Sp(6), 0), colors).Children(func() {
 			cancel := func() { state.PendingClose = false; state.PendingMaterial = ""; state.Saving = false }

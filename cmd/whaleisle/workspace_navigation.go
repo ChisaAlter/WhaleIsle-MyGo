@@ -175,7 +175,7 @@ func workspaceDeletionView(c *ui.Context, sessions *session.Store, themeID strin
 		return en
 	}
 	open := true
-	colors := theme.Resolve(themeID).Active(systemDark)
+	colors := theme.Resolve(themeID).ActiveFor(c, systemDark)
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		chrome.DialogReveal(c, backdrop, panel)
 		chrome.FrostSurface(panel.Key("session-deletion-result").Width(420).MaxWidthPercent(94).Padding(24).Gap(16), colors, systemDark, chrome.Color(colors.Field), 24).Children(func() {

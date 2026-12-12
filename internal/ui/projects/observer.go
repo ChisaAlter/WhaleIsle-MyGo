@@ -153,7 +153,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 		}
 	}
 	root.Children(func() {
-		colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+		colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 		o.Workbench.ensure(p.ID)
 		if o.Workbench.DrawerWidth <= 0 {
 			o.Workbench.DrawerWidth = WorkbenchDrawerDefaultWidth

@@ -35,7 +35,7 @@ func PillSelect(c *ui.Context, colors theme.Colors, value *string, options []str
 		})
 	})
 	sel.Popup(func(panel ui.Element) {
-		FrostSurface(panel.Padding(design.Sp(1)).Border(.5, c.Theme().Border), theme.ResolveWithSystem(theme.IDSystem, c.Theme().Dark).Active(c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, theme.ContextRadii(c).MD)
+		FrostSurface(panel.Padding(design.Sp(1)).Border(.5, c.Theme().Border), theme.ResolveWithSystem(theme.IDSystem, c.Theme().Dark).ActiveFor(c, c.Theme().Dark), c.Theme().Dark, c.Theme().Surface, theme.ContextRadii(c).MD)
 		for _, option := range options {
 			item := sel.Item(option).FillWidth().MinHeight(36).Padding(design.Sp(1.75), design.Sp(3)).Radius(theme.ContextRadii(c).SM)
 			if item.Highlighted() || option == *value {

@@ -66,7 +66,7 @@ type whaleSectionDialog struct {
 // invoke a model merely by mounting the section. Only settings/catalog reads
 // are made automatically, as in the original contribution.
 func WhaleSettingsSection(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted, border := chrome.Color(colors.FG), chrome.Color(colors.Muted), chrome.Color(colors.Border)
 	w := m.WhaleSettings
 	s := w.State

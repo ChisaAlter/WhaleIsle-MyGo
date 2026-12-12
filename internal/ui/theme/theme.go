@@ -261,18 +261,19 @@ func (t Theme) BackgroundColor() string {
 }
 
 // Active returns the palette for the theme's scheme. For system scheme it
-// uses systemDark to pick light or dark colors.
+// uses systemDark to pick light or dark colors. Active is pure and stateless:
+// it always returns t.Dark or t.Light directly.
 func (t Theme) Active(systemDark bool) Colors {
 	switch t.Scheme {
 	case SchemeDark:
-		return shownPalette(t.Dark)
+		return t.Dark
 	case SchemeLight:
-		return shownPalette(t.Light)
+		return t.Light
 	default:
 		if systemDark {
-			return shownPalette(t.Dark)
+			return t.Dark
 		}
-		return shownPalette(t.Light)
+		return t.Light
 	}
 }
 

@@ -18,7 +18,7 @@ func reviewDiscard(m Model, path string) {
 }
 
 func paintDiscard(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	if w.Discard == nil {
 		return

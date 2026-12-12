@@ -46,7 +46,7 @@ func configurationProviders(c *ui.Context, m Model, s store.ViewState, ns store.
 		route := route
 		profile := ui.Column(c.Key("provider-profile/" + route)).FillWidth().MinWidth(0).Gap(design.Sp(3))
 		if !editor {
-			profile = chrome.FrostSurface(profile.Gap(design.Sp(2)).Padding(design.Sp(3.5), design.Sp(4)), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().Surface, 12).Border(0.5, c.Theme().Border.Alpha(0.45))
+			profile = chrome.FrostSurface(profile.Gap(design.Sp(2)).Padding(design.Sp(3.5), design.Sp(4)), fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), m.SystemDark, c.Theme().Surface, 12).Border(0.5, c.Theme().Border.Alpha(0.45))
 		}
 		profile.Children(func() {
 			entry, hasEntry := configurationProviderMetadata(m, ns.NS, []string{"providers", route})

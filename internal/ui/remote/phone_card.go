@@ -124,7 +124,7 @@ func phoneDeviceDisplayName(device phonedevices.PublicPhoneDevice, index int) st
 }
 
 func forgetPhoneRecordConfirm(c *ui.Context, m Model, device phonedevices.PublicPhoneDevice, index int, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	title := phoneDeviceDisplayName(device, index)
 	open := true
 	ui.DialogBaseWithOptions(c.Key("forget-phone-local-record"), &open, ui.DialogOptions{OnDismiss: func() {

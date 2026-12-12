@@ -134,7 +134,7 @@ func miniPlayerSeat(bounds mygo.Rectangle) mygo.Rectangle {
 func (b *Controller) paintMiniPlayerOverlay(c *ui.Context, p *browserMiniPlayer, conversation, r mygo.Rectangle) {
 	ui.Overlay(c, func() {
 		dark := c.Theme().Dark
-		colors := theme.ResolveWithSystem(theme.IDSystem, dark).Active(dark)
+		colors := theme.ResolveWithSystem(theme.IDSystem, dark).ActiveFor(c, dark)
 		panelRadius := theme.ContextRadii(c).Panel
 		seatRadius := max(float32(0), panelRadius-miniPlayerSeatInset)
 		panel := chrome.FloatingCardSurface(

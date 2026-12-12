@@ -29,7 +29,7 @@ func NamespaceBody(c *ui.Context, m Model, namespace string) bool {
 		return false
 	}
 	ns := snap.Namespaces[0]
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	disabled := !snap.ClientReady || !snap.Writable || snap.Loading || snap.Saving
 	ui.Column(c.Key("plugin-namespace-" + namespace)).FillWidth().MinWidth(0).Gap(design.Sp(3.5)).Children(func() {

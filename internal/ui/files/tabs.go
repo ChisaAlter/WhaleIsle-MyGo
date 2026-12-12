@@ -392,7 +392,7 @@ func paintTabChip(c *ui.Context, m Model, w *WorkspaceTabs, tab *FileTab, fg, mu
 	hovered := chip.Hovered()
 	switch {
 	case active:
-		chip.Background(chrome.FrostInset(fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, c.Theme().SurfaceHover))
+		chip.Background(chrome.FrostInset(fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), m.SystemDark, c.Theme().SurfaceHover))
 	case hovered:
 		chip.Background(muted.Alpha(.16))
 	}
@@ -412,7 +412,7 @@ func paintTabChip(c *ui.Context, m Model, w *WorkspaceTabs, tab *FileTab, fg, mu
 			selectFile(m, tab.Path)
 		}
 		if dirty {
-			accent := chrome.Color(fonttheme.Resolve(m.ThemeID).Active(m.SystemDark).Accent)
+			accent := chrome.Color(fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Accent)
 			ui.Box(c).Size(6, 6).Shrink(0).Radius(design.RadiusFull).Background(accent).Tooltip(i18n.T(i18n.KeySurfacesFilesDirty))
 		}
 		closeLabel := i18n.T(i18n.KeySurfacesFilesClose)
@@ -456,7 +456,7 @@ func paintBrowseButton(c *ui.Context, m Model, muted ui.Color) {
 // paintPendingClose shows the unsaved-tab decision for the tab that requested a
 // close, instead of a second modal over the editor.
 func paintPendingClose(c *ui.Context, m Model, w *WorkspaceTabs, muted ui.Color) {
-	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	if w.PendingClose == "" {
 		return
 	}

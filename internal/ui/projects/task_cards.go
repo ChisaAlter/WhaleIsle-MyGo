@@ -194,7 +194,7 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 			delete(o.requested, preview.ID)
 		}
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	state, executor, reason, next := taskCardStatus(p, card, m.Team, queue)
 	box := ui.Column(c).Label("Task card: "+card.ID).FillWidth().MinWidth(0).Gap(design.Sp(2)).Radius(design.RadiusXL).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(1, chrome.Color(colors.Border)).TextColor(chrome.Color(colors.FG))
 	if mode.Mode == "strip" {
@@ -533,7 +533,7 @@ func taskCardMenu(c *ui.Context, m Model, p projectflow.Project, card projectflo
 	if len(actions) == 0 && !archive {
 		return
 	}
-	button := projectIconButton(c, "task-more", "More task actions: "+card.Title, "more", chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Muted))
+	button := projectIconButton(c, "task-more", "More task actions: "+card.Title, "more", chrome.Color(theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Muted))
 	button.Menu(func(menu *ui.Menu) {
 		for _, action := range actions {
 			if menu.Item(action.label).Disabled(action.disabled).Chosen() && m.OnRequestQueue != nil {
@@ -612,7 +612,7 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 				button := ui.ButtonBase(c).Label(work.Title + " · " + tr("查看过程", "View process")).FillWidth().MinWidth(0).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(work.WorkerSessionID == "" || m.Busy || !current || historical && actions.OpenAssignment == nil || !historical && actions.OpenCurrent == nil)
 				button.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
-						taskStateDot(c, work.Status, chrome.Color(theme.Resolve(m.ThemeID).Active(m.SystemDark).Accent))
+						taskStateDot(c, work.Status, chrome.Color(theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Accent))
 						ui.Text(c, work.Title).Grow(1).MinWidth(0).FontSize(theme.InterfaceSize(13))
 						ui.Text(c, work.MemberName+" · "+stateLabel(work.Status)).FontSize(theme.InterfaceSize(12))
 					})

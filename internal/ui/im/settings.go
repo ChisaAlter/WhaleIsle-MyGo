@@ -13,7 +13,7 @@ import (
 // SettingsView is the dsh-im settings.remote.tab Channels contribution. The
 // conversation history and message composer belong to the standalone IM panel.
 func SettingsView(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	m.Embedded = true
 	if m.Store == nil {

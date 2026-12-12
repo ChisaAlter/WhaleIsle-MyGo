@@ -26,7 +26,7 @@ func jobsHeader(c *ui.Context, m Model) {
 	if m.Sizes != nil {
 		compact = m.Sizes.Center-48 <= 560
 	}
-	jobsHeaderView(c, controller, compact, theme.Resolve(m.ThemeID).Active(m.SystemDark))
+	jobsHeaderView(c, controller, compact, theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark))
 }
 
 // The header remains mounted while the popup is closed: only the popup's

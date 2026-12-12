@@ -40,7 +40,7 @@ func modelNamespaceEditor(c *ui.Context, m Model, namespace string, onCancel fun
 		return false
 	}
 	ns := snap.Namespaces[0]
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	inputs := ui.Local(container, "inputs", func() map[string]*string { return map[string]*string{} })
 	probe := ui.Local(container, "model-probe", func() modelProbeState { return modelProbeState{} })

@@ -73,7 +73,7 @@ func renderDesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding,
 		return false
 	}
 	t := tk(c)
-	colors := theme.Resolve(themeID).Active(systemDark)
+	colors := theme.Resolve(themeID).ActiveFor(c, systemDark)
 	fg, muted, bg := t.Foreground, t.MutedForeground, t.Background
 	topPad := max(design.Sp(10), settingsTitleBarTopInset(c.TitleBar()))
 	sidePad := design.Sp(10)

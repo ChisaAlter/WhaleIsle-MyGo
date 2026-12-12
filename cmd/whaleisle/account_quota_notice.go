@@ -98,7 +98,7 @@ func (s *mainState) syncAccountQuotaNotice(c *ui.Context) {
 	s.mu.Lock()
 	themeID := s.themeID
 	s.mu.Unlock()
-	colors := theme.Resolve(themeID).Active(mygo.Theme.IsDark())
+	colors := theme.Resolve(themeID).ActiveFor(c, mygo.Theme.IsDark())
 	open := true
 	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
 		chrome.RevealOverlay(c, backdrop, panel, ui.RGBA(0, 0, 0, .4))

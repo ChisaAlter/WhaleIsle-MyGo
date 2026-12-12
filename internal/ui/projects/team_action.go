@@ -87,7 +87,7 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 		c.After(time.Second)
 	}
 	s := m.State
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	root := ui.Column(c.Key("project-team-body:" + m.Project.CoordinatorSessionID)).FillWidth().MinWidth(0).MinHeight(0).Gap(design.Sp(2.5))
 	scroll := ui.Local(root, "team-scroll", func() teamSurfaceScroll { return teamSurfaceScroll{} })
@@ -379,7 +379,7 @@ func teamHasRecentCompletion(tasks []projectflow.TeamTask) bool {
 }
 
 func projectTeamMember(c *ui.Context, m ProjectTeamModel, member projectflow.TeamMember, label string) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	muted := chrome.Color(colors.Muted)
 	runningJob := false
 	for _, id := range m.Project.Activity.RunningJobSessionIDs {
@@ -486,7 +486,7 @@ func projectTeamMember(c *ui.Context, m ProjectTeamModel, member projectflow.Tea
 }
 
 func projectTeamTask(c *ui.Context, m ProjectTeamModel, task projectflow.TeamTask, labels map[string]string) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
 	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.75), design.Sp(3.25)).Radius(teamCardRadius).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(.5, chrome.Color(colors.Border)).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(2)).AlignItems(ui.Start).Children(func() {

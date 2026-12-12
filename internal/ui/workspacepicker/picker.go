@@ -118,7 +118,7 @@ func View(c *ui.Context, m Model) {
 	if request == nil {
 		return
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	if request.Mode == "pick" {
 		if m.Anchor.Valid() {
 			pickMenu(c, m, snap, request, colors)

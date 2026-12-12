@@ -93,7 +93,7 @@ func scopeDiff(m Model, path string, staged bool) {
 	refreshWithForce(m, true)
 }
 func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	if w == nil {
 		return

@@ -23,7 +23,7 @@ func HeroOption(c *ui.Context, m Model, snap session.ViewState, chooseWorkspace 
 		// A stale controller projection must never act on the previous folder.
 		return
 	}
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	ink := chrome.Color(colors.Muted)
 	action := m.OnCreateFromDraft
 	label := tr("新建 Project", "Create Project")

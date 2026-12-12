@@ -23,7 +23,7 @@ func (q *QuickChat) applyTheme(c *ui.Context) {
 	t := *c.Theme()
 	if q.owner != nil && q.owner.Store != nil {
 		resolved := fonttheme.Resolve(q.owner.Store.Get().Theme)
-		colors := resolved.Active(t.Dark)
+		colors := fonttheme.BeginRevealFrame(c, resolved.Active(t.Dark))
 		if resolved.Scheme == fonttheme.SchemeDark {
 			t.Dark = true
 		} else if resolved.Scheme == fonttheme.SchemeLight {

@@ -15,7 +15,7 @@ import (
 )
 
 func projectMarkdown(c *ui.Context, m Model, body string) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	markdown.View(c, body, markdown.Style{DocumentLayout: true, FontSize: theme.InterfaceSize(13), FG: chrome.Color(colors.FG), Muted: chrome.Color(colors.Muted), CodeBG: chrome.Color(colors.Field), Accent: chrome.Color(colors.Accent), Dark: m.SystemDark})
 }
 

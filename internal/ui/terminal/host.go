@@ -112,7 +112,7 @@ func HostView(c *ui.Context, h *HostState, store *hostterminal.Store, session, t
 		*actions.StartFresh = false
 		v = store.Snapshot(session).Value
 	}
-	colors := theme.Resolve(themeID).Active(dark)
+	colors := theme.Resolve(themeID).ActiveFor(c, dark)
 	target := fmt.Sprintf("%d:%s:%s", v.Owner, session, v.ActiveID)
 	if target != h.closeTarget {
 		h.closeTarget = target

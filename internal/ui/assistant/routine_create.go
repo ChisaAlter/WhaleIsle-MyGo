@@ -146,7 +146,7 @@ func routineCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 			}
 			for _, row := range s.Candidates {
 				row := row
-				chrome.FrostSurface(ui.Column(c.Key("create-candidate-"+row.ID)).Border(.5, border).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, field, 12).Children(func() {
+				chrome.FrostSurface(ui.Column(c.Key("create-candidate-"+row.ID)).Border(.5, border).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)), fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), m.SystemDark, field, 12).Children(func() {
 					ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantNewRecord), row.Name, row.ID, row.Prompt, row.Schedule, row.Timezone, row.Enabled)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 					if w.OnAdopt != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantUseRecord)+row.ID, blocked).Clicked() {
 						w.OnAdopt(row.ID)

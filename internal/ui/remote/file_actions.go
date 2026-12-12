@@ -22,7 +22,7 @@ func remoteFileActionKey(s remotestore.FileSnapshot) string {
 }
 
 func remoteFileActionsView(c *ui.Context, m Model, s remotestore.FileSnapshot, disabled bool) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	a := &m.FileEditor.Actions
 	key := remoteFileActionKey(s)
 	if a.Key != "" && a.Key != key {

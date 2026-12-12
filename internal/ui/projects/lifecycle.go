@@ -22,7 +22,7 @@ func restoreProjectOrigin(c *ui.Context, m Model) {
 func projectRenameDialog(c *ui.Context, m Model) {
 	open := true
 	_, viewportHeight := c.Size()
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	close := func() {
 		if !m.Busy && m.OnCancelRename != nil {
 			m.OnCancelRename()
@@ -84,7 +84,7 @@ func projectRenameDialog(c *ui.Context, m Model) {
 func projectArchiveDialog(c *ui.Context, m Model) {
 	open := true
 	_, viewportHeight := c.Size()
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	close := func() {
 		if !m.Busy && m.OnCancelArchive != nil {
 			m.OnCancelArchive()

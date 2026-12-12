@@ -104,7 +104,7 @@ func observePlanHistory(m Model) {
 }
 
 func paintPlanTabs(c *ui.Context, m Model) {
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	if m.Tabs == nil {
 		return
 	}
@@ -153,7 +153,7 @@ func paintPlanResource(c *ui.Context, m Model) bool {
 	}
 	target, _ := planpreview.ParseAddress(address)
 	readState := syncSubagentPlanRead(m, address, target)
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted, accent := chrome.Color(colors.FG), chrome.Color(colors.Muted), chrome.Color(colors.Accent)
 	root := ui.Column(c.Key("plan-resource:" + sid)).Fill().MinHeight(0).Gap(design.Sp(1.5))
 	type navigation struct{ Current, Draft, Error string }

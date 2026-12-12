@@ -15,7 +15,7 @@ func SystemPromptView(c *ui.Context, m Model, msg session.Message, fg, muted ui.
 	key := "system-prompt:" + m.Snapshot.PlanHistoryBinding + ":" + m.Snapshot.SelectedID + ":" + msg.ID
 	box := ui.Column(c.Key(key)).FillWidth().MinWidth(0)
 	open := ui.Local(box, "open", func() bool { return false })
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	title := i18n.T(i18n.KeyChatSystemPrompt)
 	if msg.EventType == "system-prompt-update" {
 		title = i18n.T(i18n.KeyChatSystemPromptUpdate)

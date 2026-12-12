@@ -23,7 +23,7 @@ func agentText(zh, en string) string {
 func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 	snap := m.Snapshot
 	v := m.Store.SyncAgentNavigation(snap.PlanHistoryBinding)
-	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	fg, muted, border := chrome.Color(colors.FG), chrome.Color(colors.Muted), chrome.Color(colors.Border)
 	paneBg := chrome.Color(colors.Field)
 	if design.For(c).Glass || chrome.BackdropActive() {

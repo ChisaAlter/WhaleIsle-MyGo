@@ -93,7 +93,7 @@ func openUICompatStatus(c *ui.Context, m Model, instanceID string) {
 		return
 	}
 	st := b.Status()
-	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
+	palette := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	if st.Err != "" {
 		ui.Text(c, st.Err).Selectable().FontSize(11)
 	}

@@ -101,7 +101,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 		if s.Pending != nil && !s.Busy {
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantACatalogOperationIsAwaitingVerification)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 		}
-		chrome.FrostSurface(ui.Column(c.Key("contacts-section-editor")).Border(.5, border).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)), fonttheme.Resolve(m.ThemeID).Active(m.SystemDark), m.SystemDark, field, 12).Children(func() {
+		chrome.FrostSurface(ui.Column(c.Key("contacts-section-editor")).Border(.5, border).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)), fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), m.SystemDark, field, 12).Children(func() {
 			label := i18n.T(i18n.KeyMiscAssistantNewSection)
 			if s.EditingSection != "" {
 				label = i18n.T(i18n.KeyMiscAssistantRenameSection)

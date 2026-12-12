@@ -163,7 +163,7 @@ func (s *mainState) syncNativeUpdateModal(c *ui.Context, owner *mygo.Window) {
 	vendorReady := s.readVendorReady(owner)
 	resolved := theme.ResolveWithSystem(themeID, mygo.Theme.IsDark())
 	dark := resolved.Scheme == theme.SchemeDark
-	colors := resolved.Active(dark)
+	colors := resolved.ActiveFor(c, dark)
 	m := s.withNativeReleases(owner, launcher.Model{Version: buildVersion, VendorReady: vendorReady, SystemDark: dark})
 	ui.DialogBase(c.Key("native-update-center"), &open, func(backdrop, panel ui.Element) {
 		mask := ui.RGBA(0, 0, 0, .24)
