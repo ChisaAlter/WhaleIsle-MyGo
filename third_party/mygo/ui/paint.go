@@ -645,7 +645,7 @@ func (p *Painter) popClip() {
 // background, underline or strikethrough of ts, and the colors, backgrounds
 // and lines of the spans of sp, if any.
 func (p *Painter) textLayout(l *text.Layout, x, y float32, color Color, ts textStyle, sp *spanPaint) {
-	if l == nil {
+	if l == nil || len(l.Lines) == 0 {
 		return
 	}
 	sys := p.rt.text
@@ -653,15 +653,19 @@ func (p *Painter) textLayout(l *text.Layout, x, y float32, color Color, ts textS
 	deco := decoration{underline: ts.underline, wavy: ts.wavy, strike: ts.strike, color: ts.decoColor, thick: ts.decoThick}
 	shade := text.ShadeOf(color.R, color.G, color.B)
 	start := int32(len(p.s.Glyphs))
+	clipTop, clipBottom := p.clip.Y, p.clip.Y+p.clip.H
+	clipLeft, clipRight := p.clip.X*s, (p.clip.X+p.clip.W)*s
+	gl := sys.OpenGlyphs(s, p.opaque)
+	defer gl.Close()
 	var run *glyphRun
-	if sys.JoinsGlyphs() {
+	if gl.JoinsGlyphs() {
 		// The engine's, whose buffers each text reuses.
 		run = &p.rt.glyphRun
 		run.ids, run.pens, run.glyphs = run.ids[:0], run.pens[:0], run.glyphs[:0]
 	}
 	for li := range l.Lines {
 		line := &l.Lines[li]
-		if y+line.Y > p.clip.Y+p.clip.H || y+line.Y+line.Height < p.clip.Y {
+		if y+line.Y > clipBottom || y+line.Y+line.Height < clipTop {
 			continue
 		}
 		if ts.background.A > 0 && line.Width > 0 {
@@ -670,10 +674,10 @@ func (p *Painter) textLayout(l *text.Layout, x, y float32, color Color, ts textS
 		if sp != nil {
 			sp.backgrounds(p, line, x, y)
 		}
-		baseline := sys.Baseline((y + line.Baseline) * s)
+		baseline := gl.Baseline((y + line.Baseline) * s)
 		for _, g := range line.Glyphs {
 			pen := (x + g.X) * s
-			if pen > (p.clip.X+p.clip.W)*s || pen+(g.Advance+g.Size)*s < p.clip.X*s {
+			if pen > clipRight || pen+(g.Advance+g.Size)*s < clipLeft {
 				continue
 			}
 			ix := float32(math.Floor(float64(pen)))
@@ -683,7 +687,7 @@ func (p *Painter) textLayout(l *text.Layout, x, y float32, color Color, ts textS
 					glyphShade = text.ShadeOf(glyphColor.R, glyphColor.G, glyphColor.B)
 				}
 			}
-			gi := sys.Glyph(g.Font, g.ID, s, pen, glyphShade, p.opaque)
+			gi := gl.Glyph(g.Font, g.ID, pen, glyphShade)
 			if !gi.OK {
 				continue
 			}
@@ -694,19 +698,29 @@ func (p *Painter) textLayout(l *text.Layout, x, y float32, color Color, ts textS
 				Color: glyphColor.scene(), Wide: p.glyphWide(glyphColor), Colored: gi.Colored, Subpixel: gi.Subpixel, Thin: gi.Thin,
 			}
 			if run != nil {
-				run.add(p, g, gi, pen, sg, glyphShade, baseline)
+				run.add(&gl, p, g, gi, pen, sg, glyphShade, baseline)
 				continue
 			}
 			p.s.Glyphs = append(p.s.Glyphs, sg)
 		}
 		if run != nil {
-			run.flush(p, baseline)
+			run.flush(&gl, p, baseline)
 		}
-		if sp != nil {
-			sp.lines(p, l, li, x, y, color, deco)
-		}
-		if deco.underline || deco.strike {
-			p.decorations(l, li, 0, len(line.Glyphs), x, y, deco, color)
+	}
+	gl.Close()
+	hasSpanDeco := sp.hasDecorations()
+	if hasSpanDeco || deco.underline || deco.strike {
+		for li := range l.Lines {
+			line := &l.Lines[li]
+			if y+line.Y > clipBottom || y+line.Y+line.Height < clipTop {
+				continue
+			}
+			if hasSpanDeco {
+				sp.lines(p, l, li, x, y, color, deco)
+			}
+			if deco.underline || deco.strike {
+				p.decorations(l, li, 0, len(line.Glyphs), x, y, deco, color)
+			}
 		}
 	}
 	if end := int32(len(p.s.Glyphs)); end > start {
@@ -728,26 +742,26 @@ type glyphRun struct {
 
 // add takes a glyph, its pen at pen and its scene glyph sg, into the run
 // if it shares pixels with the last, else starts a run with it.
-func (r *glyphRun) add(p *Painter, g text.Glyph, gi text.GlyphImage, pen float32, sg scene.Glyph, shade text.Shade, baseline float32) {
+func (r *glyphRun) add(gl *text.GlyphLookup, p *Painter, g text.Glyph, gi text.GlyphImage, pen float32, sg scene.Glyph, shade text.Shade, baseline float32) {
 	if n := len(r.glyphs); n > 0 {
 		prev := &r.glyphs[n-1]
-		if g.Font == r.font && sg.Color == prev.Color && sg.Wide == prev.Wide && !gi.Colored && p.rt.text.Shares(r.last, prev.X, prev.Y, gi, sg.X, sg.Y) {
+		if g.Font == r.font && sg.Color == prev.Color && sg.Wide == prev.Wide && !gi.Colored && gl.Shares(r.last, prev.X, prev.Y, gi, sg.X, sg.Y) {
 			r.ids, r.pens, r.glyphs, r.last = append(r.ids, g.ID), append(r.pens, pen), append(r.glyphs, sg), gi
 			return
 		}
-		r.flush(p, baseline)
+		r.flush(gl, p, baseline)
 	}
 	r.font, r.shade, r.last = g.Font, shade, gi
 	r.ids, r.pens, r.glyphs = append(r.ids, g.ID), append(r.pens, pen), append(r.glyphs, sg)
 }
 
 // flush paints the run: one glyph as it is, more joined.
-func (r *glyphRun) flush(p *Painter, baseline float32) {
+func (r *glyphRun) flush(gl *text.GlyphLookup, p *Painter, baseline float32) {
 	switch n := len(r.glyphs); {
 	case n == 1:
 		p.s.Glyphs = append(p.s.Glyphs, r.glyphs[0])
 	case n > 1:
-		gi := p.rt.text.GlyphRun(r.font, r.ids, r.pens, p.scale, r.shade, p.opaque)
+		gi := gl.GlyphRun(r.font, r.ids, r.pens, r.shade)
 		if !gi.OK {
 			p.s.Glyphs = append(p.s.Glyphs, r.glyphs...)
 			break

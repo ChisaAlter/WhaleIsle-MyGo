@@ -49,12 +49,16 @@ func (s *ScopedStore) allows(id string) bool {
 	return s.pendingLocked(id) != nil
 }
 func (s *ScopedStore) resolveScoped(id string, out dsh.EventResultOutcome) {
+	s.resolveScopedDecision(id, out, false)
+}
+
+func (s *ScopedStore) resolveScopedDecision(id string, out dsh.EventResultOutcome, freshPlan bool) {
 	if !s.valid() {
 		return
 	}
 	s.mu.Lock()
 	p := s.pendingLocked(id)
-	if p == nil || p.Sending || p.Continued || s.waiters[id] == nil {
+	if p == nil || p.Sending || p.Continued || (freshPlan && p.Error != nil) || s.waiters[id] == nil {
 		s.mu.Unlock()
 		return
 	}
@@ -112,7 +116,7 @@ func (s *ScopedStore) ResolveDeny(id string) {
 	}
 	s.resolveScoped(id, approvalOutcome(outcomeRejected))
 }
-func (s *ScopedStore) sendAnswer(id string, answer userQuestionsAnswer) {
+func (s *ScopedStore) sendAnswer(id string, answer userQuestionsAnswer, planAction planAttemptMode) {
 	if !s.allows(id) {
 		return
 	}
@@ -125,16 +129,12 @@ func (s *ScopedStore) sendAnswer(id string, answer userQuestionsAnswer) {
 	continued, agent, call := p.Continued, p.AgentID, p.CallID
 	s.unlockPublish()
 	if continued {
-		out := api.AskUserQuestionAnswer{Answers: make([]questionAnswerItem, 0, len(answer.Answers))}
-		for _, item := range answer.Answers {
-			out.Answers = append(out.Answers, questionAnswerItem{Id: item.ID, Selected: item.Selected, Custom: item.Custom})
-		}
-		s.submitQuestionAnswerBound(s.scope.Context(), agent, call, out, s.scope.Client(), func() bool { return s.allows(id) })
+		s.submitQuestionAnswerWithPlan(s.scope.Context(), agent, call, questionAnswerRPCPayload(answer), s.scope.Client(), func() bool { return s.allows(id) }, planAction)
 		return
 	}
 	raw, err := json.Marshal(answer)
 	if err == nil {
-		s.resolveScoped(id, dsh.EventResultOutcome{Kind: "result", Value: raw})
+		s.resolveScopedDecision(id, dsh.EventResultOutcome{Kind: "result", Value: raw}, planAction == planAttemptFresh)
 	}
 }
 func (s *ScopedStore) ResolveQuestions(id string) {
@@ -153,7 +153,7 @@ func (s *ScopedStore) ResolveQuestions(id string) {
 	}
 	answer := ds.buildAnswer()
 	s.unlockPublish()
-	s.sendAnswer(id, answer)
+	s.sendAnswer(id, answer, planAttemptNone)
 }
 func (s *ScopedStore) ApprovePlanReview(id string) {
 	s = s.forExplicitGesture()
@@ -165,14 +165,14 @@ func (s *ScopedStore) ApprovePlanReview(id string) {
 	}
 	s.mu.Lock()
 	p, ds := s.pendingLocked(id), s.questionDrafts[id]
-	if p == nil || p.Event != EventUserQuestions || p.Sending || ds == nil {
+	if p == nil || p.Event != EventUserQuestions || p.Sending || p.Error != nil || ds == nil {
 		s.unlockPublish()
 		return
 	}
 	review := planReviewOf(ds.req.Questions)
 	s.unlockPublish()
 	if review != nil {
-		s.sendAnswer(id, userQuestionsAnswer{Answers: []userQuestionsAnswerItem{{ID: review.ID, Selected: []string{review.Approve.Label}}}})
+		s.sendAnswer(id, userQuestionsAnswer{Answers: []userQuestionsAnswerItem{{ID: review.ID, Selected: []string{review.Approve.Label}}}}, planAttemptFresh)
 	}
 }
 func (s *ScopedStore) DismissPlanReview(id string) {
@@ -185,7 +185,7 @@ func (s *ScopedStore) DismissPlanReview(id string) {
 	}
 	s.mu.Lock()
 	p, ds := s.pendingLocked(id), s.questionDrafts[id]
-	if p == nil || p.Event != EventUserQuestions || p.Sending || ds == nil || planReviewOf(ds.req.Questions) == nil {
+	if p == nil || p.Event != EventUserQuestions || p.Sending || p.Error != nil || ds == nil || planReviewOf(ds.req.Questions) == nil {
 		s.unlockPublish()
 		return
 	}
@@ -200,7 +200,7 @@ func (s *ScopedStore) DismissPlanReview(id string) {
 		return
 	}
 	s.unlockPublish()
-	s.resolveScoped(id, dsh.EventResultOutcome{Kind: "rejected", Error: &dsh.EventRejection{Name: "UserQuestionError", Code: "ASK_CANCELLED", Message: "the user cancelled ask_user_question"}})
+	s.resolveScopedDecision(id, dsh.EventResultOutcome{Kind: "rejected", Error: &dsh.EventRejection{Name: "UserQuestionError", Code: "ASK_CANCELLED", Message: "the user cancelled ask_user_question"}}, true)
 }
 func (s *ScopedStore) Retry(id string) {
 	s = s.forExplicitGesture()
@@ -227,9 +227,10 @@ func (s *ScopedStore) Retry(id string) {
 	if p.Continued {
 		ds := s.questionDrafts[id]
 		plan := ds != nil && planReviewOf(ds.req.Questions) != nil
+		agent, call := p.AgentID, p.CallID
 		s.unlockPublish()
 		if plan {
-			s.ApprovePlanReview(id)
+			s.submitQuestionAnswerWithPlan(s.scope.Context(), agent, call, api.AskUserQuestionAnswer{}, s.scope.Client(), func() bool { return s.allows(id) }, planAttemptRetry)
 		} else {
 			s.ResolveQuestions(id)
 		}

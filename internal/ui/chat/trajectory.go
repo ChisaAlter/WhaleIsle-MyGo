@@ -40,6 +40,8 @@ type TrajectoryModel struct {
 	CallsCollapsed *bool
 	// DetailTab is overview|args|result|timing|options|usage for the inspector.
 	DetailTab *string
+	// LineWrap is a desktop presentation preference, not a Host mutation.
+	LineWrap *TrajectoryLineWrap
 	// OnCopyDetail copies the active inspector text (Electron event-details copy).
 	OnCopyDetail func(text string)
 }
@@ -357,7 +359,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 						if *detailTab == "request-events" {
 							copyBody = requestEvents
 						}
-						trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, copyBody, fg, muted)
+						trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, copyBody, fg, muted, m.LineWrap)
 					case "schema", "request-header":
 						copyBody = schemaPayload
 						if *detailTab == "request-header" {
@@ -366,7 +368,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 						if copyBody == "" {
 							ui.Text(c, trajectoryText("历史记录未提供此数据", "Not available in loaded history")).TextColor(muted)
 						} else {
-							trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, copyBody, fg, muted)
+							trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, copyBody, fg, muted, m.LineWrap)
 						}
 					case "args":
 						body := detail.Input
@@ -377,7 +379,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 							body = detail.RawHint
 						}
 						copyBody = body
-						trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, body, fg, muted)
+						trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, body, fg, muted, m.LineWrap)
 					case "result":
 						body := detail.Output
 						if body == "" {
@@ -387,7 +389,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 							body = i18n.T(i18n.KeyTrajNoResult)
 						}
 						copyBody = body
-						trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, body, fg, muted)
+						trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, body, fg, muted, m.LineWrap)
 					case "timing":
 						copyBody = trajectoryTimingDetail(*detail)
 						ui.Text(c, copyBody).FontSize(theme.InterfaceSize(12)).TextColor(fg)
