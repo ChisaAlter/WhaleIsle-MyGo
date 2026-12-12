@@ -56,7 +56,7 @@ func (o *ObserverState) requestMode(card projectflow.RequestCard, initial string
 	return mode
 }
 
-func observerRequests(c *ui.Context, m Model, o *ObserverState, p projectflow.Project) {
+func observerRequests(c *ui.Context, m Model, o *ObserverState, p projectflow.Project, query string) {
 	queue := m.RequestQueue
 	if queue == nil {
 		queue = p.Queue
@@ -78,12 +78,17 @@ func observerRequests(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 	}
 	ordered := make([]projectflow.RequestCard, 0, len(visible))
 	seen := map[string]bool{}
-	if len(o.Attention.Items) > 0 {
-		ui.Text(c, fmt.Sprintf(tr("需要你 · %d", "Needs you · %d"), max(o.Attention.Total, len(o.Attention.Items)))).FontSize(theme.InterfaceSize(12)).FontWeight(600)
-		for _, card := range o.Attention.Items {
-			seen[card.ID] = true
-			observerTaskCard(c.Key(p.ID+"/"+card.ID), m, o, p, card, "card", queue)
+	found := false
+	for _, card := range o.Attention.Items {
+		seen[card.ID] = true
+		if !observerRequestMatches(card, query) {
+			continue
 		}
+		if !found {
+			ui.Text(c.Key("request-attention-heading"), fmt.Sprintf(tr("需要你 · %d", "Needs you · %d"), max(o.Attention.Total, len(o.Attention.Items)))).FontSize(theme.InterfaceSize(12)).FontWeight(600)
+		}
+		found = true
+		observerTaskCard(c.Key(p.ID+"/"+card.ID), m, o, p, card, "card", queue)
 	}
 	for _, id := range o.ReadingOrder {
 		if card, ok := byID[id]; ok && !seen[id] {
@@ -100,13 +105,17 @@ func observerRequests(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 	o.ReadingOrder = o.ReadingOrder[:0]
 	for _, card := range ordered {
 		o.ReadingOrder = append(o.ReadingOrder, card.ID)
+		if !observerRequestMatches(card, query) {
+			continue
+		}
+		found = true
 		initial := "strip"
 		if queue != nil && queue.Active != nil && queue.Active.ID == card.ID {
 			initial = "card"
 		}
 		observerTaskCard(c.Key(p.ID+"/"+card.ID), m, o, p, card, initial, queue)
 	}
-	if len(ordered) == 0 && len(o.Attention.Items) == 0 && o.CatalogLoaded["current"] && o.CatalogLoaded["completed"] {
+	if query == "" && len(ordered) == 0 && len(o.Attention.Items) == 0 && o.CatalogLoaded["current"] && o.CatalogLoaded["completed"] {
 		ui.Text(c, tr("任务会显示在这里。在Lead对话中描述目标，查看进展与交付。", "Tasks appear here. Describe a goal in the Lead conversation to follow progress and delivery.")).FontSize(theme.InterfaceSize(13))
 	}
 	requirementPageControls(c, m, o, "current")
@@ -123,13 +132,19 @@ func observerRequests(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 			}
 		})
 		for _, card := range o.Pages[kind].Items {
-			observerTaskCard(c.Key(p.ID+"/history/"+card.ID), m, o, p, card, "strip", queue)
+			if observerRequestMatches(card, query) {
+				found = true
+				observerTaskCard(c.Key(p.ID+"/history/"+card.ID), m, o, p, card, "strip", queue)
+			}
 		}
 		requirementPageControls(c, m, o, kind)
 	}
 	if o.Pages["completed"].Total > 0 {
 		ui.Text(c, fmt.Sprintf(tr("已交付 · %d", "Delivered · %d"), o.Pages["completed"].Total)).FontSize(theme.InterfaceSize(12))
 		requirementPageControls(c, m, o, "completed")
+	}
+	if query != "" && !found && (len(o.Pages) > 0 || len(o.Attention.Items) > 0 || len(visible) > 0) {
+		ui.Text(c.Key("request-filter-empty"), tr("已加载的需求中没有匹配项。", "No matching requests on loaded pages.")).FillWidth().MinWidth(0).FontSize(theme.InterfaceSize(13))
 	}
 }
 func requirementPageControls(c *ui.Context, m Model, o *ObserverState, kind string) {

@@ -196,10 +196,12 @@ func TestSanitizeComponentEnv(t *testing.T) {
 		"DSH_AUTH_TOKEN=tok2",
 		"MY_CUSTOM_CONTROL_TOKEN=tok3",
 		"SAFE_VAR=keep-me",
+		"UNDECLARED_PROVIDER_KEY=example",
 	}
 	got := sanitizeComponentEnv(base, "LAUNCHER_COMPONENT_ID=whalebridge", "SAFE_VAR=overridden")
 	joined := "\n" + strings.Join(got, "\n") + "\n"
 	for _, forbidden := range []string{
+		"UNDECLARED_PROVIDER_KEY=",
 		"DSH_DESKTOP_INSTALL_SECRET=",
 		"NODE_OPTIONS=",
 		"NODE_EXTRA_CA_CERTS=",

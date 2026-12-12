@@ -87,9 +87,8 @@ func pluginInventoryContent(c *ui.Context, a *PluginInventoryAccess, fg, muted u
 		return
 	}
 	s := a.Snapshot
-	v := s.View(i18n.Locale())
 	if !s.Connected {
-		ui.Text(c, pluginsText("运行时未连接。", "Runtime disconnected.")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+		kHint(c, pluginsText("运行时未连接。", "Runtime disconnected.")).Role(ui.RoleStatus)
 	}
 	if s.Err != nil {
 		settingsFailureLine(c, "plugins:inventory", providerCopy("没能读取插件实例，请重试。", "The plugin inventory could not be read. Try again."), s.Err.SentenceText())
@@ -102,6 +101,13 @@ func pluginInventoryContent(c *ui.Context, a *PluginInventoryAccess, fg, muted u
 			a.OnRefresh()
 		}
 	}
+	if !s.Ready {
+		if s.Connected && s.Err == nil {
+			kHint(c, pluginsText("正在读取插件库存…", "Loading plugin inventory…")).Role(ui.RoleStatus)
+		}
+		return
+	}
+	v := s.View(i18n.Locale())
 	// 0.3.13: one full-width search field, then the session plugins of the chosen
 	// Agent preset under a collapsible header that carries the preset select.
 	query := s.Query
@@ -123,9 +129,6 @@ func pluginInventoryContent(c *ui.Context, a *PluginInventoryAccess, fg, muted u
 			a.OnQuery(query)
 		}
 	})
-	if !s.Ready {
-		return
-	}
 	sessionHeader := ui.Column(c.Key("plugin-session-section")).FillWidth().MinWidth(0).Gap(design.Sp(2.5))
 	sessionOpen := ui.Local(sessionHeader, "open", func() bool { return true })
 	sessionHeader.Children(func() {
@@ -166,8 +169,12 @@ func pluginInventoryContent(c *ui.Context, a *PluginInventoryAccess, fg, muted u
 				if p.Broken != "" {
 					ui.Text(c, p.Broken).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
 				}
-				if len(p.Rows) == 0 && p.Broken == "" {
-					ui.Text(c, pluginsText("此预设没有匹配条目。", "No matching entries in this preset.")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+				if len(p.Rows) == 0 && p.Broken == "" && !v.Empty {
+					msg := pluginsText("此预设没有插件。", "No plugins in this preset.")
+					if v.Searching {
+						msg = pluginsText("此预设没有匹配条目。", "No matching entries in this preset.")
+					}
+					kHint(c, msg)
 				}
 				pluginInventoryCards(c.Key("inventory-preset-"+p.ID), a, p.Rows, fg, muted)
 			}
@@ -189,7 +196,18 @@ func pluginInventoryContent(c *ui.Context, a *PluginInventoryAccess, fg, muted u
 		}
 	})
 	if v.Empty {
-		ui.Text(c, pluginsText("没有匹配的插件实例。", "No matching plugin entries.")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+		ui.Column(c.Key("plugin-inventory-empty")).FillWidth().MinWidth(0).Padding(design.Sp(3), 0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			if !v.Searching {
+				settingsEmptyCopy(c, pluginsText("此视图没有插件实例。", "No plugin entries in this view."),
+					pluginsText("可切换 Agent 预设以查看其他会话插件。", "Switch Agent presets to view other session plugins."))
+				return
+			}
+			settingsEmptyCopy(c, pluginsText("没有匹配的插件实例。", "No matching plugin entries."),
+				pluginsText("试试其他关键词，或清除搜索。", "Try another keyword or clear the search."))
+			if a.OnQuery != nil && kButton(c, pluginsText("清除搜索", "Clear search")).Clicked() {
+				a.OnQuery("")
+			}
+		})
 	}
 }
 

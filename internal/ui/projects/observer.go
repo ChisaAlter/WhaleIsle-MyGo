@@ -34,9 +34,12 @@ type ObserverState struct {
 	libraryRequested     string                             `json:"-"`
 	memoryRequested      string                             `json:"-"`
 	previewSynced        string                             `json:"-"`
-	ReadingOrder         []string                           `json:"readingOrder,omitempty"`
-	OnLoadCatalog        func(string, int)                  `json:"-"`
-	OnPin, OnReturn      func()                             `json:"-"`
+	requestQuery         string
+	ReadingOrder         []string               `json:"readingOrder,omitempty"`
+	OnLoadCatalog        func(string, int)      `json:"-"`
+	OnSearchRequests     func(string)           `json:"-"`
+	RequestSearch        *ObserverRequestSearch `json:"-"`
+	OnPin, OnReturn      func()                 `json:"-"`
 	requests             map[string]projectflow.RequestCard
 	requested            map[string]string
 	reading              string
@@ -86,6 +89,7 @@ func (o *ObserverState) Project(m Model) (projectflow.Project, bool) {
 	return projectflow.Project{}, false
 }
 func (o *ObserverState) RefreshCatalog() {
+	o.RequestSearch = nil
 	o.CatalogLoaded = map[string]bool{}
 	o.CatalogErrors = map[string]string{}
 	o.Attention = projectflow.RequestPage{}
@@ -94,10 +98,12 @@ func (o *ObserverState) RefreshCatalog() {
 // DetachReads keeps the reading position and edited content while releasing
 // callbacks and making retained Host projections refresh on the next attach.
 func (o *ObserverState) DetachReads() {
-	o.OnLoadCatalog, o.OnPin, o.OnReturn = nil, nil, nil
+	o.OnLoadCatalog, o.OnSearchRequests, o.OnPin, o.OnReturn = nil, nil, nil, nil
+	o.RequestSearch = nil
 	o.Initialized = false
 	o.requested = nil
 	o.reading = ""
+	o.requestQuery = ""
 	o.CatalogLoaded = nil
 	o.CatalogErrors = nil
 }
@@ -265,13 +271,18 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 								widgets.Alert(c, options)
 							})
 						}
-						track := ui.Local(root, "requirements-scroll", func() teamSurfaceScroll { return teamSurfaceScroll{} })
-						if track.track.Y != track.applied {
-							o.Scroll.Y = track.track.Y
-						}
-						track.track.Y, track.applied = o.Scroll.Y, o.Scroll.Y
-						ui.Scroll(c.Key("requirements-reading")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).TrackScroll(&track.track).Children(func() {
-							ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(0, design.Sp(3), design.Sp(3), design.Sp(3)).Children(func() { observerRequests(c, m, o, p) })
+						query := observerRequestFilter(c, o, chrome.Color(colors.Muted), m.Busy)
+						read := c.Key(struct{ Host, Project, Lead string }{o.Host, o.ProjectID, o.CoordinatorSessionID})
+						track := ui.Local(root, "requirements-scroll", func() observerRequestScroll { return observerRequestScroll{} })
+						track.prepare(query, &o.Scroll)
+						ui.Scroll(read.Key("requirements-reading")).FillWidth().MinWidth(0).Grow(1).MinHeight(0).TrackScroll(&track.track).Children(func() {
+							ui.Column(read).FillWidth().MinWidth(0).Gap(design.Sp(2)).Padding(0, design.Sp(3), design.Sp(3), design.Sp(3)).Children(func() {
+								if outcome := o.RequestSearch; outcome != nil && outcome.Query == query {
+									observerSearchResults(read, m, outcome)
+									return
+								}
+								observerRequests(read, m, o, p, query)
+							})
 						})
 					})
 				}

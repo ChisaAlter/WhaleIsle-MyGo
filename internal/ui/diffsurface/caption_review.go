@@ -31,7 +31,7 @@ func (w *Workbench) CaptionReviewOpen() bool { return w != nil && w.captionRevie
 // Workbench above the retained workspace without changing its panel or dock.
 func CaptionAction(c *ui.Context, m Model, message, action string, overlay ...bool) bool {
 	w := m.Workbench
-	if w == nil || c == nil || w.Operation != nil || strings.TrimSpace(m.WorkspaceRoot) == "" || m.CaptionAdmission != nil && !m.CaptionAdmission() {
+	if w == nil || c == nil || w.Operation != nil || m.Unavailable != "" || strings.TrimSpace(m.WorkspaceRoot) == "" || !captionAdmitted(m) {
 		return false
 	}
 	modal := len(overlay) > 0 && overlay[0]
@@ -52,6 +52,7 @@ func CaptionAction(c *ui.Context, m Model, message, action string, overlay ...bo
 			w.resetStateForRoot(root, c.Services().Invalidate)
 		}
 		w.bindRoot(root)
+		w.localAdmission = m.CaptionAdmission
 		w.setInvalidate(c.Services().Invalidate)
 		beginGitOperation(c, w, word("正在初始化 Git", "Initializing Git"), func(ctx context.Context) gitOperationResult {
 			out, err := git.Initialize(root)
@@ -62,6 +63,7 @@ func CaptionAction(c *ui.Context, m Model, message, action string, overlay ...bo
 	if !w.RequestCaptionAction(m.WorkspaceRoot, message, action) {
 		return false
 	}
+	w.localAdmission = m.CaptionAdmission
 	if modal {
 		kind := "commit"
 		if w.Remote != nil {
@@ -104,13 +106,14 @@ func CaptionReview(c *ui.Context, m Model) {
 		return
 	}
 	seat := w.captionReview
-	if seat.valid == nil || !seat.valid() || seat.root != m.WorkspaceRoot || w.Root != seat.root {
+	if m.Unavailable != "" || seat.valid == nil || !seat.valid() || seat.root != m.WorkspaceRoot || w.Root != seat.root {
 		closeCaptionReview(w, seat)
 		return
 	}
 	owned := m
 	owned.WorkspaceRoot = seat.root
 	owned.CaptionAdmission = seat.valid
+	w.localAdmission = seat.valid
 	w.setInvalidate(c.Services().Invalidate)
 	w.finishAsync(owned)
 	open := true

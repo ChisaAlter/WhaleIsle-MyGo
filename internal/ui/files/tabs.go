@@ -23,25 +23,27 @@ import (
 // Switching tabs/workspaces never discards a draft. Runtime save queues are
 // deliberately omitted from recovery; reopening never flushes a draft.
 type Tabs struct {
-	explorerError    string
-	resourceObserver *resourceObserver
-	imageReadTab     *FileTab
-	textReader       *textReadQueue
-	readTab          *FileTab
-	readSerial       uint64
-	planRead         *session.PlanResourceRead
-	planReadAddress  string // runtime-only explicit user-open gate
-	planSession      string
-	Plans            planpreview.Resources
-	Preferences      *PreviewPreferences
-	floating         *floatingPreview
-	Workspaces       map[string]*WorkspaceTabs
-	Root             string
-	binding          string
-	boundRoot        string
-	closeSaving      bool
-	Tree             *workspacefs.DirectoryTree `json:"-"`
-	Search           *workspacefs.Search        `json:"-"`
+	explorerError                     string
+	resourceObserver                  *resourceObserver
+	imageReadTab                      *FileTab
+	textReader                        *textReadQueue
+	readTab                           *FileTab
+	readSerial                        uint64
+	planRead                          *session.PlanResourceRead
+	planReadAddress                   string // runtime-only explicit user-open gate
+	planSession                       string
+	Plans                             planpreview.Resources
+	Preferences                       *PreviewPreferences
+	floating                          *floatingPreview
+	Workspaces                        map[string]*WorkspaceTabs
+	Root                              string
+	binding                           string
+	boundRoot                         string
+	saveWriterRoot, saveWriterBinding string
+	saveWriter                        func(string, string) error
+	closeSaving                       bool
+	Tree                              *workspacefs.DirectoryTree `json:"-"`
+	Search                            *workspacefs.Search        `json:"-"`
 }
 type WorkspaceTabs struct {
 	// AutoRefreshDisabled is opt-out, so new workspaces watch by default.
@@ -585,5 +587,6 @@ func (t *Tabs) Bind(binding, root string) {
 	}
 	t.closeFloatingPreview()
 	t.explorerError = ""
+	t.saveWriter = nil
 	t.binding, t.boundRoot = binding, root
 }

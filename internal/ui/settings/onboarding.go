@@ -65,7 +65,10 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 	if controller == nil {
 		return false
 	}
-	s := controller.View()
+	return renderDesktopOnboarding(c, controller, controller.View(), account, themeID, systemDark)
+}
+
+func renderDesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, s store.OnboardingView, account *AccountAccess, themeID string, systemDark bool) bool {
 	if !s.Visible {
 		return false
 	}
@@ -74,7 +77,8 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 	fg, muted, bg := t.Foreground, t.MutedForeground, t.Background
 	topPad := max(design.Sp(10), settingsTitleBarTopInset(c.TitleBar()))
 	sidePad := design.Sp(10)
-	if vw, _ := c.Size(); vw > 0 && vw < 640 {
+	vw, _ := c.Size()
+	if vw > 0 && vw < 640 {
 		sidePad = design.Sp(5)
 	}
 	open := true
@@ -83,7 +87,7 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 		chrome.FrostSurface(panel.WidthPercent(100).HeightPercent(100).MinWidth(0).MinHeight(0).Padding(topPad, 0, 0, 0), colors, systemDark, bg, 0).Children(func() {
 			if s.Loading {
 				ui.Column(c).Fill().Center().Padding(0, sidePad, design.Sp(10), sidePad).Children(func() {
-					ui.Text(c, providerCopy("正在读取设置…", "Loading settings…")).TextColor(muted)
+					ui.Text(c, providerCopy("正在读取设置…", "Loading settings…")).TextColor(muted).Role(ui.RoleStatus)
 				})
 				return
 			}
@@ -111,7 +115,7 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 				}
 				anchor.Children(func() {
 					if s.Progress.Step != "welcome" && s.Progress.Step != "credit" {
-						ui.Text(c, title).FillWidth().FontSize(theme.InterfaceSize(30)).FontWeight(design.WeightSemibold).TextColor(fg).Focusable().AutoFocus()
+						ui.Text(c, title).FillWidth().FontSize(theme.InterfaceSize(30)).FontWeight(design.WeightSemibold).TextColor(fg).Role(ui.RoleHeading).Focusable().AutoFocus()
 						ui.Text(c, hint).FillWidth().FontSize(theme.InterfaceSize(15)).TextColor(muted)
 					}
 					switch s.Progress.Step {
@@ -126,19 +130,25 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 						if systemDark {
 							name += "-dark"
 						}
+						available := max(float32(0), vw-2*sidePad)
+						artWidth := min(float32(500), available)
+						artHeight := artWidth * (420.0 / 500.0)
 						art := func() {
 							if img := onboardingImage(c, name+".webp"); img != nil {
-								ui.Image(c, img).Width(500).MaxWidthPercent(100).Height(420).Fit(ui.Contain)
+								ui.Image(c, img).Size(artWidth, artHeight).Fit(ui.Contain)
 							} else {
-								coss.Skeleton(c).Width(500).MaxWidthPercent(100).Height(420).Radius(design.RadiusXL)
+								coss.Skeleton(c).Size(artWidth, artHeight).Radius(design.RadiusXL)
 							}
 						}
+						// Let the explanation and action lead whenever the two columns
+						// cannot fit side by side. Artwork is never a scroll barrier.
+						artFirst := s.Progress.Step == "credit" && available >= 500+480+design.Sp(10)
 						ui.Row(c).FillWidth().Wrap().Gap(design.Sp(10)).AlignItems(ui.Center).Children(func() {
-							if s.Progress.Step == "credit" {
+							if artFirst {
 								art()
 							}
-							ui.Column(c).Width(480).MaxWidthPercent(100).Gap(design.Sp(6)).Children(func() {
-								ui.Text(c, title).FillWidth().FontSize(theme.InterfaceSize(28)).FontWeight(design.WeightNormal).Focusable().AutoFocus().TextColor(fg)
+							ui.Column(c).Width(min(float32(480), available)).MinWidth(0).Gap(design.Sp(6)).Children(func() {
+								ui.Text(c, title).FillWidth().FontSize(theme.InterfaceSize(28)).FontWeight(design.WeightNormal).Role(ui.RoleHeading).Focusable().AutoFocus().TextColor(fg)
 								ui.Text(c, hint).FillWidth().FontSize(theme.InterfaceSize(16)).FixedLineHeight(theme.InterfaceSize(28)).TextColor(muted)
 								ui.Row(c).FillWidth().Wrap().Gap(design.Sp(3)).Children(func() {
 									if s.Progress.Step == "welcome" {
@@ -161,10 +171,14 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 											recharge()
 										}
 									} else {
-										if coss.Button(c, providerCopy("去充值", "Add credits"), coss.ButtonOptions{Size: coss.ButtonLG, Disabled: busy || !canRecharge}).Clicked() {
+										rechargeVariant, nextVariant := coss.ButtonOutline, coss.ButtonDefault
+										if canRecharge {
+											rechargeVariant, nextVariant = coss.ButtonDefault, coss.ButtonOutline
+										}
+										if coss.Button(c, providerCopy("去充值", "Add credits"), coss.ButtonOptions{Variant: rechargeVariant, Size: coss.ButtonLG, Disabled: busy || !canRecharge}).Clicked() {
 											recharge()
 										}
-										if coss.Button(c, providerCopy("下一步", "Next"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonLG, Disabled: busy}).Clicked() {
+										if coss.Button(c, providerCopy("下一步", "Next"), coss.ButtonOptions{Variant: nextVariant, Size: coss.ButtonLG, Disabled: busy}).Clicked() {
 											if s.CreditKnown && !s.CurrentCreditFunded {
 												*dialog = "credit"
 											} else {
@@ -174,7 +188,7 @@ func DesktopOnboarding(c *ui.Context, controller *store.DesktopOnboarding, accou
 									}
 								})
 							})
-							if s.Progress.Step == "welcome" {
+							if !artFirst {
 								art()
 							}
 						})

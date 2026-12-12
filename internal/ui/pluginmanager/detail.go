@@ -2,6 +2,8 @@ package pluginmanager
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/errcopy"
@@ -120,6 +122,48 @@ func detailView(c *ui.Context, p *page) {
 		partsSection(c, p, pkg, version)
 	}
 	sourceSection(c, pkg)
+	installedDescriptionSection(c, pkg, description)
+	installedReadmeSection(c, p, *pkg)
+}
+
+// installedDescriptionSection uses only the manifest description already in
+// listBundles. It is intentionally text, not a README loader: the Host's
+// readBundleDetail may go to a registry if the package becomes unavailable.
+func installedDescriptionSection(c *ui.Context, pkg *manager.Package, summary string) {
+	if pkg.Availability != "profile" && pkg.Availability != "installation" {
+		return
+	}
+	body, clipped := boundedPackageDescription(pkg.Description)
+	if body == "" || body == strings.TrimSpace(summary) {
+		return
+	}
+	pagekit.Section(c, copyText("插件包说明", "Package description"), nil, func() {
+		pagekit.Body(c, body).FillWidth().MinWidth(0).Selectable()
+		if clipped {
+			pagekit.Caption(c, copyText("说明过长，已截断。", "The description was shortened.")).FillWidth()
+		}
+	})
+}
+
+func boundedPackageDescription(source string) (string, bool) {
+	const maxDescriptionBytes = 16 << 10
+	source = strings.TrimSpace(source)
+	clipped := len(source) > maxDescriptionBytes
+	if clipped {
+		end := maxDescriptionBytes
+		for !utf8.RuneStart(source[end]) {
+			end--
+		}
+		source = source[:end]
+	}
+	source = strings.ReplaceAll(strings.ReplaceAll(source, "\r\n", "\n"), "\r", "\n")
+	source = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, source)
+	return strings.TrimSpace(source), clipped
 }
 
 // partsSection lists a package's components with their switches.

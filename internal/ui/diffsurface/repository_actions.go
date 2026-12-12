@@ -38,7 +38,8 @@ func beginGitOperation(c *ui.Context, w *Workbench, label string, run func(conte
 // Writes outlive their presentation. Keep their result until the workbench
 // consumes it, even when read loaders were cancelled by navigation or closing.
 func startGitOperation(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult) {
-	if w.Operation != nil {
+	admit := w.localAdmission
+	if w.Operation != nil || admit != nil && !admit() {
 		return
 	}
 	gen := w.bindRoot(w.Root)
@@ -57,6 +58,9 @@ func startGitOperation(w *Workbench, label string, staging bool, run func(contex
 		PartialCommitFailed: word("本地提交已创建；后续步骤失败", "Local commit created; a later step failed"),
 	}
 	git.StartProgressOperation(git.DefaultCommandTimeout, progress, phases, func(ctx context.Context) git.ProgressOperationOutcome {
+		if admit != nil && !admit() {
+			return git.ProgressOperationOutcome{Err: context.Canceled}
+		}
 		result := run(ctx)
 		return git.ProgressOperationOutcome{
 			Text:          result.text,
@@ -130,7 +134,7 @@ func paintRepositoryActions(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	w := m.Workbench
 	finishGitOperation(m)
-	DrawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil })
+	drawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil }, false)
 	if w.Operation != nil {
 		ui.Text(c, w.Operation.label+" · "+w.Operation.root).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 		ui.Text(c, word("操作进行中，请勿重复提交。", "Operation in progress. Do not submit it again.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)

@@ -30,12 +30,14 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 		paneBg = ui.Transparent
 	}
 	root := ui.Column(c.Key(fmt.Sprintf("agents-navigation-root:%p:%d:%s:%s:%s", m.Store, v.Token, v.Address.ParentSessionID, v.Address.ChildSessionID, v.Address.Mode))).Fill().MinHeight(0).Background(paneBg)
-	if m.ChildDraft != nil && v.Address.Mode == "continuable" {
+	if !m.RestoredPromptOnly && m.ChildDraft != nil && v.Address.Mode == "continuable" {
 		if draft := m.ChildDraft(snap.PlanHistoryBinding, v.Address); draft != nil && draft.Client != nil {
 			composer.BindStopRegion(root, draft.Client, childStopModel(m, v, draft), true)
 		}
 	}
-	childFileDropTarget(c, root, m.Store, v)
+	if !m.RestoredPromptOnly {
+		childFileDropTarget(c, root, m.Store, v)
+	}
 	resident := ui.Local(root, "resident-composer", func() ui.Rect { return ui.Rect{} })
 	read := m.Store.CaptureAgentAttachmentRead(v.Token, v.Address)
 	chat.WithAttachmentRead(read, func() {
@@ -53,7 +55,7 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 							running = append(running, v.Address)
 						}
 					}
-					if len(running) > 0 && coss.Button(c, i18n.T(i18n.KeyAgentsInterrupt), coss.ButtonOptions{
+					if !m.RestoredPromptOnly && len(running) > 0 && coss.Button(c, i18n.T(i18n.KeyAgentsInterrupt), coss.ButtonOptions{
 						Variant:  coss.ButtonDestructiveOutline,
 						Size:     coss.ButtonXS,
 						Disabled: v.ActionBusy || (v.RetainedReadOnly && !v.RetainedPromptAllowed),
@@ -161,12 +163,18 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 			})
 			if v.Depth > 0 {
 				ui.Column(c.Key("child-composer-dock")).FillWidth().Shrink(0).Padding(0, design.Sp(3), design.Sp(2.5), design.Sp(3)).Children(func() {
-					takeover := childInteractionsView(c, m, v, *resident)
+					takeover := !m.RestoredPromptOnly && childInteractionsView(c, m, v, *resident)
 					ordinary := ui.Column(c.Key("child-resident-composer")).FillWidth()
 					if takeover {
 						ordinary.Absolute().Top(0).Left(0).Right(0).Invisible().Disabled(true)
 					}
 					ordinary.Children(func() {
+						if m.RestoredPromptOnly {
+							if v.RestoredPromptAllowed && m.ChildDraft != nil {
+								childEditor(c, m, v, resident)
+							}
+							return
+						}
 						// Preserve the existing dedicated continuation route. Never send through
 						// the main composer or pretend one-shot history is an ordinary Session.
 						if reason := childReadOnlyReason(v); reason != "" {

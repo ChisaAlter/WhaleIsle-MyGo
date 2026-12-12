@@ -24,10 +24,14 @@ type Model struct {
 	// titlebar gesture. Global-page review modals retain this exact callback.
 	CaptionAdmission func() bool
 	OnOpenFile       func(path string) error
-	Workbench        *Workbench
-	WorkspaceRoot    string
-	ThemeID          string
-	SystemDark       bool
+	// DraftReference is bound to an editable session by the workspace seat.
+	DraftReferenceOwner string
+	OnReferenceToDraft  func(fragment string) error
+	Workbench           *Workbench
+	WorkspaceRoot       string
+	Unavailable         string
+	ThemeID             string
+	SystemDark          bool
 
 	PathFilter *string // optional repo-relative path; empty means whole tree
 	Text       *string
@@ -116,6 +120,9 @@ func View(c *ui.Context, m Model) {
 	ui.Column(c).Fill().MinWidth(0).Background(paneBg).Label(word("工作区差异", "Diff panel")).Children(func() {
 		ui.Row(c).MinHeight(36).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyDiffTitle)).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg).Grow(1)
+			if m.Unavailable != "" || !captionAdmitted(m) {
+				return
+			}
 			if strings.TrimSpace(m.WorkspaceRoot) != "" && m.Text != nil && strings.TrimSpace(*m.Text) != "" {
 				if widgets.Button(c, colors, i18n.T(i18n.KeyChatCopy), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 					mygo.Clipboard.WriteText(*m.Text)
@@ -125,14 +132,26 @@ func View(c *ui.Context, m Model) {
 				refreshWorkbench(m)
 			}
 		})
+		if m.Unavailable != "" || m.WorkspaceRoot != "" && !captionAdmitted(m) {
+			reason := m.Unavailable
+			if reason == "" {
+				reason = word("无法确认这个工作区是本机工作区。不会运行本机 Git。", "Git needs a verified local workspace. Local Git was not run.")
+			}
+			ui.Text(c, reason).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3)).Role(ui.RoleStatus)
+			return
+		}
 		// An unselected workspace is not the process working directory. Do not
 		// probe Git or expose repository mutations before this guard.
 		if strings.TrimSpace(m.WorkspaceRoot) == "" {
 			ui.Text(c, i18n.T(i18n.KeyDiffNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3))
 			return
 		}
+		if m.Workbench != nil {
+			m.Workbench.localAdmission = m.CaptionAdmission
+		}
 		paintWorkbench(c, m, fg, muted)
 		paintDiffControls(c, m)
+		showHunkReview(c, m)
 		scope := ""
 		if m.PathFilter != nil {
 			scope = strings.TrimSpace(*m.PathFilter)

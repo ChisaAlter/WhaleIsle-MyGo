@@ -13,6 +13,7 @@ import (
 type Workbench struct {
 	captionReview *captionReviewState
 	loader        *workbenchLoader
+	hunkReview    *hunkReviewState
 	Progress      *git.Progress
 	LastStack     *git.StackResult
 	Remote        *remoteWorkflowState
@@ -28,6 +29,7 @@ type Workbench struct {
 	CompareBranches                           []git.Branch
 	comparison                                *comparisonRequest
 	invalidate                                func()
+	localAdmission                            func() bool
 	Changes                                   []git.Change
 	Staged                                    bool
 	AgainstHEAD                               bool
@@ -157,7 +159,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 				})
 			})
 		} else {
-			DrawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil })
+			drawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil }, false)
 			if !w.Loaded && w.isReloading(m.WorkspaceRoot) {
 				ui.Text(c, word("正在加载仓库状态…", "Loading repository status…")).FontSize(theme.InterfaceSize(12)).TextColor(muted)
 			} else if !w.Repository {
