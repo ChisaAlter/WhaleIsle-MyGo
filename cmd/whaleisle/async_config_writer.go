@@ -27,12 +27,14 @@ type asyncConfigWriter struct {
 	onError   func(error)
 	onSettled func()
 
-	pending  []asyncConfigOp
-	inFlight []asyncConfigOp
-	timer    *time.Timer
-	writing  bool
-	closed   bool
-	lastErr  error
+	pending     []asyncConfigOp
+	inFlight    []asyncConfigOp
+	timer       *time.Timer
+	writing     bool
+	flushQueued bool
+	closed      bool
+	lastErr     error
+	wg          sync.WaitGroup
 }
 
 func newAsyncConfigWriter(store *config.Store, debounce time.Duration, onError func(error)) *asyncConfigWriter {
@@ -233,6 +235,31 @@ func (w *asyncConfigWriter) flushLocked() error {
 	return w.lastErr
 }
 
+// FlushAsync schedules a non-blocking flush of any retained writes while the
+// writer remains open, coalescing duplicate triggers.
+func (w *asyncConfigWriter) FlushAsync() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.closed || w.store == nil || w.flushQueued {
+		w.mu.Unlock()
+		return
+	}
+	w.flushQueued = true
+	w.wg.Add(1)
+	w.mu.Unlock()
+	go func() {
+		defer w.wg.Done()
+		w.mu.Lock()
+		w.flushQueued = false
+		if !w.closed {
+			_ = w.flushLocked()
+		}
+		w.mu.Unlock()
+	}()
+}
+
 // Close rejects further enqueues, flushes all accepted pending writes, and
 // prevents further background timers.
 func (w *asyncConfigWriter) Close() error {
@@ -240,9 +267,11 @@ func (w *asyncConfigWriter) Close() error {
 		return nil
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.closed = true
-	return w.flushLocked()
+	err := w.flushLocked()
+	w.mu.Unlock()
+	w.wg.Wait()
+	return err
 }
 
 func (s *mainState) configWriterFor(store *config.Store) *asyncConfigWriter {
