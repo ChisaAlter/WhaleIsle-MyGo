@@ -163,6 +163,9 @@ func (s *Store) followAgentNavigation(ctx context.Context, token uint64, client 
 			return
 		}
 		n := &s.agentNavigation
+		if l := s.agentRetainedRead; l != nil && l.restoredReadOnly {
+			l.cancelPromptCheck()
+		}
 		n.view = freezeAgentNavigationView(n.view)
 		n.view.Busy = true
 		n.view.Error = storelocale.T(storelocale.KeyStoreSessionLiveSequenceChangedResynchronizing)
@@ -191,6 +194,9 @@ func (s *Store) finishAgentNavigationLive(ctx context.Context, token uint64, cli
 		return
 	}
 	n := &s.agentNavigation
+	if l := s.agentRetainedRead; l != nil && l.restoredReadOnly {
+		l.cancelPromptCheck()
+	}
 	n.view = freezeAgentNavigationView(n.view)
 	n.view.Busy = false
 	if err != nil {

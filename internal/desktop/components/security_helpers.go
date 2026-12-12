@@ -159,8 +159,20 @@ func shouldStripChildEnvKey(key string, extraStrip map[string]struct{}) bool {
 	return false
 }
 
-// sanitizeComponentEnv filters installer/runtime injection and control-plane
-// secrets from base before appending explicit overrides.
+// Component processes inherit only a small OS/runtime baseline. Extra values are
+// explicitly provided by the trusted component launcher, never implicitly
+// inherited from the process that started the desktop.
+func allowedComponentBaseKey(key string) bool {
+	switch strings.ToUpper(key) {
+	case "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC",
+		"TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
+		"APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+		"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ",
+		"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR":
+		return true
+	}
+	return false
+}
 func sanitizeComponentEnv(base []string, overrides ...string) []string {
 	extraStrip := make(map[string]struct{}, len(overrides))
 	for _, entry := range overrides {
@@ -171,7 +183,7 @@ func sanitizeComponentEnv(base []string, overrides ...string) []string {
 	out := make([]string, 0, len(base)+len(overrides))
 	for _, entry := range base {
 		k, _, ok := strings.Cut(entry, "=")
-		if !ok || shouldStripChildEnvKey(k, extraStrip) {
+		if !ok || !allowedComponentBaseKey(k) || shouldStripChildEnvKey(k, extraStrip) {
 			continue
 		}
 		out = append(out, entry)

@@ -31,19 +31,25 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 	t := design.For(c)
 	pagekit.Page(c, pagekit.PageOptions{MaxWidth: 1056, Scroll: &p.catalogScroll}, func() {
 		pagekit.Header(c, scheduleText("自动化任务", "Automation tasks"), "", func() {
+			p.endedCleanupAction(c, m, snap)
+			p.manualTaskTrigger(c, m, snap)
 			if m.OnNewTask != nil {
 				if coss.Button(c, scheduleText("新建", "New"), coss.ButtonOptions{
 					Key:      "schedule-new",
 					Icon:     coss.IconPlus,
 					Disabled: !snap.ClientReady,
 				}).Clicked() {
-					m.OnNewTask()
+					m.OnNewTask(defaultAutomationDraft())
 				}
 			}
 		}).Bind(&p.headingFocus).Focusable().FocusRing(false)
 
+		endedCleanupFeedback(c, snap.EndedCleanupNotice)
+		if p.selected == "" || snap.OperationNotice != nil && snap.OperationNotice.Operation == schedstore.CreateTask {
+			p.nativeOperationFeedback(c, snap, "")
+		}
 		ui.Row(c.Key("schedule-filters")).Label("Task status").FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
-			for _, option := range []struct{ id, zh, en string }{{"all", "全部", "All"}, {"active", "已开启", "Enabled"}, {"inactive", "已结束", "Inactive"}} {
+			for _, option := range []struct{ id, zh, en string }{{"all", "全部", "All"}, {"active", "已开启", "Enabled"}, {"paused", "已暂停", "Paused"}, {"inactive", "已结束", "Inactive"}} {
 				on := p.statusFilter == option.id || (option.id == "all" && p.statusFilter == "")
 				if coss.Toggle(c, &on, scheduleText(option.zh, option.en), coss.ToggleOptions{
 					Key:     "schedule-filter-" + option.id,
@@ -88,8 +94,10 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 			feedback = p.catalogFeedback(c, m, snap, len(rows) > 0)
 		}
 		if !feedback && len(rows) == 0 {
+			unfiltered := strings.TrimSpace(p.query) == "" && (p.statusFilter == "" || p.statusFilter == "all")
+			catalogEmpty := unfiltered && snap.CatalogReady && len(snap.Rows) == 0
 			label := scheduleText("没有匹配的自动化任务", "No matching tasks")
-			if len(snap.Rows) == 0 {
+			if catalogEmpty {
 				label = scheduleText("还没有自动化任务，在会话中创建的任务会显示在这里", "No tasks yet. Tasks created in your sessions appear here.")
 			}
 			if p.statusFilter == "inactive" && strings.TrimSpace(p.query) == "" {
@@ -99,17 +107,24 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 			if m.OnNewTask != nil {
 				action = func() {
 					if coss.Button(c, scheduleText("新建自动化任务", "New automation task"), coss.ButtonOptions{
+						Key:      "schedule-new-empty",
 						Variant:  coss.ButtonOutline,
 						Disabled: !snap.ClientReady,
 					}).Clicked() {
-						m.OnNewTask()
+						m.OnNewTask(defaultAutomationDraft())
 					}
 				}
 			}
-			coss.Empty(c, coss.EmptyOptions{
+			empty := coss.Empty(c, coss.EmptyOptions{
 				Icon:        coss.IconClock,
 				Description: label,
 			}, action)
+			if catalogEmpty && m.OnNewTask != nil {
+				// As the first item of a scrolling stack, size to the empty
+				// content instead of growing over the template controls.
+				empty.Grow(0).Shrink(0)
+				taskRecommendationsView(c, m.OnNewTask)
+			}
 		}
 
 		if len(rows) > 0 {
@@ -165,6 +180,8 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 									}
 									if row.Status == "inactive" {
 										coss.Badge(c, scheduleText("已结束", "Inactive"), coss.BadgeOptions{Variant: coss.BadgeSecondary, Size: coss.BadgeSM})
+									} else if row.Status == "paused" {
+										coss.Badge(c, scheduleText("已暂停", "Paused"), coss.BadgeOptions{Variant: coss.BadgeSecondary, Size: coss.BadgeSM})
 									}
 								})
 								pagekit.Caption(c, scheduleRowSummary(row)).FillWidth().MinWidth(0)
@@ -173,6 +190,9 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 						if b.Clicked() {
 							p.selectCatalogTask(row)
 							p.returnRow = key
+							if row.Target.Kind == "new" && snap.ScheduleContract {
+								m.Store.RequestDeliveryLimit()
+							}
 						}
 					}
 				})
@@ -217,7 +237,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 	p.mu.Lock()
 	pending := p.actionPending
 	p.mu.Unlock()
-	editable := available && d.row.Status != "inactive" && snap.ClientReady && !snap.Busy && !snap.Loading && !pending
+	editable := available && d.row.Status != "inactive" && !d.row.ExecutionActive && snap.ClientReady && !snap.Busy && !snap.Loading && !pending
 	detail := ui.Column(c.Key("schedule-detail")).Bind(&p.detailFocus).Label("Task details").Focusable().FocusRing(false).MinWidth(0).MinHeight(0)
 	if p.focusDetail {
 		detail.Focus()
@@ -236,6 +256,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 			})
 		}
 		p.detailFeedback(c, m, d, !editable, detailGutterSp(width))
+		ui.Column(c).FillWidth().Padding(0, detailGutterSp(width)).Children(func() { p.nativeOperationFeedback(c, snap, d.row.ID) })
 		if p.detailTab == "records" {
 			p.mu.Lock()
 			load := p.historyKey != taskKey(d.row) || p.historyLatest != latestDelivery(d.row) || (!p.historyLoading && !p.historyState.Loaded && p.historyState.Error == "")
@@ -265,6 +286,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 							}
 						}
 						pagekit.Caption(c, scheduleDetailNextRun(d.row)).FillWidth()
+						p.destinationSummary(c, m, d.row)
 					})
 					if d.row.Status == "inactive" {
 						coss.Card(c, coss.CardOptions{}, func() {
@@ -281,6 +303,11 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 							d.Prompt = prompt
 						}
 					}
+					if m.DetailID == "" && snap.ScheduleContract && d.row.Target.Kind != "" && d.row.Status != "inactive" {
+						pagekit.Section(c, scheduleText("投递设置", "Delivery"), nil, func() {
+							p.destinationFields(c, m, snap, &d.destination, "edit", editable && snap.OperationsAvailable)
+						})
+					}
 					pagekit.Section(c, scheduleText("运行时间", "Run time"), nil, func() {
 						runCard := ui.Column(c).FillWidth().MinWidth(0).Padding(0, design.Sp(3)).
 							Radius(design.RadiusXL2).Border(design.BorderWidth, t.Border).Background(t.Card)
@@ -288,7 +315,10 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 							if d.row.Status == "inactive" {
 								ui.Column(c).FillWidth().MinWidth(0).PaddingY(design.Sp(3)).Gap(design.Sp(1)).Children(func() {
 									pagekit.Strong(c, scheduleFrequency(d.row)).FillWidth()
-									if d.Zone != "" {
+									if d.storedRRule != "" {
+										pagekit.Body(c, d.storedRRule).FillWidth().MinWidth(0).Selectable()
+									}
+									if d.Zone != "" && d.storedRRule == "" {
 										pagekit.Caption(c, d.Zone).FillWidth()
 									}
 									pagekit.Caption(c, scheduleText("已结束的任务为只读，无法修改时间", "Inactive tasks are read-only. Their timing cannot be edited.")).FillWidth()
@@ -392,21 +422,37 @@ func (p *Panel) detailStrip(c *ui.Context, m Model, snap schedstore.ViewState, d
 					Label:   "Automation task actions",
 				}).Bind(&p.deleteTrigger)
 				menuOpen := ui.Local(more, "menu-open", func() bool { return false })
-				if id := coss.Menu(c, more, menuOpen, []coss.MenuItem{
-					{
-						ID:          "delete",
-						Label:       scheduleText("删除任务", "Delete task"),
-						Icon:        coss.IconTrash,
-						Destructive: true,
-						Disabled:    snap.Busy || snap.Loading || !snap.ClientReady || !scheduleEntryAvailable(snap, d.row),
-					},
-				}, coss.MenuOptions{
-					Align: coss.AlignEnd,
-					Label: "Automation task actions",
-				}); id == "delete" {
+				items := []coss.MenuItem{}
+				if snap.ScheduleContract && d.row.Target.Kind != "" {
+					disabled := !snap.OperationsAvailable || d.dirty() || p.manualTask != nil || p.cleanupReview != nil
+					now := time.Now()
+					if d.row.Status == "active" || d.row.Status == "paused" {
+						label, op, icon := scheduleText("暂停任务", "Pause task"), schedstore.PauseTask, coss.IconPause
+						if d.row.Status == "paused" {
+							label, op, icon = scheduleText("恢复任务", "Resume task"), schedstore.ResumeTask, coss.IconPlay
+						}
+						items = append(items, coss.MenuItem{ID: string(op), Label: label, Icon: icon,
+							Disabled: disabled || !schedstore.OperationAllowed(d.row, op, now) || op == schedstore.ResumeTask && !taskCanRun(m, d.row)})
+					}
+					items = append(items, coss.MenuItem{ID: "run", Label: scheduleText("立即运行", "Run now"), Icon: coss.IconPlay,
+						Disabled: disabled || !schedstore.OperationAllowed(d.row, schedstore.RunTask, now) || !taskCanRun(m, d.row)})
+				}
+				items = append(items, coss.MenuItem{ID: "delete", Label: scheduleText("删除任务", "Delete task"), Icon: coss.IconTrash, Destructive: true,
+					Disabled: snap.Busy || snap.Loading || !snap.ClientReady || d.row.SessionID == "" || !scheduleEntryAvailable(snap, d.row)})
+				switch id := coss.Menu(c, more, menuOpen, items, coss.MenuOptions{Align: coss.AlignEnd, Label: "Automation task actions"}); id {
+				case "delete":
 					row := d.row
 					p.deleting = &row
 					p.focusDelete = true
+				case "pause", "resume":
+					p.operationMessage = ""
+					if m.Store.StartOperation(snap, schedstore.TaskOperation(id), d.row, schedstore.OperationInput{}) == 0 {
+						p.operationMessage = scheduleText("任务状态已变化，未发起修改。", "The task changed. No edit was requested.")
+					}
+				case "run":
+					p.operationMessage = ""
+					p.runReview = &taskRunReview{row: d.row, shown: snap}
+					p.focusRunCancel = true
 				}
 			}
 			closeLabel := "Close details"
@@ -480,6 +526,8 @@ func scheduleRowSummary(row schedstore.Entry) string {
 	parts := []string{}
 	if row.Status == "inactive" {
 		parts = append(parts, scheduleText("已结束", "Inactive"))
+	} else if row.Status == "paused" {
+		parts = append(parts, scheduleText("已暂停", "Paused"))
 	}
 	parts = append(parts, scheduleFrequency(row))
 	if row.Status == "active" {
@@ -505,6 +553,9 @@ func scheduleNextRun(row schedstore.Entry) string {
 // scheduleDetailNextRun is the detail header's `detail.nextRun` line; the list
 // rows use `list.nextPrefix` instead (ui-schedule task-manager-locales).
 func scheduleDetailNextRun(row schedstore.Entry) string {
+	if row.Status == "paused" {
+		return scheduleText("已暂停 · 无定时投递", "Paused · no scheduled delivery")
+	}
 	if row.Status == "inactive" {
 		return scheduleText("已结束", "Inactive")
 	}

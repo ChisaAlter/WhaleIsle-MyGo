@@ -11,7 +11,6 @@ import (
 	"whaleisle/internal/desktop/mediapreview"
 	"whaleisle/internal/desktop/pdfpreview"
 	desktop "whaleisle/internal/desktop/webview"
-	"whaleisle/internal/ui/chrome"
 )
 
 // Controller owns isolated native pages. It is used only from the UI thread;
@@ -31,6 +30,7 @@ type Controller struct {
 	discovery                 *localDiscovery
 	developerTools            func() bool
 	workspaceOwner            func() WorkspaceOwner
+	allowNavigation           func(string) bool
 	documentLoader            documentLoader
 	onFocus                   func()
 	onFailure                 func(desktop.PageFailure)
@@ -61,18 +61,19 @@ type Tab struct {
 	Media          *mediapreview.Document
 	interactive    *interactivePreview
 
-	ActionMessage string
-	ArtifactPath  string
-	RecordingPath string
-	ID            int
-	Draft, Error  string
-	lastURL       string
-	resumeURL     string
-	resumeTitle   string
-	reclaimed     bool
-	hideTimer     *desktop.ReclaimTimer
-	hideGen       uint64
-	Host          *desktop.Host
+	ActionMessage  string
+	ArtifactPath   string
+	RecordingPath  string
+	ID             int
+	Draft, Error   string
+	lastURL        string
+	addressFocused bool
+	resumeURL      string
+	resumeTitle    string
+	reclaimed      bool
+	hideTimer      *desktop.ReclaimTimer
+	hideGen        uint64
+	Host           *desktop.Host
 }
 
 const BrowserChromeHeight = 104
@@ -150,6 +151,11 @@ func (b *Controller) Navigate(raw string) {
 		return
 	}
 	t.Draft = normalized
+	if !b.allowsBrowserNavigation(normalized) {
+		t.Error = browserChromeLabel("此地址属于应用控制服务，不能在浏览器中打开。", "The Browser cannot open this application control address.")
+		b.update()
+		return
+	}
 	t.Error = ""
 	t.ActionMessage = ""
 	t.reclaimed = false
@@ -165,7 +171,7 @@ func (b *Controller) Navigate(raw string) {
 		b.showHost(t.Host)
 		return
 	}
-	h, err := b.createHost(desktop.HostOptions{Parent: b.parent, URL: normalized, Title: "Browser", BrowserProfile: true, BrowserPartition: t.workspace.key, TopInset: chrome.TitleBarHeight + BrowserChromeHeight, Untrusted: true, OnChange: b.update, OnFocus: b.focus, OnFailure: b.pageFailure(t)})
+	h, err := b.createBrowserHost(t, normalized)
 	if err != nil {
 		t.fail("", err)
 		b.update()
@@ -186,6 +192,7 @@ func (b *Controller) Hide() {
 	b.hidden = true
 	b.reclaimMu.Unlock()
 	for _, t := range b.Tabs {
+		t.addressFocused = false
 		if b.mini != nil && b.mini.tab == t {
 			continue
 		}

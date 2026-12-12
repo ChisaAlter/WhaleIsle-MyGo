@@ -61,8 +61,11 @@ func (s *Store) SyncAgentNavigationPane() {
 	owner.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.agentRetainedRead != nil {
+	if l := s.agentRetainedRead; l != nil {
 		s.items, s.notify = items, notify
+		if l.restoredReadOnly && l.promptCheck != nil && !s.restoredPromptOwnerCurrentLocked(l) {
+			l.cancelPromptCheck()
+		}
 		if !s.retainedAgentReadValidLocked() {
 			s.invalidateAgentNavigationLocked()
 			s.questionProjections = nil

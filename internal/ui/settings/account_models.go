@@ -185,7 +185,8 @@ func configurationAccountModels(c *ui.Context, m Model, s store.ViewState, ns st
 	var before []any
 	raw, _ := json.Marshal(rows)
 	_ = json.Unmarshal(raw, &before)
-	configurationModels(c, m, s, ns.NS, rows, store.ConfigurationFields(ns.Schema, "models", "0"), func(after []any) {
+	// The account stores overrides by model ID, not positions in a list.
+	configurationModels(c, m, s, ns.NS, false, rows, store.ConfigurationFields(ns.Schema, "models", "0"), func(after []any) {
 		raw, _ := json.Marshal(after)
 		configurationSetForm(m, "@account-model-rows", string(raw))
 		configurationWrite(m, "modelOverrides", editedAccountOverrides(before, after, overrides))
