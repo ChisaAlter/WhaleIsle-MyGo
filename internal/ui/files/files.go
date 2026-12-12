@@ -121,6 +121,7 @@ type Model struct {
 	// ListRemote is optional workspaceFiles/list fallback when local ListDir fails.
 	ListRemote         func(rel string) ([]workspacefs.Entry, error)
 	ListRemoteContext  workspacefs.RemoteDirectoryLister
+	SearchOptions      *WorkspaceSearchOptions
 	WatchRemoteContext workspacefs.RemoteDirectoryWatcher
 	// ReadRemote is optional workspaceFiles/read fallback when local preview fails.
 	ReadRemote func(rel string) (string, error)
@@ -279,9 +280,7 @@ func View(c *ui.Context, m Model) {
 		if m.Filter != nil {
 			filter = strings.TrimSpace(*m.Filter)
 		}
-		if m.Tabs != nil && m.Tabs.Search != nil {
-			m.Tabs.Search.EnsureHostOnly(m.BindingID, m.WorkspaceRoot, filter, m.ListRemoteContext, c.Invalidate, m.HostOnly)
-		}
+		ensureFileSearch(c, m, m.WorkspaceRoot, filter)
 		ui.SplitVertical(c, split, func() {
 			paintVirtualizedFileTree(c, m, root, filter, true, fg, muted, accent)
 		}, func() {
@@ -301,6 +300,7 @@ const (
 	vtreeDirEntry
 	vtreeFileEntry
 	vtreeSearchResult
+	vtreeSearchFolder
 	vtreeSearchMore
 )
 
@@ -325,18 +325,26 @@ func collectFilteredTreeRows(m Model, out *[]fileTreeVirtualRow) {
 		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "search:busy", name: label("正在搜索文件…", "Searching all files…")})
 		return
 	}
-	if state.Error != "" {
-		*out = append(*out, fileTreeVirtualRow{kind: vtreeErrorText, key: "search:err", name: state.Error})
+	if state.Problem != nil {
+		*out = append(*out, fileTreeVirtualRow{kind: vtreeErrorText, key: "search:err", name: visibleSearchProblem(state.Problem)})
 		return
 	}
 	for _, path := range state.Paths {
-		*out = append(*out, fileTreeVirtualRow{kind: vtreeSearchResult, key: "hit:" + path, rel: path})
+		kind := vtreeSearchResult
+		if state.Folders[path] {
+			kind = vtreeSearchFolder
+		}
+		*out = append(*out, fileTreeVirtualRow{kind: kind, key: "hit:" + path, rel: path})
+	}
+	if state.Total == 0 && !state.Incomplete {
+		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "search:empty", name: i18n.T(i18n.KeyFilesFilterEmpty)})
+	}
+	if state.Incomplete || state.Truncated {
+		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "search:partial",
+			name: label("只显示部分结果。可以缩小搜索范围。", "Only partial results are available. Try a more specific search.")})
 	}
 	if len(state.Paths) < state.Total {
 		*out = append(*out, fileTreeVirtualRow{kind: vtreeSearchMore, key: "search:more", shownCount: len(state.Paths), totalCount: state.Total})
-	}
-	if state.Total == 0 {
-		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "search:empty", name: i18n.T(i18n.KeyFilesFilterEmpty)})
 	}
 }
 
@@ -411,6 +419,17 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 		})
 		if row.Clicked() {
 			openTreeFile(m, path)
+		}
+	case vtreeSearchFolder:
+		row := ui.Row(rc).Focusable().Height(28).Radius(design.RadiusMD).Padding(0, design.Sp(2)).
+			Gap(design.Sp(1.5)).FillWidth().MinWidth(0).AlignItems(ui.Center).
+			Label(label("文件夹结果：", "Folder result: ") + vr.rel).Tooltip(label("在文件树中显示", "Show in file tree"))
+		row.Children(func() {
+			paintTreeEntryIcon(rc, true, muted)
+			ui.Text(rc, vr.rel).FontSize(theme.InterfaceSize(12.5)).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		})
+		if row.Clicked() {
+			openSearchDirectory(m, vr.rel)
 		}
 	case vtreeSearchMore:
 		if widgets.Button(rc, colors, fmt.Sprintf(label("加载更多（%d/%d）", "Show more (%d/%d)"), vr.shownCount, vr.totalCount), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {

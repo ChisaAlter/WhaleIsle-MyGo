@@ -14,6 +14,7 @@ import {
 import {
   extraAdmissionTypesFor,
   sessionRuntimePins as supportedHarnessPins,
+  verifyDshProject,
 } from './host-provenance.mjs';
 
 export const sessionAdmissionTypes = Object.freeze([
@@ -234,7 +235,7 @@ async function inventoryVendor(vendor) {
 }
 
 /** Copy an explicitly selected complete vendor graph into an absent directory. */
-export async function stageSessionRuntime(resources, destination) {
+export async function stageSessionRuntime(resources, destination, opts = {}) {
   const source = await fs.realpath(path.resolve(resources));
   const destinationParent = await fs.realpath(path.dirname(path.resolve(destination)));
   const target = path.join(destinationParent, path.basename(path.resolve(destination)));
@@ -248,6 +249,7 @@ export async function stageSessionRuntime(resources, destination) {
   const metadata = await inspectSessionRuntime(path.join(vendor, 'deepseek-harness'));
   if (metadata.harnessPin === null) throw new Error('Runtime source has no harness-upstream.json pin');
   if (!supportedPin(metadata.cliVersion, metadata.harnessPin)) throw new Error('Unsupported source Session runtime profile or Harness pin');
+  const sourceDshProject = verifyDshProject(vendor, null, opts);
   const nodeHash = await sha(nodeSource);
   await fs.mkdir(target);
   const targetVendor = path.join(target, 'vendor');
@@ -270,22 +272,23 @@ export async function stageSessionRuntime(resources, destination) {
   for (const relative of [...Object.values(artifactPaths).map(value => 'deepseek-harness/' + value), 'harness-upstream.json']) {
     if (staged.artifacts[relative] !== metadata.artifacts[relative]) throw new Error(`Staged runtime artifact changed: ${relative}`);
   }
+  const dshProject = verifyDshProject(targetVendor, sourceDshProject, opts);
   if (await sha(path.join(target, 'node/node.exe')) !== nodeHash) throw new Error('Staged Node artifact changed');
-  const result = {...staged, harnessPin: metadata.harnessPin, safetyPatch, node: {path: 'node/node.exe', sha256: nodeHash}, relocatedLinks: graph.links.length};
+  const result = {...staged, harnessPin: metadata.harnessPin, safetyPatch, dshProject, node: {path: 'node/node.exe', sha256: nodeHash}, relocatedLinks: graph.links.length};
   await fs.writeFile(path.join(targetVendor, 'host-session-runtime.json'), JSON.stringify(result, null, 2) + '\n', {flag: 'wx'});
   await applyWindowsBackgroundRuntime(targetVendor);
-  return verifyStagedSessionRuntime(targetVendor);
+  return verifyStagedSessionRuntime(targetVendor, opts);
 }
 
 /** Relocate an already guarded stage. No source repair, patching, or link following. */
-export async function cloneStagedSessionRuntime(stageRoot, freshDest) {
+export async function cloneStagedSessionRuntime(stageRoot, freshDest, opts = {}) {
   const source = await fs.realpath(path.resolve(stageRoot));
   const absolute = path.resolve(freshDest);
   const target = path.join(await fs.realpath(path.dirname(absolute)), path.basename(absolute));
   if (within(source, target) || within(target, source)) throw new Error('Runtime destination overlaps source stage');
   try { await fs.lstat(target); throw new Error(`Runtime destination must be fresh: ${target}`); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const metadata = await verifyStagedSessionRuntime(path.join(source, 'vendor'));
+  const metadata = await verifyStagedSessionRuntime(path.join(source, 'vendor'), opts);
   const graph = await inventoryVendor(path.join(source, 'vendor'));
   if (!within(source, graph.root)) throw new Error('Source vendor graph is outside selected stage');
   const nodeSource = await fileInside(source, 'node/node.exe');
@@ -314,7 +317,7 @@ export async function cloneStagedSessionRuntime(stageRoot, freshDest) {
     const copied = inventoryGraph(vendor, ['runtime-graph.json', 'dshd-remote']);
     await fs.writeFile(path.join(vendor, 'runtime-graph.json'), JSON.stringify({schemaVersion: 1, files: copied.files, links: copied.links}, null, 2) + '\n', {flag: 'wx'});
   }
-  return verifyStagedSessionRuntime(vendor);
+  return verifyStagedSessionRuntime(vendor, opts);
 }
 
 // A capability ships a loader package plus the engine that loader runs. Slimming
@@ -673,7 +676,7 @@ export async function stageReleaseRuntime(stageRoot, freshDest, {slim = false} =
 }
 
 /** Verify the MyGo-specific staged profile before packaging or selecting it. */
-export async function verifyStagedSessionRuntime(vendorDir) {
+export async function verifyStagedSessionRuntime(vendorDir, opts = {}) {
   const root = await fs.realpath(path.resolve(vendorDir));
   const manifestPath = await fileInside(root, 'host-session-runtime.json');
   if ((await fs.lstat(manifestPath)).isSymbolicLink()) throw new Error('Session runtime manifest must be a regular staged file');
@@ -701,7 +704,7 @@ export async function verifyStagedSessionRuntime(vendorDir) {
       throw new Error(`Staged Session runtime artifact hash mismatch: ${relative}`);
     }
   }
-  const expectedPatch = readinessProfile(manifest.cliVersion);
+  const expectedPatch = (opts.readinessProfile || readinessProfile)(manifest.cliVersion);
   const recordPath = await fileInside(root, readinessRecordFile);
   if ((await fs.lstat(recordPath)).isSymbolicLink()) throw new Error('Session readiness record must be a regular staged file');
   const record = await readJSON(recordPath);
@@ -717,6 +720,7 @@ export async function verifyStagedSessionRuntime(vendorDir) {
       await sha(await fileInside(path.dirname(root), 'node/node.exe')) !== manifest.node.sha256) {
     throw new Error('Staged Session runtime Node artifact changed');
   }
+  verifyDshProject(root, manifest.dshProject, opts);
   return manifest;
 }
 

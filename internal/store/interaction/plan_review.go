@@ -1,15 +1,31 @@
 package interaction
 
 import (
+	"context"
 	"encoding/json"
 
 	"whaleisle/internal/dsh"
 )
 
-// planReviewIntent comes from AskUserQuestionItem.intent, not a guessed tool name.
+// PlanReplyNoLongerAccepted marks a definitive negative Host receipt rather
+// than a transport failure. It must not be offered as a retry.
+const PlanReplyNoLongerAccepted = "plan.reply.no_longer_accepted"
+
+type planAttemptMode uint8
+
+const (
+	planAttemptNone planAttemptMode = iota
+	planAttemptFresh
+	planAttemptRetry
+)
+
+// planReviewIntent carries the Host's structured question presentation. The
+// approval-specific labels are used only to recognize a notification target.
 type planReviewIntent struct {
 	Kind    string `json:"kind"`
 	Approve string `json:"approve"`
+	Reject  string `json:"reject"`
+	Always  string `json:"always"`
 	CallID  string `json:"callId"`
 }
 
@@ -99,7 +115,7 @@ func planReviewOf(questions []userQuestionItem) *PlanReview {
 func (s *Store) ApprovePlanReview(eventID string) {
 	s.mu.Lock()
 	p, draft := s.findPending(eventID), s.questionDrafts[eventID]
-	if p == nil || p.Event != EventUserQuestions || p.Sending || draft == nil {
+	if p == nil || p.Event != EventUserQuestions || p.Sending || p.Error != nil || draft == nil {
 		s.unlockPublish()
 		return
 	}
@@ -108,18 +124,18 @@ func (s *Store) ApprovePlanReview(eventID string) {
 		s.unlockPublish()
 		return
 	}
-	continued := p.Continued
+	continued, agent, call := p.Continued, p.AgentID, p.CallID
 	s.unlockPublish()
 	answer := userQuestionsAnswer{Answers: []userQuestionsAnswerItem{{ID: review.ID, Selected: []string{review.Approve.Label}}}}
 	if continued {
-		s.resolveContinuedQuestions(eventID, answer)
+		s.submitQuestionAnswerWithPlan(context.Background(), agent, call, questionAnswerRPCPayload(answer), nil, nil, planAttemptFresh)
 		return
 	}
 	raw, err := json.Marshal(answer)
 	if err != nil {
 		return
 	} // all fields are strings; retained for wire safety
-	s.resolve(eventID, dsh.EventResultOutcome{Kind: "result", Value: raw})
+	s.resolveDecision(eventID, dsh.EventResultOutcome{Kind: "result", Value: raw}, true)
 }
 
 // DismissPlanReview returns to discussion. A named request only hides its panel:
@@ -128,7 +144,7 @@ func (s *Store) ApprovePlanReview(eventID string) {
 func (s *Store) DismissPlanReview(eventID string) {
 	s.mu.Lock()
 	p, draft := s.findPending(eventID), s.questionDrafts[eventID]
-	if p == nil || p.Event != EventUserQuestions || p.Sending || draft == nil || planReviewOf(draft.req.Questions) == nil {
+	if p == nil || p.Event != EventUserQuestions || p.Sending || p.Error != nil || draft == nil || planReviewOf(draft.req.Questions) == nil {
 		s.unlockPublish()
 		return
 	}
@@ -143,7 +159,7 @@ func (s *Store) DismissPlanReview(eventID string) {
 		return
 	}
 	s.mu.Unlock()
-	s.resolve(eventID, dsh.EventResultOutcome{Kind: "rejected", Error: &dsh.EventRejection{Name: "UserQuestionError", Code: "ASK_CANCELLED", Message: "the user cancelled ask_user_question"}})
+	s.resolveDecision(eventID, dsh.EventResultOutcome{Kind: "rejected", Error: &dsh.EventRejection{Name: "UserQuestionError", Code: "ASK_CANCELLED", Message: "the user cancelled ask_user_question"}}, true)
 }
 
 // ReopenPlanReview restores the same review without answering it or resetting

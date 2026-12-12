@@ -17,7 +17,7 @@ import (
 	"whaleisle/internal/accountlogin"
 	"whaleisle/internal/config"
 	"whaleisle/internal/credentials"
-	desktopwebview "whaleisle/internal/desktop/webview"
+	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/paths"
 	settingsstore "whaleisle/internal/store/settings"
@@ -325,32 +325,38 @@ func (w *welcomeWindow) signIn() {
 	w.signingIn, w.sawActive = true, false
 	w.note, w.noteErr = i18n.T(i18n.KeyWelcomeSignInStarting), false
 	w.refresh()
-	go func() {
-		_, zoneOff := time.Now().Zone()
-		clientMeta := api.AccountClientMetadata{
-			Version:               "whaleisle",
-			Locale:                "zh-CN",
-			TimezoneOffsetSeconds: float64(zoneOff),
-		}
-		var view api.AccountView
-		err := client.Call(context.Background(), "account/startSignIn", map[string]any{
-			"client":         clientMeta,
-			"callbackOrigin": "whaleisle://auth",
+	go w.runSignIn(context.Background(), s, client, s.openAccountAuthorizationBrowser)
+}
+
+func (w *welcomeWindow) runSignIn(ctx context.Context, s *mainState, client *dsh.Client, opener func(string) error) {
+	accountlogin.SetClientVersion(buildVersion)
+	origin, err := accountlogin.CallbackOrigin(client.Endpoint.Origin)
+	var view api.AccountView
+	if err == nil {
+		err = client.Call(ctx, "account/startSignIn", map[string]any{
+			"client":         accountlogin.ClientMetadata(),
+			"callbackOrigin": origin,
 			"loginSource":    "desktop",
 		}, &view)
-		s.accountLogin.Started(view, err, desktopwebview.OpenExternal)
-		s.mu.Lock()
-		usage, sessions := s.usage, s.sessions
-		s.mu.Unlock()
-		if usage != nil {
-			sid := ""
-			if sessions != nil {
-				sid = sessions.SelectedSessionID()
-			}
-			usage.Refresh(context.Background(), sid)
+	}
+	s.dshMu.Lock()
+	current := s.dshClient == client
+	s.dshMu.Unlock()
+	if !current {
+		return
+	}
+	s.accountLogin.Started(view, err, opener)
+	s.mu.Lock()
+	usage, sessions := s.usage, s.sessions
+	s.mu.Unlock()
+	if usage != nil {
+		sid := ""
+		if sessions != nil {
+			sid = sessions.SelectedSessionID()
 		}
-		w.refresh()
-	}()
+		usage.Refresh(ctx, sid)
+	}
+	w.refresh()
 }
 
 func (w *welcomeWindow) copyLink() {

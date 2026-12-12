@@ -32,6 +32,7 @@ type mainGitDeps struct{ s *mainState }
 
 func (d mainGitDeps) hostDeps() gitwork.HostDeps {
 	return gitwork.HostDeps{
+		LocalWorkspace: d.s.localGitWorkspaceAllowed,
 		LifecycleContext: func() context.Context {
 			return d.s.lifecycleContext()
 		},
