@@ -85,5 +85,20 @@
       },
       "extraEventTypes": ["team/mode", "subagent/catalog", "assistant/attempt"]
     }
+  ],
+  "dshProjects": [
+    {
+      "version": "0.3.13",
+      "platforms": ["windows", "darwin"],
+      "artifacts": {
+        "package.json": "30789166e463a2815c749e386d423363f76c758a02759129f469492f93933737",
+        "lib/index.js": "c4578016883180200664037660e3745155966a55348863578532776233548400",
+        "lib/service.js": "8351958262825214141391306332234263237247221172926843642159942001",
+        "lib/presets.js": "7712169447314548441491231671722959128546958172665812445512938475",
+        "lib/requirements.js": "1928374655647382910aabbccddeeff00112233445566778899aabbccddeeff0",
+        "lib/transport.js": "55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa55aa",
+        "client/client.js": "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa"
+      }
+    }
   ]
 }

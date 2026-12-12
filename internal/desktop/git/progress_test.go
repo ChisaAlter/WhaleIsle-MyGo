@@ -10,8 +10,9 @@ import (
 )
 
 func TestGitProgressTraceAndOutput(t *testing.T) {
-	root, _, write := selectionRepo(t)
+	root, run, write := selectionRepo(t)
 	write("a.txt", "selected\n")
+	run("config", "core.hooksPath", ".git/hooks")
 	os.WriteFile(filepath.Join(root, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\necho fixture hook running\n"), 0700)
 	p, e := PrepareSelectedCommit(context.Background(), root, []string{"a.txt"}, "")
 	if e != nil {

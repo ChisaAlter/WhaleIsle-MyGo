@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"whaleisle/internal/hostprovenance"
 	"whaleisle/internal/paths"
 )
 
@@ -20,7 +22,11 @@ import (
 func installedProofFixture(t *testing.T) (vendor string, safety sessionRuntimeSafety, manifest map[string]any) {
 	t.Helper()
 	previous := rc2SessionRuntimeSafety
-	t.Cleanup(func() { rc2SessionRuntimeSafety = previous })
+	prevDshProjectLookup := dshProjectProfileLookup
+	t.Cleanup(func() {
+		rc2SessionRuntimeSafety = previous
+		dshProjectProfileLookup = prevDshProjectLookup
+	})
 
 	base := t.TempDir()
 	vendor = filepath.Join(base, "vendor")
@@ -78,6 +84,33 @@ func installedProofFixture(t *testing.T) (vendor string, safety sessionRuntimeSa
 	}
 	rc2SessionRuntimeSafety = safety
 
+	dshProjectVersion := hostprovenance.DshProjects()[0].Version
+	dshProjectHashes := map[string]string{}
+	for _, rel := range hostprovenance.DshProjectArtifacts() {
+		var data []byte
+		if rel == "package.json" {
+			data = []byte(`{"name":"dsh-project","version":"` + dshProjectVersion + `"}`)
+		} else {
+			data = []byte("// inert dsh-project/" + rel)
+		}
+		writeFile("dsh-project/"+rel, data)
+		dshProjectHashes[rel] = digest(data)
+	}
+	dshProjectProfileLookup = func(version string) (hostprovenance.DshProjectProfile, bool) {
+		if version != dshProjectVersion {
+			return hostprovenance.DshProjectProfile{}, false
+		}
+		cloned := make(map[string]string, len(dshProjectHashes))
+		for k, v := range dshProjectHashes {
+			cloned[k] = v
+		}
+		return hostprovenance.DshProjectProfile{
+			Version:   version,
+			Platforms: []string{"windows", "darwin"},
+			Artifacts: cloned,
+		}, true
+	}
+
 	manifest = map[string]any{
 		"schemaVersion": 1, "cliVersion": "0.2.1-rc.2",
 		"harnessPin": map[string]string{
@@ -87,7 +120,11 @@ func installedProofFixture(t *testing.T) (vendor string, safety sessionRuntimeSa
 		"requiredEventTypes": desktopSessionEventTypes,
 		"artifacts":          artifacts,
 		"safetyPatch":        safety,
-		"node":               map[string]string{"path": "node/node.exe", "sha256": digest(nodeBytes)},
+		"dshProject": map[string]any{
+			"version":   dshProjectVersion,
+			"artifacts": dshProjectHashes,
+		},
+		"node": map[string]string{"path": "node/node.exe", "sha256": digest(nodeBytes)},
 	}
 	writeManifest := func() {
 		t.Helper()
@@ -103,9 +140,6 @@ func installedProofFixture(t *testing.T) (vendor string, safety sessionRuntimeSa
 		t.Fatal(err)
 	}
 	writeFile(installedReadinessRecordName, raw)
-	for _, name := range installedProjectArtifacts {
-		writeFile(name, []byte("// inert "+name))
-	}
 	return vendor, safety, manifest
 }
 
@@ -116,7 +150,7 @@ func TestInstalledRuntimeProofAcceptsTheStagedRc2(t *testing.T) {
 		t.Fatal("fixture must not carry a source-build manifest")
 	}
 	c := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{})
-	if !c.ArtifactsReady || !c.ReadinessGuardReady || !c.VisualReplyReader {
+	if !c.ArtifactsReady || !c.ProjectArtifactsReady || !c.ReadinessGuardReady || !c.VisualReplyReader {
 		t.Fatalf("installed proof rejected: %+v", c)
 	}
 	if c.SourceCommit != sessionRuntimeHarnessCommit {
@@ -227,12 +261,74 @@ func TestInstalledRuntimeProofFailsClosed(t *testing.T) {
 	})
 	t.Run("missing dsh-project package", func(t *testing.T) {
 		vendor, _, _ := installedProofFixture(t)
-		if err := os.Remove(filepath.Join(vendor, filepath.FromSlash(installedProjectArtifacts[3]))); err != nil {
+		if err := os.Remove(filepath.Join(vendor, filepath.FromSlash(installedProjectArtifacts[0]))); err != nil {
 			t.Fatal(err)
 		}
-		c := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{})
-		if c.ArtifactsReady || !strings.Contains(c.Reason, "Project package is incomplete") {
+		c := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{Project: true, ProjectOverlay: true, HTMLPreview: true, VisualReplyIsolation: true})
+		if !c.ArtifactsReady || !c.ReadinessGuardReady || !c.VisualReplies {
+			t.Fatalf("dsh-project failure should not block core chat readiness: %+v", c)
+		}
+		if c.ProjectArtifactsReady || c.Project || c.Team || !strings.Contains(c.Reason, "Project package is incomplete") {
 			t.Fatalf("incomplete Project package accepted: %+v", c)
+		}
+	})
+	t.Run("modified pinned dsh-project file", func(t *testing.T) {
+		for _, rel := range hostprovenance.DshProjectArtifacts() {
+			t.Run(rel, func(t *testing.T) {
+				vendor, _, _ := installedProofFixture(t)
+				target := filepath.Join(vendor, "dsh-project", filepath.FromSlash(rel))
+				var modified []byte
+				if rel == "package.json" {
+					modified = []byte(`{"name":"dsh-project","version":"0.3.13","tampered":true}`)
+				} else {
+					modified = []byte("// tampered " + rel)
+				}
+				if err := os.WriteFile(target, modified, 0600); err != nil {
+					t.Fatal(err)
+				}
+				c := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{Project: true, ProjectOverlay: true, HTMLPreview: true, VisualReplyIsolation: true})
+				if !c.ArtifactsReady || !c.ReadinessGuardReady || !c.VisualReplies {
+					t.Fatalf("dsh-project tamper should not block core chat: %+v", c)
+				}
+				if c.ProjectArtifactsReady || c.Project || c.Team || !strings.Contains(c.Reason, "hash mismatch") {
+					t.Fatalf("tampered dsh-project/%s accepted: %+v", rel, c)
+				}
+				if err := ValidateCurrentHostForLaunch(filepath.Join(vendor, "deepseek-harness")); err != nil {
+					t.Fatalf("core Host launch blocked by dsh-project tamper: %v", err)
+				}
+			})
+		}
+	})
+	t.Run("downgraded dsh-project package version", func(t *testing.T) {
+		vendor, _, _ := installedProofFixture(t)
+		pkgPath := filepath.Join(vendor, "dsh-project", "package.json")
+		if err := os.WriteFile(pkgPath, []byte(`{"name":"dsh-project","version":"0.3.12"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{Project: true, ProjectOverlay: true, HTMLPreview: true, VisualReplyIsolation: true})
+		if !c.ArtifactsReady || !c.ReadinessGuardReady {
+			t.Fatalf("dsh-project downgrade should not block core chat: %+v", c)
+		}
+		if c.ProjectArtifactsReady || c.Project || c.Team || !strings.Contains(c.Reason, "unsupported") {
+			t.Fatalf("downgraded dsh-project version accepted: %+v", c)
+		}
+		if err := ValidateCurrentHostForLaunch(filepath.Join(vendor, "deepseek-harness")); err != nil {
+			t.Fatalf("core Host launch blocked by dsh-project downgrade: %v", err)
+		}
+	})
+	t.Run("missing dshProject section in manifest", func(t *testing.T) {
+		vendor, _, manifest := installedProofFixture(t)
+		delete(manifest, "dshProject")
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(vendor, sessionRuntimeManifestName), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := ReadCurrentHostCapabilities(vendor, CurrentHostBridges{Project: true, ProjectOverlay: true})
+		if !c.ArtifactsReady || c.ProjectArtifactsReady || c.Project || c.Team || !strings.Contains(c.Reason, "dsh-project provenance record is missing") {
+			t.Fatalf("manifest without dshProject accepted for Project: %+v", c)
 		}
 	})
 	t.Run("no manifest at all", func(t *testing.T) {
@@ -364,5 +460,40 @@ func TestHarnessTestsRunAgainstAnIsolatedProfile(t *testing.T) {
 	current, isolated := paths.UserDataDir(), paths.DefaultUserDataDir()
 	if current == "" || current == isolated {
 		t.Fatalf("harness tests run against the user profile: %s", current)
+	}
+}
+
+func TestInstalledRuntimeProofMemoizesStampsWithoutRehashing(t *testing.T) {
+	vendor, _, _ := installedProofFixture(t)
+	var hashCalls atomic.Int32
+	counter := func(string) { hashCalls.Add(1) }
+	prev := onFileSHA256Call.Swap(&counter)
+	t.Cleanup(func() { onFileSHA256Call.Store(prev) })
+
+	bridges := CurrentHostBridges{Project: true, ProjectOverlay: true, HTMLPreview: true, VisualReplyIsolation: true}
+	first := ReadCurrentHostCapabilities(vendor, bridges)
+	if !first.ArtifactsReady || !first.ProjectArtifactsReady || !first.Project || !first.Team || !first.VisualReplies || first.Reason != "" {
+		t.Fatalf("first valid capability read failed: %+v", first)
+	}
+	if hashCalls.Load() == 0 {
+		t.Fatal("expected initial capability read to compute file hashes")
+	}
+
+	hashCalls.Store(0)
+	second := ReadCurrentHostCapabilities(vendor, bridges)
+	if !second.ArtifactsReady || !second.ProjectArtifactsReady || !second.Project || !second.Team || !second.VisualReplies || second.Reason != "" {
+		t.Fatalf("second cached capability read failed: %+v", second)
+	}
+	if got := hashCalls.Load(); got != 0 {
+		t.Fatalf("repeated ReadCurrentHostCapabilities re-hashed %d files instead of hitting memoized stamp cache", got)
+	}
+
+	// Mutating a pinned dsh-project file must invalidate the stamp cache.
+	if err := os.WriteFile(filepath.Join(vendor, "dsh-project", "lib", "service.js"), []byte("// mutated after cache"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	third := ReadCurrentHostCapabilities(vendor, bridges)
+	if !third.ArtifactsReady || third.ProjectArtifactsReady || third.Project || third.Team || !strings.Contains(third.Reason, "hash mismatch") {
+		t.Fatalf("mutated dsh-project file was not detected after cache hit: %+v", third)
 	}
 }
