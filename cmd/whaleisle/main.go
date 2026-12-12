@@ -1204,6 +1204,10 @@ const terminalMinBottom = float32(40)
 
 func (s *mainState) toggleTerminal(workspaceRoot string, systemDark bool) {
 	s.mu.Lock()
+	if s.quitting {
+		s.mu.Unlock()
+		return
+	}
 	s.terminalResumePending = false
 	if s.terminalVisible {
 		s.flushTerminalResizeLocked()
@@ -1232,6 +1236,9 @@ func (s *mainState) ensureTerminal(workspaceRoot string, systemDark bool) {
 }
 
 func (s *mainState) ensureTerminalLocked(workspaceRoot string, systemDark bool) {
+	if s.quitting {
+		return
+	}
 	root := strings.TrimSpace(workspaceRoot)
 	if !s.terminalVisible || s.layout.Bottom <= terminalMinBottom || s.terminalResumePending {
 		s.flushTerminalResizeLocked()
@@ -1277,22 +1284,12 @@ func (s *mainState) selectLocalTerminalShell(path string) error {
 	return save(resolved)
 }
 
-func (s *mainState) closeTerminal() {
-	s.mu.Lock()
-	detached := s.terminalSessions.Detach()
-	s.terminalPanel = nil
-	s.terminalShellsNote = ""
-	s.mu.Unlock()
-	if detached == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), terminalCloseTimeout)
-	defer cancel()
-	closeTerminalSessionsWait(ctx, detached)
-}
-
 func (s *mainState) restartTerminal(workspaceRoot string, systemDark bool) {
 	s.mu.Lock()
+	if s.quitting {
+		s.mu.Unlock()
+		return
+	}
 	s.terminalResumePending = false
 	s.terminalPanel = s.terminalSessions.Restart(workspaceRoot, systemDark)
 	s.terminalShellsNote = ""
