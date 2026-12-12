@@ -74,7 +74,7 @@ func ConfirmDialog(c *ui.Context, opts ConfirmOptions) {
 	bodyDialogFrame(c, &open, width, func() {
 		t := tk(c)
 		ui.Column(c).FillWidth().Shrink(0).Gap(design.Sp(2)).Padding(design.Sp(6), design.Sp(6), design.Sp(3), design.Sp(6)).Children(func() {
-			kText(c, opts.Title, design.TextStyle{Size: design.TextXL.Size, LineHeight: design.TextXL.Size}, design.WeightBold, t.PopoverForeground).FillWidth().Role(ui.RoleHeading)
+			coss.DialogTitle(c, opts.Title)
 		})
 		// The panel sizes to its content, so the scroll keeps a viewport
 		// budget instead of Grow: the panel's inset max height minus the
@@ -105,9 +105,7 @@ func ConfirmDialog(c *ui.Context, opts ConfirmOptions) {
 				}
 			})
 		})
-		footerBg, footerBorder := dialogFooterStyle(t)
-		ui.Row(c).FillWidth().Shrink(0).Wrap().Gap(design.Sp(2)).Justify(ui.End).Padding(design.Sp(4), design.Sp(6)).
-			Background(footerBg).BorderWidth(footerBorder, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		coss.DialogFooter(c, coss.FooterDefault, chrome.BackdropActive(), 0, func() {
 			if coss.Button(c, cancelLabel, coss.ButtonOptions{Variant: coss.ButtonOutline}).AutoFocus().Clicked() {
 				finish(opts.OnCancel)
 			}
@@ -195,14 +193,4 @@ func modalScrim(dark, glass bool) ui.Color {
 		return design.TW.Gray900.Alpha(0.12)
 	}
 	return design.TW.Black.Alpha(modalScrimAlpha(dark))
-}
-
-func dialogFooterStyle(t *design.Tokens) (ui.Color, float32) {
-	if t.Glass || chrome.BackdropActive() {
-		if t.IsDark() {
-			return design.TW.Black.Alpha(0.14), design.BorderWidth / 2
-		}
-		return design.TW.Black.Alpha(0.03), design.BorderWidth / 2
-	}
-	return t.Muted.Alpha(0.72), design.BorderWidth
 }

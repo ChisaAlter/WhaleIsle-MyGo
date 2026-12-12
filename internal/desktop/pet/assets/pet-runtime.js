@@ -137,6 +137,40 @@
   });
   applySettings(settings);
   let stopped = false, engine = null, raf = 0, spriteTimer = 0, taskTimer = 0;
+  const feedbackBubble = document.getElementById('pet-bubble');
+  let feedbackTimer = 0, feedbackText = '', lastFeedback = { care: '', growth: '', chat: '', rest: '' };
+  function clearFeedbackBubble() {
+    clearTimeout(feedbackTimer); feedbackTimer = 0;
+    if (feedbackText && feedbackBubble && feedbackBubble.textContent === feedbackText) {
+      feedbackBubble.hidden = true;
+      feedbackBubble.textContent = '';
+      feedbackBubble.removeAttribute('data-feedback');
+      window.dispatchEvent(new Event('whale-pet-surfaces'));
+    }
+    feedbackText = '';
+  }
+  function surfaceFeedbackBubble(task) {
+    const care = (task.Care?.Message || '').trim();
+    const growth = (task.Growth?.Message || '').trim();
+    const chat = (task.Chat?.Message || '').trim();
+    const rest = (task.Rest?.Message || '').trim();
+    let fresh = '';
+    if (care && care !== lastFeedback.care) fresh = care;
+    else if (growth && growth !== lastFeedback.growth) fresh = growth;
+    else if (chat && chat !== lastFeedback.chat) fresh = chat;
+    else if (rest && rest !== lastFeedback.rest) fresh = rest;
+    lastFeedback = { care, growth, chat, rest };
+    const card = document.getElementById('pet-status-card');
+    if (!fresh || !feedbackBubble || !card?.hidden || document.hidden || window.whalePetLookPinned) return;
+    clearTimeout(feedbackTimer);
+    feedbackText = fresh;
+    feedbackBubble.setAttribute('role', 'status');
+    feedbackBubble.setAttribute('data-feedback', 'true');
+    feedbackBubble.textContent = fresh;
+    feedbackBubble.hidden = false;
+    window.dispatchEvent(new Event('whale-pet-surfaces'));
+    feedbackTimer = setTimeout(clearFeedbackBubble, Math.min(2600 + Array.from(fresh).length * 90, 6500));
+  }
   // Report only visible islands in this page, never desktop coordinates.
   // Native cursor sampling can restore interaction even while this window is
   // ignoring mouse events. A short periodic report also restores a shown page.
@@ -221,6 +255,7 @@
     neuralSleep?.close(); neuralSleep=null;
     careController.close();
     if (clickAudio) void clickAudio.close().catch(() => {});
+    clearFeedbackBubble();
     cancelAnimationFrame(raf); clearInterval(spriteTimer); clearTimeout(taskTimer); clearInterval(contactTimer);
     clearInterval(hitRegionTimer);
     cancelAnimationFrame(hitReportFrame);
@@ -271,6 +306,7 @@
       setActionControl(rest, !task.Care?.Busy, sleeping ? 'wake-pet' : 'sleep-pet');
       document.getElementById('rest-message').textContent = task.Rest?.Message || '';
       window.WhalePetStatus?.update(task);
+      surfaceFeedbackBubble(task);
       const open = document.getElementById('task-open'); open.replaceChildren();
       if (task.SessionID) {
         const link = document.createElement('a'); link.textContent = '回到会话 / Open chat';

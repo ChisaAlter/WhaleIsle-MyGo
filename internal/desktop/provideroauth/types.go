@@ -131,7 +131,7 @@ type Host interface {
 	DeleteRecord(ctx context.Context, key Key) error
 }
 
-// Browser opens an http(s) authorization URL in the system browser.
+// Browser opens an HTTPS authorization URL in the system browser.
 type Browser interface {
 	Open(url string) (Session, error)
 }

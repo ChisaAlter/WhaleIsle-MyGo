@@ -175,6 +175,7 @@ type flowState struct {
 	assetDiff                     *projectflow.WorkDiff
 	assetNote                     string
 	requestRevertError            string
+	requestArchiveNotice          string
 	visualResults                 *visualResultsState
 	requestProjectID, requestKind string
 	requestPage                   projectflow.RequestPage

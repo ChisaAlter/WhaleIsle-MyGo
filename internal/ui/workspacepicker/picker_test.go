@@ -65,6 +65,35 @@ func TestPickerAnchorsAndUsesWorkspaceIdentity(t *testing.T) {
 	}
 }
 
+func TestEmptyPickerStartsAtAddWorkspace(t *testing.T) {
+	defer i18n.SetLocale(i18n.DefaultLocale)
+	for _, locale := range []string{i18n.LocaleEN, i18n.LocaleZH} {
+		i18n.SetLocale(locale)
+		for _, ready := range []bool{false, true} {
+			store := session.New()
+			added, scratch := 0, 0
+			tt := ui.NewTester(func(c *ui.Context) {
+				anchor := ui.Button(c, "Chip").Width(48).Height(32)
+				m := Model{Store: store, Anchor: anchor, OnBrowse: func() { added++ }, OnNoDirectory: func() { scratch++ }}
+				pickMenu(c, m, session.ViewState{WorkspaceReady: ready}, &session.WorkspaceNavigationState{Mode: "pick"}, theme.Resolve("system").Light)
+			}, 360, 300)
+			add, chat := i18n.T(i18n.KeyWSMenuAddWorkspace), i18n.T(i18n.KeyWSMenuNoDirectory)
+			if !tt.Focused(add) {
+				t.Fatalf("%s ready=%v: first action must open the folder chooser", locale, ready)
+			}
+			tt.Key(0, ui.KeyEnter)
+			tt.Key(0, ui.KeyDown)
+			if !tt.Focused(chat) {
+				t.Fatalf("%s ready=%v: no-folder chat is not keyboard reachable", locale, ready)
+			}
+			tt.Key(0, ui.KeyEnter)
+			if added != 1 || scratch != 1 {
+				t.Fatalf("%s ready=%v: add=%d scratch=%d", locale, ready, added, scratch)
+			}
+		}
+	}
+}
+
 func TestPickerLongListKeepsActionsPinned(t *testing.T) {
 	i18n.SetLocale(i18n.LocaleEN)
 	defer i18n.SetLocale(i18n.DefaultLocale)

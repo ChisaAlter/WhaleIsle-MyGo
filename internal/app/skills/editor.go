@@ -22,13 +22,20 @@ func (c *Controller) CancelEdit() {
 		return
 	}
 	c.inspectVersion++
+	c.inspectLoading = false
+	c.inspectLoaded = false
+	c.inspectErr = ""
 	c.editTarget = session.SkillEditTarget{}
 	c.editWritable = false
 	c.editName = ""
+	c.editSource = ""
+	c.editPath = ""
 	c.editDesc = ""
 	c.editWhen = ""
 	c.editContent = ""
 	c.editGroups = nil
+	c.editModel = false
+	c.editUser = false
 	c.detail = ""
 	c.mu.Unlock()
 }
@@ -47,23 +54,54 @@ func (c *Controller) Inspect(name string) {
 	}
 	c.inspectVersion++
 	ticket := c.inspectVersion
+	c.editTarget = session.SkillEditTarget{}
 	c.editName = trimmed
+	c.editSource = ""
+	c.editPath = ""
+	c.editDesc = ""
+	c.editWhen = ""
+	c.editContent = ""
+	c.editGroups = nil
+	c.editModel = false
+	c.editUser = false
+	c.editWritable = false
+	c.inspectLoading = true
+	c.inspectLoaded = false
+	c.inspectErr = ""
 	c.detail = i18n.T(i18n.KeyCmdSkillLoading)
 	c.lastAction = ""
-	c.editWritable = false
 	c.mu.Unlock()
 	if source == nil {
+		c.mu.Lock()
+		if c.inspectVersion == ticket {
+			c.inspectLoading = false
+			c.inspectErr = i18n.T(i18n.KeyCmdRuntimeDisconnected)
+			c.detail = c.inspectErr
+		}
+		c.mu.Unlock()
+		c.refreshUI()
 		return
 	}
 	target, err := source.CaptureCatalogSkillEdit(trimmed)
 	if err != nil {
 		c.mu.Lock()
 		if c.inspectVersion == ticket {
-			c.detail = errcopy.Sentence(err)
+			c.inspectLoading = false
+			c.inspectLoaded = false
+			c.inspectErr = errcopy.Sentence(err)
+			c.detail = c.inspectErr
 		}
 		c.mu.Unlock()
+		c.refreshUI()
 		return
 	}
+	c.mu.Lock()
+	if c.inspectVersion == ticket {
+		c.editSource = target.Source()
+		c.editPath = target.Path()
+	}
+	c.mu.Unlock()
+	c.refreshUI()
 	parentCtx := c.lifecycleContext()
 	go func() {
 		ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
@@ -75,12 +113,17 @@ func (c *Controller) Inspect(name string) {
 			c.mu.Unlock()
 			return
 		}
+		c.inspectLoading = false
 		if err != nil {
-			c.detail = errcopy.Sentence(err)
+			c.inspectLoaded = false
+			c.inspectErr = errcopy.Sentence(err)
+			c.detail = c.inspectErr
 		} else {
 			fields := loaded.Fields()
 			c.editTarget = loaded
 			c.editName = trimmed
+			c.editSource = loaded.Source()
+			c.editPath = loaded.Path()
 			c.editDesc = fields.Description
 			c.editWhen = fields.WhenToUse
 			c.editContent = fields.Content
@@ -88,14 +131,9 @@ func (c *Controller) Inspect(name string) {
 			c.editModel = fields.ModelInvocable
 			c.editUser = fields.UserInvocable
 			c.editWritable = loaded.Writable()
+			c.inspectLoaded = true
+			c.inspectErr = ""
 			c.detail = loaded.Label()
-			if !loaded.Writable() {
-				body := fields.Content
-				if len(body) > 800 {
-					body = body[:800] + "…"
-				}
-				c.detail += "\n" + body
-			}
 		}
 		c.mu.Unlock()
 		c.refreshUI()
@@ -201,8 +239,13 @@ func (c *Controller) SaveEdit() {
 			c.lastAction = errcopy.Sentence(err)
 		} else {
 			c.lastAction = fmt.Sprintf(i18n.T(i18n.KeyCmdSkillSaved), c.editName)
+			c.inspectLoading = false
+			c.inspectLoaded = false
+			c.inspectErr = ""
 			c.editWritable = false
 			c.editName = ""
+			c.editSource = ""
+			c.editPath = ""
 			c.editTarget = session.SkillEditTarget{}
 			refreshed = true
 		}
