@@ -348,6 +348,7 @@ type Window struct {
 	Opts *platform.WindowOptions
 
 	beforeInput     func(platform.KeyInput) bool
+	focusExit       func(platform.FocusExitReason)
 	devToolsEnabled *bool
 	mu              sync.Mutex
 	scripts         []string
