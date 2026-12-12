@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"runtime"
 	"testing"
+	"whaleisle/internal/projectflow"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 )
@@ -155,6 +156,279 @@ func TestGlobalSearchShortcutFocusesActualDrawerOrSidebarInput(t *testing.T) {
 func pressFramePhysicalKey(tt *ui.Tester, mods ui.Modifiers, key ui.Key, code string) {
 	tt.PhysicalKeyDown(code, key, mods, false, false, false)
 	tt.PhysicalKeyUp(code, key, mods, false)
+}
+
+func TestWorkspaceFilesShortcutRoutesFocusedPaneAndSubagent(t *testing.T) {
+	t.Run("focused split docked pane opens files in its dock group", func(t *testing.T) {
+		store := session.New()
+		store.Select("sess-main")
+		w := &WorkspacePanes{}
+		left := w.leaf("files")
+		right := w.leaf("host-terminal")
+		w.Root = &WorkspacePane{ID: "split-1", Axis: "row", Ratio: 0.5, First: left, Second: right}
+		w.Active, w.route = left.ID, left.Kind
+		sizes := DefaultLayout()
+		sizes.Workspace = w
+
+		var got []WorkspaceFilesTarget
+		model := Model{
+			Store:         store,
+			Sizes:         &sizes,
+			WorkspaceRoot: "/workspace/main",
+			RightPaneOpen: true,
+			OnOpenWorkspaceFiles: func(target WorkspaceFilesTarget) {
+				got = append(got, target)
+			},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			registerPageCommands(c, model)
+			ui.Column(c).FocusBind(&w.focusedResource, right.ID).Children(func() {
+				ui.Button(c, "Right Terminal").Focus()
+			})
+		}, 600, 400)
+		tt.Frame()
+
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		if len(got) != 1 {
+			t.Fatalf("OnOpenWorkspaceFiles calls = %d, want 1", len(got))
+		}
+		if got[0].PaneID == "" || got[0].PaneID == left.ID || got[0].PaneID == right.ID {
+			t.Fatalf("opened pane ID = %q, want new files tab in right split group (left=%q right=%q)", got[0].PaneID, left.ID, right.ID)
+		}
+		opened := w.Root.find(got[0].PaneID)
+		if opened == nil || opened.Kind != "files" {
+			t.Fatalf("opened pane = %+v, want kind=files", opened)
+		}
+		if w.Root.dockGroup(opened.ID) != w.Root.dockGroup(right.ID) {
+			t.Fatalf("opened files tab was not placed in focused split dock group")
+		}
+		if w.focusPending != opened.ID || w.Active != opened.ID {
+			t.Fatalf("focusPending=%q active=%q, want %q", w.focusPending, w.Active, opened.ID)
+		}
+		if got[0].SessionID != "sess-main" || got[0].RootSessionID != "sess-main" || got[0].WorkspaceRoot != "/workspace/main" {
+			t.Fatalf("target = %+v", got[0])
+		}
+	})
+
+	t.Run("focused docked subagentchat and authorized project file extract metadata", func(t *testing.T) {
+		store := session.New()
+		store.Select("sess-main")
+		w := &WorkspacePanes{}
+		addr := session.AgentSessionAddress{Kind: "subagent", ParentSessionID: "sess-main", ChildSessionID: "sess-child-dock", Mode: "continuable"}
+		subPane := w.leaf("subagentchat")
+		subPane.SubagentChat = &SubagentChatPaneState{Root: "sess-main", Address: addr, Title: "Worker"}
+		authPane := w.leaf("files")
+		authPane.Files = &WorkspaceFileState{
+			ProjectTarget: &projectflow.FileTarget{
+				ProjectID:            "proj-1",
+				CoordinatorSessionID: "sess-coord",
+				CanonicalPath:        "/workspace/proj/main.go",
+				Root:                 "/workspace/proj",
+			},
+		}
+		w.Root = &WorkspacePane{ID: "split-2", Axis: "row", Ratio: 0.5, First: subPane, Second: authPane}
+		w.Active, w.route = subPane.ID, subPane.Kind
+		sizes := DefaultLayout()
+		sizes.Workspace = w
+
+		focusID := subPane.ID
+		var got []WorkspaceFilesTarget
+		model := Model{
+			Store:         store,
+			Sizes:         &sizes,
+			WorkspaceRoot: "/workspace/main",
+			RightPaneOpen: true,
+			OnOpenWorkspaceFiles: func(target WorkspaceFilesTarget) {
+				got = append(got, target)
+			},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			registerPageCommands(c, model)
+			ui.Column(c).FocusBind(&w.focusedResource, focusID).Children(func() {
+				ui.Button(c, "Focused Pane").Focus()
+			})
+		}, 600, 400)
+		tt.Frame()
+
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		if len(got) != 1 {
+			t.Fatalf("subagentchat calls = %d, want 1", len(got))
+		}
+		if got[0].SessionID != "sess-child-dock" || got[0].RootSessionID != "sess-main" || got[0].SubagentAddress != addr {
+			t.Fatalf("subagentchat target = %+v", got[0])
+		}
+		if w.focusPending != got[0].PaneID {
+			t.Fatalf("subagentchat focusPending = %q, want %q", w.focusPending, got[0].PaneID)
+		}
+
+		focusID = authPane.ID
+		tt.Frame()
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		if len(got) != 2 {
+			t.Fatalf("authorized project file calls = %d, want 2", len(got))
+		}
+		if got[1].SessionID != "sess-coord" || got[1].RootSessionID != "sess-coord" || got[1].WorkspaceRoot != "/workspace/proj" {
+			t.Fatalf("authorized project file target = %+v", got[1])
+		}
+		if got[1].PaneID == authPane.ID || w.focusPending != got[1].PaneID {
+			t.Fatalf("authorized project file opened pane=%q focusPending=%q authPane=%q", got[1].PaneID, w.focusPending, authPane.ID)
+		}
+	})
+
+	t.Run("focused floating files pane raises without duplicate dock tab", func(t *testing.T) {
+		store := session.New()
+		store.Select("sess-main")
+		w := &WorkspacePanes{}
+		dockPane := w.leaf("host-terminal")
+		floatFiles := w.leaf("files")
+		floatFiles.Float = &WorkspaceFloat{X: 40, Y: 40, Width: 360, Height: 260, Order: 1}
+		otherFloat := w.leaf("browser")
+		otherFloat.Float = &WorkspaceFloat{X: 80, Y: 80, Width: 360, Height: 260, Order: 5}
+		setDockTabs(dockPane, []*WorkspacePane{dockPane, floatFiles, otherFloat})
+		w.Root = dockPane
+		w.Active, w.route = otherFloat.ID, otherFloat.Kind
+		sizes := DefaultLayout()
+		sizes.Workspace = w
+
+		var got []WorkspaceFilesTarget
+		model := Model{
+			Store:         store,
+			Sizes:         &sizes,
+			WorkspaceRoot: "/workspace/main",
+			RightPaneOpen: true,
+			OnOpenWorkspaceFiles: func(target WorkspaceFilesTarget) {
+				got = append(got, target)
+			},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			registerPageCommands(c, model)
+			ui.Column(c).FocusBind(&w.focusedResource, floatFiles.ID).Children(func() {
+				ui.Button(c, "Floating Files").Focus()
+			})
+		}, 600, 400)
+		tt.Frame()
+
+		beforeTabs := len(dockPane.dockTabs())
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		if len(got) != 1 {
+			t.Fatalf("floating files calls = %d, want 1", len(got))
+		}
+		if got[0].PaneID != floatFiles.ID {
+			t.Fatalf("floating files PaneID = %q, want %q", got[0].PaneID, floatFiles.ID)
+		}
+		if floatFiles.Float.Order <= otherFloat.Float.Order {
+			t.Fatalf("floating files was not raised: order=%d other=%d", floatFiles.Float.Order, otherFloat.Float.Order)
+		}
+		if w.Active != floatFiles.ID || w.focusPending != floatFiles.ID {
+			t.Fatalf("floating files active=%q focusPending=%q, want %q", w.Active, w.focusPending, floatFiles.ID)
+		}
+		if afterTabs := len(dockPane.dockTabs()); afterTabs != beforeTabs {
+			t.Fatalf("floating files created duplicate dock tab: before=%d after=%d", beforeTabs, afterTabs)
+		}
+	})
+
+	t.Run("minimized float and hidden dock tab do not hijack Mod+P", func(t *testing.T) {
+		store := session.New()
+		store.Select("sess-main")
+		w := &WorkspacePanes{}
+		visibleDock := w.leaf("host-terminal")
+		hiddenDock := w.leaf("subagentchat")
+		hiddenDock.SubagentChat = &SubagentChatPaneState{
+			Root:    "sess-main",
+			Address: session.AgentSessionAddress{Kind: "subagent", ParentSessionID: "sess-main", ChildSessionID: "sess-hidden"},
+		}
+		minFloat := w.leaf("subagentchat")
+		minFloat.Float = &WorkspaceFloat{X: 40, Y: 40, Width: 300, Height: 200, Minimized: true}
+		minFloat.SubagentChat = &SubagentChatPaneState{
+			Root:    "sess-main",
+			Address: session.AgentSessionAddress{Kind: "subagent", ParentSessionID: "sess-main", ChildSessionID: "sess-minimized"},
+		}
+		setDockTabs(visibleDock, []*WorkspacePane{visibleDock, hiddenDock, minFloat})
+		w.Root = visibleDock
+		w.Active, w.route = visibleDock.ID, visibleDock.Kind
+		sizes := DefaultLayout()
+		sizes.Workspace = w
+
+		focusID := minFloat.ID
+		var got []WorkspaceFilesTarget
+		model := Model{
+			Store:         store,
+			Sizes:         &sizes,
+			WorkspaceRoot: "/workspace/main",
+			RightPaneOpen: true,
+			OnOpenWorkspaceFiles: func(target WorkspaceFilesTarget) {
+				got = append(got, target)
+			},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			registerPageCommands(c, model)
+			ui.Column(c).FocusBind(&w.focusedResource, focusID).Children(func() {
+				ui.Button(c, "Background Pane").Focus()
+			})
+		}, 600, 400)
+		tt.Frame()
+
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		focusID = hiddenDock.ID
+		tt.Frame()
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		if len(got) != 2 {
+			t.Fatalf("calls = %d, want 2", len(got))
+		}
+		for i, target := range got {
+			if target.PaneID != "" || target.SessionID != "sess-main" || target.RootSessionID != "sess-main" {
+				t.Fatalf("case %d hijacked by background pane: %+v", i, target)
+			}
+		}
+	})
+
+	t.Run("active main subagent conversation and nil workspace fallback", func(t *testing.T) {
+		store := session.New()
+		store.Select("sess-main")
+		w := &WorkspacePanes{}
+		addr := session.AgentSessionAddress{Kind: "subagent", ParentSessionID: "sess-main", ChildSessionID: "sess-child-main", Mode: "continuable"}
+		childPane := &WorkspacePane{
+			ID:           "main-child",
+			Kind:         "subagentchat",
+			SubagentChat: &SubagentChatPaneState{Root: "sess-main", Address: addr, Title: "Main Child"},
+		}
+		w.conversation = &mainChildConversation{Pane: childPane, Owner: store, Binding: store.PlanHistoryBinding()}
+		sizes := DefaultLayout()
+		sizes.Workspace = w
+
+		var got []WorkspaceFilesTarget
+		model := Model{
+			Store:         store,
+			Sizes:         &sizes,
+			WorkspaceRoot: "/workspace/main",
+			OnOpenWorkspaceFiles: func(target WorkspaceFilesTarget) {
+				got = append(got, target)
+			},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			registerPageCommands(c, model)
+			ui.Button(c, "Main Surface").Focus()
+		}, 600, 400)
+		tt.Frame()
+
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		if len(got) != 1 {
+			t.Fatalf("main subagent calls = %d, want 1", len(got))
+		}
+		if got[0].PaneID != "main-child" || got[0].SessionID != "sess-child-main" || got[0].RootSessionID != "sess-main" || got[0].SubagentAddress != addr {
+			t.Fatalf("main subagent target = %+v", got[0])
+		}
+
+		model.Sizes = nil
+		tt.Frame()
+		pressFramePhysicalKey(tt, ui.Cmd, ui.KeyP, "KeyP")
+		if len(got) != 2 {
+			t.Fatalf("nil sizes fallback calls = %d, want 2", len(got))
+		}
+		if got[1].PaneID != "" || got[1].SessionID != "sess-main" || got[1].RootSessionID != "sess-main" || got[1].WorkspaceRoot != "/workspace/main" {
+			t.Fatalf("nil sizes fallback target = %+v", got[1])
+		}
+	})
 }
 
 func TestPageCommandsSuppressedWhenShortcutInputCaptured(t *testing.T) {
