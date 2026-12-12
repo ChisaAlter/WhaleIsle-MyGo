@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/dsh/events"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 )
@@ -192,6 +193,117 @@ func TestTrajectoryParityLocalesAndViews(t *testing.T) {
 				}
 				if it.Cursor != ui.CursorPointer {
 					t.Fatalf("locale %s button %q cursor = %v, want CursorPointer", tc.locale, it.Label, it.Cursor)
+				}
+			}
+		})
+	}
+}
+
+func TestTrajectoryTurnFoldSummaryAndCombinedHistoryDiffLocales(t *testing.T) {
+	defer i18n.SetLocale(i18n.Locale())
+
+	turn1, step1 := 1.0, 1.0
+	toolRead := events.RequestHeaderDataHeaderToolsItem{Name: "read", Description: "read files", Parameters: map[string]any{"type": "object"}}
+	toolBash := events.RequestHeaderDataHeaderToolsItem{Name: "bash", Description: "run shell", Parameters: map[string]any{"type": "object"}}
+
+	snap := session.ViewState{
+		SelectedID: "traj-turn-diff-parity",
+		Messages: []session.Message{
+			{ID: "sp1", Seq: 1, Kind: session.MessageKindSystemPrompt, Body: "Initial policy"},
+			{ID: "u1", Seq: 3, Role: "user", Kind: session.MessageKindText, Body: "Investigate test failure", ConversationTurn: &turn1},
+			{ID: "a1", Seq: 4, Role: "assistant", Kind: session.MessageKindText, Body: "Checking logs now", ConversationTurn: &turn1, ConversationStep: &step1},
+			{ID: "t1", Seq: 5, Role: "assistant", Kind: session.MessageKindTool, EventType: "tool/call", Body: "read", Args: `{"path":"test.log"}`, Raw: []byte(`{"type":"tool/call","data":{"callId":"c1","name":"read"}}`), ConversationTurn: &turn1, ConversationStep: &step1},
+			{ID: "sp2", Seq: 6, Kind: session.MessageKindSystemPrompt, EventType: "system-prompt-update", Body: "Updated policy with bash", ConversationTurn: &turn1},
+			{ID: "t2", Seq: 8, Role: "assistant", Kind: session.MessageKindTool, EventType: "tool/call", Body: "bash", Args: `{"cmd":"go test"}`, Raw: []byte(`{"type":"tool/call","data":{"callId":"c2","name":"bash"}}`), ConversationTurn: &turn1, ConversationStep: &step1},
+		},
+		TrajectoryRequestHeaders: []session.TrajectoryRequestHeader{
+			{Seq: 2, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead}}},
+			{Seq: 7, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead, toolBash}}},
+		},
+	}
+
+	for _, tc := range []struct {
+		locale       string
+		wantSummary  string
+		wantPrompt   string
+		wantTools    string
+		wantCopyHdr1 string
+		wantCopyHdr2 string
+	}{
+		{
+			locale:       i18n.LocaleZH,
+			wantSummary:  "1 个步骤 · 2 个工具调用",
+			wantPrompt:   "系统提示词",
+			wantTools:    "工具",
+			wantCopyHdr1: "--- 系统提示词 ---",
+			wantCopyHdr2: "--- 工具 ---",
+		},
+		{
+			locale:       i18n.LocaleEN,
+			wantSummary:  "1 step · 2 tool calls",
+			wantPrompt:   "System Prompt",
+			wantTools:    "Tools",
+			wantCopyHdr1: "--- System Prompt ---",
+			wantCopyHdr2: "--- Tools ---",
+		},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			i18n.SetLocale(tc.locale)
+			selected := ""
+			tab := "overview"
+			turnsFold := true
+			callsFold := false
+			copied := ""
+			var list ui.ListState
+
+			tt := ui.NewTester(func(c *ui.Context) {
+				TrajectoryView(c, TrajectoryModel{
+					Snapshot:       snap,
+					PaneWidth:      1100,
+					SelectedID:     &selected,
+					DetailTab:      &tab,
+					TurnsCollapsed: &turnsFold,
+					CallsCollapsed: &callsFold,
+					List:           &list,
+					OnCopyDetail:   func(v string) { copied = v },
+				})
+			}, 1100, 720)
+
+			// Collapsed turn displays user prompt preview + localized hidden step/tool summary.
+			texts := strings.Join(tt.Texts(), "\n")
+			if !strings.Contains(texts, "Investigate test failure") || !strings.Contains(texts, tc.wantSummary) {
+				t.Fatalf("locale %s collapsed turn missing prompt or summary %q in:\n%s", tc.locale, tc.wantSummary, texts)
+			}
+			if _, ok := tt.Find("Trajectory row a1"); ok {
+				t.Fatalf("locale %s child row a1 should be hidden while turn is folded", tc.locale)
+			}
+
+			// Clicking the turn disclosure control restores child rows in place.
+			if err := tt.Click("Fold trajectory u1"); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := tt.Find("Trajectory row a1"); !ok {
+				t.Fatalf("locale %s clicking turn fold did not restore child row a1", tc.locale)
+			}
+
+			// Opening History diff on t2 (Seq 8) renders both System Prompt and Tools diff sections.
+			selected = "t2"
+			tab = "history-diff"
+			tt.Frame()
+			texts = strings.Join(tt.Texts(), "\n")
+			for _, want := range []string{tc.wantPrompt, tc.wantTools, "Initial policy", "Updated policy with bash", "bash"} {
+				if !strings.Contains(texts, want) {
+					t.Fatalf("locale %s combined history-diff missing %q in:\n%s", tc.locale, want, texts)
+				}
+			}
+
+			// Copy sends complete combined patch to OnCopyDetail.
+			if err := tt.Click(i18n.T(i18n.KeyTrajCopy)); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{tc.wantCopyHdr1, tc.wantCopyHdr2, "Initial policy", "Updated policy with bash", "bash"} {
+				if !strings.Contains(copied, want) {
+					t.Fatalf("locale %s copied patch missing %q:\n%s", tc.locale, want, copied)
 				}
 			}
 		})
