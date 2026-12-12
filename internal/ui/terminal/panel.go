@@ -2,6 +2,7 @@
 package terminal
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -124,24 +125,59 @@ func (p *Panel) RunningCount() int {
 	return count
 }
 
-// Close releases every process in this workspace, for app exit/explicit removal.
-func (p *Panel) Close() {
-	if p == nil {
+// closeTerminalWait is a package seam so unit tests can verify concurrent
+// bounded teardown without spawning native Ghostty terminals.
+var closeTerminalWait = func(ctx context.Context, term *myterm.Terminal) error {
+	return term.CloseWait(ctx)
+}
+
+func closeTerminalsWait(ctx context.Context, terms []*myterm.Terminal) {
+	if len(terms) == 0 {
 		return
 	}
-	if len(p.panes) == 0 && p.Term != nil {
-		_ = p.Term.Close()
+	terminalruntime.CloseConcurrently(ctx, len(terms), func(ctx context.Context, i int) {
+		if terms[i] != nil {
+			_ = closeTerminalWait(ctx, terms[i])
+		}
+	})
+}
+
+func (p *Panel) detachTerminals() []*myterm.Terminal {
+	if p == nil {
+		return nil
 	}
-	for _, pane := range p.panes {
-		if pane.term != nil {
-			_ = pane.term.Close()
+	var terms []*myterm.Terminal
+	if len(p.panes) == 0 {
+		if p.Term != nil {
+			terms = append(terms, p.Term)
+		}
+	} else {
+		for _, pane := range p.panes {
+			if pane != nil && pane.term != nil {
+				terms = append(terms, pane.term)
+			}
 		}
 	}
 	p.panes, p.groups = nil, nil
 	p.active, p.focused, p.focusPending = 0, 0, 0
+	p.pendingClose = 0
 	p.renamingID, p.renameDraft, p.renameSeed = 0, "", ""
 	p.Term, p.Err = nil, nil
 	p.notice = ""
+	return terms
+}
+
+// Close releases every process in this workspace without waiting for exit.
+func (p *Panel) Close() {
+	for _, term := range p.detachTerminals() {
+		_ = term.Close()
+	}
+}
+
+// CloseWait detaches every pane in this workspace and closes all terminals
+// concurrently under ctx.
+func (p *Panel) CloseWait(ctx context.Context) {
+	closeTerminalsWait(ctx, p.detachTerminals())
 }
 
 // FocusActive arms a one-shot focus request for the active terminal pane

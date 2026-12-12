@@ -19,21 +19,79 @@
   window.addEventListener('whale-pet-layout', event => updateLayout(event.detail));
   try { settings = JSON.parse(document.body.dataset.behavior || '{}'); } catch {}
   let presentation={};
+  function parseColor(value){
+    if(typeof value!=='string')return null;
+    const s=value.trim();
+    const hex=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+    if(hex){
+      const h=hex[1].length===3?hex[1].split('').map(c=>c+c).join(''):hex[1];
+      return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];
+    }
+    const rgb=/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(s);
+    if(rgb)return [Number(rgb[1]),Number(rgb[2]),Number(rgb[3])].map(v=>Math.max(0,Math.min(255,Math.round(v))));
+    return null;
+  }
+  function srgbLum(c){const v=c/255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
+  function luminance(rgb){return 0.2126*srgbLum(rgb[0])+0.7152*srgbLum(rgb[1])+0.0722*srgbLum(rgb[2]);}
+  function contrastRatio(a,b){const la=luminance(a),lb=luminance(b);return (Math.max(la,lb)+0.05)/(Math.min(la,lb)+0.05);}
+  function mixRGB(a,b,t){return [0,1,2].map(i=>Math.round(a[i]*(1-t)+b[i]*t));}
+  function toHex(rgb){return '#'+rgb.map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');}
+  function ensureContrast(fgValue,bgValue,minRatio=4.5,tintRatio=0,tintColorValue=null){
+    const fg=parseColor(fgValue),bg=parseColor(bgValue);
+    if(!fg||!bg)return fgValue;
+    const tintSource=tintColorValue?parseColor(tintColorValue):null;
+    const check=candidate=>{
+      if(contrastRatio(candidate,bg)<minRatio)return false;
+      if(tintRatio>0){
+        const mixed=mixRGB(bg,tintSource||candidate,tintRatio);
+        if(contrastRatio(candidate,mixed)<minRatio)return false;
+      }
+      return true;
+    };
+    if(check(fg))return fgValue;
+    const target=luminance(bg)<0.5?[255,255,255]:[0,0,0];
+    let lo=0,hi=1,best=target;
+    for(let i=0;i<16;i++){
+      const mid=(lo+hi)/2,cand=mixRGB(fg,target,mid);
+      if(check(cand)){best=cand;hi=mid;}else lo=mid;
+    }
+    return toHex(best);
+  }
+  window.WhalePetContrast=Object.freeze({parseColor,contrastRatio,ensureContrast});
   function applyPresentation(next){
     if(next&&typeof next==='object')presentation=next;
     const dark=presentation.Scheme==='dark'||(presentation.Scheme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
     const colors=dark?presentation.Dark:presentation.Light;
-    if(colors)for(const [name,key] of Object.entries({bg:'BG',fg:'FG',muted:'Muted',border:'Border',hover:'Hover',accent:'Accent',danger:'Danger'}))document.body.style.setProperty('--pet-'+name,colors[key]);
+    if(colors){
+      const bg=colors.BG||(dark?'#151517':'#ffffff');
+      const clamped={
+        BG:colors.BG,
+        FG:ensureContrast(colors.FG,bg,4.6),
+        Muted:ensureContrast(colors.Muted,bg,4.6),
+        Border:colors.Border,
+        Hover:colors.Hover,
+        Accent:ensureContrast(colors.Accent,bg,4.6,0.14),
+        Danger:ensureContrast(colors.Danger,bg,4.6),
+      };
+      for(const [name,key] of Object.entries({bg:'BG',fg:'FG',muted:'Muted',border:'Border',hover:'Hover',accent:'Accent',danger:'Danger'}))document.body.style.setProperty('--pet-'+name,clamped[key]);
+    }
     if(presentation.Font)document.body.style.setProperty('--pet-font',JSON.stringify(presentation.Font)+',system-ui');
     document.documentElement.style.colorScheme=dark?'dark':'light';
+    if(currentTask?.Growth)window.WhalePetStatus?.update(currentTask);
   }
   try{applyPresentation(JSON.parse(document.body.dataset.presentation||'{}'));}catch{}
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>applyPresentation());
+  function setActionControl(el, enabled, action) {
+    if (!el) return;
+    el.disabled = !enabled;
+    if (enabled && action) el.setAttribute('data-action', action);
+    else el.removeAttribute('data-action');
+  }
   function applySettings(next) {
     if (next && typeof next === 'object') settings = next;
     const look = document.getElementById('pet-look');
     look.hidden = !settings.lookModel;
-    if (look.hidden) look.removeAttribute('href');
+    if (look.hidden) setActionControl(look, false, null);
     const scale = Math.max(.6, Math.min(1.6, Number(settings.scale) || 1));
     const opacity = Math.max(.3, Math.min(1, Number(settings.opacity) || 1));
     document.documentElement.style.setProperty('--pet-scale', String(scale));
@@ -68,10 +126,51 @@
     } catch {}
   }
   document.addEventListener('click', event => {
-    if (event.target.closest('a[href]')) playClickSound();
+    const actionButton = event.target?.closest?.('button[data-action]:not(:disabled)');
+    const action = actionButton?.getAttribute?.('data-action') || actionButton?.dataset?.action;
+    if (action) {
+      playClickSound();
+      location.href = 'whale-pet://localhost/' + action;
+      return;
+    }
+    if (event.target?.closest?.('a[href]')) playClickSound();
   });
   applySettings(settings);
   let stopped = false, engine = null, raf = 0, spriteTimer = 0, taskTimer = 0;
+  const feedbackBubble = document.getElementById('pet-bubble');
+  let feedbackTimer = 0, feedbackText = '', lastFeedback = { care: '', growth: '', chat: '', rest: '' };
+  function clearFeedbackBubble() {
+    clearTimeout(feedbackTimer); feedbackTimer = 0;
+    if (feedbackText && feedbackBubble && feedbackBubble.textContent === feedbackText) {
+      feedbackBubble.hidden = true;
+      feedbackBubble.textContent = '';
+      feedbackBubble.removeAttribute('data-feedback');
+      window.dispatchEvent(new Event('whale-pet-surfaces'));
+    }
+    feedbackText = '';
+  }
+  function surfaceFeedbackBubble(task) {
+    const care = (task.Care?.Message || '').trim();
+    const growth = (task.Growth?.Message || '').trim();
+    const chat = (task.Chat?.Message || '').trim();
+    const rest = (task.Rest?.Message || '').trim();
+    let fresh = '';
+    if (care && care !== lastFeedback.care) fresh = care;
+    else if (growth && growth !== lastFeedback.growth) fresh = growth;
+    else if (chat && chat !== lastFeedback.chat) fresh = chat;
+    else if (rest && rest !== lastFeedback.rest) fresh = rest;
+    lastFeedback = { care, growth, chat, rest };
+    const card = document.getElementById('pet-status-card');
+    if (!fresh || !feedbackBubble || !card?.hidden || document.hidden || window.whalePetLookPinned) return;
+    clearTimeout(feedbackTimer);
+    feedbackText = fresh;
+    feedbackBubble.setAttribute('role', 'status');
+    feedbackBubble.setAttribute('data-feedback', 'true');
+    feedbackBubble.textContent = fresh;
+    feedbackBubble.hidden = false;
+    window.dispatchEvent(new Event('whale-pet-surfaces'));
+    feedbackTimer = setTimeout(clearFeedbackBubble, Math.min(2600 + Array.from(fresh).length * 90, 6500));
+  }
   // Report only visible islands in this page, never desktop coordinates.
   // Native cursor sampling can restore interaction even while this window is
   // ignoring mouse events. A short periodic report also restores a shown page.
@@ -117,7 +216,7 @@
   const lookBubble=document.createElement('section'),lookText=document.createElement('span'),lookClose=document.createElement('button');
   lookBubble.className='pet-surface';lookBubble.id='pet-look-bubble';lookBubble.hidden=true;lookBubble.setAttribute('aria-live','polite');
   Object.assign(lookBubble.style,{position:'fixed',maxWidth:'240px',padding:'9px',zIndex:'12',overflowY:'auto','--app-region':'no-drag'});
-  lookClose.type='button';lookClose.textContent='×';lookClose.setAttribute('aria-label','关闭看看结果 / Dismiss look result');
+  lookClose.type='button';lookClose.className='pet-icon';lookClose.textContent='×';lookClose.setAttribute('aria-label','关闭看看结果 / Dismiss look result');
   lookBubble.append(lookText,lookClose);document.body.append(lookBubble);
   let dismissedLook=0;
   lookClose.addEventListener('click',()=>{dismissedLook=currentTask.Look?.ID||0;lookBubble.hidden=true;window.whalePetLookPinned=false;window.dispatchEvent(new Event('whale-pet-surfaces'));});
@@ -156,6 +255,7 @@
     neuralSleep?.close(); neuralSleep=null;
     careController.close();
     if (clickAudio) void clickAudio.close().catch(() => {});
+    clearFeedbackBubble();
     cancelAnimationFrame(raf); clearInterval(spriteTimer); clearTimeout(taskTimer); clearInterval(contactTimer);
     clearInterval(hitRegionTimer);
     cancelAnimationFrame(hitReportFrame);
@@ -183,42 +283,30 @@
       document.getElementById('task-title').textContent = task.Title || '';
       document.getElementById('care-label').textContent = task.Care?.Label || '';
       document.getElementById('care-message').textContent = task.Care?.Message || '';
-      const feed = document.getElementById('feed-file');
-      feed.setAttribute('aria-disabled', String(!!task.Care?.Busy));
-      if (task.Care?.Busy) feed.removeAttribute('href'); else feed.setAttribute('href', 'feed-file');
+      setActionControl(document.getElementById('feed-file'), !task.Care?.Busy, 'feed-file');
       document.getElementById('growth-label').textContent = task.Growth?.Label || '';
       document.getElementById('growth-detail').textContent = task.Growth?.Detail || '';
       document.getElementById('growth-message').textContent = task.Growth?.Message || '';
       for (const [id, enabled] of [['refresh-growth', !task.Growth?.Busy], ['feed-tokens', !!task.Growth?.CanFeed]]) {
-        const link = document.getElementById(id);
-        link.setAttribute('aria-disabled', String(!enabled));
-        if (enabled) link.setAttribute('href', id); else link.removeAttribute('href');
+        setActionControl(document.getElementById(id), enabled, id);
       }
-      const pat = document.getElementById('pat-pet');
-      pat.setAttribute('aria-disabled', String(!!task.Care?.Busy));
-      if (task.Care?.Busy) pat.removeAttribute('href'); else pat.setAttribute('href', 'pat-pet');
-      const quickChat = document.getElementById('pet-quick-chat');
-      quickChat.setAttribute('aria-disabled', String(settings.chatEnabled === false));
-      if (settings.chatEnabled === false) quickChat.removeAttribute('href'); else quickChat.setAttribute('href', 'quick-chat');
-      const chat = document.getElementById('pet-chat');
-      chat.setAttribute('aria-disabled', String(!!task.Chat?.Busy || settings.chatEnabled === false));
-      if (task.Chat?.Busy || settings.chatEnabled === false) chat.removeAttribute('href'); else chat.setAttribute('href', 'chat');
+      setActionControl(document.getElementById('pat-pet'), !task.Care?.Busy, 'pat-pet');
+      setActionControl(document.getElementById('pet-quick-chat'), settings.chatEnabled !== false, 'quick-chat');
+      setActionControl(document.getElementById('pet-chat'), !task.Chat?.Busy && settings.chatEnabled !== false, 'chat');
       document.getElementById('pet-chat-status').textContent = task.Chat?.Message || '';
       const look = document.getElementById('pet-look');
       const lookDisabled = !!task.Look?.Busy || !settings.lookModel;
-      look.setAttribute('aria-disabled', String(lookDisabled));
-      if (lookDisabled) look.removeAttribute('href'); else look.setAttribute('href', 'look-screen');
+      setActionControl(look, !lookDisabled, 'look-screen');
       document.getElementById('pet-look-status').textContent = task.Look?.Message || '';
       updateLookBubble(task.Look);
       setSleeping(task.Rest?.Sleeping === true);
       behaviorController?.applySettings(settings);
       const rest = document.getElementById('rest-pet');
       rest.textContent = task.Rest?.Label || '睡觉 / Sleep';
-      rest.setAttribute('aria-disabled', String(!!task.Care?.Busy));
-      if (task.Care?.Busy) rest.removeAttribute('href');
-      else rest.setAttribute('href', sleeping ? 'wake-pet' : 'sleep-pet');
+      setActionControl(rest, !task.Care?.Busy, sleeping ? 'wake-pet' : 'sleep-pet');
       document.getElementById('rest-message').textContent = task.Rest?.Message || '';
       window.WhalePetStatus?.update(task);
+      surfaceFeedbackBubble(task);
       const open = document.getElementById('task-open'); open.replaceChildren();
       if (task.SessionID) {
         const link = document.createElement('a'); link.textContent = '回到会话 / Open chat';

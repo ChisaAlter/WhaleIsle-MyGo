@@ -31,7 +31,8 @@ func paintModelPicker(c *ui.Context, m Model, height float32) {
 			paintModelSeat(c, m)
 		}
 		if m.Snapshot.ModelsErr != nil {
-			ui.Text(c, m.Snapshot.ModelsErr.SentenceText()).FontSize(design.TextXS.Size).TextColor(muted)
+			errText := m.Snapshot.ModelsErr.SentenceText()
+			ui.Text(c, errText).MinWidth(0).Shrink(1).MaxWidth(180).SingleLine().Ellipsis("…").Tooltip(errText).FontSize(design.TextXS.Size).TextColor(muted)
 			loading := m.Snapshot.ModelSelectionBusy || m.Snapshot.ModelCatalogLoading
 			if m.OnRetryModels != nil {
 				reloadLabel := i18n.T(i18n.KeyComposerModelReload)
@@ -42,7 +43,7 @@ func paintModelPicker(c *ui.Context, m Model, height float32) {
 					Variant:  coss.ButtonGhost,
 					Size:     coss.ButtonXS,
 					Disabled: loading,
-				})
+				}).Shrink(0)
 				if btn.Clicked() && !loading {
 					m.OnRetryModels()
 				}

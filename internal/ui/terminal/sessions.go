@@ -1,9 +1,12 @@
 package terminal
 
 import (
+	"context"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	myterm "github.com/egoist/mygo/plugins/terminal"
 
 	"whaleisle/internal/desktop/terminalruntime"
 )
@@ -120,9 +123,34 @@ func (s *Sessions) RunningCount() int {
 	return count
 }
 
+// Detach moves all active panels out of s into a detached snapshot so callers
+// can release state locks before calling CloseWait.
+func (s *Sessions) Detach() *Sessions {
+	if s == nil || len(s.panels) == 0 {
+		return nil
+	}
+	detached := &Sessions{panels: s.panels}
+	s.panels = nil
+	return detached
+}
+
 func (s *Sessions) Close() {
 	for key, p := range s.panels {
 		p.Close()
 		delete(s.panels, key)
 	}
+}
+
+// CloseWait detaches all panels across workspaces and closes every terminal
+// concurrently under one shared deadline.
+func (s *Sessions) CloseWait(ctx context.Context) {
+	if s == nil || len(s.panels) == 0 {
+		return
+	}
+	var terms []*myterm.Terminal
+	for key, p := range s.panels {
+		terms = append(terms, p.detachTerminals()...)
+		delete(s.panels, key)
+	}
+	closeTerminalsWait(ctx, terms)
 }

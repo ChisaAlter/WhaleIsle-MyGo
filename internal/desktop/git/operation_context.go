@@ -35,7 +35,7 @@ func PushReviewedContext(ctx context.Context, root string, reviewed PushPlan) (s
 		return "", err
 	}
 	defer release()
-	current, e := PreparePush(root)
+	current, e := PreparePushContext(ctx, root)
 	if e != nil {
 		return "", e
 	}

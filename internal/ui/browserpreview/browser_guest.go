@@ -19,7 +19,7 @@ func (b *Controller) createBrowserHost(tab *Tab, raw string) (*desktop.Host, err
 		BrowserProfile: true, BrowserPartition: tab.workspace.key,
 		TopInset: chrome.TitleBarHeight + BrowserChromeHeight, Untrusted: true,
 		AllowNavigation: b.allowsBrowserNavigation,
-		OnChange:        b.update, OnFocus: b.focus, OnFailure: b.pageFailure(tab),
+		OnChange:        b.update, OnFocus: b.focus, OnFocusExit: b.handleHostFocusExit, OnFailure: b.pageFailure(tab),
 		OnBrowserWindow: func(host *desktop.Host, raw string) {
 			// Queue UI mutation after the engine rejects its window request.
 			// Ownership must still match when the queued request is handled.

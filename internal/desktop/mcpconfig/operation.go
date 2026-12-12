@@ -18,8 +18,29 @@ func (c *Controller) OperationContext() context.Context {
 func (c *Controller) CancelOperations() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.stopHealthRefreshLocked()
+	c.cancelHealthReadLocked()
+	c.retired = true
+	c.hostGen++
 	if c.operationContext == nil {
 		c.operationContext, c.operationCancel = context.WithCancel(context.Background())
 	}
 	c.operationCancel()
+}
+
+// ResetForHost detaches the previous Host, clears all cached rows/drafts/errors,
+// and prepares a fresh generation so late responses from the prior Host are dropped.
+func (c *Controller) ResetForHost() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopHealthRefreshLocked()
+	c.cancelHealthReadLocked()
+	if c.operationCancel != nil {
+		c.operationCancel()
+	}
+	c.operationContext, c.operationCancel = context.WithCancel(context.Background())
+	c.retired = false
+	c.hostGen++
+	c.revision++
+	c.state = Snapshot{}
 }
