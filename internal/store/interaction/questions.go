@@ -26,13 +26,14 @@ type QuestionRowView struct {
 
 // QuestionCardView is parsed user-questions/request payload for UI.
 type QuestionCardView struct {
-	Index            int
-	Wait             *QuestionWaitView
-	Hidden           bool
-	PlanReview       *PlanReview
-	PlanReviewHidden bool
-	EventID          string
-	Rows             []QuestionRowView
+	Index              int
+	Wait               *QuestionWaitView
+	Hidden             bool
+	PlanReview         *PlanReview
+	PlanReviewHidden   bool
+	PlanReviewCanRetry bool
+	EventID            string
+	Rows               []QuestionRowView
 }
 
 type draftSession struct {

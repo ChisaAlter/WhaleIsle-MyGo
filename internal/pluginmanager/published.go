@@ -39,6 +39,7 @@ func (c *Controller) Changed() <-chan struct{} { return c.pub.Changed() }
 // published version, then releases c.mu. Every critical section that may
 // have edited c.state ends with it.
 func (c *Controller) unlockPublish() {
+	c.retireReadmeLocked()
 	if v := c.pub.Load(); v == nil || !reflect.DeepEqual(v.Value, c.state) {
 		c.pub.Publish(cloneState(c.state))
 	}

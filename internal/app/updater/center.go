@@ -791,7 +791,7 @@ func (c *Center) refreshOwnedWithSequence(win WindowRef, parent context.Context,
 		c.mu.Unlock()
 		return false, 0
 	}
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(update.WithUpdateProxy(parent, env.UpdateProxy))
 	transferActive := hasPinnedTransfer(c.releases)
 	savedStatus := c.releases.Status
 	listFn := c.listReleases
@@ -996,7 +996,7 @@ func (c *Center) download(win WindowRef, tag string, requireRuntime bool, expect
 		refreshCancel = r.RefreshCancel
 		r.RefreshCancel = nil
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(update.WithUpdateProxy(context.Background(), env.UpdateProxy))
 	r.AttentionGeneration++
 	c.attention.tracker.DismissCurrent()
 	if unpinned {

@@ -2,40 +2,79 @@ package settings
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"strings"
 
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/dsh/api"
 )
 
-// OpenSettingsDocument opens the Host configuration document in an external editor,
-// then refreshes settings/describe. Use RefreshDescribe to load an in-app settings
-// panel without launching an editor.
-func (s *Store) OpenSettingsDocument(ctx context.Context) {
+// DocumentOpenState is independent of the settings form's read and write status.
+type DocumentOpenState struct {
+	Opening bool
+	Failed  bool
+}
+
+const settingsDocumentOpenedAction = "settings document opened"
+
+// BindSettingsDocument captures the Host that advertised a local document.
+// It returns nil until describe confirms availability. Rendering this action
+// never opens the document, and a callback retained across a Host change is inert.
+func (s *Store) BindSettingsDocument() func() {
 	s.mu.Lock()
-	client := s.client
-	generation := s.generation
-	s.unlockPublish()
-	if client == nil {
+	defer s.mu.Unlock()
+	client, generation := s.client, s.generation
+	if client == nil || s.describedClient != client || !s.hasDocument {
+		return nil
+	}
+	return func() { s.openSettingsDocument(client, generation) }
+}
+
+func (s *Store) openSettingsDocument(client *dsh.Client, generation uint64) {
+	s.mu.Lock()
+	if s.client != client || s.generation != generation || s.describedClient != client || !s.hasDocument || s.documentOpen.Opening {
+		s.unlockPublish()
 		return
 	}
+	ownerCtx := s.genCtx
+	s.documentOpen = DocumentOpenState{Opening: true}
+	s.unlockPublish()
+	s.fire()
+
 	go func() {
-		var out json.RawMessage
-		err := client.Call(ctx, "settings/openSettingsDocument", map[string]any{}, &out)
+		ctx, cancel := withDefaultRPCTimeout(ownerCtx)
+		defer cancel()
+		// The Host owns the file and its native opener. No path or URL crosses
+		// this boundary from the UI.
+		var out api.SettingsDocumentOpenValue
+		err := client.Call(ctx, "settings/openSettingsDocument", nil, &out)
+		if err == nil && !out.Opened {
+			err = errors.New("the Host did not confirm opening the settings document")
+		}
 		s.mu.Lock()
 		if s.client != client || s.generation != generation {
 			s.unlockPublish()
 			return
 		}
-		if err != nil {
-			s.lastAction = "openSettingsDocument: " + settingsFaultText("openDocument", err)
-		} else {
-			s.lastAction = "settings document opened"
+		s.documentOpen = DocumentOpenState{Failed: err != nil}
+		if err == nil {
+			s.lastAction = settingsDocumentOpenedAction
 		}
 		s.unlockPublish()
 		s.fire()
-		s.RefreshDescribe(ctx)
+		if err != nil {
+			settingsFaultText("openDocument", err)
+			return
+		}
+		s.refreshDescribeOwned(ownerCtx, true, client, generation)
 	}()
+}
+
+func (s *Store) resetSettingsDocumentLocked() {
+	s.documentOpen = DocumentOpenState{}
+	if s.lastAction == settingsDocumentOpenedAction {
+		s.lastAction = ""
+	}
 }
 
 // IsDocumentUpdatedEmit reports whether a $events emit likely signals that the
