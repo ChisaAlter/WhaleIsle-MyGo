@@ -3,6 +3,7 @@ package installctrl
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -50,6 +51,280 @@ func TestEnsurePnpmShimDirEscapesPercentAndAtomic(t *testing.T) {
 		if strings.Contains(entry.Name(), ".tmp") {
 			t.Fatalf("unexpected temp file leftover: %s", entry.Name())
 		}
+	}
+}
+
+func TestEnsurePnpmShimDirRejectsInvalidPaths(t *testing.T) {
+	t.Run("ensurePnpmShimDir rejects control chars without writing shim", func(t *testing.T) {
+		badPaths := []struct {
+			name string
+			val  string
+		}{
+			{name: "empty", val: ""},
+			{name: "nul", val: "/tmp/node\x00bin"},
+			{name: "lf", val: "/tmp/node\necho pwned"},
+			{name: "cr", val: "/tmp/node\recho pwned"},
+		}
+		if runtime.GOOS == "windows" {
+			badPaths = append(badPaths,
+				struct {
+					name string
+					val  string
+				}{name: "double_quote", val: `C:\tmp\node" & calc\node.exe`},
+				struct {
+					name string
+					val  string
+				}{name: "tab", val: "C:\\tmp\\node\tbin\\node.exe"},
+			)
+		}
+
+		for _, tc := range badPaths {
+			t.Run("nodeBin_"+tc.name, func(t *testing.T) {
+				userData := t.TempDir()
+				t.Setenv(paths.EnvUserData, userData)
+				if _, err := ensurePnpmShimDir(tc.val, filepath.Join(userData, "pnpm.cjs")); err == nil {
+					t.Fatalf("expected error for invalid nodeBin %q", tc.val)
+				}
+				if _, err := os.Stat(filepath.Join(userData, "bin", "pnpm")); !os.IsNotExist(err) {
+					t.Fatalf("unexpected Unix shim written on error: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(userData, "bin", "pnpm.cmd")); !os.IsNotExist(err) {
+					t.Fatalf("unexpected Windows shim written on error: %v", err)
+				}
+			})
+			t.Run("pnpmCJS_"+tc.name, func(t *testing.T) {
+				userData := t.TempDir()
+				t.Setenv(paths.EnvUserData, userData)
+				if _, err := ensurePnpmShimDir(filepath.Join(userData, "node"), tc.val); err == nil {
+					t.Fatalf("expected error for invalid pnpmCJS %q", tc.val)
+				}
+				if _, err := os.Stat(filepath.Join(userData, "bin", "pnpm")); !os.IsNotExist(err) {
+					t.Fatalf("unexpected Unix shim written on error: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(userData, "bin", "pnpm.cmd")); !os.IsNotExist(err) {
+					t.Fatalf("unexpected Windows shim written on error: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("validatePnpmShimPath platform rules", func(t *testing.T) {
+		winRejected := []string{
+			"",
+			"C:\\dir\x00\\node.exe",
+			"C:\\dir\r\\node.exe",
+			"C:\\dir\n\\node.exe",
+			`C:\dir" & echo pwn\node.exe`,
+			"C:\\dir\t\\node.exe",
+			"C:\\dir\x01\\node.exe",
+			"C:\\dir\x1f\\node.exe",
+			"C:\\dir\x7f\\node.exe",
+		}
+		for _, p := range winRejected {
+			if err := validatePnpmShimPath(p, "windows"); err == nil {
+				t.Errorf("validatePnpmShimPath(%q, windows) = nil, want error", p)
+			}
+		}
+
+		winAllowed := []string{
+			`C:\Program Files\WhaleIsle 中文\100%node\node.exe`,
+			`C:\Users\o'connor\pnpm.cjs`,
+		}
+		for _, p := range winAllowed {
+			if err := validatePnpmShimPath(p, "windows"); err != nil {
+				t.Errorf("validatePnpmShimPath(%q, windows) = %v, want nil", p, err)
+			}
+		}
+
+		unixRejected := []string{
+			"",
+			"/tmp/a\x00b/node",
+			"/tmp/a\rb/node",
+			"/tmp/a\nb/node",
+		}
+		for _, p := range unixRejected {
+			if err := validatePnpmShimPath(p, "linux"); err == nil {
+				t.Errorf("validatePnpmShimPath(%q, linux) = nil, want error", p)
+			}
+		}
+
+		unixAllowed := []string{
+			`/tmp/vendor-$(touch m)-root/o'connor/"$VAR"/` + "`id`" + `/中文 100%/pnpm.cjs`,
+		}
+		for _, p := range unixAllowed {
+			if err := validatePnpmShimPath(p, "linux"); err != nil {
+				t.Errorf("validatePnpmShimPath(%q, linux) = %v, want nil", p, err)
+			}
+		}
+	})
+
+	t.Run("prependPnpmToPath does not prepend shim dir on invalid path", func(t *testing.T) {
+		userData := t.TempDir()
+		t.Setenv(paths.EnvUserData, userData)
+		t.Setenv("PATH", t.TempDir())
+
+		harnessRoot := t.TempDir()
+		pnpmCJS := filepath.Join(harnessRoot, "node_modules", "pnpm", "bin", "pnpm.cjs")
+		if err := os.MkdirAll(filepath.Dir(pnpmCJS), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pnpmCJS, []byte("// pnpm\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := InstallConfig{
+			HarnessRoot: harnessRoot,
+			NodeBin:     "/tmp/bad\nnode",
+		}
+		if got := prependPnpmToPath(cfg); got != "" {
+			t.Fatalf("prependPnpmToPath returned %q on invalid NodeBin, want empty string", got)
+		}
+	})
+}
+
+func TestEnsurePnpmShimDirEscapesPOSIXShellMetacharacters(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX /bin/sh shim execution test")
+	}
+
+	userData := t.TempDir()
+	t.Setenv(paths.EnvUserData, userData)
+
+	workDir := t.TempDir()
+	markerDollar := filepath.Join(workDir, "dollar.marker")
+	markerBacktick := filepath.Join(workDir, "backtick.marker")
+
+	nodeDir := filepath.Join(workDir, `node-'single'-"double"-$SHIM_TEST_VAR`)
+	if err := os.MkdirAll(nodeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nodeBin := filepath.Join(nodeDir, "fake-node")
+	nodeScript := "#!/bin/sh\nfor arg in \"$@\"; do\n  printf 'ARG=%s\\n' \"$arg\"\ndone\n"
+	if err := os.WriteFile(nodeBin, []byte(nodeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	pnpmDir := filepath.Join(workDir,
+		`p-$(touch `+markerDollar+`)-`+"`touch "+markerBacktick+"`"+`-'sq'-"dq"-$SHIM_TEST_VAR`,
+	)
+	pnpmCJS := filepath.Join(pnpmDir, "pnpm.cjs")
+
+	shimDir, err := ensurePnpmShimDir(nodeBin, pnpmCJS)
+	if err != nil {
+		t.Fatalf("ensurePnpmShimDir: %v", err)
+	}
+
+	shimPath := filepath.Join(shimDir, "pnpm")
+	raw, err := os.ReadFile(shimPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody := "#!/bin/sh\nexec " + quotePOSIXShell(nodeBin) + " " + quotePOSIXShell(pnpmCJS) + " \"$@\"\n"
+	if string(raw) != wantBody {
+		t.Fatalf("unexpected shim content:\ngot:\n%s\nwant:\n%s", string(raw), wantBody)
+	}
+
+	cmd := exec.Command("/bin/sh", shimPath, "--shim-invoked", "arg with spaces")
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "SHIM_TEST_VAR=SHOULD_NOT_EXPAND")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("executing shim failed: %v\noutput:\n%s", err, string(out))
+	}
+
+	for _, marker := range []string{markerDollar, markerBacktick} {
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("command substitution executed and created marker %s", marker)
+		}
+	}
+
+	gotOut := string(out)
+	if !strings.Contains(gotOut, "ARG="+pnpmCJS+"\n") {
+		t.Fatalf("fake node did not receive literal pnpmCJS path:\nwant line: ARG=%s\ngot:\n%s", pnpmCJS, gotOut)
+	}
+	if !strings.Contains(gotOut, "ARG=--shim-invoked\n") || !strings.Contains(gotOut, "ARG=arg with spaces\n") {
+		t.Fatalf("fake node did not receive forwarded args:\n%s", gotOut)
+	}
+	if strings.Contains(gotOut, "SHOULD_NOT_EXPAND") {
+		t.Fatalf("environment variable unexpectedly expanded in shim output:\n%s", gotOut)
+	}
+}
+
+func TestPNPMInstallContextShimPreventsCommandSubstitution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX /bin/sh shim execution test")
+	}
+
+	runDir := t.TempDir()
+	userData := filepath.Join(runDir, "userdata")
+	homeDir := filepath.Join(runDir, "home")
+	profileDir := filepath.Join(runDir, "profile")
+	dshHome := filepath.Join(runDir, "dsh-home")
+	safePathDir := filepath.Join(runDir, "safe-bin")
+	for _, d := range []string{userData, homeDir, profileDir, dshHome, safePathDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Provide touch on PATH (without pnpm) so any unescaped $(touch ...) would create the marker.
+	if touchPath, err := exec.LookPath("touch"); err == nil {
+		if err := os.Symlink(touchPath, filepath.Join(safePathDir, "touch")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(paths.EnvUserData, userData)
+	t.Setenv("PATH", safePathDir)
+
+	injectedSegment := "vendor-$(touch pnpm_shim_injected.marker)-root"
+	harnessRoot := filepath.Join(runDir, injectedSegment, "deepseek-harness")
+	binJS := filepath.Join(harnessRoot, "apps", "cli", "lib", "bin.js")
+	pnpmCJS := filepath.Join(harnessRoot, "node_modules", "pnpm", "bin", "pnpm.cjs")
+	for _, f := range []string{binJS, pnpmCJS} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("// fixture\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	nodeBin := filepath.Join(runDir, "fake-node")
+	nodeScript := "#!/bin/sh\nif [ \"$2\" = \"--shim-invoked\" ]; then\n  printf 'SHIM_ARG1=%s\\nSHIM_ARG2=%s\\n' \"$1\" \"$2\"\n  exit 0\nfi\npnpm --shim-invoked\n"
+	if err := os.WriteFile(nodeBin, []byte(nodeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := InstallConfig{
+		ProfileDir:  profileDir,
+		DshHome:     dshHome,
+		HarnessRoot: harnessRoot,
+		NodeBin:     nodeBin,
+		HomeDir:     homeDir,
+		Timeout:     30 * time.Second,
+	}
+
+	res := PNPMInstallContext(context.Background(), cfg)("github:acme/widget", InstallOpts{})
+
+	markerPath := filepath.Join(homeDir, "pnpm_shim_injected.marker")
+	if _, err := os.Stat(markerPath); !os.IsNotExist(err) {
+		t.Fatalf("command injection marker was created at %s", markerPath)
+	}
+
+	shimRaw, err := os.ReadFile(filepath.Join(userData, "bin", "pnpm"))
+	if err != nil {
+		t.Fatalf("expected generated shim at <UserDataDir>/bin/pnpm: %v", err)
+	}
+	wantExec := "exec " + quotePOSIXShell(nodeBin) + " " + quotePOSIXShell(pnpmCJS) + " \"$@\""
+	if !strings.Contains(string(shimRaw), wantExec) {
+		t.Fatalf("generated shim does not single-quote arguments:\ngot:\n%s\nwant substring:\n%s", string(shimRaw), wantExec)
+	}
+
+	if !strings.Contains(res.Log, "SHIM_ARG1="+pnpmCJS+"\n") || !strings.Contains(res.Log, injectedSegment) {
+		t.Fatalf("fake-node did not receive literal harness path via shim:\nlog:\n%s", res.Log)
+	}
+	if !strings.Contains(res.Log, "SHIM_ARG2=--shim-invoked\n") {
+		t.Fatalf("fake-node did not receive --shim-invoked:\nlog:\n%s", res.Log)
 	}
 }
 
