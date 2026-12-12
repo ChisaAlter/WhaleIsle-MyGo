@@ -664,6 +664,6 @@ jobs:
           $env:PATH = (Split-Path -Parent $makensis) + ';' + $env:PATH
           if ((& $makensis /VERSION | Out-String).Trim() -cne 'v3.13') { throw 'This gate requires NSIS 3.13' }
           $env:WHALEISLE_NSIS_EXE = $makensis
-          node --test scripts/build-storage.test.mjs
+          node --test scripts/build-storage.test.mjs scripts/nsis-reproducibility.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/nsis-runtime-links-fixture.ps1
