@@ -1006,3 +1006,190 @@ func TestMjsTestFilesIncludesTestdata(t *testing.T) {
 		t.Fatalf("MjsTestFiles = %v, want [internal/desktop/pet/testdata/b.test.mjs scripts/a.test.mjs]", got)
 	}
 }
+
+// TestDarwinVetAndMacOSPackagesCoveredByCI guards two macOS CI contracts in
+// .github/workflows/main-quality.yml:
+//  1. `go vet ./...` runs for darwin/amd64, darwin/arm64, and on a macOS runner.
+//  2. Every package containing *_darwin.go files is exercised by a full-package
+//     `go test` command on a macOS runner, unless explicitly exempted in
+//     DarwinUncoveredExemptions.
+func TestDarwinVetAndMacOSPackagesCoveredByCI(t *testing.T) {
+	root := filepath.Join("..", "..")
+	darwinPkgs, err := DarwinPackages(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(darwinPkgs) == 0 {
+		t.Fatal("scanner found no *_darwin.go packages; the repository root resolution is broken")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "main-quality.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vetTargets, err := ParseDarwinVetTargets(raw)
+	if err != nil {
+		t.Fatalf("ParseDarwinVetTargets(main-quality.yml): %v", err)
+	}
+	macPatterns, err := ParseMacOSCoveredPatterns(raw)
+	if err != nil {
+		t.Fatalf("ParseMacOSCoveredPatterns(main-quality.yml): %v", err)
+	}
+
+	var b strings.Builder
+	for _, want := range []string{"darwin/amd64", "darwin/arm64", "macos-runner"} {
+		if !vetTargets[want] {
+			b.WriteString("missing darwin `go vet ./...` coverage in main-quality.yml for target: " + want + "\n")
+		}
+	}
+	if missing := MissingCoverage(darwinPkgs, macPatterns, DarwinUncoveredExemptions); len(missing) > 0 {
+		b.WriteString("darwin-bearing packages not exercised on macos-latest by main-quality.yml:\n")
+		for _, p := range missing {
+			b.WriteString("  " + p + "\n")
+		}
+		b.WriteString("wire each package into the macos-native-packages job, or record why it cannot run on a hosted macOS runner in internal/cicoverage DarwinUncoveredExemptions\n")
+	}
+	if stale := StaleExemptions(darwinPkgs, macPatterns, DarwinUncoveredExemptions); len(stale) > 0 {
+		b.WriteString("stale DarwinUncoveredExemptions entries:\n")
+		for _, s := range stale {
+			b.WriteString("  " + s + "\n")
+		}
+	}
+	if b.Len() > 0 {
+		t.Fatal(b.String())
+	}
+}
+
+func TestDarwinPackagesFindsAndSkips(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel, file string) {
+		t.Helper()
+		dir := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("internal/macone", "impl_darwin.go")
+	mk("internal/mactwo", "other.go")
+	mk("internal/mactwo", "test_darwin_test.go")
+	mk("third_party/maclib", "lib_darwin.go")
+	mk("tmp/scratch", "scratch_darwin.go")
+
+	got, err := DarwinPackages(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "./internal/macone" {
+		t.Fatalf("DarwinPackages = %v, want [./internal/macone]", got)
+	}
+}
+
+func TestMacOSCoveredPatternsOnlyCountsMacOSJobs(t *testing.T) {
+	wf := `
+jobs:
+  linux-job:
+    runs-on: ubuntu-latest
+    steps:
+      - run: go test ./internal/credentials
+  win-job:
+    runs-on: windows-latest
+    steps:
+      - run: go test ./internal/desktop/previewprocess
+  mac-job:
+    runs-on: macos-latest
+    steps:
+      - run: go test -count=1 ./internal/desktop/voicecapture
+      - run: go test -count=1 -skip '^TestWinOnly$' ./internal/desktop/update
+  disabled-mac-job:
+    runs-on: macos-latest
+    if: false
+    steps:
+      - run: go test ./internal/ui/frame
+`
+	pats := MacOSCoveredPatterns([]byte(wf))
+	if !pats["./internal/desktop/voicecapture"] || !pats["./internal/desktop/update"] || len(pats) != 2 {
+		t.Fatalf("MacOSCoveredPatterns = %v, want only voicecapture and update", pats)
+	}
+}
+
+func TestParseDarwinVetTargets(t *testing.T) {
+	t.Run("matrix and macos runner vet", func(t *testing.T) {
+		wf := `
+jobs:
+  cross-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+    steps:
+      - name: Vet target
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: go vet ./...
+  mac:
+    runs-on: macos-latest
+    steps:
+      - run: go vet ./...
+`
+		got, err := ParseDarwinVetTargets([]byte(wf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"darwin/amd64", "darwin/arm64", "macos-runner"} {
+			if !got[want] {
+				t.Fatalf("missing %s in %v", want, got)
+			}
+		}
+	})
+
+	t.Run("rejects disabled, swallowed, dry-run, and non-darwin vet", func(t *testing.T) {
+		wf := `
+jobs:
+  linux-only:
+    runs-on: ubuntu-latest
+    steps:
+      - run: go vet ./...
+  swallowed:
+    runs-on: macos-latest
+    steps:
+      - run: go vet ./... || true
+  dry-run:
+    runs-on: macos-latest
+    steps:
+      - run: go vet -n ./...
+  continue-err:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - run: go vet ./...
+  disabled-step:
+    runs-on: macos-latest
+    steps:
+      - if: false
+        run: go vet ./...
+  non-root-wd:
+    runs-on: macos-latest
+    steps:
+      - working-directory: third_party/mygo
+        run: go vet ./...
+`
+		got, err := ParseDarwinVetTargets([]byte(wf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected no darwin vet targets, got %v", got)
+		}
+	})
+}

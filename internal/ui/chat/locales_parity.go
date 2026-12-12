@@ -961,6 +961,38 @@ func FormatTrajectoryAttachmentImageIndex(index int) string {
 	return strings.ReplaceAll(TrajectoryLocale("attachment.imageIndex"), "{index}", fmt.Sprintf("%d", index))
 }
 
+// FormatTrajectorySummarySteps formats summary.steps.one / summary.steps.other.
+func FormatTrajectorySummarySteps(count int) string {
+	key := "summary.steps.other"
+	if count == 1 {
+		key = "summary.steps.one"
+	}
+	return strings.ReplaceAll(TrajectoryLocale(key), "{count}", fmt.Sprintf("%d", count))
+}
+
+// FormatTrajectorySummaryToolCalls formats summary.toolCalls.one / summary.toolCalls.other.
+func FormatTrajectorySummaryToolCalls(count int) string {
+	key := "summary.toolCalls.other"
+	if count == 1 {
+		key = "summary.toolCalls.one"
+	}
+	return strings.ReplaceAll(TrajectoryLocale(key), "{count}", fmt.Sprintf("%d", count))
+}
+
+func formatTrajectoryTurnSummary(steps, toolCalls, hiddenRecords int) string {
+	if steps == 0 && toolCalls == 0 && hiddenRecords > 0 {
+		steps = hiddenRecords
+	}
+	var parts []string
+	if steps > 0 {
+		parts = append(parts, FormatTrajectorySummarySteps(steps))
+	}
+	if toolCalls > 0 {
+		parts = append(parts, FormatTrajectorySummaryToolCalls(toolCalls))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // FormatCordisRunningCount formats count.running.
 func FormatCordisRunningCount(count int) string {
 	return strings.ReplaceAll(CordisLocale("count.running"), "{count}", fmt.Sprintf("%d", count))

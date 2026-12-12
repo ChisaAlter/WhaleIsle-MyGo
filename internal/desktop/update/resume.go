@@ -9,7 +9,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"whaleisle/internal/rootio"
 )
 
 type partialIdentity struct {
@@ -17,7 +20,25 @@ type partialIdentity struct {
 	Size        int64
 }
 
-func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Client, work string, maxBytes int64) (int64, string, error) {
+func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Client, stageRoot *os.Root, destDir, workLeaf string, maxBytes int64) (int64, string, error) {
+	if stageRoot == nil {
+		return 0, "", fmt.Errorf("staging root handle is required")
+	}
+	if _, err := rootio.ValidateSingleName(workLeaf); err != nil {
+		return 0, "", err
+	}
+	metaLeaf := workLeaf + ".json"
+	if _, err := rootio.ValidateSingleName(metaLeaf); err != nil {
+		return 0, "", err
+	}
+	cleanDir := filepath.Clean(destDir)
+	if err := ensurePathWithinDir(cleanDir, filepath.Join(cleanDir, workLeaf)); err != nil {
+		return 0, "", err
+	}
+	if err := ensurePathWithinDir(cleanDir, filepath.Join(cleanDir, metaLeaf)); err != nil {
+		return 0, "", err
+	}
+
 	var offset int64
 	identity := partialIdentity{opt.ReleaseURL, strings.ToLower(opt.ExpectSHA256), opt.ExpectSize}
 	if opt.Resume {
@@ -25,18 +46,18 @@ func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Cl
 			return 0, "", fmt.Errorf("resuming requires the exact installer digest and size")
 		}
 		var previous partialIdentity
-		if raw, err := os.ReadFile(work + ".json"); err == nil && json.Unmarshal(raw, &previous) == nil && previous == identity {
-			if st, err := os.Stat(work); err == nil && st.Mode().IsRegular() && st.Size() <= identity.Size {
+		if raw, err := stageRoot.ReadFile(metaLeaf); err == nil && json.Unmarshal(raw, &previous) == nil && previous == identity {
+			if st, err := stageRoot.Stat(workLeaf); err == nil && st.Mode().IsRegular() && st.Size() <= identity.Size {
 				offset = st.Size()
 			}
 		}
 		if offset == 0 {
-			if err := os.Remove(work); err != nil && !os.IsNotExist(err) {
+			if err := stageRoot.Remove(workLeaf); err != nil && !os.IsNotExist(err) {
 				return 0, "", err
 			}
 		}
 		raw, _ := json.Marshal(identity)
-		if err := os.WriteFile(work+".json", raw, 0600); err != nil {
+		if err := stageRoot.WriteFile(metaLeaf, raw, 0600); err != nil {
 			return 0, "", err
 		}
 	}
@@ -68,7 +89,7 @@ func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Cl
 	}
 	h := sha256.New()
 	if offset > 0 {
-		f, err := os.Open(work)
+		f, err := stageRoot.Open(workLeaf)
 		if err != nil {
 			return 0, "", err
 		}
@@ -87,7 +108,7 @@ func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Cl
 		if offset > 0 {
 			flags = os.O_CREATE | os.O_WRONLY | os.O_APPEND
 		}
-		f, err := os.OpenFile(work, flags, 0600)
+		f, err := stageRoot.OpenFile(workLeaf, flags, 0600)
 		if err != nil {
 			return 0, "", err
 		}
@@ -110,7 +131,7 @@ func receiveUpdatePayload(ctx context.Context, opt StageOptions, client *http.Cl
 		}
 		if copyErr != nil {
 			if !opt.Resume {
-				_ = os.Remove(work)
+				_ = stageRoot.Remove(workLeaf)
 			}
 			return n, "", copyErr
 		}

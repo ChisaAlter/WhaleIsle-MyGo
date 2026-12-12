@@ -49,8 +49,51 @@ var scanExcludedDirs = map[string]bool{
 // whose directory stops containing test files, is stale: the guard fails so
 // the table stays honest instead of quietly hiding coverage regressions.
 var UncoveredExemptions = map[string]string{
-	"./third_party/mygo/internal/gpu/metal":   "build tag darwin only; main-quality.yml runs on ubuntu-latest and windows-latest without a macOS runner",
+	"./third_party/mygo/internal/gpu/metal":   "build tag darwin only; third_party/mygo Metal GPU tests are not wired into macos-native-packages",
 	"./tools/functional-local-settings-check": "build tag functionalacceptance only; the tests require a staged desktop runtime (WHALEISLE_FUNCTIONAL_RUNTIME with bundled node and vendor/deepseek-harness) plus explicit owned roots, so they run in the manual functional-acceptance harness rather than on a hosted runner",
+}
+
+// DarwinUncoveredExemptions lists packages containing *_darwin.go files that
+// main-quality.yml deliberately does not test on macos-latest. Every entry
+// needs a reason why the package cannot run on a hosted macOS runner. Stale
+// entries fail TestDarwinVetAndMacOSPackagesCoveredByCI.
+var DarwinUncoveredExemptions = map[string]string{}
+
+// DarwinPackages walks root and returns every directory holding at least one
+// *_darwin.go file as sorted "./"-prefixed slash paths.
+func DarwinPackages(root string) ([]string, error) {
+	found := map[string]bool{}
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root {
+				base := d.Name()
+				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), "_darwin.go") {
+			rel, err := filepath.Rel(root, filepath.Dir(p))
+			if err != nil {
+				return err
+			}
+			found["./"+filepath.ToSlash(rel)] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	pkgs := make([]string, 0, len(found))
+	for p := range found {
+		pkgs = append(pkgs, p)
+	}
+	sort.Strings(pkgs)
+	return pkgs, nil
 }
 
 // TestPackages walks root and any local directory replace targets declared in
@@ -222,11 +265,20 @@ type runDefaults struct {
 
 type workflowJob struct {
 	RunsOn          yaml.Node         `yaml:"runs-on"`
+	Strategy        workflowStrategy  `yaml:"strategy"`
 	If              yaml.Node         `yaml:"if"`
 	ContinueOnError yaml.Node         `yaml:"continue-on-error"`
 	Env             map[string]string `yaml:"env"`
 	Defaults        workflowDefaults  `yaml:"defaults"`
 	Steps           []workflowStep    `yaml:"steps"`
+}
+
+type workflowStrategy struct {
+	Matrix workflowMatrix `yaml:"matrix"`
+}
+
+type workflowMatrix struct {
+	Include []map[string]string `yaml:"include"`
 }
 
 type workflowStep struct {
@@ -248,6 +300,10 @@ type GoTestCommand struct {
 // full-package `go test` command in active jobs and steps, preserving each
 // command's resolved package patterns and targeted `-skip` patterns.
 func ParseGoTestCommands(workflow []byte) ([]GoTestCommand, error) {
+	return parseGoTestCommands(workflow, nil)
+}
+
+func parseGoTestCommands(workflow []byte, includeJob func(workflowJob) bool) ([]GoTestCommand, error) {
 	var doc workflowDoc
 	if err := yaml.Unmarshal(workflow, &doc); err != nil {
 		return nil, err
@@ -256,6 +312,9 @@ func ParseGoTestCommands(workflow []byte) ([]GoTestCommand, error) {
 	var cmds []GoTestCommand
 	for _, job := range doc.Jobs {
 		if isDisabledIf(job.If) || isContinueOnError(job.ContinueOnError) {
+			continue
+		}
+		if includeJob != nil && !includeJob(job) {
 			continue
 		}
 		jobWD := job.Defaults.Run.WorkingDirectory
@@ -292,7 +351,30 @@ func ParseGoTestCommands(workflow []byte) ([]GoTestCommand, error) {
 // steps. It returns "./"-prefixed repo-relative patterns; a trailing "/..."
 // marks a subtree wildcard.
 func ParseCoveredPatterns(workflow []byte) (map[string]bool, error) {
-	cmds, err := ParseGoTestCommands(workflow)
+	return parseCoveredPatterns(workflow, nil)
+}
+
+// ParseMacOSCoveredPatterns parses workflow with YAML semantics and extracts
+// the package arguments of every full-package `go test` command in active jobs
+// running on a macOS runner (runs-on: macos-*).
+func ParseMacOSCoveredPatterns(workflow []byte) (map[string]bool, error) {
+	return parseCoveredPatterns(workflow, func(job workflowJob) bool {
+		return isMacOSRunner(job.RunsOn)
+	})
+}
+
+// MacOSCoveredPatterns extracts full-package `go test` patterns from active
+// macOS jobs, failing closed (empty map) if workflow is malformed YAML.
+func MacOSCoveredPatterns(workflow []byte) map[string]bool {
+	patterns, err := ParseMacOSCoveredPatterns(workflow)
+	if err != nil {
+		return map[string]bool{}
+	}
+	return patterns
+}
+
+func parseCoveredPatterns(workflow []byte, includeJob func(workflowJob) bool) (map[string]bool, error) {
+	cmds, err := parseGoTestCommands(workflow, includeJob)
 	if err != nil {
 		return nil, err
 	}
@@ -303,6 +385,249 @@ func ParseCoveredPatterns(workflow []byte) (map[string]bool, error) {
 		}
 	}
 	return patterns, nil
+}
+
+func isMacOSRunner(node yaml.Node) bool {
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = *node.Alias
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(node.Value)), "macos-")
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			if item != nil && isMacOSRunner(*item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ParseDarwinVetTargets parses workflow with YAML semantics and returns the set
+// of darwin targets verified by active repo-root `go vet ./...` commands.
+// Matrix cross-vet jobs record "darwin/<goarch>" (or "darwin" if GOARCH is
+// unset); active macOS-runner jobs running `go vet ./...` without a non-darwin
+// GOOS override record "macos-runner".
+func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
+	var doc workflowDoc
+	if err := yaml.Unmarshal(workflow, &doc); err != nil {
+		return nil, err
+	}
+	docGoFlags, _ := lookupEnvCI(doc.Env, "GOFLAGS")
+	docGOOS, _ := lookupEnvCI(doc.Env, "GOOS")
+	docGOARCH, _ := lookupEnvCI(doc.Env, "GOARCH")
+	targets := map[string]bool{}
+	for _, job := range doc.Jobs {
+		if isDisabledIf(job.If) || isContinueOnError(job.ContinueOnError) {
+			continue
+		}
+		jobWD := job.Defaults.Run.WorkingDirectory
+		if jobWD == "" {
+			jobWD = doc.Defaults.Run.WorkingDirectory
+		}
+		jobGoFlags := docGoFlags
+		if v, ok := lookupEnvCI(job.Env, "GOFLAGS"); ok {
+			jobGoFlags = v
+		}
+		jobGOOS := docGOOS
+		if v, ok := lookupEnvCI(job.Env, "GOOS"); ok {
+			jobGOOS = v
+		}
+		jobGOARCH := docGOARCH
+		if v, ok := lookupEnvCI(job.Env, "GOARCH"); ok {
+			jobGOARCH = v
+		}
+		macRunner := isMacOSRunner(job.RunsOn)
+		for _, step := range job.Steps {
+			if isDisabledIf(step.If) || isContinueOnError(step.ContinueOnError) || strings.TrimSpace(step.Run) == "" {
+				continue
+			}
+			stepGoFlags := jobGoFlags
+			if v, ok := lookupEnvCI(step.Env, "GOFLAGS"); ok {
+				stepGoFlags = v
+			}
+			if strings.TrimSpace(stepGoFlags) != "" {
+				continue
+			}
+			stepGOOS := jobGOOS
+			if v, ok := lookupEnvCI(step.Env, "GOOS"); ok {
+				stepGOOS = v
+			}
+			stepGOARCH := jobGOARCH
+			if v, ok := lookupEnvCI(step.Env, "GOARCH"); ok {
+				stepGOARCH = v
+			}
+			wd := step.WorkingDirectory
+			if wd == "" {
+				wd = jobWD
+			}
+			for _, inv := range goVetRootInvocations(step.Run, wd) {
+				goos := stepGOOS
+				if inv.hasGOOS {
+					goos = inv.goos
+				}
+				goarch := stepGOARCH
+				if inv.hasGOARCH {
+					goarch = inv.goarch
+				}
+				recordDarwinVetTarget(targets, goos, goarch, macRunner, job.Strategy.Matrix.Include)
+			}
+		}
+	}
+	return targets, nil
+}
+
+// DarwinVetTargets extracts darwin `go vet ./...` targets from workflow,
+// failing closed (empty map) if workflow is malformed YAML.
+func DarwinVetTargets(workflow []byte) map[string]bool {
+	targets, err := ParseDarwinVetTargets(workflow)
+	if err != nil {
+		return map[string]bool{}
+	}
+	return targets
+}
+
+type vetInvocation struct {
+	goos      string
+	hasGOOS   bool
+	goarch    string
+	hasGOARCH bool
+}
+
+func recordDarwinVetTarget(targets map[string]bool, goos, goarch string, macRunner bool, matrixInclude []map[string]string) {
+	if strings.Contains(goos, "${{") || strings.Contains(goarch, "${{") {
+		for _, entry := range matrixInclude {
+			resolvedGOOS := strings.ToLower(strings.TrimSpace(expandMatrixExpr(goos, entry)))
+			resolvedGOARCH := strings.ToLower(strings.TrimSpace(expandMatrixExpr(goarch, entry)))
+			if resolvedGOOS == "darwin" {
+				if resolvedGOARCH != "" {
+					targets["darwin/"+resolvedGOARCH] = true
+				} else {
+					targets["darwin"] = true
+				}
+			}
+		}
+		return
+	}
+	resolvedGOOS := strings.ToLower(strings.TrimSpace(goos))
+	resolvedGOARCH := strings.ToLower(strings.TrimSpace(goarch))
+	if resolvedGOOS == "darwin" {
+		if resolvedGOARCH != "" {
+			targets["darwin/"+resolvedGOARCH] = true
+		} else {
+			targets["darwin"] = true
+		}
+		return
+	}
+	if resolvedGOOS == "" && macRunner {
+		targets["macos-runner"] = true
+		if resolvedGOARCH != "" {
+			targets["darwin/"+resolvedGOARCH] = true
+		}
+	}
+}
+
+var matrixExprRe = regexp.MustCompile(`\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}`)
+
+func expandMatrixExpr(raw string, entry map[string]string) string {
+	return matrixExprRe.ReplaceAllStringFunc(raw, func(match string) string {
+		sub := matrixExprRe.FindStringSubmatch(match)
+		if len(sub) != 2 {
+			return ""
+		}
+		return entry[sub[1]]
+	})
+}
+
+func goVetRootInvocations(runScript, workDir string) []vetInvocation {
+	var out []vetInvocation
+	stepGoFlagsActive := false
+	for _, line := range joinShellLines(runScript) {
+		for _, cmd := range splitShellCommands(line) {
+			if updateStepGoFlags(cmd.tokens, &stepGoFlagsActive) {
+				continue
+			}
+			if cmd.followedByOr || stepGoFlagsActive {
+				continue
+			}
+			if inv, ok := parseGoVetRootCommand(cmd.tokens, workDir); ok {
+				out = append(out, inv)
+			}
+		}
+	}
+	return out
+}
+
+func parseGoVetRootCommand(cmd []shellToken, workDir string) (vetInvocation, bool) {
+	var inv vetInvocation
+	idx := 0
+	for idx < len(cmd) {
+		v := cmd[idx].val
+		if isShellEnvAssign(v) {
+			k, val, _ := strings.Cut(v, "=")
+			if strings.EqualFold(k, "GOFLAGS") && strings.TrimSpace(val) != "" {
+				return vetInvocation{}, false
+			}
+			if strings.EqualFold(k, "GOOS") {
+				inv.goos = val
+				inv.hasGOOS = true
+			}
+			if strings.EqualFold(k, "GOARCH") {
+				inv.goarch = val
+				inv.hasGOARCH = true
+			}
+			idx++
+			continue
+		}
+		break
+	}
+	if idx+1 >= len(cmd) || cmd[idx].val != "go" || cmd[idx+1].val != "vet" {
+		return vetInvocation{}, false
+	}
+	args := cmd[idx+2:]
+	for _, tok := range args {
+		if tok.hasCmdSubst {
+			return vetInvocation{}, false
+		}
+	}
+
+	effectiveWD := workDir
+	seenRootAll := false
+	for i := 0; i < len(args); i++ {
+		tok := args[i].val
+		if tok == "--" {
+			break
+		}
+		if strings.HasPrefix(tok, "-") && tok != "-" {
+			flagPart := strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-")
+			name, val, hasEq := strings.Cut(flagPart, "=")
+			if (goTestValueFlags[name] || name == "vettool") && !hasEq {
+				if i+1 >= len(args) {
+					return vetInvocation{}, false
+				}
+				i++
+				val = args[i].val
+			}
+			switch name {
+			case "n":
+				if !(hasEq && strings.EqualFold(val, "false")) {
+					return vetInvocation{}, false
+				}
+			case "C":
+				nextWD, ok := resolveSubdir(effectiveWD, val)
+				if !ok {
+					return vetInvocation{}, false
+				}
+				effectiveWD = nextWD
+			}
+			continue
+		}
+		if tok == "./..." && normalizeWorkDir(effectiveWD) == "" {
+			seenRootAll = true
+		}
+	}
+	return inv, seenRootAll
 }
 
 func lookupEnvCI(env map[string]string, key string) (string, bool) {

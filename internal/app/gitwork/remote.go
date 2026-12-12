@@ -101,6 +101,9 @@ func (c *Controller) RunRemote(action, root string, run func(context.Context) (s
 		defer cancel()
 		out, err := run(ctx)
 		msg := StatusLine(okLabel, failLabel, out, err)
+		if err != nil {
+			progress.RecordFailureDetails(out, err)
+		}
 		progress.Finish(msg, err != nil)
 		c.CancelRefresh()
 		current := c.allowsLocal(root)

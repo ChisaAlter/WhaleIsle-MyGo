@@ -151,3 +151,250 @@ func TestInteractiveVisualReplyLateLaunchRevocation(t *testing.T) {
 		})
 	}
 }
+
+type blockingCloseHandle struct {
+	done         chan struct{}
+	closeEntered chan struct{}
+	releaseClose chan struct{}
+	once         sync.Once
+	closed       bool
+	mu           sync.Mutex
+}
+
+func (h *blockingCloseHandle) Done() <-chan struct{} { return h.done }
+
+func (h *blockingCloseHandle) Close() error {
+	h.once.Do(func() {
+		if h.closeEntered != nil {
+			close(h.closeEntered)
+		}
+		if h.releaseClose != nil {
+			<-h.releaseClose
+		}
+		h.mu.Lock()
+		h.closed = true
+		h.mu.Unlock()
+		close(h.done)
+	})
+	return nil
+}
+
+func (h *blockingCloseHandle) isClosed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closed
+}
+
+func multiCardInteractiveFixtureStore(t *testing.T) (*Store, <-chan struct{}) {
+	t.Helper()
+	htmlA := `<div>card A</div>`
+	htmlB := `<div>card B</div>`
+	refA := VisualReplyFile{AttachmentID: "page-a", Name: "a.html", Bytes: int64(len(htmlA))}
+	refB := VisualReplyFile{AttachmentID: "page-b", Name: "b.html", Bytes: int64(len(htmlB))}
+	rawA, _ := json.Marshal(map[string]any{"type": "tool/result", "surfaceOp": "append", "data": map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "file", "attachment": refA}}}, "meta": map[string]any{"visualReply": map[string]any{"version": 1, "title": "Card A"}}}})
+	rawB, _ := json.Marshal(map[string]any{"type": "tool/result", "surfaceOp": "append", "data": map[string]any{"message": map[string]any{"content": []any{map[string]any{"type": "file", "attachment": refB}}}, "meta": map[string]any{"visualReply": map[string]any{"version": 1, "title": "Card B"}}}})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			RPCID   any `json:"rpcId"`
+			Payload struct {
+				Args struct {
+					Request struct {
+						AttachmentID string `json:"attachmentId"`
+					} `json:"request"`
+				} `json:"args"`
+			} `json:"payload"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch body.Payload.Args.Request.AttachmentID {
+		case "page-a":
+			rpcOK(w, body.RPCID, map[string]any{"attachment": refA, "html": htmlA})
+		case "page-b":
+			rpcOK(w, body.RPCID, map[string]any{"attachment": refB, "html": htmlB})
+		default:
+			http.Error(w, "unknown attachment", 404)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	s := New()
+	changed := make(chan struct{}, 32)
+	s.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	s.selectedID = "A"
+	s.messages = []Message{{Raw: rawA}, {Raw: rawB}}
+	t.Cleanup(func() {
+		s.CloseVisualReply()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = s.WaitInteractiveVisualReplyClosed(ctx)
+	})
+	return s, changed
+}
+
+func TestInteractiveVisualReplySingleSessionReplacement(t *testing.T) {
+	s, changed := multiCardInteractiveFixtureStore(t)
+
+	handleA := &blockingCloseHandle{
+		done:         make(chan struct{}),
+		closeEntered: make(chan struct{}),
+		releaseClose: make(chan struct{}),
+	}
+	finishedA := make(chan struct{})
+	go func() {
+		s.OpenInteractiveVisualReply(context.Background(), "A", "page-a", func(_ context.Context, _ string) (VisualReplyInteractive, error) {
+			return handleA, nil
+		})
+		close(finishedA)
+	}()
+
+	deadline := time.After(3 * time.Second)
+	for !s.VisualReplySnapshot().InteractiveActive {
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatal("card A never became active")
+		}
+	}
+
+	handleB := &interactiveFixtureHandle{done: make(chan struct{})}
+	bOpened := make(chan struct{})
+	var aClosedBeforeBOpen bool
+	finishedB := make(chan struct{})
+	go func() {
+		s.OpenInteractiveVisualReply(context.Background(), "A", "page-b", func(_ context.Context, _ string) (VisualReplyInteractive, error) {
+			aClosedBeforeBOpen = handleA.isClosed()
+			close(bOpened)
+			return handleB, nil
+		})
+		close(finishedB)
+	}()
+
+	// Card B's request must cancel card A and enter Close().
+	waitInteractiveFixture(t, handleA.closeEntered)
+	select {
+	case <-bOpened:
+		t.Fatal("card B opened before card A finished closing")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	// Releasing card A's Close() unblocks card B.
+	close(handleA.releaseClose)
+	waitInteractiveFixture(t, finishedA)
+	waitInteractiveFixture(t, bOpened)
+	if !aClosedBeforeBOpen {
+		t.Fatal("card A handle was not closed before card B opener ran")
+	}
+
+	deadline = time.After(3 * time.Second)
+	for snap := s.VisualReplySnapshot(); !snap.InteractiveActive || snap.AttachmentID != "page-b"; snap = s.VisualReplySnapshot() {
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("card B never became active: %+v", snap)
+		}
+	}
+
+	s.StopInteractiveVisualReply()
+	waitInteractiveFixture(t, finishedB)
+	waitInteractiveFixture(t, handleB.Done())
+}
+
+func TestInteractiveVisualReplyWaitClosedAndTimeout(t *testing.T) {
+	t.Run("waits_until_close_finishes", func(t *testing.T) {
+		s, _, changed := interactiveFixtureStore(t)
+		handle := &blockingCloseHandle{
+			done:         make(chan struct{}),
+			closeEntered: make(chan struct{}),
+			releaseClose: make(chan struct{}),
+		}
+		finished := make(chan struct{})
+		go func() {
+			s.OpenInteractiveVisualReply(context.Background(), "A", "page", func(_ context.Context, _ string) (VisualReplyInteractive, error) {
+				return handle, nil
+			})
+			close(finished)
+		}()
+
+		deadline := time.After(3 * time.Second)
+		for !s.VisualReplySnapshot().InteractiveActive {
+			select {
+			case <-changed:
+			case <-deadline:
+				t.Fatal("interactive handle never became active")
+			}
+		}
+
+		// StopInteractiveVisualReply must remain non-blocking even while Close() blocks.
+		s.StopInteractiveVisualReply()
+		waitInteractiveFixture(t, handle.closeEntered)
+
+		waitErr := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			waitErr <- s.WaitInteractiveVisualReplyClosed(ctx)
+		}()
+
+		select {
+		case err := <-waitErr:
+			t.Fatalf("WaitInteractiveVisualReplyClosed returned before Close() completed: %v", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		close(handle.releaseClose)
+		select {
+		case err := <-waitErr:
+			if err != nil {
+				t.Fatalf("WaitInteractiveVisualReplyClosed returned error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("WaitInteractiveVisualReplyClosed did not return after Close() finished")
+		}
+		if !handle.isClosed() {
+			t.Fatal("handle was not closed when WaitInteractiveVisualReplyClosed returned")
+		}
+		waitInteractiveFixture(t, finished)
+	})
+
+	t.Run("respects_context_timeout_when_close_wedged", func(t *testing.T) {
+		s, _, changed := interactiveFixtureStore(t)
+		handle := &blockingCloseHandle{
+			done:         make(chan struct{}),
+			closeEntered: make(chan struct{}),
+			releaseClose: make(chan struct{}),
+		}
+		finished := make(chan struct{})
+		t.Cleanup(func() {
+			close(handle.releaseClose)
+			waitInteractiveFixture(t, finished)
+		})
+		go func() {
+			s.OpenInteractiveVisualReply(context.Background(), "A", "page", func(_ context.Context, _ string) (VisualReplyInteractive, error) {
+				return handle, nil
+			})
+			close(finished)
+		}()
+
+		deadline := time.After(3 * time.Second)
+		for !s.VisualReplySnapshot().InteractiveActive {
+			select {
+			case <-changed:
+			case <-deadline:
+				t.Fatal("interactive handle never became active")
+			}
+		}
+
+		s.StopInteractiveVisualReply()
+		waitInteractiveFixture(t, handle.closeEntered)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		err := s.WaitInteractiveVisualReplyClosed(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WaitInteractiveVisualReplyClosed err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+}

@@ -362,3 +362,76 @@ func TestGitRefreshSkipsInvalidateWhenStatusUnchanged(t *testing.T) {
 		t.Fatalf("changed status refresh invalidations = %d, want 2", got)
 	}
 }
+
+func waitRunRemoteIdle(t *testing.T, c *Controller) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for c.Snapshot().Busy {
+		if time.Now().After(deadline) {
+			t.Fatal("RunRemote did not settle")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestRunRemoteRecordsFailureDetailsWithoutLeakingStatusLine(t *testing.T) {
+	zhForTest(t)
+
+	t.Run("non-subprocess error populates details", func(t *testing.T) {
+		c := NewController(HostDeps{})
+		c.RunRemote("fetch", "/repo", func(ctx context.Context) (string, error) {
+			return "", errors.New("fatal: write lock busy; exit status 128")
+		}, "Git 获取完成", "Git 失败")
+		waitRunRemoteIdle(t, c)
+
+		snap := c.Snapshot()
+		if snap.Progress == nil {
+			t.Fatal("expected progress handle")
+		}
+		ps := snap.Progress.Snapshot()
+		if !ps.Done || !ps.Failed {
+			t.Fatalf("expected failed done progress, got %+v", ps)
+		}
+		if ps.Details != "fatal: write lock busy; exit status 128" {
+			t.Fatalf("Progress.Details = %q", ps.Details)
+		}
+		for _, raw := range []string{"fatal:", "exit status"} {
+			if strings.Contains(snap.Msg, raw) || strings.Contains(ps.Phase, raw) {
+				t.Fatalf("StatusLine/Phase leaked raw wording %q: msg=%q phase=%q", raw, snap.Msg, ps.Phase)
+			}
+		}
+	})
+
+	t.Run("prior output plus secondary validation error merges cleanly", func(t *testing.T) {
+		c := NewController(HostDeps{})
+		c.RunRemote("pr-view", "/repo", func(ctx context.Context) (string, error) {
+			if p := c.Snapshot().Progress; p != nil {
+				p.SetDetails(`{"url":"https://evil.example/pr/1"}`)
+			}
+			return `{"url":"https://evil.example/pr/1"}`, errors.New("The PR URL does not match this repository.")
+		}, "查看 PR", "Git 失败")
+		waitRunRemoteIdle(t, c)
+
+		ps := c.Snapshot().Progress.Snapshot()
+		want := "{\"url\":\"https://evil.example/pr/1\"}\nThe PR URL does not match this repository."
+		if ps.Details != want {
+			t.Fatalf("Progress.Details = %q, want %q", ps.Details, want)
+		}
+	})
+
+	t.Run("success path does not pollute details", func(t *testing.T) {
+		c := NewController(HostDeps{})
+		c.RunRemote("fetch", "/repo", func(ctx context.Context) (string, error) {
+			return "Already up to date.", nil
+		}, "Git 获取完成", "Git 失败")
+		waitRunRemoteIdle(t, c)
+
+		ps := c.Snapshot().Progress.Snapshot()
+		if !ps.Done || ps.Failed {
+			t.Fatalf("expected successful done progress, got %+v", ps)
+		}
+		if ps.Details != "" {
+			t.Fatalf("success path should not pollute Details, got %q", ps.Details)
+		}
+	})
+}
