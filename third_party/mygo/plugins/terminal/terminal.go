@@ -24,6 +24,7 @@
 package terminal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -140,6 +141,7 @@ type Terminal struct {
 	src              io.ReadWriteCloser
 	proc             *pty.PTY
 	launch           *pty.Options
+	starting         bool
 	timer            *time.Timer // starts the program when no view does
 	ptyResizeTimer   *time.Timer // mu guards pending local program geometry
 	ptyResizeVersion uint64
@@ -259,6 +261,9 @@ func New(opts Options) (*Terminal, error) {
 		t.mu.Lock()
 		o := t.launch
 		t.launch = nil
+		if o != nil {
+			t.starting = true
+		}
 		t.mu.Unlock()
 		t.start(o)
 	})
@@ -272,6 +277,11 @@ func (t *Terminal) run() {
 	go t.in.run(t.src)
 }
 
+var (
+	startPTY        = pty.Start
+	hangupKillDelay = 2 * time.Second
+)
+
 // start starts the program of launch, which the caller took, in a
 // pseudo-terminal of the screen's size.
 func (t *Terminal) start(o *pty.Options) {
@@ -279,20 +289,38 @@ func (t *Terminal) start(o *pty.Options) {
 		return
 	}
 	t.mu.Lock()
+	if t.closed {
+		t.starting = false
+		t.mu.Unlock()
+		t.code.Store(-1)
+		t.finish()
+		return
+	}
 	s := t.size
 	t.mu.Unlock()
 	o.Cols, o.Rows, o.Width, o.Height = s.cols, s.rows, s.cols*s.cellW, s.rows*s.cellH
-	proc, err := pty.Start(*o)
+	proc, err := startPTY(*o)
 	if err != nil {
+		t.mu.Lock()
+		t.starting = false
+		t.mu.Unlock()
 		t.write([]byte("\x1b[31m" + err.Error() + "\x1b[0m"))
 		t.code.Store(-1)
 		t.finish()
 		return
 	}
 	t.mu.Lock()
+	t.starting = false
 	if t.closed {
 		t.mu.Unlock()
-		proc.Close()
+		t.code.Store(-1)
+		go io.Copy(io.Discard, proc)
+		_ = proc.Close()
+		_ = proc.Kill()
+		select {
+		case <-proc.Exited():
+		case <-time.After(time.Second):
+		}
 		t.finish()
 		return
 	}
@@ -581,18 +609,58 @@ func (t *Terminal) Paste(text string) {
 // Feed shows data as if the program wrote it: text and escape sequences.
 func (t *Terminal) Feed(data []byte) { t.write(data) }
 
+const closeWaitGrace = 500 * time.Millisecond
+
 // Close closes the terminal: the program is hung up (SIGHUP), or Conn
 // closed, and the terminal frees its memory. A view of it then shows
-// nothing.
+// nothing. Close returns without waiting for the program to exit.
 func (t *Terminal) Close() error {
+	if t == nil {
+		return nil
+	}
+	err, _, _ := t.close(true)
+	return err
+}
+
+// CloseWait closes the terminal, waits up to a grace window for the program to
+// exit after hangup, escalates to Kill if needed, and waits until the process
+// exits or ctx expires.
+func (t *Terminal) CloseWait(ctx context.Context) error {
+	if t == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err, proc, starting := t.close(false)
+	if proc != nil {
+		if waitErr := waitProcessExit(ctx, proc); waitErr != nil && err == nil {
+			err = waitErr
+		}
+		return err
+	}
+	if starting {
+		select {
+		case <-t.done:
+		case <-ctx.Done():
+			if err == nil {
+				err = ctx.Err()
+			}
+		}
+	}
+	return err
+}
+
+func (t *Terminal) close(asyncKill bool) (error, *pty.PTY, bool) {
 	t.mu.Lock()
 	if t.closed {
+		proc, starting := t.proc, t.starting
 		t.mu.Unlock()
-		return nil
+		return nil, proc, starting
 	}
 	t.flushPTYResizeLocked()
 	t.closed = true
-	src, proc, waiting := t.src, t.proc, t.launch != nil
+	src, proc, waiting, starting := t.src, t.proc, t.launch != nil, t.starting
 	t.launch = nil
 	if t.timer != nil {
 		t.timer.Stop()
@@ -607,35 +675,95 @@ func (t *Terminal) Close() error {
 		t.code.Store(-1)
 		t.finish()
 	}
-	if proc != nil {
-		// A program that ignores the hangup is killed after a moment.
-		go func() {
-			select {
-			case <-proc.Exited():
-			case <-time.After(2 * time.Second):
-				proc.Kill()
-			}
-		}()
+	if proc != nil && asyncKill {
+		killAfterHangup(proc)
 	}
 	t.in.close()
 	// The reader may be writing to the emulator, and a frame drawing it:
 	// free it under the locks.
 	t.mu.Lock()
 	t.rmu.Lock()
-	t.term.Free()
-	t.term = nil
-	t.rs.Free()
-	t.rs = nil
+	if t.term != nil {
+		t.term.Free()
+		t.term = nil
+	}
+	if t.rs != nil {
+		t.rs.Free()
+		t.rs = nil
+	}
 	t.rmu.Unlock()
 	t.mu.Unlock()
 	t.redraw()
-	return err
+	return err, proc, starting
+}
+
+func waitProcessExit(ctx context.Context, proc *pty.PTY) error {
+	select {
+	case <-proc.Exited():
+		return nil
+	default:
+	}
+	grace := closeWaitGrace
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			_ = proc.Kill()
+			select {
+			case <-proc.Exited():
+				return nil
+			default:
+				return ctx.Err()
+			}
+		}
+		if half := remaining / 2; half < grace {
+			grace = half
+		}
+	}
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-proc.Exited():
+		return nil
+	case <-ctx.Done():
+		_ = proc.Kill()
+		select {
+		case <-proc.Exited():
+			return nil
+		default:
+			return ctx.Err()
+		}
+	case <-timer.C:
+	}
+	_ = proc.Kill()
+	select {
+	case <-proc.Exited():
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // closeSrc closes the program's pseudo-terminal, or Conn, once.
 func (t *Terminal) closeSrc() error {
 	t.srcOnce.Do(func() { t.srcErr = t.src.Close() })
 	return t.srcErr
+}
+
+// killAfterHangup kills proc if it ignores the hangup after closing.
+func killAfterHangup(proc *pty.PTY) {
+	if proc == nil {
+		return
+	}
+	delay := hangupKillDelay
+	go func() {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-proc.Exited():
+		case <-timer.C:
+			proc.Kill()
+		}
+	}()
 }
 
 // resizeConn tells Conn the size of the screen, from a goroutine, the
@@ -674,6 +802,7 @@ func (t *Terminal) resize(s gridSize) {
 	}
 	if o := t.launch; o != nil {
 		t.launch = nil
+		t.starting = true
 		t.timer.Stop()
 		defer func() { go t.start(o) }() // at this size
 	}

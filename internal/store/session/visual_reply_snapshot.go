@@ -123,13 +123,3 @@ func (s *Store) ReadVisualReplyPageSnapshot(ctx context.Context, sid, id string)
 	}
 	return VisualReplyPageSnapshot{Publication: pub, HTML: out.HTML}, valid, nil
 }
-
-type InlineVisualReply struct {
-	Surface        VisualReplySurface
-	Height         int
-	Expanded       bool
-	Loading        bool
-	Error          string
-	ToggleExpanded func()
-	Retry          func()
-}

@@ -1,0 +1,116 @@
+name: Native release artifact acceptance
+# Manual only. No publishing, signing, credentials for releases, or self-hosted runner.
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful trusted build run for this exact revision
+        type: string
+        required: true
+      signed_run:
+        description: Trusted same-revision signing run (required for macOS, not used for Windows)
+        type: string
+        required: false
+      target:
+        description: Candidate platform
+        type: choice
+        options: [windows-amd64, darwin-arm64, darwin-amd64]
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    if: inputs.target == 'windows-amd64'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: native-release-candidates
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
+    steps:
+      - name: Require the protected default branch
+        shell: bash
+        env:
+          DEFAULT_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: test "$GITHUB_REF" = "$DEFAULT_REF"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch immutable same-revision inputs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.build_run }}
+          BUILD_WORKFLOW: ${{ vars.WHALEISLE_TRUSTED_BUILD_WORKFLOW_ID }}
+        run: node scripts/fetch-acceptance-inputs.mjs windows-amd64
+      - name: Test final installer
+        shell: pwsh
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          WHALEISLE_CATALOG_PUBLIC_KEYS: ${{ vars.WHALEISLE_CATALOG_PUBLIC_KEYS }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'mygo-release-inputs'
+          $m=Get-Content -LiteralPath (Join-Path $dir 'inputs.json') -Raw | ConvertFrom-Json
+          $source=Get-Content -LiteralPath (Join-Path $dir 'source-run.json') -Raw | ConvertFrom-Json
+          if ($m.sourceCommit -cne $env:GITHUB_SHA -or $m.candidateBuildID -cne ($source.run+'.'+$source.attempt)) { throw 'Windows inputs differ from the selected candidate run' }
+          $params=@{Installer=(Join-Path $dir 'candidate.exe');InstallerSHA256=$m.sha256;Version=$m.version;Arch='amd64';StageIdentity=(Join-Path $dir 'stage-identity.json');Receipt=(Join-Path $env:RUNNER_TEMP ($env:SCENARIO+'.json'))}
+          if($env:SCENARIO -eq 'clean'){$params.CleanOnly=$true}else{
+            $params.PreviousInstaller=Join-Path $dir 'previous.exe';$params.PreviousSHA256=$m.previousSHA256;$params.PreviousVersion=$m.previousVersion
+          }
+          ./scripts/accept-windows-release.ps1 @params
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: final-windows-amd64-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/${{ matrix.scenario }}.json
+          if-no-files-found: error
+  mac:
+    if: startsWith(inputs.target, 'darwin-')
+    runs-on: ${{ inputs.target == 'darwin-amd64' && 'macos-15-intel' || 'macos-latest' }}
+    timeout-minutes: 40
+    environment: native-release-candidates
+    steps:
+      - name: Require the protected default branch
+        shell: bash
+        env:
+          DEFAULT_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: test "$GITHUB_REF" = "$DEFAULT_REF"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch immutable same-revision inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.build_run }}
+          BUILD_WORKFLOW: ${{ vars.WHALEISLE_TRUSTED_BUILD_WORKFLOW_ID }}
+          TARGET: ${{ inputs.target }}
+        run: node scripts/fetch-acceptance-inputs.mjs "$TARGET"
+      - name: Fetch publisher-signed artifact from the trusted signing run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.signed_run }}
+          BUILD_WORKFLOW: ${{ vars.WHALEISLE_TRUSTED_SIGNED_WORKFLOW_ID }}
+          TARGET: ${{ inputs.target }}
+        run: node scripts/fetch-acceptance-inputs.mjs "$TARGET" signed
+      - name: Validate the signed mounted app and observe its window
+        env:
+          TEAM: ${{ vars.WHALEISLE_MACOS_TEAM }}
+          TARGET: ${{ inputs.target }}
+          WHALEISLE_CATALOG_PUBLIC_KEYS: ${{ vars.WHALEISLE_CATALOG_PUBLIC_KEYS }}
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/mygo-release-inputs"
+          cd "$RUNNER_TEMP/mygo-signed-inputs"
+          CANDIDATE_BUILD_ID="$(node -p 'let p=require(process.argv[1]); p.run+"."+p.attempt' "$build/source-run.json")"
+          export CANDIDATE_BUILD_ID
+          node -e 'const m=require("./inputs.json");if(m.sourceCommit!==process.env.GITHUB_SHA||m.candidateBuildID!==process.env.CANDIDATE_BUILD_ID)throw Error("Signed DMG is not from the selected candidate run");'
+          version="$(node -p 'require("./inputs.json").version')"
+          sha="$(node -p 'require("./inputs.json").sha256')"
+          node "$GITHUB_WORKSPACE/scripts/accept-macos-release.mjs" candidate.dmg "${TARGET#darwin-}" "$version" "$sha" "$TEAM" "$build/pre-sign.json" "$RUNNER_TEMP/mac.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: final-${{ inputs.target }}
+          path: ${{ runner.temp }}/mac.json
+          if-no-files-found: error

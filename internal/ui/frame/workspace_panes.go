@@ -18,22 +18,24 @@ import (
 // WorkspacePanes retains native content occurrences and their split geometry.
 // Files, browsers and terminals own independent state in every leaf.
 type WorkspacePanes struct {
-	focusedResource    string
-	conversation       *mainChildConversation
-	Root               *WorkspacePane `json:"root"`
-	Active             string         `json:"active"`
-	Fullscreen         string         `json:"fullscreen,omitempty"` // nonempty expands the whole resource dock; ID retains the initiating pane
-	Next               int            `json:"next"`
-	route              string
-	pending            func()
-	legacyFileID       string
-	legacyDiffID       string
-	focusPending       string
-	closing            string
-	closeSaving        string
-	closeError         string
-	message            string
-	conversationBounds mygo.Rectangle
+	focusedResource     string
+	conversation        *mainChildConversation
+	childRestoreBinding string
+	MainChildCheckpoint *mainChildCheckpoint `json:"mainChildCheckpoint,omitempty"`
+	Root                *WorkspacePane       `json:"root"`
+	Active              string               `json:"active"`
+	Fullscreen          string               `json:"fullscreen,omitempty"` // nonempty expands the whole resource dock; ID retains the initiating pane
+	Next                int                  `json:"next"`
+	route               string
+	pending             func()
+	legacyFileID        string
+	legacyDiffID        string
+	focusPending        string
+	closing             string
+	closeSaving         string
+	closeError          string
+	message             string
+	conversationBounds  mygo.Rectangle
 }
 
 type WorkspacePane struct {
@@ -646,7 +648,7 @@ func workspacePaneMenu(m Model, n *WorkspacePane) func(*ui.Menu) {
 			menu.Separator()
 		}
 		if menu.Item(paneLabel("选中面板", "Focus pane")).Chosen() {
-			w.pending = func() { w.activateDockTab(n.ID) }
+			w.pending = func() { w.focusDockTab(n.ID) }
 		}
 		if menu.Item(paneLabel("浮动", "Float")).Disabled(n.Kind == "project-observer").Chosen() {
 			w.pending = func() { w.FloatWorkspaceTab(n.ID) }
