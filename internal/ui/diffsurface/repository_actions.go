@@ -134,7 +134,7 @@ func paintRepositoryActions(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	colors := fonttheme.Resolve(m.ThemeID).Active(m.SystemDark)
 	w := m.Workbench
 	finishGitOperation(m)
-	DrawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil })
+	drawGitProgress(c, w.Progress, fg, muted, func() { w.Progress = nil }, false)
 	if w.Operation != nil {
 		ui.Text(c, w.Operation.label+" · "+w.Operation.root).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 		ui.Text(c, word("操作进行中，请勿重复提交。", "Operation in progress. Do not submit it again.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)

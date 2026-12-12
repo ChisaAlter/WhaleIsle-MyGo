@@ -13,21 +13,33 @@ import (
 // Total lexer input is linear in final code size. Settlement always highlights
 // the complete source, including multiline strings and comments.
 type codeHighlightCache struct {
-	language    string
-	code        string
-	checkpoint  string
-	spans       []ui.Span
-	style       Style
-	streaming   bool
-	initialized bool
-	font        string
-	tokenize    func(string, string, Style) []ui.Span
+	language          string
+	code              string
+	checkpoint        string
+	spans             []ui.Span
+	style             Style
+	streaming         bool
+	initialized       bool
+	font              string
+	trimSingleNewline bool
+	tokenize          func(string, string, Style) []ui.Span
 }
 
 func (s *codeHighlightCache) update(language, code string, st Style) []ui.Span {
-	code = strings.TrimRight(code, "\n")
-	sameStyle := s.style.Dark == st.Dark && s.style.FontSize == st.FontSize && s.style.FG == st.FG && s.style.Muted == st.Muted && s.style.CodeBG == st.CodeBG && s.style.LineNumbers == st.LineNumbers
-	reset := !s.initialized || s.language != language || !sameStyle || s.font != theme.RenderPreferences().Code.Family || !strings.HasPrefix(code, s.code)
+	if s.trimSingleNewline {
+		code = strings.TrimSuffix(code, "\n")
+	} else {
+		code = strings.TrimRight(code, "\n")
+	}
+	font := theme.RenderPreferences().Code.Family
+	sameStyle := s.style.Dark == st.Dark &&
+		s.style.FontSize == st.FontSize &&
+		s.style.FG == st.FG &&
+		s.style.Muted == st.Muted &&
+		s.style.CodeBG == st.CodeBG &&
+		(s.style.CodeSurface != nil) == (st.CodeSurface != nil) &&
+		s.style.LineNumbers == st.LineNumbers
+	reset := !s.initialized || s.language != language || !sameStyle || s.font != font || !strings.HasPrefix(code, s.code)
 	if reset {
 		s.checkpoint = ""
 		s.spans = nil
@@ -41,10 +53,10 @@ func (s *codeHighlightCache) update(language, code string, st Style) []ui.Span {
 		s.checkpoint = code
 	}
 	s.language, s.code, s.style, s.streaming, s.initialized = language, code, st, st.Streaming, true
-	s.font = theme.RenderPreferences().Code.Family
+	s.font = font
 	if len(s.checkpoint) == len(code) {
 		return s.spans
 	}
 	out := append([]ui.Span(nil), s.spans...)
-	return append(out, ui.Span{Text: code[len(s.checkpoint):], Size: CodeSize(st), Color: st.FG, Background: codeBodyFill(st), Font: theme.RenderPreferences().Code.Family})
+	return append(out, ui.Span{Text: code[len(s.checkpoint):], Size: CodeSize(st), Color: st.FG, Background: codeBodyFill(st), Font: font})
 }

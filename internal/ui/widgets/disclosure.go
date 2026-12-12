@@ -226,7 +226,7 @@ func disclosureLine(c *ui.Context, o DisclosureRowOptions, row ui.Element, t *ui
 		if o.Trailing != nil {
 			// Past the summary, so that a count keeps its whole value however
 			// narrow the line gets.
-			trailing := ui.Box(c).Shrink(0).Center().Margin(design.Sp(2), 0, 0, 0)
+			trailing := ui.Box(c).Shrink(0).Center().Margin(0, 0, 0, design.Sp(2))
 			trailing.Children(o.Trailing)
 		}
 	})
