@@ -11,6 +11,7 @@ import {
 } from './windows-background-runtime.mjs';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
+const vendorFixture = process.env.WHALEISLE_BACKGROUND_VENDOR_FIXTURE || path.join(projectRoot,'runtime/vendor');
 const temporaryPrefix = 'mygo-windows-background-runtime-test-';
 const createdDirectories = new Set();
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -40,7 +41,7 @@ const oldManifest = {
 // may be original while a packaged consumer is already patched. Normalize only
 // either exact pinned revision, then reverse the one-field change for staging.
 const fixtures = await Promise.all(patches.map(async patch => {
-  const source = await fs.readFile(path.join(projectRoot, 'runtime/vendor', patch.file), 'utf8');
+  const source = await fs.readFile(path.join(vendorFixture, patch.file), 'utf8');
   const fixed = Buffer.from(patchBackgroundSource(patch, source));
   const after = Buffer.from(patch.after);
   const position = fixed.indexOf(after);
@@ -285,7 +286,7 @@ test('real Windows getSecret hides its mocked PowerShell and returns the decoded
   const credentialFixture = fixtures.find(({patch}) => patch.file === 'dsh-remote/lib/credential.js');
   const module = new vm.SourceTextModule(credentialFixture.fixed.toString('utf8'), {
     context,
-    identifier: pathToFileURL(path.join(projectRoot, 'runtime/vendor', credentialFixture.patch.file)).href,
+    identifier: pathToFileURL(path.join(vendorFixture, credentialFixture.patch.file)).href,
   });
   await module.link(specifier => {
     assert.ok(mockedModules.has(specifier), `unexpected real-module import: ${specifier}`);

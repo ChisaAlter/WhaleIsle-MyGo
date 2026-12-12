@@ -12,6 +12,7 @@ type MCPFormAccess struct {
 	Open                     bool
 	JSONText                 *string
 	Error                    string
+	Notice                   string
 	OnText, OnSaveJSON       func(string)
 	Draft                    *mcpconfig.FormDraft
 	Errors                   map[string]string
@@ -129,6 +130,7 @@ func mcpFormEditor(c *ui.Context, a *MCPFormAccess, busy bool, editingID string,
 				useJSON = true
 			}
 		})
+		settingsNotice(c, "mcp:form-notice", a.Notice != "", func() string { return mcpconfig.ImportMessage(a.Notice) })
 		if a.Error != "" {
 			settingsFailureLine(c, "mcp:form", providerCopy("没能保存这个 MCP 服务，请重试。", "The MCP server was not saved. Try again."), a.Error)
 		}

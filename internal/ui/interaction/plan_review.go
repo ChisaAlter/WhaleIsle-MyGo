@@ -29,6 +29,7 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 		return
 	}
 	seat := chrome.FrostSurface(ui.Column(c.Key("plan-review:"+pending.AgentID+":"+pending.EventID)).Label(review.Question).FillWidth().MinWidth(0).Gap(0).Clip(), colors, c.Theme().Dark, c.Theme().Surface, 20)
+	keys := ui.Local(seat, "plan-keys", func() approvalKeys { return approvalKeys{} })
 	summary := ui.Local(seat, "plan-summary", func() planReviewSummary { return planReviewSummary{} })
 	summary.resolve(review.Plan)
 	openPlan := func() {
@@ -45,13 +46,21 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 		// PlanReviewPanel.module.css .strip: warn-tertiary band, 12px/16px
 		// padding, 14px/20 warn-primary label — the same tinted header the
 		// approval takeover uses.
-		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(3), design.Sp(4)).Background(c.Theme().Warning.Alpha(.12)).Gap(design.Sp(2)).AlignItems(ui.Center).Label("Plan review strip").Children(func() {
-			state := widgets.StateWarning
-			if pending.Sending {
-				state = widgets.StateRunning
-			}
+		state, label := widgets.StateWarning, planpreview.Text("计划待审", "Plan review")
+		switch {
+		case pending.Sending:
+			state, label = widgets.StateRunning, planpreview.Text("正在发送计划决定…", "Sending plan decision…")
+		case pending.Error != nil && pending.Error.Text == interaction.PlanReplyNoLongerAccepted:
+			state, label = widgets.StateError, planpreview.Text("主机不再接受此计划的回复", "Host is no longer accepting a reply")
+		case pending.Error != nil:
+			state, label = widgets.StateError, planpreview.Text("未收到计划决定的回执", "Plan decision not confirmed")
+		case card.PlanReviewHidden:
+			state, label = widgets.StateIdle, planpreview.Text("已返回讨论", "Back to discussion")
+		}
+		tone := widgets.StateColor(c.Theme(), state)
+		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(3), design.Sp(4)).Background(tone.Alpha(.12)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			widgets.StateDot(c, state)
-			ui.Text(c, planpreview.Text("计划待审", "Plan review")).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(20)).TextColor(c.Theme().Warning).Grow(1)
+			ui.Text(c, label).Role(ui.RoleStatus).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(20)).TextColor(tone).Grow(1).MinWidth(0)
 			if card.PlanReviewHidden {
 				if widgets.Button(c, colors, planpreview.Text("返回审批", "Return to review"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 					store.ReopenPlanReview(pending.EventID)
@@ -92,26 +101,39 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 				ui.Text(c, summary.description).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(24)).MaxHeight(fonttheme.InterfaceSize(48)).Clip().TextColor(muted)
 			}
 		})
+		if pending.Sending {
+			return
+		}
 		if pending.Error != nil {
-			ui.Text(c, questionErrorText(pending.Error)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+			message := questionErrorText(pending.Error)
+			if pending.Error.Text == interaction.PlanReplyNoLongerAccepted {
+				message = planpreview.Text("请查看会话中的最新计划状态。", "Check the conversation for the latest plan status.")
+			} else if !card.PlanReviewCanRetry {
+				message = planpreview.Text("找不到先前的回复，无法安全重发。", "The previous reply is unavailable and cannot be safely resent.")
+			} else if pending.Error.Text == interaction.QuestionDeliveryStopped {
+				message = planpreview.Text("连接已中断。重新连接后，可重发原决定。", "The connection closed. You can resend the same decision after reconnecting.")
+			}
+			ui.Text(c, message).FillWidth().MinWidth(0).Padding(0, design.Sp(4)).FontSize(fonttheme.InterfaceSize(12)).TextColor(c.Theme().Danger)
 		}
 		// .footer { padding: 8px 16px 12px }: the original seats the same
 		// medium outline/primary pair as the approval card.
 		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Justify(ui.End).Wrap().Label("Plan review actions").Children(func() {
-			if widgets.Button(c, colors, planpreview.Text("要求修改", "Request changes"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonMedium, Disabled: pending.Sending, Leading: func(cc *ui.Context) {
+			if pending.Error != nil {
+				if card.PlanReviewCanRetry {
+					retry := widgets.Button(c, colors, planpreview.Text("重发上次决定", "Resend decision"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonMedium}).HandleInput(keys.planAction)
+					if retry.Clicked() {
+						store.Retry(pending.EventID)
+					}
+				}
+				return
+			}
+			if widgets.Button(c, colors, planpreview.Text("要求修改", "Request changes"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonMedium, Leading: func(cc *ui.Context) {
 				ui.Icon(cc, planDiscussIcon).Width(14).Height(14).TextColor(fg)
-			}}).Clicked() {
+			}}).HandleInput(keys.planAction).Clicked() {
 				store.DismissPlanReview(pending.EventID)
 			}
-			label := planpreview.Text("同意执行", "Approve")
-			if pending.Sending {
-				label = planpreview.Text("正在提交…", "Submitting…")
-			}
-			if widgets.Button(c, colors, label, widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium, Disabled: pending.Sending}).Tooltip(review.Approve.Description).Clicked() {
+			if widgets.Button(c, colors, planpreview.Text("同意执行", "Approve"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Tooltip(review.Approve.Description).HandleInput(keys.planAction).Clicked() {
 				store.ApprovePlanReview(pending.EventID)
-			}
-			if pending.Error != nil && widgets.Button(c, colors, planpreview.Text("重试上次操作", "Retry last action"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonMedium, Disabled: pending.Sending}).Clicked() {
-				store.Retry(pending.EventID)
 			}
 		})
 	})

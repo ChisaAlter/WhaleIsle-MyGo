@@ -10,7 +10,7 @@ func TestConversationSemanticRolesMatchCurrentOriginal(t *testing.T) {
 		id   string
 		want map[string]string
 	}{
-		{IDDeepseekLight, map[string]string{"Bubble": "rgb(237, 243, 254)", "BubbleHighlight": "rgb(211, 226, 255)", "InputMajor": "rgba(255, 255, 255, 0.8)", "ButtonInfoFill": "rgb(65, 118, 230)", "SelectorFill": "rgb(245, 246, 247)"}},
+		{IDDeepseekLight, map[string]string{"Bubble": "rgb(237, 243, 254)", "BubbleHighlight": "rgb(211, 226, 255)", "InputMajor": "rgba(255, 255, 255, 0.8)", "ButtonInfoFill": "rgb(47, 99, 212)", "SelectorFill": "rgb(245, 246, 247)"}},
 		{IDDeepseekDark, map[string]string{"Bubble": "rgb(44, 44, 46)", "BubbleHighlight": "rgb(67, 69, 74)", "InputMajor": "rgba(44, 44, 46, 0.8)", "ButtonInfoFill": "rgb(122, 170, 255)", "SelectorFill": "rgb(53, 54, 56)"}},
 	} {
 		v := reflect.ValueOf(Resolve(tc.id).Active(false))
@@ -31,8 +31,8 @@ func TestNativeInteractionRolesMatchOriginal(t *testing.T) {
 	for _, tc := range []struct {
 		id, pressed, infoHover string
 	}{
-		{IDDeepseekLight, "rgba(38, 49, 72, 0.1)", "rgb(122, 170, 255)"},
-		{IDDeepseekDark, "rgba(255, 255, 255, 0.14)", "rgb(65, 118, 230)"},
+		{IDDeepseekLight, "rgba(38, 49, 72, 0.1)", "rgb(36, 80, 181)"},
+		{IDDeepseekDark, "rgba(255, 255, 255, 0.14)", "rgb(103, 158, 254)"},
 	} {
 		c := Resolve(tc.id).Active(false)
 		if c.Pressed != tc.pressed || c.ButtonInfoHover != tc.infoHover {
@@ -57,7 +57,7 @@ func TestCustomFamilyInteractionHoverUsesItsAccent(t *testing.T) {
 }
 
 func TestComposerCaptionRoleMatchesCurrentOriginal(t *testing.T) {
-	for _, tc := range []struct{ id, want string }{{IDDeepseekLight, "#adb2b8"}, {IDDeepseekDark, "#81858c"}} {
+	for _, tc := range []struct{ id, want string }{{IDDeepseekLight, "#6c7179"}, {IDDeepseekDark, "#8a8e96"}} {
 		f := reflect.ValueOf(Resolve(tc.id).Active(false)).FieldByName("Caption")
 		if !f.IsValid() {
 			t.Errorf("%s composer caption role missing", tc.id)

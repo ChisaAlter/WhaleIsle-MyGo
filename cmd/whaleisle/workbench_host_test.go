@@ -2,13 +2,16 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/frame"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/launcher"
 )
 
 func TestHostFailureKeepsWorkbenchMounted(t *testing.T) {
@@ -38,6 +41,30 @@ func TestHostFailureKeepsWorkbenchMounted(t *testing.T) {
 	}
 	if s.currentRoute() != routeStartupDiagnostics {
 		t.Fatalf("startup diagnostics did not select the in-window route: %v", s.currentRoute())
+	}
+	// Open the real diagnostics view from this route, without a Host, native
+	// save dialog, or profile. Capture only what explicit activation exports.
+	s.bootStatus = harness.Status{State: harness.Failed, Err: errors.New("fixture failure: http://127.0.0.1:9123/?token=fixture-private")}
+	var exported string
+	diagnostics := ui.NewTester(func(c *ui.Context) {
+		m := s.withStartupLogExport(launcher.Model{}, func(st harness.Status, logs []string) {
+			exported = harness.BootLogDump("fixture", time.Unix(0, 0), st, logs)
+		})
+		launcher.Maintenance(c, launcher.MaintenanceDiagnostics, m)
+	}, 900, 640)
+	if exported != "" {
+		t.Fatal("showing startup diagnostics exported before explicit save")
+	}
+	if err := diagnostics.Click("Export log"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(exported, "fixture failure") || strings.Contains(exported, "fixture-private") {
+		t.Fatalf("diagnostics saved the wrong or unredacted evidence: %q", exported)
+	}
+	s.bootStatus = harness.Status{State: harness.Ready}
+	diagnostics.Frame()
+	if diagnostics.HasText("Export log") {
+		t.Fatal("healthy diagnostics offered a stale failure export")
 	}
 	st = harness.Status{State: harness.Ready}
 	tt.Frame()

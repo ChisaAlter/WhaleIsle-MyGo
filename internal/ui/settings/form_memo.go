@@ -76,8 +76,9 @@ func dataLocationMemo(k *memoKey, d *DataLocationAccess) {
 		return
 	}
 	k.b(true, d.RecordBroken, d.ReadOnly, d.ImportAvailable, d.ImportChecking,
-		d.OnChange != nil, d.OnOpen != nil, d.OnReset != nil, d.OnImport != nil, d.OnImportPrevious != nil).
-		s(d.Current, d.Default, d.Recorded, d.ReadOnlyReason, d.Err, d.LastAction, d.PreviousPath)
+		d.OnChange != nil, d.OnOpen != nil, d.OnReset != nil, d.OnImport != nil, d.OnImportPrevious != nil,
+		d.OnReviewPlugins != nil, d.OnDismissPluginHandoff != nil).
+		s(d.Current, d.Default, d.Recorded, d.ReadOnlyReason, d.Err, d.LastAction, d.PreviousPath, d.PendingPluginNotice)
 }
 
 func wallpaperPrefsMemo(k *memoKey, p wallpapers.Preferences) {
@@ -169,8 +170,11 @@ func formPaneMemoKey(c *ui.Context, m Model, snap settings.ViewState, active Sec
 			d.OnSetRestartPreference != nil, d.OnDetectElectron != nil, d.OnCheckUpdates != nil,
 			d.OnBrowseWorkspace != nil, d.OnOpenComponents != nil, d.OnOpenImport != nil,
 			d.OnOpenHostDiagnostics != nil, d.OnOpenUpdatePreferences != nil).
-			s(d.Version, d.LastAction, d.Err)
+			s(d.Version, d.LastAction, d.Err, d.PreferenceSaveErr).
+			b(d.PreferencesPending, d.OnRetryPreferences != nil)
 		boolPtrMemo(k, d.AutoStartDesktop)
+		boolPtrMemo(k, d.ApprovalNotifications)
+		k.b(d.OnSetApprovalNotifications != nil)
 		boolPtrMemo(k, d.Fields.CloseToTray)
 		boolPtrMemo(k, d.Fields.HarnessAutoRestart)
 		boolPtrMemo(k, d.Fields.OpenAtLogin)

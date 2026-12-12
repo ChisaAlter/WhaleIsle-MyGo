@@ -123,6 +123,44 @@ func (p *Progress) SetDetails(details string) {
 	p.mu.Unlock()
 	p.notify()
 }
+
+// RecordFailureDetails merges bounded command output and error text into
+// Progress.Details when an operation fails, preserving earlier details without
+// duplicating substrings and ignoring late writes after Finish.
+func (p *Progress) RecordFailureDetails(output string, err error) {
+	if p == nil || err == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.state.Done {
+		p.mu.Unlock()
+		return
+	}
+	merged := strings.TrimSpace(progressANSI.ReplaceAllString(p.state.Details, ""))
+	appended := false
+	for _, part := range []string{output, err.Error()} {
+		part = strings.TrimSpace(progressANSI.ReplaceAllString(part, ""))
+		if part == "" || strings.Contains(merged, part) {
+			continue
+		}
+		if merged != "" {
+			merged += "\n"
+		}
+		merged += part
+		appended = true
+	}
+	if !appended {
+		p.mu.Unlock()
+		return
+	}
+	if len(merged) > 1<<20 {
+		merged = "[earlier output truncated]\n" + merged[len(merged)-(1<<20):]
+	}
+	p.state.Details = merged
+	p.publishLocked()
+	p.mu.Unlock()
+	p.notify()
+}
 func (p *Progress) SetRepositoryAction(raw string) {
 	if p == nil {
 		return

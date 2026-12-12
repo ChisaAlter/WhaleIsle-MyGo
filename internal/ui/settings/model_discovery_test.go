@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"whaleisle/internal/desktop/providerdiscovery"
 	store "whaleisle/internal/store/settings"
@@ -396,5 +397,32 @@ func TestModelListDiscoveryFetchTriggerAndCancel(t *testing.T) {
 	}
 	if probe.busy || !stopped {
 		t.Fatalf("cancel fetch did not stop probe: busy=%v stopped=%v", probe.busy, stopped)
+	}
+	key := "synthetic-editor-key"
+	m.Models.configurationCreateOnly = true
+	m.Models.configurationCreateKey = &key
+	s.Drafts["@provider-create"] = `{"baseURL":"https://api.openai.com/v1","api":"openai-completions"}`
+	var connectionResult func(providerdiscovery.ConnectionResult)
+	m.Models.ProviderDiscovery.OnTestConnection = func(target providerdiscovery.EditorProbe, done func(providerdiscovery.ConnectionResult)) func() {
+		if providerdiscovery.ConnectionDomain(target) != "api.openai.com" || target.Key != key {
+			t.Error("explicit test did not bind the visible domain and typed key")
+		}
+		connectionResult = done
+		return func() {}
+	}
+	tt.Frame()
+	if !tt.HasText("read-only HTTPS request to api.openai.com") || connectionResult != nil {
+		t.Fatal("diagnostic destination not visible or test started automatically")
+	}
+	if err := tt.Click("Test HTTPS connection"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Waiting for the provider") || connectionResult == nil {
+		t.Fatal("explicit test did not show waiting and capture its callback")
+	}
+	connectionResult(providerdiscovery.ConnectionResult{Outcome: providerdiscovery.ConnectionOK, Elapsed: 12 * time.Millisecond, Count: 2})
+	tt.Frame()
+	if !tt.HasText("api.openai.com verified") || !tt.HasText("2 models returned") || tt.HasText(key) {
+		t.Fatalf("diagnostic display missing bounded timing/count, or leaked the fixture key: %v", tt.Texts())
 	}
 }

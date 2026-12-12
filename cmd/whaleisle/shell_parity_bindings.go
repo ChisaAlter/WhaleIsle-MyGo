@@ -3,12 +3,24 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/config"
+	"whaleisle/internal/desktop/webview"
+	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/frame"
 )
 
 // Shared sidebar and conversation frames consume the same live global registry.
 func (s *mainState) bindShellParity(c *ui.Context, m *frame.Model, win *mygo.Window) {
 	m.OnCloseForegroundModal = func() bool { return s.closeForegroundModal(c) }
+	m.OnOpenTerminalExternalURL = webview.OpenExternal
+	if cfg := s.cfgStore; cfg != nil && m.Store != nil {
+		m.TrajectoryLineWrap = &chat.TrajectoryLineWrap{
+			Default: s.effectiveConfigFor(cfg).GoTrajectoryWrapLines,
+			Changed: func(wrap bool) {
+				s.enqueueConfigUpdate(cfg, func(c *config.Config) { c.GoTrajectoryWrapLines = wrap })
+			},
+		}
+	}
 	if win != nil {
 		// Close retains the window's existing tray/unsaved/task protection route.
 		m.OnCloseWindow = win.Close

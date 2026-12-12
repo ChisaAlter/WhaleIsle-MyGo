@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // RepositoryStatus is the local titlebar status. No fetch, account lookup or
@@ -24,21 +25,63 @@ func (s RepositoryStatus) CanCreatePR() bool {
 	return s.IsRepo && s.Branch != "" && !s.Dirty && s.Behind == 0 && s.AheadOfDefault > 0 && (s.HasUpstream || s.HasOrigin)
 }
 
+type statusTextRunner func(ctx context.Context, args ...string) (string, error)
+
+func parseRefInventory(out string) (exists map[string]bool, symrefs map[string]string) {
+	exists = map[string]bool{}
+	symrefs = map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) < 2 || fields[0] == "" {
+			continue
+		}
+		exists[fields[0]] = true
+		if fields[1] != "" {
+			symrefs[fields[0]] = fields[1]
+		}
+	}
+	return exists, symrefs
+}
+
+func statusStdoutText(ctx context.Context, root string, args ...string) (string, error) {
+	out, err := stdoutReadExecRunner(ctx, root, "git", args...)
+	return strings.TrimSpace(string(out)), err
+}
+
 func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, error) {
+	return readRepositoryStatus(ctx, root, func(ctx context.Context, args ...string) (string, error) {
+		return statusStdoutText(ctx, root, args...)
+	})
+}
+
+func readRepositoryStatus(ctx context.Context, root string, run statusTextRunner) (RepositoryStatus, error) {
 	var status RepositoryStatus
 	if cleanWorkspaceRoot(root) == "" {
 		return status, ErrNotRepo
 	}
-	run := func(args ...string) (string, error) { return selectedText(ctx, root, "", args...) }
-	inside, err := run("rev-parse", "--is-inside-work-tree")
-	if err != nil || inside != "true" {
-		return status, ErrNotRepo
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	status.IsRepo = true
-	porcelain, err := run("status", "--porcelain=v2", "--branch")
+	porcelain, err := run(ctx, "status", "--porcelain=v2", "--branch")
 	if err != nil {
+		if ctx.Err() != nil {
+			return status, ctx.Err()
+		}
+		inside, insideErr := run(ctx, "rev-parse", "--is-inside-work-tree")
+		if ctx.Err() != nil {
+			return status, ctx.Err()
+		}
+		if insideErr != nil || inside != "true" {
+			return status, ErrNotRepo
+		}
+		status.IsRepo = true
 		return status, err
 	}
+	status.IsRepo = true
 	sawCounts := false
 	for _, line := range strings.Split(porcelain, "\n") {
 		switch {
@@ -64,10 +107,35 @@ func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, e
 	if ctx.Err() != nil {
 		return status, ctx.Err()
 	}
-	remotesText, _ := run("remote")
-	if ctx.Err() != nil {
-		return status, ctx.Err()
+
+	var (
+		remotesText string
+		refsText    string
+		configured  string
+		wg          sync.WaitGroup
+	)
+	prefetchMergeBase := status.Branch != "" && !status.HasUpstream
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		remotesText, _ = run(ctx, "remote")
+	}()
+	go func() {
+		defer wg.Done()
+		refsText, _ = run(ctx, "for-each-ref", "--format=%(refname)%09%(symref)%09.", "refs/heads", "refs/remotes")
+	}()
+	if prefetchMergeBase {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			configured, _ = run(ctx, "config", "--get", "branch."+status.Branch+".gh-merge-base")
+		}()
 	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return status, err
+	}
+
 	remotes := strings.Fields(remotesText)
 	primary := ""
 	if len(remotes) > 0 {
@@ -78,14 +146,15 @@ func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, e
 			status.HasOrigin, primary = true, remote
 		}
 	}
+	exists, symrefs := parseRefInventory(refsText)
 	defaultBranch := func(remote string) string {
 		if remote != "" {
-			if ref, e := run("symbolic-ref", "--quiet", "refs/remotes/"+remote+"/HEAD"); e == nil {
+			if ref, ok := symrefs["refs/remotes/"+remote+"/HEAD"]; ok {
 				return strings.TrimPrefix(ref, "refs/remotes/"+remote+"/")
 			}
 		}
 		for _, candidate := range []string{"main", "master"} {
-			if _, e := run("rev-parse", "--verify", "--quiet", "refs/heads/"+candidate); e == nil {
+			if exists["refs/heads/"+candidate] {
 				return candidate
 			}
 		}
@@ -98,7 +167,12 @@ func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, e
 	}
 	status.IsDefault = status.Branch != "" && (status.Branch == status.DefaultBranch || (status.DefaultBranch == "" && (status.Branch == "main" || status.Branch == "master")))
 	if status.Branch != "" && (!status.IsDefault || !status.HasUpstream) {
-		configured, _ := run("config", "--get", "branch."+status.Branch+".gh-merge-base")
+		if !prefetchMergeBase {
+			configured, _ = run(ctx, "config", "--get", "branch."+status.Branch+".gh-merge-base")
+			if err := ctx.Err(); err != nil {
+				return status, err
+			}
+		}
 		baseDefault := status.DefaultBranch
 		if !status.HasOrigin && primary != "" {
 			baseDefault = defaultBranch(primary)
@@ -112,20 +186,18 @@ func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, e
 			if candidate == "" || candidate == status.Branch {
 				continue
 			}
-			if primary != "" {
-				if _, e := run("show-ref", "--verify", "--quiet", "refs/remotes/"+primary+"/"+candidate); e == nil {
-					base = primary + "/" + candidate
-					break
-				}
+			if primary != "" && exists["refs/remotes/"+primary+"/"+candidate] {
+				base = primary + "/" + candidate
+				break
 			}
-			if _, e := run("show-ref", "--verify", "--quiet", "refs/heads/"+candidate); e == nil {
+			if exists["refs/heads/"+candidate] {
 				base = candidate
 				break
 			}
 		}
 		count := 0
 		if base != "" {
-			value, e := run("rev-list", "--count", base+"..HEAD")
+			value, e := run(ctx, "rev-list", "--count", base+"..HEAD")
 			count, err = strconv.Atoi(value)
 			status.AheadUnreliable = e != nil || err != nil
 			count = max(0, count)

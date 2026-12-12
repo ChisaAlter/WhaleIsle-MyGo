@@ -50,11 +50,13 @@ import (
 	"whaleisle/internal/desktop/mediapreview"
 	"whaleisle/internal/desktop/pet"
 	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/desktop/previewprocess"
 	"whaleisle/internal/desktop/providerdiscovery"
 	"whaleisle/internal/desktop/provideroauth"
 	"whaleisle/internal/desktop/providerprofiles"
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/desktop/taskguard"
+	desktopupdate "whaleisle/internal/desktop/update"
 	"whaleisle/internal/desktop/wallpapers"
 	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/desktop/workspacefs"
@@ -142,6 +144,7 @@ type mainState struct {
 	launcherCtl                 *launcherctl.Controller
 	assistantCtl                *assistantctl.Service
 	projectCtl                  *projectctl.Manager
+	projectWorkspaceOrigin      projectWorkspaceOrigin
 	dirPickerCtl                *dirpicker.Controller
 	skillsCtl                   *skillsctl.Controller
 	gitCtl                      *gitwork.Controller
@@ -214,12 +217,13 @@ type mainState struct {
 	releaseProfile func()
 	// profileClaimDeferred records that the profile lock still has to be
 	// claimed inside WhenReady.
-	profileClaimDeferred bool
-	closeToTray          bool
-	desktopTray          *mygo.Tray
-	trayHideNotice       trayHideNotice
-	trayHideNotification *mygo.Notification
-	welcomeWin           *welcomeWindow
+	profileClaimDeferred  bool
+	closeToTray           bool
+	desktopTray           *mygo.Tray
+	desktopCompanionPanel *desktopCompanion
+	trayHideNotice        trayHideNotice
+	trayHideNotification  *mygo.Notification
+	welcomeWin            *welcomeWindow
 	// whaleBridgeWin is the single embedded WhaleBridge management window
 	// (port of reference/electron/src/main/whalebridge-window.js).
 	whaleBridgeWin *whaleBridgeWindow
@@ -283,6 +287,7 @@ type mainState struct {
 	pluginCreatorTask                *session.CreatorTask
 	productShortcutCloses            []productShortcutClose
 	interactions                     *interaction.Store
+	approvalNotices                  approvalNoticeCenter
 	settings                         *settingsstore.Store
 	settingsEmbeddedSection          settings.SectionID
 	settingsNSFilter                 string
@@ -376,8 +381,11 @@ type mainState struct {
 	// startupOrch owns readiness levels and the startup tier plan.
 	startupOrch              startupOrchestration
 	launcherImportCategories map[string]bool
+	launcherImportCategory   string
 	launcherImportCatalog    *importer.Catalog
 	launcherImportScan       importCatalogScan
+	pendingPluginHandoff     importer.PendingPluginHandoff
+	pendingPluginHandoffOK   bool
 	launcherStartCancel      context.CancelFunc
 	quitRequestPending       bool
 	quitCleanupFinished      bool
@@ -404,6 +412,7 @@ type mainState struct {
 
 	fileTabs         files.Tabs
 	gitWorkbench     diffsurface.Workbench
+	gitScope         remotestore.GitScopeResolver
 	fileExpanded     map[string]bool
 	selectedFile     string
 	fileFilter       string
@@ -876,12 +885,21 @@ func (s *mainState) saveDesktopConfigAsync(win *mygo.Window) {
 	}()
 }
 
-// pickAndApplyWorkspace opens the Host registry picker. Launcher startup-directory
-// selection remains independent and can still be used while the Host is offline.
+// pickAndApplyWorkspace opens the Host registry when it is available. Before
+// the first workspace, open the local chooser instead; keep a saved workspace
+// that is reconnecting in place.
 func (s *mainState) pickAndApplyWorkspace(win *mygo.Window, sessions *session.Store, defaultPath string) {
-	if sessions != nil {
-		sessions.OpenWorkspacePicker()
+	if sessions == nil {
+		return
 	}
+	view := sessions.Published().Value
+	if !view.ClientReady && !view.WorkspaceReady && view.WorkspaceError == nil && strings.TrimSpace(sessions.WorkspaceCwd()) == "" {
+		if !s.dirPickerOpen() {
+			s.openDirectoryPicker(sessions, win, "workspace")
+		}
+		return
+	}
+	sessions.OpenWorkspacePicker()
 }
 
 // applyWorkspacePath adopts a Host path transactionally. mkdirLocal is retained
@@ -1231,10 +1249,16 @@ func (s *mainState) setFilesPaneOpen(open bool) {
 
 func (s *mainState) closeTerminal() {
 	s.mu.Lock()
-	s.terminalSessions.Close()
+	detached := s.terminalSessions.Detach()
 	s.terminalPanel = nil
 	s.terminalShellsNote = ""
 	s.mu.Unlock()
+	if detached == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), terminalCloseTimeout)
+	defer cancel()
+	closeTerminalSessionsWait(ctx, detached)
 }
 
 func (s *mainState) restartTerminal(workspaceRoot string, systemDark bool) {
@@ -1637,6 +1661,7 @@ func (s *mainState) refreshBoot(st harness.Status, owner ...*harness.Supervisor)
 	logs := s.bootLogSnapshot()
 	win, bootReady := s.currentBootWindowLocked()
 	s.mu.Unlock()
+	s.refreshDesktopCompanion()
 
 	var startLogs []string
 	if sup != nil {
@@ -1751,6 +1776,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	var modelCatalogRetried atomic.Bool
 	var wasStreaming atomic.Bool
 	flushRefresh := func() {
+		s.refreshDesktopCompanion()
 		s.noteNativeUIActivity()
 		s.cancelComposerVoiceIfStale()
 		s.tryHydrateViewTabsFromHarness(setStore, &viewTabsHydrated)
@@ -1769,6 +1795,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		runMaintenance := func(fromRedraw bool) {
 			refreshDispatch.beginWork(fromRedraw)
 			s.reconcileComposerSubmissions(sessions)
+			s.refreshApprovalNotices(ctx, win, client, sessions, inter)
 			s.refreshPetTask()
 			s.maybeStartupBlankSession(win, sessions)
 		}
@@ -1814,7 +1841,6 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		}
 	}
 	sessions.Attach(client, refresh)
-	retireStaleInlineVisualPages()
 	s.bindWorkspacePreferences(sessions, client)
 	chat.SetAttachmentResolver(sessions.CaptureAttachmentRead)
 	setStore.Attach(client, refresh)
@@ -1828,7 +1854,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		return r == routeIM || r.IsSettings()
 	}))
 	s.marketCoordinator().AttachHostForWorkspace(client, s.managedMarketProfile(st), refresh)
-	schedStore.Attach(client, refresh)
+	schedStore.AttachWithVerifiedCleanup(client, refresh, harness.VerifiedScheduleBulkCleanup(st.Source))
 	s.mu.Lock()
 	workspace := ""
 	if s.cfgStore != nil {
@@ -1904,7 +1930,6 @@ func (s *mainState) stopDSH() {
 	s.dshMu.Lock()
 	lease := s.stopDSHLocked()
 	s.dshMu.Unlock()
-	retireStaleInlineVisualPages()
 	closeAccountPlatformLease(lease)
 }
 
@@ -2023,6 +2048,7 @@ func (s *mainState) runDSH(ctx context.Context, startupGen uint64, client *dsh.C
 	win := s.win
 	s.mu.Unlock()
 	refresh := func() {
+		s.refreshDesktopCompanion()
 		if win != nil {
 			ui.FrameTraceCause("connection")
 			win.Update(s.refreshPetTask)
@@ -2210,12 +2236,24 @@ func startStackDump() error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == desktopupdate.NativeCatalogTrustProbe {
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "The offline catalog trust report does not take arguments")
+			os.Exit(2)
+		}
+		if err := desktopupdate.WriteNativeCatalogTrustReport(os.Stdout, buildVersion); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if handleNativeRecoveryProcess() {
 		return
 	}
 	// WHALEISLE_STARTUP_TRACE is the opt-in cold-start phase timer; this is the
 	// earliest Go code the process runs.
 	startuptrace.Mark("process.start")
+	previewprocess.DefaultOpenUIWorkbench.SetLifecycleContext(state.lifecycleContext)
 	startEditorProbe()
 	mygo.App.SetName(product.Name)
 	// A theme switch reaches the window over the interface's transition
@@ -2650,10 +2688,12 @@ func main() {
 		win.OnMinimize(state.pauseVoiceDevices)
 		win.OnClosed(state.pauseVoiceDevices)
 		win.OnClosed(state.closeWorkspaceOpenInApp)
+		win.OnClosed(state.closeDesktopCompanion)
 		win.OnClosed(state.gitController().CancelRefresh)
 		win.OnHide(state.pauseMedia)
 		win.OnMinimize(state.pauseMedia)
 		win.OnClosed(state.pauseMedia)
+		win.OnClosed(state.stopInteractiveVisualReplyAndWait)
 		media.Default().SetProcessNotify(win.Invalidate)
 		win.OnShow(state.resumeMedia)
 		win.OnRestore(state.resumeMedia)
@@ -2666,6 +2706,7 @@ func main() {
 		win.OnMinimize(asstSvc.OnWindowMinimize)
 		win.OnClosed(asstSvc.OnWindowClosed)
 		win.OnFocus(asstSvc.OnWindowFocus)
+		state.bindApprovalNoticeWindow(win)
 		win.OnBlur(state.accountWindowBlurred)
 		win.OnFocus(state.returnFromAccountExternal)
 		win.OnClosed(state.clearAccountReturn)
@@ -2761,6 +2802,7 @@ func main() {
 		// are Tier C (internal/app/startup/plan.go): first use of the
 		// feature or 30 s after WorkbenchReady.
 		state.registerDeferredStartup(win, userData, !isolatedDesktopRun())
+		registerTerminalShutdownHooks(win.OnClosed, mygo.App.OnQuit, &state)
 		mygo.App.OnQuit(state.assistantService().CancelProactiveMonitor)
 		mygo.App.OnQuit(func() {
 			if err := state.flushPendingConfigWrites(); err != nil {
@@ -3629,13 +3671,23 @@ func mainView(c *ui.Context) {
 	if !webviewOpen && !browserPreviewOpen {
 		state.parkPluginViewForSettings(settingsOpen)
 	}
-	gitChanged := gitCtl.Refresh(workspaceRoot)
+	gitBlocked := state.gitWorkspaceBlock(workspaceRoot, sessions, cfgRemoteWorkspace, true)
+	gitRoot := workspaceRoot
+	gitCurrent := state.captureLocalGitWorkspace(gitRoot, sessions)
+	if gitBlocked != "" {
+		gitRoot = ""
+		gitBranch, gitDirty, gitRepositoryStatus, gitProgress = "", false, nil, nil
+		gitCommitOpen, gitPROpen = false, false
+		gitCommitDraft = rawGitCommitDraft
+		gitWorkbench.RetireLocalWorkspace()
+	}
+	gitChanged := gitCtl.Refresh(gitRoot)
 	prRefreshed := false
-	if gitPROpen && gitBranch != "" && workspaceRoot != "" {
-		gitCtl.RefreshPR(workspaceRoot, false)
+	if gitPROpen && gitBranch != "" && gitRoot != "" {
+		gitCtl.RefreshPR(gitRoot, false)
 		prRefreshed = true
 	}
-	if gitChanged || prRefreshed {
+	if gitBlocked == "" && (gitChanged || prRefreshed) {
 		refreshed := gitCtl.Snapshot()
 		gitBranch = refreshed.Branch
 		gitDirty = refreshed.Dirty
@@ -3670,14 +3722,29 @@ func mainView(c *ui.Context) {
 		gitBadge.PRPanelLabel = i18n.T(i18n.KeyGitPRPanel)
 		gitBadge.PRViewLabel = i18n.T(i18n.KeyGitPRView)
 		gitBadge.PRCreateLabel = i18n.T(i18n.KeyGitPRCreate)
-		if st.State == harness.Ready && workspaceRoot != "" && !gitBusy {
-			root := workspaceRoot
-			gitBadge.OnFetch = func() { gitCtl.Fetch(root) }
-			gitBadge.OnPull = func() { gitCtl.Pull(root) }
+		if st.State == harness.Ready && gitRoot != "" && !gitBusy {
+			root := gitRoot
+			gitBadge.OnFetch = func() {
+				if gitCurrent() {
+					gitCtl.Fetch(root)
+				}
+			}
+			gitBadge.OnPull = func() {
+				if gitCurrent() {
+					gitCtl.Pull(root)
+				}
+			}
 			if gitRepositoryStatus != nil && gitRepositoryStatus.CanPush() {
-				gitBadge.OnPush = func() { gitCtl.Push(root) }
+				gitBadge.OnPush = func() {
+					if gitCurrent() {
+						gitCtl.Push(root)
+					}
+				}
 			}
 			gitBadge.OnCommit = func() {
+				if !gitCurrent() {
+					return
+				}
 				gitCtl.SetCommitOpen(false)
 				gitCtl.ClosePR()
 				state.mu.Lock()
@@ -3689,6 +3756,9 @@ func mainView(c *ui.Context) {
 				gitWorkbench.RequestCommit(root, gitCommitDraft)
 			}
 			gitBadge.OnPRPanel = func() {
+				if !gitCurrent() {
+					return
+				}
 				open := gitCtl.TogglePROpen()
 				gitPROpen = open
 				gitCtl.SetCommitOpen(false)
@@ -3697,8 +3767,15 @@ func mainView(c *ui.Context) {
 					gitCtl.RefreshPR(root, true)
 				}
 			}
-			gitBadge.OnPRView = func() { gitCtl.PRView(root) }
+			gitBadge.OnPRView = func() {
+				if gitCurrent() {
+					gitCtl.PRView(root)
+				}
+			}
 			gitBadge.OnPRCreate = func() {
+				if !gitCurrent() {
+					return
+				}
 				gitCtl.ClosePR()
 				state.mu.Lock()
 				state.filesPaneOpen = true
@@ -3809,7 +3886,7 @@ func mainView(c *ui.Context) {
 		diffsurface.DrawGitProgress(c, gitProgress, chrome.Color(colors.FG), chrome.Color(colors.Muted), gitCtl.ClearProgress)
 		state.paintUpdateProgress(c, titleColors)
 		if gitBranch != "" {
-			root := workspaceRoot
+			root := gitRoot
 			chrome.DrawGitCommitStrip(c, titleColors, gitCommitOpen, chrome.GitCommitStrip{
 				Message:       &gitCommitDraft,
 				Dirty:         gitDirty,
@@ -3820,12 +3897,12 @@ func mainView(c *ui.Context) {
 				Generating:    gitCommitGenerating,
 				GenerateError: gitCommitGenErr,
 				OnGenerate: func() {
-					if st.State == harness.Ready && root != "" && !gitBusy && !gitCommitGenerating {
+					if st.State == harness.Ready && root != "" && !gitBusy && !gitCommitGenerating && gitCurrent() {
 						gitCtl.GenerateCommitMessage(gitWindowRef(win), root)
 					}
 				},
 				OnCommit: func() {
-					if st.State == harness.Ready && root != "" && !gitBusy {
+					if st.State == harness.Ready && root != "" && !gitBusy && gitCurrent() {
 						gitWorkbench.RequestCommit(root, gitCommitDraft)
 						rightPaneTab = "diff"
 						gitCommitOpen = false
@@ -3851,7 +3928,11 @@ func mainView(c *ui.Context) {
 				row := chrome.PRListItem{Label: label}
 				if st.State == harness.Ready && root != "" && !gitBusy && !gitPRBusy && n > 0 {
 					row.CheckoutLabel = i18n.T(i18n.KeyGitPRCheckout)
-					row.OnCheckout = func() { gitCtl.PRCheckout(root, n) }
+					row.OnCheckout = func() {
+						if gitCurrent() {
+							gitCtl.PRCheckout(root, n)
+						}
+					}
 				}
 				recent = append(recent, row)
 			}
@@ -3866,17 +3947,17 @@ func mainView(c *ui.Context) {
 				CloseLabel:    i18n.T(i18n.KeyGitPRClose),
 				Recent:        recent,
 				OnRefresh: func() {
-					if root != "" {
+					if root != "" && gitCurrent() {
 						gitCtl.RefreshPR(root, true)
 					}
 				},
 				OnView: func() {
-					if st.State == harness.Ready && root != "" && !gitBusy {
+					if st.State == harness.Ready && root != "" && !gitBusy && gitCurrent() {
 						gitCtl.PRView(root)
 					}
 				},
 				OnCreate: func() {
-					if st.State == harness.Ready && root != "" && !gitBusy {
+					if st.State == harness.Ready && root != "" && !gitBusy && gitCurrent() {
 						gitCtl.ClosePR()
 						state.mu.Lock()
 						state.filesPaneOpen = true
@@ -4972,7 +5053,8 @@ func mainView(c *ui.Context) {
 				}
 				standaloneScheduleRendered = true
 				state.schedulePanel.View(c, scheduleui.Model{Store: schedStore, SessionID: sid, ThemeID: themeID, SystemDark: mygo.Theme.IsDark(),
-					SessionLinks:     sessionLinks,
+					SessionLinks:      sessionLinks,
+					DeliveryLocations: scheduleDeliveryLocations(sessionSnap), ValidateDeliveryLocation: scheduleDeliveryLocationValidator(sessions, sessionSnap),
 					SessionLinkState: func(id string) string { return scheduleSessionLinkState(sessionSnap, id) },
 					OnRefresh: func() {
 						if schedStore == nil {
@@ -5045,8 +5127,8 @@ func mainView(c *ui.Context) {
 							}
 						}()
 					},
-					OnNewTask: func() {
-						state.startScheduleTask(win, sessions)
+					OnNewTask: func(prompt string) {
+						state.startScheduleTask(win, sessions, prompt)
 					},
 					OnClose: func() {
 						state.mu.Lock()
@@ -5586,13 +5668,14 @@ func mainView(c *ui.Context) {
 						OnReplyGroupThread: func(threadID string) {
 							state.beginAssistantGroupReply(sessions, activeDraft, snap.SelectedID, threadID)
 						},
-						ExternalNavigation:   sharedNavigation,
-						PageShortcutBindings: state.pageShortcutBindings(),
-						SessionSearchFocus:   &state.commandSearchFocus,
-						OnOpenWorkspaceFiles: func() { filesPaneOpen = true; rightPaneTab = "files" },
-						Store:                sessions,
-						FrameView:            sessionViews.view(sessions),
-						ScheduleStore:        schedStore,
+						ExternalNavigation:    sharedNavigation,
+						PageShortcutBindings:  state.pageShortcutBindings(),
+						ShortcutInputCaptured: state.shortcutInputCaptured(),
+						SessionSearchFocus:    &state.commandSearchFocus,
+						OnOpenWorkspaceFiles:  func() { filesPaneOpen = true; rightPaneTab = "files" },
+						Store:                 sessions,
+						FrameView:             sessionViews.view(sessions),
+						ScheduleStore:         schedStore,
 						OnOpenScheduleTask: func(row schedstore.Entry) {
 							state.openScheduleTask(row)
 							state.mu.Lock()
@@ -5633,7 +5716,7 @@ func mainView(c *ui.Context) {
 								state.workbenchHostStatus(c, win, st, sup, logs)
 							}
 						},
-						OnReconnect: state.requestConnectionReconnect,
+						OnReconnect: connectionRetryAction(st, dshMuxReady, dshMuxLost, dshBootstrapError, state.requestConnectionReconnect),
 						SessionCost: costui.Model{Billing: func() usagestore.BillingView {
 							if usageStore != nil {
 								return usageStore.Billing()
@@ -5717,6 +5800,8 @@ func mainView(c *ui.Context) {
 						FileTabs:             &fileTabs,
 						FileBindingID:        fileBindingID,
 						GitWorkbench:         &gitWorkbench,
+						GitUnavailable:       gitBlocked,
+						GitScopeCurrent:      gitCurrent,
 						FileEditStatus:       &fileEditStatus,
 						FileEditViewMode:     &fileEditViewMode,
 						FileEditSplit:        &fileEditSplit,
@@ -5823,6 +5908,9 @@ func mainView(c *ui.Context) {
 						DirectoryActions: state.projectDirectoryActions(win),
 						OnCreateWorkspaceSession: func(generation uint64, id string) {
 							state.openWorkspaceSession(win, sessions, generation, id)
+						},
+						OnCreateWorkspaceTab: func(target session.WorkspaceTabCreation) {
+							state.openWorkspaceSessionFromTab(win, sessions, target)
 						},
 						OnSelectWorkspace: func(id string) {
 							if sessions == nil {
@@ -6072,7 +6160,7 @@ func mainView(c *ui.Context) {
 							if state.browserController == nil {
 								state.browserController = state.newBrowserController(win)
 							}
-							state.browserController.ViewDocked(c, themeID, mygo.Theme.IsDark(), func() { rightPaneTab = layout.Workspace.CloseKind("browser"); state.browserController.Hide() })
+							state.browserController.ViewDocked(c, themeID, mygo.Theme.IsDark(), func() { rightPaneTab = layout.Workspace.CloseKind("browser"); state.browserController.Suspend() })
 						},
 						OnHideBrowser: func() {
 							if state.browserController != nil {
@@ -6142,7 +6230,6 @@ func mainView(c *ui.Context) {
 						VisualReplyBitmap:            publishedHTMLBitmap(visualReplyState),
 						OnPreviewVisualReply:         func(id string) { previewPublishedHTML(sessions, snap.SelectedID, id) },
 						OnInteractVisualReply:        interactivePublishedHTMLHandler(win, sessions, snap.SelectedID, mygo.Theme.IsDark()),
-						OnInlineVisualReply:          inlinePublishedHTMLHandler(win, sessions, snap.SelectedID, mygo.Theme.IsDark()),
 						OpenUIParent:                 openUIParent,
 						OpenUIWindow:                 win,
 						OnStopInteractiveVisualReply: sessions.StopInteractiveVisualReply,
@@ -6323,7 +6410,7 @@ func mainView(c *ui.Context) {
 						return nil
 					}
 					state.bindShellParity(c, &frameModel, win)
-					state.bindWorkspaceTrailing(win, &frameModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
+					state.bindWorkspaceTrailing(win, &frameModel, gitBadge, gitRepositoryStatus, gitBusy, gitRoot, gitCommitDraft)
 					frameModel.WorkspaceOpenInApp = openInApp
 					frameModel.OnOpenWorkspaceLocal = func() { openInApp.OpenCurrent(sessions) }
 					state.bindProjectModel(win, &frameModel)
@@ -6444,15 +6531,15 @@ func mainView(c *ui.Context) {
 					state.setFilesPaneOpen(next)
 				},
 				WorkspaceRoot: workspaceRoot, WorkspacePage: sharedNativeCaption && desktopChromeLocked,
-				GitWorkbench: &gitWorkbench,
-				Account:      state.sidebarAccount(navAccountUsage, win),
+				GitWorkbench: &gitWorkbench, GitUnavailable: gitBlocked, GitScopeCurrent: gitCurrent,
+				Account: state.sidebarAccount(navAccountUsage, win),
 			}
 			if navigationModel.WorkspacePage {
 				state.bindGlobalWorkspace(win, &navigationModel, workspaceRoot, systemDark)
 				if setStore != nil {
 					navigationModel.TitlebarPreferences = settingsstore.TitlebarPreferencesFrom(currentSettingsView())
 				}
-				state.bindWorkspaceTrailing(win, &navigationModel, gitBadge, gitRepositoryStatus, gitBusy, workspaceRoot, gitCommitDraft)
+				state.bindWorkspaceTrailing(win, &navigationModel, gitBadge, gitRepositoryStatus, gitBusy, gitRoot, gitCommitDraft)
 			}
 			navigationPtr = &navigationModel
 		}

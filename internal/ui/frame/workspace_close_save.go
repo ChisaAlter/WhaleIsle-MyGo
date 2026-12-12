@@ -6,7 +6,6 @@ import (
 	"whaleisle/internal/errcopy"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/files"
@@ -60,13 +59,7 @@ func workspaceCloseFilesModel(m Model) files.Model {
 		Tabs: m.FileTabs, WorkspaceRoot: m.WorkspaceRoot, BindingID: m.FileBindingID,
 		SelectedFile: m.SelectedFile, Preview: m.FilePreview, PreviewErr: m.FilePreviewErr,
 		Editing: m.FileEditing, EditDraft: m.FileEditDraft, EditStatus: m.FileEditStatus,
-		OnSaveEdit: func(rel, text string) error {
-			full, err := workspacefs.JoinRoot(m.WorkspaceRoot, rel)
-			if err != nil {
-				return err
-			}
-			return workspacefs.WriteFileText(full, text)
-		},
+		OnSaveEdit: m.FileTabs.LocalTextWriter(m.FileBindingID, m.WorkspaceRoot),
 	}
 }
 

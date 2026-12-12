@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo"
 	desktopwebview "whaleisle/internal/desktop/webview"
-	"whaleisle/internal/desktop/workspacefs"
 	browserpreviewui "whaleisle/internal/ui/browserpreview"
 	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/frame"
@@ -54,11 +53,19 @@ func (s *mainState) terminalTargetHandler(win *mygo.Window, m frame.Model, revea
 				if normalized == "" {
 					return errors.New(i18n.T(i18n.KeyCmdInvalidHTTPURL))
 				}
-				if s.browserController == nil {
-					s.browserController = s.newBrowserController(win)
+				if m.Sizes != nil && m.Sizes.Workspace != nil && m.NewWorkspaceBrowser != nil {
+					if err := m.Sizes.Workspace.QueueTerminalPreview("", normalized, valid, m.NewWorkspaceBrowser); err != nil {
+						return err
+					}
+					if m.RightPaneTab != nil {
+						// Keep the initiating resource selected until the queued
+						// preview is applied; only reveal the containing dock.
+						reveal(*m.RightPaneTab)
+					}
+				} else {
+					// The pure application shell has no conversation dock.
+					s.showMainBrowser(normalized)
 				}
-				s.browserController.Navigate(normalized)
-				reveal("browser")
 				return nil
 			},
 			OpenExternal: func(raw string) error {
@@ -101,12 +108,6 @@ func terminalFilesModel(m frame.Model, cwd, sessionID string) files.Model {
 		Preview: m.FilePreview, PreviewErr: m.FilePreviewErr,
 		Editing: m.FileEditing, EditDraft: m.FileEditDraft, EditStatus: m.FileEditStatus,
 		StatNote: m.FileStatNote, EditViewMode: m.FileEditViewMode, EditSplit: m.FileEditSplit,
-		OnSaveEdit: func(rel, text string) error {
-			full, err := workspacefs.JoinRoot(cwd, rel)
-			if err != nil {
-				return err
-			}
-			return workspacefs.WriteFileText(full, text)
-		},
+		OnSaveEdit: m.FileTabs.LocalTextWriter(m.FileBindingID, cwd),
 	}
 }
