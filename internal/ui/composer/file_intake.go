@@ -152,22 +152,30 @@ func paintFileIntake(c *ui.Context, d *DraftState, muted ui.Color) {
 	t := design.For(c)
 	label := composerText("正在准备文件…", "Preparing files…")
 	ink := t.MutedForeground
-	if !op.Busy {
-		label = composerText("文件已保留，确认后添加到输入框。", "Files retained. Add them when you are ready.")
+	retryLabel := composerText("重新准备", "Retry preparation")
+	if op.Ready {
+		label = composerText("文件已准备好，可添加到草稿。", "Files are ready to add to your draft.")
+	} else if !op.Busy && op.Error == "" {
+		// Recovery restores the selection, not prepared files or an upload
+		// receipt. Only an explicit gesture starts preparation again.
+		label = composerText("已恢复上次选择的文件，尚未添加到草稿。", "Your file selection was restored but not added to this draft.")
+		retryLabel = composerText("继续准备", "Resume preparation")
 	}
 	if op.Error != "" {
 		label = op.Error
 		ink = t.DestructiveForeground
 	}
-	ui.Row(c.Key("file-intake")).FillWidth().Gap(design.Sp(2)).Padding(design.Sp(1), design.Sp(3.5)).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(design.TextXS.Size).TextColor(ink).Grow(1)
-		if op.Ready && op.Apply != nil && coss.Button(c, composerText("添加文件", "Add files"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonXS}).Clicked() {
-			op.Apply()
-		} else if !op.Busy && !op.Ready && op.Retry != nil && coss.Button(c, composerText("重试", "Retry"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
-			op.Retry()
-		}
-		if coss.Button(c, composerText("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Clicked() {
-			d.CancelFileIntake()
-		}
+	ui.Column(c.Key("file-intake")).FillWidth().MinWidth(0).Gap(design.Sp(1)).Padding(design.Sp(1), design.Sp(3.5)).Children(func() {
+		ui.Text(c, label).Role(ui.RoleStatus).FillWidth().MinWidth(0).FontSize(design.TextXS.Size).TextColor(ink)
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().Justify(ui.End).Children(func() {
+			if op.Ready && op.Apply != nil && coss.Button(c, composerText("添加文件", "Add files"), coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonXS}).Clicked() {
+				op.Apply()
+			} else if !op.Busy && !op.Ready && op.Retry != nil && coss.Button(c, retryLabel, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
+				op.Retry()
+			}
+			if coss.Button(c, composerText("取消", "Cancel"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Clicked() {
+				d.CancelFileIntake()
+			}
+		})
 	})
 }

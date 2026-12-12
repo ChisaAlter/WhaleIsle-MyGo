@@ -190,6 +190,25 @@ func connectionStatusSeat(c *ui.Context, m Model, status string) {
 	if status == "connecting" {
 		label, action = workspaceText("重新连接中", "Reconnecting"), workspaceText("连接中断，正在重试，点击立即重连", "Reconnecting, reconnect now")
 	}
+	if m.OnReconnect == nil && status != "recovered" {
+		// This is a status, not an action: don't invite a click that would
+		// either do nothing or cancel a connection already in progress.
+		label = workspaceText("未连接", "Not connected")
+		if status == "connecting" {
+			label = workspaceText("正在连接…", "Connecting…")
+		}
+		if m.ConnectionError != "" {
+			label += "\n" + m.ConnectionError
+		}
+		ui.Box(c).Size(36, 36).Role(ui.RoleStatus).Label(label).Tooltip(label).Center().Children(func() {
+			if status == "connecting" {
+				coss.Spinner(c, coss.SpinnerOptions{Size: design.IconXS, Color: t.MutedForeground})
+			} else {
+				ui.Icon(c, connectionRefresh).Size(design.IconXS, design.IconXS).TextColor(t.WarningForeground)
+			}
+		})
+		return
+	}
 	if m.ConnectionError != "" {
 		label += "\n" + m.ConnectionError
 		action += "\n" + m.ConnectionError

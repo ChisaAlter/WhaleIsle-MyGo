@@ -48,10 +48,11 @@ type Snapshot struct {
 	Instances []Instance
 }
 type document struct {
-	Version   int          `json:"version"`
-	Next      uint64       `json:"next"`
-	Library   []Definition `json:"library"`
-	Instances []Instance   `json:"instances"`
+	Version    int                 `json:"version"`
+	Next       uint64              `json:"next"`
+	Library    []Definition        `json:"library"`
+	Instances  []Instance          `json:"instances"`
+	DockOrders map[string][]string `json:"dockOrders,omitempty"`
 }
 
 // Store keeps the panel document and one published, immutable view per

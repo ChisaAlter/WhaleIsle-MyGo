@@ -470,6 +470,6 @@ func transcriptGroupView(c *ui.Context, control transcriptControl, m Model, mute
 		}
 	})
 	if btn.Clicked() {
-		workflowToggle(m.ThinkingExpanded, control.key, false)
+		workflowToggle(m.ThinkingExpanded, control.key, control.open)
 	}
 }

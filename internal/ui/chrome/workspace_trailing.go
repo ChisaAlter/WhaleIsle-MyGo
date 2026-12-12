@@ -30,6 +30,7 @@ type WorkspaceTrailingModel struct {
 	RenderGitActivity                             func(*ui.Context)
 	ShowTerminal, TerminalAvailable, TerminalOpen bool
 	ShowSurfaces, SurfacesOpen                    bool
+	TerminalShortcut, SurfacesShortcut            string
 	OnToggleTerminal, OnToggleSurfaces            func()
 }
 type captionGitAction struct {
@@ -56,10 +57,10 @@ func WorkspaceTrailing(c *ui.Context, m WorkspaceTrailingModel) {
 		if m.ShowTerminal || m.ShowSurfaces {
 			ui.Row(c).Height(32).Gap(design.Sp(1)).Children(func() {
 				if m.ShowTerminal {
-					captionPanelToggle(c, "terminal", captionWord("切换终端抽屉", "Toggle terminal drawer"), captionWord("终端抽屉不可用", "Terminal drawer unavailable"), "Ctrl+`", m.TerminalOpen, m.TerminalAvailable && m.OnToggleTerminal != nil, m.OnToggleTerminal)
+					captionPanelToggle(c, "terminal", captionWord("切换终端抽屉", "Toggle terminal drawer"), captionWord("终端抽屉不可用", "Terminal drawer unavailable"), m.TerminalShortcut, m.TerminalOpen, m.TerminalAvailable && m.OnToggleTerminal != nil, m.OnToggleTerminal)
 				}
 				if m.ShowSurfaces {
-					captionPanelToggle(c, "surfaces", captionWord("切换右侧栏", "Toggle right panel"), "", "Ctrl+\\", m.SurfacesOpen, m.OnToggleSurfaces != nil, m.OnToggleSurfaces)
+					captionPanelToggle(c, "surfaces", captionWord("切换右侧栏", "Toggle right panel"), captionWord("当前页面没有右侧栏", "No right panel on this page"), m.SurfacesShortcut, m.SurfacesOpen, m.OnToggleSurfaces != nil, m.OnToggleSurfaces)
 				}
 			})
 		}
@@ -69,10 +70,25 @@ func WorkspaceTrailing(c *ui.Context, m WorkspaceTrailingModel) {
 	}
 }
 func captionPanelToggle(c *ui.Context, icon, label, unavailable, chord string, pressed, enabled bool, run func()) {
-	hint := label + " (" + chord + ")"
+	hint := label
+	if chord != "" {
+		hint += " (" + chord + ")"
+	}
 	if !enabled && unavailable != "" {
 		hint = unavailable
 	}
+	if !enabled {
+		// Disabled controls do not receive hover events. Let their wrapper
+		// explain the state without making the control clickable or focusable.
+		ui.Row(c).Width(32).Height(32).Tooltip(hint).Children(func() {
+			captionPanelButton(c, icon, label, "", pressed, false, nil)
+		})
+		return
+	}
+	captionPanelButton(c, icon, label, hint, pressed, true, run)
+}
+
+func captionPanelButton(c *ui.Context, icon, label, hint string, pressed, enabled bool, run func()) {
 	b := ui.ButtonBase(c).Width(32).Height(32).Padding(0).BorderWidth(0).Radius(design.Sp(1)).Justify(ui.Center).AlignItems(ui.Center).Background(ui.Transparent).Label(label).Tooltip(hint).Checked(pressed).Disabled(!enabled)
 	ink := c.Theme().TextMuted
 	if pressed {
@@ -161,7 +177,8 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 				primary.Padding(0, design.Sp(2))
 			}
 			captionGitRule(c)
-			trigger := ui.ButtonBase(c).Width(24).Height(27).Padding(0).Justify(ui.Center).AlignItems(ui.Center).BorderWidth(0).Radius(0).Background(ui.Transparent).Label(captionWord("Git 操作选项", "Git action options")).Disabled(m.GitBusy).FocusRing(false)
+			optionsLabel := captionWord("Git 操作选项", "Git action options")
+			trigger := ui.ButtonBase(c).Width(24).Height(27).Padding(0).Justify(ui.Center).AlignItems(ui.Center).BorderWidth(0).Radius(0).Background(ui.Transparent).Label(optionsLabel).Tooltip(optionsLabel).Disabled(m.GitBusy).FocusRing(false)
 			trigger.Children(func() { ui.Icon(c, workspaceTrailingIcons["chevron"]).Size(14, 14).TextColor(c.Theme().Text) })
 			open := ui.Local(trigger, "menu-open", func() bool { return false })
 			if m.GitBusy {
