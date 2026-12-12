@@ -106,7 +106,8 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 	generation, selected, cwd := snapshot.ComposerHostGeneration, snapshot.SelectedID, snapshot.SelectedCwd
 	current := func() bool {
 		latest := owner.SelectionSummary()
-		return latest.ComposerHostGeneration == generation && latest.SelectedID == selected && latest.SelectedCwd == cwd
+		return root != "" && (m.GitScopeCurrent == nil || m.GitScopeCurrent()) &&
+			latest.ComposerHostGeneration == generation && latest.SelectedID == selected && latest.SelectedCwd == cwd
 	}
 	gitCtl := s.gitController()
 	prSnap := gitCtl.PRSnapshot()
@@ -124,7 +125,7 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 	if m.WorkspacePage {
 		surfacesOpen = false
 	}
-	hideGit := false
+	hideGit := m.GitUnavailable != ""
 	if scratchCwd := strings.TrimSpace(owner.ScratchCwd()); scratchCwd != "" && strings.EqualFold(filepath.Clean(cwd), filepath.Clean(scratchCwd)) {
 		hideGit = true
 	}
@@ -134,15 +135,16 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 				TitlebarGit *bool `json:"titlebarGit"`
 			}
 			if json.Unmarshal(raw, &preference) == nil && preference.TitlebarGit != nil {
-				hideGit = !*preference.TitlebarGit
+				hideGit = hideGit || !*preference.TitlebarGit
 			}
 		}
 	}
 	changeRequestOpen := reportRoot == root && report.Current != nil && strings.EqualFold(report.Current.State, "OPEN")
-	diffModel := diffsurface.Model{Workbench: m.GitWorkbench, WorkspaceRoot: root, ThemeID: m.ThemeID, SystemDark: m.SystemDark, CaptionAdmission: current}
+	diffModel := diffsurface.Model{Workbench: m.GitWorkbench, WorkspaceRoot: root, ThemeID: m.ThemeID, SystemDark: m.SystemDark, CaptionAdmission: current, Unavailable: m.GitUnavailable}
 	preferences := m.TitlebarPreferences
 	toggleSurfaces, toggleTerminal := m.OnToggleTools, m.OnToggleTerminal
 	m.WorkspaceTrailing = func(c *ui.Context, density string, pageGlobal bool) {
+		terminalShortcut, surfacesShortcut := m.WorkspacePanelShortcuts()
 		model := chrome.WorkspaceTrailingModel{
 			Git: badge, Status: status, WorkspaceRoot: cwd, Density: density,
 			GitLoaded: status != nil && statusCurrent && cwd == root, GitBusy: busy || m.GitWorkbench != nil && m.GitWorkbench.Operation != nil,
@@ -150,6 +152,7 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 			ShowTerminal: !preferences.HideTerminalToggle, TerminalAvailable: snapshot.HasWorkspaces,
 			TerminalOpen: terminalOpen, ShowSurfaces: !preferences.HideSurfacesToggle, SurfacesOpen: surfacesOpen,
 			OnToggleTerminal: toggleTerminal, OnToggleSurfaces: toggleSurfaces,
+			TerminalShortcut: terminalShortcut, SurfacesShortcut: surfacesShortcut,
 			OnGitMenuOpen: func() {
 				if current() {
 					gitCtl.Refresh(root)
@@ -189,7 +192,7 @@ func (s *mainState) bindWorkspaceTrailing(win *mygo.Window, m *frame.Model, badg
 		// Review retirement is independent of the visible Git button. Titlebar
 		// reviews share this modal without replacing the current dock surface.
 		diffsurface.CaptionReview(c, diffModel)
-		if !m.RightPaneOpen || m.RightPaneTab == nil || *m.RightPaneTab != "diff" || m.GitWorkbench.CaptionReviewOpen() {
+		if m.GitUnavailable == "" && (!m.RightPaneOpen || m.RightPaneTab == nil || *m.RightPaneTab != "diff" || m.GitWorkbench.CaptionReviewOpen()) {
 			diffsurface.CaptionActivity(c, diffModel)
 		}
 	}

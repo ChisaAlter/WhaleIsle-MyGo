@@ -101,6 +101,8 @@ func (s *mainState) settingsMCPAccess() *settings.MCPAccess {
 		HealthRefreshFailed: snap.HealthRefreshFailed,
 		Import: &settings.MCPImportAccess{
 			State:     snap.Import,
+			OnOpen:    func() { controller.OpenImport(); s.updateMCPSettingsUI() },
+			OnClose:   func() { controller.CloseImport(); s.updateMCPSettingsUI() },
 			OnInput:   func(text, name string) { controller.SetImportInput(text, name); s.updateMCPSettingsUI() },
 			OnParse:   func() { controller.ParseImport(); s.updateMCPSettingsUI() },
 			OnClear:   func() { controller.ClearImport(); s.updateMCPSettingsUI() },

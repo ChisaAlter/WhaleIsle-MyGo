@@ -129,7 +129,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 	coss.Input(c, &w.BranchQuery, coss.InputOptions{Size: coss.InputSM, Label: word("筛选分支", "Filter branches"), Placeholder: word("搜索分支…", "Search branches…")})
 	needle := strings.ToLower(strings.TrimSpace(w.BranchQuery))
 	ui.Scroll(c).Height(120).FillWidth().Children(func() {
-		ui.Column(c).Gap(design.Sp(0.75)).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.75)).Children(func() {
 			matches := 0
 			for _, branch := range w.Branches {
 				b := branch
@@ -141,16 +141,16 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 				if b.Unsupported {
 					hint = branchUnsupportedReason()
 				}
-				ui.Row(c).Gap(design.Sp(1.5)).Tooltip(hint).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(1.5)).Tooltip(hint).Children(func() {
 					label := b.Name
 					if b.Current {
 						label += word("（当前）", " (current)")
 					} else if b.Remote {
 						label += word("（远程）", " (remote)")
 					}
-					ui.Text(c, label).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg).Grow(1)
+					ui.Text(c, label).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					ui.Row(c).Shrink(0).Tooltip(hint).Children(func() {
-						if widgets.Button(c, colors, word("切换", "Switch"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall, Disabled: b.Current || b.Unsupported}).Disabled(b.Current || b.Unsupported).Tooltip(hint).Clicked() {
+						if widgets.Button(c, colors, word("切换", "Switch"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall, Disabled: b.Current || b.Unsupported}).Shrink(0).Disabled(b.Current || b.Unsupported).Tooltip(hint).Clicked() {
 							root, name := m.WorkspaceRoot, b.Name
 							beginGitOperation(c, w, word("正在切换分支…", "Switching branch…"), func(ctx context.Context) gitOperationResult {
 								out, err := git.SwitchBranchContext(ctx, root, name)
@@ -166,7 +166,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 		})
 	})
 	ui.Text(c, word("首版只支持基于当前 HEAD 创建并切换。", "This version only creates and switches from the current HEAD.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(1.5)).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 			coss.Input(c, &w.BranchName, coss.InputOptions{Size: coss.InputSM, Placeholder: word("新分支名称", "New branch name")})
 		})
@@ -177,7 +177,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 				break
 			}
 		}
-		if widgets.Button(c, colors, word("创建并切换", "Create and switch"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Disabled(strings.TrimSpace(w.BranchName) == "" || taken).Clicked() {
+		if widgets.Button(c, colors, word("创建并切换", "Create and switch"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Shrink(0).Disabled(strings.TrimSpace(w.BranchName) == "" || taken).Clicked() {
 			root, name := m.WorkspaceRoot, strings.TrimSpace(w.BranchName)
 			beginGitOperation(c, w, word("正在创建分支…", "Creating branch…"), func(ctx context.Context) gitOperationResult {
 				out, err := git.CreateBranchContext(ctx, root, name)

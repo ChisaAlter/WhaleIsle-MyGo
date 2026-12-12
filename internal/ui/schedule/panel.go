@@ -60,11 +60,21 @@ type Panel struct {
 	deleteTrigger        ui.Handle
 	deleteCancel         ui.Handle
 	focusDelete          bool
+	cleanupReview        *schedstore.EndedCleanupReview
+	cleanupTrigger       ui.Handle
+	cleanupCancel        ui.Handle
+	focusCleanupCancel   bool
 	catalogError         *state.Fault
 	catalogErrorRequest  uint64
 	catalogDismissed     bool
 	catalogScroll        ui.ScrollState
 	deliveryMeasureGen   uint64
+	manualTask           *manualTaskDraft
+	manualTrigger        ui.Handle
+	focusManualName      bool
+	runReview            *taskRunReview
+	focusRunCancel       bool
+	operationMessage     string
 }
 type savedDraft struct {
 	row schedstore.Entry
@@ -75,15 +85,19 @@ type taskDraft struct {
 	picker                                                              timingPickerState
 	row                                                                 schedstore.Entry
 	Title, Prompt, Kind, At, Seconds, Clock, Zone, Weekdays, Expression string
+	MonthDay, MonthInterval, RRule, storedRRule                         string
+	AnchorUnit, AnchorInterval                                          string
+	ruleConflict                                                        bool
 	initialTiming                                                       string
+	destination                                                         destinationDraft
 }
 
 func newTaskDraft(row schedstore.Entry) *taskDraft {
-	d := &taskDraft{row: row, Title: row.Title, Prompt: row.Prompt, Zone: systemScheduleZone()}
+	d := &taskDraft{row: row, Title: row.Title, Prompt: row.Prompt, Zone: systemScheduleZone(), destination: storedDestination(row.Target)}
 	var r struct {
-		Kind, ScheduledAt, Time, TimeZone, Expression string
-		EverySeconds                                  int
-		Weekdays                                      []int
+		Kind, ScheduledAt, Time, TimeZone, Expression, RRule string
+		EverySeconds                                         int
+		Weekdays                                             []int
 	}
 	_ = json.Unmarshal(row.Raw, &r)
 	d.Kind = r.Kind
@@ -100,6 +114,7 @@ func newTaskDraft(row schedstore.Entry) *taskDraft {
 	}
 	d.Clock = r.Time
 	d.Expression = r.Expression
+	d.RRule, d.storedRRule = r.RRule, r.RRule
 	if r.TimeZone != "" {
 		d.Zone = r.TimeZone
 	}
@@ -108,6 +123,14 @@ func newTaskDraft(row schedstore.Entry) *taskDraft {
 			d.Weekdays += ","
 		}
 		d.Weekdays += strconv.Itoa(day)
+	}
+	if r.Kind == rawRRuleKind {
+		if shape, ok := parseGuidedMonthly(r.RRule); ok {
+			d.Kind, d.MonthDay, d.MonthInterval, d.Zone, d.Clock = monthlyKind, shape.day, shape.interval, shape.zone, shape.clock
+		} else if shape, ok := parseAnchoredRRule(r.RRule); ok {
+			d.Kind, d.AnchorUnit, d.AnchorInterval = anchoredRRuleKind, shape.unit, shape.interval
+			d.At, d.Zone, d.Weekdays = shape.at, shape.zone, shape.weekdays
+		}
 	}
 	d.weekdayShortcut = d.Weekdays == "1,2,3,4,5"
 	d.initialTiming = d.timingKey()
@@ -126,11 +149,25 @@ func (d *taskDraft) timingKey() string {
 		fields = append(fields, d.Clock, d.Zone, d.Weekdays)
 	case "cron":
 		fields = append(fields, d.Expression, d.Zone)
+	case monthlyKind:
+		fields = append(fields, d.MonthInterval, d.MonthDay, d.Clock, d.Zone)
+	case anchoredRRuleKind:
+		fields = append(fields, d.AnchorUnit, d.AnchorInterval, d.At, d.Zone)
+		if d.AnchorUnit == "WEEKLY" {
+			fields = append(fields, d.Weekdays)
+		}
+	case rawRRuleKind:
+		fields = append(fields, d.RRule)
 	}
 	return strings.Join(fields, "\x00")
 }
+
+func (d *taskDraft) timingDirty() bool {
+	return d.timingKey() != d.initialTiming && !(d.Kind == rawRRuleKind && d.storedRRule != "" && d.RRule == d.storedRRule)
+}
+
 func (d *taskDraft) change() (json.RawMessage, error) {
-	if d.timingKey() == d.initialTiming {
+	if !d.timingDirty() {
 		return nil, nil
 	}
 	change := map[string]any{"kind": d.Kind}
@@ -146,6 +183,18 @@ func (d *taskDraft) change() (json.RawMessage, error) {
 			return nil, fmt.Errorf("%s", scheduleText("请输入至少 60 秒的间隔", "Enter an interval of at least 60 seconds."))
 		}
 		change["every_seconds"] = n
+	case monthlyKind, anchoredRRuleKind, rawRRuleKind:
+		expression, err := authoredRRule(d.RRule)
+		switch d.Kind {
+		case monthlyKind:
+			expression, err = d.monthlyRecurrence(time.Now())
+		case anchoredRRuleKind:
+			expression, err = d.anchoredRecurrence()
+		}
+		if err != nil {
+			return nil, err
+		}
+		change["kind"], change["rrule"] = rawRRuleKind, expression
 	case "daily", "weekly", "cron":
 		if _, err := time.LoadLocation(strings.TrimSpace(d.Zone)); err != nil {
 			return nil, fmt.Errorf("%s", scheduleText("请输入有效的 IANA 时区，例如 Asia/Shanghai", "Choose a valid time zone, for example Asia/Shanghai."))
@@ -209,6 +258,7 @@ func (p *Panel) View(c *ui.Context, m Model) {
 		p.selected, p.detailTab = "", "rule"
 		p.query, p.statusFilter = "", "all"
 		p.deleting = nil
+		p.manualTask = nil
 		p.mu.Lock()
 		p.historyRequest++
 		p.historyKey = ""
@@ -236,6 +286,13 @@ func (p *Panel) View(c *ui.Context, m Model) {
 	for key, saved := range p.committed {
 		if d := p.drafts[key]; d != nil {
 			*d = *newTaskDraft(saved.row)
+			if next := taskKey(saved.row); next != key && m.DetailID == "" {
+				delete(p.drafts, key)
+				p.drafts[next] = d
+				if p.selected == key {
+					p.selected, p.returnRow = next, next
+				}
+			}
 		}
 	}
 	p.committed = nil
@@ -297,7 +354,7 @@ func (p *Panel) View(c *ui.Context, m Model) {
 			})
 		}
 	})
-	if p.deleting == nil && draft != nil && root.Shortcut(0, ui.KeyEscape) {
+	if p.deleting == nil && p.cleanupReview == nil && p.manualTask == nil && p.runReview == nil && draft != nil && root.Shortcut(0, ui.KeyEscape) {
 		if draft.picker.calendarOpen {
 			draft.picker.calendarOpen = false
 		} else if draft.picker.clock.open {
@@ -309,17 +366,28 @@ func (p *Panel) View(c *ui.Context, m Model) {
 		}
 	}
 	p.deleteDialog(c, m, snap)
+	p.endedCleanupDialog(c, m, snap)
+	p.taskRunDialog(c, m, snap)
+	p.manualTaskDialog(c, m, snap)
 }
 
 func (d *taskDraft) dirty() bool {
 	return strings.TrimSpace(d.Title) != strings.TrimSpace(d.row.Title) ||
-		strings.TrimSpace(d.Prompt) != strings.TrimSpace(d.row.Prompt) || d.timingKey() != d.initialTiming
+		strings.TrimSpace(d.Prompt) != strings.TrimSpace(d.row.Prompt) || d.timingDirty() || d.destinationDirty()
 }
 
 func (p *Panel) saveDraft(m Model, d *taskDraft) {
 	title, prompt := strings.TrimSpace(d.Title), strings.TrimSpace(d.Prompt)
 	change, err := d.validatedChange()
 	key, row := taskKey(d.row), d.row
+	var target *schedstore.ScheduleDestination
+	if err == nil && d.destinationDirty() {
+		destination, targetErr := d.destination.request(m, row.Target)
+		if m.DetailID != "" {
+			targetErr = fmt.Errorf("%s", scheduleText("请从完整自动化目录修改投递目标。", "Change delivery destinations from the full automation catalog."))
+		}
+		target, err = &destination, targetErr
+	}
 	var titleChange, promptChange *string
 	if title != strings.TrimSpace(row.Title) {
 		titleChange = &title
@@ -341,7 +409,7 @@ func (p *Panel) saveDraft(m Model, d *taskDraft) {
 	if err != nil {
 		return
 	}
-	p.runner.UpdateTask(m.Store, row, titleChange, promptChange, change, func(snap schedstore.ViewState, err error) {
+	p.runner.UpdateTaskDestination(m.Store, row, titleChange, promptChange, change, target, func(snap schedstore.ViewState, err error) {
 		p.mu.Lock()
 		if !p.actionCurrentLocked(owner, request, epoch) || snap.ConnectionEpoch != epoch {
 			p.mu.Unlock()
@@ -356,7 +424,7 @@ func (p *Panel) saveDraft(m Model, d *taskDraft) {
 				p.committed = map[string]savedDraft{}
 			}
 			for _, r := range snap.Rows {
-				if taskKey(r) == key {
+				if taskKey(r) == key || target != nil && r.Origin == row.Origin && r.ID == row.ID {
 					p.committed[key] = savedDraft{row: r}
 					break
 				}
@@ -371,6 +439,9 @@ func (p *Panel) saveDraft(m Model, d *taskDraft) {
 }
 
 func (d *taskDraft) validatedChange() (json.RawMessage, error) {
+	if d.ruleConflict {
+		return nil, fmt.Errorf("%s", scheduleText("编辑期间 Host 的 RRULE 已变化。草稿仍保留，请取消后核对已保存规则。", "The Host changed the RRULE during editing. Your draft is retained; cancel to review the saved rule."))
+	}
 	title := strings.TrimSpace(d.Title)
 	// Match the installed Client's JS string length for the 120-character limit.
 	if title == "" || len(utf16.Encode([]rune(title))) > 120 {

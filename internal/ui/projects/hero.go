@@ -14,18 +14,38 @@ import (
 
 // HeroOption is the installed New Session Project option: a small action in
 // the Hero options row, not another directory picker or replacement composer.
-func HeroOption(c *ui.Context, m Model, snap session.ViewState) {
-	if !m.Listing.Available || snap.SelectedCwd == "" || sameHeroDirectory(snap.SelectedCwd, snap.ScratchCwd) || !sameHeroDirectory(snap.SelectedCwd, m.HeroWorkspace) || m.OnCreateFromDraft == nil {
+func HeroOption(c *ui.Context, m Model, snap session.ViewState, chooseWorkspace func()) {
+	if !m.Listing.Available {
+		return
+	}
+	noFolder := snap.SelectedCwd == "" || sameHeroDirectory(snap.SelectedCwd, snap.ScratchCwd)
+	if !noFolder && (!sameHeroDirectory(snap.SelectedCwd, m.HeroWorkspace) || m.OnCreateFromDraft == nil) {
+		// A stale controller projection must never act on the previous folder.
 		return
 	}
 	colors := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	ink := chrome.Color(colors.Muted)
+	action := m.OnCreateFromDraft
+	label := tr("新建 Project", "Create Project")
 	hint := tr("以当前目录开启 Project，已输入的内容会一起带过去", "Start a Project in this directory; your draft comes along")
 	if m.HeroExisting {
+		label = tr("继续 Project", "Continue Project")
 		hint = tr("打开此目录的 Project，已输入的内容会一起带过去", "Open this directory’s Project; your draft comes along")
 	}
-	if m.HeroDirectoryReason != "" {
-		hint = directoryRefusalText(m.HeroDirectoryReason)
+	refusal := ""
+	switch {
+	case noFolder:
+		if chooseWorkspace == nil {
+			return
+		}
+		label = tr("为 Project 选择工作区…", "Choose a workspace for Project…")
+		hint = tr("选择存放项目文件的工作区。", "Choose the workspace that contains your project files.")
+		action = chooseWorkspace
+	case m.HeroDirectoryReason != "":
+		refusal = directoryRefusalText(m.HeroDirectoryReason)
+		hint = refusal
+		label = tr("选择其他工作区…", "Choose another workspace…")
+		action = chooseWorkspace
 	}
 	// The row shares the composer stack envelope (card + 16-DIP clearance per
 	// side); the card's content inset adds its own 16-DIP padding, so the label
@@ -35,19 +55,22 @@ func HeroOption(c *ui.Context, m Model, snap session.ViewState) {
 		button := coss.Button(c, "", coss.ButtonOptions{
 			Variant:  coss.ButtonGhost,
 			Size:     coss.ButtonSM,
-			Label:    "Project",
-			Disabled: m.Busy || m.HeroDirectoryReason != "",
+			Label:    label,
+			Disabled: m.Busy || action == nil,
 			Content: func() {
 				ui.Row(c).Gap(design.Sp(1.25)).AlignItems(ui.Center).Children(func() {
 					projectIcon(c, "checklist", 16, ink, false)
-					ui.Text(c, "Project").FontSize(theme.InterfaceSize(13)).TextColor(ink)
+					ui.Text(c, label).FontSize(theme.InterfaceSize(13)).TextColor(ink)
 				})
 			},
 		}).Tooltip(hint)
-		if button.Clicked() {
-			m.OnCreateFromDraft()
+		if button.Clicked() && action != nil {
+			action()
 		}
 	})
+	if refusal != "" {
+		ui.Text(c, refusal).FillWidth().MinWidth(0).Padding(0, design.Sp(8)).FontSize(theme.InterfaceSize(12)).TextColor(ink)
+	}
 	widgets.Alert(c, widgets.AlertOptions{ID: "project-hero-create", Message: m.HeroError})
 }
 
