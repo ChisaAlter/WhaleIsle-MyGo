@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -71,14 +72,16 @@ type jobObjectExtendedLimitInformationStruct struct {
 }
 
 type sys struct {
-	mu        sync.Mutex
-	console   uintptr // the HPCON, 0 once closed
-	in        *os.File
-	out       *os.File
-	process   syscall.Handle // guarded by mu for Kill vs wait handle closure
-	job       syscall.Handle // guarded by mu; closed after process exit
-	pid       int
-	closeDone chan struct{} // closed once ClosePseudoConsole and p.out.Close complete
+	mu          sync.Mutex
+	console     uintptr // the HPCON, 0 once closed
+	in          *os.File
+	out         *os.File
+	readStarted atomic.Bool
+	procMu      sync.Mutex
+	process     syscall.Handle // guarded by procMu for Kill vs wait handle closure
+	job         syscall.Handle // guarded by procMu; closed after process exit
+	pid         int
+	closeDone   chan struct{} // closed once ClosePseudoConsole and p.out.Close complete
 }
 
 func (p *PTY) start(o Options) error {
@@ -192,18 +195,19 @@ func (p *PTY) spawn(o Options) error {
 		return fmt.Errorf("pty: ResumeThread: %w", resumeErr)
 	}
 	syscall.CloseHandle(pi.Thread)
-	p.mu.Lock()
-	p.process, p.job, p.pid = pi.Process, job, int(pi.ProcessId)
-	p.mu.Unlock()
+	p.procMu.Lock()
+	p.process, p.job = pi.Process, job
+	p.procMu.Unlock()
+	p.pid = int(pi.ProcessId)
 	return nil
 }
 
 func (p *PTY) wait() (int, error) {
-	p.mu.Lock()
+	p.procMu.Lock()
 	proc := p.process
-	p.mu.Unlock()
+	p.procMu.Unlock()
 	defer func() {
-		p.mu.Lock()
+		p.procMu.Lock()
 		procHandle := p.process
 		jobHandle := p.job
 		p.process = 0
@@ -214,7 +218,7 @@ func (p *PTY) wait() (int, error) {
 		if jobHandle != 0 {
 			syscall.CloseHandle(jobHandle)
 		}
-		p.mu.Unlock()
+		p.procMu.Unlock()
 	}()
 	if proc == 0 {
 		return 0, nil
@@ -229,7 +233,10 @@ func (p *PTY) wait() (int, error) {
 
 // Read reads the output of the process; it returns io.EOF after Close, once
 // the console wrote what it had.
-func (p *PTY) Read(b []byte) (int, error) { return p.out.Read(b) }
+func (p *PTY) Read(b []byte) (int, error) {
+	p.readStarted.Store(true)
+	return p.out.Read(b)
+}
 
 // Write types b into the terminal.
 func (p *PTY) Write(b []byte) (int, error) {
@@ -271,14 +278,21 @@ func (p *PTY) Close() error {
 	if console == 0 {
 		return nil
 	}
-	p.in.Close()
+	if p.in != nil {
+		p.in.Close()
+	}
+	if !p.readStarted.Load() && p.out != nil {
+		p.out.Close()
+	}
 	// ClosePseudoConsole waits for the output to be read on Windows
 	// before 11 24H2: Read keeps reading meanwhile, until the end of the
 	// output, then the pipe goes.
 	go func() {
 		defer close(done)
 		procClosePseudoConsole.Call(console)
-		p.out.Close()
+		if p.out != nil {
+			p.out.Close()
+		}
 	}()
 	return nil
 }
@@ -294,8 +308,8 @@ func (p *PTY) closeDoneChan() <-chan struct{} {
 // Kill terminates the shell process tree via its Job Object, falling back to
 // TerminateProcess only if Job Object creation or termination failed.
 func (p *PTY) Kill() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.procMu.Lock()
+	defer p.procMu.Unlock()
 	if p.job != 0 {
 		if r, _, err := procTerminateJobObject.Call(uintptr(p.job), 1); r != 0 {
 			return nil
