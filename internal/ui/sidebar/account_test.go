@@ -596,7 +596,7 @@ func TestSidebarFooterAccountAndUpdateSeatAlignment(t *testing.T) {
 
 func TestSidebarFooterAlignedPixelsAt150DPI(t *testing.T) {
 	previous := i18n.Locale()
-	i18n.SetLocale(i18n.LocaleZH)
+	i18n.SetLocale(i18n.LocaleEN)
 	t.Cleanup(func() { i18n.SetLocale(previous) })
 
 	prevPrefs := theme.CurrentPreferences()
@@ -624,7 +624,7 @@ func TestSidebarFooterAlignedPixelsAt150DPI(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing account label")
 	}
-	updateRect, ok := tt.Find("有可用更新")
+	updateRect, ok := tt.Find(workspaceText("有可用更新", "Update available"))
 	if !ok {
 		t.Fatalf("missing update seat")
 	}
