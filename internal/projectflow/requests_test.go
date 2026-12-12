@@ -3,6 +3,7 @@ package projectflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,7 @@ func TestRequestCardsAndArchiveAuthority(t *testing.T) {
 	status := "completed"
 	archived := false
 	mutations := 0
+	var receiptOverride map[string]any
 	kinds := map[string]bool{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
@@ -58,6 +60,9 @@ func TestRequestCardsAndArchiveAuthority(t *testing.T) {
 		default:
 			t.Fatal("invented request route", q.Method)
 		}
+		if receiptOverride != nil && (q.Method == "requests/archive" || q.Method == "requests/restore") {
+			value = receiptOverride
+		}
 		json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": q.RPCID, "result": map[string]any{"ok": true, "value": value}})
 	}))
 	defer srv.Close()
@@ -90,5 +95,23 @@ func TestRequestCardsAndArchiveAuthority(t *testing.T) {
 	}
 	if err = c.SetRequestArchived(ctx, "p", "r", false); err != nil || archived || mutations != 2 {
 		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name    string
+		archive bool
+		receipt map[string]any
+	}{
+		{"other requirement", true, map[string]any{"requestId": "another", "archivedAt": 12}},
+		{"wrong direction", true, map[string]any{"requestId": "r", "archivedAt": nil}},
+		{"missing is not null", false, map[string]any{"requestId": "r"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			receiptOverride = test.receipt
+			before := mutations
+			err := c.SetRequestArchived(ctx, "p", "r", test.archive)
+			if !errors.Is(err, ErrRequestArchiveUnconfirmed) || mutations != before+1 {
+				t.Fatalf("unconfirmed result must not replay the request: %v (writes: %d)", err, mutations-before)
+			}
+		})
 	}
 }

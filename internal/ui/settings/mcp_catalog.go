@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"strings"
 	fonttheme "whaleisle/internal/ui/theme"
 
 	"github.com/egoist/mygo/ui"
@@ -48,7 +49,8 @@ func mcpCatalogControls(c *ui.Context, a *MCPCatalogAccess, fg, muted ui.Color) 
 				}
 			}
 			filtered := false
-			ui.Box(c).Width(88).Shrink(0).Clip().Children(func() {
+			// Keep the current localized status legible beside the chevrons.
+			ui.Box(c).Width(104).Shrink(0).Clip().Children(func() {
 				filtered = coss.Select(c, &current, kOptions(labels), coss.SelectOptions{
 					Size:  coss.InputLG,
 					Label: mcpCatalogText("筛选 MCP 服务器", "MCP filter"),
@@ -70,6 +72,24 @@ func mcpCatalogControls(c *ui.Context, a *MCPCatalogAccess, fg, muted ui.Color) 
 	if a.Snapshot.Err != "" && a.Snapshot.Ready {
 		ui.Text(c, mcpCatalogText("操作失败时保留上次成功读取的列表，请查看错误后刷新。", "On failure, the last successful list is retained. Check the error before refreshing.")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 	}
+}
+
+// mcpCatalogResetAction only offers operations this mounted catalog owns.
+func mcpCatalogResetAction(a *MCPCatalogAccess) (string, func()) {
+	clearSearch := strings.TrimSpace(a.Snapshot.Query) != "" && a.OnQuery != nil
+	clearStatus := (a.Snapshot.EnabledFilter == "enabled" || a.Snapshot.EnabledFilter == "disabled") && a.OnFilter != nil
+	switch {
+	case clearSearch && clearStatus:
+		return mcpCatalogText("清除筛选", "Clear filters"), func() {
+			a.OnQuery("")
+			a.OnFilter("all")
+		}
+	case clearSearch:
+		return mcpCatalogText("清除搜索", "Clear search"), func() { a.OnQuery("") }
+	case clearStatus:
+		return mcpCatalogText("重置状态筛选", "Reset status filter"), func() { a.OnFilter("all") }
+	}
+	return "", nil
 }
 
 func mcpCatalogDetails(c *ui.Context, a *MCPCatalogAccess, id string, fg, muted ui.Color) {

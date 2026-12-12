@@ -93,11 +93,17 @@ func sessionRowMenuPtr(m *Model, it session.Item) func(*ui.Menu) {
 	onFork := m.OnFork
 	onArchive := m.OnArchive
 	onCopySessionID := m.OnCopySessionID
+	openInTab := m.OpenInSessionTab
 	shortcutLabels := m.MenuShortcutLabels
 	return func(menu *ui.Menu) {
 		menu.CloseOnPointerLeave(true)
 		if it.Blank {
 			return
+		}
+		if openInTab != nil {
+			if open := openInTab(it.SessionID); open != nil && menu.Item(workspaceText("在新标签中打开", "Open in new tab")).Key("native:open-in-tab").Chosen() {
+				open()
+			}
 		}
 		if it.Pinned {
 			if onUnpin != nil && menu.Item(i18n.T(i18n.KeySidebarUnpin)).Key("native:pin").Icon(sessionPinArtwork).Chosen() {
