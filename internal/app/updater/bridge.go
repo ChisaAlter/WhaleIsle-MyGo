@@ -37,6 +37,7 @@ type ConfirmRequest struct {
 type ShellEnvironment struct {
 	BuildVersion       string
 	DownloadRoute      string
+	UpdateProxy        string
 	Quitting           bool
 	WorkbenchCanPrompt bool
 	LauncherStartBusy  bool

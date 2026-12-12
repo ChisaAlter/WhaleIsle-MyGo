@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -133,14 +134,14 @@ func Check(ctx context.Context, opt Options) (Result, error) {
 	}
 	client := opt.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 12 * time.Second, Transport: updateTransport()}
+		client = &http.Client{Timeout: 12 * time.Second, Transport: updateTransport(defaultUpdateProxy(ctx))}
 	} else {
 		clone := *client
 		if clone.Timeout <= 0 {
 			clone.Timeout = 12 * time.Second
 		}
 		if clone.Transport == nil {
-			clone.Transport = updateTransport()
+			clone.Transport = updateTransport(defaultUpdateProxy(ctx))
 		}
 		client = &clone
 	}
@@ -165,6 +166,21 @@ func Check(ctx context.Context, opt Options) (Result, error) {
 		err := fmt.Errorf("update feed HTTP %d", resp.StatusCode)
 		return Result{Status: StatusError, Message: err.Error()}, err
 	}
+	return parseLegacyFeed(body, opt.CurrentVersion, false)
+}
+
+// CheckLegacyInstallableFeed requires a signed, content-pinned artifact even on
+// the explicit compatibility route. The lightweight launcher version probe
+// never authorizes installation and its Result is not reused here.
+func CheckLegacyInstallableFeed(ctx context.Context, currentVersion, route string) (Result, error) {
+	body, err := fetchSignedNativeCatalog(ctx, nativeHTTPClient(ctx, 12*time.Second), FeedURLForRoute(route), nativeCatalogPublicKeys)
+	if err != nil {
+		return Result{Status: StatusError, Message: err.Error()}, err
+	}
+	return parseLegacyFeed(body, currentVersion, true)
+}
+
+func parseLegacyFeed(body []byte, currentVersion string, installable bool) (Result, error) {
 	var payload Feed
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return Result{Status: StatusError, Message: "invalid update feed JSON"}, err
@@ -174,12 +190,22 @@ func Check(ctx context.Context, opt Options) (Result, error) {
 		err := fmt.Errorf("update feed missing version")
 		return Result{Status: StatusError, Message: err.Error()}, err
 	}
-	current := strings.TrimSpace(opt.CurrentVersion)
+	current := strings.TrimSpace(currentVersion)
 	if current == "" {
 		current = "dev"
 	}
 	rel := strings.TrimSpace(payload.URL)
 	sha := strings.TrimSpace(payload.SHA256)
+	if installable && rel != "" {
+		sum, err := hex.DecodeString(sha)
+		if err != nil || len(sum) != 32 || payload.Size <= 0 || payload.Size > NativeMaxInstallerBytes {
+			err := fmt.Errorf("signed update feed must pin the installer by SHA-256 and exact size")
+			return Result{Status: StatusError, Message: err.Error()}, err
+		}
+		if _, err := nativeHTTPS(rel); err != nil {
+			return Result{Status: StatusError, Message: err.Error()}, err
+		}
+	}
 	inc := CanIncremental(current, payload)
 	if CompareVersions(latest, current) > 0 {
 		msg := "Update available: " + latest
