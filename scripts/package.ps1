@@ -164,7 +164,7 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
         & node (Join-Path $PSScriptRoot 'session-runtime.mjs') release @releaseArgs
         if ($LASTEXITCODE -ne 0) { throw 'Complete runtime staging failed.' }
         $LinksHelper = Join-Path $Stage 'runtime\runtime-links.exe'
-        & $GoExecutable build -ldflags '-s -w -H windowsgui' -o $LinksHelper ./scripts/session-runtime-links
+        & $GoExecutable build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w -H windowsgui' -o $LinksHelper ./scripts/session-runtime-links
         if ($LASTEXITCODE -ne 0) { throw 'Runtime dependency transaction helper build failed.' }
     } elseif (Test-Path $VendorSrc) {
         $VendorDst = Join-Path $Stage 'runtime\vendor'
