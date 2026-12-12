@@ -20,7 +20,7 @@ func legacyReadRepositoryStatus(ctx context.Context, root string) (RepositorySta
 	if cleanWorkspaceRoot(root) == "" {
 		return status, ErrNotRepo
 	}
-	run := func(args ...string) (string, error) { return selectedText(ctx, root, "", args...) }
+	run := func(args ...string) (string, error) { return statusStdoutText(ctx, root, args...) }
 	inside, err := run("rev-parse", "--is-inside-work-tree")
 	if err != nil || inside != "true" {
 		return status, ErrNotRepo
@@ -437,7 +437,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 					cmds = append(cmds, args[0])
 					mu.Unlock()
 				}
-				return selectedText(ctx, root, "", args...)
+				return statusStdoutText(ctx, root, args...)
 			})
 
 			if !errors.Is(err, tc.wantErr) {
@@ -486,7 +486,7 @@ func TestReadRepositoryStatusCancelledContext(t *testing.T) {
 		var calls atomic.Int32
 		_, err := readRepositoryStatus(ctx, work, func(ctx context.Context, args ...string) (string, error) {
 			calls.Add(1)
-			return selectedText(ctx, work, "", args...)
+			return statusStdoutText(ctx, work, args...)
 		})
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
@@ -504,7 +504,7 @@ func TestReadRepositoryStatusCancelledContext(t *testing.T) {
 			if len(args) > 0 && args[0] == "remote" {
 				cancel()
 			}
-			return selectedText(ctx, work, "", args...)
+			return statusStdoutText(ctx, work, args...)
 		})
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)

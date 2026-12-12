@@ -49,5 +49,6 @@ func (s *Store) trajectoryRequestHeadersLocked() []TrajectoryRequestHeader {
 		result = append(result, cloneTrajectoryRequestHeader(TrajectoryRequestHeader{Seq: ev.Seq, Reason: ev.Data.Reason, Header: *ev.Data.Header}, true))
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Seq < result[j].Seq })
+	s.hasRequestHeaderBoundary = len(result) > 0
 	return result
 }

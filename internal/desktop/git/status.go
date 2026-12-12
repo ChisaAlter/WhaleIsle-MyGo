@@ -47,9 +47,14 @@ func parseRefInventory(out string) (exists map[string]bool, symrefs map[string]s
 	return exists, symrefs
 }
 
+func statusStdoutText(ctx context.Context, root string, args ...string) (string, error) {
+	out, err := stdoutReadExecRunner(ctx, root, "git", args...)
+	return strings.TrimSpace(string(out)), err
+}
+
 func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, error) {
 	return readRepositoryStatus(ctx, root, func(ctx context.Context, args ...string) (string, error) {
-		return selectedText(ctx, root, "", args...)
+		return statusStdoutText(ctx, root, args...)
 	})
 }
 

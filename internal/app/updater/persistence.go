@@ -13,6 +13,10 @@ import (
 	"whaleisle/internal/desktop/update"
 )
 
+// Version 1 predates authenticated catalogs. Restore its preferences only;
+// its installer and download pin must be selected anew from a signed catalog.
+const nativeUpdateRecordVersion = 2
+
 // NativeUpdateRecord is the persistent JSON journal for paused/staged native updates.
 type NativeUpdateRecord struct {
 	Version                              int
@@ -101,7 +105,7 @@ func (c *Center) EnsureLoaded() {
 	var record NativeUpdateRecord
 	if err == nil {
 		err = json.Unmarshal(raw, &record)
-		if err == nil && record.Version != 1 {
+		if err == nil && record.Version != 1 && record.Version != nativeUpdateRecordVersion {
 			err = fmt.Errorf("unsupported update-center version")
 		}
 	}
@@ -137,10 +141,15 @@ func (c *Center) EnsureLoaded() {
 	} else {
 		r.AutoDownload = record.AutoDownload
 	}
+	if record.Version == 1 && record.Active.Tag != "" {
+		r.Status = lifecycleText("请重新检查更新以验证发布者签名。", "Check for updates again to verify the publisher signature.")
+		c.mu.Unlock()
+		return
+	}
 	retireCompleted := record.Active.Tag != "" && update.CompareVersions(record.Active.Version, buildVer) <= 0 && (!record.ExplicitVersion || record.InstallRequested)
 	if retireCompleted {
 		r.Status = lifecycleText("已完成的更新记录已退役。", "The completed update record was retired.")
-		nextRecord := NativeUpdateRecord{Version: 1, AutoDownload: r.AutoDownload}
+		nextRecord := NativeUpdateRecord{Version: nativeUpdateRecordVersion, AutoDownload: r.AutoDownload}
 		c.mu.Unlock()
 		if err := writeNativeUpdateRecord(userDataDir, nextRecord); err != nil {
 			c.mu.Lock()
@@ -204,7 +213,7 @@ func nativeUpdateRecord(r ReleaseState) NativeUpdateRecord {
 		route = r.Active.DownloadRoute
 	}
 	return NativeUpdateRecord{
-		Version:          1,
+		Version:          nativeUpdateRecordVersion,
 		Route:            route,
 		Phase:            r.Phase,
 		AutoDownload:     r.AutoDownload,

@@ -38,6 +38,10 @@ func (t SkillEditTarget) Fields() SkillEditorFields {
 
 func (t SkillEditTarget) Writable() bool { return t.loaded && t.writable }
 
+func (t SkillEditTarget) Source() string { return t.source }
+
+func (t SkillEditTarget) Path() string { return t.path }
+
 func (t SkillEditTarget) Label() string { return t.name + " · " + t.source + "\n" + t.path }
 
 func (s *Store) CaptureCatalogSkillEdit(name string) (SkillEditTarget, error) {
