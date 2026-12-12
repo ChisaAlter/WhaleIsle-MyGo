@@ -217,6 +217,7 @@ func (s *workspaceViewPreferences) Flush() error {
 
 func cloneWorkspaceViewPreferences(value config.WorkspaceNavigationPreferences) config.WorkspaceNavigationPreferences {
 	copy := value
+	copy.FileSearch = config.CloneWorkspaceFileSearchPreferences(value.FileSearch)
 	copy.Collapsed = map[string]bool{}
 	for key, collapsed := range value.Collapsed {
 		copy.Collapsed[key] = collapsed
