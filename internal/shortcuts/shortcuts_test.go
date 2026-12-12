@@ -2,6 +2,7 @@ package shortcuts
 
 import (
 	"errors"
+	"reflect"
 	"runtime"
 	"testing"
 )
@@ -122,5 +123,149 @@ func TestDSK10DesktopCustomizationAndSystemSafeDefaults(t *testing.T) {
 		if command.ID == "terminal.toggle" && command.Default != "" {
 			t.Fatal("macOS default captures window switching")
 		}
+	}
+}
+
+func TestTerminalNewDefaultBindingsAcrossPlatforms(t *testing.T) {
+	cases := []struct {
+		platform string
+		wantRaw  string
+		wantMods []string
+	}{
+		{platform: "windows", wantRaw: "Mod+Shift+`", wantMods: []string{"primary", "shift"}},
+		{platform: "linux", wantRaw: "Mod+Shift+`", wantMods: []string{"primary", "shift"}},
+		{platform: "darwin", wantRaw: "Control+Shift+`", wantMods: []string{"control", "shift"}},
+	}
+
+	platformOverlapKey := func(c Chord, platform string) (uint8, string, string) {
+		if c.Key == "" {
+			return 0, "", ""
+		}
+		primaryBit := modBitControl
+		if platform == "darwin" {
+			primaryBit = modBitMeta
+		}
+		var mask uint8
+		if c.Modifiers == nil {
+			mask = primaryBit
+			if c.Shift {
+				mask |= modBitShift
+			}
+			if c.Alt {
+				mask |= modBitAlt
+			}
+		} else {
+			for _, m := range c.Modifiers {
+				switch m {
+				case "Mod":
+					mask |= primaryBit
+				case "Control":
+					mask |= modBitControl
+				case "Alt":
+					mask |= modBitAlt
+				case "Shift":
+					mask |= modBitShift
+				case "Meta":
+					mask |= modBitMeta
+				}
+			}
+		}
+		return mask, PhysicalCode(c.Key), PhysicalCode(c.SecondKey)
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.platform, func(t *testing.T) {
+			cmds := commandsForPlatform(tc.platform)
+			var gotRaw string
+			found := false
+			for _, cmd := range cmds {
+				if cmd.ID == "terminal.new" {
+					gotRaw = cmd.Default
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatal("terminal.new missing from commandsForPlatform")
+			}
+			if gotRaw != tc.wantRaw {
+				t.Fatalf("commandsForPlatform(%q)[terminal.new] = %q, want %q", tc.platform, gotRaw, tc.wantRaw)
+			}
+
+			chord, err := parseForPlatform(gotRaw, tc.platform)
+			if err != nil {
+				t.Fatalf("parseForPlatform(%q, %q) failed: %v", gotRaw, tc.platform, err)
+			}
+			binding := chord.PhysicalBinding()
+			if binding == nil || binding.Code != "Backquote" || !reflect.DeepEqual(binding.Modifiers, tc.wantMods) {
+				t.Fatalf("PhysicalBinding(%q, %q) = %+v, want Backquote with %v", gotRaw, tc.platform, binding, tc.wantMods)
+			}
+
+			newMask, newCode, newSecond := platformOverlapKey(chord, tc.platform)
+			for _, other := range append(cmds, FixedCommands()...) {
+				if other.ID == "terminal.new" || other.Default == "" {
+					continue
+				}
+				otherChord, err := parseDesktopChord(other.Default)
+				if err != nil {
+					t.Fatalf("parseDesktopChord(%q) for %s failed: %v", other.Default, other.ID, err)
+				}
+				otherMask, otherCode, otherSecond := platformOverlapKey(otherChord, tc.platform)
+				if overlapKeysCollide(newMask, newCode, newSecond, otherMask, otherCode, otherSecond) {
+					t.Fatalf("terminal.new (%q) collides with %s (%q) on %s", gotRaw, other.ID, other.Default, tc.platform)
+				}
+			}
+		})
+	}
+}
+
+func TestTerminalNewDefaultOverridesUnbindAndConflicts(t *testing.T) {
+	wantDefault := "Mod+Shift+`"
+	if runtime.GOOS == "darwin" {
+		wantDefault = "Control+Shift+`"
+	}
+	if got := DefaultFor("terminal.new"); got != wantDefault {
+		t.Fatalf("DefaultFor(terminal.new) = %q, want %q", got, wantDefault)
+	}
+	if got := Defaults()["terminal.new"]; got != wantDefault {
+		t.Fatalf("Defaults()[terminal.new] = %q, want %q", got, wantDefault)
+	}
+
+	resolved := Resolve(nil)
+	if _, ok := resolved["terminal.new"]; !ok {
+		t.Fatal("Resolve(nil) omitted terminal.new default")
+	}
+
+	// User override must be preserved.
+	customValues := map[string]string{"terminal.new": "Mod+Alt+U"}
+	if got := effective(customValues)["terminal.new"]; got != "Mod+Alt+U" {
+		t.Fatalf("effective override = %q, want %q", got, "Mod+Alt+U")
+	}
+	customResolved := Resolve(customValues)
+	if got := customResolved["terminal.new"].String(); got != "Mod+Alt+U" {
+		t.Fatalf("Resolve override = %q, want %q", got, "Mod+Alt+U")
+	}
+
+	// Explicit unbind ("") must be preserved.
+	unbindValues := map[string]string{"terminal.new": ""}
+	if got := effective(unbindValues)["terminal.new"]; got != "" {
+		t.Fatalf("effective unbind = %q, want empty", got)
+	}
+	if _, ok := Resolve(unbindValues)["terminal.new"]; ok {
+		t.Fatal("Resolve must omit explicitly unbound terminal.new")
+	}
+
+	// Another command bound to terminal.new's default must report conflict and fail closed.
+	conflictValues := map[string]string{"settings.open": wantDefault}
+	issues := Validate(conflictValues)
+	if issues["terminal.new"] == "" || issues["settings.open"] == "" {
+		t.Fatalf("expected conflict issues for terminal.new and settings.open, got %+v", issues)
+	}
+	conflictResolved := Resolve(conflictValues)
+	if _, ok := conflictResolved["terminal.new"]; ok {
+		t.Fatal("conflicting terminal.new remained active in Resolve")
+	}
+	if _, ok := conflictResolved["settings.open"]; ok {
+		t.Fatal("conflicting settings.open remained active in Resolve")
 	}
 }
