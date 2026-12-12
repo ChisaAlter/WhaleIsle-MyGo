@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +40,8 @@ type workspacePreferenceEdits struct {
 	groupBy, orderBy, archivedFilter *string
 	collapsed                        map[string]bool
 	sessionOrders                    map[string][]string
+	sessionTabs                      map[string]config.WorkspaceSessionTabPreferences
+	fileSearch                       map[string]config.WorkspaceFileSearchPreferences
 	replaceSessionOrders             bool
 	unresolvedCollapsed              map[string]bool
 }
@@ -61,6 +64,7 @@ type workspacePreferenceBinding struct {
 	latestJob     *workspacePrefSaveJob
 	lastSaveErr   error
 	hasPending    atomic.Bool
+	tabsRevision  atomic.Uint64
 }
 
 func preferenceHash(parts ...string) string {
@@ -73,11 +77,22 @@ func workspacePreferenceKey(row WorkspaceRow) string {
 func cloneWorkspacePreferences(in config.WorkspaceNavigationPreferences) config.WorkspaceNavigationPreferences {
 	out := in
 	out.SessionOrders = cloneSessionOrders(in.SessionOrders)
+	out.FileSearch = config.CloneWorkspaceFileSearchPreferences(in.FileSearch)
+	if in.SessionTabs != nil {
+		out.SessionTabs = make(map[string]config.WorkspaceSessionTabPreferences, len(in.SessionTabs))
+		for key, tabs := range in.SessionTabs {
+			out.SessionTabs[key] = copyWorkspaceTabPreferences(tabs)
+		}
+	}
 	out.Collapsed = map[string]bool{}
 	for k, v := range in.Collapsed {
 		out.Collapsed[k] = v
 	}
 	return out
+}
+
+func copyWorkspaceTabPreferences(tabs config.WorkspaceSessionTabPreferences) config.WorkspaceSessionTabPreferences {
+	return config.WorkspaceSessionTabPreferences{Open: slices.Clone(tabs.Open), Closed: slices.Clone(tabs.Closed)}
 }
 
 // BindWorkspacePreferences binds the actual connected client, never credentials.
@@ -150,6 +165,22 @@ func (e *workspacePreferenceEdits) overlay(prefs config.WorkspaceNavigationPrefe
 	for key, value := range e.sessionOrders {
 		prefs.SessionOrders[key] = append([]string(nil), value...)
 	}
+	if len(e.fileSearch) > 0 {
+		if prefs.FileSearch == nil {
+			prefs.FileSearch = map[string]config.WorkspaceFileSearchPreferences{}
+		}
+		for key, item := range e.fileSearch {
+			prefs.FileSearch[key] = item.Canonical()
+		}
+	}
+	if len(e.sessionTabs) > 0 {
+		if prefs.SessionTabs == nil {
+			prefs.SessionTabs = make(map[string]config.WorkspaceSessionTabPreferences)
+		}
+		for key, tabs := range e.sessionTabs {
+			prefs.SessionTabs[key] = copyWorkspaceTabPreferences(tabs)
+		}
+	}
 	return prefs
 }
 
@@ -182,6 +213,22 @@ func (e *workspacePreferenceEdits) merge(other *workspacePreferenceEdits) {
 	for key, value := range other.sessionOrders {
 		e.sessionOrders[key] = append([]string(nil), value...)
 	}
+	if len(other.fileSearch) > 0 {
+		if e.fileSearch == nil {
+			e.fileSearch = map[string]config.WorkspaceFileSearchPreferences{}
+		}
+		for key, item := range other.fileSearch {
+			e.fileSearch[key] = item.Canonical()
+		}
+	}
+	if len(other.sessionTabs) > 0 {
+		if e.sessionTabs == nil {
+			e.sessionTabs = make(map[string]config.WorkspaceSessionTabPreferences)
+		}
+		for key, tabs := range other.sessionTabs {
+			e.sessionTabs[key] = copyWorkspaceTabPreferences(tabs)
+		}
+	}
 	if e.unresolvedCollapsed == nil {
 		e.unresolvedCollapsed = map[string]bool{}
 	}
@@ -191,7 +238,7 @@ func (e *workspacePreferenceEdits) merge(other *workspacePreferenceEdits) {
 }
 
 func (e *workspacePreferenceEdits) hasResolved() bool {
-	return e != nil && (e.groupBy != nil || e.orderBy != nil || e.archivedFilter != nil || len(e.collapsed) > 0 || len(e.sessionOrders) > 0 || e.replaceSessionOrders)
+	return e != nil && (e.groupBy != nil || e.orderBy != nil || e.archivedFilter != nil || len(e.collapsed) > 0 || len(e.sessionOrders) > 0 || len(e.sessionTabs) > 0 || len(e.fileSearch) > 0 || e.replaceSessionOrders)
 }
 
 // A workspace's durable key includes its path. Before the Host baseline arrives,
@@ -257,6 +304,7 @@ func (s *Store) readWorkspacePreferenceBaselineLocked(scope string) bool {
 	b.readFailed[scope] = false
 	b.errors[scope] = ""
 	b.cache[scope] = b.edits[scope].overlay(prefs)
+	b.tabsRevision.Add(1)
 	return true
 }
 
@@ -510,7 +558,7 @@ func (s *Store) flushWorkspacePreferencesLoop(useAsyncMethod bool, notifyAfter b
 					b.dirty[job.scope] = false
 					if e := b.edits[job.scope]; e != nil {
 						e.groupBy, e.orderBy, e.archivedFilter = nil, nil, nil
-						e.collapsed, e.sessionOrders = nil, nil
+						e.collapsed, e.sessionOrders, e.fileSearch = nil, nil, nil
 						e.replaceSessionOrders = false
 					}
 				}

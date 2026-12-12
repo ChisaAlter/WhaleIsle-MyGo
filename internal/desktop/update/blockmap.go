@@ -55,7 +55,7 @@ func DownloadBlockMap(ctx context.Context, url string, client *http.Client) (Blo
 	if _, err := validateDownloadURL(url); err != nil {
 		return BlockMapInfo{}, err
 	}
-	client = hardenDownloadClient(client, 30*time.Second)
+	client = hardenDownloadClient(ctx, client, 30*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return BlockMapInfo{}, err

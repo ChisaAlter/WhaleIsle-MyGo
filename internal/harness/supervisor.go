@@ -3,7 +3,6 @@
 package harness
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -286,9 +285,15 @@ func (s *Supervisor) Logs() []string {
 
 // CurrentStartLogs returns only evidence from the current process attempt.
 func (s *Supervisor) CurrentStartLogs() []string {
+	_, logs := s.CurrentStartLogSnapshot()
+	return logs
+}
+
+// CurrentStartLogSnapshot reads the attempt status and its retained output together.
+func (s *Supervisor) CurrentStartLogSnapshot() (Status, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string(nil), s.startLogs...)
+	return s.status, append([]string(nil), s.startLogs...)
 }
 
 // SetSkipUserPlugins changes the recovery flag used by the next start.
@@ -923,11 +928,8 @@ func (s *Supervisor) scan(r io.Reader, ready chan<- string, taskToken string, ge
 }
 
 func (s *Supervisor) scanWithTokens(r io.Reader, ready chan<- string, tokens []string, generation ...int) {
-	sc := bufio.NewScanner(crToLF{r})
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	sent := false
-	for sc.Scan() {
-		line := sc.Text()
+	err := readHostOutputLines(crToLF{r}, func(line string) {
 		if url, ok := ParseReady(line); ok && !sent {
 			sent = true
 			ready <- url
@@ -936,6 +938,9 @@ func (s *Supervisor) scanWithTokens(r io.Reader, ready chan<- string, tokens []s
 		s.notePluginLog(line, generation...)
 		startuptrace.Log(line)
 		s.log(line, generation...)
+	})
+	if err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+		s.log(redactScanLine("host output read: "+err.Error(), tokens), generation...)
 	}
 }
 

@@ -1,0 +1,120 @@
+name: Native release materials
+# Prepares revision-bound materials archives for native-release-candidates.yml.
+# Manual only. Never signs, installs, or publishes releases.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target platform for release materials
+        type: choice
+        options: [windows-amd64, darwin-arm64, darwin-amd64]
+        required: true
+      previous_release_tag:
+        description: Strictly older published Windows release tag for upgrade matrix (windows-amd64 only, e.g. v0.3.1)
+        type: string
+        required: false
+        default: v0.3.1
+permissions:
+  contents: read
+  actions: read
+jobs:
+  materials:
+    runs-on: ${{ inputs.target == 'windows-amd64' && 'windows-latest' || (inputs.target == 'darwin-amd64' && 'macos-15-intel' || 'macos-latest') }}
+    timeout-minutes: 45
+    environment: native-release-candidates
+    steps:
+      - name: Require the protected default branch
+        shell: bash
+        env:
+          DEFAULT_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: test "$GITHUB_REF" = "$DEFAULT_REF"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare and seal revision-bound materials archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
+          PREVIOUS_VERSION: ${{ vars.WHALEISLE_PREVIOUS_WINDOWS_VERSION }}
+          PREVIOUS_SHA256: ${{ vars.WHALEISLE_PREVIOUS_WINDOWS_SHA256 }}
+          MATERIALS_RUNTIME_URL: ${{ vars.WHALEISLE_MATERIALS_RUNTIME_URL }}
+          MATERIALS_RUNTIME_SHA256: ${{ vars.WHALEISLE_MATERIALS_RUNTIME_SHA256 }}
+          MATERIALS_PREVIEW_URL: ${{ vars.WHALEISLE_MATERIALS_MACOS_PREVIEW_URL }}
+          MATERIALS_PREVIEW_SHA256: ${{ vars.WHALEISLE_MATERIALS_MACOS_PREVIEW_SHA256 }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "${RUNNER_TEMP}/mygo-materials-work-XXXXXX")"
+          out="${RUNNER_TEMP}/mygo-materials-out"
+          mkdir -p "$work/stage" "$out"
+          trap 'rm -rf "$work"' EXIT
+
+          # 1. Stage pinned native terminal library verified against native-manifest.json.
+          go run ./tools/stage-terminal -target "$TARGET" -out "$work/terminal"
+          if [[ "$TARGET" == "windows-amd64" ]]; then
+            cp "$work/terminal/ghostty-vt.dll" "$work/stage/ghostty-vt.dll"
+          else
+            cp "$work/terminal/libghostty-vt.dylib" "$work/stage/libghostty-vt.dylib"
+          fi
+
+          # 2. Fetch and verify the pinned Host/Node runtime archive supplied via protected repo variables.
+          if [[ -z "${MATERIALS_RUNTIME_URL:-}" || -z "${MATERIALS_RUNTIME_SHA256:-}" ]]; then
+            echo "Configure protected environment variables WHALEISLE_MATERIALS_RUNTIME_URL and WHALEISLE_MATERIALS_RUNTIME_SHA256 before running." >&2
+            exit 1
+          fi
+          curl -fsSL "$MATERIALS_RUNTIME_URL" -o "$work/runtime.tar.gz"
+          node -e '
+            const fs = require("node:fs"), crypto = require("node:crypto");
+            const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
+            if (got !== process.argv[2].toLowerCase()) throw Error(`Runtime archive SHA-256 mismatch: got ${got}`);
+          ' "$work/runtime.tar.gz" "$MATERIALS_RUNTIME_SHA256"
+          tar -xzf "$work/runtime.tar.gz" -C "$work/stage"
+
+          # 3. Platform-specific pinned inputs.
+          if [[ "$TARGET" == "windows-amd64" ]]; then
+            if [[ -z "${PREVIOUS_VERSION:-}" || -z "${PREVIOUS_SHA256:-}" ]]; then
+              echo "Configure WHALEISLE_PREVIOUS_WINDOWS_VERSION and WHALEISLE_PREVIOUS_WINDOWS_SHA256." >&2
+              exit 1
+            fi
+            asset="WhaleIsle-MyGo-Setup-${PREVIOUS_VERSION}.exe"
+            gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$work/stage/previous.exe"
+            node -e '
+              const fs = require("node:fs"), crypto = require("node:crypto");
+              const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
+              if (got !== process.argv[2].toLowerCase()) throw Error(`Previous Windows installer SHA-256 mismatch: got ${got}`);
+            ' "$work/stage/previous.exe" "$PREVIOUS_SHA256"
+          else
+            if [[ -z "${MATERIALS_PREVIEW_URL:-}" || -z "${MATERIALS_PREVIEW_SHA256:-}" ]]; then
+              echo "Configure WHALEISLE_MATERIALS_MACOS_PREVIEW_URL and WHALEISLE_MATERIALS_MACOS_PREVIEW_SHA256 for signed preview-helper.app." >&2
+              exit 1
+            fi
+            curl -fsSL "$MATERIALS_PREVIEW_URL" -o "$work/preview.tar.gz"
+            node -e '
+              const fs = require("node:fs"), crypto = require("node:crypto");
+              const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
+              if (got !== process.argv[2].toLowerCase()) throw Error(`macOS preview helper SHA-256 mismatch: got ${got}`);
+            ' "$work/preview.tar.gz" "$MATERIALS_PREVIEW_SHA256"
+            tar -xzf "$work/preview.tar.gz" -C "$work/stage"
+          fi
+
+          # 4. Pack preserving symlinks/junction layout and emit materials.json bound to GITHUB_SHA.
+          tar -cf "$out/materials.tar" -C "$work/stage" .
+          node -e '
+            const fs = require("node:fs"), crypto = require("node:crypto");
+            const sha256 = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
+            const manifest = {schemaVersion: 1, sourceCommit: process.env.GITHUB_SHA, target: process.env.TARGET, sha256};
+            fs.writeFileSync(process.argv[2], JSON.stringify(manifest, null, 2) + "\n", {flag: "wx"});
+          ' "$out/materials.tar" "$out/materials.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mygo-materials-${{ inputs.target }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mygo-materials-out/materials.tar
+            ${{ runner.temp }}/mygo-materials-out/materials.json
+          if-no-files-found: error
+          compression-level: 0

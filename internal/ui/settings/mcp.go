@@ -87,13 +87,15 @@ func mcpPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	}
 	mcpCatalogControls(c, a.Catalog, fg, muted)
 	if len(a.Servers) == 0 && a.Busy {
-		ui.Text(c, i18n.T(i18n.KeySettingsLoading)).TextColor(muted)
+		kHint(c, i18n.T(i18n.KeySettingsLoading)).Role(ui.RoleStatus)
 	} else if len(a.Servers) == 0 && a.Err == "" && a.HasListRPC {
-		message := i18n.T(KeyPass4AMCPEmptyPrimary) + i18n.T(KeyPass4AMCPEmptySecondary)
 		if a.Catalog != nil && len(a.Catalog.Snapshot.Rows) > 0 {
-			message = mcpCatalogText("没有匹配的服务器", "No matching servers")
+			action, reset := mcpCatalogResetAction(a.Catalog)
+			mcpEmptyCard(c, mcpCatalogText("没有匹配的服务器", "No matching servers"),
+				mcpCatalogText("试试其他关键词，或调整启用状态筛选。", "Try a different search or change the status filter."), action, reset, muted)
+		} else {
+			mcpEmptyCard(c, i18n.T(KeyPass4AMCPEmptyPrimary), i18n.T(KeyPass4AMCPEmptySecondary), "", nil, muted)
 		}
-		mcpEmptyCard(c, message, muted)
 	} else {
 		for _, managed := range []bool{true, false} {
 			var rows []MCPServerRow
@@ -109,7 +111,7 @@ func mcpPane(c *ui.Context, m Model, fg, muted ui.Color) {
 			if managed {
 				title = mcpCatalogText("已配置", "Configured")
 			}
-			ui.Text(c, fmt.Sprintf("%s (%d)", title, len(rows))).FontSize(fonttheme.InterfaceSize(14)).FontWeight(500).TextColor(fg)
+			kHeading(c, fmt.Sprintf("%s (%d)", title, len(rows)))
 			if !managed {
 				ui.Text(c, mcpCatalogText("来自组合配置，只读；请在源配置中修改。", "Read-only entries from composition configuration. Edit their source configuration to change them.")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 			}
@@ -360,7 +362,7 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 				if message == "" {
 					message = fmt.Sprintf(providerCopy("测试成功：%d 个工具（%s）", "Test succeeded: %d tools (%s)"), int(diagnostic.Result.ToolCount), mcpTestToolSummary(diagnostic.Result.ToolNames))
 				}
-				mcpEmptyCard(c, message, muted)
+				mcpEmptyCard(c, message, "", "", nil, muted)
 			}
 			if *details {
 				// The dead helpers' home: what the last test said, the inspect
@@ -380,11 +382,14 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 
 // mcpEmptyCard is the dashed placeholder the installed build shows before the
 // first server: a 1px dashed muted outline, radius 8, two centered lines.
-func mcpEmptyCard(c *ui.Context, message string, muted ui.Color) {
+func mcpEmptyCard(c *ui.Context, title, hint, action string, reset func(), muted ui.Color) {
 	ui.Column(c.Key("mcp-empty")).FillWidth().MinWidth(0).MinHeight(72).Padding(design.Sp(6), design.Sp(4)).
 		Radius(design.SettingsRadiusCard).Border(.667, muted.Alpha(.3)).BorderStyle(ui.BorderDashed).
-		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		ui.Text(c, message).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(22)).TextColor(muted)
+		AlignItems(ui.Center).Justify(ui.Center).Gap(design.Sp(1.5)).Children(func() {
+		settingsEmptyCopy(c, title, hint)
+		if reset != nil && kButton(c, action).Clicked() {
+			reset()
+		}
 	})
 }
 
