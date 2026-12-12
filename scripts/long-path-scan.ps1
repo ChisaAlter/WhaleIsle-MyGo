@@ -120,6 +120,12 @@ public static class WhaleIsleLongPathScan
         {
             return new string[0];
         }
+        bool isPrefix = targetName.EndsWith("*", StringComparison.Ordinal);
+        string matchTarget = isPrefix ? targetName.Substring(0, targetName.Length - 1) : targetName;
+        if (string.IsNullOrWhiteSpace(matchTarget))
+        {
+            return new string[0];
+        }
         string extRoot = ToExtendedPath(rootPath);
         uint rootAttrs = GetFileAttributesW(extRoot);
         if (rootAttrs == INVALID_FILE_ATTRIBUTES || (rootAttrs & FILE_ATTRIBUTE_DIRECTORY) == 0)
@@ -160,7 +166,10 @@ public static class WhaleIsleLongPathScan
                         continue;
                     }
                     string child = dir.EndsWith("\\", StringComparison.Ordinal) ? dir + name : dir + "\\" + name;
-                    if (string.Equals(name, targetName, StringComparison.OrdinalIgnoreCase))
+                    bool matched = isPrefix
+                        ? name.StartsWith(matchTarget, StringComparison.OrdinalIgnoreCase)
+                        : string.Equals(name, matchTarget, StringComparison.OrdinalIgnoreCase);
+                    if (matched)
                     {
                         results.Add(FromExtendedPath(child));
                     }

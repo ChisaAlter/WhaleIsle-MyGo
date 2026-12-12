@@ -102,6 +102,8 @@ func CheckLayerImports(repoRoot string) (hard []ImportViolation, uiRatchet []Imp
 			ratchet: []string{
 				modPrefix + "internal/harness",
 				modPrefix + "internal/desktop/webview",
+				modPrefix + "internal/desktop/previewprocess",
+				modPrefix + "internal/desktop/pet",
 				modPrefix + "internal/desktop/git",
 				modPrefix + "internal/desktop/importer",
 				modPrefix + "internal/credentials",
