@@ -145,11 +145,6 @@ jobs:
             ./tools/gen-api \
             ./tools/gen-events \
             ./tools/rich-history-check
-      - name: Test beam and effect preview with race detector
-        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
-        env:
-          CGO_ENABLED: "1"
-        run: go test -race -count=1 -run 'TestBeam|TestEffect' ./internal/ui/composer ./internal/ui/settings
       - name: Test mobile runtime, release acceptance and standalone pet renderer contracts
         if: ${{ !cancelled() }}
         run: node --test scripts/materials-tar.test.mjs scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs
@@ -400,6 +395,8 @@ jobs:
         run: go vet ./...
       - name: Test macOS native packages
         shell: bash
+        env:
+          CGO_ENABLED: "1"
         # Exercises unit tests for all packages containing _darwin.go files
         # without accessing microphone hardware or launching signed UI apps.
         # In internal/desktop/update, three tests assert Windows-only installer
@@ -407,7 +404,7 @@ jobs:
         # handoff) and are already covered by windows-native-packages; exclude
         # only those three by name here so the rest of the package runs on macOS.
         run: |
-          go test -count=1 \
+          go test -race -count=1 \
             ./internal/credentials \
             ./internal/desktop/networkstatus \
             ./internal/desktop/previewprocess \
@@ -415,12 +412,12 @@ jobs:
             ./internal/desktop/voicecapture \
             ./internal/desktop/webview \
             ./internal/ui/frame
-          go test -count=1 \
+          go test -race -count=1 \
             -skip '^(TestDownloadAndStageRequireSignature|TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy|TestUpdateProtectionStagedHandoff)$' \
             ./internal/desktop/update
 
-  entry-and-git:
-    name: Entry point and git packages
+  ui-linux-race:
+    name: UI packages (Linux -race)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -434,23 +431,165 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Test entry point and git packages
+      - name: Test cross-platform UI packages with race detector
         shell: bash
-        # No -race here on purpose: ./cmd/whaleisle is 87s and
-        # ./internal/desktop/git is 205s on a loaded machine, so under the race
-        # detector they would dominate wall time for little gain. Their value is
-        # that the program still compiles and its behaviour still holds.
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go test -race -count=1 -p 4 \
+            ./internal/ui/agents \
+            ./internal/ui/assistant \
+            ./internal/ui/chrome \
+            ./internal/ui/coss \
+            ./internal/ui/custompanel \
+            ./internal/ui/diffsurface \
+            ./internal/ui/dirpick \
+            ./internal/ui/filelink \
+            ./internal/ui/im \
+            ./internal/ui/openui \
+            ./internal/ui/pagekit \
+            ./internal/ui/planpreview \
+            ./internal/ui/projects \
+            ./internal/ui/remote \
+            ./internal/ui/schedule \
+            ./internal/ui/sessioncost \
+            ./internal/ui/settings/failurepolicy \
+            ./internal/ui/sidebar \
+            ./internal/ui/terminal \
+            ./internal/ui/theme \
+            ./internal/ui/toastpolicy \
+            ./internal/ui/usage \
+            ./internal/ui/webview \
+            ./internal/ui/welcome \
+            ./internal/ui/widgets \
+            ./internal/ui/widgets/ansi \
+            ./internal/ui/widgets/diff \
+            ./internal/ui/widgets/markdown \
+            ./internal/ui/workspacepicker
+          # TestSettingsModalScrollZeroRebuildsAndConstantOpEffects software-rasterizes
+          # ambient glass pixels across four tabs (~27s without -race, >6m under -race)
+          # and is covered in ui-windows.
+          go test -race -count=1 \
+            -skip '^TestSettingsModalScrollZeroRebuildsAndConstantOpEffects$' \
+            ./internal/ui/settings
+          # TestComposerSuppressBackdropBlurAndEditStatusGlassSurface asserts
+          # Windows backdrop-blur pixel geometry and is covered in ui-windows.
+          go test -race -count=1 \
+            -skip '^TestComposerSuppressBackdropBlurAndEditStatusGlassSurface$' \
+            ./internal/ui/composer
+
+  desktop-linux-race:
+    name: Desktop packages (Linux -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test cross-platform desktop packages with race detector
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go test -race -count=1 -p 4 \
+            ./internal/desktop/acp \
+            ./internal/desktop/appuninstall \
+            ./internal/desktop/avatarimage \
+            ./internal/desktop/botnotify \
+            ./internal/desktop/bridgealerts \
+            ./internal/desktop/browserrecording \
+            ./internal/desktop/components \
+            ./internal/desktop/credentialrefs \
+            ./internal/desktop/deeplink \
+            ./internal/desktop/htmlpreview \
+            ./internal/desktop/imagepreview \
+            ./internal/desktop/imgcache \
+            ./internal/desktop/localservers \
+            ./internal/desktop/market \
+            ./internal/desktop/mcpconfig \
+            ./internal/desktop/mediapreview \
+            ./internal/desktop/notifications \
+            ./internal/desktop/openui \
+            ./internal/desktop/pdfpreview \
+            ./internal/desktop/platformview \
+            ./internal/desktop/plugininventory \
+            ./internal/desktop/pluginrpc \
+            ./internal/desktop/pluginslots \
+            ./internal/desktop/proactive \
+            ./internal/desktop/projectbridge \
+            ./internal/desktop/projectpreference \
+            ./internal/desktop/providerdiscovery \
+            ./internal/desktop/provideroauth \
+            ./internal/desktop/providerprofiles \
+            ./internal/desktop/svgrender \
+            ./internal/desktop/taskcontrol \
+            ./internal/desktop/taskguard \
+            ./internal/desktop/voiceinput \
+            ./internal/desktop/wallpapers \
+            ./internal/desktop/whale \
+            ./internal/desktop/workspaceauth \
+            ./internal/desktop/workspacefs \
+            ./internal/processutil \
+            ./scripts/nsis \
+            ./scripts/session-runtime-links \
+            ./tools/core-host-check
+
+  entry-whaleisle-race:
+    name: Entry point (Linux -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test cmd/whaleisle with race detector
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
         # TestDirectoryPickerNativeModeAndWorkspacePersistMergeExternalConfigEdit
         # needs a native picker backend that only exists on Windows and macOS, so
         # here it fails before the merge behaviour it also covers. It is not
         # uncovered: the "UI packages (Windows)" job above runs it by name, which
-        # is where its config-merge half is verified. The exclusion below is that
-        # placement, not neglect.
+        # is where its config-merge half is verified.
         run: |
-          go test -count=1 \
+          go test -race -count=1 \
             -skip '^TestDirectoryPickerNativeModeAndWorkspacePersistMergeExternalConfigEdit$' \
-            ./cmd/whaleisle \
-            ./internal/desktop/git
+            ./cmd/whaleisle
+
+  desktop-git-race:
+    name: Desktop git (Linux -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test internal/desktop/git with race detector
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./internal/desktop/git
 
   cross-build:
     name: Cross-build ${{ matrix.goos }}/${{ matrix.goarch }}

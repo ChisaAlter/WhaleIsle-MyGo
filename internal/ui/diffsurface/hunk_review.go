@@ -85,6 +85,7 @@ func beginHunkReview(m Model, item patchListItem) {
 			invalidate()
 		}
 	})
+	w.trackTask(r.task)
 }
 
 func derefHunkFilter(p *string) string {
