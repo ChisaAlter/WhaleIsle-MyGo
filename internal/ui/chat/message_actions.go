@@ -206,7 +206,7 @@ func assistantMessageActions(c *ui.Context, m Model, target assistantActionTarge
 			authoritativeFeedbackActions(c, m.FeedbackStore, msg.FeedbackMessageID(), muted, revealed)
 		}
 		if target.endSeq > 0 && m.OnForkTurn != nil {
-			allowed := canForkAssistantTarget(m.Snapshot.Messages, target) && !m.Snapshot.HistoryBranchBusy && m.Snapshot.ClientReady
+			allowed := canForkAssistantTargetView(m.Snapshot, target) && !m.Snapshot.HistoryBranchBusy && m.Snapshot.ClientReady
 			b := messageAction(c, messageIconBranchOutline, branchActionLabel(), true, muted)
 			if !allowed {
 				b.Opacity(.4)
@@ -253,6 +253,35 @@ func canForkAssistantTarget(messages []session.Message, target assistantActionTa
 	canonical := make([]session.Message, 0, len(messages))
 	inserted := false
 	for _, block := range messages {
+		if block.SourceMessageID == message.SourceMessageID && block.Seq == message.Seq && block.EventType == message.EventType {
+			message.Streaming = message.Streaming || block.Streaming
+			if !inserted {
+				canonical = append(canonical, message)
+				inserted = true
+			}
+			continue
+		}
+		canonical = append(canonical, block)
+	}
+	if message.Streaming {
+		return false
+	}
+	return session.CanForkTurn(canonical, target.endSeq)
+}
+
+func canForkAssistantTargetView(snap session.ViewState, target assistantActionTarget) bool {
+	if session.CanForkTurnView(snap, target.endSeq) {
+		return true
+	}
+	message := target.message
+	if message.EventType != "assistant/message" || message.SourceMessageID == "" {
+		return false
+	}
+	n := snap.MessageCount()
+	canonical := make([]session.Message, 0, n)
+	inserted := false
+	for i := 0; i < n; i++ {
+		block := snap.MessageAt(i)
 		if block.SourceMessageID == message.SourceMessageID && block.Seq == message.Seq && block.EventType == message.EventType {
 			message.Streaming = message.Streaming || block.Streaming
 			if !inserted {

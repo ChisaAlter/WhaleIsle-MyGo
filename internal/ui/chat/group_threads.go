@@ -16,7 +16,7 @@ func groupThreadsView(c *ui.Context, m Model) {
 	palette := theme.Resolve(m.ThemeID).Active(m.SystemDark)
 	colors := palette
 	fg, muted, border := t.Foreground, t.MutedForeground, t.Border
-	threads := session.ProjectGroupThreads(m.Snapshot.Messages, m.GroupMembers)
+	threads := session.ProjectGroupThreads(m.Snapshot.FlatMessages(), m.GroupMembers)
 	ui.Column(c).Fill().MinHeight(0).Children(func() {
 		ConnBannerView(c, palette, m.ConnectionBanner, muted, t.Muted, border, m.OnReconnect)
 		ui.Row(c).Padding(design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).Wrap().Children(func() {

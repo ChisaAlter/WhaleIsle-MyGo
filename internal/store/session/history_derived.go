@@ -83,6 +83,7 @@ func (old historyDerivedSource) matches(m Message) bool {
 // from a Store, and falls back to exact value-and-byte comparison for manually
 // assembled views or copies stripped with WithoutProjectionKeys.
 func (memo *HistoryDerivedMemo) prepare(v ViewState) bool {
+	nilMsgs := v.Messages == nil && v.DurableMessages == nil && v.StreamingTail == nil
 	if key := v.DurableHistoryProjectionKey(); key.Valid() {
 		if memo.ready && memo.keyFastPath && memo.durableKey == key && memo.binding == v.PlanHistoryBinding && memo.sessionID == v.SelectedID {
 			return true
@@ -93,16 +94,18 @@ func (memo *HistoryDerivedMemo) prepare(v ViewState) bool {
 			durableKey:  key,
 			keyFastPath: true,
 			ready:       true,
-			nilMessages: v.Messages == nil,
+			nilMessages: nilMsgs,
 		}
 		return true
 	}
-	if len(v.Messages) > historyDerivedRowLimit || len(v.PlanHistoryBinding) > historyDerivedByteLimit || len(v.SelectedID) > historyDerivedByteLimit-len(v.PlanHistoryBinding) {
+	n := v.MessageCount()
+	if n > historyDerivedRowLimit || len(v.PlanHistoryBinding) > historyDerivedByteLimit || len(v.SelectedID) > historyDerivedByteLimit-len(v.PlanHistoryBinding) {
 		return false
 	}
 	size := len(v.PlanHistoryBinding) + len(v.SelectedID)
-	same := memo.ready && !memo.keyFastPath && memo.binding == v.PlanHistoryBinding && memo.sessionID == v.SelectedID && len(memo.source) == len(v.Messages) && memo.nilMessages == (v.Messages == nil)
-	for i, m := range v.Messages {
+	same := memo.ready && !memo.keyFastPath && memo.binding == v.PlanHistoryBinding && memo.sessionID == v.SelectedID && len(memo.source) == n && memo.nilMessages == nilMsgs
+	for i := 0; i < n; i++ {
+		m := v.MessageAt(i)
 		if math.IsNaN(m.Seq) || historyTimingNaN(m.TrajectoryTime) {
 			return false
 		}
@@ -127,8 +130,9 @@ func (memo *HistoryDerivedMemo) prepare(v ViewState) bool {
 	if same {
 		return true
 	}
-	source := make([]historyDerivedSource, len(v.Messages))
-	for i, m := range v.Messages {
+	source := make([]historyDerivedSource, n)
+	for i := 0; i < n; i++ {
+		m := v.MessageAt(i)
 		row := historyDerivedSource{seq: m.Seq, streaming: m.Streaming, raw: string(m.Raw), timingPresent: m.TrajectoryTime != nil}
 		if t := m.TrajectoryTime; t != nil {
 			row.operationID, row.closed, row.invalid = strings.Clone(t.OperationID), t.Closed, t.Invalid
@@ -136,17 +140,17 @@ func (memo *HistoryDerivedMemo) prepare(v ViewState) bool {
 		}
 		source[i] = row
 	}
-	*memo = HistoryDerivedMemo{binding: strings.Clone(v.PlanHistoryBinding), sessionID: strings.Clone(v.SelectedID), source: source, sourceBytes: size, ready: true, nilMessages: v.Messages == nil}
+	*memo = HistoryDerivedMemo{binding: strings.Clone(v.PlanHistoryBinding), sessionID: strings.Clone(v.SelectedID), source: source, sourceBytes: size, ready: true, nilMessages: nilMsgs}
 	return true
 }
 
 // RecordedPerformance returns the unchanged pure function's loaded-window facts.
 func (memo *HistoryDerivedMemo) RecordedPerformance(v ViewState) (tokens, decodeMillis float64, steps int) {
 	if !memo.prepare(v) {
-		return RecordedPerformance(v.Messages)
+		return RecordedPerformance(v.FlatMessages())
 	}
 	if !memo.performanceReady {
-		memo.performance.tokens, memo.performance.millis, memo.performance.steps = RecordedPerformance(v.Messages)
+		memo.performance.tokens, memo.performance.millis, memo.performance.steps = RecordedPerformance(v.FlatMessages())
 		memo.performanceReady = true
 	}
 	return memo.performance.tokens, memo.performance.millis, memo.performance.steps
@@ -156,10 +160,10 @@ func (memo *HistoryDerivedMemo) RecordedPerformance(v ViewState) (tokens, decode
 // live-catalog overlays or a caller's edits cannot mutate the remembered receipt.
 func (memo *HistoryDerivedMemo) ScheduleCards(v ViewState) map[float64][]schedstore.Entry {
 	if !memo.prepare(v) {
-		return ScheduleCards(v.Messages, v.SelectedID)
+		return ScheduleCards(v.FlatMessages(), v.SelectedID)
 	}
 	if !memo.scheduleReady {
-		memo.cards = ScheduleCards(v.Messages, v.SelectedID)
+		memo.cards = ScheduleCards(v.FlatMessages(), v.SelectedID)
 		memo.scheduleReady = true
 	}
 	return cloneHistoryScheduleCards(memo.cards)

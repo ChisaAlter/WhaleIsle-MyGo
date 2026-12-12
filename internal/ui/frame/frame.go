@@ -13,8 +13,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/media"
+	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/desktop/voiceinput"
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/store/cottranslation"
 	"whaleisle/internal/store/hostterminal"
 	"whaleisle/internal/store/interaction"
 	schedstore "whaleisle/internal/store/schedule"
@@ -198,6 +200,7 @@ type Model struct {
 	ComposerResize          *composer.ResizeState
 	OnComposerResizeEnd     func(axis string, value float32)
 	ScheduleStore           *schedstore.Store
+	CotTranslationStore     *cottranslation.Store
 	OnOpenScheduleTask      func(schedstore.Entry)
 	OnOpenScheduleSession   func(schedstore.Entry)
 	OnScheduleInvalidate    func()
@@ -394,14 +397,19 @@ type Model struct {
 	HostTerminalStore         *hostterminal.Store
 	HostTerminalUI            *termui.HostState
 	TerminalShellsNote        string
+	TerminalShells            []terminalruntime.ShellOption
+	TerminalDefaultShell      string
+	OnSelectTerminalShell     func(string) error
 	OnAddSelectionToChat      func(string) error
 	OnOpenTerminalTarget      func(string) error
 	OnOpenTerminalExternalURL func(string) error
 	CanAddSelectionToChat     bool
 
-	ConnectionBanner string
-	HostStatus       func(*ui.Context)
-	ConnectionReady  bool
+	ConnectionBanner  string
+	CheckpointBanner  string
+	OnRetryCheckpoint func()
+	HostStatus        func(*ui.Context)
+	ConnectionReady   bool
 	// HostNote and HostPlaceholder are the sidebar's empty-session line and the
 	// composer's placeholder while the local service is not ready
 	// (internal/hoststate). Empty keeps each surface's own default.
@@ -909,7 +917,9 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 			centerTerminalColumnPtr(c, m, paintChat, func() {
 				termui.View(c, termui.Model{
 					Panel: m.Terminal, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
-					ShellsNote: m.TerminalShellsNote, OnRestart: m.OnRestartTerminal, OnClose: m.OnCloseTerminal,
+					ShellsNote: m.TerminalShellsNote, Shells: m.TerminalShells,
+					DefaultShell: m.TerminalDefaultShell, OnSelectDefaultShell: m.OnSelectTerminalShell,
+					OnRestart: m.OnRestartTerminal, OnClose: m.OnCloseTerminal,
 					OnAddToChat: m.OnAddSelectionToChat, CanAddToChat: m.CanAddSelectionToChat,
 					TargetBinding: m.FileBindingID, OnOpenTarget: m.OnOpenTerminalTarget, OnOpenShortcuts: m.OnOpenSettings,
 				})

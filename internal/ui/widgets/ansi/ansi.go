@@ -22,6 +22,7 @@ type Palette struct {
 	Success, SuccessSecondary              ui.Color
 	Warning, WarningSecondary              ui.Color
 	Business                               ui.Color
+	BrightBlue, Cyan, BrightCyan           ui.Color
 }
 
 type sgr struct {
@@ -267,6 +268,12 @@ func color256(index int) ui.Color {
 func styledSpan(state sgr, p Palette) ui.Span {
 	fg, bg := state.fg, state.bg
 	if state.reverse {
+		if fg.A == 0 {
+			fg = p.Primary
+		}
+		if bg.A == 0 {
+			bg = p.Background
+		}
 		fg, bg = bg, fg
 	}
 	if bg.A == 0 {
@@ -290,11 +297,11 @@ func styledSpan(state sgr, p Palette) ui.Span {
 		case color256(4):
 			fg = p.Business
 		case color256(12):
-			fg = design.ANSIBrightBlue
+			fg = contrastSafeANSI(p.Background, p.Primary, p.BrightBlue, p.Business, p.Primary)
 		case color256(6):
-			fg = design.ANSICyan
+			fg = contrastSafeANSI(p.Background, p.Primary, p.Cyan, p.Business, p.Primary)
 		case color256(14):
-			fg = design.ANSIBrightCyan
+			fg = contrastSafeANSI(p.Background, p.Primary, p.BrightCyan, p.Cyan, p.BrightBlue, p.Business, p.Primary)
 		}
 	}
 	if state.hidden {
@@ -320,4 +327,37 @@ func styledSpan(state sgr, p Palette) ui.Span {
 		span.Strikethrough = true
 	}
 	return span
+}
+
+func contrastSafeANSI(bg, primary ui.Color, candidates ...ui.Color) ui.Color {
+	effBG := effectiveANSIBackground(bg, primary)
+	for _, cand := range candidates {
+		if cand.A == 0 {
+			continue
+		}
+		if effBG.A == 0 || design.Contrast(cand, effBG) >= 4.5 {
+			return cand
+		}
+	}
+	if effBG.A != 0 {
+		return design.ReadableOn(effBG)
+	}
+	return primary
+}
+
+func effectiveANSIBackground(bg, primary ui.Color) ui.Color {
+	if bg.A == 0 || bg.A == 255 {
+		return bg
+	}
+	white := design.OpaqueRGB(255, 255, 255)
+	black := design.OpaqueRGB(0, 0, 0)
+	base := black
+	if primary.A != 0 && design.Contrast(primary, white) >= design.Contrast(primary, black) {
+		base = white
+	}
+	alpha := float64(bg.A) / 255
+	blend := func(fg, under uint8) uint8 {
+		return uint8(float64(fg)*alpha + float64(under)*(1-alpha) + 0.5)
+	}
+	return design.OpaqueRGB(blend(bg.R, base.R), blend(bg.G, base.G), blend(bg.B, base.B))
 }

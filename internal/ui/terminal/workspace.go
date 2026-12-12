@@ -3,13 +3,27 @@ package terminal
 import (
 	"errors"
 	"strings"
+	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/theme"
 
 	myterm "github.com/egoist/mygo/plugins/terminal"
 )
 
-const maxPanesPerGroup = 4
+const (
+	maxPanesPerGroup      = 4
+	maxTerminalTitleRunes = 120
+	clearScreenSequence   = "\x1b[2J\x1b[3J\x1b[H"
+)
+
+var clearTerminal = func(term *myterm.Terminal) {
+	term.ClearSelection()
+	term.Feed([]byte(clearScreenSequence))
+}
+
+var closeNativeTerminal = func(term *myterm.Terminal) error {
+	return term.Close()
+}
 
 type terminalPane struct {
 	appearanceFont   theme.FontPreference
@@ -18,6 +32,10 @@ type terminalPane struct {
 	term             *myterm.Terminal
 	err              error
 	find             terminalFindState
+	shellPath        string
+	shellName        string
+	shellCommand     []string
+	customTitle      string
 }
 
 type terminalGroup struct {
@@ -83,16 +101,148 @@ func (p *Panel) FlushResize() {
 	}
 }
 
+// SetDefaultShell sets the shell used for future New and Split panes.
+// Existing panes keep their running shell.
+func (p *Panel) SetDefaultShell(shell terminalruntime.ShellOption) {
+	if p == nil {
+		return
+	}
+	shell.Args = append([]string(nil), shell.Args...)
+	p.defaultShell = shell
+}
+
+// DefaultShell returns the shell preference used for future New and Split panes.
+func (p *Panel) DefaultShell() terminalruntime.ShellOption {
+	if p == nil {
+		return terminalruntime.ShellOption{}
+	}
+	sh := p.defaultShell
+	sh.Args = append([]string(nil), sh.Args...)
+	return sh
+}
+
+// ClearActive clears the active terminal's viewport and scrollback buffer
+// without injecting text commands into the foreground process.
+func (p *Panel) ClearActive() bool {
+	if p == nil || p.active == 0 {
+		return false
+	}
+	return p.ClearPane(p.active)
+}
+
+// ClearPane clears the specified terminal pane's viewport and scrollback
+// buffer. Returns false safely if the pane is missing, closed, or exited.
+func (p *Panel) ClearPane(id uint64) bool {
+	if p == nil || id == 0 {
+		return false
+	}
+	pane := p.pane(id)
+	if pane == nil || pane.term == nil || !runningPane(pane) {
+		return false
+	}
+	clearTerminal(pane.term)
+	return true
+}
+
+func (p *Panel) paneOrdinal(id uint64) int {
+	for i, pane := range p.panes {
+		if pane.id == id {
+			return i + 1
+		}
+	}
+	return 1
+}
+
+func (p *Panel) beginRenameByID(id uint64) {
+	if p == nil || id == 0 {
+		return
+	}
+	p.beginRename(id, p.paneOrdinal(id))
+}
+
+func (p *Panel) beginRename(id uint64, ordinal int) {
+	if p == nil || id == 0 {
+		return
+	}
+	pane := p.pane(id)
+	if pane == nil {
+		return
+	}
+	p.renamingID = id
+	p.focusPending = 0
+	if custom := strings.TrimSpace(pane.customTitle); custom != "" {
+		p.renameDraft = custom
+		p.renameSeed = ""
+		return
+	}
+	seed := terminalTabLabel(pane, ordinal)
+	p.renameDraft = seed
+	p.renameSeed = seed
+}
+
+func (p *Panel) editRename(draft string) {
+	if p == nil || p.renamingID == 0 {
+		return
+	}
+	if runes := []rune(draft); len(runes) > maxTerminalTitleRunes {
+		draft = string(runes[:maxTerminalTitleRunes])
+	}
+	p.renameDraft = draft
+}
+
+func (p *Panel) commitRename() {
+	if p == nil || p.renamingID == 0 {
+		return
+	}
+	pane := p.pane(p.renamingID)
+	draft := strings.TrimSpace(p.renameDraft)
+	if runes := []rune(draft); len(runes) > maxTerminalTitleRunes {
+		draft = string(runes[:maxTerminalTitleRunes])
+	}
+	if pane != nil {
+		switch {
+		case draft == "":
+			pane.customTitle = ""
+		case strings.TrimSpace(pane.customTitle) == "" && p.renameSeed != "" && draft == p.renameSeed:
+			pane.customTitle = ""
+		default:
+			pane.customTitle = draft
+		}
+	}
+	p.renamingID = 0
+	p.renameDraft = ""
+	p.renameSeed = ""
+}
+
+func (p *Panel) cancelRename() {
+	if p == nil {
+		return
+	}
+	p.renamingID = 0
+	p.renameDraft = ""
+	p.renameSeed = ""
+}
+
 // createPane starts a shell only for an explicit New or Split action.
 // New gets a separate group; Split adds to the active group, capped at four.
 func (p *Panel) createPane(dark, split, vertical bool) error {
+	return p.createPaneWithShell(dark, split, vertical, p.defaultShell)
+}
+
+func (p *Panel) createPaneWithShell(dark, split, vertical bool, shell terminalruntime.ShellOption) error {
 	group := p.activeGroup()
 	if split && (group == nil || len(group.panes) >= maxPanesPerGroup) {
 		return errors.New(terminalLabel("每组最多四个终端", "A split group supports up to four terminals"))
 	}
 	p.nextID++
-	pane := &terminalPane{id: p.nextID}
-	term, err := openNativeTerminal(p.cwd, dark, p.linkActivator(pane))
+	cmd := shell.Command()
+	pane := &terminalPane{
+		id:           p.nextID,
+		shellPath:    strings.TrimSpace(shell.Path),
+		shellName:    strings.TrimSpace(shell.Name),
+		shellCommand: cmd,
+	}
+	term, err := openNativeTerminal(p.cwd, dark, cmd, p.linkActivator(pane))
 	if err != nil {
 		p.notice = errcopy.Sentence(err)
 		if len(p.panes) == 0 {
@@ -113,7 +263,8 @@ func (p *Panel) createPane(dark, split, vertical bool) error {
 	return nil
 }
 
-// Restart replaces only the active process, keeping other tabs and split panes.
+// Restart replaces only the active process, keeping other tabs, split panes,
+// the pane's shell command, and its custom title.
 func (p *Panel) Restart(dark bool) {
 	if p == nil {
 		return
@@ -124,11 +275,11 @@ func (p *Panel) Restart(dark bool) {
 		return
 	}
 	if pane.term != nil {
-		_ = pane.term.Close()
+		_ = closeNativeTerminal(pane.term)
 		pane.term = nil
 	}
 	pane.find.reset(nil)
-	pane.term, pane.err = openNativeTerminal(p.cwd, dark, p.linkActivator(pane))
+	pane.term, pane.err = openNativeTerminal(p.cwd, dark, pane.shellCommand, p.linkActivator(pane))
 	p.notice = ""
 	p.activate(pane.id)
 }
@@ -138,10 +289,13 @@ func (p *Panel) closePane(id uint64) {
 	if pane == nil {
 		return
 	}
+	if p.renamingID == id {
+		p.cancelRename()
+	}
 	wasFocused := p.focused == id || (p.focused != 0 && p.active == id)
 	pane.find.reset(nil)
 	if pane.term != nil {
-		_ = pane.term.Close()
+		_ = closeNativeTerminal(pane.term)
 	}
 	next := uint64(0)
 	for i := 0; i < len(p.groups); i++ {

@@ -51,7 +51,7 @@ func (v ViewState) DurableHistoryProjectionKey() ProjectionKey {
 	if v.durableHistoryProjection.Valid() &&
 		v.SelectedID == v.durableHistorySessionID &&
 		v.PlanHistoryBinding == v.durableHistoryBinding &&
-		len(v.Messages) == v.durableHistoryMsgLen {
+		v.MessageCount() == v.durableHistoryMsgLen {
 		return v.durableHistoryProjection
 	}
 	return ProjectionKey{}
