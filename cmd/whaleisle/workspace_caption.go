@@ -24,6 +24,8 @@ func (s *mainState) bindGlobalWorkspace(win *mygo.Window, m *frame.Model, root s
 	s.ensureTerminal(root, dark)
 	s.mu.Lock()
 	m.Terminal, m.TerminalShellsNote = s.terminalPanel, s.terminalShellsNote
+	m.TerminalShells, m.TerminalDefaultShell = s.localTerminalShells, s.localTerminalDefaultShell
+	m.OnSelectTerminalShell = s.selectLocalTerminalShell
 	m.FileTabs, m.SelectedFile = &s.fileTabs, &s.selectedFile
 	m.FilePreview, m.FilePreviewErr = &s.filePreview, &s.filePreviewErr
 	m.FileEditing, m.FileEditDraft, m.FileEditStatus = &s.fileEditing, &s.fileEditDraft, &s.fileEditStatus

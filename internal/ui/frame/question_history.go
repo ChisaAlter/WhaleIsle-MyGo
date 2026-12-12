@@ -143,9 +143,11 @@ func syncQuestionHistory(store *interaction.Store, snap session.ViewState) {
 			answersLower := []byte("answers")
 			answersUpper := []byte("Answers")
 			hasQuestionCall = false
-			raws = make([]json.RawMessage, 0, len(snap.Messages))
+			n := snap.MessageCount()
+			raws = make([]json.RawMessage, 0, n)
 			questionRaws = make([]json.RawMessage, 0, 8)
-			for _, m := range snap.Messages {
+			for i := 0; i < n; i++ {
+				m := snap.MessageAt(i)
 				if len(m.Raw) > 0 && !m.Streaming {
 					raws = append(raws, m.Raw)
 					isCall := (m.EventType == "" || m.EventType == "tool/call" || m.EventType == "tool/ptc-dispatch-start" || m.EventType == "tool/ptc-dispatch") && bytes.Contains(m.Raw, callName)
@@ -165,8 +167,10 @@ func syncQuestionHistory(store *interaction.Store, snap session.ViewState) {
 			questionHistoryRawsMemo.Unlock()
 		}
 	} else {
-		raws = make([]json.RawMessage, 0, len(snap.Messages))
-		for _, m := range snap.Messages {
+		n := snap.MessageCount()
+		raws = make([]json.RawMessage, 0, n)
+		for i := 0; i < n; i++ {
+			m := snap.MessageAt(i)
 			if len(m.Raw) > 0 && !m.Streaming {
 				raws = append(raws, m.Raw)
 			}

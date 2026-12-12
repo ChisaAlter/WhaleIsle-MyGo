@@ -2,7 +2,6 @@ package settings
 
 import (
 	"fmt"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -149,12 +148,12 @@ func (sc *shortcutDialogCache) refresh(e *shortcuts.Editor) {
 	rows := make([]shortcuts.Command, 0, len(shortcutAllCommands)+len(shortcutFixedList))
 	fixed := make(map[string]bool, len(shortcutFixedList))
 	for _, cmd := range shortcutAllCommands {
-		if shortcutReferenceMatches(cmd, e.Query, shortcutDraft(e, cmd.ID)) {
+		if shortcutReferenceMatches(cmd, e.Query, e.Default(cmd.ID), shortcutDraft(e, cmd.ID), "") {
 			rows = append(rows, cmd)
 		}
 	}
 	for _, cmd := range shortcutFixedList {
-		if shortcutReferenceMatches(cmd, e.Query, cmd.Default) {
+		if shortcutReferenceMatches(cmd, e.Query, cmd.Default, "", "") {
 			rows = append(rows, cmd)
 			fixed[cmd.ID] = true
 		}
@@ -323,7 +322,7 @@ func shortcutDialogRowsCached(c *ui.Context, e *shortcuts.Editor, p shortcutPale
 	for _, group := range shortcutReferenceGroup {
 		shown := false
 		for _, command := range group.rows {
-			if !shortcutReferenceMatches(command, e.Query, group.zh+" "+group.en) {
+			if !shortcutReferenceMatches(command, e.Query, command.Default, "", group.zh+" "+group.en) {
 				continue
 			}
 			if !shown {
@@ -338,11 +337,20 @@ func shortcutDialogRowsCached(c *ui.Context, e *shortcuts.Editor, p shortcutPale
 		ui.Text(c, providerCopy("没有匹配的快捷键", "No matching shortcuts")).FontSize(fonttheme.InterfaceSize(12)).TextColor(p.caption).Padding(design.Sp(1.5), design.Sp(2))
 	}
 }
-func shortcutReferenceMatches(command shortcuts.Command, query, extra string) bool {
+func shortcutReferenceMatches(command shortcuts.Command, query, activeDefault, draft, extra string) bool {
 	if strings.TrimSpace(query) == "" {
 		return true
 	}
-	haystack := strings.ToLower(command.ID + " " + command.ZH + " " + command.EN + " " + command.Default + " " + shortcutDisplay(command.Default) + " " + extra)
+	haystack := strings.ToLower(strings.Join([]string{
+		command.ID,
+		command.ZH,
+		command.EN,
+		activeDefault,
+		shortcuts.FormatDisplay(activeDefault),
+		draft,
+		shortcuts.FormatDisplay(draft),
+		extra,
+	}, " "))
 	for _, term := range strings.Fields(strings.ToLower(query)) {
 		if !strings.Contains(haystack, term) {
 			return false
@@ -353,28 +361,16 @@ func shortcutReferenceMatches(command shortcuts.Command, query, extra string) bo
 func shortcutFixedReferenceRow(c *ui.Context, command shortcuts.Command, p shortcutPalette) {
 	row := ui.Row(c.Key("shortcut-fixed-" + command.ID)).Label("shortcut-" + command.ID).FillWidth()
 	if command.ID == "fontSize.increase" {
-		row.Tooltip(providerCopy("也支持 ", "Also accepts ") + shortcutDisplay("Mod+Shift+="))
+		row.Tooltip(providerCopy("也支持 ", "Also accepts ") + shortcuts.FormatDisplay("Mod+Shift+="))
 	}
 	row.MinWidth(0).MinHeight(shortcutRowHeight).Padding(design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, shortcutCommandLabel(command)).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(13)).TextColor(p.fg)
-		ui.Text(c, shortcutDisplay(command.Default)).Padding(design.Sp(1), design.Sp(3)).Radius(design.RadiusLG).Background(p.field).FontSize(fonttheme.InterfaceSize(12)).TextColor(p.muted).SingleLine()
+		ui.Text(c, shortcuts.FormatDisplay(command.Default)).Padding(design.Sp(1), design.Sp(3)).Radius(design.RadiusLG).Background(p.field).FontSize(fonttheme.InterfaceSize(12)).TextColor(p.muted).SingleLine()
 	})
 }
 
 func shortcutCommandLabel(command shortcuts.Command) string {
 	return providerCopy(command.ZH, command.EN)
-}
-
-// shortcutDisplay names the portable Mod modifier the way each platform shows
-// it; the stored value keeps Mod so the binding reads the same everywhere.
-func shortcutDisplay(value string) string {
-	switch runtime.GOOS {
-	case "windows":
-		return strings.Replace(value, "Mod", "Ctrl", 1)
-	case "darwin":
-		return strings.Replace(value, "Mod", "Cmd", 1)
-	}
-	return value
 }
 
 func shortcutDraft(e *shortcuts.Editor, id string) string {
@@ -433,7 +429,7 @@ func shortcutKeyBadge(c *ui.Context, e *shortcuts.Editor, id string, p shortcutP
 		return
 	}
 	badge.Padding(0, design.Sp(3)).Children(func() {
-		ui.Text(c, shortcutDisplay(value)).FontSize(fonttheme.InterfaceSize(12)).TextColor(color).SingleLine().PassThrough()
+		ui.Text(c, shortcuts.FormatDisplay(value)).FontSize(fonttheme.InterfaceSize(12)).TextColor(color).SingleLine().PassThrough()
 	})
 }
 

@@ -307,13 +307,79 @@ var userMessageContextMemo struct {
 	refs   map[float64][]string
 }
 
+func userMessageReferenceLabelsView(snap session.ViewState, seq float64) []string {
+	if seq <= 0 {
+		return nil
+	}
+	n := snap.MessageCount()
+	for i := 0; i < n; i++ {
+		message := snap.MessageAt(i)
+		if message.Seq != seq+1 || message.Kind != session.MessageKindContext || !bytes.Contains(message.Raw, []byte("session-reference")) {
+			continue
+		}
+		var event struct {
+			Data struct {
+				Source  json.RawMessage `json:"source"`
+				Message *struct {
+					Source json.RawMessage `json:"source"`
+				} `json:"message"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(message.Raw, &event) != nil {
+			continue
+		}
+		raw := event.Data.Source
+		if event.Data.Message != nil {
+			raw = event.Data.Message.Source
+		}
+		var source struct {
+			Kind       string `json:"kind"`
+			References []struct {
+				Label string `json:"label"`
+			} `json:"references"`
+		}
+		if json.Unmarshal(raw, &source) != nil || source.Kind != "session-reference" {
+			continue
+		}
+		var labels []string
+		seen := map[string]bool{}
+		for _, reference := range source.References {
+			if reference.Label != "" && !seen[reference.Label] {
+				seen[reference.Label] = true
+				labels = append(labels, reference.Label)
+			}
+		}
+		return labels
+	}
+	return nil
+}
+
+func userMessageSkillNamesView(snap session.ViewState, target session.Message) []string {
+	if target.Seq <= 0 {
+		return nil
+	}
+	n := snap.MessageCount()
+	hasContext := false
+	for i := 0; i < n; i++ {
+		message := snap.MessageAt(i)
+		if message.Kind == session.MessageKindContext && bytes.Contains(message.Raw, []byte("skill-invocation")) {
+			hasContext = true
+			break
+		}
+	}
+	if !hasContext {
+		return nil
+	}
+	return userMessageSkillNames(snap.FlatMessages(), target)
+}
+
 func userMessageContextFacts(snap session.ViewState, target session.Message) (labels, skills []string) {
 	if target.Seq <= 0 {
 		return nil, nil
 	}
 	key := snap.HistoryProjectionKey()
 	if !key.Valid() {
-		return userMessageReferenceLabels(snap.Messages, target.Seq), userMessageSkillNames(snap.Messages, target)
+		return userMessageReferenceLabelsView(snap, target.Seq), userMessageSkillNamesView(snap, target)
 	}
 	userMessageContextMemo.Lock()
 	if userMessageContextMemo.key == key {
@@ -327,12 +393,14 @@ func userMessageContextFacts(snap session.ViewState, target session.Message) (la
 	refsMap := map[float64][]string{}
 	skillsMap := map[float64][]string{}
 	hasSkillContext := false
-	for _, msg := range snap.Messages {
+	n := snap.MessageCount()
+	for i := 0; i < n; i++ {
+		msg := snap.MessageAt(i)
 		if msg.Kind != session.MessageKindContext {
 			continue
 		}
 		if bytes.Contains(msg.Raw, []byte("session-reference")) && msg.Seq > 1 {
-			if l := userMessageReferenceLabels(snap.Messages, msg.Seq-1); len(l) > 0 {
+			if l := userMessageReferenceLabelsView(snap, msg.Seq-1); len(l) > 0 {
 				refsMap[msg.Seq-1] = l
 			}
 		}
@@ -341,9 +409,10 @@ func userMessageContextFacts(snap session.ViewState, target session.Message) (la
 		}
 	}
 	if hasSkillContext {
-		for _, msg := range snap.Messages {
+		flat := snap.FlatMessages()
+		for _, msg := range flat {
 			if msg.Role == "user" && msg.Kind == session.MessageKindText && msg.Seq > 0 {
-				if s := userMessageSkillNames(snap.Messages, msg); len(s) > 0 {
+				if s := userMessageSkillNames(flat, msg); len(s) > 0 {
 					skillsMap[msg.Seq] = s
 				}
 			}

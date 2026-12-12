@@ -134,7 +134,6 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	if picker.nav.Active < 0 || picker.nav.Active >= len(options) {
 		picker.nav.Active = 0
 	}
-	menuIconColor := t.PopoverForeground
 	ui.PopoverBase(c, trigger, &picker.open, func(panel ui.Element) {
 		panel = menuSurface(c, panel.Padding(design.Sp(1)).Gap(0).MinWidth(160).MaxWidth(360).
 			AttachTo(trigger, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0, 0, design.Sp(1), 0))
@@ -181,24 +180,27 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 							reveal = false
 						}
 					}
-					if i == picker.nav.Active && picker.nav.HighlightActive {
+					highlighted := (i == picker.nav.Active && picker.nav.HighlightActive) || row.Hovered() || row.Pressed()
+					rowInk := t.PopoverForeground
+					if highlighted {
 						row = row.Background(t.Accent).TextColor(t.AccentForeground)
-						if reveal {
+						rowInk = t.AccentForeground
+						if i == picker.nav.Active && picker.nav.HighlightActive && reveal {
 							row.ScrollIntoView()
 						}
 					}
 					row.Children(func() {
 						if icon := permissionMenuIcon(option.ID); icon != nil {
-							ui.Icon(c, icon).Size(design.IconXS, design.IconXS).Shrink(0).TextColor(menuIconColor)
+							ui.Icon(c, icon).Size(design.IconXS, design.IconXS).Shrink(0).TextColor(rowInk)
 						}
 						ui.Row(c).Grow(1).MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, option.Label).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(t.PopoverForeground).MinWidth(0).SingleLine()
+							ui.Text(c, option.Label).FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(rowInk).MinWidth(0).SingleLine()
 							if option.ID == session.PermissionAutoReview {
 								coss.Badge(c, "EXP", coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeSM}).Shrink(0)
 							}
 						})
 						if option.ID == value {
-							cossIcon(c, coss.IconCheck, design.IconXS, t.PopoverForeground)
+							cossIcon(c, coss.IconCheck, design.IconXS, rowInk)
 						}
 					})
 					if row.Clicked() {

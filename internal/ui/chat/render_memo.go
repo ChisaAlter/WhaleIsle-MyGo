@@ -287,7 +287,27 @@ func ownPrefixAnchorMessage(msg session.Message) session.Message {
 	return msg
 }
 
-func capturePrefixFingerprint(messages []session.Message, n int) prefixFingerprint {
+func viewMessageRange(snap session.ViewState, start, end int) []session.Message {
+	if start >= end {
+		return nil
+	}
+	if len(snap.DurableMessages) > 0 || len(snap.StreamingTail) > 0 {
+		dLen := len(snap.DurableMessages)
+		if end <= dLen {
+			return snap.DurableMessages[start:end]
+		}
+		if start >= dLen {
+			return snap.StreamingTail[start-dLen : end-dLen]
+		}
+		out := make([]session.Message, 0, end-start)
+		out = append(out, snap.DurableMessages[start:dLen]...)
+		out = append(out, snap.StreamingTail[:end-dLen]...)
+		return out
+	}
+	return snap.FlatMessages()[start:end]
+}
+
+func capturePrefixFingerprint(snap session.ViewState, n int) prefixFingerprint {
 	fp := prefixFingerprint{length: n}
 	if n <= 0 {
 		return fp
@@ -295,7 +315,7 @@ func capturePrefixFingerprint(messages []session.Message, n int) prefixFingerpri
 	if n <= len(fp.anchors) {
 		fp.count = n
 		for i := 0; i < n; i++ {
-			fp.anchors[i] = prefixAnchor{index: i, msg: ownPrefixAnchorMessage(messages[i])}
+			fp.anchors[i] = prefixAnchor{index: i, msg: ownPrefixAnchorMessage(snap.MessageAt(i))}
 		}
 		return fp
 	}
@@ -325,31 +345,31 @@ func capturePrefixFingerprint(messages []session.Message, n int) prefixFingerpri
 	fp.count = k
 	for i := 0; i < k; i++ {
 		idx := idxs[i]
-		fp.anchors[i] = prefixAnchor{index: idx, msg: ownPrefixAnchorMessage(messages[idx])}
+		fp.anchors[i] = prefixAnchor{index: idx, msg: ownPrefixAnchorMessage(snap.MessageAt(idx))}
 	}
 	return fp
 }
 
-func (fp prefixFingerprint) matchesPrefix(messages []session.Message, n int) bool {
-	if fp.length != n || len(messages) < n {
+func (fp prefixFingerprint) matchesPrefix(snap session.ViewState, n int) bool {
+	if fp.length != n || snap.MessageCount() < n {
 		return false
 	}
 	for i := 0; i < fp.count; i++ {
 		a := fp.anchors[i]
-		if !samePrefixMessage(a.msg, messages[a.index]) {
+		if !samePrefixMessage(a.msg, snap.MessageAt(a.index)) {
 			return false
 		}
 	}
 	return true
 }
 
-func (fp prefixFingerprint) matchesExtendedBase(messages []session.Message) bool {
-	if fp.length <= 0 || len(messages) < fp.length {
+func (fp prefixFingerprint) matchesExtendedBase(snap session.ViewState) bool {
+	if fp.length <= 0 || snap.MessageCount() < fp.length {
 		return false
 	}
 	for i := 0; i < fp.count; i++ {
 		a := fp.anchors[i]
-		if !samePrefixMessage(a.msg, messages[a.index]) {
+		if !samePrefixMessage(a.msg, snap.MessageAt(a.index)) {
 			return false
 		}
 	}
@@ -415,11 +435,11 @@ type chatRevisionProjection struct {
 
 func (r chatRevisionProjection) matches(snap session.ViewState) bool {
 	key := snap.HistoryProjectionKey()
-	if !r.key.Valid() || r.key != key || r.messages != len(snap.Messages) || r.runs != len(snap.WorkflowRuns) {
+	n := snap.MessageCount()
+	if !r.key.Valid() || r.key != key || r.messages != n || r.runs != len(snap.WorkflowRuns) {
 		return false
 	}
-	n := len(snap.Messages)
-	return n == 0 || r.firstID == snap.Messages[0].ID && r.lastID == snap.Messages[n-1].ID
+	return n == 0 || r.firstID == snap.MessageAt(0).ID && r.lastID == snap.MessageAt(n-1).ID
 }
 
 func isPreparingToolTail(m session.Message) bool {
@@ -489,19 +509,20 @@ func samePrefixMessage(a, b session.Message) bool {
 }
 
 func (p *chatStreamingPrefixMemo) matches(snap session.ViewState) bool {
-	n := len(snap.Messages)
+	n := snap.MessageCount()
 	if !p.ready || n < 2 || p.prefix.length != n-1 || p.selected != snap.SelectedID || p.binding != snap.PlanHistoryBinding || p.historyHasMore != snap.HistoryHasMore {
 		return false
 	}
 	if !sameWorkflowSources(p.runs, snap.WorkflowRuns) {
 		return false
 	}
-	return p.prefix.matchesPrefix(snap.Messages, n-1)
+	return p.prefix.matchesPrefix(snap, n-1)
 }
 
-func findLastSettledTurnEndSplit(messages []session.Message) int {
-	for i := len(messages) - 2; i >= 0; i-- {
-		if messages[i].EventType == "turn/end" && messages[i].Seq > 0 && !messages[i].Streaming {
+func findLastSettledTurnEndSplit(snap session.ViewState) int {
+	for i := snap.MessageCount() - 2; i >= 0; i-- {
+		msg := snap.MessageAt(i)
+		if msg.EventType == "turn/end" && msg.Seq > 0 && !msg.Streaming {
 			return i + 1
 		}
 	}
@@ -515,7 +536,7 @@ func (p *chatTurnPrefixMemo) matchesPrefix(snap session.ViewState, splitIdx int)
 	if !sameWorkflowSources(p.runs, snap.WorkflowRuns) {
 		return false
 	}
-	return p.prefix.matchesPrefix(snap.Messages, splitIdx)
+	return p.prefix.matchesPrefix(snap, splitIdx)
 }
 
 func (p *chatTurnPrefixMemo) canExtendTo(snap session.ViewState, splitIdx int) bool {
@@ -526,7 +547,7 @@ func (p *chatTurnPrefixMemo) canExtendTo(snap session.ViewState, splitIdx int) b
 	if !sameWorkflowSources(p.runs, snap.WorkflowRuns) {
 		return false
 	}
-	return p.prefix.matchesExtendedBase(snap.Messages)
+	return p.prefix.matchesExtendedBase(snap)
 }
 
 func recordToolViewCallIDs(v *session.ToolCallView, dst map[string]struct{}) {
@@ -661,7 +682,7 @@ func (p *chatTurnPrefixMemo) canIsolateProjectedSegment(projSeg []session.Messag
 
 func ensureTurnPrefixMemo(snap session.ViewState, splitIdx int) (chatTurnPrefixMemo, bool) {
 	cp := chatProjectionOf(snap)
-	if splitIdx <= 0 || splitIdx > len(snap.Messages) {
+	if splitIdx <= 0 || splitIdx > snap.MessageCount() {
 		return chatTurnPrefixMemo{}, false
 	}
 	cp.mu.Lock()
@@ -673,10 +694,10 @@ func ensureTurnPrefixMemo(snap session.ViewState, splitIdx int) (chatTurnPrefixM
 	if cp.turnPrefix.canExtendTo(snap, splitIdx) {
 		base := cp.turnPrefix
 		oldSplit := base.prefix.length
-		delta := snap.Messages[oldSplit:splitIdx]
+		delta := viewMessageRange(snap, oldSplit, splitIdx)
 		if base.canIsolateRawSegment(delta, snap.WorkflowRuns) {
 			cp.mu.Unlock()
-			deltaProj := buildChatMessages(session.ViewState{Messages: delta, SelectedID: snap.SelectedID})
+			deltaProj := buildChatMessagesSlice(delta, nil)
 			if base.canIsolateProjectedSegment(deltaProj) {
 				for i := range deltaProj {
 					deltaProj[i].TurnDelivery = ownProjectionDelivery(deltaProj[i].TurnDelivery)
@@ -686,7 +707,7 @@ func ensureTurnPrefixMemo(snap session.ViewState, splitIdx int) (chatTurnPrefixM
 				cp.mu.Lock()
 				if cp.turnPrefix.gen == base.gen && cp.turnPrefix.canExtendTo(snap, splitIdx) {
 					p := &cp.turnPrefix
-					p.prefix = capturePrefixFingerprint(snap.Messages, splitIdx)
+					p.prefix = capturePrefixFingerprint(snap, splitIdx)
 					p.projectPrefix = append(p.projectPrefix[:len(p.projectPrefix):len(p.projectPrefix)], deltaProj...)
 					p.projectPrefix = p.projectPrefix[:len(p.projectPrefix):len(p.projectPrefix)]
 					p.visiblePrefix = append(p.visiblePrefix[:len(p.visiblePrefix):len(p.visiblePrefix)], deltaVis...)
@@ -712,8 +733,8 @@ func ensureTurnPrefixMemo(snap session.ViewState, splitIdx int) (chatTurnPrefixM
 
 	var maxSeq float64
 	for i := 0; i < splitIdx; i++ {
-		if snap.Messages[i].Seq > maxSeq {
-			maxSeq = snap.Messages[i].Seq
+		if seq := snap.MessageAt(i).Seq; seq > maxSeq {
+			maxSeq = seq
 		}
 	}
 	for _, r := range snap.WorkflowRuns {
@@ -727,15 +748,14 @@ func ensureTurnPrefixMemo(snap session.ViewState, splitIdx int) (chatTurnPrefixM
 		}
 	}
 
-	prefixSnap := snap
-	prefixSnap.Messages = snap.Messages[:splitIdx]
-	projPrefix := buildChatMessages(prefixSnap)
+	prefixMsgs := viewMessageRange(snap, 0, splitIdx)
+	projPrefix := buildChatMessagesSlice(prefixMsgs, snap.WorkflowRuns)
 	for i := range projPrefix {
 		projPrefix[i].TurnDelivery = ownProjectionDelivery(projPrefix[i].TurnDelivery)
 		projPrefix[i].Files = ownProjectionFiles(projPrefix[i].Files)
 	}
 	visPrefix := visibleChatMessages(projPrefix)
-	todo, todoLast, todoKnown := todoBaselinesStateFor(prefixSnap.Messages, snap.HistoryHasMore)
+	todo, todoLast, todoKnown := todoBaselinesStateFor(prefixMsgs, snap.HistoryHasMore)
 	runs := ownWorkflowSources(snap.WorkflowRuns)
 
 	next := chatTurnPrefixMemo{
@@ -743,7 +763,7 @@ func ensureTurnPrefixMemo(snap session.ViewState, splitIdx int) (chatTurnPrefixM
 		selected:       snap.SelectedID,
 		binding:        snap.PlanHistoryBinding,
 		historyHasMore: snap.HistoryHasMore,
-		prefix:         capturePrefixFingerprint(snap.Messages, splitIdx),
+		prefix:         capturePrefixFingerprint(snap, splitIdx),
 		runs:           runs,
 		turns:          make(map[float64]struct{}, 64),
 		turnSeqs:       make(map[float64]struct{}, 64),
@@ -755,7 +775,7 @@ func ensureTurnPrefixMemo(snap session.ViewState, splitIdx int) (chatTurnPrefixM
 		todoLast:       todoLast,
 		todoKnown:      todoKnown,
 	}
-	next.recordSegmentMetadata(prefixSnap.Messages, projPrefix)
+	next.recordSegmentMetadata(prefixMsgs, projPrefix)
 
 	cp.mu.Lock()
 	gen := cp.turnPrefix.gen + 1
@@ -777,14 +797,14 @@ func projectRangeWithTurnPrefix(
 	if !ok {
 		return nil, nil, nil, 0, 0, false
 	}
-	tail := snap.Messages[splitIdx:limit]
+	tail := viewMessageRange(snap, splitIdx, limit)
 	if len(tail) == 0 {
 		return p.projectPrefix, p.visiblePrefix, p.todo, p.gen, len(p.visiblePrefix), true
 	}
 	if !p.canIsolateRawSegment(tail, snap.WorkflowRuns) {
 		return nil, nil, nil, 0, 0, false
 	}
-	tailProj := buildChatMessages(session.ViewState{Messages: tail, SelectedID: snap.SelectedID})
+	tailProj := buildChatMessagesSlice(tail, nil)
 	if !p.canIsolateProjectedSegment(tailProj) {
 		return nil, nil, nil, 0, 0, false
 	}
@@ -879,9 +899,10 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 	if cached.matches(snap) {
 		return cached.project
 	}
-	splitIdx := findLastSettledTurnEndSplit(snap.Messages)
-	if n := len(snap.Messages); n >= 2 && isStreamingTailMessage(snap.Messages[n-1], snap.WorkflowRuns) {
-		tail := snap.Messages[n-1]
+	n := snap.MessageCount()
+	splitIdx := findLastSettledTurnEndSplit(snap)
+	if n >= 2 && isStreamingTailMessage(snap.MessageAt(n-1), snap.WorkflowRuns) {
+		tail := snap.MessageAt(n - 1)
 		tail.TurnDelivery = ownProjectionDelivery(tail.TurnDelivery)
 		tail.Files = ownProjectionFiles(tail.Files)
 		cp.mu.Lock()
@@ -903,8 +924,8 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 				visPrefixLen:  visPrefixLen,
 				messages:      n,
 				runs:          len(snap.WorkflowRuns),
-				firstID:       snap.Messages[0].ID,
-				lastID:        snap.Messages[n-1].ID,
+				firstID:       snap.MessageAt(0).ID,
+				lastID:        tail.ID,
 				project:       out,
 				visible:       vis,
 				visibleReady:  true,
@@ -925,15 +946,14 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 			projPrefix, visPrefix, todo, turnPrefixGen, visPrefixLen, usedTurnPrefix = projectRangeWithTurnPrefix(snap, n-1, splitIdx)
 		}
 		if !usedTurnPrefix {
-			prefixSnap := snap
-			prefixSnap.Messages = snap.Messages[:n-1]
-			projPrefix = buildChatMessages(prefixSnap)
+			prefixMsgs := viewMessageRange(snap, 0, n-1)
+			projPrefix = buildChatMessagesSlice(prefixMsgs, snap.WorkflowRuns)
 			for i := range projPrefix {
 				projPrefix[i].TurnDelivery = ownProjectionDelivery(projPrefix[i].TurnDelivery)
 				projPrefix[i].Files = ownProjectionFiles(projPrefix[i].Files)
 			}
 			visPrefix = visibleChatMessages(projPrefix)
-			todo = todoBaselinesFor(prefixSnap.Messages, snap.HistoryHasMore)
+			todo = todoBaselinesFor(prefixMsgs, snap.HistoryHasMore)
 		}
 		projectBuf := make([]session.Message, len(projPrefix)+1)
 		copy(projectBuf, projPrefix)
@@ -941,7 +961,7 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 		visibleBuf := make([]session.Message, len(visPrefix)+1)
 		copy(visibleBuf, visPrefix)
 		visibleBuf[len(visPrefix)] = tail
-		prefixFP := capturePrefixFingerprint(snap.Messages, n-1)
+		prefixFP := capturePrefixFingerprint(snap, n-1)
 		runs := ownWorkflowSources(snap.WorkflowRuns)
 
 		cp.mu.Lock()
@@ -970,8 +990,8 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 			visPrefixLen:  visPrefixLen,
 			messages:      n,
 			runs:          len(snap.WorkflowRuns),
-			firstID:       snap.Messages[0].ID,
-			lastID:        snap.Messages[n-1].ID,
+			firstID:       snap.MessageAt(0).ID,
+			lastID:        tail.ID,
 			project:       projectBuf,
 			visible:       visibleBuf,
 			visibleReady:  true,
@@ -981,7 +1001,7 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 		cp.mu.Unlock()
 		return projectBuf
 	}
-	if n := len(snap.Messages); splitIdx > 0 && splitIdx < n {
+	if splitIdx > 0 && splitIdx < n {
 		if projOut, visOut, todo, turnPrefixGen, visPrefixLen, ok := projectRangeWithTurnPrefix(snap, n, splitIdx); ok {
 			cp.mu.Lock()
 			cp.revision = chatRevisionProjection{
@@ -990,8 +1010,8 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 				visPrefixLen:  visPrefixLen,
 				messages:      n,
 				runs:          len(snap.WorkflowRuns),
-				firstID:       snap.Messages[0].ID,
-				lastID:        snap.Messages[n-1].ID,
+				firstID:       snap.MessageAt(0).ID,
+				lastID:        snap.MessageAt(n - 1).ID,
 				project:       projOut,
 				visible:       visOut,
 				visibleReady:  true,
@@ -1009,9 +1029,9 @@ func projectChatMessages(snap session.ViewState) []session.Message {
 		out[i].TurnDelivery = ownProjectionDelivery(out[i].TurnDelivery)
 		out[i].Files = ownProjectionFiles(out[i].Files)
 	}
-	next := chatRevisionProjection{key: key, messages: len(snap.Messages), runs: len(snap.WorkflowRuns), project: out}
-	if n := len(snap.Messages); n > 0 {
-		next.firstID, next.lastID = snap.Messages[0].ID, snap.Messages[n-1].ID
+	next := chatRevisionProjection{key: key, messages: n, runs: len(snap.WorkflowRuns), project: out}
+	if n > 0 {
+		next.firstID, next.lastID = snap.MessageAt(0).ID, snap.MessageAt(n-1).ID
 	}
 	cp.mu.Lock()
 	cp.revision = next
@@ -1047,7 +1067,7 @@ func visibleProjectedMessages(snap session.ViewState) []session.Message {
 func projectedTodoBaselines(snap session.ViewState) map[string]*todoBaseline {
 	cp := chatProjectionOf(snap)
 	if !snap.HistoryProjectionKey().Valid() {
-		return todoBaselinesFor(snap.Messages, snap.HistoryHasMore)
+		return todoBaselinesForView(snap)
 	}
 	projectChatMessages(snap) // records this view's revision
 	cp.mu.Lock()
@@ -1056,7 +1076,7 @@ func projectedTodoBaselines(snap session.ViewState) map[string]*todoBaseline {
 		return r.todo
 	}
 	cp.mu.Unlock()
-	out := todoBaselinesFor(snap.Messages, snap.HistoryHasMore)
+	out := todoBaselinesForView(snap)
 	cp.mu.Lock()
 	if r := &cp.revision; r.matches(snap) {
 		r.todo, r.todoReady = out, true
@@ -1068,7 +1088,7 @@ func projectedTodoBaselines(snap session.ViewState) map[string]*todoBaseline {
 func projectedFileMentionResolver(snap session.ViewState, closing session.Message) func(string) string {
 	cp := chatProjectionOf(snap)
 	if !snap.HistoryProjectionKey().Valid() || closing.Seq <= 0 || closing.Streaming {
-		return FileMentionResolver(snap.Messages, closing)
+		return fileMentionResolverView(snap, closing)
 	}
 	projectChatMessages(snap)
 	cp.mu.Lock()
@@ -1079,7 +1099,7 @@ func projectedFileMentionResolver(snap session.ViewState, closing session.Messag
 		}
 	}
 	cp.mu.Unlock()
-	fn := buildMentionProjectedResolver(snap.HistoryProjectionKey(), snap.Messages, closing)
+	fn := buildMentionProjectedResolverView(snap.HistoryProjectionKey(), snap, closing)
 	cp.mu.Lock()
 	if r := &cp.revision; r.matches(snap) {
 		if r.mentions == nil {
@@ -1094,7 +1114,7 @@ func projectedFileMentionResolver(snap session.ViewState, closing session.Messag
 func projectedLatestEditable(snap session.ViewState) (seq float64, textOnly bool) {
 	cp := chatProjectionOf(snap)
 	if !snap.HistoryProjectionKey().Valid() {
-		seq = session.LatestEditableMessage(snap.Messages)
+		seq = session.LatestEditableMessageView(snap)
 		probe := snap
 		probe.SelectedID = "_"
 		probe.PromptBusy = false
@@ -1108,7 +1128,7 @@ func projectedLatestEditable(snap session.ViewState) (seq float64, textOnly bool
 		return r.editSeq, r.editTextOnly
 	}
 	cp.mu.Unlock()
-	seq = session.LatestEditableMessage(snap.Messages)
+	seq = session.LatestEditableMessageView(snap)
 	if seq > 0 {
 		probe := snap
 		probe.SelectedID = "_"
@@ -1129,10 +1149,10 @@ func projectedLatestEditable(snap session.ViewState) (seq float64, textOnly bool
 // message on every render pass.
 func projectChatMessageSources(snap session.ViewState) []session.Message {
 	cp := chatProjectionOf(snap)
-	n := len(snap.Messages)
+	n := snap.MessageCount()
 	runCount := len(snap.WorkflowRuns)
 	cp.mu.Lock()
-	if cp.ready && cp.key.count == n && cp.key.runs == runCount && cp.key.selected == snap.SelectedID && cp.key.total <= chatSourceByteLimit && sameMessageSources(cp.source, snap.Messages) && sameWorkflowSources(cp.runs, snap.WorkflowRuns) {
+	if cp.ready && cp.key.count == n && cp.key.runs == runCount && cp.key.selected == snap.SelectedID && cp.key.total <= chatSourceByteLimit && sameMessageSourcesView(cp.source, snap) && sameWorkflowSources(cp.runs, snap.WorkflowRuns) {
 		out := cp.project
 		cp.mu.Unlock()
 		return out
@@ -1140,10 +1160,10 @@ func projectChatMessageSources(snap session.ViewState) []session.Message {
 	cp.mu.Unlock()
 
 	total := 0
-	for i := range snap.Messages {
-		msg := &snap.Messages[i]
+	for i := 0; i < n; i++ {
+		msg := snap.MessageAt(i)
 		total += len(msg.Raw) + len(msg.Body)
-		if !plainProjectionMessage(msg) {
+		if !plainProjectionMessage(&msg) {
 			// Complex presentation metadata has its own mutable lifecycle. Until it has
 			// an explicit owned identity, rebuild rather than reuse a stale projection.
 			return buildChatMessages(snap)
@@ -1169,8 +1189,8 @@ func projectChatMessageSources(snap session.ViewState) []session.Message {
 		out[i].Files = ownProjectionFiles(out[i].Files)
 	}
 	source := make([]chatMessageSource, n)
-	for i := range snap.Messages {
-		msg := snap.Messages[i]
+	for i := 0; i < n; i++ {
+		msg := snap.MessageAt(i)
 		source[i] = chatMessageSource{message: plainProjectionValue(msg), raw: string(msg.Raw), content: string(msg.ContentBlock), timing: ownProjectionTiming(msg.TrajectoryTime), delivery: ownProjectionDelivery(msg.TurnDelivery), files: ownProjectionFiles(msg.Files)}
 	}
 	runs := ownWorkflowSources(snap.WorkflowRuns)
@@ -1181,7 +1201,11 @@ func projectChatMessageSources(snap session.ViewState) []session.Message {
 }
 
 func buildChatMessages(snap session.ViewState) []session.Message {
-	return session.ProjectTurnDeliveryMessages(session.ProjectToolMessages(session.ProjectWorkflowMessages(session.WithSubmittedPlanCards(snap.Messages), snap.WorkflowRuns)))
+	return buildChatMessagesSlice(snap.FlatMessages(), snap.WorkflowRuns)
+}
+
+func buildChatMessagesSlice(messages []session.Message, runs []workflowrun.Run) []session.Message {
+	return session.ProjectTurnDeliveryMessages(session.ProjectToolMessages(session.ProjectWorkflowMessages(session.WithSubmittedPlanCards(messages), runs)))
 }
 
 type chatMessageSource struct {
@@ -1229,6 +1253,20 @@ func sameMessageSources(source []chatMessageSource, messages []session.Message) 
 	}
 	for i := range messages {
 		if !sameSingleMessageSource(&source[i], &messages[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameMessageSourcesView(source []chatMessageSource, snap session.ViewState) bool {
+	n := snap.MessageCount()
+	if len(source) != n {
+		return false
+	}
+	for i := 0; i < n; i++ {
+		msg := snap.MessageAt(i)
+		if !sameSingleMessageSource(&source[i], &msg) {
 			return false
 		}
 	}
