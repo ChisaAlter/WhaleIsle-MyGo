@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -187,6 +188,7 @@ func TestSelectedCommitHookFailurePreservesIndex(t *testing.T) {
 	run("add", "b.txt")
 	before := run("diff", "--cached", "--binary")
 	head := run("rev-parse", "HEAD")
+	run("config", "core.hooksPath", ".git/hooks")
 	os.WriteFile(filepath.Join(root, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\necho fixture-hook-failure >&2\nexit 1\n"), 0700)
 	p, e := PrepareSelectedCommit(context.Background(), root, []string{"a.txt"}, "")
 	if e != nil {
@@ -240,6 +242,7 @@ func TestSelectedCommitRejectsHookChangingReviewedIndex(t *testing.T) {
 	write("a.txt", "selected\n")
 	write("b.txt", "unselected\n")
 	head := run("rev-parse", "HEAD")
+	run("config", "core.hooksPath", ".git/hooks")
 	os.WriteFile(filepath.Join(root, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\ngit add b.txt\n"), 0700)
 	p, e := PrepareSelectedCommit(context.Background(), root, []string{"a.txt"}, "")
 	if e != nil {
@@ -282,6 +285,7 @@ func TestSelectedCommitScratchIndexDoesNotRunIndexHooks(t *testing.T) {
 	root, run, write := selectionRepo(t)
 	write("a.txt", "selected\n")
 	write("b.txt", "unselected\n")
+	run("config", "core.hooksPath", ".git/hooks")
 	os.WriteFile(filepath.Join(root, ".git", "hooks", "post-index-change"), []byte("#!/bin/sh\nif test \"$FIXTURE_RECURSION\" != yes; then FIXTURE_RECURSION=yes git add b.txt; fi\n"), 0700)
 	p, e := PrepareSelectedCommit(context.Background(), root, []string{"a.txt"}, "")
 	if e != nil {
@@ -307,5 +311,130 @@ func TestSelectedCommitRejectsRenameAcrossWorkspaceBoundary(t *testing.T) {
 	run("mv", "a.txt", "sub/moved.txt")
 	if _, e := PrepareSelectedCommit(context.Background(), filepath.Join(root, "sub"), []string{"moved.txt"}, ""); e == nil {
 		t.Fatal("cross-workspace rename interpreted as local path")
+	}
+}
+
+func TestSelectedCommitAllowsNonDirectoryHooksPath(t *testing.T) {
+	cases := []struct {
+		name      string
+		hooksPath func(t *testing.T, root string) string
+	}{
+		{
+			name: "devnull",
+			hooksPath: func(t *testing.T, _ string) string {
+				return os.DevNull
+			},
+		},
+		{
+			name: "regular-file",
+			hooksPath: func(t *testing.T, _ string) string {
+				p := filepath.Join(t.TempDir(), "not-a-dir")
+				if err := os.WriteFile(p, []byte("plain file\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return p
+			},
+		},
+		{
+			name: "missing-dir",
+			hooksPath: func(t *testing.T, _ string) string {
+				return filepath.Join(t.TempDir(), "missing-hooks")
+			},
+		},
+		{
+			name: "symlink-to-file",
+			hooksPath: func(t *testing.T, _ string) string {
+				dir := t.TempDir()
+				target := filepath.Join(dir, "target")
+				if err := os.WriteFile(target, []byte("plain file\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				link := filepath.Join(dir, "hooks-link")
+				if err := os.Symlink(target, link); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				return link
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, run, write := selectionRepo(t)
+			run("config", "core.hooksPath", filepath.ToSlash(tc.hooksPath(t, root)))
+			write("a.txt", "selected working copy\n")
+			write("b.txt", "unrelated staged\n")
+			run("add", "b.txt")
+			before := run("diff", "--cached", "--binary")
+
+			p, e := PrepareSelectedCommit(context.Background(), root, []string{"a.txt"}, "")
+			if e != nil {
+				t.Fatal(e)
+			}
+			hooksDir, e := guardedCommitHooks(context.Background(), root, p)
+			if e != nil {
+				t.Fatalf("guardedCommitHooks failed: %v", e)
+			}
+			defer os.RemoveAll(hooksDir)
+			scriptBytes, e := os.ReadFile(filepath.Join(hooksDir, "pre-commit"))
+			if e != nil {
+				t.Fatalf("read generated pre-commit hook: %v", e)
+			}
+			script := string(scriptBytes)
+			if strings.Contains(script, "original=") {
+				t.Fatalf("non-directory hooksPath should skip hook forwarding, got:\n%s", script)
+			}
+			if !strings.Contains(script, "git write-tree") || !strings.Contains(script, "Hook changed HEAD.") {
+				t.Fatalf("non-directory hooksPath missing tree/HEAD guards, got:\n%s", script)
+			}
+
+			result, e := CommitSelectedReviewed(context.Background(), root, "selected with non-dir hooksPath", p)
+			if e != nil {
+				t.Fatalf("CommitSelectedReviewed failed: %v", e)
+			}
+			if !result.Committed {
+				t.Fatal("missing commit completion")
+			}
+			if got := run("show", "--format=", "--name-only", "HEAD"); got != "a.txt" {
+				t.Fatalf("committed wrong paths: %s", got)
+			}
+			if got := run("diff", "--cached", "--binary"); got != before {
+				t.Fatalf("unrelated staging changed: %s", got)
+			}
+			if got := run("diff", "--cached", "--", "a.txt"); got != "" {
+				t.Fatalf("committed selection remains staged: %s", got)
+			}
+		})
+	}
+}
+
+func TestSelectedCommitFailsClosedOnUnreadableHooksDir(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 permission check requires non-root Unix")
+	}
+	root, run, write := selectionRepo(t)
+	hooksDir := filepath.Join(t.TempDir(), "unreadable-hooks")
+	if err := os.Mkdir(hooksDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(hooksDir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(hooksDir, 0700)
+	})
+	run("config", "core.hooksPath", hooksDir)
+	write("a.txt", "selected\n")
+	head := run("rev-parse", "HEAD")
+
+	p, e := PrepareSelectedCommit(context.Background(), root, []string{"a.txt"}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = CommitSelectedReviewed(context.Background(), root, "must fail closed", p); e == nil {
+		t.Fatal("unreadable hooks directory should fail closed")
+	}
+	if got := run("rev-parse", "HEAD"); got != head {
+		t.Fatal("failed commit moved HEAD")
 	}
 }

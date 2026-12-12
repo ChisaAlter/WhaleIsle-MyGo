@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -121,32 +120,32 @@ func DownloadAndStageOpts(ctx context.Context, opt StageOptions) (ApplyResult, e
 	if maxBytes < 1 || maxBytes > 8<<30 || opt.ExpectSize > maxBytes {
 		return ApplyResult{}, fmt.Errorf("installer exceeds download size limit")
 	}
-	client := hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
-	destDir := opt.DestDir
-	if destDir == "" {
-		destDir = filepath.Join(os.TempDir(), "whaleisle-updates")
+	client := hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
+	destDir, destLeaf, workLeaf, dest, work, err := resolveStagePaths(opt.DestDir, releaseURL, opt.Resume)
+	if err != nil {
+		return ApplyResult{}, err
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return ApplyResult{}, err
 	}
-	dest := stageFileName(destDir, releaseURL)
-	work := dest
-	if opt.Resume {
-		work += ".part"
+	stageRoot, err := os.OpenRoot(destDir)
+	if err != nil {
+		return ApplyResult{}, err
 	}
+	defer stageRoot.Close()
 	reportStagePhase(ctx, opt.OnPhase, StageDownloading)
-	n, sum, err := receiveUpdatePayload(ctx, opt, client, work, maxBytes)
+	n, sum, err := receiveUpdatePayload(ctx, opt, client, stageRoot, destDir, workLeaf, maxBytes)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	reportStagePhase(ctx, opt.OnPhase, StageVerifying)
 	if opt.ExpectSize > 0 && n != opt.ExpectSize {
-		_ = os.Remove(work)
+		_ = stageRoot.Remove(workLeaf)
 		return ApplyResult{}, fmt.Errorf("size mismatch: got %d want %d", n, opt.ExpectSize)
 	}
 	expect := strings.ToLower(strings.TrimSpace(opt.ExpectSHA256))
 	if expect != "" && expect != sum {
-		_ = os.Remove(work)
+		_ = stageRoot.Remove(workLeaf)
 		return ApplyResult{}, fmt.Errorf("sha256 mismatch")
 	}
 
@@ -156,14 +155,14 @@ func DownloadAndStageOpts(ctx context.Context, opt StageOptions) (ApplyResult, e
 	})
 	if err != nil {
 		if !opt.Resume || ctx.Err() == nil {
-			_ = os.Remove(work)
+			_ = stageRoot.Remove(workLeaf)
 		}
 		return ApplyResult{}, err
 	}
 
 	if err := ctx.Err(); err != nil {
 		if !opt.Resume {
-			_ = os.Remove(work)
+			_ = stageRoot.Remove(workLeaf)
 		}
 		return ApplyResult{}, err
 	}
@@ -172,15 +171,15 @@ func DownloadAndStageOpts(ctx context.Context, opt StageOptions) (ApplyResult, e
 	}
 	if err := ctx.Err(); err != nil {
 		if !opt.Resume {
-			_ = os.Remove(work)
+			_ = stageRoot.Remove(workLeaf)
 		}
 		return ApplyResult{}, err
 	}
 	if opt.Resume {
-		if err := os.Rename(work, dest); err != nil {
+		if err := stageRoot.Rename(workLeaf, destLeaf); err != nil {
 			return ApplyResult{}, err
 		}
-		_ = os.Remove(work + ".json")
+		_ = stageRoot.Remove(workLeaf + ".json")
 	}
 	out := ApplyResult{
 		Path:      dest,

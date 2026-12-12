@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"whaleisle/internal/rootio"
 )
 
 // PatchOptions configures ApplyBlockPatch.
@@ -93,16 +95,19 @@ func ApplyBlockPatchOpts(ctx context.Context, opt PatchOptions) (ApplyResult, er
 			return ApplyResult{}, err
 		}
 	}
-	opt.HTTPClient = hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
+	opt.HTTPClient = hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
 	client := opt.HTTPClient
 	var partial *os.File
 	var partialSize int64
 	if opt.Resume {
-		dir := opt.DestDir
-		if dir == "" {
-			dir = filepath.Join(os.TempDir(), "whaleisle-updates")
+		destDir, _, partLeaf, _, _, err := resolveStagePaths(opt.DestDir, releaseURL, true)
+		if err != nil {
+			return ApplyResult{}, err
 		}
-		partial, _ = os.Open(stageFileName(dir, releaseURL) + ".part")
+		if root, err := os.OpenRoot(destDir); err == nil {
+			partial, _ = root.Open(partLeaf)
+			_ = root.Close()
+		}
 		if partial != nil {
 			defer partial.Close()
 			if st, err := partial.Stat(); err == nil {
@@ -149,21 +154,26 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 	if _, err := validateDownloadURL(opt.Feed.URL); err != nil {
 		return ApplyResult{}, err
 	}
-	client := hardenDownloadClient(opt.HTTPClient, 5*time.Minute)
+	client := hardenDownloadClient(ctx, opt.HTTPClient, 5*time.Minute)
 	releaseURL := strings.TrimSpace(opt.Feed.URL)
 
-	destDir := opt.DestDir
-	if destDir == "" {
-		destDir = filepath.Join(os.TempDir(), "whaleisle-updates")
+	destDir, destLeaf, _, dest, _, err := resolveStagePaths(opt.DestDir, releaseURL, false)
+	if err != nil {
+		return ApplyResult{}, err
+	}
+	usePart := opt.Resume || sameFilePath(opt.OldPath, dest)
+	destDir, destLeaf, partLeaf, dest, part, err := resolveStagePaths(destDir, releaseURL, usePart)
+	if err != nil {
+		return ApplyResult{}, err
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return ApplyResult{}, err
 	}
-	dest := stageFileName(destDir, releaseURL)
-	part := dest
-	if opt.Resume || sameFilePath(opt.OldPath, dest) {
-		part = dest + ".part"
+	stageRoot, err := os.OpenRoot(destDir)
+	if err != nil {
+		return ApplyResult{}, err
 	}
+	defer stageRoot.Close()
 
 	outSize := info.FileSize
 	if outSize <= 0 {
@@ -182,11 +192,10 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 	}
 
 	var f *os.File
-	var err error
 	if opt.Resume {
-		f, err = os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0600)
+		f, err = stageRoot.OpenFile(partLeaf, os.O_CREATE|os.O_RDWR, 0600)
 	} else {
-		f, err = os.Create(part)
+		f, err = stageRoot.Create(partLeaf)
 	}
 	if err != nil {
 		return ApplyResult{}, err
@@ -196,7 +205,7 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 	defer func() {
 		_ = f.Close()
 		if cleanup && !retainPartial {
-			_ = os.Remove(part)
+			_ = stageRoot.Remove(partLeaf)
 		}
 	}()
 	if err := f.Truncate(outSize); err != nil {
@@ -222,7 +231,8 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 		if ctx.Err() != nil {
 			return ApplyResult{}, ctx.Err()
 		}
-		if opt.Resume && blockReusable(f, outSize, b) {
+		isFirstNeeded := len(need) > 0 && i == need[0] && firstRange != nil
+		if opt.Resume && !isFirstNeeded && blockReusable(f, outSize, b) {
 			copied++
 			progress(b.Size)
 			continue
@@ -242,8 +252,9 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 			continue
 		}
 		var data []byte
-		if fetched == 0 && firstRange != nil {
+		if isFirstNeeded {
 			data = firstRange
+			firstRange = nil
 		} else {
 			var err error
 			data, err = FetchRange(ctx, releaseURL, b.Offset, b.Size, client)
@@ -300,12 +311,12 @@ func reconstructFromBlocks(ctx context.Context, opt PatchOptions, old *os.File, 
 	if err := ctx.Err(); err != nil {
 		return ApplyResult{}, err
 	}
-	if part != dest {
-		if err := os.Rename(part, dest); err != nil {
+	if partLeaf != destLeaf {
+		if err := stageRoot.Rename(partLeaf, destLeaf); err != nil {
 			return ApplyResult{}, err
 		}
 	}
-	_ = os.Remove(part + ".json")
+	_ = stageRoot.Remove(partLeaf + ".json")
 	cleanup = false
 	out := ApplyResult{
 		Path:          dest,
@@ -405,38 +416,21 @@ func hashFileBounded(path string, maxBytes int64) (string, int64, error) {
 }
 
 const (
-	defaultStageExeName = "WhaleIsle-update.exe"
-	defaultStageDmgName = "WhaleIsle-update.dmg"
-	maxStageFileNameLen = 128
+	defaultStageFileName = "WhaleIsle-update.exe"
+	defaultStageExeName  = defaultStageFileName
+	defaultStageDmgName  = "WhaleIsle-update.dmg"
+	maxStageFileNameLen  = 128
 )
 
-func sanitizeStageFileName(releaseURL string) string {
-	raw := rawStageBaseName(releaseURL)
-	if isSafeStageFileName(raw) {
-		return raw
-	}
-	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(raw)), ".dmg") {
-		return defaultStageDmgName
-	}
-	return defaultStageExeName
+func hasWindowsDrivePrefix(name string) bool {
+	return len(name) >= 2 && name[1] == ':' && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z'))
 }
 
-func rawStageBaseName(releaseURL string) string {
-	trimmed := strings.TrimSpace(releaseURL)
-	if trimmed == "" {
-		return ""
+func fallbackStageFileName(candidate string) string {
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(candidate)), ".dmg") {
+		return defaultStageDmgName
 	}
-	if u, err := url.Parse(trimmed); err == nil {
-		if u.Path != "" {
-			return path.Base(u.Path)
-		}
-		if u.Scheme != "" {
-			return ""
-		}
-	}
-	noQuery := strings.SplitN(trimmed, "?", 2)[0]
-	noFrag := strings.SplitN(noQuery, "#", 2)[0]
-	return filepath.Base(noFrag)
+	return defaultStageFileName
 }
 
 func isSafeStageFileName(name string) bool {
@@ -456,8 +450,85 @@ func isSafeStageFileName(name string) bool {
 	return true
 }
 
+func stageLeafName(releaseURL string) string {
+	u, err := url.Parse(strings.TrimSpace(releaseURL))
+	if err != nil || u.Path == "" || strings.HasSuffix(u.Path, "/") {
+		return defaultStageFileName
+	}
+	candidate := path.Base(u.Path)
+	if strings.ContainsRune(candidate, 0) || hasWindowsDrivePrefix(candidate) || !isSafeStageFileName(candidate) {
+		return fallbackStageFileName(candidate)
+	}
+	leaf, err := rootio.ValidateSingleName(candidate)
+	if err != nil || !isSafeStageFileName(leaf) {
+		return fallbackStageFileName(candidate)
+	}
+	return leaf
+}
+
 func stageFileName(destDir, releaseURL string) string {
-	return filepath.Join(destDir, sanitizeStageFileName(releaseURL))
+	return filepath.Join(filepath.Clean(destDir), stageLeafName(releaseURL))
+}
+
+func resolveStageDir(destDir string) string {
+	if strings.TrimSpace(destDir) == "" {
+		destDir = filepath.Join(os.TempDir(), "whaleisle-updates")
+	}
+	return filepath.Clean(destDir)
+}
+
+func ensurePathWithinDir(baseDir, targetPath string) error {
+	absBase, err := filepath.Abs(filepath.Clean(baseDir))
+	if err != nil {
+		return fmt.Errorf("resolve staging directory: %w", err)
+	}
+	absTarget, err := filepath.Abs(filepath.Clean(targetPath))
+	if err != nil {
+		return fmt.Errorf("resolve staging target: %w", err)
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil {
+		return fmt.Errorf("staging path escapes destination directory: %w", err)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) || strings.ContainsAny(rel, `/\`) {
+		return fmt.Errorf("staging path %q escapes destination directory %q", targetPath, baseDir)
+	}
+	if _, err := rootio.ValidateSingleName(rel); err != nil {
+		return fmt.Errorf("staging path %q escapes destination directory %q: %w", targetPath, baseDir, err)
+	}
+	return nil
+}
+
+func resolveStagePaths(destDir, releaseURL string, usePart bool) (cleanDir, destLeaf, workLeaf, destPath, workPath string, err error) {
+	cleanDir = resolveStageDir(destDir)
+	destLeaf = stageLeafName(releaseURL)
+	if _, err = rootio.ValidateSingleName(destLeaf); err != nil {
+		return "", "", "", "", "", err
+	}
+	workLeaf = destLeaf
+	if usePart {
+		workLeaf = destLeaf + ".part"
+	}
+	if _, err = rootio.ValidateSingleName(workLeaf); err != nil {
+		return "", "", "", "", "", err
+	}
+	metaLeaf := workLeaf + ".json"
+	if _, err = rootio.ValidateSingleName(metaLeaf); err != nil {
+		return "", "", "", "", "", err
+	}
+	destPath = filepath.Join(cleanDir, destLeaf)
+	workPath = filepath.Join(cleanDir, workLeaf)
+	metaPath := filepath.Join(cleanDir, metaLeaf)
+	if err = ensurePathWithinDir(cleanDir, destPath); err != nil {
+		return "", "", "", "", "", err
+	}
+	if err = ensurePathWithinDir(cleanDir, workPath); err != nil {
+		return "", "", "", "", "", err
+	}
+	if err = ensurePathWithinDir(cleanDir, metaPath); err != nil {
+		return "", "", "", "", "", err
+	}
+	return cleanDir, destLeaf, workLeaf, destPath, workPath, nil
 }
 
 func sameFilePath(a, b string) bool {

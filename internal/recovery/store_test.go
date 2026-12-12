@@ -1,12 +1,18 @@
 package recovery
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -48,6 +54,24 @@ func TestRestartAndConflictingInstance(t *testing.T) {
 	}
 }
 
+func assertValidLockOwnerDiagnostics(t *testing.T, lockPath string, wantPID int) {
+	t.Helper()
+	raw, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("read lock diagnostics: %v", err)
+	}
+	var info lockOwnerInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatalf("invalid lock diagnostic payload %q: %v", raw, err)
+	}
+	if info.PID != wantPID {
+		t.Fatalf("lock pid = %d, want %d", info.PID, wantPID)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, info.CreatedAt); err != nil {
+		t.Fatalf("invalid lock timestamp %q: %v", info.CreatedAt, err)
+	}
+}
+
 func TestInvalidAndLockedFilesArePreserved(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, FileName)
@@ -63,10 +87,15 @@ func TestInvalidAndLockedFilesArePreserved(t *testing.T) {
 		t.Fatal("corrupt original changed")
 	}
 	os.Remove(path)
-	s, _ := Open(dir)
-	if err := os.WriteFile(path+".lock", nil, 0600); err != nil {
+	s, err := Open(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
+	release, err := acquireLock(path + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
 	if err := s.Update(func(v *State) { v.Workspace = "blocked" }); !errors.Is(err, ErrBusy) {
 		t.Fatalf("locked writer: %v", err)
 	}
@@ -75,6 +104,37 @@ func TestInvalidAndLockedFilesArePreserved(t *testing.T) {
 	}
 	if s.Snapshot().Workspace != "" {
 		t.Fatal("failed write changed memory")
+	}
+}
+
+func TestEmptyAndMalformedLockFileDoNotBlockUpdate(t *testing.T) {
+	cases := []struct {
+		name    string
+		content []byte
+	}{
+		{name: "zero-byte", content: nil},
+		{name: "truncated-json", content: []byte(`{"pid":`)},
+		{name: "malformed-payload", content: []byte("not-json-at-all\n")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			lockPath := filepath.Join(dir, FileName+".lock")
+			if err := os.WriteFile(lockPath, tc.content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Update(func(v *State) { v.Workspace = "/recovered-" + tc.name }); err != nil {
+				t.Fatalf("Update blocked by %s lock file: %v", tc.name, err)
+			}
+			if got := s.Snapshot().Workspace; got != "/recovered-"+tc.name {
+				t.Fatalf("workspace = %q, want %q", got, "/recovered-"+tc.name)
+			}
+			assertValidLockOwnerDiagnostics(t, lockPath, os.Getpid())
+		})
 	}
 }
 
@@ -89,56 +149,65 @@ func TestLockFileContainsOwnerDiagnosticsAndRespectsErrBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
 
-	raw, err := os.ReadFile(lockPath)
-	if err != nil {
-		release()
-		t.Fatal(err)
-	}
-	var info lockOwnerInfo
-	if err := json.Unmarshal(raw, &info); err != nil {
-		release()
-		t.Fatalf("invalid lock diagnostic payload %q: %v", raw, err)
-	}
-	if info.PID != os.Getpid() {
-		release()
-		t.Fatalf("lock pid = %d, want %d", info.PID, os.Getpid())
-	}
-	if _, err := time.Parse(time.RFC3339Nano, info.CreatedAt); err != nil {
-		release()
-		t.Fatalf("invalid lock timestamp %q: %v", info.CreatedAt, err)
+	var rawBefore []byte
+	if runtime.GOOS != "windows" {
+		assertValidLockOwnerDiagnostics(t, lockPath, os.Getpid())
+		rawBefore, err = os.ReadFile(lockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if _, err := acquireLock(lockPath); !errors.Is(err, ErrBusy) {
-		release()
 		t.Fatalf("second acquireLock got %v, want ErrBusy", err)
 	}
 	if err := s.Update(func(v *State) { v.Workspace = "blocked" }); !errors.Is(err, ErrBusy) {
-		release()
 		t.Fatalf("Update while locked got %v, want ErrBusy", err)
 	}
-	afterRaw, err := os.ReadFile(lockPath)
-	if err != nil || !bytes.Equal(afterRaw, raw) {
-		release()
-		t.Fatalf("lock diagnostics altered while busy: %q vs %q (%v)", afterRaw, raw, err)
+	if runtime.GOOS != "windows" {
+		afterRaw, err := os.ReadFile(lockPath)
+		if err != nil || !bytes.Equal(afterRaw, rawBefore) {
+			t.Fatalf("lock diagnostics altered while busy: %q vs %q (%v)", afterRaw, rawBefore, err)
+		}
 	}
 
 	release()
-	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("lock not removed after release: %v", err)
+	released = true
+	// Persistent lock file must remain on disk after release so inodes are never split.
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("lock file removed after release: %v", err)
 	}
+	assertValidLockOwnerDiagnostics(t, lockPath, os.Getpid())
+
 	if err := s.Update(func(v *State) { v.Workspace = "/ok" }); err != nil {
 		t.Fatalf("Update after release failed: %v", err)
 	}
+	assertValidLockOwnerDiagnostics(t, lockPath, os.Getpid())
 }
 
-func TestHelperRecoveryDeadPID(t *testing.T) {
-	if os.Getenv("WHALEISLE_TEST_RECOVERY_EXIT") == "1" {
-		os.Exit(0)
+func TestHelperRecoveryHoldLock(t *testing.T) {
+	dir := os.Getenv("WHALEISLE_TEST_RECOVERY_HOLD_LOCK_DIR")
+	if dir == "" {
+		return
 	}
+	release, err := acquireLock(filepath.Join(dir, FileName+".lock"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "acquireLock failed: %v\n", err)
+		os.Exit(2)
+	}
+	defer release()
+	fmt.Println("LOCKED")
+	select {}
 }
 
-func TestStaleDeadPIDLockIsReclaimedWhileLiveOwnerStaysBusy(t *testing.T) {
+func TestKilledLockHolderReleasesOSLock(t *testing.T) {
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
@@ -148,51 +217,251 @@ func TestStaleDeadPIDLockIsReclaimedWhileLiveOwnerStaysBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "-test.run=^TestHelperRecoveryDeadPID$")
-	cmd.Env = append(os.Environ(), "WHALEISLE_TEST_RECOVERY_EXIT=1")
+	cmd := exec.Command(exe, "-test.run=^TestHelperRecoveryHoldLock$")
+	cmd.Env = append(os.Environ(), "WHALEISLE_TEST_RECOVERY_HOLD_LOCK_DIR="+dir)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	deadPID := cmd.Process.Pid
-	if err := cmd.Wait(); err != nil {
-		t.Fatal(err)
-	}
-
-	lockPath := filepath.Join(dir, FileName+".lock")
-	stalePayload, err := json.Marshal(lockOwnerInfo{
-		PID:       deadPID,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lockPath, append(stalePayload, '\n'), 0600); err != nil {
-		t.Fatal(err)
+
+	ready := make(chan string, 1)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		if scanner.Scan() {
+			ready <- scanner.Text()
+			return
+		}
+		ready <- ""
+	}()
+
+	select {
+	case line := <-ready:
+		if line != "LOCKED" {
+			t.Fatalf("child did not acquire lock (got %q, stderr=%q)", line, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for child lock holder (stderr=%q)", stderr.String())
 	}
 
-	// Dead PID lock must be automatically reclaimed so Update succeeds.
-	if err := s.Update(func(v *State) { v.Workspace = "/reclaimed" }); err != nil {
-		t.Fatalf("Update failed to reclaim dead-PID lock (pid=%d): %v", deadPID, err)
-	}
-	if got := s.Snapshot().Workspace; got != "/reclaimed" {
-		t.Fatalf("workspace = %q, want /reclaimed", got)
-	}
-	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("lock file lingered after Update: %v", err)
-	}
-
-	// Live owner PID must still be rejected with ErrBusy.
-	livePayload, err := json.Marshal(lockOwnerInfo{
-		PID:       os.Getpid(),
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(lockPath, append(livePayload, '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
+	// While child holds the OS lock, Update must fail with ErrBusy without writing.
 	if err := s.Update(func(v *State) { v.Workspace = "/blocked" }); !errors.Is(err, ErrBusy) {
-		t.Fatalf("live-PID lock got %v, want ErrBusy", err)
+		t.Fatalf("Update while child holds lock got %v, want ErrBusy", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, FileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("blocked Update created resume file: %v", err)
+	}
+	if s.Snapshot().Workspace != "" {
+		t.Fatalf("blocked Update mutated memory: %q", s.Snapshot().Workspace)
+	}
+
+	// Killing the child must release the OS lock immediately without manual cleanup.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+
+	if err := s.Update(func(v *State) { v.Workspace = "/after-crash" }); err != nil {
+		t.Fatalf("Update after killing lock holder failed: %v", err)
+	}
+	if got := s.Snapshot().Workspace; got != "/after-crash" {
+		t.Fatalf("workspace = %q, want /after-crash", got)
+	}
+	assertValidLockOwnerDiagnostics(t, filepath.Join(dir, FileName+".lock"), os.Getpid())
+}
+
+func TestHelperRecoveryConcurrentWorker(t *testing.T) {
+	dir := os.Getenv("WHALEISLE_TEST_RECOVERY_WORKER_DIR")
+	if dir == "" {
+		return
+	}
+	iters, err := strconv.Atoi(os.Getenv("WHALEISLE_TEST_RECOVERY_WORKER_ITERS"))
+	if err != nil || iters <= 0 {
+		fmt.Fprintf(os.Stderr, "invalid worker iters: %v\n", err)
+		os.Exit(2)
+	}
+	lockPath := filepath.Join(dir, FileName+".lock")
+	markerPath := filepath.Join(dir, "critical-section.active")
+	counterPath := filepath.Join(dir, "counter.txt")
+
+	for i := 0; i < iters; i++ {
+		var release func()
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			release, err = acquireLock(lockPath)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, ErrBusy) {
+				fmt.Fprintf(os.Stderr, "acquireLock unexpected error: %v\n", err)
+				os.Exit(3)
+			}
+			if time.Now().After(deadline) {
+				fmt.Fprintf(os.Stderr, "timed out waiting for lock at iter %d\n", i)
+				os.Exit(4)
+			}
+			time.Sleep(time.Millisecond)
+		}
+
+		// Exclusive marker file proves no two processes enter the critical section simultaneously.
+		marker, err := os.OpenFile(markerPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			release()
+			fmt.Fprintf(os.Stderr, "mutual exclusion violated at iter %d: %v\n", i, err)
+			os.Exit(5)
+		}
+		_ = marker.Close()
+
+		count := 0
+		if raw, err := os.ReadFile(counterPath); err == nil {
+			count, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+		}
+		time.Sleep(time.Millisecond)
+		if err := os.WriteFile(counterPath, []byte(strconv.Itoa(count+1)+"\n"), 0o600); err != nil {
+			_ = os.Remove(markerPath)
+			release()
+			fmt.Fprintf(os.Stderr, "write counter failed: %v\n", err)
+			os.Exit(6)
+		}
+		if err := os.Remove(markerPath); err != nil {
+			release()
+			fmt.Fprintf(os.Stderr, "remove marker failed: %v\n", err)
+			os.Exit(7)
+		}
+		release()
+	}
+	os.Exit(0)
+}
+
+func TestCrossProcessMutualExclusionPreservesLockFile(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(v *State) { v.Workspace = "/init" }); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(dir, FileName+".lock")
+	lockInfoBefore, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers = 4
+	const itersPerWorker = 10
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			cmd := exec.Command(exe, "-test.run=^TestHelperRecoveryConcurrentWorker$")
+			cmd.Env = append(os.Environ(),
+				"WHALEISLE_TEST_RECOVERY_WORKER_DIR="+dir,
+				"WHALEISLE_TEST_RECOVERY_WORKER_ITERS="+strconv.Itoa(itersPerWorker),
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				errs <- fmt.Errorf("worker %d failed: %v\n%s", id, err, string(out))
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "counter.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCount, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("parse counter %q: %v", string(raw), err)
+	}
+	if want := workers * itersPerWorker; gotCount != want {
+		t.Fatalf("counter = %d, want %d", gotCount, want)
+	}
+
+	lockInfoAfter, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatalf("lock file missing after concurrent updates: %v", err)
+	}
+	if !os.SameFile(lockInfoBefore, lockInfoAfter) {
+		t.Fatal("lock file inode changed; active lock was unlinked or replaced")
+	}
+}
+
+func TestOpenInRootLockConfinement(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	s, err := OpenInRoot(dir, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(v *State) { v.Workspace = "/confined" }); err != nil {
+		t.Fatalf("OpenInRoot Update failed: %v", err)
+	}
+	lockPath := filepath.Join(dir, FileName+".lock")
+	assertValidLockOwnerDiagnostics(t, lockPath, os.Getpid())
+
+	// Held OS lock must return ErrBusy for OpenInRoot as well.
+	release, err := acquireLockAt(lockPath, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(v *State) { v.Workspace = "/busy" }); !errors.Is(err, ErrBusy) {
+		release()
+		t.Fatalf("OpenInRoot Update while locked got %v, want ErrBusy", err)
+	}
+	release()
+
+	// Hard-linked lock file must be refused by OpenInRoot.
+	linkPath := filepath.Join(dir, "extra-hardlink")
+	if err := os.Link(lockPath, linkPath); err != nil {
+		t.Skipf("os.Link unsupported in test environment: %v", err)
+	}
+	if err := s.Update(func(v *State) { v.Workspace = "/hardlinked" }); err == nil || errors.Is(err, ErrBusy) {
+		t.Fatalf("expected hard-link refusal error, got %v", err)
+	}
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlink lock file must be refused by OpenInRoot.
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.lock")
+	if err := os.WriteFile(outside, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, lockPath); err != nil {
+		t.Skipf("os.Symlink unsupported in test environment: %v", err)
+	}
+	if err := s.Update(func(v *State) { v.Workspace = "/symlinked" }); err == nil || errors.Is(err, ErrBusy) {
+		t.Fatalf("expected symlink refusal error, got %v", err)
 	}
 }

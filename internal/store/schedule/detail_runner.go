@@ -62,13 +62,17 @@ func (r *DetailRunner) LoadDeliveryHistory(store *Store, row Entry, before strin
 // connection lease governs the in-flight write RPC and post-write refresh so
 // closing the detail never aborts a committed edit.
 func (r *DetailRunner) UpdateTask(store *Store, row Entry, title, prompt *string, change json.RawMessage, onDone func(snap ViewState, err error)) {
+	r.UpdateTaskDestination(store, row, title, prompt, change, nil, onDone)
+}
+
+func (r *DetailRunner) UpdateTaskDestination(store *Store, row Entry, title, prompt *string, change json.RawMessage, target *ScheduleDestination, onDone func(snap ViewState, err error)) {
 	if store == nil {
 		return
 	}
 	startEpoch := store.Published().Value.ConnectionEpoch
 	lease := r.actions.Renew(context.Background())
 	go func() {
-		err := store.Update(context.Background(), row, title, prompt, change)
+		err := store.UpdateRuleAndDestination(context.Background(), row, title, prompt, change, target)
 		snap := store.Published().Value
 		if !lease.Valid() || snap.ConnectionEpoch != startEpoch {
 			return

@@ -21,6 +21,19 @@ import (
 //   - Field reads --dsw-alias-bg-module-platform in the light half and
 //     --dsw-alias-bg-layer-1 in the dark one (module-platform is lighter there).
 func TestSampledTokensMatchTheHarness(t *testing.T) {
+	// Intentional WCAG 2.2 AA overrides (4.5:1 normal text contrast against BG,
+	// Field, Sidebar, and ButtonFG) where upstream Electron harness tokens fall
+	// below 4.5:1. All non-allowlisted tokens must match upstream exactly.
+	wcagLightAllowlist := map[string]string{
+		"--dsw-alias-label-tertiary":         "#666b73",
+		"--dsw-alias-label-caption":          "#6c7179",
+		"--dsw-alias-button-info-fill":       "rgb(47, 99, 212)",
+		"--dsw-alias-state-business-primary": "#2f63d4",
+	}
+	wcagDarkAllowlist := map[string]string{
+		"--dsw-alias-label-caption": "#8a8e96",
+	}
+
 	cases := []struct {
 		token     string
 		light     string
@@ -52,11 +65,26 @@ func TestSampledTokensMatchTheHarness(t *testing.T) {
 		{"--dsw-specific-selector", deepseekLight.SelectorFill, deepseekDark.SelectorFill, "rgb(245, 246, 247)", "rgb(53, 54, 56)"},
 	}
 	for _, c := range cases {
-		if !sameTokenColor(c.light, c.wantLight) {
-			t.Errorf("%s light = %q, want %q", c.token, c.light, c.wantLight)
+		wantLight := c.wantLight
+		if override, ok := wcagLightAllowlist[c.token]; ok {
+			if sameTokenColor(override, c.wantLight) {
+				t.Errorf("stale WCAG light allowlist entry for %s", c.token)
+			}
+			wantLight = override
 		}
-		if !sameTokenColor(c.dark, c.wantDark) {
-			t.Errorf("%s dark = %q, want %q", c.token, c.dark, c.wantDark)
+		if !sameTokenColor(c.light, wantLight) {
+			t.Errorf("%s light = %q, want %q", c.token, c.light, wantLight)
+		}
+
+		wantDark := c.wantDark
+		if override, ok := wcagDarkAllowlist[c.token]; ok {
+			if sameTokenColor(override, c.wantDark) {
+				t.Errorf("stale WCAG dark allowlist entry for %s", c.token)
+			}
+			wantDark = override
+		}
+		if !sameTokenColor(c.dark, wantDark) {
+			t.Errorf("%s dark = %q, want %q", c.token, c.dark, wantDark)
 		}
 	}
 	// --dsw-specific-input-major is color-mix(<neutral> 80%, transparent): the

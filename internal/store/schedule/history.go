@@ -10,10 +10,11 @@ import (
 // DeliveryRecord is an acknowledged inbox delivery, not an execution result.
 // A missing prompt is valid for legacy receipts and must not use today's prompt.
 type DeliveryRecord struct {
-	MessageID   string  `json:"messageId"`
-	ScheduledAt string  `json:"scheduledAt"`
-	DeliveredAt string  `json:"deliveredAt"`
-	Prompt      *string `json:"prompt,omitempty"`
+	MessageID       string  `json:"messageId"`
+	ScheduledAt     string  `json:"scheduledAt"`
+	DeliveredAt     string  `json:"deliveredAt"`
+	Prompt          *string `json:"prompt,omitempty"`
+	TargetSessionID string  `json:"targetSessionId,omitempty"`
 }
 type DeliveryRetention struct {
 	Days    int `json:"days"`
@@ -69,11 +70,12 @@ func (s *Store) DeliveryHistory(ctx context.Context, row Entry, before string) (
 	s.mu.Lock()
 	client := s.client
 	conn := s.connL
+	knownTarget := s.verifiedCleanup && s.catalogEntryLocked(row, false)
 	s.mu.Unlock()
 	if client == nil || (row.Origin != "" && row.Origin != client.Endpoint.Origin) {
 		return DeliveryPage{}, fmt.Errorf("not connected to the task's Host")
 	}
-	if row.SessionID == "" || row.ID == "" {
+	if row.SessionID == "" && !knownTarget || row.ID == "" {
 		return DeliveryPage{}, fmt.Errorf("missing owning Session or task")
 	}
 	req := api.ScheduleDeliveryHistoryRequest{Id: row.ID, Limit: 20}
