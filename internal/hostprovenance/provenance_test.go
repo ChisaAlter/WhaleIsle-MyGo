@@ -151,4 +151,77 @@ func TestHostProvenanceDefensiveCopies(t *testing.T) {
 	if !ok || rt.ExtraEventTypes[0] == "mutated" {
 		t.Fatal("SessionRuntimes leaked internal ExtraEventTypes slice")
 	}
+
+	projects := DshProjects()
+	if len(projects) == 0 {
+		t.Fatal("DshProjects returned empty list")
+	}
+	projects[0].Platforms[0] = "mutated"
+	projects[0].Artifacts["package.json"] = "mutated"
+	dp, ok := DshProjectByVersion(projects[0].Version)
+	if !ok || dp.Platforms[0] == "mutated" || dp.Artifacts["package.json"] == "mutated" {
+		t.Fatal("DshProjects leaked internal slice or map")
+	}
+
+	artifacts := DshProjectArtifacts()
+	artifacts[0] = "mutated"
+	if DshProjectArtifacts()[0] == "mutated" {
+		t.Fatal("DshProjectArtifacts leaked internal slice")
+	}
+}
+
+func TestDshProjectProvenanceValidation(t *testing.T) {
+	wantArtifacts := []string{
+		"package.json",
+		"lib/index.js",
+		"lib/service.js",
+		"lib/presets.js",
+		"lib/requirements.js",
+		"lib/transport.js",
+		"client/client.js",
+	}
+	if !slices.Equal(DshProjectArtifacts(), wantArtifacts) {
+		t.Fatalf("DshProjectArtifacts() = %v, want %v", DshProjectArtifacts(), wantArtifacts)
+	}
+
+	base := DshProjects()
+	if _, err := validateDshProjects(base); err != nil {
+		t.Fatalf("embedded dshProjects failed validation: %v", err)
+	}
+	if _, err := validateDshProjects(nil); err == nil {
+		t.Fatal("empty dshProjects accepted")
+	}
+
+	dup := []DshProjectProfile{cloneDshProject(base[0]), cloneDshProject(base[0])}
+	if _, err := validateDshProjects(dup); err == nil {
+		t.Fatal("duplicate dshProjects version accepted")
+	}
+
+	missingArtifact := []DshProjectProfile{cloneDshProject(base[0])}
+	delete(missingArtifact[0].Artifacts, "lib/presets.js")
+	if _, err := validateDshProjects(missingArtifact); err == nil {
+		t.Fatal("dshProjects missing required artifact accepted")
+	}
+
+	extraArtifact := []DshProjectProfile{cloneDshProject(base[0])}
+	extraArtifact[0].Artifacts["lib/extra.js"] = strings.Repeat("a", 64)
+	if _, err := validateDshProjects(extraArtifact); err == nil {
+		t.Fatal("dshProjects with unexpected extra artifact accepted")
+	}
+
+	badDigest := []DshProjectProfile{cloneDshProject(base[0])}
+	badDigest[0].Artifacts["lib/service.js"] = "not-a-sha256"
+	if _, err := validateDshProjects(badDigest); err == nil {
+		t.Fatal("dshProjects with invalid sha256 accepted")
+	}
+
+	emptyPlatforms := []DshProjectProfile{cloneDshProject(base[0])}
+	emptyPlatforms[0].Platforms = nil
+	if _, err := validateDshProjects(emptyPlatforms); err == nil {
+		t.Fatal("dshProjects with empty platforms accepted")
+	}
+
+	if _, ok := DshProjectByVersion("0.0.0-unknown"); ok {
+		t.Fatal("unknown dsh-project version returned ok=true")
+	}
 }

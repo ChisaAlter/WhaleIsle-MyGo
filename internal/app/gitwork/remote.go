@@ -33,7 +33,7 @@ func (c *Controller) Push(root string) {
 // ReviewPush prepares a push plan for root and opens the in-app confirmation
 // modal bound to the verified branch and remote destination.
 func (c *Controller) ReviewPush(root string) {
-	if c == nil {
+	if !c.allowsLocal(strings.TrimSpace(root)) {
 		return
 	}
 	plan, err := desktopgit.PreparePush(root)
@@ -72,7 +72,7 @@ func (c *Controller) RunRemote(action, root string, run func(context.Context) (s
 		return
 	}
 	root = strings.TrimSpace(root)
-	if root == "" {
+	if !c.allowsLocal(root) || run == nil {
 		return
 	}
 	c.mu.Lock()
@@ -87,20 +87,35 @@ func (c *Controller) RunRemote(action, root string, run func(context.Context) (s
 	c.mu.Unlock()
 
 	go func() {
+		if !c.allowsLocal(root) {
+			c.mu.Lock()
+			c.busy = false
+			if c.progress == progress {
+				c.progress = nil
+			}
+			c.mu.Unlock()
+			c.invalidateWindow()
+			return
+		}
 		ctx, cancel := context.WithTimeout(desktopgit.WithProgress(context.Background(), progress), desktopgit.DefaultCommandTimeout)
 		defer cancel()
 		out, err := run(ctx)
 		msg := StatusLine(okLabel, failLabel, out, err)
 		progress.Finish(msg, err != nil)
 		c.CancelRefresh()
-
+		current := c.allowsLocal(root)
 		c.mu.Lock()
 		c.busy = false
-		c.msg = msg
 		c.checkedAt = time.Time{}
+		if current {
+			c.msg = msg
+		} else if c.progress == progress {
+			c.progress = nil
+		}
 		c.mu.Unlock()
-
-		c.setLastAction(msg)
+		if current {
+			c.setLastAction(msg)
+		}
 		c.updateWindow(nil, nil)
 	}()
 }

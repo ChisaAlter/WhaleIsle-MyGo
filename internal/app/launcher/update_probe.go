@@ -86,7 +86,11 @@ func (c *Controller) runUpdateProbe(win WindowRef, version string, reportAllStat
 	}
 	c.mu.Unlock()
 
-	baseCtx := c.lifecycleContext()
+	var proxy string
+	if env.ConfigStore != nil {
+		proxy = env.ConfigStore.Get().UpdateProxy
+	}
+	baseCtx := desktopupdate.WithUpdateProxy(c.lifecycleContext(), proxy)
 	route := env.DownloadRoute
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, launcherUpdateProbeTimeout)

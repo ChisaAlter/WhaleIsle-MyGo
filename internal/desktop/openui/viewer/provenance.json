@@ -2,12 +2,22 @@
   "runtime": "whaleisle-independent-col-v1",
   "packaging": "Production asset generation only; tests and browser/native acceptance not run.",
   "originalApplicationIncluded": false,
-  "lockfileSHA256": "8841d7ab1df01e1fd16495e5cbd0504e4b99128abf652ed1f27970c1b755cf7c",
+  "lockfileSHA256": "7dd8e3eb32760b7a8aa3ca9beab1592c94ac280b393e7e11db1f1d57ce540366",
   "assets": [
     {
       "name": "viewer.html",
-      "bytes": 2392362,
-      "sha256": "dfb1a766e9526d9f64ddcb58f9dffcdf42ec5fca3e9fa3e0b095d1ea2ffb010d"
+      "bytes": 2398449,
+      "sha256": "51022545c586613587a9975ca47f944b08bc0f177af2e15c9159fdbc1626b625"
+    },
+    {
+      "name": "viewer.js",
+      "bytes": 2211337,
+      "sha256": "d22f20ad846f0fbc269fbf6409742c852cb6c5327e67ca159766393898b60fbe"
+    },
+    {
+      "name": "viewer.css",
+      "bytes": 1492,
+      "sha256": "172dcbad1dd7ebdbad4e87d6b759022306a535bbba34f920c563adf0c30e9377"
     },
     {
       "name": "THIRD-PARTY-NOTICES.txt",

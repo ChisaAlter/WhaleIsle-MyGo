@@ -306,11 +306,17 @@ func (s *mainState) saveResumeBeforeClose(win *mygo.Window) bool {
 	if hasFontEditor {
 		mygo.RunOnMain(func() { s.flushInactiveGeneralFontEdits(true) })
 	}
-	if err := s.saveResume(); err != nil {
+	confirmUnsaved := func(title string, err error) bool {
 		return s.askConfirmBlocking(confirmAskRequest{Owner: win,
-			Title:       i18n.T(i18n.KeyCmdCouldNotSaveResumeState),
+			Title:       title,
 			Body:        strings.Join([]string{errcopy.Sentence(err), i18n.T(i18n.KeyCmdTheOriginalFileWasNotOverwrittenKeepT)}, "\n\n"),
 			CancelLabel: i18n.T(i18n.KeyCmdKeepWindowOpen), ConfirmLabel: i18n.T(i18n.KeyCmdQuitWithoutSaving), Danger: true})
+	}
+	if err := s.saveResume(); err != nil && !confirmUnsaved(i18n.T(i18n.KeyCmdCouldNotSaveResumeState), err) {
+		return false
+	}
+	if err := s.flushPendingConfigWrites(); err != nil {
+		return confirmUnsaved(i18n.T(i18n.KeySurfacesSettingsSaveFailed), err)
 	}
 	return true
 }

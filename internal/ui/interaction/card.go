@@ -148,19 +148,23 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 	var keys *approvalKeys
 	if approval {
 		keys = ui.Local(card, "approval-keys", func() approvalKeys { return approvalKeys{} })
-		card.Focusable().Label("Approval details: " + p.EventID).HandleInput(approvalHandler(keys, p, store, false))
+		card.Focusable().Label(approvalCardFocusLabel(p)).HandleInput(approvalHandler(keys, p, store, false))
 	} else if p.Event == interaction.EventUserQuestions {
 		card.Label("Question card")
 	}
 	card.Children(func() {
 		if approval {
-			ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(1), design.Sp(4)).Gap(design.Sp(2)).Background(t.Warning.Alpha(.12)).Label("Approval strip").Children(func() {
-				state := widgets.StateWarning
-				if p.Sending {
-					state = widgets.StateRunning
-				}
+			state, label := widgets.StateWarning, i18n.T(i18n.KeyChatApprovalWaiting)
+			switch {
+			case p.Sending:
+				state, label = widgets.StateRunning, interactionLocaleText("decision.sending")
+			case p.Error != nil:
+				state, label = widgets.StateError, interactionLocaleText("decision.unconfirmed")
+			}
+			tone := widgets.StateColor(t, state)
+			ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(1), design.Sp(4)).Gap(design.Sp(2)).Background(tone.Alpha(.12)).Children(func() {
 				widgets.StateDot(c, state)
-				ui.Text(c, i18n.T(i18n.KeyChatApprovalWaiting)).FontSize(13).FixedLineHeight(18).TextColor(t.Warning)
+				ui.Text(c, label).Role(ui.RoleStatus).Grow(1).MinWidth(0).FontSize(13).FixedLineHeight(18).TextColor(tone)
 			})
 			body := ui.Scroll(c.Key("approval-body:"+p.EventID)).Label(approvalDetailAriaLabel()).FillWidth().Grow(1).MinHeight(0).Padding(0, design.Sp(4)).Gap(design.Sp(1.5))
 			if residentComposerBounds.H <= 0 {
@@ -245,10 +249,19 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 			}
 		}
 		if p.Error != nil {
-			ui.Text(c, questionErrorText(p.Error)).FontSize(theme.InterfaceSize(12)).TextColor(t.Danger)
+			message := questionErrorText(p.Error)
+			if approval && p.Error.Text == interaction.QuestionDeliveryStopped {
+				message = interactionLocaleText("decision.interrupted")
+			}
+			ui.Text(c, message).Padding(0, design.Sp(4)).FontSize(theme.InterfaceSize(12)).TextColor(t.Danger)
 		}
 		// Question affordances moved into the header icon seats of the
 		// Original's .headerActions; question cards keep no footer row at all.
+		// Sending an approval needs no second action: the status strip already
+		// acknowledges the decision. A failed delivery only resends that decision.
+		if approval && p.Sending {
+			return
+		}
 		if p.Event != interaction.EventUserQuestions || p.Sending || p.Error != nil {
 			ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(1), design.Sp(4)).Gap(design.Sp(2)).Justify(ui.End).Wrap().Children(func() {
 				if p.Sending {
@@ -256,12 +269,18 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 					return
 				}
 				if p.Error != nil {
-					if retry := widgets.Button(c, colors, i18n.T(i18n.KeyBootRetry), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonMedium}); retry.Clicked() {
+					label := i18n.T(i18n.KeyBootRetry)
+					if approval {
+						label = interactionLocaleText("decision.resend")
+					}
+					retry := widgets.Button(c, colors, label, widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonMedium})
+					if keys != nil {
+						retry.HandleInput(approvalHandler(keys, p, store, true))
+					}
+					if retry.Clicked() {
 						store.Retry(p.EventID)
 					}
-					if p.Event == interaction.EventUserQuestions {
-						return
-					}
+					return
 				}
 				deny := interactionOutlineButton(c, colors, i18n.T(i18n.KeyInteractionDeny), false)
 				deny.Children(func() {
@@ -272,11 +291,13 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 					allow.HandleInput(approvalHandler(keys, p, store, true))
 					deny.HandleInput(approvalHandler(keys, p, store, true))
 				}
-				if allow.Clicked() {
-					store.ResolveAllow(p.EventID)
-				}
-				if deny.Clicked() {
-					store.ResolveDeny(p.EventID)
+				yes, no := allow.Clicked(), deny.Clicked()
+				if (yes || no) && (!approval || approvalAwaitsDecision(p, store.SnapshotForAgent(p.AgentID))) {
+					if no {
+						store.ResolveDeny(p.EventID)
+					} else {
+						store.ResolveAllow(p.EventID)
+					}
 				}
 			})
 		}

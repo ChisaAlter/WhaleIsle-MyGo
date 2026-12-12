@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -33,12 +34,14 @@ type startupInfoEx struct {
 }
 
 type sys struct {
-	mu      sync.Mutex
-	console uintptr // the HPCON, 0 once closed
-	in      *os.File
-	out     *os.File
-	process syscall.Handle
-	pid     int
+	mu          sync.Mutex
+	console     uintptr // the HPCON, 0 once closed
+	in          *os.File
+	out         *os.File
+	readStarted atomic.Bool
+	procMu      sync.Mutex
+	process     syscall.Handle
+	pid         int
 }
 
 func (p *PTY) start(o Options) error {
@@ -115,23 +118,42 @@ func (p *PTY) spawn(o Options) error {
 		return fmt.Errorf("pty: starting %s: %w", o.Path, err)
 	}
 	syscall.CloseHandle(pi.Thread)
-	p.process, p.pid = pi.Process, int(pi.ProcessId)
+	p.procMu.Lock()
+	p.process = pi.Process
+	p.procMu.Unlock()
+	p.pid = int(pi.ProcessId)
 	return nil
 }
 
 func (p *PTY) wait() (int, error) {
-	if _, err := syscall.WaitForSingleObject(p.process, syscall.INFINITE); err != nil {
+	p.procMu.Lock()
+	proc := p.process
+	p.procMu.Unlock()
+	if proc == 0 {
+		return 0, nil
+	}
+	defer func() {
+		p.procMu.Lock()
+		if p.process != 0 {
+			syscall.CloseHandle(p.process)
+			p.process = 0
+		}
+		p.procMu.Unlock()
+	}()
+	if _, err := syscall.WaitForSingleObject(proc, syscall.INFINITE); err != nil {
 		return 0, err
 	}
 	var code uint32
-	err := syscall.GetExitCodeProcess(p.process, &code)
-	syscall.CloseHandle(p.process)
+	err := syscall.GetExitCodeProcess(proc, &code)
 	return int(code), err
 }
 
 // Read reads the output of the process; it returns io.EOF after Close, once
 // the console wrote what it had.
-func (p *PTY) Read(b []byte) (int, error) { return p.out.Read(b) }
+func (p *PTY) Read(b []byte) (int, error) {
+	p.readStarted.Store(true)
+	return p.out.Read(b)
+}
 
 // Write types b into the terminal.
 func (p *PTY) Write(b []byte) (int, error) {
@@ -168,19 +190,33 @@ func (p *PTY) Close() error {
 	if console == 0 {
 		return nil
 	}
-	p.in.Close()
+	if p.in != nil {
+		p.in.Close()
+	}
+	if !p.readStarted.Load() && p.out != nil {
+		p.out.Close()
+	}
 	// ClosePseudoConsole waits for the output to be read on Windows
 	// before 11 24H2: Read keeps reading meanwhile, until the end of the
 	// output, then the pipe goes.
 	go func() {
 		procClosePseudoConsole.Call(console)
-		p.out.Close()
+		if p.out != nil {
+			p.out.Close()
+		}
 	}()
 	return nil
 }
 
 // Kill kills the process.
-func (p *PTY) Kill() error { return syscall.TerminateProcess(p.process, 1) }
+func (p *PTY) Kill() error {
+	p.procMu.Lock()
+	defer p.procMu.Unlock()
+	if p.process == 0 {
+		return nil
+	}
+	return syscall.TerminateProcess(p.process, 1)
+}
 
 // coord packs a COORD, which ConPTY takes by value.
 func coord(cols, rows int) uintptr {

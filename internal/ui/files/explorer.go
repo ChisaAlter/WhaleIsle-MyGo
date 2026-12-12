@@ -30,7 +30,9 @@ func viewExplorer(c *ui.Context, m Model) {
 		m.Tabs.Tree.EnsureHostOnly(m.BindingID, root, m.HostOnly)
 		m.Tabs.Tree.Observe(m.WatchRemoteContext, !tabsFor(m).AutoRefreshDisabled)
 	}
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(ui.Transparent).Label(label("文件面板", "Files panel")).Children(func() {
+	explorer := ui.Column(c.Key("files-explorer")).Fill().MinWidth(0).MinHeight(0).Background(ui.Transparent).Label(label("文件面板", "Files panel"))
+	searchOptions := ui.Local(explorer, "workspace-search-options:"+m.BindingID, func() searchOptionsState { return searchOptionsState{} })
+	explorer.Children(func() {
 		if root == "" {
 			ui.Text(c, i18n.T(i18n.KeyFilesNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3))
 			return
@@ -57,6 +59,9 @@ func viewExplorer(c *ui.Context, m Model) {
 				m.Tabs.explorerError = ""
 			}
 			previewTool(c, "tree-options", label("文件树选项", "Files options"), previewChevronIcon, muted).Menu(func(menu *ui.Menu) {
+				if m.SearchOptions != nil && menu.Item(label("搜索选项…", "Search options…")).Checked(searchOptions.open).Chosen() {
+					searchOptions.open = !searchOptions.open
+				}
 				if menu.Item(label("复制工作区路径", "Copy workspace path")).Chosen() {
 					mygo.Clipboard.WriteText(root)
 				}
@@ -78,9 +83,8 @@ func viewExplorer(c *ui.Context, m Model) {
 		if m.Tabs != nil && m.Tabs.explorerError != "" {
 			ui.Text(c, m.Tabs.explorerError).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Danger)).Padding(design.Sp(1), design.Sp(3))
 		}
-		if m.Tabs != nil {
-			m.Tabs.Search.EnsureHostOnly(m.BindingID, root, filter, m.ListRemoteContext, c.Invalidate, m.HostOnly)
-		}
+		paintFileSearchOptions(c, m, searchOptions, fg, muted)
+		ensureFileSearch(c, m, root, filter)
 		paintVirtualizedFileTree(c, m, root, filter, false, fg, muted, chrome.Color(colors.Accent))
 	})
 }
