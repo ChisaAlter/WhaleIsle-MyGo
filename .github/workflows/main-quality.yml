@@ -138,6 +138,7 @@ jobs:
             ./internal/cicoverage \
             ./internal/desktop/beamraster \
             ./internal/desktop/htmldocument \
+            ./internal/desktop/networkstatus \
             ./internal/desktop/terminalruntime \
             ./internal/directorypicker \
             ./internal/openui/card \
@@ -385,6 +386,7 @@ jobs:
         run: |
           go test -count=1 \
             ./internal/credentials \
+            ./internal/desktop/networkstatus \
             ./internal/desktop/previewprocess \
             ./internal/desktop/screenglance \
             ./internal/desktop/voicecapture \

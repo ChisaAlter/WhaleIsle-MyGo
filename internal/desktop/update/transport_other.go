@@ -1,7 +1,12 @@
-//go:build !windows
+//go:build !windows && !darwin && !linux
 
 package update
 
-import "net/http"
+import (
+	"net/http"
+	"net/url"
+)
 
-var updateProxy = http.ProxyFromEnvironment
+func systemUpdateProxy(req *http.Request) (*url.URL, error) {
+	return http.ProxyFromEnvironment(req)
+}
