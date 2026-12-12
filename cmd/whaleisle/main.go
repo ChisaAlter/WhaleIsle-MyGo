@@ -50,6 +50,7 @@ import (
 	"whaleisle/internal/desktop/mediapreview"
 	"whaleisle/internal/desktop/pet"
 	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/desktop/previewprocess"
 	"whaleisle/internal/desktop/providerdiscovery"
 	"whaleisle/internal/desktop/provideroauth"
 	"whaleisle/internal/desktop/providerprofiles"
@@ -2245,6 +2246,7 @@ func main() {
 	// WHALEISLE_STARTUP_TRACE is the opt-in cold-start phase timer; this is the
 	// earliest Go code the process runs.
 	startuptrace.Mark("process.start")
+	previewprocess.DefaultOpenUIWorkbench.SetLifecycleContext(state.lifecycleContext)
 	startEditorProbe()
 	mygo.App.SetName(product.Name)
 	// A theme switch reaches the window over the interface's transition
@@ -6146,7 +6148,7 @@ func mainView(c *ui.Context) {
 							if state.browserController == nil {
 								state.browserController = state.newBrowserController(win)
 							}
-							state.browserController.ViewDocked(c, themeID, mygo.Theme.IsDark(), func() { rightPaneTab = layout.Workspace.CloseKind("browser"); state.browserController.Hide() })
+							state.browserController.ViewDocked(c, themeID, mygo.Theme.IsDark(), func() { rightPaneTab = layout.Workspace.CloseKind("browser"); state.browserController.Suspend() })
 						},
 						OnHideBrowser: func() {
 							if state.browserController != nil {

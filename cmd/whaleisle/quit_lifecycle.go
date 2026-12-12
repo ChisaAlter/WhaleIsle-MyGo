@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	desktopcomponents "whaleisle/internal/desktop/components"
+	"whaleisle/internal/desktop/previewprocess"
 	desktopupdate "whaleisle/internal/desktop/update"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
@@ -85,6 +86,8 @@ func (s *mainState) lifecycleContext() context.Context {
 	return s.lifecycleContextLocked()
 }
 
+var runOnMain = mygo.RunOnMain
+
 // Only an approved protected commit reaches final cleanup. Callers keep slow
 // shutdown on their worker; controller/pet state is owned by the UI thread.
 func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
@@ -106,6 +109,7 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	sshTunnel := s.sshTunnel
 	hasPet := s.desktopPet != nil
 	hasBrowser := s.browserController != nil
+	hasWorkspace := s.layout.Workspace != nil || len(s.workspaceSessions.BySession) > 0
 	s.mu.Unlock()
 	if sshTunnel != nil {
 		sshTunnel.Disconnect()
@@ -136,20 +140,26 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 		log.Println("Components shutdown:", err)
 	}
 	if hasPet {
-		mygo.RunOnMain(func() {
+		runOnMain(func() {
 			if s.desktopPet != nil {
 				s.desktopPet.Close()
 			}
 		})
 	}
+	previewprocess.DefaultOpenUIWorkbench.CloseAll()
 	s.closeWebViewHost()
 	s.stopDSH()
 	s.closeTerminal()
 	if hasBrowser {
-		mygo.RunOnMain(func() {
+		runOnMain(func() {
 			if s.browserController != nil {
 				s.browserController.Close()
 			}
+		})
+	}
+	if hasWorkspace {
+		runOnMain(func() {
+			s.disposeWorkspaceSessions()
 		})
 	}
 	// Native order (index.js:1434-1437): the window shows the closing layer
