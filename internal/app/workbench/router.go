@@ -159,7 +159,7 @@ type HostDeps struct {
 	NoteRouteUse                 func(route Route)
 	SetAssistantOpen             func(open bool)
 	SuspendBrowser               func()
-	RetireStaleInlineVisualPages func()
+	StopInteractiveVisualReply   func()
 }
 
 // Router owns the active workbench destination, navigation epoch, and resource
@@ -287,8 +287,8 @@ func (r *Router) ApplyResources() {
 		if route != RouteBrowser && r.deps.SuspendBrowser != nil {
 			r.deps.SuspendBrowser()
 		}
-		if r.deps.RetireStaleInlineVisualPages != nil {
-			r.deps.RetireStaleInlineVisualPages()
+		if route != RouteConversation && r.deps.StopInteractiveVisualReply != nil {
+			r.deps.StopInteractiveVisualReply()
 		}
 	}
 }
