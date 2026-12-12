@@ -36,6 +36,29 @@ func (p *Page) OnBeforeInput(fn func(KeyInput) bool) bool {
 	return supported
 }
 
+// FocusExitReason describes why keyboard focus left an embedded web page.
+type FocusExitReason = platform.FocusExitReason
+
+const (
+	FocusExitProgrammatic = platform.FocusExitProgrammatic
+	FocusExitNext         = platform.FocusExitNext
+	FocusExitPrevious     = platform.FocusExitPrevious
+)
+
+// OnFocusExit calls fn when keyboard focus exits this page (for example via
+// Tab/Shift+Tab past the page's focusable boundary or programmatic handoff).
+// It reports whether the backend supports focus-exit notifications.
+func (p *Page) OnFocusExit(fn func(FocusExitReason)) bool {
+	if p == nil || p.w == nil {
+		return false
+	}
+	supported := false
+	p.w.page(func(n platform.Window) {
+		supported = platform.SetFocusExit(n, fn)
+	})
+	return supported
+}
+
 // SetDevToolsEnabled turns this page's web inspector on or off at runtime. It
 // reports whether the platform supports it. Windows applies it to WebView2's
 // AreDevToolsEnabled, which is what the built-in Ctrl+Shift+I accelerator

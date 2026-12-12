@@ -31,6 +31,37 @@ type mathViewState struct {
 	width        float32
 }
 
+type mathWidthCache struct {
+	mu     sync.Mutex
+	widths map[mathFormula]float32
+}
+
+const mathWidthCacheLimit = 256
+
+var resolvedMathWidths = mathWidthCache{}
+
+func recordResolvedMathWidth(formula mathFormula, widthEm float32) {
+	if widthEm <= 0 {
+		return
+	}
+	resolvedMathWidths.mu.Lock()
+	defer resolvedMathWidths.mu.Unlock()
+	if resolvedMathWidths.widths == nil {
+		resolvedMathWidths.widths = map[mathFormula]float32{}
+	}
+	if _, exists := resolvedMathWidths.widths[formula]; !exists && len(resolvedMathWidths.widths) >= mathWidthCacheLimit {
+		clear(resolvedMathWidths.widths)
+	}
+	resolvedMathWidths.widths[formula] = widthEm
+}
+
+func resolvedMathWidth(formula mathFormula) (float32, bool) {
+	resolvedMathWidths.mu.Lock()
+	defer resolvedMathWidths.mu.Unlock()
+	w, ok := resolvedMathWidths.widths[formula]
+	return w, ok
+}
+
 const (
 	mathFNVOffset64 uint64 = 14695981039346656037
 	mathFNVPrime64  uint64 = 1099511628211
@@ -70,6 +101,7 @@ func mathSpansHash(spans []ui.Span, st Style, targets map[int]string, offset int
 	h = mathHashU64(h, uint64(offset))
 	h = mathHashU64(h, uint64(math.Float32bits(st.FontSize)))
 	h = mathHashU64(h, uint64(math.Float32bits(st.lineHeight)))
+	h = mathHashU64(h, uint64(st.textAlign))
 	h = mathHashStr(h, proseFont(st))
 	h = mathHashColor(h, st.FG)
 	h = mathHashU64(h, uint64(len(spans)))
@@ -127,6 +159,9 @@ func (s *mathViewState) request(formula mathFormula, services ui.Services) {
 			if err == nil {
 				image.svg, image.err = ui.ParseSVG([]byte(result.SVG))
 				image.width, image.height, image.depth = float32(result.WidthEm), float32(result.HeightEm), float32(result.DepthEm)
+				if image.err == nil && image.svg != nil {
+					recordResolvedMathWidth(formula, image.width)
+				}
 			}
 			s.mu.Lock()
 			s.images[formula] = image
@@ -167,7 +202,7 @@ func viewMathSpans(c *ui.Context, st Style, spans []ui.Span, targets map[int]str
 		if st.lineHeight > 0 {
 			lineHeight = st.lineHeight
 		}
-		state.layout = layoutMathAtoms(atoms, width, lineHeight)
+		state.layout = layoutMathAtoms(atoms, width, lineHeight, st.textAlign)
 		var label strings.Builder
 		for _, span := range spans {
 			label.WriteString(span.Text)

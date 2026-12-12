@@ -316,33 +316,13 @@ func TestSelectedHostNodeUsesOSExecutableName(t *testing.T) {
 	}
 }
 
-func TestOfficeOverlayChecksFallbackCliStat(t *testing.T) {
-	payload, _ := syntheticOfficePayload(t)
-	t.Setenv("DSH_PRIMARY_RUNTIME", payload)
-
-	emptyRoot := t.TempDir()
-	if _, err := EnsureOfficeOverlay(PrepareOptions{
-		ProfileDir:  t.TempDir(),
-		DshHome:     t.TempDir(),
-		HarnessRoot: emptyRoot,
-	}); err == nil || !strings.Contains(err.Error(), "libreoffice-kit") {
-		t.Fatalf("expected missing libreoffice-kit cli error, got %v", err)
-	}
-
-	fallbackCLI := filepath.Join(emptyRoot, "apps", "cli", "node_modules", "@deepseek-ai", "libreoffice-kit", "lib", "cli.js")
-	if err := os.MkdirAll(filepath.Dir(fallbackCLI), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fallbackCLI, []byte("// fallback"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	overlayPath, err := EnsureOfficeOverlay(PrepareOptions{
-		ProfileDir:  t.TempDir(),
-		DshHome:     t.TempDir(),
-		HarnessRoot: emptyRoot,
-	})
-	if err != nil || overlayPath == "" {
-		t.Fatalf("expected fallback cli.js to succeed, got path=%q err=%v", overlayPath, err)
+func TestOfficeOverlayRejectsFallbackFromAnotherHost(t *testing.T) {
+	o, _ := syntheticOfficePayload(t)
+	o.HarnessRoot = t.TempDir()
+	fallbackCLI := filepath.Join(o.HarnessRoot, "apps", "cli", "node_modules", "@deepseek-ai", "libreoffice-kit", "lib", "cli.js")
+	officeFixtureFile(t, fallbackCLI, []byte("// fallback is not evidence of a matching Host"))
+	if overlay, err := EnsureOfficeOverlay(o); overlay != "" || err == nil || !strings.Contains(err.Error(), "same installation") {
+		t.Fatalf("detached fallback CLI was accepted: path=%q err=%v", overlay, err)
 	}
 }
 

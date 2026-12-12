@@ -55,3 +55,36 @@ func TestProcessGroupLabelShowsSemanticDetailNotRawJSON(t *testing.T) {
 		t.Fatalf("fold label missing semantic question detail: %q", label)
 	}
 }
+
+func TestToolRunningDetailEdgeCases(t *testing.T) {
+	if got := toolRunningDetail("read_file", ""); got != "" {
+		t.Fatalf("empty arguments = %q, want empty", got)
+	}
+	if got := toolRunningDetail("read_file", "   \t\n "); got != "" {
+		t.Fatalf("whitespace arguments = %q, want empty", got)
+	}
+	if got := toolRunningDetail("read_file", "null"); got != "read_file" {
+		t.Fatalf("null arguments = %q, want toolName", got)
+	}
+	if got := toolRunningDetail("read_file", "  null\n"); got != "read_file" {
+		t.Fatalf("trimmed null arguments = %q, want toolName", got)
+	}
+	for _, partial := range []string{"{", `{"path":"internal/`, `{"command":"echo hi`, `[]`, `"text"`, `123`} {
+		if got := toolRunningDetail("read_file", partial); got != "" {
+			t.Fatalf("toolRunningDetail(%q) = %q, want empty", partial, got)
+		}
+	}
+	if got := toolRunningDetail("bash", "{\"command\":\"echo\u00a0\u3000hi\\n\\tthere  \"}"); got != "echo hi there" {
+		t.Fatalf("unicode whitespace detail = %q, want %q", got, "echo hi there")
+	}
+	exact := strings.Repeat("a", liveToolDetailMaxChars)
+	if got := toolRunningDetail("read_file", `{"path":"`+exact+`   "}`); got != exact {
+		t.Fatalf("exact 160-rune boundary with trailing space = %q (runes=%d), want no ellipsis", got, len([]rune(got)))
+	}
+	long := strings.Repeat("x", 5000)
+	got := toolRunningDetail("read_file", `{"path":"`+long+`"}`)
+	want := strings.Repeat("x", liveToolDetailMaxChars) + "…"
+	if got != want {
+		t.Fatalf("long payload detail len=%d, want %d with ellipsis", len([]rune(got)), len([]rune(want)))
+	}
+}

@@ -10,6 +10,7 @@ import { connect, byteLength, LIMITS, type RenderMessage } from "./bridge";
 import { HtmlViewSupportContext, HostActionsContext, ProgramRevisionContext, MediaContext } from "./capabilities";
 import { configureNativeActionTransport, updateNativeActionContext, closeNativeActions } from "./native-actions";
 import { configureMediaTransport, updateMediaContext, closeMedia } from "./media";
+import { FieldLabelProvider } from "./components/a11y";
 
 const mount = document.getElementById("viewer")!;
 const fatal = document.getElementById("fatal")!;
@@ -140,9 +141,11 @@ function Viewer({ data, version }: { data: RenderMessage; version: number }) {
         <HostActionsContext.Provider value={data.hostActions}>
         <ProgramRevisionContext.Provider value={version}>
         <MediaContext.Provider value={{ enabled: data.media, revision: data.revision }}>
+        <FieldLabelProvider>
         <Renderer response={data.program} library={compatibleLibrary} isStreaming={data.streaming}
           onAction={onAction}
           onError={onErrors} onParseResult={onParsed} publishObservability={false} />
+        </FieldLabelProvider>
         </MediaContext.Provider>
         </ProgramRevisionContext.Provider>
         </HostActionsContext.Provider>

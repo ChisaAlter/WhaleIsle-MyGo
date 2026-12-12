@@ -16,36 +16,53 @@ import (
 
 // Entry is one scheduled job row.
 type Entry struct {
-	ID          string
-	Title       string
-	Detail      string
-	SessionID   string
-	Origin      string
-	Prompt      string
-	Status      string
-	ScheduledAt string          // Host-committed next instant, or final instant when inactive.
-	TimeZone    string          // Rule zone; empty for absolute/interval rules.
-	Raw         json.RawMessage // original list item for schedule/update expected
+	ID                  string
+	Title               string
+	Detail              string
+	SessionID           string
+	Origin              string
+	Prompt              string
+	Status              string
+	ScheduledAt         string // Host-committed next instant, or final instant when inactive.
+	TimeZone            string // Rule zone; empty for absolute/interval rules.
+	Target              DeliveryTarget
+	UpdatedAt           string
+	ExecutionActive     bool
+	DeliveryFloorEndsAt string
+	LatestMessageID     string
+	LatestSessionID     string
+	LatestScheduledAt   string
+	LatestDeliveredAt   string
+	Raw                 json.RawMessage // original list item for schedule/update expected
 }
 
 // ViewState is a UI-safe snapshot. A published ViewState is immutable: its
 // Rows slice is replaced wholesale by the store, never edited in place.
 type ViewState struct {
-	ConnectionEpoch    uint64
-	Origin             string
-	ClientReady        bool
-	Loading            bool
-	CatalogReady       bool   // Successful all-session catalog, never a session-only fallback.
-	CatalogSettled     bool   // Retained full-catalog facts, including during refresh/error.
-	CatalogRevision    uint64 // Advances only when that authoritative catalog settles.
-	CatalogRequest     uint64
-	CatalogReadSettled uint64 // Request ordinal of the retained full-catalog facts.
-	Err                *state.Fault
-	Rows               []Entry
-	CatalogHint        string
-	SessionID          string
-	LastAction         string
-	Busy               bool
+	ConnectionEpoch       uint64
+	Origin                string
+	ClientReady           bool
+	Loading               bool
+	CatalogReady          bool   // Successful all-session catalog, never a session-only fallback.
+	CatalogSettled        bool   // Retained full-catalog facts, including during refresh/error.
+	CatalogRevision       uint64 // Advances only when that authoritative catalog settles.
+	CatalogRequest        uint64
+	CatalogReadSettled    uint64 // Request ordinal of the retained full-catalog facts.
+	Err                   *state.Fault
+	Rows                  []Entry
+	CatalogHint           string
+	SessionID             string
+	LastAction            string
+	Busy                  bool
+	EndedCleanupAvailable bool
+	EndedCleanupNotice    *EndedCleanupNotice
+	ScheduleContract      bool
+	OperationsAvailable   bool
+	OperationNotice       *OperationResult
+	OperationPending      *OperationResult
+	DeliveryLimitSeconds  int
+	DeliveryLimitLoading  bool
+	DeliveryLimitFailed   bool
 }
 
 // Store fetches schedule/list for the selected session. Its working fields
@@ -59,29 +76,41 @@ type Store struct {
 	client *dsh.Client
 	notify func()
 
-	loading         bool
-	err             *state.Fault // Catalog read failure; writes report through their own result/notice.
-	rows            []Entry
-	catalogHint     string
-	sessionID       string
-	reads           state.LeaseOwner
-	readL           state.Lease
-	conn            state.LeaseOwner
-	connL           state.Lease
-	events          state.LeaseOwner
-	receiptKeys     map[string]bool
-	receiptReads    map[string]uint64
-	requested       bool
-	catalogReady    bool
-	catalogRevision uint64
-	catalogRequest  uint64
-	catalogSettled  uint64
-	deleteSequence  uint64
-	deleteNotice    *DeletionNotice
-	deletePublished bool
-	lastAction      string
-	busy            bool
-	pub             state.Published[ViewState]
+	loading              bool
+	err                  *state.Fault // Catalog read failure; writes report through their own result/notice.
+	rows                 []Entry
+	catalogHint          string
+	sessionID            string
+	reads                state.LeaseOwner
+	readL                state.Lease
+	conn                 state.LeaseOwner
+	connL                state.Lease
+	events               state.LeaseOwner
+	receiptKeys          map[string]bool
+	receiptReads         map[string]uint64
+	requested            bool
+	catalogReady         bool
+	catalogRevision      uint64
+	catalogRequest       uint64
+	catalogSettled       uint64
+	deleteSequence       uint64
+	deleteNotice         *DeletionNotice
+	deletePublished      bool
+	verifiedCleanup      bool
+	cleanupReadAfter     uint64
+	cleanupPending       *EndedCleanupReview
+	cleanupNotice        *EndedCleanupNotice
+	operationSequence    uint64
+	operationPending     uint64
+	operationsReadAfter  uint64
+	operationNotice      *OperationResult
+	operationActive      *OperationResult
+	deliveryLimitSeconds int
+	deliveryLimitLoading bool
+	deliveryLimitFailed  bool
+	lastAction           string
+	busy                 bool
+	pub                  state.Published[ViewState]
 }
 
 // New returns an empty schedule store.
@@ -89,11 +118,17 @@ func New() *Store {
 	return &Store{}
 }
 
-// Attach binds a dsh client.
+// Attach binds a client without assuming it supports a Host-wide mutation.
 func (s *Store) Attach(client *dsh.Client, notify func()) {
+	s.AttachWithVerifiedCleanup(client, notify, false)
+}
+
+// AttachWithVerifiedCleanup binds the bundled Schedule module's verified
+// contract, including the optional native management operations.
+func (s *Store) AttachWithVerifiedCleanup(client *dsh.Client, notify func(), verified bool) {
 	s.mu.Lock()
 	s.readL = s.reads.Renew(context.Background())
-	if s.client != client {
+	if s.client != client || s.verifiedCleanup && !verified {
 		s.events.Retire()
 		s.requested = false
 		s.receiptKeys = nil
@@ -106,7 +141,10 @@ func (s *Store) Attach(client *dsh.Client, notify func()) {
 		s.lastAction = ""
 		s.catalogReady = false
 		s.deleteNotice = nil
+		s.cleanupReadAfter, s.cleanupPending, s.cleanupNotice = 0, nil, nil
+		s.resetOperationsLocked()
 	}
+	s.verifiedCleanup = client != nil && verified
 	s.client = client
 	s.notify = notify
 	s.err = nil
@@ -129,6 +167,8 @@ func (s *Store) Detach() {
 	s.catalogHint = ""
 	s.catalogReady = false
 	s.deleteNotice = nil
+	s.verifiedCleanup, s.cleanupReadAfter, s.cleanupPending, s.cleanupNotice = false, 0, nil, nil
+	s.resetOperationsLocked()
 	s.publishLocked()
 	s.mu.Unlock()
 	s.fire()
@@ -161,20 +201,29 @@ func (s *Store) Changed() <-chan struct{} { return s.pub.Changed() }
 
 func (s *Store) publishLocked() {
 	st := ViewState{
-		ConnectionEpoch:    s.connL.Generation(),
-		ClientReady:        s.client != nil,
-		Loading:            s.loading,
-		CatalogReady:       s.catalogReady && !s.loading && s.err == nil,
-		CatalogSettled:     s.catalogReady,
-		CatalogRevision:    s.catalogRevision,
-		CatalogRequest:     s.catalogRequest,
-		CatalogReadSettled: s.catalogSettled,
-		CatalogHint:        s.catalogHint,
-		SessionID:          s.sessionID,
-		LastAction:         s.lastAction,
-		Busy:               s.busy,
-		Err:                s.err,
-		Rows:               s.rows,
+		ConnectionEpoch:       s.connL.Generation(),
+		ClientReady:           s.client != nil,
+		Loading:               s.loading,
+		CatalogReady:          s.catalogReady && !s.loading && s.err == nil,
+		CatalogSettled:        s.catalogReady,
+		CatalogRevision:       s.catalogRevision,
+		CatalogRequest:        s.catalogRequest,
+		CatalogReadSettled:    s.catalogSettled,
+		CatalogHint:           s.catalogHint,
+		SessionID:             s.sessionID,
+		LastAction:            s.lastAction,
+		Busy:                  s.busy,
+		EndedCleanupAvailable: s.endedCleanupAvailableLocked(),
+		EndedCleanupNotice:    s.cleanupNotice,
+		ScheduleContract:      s.verifiedCleanup,
+		OperationsAvailable:   s.operationsAvailableLocked(),
+		OperationNotice:       s.operationNotice,
+		OperationPending:      s.operationActive,
+		DeliveryLimitSeconds:  s.deliveryLimitSeconds,
+		DeliveryLimitLoading:  s.deliveryLimitLoading,
+		DeliveryLimitFailed:   s.deliveryLimitFailed,
+		Err:                   s.err,
+		Rows:                  s.rows,
 	}
 	if s.client != nil {
 		st.Origin = s.client.Endpoint.Origin
@@ -361,18 +410,28 @@ func parseScheduleList(items []json.RawMessage) []Entry {
 	out := make([]Entry, 0, len(items))
 	for _, raw := range items {
 		var item struct {
-			ID           string `json:"id"`
-			Title        string `json:"title"`
-			Prompt       string `json:"prompt"`
-			Cron         string `json:"cron"`
-			Status       string `json:"status"`
-			SessionID    string `json:"sessionId"`
-			Kind         string `json:"kind"`
-			ScheduledAt  string `json:"scheduledAt"`
-			Time         string `json:"time"`
-			TimeZone     string `json:"timeZone"`
-			Expression   string `json:"expression"`
-			EverySeconds int    `json:"everySeconds"`
+			ID                  string         `json:"id"`
+			Title               string         `json:"title"`
+			Prompt              string         `json:"prompt"`
+			Cron                string         `json:"cron"`
+			Status              string         `json:"status"`
+			SessionID           string         `json:"sessionId"`
+			Kind                string         `json:"kind"`
+			ScheduledAt         string         `json:"scheduledAt"`
+			Time                string         `json:"time"`
+			TimeZone            string         `json:"timeZone"`
+			Expression          string         `json:"expression"`
+			EverySeconds        int            `json:"everySeconds"`
+			Target              DeliveryTarget `json:"target"`
+			UpdatedAt           string         `json:"updatedAt"`
+			ExecutionActive     bool           `json:"executionActive"`
+			DeliveryFloorEndsAt string         `json:"deliveryFloorEndsAt"`
+			LastDelivery        struct {
+				MessageID       string `json:"messageId"`
+				TargetSessionID string `json:"targetSessionId"`
+				ScheduledAt     string `json:"scheduledAt"`
+				DeliveredAt     string `json:"deliveredAt"`
+			} `json:"lastDelivery"`
 		}
 		if json.Unmarshal(raw, &item) != nil {
 			out = append(out, Entry{Title: "schedule", Detail: string(raw), Raw: append(json.RawMessage(nil), raw...)})
@@ -401,7 +460,19 @@ func parseScheduleList(items []json.RawMessage) []Entry {
 			}
 			detail += truncate(item.Prompt, 80)
 		}
-		out = append(out, Entry{ID: item.ID, Title: title, Detail: detail, SessionID: item.SessionID, Prompt: item.Prompt, Status: item.Status, ScheduledAt: item.ScheduledAt, TimeZone: item.TimeZone, Raw: append(json.RawMessage(nil), raw...)})
+		status := item.Status
+		if status == "ended" {
+			// The native presentation's existing "inactive" branch is ended,
+			// not paused. Keep the Host status verbatim in Raw for writes.
+			status = "inactive"
+		}
+		if item.Target.known() {
+			item.SessionID = item.Target.SessionID
+		}
+		out = append(out, Entry{ID: item.ID, Title: title, Detail: detail, SessionID: item.SessionID, Prompt: item.Prompt, Status: status, ScheduledAt: item.ScheduledAt, TimeZone: item.TimeZone,
+			Target: item.Target, UpdatedAt: item.UpdatedAt, ExecutionActive: item.ExecutionActive, DeliveryFloorEndsAt: item.DeliveryFloorEndsAt,
+			LatestMessageID: item.LastDelivery.MessageID, LatestSessionID: item.LastDelivery.TargetSessionID,
+			LatestScheduledAt: item.LastDelivery.ScheduledAt, LatestDeliveredAt: item.LastDelivery.DeliveredAt, Raw: append(json.RawMessage(nil), raw...)})
 	}
 	return out
 }

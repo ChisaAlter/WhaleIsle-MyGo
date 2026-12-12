@@ -4,14 +4,14 @@ import { createPortal } from 'react-dom';
 import { defineComponent, type DefinedComponent } from '@openuidev/react-lang';
 import { z } from 'zod/v4';
 
+import { FOCUSABLE_SELECTOR, INTERACTIVE_SELECTOR, getAdjacentTabbable, getTabbableElements } from './a11y';
+
 const ink = 'var(--oui-ink, #172337)';
 const muted = 'var(--oui-muted, #526379)';
 const border = 'var(--oui-border, #d9e0e8)';
 const surface = 'var(--oui-surface, #f3f6fa)';
 const panel = 'var(--oui-panel, #fff)';
 const buttonStyle: CSSProperties = { padding: '7px 11px', borderRadius: 7, border: `1px solid ${border}`, background: panel, color: ink, font: 'inherit', cursor: 'pointer' };
-const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-const interactiveSelector = 'button, a, input, select, textarea, summary, [contenteditable="true"], [role="button"], [role="link"]';
 const visuallyHidden: CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, border: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' };
 
 function useReducedMotion() {
@@ -33,22 +33,53 @@ function PopoverView({ trigger, content }: { trigger: ReactNode; content: ReactN
   const id = useId();
   const ancestors = useContext(PopoverAncestors);
   const lineage = [...ancestors, id];
-  const triggerRef = useRef<HTMLDivElement>(null);
+  const triggerContainerRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 12, top: 12 });
+  const isPrimitiveTrigger = typeof trigger === 'string' || typeof trigger === 'number';
+  const [hasInteractiveChild, setHasInteractiveChild] = useState(!isPrimitiveTrigger);
+
+  const getTriggerControl = () => {
+    const container = triggerContainerRef.current;
+    if (!container) return null;
+    if (!hasInteractiveChild) return container;
+    return container.querySelector<HTMLElement>(INTERACTIVE_SELECTOR) ?? container;
+  };
 
   const close = (restoreFocus: boolean) => {
     setOpen(false);
-    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+    if (restoreFocus) getTriggerControl()?.focus({ preventScroll: true });
   };
 
   useLayoutEffect(() => {
-    if (!open || !triggerRef.current || !contentRef.current) return;
-    const button = triggerRef.current;
+    const container = triggerContainerRef.current;
+    if (!container) return;
+    const found = Boolean(container.querySelector(INTERACTIVE_SELECTOR));
+    if (found !== hasInteractiveChild) setHasInteractiveChild(found);
+  }, [trigger, hasInteractiveChild]);
+
+  useLayoutEffect(() => {
+    if (!hasInteractiveChild) return;
+    const interactiveEl = triggerContainerRef.current?.querySelector<HTMLElement>(INTERACTIVE_SELECTOR);
+    if (!interactiveEl) return;
+    interactiveEl.setAttribute('aria-haspopup', 'dialog');
+    interactiveEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) interactiveEl.setAttribute('aria-controls', id);
+    else interactiveEl.removeAttribute('aria-controls');
+    return () => {
+      interactiveEl.removeAttribute('aria-haspopup');
+      interactiveEl.removeAttribute('aria-expanded');
+      interactiveEl.removeAttribute('aria-controls');
+    };
+  }, [open, id, hasInteractiveChild, trigger]);
+
+  useLayoutEffect(() => {
+    if (!open || !triggerContainerRef.current || !contentRef.current) return;
+    const anchorEl = getTriggerControl() ?? triggerContainerRef.current;
     const popover = contentRef.current;
     const place = () => {
-      const anchor = button.getBoundingClientRect();
+      const anchor = anchorEl.getBoundingClientRect();
       const box = popover.getBoundingClientRect();
       const width = document.documentElement.clientWidth;
       const height = document.documentElement.clientHeight;
@@ -58,13 +89,13 @@ function PopoverView({ trigger, content }: { trigger: ReactNode; content: ReactN
       setPosition((prior) => prior.left === left && prior.top === top ? prior : { left, top });
     };
     place();
-    const first = popover.querySelector<HTMLElement>(focusableSelector);
+    const first = getTabbableElements(popover)[0];
     (first || popover).focus({ preventScroll: true });
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place);
     observer?.observe(popover);
-    observer?.observe(button);
+    observer?.observe(anchorEl);
     return () => {
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
@@ -76,47 +107,98 @@ function PopoverView({ trigger, content }: { trigger: ReactNode; content: ReactN
     if (!open) return;
     const isInside = (target: EventTarget | null) => {
       if (!(target instanceof Node)) return false;
-      if (triggerRef.current?.contains(target) || contentRef.current?.contains(target)) return true;
+      if (triggerContainerRef.current?.contains(target) || contentRef.current?.contains(target)) return true;
       const layer = target instanceof Element ? target.closest<HTMLElement>('[data-oui-popover-lineage]') : null;
       return layer?.dataset.ouiPopoverLineage?.split(' ').includes(id) ?? false;
     };
     const outsidePointer = (event: PointerEvent) => {
       if (isInside(event.target)) return;
-      const targetIsFocusable = event.target instanceof Element && event.target.closest(`${focusableSelector}, [contenteditable="true"]`);
+      const targetIsFocusable = event.target instanceof Element && event.target.closest(`${FOCUSABLE_SELECTOR}, [contenteditable="true"]`);
       const focusWasInPanel = contentRef.current?.contains(document.activeElement);
       setOpen(false);
-      if (focusWasInPanel && !targetIsFocusable) triggerRef.current?.focus({ preventScroll: true });
+      if (focusWasInPanel && !targetIsFocusable) getTriggerControl()?.focus({ preventScroll: true });
     };
     const outsideFocus = (event: FocusEvent) => { if (!isInside(event.target)) setOpen(false); };
-    const escape = (event: KeyboardEvent) => {
+    const onKeyDown = (event: KeyboardEvent) => {
       const focused = document.activeElement;
       const owningLayer = focused instanceof Element ? focused.closest<HTMLElement>('[data-oui-popover-owner]') : null;
-      const ownsFocus = triggerRef.current?.contains(focused) || owningLayer?.dataset.ouiPopoverOwner === id;
-      if (event.key === 'Escape' && ownsFocus) {
+      const inTrigger = Boolean(triggerContainerRef.current?.contains(focused));
+      const inPanel = owningLayer?.dataset.ouiPopoverOwner === id;
+      if (!inTrigger && !inPanel) return;
+      if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus({ preventScroll: true });
+        close(true);
+        return;
+      }
+      if (event.key === 'Tab' && contentRef.current) {
+        const triggerControl = getTriggerControl();
+        const dialogTabbables = getTabbableElements(contentRef.current);
+        if (inTrigger) {
+          if (!event.shiftKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            (dialogTabbables[0] ?? contentRef.current).focus({ preventScroll: true });
+          } else {
+            setOpen(false);
+          }
+          return;
+        }
+        const first = dialogTabbables[0];
+        const last = dialogTabbables[dialogTabbables.length - 1];
+        if (event.shiftKey && (!first || focused === first || focused === contentRef.current)) {
+          event.preventDefault();
+          event.stopPropagation();
+          close(true);
+        } else if (!event.shiftKey && (!last || focused === last)) {
+          event.preventDefault();
+          event.stopPropagation();
+          const next = triggerControl ? getAdjacentTabbable(triggerControl, 1, contentRef.current) : null;
+          setOpen(false);
+          (next ?? triggerControl)?.focus({ preventScroll: true });
+        }
       }
     };
     document.addEventListener('pointerdown', outsidePointer, true);
     document.addEventListener('focusin', outsideFocus, true);
-    document.addEventListener('keydown', escape, true);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', outsidePointer, true);
       document.removeEventListener('focusin', outsideFocus, true);
-      document.removeEventListener('keydown', escape, true);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, id]);
+  }, [open, id, hasInteractiveChild]);
 
   return <>
-    <div ref={triggerRef} role="button" tabIndex={0} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
-      onClick={() => open ? close(true) : setOpen(true)}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open ? close(true) : setOpen(true); }
-      }}
-      style={{ ...buttonStyle, display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%', textAlign: 'start' }}>{trigger}</div>
+    {hasInteractiveChild ? (
+      <span
+        ref={triggerContainerRef as React.RefObject<HTMLSpanElement>}
+        className="oui-popover-trigger-host"
+        onClick={(event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          const interactive = target?.closest(INTERACTIVE_SELECTOR);
+          if (interactive && triggerContainerRef.current?.contains(interactive)) {
+            open ? close(true) : setOpen(true);
+          }
+        }}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%' }}
+      >
+        {trigger}
+      </span>
+    ) : (
+      <button
+        ref={triggerContainerRef as React.RefObject<HTMLButtonElement>}
+        type="button"
+        className="oui-popover-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => open ? close(true) : setOpen(true)}
+        style={{ ...buttonStyle, display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%', textAlign: 'start' }}
+      >
+        {trigger}
+      </button>
+    )}
     {open && typeof document !== 'undefined' ? createPortal(
       <div ref={contentRef} id={id} data-oui-popover-lineage={lineage.join(' ')} data-oui-popover-owner={id} role="dialog" aria-label="Additional details" tabIndex={-1} className="oui-popover" style={{ position: 'fixed', zIndex: 1000, left: position.left, top: position.top, width: 'max-content', maxWidth: 'min(360px, calc(100vw - 24px))', maxHeight: 'min(70vh, calc(100vh - 24px))', overflow: 'auto', background: panel, color: ink, border: `1px solid ${border}`, borderRadius: 10, padding: 16, boxSizing: 'border-box', boxShadow: '0 8px 32px rgb(0 0 0 / 16%)', fontSize: 14, lineHeight: 1.5, overflowWrap: 'anywhere' }}>
         <PopoverAncestors.Provider value={lineage}><div style={{ minWidth: 0, whiteSpace: typeof content === 'string' ? 'pre-wrap' : undefined }}>{content}</div></PopoverAncestors.Provider>
@@ -137,19 +219,15 @@ function FlashcardView({ front, back, hint }: { front: ReactNode; back: ReactNod
   const reducedMotion = useReducedMotion();
   const instructionId = useId();
   const faceStyle: CSSProperties = { gridArea: '1 / 1', minWidth: 0, padding: 20, borderRadius: 12, border: `1px solid ${border}`, background: panel, backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 12, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' };
-  return <section className="oui-flashcard" role="group" tabIndex={0} aria-label={`Flashcard, ${flipped ? 'back' : 'front'} side`} aria-describedby={instructionId} style={{ minWidth: 0, color: ink, perspective: 1200 }}
-    onKeyDown={(event) => {
-      if (event.target !== event.currentTarget) return;
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setFlipped((value) => !value); }
-    }}
+  return <section className="oui-flashcard" role="group" aria-label={`Flashcard, ${flipped ? 'back' : 'front'} side`} aria-describedby={instructionId} style={{ minWidth: 0, color: ink, perspective: 1200 }}
     onClick={(event) => {
       const target = event.target;
       if (!(target instanceof Node) || !event.currentTarget.contains(target)) return;
-      if (target instanceof Element && target.closest(interactiveSelector)) return;
+      if (target instanceof Element && target.closest(INTERACTIVE_SELECTOR)) return;
       if (window.getSelection()?.toString()) return;
       setFlipped((value) => !value);
     }}>
-    <span id={instructionId} style={visuallyHidden}>Press Enter or Space, or use the flip button, to reveal the other side.</span>
+    <span id={instructionId} style={visuallyHidden}>Use the flip button or click the card to reveal the other side.</span>
     <div style={{ display: 'grid', minHeight: 180, transformStyle: 'preserve-3d', transform: flipped ? 'rotateY(180deg)' : 'rotateY(0deg)', transition: reducedMotion ? 'none' : 'transform 280ms ease' }}>
       <div aria-hidden={flipped} inert={flipped} style={faceStyle}><small style={{ color: muted, fontSize: 11 }}>Front</small><div>{front}</div>{hint ? <small style={{ color: muted, fontSize: 12 }}>Hint: {hint}</small> : null}</div>
       <div aria-hidden={!flipped} inert={!flipped} style={{ ...faceStyle, background: surface, transform: 'rotateY(180deg)' }}><small style={{ color: muted, fontSize: 11 }}>Back</small><div>{back}</div></div>

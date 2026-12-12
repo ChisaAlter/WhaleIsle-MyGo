@@ -113,6 +113,7 @@ type Style struct {
 	urlTargets      map[int]string
 	lineHeight      float32
 	textWeight      int
+	textAlign       ui.Align
 	docInlines      map[ast.Node]cachedDocumentInlines
 }
 
@@ -290,8 +291,9 @@ func View(c *ui.Context, source string, st Style) {
 }
 
 type fileLinkIconPlacement struct {
-	rect  ui.Rect
-	color ui.Color
+	rect    ui.Rect
+	color   ui.Color
+	prefixW float32
 }
 
 func linkColor(st Style) ui.Color {
@@ -336,7 +338,11 @@ func viewSpans(c *ui.Context, st Style, spans []ui.Span, targets map[int]string,
 						iconColor = linkColor(st)
 					}
 					slot := len(iconPlacements)
-					iconPlacements = append(iconPlacements, fileLinkIconPlacement{color: iconColor})
+					var prefixW float32
+					if index > 0 && st.textAlign == ui.Start {
+						prefixW = singleLinePrefixWidth(c, spans[:index], st)
+					}
+					iconPlacements = append(iconPlacements, fileLinkIconPlacement{color: iconColor, prefixW: prefixW})
 					el.ObserveLayout(func(rect ui.Rect) {
 						if slot < len(iconPlacements) {
 							iconPlacements[slot].rect = rect
@@ -367,11 +373,52 @@ func viewSpans(c *ui.Context, st Style, spans []ui.Span, targets map[int]string,
 				if rect.W <= 0 || rect.H <= 0 {
 					continue
 				}
-				iconY := rect.Y + (rect.H-14)/2
-				p.Icon(codeIconDocument, ui.Rect{X: rect.X, Y: iconY, W: 14, H: 14}, item.color)
+				iconX := rect.X
+				if item.prefixW > 0 && rect.H > fileLinkFirstLineHeight(rect, st)+0.5 && rect.X <= rootRect.X+0.5 && item.prefixW+14 <= rootRect.W {
+					iconX = rootRect.X + item.prefixW
+				}
+				iconY := fileLinkIconY(rect, st)
+				p.Icon(codeIconDocument, ui.Rect{X: iconX, Y: iconY, W: 14, H: 14}, item.color)
 			}
 		})
 	}
+}
+
+func singleLinePrefixWidth(c *ui.Context, prefix []ui.Span, st Style) float32 {
+	if len(prefix) == 0 {
+		return 0
+	}
+	font := proseFont(st)
+	measured := make([]ui.Span, len(prefix))
+	for i, sp := range prefix {
+		if strings.Contains(sp.Text, "\n") {
+			return 0
+		}
+		if sp.Font == "" {
+			sp.Font = font
+		}
+		if sp.Size <= 0 {
+			sp.Size = st.FontSize
+		}
+		measured[i] = sp
+	}
+	w, _ := c.MeasureText(0, measured...)
+	return w
+}
+
+func fileLinkFirstLineHeight(rect ui.Rect, st Style) float32 {
+	lineH := st.lineHeight
+	if lineH <= 0 {
+		lineH = BodyLineHeight(st)
+	}
+	if rect.H > 0 && rect.H < lineH {
+		lineH = rect.H
+	}
+	return lineH
+}
+
+func fileLinkIconY(rect ui.Rect, st Style) float32 {
+	return rect.Y + (fileLinkFirstLineHeight(rect, st)-14)/2
 }
 
 func proseFont(st Style) string {
@@ -388,6 +435,9 @@ func styledRichText(c *ui.Context, spans []ui.Span, st Style) ui.Element {
 	}
 	if st.textWeight > 0 {
 		el = el.FontWeight(st.textWeight)
+	}
+	if st.textAlign != ui.Start {
+		el = el.FillWidth().MinWidth(0).TextAlign(st.textAlign)
 	}
 	return el
 }

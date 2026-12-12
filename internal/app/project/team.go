@@ -54,6 +54,37 @@ func applySessionRunningStatus(members []projectflow.TeamMember, items []session
 	return out
 }
 
+func localSessionRunningMap(sessions *session.Store) map[string]bool {
+	if sessions == nil {
+		return nil
+	}
+	snapshot := sessions.RenderSnapshot()
+	if !snapshot.ClientReady || snapshot.ListLoading || snapshot.ListErr != nil {
+		return nil
+	}
+	running := make(map[string]bool, len(snapshot.Items))
+	for _, item := range snapshot.Items {
+		running[item.SessionID] = item.Running
+	}
+	return running
+}
+
+func knownTeamModelLabels(team *projectflow.TeamProjection) map[string]string {
+	if team == nil || len(team.Members) == 0 {
+		return nil
+	}
+	var labels map[string]string
+	for _, member := range team.Members {
+		if member.ID != "" && member.ModelLabel != "" {
+			if labels == nil {
+				labels = make(map[string]string, len(team.Members))
+			}
+			labels[member.ID] = member.ModelLabel
+		}
+	}
+	return labels
+}
+
 // HasOrdinaryTeam reports whether an ordinary session team snapshot state is currently cached.
 func (m *Manager) HasOrdinaryTeam() bool {
 	if m == nil {
@@ -100,7 +131,7 @@ func (m *Manager) OrdinaryTeamModel(win any) projects.OrdinaryTeamModel {
 	}
 	m.mu.Unlock()
 	if firstRead != 0 {
-		go m.readOrdinaryTeam(win, t, firstRead)
+		go m.readOrdinaryTeam(win, t, firstRead, nil, false)
 	}
 
 	if model.Team != nil {
@@ -142,12 +173,17 @@ func (m *Manager) OrdinaryTeamModel(win any) projects.OrdinaryTeamModel {
 func (m *Manager) refreshOrdinaryTeam(win any, t *ordinaryTeamState) {
 	snap := m.hostSnapshot()
 	m.mu.Lock()
+	background := t != nil && t.err == nil && t.team != nil && !t.lastRead.IsZero() && !time.Now().Before(t.lastRead.Add(5*time.Second))
+	var knownModels map[string]string
+	if background {
+		knownModels = knownTeamModelLabels(t.team)
+	}
 	read, ok := m.beginOrdinaryTeamReadLocked(t, snap.Client)
 	m.mu.Unlock()
 	if !ok {
 		return
 	}
-	go m.readOrdinaryTeam(win, t, read)
+	go m.readOrdinaryTeam(win, t, read, knownModels, background)
 }
 
 // beginOrdinaryTeamReadLocked marks t loading and returns its read generation.
@@ -166,11 +202,16 @@ func (m *Manager) beginOrdinaryTeamReadLocked(t *ordinaryTeamState, client *dsh.
 
 // readOrdinaryTeam performs one read on a worker and commits it only while the
 // state it read is still the current one.
-func (m *Manager) readOrdinaryTeam(win any, t *ordinaryTeamState, read uint64) {
+func (m *Manager) readOrdinaryTeam(win any, t *ordinaryTeamState, read uint64, knownModels map[string]string, skipInactive bool) {
 	ctx, cancel := context.WithTimeout(m.lifecycleContext(), 30*time.Second)
 	defer cancel()
 	rpc := projectRPC(t.client)
-	team, err := rpc.SessionTeam(ctx, t.sessionID)
+	opts := projectflow.TeamEnrichOptions{
+		RunningBySession:   localSessionRunningMap(m.sessionsStore()),
+		KnownModelLabels:   knownModels,
+		SkipInactiveModels: skipInactive,
+	}
+	team, err := rpc.SessionTeamWithOptions(ctx, t.sessionID, opts)
 	nowSnap := m.hostSnapshot()
 	m.mu.Lock()
 	if m.ordinaryTeam != t || nowSnap.Client != t.client || t.read != read {
@@ -264,21 +305,29 @@ func (m *Manager) TeamModel(win any, client *dsh.Client, id string) projects.Pro
 		}
 		model.RunningCount = len(seen)
 	}
-	model.OnRefresh = func() { m.refreshTeamAction(win, t) }
+	model.OnRefresh = func() { m.refreshTeamAction(win, t, false) }
 	if readDue {
-		m.refreshTeamAction(win, t)
+		m.refreshTeamAction(win, t, true)
 	}
 	return model
 }
 
-func (m *Manager) refreshTeamAction(win any, t *projectTeamState) {
+func (m *Manager) refreshTeamAction(win any, t *projectTeamState, background bool) {
 	snap := m.hostSnapshot()
 	lc := m.lifecycleContext()
+	sessions := m.sessionsStore()
 	m.mu.Lock()
 	f := &m.primary.flow
 	if win == nil || t == nil || t.client == nil || t.loading || m.projectTeams[t.projectID] != t || snap.Client != t.client || f.client != t.client || !f.listing.Available {
 		m.mu.Unlock()
 		return
+	}
+	if !background && t.err == nil && t.overview != nil && !t.lastRead.IsZero() && !time.Now().Before(t.lastRead.Add(5*time.Second)) {
+		background = true
+	}
+	var knownModels map[string]string
+	if background && t.overview != nil {
+		knownModels = knownTeamModelLabels(t.overview.Team)
 	}
 	t.read++
 	read := t.read
@@ -289,7 +338,12 @@ func (m *Manager) refreshTeamAction(win any, t *projectTeamState) {
 		ctx, cancel := context.WithTimeout(lc, 30*time.Second)
 		defer cancel()
 		rpc := projectRPC(t.client)
-		overview, err := rpc.TeamOverview(ctx, t.projectID)
+		opts := projectflow.TeamEnrichOptions{
+			RunningBySession:   localSessionRunningMap(sessions),
+			KnownModelLabels:   knownModels,
+			SkipInactiveModels: background,
+		}
+		overview, err := rpc.TeamOverviewWithOptions(ctx, t.projectID, opts)
 		if err == nil && overview.Project.CoordinatorSessionID != t.coordinator {
 			err = storelocale.Authored(i18n.Pick("项目协调者已变化，请从对应项目对话重新打开团队视图。", "Project coordinator changed; reopen the Team from its Project conversation."))
 		}

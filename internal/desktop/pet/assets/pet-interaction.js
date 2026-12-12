@@ -340,6 +340,14 @@ function isolateClosedEyes() {
   } catch {}
   if(!closed)timer=setTimeout(poll,document.hidden?250:50);
  }
+ function triggerTap() {
+  onTap?.();
+  const now=performance.now();
+  taps=taps.filter(t=>now-t<3000);taps.push(now);
+  idle.lastInteract=now;
+  if(taps.length>=4){angryUntil=now+1800;taps=[];burst("•",8);}
+  else {idle.tapKind++;idle.tapUntil=now+TAP_REACTION_MS;}
+ }
  function end(event,cancelled=false) {
   if(!down || (event.pointerId!=null && event.pointerId!==down.id))return;
   const wasMoved=down.moved, target=down.target, pointerId=down.id;
@@ -349,16 +357,16 @@ function isolateClosedEyes() {
    body?.capture(target,pointerId,false);
   if(!wasMoved&&!cancelled) {
    // Only completed taps sound; click/dblclick and capture loss must not replay them.
-   onTap?.();
-   const now=performance.now();
-   taps=taps.filter(t=>now-t<3000);taps.push(now);
-   idle.lastInteract=now;
-   if(taps.length>=4){angryUntil=now+1800;taps=[];burst("•",8);}
-   else {idle.tapKind++;idle.tapUntil=now+TAP_REACTION_MS;}
+   triggerTap();
   }
  }
  for(const c of body?.targets || characters) {
   c.style.touchAction='none';
+  listen(c,'keydown',e=>{
+   if(e.repeat||(e.key!=='Enter'&&e.key!==' '))return;
+   e.preventDefault();
+   triggerTap();
+  });
   listen(c,'pointerdown',e=>{
    if(e.button!==0 || down)return;
    e.preventDefault();

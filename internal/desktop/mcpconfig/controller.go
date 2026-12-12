@@ -34,6 +34,8 @@ type Controller struct {
 	healthLoop       *healthRefreshLoop
 	healthRead       *healthRefreshRead
 	importSequence   uint64
+	hostGen          uint64
+	retired          bool
 	mu               sync.Mutex
 	state            Snapshot
 	revision         uint64
@@ -68,10 +70,14 @@ func (c *Controller) Snapshot() Snapshot {
 	}
 	return s
 }
+func rowWritable(r api.McpServerSnapshotServersItem) bool {
+	return r.Writable && !strings.EqualFold(strings.TrimSpace(r.Origin), "composition")
+}
+
 func (c *Controller) writable(id string) bool {
 	for _, r := range c.state.Rows {
 		if r.Id == id {
-			return r.Writable
+			return rowWritable(r)
 		}
 	}
 	return false
@@ -144,7 +150,7 @@ func (c *Controller) CancelDelete() {
 	}
 }
 func (c *Controller) begin(client Caller) bool {
-	if c.state.Busy {
+	if c.retired || c.state.Busy {
 		return false
 	}
 	if client == nil {
@@ -168,10 +174,14 @@ func (c *Controller) Refresh(ctx context.Context, client Caller) {
 		c.mu.Unlock()
 		return
 	}
+	gen := c.hostGen
 	c.mu.Unlock()
 	snap, err := readRows(ctx, client)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.retired || c.hostGen != gen {
+		return
+	}
 	c.state.Busy = false
 	if err != nil {
 		c.state.Err = err.Error()
@@ -239,7 +249,7 @@ func (c *Controller) saveExpectedVersion(ctx context.Context, client Caller, dra
 		}
 		json.Unmarshal(spec, &identity)
 		for _, r := range c.state.Rows {
-			if r.Id == identity.ID && !r.Writable {
+			if r.Id == identity.ID && !rowWritable(r) {
 				err = errors.New("Server is read-only")
 			}
 		}
@@ -257,10 +267,11 @@ func (c *Controller) saveExpectedVersion(ctx context.Context, client Caller, dra
 		return
 	}
 	revision := c.revision
+	gen := c.hostGen
 	c.mu.Unlock()
 	var out api.UpsertResult
 	err = client.Call(ctx, "mcpServers/upsert", map[string]any{"request": api.McpServerUpsertRequest{Spec: spec}}, &out)
-	c.finish(ctx, client, err, "Saved", func() {
+	c.finishGen(ctx, client, gen, err, "Saved", func() {
 		if c.revision == revision {
 			c.finishImportSave(spec)
 			c.state.Form = nil
@@ -275,14 +286,29 @@ func (c *Controller) saveExpectedVersion(ctx context.Context, client Caller, dra
 // finish keeps mutation failures visible and distinguishes a successful write
 // followed by a failed reload, so retrying does not silently duplicate a write.
 func (c *Controller) finish(ctx context.Context, client Caller, err error, action string, success func()) {
+	c.mu.Lock()
+	gen := c.hostGen
+	c.mu.Unlock()
+	c.finishGen(ctx, client, gen, err, action, success)
+}
+
+func (c *Controller) finishGen(ctx context.Context, client Caller, gen uint64, err error, action string, success func()) {
 	if err != nil {
 		c.mu.Lock()
+		if c.retired || c.hostGen != gen {
+			c.mu.Unlock()
+			return
+		}
 		c.state.Busy = false
 		c.state.Err = err.Error()
 		c.mu.Unlock()
 		return
 	}
 	c.mu.Lock()
+	if c.retired || c.hostGen != gen {
+		c.mu.Unlock()
+		return
+	}
 	if success != nil {
 		success()
 	}
@@ -291,6 +317,9 @@ func (c *Controller) finish(ctx context.Context, client Caller, err error, actio
 	snap, refreshErr := readRows(ctx, client)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.retired || c.hostGen != gen {
+		return
+	}
 	c.state.Busy = false
 	if refreshErr != nil {
 		c.state.Err = action + " completed, but refresh failed: " + refreshErr.Error()
@@ -316,10 +345,11 @@ func (c *Controller) DeleteExpected(ctx context.Context, client Caller, id strin
 		c.mu.Unlock()
 		return
 	}
+	gen := c.hostGen
 	c.mu.Unlock()
 	var out api.DeleteResult
 	err := client.Call(ctx, "mcpServers/delete", map[string]any{"request": api.McpServerIdRequest{Id: id}}, &out)
-	c.finish(ctx, client, err, "Removed "+id, func() {
+	c.finishGen(ctx, client, gen, err, "Removed "+id, func() {
 		c.state.DeletingID = ""
 		if c.state.EditingID == id {
 			c.state.Form = nil
@@ -355,13 +385,16 @@ func (c *Controller) rowAction(ctx context.Context, client Caller, id, action st
 	if action == "test" {
 		delete(c.state.Tests, id)
 	}
+	gen := c.hostGen
 	c.mu.Unlock()
 	var result json.RawMessage
 	err := client.Call(ctx, "mcpServers/"+action, map[string]any{"request": request}, &result)
 	message := action + ": " + id
 	if action == "test" {
 		c.mu.Lock()
-		err = c.recordTest(id, result, err)
+		if !c.retired && c.hostGen == gen {
+			err = c.recordTest(id, result, err)
+		}
 		c.mu.Unlock()
 	}
 	if err == nil && action == "test" {
@@ -370,5 +403,5 @@ func (c *Controller) rowAction(ctx context.Context, client Caller, id, action st
 			message = fmt.Sprintf("Test OK: %s · %d tools", id, int(test.ToolCount))
 		}
 	}
-	c.finish(ctx, client, err, message, nil)
+	c.finishGen(ctx, client, gen, err, message, nil)
 }

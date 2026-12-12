@@ -98,12 +98,18 @@ type preparedPatchDoc struct {
 	maxRowW float32
 }
 
+type preparedPatchKey struct {
+	source string
+	split  bool
+	wrap   bool
+}
+
 const maxPrebuiltPatchCache = 8
 
 var prebuiltPatchCache struct {
 	mu    sync.Mutex
-	order []string
-	docs  map[string]*preparedPatchDoc
+	order []preparedPatchKey
+	docs  map[preparedPatchKey]*preparedPatchDoc
 }
 
 func clearPrebuiltPatchCache() {
@@ -113,26 +119,14 @@ func clearPrebuiltPatchCache() {
 	prebuiltPatchCache.mu.Unlock()
 }
 
-func preparedCacheKey(source string, split, wrap bool) string {
-	mode := byte('u')
-	if split {
-		mode = 's'
-	}
-	w := byte('n')
-	if wrap {
-		w = 'w'
-	}
-	return string([]byte{mode, w, ':'}) + source
-}
-
 func storePrebuiltPatchDoc(doc *preparedPatchDoc) {
 	if doc == nil || strings.TrimSpace(doc.source) == "" {
 		return
 	}
-	key := preparedCacheKey(doc.source, doc.split, doc.wrap)
+	key := preparedPatchKey{source: doc.source, split: doc.split, wrap: doc.wrap}
 	prebuiltPatchCache.mu.Lock()
 	if prebuiltPatchCache.docs == nil {
-		prebuiltPatchCache.docs = make(map[string]*preparedPatchDoc, maxPrebuiltPatchCache)
+		prebuiltPatchCache.docs = make(map[preparedPatchKey]*preparedPatchDoc, maxPrebuiltPatchCache)
 	}
 	if _, exists := prebuiltPatchCache.docs[key]; !exists {
 		prebuiltPatchCache.order = append(prebuiltPatchCache.order, key)
@@ -150,7 +144,7 @@ func lookupPrebuiltPatchDoc(source string, split, wrap bool) *preparedPatchDoc {
 	if strings.TrimSpace(source) == "" {
 		return nil
 	}
-	key := preparedCacheKey(source, split, wrap)
+	key := preparedPatchKey{source: source, split: split, wrap: wrap}
 	prebuiltPatchCache.mu.Lock()
 	doc := prebuiltPatchCache.docs[key]
 	prebuiltPatchCache.mu.Unlock()
@@ -183,7 +177,7 @@ func measurePatchFilesMetrics(files []patchFile, counter *int) {
 		}
 		f.splitColW = splitColumnWidth(f.Rows)
 		f.uniLines = unifiedLines(f.Rows)
-		f.uniMinW = unifiedMinWidth(f.Rows) + (2*3.5+1.2)*diffMetricFontSize + diffHunksIndent + 16
+		f.uniMinW = unifiedMinWidthFromLines(f.uniLines) + (2*3.5+1.2)*diffMetricFontSize + diffHunksIndent + 16
 		f.metricsReady = true
 	}
 }
@@ -255,20 +249,21 @@ func buildPatchListItems(view *patchViewState, source string) ([]patchListItem, 
 func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[string]bool, foldedMap map[string]map[int]bool, measureCounter *int) ([]patchListItem, float32) {
 	items := make([]patchListItem, 0, len(files)*8)
 	var maxRowW float32
-	for fileIndex, f := range files {
+	for fileIndex := range files {
+		f := &files[fileIndex]
 		if !f.metricsReady {
 			if measureCounter != nil {
 				*measureCounter++
 			}
 			f.splitColW = splitColumnWidth(f.Rows)
 			f.uniLines = unifiedLines(f.Rows)
-			f.uniMinW = unifiedMinWidth(f.Rows) + (2*3.5+1.2)*diffMetricFontSize + diffHunksIndent + 16
+			f.uniMinW = unifiedMinWidthFromLines(f.uniLines) + (2*3.5+1.2)*diffMetricFontSize + diffHunksIndent + 16
 			f.metricsReady = true
 		}
 		items = append(items, patchListItem{
 			key:       patchRowKey{file: f.Path, kind: patchItemFileHeader, hunk: -1, row: fileIndex, split: split, wrap: wrap},
 			fileIndex: fileIndex,
-			file:      f,
+			file:      *f,
 			hunk:      -1,
 		})
 		if closed[f.Path] {
@@ -286,7 +281,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 			items = append(items, patchListItem{
 				key:       patchRowKey{file: f.Path, kind: patchItemSplitHeader, hunk: -1, row: -1, split: split, wrap: wrap},
 				fileIndex: fileIndex,
-				file:      f,
+				file:      *f,
 				hunk:      -1,
 				fileMinW:  colMinW,
 			})
@@ -299,7 +294,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 						items = append(items, patchListItem{
 							key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: rowIndex, split: split, wrap: wrap},
 							fileIndex: fileIndex,
-							file:      f,
+							file:      *f,
 							hunk:      hunk,
 							line:      diffLine{Kind: diffLineHunk, Text: r.Meta, Hunk: hunk},
 							fileMinW:  colMinW,
@@ -312,7 +307,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 					items = append(items, patchListItem{
 						key:       patchRowKey{file: f.Path, kind: patchItemMetaLine, hunk: hunk, row: rowIndex, split: split, wrap: wrap},
 						fileIndex: fileIndex,
-						file:      f,
+						file:      *f,
 						hunk:      hunk,
 						line:      diffLine{Kind: diffLineMeta, Text: r.Meta},
 						fileMinW:  colMinW,
@@ -325,7 +320,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 				items = append(items, patchListItem{
 					key:       patchRowKey{file: f.Path, kind: patchItemSplitRow, hunk: hunk, row: rowIndex, split: split, wrap: wrap},
 					fileIndex: fileIndex,
-					file:      f,
+					file:      *f,
 					hunk:      hunk,
 					splitRow:  r,
 					fileMinW:  colMinW,
@@ -351,7 +346,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 				items = append(items, patchListItem{
 					key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: lineIndex, split: split, wrap: wrap},
 					fileIndex: fileIndex,
-					file:      f,
+					file:      *f,
 					hunk:      hunk,
 					line:      line,
 					fileMinW:  uniMinW,
@@ -368,7 +363,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 			items = append(items, patchListItem{
 				key:       patchRowKey{file: f.Path, kind: kind, hunk: hunk, row: lineIndex, split: split, wrap: wrap},
 				fileIndex: fileIndex,
-				file:      f,
+				file:      *f,
 				hunk:      hunk,
 				line:      line,
 				fileMinW:  uniMinW,
@@ -400,6 +395,8 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 	// virtualization has never built. layoutSeq changes on source replacement
 	// and fold/view changes; row keys keep the remaining endpoints attached.
 	textRows := func(i int) []string { return patchSelectableParagraphs(items[i]) }
+	view.draftReference.bind(m)
+	paintDraftReferenceStatus(c, &view.draftReference)
 	if view.Wrap {
 		ui.List(c, view.ensureList(), len(items)).
 			ItemKey(func(i int) any { return items[i].key }).
@@ -461,29 +458,20 @@ func splitCellText(line string) string {
 	return line
 }
 
-func paintRecordedPatchFiles(c *ui.Context, source string, split, wrap bool, st diff.Style) {
-	w := &Workbench{}
-	w.View.Split, w.View.Wrap = split, wrap
-	items, maxRowW := buildPatchListItems(&w.View, source)
-	if len(items) == 0 {
-		return
-	}
-	m := Model{Workbench: w}
-	if wrap {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).Selectable().Children(func() {
-			for _, item := range items {
-				paintPatchListItem(c, m, &w.View, item, st, 0)
-			}
-		})
-		return
-	}
-	ui.ScrollHorizontal(c).FillWidth().MinWidth(0).Children(func() {
-		ui.Column(c).MinWidth(maxRowW+24).Gap(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).Selectable().Children(func() {
-			for _, item := range items {
-				paintPatchListItem(c, m, &w.View, item, st, maxRowW)
-			}
-		})
+func paintRecordedPatchFiles(c *ui.Context, source string, split, wrap bool, st diff.Style) *patchViewState {
+	host := ui.Column(c).Fill().MinWidth(0).MinHeight(0).Label("Diff panel")
+	view := ui.Local(host, "diffsurface-recorded-patch-view", func() patchViewState {
+		return patchViewState{Split: split, Wrap: wrap}
 	})
+	if view.Split != split || view.Wrap != wrap {
+		view.Split = split
+		view.Wrap = wrap
+		view.bumpLayout()
+	}
+	host.Children(func() {
+		paintVirtualizedPatchList(c, Model{}, view, source, st)
+	})
+	return view
 }
 
 func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patchListItem, st diff.Style, listRowMinW float32) {
@@ -557,8 +545,11 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
 		}
-		ui.Column(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Unselectable().Label("Diff hunk header").Children(func() {
-			paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
+		ui.Row(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(1)).AlignItems(ui.Center).Unselectable().Label("Diff hunk header").Children(func() {
+			hunkReviewButton(c, m, item)
+			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+				paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
+			})
 		})
 
 	case patchItemMetaLine:
@@ -566,14 +557,14 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if !view.Wrap {
 			minWidth = item.fileMinW
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap)
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, nil)
 
 	case patchItemUnifiedLine:
 		minWidth := float32(0)
 		if !view.Wrap {
 			minWidth = max(listRowMinW, item.fileMinW)
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap)
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, patchReferenceControl(c, m, view, item, unifiedDraftLine(item.line)))
 
 	case patchItemSplitRow:
 		minWidth := float32(0)
@@ -582,8 +573,8 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		}
 		r := item.splitRow
 		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).Children(func() {
-			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st)
-			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st)
+			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.Old, r.OldNumber, true)))
+			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)))
 		})
 	}
 }

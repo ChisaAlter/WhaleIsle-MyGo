@@ -3,7 +3,6 @@ package browserpreview
 import (
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -11,14 +10,12 @@ import (
 	"whaleisle/internal/desktop/mediapreview"
 	"whaleisle/internal/desktop/pdfpreview"
 	desktop "whaleisle/internal/desktop/webview"
-	"whaleisle/internal/ui/chrome"
 )
 
 // Controller owns isolated native pages. It is used only from the UI thread;
 // page state is owned by Host and its native navigation callbacks.
 type Controller struct {
 	reclaimMu                 sync.Mutex
-	hideTTL                   time.Duration
 	hidden                    bool
 	closed                    bool
 	miniTab                   *Tab
@@ -31,6 +28,7 @@ type Controller struct {
 	discovery                 *localDiscovery
 	developerTools            func() bool
 	workspaceOwner            func() WorkspaceOwner
+	allowNavigation           func(string) bool
 	documentLoader            documentLoader
 	onFocus                   func()
 	onFailure                 func(desktop.PageFailure)
@@ -61,18 +59,18 @@ type Tab struct {
 	Media          *mediapreview.Document
 	interactive    *interactivePreview
 
-	ActionMessage string
-	ArtifactPath  string
-	RecordingPath string
-	ID            int
-	Draft, Error  string
-	lastURL       string
-	resumeURL     string
-	resumeTitle   string
-	reclaimed     bool
-	hideTimer     *desktop.ReclaimTimer
-	hideGen       uint64
-	Host          *desktop.Host
+	ActionMessage       string
+	ArtifactPath        string
+	RecordingPath       string
+	ID                  int
+	Draft, Error        string
+	lastURL             string
+	addressFocused      bool
+	pendingAddressFocus bool
+	resumeURL           string
+	resumeTitle         string
+	reclaimed           bool
+	Host                *desktop.Host
 }
 
 const BrowserChromeHeight = 104
@@ -129,7 +127,6 @@ func (b *Controller) Navigate(raw string) {
 		b.NewTab("")
 	}
 	t := b.current()
-	b.cancelTabReclaim(t)
 	workspace, scopeErr := b.browserWorkspace()
 	if scopeErr != nil {
 		t.fail("", scopeErr)
@@ -150,6 +147,11 @@ func (b *Controller) Navigate(raw string) {
 		return
 	}
 	t.Draft = normalized
+	if !b.allowsBrowserNavigation(normalized) {
+		t.Error = browserChromeLabel("此地址属于应用控制服务，不能在浏览器中打开。", "The Browser cannot open this application control address.")
+		b.update()
+		return
+	}
 	t.Error = ""
 	t.ActionMessage = ""
 	t.reclaimed = false
@@ -165,7 +167,7 @@ func (b *Controller) Navigate(raw string) {
 		b.showHost(t.Host)
 		return
 	}
-	h, err := b.createHost(desktop.HostOptions{Parent: b.parent, URL: normalized, Title: "Browser", BrowserProfile: true, BrowserPartition: t.workspace.key, TopInset: chrome.TitleBarHeight + BrowserChromeHeight, Untrusted: true, OnChange: b.update, OnFocus: b.focus, OnFailure: b.pageFailure(t)})
+	h, err := b.createBrowserHost(t, normalized)
 	if err != nil {
 		t.fail("", err)
 		b.update()
@@ -178,23 +180,32 @@ func (b *Controller) Navigate(raw string) {
 	b.update()
 }
 func (b *Controller) Hide() {
+	b.hideTabsExcept(nil)
+}
+func (b *Controller) hideTabsExcept(keep *Tab) {
 	b.stopLocalDiscovery()
 	b.pauseDocumentReads()
 	b.CancelAction()
 	b.cancelInteractivePreviews()
 	b.reclaimMu.Lock()
-	b.hidden = true
+	if keep == nil {
+		b.hidden = true
+	}
 	b.reclaimMu.Unlock()
 	for _, t := range b.Tabs {
+		if t == nil {
+			continue
+		}
+		t.addressFocused = false
+		t.pendingAddressFocus = false
+		if t == keep {
+			continue
+		}
 		if b.mini != nil && b.mini.tab == t {
 			continue
 		}
 		if t.Host != nil {
-			b.reclaimMu.Lock()
-			b.captureTabResumeStateLocked(t)
-			b.reclaimMu.Unlock()
-			t.Host.SetVisible(false)
-			b.scheduleTabReclaim(t)
+			b.reclaimTabNow(t)
 		}
 	}
 }
@@ -202,12 +213,11 @@ func (b *Controller) Select(index int) {
 	if index < 0 || index >= len(b.Tabs) {
 		return
 	}
-	b.Hide()
+	b.hideTabsExcept(b.Tabs[index])
 	b.markShown()
 	b.Active = index
 	b.resumeCurrent()
 	if t := b.current(); t != nil {
-		b.cancelTabReclaim(t)
 		b.resumeReclaimedTab(t)
 		if t.Host != nil {
 			b.showHost(t.Host)
@@ -230,7 +240,6 @@ func (b *Controller) CloseTab(index int) {
 	}
 	b.Hide()
 	target := b.Tabs[index]
-	b.cancelTabReclaim(target)
 	if b.mini != nil && b.mini.tab == target {
 		b.CloseMiniPlayer()
 	}
@@ -264,7 +273,9 @@ func (b *Controller) CloseTab(index int) {
 	}
 }
 func (b *Controller) Close() {
-	b.stopAllReclaimTimers()
+	b.reclaimMu.Lock()
+	b.closed = true
+	b.reclaimMu.Unlock()
 	b.CloseMiniPlayer()
 	b.stopLocalDiscovery()
 	b.pauseDocumentReads()
