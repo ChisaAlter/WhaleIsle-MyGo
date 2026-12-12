@@ -99,6 +99,9 @@ func registerPageCommands(c *ui.Context, m Model) {
 }
 
 func registerPageCommandsPtr(c *ui.Context, m *Model) {
+	if m.ShortcutInputCaptured {
+		return
+	}
 	mainChildActive := m.Sizes != nil && m.Sizes.Workspace != nil && m.Sizes.Workspace.currentMainChildPtr(m) != nil
 	for _, entry := range resolvedPageCommands(m.PageShortcutBindings) {
 		if !pageCommandEnabled(m, mainChildActive, entry.id) {

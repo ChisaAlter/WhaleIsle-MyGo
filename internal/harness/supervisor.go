@@ -256,6 +256,9 @@ type Supervisor struct {
 	statusChanged     chan struct{}
 	notify            *notifyWorker
 	prevNotifyDone    <-chan struct{}
+	// wrapPipeReader is an optional test seam to delay or observe child pipe
+	// reads relative to process exit without affecting production behavior.
+	wrapPipeReader func(r io.Reader, exited <-chan struct{}) io.Reader
 }
 
 // New returns a stopped supervisor.
@@ -716,6 +719,7 @@ func (s *Supervisor) run(gen int) {
 	s.logSink = nil
 	launch := s.opts.Launch
 	readPatches := s.opts.ReadLaunchPatches
+	wrapPipeReader := s.wrapPipeReader
 	launchCtx, launchCancel := s.launchCtx, s.launchCancel
 	if launchCtx == nil || launchCancel == nil {
 		launchCtx, launchCancel = context.WithCancel(context.Background())
@@ -845,10 +849,15 @@ func (s *Supervisor) run(gen int) {
 
 	ready := make(chan string, 1)
 	scanDone := make(chan struct{})
+	var pipeReader io.Reader = out
+	if wrapPipeReader != nil {
+		pipeReader = wrapPipeReader(out, exited)
+	}
 	go func() {
 		defer close(scanDone)
-		s.scanWithTokens(out, ready, tokens, gen)
+		s.scanWithTokens(pipeReader, ready, tokens, gen)
 	}()
+	drained := make(chan struct{})
 	var waitErr error
 	go func() {
 		// Reap the Host beside the drain instead of after it. Waiting for stdout
@@ -858,12 +867,15 @@ func (s *Supervisor) run(gen int) {
 		// with the Host.
 		waitErr = cmd.Wait()
 		close(exited)
+		drainTimer := time.NewTimer(stopDrainGrace)
 		select {
 		case <-scanDone:
-		case <-time.After(stopDrainGrace):
+			drainTimer.Stop()
+		case <-drainTimer.C:
 			s.log("Host output pipe still open after exit; closing it", gen)
 		}
 		_ = out.Close()
+		close(drained)
 	}()
 
 	timer := time.NewTimer(s.opts.ReadyTimeout)
@@ -901,10 +913,19 @@ func (s *Supervisor) run(gen int) {
 			if !s.set(gen, Status{State: Ready, Endpoint: ep, Source: plan.Source, ACPMounted: acpMounted}) {
 				return
 			}
-			<-exited
+			select {
+			case <-drained:
+			case <-launchCtx.Done():
+				return
+			}
 			s.exitedUnexpectedly(gen, waitErr, plan.Source)
 			return
 		case <-exited:
+			select {
+			case <-drained:
+			case <-launchCtx.Done():
+				return
+			}
 			s.exitedUnexpectedly(gen, waitErr, plan.Source)
 			return
 		case <-timer.C:

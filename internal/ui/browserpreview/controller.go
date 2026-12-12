@@ -3,7 +3,6 @@ package browserpreview
 import (
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -17,7 +16,6 @@ import (
 // page state is owned by Host and its native navigation callbacks.
 type Controller struct {
 	reclaimMu                 sync.Mutex
-	hideTTL                   time.Duration
 	hidden                    bool
 	closed                    bool
 	miniTab                   *Tab
@@ -72,8 +70,6 @@ type Tab struct {
 	resumeURL           string
 	resumeTitle         string
 	reclaimed           bool
-	hideTimer           *desktop.ReclaimTimer
-	hideGen             uint64
 	Host                *desktop.Host
 }
 
@@ -131,7 +127,6 @@ func (b *Controller) Navigate(raw string) {
 		b.NewTab("")
 	}
 	t := b.current()
-	b.cancelTabReclaim(t)
 	workspace, scopeErr := b.browserWorkspace()
 	if scopeErr != nil {
 		t.fail("", scopeErr)
@@ -185,25 +180,32 @@ func (b *Controller) Navigate(raw string) {
 	b.update()
 }
 func (b *Controller) Hide() {
+	b.hideTabsExcept(nil)
+}
+func (b *Controller) hideTabsExcept(keep *Tab) {
 	b.stopLocalDiscovery()
 	b.pauseDocumentReads()
 	b.CancelAction()
 	b.cancelInteractivePreviews()
 	b.reclaimMu.Lock()
-	b.hidden = true
+	if keep == nil {
+		b.hidden = true
+	}
 	b.reclaimMu.Unlock()
 	for _, t := range b.Tabs {
+		if t == nil {
+			continue
+		}
 		t.addressFocused = false
 		t.pendingAddressFocus = false
+		if t == keep {
+			continue
+		}
 		if b.mini != nil && b.mini.tab == t {
 			continue
 		}
 		if t.Host != nil {
-			b.reclaimMu.Lock()
-			b.captureTabResumeStateLocked(t)
-			b.reclaimMu.Unlock()
-			t.Host.SetVisible(false)
-			b.scheduleTabReclaim(t)
+			b.reclaimTabNow(t)
 		}
 	}
 }
@@ -211,12 +213,11 @@ func (b *Controller) Select(index int) {
 	if index < 0 || index >= len(b.Tabs) {
 		return
 	}
-	b.Hide()
+	b.hideTabsExcept(b.Tabs[index])
 	b.markShown()
 	b.Active = index
 	b.resumeCurrent()
 	if t := b.current(); t != nil {
-		b.cancelTabReclaim(t)
 		b.resumeReclaimedTab(t)
 		if t.Host != nil {
 			b.showHost(t.Host)
@@ -239,7 +240,6 @@ func (b *Controller) CloseTab(index int) {
 	}
 	b.Hide()
 	target := b.Tabs[index]
-	b.cancelTabReclaim(target)
 	if b.mini != nil && b.mini.tab == target {
 		b.CloseMiniPlayer()
 	}
@@ -273,7 +273,9 @@ func (b *Controller) CloseTab(index int) {
 	}
 }
 func (b *Controller) Close() {
-	b.stopAllReclaimTimers()
+	b.reclaimMu.Lock()
+	b.closed = true
+	b.reclaimMu.Unlock()
 	b.CloseMiniPlayer()
 	b.stopLocalDiscovery()
 	b.pauseDocumentReads()

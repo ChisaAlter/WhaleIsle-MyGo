@@ -58,7 +58,7 @@ func paintContextMeter(c *ui.Context, snapshot session.ViewState, height float32
 				FontSize(design.TextXS.Size).Selectable().TextColor(muted)
 			// The bar length follows pressure; estimates only divide that length.
 			segments := contextSegments(value, t)
-			ui.Row(c).Width(240).Height(6).Background(t.Muted).Radius(design.RadiusFull).Children(func() {
+			ui.Row(c).Width(240).Height(6).Background(t.Muted).Radius(design.RadiusFull).Clip().Children(func() {
 				for _, segment := range segments {
 					if segment.width <= 0 {
 						continue
@@ -96,24 +96,28 @@ type contextSegment struct {
 // the bar length stays provider-exact while its colors explain the composition.
 func contextSegments(value *session.ContextOccupancy, t *design.Tokens) []contextSegment {
 	const barWidth = float32(240)
+	percent := max(0, min(100, value.Percent))
 	fill := func(tokens, total float64) float32 {
-		if total <= 0 {
+		if tokens <= 0 || total <= 0 {
 			return 0
 		}
-		return barWidth * float32(value.Percent) / 100 * float32(tokens/total)
+		return barWidth * float32(percent) / 100 * float32(tokens/total)
 	}
 	b := value.Breakdown
 	if b == nil {
-		return []contextSegment{{label: fmt.Sprintf(i18n.T(i18n.KeyComposerContextUsed), fmt.Sprintf("%d%%", value.Percent)), color: t.Primary, width: barWidth * float32(value.Percent) / 100, tokens: value.UsedTokens}}
+		return []contextSegment{{label: fmt.Sprintf(i18n.T(i18n.KeyComposerContextUsed), fmt.Sprintf("%d%%", value.Percent)), color: t.Primary, width: barWidth * float32(percent) / 100, tokens: value.UsedTokens}}
 	}
-	total := b.SystemTokens + b.ToolsTokens + b.MessageTokens
+	sysTokens := max(0.0, b.SystemTokens)
+	toolsTokens := max(0.0, b.ToolsTokens)
+	msgTokens := max(0.0, b.MessageTokens)
+	total := sysTokens + toolsTokens + msgTokens
 	if total <= 0 {
-		return []contextSegment{{color: t.Primary, width: barWidth * float32(value.Percent) / 100, tokens: value.UsedTokens}}
+		return []contextSegment{{color: t.Primary, width: barWidth * float32(percent) / 100, tokens: value.UsedTokens}}
 	}
 	return []contextSegment{
-		{label: i18n.T(i18n.KeyComposerContextSystem), color: t.Primary, width: fill(b.SystemTokens, total), tokens: b.SystemTokens},
-		{label: i18n.T(i18n.KeyComposerContextTools), color: t.Info, width: fill(b.ToolsTokens, total), tokens: b.ToolsTokens},
-		{label: i18n.T(i18n.KeyComposerContextMessages), color: t.MutedForeground, width: fill(b.MessageTokens, total), tokens: b.MessageTokens},
+		{label: i18n.T(i18n.KeyComposerContextSystem), color: t.Primary, width: fill(sysTokens, total), tokens: sysTokens},
+		{label: i18n.T(i18n.KeyComposerContextTools), color: t.Info, width: fill(toolsTokens, total), tokens: toolsTokens},
+		{label: i18n.T(i18n.KeyComposerContextMessages), color: t.MutedForeground, width: fill(msgTokens, total), tokens: msgTokens},
 	}
 }
 
