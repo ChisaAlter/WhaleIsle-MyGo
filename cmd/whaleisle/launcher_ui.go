@@ -2,16 +2,18 @@ package main
 
 import (
 	"context"
+	"log"
 	"os"
 	"slices"
 	"strings"
-	"whaleisle/internal/errcopy"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
 	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/config"
 	desktopcomponents "whaleisle/internal/desktop/components"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/store/session"
@@ -75,6 +77,11 @@ func (s *mainState) withStartupDiagnostics(m launcher.Model) launcher.Model {
 	report, busy := l.StartupDiagnostics(false, supID, s.launcherSurfaceInvalidator(win))
 	m.StartupDiagnostics = report
 	m.StartupRepairBusy = busy
+	m = s.withStartupLogExport(m, func(status harness.Status, logs []string) {
+		if _, err := harness.ExportBootLogsDialog(win, buildVersion, status, logs, i18n.T(i18n.KeyBootExport)); err != nil {
+			log.Println("export log:", err)
+		}
+	})
 	m.OnRefreshStartupDiagnostics = func() { l.StartupRepairNote("") }
 	m.OnRepairStartupSuspects = func() { l.RepairSuspects(report.Receipt, slices.Clone(report.RepairNames), supID) }
 	m.OnSetStartupPluginEnabled = func(name string, enabled bool) {
@@ -82,6 +89,27 @@ func (s *mainState) withStartupDiagnostics(m launcher.Model) launcher.Model {
 	}
 	m.OnRemoveStartupPlugin = func(name string) {
 		l.ChangeStartupPlugins(report.Receipt, []string{name}, false, true, false, supID)
+	}
+	return m
+}
+
+// withStartupLogExport captures the active attempt, not logs from the saved
+// plugin inventory/recovery record. The save dialog opens only on user action.
+func (s *mainState) withStartupLogExport(m launcher.Model, export func(harness.Status, []string)) launcher.Model {
+	s.mu.Lock()
+	status, sup := s.bootStatus, s.sup
+	s.mu.Unlock()
+	if status.State != harness.Failed && !status.Recovery {
+		return m
+	}
+	var logs []string
+	if sup != nil {
+		// Read the state and its log under the same supervisor lock so an
+		// automatic restart cannot mix different attempts in this export.
+		status, logs = sup.CurrentStartLogSnapshot()
+	}
+	if status.State == harness.Failed || (status.Recovery && len(logs) > 0) {
+		m.OnExportStartupLog = func() { export(status, logs) }
 	}
 	return m
 }
@@ -405,6 +433,7 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 	case routeUpdatePreferences:
 		page = launcher.MaintenancePreferences
 		m.RouteUnavailable = s.updaterCenter().RouteAvailability()
+		m.UpdateProxy = s.updateProxyModel(cfgStore)
 		m = s.withApplicationUninstall(win, m)
 	}
 	launcher.Maintenance(c, page, m)

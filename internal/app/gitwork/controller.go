@@ -42,6 +42,7 @@ type HostDeps struct {
 	LifecycleContext   func() context.Context
 	Quitting           func() bool
 	WorkbenchOperating func() bool
+	LocalWorkspace     func(root string) bool
 	CapturePRViewOwner func(root string) func() bool
 	AskConfirm         func(req ConfirmRequest)
 	RunOnMain          func(fn func())
@@ -136,6 +137,13 @@ func (c *Controller) lifecycleContext() context.Context {
 
 func (c *Controller) quitting() bool {
 	return c != nil && c.deps.Quitting != nil && c.deps.Quitting()
+}
+
+// InvalidateWorkspaceScope lets an asynchronous scope read refresh the UI.
+func (c *Controller) InvalidateWorkspaceScope() { c.invalidateWindow() }
+
+func (c *Controller) allowsLocal(root string) bool {
+	return c != nil && root != "" && (c.deps.LocalWorkspace == nil || c.deps.LocalWorkspace(root))
 }
 
 func (c *Controller) workbenchOperating() bool {

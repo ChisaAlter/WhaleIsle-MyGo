@@ -453,7 +453,8 @@ func (c *Controller) runAttempt(host Host, browser Browser, generation uint64, a
 
 func validHTTPURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	return err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
+	// This is the provider login page, never an OAuth callback URL.
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
 }
 
 func (c *Controller) handleEvent(host Host, browser Browser, generation uint64, a *attempt, key Key, event Event) {
@@ -545,7 +546,7 @@ func (c *Controller) handleNotice(host Host, browser Browser, generation uint64,
 		raw := strings.TrimSpace(*notice.URL)
 		notice.URL = &raw
 		if !validHTTPURL(raw) {
-			failure := Failure{Kind: ErrorBrowserOpen, Message: "Host supplied a non-http(s) authorization URL"}
+			failure := Failure{Kind: ErrorBrowserOpen, Message: "Host supplied an invalid authorization URL; HTTPS without embedded credentials is required"}
 			problemPtr = &failure
 		} else if !a.opened[raw] {
 			a.opened[raw] = true

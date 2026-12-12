@@ -26,6 +26,7 @@ type Editor struct {
 	FlushWrites       func()
 	pendingSave       *Preferences
 	pendingFamilySave string
+	ownerRevision     uint64
 	// Only General's explicitly edited family inputs enter this pending set.
 	generalFontEdits     map[string]string
 	generalFontRevision  uint64
@@ -123,6 +124,7 @@ func (e *Editor) AcceptHost(p Preferences, ownerChanged bool, failure string) {
 		e.Status = i18n.T(i18n.KeyThemeEditorSaved)
 	}
 	if ownerChanged {
+		e.ownerRevision++
 		e.Selected = ""
 		e.pendingFamilySave = ""
 		e.generalFontEdits = nil
@@ -149,6 +151,10 @@ func (e *Editor) AcceptHost(p Preferences, ownerChanged bool, failure string) {
 	e.pendingSave = nil
 	e.pendingFamilySave = ""
 }
+
+// OwnerRevision changes when this editor begins addressing another Host.
+// UI requests that can outlive a frame may use it to reject stale gestures.
+func (e *Editor) OwnerRevision() uint64 { return e.ownerRevision }
 
 func (e *Editor) writeBaseline() Preferences {
 	if e.pendingSave != nil {

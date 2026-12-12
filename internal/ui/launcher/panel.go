@@ -92,9 +92,11 @@ func resolveLauncherPalette(themeID string, dark bool) launcherPalette {
 type Model struct {
 	ManagedDesktop              bool // Standalone launcher remains open while installing another desktop.
 	BridgeAlerts                BridgeAlertsModel
+	UpdateProxy                 UpdateProxyModel
 	ApplicationUninstall        ApplicationUninstallModel
 	StartupDiagnostics          startuprec.Diagnostics
 	StartupRepairBusy           bool
+	OnExportStartupLog          func()
 	OnRefreshStartupDiagnostics func()
 	OnRepairStartupSuspects     func()
 	OnSetStartupPluginEnabled   func(string, bool)
@@ -847,6 +849,7 @@ func settingsPanel(c *ui.Context, m Model) {
 		if m.AskOnUpdate != nil {
 			switchCheck(c, pal, i18n.T(i18n.KeyLauncherOptAskTitle), i18n.T(i18n.KeyLauncherOptAskDesc), m.AskOnUpdate, m.OnSaveLauncherPrefs)
 		}
+		updateProxyPanel(c, pal, m.UpdateProxy)
 		applicationUninstallPanel(c, pal, m.ApplicationUninstall)
 	})
 }
