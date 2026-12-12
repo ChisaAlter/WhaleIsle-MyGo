@@ -200,13 +200,26 @@ func (w *window) creationFailed(hr uintptr) {
 		return
 	}
 	err := hresultError("creating the WebView2 controller", hr)
+	if hr == eInvalidArg {
+		valid := false
+		if w.hwnd != 0 {
+			r, _, _ := procIsWindow.Call(w.hwnd)
+			valid = r != 0
+		}
+		err = fmt.Errorf("%w (hwnd=%#x isWindow=%v desktop=%q browserProfile=%v isolated=%v transient=%v)",
+			err, w.hwnd, valid, currentThreadDesktopName(), w.opts.BrowserProfile, w.opts.IsolatedPreview, w.opts.TransientProfile)
+	}
 	w.webViewFails++
-	if hr == errorInvalidState || w.webViewFails >= webViewAttempts {
+	if isTerminalWebViewControllerHR(hr) || w.webViewFails >= webViewAttempts {
 		w.webViewFailed(err)
 		return
 	}
 	log.Printf("%v; trying again", err)
 	procSetTimer.Call(w.hwnd, timerWebView, uintptr(backoff(w.webViewFails-1)/time.Millisecond), 0)
+}
+
+func isTerminalWebViewControllerHR(hr uintptr) bool {
+	return hr == errorInvalidState || hr == eInvalidArg
 }
 
 func (w *window) setUp(controller uintptr) {
@@ -317,6 +330,9 @@ func (w *window) setUp(controller uintptr) {
 	withHandler(w.acceleratorKeyPressed, func(h uintptr) uintptr {
 		return comCall(controller, ctlAddAcceleratorKeyPressed, h, tok)
 	})
+	withHandler(w.moveFocusRequested, func(h uintptr) uintptr {
+		return comCall(controller, ctlAddMoveFocusRequested, h, tok)
+	})
 
 	comCall(controller, ctlPutIsVisible, 1)
 	w.resizeWebView()
@@ -407,7 +423,40 @@ func (w *window) resizeWebView() {
 	}
 	var r rect
 	procGetClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
-	putBounds(w.controller, r)
+	if hr := putBounds(w.controller, r); failed(hr) {
+		log.Print(hresultError("resizing the WebView2 controller", hr))
+	}
+}
+
+func (w *window) moveFocusRequested(_, args uintptr) {
+	var reason int32
+	if failed(comCall(args, moveFocusGetReason, uintptr(unsafe.Pointer(&reason)))) {
+		return
+	}
+	r, ok := normalizeFocusExitReason(reason)
+	if !ok {
+		return
+	}
+	comCall(args, moveFocusPutHandled, 1)
+	if w.parent != nil && !w.parent.closed {
+		if w.parent.surface != nil {
+			procSetFocus.Call(w.parent.surface.hwnd)
+		} else {
+			procSetFocus.Call(w.parent.hwnd)
+		}
+	}
+	if w.focusExit != nil {
+		w.focusExit(r)
+	}
+}
+
+func normalizeFocusExitReason(reason int32) (platform.FocusExitReason, bool) {
+	switch platform.FocusExitReason(reason) {
+	case platform.FocusExitProgrammatic, platform.FocusExitNext, platform.FocusExitPrevious:
+		return platform.FocusExitReason(reason), true
+	default:
+		return 0, false
+	}
 }
 
 func (w *window) focusWebView() {
@@ -668,25 +717,33 @@ func (w *window) LoadURL(raw string) {
 		}, failedLoad)
 		return
 	}
-	w.withWebView(func() {
+	failedLoad := func(err error) { w.h.LoadFailed(raw, 0, err.Error()) }
+	w.withWebViewOr(func() {
 		w.programmatic = true
-		comCall(w.webview, wvNavigate, uintptr(unsafe.Pointer(u16(w.webURL(raw)))))
-	})
+		if hr := comCall(w.webview, wvNavigate, uintptr(unsafe.Pointer(u16(w.webURL(raw))))); failed(hr) {
+			failedLoad(hresultError("navigation", hr))
+		}
+	}, failedLoad)
 }
 
 func (w *window) LoadHTML(html, baseURL string) {
-	w.withWebView(func() {
+	failedLoad := func(err error) { w.h.LoadFailed(baseURL, 0, err.Error()) }
+	w.withWebViewOr(func() {
 		w.programmatic = true
 		if baseURL == "" {
-			comCall(w.webview, wvNavigateToString, uintptr(unsafe.Pointer(u16(html))))
+			if hr := comCall(w.webview, wvNavigateToString, uintptr(unsafe.Pointer(u16(html)))); failed(hr) {
+				failedLoad(hresultError("HTML navigation", hr))
+			}
 			return
 		}
 		// Serve the document at its base URL, so relative URLs, the origin
 		// and custom schemes work as in the other backends.
 		target := w.webURL(baseURL)
 		w.trackHTMLDocument(target, html, w.appURL(target) == target)
-		comCall(w.webview, wvNavigate, uintptr(unsafe.Pointer(u16(target))))
-	})
+		if hr := comCall(w.webview, wvNavigate, uintptr(unsafe.Pointer(u16(target)))); failed(hr) {
+			failedLoad(hresultError("HTML navigation", hr))
+		}
+	}, failedLoad)
 }
 
 func (w *window) LoadFile(path, _ string) {

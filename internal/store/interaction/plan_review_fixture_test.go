@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/state"
 	"whaleisle/internal/store/session"
 )
 
@@ -117,6 +118,20 @@ func TestPlanReviewContractFixture(t *testing.T) {
 	if dismissed.Kind != "rejected" || dismissed.Error == nil || dismissed.Error.Code != "ASK_CANCELLED" {
 		t.Fatalf("unnamed discussion contract: %+v", dismissed)
 	}
+	unnamed.OnResult(dsh.EventResult{EventID: "unnamed"}, errors.New("temporary fixture failure"))
+	if !unnamed.SnapshotForAgent("A").QuestionCards["unnamed"].PlanReviewCanRetry {
+		t.Fatal("unnamed rejection has no retry affordance")
+	}
+	unnamed.ApprovePlanReview("unnamed")
+	unnamed.DismissPlanReview("unnamed")
+	if len(unnamed.waiters["unnamed"]) != 0 {
+		t.Fatal("old plan actions replaced a failed rejection")
+	}
+	unnamed.Retry("unnamed")
+	resend := <-unnamed.waiters["unnamed"]
+	if resend.Kind != dismissed.Kind || resend.Error == nil || resend.Error.Code != dismissed.Error.Code || resend.Error.Message != dismissed.Error.Message || resend.Error.Name != dismissed.Error.Name {
+		t.Fatalf("retry changed rejection: %+v", resend)
+	}
 
 	var mu sync.Mutex
 	var calls []map[string]json.RawMessage
@@ -126,12 +141,8 @@ func TestPlanReviewContractFixture(t *testing.T) {
 	// state unreachable rather than late.
 	var failDelivery atomic.Bool
 	failDelivery.Store(true)
-	// The duplicate approve below is only a duplicate while the first delivery is
-	// still in flight. When the failure lands before the second call runs, the
-	// store is right to accept that call as a retry of a finished attempt, so it
-	// sends again and the explicit retry sends a third time. Holding the first
-	// delivery open until the test has issued the duplicate makes the fence under
-	// test the store's, instead of the runner's speed.
+	// Hold the first delivery open to exercise two distinct cases: a duplicate
+	// while it is still sending, and a stale action after the failure.
 	firstInFlight := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -165,6 +176,22 @@ func TestPlanReviewContractFixture(t *testing.T) {
 		t.Fatal("recovered review lost session isolation")
 	}
 	id := snap.Pending[0].EventID
+	// An interrupted or reconstructed card may preserve an error but lack an
+	// explicit reply. Retrying it must not synthesize an approval RPC.
+	recovered.mu.Lock()
+	recovered.findPending(id).Error = state.FaultText(QuestionDeliveryStopped)
+	recovered.unlockPublish()
+	if recovered.SnapshotForAgent("A").QuestionCards[id].PlanReviewCanRetry {
+		t.Fatal("reconstructed review advertises a reply that was never captured")
+	}
+	recovered.Retry(id)
+	recovered.mu.Lock()
+	if p := recovered.findPending(id); p.Sending || p.planReply != nil {
+		recovered.mu.Unlock()
+		t.Fatal("retry synthesized approval without a prior reply")
+	}
+	recovered.findPending(id).Error = nil // fixture resumes normal review
+	recovered.unlockPublish()
 	recovered.DismissPlanReview(id)
 	recovered.SyncProjectedQuestions("A", face, inbox, 10, 10)
 	if !recovered.SnapshotForAgent("A").QuestionCards[id].PlanReviewHidden {
@@ -211,6 +238,14 @@ func TestPlanReviewContractFixture(t *testing.T) {
 		p := recovered.SnapshotForAgent("A").Pending
 		return len(p) == 1 && !p[0].Sending && p[0].Error != nil
 	})
+	if !recovered.SnapshotForAgent("A").QuestionCards[id].PlanReviewCanRetry {
+		t.Fatal("explicit late decision is not available for retry")
+	}
+	recovered.DismissPlanReview(id)
+	recovered.ApprovePlanReview(id)
+	if p := recovered.SnapshotForAgent("A"); p.Pending[0].Sending || p.QuestionCards[id].PlanReviewHidden {
+		t.Fatal("new approval or discussion overrode a failed late reply")
+	}
 	failDelivery.Store(false)
 	recovered.Retry(id)
 	wait(func() bool { return recovered.SnapshotForAgent("A").QuestionStatus == "submitted" })

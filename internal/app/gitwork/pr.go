@@ -108,12 +108,22 @@ func (c *Controller) RefreshPR(workspaceRoot string, force bool) {
 		return
 	}
 	root := strings.TrimSpace(workspaceRoot)
-	if !c.BeginPRRefresh(root, force, PRRefreshInterval, time.Now()) {
+	if !c.allowsLocal(root) || !c.BeginPRRefresh(root, force, PRRefreshInterval, time.Now()) {
 		return
 	}
 	parentCtx := c.lifecycleContext()
 	go func() {
+		if !c.allowsLocal(root) {
+			c.FinishPRRefresh("", desktopgit.PRReport{}, time.Time{})
+			c.invalidateWindow()
+			return
+		}
 		rep := desktopgit.PRStatusReport(parentCtx, root)
+		if !c.allowsLocal(root) {
+			c.FinishPRRefresh("", desktopgit.PRReport{}, time.Time{})
+			c.invalidateWindow()
+			return
+		}
 		c.FinishPRRefresh(root, rep, time.Now())
 		c.mu.Lock()
 		if rep.MissingGH {
@@ -153,7 +163,7 @@ func (c *Controller) PRView(root string) {
 		}
 		openErr := storelocale.Authored(i18n.Pick("工作区已更改，请重新打开 PR。", "The workspace changed. Open the PR again."))
 		openOnMain := func() {
-			if valid() && c.deps.OpenExternal != nil {
+			if valid() && c.allowsLocal(root) && c.deps.OpenExternal != nil {
 				openErr = c.deps.OpenExternal(st.URL)
 			}
 		}
