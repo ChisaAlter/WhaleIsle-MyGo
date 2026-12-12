@@ -61,19 +61,20 @@ type Tab struct {
 	Media          *mediapreview.Document
 	interactive    *interactivePreview
 
-	ActionMessage  string
-	ArtifactPath   string
-	RecordingPath  string
-	ID             int
-	Draft, Error   string
-	lastURL        string
-	addressFocused bool
-	resumeURL      string
-	resumeTitle    string
-	reclaimed      bool
-	hideTimer      *desktop.ReclaimTimer
-	hideGen        uint64
-	Host           *desktop.Host
+	ActionMessage       string
+	ArtifactPath        string
+	RecordingPath       string
+	ID                  int
+	Draft, Error        string
+	lastURL             string
+	addressFocused      bool
+	pendingAddressFocus bool
+	resumeURL           string
+	resumeTitle         string
+	reclaimed           bool
+	hideTimer           *desktop.ReclaimTimer
+	hideGen             uint64
+	Host                *desktop.Host
 }
 
 const BrowserChromeHeight = 104
@@ -193,6 +194,7 @@ func (b *Controller) Hide() {
 	b.reclaimMu.Unlock()
 	for _, t := range b.Tabs {
 		t.addressFocused = false
+		t.pendingAddressFocus = false
 		if b.mini != nil && b.mini.tab == t {
 			continue
 		}
