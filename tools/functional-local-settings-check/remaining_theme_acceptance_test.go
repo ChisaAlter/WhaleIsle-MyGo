@@ -215,6 +215,7 @@ func TestFunctionalOwnedThemeCAS(t *testing.T) {
 	for key, value := range envs {
 		t.Setenv(key, value)
 	}
+	t.Setenv("WHALEISLE_ISOLATED", "1")
 	t.Setenv(paths.EnvUserData, filepath.Join(root, "user-data"))
 	t.Setenv(paths.EnvVendor, filepath.Join(stage, "vendor"))
 	t.Setenv("DSH_HOME", filepath.Join(root, "user-data", "dsh-home"))

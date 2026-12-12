@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
@@ -27,7 +26,7 @@ var terminalMaximizeIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill
 var terminalTrashIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M1.28149 3.88831H14.7187M5.41602 3.88833V2.47962C5.41602 2.29282 5.52492 2.11366 5.71876 1.98157C5.9126 1.84948 6.17551 1.77527 6.44964 1.77527H9.55053C9.82466 1.77527 10.0876 1.84948 10.2814 1.98157C10.4753 2.11366 10.5842 2.29282 10.5842 2.47962V3.88833M2.57349 3.88831L3.19366 13.2943C3.21937 13.5502 3.33952 13.7872 3.53065 13.9593C3.72178 14.1313 3.97016 14.2259 4.22729 14.2246H11.7728C12.0299 14.2259 12.2783 14.1313 12.4694 13.9593C12.6605 13.7872 12.7807 13.5502 12.8064 13.2943L13.4266 3.88831M6.44946 6.98926V11.1238M9.55054 6.98926V11.1238" stroke="currentColor"/></svg>`))
 var terminalSearchIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke-width="1.3"><circle cx="7" cy="7" r="4.5" stroke="currentColor"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-linecap="round"/></svg>`))
 
-func shellDisplayName(opt terminalruntime.ShellOption) string {
+func shellDisplayName(opt ShellOption) string {
 	if strings.EqualFold(opt.ID, "cmd") {
 		return terminalLabel("命令提示符", "Command Prompt")
 	}
@@ -48,10 +47,10 @@ func sameShellPath(a, b string) bool {
 	return a == b
 }
 
-func applyDefaultShell(m Model, sh terminalruntime.ShellOption) {
+func applyDefaultShell(m Model, sh ShellOption) {
 	p := m.Panel
 	if p != nil {
-		p.SetDefaultShell(sh)
+		p.SetDefaultShell(sh.runtimeOption())
 	}
 	if m.OnSelectDefaultShell != nil {
 		if err := m.OnSelectDefaultShell(sh.Path); err != nil && p != nil {
@@ -126,7 +125,7 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 				for _, sh := range m.Shells {
 					label := strings.ReplaceAll(userTerminalText("action.newWithShell"), "{shell}", shellDisplayName(sh))
 					if menu.Item(label).Disabled(p.cwd == "").Chosen() {
-						if p.createPaneWithShell(m.SystemDark, false, false, sh) == nil {
+						if p.createPaneWithShell(m.SystemDark, false, false, sh.runtimeOption()) == nil {
 							p.focusPending = p.active
 						}
 					}
@@ -134,7 +133,7 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 				menu.Separator()
 				menu.Submenu(i18n.T(i18n.KeyTerminalDefaultShell), func(sub *ui.Menu) {
 					if sub.Item(i18n.T(i18n.KeyTerminalSystemDefault)).Checked(strings.TrimSpace(m.DefaultShell) == "").Chosen() {
-						applyDefaultShell(m, terminalruntime.ShellOption{})
+						applyDefaultShell(m, ShellOption{})
 					}
 					for _, sh := range m.Shells {
 						if sub.Item(shellDisplayName(sh)).Checked(sameShellPath(m.DefaultShell, sh.Path)).Chosen() {

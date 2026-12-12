@@ -253,6 +253,24 @@ func (p *Panel) CloseDrawer(returnFocus ...func()) {
 	p.ClearFocus()
 }
 
+// ShellOption describes a locally discovered shell choice rendered in the
+// terminal toolbar without exposing runtime discovery internals to shell frames.
+type ShellOption struct {
+	ID   string
+	Name string
+	Path string
+	Args []string
+}
+
+func (s ShellOption) runtimeOption() terminalruntime.ShellOption {
+	return terminalruntime.ShellOption{
+		ID:   s.ID,
+		Name: s.Name,
+		Path: s.Path,
+		Args: append([]string(nil), s.Args...),
+	}
+}
+
 type Model struct {
 	Panel      *Panel
 	ThemeID    string
@@ -260,7 +278,7 @@ type Model struct {
 	// ShellsNote is an optional read-only environment note.
 	ShellsNote string
 	// Shells lists locally discovered shells for the toolbar picker and menus.
-	Shells []terminalruntime.ShellOption
+	Shells []ShellOption
 	// DefaultShell is the currently persisted default shell path (empty = system default).
 	DefaultShell string
 	// OnSelectDefaultShell persists a new default shell path; returning an error
@@ -364,7 +382,7 @@ func View(c *ui.Context, m Model) {
 			menu.Submenu(i18n.T(i18n.KeyTerminalNewWithShell), func(sub *ui.Menu) {
 				for _, sh := range m.Shells {
 					if sub.Item(shellDisplayName(sh)).Disabled(p.cwd == "").Chosen() {
-						if p.createPaneWithShell(m.SystemDark, false, false, sh) == nil {
+						if p.createPaneWithShell(m.SystemDark, false, false, sh.runtimeOption()) == nil {
 							p.focusPending = p.active
 						}
 					}

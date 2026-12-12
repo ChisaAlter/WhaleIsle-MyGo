@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/media"
-	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/desktop/voiceinput"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/store/cottranslation"
@@ -406,7 +405,7 @@ type Model struct {
 	HostTerminalStore         *hostterminal.Store
 	HostTerminalUI            *termui.HostState
 	TerminalShellsNote        string
-	TerminalShells            []terminalruntime.ShellOption
+	TerminalShells            []termui.ShellOption
 	TerminalDefaultShell      string
 	OnSelectTerminalShell     func(string) error
 	OnAddSelectionToChat      func(string) error

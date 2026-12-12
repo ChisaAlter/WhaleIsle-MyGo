@@ -46,6 +46,23 @@ func (s *Sessions) SetDefaultShell(preferred string) string {
 	return s.defaultShell.Path
 }
 
+// ShellOptions returns a cloned UI-safe list of configured shell options.
+func (s *Sessions) ShellOptions() []ShellOption {
+	if s == nil || len(s.shells) == 0 {
+		return nil
+	}
+	out := make([]ShellOption, len(s.shells))
+	for i, item := range s.shells {
+		out[i] = ShellOption{
+			ID:   item.ID,
+			Name: item.Name,
+			Path: item.Path,
+			Args: append([]string(nil), item.Args...),
+		}
+	}
+	return out
+}
+
 func cloneShellOptions(items []terminalruntime.ShellOption) []terminalruntime.ShellOption {
 	if len(items) == 0 {
 		return nil

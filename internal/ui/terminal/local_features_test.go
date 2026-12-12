@@ -92,6 +92,14 @@ func TestSessionsConfigureShellsAppliesToNewWorkspacesAndPanels(t *testing.T) {
 	if got := s.ConfigureShells(shells, "/bin/zsh"); got != "/bin/zsh" {
 		t.Fatalf("ConfigureShells resolved %q, want /bin/zsh", got)
 	}
+	uiShells := s.ShellOptions()
+	if len(uiShells) != 2 || uiShells[0].Path != "/bin/zsh" || uiShells[1].Path != "/usr/local/bin/fish" {
+		t.Fatalf("ShellOptions = %+v, want zsh and fish", uiShells)
+	}
+	uiShells[0].Args[0] = "mutated"
+	if s.ShellOptions()[0].Args[0] != "-l" {
+		t.Fatalf("ShellOptions returned aliased Args slice")
+	}
 	pA := s.Get(dirA, false)
 	if len(captured) != 1 || !reflect.DeepEqual(captured[0], []string{"/bin/zsh", "-l"}) {
 		t.Fatalf("workspace A command = %v, want [/bin/zsh -l]", captured)
@@ -286,11 +294,11 @@ func TestToolbarClearButtonAndShellPreferencePersistenceFailureNotice(t *testing
 
 	p := paneStripPanel(1)
 	p.panes[0].term = &myterm.Terminal{}
-	zsh := terminalruntime.ShellOption{ID: "zsh", Name: "zsh", Path: "/bin/zsh", Args: []string{"-l"}}
+	zsh := ShellOption{ID: "zsh", Name: "zsh", Path: "/bin/zsh", Args: []string{"-l"}}
 	persistErr := errors.New("disk full")
 	m := Model{
 		Panel:  p,
-		Shells: []terminalruntime.ShellOption{zsh},
+		Shells: []ShellOption{zsh},
 		OnSelectDefaultShell: func(path string) error {
 			return persistErr
 		},
