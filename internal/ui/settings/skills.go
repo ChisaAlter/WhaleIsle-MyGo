@@ -3,6 +3,7 @@ package settings
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -62,13 +63,20 @@ type SkillsAccess struct {
 	OnInspect                         func(name string)
 	CreateName                        *string
 	DetailPreview                     string
-	// Edit* hold skillInventory/get → skillInventory/update draft (writable skills only).
+	InspectVersion                    uint64
+	InspectLoading                    bool
+	InspectLoaded                     bool
+	InspectErr                        string
+	// Edit* hold skillInventory/get → skillInventory/update draft (writable skills only)
+	// and read-only detail metadata when EditWritable is false.
 	EditGroups                 *[]string
 	Busy                       bool
 	Notice                     string
 	OnSetGroupInvocable        func(group string, enabled bool)
 	OnSetVisibleGroupInvocable func(members []SkillRow, enabled bool)
 	EditName                   string
+	EditSource                 string
+	EditPath                   string
 	EditDesc                   *string
 	EditContent                *string
 	EditWritable               bool
@@ -97,6 +105,7 @@ func skillsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	controls := ui.Column(c.Key("skills-surface")).Absolute().Size(0, 0).PassThrough()
 	createOpen := ui.Local(controls, "create-open", func() bool { return false })
 	hubOpen := ui.Local(controls, "hub-open", func() bool { return false })
+	inspectFocus := ui.Local(controls, "inspect-focus", func() skillInspectFocus { return skillInspectFocus{} })
 	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(4)).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Wrap().Children(func() {
 			ui.Column(c).Grow(1).MinWidth(180).Gap(0).Children(func() {
@@ -129,9 +138,7 @@ func skillsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 		settingsNotice(c, "skills:127", a.Notice != "", func() string { return a.Notice })
 		settingsAlert(c, "skills:130", a.Err != "", providerCopy("没能读取技能列表，请重试。", "Skills could not be read. Try again."), a.Err)
 		settingsNotice(c, "skills:133", a.LastAction != "", func() string { return settingsActionText(a.LastAction) })
-		if a.DetailPreview != "" && !a.EditWritable {
-			kHint(c, a.DetailPreview)
-		}
+		skillReadOnlyDetailDialog(c, a, inspectFocus, fg, muted)
 		if a.EditWritable && a.EditName != "" && a.EditDesc != nil && a.EditContent != nil && a.OnSaveUpdate != nil {
 			open := true
 			bodyDialogFooterWidth(c, &open, providerCopy("编辑技能", "Edit skill"), 720, func() {
@@ -291,7 +298,7 @@ func skillsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 					ui.Column(c.Key("skill-rows")).FillWidth().MinWidth(0).Gap(0).Children(func() {
 						ui.Box(c).FillWidth().Height(.667).Background(fonttheme.Color(modelColors(c).BorderL1))
 						for _, row := range group.Skills {
-							skillCompactRow(c, a, row, fg, muted)
+							skillCompactRow(c, a, inspectFocus, row, fg, muted)
 						}
 					})
 					continue
@@ -328,7 +335,7 @@ func skillsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 					})
 					if *open {
 						for _, row := range group.Skills {
-							skillCompactRow(c, a, row, fg, muted)
+							skillCompactRow(c, a, inspectFocus, row, fg, muted)
 						}
 					}
 				})
@@ -505,11 +512,13 @@ func skillSections(rows []SkillRow) []skillSection {
 	return sections
 }
 
-func skillCompactRow(c *ui.Context, a *SkillsAccess, row SkillRow, fg, muted ui.Color) {
+func skillCompactRow(c *ui.Context, a *SkillsAccess, focus *skillInspectFocus, row SkillRow, fg, muted ui.Color) {
 	colors := modelColors(c)
 	ui.Column(c.Key("skill-row/" + row.Source + "/" + row.Name)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
-			main := ui.ButtonBase(c).Label("Inspect skill · " + row.Name).Height(40).Grow(1).MinWidth(180).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(!row.Writable || a.Busy || a.OnInspect == nil)
+			main := ui.ButtonBase(c).Label("Inspect skill · " + row.Name).Height(40).Grow(1).MinWidth(180).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(a.Busy || a.OnInspect == nil)
+			handle := ui.Local(main, "inspect-trigger", func() ui.Handle { return ui.Handle{} })
+			main.Bind(handle)
 			main.Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 					ui.Row(c).Size(28, 28).Shrink(0).Radius(design.RadiusLG).Background(modelWell(c).Alpha(.8)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -524,10 +533,19 @@ func skillCompactRow(c *ui.Context, a *SkillsAccess, row SkillRow, fg, muted ui.
 				})
 			})
 			if main.Clicked() && a.OnInspect != nil {
+				if focus != nil {
+					focus.Trigger = handle
+				}
 				a.OnInspect(row.Name)
 			}
 			ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				skillSourceBadge(c, skillSourceLabel(row.Source), row.Directory, muted)
+				if row.UserInvocable && a.OnInsert != nil && bodyIconAction(c, providerCopy("插入到对话", "Insert into chat")+" · "+row.Name, "insert", a.Busy) {
+					if a.OnCancelEdit != nil && a.EditName != "" && !a.EditWritable {
+						a.OnCancelEdit()
+					}
+					a.OnInsert(row.Name)
+				}
 				if row.Directory != "" && a.OnOpenDirectory != nil && bodyIconAction(c, "Open directory · "+row.Name, "folder", a.Busy) {
 					a.OnOpenDirectory(row.Name)
 				}
@@ -548,6 +566,246 @@ func skillCompactRow(c *ui.Context, a *SkillsAccess, row SkillRow, fg, muted ui.
 		}
 		ui.Box(c).FillWidth().Height(.667).Background(fonttheme.Color(colors.BorderL1))
 	})
+}
+
+const skillReadOnlyPageLimit = 32 * 1024
+
+type skillInspectFocus struct {
+	Trigger *ui.Handle
+	Open    bool
+}
+
+type skillDocumentPages struct {
+	Start    int
+	Previous []int
+}
+
+func skillReadOnlyDocumentPage(content string, start, limit int) (string, int) {
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(content) {
+		return "", len(content)
+	}
+	if limit <= 0 {
+		limit = skillReadOnlyPageLimit
+	}
+	end := min(start+limit, len(content))
+	if end < len(content) {
+		for end > start && !utf8.RuneStart(content[end]) {
+			end--
+		}
+		if end == start {
+			_, size := utf8.DecodeRuneInString(content[start:])
+			if size > 0 {
+				end = min(start+size, len(content))
+			}
+		}
+	}
+	return content[start:end], end
+}
+
+func skillReadOnlyDetailDialog(c *ui.Context, a *SkillsAccess, focus *skillInspectFocus, fg, muted ui.Color) {
+	active := !a.EditWritable && a.EditName != "" && (a.InspectLoading || a.InspectLoaded || a.InspectErr != "")
+	if !active {
+		if focus != nil && focus.Open && focus.Trigger != nil {
+			focus.Trigger.RequestFocus(c)
+		}
+		if focus != nil {
+			focus.Open = false
+		}
+		return
+	}
+	if focus != nil {
+		focus.Open = true
+	}
+
+	var matchedRow *SkillRow
+	for i := range a.Skills {
+		if a.Skills[i].Name == a.EditName {
+			matchedRow = &a.Skills[i]
+			break
+		}
+	}
+
+	source := a.EditSource
+	path := a.EditPath
+	desc := ""
+	if a.EditDesc != nil {
+		desc = *a.EditDesc
+	}
+	whenToUse := ""
+	if a.EditWhenToUse != nil {
+		whenToUse = *a.EditWhenToUse
+	}
+	content := ""
+	if a.EditContent != nil {
+		content = *a.EditContent
+	}
+	var groups []string
+	if a.EditGroups != nil {
+		groups = *a.EditGroups
+	}
+	modelInvocable := false
+	if a.EditModelInvocable != nil {
+		modelInvocable = *a.EditModelInvocable
+	}
+	userInvocable := false
+	if a.EditUserInvocable != nil {
+		userInvocable = *a.EditUserInvocable
+	}
+	if matchedRow != nil {
+		if source == "" {
+			source = matchedRow.Source
+		}
+		if path == "" {
+			path = matchedRow.Path
+		}
+		if a.EditDesc == nil {
+			desc = matchedRow.Description
+		}
+		if a.EditWhenToUse == nil {
+			whenToUse = matchedRow.WhenToUse
+		}
+		if a.EditGroups == nil {
+			groups = matchedRow.Groups
+		}
+		if a.EditModelInvocable == nil {
+			modelInvocable = matchedRow.ModelInvocable
+		}
+		if a.EditUserInvocable == nil {
+			userInvocable = matchedRow.UserInvocable
+		}
+	}
+
+	open := true
+	bodyDialogFooterWidth(c.Key("skill-readonly-detail"), &open, providerCopy("技能详情", "Skill details")+" · "+a.EditName, 720, func() {
+		if a.InspectLoading {
+			ui.Text(c, i18n.T(i18n.KeyCmdSkillLoading)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+			return
+		}
+		if a.InspectErr != "" {
+			settingsFailureLine(c, "skill-readonly-detail", providerCopy("没能读取技能详情，请重试。", "Skill details could not be read. Try again."), a.InspectErr)
+			return
+		}
+		if !a.InspectLoaded {
+			return
+		}
+
+		// Metadata strip: source + read-only badge, invocation flags, path.
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
+				readOnlyBadge := providerCopy("只读", "Read-only")
+				if source != "" {
+					readOnlyBadge = skillSourceLabel(source) + " · " + readOnlyBadge
+				}
+				coss.Badge(c, readOnlyBadge, coss.BadgeOptions{Variant: coss.BadgeSecondary, Size: coss.BadgeMD}).Shrink(0)
+				if modelInvocable {
+					coss.Badge(c, providerCopy("模型可调用", "Model invocable"), coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeMD}).Shrink(0)
+				} else {
+					coss.Badge(c, providerCopy("模型不可调用", "Model disabled"), coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeMD}).Shrink(0)
+				}
+				if userInvocable {
+					coss.Badge(c, providerCopy("用户可调用", "User invocable"), coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeMD}).Shrink(0)
+				} else {
+					coss.Badge(c, providerCopy("仅模型调用", "Model only"), coss.BadgeOptions{Variant: coss.BadgeOutline, Size: coss.BadgeMD}).Shrink(0)
+				}
+			})
+			if path != "" {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, bodyIcon("document")).Size(design.IconSM, design.IconSM).Shrink(0).TextColor(muted).PassThrough()
+					ui.Text(c, path).Grow(1).MinWidth(0).Selectable().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+				})
+			}
+			ui.Box(c).FillWidth().Height(design.BorderWidth).Background(fonttheme.Color(modelColors(c).BorderL1))
+		})
+
+		if desc != "" {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+				kHint(c, providerCopy("描述", "Description"))
+				ui.Text(c, desc).FillWidth().Selectable().FontSize(fonttheme.InterfaceSize(13)).TextColor(fg)
+			})
+		}
+
+		if whenToUse != "" {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+				kHint(c, providerCopy("使用条件", "When to use"))
+				ui.Text(c, whenToUse).FillWidth().Selectable().FontSize(fonttheme.InterfaceSize(13)).TextColor(fg)
+			})
+		}
+
+		if len(groups) > 0 {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+				kHint(c, providerCopy("分组", "Groups"))
+				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
+					for _, group := range groups {
+						if trimmed := strings.TrimSpace(group); trimmed != "" {
+							coss.Badge(c, trimmed, coss.BadgeOptions{Variant: coss.BadgeSecondary, Size: coss.BadgeSM}).Shrink(0)
+						}
+					}
+				})
+			})
+		}
+
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
+			kHint(c, providerCopy("技能正文", "Skill content"))
+			if content == "" {
+				kHint(c, providerCopy("该技能正文为空。", "This skill has no body content."))
+				return
+			}
+			viewer := ui.Column(c.Key(fmt.Sprintf("skill-doc-%d-%s", a.InspectVersion, a.EditName))).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
+			pages := ui.Local(viewer, "pages", func() skillDocumentPages { return skillDocumentPages{} })
+			viewer.Children(func() {
+				pageContent, next := skillReadOnlyDocumentPage(content, pages.Start, skillReadOnlyPageLimit)
+				if len(content) > skillReadOnlyPageLimit {
+					ui.Text(c, fmt.Sprintf(providerCopy("显示字节 %d–%d（共 %d）；按 UTF-8 字符边界分页", "Showing bytes %d–%d of %d; paged on UTF-8 rune boundaries"), pages.Start+1, next, len(content))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+					ui.Row(c).Gap(design.Sp(2)).Children(func() {
+						if kButtonDisabled(c, providerCopy("上一页", "Previous page"), len(pages.Previous) == 0).Clicked() {
+							last := len(pages.Previous) - 1
+							pages.Start = pages.Previous[last]
+							pages.Previous = pages.Previous[:last]
+						}
+						if kButtonDisabled(c, providerCopy("下一页", "Next page"), next == len(content)).Clicked() {
+							pages.Previous = append(pages.Previous, pages.Start)
+							pages.Start = next
+						}
+					})
+				}
+				kTextarea(c.Key(pages.Start), &pageContent, coss.TextareaOptions{
+					Label:    providerCopy("技能正文", "Skill content"),
+					ReadOnly: true,
+				}).Height(300).FontSize(fonttheme.InterfaceSize(12))
+			})
+		})
+	}, func() {
+		if kButton(c, providerCopy("关闭", "Close")).Clicked() {
+			open = false
+		}
+		if a.InspectLoaded && userInvocable && a.OnInsert != nil {
+			insertBtn := coss.Button(c, providerCopy("插入到对话", "Insert into chat"), coss.ButtonOptions{
+				Variant:  coss.ButtonDefault,
+				Size:     coss.ButtonMD,
+				Icon:     coss.IconMessage,
+				Disabled: a.Busy,
+			})
+			if insertBtn.Clicked() {
+				name := a.EditName
+				if a.OnCancelEdit != nil {
+					a.OnCancelEdit()
+				}
+				a.OnInsert(name)
+			}
+		}
+	})
+	if !open {
+		if a.OnCancelEdit != nil {
+			a.OnCancelEdit()
+		}
+		if focus != nil && focus.Trigger != nil {
+			focus.Trigger.RequestFocus(c)
+			focus.Open = false
+		}
+	}
 }
 
 // skillsBrowseButton is the outline sm action with the magnifier glyph that the

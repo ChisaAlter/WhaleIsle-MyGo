@@ -117,13 +117,14 @@ func (c *Center) runUpdateCheck(win WindowRef) {
 			c.bridge.OwnedWindow(win) &&
 			win != nil &&
 			c.bridge.WindowAlive(win) &&
-			curEnv.DownloadRoute == route
+			curEnv.DownloadRoute == route && curEnv.UpdateProxy == initialEnv.UpdateProxy
 	}
 	if !canPresent() {
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(c.lifecycleContext(), updateCheckTimeout)
-	res, err := desktopupdate.CheckForUpdatesVersionRoute(checkCtx, initialEnv.BuildVersion, route)
+	operation := desktopupdate.WithUpdateProxy(c.lifecycleContext(), initialEnv.UpdateProxy)
+	checkCtx, cancel := context.WithTimeout(operation, updateCheckTimeout)
+	res, err := desktopupdate.CheckLegacyInstallableFeed(checkCtx, initialEnv.BuildVersion, route)
 	cancel()
 	c.RecordCheckResult(res, err)
 	if !canPresent() {
@@ -186,7 +187,7 @@ func (c *Center) runUpdateCheck(win WindowRef) {
 
 	var apply desktopupdate.ApplyResult
 	var aerr error
-	dlCtx, dlCancel := context.WithTimeout(c.lifecycleContext(), updateDownloadTimeout)
+	dlCtx, dlCancel := context.WithTimeout(operation, updateDownloadTimeout)
 	if res.IncrementalPossible {
 		apply, aerr = desktopupdate.ApplyIncremental(dlCtx, desktopupdate.IncrementalOptions{
 			CurrentVersion:    initialEnv.BuildVersion,
