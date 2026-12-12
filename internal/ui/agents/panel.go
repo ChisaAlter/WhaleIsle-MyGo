@@ -27,14 +27,16 @@ type Model struct {
 	BusyEnter           string
 	ComposerOverride    func(*ui.Context, session.AgentSessionAddress) bool
 	ChildDraft          func(binding string, address session.AgentSessionAddress) *composer.DraftState
-	MainConversation    bool
-	OnOpenConversation  func(uint64, session.AgentSessionAddress)
-	Interactions        *interaction.Store
-	OnOpenPlanResource  func(planpreview.Document)
-	ChatOnly            bool
-	OnOpenChat          func(uint64, session.AgentSessionAddress)
-	Store               *session.Store
-	Manager             *session.AgentPresetManager
+	// RestoredPromptOnly reuses the child editor without exposing other actions.
+	RestoredPromptOnly bool
+	MainConversation   bool
+	OnOpenConversation func(uint64, session.AgentSessionAddress)
+	Interactions       *interaction.Store
+	OnOpenPlanResource func(planpreview.Document)
+	ChatOnly           bool
+	OnOpenChat         func(uint64, session.AgentSessionAddress)
+	Store              *session.Store
+	Manager            *session.AgentPresetManager
 	// PresetManagerOpen shows the preset manager when the pane's ⋯ menu turns
 	// it on; nil keeps it hidden, like the original surface does.
 	PresetManagerOpen *bool

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 )
@@ -15,9 +18,41 @@ import (
 func TestNewSessionWithoutAWorkspaceAsksForAFolder(t *testing.T) {
 	i18n.SetLocale(i18n.LocaleZH)
 	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+	home := filepath.Join(t.TempDir(), "home")
+	project := filepath.Join(home, "fixture-project")
+	if err := os.MkdirAll(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	store := session.New()
 	s := &mainState{}
 	s.openGlobalWorkspaceSession(nil, store)
+	ctl := s.dirPickerController()
+	if !ctl.IsOpen() {
+		t.Fatal("new session described a folder but did not open the chooser")
+	}
+	awaitDirectoryPicker(t, func() bool { return !ctl.Snapshot().Loading })
+	var picked string
+	tt := ui.NewTester(func(c *ui.Context) {
+		s.directoryPickerView(c, nil, store, "system", false, func(mode, path string) {
+			if mode != "workspace" {
+				t.Fatalf("unexpected picker mode %q", mode)
+			}
+			picked = path
+		})
+	}, 660, 500)
+	if err := tt.Click("fixture-project"); err != nil {
+		t.Fatal("could not select the temporary workspace", err, tt.Texts())
+	}
+	awaitDirectoryPicker(t, func() bool {
+		state := ctl.Snapshot()
+		return !state.Loading && filepath.Clean(state.Browser.TargetPath()) == project
+	})
+	tt.Frame()
+	if err := tt.Click("打开"); err != nil || filepath.Clean(picked) != project || ctl.IsOpen() {
+		t.Fatalf("folder confirmation did not hand off the chosen path: %q, %v", picked, err)
+	}
 
 	action := store.Snapshot().LastAction
 	if action == "" {
@@ -42,6 +77,9 @@ func TestNewSessionWaitsOnlyWhenAWorkspaceIsRecorded(t *testing.T) {
 	s.openGlobalWorkspaceSession(nil, store)
 
 	action := store.Snapshot().LastAction
+	if s.dirPickerOpen() {
+		t.Fatal("reconnecting an existing workspace opened another folder chooser")
+	}
 	if !strings.Contains(action, "尚未就绪") {
 		t.Fatalf("a recorded workspace lost the waiting sentence: %q", action)
 	}

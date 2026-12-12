@@ -178,10 +178,10 @@ func (s *Store) MergeWorkspaceNavigationPreferences(hostKey string, base, next W
 		return WorkspaceNavigationPreferences{}, err
 	}
 	before, requested, disk := workspacePreferenceValues(base), workspacePreferenceValues(next), workspacePreferenceValues(current)
-	for _, field := range []string{"groupBy", "orderBy", "archivedFilter", "collapsed", "sessionOrders"} {
+	for _, field := range []string{"groupBy", "orderBy", "archivedFilter", "collapsed", "sessionOrders", "sessionTabs", "fileSearch"} {
 		// Missing/empty archive values mean default. Preserve their original
 		// representation when this view did not edit the archive choice.
-		if field == "archivedFilter" && sameWorkspacePreferenceValue(before[field], requested[field]) {
+		if (field == "archivedFilter" || field == "sessionTabs" || field == "fileSearch") && sameWorkspacePreferenceValue(before[field], requested[field]) {
 			continue
 		}
 		host[field], err = mergeWorkspacePreferenceValue(field, before[field], requested[field], disk[field])
@@ -251,6 +251,14 @@ func workspacePreferenceValues(p WorkspaceNavigationPreferences) map[string]json
 	values["archivedFilter"], _ = json.Marshal(p.ArchivedFilter)
 	values["collapsed"], _ = json.Marshal(p.Collapsed)
 	values["sessionOrders"], _ = json.Marshal(p.SessionOrders)
+	if p.SessionTabs == nil {
+		p.SessionTabs = map[string]WorkspaceSessionTabPreferences{}
+	}
+	values["sessionTabs"], _ = json.Marshal(p.SessionTabs)
+	if p.FileSearch == nil {
+		p.FileSearch = map[string]WorkspaceFileSearchPreferences{}
+	}
+	values["fileSearch"], _ = json.Marshal(p.FileSearch)
 	return values
 }
 

@@ -723,7 +723,7 @@ func (s *Store) applyPersistenceRecordLocked(raw json.RawMessage, head parsedEve
 		s.editTurnOpening = false
 		s.editTurnSeq = 0
 		s.messages = append(s.messages, Message{ID: newRequestID(), Kind: MessageKindText, Role: "status", Seq: head.Seq, EventType: "turn/end", TurnSeq: turnSeq, Raw: append(json.RawMessage(nil), raw...), Body: fmt.Sprintf("%.0f", elapsed), EventTime: head.Time})
-		s.markHistoryDirtyLocked()
+		s.markHistoryAppendLocked(head.Seq)
 		return true
 	}
 	var msg Message
@@ -741,7 +741,7 @@ func (s *Store) applyPersistenceRecordLocked(raw json.RawMessage, head parsedEve
 	}
 	annotateEditMessage(&msg, s.editTurnSeq, &s.editTurnOpening)
 	s.messages = append(s.messages, msg)
-	s.markHistoryDirtyLocked()
+	s.markHistoryAppendLocked(msg.Seq)
 	return true
 }
 

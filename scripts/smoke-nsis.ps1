@@ -15,11 +15,23 @@ param(
     [string] $OutputRoot,
     # Assert the installed desktop executable is exactly these bytes.
     [string] $ExpectedAppSHA256,
-    # Run the same silent installer twice to exercise the upgrade path.
-    [switch] $Upgrade
+    # Real, isolated two-version acceptance. Staging-only smoke remains unchanged.
+    [switch] $Upgrade,
+    [string] $PreviousInstaller, [string] $PreviousSHA256, [string] $PreviousVersion,
+    [string] $CandidateInstaller, [string] $CandidateSHA256, [string] $CandidateVersion,
+    [ValidateSet('amd64','arm64')][string] $CandidateArch = 'amd64',
+    [string] $CandidateStage, [string] $AcceptanceReceipt
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Upgrade) {
+    if (-not $SilentInstall -or -not $PreviousInstaller -or -not $PreviousSHA256 -or -not $PreviousVersion -or -not $CandidateInstaller -or -not $CandidateSHA256 -or -not $CandidateVersion -or -not $CandidateStage -or -not $AcceptanceReceipt) {
+        throw 'Upgrade requires SilentInstall, distinct previous/candidate packages and hashes, both versions, the candidate stage and an acceptance receipt path.'
+    }
+    & (Join-Path $PSScriptRoot 'accept-windows-release.ps1') -PreviousInstaller $PreviousInstaller -PreviousSHA256 $PreviousSHA256 -PreviousVersion $PreviousVersion -Installer $CandidateInstaller -InstallerSHA256 $CandidateSHA256 -Version $CandidateVersion -Arch $CandidateArch -Stage $CandidateStage -Receipt $AcceptanceReceipt
+    return
+}
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectRoot
@@ -234,25 +246,6 @@ if ($SilentInstall) {
         }
         Write-Host "OK installed desktop bytes: $actualApp"
     }
-    if ($Upgrade) {
-        # Reinstalling over the owned installation exercises the real upgrade
-        # path: old payload detached/retired, new payload promoted, one product
-        # registration retained. The second run must still succeed.
-        Write-Host 'Running the same owned installer again (upgrade) ...'
-        $UpgradeCode = Invoke-OwnedExecutable $Setup "/S /D=$InstallRoot"
-        if ($UpgradeCode -ne 0) { throw "Silent upgrade exit $UpgradeCode" }
-        if (-not (Test-Path -LiteralPath $InstalledExe)) { throw 'Upgrade removed the installed desktop executable.' }
-        if ($ExpectedAppSHA256) {
-            $upgradedApp = (Get-FileHash -LiteralPath $InstalledExe -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($upgradedApp -ne $ExpectedAppSHA256.ToLowerInvariant()) {
-                throw "Upgraded desktop executable differs from the verified build: $upgradedApp"
-            }
-        }
-        $RetiredAfterUpgrade = Get-ChildItem -LiteralPath (Split-Path -Parent $InstallRoot) -Directory -Filter ((Split-Path -Leaf $InstallRoot) + '.uninstall-*')
-        if ($RetiredAfterUpgrade) { throw 'Upgrade retained a retired payload; inspect fixture output.' }
-        Write-Host 'OK upgrade: payload replaced and no retired tree kept'
-    }
-
     $Uninst = Join-Path $InstallRoot 'Uninstall.exe'
     if (-not (Test-Path -LiteralPath $Uninst -PathType Leaf)) { throw 'Owned installation has no uninstaller.' }
     # The real NSIS uninstaller runs from a temporary copy. Keep the fixture

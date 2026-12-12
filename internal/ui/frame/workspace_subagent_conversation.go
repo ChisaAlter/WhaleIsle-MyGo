@@ -4,46 +4,60 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/agents"
+	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/projects"
 )
 
-// A transient addressed route replaces only the conversation surface. The root
-// Store stays selected on the parent; no child is promoted to a top-level Session.
-// Never export/restore a live route, prompt draft or child interaction authority.
+// An addressed route replaces only the conversation surface. Live authority is
+// never serialized; navigation recovery rebuilds a separate read-only reader.
 type mainChildConversation struct {
-	Pane    *WorkspacePane
-	Owner   *session.Store
-	Binding string
+	Pane           *WorkspacePane
+	Owner          *session.Store
+	Binding        string
+	Restored       bool
+	RestoredFollow uint64
+	// The restored route never borrows an older globally retained child draft.
+	draft *composer.DraftState
 }
 
 func (w *WorkspacePanes) closeMainChild() {
+	if w != nil {
+		w.MainChildCheckpoint = nil
+		w.suspendMainChild()
+	}
+}
+func (w *WorkspacePanes) suspendMainChild() {
 	if w == nil || w.conversation == nil {
 		return
 	}
 	w.conversation.Owner.EndMainConversationChildView()
 	w.conversation.Pane.releaseAgentPane()
 	w.conversation = nil
+	w.childRestoreBinding = ""
 }
 func (w *WorkspacePanes) currentMainChild(m Model) *WorkspacePane {
 	return w.currentMainChildPtr(&m)
 }
 
+func (r *mainChildConversation) current(owner *session.Store) bool {
+	return r != nil && owner != nil && r.Owner == owner && r.Pane != nil && r.Pane.SubagentChat != nil &&
+		owner.SelectedSessionID() == r.Pane.SubagentChat.Root && owner.PlanHistoryBinding() == r.Binding &&
+		(!r.Restored || owner.ComposerSessionGeneration() == r.RestoredFollow)
+}
+
 func (w *WorkspacePanes) currentMainChildPtr(m *Model) *WorkspacePane {
-	if w == nil || w.conversation == nil {
+	if w == nil || m == nil || m.Store == nil {
 		return nil
 	}
-	route := w.conversation
-	if m.Store == nil || route.Owner != m.Store || route.Pane.SubagentChat == nil {
-		w.closeMainChild()
-		return nil
+	if route := w.conversation; route != nil {
+		if route.current(m.Store) {
+			return route.Pane
+		}
+		w.suspendMainChild()
 	}
-	if m.Store.SelectedSessionID() != route.Pane.SubagentChat.Root || m.Store.PlanHistoryBinding() != route.Binding {
-		w.closeMainChild()
-		return nil
-	}
-	return route.Pane
+	return w.restoreMainChild(m.Store)
 }
 
 // MainConversationChildActive follows the same visual route as the main header.
@@ -77,6 +91,7 @@ func subagentConversationOpener(m Model) func(uint64, session.AgentSessionAddres
 		}
 		w.closeMainChild()
 		w.conversation = &mainChildConversation{Pane: n, Owner: m.Store, Binding: m.Store.PlanHistoryBinding()}
+		w.recordMainChildCheckpoint(m.Store, n.SubagentChat)
 		m.Store.MarkMainConversationViewed(address.ChildSessionID)
 	}
 }
@@ -184,6 +199,36 @@ func mainSubagentConversationBodyPtr(c *ui.Context, m *Model) bool {
 		}
 		navigation := local.AgentNavigationStore
 		v := navigation.AgentNavigationSnapshot()
+		if route := w.conversation; route.Restored {
+			state := navigation.RestoredAgentContinuationView()
+			if paintRestoredChildControls(c, target.Address.Mode, v.Busy, state,
+				func() bool { return w.retryRestoredMainChild(route) != nil },
+				func() bool { return navigation.VerifyRestoredAgentContinuation(v.Token, target.Address) },
+			) {
+				c.Invalidate()
+				return
+			}
+			var draft func(string, session.AgentSessionAddress) *composer.DraftState
+			if state.Allowed {
+				if route.draft == nil {
+					route.draft = composer.NewDraftState("")
+				}
+				draft = func(binding string, address session.AgentSessionAddress) *composer.DraftState {
+					if w.conversation == route && route.current(m.Store) && binding == route.Binding && address == target.Address {
+						return route.draft
+					}
+					return nil
+				}
+			}
+			agents.View(c, agents.Model{
+				ChatPreferences: m.ChatPreferences, Store: navigation, Snapshot: renderSnapshot(*m),
+				ChatOnly: true, MainConversation: true, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
+				RestoredPromptOnly: true, ChildDraft: draft,
+				OnOpenURL: m.OnOpenCitationURL, OnOpenDocument: local.OnOpenAgentDocument,
+				OnClose: func() { w.closeMainChild() },
+			})
+			return
+		}
 		if v.Address != target.Address {
 			ui.Text(c, paneLabel("子会话已暂停，重新打开后继续。", "Child conversation paused. Reopen to continue."))
 			directRoot := target.Address.ParentSessionID == target.Root
@@ -209,6 +254,40 @@ func mainSubagentConversationBodyPtr(c *ui.Context, m *Model) bool {
 		})
 	})
 	return true
+}
+
+func paintRestoredChildControls(c *ui.Context, mode string, loading bool, state session.RestoredAgentContinuation, retryHistory, verify func() bool) bool {
+	text := paneLabel("已恢复子会话历史（只读）", "Restored child history (read only)")
+	switch {
+	case mode == "one-shot":
+		text = paneLabel("一次性子会话仅可查看记录，不支持续聊。", "One-shot child sessions do not accept follow-ups.")
+	case !state.HistoryReady && loading:
+		text = paneLabel("正在重新核对并读取子会话历史…", "Checking and reading the child history…")
+	case !state.HistoryReady:
+		text = paneLabel("子会话历史尚未连接。重新读取不会启动子会话。", "Child history is not connected. Reopening it does not start the child.")
+	case state.Allowed:
+		text = paneLabel("此子会话可发送后续文本；不会恢复审批或其他操作。", "Text follow-ups are available. Approvals and other actions are not restored.")
+	case state.Checking:
+		text = paneLabel("正在验证此子会话的续聊权限…", "Verifying follow-up access for this child…")
+	case state.Failed:
+		text = paneLabel("未能确认当前续聊权限，仍可只读查看。", "Could not confirm current follow-up access. History remains read only.")
+	case mode == "continuable" && !state.CanVerify:
+		text = paneLabel("来源主会话需要可用才能验证续聊权限。", "The source conversation must be available to verify follow-up access.")
+	}
+	refreshed := false
+	ui.Column(c.Key("restored-child-status")).FillWidth().Shrink(0).Padding(design.Sp(1), design.Sp(3)).Gap(design.Sp(1)).Children(func() {
+		ui.Text(c, text).FontSize(11).TextColor(design.For(c).MutedForeground).Wrap()
+		if !state.HistoryReady && !loading && retryHistory != nil {
+			if coss.Button(c, paneLabel("重新读取历史", "Reconnect history"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
+				refreshed = retryHistory()
+			}
+		} else if mode == "continuable" && state.CanVerify && !state.Allowed && !state.Checking && verify != nil {
+			if coss.Button(c, paneLabel("验证续聊权限", "Verify follow-up access"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Clicked() {
+				verify()
+			}
+		}
+	})
+	return refreshed
 }
 
 // An addressed child has no top-level rename/fork/archive semantics. Do not let

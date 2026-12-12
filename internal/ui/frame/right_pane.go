@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/agents"
 	"whaleisle/internal/ui/chrome"
@@ -18,6 +17,16 @@ import (
 	termui "whaleisle/internal/ui/terminal"
 	"whaleisle/internal/ui/theme"
 )
+
+func (m Model) gitUnavailable() string {
+	if m.GitUnavailable != "" {
+		return m.GitUnavailable
+	}
+	if m.WorkspaceRoot != "" && m.GitScopeCurrent != nil && !m.GitScopeCurrent() {
+		return paneLabel("无法确认这个工作区是本机工作区。不会运行本机 Git。", "Git needs a verified local workspace. Local Git was not run.")
+	}
+	return ""
+}
 
 func rightPane(c *ui.Context, m Model) {
 	t := tk(c)
@@ -171,7 +180,13 @@ func rightPane(c *ui.Context, m Model) {
 			return
 		}
 		if tab == "diff" {
+			var referenceToDraft func(string) error
+			if m.CanAddSelectionToChat {
+				referenceToDraft = m.OnAddSelectionToChat
+			}
 			diffsurface.View(c, diffsurface.Model{
+				DraftReferenceOwner: m.FileBindingID,
+				OnReferenceToDraft:  referenceToDraft,
 				OnOpenFile: func(path string) error {
 					return openWorkspaceFileResource(m, files.Model{
 						Tabs:                m.FileTabs,
@@ -195,13 +210,15 @@ func rightPane(c *ui.Context, m Model) {
 						StatRemote:          m.OnStatWorkspaceFile,
 					}, path)
 				},
-				Workbench:     m.GitWorkbench,
-				WorkspaceRoot: m.WorkspaceRoot,
-				ThemeID:       m.ThemeID,
-				SystemDark:    m.SystemDark,
-				PathFilter:    m.DiffPath,
-				Text:          m.DiffText,
-				ErrMsg:        m.DiffErr,
+				Workbench:        m.GitWorkbench,
+				WorkspaceRoot:    m.WorkspaceRoot,
+				Unavailable:      m.gitUnavailable(),
+				CaptionAdmission: m.GitScopeCurrent,
+				ThemeID:          m.ThemeID,
+				SystemDark:       m.SystemDark,
+				PathFilter:       m.DiffPath,
+				Text:             m.DiffText,
+				ErrMsg:           m.DiffErr,
 			})
 			return
 		}
@@ -280,15 +297,11 @@ func rightPane(c *ui.Context, m Model) {
 				if m.DiffPath != nil {
 					*m.DiffPath = rel
 				}
-				diffsurface.StartDiffAsync(m.GitWorkbench, m.WorkspaceRoot, rel, m.DiffText, m.DiffErr, c.Services().Invalidate)
-			},
-			OnSaveEdit: func(rel, text string) error {
-				full, err := workspacefs.JoinRoot(m.WorkspaceRoot, rel)
-				if err != nil {
-					return err
+				if m.gitUnavailable() == "" {
+					diffsurface.StartDiffAsync(m.GitWorkbench, m.WorkspaceRoot, rel, m.DiffText, m.DiffErr, c.Services().Invalidate)
 				}
-				return workspacefs.WriteFileText(full, text)
 			},
+			OnSaveEdit:          m.FileTabs.LocalTextWriter(m.FileBindingID, m.WorkspaceRoot),
 			OnOpenFloatingDoc:   m.OnOpenFloatingDoc,
 			OnOpenDoc:           m.OnOpenDoc,
 			OnOpenMedia:         m.OnOpenMedia,
@@ -305,6 +318,16 @@ func rightPane(c *ui.Context, m Model) {
 			OnAddToChat:         m.OnAddSelectionToChat,
 			CanAddToChat:        m.CanAddSelectionToChat,
 			OnOpenLink:          m.OnOpenCitationURL,
+		}
+		if fileModel.TreeOnly && m.Store != nil {
+			snap := renderSnapshot(m)
+			if source := m.Store.CaptureWorkspaceFileSearch(snap.SelectedID, m.WorkspaceRoot, snap.WorkspaceLayout.HostGeneration); source != nil {
+				options := files.WorkspaceSearchOptions{Generation: source.Generation(), Find: source.Search, Read: source.Preferences}
+				if source.CanSavePreferences() {
+					options.Save = source.SavePreferences
+				}
+				fileModel.SearchOptions = &options
+			}
 		}
 		fileModel.OnOpenResource = func(path string) error { return openWorkspaceFileResource(m, fileModel, path) }
 		if resourceOnly {

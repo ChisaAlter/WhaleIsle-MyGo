@@ -1,10 +1,13 @@
 package launcher
 
 import (
-	"github.com/egoist/mygo/ui"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
+
 	"whaleisle/internal/startuprec"
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 )
 
@@ -46,7 +49,10 @@ func startupDiagnosticsPanel(c *ui.Context, pal launcherPalette, m Model) {
 		if !d.InventoryReady {
 			ui.Text(c, releaseText("无法读取本地插件配置或库存，请修复配置后刷新。", "Local plugin configuration or inventory is unavailable. Repair the configuration and refresh.")).FontSize(fonttheme.InterfaceSize(12)).TextColor(pal.secondary)
 		}
-		ui.Row(c).Gap(design.Sp(2)).Children(func() {
+		ui.Row(c).Wrap().Gap(design.Sp(2)).Children(func() {
+			if m.OnExportStartupLog != nil && ghostSmall(c, pal, i18n.T(i18n.KeyBootExport)).Clicked() {
+				m.OnExportStartupLog()
+			}
 			if ghostSmall(c, pal, releaseText("刷新诊断与库存", "Refresh diagnostics and inventory")).Disabled(m.StartupRepairBusy).Clicked() && m.OnRefreshStartupDiagnostics != nil {
 				m.OnRefreshStartupDiagnostics()
 			}
