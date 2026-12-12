@@ -180,7 +180,22 @@ func ReadOnlyHistoryWithPreferences(c *ui.Context, scope string, messages []sess
 				}
 				switch {
 				case msg.Kind == session.MessageKindThinking:
-					ThinkingBlockView(c, msg.ID, body, expanded, ThinkingStyle{Streaming: msg.Streaming, FG: st.FG, Muted: st.Muted, Border: st.Border, Field: st.Field, Size: secondaryChatSize()})
+					thSize := secondaryChatSize()
+					thSessionID := resource.SessionID
+					if thSessionID == "" {
+						thSessionID = scope
+					}
+					cotBody := cotTranslationThinkingBody(resource.CotTranslationStore, thSessionID, msg.ID, body, msg.Streaming, thSize)
+					ThinkingBlockView(c, msg.ID, body, expanded, ThinkingStyle{
+						Body:          cotBody,
+						CustomActions: cotBody != nil,
+						Streaming:     msg.Streaming,
+						FG:            st.FG,
+						Muted:         st.Muted,
+						Border:        st.Border,
+						Field:         st.Field,
+						Size:          thSize,
+					})
 				case msg.Kind == session.MessageKindText && msg.Role == "assistant":
 					writeStyle := transcriptMarkdownStyleFor(c, theme.CurrentPreferences().Chat.Size)
 					writeStyle.ResolveFile = FileMentionResolver(messages, msg)

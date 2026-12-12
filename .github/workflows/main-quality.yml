@@ -101,6 +101,7 @@ jobs:
             ./internal/shortcutprefs \
             ./internal/shortcuts \
             ./internal/store/assistant \
+            ./internal/store/cottranslation \
             ./internal/store/custompanel \
             ./internal/store/dshbot \
             ./internal/store/hostterminal \
