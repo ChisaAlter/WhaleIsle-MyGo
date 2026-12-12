@@ -6,18 +6,18 @@
   "assets": [
     {
       "name": "viewer.html",
-      "bytes": 2393562,
-      "sha256": "061cdd4c966f0d245be924d25c9a2e309814093bbce10025a8a736f87c2d7ae2"
+      "bytes": 2399651,
+      "sha256": "096b4f674d639c497ae78a12c062e8c16e8199e66655c4d354b0b252d692144e"
     },
     {
       "name": "viewer.js",
-      "bytes": 2207182,
-      "sha256": "0003125631127bc1a05d19db7e7ecf285857e286d453cbe7cec87c61bc8a1d6c"
+      "bytes": 2212529,
+      "sha256": "9338adf25f165c6b66237e240969fd32d2e989cfa7333185c7ec165a92ef8a69"
     },
     {
       "name": "viewer.css",
-      "bytes": 750,
-      "sha256": "ee50101f1cfdf7a0dd6d531d63db6f6df183344e72cccda48b13e23107b5a8b9"
+      "bytes": 1492,
+      "sha256": "172dcbad1dd7ebdbad4e87d6b759022306a535bbba34f920c563adf0c30e9377"
     },
     {
       "name": "THIRD-PARTY-NOTICES.txt",

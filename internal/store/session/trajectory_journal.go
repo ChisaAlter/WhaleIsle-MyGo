@@ -19,7 +19,7 @@ func (s *Store) trajectoryMessagesViewLocked(historyChanged bool) []Message {
 	cache := s.trajectoryMessageCache
 	if historyChanged || cache == nil {
 		rows := s.projectAssistantMessagesLocked(durable)
-		rows, unmapped, stepIndices := s.projectDurableTimingLocked(rows)
+		rows, unmapped, stepIndices, _, _ := s.projectDurableTimingLocked(rows)
 		// Preserve the timing decoder's exact identity rules, including a Raw
 		// record that differs from the retained boundary at the same sequence.
 		liveIDs := make(map[string]string)
