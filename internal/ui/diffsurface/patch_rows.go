@@ -122,8 +122,12 @@ func diffWideRune(r rune) bool {
 // unifiedMinWidth is the widest rendered line in DIPs, so every band can span
 // the same width inside a horizontal scroller.
 func unifiedMinWidth(rows []patchRow) float32 {
+	return unifiedMinWidthFromLines(unifiedLines(rows))
+}
+
+func unifiedMinWidthFromLines(lines []diffLine) float32 {
 	longest := 20
-	for _, line := range unifiedLines(rows) {
+	for _, line := range lines {
 		if n := diffDisplayColumns(line.Text); n > longest {
 			longest = n
 		}

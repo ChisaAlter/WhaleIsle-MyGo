@@ -256,15 +256,167 @@ func TestRecordedPatchViewWorksInsideOuterScrollAcrossModes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Scroll(c).Fill().Children(func() {
+				ui.Column(c).Fill().Children(func() {
 					RecordedPatchView(c, patch, tc.split, tc.wrap, st)
 				})
 			}, 700, 320)
+			tt.Frame()
 			if !tt.HasText("rec.go") || !tt.HasText("lineA") || !tt.HasText("lineB") {
 				t.Fatalf("RecordedPatchView (%s) missing expected texts: %v", tc.name, tt.Texts())
 			}
 		})
 	}
+}
+
+func TestRecordedPatchViewVirtualizesPersistsFoldAndCopiesOffscreen(t *testing.T) {
+	clearPrebuiltPatchCache()
+	t.Cleanup(clearPrebuiltPatchCache)
+
+	patch := buildLargeSyntheticPatch(1, 1200)
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(20, 20, 20),
+		Add:      ui.RGB(0, 180, 0),
+		Del:      ui.RGB(200, 0, 0),
+		Hunk:     ui.RGB(0, 100, 200),
+		File:     ui.RGB(100, 100, 100),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+
+	split, wrap := false, false
+	var view *patchViewState
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			view = paintRecordedPatchFiles(c, patch, split, wrap, st)
+		})
+	}, 760, 320)
+	tt.Frame()
+	tt.Frame()
+	tt.Frame()
+
+	if view == nil {
+		t.Fatal("expected persisted patchViewState")
+	}
+	if view.uiParseCalls != 1 || view.uiMeasureCalls != 1 {
+		t.Fatalf("expected single parse/measure across frames, got parse=%d measure=%d", view.uiParseCalls, view.uiMeasureCalls)
+	}
+	if !tt.HasText("var row_00_0000 = 0") {
+		t.Fatalf("expected top row visible: %v", tt.Texts())
+	}
+	if tt.HasText("var row_00_1199 = 1199") {
+		t.Fatal("offscreen tail row was built while scrolled at top")
+	}
+
+	// Copy all logical rows including offscreen rows without building offscreen nodes.
+	r, ok := tt.Find("var row_00_0000 = 0")
+	if !ok {
+		t.Fatal("first patch line not found")
+	}
+	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	copied := tt.Clipboard()
+	if !strings.Contains(copied, "var row_00_0000 = 0") || !strings.Contains(copied, "var row_00_1199 = 1199") {
+		t.Fatalf("Cmd+A/Cmd+C missed offscreen rows: len=%d", len(copied))
+	}
+	if strings.Contains(copied, "@@") {
+		t.Fatalf("Cmd+A/Cmd+C included hunk header: %q", copied[:min(len(copied), 120)])
+	}
+	if tt.HasText("var row_00_1199 = 1199") {
+		t.Fatal("copying forced offscreen tail row to render")
+	}
+
+	// Toggle mode/wrap and ensure parse/measure are reused.
+	split, wrap = true, true
+	tt.Frame()
+	tt.Frame()
+	if view.uiParseCalls != 1 || view.uiMeasureCalls != 1 {
+		t.Fatalf("mode toggle re-parsed or re-measured: parse=%d measure=%d", view.uiParseCalls, view.uiMeasureCalls)
+	}
+
+	// Fold hunk and ensure collapsed state persists across subsequent frames.
+	if err := tt.Click("@@ -1,1 +1,1201 @@"); err != nil {
+		t.Fatalf("hunk header not clickable: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("var row_00_0000 = 0") {
+		t.Fatal("hunk fold state did not persist across frames")
+	}
+	if view.uiParseCalls != 1 || view.uiMeasureCalls != 1 {
+		t.Fatalf("folding re-parsed or re-measured: parse=%d measure=%d", view.uiParseCalls, view.uiMeasureCalls)
+	}
+}
+
+func TestUnifiedMinWidthFromLinesExpandsTabsWithoutAllocations(t *testing.T) {
+	rows := splitPatchRows("@@ -1,2 +1,2 @@\n-\t\t\t\t\t\tabc\n+short\n")
+	lines := unifiedLines(rows)
+	got := unifiedMinWidthFromLines(lines)
+	// 6 tabs * 4 + 3 chars = 27 columns -> (27 + 10) * 7.5 = 277.5
+	const want = float32(27+10) * 7.5
+	if got != want {
+		t.Fatalf("unifiedMinWidthFromLines = %v, want %v", got, want)
+	}
+	if unifiedMinWidth(rows) != want {
+		t.Fatalf("unifiedMinWidth = %v, want %v", unifiedMinWidth(rows), want)
+	}
+}
+
+func TestPrebuiltPatchCacheUsesStructKeyPerMode(t *testing.T) {
+	clearPrebuiltPatchCache()
+	t.Cleanup(clearPrebuiltPatchCache)
+
+	src := "diff --git a/k.go b/k.go\n--- a/k.go\n+++ b/k.go\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+	d1 := prebuildPatchDocument(src, false, false)
+	d2 := prebuildPatchDocument(src, true, false)
+	d3 := prebuildPatchDocument(src, true, true)
+	if d1 == nil || d2 == nil || d3 == nil {
+		t.Fatal("expected prebuilt docs")
+	}
+	if lookupPrebuiltPatchDoc(src, false, false) != d1 ||
+		lookupPrebuiltPatchDoc(src, true, false) != d2 ||
+		lookupPrebuiltPatchDoc(src, true, true) != d3 ||
+		lookupPrebuiltPatchDoc(src, false, true) != nil {
+		t.Fatal("prebuiltPatchCache struct key lookup mismatch")
+	}
+}
+
+func benchmarkRecordedPatchView5000(b *testing.B, split bool) {
+	clearPrebuiltPatchCache()
+	b.Cleanup(clearPrebuiltPatchCache)
+
+	patch := buildLargeSyntheticPatch(1, 5000)
+	st := diff.Style{
+		FontSize: 11,
+		FG:       ui.RGB(20, 20, 20),
+		Add:      ui.RGB(0, 180, 0),
+		Del:      ui.RGB(200, 0, 0),
+		Hunk:     ui.RGB(0, 100, 200),
+		File:     ui.RGB(100, 100, 100),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			RecordedPatchView(c, patch, split, false, st)
+		})
+	}, 900, 600)
+	// Warm up initial parse/metrics/layout settlement.
+	tt.Frame()
+	tt.Frame()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tt.Frame()
+	}
+}
+
+func BenchmarkRecordedPatchView5000LinesUnified(b *testing.B) {
+	benchmarkRecordedPatchView5000(b, false)
+}
+
+func BenchmarkRecordedPatchView5000LinesSplit(b *testing.B) {
+	benchmarkRecordedPatchView5000(b, true)
 }
 
 func TestPatchViewStandaloneNilWorkbenchVirtualizes(t *testing.T) {

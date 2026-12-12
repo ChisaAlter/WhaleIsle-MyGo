@@ -148,7 +148,6 @@ func (s *mainState) bindProjectWorkspaceReturn(win *mygo.Window, m *frame.Model)
 			s.mu.Lock()
 			s.resumePendingSession = ""
 			s.mu.Unlock()
-			retireStaleInlineVisualPages()
 		}
 	}
 	m.Projects.WorkspaceScope = scope

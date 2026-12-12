@@ -269,6 +269,13 @@ func (s *mainState) pageShortcutEditor() *shortcuts.Editor {
 	return s.shortcutEditor
 }
 
+func (s *mainState) shortcutInputCaptured() bool {
+	s.mu.Lock()
+	editor := s.shortcutEditor
+	s.mu.Unlock()
+	return editor != nil && (editor.Recording != "" || editor.ResetPending)
+}
+
 // pageShortcutBindings caches the accepted bindings for one state. The values
 // only change when the preferences revision advances or the config store writes
 // the document, so a frame reuses them instead of reading config.json: that read

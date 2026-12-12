@@ -6,28 +6,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"time"
 	"whaleisle/internal/errcopy"
 
 	desktop "whaleisle/internal/desktop/webview"
 )
 
-func waitReclaimCond(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal(msg)
-}
-
-func TestControllerHideReclaimsHostAfterTTLAndResumesOnSelect(t *testing.T) {
+func TestControllerHideReclaimsHostImmediatelyAndResumesOnSelect(t *testing.T) {
 	b := NewController(nil)
 	t.Cleanup(b.Close)
-	b.hideTTL = 25 * time.Millisecond
 
 	var closes atomic.Int32
 	var resumedURL string
@@ -60,22 +46,14 @@ func TestControllerHideReclaimsHostAfterTTLAndResumesOnSelect(t *testing.T) {
 	b.Tabs = []*Tab{first, second}
 	b.Active = 0
 
-	// Switching to tab 1 hides tab 0 synchronously without immediately destroying it.
+	// Switching to tab 1 immediately closes background tab 0 while keeping active tab 1 live.
 	b.Select(1)
-	hostNow, reclaimedNow := b.tabHostSnapshot(first)
-	if hostNow != firstHost || reclaimedNow {
-		t.Fatalf("Select(1) destroyed background host synchronously: host=%v reclaimed=%v", hostNow, reclaimedNow)
+	if hostNow, reclaimedNow := b.tabHostSnapshot(first); hostNow != nil || !reclaimedNow {
+		t.Fatalf("Select(1) did not reclaim background host immediately: host=%v reclaimed=%v", hostNow, reclaimedNow)
 	}
-	if got := closes.Load(); got != 0 {
-		t.Fatalf("unexpected immediate close calls = %d", got)
+	if got := closes.Load(); got != 1 {
+		t.Fatalf("expected 1 immediate close call, got %d", got)
 	}
-
-	// After TTL, hidden tab 0 is reclaimed while active tab 1 stays untouched.
-	waitReclaimCond(t, time.Second, func() bool {
-		h, r := b.tabHostSnapshot(first)
-		return h == nil && r && closes.Load() == 1
-	}, "hidden tab host was not reclaimed after TTL")
-
 	if host1, rec1 := b.tabHostSnapshot(second); host1 != secondHost || rec1 {
 		t.Fatalf("active tab was unexpectedly reclaimed: host=%v reclaimed=%v", host1, rec1)
 	}
@@ -86,7 +64,8 @@ func TestControllerHideReclaimsHostAfterTTLAndResumesOnSelect(t *testing.T) {
 		t.Fatalf("tab title after reclaim = %q, want %q", title, "Example Docs")
 	}
 
-	// Re-selecting reclaimed tab recreates Host on demand with original URL and partition.
+	// Re-selecting reclaimed tab recreates Host on demand with original URL and partition,
+	// and immediately closes the outgoing tab 1 host.
 	b.Select(0)
 	recreatedHost, recAfter := b.tabHostSnapshot(first)
 	if recreatedHost == nil || recreatedHost == firstHost || recAfter {
@@ -98,20 +77,23 @@ func TestControllerHideReclaimsHostAfterTTLAndResumesOnSelect(t *testing.T) {
 	if first.resumeURL != "" {
 		t.Fatalf("resumeURL not cleared after recreate: %q", first.resumeURL)
 	}
+	if host1, rec1 := b.tabHostSnapshot(second); host1 != nil || !rec1 || closes.Load() != 2 {
+		t.Fatalf("outgoing tab 1 was not reclaimed immediately on Select(0): host=%v rec=%v closes=%d", host1, rec1, closes.Load())
+	}
 
-	// Hide entire controller reclaims even the active tab after TTL, then resumes on view/Select.
+	// Hide entire controller immediately closes even the active tab without waiting on a timer.
 	b.Hide()
-	waitReclaimCond(t, time.Second, func() bool {
-		_, rec0 := b.tabHostSnapshot(first)
-		_, rec1 := b.tabHostSnapshot(second)
-		return rec0 && rec1 && closes.Load() == 3
-	}, "hidden controller did not reclaim both tabs after TTL")
+	if h0, rec0 := b.tabHostSnapshot(first); h0 != nil || !rec0 {
+		t.Fatalf("Hide did not reclaim active tab immediately: host=%v reclaimed=%v", h0, rec0)
+	}
+	if got := closes.Load(); got != 3 {
+		t.Fatalf("expected 3 total closes after Hide, got %d", got)
+	}
 }
 
-func TestControllerHideExemptsMiniPlayerAndCancelsOnCloseOrSelect(t *testing.T) {
+func TestControllerCloseMiniPlayerImmediatelyReclaimsHostAndNoDoubleClose(t *testing.T) {
 	b := NewController(nil)
 	t.Cleanup(b.Close)
-	b.hideTTL = 30 * time.Millisecond
 
 	var closes atomic.Int32
 	b.closeHostFn = func(h *desktop.Host) error {
@@ -121,44 +103,39 @@ func TestControllerHideExemptsMiniPlayerAndCancelsOnCloseOrSelect(t *testing.T) 
 
 	miniHost := &desktop.Host{}
 	otherHost := &desktop.Host{}
-	first := &Tab{ID: 1, Draft: "https://example.com/video", Host: miniHost}
+	first := &Tab{ID: 1, Draft: "https://example.com/video", resumeTitle: "Video", Host: miniHost}
 	second := &Tab{ID: 2, Draft: "https://example.com/chat", Host: otherHost}
 	b.Tabs = []*Tab{first, second}
-	b.Active = 0
+	b.Active = 1
 	b.mini = &browserMiniPlayer{tab: first, host: miniHost}
 	b.setMiniTab(first)
 
-	// Re-selecting within TTL cancels the reclaim timer for second.
+	// Hide closes non-mini tab immediately while leaving active mini-player live.
 	b.Hide()
-	b.Select(1)
-	time.Sleep(60 * time.Millisecond)
-
 	if h, r := b.tabHostSnapshot(first); h != miniHost || r {
-		t.Fatalf("mini-player tab was reclaimed while active: host=%v reclaimed=%v", h, r)
+		t.Fatalf("mini-player tab was reclaimed on Hide: host=%v reclaimed=%v", h, r)
 	}
-	if h, r := b.tabHostSnapshot(second); h != otherHost || r {
-		t.Fatalf("re-selected active tab was reclaimed: host=%v reclaimed=%v", h, r)
-	}
-	if closes.Load() != 0 {
-		t.Fatalf("expected 0 closes while mini-player and active tab stayed live, got %d", closes.Load())
+	if h, r := b.tabHostSnapshot(second); h != nil || !r || closes.Load() != 1 {
+		t.Fatalf("non-mini tab was not reclaimed immediately on Hide: host=%v reclaimed=%v closes=%d", h, r, closes.Load())
 	}
 
-	// Closing mini-player while inactive starts TTL reclaim for first.
+	// Closing mini-player destroys its host immediately and preserves resume metadata.
 	b.CloseMiniPlayer()
-	waitReclaimCond(t, time.Second, func() bool {
-		h, r := b.tabHostSnapshot(first)
-		return h == nil && r && closes.Load() == 1
-	}, "tab did not reclaim after closing inactive mini-player")
-
-	// CloseTab / Close cancel any pending timers without double-closing Host.
-	b.Hide()
-	b.CloseTab(1)
-	if closes.Load() != 2 {
-		t.Fatalf("expected CloseTab to close secondHost once (total=2), got %d", closes.Load())
+	if h, r := b.tabHostSnapshot(first); h != nil || !r {
+		t.Fatalf("tab did not reclaim immediately on CloseMiniPlayer: host=%v reclaimed=%v", h, r)
 	}
-	time.Sleep(60 * time.Millisecond)
 	if closes.Load() != 2 {
-		t.Fatalf("stale reclaim timer fired after CloseTab/Close: closes=%d", closes.Load())
+		t.Fatalf("expected 2 closes after CloseMiniPlayer, got %d", closes.Load())
+	}
+	if first.resumeURL != "https://example.com/video" || first.resumeTitle != "Video" {
+		t.Fatalf("mini-player resume metadata lost: url=%q title=%q", first.resumeURL, first.resumeTitle)
+	}
+
+	// CloseTab and Close do not double-close already-reclaimed hosts.
+	b.CloseTab(1)
+	b.Close()
+	if closes.Load() != 2 {
+		t.Fatalf("expected no double-close on CloseTab/Close, got %d", closes.Load())
 	}
 }
 
@@ -200,7 +177,6 @@ func TestControllerResumeFailureClearsReclaimedAndRestoredTabStaysLazy(t *testin
 func TestControllerSuspendImmediatelyReleasesHostsAndRetainsTabs(t *testing.T) {
 	b := NewController(nil)
 	t.Cleanup(b.Close)
-	b.hideTTL = time.Hour
 	closes := 0
 	b.closeHostFn = func(*desktop.Host) error { closes++; return nil }
 	var resumed desktop.HostOptions
@@ -209,39 +185,51 @@ func TestControllerSuspendImmediatelyReleasesHostsAndRetainsTabs(t *testing.T) {
 		return &desktop.Host{}, nil
 	}
 	firstHost, secondHost := &desktop.Host{}, &desktop.Host{}
-	first := &Tab{ID: 1, Host: firstHost, Draft: "https://example.com/a", workspace: browserWorkspace{key: "workspace-a"}}
+	first := &Tab{ID: 1, Host: firstHost, Draft: "https://example.com/a", resumeTitle: "Page A", workspace: browserWorkspace{key: "workspace-a"}}
 	second := &Tab{ID: 2, Host: secondHost, Draft: "https://example.com/b"}
 	b.Tabs, b.Active = []*Tab{first, second}, 0
 	b.Suspend()
-	if closes != 2 || len(b.Tabs) != 2 || first.Host != nil || second.Host != nil || !first.reclaimed || first.hideTimer != nil || second.hideTimer != nil {
+	if closes != 2 || len(b.Tabs) != 2 || first.Host != nil || second.Host != nil || !first.reclaimed || !second.reclaimed {
 		t.Fatalf("route exit retained native hosts or discarded tabs: closes=%d tabs=%d", closes, len(b.Tabs))
 	}
-	if first.Draft != "https://example.com/a" || second.Draft != "https://example.com/b" {
-		t.Fatal("route exit discarded tab drafts")
+	if first.Draft != "https://example.com/a" || first.resumeURL != "https://example.com/a" || first.resumeTitle != "Page A" || second.Draft != "https://example.com/b" {
+		t.Fatal("route exit discarded tab drafts or resume metadata")
 	}
-	staleGeneration := first.hideGen
 	b.Select(0)
 	if first.Host == nil || resumed.URL != "https://example.com/a" || resumed.BrowserPartition != "workspace-a" {
 		t.Fatal("explicit return failed to recreate the selected tab")
 	}
-	b.reclaimHiddenTab(first, firstHost, staleGeneration)
-	if closes != 2 || first.Host == nil {
-		t.Fatal("a stale hidden-tab timer closed the newly resumed page")
-	}
 }
 
-func TestControllerSuspendKeepsExplicitMiniPlayerLease(t *testing.T) {
+func TestControllerSuspendClosesDetachedMiniPlayerImmediately(t *testing.T) {
 	b := NewController(nil)
 	t.Cleanup(b.Close)
 	closes := 0
 	b.closeHostFn = func(*desktop.Host) error { closes++; return nil }
+	var resumed desktop.HostOptions
+	b.newHostFn = func(opts desktop.HostOptions) (*desktop.Host, error) {
+		resumed = opts
+		return &desktop.Host{}, nil
+	}
 	host := &desktop.Host{}
-	tab := &Tab{ID: 1, Host: host, Draft: "https://example.com/video"}
+	tab := &Tab{ID: 1, Host: host, Draft: "https://example.com/video", resumeTitle: "Demo Video", workspace: browserWorkspace{key: "workspace-v"}}
 	b.Tabs, b.Active = []*Tab{tab}, 0
 	b.mini = &browserMiniPlayer{tab: tab, host: host}
 	b.setMiniTab(tab)
+
 	b.Suspend()
-	if tab.Host != host || tab.reclaimed || closes != 0 {
-		t.Fatal("leaving the browser revoked its explicitly detached mini-player")
+
+	if b.mini != nil || b.miniTab != nil {
+		t.Fatal("Suspend left detached mini-player state active")
+	}
+	if tab.Host != nil || !tab.reclaimed || closes != 1 {
+		t.Fatalf("Suspend did not close detached mini-player host immediately: host=%v reclaimed=%v closes=%d", tab.Host, tab.reclaimed, closes)
+	}
+	if tab.resumeURL != "https://example.com/video" || tab.resumeTitle != "Demo Video" {
+		t.Fatalf("Suspend lost mini-player resume metadata: url=%q title=%q", tab.resumeURL, tab.resumeTitle)
+	}
+	b.Select(0)
+	if tab.Host == nil || resumed.URL != "https://example.com/video" || resumed.BrowserPartition != "workspace-v" {
+		t.Fatal("re-selecting former mini-player tab failed to recreate host on demand")
 	}
 }

@@ -18,11 +18,15 @@ type GrowthStatus struct {
 }
 
 type growthTier struct {
-	At          int64
-	Name, Color string
+	At            int64
+	Name, Color   string
+	TextColor     string
+	DarkTextColor string
 }
 
 var growthColors = []string{"#7fb3e8", "#4a90d9", "#3aa8c1", "#5b8def", "#9b6dd9", "#e85d75", "#f0785a", "#f09a4a", "#f5c04d", "#ffe98a"}
+var growthTextColors = []string{"#255d94", "#1d5fa7", "#18677a", "#2455b8", "#6438a3", "#b02741", "#a83b20", "#944c0c", "#7d5605", "#6e5600"}
+var growthDarkTextColors = []string{"#8ec0f2", "#7eb6f0", "#63c5db", "#8cb2f8", "#c2a0f2", "#f58da0", "#f79d86", "#f5b271", "#f7cc6b", "#ffe98a"}
 
 func (p *Companion) growthStatus() GrowthStatus {
 	p.assetMu.RLock()
@@ -40,7 +44,13 @@ func (p *Companion) growthStatus() GrowthStatus {
 	status.Label = fmt.Sprintf(storelocale.T(storelocale.KeyStorePetLvDSDGrowthPoints), snap.Level, snap.LevelName, snap.Points)
 	status.Snapshot = snap
 	for i, tier := range petgrowth.Levels {
-		status.Levels = append(status.Levels, growthTier{tier.At, tier.Name, growthColors[i]})
+		status.Levels = append(status.Levels, growthTier{
+			At:            tier.At,
+			Name:          tier.Name,
+			Color:         growthColors[i],
+			TextColor:     growthTextColors[i],
+			DarkTextColor: growthDarkTextColors[i],
+		})
 	}
 	status.Detail = fmt.Sprintf(storelocale.T(storelocale.KeyStorePetLocalFoodDFeedableNowDAddedTodayD), snap.Available, snap.NextFeed, snap.TodayUsed)
 	// An empty displayed bowl may have new unsettled usage. A deliberate click
