@@ -55,6 +55,29 @@ func (s *mainState) revealMainConversation() {
 	s.navigateMainRoute(routeConversation)
 }
 
+func (s *mainState) openWorkspaceFiles(target frame.WorkspaceFilesTarget) {
+	s.selectMainPanel("")
+	s.mu.Lock()
+	s.filesPaneOpen = true
+	s.rightPaneTab = "files"
+	s.workspaceFilesTarget = target
+	s.mu.Unlock()
+}
+
+func (s *mainState) fallbackOpenWorkspaceFiles(filesPaneOpen *bool, rightPaneTab *string) func(frame.WorkspaceFilesTarget) {
+	return func(target frame.WorkspaceFilesTarget) {
+		s.openWorkspaceFiles(target)
+		s.mu.Lock()
+		if filesPaneOpen != nil {
+			*filesPaneOpen = s.filesPaneOpen
+		}
+		if rightPaneTab != nil {
+			*rightPaneTab = s.rightPaneTab
+		}
+		s.mu.Unlock()
+	}
+}
+
 // withMainNavigation is the stable parent of both chat and the three native
 // global panels. Settings overlay this stable shell; guest/PDF views bypass it.
 func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Model, content func()) {
@@ -65,13 +88,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 	m.PageShortcutBindings = s.pageShortcutBindings()
 	m.ShortcutInputCaptured = s.shortcutInputCaptured()
 	m.SessionSearchFocus = &s.commandSearchFocus
-	m.OnOpenWorkspaceFiles = func() {
-		s.selectMainPanel("")
-		s.mu.Lock()
-		s.filesPaneOpen = true
-		s.rightPaneTab = "files"
-		s.mu.Unlock()
-	}
+	m.OnOpenWorkspaceFiles = s.openWorkspaceFiles
 	uFrame := s.updaterCenter().FrameSnapshot()
 	assistantOpen := s.assistantService().Open()
 	s.mu.Lock()
@@ -121,6 +138,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 		}
 	}
 	m.ScheduleStore = s.schedule
+	m.CotTranslationStore = s.cotTranslation
 	m.OnOpenScheduleTask = s.openScheduleTask
 	m.OnOpenScheduleSession = s.openScheduleSession
 	m.OnScheduleInvalidate = func() {

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/store/cottranslation"
 	schedstore "whaleisle/internal/store/schedule"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
@@ -39,6 +40,7 @@ type Model struct {
 	GroupMembers          []session.GroupMember
 	OnReplyGroupThread    func(string)
 	Preferences           settings.ChatPreferences
+	CotTranslationStore   *cottranslation.Store
 	ScheduleStore         *schedstore.Store
 	OnOpenScheduleTask    func(schedstore.Entry)
 	HistoryStore          *session.Store
@@ -446,16 +448,20 @@ func conversationView(c *ui.Context, m Model) {
 						case session.MessageKindCompaction:
 							CompactionView(row.Context, msg, fg, muted, field)
 						case session.MessageKindThinking:
+							thSize := secondaryChatSize()
+							cotBody := cotTranslationThinkingBody(m.CotTranslationStore, m.Snapshot.SelectedID, msg.ID, msg.Body, msg.Streaming, thSize)
 							thSt := ThinkingStyle{
-								HidePreview: m.Preferences.TranscriptView == "compact" && !msg.Streaming,
-								Streaming:   msg.Streaming,
-								FG:          fg,
-								Muted:       muted,
-								Border:      border,
-								Field:       field,
-								Size:        secondaryChatSize(),
-								Accent:      accent,
-								Hover:       hover,
+								Body:          cotBody,
+								CustomActions: cotBody != nil,
+								HidePreview:   m.Preferences.TranscriptView == "compact" && !msg.Streaming,
+								Streaming:     msg.Streaming,
+								FG:            fg,
+								Muted:         muted,
+								Border:        border,
+								Field:         field,
+								Size:          thSize,
+								Accent:        accent,
+								Hover:         hover,
 							}
 							ThinkingBlockView(row.Context, msg.ID, msg.Body, m.ThinkingExpanded, thSt)
 						case session.MessageKindUnknown:

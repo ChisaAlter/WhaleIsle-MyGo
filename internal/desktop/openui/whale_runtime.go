@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"whaleisle/internal/store/storelocale"
 )
 
 // These are the owned MIT WhaleIsle 0.3.10 products, not the historical
@@ -67,10 +69,23 @@ func ValidLanguage(language string) bool {
 	return language == "whale-ui" || language == "dsh-ui" || language == "openui" || language == "openui-lang"
 }
 
+// injectHTMLLang sets the opening <html> tag's lang attribute using the
+// allowlisted BCP 47 tag for locale ("zh-CN" or "en") before initial parse.
+func injectHTMLLang(viewer, locale string) string {
+	target := `<html lang="` + storelocale.HTMLLang(locale) + `">`
+	for _, existing := range []string{`<html lang="en">`, `<html lang="zh-CN">`, `<html>`} {
+		if strings.Contains(viewer, existing) {
+			return strings.Replace(viewer, existing, target, 1)
+		}
+	}
+	return viewer
+}
+
 // Adapt only the transport integration. The immutable upstream product and its
 // hash remain available for provenance verification. Engines load as data: to
 // fit the existing zero-network native helper, rather than opening its policy.
-func isolatedWhaleViewer(viewer string) string {
+func isolatedWhaleViewer(viewer, locale string) string {
+	viewer = injectHTMLLang(viewer, locale)
 	viewer = strings.Replace(viewer, "script-src 'unsafe-inline' blob:", "script-src 'unsafe-inline' data: blob:", 1)
 	// Record genuine activation inside the exact admitted viewer, including async
 	// export generation. The parent still requires owned bytes, replay claims,

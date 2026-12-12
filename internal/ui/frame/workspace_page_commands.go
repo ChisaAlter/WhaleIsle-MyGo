@@ -81,6 +81,66 @@ func refreshFocusedWorkspacePage(c *ui.Context, m Model) {
 	}
 }
 
+func workspaceFilesTargetForPane(m *Model, pane *WorkspacePane) WorkspaceFilesTarget {
+	target := WorkspaceFilesTarget{
+		WorkspaceRoot: m.WorkspaceRoot,
+	}
+	if m.Store != nil {
+		selected := m.Store.SelectedSessionID()
+		target.SessionID = selected
+		target.RootSessionID = selected
+	}
+	if pane == nil {
+		return target
+	}
+	target.PaneID = pane.ID
+	if pane.SubagentChat != nil {
+		target.RootSessionID = pane.SubagentChat.Root
+		target.SubagentAddress = pane.SubagentChat.Address
+		if pane.SubagentChat.Address.ChildSessionID != "" {
+			target.SessionID = pane.SubagentChat.Address.ChildSessionID
+		} else if pane.SubagentChat.Root != "" {
+			target.SessionID = pane.SubagentChat.Root
+		}
+		return target
+	}
+	if pane.Files != nil && pane.Files.ProjectTarget != nil {
+		target.SessionID = pane.Files.ProjectTarget.CoordinatorSessionID
+		target.RootSessionID = pane.Files.ProjectTarget.CoordinatorSessionID
+		target.WorkspaceRoot = pane.Files.ProjectTarget.Root
+	}
+	return target
+}
+
+func openFocusedWorkspaceFiles(c *ui.Context, m *Model) {
+	if m == nil || m.OnOpenWorkspaceFiles == nil {
+		return
+	}
+	var target WorkspaceFilesTarget
+	if n := focusedWorkspacePage(c, *m); n != nil {
+		target = workspaceFilesTargetForPane(m, n)
+		w := m.Sizes.Workspace
+		if n.Float != nil {
+			if n.Kind == "files" {
+				w.activateDockTab(n.ID)
+				w.focusPending = n.ID
+			}
+		} else if opened := w.selectKind(n, "files"); opened != nil {
+			w.focusPending = opened.ID
+			target.PaneID = opened.ID
+		}
+	} else if m.Sizes != nil && m.Sizes.Workspace != nil {
+		if child := m.Sizes.Workspace.currentMainChildPtr(m); child != nil {
+			target = workspaceFilesTargetForPane(m, child)
+		} else {
+			target = workspaceFilesTargetForPane(m, nil)
+		}
+	} else {
+		target = workspaceFilesTargetForPane(m, nil)
+	}
+	m.OnOpenWorkspaceFiles(target)
+}
+
 // A page command can arrive in NavigationShell before frame.View projects the
 // current adapter. Record its owner now and execute when this occurrence binds
 // its current model below that projection. Running a previous-frame reader

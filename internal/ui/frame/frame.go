@@ -16,6 +16,7 @@ import (
 	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/desktop/voiceinput"
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/store/cottranslation"
 	"whaleisle/internal/store/hostterminal"
 	"whaleisle/internal/store/interaction"
 	schedstore "whaleisle/internal/store/schedule"
@@ -171,6 +172,15 @@ const TerminalDrawerDefault = float32(280)
 // 180 DIP for it however tall the window is (columns.ts TERMINAL_DRAWER_MIN).
 const terminalDrawerMin = float32(180)
 
+// WorkspaceFilesTarget describes the resolved commandTarget for workspace.files.
+type WorkspaceFilesTarget struct {
+	PaneID          string
+	SessionID       string
+	RootSessionID   string
+	SubagentAddress session.AgentSessionAddress
+	WorkspaceRoot   string
+}
+
 // Model wires the frame to session state and layout handles.
 type Model struct {
 	OnCloseWindow          func()
@@ -199,6 +209,7 @@ type Model struct {
 	ComposerResize          *composer.ResizeState
 	OnComposerResizeEnd     func(axis string, value float32)
 	ScheduleStore           *schedstore.Store
+	CotTranslationStore     *cottranslation.Store
 	OnOpenScheduleTask      func(schedstore.Entry)
 	OnOpenScheduleSession   func(schedstore.Entry)
 	OnScheduleInvalidate    func()
@@ -208,7 +219,7 @@ type Model struct {
 	// or reset confirmation owns keyboard input.
 	ShortcutInputCaptured bool
 	SessionSearchFocus    *bool
-	OnOpenWorkspaceFiles  func()
+	OnOpenWorkspaceFiles  func(WorkspaceFilesTarget)
 	BrowserContent        func(*ui.Context)
 	RemoteFilesContent    func(*ui.Context, *session.Store, *remoteui.FileWorkspaceState) bool
 	NewWorkspaceBrowser   func() *browserpreview.Controller
