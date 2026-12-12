@@ -180,7 +180,7 @@ func (s *Service) BeginGroupReply(sessions *session.Store, draft GroupReplyTarge
 	if !room {
 		return
 	}
-	for _, thread := range session.ProjectGroupThreads(sessions.Published().Value.Messages, members) {
+	for _, thread := range session.ProjectGroupThreads(sessions.Published().Value.FlatMessages(), members) {
 		if thread.ID == threadID {
 			draft.BeginGroupReply(threadID)
 			return

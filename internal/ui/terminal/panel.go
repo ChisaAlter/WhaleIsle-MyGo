@@ -40,16 +40,28 @@ type Panel struct {
 	returnFocusFn func()
 	// pendingClose holds the pane whose close is waiting for confirmation.
 	pendingClose uint64
+	defaultShell terminalruntime.ShellOption
+	renamingID   uint64
+	renameDraft  string
+	renameSeed   string
 }
+
+var newNativeTerminal = myterm.New
 
 // Open starts the first shell in a nonempty, existing workspace directory.
 func Open(workspaceRoot string, dark bool) *Panel {
+	return OpenWithShell(workspaceRoot, dark, terminalruntime.ShellOption{})
+}
+
+// OpenWithShell starts the first shell using shell as the panel's default shell.
+func OpenWithShell(workspaceRoot string, dark bool, shell terminalruntime.ShellOption) *Panel {
 	p := &Panel{cwd: strings.TrimSpace(workspaceRoot)}
+	p.SetDefaultShell(shell)
 	_ = p.createPane(dark, false, false)
 	return p
 }
 
-func openNativeTerminal(root string, dark bool, onLink ...func(string) bool) (*myterm.Terminal, error) {
+func openNativeTerminal(root string, dark bool, command []string, onLink ...func(string) bool) (*myterm.Terminal, error) {
 	if err := terminalruntime.ValidateWorkspaceDir(root); err != nil {
 		return nil, err
 	}
@@ -64,11 +76,14 @@ func openNativeTerminal(root string, dark bool, onLink ...func(string) bool) (*m
 		PTYResizeDelay: 150 * time.Millisecond,
 		Font:           terminalFont(theme.RenderPreferences().Terminal),
 	}
+	if len(command) > 0 {
+		opts.Command = append([]string(nil), command...)
+	}
 	opts.LinkAt = TargetAt
 	if len(onLink) > 0 {
 		opts.OnLinkActivate = onLink[0]
 	}
-	return myterm.New(opts)
+	return newNativeTerminal(opts)
 }
 
 func (p *Panel) Workspace() string {
@@ -146,6 +161,7 @@ func (p *Panel) detachTerminals() []*myterm.Terminal {
 	p.panes, p.groups = nil, nil
 	p.active, p.focused, p.focusPending = 0, 0, 0
 	p.pendingClose = 0
+	p.renamingID, p.renameDraft, p.renameSeed = 0, "", ""
 	p.Term, p.Err = nil, nil
 	p.notice = ""
 	return terms
@@ -212,7 +228,14 @@ type Model struct {
 	SystemDark bool
 	// ShellsNote is an optional read-only environment note.
 	ShellsNote string
-	OnRestart  func()
+	// Shells lists locally discovered shells for the toolbar picker and menus.
+	Shells []terminalruntime.ShellOption
+	// DefaultShell is the currently persisted default shell path (empty = system default).
+	DefaultShell string
+	// OnSelectDefaultShell persists a new default shell path; returning an error
+	// displays a notice without blocking the active session.
+	OnSelectDefaultShell func(path string) error
+	OnRestart            func()
 	// OnClose hides/removes the workspace panel once its last PTY is closed.
 	OnClose       func()
 	OnReturnFocus func()
@@ -232,14 +255,13 @@ func terminalLabel(zh, en string) string {
 
 func terminalTitle(pane *terminalPane) string {
 	name := fmt.Sprintf("%s %d", i18n.T(i18n.KeyTerminalTitle), pane.id)
+	if custom := strings.TrimSpace(pane.customTitle); custom != "" {
+		return name + ": " + truncateRunes(custom, 40)
+	}
 	if pane.term != nil {
 		title := strings.TrimSpace(pane.term.Title())
-		runes := []rune(title)
-		if len(runes) > 40 {
-			title = string(runes[:40]) + "…"
-		}
 		if title != "" {
-			name += ": " + title
+			name += ": " + truncateRunes(title, 40)
 		}
 	}
 	return name
@@ -298,6 +320,24 @@ func View(c *ui.Context, m Model) {
 
 	root := chrome.GlassSurface(ui.Column(c).Fill().MinHeight(0).MinWidth(0), chrome.Color(colors.BG), chrome.MaterialTerminal)
 	root.ContextMenu(func(menu *ui.Menu) {
+		if p != nil && menu.Item(i18n.T(i18n.KeyTerminalRename)).Disabled(p.active == 0).Chosen() {
+			p.beginRenameByID(p.active)
+		}
+		if p != nil && menu.Item(i18n.T(i18n.KeyTerminalClear)).Disabled(p.active == 0).Chosen() {
+			p.ClearActive()
+		}
+		if p != nil && len(m.Shells) > 0 {
+			menu.Submenu(i18n.T(i18n.KeyTerminalNewWithShell), func(sub *ui.Menu) {
+				for _, sh := range m.Shells {
+					if sub.Item(shellDisplayName(sh)).Disabled(p.cwd == "").Chosen() {
+						if p.createPaneWithShell(m.SystemDark, false, false, sh) == nil {
+							p.focusPending = p.active
+						}
+					}
+				}
+			})
+		}
+		menu.Separator()
 		if p != nil && menu.Item(i18n.T(i18n.KeyTerminalCopyCwd)).Disabled(p.cwd == "").Chosen() {
 			mygo.Clipboard.WriteText(p.currentDirectory())
 		}
@@ -370,7 +410,7 @@ func View(c *ui.Context, m Model) {
 						shell.appearanceColors = colors
 					}
 					surface := myterm.View(c, shell.term).Fill().Grow(1).Margin(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(2))
-					if p.focusPending == shell.id {
+					if p.focusPending == shell.id && p.renamingID == 0 {
 						surface.Focus()
 						p.focused = shell.id
 						p.focusPending = 0

@@ -415,10 +415,39 @@ func hashFileBounded(path string, maxBytes int64) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-const defaultStageFileName = "WhaleIsle-update.exe"
+const (
+	defaultStageFileName = "WhaleIsle-update.exe"
+	defaultStageExeName  = defaultStageFileName
+	defaultStageDmgName  = "WhaleIsle-update.dmg"
+	maxStageFileNameLen  = 128
+)
 
 func hasWindowsDrivePrefix(name string) bool {
 	return len(name) >= 2 && name[1] == ':' && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z'))
+}
+
+func fallbackStageFileName(candidate string) string {
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(candidate)), ".dmg") {
+		return defaultStageDmgName
+	}
+	return defaultStageFileName
+}
+
+func isSafeStageFileName(name string) bool {
+	if name == "" || len(name) > maxStageFileNameLen || name == "." || name == ".." {
+		return false
+	}
+	if name[0] == '.' || name[len(name)-1] == '.' {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func stageLeafName(releaseURL string) string {
@@ -427,12 +456,12 @@ func stageLeafName(releaseURL string) string {
 		return defaultStageFileName
 	}
 	candidate := path.Base(u.Path)
-	if strings.ContainsRune(candidate, 0) || hasWindowsDrivePrefix(candidate) {
-		return defaultStageFileName
+	if strings.ContainsRune(candidate, 0) || hasWindowsDrivePrefix(candidate) || !isSafeStageFileName(candidate) {
+		return fallbackStageFileName(candidate)
 	}
 	leaf, err := rootio.ValidateSingleName(candidate)
-	if err != nil {
-		return defaultStageFileName
+	if err != nil || !isSafeStageFileName(leaf) {
+		return fallbackStageFileName(candidate)
 	}
 	return leaf
 }

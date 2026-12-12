@@ -153,11 +153,11 @@ func prepareScheduleContextCached(root ui.Element, m Model, memo *session.Histor
 		return prepareScheduleContext(m, memo)
 	}
 	cache := ui.Local(root, "schedule-cards-cache", func() scheduleCardsCache { return scheduleCardsCache{} })
-	n := len(m.Snapshot.Messages)
+	n := m.Snapshot.MessageCount()
 	var firstID, lastID string
 	if n > 0 {
-		firstID = m.Snapshot.Messages[0].ID
-		lastID = m.Snapshot.Messages[n-1].ID
+		firstID = m.Snapshot.MessageAt(0).ID
+		lastID = m.Snapshot.MessageAt(n - 1).ID
 	}
 	if cache.ready && cache.projKey == projKey && cache.selected == m.Snapshot.SelectedID &&
 		cache.binding == m.Snapshot.PlanHistoryBinding &&

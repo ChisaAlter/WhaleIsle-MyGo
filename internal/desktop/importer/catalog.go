@@ -33,15 +33,16 @@ type Catalog struct {
 
 // CatalogItem is one selectable row (sessions use Rel as ID; skills use prefix:name).
 type CatalogItem struct {
-	ID       string
-	Label    string
-	Group    string // sessions: cwd; skills: source prefix
-	Rel      string
-	Abs      string
-	Spec     string // plugins: original dependency spec, never a local copy source
-	Conflict bool
-	Blocker  Blocker
-	Selected bool // UI default: true when importable
+	ID               string
+	Label            string
+	Group            string // sessions: cwd; skills: source prefix
+	Rel              string
+	Abs              string
+	Spec             string // plugins: original dependency spec, never a local copy source
+	PluginSkipReason PluginSkipReason
+	Conflict         bool
+	Blocker          Blocker
+	Selected         bool // UI default: true when importable
 }
 
 // Blocker says why a row cannot be imported. Supported is the zero value; every

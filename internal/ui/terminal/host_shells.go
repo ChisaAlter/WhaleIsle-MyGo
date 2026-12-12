@@ -8,12 +8,14 @@ import (
 
 func hostShellView(c *ui.Context, store *hostterminal.Store, v hostterminal.View, session string, muted ui.Color) {
 	shells := store.ShellSnapshot(v.Owner, session)
-	if coss.Button(c, terminalLabel("选择或刷新 shell", "Choose or refresh the shell"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: !v.Ready || session == "" || v.Busy || shells.Loading}).Clicked() {
+	shellFeedback := ""
+	if shells.Loading {
+		shellFeedback = sidebarTerminalText("shellLoading")
+	}
+	if coss.Button(c, terminalLabel("选择或刷新 shell", "Choose or refresh the shell"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: !v.Ready || session == "" || v.Busy || shells.Loading, Loading: shells.Loading, Feedback: shellFeedback}).Clicked() {
 		store.DiscoverShells(v.Owner, session)
 	}
-	if shells.Loading {
-		ui.Text(c, sidebarTerminalText("shellLoading")).FontSize(12).TextColor(muted)
-	} else if shells.Loaded && len(shells.Items) == 0 {
+	if !shells.Loading && shells.Loaded && len(shells.Items) == 0 {
 		ui.Text(c, sidebarTerminalText("shellEmpty")).FontSize(12).TextColor(muted)
 	}
 	if len(shells.Items) > 0 {

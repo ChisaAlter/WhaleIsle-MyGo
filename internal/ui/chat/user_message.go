@@ -187,7 +187,7 @@ func userMessageView(c *ui.Context, m Model, msg session.Message, _ theme.Colors
 		paintContent()
 		actions := ui.Row(c).Label("User message actions").Gap(design.Sp(2)).Height(28 + theme.CurrentPreferences().Chat.Size - 14).AlignItems(ui.Center)
 		messageActionMenu(c, actions, m, msg)
-		if !latestUserMessage(m.Snapshot.Messages, msg) && !owner.Hovered() && !owner.FocusWithin() {
+		if !latestUserMessageView(m.Snapshot, msg) && !owner.Hovered() && !owner.FocusWithin() {
 			actions.Opacity(0)
 		}
 		actions.Children(func() {
@@ -248,6 +248,16 @@ func latestUserMessage(messages []session.Message, msg session.Message) bool {
 	for index := len(messages) - 1; index >= 0; index-- {
 		if messages[index].Role == "user" {
 			return messages[index].ID == msg.ID && messages[index].Seq == msg.Seq
+		}
+	}
+	return true
+}
+
+func latestUserMessageView(snap session.ViewState, msg session.Message) bool {
+	for index := snap.MessageCount() - 1; index >= 0; index-- {
+		cand := snap.MessageAt(index)
+		if cand.Role == "user" {
+			return cand.ID == msg.ID && cand.Seq == msg.Seq
 		}
 	}
 	return true

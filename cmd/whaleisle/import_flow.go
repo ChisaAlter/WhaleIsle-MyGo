@@ -148,6 +148,12 @@ func (s *mainState) continueImport(win *mygo.Window, sup *harness.Supervisor, ca
 		} else {
 			result.Message = i18n.T(i18n.KeyCmdImportDidNotStart) + errcopy.Sentence(err)
 		}
+		if err == nil && len(sel.SelectedPluginIDs) > 0 && result.Failed == 0 {
+			if clearErr := importer.ClearPendingPluginHandoffForSource(paths.UserDataDir(), cat.SourceHome); clearErr != nil {
+				log.Printf("import: clearing pending plugin handoff: %v", clearErr)
+			}
+			s.invalidateLegacyImport()
+		}
 		s.mu.Lock()
 		s.launcherImport = result.Message
 		s.launcherImportJournal = result.Journal

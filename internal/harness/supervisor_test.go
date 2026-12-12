@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,7 +30,7 @@ func TestMain(m *testing.M) {
 	case "hold":
 		time.Sleep(time.Hour)
 		return
-	case "serve", "flap":
+	case "serve", "flap", "runtimecrash":
 		fakeDsh()
 		return
 	case "leak":
@@ -128,9 +133,18 @@ func fakeDsh() {
 			http.SetCookie(w, &http.Cookie{Name: "dsh-auth-x", Value: "v1.ok", HttpOnly: true})
 			w.Header().Set("Location", "./")
 			w.WriteHeader(http.StatusSeeOther)
-			if os.Getenv("FAKE_DSH") == "flap" {
+			switch os.Getenv("FAKE_DSH") {
+			case "flap":
 				// Allow the successful handshake to complete before dying online.
 				time.AfterFunc(200*time.Millisecond, func() { os.Exit(3) })
+			case "runtimecrash":
+				// Allow the successful handshake to complete, then emit trailing
+				// crash lines immediately before exiting.
+				time.AfterFunc(100*time.Millisecond, func() {
+					fmt.Println("runtime crash detail one")
+					fmt.Println("runtime crash detail two")
+					os.Exit(3)
+				})
 			}
 			return
 		}
@@ -335,5 +349,277 @@ func TestInstallControlSurvivesAutoRestartAndManualRetry(t *testing.T) {
 		s.Start()
 		waitFor(t, s, Ready)
 		assertInstallControlActive(t, srv)
+	})
+}
+
+type delayedAfterExitReader struct {
+	r      io.Reader
+	exited <-chan struct{}
+	delay  time.Duration
+	once   sync.Once
+}
+
+func (d *delayedAfterExitReader) Read(p []byte) (int, error) {
+	d.once.Do(func() {
+		<-d.exited
+		if d.delay > 0 {
+			time.Sleep(d.delay)
+		}
+	})
+	return d.r.Read(p)
+}
+
+type delayedAfterFirstReadReader struct {
+	r       io.Reader
+	exited  <-chan struct{}
+	delay   time.Duration
+	readOne bool
+	delayed bool
+}
+
+func (d *delayedAfterFirstReadReader) Read(p []byte) (int, error) {
+	if !d.readOne {
+		d.readOne = true
+		return d.r.Read(p)
+	}
+	if !d.delayed {
+		d.delayed = true
+		<-d.exited
+		if d.delay > 0 {
+			time.Sleep(d.delay)
+		}
+	}
+	return d.r.Read(p)
+}
+
+type blockingAfterExitReader struct {
+	r       io.Reader
+	exited  <-chan struct{}
+	inDrain chan<- struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingAfterExitReader) Read(p []byte) (int, error) {
+	b.once.Do(func() {
+		<-b.exited
+		close(b.inDrain)
+		<-b.release
+	})
+	return b.r.Read(p)
+}
+
+func readAllHostLogs(t *testing.T, userDataDir string) string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(userDataDir, "logs", "host-*.log"))
+	if err != nil {
+		t.Fatalf("glob host logs: %v", err)
+	}
+	if len(matches) == 0 {
+		t.Fatalf("no host-*.log files created under %s", filepath.Join(userDataDir, "logs"))
+	}
+	var sb strings.Builder
+	for _, m := range matches {
+		raw, err := os.ReadFile(m)
+		if err != nil {
+			t.Fatalf("read %s: %v", m, err)
+		}
+		sb.Write(raw)
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+func TestPluginTreeRetryWaitsForPipeDrainAfterExit(t *testing.T) {
+	userData := t.TempDir()
+	t.Setenv(paths.EnvUserData, userData)
+
+	captured := make(chan []string, 1)
+	s := supervisorFor(t, "plugintree", Options{
+		OnPluginRecovery: func(_ string, logs []string) error {
+			captured <- append([]string(nil), logs...)
+			return nil
+		},
+	})
+	var launches atomic.Int32
+	s.wrapPipeReader = func(r io.Reader, exited <-chan struct{}) io.Reader {
+		if launches.Add(1) == 1 {
+			return &delayedAfterExitReader{r: r, exited: exited, delay: 50 * time.Millisecond}
+		}
+		return r
+	}
+
+	s.Start()
+	st := waitFor(t, s, Ready)
+	if !st.Recovery || st.Endpoint.Cookie != "dsh-auth-x=v1.ok" {
+		t.Fatalf("expected recovery Ready, got %+v", st)
+	}
+
+	select {
+	case logs := <-captured:
+		if !strings.Contains(strings.Join(logs, "\n"), "plugin tree failed to load") {
+			t.Fatalf("OnPluginRecovery missing plugin failure line: %v", logs)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("OnPluginRecovery was not invoked")
+	}
+
+	joinedLogs := strings.Join(s.Logs(), "\n")
+	for _, want := range []string{"plugin tree failed to load", "retrying with --skip-user-plugins"} {
+		if !strings.Contains(joinedLogs, want) {
+			t.Fatalf("supervisor logs missing %q:\n%s", want, joinedLogs)
+		}
+	}
+
+	s.Stop()
+	hostLog := readAllHostLogs(t, userData)
+	if !strings.Contains(hostLog, "plugin tree failed to load") {
+		t.Fatalf("host-*.log missing trailing plugin failure line:\n%s", hostLog)
+	}
+}
+
+func TestUnexpectedExitDrainsTrailingLogsToMemoryAndHostLog(t *testing.T) {
+	t.Run("StartupCrash", func(t *testing.T) {
+		userData := t.TempDir()
+		t.Setenv(paths.EnvUserData, userData)
+
+		captured := make(chan []string, 1)
+		s := supervisorFor(t, "trailinglogs", Options{
+			OnPluginRecovery: func(_ string, logs []string) error {
+				captured <- append([]string(nil), logs...)
+				return errors.New("halt after capture")
+			},
+		})
+		s.wrapPipeReader = func(r io.Reader, exited <-chan struct{}) io.Reader {
+			return &delayedAfterExitReader{r: r, exited: exited, delay: 50 * time.Millisecond}
+		}
+
+		s.Start()
+		waitFor(t, s, Failed)
+
+		wantLines := []string{"trailing line one", "trailing line two", "plugin tree failed to load"}
+		select {
+		case logs := <-captured:
+			joined := strings.Join(logs, "\n")
+			for _, want := range wantLines {
+				if !strings.Contains(joined, want) {
+					t.Fatalf("OnPluginRecovery missing %q in:\n%s", want, joined)
+				}
+			}
+		case <-time.After(time.Second):
+			t.Fatal("OnPluginRecovery was not invoked")
+		}
+
+		allLogs := strings.Join(s.Logs(), "\n")
+		startLogs := strings.Join(s.CurrentStartLogs(), "\n")
+		hostLog := readAllHostLogs(t, userData)
+		for _, want := range wantLines {
+			if !strings.Contains(allLogs, want) {
+				t.Fatalf("s.Logs() missing %q:\n%s", want, allLogs)
+			}
+			if !strings.Contains(startLogs, want) {
+				t.Fatalf("s.CurrentStartLogs() missing %q:\n%s", want, startLogs)
+			}
+			if !strings.Contains(hostLog, want) {
+				t.Fatalf("host-*.log missing %q:\n%s", want, hostLog)
+			}
+		}
+	})
+
+	t.Run("RuntimeCrashAfterReady", func(t *testing.T) {
+		userData := t.TempDir()
+		t.Setenv(paths.EnvUserData, userData)
+
+		s := supervisorFor(t, "runtimecrash", Options{})
+		s.wrapPipeReader = func(r io.Reader, exited <-chan struct{}) io.Reader {
+			return &delayedAfterFirstReadReader{r: r, exited: exited, delay: 50 * time.Millisecond}
+		}
+
+		s.Start()
+		waitFor(t, s, Ready)
+		st := waitFor(t, s, Failed)
+		if !st.RuntimeFailure {
+			t.Fatalf("expected RuntimeFailure=true, got %+v", st)
+		}
+
+		wantLines := []string{"runtime crash detail one", "runtime crash detail two"}
+		allLogs := strings.Join(s.Logs(), "\n")
+		startLogs := strings.Join(s.CurrentStartLogs(), "\n")
+		hostLog := readAllHostLogs(t, userData)
+		for _, want := range wantLines {
+			if !strings.Contains(allLogs, want) {
+				t.Fatalf("s.Logs() missing %q:\n%s", want, allLogs)
+			}
+			if !strings.Contains(startLogs, want) {
+				t.Fatalf("s.CurrentStartLogs() missing %q:\n%s", want, startLogs)
+			}
+			if !strings.Contains(hostLog, want) {
+				t.Fatalf("host-*.log missing %q:\n%s", want, hostLog)
+			}
+		}
+	})
+}
+
+func TestStopAndCancelRecoveryAbortDrainWaitPromptly(t *testing.T) {
+	t.Run("StopDuringDrain", func(t *testing.T) {
+		inDrain := make(chan struct{})
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
+		s := supervisorFor(t, "crash", Options{})
+		s.wrapPipeReader = func(r io.Reader, exited <-chan struct{}) io.Reader {
+			return &blockingAfterExitReader{r: r, exited: exited, inDrain: inDrain, release: release}
+		}
+
+		s.Start()
+		select {
+		case <-inDrain:
+		case <-time.After(5 * time.Second):
+			t.Fatal("child never reached post-exit drain wait")
+		}
+
+		start := time.Now()
+		s.Stop()
+		if took := time.Since(start); took >= stopDrainGrace/2 {
+			t.Fatalf("Stop took %s; blocked on pipe drain", took)
+		}
+		if st := s.Status(); st.State != Stopped {
+			t.Fatalf("after Stop: %+v", st)
+		}
+	})
+
+	t.Run("CancelRecoveryDuringDrain", func(t *testing.T) {
+		inDrain := make(chan struct{})
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
+		s := supervisorFor(t, "crash", Options{
+			AutoRestart: true,
+			MaxAttempts: 2,
+			BaseDelay:   5 * time.Millisecond,
+		})
+		var launches atomic.Int32
+		s.wrapPipeReader = func(r io.Reader, exited <-chan struct{}) io.Reader {
+			if launches.Add(1) == 2 {
+				return &blockingAfterExitReader{r: r, exited: exited, inDrain: inDrain, release: release}
+			}
+			return r
+		}
+
+		s.Start()
+		select {
+		case <-inDrain:
+		case <-time.After(5 * time.Second):
+			t.Fatal("retry attempt never reached post-exit drain wait")
+		}
+
+		start := time.Now()
+		st := s.CancelRecovery()
+		if took := time.Since(start); took >= stopDrainGrace/2 {
+			t.Fatalf("CancelRecovery took %s; blocked on pipe drain", took)
+		}
+		if st.State != Failed || !st.RecoveryCancelled {
+			t.Fatalf("CancelRecovery status = %+v", st)
+		}
 	})
 }

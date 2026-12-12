@@ -267,9 +267,10 @@ func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
 			if client.consumeClosingEnter() || client.composing() || ev.Repeat {
 				return false
 			}
-			// Only plain Enter and exactly Ctrl/Cmd+Enter submit. Other
-			// chords remain with application shortcuts, never send a draft.
-			if ev.Mods != 0 && ev.Mods != ui.Shift && ev.Mods != ui.Ctrl && ev.Mods != ui.Super {
+			// Only plain Enter and exactly Mod+Enter (Cmd on macOS, Ctrl on
+			// Windows/Linux) submit. Other chords remain with application
+			// shortcuts, never send a draft.
+			if ev.Mods != 0 && ev.Mods != ui.Shift && ev.Mods != ui.Cmd {
 				return false
 			}
 			if ev.Mods == ui.Shift {
@@ -283,7 +284,7 @@ func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
 				return true
 			}
 			if m.OnSubmitGesture != nil {
-				m.OnSubmitGesture(ev.Mods == ui.Ctrl || ev.Mods == ui.Super)
+				m.OnSubmitGesture(ev.Mods == ui.Cmd)
 				return true
 			}
 			if m.OnSubmit != nil {

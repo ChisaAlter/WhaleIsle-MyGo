@@ -156,11 +156,22 @@ jobs:
             ./tools/gen-api \
             ./tools/gen-events \
             ./tools/rich-history-check
+      - name: Test beam and effect preview with race detector
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -run 'TestBeam|TestEffect' ./internal/ui/composer ./internal/ui/settings
       - name: Test mobile runtime, release acceptance and standalone pet renderer contracts
         if: ${{ !cancelled() }}
         run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs
+      - name: Test MyGo UI scroll invariants with race detector
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        working-directory: third_party/mygo
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -skip '^TestDiffFrameAllocs$' ./ui
       - name: Test MyGo fork packages (Linux)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo
         run: |
           # TestReleaseBuildStripsTestHooks invokes pwsh + scripts/build-release.ps1
@@ -519,7 +530,7 @@ jobs:
         run: ./scripts/build-release.ps1 -Package cmd/whaleisle -Output "$env:RUNNER_TEMP\whaleisle.exe"
       - name: Run WorkbenchOnly Zero-WebView2 Gate
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -WorkbenchOnly -WarmupSeconds 8 -RequireProcessStartEvents
+        run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -WorkbenchOnly -Visible -WarmupSeconds 8 -RequireProcessStartEvents
 
   windows-nsis-packaging-gate:
     name: Windows NSIS & Packaging Gate

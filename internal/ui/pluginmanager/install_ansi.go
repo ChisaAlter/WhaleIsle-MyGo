@@ -14,5 +14,6 @@ func installANSI(raw string, t *design.Tokens) [][]ui.Span {
 		Error: t.DestructiveForeground, ErrorSecondary: t.DestructiveForeground,
 		Success: t.SuccessForeground, SuccessSecondary: t.SuccessForeground,
 		Warning: t.WarningForeground, WarningSecondary: t.WarningForeground, Business: t.Primary,
+		BrightBlue: t.InfoForeground, Cyan: t.InfoForeground, BrightCyan: t.Info,
 	})
 }
