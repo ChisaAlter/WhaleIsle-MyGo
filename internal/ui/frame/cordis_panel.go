@@ -129,7 +129,7 @@ func CordisPanelView(c *ui.Context, m CordisPanelModel) {
 			FillWidth().Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(2)).
 			Radius(design.RadiusLG).Border(design.BorderWidth/2, border).Background(t.Popover).
 			Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
+				ui.Row(c).FillWidth().Height(18).AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
 					ui.Text(c, chat.CordisLocale("panel.title")).FontSize(theme.InterfaceSize(13)).FontWeight(design.WeightSemibold).TextColor(fg).Grow(1)
 					if m.Loading {
 						ui.Text(c, chat.CordisLocale("panel.loading")).FontSize(theme.InterfaceSize(11)).TextColor(muted)

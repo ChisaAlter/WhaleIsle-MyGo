@@ -7,51 +7,59 @@ package i18n
 // Every sentence names what happened and what to do next. Raw causes (OS
 // errors, probe file names, transport errors) belong in the log, never here.
 const (
-	KeyDataLocationTitle              = "data_location.title"
-	KeyDataLocationHint               = "data_location.hint"
-	KeyDataLocationHintImport         = "data_location.hint.import"
-	KeyDataLocationChange             = "data_location.change"
-	KeyDataLocationOpen               = "data_location.open"
-	KeyDataLocationReset              = "data_location.reset"
-	KeyDataLocationCurrent            = "data_location.current"
-	KeyDataLocationUnavailable        = "data_location.unavailable"
-	KeyDataLocationRecordBroken       = "data_location.record_broken"
-	KeyDataLocationApplying           = "data_location.applying"
-	KeyDataLocationBusy               = "data_location.busy"
-	KeyDataLocationRefusedEmpty       = "data_location.refused.empty"
-	KeyDataLocationRefusedRelative    = "data_location.refused.relative"
-	KeyDataLocationRefusedInvalid     = "data_location.refused.invalid"
-	KeyDataLocationRefusedNotDir      = "data_location.refused.not_directory"
-	KeyDataLocationRefusedNotWritable = "data_location.refused.not_writable"
-	KeyDataLocationRefusedNested      = "data_location.refused.nested"
-	KeyDataLocationRefusedInstall     = "data_location.refused.install"
-	KeyDataLocationRefusedRemote      = "data_location.refused.remote"
-	KeyDataLocationRefusedRecord      = "data_location.refused.record"
-	KeyDataLocationRefusedGeneric     = "data_location.refused.generic"
-	KeyDataLocationWriteFailed        = "data_location.write_failed"
-	KeyDataLocationOpenFailed         = "data_location.open_failed"
-	KeyDataLocationReadOnly           = "data_location.read_only"
-	KeyDataLocationConfirmBody        = "data_location.confirm.body"
-	KeyDataLocationConfirmAction      = "data_location.confirm.action"
-	KeyDataLocationImport             = "data_location.import"
-	KeyDataLocationImportPrevious     = "data_location.import.previous"
-	KeyDataLocationImportRunning      = "data_location.import.running"
-	KeyDataLocationImportSummary      = "data_location.import.summary"
-	KeyDataLocationImportFailed       = "data_location.import.failed"
-	KeyFirstRunImportTitle            = "first_run.import.title"
-	KeyFirstRunImportBody             = "first_run.import.body"
-	KeyFirstRunImportAccept           = "first_run.import.accept"
-	KeyFirstRunImportSkip             = "first_run.import.skip"
-	KeyFirstRunImportFailedTitle      = "first_run.import.failed_title"
-	KeyFirstRunImportFailedBody       = "first_run.import.failed_body"
-	KeyDataLocationFallbackTitle      = "data_location.fallback.title"
-	KeyDataLocationFallbackBody       = "data_location.fallback.body"
-	KeyDataLocationFallbackCorrupt    = "data_location.fallback.corrupt"
-	KeyDataLocationFallbackQuit       = "data_location.fallback.quit"
-	KeyDataLocationFallbackContinue   = "data_location.fallback.continue"
-	KeyDataLocationProfileLocked      = "data_location.profile_locked"
-	KeyConfigLoadFailedBody           = "config.load_failed.body"
-	KeyProtectedActionFailed          = "protected_action.failed"
+	KeyDataLocationTitle                             = "data_location.title"
+	KeyDataLocationHint                              = "data_location.hint"
+	KeyDataLocationHintImport                        = "data_location.hint.import"
+	KeyDataLocationChange                            = "data_location.change"
+	KeyDataLocationOpen                              = "data_location.open"
+	KeyDataLocationReset                             = "data_location.reset"
+	KeyDataLocationCurrent                           = "data_location.current"
+	KeyDataLocationUnavailable                       = "data_location.unavailable"
+	KeyDataLocationRecordBroken                      = "data_location.record_broken"
+	KeyDataLocationApplying                          = "data_location.applying"
+	KeyDataLocationBusy                              = "data_location.busy"
+	KeyDataLocationRefusedEmpty                      = "data_location.refused.empty"
+	KeyDataLocationRefusedRelative                   = "data_location.refused.relative"
+	KeyDataLocationRefusedInvalid                    = "data_location.refused.invalid"
+	KeyDataLocationRefusedNotDir                     = "data_location.refused.not_directory"
+	KeyDataLocationRefusedNotWritable                = "data_location.refused.not_writable"
+	KeyDataLocationRefusedNested                     = "data_location.refused.nested"
+	KeyDataLocationRefusedInstall                    = "data_location.refused.install"
+	KeyDataLocationRefusedRemote                     = "data_location.refused.remote"
+	KeyDataLocationRefusedRecord                     = "data_location.refused.record"
+	KeyDataLocationRefusedGeneric                    = "data_location.refused.generic"
+	KeyDataLocationWriteFailed                       = "data_location.write_failed"
+	KeyDataLocationOpenFailed                        = "data_location.open_failed"
+	KeyDataLocationReadOnly                          = "data_location.read_only"
+	KeyDataLocationConfirmBody                       = "data_location.confirm.body"
+	KeyDataLocationConfirmAction                     = "data_location.confirm.action"
+	KeyDataLocationImport                            = "data_location.import"
+	KeyDataLocationImportPrevious                    = "data_location.import.previous"
+	KeyDataLocationImportRunning                     = "data_location.import.running"
+	KeyDataLocationImportSummary                     = "data_location.import.summary"
+	KeyDataLocationImportSummaryWithPluginsBoth      = "data_location.import.summary.plugins_both"
+	KeyDataLocationImportSummaryWithPluginsReinstall = "data_location.import.summary.plugins_reinstallable"
+	KeyDataLocationImportSummaryWithPluginsManual    = "data_location.import.summary.plugins_manual"
+	KeyDataLocationPluginHandoffAction               = "data_location.plugin_handoff.action"
+	KeyDataLocationPluginHandoffDismiss              = "data_location.plugin_handoff.dismiss"
+	KeyDataLocationPluginHandoffNoticeBoth           = "data_location.plugin_handoff.notice_both"
+	KeyDataLocationPluginHandoffNoticeReinstall      = "data_location.plugin_handoff.notice_reinstallable"
+	KeyDataLocationPluginHandoffNoticeManual         = "data_location.plugin_handoff.notice_manual"
+	KeyDataLocationImportFailed                      = "data_location.import.failed"
+	KeyFirstRunImportTitle                           = "first_run.import.title"
+	KeyFirstRunImportBody                            = "first_run.import.body"
+	KeyFirstRunImportAccept                          = "first_run.import.accept"
+	KeyFirstRunImportSkip                            = "first_run.import.skip"
+	KeyFirstRunImportFailedTitle                     = "first_run.import.failed_title"
+	KeyFirstRunImportFailedBody                      = "first_run.import.failed_body"
+	KeyDataLocationFallbackTitle                     = "data_location.fallback.title"
+	KeyDataLocationFallbackBody                      = "data_location.fallback.body"
+	KeyDataLocationFallbackCorrupt                   = "data_location.fallback.corrupt"
+	KeyDataLocationFallbackQuit                      = "data_location.fallback.quit"
+	KeyDataLocationFallbackContinue                  = "data_location.fallback.continue"
+	KeyDataLocationProfileLocked                     = "data_location.profile_locked"
+	KeyConfigLoadFailedBody                          = "config.load_failed.body"
+	KeyProtectedActionFailed                         = "protected_action.failed"
 )
 
 func init() {
@@ -121,13 +129,33 @@ func init() {
 	Register(KeyDataLocationImportSummary,
 		"已导入 %d 项，跳过 %d 项，失败 %d 项。原数据仍保留在原位置。",
 		"Imported %d items, skipped %d, failed %d. The original data stays where it was.")
+	Register(KeyDataLocationImportSummaryWithPluginsBoth,
+		"已导入 %d 项，跳过 %d 项，失败 %d 项。另有 %d 个可重装插件和 %d 个需手动处理的插件未包含在快速复制中，请前往「数据导入 → 插件」审阅并安装。原数据仍保留在原位置。",
+		"Imported %d items, skipped %d, failed %d. %d reinstallable plugins and %d manual-only plugins were excluded from quick copy; review them in Data Import → Plugins. The original data stays where it was.")
+	Register(KeyDataLocationImportSummaryWithPluginsReinstall,
+		"已导入 %d 项，跳过 %d 项，失败 %d 项。另有 %d 个可重装插件未包含在快速复制中，请前往「数据导入 → 插件」审阅并安装。原数据仍保留在原位置。",
+		"Imported %d items, skipped %d, failed %d. %d reinstallable plugins were excluded from quick copy; review them in Data Import → Plugins. The original data stays where it was.")
+	Register(KeyDataLocationImportSummaryWithPluginsManual,
+		"已导入 %d 项，跳过 %d 项，失败 %d 项。另有 %d 个需手动处理的插件未包含在快速复制中，可在「数据导入 → 插件」查看处理指引。原数据仍保留在原位置。",
+		"Imported %d items, skipped %d, failed %d. %d manual-only plugins were excluded from quick copy; view next steps in Data Import → Plugins. The original data stays where it was.")
+	Register(KeyDataLocationPluginHandoffAction, "审阅并安装插件…", "Review & install plugins…")
+	Register(KeyDataLocationPluginHandoffDismiss, "忽略插件提醒", "Dismiss plugin notice")
+	Register(KeyDataLocationPluginHandoffNoticeBoth,
+		"上次快速复制未包含 %d 个可重装插件和 %d 个需手动处理的插件。",
+		"The previous quick copy excluded %d reinstallable plugins and %d manual-only plugins.")
+	Register(KeyDataLocationPluginHandoffNoticeReinstall,
+		"上次快速复制未包含 %d 个可重装插件。",
+		"The previous quick copy excluded %d reinstallable plugins.")
+	Register(KeyDataLocationPluginHandoffNoticeManual,
+		"上次快速复制未包含 %d 个需手动处理的插件。",
+		"The previous quick copy excluded %d manual-only plugins.")
 	Register(KeyDataLocationImportFailed,
 		"导入未完成，请稍后重试；已复制的部分会保留。",
 		"The import did not finish. Try again in a moment; anything already copied is kept.")
 	Register(KeyFirstRunImportTitle, "从原版鲸屿导入数据", "Import data from Whale Isle")
 	Register(KeyFirstRunImportBody,
-		"检测到可导入的数据：%s\n\n将复制到 MyGo 自己的数据目录：%s\n\n复制不会移动或删除原数据，可以稍后在「设置 → 通用 → 数据位置」再次导入。",
-		"Data that can be imported was found at: %s\n\nIt will be copied into MyGo's own data directory: %s\n\nCopying moves and deletes nothing, and you can import again later from Settings → General → Data location.")
+		"检测到可导入的数据：%s\n\n将复制配置、凭据、会话、技能、MCP 与预设到 MyGo 自己的数据目录：%s\n\n本次快速复制不包含插件，导入完成后可在「数据导入」中单独审阅并重装插件。复制不会移动或删除原数据，也可以稍后在「设置 → 通用 → 数据位置」再次导入。",
+		"Data that can be imported was found at: %s\n\nSettings, credentials, sessions, skills, MCP configs, and presets will be copied into MyGo's own data directory: %s\n\nPlugins are not included in this quick copy and can be reviewed and reinstalled separately in Data Import afterwards. Copying moves and deletes nothing, and you can import again later from Settings → General → Data location.")
 	Register(KeyFirstRunImportAccept, "导入", "Import")
 	Register(KeyFirstRunImportSkip, "跳过", "Skip")
 	Register(KeyFirstRunImportFailedTitle, "导入未完成", "Import did not complete")

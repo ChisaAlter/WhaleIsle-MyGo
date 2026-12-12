@@ -84,6 +84,10 @@ func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved fun
 			reset()
 			return false // Let the dialog dismiss the armed editor first.
 		}
+		if ev.Key == ui.KeyTab && (ev.Mods == 0 || ev.Mods == ui.Shift) {
+			reset()
+			return false // Let MyGo focus traversal move between row actions.
+		}
 		if ev.Code == "" {
 			reset()
 			e.Err = providerCopy("暂不支持这个按键。", "This key is not supported.")
@@ -131,14 +135,16 @@ func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved fun
 	if !anchor.Focused() {
 		reset()
 	}
-	if e.Err != "" {
+	if e.Err != "" && isShortcutPersistenceError(e.Err) {
 		ui.Row(c).Gap(design.Sp(2)).Children(func() {
 			if kButton(c, providerCopy("审阅当前配置，保留录制", "Review current settings; keep recording")).Label("review-shortcuts").Clicked() {
 				reset()
 				e.Review()
 			}
 			if kPrimary(c, providerCopy("重试保存", "Retry save"), false).Label("retry-shortcuts").Clicked() {
-				e.SaveRow(id, false)
+				if e.SaveRow(id, false) && onSaved != nil {
+					onSaved()
+				}
 			}
 		})
 	}

@@ -72,6 +72,12 @@ func (s *mainState) dataLocationAccess(win *mygo.Window) *settings.DataLocationA
 		access.PreviousPath = offers.previous.Source
 		access.OnImportPrevious = func() { s.importLegacyData(win, offers.previous) }
 	}
+	if offers.pendingPluginsOK && offers.pendingPlugins.Total() > 0 {
+		handoff := offers.pendingPlugins
+		access.PendingPluginNotice = formatPendingPluginNotice(handoff)
+		access.OnReviewPlugins = func() { s.openImportPluginsHandoff(win, handoff.SourceDshHome) }
+		access.OnDismissPluginHandoff = func() { s.dismissPluginHandoff(win) }
+	}
 	access.ImportChecking = planning
 	return access
 }
@@ -85,10 +91,13 @@ func (s *mainState) dataLocationEditable() bool {
 }
 
 // dataLocationOffers is the pair of import sources the data-location block
-// offers: the shell's own directory and the one this profile replaced.
+// offers: the shell's own directory, the one this profile replaced, and any
+// pending plugin handoff recorded by a previous quick copy.
 type dataLocationOffers struct {
 	legacy, previous     importer.FirstRunPlan
 	legacyOK, previousOK bool
+	pendingPlugins       importer.PendingPluginHandoff
+	pendingPluginsOK     bool
 }
 
 // dataLocationOfferScan is the single-flight guard for the pass that plans
@@ -112,6 +121,9 @@ func planImportSources(dest, previousSource, legacySource string) dataLocationOf
 			offers.previous, offers.previousOK = plan, true
 		}
 	}
+	if dest != "" {
+		offers.pendingPlugins, offers.pendingPluginsOK = importer.ReadPendingPluginHandoff(dest)
+	}
 	return offers
 }
 
@@ -126,6 +138,7 @@ func (s *mainState) dataLocationImportOffers(win *mygo.Window) (dataLocationOffe
 		offers := dataLocationOffers{
 			legacy: s.legacyImport, legacyOK: s.legacyImportOK,
 			previous: s.previousImport, previousOK: s.previousImportOK,
+			pendingPlugins: s.pendingPluginHandoff, pendingPluginsOK: s.pendingPluginHandoffOK,
 		}
 		s.mu.Unlock()
 		return offers, false
@@ -152,6 +165,7 @@ func (s *mainState) planDataLocationOffersInBackground(win *mygo.Window, id uint
 	if !stale {
 		s.legacyImport, s.legacyImportOK = offers.legacy, offers.legacyOK
 		s.previousImport, s.previousImportOK = offers.previous, offers.previousOK
+		s.pendingPluginHandoff, s.pendingPluginHandoffOK = offers.pendingPlugins, offers.pendingPluginsOK
 		s.legacyImportKnown, s.previousImportKnown = true, true
 	}
 	s.mu.Unlock()
@@ -170,8 +184,63 @@ func (s *mainState) invalidateLegacyImport() {
 	s.mu.Lock()
 	s.legacyImportKnown, s.legacyImport, s.legacyImportOK = false, importer.FirstRunPlan{}, false
 	s.previousImportKnown, s.previousImport, s.previousImportOK = false, importer.FirstRunPlan{}, false
+	s.pendingPluginHandoff, s.pendingPluginHandoffOK = importer.PendingPluginHandoff{}, false
 	s.dataLocationOfferScan.request++
 	s.mu.Unlock()
+}
+
+// openImportPluginsHandoff navigates to Launcher Data Import on the Plugins
+// tab and starts scanning the migrated legacy dsh-home directory.
+func (s *mainState) openImportPluginsHandoff(win *mygo.Window, sourceDshHome string) {
+	s.mu.Lock()
+	s.launcherImportCategory = "plugins"
+	s.mu.Unlock()
+	s.navigateMainRoute(routeImport)
+	s.rescanImportCatalog(win, sourceDshHome)
+}
+
+// dismissPluginHandoff clears the pending plugin handoff record from
+// first-run-import.json and refreshes the Settings data-location block.
+func (s *mainState) dismissPluginHandoff(win *mygo.Window) {
+	if err := importer.ClearPendingPluginHandoff(paths.UserDataDir()); err != nil {
+		log.Printf("data location: clearing pending plugin handoff: %v", err)
+	}
+	s.invalidateLegacyImport()
+	if win != nil && !win.IsDestroyed() {
+		win.Invalidate()
+	}
+}
+
+func formatPendingPluginNotice(h importer.PendingPluginHandoff) string {
+	switch {
+	case h.Reinstallable > 0 && h.Manual > 0:
+		return fmt.Sprintf(i18n.T(i18n.KeyDataLocationPluginHandoffNoticeBoth), h.Reinstallable, h.Manual)
+	case h.Reinstallable > 0:
+		return fmt.Sprintf(i18n.T(i18n.KeyDataLocationPluginHandoffNoticeReinstall), h.Reinstallable)
+	case h.Manual > 0:
+		return fmt.Sprintf(i18n.T(i18n.KeyDataLocationPluginHandoffNoticeManual), h.Manual)
+	default:
+		return ""
+	}
+}
+
+func formatFirstRunImportSummary(result importer.FirstRunResult) string {
+	switch {
+	case result.OmittedReinstallablePlugins > 0 && result.OmittedManualPlugins > 0:
+		return fmt.Sprintf(i18n.T(i18n.KeyDataLocationImportSummaryWithPluginsBoth),
+			result.Copied, result.Skipped, result.Failed,
+			result.OmittedReinstallablePlugins, result.OmittedManualPlugins)
+	case result.OmittedReinstallablePlugins > 0:
+		return fmt.Sprintf(i18n.T(i18n.KeyDataLocationImportSummaryWithPluginsReinstall),
+			result.Copied, result.Skipped, result.Failed,
+			result.OmittedReinstallablePlugins)
+	case result.OmittedManualPlugins > 0:
+		return fmt.Sprintf(i18n.T(i18n.KeyDataLocationImportSummaryWithPluginsManual),
+			result.Copied, result.Skipped, result.Failed,
+			result.OmittedManualPlugins)
+	default:
+		return fmt.Sprintf(i18n.T(i18n.KeyDataLocationImportSummary), result.Copied, result.Skipped, result.Failed)
+	}
 }
 
 func (s *mainState) setDataLocationOutcome(errText, action string) {
@@ -424,6 +493,6 @@ func (s *mainState) importLegacyData(win *mygo.Window, plan importer.FirstRunPla
 			s.setDataLocationOutcome(i18n.T(i18n.KeyDataLocationImportFailed), "")
 			return
 		}
-		s.setDataLocationOutcome("", fmt.Sprintf(i18n.T(i18n.KeyDataLocationImportSummary), result.Copied, result.Skipped, result.Failed))
+		s.setDataLocationOutcome("", formatFirstRunImportSummary(result))
 	}()
 }
