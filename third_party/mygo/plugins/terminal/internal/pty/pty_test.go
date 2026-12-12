@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -104,5 +105,101 @@ func TestConPTY(t *testing.T) {
 	}
 	if code, err := p.Wait(); code != 3 || err != nil {
 		t.Errorf("exit = %d, %v", code, err)
+	}
+}
+
+func TestConPTYCloseWithoutReader(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("ConPTY")
+	}
+	cmd := os.Getenv("COMSPEC")
+	if cmd == "" {
+		cmd = "cmd.exe"
+	}
+	p, err := Start(Options{Path: cmd, Args: []string{"cmd", "/c", "(for /L %i in (1,1,50) do @echo line-%i) & ping -n 30 127.0.0.1 >nul"}, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("first Close: %v", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	select {
+	case <-p.Exited():
+	case <-time.After(5 * time.Second):
+		p.Kill()
+		t.Fatal("the ConPTY process outlived Close without a reader")
+	}
+	buf := make([]byte, 64)
+	if _, err := p.Read(buf); err == nil {
+		t.Error("Read succeeded after Close without reader, want error")
+	}
+	if err := p.Kill(); err != nil {
+		t.Errorf("Kill after exit = %v, want nil", err)
+	}
+}
+
+func TestConcurrentKillDuringExit(t *testing.T) {
+	var opts Options
+	if runtime.GOOS == "windows" {
+		cmd := os.Getenv("COMSPEC")
+		if cmd == "" {
+			cmd = "cmd.exe"
+		}
+		opts = Options{Path: cmd, Args: []string{"cmd", "/c", "echo bye"}}
+	} else {
+		opts = Options{Path: "/bin/sh", Args: []string{"sh", "-c", "echo bye"}}
+	}
+	for range 10 {
+		p, err := Start(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drainDone := make(chan struct{})
+		go func() {
+			io.Copy(io.Discard, p)
+			close(drainDone)
+		}()
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					_ = p.Kill()
+					select {
+					case <-p.Exited():
+						_ = p.Kill()
+						return
+					default:
+						runtime.Gosched()
+					}
+				}
+			}()
+		}
+		select {
+		case <-p.Exited():
+		case <-time.After(5 * time.Second):
+			t.Fatal("process did not exit during concurrent Kill")
+		}
+		wg.Wait()
+		if err := p.Close(); err != nil {
+			t.Fatalf("first Close: %v", err)
+		}
+		if err := p.Close(); runtime.GOOS == "windows" && err != nil {
+			t.Fatalf("second Close: %v", err)
+		}
+		select {
+		case <-drainDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("output reader did not finish after Close")
+		}
+		if runtime.GOOS == "windows" {
+			if err := p.Kill(); err != nil {
+				t.Fatalf("Kill after exit = %v, want nil", err)
+			}
+		}
 	}
 }
