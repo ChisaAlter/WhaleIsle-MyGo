@@ -1471,9 +1471,10 @@ func makeTranscriptViewMemoKey(m Model) (transcriptViewMemoKey, bool) {
 		return transcriptViewMemoKey{}, false
 	}
 	var firstID, lastID string
-	if n := len(m.Snapshot.Messages); n > 0 {
-		firstID = m.Snapshot.Messages[0].ID
-		lastID = m.Snapshot.Messages[n-1].ID
+	msgCount := m.Snapshot.MessageCount()
+	if msgCount > 0 {
+		firstID = m.Snapshot.MessageAt(0).ID
+		lastID = m.Snapshot.MessageAt(msgCount - 1).ID
 	}
 	var expLen int
 	var expXOR, expSum uint64
@@ -1500,7 +1501,7 @@ func makeTranscriptViewMemoKey(m Model) (transcriptViewMemoKey, bool) {
 	}
 	return transcriptViewMemoKey{
 		projKey:        projKey,
-		messages:       len(m.Snapshot.Messages),
+		messages:       msgCount,
 		runs:           len(m.Snapshot.WorkflowRuns),
 		firstID:        firstID,
 		lastID:         lastID,

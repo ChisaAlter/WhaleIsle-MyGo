@@ -279,6 +279,20 @@ func (v ViewState) MessageAt(i int) Message {
 	return v.Messages[i]
 }
 
+// FlatMessages returns all projected chat messages as a single contiguous
+// slice. When split streaming mode is active it concatenates DurableMessages
+// and StreamingTail; callers on per-frame render or streaming hot paths should
+// use MessageCount()/MessageAt(i) or read split segments directly.
+func (v ViewState) FlatMessages() []Message {
+	if len(v.DurableMessages) > 0 || len(v.StreamingTail) > 0 {
+		out := make([]Message, 0, len(v.DurableMessages)+len(v.StreamingTail))
+		out = append(out, v.DurableMessages...)
+		out = append(out, v.StreamingTail...)
+		return out
+	}
+	return v.Messages
+}
+
 // TrajectoryMessageCount returns the total number of projected trajectory
 // messages across either split segments or TrajectoryMessages.
 func (v ViewState) TrajectoryMessageCount() int {
@@ -407,6 +421,8 @@ type Store struct {
 	historyInlinePending       []PendingSubmission
 	historyInspActive          bool
 	msgProjCache               []Message
+	durableMsgsCache           []Message
+	streamingTailCache         []Message
 	workflowRunsCache          []workflowrun.Run
 	// Cache hits require the same revision as the last projected view. Writers
 	// must invalidate under the same lock that publishes their state changes.
@@ -2062,8 +2078,8 @@ func (s *Store) ensureViewCacheLocked() {
 	var trajMatchesChat bool
 	if !msgProjChanged {
 		st.Messages = s.msgProjCache
-		st.DurableMessages = s.viewCache.DurableMessages
-		st.StreamingTail = s.viewCache.StreamingTail
+		st.DurableMessages = s.durableMsgsCache
+		st.StreamingTail = s.streamingTailCache
 		st.WorkflowRuns = s.workflowRunsCache
 	} else {
 		durable, volatile, splitOK := s.splitVolatileTailFastLocked()
@@ -2108,6 +2124,8 @@ func (s *Store) ensureViewCacheLocked() {
 			s.workflowRunsCache = st.WorkflowRuns
 		}
 		s.msgProjCache = st.Messages
+		s.durableMsgsCache = st.DurableMessages
+		s.streamingTailCache = st.StreamingTail
 		s.historySelectedID = s.selectedID
 		s.historyEditTurnSeq = s.editTurnSeq
 		s.historyHasMorePrev = s.historyHasMore
