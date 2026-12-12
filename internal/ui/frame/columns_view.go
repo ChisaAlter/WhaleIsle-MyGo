@@ -56,10 +56,10 @@ func rightDrawerExpandButton(c *ui.Context, m Model) {
 
 // workspaceHeaderBand is AppFrame row 1 shared by the center's header and the
 // right titlebar seat. Its auto height follows the center header, with the 48-DIP
-// caption floor even for a sessionless or blank center. Nothing starts below it
-// in a second row.
+// caption floor even for a sessionless or blank center. Conversation tabs,
+// when present, take their own row rather than overlapping window controls.
 func workspaceHeaderBand(c *ui.Context, header func()) {
-	ui.Box(c).Key("workspace-shared-titlebar-row").FillWidth().MinHeight(workspaceCaptionHeight).Shrink(0).Children(header)
+	ui.Box(c).Key("workspace-shared-titlebar-row").Column().FillWidth().MinHeight(workspaceCaptionHeight).Shrink(0).Children(header)
 }
 
 func centerRightBodyColumns(c *ui.Context, m Model, center, right func(), hasSharedHeader bool) {

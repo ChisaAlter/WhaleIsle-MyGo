@@ -3,6 +3,8 @@
 package update
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"testing"
@@ -28,6 +30,32 @@ func TestSystemProxySelectionAndBypass(t *testing.T) {
 		if value != tc.want {
 			t.Errorf("%s = %q want %q", tc.target, value, tc.want)
 		}
+	}
+	// Existing route-selection test also covers the updater-only override,
+	// without contacting either the system or a network proxy.
+	req, _ := http.NewRequest(http.MethodGet, "https://release.example.test/file", nil)
+	t.Setenv(EnvUpdateProxy, "")
+	saved := WithUpdateProxy(context.Background(), "saved.example.test:8118")
+	t.Setenv(EnvUpdateProxy, "override.example.test:9118")
+	current := WithUpdateProxy(context.Background(), "saved.example.test:8118")
+	for ctx, want := range map[context.Context]string{
+		saved: "http://saved.example.test:8118", current: "http://override.example.test:9118",
+	} {
+		got, err := updateTransport(ctx).(*http.Transport).Proxy(req)
+		if err != nil || got == nil || got.String() != want {
+			t.Fatalf("dedicated route = %v, %v; want %s", got, err, want)
+		}
+	}
+	// Shared transfers must not inherit the dedicated update override. Loopback
+	// exercises the preexisting generic proxy bypass without system queries.
+	loopback, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1/file", nil)
+	if got, err := hardenDownloadClient(context.Background(), nil, 0).Transport.(*http.Transport).Proxy(loopback); got != nil || err != nil {
+		t.Fatalf("shared transfer inherited a dedicated route: %v, %v", got, err)
+	}
+	t.Setenv(EnvUpdateProxy, "http://name:password@proxy.example.test:8118")
+	bad := WithUpdateProxy(context.Background(), "saved.example.test:8118")
+	if response, err := updateTransport(bad).RoundTrip(req); response != nil || !errors.Is(err, ErrInvalidUpdateProxy) {
+		t.Fatalf("bad override did not fail closed: %v", err)
 	}
 }
 

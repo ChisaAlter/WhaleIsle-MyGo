@@ -108,6 +108,19 @@ func resolvedMenuShortcutLabels(bindings map[string]string) map[string]string {
 	return labels
 }
 
+// WorkspacePanelShortcuts uses the same effective bindings as the page command
+// dispatcher. Unbound or conflicting chords never become toolbar promises.
+func (m *Model) WorkspacePanelShortcuts() (terminal, surfaces string) {
+	labels := resolvedMenuShortcutLabels(m.PageShortcutBindings)
+	for _, id := range []string{"tools.toggle", "tools.toggle.alternate", "sidebar.right.toggle"} {
+		if label := labels[id]; label != "" {
+			surfaces = label
+			break
+		}
+	}
+	return labels["terminal.toggle"], surfaces
+}
+
 type heroTrackState struct {
 	initialized bool
 	lastColW    float32
