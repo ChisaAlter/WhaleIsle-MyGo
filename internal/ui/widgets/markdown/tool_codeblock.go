@@ -19,7 +19,7 @@ func ToolCodeBlock(c *ui.Context, language, code string, st Style, scrollY float
 // ToolCodeBlockWithWrap samples the viewer's default on mount; a local toggle
 // changes the mounted block and can persist the default for the next block.
 func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrollY float32, initialWrap bool, onWrap func(bool)) ui.Element {
-	code = strings.TrimSuffix(code, "\n")
+	copyCode := strings.TrimSuffix(code, "\n")
 	font := theme.RenderPreferences().Code.Family
 	languageInk := st.ToolCodeLanguage
 	if languageInk.A == 0 {
@@ -33,6 +33,9 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 	}
 	wrap := ui.Local(root, "wrap-code", func() bool { return initialWrap })
 	copiedUntil := ui.Local(root, "copied-until", func() time.Time { return time.Time{} })
+	highlight := ui.Local(root, "highlight", func() codeHighlightCache {
+		return codeHighlightCache{trimSingleNewline: true, tokenize: toolCodeSpans}
+	})
 	copied := c.Now().Before(*copiedUntil)
 	if copied {
 		c.After(copiedUntil.Sub(c.Now()))
@@ -68,7 +71,7 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 	// short block mounts with a large scrollY.
 	root.Children(func() {
 		ui.Box(c).Height(bannerH).Shrink(0)
-		spans := toolCodeSpans(language, code, st)
+		spans := highlight.update(language, code, st)
 		paint := func() {
 			text := ui.RichText(c, spans...).Font(font).FontSize(size).FixedLineHeight(lineHeight).TextColor(st.FG).
 				MinWidth(0).Shrink(0).Selectable().Padding(design.Sp(1.5), design.Sp(5.5), design.Sp(5), design.Sp(5.5))
@@ -135,7 +138,7 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 					icon, label = codeIconCheck, codeCopiedLabel(st)
 				}
 				if toolCodeButton(c.Key("copy"), icon, label, label, st).Clicked() && !copied {
-					c.WriteClipboard(code)
+					c.WriteClipboard(copyCode)
 					*copiedUntil = c.Now().Add(time.Second)
 					c.Invalidate()
 				}

@@ -481,6 +481,8 @@ type Store struct {
 	feedback                      feedbackState
 	visualReply                   visualReplyRead
 	visualReplyToken              uint64
+	interactiveVisualReplyOps     map[*visualReplyInteraction]struct{}
+	interactiveVisualReplyStopGen uint64
 	queueEditor                   queueEditor
 	queueMutationScope            string
 	queueMutationID               string

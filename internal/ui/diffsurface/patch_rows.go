@@ -3,7 +3,6 @@ package diffsurface
 import (
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -97,9 +96,21 @@ func unifiedLines(rows []patchRow) []diffLine {
 // unifiedMinWidth is the widest rendered line in DIPs, so every band can span
 // the same width inside a horizontal scroller.
 func unifiedMinWidth(rows []patchRow) float32 {
+	return unifiedMinWidthFromLines(unifiedLines(rows))
+}
+
+func unifiedMinWidthFromLines(lines []diffLine) float32 {
 	longest := 20
-	for _, line := range unifiedLines(rows) {
-		if n := utf8.RuneCountInString(strings.ReplaceAll(line.Text, "\t", "    ")); n > longest {
+	for _, line := range lines {
+		n := 0
+		for _, r := range line.Text {
+			if r == '\t' {
+				n += 4
+			} else {
+				n++
+			}
+		}
+		if n > longest {
 			longest = n
 		}
 	}

@@ -136,8 +136,13 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 	if w.BaseRef != "" {
 		label = word("基线：", "Base: ") + w.BaseRef
 	}
+	comparing := w.comparison != nil
+	compareFeedback := ""
+	if comparing {
+		compareFeedback = word("正在比较…", "Comparing…")
+	}
 	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
-		if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM}).Clicked() {
+		if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Loading: comparing, Feedback: compareFeedback}).Clicked() {
 			w.CompareOpen = !w.CompareOpen
 			if w.CompareOpen {
 				w.requestCompareBranches(false)
@@ -146,8 +151,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 		if w.BaseRef != "" && widgets.Button(c, colors, word("返回工作区差异", "Worktree changes"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
 			scopeDiff(m, "", false)
 		}
-		if w.comparison != nil {
-			ui.Text(c, word("正在比较…", "Comparing…")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
+		if comparing {
 			if widgets.Button(c, colors, word("取消比较", "Cancel comparison"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 				w.CancelComparison()
 				if m.ErrMsg != nil {

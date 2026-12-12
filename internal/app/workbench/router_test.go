@@ -111,7 +111,7 @@ func TestRouterNavigateDisposesPriorSurfacesAndDispatchesOnMain(t *testing.T) {
 		NoteRouteUse:                 func(route Route) { noted = append(noted, route) },
 		SetAssistantOpen:             func(open bool) { assistantOpen = open },
 		SuspendBrowser:               func() { suspendBrowser++ },
-		RetireStaleInlineVisualPages: func() { retireVisuals++ },
+		StopInteractiveVisualReply:   func() { retireVisuals++ },
 	})
 
 	r.Navigate(RouteAssistant)
@@ -144,14 +144,21 @@ func TestRouterNavigateDisposesPriorSurfacesAndDispatchesOnMain(t *testing.T) {
 		t.Fatal("RouteImport cancelled its own import scan")
 	}
 
+	// Navigating back to RouteConversation must not stop interactive visual replies.
+	prevVisuals := retireVisuals
+	r.Navigate(RouteConversation)
+	if retireVisuals != prevVisuals {
+		t.Fatal("RouteConversation stopped its own interactive visual reply")
+	}
+
 	// Idempotent SyncResources when not dirty is a no-op.
 	prevMain := runOnMainCalls
 	r.SyncResources()
 	if runOnMainCalls != prevMain {
 		t.Fatal("clean SyncResources dispatched RunOnMain unnecessarily")
 	}
-	if len(noted) != 5 {
-		t.Fatalf("noted routes = %v, want 5 entries", noted)
+	if len(noted) != 6 {
+		t.Fatalf("noted routes = %v, want 6 entries", noted)
 	}
 }
 
