@@ -54,7 +54,7 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 	}
 	// Editing suppresses main-only local /model and /permission commands. Text is
 	// sent literally to the dedicated child callback, never interpreted as root UI.
-	m := Model{Draft: &d.Text, State: d, TextInput: d.Client, UseTextInputClient: true, Editing: true, ChipEdit: v.Chip, OnSubmit: send, OnAttachFiles: v.OnAddImages, OnPasteImage: v.OnPasteImage, OnOpenReference: v.OnOpenReference}
+	m := Model{ThemeID: v.ThemeID, SystemDark: v.SystemDark, Draft: &d.Text, State: d, TextInput: d.Client, UseTextInputClient: true, Editing: true, ChipEdit: v.Chip, OnSubmit: send, OnAttachFiles: v.OnAddImages, OnPasteImage: v.OnPasteImage, OnOpenReference: v.OnOpenReference}
 	m.Child = true
 	m.Snapshot = v.Snapshot
 	m.OnStop = v.OnStop
@@ -74,16 +74,10 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 			send()
 		}
 	}
-	radius := design.RadiusXL
+	radius := composerCardRadius(c, m.ThemeID, m.SystemDark)
 	disabled := v.Disabled || v.ParentOffline
 	root := ui.Column(c.Key("child-composer")).FillWidth().MinWidth(0).Padding(design.Sp(2), 0, 0, 0).Gap(design.Sp(3)).Radius(radius)
-	fill := composerCardFill(t)
-	borderCol := composerCardBorder(t)
-	root.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(r, fill, radius)
-	}).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		p.Stroke(r, borderCol, radius, composerCardBorderWidth(p))
-	})
+	decorateComposerCard(root, t, radius, false, nil)
 	selected := ui.Local(root, "reference-selection", func() int { return 0 })
 	m.SuggestList = ui.Local(root, "references", func() ui.ListState { return ui.ListState{Selected: selected} })
 	BindStopRegion(root, d.Client, m, false)

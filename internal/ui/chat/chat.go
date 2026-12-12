@@ -58,6 +58,8 @@ type Model struct {
 	ThinkingExpanded   *map[string]bool
 	ConnectionBanner   string
 	OnReconnect        func()
+	CheckpointBanner   string
+	OnRetryCheckpoint  func()
 	// SuppressStatus lets the conversation shell keep status visible in Hero,
 	// settling and transcript phases without rendering it a second time here.
 	SuppressStatus bool
@@ -560,9 +562,11 @@ func StatusView(c *ui.Context, m Model) {
 	field := tokens.Muted
 	border := tokens.Border
 	ConnBannerView(c, theme.Colors{}, m.ConnectionBanner, muted, field, border, m.OnReconnect)
+	CheckpointBannerView(c, theme.Colors{}, m.CheckpointBanner, muted, field, border, m.OnRetryCheckpoint)
 	// Host bookkeeping strings (e.g. "workspace ready: <title>") are internal
 	// state, not transcript copy; the shell shows user-facing status only.
-	if action := displayableAction(m.Snapshot.LastAction); action != "" {
+	checkpointNotice := normalizeConversationNotice(m.CheckpointBanner)
+	if action := displayableAction(m.Snapshot.LastAction); action != "" && action != checkpointNotice {
 		ui.Text(c, action).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3))
 	} else if notice := conversationSessionNotice(m.Snapshot); notice != "" {
 		ui.Text(c, notice).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3))
@@ -1471,9 +1475,10 @@ func makeTranscriptViewMemoKey(m Model) (transcriptViewMemoKey, bool) {
 		return transcriptViewMemoKey{}, false
 	}
 	var firstID, lastID string
-	if n := len(m.Snapshot.Messages); n > 0 {
-		firstID = m.Snapshot.Messages[0].ID
-		lastID = m.Snapshot.Messages[n-1].ID
+	msgCount := m.Snapshot.MessageCount()
+	if msgCount > 0 {
+		firstID = m.Snapshot.MessageAt(0).ID
+		lastID = m.Snapshot.MessageAt(msgCount - 1).ID
 	}
 	var expLen int
 	var expXOR, expSum uint64
@@ -1500,7 +1505,7 @@ func makeTranscriptViewMemoKey(m Model) (transcriptViewMemoKey, bool) {
 	}
 	return transcriptViewMemoKey{
 		projKey:        projKey,
-		messages:       len(m.Snapshot.Messages),
+		messages:       msgCount,
 		runs:           len(m.Snapshot.WorkflowRuns),
 		firstID:        firstID,
 		lastID:         lastID,

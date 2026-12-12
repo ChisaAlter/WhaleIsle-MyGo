@@ -3,6 +3,7 @@ package shortcuts
 import (
 	"fmt"
 	"maps"
+	"runtime"
 	"strings"
 	"sync"
 	"whaleisle/internal/shortcutprefs"
@@ -29,20 +30,40 @@ var (
 	sharedDefinitionsCache     sync.Map // profile string -> []shortcutprefs.Definition
 )
 
+func sharedDefaultsForPlatform(platform string) map[string]string {
+	cmds := commandsForPlatform(platform)
+	d := make(map[string]string, len(cmds))
+	for _, c := range cmds {
+		d[c.ID] = c.Default
+	}
+	d["session.search"] = "Mod+K"
+	d["session.rename"] = "Mod+Alt+G"
+	d["harness.restart"] = "Mod+Shift+R"
+	d["session.fork"] = "Mod+Alt+F"
+	d["session.archive"] = "Mod+Shift+A"
+	d["workspace.add"] = "Mod+O"
+	// Compatibility rows remain editable, but do not introduce a second default owner.
+	d["workspace.open"] = ""
+	d["tools.toggle.alternate"] = ""
+	return d
+}
+
+func profilePlatformGOOS(profile string) string {
+	switch {
+	case strings.HasSuffix(profile, ":macos"):
+		return "darwin"
+	case strings.HasSuffix(profile, ":windows"):
+		return "windows"
+	case strings.HasSuffix(profile, ":linux"):
+		return "linux"
+	default:
+		return runtime.GOOS
+	}
+}
+
 func cachedSharedDefaults() map[string]string {
 	platformSharedDefaultsOnce.Do(func() {
-		d := maps.Clone(platformDefaults)
-		d["terminal.toggle"] = "Mod+`"
-		d["session.search"] = "Mod+K"
-		d["session.rename"] = "Mod+Alt+G"
-		d["harness.restart"] = "Mod+Shift+R"
-		d["session.fork"] = "Mod+Alt+F"
-		d["session.archive"] = "Mod+Shift+A"
-		d["workspace.add"] = "Mod+O"
-		// Compatibility rows remain editable, but do not introduce a second default owner.
-		d["workspace.open"] = ""
-		d["tools.toggle.alternate"] = ""
-		platformSharedDefaults = d
+		platformSharedDefaults = sharedDefaultsForPlatform(runtime.GOOS)
 	})
 	return platformSharedDefaults
 }
@@ -169,7 +190,7 @@ func SharedDefinitions(profile string) []shortcutprefs.Definition {
 	if cached, ok := sharedDefinitionsCache.Load(profile); ok {
 		return cloneProfileDefinitions(cached.(*sharedProfileEntry))
 	}
-	defaults := cachedSharedDefaults()
+	defaults := sharedDefaultsForPlatform(profilePlatformGOOS(profile))
 	fixed := FixedDefinitions()
 	items := make([]sharedProfileItem, 0, len(platformCommands)+len(fixed))
 	totalMods, totalFix := 0, 0
@@ -201,13 +222,16 @@ func SharedDefinitions(profile string) []shortcutprefs.Definition {
 	return cloneProfileDefinitions(entry)
 }
 
-// Fixed font commands keep the product's durable role-font semantics distinct
-// from the shell's optional window zoom. They reserve their physical bindings
+// Fixed font and contextual commands keep their durable semantics distinct
+// from remappable application commands. They reserve their physical bindings
 // against native and embedded-page edits through the shared preference store.
 func FixedCommands() []Command {
 	return []Command{
 		{"fontSize.increase", "增大字号", "Increase font size", "Mod+="},
 		{"fontSize.decrease", "减小字号", "Decrease font size", "Mod+-"},
+		{"file.save", "保存文件", "Save file", "Mod+S"},
+		{"file.find", "在文件中查找", "Find in file", "Mod+F"},
+		{"composer.submitComplementary", "使用互补的 Queue／Steer 方式", "Use the complementary Queue / Steer action", "Mod+Enter"},
 	}
 }
 
@@ -215,6 +239,9 @@ func FixedDefinitions() []shortcutprefs.Definition {
 	return []shortcutprefs.Definition{
 		{ID: "fontSize.increase", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "Equal", Modifiers: []string{"primary"}}, {Code: "Equal", Modifiers: []string{"primary", "shift"}}}},
 		{ID: "fontSize.decrease", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "Minus", Modifiers: []string{"primary"}}}},
+		{ID: "file.save", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "KeyS", Modifiers: []string{"primary"}}}},
+		{ID: "file.find", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "KeyF", Modifiers: []string{"primary"}}}},
+		{ID: "composer.submitComplementary", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "Enter", Modifiers: []string{"primary"}}}},
 	}
 }
 func SharedDisplay(b *shortcutprefs.Binding, platform string) string {
@@ -229,7 +256,7 @@ func SharedDisplay(b *shortcutprefs.Binding, platform string) string {
 	}
 	var mods []string
 	primary := "control"
-	if platform == "macos" {
+	if platform == "macos" || platform == "darwin" {
 		primary = "meta"
 	}
 	for _, m := range b.Modifiers {
@@ -238,6 +265,10 @@ func SharedDisplay(b *shortcutprefs.Binding, platform string) string {
 			mods = append(mods, "Mod")
 		case primary:
 			mods = append(mods, "Mod")
+		case "control":
+			mods = append(mods, "Control")
+		case "meta":
+			mods = append(mods, "Meta")
 		case "shift":
 			mods = append(mods, "Shift")
 		case "alt":

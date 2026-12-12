@@ -63,7 +63,7 @@ func TestShortcutDialogRowHoverRevealsEditPencil(t *testing.T) {
 	if slot.W != shortcutRowActionSize || slot.H != shortcutBadgeHeight {
 		t.Fatalf("hover slot is %.0fx%.0f, want %dx%d", slot.W, slot.H, shortcutRowActionSize, shortcutBadgeHeight)
 	}
-	badge, ok := tt.Find(shortcutDisplay("Mod+N"))
+	badge, ok := tt.Find(shortcuts.FormatDisplay("Mod+N"))
 	if !ok {
 		t.Fatalf("row has no key badge: %v", tt.Texts())
 	}

@@ -56,6 +56,7 @@ import (
 	"whaleisle/internal/desktop/providerprofiles"
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/desktop/taskguard"
+	"whaleisle/internal/desktop/terminalruntime"
 	desktopupdate "whaleisle/internal/desktop/update"
 	"whaleisle/internal/desktop/wallpapers"
 	desktopwebview "whaleisle/internal/desktop/webview"
@@ -381,8 +382,11 @@ type mainState struct {
 	// startupOrch owns readiness levels and the startup tier plan.
 	startupOrch              startupOrchestration
 	launcherImportCategories map[string]bool
+	launcherImportCategory   string
 	launcherImportCatalog    *importer.Catalog
 	launcherImportScan       importCatalogScan
+	pendingPluginHandoff     importer.PendingPluginHandoff
+	pendingPluginHandoffOK   bool
 	launcherStartCancel      context.CancelFunc
 	quitRequestPending       bool
 	quitCleanupFinished      bool
@@ -471,14 +475,18 @@ type mainState struct {
 	composerDrafts          map[string]*composer.DraftState
 	workspaceSessionOpen    workspaceSessionOpenState
 
-	terminalPanel         *termui.Panel
-	terminalSessions      termui.Sessions
-	hostTerminals         hostterminal.Store
-	hostTerminalUI        termui.HostState
-	terminalShellsNote    string
-	terminalVisible       bool
-	terminalSavedBottom   float32
-	terminalResumePending bool
+	terminalPanel             *termui.Panel
+	terminalSessions          termui.Sessions
+	hostTerminals             hostterminal.Store
+	hostTerminalUI            termui.HostState
+	terminalShellsNote        string
+	localTerminalShells       []terminalruntime.ShellOption
+	localTerminalDefaultShell string
+	localTerminalShellPrefMu  sync.Mutex
+	saveLocalTerminalShell    func(string) error
+	terminalVisible           bool
+	terminalSavedBottom       float32
+	terminalResumePending     bool
 
 	dshMu             sync.Mutex
 	dshCancel         context.CancelFunc
@@ -1242,6 +1250,28 @@ func (s *mainState) setFilesPaneOpen(open bool) {
 	s.mu.Unlock()
 	// The Files tree owns directory subscriptions, including cancellation when
 	// hidden, collapsed, or rebound. No separate unscoped status-only watch.
+}
+
+func (s *mainState) configureLocalTerminalShells(shells []terminalruntime.ShellOption, preferred string, save func(string) error) {
+	s.mu.Lock()
+	s.localTerminalShells = append([]terminalruntime.ShellOption(nil), shells...)
+	s.localTerminalDefaultShell = s.terminalSessions.ConfigureShells(shells, preferred)
+	s.saveLocalTerminalShell = save
+	s.mu.Unlock()
+}
+
+func (s *mainState) selectLocalTerminalShell(path string) error {
+	s.localTerminalShellPrefMu.Lock()
+	defer s.localTerminalShellPrefMu.Unlock()
+	s.mu.Lock()
+	resolved := s.terminalSessions.SetDefaultShell(path)
+	s.localTerminalDefaultShell = resolved
+	save := s.saveLocalTerminalShell
+	s.mu.Unlock()
+	if save == nil {
+		return nil
+	}
+	return save(resolved)
 }
 
 func (s *mainState) closeTerminal() {
@@ -2493,6 +2523,9 @@ func main() {
 		cfg := cfgStore.Get()
 		state.hostTerminals.ConfigureShellPreference(cfg.HostTerminalShell, func(path string) error {
 			return cfgStore.Update(func(c *config.Config) { c.HostTerminalShell = path })
+		})
+		state.configureLocalTerminalShells(terminalruntime.DiscoverShells(), cfg.LocalTerminalShell, func(path string) error {
+			return cfgStore.Update(func(c *config.Config) { c.LocalTerminalShell = path })
 		})
 		i18n.SetLocale(cfg.Locale)
 		accountlogin.SetClientVersion(buildVersion)
@@ -5222,7 +5255,8 @@ func mainView(c *ui.Context) {
 				if sessions != nil {
 					sessSnap := sessions.Published().Value
 					sessionLastAction = sessSnap.LastAction
-					for _, m := range sessSnap.Messages {
+					for i := 0; i < sessSnap.MessageCount(); i++ {
+						m := sessSnap.MessageAt(i)
 						sessionMsgs = append(sessionMsgs, struct{ Role, Body string }{m.Role, m.Body})
 					}
 				}
@@ -5506,6 +5540,8 @@ func mainView(c *ui.Context) {
 					state.ensureTerminalLocked(workspaceRoot, systemDark)
 					termPanel := state.terminalPanel
 					termShellsNote := state.terminalShellsNote
+					termShells := state.localTerminalShells
+					termDefaultShell := state.localTerminalDefaultShell
 					filesPaneOpen = state.filesPaneOpen
 					state.mu.Unlock()
 					state.bindComposerFileIntake(win, sessions, snap.SelectedID, activeDraft)
@@ -5665,13 +5701,14 @@ func mainView(c *ui.Context) {
 						OnReplyGroupThread: func(threadID string) {
 							state.beginAssistantGroupReply(sessions, activeDraft, snap.SelectedID, threadID)
 						},
-						ExternalNavigation:   sharedNavigation,
-						PageShortcutBindings: state.pageShortcutBindings(),
-						SessionSearchFocus:   &state.commandSearchFocus,
-						OnOpenWorkspaceFiles: func() { filesPaneOpen = true; rightPaneTab = "files" },
-						Store:                sessions,
-						FrameView:            sessionViews.view(sessions),
-						ScheduleStore:        schedStore,
+						ExternalNavigation:    sharedNavigation,
+						PageShortcutBindings:  state.pageShortcutBindings(),
+						ShortcutInputCaptured: state.shortcutInputCaptured(),
+						SessionSearchFocus:    &state.commandSearchFocus,
+						OnOpenWorkspaceFiles:  func() { filesPaneOpen = true; rightPaneTab = "files" },
+						Store:                 sessions,
+						FrameView:             sessionViews.view(sessions),
+						ScheduleStore:         schedStore,
 						OnOpenScheduleTask: func(row schedstore.Entry) {
 							state.openScheduleTask(row)
 							state.mu.Lock()
@@ -5704,7 +5741,9 @@ func mainView(c *ui.Context) {
 								c.AutoAllowTools = on
 							})
 						},
-						ConnectionBanner: connBanner,
+						ConnectionBanner:  connBanner,
+						CheckpointBanner:  state.resumeCheckpointBanner(),
+						OnRetryCheckpoint: state.retryResumeCheckpoint,
 						HostStatus: func(c *ui.Context) {
 							if mainDestination == routeConversation {
 								state.workbenchHostStatus(c, win, st, sup, logs)
@@ -6140,6 +6179,9 @@ func mainView(c *ui.Context) {
 							filesPaneOpen, rightPaneTab = true, "host-terminal"
 						},
 						TerminalShellsNote:    termShellsNote,
+						TerminalShells:        termShells,
+						TerminalDefaultShell:  termDefaultShell,
+						OnSelectTerminalShell: state.selectLocalTerminalShell,
 						CanAddSelectionToChat: sessions != nil && snap.SelectedID != "" && !activeDraft.Sending,
 						OnAddSelectionToChat: func(fragment string) error {
 							return appendSelectionToComposer(sessions, snap.SelectedID, activeDraft, fragment)

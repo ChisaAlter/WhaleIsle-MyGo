@@ -35,14 +35,18 @@ func paintContextMeter(c *ui.Context, snapshot session.ViewState, height float32
 		Height(height).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).Radius(design.RadiusMD).
 		BorderWidth(0).AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).
 		TextColor(muted)
-	if trigger.Hovered() || state.Open {
-		trigger = trigger.Background(t.Accent).TextColor(t.AccentForeground)
-	}
 	track := t.Border
 	filled := t.SecondaryForeground
+	labelInk := muted
+	if trigger.Hovered() || state.Open {
+		trigger = trigger.Background(t.Accent).TextColor(t.AccentForeground)
+		track = t.AccentForeground.Alpha(0.35)
+		filled = t.AccentForeground
+		labelInk = t.AccentForeground
+	}
 	trigger.Children(func() {
 		contextRing(c, value.Percent, track, filled)
-		ui.Text(c, reading).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(muted)
+		ui.Text(c, reading).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(labelInk)
 	})
 	if trigger.Clicked() {
 		state.Open = !state.Open

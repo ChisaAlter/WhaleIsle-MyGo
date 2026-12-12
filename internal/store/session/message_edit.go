@@ -60,11 +60,24 @@ func LatestEditableMessage(messages []Message) float64 {
 	return 0
 }
 
+// LatestEditableMessageView follows turn-opening human messages across either
+// flat or split ViewState storage without copying DurableMessages.
+func LatestEditableMessageView(s ViewState) float64 {
+	for i := s.MessageCount() - 1; i >= 0; i-- {
+		m := s.MessageAt(i)
+		if !m.Streaming && m.Seq > 0 && (m.TurnOpening || m.TurnSeq == 0) && isHumanMessage(m) {
+			return m.Seq
+		}
+	}
+	return 0
+}
+
 func CanEditMessage(s ViewState, seq float64) bool {
-	if s.SelectedID == "" || s.PromptBusy || s.MessageEditBusy || seq <= 0 || LatestEditableMessage(s.Messages) != seq {
+	if s.SelectedID == "" || s.PromptBusy || s.MessageEditBusy || seq <= 0 || LatestEditableMessageView(s) != seq {
 		return false
 	}
-	for _, m := range s.Messages {
+	for i := 0; i < s.MessageCount(); i++ {
+		m := s.MessageAt(i)
 		if m.Seq != seq || !isHumanMessage(m) {
 			continue
 		}

@@ -64,7 +64,7 @@ func focusToolCallTrajectoryTarget(t toolCallNavTarget, snapshot session.ViewSta
 	if t.chatPaneTab == nil || t.trajSelectedID == nil {
 		return false
 	}
-	id, index, ok := chat.TrajectoryToolCallTarget(snapshot.Messages, callID)
+	id, index, ok := chat.TrajectoryToolCallTargetView(snapshot, callID)
 	if !ok {
 		return false
 	}

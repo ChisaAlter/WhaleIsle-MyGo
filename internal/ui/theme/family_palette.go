@@ -79,8 +79,6 @@ func derivePalette(c Colors, s Seed) Colors {
 			c.Secondary = value
 		case "--dsw-alias-label-primary-foreground":
 			c.ButtonFG = value
-		case "--dsw-alias-brand-primary", "--dsw-alias-state-business-primary":
-			c.Accent = value
 		case "--dsw-alias-button-primary-fill":
 			c.BrandPrimary = value
 		case "--dsw-alias-button-primary-hover":
@@ -117,10 +115,25 @@ func derivePalette(c Colors, s Seed) Colors {
 			c.BubbleHighlight = value
 		}
 	}
-	// Specific surfaces and business primary override aliases regardless of map iteration.
+	// Accent precedence is resolved outside the map loop so
+	// --dsw-alias-state-business-primary deterministically overrides
+	// --dsw-alias-brand-primary when both exist.
+	if value := s.Overrides["--dsw-alias-brand-primary"]; value != "" {
+		c.Accent = value
+	}
 	if value := s.Overrides["--dsw-alias-state-business-primary"]; value != "" {
 		c.Accent = value
 	}
+	if value := s.Overrides["--dsw-alias-state-error-hover"]; value != "" {
+		c.DangerHover = value
+	} else if s.Overrides["--dsw-alias-state-error-primary"] != "" {
+		target := s.Background
+		if dark {
+			target = s.Foreground
+		}
+		c.DangerHover = mixColor(c.Danger, target, .12)
+	}
+	// Specific surfaces override the layer aliases regardless of map iteration.
 	if value := s.Overrides["--dsw-specific-input-major"]; value != "" {
 		c.InputMajor = value
 	}
@@ -151,4 +164,12 @@ func derivePalette(c Colors, s Seed) Colors {
 		c.TriggerHover = value
 	}
 	return c
+}
+
+func mixColor(a, b string, t float64) string {
+	ca, cb := Color(a), Color(b)
+	lerp := func(u, v uint8) uint8 {
+		return uint8(float64(u) + (float64(v)-float64(u))*t + .5)
+	}
+	return fmt.Sprintf("#%02x%02x%02x", lerp(ca.R, cb.R), lerp(ca.G, cb.G), lerp(ca.B, cb.B))
 }

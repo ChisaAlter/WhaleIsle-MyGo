@@ -37,6 +37,19 @@ func todoBaselinesFor(messages []session.Message, historyHasMore bool) map[strin
 	return baselines
 }
 
+func todoBaselinesForView(snap session.ViewState) map[string]*todoBaseline {
+	baselines := make(map[string]*todoBaseline)
+	var last []session.PlanTodo
+	known := false
+	if len(snap.DurableMessages) > 0 || len(snap.StreamingTail) > 0 {
+		last, known = scanTodoBaselines(snap.DurableMessages, snap.HistoryHasMore, baselines, last, known)
+		scanTodoBaselines(snap.StreamingTail, snap.HistoryHasMore, baselines, last, known)
+		return baselines
+	}
+	scanTodoBaselines(snap.FlatMessages(), snap.HistoryHasMore, baselines, last, known)
+	return baselines
+}
+
 func todoBaselinesStateFor(messages []session.Message, historyHasMore bool) (map[string]*todoBaseline, []session.PlanTodo, bool) {
 	baselines := make(map[string]*todoBaseline)
 	var last []session.PlanTodo
