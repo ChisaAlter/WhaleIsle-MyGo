@@ -94,8 +94,9 @@ func TestComposerSuppressBackdropBlurAndEditStatusGlassSurface(t *testing.T) {
 		t.Fatal("composer edit status not found")
 	}
 	blurImg := tt.Image()
-	// Sample inside the composer card away from text/toolbar and inside edit status.
-	cardSample := ui.Rect{X: cardRect.X + 40, Y: cardRect.Y + 12, W: 140, H: 12}
+	// Sample inside the empty right side of the composer card away from
+	// left-aligned placeholder text and bottom toolbar, and inside edit status.
+	cardSample := ui.Rect{X: cardRect.X + cardRect.W - 160, Y: cardRect.Y + 12, W: 140, H: 12}
 	blurredCardSpan := stripeColorRange(blurImg, cardSample)
 	blurredEditSpan := stripeColorRange(blurImg, ui.Rect{X: editRect.X + 4, Y: editRect.Y + 2, W: editRect.W - 8, H: 6})
 

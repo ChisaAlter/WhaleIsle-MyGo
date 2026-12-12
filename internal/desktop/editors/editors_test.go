@@ -2,6 +2,7 @@ package editors
 
 import (
 	"errors"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -24,10 +25,10 @@ func fakeProbe(goos string, env map[string]string, onPath map[string]string, fil
 		},
 		Exists: func(path string) bool { return normalized[cleanTestPath(path)] },
 		Glob: func(pattern string) ([]string, error) {
-			pattern = strings.ToLower(filepath.ToSlash(pattern))
+			pattern = strings.ToLower(slashTestPath(pattern))
 			var matches []string
 			for name := range normalized {
-				if ok, _ := filepath.Match(pattern, strings.ToLower(filepath.ToSlash(name))); ok {
+				if ok, _ := path.Match(pattern, strings.ToLower(slashTestPath(name))); ok {
 					matches = append(matches, name)
 				}
 			}
@@ -36,12 +37,17 @@ func fakeProbe(goos string, env map[string]string, onPath map[string]string, fil
 	}
 }
 
+func slashTestPath(p string) string {
+	return strings.ReplaceAll(p, "\\", "/")
+}
+
 // cleanTestPath normalizes a fixture path so one test can name both Unix and
 // Windows install locations on any host. filepath.Clean alone is host
 // dependent: on Windows it rewrites `/Applications/...` to `\Applications\...`,
-// which would stop matching a forward-slash fixture key.
-func cleanTestPath(path string) string {
-	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(path)))
+// and on Unix filepath.ToSlash leaves `\` intact so filepath.Match treats it as
+// an escape character.
+func cleanTestPath(p string) string {
+	return path.Clean(slashTestPath(p))
 }
 
 func TestAllMatchesElectronEditorList(t *testing.T) {
