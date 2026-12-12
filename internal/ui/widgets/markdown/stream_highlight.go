@@ -22,6 +22,8 @@ type codeHighlightCache struct {
 	initialized       bool
 	font              string
 	trimSingleNewline bool
+	hasCodeSurface    bool
+	themeRev          uint64
 	tokenize          func(string, string, Style) []ui.Span
 }
 
@@ -32,12 +34,15 @@ func (s *codeHighlightCache) update(language, code string, st Style) []ui.Span {
 		code = strings.TrimRight(code, "\n")
 	}
 	font := theme.RenderPreferences().Code.Family
+	hasCodeSurface := st.CodeSurface != nil
+	themeRev := theme.Revision()
 	sameStyle := s.style.Dark == st.Dark &&
 		s.style.FontSize == st.FontSize &&
 		s.style.FG == st.FG &&
 		s.style.Muted == st.Muted &&
 		s.style.CodeBG == st.CodeBG &&
-		(s.style.CodeSurface != nil) == (st.CodeSurface != nil) &&
+		s.hasCodeSurface == hasCodeSurface &&
+		s.themeRev == themeRev &&
 		s.style.LineNumbers == st.LineNumbers
 	reset := !s.initialized || s.language != language || !sameStyle || s.font != font || !strings.HasPrefix(code, s.code)
 	if reset {
@@ -53,6 +58,8 @@ func (s *codeHighlightCache) update(language, code string, st Style) []ui.Span {
 		s.checkpoint = code
 	}
 	s.language, s.code, s.style, s.streaming, s.initialized = language, code, st, st.Streaming, true
+	s.hasCodeSurface = hasCodeSurface
+	s.themeRev = themeRev
 	s.font = font
 	if len(s.checkpoint) == len(code) {
 		return s.spans
