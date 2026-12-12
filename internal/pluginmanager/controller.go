@@ -23,6 +23,8 @@ type Controller struct {
 	ownerL                                                            state.Lease
 	pub                                                               state.Published[State]
 	inspectCancel                                                     context.CancelFunc
+	docProfile                                                        string
+	docSerial                                                         uint64
 	notify                                                            func()
 	state                                                             State
 	read, listingRead, indexRead, installRead, registryRead, revision uint64
@@ -60,7 +62,18 @@ func initial(owner uint64, connected bool) State {
 }
 func New() *Controller { return &Controller{state: initial(0, false)} }
 func (c *Controller) Attach(call Caller, notify func()) {
+	c.AttachWithLocalReadme(call, notify, "")
+}
+
+// AttachWithLocalReadme accepts only the profile path already bound to this
+// app-owned local Host. Remote or unmanaged attachments use Attach instead.
+func (c *Controller) AttachWithLocalReadme(call Caller, notify func(), managedProfile string) {
 	c.mu.Lock()
+	c.docProfile = ""
+	c.docSerial++
+	if call != nil && readmeLocalVolume(managedProfile) != "" {
+		c.docProfile = filepath.Clean(managedProfile)
+	}
 	c.inspectCancel = nil
 	if c.discoverTextTimer != nil {
 		c.discoverTextTimer.Stop()
@@ -76,6 +89,7 @@ func (c *Controller) Attach(call Caller, notify func()) {
 	c.notify = notify
 	preferenceError := c.state.PreferenceError
 	c.state = initial(c.ownerL.Generation(), call != nil)
+	c.state.LocalReadme = c.docProfile != ""
 	c.state.PreferenceError = preferenceError
 	c.read++
 	c.listingRead++

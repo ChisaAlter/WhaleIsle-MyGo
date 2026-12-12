@@ -3,6 +3,7 @@ package frame
 import (
 	"github.com/egoist/mygo/ui"
 	"path"
+	"strings"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	termui "whaleisle/internal/ui/terminal"
@@ -98,6 +99,12 @@ func (w *WorkspacePanes) activateDockTab(id string) {
 	}
 }
 
+// focusDockTab updates both the selected resource and the next frame's keyboard route.
+func (w *WorkspacePanes) focusDockTab(id string) {
+	w.activateDockTab(id)
+	w.focusPending = id
+}
+
 // MoveWorkspaceTab inserts before the destination index; len(tabs) appends.
 // Both source and destination are resource IDs, so gestures remain valid when
 // a neighboring pane becomes active during the same frame.
@@ -181,7 +188,7 @@ func dockTabTitle(n *WorkspacePane) string {
 		return paneLabel("项目概览", "Project overview")
 	case "files":
 		if n.Files != nil && n.Files.ResourcePath != "" {
-			return path.Base(n.Files.ResourcePath)
+			return path.Base(strings.ReplaceAll(n.Files.ResourcePath, "\\", "/"))
 		}
 		if n.Files != nil && n.Files.ProjectTarget != nil {
 			return paneLabel("项目文件", "Project file")
@@ -221,6 +228,66 @@ func dockTabTitle(n *WorkspacePane) string {
 	return n.Kind
 }
 
+// dockFileTabTitles returns overrides only for ambiguous file names in this
+// visible tab strip. Prefer the shortest distinguishing trailing path rather
+// than filling narrow tabs with a shared absolute workspace prefix.
+func dockFileTabTitles(tabs []*WorkspacePane) map[*WorkspacePane]string {
+	if len(tabs) < 2 {
+		return nil
+	}
+	type fileTab struct {
+		pane *WorkspacePane
+		full string
+	}
+	groups := make(map[string][]fileTab)
+	for _, tab := range tabs {
+		if tab.Float != nil || tab.Kind != "files" || tab.Files == nil || tab.Files.ResourcePath == "" {
+			continue
+		}
+		full := path.Clean(strings.ReplaceAll(tab.Files.ResourcePath, "\\", "/"))
+		base := path.Base(full)
+		groups[base] = append(groups[base], fileTab{tab, full})
+	}
+	var titles map[*WorkspacePane]string
+	for base, group := range groups {
+		if len(group) < 2 {
+			continue
+		}
+		if titles == nil {
+			titles = make(map[*WorkspacePane]string)
+		}
+		for _, file := range group {
+			title := base
+			for {
+				ambiguous := false
+				for _, other := range group {
+					if other.full != file.full && (other.full == title || strings.HasSuffix(other.full, "/"+title)) {
+						ambiguous = true
+						break
+					}
+				}
+				if !ambiguous {
+					break
+				}
+				if title == file.full {
+					if !path.IsAbs(title) {
+						title = "./" + title
+					}
+					break
+				}
+				cut := len(file.full) - len(title) - 1
+				if cut <= 0 {
+					title = file.full
+				} else {
+					title = file.full[strings.LastIndexByte(file.full[:cut], '/')+1:]
+				}
+			}
+			titles[file.pane] = title
+		}
+	}
+	return titles
+}
+
 // DockKit .tabStrip: 10 DIP top inset over a 28 DIP content band. Only the
 // tab run shrinks; pane chrome remains reachable at the trailing edge.
 func workspaceDockTabStrip(c *ui.Context, m Model) {
@@ -228,6 +295,7 @@ func workspaceDockTabStrip(c *ui.Context, m Model) {
 	t := tk(c)
 	group := w.Root.dockGroup(n.ID)
 	tabs := group.dockTabs()
+	fileTitles := dockFileTabTitles(tabs)
 	n.tabDragging = false
 	// The original's right pane rides a 48px strip with its tabs centered
 	// (SidebarRight.module.css `.panel [data-dockkit-strip]`).
@@ -243,6 +311,9 @@ func workspaceDockTabStrip(c *ui.Context, m Model) {
 					}
 					index, tab := index, tab
 					terminal, sid, title, editing := workspaceTerminalTitle(m, tab)
+					if named, ok := fileTitles[tab]; ok {
+						title = named
+					}
 					var chip ui.Element
 					if editing {
 						chip = ui.Row(c.Key("resource-tab:" + tab.ID)).AlignItems(ui.Center)
@@ -308,10 +379,7 @@ func workspaceDockTabStrip(c *ui.Context, m Model) {
 					if chip.DoubleClicked() && tab.Kind == "host-terminal" {
 						beginWorkspaceTerminalRename(m, tab)
 					} else if chip.Clicked() {
-						w.pending = func() {
-							w.activateDockTab(tab.ID)
-							w.focusPending = tab.ID
-						}
+						w.pending = func() { w.focusDockTab(tab.ID) }
 					}
 					if chip.Dragging() {
 						n.tabDragging = true

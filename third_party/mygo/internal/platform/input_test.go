@@ -28,3 +28,25 @@ func TestSetBeforeInputCapability(t *testing.T) {
 		t.Fatal("a window without the interface reported support")
 	}
 }
+
+type focusExitStub struct{ fn func(FocusExitReason) }
+
+func (s *focusExitStub) SetFocusExit(fn func(FocusExitReason)) { s.fn = fn }
+
+func TestSetFocusExitCapability(t *testing.T) {
+	stub := &focusExitStub{}
+	var got FocusExitReason
+	if !SetFocusExit(stub, func(r FocusExitReason) { got = r }) {
+		t.Fatal("a window with SetFocusExit reported no support")
+	}
+	if stub.fn == nil {
+		t.Fatal("SetFocusExit did not store callback")
+	}
+	stub.fn(FocusExitPrevious)
+	if got != FocusExitPrevious {
+		t.Fatalf("callback got %v, want %v", got, FocusExitPrevious)
+	}
+	if SetFocusExit(struct{}{}, func(FocusExitReason) {}) {
+		t.Fatal("a window without SetFocusExit reported support")
+	}
+}

@@ -10,7 +10,7 @@ import (
 )
 
 func (d *taskDraft) draftKey() string {
-	return strings.Join([]string{d.Title, d.Prompt, d.timingKey()}, "\x00")
+	return strings.Join([]string{d.Title, d.Prompt, d.timingKey(), d.destination.key()}, "\x00")
 }
 
 func scheduleSessionNotice(m Model, id string) string {

@@ -389,11 +389,15 @@ func (s *Store) resolveContinuedQuestions(eventID string, answer userQuestionsAn
 	}
 	agentID, callID := p.AgentID, p.CallID
 	s.unlockPublish()
+	s.AnswerUserQuestionsRPC(context.Background(), agentID, callID, questionAnswerRPCPayload(answer))
+}
+
+func questionAnswerRPCPayload(answer userQuestionsAnswer) api.AskUserQuestionAnswer {
 	out := api.AskUserQuestionAnswer{Answers: make([]questionAnswerItem, 0, len(answer.Answers))}
 	for _, item := range answer.Answers {
 		out.Answers = append(out.Answers, questionAnswerItem{Id: item.ID, Selected: item.Selected, Custom: item.Custom})
 	}
-	s.AnswerUserQuestionsRPC(context.Background(), agentID, callID, out)
+	return out
 }
 
 // submitQuestionAnswer is exclusive with the live waterfall and preserves failed
@@ -404,6 +408,10 @@ func (s *Store) submitQuestionAnswer(ctx context.Context, agentID, callID string
 }
 
 func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID string, answer api.AskUserQuestionAnswer, boundClient *dsh.Client, valid func() bool) {
+	s.submitQuestionAnswerWithPlan(ctx, agentID, callID, answer, boundClient, valid, planAttemptNone)
+}
+
+func (s *Store) submitQuestionAnswerWithPlan(ctx context.Context, agentID, callID string, answer api.AskUserQuestionAnswer, boundClient *dsh.Client, valid func() bool, action planAttemptMode) {
 	if valid != nil && !valid() {
 		return
 	}
@@ -446,6 +454,19 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 		return
 	}
 	if _, sending := s.questionRecovery.inFlight[id]; sending {
+		s.unlockPublish()
+		return
+	}
+	draft := s.questionDrafts[id]
+	plan := draft != nil && draft.resolvedPlanReview() != nil
+	switch {
+	case plan && action == planAttemptRetry && p.Error != nil && p.planReply != nil:
+		answer = *p.planReply
+	case plan && action == planAttemptFresh && p.Error == nil && p.planReply == nil:
+		p.planReply = &answer
+	case !plan && action == planAttemptNone:
+		// The usual late question path is unchanged.
+	default:
 		s.unlockPublish()
 		return
 	}
@@ -516,6 +537,10 @@ func (s *Store) submitQuestionAnswerBound(ctx context.Context, agentID, callID s
 			// draft and visible failure until the Host's projection settles it.
 			if p != nil {
 				p.Sending, p.Error = false, state.FaultText("This question is no longer answerable")
+				if plan {
+					p.planReply = nil
+					p.Error = state.FaultText(PlanReplyNoLongerAccepted)
+				}
 			}
 		} else {
 			// A queued echo can already have been discarded before this RPC

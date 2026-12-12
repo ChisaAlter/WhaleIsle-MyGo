@@ -248,7 +248,7 @@ func (p *Panel) zonePicker(c *ui.Context, d *taskDraft) {
 						}
 					})
 					if row.Clicked() {
-						if d.Kind == "at" {
+						if d.Kind == "at" || d.Kind == anchoredRRuleKind {
 							date, clock := d.wallClock()
 							if err := d.pickWallClock(date, clock, item.ID); err != nil {
 								p.message(scheduleText("该日期和时间在所选时区中不存在，请调整后重试。", "This date and time do not exist in the selected time zone. Adjust them and try again."))
