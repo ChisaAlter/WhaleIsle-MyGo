@@ -20,7 +20,10 @@ import (
 	"whaleisle/internal/product"
 )
 
-var updateUIImports = flag.Bool("update-ui-imports", false, "rewrite testdata/ui_import_baseline.txt with current edges")
+var (
+	updateUIImports  = flag.Bool("update-ui-imports", false, "rewrite testdata/ui_import_baseline.txt with current edges")
+	updateAppImports = flag.Bool("update-app-imports", false, "rewrite testdata/app_import_baseline.txt with current edges")
+)
 
 func repoRoot(t *testing.T) string {
 	t.Helper()
@@ -45,7 +48,7 @@ func TestRetiredPackagesNeverReturn(t *testing.T) {
 }
 
 func TestLayerImportBoundaries(t *testing.T) {
-	hard, uiRatchet, err := CheckLayerImports(repoRoot(t))
+	hard, uiRatchet, appRatchet, err := CheckLayerImports(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,8 +60,30 @@ func TestLayerImportBoundaries(t *testing.T) {
 		t.Fatalf("forbidden cross-layer imports:\n  %s", strings.Join(lines, "\n  "))
 	}
 
+	checkImportBaseline(
+		t,
+		uiRatchet,
+		filepath.Join("testdata", "ui_import_baseline.txt"),
+		*updateUIImports,
+		"-update-ui-imports",
+		"new UI-to-platform coupling added (orchestrate in internal/app instead)",
+		"UI-to-platform coupling shrank",
+	)
+	checkImportBaseline(
+		t,
+		appRatchet,
+		filepath.Join("testdata", "app_import_baseline.txt"),
+		*updateAppImports,
+		"-update-app-imports",
+		"new non-i18n app-to-UI coupling added (keep presentation types in internal/ui instead)",
+		"app-to-UI coupling shrank",
+	)
+}
+
+func checkImportBaseline(t *testing.T, violations []ImportViolation, baselinePath string, update bool, updateFlag, growthLabel, shrinkLabel string) {
+	t.Helper()
 	edgeSet := map[string]bool{}
-	for _, v := range uiRatchet {
+	for _, v := range violations {
 		edgeSet[v.Key()] = true
 	}
 	edges := make([]string, 0, len(edgeSet))
@@ -67,9 +92,8 @@ func TestLayerImportBoundaries(t *testing.T) {
 	}
 	sort.Strings(edges)
 
-	baselinePath := filepath.Join("testdata", "ui_import_baseline.txt")
-	if *updateUIImports {
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
+	if update {
+		if err := os.MkdirAll(filepath.Dir(baselinePath), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		body := strings.Join(edges, "\n")
@@ -108,10 +132,10 @@ func TestLayerImportBoundaries(t *testing.T) {
 	}
 	sort.Strings(shrank)
 	if len(grew) > 0 {
-		t.Fatalf("new UI-to-platform coupling added (orchestrate in internal/app instead):\n  %s", strings.Join(grew, "\n  "))
+		t.Fatalf("%s:\n  %s", growthLabel, strings.Join(grew, "\n  "))
 	}
 	if len(shrank) > 0 {
-		t.Fatalf("UI-to-platform coupling shrank — lock the improvement with `go test ./internal/archguard -run TestLayerImportBoundaries -update-ui-imports`:\n  %s", strings.Join(shrank, "\n  "))
+		t.Fatalf("%s — lock the improvement with `go test ./internal/archguard -run TestLayerImportBoundaries %s`:\n  %s", shrinkLabel, updateFlag, strings.Join(shrank, "\n  "))
 	}
 }
 
@@ -1155,9 +1179,9 @@ func TestNoUpstreamRepoWritesInProductionCode(t *testing.T) {
 
 func TestAcceptanceHarnessesAreBuildTaggedAndIsolated(t *testing.T) {
 	exemptions := map[string]string{
-		"application_commands_acceptance_windows_test.go": "uses in-memory mainState, t.TempDir(), and ui.NewTester without launching a Host or live desktop",
+		"cmd/whaleisle/application_commands_acceptance_windows_test.go": "uses in-memory mainState, t.TempDir(), and ui.NewTester without launching a Host or live desktop",
 	}
-	hits, err := CheckAcceptanceHarnesses(filepath.Join(repoRoot(t), "cmd", "whaleisle"), exemptions)
+	hits, err := CheckRepoAcceptanceHarnesses(repoRoot(t), exemptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1210,13 +1234,74 @@ func TestArchguardNegativesCatchViolations(t *testing.T) {
 			}
 		}
 		mustWrite("internal/dsh/bad.go", "package dsh\nimport _ \"whaleisle/internal/ui/chat\"\n")
-		mustWrite("internal/ui/sample/bad.go", "package sample\nimport _ \"whaleisle/internal/harness\"\n")
-		hard, ratchet, err := CheckLayerImports(tmp)
+		mustWrite("internal/ui/sample/bad.go", "package sample\nimport (\n\t_ \"whaleisle/internal/harness\"\n\t_ \"whaleisle/internal/desktop/update\"\n\t_ \"whaleisle/internal/desktop/pluginslots\"\n)\n")
+		mustWrite("internal/app/sample/bad.go", "package sample\nimport (\n\t_ \"whaleisle/internal/ui/theme\"\n\t_ \"whaleisle/internal/ui/i18n\"\n)\n")
+		hard, uiRatchet, appRatchet, err := CheckLayerImports(tmp)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(hard) != 1 || len(ratchet) != 1 {
-			t.Fatalf("got hard=%v ratchet=%v, want 1 and 1", hard, ratchet)
+		if len(hard) != 2 {
+			t.Fatalf("got hard=%v, want 2 (dsh->ui and ui->pluginslots)", hard)
+		}
+		if len(uiRatchet) != 2 {
+			t.Fatalf("got uiRatchet=%v, want 2 (ui->harness and ui->desktop/update)", uiRatchet)
+		}
+		if len(appRatchet) != 1 || appRatchet[0].ToPkg != "whaleisle/internal/ui/theme" {
+			t.Fatalf("got appRatchet=%v, want 1 (app->ui/theme, with i18n exempt)", appRatchet)
+		}
+	})
+
+	t.Run("repo-acceptance-scan-tools-and-exemption-scoping", func(t *testing.T) {
+		tmp := t.TempDir()
+		mustWrite := func(rel, body string) {
+			t.Helper()
+			p := filepath.Join(tmp, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mustWrite("cmd/whaleisle/application_commands_acceptance_windows_test.go", "//go:build windows\npackage main\nimport \"testing\"\nfunc TestExemptOK(t *testing.T) {}\n")
+		mustWrite("tools/sample-check/untagged_acceptance_test.go", "package main\nimport \"testing\"\nfunc TestToolsUntagged(t *testing.T) {}\n")
+		mustWrite("tools/sample-check/application_commands_acceptance_windows_test.go", "//go:build windows\npackage main\nimport \"testing\"\nfunc TestCollidingName(t *testing.T) {}\n")
+		mustWrite("tools/ok-check/tagged_acceptance_test.go", "//go:build mytoolsacc\npackage main\nimport \"testing\"\nfunc TestToolsOK(t *testing.T) {\n\tt.Setenv(\"WHALEISLE_ISOLATED\", \"1\")\n\tt.Setenv(\"WHALEISLE_USER_DATA\", t.TempDir())\n}\n")
+
+		exemptions := map[string]string{
+			"cmd/whaleisle/application_commands_acceptance_windows_test.go": "exempt only under cmd/whaleisle",
+		}
+		hits, err := CheckRepoAcceptanceHarnesses(tmp, exemptions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantHits := []string{
+			"tools/sample-check/untagged_acceptance_test.go: acceptance harness",
+			"tools/sample-check/untagged_acceptance_test.go (TestToolsUntagged):",
+			"tools/sample-check/application_commands_acceptance_windows_test.go: acceptance harness",
+			"tools/sample-check/application_commands_acceptance_windows_test.go (TestCollidingName):",
+		}
+		for _, want := range wantHits {
+			found := false
+			for _, h := range hits {
+				if strings.Contains(h, want) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("missing expected repo acceptance hit %q in %v", want, hits)
+			}
+		}
+		for _, forbid := range []string{"cmd/whaleisle/application_commands_acceptance_windows_test.go", "tools/ok-check/tagged_acceptance_test.go", "stale acceptance exemption"} {
+			for _, h := range hits {
+				if strings.Contains(h, forbid) {
+					t.Fatalf("unexpected false-positive repo acceptance hit for %q: %v", forbid, h)
+				}
+			}
+		}
+		if len(hits) != len(wantHits) {
+			t.Fatalf("got %d repo acceptance hits (%v), want %d", len(hits), hits, len(wantHits))
 		}
 	})
 
