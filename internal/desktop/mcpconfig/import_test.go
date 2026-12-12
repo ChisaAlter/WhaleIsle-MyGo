@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/ui/i18n"
 )
 
 type importFixture struct {
@@ -171,5 +172,172 @@ func TestMCPJSONImportFixture(t *testing.T) {
 	}
 	if len(f.saved) != 2 {
 		t.Fatal("unselected preview entries were applied", len(f.saved))
+	}
+}
+
+func TestMCPImportOpenCloseAndStageLifecycle(t *testing.T) {
+	ctx := context.Background()
+	f := &importFixture{rows: []api.McpServerSnapshotServersItem{
+		{Id: "existing", Writable: true, Enabled: true, Spec: json.RawMessage(`{"id":"existing","serverName":"Existing","enabled":true,"transport":"stdio","command":"fixture"}`)},
+		{Id: "readonly", Writable: false, Spec: json.RawMessage(`{"id":"readonly","serverName":"Readonly","transport":"stdio","command":"fixture"}`)},
+	}}
+	var c Controller
+	c.Refresh(ctx, f)
+
+	if c.Snapshot().Import.Open {
+		t.Fatal("import dialog should start closed")
+	}
+	c.OpenImport()
+	if !c.Snapshot().Import.Open {
+		t.Fatal("OpenImport did not open dialog")
+	}
+	c.SetImportInput(`{"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"]},"existing":{"command":"fixture"},"readonly":{"command":"fixture"}}}`, "")
+	if !c.Snapshot().Import.Open {
+		t.Fatal("SetImportInput unexpectedly closed import dialog")
+	}
+	c.ParseImport()
+	if !c.Snapshot().Import.Open {
+		t.Fatal("ParseImport unexpectedly closed import dialog")
+	}
+
+	// Staging an existing server without replacement fails and keeps import dialog open.
+	c.SelectImport(1)
+	s := c.Snapshot()
+	c.StageImportExpected(s.Import.Token, 1)
+	s = c.Snapshot()
+	if !s.Import.Open || s.EditorOpen || s.Import.Err == "" {
+		t.Fatalf("failed stage should keep import open without editor: open=%v editor=%v err=%q", s.Import.Open, s.EditorOpen, s.Import.Err)
+	}
+
+	// Staging a read-only server fails and keeps import dialog open.
+	c.SelectImport(2)
+	c.SetImportReplace(true)
+	s = c.Snapshot()
+	c.StageImportExpected(s.Import.Token, 2)
+	s = c.Snapshot()
+	if !s.Import.Open || s.EditorOpen || s.Import.Err == "" {
+		t.Fatalf("read-only stage should keep import open without editor: open=%v editor=%v err=%q", s.Import.Open, s.EditorOpen, s.Import.Err)
+	}
+
+	// Staging a valid server closes the import dialog and opens the editor form.
+	c.SelectImport(0)
+	s = c.Snapshot()
+	c.StageImportExpected(s.Import.Token, 0)
+	s = c.Snapshot()
+	if s.Import.Open || !s.EditorOpen || s.Form == nil || s.Form.ID != "github" {
+		t.Fatalf("successful stage should close import and open form: open=%v editor=%v form=%v", s.Import.Open, s.EditorOpen, s.Form)
+	}
+
+	// Cancelling edit keeps candidates so reopening import can pick another entry.
+	c.CancelEdit()
+	s = c.Snapshot()
+	if s.EditorOpen || len(s.Import.Candidates) != 3 {
+		t.Fatalf("cancel edit should preserve preview candidates: editor=%v candidates=%d", s.EditorOpen, len(s.Import.Candidates))
+	}
+
+	c.OpenImport()
+	c.ClearImport()
+	if !c.Snapshot().Import.Open {
+		t.Fatal("ClearImport unexpectedly closed import dialog")
+	}
+	c.CloseImport()
+	if c.Snapshot().Import.Open {
+		t.Fatal("CloseImport did not close import dialog")
+	}
+}
+
+func TestMCPImportMessageLocales(t *testing.T) {
+	old := i18n.Locale()
+	t.Cleanup(func() { i18n.SetLocale(old) })
+
+	cases := []struct {
+		raw string
+		zh  string
+		en  string
+	}{
+		{
+			raw: "Loaded github into the draft. Save explicitly to apply; other preview entries are untouched",
+			zh:  "已将 github 载入草稿。请点击保存以生效；其余预览条目未受影响",
+			en:  "Loaded github into the draft. Save explicitly to apply; other preview entries are untouched",
+		},
+		{
+			raw: "Saved github. Other preview entries were not applied",
+			zh:  "已保存 github；其余预览条目未应用",
+			en:  "Saved github. Other preview entries were not applied",
+		},
+		{
+			raw: "Imported draft discarded. No configuration was written by this draft",
+			zh:  "已放弃导入草稿，未写入任何配置",
+			en:  "Imported draft discarded. No configuration was written by this draft",
+		},
+		{
+			raw: "Tool namespace is already used by existing",
+			zh:  "工具命名空间已被 existing 占用",
+			en:  "Tool namespace is already used by existing",
+		},
+		{
+			raw: "This server is read-only",
+			zh:  "此服务器为只读",
+			en:  "This server is read-only",
+		},
+		{
+			raw: "This ID already exists. Explicitly choose replacement before loading its draft",
+			zh:  "此 ID 已存在，载入草稿前请先勾选替换现有服务器",
+			en:  "This ID already exists. Explicitly choose replacement before loading its draft",
+		},
+		{
+			raw: `Duplicate JSON key "dup" is ambiguous`,
+			zh:  `存在重复的 JSON 键 "dup"，无法确定解析结果`,
+			en:  `Duplicate JSON key "dup" is ambiguous`,
+		},
+		{
+			raw: "HTTP/SSE alias or URL inferred as streamable-http",
+			zh:  "已将 HTTP/SSE 别名或 URL 归一化为 streamable-http",
+			en:  "HTTP/SSE alias or URL inferred as streamable-http",
+		},
+		{
+			raw: "env: ignored non-string value for PORT",
+			zh:  "环境变量：已忽略 PORT 的非字符串值",
+			en:  "env: ignored non-string value for PORT",
+		},
+		{
+			raw: "headers: ignored non-string value for X-Num",
+			zh:  "请求头：已忽略 X-Num 的非字符串值",
+			en:  "headers: ignored non-string value for X-Num",
+		},
+		{
+			raw: "Ignored empty or non-string argument, matching the original importer",
+			zh:  "已忽略空参数或非字符串参数（与原导入器行为一致）",
+			en:  "Ignored empty or non-string argument, matching the original importer",
+		},
+		{
+			raw: "String arguments split on whitespace, matching the original importer",
+			zh:  "已按空白字符拆分字符串参数（与原导入器行为一致）",
+			en:  "String arguments split on whitespace, matching the original importer",
+		},
+		{
+			raw: "command: Command is required; id: Server is read-only",
+			zh:  "命令：命令不能为空；服务器 ID：此服务器为只读",
+			en:  "command: Command is required; id: Server is read-only",
+		},
+	}
+
+	for _, tc := range cases {
+		i18n.SetLocale(i18n.LocaleZH)
+		gotZH, okZH := ImportKnownMessage(tc.raw)
+		if !okZH || gotZH != tc.zh || ImportMessage(tc.raw) != tc.zh {
+			t.Fatalf("ZH %q: got (%q, %v), want (%q, true)", tc.raw, gotZH, okZH, tc.zh)
+		}
+		i18n.SetLocale(i18n.LocaleEN)
+		gotEN, okEN := ImportKnownMessage(tc.raw)
+		if !okEN || gotEN != tc.en || ImportMessage(tc.raw) != tc.en {
+			t.Fatalf("EN %q: got (%q, %v), want (%q, true)", tc.raw, gotEN, okEN, tc.en)
+		}
+	}
+
+	unknown := "invalid character '}' looking for beginning of value"
+	i18n.SetLocale(i18n.LocaleZH)
+	if got, ok := ImportKnownMessage(unknown); ok || got != unknown {
+		t.Fatalf("unknown message should pass through unchanged: got (%q, %v)", got, ok)
 	}
 }

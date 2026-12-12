@@ -32,28 +32,56 @@ func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls boo
 	s.ready = true
 	var out []trajRow
 	turn := ""
-	hidden := false
 	for i := 0; i < len(all); {
 		row := all[i]
-		key := row.TurnKey
-		// Legacy callers may supply rows before the ledger grouping pass.
-		if key == "" && row.Role == "user" && row.Kind == session.MessageKindText {
-			key = row.ID
-		}
+		key := trajectoryRowTurnKey(row)
 		if key != "" && key != turn {
 			turn = key
 			fold, ok := s.turns[turn]
 			if !ok {
 				fold = turns
 			}
-			hidden = fold
 			row.FoldKey = "turn:" + turn
 			row.Folded = fold
+			if fold {
+				j := i + 1
+				var (
+					hiddenSteps     int
+					hiddenToolCalls int
+					hasStep         bool
+					lastStep        session.Message
+				)
+				content := row.Full
+				for j < len(all) {
+					nextKey := trajectoryRowTurnKey(all[j])
+					if nextKey != "" && nextKey != turn {
+						break
+					}
+					child := all[j]
+					if child.Kind == session.MessageKindTool && child.Source.EventType != "tool/result" {
+						hiddenToolCalls++
+					}
+					if child.Role == "assistant" || child.Kind == session.MessageKindTool || child.Kind == session.MessageKindThinking {
+						if !hasStep || !sameTrajectoryStep(lastStep, child.Source) {
+							hiddenSteps++
+							lastStep = child.Source
+							hasStep = true
+						}
+					}
+					appendTrajectoryContent(&content, child.Full)
+					j++
+				}
+				hiddenRecords := j - (i + 1)
+				row.HiddenRecords = hiddenRecords
+				row.HiddenSteps = hiddenSteps
+				row.HiddenToolCalls = hiddenToolCalls
+				row.TurnSummary = formatTrajectoryTurnSummary(hiddenSteps, hiddenToolCalls, hiddenRecords)
+				row.Full = content
+				out = append(out, row)
+				i = j
+				continue
+			}
 			out = append(out, row)
-			i++
-			continue
-		}
-		if hidden {
 			i++
 			continue
 		}
@@ -115,6 +143,34 @@ func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls boo
 	}
 	return out
 }
+func trajectoryRowTurnKey(row trajRow) string {
+	if row.TurnKey != "" {
+		return row.TurnKey
+	}
+	// Legacy callers may supply rows before the ledger grouping pass.
+	if row.Role == "user" && row.Kind == session.MessageKindText {
+		return row.ID
+	}
+	return ""
+}
+
+func appendTrajectoryContent(dst *trajectoryContent, src trajectoryContent) {
+	join := func(a, b string) string {
+		if a == "" {
+			return b
+		}
+		if b == "" {
+			return a
+		}
+		return a + "\n" + b
+	}
+	dst.Input = join(dst.Input, src.Input)
+	dst.Output = join(dst.Output, src.Output)
+	dst.Think = join(dst.Think, src.Think)
+	dst.Tools = join(dst.Tools, src.Tools)
+	dst.Raw = join(dst.Raw, src.Raw)
+}
+
 func sameTrajectoryStep(a, b session.Message) bool {
 	ta, sa, ka := trajectoryCoordinates(a)
 	tb, sb, kb := trajectoryCoordinates(b)
@@ -244,37 +300,104 @@ func trajectoryLinks(c *ui.Context, m TrajectoryModel, row trajRow, all []trajRo
 	})
 }
 
-func trajectoryHistoryPair(snapshot session.ViewState, row trajRow) (before, after string) {
-	if row.Source.Kind == session.MessageKindSystemPrompt {
-		after = row.Source.Body
-		for _, msg := range trajectoryHistoryMessages(snapshot) {
-			if msg.ID == row.Source.ID {
-				break
-			}
-			if msg.Kind == session.MessageKindSystemPrompt {
-				before = msg.Body
+type trajectoryHistoryDiff struct {
+	PromptBefore string
+	PromptAfter  string
+	PromptPatch  string
+	ToolsBefore  string
+	ToolsAfter   string
+	ToolsPatch   string
+}
+
+type trajectoryHistoryDiffSection struct {
+	id    string
+	label string
+	patch string
+}
+
+func (d trajectoryHistoryDiff) sections() []trajectoryHistoryDiffSection {
+	var out []trajectoryHistoryDiffSection
+	if d.PromptPatch != "" {
+		out = append(out, trajectoryHistoryDiffSection{
+			id:    "system-prompt",
+			label: TrajectoryLocale("tab.systemPrompt"),
+			patch: d.PromptPatch,
+		})
+	}
+	if d.ToolsPatch != "" {
+		out = append(out, trajectoryHistoryDiffSection{
+			id:    "tools",
+			label: TrajectoryLocale("tab.tools"),
+			patch: d.ToolsPatch,
+		})
+	}
+	return out
+}
+
+func (d trajectoryHistoryDiff) combinedPatch() string {
+	sections := d.sections()
+	if len(sections) == 0 {
+		return ""
+	}
+	if len(sections) == 1 {
+		return sections[0].patch
+	}
+	parts := make([]string, 0, len(sections))
+	for _, section := range sections {
+		parts = append(parts, fmt.Sprintf("--- %s ---\n%s", section.label, strings.TrimSpace(section.patch)))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func marshalTrajectoryTools(header session.RequestInspectionHeader) string {
+	if len(header.Tools) == 0 {
+		return "[]"
+	}
+	raw, _ := json.MarshalIndent(header.Tools, "", "  ")
+	return string(raw)
+}
+
+func trajectoryHistoryDiffForRow(snapshot session.ViewState, row trajRow) trajectoryHistoryDiff {
+	var out trajectoryHistoryDiff
+
+	// Resolve current and previous system prompt bodies at or before row.Source.Seq.
+	var prompts []session.Message
+	for _, msg := range trajectoryHistoryMessages(snapshot) {
+		if row.Source.Seq > 0 && msg.Seq > row.Source.Seq {
+			continue
+		}
+		if msg.Kind == session.MessageKindSystemPrompt {
+			prompts = append(prompts, msg)
+		}
+		if row.Source.ID != "" && msg.ID == row.Source.ID {
+			break
+		}
+	}
+	if len(prompts) >= 2 {
+		out.PromptBefore = prompts[len(prompts)-2].Body
+		out.PromptAfter = prompts[len(prompts)-1].Body
+		out.PromptPatch = trajectorySimpleDiff(out.PromptBefore, out.PromptAfter)
+	}
+
+	// Resolve current and previous historical request header tool declarations at or before row.Source.Seq.
+	// Never fall back to a live tool catalog when historical request headers are missing.
+	if row.Source.Seq > 0 && len(snapshot.TrajectoryRequestHeaders) > 0 {
+		headers := append([]session.TrajectoryRequestHeader(nil), snapshot.TrajectoryRequestHeaders...)
+		sort.SliceStable(headers, func(i, j int) bool { return headers[i].Seq < headers[j].Seq })
+		index := -1
+		for i, h := range headers {
+			if h.Seq <= row.Source.Seq {
+				index = i
 			}
 		}
-		return
-	}
-	headers := append([]session.TrajectoryRequestHeader(nil), snapshot.TrajectoryRequestHeaders...)
-	sort.SliceStable(headers, func(i, j int) bool { return headers[i].Seq < headers[j].Seq })
-	index := -1
-	for i, h := range headers {
-		if h.Seq <= row.Source.Seq {
-			index = i
+		if index >= 1 {
+			out.ToolsBefore = marshalTrajectoryTools(headers[index-1].Header)
+			out.ToolsAfter = marshalTrajectoryTools(headers[index].Header)
+			out.ToolsPatch = trajectorySimpleDiff(out.ToolsBefore, out.ToolsAfter)
 		}
 	}
-	if index < 0 {
-		return
-	}
-	raw, _ := json.MarshalIndent(headers[index].Header.Tools, "", "  ")
-	after = string(raw)
-	if index > 0 {
-		raw, _ = json.MarshalIndent(headers[index-1].Header.Tools, "", "  ")
-		before = string(raw)
-	}
-	return
+
+	return out
 }
 func trajectorySimpleDiff(before, after string) string {
 	if before == after {
@@ -444,14 +567,29 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 		return true, program
 	case "history-diff":
 		t := design.For(c)
-		before, after := trajectoryHistoryPair(m.Snapshot, row)
-		patch := trajectorySimpleDiff(before, after)
-		if patch == "" {
+		hd := trajectoryHistoryDiffForRow(m.Snapshot, row)
+		sections := hd.sections()
+		if len(sections) == 0 {
 			ui.Text(c, trajectoryText("已加载历史中没有变化", "No change in loaded history")).TextColor(t.MutedForeground)
-		} else {
-			diff.View(c, patch, diff.Style{FontSize: 12, FG: t.Foreground, Muted: t.MutedForeground, Add: t.SuccessForeground, Del: t.DestructiveForeground, Hunk: t.Primary})
+			return true, ""
 		}
-		return true, patch
+		diffStyle := diff.Style{
+			FontSize: 12,
+			FG:       t.Foreground,
+			Muted:    t.MutedForeground,
+			Add:      t.SuccessForeground,
+			Del:      t.DestructiveForeground,
+			Hunk:     t.Primary,
+		}
+		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+			for _, section := range sections {
+				ui.Column(c.Key("history-diff-" + section.id)).FillWidth().MinWidth(0).Gap(design.Sp(1)).Children(func() {
+					ui.Text(c, section.label).FontSize(theme.InterfaceSize(11)).FontWeight(600).TextColor(t.MutedForeground)
+					diff.View(c, section.patch, diffStyle)
+				})
+			}
+		})
+		return true, hd.combinedPatch()
 	case "usage":
 		request, cumulative, found := trajectoryUsage(m.Snapshot, row)
 		var reqUsage map[string]float64

@@ -137,7 +137,9 @@ func localServerDock(c *ui.Context, request *localDiscovery, available bool, ret
 	}
 	// A fixed-height row keeps the browsed surface stable. The short chips have
 	// full addresses in their tooltips and accessible names.
-	ui.Row(c.Key("local-server-dock")).Role(ui.RoleGroup).Label(browserChromeLabel("本机回环服务", "Local loopback services")).FillWidth().MinWidth(0).Height(30).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+	dock := ui.Row(c.Key("local-server-dock")).Role(ui.RoleGroup).Label(browserChromeLabel("本机回环服务", "Local loopback services")).FillWidth().MinWidth(0).Height(30).Gap(design.Sp(1.5)).AlignItems(ui.Center)
+	focusedPort := ui.Local(dock, "focused-port", func() int { return 0 })
+	dock.Children(func() {
 		widgets.StateDot(c, state)
 		ui.Text(c, title).Role(ui.RoleStatus).SingleLine().MinWidth(0).Shrink(1).FontSize(design.TextXS.Size).TextColor(widgets.StateColor(c.Theme(), state)).Tooltip(detail)
 		if hasError && retry != nil {
@@ -150,20 +152,30 @@ func localServerDock(c *ui.Context, request *localDiscovery, available bool, ret
 			}
 		}
 		if !hasServers || open == nil {
+			*focusedPort = 0
 			return
 		}
 		// Keep at least one port chip usable in the narrow dock; let the
 		// localized status ellipsize before clipping every actionable chip.
 		ui.ScrollHorizontal(c).Grow(1).MinWidth(56).Children(func() {
 			ui.Row(c).Gap(design.Sp(1)).Children(func() {
+				nextFocused := 0
 				for _, server := range request.servers {
 					addressLabel := browserChromeLabel("打开本机服务 ", "Open local service ") + server.URL
-					if coss.Button(c, ":"+strconv.Itoa(server.Port), coss.ButtonOptions{
+					btn := coss.Button(c, ":"+strconv.Itoa(server.Port), coss.ButtonOptions{
 						Variant: coss.ButtonOutline, Size: coss.ButtonXS, Key: server.Port,
-					}).Label(addressLabel).Tooltip(server.URL).Clicked() {
+					}).Label(addressLabel).Tooltip(server.URL)
+					if btn.Focused() {
+						nextFocused = server.Port
+						if *focusedPort != server.Port {
+							btn.ScrollIntoView()
+						}
+					}
+					if btn.Clicked() {
 						open(server)
 					}
 				}
+				*focusedPort = nextFocused
 			})
 		})
 	})

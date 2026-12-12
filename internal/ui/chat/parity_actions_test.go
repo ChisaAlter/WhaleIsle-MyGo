@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"whaleisle/internal/dsh/events"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/i18n"
@@ -115,25 +116,74 @@ func TestParityGoalDockAndNativeRenderEvidence(t *testing.T) {
 	write("native-trajectory-preview.png", trajectory)
 }
 func TestParityTrajectoryFoldsRetainSummaries(t *testing.T) {
-	messages := []session.Message{{ID: "u", Role: "user", Kind: session.MessageKindText, Body: "input"}, {ID: "a", Role: "assistant", Kind: session.MessageKindText, Body: "answer"}, {ID: "t", Kind: session.MessageKindTool, Body: "read", Args: `{"path":"unique"}`}, {ID: "u2", Role: "user", Kind: session.MessageKindText, Body: "next"}}
+	defer i18n.SetLocale(i18n.Locale())
+	i18n.SetLocale(i18n.LocaleEN)
+
+	turn1, step1, step2 := 1.0, 1.0, 2.0
+	messages := []session.Message{
+		{ID: "u", Seq: 1, Role: "user", Kind: session.MessageKindText, Body: "input", ConversationTurn: &turn1},
+		{ID: "a", Seq: 2, Role: "assistant", Kind: session.MessageKindText, Body: "answer", ConversationTurn: &turn1, ConversationStep: &step1},
+		{ID: "t", Seq: 3, Kind: session.MessageKindTool, Body: "read", Args: `{"path":"unique"}`, EventType: "tool/call", ConversationTurn: &turn1, ConversationStep: &step1},
+		{ID: "a2", Seq: 4, Role: "assistant", Kind: session.MessageKindText, Body: "follow-up", ConversationTurn: &turn1, ConversationStep: &step2},
+		{ID: "t2", Seq: 5, Kind: session.MessageKindTool, Body: "write", Args: `{"path":"out.txt"}`, EventType: "tool/call", ConversationTurn: &turn1, ConversationStep: &step2},
+		{ID: "u2", Seq: 6, Role: "user", Kind: session.MessageKindText, Body: "next"},
+	}
 	state := trajectoryFoldState{}
 	all := trajectoryAllRows(messages, "")
 	folded := state.rows(all, "", true, true)
 	if len(folded) != 2 || folded[0].FoldKey != "turn:"+all[0].TurnKey || all[0].TurnKey == "" {
 		t.Fatalf("turn summary lost %#v", folded)
 	}
+	if folded[0].HiddenRecords != 4 || folded[0].HiddenSteps != 2 || folded[0].HiddenToolCalls != 2 {
+		t.Fatalf("unexpected folded turn counts: records=%d steps=%d tools=%d", folded[0].HiddenRecords, folded[0].HiddenSteps, folded[0].HiddenToolCalls)
+	}
+	if folded[0].TurnSummary != "2 steps · 2 tool calls" {
+		t.Fatalf("en turn summary = %q, want %q", folded[0].TurnSummary, "2 steps · 2 tool calls")
+	}
+	if !strings.Contains(folded[0].Full.Output, "answer") || !strings.Contains(folded[0].Full.Output, "follow-up") || !strings.Contains(folded[0].Full.Tools, "read") || !strings.Contains(folded[0].Full.Tools, "write") {
+		t.Fatalf("folded turn did not aggregate child Full content: %+v", folded[0].Full)
+	}
+	if folded[1].TurnSummary != "" || folded[1].HiddenRecords != 0 {
+		t.Fatalf("childless turn should not fabricate summary: %+v", folded[1])
+	}
+
+	// Verify ZH localization on the same folded turn.
+	i18n.SetLocale(i18n.LocaleZH)
+	foldedZH := state.rows(all, "", true, true)
+	if foldedZH[0].TurnSummary != "2 个步骤 · 2 个工具调用" {
+		t.Fatalf("zh turn summary = %q, want %q", foldedZH[0].TurnSummary, "2 个步骤 · 2 个工具调用")
+	}
+
+	// Per-turn toggle expands turn 1 while keeping calls folded.
+	i18n.SetLocale(i18n.LocaleEN)
 	state.toggle(folded[0])
 	rows := state.rows(all, "", true, true)
-	if len(rows) != 3 || rows[1].Role != "assistant-group" || !strings.Contains(rows[1].Full.Tools, "read") {
+	if len(rows) != 4 || rows[1].Role != "assistant-group" || !strings.Contains(rows[1].Full.Tools, "read") {
 		t.Fatalf("assistant summary lost %#v", rows)
 	}
 	state.toggle(rows[1])
 	rows = state.rows(all, "", true, true)
-	if len(rows) != 4 {
+	if len(rows) != 5 {
 		t.Fatalf("local call expansion lost %#v", rows)
 	}
+	// Search remains full-record independent of visual folding.
 	if found := state.rows(all, "unique", true, true); len(found) != 1 || found[0].ID != "t" {
 		t.Fatal("folds discarded full search data")
+	}
+	// Reveal restores a folded turn and step for a hidden child row.
+	revealState := trajectoryFoldState{}
+	_ = revealState.rows(all, "", true, true)
+	revealState.reveal(all, "t2")
+	revealed := revealState.rows(all, "", true, true)
+	foundT2 := false
+	for _, r := range revealed {
+		if r.ID == "t2" {
+			foundT2 = true
+			break
+		}
+	}
+	if !foundT2 {
+		t.Fatalf("reveal did not restore hidden child row t2: %#v", revealed)
 	}
 }
 func TestParityCollapseTiming(t *testing.T) {
@@ -207,10 +257,12 @@ func TestParityTrajectoryNativeProgramUsageAndHistory(t *testing.T) {
 	if diffRow == nil {
 		t.Fatal("system prompt row missing")
 	}
-	before, after := trajectoryHistoryPair(snap, *diffRow)
-	patch := trajectorySimpleDiff(before, after)
-	if !strings.Contains(patch, "old") || !strings.Contains(patch, "new") {
+	hd := trajectoryHistoryDiffForRow(snap, *diffRow)
+	if !strings.Contains(hd.PromptPatch, "old") || !strings.Contains(hd.PromptPatch, "new") {
 		t.Fatal("system history diff empty")
+	}
+	if hd.ToolsPatch != "" {
+		t.Fatalf("missing request headers should not fabricate tools diff: %q", hd.ToolsPatch)
 	}
 	snap.TrajectoryRequests = []session.TrajectoryRequest{{ID: "one", StartSeq: 1, Usage: json.RawMessage(`{"inputTokens":10,"outputTokens":2}`)}, {ID: "two", StartSeq: 2, Usage: json.RawMessage(`{"inputTokens":20,"outputTokens":3}`)}}
 	selected, tab = "request:two", "usage"
@@ -222,5 +274,110 @@ func TestParityTrajectoryNativeProgramUsageAndHistory(t *testing.T) {
 	tt.Frame()
 	if tab != "overview" {
 		t.Fatal("changing record left an unavailable request-only tab selected")
+	}
+}
+
+func TestParityTrajectoryCombinedHistoryDiffAndCopy(t *testing.T) {
+	defer i18n.SetLocale(i18n.Locale())
+	i18n.SetLocale(i18n.LocaleEN)
+
+	toolRead := events.RequestHeaderDataHeaderToolsItem{Name: "read", Description: "read files", Parameters: map[string]any{"type": "object"}}
+	toolWrite := events.RequestHeaderDataHeaderToolsItem{Name: "write", Description: "write files", Parameters: map[string]any{"type": "object"}}
+
+	snap := session.ViewState{
+		SelectedID: "combined-diff",
+		Messages: []session.Message{
+			{ID: "sp1", Seq: 1, Kind: session.MessageKindSystemPrompt, Body: "readonly policy"},
+			{ID: "call1", Seq: 3, Kind: session.MessageKindTool, EventType: "tool/call", Body: "read", Raw: []byte(`{"type":"tool/call","data":{"callId":"c1","name":"read"}}`)},
+			{ID: "sp2", Seq: 5, Kind: session.MessageKindSystemPrompt, EventType: "system-prompt-update", Body: "writable policy"},
+			{ID: "call2", Seq: 7, Kind: session.MessageKindTool, EventType: "tool/call", Body: "write", Raw: []byte(`{"type":"tool/call","data":{"callId":"c2","name":"write"}}`)},
+		},
+		TrajectoryRequestHeaders: []session.TrajectoryRequestHeader{
+			{Seq: 2, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead}}},
+			{Seq: 6, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead, toolWrite}}},
+		},
+	}
+
+	// 1. Both system prompt and tools changed at call2 (Seq 7).
+	selected, tab, copied := "call2", "history-diff", ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		TrajectoryView(c, TrajectoryModel{
+			Snapshot:     snap,
+			PaneWidth:    1100,
+			SelectedID:   &selected,
+			DetailTab:    &tab,
+			OnCopyDetail: func(v string) { copied = v },
+		})
+	}, 1100, 720)
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"System Prompt", "Tools", "readonly", "writable", "write"} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("combined history-diff missing %q in:\n%s", want, texts)
+		}
+	}
+	if err := tt.Click(i18n.T(i18n.KeyTrajCopy)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--- System Prompt ---", "readonly", "writable", "--- Tools ---", "write"} {
+		if !strings.Contains(copied, want) {
+			t.Fatalf("copied combined patch missing %q:\n%s", want, copied)
+		}
+	}
+
+	// 2. Only system prompt changed at sp2 (Seq 5, before second header at Seq 6).
+	selected, copied = "sp2", ""
+	tt.Frame()
+	texts = strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(texts, "System Prompt") || strings.Contains(texts, "write files") {
+		t.Fatalf("prompt-only diff rendered unexpected tools change:\n%s", texts)
+	}
+	sp2Row := findTrajectoryRow(trajectoryAllRows(snap.Messages, ""), "sp2")
+	hdSP2 := trajectoryHistoryDiffForRow(snap, *sp2Row)
+	if hdSP2.PromptPatch == "" || hdSP2.ToolsPatch != "" {
+		t.Fatalf("prompt-only projection wrong: prompt=%q tools=%q", hdSP2.PromptPatch, hdSP2.ToolsPatch)
+	}
+
+	// 3. Only tools changed when only a single initial system prompt exists.
+	toolsOnlySnap := session.ViewState{
+		SelectedID: "tools-only",
+		Messages: []session.Message{
+			{ID: "sp1", Seq: 1, Kind: session.MessageKindSystemPrompt, Body: "stable policy"},
+			{ID: "call2", Seq: 5, Kind: session.MessageKindTool, EventType: "tool/call", Body: "write", Raw: []byte(`{"type":"tool/call","data":{"callId":"c2","name":"write"}}`)},
+		},
+		TrajectoryRequestHeaders: []session.TrajectoryRequestHeader{
+			{Seq: 2, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead}}},
+			{Seq: 4, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead, toolWrite}}},
+		},
+	}
+	call2Row := findTrajectoryRow(trajectoryAllRows(toolsOnlySnap.Messages, ""), "call2")
+	hdToolsOnly := trajectoryHistoryDiffForRow(toolsOnlySnap, *call2Row)
+	if hdToolsOnly.PromptPatch != "" || hdToolsOnly.ToolsPatch == "" {
+		t.Fatalf("tools-only projection wrong: prompt=%q tools=%q", hdToolsOnly.PromptPatch, hdToolsOnly.ToolsPatch)
+	}
+
+	// 4. Unchanged history renders localized no-change notice and omits copy text.
+	unchangedSnap := session.ViewState{
+		SelectedID: "unchanged",
+		Messages: []session.Message{
+			{ID: "sp1", Seq: 1, Kind: session.MessageKindSystemPrompt, Body: "same policy"},
+			{ID: "sp2", Seq: 3, Kind: session.MessageKindSystemPrompt, Body: "same policy"},
+		},
+		TrajectoryRequestHeaders: []session.TrajectoryRequestHeader{
+			{Seq: 2, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead}}},
+			{Seq: 3, Header: session.RequestInspectionHeader{Tools: []events.RequestHeaderDataHeaderToolsItem{toolRead}}},
+		},
+	}
+	selected, tab, copied = "sp2", "history-diff", ""
+	ttUnchanged := ui.NewTester(func(c *ui.Context) {
+		TrajectoryView(c, TrajectoryModel{
+			Snapshot:     unchangedSnap,
+			PaneWidth:    1100,
+			SelectedID:   &selected,
+			DetailTab:    &tab,
+			OnCopyDetail: func(v string) { copied = v },
+		})
+	}, 1100, 720)
+	if !strings.Contains(strings.Join(ttUnchanged.Texts(), "\n"), "No change in loaded history") {
+		t.Fatalf("unchanged history diff missing notice: %v", ttUnchanged.Texts())
 	}
 }

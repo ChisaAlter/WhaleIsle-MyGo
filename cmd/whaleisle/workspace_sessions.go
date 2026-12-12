@@ -195,8 +195,18 @@ func (s *mainState) disposeWorkspaceSessions() {
 		s.layout.Workspace.DisposeContent()
 		return
 	}
+	activeDisposed := false
 	for _, entry := range s.workspaceSessions.BySession {
+		if entry == nil || entry.Panes == nil {
+			continue
+		}
+		if entry.Panes == s.layout.Workspace {
+			activeDisposed = true
+		}
 		entry.Panes.DisposeContent()
+	}
+	if !activeDisposed && s.layout.Workspace != nil {
+		s.layout.Workspace.DisposeContent()
 	}
 }
 

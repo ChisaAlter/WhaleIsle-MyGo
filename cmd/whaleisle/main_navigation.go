@@ -143,7 +143,6 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 		s.mu.Unlock()
 		s.selectMainPanel("")
 		sessions.Select(id)
-		retireStaleInlineVisualPages()
 	}
 	m.OnCreateSession = func() { s.openGlobalWorkspaceSession(win, sessions) }
 	m.DirectoryActions = s.projectDirectoryActions(win)
