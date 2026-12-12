@@ -37,8 +37,17 @@ var projectVisualAcceptanceError error
 
 func TestMain(m *testing.M) {
 	flag.Parse()
+	mode := os.Getenv("WHALEISLE_PROJECT_VISUAL_MODE")
+	if mode != "hidden-close" && mode != "visible" && os.Getenv("WHALEISLE_PROJECT_VISUAL_PRIVATE_CHILD") != "1" {
+		code, err := runProjectVisualInPrivateDesktopSubprocess()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(code)
+	}
 	budget := 100 * time.Second
-	if os.Getenv("WHALEISLE_PROJECT_VISUAL_MODE") == "hidden-close" && os.Getenv("WHALEISLE_PROJECT_VISUAL_CYCLES") == "50" {
+	if mode == "hidden-close" && os.Getenv("WHALEISLE_PROJECT_VISUAL_CYCLES") == "50" {
 		budget = 6 * time.Minute
 	}
 	watchdog := time.AfterFunc(budget, func() {
@@ -50,14 +59,128 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// runProjectVisualInPrivateDesktopSubprocess creates an unswitched private
+// desktop in the parent process and spawns this test executable via
+// CreateProcessW with STARTUPINFO.lpDesktop bound to "<station>\<desktop>".
+// Binding at process creation ensures the child's PEB desktop and every nested
+// helper/WebView2 process inherit the same desktop, avoiding cross-desktop
+// HWND E_INVALIDARG (0x80070057) failures.
+func runProjectVisualInPrivateDesktopSubprocess() (int, error) {
+	user := windows.NewLazySystemDLL("user32.dll")
+	objectName := func(handle uintptr) (string, error) {
+		var value [256]uint16
+		var needed uint32
+		ok, _, err := user.NewProc("GetUserObjectInformationW").Call(handle, 2, uintptr(unsafe.Pointer(&value[0])), unsafe.Sizeof(value), uintptr(unsafe.Pointer(&needed)))
+		if ok == 0 {
+			return "", err
+		}
+		return windows.UTF16ToString(value[:]), nil
+	}
+	winsta, _, err := user.NewProc("GetProcessWindowStation").Call()
+	if winsta == 0 {
+		return 1, fmt.Errorf("GetProcessWindowStation: %w", err)
+	}
+	stationName, err := objectName(winsta)
+	if err != nil || stationName == "" {
+		return 1, fmt.Errorf("station name: %w", err)
+	}
+	input, _, err := user.NewProc("OpenInputDesktop").Call(0, 0, 1)
+	if input == 0 {
+		return 1, fmt.Errorf("OpenInputDesktop: %w", err)
+	}
+	inputName, nameErr := objectName(input)
+	user.NewProc("CloseDesktop").Call(input)
+	if nameErr != nil {
+		return 1, nameErr
+	}
+	name := fmt.Sprintf("WhaleIsleProjectVisual-%d-%d", os.Getpid(), time.Now().UnixNano())
+	if strings.EqualFold(name, inputName) {
+		return 1, fmt.Errorf("private desktop name collided with input desktop %q", inputName)
+	}
+	text, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return 1, err
+	}
+	// DESKTOP_READOBJECTS|CREATEWINDOW|CREATEMENU|HOOKCONTROL|ENUMERATE|WRITEOBJECTS
+	const desktopAccess = 0x00cf
+	desktop, _, err := user.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(text)), 0, 0, 0, desktopAccess, 0)
+	if desktop == 0 {
+		return 1, fmt.Errorf("CreateDesktopW: %w", err)
+	}
+	defer user.NewProc("CloseDesktop").Call(desktop)
+
+	exe, err := os.Executable()
+	if err != nil {
+		return 1, err
+	}
+	app, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return 1, err
+	}
+	cmdLine, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(os.Args))
+	if err != nil {
+		return 1, err
+	}
+	fullDesktop := stationName + `\` + name
+	desktopUTF16, err := windows.UTF16PtrFromString(fullDesktop)
+	if err != nil {
+		return 1, err
+	}
+	envList := append(os.Environ(),
+		"WHALEISLE_PROJECT_VISUAL_PRIVATE_CHILD=1",
+		"WHALEISLE_PROJECT_VISUAL_PRIVATE_DESKTOP="+name,
+		"WHALEISLE_PROJECT_VISUAL_INPUT_DESKTOP="+inputName,
+	)
+	envBlock := utf16EnvBlock(envList)
+
+	var startup windows.StartupInfo
+	startup.Cb = uint32(unsafe.Sizeof(startup))
+	startup.Desktop = desktopUTF16
+	startup.Flags = windows.STARTF_USESTDHANDLES
+	startup.StdInput = windows.Handle(os.Stdin.Fd())
+	startup.StdOutput = windows.Handle(os.Stdout.Fd())
+	startup.StdErr = windows.Handle(os.Stderr.Fd())
+
+	var procInfo windows.ProcessInformation
+	err = windows.CreateProcess(app, cmdLine, nil, nil, true, windows.CREATE_UNICODE_ENVIRONMENT, &envBlock[0], nil, &startup, &procInfo)
+	runtime.KeepAlive(desktopUTF16)
+	runtime.KeepAlive(envBlock)
+	if err != nil {
+		return 1, fmt.Errorf("CreateProcessW(lpDesktop=%q): %w", fullDesktop, err)
+	}
+	defer windows.CloseHandle(procInfo.Process)
+	defer windows.CloseHandle(procInfo.Thread)
+	if _, err := windows.WaitForSingleObject(procInfo.Process, windows.INFINITE); err != nil {
+		return 1, fmt.Errorf("WaitForSingleObject: %w", err)
+	}
+	var exitCode uint32
+	if err := windows.GetExitCodeProcess(procInfo.Process, &exitCode); err != nil {
+		return 1, fmt.Errorf("GetExitCodeProcess: %w", err)
+	}
+	return int(exitCode), nil
+}
+
+func utf16EnvBlock(env []string) []uint16 {
+	var block []uint16
+	for _, entry := range env {
+		u, err := windows.UTF16FromString(entry)
+		if err != nil {
+			continue
+		}
+		block = append(block, u...)
+	}
+	block = append(block, 0)
+	return block
+}
+
 func TestProjectVisualNativeLifecycle(t *testing.T) {
 	if projectVisualAcceptanceError != nil {
 		t.Fatal(projectVisualAcceptanceError)
 	}
 }
 
-// This desktop is never switched to. A window can have real WS_VISIBLE and
-// receive MyGo Hide/Show events without appearing on the user's input desktop.
+// projectVisualPrivateDesktop verifies that this child process was spawned
+// directly onto the unswitched private desktop via STARTUPINFO.lpDesktop.
 func projectVisualPrivateDesktop() (string, error) {
 	user := windows.NewLazySystemDLL("user32.dll")
 	objectName := func(handle uintptr) (string, error) {
@@ -69,34 +192,17 @@ func projectVisualPrivateDesktop() (string, error) {
 		}
 		return windows.UTF16ToString(value[:]), nil
 	}
-	input, _, err := user.NewProc("OpenInputDesktop").Call(0, 0, 1)
-	if input == 0 {
-		return "", fmt.Errorf("OpenInputDesktop: %w", err)
-	}
-	inputName, nameErr := objectName(input)
-	user.NewProc("CloseDesktop").Call(input)
-	if nameErr != nil {
-		return "", nameErr
-	}
-	name := fmt.Sprintf("WhaleIsleProjectVisual-%d-%d", os.Getpid(), time.Now().UnixNano())
-	text, _ := windows.UTF16PtrFromString(name)
-	desktop, _, err := user.NewProc("CreateDesktopW").Call(uintptr(unsafe.Pointer(text)), 0, 0, 0, 0x00c7, 0)
-	if desktop == 0 {
-		return "", fmt.Errorf("CreateDesktopW: %w", err)
-	}
-	ok, _, err := user.NewProc("SetThreadDesktop").Call(desktop)
-	if ok == 0 {
-		user.NewProc("CloseDesktop").Call(desktop)
-		return "", fmt.Errorf("SetThreadDesktop: %w", err)
+	wantName := os.Getenv("WHALEISLE_PROJECT_VISUAL_PRIVATE_DESKTOP")
+	inputName := os.Getenv("WHALEISLE_PROJECT_VISUAL_INPUT_DESKTOP")
+	if wantName == "" {
+		return "", errors.New("private desktop child missing WHALEISLE_PROJECT_VISUAL_PRIVATE_DESKTOP")
 	}
 	current, _, _ := user.NewProc("GetThreadDesktop").Call(uintptr(windows.GetCurrentThreadId()))
 	currentName, err := objectName(current)
-	if err != nil || currentName != name || strings.EqualFold(currentName, inputName) {
-		return "", fmt.Errorf("private desktop verification failed: current=%q input=%q error=%v", currentName, inputName, err)
+	if err != nil || currentName != wantName || (inputName != "" && strings.EqualFold(currentName, inputName)) {
+		return "", fmt.Errorf("private desktop verification failed: current=%q want=%q input=%q error=%v", currentName, wantName, inputName, err)
 	}
-	// Keep the desktop alive until this standalone test process exits. MyGo's
-	// backend and OLE message windows must not outlive their desktop.
-	return name, nil
+	return currentName, nil
 }
 
 type projectVisualProcess struct {
