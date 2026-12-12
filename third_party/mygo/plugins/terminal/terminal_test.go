@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal/internal/pty"
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/font/gofont/gomono"
@@ -709,5 +710,94 @@ func TestCloseKillsWhatIgnoresHangups(t *testing.T) {
 	case <-term.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("Done was not closed: the program outlived Close")
+	}
+}
+
+func TestCloseWhileStartInFlight(t *testing.T) {
+	origStart := startPTY
+	origDelay := hangupKillDelay
+	t.Cleanup(func() {
+		startPTY = origStart
+		hangupKillDelay = origDelay
+	})
+	hangupKillDelay = 100 * time.Millisecond
+
+	inStart := make(chan struct{})
+	proceed := make(chan struct{})
+	procCh := make(chan *pty.PTY, 1)
+	startPTY = func(o pty.Options) (*pty.PTY, error) {
+		close(inStart)
+		<-proceed
+		p, err := origStart(o)
+		if err == nil {
+			procCh <- p
+		}
+		return p, err
+	}
+
+	var opts pty.Options
+	if runtime.GOOS == "windows" {
+		cmd := os.Getenv("COMSPEC")
+		if cmd == "" {
+			cmd = "cmd.exe"
+		}
+		opts = pty.Options{Path: cmd, Args: []string{"cmd", "/c", "echo ready& ping -n 30 127.0.0.1 >nul"}}
+	} else {
+		opts = pty.Options{Path: "/bin/sh", Args: []string{"sh", "-c", "trap '' HUP; echo ready; sleep 30"}}
+	}
+
+	exited := make(chan int, 1)
+	term := &Terminal{
+		opts: Options{OnExit: func(code int) { exited <- code }},
+		done: make(chan struct{}),
+		size: gridSize{80, 24, 8, 16},
+		term: &vt.Terminal{},
+		rs:   &vt.RenderState{},
+	}
+
+	startDone := make(chan struct{})
+	go func() {
+		defer close(startDone)
+		term.start(&opts)
+	}()
+
+	<-inStart
+	if err := term.Close(); err != nil {
+		t.Fatalf("Close while start in flight: %v", err)
+	}
+	close(proceed)
+
+	select {
+	case <-startDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Terminal.start did not return after early Close")
+	}
+	select {
+	case <-term.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Done was not closed after early Close")
+	}
+	select {
+	case code := <-exited:
+		if code != -1 {
+			t.Errorf("OnExit code = %d, want -1", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnExit was not called after early Close")
+	}
+	if got := term.ExitCode(); got != -1 {
+		t.Errorf("ExitCode() = %d, want -1", got)
+	}
+	var proc *pty.PTY
+	select {
+	case proc = <-procCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pty.Start did not produce a process")
+	}
+	select {
+	case <-proc.Exited():
+	case <-time.After(5 * time.Second):
+		proc.Kill()
+		t.Fatal("spawned process outlived early Close")
 	}
 }

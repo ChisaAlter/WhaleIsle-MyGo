@@ -1,8 +1,11 @@
 package markdown
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
+
+	"whaleisle/internal/ui/design"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/ast"
@@ -23,6 +26,13 @@ const (
 	tableDefaultAxis   = 748
 )
 
+type preparedTableCell struct {
+	style   Style
+	spans   []ui.Span
+	blocks  []richBlock
+	targets map[int]string
+}
+
 // viewTable lays a GFM table out from measured cell content. Every column takes
 // its widest cell plus padding, clamped to [60, 40% of the available width]; the
 // table only scrolls horizontally when those widths no longer fit.
@@ -42,7 +52,78 @@ func viewTable(c *ui.Context, table *extast.Table, source string, st Style) {
 	if columns == 0 || len(rows) == 0 {
 		return
 	}
+	root := ui.Column(c).FillWidth().MinWidth(0)
 	available := tableAxis(st)
+	var observed *float32
+	if st.AvailableWidth <= 0 {
+		observed = ui.Local(root, "table-width", func() float32 { return 0 })
+		if prev := root.Bounds().W; prev > 0 && math.Abs(float64(prev-*observed)) > 0.5 {
+			*observed = prev
+		}
+		if *observed > 0 {
+			available = *observed
+		}
+	}
+	alignments := make([]extast.Alignment, columns)
+	for column := 0; column < columns; column++ {
+		alignments[column] = tableAlignment(table, column)
+	}
+	natural := make([]float32, columns)
+	prepared := make([][]preparedTableCell, len(rows))
+	for rowIndex, row := range rows {
+		_, isHeader := row.(*extast.TableHeader)
+		rowCells := make([]preparedTableCell, 0, columns)
+		index := 0
+		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
+			if index >= columns {
+				break
+			}
+			prep := prepareTableCell(cell, source, st, isHeader)
+			rowCells = append(rowCells, prep)
+			width := measurePreparedCellWidth(c, prep) + 2*tableCellPadX
+			if width > natural[index] {
+				natural[index] = width
+			}
+			index++
+		}
+		prepared[rowIndex] = rowCells
+	}
+	stretchSingle := st.AvailableWidth > 0
+	widths, total, scroll := computeTableColumns(natural, available, stretchSingle)
+	if st.AvailableWidth <= 0 {
+		usedAvailable := available
+		inv := c.Services().Invalidate
+		root.ObserveLayout(func(r ui.Rect) {
+			if r.W <= 0 {
+				return
+			}
+			if math.Abs(float64(r.W-*observed)) <= 0.5 {
+				return
+			}
+			*observed = r.W
+			if inv != nil && tableLayoutDiffers(natural, usedAvailable, r.W, stretchSingle) {
+				inv()
+			}
+		})
+	}
+	paint := func(ctx *ui.Context) {
+		ui.Column(ctx).Width(total).MinWidth(0).Children(func() {
+			for rowIndex, row := range rows {
+				paintTableRow(ctx, row, source, st, prepared[rowIndex], widths, alignments, columns, total)
+			}
+		})
+	}
+	root.Children(func() {
+		if scroll {
+			ui.ScrollHorizontal(c).FillWidth().MinWidth(0).Children(func() { paint(c) })
+			return
+		}
+		paint(c)
+	})
+}
+
+func computeTableColumns(natural []float32, available float32, stretchSingle bool) (widths []float32, total float32, scroll bool) {
+	columns := len(natural)
 	share := float32(tableColumnShare)
 	if available >= 640 && columns == 2 {
 		share = 0.65
@@ -51,34 +132,16 @@ func viewTable(c *ui.Context, table *extast.Table, source string, st Style) {
 	if maxColumn < tableMinColumn {
 		maxColumn = tableMinColumn
 	}
-	widths := make([]float32, columns)
-	alignments := make([]extast.Alignment, columns)
-	for column := 0; column < columns; column++ {
-		alignments[column] = tableAlignment(table, column)
-	}
-	for _, row := range rows {
-		_, isHeader := row.(*extast.TableHeader)
-		index := 0
-		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
-			if index >= columns {
-				break
-			}
-			width := measureCellWidth(c, cell, source, st, isHeader) + 2*tableCellPadX
-			width = clampf(width, tableMinColumn, maxColumn)
-			if width > widths[index] {
-				widths[index] = width
-			}
-			index++
-		}
-	}
-	var total float32
-	for index := range widths {
-		if widths[index] == 0 {
+	widths = make([]float32, columns)
+	for index, width := range natural {
+		if width <= 0 {
 			widths[index] = tableMinColumn
+		} else {
+			widths[index] = clampf(width, tableMinColumn, maxColumn)
 		}
 		total += widths[index]
 	}
-	if total < available && total > 0 && available >= 640 {
+	if total < available && total > 0 && available >= 640 && (stretchSingle || columns > 1) {
 		scale := available / total
 		var scaledTotal float32
 		for index := range widths {
@@ -91,18 +154,21 @@ func viewTable(c *ui.Context, table *extast.Table, source string, st Style) {
 		}
 		total = available
 	}
-	paint := func(ctx *ui.Context) {
-		ui.Column(ctx).Width(total).MinWidth(0).Children(func() {
-			for _, row := range rows {
-				paintTableRow(ctx, row, source, st, widths, alignments, columns, total)
-			}
-		})
+	return widths, total, total > available
+}
+
+func tableLayoutDiffers(natural []float32, prevAvailable, nextAvailable float32, stretchSingle bool) bool {
+	prevWidths, prevTotal, prevScroll := computeTableColumns(natural, prevAvailable, stretchSingle)
+	nextWidths, nextTotal, nextScroll := computeTableColumns(natural, nextAvailable, stretchSingle)
+	if prevScroll != nextScroll || math.Abs(float64(prevTotal-nextTotal)) > 0.5 || len(prevWidths) != len(nextWidths) {
+		return true
 	}
-	if total > available {
-		ui.ScrollHorizontal(c).FillWidth().MinWidth(0).Children(func() { paint(c) })
-		return
+	for i := range prevWidths {
+		if math.Abs(float64(prevWidths[i]-nextWidths[i])) > 0.5 {
+			return true
+		}
 	}
-	ui.Column(c).FillWidth().MinWidth(0).Children(func() { paint(c) })
+	return false
 }
 
 // tableAxis is the width the table may use before it scrolls. The conversation
@@ -114,12 +180,34 @@ func tableAxis(st Style) float32 {
 	return tableDefaultAxis
 }
 
+// tableHeaderFill resolves the header row background: explicit Style.TableHeader
+// when set, else a subtle muted tint derived from the style or theme palette.
+func tableHeaderFill(c *ui.Context, st Style) ui.Color {
+	if st.TableHeader.A != 0 {
+		return st.TableHeader
+	}
+	if st.Muted.A != 0 {
+		return st.Muted.Alpha(0.08)
+	}
+	if st.FG.A != 0 {
+		return st.FG.Alpha(0.06)
+	}
+	if c != nil {
+		if muted := c.Theme().TextMuted; muted.A != 0 {
+			return muted.Alpha(0.08)
+		}
+	}
+	return design.InlineCodeFill(st.Dark)
+}
+
 // paintTableRow draws one record: a 0.5px bottom rule across the row.
-func paintTableRow(c *ui.Context, row ast.Node, source string, st Style, widths []float32, alignments []extast.Alignment, columns int, total float32) {
+func paintTableRow(c *ui.Context, row ast.Node, source string, st Style, cells []preparedTableCell, widths []float32, alignments []extast.Alignment, columns int, total float32) {
 	_, isHeader := row.(*extast.TableHeader)
 	padY := float32(tableCellPadY)
+	bg := ui.Transparent
 	if isHeader {
 		padY = tableHeaderRowPadY
+		bg = tableHeaderFill(c, st)
 	}
 	// A 0.5 DIP rule disappears on integer-pixel software rendering, so the grid
 	// uses a 1px hairline at a low alpha and stays visible either way.
@@ -127,39 +215,66 @@ func paintTableRow(c *ui.Context, row ast.Node, source string, st Style, widths 
 	if isHeader {
 		rule = st.Muted.Alpha(.18)
 	}
-	ui.Row(c).Width(total).MinWidth(0).AlignItems(ui.Center).Background(ui.Transparent).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Row(c).Width(total).MinWidth(0).AlignItems(ui.Center).Background(bg).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, rule, 0)
 	}).Children(func() {
-		index := 0
-		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
-			if index >= columns {
-				break
-			}
-			column := index
-			index++
+		for column := 0; column < len(cells) && column < columns; column++ {
 			width := widths[column]
+			prep := cells[column]
+			align := alignments[column]
 			box := ui.Box(c).Width(width).MinWidth(0).Padding(padY, tableCellPadX, padY, tableCellPadX)
 			box.Children(func() {
-				viewTableCell(c, cell, source, st, isHeader, alignments[column])
+				viewPreparedTableCell(c, source, prep, align)
 			})
 		}
 	})
 }
 
-// measureCellWidth runs the cell's plain text through the same font and size
-// the cell paints with, so a CJK column gets its true advance width.
+// measureCellWidth runs the cell's prepared spans through c.MeasureText with
+// the same prose/code fonts, inline code padding, file-link icon prefixes, and
+// resolved math widths used during rendering.
 func measureCellWidth(c *ui.Context, cell ast.Node, source string, st Style, header bool) float32 {
-	text := nodeText(cell, source)
-	if text == "" {
+	return measurePreparedCellWidth(c, prepareTableCell(cell, source, st, header))
+}
+
+func measurePreparedCellWidth(c *ui.Context, prep preparedTableCell) float32 {
+	if len(prep.spans) == 0 {
 		return 0
 	}
-	weight := 400
-	if header {
-		weight = 600
+	defaultFont := proseFont(prep.style)
+	var total float32
+	pending := make([]ui.Span, 0, len(prep.spans))
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		w, _ := c.MeasureText(0, pending...)
+		total += w
+		pending = pending[:0]
 	}
-	span := ui.Span{Text: text, Size: st.FontSize, Weight: weight, Font: proseFont(st)}
-	width, _ := c.MeasureText(0, span)
-	return width
+	for index, span := range prep.spans {
+		if formula, isMath := prep.style.maths[index]; isMath {
+			if widthEm, ok := resolvedMathWidth(formula); ok {
+				flush()
+				total += widthEm * prep.style.FontSize
+				continue
+			}
+		}
+		measured := span
+		if measured.Font == "" {
+			measured.Font = defaultFont
+		}
+		if measured.Size <= 0 {
+			measured.Size = prep.style.FontSize
+		}
+		path := prep.targets[index]
+		if path != "" && measured.Background.A == 0 && (index == 0 || prep.targets[index-1] != path) {
+			measured.Text = "\u2003 " + measured.Text
+		}
+		pending = append(pending, measured)
+	}
+	flush()
+	return total
 }
 
 func clampf(value, low, high float32) float32 {
@@ -180,7 +295,7 @@ func tableAlignment(table *extast.Table, column int) extast.Alignment {
 	return table.Alignments[column]
 }
 
-func viewTableCell(c *ui.Context, cell ast.Node, source string, st Style, header bool, align extast.Alignment) {
+func prepareTableCell(cell ast.Node, source string, st Style, header bool) preparedTableCell {
 	cellStyle := st
 	cellStyle.textWeight = 0
 	if header {
@@ -229,6 +344,19 @@ func viewTableCell(c *ui.Context, cell ast.Node, source string, st Style, header
 			}
 		}
 	}
+	return preparedTableCell{
+		style:   cellStyle,
+		spans:   spans,
+		blocks:  blocks,
+		targets: targets,
+	}
+}
+
+func viewTableCell(c *ui.Context, cell ast.Node, source string, st Style, header bool, align extast.Alignment) {
+	viewPreparedTableCell(c, source, prepareTableCell(cell, source, st, header), align)
+}
+
+func viewPreparedTableCell(c *ui.Context, source string, prep preparedTableCell, align extast.Alignment) {
 	textAlign := ui.Start
 	switch align {
 	case extast.AlignRight:
@@ -236,19 +364,20 @@ func viewTableCell(c *ui.Context, cell ast.Node, source string, st Style, header
 	case extast.AlignCenter:
 		textAlign = ui.Center
 	}
-	if len(blocks) > 0 {
-		viewBlocks(c, source, cellStyle, spans, targets, blocks)
+	cellStyle := prep.style
+	cellStyle.textAlign = textAlign
+	if len(prep.blocks) > 0 {
+		viewBlocks(c, source, cellStyle, prep.spans, prep.targets, prep.blocks)
 		return
 	}
-	if len(spans) == 0 {
+	if len(prep.spans) == 0 {
 		return
 	}
-	if len(targets) > 0 || len(cellStyle.urlTargets) > 0 || hasMath(cellStyle.maths, 0, len(spans)) {
-		viewSpans(c, cellStyle, spans, targets, 0)
+	if len(prep.targets) > 0 || len(cellStyle.urlTargets) > 0 || hasMath(cellStyle.maths, 0, len(prep.spans)) {
+		viewSpans(c, cellStyle, prep.spans, prep.targets, 0)
 		return
 	}
-	el := styledRichText(c, spans, cellStyle)
-	el.TextAlign(textAlign)
+	styledRichText(c, prep.spans, cellStyle)
 }
 
 // nodeText is the plain source text under one node, used only to size columns.

@@ -23,15 +23,23 @@ func (s *mainState) remoteModel(embeddedSection settings.SectionID) remoteui.Mod
 	state.mu.Lock()
 	win, sessions := state.win, state.sessions
 	themeID, st := state.themeID, state.bootStatus
-	cfg := config.Config{}
-	if state.cfgStore != nil {
-		cfg = state.cfgStore.Get()
-	}
-	cfgRemoteWorkspace := cfg.RemoteWorkspaceEnabled
+	cfgStore := state.cfgStore
 	muxReady := state.dshMuxReady
 	remoteMachines := state.remoteMachines
 	remotePhoneDevices := state.remotePhoneDevices
 	state.mu.Unlock()
+	cfg := config.Config{}
+	if cfgStore != nil {
+		cfg = state.effectiveConfigFor(cfgStore)
+	}
+	root := cfg.Workspace
+	if sessions != nil {
+		if cwd := sessions.SelectionSummary().SelectedCwd; cwd != "" {
+			root = cwd
+		}
+	}
+	cfgRemoteWorkspace := cfg.RemoteWorkspaceEnabled
+	workspaceSource := state.workspaceSource(root, sessions, cfgRemoteWorkspace, false)
 	workspacePreference := state.featurePreferenceAccess(remoteWorkspaceFeature)
 	workspaceToggleBusy, workspaceToggleError := false, ""
 	if workspacePreference != nil {
@@ -52,6 +60,7 @@ func (s *mainState) remoteModel(embeddedSection settings.SectionID) remoteui.Mod
 		phoneDevices.OnForgetLocal = func(id string) { state.forgetPhoneRecordLocally(store, id) }
 	}
 	return remoteui.Model{
+		WorkspaceSource:        workspaceSource,
 		WorkspaceToggleBusy:    workspaceToggleBusy,
 		WorkspaceToggleError:   workspaceToggleError,
 		Embedded:               embeddedSection != "",

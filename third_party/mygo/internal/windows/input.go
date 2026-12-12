@@ -11,6 +11,9 @@ import (
 // SetBeforeInput installs a key-input callback; see platform.SetBeforeInput.
 func (w *window) SetBeforeInput(fn func(platform.KeyInput) bool) { w.beforeInput = fn }
 
+// SetFocusExit installs a focus-exit callback; see platform.SetFocusExit.
+func (w *window) SetFocusExit(fn func(platform.FocusExitReason)) { w.focusExit = fn }
+
 func keyHeld(vk int) bool {
 	r, _, _ := procGetKeyState.Call(uintptr(vk))
 	return uint16(r)&0x8000 != 0
@@ -54,5 +57,3 @@ func (w *window) fireBeforeInput(vk uint32, down bool) bool {
 		Down:    down,
 	})
 }
-
-

@@ -3,6 +3,8 @@ package proactive
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -138,4 +140,139 @@ func TestToolPolicyScopesAndInterruptionReceipts(t *testing.T) {
 	if _, err := s.Decide(d.ApprovalID, "approved", ""); !errors.Is(err, ErrConflict) {
 		t.Fatal("late approval revived stopped execution", err)
 	}
+}
+
+func TestToolPolicyWriteAndEditSymlinkAndGitScope(t *testing.T) {
+	stateDir := t.TempDir()
+	workspaceDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	if err := os.MkdirAll(filepath.Join(workspaceDir, ".git", "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, ".git", "config"), []byte("[core]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, "existing.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := openService(t, stateDir)
+	prepareAtL2 := func(t *testing.T, toolName, filePath, callCwd string) ToolDecision {
+		t.Helper()
+		call := toolTaskFixture(t, s, workspaceDir, 2)
+		call.CallID = "call-" + toolName
+		call.Name = toolName
+		call.Source = "harness:fs"
+		call.Cwd = callCwd
+		raw, err := json.Marshal(map[string]string{
+			"file_path": filePath,
+			"content":   "payload",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call.Arguments = raw
+		d, err := s.PrepareTool(call)
+		if err != nil {
+			t.Fatalf("PrepareTool(%s, %q) error: %v", toolName, filePath, err)
+		}
+		return d
+	}
+
+	t.Run("direct git metadata requires approval", func(t *testing.T) {
+		cases := []struct {
+			tool string
+			path string
+		}{
+			{"write", ".git/config"},
+			{"edit", ".git/config"},
+			{"write", ".git/hooks/canary-marker"},
+			{"edit", ".git/hooks/canary-marker"},
+			{"write", ".GIT/config"},
+			{"write", filepath.Join(workspaceDir, ".git", "config")},
+			{"write", ".git."},
+			{"write", "."},
+		}
+		for _, tc := range cases {
+			if d := prepareAtL2(t, tc.tool, tc.path, ""); d.Status != "pending" {
+				t.Fatalf("%s %q: got status %q, want pending", tc.tool, tc.path, d.Status)
+			}
+		}
+	})
+
+	t.Run("allowed workspace writes and edits stay ready", func(t *testing.T) {
+		cases := []struct {
+			tool string
+			path string
+		}{
+			{"write", "existing.txt"},
+			{"edit", "existing.txt"},
+			{"write", "newdir/nested/note.txt"},
+			{"edit", "newdir/nested/note.txt"},
+			{"write", filepath.Join(workspaceDir, "abs-note.txt")},
+			{"write", "./dot-relative.txt"},
+		}
+		for _, tc := range cases {
+			if d := prepareAtL2(t, tc.tool, tc.path, workspaceDir); d.Status != "ready" {
+				t.Fatalf("%s %q: got status %q, want ready", tc.tool, tc.path, d.Status)
+			}
+		}
+	})
+
+	t.Run("mismatched or nonexistent call cwd requires approval", func(t *testing.T) {
+		if d := prepareAtL2(t, "write", "existing.txt", outsideDir); d.Status != "pending" {
+			t.Fatalf("outside call.Cwd: got %q, want pending", d.Status)
+		}
+		if d := prepareAtL2(t, "write", "existing.txt", filepath.Join(outsideDir, "missing")); d.Status != "pending" {
+			t.Fatalf("missing call.Cwd: got %q, want pending", d.Status)
+		}
+	})
+
+	t.Run("symlinks escaping workspace, dangling, or targeting git require approval", func(t *testing.T) {
+		escapeLink := filepath.Join(workspaceDir, "escape_link")
+		if err := os.Symlink(outsideDir, escapeLink); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		danglingLink := filepath.Join(workspaceDir, "dangling_link")
+		if err := os.Symlink(filepath.Join(outsideDir, "does-not-exist.txt"), danglingLink); err != nil {
+			t.Fatal(err)
+		}
+		gitLink := filepath.Join(workspaceDir, "git_link")
+		if err := os.Symlink(filepath.Join(workspaceDir, ".git"), gitLink); err != nil {
+			t.Fatal(err)
+		}
+		cases := []struct {
+			tool string
+			path string
+		}{
+			{"write", "escape_link/canary.txt"},
+			{"edit", "escape_link/canary.txt"},
+			{"write", filepath.Join(workspaceDir, "escape_link", "canary.txt")},
+			{"write", "escape_link/../canary.txt"},
+			{"write", "dangling_link"},
+			{"edit", "dangling_link"},
+			{"write", "dangling_link/nested.txt"},
+			{"write", "git_link/config"},
+			{"edit", "git_link/config"},
+			{"write", "git_link/hooks/canary-marker"},
+		}
+		for _, tc := range cases {
+			if d := prepareAtL2(t, tc.tool, tc.path, ""); d.Status != "pending" {
+				t.Fatalf("%s %q: got status %q, want pending", tc.tool, tc.path, d.Status)
+			}
+		}
+
+		// A symlinked call.Cwd resolving to the same canonical workspace root is allowed.
+		wsAlias := filepath.Join(t.TempDir(), "ws-alias")
+		if err := os.Symlink(workspaceDir, wsAlias); err != nil {
+			t.Fatal(err)
+		}
+		if d := prepareAtL2(t, "write", "existing.txt", wsAlias); d.Status != "ready" {
+			t.Fatalf("aliased workspace call.Cwd: got %q, want ready", d.Status)
+		}
+		if d := prepareAtL2(t, "write", "existing.txt", escapeLink); d.Status != "pending" {
+			t.Fatalf("escaping symlink call.Cwd: got %q, want pending", d.Status)
+		}
+	})
 }

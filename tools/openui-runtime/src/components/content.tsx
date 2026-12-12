@@ -9,6 +9,7 @@ import { z } from 'zod/v4';
 import { HighlightedCodeBlock, MarkdownCodeBlock } from './highlight';
 import { HostLink } from './native-action-ui';
 import { PublicImage } from './images';
+import { useStandaloneLabel } from './a11y';
 
 const ink = 'var(--oui-ink, #172337)';
 const muted = 'var(--oui-muted, #526379)';
@@ -151,7 +152,13 @@ const Caption = defineComponent({
 
 const Label = defineComponent({
   name: 'Label', props: z.object({ text: z.string() }), description: 'A visible group or field label.',
-  component: ({ props }) => <div className="oui-label" style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.4, color: ink }}>{props.text}</div>,
+  component: ({ props }) => {
+    const { id, ref, htmlFor } = useStandaloneLabel();
+    const style: CSSProperties = { display: 'block', fontSize: 13, fontWeight: 600, lineHeight: 1.4, color: ink };
+    return htmlFor
+      ? <label ref={ref as React.RefObject<HTMLLabelElement>} id={id} htmlFor={htmlFor} className="oui-label" style={style}>{props.text}</label>
+      : <div ref={ref as React.RefObject<HTMLDivElement>} id={id} className="oui-label" style={style}>{props.text}</div>;
+  },
 });
 
 const Badge = defineComponent({

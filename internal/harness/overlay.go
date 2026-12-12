@@ -51,11 +51,14 @@ type PrepareOptions struct {
 	DshHome string
 	// HarnessRoot locates the market fork package for a node_modules junction.
 	HarnessRoot string
+	// Private fixture seam; production derives the runtime beside the executable.
+	officeRuntimeDir    string
+	officeRuntimeDigest string
 }
 
 // builtinPlugins are always mounted when present (Electron always-on built-ins
-// that ship in runtime/vendor). Market / office / session-search / install
-// overlays are not yet ported (sources live inside Electron or harness forks).
+// that ship in runtime/vendor). Separate desktop-owned overlays are handled in
+// extraOverlays, including the verified independent Office carrier.
 func builtinPlugins() []DesktopPlugin {
 	return []DesktopPlugin{
 		{
