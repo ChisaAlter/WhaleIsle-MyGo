@@ -30,7 +30,7 @@ func (a *AgentInteractionScope) Valid() bool {
 }
 func (s *Store) agentInteractionScopeValidLocked(a *AgentInteractionScope) bool {
 	n := &s.agentNavigation
-	if a.lease == nil || (a.lease.restoredReadOnly && (!a.explicitGesture || !a.lease.restoreVerified)) || a.lease != s.agentRetainedRead || !s.retainedAgentReadValidLocked() || !s.agentNavigationOwnedLocked() ||
+	if a.lease == nil || a.lease.restoredReadOnly || a.lease != s.agentRetainedRead || !s.retainedAgentReadValidLocked() || !s.agentNavigationOwnedLocked() ||
 		n.view.Token != a.token || n.view.Address != a.address || a.address != a.lease.address || !a.address.validChild() ||
 		a.address.Mode != "continuable" || n.view.Busy || !n.view.Process.Live {
 		return false

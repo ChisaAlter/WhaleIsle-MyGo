@@ -29,6 +29,7 @@ const (
 	ctlGetZoomFactor                     = 7
 	ctlPutZoomFactor                     = 8
 	ctlMoveFocus                         = 12
+	ctlAddMoveFocusRequested             = 13
 	ctlAddAcceleratorKeyPressed          = 19
 	ctlNotifyParentWindowPositionChanged = 23
 	ctlClose                             = 24
@@ -128,6 +129,8 @@ const (
 	accelGetKeyEventKind          = 3
 	accelGetVirtualKey            = 4
 	accelPutHandled               = 8
+	moveFocusGetReason            = 3
+	moveFocusPutHandled           = 5
 )
 
 var (
@@ -142,7 +145,8 @@ var (
 )
 
 const (
-	ePointer = 0x80004003
+	ePointer    = 0x80004003
+	eInvalidArg = 0x80070057
 
 	// webView2TargetCompatibleVersion is the minimum Evergreen WebView2 Runtime
 	// version (first GA release). CreateWebViewEnvironmentWithOptionsInternal

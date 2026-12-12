@@ -26,6 +26,7 @@ func (s *Store) agentParentCanPromptLocked(address AgentSessionAddress) bool {
 func (s *Store) agentParentViewLocked(v *AgentNavigationView) {
 	s.childQueueViewLocked(v)
 	v.RetainedPromptAllowed = s.retainedAgentExplicitGestureAllowedLocked(v.Token, v.Address)
+	v.RestoredPromptAllowed = s.restoredAgentPromptAllowedLocked(v.Token, v.Address)
 	v.RetainedReadOnly = s.agentRetainedRead != nil && !s.agentPaneCurrentLocked()
 	v.ParentAvailabilityKnown, v.ParentAvailable = s.agentParentAvailabilityLocked(v.Address)
 }

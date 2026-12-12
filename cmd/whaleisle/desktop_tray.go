@@ -105,10 +105,21 @@ func (s *mainState) desktopTrayMenu() *mygo.Menu {
 	if pStore != nil {
 		enabled = pStore.DesktopPet().Enabled
 	}
+	var companion, toolDock func()
+	canOpenCompanion, canOpenToolDock := false, false
+	if runtime.GOOS == "windows" && !isolatedDesktopRun() {
+		companion, toolDock = s.openDesktopCompanion, s.openDesktopToolDock
+		canOpenCompanion = s.desktopCompanionSnapshot().scope.workspace != nil
+		canOpenToolDock = s.desktopToolDockSnapshot().dock != nil
+	}
 	return buildDesktopTrayMenu(desktopTrayActions{
-		open:     s.showMainWindow,
-		settings: func() { s.openDesktopTrayPage(deeplink.ActionSettings) },
-		market:   func() { s.openDesktopTrayPage(deeplink.ActionMarket) },
+		open:             s.showMainWindow,
+		companion:        companion,
+		canOpenCompanion: canOpenCompanion,
+		toolDock:         toolDock,
+		canOpenToolDock:  canOpenToolDock,
+		settings:         func() { s.openDesktopTrayPage(deeplink.ActionSettings) },
+		market:           func() { s.openDesktopTrayPage(deeplink.ActionMarket) },
 		restart: func() {
 			s.mu.Lock()
 			sup := s.sup

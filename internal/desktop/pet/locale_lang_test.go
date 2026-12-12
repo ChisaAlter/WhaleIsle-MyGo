@@ -24,7 +24,7 @@ func TestPetStaticHTMLDeclaresLangAndParts(t *testing.T) {
 	for _, want := range []string{
 		`<title lang="en">Whale Isle MyGo companion</title>`,
 		`<canvas id="sprite" width="192" height="208" hidden lang="en" aria-label="Desktop pet"></canvas>`,
-		`<div id="pet-body-hit" hidden lang="en" aria-label="Desktop pet body"></div>`,
+		`<div id="pet-body-hit" hidden role="button" tabindex="0" lang="en" aria-label="Desktop pet body"></div>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("pet.html missing H58 fixed-English lang attribute: %s", want)
@@ -129,7 +129,7 @@ const byId = id => {
   return nodes.get(id);
 };
 const document = {
-  documentElement: { lang: 'zh-CN' },
+  documentElement: { lang: 'zh-CN', style: {} },
   activeElement: null,
   getElementById: byId,
   createElement: tag => makeNode('el-' + tag),

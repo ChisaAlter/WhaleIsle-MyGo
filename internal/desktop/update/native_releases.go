@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -322,29 +321,9 @@ func ListNativeReleases(ctx context.Context, route string) ([]NativeRelease, err
 	if err != nil {
 		return nil, err
 	}
-	if _, err := nativeHTTPS(address); err != nil {
-		return nil, err
-	}
-	client := nativeHTTPClient(20 * time.Second)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	body, err := fetchSignedNativeCatalog(ctx, nativeHTTPClient(ctx, 20*time.Second), address, nativeCatalogPublicKeys)
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, &CatalogHTTPError{StatusCode: resp.StatusCode}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > 2<<20 {
-		return nil, fmt.Errorf("native catalog exceeds size limit")
 	}
 	rows, err := DecodeNativeCatalog(body, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
@@ -370,8 +349,8 @@ func ListNativeReleases(ctx context.Context, route string) ([]NativeRelease, err
 	return rows, nil
 }
 
-func nativeHTTPClient(timeout time.Duration) *http.Client {
-	return hardenDownloadClient(nil, timeout)
+func nativeHTTPClient(ctx context.Context, timeout time.Duration) *http.Client {
+	return hardenDownloadClient(defaultUpdateProxy(ctx), nil, timeout)
 }
 
 // NativeStageOptions supplies the persisted base cache and running version.
@@ -444,7 +423,7 @@ func nativeSignatureRequired(publisher string) bool {
 		}
 	}
 	// Windows releases intentionally ship without Authenticode. Exact size,
-	// SHA-256, release identity and HTTPS source checks remain mandatory.
+	// SHA-256, release identity, publisher-signed catalog and HTTPS remain mandatory.
 	// Other platform defaults and explicit signature policies stay unchanged.
 	return runtime.GOOS != "windows"
 }
@@ -465,7 +444,7 @@ func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, o
 	}
 	publisher := strings.TrimSpace(os.Getenv("WHALEISLE_UPDATE_PUBLISHER"))
 	requireSignature := nativeSignatureRequired(publisher)
-	client := nativeHTTPClient(30 * time.Minute)
+	client := nativeHTTPClient(ctx, 30*time.Minute)
 	var result ApplyResult
 	var err error
 	if release.IsDelta() {
