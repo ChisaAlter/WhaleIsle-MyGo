@@ -51,6 +51,20 @@ func (s *mainState) providerDiscoveryAccess() *settings.ProviderDiscoveryAccess 
 			}()
 			return cancel
 		},
+		OnTestConnection: func(target providerdiscovery.EditorProbe, complete func(providerdiscovery.ConnectionResult)) func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() {
+				defer cancel()
+				out := s.settingsProviderDiscovery.CheckConnection(ctx, target)
+				s.mu.Lock()
+				win := s.win
+				s.mu.Unlock()
+				if win != nil {
+					win.Update(func() { complete(out) })
+				}
+			}()
+			return cancel
+		},
 		OnSelect: func(ticket uint64, id string) {
 			s.settingsProviderDiscovery.Select(ticket, id)
 			s.updateProviderProfilesUI()

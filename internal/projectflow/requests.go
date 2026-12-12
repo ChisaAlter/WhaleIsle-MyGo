@@ -2,7 +2,11 @@ package projectflow
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+
+	"whaleisle/internal/desktop/pluginrpc"
 )
 
 // RequestCard is a user requirement and its delivery, not an agentTeam task.
@@ -218,6 +222,10 @@ func (c Client) Request(ctx context.Context, projectID, requestID string) (Reque
 	return out.Card, err
 }
 
+// ErrRequestArchiveUnconfirmed means the write was attempted but its result
+// could not be established. Callers may reload; they must not replay the write.
+var ErrRequestArchiveUnconfirmed = errors.New("Project requirement archive result was not confirmed")
+
 // The Host additionally checks current delivery applicability, active work and
 // project lifecycle atomically; a local completed badge never overrides it.
 func (c Client) SetRequestArchived(ctx context.Context, projectID, requestID string, archived bool) error {
@@ -232,5 +240,25 @@ func (c Client) SetRequestArchived(ctx context.Context, projectID, requestID str
 		}
 		method = "requests/archive"
 	}
-	return c.call(ctx, method, map[string]any{"projectId": projectID, "requestId": requestID}, nil)
+	var receipt struct {
+		RequestID  string          `json:"requestId"`
+		ArchivedAt json.RawMessage `json:"archivedAt"`
+	}
+	if err := c.call(ctx, method, map[string]any{"projectId": projectID, "requestId": requestID}, &receipt); err != nil {
+		var rejected *pluginrpc.RPCError
+		if errors.As(err, &rejected) {
+			return err
+		}
+		return ErrRequestArchiveUnconfirmed
+	}
+	if receipt.RequestID == requestID {
+		if !archived && string(receipt.ArchivedAt) == "null" {
+			return nil
+		}
+		var timestamp int64
+		if archived && json.Unmarshal(receipt.ArchivedAt, &timestamp) == nil && timestamp > 0 {
+			return nil
+		}
+	}
+	return ErrRequestArchiveUnconfirmed
 }

@@ -802,8 +802,13 @@ func workspaceContentModel(m Model, n *WorkspacePane) Model {
 		state.Tabs.SyncPlanSession(m.Store.SelectedSessionID())
 	}
 	local := w.diffState(n).model(state.model(m))
-	if n.Kind == "diff" && *local.DiffPath != "" && *local.DiffText == "" && *local.DiffErr == "" {
-		diffsurface.EnsureDiffAsync(local.GitWorkbench, m.WorkspaceRoot, *local.DiffPath, local.DiffText, local.DiffErr, local.invalidate)
+	if n.Kind == "diff" {
+		if local.gitUnavailable() != "" {
+			local.GitWorkbench.RetireLocalWorkspace()
+			*local.DiffText, *local.DiffErr = "", ""
+		} else if *local.DiffPath != "" && *local.DiffText == "" && *local.DiffErr == "" {
+			diffsurface.EnsureDiffAsync(local.GitWorkbench, m.WorkspaceRoot, *local.DiffPath, local.DiffText, local.DiffErr, local.invalidate)
+		}
 	}
 	local.FileShortcuts = func() bool { return w.Active == n.ID }
 	if open := local.OnOpenDoc; open != nil {
@@ -861,8 +866,8 @@ func (w *WorkspacePanes) BeginContentFrame(binding, root string) {
 		return
 	}
 	if route := w.conversation; route != nil {
-		if w.currentMainChild(Model{Store: route.Owner}) == nil {
-			w.closeMainChild()
+		if !route.current(route.Owner) {
+			w.suspendMainChild()
 		} else if route.Pane.Agents != nil {
 			route.Pane.Agents.rendered = false
 		}
@@ -909,7 +914,11 @@ func (w *WorkspacePanes) EndContentFrame() {
 		return
 	}
 	if route := w.conversation; route != nil && route.Pane.Agents != nil && !route.Pane.Agents.rendered {
-		route.Pane.releaseAgentPane()
+		if route.Restored {
+			w.suspendMainChild()
+		} else {
+			route.Pane.releaseAgentPane()
+		}
 	}
 	w.Root.eachResource(func(n *WorkspacePane) {
 		// A refresh belongs only to the frame where its focused occurrence was
@@ -948,7 +957,11 @@ func (w *WorkspacePanes) pauseContent(retainReads bool) {
 		return
 	}
 	if route := w.conversation; route != nil {
-		route.Pane.releaseAgentPane()
+		if retainReads || route.Restored {
+			w.suspendMainChild()
+		} else {
+			route.Pane.releaseAgentPane()
+		}
 	}
 	w.Root.eachResource(func(n *WorkspacePane) {
 		n.refreshPending = nil
@@ -1006,6 +1019,7 @@ func (n *WorkspacePane) disposeContent() {
 
 func (w *WorkspacePanes) DisposeContent() {
 	if w != nil {
+		w.suspendMainChild()
 		w.Root.eachResource(func(n *WorkspacePane) { n.disposeContent() })
 	}
 }

@@ -201,6 +201,19 @@ func contextTriggerWaking(events map[float64]json.RawMessage) map[float64]bool {
 // Inspector window. Capturing a changed event or resetting its binding clears
 // the cache; ordinary frames only apply its flags to copied Message structs.
 func (s *Store) projectContextTriggersLocked(messages []Message) []Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	hasContext := false
+	for _, m := range messages {
+		if m.Kind == MessageKindContext && m.EventType == "user/message" {
+			hasContext = true
+			break
+		}
+	}
+	if !hasContext {
+		return messages
+	}
 	var waking map[float64]bool
 	if s.inspector.client == s.client && s.inspector.session == s.selectedID && s.inspector.generation == s.followGeneration {
 		if s.inspector.contextWaking == nil {

@@ -21,6 +21,7 @@ import (
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/browserpreview"
+	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/diffsurface"
 	"whaleisle/internal/ui/files"
@@ -256,6 +257,8 @@ type Model struct {
 	invalidate      func()
 	FileTabs        *files.Tabs
 	GitWorkbench    *diffsurface.Workbench
+	GitUnavailable  string
+	GitScopeCurrent func() bool
 	FileExpanded    *map[string]bool
 	SelectedFile    *string
 	FileFilter      *string
@@ -337,6 +340,7 @@ type Model struct {
 	WorkspacePickerAnchor            *ui.Handle
 	OnNoDirectory                    func()
 	OnCreateWorkspaceSession         func(uint64, string)
+	OnCreateWorkspaceTab             func(session.WorkspaceTabCreation)
 	OnSelectWorkspace                func(string)
 	OnBrowseWorkspace                func() // SidebarRoot 鈽?/ folder row
 	DirectoryActions                 []workspacepicker.DirectoryAction
@@ -383,13 +387,14 @@ type Model struct {
 	OnRestartTerminal  func()
 	OnCloseTerminal    func()
 
-	Terminal              *termui.Panel
-	HostTerminalStore     *hostterminal.Store
-	HostTerminalUI        *termui.HostState
-	TerminalShellsNote    string
-	OnAddSelectionToChat  func(string) error
-	OnOpenTerminalTarget  func(string) error
-	CanAddSelectionToChat bool
+	Terminal                  *termui.Panel
+	HostTerminalStore         *hostterminal.Store
+	HostTerminalUI            *termui.HostState
+	TerminalShellsNote        string
+	OnAddSelectionToChat      func(string) error
+	OnOpenTerminalTarget      func(string) error
+	OnOpenTerminalExternalURL func(string) error
+	CanAddSelectionToChat     bool
 
 	ConnectionBanner string
 	HostStatus       func(*ui.Context)
@@ -453,6 +458,7 @@ type Model struct {
 	TrajTurnsCollapsed *bool
 	TrajCallsCollapsed *bool
 	TrajDetailTab      *string
+	TrajectoryLineWrap *chat.TrajectoryLineWrap
 
 	workspacePane     *WorkspacePane
 	centerHeight      float32 // resolved height below titlebar for terminal concessions
@@ -686,6 +692,7 @@ type navigationAdapter struct {
 	sizes *LayoutSizes
 
 	projects            projects.Model
+	selectedID          string
 	hostGen             uint64
 	onSelectSession     func(string)
 	onToggleTools       func()
@@ -697,6 +704,7 @@ type navigationAdapter struct {
 	defaultCreateSession func()
 	onObserver           func(string)
 	onCreatePlugin       func()
+	openInSessionTab     func(string) func()
 
 	sidebar sidebar.Model
 }
@@ -712,6 +720,7 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 		a.defaultCreateSession = nil
 		a.onObserver = nil
 		a.onCreatePlugin = nil
+		a.openInSessionTab = nil
 		return
 	}
 	a.defaultCreateSession = func() { store.CreateSession(context.Background()) }
@@ -729,6 +738,13 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 		if a.onCreatePluginDraft != nil {
 			a.onCreatePluginDraft("leftbar")
 		}
+	}
+	a.openInSessionTab = func(id string) func() {
+		tabs := store.CaptureWorkspaceSessionTabs(a.selectedID, a.hostGen)
+		if !tabs.CanOpenInTab(id) {
+			return nil
+		}
+		return func() { tabs.OpenInTab(id) }
 	}
 	a.sidebar.OnBatchEdit = store.EditSessionBatch
 	a.sidebar.OnBatchRequest = store.RequestSessionBatch
@@ -834,6 +850,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	}
 
 	a.projects = m.Projects
+	a.selectedID = snap.SelectedID
 	a.hostGen = snap.WorkspaceLayout.HostGeneration
 	a.onSelectSession = m.OnSelectSession
 	a.onToggleTools = m.OnToggleTools
@@ -901,6 +918,11 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	} else {
 		sb.OnCreatePlugin = nil
 	}
+	if workspaceConversationTabsAllowed(m) && snap.WorkspaceReady && snap.SelectedID != "" {
+		sb.OpenInSessionTab = a.openInSessionTab
+	} else {
+		sb.OpenInSessionTab = nil
+	}
 	sb.OnOpenSchedule = m.OnOpenSchedule
 	sb.OnOpenAssistant = m.OnOpenAssistant
 	sb.OnOpenDesktopSettings = m.OnOpenDesktopSettings
@@ -960,6 +982,7 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 		hero := conversationPhase(snap, viewHasSessionInteractions(rawInteractionSnapshot)) == conversationHero
 		paintHeader := func() {
 			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero, rawInteractionSnapshot)
+			headerHeight += workspaceConversationTabsPtr(c, m, snap)
 			m.centerHeight = max(float32(0), m.centerHeight-headerHeight)
 		}
 		// Electron desktop defaults to 2-column (rail | chat). Files/diff mounts

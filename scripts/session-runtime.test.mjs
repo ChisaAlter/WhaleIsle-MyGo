@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {inspectSessionRuntime, stageSessionRuntime, cloneStagedSessionRuntime, verifyStagedSessionRuntime, sessionAdmissionTypes} from './session-runtime.mjs';
 import {baseSHA256, outputSHA256, replacement, bundlePath} from './session-runtime-readiness.mjs';
+import {dshProjectArtifacts} from './host-provenance.mjs';
 import {inventoryGraph} from './session-runtime-graph.mjs';
 
 const pin = {repo: 'https://github.com/deepseek-ai/deepseek-harness.git', ref: 'dsh-v0.2.1-rc.2', sha: '687f282e8625c6b8d11ff58211a90524be2e4317', npm: '0.2.1-rc.2'};
@@ -43,8 +44,18 @@ async function fixture(t, {coreTypes = sessionAdmissionTypes, readerTypes, allow
       return events;
     }`);
   await write(path.join(vendor, 'harness-upstream.json'), pin);
+  const dshProjectVersion = '0.3.13';
+  const dshProjectHashes = {};
+  for (const rel of dshProjectArtifacts) {
+    const content = rel === 'package.json' ? JSON.stringify({name: 'dsh-project', version: dshProjectVersion}) : `// Synthetic dsh-project ${rel}\n`;
+    await write(path.join(vendor, 'dsh-project', rel), content);
+    dshProjectHashes[rel] = crypto.createHash('sha256').update(content).digest('hex');
+  }
+  const dshProjectOpts = {
+    dshProjectForVersion: v => (v === dshProjectVersion ? {version: v, platforms: ['windows', 'darwin'], artifacts: {...dshProjectHashes}} : undefined),
+  };
   await write(path.join(resources, 'runtime/primary-runtime/dependencies/node/bin/node.exe'), 'Synthetic Node bytes; never executed.');
-  return {root, resources, vendor, harness, destination: path.join(root, 'staged')};
+  return {root, resources, vendor, harness, destination: path.join(root, 'staged'), dshProject: {version: dshProjectVersion, artifacts: dshProjectHashes}, dshProjectOpts};
 }
 async function addVisualBytes(f) {
   const source = process.env.WHALEISLE_SESSION_RUNTIME_VISUAL_FIXTURE;
@@ -85,7 +96,7 @@ async function cloneFixture(t) {
   const node=await fs.readFile(path.join(f.resources,'runtime/primary-runtime/dependencies/node/bin/node.exe'));
   await write(path.join(f.resources,'node/node.exe'),node.toString());
   const inspected=await inspectSessionRuntime(f.harness);
-  await write(path.join(f.vendor,'host-session-runtime.json'),{...inspected,safetyPatch:real.safetyPatch,
+  await write(path.join(f.vendor,'host-session-runtime.json'),{...inspected,safetyPatch:real.safetyPatch,dshProject:f.dshProject,
     node:{path:'node/node.exe',sha256:crypto.createHash('sha256').update(node).digest('hex')},relocatedLinks:0});
   return f;
 }

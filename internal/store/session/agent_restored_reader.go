@@ -21,7 +21,8 @@ func (s *Store) RestoreRetainedAgentLineage(scope, root string, address AgentSes
 		return false
 	}
 	owner.mu.Lock()
-	if owner.workspacePreferences.scope != scope || !owner.workspaceReady || owner.client == nil || owner.mux == nil || owner.agentNavigationPanes[s.agentNavigationPaneID] != s {
+	if owner.workspacePreferences.scope != scope || !owner.workspaceReady || owner.workspaceErr != nil || owner.client == nil || owner.mux == nil ||
+		owner.selectedID != root || owner.agentNavigationPanes[s.agentNavigationPaneID] != s {
 		owner.mu.Unlock()
 		return false
 	}
@@ -43,7 +44,9 @@ func (s *Store) RestoreRetainedAgentLineage(scope, root string, address AgentSes
 	s.notify = owner.notify
 	// No model, permission, draft, delivery selection or old token is restored.
 	ctx, cancel := context.WithCancel(context.Background())
-	lease := &agentRetainedRead{ctx: ctx, cancel: cancel, pane: s, client: s.client, mux: s.mux, root: root, address: address, restoredReadOnly: true, lineage: append([]AgentSessionAddress(nil), lineage...)}
+	lease := &agentRetainedRead{ctx: ctx, cancel: cancel, pane: s, client: s.client, mux: s.mux, root: root, address: address,
+		restoredReadOnly: true, restoredScope: scope, restoredFollow: owner.followGeneration, restoredHost: owner.eventsGeneration,
+		lineage: append([]AgentSessionAddress(nil), lineage...)}
 	if owner.agentRetainedReads == nil {
 		owner.agentRetainedReads = map[string]*agentRetainedRead{}
 	}
@@ -69,27 +72,33 @@ func restoredAgentProjectionContains(root string, address AgentSessionAddress, p
 	}
 	return false
 }
+func verifyRestoredAgentLineage(ctx context.Context, lease *agentRetainedRead, current bool) error {
+	for _, edge := range lease.lineage {
+		var result struct {
+			Kind string `json:"kind"`
+			agentNavigationProjection
+		}
+		err := lease.client.Call(ctx, "session/projections", map[string]any{"request": map[string]any{"sessionId": edge.ParentSessionID}}, &result)
+		if err != nil {
+			return err
+		}
+		if current && (result.Kind != "sequenced" || result.AsOfSeq == nil) ||
+			!restoredAgentProjectionContains(edge.ParentSessionID, edge, result.agentNavigationProjection) {
+			return fmt.Errorf("unverified lineage edge")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) verifyRestoredAgentReader(lease *agentRetainedRead) {
 	ctx, cancel := context.WithTimeout(lease.ctx, 15*time.Second)
 	defer cancel()
-	var err error
-	for _, edge := range lease.lineage {
-		var projection agentNavigationProjection
-		err = lease.client.Call(ctx, "session/projections", map[string]any{"request": map[string]any{"sessionId": edge.ParentSessionID}}, &projection)
-		if err != nil {
-			break
-		}
-		if !restoredAgentProjectionContains(edge.ParentSessionID, edge, projection) {
-			err = fmt.Errorf("unverified lineage edge")
-			break
-		}
-		if ctx.Err() != nil {
-			err = ctx.Err()
-			break
-		}
-	}
+	err := verifyRestoredAgentLineage(ctx, lease, false)
 	s.mu.Lock()
-	if s.agentRetainedRead != lease || !s.retainedAgentReadValidLocked() || ctx.Err() != nil {
+	if s.agentRetainedRead != lease || !s.retainedAgentReadValidLocked() {
 		lease.cancel()
 		s.mu.Unlock()
 		return

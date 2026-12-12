@@ -78,6 +78,8 @@ type Config struct {
 	GoVoiceMicrophoneID     string                 `json:"goVoiceMicrophoneId,omitempty"`
 	GoVoiceMicrophoneLabel  string                 `json:"goVoiceMicrophoneLabel,omitempty"`
 	GoOpenInAppChoice       string                 `json:"goOpenInAppChoice,omitempty"`
+	GoTrajectoryWrapLines   bool                   `json:"goTrajectoryWrapLines,omitempty"`
+	GoApprovalNotifications bool                   `json:"goApprovalNotifications,omitempty"`
 	// DirectoryPickerUseNative remembers the explicit local Windows picker mode.
 	DirectoryPickerUseNative bool `json:"directoryPickerUseNative"`
 	// Workspace is the last folder a new session started in.
@@ -124,6 +126,7 @@ type Config struct {
 	AskOnUpdate         bool            `json:"askOnUpdate"`
 	AutoDownloadUpdates bool            `json:"autoDownloadUpdates"`
 	DownloadRoute       string          `json:"downloadRoute"` // "", "github" or "cnb"
+	UpdateProxy         string          `json:"goUpdateProxy"` // empty: system/ordinary environment route
 	DisabledPlugins     []string        `json:"disabledPlugins"`
 	Components          json.RawMessage `json:"components,omitempty"`
 
@@ -281,6 +284,10 @@ type Store struct {
 // boundary (Get, the update callback, and the committed value).
 func cloneConfig(c Config) Config {
 	out := c
+	if c.GlassTheme != nil {
+		theme := *c.GlassTheme
+		out.GlassTheme = &theme
+	}
 	if c.GoPluginInstallRegistry != nil {
 		registry := *c.GoPluginInstallRegistry
 		if registry.Registry != nil {

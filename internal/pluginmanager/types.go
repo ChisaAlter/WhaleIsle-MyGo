@@ -447,6 +447,8 @@ type State struct {
 	Highlight                  string
 	HighlightUntil             int64
 	PreferenceError            string
+	LocalReadme                bool
+	Readme                     ReadmeView
 }
 
 func (s State) ManagementReady() bool {

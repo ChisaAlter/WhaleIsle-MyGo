@@ -128,6 +128,7 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	// The management window is a separate top-level window; quitting must not
 	// leave it behind its own webview child.
 	s.closeWhaleBridgeWindow()
+	s.closeDesktopCompanion()
 	s.stopNativeUIRecovery()
 	s.closeDesktopTray()
 	s.cancelComposerVoice()

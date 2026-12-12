@@ -210,6 +210,7 @@ type Model struct {
 	OnPin                func(sessionID string)
 	OnUnpin              func(sessionID string)
 	OnCopySessionID      func(sessionID string)
+	OpenInSessionTab     func(sessionID string) func()
 	OnFork               func(sessionID string)
 	// OnMoveSessionBefore reorders via workspace/insertSessionBefore (beforeSessionID may be empty = top).
 	OnMoveSessionBefore func(sessionID, beforeSessionID string)

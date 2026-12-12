@@ -12,6 +12,21 @@ func (w *Workbench) CopyPanePresentation() Workbench {
 	copy.View.Split, copy.View.Wrap = w.View.Split, w.View.Wrap
 	return copy
 }
+
+// RetireLocalWorkspace detaches local read/review ownership without waiting on
+// background work. An already-started local write may finish, but its result
+// never refreshes a remote or unverified workspace.
+func (w *Workbench) RetireLocalWorkspace() {
+	if w == nil {
+		return
+	}
+	if w.Root != "" {
+		w.resetStateForRoot("", nil)
+	}
+	finishGitOperation(Model{Workbench: w})
+	w.Progress = nil
+}
+
 func (w *Workbench) ClosePane() {
 	if w == nil {
 		return
@@ -31,6 +46,9 @@ func (w *Workbench) ClosePane() {
 	if w.comparison != nil {
 		addWait(w.comparison.exited)
 	}
+	if w.hunkReview != nil {
+		addWait(w.hunkReview.task.Done())
+	}
 	if w.Commit != nil && w.Commit.Task != nil {
 		addWait(w.Commit.Task.exited)
 	}
@@ -42,6 +60,7 @@ func (w *Workbench) ClosePane() {
 			addWait(w.Remote.Generation.exited)
 		}
 	}
+	w.cancelHunkReview()
 	w.cancelBranchList()
 	w.cancelRepositoryStatus()
 	w.CancelComparison()

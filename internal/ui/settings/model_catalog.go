@@ -3,6 +3,7 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -53,7 +54,7 @@ func configurationModelsCustomized(m Model, s store.ViewState) bool {
 // one bordered card per model (id and name inputs, the options chevron, the
 // trash) and the outlined "add model" pill. reset is nil where the catalog has
 // no layer to fall back to (a provider that is still being created).
-func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string, rows []any, fields []store.Field, change func([]any), reset func(), fg, muted ui.Color) {
+func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string, reorder bool, rows []any, fields []store.Field, change func([]any), reset func(), fg, muted ui.Color) {
 	colors := modelColors(c)
 	disabled := !s.Writable || s.Saving
 	provider := scope
@@ -63,7 +64,26 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 	inherited, _, _ := m.Store.ConfigurationModels(provider)
 	custom := reset != nil && configurationModelsCustomized(m, s)
 	hasName := configurationHas(fields, "name")
-	ui.Column(c.Key("model-catalog/" + scope)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+	catalog := ui.Column(c.Key("model-catalog/" + scope)).FillWidth().MinWidth(0).Gap(0)
+	order := ui.Local(catalog, "model-order", func() modelCatalogOrder { return modelCatalogOrder{} })
+	slots := order.bind(rows)
+	reorder = reorder && len(rows) > 1
+	reorderDisabled := disabled || s.Loading
+	moved := false
+	move := func(from, to int) {
+		if moved || !reorder || reorderDisabled || from < 0 || to < 0 || from >= len(rows) || to >= len(rows) || from == to {
+			return
+		}
+		moved = true
+		order.slots = moveModelCatalogRow(slots, from, to)
+		change(moveModelCatalogRow(rows, from, to))
+		name := slots[from].id
+		if name == "" {
+			name = providerCopy("未命名模型", "Unnamed model")
+		}
+		c.Announce(fmt.Sprintf(providerCopy("%s 已移至第 %d 项，共 %d 项。", "Moved %s to position %d of %d."), name, to+1, len(rows)))
+	}
+	catalog.Children(func() {
 		ui.Box(c).FillWidth().Height(.667).Background(fonttheme.Color(colors.Border))
 		ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(3), 0, 0, 0).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Wrap().AlignItems(ui.Start).Children(func() {
@@ -95,11 +115,18 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 				if row == nil {
 					continue
 				}
-				index := i
-				item := ui.Column(c.Key(fmt.Sprintf("%s/model/%d", scope, index))).FillWidth().MinWidth(0).Gap(0).Padding(design.Sp(2)).Radius(design.SettingsRadiusCard).Border(.667, fonttheme.Color(colors.Border))
+				index, slot := i, slots[i]
+				rowKey := fmt.Sprintf("%s/model/%d", scope, slot.key)
+				item := ui.Column(c.Key(rowKey)).FillWidth().MinWidth(0).Gap(0).Padding(design.Sp(2)).Radius(design.SettingsRadiusCard).Border(.667, fonttheme.Color(colors.Border))
+				if reorder && !reorderDisabled {
+					modelCatalogDropTarget(item, order, slots, index, c.Theme().Accent, move)
+				}
 				expanded := ui.Local(item, "expanded", func() bool { return false })
 				item.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+						if reorder {
+							modelCatalogReorderGrip(c, rowKey, modelCatalogDrag{owner: order, key: slot.key}, slot.id, index, len(rows), reorderDisabled, move)
+						}
 						for _, field := range []string{"id", "name"} {
 							if field == "name" && !hasName {
 								continue
@@ -120,7 +147,7 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 								}
 							}
 							var input ui.Element
-							ui.Box(c.Key(fmt.Sprintf("%s/model/%d/%s", scope, index, field))).Grow(grow).MinWidth(0).Children(func() {
+							ui.Box(c.Key(rowKey + "/" + field)).Grow(grow).MinWidth(0).Children(func() {
 								input = kInput(c, &value, coss.InputOptions{
 									Label:       label,
 									Placeholder: placeholder,
@@ -133,6 +160,9 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 								} else {
 									configurationSet(row, field, value)
 								}
+								if field == "id" && index < len(order.slots) && order.slots[index].key == slot.key {
+									order.slots[index].id = value
+								}
 								change(rows)
 							}
 						}
@@ -140,10 +170,11 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 						if *expanded {
 							chevron = bodyIcon("down")
 						}
-						if modelIconButton(c, fmt.Sprintf("%s/model/%d/options", scope, index), label, "", chevron, false, false) {
+						if modelIconButton(c, rowKey+"/options", label, "", chevron, false, false) {
 							*expanded = !*expanded
 						}
-						if modelIconButton(c, fmt.Sprintf("%s/model/%d/remove", scope, index), providerCopy("删除模型", "Remove model"), "", modelTrashIcon, true, disabled) {
+						if modelIconButton(c, rowKey+"/remove", providerCopy("删除模型", "Remove model"), "", modelTrashIcon, true, disabled) {
+							order.slots = append(slices.Clone(slots[:index]), slots[index+1:]...)
 							change(append(append([]any{}, rows[:index]...), rows[index+1:]...))
 						}
 					})
@@ -151,7 +182,7 @@ func configurationModels(c *ui.Context, m Model, s store.ViewState, scope string
 						return
 					}
 					ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(3), 0, 0, 0).Children(func() {
-						configurationModelOptions(c, m, s, scope, index, row, rows, fields, inherited, change, fg, muted)
+						configurationModelOptions(c, m, s, scope, rowKey, row, rows, fields, inherited, change, fg, muted)
 					})
 				})
 			}
@@ -173,15 +204,15 @@ func defaultReasoningEffortValue(level string) any {
 
 // configurationModelOptions is the expanded body of one model card: the two
 // capacities side by side, the input types and the reasoning levels.
-func configurationModelOptions(c *ui.Context, m Model, s store.ViewState, scope string, index int, row map[string]any, rows []any, fields []store.Field, inherited []any, change func([]any), fg, muted ui.Color) {
+func configurationModelOptions(c *ui.Context, m Model, s store.ViewState, scope, rowKey string, row map[string]any, rows []any, fields []store.Field, inherited []any, change func([]any), fg, muted ui.Color) {
 	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 		for _, key := range []string{"contextWindow", "maxTokens"} {
 			if !configurationHas(fields, key) {
 				continue
 			}
 			key := key
-			ui.Column(c.Key(fmt.Sprintf("%s/model/%d/cap/%s", scope, index, key))).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
-				configurationInput(c, m, s, fmt.Sprintf("%s/model/%d/%s", scope, index, key), key, row[key], true, func(v any) { configurationSet(row, key, v); change(rows) }, fg, muted, providerCopy("使用提供商默认值", "Use the provider default"))
+			ui.Column(c.Key(rowKey + "/cap/" + key)).Grow(1).MinWidth(0).Gap(design.Sp(1)).Children(func() {
+				configurationInput(c, m, s, rowKey+"/"+key, key, row[key], true, func(v any) { configurationSet(row, key, v); change(rows) }, fg, muted, providerCopy("使用提供商默认值", "Use the provider default"))
 			})
 		}
 	})
@@ -212,13 +243,13 @@ func configurationModelOptions(c *ui.Context, m Model, s store.ViewState, scope 
 	if !configurationHas(fields, "reasoningEfforts") {
 		return
 	}
-	configurationModelReasoningEfforts(c, m, s, scope, index, row, rows, change)
+	configurationModelReasoningEfforts(c, m, s, rowKey, row, rows, change)
 }
 
-func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewState, scope string, index int, row map[string]any, rows []any, change func([]any)) {
+func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewState, rowKey string, row map[string]any, rows []any, change func([]any)) {
 	disabled := !s.Writable || s.Saving
 	efforts, has := row["reasoningEfforts"].(map[string]any)
-	section := ui.Column(c.Key(fmt.Sprintf("%s/model/%d/reasoning", scope, index))).FillWidth().MinWidth(0).Gap(design.Sp(2))
+	section := ui.Column(c.Key(rowKey + "/reasoning")).FillWidth().MinWidth(0).Gap(design.Sp(2))
 	order := ui.Local(section, "order", func() []string { return nil })
 	if !has {
 		*order = nil
@@ -251,7 +282,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 				ui.Text(c, providerCopy("推理等级", "Reasoning levels")).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(18)).FontWeight(500).TextColor(fonttheme.Color(modelColors(c).Secondary))
 				modelIconButton(
 					c,
-					fmt.Sprintf("%s/model/%d/reasoning/help", scope, index),
+					rowKey+"/reasoning/help",
 					providerCopy("推理等级说明", "Reasoning levels help"),
 					providerCopy(
 						"API 参数值会写入请求的推理强度字段（如 OpenAI 的 reasoning_effort），默认与档位名相同；如有不同，以模型提供商的 API 文档为准。Off 表示关闭思考，不需要填写参数值；配置中已写入的值会保留并发送。",
@@ -263,7 +294,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 				)
 			})
 			enabled := has
-			switcher := settingsPreferenceSwitch(c.Key(fmt.Sprintf("%s/model/%d/reasoning/switch", scope, index)), &enabled, settingsSwitchLabelled).
+			switcher := settingsPreferenceSwitch(c.Key(rowKey+"/reasoning/switch"), &enabled, settingsSwitchLabelled).
 				Label(providerCopy("推理等级", "Reasoning levels")).Disabled(disabled)
 			if switcher.Changed() {
 				if enabled {
@@ -314,7 +345,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 		for rowIdx, level := range entries {
 			rowIdx, level := rowIdx, level
 			wire := efforts[level]
-			ui.Row(c.Key(fmt.Sprintf("%s/model/%d/reasoning/row/%d", scope, index, rowIdx))).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key(fmt.Sprintf("%s/reasoning/row/%d", rowKey, rowIdx))).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				var choices []string
 				for _, candidate := range reasoningEffortLevels {
 					if candidate == level || !used[candidate] {
@@ -322,7 +353,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 					}
 				}
 				selectedLevel := level
-				if kSelect(c.Key(fmt.Sprintf("%s/model/%d/reasoning/level/%d", scope, index, rowIdx)), &selectedLevel, choices, providerCopy("档位", "Level"), disabled).
+				if kSelect(c.Key(fmt.Sprintf("%s/reasoning/level/%d", rowKey, rowIdx)), &selectedLevel, choices, providerCopy("档位", "Level"), disabled).
 					Grow(1).MinWidth(0).Changed() && selectedLevel != level {
 					nextLevels := append([]string{}, entries...)
 					nextLevels[rowIdx] = selectedLevel
@@ -338,7 +369,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 						nextMap[selectedLevel] = defaultReasoningEffortValue(selectedLevel)
 					}
 					if m.DraftPtr != nil && selectedLevel != "off" {
-						*m.DraftPtr(fmt.Sprintf("configuration/%s/model/%d/reasoning/%s", scope, index, selectedLevel), configurationText(nextMap[selectedLevel])) = configurationText(nextMap[selectedLevel])
+						*m.DraftPtr("configuration/"+rowKey+"/reasoning/"+selectedLevel, configurationText(nextMap[selectedLevel])) = configurationText(nextMap[selectedLevel])
 					}
 					commitEntries(nextLevels, nextMap)
 				}
@@ -349,11 +380,11 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 				wireText := configurationText(wire)
 				var valuePtr *string
 				if m.DraftPtr != nil {
-					valuePtr = m.DraftPtr(fmt.Sprintf("configuration/%s/model/%d/reasoning/%s", scope, index, level), wireText)
+					valuePtr = m.DraftPtr("configuration/"+rowKey+"/reasoning/"+level, wireText)
 				} else {
 					valuePtr = &wireText
 				}
-				if kInputRow(c.Key(fmt.Sprintf("%s/model/%d/reasoning/wire/%s", scope, index, level)), valuePtr, coss.InputOptions{
+				if kInputRow(c.Key(rowKey+"/reasoning/wire/"+level), valuePtr, coss.InputOptions{
 					Label:       fmt.Sprintf("%s (%s)", providerCopy("API 参数值", "API value"), level),
 					Placeholder: placeholder,
 					Disabled:    disabled || level == "off",
@@ -363,7 +394,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 				}
 				if modelIconButton(
 					c,
-					fmt.Sprintf("%s/model/%d/reasoning/remove/%s", scope, index, level),
+					rowKey+"/reasoning/remove/"+level,
 					providerCopy("删除档位", "Remove level"),
 					"",
 					modelTrashIcon,
@@ -410,7 +441,7 @@ func configurationModelReasoningEfforts(c *ui.Context, m Model, s store.ViewStat
 			}
 			nextMap[nextUnused] = defaultReasoningEffortValue(nextUnused)
 			if m.DraftPtr != nil && nextUnused != "off" {
-				*m.DraftPtr(fmt.Sprintf("configuration/%s/model/%d/reasoning/%s", scope, index, nextUnused), configurationText(nextMap[nextUnused])) = configurationText(nextMap[nextUnused])
+				*m.DraftPtr("configuration/"+rowKey+"/reasoning/"+nextUnused, configurationText(nextMap[nextUnused])) = configurationText(nextMap[nextUnused])
 			}
 			commitEntries(nextLevels, nextMap)
 		}
