@@ -50,7 +50,9 @@ func (ed *editor) wants(k keyEvent) bool {
 		return ed.multiline || m != 0
 	case KeyEnter:
 		return m == 0
-	case KeyTab, KeyEscape:
+	case KeyTab:
+		return ed.codeIndent != 0 && m == 0
+	case KeyEscape:
 		return false
 	case KeyF1, KeyF2, KeyF3, KeyF4, KeyF5, KeyF6, KeyF7, KeyF8, KeyF9, KeyF10, KeyF11, KeyF12, KeyBack, KeyForward:
 		// They type nothing: they go to shortcuts, as F3 finding the next
@@ -266,9 +268,18 @@ func (ed *editor) key(c *context, st *state, k editEvent) {
 			ed.deleteRange(ed.caret, ed.graphemes.next(b, ed.caret))
 		}
 		return
+	case KeyTab:
+		if ed.codeIndent != 0 && m == 0 {
+			ed.indentSelection(a, z, shift)
+		}
+		return
 	case KeyEnter:
 		if ed.multiline {
-			ed.insert("\n")
+			if ed.codeIndent != 0 && k.mods == 0 {
+				ed.insert("\n" + ed.leadingCodeIndent(a))
+			} else {
+				ed.insert("\n")
+			}
 		} else {
 			st.markSubmitted()
 			st.submitMods = k.mods

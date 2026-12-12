@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -19,12 +20,20 @@ var (
 	procInitializeProcThreadAttributeList = kernel32.NewProc("InitializeProcThreadAttributeList")
 	procUpdateProcThreadAttribute         = kernel32.NewProc("UpdateProcThreadAttribute")
 	procDeleteProcThreadAttributeList     = kernel32.NewProc("DeleteProcThreadAttributeList")
+	procCreateJobObjectW                  = kernel32.NewProc("CreateJobObjectW")
+	procSetInformationJobObject           = kernel32.NewProc("SetInformationJobObject")
+	procAssignProcessToJobObject          = kernel32.NewProc("AssignProcessToJobObject")
+	procTerminateJobObject                = kernel32.NewProc("TerminateJobObject")
+	procResumeThread                      = kernel32.NewProc("ResumeThread")
 )
 
 const (
-	procThreadAttributePseudoConsole = 0x00020016
-	extendedStartupInfoPresent       = 0x00080000
-	createUnicodeEnvironment         = 0x00000400
+	procThreadAttributePseudoConsole  = 0x00020016
+	extendedStartupInfoPresent        = 0x00080000
+	createUnicodeEnvironment          = 0x00000400
+	createSuspended                   = 0x00000004
+	jobObjectExtendedLimitInformation = 9
+	jobObjectLimitKillOnJobClose      = 0x00002000
 )
 
 type startupInfoEx struct {
@@ -32,13 +41,47 @@ type startupInfoEx struct {
 	attributes uintptr
 }
 
+type jobObjectBasicLimitInformation struct {
+	PerProcessUserTimeLimit int64
+	PerJobUserTimeLimit     int64
+	LimitFlags              uint32
+	MinimumWorkingSetSize   uintptr
+	MaximumWorkingSetSize   uintptr
+	ActiveProcessLimit      uint32
+	Affinity                uintptr
+	PriorityClass           uint32
+	SchedulingClass         uint32
+}
+
+type ioCounters struct {
+	ReadOperationCount  uint64
+	WriteOperationCount uint64
+	OtherOperationCount uint64
+	ReadTransferCount   uint64
+	WriteTransferCount  uint64
+	OtherTransferCount  uint64
+}
+
+type jobObjectExtendedLimitInformationStruct struct {
+	BasicLimitInformation jobObjectBasicLimitInformation
+	IoInfo                ioCounters
+	ProcessMemoryLimit    uintptr
+	JobMemoryLimit        uintptr
+	PeakProcessMemoryUsed uintptr
+	PeakJobMemoryUsed     uintptr
+}
+
 type sys struct {
-	mu      sync.Mutex
-	console uintptr // the HPCON, 0 once closed
-	in      *os.File
-	out     *os.File
-	process syscall.Handle
-	pid     int
+	mu          sync.Mutex
+	console     uintptr // the HPCON, 0 once closed
+	in          *os.File
+	out         *os.File
+	readStarted atomic.Bool
+	procMu      sync.Mutex
+	process     syscall.Handle // guarded by procMu for Kill vs wait handle closure
+	job         syscall.Handle // guarded by procMu; closed after process exit
+	pid         int
+	closeDone   chan struct{} // closed once ClosePseudoConsole and p.out.Close complete
 }
 
 func (p *PTY) start(o Options) error {
@@ -67,6 +110,7 @@ func (p *PTY) start(o Options) error {
 		return fmt.Errorf("pty: CreatePseudoConsole: %w", syscall.Errno(r&0xFFFF))
 	}
 	p.console = console
+	p.closeDone = make(chan struct{})
 	p.in, p.out = os.NewFile(uintptr(inW), "conpty-in"), os.NewFile(uintptr(outR), "conpty-out")
 	if err := p.spawn(o); err != nil {
 		p.Close()
@@ -74,6 +118,29 @@ func (p *PTY) start(o Options) error {
 		return err
 	}
 	return nil
+}
+
+func createKillOnCloseJob(proc syscall.Handle) syscall.Handle {
+	job, _, _ := procCreateJobObjectW.Call(0, 0)
+	if job == 0 {
+		return 0
+	}
+	var limits jobObjectExtendedLimitInformationStruct
+	limits.BasicLimitInformation.LimitFlags = jobObjectLimitKillOnJobClose
+	if r, _, _ := procSetInformationJobObject.Call(
+		job,
+		jobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)),
+		unsafe.Sizeof(limits),
+	); r == 0 {
+		syscall.CloseHandle(syscall.Handle(job))
+		return 0
+	}
+	if r, _, _ := procAssignProcessToJobObject.Call(job, uintptr(proc)); r == 0 {
+		syscall.CloseHandle(syscall.Handle(job))
+		return 0
+	}
+	return syscall.Handle(job)
 }
 
 func (p *PTY) spawn(o Options) error {
@@ -110,28 +177,66 @@ func (p *PTY) spawn(o Options) error {
 		env = &block[0]
 	}
 	var pi syscall.ProcessInformation
-	err = syscall.CreateProcess(nil, cmdline, nil, nil, false, extendedStartupInfoPresent|createUnicodeEnvironment, env, dir, &si.StartupInfo, &pi)
+	flags := uint32(extendedStartupInfoPresent | createUnicodeEnvironment | createSuspended)
+	err = syscall.CreateProcess(nil, cmdline, nil, nil, false, flags, env, dir, &si.StartupInfo, &pi)
 	if err != nil {
 		return fmt.Errorf("pty: starting %s: %w", o.Path, err)
 	}
+	job := createKillOnCloseJob(pi.Process)
+	if r, _, resumeErr := procResumeThread.Call(uintptr(pi.Thread)); r == ^uintptr(0) {
+		syscall.CloseHandle(pi.Thread)
+		if job != 0 {
+			procTerminateJobObject.Call(uintptr(job), 1)
+			syscall.CloseHandle(job)
+		} else {
+			syscall.TerminateProcess(pi.Process, 1)
+		}
+		syscall.CloseHandle(pi.Process)
+		return fmt.Errorf("pty: ResumeThread: %w", resumeErr)
+	}
 	syscall.CloseHandle(pi.Thread)
-	p.process, p.pid = pi.Process, int(pi.ProcessId)
+	p.procMu.Lock()
+	p.process, p.job = pi.Process, job
+	p.procMu.Unlock()
+	p.pid = int(pi.ProcessId)
 	return nil
 }
 
 func (p *PTY) wait() (int, error) {
-	if _, err := syscall.WaitForSingleObject(p.process, syscall.INFINITE); err != nil {
+	p.procMu.Lock()
+	proc := p.process
+	p.procMu.Unlock()
+	defer func() {
+		p.procMu.Lock()
+		procHandle := p.process
+		jobHandle := p.job
+		p.process = 0
+		p.job = 0
+		if procHandle != 0 {
+			syscall.CloseHandle(procHandle)
+		}
+		if jobHandle != 0 {
+			syscall.CloseHandle(jobHandle)
+		}
+		p.procMu.Unlock()
+	}()
+	if proc == 0 {
+		return 0, nil
+	}
+	if _, err := syscall.WaitForSingleObject(proc, syscall.INFINITE); err != nil {
 		return 0, err
 	}
 	var code uint32
-	err := syscall.GetExitCodeProcess(p.process, &code)
-	syscall.CloseHandle(p.process)
+	err := syscall.GetExitCodeProcess(proc, &code)
 	return int(code), err
 }
 
 // Read reads the output of the process; it returns io.EOF after Close, once
 // the console wrote what it had.
-func (p *PTY) Read(b []byte) (int, error) { return p.out.Read(b) }
+func (p *PTY) Read(b []byte) (int, error) {
+	p.readStarted.Store(true)
+	return p.out.Read(b)
+}
 
 // Write types b into the terminal.
 func (p *PTY) Write(b []byte) (int, error) {
@@ -164,23 +269,59 @@ func (p *PTY) Close() error {
 	p.mu.Lock()
 	console := p.console
 	p.console = 0
+	done := p.closeDone
+	if console != 0 && done == nil {
+		done = make(chan struct{})
+		p.closeDone = done
+	}
 	p.mu.Unlock()
 	if console == 0 {
 		return nil
 	}
-	p.in.Close()
+	if p.in != nil {
+		p.in.Close()
+	}
+	if !p.readStarted.Load() && p.out != nil {
+		p.out.Close()
+	}
 	// ClosePseudoConsole waits for the output to be read on Windows
 	// before 11 24H2: Read keeps reading meanwhile, until the end of the
 	// output, then the pipe goes.
 	go func() {
+		defer close(done)
 		procClosePseudoConsole.Call(console)
-		p.out.Close()
+		if p.out != nil {
+			p.out.Close()
+		}
 	}()
 	return nil
 }
 
-// Kill kills the process.
-func (p *PTY) Kill() error { return syscall.TerminateProcess(p.process, 1) }
+// closeDoneChan returns a channel closed once ClosePseudoConsole and p.out.Close complete.
+func (p *PTY) closeDoneChan() <-chan struct{} {
+	p.mu.Lock()
+	done := p.closeDone
+	p.mu.Unlock()
+	return done
+}
+
+// Kill terminates the shell process tree via its Job Object, falling back to
+// TerminateProcess only if Job Object creation or termination failed.
+func (p *PTY) Kill() error {
+	p.procMu.Lock()
+	defer p.procMu.Unlock()
+	if p.job != 0 {
+		if r, _, err := procTerminateJobObject.Call(uintptr(p.job), 1); r != 0 {
+			return nil
+		} else if p.process == 0 {
+			return err
+		}
+	}
+	if p.process == 0 {
+		return nil
+	}
+	return syscall.TerminateProcess(p.process, 1)
+}
 
 // coord packs a COORD, which ConPTY takes by value.
 func coord(cols, rows int) uintptr {

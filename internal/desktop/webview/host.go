@@ -25,7 +25,10 @@ type HostOptions struct {
 	PreloadScript    string
 	AllowNavigation  func(string) bool
 	// OnExternalWindow is an opt-in popup handoff; it never creates a child WebView.
-	OnExternalWindow    func(string)
+	OnExternalWindow func(string)
+	// The isolated Browser may ask its native tab owner for a new page. It does
+	// not create an engine popup, transfer an opener, or navigate the source.
+	OnBrowserWindow     func(*Host, string)
 	ShortcutPreferences *shortcutprefs.Store
 	// Exact product shortcut owner; the caller must recheck current before Close.
 	OnShortcutCloseWindow func(owner *mygo.Window, current func() bool)
@@ -54,9 +57,10 @@ type HostOptions struct {
 	SessionOrigin string
 	SessionCookie string
 	// Untrusted disables all native bindings and app events for browsing.
-	Untrusted bool
-	OnChange  func()
-	OnFocus   func()
+	Untrusted   bool
+	OnChange    func()
+	OnFocus     func()
+	OnFocusExit func(mygo.FocusExitReason)
 	// Parent is the main Content window the host stays above.
 	Parent *mygo.Window
 	// URL is loaded on create (http/https only).
@@ -133,6 +137,7 @@ type Host struct {
 	err              string
 	title            string
 	changed          func()
+	onFocusExit      func(mygo.FocusExitReason)
 	pinTitle         bool
 	failure          func(PageFailure)
 	failureEpoch     uint64
@@ -194,6 +199,9 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	}
 	if err := validateHTTPURL(raw); err != nil {
 		return nil, err
+	}
+	if opts.BrowserProfile && opts.AllowNavigation != nil && !opts.AllowNavigation(raw) {
+		return nil, errors.New("Browser navigation outside this view is blocked")
 	}
 	if localPreview && (opts.SessionOrigin != "" || opts.SessionCookie != "") {
 		return nil, errors.New("local document previews cannot use Host sessions or cookies")
@@ -262,7 +270,7 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 		}
 	}
 
-	h := &Host{pinTitle: opts.PinTitle, initialHTML: initialHTML, initialBaseURL: pageURL, transient: opts.TransientProfile, displayURL: opts.DisplayURL, allowNavigation: opts.AllowNavigation, localPDFViewerURL: opts.LocalPDFViewerURL, localPDFURL: opts.LocalPDFURL, localHTMLURL: opts.LocalHTMLURL, localMediaURL: opts.LocalMediaURL, onClosed: opts.OnClosed, gateway: gateway, parent: opts.Parent, topInset: opts.TopInset, url: raw, changed: opts.OnChange, loading: true}
+	h := &Host{pinTitle: opts.PinTitle, initialHTML: initialHTML, initialBaseURL: pageURL, transient: opts.TransientProfile, displayURL: opts.DisplayURL, allowNavigation: opts.AllowNavigation, localPDFViewerURL: opts.LocalPDFViewerURL, localPDFURL: opts.LocalPDFURL, localHTMLURL: opts.LocalHTMLURL, localMediaURL: opts.LocalMediaURL, onClosed: opts.OnClosed, gateway: gateway, parent: opts.Parent, topInset: opts.TopInset, url: raw, changed: opts.OnChange, onFocusExit: opts.OnFocusExit, loading: true}
 	h.browserProfile = opts.BrowserProfile
 	h.failure = opts.OnFailure
 	h.onShortcutCloseWindow = opts.OnShortcutCloseWindow
@@ -315,6 +323,7 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	}
 	pg := child.Page()
 	h.installDevToolsShortcut(pg)
+	h.installFocusExitHandler(pg)
 	h.trackDevToolsPage(pg)
 	pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		if (opts.AllowNavigation != nil && !opts.AllowNavigation(e.URL)) || (gateway != nil && !gateway.AllowsBrowserURL(e.URL)) || (opts.Untrusted && validateHTTPURL(e.URL) != nil) {
@@ -374,16 +383,7 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 			}
 		}
 	})
-	pg.OnRenderProcessGone(func(reason string) {
-		if gateway != nil {
-			gateway.DisconnectClientModules()
-		}
-		h.setError("Page process exited: " + reason)
-		h.reportFailure("process", "Page process exited: "+reason)
-		if localPreview || opts.TransientProfile {
-			_ = h.Close()
-		}
-	})
+	pg.OnRenderProcessGone(h.handleRenderProcessGone)
 	pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
 		h.mu.Lock()
 		h.title = e.Title
@@ -396,6 +396,10 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	})
 	if opts.Untrusted {
 		pg.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+			if opts.BrowserProfile {
+				dispatchBrowserPopup(opts, h, req.URL)
+				return nil
+			}
 			if opts.TransientProfile {
 				if opts.OnExternalWindow != nil && !localPreview {
 					opts.OnExternalWindow(req.URL)
@@ -413,21 +417,13 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 			return nil
 		})
 	}
+	pg.OnWillDownload(hostDownloadPolicy(opts))
 	if opts.TransientProfile {
 		pg.SetPermissionHandler(DenyAllPermissions)
-		pg.OnWillDownload(func(e *mygo.DownloadEvent) { e.PreventDefault() })
 		h.url = opts.DisplayURL
-	} else {
-		// A real page (the harness UI included) keeps its downloads: the native
-		// shell's will-download handler sanitizes the name and saves into the
-		// user Downloads folder (index.js:1359, download-path.js:1-28).
-		pg.OnWillDownload(saveDownload)
-		if opts.PermissionPolicy != nil {
-			// The shell's media/notification policy replaces the engine default,
-			// which would grant a trusted loopback page anything it asked for
-			// (native installMediaPermissions, media-permissions.js:24-60).
-			pg.SetPermissionHandler(opts.PermissionPolicy)
-		}
+	} else if opts.PermissionPolicy != nil {
+		// Keep the narrow, explicit policy of authenticated product surfaces.
+		pg.SetPermissionHandler(opts.PermissionPolicy)
 	}
 	h.offMove = opts.Parent.OnMove(h.SyncBounds)
 	h.offResize = opts.Parent.OnResize(func() {
@@ -435,17 +431,8 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	})
 	h.offParentShow = opts.Parent.OnShow(h.syncVisibility)
 	h.offParentHide = opts.Parent.OnHide(h.syncVisibility)
-	child.OnClose(func(e *mygo.CloseEvent) {
-		e.PreventDefault()
-		if gateway != nil || localPreview || opts.TransientProfile {
-			_ = h.Close()
-		} else {
-			h.SetVisible(false)
-		}
-	})
-	if localPreview || gateway != nil || opts.TransientProfile {
-		child.OnClosed(func() { _ = h.Close() })
-	}
+	child.OnClose(h.handleChildClose)
+	child.OnClosed(h.handleChildClosed)
 	h.SyncBounds()
 	if initialURL == "" {
 		if initialHTML != "" {
@@ -497,6 +484,7 @@ func (h *Host) Navigate(raw string) error {
 	}
 	pg := win.Page()
 	h.installDevToolsShortcut(pg)
+	h.installFocusExitHandler(pg)
 	h.trackDevToolsPage(pg)
 	if pg == nil {
 		return errors.New("webview: no page")
@@ -624,6 +612,30 @@ func (h *Host) SyncBounds() {
 	}
 }
 
+var destroyHostWindow = func(win *mygo.Window) {
+	win.Destroy()
+}
+
+func (h *Host) handleRenderProcessGone(reason string) {
+	if h.gateway != nil {
+		h.gateway.DisconnectClientModules()
+	}
+	h.setError("Page process exited: " + reason)
+	h.reportFailure("process", "Page process exited: "+reason)
+	_ = h.Close()
+}
+
+func (h *Host) handleChildClose(e *mygo.CloseEvent) {
+	if e != nil {
+		e.PreventDefault()
+	}
+	_ = h.Close()
+}
+
+func (h *Host) handleChildClosed() {
+	_ = h.Close()
+}
+
 // Close destroys the child window and unregisters resize sync.
 func (h *Host) Close() error {
 	if h == nil {
@@ -671,7 +683,7 @@ func (h *Host) Close() error {
 		off()
 	}
 	if win != nil && !win.IsDestroyed() {
-		win.Destroy()
+		destroyHostWindow(win)
 	}
 	return nil
 }

@@ -32,27 +32,35 @@ func TestMiniPlayerGeometryOriginalBounds(t *testing.T) {
 
 func TestMiniPlayerCloseAndRestoreRetainExactTabAndHost(t *testing.T) {
 	host := &desktop.Host{}
-	first := &Tab{ID: 1, Host: host}
+	first := &Tab{ID: 1, Draft: "https://first.example", Host: host}
 	second := &Tab{ID: 2, Draft: "https://second.example"}
 	b := NewController(nil)
+	closes := 0
+	b.closeHostFn = func(*desktop.Host) error { closes++; return nil }
 	b.Tabs = []*Tab{first, second}
 	b.Active = 1
 	geometry := mygo.Rectangle{X: 50, Y: 60, Width: 400, Height: 300}
 	b.mini = &browserMiniPlayer{tab: first, host: host, geometry: geometry}
 	b.CloseMiniPlayer()
-	if b.mini != nil || len(b.Tabs) != 2 || first.Host != host || b.Active != 1 || b.miniGeometry != geometry {
-		t.Fatal("close replaced guest or selected another tab")
+	if b.mini != nil || len(b.Tabs) != 2 || first.Host != nil || !first.reclaimed || closes != 1 || b.Active != 1 || b.miniGeometry != geometry {
+		t.Fatalf("close did not immediately reclaim guest or retain tab descriptor: host=%v reclaimed=%v closes=%d active=%d", first.Host, first.reclaimed, closes, b.Active)
+	}
+	if first.resumeURL != "https://first.example" {
+		t.Fatalf("close lost resumeURL: %q", first.resumeURL)
 	}
 	restored := 0
 	b.onMiniRestore = func() { restored++ }
-	b.mini = &browserMiniPlayer{tab: first, host: host, geometry: geometry}
+	liveHost := &desktop.Host{}
+	first.Host = liveHost
+	first.reclaimed = false
+	b.mini = &browserMiniPlayer{tab: first, host: liveHost, geometry: geometry}
 	b.restoreMiniPlayer()
-	if b.mini != nil || b.current() != first || first.Host != host || len(b.Tabs) != 2 || restored != 1 {
+	if b.mini != nil || b.current() != first || first.Host != liveHost || len(b.Tabs) != 2 || restored != 1 {
 		t.Fatal("restore did not return exact live resource")
 	}
-	b.mini = &browserMiniPlayer{tab: first, host: host}
+	b.mini = &browserMiniPlayer{tab: first, host: liveHost}
 	b.Hide()
-	if b.mini == nil || first.Host != host {
+	if b.mini == nil || first.Host != liveHost {
 		t.Fatal("session hide discarded mini-player or guest")
 	}
 }

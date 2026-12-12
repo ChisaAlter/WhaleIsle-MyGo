@@ -132,11 +132,82 @@ func TestThemeLibraryCustomActionsAddressFamilyWithoutPickingHalf(t *testing.T) 
 	if err := tt.Click("Cancel"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Delete theme " + family.LocalizedName()); err != nil {
+	deleteAction := "Delete theme " + family.LocalizedName()
+	if err := tt.Click(deleteAction); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Delete this theme?") || !tt.HasText("Custom C") || !tt.Focused("Cancel") {
+		t.Fatalf("named confirmation needs cancel focus: %v", tt.Texts())
+	}
+	if *writes != 0 || len(e.Saved.Custom) != 1 {
+		t.Fatal("opening the confirmation deleted the theme")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if tt.HasText("Delete this theme?") || *writes != 0 || len(e.Saved.Custom) != 1 {
+		t.Fatal("Escape did not cancel without writing")
+	}
+	if err := tt.Click(deleteAction); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter) // Cancel owns the first Enter.
+	if tt.HasText("Delete this theme?") || *writes != 0 || len(e.Saved.Custom) != 1 {
+		t.Fatal("Enter accepted destructive action by default")
+	}
+	if err := tt.Click(deleteAction); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Delete"); err != nil {
 		t.Fatal(err)
 	}
 	if len(e.Saved.Custom) != 0 || *writes != 1 || e.Saved.Light != before.Light || e.Saved.Dark != before.Dark {
 		t.Fatalf("delete selected wrong source: %+v writes=%d", e.Saved, *writes)
+	}
+}
+
+func TestThemeDeleteConfirmationRetiresWhenRecordChanges(t *testing.T) {
+	for _, lang := range []string{i18n.LocaleZH, i18n.LocaleEN} {
+		t.Run(lang, func(t *testing.T) {
+			e, tt, writes := libraryActionsFixture(t, 344, true)
+			i18n.SetLocale(lang)
+			tt.SetDark(lang == i18n.LocaleEN)
+			tt.Frame()
+			action := i18n.Pick("删除主题", "Delete theme") + " Custom C"
+			title := i18n.Pick("删除此主题？", "Delete this theme?")
+			if err := tt.Click(action); err != nil {
+				t.Fatal(err)
+			}
+			box, ok := tt.Find(title)
+			if !ok || box.W <= 0 || box.X < 0 || box.X+box.W > 344 || !tt.Focused(i18n.Pick("取消", "Cancel")) {
+				t.Fatalf("narrow confirmation is missing, clipped, or allows destructive focus: %v %v", box, tt.Texts())
+			}
+			updated := e.Saved.Clone()
+			updated.Custom[0].Name = "Replacement theme"
+			e.Saved, e.Draft = updated, updated.Clone()
+			tt.Frame()
+			if tt.HasText(title) || *writes != 0 || e.Saved.Custom[0].Name != "Replacement theme" {
+				t.Fatal("a stale confirmation survived a modified theme record")
+			}
+		})
+	}
+}
+
+func TestThemeDeleteConfirmationDoesNotFollowAReplacementHost(t *testing.T) {
+	e, tt, writes := libraryActionsFixture(t, 600, true)
+	if err := tt.Click("Delete theme Custom C"); err != nil || !tt.HasText("Delete this theme?") {
+		t.Fatalf("delete confirmation did not open: %v", err)
+	}
+	e.AcceptHost(e.Saved, true, "") // New owner with an identical theme record.
+	tt.Frame()
+	if tt.HasText("Delete this theme?") || *writes != 0 || len(e.Saved.Custom) != 1 {
+		t.Fatal("the first Host's confirmation survived the owner change")
+	}
+	e.Pending = func() bool { return true }
+	tt.Frame()
+	if err := tt.Click("Delete theme Custom C"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("Delete this theme?") || *writes != 0 {
+		t.Fatal("queued changes did not block destructive confirmation")
 	}
 }
 
@@ -165,6 +236,12 @@ func TestThemeLibraryNarrowActionsAndReadOnlyExport(t *testing.T) {
 	}
 	if e.Selected != "" || *writes != 0 {
 		t.Fatal("read-only duplicate changed state")
+	}
+	if err := tt.Click("Delete theme Custom C"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("Delete this theme?") || len(e.Saved.Custom) != 1 || *writes != 0 {
+		t.Fatal("read-only theme exposed a destructive submit path")
 	}
 }
 

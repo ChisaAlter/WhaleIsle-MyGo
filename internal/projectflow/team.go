@@ -5,8 +5,56 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"whaleisle/internal/dsh"
 )
+
+const teamEnrichMaxConcurrency = 6
+
+// TeamEnrichOptions configures optional shortcuts for team member enrichment.
+// The zero value preserves full default enrichment (fetching session/list and
+// session/projections for all non-Lead members).
+type TeamEnrichOptions struct {
+	// RunningBySession provides pre-populated session running status (for
+	// example from a ready local session store). When non-nil, enrichTeamMembers
+	// skips the session/list RPC and marks TeamProjection.StatusKnown = true.
+	RunningBySession map[string]bool
+	// KnownModelLabels holds previously resolved non-empty ModelLabel values
+	// keyed by member session ID.
+	KnownModelLabels map[string]string
+	// SkipInactiveModels reuses KnownModelLabels for inactive members (outside
+	// active/running/provisioning/CurrentTeam scope) instead of fetching
+	// session/projections for them on background polls.
+	SkipInactiveModels bool
+}
+
+type modelSelectionProjection struct {
+	Next struct {
+		Provider string          `json:"provider"`
+		Model    json.RawMessage `json:"model"`
+	} `json:"next"`
+}
+
+func decodeModelLabel(rawModel json.RawMessage) string {
+	if len(rawModel) == 0 {
+		return ""
+	}
+	var modelName string
+	if err := json.Unmarshal(rawModel, &modelName); err == nil {
+		return strings.TrimSpace(modelName)
+	}
+	var nested struct {
+		Provider string `json:"provider"`
+		Model    string `json:"model"`
+	}
+	if err := json.Unmarshal(rawModel, &nested); err == nil && nested.Model != "" {
+		if nested.Provider != "" {
+			return nested.Provider + " / " + nested.Model
+		}
+		return nested.Model
+	}
+	return ""
+}
 
 type TeamMember struct {
 	ModelLabel, ModelError string
@@ -102,12 +150,20 @@ type Overview struct {
 }
 
 func (c Client) TeamOverview(ctx context.Context, id string) (Overview, error) {
-	return c.TeamOverviewPage(ctx, id, "")
+	return c.TeamOverviewPageWithOptions(ctx, id, "", TeamEnrichOptions{})
+}
+
+func (c Client) TeamOverviewWithOptions(ctx context.Context, id string, opts TeamEnrichOptions) (Overview, error) {
+	return c.TeamOverviewPageWithOptions(ctx, id, "", opts)
 }
 
 // TeamOverviewPage lets detail resolve a retired page anchor back to page one.
 // Refreshing a page also refreshes the authoritative Project and native roster.
 func (c Client) TeamOverviewPage(ctx context.Context, id, cursor string) (Overview, error) {
+	return c.TeamOverviewPageWithOptions(ctx, id, cursor, TeamEnrichOptions{})
+}
+
+func (c Client) TeamOverviewPageWithOptions(ctx context.Context, id, cursor string, opts TeamEnrichOptions) (Overview, error) {
 	var out Overview
 	if id == "" {
 		return out, fmt.Errorf("select a Project")
@@ -131,7 +187,8 @@ func (c Client) TeamOverviewPage(ctx context.Context, id, cursor string) (Overvi
 	}
 	var projection struct {
 		Values struct {
-			Team *TeamProjection `json:"agentTeam"`
+			Team           *TeamProjection          `json:"agentTeam"`
+			ModelSelection modelSelectionProjection `json:"modelSelection"`
 		} `json:"values"`
 	}
 	api := dsh.Client{Endpoint: dsh.Endpoint{Origin: c.Origin, Cookie: c.Cookie}, HTTP: c.HTTP}
@@ -145,16 +202,22 @@ func (c Client) TeamOverviewPage(ctx context.Context, id, cursor string) (Overvi
 	if out.Team.Failure != "" {
 		return out, fmt.Errorf("native Team projection is invalid: %s", out.Team.Failure)
 	}
-	c.enrichTeamMembers(ctx, out.Team)
+	leadModel := decodeModelLabel(projection.Values.ModelSelection.Next.Model)
+	c.enrichTeamMembers(ctx, &out, out.Team, out.Project.CoordinatorSessionID, leadModel, opts)
 	return out, nil
 }
 
 // SessionTeam is the ordinary shared Team projection. It is deliberately not
 // the subagent directory and does not invent a Project around an ordinary Lead.
 func (c Client) SessionTeam(ctx context.Context, sessionID string) (*TeamProjection, error) {
+	return c.SessionTeamWithOptions(ctx, sessionID, TeamEnrichOptions{})
+}
+
+func (c Client) SessionTeamWithOptions(ctx context.Context, sessionID string, opts TeamEnrichOptions) (*TeamProjection, error) {
 	var projection struct {
 		Values struct {
-			Team *TeamProjection `json:"agentTeam"`
+			Team           *TeamProjection          `json:"agentTeam"`
+			ModelSelection modelSelectionProjection `json:"modelSelection"`
 		} `json:"values"`
 	}
 	client := dsh.Client{Endpoint: dsh.Endpoint{Origin: c.Origin, Cookie: c.Cookie}, HTTP: c.HTTP}
@@ -170,62 +233,183 @@ func (c Client) SessionTeam(ctx context.Context, sessionID string) (*TeamProject
 	if projection.Values.Team.Failure != "" {
 		return nil, fmt.Errorf("%s", projection.Values.Team.Failure)
 	}
-	c.enrichTeamMembers(ctx, projection.Values.Team)
+	leadModel := decodeModelLabel(projection.Values.ModelSelection.Next.Model)
+	c.enrichTeamMembers(ctx, nil, projection.Values.Team, sessionID, leadModel, opts)
 	return projection.Values.Team, nil
 }
 
-func (c Client) enrichTeamMembers(ctx context.Context, team *TeamProjection) {
-	if team == nil {
-		return
-	}
-	client := dsh.Client{Endpoint: dsh.Endpoint{Origin: c.Origin, Cookie: c.Cookie}, HTTP: c.HTTP}
+func fetchSessionRunningMap(ctx context.Context, client dsh.Client) (map[string]bool, bool) {
 	var sessions struct {
 		Items []struct {
 			SessionID string `json:"sessionId"`
 			Running   bool   `json:"running"`
 		} `json:"items"`
 	}
-	team.StatusKnown = client.Call(ctx, "session/list", map[string]any{"_request": map[string]any{}}, &sessions) == nil
-	running := map[string]bool{}
+	if err := client.Call(ctx, "session/list", map[string]any{"_request": map[string]any{}}, &sessions); err != nil {
+		return nil, false
+	}
+	running := make(map[string]bool, len(sessions.Items))
 	for _, item := range sessions.Items {
 		running[item.SessionID] = item.Running
 	}
+	return running, true
+}
+
+func activeTeamMemberIDs(overview *Overview, team *TeamProjection, running map[string]bool) map[string]bool {
+	active := make(map[string]bool, len(team.Members))
+	live := map[string]bool{}
+	if overview != nil {
+		for _, id := range overview.Project.Activity.RunningJobSessionIDs {
+			live[id] = true
+		}
+		for _, w := range overview.Workers {
+			if w.ActiveRunID != "" || len(w.Jobs) > 0 {
+				live[w.SessionID] = true
+			}
+		}
+	}
+	owners := map[string]bool{}
+	for _, m := range team.Members {
+		if live[m.ID] || running[m.ID] || m.Phase == "provisioning" {
+			if m.Name != "" {
+				owners[m.Name] = true
+			}
+		}
+	}
+	currentOwners := map[string]bool{}
+	if overview != nil {
+		taskByID := make(map[string]TeamTask, len(team.Tasks))
+		for _, t := range team.Tasks {
+			taskByID[t.ID] = t
+		}
+		seen := make(map[string]bool, len(team.Tasks))
+		for _, t := range team.Tasks {
+			if t.OwnerName != "" && owners[t.OwnerName] {
+				currentOwners[t.OwnerName] = true
+				seen[t.ID] = true
+			}
+		}
+		for _, id := range overview.Project.CurrentTaskIDs {
+			if t, ok := taskByID[id]; ok && !seen[id] {
+				if t.OwnerName != "" {
+					currentOwners[t.OwnerName] = true
+				}
+				seen[id] = true
+			}
+		}
+	}
+	for _, m := range team.Members {
+		if m.Role == "lead" || (m.Name != "" && currentOwners[m.Name]) || live[m.ID] || running[m.ID] || m.Phase == "provisioning" {
+			active[m.ID] = true
+		}
+	}
+	return active
+}
+
+func (c Client) enrichTeamMembers(ctx context.Context, overview *Overview, team *TeamProjection, leadSessionID, leadModelLabel string, opts TeamEnrichOptions) {
+	if team == nil {
+		return
+	}
+	client := dsh.Client{Endpoint: dsh.Endpoint{Origin: c.Origin, Cookie: c.Cookie}, HTTP: c.HTTP}
+
+	running := opts.RunningBySession
+	statusKnown := running != nil
+	fetchListConcurrently := false
+	if running == nil {
+		if opts.SkipInactiveModels {
+			running, statusKnown = fetchSessionRunningMap(ctx, client)
+		} else {
+			fetchListConcurrently = true
+		}
+	}
+
+	var active map[string]bool
+	if opts.SkipInactiveModels {
+		active = activeTeamMemberIDs(overview, team, running)
+	}
+
+	type memberResult struct {
+		label string
+		err   string
+	}
+	results := make([]memberResult, len(team.Members))
+	toFetch := make([]int, 0, len(team.Members))
+	for i := range team.Members {
+		member := &team.Members[i]
+		if leadSessionID != "" && member.ID == leadSessionID {
+			results[i].label = leadModelLabel
+			continue
+		}
+		if opts.SkipInactiveModels && !active[member.ID] {
+			if known := opts.KnownModelLabels[member.ID]; known != "" {
+				results[i].label = known
+				continue
+			}
+		}
+		toFetch = append(toFetch, i)
+	}
+
+	sem := make(chan struct{}, teamEnrichMaxConcurrency)
+	var wg sync.WaitGroup
+
+	if fetchListConcurrently {
+		select {
+		case <-ctx.Done():
+		case sem <- struct{}{}:
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				running, statusKnown = fetchSessionRunningMap(ctx, client)
+			}()
+		}
+	}
+
+	for pos, idx := range toFetch {
+		select {
+		case <-ctx.Done():
+			errText := ctx.Err().Error()
+			for _, rem := range toFetch[pos:] {
+				results[rem].err = errText
+			}
+			goto wait
+		case sem <- struct{}{}:
+		}
+		if err := ctx.Err(); err != nil {
+			<-sem
+			errText := err.Error()
+			for _, rem := range toFetch[pos:] {
+				results[rem].err = errText
+			}
+			break
+		}
+		memberID := team.Members[idx].ID
+		wg.Add(1)
+		go func(i int, sessionID string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			var p struct {
+				Values struct {
+					ModelSelection modelSelectionProjection `json:"modelSelection"`
+				} `json:"values"`
+			}
+			if err := client.Call(ctx, "session/projections", map[string]any{"request": map[string]any{"sessionId": sessionID}}, &p); err != nil {
+				results[i].err = err.Error()
+				return
+			}
+			results[i].label = decodeModelLabel(p.Values.ModelSelection.Next.Model)
+		}(idx, memberID)
+	}
+
+wait:
+	wg.Wait()
+
+	team.StatusKnown = statusKnown
 	for i := range team.Members {
 		member := &team.Members[i]
 		member.Running = running[member.ID]
-		var p struct {
-			Values struct {
-				ModelSelection struct {
-					Next struct {
-						Provider string          `json:"provider"`
-						Model    json.RawMessage `json:"model"`
-					} `json:"next"`
-				} `json:"modelSelection"`
-			} `json:"values"`
-		}
-		if err := client.Call(ctx, "session/projections", map[string]any{"request": map[string]any{"sessionId": member.ID}}, &p); err != nil {
-			member.ModelError = err.Error()
-			continue
-		}
-		rawModel := p.Values.ModelSelection.Next.Model
-		if len(rawModel) > 0 {
-			var modelName string
-			if err := json.Unmarshal(rawModel, &modelName); err == nil {
-				member.ModelLabel = strings.TrimSpace(modelName)
-			} else {
-				var nested struct {
-					Provider string `json:"provider"`
-					Model    string `json:"model"`
-				}
-				if err := json.Unmarshal(rawModel, &nested); err == nil && nested.Model != "" {
-					if nested.Provider != "" {
-						member.ModelLabel = nested.Provider + " / " + nested.Model
-					} else {
-						member.ModelLabel = nested.Model
-					}
-				}
-			}
-		}
+		member.ModelLabel = results[i].label
+		member.ModelError = results[i].err
 	}
 }
 

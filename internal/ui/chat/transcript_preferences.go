@@ -211,7 +211,7 @@ func processGroupLabel(group []session.Message, running, details bool) string {
 		if current != nil {
 			kind, _ := ClassifyToolName(current.Name)
 			label := processCategory(kind, false)
-			if details && strings.TrimSpace(current.Arguments) != "" {
+			if details {
 				if detail := toolRunningDetail(current.Name, current.Arguments); detail != "" {
 					label += " · " + detail
 				}
@@ -258,8 +258,18 @@ var liveToolDetailKeys = []string{
 const liveToolDetailMaxChars = 160
 
 func toolRunningDetail(toolName, arguments string) string {
+	trimmed := strings.TrimSpace(arguments)
+	if trimmed == "" {
+		return ""
+	}
+	if trimmed == "null" {
+		return toolName
+	}
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return ""
+	}
 	var payload map[string]any
-	if json.Unmarshal([]byte(strings.TrimSpace(arguments)), &payload) != nil {
+	if json.Unmarshal([]byte(trimmed), &payload) != nil {
 		return ""
 	}
 	for _, key := range liveToolDetailKeys {
@@ -280,12 +290,9 @@ func toolRunningDetail(toolName, arguments string) string {
 		} else if s, ok := value.(string); ok {
 			text = s
 		}
-		text = strings.Join(strings.Fields(text), " ")
+		text = thinkingPreview(text, liveToolDetailMaxChars)
 		if text == "" {
 			continue
-		}
-		if runes := []rune(text); len(runes) > liveToolDetailMaxChars {
-			text = string(runes[:liveToolDetailMaxChars]) + "…"
 		}
 		return text
 	}
@@ -470,6 +477,6 @@ func transcriptGroupView(c *ui.Context, control transcriptControl, m Model, mute
 		}
 	})
 	if btn.Clicked() {
-		workflowToggle(m.ThinkingExpanded, control.key, false)
+		workflowToggle(m.ThinkingExpanded, control.key, control.open)
 	}
 }

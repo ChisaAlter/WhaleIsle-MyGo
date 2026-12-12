@@ -257,6 +257,9 @@ func (s *Store) computeSystemPromptRowsLocked() []Message {
 			if e.Type == "step/start" {
 				currentStep = nil
 			}
+			if e.Type == "system/message" || e.Type == "request/header" {
+				s.hasSystemPromptBoundary = true
+			}
 			if e.Data.Turn != nil {
 				if currentTurn == nil || *currentTurn != *e.Data.Turn {
 					currentStep = nil

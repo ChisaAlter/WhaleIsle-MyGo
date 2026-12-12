@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -538,14 +539,27 @@ func guardedCommitHooks(ctx context.Context, root string, p SelectedCommitPlan) 
 		return "", err
 	}
 	names := map[string]bool{"pre-commit": true, "prepare-commit-msg": true, "commit-msg": true, "reference-transaction": true}
-	entries, err := os.ReadDir(original)
-	if err != nil && !os.IsNotExist(err) {
-		os.RemoveAll(dir)
-		return "", err
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			names[entry.Name()] = true
+	hasHooksDir := false
+	info, err := os.Stat(original)
+	if err != nil {
+		if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+			os.RemoveAll(dir)
+			return "", err
+		}
+	} else if info.IsDir() {
+		entries, err := os.ReadDir(original)
+		if err != nil {
+			if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+				os.RemoveAll(dir)
+				return "", err
+			}
+		} else {
+			hasHooksDir = true
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					names[entry.Name()] = true
+				}
+			}
 		}
 	}
 	expectedRef := p.headRef
@@ -559,8 +573,11 @@ func guardedCommitHooks(ctx context.Context, root string, p SelectedCommitPlan) 
 		" echo 'Hook changed HEAD. Review again before committing.' >&2\n exit 1\nfi\n"
 
 	for name := range names {
-		hook := filepath.ToSlash(filepath.Join(original, name))
-		script := "#!/bin/sh\noriginal=" + shellLiteral(hook) + "\nif test -x \"$original\"; then\n \"$original\" \"$@\"\n code=$?\n if test \"$code\" != 0; then exit \"$code\"; fi\nfi\n"
+		script := "#!/bin/sh\n"
+		if hasHooksDir {
+			hook := filepath.ToSlash(filepath.Join(original, name))
+			script += "original=" + shellLiteral(hook) + "\nif test -x \"$original\"; then\n \"$original\" \"$@\"\n code=$?\n if test \"$code\" != 0; then exit \"$code\"; fi\nfi\n"
+		}
 		switch name {
 		case "pre-commit", "prepare-commit-msg", "commit-msg":
 			script += guard

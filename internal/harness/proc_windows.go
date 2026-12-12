@@ -62,12 +62,11 @@ func (j *childJob) terminate() error {
 		return nil
 	}
 	j.mu.Lock()
-	h := j.handle
-	j.mu.Unlock()
-	if h == 0 {
+	defer j.mu.Unlock()
+	if j.handle == 0 {
 		return nil
 	}
-	return windows.TerminateJobObject(h, 1)
+	return windows.TerminateJobObject(j.handle, 1)
 }
 
 func (j *childJob) close() {
@@ -75,10 +74,10 @@ func (j *childJob) close() {
 		return
 	}
 	j.mu.Lock()
-	h := j.handle
-	j.handle = 0
-	j.mu.Unlock()
-	if h != 0 {
+	defer j.mu.Unlock()
+	if j.handle != 0 {
+		h := j.handle
+		j.handle = 0
 		_ = windows.CloseHandle(h)
 	}
 }

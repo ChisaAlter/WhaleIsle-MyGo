@@ -20,7 +20,7 @@ const FileName = "go-resume.json"
 const MaxBytes = 32 << 20
 
 var ErrConflict = errors.New("resume data changed in another instance; keep this window open and resolve the other instance before retrying")
-var ErrBusy = errors.New("resume data is being saved by another instance; retry after it finishes (if all other windows have closed, remove go-resume.json.lock)")
+var ErrBusy = errors.New("resume data is being saved by another instance; retry after it finishes")
 
 // Layout stores preferences, never viewport-constrained measurements.
 type Layout struct {
@@ -218,97 +218,40 @@ func acquireLock(lockPath string) (func(), error) {
 
 func acquireLockAt(lockPath string, root *os.Root) (func(), error) {
 	const lockName = FileName + ".lock"
-	for attempt := 0; attempt < 2; attempt++ {
-		var (
-			f   *os.File
-			err error
-		)
-		if root != nil {
-			f, err = root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		} else {
-			f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		}
-		if errors.Is(err, os.ErrExist) {
-			if attempt == 0 && reclaimStaleLockAt(lockPath, root) {
-				continue
-			}
-			return nil, ErrBusy
-		}
-		if err != nil {
-			return nil, err
-		}
-		rmLock := func() {
-			if root != nil {
-				_ = root.Remove(lockName)
-			} else {
-				_ = os.Remove(lockPath)
-			}
-		}
-		payload, err := json.Marshal(lockOwnerInfo{
-			PID:       os.Getpid(),
-			CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		})
-		if err != nil {
-			_ = f.Close()
-			rmLock()
-			return nil, err
-		}
-		if _, err := f.Write(append(payload, '\n')); err != nil {
-			_ = f.Close()
-			rmLock()
-			return nil, err
-		}
-		if err := f.Close(); err != nil {
-			rmLock()
-			return nil, err
-		}
-		return rmLock, nil
-	}
-	return nil, ErrBusy
-}
-
-// reclaimStaleLock removes a lock file only when it carries a valid owner PID
-// whose process is confirmed dead. Empty/malformed locks or locks owned by a
-// live process (including the current PID) are preserved and rejected as ErrBusy.
-func reclaimStaleLock(lockPath string) bool {
-	return reclaimStaleLockAt(lockPath, nil)
-}
-
-func reclaimStaleLockAt(lockPath string, root *os.Root) bool {
-	const lockName = FileName + ".lock"
 	var (
-		raw []byte
+		f   *os.File
 		err error
 	)
 	if root != nil {
-		raw, err = root.ReadFile(lockName)
+		f, err = rootio.OpenVerifiedRegularLeaf(root, lockName, os.O_CREATE|os.O_RDWR, 0o600)
 	} else {
-		raw, err = os.ReadFile(lockPath)
+		f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	}
 	if err != nil {
-		return errors.Is(err, os.ErrNotExist)
+		return nil, err
 	}
-	var owner lockOwnerInfo
-	if json.Unmarshal(raw, &owner) != nil || owner.PID <= 0 {
-		return false
+	release, err := lockFile(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
 	}
-	if owner.PID == os.Getpid() || lockProcessAlive(owner.PID) {
-		return false
+	writeLockOwnerInfo(f)
+	return release, nil
+}
+
+func writeLockOwnerInfo(f *os.File) {
+	payload, err := json.Marshal(lockOwnerInfo{
+		PID:       os.Getpid(),
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		return
 	}
-	if root != nil {
-		staleName := fmt.Sprintf("%s.stale.%d.%d", lockName, os.Getpid(), time.Now().UnixNano())
-		if err := root.Rename(lockName, staleName); err != nil {
-			return errors.Is(err, os.ErrNotExist)
-		}
-		_ = root.Remove(staleName)
-		return true
+	if err := f.Truncate(0); err != nil {
+		return
 	}
-	// Atomically move the stale lock aside before removing so two concurrent
-	// reclaimers cannot unlink a newly acquired live lock.
-	stalePath := fmt.Sprintf("%s.stale.%d.%d", lockPath, os.Getpid(), time.Now().UnixNano())
-	if err := os.Rename(lockPath, stalePath); err != nil {
-		return errors.Is(err, os.ErrNotExist)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return
 	}
-	_ = os.Remove(stalePath)
-	return true
+	_, _ = f.Write(append(payload, '\n'))
 }

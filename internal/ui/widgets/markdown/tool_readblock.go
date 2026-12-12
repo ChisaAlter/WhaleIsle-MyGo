@@ -36,30 +36,25 @@ func ToolReadBlock(c *ui.Context, label, language string, lines []ReadLine, tota
 	wrap := ui.Local(root, "wrap", func() bool { return false })
 	expanded := ui.Local(root, "expanded", func() bool { return false })
 	copiedUntil := ui.Local(root, "copied-until", func() time.Time { return time.Time{} })
+	highlight := ui.Local(root, "read-highlight", func() toolReadHighlightCache { return toolReadHighlightCache{} })
 	copied := c.Now().Before(*copiedUntil)
 	if copied {
 		c.After(copiedUntil.Sub(c.Now()))
 	}
-	parts := make([]string, len(lines))
 	digits := 3
-	for i, line := range lines {
-		parts[i] = line.Text
-		digits = max(digits, len(strconv.Itoa(line.Number)))
+	for _, line := range lines {
+		digits = max(digits, intDigits(line.Number))
 	}
-	raw := strings.Join(parts, "\n")
 	prefs := theme.RenderPreferences()
 	size := max(float32(1), prefs.Code.Size-2)
 	height := max(float32(1), prefs.Code.Size+6)
-	gutter, _ := c.MeasureText(0, ui.Span{Text: strings.Repeat("0", digits), Font: prefs.Code.Family, Size: size})
+	gutter := highlight.gutter(c, digits, prefs.Code.Family, size)
 	grammar := toolGrammarForHint(language)
-	rows := make([][]ui.Span, len(lines))
-	if grammar != "" {
-		rows = toolReadHighlightedLines(grammar, raw, len(lines), st, size)
-	} else {
-		for i, line := range lines {
-			rows[i] = []ui.Span{{Text: line.Text, Color: st.FG, Size: size}}
-		}
-	}
+	hidden := len(lines) - maxLines
+	head := (maxLines + 1) / 2
+	tail := maxLines - head
+	capped := hidden > 0 && !*expanded
+	useFull := highlight.prepare(grammar, lines, maxLines, capped, head, tail, st, prefs.Code.Family, size)
 	languageLabel := language
 	if grammar == "" {
 		languageLabel = codeLabel(st)
@@ -93,23 +88,19 @@ func ToolReadBlock(c *ui.Context, label, language string, lines []ReadLine, tota
 						icon, label = codeIconCheck, codeCopiedLabel(st)
 					}
 					if toolCodeButton(c.Key("copy"), icon, label, label, st).Clicked() && !copied {
-						c.WriteClipboard(raw)
+						c.WriteClipboard(joinReadLines(lines))
 						*copiedUntil = c.Now().Add(time.Second)
 						c.Invalidate()
 					}
 				}
 			})
 		})
-		hidden := len(lines) - maxLines
-		head := (maxLines + 1) / 2
-		tail := maxLines - head
-		capped := hidden > 0 && !*expanded
 		paint := func() {
 			ui.Column(c.Key("lines")).MinWidth(0).Shrink(0).Selectable().Padding(design.Sp(1.5), design.Sp(5.5), design.Sp(5), design.Sp(5.5)).Children(func() {
 				line := func(i int) {
 					ui.Row(c.Key(lines[i].Number)).MinWidth(0).Shrink(0).MinHeight(height).AlignItems(ui.Start).Children(func() {
 						ui.Text(c, strconv.Itoa(lines[i].Number)).Role(ui.RoleNone).Unselectable().Font(prefs.Code.Family).FontSize(size).FixedLineHeight(height).TextColor(languageInk).Width(gutter).Margin(0, design.Sp(3), 0, 0).TextAlign(ui.End).NoWrap().Shrink(0)
-						text := ui.RichText(c, rows[i]...).Font(prefs.Code.Family).FontSize(size).FixedLineHeight(height).TextColor(st.FG).MinWidth(0).MinHeight(height).Shrink(0).Selectable()
+						text := ui.RichText(c, highlight.row(i, len(lines), useFull)...).Font(prefs.Code.Family).FontSize(size).FixedLineHeight(height).TextColor(st.FG).MinWidth(0).MinHeight(height).Shrink(0).Selectable()
 						if !*wrap {
 							text.NoWrap()
 						} else {
@@ -184,4 +175,205 @@ func toolReadHighlightedLines(grammar, raw string, count int, st Style, size flo
 		}
 	}
 	return rows
+}
+
+type toolReadHighlightCache struct {
+	grammar        string
+	dark           bool
+	fg             ui.Color
+	muted          ui.Color
+	codeBG         ui.Color
+	hasCodeSurface bool
+	lineNumbers    bool
+	font           string
+	size           float32
+
+	fullReady bool
+	fullTexts []string
+	fullRows  [][]ui.Span
+
+	foldReady     bool
+	foldLineCount int
+	foldMaxLines  int
+	headTexts     []string
+	tailTexts     []string
+	headRows      [][]ui.Span
+	tailRows      [][]ui.Span
+
+	gutterReady  bool
+	gutterDigits int
+	gutterFont   string
+	gutterSize   float32
+	gutterWidth  float32
+}
+
+func (c *toolReadHighlightCache) sameStyle(grammar string, st Style, font string, size float32) bool {
+	return c.grammar == grammar &&
+		c.dark == st.Dark &&
+		c.fg == st.FG &&
+		c.muted == st.Muted &&
+		c.codeBG == st.CodeBG &&
+		c.hasCodeSurface == (st.CodeSurface != nil) &&
+		c.lineNumbers == st.LineNumbers &&
+		c.font == font &&
+		c.size == size
+}
+
+func (c *toolReadHighlightCache) setStyle(grammar string, st Style, font string, size float32) {
+	c.grammar = grammar
+	c.dark = st.Dark
+	c.fg = st.FG
+	c.muted = st.Muted
+	c.codeBG = st.CodeBG
+	c.hasCodeSurface = st.CodeSurface != nil
+	c.lineNumbers = st.LineNumbers
+	c.font = font
+	c.size = size
+}
+
+func (c *toolReadHighlightCache) gutter(ctx *ui.Context, digits int, font string, size float32) float32 {
+	if !c.gutterReady || c.gutterDigits != digits || c.gutterFont != font || c.gutterSize != size {
+		c.gutterWidth, _ = ctx.MeasureText(0, ui.Span{Text: strings.Repeat("0", digits), Font: font, Size: size})
+		c.gutterDigits = digits
+		c.gutterFont = font
+		c.gutterSize = size
+		c.gutterReady = true
+	}
+	return c.gutterWidth
+}
+
+func (c *toolReadHighlightCache) prepare(grammar string, lines []ReadLine, maxLines int, capped bool, head, tail int, st Style, font string, size float32) bool {
+	if !c.sameStyle(grammar, st, font, size) {
+		c.fullReady = false
+		c.fullTexts = nil
+		c.fullRows = nil
+		c.foldReady = false
+		c.headTexts = nil
+		c.tailTexts = nil
+		c.headRows = nil
+		c.tailRows = nil
+	}
+	if c.fullReady && readLinesMatch(c.fullTexts, lines) {
+		return true
+	}
+	if capped {
+		headSlice := lines[:head]
+		tailSlice := lines[len(lines)-tail:]
+		if c.foldReady && c.foldLineCount == len(lines) && c.foldMaxLines == maxLines &&
+			readLinesMatch(c.headTexts, headSlice) && readLinesMatch(c.tailTexts, tailSlice) {
+			return false
+		}
+		c.fullReady = false
+		c.fullTexts = nil
+		c.fullRows = nil
+		c.headRows = highlightReadSlice(grammar, headSlice, st, size)
+		c.tailRows = highlightReadSlice(grammar, tailSlice, st, size)
+		c.headTexts = copyReadLineTexts(headSlice)
+		c.tailTexts = copyReadLineTexts(tailSlice)
+		c.foldLineCount = len(lines)
+		c.foldMaxLines = maxLines
+		c.foldReady = true
+		c.setStyle(grammar, st, font, size)
+		return false
+	}
+	c.foldReady = false
+	c.headTexts = nil
+	c.tailTexts = nil
+	c.headRows = nil
+	c.tailRows = nil
+	c.fullRows = highlightReadSlice(grammar, lines, st, size)
+	c.fullTexts = copyReadLineTexts(lines)
+	c.fullReady = true
+	c.setStyle(grammar, st, font, size)
+	return true
+}
+
+func (c *toolReadHighlightCache) row(i, total int, useFull bool) []ui.Span {
+	if useFull {
+		return c.fullRows[i]
+	}
+	if i < len(c.headRows) {
+		return c.headRows[i]
+	}
+	if tailStart := total - len(c.tailRows); i >= tailStart && i < total {
+		return c.tailRows[i-tailStart]
+	}
+	return nil
+}
+
+func highlightReadSlice(grammar string, lines []ReadLine, st Style, size float32) [][]ui.Span {
+	if len(lines) == 0 {
+		return nil
+	}
+	if grammar != "" {
+		return toolReadHighlightedLines(grammar, joinReadLines(lines), len(lines), st, size)
+	}
+	rows := make([][]ui.Span, len(lines))
+	for i, line := range lines {
+		rows[i] = []ui.Span{{Text: line.Text, Color: st.FG, Size: size}}
+	}
+	return rows
+}
+
+func joinReadLines(lines []ReadLine) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	total := len(lines) - 1
+	for _, line := range lines {
+		total += len(line.Text)
+	}
+	var b strings.Builder
+	b.Grow(total)
+	for i, line := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(line.Text)
+	}
+	return b.String()
+}
+
+func readLinesMatch(cached []string, lines []ReadLine) bool {
+	if len(cached) != len(lines) {
+		return false
+	}
+	for i, line := range lines {
+		if cached[i] != line.Text {
+			return false
+		}
+	}
+	return true
+}
+
+func copyReadLineTexts(lines []ReadLine) []string {
+	if len(lines) == 0 {
+		return nil
+	}
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		out[i] = line.Text
+	}
+	return out
+}
+
+func intDigits(n int) int {
+	if n == 0 {
+		return 1
+	}
+	d := 0
+	if n < 0 {
+		d = 1
+		u := uint64(-(n + 1)) + 1
+		for u > 0 {
+			d++
+			u /= 10
+		}
+		return d
+	}
+	for n > 0 {
+		d++
+		n /= 10
+	}
+	return d
 }

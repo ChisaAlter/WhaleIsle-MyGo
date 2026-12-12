@@ -315,6 +315,7 @@ func StartPRGeneration(timeout time.Duration, root string, progress *Progress, p
 			phase := phases.Done
 			if err != nil {
 				phase = phases.Failed
+				progress.RecordFailureDetails("", err)
 			}
 			progress.Finish(phase, err != nil)
 		}
@@ -373,6 +374,7 @@ func StartRemotePreparation(timeout time.Duration, progress *Progress, in Remote
 			phase := in.DonePhase
 			if out.Err != nil {
 				phase = in.FailedPhase
+				progress.RecordFailureDetails("", out.Err)
 			}
 			progress.Finish(phase, out.Err != nil)
 		}
@@ -466,6 +468,7 @@ func StartCommitPreparation(timeout time.Duration, progress *Progress, in Commit
 			phase := in.DonePhase
 			if out.Err != nil {
 				phase = in.FailedPhase
+				progress.RecordFailureDetails("", out.Err)
 			}
 			progress.Finish(phase, out.Err != nil)
 		}
@@ -513,15 +516,10 @@ func StartProgressOperation(timeout time.Duration, progress *Progress, phases Pr
 			if result.Committed && result.Err != nil {
 				phase = phases.PartialCommitFailed
 			}
-			details := result.Text
 			if result.Err != nil {
-				if details != "" {
-					details += "\n"
-				}
-				details += result.Err.Error()
-			}
-			if details != "" {
-				progress.SetDetails(details)
+				progress.RecordFailureDetails(result.Text, result.Err)
+			} else if result.Text != "" {
+				progress.SetDetails(result.Text)
 			}
 			if result.Err == nil && result.RepositoryURL != "" {
 				progress.SetRepositoryAction(result.RepositoryURL)
