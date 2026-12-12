@@ -5741,7 +5741,9 @@ func mainView(c *ui.Context) {
 								c.AutoAllowTools = on
 							})
 						},
-						ConnectionBanner: connBanner,
+						ConnectionBanner:  connBanner,
+						CheckpointBanner:  state.resumeCheckpointBanner(),
+						OnRetryCheckpoint: state.retryResumeCheckpoint,
 						HostStatus: func(c *ui.Context) {
 							if mainDestination == routeConversation {
 								state.workbenchHostStatus(c, win, st, sup, logs)

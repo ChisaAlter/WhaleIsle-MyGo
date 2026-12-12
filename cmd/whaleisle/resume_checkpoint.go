@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -17,6 +18,42 @@ import (
 const resumeCaptureInterval = 500 * time.Millisecond
 const resumeCheckpointDelay = 600 * time.Millisecond
 const resumeCheckpointMaxWait = 5 * time.Second
+const resumeCheckpointRetryBase = time.Second
+const resumeCheckpointRetryMax = 30 * time.Second
+const resumeCheckpointMaxRetries = 5
+
+type resumeCheckpointErrClass uint8
+
+const (
+	resumeCheckpointErrNone resumeCheckpointErrClass = iota
+	resumeCheckpointErrCapture
+	resumeCheckpointErrRetryableWrite
+	resumeCheckpointErrConflict
+)
+
+func classifyResumeWriteErr(err error) resumeCheckpointErrClass {
+	if err == nil {
+		return resumeCheckpointErrNone
+	}
+	if errors.Is(err, recovery.ErrConflict) {
+		return resumeCheckpointErrConflict
+	}
+	return resumeCheckpointErrRetryableWrite
+}
+
+func resumeCheckpointBackoff(attempt int) time.Duration {
+	if attempt <= 1 {
+		return resumeCheckpointRetryBase
+	}
+	delay := resumeCheckpointRetryBase
+	for i := 1; i < attempt; i++ {
+		if delay >= resumeCheckpointRetryMax/2 {
+			return resumeCheckpointRetryMax
+		}
+		delay *= 2
+	}
+	return min(delay, resumeCheckpointRetryMax)
+}
 
 type resumeCheckpointTimer interface{ Stop() bool }
 
@@ -50,6 +87,9 @@ type resumeCheckpoint struct {
 	paused        int
 	closed        bool
 	err           error
+	errClass      resumeCheckpointErrClass
+	retryAttempts int
+	retryAt       time.Time
 	errorSerial   uint64
 	noticedSerial uint64
 }
@@ -114,7 +154,7 @@ func (q *resumeCheckpoint) stage(next recovery.State, captureErr error, now time
 	var data []byte
 	if captureErr == nil {
 		data, captureErr = json.Marshal(next)
-		if len(data) > recovery.MaxBytes {
+		if captureErr == nil && len(data) > recovery.MaxBytes {
 			captureErr = fmt.Errorf(i18n.T(i18n.KeyCmdResumeSnapshotLimit), recovery.MaxBytes>>20)
 		}
 	}
@@ -125,12 +165,16 @@ func (q *resumeCheckpoint) stage(next recovery.State, captureErr error, now time
 	}
 	if captureErr != nil {
 		// An older valid payload is not the current UI state. Preserve the UI
-		// and original file, and require an explicit fresh capture on Retry.
+		// and original file, and require a valid subsequent capture or Retry.
 		q.pending = nil
 		q.hasDigest = false
 		q.stopWriteLocked()
-		q.setErrorLocked(captureErr)
+		q.resetBackoffLocked()
+		q.setErrorLocked(captureErr, resumeCheckpointErrCapture)
 		return
+	}
+	if q.errClass == resumeCheckpointErrCapture {
+		q.clearErrorLocked()
 	}
 	digest := sha256.Sum256(data)
 	if !q.hasDigest || digest != q.digest {
@@ -154,19 +198,74 @@ func (q *resumeCheckpoint) stopWriteLocked() {
 	}
 }
 
-func (q *resumeCheckpoint) setErrorLocked(err error) {
-	if q.err == nil || q.err.Error() != err.Error() {
+func (q *resumeCheckpoint) resetBackoffLocked() {
+	q.retryAttempts = 0
+	q.retryAt = time.Time{}
+}
+
+func (q *resumeCheckpoint) clearErrorLocked() {
+	q.err = nil
+	q.errClass = resumeCheckpointErrNone
+	q.resetBackoffLocked()
+}
+
+func (q *resumeCheckpoint) blockedByErrorLocked() bool {
+	if q.err == nil {
+		return false
+	}
+	return q.errClass != resumeCheckpointErrRetryableWrite || q.retryAttempts > resumeCheckpointMaxRetries
+}
+
+func (q *resumeCheckpoint) visibleErrorLocked() error {
+	if !q.blockedByErrorLocked() {
+		return nil
+	}
+	return q.err
+}
+
+func (q *resumeCheckpoint) visibleError() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return nil
+	}
+	return q.visibleErrorLocked()
+}
+
+func (q *resumeCheckpoint) setErrorLocked(err error, class resumeCheckpointErrClass) {
+	if q.err == nil || q.err.Error() != err.Error() || q.errClass != class {
 		q.errorSerial++
 	}
 	q.err = err
+	q.errClass = class
+}
+
+func (q *resumeCheckpoint) recordWriteErrorLocked(err error, now time.Time) {
+	class := classifyResumeWriteErr(err)
+	if class == resumeCheckpointErrRetryableWrite {
+		q.retryAttempts++
+		if q.retryAttempts <= resumeCheckpointMaxRetries {
+			q.retryAt = now.Add(resumeCheckpointBackoff(q.retryAttempts))
+		} else {
+			q.retryAt = time.Time{}
+		}
+	} else {
+		q.resetBackoffLocked()
+	}
+	q.setErrorLocked(err, class)
 }
 
 func (q *resumeCheckpoint) armLocked(now time.Time) {
-	if q.closed || q.paused > 0 || q.err != nil || q.running != nil || q.pending == nil || q.writeTimer != nil {
+	if q.closed || q.paused > 0 || q.blockedByErrorLocked() || q.running != nil || q.pending == nil || q.writeTimer != nil {
 		return
 	}
-	delay := max(time.Duration(0), resumeCheckpointDelay-now.Sub(q.changedAt))
-	delay = min(delay, max(time.Duration(0), resumeCheckpointMaxWait-now.Sub(q.pending.queuedAt)))
+	var delay time.Duration
+	if q.errClass == resumeCheckpointErrRetryableWrite && !q.retryAt.IsZero() {
+		delay = max(time.Duration(0), q.retryAt.Sub(now))
+	} else {
+		delay = max(time.Duration(0), resumeCheckpointDelay-now.Sub(q.changedAt))
+		delay = min(delay, max(time.Duration(0), resumeCheckpointMaxWait-now.Sub(q.pending.queuedAt)))
+	}
 	epoch := q.writeEpoch
 	q.writeTimer = q.afterFunc(delay, func() { q.write(epoch) })
 }
@@ -178,7 +277,7 @@ func (q *resumeCheckpoint) write(epoch uint64) {
 		return // A timer already dispatched before its newer capture canceled it.
 	}
 	q.writeTimer = nil
-	if q.closed || q.paused > 0 || q.err != nil || q.running != nil || q.pending == nil {
+	if q.closed || q.paused > 0 || q.blockedByErrorLocked() || q.running != nil || q.pending == nil {
 		q.mu.Unlock()
 		return
 	}
@@ -190,13 +289,16 @@ func (q *resumeCheckpoint) write(epoch uint64) {
 	err := q.owner.Update(func(state *recovery.State) { applyResumeOwned(state, record.state) })
 	q.mu.Lock()
 	q.running = nil
+	now := q.nowTime()
 	if err != nil {
 		if q.pending == nil {
 			q.pending = record
 		}
-		q.setErrorLocked(err)
+		q.recordWriteErrorLocked(err, now)
+	} else {
+		q.clearErrorLocked()
 	}
-	q.armLocked(q.nowTime())
+	q.armLocked(now)
 	notify, active := q.invalidate, !q.closed
 	close(done)
 	q.mu.Unlock()
@@ -234,14 +336,16 @@ func (q *resumeCheckpoint) acceptFinal(next recovery.State) {
 	q.mu.Lock()
 	q.revision++
 	q.digest, q.hasDigest = sha256.Sum256(data), true
-	q.pending, q.err = nil, nil
+	q.pending = nil
+	q.clearErrorLocked()
 	q.stopWriteLocked()
 	q.mu.Unlock()
 }
 
 func (q *resumeCheckpoint) retry() {
 	q.mu.Lock()
-	q.err, q.forceCapture = nil, true
+	q.clearErrorLocked()
+	q.forceCapture = true
 	notify, active := q.invalidate, !q.closed
 	q.mu.Unlock()
 	// Do not write an old pending revision here. The next UI frame captures
@@ -352,9 +456,11 @@ func (s *mainState) applyThrottledResumeCheckpoint() {
 	if closed {
 		return
 	}
+	hadVisible := checkpoint.visibleError() != nil
 	checkpoint.stage(next, err, now)
 	checkpoint.mu.Lock()
-	show := checkpoint.err != nil && checkpoint.errorSerial != checkpoint.noticedSerial
+	visibleErr := checkpoint.visibleErrorLocked()
+	show := (visibleErr != nil && checkpoint.errorSerial != checkpoint.noticedSerial) || (hadVisible && visibleErr == nil)
 	checkpoint.mu.Unlock()
 	if show && notify != nil {
 		ui.FrameTraceCause("resume-checkpoint")
@@ -373,6 +479,7 @@ func (s *mainState) syncResumeCheckpoint(c *ui.Context) {
 	if checkpoint == nil {
 		return
 	}
+	hadVisible := checkpoint.visibleError() != nil
 	if checkpoint.dueWithCapture(checkpoint.nowTime(), c.Services().Invalidate, captureFn) {
 		s.mu.Lock()
 		next, err := s.captureResumeOwnedLocked()
@@ -380,15 +487,59 @@ func (s *mainState) syncResumeCheckpoint(c *ui.Context) {
 		checkpoint.stage(next, err, checkpoint.nowTime())
 	}
 	checkpoint.mu.Lock()
-	err := checkpoint.err
+	err := checkpoint.visibleErrorLocked()
 	show := err != nil && checkpoint.errorSerial != checkpoint.noticedSerial
 	if show {
 		checkpoint.noticedSerial = checkpoint.errorSerial
 	}
+	cleared := hadVisible && err == nil
 	checkpoint.mu.Unlock()
 	if show {
-		s.reportResumeCheckpointFailure(err)
+		s.recordResumeCheckpointFailureLog(err)
+		ui.FrameTraceCause("resume-checkpoint")
+		c.Services().Invalidate()
+	} else if cleared {
+		ui.FrameTraceCause("resume-checkpoint")
+		c.Services().Invalidate()
 	}
+}
+
+func (s *mainState) resumeCheckpointBanner() string {
+	s.mu.Lock()
+	if s.resumeStore == nil || s.resumeError != "" || s.quitting || s.coldLoading {
+		s.mu.Unlock()
+		return ""
+	}
+	checkpoint := s.resumeCheckpoint
+	s.mu.Unlock()
+	if checkpoint == nil {
+		return ""
+	}
+	err := checkpoint.visibleError()
+	if err == nil {
+		return ""
+	}
+	return errcopy.Under(i18n.T(i18n.KeyCmdResumeStateWasNotSaved), err)
+}
+
+func (s *mainState) retryResumeCheckpoint() {
+	s.mu.Lock()
+	checkpoint := s.resumeCheckpoint
+	s.mu.Unlock()
+	if checkpoint != nil {
+		checkpoint.retry()
+	}
+}
+
+func (s *mainState) recordResumeCheckpointFailureLog(err error) string {
+	if err == nil {
+		return ""
+	}
+	sentence := errcopy.Under(i18n.T(i18n.KeyCmdResumeStateWasNotSaved), err)
+	s.mu.Lock()
+	s.appendBootLogLocked(sentence + " [" + err.Error() + "]") // raw-ok: the exported boot log, never copy
+	s.mu.Unlock()
+	return sentence
 }
 
 // reportResumeCheckpointFailure writes a failed capture where the person works:
@@ -396,12 +547,11 @@ func (s *mainState) syncResumeCheckpoint(c *ui.Context) {
 // succeeds or another action speaks. A failed save is never a toast over the
 // page, and the raw error still reaches the log the sentence points at.
 func (s *mainState) reportResumeCheckpointFailure(err error) {
-	if err == nil {
+	sentence := s.recordResumeCheckpointFailureLog(err)
+	if sentence == "" {
 		return
 	}
-	sentence := errcopy.Under(i18n.T(i18n.KeyCmdResumeStateWasNotSaved), err)
 	s.mu.Lock()
-	s.appendBootLogLocked(sentence + " [" + err.Error() + "]") // raw-ok: the exported boot log, never copy
 	sessions := s.sessions
 	s.mu.Unlock()
 	if sessions == nil {

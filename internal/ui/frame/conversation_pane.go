@@ -179,6 +179,7 @@ func paintConversationAreaPtr(
 		chat.StatusView(c, chat.Model{
 			Snapshot: snap, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
 			ConnectionBanner: m.ConnectionBanner, OnReconnect: m.OnReconnect,
+			CheckpointBanner: m.CheckpointBanner, OnRetryCheckpoint: m.OnRetryCheckpoint,
 		})
 		conversationHistoryStatus(c, *m, snap, muted)
 		// ConversationRoot: same chatContent column for transcript + docked composer.
@@ -373,6 +374,8 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, 
 		FullColumnViewport: true,
 		ConnectionBanner:   m.ConnectionBanner,
 		OnReconnect:        m.OnReconnect,
+		CheckpointBanner:   m.CheckpointBanner,
+		OnRetryCheckpoint:  m.OnRetryCheckpoint,
 		FeedbackStore:      m.Store,
 		HistoryStore:       m.Store,
 		OnMessageFeedback: func(messageID, rating, note string) {
