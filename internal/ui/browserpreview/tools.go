@@ -158,7 +158,7 @@ func (b *Controller) browserDeviceViewport(h *desktop.Host) *mygo.Rectangle {
 			return b.viewport
 		}
 		bounds := b.parent.ContentBounds()
-		height := b.chromeHeight()
+		height := b.chromeHeight(b.chromeLayout(b.frameContext, float32(bounds.Width)))
 		seat = mygo.Rectangle{Y: chrome.TitleBarHeight + height, Width: bounds.Width, Height: max(0, bounds.Height-chrome.TitleBarHeight-height)}
 	}
 	s := t.tools.settings
@@ -166,33 +166,49 @@ func (b *Controller) browserDeviceViewport(h *desktop.Host) *mygo.Rectangle {
 	return &mygo.Rectangle{X: seat.X + x, Y: seat.Y + y, Width: w, Height: height}
 }
 
-func (b *Controller) toolControls(c *ui.Context, t *Tab, state desktop.State) {
+func (b *Controller) toolControls(c *ui.Context, t *Tab, state desktop.State, twoRows bool) {
 	if !browserWebTab(t) || !t.tools.settings.Device {
 		return
 	}
-	s := &t.tools.settings
 	disabled := t.Host == nil || state.Loading || t.tools.operation != nil || b.operation != nil || b.recording != nil
-	ui.Row(c).FillWidth().MinWidth(0).Height(32).Gap(design.Sp(1)).AlignItems(ui.Center).Label(browserPreviewText("deviceToolbarAria")).Children(func() {
+	b.renderDeviceControls(c, t, disabled, twoRows)
+}
+
+func (b *Controller) renderDeviceControls(c *ui.Context, t *Tab, disabled, twoRows bool) {
+	s := &t.tools.settings
+	preset := func() {
 		label := s.Preset
 		if label == "" {
 			label = browserPreviewText("viewportResponsive")
 		}
-		ui.MenuButton(c, label, func(menu *ui.Menu) {
-			for _, preset := range browserDevicePresets {
-				if menu.Item(fmt.Sprintf("%s · %d × %d", preset.Name, preset.Width, preset.Height)).Checked(s.Preset == preset.Name).Chosen() {
-					b.updateBrowserDevice(t, preset.Width, preset.Height, preset.Name)
+		selectPreset := ui.MenuButton(c, label, func(menu *ui.Menu) {
+			for _, p := range browserDevicePresets {
+				if menu.Item(fmt.Sprintf("%s · %d × %d", p.Name, p.Width, p.Height)).Checked(s.Preset == p.Name).Chosen() && !disabled {
+					b.updateBrowserDevice(t, p.Width, p.Height, p.Name)
 				}
 			}
-		}).Label(browserPreviewText("viewportPreset")).Height(28).MaxWidth(125).Disabled(disabled)
-		var submitted bool
-		ui.Box(c).Width(58).Children(func() {
-			submitted = coss.Input(c, &s.WidthDraft, coss.InputOptions{Size: coss.InputSM, Label: browserPreviewText("viewportWidth"), Disabled: disabled}).Submitted()
-		})
-		ui.Text(c, "×").FontSize(11)
-		ui.Box(c).Width(58).Children(func() {
-			submitted = coss.Input(c, &s.HeightDraft, coss.InputOptions{Size: coss.InputSM, Label: browserPreviewText("viewportHeight"), Disabled: disabled}).Submitted() || submitted
-		})
-		if coss.Button(c, "↵", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: disabled}).Size(28, 28).Padding(0).Label(browserPreviewText("viewportDimensions")).Clicked() || submitted {
+		}).Label(browserPreviewText("viewportPreset")).Tooltip(label).Height(28).MinWidth(0).Disabled(disabled)
+		if twoRows {
+			selectPreset.Grow(1)
+		} else {
+			selectPreset.MaxWidth(220).Shrink(1)
+		}
+	}
+	dimensions := func() {
+		buildInput := func(draft *string, label string) bool {
+			submitted := false
+			ui.Box(c).Width(58).MinWidth(0).Shrink(1).Children(func() {
+				input := coss.Input(c, draft, coss.InputOptions{Size: coss.InputSM, Label: label, Disabled: disabled})
+				submitted = input.Submitted() && !input.Composing()
+			})
+			return submitted
+		}
+		widthSubmitted := buildInput(&s.WidthDraft, browserPreviewText("viewportWidth"))
+		ui.Text(c, "×").FontSize(11).Shrink(0)
+		heightSubmitted := buildInput(&s.HeightDraft, browserPreviewText("viewportHeight"))
+		apply := browserChromeLabel("应用尺寸", "Apply dimensions")
+		if (coss.Button(c, "↵", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: disabled}).
+			Size(28, 28).Shrink(0).Padding(0).Label(apply).Tooltip(apply).Clicked() || widthSubmitted || heightSubmitted) && !disabled {
 			w, h, err := s.dimensions(s.WidthDraft, s.HeightDraft)
 			if err != nil {
 				t.fail("", err)
@@ -200,14 +216,38 @@ func (b *Controller) toolControls(c *ui.Context, t *Tab, state desktop.State) {
 				b.updateBrowserDevice(t, w, h, "")
 			}
 		}
-		if coss.Button(c, "↻", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: disabled}).Size(28, 28).Padding(0).Label(browserPreviewText("viewportRotate")).Clicked() {
+		rotate := browserPreviewText("viewportRotate")
+		if coss.Button(c, "↻", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM, Disabled: disabled}).
+			Size(28, 28).Shrink(0).Padding(0).Label(rotate).Tooltip(rotate).Clicked() {
 			b.updateBrowserDevice(t, s.Height, s.Width, s.Preset)
 		}
-		ui.Box(c).Grow(1)
-		if coss.Button(c, "×", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).Size(28, 28).Padding(0).Label(browserPreviewText("deviceToolbarHide")).Clicked() {
+	}
+	closeToolbar := func() {
+		closeLabel := browserPreviewText("deviceToolbarHide")
+		if coss.Button(c, "×", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonSM}).
+			Size(28, 28).Shrink(0).Padding(0).Label(closeLabel).Tooltip(closeLabel).Clicked() {
 			s.Device = false
-			b.showHost(t.Host)
+			if t.Host != nil {
+				b.showHost(t.Host)
+			}
 			b.update()
 		}
+	}
+	row := func() ui.Element {
+		return ui.Row(c).FillWidth().MinWidth(0).Height(browserDeviceRowHeight).Gap(design.Sp(1)).AlignItems(ui.Center)
+	}
+	if twoRows {
+		ui.Column(c.Key("device-toolbar")).FillWidth().MinWidth(0).Height(2 * browserDeviceRowHeight).
+			Label(browserPreviewText("deviceToolbarAria")).Children(func() {
+			row().Children(func() { preset(); closeToolbar() })
+			row().Children(dimensions)
+		})
+		return
+	}
+	row().Label(browserPreviewText("deviceToolbarAria")).Children(func() {
+		preset()
+		dimensions()
+		ui.Box(c).Grow(1).MinWidth(0)
+		closeToolbar()
 	})
 }

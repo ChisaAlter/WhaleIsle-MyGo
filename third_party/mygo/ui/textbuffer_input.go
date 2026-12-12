@@ -84,6 +84,7 @@ func bufferInputBase(c *context, value *TextBuffer, multiline bool) *node {
 	ed := st.editor
 	ed.syncBuffer()
 	ed.multiline = multiline
+	ed.codeIndent = 0
 	if multiline && ed.area == nil {
 		ed.area = &area{reveal: true}
 	}
