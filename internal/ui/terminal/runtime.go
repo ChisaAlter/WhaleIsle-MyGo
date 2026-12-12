@@ -30,7 +30,7 @@ func prepareNativeRuntime() error {
 	}
 	err := terminalruntime.WithVerifiedLibrary(runtime.GOOS+"-"+runtime.GOARCH, dirs, func() error {
 		if err := myterm.Load(); err != nil {
-			return fmt.Errorf("原生终端运行库加载失败，请检查安装包后重启应用：%w", err)
+			return fmt.Errorf("原生终端运行库加载失败，请检查安装包后重启应用：%w", err) // detail-ok: returns wrapped Go error for caller handling, not view state
 		}
 		return nil
 	})

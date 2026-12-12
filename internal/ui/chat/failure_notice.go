@@ -26,7 +26,7 @@ func terminalFailure(msg session.Message) (turnFailure, bool) {
 		message, code := displayFailure(r.Error)
 		return turnFailure{Message: message, Code: code}, true
 	case r.Kind == "aborted" && r.Reason.Kind == "hook" && r.Reason.Reason == "deepseek-account/signed-out":
-		return turnFailure{Message: i18n.T(i18n.KeyChatRetrySignedOut), Code: "ACCOUNT_SIGNED_OUT"}, true
+		return turnFailure{Message: i18n.T(i18n.KeyChatRetrySignedOut), Code: "ACCOUNT_SIGNED_OUT"}, true // raw-ok: deliberate stable sign-out diagnostic code
 	default:
 		return turnFailure{}, false
 	}

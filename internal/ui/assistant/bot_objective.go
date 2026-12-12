@@ -51,7 +51,7 @@ func botObjectiveStatus(c *ui.Context, s pluginrpc.DshbotObjectiveStatus, fg, mu
 		return
 	}
 	g := s.Goal
-	ui.Text(c, fmt.Sprintf("Live phase: %s · activation: %s\nRounds started: %d / %d", g.Phase, g.Activation, g.RoundsStarted, g.MaxGoalRounds)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+	ui.Text(c, fmt.Sprintf(whaleSectionCopy("实时阶段：%s · 激活状态：%s\n已开始轮数：%d / %d", "Live phase: %s · activation: %s\nRounds started: %d / %d"), g.Phase, g.Activation, g.RoundsStarted, g.MaxGoalRounds)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 	if g.Blocker != nil {
 		ui.Text(c, "Host blocker: "+g.Blocker.Code+" · "+g.Blocker.Message).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 	}

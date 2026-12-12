@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"whaleisle/internal/state"
 )
 
 type RenderAssetsState int
@@ -33,14 +35,14 @@ type RenderAssetsSnapshot struct {
 	State           RenderAssetsState
 	DownloadedBytes int64
 	TotalBytes      int64
-	Error           string
+	Fault           *state.Fault
 	ActiveRoot      string
 }
 
 type renderDownloadState struct {
 	mu            sync.Mutex
 	downloading   bool
-	errText       string
+	fault         *state.Fault
 	downloaded    atomic.Int64
 	total         int64
 	cancel        context.CancelFunc
@@ -250,7 +252,7 @@ func (p *Companion) RenderAssetsStatus() RenderAssetsSnapshot {
 
 	p.renderDownload.mu.Lock()
 	downloading := p.renderDownload.downloading
-	errText := p.renderDownload.errText
+	fault := p.renderDownload.fault
 	total := p.renderDownload.total
 	if total <= 0 {
 		total = defaultTotal
@@ -279,11 +281,11 @@ func (p *Companion) RenderAssetsStatus() RenderAssetsSnapshot {
 		p.renderDownload.cachedReady = false
 		p.renderDownload.cachedValid = false
 		p.renderDownload.mu.Unlock()
-		if errText != "" {
+		if fault != nil {
 			return RenderAssetsSnapshot{
 				State:      RenderAssetsError,
 				TotalBytes: total,
-				Error:      errText,
+				Fault:      fault,
 				ActiveRoot: activeRoot,
 			}
 		}
@@ -313,11 +315,11 @@ func (p *Companion) RenderAssetsStatus() RenderAssetsSnapshot {
 			ActiveRoot:      activeRoot,
 		}
 	}
-	if errText != "" {
+	if fault != nil {
 		return RenderAssetsSnapshot{
 			State:      RenderAssetsError,
 			TotalBytes: total,
-			Error:      errText,
+			Fault:      fault,
 			ActiveRoot: activeRoot,
 		}
 	}
@@ -386,23 +388,23 @@ func (p *Companion) StartDownloadRenderAssets(wake func()) {
 	}
 	if specErr != nil || destRoot == "" {
 		if specErr != nil {
-			p.renderDownload.errText = specErr.Error()
+			p.renderDownload.fault = state.FaultOf(specErr)
 		} else {
-			p.renderDownload.errText = "render asset destination unavailable"
+			p.renderDownload.fault = state.FaultOf(errors.New("render asset destination unavailable"))
 		}
 		p.renderDownload.mu.Unlock()
 		notify()
 		return
 	}
 	if st, err := os.Lstat(destRoot); err == nil && (st.Mode()&os.ModeSymlink != 0 || !st.IsDir()) {
-		p.renderDownload.errText = "render asset destination is not a regular directory"
+		p.renderDownload.fault = state.FaultOf(errors.New("render asset destination is not a regular directory"))
 		p.renderDownload.mu.Unlock()
 		notify()
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	p.renderDownload.downloading = true
-	p.renderDownload.errText = ""
+	p.renderDownload.fault = nil
 	p.renderDownload.total = totalBytes
 	p.renderDownload.downloaded.Store(0)
 	p.renderDownload.cancel = cancel
@@ -420,12 +422,12 @@ func (p *Companion) StartDownloadRenderAssets(wake func()) {
 		p.renderDownload.cachedValid = false
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				p.renderDownload.errText = ""
+				p.renderDownload.fault = nil
 			} else {
-				p.renderDownload.errText = err.Error()
+				p.renderDownload.fault = state.FaultOf(err)
 			}
 		} else {
-			p.renderDownload.errText = ""
+			p.renderDownload.fault = nil
 			p.renderDownload.downloaded.Store(totalBytes)
 			p.renderDownload.reloadPending = true
 		}

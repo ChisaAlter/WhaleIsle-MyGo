@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"whaleisle/internal/config"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/storelocale"
 )
 
@@ -385,7 +386,7 @@ func (p *Companion) saveMotionAnchor(position motionPoint) {
 	p.motionSave.schedule(p.Store, anchor, func(err error) {
 		// Preserve the store's conflict/error semantics; never reload and retry
 		// a stale whole-config write or continuously retry an idle timer.
-		msg := storelocale.T(storelocale.KeyDesktopPetPetPositionWasNotSaved) + err.Error()
+		msg := storelocale.T(storelocale.KeyDesktopPetPetPositionWasNotSaved) + errcopy.Sentence(err)
 		if w != nil && !w.IsDestroyed() {
 			w.Update(func() {
 				p.Error = msg
@@ -396,7 +397,7 @@ func (p *Companion) saveMotionAnchor(position motionPoint) {
 
 func (p *Companion) flushMotionAnchor() {
 	if err := p.motionSave.flush(); err != nil && (p.win == nil || p.win.IsDestroyed()) {
-		p.Error = storelocale.T(storelocale.KeyDesktopPetPetPositionWasNotSaved) + err.Error()
+		p.Error = storelocale.T(storelocale.KeyDesktopPetPetPositionWasNotSaved) + errcopy.Sentence(err)
 	}
 }
 

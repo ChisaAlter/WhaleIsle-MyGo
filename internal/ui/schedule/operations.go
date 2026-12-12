@@ -136,7 +136,7 @@ func (p *Panel) manualTaskDialog(c *ui.Context, m Model, snap schedstore.ViewSta
 			}).Clicked() {
 				timing, err := draft.task.validatedChange()
 				if err != nil {
-					draft.message = err.Error()
+					draft.message = validationMessage(err)
 					return
 				}
 				if draft.task.Kind == "at" {
@@ -148,7 +148,7 @@ func (p *Panel) manualTaskDialog(c *ui.Context, m Model, snap schedstore.ViewSta
 				}
 				destination, err := draft.destination.request(m, schedstore.DeliveryTarget{})
 				if err != nil {
-					draft.message = err.Error()
+					draft.message = validationMessage(err)
 					return
 				}
 				draft.serial = m.Store.StartOperation(snap, schedstore.CreateTask, schedstore.Entry{}, schedstore.OperationInput{

@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -23,7 +24,12 @@ var updateCarriers = flag.Bool("update-carriers", false, "rewrite the carriers r
 // a ratchet: every known violation is counted, new ones fail the test, and
 // shrinking a count without -update also fails so the baseline locks each
 // improvement in.
-var ratchetDirs = []string{"../store", "../app", "../ui/sidebar"}
+var ratchetDirs = []string{"../store", "../app", "../ui", "../desktop/pet"}
+
+// carrierAllowance matches explicit inline allowances for lines that
+// intentionally retain err.Error() behind expandable 详情 disclosures,
+// diagnostic log drawers, or non-UI error plumbing.
+var carrierAllowance = regexp.MustCompile(`//\s*(?:detail-ok:\s*\S|verbatim-diagnostics\b)`)
 
 // carrierViolation is one assignment of a failure's own text into a field:
 // x.Err = err.Error(), Err: err.Error(), or a fmt string built from an
@@ -37,8 +43,16 @@ type carrierViolation struct {
 }
 
 // errCarrierInspect flags assignment and composite-literal values built
-// from an error's own text.
-func errCarrierInspect(file *ast.File, fset *token.FileSet, name string, out *[]carrierViolation) {
+// from an error's own text, honoring explicit inline detail-ok /
+// verbatim-diagnostics allowances.
+func errCarrierInspect(file *ast.File, fset *token.FileSet, name string, lines []string, out *[]carrierViolation) {
+	lineAllowed := func(pos token.Pos) bool {
+		lineNum := fset.Position(pos).Line
+		if lineNum >= 1 && lineNum <= len(lines) {
+			return carrierAllowance.MatchString(lines[lineNum-1])
+		}
+		return false
+	}
 	flagValue := func(e ast.Expr, rule string) {
 		pos := fset.Position(e.Pos())
 		var b strings.Builder
@@ -50,6 +64,7 @@ func errCarrierInspect(file *ast.File, fset *token.FileSet, name string, out *[]
 	}
 	scan := func(e ast.Expr) {
 		var rule string
+		var hitPos token.Pos
 		ast.Inspect(e, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -62,12 +77,14 @@ func errCarrierInspect(file *ast.File, fset *token.FileSet, name string, out *[]
 			switch {
 			case sel.Sel.Name == "Error" && len(call.Args) == 0:
 				rule = "rawerr"
+				hitPos = call.Pos()
 			case isFmtTextCall(sel) && mentionsError(call.Args):
 				rule = "fmt"
+				hitPos = call.Pos()
 			}
 			return true
 		})
-		if rule != "" {
+		if rule != "" && !lineAllowed(e.Pos()) && !lineAllowed(hitPos) {
 			flagValue(e, rule)
 		}
 	}
@@ -135,15 +152,26 @@ func collectCarrierViolations(t *testing.T) []carrierViolation {
 				return err
 			}
 			name := d.Name()
-			if d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			if d.IsDir() {
+				if name == "testdata" {
+					return filepath.SkipDir
+				}
 				return nil
 			}
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				return nil
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("read %s: %w", path, err)
+			}
 			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			file, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
 			if err != nil {
 				return fmt.Errorf("parse %s: %w", path, err)
 			}
-			errCarrierInspect(file, fset, filepath.ToSlash(path), &out)
+			lines := strings.Split(string(src), "\n")
+			errCarrierInspect(file, fset, filepath.ToSlash(path), lines, &out)
 			return nil
 		})
 		if err != nil {
@@ -151,6 +179,36 @@ func collectCarrierViolations(t *testing.T) []carrierViolation {
 		}
 	}
 	return out
+}
+
+func TestCarriersRatchetHonorsInlineAllowances(t *testing.T) {
+	src := `package sample
+
+type state struct {
+	err    string
+	detail string
+	log    string
+}
+
+func record(err error) state {
+	s := state{
+		err:    err.Error(),
+		detail: err.Error(), // detail-ok: expandable details disclosure
+	}
+	s.log = err.Error() // verbatim-diagnostics
+	return s
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "sample.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse sample: %v", err)
+	}
+	var out []carrierViolation
+	errCarrierInspect(file, fset, "sample.go", strings.Split(src, "\n"), &out)
+	if len(out) != 1 || out[0].line != 11 || out[0].rule != "rawerr" {
+		t.Fatalf("expected exactly 1 unannotated violation on line 11, got %+v", out)
+	}
 }
 
 func TestCarriersRatchet(t *testing.T) {

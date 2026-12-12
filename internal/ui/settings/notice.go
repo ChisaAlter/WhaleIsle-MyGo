@@ -105,7 +105,7 @@ func (r *settingsRefusal) refuse(err error) {
 		*r = settingsRefusal{}
 		return
 	}
-	r.sentence, r.detail = errcopy.Sentence(err), err.Error()
+	r.sentence, r.detail = errcopy.Sentence(err), err.Error() // detail-ok: expandable details disclosure behind 详情
 }
 
 // say records a sentence the view wrote itself, with nothing to disclose.

@@ -2,6 +2,7 @@ package browserpreview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync/atomic"
@@ -340,7 +341,7 @@ func (b *Controller) finishDocumentRead(tab *Tab, request *documentRead, ctx con
 	}
 	if err == nil && source.LocalDelivery && !source.LocalDeliveryValid() {
 		b.denyLocalDocument(tab)
-		err = fmt.Errorf("%s", tab.Error)
+		err = errors.New(tab.Error)
 	}
 	if err == nil && tab.floatAfterRead && b.current() == tab {
 		tab.floatAfterRead = false

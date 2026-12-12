@@ -152,8 +152,13 @@ func TestDownloadRenderAssetsVerifyResumeCancelAndFallback(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(destRoot, "ort", "ort.all.min.js.partial")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(".partial file leaked after failed checksum")
 	}
-	if snap := p.RenderAssetsStatus(); snap.State != RenderAssetsError {
-		t.Fatalf("expected error state, got %+v", snap)
+	if snap := p.RenderAssetsStatus(); snap.State != RenderAssetsError || snap.Fault == nil {
+		t.Fatalf("expected error state with classified Fault, got %+v", snap)
+	} else {
+		sentence := snap.Fault.SentenceText()
+		if sentence == "" || strings.Contains(sentence, "SHA-256 mismatch") {
+			t.Fatalf("expected localized Fault sentence without raw error text, got %q", sentence)
+		}
 	}
 	if hitsA.Load() != 1 || hitsB.Load() != 1 {
 		t.Fatalf("unexpected initial fetch counts a=%d b=%d", hitsA.Load(), hitsB.Load())

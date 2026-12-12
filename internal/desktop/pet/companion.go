@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"whaleisle/internal/config"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/storelocale"
 )
 
@@ -80,7 +81,7 @@ func New(store *config.Store) *Companion {
 	cfg := store.DesktopPet()
 	p := &Companion{Store: store, Enabled: cfg.Enabled, SkinID: cfg.SkinID, Neural: cfg.Neural, Behavior: cfg.Behavior, ready: true}
 	if err := RegisterProtocol(); err != nil {
-		p.Error = err.Error()
+		p.Error = errcopy.Sentence(err)
 	}
 	// The scheme is registered at package init (protocol.go); New only
 	// publishes the companion that the stable dispatcher forwards to.
@@ -90,7 +91,7 @@ func New(store *config.Store) *Companion {
 func (p *Companion) Refresh() {
 	skins, err := Discover(DefaultRoot())
 	if err != nil {
-		p.Error = err.Error()
+		p.Error = errcopy.Sentence(err)
 		return
 	}
 	p.Skins = skins
@@ -114,7 +115,7 @@ func (p *Companion) Save() {
 	}
 	p.Behavior = config.NormalizePetBehavior(p.Behavior)
 	if err := p.Store.SaveDesktopPet(config.DesktopPet{Enabled: p.Enabled, SkinID: p.SkinID, Neural: p.Neural, Behavior: p.Behavior, PersonalityConfigured: true, Position: p.PositionForSave(previous.Position)}); err != nil {
-		p.Error = err.Error()
+		p.Error = errcopy.Sentence(err)
 		return
 	}
 	p.Error = ""
@@ -196,7 +197,7 @@ func (p *Companion) sync() {
 		var err error
 		neuralAssets, err = loadRenderAssets(p.resolveActiveRenderRoot())
 		if err != nil {
-			p.Error = err.Error()
+			p.Error = errcopy.Sentence(err)
 			notice = storelocale.T(storelocale.KeyDesktopPetMissingOrChangedTha4AssetsFallback)
 		}
 	}
@@ -334,7 +335,7 @@ func (p *Companion) sync() {
 			_ = w.Page().LoadURL(mappedPetURL)
 			return
 		}
-		p.Error = err.Error()
+		p.Error = errcopy.Sentence(err)
 		p.close()
 	})
 	w.OnHide(func() {

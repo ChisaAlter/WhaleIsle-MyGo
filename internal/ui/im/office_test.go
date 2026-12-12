@@ -90,7 +90,7 @@ func TestOfficeNativeExplicitReviewAndFallback(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		View(c, Model{Store: s, ThemeID: "deepseek", HarnessReady: true, OnOpenPluginWeb: func() { fallback = true }})
 	}, 1100, 2200)
-	for _, text := range []string{"AI Office Connector", "配置已保存，Office 尚未连接", "Office Base URL", "Device ID", "Device Token", "Token 只写入 Host 凭据存储，不读取或回显。更换 Office 或 Device ID 时需重新输入。", "保存并连接…"} {
+	for _, text := range []string{"AI Office 连接器", "配置已保存，Office 尚未连接", "Office Base URL", "Device ID", "Device Token", "Token 只写入 Host 凭据存储，不读取或回显。更换 Office 或 Device ID 时需重新输入。", "保存并连接…"} {
 		if !tt.HasText(text) {
 			t.Fatalf("missing %q", text)
 		}

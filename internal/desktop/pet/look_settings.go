@@ -2,6 +2,7 @@ package pet
 
 import (
 	"whaleisle/internal/config"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/petlook"
 	"whaleisle/internal/store/storelocale"
 )
@@ -24,7 +25,7 @@ func (p *Companion) SaveLookRoute(provider, model string, catalog petlook.Catalo
 	previous := next.Behavior
 	next.Behavior.LookProvider, next.Behavior.LookModel = provider, model
 	if err := p.Store.SaveDesktopPet(next); err != nil {
-		p.Error = err.Error()
+		p.Error = errcopy.Sentence(err)
 		return false
 	}
 	p.Behavior.LookProvider, p.Behavior.LookModel = provider, model

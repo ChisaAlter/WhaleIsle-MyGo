@@ -43,9 +43,9 @@ func Word(err error) Failure {
 		return Failure{}
 	}
 	if key, ok := problemKeys[panel.ProblemOf(err)]; ok {
-		return Failure{Sentence: i18n.T(key), Detail: err.Error()}
+		return Failure{Sentence: i18n.T(key), Detail: err.Error()} // detail-ok: expandable details disclosure behind 详情
 	}
-	return Failure{Sentence: errcopy.Sentence(err), Detail: err.Error()}
+	return Failure{Sentence: errcopy.Sentence(err), Detail: err.Error()} // detail-ok: expandable details disclosure behind 详情
 }
 
 // Words is a failure the view already worded itself, with nothing to disclose.
