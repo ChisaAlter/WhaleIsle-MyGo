@@ -90,8 +90,6 @@ func commandsForPlatform(platform string) []Command {
 				out[i].Default = ""
 			case "terminal.new":
 				out[i].Default = "Control+Shift+`"
-			case "terminal.find":
-				out[i].Default = "Mod+F"
 			}
 		}
 	}

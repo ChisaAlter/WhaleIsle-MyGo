@@ -149,3 +149,93 @@ func TestSharedDefinitionsExposeTerminalNewDefaultAndPreserveOverrides(t *testin
 		})
 	}
 }
+
+func TestSharedDefinitionsZeroConflictsAndResetAcrossPlatforms(t *testing.T) {
+	for _, profile := range []string{"desktop:macos", "desktop:windows", "desktop:linux"} {
+		t.Run(profile, func(t *testing.T) {
+			var persisted []byte
+			store := shortcutprefs.New(
+				profile,
+				func() ([]byte, error) {
+					if persisted == nil {
+						return nil, nil
+					}
+					return append([]byte(nil), persisted...), nil
+				},
+				func(v []byte) error {
+					persisted = append([]byte(nil), v...)
+					return nil
+				},
+			)
+			defs := SharedDefinitions(profile)
+			snap := store.SetDefinitions("native", defs)
+			if snap.Status != "ready" || snap.Error != nil {
+				t.Fatalf("%s: SetDefinitions failed: %+v", profile, snap)
+			}
+
+			rows := store.Effective("native")
+			if len(rows) == 0 {
+				t.Fatalf("%s: Effective returned no rows", profile)
+			}
+			var termFind *shortcutprefs.EffectiveShortcut
+			for i := range rows {
+				row := &rows[i]
+				if row.Issue != nil || len(row.Conflicts) > 0 {
+					t.Fatalf("%s: default row %s has issue=%v conflicts=%v", profile, row.ID, row.Issue, row.Conflicts)
+				}
+				if row.ID == CanonicalID("terminal.find") {
+					termFind = row
+				}
+			}
+			if termFind == nil || termFind.Binding == nil {
+				t.Fatalf("%s: %s missing or unbound in Effective", profile, CanonicalID("terminal.find"))
+			}
+			wantMods := []string{"control", "shift"}
+			if profile == "desktop:macos" {
+				wantMods = []string{"shift", "meta"}
+			}
+			wantBinding := &shortcutprefs.Binding{Code: "KeyF", Modifiers: wantMods}
+			if !reflect.DeepEqual(termFind.Binding, wantBinding) {
+				t.Fatalf("%s: terminal.find effective binding = %+v, want %+v", profile, termFind.Binding, wantBinding)
+			}
+
+			// Modify terminal.find, then verify single reset saves cleanly.
+			setRes := store.Apply("native", snap.Revision, []shortcutprefs.Edit{
+				{Type: "set", ID: CanonicalID("terminal.find"), Binding: &shortcutprefs.Binding{Code: "KeyU", Modifiers: []string{"primary", "alt"}}},
+			})
+			if setRes.Status != "saved" {
+				t.Fatalf("%s: set terminal.find failed: %+v", profile, setRes)
+			}
+			resetRes := store.Apply("native", setRes.Snapshot.Revision, []shortcutprefs.Edit{
+				{Type: "reset", ID: CanonicalID("terminal.find")},
+			})
+			if resetRes.Status != "saved" {
+				t.Fatalf("%s: reset terminal.find failed: %+v", profile, resetRes)
+			}
+			if _, ok := resetRes.Snapshot.Document.Profiles[profile][CanonicalID("terminal.find")]; ok {
+				t.Fatalf("%s: reset left override for terminal.find", profile)
+			}
+
+			// Modify multiple bindings, then verify reset-all saves cleanly.
+			setMulti := store.Apply("native", resetRes.Snapshot.Revision, []shortcutprefs.Edit{
+				{Type: "set", ID: CanonicalID("terminal.find"), Binding: nil},
+				{Type: "set", ID: CanonicalID("settings.open"), Binding: &shortcutprefs.Binding{Code: "KeyU", Modifiers: []string{"primary", "alt"}}},
+			})
+			if setMulti.Status != "saved" {
+				t.Fatalf("%s: multi-set failed: %+v", profile, setMulti)
+			}
+			resetAll := store.Apply("native", setMulti.Snapshot.Revision, []shortcutprefs.Edit{
+				{Type: "reset-all"},
+			})
+			if resetAll.Status != "saved" {
+				t.Fatalf("%s: reset-all failed: %+v", profile, resetAll)
+			}
+			if len(resetAll.Snapshot.Document.Profiles[profile]) != 0 {
+				t.Fatalf("%s: reset-all left overrides: %+v", profile, resetAll.Snapshot.Document.Profiles[profile])
+			}
+			if len(persisted) == 0 {
+				t.Fatalf("%s: reset-all did not persist document", profile)
+			}
+		})
+	}
+}
