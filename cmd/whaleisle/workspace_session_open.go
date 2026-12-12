@@ -33,6 +33,7 @@ type workspaceSessionOpen struct {
 	bootGeneration  int
 	panelGeneration uint64
 	sourceID        string
+	sourceFollow    uint64
 	sourceDraft     *composer.DraftState
 	sourceSnapshot  json.RawMessage
 	sourceRevision  uint64
@@ -41,6 +42,7 @@ type workspaceSessionOpen struct {
 	sourcePreparing int
 	sourceReply     *composer.GroupReplyDraft
 	carryDraft      bool
+	draftPrompt     string
 }
 
 // An existing local draft belongs to its original session. It must not be
@@ -83,7 +85,7 @@ func (s *mainState) captureWorkspaceSessionOpen(win *mygo.Window, sessions *sess
 	s.mu.Unlock()
 	panelGen := s.assistantService().ConversationGeneration()
 	op := &workspaceSessionOpen{state: s, store: sessions, win: win, generation: generation, bootGeneration: bootGeneration,
-		panelGeneration: panelGen, sourceID: snap.SelectedID, sourceDraft: source, sourceSnapshot: sourceSnap,
+		panelGeneration: panelGen, sourceID: snap.SelectedID, sourceFollow: snap.ComposerSessionGeneration, sourceDraft: source, sourceSnapshot: sourceSnap,
 		sourceRevision: sourceRev, sourceEditSeq: sourceEditSeq, sourceSending: sourceSending,
 		sourcePreparing: sourcePreparing, sourceReply: sourceReply}
 	target, err := sessions.CaptureWorkspaceSessionTarget(expectedHost, workspaceID, excluded...)
@@ -153,12 +155,73 @@ func (op *workspaceSessionOpen) finish(id string, err error) bool {
 		}
 		s.mu.Unlock()
 	}
+	if op.draftPrompt != "" {
+		s.mu.Lock()
+		accepted := appendWorkspaceDraftPrompt(s.composerDraftLocked(id), id, op.draftPrompt)
+		s.mu.Unlock()
+		if !accepted {
+			op.store.SetLastAction(workspaceDraftPromptBlocked())
+		}
+	}
+	return true
+}
+
+func workspaceDraftPromptBlocked() string {
+	return i18n.Pick("请先完成当前草稿的编辑，再添加任务模板。", "Finish editing the current draft before adding a task template.")
+}
+
+// Append via the native document client so prefill is undoable and never
+// replaces existing text, attachments, or an active IME composition.
+func appendWorkspaceDraftPrompt(d *composer.DraftState, id, prompt string) bool {
+	if d == nil || d.Sending || d.Preparing != 0 || d.EditSeq != 0 ||
+		d.GroupReply != nil || d.TargetID != "" && d.TargetID != id {
+		return false
+	}
+	if d.Client == nil {
+		d.Client = composer.NewDraftClient(&d.Text)
+	}
+	if _, marked := d.Client.MarkedRange(); marked {
+		return false
+	}
+	end := ui.UTF16Len(d.Text)
+	if end != 0 {
+		prompt = "\n\n" + prompt
+	}
+	d.Client.ReplaceText(&ui.TextInputRange{Start: end, End: end}, prompt)
+	return true
+}
+
+// The no-directory home draft is local, not owned by the previously selected
+// conversation. If the user chooses a folder, normal workspace adoption can
+// carry this draft after the folder selection succeeds.
+func (s *mainState) stageWorkspaceHomePrompt(win *mygo.Window, sessions *session.Store, prompt string) bool {
+	s.mu.Lock()
+	if s.sessions != sessions || s.win != win || s.quitting {
+		s.mu.Unlock()
+		return false
+	}
+	accepted := appendWorkspaceDraftPrompt(s.composerDraftLocked(""), "", prompt)
+	if accepted {
+		s.workspaceSessionOpen.generation++
+	}
+	s.mu.Unlock()
+	if !accepted {
+		sessions.SetLastAction(workspaceDraftPromptBlocked())
+		return false
+	}
+	s.revealMainConversation()
+	sessions.Select("")
 	return true
 }
 
 // All global entry points use the same Host membership and UI draft owner as
 // workspace row creation. A ready empty Host retains the no-directory flow.
 func (s *mainState) openGlobalWorkspaceSession(win *mygo.Window, sessions *session.Store) {
+	s.openGlobalWorkspaceSessionWithPrompt(win, sessions, "")
+}
+
+func (s *mainState) openGlobalWorkspaceSessionWithPrompt(win *mygo.Window, sessions *session.Store, prompt string) {
+	prompt = strings.TrimSpace(prompt)
 	if sessions == nil {
 		return
 	}
@@ -168,7 +231,11 @@ func (s *mainState) openGlobalWorkspaceSession(win *mygo.Window, sessions *sessi
 		// workspace there is nothing to reconnect to: the next step is picking a
 		// folder, and the sentence has to say so.
 		if state.WorkspaceError == nil && strings.TrimSpace(sessions.WorkspaceCwd()) == "" {
-			sessions.SetLastAction(i18n.Pick("还没有选择工作区。请先选择一个文件夹，再开始新会话。", "No workspace is chosen yet. Pick a folder first, then start a new conversation."))
+			if prompt != "" && !s.stageWorkspaceHomePrompt(win, sessions, prompt) {
+				return
+			}
+			sessions.SetLastAction(i18n.Pick("选择一个文件夹作为工作区，然后开始新会话。", "Choose a folder for your workspace to start a new conversation."))
+			s.pickAndApplyWorkspace(win, sessions, "")
 			return
 		}
 		sessions.SetLastAction(i18n.Pick("工作区列表尚未就绪，请等待连接恢复后重试。", "The workspace list is not ready. Reconnect and try again."))
@@ -176,15 +243,23 @@ func (s *mainState) openGlobalWorkspaceSession(win *mygo.Window, sessions *sessi
 	}
 	id := sessions.NewSessionWorkspaceID()
 	if id == "" {
-		s.revealMainConversation()
-		sessions.Select("")
+		if prompt == "" {
+			s.revealMainConversation()
+			sessions.Select("")
+		} else if !s.stageWorkspaceHomePrompt(win, sessions, prompt) {
+			return
+		}
 		retireStaleInlineVisualPages()
 		return
 	}
-	s.openWorkspaceSession(win, sessions, state.WorkspaceLayout.HostGeneration, id)
+	s.openWorkspaceSessionWithPrompt(win, sessions, state.WorkspaceLayout.HostGeneration, id, prompt)
 }
 
 func (s *mainState) openWorkspaceSession(win *mygo.Window, sessions *session.Store, expectedHost uint64, workspaceID string) {
+	s.openWorkspaceSessionWithPrompt(win, sessions, expectedHost, workspaceID, "")
+}
+
+func (s *mainState) openWorkspaceSessionWithPrompt(win *mygo.Window, sessions *session.Store, expectedHost uint64, workspaceID, prompt string) {
 	if sessions == nil || sessions.WorkspaceHostGeneration() != expectedHost {
 		return
 	}
@@ -196,12 +271,33 @@ func (s *mainState) openWorkspaceSession(win *mygo.Window, sessions *session.Sto
 	if op == nil {
 		return
 	}
+	op.draftPrompt = prompt
+	op.run()
+}
+
+func (s *mainState) openWorkspaceSessionFromTab(win *mygo.Window, sessions *session.Store, captured session.WorkspaceTabCreation) {
+	if sessions == nil || captured.WorkspaceID == "" {
+		return
+	}
+	source := sessions.SelectionSummary()
+	if source.WorkspaceHostGeneration != captured.HostGeneration || source.ComposerSessionGeneration != captured.SourceFollow ||
+		source.SelectedID != captured.SourceSessionID {
+		return
+	}
+	op, err := s.captureWorkspaceSessionOpen(win, sessions, captured.HostGeneration, captured.WorkspaceID)
+	if err != nil || op == nil || op.sourceID != captured.SourceSessionID || op.sourceFollow != captured.SourceFollow || !captured.Current() {
+		return
+	}
+	op.run()
+}
+
+func (op *workspaceSessionOpen) run() {
 	go func() {
 		id, err := op.target.Create(context.Background())
-		if win.IsDestroyed() {
+		if op.win.IsDestroyed() {
 			return
 		}
 		ui.FrameTraceCause("session-create")
-		win.Update(func() { op.finish(id, err) })
+		op.win.Update(func() { op.finish(id, err) })
 	}()
 }

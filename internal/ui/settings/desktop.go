@@ -31,17 +31,22 @@ type DesktopFields struct {
 
 // DesktopAccess reads and writes local config.json via callbacks from main.
 type DesktopAccess struct {
-	Host             *BodySettingsAccess
-	Shortcuts        *shortcuts.Editor
-	Preferences      *theme.Editor
-	Version          string
-	AutoStartDesktop *bool
+	Host                  *BodySettingsAccess
+	Shortcuts             *shortcuts.Editor
+	Preferences           *theme.Editor
+	Version               string
+	AutoStartDesktop      *bool
+	ApprovalNotifications *bool
+	PreferencesPending    bool
+	PreferenceSaveErr     string
+	OnRetryPreferences    func()
 	// These immediate setters return the accepted stored value. On failure the
 	// selector restores that value instead of changing the separate form draft.
-	OnSetLocale            func(string) (string, error)
-	OnSetCloseToTray       func(bool) (bool, error)
-	OnSetAutoStartDesktop  func(bool) (bool, error)
-	OnSetRestartPreference func(string, string) (config.RestartPreferences, error)
+	OnSetLocale                func(string) (string, error)
+	OnSetCloseToTray           func(bool) (bool, error)
+	OnSetAutoStartDesktop      func(bool) (bool, error)
+	OnSetApprovalNotifications func(bool) (bool, error)
+	OnSetRestartPreference     func(string, string) (config.RestartPreferences, error)
 	// RestartPolicy is the committed snapshot, separate from the editable draft.
 	RestartPolicy *config.RestartPreferences
 	Fields        DesktopFields
@@ -73,7 +78,19 @@ func desktopPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	d := m.Desktop
 	bodyHostState(c, d.Host, muted)
 	settingsAlert(c, "desktop:61", d.Err != "", providerCopy("没能读取桌面设置，请重试。", "Desktop settings could not be read. Try again."), d.Err)
-	settingsNotice(c, "desktop:64", d.LastAction != "", func() string { return settingsActionText(d.LastAction) })
+	settingsNotice(c, "desktop:64", d.LastAction != "" && !d.PreferencesPending, func() string { return settingsActionText(d.LastAction) })
+	if d.PreferencesPending && d.PreferenceSaveErr == "" {
+		message := providerCopy("设置已应用，正在保存。", "Preferences applied; saving…")
+		ui.Row(c).FillWidth().Role(ui.RoleStatus).Label(message).Children(func() {
+			kText(c, message, design.TextXS, design.WeightNormal, muted)
+		})
+	}
+	settingsAlert(c, "desktop:preferences-unsaved", d.PreferenceSaveErr != "", providerCopy("设置已应用但未保存。", "Preferences applied but not saved."), d.PreferenceSaveErr)
+	if d.PreferenceSaveErr != "" && d.OnRetryPreferences != nil {
+		if kButton(c, providerCopy("重试保存", "Retry saving")).Clicked() {
+			d.OnRetryPreferences()
+		}
+	}
 	// 0.3.13 General: language, coding view, shortcuts, close, launch,
 	// performance, session log, Harness version and auto-recovery. The
 	// permission, send-behaviour, work-step and link rows moved to 对话.
@@ -125,6 +142,20 @@ func desktopPane(c *ui.Context, m Model, fg, muted ui.Color) {
 			}
 			control := settingsPreferenceSelect(c, &choice, options).Disabled(d.OnSetAutoStartDesktop == nil && d.OnSave == nil).Label(providerCopy("启动时", "On launch"))
 			desktopImmediateBool(c, control, d.AutoStartDesktop, &choice, options[0], d.OnSetAutoStartDesktop)
+		})
+	}
+	if d.ApprovalNotifications != nil {
+		title := providerCopy("后台审批通知", "Background approval notifications")
+		bodyPreferenceRow(c, "general-approval-notifications", title, providerCopy(
+			"仅在应用不在前台时提醒，不显示请求内容。仍需回到应用审批，由系统通知权限控制。",
+			"Reminds you in the background without showing request details. Review in the app; system notification permissions still apply."), fg, muted, func() {
+			options := []string{providerCopy("开启", "On"), providerCopy("关闭", "Off")}
+			choice := options[1]
+			if *d.ApprovalNotifications {
+				choice = options[0]
+			}
+			control := settingsPreferenceSelect(c, &choice, options).Disabled(d.OnSetApprovalNotifications == nil).Label(title)
+			desktopImmediateBool(c, control, d.ApprovalNotifications, &choice, options[0], d.OnSetApprovalNotifications)
 		})
 	}
 	dataLocationRow(c, d.DataLocation, fg, muted)

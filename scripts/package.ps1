@@ -7,6 +7,8 @@
 param(
     [string]$OutputRoot = $env:WHALEISLE_PACKAGE_OUTPUT,
     [string]$RuntimeRoot,
+    [string]$OfficeRuntimeRoot,
+    [string]$OfficeRuntimeTreeSHA256,
     [switch]$StageOnly,
     # Opt in: preserve the installer/metadata, reclaim only this run's payload.
     [switch]$CleanStage,
@@ -18,6 +20,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($StageOnly -and $CleanStage) { throw 'StageOnly retains its payload; use CleanStage only when building an installer.' }
+$includeOffice = [bool]$OfficeRuntimeRoot -or [bool]$OfficeRuntimeTreeSHA256
+if ($includeOffice -and (!$OfficeRuntimeRoot -or $OfficeRuntimeTreeSHA256 -cnotmatch '^[a-f0-9]{64}$' -or $env:WHALEISLE_PACKAGE_SKIP_RUNTIME -eq '1')) {
+    throw 'The independent Windows Office carrier requires a directory, an independently trusted SHA-256, and the full Host runtime.'
+}
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectRoot
@@ -35,6 +41,15 @@ if ($env:WHALEISLE_VERSION) {
     $Version = '0.0.0-dev'
 }
 
+$developmentBuild = $Version -match '^0\.0\.0(?:-|$)'
+if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -eq '1' -and -not $developmentBuild) {
+    throw 'Shell-only packaging is development-only; a release requires its verified Host runtime.'
+}
+
+if (-not $developmentBuild -and -not $env:WHALEISLE_CATALOG_PUBLIC_KEYS) {
+    throw 'Set the trusted Ed25519 public keys before building a release; this prevents distributing an updater without a trust anchor.'
+}
+
 if (Test-Path -LiteralPath $Stage) {
     throw "Package stage already exists; choose a fresh -OutputRoot rather than deleting existing artifacts: $Stage"
 }
@@ -42,13 +57,16 @@ New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 
 Write-Host "Building whaleisle.exe (buildVersion=$Version) -> $ExeOut"
 $BuildRelease = Join-Path $PSScriptRoot 'build-release.ps1'
-& $BuildRelease -Package 'cmd/whaleisle' -Output $ExeOut -Version $Version -GoExecutable $GoExecutable
+& $BuildRelease -Package 'cmd/whaleisle' -Output $ExeOut -Version $Version -GoExecutable $GoExecutable -OfficeRuntimeTreeSHA256 $OfficeRuntimeTreeSHA256
 
 # Package the separate helper, but never run it during build/staging.
 # Its presence does not enable scripts: the product requires an explicit
 # per-document gesture followed by the runtime AppContainer/job gate.
 $PreviewOS = (& $GoExecutable env GOOS).Trim()
 $PreviewArch = (& $GoExecutable env GOARCH).Trim()
+if ($includeOffice -and ($PreviewOS -ne 'windows' -or $PreviewArch -ne 'amd64')) {
+    throw 'The independent Office carrier supports Windows x64 only.'
+}
 if ($PreviewOS -eq 'windows') {
     if ($PreviewArch -notin @('amd64', 'arm64')) { throw 'Interactive preview helper supports Windows amd64/arm64 only.' }
     $PreviewOut = Join-Path $Stage 'whaleisle-preview.exe'
@@ -140,7 +158,7 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
             if ($LASTEXITCODE -ne 0) { throw 'rc.4 packaging requires the complete retained dshbot and desktop main plugin assembly.' }
         }
         $releaseArgs = @((Split-Path -Parent $VendorSrc), (Join-Path $Stage 'runtime'))
-        if ($env:WHALEISLE_INCLUDE_HEAVY_OPTIONAL -ne '1') {
+        if (-not $includeOffice -and $env:WHALEISLE_INCLUDE_HEAVY_OPTIONAL -ne '1') {
             $releaseArgs += '--slim'
         }
         & node (Join-Path $PSScriptRoot 'session-runtime.mjs') release @releaseArgs
@@ -207,6 +225,12 @@ if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -ne '1') {
         if ($LASTEXITCODE -ne 0) { throw 'Packaged Host session runtime failed final verification.' }
     }
     if (Test-Path -LiteralPath (Join-Path $VendorDst 'dshd-remote')) { throw 'Packaged runtime still contains the removed phone runtime.' }
+    if ($includeOffice) {
+        # This checks the trusted bytes and pins the matching native Host
+        # engine, but does not start the bundled interpreters or handle a document.
+        & node (Join-Path $PSScriptRoot 'office-runtime-carrier.mjs') stage $OfficeRuntimeRoot $OfficeRuntimeTreeSHA256 (Join-Path $Stage 'runtime')
+        if ($LASTEXITCODE -ne 0) { throw 'Independent Office carrier failed preflight. Use approved matching Windows x64 Office materials, or omit both options.' }
+    }
     # The original installed distribution may contain no optional sample catalog.
     # An explicit selection or an existing catalog still receives full validation.
     $SamplesExplicit = [bool]$env:WHALEISLE_COMPONENT_SAMPLES
@@ -299,8 +323,26 @@ if ($MakensisPath -and (Test-Path $Nsi)) {
     }
     if (Test-Path $Setup) {
         Write-Host "Installer: $Setup"
-        $developmentBuild = $Version -match '^0\.0\.0(?:-|$)'
+        if (-not $developmentBuild) {
+            $unsignedText=(& node (Join-Path $PSScriptRoot 'release-reproducibility.mjs') fingerprint $Setup | Out-String).Trim()
+            if($LASTEXITCODE -ne 0){throw 'Unsigned Windows build fingerprint failed'}
+            $unsigned=$unsignedText | ConvertFrom-Json
+        }
         & (Join-Path $PSScriptRoot 'finalize-windows-release.ps1') -Installer $Setup -SigningScript $SigningScript -ExpectedPublisher $ExpectedPublisher -RequireSignature:$RequireSignature -Development:$developmentBuild
+        if (-not $developmentBuild) {
+            $revision=(& git -C $ProjectRoot rev-parse HEAD | Out-String).Trim()
+            if($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40,64}$'){throw 'Cannot record a valid build revision'}
+            $dirty=@(& git -C $ProjectRoot status --porcelain --untracked-files=normal)
+            if($LASTEXITCODE -ne 0 -or $dirty.Count){throw 'A production build manifest must come from a clean checkout. The candidate artifacts were retained.'}
+            $goVersion=(& $GoExecutable version | Out-String).Trim()
+            $nsisVersion=(& $MakensisPath /VERSION | Out-String).Trim()
+            if(-not $goVersion -or $nsisVersion -cne 'v3.13'){throw 'A production build requires a recorded Go version and NSIS v3.13'}
+            $m=[ordered]@{schemaVersion=1;application='whaleisle-mygo';platform='windows';arch=$TerminalArch;version=$Version;sourceCommit=$revision;go=$goVersion;nsis=$nsisVersion;catalogPublicKeys=$env:WHALEISLE_CATALOG_PUBLIC_KEYS;unsigned=$unsigned;buildInstance=[guid]::NewGuid().ToString('N');
+                goSumSHA256=(Get-FileHash (Join-Path $ProjectRoot 'go.sum') -Algorithm SHA256).Hash.ToLowerInvariant();
+                desktopSHA256=(Get-FileHash -LiteralPath $ExeOut -Algorithm SHA256).Hash.ToLowerInvariant();
+                installerSHA256=(Get-FileHash -LiteralPath $Setup -Algorithm SHA256).Hash.ToLowerInvariant()}
+            [IO.File]::WriteAllText("$Setup.build-manifest.json",($m|ConvertTo-Json)+[Environment]::NewLine,(New-Object Text.UTF8Encoding($false)))
+        }
         if ($CleanStage) {
             & node (Join-Path $PSScriptRoot 'build-storage.mjs') package-stage $Stage $DistRoot
             if ($LASTEXITCODE -ne 0) { throw "Installer is ready at $Setup; package stage cleanup failed at $Stage" }

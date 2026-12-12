@@ -55,13 +55,22 @@ type Mux struct {
 	networkAvailable bool
 	networkRevision  uint64
 
-	mu      sync.Mutex
-	conn    *websocket.Conn
-	streams map[string]*logicalStream
-	writeMu sync.Mutex
-	closed  bool
-	done    chan struct{}
-	readErr error
+	mu        sync.Mutex
+	conn      *websocket.Conn
+	streams   map[string]*logicalStream
+	writeMu   sync.Mutex
+	closed    bool
+	done      chan struct{}
+	readErr   error
+	dialing   *muxDial
+	dialEpoch uint64
+}
+
+type muxDial struct {
+	done           chan struct{}
+	cancel         context.CancelFunc
+	err            error
+	leaderCanceled bool
 }
 
 // ErrStreamOverflow means this client dropped one logical stream whose inbox
@@ -173,33 +182,104 @@ type Stream struct {
 
 // Dial connects the physical mux socket. Cookie is sent; Origin is omitted.
 func (m *Mux) Dial(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return fmt.Errorf("dsh mux: closed")
-	}
-	if m.conn != nil {
-		return nil
-	}
-	timeout := m.DialTimeout
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-	dialCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return fmt.Errorf("dsh mux: closed")
+		}
+		if m.conn != nil {
+			m.mu.Unlock()
+			return nil
+		}
+		if d := m.dialing; d != nil {
+			m.mu.Unlock()
+			select {
+			case <-d.done:
+				if d.leaderCanceled && ctx.Err() == nil {
+					continue
+				}
+				return d.err
+			case <-ctx.Done():
+				return fmt.Errorf("dsh mux: dial: %w", ctx.Err())
+			}
+		}
 
-	u, err := muxURL(m.Endpoint.Origin)
-	if err != nil {
-		return err
+		timeout := m.DialTimeout
+		if timeout <= 0 {
+			timeout = 15 * time.Second
+		}
+		u, err := muxURL(m.Endpoint.Origin)
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		header := http.Header{}
+		if m.Endpoint.Cookie != "" {
+			header.Set("Cookie", m.Endpoint.Cookie)
+		}
+		opts := &websocket.DialOptions{
+			HTTPClient: m.http(),
+			HTTPHeader: header,
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, timeout)
+		d := &muxDial{
+			done:   make(chan struct{}),
+			cancel: cancel,
+		}
+		epoch := m.dialEpoch
+		m.dialing = d
+		m.mu.Unlock()
+
+		conn, err := dialMuxSocket(dialCtx, u, opts)
+		cancel()
+
+		m.mu.Lock()
+		if m.dialing == d {
+			m.dialing = nil
+		}
+		var orphan *websocket.Conn
+		var resultErr error
+		var leaderCanceled bool
+		switch {
+		case m.closed:
+			orphan = conn
+			resultErr = fmt.Errorf("dsh mux: closed")
+		case m.dialEpoch != epoch:
+			orphan = conn
+			if err != nil {
+				resultErr = fmt.Errorf("dsh mux: dial: %w", err)
+			} else {
+				resultErr = fmt.Errorf("dsh mux: dial: %w", context.Canceled)
+			}
+		case err != nil:
+			resultErr = fmt.Errorf("dsh mux: dial: %w", err)
+			leaderCanceled = ctx.Err() != nil
+		case m.conn != nil:
+			orphan = conn
+		default:
+			conn.SetReadLimit(128 << 20)
+			m.conn = conn
+			m.streams = make(map[string]*logicalStream)
+			m.done = make(chan struct{})
+			m.readErr = nil
+			loopCtx, loopCancel := context.WithCancel(context.Background())
+			go m.readLoop(conn, m.done, loopCancel)
+			go m.pingLoop(loopCtx, conn)
+		}
+		m.mu.Unlock()
+
+		if orphan != nil {
+			_ = orphan.CloseNow()
+		}
+		d.err = resultErr
+		d.leaderCanceled = leaderCanceled
+		close(d.done)
+		return resultErr
 	}
-	header := http.Header{}
-	if m.Endpoint.Cookie != "" {
-		header.Set("Cookie", m.Endpoint.Cookie)
-	}
-	opts := &websocket.DialOptions{
-		HTTPClient: m.http(),
-		HTTPHeader: header,
-	}
+}
+
+func dialMuxSocket(dialCtx context.Context, u string, opts *websocket.DialOptions) (*websocket.Conn, error) {
 	conn, _, err := websocket.Dial(dialCtx, u, opts)
 	// The Host registers the mux route a moment after it prints its ready
 	// line; an upgrade that lands first is a socket reset. Retry those quickly
@@ -210,29 +290,27 @@ func (m *Mux) Dial(ctx context.Context) error {
 		}
 		conn, _, err = websocket.Dial(dialCtx, u, opts)
 	}
-	if err != nil {
-		return fmt.Errorf("dsh mux: dial: %w", err)
-	}
-	conn.SetReadLimit(128 << 20)
-	m.conn = conn
-	m.streams = make(map[string]*logicalStream)
-	m.done = make(chan struct{})
-	m.readErr = nil
-	loopCtx, loopCancel := context.WithCancel(context.Background())
-	go m.readLoop(conn, m.done, loopCancel)
-	go m.pingLoop(loopCtx, conn)
-	return nil
+	return conn, err
 }
 
 // Reset clears a Close() so Dial can be used again (reconnect loops).
 func (m *Mux) Reset() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.closed = false
+	m.dialEpoch++
+	var cancelDial context.CancelFunc
+	if m.dialing != nil {
+		cancelDial = m.dialing.cancel
+		m.dialing = nil
+	}
 	m.conn = nil
 	m.readErr = nil
 	m.streams = nil
 	m.done = nil
+	m.mu.Unlock()
+	if cancelDial != nil {
+		cancelDial()
+	}
 }
 
 // Close tears down the physical socket and fails every open stream.
@@ -247,11 +325,20 @@ func (m *Mux) closeCarrier(immediate bool) error {
 		return nil
 	}
 	m.closed = true
+	m.dialEpoch++
+	var cancelDial context.CancelFunc
+	if m.dialing != nil {
+		cancelDial = m.dialing.cancel
+		m.dialing = nil
+	}
 	conn := m.conn
 	m.conn = nil
 	m.streams = make(map[string]*logicalStream)
 	done := m.done
 	m.mu.Unlock()
+	if cancelDial != nil {
+		cancelDial()
+	}
 	if conn != nil {
 		if immediate {
 			_ = conn.CloseNow()

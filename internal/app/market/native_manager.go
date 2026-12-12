@@ -72,6 +72,10 @@ func (c *Coordinator) bindNativePluginManagerCaller(client *dsh.Client, caller m
 	c.mu.Lock()
 	c.inventorySource = source
 	store := c.store
+	localProfile := ""
+	if client != nil && c.client == client && caller == client {
+		localProfile = c.profileDir
+	}
 	c.unlockPublish()
 	c.AttachInventory(client)
 	inventoryHost = c.pluginInventory.Snapshot().Value.Host
@@ -79,7 +83,7 @@ func (c *Coordinator) bindNativePluginManagerCaller(client *dsh.Client, caller m
 		ctrl.Detach()
 		ctrl.SetNotify(notify)
 	} else {
-		ctrl.Attach(source, notify)
+		ctrl.AttachWithLocalReadme(source, notify, localProfile)
 	}
 	c.mu.Lock()
 	c.nativePlugins.client = client

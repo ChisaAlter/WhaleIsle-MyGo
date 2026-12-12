@@ -507,17 +507,17 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 	source := row.Source
 	switch tab {
 	case "result":
-		return trajectoryToolResultView(c, source, fg, muted, m.OnOpenImage)
+		return trajectoryToolResultView(c, source, fg, muted, m.OnOpenImage, m.LineWrap)
 	case "source":
 		body := trajectorySource(row)
-		trajectoryPayloadView(c, "source:"+row.ID, body, fg, muted)
+		trajectoryPayloadView(c, "source:"+row.ID, body, fg, muted, m.LineWrap)
 		return true, body
 	case "raw":
 		body := strings.Join([]string{row.Full.Input, row.Full.Output, row.Full.Think, row.Full.Tools}, "\n")
 		if source.Body != "" {
 			body = source.Body
 		}
-		trajectoryPayloadView(c, "raw:"+row.ID, body, fg, muted)
+		trajectoryPayloadView(c, "raw:"+row.ID, body, fg, muted, m.LineWrap)
 		return true, body
 	case "options":
 		opts := trajectoryOptionsDetail(m.Snapshot, row)
@@ -527,7 +527,7 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 			return true, msg
 		}
 		ui.Text(c, TrajectoryLocale("options.json")).FontSize(11).FontWeight(600).TextColor(muted)
-		trajectoryPayloadView(c, "options:"+row.ID, opts, fg, muted)
+		trajectoryPayloadView(c, "options:"+row.ID, opts, fg, muted, m.LineWrap)
 		return true, opts
 	case "program":
 		args := source.Args
@@ -555,9 +555,13 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 				}
 			})
 			if *jsonMode {
-				trajectoryPayloadView(c, "program-json:"+row.ID, args, fg, muted)
+				trajectoryPayloadView(c, "program-json:"+row.ID, args, fg, muted, m.LineWrap)
 			} else {
-				markdown.ToolCodeBlock(c, "typescript", program, style, 0)
+				if m.LineWrap == nil {
+					markdown.ToolCodeBlock(c, "typescript", program, style, 0)
+				} else {
+					markdown.ToolCodeBlockWithWrap(c, "typescript", program, style, 0, m.LineWrap.Default, m.LineWrap.Changed)
+				}
 			}
 		})
 		return true, program
@@ -616,7 +620,7 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 			return true, summaryLine
 		}
 		body, _ := json.MarshalIndent(map[string]any{"request": json.RawMessage(request.Usage), "cumulativeThroughRequest": cumulative}, "", "  ")
-		trajectoryPayloadView(c, "usage:"+row.ID, string(body), fg, muted)
+		trajectoryPayloadView(c, "usage:"+row.ID, string(body), fg, muted, m.LineWrap)
 		return true, string(body)
 	case "overview", "preview":
 		trajectoryLinks(c, m, row, all, selected)
@@ -652,7 +656,7 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 					return
 				}
 			}
-			if painted, text := trajectoryToolResultView(c, source, fg, muted, m.OnOpenImage); painted {
+			if painted, text := trajectoryToolResultView(c, source, fg, muted, m.OnOpenImage, m.LineWrap); painted {
 				body = text
 				return
 			}
@@ -755,7 +759,7 @@ func trajectoryStructuredImageRefs(msg session.Message) []string {
 // Tool-result image blocks belong to the rendered result as well as its
 // overview. Keep their canonical references live even before any Chat read,
 // and leave text/foreign blocks in their original order beside those images.
-func trajectoryToolResultView(c *ui.Context, source session.Message, fg, muted ui.Color, onOpen func(string)) (bool, string) {
+func trajectoryToolResultView(c *ui.Context, source session.Message, fg, muted ui.Color, onOpen func(string), prefs *TrajectoryLineWrap) (bool, string) {
 	if source.Tool != nil && source.Tool.Result != nil {
 		source = *source.Tool.Result
 	}
@@ -805,7 +809,16 @@ func trajectoryToolResultView(c *ui.Context, source session.Message, fg, muted u
 				text = contextFormattedJSON(raw)
 			}
 			if text != "" {
-				ui.Text(c.Key(index), text).FillWidth().MinWidth(0).Font(theme.RenderPreferences().Code.Family).FontSize(13).FixedLineHeight(20).TextColor(fg).Selectable()
+				ctx := c.Key(index)
+				trajectoryWrapBody(ctx, prefs, true, func(wrap bool) {
+					view := ui.Text(ctx, text).MinWidth(0).Font(theme.RenderPreferences().Code.Family).
+						FontSize(13).FixedLineHeight(20).TextColor(fg).Selectable()
+					if wrap {
+						view.FillWidth()
+					} else {
+						view.NoWrap()
+					}
+				})
 			}
 		}
 	})

@@ -159,7 +159,7 @@ Write-Output 'cold-cache-restored'`);
 });
 
 test('packaging keeps legacy StageOnly, cleans successful installer stage, retains a failed build', { skip: process.platform !== 'win32' }, () => {
-  const nsis = path.join(process.env.LOCALAPPDATA, 'mygo', 'nsis-3.13', 'Bin');
+  const nsis = process.env.WHALEISLE_NSIS_EXE ? path.dirname(process.env.WHALEISLE_NSIS_EXE) : path.join(process.env.LOCALAPPDATA, 'mygo', 'nsis-3.13', 'Bin');
   assert.equal(fs.existsSync(path.join(nsis, 'makensis.exe')), true, 'Pinned local NSIS is required for real packaging verification');
   const fakeGo = path.join(temporary, 'fixture-go.ps1');
   fs.writeFileSync(fakeGo, String.raw`
@@ -178,10 +178,14 @@ if ($args[0] -eq 'run') {
 }
 `);
   const env = { PATH: nsis + path.delimiter + process.env.PATH, WHALEISLE_PACKAGE_SKIP_RUNTIME: '1', WHALEISLE_PET_RENDER_ASSETS: path.join(temporary, 'no-pet-input'), WHALEISLE_VERSION: '0.0.0-dev' };
-  for (const mode of ['stage', 'clean', 'failure']) {
+  for (const mode of ['release-shell', 'stage', 'clean', 'failure']) {
     const output = fresh();
-    const result = powershell(`& ${quote(path.join(scripts, 'package.ps1'))} -GoExecutable ${quote(fakeGo)} -OutputRoot ${quote(output)} ${mode === 'stage' ? '-StageOnly' : '-CleanStage'}`, { ...env, WHALEISLE_VERSION: mode === 'clean' ? '1.2.3' : env.WHALEISLE_VERSION, WHALE_STORAGE_FAIL: mode === 'failure' ? '1' : '0' });
-    if (mode === 'failure') {
+    const result = powershell(`& ${quote(path.join(scripts, 'package.ps1'))} -GoExecutable ${quote(fakeGo)} -OutputRoot ${quote(output)} ${mode === 'stage' ? '-StageOnly' : '-CleanStage'}`, { ...env, WHALEISLE_VERSION: mode === 'release-shell' ? '1.2.3' : env.WHALEISLE_VERSION, WHALE_STORAGE_FAIL: mode === 'failure' ? '1' : '0' });
+    if (mode === 'release-shell') {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Shell-only packaging is development-only/);
+      assert.equal(fs.existsSync(path.join(output, 'whaleisle')), false);
+    } else if (mode === 'failure') {
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /go build failed/);
       assert.equal(fs.existsSync(path.join(output, 'whaleisle')), true);

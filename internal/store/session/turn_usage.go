@@ -59,14 +59,33 @@ func pruneSeqCache[V any](cache map[float64]V, maxEntries int, keepSeqs map[floa
 	}
 }
 
+type turnUsageState struct {
+	valid     bool
+	highSeq   float64
+	turn      float64
+	step      float64
+	active    bool
+	complete  bool
+	state     string
+	sample    *usageSample
+	aggregate TurnUsage
+	attempts  int
+	result    map[float64]TurnUsage
+}
+
 func (s *Store) clearPerSessionDecodeCachesLocked() {
 	s.usageCacheRev = 0
 	s.usageEventsCache = nil
+	s.turnUsageState = turnUsageState{}
 	s.trajCacheRev = 0
 	s.trajJournalCache = nil
 	s.trajEventsCache = nil
 	s.trajHeadersCache = nil
 	s.trajRequestsCache = nil
+	s.trajReqByID = nil
+	s.trajReqHighSeq = 0
+	s.trajReqValid = false
+	s.trajReqHeadersLen = 0
 	s.trajLiveReqCache = nil
 	s.trajViewValid = false
 	s.trajHadLiveAttempt = false
@@ -76,7 +95,21 @@ func (s *Store) clearPerSessionDecodeCachesLocked() {
 	s.trajTimingParsed = nil
 	s.trajTimingOps = nil
 	s.trajTimingAnchors = nil
+	s.trajTimingStarts = nil
+	s.trajTimingStartSeqs = nil
+	s.trajTimingFinals = nil
+	s.trajTimingHighSeq = 0
+	s.trajTimingValid = false
+	s.durableOpIndices = nil
+	s.durableMappedOps = nil
 	s.assistantMsgCache = nil
+	s.hasWorkflowRecords = false
+	s.workflowHasRecordsKnown = false
+	s.hasRetryBoundary = false
+	s.hasSystemPromptBoundary = false
+	s.hasRequestHeaderBoundary = false
+	s.foldedHighSeq = 0
+	s.pendingBoundarySeqs = nil
 }
 
 type usageCacheEntry struct {
@@ -206,6 +239,124 @@ func isUsageEventCandidate(raw json.RawMessage) bool {
 		bytes.Contains(raw, []byte(`\u`))
 }
 
+func (s *Store) applyTurnUsageEventLocked(st *turnUsageState, seq float64, raw json.RawMessage) bool {
+	if seq > st.highSeq {
+		st.highSeq = seq
+	}
+	if !isUsageEventCandidate(raw) {
+		return false
+	}
+	var e usageEvent
+	var ok bool
+	if entry, cached := s.usageEventsCache[seq]; cached && bytes.Equal([]byte(entry.raw), raw) {
+		e, ok = entry.event, entry.ok
+	} else {
+		if json.Unmarshal(raw, &e) == nil && validRawJSONArrayOrNull(e.Data.Stream) {
+			ok = true
+		}
+		s.usageEventsCache[seq] = usageCacheEntry{raw: string(raw), event: e, ok: ok}
+	}
+	if !ok {
+		return false
+	}
+	settle := func(route string) bool {
+		u, ok := exactUsage(st.sample)
+		if !ok {
+			return false
+		}
+		if route != "" {
+			u.Routes = []string{route}
+		}
+		addTurnUsage(&st.aggregate, u, st.attempts == 0)
+		st.attempts++
+		return true
+	}
+	if e.Type == "turn/start" {
+		st.turn, st.active, st.complete, st.state, st.attempts = e.Data.Turn, true, true, "idle", 0
+		st.aggregate = TurnUsage{}
+		st.sample = nil
+		return false
+	}
+	if !st.active {
+		return false
+	}
+	switch e.Type {
+	case "turn/end":
+		changed := false
+		if st.complete && e.Data.Turn == st.turn && st.state == "idle" && st.attempts > 0 {
+			st.result[e.Seq] = st.aggregate
+			changed = true
+		}
+		st.active = false
+		return changed
+	case "step/start", "llm/retry-started":
+		expected := "idle"
+		if e.Type == "llm/retry-started" {
+			expected = "retry"
+		}
+		if st.state != expected || e.Data.Turn != st.turn {
+			st.complete = false
+		}
+		st.state, st.step, st.sample = "open", e.Data.Step, nil
+	case "assistant/message", "assistant/attempt":
+		if st.state != "open" || e.Data.Turn != st.turn || e.Data.Step != st.step {
+			st.complete = false
+			return false
+		}
+		st.sample = e.Data.Usage
+		if st.sample == nil {
+			st.sample = lastUsage(e.Data.Stream)
+		}
+		route := ""
+		if e.Type == "assistant/message" && e.Data.Message.Source.Provider != "" && e.Data.Message.Source.Model != "" {
+			route = e.Data.Message.Source.Provider + "/" + e.Data.Message.Source.Model
+		}
+		if !settle(route) {
+			st.complete = false
+		}
+		st.state = "message"
+		if e.Type == "assistant/attempt" {
+			st.state = "finish"
+		}
+	case "llm/retry":
+		if e.Data.Turn != st.turn || e.Data.Step != st.step || st.state == "idle" || st.state == "message" || st.state == "retry" {
+			st.complete = false
+		}
+		if st.state == "open" && !settle("") {
+			st.complete = false
+		}
+		st.state = "retry"
+	case "step/end":
+		if e.Data.Turn != st.turn || e.Data.Step != st.step || st.state == "idle" {
+			st.complete = false
+		}
+		if st.state == "open" && !settle("") {
+			st.complete = false
+		}
+		st.state = "idle"
+	}
+	return false
+}
+
+func (s *Store) foldTurnUsageIncrementalLocked(events []pendingSeqRaw) (map[float64]TurnUsage, bool) {
+	if !s.turnUsageState.valid {
+		return s.turnUsageLocked(), true
+	}
+	if s.usageEventsCache == nil {
+		s.usageEventsCache = make(map[float64]usageCacheEntry, len(events))
+	}
+	changed := false
+	for _, ev := range events {
+		if ev.seq <= s.turnUsageState.highSeq {
+			return s.turnUsageLocked(), true
+		}
+		if s.applyTurnUsageEventLocked(&s.turnUsageState, ev.seq, ev.raw) {
+			changed = true
+		}
+	}
+	return s.turnUsageState.result, changed
+}
+
 func (s *Store) turnUsageLocked() map[float64]TurnUsage {
 	raws := make(map[float64]json.RawMessage, len(s.trajectoryBoundaries)+len(s.messages))
 	for seq, raw := range s.trajectoryBoundaries {
@@ -221,107 +372,16 @@ func (s *Store) turnUsageLocked() map[float64]TurnUsage {
 		seqs = append(seqs, seq)
 	}
 	sort.Float64s(seqs)
-	result := map[float64]TurnUsage{}
-	var turn, step float64
-	active, complete := false, false
-	state := "idle"
-	var sample *usageSample
-	var aggregate TurnUsage
-	attempts := 0
-	settle := func(route string) bool {
-		u, ok := exactUsage(sample)
-		if !ok {
-			return false
-		}
-		if route != "" {
-			u.Routes = []string{route}
-		}
-		addTurnUsage(&aggregate, u, attempts == 0)
-		attempts++
-		return true
+	st := turnUsageState{
+		valid:  true,
+		state:  "idle",
+		result: map[float64]TurnUsage{},
 	}
 	if s.usageEventsCache == nil {
 		s.usageEventsCache = make(map[float64]usageCacheEntry, len(raws))
 	}
 	for _, seq := range seqs {
-		raw := raws[seq]
-		if !isUsageEventCandidate(raw) {
-			continue
-		}
-		var e usageEvent
-		var ok bool
-		if entry, cached := s.usageEventsCache[seq]; cached && bytes.Equal([]byte(entry.raw), raw) {
-			e, ok = entry.event, entry.ok
-		} else {
-			if json.Unmarshal(raw, &e) == nil && validRawJSONArrayOrNull(e.Data.Stream) {
-				ok = true
-			}
-			s.usageEventsCache[seq] = usageCacheEntry{raw: string(raw), event: e, ok: ok}
-		}
-		if !ok {
-			continue
-		}
-		if e.Type == "turn/start" {
-			turn, active, complete, state, attempts = e.Data.Turn, true, true, "idle", 0
-			aggregate = TurnUsage{}
-			sample = nil
-			continue
-		}
-		if !active {
-			continue
-		}
-		switch e.Type {
-		case "turn/end":
-			if complete && e.Data.Turn == turn && state == "idle" && attempts > 0 {
-				result[e.Seq] = aggregate
-			}
-			active = false
-		case "step/start", "llm/retry-started":
-			expected := "idle"
-			if e.Type == "llm/retry-started" {
-				expected = "retry"
-			}
-			if state != expected || e.Data.Turn != turn {
-				complete = false
-			}
-			state, step, sample = "open", e.Data.Step, nil
-		case "assistant/message", "assistant/attempt":
-			if state != "open" || e.Data.Turn != turn || e.Data.Step != step {
-				complete = false
-				continue
-			}
-			sample = e.Data.Usage
-			if sample == nil {
-				sample = lastUsage(e.Data.Stream)
-			}
-			route := ""
-			if e.Type == "assistant/message" && e.Data.Message.Source.Provider != "" && e.Data.Message.Source.Model != "" {
-				route = e.Data.Message.Source.Provider + "/" + e.Data.Message.Source.Model
-			}
-			if !settle(route) {
-				complete = false
-			}
-			state = "message"
-			if e.Type == "assistant/attempt" {
-				state = "finish"
-			}
-		case "llm/retry":
-			if e.Data.Turn != turn || e.Data.Step != step || state == "idle" || state == "message" || state == "retry" {
-				complete = false
-			}
-			if state == "open" && !settle("") {
-				complete = false
-			}
-			state = "retry"
-		case "step/end":
-			if e.Data.Turn != turn || e.Data.Step != step || state == "idle" {
-				complete = false
-			}
-			if state == "open" && !settle("") {
-				complete = false
-			}
-			state = "idle"
-		}
+		s.applyTurnUsageEventLocked(&st, seq, raws[seq])
 	}
 	if len(s.usageEventsCache) > maxSessionDecodeCacheEntries {
 		keep := make(map[float64]bool, len(raws))
@@ -330,7 +390,8 @@ func (s *Store) turnUsageLocked() map[float64]TurnUsage {
 		}
 		pruneSeqCache(s.usageEventsCache, maxSessionDecodeCacheEntries, keep)
 	}
-	return result
+	s.turnUsageState = st
+	return st.result
 }
 
 // RecordedPerformance uses only settled rows with recorded decoding timestamps.
