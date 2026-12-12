@@ -158,7 +158,41 @@ const (
 	// select the high-performance hardware adapter on dual-GPU Windows laptops.
 	// Applied lazily only when a WebView2 environment is explicitly created.
 	webView2HighPerfGPUArg = "--force-high-performance-gpu"
+
+	// webView2AppContainerPreviewArgs disables Chromium's OOPIF site-isolation
+	// swap for sandboxed srcdoc iframes ONLY when IsolatedPreview runs inside a
+	// zero-capability Windows AppContainer helper. Edge WebView2 158+ hits a
+	// browser-process STATUS_BREAKPOINT (0x80000003) during IsolateSandboxedIframes
+	// OOPIF creation from inside an AppContainer browser process. The AppContainer
+	// + Job boundary, DOM sandbox="allow-scripts allow-forms" opaque origin, CSP,
+	// and WebView2 navigation/resource denial all remain active.
+	webView2AppContainerPreviewArgs = webView2HighPerfGPUArg + " --disable-features=IsolateSandboxedIframes"
 )
+
+func processIsAppContainer() bool {
+	proc, err := syscall.GetCurrentProcess()
+	if err != nil {
+		return false
+	}
+	var token syscall.Token
+	if err := syscall.OpenProcessToken(proc, syscall.TOKEN_QUERY, &token); err != nil {
+		return false
+	}
+	defer token.Close()
+	const tokenIsAppContainer = 29
+	var isAC, outLen uint32
+	if err := syscall.GetTokenInformation(token, tokenIsAppContainer, (*byte)(unsafe.Pointer(&isAC)), uint32(unsafe.Sizeof(isAC)), &outLen); err != nil {
+		return false
+	}
+	return isAC != 0
+}
+
+func previewEnvironmentArgs(isolated, appContainer bool) string {
+	if isolated && appContainer {
+		return webView2AppContainerPreviewArgs
+	}
+	return webView2HighPerfGPUArg
+}
 
 // envOptions implements Microsoft's ICoreWebView2EnvironmentOptions COM
 // interface (WebView2.h, IID 2fde08a8-1e9a-4766-8c05-95a9ceb9d1c5) so on-demand
@@ -349,6 +383,10 @@ var errNoWebView2 = errors.New("mygo: the Microsoft Edge WebView2 Runtime is not
 // createEnvironment starts creating the WebView2 environment; done runs on
 // the main thread with it, or with an error.
 func createEnvironment(userData string, done func(env uintptr, err error)) error {
+	return createEnvironmentWithArgs(userData, webView2HighPerfGPUArg, done)
+}
+
+func createEnvironmentWithArgs(userData, browserArgs string, done func(env uintptr, err error)) error {
 	completed := func(hr, env uintptr) {
 		if failed(hr) || env == 0 {
 			done(0, hresultError("creating the WebView2 environment", hr))
@@ -365,7 +403,7 @@ func createEnvironment(userData string, done func(env uintptr, err error)) error
 		if _, err := os.Stat(loader); err == nil {
 			proc := syscall.NewLazyDLL(loader).NewProc("CreateCoreWebView2EnvironmentWithOptions")
 			if proc.Find() == nil {
-				hr := withEnvOptions(webView2HighPerfGPUArg, func(opts uintptr) uintptr {
+				hr := withEnvOptions(browserArgs, func(opts uintptr) uintptr {
 					return withHandler(completed, func(h uintptr) uintptr {
 						r, _, _ := proc.Call(0, uintptr(unsafe.Pointer(dataDir)), opts, h)
 						return r
@@ -396,7 +434,7 @@ func createEnvironment(userData string, done func(env uintptr, err error)) error
 	if err := proc.Find(); err != nil {
 		return fmt.Errorf("mygo: unsupported WebView2 Runtime at %s: %w", client, err)
 	}
-	hr := withEnvOptions(webView2HighPerfGPUArg, func(opts uintptr) uintptr {
+	hr := withEnvOptions(browserArgs, func(opts uintptr) uintptr {
 		return withHandler(completed, func(h uintptr) uintptr {
 			r, _, _ := proc.Call(1, runtimeType, uintptr(unsafe.Pointer(dataDir)), opts, h)
 			return r

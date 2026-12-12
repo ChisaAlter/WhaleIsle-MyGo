@@ -90,7 +90,7 @@ func (w *window) startPreviewEnvironment() {
 	}
 	w.isolated = p
 	p.creating = true
-	err = createEnvironment(dir, func(env uintptr, err error) {
+	err = createEnvironmentWithArgs(dir, previewEnvironmentArgs(w.opts.IsolatedPreview, processIsAppContainer()), func(env uintptr, err error) {
 		// Environment queries and event registration can pump COM callbacks.
 		// Keep initialization ownership until the full callback has settled.
 		defer func() {
