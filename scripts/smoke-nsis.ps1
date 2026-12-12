@@ -182,7 +182,10 @@ try {
     $NsisArguments = @("/DVERSION=$Version", "/DSTAGE_DIR=$StageRoot", "/DSETUP_OUT=$Setup", "/DAPP_ID=$SmokeAppID", "/DPRODUCT_NAME=$SmokeName")
     $RuntimeInclude = Join-Path $OutputRoot 'runtime-files.nsh'
     if (Test-Path -LiteralPath $RuntimeInclude -PathType Leaf) { $NsisArguments += "/DRUNTIME_INCLUDE=$RuntimeInclude" }
-    if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -eq '1') { $NsisArguments += '/DSHELL_ONLY=1' }
+    if ($env:WHALEISLE_PACKAGE_SKIP_RUNTIME -eq '1') {
+        $NsisArguments += '/DSHELL_ONLY=1'
+        $NsisArguments += '/DSMOKE_FAST_COMPRESS=1'
+    }
     & $Makensis @NsisArguments (Split-Path -Leaf $Nsi)
     if ($LASTEXITCODE -ne 0) {
         throw "makensis failed (exit $LASTEXITCODE)"

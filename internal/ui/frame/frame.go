@@ -723,7 +723,7 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 		a.openInSessionTab = nil
 		return
 	}
-	a.defaultCreateSession = func() { store.CreateSession(context.Background()) }
+	a.defaultCreateSession = func() { store.CreateWorkspaceOrScratchSession(context.Background(), a.hostGen) }
 	a.onObserver = func(id string) {
 		openProjectObserver(Model{
 			Store:         store,
