@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {digest, expectedCatalogTrust, expectedWindowsCatalogTrust, probeCompiledCatalogTrust} from './native-artifact-acceptance.mjs';
+import {extract as extractTar, pack as packTar} from './materials-tar.mjs';
 
 const e=process.env, [target]=process.argv.slice(2);
 const platforms={'windows-amd64':['win32','x64','amd64'],'darwin-amd64':['darwin','x64','amd64'],'darwin-arm64':['darwin','arm64','arm64']};
@@ -49,7 +50,7 @@ try {
   // The archive is from the explicitly allowlisted materials workflow and is
   // unpacked only in this fresh candidate workspace. Zip artifacts must not
   // be used to flatten the original vendor tree and its relative links.
-  run('tar',['-xf',tar,'-C',materials]);
+  await extractTar(tar, materials);
   const runtime=path.join(materials,'runtime');
   // Mac carries the signing handoff identity in the executable. Do not salt
   // independently reproducible Windows installer bytes with a CI run ID.
@@ -100,7 +101,7 @@ try {
     // Keep the exact verified stage for catalog preparation without making
     // either install job download or reconstruct the entire dependency tree.
     const stageArchive=path.join(out,'stage.tar');
-    run('tar',['-cf',stageArchive,'-C',stageOutput,'whaleisle']);
+    await packTar(stageOutput, stageArchive, {entries: ['whaleisle']});
     write(path.join(out,'stage-archive.json'),{sourceCommit:trust.sourceCommit,candidateBuildID:buildID,sha256:await digest(stageArchive)});
   } else {
     const exe=path.join(work,'whaleisle'), stage=path.join(work,'assembly'), config=path.join(work,'mac-config.json');

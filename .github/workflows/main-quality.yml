@@ -152,7 +152,7 @@ jobs:
         run: go test -race -count=1 -run 'TestBeam|TestEffect' ./internal/ui/composer ./internal/ui/settings
       - name: Test mobile runtime, release acceptance and standalone pet renderer contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs
+        run: node --test scripts/materials-tar.test.mjs scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs
       - name: Test MyGo UI scroll invariants with race detector
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo
@@ -548,7 +548,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test scripts/host-provenance.test.mjs scripts/session-runtime-slim.test.mjs scripts/session-runtime-composition.test.mjs scripts/runtime-fork-audit.test.mjs scripts/stage-third-party-plugins.test.mjs scripts/harness-fork/fork.test.mjs scripts/harness-fork/archive.test.mjs scripts/harness-fork/download.test.mjs scripts/harness-fork/plugin-compat.test.mjs scripts/harness-fork/stage.test.mjs internal/harness/proactive-tools.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/session-runtime-offline.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
+          node --test scripts/materials-tar.test.mjs scripts/finalize-windows-release.test.mjs scripts/package-local-recovery.test.mjs scripts/perf-interaction-report.test.mjs scripts/session-runtime-samples.test.mjs scripts/session-runtime-nsis.test.mjs scripts/session-runtime-acp.test.mjs scripts/session-runtime-desktop-plugins.test.mjs scripts/session-runtime-offline.test.mjs scripts/mobile-model-resource.test.mjs scripts/pet-click-sound.test.mjs scripts/pet-render-chain.test.mjs scripts/pet-rig.test.mjs scripts/pet-tha4.test.mjs scripts/macos-preview-bundle.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The installer replays the runtime's directory links at promotion time.
       # A release that installs the payload without them ships capabilities the
