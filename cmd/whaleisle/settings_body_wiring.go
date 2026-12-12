@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/config"
 	desktopcomponents "whaleisle/internal/desktop/components"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	assiststore "whaleisle/internal/store/assistant"
@@ -26,6 +27,19 @@ func (s *mainState) settingsPetActiveLocked() bool {
 	return ns == "pet" || ns == "live2d"
 }
 
+func (s *mainState) wirePreferencePersistence(d *settings.DesktopAccess) {
+	s.configWriterMu.Lock()
+	writer := s.configWriter
+	s.configWriterMu.Unlock()
+	pending, saveErr := writer.saveStatus()
+	d.PreferencesPending = pending
+	d.PreferenceSaveErr, d.OnRetryPreferences = "", nil
+	if saveErr != nil {
+		d.PreferenceSaveErr = errcopy.Sentence(saveErr)
+		d.OnRetryPreferences = func() { go writer.Flush() }
+	}
+}
+
 func (s *mainState) wireSettingsBodies(m *settings.Model) {
 	if m.Store == nil {
 		return
@@ -33,11 +47,7 @@ func (s *mainState) wireSettingsBodies(m *settings.Model) {
 	if m.AgentPresetsActive && m.AgentPresets != nil {
 		m.AgentPresets.ACP = s.acpSettingsAccess()
 	}
-	m.OnOpenConfig = nil
-	documentState := m.Store.Snapshot().Value
-	if documentState.ClientReady && documentState.Described && documentState.HasDocument {
-		m.OnOpenConfig = func() { m.Store.OpenSettingsDocument(context.Background()) }
-	}
+	m.OnOpenConfig = m.Store.BindSettingsDocument()
 	if m.Account != nil {
 		m.Account.OnOpenInfo = func() { s.openAccountInfo(m.Account.UsageURL) }
 	}
@@ -51,6 +61,7 @@ func (s *mainState) wireSettingsBodies(m *settings.Model) {
 		}}
 	}
 	if m.DesktopActive && m.Desktop != nil {
+		s.wirePreferencePersistence(m.Desktop)
 		m.Desktop.OnSetLocale = s.setLocalePreference
 		m.Desktop.OnSetRestartPreference = s.setHarnessRestartPreference
 		m.Desktop.Host = access
@@ -59,6 +70,7 @@ func (s *mainState) wireSettingsBodies(m *settings.Model) {
 		m.Desktop.Version = s.harnessVersionSnapshot()
 		m.Desktop.UpdateBusy = s.updaterCenter().FrameSnapshot().Busy
 		m.Desktop.AutoStartDesktop = &s.desktopDraft.autoStartDesktop
+		s.bindApprovalNotificationSettings(m.Desktop)
 	}
 	if m.AppearanceActive && m.Appearance != nil {
 		m.Appearance.Host = access

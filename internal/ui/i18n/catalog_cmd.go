@@ -536,7 +536,7 @@ func init() {
 	Register(KeyCmdImportRecoveryIsIncompleteAllCopiesWer, "导入恢复尚未完成，已保留所有副本，暂不能启动内核：", "Import recovery is incomplete. All copies were preserved and runtime startup is blocked: ")
 	Register(KeyCmdAnInterruptedImportWasRecoveredComplet, "已恢复中断的导入。已完成项目保留；未完成目录已回到原状。请检查选择后继续导入，或点击启动内核。", "An interrupted import was recovered. Completed items were kept and incomplete directories were restored. Review your selection to continue importing, or start the runtime.")
 	Register(KeyCmdOpeningWhalebridgeSettings, "正在打开鲸桥设置…", "Opening WhaleBridge settings…")
-	Register(KeyCmdOfflineWaitingForNetworkAvailability, "网络已离线，等待网络恢复。", "Offline. Waiting for network availability.")
+	Register(KeyCmdOfflineWaitingForNetworkAvailability, "网络已离线。网络恢复后会自动尝试重连。", "Offline. MyGo will try to reconnect when the network returns.")
 	Register(KeyCmdNotConnectedToTheHostYetTryAgainShor, "尚未连接 Host，请稍后重试", "Not connected to the Host yet — try again shortly")
 	Register(KeyCmdFailed, "失败", " failed")
 	Register(KeyCmdRefreshTheDeliveryDetailsFirst, "请先刷新交付详情。", "Refresh the delivery details first.")

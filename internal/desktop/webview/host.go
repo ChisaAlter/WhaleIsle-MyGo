@@ -25,7 +25,10 @@ type HostOptions struct {
 	PreloadScript    string
 	AllowNavigation  func(string) bool
 	// OnExternalWindow is an opt-in popup handoff; it never creates a child WebView.
-	OnExternalWindow    func(string)
+	OnExternalWindow func(string)
+	// The isolated Browser may ask its native tab owner for a new page. It does
+	// not create an engine popup, transfer an opener, or navigate the source.
+	OnBrowserWindow     func(*Host, string)
 	ShortcutPreferences *shortcutprefs.Store
 	// Exact product shortcut owner; the caller must recheck current before Close.
 	OnShortcutCloseWindow func(owner *mygo.Window, current func() bool)
@@ -194,6 +197,9 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	}
 	if err := validateHTTPURL(raw); err != nil {
 		return nil, err
+	}
+	if opts.BrowserProfile && opts.AllowNavigation != nil && !opts.AllowNavigation(raw) {
+		return nil, errors.New("Browser navigation outside this view is blocked")
 	}
 	if localPreview && (opts.SessionOrigin != "" || opts.SessionCookie != "") {
 		return nil, errors.New("local document previews cannot use Host sessions or cookies")
@@ -396,6 +402,10 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 	})
 	if opts.Untrusted {
 		pg.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+			if opts.BrowserProfile {
+				dispatchBrowserPopup(opts, h, req.URL)
+				return nil
+			}
 			if opts.TransientProfile {
 				if opts.OnExternalWindow != nil && !localPreview {
 					opts.OnExternalWindow(req.URL)
@@ -413,21 +423,13 @@ func newHost(opts HostOptions, initialHTML string) (*Host, error) {
 			return nil
 		})
 	}
+	pg.OnWillDownload(hostDownloadPolicy(opts))
 	if opts.TransientProfile {
 		pg.SetPermissionHandler(DenyAllPermissions)
-		pg.OnWillDownload(func(e *mygo.DownloadEvent) { e.PreventDefault() })
 		h.url = opts.DisplayURL
-	} else {
-		// A real page (the harness UI included) keeps its downloads: the native
-		// shell's will-download handler sanitizes the name and saves into the
-		// user Downloads folder (index.js:1359, download-path.js:1-28).
-		pg.OnWillDownload(saveDownload)
-		if opts.PermissionPolicy != nil {
-			// The shell's media/notification policy replaces the engine default,
-			// which would grant a trusted loopback page anything it asked for
-			// (native installMediaPermissions, media-permissions.js:24-60).
-			pg.SetPermissionHandler(opts.PermissionPolicy)
-		}
+	} else if opts.PermissionPolicy != nil {
+		// Keep the narrow, explicit policy of authenticated product surfaces.
+		pg.SetPermissionHandler(opts.PermissionPolicy)
 	}
 	h.offMove = opts.Parent.OnMove(h.SyncBounds)
 	h.offResize = opts.Parent.OnResize(func() {

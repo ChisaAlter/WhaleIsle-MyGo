@@ -7,16 +7,19 @@ import (
 )
 
 type agentRetainedRead struct {
-	restoredReadOnly bool
-	restoreVerified  bool
-	lineage          []AgentSessionAddress
-	ctx              context.Context
-	cancel           context.CancelFunc
-	pane             *Store
-	client           *dsh.Client
-	mux              *dsh.Mux
-	root             string
-	address          AgentSessionAddress
+	restoredReadOnly             bool
+	restoreVerified              bool
+	restoredScope                string
+	restoredFollow, restoredHost uint64
+	promptCheck                  *restoredAgentPromptCheck
+	lineage                      []AgentSessionAddress
+	ctx                          context.Context
+	cancel                       context.CancelFunc
+	pane                         *Store
+	client                       *dsh.Client
+	mux                          *dsh.Mux
+	root                         string
+	address                      AgentSessionAddress
 }
 
 // NewRetainedAgentNavigationPane creates a fresh resource occurrence, not a

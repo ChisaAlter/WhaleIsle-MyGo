@@ -1,10 +1,12 @@
 package frame
 
 import (
-	"github.com/egoist/mygo/ui"
 	"runtime"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/i18n"
 	termui "whaleisle/internal/ui/terminal"
 )
 
@@ -83,6 +85,61 @@ func TestPageCommandsRespectInputOwnership(t *testing.T) {
 	pressFramePhysicalKey(tt, ui.Cmd, ui.KeyComma, "Comma")
 	if settings != 3 {
 		t.Fatal("page command did not recover after modal")
+	}
+}
+
+func TestGlobalSearchShortcutFocusesActualDrawerOrSidebarInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, locale string
+		width        int
+	}{{"phone", i18n.LocaleZH, 360}, {"desktop", i18n.LocaleEN, 768}} {
+		t.Run(tc.name, func(t *testing.T) {
+			prior := i18n.Locale()
+			i18n.SetLocale(tc.locale)
+			defer i18n.SetLocale(prior)
+			sizes := DefaultLayout()
+			sizes.Sidebar = 0
+			query, focus := "", false
+			model := Model{Sizes: &sizes, Store: session.New(), SessionSearch: &query, SessionSearchFocus: &focus,
+				PageShortcutBindings: map[string]string{"session.search": "Mod+Shift+K"}}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() {
+					registerPageCommands(c, model)
+					navigation := func() {
+						snap := model.Store.Published().Value
+						snap.WorkspaceReady, snap.ScratchCwd = true, "/scratch"
+						snap.Items = []session.Item{{SessionID: "old-meeting", Title: "Meeting history", Cwd: "/scratch"}}
+						navigationViewPtr(c, &model, snap)
+					}
+					sidebarColumns(c, &sizes, navigation, func() { ui.Text(c, "Conversation area") })
+				})
+			}, tc.width, 820)
+			if !sizes.sidebarCollapsed() {
+				t.Fatal("fixture did not start with a collapsed sidebar")
+			}
+			pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyK, "KeyK")
+			if sizes.sidebarCollapsed() || focus || !tt.Focused(i18n.T(i18n.KeySidebarSearch)) {
+				t.Fatalf("search chord did not focus the real search input: collapsed=%v request=%v", sizes.sidebarCollapsed(), focus)
+			}
+			tt.Type("meeting")
+			if query != "meeting" {
+				t.Fatalf("typing went somewhere other than session search: %q", query)
+			}
+			tt.Key(0, ui.KeyDown)
+			if !tt.Focused("Open search result old-meeting") {
+				t.Fatal("drawer search did not give focus to the existing session result")
+			}
+			tt.Key(0, ui.KeyEscape)
+			if sizes.sidebarCollapsed() || query != "" || !tt.Focused(i18n.T(i18n.KeySidebarSearch)) {
+				t.Fatalf("escape should close search before the surrounding drawer: collapsed=%v query=%q", sizes.sidebarCollapsed(), query)
+			}
+			if tc.name == "phone" {
+				tt.Key(0, ui.KeyEscape)
+				if !sizes.sidebarCollapsed() || !tt.Focused(i18n.T(i18n.KeySidebarExpand)) {
+					t.Fatal("second Escape did not close the drawer and restore its opener")
+				}
+			}
+		})
 	}
 }
 

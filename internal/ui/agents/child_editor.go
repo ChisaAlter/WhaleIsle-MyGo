@@ -68,7 +68,7 @@ func childEditor(c *ui.Context, m Model, v session.AgentNavigationView, bounds .
 		})
 	}
 	owner.Children(func() {
-		composer.ChildEditor(c, composer.ChildEditorModel{
+		editor := composer.ChildEditorModel{
 			ThemeID: m.ThemeID, SystemDark: m.SystemDark, Snapshot: childSnapshot,
 			OnQueryReferences: func(ctx context.Context, q string, quoted bool) ([]session.ReferenceCandidate, error) {
 				return m.Store.QueryAgentReferences(ctx, v.Token, v.Address, q, quoted)
@@ -93,7 +93,15 @@ func childEditor(c *ui.Context, m Model, v session.AgentNavigationView, bounds .
 					m.OnOpenDocument(v.Token, v.Address, path)
 				}
 			},
-		})
+		}
+		if m.RestoredPromptOnly {
+			editor.Disabled = !v.RestoredPromptAllowed || v.Busy || v.ActionBusy
+			editor.OnQueryReferences, editor.OnOpenReference, editor.OnStop = nil, nil, nil
+			editor.OnAddImages, editor.OnPasteImage, editor.OnRemoveImage, editor.OnPickImages = nil, nil, nil, nil
+			editor.Images = nil
+			editor.StopBlocked = true
+		}
+		composer.ChildEditor(c, editor)
 	})
 }
 
