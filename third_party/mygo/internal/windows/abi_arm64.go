@@ -5,8 +5,8 @@ package windows
 import "strconv"
 
 // On ARM64, structs of up to 16 bytes are passed in registers.
-func putBounds(controller uintptr, r rect) {
-	comCall(controller, ctlPutBounds,
+func putBounds(controller uintptr, r rect) uintptr {
+	return comCall(controller, ctlPutBounds,
 		uintptr(uint32(r.Left))|uintptr(uint32(r.Top))<<32,
 		uintptr(uint32(r.Right))|uintptr(uint32(r.Bottom))<<32)
 }

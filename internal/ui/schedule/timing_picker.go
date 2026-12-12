@@ -142,7 +142,10 @@ func (p *Panel) timingEditorBody(c *ui.Context, d *taskDraft) {
 		{"daily", scheduleText("每天", "Every day")},
 		{"weekdays", scheduleText("周一至周五", "Monday to Friday")},
 		{"weekly", scheduleText("每周", "Weekly")},
+		{monthlyKind, scheduleText("每月", "Monthly")},
+		{anchoredRRuleKind, scheduleText("从指定日期重复", "Repeat from a date")},
 		{"cron", scheduleText("自定义", "Custom")},
+		{rawRRuleKind, scheduleText("自定义 RRULE", "Custom RRULE")},
 	}) {
 		switch choice {
 		case "every-second", "every-minute", "every-hour":
@@ -253,6 +256,19 @@ func (p *Panel) timingEditorBody(c *ui.Context, d *taskDraft) {
 	case "cron":
 		p.cronEditor(c, d)
 		p.zonePicker(c, d)
+	case monthlyKind:
+		p.monthlyEditor(c, d)
+	case anchoredRRuleKind:
+		p.anchoredEditor(c, d)
+	case rawRRuleKind:
+		rawRRuleEditor(c, d)
+	}
+	if d.storedRRule != "" && d.Kind != rawRRuleKind {
+		_, monthly := parseGuidedMonthly(d.storedRRule)
+		_, anchored := parseAnchoredRRule(d.storedRRule)
+		if !monthly && !anchored {
+			pagekit.Caption(c, scheduleText("保存新运行规则会替换原有自定义 RRULE。", "Saving a new run rule replaces the stored custom RRULE.")).FillWidth()
+		}
 	}
 }
 func (p *Panel) cronEditor(c *ui.Context, d *taskDraft) {

@@ -29,7 +29,10 @@ func ReadRepositoryStatus(ctx context.Context, root string) (RepositoryStatus, e
 	if cleanWorkspaceRoot(root) == "" {
 		return status, ErrNotRepo
 	}
-	run := func(args ...string) (string, error) { return selectedText(ctx, root, "", args...) }
+	run := func(args ...string) (string, error) {
+		out, err := stdoutReadExecRunner(ctx, root, "git", args...)
+		return strings.TrimSpace(string(out)), err
+	}
 	inside, err := run("rev-parse", "--is-inside-work-tree")
 	if err != nil || inside != "true" {
 		return status, ErrNotRepo

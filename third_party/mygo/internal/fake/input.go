@@ -20,3 +20,20 @@ func (w *Window) FireBeforeInput(in platform.KeyInput) bool {
 	}
 	return fn(in)
 }
+
+// SetFocusExit stores the focus-exit callback; see platform.SetFocusExit.
+func (w *Window) SetFocusExit(fn func(platform.FocusExitReason)) {
+	w.mu.Lock()
+	w.focusExit = fn
+	w.mu.Unlock()
+}
+
+// FireFocusExit delivers a focus-exit notification to the app's callback.
+func (w *Window) FireFocusExit(reason platform.FocusExitReason) {
+	w.mu.Lock()
+	fn := w.focusExit
+	w.mu.Unlock()
+	if fn != nil {
+		fn(reason)
+	}
+}

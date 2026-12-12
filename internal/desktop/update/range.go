@@ -39,7 +39,7 @@ func FetchRange(ctx context.Context, url string, offset, size int64, client *htt
 	if size > maxRangeBytes {
 		return nil, fmt.Errorf("range size %d exceeds %d", size, maxRangeBytes)
 	}
-	client = hardenDownloadClient(client, 5*time.Minute)
+	client = hardenDownloadClient(ctx, client, 5*time.Minute)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

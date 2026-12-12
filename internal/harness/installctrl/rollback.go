@@ -198,7 +198,7 @@ func copyPath(src, dst string) error {
 		if runtime.GOOS == "windows" {
 			// Recreate Windows junctions directly (even if dangling, so they never
 			// fall through to os.Symlink or copyFile) and prefer junctions for
-			// directory symlinks (mklink /J needs no elevation).
+			// directory symlinks (NTFS junctions need no elevation).
 			isSymlink := st.Mode()&os.ModeSymlink != 0
 			isDirLink := !isSymlink
 			if isSymlink {

@@ -134,6 +134,34 @@ func newRebindFixture(t *testing.T) *rebindFixture {
 	return fixture
 }
 
+// Rendering an existing Project consults the directory cache, which owns its
+// own manager lock. The UI thread must not wait on its own snapshot lock.
+func TestExistingProjectModelReturnsWithDirectoryStatus(t *testing.T) {
+	client := &dsh.Client{}
+	mgr := NewManager(HostDeps{HostSnapshot: func() HostSnapshot { return HostSnapshot{Client: client} }})
+	controller := mgr.Primary()
+	folder := "/fixture/project"
+	controller.flow = flowState{
+		client: client, loaded: true, loadAttempted: true,
+		listing: projectflow.Listing{Available: true, Projects: []projectflow.Project{
+			{ID: "existing", CanonicalWorkingDirectory: folder},
+		}},
+		directoryChecks: map[string]*directoryCheck{directoryKey(folder): {reason: "missing"}},
+	}
+	status := make(chan string, 1)
+	go func() {
+		status <- controller.Model(nil).ProjectDirectoryReasons["existing"]
+	}()
+	select {
+	case reason := <-status:
+		if reason != "missing" {
+			t.Fatalf("lost directory status on render: %q", reason)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("rendering an existing Project blocked on its directory check")
+	}
+}
+
 func TestRebindPickerStartFallsBackToWorkspace(t *testing.T) {
 	root := t.TempDir()
 	existing := filepath.Join(root, "existing")
