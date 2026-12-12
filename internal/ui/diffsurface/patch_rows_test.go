@@ -215,3 +215,122 @@ func TestLongLineKeepsItsNumberAndReachesTheEnd(t *testing.T) {
 		t.Fatal("wrapped view lost the long line")
 	}
 }
+
+func TestWrappedUnifiedRowsExpandWithoutOverlapAndAlignGutter(t *testing.T) {
+	longDel := strings.Repeat("wrapped_del_segment ", 6)
+	longMeta := `\ No newline at end of file ` + strings.Repeat("metadata_detail ", 6)
+	patch := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-" + longDel + "\n+short_add\n" + longMeta + "\n"
+	workbench := &Workbench{}
+	workbench.View.Wrap = true
+	tt := patchTesterWith(t, workbench, patch, 360, 420)
+
+	delRow, ok := tt.Find("Diff line del")
+	if !ok {
+		t.Fatal("wrapped del row not found")
+	}
+	addRow, ok := tt.Find("Diff line add")
+	if !ok {
+		t.Fatal("wrapped add row not found")
+	}
+	if delRow.H <= diffRowHeight {
+		t.Fatalf("wrapped del row height did not expand beyond diffRowHeight (%v): rect=%+v", diffRowHeight, delRow)
+	}
+	if delRow.Y+delRow.H > addRow.Y+0.5 {
+		t.Fatalf("wrapped del row overlaps add row: del=%+v add=%+v", delRow, addRow)
+	}
+
+	gutters := tt.FindAll("Diff gutter")
+	if len(gutters) == 0 {
+		t.Fatal("wrapped diff gutter not found")
+	}
+	if gutters[0].H < delRow.H-0.5 {
+		t.Fatalf("wrapped gutter tint did not span full row height: gutter=%+v delRow=%+v", gutters[0], delRow)
+	}
+	numRect, ok := tt.Find("1")
+	if !ok {
+		t.Fatal("line number 1 not found")
+	}
+	bodyRect, ok := tt.Find(longDel)
+	if !ok {
+		t.Fatal("wrapped del text not found")
+	}
+	if numRect.Y < bodyRect.Y-1 || numRect.Y > bodyRect.Y+diffRowHeight {
+		t.Fatalf("wrapped line number not top-aligned with first wrapped line: num=%+v body=%+v", numRect, bodyRect)
+	}
+
+	metaRect, ok := tt.Find(longMeta)
+	if !ok {
+		t.Fatal("wrapped meta line not found")
+	}
+	if metaRect.X+metaRect.W > 360+1 {
+		t.Fatalf("wrapped meta line overflowed viewport width: meta=%+v", metaRect)
+	}
+	if metaRect.H <= diffRowHeight {
+		t.Fatalf("wrapped meta line did not wrap onto multiple lines: meta=%+v", metaRect)
+	}
+	if addRow.Y+addRow.H > metaRect.Y+0.5 {
+		t.Fatalf("add row overlaps wrapped meta line: add=%+v meta=%+v", addRow, metaRect)
+	}
+}
+
+func TestWrappedSplitRowsExpandWithoutOverlap(t *testing.T) {
+	longOld := strings.Repeat("wrapped_split_left_token ", 4)
+	patch := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-" + longOld + "\n+short_right\n next_context_line\n"
+	workbench := &Workbench{}
+	workbench.View.Split = true
+	workbench.View.Wrap = true
+	tt := patchTesterWith(t, workbench, patch, 420, 420)
+
+	leftRect, ok := tt.Find(longOld)
+	if !ok {
+		t.Fatal("wrapped split left text not found")
+	}
+	rightRect, ok := tt.Find("short_right")
+	if !ok {
+		t.Fatal("wrapped split right text not found")
+	}
+	nextRect, ok := tt.Find("next_context_line")
+	if !ok {
+		t.Fatal("next split context row not found")
+	}
+	if leftRect.H <= diffRowHeight {
+		t.Fatalf("wrapped split cell did not expand beyond diffRowHeight (%v): left=%+v", diffRowHeight, leftRect)
+	}
+	if leftRect.Y+leftRect.H > nextRect.Y+0.5 {
+		t.Fatalf("wrapped split row overlaps following row: left=%+v next=%+v", leftRect, nextRect)
+	}
+	if rightRect.Y < leftRect.Y-1 || rightRect.Y > leftRect.Y+diffRowHeight {
+		t.Fatalf("shorter split cell text not top-aligned with taller wrapped cell: right=%+v left=%+v", rightRect, leftRect)
+	}
+}
+
+func TestUnwrappedDisplayWidthAccountsForTabsCJKAndSplitIndent(t *testing.T) {
+	if got := diffDisplayColumns("\tab"); got != 6 {
+		t.Fatalf("diffDisplayColumns tab expansion = %d, want 6", got)
+	}
+	if got := diffDisplayColumns("中文a"); got != 5 {
+		t.Fatalf("diffDisplayColumns CJK width = %d, want 5", got)
+	}
+
+	asciiRows := splitPatchRows("@@ -1 +1 @@\n-" + strings.Repeat("a", 24) + "\n+b\n")
+	cjkRows := splitPatchRows("@@ -1 +1 @@\n-" + strings.Repeat("中", 24) + "\n+b\n")
+	tabRows := splitPatchRows("@@ -1 +1 @@\n-" + strings.Repeat("\t", 10) + "\n+b\n")
+
+	if gotCJK, gotASCII := unifiedMinWidth(cjkRows), unifiedMinWidth(asciiRows); gotCJK <= gotASCII {
+		t.Fatalf("unifiedMinWidth did not widen for double-width CJK runes: cjk=%v ascii=%v", gotCJK, gotASCII)
+	}
+	if gotTab, gotASCII := splitColumnWidth(tabRows), splitColumnWidth(asciiRows); gotTab <= gotASCII {
+		t.Fatalf("splitColumnWidth did not expand tabs: tab=%v ascii=%v", gotTab, gotASCII)
+	}
+	if gotCJK, gotASCII := splitColumnWidth(cjkRows), splitColumnWidth(asciiRows); gotCJK <= gotASCII {
+		t.Fatalf("splitColumnWidth did not widen for double-width CJK runes: cjk=%v ascii=%v", gotCJK, gotASCII)
+	}
+
+	patch := "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-" + strings.Repeat("中", 20) + "\n+" + strings.Repeat("\t", 8) + "x\n"
+	files := parsePatchFiles(patch)
+	_, maxRowW := buildPatchItemsFromFiles(files, true, false, nil, nil, nil)
+	want := splitColumnWidth(files[0].Rows)*2 + 8 + diffHunksIndent
+	if maxRowW != want {
+		t.Fatalf("split buildPatchItemsFromFiles maxRowW = %v, want %v (including diffHunksIndent=%v)", maxRowW, want, diffHunksIndent)
+	}
+}

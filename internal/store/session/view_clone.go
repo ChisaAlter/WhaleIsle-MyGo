@@ -68,16 +68,24 @@ func cloneStoreViewCache(in ViewState) ViewState {
 	return out
 }
 
+func capSlice[T any](in []T) []T {
+	if len(in) == 0 {
+		return in
+	}
+	return in[:len(in):len(in)]
+}
+
 // cloneFramePassView creates an additional read-only pass for a revision whose
-// frozen arrays have already been claimed by another handle. Only top-level
-// message arrays need separation; their nested immutable data remain shared.
+// frozen arrays have already been claimed by another handle. Immutable durable
+// prefixes are shared capacity-capped across frame handles; only flat/tail
+// message arrays need separation.
 func cloneFramePassView(in ViewState) ViewState {
 	out := in
 	out.Messages = cloneSlice(in.Messages)
-	out.DurableMessages = cloneSlice(in.DurableMessages)
+	out.DurableMessages = capSlice(in.DurableMessages)
 	out.StreamingTail = cloneSlice(in.StreamingTail)
 	out.TrajectoryMessages = cloneSlice(in.TrajectoryMessages)
-	out.DurableTrajectoryMessages = cloneSlice(in.DurableTrajectoryMessages)
+	out.DurableTrajectoryMessages = capSlice(in.DurableTrajectoryMessages)
 	out.StreamingTrajectoryTail = cloneSlice(in.StreamingTrajectoryTail)
 	return out
 }

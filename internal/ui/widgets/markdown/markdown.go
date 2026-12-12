@@ -196,7 +196,9 @@ type parsedBody struct {
 type bodyKey struct {
 	fontSize        float32
 	fg, muted       ui.Color
+	marker          ui.Color
 	codeBG, accent  ui.Color
+	inlineCodeBG    ui.Color
 	quoteBorder     ui.Color
 	ruleBorder      ui.Color
 	tableHeader     ui.Color
@@ -205,6 +207,7 @@ type bodyKey struct {
 	streaming       bool
 	literalHTML     bool
 	documentLayout  bool
+	compact         bool
 	dark            bool
 	lineNumbers     bool
 	codeWrapDefault bool
@@ -212,6 +215,8 @@ type bodyKey struct {
 	lineHeight      float32
 	textWeight      int
 	resolveRevision uint64
+	themeRev        uint64
+	hasCodeSurface  bool
 	hasResolveFile  bool
 	hasOpenURL      bool
 	hasOpenFile     bool
@@ -220,14 +225,16 @@ type bodyKey struct {
 
 func makeBodyKey(st Style) bodyKey {
 	return bodyKey{
-		fontSize: st.FontSize, fg: st.FG, muted: st.Muted, codeBG: st.CodeBG,
+		fontSize: st.FontSize, fg: st.FG, muted: st.Muted, marker: st.Marker,
+		codeBG: st.CodeBG, inlineCodeBG: st.InlineCodeBG,
 		accent: st.Accent, quoteBorder: st.QuoteBorder, ruleBorder: st.RuleBorder,
 		tableHeader: st.TableHeader, codeBanner: st.CodeBanner, fontFamily: st.FontFamily,
 		streaming: st.Streaming, literalHTML: st.LiteralHTML, documentLayout: st.DocumentLayout,
-		dark: st.Dark, lineNumbers: st.LineNumbers, codeWrapDefault: st.CodeWrapDefault,
-		quoteInset: st.QuoteInset,
+		compact: st.Compact, dark: st.Dark, lineNumbers: st.LineNumbers,
+		codeWrapDefault: st.CodeWrapDefault, quoteInset: st.QuoteInset,
 		lineHeight: st.lineHeight, textWeight: st.textWeight,
-		resolveRevision: st.ResolveRevision, hasResolveFile: st.ResolveFile != nil,
+		resolveRevision: st.ResolveRevision, themeRev: theme.Revision(),
+		hasCodeSurface: st.CodeSurface != nil, hasResolveFile: st.ResolveFile != nil,
 		hasOpenURL: st.OnOpenURL != nil, hasOpenFile: st.OnOpenFile != nil,
 		hasRenderImage: st.RenderImage != nil,
 	}

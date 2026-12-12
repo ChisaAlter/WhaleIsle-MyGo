@@ -112,6 +112,17 @@ func buildMentionProjectedResolver(key session.ProjectionKey, messages []session
 	return mentionResolverFrom(mentionFactsFor(key, messages), closing)
 }
 
+func buildMentionProjectedResolverView(key session.ProjectionKey, snap session.ViewState, closing session.Message) func(string) string {
+	return mentionResolverFrom(mentionFactsForView(key, snap), closing)
+}
+
+func fileMentionResolverView(snap session.ViewState, closing session.Message) func(string) string {
+	if len(snap.DurableMessages) == 0 && len(snap.StreamingTail) == 0 {
+		return FileMentionResolver(snap.FlatMessages(), closing)
+	}
+	return mentionResolverFrom(groupMentionFactsView(snap), closing)
+}
+
 // mentionFactsMemo keeps the last projection's events grouped by turn. Every
 // visible row asks for its own closing message, and each answer needs the facts
 // of one turn: walking and copying the whole journal per row costs a long
@@ -140,6 +151,55 @@ func mentionFactsFor(key session.ProjectionKey, messages []session.Message) map[
 		mentionFactsMemo.key, mentionFactsMemo.byTurn, mentionFactsMemo.ready = key, byTurn, true
 	}
 	mentionFactsMemo.mu.Unlock()
+	return byTurn
+}
+
+func mentionFactsForView(key session.ProjectionKey, snap session.ViewState) map[float64][]mentionEvent {
+	if !key.Valid() {
+		return groupMentionFactsView(snap)
+	}
+	mentionFactsMemo.mu.Lock()
+	if mentionFactsMemo.ready && mentionFactsMemo.key == key {
+		byTurn := mentionFactsMemo.byTurn
+		mentionFactsMemo.mu.Unlock()
+		return byTurn
+	}
+	mentionFactsMemo.mu.Unlock()
+	byTurn := groupMentionFactsView(snap)
+	mentionFactsMemo.mu.Lock()
+	if !mentionFactsMemo.ready || mentionFactsMemo.key != key {
+		mentionFactsMemo.key, mentionFactsMemo.byTurn, mentionFactsMemo.ready = key, byTurn, true
+	}
+	mentionFactsMemo.mu.Unlock()
+	return byTurn
+}
+
+func groupMentionFactsView(snap session.ViewState) map[float64][]mentionEvent {
+	var events []mentionEvent
+	n := snap.MessageCount()
+	for i := 0; i < n; i++ {
+		if e, ok := decodeMentionEvent(snap.MessageAt(i)); ok && e.Seq > 0 {
+			events = append(events, e)
+		}
+	}
+	sort.SliceStable(events, func(i, j int) bool { return events[i].Seq < events[j].Seq })
+	byTurn := map[float64][]mentionEvent{}
+	var currentTurn *float64
+	for _, e := range events {
+		if t := e.Data.Turn; t != nil && *t >= 0 && *t <= 9007199254740991 && math.Trunc(*t) == *t {
+			currentTurn = t
+		}
+		turn := e.Data.Turn
+		if e.Type == "tool/ptc-dispatch" && turn == nil && !e.sessionLevel {
+			turn = currentTurn
+		}
+		if turn != nil {
+			byTurn[*turn] = append(byTurn[*turn], e)
+		}
+		if e.Type == "turn/end" && currentTurn != nil && e.Data.Turn != nil && *e.Data.Turn == *currentTurn {
+			currentTurn = nil
+		}
+	}
 	return byTurn
 }
 
@@ -395,10 +455,25 @@ func fileMentionRevision(messages []session.Message, closing session.Message) ui
 	return combineFileMentionRevision(fileMentionToolRevision(messages), closing)
 }
 
+func fileMentionToolRevisionView(snap session.ViewState) uint64 {
+	h := uint64(14695981039346656037)
+	n := snap.MessageCount()
+	for i := 0; i < n; i++ {
+		msg := snap.MessageAt(i)
+		if msg.Kind != session.MessageKindTool {
+			continue
+		}
+		h = fnv1aString(h, msg.ID)
+		h = fnv1aString(h, msg.Body)
+		h = fnv1aString(h, string(msg.Raw))
+	}
+	return h
+}
+
 func projectedFileMentionRevision(snap session.ViewState, closing session.Message) uint64 {
 	key := snap.HistoryProjectionKey()
 	if !key.Valid() {
-		return fileMentionRevision(snap.Messages, closing)
+		return combineFileMentionRevision(fileMentionToolRevisionView(snap), closing)
 	}
 	toolMentionRevisionMemo.mu.Lock()
 	for _, e := range toolMentionRevisionMemo.entries {
@@ -409,7 +484,7 @@ func projectedFileMentionRevision(snap session.ViewState, closing session.Messag
 	}
 	toolMentionRevisionMemo.mu.Unlock()
 
-	toolRev := fileMentionToolRevision(snap.Messages)
+	toolRev := fileMentionToolRevisionView(snap)
 	toolMentionRevisionMemo.mu.Lock()
 	const maxEntries = 8
 	for i, e := range toolMentionRevisionMemo.entries {

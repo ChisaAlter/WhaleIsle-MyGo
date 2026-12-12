@@ -35,7 +35,7 @@ func (s *mainState) openScheduleTask(row schedstore.Entry) {
 	}
 	// The fallback is rebuilt from the owning Session's completed root receipt,
 	// never from a caller-supplied title, rule, or fabricated receipt payload.
-	for _, receipts := range session.ScheduleCards(owner.Messages, owner.SelectedID) {
+	for _, receipts := range session.ScheduleCards(owner.FlatMessages(), owner.SelectedID) {
 		for _, receipt := range receipts {
 			if receipt.ID == row.ID && receipt.SessionID == row.SessionID {
 				receipt.Origin = snap.Origin

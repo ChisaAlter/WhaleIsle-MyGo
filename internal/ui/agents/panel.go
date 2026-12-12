@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/store/cottranslation"
 	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
@@ -21,10 +22,11 @@ import (
 
 // Model drives the agents / subagent team list for the active session.
 type Model struct {
-	ChatPreferences  settings.ChatPreferences
-	BusyEnter        string
-	ComposerOverride func(*ui.Context, session.AgentSessionAddress) bool
-	ChildDraft       func(binding string, address session.AgentSessionAddress) *composer.DraftState
+	ChatPreferences     settings.ChatPreferences
+	CotTranslationStore *cottranslation.Store
+	BusyEnter           string
+	ComposerOverride    func(*ui.Context, session.AgentSessionAddress) bool
+	ChildDraft          func(binding string, address session.AgentSessionAddress) *composer.DraftState
 	// RestoredPromptOnly reuses the child editor without exposing other actions.
 	RestoredPromptOnly bool
 	MainConversation   bool

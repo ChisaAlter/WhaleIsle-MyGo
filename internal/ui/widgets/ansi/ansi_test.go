@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 )
 
 func plain(lines [][]ui.Span) string {
@@ -44,5 +45,63 @@ func TestForegroundTokensAndExplicitBackgroundLiteralPair(t *testing.T) {
 	line = Parse("\x1b[38;2;10;20;30mtruecolor\x1b[39;2mdim\x1b[22;8mhidden", p)[0]
 	if len(line) != 3 || line[0].Color != ui.RGB(10, 20, 30) || line[1].Color.A != 178 || line[2].Color != p.Background {
 		t.Fatalf("color/dim/hidden: %+v", line)
+	}
+}
+
+func TestReverseVideoSwapsDefaultPrimaryAndBackground(t *testing.T) {
+	p := Palette{
+		Primary:    ui.RGB(20, 22, 26),
+		Background: ui.RGB(248, 249, 250),
+	}
+	line := Parse("\x1b[7mreversed\x1b[27mnormal", p)[0]
+	if len(line) != 2 {
+		t.Fatalf("expected 2 spans, got %+v", line)
+	}
+	if line[0].Color != p.Background || line[0].Background != p.Primary {
+		t.Fatalf("SGR 7 on default text = (fg=%+v bg=%+v), want (fg=%+v bg=%+v)", line[0].Color, line[0].Background, p.Background, p.Primary)
+	}
+	if line[1].Color.A != 0 || line[1].Background.A != 0 {
+		t.Fatalf("SGR 27 did not restore default unset colors: %+v", line[1])
+	}
+}
+
+func TestAdaptiveBlueCyanContrastOnLightAndDarkDesignTokens(t *testing.T) {
+	for _, scheme := range []struct {
+		name   string
+		scheme design.Scheme
+	}{
+		{name: "light", scheme: design.Light},
+		{name: "dark", scheme: design.Dark},
+	} {
+		t.Run(scheme.name, func(t *testing.T) {
+			tok := design.Resolve(scheme.scheme, ui.Color{}, ui.Color{})
+			p := Palette{
+				Primary:    tok.CodeForeground,
+				Tertiary:   tok.MutedForeground,
+				Background: tok.Code,
+				DimBase:    tok.CodeForeground,
+				Business:   tok.Primary,
+				BrightBlue: tok.InfoForeground,
+				Cyan:       tok.InfoForeground,
+				BrightCyan: tok.Info,
+			}
+			for _, tc := range []struct {
+				name string
+				raw  string
+			}{
+				{name: "sgr6_cyan", raw: "\x1b[36mcyan\x1b[0m"},
+				{name: "sgr12_bright_blue", raw: "\x1b[94mblue\x1b[0m"},
+				{name: "sgr14_bright_cyan", raw: "\x1b[96mbright-cyan\x1b[0m"},
+			} {
+				spans := Parse(tc.raw, p)[0]
+				if len(spans) != 1 {
+					t.Fatalf("%s: expected 1 span, got %+v", tc.name, spans)
+				}
+				ratio := design.Contrast(spans[0].Color, tok.Code)
+				if ratio < 4.5 {
+					t.Fatalf("%s on %s background %+v: fg=%+v contrast=%.2f < 4.5", tc.name, scheme.name, tok.Code, spans[0].Color, ratio)
+				}
+			}
+		})
 	}
 }

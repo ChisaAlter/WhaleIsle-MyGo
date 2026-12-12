@@ -44,3 +44,52 @@ func TestShellOwnedStatusDoesNotDuplicateInsideTranscript(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckpointBannerSurvivesLastActionAndTriggersInlineRetry(t *testing.T) {
+	retries := 0
+	banner := "Resume state was not saved"
+	m := Model{
+		Snapshot:          session.ViewState{LastAction: "unrelated status action"},
+		CheckpointBanner:  banner,
+		OnRetryCheckpoint: func() { retries++ },
+	}
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { StatusView(c, m) }) }, 600, 300)
+	joined := strings.Join(tt.Texts(), "\n")
+	for _, text := range []string{banner, "unrelated status action"} {
+		if !strings.Contains(joined, text) {
+			t.Fatalf("StatusView hid %q in %q", text, joined)
+		}
+	}
+	if err := tt.Click(i18n.T(i18n.KeyChatCheckpointRetry)); err != nil || retries != 1 {
+		t.Fatalf("checkpoint retry callback: calls=%d err=%v", retries, err)
+	}
+
+	// Once checkpoint persistence succeeds and clears CheckpointBanner, the notice disappears.
+	m.CheckpointBanner = ""
+	ttCleared := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { StatusView(c, m) }) }, 600, 300)
+	clearedJoined := strings.Join(ttCleared.Texts(), "\n")
+	if strings.Contains(clearedJoined, banner) {
+		t.Fatalf("cleared CheckpointBanner remained visible: %q", clearedJoined)
+	}
+	if !strings.Contains(clearedJoined, "unrelated status action") {
+		t.Fatalf("clearing CheckpointBanner hid LastAction: %q", clearedJoined)
+	}
+}
+
+func TestCheckpointBannerDeduplicatesIdenticalLastAction(t *testing.T) {
+	banner := "Resume state was not saved"
+	m := Model{
+		Snapshot:         session.ViewState{LastAction: banner},
+		CheckpointBanner: banner,
+	}
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { StatusView(c, m) }) }, 600, 300)
+	count := 0
+	for _, got := range tt.Texts() {
+		if got == banner {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("duplicate checkpoint notice rendered %d times, want 1", count)
+	}
+}

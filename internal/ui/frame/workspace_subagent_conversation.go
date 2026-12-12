@@ -241,7 +241,7 @@ func mainSubagentConversationBodyPtr(c *ui.Context, m *Model) bool {
 			return
 		}
 		agents.View(c, agents.Model{
-			ChatPreferences: m.ChatPreferences, Store: navigation, Snapshot: renderSnapshot(*m), ChatOnly: true, MainConversation: true,
+			ChatPreferences: m.ChatPreferences, CotTranslationStore: m.CotTranslationStore, Store: navigation, Snapshot: renderSnapshot(*m), ChatOnly: true, MainConversation: true,
 			ChildDraft: m.ChildDraft,
 			BusyEnter:  m.ChildBusyEnter,
 			ComposerOverride: func(ctx *ui.Context, address session.AgentSessionAddress) bool {
