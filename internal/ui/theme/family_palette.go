@@ -117,7 +117,10 @@ func derivePalette(c Colors, s Seed) Colors {
 			c.BubbleHighlight = value
 		}
 	}
-	// Specific surfaces override the layer aliases regardless of map iteration.
+	// Specific surfaces and business primary override aliases regardless of map iteration.
+	if value := s.Overrides["--dsw-alias-state-business-primary"]; value != "" {
+		c.Accent = value
+	}
 	if value := s.Overrides["--dsw-specific-input-major"]; value != "" {
 		c.InputMajor = value
 	}
