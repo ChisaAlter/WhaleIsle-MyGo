@@ -12,16 +12,45 @@ import (
 	"whaleisle/internal/ui/widgets/diff"
 )
 
+type reviewPatchCache struct {
+	source    *session.TurnFileDiff
+	patch     string
+	truncated bool
+	hasAdd    bool
+	hasDel    bool
+	builds    int
+}
+
 // Only selectors/presentation survive layout persistence. Auth, snapshots,
 // in-flight work and native-action outcomes stay in the session Store.
 type ChangesReviewState struct {
-	Host      string                 `json:"host"`
-	SessionID string                 `json:"sessionId"`
-	Target    session.TurnFileTarget `json:"target"`
-	Split     bool                   `json:"split"`
-	Wrap      bool                   `json:"wrap"`
-	scope     session.TurnFileScope
-	requested map[session.TurnFileRequest]bool
+	Host       string                 `json:"host"`
+	SessionID  string                 `json:"sessionId"`
+	Target     session.TurnFileTarget `json:"target"`
+	Split      bool                   `json:"split"`
+	Wrap       bool                   `json:"wrap"`
+	scope      session.TurnFileScope
+	requested  map[session.TurnFileRequest]bool
+	patchCache reviewPatchCache
+}
+
+func (r *ChangesReviewState) cachedReviewPatch(content *session.TurnFileDiff) (string, bool, bool, bool) {
+	if content == nil {
+		return "", false, false, false
+	}
+	if r.patchCache.source == content {
+		return r.patchCache.patch, r.patchCache.truncated, r.patchCache.hasAdd, r.patchCache.hasDel
+	}
+	patch, truncated, hasAdd, hasDel := reviewPatch(*content)
+	r.patchCache = reviewPatchCache{
+		source:    content,
+		patch:     patch,
+		truncated: truncated,
+		hasAdd:    hasAdd,
+		hasDel:    hasDel,
+		builds:    r.patchCache.builds + 1,
+	}
+	return patch, truncated, hasAdd, hasDel
 }
 
 func (r *ChangesReviewState) bind(snapshot session.ViewState) bool {
@@ -65,6 +94,7 @@ func (w *WorkspacePanes) OpenChangesReview(snapshot session.ViewState, target se
 		found.ChangesReview.Target.Index = r.Target.Index
 		found.ChangesReview.scope = r.scope
 		found.ChangesReview.requested = nil
+		found.ChangesReview.patchCache = reviewPatchCache{}
 	}
 	found = w.selectKind(found, "changes-review")
 	w.focusPending = found.ID
@@ -97,6 +127,7 @@ func copyChangesReviewPane(target, source *WorkspacePane) {
 	}
 	copy := *source.ChangesReview
 	copy.requested = nil
+	copy.patchCache = reviewPatchCache{}
 	target.ChangesReview = &copy
 }
 func changesReviewTitle(m Model) string {
@@ -260,7 +291,7 @@ func changesReviewPane(c *ui.Context, m Model) {
 	if content.Coarse != nil && *content.Coarse {
 		ui.Text(c, paneLabel("逐行对比超时，按整个文件替换显示", "Host supplied whole-file replacement"))
 	}
-	patch, truncated, hasAdd, hasDel := reviewPatch(*content)
+	patch, truncated, hasAdd, hasDel := r.cachedReviewPatch(content)
 	if truncated {
 		ui.Text(c, paneLabel("只显示前 5000 行", "Showing the first 5000 lines"))
 	}
@@ -268,7 +299,9 @@ func changesReviewPane(c *ui.Context, m Model) {
 		ui.Text(c, paneLabel("两侧内容相同", "No text changes"))
 		return
 	}
-	coss.ScrollArea(c, coss.ScrollAreaOptions{}, func() { diffsurface.RecordedPatchView(c, patch, r.Split && hasAdd && hasDel, r.Wrap, st) }).Fill().MinWidth(0)
+	ui.Column(c.Key("changes-review-patch")).Fill().MinWidth(0).MinHeight(0).Children(func() {
+		diffsurface.RecordedPatchView(c, patch, r.Split && hasAdd && hasDel, r.Wrap, st)
+	})
 }
 func reviewPatch(content session.TurnFileDiff) (string, bool, bool, bool) {
 	var b strings.Builder
