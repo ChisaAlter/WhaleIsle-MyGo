@@ -14,6 +14,10 @@ type interactionLocaleEntry struct {
 }
 
 var interactionLocaleCatalog = []interactionLocaleEntry{
+	{module: "dsh-client-ui-approval", key: "decision.sending", zh: "正在发送审批决定…", en: "Sending your decision…"},
+	{module: "dsh-client-ui-approval", key: "decision.unconfirmed", zh: "未收到审批回执", en: "Decision not confirmed"},
+	{module: "dsh-client-ui-approval", key: "decision.resend", zh: "重发上次决定", en: "Resend decision"},
+	{module: "dsh-client-ui-approval", key: "decision.interrupted", zh: "连接已中断。重新连接后，可重发上次决定。", en: "The connection closed. You can resend your decision after reconnecting."},
 	{module: `dsh-client-ui-user-questions`, key: `review.skipped`, zh: `这道问题当时被跳过。`, en: `This question was skipped.`},
 	{module: `dsh-client-ui-user-questions`, key: `reply.label`, zh: `回答先前等待中的问题`, en: `Reply to earlier pending questions`},
 	{module: `dsh-client-ui-user-questions`, key: `reply.open`, zh: `展开问题详情`, en: `Open question details`},

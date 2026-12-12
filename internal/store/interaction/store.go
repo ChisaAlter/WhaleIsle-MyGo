@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/state"
 )
 
@@ -51,6 +52,9 @@ type Pending struct {
 	CallID  string
 	Sending bool
 	Error   *state.Fault
+	// An explicit continued-plan reply, retained only while this request lives.
+	// Retry never reconstructs it from an approval label in a subsequent frame.
+	planReply *api.AskUserQuestionAnswer
 }
 
 // ViewState is UI-safe interaction state.
@@ -494,9 +498,13 @@ func (s *Store) answerDraftLocked(eventID, questionID string) *answerDraft {
 }
 
 func (s *Store) resolve(eventID string, outcome dsh.EventResultOutcome) {
+	s.resolveDecision(eventID, outcome, false)
+}
+
+func (s *Store) resolveDecision(eventID string, outcome dsh.EventResultOutcome, freshPlan bool) {
 	s.mu.Lock()
 	p := s.findPending(eventID)
-	if p == nil || p.Sending {
+	if p == nil || p.Sending || freshPlan && (p.Continued || p.Error != nil) {
 		s.unlockPublish()
 		return
 	}
@@ -582,9 +590,10 @@ func (s *Store) Retry(eventID string) {
 	if p != nil && p.Continued {
 		draft := s.questionDrafts[eventID]
 		plan := draft != nil && planReviewOf(draft.req.Questions) != nil
+		agent, call := p.AgentID, p.CallID
 		s.unlockPublish()
 		if plan {
-			s.ApprovePlanReview(eventID)
+			s.submitQuestionAnswerWithPlan(context.Background(), agent, call, api.AskUserQuestionAnswer{}, nil, nil, planAttemptRetry)
 			return
 		}
 		s.ResolveQuestions(eventID)
@@ -639,6 +648,10 @@ func (s *Store) SnapshotForAgent(agentID string) ViewState {
 		for _, p := range pending {
 			if ds := s.questionDrafts[p.EventID]; ds != nil {
 				card, running := ds.cardViewAt(p.EventID, now)
+				if card.PlanReview != nil && p.Error != nil && !p.Sending {
+					_, known := s.responses[p.EventID]
+					card.PlanReviewCanRetry = p.Continued && p.planReply != nil || !p.Continued && known && s.waiters[p.EventID] != nil
+				}
 				cards[p.EventID] = card
 				if running {
 					runningWaits = append(runningWaits, p.EventID)
