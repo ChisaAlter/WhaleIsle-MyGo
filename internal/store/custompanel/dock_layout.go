@@ -3,13 +3,14 @@ package custompanel
 import (
 	"cmp"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
 )
 
-var errDockOrderChanged = errors.New("dock panel is no longer at that position")
+func errDockOrderChanged() error {
+	return refuse(ProblemInstanceMissing, "dock panel is no longer at that position")
+}
 
 // The persisted key contains no raw path, session ID or Host credential.
 // Keep the floating layout apart from the Bot's own saved presentation.
@@ -63,7 +64,7 @@ func (s *Store) MoveDockPanel(scope Scope, workspace, id string, delta int) erro
 		return err
 	}
 	if workspace == "" || id == "" || delta != -1 && delta != 1 {
-		return errDockOrderChanged
+		return errDockOrderChanged()
 	}
 	key := dockOrderKey(scope, workspace)
 	return s.mutate(func(d *document) error {
@@ -71,7 +72,7 @@ func (s *Store) MoveDockPanel(scope Scope, workspace, id string, delta int) erro
 		i := slices.IndexFunc(items, func(item Instance) bool { return item.Definition.ID == id })
 		j := i + delta
 		if i < 0 || j < 0 || j >= len(items) {
-			return errDockOrderChanged
+			return errDockOrderChanged()
 		}
 		order := make([]string, 0, len(items))
 		items[i], items[j] = items[j], items[i]

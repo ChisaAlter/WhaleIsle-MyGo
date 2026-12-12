@@ -250,6 +250,8 @@ test('catalog and macOS runtime producers reject source patch SHA drift against 
       stage,
       installer,
       baseURL: 'https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/',
+      // Fixed test-only public bytes; buildCatalog verifies runtime provenance after keyring parsing.
+      catalogPublicKeys: Buffer.alloc(32, 7).toString('base64'),
     };
 
     Object.defineProperty(process, 'platform', {value: 'win32', configurable: true});
