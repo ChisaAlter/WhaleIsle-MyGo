@@ -78,12 +78,17 @@ func TestWorkspaceFileSearchReceiptFencesHostAndPersistsOnlyItsWorkspace(t *test
 	if saved := roundTrip.FileSearch[v.prefsKey]; err != nil || !saved.IncludeHidden || len(saved.Rules) != 1 || saved.Rules[0].Path != "cache" {
 		t.Fatalf("search preferences not persisted in the exact workspace: %+v / %v", saved, err)
 	}
+	initialGen := v.Generation()
 	s.mu.Lock()
 	s.followGeneration++ // away/back to same ID while a previously rendered control still exists
 	s.mu.Unlock()
 	if _, err := v.Search(context.Background(), WorkspaceFileSearchRequest("note", flags)); !errors.Is(err, context.Canceled) ||
 		v.SavePreferences(config.WorkspaceFileSearchPreferences{}) || requests != 1 {
 		t.Fatal("stale receipt searched or edited the new owner")
+	}
+	next := s.CaptureWorkspaceFileSearch("alpha", "/one", s.WorkspaceHostGeneration())
+	if next == nil || next.Generation() <= initialGen {
+		t.Fatalf("recaptured receipt did not advance Generation: initial=%d next=%v", initialGen, next)
 	}
 }
 

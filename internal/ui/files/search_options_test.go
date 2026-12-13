@@ -2,12 +2,16 @@ package files
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/config"
+	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/ui/i18n"
 )
@@ -97,4 +101,83 @@ func TestWorkspaceSearchOptionsThroughNativeExplorer(t *testing.T) {
 	if prefs.IncludeHidden || prefs.IgnoreGitignore || prefs.Rules != nil {
 		t.Fatalf("restore left current filters: %+v", prefs)
 	}
+}
+
+func TestFilesSearchInvalidatedOnRefreshWatchAndSave(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "alpha.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tabs := &Tabs{Tree: &workspacefs.DirectoryTree{}, Search: &workspacefs.Search{}}
+	t.Cleanup(tabs.Dispose)
+
+	waitSearch := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			snap := tabs.Search.View()
+			if !snap.Busy && slices.Contains(snap.Paths, want) {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("search never found %q; snapshot=%+v", want, tabs.Search.View())
+	}
+
+	// Initial local search builds index with alpha.txt.
+	tabs.Search.EnsureHostOnly("b1", root, "txt", nil, nil, false)
+	waitSearch("alpha.txt")
+
+	// 1. RefreshExplorer invalidates index so newly created beta.txt is discovered.
+	if err := os.WriteFile(filepath.Join(root, "beta.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	RefreshExplorer(Model{Tabs: tabs, WorkspaceRoot: root, BindingID: "b1"})
+	tabs.Search.EnsureHostOnly("b1", root, "txt", nil, nil, false)
+	waitSearch("beta.txt")
+
+	// 2. Directory watch callback invalidates search index so gamma.txt is discovered.
+	if err := os.WriteFile(filepath.Join(root, "gamma.txt"), []byte("g"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var watchNotified atomic.Int32
+	wrapped := watchDirectoryWithSearchInvalidation(tabs, func(_ context.Context, _ string, changed func()) error {
+		changed()
+		return nil
+	})
+	if err := wrapped(context.Background(), "", func() { watchNotified.Add(1) }); err != nil {
+		t.Fatal(err)
+	}
+	if watchNotified.Load() != 1 {
+		t.Fatalf("expected underlying watch callback to run once, got %d", watchNotified.Load())
+	}
+	tabs.Search.EnsureHostOnly("b1", root, "txt", nil, nil, false)
+	waitSearch("gamma.txt")
+
+	// 3. saveDraft invalidates search index after writing a file.
+	if err := os.WriteFile(filepath.Join(root, "delta.txt"), []byte("d"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	selected := "alpha.txt"
+	preview := "hello"
+	draft := "hello updated"
+	status := ""
+	saveModel := Model{
+		Tabs:          tabs,
+		WorkspaceRoot: root,
+		BindingID:     "b1",
+		SelectedFile:  &selected,
+		Preview:       &preview,
+		EditDraft:     &draft,
+		EditStatus:    &status,
+		OnSaveEdit: func(rel, text string) error {
+			return os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(text), 0o600)
+		},
+	}
+	if err := saveDraft(saveModel); err != nil {
+		t.Fatal(err)
+	}
+	tabs.Search.EnsureHostOnly("b1", root, "txt", nil, nil, false)
+	waitSearch("delta.txt")
 }
