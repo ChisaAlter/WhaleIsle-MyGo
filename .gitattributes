@@ -49,3 +49,6 @@ internal/desktop/openui/viewer/** -text
 # The offline MathJax bundle is embedded byte-for-byte; keep its recorded LF
 # bytes intact even when the host checkout has autocrlf enabled.
 internal/mathrender/renderer.cjs text eol=lf
+
+# NSIS MUI_PAGE_LICENSE is pinned byte-for-byte in source-assets.json (CRLF).
+scripts/nsis/branding/LICENSE text eol=crlf

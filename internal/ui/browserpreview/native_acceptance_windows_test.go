@@ -78,8 +78,26 @@ func runNativeBrowserAcceptance(output string) error {
 	}
 	privateBrowserData, err := os.MkdirTemp(os.TempDir(), "wbqa-")
 	if err != nil {
+		_ = removeDirWithRetry(root)
 		return err
 	}
+	prevLocalAppData, hadLocalAppData := os.LookupEnv("LOCALAPPDATA")
+	cleanupTempDirs := func() bool {
+		if hadLocalAppData {
+			_ = os.Setenv("LOCALAPPDATA", prevLocalAppData)
+		} else {
+			_ = os.Unsetenv("LOCALAPPDATA")
+		}
+		err1 := removeDirWithRetry(privateBrowserData)
+		err2 := removeDirWithRetry(root)
+		return err1 == nil && err2 == nil
+	}
+	cleaned := false
+	defer func() {
+		if !cleaned {
+			cleaned = cleanupTempDirs()
+		}
+	}()
 	if err := os.Setenv("LOCALAPPDATA", privateBrowserData); err != nil {
 		return err
 	}
@@ -96,7 +114,7 @@ func runNativeBrowserAcceptance(output string) error {
 		"network": "owned ephemeral IPv4 loopback only", "modelRequests": 0, "hostStarted": false,
 		"visibleWindows": visible, "activation": "ShowInactive only when explicitly requested", "visualAcceptance": "not performed", "childProcessExit": "not independently observed",
 		"readinessDiagnosticIsLoadFailure": false,
-		"matrix":                           []string{"WORK-07", "WORK-08", "DESK-03"},
+		"matrix":                           []string{"WORK-07", "WORK-08", "DESK-03", "BR-01"},
 	}
 	record["privateBrowserDataBase"] = privateBrowserData
 	var requestMu sync.Mutex
@@ -301,6 +319,93 @@ func runNativeBrowserAcceptance(output string) error {
 					return err
 				}
 				record["nativeHistory"] = "pass"
+				requestMu.Lock()
+				betaBeforeReload := requests["/beta"]
+				requestMu.Unlock()
+				if err := call(func() error {
+					browser.RefreshCurrent()
+					return nil
+				}); err != nil {
+					return err
+				}
+				if err := beacon("beta:workspace-A"); err != nil {
+					return err
+				}
+				if err := wait(first, "/beta", "Beta native Browser"); err != nil {
+					return err
+				}
+				requestMu.Lock()
+				betaAfterReload := requests["/beta"]
+				requestMu.Unlock()
+				if betaAfterReload <= betaBeforeReload {
+					return fmt.Errorf("native Reload did not issue a new loopback request for /beta (before=%d after=%d)", betaBeforeReload, betaAfterReload)
+				}
+				record["nativeReload"] = "pass"
+				// BR-01: drive the real browserNavigation chrome against the live
+				// WebView2 host to verify focus-exit handoff -> select-all ->
+				// Escape restore -> Enter live navigation -> Back.
+				var alphaBeforeAddressEnter int
+				requestMu.Lock()
+				alphaBeforeAddressEnter = requests["/alpha"]
+				requestMu.Unlock()
+				if err := call(func() error {
+					t := browser.current()
+					if !browserWebTab(t) {
+						return fmt.Errorf("missing active web tab before BR-01 focus handoff")
+					}
+					addressLabel := browserChromeLabel("网页地址", "Web address")
+					goLabel := browserChromeLabel("前往", "Go")
+					tt := ui.NewTester(func(c *ui.Context) {
+						ui.Row(c).FillWidth().Children(func() {
+							browser.browserNavigation(c, t, first.State(), browserNavFull, nil)
+						})
+					}, 750, 100)
+					if err := tt.Click(goLabel); err != nil {
+						return fmt.Errorf("BR-01 blur address via Go button: %w", err)
+					}
+					browser.handleHostFocusExit(mygo.FocusExitPrevious)
+					tt.Frame()
+					if !tt.Focused(addressLabel) {
+						return fmt.Errorf("BR-01 FocusExit did not focus native address bar")
+					}
+					tt.Type(server.URL + "/alpha")
+					if t.Draft != server.URL+"/alpha" {
+						return fmt.Errorf("BR-01 first focus did not select previous URL, got %q", t.Draft)
+					}
+					tt.Key(0, ui.KeyEscape)
+					if t.Draft != server.URL+"/beta" || !tt.Focused(goLabel) {
+						return fmt.Errorf("BR-01 Escape did not restore live URL or return focus to Go button: draft=%q", t.Draft)
+					}
+					browser.handleHostFocusExit(mygo.FocusExitNext)
+					tt.Frame()
+					if !tt.Focused(addressLabel) {
+						return fmt.Errorf("BR-01 second FocusExit did not focus native address bar")
+					}
+					tt.Type(server.URL + "/alpha")
+					tt.Key(0, ui.KeyEnter)
+					tt.Frame()
+					first.SetViewport(&mygo.Rectangle{Width: 640, Height: 400})
+					return nil
+				}); err != nil {
+					return err
+				}
+				if err := wait(first, "/alpha", "Alpha native Browser"); err != nil {
+					return err
+				}
+				if err := beacon("alpha:workspace-A"); err != nil {
+					return err
+				}
+				requestMu.Lock()
+				alphaAfterAddressEnter := requests["/alpha"]
+				requestMu.Unlock()
+				if alphaAfterAddressEnter <= alphaBeforeAddressEnter {
+					return fmt.Errorf("BR-01 Enter submit did not navigate real WebView2 to /alpha (before=%d after=%d)", alphaBeforeAddressEnter, alphaAfterAddressEnter)
+				}
+				first.Back()
+				if err := wait(first, "/beta", "Beta native Browser"); err != nil {
+					return err
+				}
+				record["nativeAddressFocusHandoff"] = "pass"
 				if err := call(func() error {
 					owner.Cwd = "workspace-B"
 					browser.Navigate(server.URL + "/beta")
@@ -401,14 +506,36 @@ func runNativeBrowserAcceptance(output string) error {
 		}()
 	})
 	if err := mygo.App.Run(); err != nil {
+		cleaned = cleanupTempDirs()
+		record["tempDirsReclaimed"] = cleaned
 		return write(err)
 	}
 	select {
 	case err := <-completed:
+		cleaned = cleanupTempDirs()
+		record["tempDirsReclaimed"] = cleaned
 		return write(err)
 	case <-time.After(2 * time.Second):
+		cleaned = cleanupTempDirs()
+		record["tempDirsReclaimed"] = cleaned
 		return write(fmt.Errorf("owned Browser desktop exited before completion"))
 	}
+}
+
+func removeDirWithRetry(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	var lastErr error
+	for attempt := 0; attempt < 20; attempt++ {
+		err := os.RemoveAll(dir)
+		if err == nil || os.IsNotExist(err) {
+			return nil
+		}
+		lastErr = err
+		time.Sleep(100 * time.Millisecond)
+	}
+	return lastErr
 }
 
 func checkBrowserDocumentLease(root string, record map[string]any) error {

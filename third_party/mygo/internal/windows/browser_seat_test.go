@@ -101,3 +101,24 @@ func TestNormalizeFocusExitReason(t *testing.T) {
 		}
 	}
 }
+
+func TestFocusContentMovesKeyboardFocusToNativeSurface(t *testing.T) {
+	prev := setKeyboardFocus
+	defer func() { setKeyboardFocus = prev }()
+
+	var focused []uintptr
+	setKeyboardFocus = func(hwnd uintptr) { focused = append(focused, hwnd) }
+
+	w := &window{surface: &surface{hwnd: 0x1234}}
+	w.focusContent()
+	if len(focused) != 1 || focused[0] != 0x1234 {
+		t.Fatalf("focusContent() focused=%#x, want [0x1234]", focused)
+	}
+
+	// A window without a native surface must not call setKeyboardFocus.
+	focused = nil
+	(&window{}).focusContent()
+	if len(focused) != 0 {
+		t.Fatalf("focusContent() on non-surface window focused=%#x, want empty", focused)
+	}
+}

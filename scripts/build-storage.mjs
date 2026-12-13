@@ -30,7 +30,7 @@ function assertRealAncestors(target) {
 function removeOwnedDirectory(target) {
   assertRealAncestors(target);
   unlinkNestedReparsePoints(target);
-  rmSync(target, { recursive: true });
+  rmSync(target, { recursive: true, maxRetries: 10, retryDelay: 100 });
 }
 
 export function removePackageStage(stage, outputRoot) {

@@ -893,13 +893,21 @@ func (w *window) IsVisible() bool {
 	return r != 0
 }
 
+func (w *window) focusContent() {
+	if w.surface != nil && w.surface.hwnd != 0 {
+		setKeyboardFocus(w.surface.hwnd)
+		return
+	}
+	w.focusWebView()
+}
+
 func (w *window) Focus() {
 	if w.IsMinimized() {
 		procShowWindow.Call(w.hwnd, swRestore)
 	}
 	traceRaise("window.focus", w.hwnd)
 	procSetForegroundWindow.Call(w.hwnd)
-	w.focusWebView()
+	w.focusContent()
 }
 
 func (w *window) Blur() {
