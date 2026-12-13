@@ -67,6 +67,7 @@ func applySaveResult(m Model, t *FileTab) {
 			t.Status = i18n.T(i18n.KeyFilesSaved)
 			t.Truncated, t.readBlocked, t.externalChanged = false, false, false
 			t.hasConflict, t.conflictContent, t.conflictTruncated = false, "", false
+			m.Tabs.InvalidateSearchIndex()
 		} else {
 			// SaveConflictError increments Revision and reports disk text in s.Confirmed.
 			// Keep t.Preview at its pre-conflict baseline until the user resolves it.

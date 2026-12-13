@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/theme"
 )
 
 // The metrics of a DisclosureRow: a 24 DIP line holding a 16 DIP leading slot
@@ -99,8 +100,9 @@ func DisclosureRow(c *ui.Context, o DisclosureRowOptions) ui.Element {
 	t := c.Theme()
 	size := o.Size
 	if size <= 0 {
-		size = 13
+		size = theme.InterfaceSize(13)
 	}
+	rowH := max(float32(disclosureHeight), size*1.45)
 	titleColor := o.Color
 	if titleColor.A == 0 {
 		titleColor = t.TextMuted
@@ -116,20 +118,20 @@ func DisclosureRow(c *ui.Context, o DisclosureRowOptions) ui.Element {
 	root := ui.Column(c).FillWidth().MinWidth(0).Gap(0)
 	if o.Open == nil {
 		root.Children(func() {
-			row := ui.Row(c).FillWidth().MinWidth(0).Height(disclosureHeight).AlignItems(ui.Center)
+			row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(rowH).AlignItems(ui.Center)
 			if name != "" {
 				row.Label(name)
 			}
 			if o.Status != "" {
 				row.Description(o.Status)
 			}
-			disclosureLine(c, o, row, t, size, titleColor, summaryColor, 0, false, false)
+			disclosureLine(c, o, row, t, size, rowH, titleColor, summaryColor, 0, false, false)
 		})
 		return root
 	}
 	root.Children(func() {
 		parts := ui.CollapsibleBase(c, o.Open)
-		row := parts.Trigger.FillWidth().MinWidth(0).Height(disclosureHeight).AlignItems(ui.Center).FocusRing(false)
+		row := parts.Trigger.FillWidth().MinWidth(0).MinHeight(rowH).AlignItems(ui.Center).FocusRing(false)
 		if name != "" {
 			row.Label(name)
 		}
@@ -140,7 +142,7 @@ func DisclosureRow(c *ui.Context, o DisclosureRowOptions) ui.Element {
 		// Asked while building, which is what tells the window to track the
 		// pointer over such a line at all.
 		hovered := row.Hovered()
-		disclosureLine(c, o, row, t, size, titleColor, summaryColor, progress, hovered, true)
+		disclosureLine(c, o, row, t, size, rowH, titleColor, summaryColor, progress, hovered, true)
 		row.Draw(func(p *ui.Painter, r ui.Rect) {
 			// Under the glyphs, which are children.
 			if hovered {
@@ -171,7 +173,7 @@ func DisclosureRow(c *ui.Context, o DisclosureRowOptions) ui.Element {
 
 // disclosureLine builds the leading slot, title and summary of a row, which
 // is open by progress and interactive when its keys and pointer work.
-func disclosureLine(c *ui.Context, o DisclosureRowOptions, row ui.Element, t *ui.Theme, size float32, titleColor, summaryColor ui.Color, progress float32, hovered, interactive bool) {
+func disclosureLine(c *ui.Context, o DisclosureRowOptions, row ui.Element, t *ui.Theme, size, rowH float32, titleColor, summaryColor ui.Color, progress float32, hovered, interactive bool) {
 	leadingColor := titleColor
 	if hovered {
 		// Hovered, the line reads one step louder, as the design system's
@@ -210,7 +212,7 @@ func disclosureLine(c *ui.Context, o DisclosureRowOptions, row ui.Element, t *ui
 			if o.Running {
 				TextShimmer(c, TextShimmerOptions{Text: o.Title, Active: true, Size: size, Color: leadingColor}).Shrink(0)
 			} else {
-				ui.Text(c, o.Title).FontSize(size).LineHeight(disclosureHeight / size).TextColor(leadingColor).SingleLine().Shrink(0)
+				ui.Text(c, o.Title).FontSize(size).LineHeight(rowH / size).TextColor(leadingColor).SingleLine().Shrink(0)
 			}
 		}
 		if disclosureShowsSummary(o) {
@@ -220,7 +222,7 @@ func disclosureLine(c *ui.Context, o DisclosureRowOptions, row ui.Element, t *ui
 			if o.Running {
 				TextShimmer(c, TextShimmerOptions{Text: o.Summary, Active: true, Size: size, Color: summaryColor}).Grow(1).MinWidth(0)
 			} else {
-				ui.Text(c, o.Summary).FontSize(size).LineHeight(disclosureHeight / size).TextColor(summaryColor).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(c, o.Summary).FontSize(size).LineHeight(rowH / size).TextColor(summaryColor).SingleLine().Grow(1).MinWidth(0)
 			}
 		}
 		if o.Trailing != nil {

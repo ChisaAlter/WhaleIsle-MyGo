@@ -63,15 +63,19 @@ func ToolReadBlock(c *ui.Context, label, language string, lines []ReadLine, tota
 	if languageInk.A == 0 {
 		languageInk = st.Muted
 	}
+	codeBannerLineH := toolBannerLineHeight(height)
+	ifaceSize := theme.InterfaceSize(11)
+	ifaceLineH := max(float32(18), theme.InterfaceSize(18))
+	bannerH := toolBannerHeight(max(codeBannerLineH, ifaceLineH))
 	root.Children(func() {
-		ui.Row(c.Key("banner")).MinWidth(0).Height(42).Shrink(0).Unselectable().Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("banner")).MinWidth(0).MinHeight(bannerH).Shrink(0).Unselectable().Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).MinWidth(0).Grow(1).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, languageLabel).Font(prefs.Code.Family).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Shrink(0)
-				ui.Text(c, label).Font(prefs.Interface.Family).FontSize(11).FixedLineHeight(18).TextColor(languageInk).SingleLine().MinWidth(0).Shrink(1).Tooltip(label)
+				ui.Text(c, languageLabel).Font(prefs.Code.Family).FontSize(size).FixedLineHeight(codeBannerLineH).TextColor(languageInk).NoWrap().Shrink(0)
+				ui.Text(c, label).Font(prefs.Interface.Family).FontSize(ifaceSize).FixedLineHeight(ifaceLineH).TextColor(languageInk).SingleLine().MinWidth(0).Shrink(1).Tooltip(label)
 			})
 			ui.Row(c).Gap(design.Sp(1)).Shrink(0).AlignItems(ui.Center).Children(func() {
 				if len(lines) < totalLines {
-					ui.Text(c, labels.Window(len(lines), totalLines)).Font(prefs.Interface.Family).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Shrink(0).Margin(0, design.Sp(2), 0, 0)
+					ui.Text(c, labels.Window(len(lines), totalLines)).Font(prefs.Interface.Family).FontSize(ifaceSize).FixedLineHeight(ifaceLineH).TextColor(languageInk).NoWrap().Shrink(0).Margin(0, design.Sp(2), 0, 0)
 				}
 				wrapLabel, unwrapLabel := codeWrapLabels(st)
 				icon, tooltip := codeIconWrap, wrapLabel
