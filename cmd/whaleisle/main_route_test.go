@@ -10,7 +10,10 @@ import (
 	"whaleisle/internal/app/dirpicker"
 	"whaleisle/internal/desktop/deeplink"
 	"whaleisle/internal/desktop/platformview"
+	"whaleisle/internal/desktop/previewprocess"
+	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/harness"
+	browserpreviewui "whaleisle/internal/ui/browserpreview"
 )
 
 func TestMainRoutePluginEntryReplacesExclusivePageAndPreservesDrafts(t *testing.T) {
@@ -155,4 +158,68 @@ func TestMainRouteBootNotificationsDoNotStealNativePage(t *testing.T) {
 			t.Fatalf("Host status displaced route %v", route)
 		}
 	}
+}
+
+func TestMainRouteExitAndWindowReclaimCloseOpenUIWebViewAndBrowser(t *testing.T) {
+	t.Cleanup(previewprocess.DefaultOpenUIWorkbench.Reset)
+
+	for _, dest := range []mainRoute{routeMarket, routeSchedule} {
+		t.Run("route-exit", func(t *testing.T) {
+			previewprocess.DefaultOpenUIWorkbench.Reset()
+			previewprocess.DefaultOpenUIWorkbench.Open(previewprocess.OpenUIWorkbenchRequest{InstanceID: "openui-route"})
+			if previewprocess.DefaultOpenUIWorkbench.For("openui-route") == nil {
+				t.Fatal("fixture OpenUI block not registered")
+			}
+			browser := browserpreviewui.NewController(nil)
+			t.Cleanup(browser.Close)
+			tab := &browserpreviewui.Tab{ID: 1, Host: &desktopwebview.Host{}, Draft: "https://example.com/route"}
+			browser.Tabs, browser.Active = []*browserpreviewui.Tab{tab}, 0
+
+			leaseClosed := false
+			s := &mainState{
+				browserController: browser,
+				webviewHost:       &desktopwebview.Host{},
+			}
+			s.accountReturn.platform = &accountPlatformLease{cancel: func() { leaseClosed = true }}
+			s.navigateMainRoute(dest)
+			if previewprocess.DefaultOpenUIWorkbench.For("openui-route") != nil {
+				t.Fatalf("navigating to route %v retained OpenUI workbench", dest)
+			}
+			if !leaseClosed || s.webviewHost != nil || s.accountReturn.platform != nil {
+				t.Fatalf("navigating to route %v retained WebView host or account lease", dest)
+			}
+			if tab.Host != nil {
+				t.Fatalf("navigating to route %v did not suspend browser controller", dest)
+			}
+		})
+	}
+
+	t.Run("window-hide-or-minimize", func(t *testing.T) {
+		previewprocess.DefaultOpenUIWorkbench.Reset()
+		previewprocess.DefaultOpenUIWorkbench.Open(previewprocess.OpenUIWorkbenchRequest{InstanceID: "openui-hide"})
+		if previewprocess.DefaultOpenUIWorkbench.For("openui-hide") == nil {
+			t.Fatal("fixture OpenUI block not registered")
+		}
+		browser := browserpreviewui.NewController(nil)
+		t.Cleanup(browser.Close)
+		tab := &browserpreviewui.Tab{ID: 1, Host: &desktopwebview.Host{}, Draft: "https://example.com/hide"}
+		browser.Tabs, browser.Active = []*browserpreviewui.Tab{tab}, 0
+
+		leaseClosed := false
+		s := &mainState{
+			browserController: browser,
+			webviewHost:       &desktopwebview.Host{},
+		}
+		s.accountReturn.platform = &accountPlatformLease{cancel: func() { leaseClosed = true }}
+		s.reclaimTransientWebSurfaces()
+		if previewprocess.DefaultOpenUIWorkbench.For("openui-hide") != nil {
+			t.Fatal("reclaimTransientWebSurfaces retained OpenUI workbench")
+		}
+		if !leaseClosed || s.webviewHost != nil || s.accountReturn.platform != nil {
+			t.Fatal("reclaimTransientWebSurfaces retained WebView host or account lease")
+		}
+		if tab.Host != nil {
+			t.Fatal("reclaimTransientWebSurfaces did not suspend browser controller")
+		}
+	})
 }
