@@ -517,9 +517,9 @@ func TestResumeCheckpointStaysQuietWhileTheStartupPageIsUp(t *testing.T) {
 	s, q, _, _ := checkpointFixture(t)
 	s.mu.Lock()
 	s.coldLoading = true
-	blocked := s.resumeCheckpointForOwnerLocked()
+	blocked, _ := s.resumeCheckpointForOwnerLocked()
 	s.coldLoading = false
-	live := s.resumeCheckpointForOwnerLocked()
+	live, _ := s.resumeCheckpointForOwnerLocked()
 	s.mu.Unlock()
 	if blocked != nil {
 		t.Fatal("the startup page started a resume capture")
@@ -1069,5 +1069,128 @@ func TestResumeCheckpointFlushAndCloseAttemptsFinalWriteAfterInFlightFailureRefi
 	// Subsequent flushAndClose is idempotent and does not retry again.
 	if err := q.flushAndClose(); err != nil {
 		t.Fatalf("second flushAndClose after failed final write returned %v, want nil", err)
+	}
+}
+
+func TestResumeCheckpointOwnerSwitchClosesStaleOutsideMainStateLock(t *testing.T) {
+	s, oldQ, _, _ := checkpointFixture(t)
+	oldStore := s.resumeStore
+	oldQ.stage(captureCheckpoint(t, s), nil, time.Now().Add(time.Hour))
+
+	held, release, blockerDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		blockerDone <- oldStore.Update(func(state *recovery.State) {
+			close(held)
+			<-release
+		})
+	}()
+	<-held
+
+	go writeCheckpointNow(oldQ)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		oldQ.mu.Lock()
+		running := oldQ.running != nil
+		oldQ.mu.Unlock()
+		if running {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("old checkpoint worker did not enter Store.Update")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Switch s.resumeStore to a fresh store so the next checkpoint capture replaces oldQ.
+	newDir := t.TempDir()
+	newStore, err := recovery.Open(newDir)
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.resumeStore = newStore
+	s.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		s.checkpointResumeOnVisibilityChange()
+		close(done)
+	}()
+
+	// Wait until oldQ.close() has started (oldQ.closed == true) while still blocked on oldQ.running.
+	waitCloseDeadline := time.Now().Add(3 * time.Second)
+	for {
+		oldQ.mu.Lock()
+		isClosed := oldQ.closed
+		oldQ.mu.Unlock()
+		if isClosed {
+			break
+		}
+		if time.Now().After(waitCloseDeadline) {
+			close(release)
+			t.Fatal("checkpointResumeOnVisibilityChange did not begin closing stale checkpoint")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// s.mu must NOT be held while oldQ.close() is blocked waiting for disk I/O.
+	lockAcquired := make(chan struct{})
+	go func() {
+		s.mu.Lock()
+		replaced := s.resumeCheckpoint != nil && s.resumeCheckpoint != oldQ && s.resumeCheckpoint.owner == newStore
+		s.mu.Unlock()
+		if !replaced {
+			t.Error("s.resumeCheckpoint was not switched to newStore before releasing s.mu")
+		}
+		close(lockAcquired)
+	}()
+	select {
+	case <-lockAcquired:
+	case <-time.After(500 * time.Millisecond):
+		close(release)
+		t.Fatal("s.mu remained locked while stale checkpoint.close() blocked on in-flight disk write")
+	}
+
+	close(release)
+	if err := <-blockerDone; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("checkpointResumeOnVisibilityChange did not complete after releasing stale write")
+	}
+
+	oldQ.mu.Lock()
+	oldDrained := oldQ.closed && oldQ.running == nil && oldQ.pending == nil
+	oldQ.mu.Unlock()
+	if !oldDrained {
+		t.Fatal("stale checkpoint was not left closed and drained")
+	}
+}
+
+func TestResumeCheckpointWindowCloseFlushesBeforeAppQuit(t *testing.T) {
+	s, q, tab, _ := checkpointFixture(t)
+	s.composerDrafts["owned-session"].Text = "draft saved on window close"
+	tab.Draft = "editor saved on window close"
+	q.stage(captureCheckpoint(t, s), nil, time.Now().Add(time.Hour))
+
+	// Simulate a quit path where win.OnClosed fires before mygo.App.OnQuit (bypassing finalizeQuit).
+	s.flushAndCloseResumeCheckpointOnClose()
+	if err := s.flushAndCloseResumeCheckpoint(); err != nil {
+		t.Fatalf("subsequent App.OnQuit flushAndCloseResumeCheckpoint failed: %v", err)
+	}
+
+	saved := s.resumeStore.Snapshot()
+	if composerText, fileText := savedCheckpointDrafts(t, saved); composerText != "draft saved on window close" || fileText != "editor saved on window close" {
+		t.Fatalf("window close dropped pending draft before App.OnQuit: composer=%q file=%q", composerText, fileText)
+	}
+	q.mu.Lock()
+	drained := q.closed && q.running == nil && q.pending == nil
+	q.mu.Unlock()
+	if !drained {
+		t.Fatal("checkpoint was not left closed and drained after window close")
 	}
 }

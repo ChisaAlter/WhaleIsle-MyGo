@@ -2763,7 +2763,7 @@ func main() {
 		win.OnHide(flushTerminalResize)
 		win.OnMinimize(flushTerminalResize)
 		win.OnClosed(func() { state.disposeWorkspaceSessions() })
-		win.OnClosed(state.closeResumeCheckpoint)
+		win.OnClosed(state.flushAndCloseResumeCheckpointOnClose)
 		win.OnHide(state.hideOfficeSettings)
 		win.OnClosed(state.hideOfficeSettings)
 		win.OnHide(state.suspendCreatorTask)

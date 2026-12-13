@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 	"whaleisle/internal/errcopy"
@@ -444,6 +445,12 @@ func (s *mainState) flushAndCloseResumeCheckpoint() error {
 	return checkpoint.flushAndClose()
 }
 
+func (s *mainState) flushAndCloseResumeCheckpointOnClose() {
+	if err := s.flushAndCloseResumeCheckpoint(); err != nil {
+		log.Println("resume checkpoint flush on window close:", err)
+	}
+}
+
 // mainView defers this until all visible editors and pane projections finish.
 // Throttle capture, debounce writes and fingerprint unchanged snapshots: native
 // paint/animation frames never cause a full disk write per rendered frame.
@@ -452,19 +459,20 @@ func (s *mainState) flushAndCloseResumeCheckpoint() error {
 // have authored anything there, the resume file already holds what it would
 // write, and a failed probe on that page can only report a failure nobody asked
 // for over a page that is already saying why startup stopped.
-func (s *mainState) resumeCheckpointForOwnerLocked() *resumeCheckpoint {
+//
+// Callers must close any returned stale checkpoint after releasing s.mu because
+// close drains in-flight disk writes and file locks.
+func (s *mainState) resumeCheckpointForOwnerLocked() (checkpoint, stale *resumeCheckpoint) {
 	if s.resumeStore == nil || s.resumeError != "" || s.quitting || s.coldLoading {
-		return nil
+		return nil, nil
 	}
-	checkpoint := s.resumeCheckpoint
+	checkpoint = s.resumeCheckpoint
 	if checkpoint == nil || checkpoint.owner != s.resumeStore {
-		if checkpoint != nil {
-			checkpoint.close()
-		}
+		stale = checkpoint
 		checkpoint = &resumeCheckpoint{owner: s.resumeStore}
 		s.resumeCheckpoint = checkpoint
 	}
-	return checkpoint
+	return checkpoint, stale
 }
 
 // Native lifecycle callbacks already run on the UI owner. A hidden/minimized
@@ -472,13 +480,19 @@ func (s *mainState) resumeCheckpointForOwnerLocked() *resumeCheckpoint {
 // relying on the throttled Invalidate callback to build another mainView.
 func (s *mainState) checkpointResumeOnVisibilityChange() {
 	s.mu.Lock()
-	checkpoint := s.resumeCheckpointForOwnerLocked()
+	checkpoint, stale := s.resumeCheckpointForOwnerLocked()
 	if checkpoint == nil {
 		s.mu.Unlock()
+		if stale != nil {
+			stale.close()
+		}
 		return
 	}
 	next, err := s.captureResumeOwnedLocked()
 	s.mu.Unlock()
+	if stale != nil {
+		stale.close()
+	}
 	now := checkpoint.nowTime()
 	checkpoint.mu.Lock()
 	checkpoint.captureAt, checkpoint.forceCapture = now, false
@@ -502,13 +516,19 @@ func (s *mainState) applyThrottledResumeCheckpoint() {
 		s.mu.Unlock()
 		return
 	}
-	checkpoint := s.resumeCheckpointForOwnerLocked()
+	checkpoint, stale := s.resumeCheckpointForOwnerLocked()
 	if checkpoint == nil {
 		s.mu.Unlock()
+		if stale != nil {
+			stale.close()
+		}
 		return
 	}
 	next, err := s.captureResumeOwnedLocked()
 	s.mu.Unlock()
+	if stale != nil {
+		stale.close()
+	}
 	now := checkpoint.nowTime()
 	checkpoint.mu.Lock()
 	closed := checkpoint.closed
@@ -538,12 +558,15 @@ func (s *mainState) applyThrottledResumeCheckpoint() {
 
 func (s *mainState) syncResumeCheckpoint(c *ui.Context) {
 	s.mu.Lock()
-	checkpoint := s.resumeCheckpointForOwnerLocked()
+	checkpoint, stale := s.resumeCheckpointForOwnerLocked()
 	var captureFn func()
 	if checkpoint != nil && s.win != nil {
 		captureFn = s.captureThrottledResumeCheckpoint
 	}
 	s.mu.Unlock()
+	if stale != nil {
+		stale.close()
+	}
 	if checkpoint == nil {
 		return
 	}
