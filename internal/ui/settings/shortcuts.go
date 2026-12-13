@@ -401,6 +401,7 @@ func shortcutRow(c *ui.Context, e *shortcuts.Editor, command shortcuts.Command, 
 	if hovered {
 		row.Background(p.hover)
 	}
+	settingsSearchTarget(c, "shortcut-"+command.ID, label, row)
 	if row.Clicked() && e.ReadError == "" && !e.ResetPending {
 		shortcutDisarmRow(e, target)
 		*target = command.ID
@@ -447,7 +448,9 @@ func shortcutKeyBadge(c *ui.Context, e *shortcuts.Editor, id string, p shortcutP
 // pointer-down handler does, but it is not a second control in the row.
 func shortcutInlineEditor(c *ui.Context, e *shortcuts.Editor, command shortcuts.Command, p shortcutPalette, target *string, issue string) {
 	label := shortcutCommandLabel(command)
-	ui.Row(c).Key("shortcut-row-" + command.ID).FillWidth().Shrink(0).MinHeight(shortcutRowHeight).Padding(design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).Key("shortcut-row-" + command.ID).FillWidth().Shrink(0).MinHeight(shortcutRowHeight).Padding(design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center)
+	settingsSearchTarget(c, "shortcut-"+command.ID, label, row)
+	row.Children(func() {
 		labelArea := ui.Box(c).Label("shortcut-" + command.ID).
 			Grow(1).MinWidth(0).Height(shortcutRowHeight).AlignItems(ui.Start).Justify(ui.Center)
 		labelArea.Children(func() {

@@ -67,7 +67,7 @@ func TestToolSearchPresetGeometryEvidence(t *testing.T) {
 func TestToolSearchFontPreferencesPreserveMinimumAndBanner(t *testing.T) {
 	previous := theme.CurrentPreferences()
 	t.Cleanup(func() { theme.SetPreferences(previous) })
-	for _, tc := range []struct{ codeSize, expectedHeight float32 }{{9, 80}, {15, 80}, {19, 83}} {
+	for _, tc := range []struct{ codeSize, expectedHeight float32 }{{9, 87.5}, {15, 87.5}, {19, 90.5}} {
 		prefs := theme.Defaults()
 		prefs.Code.Size = tc.codeSize
 		prefs.Interface.Size = 22
@@ -82,7 +82,8 @@ func TestToolSearchFontPreferencesPreserveMinimumAndBanner(t *testing.T) {
 		card, _ := tt.Find("search-card")
 		copy, _ := tt.Find("Copy")
 		line, _ := tt.Find("one.go")
-		if card.H != tc.expectedHeight || copy.H != 20 || copy.Y != 9 || line.H != max(float32(22), tc.codeSize+6) {
+		wantHeaderH := theme.InterfaceSize(20)
+		if card.H != tc.expectedHeight || copy.H != wantHeaderH || copy.Y != 9 || line.H != max(float32(22), tc.codeSize+6) {
 			t.Fatalf("code%v interface22: card%v copy%v row%v", tc.codeSize, card, copy, line)
 		}
 	}

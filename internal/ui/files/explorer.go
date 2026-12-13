@@ -31,7 +31,7 @@ func viewExplorer(c *ui.Context, m Model) {
 			m.Tabs.ContentSearch = &workspacefs.ContentSearch{}
 		}
 		m.Tabs.Tree.EnsureHostOnly(m.BindingID, root, m.HostOnly)
-		m.Tabs.Tree.Observe(m.WatchRemoteContext, !tabsFor(m).AutoRefreshDisabled)
+		m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), !tabsFor(m).AutoRefreshDisabled)
 	}
 	explorer := ui.Column(c.Key("files-explorer")).Fill().MinWidth(0).MinHeight(0).Background(ui.Transparent).Label(label("文件面板", "Files panel"))
 	searchOptions := ui.Local(explorer, "workspace-search-options:"+m.BindingID, func() searchOptionsState { return searchOptionsState{} })
@@ -61,8 +61,10 @@ func viewExplorer(c *ui.Context, m Model) {
 			}
 			if previewTool(c, "tree-refresh", label("刷新文件树", "Refresh files"), previewReloadIcon, muted).Disabled(m.Tabs == nil).Clicked() {
 				m.Tabs.Tree.Refresh()
-				m.Tabs.Search.Cancel()
-				m.Tabs.ContentSearch.Cancel()
+				m.Tabs.InvalidateSearchIndex()
+				if m.Tabs.ContentSearch != nil {
+					m.Tabs.ContentSearch.Cancel()
+				}
 				m.Tabs.explorerError = ""
 			}
 			previewTool(c, "tree-options", label("文件树选项", "Files options"), previewChevronIcon, muted).Menu(func(menu *ui.Menu) {
@@ -78,7 +80,7 @@ func viewExplorer(c *ui.Context, m Model) {
 				if w := tabsFor(m); w != nil {
 					if menu.Item(label("自动刷新文件树", "Auto-refresh files")).Checked(!w.AutoRefreshDisabled).Chosen() {
 						w.AutoRefreshDisabled = !w.AutoRefreshDisabled
-						m.Tabs.Tree.Observe(m.WatchRemoteContext, !w.AutoRefreshDisabled)
+						m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), !w.AutoRefreshDisabled)
 					}
 				}
 			})
