@@ -516,6 +516,7 @@ func (s *Store) applyFollowFrameParsedLocked(parsed parsedFollowFrame) bool {
 		s.promptEventCache = nil
 		s.retryRowsCache = nil
 		s.durableTimedCache = nil
+		s.clearDurableDisplayCacheLocked()
 		s.resetAssistantStreamLocked()
 		s.turnStartMs = 0
 		s.editTurnOpening = false
