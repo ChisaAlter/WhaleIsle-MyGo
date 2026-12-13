@@ -8,7 +8,7 @@ func (w *Workbench) CopyPanePresentation() Workbench {
 	if w == nil {
 		return Workbench{AgainstHEAD: true}
 	}
-	copy := Workbench{Root: w.Root, BaseRef: w.BaseRef, Staged: w.Staged, AgainstHEAD: w.AgainstHEAD, Loaded: w.Loaded, Repository: w.Repository, Changes: append([]git.Change(nil), w.Changes...), Branches: append([]git.Branch(nil), w.Branches...)}
+	copy := Workbench{Root: w.Root, BaseRef: w.BaseRef, CommitRef: w.CommitRef, CommitShortHash: w.CommitShortHash, StashRef: w.StashRef, Staged: w.Staged, AgainstHEAD: w.AgainstHEAD, Loaded: w.Loaded, Repository: w.Repository, Changes: append([]git.Change(nil), w.Changes...), Branches: append([]git.Branch(nil), w.Branches...)}
 	copy.View.Split, copy.View.Wrap = w.View.Split, w.View.Wrap
 	return copy
 }
@@ -40,6 +40,12 @@ func (w *Workbench) ClosePane() {
 	if w.branchesRequest != nil {
 		addWait(w.branchesRequest.exited)
 	}
+	if w.stashListRequest != nil {
+		addWait(w.stashListRequest.exited)
+	}
+	if w.historyRequest != nil {
+		addWait(w.historyRequest.exited)
+	}
 	if w.repositoryStatusRequest != nil {
 		addWait(w.repositoryStatusRequest.exited)
 	}
@@ -52,8 +58,13 @@ func (w *Workbench) ClosePane() {
 	if w.hunkDiscard != nil {
 		addWait(w.hunkDiscard.task.Done())
 	}
-	if w.Commit != nil && w.Commit.Task != nil {
-		addWait(w.Commit.Task.exited)
+	if w.Commit != nil {
+		if w.Commit.Task != nil {
+			addWait(w.Commit.Task.exited)
+		}
+		if w.Commit.headMessageTask != nil {
+			addWait(w.Commit.headMessageTask.exited)
+		}
 	}
 	if w.Remote != nil {
 		if w.Remote.Task != nil {
@@ -66,6 +77,8 @@ func (w *Workbench) ClosePane() {
 	w.cancelHunkReview()
 	w.cancelHunkDiscard()
 	w.cancelBranchList()
+	w.cancelStashList()
+	w.cancelCommitHistory()
 	w.cancelRepositoryStatus()
 	w.CancelComparison()
 	w.cancelCommitPreparation()

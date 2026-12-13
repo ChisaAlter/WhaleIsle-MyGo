@@ -54,7 +54,7 @@ func (w *Workbench) cancelHunkDiscard() {
 func hunkScopeActive(m Model) bool {
 	w := m.Workbench
 	return w != nil && w.Loaded && w.Repository && w.Root == m.WorkspaceRoot && m.WorkspaceRoot != "" &&
-		!w.AgainstHEAD && w.BaseRef == "" && !w.CommitOpen
+		!w.AgainstHEAD && !w.isReadOnlyDiffScope() && !w.CommitOpen
 }
 
 func canOpenPatchFileAtLine(m Model, path string) bool {

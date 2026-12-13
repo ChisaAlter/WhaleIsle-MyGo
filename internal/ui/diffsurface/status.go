@@ -122,9 +122,6 @@ func (w *Workbench) commitDisabledReason() string {
 	if w.Operation != nil {
 		return word("Git 操作进行中。", "Git action in progress.")
 	}
-	if !w.isDirty() {
-		return word("工作区干净，请先修改文件后再提交。", "Worktree is clean. Make changes before committing.")
-	}
 	return ""
 }
 

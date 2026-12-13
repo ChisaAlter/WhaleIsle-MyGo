@@ -179,6 +179,8 @@ type DiffReadSpec struct {
 	Root        string
 	Path        string
 	BaseRef     string
+	CommitRef   string
+	StashRef    string
 	Staged      bool
 	AgainstHEAD bool
 }
@@ -186,6 +188,8 @@ type DiffReadSpec struct {
 // DiffReadOps supplies diff execution functions for StartDiffRead.
 type DiffReadOps struct {
 	CompareBranch    func(ctx context.Context, root, path, baseRef string) (string, error)
+	ShowCommitDiff   func(ctx context.Context, root, hash, path string) (string, error)
+	ShowStashDiff    func(ctx context.Context, root, ref, path string) (string, error)
 	DiffHEAD         func(root, relPath string) (string, error)
 	DiffScope        func(root, relPath string, staged bool) (string, error)
 	DiffHEADContext  func(ctx context.Context, root, relPath string) (string, error)
@@ -197,6 +201,12 @@ type DiffReadOps struct {
 func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffReadOps, notifyOnCancel bool, transform func(out string, err error) T, onDone func(T)) AsyncTask {
 	if ops.CompareBranch == nil {
 		ops.CompareBranch = CompareBranch
+	}
+	if ops.ShowCommitDiff == nil {
+		ops.ShowCommitDiff = ShowCommitDiff
+	}
+	if ops.ShowStashDiff == nil {
+		ops.ShowStashDiff = ShowStashDiff
 	}
 	diffHEAD := ops.DiffHEADContext
 	if diffHEAD == nil {
@@ -228,7 +238,11 @@ func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffRead
 		}
 		var out string
 		var err error
-		if spec.BaseRef != "" {
+		if spec.CommitRef != "" {
+			out, err = ops.ShowCommitDiff(ctx, spec.Root, spec.CommitRef, spec.Path)
+		} else if spec.StashRef != "" {
+			out, err = ops.ShowStashDiff(ctx, spec.Root, spec.StashRef, spec.Path)
+		} else if spec.BaseRef != "" {
 			out, err = ops.CompareBranch(ctx, spec.Root, spec.Path, spec.BaseRef)
 		} else if spec.AgainstHEAD {
 			out, err = diffHEAD(ctx, spec.Root, spec.Path)
@@ -399,6 +413,7 @@ type CommitPreparationInput struct {
 	Root                   string
 	Paths                  []string
 	Branch                 string
+	Amend                  bool
 	Message                string
 	LargeAcknowledged      bool
 	Push                   bool
@@ -435,17 +450,25 @@ func StartCommitPreparation(timeout time.Duration, progress *Progress, in Commit
 		defer close(done)
 		defer cancel()
 		out := CommitPreparationOutput{Message: in.Message}
-		out.Plan, out.Err = PrepareSelectedCommit(ctx, in.Root, paths, in.Branch)
+		if in.Amend {
+			out.Plan, out.Err = PrepareSelectedAmendCommit(ctx, in.Root, paths)
+		} else {
+			out.Plan, out.Err = PrepareSelectedCommit(ctx, in.Root, paths, in.Branch)
+		}
 		if out.Err == nil && len(out.Plan.LargeFiles) > 0 && !in.LargeAcknowledged {
 			out.Err = errors.New("selected file size changed; refresh and review the large-file warning")
 		}
 		if out.Err == nil && strings.TrimSpace(in.Message) == "" {
-			if progress != nil {
-				progress.Phase(in.GeneratingMessagePhase)
+			if in.Amend {
+				out.Message, out.Err = ReadHeadCommitMessage(ctx, in.Root)
+			} else {
+				if progress != nil {
+					progress.Phase(in.GeneratingMessagePhase)
+				}
+				var generated GeneratedCommitMessage
+				generated, out.Err = GenerateSelectedCommitMessage(ctx, in.Root, out.Plan)
+				out.Message, out.Source = generated.Text(), generated.Source
 			}
-			var generated GeneratedCommitMessage
-			generated, out.Err = GenerateSelectedCommitMessage(ctx, in.Root, out.Plan)
-			out.Message, out.Source = generated.Text(), generated.Source
 		}
 		if out.Err == nil && in.Push {
 			if in.Branch != "" {
@@ -539,6 +562,69 @@ func StartProgressOperation(timeout time.Duration, progress *Progress, phases Pr
 			onDone(result)
 		}
 	}()
+}
+
+// StartStashListRead enumerates repository stashes asynchronously.
+func StartStashListRead(timeout time.Duration, root string, read func(context.Context, string) ([]StashEntry, error), notifyOnCancel bool, onDone func([]StashEntry, error)) AsyncTask {
+	if read == nil {
+		read = ListStashes
+	}
+	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		entries, err := read(ctx, root)
+		if !notifyOnCancel && ctx.Err() != nil {
+			return
+		}
+		if onDone != nil {
+			onDone(entries, err)
+		}
+	}()
+	return AsyncTask{cancel: cancel, done: done}
+}
+
+// StartCommitListRead reads a page of commit history asynchronously.
+func StartCommitListRead(timeout time.Duration, root string, limit, skip int, read func(context.Context, string, int, int) ([]CommitEntry, bool, error), notifyOnCancel bool, onDone func([]CommitEntry, bool, error)) AsyncTask {
+	if read == nil {
+		read = ListCommits
+	}
+	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		entries, hasMore, err := read(ctx, root, limit, skip)
+		if !notifyOnCancel && ctx.Err() != nil {
+			return
+		}
+		if onDone != nil {
+			onDone(entries, hasMore, err)
+		}
+	}()
+	return AsyncTask{cancel: cancel, done: done}
+}
+
+// StartHeadCommitMessageRead reads the HEAD commit message asynchronously.
+func StartHeadCommitMessageRead(timeout time.Duration, root string, read func(context.Context, string) (string, error), notifyOnCancel bool, onDone func(string, error)) AsyncTask {
+	if read == nil {
+		read = ReadHeadCommitMessage
+	}
+	ctx, cancel := contextWithOptionalTimeout(timeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		msg, err := read(ctx, root)
+		if !notifyOnCancel && ctx.Err() != nil {
+			return
+		}
+		if onDone != nil {
+			onDone(msg, err)
+		}
+	}()
+	return AsyncTask{cancel: cancel, done: done}
 }
 
 func contextWithOptionalTimeout(timeout time.Duration) (context.Context, context.CancelFunc) {

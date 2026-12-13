@@ -29,6 +29,18 @@ type Workbench struct {
 	CompareOpen                               bool
 	CompareBranches                           []git.Branch
 	comparison                                *comparisonRequest
+	CommitRef, CommitShortHash, StashRef      string
+	HistoryOpen, HistoryLoaded                bool
+	HistoryQuery, HistoryError                string
+	HistoryCommits                            []git.CommitEntry
+	HistoryHasMore                            bool
+	historyRequest                            *commitListRequest
+	Stashes                                   []git.StashEntry
+	StashLoaded                               bool
+	StashError, StashMessage                  string
+	StashCreateOpen, StashIncludeUntracked    bool
+	StashDropTarget                           *git.StashEntry
+	stashListRequest                          *stashListRequest
 	invalidate                                func()
 	localAdmission                            func() bool
 	Changes                                   []git.Change
@@ -81,6 +93,10 @@ func refreshWorkbench(m Model) {
 	}
 	refreshWithForce(m, true)
 }
+func (w *Workbench) isReadOnlyDiffScope() bool {
+	return w != nil && (w.BaseRef != "" || w.CommitRef != "" || w.StashRef != "")
+}
+
 func scopeDiff(m Model, path string, staged bool) {
 	if m.PathFilter != nil {
 		*m.PathFilter = path
@@ -88,8 +104,27 @@ func scopeDiff(m Model, path string, staged bool) {
 	if m.Workbench != nil {
 		m.Workbench.CancelComparison()
 		m.Workbench.BaseRef = ""
+		m.Workbench.CommitRef = ""
+		m.Workbench.CommitShortHash = ""
+		m.Workbench.StashRef = ""
 		m.Workbench.Staged = staged
 		m.Workbench.AgainstHEAD = false
+	}
+	refreshWithForce(m, true)
+}
+
+func returnToWorktreeDiff(m Model) {
+	if m.PathFilter != nil {
+		*m.PathFilter = ""
+	}
+	if m.Workbench != nil {
+		m.Workbench.CancelComparison()
+		m.Workbench.BaseRef = ""
+		m.Workbench.CommitRef = ""
+		m.Workbench.CommitShortHash = ""
+		m.Workbench.StashRef = ""
+		m.Workbench.Staged = false
+		m.Workbench.AgainstHEAD = true
 	}
 	refreshWithForce(m, true)
 }
@@ -141,18 +176,33 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 					w.requestCompareBranches(false)
 				}
 			}
+			if widgets.Button(c, colors, word("提交历史…", "Commit history…"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Disabled(!w.Repository || w.Operation != nil).Clicked() {
+				w.HistoryOpen = !w.HistoryOpen
+				if w.HistoryOpen {
+					w.requestCommitHistory(false, false)
+				}
+			}
 			if actionButtonWithReason(c, colors, word("提交…", "Commit…"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}, w.commitDisabledReason()) {
 				w.CommitOpen = true
 			}
 			if widgets.Button(c, colors, word("仓库操作", "Repository actions"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Clicked() {
 				w.RepositoryToolsOpen = !w.RepositoryToolsOpen
+				if w.RepositoryToolsOpen {
+					w.reloadStashesIfNeeded()
+				}
+			}
+			if (w.CommitRef != "" || w.StashRef != "") && widgets.Button(c, colors, word("返回工作区差异", "Worktree changes"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
+				returnToWorktreeDiff(m)
 			}
 		})
 		if w.CompareOpen || w.comparison != nil {
 			paintComparison(c, m, fg, muted)
 		}
+		if w.HistoryOpen {
+			paintCommitHistory(c, m, fg, muted)
+		}
 		if w.RepositoryToolsOpen || w.PublishOpen || w.Remote != nil {
-			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(260).Children(func() {
+			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(320).Children(func() {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 					if !paintRepositoryActions(c, m, fg, muted) {
 						paintBranches(c, m, fg, muted)
@@ -181,6 +231,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 			})
 		}
 		paintDiscard(c, m, fg, muted)
+		paintStashDropDialog(c, m, fg, muted)
 		commitDialog(c, m, fg, muted)
 	})
 }
@@ -188,7 +239,17 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 func paintDiffScope(c *ui.Context, m Model) {
 	w := m.Workbench
 	caption := word("工作区修改", "Worktree changes")
-	if w.BaseRef != "" {
+	if w.CommitRef != "" {
+		short := w.CommitShortHash
+		if short == "" && len(w.CommitRef) > 7 {
+			short = w.CommitRef[:7]
+		} else if short == "" {
+			short = w.CommitRef
+		}
+		caption = word("提交：", "Commit: ") + short
+	} else if w.StashRef != "" {
+		caption = w.StashRef
+	} else if w.BaseRef != "" {
 		caption = w.BaseRef + "…HEAD"
 	} else if w.Staged {
 		caption = word("已暂存", "Staged changes")
@@ -196,18 +257,13 @@ func paintDiffScope(c *ui.Context, m Model) {
 		caption = word("未暂存", "Unstaged changes")
 	}
 	ui.MenuButton(c, caption, func(menu *ui.Menu) {
-		if menu.Item(word("工作区全部修改", "All worktree changes")).Checked(w.AgainstHEAD && w.BaseRef == "").Chosen() {
-			if m.PathFilter != nil {
-				*m.PathFilter = ""
-			}
-			w.CancelComparison()
-			w.BaseRef, w.Staged, w.AgainstHEAD = "", false, true
-			refreshWithForce(m, true)
+		if menu.Item(word("工作区全部修改", "All worktree changes")).Checked(w.AgainstHEAD && !w.isReadOnlyDiffScope()).Chosen() {
+			returnToWorktreeDiff(m)
 		}
-		if menu.Item(word("未暂存", "Unstaged changes")).Checked(!w.AgainstHEAD && !w.Staged && w.BaseRef == "").Chosen() {
+		if menu.Item(word("未暂存", "Unstaged changes")).Checked(!w.AgainstHEAD && !w.Staged && !w.isReadOnlyDiffScope()).Chosen() {
 			scopeDiff(m, "", false)
 		}
-		if menu.Item(word("已暂存", "Staged changes")).Checked(!w.AgainstHEAD && w.Staged && w.BaseRef == "").Chosen() {
+		if menu.Item(word("已暂存", "Staged changes")).Checked(!w.AgainstHEAD && w.Staged && !w.isReadOnlyDiffScope()).Chosen() {
 			scopeDiff(m, "", true)
 		}
 		if len(w.Changes) > 0 {
