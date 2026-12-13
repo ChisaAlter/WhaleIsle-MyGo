@@ -44,3 +44,50 @@ func TestApplyLiveEventProjectDeletedClosesWorkbench(t *testing.T) {
 		t.Fatalf("deleted project did not close honestly: %+v closed=%d", w, closed)
 	}
 }
+
+func TestWorkbenchEnsurePreservesCallbacks(t *testing.T) {
+	lib, mem, proj, closed := 0, 0, 0, 0
+	w := &WorkbenchState{
+		Pref:            DrawerOpen,
+		DrawerWidth:     360,
+		OnLibraryReload: func() { lib++ },
+		OnMemoryReload:  func() { mem++ },
+		OnProjectReload: func() { proj++ },
+		OnClose:         func() { closed++ },
+	}
+	w.ensure("p1")
+	if w.ProjectID != "p1" || w.Pref != DrawerOpen || w.DrawerWidth != 360 {
+		t.Fatalf("ensure did not initialize project state: %+v", w)
+	}
+	if w.OnLibraryReload == nil || w.OnMemoryReload == nil || w.OnProjectReload == nil || w.OnClose == nil {
+		t.Fatal("ensure cleared workbench callbacks on first project assignment")
+	}
+	w.ensure("p2")
+	if w.ProjectID != "p2" || w.OnLibraryReload == nil || w.OnMemoryReload == nil || w.OnProjectReload == nil || w.OnClose == nil {
+		t.Fatal("ensure cleared workbench callbacks on project switch")
+	}
+	w.ApplyLiveEvent(ProjectLiveEvent{Type: "library.updated", ProjectID: "p2"})
+	w.ApplyLiveEvent(ProjectLiveEvent{Type: "memory.updated", ProjectID: "p2"})
+	w.ApplyLiveEvent(ProjectLiveEvent{Type: "project.updated", ProjectID: "p2"})
+	w.ApplyLiveEvent(ProjectLiveEvent{Type: "project.deleted", ProjectID: "p2"})
+	if lib != 1 || mem != 1 || proj != 1 || closed != 1 {
+		t.Fatalf("callbacks not invoked after ensure: lib=%d mem=%d proj=%d closed=%d", lib, mem, proj, closed)
+	}
+}
+
+func TestObserverDetachReadsClearsWorkbenchCallbacks(t *testing.T) {
+	o := &ObserverState{
+		ProjectID: "p1",
+		Workbench: WorkbenchState{
+			ProjectID:       "p1",
+			OnLibraryReload: func() {},
+			OnMemoryReload:  func() {},
+			OnProjectReload: func() {},
+			OnClose:         func() {},
+		},
+	}
+	o.DetachReads()
+	if o.Workbench.OnLibraryReload != nil || o.Workbench.OnMemoryReload != nil || o.Workbench.OnProjectReload != nil || o.Workbench.OnClose != nil {
+		t.Fatal("DetachReads left stale workbench callbacks attached")
+	}
+}
