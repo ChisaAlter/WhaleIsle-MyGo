@@ -202,7 +202,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 			paintCommitHistory(c, m, fg, muted)
 		}
 		if w.RepositoryToolsOpen || w.PublishOpen || w.Remote != nil {
-			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(260).Children(func() {
+			ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(320).Children(func() {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 					if !paintRepositoryActions(c, m, fg, muted) {
 						paintBranches(c, m, fg, muted)

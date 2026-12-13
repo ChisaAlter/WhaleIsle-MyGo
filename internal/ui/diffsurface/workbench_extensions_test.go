@@ -235,7 +235,7 @@ func TestWorkbenchStashPopConflictKeepsStashRefAndSanitizesStatus(t *testing.T) 
 		t.Fatalf("click Pop: %v", err)
 	}
 	waitWorkbenchCondition(t, tt, func() bool {
-		return w.Operation == nil && w.Status != ""
+		return w.Operation == nil && w.Status != "" && !w.isReloading(dir)
 	})
 
 	if w.StashRef != "stash@{0}" {
@@ -330,7 +330,7 @@ func TestWorkbenchStashDropAndPopReconcileStashRefIndex(t *testing.T) {
 		t.Fatalf("click confirm Drop stash: %v", err)
 	}
 	waitWorkbenchCondition(t, tt, func() bool {
-		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 2 && w.StashRef == "stash@{1}" && strings.Contains(text, "+first-stash-change")
+		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 2 && w.StashRef == "stash@{1}" && strings.Contains(text, "+first-stash-change") && !w.isReloading(dir)
 	})
 
 	// Pop stash@{0} ("second"): viewed stash@{1} must shift to stash@{0} and keep showing +first-stash-change.
@@ -338,7 +338,7 @@ func TestWorkbenchStashDropAndPopReconcileStashRefIndex(t *testing.T) {
 		t.Fatalf("click Pop on stash@{0}: %v", err)
 	}
 	waitWorkbenchCondition(t, tt, func() bool {
-		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 1 && w.StashRef == "stash@{0}" && strings.Contains(text, "+first-stash-change")
+		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 1 && w.StashRef == "stash@{0}" && strings.Contains(text, "+first-stash-change") && !w.isReloading(dir)
 	})
 
 	// Drop stash@{0} ("first", currently viewed): StashRef must clear on success.
