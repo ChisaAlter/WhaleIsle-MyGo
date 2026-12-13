@@ -76,3 +76,25 @@ func TestRunBootPreparationAndWarmupAndOnce(t *testing.T) {
 		t.Fatal("expected nil interaction store to have no pending interactions")
 	}
 }
+
+func TestRunWarmupAsyncRunsConcurrently(t *testing.T) {
+	firstStarted := make(chan struct{})
+	secondFinished := make(chan struct{})
+	firstFinished := make(chan struct{})
+
+	RunWarmupAsync(func() {
+		close(firstStarted)
+		<-secondFinished
+		close(firstFinished)
+	})
+	RunWarmupAsync(func() {
+		<-firstStarted
+		close(secondFinished)
+	})
+
+	select {
+	case <-firstFinished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for concurrent RunWarmupAsync tasks")
+	}
+}

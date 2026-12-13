@@ -5,6 +5,9 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -186,4 +189,225 @@ func TestScalePNGRejectsBrokenInput(t *testing.T) {
 	if _, err := windowIconPNG("windows", []byte("not a png")); err == nil {
 		t.Fatal("windowIconPNG accepted non-PNG bytes")
 	}
+}
+
+func TestWindowIconAndTrayIconPrebuiltDirectRead(t *testing.T) {
+	icon48 := encodeTestPNG(windowIconSize, windowIconSize, func(x, y int) color.Color {
+		return color.RGBA{10, 20, 200, 255}
+	})
+	icon24 := encodeTestPNG(trayIconSize, trayIconSize, func(x, y int) color.Color {
+		return color.RGBA{200, 30, 40, 255}
+	})
+	iconFull := encodeTestPNG(128, 128, func(x, y int) color.Color {
+		return color.RGBA{20, 180, 60, 255}
+	})
+
+	var fullReads atomic.Int32
+	files := map[string][]byte{
+		windowIconFile:   icon48,
+		trayIconFile:     icon24,
+		resourceIconFile: iconFull,
+	}
+	readFile := func(name string) ([]byte, bool) {
+		if name == resourceIconFile {
+			fullReads.Add(1)
+		}
+		data, ok := files[name]
+		return data, ok
+	}
+
+	winLoader := &iconLoader{platform: "windows", readFile: readFile}
+	gotWin := winLoader.windowIcon()
+	gotTray := winLoader.trayIcon()
+	if !bytes.Equal(gotWin, icon48) {
+		t.Fatal("windowIcon did not return prebuilt icon-48.png bytes directly")
+	}
+	if !bytes.Equal(gotTray, icon24) {
+		t.Fatal("trayIcon did not return prebuilt icon-24.png bytes directly")
+	}
+	if fullReads.Load() != 0 {
+		t.Fatalf("expected 0 reads of %s when prebuilt icons match, got %d", resourceIconFile, fullReads.Load())
+	}
+
+	for _, platform := range []string{"darwin", "linux"} {
+		loader := &iconLoader{platform: platform, readFile: readFile}
+		if got := loader.windowIcon(); got != nil {
+			t.Fatalf("%s windowIcon = %d bytes, want nil", platform, len(got))
+		}
+		if got := loader.trayIcon(); !bytes.Equal(got, iconFull) {
+			t.Fatalf("%s trayIcon did not return raw %s bytes", platform, resourceIconFile)
+		}
+	}
+}
+
+func TestWindowIconAndTrayIconFallbackOnMismatchOrCorrupt(t *testing.T) {
+	iconFull := encodeTestPNG(128, 128, func(x, y int) color.Color {
+		return color.RGBA{byte(x), byte(y), 120, 255}
+	})
+	wrong48 := encodeTestPNG(32, 32, func(x, y int) color.Color {
+		return color.RGBA{255, 0, 0, 255}
+	})
+	wrong24 := encodeTestPNG(16, 16, func(x, y int) color.Color {
+		return color.RGBA{0, 255, 0, 255}
+	})
+
+	cases := []struct {
+		name  string
+		files map[string][]byte
+	}{
+		{
+			name: "missing_prebuilt",
+			files: map[string][]byte{
+				resourceIconFile: iconFull,
+			},
+		},
+		{
+			name: "dimension_mismatch",
+			files: map[string][]byte{
+				windowIconFile:   wrong48,
+				trayIconFile:     wrong24,
+				resourceIconFile: iconFull,
+			},
+		},
+		{
+			name: "corrupt_prebuilt",
+			files: map[string][]byte{
+				windowIconFile:   []byte("not a png"),
+				trayIconFile:     []byte{0x89, 'P', 'N', 'G', 0x00},
+				resourceIconFile: iconFull,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var fullReads atomic.Int32
+			loader := &iconLoader{
+				platform: "windows",
+				readFile: func(name string) ([]byte, bool) {
+					if name == resourceIconFile {
+						fullReads.Add(1)
+					}
+					data, ok := tc.files[name]
+					return data, ok
+				},
+			}
+			gotWin := loader.windowIcon()
+			if len(gotWin) == 0 {
+				t.Fatal("windowIcon fallback returned empty bytes")
+			}
+			ww, wh, err := decodePNGSize(gotWin)
+			if err != nil {
+				t.Fatalf("decode windowIcon fallback: %v", err)
+			}
+			if ww != windowIconSize || wh != windowIconSize {
+				t.Fatalf("windowIcon fallback = %dx%d, want %dx%d", ww, wh, windowIconSize, windowIconSize)
+			}
+
+			gotTray := loader.trayIcon()
+			if len(gotTray) == 0 {
+				t.Fatal("trayIcon fallback returned empty bytes")
+			}
+			tw, th, err := decodePNGSize(gotTray)
+			if err != nil {
+				t.Fatalf("decode trayIcon fallback: %v", err)
+			}
+			if tw != trayIconSize || th != trayIconSize {
+				t.Fatalf("trayIcon fallback = %dx%d, want %dx%d", tw, th, trayIconSize, trayIconSize)
+			}
+
+			if loader.windowFallbackImg == nil {
+				t.Fatal("expected 48x48 RGBA fallback image to be cached for cascaded tray scaling")
+			}
+			wb := loader.windowFallbackImg.Bounds()
+			if wb.Dx() != windowIconSize || wb.Dy() != windowIconSize {
+				t.Fatalf("cached window fallback image = %dx%d, want %dx%d", wb.Dx(), wb.Dy(), windowIconSize, windowIconSize)
+			}
+			if fullReads.Load() != 1 {
+				t.Fatalf("expected 1 read of %s across window+tray fallback, got %d", resourceIconFile, fullReads.Load())
+			}
+		})
+	}
+}
+
+func TestPrebuiltResourceIconsMatchExpectedDimensions(t *testing.T) {
+	resourcesDir := filepath.Join("..", "..", "resources")
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{windowIconFile, windowIconSize},
+		{trayIconFile, trayIconSize},
+	} {
+		data, err := os.ReadFile(filepath.Join(resourcesDir, tc.name))
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.name, err)
+		}
+		w, h, err := decodePNGSize(data)
+		if err != nil {
+			t.Fatalf("decode %s: %v", tc.name, err)
+		}
+		if w != tc.size || h != tc.size {
+			t.Fatalf("%s dimensions = %dx%d, want %dx%d", tc.name, w, h, tc.size, tc.size)
+		}
+	}
+}
+
+func BenchmarkWindowAndTrayIconColdLoad(b *testing.B) {
+	resourcesDir := filepath.Join("..", "..", "resources")
+	readFromRepo := func(name string) ([]byte, bool) {
+		data, err := os.ReadFile(filepath.Join(resourcesDir, name))
+		if err != nil {
+			return nil, false
+		}
+		return data, true
+	}
+	readOnlyFullIcon := func(name string) ([]byte, bool) {
+		if name != resourceIconFile {
+			return nil, false
+		}
+		return readFromRepo(name)
+	}
+
+	b.Run("before_decode_and_two_catmull_rom_scales", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			data, ok := readFromRepo(resourceIconFile)
+			if !ok {
+				b.Fatalf("missing %s", resourceIconFile)
+			}
+			src, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				b.Fatal(err)
+			}
+			winIcon, err := scaleDecodedPNG(src, data, windowIconSize)
+			if err != nil || len(winIcon) == 0 {
+				b.Fatalf("window scale failed: %v", err)
+			}
+			tray, err := scaleDecodedPNG(src, data, trayIconSize)
+			if err != nil || len(tray) == 0 {
+				b.Fatalf("tray scale failed: %v", err)
+			}
+		}
+	})
+
+	b.Run("after_prebuilt_direct_read", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			loader := &iconLoader{platform: "windows", readFile: readFromRepo}
+			if len(loader.windowIcon()) == 0 || len(loader.trayIcon()) == 0 {
+				b.Fatal("prebuilt icon load returned empty bytes")
+			}
+		}
+	})
+
+	b.Run("after_fallback_cascaded_scale", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			loader := &iconLoader{platform: "windows", readFile: readOnlyFullIcon}
+			if len(loader.windowIcon()) == 0 || len(loader.trayIcon()) == 0 {
+				b.Fatal("fallback cascaded icon load returned empty bytes")
+			}
+		}
+	})
 }
