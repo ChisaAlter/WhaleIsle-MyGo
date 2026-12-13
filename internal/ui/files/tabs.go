@@ -44,6 +44,13 @@ type Tabs struct {
 	closeSaving                       bool
 	Tree                              *workspacefs.DirectoryTree `json:"-"`
 	Search                            *workspacefs.Search        `json:"-"`
+	ContentSearch                     *workspacefs.ContentSearch `json:"-"`
+	searchMode                        fileSearchMode
+	contentCaseSensitive              bool
+	contentWholeWord                  bool
+	contentRegex                      bool
+	contentCollapsed                  map[string]bool
+	selectedContentHit                string
 }
 type WorkspaceTabs struct {
 	// AutoRefreshDisabled is opt-out, so new workspaces watch by default.
@@ -565,6 +572,11 @@ func (t *Tabs) Bind(binding, root string) {
 	if t.Search != nil {
 		t.Search.Cancel()
 	}
+	if t.ContentSearch != nil {
+		t.ContentSearch.Cancel()
+	}
+	t.contentCollapsed = nil
+	t.selectedContentHit = ""
 	if t.Tree != nil {
 		t.Tree.Cancel()
 	}

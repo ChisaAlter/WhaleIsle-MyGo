@@ -254,6 +254,9 @@ func (t *Tabs) Dispose() {
 	if t.Search != nil {
 		t.Search.Cancel()
 	}
+	if t.ContentSearch != nil {
+		t.ContentSearch.Cancel()
+	}
 	if t.Tree != nil {
 		t.Tree.Cancel()
 	}
@@ -276,6 +279,9 @@ func (t *Tabs) Pause() {
 	t.stopTextRead(true, false)
 	if t.Search != nil {
 		t.Search.Cancel()
+	}
+	if t.ContentSearch != nil {
+		t.ContentSearch.Cancel()
 	}
 	if t.Tree != nil {
 		t.Tree.Cancel()
