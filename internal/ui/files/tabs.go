@@ -350,6 +350,7 @@ func saveDraft(m Model) error {
 	if err := workspacefs.SaveTextChecked(context.Background(), m.WorkspaceRoot, *m.SelectedFile, *m.Preview, *m.EditDraft, m.OnSaveEdit); err != nil {
 		return err
 	}
+	m.Tabs.InvalidateSearchIndex()
 	*m.Preview = *m.EditDraft
 	if m.PreviewErr != nil {
 		*m.PreviewErr = ""
