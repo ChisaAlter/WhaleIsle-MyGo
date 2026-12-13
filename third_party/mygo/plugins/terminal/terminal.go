@@ -666,12 +666,19 @@ func (t *Terminal) close(asyncKill bool) (error, *pty.PTY, bool) {
 	}
 	t.flushPTYResizeLocked()
 	t.closed = true
+	t.search.bumpGenLocked()
+	t.search.pending = false
+	t.search.pendingScrollToActive = false
+	searchDone := t.search.workerDone
 	src, proc, waiting, starting := t.src, t.proc, t.launch != nil, t.starting
 	t.launch = nil
 	if t.timer != nil {
 		t.timer.Stop()
 	}
 	t.mu.Unlock()
+	if searchDone != nil {
+		<-searchDone
+	}
 	var err error
 	switch {
 	case src != nil:
