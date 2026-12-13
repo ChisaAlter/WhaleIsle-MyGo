@@ -308,3 +308,39 @@ func TestSmokeFastCompressRestrictedToShellOnly(t *testing.T) {
 		"!endif",
 	)
 }
+
+func TestRollbackGuardsNewLinkDetachAndReportsLinkRollbackFailures(t *testing.T) {
+	helper := transactionSource(t, "payload-transaction.nsh")
+	rollback := sourceRegion(t, helper, "Function wiRollback", "FunctionEnd")
+	requireSourceOrder(t, rollback,
+		`${If} $wiNewMoved == "1"`,
+		`${If} $wiNewLinksRestored == "1"`,
+		`!insertmacro WI_RunRuntimeLinks "$wiFinalFS" detach 0`,
+		`${If} $wiError != 0`,
+		`StrCpy $wiRecoveryStopped "1"`,
+		`MessageBox MB_OK|MB_ICONEXCLAMATION`,
+		`$wiOld`,
+		`$LOCALAPPDATA\mygo\runtime-links.log`,
+		`/SD IDOK`,
+		`SetErrorLevel 2`,
+		`Return`,
+		`${EndIf}`,
+		`StrCpy $wiNewLinksRestored ""`,
+		`${EndIf}`,
+		`Rename "$wiFinalFS" "$wiStageFS"`,
+	)
+	oldLinks := sourceRegion(t, rollback, `${If} $wiOldLinksDetached == "1"`, `StrCpy $INSTDIR $wiFinal`)
+	requireSourceOrder(t, oldLinks,
+		`!insertmacro WI_RunRuntimeLinks "$wiFinalFS" restore 0`,
+		`${If} $wiError != 0`,
+		`StrCpy $wiRecoveryStopped "1"`,
+		`MessageBox MB_OK|MB_ICONEXCLAMATION`,
+		`$wiFinal`,
+		`$LOCALAPPDATA\mygo\runtime-links.log`,
+		`/SD IDOK`,
+		`SetErrorLevel 2`,
+		`Return`,
+		`${EndIf}`,
+		`StrCpy $wiOldLinksDetached ""`,
+	)
+}
