@@ -142,6 +142,7 @@ func modelsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 						})
 					}
 					providerCard := ui.Column(c.Key("model-provider-" + entry.Provider)).FillWidth().MinWidth(0).Gap(design.Sp(2)).Label(title)
+					settingsSearchTarget(c, "model-provider-"+entry.Provider, title, providerCard)
 					providerCard.Children(func() {
 						if open && *setupOpen == entry.Provider {
 							// First run: the setup card IS the provider's presence on the page.
