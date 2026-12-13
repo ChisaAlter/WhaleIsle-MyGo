@@ -302,6 +302,7 @@ func rightPane(c *ui.Context, m Model) {
 				}
 			},
 			OnSaveEdit:          m.FileTabs.LocalTextWriter(m.FileBindingID, m.WorkspaceRoot),
+			WorkspaceFS:         m.FileTabs.LocalWorkspaceFS(m.FileBindingID, m.WorkspaceRoot),
 			OnOpenFloatingDoc:   m.OnOpenFloatingDoc,
 			OnOpenDoc:           m.OnOpenDoc,
 			OnOpenMedia:         m.OnOpenMedia,
@@ -330,6 +331,19 @@ func rightPane(c *ui.Context, m Model) {
 			}
 		}
 		fileModel.OnOpenResource = func(path string) error { return openWorkspaceFileResource(m, fileModel, path) }
+		if m.Sizes != nil && m.Sizes.Workspace != nil {
+			binding, root := m.FileBindingID, m.WorkspaceRoot
+			ws := m.Sizes.Workspace
+			fileModel.OnPathRenamed = func(oldRel, newRel string) {
+				ws.MigrateRenamedFilePath(binding, root, oldRel, newRel)
+			}
+			fileModel.OnPathDeleted = func(rel string) {
+				ws.HandleDeletedFilePath(binding, root, rel)
+			}
+			fileModel.HasUnsavedForPath = func(rel string) bool {
+				return ws.HasUnsavedFilePath(binding, root, rel)
+			}
+		}
 		if resourceOnly {
 			fileModel.OnNewTab = nil
 		}
