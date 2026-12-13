@@ -66,20 +66,87 @@ func isLoadingCond(cond string) bool {
 	return asyncPtrCond.MatchString(cond)
 }
 
-func uiTextCallInStmt(st ast.Stmt) *ast.CallExpr {
-	switch s := st.(type) {
-	case *ast.ExprStmt:
-		if call, ok := s.X.(*ast.CallExpr); ok && startsWithUIText(call) {
-			return call
-		}
-	case *ast.AssignStmt:
-		for _, rhs := range s.Rhs {
-			if call, ok := rhs.(*ast.CallExpr); ok && startsWithUIText(call) {
-				return call
+func hasOutOfFlowChain(call *ast.CallExpr) bool {
+	if chainHas(call, "Absolute", "Attach", "AttachTo") {
+		return true
+	}
+	// Handle style wrappers like chrome.FrostSurface(ui.Row(c).Absolute()..., ...).Children(...)
+	cur := call
+	for cur != nil {
+		if len(cur.Args) > 0 {
+			if argCall, ok := cur.Args[0].(*ast.CallExpr); ok && chainHas(argCall, "Absolute", "Attach", "AttachTo") {
+				return true
 			}
 		}
+		sel, ok := cur.Fun.(*ast.SelectorExpr)
+		if !ok {
+			break
+		}
+		next, ok := sel.X.(*ast.CallExpr)
+		if !ok {
+			break
+		}
+		cur = next
 	}
-	return nil
+	return false
+}
+
+func isOverlayCall(call *ast.CallExpr) bool {
+	if hasOutOfFlowChain(call) {
+		return true
+	}
+	switch fn := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		return overlay.MatchString(fn.Sel.Name)
+	case *ast.Ident:
+		return overlay.MatchString(fn.Name)
+	}
+	return false
+}
+
+func isLoadingIndicatorCall(call *ast.CallExpr) (isText bool, ok bool) {
+	if startsWithCall(call, "ui", "Text") {
+		return true, true
+	}
+	if startsWithCall(call, "widgets", "StateDot") || startsWithCall(call, "coss", "Spinner") {
+		return false, true
+	}
+	return false, false
+}
+
+// findLoadingIndicator recursively searches body for in-flow loading indicator
+// calls (ui.Text, widgets.StateDot, coss.Spinner), including calls nested inside
+// container Children closures, while skipping out-of-flow and overlay subtrees.
+func findLoadingIndicator(fset *token.FileSet, body *ast.BlockStmt, elseIfArm bool) *ast.CallExpr {
+	if body == nil {
+		return nil
+	}
+	var matched *ast.CallExpr
+	ast.Inspect(body, func(n ast.Node) bool {
+		if matched != nil || n == nil {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if isOverlayCall(call) {
+			return false
+		}
+		isText, isIndicator := isLoadingIndicatorCall(call)
+		if !isIndicator {
+			return true
+		}
+		// For else-if arms (e.g. non-loading edit-disabled hints in a shared
+		// status chain), require progressive loading copy on ui.Text so
+		// non-loading explanations are not false-positived.
+		if elseIfArm && isText && !loadingCopy.MatchString(code(fset, call)) {
+			return false
+		}
+		matched = call
+		return false
+	})
+	return matched
 }
 
 // terminalElseBlock walks an if/else-if chain and returns its unconditional
@@ -118,10 +185,89 @@ func hasMatchingFallback(elseBlock *ast.BlockStmt) bool {
 	return true
 }
 
+// hasSiblingFlowStmt reports whether block contains any statement other than
+// target that may emit sibling in-flow UI elements.
+func hasSiblingFlowStmt(block *ast.BlockStmt, target ast.Stmt) bool {
+	for _, st := range block.List {
+		if st == target {
+			continue
+		}
+		switch s := st.(type) {
+		case *ast.ExprStmt, *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.ForStmt, *ast.RangeStmt:
+			return true
+		case *ast.AssignStmt:
+			hasUICall := false
+			for _, rhs := range s.Rhs {
+				ast.Inspect(rhs, func(n ast.Node) bool {
+					if hasUICall || n == nil {
+						return false
+					}
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if startsWithPkg(call, "ui") || startsWithPkg(call, "widgets") || startsWithPkg(call, "coss") {
+						hasUICall = true
+						return false
+					}
+					return true
+				})
+			}
+			if hasUICall {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// insideDirectFixedStatusSlot reports whether the current if/else-if chain is
+// directly inside a fixed-height or fixed-size container (.Height / .Size)
+// with no sibling flow statements that would shift when the condition toggles.
+func insideDirectFixedStatusSlot(stack []ast.Node) bool {
+	idx := len(stack) - 1
+	for idx >= 1 {
+		parent, ok := stack[idx-1].(*ast.IfStmt)
+		if !ok || parent.Else != stack[idx] {
+			break
+		}
+		idx--
+	}
+	topIf, ok := stack[idx].(ast.Stmt)
+	if !ok || idx < 3 {
+		return false
+	}
+	block, ok := stack[idx-1].(*ast.BlockStmt)
+	if !ok {
+		return false
+	}
+	fnLit, ok := stack[idx-2].(*ast.FuncLit)
+	if !ok || fnLit.Body != block {
+		return false
+	}
+	call, ok := stack[idx-3].(*ast.CallExpr)
+	if !ok || !chainHas(call, "Height", "Size") {
+		return false
+	}
+	if !hasSiblingFlowStmt(block, topIf) {
+		return true
+	}
+	// A trailing conditional inside a fixed-height ui.Row (e.g. title.Grow(1)
+	// followed by a status label) neither shifts preceding items horizontally
+	// nor changes the fixed row height.
+	if startsWithCall(call, "ui", "Row") && !chainHas(call, "Justify") && len(block.List) > 0 && block.List[len(block.List)-1] == topIf {
+		return true
+	}
+	return false
+}
+
 // insideExemptContainer reports whether the current AST stack is inside an
 // out-of-flow overlay, popup/dialog/menu/picker helper, early-return
-// replacement branch, or fixed-height status container (.Height(...) / .Size(...)).
+// replacement branch, or a direct single-slot fixed-height status container.
 func insideExemptContainer(stack []ast.Node) bool {
+	if insideDirectFixedStatusSlot(stack) {
+		return true
+	}
 	for i := len(stack) - 2; i >= 0; i-- {
 		switch a := stack[i].(type) {
 		case *ast.IfStmt:
@@ -131,18 +277,8 @@ func insideExemptContainer(stack []ast.Node) bool {
 				return true
 			}
 		case *ast.CallExpr:
-			if chainHas(a, "Absolute", "Attach", "AttachTo", "Height", "Size") {
+			if isOverlayCall(a) {
 				return true
-			}
-			switch fn := a.Fun.(type) {
-			case *ast.SelectorExpr:
-				if overlay.MatchString(fn.Sel.Name) {
-					return true
-				}
-			case *ast.Ident:
-				if overlay.MatchString(fn.Name) {
-					return true
-				}
 			}
 		case *ast.FuncDecl:
 			if overlay.MatchString(a.Name.Name) {
@@ -182,25 +318,8 @@ func scanFile(fset *token.FileSet, f *ast.File) []string {
 			return true
 		}
 		elseIfArm := isElseIfArm(stack, s)
-		var matchedText *ast.CallExpr
-		for _, st := range s.Body.List {
-			call := uiTextCallInStmt(st)
-			if call == nil {
-				continue
-			}
-			if chainHas(call, "Absolute", "Attach", "AttachTo") {
-				continue // floating: it takes no space in the flow
-			}
-			// For else-if arms (e.g. non-loading edit-disabled hints in a shared
-			// status chain), require progressive loading copy so non-loading
-			// explanations are not false-positived.
-			if elseIfArm && !loadingCopy.MatchString(code(fset, call)) {
-				continue
-			}
-			matchedText = call
-			break
-		}
-		if matchedText == nil {
+		matchedIndicator := findLoadingIndicator(fset, s.Body, elseIfArm)
+		if matchedIndicator == nil {
 			return true
 		}
 		// An unconditional else block with a matching flow role replaces the
@@ -261,15 +380,33 @@ func itoa(n int) string {
 	return string(d)
 }
 
-// startsWithUIText reports whether call is ui.Text(...) with any chain of methods after it.
-func startsWithUIText(call *ast.CallExpr) bool {
+// startsWithCall reports whether call starts with pkg.fn(...) with any chain of methods after it.
+func startsWithCall(call *ast.CallExpr, pkg, fn string) bool {
 	for {
 		sel, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok {
 			return false
 		}
 		if id, ok := sel.X.(*ast.Ident); ok {
-			return id.Name == "ui" && sel.Sel.Name == "Text"
+			return id.Name == pkg && sel.Sel.Name == fn
+		}
+		next, ok := sel.X.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		call = next
+	}
+}
+
+// startsWithPkg reports whether call starts with pkg.<any>(...) with any chain of methods after it.
+func startsWithPkg(call *ast.CallExpr, pkg string) bool {
+	for {
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		if id, ok := sel.X.(*ast.Ident); ok {
+			return id.Name == pkg
 		}
 		next, ok := sel.X.(*ast.CallExpr)
 		if !ok {

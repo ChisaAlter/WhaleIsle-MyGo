@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -306,5 +307,111 @@ func TestNativeReleaseAcceptsFutureSessionRuntimeCommitForwardCompat(t *testing.
 		if err := bad.Validate("windows", "amd64", true); err == nil {
 			t.Fatalf("invalid or frozen guard %q accepted for unknown commit", badGuard)
 		}
+	}
+}
+
+func TestPruneNativeInstallerCache(t *testing.T) {
+	writePair := func(t *testing.T, cacheDir, version, digest, format string, payload []byte) {
+		t.Helper()
+		suffix := ".exe"
+		if format == "dmg" {
+			suffix = ".dmg"
+		}
+		meta := NativeRelease{
+			Feed:        Feed{Version: version, SHA256: digest, Size: int64(len(payload))},
+			Tag:         "v" + version,
+			Format:      format,
+			PackageKind: "full",
+		}
+		raw, err := json.Marshal(meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cacheDir, digest+suffix), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cacheDir, digest+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, currentVer := range []string{"1.2.2", "v1.2.2", "mygo-v1.2.2"} {
+		t.Run("current-"+currentVer, func(t *testing.T) {
+			cacheDir := t.TempDir()
+			curDigest := strings.Repeat("1", 64)
+			keepDigest := strings.Repeat("2", 64)
+			oldExeDigest := strings.Repeat("3", 64)
+			oldDmgDigest := strings.Repeat("4", 64)
+			orphanExeDigest := strings.Repeat("5", 64)
+			orphanJSONDigest := strings.Repeat("6", 64)
+			corruptDigest := strings.Repeat("7", 64)
+			sizeMismatchDigest := strings.Repeat("8", 64)
+
+			writePair(t, cacheDir, "1.2.2", curDigest, "nsis", []byte("current-exe"))
+			writePair(t, cacheDir, "1.2.3", keepDigest, "dmg", []byte("target-dmg"))
+			writePair(t, cacheDir, "1.1.0", oldExeDigest, "nsis", []byte("old-exe"))
+			writePair(t, cacheDir, "1.0.0", oldDmgDigest, "dmg", []byte("old-dmg"))
+
+			// Orphan .exe without .json.
+			if err := os.WriteFile(filepath.Join(cacheDir, orphanExeDigest+".exe"), []byte("orphan"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Orphan .json without paired payload (even though version matches currentVersion).
+			orphanMeta, _ := json.Marshal(NativeRelease{
+				Feed: Feed{Version: "1.2.2", SHA256: orphanJSONDigest, Size: 10}, Tag: "v1.2.2", Format: "nsis", PackageKind: "full",
+			})
+			if err := os.WriteFile(filepath.Join(cacheDir, orphanJSONDigest+".json"), orphanMeta, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Corrupt .json + paired .exe.
+			if err := os.WriteFile(filepath.Join(cacheDir, corruptDigest+".json"), []byte("{bad"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cacheDir, corruptDigest+".exe"), []byte("corrupt"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Size-mismatched pair (even though version matches currentVersion).
+			mismatchMeta, _ := json.Marshal(NativeRelease{
+				Feed: Feed{Version: "1.2.2", SHA256: sizeMismatchDigest, Size: 999}, Tag: "v1.2.2", Format: "nsis", PackageKind: "full",
+			})
+			if err := os.WriteFile(filepath.Join(cacheDir, sizeMismatchDigest+".json"), mismatchMeta, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cacheDir, sizeMismatchDigest+".exe"), []byte("short"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Orphan .part temp files.
+			if err := os.WriteFile(filepath.Join(cacheDir, "installer-123.part"), []byte("part"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cacheDir, "identity-456.part"), []byte("part"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			PruneNativeInstallerCache(cacheDir, currentVer, strings.ToUpper(keepDigest))
+
+			entries, err := os.ReadDir(cacheDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make(map[string]bool, len(entries))
+			for _, e := range entries {
+				got[e.Name()] = true
+			}
+			want := map[string]bool{
+				curDigest + ".exe":   true,
+				curDigest + ".json":  true,
+				keepDigest + ".dmg":  true,
+				keepDigest + ".json": true,
+			}
+			if len(got) != len(want) {
+				t.Fatalf("unexpected remaining cache files: got=%v want=%v", got, want)
+			}
+			for name := range want {
+				if !got[name] {
+					t.Fatalf("expected %s to be retained, got=%v", name, got)
+				}
+			}
+		})
 	}
 }

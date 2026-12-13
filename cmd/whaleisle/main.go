@@ -2755,8 +2755,14 @@ func main() {
 		win.OnClosed(state.suspendMCPHealth)
 		win.OnHide(state.checkpointResumeOnVisibilityChange)
 		win.OnMinimize(state.checkpointResumeOnVisibilityChange)
-		win.OnHide(func() { state.layout.Workspace.PauseContent() })
-		win.OnMinimize(func() { state.layout.Workspace.PauseContent() })
+		win.OnHide(func() {
+			state.layout.Workspace.PauseContent()
+			state.reclaimTransientWebSurfaces()
+		})
+		win.OnMinimize(func() {
+			state.layout.Workspace.PauseContent()
+			state.reclaimTransientWebSurfaces()
+		})
 		flushTerminalResize := func() { state.mu.Lock(); state.flushTerminalResizeLocked(); state.mu.Unlock() }
 		win.OnHide(flushTerminalResize)
 		win.OnMinimize(flushTerminalResize)
@@ -3490,7 +3496,7 @@ func mainView(c *ui.Context) {
 			}
 		}
 	}
-	state.selectWorkspaceSessionLocked()
+	reclaimSessionWebSurfaces := state.selectWorkspaceSessionLocked()
 	if state.layout.Workspace == nil {
 		state.layout.Workspace = &frame.WorkspacePanes{}
 	}
@@ -3635,6 +3641,9 @@ func mainView(c *ui.Context) {
 	}
 
 	state.mu.Unlock()
+	if reclaimSessionWebSurfaces != nil {
+		reclaimSessionWebSurfaces()
+	}
 	if !assistantOpen || st.State != harness.Ready {
 		asstSvc.SuspendViews()
 	}
@@ -6220,9 +6229,7 @@ func mainView(c *ui.Context) {
 							filesPaneOpen = true
 						},
 						OnOpenMarket: func() {
-							state.mu.Lock()
-							state.setMainRouteLocked(routeMarket)
-							state.mu.Unlock()
+							state.navigateMainRoute(routeMarket)
 						},
 						SidebarPlugins: state.sidebarPluginEntries(i18n.Locale()),
 						OnOpenSidebarPlugin: func(id string) {
@@ -6232,9 +6239,7 @@ func mainView(c *ui.Context) {
 							state.startCreatorPluginDraft(win, sessions, region)
 						},
 						OnOpenSchedule: func() {
-							state.mu.Lock()
-							state.setMainRouteLocked(routeSchedule)
-							state.mu.Unlock()
+							state.navigateMainRoute(routeSchedule)
 						},
 						OnOpenAssistant: func() {
 							state.openWhaleFromSidebar(win)

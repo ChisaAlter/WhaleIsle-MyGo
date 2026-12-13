@@ -666,12 +666,19 @@ func (t *Terminal) close(asyncKill bool) (error, *pty.PTY, bool) {
 	}
 	t.flushPTYResizeLocked()
 	t.closed = true
+	t.search.bumpGenLocked()
+	t.search.pending = false
+	t.search.pendingScrollToActive = false
+	searchDone := t.search.workerDone
 	src, proc, waiting, starting := t.src, t.proc, t.launch != nil, t.starting
 	t.launch = nil
 	if t.timer != nil {
 		t.timer.Stop()
 	}
 	t.mu.Unlock()
+	if searchDone != nil {
+		<-searchDone
+	}
 	var err error
 	switch {
 	case src != nil:
@@ -707,6 +714,7 @@ func (t *Terminal) close(asyncKill bool) (error, *pty.PTY, bool) {
 func waitProcessExit(ctx context.Context, proc *pty.PTY) error {
 	select {
 	case <-proc.Exited():
+		_ = proc.Kill()
 		return nil
 	default:
 	}
@@ -730,6 +738,7 @@ func waitProcessExit(ctx context.Context, proc *pty.PTY) error {
 	defer timer.Stop()
 	select {
 	case <-proc.Exited():
+		_ = proc.Kill()
 		return nil
 	case <-ctx.Done():
 		_ = proc.Kill()
@@ -756,7 +765,8 @@ func (t *Terminal) closeSrc() error {
 	return t.srcErr
 }
 
-// killAfterHangup kills proc if it ignores the hangup after closing.
+// killAfterHangup kills proc if it ignores the hangup after closing,
+// and cleans up any surviving processes in its session after it exits.
 func killAfterHangup(proc *pty.PTY) {
 	if proc == nil {
 		return
@@ -767,8 +777,9 @@ func killAfterHangup(proc *pty.PTY) {
 		defer timer.Stop()
 		select {
 		case <-proc.Exited():
+			_ = proc.Kill()
 		case <-timer.C:
-			proc.Kill()
+			_ = proc.Kill()
 		}
 	}()
 }

@@ -34,7 +34,7 @@ type presetOptions struct {
 	Icon *ui.SVG
 	// Leading draws replacement content for the caption (the preset
 	// introduction view); the chevron is appended by presetSelect.
-	Leading func()
+	Leading func(ui.Color)
 	// Text is the caption ink; the zero value keeps the theme's.
 	Text ui.Color
 	// FontSize and Weight size the caption (13/500 for toolbar chips).
@@ -86,18 +86,13 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 	}
 	trigger = trigger.Label(display).Tooltip(display + "  ·  " + i18n.T(i18n.KeyComposerShortcutEsc))
 	trigger.Bind(&nav.Anchor)
-	triggerInk := textColor
-	if trigger.Hovered() || trigger.Pressed() {
-		triggerInk = t.AccentForeground
-	} else if *open {
-		triggerInk = t.Foreground
-	}
+	triggerInk, chevronInk := chipInkColors(t, trigger, *open, textColor, t.MutedForeground)
 	trigger.Children(func() {
 		if opt.Icon != nil {
 			ui.Icon(c, opt.Icon).Size(design.IconXS, design.IconXS).TextColor(triggerInk).Shrink(0)
 		}
 		if opt.Leading != nil {
-			opt.Leading()
+			opt.Leading(triggerInk)
 		} else {
 			flipKey := "preset-trigger:" + display
 			if opt.Icon != nil {
@@ -110,7 +105,7 @@ func presetSelect(c *ui.Context, caption string, options []presetChoice, pick fu
 				FontWeight: opt.Weight,
 			}).Grow(1).MinWidth(0)
 		}
-		chevron(c, *open)
+		chevron(c, *open, chevronInk)
 	})
 	if trigger.Clicked() {
 		*open = !*open

@@ -102,6 +102,35 @@ func ShownColors(c *ui.Context, fallback Colors) Colors {
 	return st.shown
 }
 
+// ContextColors returns the window's active revealed palette when a palette
+// reveal has been primed on c.Root(), falling back to the precomputed selected
+// palette for the context's effective light/dark mode.
+func ContextColors(c *ui.Context) Colors {
+	if c == nil {
+		return selectedPaletteForMode(false)
+	}
+	if st := ui.Local(c.Root(), paletteRevealKey{}, func() paletteSwitch { return paletteSwitch{} }); st != nil && st.primed {
+		return st.shown
+	}
+	return selectedPaletteForMode(c.Theme().Dark)
+}
+
+func selectedPaletteForMode(dark bool) Colors {
+	preferenceState.RLock()
+	s := preferenceState.selected
+	preferenceState.RUnlock()
+	if dark {
+		if s.hasDark {
+			return s.dark
+		}
+		return deepseekDark
+	}
+	if s.hasLight {
+		return s.light
+	}
+	return deepseekLight
+}
+
 // ActiveFor returns the window's active revealed palette for c when a palette
 // reveal has been primed on c.Root(), falling back to t.Active(systemDark)
 // otherwise. It never mutates transition state.

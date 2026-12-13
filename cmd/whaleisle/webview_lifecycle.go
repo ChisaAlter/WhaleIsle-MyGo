@@ -6,6 +6,7 @@ import (
 	"strings"
 	"whaleisle/internal/errcopy"
 
+	"whaleisle/internal/desktop/previewprocess"
 	desktopwebview "whaleisle/internal/desktop/webview"
 	manager "whaleisle/internal/pluginmanager"
 	"whaleisle/internal/product"
@@ -72,6 +73,38 @@ func (s *mainState) closeMainWebView() {
 	retired := s.detachWebViewLocked()
 	s.mu.Unlock()
 	retired.close()
+}
+
+// detachTransientWebSurfacesLocked detaches the main WebView host under s.mu
+// and returns a post-unlock cleanup callback that suspends browser preview and
+// closes retired WebView2 and OpenUI surfaces outside s.mu.
+func (s *mainState) detachTransientWebSurfacesLocked() func() {
+	if s == nil {
+		return nil
+	}
+	browser := s.browserController
+	retired := s.detachWebViewLocked()
+	return func() {
+		if browser != nil {
+			browser.Suspend()
+		}
+		retired.close()
+		previewprocess.DefaultOpenUIWorkbench.CloseAll()
+	}
+}
+
+// reclaimTransientWebSurfaces immediately closes transient WebView2, browser,
+// and OpenUI surfaces outside s.mu when the main window hides or minimizes.
+func (s *mainState) reclaimTransientWebSurfaces() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	reclaim := s.detachTransientWebSurfacesLocked()
+	s.mu.Unlock()
+	if reclaim != nil {
+		reclaim()
+	}
 }
 
 func (s *mainState) openMainWebViewPlugin(origin, pluginID string) {

@@ -120,3 +120,113 @@ func TestSettingRowControlIsOneHundredEightyWide(t *testing.T) {
 		t.Fatalf("the control column is %v wide, want %v", controlWidth, settingRowControl)
 	}
 }
+
+func TestSettingRowFirstFrameLayoutStability(t *testing.T) {
+	t.Run("wide-800-first-frame-horizontal-zero-shift", func(t *testing.T) {
+		on := false
+		builds := 0
+		tt, _ := newTester(t, func(c *ui.Context) {
+			builds++
+			ui.Column(c).Fill().Children(func() {
+				SettingRow(c, SettingRowOptions{
+					Title:       "Theme",
+					Description: "Follows the system",
+					Control:     func() { Switch(c, &on).Label("Theme switch") },
+					Last:        true,
+				})
+			})
+		}, 800, 300)
+		if builds != 1 {
+			t.Fatalf("wide first frame triggered %d builds, want 1 (no frame-1 -> frame-2 jump)", builds)
+		}
+		title1, ok := tt.Find("Theme")
+		if !ok {
+			t.Fatal("title missing on frame 1")
+		}
+		control1, ok := tt.Find("Theme switch")
+		if !ok {
+			t.Fatal("control missing on frame 1")
+		}
+		if control1.X+control1.W > 800 || control1.X < 500 {
+			t.Fatalf("frame 1 control sits at x=%v, want right column", control1.X)
+		}
+		if control1.Y+control1.H/2 < title1.Y-4 || control1.Y > title1.Y+44 {
+			t.Fatalf("frame 1 control sits at y=%v, want beside title at y=%v", control1.Y, title1.Y)
+		}
+		tt.Frame()
+		title2, _ := tt.Find("Theme")
+		control2, _ := tt.Find("Theme switch")
+		if title2 != title1 || control2 != control1 {
+			t.Fatalf("frame 2 geometry jumped: title %+v -> %+v, control %+v -> %+v", title1, title2, control1, control2)
+		}
+	})
+
+	t.Run("narrow-360-first-frame-stacked-zero-shift", func(t *testing.T) {
+		on := false
+		builds := 0
+		tt, _ := newTester(t, func(c *ui.Context) {
+			builds++
+			ui.Column(c).Fill().Children(func() {
+				SettingRow(c, SettingRowOptions{
+					Title:       "Theme",
+					Description: "Follows the system",
+					Control:     func() { Switch(c, &on).Label("Theme switch") },
+					Last:        true,
+				})
+			})
+		}, 360, 300)
+		if builds != 1 {
+			t.Fatalf("narrow first frame triggered %d builds, want 1", builds)
+		}
+		desc1, ok := tt.Find("Follows the system")
+		if !ok {
+			t.Fatal("description missing on frame 1")
+		}
+		control1, ok := tt.Find("Theme switch")
+		if !ok {
+			t.Fatal("control missing on frame 1")
+		}
+		if control1.Y <= desc1.Y+desc1.H {
+			t.Fatalf("frame 1 control at y=%v did not stack below description ending at %v", control1.Y, desc1.Y+desc1.H)
+		}
+		if control1.X != 0 {
+			t.Fatalf("frame 1 stacked control starts at x=%v, want 0", control1.X)
+		}
+		tt.Frame()
+		desc2, _ := tt.Find("Follows the system")
+		control2, _ := tt.Find("Theme switch")
+		if desc2 != desc1 || control2 != control1 {
+			t.Fatalf("frame 2 geometry jumped: desc %+v -> %+v, control %+v -> %+v", desc1, desc2, control1, control2)
+		}
+	})
+
+	t.Run("wide-subpanel-no-extra-redraw-and-resize-crosses-breakpoint", func(t *testing.T) {
+		on := false
+		builds := 0
+		tt, _ := newTester(t, func(c *ui.Context) {
+			builds++
+			ui.Column(c).Width(600).Children(func() {
+				SettingRow(c, SettingRowOptions{
+					Title:       "Theme",
+					Description: "Follows the system",
+					Control:     func() { Switch(c, &on).Label("Theme switch") },
+					Last:        true,
+				})
+			})
+		}, 800, 300)
+		if builds != 1 {
+			t.Fatalf("600 DIP subpanel in 800 DIP window triggered %d builds, want 1", builds)
+		}
+		if control, ok := tt.Find("Theme switch"); !ok || control.X < 350 {
+			t.Fatalf("600 DIP subpanel control not on right: ok=%v rect=%+v", ok, control)
+		}
+		// Resize a full-width row across the 420 DIP breakpoint.
+		tt2, _ := settingRows(t, 800, 300, &on)
+		tt2.SetSize(360, 300)
+		desc, _ := tt2.Find("Follows the system")
+		control, _ := tt2.Find("Theme switch")
+		if control.Y <= desc.Y+desc.H || control.X != 0 {
+			t.Fatalf("resizing to 360 DIP did not stack control: control=%+v desc=%+v", control, desc)
+		}
+	})
+}
