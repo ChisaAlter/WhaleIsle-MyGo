@@ -150,7 +150,7 @@ func chevron(c *ui.Context, open bool) ui.Element {
 // 28px capsule that fills with coss Accent while hovered or open.
 func chip(c *ui.Context, open bool, textColor ui.Color) ui.Element {
 	t := design.For(c)
-	trigger := ui.ButtonBase(c).Height(chipHeight).Radius(design.RadiusMD).Padding(0, design.Sp(1), 0, design.Sp(2)).
+	trigger := ui.ButtonBase(c).MinHeight(chipHeight).Radius(design.RadiusMD).Padding(design.Sp(0.5), design.Sp(1), design.Sp(0.5), design.Sp(2)).
 		Gap(design.Sp(1)).AlignItems(ui.Center).MinWidth(0).Shrink(1).MaxWidth(220).
 		TextColor(textColor).FocusRing(false).Cursor(ui.CursorPointer)
 	if trigger.Hovered() || trigger.Pressed() {
