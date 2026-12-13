@@ -142,8 +142,284 @@ func TestWorkbenchStashPushDiffDropConfirmAndPushUnlock(t *testing.T) {
 		t.Fatalf("click confirm Drop stash: %v", err)
 	}
 	waitWorkbenchCondition(t, tt, func() bool {
-		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 0
+		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 0 && w.StashRef == ""
 	})
+}
+
+func TestReconcileStashRefAfterRemoval(t *testing.T) {
+	cases := []struct {
+		name    string
+		initial string
+		removed string
+		want    string
+	}{
+		{name: "empty stays empty", initial: "", removed: "stash@{0}", want: ""},
+		{name: "same ref clears", initial: "stash@{1}", removed: "stash@{1}", want: ""},
+		{name: "higher index shifts down", initial: "stash@{2}", removed: "stash@{0}", want: "stash@{1}"},
+		{name: "adjacent higher index shifts down", initial: "stash@{1}", removed: "stash@{0}", want: "stash@{0}"},
+		{name: "lower index unchanged", initial: "stash@{0}", removed: "stash@{1}", want: "stash@{0}"},
+		{name: "malformed current clears", initial: "bad-ref", removed: "stash@{0}", want: ""},
+		{name: "malformed removed clears", initial: "stash@{1}", removed: "bad-ref", want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &Workbench{StashRef: tc.initial}
+			w.reconcileStashRefAfterRemoval(tc.removed)
+			if w.StashRef != tc.want {
+				t.Fatalf("reconcileStashRefAfterRemoval(%q) from %q = %q, want %q", tc.removed, tc.initial, w.StashRef, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkbenchStashPopConflictKeepsStashRefAndSanitizesStatus(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	dir := initDiffsurfaceTestRepo(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("v1\nstash-conflict-line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("stash", "push", "-m", "conflict stash")
+
+	// Commit a conflicting change on main so both apply and pop fail with merge conflict.
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("v1\nmain-conflict-line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "app.txt")
+	run("commit", "-m", "feat: conflicting change")
+
+	w := &Workbench{
+		Root:                dir,
+		Loaded:              true,
+		Repository:          true,
+		RepositoryToolsOpen: true,
+		AgainstHEAD:         true,
+	}
+	defer w.ClosePane()
+
+	var text, errMsg, pathFilter string
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: dir,
+		Text:          &text,
+		ErrMsg:        &errMsg,
+		PathFilter:    &pathFilter,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 1000, 760)
+
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.StashLoaded && len(w.Stashes) == 1
+	})
+
+	if err := tt.Click("View diff"); err != nil {
+		t.Fatalf("click View diff: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.StashRef == "stash@{0}" && strings.Contains(text, "+stash-conflict-line")
+	})
+
+	if err := tt.Click("Pop"); err != nil {
+		t.Fatalf("click Pop: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.Status != ""
+	})
+
+	if w.StashRef != "stash@{0}" {
+		t.Fatalf("expected StashRef to remain stash@{0} after failed pop, got %q", w.StashRef)
+	}
+	for _, rawLeak := range []string{"CONFLICT", "Merge conflict", "git stash", "stash entry is kept"} {
+		if strings.Contains(w.Status, rawLeak) {
+			t.Fatalf("Pop failure status leaked raw git output %q: %q", rawLeak, w.Status)
+		}
+	}
+
+	// Reset conflicted worktree and verify Apply failure also avoids leaking raw git output.
+	run("reset", "--hard", "HEAD")
+	w.Status = ""
+	tt.Frame()
+	if err := tt.Click("Apply"); err != nil {
+		t.Fatalf("click Apply: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.Status != ""
+	})
+	for _, rawLeak := range []string{"CONFLICT", "Merge conflict", "git stash"} {
+		if strings.Contains(w.Status, rawLeak) {
+			t.Fatalf("Apply failure status leaked raw git output %q: %q", rawLeak, w.Status)
+		}
+	}
+}
+
+func TestWorkbenchStashDropAndPopReconcileStashRefIndex(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	dir := initDiffsurfaceTestRepo(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// Push 3 distinct stashes: oldest becomes stash@{2}, middle stash@{1}, newest stash@{0}.
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("v1\nfirst-stash-change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("stash", "push", "-m", "first")
+
+	if err := os.WriteFile(filepath.Join(dir, "second.txt"), []byte("second-stash-change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("stash", "push", "--include-untracked", "-m", "second")
+
+	if err := os.WriteFile(filepath.Join(dir, "third.txt"), []byte("third-stash-change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("stash", "push", "--include-untracked", "-m", "third")
+
+	w := &Workbench{
+		Root:                dir,
+		Loaded:              true,
+		Repository:          true,
+		RepositoryToolsOpen: true,
+		AgainstHEAD:         true,
+		StashRef:            "stash@{2}",
+	}
+	defer w.ClosePane()
+
+	var text, errMsg, pathFilter string
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: dir,
+		Text:          &text,
+		ErrMsg:        &errMsg,
+		PathFilter:    &pathFilter,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 1000, 760)
+	refreshWithForce(m, true)
+
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.StashLoaded && len(w.Stashes) == 3 && strings.Contains(text, "+first-stash-change")
+	})
+
+	// Drop stash@{0} ("third"): viewed stash@{2} must shift to stash@{1} and keep showing +first-stash-change.
+	if err := tt.Click("Drop"); err != nil {
+		t.Fatalf("click Drop on stash@{0}: %v", err)
+	}
+	if err := tt.Click("Drop stash"); err != nil {
+		t.Fatalf("click confirm Drop stash: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 2 && w.StashRef == "stash@{1}" && strings.Contains(text, "+first-stash-change")
+	})
+
+	// Pop stash@{0} ("second"): viewed stash@{1} must shift to stash@{0} and keep showing +first-stash-change.
+	if err := tt.Click("Pop"); err != nil {
+		t.Fatalf("click Pop on stash@{0}: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 1 && w.StashRef == "stash@{0}" && strings.Contains(text, "+first-stash-change")
+	})
+
+	// Drop stash@{0} ("first", currently viewed): StashRef must clear on success.
+	if err := tt.Click("Drop"); err != nil {
+		t.Fatalf("click Drop on remaining stash@{0}: %v", err)
+	}
+	if err := tt.Click("Drop stash"); err != nil {
+		t.Fatalf("click confirm Drop remaining stash: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.StashLoaded && len(w.Stashes) == 0 && w.StashRef == ""
+	})
+}
+
+func TestWorkbenchStashDropFailureKeepsStashRefAndSanitizesStatus(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	dir := initDiffsurfaceTestRepo(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("v1\ndrop-fail\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("stash", "push", "-m", "drop-fail")
+
+	w := &Workbench{
+		Root:                dir,
+		Loaded:              true,
+		Repository:          true,
+		RepositoryToolsOpen: true,
+		AgainstHEAD:         true,
+		StashRef:            "stash@{0}",
+	}
+	defer w.ClosePane()
+
+	var text, errMsg, pathFilter string
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: dir,
+		Text:          &text,
+		ErrMsg:        &errMsg,
+		PathFilter:    &pathFilter,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 1000, 760)
+
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.StashLoaded && len(w.Stashes) == 1
+	})
+
+	// Externally drop stash@{0} so the UI Drop operation fails.
+	run("stash", "drop", "stash@{0}")
+
+	if err := tt.Click("Drop"); err != nil {
+		t.Fatalf("click Drop: %v", err)
+	}
+	if err := tt.Click("Drop stash"); err != nil {
+		t.Fatalf("click confirm Drop stash: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.Status != ""
+	})
+
+	if w.StashRef != "stash@{0}" {
+		t.Fatalf("expected StashRef to remain stash@{0} when Drop fails, got %q", w.StashRef)
+	}
+	for _, rawLeak := range []string{"not a valid reference", "fatal:", "error:", "git stash"} {
+		if strings.Contains(w.Status, rawLeak) {
+			t.Fatalf("Drop failure status leaked raw git output %q: %q", rawLeak, w.Status)
+		}
+	}
 }
 
 func TestWorkbenchAmendCleanWorktreeAndPushedWarning(t *testing.T) {

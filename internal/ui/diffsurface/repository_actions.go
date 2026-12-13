@@ -27,23 +27,32 @@ type gitOperation struct {
 	root, label string
 	gen         uint64
 	staging     bool
+	onSuccess   func(*Workbench)
 	done        chan gitOperationResult
 }
 
 func beginGitOperation(c *ui.Context, w *Workbench, label string, run func(context.Context) gitOperationResult) {
+	beginGitOperationWithSuccess(c, w, label, run, nil)
+}
+
+func beginGitOperationWithSuccess(c *ui.Context, w *Workbench, label string, run func(context.Context) gitOperationResult, onSuccess func(*Workbench)) {
 	w.setInvalidate(c.Services().Invalidate)
-	startGitOperation(w, label, false, run)
+	startGitOperationWithSuccess(w, label, false, run, onSuccess)
 }
 
 // Writes outlive their presentation. Keep their result until the workbench
 // consumes it, even when read loaders were cancelled by navigation or closing.
 func startGitOperation(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult) {
+	startGitOperationWithSuccess(w, label, staging, run, nil)
+}
+
+func startGitOperationWithSuccess(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult, onSuccess func(*Workbench)) {
 	admit := w.localAdmission
 	if w.Operation != nil || admit != nil && !admit() {
 		return
 	}
 	gen := w.bindRoot(w.Root)
-	operation := &gitOperation{root: w.Root, label: label, gen: gen, staging: staging, done: make(chan gitOperationResult, 1)}
+	operation := &gitOperation{root: w.Root, label: label, gen: gen, staging: staging, onSuccess: onSuccess, done: make(chan gitOperationResult, 1)}
 	w.Operation = operation
 	w.ReviewToken = ""
 	w.ReviewText = ""
@@ -96,6 +105,9 @@ func finishGitOperation(m Model) {
 		w.Operation = nil
 		sameRoot := operation.root == m.WorkspaceRoot && (operation.gen == 0 || operation.gen == w.currentGen())
 		if sameRoot {
+			if result.err == nil && operation.onSuccess != nil {
+				operation.onSuccess(w)
+			}
 			if result.stack != nil {
 				w.LastStack = mergeStackHistory(w.LastStack, result.stack)
 			}

@@ -3,6 +3,7 @@ package diffsurface
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,49 @@ type stashListRequest struct {
 	cancel context.CancelFunc
 	exited <-chan struct{}
 	done   chan stashListResult
+}
+
+func parseStashRefIndex(ref string) (int, bool) {
+	if !strings.HasPrefix(ref, "stash@{") || !strings.HasSuffix(ref, "}") {
+		return 0, false
+	}
+	numStr := ref[len("stash@{") : len(ref)-1]
+	if numStr == "" {
+		return 0, false
+	}
+	for i := 0; i < len(numStr); i++ {
+		if numStr[i] < '0' || numStr[i] > '9' {
+			return 0, false
+		}
+	}
+	idx, err := strconv.Atoi(numStr)
+	if err != nil || idx < 0 {
+		return 0, false
+	}
+	return idx, true
+}
+
+func (w *Workbench) reconcileStashRefAfterRemoval(removedRef string) {
+	if w == nil || w.StashRef == "" {
+		return
+	}
+	if w.StashRef == removedRef {
+		w.StashRef = ""
+		return
+	}
+	curIdx, okCur := parseStashRefIndex(w.StashRef)
+	remIdx, okRem := parseStashRefIndex(removedRef)
+	if !okCur || !okRem {
+		w.StashRef = ""
+		return
+	}
+	if curIdx == remIdx {
+		w.StashRef = ""
+		return
+	}
+	if curIdx > remIdx {
+		w.StashRef = fmt.Sprintf("stash@{%d}", curIdx-1)
+	}
 }
 
 func (w *Workbench) cancelStashList() {
@@ -129,7 +173,7 @@ func paintStashSection(c *ui.Context, m Model, fg, muted ui.Color) {
 					beginGitOperation(c, w, word("正在暂存当前更改…", "Stashing local changes…"), func(ctx context.Context) gitOperationResult {
 						out, err := git.PushStash(ctx, root, msg, includeUntracked)
 						if err != nil {
-							return gitOperationResult{text: out, err: err}
+							return gitOperationResult{err: err}
 						}
 						if out == "" {
 							out = word("已暂存当前更改", "Stashed local changes")
@@ -191,9 +235,8 @@ func paintStashSection(c *ui.Context, m Model, fg, muted ui.Color) {
 					}
 					root, ref := m.WorkspaceRoot, item.Ref
 					beginGitOperation(c, w, word("正在应用暂存…", "Applying stash…"), func(ctx context.Context) gitOperationResult {
-						out, err := git.ApplyStash(ctx, root, ref, false)
-						if err != nil {
-							return gitOperationResult{text: out, err: err}
+						if _, err := git.ApplyStash(ctx, root, ref, false); err != nil {
+							return gitOperationResult{err: err}
 						}
 						return gitOperationResult{text: word("已应用暂存：", "Applied stash: ") + ref}
 					})
@@ -203,15 +246,13 @@ func paintStashSection(c *ui.Context, m Model, fg, muted ui.Color) {
 						return
 					}
 					root, ref := m.WorkspaceRoot, item.Ref
-					if w.StashRef == ref {
-						w.StashRef = ""
-					}
-					beginGitOperation(c, w, word("正在弹出暂存…", "Popping stash…"), func(ctx context.Context) gitOperationResult {
-						out, err := git.ApplyStash(ctx, root, ref, true)
-						if err != nil {
-							return gitOperationResult{text: out, err: err}
+					beginGitOperationWithSuccess(c, w, word("正在弹出暂存…", "Popping stash…"), func(ctx context.Context) gitOperationResult {
+						if _, err := git.ApplyStash(ctx, root, ref, true); err != nil {
+							return gitOperationResult{err: err}
 						}
 						return gitOperationResult{text: word("已弹出暂存：", "Popped stash: ") + ref}
+					}, func(w *Workbench) {
+						w.reconcileStashRefAfterRemoval(ref)
 					})
 				}
 				if coss.Button(c, word("删除", "Drop"), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: w.Operation != nil, Key: "stash-drop-" + item.Ref}).Shrink(0).Clicked() {
@@ -250,16 +291,14 @@ func paintStashDropDialog(c *ui.Context, m Model, fg, muted ui.Color) {
 						return
 					}
 					w.StashDropTarget = nil
-					if w.StashRef == target.Ref {
-						w.StashRef = ""
-					}
 					root, ref := m.WorkspaceRoot, target.Ref
-					beginGitOperation(c, w, word("正在删除暂存…", "Dropping stash…"), func(ctx context.Context) gitOperationResult {
-						out, err := git.DropStash(ctx, root, ref)
-						if err != nil {
-							return gitOperationResult{text: out, err: err}
+					beginGitOperationWithSuccess(c, w, word("正在删除暂存…", "Dropping stash…"), func(ctx context.Context) gitOperationResult {
+						if _, err := git.DropStash(ctx, root, ref); err != nil {
+							return gitOperationResult{err: err}
 						}
 						return gitOperationResult{text: word("已删除暂存：", "Dropped stash: ") + ref}
+					}, func(w *Workbench) {
+						w.reconcileStashRefAfterRemoval(ref)
 					})
 				}
 			})
