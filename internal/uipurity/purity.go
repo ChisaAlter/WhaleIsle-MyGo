@@ -37,7 +37,10 @@ var deniedImports = map[string]bool{
 	"os/exec":                  true,
 	"syscall":                  true,
 	"golang.org/x/sys/windows": true,
+	"golang.org/x/sys/unix":    true,
+	"net":                      true,
 	"net/http":                 true,
+	"io/fs":                    true,
 	"io/ioutil":                true,
 }
 
@@ -191,6 +194,86 @@ func ScanFiltered(dir string, keep func(*ast.File) bool) ([]Entry, error) {
 		for _, rule := range ruleOrder {
 			if counts[rule] > 0 {
 				out = append(out, Entry{File: rel, Rule: rule, Count: counts[rule]})
+			}
+		}
+	}
+	return out, nil
+}
+
+// ScanRepo walks repoRoot and returns one entry per file+rule with a non-zero
+// count for all production Go files in:
+//  1. internal/ui/ (all non-test files)
+//  2. cmd/whaleisle/ (all non-test files, including *mainState helpers)
+//  3. any other non-test Go file in the repository that imports uiImportPath
+//
+// Returned Entry.File values are always repo-relative POSIX paths.
+func ScanRepo(repoRoot, uiImportPath string) ([]Entry, error) {
+	skipTopDirs := map[string]bool{
+		".git":         true,
+		"third_party":  true,
+		"node_modules": true,
+		"tmp":          true,
+		"reference":    true,
+		"native":       true,
+		"assets":       true,
+		"resources":    true,
+		"docs":         true,
+	}
+	type candidate struct {
+		path string
+		rel  string
+	}
+	var files []candidate
+	err := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "." {
+				return nil
+			}
+			if d.Name() == "testdata" || skipTopDirs[rel] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		files = append(files, candidate{path: path, rel: rel})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
+
+	var out []Entry
+	for _, c := range files {
+		alwaysInclude := strings.HasPrefix(c.rel, "internal/ui/") || strings.HasPrefix(c.rel, "cmd/whaleisle/")
+		fset := token.NewFileSet()
+		if !alwaysInclude {
+			hdr, err := parser.ParseFile(fset, c.path, nil, parser.ImportsOnly)
+			if err != nil {
+				return nil, err
+			}
+			if !ImportsPackage(hdr, uiImportPath) {
+				continue
+			}
+		}
+		f, err := parser.ParseFile(fset, c.path, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		counts := countAST(f)
+		for _, rule := range ruleOrder {
+			if counts[rule] > 0 {
+				out = append(out, Entry{File: c.rel, Rule: rule, Count: counts[rule]})
 			}
 		}
 	}

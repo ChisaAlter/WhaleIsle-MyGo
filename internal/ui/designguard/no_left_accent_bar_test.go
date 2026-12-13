@@ -14,13 +14,11 @@ import (
 )
 
 // leftAccentBarWhitelist lists files where a left-edge vertical accent bar is
-// an intentional typographic or diff convention (blockquote, diff stripe,
-// openui quote/callout/toned card), NOT a navigation/tab/selection indicator.
+// an intentional typographic or callout convention (openui quote/callout/toned
+// card), NOT a navigation/tab/selection indicator.
 var leftAccentBarWhitelist = map[string]bool{
-	"internal/ui/widgets/markdown/document_layout.go": true,
-	"internal/ui/widgets/markdown/tool_diffblock.go":  true,
-	"internal/ui/openui/text.go":                      true,
-	"internal/ui/openui/genui.go":                     true,
+	"internal/ui/openui/text.go":  true,
+	"internal/ui/openui/genui.go": true,
 }
 
 type guardViolation struct {
@@ -34,14 +32,35 @@ func (v guardViolation) String() string {
 }
 
 func TestNoLeftAccentBar(t *testing.T) {
-	var violations []guardViolation
-	for _, gf := range collectGuardFiles(t) {
-		if leftAccentBarWhitelist[gf.rel] {
-			continue
+	violations, stale, err := scanLeftAccentBarFiles(collectGuardFiles(t), leftAccentBarWhitelist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) > 0 {
+		lines := make([]string, len(violations))
+		for i, v := range violations {
+			lines[i] = v.String()
 		}
+		t.Fatalf("left-edge accent/primary vertical bar detected (use background wash / borderless pill instead of a left bar):\n  %s", strings.Join(lines, "\n  "))
+	}
+	if len(stale) > 0 {
+		t.Fatalf("stale leftAccentBarWhitelist entries no longer match any violation (remove them):\n  %s", strings.Join(stale, "\n  "))
+	}
+}
+
+func scanLeftAccentBarFiles(files []guardFile, whitelist map[string]bool) ([]guardViolation, []string, error) {
+	usedWhitelist := map[string]bool{}
+	var violations []guardViolation
+	for _, gf := range files {
 		vs, err := scanLeftAccentBar(gf.path, gf.rel)
 		if err != nil {
-			t.Fatal(err)
+			return nil, nil, err
+		}
+		if whitelist[gf.rel] {
+			if len(vs) > 0 {
+				usedWhitelist[gf.rel] = true
+			}
+			continue
 		}
 		violations = append(violations, vs...)
 	}
@@ -51,13 +70,14 @@ func TestNoLeftAccentBar(t *testing.T) {
 		}
 		return violations[i].Line < violations[j].Line
 	})
-	if len(violations) > 0 {
-		lines := make([]string, len(violations))
-		for i, v := range violations {
-			lines[i] = v.String()
+	var stale []string
+	for rel := range whitelist {
+		if !usedWhitelist[rel] {
+			stale = append(stale, rel)
 		}
-		t.Fatalf("left-edge accent/primary vertical bar detected (use background wash / borderless pill instead of a left bar):\n  %s", strings.Join(lines, "\n  "))
 	}
+	sort.Strings(stale)
+	return violations, stale, nil
 }
 
 func scanLeftAccentBar(path, rel string) ([]guardViolation, error) {
@@ -500,5 +520,33 @@ func f(c *ui.Context, t *design.Tokens) {
 				t.Fatalf("unexpected violation for %s: %v", tc.name, vs)
 			}
 		})
+	}
+}
+
+func TestLeftAccentBarWhitelistStaleness(t *testing.T) {
+	dir := t.TempDir()
+	cleanPath := filepath.Join(dir, "clean.go")
+	cleanSrc := `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context) {
+	ui.Row(c)
+}
+`
+	if err := os.WriteFile(cleanPath, []byte(cleanSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wl := map[string]bool{
+		"internal/ui/sample/clean.go":   true,
+		"internal/ui/sample/missing.go": true,
+	}
+	vs, stale, err := scanLeftAccentBarFiles([]guardFile{{path: cleanPath, rel: "internal/ui/sample/clean.go"}}, wl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 0 {
+		t.Fatalf("expected 0 violations, got %v", vs)
+	}
+	if len(stale) != 2 {
+		t.Fatalf("expected 2 stale whitelist entries, got %v", stale)
 	}
 }

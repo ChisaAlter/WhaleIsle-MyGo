@@ -51,6 +51,14 @@
     "colors": 0,
     "metrics": 3
   },
+  "internal/desktop/pet/quickchat_picker.go": {
+    "colors": 0,
+    "metrics": 9
+  },
+  "internal/desktop/pet/quickchat_view.go": {
+    "colors": 0,
+    "metrics": 18
+  },
   "internal/ui/coss/badge.go": {
     "colors": 0,
     "metrics": 1
@@ -121,6 +129,10 @@
   },
   "internal/ui/theme/theme.go": {
     "colors": 62,
+    "metrics": 0
+  },
+  "tools/rich-history-check/main.go": {
+    "colors": 2,
     "metrics": 0
   }
 }

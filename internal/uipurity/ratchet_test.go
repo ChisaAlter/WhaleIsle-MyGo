@@ -2,7 +2,6 @@ package uipurity
 
 import (
 	"flag"
-	"go/ast"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,31 +20,12 @@ var update = flag.Bool("update", false, "rewrite the view-purity baseline with c
 // new file+rule fails; a lower count fails too, because the improvement must
 // be locked by running `go test ./internal/uipurity -update`.
 func TestViewPurityRatchet(t *testing.T) {
-	roots := []struct {
-		dir  string
-		keep func(*ast.File) bool
-	}{
-		{dir: filepath.Join("..", "..", "internal", "ui")},
-		{
-			dir: filepath.Join("..", "..", "cmd", "whaleisle"),
-			keep: func(f *ast.File) bool {
-				return ImportsPackage(f, mygoUIImportPath)
-			},
-		},
-	}
+	repoRoot := filepath.Join("..", "..")
 	baselinePath := filepath.Join("testdata", "baseline.txt")
 
-	var actual []Entry
-	for _, r := range roots {
-		entries, err := ScanFiltered(r.dir, r.keep)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Store repo-relative paths: the same baseline applies on every OS.
-		for i := range entries {
-			entries[i].File = strings.TrimPrefix(entries[i].File, "../../")
-		}
-		actual = append(actual, entries...)
+	actual, err := ScanRepo(repoRoot, mygoUIImportPath)
+	if err != nil {
+		t.Fatal(err)
 	}
 	sort.Slice(actual, func(i, j int) bool {
 		if actual[i].File != actual[j].File {

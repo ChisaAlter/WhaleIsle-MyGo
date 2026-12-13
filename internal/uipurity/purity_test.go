@@ -218,3 +218,67 @@ func TestFormatParseRoundTrip(t *testing.T) {
 		t.Error("format must end with a newline")
 	}
 }
+
+func TestCountSourceCrossPlatformDeniedImports(t *testing.T) {
+	src := `package sample
+
+import (
+	"io/fs"
+	"net"
+
+	"golang.org/x/sys/unix"
+)
+
+var (
+	_ fs.File
+	_ net.Conn
+	_ = unix.Kill
+)
+`
+	counts, err := countSource("sample_unix.go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts[RuleImport] != 3 {
+		t.Fatalf("import count = %d, want 3 (io/fs, net, golang.org/x/sys/unix); counts=%v", counts[RuleImport], counts)
+	}
+}
+
+func TestScanRepoIncludesUIEntrypointAndDesktopMyGoUI(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, src string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("internal/ui/sample/view.go", "package sample\nfunc f() { go func() {}() }\n")
+	mustWrite("cmd/whaleisle/helper_without_ui_import.go", "package main\nfunc helper() { go func() {}() }\n")
+	mustWrite("internal/desktop/pet/quickchat_view.go", "package pet\nimport \"github.com/egoist/mygo/ui\"\nvar _ = ui.Box\nfunc f() { go func() {}() }\n")
+	mustWrite("internal/desktop/worker/bg.go", "package worker\nfunc bg() { go func() {}() }\n")
+
+	entries, err := ScanRepo(root, mygoUIImportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, e := range entries {
+		got[e.File+"\t"+e.Rule] = true
+	}
+	for _, want := range []string{
+		"cmd/whaleisle/helper_without_ui_import.go\tgo",
+		"internal/desktop/pet/quickchat_view.go\tgo",
+		"internal/ui/sample/view.go\tgo",
+	} {
+		if !got[want] {
+			t.Errorf("missing expected entry %q in %+v", want, entries)
+		}
+	}
+	if got["internal/desktop/worker/bg.go\tgo"] {
+		t.Errorf("non-UI desktop file should not be scanned: %+v", entries)
+	}
+}
