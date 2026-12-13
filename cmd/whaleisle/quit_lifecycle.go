@@ -109,6 +109,9 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	s.closingOverlay = true
 	s.closingOverlayActive.Store(true)
 	win := s.win
+	if sup == nil {
+		sup = s.sup
+	}
 	cancelPreparation := s.launcherStartCancel
 	cancelLifecycle := s.lifecycleCancel
 	s.invalidateSSHConnectLocked()
@@ -314,4 +317,52 @@ func (s *mainState) stopWithClosingOverlay(win *mygo.Window, sup *harness.Superv
 			sup.Stop()
 		}
 	})
+}
+
+// stopSupervisorOnQuit marks the shell as quitting and stops the active Host
+// supervisor outside mainState.mu. It is safe to call repeatedly after
+// finalizeQuit, from mygo.App.OnQuit, or when mygo.App.Run returns.
+func (s *mainState) stopSupervisorOnQuit() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.quitting = true
+	sup := s.sup
+	cancelPreparation := s.launcherStartCancel
+	cancelLifecycle := s.lifecycleCancel
+	s.mu.Unlock()
+	if cancelLifecycle != nil {
+		cancelLifecycle()
+	}
+	if cancelPreparation != nil {
+		cancelPreparation()
+	}
+	if sup != nil {
+		sup.Stop()
+	}
+}
+
+// registerHostShutdownHook attaches idempotent Host supervisor teardown to the
+// app-quit callback so exit paths that bypass finalizeQuit (such as macOS Dock
+// quit, Cmd+Q, or system logout) still stop the Host and clean up its record.
+func registerHostShutdownHook(onAppQuit func(func()) func(), state *mainState) {
+	if state == nil || onAppQuit == nil {
+		return
+	}
+	onAppQuit(state.stopSupervisorOnQuit)
+}
+
+// runAppWithHostCleanup executes the application event loop and ensures the
+// Host supervisor is stopped on both normal and error returns before main
+// exits or calls log.Fatal.
+func runAppWithHostCleanup(run func() error, state *mainState) error {
+	var err error
+	if run != nil {
+		err = run()
+	}
+	if state != nil {
+		state.stopSupervisorOnQuit()
+	}
+	return err
 }
