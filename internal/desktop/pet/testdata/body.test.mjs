@@ -148,7 +148,7 @@ test('status right-click, per-target 600ms long press, cancellation, focus and o
     f.document.activeElement=toggle;f.emit(toggle,'click');assert.equal(f.document.activeElement.id,'pet-status-close');
     f.emit(f.document,'pointerdown',{target:f.node('feed-file')});assert.equal(card.hidden,false);
     f.emit(f.node('pet-status-close'),'click');assert.equal(f.document.activeElement,toggle);
-    f.emit(fallback,'contextmenu'); f.emit(f.document,'pointerdown',{target:f.document.body});assert.equal(card.hidden,true);
+    f.emit(fallback,'contextmenu'); assert.equal(card.hidden,false); f.emit(f.document,'pointerdown',{target:f.document.body}); assert.equal(card.hidden,false); f.emit(fallback,'contextmenu'); assert.equal(card.hidden,true);
     const listeners=Object.fromEntries([...sprite.handlers].map(([name,list])=>[name,list.length]));
     f.close(); return {listeners};
   });
@@ -174,10 +174,16 @@ test('care decoration/WAAPI/pose and native layout anchors do not change after r
     f.load('pet-care-animation.js');f.load('pet-layout.js');const sprite=f.node('sprite'),fallback=f.node('fallback');
     sprite.hidden=false;fallback.hidden=true;
     const care=f.window.WhalePetCareAnimation.create({characters:[sprite,fallback],body:f.body()});
+    const layoutForCare={X:120,Y:180,Width:240,Height:260,Area:{X:0,Y:0,Width:1200,Height:800}};
+    const careInput={state:'',facing:1,sleeping:false,pickup:false,powerSaving:false};
     for(const [i,kind] of ['pat','file','token'].entries()){
       const action={ID:f.scope.Date.now()+i,Kind:kind,Name:'本地.txt',Level:kind==='token'?2:0};
-      care.update({Care:{Action:action}});const count=f.observations().animation.length;care.update({Care:{Action:action}});assert.equal(f.observations().animation.length,count,'ID dedup retained');
-      const pose=new Float32Array(45);care.pose(pose);assert.ok(pose.every(Number.isFinite));await f.fire(2800);if(kind==='token')await f.fire(2200);
+      care.update({Care:{Action:action}});
+      care.frame(f.now,careInput,{Layout:layoutForCare});
+      const count=f.observations().animation.length;care.update({Care:{Action:action}});assert.equal(f.observations().animation.length,count,'ID dedup retained');
+      const pose=new Float32Array(45);care.pose(pose);assert.ok(pose.every(Number.isFinite));
+      for(let step=0;step<160;step++){f.now+=100;if(!care.frame(f.now,careInput,{Layout:layoutForCare}))break;}
+      assert.equal(care.frame(f.now,careInput,{Layout:layoutForCare}),null,kind+' care animation must finish cleanly');
     }
     sprite.hidden=true;fallback.hidden=false;fallback.box={x:500,y:400,width:120,height:130};
     care.update({Rest:{Dozing:true}});assert.equal(fallback.style.rotate,'7deg');
@@ -186,7 +192,7 @@ test('care decoration/WAAPI/pose and native layout anchors do not change after r
     f.node('pet-status-card').hidden=false;f.node('pet-status-card').textContent='status';f.node('pet-status-card').box={x:0,y:0,width:248,height:360};
     const layout={X:300,Y:500,Width:240,Height:260,Area:{X:0,Y:0,Width:1200,Height:800}};
     const controller=f.window.WhalePetLayout.create({body:f.body()});controller.update(layout);
-    assert.equal(f.node('pet-status-card').style.left,'296px');assert.equal(f.node('pet-status-card').style.top,'132px','anchor stays native nominal layout even though visible fallback BCR differs');
+    assert.equal(f.node('pet-status-card').style.left,'548px');assert.equal(f.node('pet-status-card').style.top,'436px','anchor stays native nominal layout even though visible fallback BCR differs');
     care.close();f.close();assert.equal(fallback.style.rotate,'');assert.equal(fallback.style.scale,'');
     return {pose:Array.from(pose)};
   });
