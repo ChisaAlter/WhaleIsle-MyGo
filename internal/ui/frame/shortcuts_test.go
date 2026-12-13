@@ -119,7 +119,7 @@ func TestGlobalSearchShortcutFocusesActualDrawerOrSidebarInput(t *testing.T) {
 						snap := model.Store.Published().Value
 						snap.WorkspaceReady, snap.ScratchCwd = true, "/scratch"
 						snap.Items = []session.Item{{SessionID: "old-meeting", Title: "Meeting history", Cwd: "/scratch"}}
-						navigationViewPtr(c, &model, snap)
+						navigationViewPtr(c, &model, &snap)
 					}
 					sidebarColumns(c, &sizes, navigation, func() { ui.Text(c, "Conversation area") })
 				})
