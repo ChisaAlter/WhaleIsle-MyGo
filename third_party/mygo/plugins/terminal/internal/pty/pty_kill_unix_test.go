@@ -5,12 +5,98 @@ package pty
 import (
 	"bufio"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
+
+const ptyKillHelperEnv = "MYGO_PTY_KILL_TEST_HELPER"
+
+func helperEnv(mode string) []string {
+	base := os.Environ()
+	env := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, ptyKillHelperEnv+"=") || strings.HasPrefix(kv, "TERM=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "TERM=dumb", ptyKillHelperEnv+"="+mode)
+}
+
+// TestPTYKillChildHelper is invoked via os.Executable() by the separate process
+// group tests so Linux and macOS both deterministically place a SIGHUP-immune
+// child in its own process group within the PTY leader's POSIX session (macOS
+// /bin/sh non-interactive `sh -m -c` does not create separate process groups).
+func TestPTYKillChildHelper(t *testing.T) {
+	switch os.Getenv(ptyKillHelperEnv) {
+	case "child":
+		signal.Ignore(syscall.SIGHUP)
+		_ = syscall.Setpgid(0, 0)
+		_, _ = fmt.Fprintln(os.Stdout, "READY")
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	case "leader":
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(2)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestPTYKillChildHelper$")
+		cmd.Env = helperEnv("child")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			os.Exit(3)
+		}
+		if err := cmd.Start(); err != nil {
+			os.Exit(4)
+		}
+		ready := false
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			if strings.TrimSpace(sc.Text()) == "READY" {
+				ready = true
+				break
+			}
+		}
+		if !ready {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			os.Exit(5)
+		}
+		_, _ = fmt.Fprintf(os.Stdout, "CHILD:%d\n", cmd.Process.Pid)
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	default:
+		return
+	}
+}
+
+func startSeparateProcessGroupHelper(t *testing.T) *PTY {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Start(Options{
+		Path: exe,
+		Args: []string{exe, "-test.run=^TestPTYKillChildHelper$"},
+		Env:  helperEnv("leader"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = p.Kill()
+		_ = p.Close()
+	})
+	return p
+}
 
 func TestKillTerminatesShellAndSpawnedChild(t *testing.T) {
 	p, err := Start(Options{
@@ -61,18 +147,7 @@ func TestKillTerminatesShellAndSpawnedChild(t *testing.T) {
 }
 
 func TestKillTerminatesSeparateProcessGroupUnderJobControl(t *testing.T) {
-	p, err := Start(Options{
-		Path: "/bin/sh",
-		Args: []string{"sh", "-m", "-c", `sh -c 'trap "" HUP; echo CHILD:$$; exec sleep 60 </dev/null' & sleep 60`},
-		Env:  []string{"TERM=dumb"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = p.Kill()
-		_ = p.Close()
-	})
+	p := startSeparateProcessGroupHelper(t)
 
 	childPID := waitForChildPID(t, p)
 	pgid, err := syscall.Getpgid(childPID)
@@ -101,18 +176,7 @@ func TestKillTerminatesSeparateProcessGroupUnderJobControl(t *testing.T) {
 }
 
 func TestKillCleansUpSurvivingSessionChildAfterShellExits(t *testing.T) {
-	p, err := Start(Options{
-		Path: "/bin/sh",
-		Args: []string{"sh", "-m", "-c", `sh -c 'trap "" HUP; echo CHILD:$$; exec sleep 60 </dev/null' & sleep 60`},
-		Env:  []string{"TERM=dumb"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = p.Kill()
-		_ = p.Close()
-	})
+	p := startSeparateProcessGroupHelper(t)
 
 	childPID := waitForChildPID(t, p)
 	pgid, err := syscall.Getpgid(childPID)
