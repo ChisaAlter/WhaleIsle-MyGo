@@ -2,6 +2,7 @@ package frame
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/egoist/mygo/ui"
 
@@ -184,31 +185,38 @@ func rightPane(c *ui.Context, m Model) {
 			if m.CanAddSelectionToChat {
 				referenceToDraft = m.OnAddSelectionToChat
 			}
+			openDiffFile := func(address string) error {
+				return openWorkspaceFileResource(m, files.Model{
+					Tabs:                m.FileTabs,
+					BindingID:           m.FileBindingID,
+					SessionID:           m.Store.SelectedSessionID(),
+					WorkspaceRoot:       m.WorkspaceRoot,
+					SelectedFile:        m.SelectedFile,
+					Preview:             m.FilePreview,
+					PreviewErr:          m.FilePreviewErr,
+					Editing:             m.FileEditing,
+					EditDraft:           m.FileEditDraft,
+					EditStatus:          m.FileEditStatus,
+					StatNote:            m.FileStatNote,
+					ReadRemote:          m.OnReadWorkspaceFile,
+					ReadRemoteContext:   m.OnReadWorkspaceFileContext,
+					ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
+					OpenDocumentViewer:  m.OnOpenDocumentViewer,
+					ReadTableContext:    m.OnReadWorkspaceTableContext,
+					ImageGeneration:     m.FileImageGeneration,
+					StatRemoteContext:   m.OnStatWorkspaceFileContext,
+					StatRemote:          m.OnStatWorkspaceFile,
+				}, address)
+			}
 			diffsurface.View(c, diffsurface.Model{
 				DraftReferenceOwner: m.FileBindingID,
 				OnReferenceToDraft:  referenceToDraft,
-				OnOpenFile: func(path string) error {
-					return openWorkspaceFileResource(m, files.Model{
-						Tabs:                m.FileTabs,
-						BindingID:           m.FileBindingID,
-						SessionID:           m.Store.SelectedSessionID(),
-						WorkspaceRoot:       m.WorkspaceRoot,
-						SelectedFile:        m.SelectedFile,
-						Preview:             m.FilePreview,
-						PreviewErr:          m.FilePreviewErr,
-						Editing:             m.FileEditing,
-						EditDraft:           m.FileEditDraft,
-						EditStatus:          m.FileEditStatus,
-						StatNote:            m.FileStatNote,
-						ReadRemote:          m.OnReadWorkspaceFile,
-						ReadRemoteContext:   m.OnReadWorkspaceFileContext,
-						ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
-						OpenDocumentViewer:  m.OnOpenDocumentViewer,
-						ReadTableContext:    m.OnReadWorkspaceTableContext,
-						ImageGeneration:     m.FileImageGeneration,
-						StatRemoteContext:   m.OnStatWorkspaceFileContext,
-						StatRemote:          m.OnStatWorkspaceFile,
-					}, path)
+				OnOpenFile:          openDiffFile,
+				OnOpenFileAtLine: func(path string, line int) error {
+					if line > 0 {
+						return openDiffFile(fmt.Sprintf("%s:%d", path, line))
+					}
+					return openDiffFile(path)
 				},
 				Workbench:        m.GitWorkbench,
 				WorkspaceRoot:    m.WorkspaceRoot,

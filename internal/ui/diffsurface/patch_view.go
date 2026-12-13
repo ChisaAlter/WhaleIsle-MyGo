@@ -1,6 +1,7 @@
 package diffsurface
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"whaleisle/internal/errcopy"
@@ -39,9 +40,23 @@ type patchListItem struct {
 	fileIndex int
 	file      patchFile
 	hunk      int
+	jumpLine  int
 	line      diffLine
 	splitRow  patchRow
 	fileMinW  float32
+}
+
+func parseHunkNewStart(meta string) int {
+	fields := strings.Fields(meta)
+	if len(fields) < 3 {
+		return 1
+	}
+	part := strings.Split(strings.TrimPrefix(fields[2], "+"), ",")[0]
+	n, err := strconv.Atoi(part)
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
 }
 
 // diffToolButton paints one compact control of the patch tool row.
@@ -290,17 +305,19 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 				hunk:      -1,
 				fileMinW:  colMinW,
 			})
-			hunk, hidden := -1, false
+			hunk, hidden, curNew := -1, false, 1
 			for rowIndex, r := range f.Rows {
 				if r.Meta != "" {
 					if len(r.Meta) > 1 && r.Meta[0] == '@' && r.Meta[1] == '@' {
 						hunk++
 						hidden = folded[hunk]
+						curNew = parseHunkNewStart(r.Meta)
 						items = append(items, patchListItem{
 							key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: rowIndex, split: split, wrap: wrap},
 							fileIndex: fileIndex,
 							file:      *f,
 							hunk:      hunk,
+							jumpLine:  curNew,
 							line:      diffLine{Kind: diffLineHunk, Text: r.Meta, Hunk: hunk},
 							fileMinW:  colMinW,
 						})
@@ -319,6 +336,11 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 					})
 					continue
 				}
+				jumpLine := curNew
+				if r.NewNumber > 0 {
+					jumpLine = r.NewNumber
+					curNew = r.NewNumber + 1
+				}
 				if hidden {
 					continue
 				}
@@ -327,6 +349,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 					fileIndex: fileIndex,
 					file:      *f,
 					hunk:      hunk,
+					jumpLine:  jumpLine,
 					splitRow:  r,
 					fileMinW:  colMinW,
 				})
@@ -342,21 +365,28 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 			}
 		}
 		allLines := f.uniLines
-		hunk, hidden := -1, false
+		hunk, hidden, curNew := -1, false, 1
 		for lineIndex, line := range allLines {
 			if line.Kind == diffLineHunk {
 				hunk++
 				hidden = folded[hunk]
+				curNew = parseHunkNewStart(line.Text)
 				line.Hunk = hunk
 				items = append(items, patchListItem{
 					key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: lineIndex, split: split, wrap: wrap},
 					fileIndex: fileIndex,
 					file:      *f,
 					hunk:      hunk,
+					jumpLine:  curNew,
 					line:      line,
 					fileMinW:  uniMinW,
 				})
 				continue
+			}
+			jumpLine := curNew
+			if line.NewNumber > 0 {
+				jumpLine = line.NewNumber
+				curNew = line.NewNumber + 1
 			}
 			if hidden {
 				continue
@@ -370,6 +400,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 				fileIndex: fileIndex,
 				file:      *f,
 				hunk:      hunk,
+				jumpLine:  jumpLine,
 				line:      line,
 				fileMinW:  uniMinW,
 			})
@@ -550,11 +581,17 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
 		}
-		ui.Row(c).FillWidth().MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(1)).AlignItems(ui.Center).Unselectable().Label("Diff hunk header").Children(func() {
-			hunkReviewButton(c, m, item)
+		hunkRow := ui.Row(c).MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(1)).AlignItems(ui.Center).Unselectable().Label("Diff hunk header")
+		if !view.Wrap && view.viewportW > 24+diffHunksIndent {
+			hunkRow.Width(view.viewportW - 24 - diffHunksIndent)
+		} else {
+			hunkRow.FillWidth()
+		}
+		hunkRow.Children(func() {
 			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 				paintHunkHeader(c, item.line.Text, item.hunk, st, fold)
 			})
+			hunkHeaderActions(c, m, item)
 		})
 
 	case patchItemMetaLine:
@@ -562,14 +599,23 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if !view.Wrap {
 			minWidth = item.fileMinW
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap, nil)
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, nil, diffLineJump{})
 
 	case patchItemUnifiedLine:
 		minWidth := float32(0)
 		if !view.Wrap {
 			minWidth = max(listRowMinW, item.fileMinW)
 		}
-		paintDiffLine(c, item.line, st, minWidth, view.Wrap, patchReferenceControl(c, m, view, item, unifiedDraftLine(item.line)))
+		var jump diffLineJump
+		if canOpenPatchFileAtLine(m, item.file.Path) && item.jumpLine > 0 {
+			fPath := item.file.Path
+			targetLine := item.jumpLine
+			jump = diffLineJump{
+				line:   targetLine,
+				onJump: func() { openPatchFileAtLine(m, fPath, targetLine) },
+			}
+		}
+		paintDiffLine(c, item.line, st, minWidth, view.Wrap, patchReferenceControl(c, m, view, item, unifiedDraftLine(item.line)), jump)
 
 	case patchItemSplitRow:
 		minWidth := float32(0)
@@ -577,9 +623,29 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			minWidth = item.fileMinW
 		}
 		r := item.splitRow
+		var oldJump, newJump diffLineJump
+		if canOpenPatchFileAtLine(m, item.file.Path) {
+			fPath := item.file.Path
+			if r.OldNumber > 0 && item.jumpLine > 0 {
+				targetLine := item.jumpLine
+				oldJump = diffLineJump{
+					line:   targetLine,
+					side:   "split-old",
+					onJump: func() { openPatchFileAtLine(m, fPath, targetLine) },
+				}
+			}
+			if r.NewNumber > 0 {
+				targetLine := r.NewNumber
+				newJump = diffLineJump{
+					line:   targetLine,
+					side:   "split-new",
+					onJump: func() { openPatchFileAtLine(m, fPath, targetLine) },
+				}
+			}
+		}
 		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch).Children(func() {
-			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.Old, r.OldNumber, true)))
-			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)))
+			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.Old, r.OldNumber, true)), oldJump)
+			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)), newJump)
 		})
 	}
 }

@@ -49,6 +49,9 @@ func (w *Workbench) ClosePane() {
 	if w.hunkReview != nil {
 		addWait(w.hunkReview.task.Done())
 	}
+	if w.hunkDiscard != nil {
+		addWait(w.hunkDiscard.task.Done())
+	}
 	if w.Commit != nil && w.Commit.Task != nil {
 		addWait(w.Commit.Task.exited)
 	}
@@ -61,6 +64,7 @@ func (w *Workbench) ClosePane() {
 		}
 	}
 	w.cancelHunkReview()
+	w.cancelHunkDiscard()
 	w.cancelBranchList()
 	w.cancelRepositoryStatus()
 	w.CancelComparison()
