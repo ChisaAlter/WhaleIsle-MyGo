@@ -98,6 +98,7 @@ func TestRouterNavigateDisposesPriorSurfacesAndDispatchesOnMain(t *testing.T) {
 		cancelImport   int
 		suspendBrowser int
 		retireVisuals  int
+		closeOpenUI    int
 		assistantOpen  bool
 		noted          []Route
 	)
@@ -112,12 +113,13 @@ func TestRouterNavigateDisposesPriorSurfacesAndDispatchesOnMain(t *testing.T) {
 		SetAssistantOpen:             func(open bool) { assistantOpen = open },
 		SuspendBrowser:               func() { suspendBrowser++ },
 		StopInteractiveVisualReply:   func() { retireVisuals++ },
+		CloseOpenUIWorkbench:         func() { closeOpenUI++ },
 	})
 
 	r.Navigate(RouteAssistant)
-	if r.Route() != RouteAssistant || !assistantOpen || runOnMainCalls != 1 || updateCalls != 1 || clearEmbedded != 1 || detachedClosed != 1 || cancelImport != 1 || suspendBrowser != 1 || retireVisuals != 1 {
-		t.Fatalf("RouteAssistant navigation side effects wrong: route=%v asst=%v main=%d upd=%d clear=%d detach=%d import=%d browser=%d visual=%d",
-			r.Route(), assistantOpen, runOnMainCalls, updateCalls, clearEmbedded, detachedClosed, cancelImport, suspendBrowser, retireVisuals)
+	if r.Route() != RouteAssistant || !assistantOpen || runOnMainCalls != 1 || updateCalls != 1 || clearEmbedded != 1 || detachedClosed != 1 || cancelImport != 1 || suspendBrowser != 1 || retireVisuals != 1 || closeOpenUI != 1 {
+		t.Fatalf("RouteAssistant navigation side effects wrong: route=%v asst=%v main=%d upd=%d clear=%d detach=%d import=%d browser=%d visual=%d openui=%d",
+			r.Route(), assistantOpen, runOnMainCalls, updateCalls, clearEmbedded, detachedClosed, cancelImport, suspendBrowser, retireVisuals, closeOpenUI)
 	}
 
 	// Navigating to RouteWebView must not detach the WebView itself and clears assistantOpen.
@@ -144,11 +146,15 @@ func TestRouterNavigateDisposesPriorSurfacesAndDispatchesOnMain(t *testing.T) {
 		t.Fatal("RouteImport cancelled its own import scan")
 	}
 
-	// Navigating back to RouteConversation must not stop interactive visual replies.
+	// Navigating back to RouteConversation must not stop interactive visual replies or close OpenUI workbench.
 	prevVisuals := retireVisuals
+	prevOpenUI := closeOpenUI
 	r.Navigate(RouteConversation)
 	if retireVisuals != prevVisuals {
 		t.Fatal("RouteConversation stopped its own interactive visual reply")
+	}
+	if closeOpenUI != prevOpenUI {
+		t.Fatal("RouteConversation closed its own OpenUI workbench")
 	}
 
 	// Idempotent SyncResources when not dirty is a no-op.

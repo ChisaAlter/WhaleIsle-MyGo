@@ -2,6 +2,7 @@ package theme
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"whaleisle/internal/ui/i18n"
@@ -23,6 +24,38 @@ func TestValidationSentencesSpeakTheInterfaceLanguage(t *testing.T) {
 					prefs: func() Preferences {
 						p := Defaults()
 						p.Chat.Size = 4
+						return p
+					}(),
+					want: i18n.T(i18n.KeyThemeFontSizeRange),
+				},
+				"font size above max": {
+					prefs: func() Preferences {
+						p := Defaults()
+						p.Code.Size = 49
+						return p
+					}(),
+					want: i18n.T(i18n.KeyThemeFontSizeRange),
+				},
+				"font size NaN": {
+					prefs: func() Preferences {
+						p := Defaults()
+						p.Interface.Size = float32(math.NaN())
+						return p
+					}(),
+					want: i18n.T(i18n.KeyThemeFontSizeRange),
+				},
+				"font size +Inf": {
+					prefs: func() Preferences {
+						p := Defaults()
+						p.Terminal.Size = float32(math.Inf(1))
+						return p
+					}(),
+					want: i18n.T(i18n.KeyThemeFontSizeRange),
+				},
+				"font size -Inf": {
+					prefs: func() Preferences {
+						p := Defaults()
+						p.Composer.Size = float32(math.Inf(-1))
 						return p
 					}(),
 					want: i18n.T(i18n.KeyThemeFontSizeRange),

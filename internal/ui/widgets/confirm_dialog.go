@@ -79,21 +79,26 @@ func ConfirmDialog(c *ui.Context, o ConfirmDialogOptions) bool {
 		// mask at the theme's depth and the panel at the same progress, so a
 		// destructive confirmation is not the one surface that snaps on.
 		RevealOverlay(c, backdrop, panel, design.TW.Black.Alpha(mask))
-		FrostSurface(panel.Width(confirmDialogWidth).MaxWidthPercent(92).
+		dialogWidth := max(float32(confirmDialogWidth), theme.InterfaceSize(confirmDialogWidth))
+		FrostSurface(panel.Width(dialogWidth).MaxWidthPercent(92).
 			Padding(design.Sp(6), design.Sp(6), design.Sp(5), design.Sp(6)).Gap(design.Sp(3.5)).
-			Border(0.5, t.Border), theme.ResolveWithSystem(theme.IDSystem, t.Dark).ActiveFor(c, t.Dark), t.Dark, t.Background, theme.ContextRadii(c).Panel).
+			Border(0.5, t.Border), theme.ContextColors(c), t.Dark, t.Background, theme.ContextRadii(c).Panel).
 			Shadow(0, 12, 32, 0, design.TW.Black.Alpha(0.24))
 		if name != "" {
 			panel.Label(name)
 		}
 		panel.Children(func() {
 			if o.Title != "" {
-				ui.Text(c, o.Title).FillWidth().FontSize(15).
-					LineHeight(24.0 / 15).FontWeight(600).TextColor(t.Text)
+				titleSize := theme.InterfaceSize(15)
+				titleLine := theme.InterfaceSize(24)
+				ui.Text(c, o.Title).FillWidth().FontSize(titleSize).
+					LineHeight(titleLine / titleSize).FontWeight(600).TextColor(t.Text)
 			}
 			if o.Message != "" {
-				ui.Text(c, o.Message).FillWidth().FontSize(13).
-					LineHeight(20.0 / 13).TextColor(t.TextMuted)
+				msgSize := theme.InterfaceSize(13)
+				msgLine := theme.InterfaceSize(20)
+				ui.Text(c, o.Message).FillWidth().FontSize(msgSize).
+					LineHeight(msgLine / msgSize).TextColor(t.TextMuted)
 			}
 			first := ui.Local(panel, "confirm-dialog-focus", func() bool { return false })
 			ui.Row(c).FillWidth().Gap(design.Sp(2)).Justify(ui.End).Padding(design.Sp(1), 0, 0, 0).Children(func() {
@@ -166,7 +171,7 @@ func confirmDialogButton(c *ui.Context, label string, filled, danger bool) ui.El
 		}
 	})
 	button.Children(func() {
-		ui.Text(c, label).FontSize(13).SingleLine()
+		ui.Text(c, label).FontSize(theme.InterfaceSize(13)).SingleLine()
 	})
 	return button
 }

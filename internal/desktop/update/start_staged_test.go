@@ -6,13 +6,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestUpdateProtectionStagedHandoff(t *testing.T) {
+	ext := ".exe"
+	if runtime.GOOS == "darwin" {
+		ext = ".dmg"
+	}
+	supported := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
 	for _, mode := range []string{"success", "changed", "launch-failed", "already-started"} {
 		t.Run(mode, func(t *testing.T) {
-			p := filepath.Join(t.TempDir(), "fixture.exe")
+			p := filepath.Join(t.TempDir(), "fixture"+ext)
 			data := []byte("not an executable; fixture only")
 			if err := os.WriteFile(p, data, 0600); err != nil {
 				t.Fatal(err)
@@ -38,6 +45,18 @@ func TestUpdateProtectionStagedHandoff(t *testing.T) {
 				}
 				return nil
 			})
+			if !supported {
+				if err == nil {
+					t.Fatalf("expected unsupported-platform rejection on %s", runtime.GOOS)
+				}
+				if calls != 0 {
+					t.Fatalf("unsupported platform invoked launcher %d times", calls)
+				}
+				if mode != "already-started" && out.Started {
+					t.Fatal("unsupported platform reported installer started")
+				}
+				return
+			}
 			if (err == nil) != (mode == "success") {
 				t.Fatalf("unexpected error: %v", err)
 			}

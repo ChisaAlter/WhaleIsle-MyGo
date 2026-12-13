@@ -47,7 +47,7 @@ type frameCollapseTracker struct {
 type conversationViewLayout struct {
 	muted               ui.Color
 	themeColors         theme.Colors
-	rawInteraction      interaction.ViewState
+	rawInteraction      *interaction.ViewState
 	interactionSnapshot interaction.ViewState
 	inspectToolCall     func(string)
 	phase               conversationLayoutPhase
@@ -69,11 +69,184 @@ type conversationViewLayout struct {
 	collapseTracker     *frameCollapseTracker
 }
 
+type composerAdapter struct {
+	store *session.Store
+
+	selectedID            string
+	stopHost              uint64
+	stopGen               uint64
+	stopTurn              float64
+	draft                 *string
+	composerState         *composer.DraftState
+	workspaceRoot         string
+	fileBindingID         string
+	canAddSelectionToChat bool
+	editMessageSeq        *float64
+	onCreateSession       func()
+	onDownloadSessionLog  func(string)
+	projects              projects.Model
+	presetPickLabel       string
+
+	collapseTracker *frameCollapseTracker
+	enterScroll     *conversationEnterScroll
+	residentCard    *ui.Rect
+	enterCard       *ui.Rect
+	invalidate      func()
+
+	composer composer.Model
+	goalDock chat.PlanBoardModel
+}
+
+func (a *composerAdapter) bind(store *session.Store) {
+	a.store = store
+	a.composer = composer.Model{}
+	a.goalDock = chat.PlanBoardModel{}
+	if store == nil {
+		return
+	}
+	a.goalDock.OnEditGoal = func(objective string) { store.EditGoal(context.Background(), objective) }
+	a.goalDock.OnCompleteGoal = func() { store.CompleteGoal(context.Background()) }
+	a.goalDock.OnClearGoal = func() { store.ClearGoal(context.Background()) }
+	a.goalDock.OnPauseGoal = func() { store.PauseGoal(context.Background()) }
+	a.goalDock.OnResumeGoal = func() { store.ResumeGoal(context.Background()) }
+
+	a.composer.OnAcceptNextPrompt = func() string { return store.AcceptNextPrompt(a.composer.NextPrompt) }
+	a.composer.OnWorkspaceReference = func(ref filelink.Reference) error {
+		return insertWorkspaceReference(Model{
+			Store:                 store,
+			ComposerState:         a.composerState,
+			CanAddSelectionToChat: a.canAddSelectionToChat,
+			WorkspaceRoot:         a.workspaceRoot,
+			FileBindingID:         a.fileBindingID,
+		}, ref)
+	}
+	a.composer.OnCancelEdit = func() {
+		if a.composerState != nil {
+			a.composerState.EndEdit()
+		}
+	}
+	a.composer.OnExpandCollapsed = func() {
+		if a.collapseTracker != nil && a.enterScroll != nil {
+			a.collapseTracker.state = composer.PinComposerExpanded(a.enterScroll.scroll.Y)
+		}
+	}
+	a.composer.OnCardLayout = func(r ui.Rect) {
+		if a.enterCard != nil {
+			*a.enterCard = r
+		}
+		if r.W > 0 && r.H > 0 && a.residentCard != nil {
+			changed := a.residentCard.W != r.W || a.residentCard.H != r.H
+			*a.residentCard = r
+			if changed && a.invalidate != nil {
+				a.invalidate()
+			}
+		}
+	}
+	a.composer.OnAgentPresetIntroduced = store.AcknowledgeAgentPresetIntroduction
+	a.composer.OnRetrySlashCommands = func() { store.RefreshSlashCommands(context.Background()) }
+	a.composer.ExtraActions = func(c *ui.Context) { projects.ProjectStopButton(c, a.projects, a.selectedID) }
+	a.composer.OnSend = func(text string) {
+		editSeq := float64(0)
+		if a.editMessageSeq != nil {
+			editSeq = *a.editMessageSeq
+			*a.editMessageSeq = 0
+		}
+		if editSeq > 0 {
+			store.SendPromptEdit(context.Background(), text, editSeq)
+		} else {
+			store.SendPrompt(context.Background(), text)
+		}
+	}
+	a.composer.OnStop = func() {
+		cancelCapturedResponseKeys(store, a.selectedID, a.stopHost, a.stopGen, a.stopTurn)
+	}
+	a.composer.OnModelChange = func(label string) {
+		if choice, ok := a.composer.Snapshot.ModelChoices[label]; ok {
+			store.SelectModelSelectionForSessionID(context.Background(), a.selectedID, choice)
+		}
+	}
+	a.composer.OnRetryModels = func() {
+		store.RefreshModelCatalog(context.Background())
+		store.RefreshProjections(context.Background())
+	}
+	a.composer.OnModelEffortChange = func(label string) {
+		if choice, ok := a.composer.Snapshot.ModelEffortChoices[label]; ok {
+			store.SelectModelEffortSelectionForSessionID(context.Background(), a.selectedID, choice)
+		}
+	}
+	a.composer.OnModelAndEffortChange = func(modelLabel, effortLabel string) {
+		if byEffort, ok := a.composer.Snapshot.ModelCatalogEffortChoices[modelLabel]; ok {
+			if choice, ok := byEffort[effortLabel]; ok {
+				store.SelectModelSelectionForSessionID(context.Background(), a.selectedID, choice)
+			}
+		}
+	}
+	a.composer.OnExitPlanMode = func() { store.ExitPlanMode(context.Background(), a.selectedID) }
+	a.composer.OnRetryPermissions = func() {
+		store.RefreshPermissionCatalog(context.Background())
+		store.RefreshProjections(context.Background())
+	}
+	a.composer.OnPermissionChange = func(label string) {
+		store.SelectPermissionValueForSession(context.Background(), a.selectedID, label)
+	}
+	a.composer.OnAgentPresetChange = func(label string) {
+		store.SelectAgentPresetIDForSession(context.Background(), a.selectedID, label)
+	}
+	a.composer.OnClearDraft = func() {
+		if a.draft != nil {
+			*a.draft = ""
+		}
+		if a.editMessageSeq != nil {
+			*a.editMessageSeq = 0
+		}
+	}
+	a.composer.OnNewSession = func() {
+		if a.onCreateSession != nil {
+			a.onCreateSession()
+		} else {
+			store.CreateSession(context.Background())
+		}
+	}
+	a.composer.OnExecuteSlash = func(ctx context.Context, line string) {
+		_ = store.ExecuteCommandLine(ctx, line)
+	}
+	a.composer.OnPickCommand = func(generation uint64, sessionID, line string) {
+		current := store.Published().Value
+		if generation != current.ComposerHostGeneration || sessionID != current.SelectedID {
+			return
+		}
+		if strings.TrimSpace(line) == "/export" && a.onDownloadSessionLog != nil {
+			for _, descriptor := range current.SlashCommands {
+				if descriptor.Name == "export" && descriptor.Input == nil && descriptor.DefinitionId != nil && *descriptor.DefinitionId == "@deepseek-ai/dsh-session-log-export" {
+					a.onDownloadSessionLog(sessionID)
+					return
+				}
+			}
+		}
+		store.PickComposerCommand(generation, sessionID, line)
+	}
+	a.composer.OnLoadNativeCommandOptions = store.LoadNativeCommandOptions
+	a.composer.OnSelectNativeCommandModel = store.SelectNativeCommandModel
+	a.composer.OnSelectNativeCommandPermission = store.SelectNativeCommandPermission
+	a.composer.OnUseBusyEnterSetting = store.UseBusyEnterSetting
+	a.composer.OnPromptModeChange = func(mode session.PromptMode) {
+		store.SetPromptMode(mode)
+	}
+}
+
+func frameComposerAdapter(c *ui.Context, store *session.Store) *composerAdapter {
+	a := ui.Local(c.Root(), "frame-composer-adapter", func() composerAdapter { return composerAdapter{} })
+	if a.store != store {
+		a.bind(store)
+	}
+	return a
+}
+
 func updateComposerCollapse(
 	conversationArea ui.Element,
 	m *Model,
-	snap session.ViewState,
-	rawInteraction interaction.ViewState,
+	snap *session.ViewState,
+	rawInteraction *interaction.ViewState,
 	phase conversationLayoutPhase,
 	emptyHero, takeover bool,
 	enterScroll *conversationEnterScroll,
@@ -87,7 +260,7 @@ func updateComposerCollapse(
 	editing := m.ComposerState != nil && m.ComposerState.EditSeq > 0
 	collapseGuards := composer.ComposerCollapseGuards{
 		ActivePhase:              phase == conversationActive && !emptyHero && !takeover,
-		HasPendingInteraction:    viewHasPendingStop(rawInteraction),
+		HasPendingInteraction:    viewHasPendingStop(*rawInteraction),
 		HasMultilineOrAttachment: strings.Contains(derefString(m.Draft), "\n") || (m.ComposerState != nil && len(m.ComposerState.Attachments) > 0),
 		HasEditSession:           editing,
 	}
@@ -119,15 +292,15 @@ func updateComposerCollapse(
 func paintConversationAreaPtr(
 	c *ui.Context,
 	m *Model,
-	snap session.ViewState,
-	rawInteraction interaction.ViewState,
+	snap *session.ViewState,
+	rawInteraction *interaction.ViewState,
 	colors theme.Colors,
 	muted ui.Color,
 	inspectToolCall func(string),
 ) {
-	phase := conversationPhase(snap, viewHasSessionInteractions(rawInteraction))
+	phase := conversationPhase(*snap, viewHasSessionInteractions(*rawInteraction))
 	emptyHero := phase == conversationHero
-	interactionSnapshot, takeover := composerInteraction(rawInteraction)
+	interactionSnapshot, takeover := composerInteraction(*rawInteraction)
 	// Electron chat chrome sits ~20 DIP lower than the rail brand (caption
 	// overlay). Add top inset on the chat column only — not the rail.
 	conversationArea := ui.Column(c.Key(frameKey2{tag: "conversation-files", a: snap.SelectedID})).Grow(1).MinWidth(0).MinHeight(0)
@@ -137,8 +310,8 @@ func paintConversationAreaPtr(
 		}
 		conversationArea.Radius(0).Padding(0)
 	}
-	enter := conversationEnterLazy(c, conversationArea, conversationEnterOwner(snap), emptyHero, snap.PromptAttempted, func() string {
-		return conversationEnterStructure(*m, snap, phase, takeover)
+	enter := conversationEnterLazy(c, conversationArea, conversationEnterOwner(*snap), emptyHero, snap.PromptAttempted, func() string {
+		return conversationEnterStructure(*m, *snap, phase, takeover)
 	})
 	if takeover || phase == conversationSettling {
 		enter.cancel()
@@ -146,7 +319,8 @@ func paintConversationAreaPtr(
 	residentCard := ui.Local(conversationArea, frameKey3{tag: "interaction-resident-card", a: snap.PlanHistoryBinding, b: snap.SelectedID}, func() ui.Rect { return ui.Rect{} })
 	enterScroll := ui.Local(conversationArea, "conversation-enter-scroll", func() conversationEnterScroll { return conversationEnterScroll{} })
 	enterScroll.signal(enter, c.Now())
-	v := &conversationViewLayout{
+	v := ui.Local(conversationArea, "conversation-view-layout", func() conversationViewLayout { return conversationViewLayout{} })
+	*v = conversationViewLayout{
 		themeColors:         colors,
 		muted:               muted,
 		rawInteraction:      rawInteraction,
@@ -160,6 +334,19 @@ func paintConversationAreaPtr(
 		enterScroll:         enterScroll,
 	}
 	v.collapseTracker, v.composerCollapsed, v.pendingSubmission = updateComposerCollapse(conversationArea, m, snap, rawInteraction, phase, emptyHero, takeover, enterScroll)
+	m.Sizes.discardStaleChatSearchHandoff(snap)
+	paneTab := "chat"
+	if m.ChatPaneTab != nil && strings.TrimSpace(*m.ChatPaneTab) != "" {
+		paneTab = strings.TrimSpace(*m.ChatPaneTab)
+	}
+	if m.DisableDeveloperTools && paneTab == "trajectory" {
+		paneTab = "chat"
+	}
+	v.paneTab = paneTab
+	chatFind := m.Sizes.ensureChatFind()
+	if chatFind != nil && allowChatFindShortcut(m, v.paneTab, true) && conversationArea.Shortcut(ui.Cmd, ui.KeyF) {
+		chatFind.TriggerOpen()
+	}
 	conversationArea.Children(func() {
 		if mainSubagentConversationBodyPtr(c, m) {
 			enter.cancel()
@@ -177,11 +364,11 @@ func paintConversationAreaPtr(
 			m.HostStatus(c)
 		}
 		chat.StatusView(c, chat.Model{
-			Snapshot: snap, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
+			Snapshot: *snap, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
 			ConnectionBanner: m.ConnectionBanner, OnReconnect: m.OnReconnect,
 			CheckpointBanner: m.CheckpointBanner, OnRetryCheckpoint: m.OnRetryCheckpoint,
 		})
-		conversationHistoryStatus(c, *m, snap, muted)
+		conversationHistoryStatus(c, *m, *snap, muted)
 		// ConversationRoot: same chatContent column for transcript + docked composer.
 		chatRegion := ui.Column(c).Key("conversation-body").Label("Conversation body").Grow(1).MinHeight(0)
 		heroTrack := ui.Local(chatRegion, "hero-track-state", func() heroTrackState { return heroTrackState{} })
@@ -211,7 +398,7 @@ func paintConversationAreaPtr(
 				c.Invalidate()
 			}
 		})
-		bindChatStopRegion(chatRegion, m, snap)
+		bindChatStopRegion(chatRegion, m, *snap)
 		chatRegion.Children(func() {
 			paneTab := "chat"
 			if m.ChatPaneTab != nil && strings.TrimSpace(*m.ChatPaneTab) != "" {
@@ -259,7 +446,7 @@ func paintConversationAreaPtr(
 	})
 }
 
-func paintConversationTranscript(c *ui.Context, m *Model, snap session.ViewState, transcript ui.Element, v *conversationViewLayout) {
+func paintConversationTranscript(c *ui.Context, m *Model, snap *session.ViewState, transcript ui.Element, v *conversationViewLayout) {
 	transcriptWidth, sideGrow := v.chatContentW, float32(1)
 	if v.paneTab == "trajectory" {
 		// The original trajectory ledger fills ConversationRoot.
@@ -282,7 +469,7 @@ func paintConversationTranscript(c *ui.Context, m *Model, snap session.ViewState
 	})
 	if v.paneTab != "trajectory" && snap.MessageCount() > 0 && m.ChatList != nil {
 		ui.Box(c).Key("turn-rail-seat").Attach(ui.AnchorRight, ui.AnchorRight).Right(6).Children(func() {
-			railModel := chat.Model{Snapshot: snap, ThemeID: m.ThemeID, SystemDark: m.SystemDark, List: m.ChatList, Preferences: m.ChatPreferences, ThinkingExpanded: m.ThinkingExpanded, OnLoadEarlier: func() { m.Store.LoadEarlierHistory(context.Background()) }}
+			railModel := chat.Model{Snapshot: *snap, ThemeID: m.ThemeID, SystemDark: m.SystemDark, List: m.ChatList, Preferences: m.ChatPreferences, ThinkingExpanded: m.ThinkingExpanded, OnLoadEarlier: func() { m.Store.LoadEarlierHistory(context.Background()) }}
 			chat.TurnRailView(c, railModel, transcriptWidth, func(seq float64) {
 				chat.ScrollToMessageSeq(railModel, seq, ui.Start)
 				if m.Store != nil {
@@ -302,7 +489,7 @@ func paintConversationTranscript(c *ui.Context, m *Model, snap session.ViewState
 	paintConversationWidthControlsPtr(c, m, transcript, v.contentAxis, v.paneTab != "trajectory", &v.enterScroll.scroll)
 }
 
-func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, transcriptWidth float32, v *conversationViewLayout) {
+func paintConversationChatPane(c *ui.Context, m *Model, snap *session.ViewState, transcriptWidth float32, v *conversationViewLayout) {
 	if v.paneTab == "trajectory" {
 		if m.Store != nil && !m.Store.TrajectoryEnabled() &&
 			snap.TrajectoryMessages == nil && snap.TrajectoryRequests == nil && snap.TrajectoryRequestHeaders == nil {
@@ -320,7 +507,7 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, 
 		// Electron ui-trajectory: toolbar + timeline + ledger (not PlanBoard).
 		chat.TrajectoryView(c, chat.TrajectoryModel{
 			PaneWidth:      transcriptWidth,
-			Snapshot:       snap,
+			Snapshot:       *snap,
 			ThemeID:        m.ThemeID,
 			SystemDark:     m.SystemDark,
 			List:           m.ChatList,
@@ -354,17 +541,25 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, 
 		editingSeq = m.ComposerState.EditSeq
 		editReturnSeq = &m.ComposerState.EditReturnSeq
 	}
+	chatFind := m.Sizes.ensureChatFind()
+	if chatFind != nil {
+		if handoff := m.Sizes.consumeChatSearchHandoff(snap); handoff != nil {
+			chatFind.QueueHandoff(snap.PlanHistoryBinding, snap.SelectedID, *handoff)
+		}
+	}
 	chat.View(c, chat.Model{
 		OnPreviewDeliverablePresentation: m.OnPreviewDeliverablePresentation,
 		OnInspectToolCall:                inspectActionFor(v.inspectToolCall, m.toolCallInspector()),
 		TurnContributions:                m.ConversationTurnContributions,
 		Inspector:                        navigation,
+		Find:                             chatFind,
+		AllowFindShortcut:                func() bool { return allowChatFindShortcut(m, v.paneTab, false) },
 		GroupRoom:                        m.GroupRoom, GroupMembers: m.GroupMembers, OnReplyGroupThread: m.OnReplyGroupThread,
 		DisableDeveloperTools: m.DisableDeveloperTools,
 		Preferences:           m.ChatPreferences,
 		CotTranslationStore:   m.CotTranslationStore,
 		ScheduleStore:         m.ScheduleStore, OnOpenScheduleTask: m.OnOpenScheduleTask,
-		Snapshot:           snap,
+		Snapshot:           *snap,
 		ContentWidth:       v.contentAxis,
 		ThemeID:            m.ThemeID,
 		SystemDark:         m.SystemDark,
@@ -401,7 +596,7 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, 
 			}
 		},
 		OnEditMessage: func(seq float64, body string) {
-			if m.ComposerState != nil && session.CanEditMessage(snap, seq) {
+			if m.ComposerState != nil && session.CanEditMessage(*snap, seq) {
 				m.ComposerState.BeginEdit(snap.SelectedID, seq, body)
 			}
 		},
@@ -437,12 +632,13 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, 
 	}
 }
 
-func conversationPlanBoardModel(m *Model, snap session.ViewState, pendingSubmission, hideGoal, hideQueue bool) chat.PlanBoardModel {
+func conversationPlanBoardModel(m *Model, snap *session.ViewState, pendingSubmission, hideGoal, hideQueue bool) chat.PlanBoardModel {
+	selectedID := snap.SelectedID
 	return chat.PlanBoardModel{
 		Board:             snap.PlanBoard,
 		PendingSubmission: pendingSubmission,
 		HideGoal:          hideGoal,
-		LoadQueueImage:    m.Store.QueueImageLoader(snap.SelectedID, snap.PlanBoard.QueueActions.Scope),
+		LoadQueueImage:    m.Store.QueueImageLoader(selectedID, snap.PlanBoard.QueueActions.Scope),
 		ThemeID:           m.ThemeID,
 		SystemDark:        m.SystemDark,
 		HideQueue:         hideQueue,
@@ -467,26 +663,26 @@ func conversationPlanBoardModel(m *Model, snap session.ViewState, pendingSubmiss
 			m.Store.ResumeGoal(context.Background())
 		},
 		OnQueueRemove: func(itemID string) {
-			m.Store.UpdateQueue(context.Background(), snap.SelectedID, itemID, session.QueueActionRemove)
+			m.Store.UpdateQueue(context.Background(), selectedID, itemID, session.QueueActionRemove)
 		},
 		OnQueueSteer: func(itemID string) {
-			m.Store.UpdateQueue(context.Background(), snap.SelectedID, itemID, session.QueueActionSteer)
+			m.Store.UpdateQueue(context.Background(), selectedID, itemID, session.QueueActionSteer)
 		},
 		QueueEditor: snap.QueueEditor,
 		OnQueueEdit: func(itemID, _ string) {
-			m.Store.BeginQueueEditForSession(context.Background(), snap.SelectedID, itemID)
+			m.Store.BeginQueueEditForSession(context.Background(), selectedID, itemID)
 		},
 		OnChangeQueueEdit: m.Store.ChangeQueueEdit,
 		OnCancelQueueEdit: m.Store.CancelQueueEdit,
 		OnSaveQueueEdit:   func(token uint64) { m.Store.SaveQueueEdit(context.Background(), token) },
 		OnQueueMove: func(itemID string, toIndex int) {
-			m.Store.MoveQueue(context.Background(), snap.SelectedID, itemID, toIndex)
+			m.Store.MoveQueue(context.Background(), selectedID, itemID, toIndex)
 		},
 		QueueMoveFailed: strings.HasPrefix(snap.LastAction, "queue: "),
 	}
 }
 
-func paintConversationComposerSeat(c *ui.Context, m *Model, snap session.ViewState, v *conversationViewLayout) {
+func paintConversationComposerSeat(c *ui.Context, m *Model, snap *session.ViewState, v *conversationViewLayout) {
 	// Electron keeps the composer seat mounted on the trajectory tab
 	// (data-conversation-composer-overlay); do not hide it.
 	// ConversationRoot.composerSeat is flex:none: the transcript
@@ -520,14 +716,11 @@ func paintConversationComposerSeat(c *ui.Context, m *Model, snap session.ViewSta
 					conversationHeroHeadline(c, *m, v.themeColors)
 				})
 			}
-			chat.GoalDockView(c, chat.PlanBoardModel{
-				Board: snap.PlanBoard, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
-				OnEditGoal:     func(objective string) { m.Store.EditGoal(context.Background(), objective) },
-				OnCompleteGoal: func() { m.Store.CompleteGoal(context.Background()) },
-				OnClearGoal:    func() { m.Store.ClearGoal(context.Background()) },
-				OnPauseGoal:    func() { m.Store.PauseGoal(context.Background()) },
-				OnResumeGoal:   func() { m.Store.ResumeGoal(context.Background()) },
-			}, m.Store)
+			adapter := frameComposerAdapter(c, m.Store)
+			adapter.goalDock.Board = snap.PlanBoard
+			adapter.goalDock.ThemeID = m.ThemeID
+			adapter.goalDock.SystemDark = m.SystemDark
+			chat.GoalDockViewPtr(c, &adapter.goalDock, m.Store)
 			if m.Interactions != nil {
 				viewSnap := v.interactionSnapshot
 				viewSnap.QuestionHistory = nil
@@ -553,7 +746,7 @@ func paintConversationComposerSeat(c *ui.Context, m *Model, snap session.ViewSta
 				ordinary.Absolute().Top(0).Left(0).Right(0).Invisible()
 			}
 			ordinary.Children(func() {
-				if projects.ConversationComposer(c, m.Projects, snap.SelectedID, selectedConversationParent(snap)) {
+				if projects.ConversationComposer(c, m.Projects, snap.SelectedID, selectedConversationParent(*snap)) {
 					return
 				}
 				if !v.emptyHero {
@@ -561,19 +754,19 @@ func paintConversationComposerSeat(c *ui.Context, m *Model, snap session.ViewSta
 					// expanded plan board keeps goal/todo/plan sections only.
 					chat.QueueDockView(c, conversationPlanBoardModel(m, snap, v.pendingSubmission, false, false))
 				}
-				paintConversationComposer(c, m, snap, v)
+				paintConversationComposer(c, m, snap, v, adapter)
 				if v.emptyHero {
-					projects.HeroOption(c, m.Projects, snap, m.OnPickHeroWorkspace)
+					projects.HeroOption(c, m.Projects, *snap, m.OnPickHeroWorkspace)
 					// Padding belongs to the centered composerHero item.
 					ui.Box(c).Key("conversation-hero-stack-foot").Height(conversationHeroStackFoot).Shrink(0)
 				} else {
 					// sessioncost owns the whole compact statistics row;
 					// painting the chat line as well duplicated it.
 					if !costui.OwnsPerformanceStats {
-						chat.PerformanceUsageView(c, snap, m.ChatPreferences.PerformanceUsage, v.muted)
+						chat.PerformanceUsageView(c, *snap, m.ChatPreferences.PerformanceUsage, v.muted)
 					}
 					costModel := m.SessionCost
-					costModel.Snapshot = snap
+					costModel.Snapshot = *snap
 					if !composerTelemetryDock(c, snap, costModel, v.muted) {
 						costui.View(c, costModel, v.muted)
 					}
@@ -584,7 +777,7 @@ func paintConversationComposerSeat(c *ui.Context, m *Model, snap session.ViewSta
 	})
 }
 
-func paintConversationComposer(c *ui.Context, m *Model, snap session.ViewState, v *conversationViewLayout) {
+func paintConversationComposer(c *ui.Context, m *Model, snap *session.ViewState, v *conversationViewLayout, adapter *composerAdapter) {
 	// Prefer live commands/list from main; do not invent stub slash rows.
 	slashCatalog := m.ComposerSlash
 	filePaths := m.ComposerPaths
@@ -597,8 +790,8 @@ func paintConversationComposer(c *ui.Context, m *Model, snap session.ViewState, 
 	presetSelection := m.Store.AgentPresetSelection()
 	presetPick := m.AgentPresetPick
 	if presetSelection.Label != "" {
-		label := presetSelection.Label
-		presetPick = &label
+		adapter.presetPickLabel = presetSelection.Label
+		presetPick = &adapter.presetPickLabel
 	}
 	openModelSettings := m.OnOpenModelSettings
 	if openModelSettings == nil {
@@ -608,7 +801,8 @@ func paintConversationComposer(c *ui.Context, m *Model, snap session.ViewState, 
 		(m.ImageLightboxPath != nil && strings.TrimSpace(*m.ImageLightboxPath) != "") ||
 		snap.ArchiveConfirmation != nil ||
 		(m.FeedbackCommentMsgID != nil && strings.TrimSpace(*m.FeedbackCommentMsgID) != "")
-	m.Store.SetNextPromptEligible(!viewHasPendingStop(v.rawInteraction) && composer.NextPromptEligible(snap, m.ComposerState, m.ConversationPreferences.NextPrompt, v.emptyHero))
+	hasPendingStop := viewHasPendingStop(*v.rawInteraction)
+	m.Store.SetNextPromptEligible(!hasPendingStop && composer.NextPromptEligible(*snap, m.ComposerState, m.ConversationPreferences.NextPrompt, v.emptyHero))
 	nextPrompt := m.Store.NextPromptSnapshot()
 	editing := m.ComposerState != nil && m.ComposerState.EditSeq > 0
 	if !v.emptyHero {
@@ -621,192 +815,106 @@ func paintConversationComposer(c *ui.Context, m *Model, snap session.ViewState, 
 			PendingSubmission: v.pendingSubmission,
 		})
 	}
-	stopStore, stopSel, stopHost, stopGen, stopTurn := m.Store, snap.SelectedID, snap.ComposerHostGeneration, snap.StopGeneration, snap.StopTurnSeq
-	composer.View(c, composer.Model{
-		Media:              m.Media,
-		GroupMembers:       m.GroupMembers,
-		NextPrompt:         nextPrompt,
-		OnAcceptNextPrompt: func() string { return m.Store.AcceptNextPrompt(nextPrompt) },
-		// The composer beam and the typing echo are two of the effects minimal
-		// mode pauses; the stored host preference runs again once it is off.
-		ComposerBeam:         m.ConversationPreferences.ComposerBeam && !renderpolicy.Minimal(),
-		ComposerBeamStyle:    m.ConversationPreferences.ComposerBeamStyle,
-		TypingFx:             m.ConversationPreferences.TypingFx && !renderpolicy.Minimal(),
-		TypingFxStyle:        m.ConversationPreferences.TypingFxStyle,
-		ResizeEnabled:        m.ConversationPreferences.ComposerResize,
-		Resize:               m.ComposerResize,
-		ResizeMaxWidth:       maxf(0, m.Sizes.Center-conversationScrollGutter-32),
-		OnResizeEnd:          m.OnComposerResizeEnd,
-		Snapshot:             snap,
-		ThemeID:              m.ThemeID,
-		SystemDark:           m.SystemDark,
-		WorkspaceRoot:        m.WorkspaceRoot,
-		Inert:                composer.RequiresWorkspace(snap, v.emptyHero),
-		HostPlaceholder:      m.HostPlaceholder,
-		OnRequestWorkspace:   m.OnPickHeroWorkspace,
-		Draft:                m.Draft,
-		State:                m.ComposerState,
-		OnSubmit:             m.OnSubmitComposer,
-		OnSubmitGesture:      m.OnSubmitComposerGesture,
-		OnOpenURL:            m.OnOpenCitationURL,
-		OnOpenReference:      m.OnOpenDeliverable,
-		OnAttachFiles:        m.OnAttachComposerFiles,
-		OnRetryAttachment:    m.OnRetryComposerFile,
-		OnWorkspaceReference: func(ref filelink.Reference) error { return insertWorkspaceReference(*m, ref) },
-		OnPasteImage:         m.OnPasteComposerImage,
-		Editing:              editing,
-		OnCancelEdit: func() {
-			if m.ComposerState != nil {
-				m.ComposerState.EndEdit()
-			}
-		},
-		Hero:                 v.emptyHero,
-		Collapsed:            !v.emptyHero && v.composerCollapsed,
-		SuppressBackdropBlur: suppressComposerBlur,
-		OnExpandCollapsed:    func() { v.collapseTracker.state = composer.PinComposerExpanded(v.enterScroll.scroll.Y) },
-		OnCardLayout: func(r ui.Rect) {
-			v.enterCard = r
-			if r.W > 0 && r.H > 0 {
-				changed := v.residentCard.W != r.W || v.residentCard.H != r.H
-				*v.residentCard = r
-				if changed {
-					c.Invalidate()
-				}
-			}
-		},
-		ModelPick:               m.ModelPick,
-		PermissionOptions:       permissionOptions,
-		AgentPresetOptions:      agentPresetOptions,
-		PermissionPick:          m.PermissionPick,
-		AgentPresetPick:         presetPick,
-		AgentPresetSelection:    presetSelection,
-		OnAgentPresetIntroduced: m.Store.AcknowledgeAgentPresetIntroduction,
-		SlashCatalog:            slashCatalog,
-		OnRetrySlashCommands:    func() { m.Store.RefreshSlashCommands(context.Background()) },
-		FilePaths:               filePaths,
-		OnSearchFileRefs:        m.OnSearchFileRefs,
-		OnSearchReferences:      m.OnSearchReferences,
-		OnQueryReferences:       m.OnQueryReferences,
-		ExtraActions:            func(c *ui.Context) { projects.ProjectStopButton(c, m.Projects, snap.SelectedID) },
-		SuggestList:             m.ComposerSuggest,
-		SkillsOpen:              m.ComposerSkillsOpen,
-		Skills:                  snap.SkillOptions,
-		SkillsList:              m.ComposerSkillsList,
-		SkillsFilter:            m.ComposerSkillsFilter,
-		SkillHubHits:            snap.SkillHubHits,
-		OnSearchSkillHub:        m.OnSearchSkillHub,
-		OnInstallSkillHub:       m.OnInstallSkillHub,
-		OnDeleteSkill:           m.OnDeleteSkill,
-		SkillCreateName:         m.SkillCreateName,
-		OnCreateSkill:           m.OnCreateSkill,
-		OnToggleSkillModel:      m.OnToggleSkillModel,
-		ChipEdit:                m.ComposerChipEdit,
-		UseTextInputClient:      m.UseComposerTextInput,
-		TextInput:               m.ComposerTextInput,
-		OnSend: func(text string) {
-			editSeq := float64(0)
-			if m.EditMessageSeq != nil {
-				editSeq = *m.EditMessageSeq
-				*m.EditMessageSeq = 0
-			}
-			if editSeq > 0 {
-				m.Store.SendPromptEdit(context.Background(), text, editSeq)
-			} else {
-				m.Store.SendPrompt(context.Background(), text)
-			}
-		},
-		StopBlocked: viewHasPendingStop(v.rawInteraction),
-		OnStop:      func() { cancelCapturedResponseKeys(stopStore, stopSel, stopHost, stopGen, stopTurn) },
-		OnModelChange: func(label string) {
-			if choice, ok := snap.ModelChoices[label]; ok {
-				m.Store.SelectModelSelectionForSessionID(context.Background(), snap.SelectedID, choice)
-			}
-		},
-		OnRetryModels: func() {
-			m.Store.RefreshModelCatalog(context.Background())
-			m.Store.RefreshProjections(context.Background())
-		},
-		OnOpenModelSettings: openModelSettings,
-		OnModelEffortChange: func(label string) {
-			if choice, ok := snap.ModelEffortChoices[label]; ok {
-				m.Store.SelectModelEffortSelectionForSessionID(context.Background(), snap.SelectedID, choice)
-			}
-		},
-		OnModelAndEffortChange: func(modelLabel, effortLabel string) {
-			if byEffort, ok := snap.ModelCatalogEffortChoices[modelLabel]; ok {
-				if choice, ok := byEffort[effortLabel]; ok {
-					m.Store.SelectModelSelectionForSessionID(context.Background(), snap.SelectedID, choice)
-				}
-			}
-		},
-		OnExitPlanMode: func() { m.Store.ExitPlanMode(context.Background(), snap.SelectedID) },
-		OnRetryPermissions: func() {
-			m.Store.RefreshPermissionCatalog(context.Background())
-			m.Store.RefreshProjections(context.Background())
-		},
-		OnPermissionChange: func(label string) {
-			m.Store.SelectPermissionValueForSession(context.Background(), snap.SelectedID, label)
-		},
-		OnAgentPresetChange: func(label string) {
-			m.Store.SelectAgentPresetIDForSession(context.Background(), snap.SelectedID, label)
-		},
-		OnClearDraft: func() {
-			if m.Draft != nil {
-				*m.Draft = ""
-			}
-			if m.EditMessageSeq != nil {
-				*m.EditMessageSeq = 0
-			}
-		},
-		OnNewSession: func() {
-			if m.OnCreateSession != nil {
-				m.OnCreateSession()
-			} else {
-				m.Store.CreateSession(context.Background())
-			}
-		},
-		OnExecuteSlash: func(ctx context.Context, line string) {
-			_ = m.Store.ExecuteCommandLine(ctx, line)
-		},
-		OnPickCommand: func(generation uint64, sessionID, line string) {
-			current := m.Store.Published().Value
-			if generation != current.ComposerHostGeneration || sessionID != current.SelectedID {
-				return
-			}
-			if strings.TrimSpace(line) == "/export" && m.OnDownloadSessionLog != nil {
-				for _, descriptor := range current.SlashCommands {
-					if descriptor.Name == "export" && descriptor.Input == nil && descriptor.DefinitionId != nil && *descriptor.DefinitionId == "@deepseek-ai/dsh-session-log-export" {
-						m.OnDownloadSessionLog(sessionID)
-						return
-					}
-				}
-			}
-			m.Store.PickComposerCommand(generation, sessionID, line)
-		},
-		OnNativeCommandAction:           m.OnNativeCommandAction,
-		OnLoadNativeCommandOptions:      m.Store.LoadNativeCommandOptions,
-		OnSelectNativeCommandModel:      m.Store.SelectNativeCommandModel,
-		OnSelectNativeCommandPermission: m.Store.SelectNativeCommandPermission,
-		OnNativeCommandChanged:          m.OnNativeCommandChanged,
-		OnToggleSkills:                  m.OnToggleComposerSkills,
-		OnPickDirectory:                 m.OnPickComposerDirectory,
-		OnPickImage:                     m.OnPickComposerImage,
-		OnPickSpeech:                    m.OnPickComposerSpeech,
-		Voice:                           m.ComposerVoice,
-		OnStartVoice:                    m.OnStartComposerVoice,
-		OnVoiceSettings:                 m.OnVoiceSettings,
-		OnStopVoice:                     m.OnStopComposerVoice,
-		OnCancelVoice:                   m.OnCancelComposerVoice,
-		OnInsertVoice:                   m.OnInsertComposerVoice,
-		OnCycleSpeech:                   m.OnCycleComposerSpeech,
-		OnPickHeroWorkspace:             m.OnPickHeroWorkspace,
-		WorkspacePickerAnchor:           m.WorkspacePickerAnchor,
-		OnNoDirectory:                   m.OnNoDirectory,
-		OnUseBusyEnterSetting:           m.Store.UseBusyEnterSetting,
-		OnPromptModeChange: func(mode session.PromptMode) {
-			m.Store.SetPromptMode(mode)
-		},
-	})
+
+	adapter.selectedID = snap.SelectedID
+	adapter.stopHost = snap.ComposerHostGeneration
+	adapter.stopGen = snap.StopGeneration
+	adapter.stopTurn = snap.StopTurnSeq
+	adapter.draft = m.Draft
+	adapter.composerState = m.ComposerState
+	adapter.workspaceRoot = m.WorkspaceRoot
+	adapter.fileBindingID = m.FileBindingID
+	adapter.canAddSelectionToChat = m.CanAddSelectionToChat
+	adapter.editMessageSeq = m.EditMessageSeq
+	adapter.onCreateSession = m.OnCreateSession
+	adapter.onDownloadSessionLog = m.OnDownloadSessionLog
+	adapter.projects = m.Projects
+	adapter.collapseTracker = v.collapseTracker
+	adapter.enterScroll = v.enterScroll
+	adapter.residentCard = v.residentCard
+	adapter.enterCard = &v.enterCard
+	adapter.invalidate = c.Services().Invalidate
+
+	cm := &adapter.composer
+	cm.Media = m.Media
+	cm.GroupMembers = m.GroupMembers
+	cm.NextPrompt = nextPrompt
+	// The composer beam and the typing echo are two of the effects minimal
+	// mode pauses; the stored host preference runs again once it is off.
+	cm.ComposerBeam = m.ConversationPreferences.ComposerBeam && !renderpolicy.Minimal()
+	cm.ComposerBeamStyle = m.ConversationPreferences.ComposerBeamStyle
+	cm.TypingFx = m.ConversationPreferences.TypingFx && !renderpolicy.Minimal()
+	cm.TypingFxStyle = m.ConversationPreferences.TypingFxStyle
+	cm.ResizeEnabled = m.ConversationPreferences.ComposerResize
+	cm.Resize = m.ComposerResize
+	cm.ResizeMaxWidth = maxf(0, m.Sizes.Center-conversationScrollGutter-32)
+	cm.OnResizeEnd = m.OnComposerResizeEnd
+	cm.Snapshot = *snap
+	cm.ThemeID = m.ThemeID
+	cm.SystemDark = m.SystemDark
+	cm.WorkspaceRoot = m.WorkspaceRoot
+	cm.Inert = composer.RequiresWorkspace(*snap, v.emptyHero)
+	cm.HostPlaceholder = m.HostPlaceholder
+	cm.OnRequestWorkspace = m.OnPickHeroWorkspace
+	cm.Draft = m.Draft
+	cm.State = m.ComposerState
+	cm.OnSubmit = m.OnSubmitComposer
+	cm.OnSubmitGesture = m.OnSubmitComposerGesture
+	cm.OnOpenURL = m.OnOpenCitationURL
+	cm.OnOpenReference = m.OnOpenDeliverable
+	cm.OnAttachFiles = m.OnAttachComposerFiles
+	cm.OnRetryAttachment = m.OnRetryComposerFile
+	cm.OnPasteImage = m.OnPasteComposerImage
+	cm.Editing = editing
+	cm.Hero = v.emptyHero
+	cm.Collapsed = !v.emptyHero && v.composerCollapsed
+	cm.SuppressBackdropBlur = suppressComposerBlur
+	cm.ModelPick = m.ModelPick
+	cm.PermissionOptions = permissionOptions
+	cm.AgentPresetOptions = agentPresetOptions
+	cm.PermissionPick = m.PermissionPick
+	cm.AgentPresetPick = presetPick
+	cm.AgentPresetSelection = presetSelection
+	cm.SlashCatalog = slashCatalog
+	cm.FilePaths = filePaths
+	cm.OnSearchFileRefs = m.OnSearchFileRefs
+	cm.OnSearchReferences = m.OnSearchReferences
+	cm.OnQueryReferences = m.OnQueryReferences
+	cm.SuggestList = m.ComposerSuggest
+	cm.SkillsOpen = m.ComposerSkillsOpen
+	cm.Skills = snap.SkillOptions
+	cm.SkillsList = m.ComposerSkillsList
+	cm.SkillsFilter = m.ComposerSkillsFilter
+	cm.SkillHubHits = snap.SkillHubHits
+	cm.OnSearchSkillHub = m.OnSearchSkillHub
+	cm.OnInstallSkillHub = m.OnInstallSkillHub
+	cm.OnDeleteSkill = m.OnDeleteSkill
+	cm.SkillCreateName = m.SkillCreateName
+	cm.OnCreateSkill = m.OnCreateSkill
+	cm.OnToggleSkillModel = m.OnToggleSkillModel
+	cm.ChipEdit = m.ComposerChipEdit
+	cm.UseTextInputClient = m.UseComposerTextInput
+	cm.TextInput = m.ComposerTextInput
+	cm.StopBlocked = hasPendingStop
+	cm.OnOpenModelSettings = openModelSettings
+	cm.OnNativeCommandAction = m.OnNativeCommandAction
+	cm.OnNativeCommandChanged = m.OnNativeCommandChanged
+	cm.OnToggleSkills = m.OnToggleComposerSkills
+	cm.OnPickDirectory = m.OnPickComposerDirectory
+	cm.OnPickImage = m.OnPickComposerImage
+	cm.OnPickSpeech = m.OnPickComposerSpeech
+	cm.Voice = m.ComposerVoice
+	cm.OnStartVoice = m.OnStartComposerVoice
+	cm.OnVoiceSettings = m.OnVoiceSettings
+	cm.OnStopVoice = m.OnStopComposerVoice
+	cm.OnCancelVoice = m.OnCancelComposerVoice
+	cm.OnInsertVoice = m.OnInsertComposerVoice
+	cm.OnCycleSpeech = m.OnCycleComposerSpeech
+	cm.OnPickHeroWorkspace = m.OnPickHeroWorkspace
+	cm.WorkspacePickerAnchor = m.WorkspacePickerAnchor
+	cm.OnNoDirectory = m.OnNoDirectory
+
+	composer.ViewPtr(c, cm)
 }
 
 var (
@@ -814,7 +922,7 @@ var (
 	telemetryCacheSVG = ui.MustParseSVG([]byte(`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" stroke-width="1"><path d="M13.1967 5.1869C13.7232 4.77378 14.0003 4.30517 14.0001 3.82819C14.0003 3.3512 13.7232 2.88259 13.1967 2.46947C12.6702 2.05635 11.9128 1.71328 11.0006 1.47475C10.0885 1.23621 9.05371 1.11062 8.00039 1.1106C6.94707 1.11057 5.9123 1.23612 5.00009 1.47461C4.08742 1.71301 3.32948 2.05604 2.80249 2.46919C2.2755 2.88235 1.99805 3.35106 1.99805 3.82819C1.99805 4.30531 2.2755 4.77402 2.80249 5.18718C3.32948 5.60033 4.08742 5.94336 5.00009 6.18176C5.9123 6.42025 6.94707 6.5458 8.00039 6.54578C9.05371 6.54575 10.0885 6.42016 11.0006 6.18163C11.9128 5.94309 12.6702 5.60002 13.1967 5.1869Z" stroke="currentColor"/><path d="M2 3.80371V11.7848" stroke="currentColor"/><path d="M14 3.80371V11.7848" stroke="currentColor"/><path d="M2 7.81396C2 8.60524 2.63214 9.36411 3.75736 9.92363C4.88258 10.4832 6.4087 10.7975 8 10.7975C9.5913 10.7975 11.1174 10.4832 12.2426 9.92363C13.3679 9.36411 14 8.60524 14 7.81396" stroke="currentColor"/><path d="M2 11.7847C2 12.6081 2.63214 13.3977 3.75736 13.98C4.88258 14.5622 6.4087 14.8893 8 14.8893C9.5913 14.8893 11.1174 14.5622 12.2426 13.98C13.3679 13.3977 14 12.6081 14 11.7847" stroke="currentColor"/></svg>`))
 )
 
-func composerTelemetryDock(c *ui.Context, snap session.ViewState, m costui.Model, muted ui.Color) bool {
+func composerTelemetryDock(c *ui.Context, snap *session.ViewState, m costui.Model, muted ui.Color) bool {
 	if snap.SelectedID == "" || m.State == nil {
 		return false
 	}
@@ -828,7 +936,7 @@ func composerTelemetryDock(c *ui.Context, snap session.ViewState, m costui.Model
 		}
 	}
 	memo := ui.Local(c.Root(), "dock-performance-history-derived", func() session.HistoryDerivedMemo { return session.HistoryDerivedMemo{} })
-	perfTokens, perfMS, _ := memo.RecordedPerformance(snap)
+	perfTokens, perfMS, _ := memo.RecordedPerformance(*snap)
 	var prompt, hit float64
 	for _, source := range snap.CostSources {
 		if source.ID != snap.SelectedID || source.Usage == nil {

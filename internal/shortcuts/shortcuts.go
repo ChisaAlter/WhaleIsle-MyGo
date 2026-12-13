@@ -90,8 +90,6 @@ func commandsForPlatform(platform string) []Command {
 				out[i].Default = ""
 			case "terminal.new":
 				out[i].Default = "Control+Shift+`"
-			case "terminal.find":
-				out[i].Default = "Mod+F"
 			}
 		}
 	}
@@ -172,7 +170,7 @@ func formatDisplayForPlatform(value, platform string) string {
 
 func Parse(raw string) (Chord, error) { return parseForPlatform(raw, runtime.GOOS) }
 func parseForPlatform(raw, platform string) (Chord, error) {
-	if platform == "windows" || platform == "darwin" {
+	if platform == "windows" || platform == "darwin" || platform == "linux" {
 		return parseDesktopChord(raw)
 	}
 	var chord Chord
@@ -457,6 +455,9 @@ func (e *Editor) ResetDraft(id string) {
 		}
 	}
 }
+func (e *Editor) ClearResetDraft(id string) {
+	delete(e.resetDrafts, id)
+}
 func (e *Editor) Discard() {
 	for id, p := range e.drafts {
 		*p = e.active[id]
@@ -464,6 +465,16 @@ func (e *Editor) Discard() {
 	clear(e.resetDrafts)
 	e.Err = ""
 	e.Recording = ""
+}
+func (e *Editor) DiscardRow(id string) {
+	if p := e.drafts[id]; p != nil {
+		*p = e.active[id]
+	}
+	delete(e.resetDrafts, id)
+	e.Err = ""
+	if e.Recording == id {
+		e.Recording = ""
+	}
 }
 
 func (e *Editor) SetReload(reload func() (map[string]string, error)) { e.reload = reload }

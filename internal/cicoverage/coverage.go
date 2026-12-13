@@ -53,50 +53,132 @@ var UncoveredExemptions = map[string]string{
 	"./tools/functional-local-settings-check": "build tag functionalacceptance only; the tests require a staged desktop runtime (WHALEISLE_FUNCTIONAL_RUNTIME with bundled node and vendor/deepseek-harness) plus explicit owned roots, so they run in the manual functional-acceptance harness rather than on a hosted runner",
 }
 
+// RaceUncoveredExemptions lists test packages that main-quality.yml
+// deliberately does not exercise with `go test -race`. Every entry needs a
+// clear technical reason why the package is restricted to non-race runners
+// (e.g. Windows-only assertions, CRLF checkout requirements, or upstream fork
+// packages not yet wired into -race). Stale entries whose package gains full
+// -race coverage or loses its tests fail TestAllTestedPackagesRaceCoveredByCI.
+var RaceUncoveredExemptions = map[string]string{
+	"./internal/desktop/editors":                           "Windows-only install path expansion and globbing assertions; runs on windows-latest without -race",
+	"./internal/desktop/importer":                          "Windows Electron profile path layout assertions; runs on windows-latest without -race",
+	"./internal/desktop/media":                             "Windows font-loading raster assertions fail on Linux fontconfig; runs on windows-latest without -race",
+	"./internal/desktop/pet":                               "anime4k provenance test asserts CRLF checkout bytes produced by windows-latest core.autocrlf=true; runs on windows-latest without -race",
+	"./internal/desktop/sshremote":                         "Windows DPAPI/credential tunnel secret migration assertions; runs on windows-latest without -race",
+	"./internal/installhealth":                             "Windows installer health check setup fails on Linux; runs on windows-latest without -race",
+	"./internal/ui/chat":                                   "Windows-only file:// path decoding, font metrics, and layout assertions (portability debt); runs on windows-latest without -race",
+	"./internal/ui/files":                                  "Windows-only file:// path decoding and local path assertions (portability debt); runs on windows-latest without -race",
+	"./internal/ui/market":                                 "Windows animated SVG static-frame rendering assertion fails on Linux; runs on windows-latest without -race",
+	"./internal/ui/pluginmanager":                          "Windows dark-theme button pixel assertion fails on Linux; runs on windows-latest without -race",
+	"./third_party/mygo":                                   "vendored third_party/mygo root package runs without -race in go-quality",
+	"./third_party/mygo/cmd/mygo":                          "vendored third_party/mygo CLI package runs without -race in go-quality",
+	"./third_party/mygo/examples/counter-native":           "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/examples/effort-slider":            "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/examples/gallery":                  "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/examples/vibrancy":                 "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/internal/accelerator":              "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/darwin":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/e2e":                      "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/fake":                     "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gamut":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gpu":                      "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gpu/d3d11":                "Windows Direct3D 11 GPU tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/d3d11/device":         "Windows Direct3D 11 device tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/d3d11/roundclip":      "Windows Direct3D 11 roundclip tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/gl":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gpu/metal":                "build tag darwin only; third_party/mygo Metal GPU tests are not wired into macos-native-packages",
+	"./third_party/mygo/internal/linux":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/platform":                 "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/raster":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/scene":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/svg":                      "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/text":                     "Windows DirectWrite text invariants run on windows-latest without -race",
+	"./third_party/mygo/internal/tsgen":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/uimigrate":                "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/uivet":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/update":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/windows":                  "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/plugins/fetch":                     "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/glass":                     "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/sqlite":                    "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/terminal":                  "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/terminal/internal/pty":     "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/terminal/internal/vt":      "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/updater":                   "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/updater/internal/markdown": "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/updater/native":            "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/websocket":                 "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/singleinstance":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/transfer":                          "vendored third_party/mygo package runs without -race in go-quality",
+	"./tools/functional-local-settings-check":              "build tag functionalacceptance only; requires staged desktop runtime outside hosted CI runners",
+}
+
 // UntestedInternalExemptions lists packages under internal/ that deliberately
 // have no *_test.go files. Every entry needs a reason why the package cannot
 // carry unit tests. An entry whose package gains a test file or stops existing
 // is stale: the guard fails so the table stays honest.
 var UntestedInternalExemptions = map[string]string{}
 
+// UntestedCmdAndToolsExemptions lists packages under cmd/ or tools/ that
+// deliberately have no *_test.go files. Every entry needs a reason why the
+// package cannot carry unit tests. Stale entries fail
+// TestAllCmdAndToolsPackagesHaveTests.
+var UntestedCmdAndToolsExemptions = map[string]string{}
+
 // InternalPackagesWithoutTests walks root/internal and returns every directory
 // holding at least one non-test .go file and zero *_test.go files as sorted
 // "./"-prefixed slash paths.
 func InternalPackagesWithoutTests(root string) ([]string, error) {
-	internalRoot := filepath.Join(root, "internal")
+	return PackagesWithoutTests(root, "internal")
+}
+
+// CmdAndToolsPackagesWithoutTests walks root/cmd and root/tools and returns
+// every directory holding at least one non-test .go file and zero *_test.go
+// files as sorted "./"-prefixed slash paths.
+func CmdAndToolsPackagesWithoutTests(root string) ([]string, error) {
+	return PackagesWithoutTests(root, "cmd", "tools")
+}
+
+// PackagesWithoutTests walks each top-level directory in topDirs under root
+// and returns every directory holding at least one non-test .go file and zero
+// *_test.go files as sorted "./"-prefixed slash paths.
+func PackagesWithoutTests(root string, topDirs ...string) ([]string, error) {
 	hasGo := map[string]bool{}
 	hasTest := map[string]bool{}
-	err := filepath.WalkDir(internalRoot, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != internalRoot {
-				base := d.Name()
-				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
-					return filepath.SkipDir
+	for _, topDir := range topDirs {
+		scanRoot := filepath.Join(root, topDir)
+		err := filepath.WalkDir(scanRoot, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if p != scanRoot {
+					base := d.Name()
+					if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
+						return filepath.SkipDir
+					}
 				}
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, ".go") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, filepath.Dir(p))
+			if err != nil {
+				return err
+			}
+			pkg := "./" + filepath.ToSlash(rel)
+			if strings.HasSuffix(name, "_test.go") {
+				hasTest[pkg] = true
+			} else {
+				hasGo[pkg] = true
 			}
 			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") {
-			return nil
-		}
-		rel, err := filepath.Rel(root, filepath.Dir(p))
+		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		pkg := "./" + filepath.ToSlash(rel)
-		if strings.HasSuffix(name, "_test.go") {
-			hasTest[pkg] = true
-		} else {
-			hasGo[pkg] = true
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	var untested []string
 	for pkg := range hasGo {
@@ -145,34 +227,55 @@ func StaleInternalTestExemptions(untested []string, exemptions map[string]string
 // entries fail TestDarwinVetAndMacOSPackagesCoveredByCI.
 var DarwinUncoveredExemptions = map[string]string{}
 
-// DarwinPackages walks root and returns every directory holding at least one
-// *_darwin.go file as sorted "./"-prefixed slash paths.
+// DarwinPackages walks root and any local directory replace targets declared in
+// go.mod, returning every directory holding at least one *_darwin.go file as
+// sorted "./"-prefixed slash paths.
 func DarwinPackages(root string) ([]string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
 	found := map[string]bool{}
-	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != root {
-				base := d.Name()
-				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if strings.HasSuffix(d.Name(), "_darwin.go") {
-			rel, err := filepath.Rel(root, filepath.Dir(p))
+	walk := func(scanRoot string) error {
+		return filepath.WalkDir(scanRoot, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			found["./"+filepath.ToSlash(rel)] = true
-		}
-		return nil
-	})
+			if d.IsDir() {
+				if p != scanRoot {
+					base := d.Name()
+					if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			}
+			if strings.HasSuffix(d.Name(), "_darwin.go") {
+				rel, err := filepath.Rel(absRoot, filepath.Dir(p))
+				if err != nil {
+					return err
+				}
+				relSlash := filepath.ToSlash(rel)
+				if relSlash == "." {
+					found["./"] = true
+				} else {
+					found["./"+relSlash] = true
+				}
+			}
+			return nil
+		})
+	}
+	if err := walk(absRoot); err != nil {
+		return nil, err
+	}
+	replaceDirs, err := localReplaceDirs(absRoot)
 	if err != nil {
 		return nil, err
+	}
+	for _, dir := range replaceDirs {
+		if err := walk(dir); err != nil {
+			return nil, err
+		}
 	}
 	pkgs := make([]string, 0, len(found))
 	for p := range found {
@@ -376,10 +479,12 @@ type workflowStep struct {
 }
 
 // GoTestCommand describes a full-package `go test` invocation parsed from an
-// active workflow step, along with any targeted `-skip` patterns applied to it.
+// active workflow step, along with any targeted `-skip` patterns applied to it
+// and whether the `-race` detector flag is enabled.
 type GoTestCommand struct {
 	Patterns     []string
 	SkipPatterns []string
+	Race         bool
 }
 
 // ParseGoTestCommands parses workflow with YAML semantics and extracts every
@@ -459,6 +564,36 @@ func MacOSCoveredPatterns(workflow []byte) map[string]bool {
 	return patterns
 }
 
+// ParseRaceCoveredPatterns parses workflow with YAML semantics and extracts
+// the package arguments of every full-package `go test` command in active jobs
+// and steps that enables the `-race` detector.
+func ParseRaceCoveredPatterns(workflow []byte) (map[string]bool, error) {
+	cmds, err := parseGoTestCommands(workflow, nil)
+	if err != nil {
+		return nil, err
+	}
+	patterns := map[string]bool{}
+	for _, cmd := range cmds {
+		if !cmd.Race {
+			continue
+		}
+		for _, pat := range cmd.Patterns {
+			patterns[pat] = true
+		}
+	}
+	return patterns, nil
+}
+
+// RaceCoveredPatterns extracts full-package `go test -race` patterns from
+// active workflow jobs, failing closed (empty map) if workflow is malformed YAML.
+func RaceCoveredPatterns(workflow []byte) map[string]bool {
+	patterns, err := ParseRaceCoveredPatterns(workflow)
+	if err != nil {
+		return map[string]bool{}
+	}
+	return patterns
+}
+
 func parseCoveredPatterns(workflow []byte, includeJob func(workflowJob) bool) (map[string]bool, error) {
 	cmds, err := parseGoTestCommands(workflow, includeJob)
 	if err != nil {
@@ -494,7 +629,9 @@ func isMacOSRunner(node yaml.Node) bool {
 // of darwin targets verified by active repo-root `go vet ./...` commands.
 // Matrix cross-vet jobs record "darwin/<goarch>" (or "darwin" if GOARCH is
 // unset); active macOS-runner jobs running `go vet ./...` without a non-darwin
-// GOOS override record "macos-runner".
+// GOOS override record "macos-runner". When CGO_ENABLED=1 is explicitly set for
+// a darwin target, "+cgo" is also recorded; when `-tags` includes `release`,
+// targets are recorded with a "+release" suffix instead of the non-release key.
 func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 	var doc workflowDoc
 	if err := yaml.Unmarshal(workflow, &doc); err != nil {
@@ -503,6 +640,7 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 	docGoFlags, _ := lookupEnvCI(doc.Env, "GOFLAGS")
 	docGOOS, _ := lookupEnvCI(doc.Env, "GOOS")
 	docGOARCH, _ := lookupEnvCI(doc.Env, "GOARCH")
+	docCGO, _ := lookupEnvCI(doc.Env, "CGO_ENABLED")
 	targets := map[string]bool{}
 	for _, job := range doc.Jobs {
 		if isDisabledIf(job.If) || isContinueOnError(job.ContinueOnError) {
@@ -524,6 +662,10 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 		if v, ok := lookupEnvCI(job.Env, "GOARCH"); ok {
 			jobGOARCH = v
 		}
+		jobCGO := docCGO
+		if v, ok := lookupEnvCI(job.Env, "CGO_ENABLED"); ok {
+			jobCGO = v
+		}
 		macRunner := isMacOSRunner(job.RunsOn)
 		for _, step := range job.Steps {
 			if isDisabledIf(step.If) || isContinueOnError(step.ContinueOnError) || strings.TrimSpace(step.Run) == "" {
@@ -544,6 +686,10 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 			if v, ok := lookupEnvCI(step.Env, "GOARCH"); ok {
 				stepGOARCH = v
 			}
+			stepCGO := jobCGO
+			if v, ok := lookupEnvCI(step.Env, "CGO_ENABLED"); ok {
+				stepCGO = v
+			}
 			wd := step.WorkingDirectory
 			if wd == "" {
 				wd = jobWD
@@ -557,7 +703,11 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 				if inv.hasGOARCH {
 					goarch = inv.goarch
 				}
-				recordDarwinVetTarget(targets, goos, goarch, macRunner, job.Strategy.Matrix.Include)
+				cgo := stepCGO
+				if inv.hasCGO {
+					cgo = inv.cgoEnabled
+				}
+				recordDarwinVetTarget(targets, goos, goarch, cgo, inv.hasReleaseTag, macRunner, job.Strategy.Matrix.Include)
 			}
 		}
 	}
@@ -575,41 +725,58 @@ func DarwinVetTargets(workflow []byte) map[string]bool {
 }
 
 type vetInvocation struct {
-	goos      string
-	hasGOOS   bool
-	goarch    string
-	hasGOARCH bool
+	goos          string
+	hasGOOS       bool
+	goarch        string
+	hasGOARCH     bool
+	cgoEnabled    string
+	hasCGO        bool
+	hasReleaseTag bool
 }
 
-func recordDarwinVetTarget(targets map[string]bool, goos, goarch string, macRunner bool, matrixInclude []map[string]string) {
-	if strings.Contains(goos, "${{") || strings.Contains(goarch, "${{") {
+func recordDarwinVetTarget(targets map[string]bool, goos, goarch, cgoEnabled string, hasReleaseTag, macRunner bool, matrixInclude []map[string]string) {
+	add := func(base string) {
+		if hasReleaseTag {
+			targets[base+"+release"] = true
+			return
+		}
+		targets[base] = true
+	}
+	recordDarwin := func(resolvedGOARCH, resolvedCGO string) {
+		if resolvedGOARCH != "" {
+			add("darwin/" + resolvedGOARCH)
+			if resolvedCGO == "1" {
+				add("darwin/" + resolvedGOARCH + "+cgo")
+			}
+			return
+		}
+		add("darwin")
+		if resolvedCGO == "1" {
+			add("darwin+cgo")
+		}
+	}
+	if strings.Contains(goos, "${{") || strings.Contains(goarch, "${{") || strings.Contains(cgoEnabled, "${{") {
 		for _, entry := range matrixInclude {
 			resolvedGOOS := strings.ToLower(strings.TrimSpace(expandMatrixExpr(goos, entry)))
 			resolvedGOARCH := strings.ToLower(strings.TrimSpace(expandMatrixExpr(goarch, entry)))
+			resolvedCGO := strings.TrimSpace(expandMatrixExpr(cgoEnabled, entry))
 			if resolvedGOOS == "darwin" {
-				if resolvedGOARCH != "" {
-					targets["darwin/"+resolvedGOARCH] = true
-				} else {
-					targets["darwin"] = true
-				}
+				recordDarwin(resolvedGOARCH, resolvedCGO)
 			}
 		}
 		return
 	}
 	resolvedGOOS := strings.ToLower(strings.TrimSpace(goos))
 	resolvedGOARCH := strings.ToLower(strings.TrimSpace(goarch))
+	resolvedCGO := strings.TrimSpace(cgoEnabled)
 	if resolvedGOOS == "darwin" {
-		if resolvedGOARCH != "" {
-			targets["darwin/"+resolvedGOARCH] = true
-		} else {
-			targets["darwin"] = true
-		}
+		recordDarwin(resolvedGOARCH, resolvedCGO)
 		return
 	}
 	if resolvedGOOS == "" && macRunner {
-		targets["macos-runner"] = true
+		add("macos-runner")
 		if resolvedGOARCH != "" {
-			targets["darwin/"+resolvedGOARCH] = true
+			recordDarwin(resolvedGOARCH, resolvedCGO)
 		}
 	}
 }
@@ -663,6 +830,10 @@ func parseGoVetRootCommand(cmd []shellToken, workDir string) (vetInvocation, boo
 				inv.goarch = val
 				inv.hasGOARCH = true
 			}
+			if strings.EqualFold(k, "CGO_ENABLED") {
+				inv.cgoEnabled = val
+				inv.hasCGO = true
+			}
 			idx++
 			continue
 		}
@@ -706,6 +877,10 @@ func parseGoVetRootCommand(cmd []shellToken, workDir string) (vetInvocation, boo
 					return vetInvocation{}, false
 				}
 				effectiveWD = nextWD
+			case "tags":
+				if hasBuildTag(val, "release") {
+					inv.hasReleaseTag = true
+				}
 			}
 			continue
 		}
@@ -714,6 +889,17 @@ func parseGoVetRootCommand(cmd []shellToken, workDir string) (vetInvocation, boo
 		}
 	}
 	return inv, seenRootAll
+}
+
+func hasBuildTag(raw, want string) bool {
+	for _, field := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t'
+	}) {
+		if field == want {
+			return true
+		}
+	}
+	return false
 }
 
 func lookupEnvCI(env map[string]string, key string) (string, bool) {
@@ -1243,6 +1429,7 @@ func parseGoTestCommand(cmd []shellToken, workDir string) (GoTestCommand, bool) 
 
 	var pats []string
 	var skips []string
+	race := false
 	effectiveWD := workDir
 	seenPkg := false
 	stopPkgs := false
@@ -1277,6 +1464,16 @@ func parseGoTestCommand(cmd []shellToken, workDir string) (GoTestCommand, bool) 
 				if err != nil || n <= 0 {
 					return GoTestCommand{}, false
 				}
+			case "race":
+				if hasEq {
+					b, err := strconv.ParseBool(strings.TrimSpace(val))
+					if err != nil {
+						return GoTestCommand{}, false
+					}
+					race = b
+				} else {
+					race = true
+				}
 			case "C":
 				nextWD, ok := resolveSubdir(effectiveWD, val)
 				if !ok {
@@ -1303,7 +1500,7 @@ func parseGoTestCommand(cmd []shellToken, workDir string) (GoTestCommand, bool) 
 	if len(pats) == 0 {
 		return GoTestCommand{}, false
 	}
-	return GoTestCommand{Patterns: pats, SkipPatterns: skips}, true
+	return GoTestCommand{Patterns: pats, SkipPatterns: skips, Race: race}, true
 }
 
 func resolveSubdir(baseWD, dirArg string) (string, bool) {
@@ -1477,6 +1674,19 @@ func StaleExemptions(pkgs []string, patterns map[string]bool, exemptions map[str
 	return stale
 }
 
+// MissingRaceCoverage returns the sorted test packages not covered by any
+// full-package `go test -race` workflow pattern and not listed in exemptions.
+func MissingRaceCoverage(pkgs []string, racePatterns map[string]bool, exemptions map[string]string) []string {
+	return MissingCoverage(pkgs, racePatterns, exemptions)
+}
+
+// StaleRaceExemptions returns race-exemption entries that no longer mean
+// anything: the package is now covered by a full-package `go test -race`
+// command in the workflow, or it no longer contains tests.
+func StaleRaceExemptions(pkgs []string, racePatterns map[string]bool, exemptions map[string]string) []string {
+	return StaleExemptions(pkgs, racePatterns, exemptions)
+}
+
 // StaleSkipPatterns validates every targeted `-skip` flag on full-package
 // `go test` commands in workflow against top-level `Test*` declarations in its
 // target packages. Any `-skip` whose top-level regex matches no existing test
@@ -1592,10 +1802,8 @@ func packageTestFunctions(dir string) ([]string, error) {
 // on a hosted runner. An entry whose file becomes wired into the workflow, or
 // that stops existing, is stale: the guard fails so the table stays honest.
 var MjsUncoveredExemptions = map[string]string{
-	"internal/desktop/pet/testdata/body.test.mjs":               "fixture assertions drifted from current pet-runtime.js/pet-care-animation.js behavior and need pet runtime test realignment",
 	"internal/desktop/pet/testdata/neural-boundary.test.mjs":    "compares against the local reference/electron checkout, which a CI checkout does not carry",
 	"internal/desktop/pet/testdata/neural-cadence.test.mjs":     "compares against the local reference/electron checkout, which a CI checkout does not carry",
-	"internal/desktop/pet/testdata/neural-facing.test.mjs":      "runtime fixture drifted from current pet-runtime.js startup behavior and needs pet runtime test realignment",
 	"internal/desktop/pet/testdata/neural-pickup-body.test.mjs": "compares against the local reference/electron checkout, which a CI checkout does not carry",
 	"internal/desktop/pet/testdata/neural-pickup-pose.test.mjs": "compares against the local reference/electron checkout, which a CI checkout does not carry",
 	"internal/desktop/pet/testdata/neural-rest-pose.test.mjs":   "compares against the local reference/electron checkout, which a CI checkout does not carry",

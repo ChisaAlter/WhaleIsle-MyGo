@@ -192,6 +192,9 @@ func paintSourceArea(c *ui.Context, m Model, path string, text *string, readOnly
 			return
 		}
 		editor := sourceTextArea(c, m, text, readOnly, key, fg)
+		if !readOnly && t != nil && t.pendingReplace != nil {
+			applyPendingReplace(c, m, t, editor, text)
+		}
 		if !isMarkdown(path) && markdown.CanSourceHighlight(path, *text) {
 			editor.TextRanges(sourceRangesFor(m, path, *text, sourceStyle(m, fg, muted))...)
 		}
@@ -208,6 +211,10 @@ func paintSourceArea(c *ui.Context, m Model, path string, text *string, readOnly
 			editor.SetTextSelection(t.revealMatchStart, t.revealMatchEnd)
 			t.revealMatchPending = false
 		}
+		if t.findReturnFocusPending {
+			editor.Focus()
+			t.findReturnFocusPending = false
+		}
 		revealSourceCaret(c, m, editor, *text, key)
 		if editor.Focused() {
 			if editor.Shortcut(ui.Cmd, ui.KeyS) {
@@ -217,6 +224,12 @@ func paintSourceArea(c *ui.Context, m Model, path string, text *string, readOnly
 			}
 			if editor.Shortcut(ui.Cmd, ui.KeyF) {
 				triggerPreviewFind(m)
+			}
+			if editor.Shortcut(ui.Cmd, ui.KeyH) {
+				triggerPreviewReplace(m)
+			}
+			if editor.Shortcut(ui.Cmd, ui.KeyG) {
+				triggerPreviewJump(m)
 			}
 			if editor.Composing() {
 				t.selectionText = ""

@@ -10,9 +10,6 @@ import (
 )
 
 func TestDSK10RegistryValidationAndSearch(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("binding validation uses the desktop keymap; the fallback grammar rejects the Mod+B/Mod+W defaults")
-	}
 	if len(Commands()) < 7 {
 		t.Fatal("expected the native registry plus the tools alternate")
 	}
@@ -26,13 +23,13 @@ func TestDSK10RegistryValidationAndSearch(t *testing.T) {
 	if !foundAlternate {
 		t.Fatal("missing tools alternate binding")
 	}
-	for _, raw := range []string{"B", "Alt+F4", "Win+B", "Mod+Space", "Mod+S", "Mod+Q", "Mod+Shift+V", "Mod+Mod+B", "Mod++B", "Mod+Banana"} {
+	for _, raw := range []string{"Win+B", "Mod+Mod+B", "Mod++B", "Mod+Banana", "Control+A & A", "Control+A & B & C"} {
 		if _, err := parseForPlatform(raw, "linux"); err == nil {
 			t.Errorf("unsafe/invalid binding accepted: %s", raw)
 		}
 	}
 	chord, err := parseForPlatform(" control + shift + j ", "linux")
-	if err != nil || chord.String() != "Mod+Shift+J" {
+	if err != nil || chord.String() != "Control+Shift+J" {
 		t.Fatalf("parse: %+v %v", chord, err)
 	}
 	if len(Validate(map[string]string{"settings.open": "Mod+B"})) != 2 {
@@ -52,9 +49,6 @@ func TestDSK10RegistryValidationAndSearch(t *testing.T) {
 }
 
 func TestDSK10EditorDraftCommitFailureAndReset(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("binding validation uses the desktop keymap; the fallback grammar rejects the Mod+B/Mod+W defaults")
-	}
 	fail := true
 	writes := 0
 	e := NewEditor(nil, nil, func(v map[string]string) error {
@@ -145,8 +139,8 @@ func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
 			linuxCmd = c
 		}
 	}
-	if darwinCmd.ID == "" || darwinCmd.Default != "Mod+F" {
-		t.Fatalf("darwin terminal.find = %+v, want Default=Mod+F", darwinCmd)
+	if darwinCmd.ID == "" || darwinCmd.Default != "Mod+Shift+F" {
+		t.Fatalf("darwin terminal.find = %+v, want Default=Mod+Shift+F", darwinCmd)
 	}
 	if windowsCmd.ID == "" || windowsCmd.Default != "Mod+Shift+F" {
 		t.Fatalf("windows terminal.find = %+v, want Default=Mod+Shift+F", windowsCmd)
@@ -160,19 +154,14 @@ func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
 	if got := NativeCommandScope("terminal.find"); got != "terminal" {
 		t.Fatalf("NativeCommandScope(terminal.find) = %q, want terminal", got)
 	}
-	// Fallback grammar (Linux) must accept Mod+Shift+F while keeping Mod+F reserved.
-	if chord, err := parseForPlatform("Mod+Shift+F", "linux"); err != nil || chord.String() != "Mod+Shift+F" {
-		t.Fatalf("linux fallback rejected Mod+Shift+F: chord=%+v err=%v", chord, err)
-	}
-	if _, err := parseForPlatform("Mod+F", "linux"); err == nil {
-		t.Fatal("linux fallback unexpectedly accepted reserved Mod+F")
-	}
-	// Desktop grammar (macOS/Windows) must accept both defaults.
-	if _, err := parseForPlatform("Mod+F", "darwin"); err != nil {
-		t.Fatalf("darwin rejected Mod+F: %v", err)
-	}
-	if _, err := parseForPlatform("Mod+Shift+F", "windows"); err != nil {
-		t.Fatalf("windows rejected Mod+Shift+F: %v", err)
+	// Desktop grammar (macOS/Windows/Linux) must accept the unified Mod+Shift+F default as well as physical Mod+F.
+	for _, platform := range []string{"darwin", "windows", "linux"} {
+		if chord, err := parseForPlatform("Mod+Shift+F", platform); err != nil || chord.String() != "Mod+Shift+F" {
+			t.Fatalf("%s rejected Mod+Shift+F: chord=%+v err=%v", platform, chord, err)
+		}
+		if chord, err := parseForPlatform("Mod+F", platform); err != nil || chord.String() != "Mod+F" {
+			t.Fatalf("%s rejected Mod+F: chord=%+v err=%v", platform, chord, err)
+		}
 	}
 }
 
@@ -373,5 +362,91 @@ func TestTerminalNewDefaultOverridesUnbindAndConflicts(t *testing.T) {
 	}
 	if _, ok := conflictResolved["settings.open"]; ok {
 		t.Fatal("conflicting settings.open remained active in Resolve")
+	}
+}
+
+func TestDesktopLinuxUnifiedParseResolveAndSharedPrefsConsistency(t *testing.T) {
+	cases := []struct {
+		id  string
+		raw string
+	}{
+		{id: "settings.open", raw: "Alt+K"},
+		{id: "window.refresh", raw: "Ctrl+Shift+S"},
+		{id: "session.rename", raw: "Ctrl+M"},
+		{id: "terminal.find", raw: "Mod+Shift+F"},
+		{id: "tools.toggle.alternate", raw: "Control+U & Y"},
+	}
+
+	defs := SharedDefinitions("desktop:linux")
+	overrides := map[string]string{}
+	docOverrides := map[string]*shortcutprefs.Binding{}
+	for _, tc := range cases {
+		chord, err := parseForPlatform(tc.raw, "linux")
+		if err != nil {
+			t.Fatalf("parseForPlatform(%q, linux) failed: %v", tc.raw, err)
+		}
+		shared, err := SharedBinding(tc.raw)
+		if err != nil {
+			t.Fatalf("SharedBinding(%q) failed: %v", tc.raw, err)
+		}
+		if !reflect.DeepEqual(chord.PhysicalBinding(), shared) {
+			t.Fatalf("%q: PhysicalBinding=%+v != SharedBinding=%+v", tc.raw, chord.PhysicalBinding(), shared)
+		}
+		overrides[tc.id] = tc.raw
+		docOverrides[CanonicalID(tc.id)] = shared
+	}
+
+	doc := shortcutprefs.Document{
+		SchemaVersion: 2,
+		Profiles:      map[string]map[string]*shortcutprefs.Binding{"desktop:linux": docOverrides},
+	}
+	byID := map[string]shortcutprefs.EffectiveShortcut{}
+	for _, row := range shortcutprefs.Effective(defs, doc, "desktop:linux") {
+		byID[row.ID] = row
+	}
+	for _, tc := range cases {
+		row, ok := byID[CanonicalID(tc.id)]
+		if !ok {
+			t.Fatalf("desktop:linux Effective missing %s", tc.id)
+		}
+		if row.Issue != nil || len(row.Conflicts) != 0 || row.Binding == nil {
+			t.Fatalf("desktop:linux Effective rejected %s (%q): issue=%v conflicts=%v binding=%+v", tc.id, tc.raw, row.Issue, row.Conflicts, row.Binding)
+		}
+	}
+
+	// Verify runtime Resolve preserves all valid desktop chords instead of silently dropping them.
+	resolved := Resolve(overrides)
+	for _, tc := range cases {
+		if _, ok := resolved[tc.id]; !ok {
+			t.Fatalf("Resolve silently dropped %s (%q)", tc.id, tc.raw)
+		}
+	}
+
+	// Verify fixed command reservations and bare Tab protection on desktop:linux.
+	store := shortcutprefs.New("desktop:linux", func() ([]byte, error) { return nil, nil }, nil)
+	if snap := store.SetDefinitions("native", defs); snap.Status != "ready" {
+		t.Fatalf("desktop:linux catalog not ready: %+v", snap)
+	}
+	if issue, _ := store.Describe("native", CanonicalID("settings.open"), &shortcutprefs.Binding{Code: "Tab", Modifiers: []string{}}); issue != "reserved" {
+		t.Fatalf("desktop:linux bare Tab issue = %q, want reserved", issue)
+	}
+	for _, tc := range []struct {
+		raw    string
+		wantID string
+	}{
+		{"Mod+S", "file.save"},
+		{"Mod+F", "file.find"},
+		{"Mod+Enter", "composer.submitComplementary"},
+		{"Mod+=", "fontSize.increase"},
+		{"Mod+-", "fontSize.decrease"},
+	} {
+		b, err := SharedBinding(tc.raw)
+		if err != nil {
+			t.Fatalf("SharedBinding(%q) failed: %v", tc.raw, err)
+		}
+		issue, conflicts := store.Describe("native", CanonicalID("settings.open"), b)
+		if issue != "" || !reflect.DeepEqual(conflicts, []string{tc.wantID}) {
+			t.Fatalf("desktop:linux %s: issue=%q conflicts=%v, want [%s]", tc.raw, issue, conflicts, tc.wantID)
+		}
 	}
 }

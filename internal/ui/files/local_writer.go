@@ -15,3 +15,16 @@ func (t *Tabs) LocalTextWriter(binding, root string) func(string, string) error 
 	}
 	return t.saveWriter
 }
+
+// LocalWorkspaceFS shares one pinned BoundWorkspaceFS identity for this UI
+// binding. Call only on the UI thread.
+func (t *Tabs) LocalWorkspaceFS(binding, root string) *workspacefs.BoundWorkspaceFS {
+	if t == nil {
+		return workspacefs.BindWorkspaceFS(root, nil)
+	}
+	if t.workspaceFS == nil || t.workspaceFSRoot != root || t.workspaceFSBinding != binding {
+		t.workspaceFS = workspacefs.BindWorkspaceFS(root, nil)
+		t.workspaceFSRoot, t.workspaceFSBinding = root, binding
+	}
+	return t.workspaceFS
+}

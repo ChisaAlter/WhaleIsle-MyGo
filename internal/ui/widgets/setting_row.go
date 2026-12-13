@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/theme"
 )
 
 // The metrics of a setting row: a title at 14/22 over a description at 12/18,
@@ -52,28 +53,37 @@ type SettingRowOptions struct {
 //	})
 func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 	t := c.Theme()
+	titleSize := theme.InterfaceSize(settingRowTitleSize)
+	titleLine := theme.InterfaceSize(settingRowTitleLine)
+	descSize := theme.InterfaceSize(settingRowDescSize)
+	descLine := theme.InterfaceSize(settingRowDescLine)
+	stackWidth := max(float32(settingRowStackWidth), theme.InterfaceSize(settingRowStackWidth))
 	root := ui.Column(c).FillWidth().MinWidth(0).Gap(0)
 	width := root.Bounds().W
+	if width <= 0 {
+		width, _ = c.Size()
+	}
+	stacked := width < stackWidth
 	root.Draw(func(_ *ui.Painter, r ui.Rect) {
-		// The row stacks until it knows how wide it is.
-		if r.W != width {
+		// Only invalidate when measured width crosses the stacking breakpoint.
+		if o.Control != nil && r.W > 0 && (r.W < stackWidth) != stacked {
 			c.Invalidate()
 		}
 	})
 	root.Children(func() {
 		text := func() {
 			column := ui.Column(c).MinWidth(0).Gap(design.Sp(1))
-			if o.Control != nil && width >= settingRowStackWidth {
+			if o.Control != nil && !stacked {
 				column.Grow(1)
 			} else {
 				column.FillWidth()
 			}
 			column.Children(func() {
-				ui.Text(c, o.Title).FillWidth().FontSize(settingRowTitleSize).
-					LineHeight(float32(settingRowTitleLine) / float32(settingRowTitleSize)).TextColor(t.Text)
+				ui.Text(c, o.Title).FillWidth().FontSize(titleSize).
+					LineHeight(titleLine / titleSize).TextColor(t.Text)
 				if o.Description != "" {
-					ui.Text(c, o.Description).FillWidth().FontSize(settingRowDescSize).
-						LineHeight(float32(settingRowDescLine) / float32(settingRowDescSize)).TextColor(t.TextMuted)
+					ui.Text(c, o.Description).FillWidth().FontSize(descSize).
+						LineHeight(descLine / descSize).TextColor(t.TextMuted)
 				}
 			})
 		}
@@ -82,8 +92,8 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 				return
 			}
 			column := ui.Box(c).MinWidth(0).Gap(design.Sp(1.5))
-			if width >= settingRowStackWidth {
-				column.Width(settingRowControl).Shrink(0)
+			if !stacked {
+				column.MinWidth(settingRowControl).Shrink(0)
 			} else {
 				column.FillWidth()
 			}
@@ -93,7 +103,7 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 			text()
 			control()
 		}
-		if o.Control != nil && width >= settingRowStackWidth {
+		if o.Control != nil && !stacked {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(settingRowGap).Padding(settingRowPadding, 0).
 				AlignItems(ui.Center).Children(build)
 		} else {

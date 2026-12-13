@@ -1,5 +1,85 @@
 package ui
 
+import "sort"
+
+// BufferEdit describes a single half-open rune-offset replacement within a
+// TextBuffer-backed editor.
+type BufferEdit struct {
+	Start int
+	End   int
+	Text  string
+}
+
+// ApplyBufferEdits applies one or more non-overlapping rune-offset edits to a
+// TextBuffer-backed input as a single undoable transaction without resetting
+// the editor's existing undo history. Edits are applied in descending rune
+// offset order and published to the underlying TextBuffer.
+func (e *node) ApplyBufferEdits(edits []BufferEdit) bool {
+	if e == nil || e.st == nil || len(edits) == 0 || e.disabled() {
+		return false
+	}
+	ed := e.st.editor
+	if ed == nil || ed.document == nil || ed.readOnly {
+		return false
+	}
+	ed.syncBuffer()
+	n := ed.buf.n
+	normalized := make([]BufferEdit, 0, len(edits))
+	for _, edit := range edits {
+		a, z := min(edit.Start, edit.End), max(edit.Start, edit.End)
+		a, z = max(0, min(a, n)), max(0, min(z, n))
+		normalized = append(normalized, BufferEdit{Start: a, End: z, Text: edit.Text})
+	}
+	sort.SliceStable(normalized, func(i, j int) bool {
+		if normalized[i].Start != normalized[j].Start {
+			return normalized[i].Start > normalized[j].Start
+		}
+		return normalized[i].End > normalized[j].End
+	})
+	filtered := make([]BufferEdit, 0, len(normalized))
+	prevStart := n + 1
+	for _, edit := range normalized {
+		if edit.End > prevStart {
+			continue
+		}
+		if ed.buf.slice(edit.Start, edit.End) == edit.Text {
+			prevStart = edit.Start
+			continue
+		}
+		filtered = append(filtered, edit)
+		prevStart = edit.Start
+	}
+	if len(filtered) == 0 {
+		return false
+	}
+	if ed.compose != "" || ed.compositionActive {
+		ed.document.endPreedit(ed)
+		ed.compose, ed.compositionActive = "", false
+		ed.composeCaret, ed.composeSelected = 0, TextInputRange{}
+	}
+	ed.record(false)
+	for _, edit := range filtered {
+		ed.replace(edit.Start, edit.End, edit.Text)
+	}
+	if ed.buf.root != ed.published.root {
+		snapshot, ok := ed.document.compareRestoreInput(ed, ed.published, ed.buf.root)
+		if !ok {
+			ed.loadBuffer(snapshot)
+			return false
+		}
+		ed.published = snapshot
+	}
+	e.st.markChanged()
+	ed.bufferDirty = false
+	if ed.area != nil {
+		ed.area.reveal = true
+	}
+	if e.c != nil && e.c.rt != nil {
+		e.c.rt.requestFrame()
+	}
+	return true
+}
+
 // TextInputBuffer creates a single-line control editing indexed storage.
 // It shares TextInput's selection, composition, undo and styling behavior.
 func coreTextInputBuffer(c *context, value *TextBuffer) *node {

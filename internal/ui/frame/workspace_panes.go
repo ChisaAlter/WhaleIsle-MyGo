@@ -221,7 +221,10 @@ func (w *WorkspacePanes) visible(kind string) bool {
 		if docked := group.dockedLeaf(); docked != nil && docked.Kind == kind {
 			visible = true
 		}
-		for _, tab := range group.dockTabs() {
+		if group.Float != nil && !group.Float.Minimized && group.Kind == kind {
+			visible = true
+		}
+		for _, tab := range group.DockTabs {
 			if tab.Float != nil && !tab.Float.Minimized && tab.Kind == kind {
 				visible = true
 			}

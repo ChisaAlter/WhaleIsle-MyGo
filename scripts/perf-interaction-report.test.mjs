@@ -295,6 +295,10 @@ test('qa-gate-zero-webview.ps1 and long-path-scan.ps1 use in-process Win32 FindF
   assert.match(qaSrc, /\*whaleisle-preview\*/)
   assert.match(qaSrc, /DirectoryName\s+'WhaleIslePreview'/)
   assert.match(qaSrc, /DirectoryName\s+'WhaleIsle\.Preview\.\*'/)
+  assert.match(qaSrc, /GateJobTracker/)
+  assert.match(qaSrc, /QueryInformationJobObject/)
+  assert.match(qaSrc, /function\s+Resolve-ProcessStartEvents/)
+  assert.match(qaSrc, /WHALEISLE_GATE_EXERCISE_PET/)
   assert.match(helperSrc, /FindFirstFileW/)
   assert.match(helperSrc, /FILE_ATTRIBUTE_REPARSE_POINT/)
   assert.match(helperSrc, /EndsWith\("\*"/)
@@ -304,6 +308,16 @@ test('qa-gate-zero-webview.ps1 and long-path-scan.ps1 use in-process Win32 FindF
     workflowSrc,
     /scripts\/qa-gate-zero-webview\.ps1[^\r\n]*-WorkbenchOnly[^\r\n]*-Visible/,
     'windows-zero-webview-gate must pass -Visible so native workbench builds ui.first_view_built',
+  )
+  assert.match(
+    workflowSrc,
+    /scripts\/qa-gate-zero-webview\.ps1[^\r\n]*-WorkbenchInteraction[^\r\n]*-ExerciseDesktopPet/,
+    'windows-zero-webview-gate must run Phase 2 workbench interaction and desktopPet verification',
+  )
+  assert.match(
+    workflowSrc,
+    /scripts\/qa-gate-zero-webview\.ps1[^\r\n]*-PreviewExecutable/,
+    'windows-zero-webview-gate Phase 2 must verify on-demand preview reclamation',
   )
 })
 

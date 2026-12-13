@@ -65,24 +65,30 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 	}
 	body.Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3.5)).Gap(design.Sp(4)).Children(func() {
-			if m.Loading && m.Team == nil {
-				ui.Row(c).FillWidth().Justify(ui.Center).Padding(design.Sp(1), 0).Children(func() {
-					widgets.StateDot(c, widgets.StateRunning)
-				})
-			}
-			if m.Error != "" || m.Team == nil && !m.Loading {
-				message := m.Error
-				if message == "" {
-					message = tr("Team 暂不可用", "Team is unavailable")
+			if m.Team == nil {
+				if m.Loading {
+					ui.Row(c).FillWidth().Justify(ui.Center).Padding(design.Sp(1), 0).Children(func() {
+						widgets.StateDot(c, widgets.StateRunning)
+					})
+				} else {
+					message := m.Error
+					if message == "" {
+						message = tr("Team 暂不可用", "Team is unavailable")
+					}
+					alert := widgets.AlertOptions{ID: "ordinary-team", Message: message}
+					if m.OnRefresh != nil {
+						alert.Action, alert.OnAction = tr("重试", "Retry"), m.OnRefresh
+					}
+					widgets.Alert(c, alert)
 				}
-				alert := widgets.AlertOptions{ID: "ordinary-team", Message: message}
+				return
+			}
+			if m.Error != "" {
+				alert := widgets.AlertOptions{ID: "ordinary-team", Message: m.Error}
 				if m.OnRefresh != nil && !m.Loading {
 					alert.Action, alert.OnAction = tr("重试", "Retry"), m.OnRefresh
 				}
 				widgets.Alert(c, alert)
-			}
-			if m.Team == nil {
-				return
 			}
 			if m.Team.Failure != "" {
 				ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Padding(design.Sp(1)).Children(func() {

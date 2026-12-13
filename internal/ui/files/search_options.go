@@ -1,6 +1,7 @@
 package files
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -29,6 +30,28 @@ type searchOptionsState struct {
 	open    bool
 	input   string
 	problem string
+}
+
+// InvalidateSearchIndex drops cached file search indexes and scoped search
+// results after workspace refreshes, directory watch notifications, or writes.
+func (t *Tabs) InvalidateSearchIndex() {
+	if t != nil && t.Search != nil {
+		t.Search.InvalidateIndex()
+	}
+}
+
+func watchDirectoryWithSearchInvalidation(tabs *Tabs, watch workspacefs.RemoteDirectoryWatcher) workspacefs.RemoteDirectoryWatcher {
+	if watch == nil {
+		return nil
+	}
+	return func(ctx context.Context, rel string, changed func()) error {
+		return watch(ctx, rel, func() {
+			tabs.InvalidateSearchIndex()
+			if changed != nil {
+				changed()
+			}
+		})
+	}
 }
 
 func ensureFileSearch(c *ui.Context, m Model, root, query string) {

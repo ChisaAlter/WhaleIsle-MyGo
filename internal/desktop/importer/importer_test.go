@@ -3,6 +3,7 @@ package importer
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -94,12 +95,23 @@ func TestFormatReport(t *testing.T) {
 }
 
 func TestElectronUserDataDirMatchesPathsDefault(t *testing.T) {
-	appData := t.TempDir()
-	t.Setenv("AppData", appData)
-	t.Setenv("WHALEISLE_USER_DATA", filepath.Join(appData, "override"))
+	base := t.TempDir()
+	var wantBase string
+	switch runtime.GOOS {
+	case "windows":
+		t.Setenv("AppData", base)
+		wantBase = base
+	case "darwin":
+		t.Setenv("HOME", base)
+		wantBase = filepath.Join(base, "Library", "Application Support")
+	default:
+		t.Setenv("XDG_CONFIG_HOME", base)
+		wantBase = base
+	}
+	t.Setenv("WHALEISLE_USER_DATA", filepath.Join(base, "override"))
 
 	got := ElectronUserDataDir()
-	want := filepath.Join(appData, "Deepseek-Harness-Desktop")
+	want := filepath.Join(wantBase, "Deepseek-Harness-Desktop")
 	if got != want {
 		t.Fatalf("ElectronUserDataDir() = %q, want %q (override ignored)", got, want)
 	}

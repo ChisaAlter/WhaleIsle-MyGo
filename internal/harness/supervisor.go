@@ -226,6 +226,9 @@ type Supervisor struct {
 	protectionMu     sync.Mutex
 	taskControlToken string
 	platformToken    string
+	// recordMu serializes reads, writes, and removals of opts.RecordPath.
+	// Lock order: recordMu may briefly acquire mu; mu must never acquire recordMu.
+	recordMu         sync.Mutex
 	mu               sync.Mutex
 	status           Status
 	cmd              *exec.Cmd
@@ -411,7 +414,7 @@ func (s *Supervisor) CancelRecovery() Status {
 	if cmd != nil {
 		stopped := stopChild(cmd, job, exited)
 		if stopped && recordPID > 0 {
-			RemoveHostRecord(s.opts.RecordPath, recordPID)
+			s.removeHostRecord(recordPID)
 		}
 		s.mu.Lock()
 		s.stoppingChildren--
@@ -462,7 +465,7 @@ func (s *Supervisor) Stop() {
 	if cmd != nil {
 		stopped := stopChild(cmd, job, exited)
 		if stopped {
-			RemoveHostRecord(s.opts.RecordPath, recordPID)
+			s.removeHostRecord(recordPID)
 		}
 		s.mu.Lock()
 		s.stoppingChildren--
@@ -528,7 +531,7 @@ func (s *Supervisor) finishClaimedStop(cmd *exec.Cmd, job *childJob, exited <-ch
 	}
 	stopped := stopChildWithMode(cmd, job, exited, forceFirst)
 	if stopped && recordPID > 0 {
-		RemoveHostRecord(s.opts.RecordPath, recordPID)
+		s.removeHostRecord(recordPID)
 	}
 	s.mu.Lock()
 	s.stoppingChildren--
@@ -1074,7 +1077,11 @@ func (s *Supervisor) fail(gen int, err error, source string) {
 func (s *Supervisor) failWithExit(gen int, err error, source string, confirmedExit bool) {
 	var oldSink *hostLogSink
 	var oldJob *childJob
+	var removePID int
 	defer func() {
+		if removePID > 0 {
+			s.removeHostRecord(removePID)
+		}
 		if oldSink != nil {
 			oldSink.close()
 		}
@@ -1113,7 +1120,7 @@ func (s *Supervisor) failWithExit(gen int, err error, source string, confirmedEx
 		return
 	}
 	if confirmedExit && failedPID > 0 {
-		RemoveHostRecord(s.opts.RecordPath, failedPID)
+		removePID = failedPID
 	}
 	blob := err.Error() + "\n" + strings.Join(s.startLogs, "\n")
 	if !s.opts.Launch.SkipUserPlugins && !s.skippedOnce && looksLikePluginTreeFailure(blob) {

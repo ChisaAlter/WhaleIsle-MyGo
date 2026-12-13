@@ -134,3 +134,91 @@ func TestBufferInputBindingSwapAndStringCompatibility(t *testing.T) {
 		t.Fatal("binding swap changed the other document")
 	}
 }
+
+func TestApplyBufferEditsSingleTransactionUndoPreservesPriorHistory(t *testing.T) {
+	b := NewTextBuffer("alpha userId 中文 userId tail")
+	var pending []BufferEdit
+	applied := false
+	tt := coreNewTester(func(c *context) {
+		el := coreTextAreaBuffer(c, b).Fill().AutoFocus()
+		if len(pending) > 0 {
+			applied = el.ApplyBufferEdits(pending)
+			pending = nil
+		}
+	}, 400, 140)
+	defer tt.rt.close()
+
+	// Perform a manual typing edit first to populate the undo stack.
+	tt.Key(0, KeyEnd)
+	tt.Type("!")
+	if b.String() != "alpha userId 中文 userId tail!" {
+		t.Fatalf("unexpected text after typing: %q", b.String())
+	}
+
+	// Apply a batch replacement (intentionally unsorted ascending) across CJK runes.
+	// Rune offsets: "alpha " (6), "userId" [6,12), " 中文 " (4), "userId" [16,22)
+	pending = []BufferEdit{
+		{Start: 6, End: 12, Text: "accountID"},
+		{Start: 16, End: 22, Text: "accountID"},
+	}
+	tt.Frame()
+	if !applied {
+		t.Fatal("ApplyBufferEdits returned false")
+	}
+	wantReplaced := "alpha accountID 中文 accountID tail!"
+	if b.String() != wantReplaced {
+		t.Fatalf("after batch replace = %q, want %q", b.String(), wantReplaced)
+	}
+
+	// Single Cmd/Ctrl+Z must undo the entire batch replace in one step.
+	tt.Key(Cmd, KeyZ)
+	if b.String() != "alpha userId 中文 userId tail!" {
+		t.Fatalf("after 1st undo = %q, want %q", b.String(), "alpha userId 中文 userId tail!")
+	}
+
+	// Second Cmd/Ctrl+Z must still undo the earlier manual typing edit.
+	tt.Key(Cmd, KeyZ)
+	if b.String() != "alpha userId 中文 userId tail" {
+		t.Fatalf("after 2nd undo = %q, want original text", b.String())
+	}
+
+	// Redo twice restores typing and then the entire batch replace.
+	tt.Key(Cmd|Shift, KeyZ)
+	if b.String() != "alpha userId 中文 userId tail!" {
+		t.Fatalf("after 1st redo = %q", b.String())
+	}
+	tt.Key(Cmd|Shift, KeyZ)
+	if b.String() != wantReplaced {
+		t.Fatalf("after 2nd redo = %q, want %q", b.String(), wantReplaced)
+	}
+}
+
+func TestApplyBufferEditsRespectsReadOnlyAndDisabled(t *testing.T) {
+	b := NewTextBuffer("hello world")
+	readOnly := true
+	disabled := false
+	var pending []BufferEdit
+	applied := false
+	tt := coreNewTester(func(c *context) {
+		el := coreTextAreaBuffer(c, b).Fill().ReadOnly(readOnly).Disabled(disabled)
+		if len(pending) > 0 {
+			applied = el.ApplyBufferEdits(pending)
+			pending = nil
+		}
+	}, 300, 100)
+	defer tt.rt.close()
+
+	pending = []BufferEdit{{Start: 0, End: 5, Text: "hi"}}
+	tt.Frame()
+	if applied || b.String() != "hello world" {
+		t.Fatalf("readOnly buffer was mutated: applied=%v text=%q", applied, b.String())
+	}
+
+	readOnly = false
+	disabled = true
+	pending = []BufferEdit{{Start: 0, End: 5, Text: "hi"}}
+	tt.Frame()
+	if applied || b.String() != "hello world" {
+		t.Fatalf("disabled buffer was mutated: applied=%v text=%q", applied, b.String())
+	}
+}

@@ -193,13 +193,21 @@ const stopShortcutHint = "Esc Esc"
 
 // View paints the prompt area with send and stop actions.
 func View(c *ui.Context, m Model) {
+	ViewPtr(c, &m)
+}
+
+// ViewPtr paints the prompt area using a caller-owned Model pointer.
+func ViewPtr(c *ui.Context, m *Model) {
+	if m == nil {
+		return
+	}
 	m.referenceInvalidate = c.Services().Invalidate
 	t := design.For(c)
 	fg := t.Foreground
 	muted := t.MutedForeground
 	accent := t.Primary
 	reducedMotion := c.Preferences().ReduceMotion
-	showBeam := m.ComposerBeam && composerRunning(m) && !reducedMotion
+	showBeam := m.ComposerBeam && composerRunning(*m) && !reducedMotion
 	var beam beamStyle
 	if showBeam {
 		beam = readBeamStyle(m.ComposerBeamStyle)
@@ -225,20 +233,21 @@ func View(c *ui.Context, m Model) {
 	if m.UseTextInputClient {
 		suggestClient = m.TextInput
 	}
-	kind, query, tok, quoted, suggestOpen := activeSuggestion(m, suggestClient)
+	kind, query, tok, quoted, suggestOpen := activeSuggestion(*m, suggestClient)
 	if !suggestOpen && m.State != nil {
 		m.State.references.cancelQuery()
 	}
-	inputDisabled := m.Inert || m.Disabled || composerParentOffline(m)
+	inputDisabled := m.Inert || m.Disabled || composerParentOffline(*m)
+	skillsOpen := m.SkillsOpen
 	if inputDisabled {
 		suggestOpen = false
-		m.SkillsOpen = false
+		skillsOpen = false
 	}
 	var items []suggestItem
 	if suggestOpen {
-		items = buildSuggestItemsWithQuote(m, kind, query, quoted)
+		items = buildSuggestItemsWithQuote(*m, kind, query, quoted)
 	}
-	m.stopSuggestionsOpen = suggestOpen && (len(items) > 0 || kind == SuggestMention && referenceQueryActive(m))
+	m.stopSuggestionsOpen = suggestOpen && (len(items) > 0 || kind == SuggestMention && referenceQueryActive(*m))
 	skillsQuery := ""
 	if m.SkillsFilter != nil {
 		skillsQuery = *m.SkillsFilter
@@ -263,9 +272,9 @@ func View(c *ui.Context, m Model) {
 	if regionClient == nil && m.State != nil {
 		regionClient = m.State.Client
 	}
-	BindStopRegion(composerRegion, regionClient, m, false)
+	BindStopRegion(composerRegion, regionClient, *m, false)
 	if suggestOpen && composerRegion.PressedOutside() {
-		dismissSuggestion(m, suggestClient)
+		dismissSuggestion(*m, suggestClient)
 		suggestOpen = false
 	}
 	composerRegion.Children(func() {
@@ -283,7 +292,8 @@ func View(c *ui.Context, m Model) {
 		}
 		paintDraftLinkActions(c, draft, m.OnOpenURL)
 		if !inputDisabled && kind == SuggestSlash && !m.Editing {
-			ui.Row(c).FillWidth().Height(24).Gap(design.Sp(2)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			statusRowHeight := max(float32(24), max(theme.InterfaceSize(design.TextXS.LineHeight), design.TextXS.LineHeight*max(float32(1), c.Preferences().TextScale))+design.Sp(2))
+			ui.Row(c).FillWidth().Height(statusRowHeight).Gap(design.Sp(2)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				if m.Snapshot.SlashCommandsLoading {
 					ui.Text(c, i18n.T(i18n.KeyCommandCatalogLoading)).FontSize(design.TextXS.Size).SingleLine().TextColor(muted)
 				} else if m.Snapshot.SlashCommandsErr != nil {
@@ -304,10 +314,10 @@ func View(c *ui.Context, m Model) {
 			m.State.ModelCommand.Sync(m.Snapshot.SelectedID)
 			m.State.PermissionCommand.Sync(m.Snapshot.SelectedID)
 		}
-		if m.SkillsOpen {
-			paintSkillsPopup(c, m, FilterSkills(m.Skills, skillsQuery, len(m.Skills)), skillsQuery)
+		if skillsOpen {
+			paintSkillsPopup(c, *m, FilterSkills(m.Skills, skillsQuery, len(m.Skills)), skillsQuery)
 		}
-		paintLeadingClaimHint(c, m, muted)
+		paintLeadingClaimHint(c, *m, muted)
 		if m.Hero {
 			// ConversationRoot.heroWorkspaceRow has a 4-DIP top margin and
 			// a 28-DIP row, followed by the composer's 8-DIP stack gap.
@@ -337,10 +347,11 @@ func View(c *ui.Context, m Model) {
 				if m.OnPickHeroWorkspace == nil || (m.State != nil && (m.State.Sending || m.State.Preparing > 0)) {
 					workspace = workspace.Disabled(true)
 				}
+				wsInk, wsSubInk := chipInkColors(t, workspace, wsOpen, fg, muted)
 				workspace.Children(func() {
-					ui.Icon(c, folderIcon).Size(design.IconSM, design.IconSM).TextColor(muted).Shrink(0)
-					ui.Text(c, wsLabel).FontSize(design.TextChip.Size).FontWeight(design.WeightMedium).TextColor(fg).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
-					chevron(c, wsOpen)
+					ui.Icon(c, folderIcon).Size(design.IconSM, design.IconSM).TextColor(wsSubInk).Shrink(0)
+					ui.Text(c, wsLabel).FontSize(design.TextChip.Size).FontWeight(design.WeightMedium).TextColor(wsInk).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
+					chevron(c, wsOpen, wsSubInk)
 				})
 				if workspace.Clicked() && m.OnPickHeroWorkspace != nil {
 					m.OnPickHeroWorkspace()
@@ -356,13 +367,13 @@ func View(c *ui.Context, m Model) {
 				}
 				if len(m.AgentPresetOptions) > 0 && m.AgentPresetPick != nil && m.AgentPresetSelection.CanSelect && !m.AgentPresetSelection.Busy {
 					presetSelect(c, presetLabel, agentPresetChoices(m.AgentPresetOptions), m.OnAgentPresetChange, presetOptions{
-						Leading:  func() { paintPresetIntroduction(c, m, presetLabel, fg) },
+						Leading:  func(ink ui.Color) { paintPresetIntroduction(c, *m, presetLabel, ink) },
 						Text:     fg,
 						FontSize: design.TextChip.Size,
 						Weight:   design.WeightMedium,
 					})
 				} else {
-					ui.Row(c).Label("Composer hero preset").Gap(design.Sp(1)).AlignItems(ui.Center).Height(chipHeight).Padding(0, design.Sp(2), 0, design.Sp(2)).Children(func() {
+					ui.Row(c).Label("Composer hero preset").Gap(design.Sp(1)).AlignItems(ui.Center).MinHeight(chipHeight).Padding(design.Sp(0.5), design.Sp(2), design.Sp(0.5), design.Sp(2)).Children(func() {
 						ui.Icon(c, PresetAgentIcon).Size(design.IconSM, design.IconSM).TextColor(fg)
 						widgets.FlipText(c, presetLabel, widgets.FlipTextOptions{
 							Key:        "hero-preset-fallback",
@@ -396,24 +407,28 @@ func View(c *ui.Context, m Model) {
 			}
 		}
 		beamState := ui.Local(card, "composer-beam-timeline", func() beamTimeline { return beamTimeline{} })
-		cardFill := decorateComposerCard(card, t, cardRadius, m.SuppressBackdropBlur, func(p *ui.Painter, r ui.Rect) {
-			paintComposerBeam(p, r, beam, beamState, showBeam, reducedMotion)
-		})
+		var drawBeam func(*ui.Painter, ui.Rect)
+		if showBeam || !beamState.idle() {
+			drawBeam = func(p *ui.Painter, r ui.Rect) {
+				paintComposerBeam(p, r, beam, beamState, showBeam, reducedMotion)
+			}
+		}
+		cardFill := decorateComposerCard(card, t, cardRadius, m.SuppressBackdropBlur, drawBeam)
 		card.Children(func() {
 			if !inputDisabled && !collapsedPill {
-				paintResizeHandles(c, m, card, muted)
+				paintResizeHandles(c, *m, card, muted)
 			}
 			// The suggestion menu floats above the card rather than growing it,
 			// and is built here so it precedes the toolbar in tree order (labels
 			// shared with the toolbar resolve to the menu while it is open).
-			if !inputDisabled && !collapsedPill && suggestOpen && (len(items) > 0 || len(referenceBreadcrumbs(m)) > 0 || referenceQueryActive(m)) {
-				paintSuggestPopup(c, m, card, items, kind, tok)
+			if !inputDisabled && !collapsedPill && suggestOpen && (len(items) > 0 || len(referenceBreadcrumbs(*m)) > 0 || referenceQueryActive(*m)) {
+				paintSuggestPopup(c, *m, card, items, kind, tok)
 			}
 			if !inputDisabled && !collapsedPill && m.ChipEdit != nil && m.ChipEdit.Open && m.Draft != nil {
-				paintChipEditPopup(c, m)
+				paintChipEditPopup(c, *m)
 			}
 			if !collapsedPill && m.State != nil && (len(m.State.Attachments) > 0 || m.State.Error != "") {
-				ui.Box(c).FillWidth().Disabled(inputDisabled).Children(func() { paintDraftAttachments(c, m, fg, muted) })
+				ui.Box(c).FillWidth().Disabled(inputDisabled).Children(func() { paintDraftAttachments(c, *m, fg, muted) })
 			}
 			if !collapsedPill && m.Editing {
 				// InputBar.editRow floats above the card and never moves its draft.
@@ -440,17 +455,17 @@ func View(c *ui.Context, m Model) {
 				})
 			}
 			if len(mentions) > 0 && m.Draft != nil && !selectIsUTF16 {
-				paintMentionChips(c, m, mentions, muted, accent, selectIsUTF16, &selectStart, &selectEnd)
+				paintMentionChips(c, *m, mentions, muted, accent, selectIsUTF16, &selectStart, &selectEnd)
 			}
 			if m.Draft != nil {
 				var area ui.Element
-				placeholder := composerPlaceholder(m)
+				placeholder := composerPlaceholder(*m)
 				if m.UseTextInputClient && m.TextInput != nil {
 					placeholderInk := t.MutedForeground.Alpha(design.OpacityPlaceholder)
 					if contrastRatio(placeholderInk, cardFill) < 3 {
 						placeholderInk = t.MutedForeground
 					}
-					area = paintDraftTextInput(c, m, fg, placeholderInk, selectStart, selectEnd)
+					area = paintDraftTextInput(c, *m, fg, placeholderInk, selectStart, selectEnd)
 					// A clicked mention explicitly requests selection and focus.
 					// Ordinary rebuilds must preserve sidebar/toolbar/input focus.
 					if selectStart >= 0 {
@@ -464,7 +479,7 @@ func View(c *ui.Context, m Model) {
 						minLines, maxLines = 2, 10
 					}
 					taPlaceholder := placeholder
-					if nextPromptVisible(m) {
+					if nextPromptVisible(*m) {
 						taPlaceholder = ""
 					}
 					ta := ui.TextAreaBase(c.Key("composer-draft-input"), m.Draft).Label("Composer draft").FillWidth().Lines(minLines, maxLines).Placeholder(taPlaceholder).
@@ -475,13 +490,13 @@ func View(c *ui.Context, m Model) {
 						ta = ta.MinHeight(52)
 					}
 					if m.ResizeEnabled && m.Resize != nil && m.Resize.Height > 0 {
-						ta.Height(resizeInputHeight(c, m, 36))
+						ta.Height(resizeInputHeight(c, *m, 36))
 					}
 					if selectStart >= 0 {
 						ta.SetTextSelection(selectStart, selectEnd).Focus()
 					}
 					area = ta
-					paintNextPrompt(c, m, muted)
+					paintNextPrompt(c, *m, muted)
 				}
 				requestWorkspaceFocus = m.Inert && area.Focused()
 				// Toolkit AutoFocus is a first-mount request, never a per-frame
@@ -490,18 +505,18 @@ func View(c *ui.Context, m Model) {
 					area.AutoFocus()
 				}
 				if suggestOpen && len(items) > 0 {
-					wireSuggestKeys(area, m, items, kind, tok)
+					wireSuggestKeys(area, *m, items, kind, tok)
 				}
 				if !inputDisabled && m.State != nil && m.State.EditFocus {
 					area.Focus()
 					m.State.EditFocus = false
 				}
 				if !inputDisabled && m.NextPrompt.Text != "" && !(suggestOpen && len(items) > 0) && !(m.UseTextInputClient && m.TextInput != nil) {
-					area.OnShortcut(0, ui.KeyTab, func() { acceptNextPrompt(m) })
+					area.OnShortcut(0, ui.KeyTab, func() { acceptNextPrompt(*m) })
 				}
 				if !inputDisabled {
-					wireFileDrop(area, m)
-					wireWorkspaceReferenceDrop(area, m)
+					wireFileDrop(area, *m)
+					wireWorkspaceReferenceDrop(area, *m)
 				}
 				_, referenceDrag = ui.DragOver[filelink.Reference](area)
 				fileDrag = area.FileDragOver() && strings.TrimSpace(m.WorkspaceRoot) != ""
@@ -524,7 +539,7 @@ func View(c *ui.Context, m Model) {
 				// tools group to shrink (e.g. voice waveform/message) before
 				// primary send/stop actions leave the viewport.
 				ui.Row(c).MinWidth(0).Shrink(1).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
-					plusDisabled := inputDisabled || m.Editing || suggestionState(m, m.TextInput) == nil || m.State != nil && (m.State.Sending || m.State.Preparing > 0)
+					plusDisabled := inputDisabled || m.Editing || suggestionState(*m, m.TextInput) == nil || m.State != nil && (m.State.Sending || m.State.Preparing > 0)
 					plus := coss.Button(c, "", coss.ButtonOptions{
 						Variant:  coss.ButtonSecondary,
 						Size:     coss.ButtonIconSM,
@@ -533,12 +548,12 @@ func View(c *ui.Context, m Model) {
 						Disabled: plusDisabled,
 					}).Radius(design.RadiusFull).Tooltip(i18n.T(i18n.KeyComposerCommands))
 					if plus.Clicked() {
-						toggleCommandLauncher(m)
+						toggleCommandLauncher(*m)
 					}
-					paintVoiceControls(c, m, chipHeight)
-					paintPlanModeControl(c, m, muted, chipHeight)
+					paintVoiceControls(c, *m, chipHeight)
+					paintPlanModeControl(c, *m, muted, chipHeight)
 					// InputBar .select: permission scope (not PromptMode queue/steer).
-					paintPermissionPicker(c, m, t.SecondaryForeground)
+					paintPermissionPicker(c, *m, t.SecondaryForeground)
 				})
 				ui.Row(c).Label("Composer trailing controls").MaxWidthPercent(100).MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Margin(0, 0, 0, ui.Auto).Children(func() {
 					if m.ExtraActions != nil {
@@ -549,7 +564,7 @@ func View(c *ui.Context, m Model) {
 					if !m.Hero || m.Snapshot.ContextOccupancy != nil {
 						paintContextMeter(c, m.Snapshot, chipHeight)
 					}
-					paintModelPicker(c, m, chipHeight)
+					paintModelPicker(c, *m, chipHeight)
 					running := m.Snapshot.PromptBusy
 					for _, item := range m.Snapshot.Items {
 						if item.SessionID == m.Snapshot.SelectedID && item.Running {
@@ -562,8 +577,8 @@ func View(c *ui.Context, m Model) {
 							child = true
 						}
 					}
-					parentOffline := composerParentOffline(m)
-					primaryStops := running && (!child || parentOffline) && (composerDraftEmpty(m) || m.StopBlocked || parentOffline)
+					parentOffline := composerParentOffline(*m)
+					primaryStops := running && (!child || parentOffline) && (composerDraftEmpty(*m) || m.StopBlocked || parentOffline)
 					if primaryStops || running && child && m.OnStop != nil {
 						stop := coss.Button(c, "", coss.ButtonOptions{
 							Variant:  coss.ButtonDefault,
@@ -579,7 +594,7 @@ func View(c *ui.Context, m Model) {
 						}
 					}
 					if !primaryStops {
-						sendDisabled := composerSendDisabled(m)
+						sendDisabled := composerSendDisabled(*m)
 						send := coss.Button(c, "", coss.ButtonOptions{
 							Variant:  coss.ButtonDefault,
 							Size:     coss.ButtonIcon,
@@ -590,7 +605,7 @@ func View(c *ui.Context, m Model) {
 						if sendDisabled {
 							send.DisabledOpacity(design.ComposerDisabledSendOpacity)
 						}
-						if send.Clicked() && (handleModelCommand(m) || m.Draft != nil && refuseCommandAttachments(m, *m.Draft)) {
+						if send.Clicked() && (handleModelCommand(*m) || m.Draft != nil && refuseCommandAttachments(*m, *m.Draft)) {
 							// Local entry or attachment refusal consumes no prompt or attachment.
 						} else if send.Clicked() && m.OnSubmitGesture != nil {
 							m.OnSubmitGesture(false)
@@ -598,7 +613,7 @@ func View(c *ui.Context, m Model) {
 							m.OnSubmit()
 						} else if send.Clicked() && m.OnSend != nil && m.Draft != nil {
 							text := *m.Draft
-							if handleSlashSend(m, text) {
+							if handleSlashSend(*m, text) {
 								if m.State == nil || m.State.Error == "" {
 									*m.Draft = ""
 								}
@@ -664,7 +679,7 @@ func View(c *ui.Context, m Model) {
 					})
 				})
 			}
-			paintNativeCommandPopup(c, &m, card)
+			paintNativeCommandPopup(c, m, card)
 		})
 	})
 }
@@ -990,9 +1005,11 @@ func paintSkillsPopup(c *ui.Context, m Model, items []session.SkillOption, skill
 					bg = t.Popover
 				}
 				rowFg := t.PopoverForeground
+				subFg := t.MutedForeground
 				if row.Index == sel {
 					bg = t.Accent
 					rowFg = t.AccentForeground
+					subFg = t.AccentForeground
 				}
 				sub := sk.Description
 				if sk.UserOnly {
@@ -1027,7 +1044,7 @@ func paintSkillsPopup(c *ui.Context, m Model, items []session.SkillOption, skill
 						}
 					})
 					if sub != "" {
-						ui.Text(row.Context, sub).FontSize(design.TextXS.Size).TextColor(t.MutedForeground)
+						ui.Text(row.Context, sub).FontSize(design.TextXS.Size).TextColor(subFg)
 					}
 				})
 			})
@@ -1046,7 +1063,7 @@ type chipDrag struct {
 
 func paintMentionChips(c *ui.Context, m Model, mentions []DraftMention, muted, accent ui.Color, selectUTF16 bool, selectStart, selectEnd *int) {
 	t := design.For(c)
-	ui.Row(c).Gap(design.Sp(1)).AlignItems(ui.Center).Disabled(m.Inert || m.Disabled || composerParentOffline(m)).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).AlignItems(ui.Center).Disabled(m.Inert || m.Disabled || composerParentOffline(m)).Children(func() {
 		for i, ment := range mentions {
 			i, ment := i, ment
 			label := ChipLabel(ment)
@@ -1055,13 +1072,15 @@ func paintMentionChips(c *ui.Context, m Model, mentions []DraftMention, muted, a
 				color = t.MutedForeground
 			}
 			chip := ui.ButtonBase(c).Radius(design.RadiusSM).Padding(design.Sp(0.5), design.Sp(1.5)).
-				TextColor(color).FocusRing(false).Cursor(ui.CursorPointer).Drag(chipDrag{Index: i}).Children(func() {
+				FocusRing(false).Cursor(ui.CursorPointer).Drag(chipDrag{Index: i})
+			if _, over := ui.DragOver[chipDrag](chip); over {
+				color = t.AccentForeground
+				chip = chip.Background(t.Accent)
+			}
+			chip = chip.TextColor(color).Children(func() {
 				ui.Text(c, label).FontSize(design.TextXS.Size).FontWeight(design.WeightMedium).TextColor(color).SingleLine()
 			})
 			coss.ApplyFocusRing(c, chip, coss.FocusRingOptions{Radius: design.RadiusSM})
-			if _, over := ui.DragOver[chipDrag](chip); over {
-				chip = chip.Background(t.Accent)
-			}
 			if from, ok := ui.Drop[chipDrag](chip); ok && m.Draft != nil {
 				before := *m.Draft
 				after := ReorderDraftMentions(before, from.Index, i)
@@ -1198,6 +1217,14 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 	if bounds := card.Bounds(); bounds.W > 0 {
 		if bounds.Y < 160 {
 			below = true
+			if rootH := c.Root().Bounds().H; rootH > 0 {
+				avail := rootH - (bounds.Y + bounds.H) - design.Sp(2)
+				if avail > 0 {
+					height = min(height, avail)
+				} else {
+					height = min(height, max(float32(0), rootH-(bounds.Y+bounds.H)-design.Sp(1)))
+				}
+			}
 		} else {
 			height = min(height, max(float32(120), bounds.Y-8))
 		}
@@ -1212,7 +1239,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 	} else {
 		popup = popup.BottomPercent(100).Margin(0, 0, design.Sp(1), 0)
 	}
-	popup = chrome.PopoverReveal(c, menuPanelLook(c, popup.MaxHeight(height).Padding(design.Sp(1)).Gap(0)))
+	popup = chrome.PopoverReveal(c, menuPanelLook(c, popup.MaxHeight(height).Padding(design.Sp(1)).Gap(0).Clip()))
 	hasSections := false
 	for _, it := range items {
 		if it.section != "" {
@@ -1295,9 +1322,11 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 						}
 					}
 					rowFg := fg
+					subFg := t.MutedForeground
 					if i == sel {
 						itemRow = itemRow.Background(t.Accent)
 						rowFg = t.AccentForeground
+						subFg = t.AccentForeground
 						if scrollActive {
 							itemRow.ScrollIntoView()
 							scrollActive = false
@@ -1317,7 +1346,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 						}
 						if it.sub != "" {
 							ui.Text(c, it.sub).Shrink(0).MaxWidthPercent(45).SingleLine().FontSize(design.TextXS.Size).
-								TextColor(t.MutedForeground)
+								TextColor(subFg)
 						}
 						if it.drill != "" && coss.Button(c, "", coss.ButtonOptions{
 							Variant: coss.ButtonGhost,
@@ -1344,7 +1373,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 					m.State.EditFocus = true
 				}
 			}
-		}).FillWidth().MaxHeight(max(80, height-reserved)).ScrollbarsVisible(true)
+		}).FillWidth().MaxHeight(max(float32(0), height-reserved)).ScrollbarsVisible(true)
 		// Keyboard hints stay pinned below the scrollable list so long menus
 		// keep both their scrollbar affordance and their key legend visible.
 		ui.Text(c, i18n.T(i18n.KeyComposerMenuFooter)).FontSize(design.TextXS.Size).

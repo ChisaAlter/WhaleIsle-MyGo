@@ -6,7 +6,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/desktop/git"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets/diff"
 )
 
@@ -194,6 +197,97 @@ func TestWrappedSplitKeepsBothColumns(t *testing.T) {
 	}
 }
 
+func TestDiffLineJumpUnifiedSplitAndHunkHeader(t *testing.T) {
+	oldLocale := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(oldLocale) })
+
+	patch := strings.Join([]string{
+		"diff --git a/sample.go b/sample.go",
+		"index 1111111..2222222 100644",
+		"--- a/sample.go",
+		"+++ b/sample.go",
+		"@@ -10,4 +20,4 @@ func demo()",
+		" ctxBefore()",
+		"-removedOnly()",
+		"+addedLine()",
+		" ctxAfter()",
+		"",
+	}, "\n")
+
+	type jumpCall struct {
+		path string
+		line int
+	}
+	var jumps []jumpCall
+	var refs []string
+	workbench := &Workbench{}
+	text := patch
+	m := Model{
+		Workbench:           workbench,
+		WorkspaceRoot:       "/repo",
+		Text:                &text,
+		DraftReferenceOwner: "session-1",
+		OnReferenceToDraft: func(fragment string) error {
+			refs = append(refs, fragment)
+			return nil
+		},
+		OnOpenFileAtLine: func(path string, line int) error {
+			jumps = append(jumps, jumpCall{path: path, line: line})
+			return nil
+		},
+	}
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(24, 24, 24),
+		Add:      ui.RGB(61, 153, 112),
+		Del:      ui.RGB(224, 102, 102),
+		Hunk:     ui.RGB(40, 90, 200),
+		File:     ui.RGB(120, 120, 120),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, m, text, st) })
+	}, 900, 420)
+
+	// Hunk header Open line button jumps to hunk newStart (20).
+	if err := tt.Click("Open hunk line: sample.go:20"); err != nil {
+		t.Fatalf("hunk open-line button missing: %v; controls=%v", err, tt.Interactives())
+	}
+	// Unified view: click added line 21 gutter.
+	if err := tt.Click("Jump to line 21"); err != nil {
+		t.Fatalf("unified gutter jump button missing: %v; controls=%v", err, tt.Interactives())
+	}
+	// Coexistence with '+' draft reference button on line 21.
+	if err := tt.Click("Add after line 21 to draft"); err != nil {
+		t.Fatalf("draft reference button conflicted with gutter jump: %v", err)
+	}
+	if len(refs) != 1 {
+		t.Fatalf("expected 1 draft reference, got %d", len(refs))
+	}
+
+	// Switch to split view and click context line 22 gutter.
+	workbench.View.Split = true
+	tt.Frame()
+	if err := tt.Click("Jump to line 22"); err != nil {
+		t.Fatalf("split gutter jump button missing: %v; controls=%v", err, tt.Interactives())
+	}
+
+	want := []jumpCall{
+		{path: "sample.go", line: 20},
+		{path: "sample.go", line: 21},
+		{path: "sample.go", line: 22},
+	}
+	if len(jumps) != len(want) {
+		t.Fatalf("jumps=%+v want=%+v", jumps, want)
+	}
+	for i := range want {
+		if jumps[i] != want[i] {
+			t.Fatalf("jump[%d]=%+v want=%+v", i, jumps[i], want[i])
+		}
+	}
+}
+
 // TestLongLineKeepsItsNumberAndReachesTheEnd covers the horizontal case: a line
 // far wider than the pane paints whole inside the scroller (so its end is
 // reachable instead of ellipsized) and the pinned gutter still shows its number.
@@ -332,5 +426,237 @@ func TestUnwrappedDisplayWidthAccountsForTabsCJKAndSplitIndent(t *testing.T) {
 	want := splitColumnWidth(files[0].Rows)*2 + 8 + diffHunksIndent
 	if maxRowW != want {
 		t.Fatalf("split buildPatchItemsFromFiles maxRowW = %v, want %v (including diffHunksIndent=%v)", maxRowW, want, diffHunksIndent)
+	}
+}
+
+func TestUnwrappedUnifiedAndSplitWithDraftReferenceDoNotOverflow(t *testing.T) {
+	i18n.SetLocale("en")
+	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+
+	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,2 @@\n-old_line_content_1234567890\n+new_line_content_1234567890_with_extra_length\n context_line\n"
+	files := parsePatchFiles(patch)
+	_, uniMaxW := buildPatchItemsFromFiles(files, false, false, nil, nil, nil)
+	wantUniMinW := unifiedMinWidthFromLines(files[0].uniLines) + (2*3.5+1.2)*diffBaseFontSize + diffDraftRefWidth + 16
+	if gotUniMinW := unifiedRowMinWidthForColumns(files[0].uniMaxCols, diffBaseFontSize); gotUniMinW != wantUniMinW {
+		t.Fatalf("unifiedRowMinWidthForColumns = %v, want %v (excluding diffHunksIndent, including diffDraftRefWidth)", gotUniMinW, wantUniMinW)
+	}
+	if uniMaxW != wantUniMinW+diffHunksIndent {
+		t.Fatalf("unified maxRowW = %v, want %v", uniMaxW, wantUniMinW+diffHunksIndent)
+	}
+
+	// Verify splitColumnWidth accounts for draft reference button width + cell gap.
+	wantSplitColW := float32(diffDisplayColumns("+new_line_content_1234567890_with_extra_length")+7)*7.5 + diffDraftRefWidth + design.Sp(1.5)
+	if gotSplitColW := splitColumnWidth(files[0].Rows); gotSplitColW != wantSplitColW {
+		t.Fatalf("splitColumnWidth = %v, want %v", gotSplitColW, wantSplitColW)
+	}
+
+	// Render unwrapped unified view in a wide viewport (viewportW > maxRowW+24)
+	// with OnReferenceToDraft bound; row must stay flush within list right padding.
+	workbench := &Workbench{}
+	workbench.View.Split = false
+	workbench.View.Wrap = false
+	text := patch
+	m := Model{
+		Workbench:           workbench,
+		WorkspaceRoot:       "/repo",
+		Text:                &text,
+		DraftReferenceOwner: "session-1",
+		OnReferenceToDraft:  func(string) error { return nil },
+	}
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(24, 24, 24),
+		Add:      ui.RGB(61, 153, 112),
+		Del:      ui.RGB(224, 102, 102),
+		Hunk:     ui.RGB(40, 90, 200),
+		File:     ui.RGB(120, 120, 120),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+	const viewportW = 900
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, m, text, st) })
+	}, viewportW, 420)
+
+	addRow, ok := tt.Find("Diff line add")
+	if !ok {
+		t.Fatal("unified add row not found")
+	}
+	// List right padding is design.Sp(3) = 12; row must not overflow past viewportW-12.
+	if addRow.X+addRow.W > float32(viewportW)-design.Sp(3)+0.5 {
+		t.Fatalf("unwrapped unified row overflowed list right edge: row=%+v limit=%v", addRow, float32(viewportW)-design.Sp(3))
+	}
+	refBtn, ok := tt.Find("Add after line 1 to draft")
+	if !ok {
+		t.Fatal("draft reference button not found in unified view")
+	}
+	if refBtn.W < diffDraftRefWidth-0.5 || refBtn.X < addRow.X-0.5 || refBtn.X+refBtn.W > addRow.X+addRow.W+0.5 {
+		t.Fatalf("draft reference button out of bounds: btn=%+v row=%+v", refBtn, addRow)
+	}
+
+	// Narrow viewport edge case (viewportW <= 24) and unbound OnReferenceToDraft
+	// must clamp cleanly without negative widths or panics.
+	narrowWB := &Workbench{}
+	narrowWB.View.Wrap = false
+	narrowModel := Model{Workbench: narrowWB, Text: &text}
+	narrowTT := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, narrowModel, text, st) })
+	}, 20, 300)
+	if narrowRow, ok := narrowTT.Find("Diff line add"); ok && narrowRow.W < 0 {
+		t.Fatalf("narrow unwrapped row had negative width: %+v", narrowRow)
+	}
+
+	// Render unwrapped split view with OnReferenceToDraft bound.
+	splitWB := &Workbench{}
+	splitWB.View.Split = true
+	splitWB.View.Wrap = false
+	splitModel := Model{
+		Workbench:           splitWB,
+		WorkspaceRoot:       "/repo",
+		Text:                &text,
+		DraftReferenceOwner: "session-1",
+		OnReferenceToDraft:  func(string) error { return nil },
+	}
+	splitTT := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, splitModel, text, st) })
+	}, 1200, 420)
+	beforeRef, ok := splitTT.Find("Add before line 1 to draft")
+	if !ok {
+		t.Fatal("split before draft reference button not found")
+	}
+	afterRef, ok := splitTT.Find("Add after line 1 to draft")
+	if !ok {
+		t.Fatal("split after draft reference button not found")
+	}
+	if beforeRef.X+beforeRef.W > afterRef.X+0.5 {
+		t.Fatalf("split draft reference buttons overlapped: before=%+v after=%+v", beforeRef, afterRef)
+	}
+	newText, ok := splitTT.Find("new_line_content_1234567890_with_extra_length")
+	if !ok {
+		t.Fatal("split new line text not found")
+	}
+	listW := max(float32(1200), splitWB.View.cachedMaxW+24)
+	if newText.X+newText.W > listW-design.Sp(3)+0.5 {
+		t.Fatalf("unwrapped split text overflowed list right edge: text=%+v limit=%v", newText, listW-design.Sp(3))
+	}
+}
+
+func TestNarrowPanelFileHeaderEllipsisAndActionRowWrap(t *testing.T) {
+	i18n.SetLocale("en")
+	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+
+	longPath := "internal/very/deeply/nested/directory/structure/with/an/extremely_long_filename_for_header_test.go"
+	patch := "diff --git a/" + longPath + " b/" + longPath + "\n--- a/" + longPath + "\n+++ b/" + longPath + "\n@@ -1 +1 @@\n-old\n+new\n"
+	w := &Workbench{
+		Repository: true,
+		Loaded:     true,
+		Changes: []git.Change{
+			{Path: longPath, Index: 'M', Worktree: 'M', Added: 1, Deleted: 1},
+		},
+	}
+	w.View.Wrap = true
+	text := patch
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: "/repo",
+		ThemeID:       theme.IDSystem,
+		Text:          &text,
+		OnOpenFile:    func(string) error { return nil },
+	}
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(24, 24, 24),
+		Add:      ui.RGB(61, 153, 112),
+		Del:      ui.RGB(224, 102, 102),
+		Hunk:     ui.RGB(40, 90, 200),
+		File:     ui.RGB(120, 120, 120),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+	const narrowW = 300
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, m, text, st) })
+	}, narrowW, 320)
+
+	headRect, ok := tt.Find(longPath)
+	if !ok {
+		t.Fatal("file header path button not found")
+	}
+	stageRect, ok := tt.Find("Stage")
+	if !ok {
+		t.Fatal("Stage button not found")
+	}
+	unstageRect, ok := tt.Find("Unstage")
+	if !ok {
+		t.Fatal("Unstage button not found")
+	}
+	moreRect, ok := tt.Find("More")
+	if !ok {
+		t.Fatal("More button not found")
+	}
+	toggleRect, ok := tt.Find(i18n.T(i18n.KeySurfacesDiffCollapseAll))
+	if !ok {
+		t.Fatal("collapse toggle button not found")
+	}
+	if headRect.X+headRect.W > stageRect.X+0.5 {
+		t.Fatalf("long file header collided with Stage button: head=%+v stage=%+v", headRect, stageRect)
+	}
+	if stageRect.X+stageRect.W > unstageRect.X+0.5 || unstageRect.X+unstageRect.W > moreRect.X+0.5 || moreRect.X+moreRect.W > toggleRect.X+0.5 {
+		t.Fatalf("header action buttons overlapped: stage=%+v unstage=%+v more=%+v toggle=%+v", stageRect, unstageRect, moreRect, toggleRect)
+	}
+	if toggleRect.X+toggleRect.W > float32(narrowW)+0.5 {
+		t.Fatalf("file header overflowed narrow panel: toggle=%+v width=%d", toggleRect, narrowW)
+	}
+
+	// Verify narrow action rows wrap without overflowing the viewport width.
+	const actionW = 190
+	actionWB := &Workbench{
+		Repository:    true,
+		Loaded:        true,
+		BaseRef:       "origin/main",
+		BranchesOpen:  true,
+		PublishOpen:   true,
+		PublishReview: true,
+		ReviewedPublish: git.PublishInput{
+			Name: "owner/repo",
+		},
+		Remote: &remoteWorkflowState{
+			Generated: &git.GeneratedPRContent{
+				Repository: "owner/repo",
+				Base:       "main",
+				Head:       "feat/layout",
+				Title:      "Fix layout",
+				Body:       "Details",
+			},
+		},
+	}
+	actionModel := Model{
+		Workbench:     actionWB,
+		WorkspaceRoot: "/repo",
+		ThemeID:       theme.IDSystem,
+		Text:          &text,
+	}
+	actionTT := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().MinWidth(0).Children(func() {
+			paintComparison(c, actionModel, c.Theme().Text, c.Theme().TextMuted)
+			paintPublish(c, actionModel, c.Theme().Text, c.Theme().TextMuted)
+			paintPRGeneration(c, actionModel, c.Theme().Text, c.Theme().TextMuted)
+			paintBranches(c, actionModel, c.Theme().Text, c.Theme().TextMuted)
+		})
+	}, actionW, 900)
+
+	for _, label := range []string{
+		"Worktree changes",
+		"Confirm publish repository",
+		"Cancel publish",
+		"Use generated copy",
+		"Keep my text",
+		"Refresh branches",
+	} {
+		rect, ok := actionTT.Find(label)
+		if !ok {
+			t.Fatalf("action button %q not found", label)
+		}
+		if rect.X+rect.W > float32(actionW)+0.5 {
+			t.Fatalf("action button %q overflowed narrow width %d: rect=%+v", label, actionW, rect)
+		}
 	}
 }

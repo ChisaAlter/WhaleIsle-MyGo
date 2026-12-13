@@ -382,9 +382,20 @@ func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, mut
 		if !locked && !row.Item.Blank && (checkboxChanged || clicked) {
 			m.OnBatchEdit("select", []session.SessionBatchTarget{{ID: row.Item.SessionID, Title: row.Item.Title}})
 		}
-	} else if clicked && !row.Archived && m.OnSelect != nil {
+	} else if clicked && !row.Archived && (m.OnSelectSearchResult != nil || m.OnSelect != nil) {
+		rawQuery := ""
+		if m.SearchQuery != nil {
+			rawQuery = *m.SearchQuery
+		}
+		if m.searchState != nil && strings.TrimSpace(m.searchState.ResultQuery) != "" {
+			rawQuery = m.searchState.ResultQuery
+		}
+		normalizedQuery := session.NormalizeSessionSearchQuery(rawQuery)
+		snippet := strings.TrimSpace(row.Snippet)
 		revealSessionSearchResult(m, row.Item.SessionID)
-		*m.SearchQuery = ""
+		if m.SearchQuery != nil {
+			*m.SearchQuery = ""
+		}
 		if m.searchState != nil {
 			m.searchState.Expanded, m.searchState.Focus = false, false
 			m.searchState.Reveal = row.Item.SessionID
@@ -393,7 +404,15 @@ func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, mut
 		if m.SearchFocus != nil {
 			*m.SearchFocus = false
 		}
-		m.OnSelect(row.Item.SessionID)
+		if m.OnSelectSearchResult != nil {
+			m.OnSelectSearchResult(SearchResultSelection{
+				SessionID: row.Item.SessionID,
+				Query:     normalizedQuery,
+				Snippet:   snippet,
+			})
+		} else {
+			m.OnSelect(row.Item.SessionID)
+		}
 	}
 	return button
 }

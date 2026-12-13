@@ -262,13 +262,20 @@ func shortcutDialogHeader(c *ui.Context, open *bool, e *shortcuts.Editor, p shor
 	})
 }
 
+func shortcutDisarmRow(e *shortcuts.Editor, target *string) {
+	if *target == "" {
+		return
+	}
+	e.DiscardRow(*target)
+	*target = ""
+}
+
 // shortcutCloseReference is the reference's closeReference (Reference.tsx:102):
 // the close box, Escape and a press on the mask all close the armed row editor
 // first and the reference itself only after it.
 func shortcutCloseReference(open *bool, e *shortcuts.Editor, target *string) {
 	if *target != "" {
-		e.CancelRecording()
-		*target = ""
+		shortcutDisarmRow(e, target)
 		return
 	}
 	*open = false
@@ -394,7 +401,9 @@ func shortcutRow(c *ui.Context, e *shortcuts.Editor, command shortcuts.Command, 
 	if hovered {
 		row.Background(p.hover)
 	}
+	settingsSearchTarget(c, "shortcut-"+command.ID, label, row)
 	if row.Clicked() && e.ReadError == "" && !e.ResetPending {
+		shortcutDisarmRow(e, target)
 		*target = command.ID
 		e.BeginRecording(command.ID)
 	}
@@ -439,29 +448,40 @@ func shortcutKeyBadge(c *ui.Context, e *shortcuts.Editor, id string, p shortcutP
 // pointer-down handler does, but it is not a second control in the row.
 func shortcutInlineEditor(c *ui.Context, e *shortcuts.Editor, command shortcuts.Command, p shortcutPalette, target *string, issue string) {
 	label := shortcutCommandLabel(command)
-	ui.Row(c).Key("shortcut-row-" + command.ID).FillWidth().Shrink(0).MinHeight(shortcutRowHeight).Padding(design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).Key("shortcut-row-" + command.ID).FillWidth().Shrink(0).MinHeight(shortcutRowHeight).Padding(design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center)
+	settingsSearchTarget(c, "shortcut-"+command.ID, label, row)
+	row.Children(func() {
 		labelArea := ui.Box(c).Label("shortcut-" + command.ID).
 			Grow(1).MinWidth(0).Height(shortcutRowHeight).AlignItems(ui.Start).Justify(ui.Center)
 		labelArea.Children(func() {
 			ui.Text(c, label).FontSize(fonttheme.InterfaceSize(13)).TextColor(p.fg).Grow(1).MinWidth(0).SingleLine()
 		})
 		if labelArea.Clicked() {
-			e.CancelRecording()
-			*target = ""
+			shortcutDisarmRow(e, target)
 		}
 		ui.Column(c).Gap(design.Sp(1)).Shrink(0).AlignItems(ui.End).Children(func() {
 			ui.Row(c).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				disabled := e.ReadError != "" || e.ResetPending
 				if shortcutTextAction(c, providerCopy("恢复默认", "Restore default"), "default-"+command.ID, p.muted, disabled) {
 					e.ResetDraft(command.ID)
-					e.SaveRow(command.ID, true)
-					*target = ""
+					if e.SaveRow(command.ID, true) {
+						*target = ""
+					}
 				}
 				if shortcutDraft(e, command.ID) != "" {
 					if shortcutTextAction(c, providerCopy("移除", "Remove"), "unbind-"+command.ID, p.muted, disabled) {
-						*e.Draft(command.ID) = ""
-						e.SaveRow(command.ID, false)
-						*target = ""
+						prev := shortcutDraft(e, command.ID)
+						e.ClearResetDraft(command.ID)
+						if draft := e.Draft(command.ID); draft != nil {
+							*draft = ""
+						}
+						if e.SaveRow(command.ID, false) {
+							*target = ""
+						} else if !isShortcutPersistenceError(e.Err) {
+							if draft := e.Draft(command.ID); draft != nil {
+								*draft = prev
+							}
+						}
 					}
 				}
 				shortcutRecorder(c, e, command.ID, func() { *target = "" })
@@ -516,7 +536,7 @@ func shortcutDialogFooterCached(c *ui.Context, e *shortcuts.Editor, p shortcutPa
 		if reset.Clicked() {
 			// The reference's Reset All clears the armed row editor as it opens
 			// its confirmation (Reference.tsx:206).
-			*target = ""
+			shortcutDisarmRow(e, target)
 			e.RequestReset()
 		}
 		ui.Box(c).Grow(1)
