@@ -53,6 +53,66 @@ var UncoveredExemptions = map[string]string{
 	"./tools/functional-local-settings-check": "build tag functionalacceptance only; the tests require a staged desktop runtime (WHALEISLE_FUNCTIONAL_RUNTIME with bundled node and vendor/deepseek-harness) plus explicit owned roots, so they run in the manual functional-acceptance harness rather than on a hosted runner",
 }
 
+// RaceUncoveredExemptions lists test packages that main-quality.yml
+// deliberately does not exercise with `go test -race`. Every entry needs a
+// clear technical reason why the package is restricted to non-race runners
+// (e.g. Windows-only assertions, CRLF checkout requirements, or upstream fork
+// packages not yet wired into -race). Stale entries whose package gains full
+// -race coverage or loses its tests fail TestAllTestedPackagesRaceCoveredByCI.
+var RaceUncoveredExemptions = map[string]string{
+	"./internal/desktop/editors":                           "Windows-only install path expansion and globbing assertions; runs on windows-latest without -race",
+	"./internal/desktop/importer":                          "Windows Electron profile path layout assertions; runs on windows-latest without -race",
+	"./internal/desktop/media":                             "Windows font-loading raster assertions fail on Linux fontconfig; runs on windows-latest without -race",
+	"./internal/desktop/pet":                               "anime4k provenance test asserts CRLF checkout bytes produced by windows-latest core.autocrlf=true; runs on windows-latest without -race",
+	"./internal/desktop/sshremote":                         "Windows DPAPI/credential tunnel secret migration assertions; runs on windows-latest without -race",
+	"./internal/installhealth":                             "Windows installer health check setup fails on Linux; runs on windows-latest without -race",
+	"./internal/ui/chat":                                   "Windows-only file:// path decoding, font metrics, and layout assertions (portability debt); runs on windows-latest without -race",
+	"./internal/ui/files":                                  "Windows-only file:// path decoding and local path assertions (portability debt); runs on windows-latest without -race",
+	"./internal/ui/market":                                 "Windows animated SVG static-frame rendering assertion fails on Linux; runs on windows-latest without -race",
+	"./internal/ui/pluginmanager":                          "Windows dark-theme button pixel assertion fails on Linux; runs on windows-latest without -race",
+	"./third_party/mygo":                                   "vendored third_party/mygo root package runs without -race in go-quality",
+	"./third_party/mygo/cmd/mygo":                          "vendored third_party/mygo CLI package runs without -race in go-quality",
+	"./third_party/mygo/examples/counter-native":           "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/examples/effort-slider":            "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/examples/gallery":                  "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/examples/vibrancy":                 "vendored third_party/mygo example package runs without -race in go-quality",
+	"./third_party/mygo/internal/accelerator":              "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/darwin":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/e2e":                      "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/fake":                     "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gamut":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gpu":                      "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gpu/d3d11":                "Windows Direct3D 11 GPU tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/d3d11/device":         "Windows Direct3D 11 device tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/d3d11/roundclip":      "Windows Direct3D 11 roundclip tests run only on windows-latest without -race",
+	"./third_party/mygo/internal/gpu/gl":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/gpu/metal":                "build tag darwin only; third_party/mygo Metal GPU tests are not wired into macos-native-packages",
+	"./third_party/mygo/internal/linux":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/platform":                 "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/raster":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/scene":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/svg":                      "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/text":                     "Windows DirectWrite text invariants run on windows-latest without -race",
+	"./third_party/mygo/internal/tsgen":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/uimigrate":                "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/uivet":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/update":                   "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/internal/windows":                  "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/plugins/fetch":                     "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/glass":                     "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/sqlite":                    "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/terminal":                  "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/terminal/internal/pty":     "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/terminal/internal/vt":      "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/updater":                   "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/updater/internal/markdown": "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/updater/native":            "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/plugins/websocket":                 "vendored third_party/mygo plugin package runs without -race in go-quality",
+	"./third_party/mygo/singleinstance":                    "vendored third_party/mygo package runs without -race in go-quality",
+	"./third_party/mygo/transfer":                          "vendored third_party/mygo package runs without -race in go-quality",
+	"./tools/functional-local-settings-check":              "build tag functionalacceptance only; requires staged desktop runtime outside hosted CI runners",
+}
+
 // UntestedInternalExemptions lists packages under internal/ that deliberately
 // have no *_test.go files. Every entry needs a reason why the package cannot
 // carry unit tests. An entry whose package gains a test file or stops existing
@@ -419,10 +479,12 @@ type workflowStep struct {
 }
 
 // GoTestCommand describes a full-package `go test` invocation parsed from an
-// active workflow step, along with any targeted `-skip` patterns applied to it.
+// active workflow step, along with any targeted `-skip` patterns applied to it
+// and whether the `-race` detector flag is enabled.
 type GoTestCommand struct {
 	Patterns     []string
 	SkipPatterns []string
+	Race         bool
 }
 
 // ParseGoTestCommands parses workflow with YAML semantics and extracts every
@@ -496,6 +558,36 @@ func ParseMacOSCoveredPatterns(workflow []byte) (map[string]bool, error) {
 // macOS jobs, failing closed (empty map) if workflow is malformed YAML.
 func MacOSCoveredPatterns(workflow []byte) map[string]bool {
 	patterns, err := ParseMacOSCoveredPatterns(workflow)
+	if err != nil {
+		return map[string]bool{}
+	}
+	return patterns
+}
+
+// ParseRaceCoveredPatterns parses workflow with YAML semantics and extracts
+// the package arguments of every full-package `go test` command in active jobs
+// and steps that enables the `-race` detector.
+func ParseRaceCoveredPatterns(workflow []byte) (map[string]bool, error) {
+	cmds, err := parseGoTestCommands(workflow, nil)
+	if err != nil {
+		return nil, err
+	}
+	patterns := map[string]bool{}
+	for _, cmd := range cmds {
+		if !cmd.Race {
+			continue
+		}
+		for _, pat := range cmd.Patterns {
+			patterns[pat] = true
+		}
+	}
+	return patterns, nil
+}
+
+// RaceCoveredPatterns extracts full-package `go test -race` patterns from
+// active workflow jobs, failing closed (empty map) if workflow is malformed YAML.
+func RaceCoveredPatterns(workflow []byte) map[string]bool {
+	patterns, err := ParseRaceCoveredPatterns(workflow)
 	if err != nil {
 		return map[string]bool{}
 	}
@@ -1337,6 +1429,7 @@ func parseGoTestCommand(cmd []shellToken, workDir string) (GoTestCommand, bool) 
 
 	var pats []string
 	var skips []string
+	race := false
 	effectiveWD := workDir
 	seenPkg := false
 	stopPkgs := false
@@ -1371,6 +1464,16 @@ func parseGoTestCommand(cmd []shellToken, workDir string) (GoTestCommand, bool) 
 				if err != nil || n <= 0 {
 					return GoTestCommand{}, false
 				}
+			case "race":
+				if hasEq {
+					b, err := strconv.ParseBool(strings.TrimSpace(val))
+					if err != nil {
+						return GoTestCommand{}, false
+					}
+					race = b
+				} else {
+					race = true
+				}
 			case "C":
 				nextWD, ok := resolveSubdir(effectiveWD, val)
 				if !ok {
@@ -1397,7 +1500,7 @@ func parseGoTestCommand(cmd []shellToken, workDir string) (GoTestCommand, bool) 
 	if len(pats) == 0 {
 		return GoTestCommand{}, false
 	}
-	return GoTestCommand{Patterns: pats, SkipPatterns: skips}, true
+	return GoTestCommand{Patterns: pats, SkipPatterns: skips, Race: race}, true
 }
 
 func resolveSubdir(baseWD, dirArg string) (string, bool) {
@@ -1569,6 +1672,19 @@ func StaleExemptions(pkgs []string, patterns map[string]bool, exemptions map[str
 	}
 	sort.Strings(stale)
 	return stale
+}
+
+// MissingRaceCoverage returns the sorted test packages not covered by any
+// full-package `go test -race` workflow pattern and not listed in exemptions.
+func MissingRaceCoverage(pkgs []string, racePatterns map[string]bool, exemptions map[string]string) []string {
+	return MissingCoverage(pkgs, racePatterns, exemptions)
+}
+
+// StaleRaceExemptions returns race-exemption entries that no longer mean
+// anything: the package is now covered by a full-package `go test -race`
+// command in the workflow, or it no longer contains tests.
+func StaleRaceExemptions(pkgs []string, racePatterns map[string]bool, exemptions map[string]string) []string {
+	return StaleExemptions(pkgs, racePatterns, exemptions)
 }
 
 // StaleSkipPatterns validates every targeted `-skip` flag on full-package

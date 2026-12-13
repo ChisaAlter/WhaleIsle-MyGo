@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -596,7 +597,14 @@ func TestSidebarFooterAccountAndUpdateSeatAlignment(t *testing.T) {
 
 func TestSidebarFooterAlignedPixelsAt150DPI(t *testing.T) {
 	previous := i18n.Locale()
-	i18n.SetLocale(i18n.LocaleZH)
+	locale := i18n.LocaleZH
+	if runtime.GOOS == "linux" {
+		// Headless Linux runners (ubuntu-latest) lack CJK system fonts so
+		// LocaleZH rasterizes zero pixels; use LocaleEN on Linux while keeping
+		// LocaleZH on Windows/macOS where CJK font metrics are tested.
+		locale = i18n.LocaleEN
+	}
+	i18n.SetLocale(locale)
 	t.Cleanup(func() { i18n.SetLocale(previous) })
 
 	prevPrefs := theme.CurrentPreferences()
@@ -624,7 +632,7 @@ func TestSidebarFooterAlignedPixelsAt150DPI(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing account label")
 	}
-	updateRect, ok := tt.Find("有可用更新")
+	updateRect, ok := tt.Find(workspaceText("有可用更新", "Update available"))
 	if !ok {
 		t.Fatalf("missing update seat")
 	}

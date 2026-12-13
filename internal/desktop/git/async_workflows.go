@@ -135,6 +135,9 @@ func StartBranchListRead(timeout time.Duration, root string, read func(context.C
 	go func() {
 		defer close(done)
 		defer cancel()
+		if !notifyOnCancel && ctx.Err() != nil {
+			return
+		}
 		branches, err := read(ctx, root)
 		if !notifyOnCancel && ctx.Err() != nil {
 			return
@@ -157,7 +160,13 @@ func StartRepositoryStatusRead(timeout time.Duration, root string, read func(con
 	go func() {
 		defer close(done)
 		defer cancel()
+		if ctx.Err() != nil {
+			return
+		}
 		status, err := read(ctx, root)
+		if ctx.Err() != nil {
+			return
+		}
 		if onDone != nil {
 			onDone(status, err)
 		}
