@@ -341,11 +341,12 @@ func palette(s Seed, dark bool) Colors {
 	c.Sidebar = mix(c.BG, c.FG, .025)
 	c.Titlebar = c.Sidebar
 	c.Border = mix(c.BG, c.FG, .12)
-	c.Hover = mix(c.BG, c.FG, .08)
-	c.Pressed = deepseekLight.Pressed
+	hoverAlpha, pressedAlpha := .06, .10
 	if dark {
-		c.Pressed = deepseekDark.Pressed
+		hoverAlpha, pressedAlpha = .08, .14
 	}
+	c.Hover = familyAlpha(c.FG, hoverAlpha)
+	c.Pressed = familyAlpha(c.FG, pressedAlpha)
 	c.Bubble = mix(c.BG, c.Accent, .12)
 	c.InputMajor = c.Field
 	c.SelectorFill = c.Field
