@@ -78,16 +78,19 @@ func buttonRadius(c *ui.Context, size ButtonSize) float32 {
 // the harness recipe instead of MyGo's theme face: md 36 DIP, 14px/22 text,
 // radius 12, 0 14 padding; sm 28 DIP, 12px/18, radius 8, 0 10 padding.
 func Button(c *ui.Context, colors theme.Colors, label string, spec ButtonSpec) ui.Element {
-	height, padX, fontSize, lineHeight := float32(36), float32(14), float32(14), float32(22)
+	height, padX, padY := float32(36), float32(14), design.Sp(1.5)
+	fontSize, lineHeight := theme.InterfaceSize(14), theme.InterfaceSize(22)
 	radius := buttonRadius(c, spec.Size)
 	if spec.Size == ButtonSmall {
-		height, padX, fontSize, lineHeight = 28, 10, 12, 18
+		height, padX, padY = 28, 10, design.Sp(1)
+		fontSize, lineHeight = theme.InterfaceSize(12), theme.InterfaceSize(18)
 	}
 	if spec.PadX > 0 {
 		padX = spec.PadX
 	}
 	if spec.Height > 0 {
 		height = spec.Height
+		padY = 0
 	}
 	if spec.FontSize > 0 {
 		fontSize = spec.FontSize
@@ -119,13 +122,18 @@ func Button(c *ui.Context, colors theme.Colors, label string, spec ButtonSpec) u
 	if spec.HoverFill != nil {
 		hover, pressed = *spec.HoverFill, *spec.HoverFill
 	}
-	b := ui.ButtonBase(c).Label(label).Height(height).Padding(0, padX).Gap(design.Sp(1)).
+	b := ui.ButtonBase(c).Label(label).Padding(padY, padX).Gap(design.Sp(1)).
 		Radius(radius).FontSize(fontSize).FixedLineHeight(lineHeight).FontWeight(500).
 		Background(base).TextColor(fg).Shrink(0).
 		// The reference eases a button's face under the pointer over the fast
 		// token (launcher.css:471); without it every hover and press across the
 		// shell snaps.
 		Transition(HoverTransition())
+	if spec.Height > 0 {
+		b = b.Height(height)
+	} else {
+		b = b.MinHeight(height)
+	}
 	if border.A > 0 {
 		b = b.Border(0.5, border)
 	} else {
