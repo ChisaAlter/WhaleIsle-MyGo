@@ -32,11 +32,11 @@ import (
 )
 
 const (
-	whaleBridgeID          = "whalebridge"
-	whaleBridgeManifest    = "WhaleBridge-component.json"
-	whaleBridgeManifestSig = whaleBridgeManifest + ".sig"
-	whaleBridgeAsset       = "WhaleBridge-win32-x64.exe"
-	whaleBridgeTag         = "whalebridge-v"
+	whaleBridgeID                = "whalebridge"
+	whaleBridgeManifest          = "WhaleBridge-component.json"
+	whaleBridgeManifestSig       = whaleBridgeManifest + ".sig"
+	whaleBridgeAsset             = "WhaleBridge-win32-x64.exe"
+	whaleBridgeTag               = "whalebridge-v"
 	whaleBridgeGitHub            = "https://github.com/ChisaAlter/WhaleBridge"
 	whaleBridgeCNB               = "https://cnb.cool/ayasealter/WhaleIsle/-"
 	maxWhaleBridgeJSONBytes      = 4 << 20
@@ -104,20 +104,20 @@ type ServiceOptions struct {
 
 // WhaleBridgeService owns the component's version pointer and data directory.
 type WhaleBridgeService struct {
-	root         string
-	dshHome      string
-	devPackage   string
-	route        string
-	client       *http.Client
-	platform     string
-	arch         string
+	root            string
+	dshHome         string
+	devPackage      string
+	route           string
+	client          *http.Client
+	platform        string
+	arch            string
 	readyTimeout    time.Duration
 	fetchJSON       func(context.Context, string, http.Header) ([]byte, error)
 	customFetchJSON bool
 	startRuntime    func(context.Context, string, string) error
-	stopRuntime  func(context.Context, string) error
-	disconnect   func(context.Context, string, string) error
-	mu           sync.Mutex
+	stopRuntime     func(context.Context, string) error
+	disconnect      func(context.Context, string, string) error
+	mu              sync.Mutex
 }
 
 // NewWhaleBridgeService creates a lifecycle service rooted at userData's
