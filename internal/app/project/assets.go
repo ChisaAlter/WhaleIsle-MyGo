@@ -8,9 +8,9 @@ import (
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
 )
 
 type requestAssetOwner struct {
@@ -18,17 +18,17 @@ type requestAssetOwner struct {
 	key   requestRevision
 }
 
-func (c *Controller) bindRequestCardActions(win any, m *projects.Model) {
+func (c *Controller) bindRequestCardActions(win any, m *session.ProjectModel) {
 	c.mgr.mu.Lock()
 	state := c.revertStateLocked()
 	c.mgr.mu.Unlock()
-	m.RequestCardActions = func(id string, revision int) projects.RequestCardActions {
+	m.RequestCardActions = func(id string, revision int) session.ProjectRequestCardActions {
 		key := requestRevision{id, revision}
 		snap := c.mgr.hostSnapshot()
 		c.mgr.mu.Lock()
 		card, known := c.revertCardLocked(state, key, snap.Client)
 		c.mgr.mu.Unlock()
-		actions := projects.RequestCardActions{Known: known}
+		actions := session.ProjectRequestCardActions{Known: known}
 		if !known || win == nil {
 			return actions
 		}

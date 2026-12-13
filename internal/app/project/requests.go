@@ -11,9 +11,9 @@ import (
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
 	appstate "whaleisle/internal/state"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
 )
 
 // QueueSubmission binds a rendered request queue action to the Host, navigation, and request generation.
@@ -383,16 +383,16 @@ func (c *Controller) revertAllowedLocked(card projectflow.RequestCard) bool {
 	return false
 }
 
-func (c *Controller) bindRequestReverts(win any, m *projects.Model) {
+func (c *Controller) bindRequestReverts(win any, m *session.ProjectModel) {
 	c.mgr.mu.Lock()
 	state := c.revertStateLocked()
 	c.mgr.mu.Unlock()
-	m.RequestRevert = func(id string, revision int) projects.RequestRevertState {
+	m.RequestRevert = func(id string, revision int) session.ProjectRequestRevertState {
 		key := requestRevision{id, revision}
 		snap := c.mgr.hostSnapshot()
 		c.mgr.mu.Lock()
 		card, known := c.revertCardLocked(state, key, snap.Client)
-		view := projects.RequestRevertState{Known: known, Allowed: known && c.revertAllowedLocked(card)}
+		view := session.ProjectRequestRevertState{Known: known, Allowed: known && c.revertAllowedLocked(card)}
 		if state != nil && c.flow.requestReverts == state {
 			view.Error = state.errors[key].SentenceText()
 		}
@@ -836,7 +836,7 @@ func (c *Controller) runRequestWorkAction(win any, state *requestRevertState, ke
 
 // The four inventories have independent replacement-page cursors. Their owner
 // is the same retained requirements view, not the last card opened in a modal.
-func (c *Controller) bindRequirements(win any, m *projects.Model, o *projects.ObserverState) {
+func (c *Controller) bindRequirements(win any, m *session.ProjectModel, o *session.ProjectObserverState) {
 	if o == nil {
 		return
 	}
@@ -861,7 +861,7 @@ func (c *Controller) bindRequirements(win any, m *projects.Model, o *projects.Ob
 	}
 	original := m.RequestCardActions
 	if original != nil {
-		m.RequestCardActions = func(id string, revision int) projects.RequestCardActions {
+		m.RequestCardActions = func(id string, revision int) session.ProjectRequestCardActions {
 			actions := original(id, revision)
 			dispatch := actions.WorkAction
 			if dispatch != nil {
@@ -877,7 +877,7 @@ func (c *Controller) bindRequirements(win any, m *projects.Model, o *projects.Ob
 	}
 }
 
-func (c *Controller) submitAskAnswer(win any, o *projects.ObserverState, requestID, workstreamID, question, answer string) {
+func (c *Controller) submitAskAnswer(win any, o *session.ProjectObserverState, requestID, workstreamID, question, answer string) {
 	answer = strings.TrimSpace(answer)
 	if win == nil || o == nil || requestID == "" || answer == "" {
 		return
@@ -918,7 +918,7 @@ func (c *Controller) submitAskAnswer(win any, o *projects.ObserverState, request
 	o.RefreshCatalog()
 }
 
-func (c *Controller) loadRequirementCatalog(win any, o *projects.ObserverState, kind string, delta int) {
+func (c *Controller) loadRequirementCatalog(win any, o *session.ProjectObserverState, kind string, delta int) {
 	snap := c.mgr.hostSnapshot()
 	lc := c.mgr.lifecycleContext()
 	c.mgr.mu.Lock()

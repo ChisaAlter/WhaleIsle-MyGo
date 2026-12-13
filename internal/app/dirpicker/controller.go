@@ -20,7 +20,6 @@ import (
 	"whaleisle/internal/errcopy"
 	remotestore "whaleisle/internal/store/remote"
 	"whaleisle/internal/store/session"
-	"whaleisle/internal/ui/dirpick"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -49,14 +48,14 @@ type State struct {
 	Path           string
 	Listing        api.DirectoryListing
 	Err            string
-	Browser        dirpick.BrowserState
+	Browser        directorypicker.BrowserState
 }
 
-// ViewFrame captures a render frame snapshot and pre-wired dirpick.Model for
+// ViewFrame captures a render frame snapshot and pre-wired directorypicker.Model for
 // the shell view layer.
 type ViewFrame struct {
-	Browser       dirpick.BrowserState
-	Before        dirpick.BrowserState
+	Browser       directorypicker.BrowserState
+	Before        directorypicker.BrowserState
 	HadFolder     bool
 	Loading       bool
 	Err           string
@@ -66,7 +65,7 @@ type ViewFrame struct {
 	AttemptedPath string
 	Remote        *remotestore.Store
 	RemoteEnabled bool
-	Model         dirpick.Model
+	Model         directorypicker.Model
 }
 
 // Controller owns all directory picker workflow state and async orchestration.
@@ -80,7 +79,7 @@ type Controller struct {
 
 	mu             sync.Mutex
 	open           bool
-	browser        dirpick.BrowserState
+	browser        directorypicker.BrowserState
 	loading        bool
 	request        uint64
 	cancel         context.CancelFunc
@@ -227,7 +226,7 @@ func (c *Controller) Open(sessions *session.Store, win any, mode string) {
 	c.setOpenLocked(true)
 	c.mode, c.hostGeneration = mode, host
 	c.listing = api.DirectoryListing{}
-	c.browser = dirpick.BrowserState{UseNative: useNative}
+	c.browser = directorypicker.BrowserState{UseNative: useNative}
 	c.err = ""
 	c.mu.Unlock()
 	log.Printf("directory picker: open mode=%s native=%v hostGeneration=%d", mode, useNative, host)
@@ -365,7 +364,7 @@ func (c *Controller) beginScan(sessions *session.Store, win any) *directoryScan 
 	return c.beginScanIf(sessions, win, nil)
 }
 
-func (c *Controller) beginScanIf(sessions *session.Store, win any, prepare func(*dirpick.BrowserState) bool) *directoryScan {
+func (c *Controller) beginScanIf(sessions *session.Store, win any, prepare func(*directorypicker.BrowserState) bool) *directoryScan {
 	if c == nil || sessions == nil {
 		return nil
 	}
@@ -406,7 +405,7 @@ func (op *directoryScan) current() bool {
 	return valid
 }
 
-func (op *directoryScan) commit(change func(*dirpick.BrowserState)) bool {
+func (op *directoryScan) commit(change func(*directorypicker.BrowserState)) bool {
 	if !op.current() {
 		return false
 	}
@@ -439,7 +438,7 @@ func (op *directoryScan) finish() {
 // Each leg has the source's 300ms silent window. Fast scans never shift rows.
 func (op *directoryScan) list(path string) (api.DirectoryListing, error) {
 	var window uint64
-	op.commit(func(b *dirpick.BrowserState) { b.SlowScan = false; b.ScanWindow++; window = b.ScanWindow })
+	op.commit(func(b *directorypicker.BrowserState) { b.SlowScan = false; b.ScanWindow++; window = b.ScanWindow })
 	// First-run workspace choice runs before the Host: nothing else can
 	// enumerate the disk yet, and refusing here left the browser with no level.
 	if op.client == nil {
@@ -453,7 +452,7 @@ func (op *directoryScan) list(path string) (api.DirectoryListing, error) {
 		select {
 		case <-op.ctx.Done():
 		case <-timer.C:
-			op.commit(func(b *dirpick.BrowserState) {
+			op.commit(func(b *directorypicker.BrowserState) {
 				if op.ctl.loading && b.ScanWindow == window {
 					b.SlowScan = true
 				}
@@ -490,7 +489,7 @@ func (c *Controller) Scan(sessions *session.Store, win any, path, kind string) {
 	if op == nil {
 		return
 	}
-	op.commit(func(b *dirpick.BrowserState) {
+	op.commit(func(b *directorypicker.BrowserState) {
 		c.loading = true
 		if kind != "preview" {
 			c.err = ""
@@ -504,7 +503,7 @@ func (c *Controller) Scan(sessions *session.Store, win any, path, kind string) {
 		defer op.finish()
 		target, err := op.list(path)
 		if err != nil {
-			op.commit(func(b *dirpick.BrowserState) {
+			op.commit(func(b *directorypicker.BrowserState) {
 				c.loading = false
 				b.SlowScan = false
 				if kind != "preview" {
@@ -519,10 +518,10 @@ func (c *Controller) Scan(sessions *session.Store, win any, path, kind string) {
 			return
 		}
 		if kind == "select" {
-			op.commit(func(b *dirpick.BrowserState) { b.Child = &target; c.loading = false; b.SlowScan = false })
+			op.commit(func(b *directorypicker.BrowserState) { b.Child = &target; c.loading = false; b.SlowScan = false })
 			return
 		}
-		settle := func(b *dirpick.BrowserState) {
+		settle := func(b *directorypicker.BrowserState) {
 			c.loading = false
 			b.SlowScan = false
 			if kind == "preview" {
@@ -536,7 +535,7 @@ func (c *Controller) Scan(sessions *session.Store, win any, path, kind string) {
 			}
 		}
 		single := func() {
-			op.commit(func(b *dirpick.BrowserState) { b.Parent = &target; b.Selected = nil; b.Child = nil; settle(b) })
+			op.commit(func(b *directorypicker.BrowserState) { b.Parent = &target; b.Selected = nil; b.Child = nil; settle(b) })
 		}
 		if len(target.Crumbs) < 2 {
 			single()
@@ -550,12 +549,12 @@ func (c *Controller) Scan(sessions *session.Store, win any, path, kind string) {
 		result := make(chan parentReply, 1)
 		go func() { listing, err := op.list(parentPath); result <- parentReply{listing, err} }()
 		landParent := func(reply parentReply) {
-			match := dirpick.MatchEntry(reply.listing, target.Path)
+			match := directorypicker.MatchEntry(reply.listing, target.Path)
 			if reply.err != nil || match == nil {
 				single()
 				return
 			}
-			op.commit(func(b *dirpick.BrowserState) {
+			op.commit(func(b *directorypicker.BrowserState) {
 				b.Parent = &reply.listing
 				b.Selected = match
 				b.Child = &target
@@ -624,8 +623,8 @@ func (c *Controller) BeginPath(sessions *session.Store, win any) {
 	c.cancelScanLocked()
 	b := &c.browser
 	base := b.TargetPath()
-	if base != "" && !strings.HasSuffix(base, dirpick.Separator(b.Parent)) {
-		base += dirpick.Separator(b.Parent)
+	if base != "" && !strings.HasSuffix(base, directorypicker.Separator(b.Parent)) {
+		base += directorypicker.Separator(b.Parent)
 	}
 	b.PathDraft = &base
 	b.PathHadFocus = false
@@ -681,7 +680,7 @@ func (c *Controller) EditPath(sessions *session.Store, win any, draft string) {
 		if !valid {
 			return
 		}
-		directory := dirpick.DirectoryPart(b.Current(), draft)
+		directory := directorypicker.DirectoryPart(b.Current(), draft)
 		_, answered := b.Prefix()
 		if b.Current() != nil && directory != "" && !answered {
 			c.Scan(sessions, win, directory, "preview")
@@ -729,7 +728,7 @@ func (c *Controller) Create(sessions *session.Store, win any, parent, name strin
 	if !directorypicker.SelectablePath(parent) || strings.TrimSpace(name) == "" {
 		return
 	}
-	op := c.beginScanIf(sessions, win, func(b *dirpick.BrowserState) bool {
+	op := c.beginScanIf(sessions, win, func(b *directorypicker.BrowserState) bool {
 		if b.Creating {
 			return false
 		}
@@ -754,10 +753,10 @@ func (c *Controller) Create(sessions *session.Store, win any, parent, name strin
 			err = op.client.Call(op.ctx, "directoryPicker/createDirectory", map[string]any{"path": parent, "name": name}, &created)
 		}
 		if err != nil {
-			op.commit(func(b *dirpick.BrowserState) { b.Creating = false; b.CreateError = FailureText(err) })
+			op.commit(func(b *directorypicker.BrowserState) { b.Creating = false; b.CreateError = FailureText(err) })
 			return
 		}
-		if !op.commit(func(b *dirpick.BrowserState) {
+		if !op.commit(func(b *directorypicker.BrowserState) {
 			b.Creating = false
 			b.FolderDraft = nil
 			c.loading = true
@@ -769,7 +768,7 @@ func (c *Controller) Create(sessions *session.Store, win any, parent, name strin
 		}
 		level, err := op.list(parent)
 		if err != nil {
-			op.commit(func(b *dirpick.BrowserState) {
+			op.commit(func(b *directorypicker.BrowserState) {
 				c.loading = false
 				b.SlowScan = false
 				c.err = FailureText(err)
@@ -777,7 +776,7 @@ func (c *Controller) Create(sessions *session.Store, win any, parent, name strin
 			return
 		}
 		entry := api.DirectoryListingCrumbsItem{Name: name, Path: string(created), Hidden: false}
-		if !op.commit(func(b *dirpick.BrowserState) {
+		if !op.commit(func(b *directorypicker.BrowserState) {
 			b.Parent = &level
 			b.Selected = &entry
 			b.Child = nil
@@ -787,7 +786,7 @@ func (c *Controller) Create(sessions *session.Store, win any, parent, name strin
 			return
 		}
 		child, err := op.list(entry.Path)
-		op.commit(func(b *dirpick.BrowserState) {
+		op.commit(func(b *directorypicker.BrowserState) {
 			c.loading = false
 			b.SlowScan = false
 			if err != nil {
@@ -836,7 +835,7 @@ func (c *Controller) OpenNative(sessions *session.Store, win any, onPick func(mo
 	if !directorypicker.SelectablePath(initial) {
 		initial = ""
 	}
-	if !op.commit(func(b *dirpick.BrowserState) { b.NativeBusy = true; c.err = "" }) {
+	if !op.commit(func(b *directorypicker.BrowserState) { b.NativeBusy = true; c.err = "" }) {
 		op.finish()
 		return
 	}
@@ -844,7 +843,7 @@ func (c *Controller) OpenNative(sessions *session.Store, win any, onPick func(mo
 		queued := false
 		defer func() {
 			if !queued {
-				op.commit(func(b *dirpick.BrowserState) { b.NativeBusy = false })
+				op.commit(func(b *directorypicker.BrowserState) { b.NativeBusy = false })
 				op.finish()
 			}
 		}()
@@ -857,7 +856,7 @@ func (c *Controller) OpenNative(sessions *session.Store, win any, onPick func(mo
 		}
 		log.Printf("directory picker: native dialog returned %v err=%v", result, err)
 		if err != nil {
-			op.commit(func(_ *dirpick.BrowserState) { c.err = FailureText(err) })
+			op.commit(func(_ *directorypicker.BrowserState) { c.err = FailureText(err) })
 			return
 		}
 		if len(result) == 0 {
@@ -871,11 +870,11 @@ func (c *Controller) OpenNative(sessions *session.Store, win any, onPick func(mo
 		listing, err := op.list(result[0])
 		log.Printf("directory picker: native listing %q -> %q err=%v", result[0], listing.Path, err)
 		if err != nil {
-			op.commit(func(_ *dirpick.BrowserState) { c.err = FailureText(err) })
+			op.commit(func(_ *directorypicker.BrowserState) { c.err = FailureText(err) })
 			return
 		}
 		if !directorypicker.SelectablePath(listing.Path) {
-			op.commit(func(_ *dirpick.BrowserState) {
+			op.commit(func(_ *directorypicker.BrowserState) {
 				c.err = i18n.Pick("无法选择该目录", "This directory cannot be selected")
 			})
 			return
@@ -893,7 +892,7 @@ func (c *Controller) OpenNative(sessions *session.Store, win any, onPick func(mo
 				}
 				return
 			}
-			if !op.commit(func(b *dirpick.BrowserState) { b.NativeBusy = false }) {
+			if !op.commit(func(b *directorypicker.BrowserState) { b.NativeBusy = false }) {
 				boot := c.bootGeneration()
 				c.mu.Lock()
 				if c.open && c.request == op.request && boot == op.boot {
@@ -908,7 +907,7 @@ func (c *Controller) OpenNative(sessions *session.Store, win any, onPick func(mo
 
 // MergeUI merges UI-only control mutations from a render frame without
 // overwriting concurrent Host commits or superseded requests.
-func (c *Controller) MergeUI(request uint64, before, edited dirpick.BrowserState) {
+func (c *Controller) MergeUI(request uint64, before, edited directorypicker.BrowserState) {
 	if c == nil {
 		return
 	}
@@ -1025,7 +1024,7 @@ func (c *Controller) PrepareFrame(sessions *session.Store, win any, themeID stri
 		onNativeMode = func(enabled bool) { c.SetNativeMode(sessions, win, enabled) }
 		onNativePick = func() { c.OpenNative(sessions, win, onPick) }
 	}
-	frame.Model = dirpick.Model{
+	frame.Model = directorypicker.Model{
 		State:          &frame.Browser,
 		ThemeID:        themeID,
 		SystemDark:     systemDark,

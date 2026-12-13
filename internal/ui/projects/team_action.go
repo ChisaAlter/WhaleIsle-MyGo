@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -21,49 +22,9 @@ const (
 	ProjectTeamTaskPageSize   = 5
 )
 
-// TeamViewState belongs to one Host/coordinator. Both the anchored action and
-// the Team Sidebar use this state, independently of the Project overview.
-type TeamViewState struct {
-	FloatingOpen, FloatingVisited bool
-	History                       bool
-	Query                         string
-	MemberPage, TaskPage          int
-	ExpandedTaskIDs               map[string]bool
-	Scroll                        ui.ScrollState
-	NavigationError, FailedMember string
-}
+type TeamViewState = session.ProjectTeamViewState
 
-func (s *TeamViewState) SetFloating(open bool) {
-	s.FloatingOpen = open
-	if open {
-		s.FloatingVisited = true
-	}
-}
-
-func (s *TeamViewState) SetHistory(history bool) {
-	s.History, s.Query, s.MemberPage, s.TaskPage = history, "", 0, 0
-}
-
-func (s *TeamViewState) SetQuery(query string) {
-	s.Query, s.MemberPage, s.TaskPage = query, 0, 0
-}
-
-type ProjectTeamModel struct {
-	Project                            projectflow.Project
-	SessionID, ThemeID, Error          string
-	SystemDark                         bool
-	State                              *TeamViewState
-	Overview                           *projectflow.Overview
-	Loading, ActivityStale, CountKnown bool
-	RunningCount                       int
-	NextRefresh                        time.Time
-	MaxHeight                          float32
-	Columns                            int
-	OnRefresh                          func()
-	// The header opens in the main conversation; Team Sidebar opens in its own
-	// pane. The frame supplies the corresponding verified Session route.
-	OnOpenMember func(string) error
-}
+type ProjectTeamModel = session.ProjectTeamModel
 
 // Scroll handles belong to a presentation; only their offsets are shared.
 // A pinned Sidebar and an open popover may coexist without binding one native

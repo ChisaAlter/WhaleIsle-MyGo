@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -15,21 +15,15 @@ func botRouteAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandModelDirectoryNewSession)
 }
 
-type BotRouteModel struct {
-	State                                                         dshbotstore.RouteSnapshot
-	HostLabel                                                     string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard, OnAdopt func()
-	OnChange                                                      func(pluginrpc.DshbotRouteValues)
-	OnAcknowledge                                                 func(bool)
-}
+type BotRouteModel = dshbotstore.BotRouteModel
 
-func botRouteModelText(v pluginrpc.DshbotRouteModel) string {
+func botRouteModelText(v dshapi.DshbotRouteModel) string {
 	if v.Provider == "" {
 		return i18n.T(i18n.KeyMiscAssistantHostDefault)
 	}
 	return fmt.Sprintf("provider=%s · model=%s · effort=%s", v.Provider, v.Model, v.ReasoningEffort)
 }
-func botRouteWorkspaceText(id string, o pluginrpc.DshbotRouteOptions) string {
+func botRouteWorkspaceText(id string, o dshapi.DshbotRouteOptions) string {
 	if id == "" {
 		return i18n.T(i18n.KeyMiscAssistantScratch) + o.ScratchCwd
 	}
@@ -66,7 +60,7 @@ func botRouteBlock(c *ui.Context, m BotRouteModel, blocked bool, fg, muted, acce
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		before, err := pluginrpc.DshbotRouteValue(s.Status)
+		before, err := dshapi.DshbotRouteValue(s.Status)
 		if err != nil {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantIncompleteProfileUseBotWeb)).TextColor(accent)
 			return
@@ -85,7 +79,7 @@ func botRouteBlock(c *ui.Context, m BotRouteModel, blocked bool, fg, muted, acce
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantModelDiscoveryUnavailable)).TextColor(accent)
 		}
 		modelLabels := []string{i18n.T(i18n.KeyMiscAssistantHostDefault)}
-		modelChoices := map[string]pluginrpc.DshbotRouteModel{modelLabels[0]: {}}
+		modelChoices := map[string]dshapi.DshbotRouteModel{modelLabels[0]: {}}
 		modelSelected := i18n.T(i18n.KeyMiscAssistantPreserveCurrent) + botRouteModelText(draft.Model)
 		if draft.Model.Provider == "" {
 			modelSelected = modelLabels[0]
@@ -94,7 +88,7 @@ func botRouteBlock(c *ui.Context, m BotRouteModel, blocked bool, fg, muted, acce
 		for i, o := range opts.Models {
 			label := fmt.Sprintf("%d · %s · provider=%s · model=%s", i+1, o.Label, o.Provider, o.Model)
 			modelLabels = append(modelLabels, label)
-			modelChoices[label] = pluginrpc.DshbotRouteModel{Provider: o.Provider, Model: o.Model, ReasoningEffort: o.DefaultEffort}
+			modelChoices[label] = dshapi.DshbotRouteModel{Provider: o.Provider, Model: o.Model, ReasoningEffort: o.DefaultEffort}
 			if o.Provider == draft.Model.Provider && o.Model == draft.Model.Model {
 				modelSelected = label
 				effortOptions = o.Efforts
@@ -182,7 +176,7 @@ func botRouteBlock(c *ui.Context, m BotRouteModel, blocked bool, fg, muted, acce
 		}
 		r := s.Review
 		cmd := r.Command
-		old, _ := pluginrpc.DshbotRouteValue(cmd.Expected)
+		old, _ := dshapi.DshbotRouteValue(cmd.Expected)
 		ui.Column(c.Key("bot-route-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmModelAndWorkspace)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantRouteReviewDetail), m.HostLabel, cmd.Expected.Bot.ID, cmd.Expected.Bot.SessionID, cmd.Expected.Revision, botRouteModelText(old.Model), botRouteModelText(cmd.Values.Model), botRouteWorkspaceText(old.WorkspaceID, cmd.Expected.Options), botRouteWorkspaceText(cmd.Values.WorkspaceID, cmd.Expected.Options), botRouteModelText(cmd.Expected.Options.Default))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

@@ -8,7 +8,20 @@ import (
 	"whaleisle/internal/paths"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/theme"
 )
+
+func init() {
+	pet.RegisterPresentationResolver(func(themeID string) pet.PresentationTheme {
+		t := theme.Resolve(themeID)
+		return pet.PresentationTheme{
+			Scheme: t.Scheme,
+			Font:   theme.RenderPreferences().Interface.Family,
+			Light:  t.Light,
+			Dark:   t.Dark,
+		}
+	})
+}
 
 // refreshPetTask uses the same current connection and session roster as chat.
 // The separate notification reader uses only the running Host's owned data home;

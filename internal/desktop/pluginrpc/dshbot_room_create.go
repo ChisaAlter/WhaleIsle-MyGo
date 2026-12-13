@@ -12,31 +12,6 @@ import (
 
 // Pinned e9f584be profile-ops.js accepts caller IDs, but has no requestId
 // idempotency contract. IDs correlate readback; they never authorize a retry.
-type DshbotRoomDraft struct {
-	Name, Description, WorkspaceID, ScratchCwd string
-	MemberBotIDs                               []string
-	MaxRounds, MaxSpeaks                       int
-}
-type DshbotRoomItem struct {
-	DshbotCatalogItem
-	Description string `json:"description"`
-	MaxRounds   int    `json:"maxRounds"`
-	MaxSpeaks   int    `json:"maxSpeaks"`
-}
-type DshbotRoomCatalog struct {
-	Revision int
-	Items    []DshbotRoomItem
-}
-type DshbotRoomCreateCommand struct {
-	ID, SessionID string
-	Expected      DshbotRoomCatalog
-	Draft         DshbotRoomDraft
-}
-type DshbotRoomCreateResult struct {
-	Attempted, Rejected bool
-	Catalog             DshbotRoomCatalog
-	Item                DshbotRoomItem
-}
 
 func CloneDshbotRoomCatalog(v DshbotRoomCatalog) DshbotRoomCatalog {
 	out := v

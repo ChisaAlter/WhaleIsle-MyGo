@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -14,13 +14,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-type BotMemoryModel struct {
-	State                                                dshbotstore.MemorySnapshot
-	HostLabel                                            string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard func()
-	OnTrack, OnChange, OnSearch                          func(string)
-	OnEdit, OnDelete                                     func(int)
-}
+type BotMemoryModel = dshbotstore.BotMemoryModel
 
 func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, accent ui.Color) {
 	if m.OnRefresh == nil {
@@ -73,7 +67,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 			}
 		} else {
 			active := s.Server.Track(s.Track)
-			ui.Text(c, fmt.Sprintf(whaleSectionCopy("轨道：%s · %d / %d UTF-16 · 记忆版本：%s", "Track: %s · %d / %d UTF-16 · Memory revision: %s"), s.Track, pluginrpc.WhaleTextLength(active.Text), s.Server.Limit(s.Track), active.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+			ui.Text(c, fmt.Sprintf(whaleSectionCopy("轨道：%s · %d / %d UTF-16 · 记忆版本：%s", "Track: %s · %d / %d UTF-16 · Memory revision: %s"), s.Track, dshapi.WhaleTextLength(active.Text), s.Server.Limit(s.Track), active.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantHostRawContent)+active.Text).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 			if len(active.Entries) == 0 {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantNoParsedEntries)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)

@@ -144,13 +144,13 @@ func currentProjectRoute(m Model) (r projectRoute) {
 }
 
 func projectModals(c *ui.Context, m Model) {
-	if m.presentation != nil && m.presentation.ChildOrigin != nil && !m.presentation.ChildOrigin.current(m) {
-		m.presentation.ChildOrigin = nil
+	if pres := presentationOf(m); pres != nil && pres.ChildOrigin != nil && !pres.ChildOrigin.current(m) {
+		pres.ChildOrigin = nil
 	}
 	route := currentProjectRoute(m)
 	if route.body != nil {
 		materialRoute := m.Material != nil && strings.HasPrefix(route.key, "material/")
-		memory := m.presentation
+		memory := presentationOf(m)
 		if memory == nil {
 			state := newProjectPresentation()
 			memory = &state
@@ -199,7 +199,7 @@ func projectModals(c *ui.Context, m Model) {
 				ui.Scroll(c.Key(route.key)).FillWidth().MinWidth(0).MinHeight(0).TrackScroll(scroll).Padding(0, design.Sp(6)).Children(func() {
 					ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Children(func() {
 						body := m
-						body.modalBody = true
+						body.ModalBody = true
 						body.OnCloseMaterial = close
 						body.OnCloseTeam = close
 						body.OnCloseRequests = close
@@ -242,8 +242,8 @@ func projectModals(c *ui.Context, m Model) {
 			close()
 		}
 		materialTransitionDialog(c, m, memory)
-	} else if m.presentation != nil {
-		m.presentation.LastRoute = ""
+	} else if pres := presentationOf(m); pres != nil {
+		pres.LastRoute = ""
 	}
 	if m.RenameID != "" {
 		projectRenameDialog(c, m)

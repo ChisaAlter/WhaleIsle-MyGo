@@ -5,19 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	dshapi "whaleisle/internal/dsh/api"
 )
 
 var ErrMemorySearchUnavailable = errors.New("memory search unavailable")
 
 const (
-	MemorySearchSourceLocal = "local"
-	MemorySearchSourceHost  = "host"
+	MemorySearchSourceLocal = dshapi.MemorySearchSourceLocal
+	MemorySearchSourceHost  = dshapi.MemorySearchSourceHost
 )
-
-type MemorySearchHit struct {
-	Track string `json:"track,omitempty"`
-	Text  string `json:"text"`
-}
 
 func FilterLoadedMemory(query string, entries []MemorySearchHit) []MemorySearchHit {
 	needle := strings.ToLower(strings.TrimSpace(query))

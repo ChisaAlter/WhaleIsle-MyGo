@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
-	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -23,17 +22,7 @@ func roomCreateConfirmLabel() string {
 	return i18n.T(i18n.KeyMiscAssistantConfirmCreateAndOpen)
 }
 
-type RoomCreateModel struct {
-	State                                                                 dshbotstore.RoomCreateSnapshot
-	HostLabel                                                             string
-	Workspaces                                                            []session.WorkspaceRow
-	WorkspacesKnown                                                       bool
-	OnRefresh, OnStart, OnReview, OnConfirm, OnDismiss, OnDiscard, OnOpen func()
-	OnChange                                                              func(field, value string)
-	OnMember                                                              func(id string)
-	OnAcknowledge                                                         func(bool)
-	OnAdopt                                                               func(id string)
-}
+type RoomCreateModel = dshbotstore.RoomCreateModel
 
 func roomCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.Color) {
 	if assiststore.NormalizeMode(m.Mode) != assiststore.ModeDshbot || m.RoomCreate.OnRefresh == nil {
@@ -41,7 +30,7 @@ func roomCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui
 	}
 	roomCreateView(c, m.RoomCreate, m.Busy || m.PluginRPCBusy || !m.DshbotEnabled || !m.HarnessReady, fg, muted, field, border, accent)
 }
-func roomCreateMembers(cmd pluginrpc.DshbotRoomCreateCommand) string {
+func roomCreateMembers(cmd dshapi.DshbotRoomCreateCommand) string {
 	lines := []string{}
 	for _, id := range cmd.Draft.MemberBotIDs {
 		name, session := i18n.T(i18n.KeyMiscAssistantUnavailable), ""

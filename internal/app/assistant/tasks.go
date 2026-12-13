@@ -10,7 +10,6 @@ import (
 	"whaleisle/internal/harness"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
-	assistantui "whaleisle/internal/ui/assistant"
 )
 
 func (s *Service) taskClient(ep harness.Endpoint, botID string) *dsh.Client {
@@ -42,9 +41,9 @@ func taskScope(ep harness.Endpoint, client *dsh.Client, botID string) dshbotstor
 }
 
 // TasksModel builds the Bot task control UI model bound to the current endpoint and Bot.
-func (s *Service) TasksModel(ep harness.Endpoint, botID string) assistantui.TaskModel {
+func (s *Service) TasksModel(ep harness.Endpoint, botID string) dshbotstore.TaskModel {
 	if s == nil {
-		return assistantui.TaskModel{}
+		return dshbotstore.TaskModel{}
 	}
 	client := s.taskClient(ep, botID)
 	scope := taskScope(ep, client, botID)
@@ -79,7 +78,7 @@ func (s *Service) TasksModel(ep harness.Endpoint, botID string) assistantui.Task
 			}
 		}()
 	}
-	return assistantui.TaskModel{
+	return dshbotstore.TaskModel{
 		State:     s.assistantTasks.Snapshot(scope).Value,
 		OnRefresh: refresh,
 		OnSelect: func(id string) {

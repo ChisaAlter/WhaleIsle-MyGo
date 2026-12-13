@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -15,12 +15,7 @@ func botMemoryReviewAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandModelMemoryAndObjective)
 }
 
-type BotMemoryReviewModel struct {
-	State                                                dshbotstore.MemoryReviewSnapshot
-	HostLabel                                            string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard func()
-	OnChange, OnAcknowledge                              func(bool)
-}
+type BotMemoryReviewModel = dshbotstore.BotMemoryReviewModel
 
 func botMemoryReviewValue(enabled bool) string {
 	if enabled {
@@ -54,7 +49,7 @@ func botMemoryReviewBlock(c *ui.Context, m BotMemoryReviewModel, blocked bool, f
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		current, err := pluginrpc.DshbotMemoryReviewEnabled(s.Status)
+		current, err := dshapi.DshbotMemoryReviewEnabled(s.Status)
 		if err != nil {
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantTheHostReturnedNoValidMemoryreviewNoD)).TextColor(accent)
 			return
@@ -81,7 +76,7 @@ func botMemoryReviewBlock(c *ui.Context, m BotMemoryReviewModel, blocked bool, f
 		if s.Review != nil {
 			r := s.Review
 			before := r.Command.Expected
-			old, _ := pluginrpc.DshbotMemoryReviewEnabled(before)
+			old, _ := dshapi.DshbotMemoryReviewEnabled(before)
 			ui.Column(c.Key("memory-review-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewMemoryLearning2)).Bold().TextColor(fg)
 				ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantMemoryReviewDetail), m.HostLabel, before.Bot.ID, before.Bot.SessionID, before.Revision, botMemoryReviewValue(old), botMemoryReviewValue(r.Command.Enabled), botCapabilityProfileText(before, "model"), botCapabilityProfileText(before, "objective"), botCapabilityProfileText(before, "objectiveMaxRounds"))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

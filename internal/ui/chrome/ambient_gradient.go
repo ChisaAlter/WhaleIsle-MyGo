@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 )
 
 const (
@@ -189,7 +189,7 @@ func (s *gradientFrameCache) latest(c gradientConfig, now time.Time) *gradientFr
 	generation := s.generation
 	target := c
 	s.mu.Unlock()
-	wallpapers.StartGradientRender(ctx, func(renderCtx context.Context) *image.RGBA {
+	renderpolicy.StartGradientRender(ctx, func(renderCtx context.Context) *image.RGBA {
 		seconds := float64(max(0, tick)) * gradientFrameInterval.Seconds()
 		return renderGradient(renderCtx, target, seconds)
 	}, func(pixels *image.RGBA) {

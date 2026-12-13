@@ -13,7 +13,7 @@ import (
 	"math"
 	"strings"
 	"whaleisle/internal/desktop/media"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/ui/design"
 )
 
@@ -58,7 +58,7 @@ func botAvatarEllipse(cx, cy, rx, ry float32) *ui.Path {
 	p.CubeTo(cx+rx*k, cy-ry, cx+rx, cy-ry*k, cx+rx, cy)
 	return p.Close()
 }
-func botAvatarDrawBlob(c *ui.Context, v pluginrpc.DshbotAvatarValues, size float32, label string, fg, muted ui.Color) {
+func botAvatarDrawBlob(c *ui.Context, v dshapi.DshbotAvatarValues, size float32, label string, fg, muted ui.Color) {
 	ui.Box(c).Size(size, size).Label(label).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.FillPath(botAvatarOutline(v.Shape, r), botAvatarColor(v.Color, fg, muted))
 		scale := r.W / 64
@@ -76,8 +76,8 @@ func botAvatarDrawBlob(c *ui.Context, v pluginrpc.DshbotAvatarValues, size float
 // botAvatarBytes validates one inline avatar record: a bounded JPEG/PNG data
 // URL whose header matches its declared type and safe dimensions. No file or
 // URL is ever opened. It runs on a media worker, never in build code.
-func botAvatarBytes(v pluginrpc.DshbotAvatarValues) ([]byte, error) {
-	if _, err := pluginrpc.ParseDshbotAvatar(v); err != nil || v.Kind != "image" {
+func botAvatarBytes(v dshapi.DshbotAvatarValues) ([]byte, error) {
+	if _, err := dshapi.ParseDshbotAvatar(v); err != nil || v.Kind != "image" {
 		return nil, fmt.Errorf("invalid inline image record")
 	}
 	comma := strings.IndexByte(v.DataURL, ',')
@@ -99,7 +99,7 @@ func botAvatarBytes(v pluginrpc.DshbotAvatarValues) ([]byte, error) {
 // botAvatarImage reads the avatar's media handle: nil while it decodes, the
 // classified failure when its record is rejected. Content-addressed by the
 // data URL itself, so one account's image never stands in for another.
-func botAvatarImage(v pluginrpc.DshbotAvatarValues) (*ui.Bitmap, error) {
+func botAvatarImage(v dshapi.DshbotAvatarValues) (*ui.Bitmap, error) {
 	return botAvatarFrom(media.Default(), v)
 }
 
@@ -108,11 +108,11 @@ func botAvatarImage(v pluginrpc.DshbotAvatarValues) (*ui.Bitmap, error) {
 // (or nothing) replaces it and a cancelled image is not retained.
 var draftAvatarMedia = media.New(media.Config{Workers: 1, MemoryBudget: 1 << 20})
 
-func botAvatarKey(v pluginrpc.DshbotAvatarValues) media.Key {
+func botAvatarKey(v dshapi.DshbotAvatarValues) media.Key {
 	return media.Key{ID: "bot-avatar:" + v.DataURL}
 }
 
-func botAvatarFrom(s *media.Service, v pluginrpc.DshbotAvatarValues) (*ui.Bitmap, error) {
+func botAvatarFrom(s *media.Service, v dshapi.DshbotAvatarValues) (*ui.Bitmap, error) {
 	h := s.Request(nil, botAvatarKey(v), media.Source{Load: func(context.Context) ([]byte, error) { return botAvatarBytes(v) }})
 	switch h.State() {
 	case media.Pending:
@@ -122,15 +122,15 @@ func botAvatarFrom(s *media.Service, v pluginrpc.DshbotAvatarValues) (*ui.Bitmap
 	}
 	return h.Bitmap(), nil
 }
-func botAvatarSummary(v pluginrpc.DshbotAvatarValues) string {
+func botAvatarSummary(v dshapi.DshbotAvatarValues) string {
 	if v.Kind == "blob" {
 		return fmt.Sprintf("kind=blob · shape=%s · color=%s · dataUrl/crop=empty", v.Shape, v.Color)
 	}
 	digest := sha256.Sum256([]byte(v.DataURL))
 	return fmt.Sprintf("kind=image · crop=%s · inline data URL chars=%d · SHA-256=%x · shape/color=empty", v.Crop, len(v.DataURL), digest)
 }
-func botAvatarPreview(c *ui.Context, v pluginrpc.DshbotAvatarValues, size float32, label string, fg, muted ui.Color) error {
-	if _, err := pluginrpc.ParseDshbotAvatar(v); err != nil {
+func botAvatarPreview(c *ui.Context, v dshapi.DshbotAvatarValues, size float32, label string, fg, muted ui.Color) error {
+	if _, err := dshapi.ParseDshbotAvatar(v); err != nil {
 		return err
 	}
 	if v.Kind == "blob" {

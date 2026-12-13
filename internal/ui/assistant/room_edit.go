@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
@@ -23,14 +23,7 @@ func roomEditConfirmLabel() string {
 	return i18n.T(i18n.KeyMiscAssistantConfirmGroupUpdate)
 }
 
-type RoomEditModel struct {
-	State                                                                  dshbotstore.RoomEditSnapshot
-	HostLabel                                                              string
-	OnRefresh, OnStart, OnReview, OnConfirm, OnDismiss, OnDiscard, OnAdopt func()
-	OnChange                                                               func(field, value string)
-	OnMember                                                               func(id string)
-	OnAcknowledge                                                          func(bool)
-}
+type RoomEditModel = dshbotstore.RoomEditModel
 
 func roomEditBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.Color) {
 	if assiststore.NormalizeMode(m.Mode) != assiststore.ModeDshbot || m.RoomEdit.State.Scope == "" || m.RoomEdit.OnRefresh == nil {
@@ -38,7 +31,7 @@ func roomEditBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.C
 	}
 	roomEditView(c, m.RoomEdit, m.Busy || m.PluginRPCBusy || !m.DshbotEnabled || !m.HarnessReady, fg, muted, field, border, accent)
 }
-func roomEditMembers(ids []string, catalog pluginrpc.DshbotRoomCatalog) string {
+func roomEditMembers(ids []string, catalog dshapi.DshbotRoomCatalog) string {
 	lines := []string{}
 	for _, id := range ids {
 		name, session := i18n.T(i18n.KeyMiscAssistantUnavailable), ""
@@ -52,9 +45,9 @@ func roomEditMembers(ids []string, catalog pluginrpc.DshbotRoomCatalog) string {
 	}
 	return strings.Join(lines, "\n")
 }
-func roomEditReviewText(cmd pluginrpc.DshbotRoomEditCommand) string {
+func roomEditReviewText(cmd dshapi.DshbotRoomEditCommand) string {
 	before, _ := json.MarshalIndent(cmd.Expected.Profile, "", "  ")
-	after, _ := json.MarshalIndent(pluginrpc.DshbotRoomEditProfile(cmd), "", "  ")
+	after, _ := json.MarshalIndent(dshapi.DshbotRoomEditProfile(cmd), "", "  ")
 	return i18n.T(i18n.KeyMiscAssistantFullBefore) + string(before) + i18n.T(i18n.KeyMiscAssistantFullAfter) + string(after)
 }
 func roomEditView(c *ui.Context, m RoomEditModel, blocked bool, fg, muted, field, border, accent ui.Color) {

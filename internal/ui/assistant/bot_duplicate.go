@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
@@ -25,14 +25,7 @@ func botDuplicateConfirmLabel() string {
 	return i18n.T(i18n.KeyMiscAssistantConfirmDuplicateBot)
 }
 
-type BotDuplicateModel struct {
-	State                                                         dshbotstore.BotDuplicateSnapshot
-	HostLabel, SourceID                                           string
-	OnRefresh, OnStart, OnReview, OnConfirm, OnDismiss, OnDiscard func()
-	OnChange                                                      func(field, value string)
-	OnAcknowledge, OnAcknowledgeExecution                         func(bool)
-	OnOpen                                                        func(id string)
-}
+type BotDuplicateModel = dshbotstore.BotDuplicateModel
 
 func botDuplicateBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.Color) {
 	if assiststore.NormalizeMode(m.Mode) != assiststore.ModeDshbot || m.BotDuplicate.OnRefresh == nil {
@@ -40,9 +33,9 @@ func botDuplicateBlock(c *ui.Context, m Model, fg, muted, field, border, accent 
 	}
 	botDuplicateView(c, m.BotDuplicate, m.Busy || m.PluginRPCBusy || !m.DshbotEnabled || !m.HarnessReady, fg, muted, field, border, accent)
 }
-func botDuplicateConfigText(item pluginrpc.DshbotBotItem) string {
+func botDuplicateConfigText(item dshapi.DshbotBotItem) string {
 	config := map[string]json.RawMessage{}
-	for _, key := range pluginrpc.DshbotBotDuplicateConfigKeys {
+	for _, key := range dshapi.DshbotBotDuplicateConfigKeys {
 		if raw, ok := item.Profile[key]; ok {
 			config[key] = raw
 		}
@@ -50,8 +43,8 @@ func botDuplicateConfigText(item pluginrpc.DshbotBotItem) string {
 	raw, _ := json.MarshalIndent(config, "", "  ")
 	return string(raw)
 }
-func botDuplicateReviewText(host string, cmd pluginrpc.DshbotBotDuplicateCommand) string {
-	var source pluginrpc.DshbotBotItem
+func botDuplicateReviewText(host string, cmd dshapi.DshbotBotDuplicateCommand) string {
+	var source dshapi.DshbotBotItem
 	for _, item := range cmd.Expected.Items {
 		if item.ID == cmd.SourceID {
 			source = item
@@ -144,7 +137,7 @@ func botDuplicateView(c *ui.Context, m BotDuplicateModel, blocked bool, fg, mute
 				if aCheckbox(c, &ack, botDuplicateAcknowledgement(), blocked).Changed() && m.OnAcknowledge != nil {
 					m.OnAcknowledge(ack)
 				}
-				hasGoal := pluginrpc.DshbotBotDuplicateHasObjective(r.Command)
+				hasGoal := dshapi.DshbotBotDuplicateHasObjective(r.Command)
 				if hasGoal {
 					ui.Text(c, i18n.T(i18n.KeyW4AssistantTheCopyKeepsTheFullObjectiveAndRound)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 					executionAck := r.ExecutionAcknowledged

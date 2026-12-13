@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
@@ -25,7 +25,7 @@ func botAvatarImageImportBlock(c *ui.Context, m BotAvatarModel, eligible bool, f
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantLocalImageCrop)).Bold().TextColor(fg)
 		if p.Ready {
 			ui.Text(c, fmt.Sprintf("%s · %s · %d bytes · %d×%d", p.Name, p.Format, p.Bytes, p.Width, p.Height)).TextColor(fg).Selectable()
-			value := pluginrpc.DshbotAvatarValues{Kind: "image", DataURL: p.Preview, Crop: p.Crop.Shape}
+			value := dshapi.DshbotAvatarValues{Kind: "image", DataURL: p.Preview, Crop: p.Crop.Shape}
 			_ = botAvatarUncachedPreview(c.Key("crop-preview"), value, 192, i18n.T(i18n.KeyMiscAssistantLocalCropPreview), fg, muted)
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantUseTheZoomAndXYSlidersThisPassRepla)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			crop := p.Crop
@@ -57,7 +57,7 @@ func botAvatarImageImportBlock(c *ui.Context, m BotAvatarModel, eligible bool, f
 
 // Draft/crop/review-after images have no process-wide thumbnail cache. Cancel
 // or hide releases their model/source references; only saved images use cache.
-func botAvatarUncachedPreview(c *ui.Context, v pluginrpc.DshbotAvatarValues, size float32, label string, fg, muted ui.Color) error {
+func botAvatarUncachedPreview(c *ui.Context, v dshapi.DshbotAvatarValues, size float32, label string, fg, muted ui.Color) error {
 	if v.Kind != "image" {
 		return botAvatarPreview(c, v, size, label, fg, muted)
 	}

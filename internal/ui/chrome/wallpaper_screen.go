@@ -12,7 +12,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 
 	"whaleisle/internal/desktop/media"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 )
 
@@ -44,11 +44,11 @@ var wallpaperMedia = media.Default
 // returns true when no image is configured or the handle is no longer pending
 // (ready or failed), so cold-start handoff can wait for a warm bitmap without
 // blocking on broken sources.
-func PrewarmWallpaper(path string, p wallpapers.Preferences, w, h int) bool {
+func PrewarmWallpaper(path string, p renderpolicy.WallpaperPreferences, w, h int) bool {
 	if strings.TrimSpace(path) == "" {
 		return true
 	}
-	p = wallpapers.NormalizeEffect(path, p)
+	p = renderpolicy.NormalizeWallpaperEffect(path, p)
 	p.Blur = clampWallpaperEffect(p.Blur)
 	p.Pixelate = clampWallpaperEffect(p.Pixelate)
 	handle := wallpaperRequest(path, p, w, h)
@@ -59,7 +59,7 @@ func PrewarmWallpaper(path string, p wallpapers.Preferences, w, h int) bool {
 // paints it: decoded once (capped at 4K), pixelated on the worker when the
 // pixelate slider asks for it, with its color map. Blur is not baked in: the
 // painter applies it on the GPU.
-func wallpaperRequest(path string, p wallpapers.Preferences, w, h int) *media.Handle {
+func wallpaperRequest(path string, p renderpolicy.WallpaperPreferences, w, h int) *media.Handle {
 	var key media.Key
 	var src media.Source
 	if strings.HasPrefix(path, "data:") {
@@ -97,7 +97,7 @@ func wallpaperRequest(path string, p wallpapers.Preferences, w, h int) *media.Ha
 var wallpaperSettle func(*media.Service)
 
 // wallpaperKind names the prepared variant the preferences ask for.
-func wallpaperKind(p wallpapers.Preferences) string {
+func wallpaperKind(p renderpolicy.WallpaperPreferences) string {
 	if block := int(math.Round(wallpaperPixelFactor(p.Pixelate))); block > 1 {
 		return fmt.Sprintf("wallpaper/pixelate:%d", block)
 	}

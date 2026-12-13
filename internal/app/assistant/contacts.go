@@ -10,14 +10,13 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/harness"
 	dshbotstore "whaleisle/internal/store/dshbot"
-	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
 
 // ContactsModel builds the Dshbot contacts and sections management model.
-func (s *Service) ContactsModel(ep harness.Endpoint) assistantui.ContactsModel {
+func (s *Service) ContactsModel(ep harness.Endpoint) dshbotstore.ContactsModel {
 	if s == nil {
-		return assistantui.ContactsModel{}
+		return dshbotstore.ContactsModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -87,7 +86,7 @@ func (s *Service) ContactsModel(ep harness.Endpoint) assistantui.ContactsModel {
 			}
 		}()
 	}
-	model := assistantui.ContactsModel{
+	model := dshbotstore.ContactsModel{
 		State:     snapshot,
 		Activity:  s.contactsActivity(ep, snapshot.Catalog),
 		OnRefresh: refresh,

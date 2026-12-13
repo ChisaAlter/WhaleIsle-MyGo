@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -18,12 +18,7 @@ func botNotifyAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandNotificationScopeAndProf)
 }
 
-type BotNotifyModel struct {
-	State                                                         dshbotstore.NotifySnapshot
-	HostLabel                                                     string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard, OnAdopt func()
-	OnChange, OnAcknowledge                                       func(bool)
-}
+type BotNotifyModel = dshbotstore.BotNotifyModel
 
 func botNotifyValue(v bool) string {
 	if v {
@@ -57,7 +52,7 @@ func botNotifyBlock(c *ui.Context, m BotNotifyModel, blocked bool, fg, muted, ac
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		current, err := pluginrpc.DshbotNotifyEnabled(s.Status)
+		current, err := dshapi.DshbotNotifyEnabled(s.Status)
 		if err != nil {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantBooleanUnavailable)).TextColor(accent)
 			return
@@ -88,7 +83,7 @@ func botNotifyBlock(c *ui.Context, m BotNotifyModel, blocked bool, fg, muted, ac
 			return
 		}
 		r := s.Review
-		before, _ := pluginrpc.DshbotNotifyEnabled(r.Command.Expected)
+		before, _ := dshapi.DshbotNotifyEnabled(r.Command.Expected)
 		ui.Column(c.Key("bot-notify-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmNotificationSetting)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantNotifyReviewDetail), m.HostLabel, r.Command.Expected.Bot.ID, r.Command.Expected.Bot.SessionID, r.Command.Expected.Revision, botNotifyValue(before), botNotifyValue(r.Command.Enabled))).TextColor(fg).Selectable()

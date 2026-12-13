@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
@@ -42,7 +42,7 @@ const (
 // The effect is painted by the renderer, over every layer of the window, so the
 // shell only has to install this config; there is no per-frame work for the
 // view. It reports whether the pointer effect is on.
-func CursorEffectConfig(p wallpapers.Preferences, accent ui.Color, reducedMotion bool) (ui.DecorativeEffects, bool) {
+func CursorEffectConfig(p renderpolicy.WallpaperPreferences, accent ui.Color, reducedMotion bool) (ui.DecorativeEffects, bool) {
 	config := ui.DecorativeEffects{
 		PointerEnabled:  p.CursorEnabled && !reducedMotion,
 		PointerEffect:   cursorEffectName(p.CursorEffect),
@@ -63,7 +63,7 @@ func CursorEffectConfig(p wallpapers.Preferences, accent ui.Color, reducedMotion
 // ApplyCursorEffects installs the pointer decoration on c, reading reduce
 // motion from the desktop preferences. The view root calls it once per frame;
 // the renderer paints the trail or splash above every layer of the window.
-func ApplyCursorEffects(c *ui.Context, p wallpapers.Preferences, accent ui.Color) bool {
+func ApplyCursorEffects(c *ui.Context, p renderpolicy.WallpaperPreferences, accent ui.Color) bool {
 	active := backdropWindowActive()
 	if active && c != nil {
 		// Building a view is not user activity: Host updates and animation

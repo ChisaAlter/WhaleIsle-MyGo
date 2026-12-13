@@ -1,18 +1,14 @@
 package settings
 
 import (
-	"whaleisle/internal/desktop/projectpreference"
+	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/coss"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// ProjectPreferenceAccess exposes an accepted lifecycle snapshot, not a local
-// form draft. The setter owns leaving a Lead, protected restart and rollback.
-type ProjectPreferenceAccess struct {
-	State projectpreference.View
-	OnSet func(bool)
-}
+// ProjectPreferenceAccess aliases the shared Project preference access contract.
+type ProjectPreferenceAccess = settingsstore.ProjectPreferenceAccess
 
 func interfaceProjectPreference(c *ui.Context, a *ProjectPreferenceAccess, fg, muted ui.Color) {
 	if a == nil {

@@ -15,16 +15,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"whaleisle/internal/renderpolicy"
 )
 
-type Crop struct {
-	Aspect float64 `json:"aspect"`
-	Zoom   float64 `json:"zoom"`
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-}
+type Crop = renderpolicy.WallpaperCrop
 
-func DefaultCrop() Crop { return Crop{Aspect: 16.0 / 9, Zoom: 1, X: .5, Y: .5} }
+func DefaultCrop() Crop { return renderpolicy.DefaultWallpaperCrop() }
 func Decode(data []byte) (image.Image, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	return img, err

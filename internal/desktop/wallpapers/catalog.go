@@ -15,38 +15,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/store/storelocale"
 )
 
-type Source struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	URL  string `json:"url,omitempty"`
-}
-type Item struct {
-	ID        string `json:"id"`
-	SourceID  string `json:"sourceId"`
-	Title     string `json:"title"`
-	Copyright string `json:"copyright,omitempty"`
-	ThumbURL  string `json:"thumbUrl"`
-	ImageURL  string `json:"imageUrl"`
-}
-type Query struct {
-	Source     Source
-	Search     string
-	Categories string
-	Year       int
-	Page       int
-}
-type Result struct {
-	Items    []Item
-	NextPage int
-	Warning  string
-}
+type Source = renderpolicy.WallpaperSource
+type Item = renderpolicy.WallpaperItem
+type Query = renderpolicy.WallpaperQuery
+type Result = renderpolicy.WallpaperResult
 
 func Sources() []Source {
-	return []Source{{ID: "bing", Kind: "bing", Name: storelocale.T(storelocale.KeyStoreWallpapersBing)}, {ID: "wallhaven", Kind: "wallhaven", Name: "Wallhaven"}}
+	return renderpolicy.DefaultWallpaperSources()
 }
 
 func allowTestHTTP() bool {

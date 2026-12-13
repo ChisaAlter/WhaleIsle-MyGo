@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	dshbotstore "whaleisle/internal/store/dshbot"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/proactive"
@@ -14,36 +15,7 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
-type ProactiveModel struct {
-	Open, Busy                                             bool
-	Error, LoadError                                       string
-	Title, Description, Selected                           string
-	State                                                  proactive.Snapshot
-	OnToggle, OnCreate                                     func()
-	OnEdit                                                 func(string, string)
-	OnSelect, OnCancel                                     func(string)
-	OnDecide                                               func(string, string)
-	CanRun                                                 bool
-	WorkingDirectory                                       string
-	OnRun                                                  func(string, bool)
-	OnInspect, OnComplete, OnOpenSession, OnCancelSchedule func(string)
-	OnSchedule                                             func(string, string, string)
-	Autonomy                                               int
-	OnAutonomy                                             func(int)
-	SourceRepository, SourceError                          string
-	SourceBusy                                             bool
-	OnSourceEdit                                           func(string)
-	OnSourceAdd                                            func()
-	OnSourceToggle                                         func(string, bool)
-	OnSourceRefresh                                        func(string)
-	OnNoticeOpen                                           func(proactive.Notice)
-	OnNoticeRead, OnNoticeRetry                            func(string)
-	DeliveryRoutes                                         []proactive.DeliveryRoute
-	DeliveryError                                          string
-	DeliveryBusy                                           bool
-	OnDeliveryRefresh                                      func()
-	OnDelivery                                             func(string, string, string)
-}
+type ProactiveModel = dshbotstore.ProactiveModel
 
 func proactiveState(value string) string {
 	zh := map[string]string{"discovered": "待处理", "triaged": "已整理", "queued": "等待执行", "planning": "规划中", "running": "执行中", "waiting_input": "需要补充", "waiting_approval": "等待批准", "resumed": "已批准，待继续", "verifying": "待核对结果", "delivered": "已交付", "failed": "未完成", "cancelled": "已取消", "scheduled": "已安排", "fired": "已触发"}

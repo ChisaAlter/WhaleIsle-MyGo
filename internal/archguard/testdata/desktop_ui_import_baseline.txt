@@ -1,11 +1,7 @@
-internal/desktop/htmlpreview/capture_windows.go -> whaleisle/internal/ui/theme
-internal/desktop/htmlpreview/process_capture_linux.go -> whaleisle/internal/ui/theme
-internal/desktop/htmlpreview/process_capture_windows.go -> whaleisle/internal/ui/theme
 internal/desktop/media/chat_images.go -> github.com/egoist/mygo/ui
 internal/desktop/media/decode.go -> github.com/egoist/mygo/ui
 internal/desktop/media/media.go -> github.com/egoist/mygo/ui
 internal/desktop/pet/notifications.go -> github.com/egoist/mygo/ui
-internal/desktop/pet/presentation.go -> whaleisle/internal/ui/theme
 internal/desktop/pet/quickchat.go -> github.com/egoist/mygo/ui
 internal/desktop/pet/quickchat_picker.go -> github.com/egoist/mygo/ui
 internal/desktop/pet/quickchat_picker.go -> whaleisle/internal/ui/theme

@@ -4,25 +4,16 @@ import (
 	"regexp"
 	"strings"
 
+	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 
 	"github.com/egoist/mygo/ui"
 )
 
-type SkillCreateDraft struct {
-	Name, Description, WhenToUse, Content, Root string
-	Groups                                      []string
-	ModelInvocable, UserInvocable               bool
-}
+type SkillCreateDraft = settingsstore.SkillCreateDraft
 
-type SkillCreateAccess struct {
-	Open, Busy bool
-	Draft      *SkillCreateDraft
-	Error      string
-	OnSave     func(SkillCreateDraft)
-	OnCancel   func()
-}
+type SkillCreateAccess = settingsstore.SkillCreateAccess
 
 var skillCreateName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 

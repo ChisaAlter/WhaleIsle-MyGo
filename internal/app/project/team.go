@@ -12,7 +12,6 @@ import (
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
 )
 
 type ordinaryTeamState struct {
@@ -23,7 +22,7 @@ type ordinaryTeamState struct {
 	err       *state.Fault
 	read      uint64
 	lastRead  time.Time
-	view      projects.OrdinaryTeamViewState
+	view      session.ProjectOrdinaryTeamViewState
 }
 
 // This viewing owner is separate from the Project overview/modal controller.
@@ -32,7 +31,7 @@ type ordinaryTeamState struct {
 type projectTeamState struct {
 	client                 *dsh.Client
 	projectID, coordinator string
-	view                   projects.TeamViewState
+	view                   session.ProjectTeamViewState
 	overview               *projectflow.Overview
 	loading                bool
 	err                    *state.Fault
@@ -96,12 +95,12 @@ func (m *Manager) HasOrdinaryTeam() bool {
 }
 
 // OrdinaryTeamModel builds the read/refresh model for an ordinary session's Team view.
-func (m *Manager) OrdinaryTeamModel(win any) projects.OrdinaryTeamModel {
+func (m *Manager) OrdinaryTeamModel(win any) session.ProjectOrdinaryTeamModel {
 	sessions := m.sessionsStore()
 	snap := m.hostSnapshot()
 	client := snap.Client
 	if sessions == nil {
-		return projects.OrdinaryTeamModel{}
+		return session.ProjectOrdinaryTeamModel{}
 	}
 	sid := sessions.SelectedSessionID()
 	var firstRead uint64
@@ -119,7 +118,7 @@ func (m *Manager) OrdinaryTeamModel(win any) projects.OrdinaryTeamModel {
 			firstRead, _ = m.beginOrdinaryTeamReadLocked(t, client)
 		}
 	}
-	model := projects.OrdinaryTeamModel{
+	model := session.ProjectOrdinaryTeamModel{
 		SessionID: sid,
 		Team:      t.team,
 		Loading:   t.loading,
@@ -230,15 +229,15 @@ func (m *Manager) readOrdinaryTeam(win any, t *ordinaryTeamState, read uint64, k
 	}
 }
 
-func (m *Manager) bindTeamModel(win any, model *projects.Model) {
+func (m *Manager) bindTeamModel(win any, model *session.ProjectModel) {
 	m.mu.Lock()
 	client := m.primary.flow.client
 	m.mu.Unlock()
-	model.ProjectTeam = func(id string) projects.ProjectTeamModel { return m.TeamModel(win, client, id) }
+	model.ProjectTeam = func(id string) session.ProjectTeamModel { return m.TeamModel(win, client, id) }
 }
 
 // TeamModel builds the shared read-only TeamAction / TeamSidebar model for a Project.
-func (m *Manager) TeamModel(win any, client *dsh.Client, id string) projects.ProjectTeamModel {
+func (m *Manager) TeamModel(win any, client *dsh.Client, id string) session.ProjectTeamModel {
 	snap := m.hostSnapshot()
 	sessions := m.sessionsStore()
 
@@ -255,7 +254,7 @@ func (m *Manager) TeamModel(win any, client *dsh.Client, id string) projects.Pro
 	}
 	if project.ID == "" {
 		m.mu.Unlock()
-		return projects.ProjectTeamModel{}
+		return session.ProjectTeamModel{}
 	}
 	if m.projectTeams == nil {
 		m.projectTeams = map[string]*projectTeamState{}
@@ -266,7 +265,7 @@ func (m *Manager) TeamModel(win any, client *dsh.Client, id string) projects.Pro
 		m.projectTeams[id] = t
 	}
 	readDue := !t.loading && (t.lastRead.IsZero() || !time.Now().Before(t.lastRead.Add(5*time.Second)))
-	model := projects.ProjectTeamModel{
+	model := session.ProjectTeamModel{
 		Project:       project,
 		SessionID:     project.CoordinatorSessionID,
 		State:         &t.view,

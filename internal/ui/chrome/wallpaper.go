@@ -3,7 +3,7 @@ package chrome
 import (
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -17,7 +17,7 @@ func WallpaperBackdrop(c *ui.Context, path string) {
 	if path == "" {
 		return
 	}
-	pic, ok := wallpaperRequest(path, wallpapers.Preferences{}, 0, 0).Picture()
+	pic, ok := wallpaperRequest(path, renderpolicy.WallpaperPreferences{}, 0, 0).Picture()
 	if !ok || pic.Bitmap == nil {
 		return
 	}

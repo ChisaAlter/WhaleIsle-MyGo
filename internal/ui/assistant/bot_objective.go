@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -12,12 +12,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-type BotObjectiveModel struct {
-	State                           dshbotstore.ObjectiveSnapshot
-	HostLabel                       string
-	OnRefresh, OnConfirm, OnDismiss func()
-	OnReview                        func(string)
-}
+type BotObjectiveModel = dshbotstore.BotObjectiveModel
 
 func botObjectiveActionLabel(action string) string {
 	switch action {
@@ -41,7 +36,7 @@ func botObjectiveImpact(action string) string {
 	}
 	return ""
 }
-func botObjectiveStatus(c *ui.Context, s pluginrpc.DshbotObjectiveStatus, fg, muted ui.Color) {
+func botObjectiveStatus(c *ui.Context, s dshapi.DshbotObjectiveStatus, fg, muted ui.Color) {
 	if !s.GoalKnown {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantLiveGoalNotIncludedRefresh)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		return

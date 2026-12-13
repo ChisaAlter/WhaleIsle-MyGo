@@ -7,35 +7,6 @@ import (
 	"whaleisle/internal/store/storelocale"
 )
 
-type DshbotMemoryTrack struct {
-	Entries  []string `json:"entries"`
-	Text     string   `json:"text"`
-	Revision string   `json:"revision"`
-}
-type DshbotMemoryLimits struct {
-	Bot  int `json:"bot"`
-	User int `json:"user"`
-}
-type DshbotMemoryResult struct {
-	BotID  string             `json:"botId"`
-	Bot    DshbotMemoryTrack  `json:"bot"`
-	User   DshbotMemoryTrack  `json:"user"`
-	Limits DshbotMemoryLimits `json:"limits"`
-}
-
-func (v DshbotMemoryResult) Track(track string) DshbotMemoryTrack {
-	if track == "user" {
-		return v.User
-	}
-	return v.Bot
-}
-func (v DshbotMemoryResult) Limit(track string) int {
-	n := v.Limits.Bot
-	if track == "user" {
-		n = v.Limits.User
-	}
-	return min(n, 64000)
-}
 func CloneDshbotMemory(v DshbotMemoryResult) DshbotMemoryResult {
 	v.Bot.Entries = append([]string(nil), v.Bot.Entries...)
 	v.User.Entries = append([]string(nil), v.User.Entries...)
@@ -73,18 +44,6 @@ func DshbotMemoryText(entries []string) string {
 		}
 	}
 	return strings.Join(rows, "\n")
-}
-
-type DshbotMemoryCommand struct {
-	BotID, SessionID, Track, MemoryRevision, Text string
-	Limit                                         int
-}
-type DshbotMemoryReceipt struct {
-	BotID          string `json:"botId"`
-	Track          string `json:"track"`
-	MemoryRevision string `json:"memoryRevision"`
-	DshbotMemoryTrack
-	View DshbotSettingsView `json:"view"`
 }
 
 func ValidateDshbotMemoryCommand(cmd DshbotMemoryCommand) error {

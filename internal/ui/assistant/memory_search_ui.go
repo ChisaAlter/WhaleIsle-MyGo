@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -11,13 +11,13 @@ func memorySearchStatus(source string, count int) string {
 	if count == 0 {
 		return i18n.T(i18n.KeyMiscAssistantNoMatchingMemories)
 	}
-	if source == pluginrpc.MemorySearchSourceHost {
+	if source == dshapi.MemorySearchSourceHost {
 		return fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantMemorySearchHostStatus), count)
 	}
 	return fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantMemorySearchLoadedStatus), count)
 }
 
-func memorySearchHitText(hit pluginrpc.MemorySearchHit) string {
+func memorySearchHitText(hit dshapi.MemorySearchHit) string {
 	label := hit.Track
 	switch hit.Track {
 	case "bot":

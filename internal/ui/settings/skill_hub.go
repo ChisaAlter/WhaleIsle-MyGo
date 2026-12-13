@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -11,14 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type SkillHubAccess struct {
-	Open, Searching, Installing bool
-	Confirming                  *SkillHubHit
-	Error                       string
-	OnOpen, OnClose             func()
-	OnConfirmInstall            func()
-	OnCancelInstall             func()
-}
+type SkillHubAccess = settingsstore.SkillHubAccess
 
 func skillHubDialog(c *ui.Context, a *SkillsAccess, fg, muted ui.Color) {
 	hub := a.Hub

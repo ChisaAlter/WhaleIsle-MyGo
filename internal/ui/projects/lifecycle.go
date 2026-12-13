@@ -12,8 +12,8 @@ import (
 )
 
 func restoreProjectOrigin(c *ui.Context, m Model) {
-	if m.presentation != nil {
-		if origin := m.presentation.Rows[m.presentation.Origin]; origin != nil {
+	if pres := presentationOf(m); pres != nil {
+		if origin := pres.Rows[pres.Origin]; origin != nil {
 			origin.Focus(c)
 		}
 	}

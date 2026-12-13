@@ -14,7 +14,6 @@ import (
 	"whaleisle/internal/state"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
 )
 
 // HostSnapshot captures the host connection and UI visibility state outside Manager.mu.
@@ -117,7 +116,7 @@ type HostDeps struct {
 
 	VisualReaderAvailable func() (bool, string)
 	CaptureVisualHTML     func(ctx context.Context, html string, width int, appearance string) (VisualCaptureResult, error)
-	DecodeVisualBitmap    func(preview *projects.VisualPagePreview, png []byte) error
+	DecodeVisualBitmap    func(preview *session.ProjectVisualPagePreview, png []byte) error
 	NewVisualSurface      func(ctx context.Context, win any, opts VisualSurfaceOptions) (VisualSurface, error)
 }
 
@@ -127,7 +126,7 @@ type Manager struct {
 	mu                sync.Mutex
 	deps              HostDeps
 	primary           *Controller
-	observers         map[*projects.ObserverState]*Controller
+	observers         map[*session.ProjectObserverState]*Controller
 	observerReadings  map[observerIdentity]*observerReadingState
 	ordinaryTeam      *ordinaryTeamState
 	projectTeams      map[string]*projectTeamState
@@ -210,7 +209,7 @@ func (f *flowState) visible() bool { return f.expanded || f.observerOpen }
 func NewManager(deps HostDeps) *Manager {
 	m := &Manager{
 		deps:         deps,
-		observers:    make(map[*projects.ObserverState]*Controller),
+		observers:    make(map[*session.ProjectObserverState]*Controller),
 		projectTeams: make(map[string]*projectTeamState),
 	}
 	m.primary = &Controller{mgr: m, isPrimary: true}
@@ -221,16 +220,16 @@ func NewManager(deps HostDeps) *Manager {
 func (m *Manager) Primary() *Controller { return m.primary }
 
 // Observer returns or lazily creates an independent Controller for the given ObserverState.
-func (m *Manager) Observer(o *projects.ObserverState) *Controller {
+func (m *Manager) Observer(o *session.ProjectObserverState) *Controller {
 	snap := m.hostSnapshot()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.observerLocked(o, snap.Client)
 }
 
-func (m *Manager) observerLocked(o *projects.ObserverState, client *dsh.Client) *Controller {
+func (m *Manager) observerLocked(o *session.ProjectObserverState, client *dsh.Client) *Controller {
 	if m.observers == nil {
-		m.observers = make(map[*projects.ObserverState]*Controller)
+		m.observers = make(map[*session.ProjectObserverState]*Controller)
 	}
 	c := m.observers[o]
 	if c == nil && o != nil {
@@ -279,10 +278,10 @@ func (m *Manager) observerLocked(o *projects.ObserverState, client *dsh.Client) 
 	return c
 }
 
-// BindModel constructs the primary projects.Model with frame theme and observer bindings.
-func (m *Manager) BindModel(win any, themeID string, systemDark bool) projects.Model {
+// BindModel constructs the primary session.ProjectModel with frame theme and observer bindings.
+func (m *Manager) BindModel(win any, themeID string, systemDark bool) session.ProjectModel {
 	if cfg := m.configStore(); cfg != nil && !MountEnabled(cfg.Get(), DevelopmentOverride()) {
-		return projects.Model{}
+		return session.ProjectModel{}
 	}
 	m.mu.Lock()
 	m.primaryPresented = m.presentationFrame
@@ -296,7 +295,7 @@ func (m *Manager) BindModel(win any, themeID string, systemDark bool) projects.M
 	model.OnObserverSection = nil
 	model.CloseObserver = m.CloseObserver
 	observerThemeID, observerSystemDark := themeID, systemDark
-	model.ObserverModel = func(o *projects.ObserverState) projects.Model {
+	model.ObserverModel = func(o *session.ProjectObserverState) session.ProjectModel {
 		snap := m.hostSnapshot()
 		m.mu.Lock()
 		c := m.observerLocked(o, snap.Client)
@@ -312,7 +311,7 @@ func (m *Manager) BindModel(win any, themeID string, systemDark bool) projects.M
 }
 
 // BindFrameProjects populates dst with BindModel and attaches native file/settings consumers.
-func (m *Manager) BindFrameProjects(win any, dst *projects.Model, themeID string, systemDark bool) {
+func (m *Manager) BindFrameProjects(win any, dst *session.ProjectModel, themeID string, systemDark bool) {
 	if dst == nil {
 		return
 	}

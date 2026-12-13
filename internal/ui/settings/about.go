@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"whaleisle/internal/credentials"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -20,7 +20,7 @@ type AboutAccess struct {
 	Err, Status, UpdateStatus, HomePath string
 	OnInstallUpdate                     func()
 	OnRevealHome                        func() error
-	ReadCredentialStorage               func() credentials.StorageStatus
+	ReadCredentialStorage               func() state.CredentialStorageStatus
 	OnOpenLink                          func(string) error
 	AppName                             string
 	Version                             string
@@ -169,8 +169,8 @@ func aboutPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	a := m.About
 	t := tk(c)
 	anchor := ui.Column(c.Key("about-heading")).FillWidth().MaxWidth(560).MinWidth(0).Gap(design.Sp(3))
-	storageState := ui.Local(anchor, "metadata-async", func() credentials.StorageStatusProbe {
-		return credentials.StorageStatusProbe{}
+	storageState := ui.Local(anchor, "metadata-async", func() state.CredentialStorageStatusProbe {
+		return state.CredentialStorageStatusProbe{}
 	})
 	started, storageLoading, storageLoaded, storage := storageState.State()
 	if !started && a.ReadCredentialStorage != nil {
@@ -357,7 +357,7 @@ func aboutUpdateRow(c *ui.Context, a *AboutAccess, fg, muted ui.Color, linkErr *
 }
 
 // credentialStorageSummary is the one-line value after "凭据存储：".
-func credentialStorageSummary(s credentials.StorageStatus) string {
+func credentialStorageSummary(s state.CredentialStorageStatus) string {
 	switch s.Mode {
 	case "encrypted":
 		return providerCopy("系统钥匙串加密（DPAPI）", "Encrypted by the system keychain (DPAPI)")
@@ -385,7 +385,7 @@ func aboutLinks() []aboutLink {
 		{providerCopy("官方 Harness", "Official Harness"), "https://github.com/deepseek-ai/deepseek-harness"},
 	}
 }
-func credentialStorageDescription(s credentials.StorageStatus) string {
+func credentialStorageDescription(s state.CredentialStorageStatus) string {
 	text := ""
 	switch s.Mode {
 	case "plaintext":

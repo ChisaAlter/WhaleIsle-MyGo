@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -16,27 +16,9 @@ import (
 
 const teamCardRadius float32 = 9
 
-type OrdinaryTeamModel struct {
-	SessionID, ThemeID, Error string
-	SystemDark, Loading       bool
-	NextRefresh               time.Time
-	MaxHeight                 float32
-	Team                      *projectflow.TeamProjection
-	OnRefresh                 func()
-	OnOpenMember              func(string)
-	State                     *OrdinaryTeamViewState
-	Columns                   int
-}
+type OrdinaryTeamModel = session.ProjectOrdinaryTeamModel
 
-// View state follows the Team owner between the header and its Sidebar.
-// Native scroll handles remain local to each mounted presentation.
-type OrdinaryTeamViewState struct {
-	FloatingOpen, Pinned, HoverDismissed bool
-	HoverAt, LeaveAt                     time.Time
-	NavigationError                      string
-	Scroll                               ui.ScrollState
-	Expanded                             map[string]bool
-}
+type OrdinaryTeamViewState = session.ProjectOrdinaryTeamViewState
 
 // OrdinaryTeamView is TeamAction's ordinary-session body. Project filtering,
 // paging and current-work scopes remain with the Project Team owner.

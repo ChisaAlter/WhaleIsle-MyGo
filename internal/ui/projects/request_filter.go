@@ -5,19 +5,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
-type ObserverRequestSearch struct {
-	Query        string
-	Busy, Failed bool
-	Result       projectflow.RequestSearchResult
-	Cancel       func()
-}
+type ObserverRequestSearch = session.ProjectObserverRequestSearch
 
-func (o *ObserverState) leaveRequestSearch() {
+func observerLeaveRequestSearch(o *ObserverState) {
 	if prior := o.RequestSearch; prior != nil && prior.Cancel != nil {
 		prior.Cancel()
 	}
@@ -30,20 +26,20 @@ func observerRequestFilter(c *ui.Context, o *ObserverState, muted ui.Color, busy
 	c = c.Key(struct{ Host, Project, Lead string }{o.Host, o.ProjectID, o.CoordinatorSessionID})
 	ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(design.Sp(1)).Padding(0, design.Sp(3), design.Sp(2), design.Sp(3)).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
-			input := pRowInput(c, &o.requestQuery, coss.InputOptions{
+			input := pRowInput(c, &o.RequestQuery, coss.InputOptions{
 				Key:         "loaded-project-requests",
 				Label:       tr("筛选已加载需求", "Filter loaded requests"),
 				Placeholder: tr("标题或目标", "Title or goal"),
 				Size:        coss.InputSM,
 			})
-			if o.requestQuery != "" && projectIconButton(c, "clear-request-filter", tr("清除需求筛选", "Clear request filter"), "close", muted).Clicked() {
-				o.requestQuery = ""
+			if o.RequestQuery != "" && projectIconButton(c, "clear-request-filter", tr("清除需求筛选", "Clear request filter"), "close", muted).Clicked() {
+				o.RequestQuery = ""
 				input.Focus()
 			}
 		})
-		query := projectflow.RequestSearchText(o.requestQuery)
+		query := projectflow.RequestSearchText(o.RequestQuery)
 		if o.RequestSearch != nil && o.RequestSearch.Query != query {
-			o.leaveRequestSearch()
+			observerLeaveRequestSearch(o)
 		}
 		if query == "" {
 			return
@@ -57,12 +53,12 @@ func observerRequestFilter(c *ui.Context, o *ObserverState, muted ui.Color, busy
 					o.OnSearchRequests(query)
 				}
 				if o.RequestSearch != nil && pGhost(c, tr("返回已加载页面", "Return to loaded pages"), false).Clicked() {
-					o.leaveRequestSearch()
+					observerLeaveRequestSearch(o)
 				}
 			})
 		}
 	})
-	return projectflow.RequestSearchText(o.requestQuery)
+	return projectflow.RequestSearchText(o.RequestQuery)
 }
 
 func observerRequestMatches(card projectflow.RequestCard, query string) bool {
@@ -115,7 +111,7 @@ type observerRequestScroll struct {
 	query string
 }
 
-func (s *observerRequestScroll) prepare(query string, position *ui.ScrollState) {
+func (s *observerRequestScroll) prepare(query string, position *session.ProjectScrollOffset) {
 	if query == "" {
 		if s.query == query && s.track.Y != s.applied {
 			position.Y = s.track.Y

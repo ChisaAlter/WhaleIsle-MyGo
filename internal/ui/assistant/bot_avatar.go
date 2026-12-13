@@ -3,8 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/avatarimage"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -16,15 +15,7 @@ func botAvatarAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandAvatarReplacementPresenta)
 }
 
-type BotAvatarModel struct {
-	OnChooseImage, OnApplyImageCrop, OnCancelImageCrop            func()
-	OnImageCropChange                                             func(avatarimage.Crop)
-	State                                                         dshbotstore.AvatarSnapshot
-	HostLabel                                                     string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard, OnAdopt func()
-	OnChange                                                      func(pluginrpc.DshbotAvatarValues)
-	OnAcknowledge                                                 func(bool)
-}
+type BotAvatarModel = dshbotstore.BotAvatarModel
 
 func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, accent ui.Color) {
 	if m.OnRefresh == nil {
@@ -51,7 +42,7 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		current, err := pluginrpc.DshbotAvatarValue(s.Status)
+		current, err := dshapi.DshbotAvatarValue(s.Status)
 		if err != nil {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantUnsupportedAvatarUseBotWeb)).TextColor(accent)
 			return
@@ -78,11 +69,11 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 		if draft.Kind == "blob" {
 			color, shape = draft.Color, draft.Shape
 		}
-		shapes := pluginrpc.DshbotAvatarShapes()
+		shapes := dshapi.DshbotAvatarShapes()
 		for row := 0; row < len(shapes); row += 4 {
 			ui.Row(c.Key(fmt.Sprintf("shapes-%d", row))).Gap(design.Sp(1.5)).Children(func() {
 				for _, choice := range shapes[row:min(row+4, len(shapes))] {
-					v := pluginrpc.DshbotAvatarValues{Kind: "blob", Shape: choice, Color: color}
+					v := dshapi.DshbotAvatarValues{Kind: "blob", Shape: choice, Color: color}
 					ui.Column(c.Key("shape-" + choice)).Gap(design.Sp(0.5)).Children(func() {
 						botAvatarDrawBlob(c, v, 40, "shape preview "+choice, fg, muted)
 						if aChoice(c, i18n.T(i18n.KeyMiscAssistantShape)+choice, draft.Kind == "blob" && draft.Shape == choice, !editable).Clicked() && m.OnChange != nil {
@@ -92,11 +83,11 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 				}
 			})
 		}
-		colors := pluginrpc.DshbotAvatarColors()
+		colors := dshapi.DshbotAvatarColors()
 		for row := 0; row < len(colors); row += 4 {
 			ui.Row(c.Key(fmt.Sprintf("colors-%d", row))).Gap(design.Sp(1.5)).Children(func() {
 				for _, choice := range colors[row:min(row+4, len(colors))] {
-					v := pluginrpc.DshbotAvatarValues{Kind: "blob", Shape: shape, Color: choice}
+					v := dshapi.DshbotAvatarValues{Kind: "blob", Shape: shape, Color: choice}
 					ui.Column(c.Key("color-" + choice)).Gap(design.Sp(0.5)).Children(func() {
 						botAvatarDrawBlob(c, v, 32, "color preview "+choice, fg, muted)
 						if aChoice(c, i18n.T(i18n.KeyMiscAssistantColor)+choice, draft.Kind == "blob" && draft.Color == choice, !editable).Clicked() && m.OnChange != nil {
@@ -131,7 +122,7 @@ func botAvatarBlock(c *ui.Context, m BotAvatarModel, blocked bool, fg, muted, ac
 		}
 		r := s.Review
 		cmd := r.Command
-		before, _ := pluginrpc.DshbotAvatarValue(cmd.Expected)
+		before, _ := dshapi.DshbotAvatarValue(cmd.Expected)
 		ui.Column(c.Key("bot-avatar-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmAvatarReplacement)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantBeforeAvatarDetail), m.HostLabel, cmd.Expected.Bot.ID, cmd.Expected.Bot.SessionID, cmd.Expected.Revision, botAvatarSummary(before))).TextColor(fg).Selectable()

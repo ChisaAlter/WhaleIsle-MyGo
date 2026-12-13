@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -16,15 +16,9 @@ func botTextProfileAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandAddressPersonaPresentatio)
 }
 
-type BotTextProfileModel struct {
-	State                                                         dshbotstore.TextProfileSnapshot
-	HostLabel                                                     string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard, OnAdopt func()
-	OnChange                                                      func(pluginrpc.DshbotTextProfileValues)
-	OnAcknowledge                                                 func(bool)
-}
+type BotTextProfileModel = dshbotstore.BotTextProfileModel
 
-func botTextProfileDisplay(v pluginrpc.DshbotTextProfileValues) string {
+func botTextProfileDisplay(v dshapi.DshbotTextProfileValues) string {
 	if v.Title != "" {
 		return v.Title
 	}
@@ -62,7 +56,7 @@ func botTextProfileBlock(c *ui.Context, m BotTextProfileModel, blocked bool, fg,
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		current, err := pluginrpc.DshbotTextProfileValue(s.Status)
+		current, err := dshapi.DshbotTextProfileValue(s.Status)
 		if err != nil {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantIncompleteProfileUseBotWeb2)).TextColor(accent)
 			return
@@ -104,7 +98,7 @@ func botTextProfileBlock(c *ui.Context, m BotTextProfileModel, blocked bool, fg,
 		}
 		r := s.Review
 		cmd := r.Command
-		old, _ := pluginrpc.DshbotTextProfileValue(cmd.Expected)
+		old, _ := dshapi.DshbotTextProfileValue(cmd.Expected)
 		ui.Column(c.Key("bot-text-profile-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmCompleteTextProfile)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantProfileDiff), m.HostLabel, cmd.Expected.Bot.ID, cmd.Expected.Bot.SessionID, cmd.Expected.Revision, old.Name, cmd.Values.Name, botTextProfileOptional(old.Title), botTextProfileOptional(cmd.Values.Title), botTextProfileDisplay(old), botTextProfileDisplay(cmd.Values))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -131,7 +131,7 @@ func clampPercent(v float64) float64 {
 // MaterialAlpha is the fill opacity of material m over the backdrop. A
 // transparent theme zeroes every chrome surface; the terminal keeps its own
 // slider there, as the harness does.
-func MaterialAlpha(m Material, p wallpapers.Preferences, dark bool) float32 {
+func MaterialAlpha(m Material, p renderpolicy.WallpaperPreferences, dark bool) float32 {
 	switch m {
 	case MaterialTerminal:
 		return float32(clampPercent(p.Terminal) / 100)
@@ -225,7 +225,7 @@ func SurfaceFill(rect ui.Rect, base ui.Color, alpha float32) ui.Color {
 // under rect: the same share and contrast guard DrawGlass paints, without the
 // frost. It is the color form of Glass, for elements that only take a Background
 // color: a menu row, a chip, a small pane.
-func BackdropFill(rect ui.Rect, base ui.Color, m Material, p wallpapers.Preferences, dark bool) ui.Color {
+func BackdropFill(rect ui.Rect, base ui.Color, m Material, p renderpolicy.WallpaperPreferences, dark bool) ui.Color {
 	if !backgroundState.active {
 		return base
 	}
@@ -857,7 +857,7 @@ func FlatBackdropFill(base ui.Color, dark bool) ui.Color {
 // and composites the panel token at glassOpacity over the desktop (solved from
 // pass303: sidebar 27,27,28 at 60% over a 5,20,46 desktop gives 18,24,35), so
 // dark surfaces paint at glass/100 instead of covering the desktop.
-func ShowThroughAlpha(p wallpapers.Preferences, dark bool) float32 {
+func ShowThroughAlpha(p renderpolicy.WallpaperPreferences, dark bool) float32 {
 	if p.Transparent || !dark {
 		return 1
 	}
@@ -875,7 +875,7 @@ func GlassComposite(panel, desktop ui.Color, alpha float32) ui.Color {
 
 // AcrylicCanvasAlpha returns the reference Windows Desktop Acrylic canvas
 // opacity curve: round(100 * (canvasSolidityUncapped(g)/100)^1.5) / 100.
-func AcrylicCanvasAlpha(p wallpapers.Preferences) float32 {
+func AcrylicCanvasAlpha(p renderpolicy.WallpaperPreferences) float32 {
 	uncapped := float64(canvasSolidityUncapped(clampPercent(p.Glass))) / 100
 	return float32(math.Round(100*math.Pow(uncapped, 1.5)) / 100)
 }
@@ -883,7 +883,7 @@ func AcrylicCanvasAlpha(p wallpapers.Preferences) float32 {
 // MenuSolidity returns the translucent menu/popover fill opacity for p.Glass:
 // light max(g*0.55, g*2.8-180)/100 (0.44 at g=80, 1.00 at g=100),
 // dark max(g*0.60, g*2.6-160)/100 (0.48 at g=80, 1.00 at g=100).
-func MenuSolidity(p wallpapers.Preferences, dark bool) float32 {
+func MenuSolidity(p renderpolicy.WallpaperPreferences, dark bool) float32 {
 	g := clampPercent(p.Glass)
 	if dark {
 		return float32(math.Max(g*0.60, g*2.6-160) / 100)
@@ -894,7 +894,7 @@ func MenuSolidity(p wallpapers.Preferences, dark bool) float32 {
 // ModalSolidity returns the translucent modal/dialog fill opacity for p.Glass:
 // light max(g*0.60, g*2.6-160)/100 (0.48 at g=80, 1.00 at g=100),
 // dark max(g*0.675, g*2.3-130)/100 (0.54 at g=80, 1.00 at g=100).
-func ModalSolidity(p wallpapers.Preferences, dark bool) float32 {
+func ModalSolidity(p renderpolicy.WallpaperPreferences, dark bool) float32 {
 	g := clampPercent(p.Glass)
 	if dark {
 		return float32(math.Max(g*0.675, g*2.3-130) / 100)

@@ -12,29 +12,6 @@ import (
 // e9f584be profile-ops.js accepts caller-owned id/sessionId for individual
 // Bots. They correlate unknown outcomes; no requestId deduplication exists.
 // This first native flow deliberately creates no objective, routine or peers.
-type DshbotBotDraft struct {
-	Name, Title, Description, WorkspaceID, ScratchCwd string
-	Provider, Model, ReasoningEffort                  string
-	MemoryReview, Notify                              bool
-}
-type DshbotBotItem struct {
-	DshbotCatalogItem
-	Profile map[string]json.RawMessage
-}
-type DshbotBotCatalog struct {
-	Revision int
-	Items    []DshbotBotItem
-}
-type DshbotBotCreateCommand struct {
-	ID, SessionID string
-	Expected      DshbotBotCatalog
-	Draft         DshbotBotDraft
-}
-type DshbotBotCreateResult struct {
-	Attempted, Rejected bool
-	Catalog             DshbotBotCatalog
-	Item                DshbotBotItem
-}
 
 func CloneDshbotBotItem(v DshbotBotItem) DshbotBotItem {
 	v.MemberBotIDs = append([]string(nil), v.MemberBotIDs...)

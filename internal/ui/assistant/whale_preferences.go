@@ -3,21 +3,15 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
-	assiststore "whaleisle/internal/store/assistant"
+	dshapi "whaleisle/internal/dsh/api"
+	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
 )
 
-type WhalePreferencesModel struct {
-	State         assiststore.WhalePreferencesSnapshot
-	OnRefresh     func()
-	OnEdit        func(pluginrpc.WhaleModelRoute, bool)
-	OnSave        func(string)
-	OnToggleSkill func(string, bool)
-}
+type WhalePreferencesModel = dshbotstore.WhalePreferencesModel
 
 func whalePreferencesBlock(c *ui.Context, m WhalePreferencesModel, blocked bool, fg, muted, border, accent ui.Color) {
 	if m.OnRefresh == nil {
@@ -44,7 +38,7 @@ func whalePreferencesBlock(c *ui.Context, m WhalePreferencesModel, blocked bool,
 		route := s.Route
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantTheDefaultModelForHerOwnSessionAfter)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		labels := []string{i18n.T(i18n.KeyMiscAssistantFollowSessionDefault)}
-		choices := map[string]pluginrpc.WhaleModelRoute{labels[0]: {ReasoningEffort: route.ReasoningEffort}}
+		choices := map[string]dshapi.WhaleModelRoute{labels[0]: {ReasoningEffort: route.ReasoningEffort}}
 		selected := labels[0]
 		found := route.Provider == "" && route.Model == ""
 		efforts := []string{"", "low", "medium", "high"}
@@ -52,7 +46,7 @@ func whalePreferencesBlock(c *ui.Context, m WhalePreferencesModel, blocked bool,
 			for _, model := range group.Models {
 				label := fmt.Sprintf("%d · %s / %s", len(labels), group.Id, model.Id)
 				labels = append(labels, label)
-				choices[label] = pluginrpc.WhaleModelRoute{Provider: group.Id, Model: model.Id, ReasoningEffort: route.ReasoningEffort}
+				choices[label] = dshapi.WhaleModelRoute{Provider: group.Id, Model: model.Id, ReasoningEffort: route.ReasoningEffort}
 				if group.Id == route.Provider && model.Id == route.Model {
 					selected = label
 					found = true

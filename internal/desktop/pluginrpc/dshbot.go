@@ -2,7 +2,6 @@ package pluginrpc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -32,98 +31,24 @@ import (
 // Loopback-only: POST /dshbot-hook/routine/{id} + x-dshbot-token.
 
 // DshbotSettingsView is the `view` field of describe (settings namespace dsh-bot).
-type DshbotSettingsView struct {
-	NS       string             `json:"ns"`
-	Revision int                `json:"revision"`
-	Value    DshbotCatalogValue `json:"value"`
-	Schema   json.RawMessage    `json:"schema,omitempty"`
-	Applies  string             `json:"applies,omitempty"`
-}
 
 // DshbotCatalogValue is the catalog document embedded in describe.view.value.
-type DshbotCatalogValue struct {
-	Items    []DshbotCatalogItem `json:"items"`
-	Sections []DshbotSection     `json:"sections,omitempty"`
-}
 
 // DshbotCatalogItem is one bot or room row in the catalog.
-type DshbotCatalogItem struct {
-	ReadInitialized bool     `json:"readInitialized"`
-	LastSeenSeq     int      `json:"lastSeenSeq"`
-	Notify          *bool    `json:"notify"` // nil is unavailable evidence, never guessed true
-	ID              string   `json:"id"`
-	Kind            string   `json:"kind"`
-	SessionID       string   `json:"sessionId"`
-	WorkspaceID     string   `json:"workspaceId"`
-	Name            string   `json:"name"`
-	Title           string   `json:"title"`
-	Hidden          bool     `json:"hidden"`
-	Pinned          bool     `json:"pinned"`
-	MemberBotIDs    []string `json:"memberBotIds"`
-}
 
 // DshbotSection is a roster grouping section.
-type DshbotSection struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
 
 // DshbotDescribeResult is the value of dshbot/describe.
-type DshbotDescribeResult struct {
-	View         DshbotSettingsView `json:"view"`
-	Capabilities json.RawMessage    `json:"capabilities,omitempty"`
-}
 
 // DshbotRosterRow is a UI-friendly bot or room entry from describe.
-type DshbotRosterRow struct {
-	MemberBotIDs []string
-	ID           string
-	Kind         string // "bot" or "room"
-	Name         string
-	Title        string
-	SessionID    string
-	Hidden       bool
-	Pinned       bool
-	MemberCount  int
-	SectionID    string
-	DisplayLabel string
-}
 
 // DshbotGroupRuntimeResult is the value of dshbot/group/runtime.
-type DshbotGroupRuntimeResult struct {
-	RoomID    string                     `json:"roomId"`
-	SessionID string                     `json:"sessionId"`
-	Members   []DshbotGroupRuntimeMember `json:"members"`
-}
 
 // DshbotGroupRuntimeMember is one live group-member runtime row.
-type DshbotGroupRuntimeMember struct {
-	RoomSessionID string `json:"roomSessionId"`
-	BotID         string `json:"botId"`
-	SessionID     string `json:"sessionId"`
-	Status        string `json:"status"`
-}
 
 // DshbotActivityResult is the value of dshbot/bot/activity.
-type DshbotActivityResult struct {
-	Entries []DshbotActivityEntry `json:"entries"`
-}
 
 // DshbotActivityEntry summarizes session activity for one catalog item.
-type DshbotActivityEntry struct {
-	ReadInitialized        bool            `json:"readInitialized"`
-	LastSeenSeq            int             `json:"lastSeenSeq"`
-	NotificationShapeKnown bool            `json:"-"`
-	Goal                   json.RawMessage `json:"goal"`
-	LastRun                json.RawMessage `json:"lastRun"`
-	BotID                  string          `json:"botId"`
-	SessionID              string          `json:"sessionId"`
-	Preview                string          `json:"preview"`
-	Attention              bool            `json:"attention"`
-	ActivityAt             int64           `json:"activityAt"`
-	ActivitySeq            int             `json:"activitySeq"`
-	Error                  string          `json:"error,omitempty"`
-}
 
 // DshbotDescribeTyped calls describe and decodes the catalog view.
 func (c *Client) DshbotDescribeTyped(ctx context.Context, botID string) (DshbotDescribeResult, error) {

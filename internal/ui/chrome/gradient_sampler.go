@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 )
 
@@ -173,7 +173,7 @@ func (s *gradientPanelCache) getSatBlur(frame *gradientFrame) ([]float32, gradie
 	return satBlur, bkey
 }
 
-func gradientPanelPixels(frame *gradientFrame, canvas ui.Color, prefs wallpapers.Preferences, dark bool, masks ...ui.Color) *image.RGBA {
+func gradientPanelPixels(frame *gradientFrame, canvas ui.Color, prefs renderpolicy.WallpaperPreferences, dark bool, masks ...ui.Color) *image.RGBA {
 	if frame == nil || frame.pixels == nil {
 		return nil
 	}

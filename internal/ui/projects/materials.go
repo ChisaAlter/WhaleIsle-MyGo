@@ -126,7 +126,7 @@ func materialBody(c *ui.Context, m Model, root ui.Element) {
 	} else if !m.Busy && d.Error == "" {
 		ui.Text(c, tr("材料尚未载入，请重新读取。", "Material has not loaded; reload to retry.")).FontSize(theme.InterfaceSize(13))
 	}
-	if !m.modalBody {
+	if !m.ModalBody {
 		materialFooter(c, m)
 	}
 	if d.Path == "notes.md" {

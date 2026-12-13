@@ -3,9 +3,10 @@ package assistant
 import (
 	"fmt"
 	"strings"
+	dshbotstore "whaleisle/internal/store/dshbot"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	assiststore "whaleisle/internal/store/assistant"
 	"whaleisle/internal/ui/coss"
@@ -15,13 +16,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-type WhaleTasksModel struct {
-	State                                                  assiststore.WhaleTaskSnapshot
-	OnRefresh, OnStart, OnPickFiles, OnAuthorize, OnRevoke func()
-	OnEdit                                                 func(string, string)
-	OnControl                                              func(string, string)
-	OnOpenSession                                          func(string)
-}
+type WhaleTasksModel = dshbotstore.WhaleTasksModel
 
 func whaleTaskCopy(zh, en string) string {
 	return i18n.Pick(zh, en)
@@ -127,7 +122,7 @@ func whaleTasksBlock(c *ui.Context, m Model, fg, muted, border, accent ui.Color)
 		})
 	})
 }
-func whaleTaskRow(c *ui.Context, m WhaleTasksModel, task pluginrpc.WhaleTask, blocked bool, fg, muted, border, accent ui.Color) {
+func whaleTaskRow(c *ui.Context, m WhaleTasksModel, task dshapi.WhaleTask, blocked bool, fg, muted, border, accent ui.Color) {
 	ui.Column(c.Key("whale-task-result-"+task.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), 0).Children(func() {
 		ui.Box(c).FillWidth().Height(1).Background(border)
 		ui.Text(c, task.Goal).FontSize(theme.InterfaceSize(14)).FontWeight(600).TextColor(fg).Selectable()

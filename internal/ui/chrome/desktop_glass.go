@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 )
 
@@ -31,7 +31,7 @@ var desktopGlassVignette = sync.OnceValue(func() *ui.Bitmap {
 // DesktopGlassVignette paints the dim veil and corners over native Acrylic.
 // Desktop blur itself belongs to DWM, so moving windows behind it updates the
 // material without frame timers or screenshots. Wallpaper sampling is separate.
-func DesktopGlassVignette(p *ui.Painter, r ui.Rect, prefs wallpapers.Preferences) {
+func DesktopGlassVignette(p *ui.Painter, r ui.Rect, prefs renderpolicy.WallpaperPreferences) {
 	if !p.Theme().Dark || r.W <= 0 || r.H <= 0 {
 		return
 	}

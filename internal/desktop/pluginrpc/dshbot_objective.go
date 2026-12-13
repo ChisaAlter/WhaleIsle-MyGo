@@ -9,31 +9,7 @@ import (
 	"whaleisle/internal/store/storelocale"
 )
 
-type DshbotObjectiveBot struct {
-	DshbotCatalogItem
-	Objective          string `json:"objective"`
-	ObjectiveMaxRounds int    `json:"objectiveMaxRounds"`
-}
-type DshbotObjectiveBlocker struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
 // bot/activity exposes a summary only: no goal ID/revision is present here.
-type DshbotObjectiveGoal struct {
-	Phase         string                  `json:"phase"`
-	Activation    string                  `json:"activation"`
-	RoundsStarted int                     `json:"roundsStarted"`
-	MaxGoalRounds int                     `json:"maxGoalRounds"`
-	Blocker       *DshbotObjectiveBlocker `json:"blocker"`
-}
-type DshbotObjectiveStatus struct {
-	Bot           DshbotObjectiveBot
-	Revision      int
-	Goal          *DshbotObjectiveGoal
-	GoalKnown     bool
-	ActivityError string
-}
 type dshbotObjectiveView struct {
 	NS       string `json:"ns"`
 	Revision int    `json:"revision"`
@@ -127,16 +103,6 @@ func (c *Client) DshbotObjective(ctx context.Context, id string) (DshbotObjectiv
 	out.GoalKnown = err == nil
 	out.ActivityError = activity.Entries[0].Error
 	return out, err
-}
-
-type DshbotObjectiveCommand struct {
-	Action   string
-	Expected DshbotObjectiveStatus
-}
-type DshbotObjectiveResult struct {
-	Status    DshbotObjectiveStatus
-	Warnings  []string
-	Attempted bool
 }
 
 func ValidateDshbotObjectiveCommand(cmd DshbotObjectiveCommand) error {

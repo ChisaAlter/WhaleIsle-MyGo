@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/directorypicker"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
@@ -29,41 +30,8 @@ type Model struct {
 	OnNoDirectory    func()
 }
 
-// DirectoryAction is an explicitly installed native directory capability.
-// It receives the Host path, without disguising its owner as a workspace.
-type DirectoryAction struct {
-	ID, Label string
-	Order     int
-	Run       func(path string)
-	Pick      func()
-	// Optional projections use the contributor's cached state. Nil preserves
-	// the existing static label and visibility in both picker and row menus.
-	Visible      func(path string) bool
-	LabelForPath func(path string) string
-	Picker       *bool
-}
-
-func (a DirectoryAction) Presentation(path string, picker bool) (string, bool) {
-	if a.ID == "" {
-		return "", false
-	}
-	if picker {
-		if a.Picker != nil && !*a.Picker {
-			return "", false
-		}
-		if a.Pick != nil {
-			return a.Label, true
-		}
-	}
-	if a.Run == nil || a.Visible != nil && !a.Visible(path) {
-		return "", false
-	}
-	label := a.Label
-	if a.LabelForPath != nil {
-		label = a.LabelForPath(path)
-	}
-	return label, true
-}
+// DirectoryAction aliases the shared native directory capability contract.
+type DirectoryAction = directorypicker.DirectoryAction
 
 func text(zh, en string) string {
 	return i18n.Pick(zh, en)

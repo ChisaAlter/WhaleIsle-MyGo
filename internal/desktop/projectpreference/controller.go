@@ -7,17 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	settingsstore "whaleisle/internal/store/settings"
 )
 
 var ErrBusy = errors.New("Project preference change is pending")
 var ErrRestartCancelled = errors.New("Harness restart was cancelled; Project setting was kept")
 
-type View struct {
-	Enabled          bool
-	Busy             bool
-	Error            string
-	RestartCancelled bool
-}
+type View = settingsstore.ProjectPreferenceView
 
 // Transition supplies only typed, existing desktop lifecycle operations. Protect
 // must call commit only after task protection accepts this exact owned runtime.

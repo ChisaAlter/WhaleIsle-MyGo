@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
-	"whaleisle/internal/ui/theme"
+	"whaleisle/internal/renderpolicy"
 )
 
 func capturePrepared(ctx context.Context, input request) (captureResult, error) {
@@ -27,11 +27,8 @@ func captureNative(ctx context.Context, input request) (captureResult, error) {
 	if err := ctx.Err(); err != nil {
 		return captureResult{}, err
 	}
-	colors := theme.Default().Dark
-	if input.Appearance == "light" {
-		colors = theme.Default().Light
-	}
-	palette := previewPalette{Background: colors.BG, Surface: colors.Field, Text: colors.FG, Secondary: colors.Muted, Border: colors.Border, Accent: colors.Accent}
+	colors := renderpolicy.DefaultPreviewPalette(input.Appearance)
+	palette := previewPalette{Background: colors.Background, Surface: colors.Surface, Text: colors.Text, Secondary: colors.Secondary, Border: colors.Border, Accent: colors.Accent}
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title: "HTML preview", Width: input.Width, Height: 800, UseContentSize: true,
 		Hidden: true, SkipTaskbar: true, Frameless: true, DisableResize: true,

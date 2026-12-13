@@ -12,7 +12,11 @@
 // wallpaper in the root view when the path is set).
 package theme
 
-import "strings"
+import (
+	"strings"
+
+	"whaleisle/internal/renderpolicy"
+)
 
 // Well-known theme ids accepted by Resolve.
 const (
@@ -97,20 +101,20 @@ type Theme struct {
 
 // deepseekLight mirrors official dsh web light tokens (dsh-webui-tokens.css).
 var deepseekLight = Colors{
-	BG:        "#ffffff",
-	FG:        "#0f1115",
-	Muted:     "#666b73",
+	BG:        renderpolicy.DefaultLightPalette.Background,
+	FG:        renderpolicy.DefaultLightPalette.Text,
+	Muted:     renderpolicy.DefaultLightPalette.Secondary,
 	Secondary: "#61666b",
 	Caption:   "#6c7179",
-	Accent:    "#2f63d4",
-	Border:    "rgba(0, 0, 0, 0.10)",
+	Accent:    renderpolicy.DefaultLightPalette.Accent,
+	Border:    renderpolicy.DefaultLightPalette.Border,
 	// Raised surface. --dsw-alias-bg-layer-1 is rgb(255, 255, 255) here
 	// (mixWallpaperSurfaces' light "raised" fallback, neutral-bluish-00); this
 	// value instead reads --dsw-alias-bg-module-platform (rgb(245, 246, 247)),
 	// which keeps light-mode wells visible against the white base. Matching the
 	// sheet would need #ffffff and is left to a wave that can retune the surfaces
 	// sharing the token (see the Wave 9 token report).
-	Field:             "#f5f6f7",
+	Field:             renderpolicy.DefaultLightPalette.Surface,
 	Sidebar:           "#f9fafb",
 	Titlebar:          "#f9fafb",
 	Hover:             "rgba(38, 49, 72, 0.06)",
@@ -138,21 +142,21 @@ var deepseekLight = Colors{
 
 // deepseekDark mirrors official dsh web dark tokens.
 var deepseekDark = Colors{
-	BG:        "#151517",
-	FG:        "#f9fafb",
-	Muted:     "#adb2b8",
+	BG:        renderpolicy.DefaultDarkPalette.Background,
+	FG:        renderpolicy.DefaultDarkPalette.Text,
+	Muted:     renderpolicy.DefaultDarkPalette.Secondary,
 	Secondary: "#cfd3d6",
 	Caption:   "#8a8e96",
 	// --dsw-alias-state-business-primary: the harness stylesheet resolves it to
 	// --dsw-static-deepseek-400 (rgb(122, 170, 255)) in the dark half. The
 	// app-level dsh-webui-tokens.css copy says rgb(103, 158, 254); the cascaded
 	// value is the harness one, which the shell follows.
-	Accent: "#7aaaff",
-	Border: "rgba(255, 255, 255, 0.12)",
+	Accent: renderpolicy.DefaultDarkPalette.Accent,
+	Border: renderpolicy.DefaultDarkPalette.Border,
 	// Raised surface, --dsw-alias-bg-layer-1: rgb(35, 35, 36), which is also
 	// mixWallpaperSurfaces' dark "raised" fallback (neutral-bluish-875). The light
 	// half reads --dsw-alias-bg-module-platform instead (see deepseekLight.Field).
-	Field:           "#232324",
+	Field:           renderpolicy.DefaultDarkPalette.Surface,
 	Sidebar:         "#1b1b1c",
 	Titlebar:        "#232324",
 	Hover:           "rgba(255, 255, 255, 0.08)",

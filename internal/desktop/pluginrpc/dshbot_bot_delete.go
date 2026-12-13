@@ -14,59 +14,6 @@ import (
 
 // These are read-only projections. The catalog credential triggerToken is never
 // retained: deletion owns no credential and only uses the original Host command.
-type DshbotDeleteCatalog struct {
-	Revision               int
-	Items                  []DshbotBotItem
-	Routines, Tasks, Audit []map[string]json.RawMessage
-}
-type DshbotDeleteIdentity struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-}
-type DshbotDeleteNamed struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-type DshbotDeleteGroup struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Removed bool   `json:"removed"`
-}
-type DshbotDeleteTask struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-}
-type DshbotDeleteDependencies struct {
-	Groups   []DshbotDeleteGroup `json:"groups"`
-	Routines []DshbotDeleteNamed `json:"routines"`
-	Tasks    []DshbotDeleteTask  `json:"tasks"`
-	Sources  []DshbotDeleteNamed `json:"sources"`
-}
-type DshbotDeletePreview struct {
-	Item         DshbotDeleteIdentity     `json:"item"`
-	Dependencies DshbotDeleteDependencies `json:"dependencies"`
-	Preserves    []string                 `json:"preserves"`
-	Warnings     []string                 `json:"warnings,omitempty"`
-}
-type DshbotBotDeletePlan struct {
-	Catalog DshbotDeleteCatalog
-	Preview DshbotDeletePreview
-	Target  DshbotBotItem
-	Impact  json.RawMessage
-}
-type DshbotBotDeleteCommand struct {
-	Plan                       DshbotBotDeletePlan
-	ConfirmedID, ConfirmedName string
-	Acknowledged               bool
-}
-type DshbotBotDeleteResult struct {
-	Attempted, Rejected               bool
-	Removed                           string
-	Catalog                           DshbotDeleteCatalog
-	PreservedHistory, PreservedMemory bool
-	Warnings                          []string
-}
 
 func cloneBotDelete[T any](v T) T {
 	b, _ := json.Marshal(v)

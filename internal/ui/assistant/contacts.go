@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
@@ -13,14 +13,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-type ContactsModel struct {
-	State      dshbotstore.ContactSnapshot
-	Activity   map[string]dshbotstore.ContactActivity
-	OnMarkRead func(id string, throughSeq int)
-	OnRefresh  func()
-	OnChange   func(field, value string)
-	OnAction   func(pluginrpc.DshbotContactCommand)
-}
+type ContactsModel = dshbotstore.ContactsModel
 
 func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Color) {
 	cm := m.Contacts
@@ -32,7 +25,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 			cm.OnChange(k, v)
 		}
 	}
-	action := func(cmd pluginrpc.DshbotContactCommand) {
+	action := func(cmd dshapi.DshbotContactCommand) {
 		if cm.OnAction != nil {
 			cm.OnAction(cmd)
 		}
@@ -114,7 +107,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 					if s.EditingSection != "" {
 						kind = "rename"
 					}
-					action(pluginrpc.DshbotContactCommand{Action: kind, ID: s.EditingSection, Name: name})
+					action(dshapi.DshbotContactCommand{Action: kind, ID: s.EditingSection, Name: name})
 				}
 				if s.EditingSection != "" && aButton(c, i18n.T(i18n.KeyW4AssistantCancelRename), blocked).Clicked() {
 					change("edit", "")
@@ -124,7 +117,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 		if s.Undo != nil {
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyW4AssistantDeletedSectionSItsContactsAreKeptAnd), s.Undo.Section.Name)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			if aButton(c, i18n.T(i18n.KeyMiscAssistantRestoreSection), readonly).Clicked() {
-				action(pluginrpc.DshbotContactCommand{Action: "restore", Snapshot: s.Undo})
+				action(dshapi.DshbotContactCommand{Action: "restore", Snapshot: s.Undo})
 			}
 		}
 		groups := dshbotstore.ContactGroups(s.Catalog, s.Filters, cm.Activity)
@@ -141,10 +134,10 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 							change("edit", group.ID)
 						}
 						if aButton(c, i18n.T(i18n.KeyW4AssistantMoveUp), readonly || index == 0).Clicked() {
-							action(pluginrpc.DshbotContactCommand{Action: "move", ID: group.ID, Delta: -1})
+							action(dshapi.DshbotContactCommand{Action: "move", ID: group.ID, Delta: -1})
 						}
 						if aButton(c, i18n.T(i18n.KeyW4AssistantMoveDown), readonly || index >= len(s.Catalog.Sections)-1).Clicked() {
-							action(pluginrpc.DshbotContactCommand{Action: "move", ID: group.ID, Delta: 1})
+							action(dshapi.DshbotContactCommand{Action: "move", ID: group.ID, Delta: 1})
 						}
 						if aDangerOutline(c, i18n.T(i18n.KeyW4AssistantDeleteSection), readonly).Clicked() {
 							change("delete", group.ID)
@@ -154,7 +147,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 						ui.Text(c, i18n.T(i18n.KeyW4AssistantOnlyTheSectionIsDeletedAndEveryMember)).FontSize(fonttheme.InterfaceSize(11)).TextColor(accent)
 						ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 							if aDanger(c, i18n.T(i18n.KeyW4AssistantConfirmSectionDeletion), readonly).Clicked() {
-								action(pluginrpc.DshbotContactCommand{Action: "delete", ID: group.ID})
+								action(dshapi.DshbotContactCommand{Action: "delete", ID: group.ID})
 							}
 							if aButton(c, i18n.T(i18n.KeyW4AssistantCancel), blocked).Clicked() {
 								change("delete", "")
@@ -186,10 +179,10 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 						if title != row.Name && row.Kind != "room" {
 							ui.Text(c, "@"+row.Name).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 						}
-						if description := pluginrpc.DshbotContactText(row, "description"); description != "" {
+						if description := dshapi.DshbotContactText(row, "description"); description != "" {
 							ui.Text(c, description).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Selectable()
 						}
-						if _, label := pluginrpc.DshbotContactSource(row); label != "" {
+						if _, label := dshapi.DshbotContactSource(row); label != "" {
 							ui.Text(c, i18n.T(i18n.KeyW4AssistantSource)+label).FontSize(fonttheme.InterfaceSize(11)).Padding(design.Sp(0.5), design.Sp(2)).Radius(design.RadiusFull).Border(.5, border).TextColor(muted)
 						}
 						live := cm.Activity[row.ID]
@@ -229,7 +222,7 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 								label = i18n.T(i18n.KeyW4AssistantUnpin)
 							}
 							if aButton(c, label, readonly).Clicked() {
-								action(pluginrpc.DshbotContactCommand{Action: "pin", ID: row.ID, SessionID: row.SessionID, Pinned: !row.Pinned})
+								action(dshapi.DshbotContactCommand{Action: "pin", ID: row.ID, SessionID: row.SessionID, Pinned: !row.Pinned})
 							}
 							if aButton(c, i18n.T(i18n.KeyW4AssistantMoveToSection), readonly).Clicked() {
 								change("assign", row.ID)
@@ -237,13 +230,13 @@ func contactsView(c *ui.Context, m Model, fg, muted, field, border, accent ui.Co
 						})
 						if s.AssignmentItem == row.ID {
 							ui.Column(c).Gap(design.Sp(1)).Children(func() {
-								if aButton(c, i18n.T(i18n.KeyW4AssistantMoveToUnassigned), readonly || pluginrpc.DshbotContactText(row, "sectionId") == "").Clicked() {
-									action(pluginrpc.DshbotContactCommand{Action: "assign", ID: row.ID, SessionID: row.SessionID})
+								if aButton(c, i18n.T(i18n.KeyW4AssistantMoveToUnassigned), readonly || dshapi.DshbotContactText(row, "sectionId") == "").Clicked() {
+									action(dshapi.DshbotContactCommand{Action: "assign", ID: row.ID, SessionID: row.SessionID})
 								}
 								for _, section := range s.Catalog.Sections {
 									section := section
-									if aButton(c, section.Name, readonly || pluginrpc.DshbotContactText(row, "sectionId") == section.ID).Clicked() {
-										action(pluginrpc.DshbotContactCommand{Action: "assign", ID: row.ID, SessionID: row.SessionID, SectionID: section.ID})
+									if aButton(c, section.Name, readonly || dshapi.DshbotContactText(row, "sectionId") == section.ID).Clicked() {
+										action(dshapi.DshbotContactCommand{Action: "assign", ID: row.ID, SessionID: row.SessionID, SectionID: section.ID})
 									}
 								}
 								if aGhost(c, i18n.T(i18n.KeyW4AssistantCancelMove), blocked).Clicked() {

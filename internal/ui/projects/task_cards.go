@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
@@ -17,19 +18,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-// RequestCardActions keeps every card operation on the exact Host-admitted
-// request revision, independently of other expanded cards.
-type RequestCardActions struct {
-	OpenAuthorizedFile      func(projectflow.Artifact, func(projectflow.FileTarget))
-	Known                   bool
-	OpenFile                func(projectflow.Artifact, func(string))
-	WorkDiff, WorkDetail    func(string)
-	OpenCurrent             func(projectflow.RequestWork) error
-	OpenAssignment          func(projectflow.RequestWork)
-	WorkAction              func(string, projectflow.RequestWork)
-	Workstreams             []projectflow.Workstream
-	HandoverRetry, Activity func()
-}
+type RequestCardActions = session.ProjectRequestCardActions
 
 func requestCardActions(m Model, card projectflow.RequestCard) RequestCardActions {
 	if m.RequestCardActions != nil {
@@ -40,7 +29,7 @@ func requestCardActions(m Model, card projectflow.RequestCard) RequestCardAction
 
 // Mode belongs to the observer/request identity, not its position in a page.
 // Completion changes reset it just as the source observer's completed-bit guard.
-func (o *ObserverState) requestMode(card projectflow.RequestCard, initial string) RequestMode {
+func observerRequestMode(o *ObserverState, card projectflow.RequestCard, initial string) RequestMode {
 	if o.RequestModes == nil {
 		o.RequestModes = map[string]RequestMode{}
 	}
@@ -171,19 +160,19 @@ func requirementPageControls(c *ui.Context, m Model, o *ObserverState, kind stri
 }
 
 func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Project, preview projectflow.RequestCard, initial string, queue *projectflow.RequestQueue) {
-	mode := o.requestMode(preview, initial)
-	if o.requested == nil {
-		o.requested = map[string]string{}
+	mode := observerRequestMode(o, preview, initial)
+	if o.Requested == nil {
+		o.Requested = map[string]string{}
 	}
 	revision := fmt.Sprintf("%d/%g/%s", preview.Revision, preview.UpdatedAt, preview.Status)
-	if mode.Mode != "strip" && o.requested[preview.ID] != revision && o.reading == "" && !m.Busy && m.OnRequestGet != nil {
-		o.requested[preview.ID] = revision
-		o.reading = preview.ID
+	if mode.Mode != "strip" && o.Requested[preview.ID] != revision && o.ReadingID == "" && !m.Busy && m.OnRequestGet != nil {
+		o.Requested[preview.ID] = revision
+		o.ReadingID = preview.ID
 		m.OnRequestGet(preview.ID)
 	}
 	card := preview
 	loaded := false
-	if saved, ok := o.requests[preview.ID]; ok && saved.Revision == preview.Revision {
+	if saved, ok := o.Requests[preview.ID]; ok && saved.Revision == preview.Revision {
 		card = saved
 		loaded = true
 	}
@@ -191,7 +180,7 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 		mode.Mode = value
 		o.RequestModes[preview.ID] = mode
 		if value != "strip" && m.OnRequestGet != nil {
-			delete(o.requested, preview.ID)
+			delete(o.Requested, preview.ID)
 		}
 	}
 	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
@@ -220,7 +209,7 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 					})
 				})
 				if open.Clicked() {
-					o.Workbench.SelectThread(o.workbenchLayout)
+					o.Workbench.SelectThread(o.WorkbenchLayout)
 					setMode("card")
 				}
 				taskCardMenu(c, m, p, card, queue)
@@ -282,8 +271,8 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 		if !loaded {
 			ui.Text(c, tr("正在加载详情…", "Loading details…")).FontSize(theme.InterfaceSize(13))
 			if m.Error != "" && pButton(c, tr("重试读取详情", "Retry task details"), m.Busy || m.OnRequestGet == nil).Clicked() {
-				delete(o.requested, preview.ID)
-				o.reading = ""
+				delete(o.Requested, preview.ID)
+				o.ReadingID = ""
 			}
 		} else {
 			taskCardDetail(c, m, card, mode.Tab)
@@ -698,8 +687,8 @@ func taskCardDetail(c *ui.Context, m Model, card projectflow.RequestCard, tab st
 		origin := ui.Local(button, "activity-origin", func() ui.Handle { return ui.Handle{} })
 		button.Bind(origin)
 		if button.Clicked() && actions.Activity != nil {
-			if m.presentation != nil {
-				m.presentation.ChildOrigin = &projectChildOrigin{
+			if pres := presentationOf(m); pres != nil {
+				pres.ChildOrigin = &projectChildOrigin{
 					route: "activity/" + card.ProjectID + "/" + card.ID,
 					host:  m.ObserverHost, session: m.SelectedSession,
 					request: projectflow.RequestCard{ID: card.ID, ProjectID: card.ProjectID, Revision: card.Revision},

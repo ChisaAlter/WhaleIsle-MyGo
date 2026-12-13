@@ -8,55 +8,9 @@ import (
 
 // DshbotTask is a durable delegation record, not a session turn or a Job.
 // Contract: WhaleIsle@90465b67 vendor/dshbot/lib/tasks.js and control-plane.js.
-type DshbotTask struct {
-	ID              string            `json:"id"`
-	FromID          string            `json:"fromId"`
-	FromName        string            `json:"fromName"`
-	ToID            string            `json:"toId"`
-	ToName          string            `json:"toName"`
-	Task            string            `json:"task"`
-	Constraints     []string          `json:"constraints"`
-	SuccessCriteria string            `json:"successCriteria"`
-	Status          string            `json:"status"`
-	Attempts        int               `json:"attempts"`
-	ResultSummary   string            `json:"resultSummary"`
-	Error           string            `json:"error"`
-	CreatedAt       int64             `json:"createdAt"`
-	UpdatedAt       int64             `json:"updatedAt"`
-	ParentTaskID    string            `json:"parentTaskId"`
-	RetryOf         string            `json:"retryOf"`
-	RetryRequestID  string            `json:"retryRequestId"`
-	Events          []DshbotTaskEvent `json:"events"`
-}
-
-type DshbotTaskEvent struct {
-	Type    string `json:"type"`
-	ActorID string `json:"actorId"`
-	Detail  string `json:"detail"`
-	At      int64  `json:"at"`
-}
 
 // This read-only projection deliberately does not round-trip the whole catalog.
 // Mutations go through the original revision-gated task endpoints only.
-type DshbotTaskView struct {
-	NS       string `json:"ns"`
-	Revision int    `json:"revision"`
-	Value    struct {
-		Items []DshbotCatalogItem `json:"items"`
-		Tasks []DshbotTask        `json:"tasks"`
-	} `json:"value"`
-}
-
-func (v *DshbotTaskView) Bot(id string) (DshbotCatalogItem, bool) {
-	if v != nil && v.NS == "dsh-bot" && v.Revision >= 0 {
-		for _, item := range v.Value.Items {
-			if item.ID == id && strings.TrimSpace(item.SessionID) != "" && !item.Hidden {
-				return item, true
-			}
-		}
-	}
-	return DshbotCatalogItem{}, false
-}
 
 func DshbotTaskActionAllowed(action, status string) bool {
 	switch action {
@@ -86,25 +40,6 @@ func (c *Client) DshbotTasks(ctx context.Context, botID string) (*DshbotTaskView
 		return nil, fmt.Errorf("Bot is unavailable in the current catalog; refresh the roster")
 	}
 	return result.View, nil
-}
-
-type DshbotTaskCommand struct {
-	Action    string
-	TaskID    string
-	BotID     string
-	Revision  int
-	RequestID string
-}
-
-type DshbotTaskResult struct {
-	View           *DshbotTaskView `json:"view"`
-	TaskID         string          `json:"taskId"`
-	OriginalTaskID string          `json:"originalTaskId"`
-	WakeAccepted   bool            `json:"wakeAccepted"`
-	WakeError      string          `json:"wakeError"`
-	StopAccepted   bool            `json:"stopAccepted"`
-	Created        bool            `json:"created"`
-	Idempotent     bool            `json:"idempotent"`
 }
 
 // DshbotControlTask never retries transport errors. A user-requested retry must

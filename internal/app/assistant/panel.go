@@ -12,16 +12,15 @@ import (
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/store/storelocale"
-	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
 
-// BuildPanelModel assembles the complete native assistantui.Model for one UI
+// BuildPanelModel assembles the complete native dshbotstore.PanelModel for one UI
 // frame and returns the corresponding FrameObservation flags plus a commit hook
 // that writes back the frame's edited draft when View finishes.
-func (s *Service) BuildPanelModel(opts PanelBuildOptions) (assistantui.Model, FrameObservation, func()) {
+func (s *Service) BuildPanelModel(opts PanelBuildOptions) (dshbotstore.PanelModel, FrameObservation, func()) {
 	if s == nil {
-		return assistantui.Model{}, FrameObservation{}, func() {}
+		return dshbotstore.PanelModel{}, FrameObservation{}, func() {}
 	}
 	host := s.safeHost()
 	ep := opts.Endpoint
@@ -85,7 +84,7 @@ func (s *Service) BuildPanelModel(opts PanelBuildOptions) (assistantui.Model, Fr
 	roomCreateModel := s.RoomCreateModel(ep)
 	botCreateModel := s.BotCreateModel(ep)
 	botVisibilityModel := s.BotVisibilityModel(ep)
-	contactsModel := assistantui.ContactsModel{}
+	contactsModel := dshbotstore.ContactsModel{}
 	if asstSnap.Mode == assiststore.ModeDshbot {
 		contactsModel = s.ContactsModel(ep)
 	}
@@ -124,7 +123,7 @@ func (s *Service) BuildPanelModel(opts PanelBuildOptions) (assistantui.Model, Fr
 		}
 	}
 
-	m := assistantui.Model{
+	m := dshbotstore.PanelModel{
 		RoutineCreate:         routineCreateModel,
 		RoomCreate:            roomCreateModel,
 		BotCreate:             botCreateModel,

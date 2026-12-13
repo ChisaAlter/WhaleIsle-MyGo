@@ -21,7 +21,7 @@ func View(c *ui.Context, m Model) {
 	// Keep the first-load and first-create entry reachable before any Project
 	// exists. Host availability is established independently of expanding it.
 	section := ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(2), 0).Gap(design.Sp(1))
-	m.presentation = ui.Local(section, "project-presentation", newProjectPresentation)
+	m.Presentation = ui.Local(section, "project-presentation", newProjectPresentation)
 	section.Children(func() {
 		if m.Expanded && (len(m.Listing.Projects) > 0 || m.SearchQuery != "") {
 			projectFilterControls(c, &m)
@@ -190,11 +190,11 @@ func projectSidebarRow(c *ui.Context, m Model, p projectflow.Project, directory 
 		var more ui.Element
 		ui.Row(c).Absolute().Right(4).Top(0).Bottom(0).AlignItems(ui.Center).Children(func() {
 			more = pIconButton(c, "project-row-menu", tr("更多：", "More: ")+p.Title, m.Busy, func() { projectIcon(c, "more", 16, muted, false) })
-			if m.presentation != nil {
-				handle := m.presentation.Rows[p.ID]
+			if pres := presentationOf(m); pres != nil {
+				handle := pres.Rows[p.ID]
 				if handle == nil {
 					handle = &ui.Handle{}
-					m.presentation.Rows[p.ID] = handle
+					pres.Rows[p.ID] = handle
 				}
 				more.Bind(handle)
 			}
@@ -216,8 +216,8 @@ func projectSidebarRow(c *ui.Context, m Model, p projectflow.Project, directory 
 
 func projectRowMenu(menu *ui.Menu, m Model, p projectflow.Project) {
 	markOrigin := func() {
-		if m.presentation != nil {
-			m.presentation.Origin = p.ID
+		if pres := presentationOf(m); pres != nil {
+			pres.Origin = p.ID
 		}
 	}
 	blocked := m.Busy || !m.Listing.Available

@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 )
 
@@ -30,21 +30,21 @@ func GradientDefaultColors(dark bool) [7]string {
 	return design.AmbientGradientDefaultHex(dark)
 }
 
-func gradientConfiguration(p wallpapers.Preferences, width, height float64, dark, reduced bool) gradientConfig {
+func gradientConfiguration(p renderpolicy.WallpaperPreferences, width, height float64, dark, reduced bool) gradientConfig {
 	c := gradientConfig{
 		width:   width,
 		height:  height,
-		variant: wallpapers.NormalizeEffectVariant(p.Variant),
+		variant: renderpolicy.NormalizeWallpaperEffectVariant(p.Variant),
 		// CSS clampBackgroundEffectSpeed: zero is 20%, not a paused animation.
-		speed:   wallpapers.ClampEffectSpeed(p.Speed),
-		count:   int(wallpapers.ClampEffectCount(p.Count)),
+		speed:   renderpolicy.ClampWallpaperEffectSpeed(p.Speed),
+		count:   int(renderpolicy.ClampWallpaperEffectCount(p.Count)),
 		dark:    dark,
 		reduced: reduced,
 	}
 	defaults := GradientDefaultColors(dark)
 	colors := p.Colors
 	if colors == [7]string{} && p.Preset != "" {
-		colors = wallpapers.PresetColors(p.Preset)
+		colors = renderpolicy.WallpaperPresetColors(p.Preset)
 	}
 	// Presets and individual overrides retain the same seven-slot contract.
 	for i := range c.colors {

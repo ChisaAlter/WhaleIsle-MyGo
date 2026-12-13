@@ -9,20 +9,6 @@ import (
 )
 
 // These are catalog Bot identities, never IM accounts or external recipients.
-type DshbotSenderPolicyValues struct {
-	Selected bool
-	IDs      []string
-}
-type DshbotSenderPolicyStatus struct {
-	DshbotCapabilityStatus
-	CatalogItems      []json.RawMessage
-	Peers             []DshbotCatalogItem
-	SharedRoomPeerIDs []string
-}
-type DshbotSenderPolicyCommand struct {
-	Expected DshbotSenderPolicyStatus
-	Values   DshbotSenderPolicyValues
-}
 
 func CloneDshbotSenderPolicyValues(v DshbotSenderPolicyValues) DshbotSenderPolicyValues {
 	v.IDs = append([]string{}, v.IDs...)

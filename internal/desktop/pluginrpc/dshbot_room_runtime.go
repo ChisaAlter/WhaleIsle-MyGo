@@ -12,25 +12,6 @@ import (
 	"whaleisle/internal/store/storelocale"
 )
 
-type DshbotRoomRuntimeMember struct {
-	RoomSessionID   string          `json:"roomSessionId"`
-	BotID           string          `json:"botId"`
-	SessionID       string          `json:"sessionId"`
-	Status          string          `json:"status"`
-	LastError       json.RawMessage `json:"lastError"`
-	Error           json.RawMessage `json:"error"`
-	Pending         json.RawMessage `json:"pending"`
-	UpdatedAt       json.RawMessage `json:"updatedAt"`
-	Raw             json.RawMessage `json:"-"`
-	Name, OpenError string          `json:"-"`
-}
-type DshbotRoomRuntime struct {
-	Catalog DshbotRoomCatalog
-	Room    DshbotRoomItem
-	Members []DshbotRoomRuntimeMember
-	Raw     json.RawMessage
-}
-
 func CloneDshbotRoomRuntime(v DshbotRoomRuntime) DshbotRoomRuntime {
 	v.Catalog = CloneDshbotRoomCatalog(v.Catalog)
 	v.Room.MemberBotIDs = append([]string(nil), v.Room.MemberBotIDs...)

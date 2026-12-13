@@ -11,7 +11,7 @@ import (
 
 	"whaleisle/internal/desktop/proactive"
 	"whaleisle/internal/dsh"
-	assistantui "whaleisle/internal/ui/assistant"
+	dshbotstore "whaleisle/internal/store/dshbot"
 )
 
 type proactivePanelState struct {
@@ -201,9 +201,9 @@ func (s *Service) DispatchProactive(ctx context.Context, action string, payload 
 }
 
 // ProactiveModel builds the UI model for the durable proactive task inbox.
-func (s *Service) ProactiveModel() assistantui.ProactiveModel {
+func (s *Service) ProactiveModel() dshbotstore.ProactiveModel {
 	if s == nil {
-		return assistantui.ProactiveModel{}
+		return dshbotstore.ProactiveModel{}
 	}
 	host := s.safeHost()
 	sessions := host.Sessions()
@@ -211,7 +211,7 @@ func (s *Service) ProactiveModel() assistantui.ProactiveModel {
 	s.mu.Lock()
 	p := s.proactivePanel
 	s.mu.Unlock()
-	m := assistantui.ProactiveModel{
+	m := dshbotstore.ProactiveModel{
 		Open:        p.open,
 		Busy:        p.busy,
 		Error:       p.actionError,

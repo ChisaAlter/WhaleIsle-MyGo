@@ -8,32 +8,32 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 )
 
 var hostCatalogID = regexp.MustCompile(`(?i)^catalog-[0-9a-z]+$`)
 
-func hostWallpaperSources(raw json.RawMessage) []wallpapers.Source {
+func hostWallpaperSources(raw json.RawMessage) []renderpolicy.WallpaperSource {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
 	if source, ok := fields["wallpaperSources"]; ok && string(source) != "null" {
-		var rows []wallpapers.Source
+		var rows []renderpolicy.WallpaperSource
 		_ = json.Unmarshal(source, &rows)
 		return sanitizeHostSources(rows)
 	}
-	rows := wallpapers.Sources()
+	rows := renderpolicy.DefaultWallpaperSources()
 	var catalogs []string
 	_ = json.Unmarshal(fields["wallpaperCatalogUrls"], &catalogs)
 	for _, href := range catalogs {
-		rows = append(rows, wallpapers.Source{Kind: "catalog", URL: href})
+		rows = append(rows, renderpolicy.WallpaperSource{Kind: "catalog", URL: href})
 	}
 	return sanitizeHostSources(rows)
 }
 
 // Pure boundary normalization follows ui-theme/theme-settings.ts; legacy
 // catalogs are projected for reading, never automatically written or migrated.
-func sanitizeHostSources(rows []wallpapers.Source) []wallpapers.Source {
-	result := []wallpapers.Source{}
+func sanitizeHostSources(rows []renderpolicy.WallpaperSource) []renderpolicy.WallpaperSource {
+	result := []renderpolicy.WallpaperSource{}
 	ids, urls := map[string]bool{}, map[string]bool{}
 	catalogs := 0
 	for _, row := range rows {
@@ -54,7 +54,7 @@ func sanitizeHostSources(rows []wallpapers.Source) []wallpapers.Source {
 					name = "Wallhaven"
 				}
 			}
-			result = append(result, wallpapers.Source{ID: row.Kind, Kind: row.Kind, Name: name})
+			result = append(result, renderpolicy.WallpaperSource{ID: row.Kind, Kind: row.Kind, Name: name})
 			ids[row.Kind] = true
 		case "catalog":
 			href := strings.TrimSpace(row.URL)
@@ -85,7 +85,7 @@ func sanitizeHostSources(rows []wallpapers.Source) []wallpapers.Source {
 					id = fmt.Sprintf("%s-%d", base, suffix)
 				}
 			}
-			result = append(result, wallpapers.Source{ID: id, Kind: "catalog", Name: name, URL: href})
+			result = append(result, renderpolicy.WallpaperSource{ID: id, Kind: "catalog", Name: name, URL: href})
 			ids[id], urls[href] = true, true
 			catalogs++
 		}
@@ -93,8 +93,8 @@ func sanitizeHostSources(rows []wallpapers.Source) []wallpapers.Source {
 	return result
 }
 
-func sanitizeHostFavorites(rows []wallpapers.Item) []wallpapers.Item {
-	result := []wallpapers.Item{}
+func sanitizeHostFavorites(rows []renderpolicy.WallpaperItem) []renderpolicy.WallpaperItem {
+	result := []renderpolicy.WallpaperItem{}
 	seen := map[string]bool{}
 	for _, row := range rows {
 		row.ID = strings.TrimSpace(row.ID)

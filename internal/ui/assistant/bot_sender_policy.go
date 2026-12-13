@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"slices"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -20,15 +20,9 @@ func botSenderPolicyExpansionAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIExplicitlyApproveTheAccessExpansio)
 }
 
-type BotSenderPolicyModel struct {
-	State                                                         dshbotstore.SenderPolicySnapshot
-	HostLabel                                                     string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard, OnAdopt func()
-	OnChange                                                      func(pluginrpc.DshbotSenderPolicyValues)
-	OnAcknowledge, OnExpansionAcknowledge                         func(bool)
-}
+type BotSenderPolicyModel = dshbotstore.BotSenderPolicyModel
 
-func botSenderNames(ids []string, s pluginrpc.DshbotSenderPolicyStatus) string {
+func botSenderNames(ids []string, s dshapi.DshbotSenderPolicyStatus) string {
 	if len(ids) == 0 {
 		return i18n.T(i18n.KeyMiscAssistantNone)
 	}
@@ -52,8 +46,8 @@ func botSenderNames(ids []string, s pluginrpc.DshbotSenderPolicyStatus) string {
 	}
 	return strings.Join(rows, "\n")
 }
-func botSenderPolicySummary(s pluginrpc.DshbotSenderPolicyStatus, v pluginrpc.DshbotSenderPolicyValues) string {
-	messages, tasks := pluginrpc.DshbotSenderPolicyAccess(s, v)
+func botSenderPolicySummary(s dshapi.DshbotSenderPolicyStatus, v dshapi.DshbotSenderPolicyValues) string {
+	messages, tasks := dshapi.DshbotSenderPolicyAccess(s, v)
 	rule := i18n.T(i18n.KeyMiscAssistantSelectedBots)
 	if !v.Selected {
 		rule = i18n.T(i18n.KeyMiscAssistantDefaultEmptyList)
@@ -86,7 +80,7 @@ func botSenderPolicyBlock(c *ui.Context, m BotSenderPolicyModel, blocked bool, f
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		before, err := pluginrpc.DshbotSenderPolicyValue(s.Status)
+		before, err := dshapi.DshbotSenderPolicyValue(s.Status)
 		if err != nil {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantIncompleteProfile)).TextColor(accent)
 			return
@@ -98,7 +92,7 @@ func botSenderPolicyBlock(c *ui.Context, m BotSenderPolicyModel, blocked bool, f
 		if s.Status.WriteError != "" {
 			ui.Text(c, s.Status.WriteError).TextColor(accent).Selectable()
 		}
-		draft := pluginrpc.CloneDshbotSenderPolicyValues(s.Draft)
+		draft := dshapi.CloneDshbotSenderPolicyValues(s.Draft)
 		selected := i18n.T(i18n.KeyMiscAssistantDefaultRule)
 		if draft.Selected {
 			selected = i18n.T(i18n.KeyMiscAssistantSelectedBots)
@@ -117,7 +111,7 @@ func botSenderPolicyBlock(c *ui.Context, m BotSenderPolicyModel, blocked bool, f
 				checked := slices.Contains(draft.IDs, peer.ID)
 				label := botSenderNames([]string{peer.ID}, s.Status)
 				if aCheckbox(c.Key("sender-peer-"+peer.ID), &checked, label, !editable).Changed() && m.OnChange != nil {
-					next := pluginrpc.CloneDshbotSenderPolicyValues(draft)
+					next := dshapi.CloneDshbotSenderPolicyValues(draft)
 					if checked {
 						next.IDs = append(next.IDs, peer.ID)
 					} else {
@@ -142,8 +136,8 @@ func botSenderPolicyBlock(c *ui.Context, m BotSenderPolicyModel, blocked bool, f
 		}
 		r := s.Review
 		cmd := r.Command
-		old, _ := pluginrpc.DshbotSenderPolicyValue(cmd.Expected)
-		expands := pluginrpc.DshbotSenderPolicyExpands(cmd)
+		old, _ := dshapi.DshbotSenderPolicyValue(cmd.Expected)
+		expands := dshapi.DshbotSenderPolicyExpands(cmd)
 		ui.Column(c.Key("bot-sender-policy-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantConfirmSourcePolicy)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantSenderPolicyDiff), m.HostLabel, cmd.Expected.Bot.ID, cmd.Expected.Bot.SessionID, cmd.Expected.Revision, botSenderPolicySummary(cmd.Expected, old), botSenderPolicySummary(cmd.Expected, cmd.Values))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

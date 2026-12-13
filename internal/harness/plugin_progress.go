@@ -4,19 +4,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"whaleisle/internal/state"
 )
 
-// PluginProgress is parsed harness plugin / overlay load progress for the boot UI.
-type PluginProgress struct {
-	// Ready is the number of completed steps (overlays mounted or runtime entries activated).
-	Ready int
-	// Total is the step count when known; zero means indeterminate.
-	Total int
-	// Phase is a short machine tag: "overlays", "runtime".
-	Phase string
-	// Detail names the current item when known.
-	Detail string
-}
+// PluginProgress aliases the shared harness plugin/overlay load progress contract.
+type PluginProgress = state.PluginProgress
 
 // pluginOverlayLine matches the supervisor log after desktop Prepare.
 var pluginOverlayLine = regexp.MustCompile(`(\d+) desktop --patch overlay`)

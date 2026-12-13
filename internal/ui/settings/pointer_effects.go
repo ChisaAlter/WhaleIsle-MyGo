@@ -2,7 +2,7 @@ package settings
 
 import (
 	"fmt"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
@@ -16,7 +16,7 @@ func pointerEffectsPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color) {
 	}
 	anchor := ui.Column(c.Key("pointer-effects-settings")).FillWidth().MinWidth(0)
 	open := ui.Local(anchor, "open", func() bool { return false })
-	p := ui.Local(anchor, "draft", func() wallpapers.Preferences { return g.currentPreferences().Clone() })
+	p := ui.Local(anchor, "draft", func() renderpolicy.WallpaperPreferences { return g.currentPreferences().Clone() })
 	if settingsSearchReveal(c, "pointer-effects-settings") {
 		*p = g.currentPreferences().Clone()
 		*open = true
@@ -29,7 +29,7 @@ func pointerEffectsPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color) {
 		}}, func() {
 			enabled := g.currentPreferences().CursorEnabled
 			bodyLocalToggle(c, "cursor-enabled", providerCopy("指针特效", "Cursor effects"), minimalOverrideHint(providerCopy("移动指针即可预览；系统减少动态效果会关闭动画。", "Move the pointer to preview. Reduced motion disables the animation.")), &enabled, g.Save == nil, fg, muted, func(value bool) {
-				wallpaperChange(c, g, func(p *wallpapers.Preferences) { p.CursorEnabled = value })
+				wallpaperChange(c, g, func(p *renderpolicy.WallpaperPreferences) { p.CursorEnabled = value })
 			})
 		})
 	})
@@ -52,7 +52,7 @@ func pointerEffectsPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color) {
 		})
 		bodyPreferenceRow(c, "cursor-preset", providerCopy("指针配色", "Pointer colors"), "", fg, muted, func() {
 			if appearanceChoiceCards(c, "cursor-preset-cards", &p.CursorPreset, appearancePresetChoices(true), func(id string) []string {
-				q := wallpapers.Defaults()
+				q := renderpolicy.DefaultWallpaperPreferences()
 				q.ApplyCursorPreset(id)
 				return q.CursorColors[:]
 			}, g.Save == nil || busy) && p.CursorPreset != "custom" {
@@ -86,7 +86,7 @@ func pointerEffectsPane(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color) {
 			if !wallpaperColorsValid(g, p.CursorColors[:]) {
 				return
 			}
-			if wallpaperChange(c, g, func(next *wallpapers.Preferences) {
+			if wallpaperChange(c, g, func(next *renderpolicy.WallpaperPreferences) {
 				next.CursorEffect, next.CursorPreset, next.CursorColors = p.CursorEffect, p.CursorPreset, p.CursorColors
 				next.CursorSpeed, next.CursorSize = p.CursorSpeed, p.CursorSize
 				next.CursorEnabled = true

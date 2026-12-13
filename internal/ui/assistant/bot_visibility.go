@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sort"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
@@ -20,14 +20,7 @@ func botVisibilityEffects() string {
 	return i18n.T(i18n.KeyW4AssistantHidingOnlyChangesVisibilityInTheContac)
 }
 
-type BotVisibilityModel struct {
-	State                          dshbotstore.BotVisibilitySnapshot
-	HostLabel                      string
-	OnRefresh, OnConfirm, OnCancel func()
-	OnShowHidden                   func(bool)
-	OnReview, OnAdopt              func(id, session string)
-	OnAcknowledge                  func(bool)
-}
+type BotVisibilityModel = dshbotstore.BotVisibilityModel
 
 func visibilityKind(kind string) string {
 	if kind == "room" {
@@ -35,11 +28,11 @@ func visibilityKind(kind string) string {
 	}
 	return "Bot"
 }
-func visibilityIdentity(v pluginrpc.DshbotBotItem) string {
+func visibilityIdentity(v dshapi.DshbotBotItem) string {
 	return fmt.Sprintf("%s · %s · %s\nID: %s · canonical session: %s · hidden=%t", visibilityKind(v.Kind), v.Name, v.Title, v.ID, v.SessionID, v.Hidden)
 }
-func botVisibilityReviewText(host string, cmd pluginrpc.DshbotVisibilityCommand) string {
-	target, err := pluginrpc.DshbotVisibilityTarget(cmd)
+func botVisibilityReviewText(host string, cmd dshapi.DshbotVisibilityCommand) string {
+	target, err := dshapi.DshbotVisibilityTarget(cmd)
 	if err != nil {
 		return errcopy.Sentence(err)
 	}
