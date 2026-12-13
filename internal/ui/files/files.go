@@ -223,7 +223,7 @@ func View(c *ui.Context, m Model) {
 		if w := tabsFor(m); w != nil {
 			automatic = !w.AutoRefreshDisabled
 		}
-		m.Tabs.Tree.Observe(m.WatchRemoteContext, automatic)
+		m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), automatic)
 	}
 	th := theme.Resolve(m.ThemeID)
 	colors := th.ActiveFor(c, m.SystemDark)
@@ -249,7 +249,7 @@ func View(c *ui.Context, m Model) {
 				automatic := !w.AutoRefreshDisabled
 				if coss.Checkbox(c, &automatic, label("自动刷新文件树", "Auto-refresh tree"), coss.CheckOptions{}).Changed() {
 					w.AutoRefreshDisabled = !automatic
-					m.Tabs.Tree.Observe(m.WatchRemoteContext, automatic)
+					m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), automatic)
 					c.Invalidate()
 				}
 			}
@@ -257,9 +257,7 @@ func View(c *ui.Context, m Model) {
 				if m.Tabs.Tree != nil {
 					m.Tabs.Tree.Refresh()
 				}
-				if m.Tabs.Search != nil {
-					m.Tabs.Search.Cancel()
-				}
+				m.Tabs.InvalidateSearchIndex()
 				c.Invalidate()
 			}
 		})

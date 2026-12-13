@@ -195,6 +195,7 @@ type mainState struct {
 	dataLocationAction    string
 	dataLocationImporting bool
 	confirmDataLocation   func(confirmAskRequest) bool
+	legacyImportHooks     *legacyImportTestHooks
 	// pendingDataLocation is a recorded data directory that was not there at
 	// startup. It is named to the user before anything is written into the
 	// default directory the process fell back to.
@@ -378,6 +379,7 @@ type mainState struct {
 	launcherImport                   string
 	launcherImportJournal            []string
 	launcherImportBusy               bool
+	importTxDone                     chan struct{}
 	importRecoveryPending            bool
 	launcherImportCancel             context.CancelFunc
 	lifecycleCtx                     context.Context
@@ -3126,7 +3128,7 @@ func startHarness(cfg config.Config) {
 		return
 	}
 	cfgStore := state.cfgStore
-	if state.launcherImportBusy {
+	if state.importBusyLocked() {
 		state.launcherImport = i18n.T(i18n.KeyCmdImportStartBlocked)
 		state.mu.Unlock()
 		state.launcherController().SetStartBusy(false)
@@ -3226,7 +3228,7 @@ func startHarness(cfg config.Config) {
 	// race a late background bridge result into starting a new runtime.
 	launch := func() {
 		state.mu.Lock()
-		if state.quitting || state.launcherImportBusy {
+		if state.quitting || state.importBusyLocked() {
 			state.mu.Unlock()
 			state.launcherController().SetStartBusy(false)
 			return
