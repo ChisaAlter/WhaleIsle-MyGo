@@ -93,14 +93,24 @@ export function fixture({old = false, bodyScript = true, renderer = 'neural', fa
     layout: '{"X":120,"Y":180,"Width":240,"Height":260,"Area":{"X":0,"Y":0,"Width":1200,"Height":800}}',
     sleeping: String(initialSleeping), neural: String(renderer === 'neural'), rig: String(renderer !== 'sprite')};
   document.documentElement = node('html');
-  document.getElementById = id => (id==='pet-body-hit'&&!sleepEnabled) || (empty && ['sprite', 'fallback'].includes(id)) ? null : node(id);
+  document.getElementById = id => (id==='pet-body-hit'&&!sleepEnabled) || id==='pet-notifications' || (empty && ['sprite', 'fallback'].includes(id)) ? null : node(id);
   if(sleepEnabled)node('pet-body-hit').hidden=true;
   document.querySelector = selector => {
     if (selector === '.task') return node('pet-status-card');
     if (selector.includes(':hover')) return hovered && hovered.matches(selector) ? hovered : null;
     return null;
   };
-  document.createElement = tag => make('created-' + tag + '-' + ++serial, tag);
+  document.createElement = tag => {
+    const el = make('created-' + tag + '-' + ++serial, tag);
+    let currentId = el.id;
+    Object.defineProperty(el, 'id', {
+      get() { return currentId; },
+      set(value) { currentId = value; if (value) nodes.set(value, el); },
+      enumerable: true,
+      configurable: true,
+    });
+    return el;
+  };
   document.activeElement = document.body;
   const sprite = node('sprite', 'canvas'), fallback = node('fallback', 'img'); sprite.hidden = true;
   sprite.parentElement = document.body; fallback.parentElement = document.body;
@@ -127,7 +137,7 @@ export function fixture({old = false, bodyScript = true, renderer = 'neural', fa
     setInterval: (fn, ms) => {timers.set(++serial, {fn, ms, interval:true}); return serial;}, clearInterval: id => timers.delete(id),
     requestAnimationFrame: fn => {rafs.set(++serial, fn); return serial;}, cancelAnimationFrame: id => rafs.delete(id),
   };
-  scope.Image = class {set src(src) {this.srcValue = src; this.id = src; this.naturalWidth = src.includes('character')?512:src==='sprite.webp'?1536:502; this.naturalHeight = src.includes('character')?512:src==='sprite.webp'?208:695; queueMicrotask(() => failImages.includes(src) ? this.onerror?.() : this.onload?.());}};
+  scope.Image = class {set src(src) {this.srcValue = src; this.id = src; this.naturalWidth = src.includes('character')?512:src==='sprite.webp'?1536:502; this.naturalHeight = src.includes('character')?512:src==='sprite.webp'?1872:695; queueMicrotask(() => failImages.includes(src) ? this.onerror?.() : this.onload?.());}};
   scope.fetch = async url => {
     fetches.push(String(url));
     if (url === 'interaction.json') {const gate = interactionGate; interactionGate = null; if (gate) await gate.promise; return {ok:true,json:async()=>plain(interaction)};}

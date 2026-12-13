@@ -169,3 +169,22 @@ func (n NodeRect) String() string { return "" }
 func (t *Tester) Interactives() []InteractiveBox       { return nil }
 func (t *Tester) FlowSnapshot() []NodeRect             { return nil }
 func AssertHoverFocusZeroShift(t TestingT, tt *Tester) {}
+
+// SceneEffectInfo summarizes one scene.OpEffect emitted during the last frame.
+type SceneEffectInfo struct {
+	Bounds     Rect
+	Radius     float32
+	Blur       float32
+	Saturation float32
+}
+
+func (t *Tester) SceneEffects() []SceneEffectInfo                             { return nil }
+func (t *Tester) SetSmoothWheel(on bool)                                      {}
+func (t *Tester) DispatchScroll(x, y, dx, dy float32, precise bool)           {}
+func (t *Tester) DispatchPointerDown(x, y float32)                            {}
+func (t *Tester) DispatchPointerMove(x, y float32)                            {}
+func (t *Tester) DispatchPointerUp(x, y float32)                              {}
+func (t *Tester) ScrollThumbRect(label string) (Rect, bool)                   { return Rect{}, false }
+func (t *Tester) ScrollDragging() bool                                        { return false }
+func (t *Tester) StepSurfaceFrame(dt time.Duration) (rebuilt bool, more bool) { return false, false }
+func (t *Tester) SettleScroll()                                               {}

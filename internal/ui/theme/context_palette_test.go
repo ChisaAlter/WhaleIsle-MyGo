@@ -12,8 +12,11 @@ func TestContextPaletteCustomFamiliesAndOverrides(t *testing.T) {
 			base = deepseekDark
 		}
 		got := palette(seed, dark)
-		if got.Secondary != mix(seed.Foreground, seed.Background, .31) || got.Muted != base.Muted || got.Caption != base.Caption {
+		if got.Secondary != mix(seed.Foreground, seed.Background, .31) || got.Muted == base.Muted || got.Caption == base.Caption {
 			t.Fatalf("dark=%v custom labels=%q/%q/%q", dark, got.Secondary, got.Muted, got.Caption)
+		}
+		if familyContrast(got.Muted, got.BG) < 4.5 || familyContrast(got.Caption, got.BG) < 4.5 {
+			t.Fatalf("dark=%v custom muted/caption contrast too low: %q/%q on %q", dark, got.Muted, got.Caption, got.BG)
 		}
 		if got.BorderL1 != familyAlpha(seed.Foreground, .17) || got.Border == got.BorderL1 {
 			t.Fatalf("custom border roles collapsed: %+v", got)

@@ -49,7 +49,8 @@ func layoutForMode(p Preferences, dark bool, c Colors) SkinLayout {
 		return fallback
 	}
 	if l.Skin == SkinCodex {
-		l.ChatBackground, l.ComposerBackground = c.Field, c.Field
+		l.ChatBackground = c.Field
+		l.ComposerBackground = token("--dsh-codex-composer", c.Field)
 	} else if l.Skin == SkinClaude {
 		l.ChatBackground = token("--dsh-claude-paper", c.BG)
 		l.ComposerBackground = token("--dsh-claude-panel", c.InputMajor)
@@ -73,8 +74,9 @@ func HeroBadgeColors(id string, systemDark bool) (background, foreground string)
 	if dark {
 		background, foreground = "#34415b", "#f9fafb"
 	}
+	var seed Seed
 	if family.ID != "deepseek" {
-		seed := family.Light
+		seed = family.Light
 		if dark {
 			seed = family.Dark
 		}
@@ -92,6 +94,21 @@ func HeroBadgeColors(id string, systemDark bool) (background, foreground string)
 		background = mix(seed.Background, seed.Accent, wash)
 	}
 	background = SkinSemanticToken(id, systemDark, "--dsw-alias-state-business-tertiary", background)
+	if family.ID != "deepseek" {
+		bgColor := Color(background)
+		if bgColor.A < 255 {
+			bgColor = bgColor.Over(Color(seed.Background))
+		}
+		resolvedBG := fmtHexColor(bgColor)
+		foreground = seed.Foreground
+		if familyContrast(foreground, resolvedBG) < 4.5 {
+			for _, candidate := range []string{seed.Background, deepseekLight.BG, deepseekLight.FG} {
+				if familyContrast(candidate, resolvedBG) > familyContrast(foreground, resolvedBG) {
+					foreground = candidate
+				}
+			}
+		}
+	}
 	foreground = SkinSemanticToken(id, systemDark, "--dsw-alias-label-primary-bluish", foreground)
 	return
 }

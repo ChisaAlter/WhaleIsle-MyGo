@@ -345,9 +345,9 @@ func TestUnwrappedUnifiedAndSplitWithDraftReferenceDoNotOverflow(t *testing.T) {
 	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,2 @@\n-old_line_content_1234567890\n+new_line_content_1234567890_with_extra_length\n context_line\n"
 	files := parsePatchFiles(patch)
 	_, uniMaxW := buildPatchItemsFromFiles(files, false, false, nil, nil, nil)
-	wantUniMinW := unifiedMinWidthFromLines(files[0].uniLines) + (2*3.5+1.2)*diffMetricFontSize + diffDraftRefWidth + 16
-	if files[0].uniMinW != wantUniMinW {
-		t.Fatalf("f.uniMinW = %v, want %v (excluding diffHunksIndent, including diffDraftRefWidth)", files[0].uniMinW, wantUniMinW)
+	wantUniMinW := unifiedMinWidthFromLines(files[0].uniLines) + (2*3.5+1.2)*diffBaseFontSize + diffDraftRefWidth + 16
+	if gotUniMinW := unifiedRowMinWidthForColumns(files[0].uniMaxCols, diffBaseFontSize); gotUniMinW != wantUniMinW {
+		t.Fatalf("unifiedRowMinWidthForColumns = %v, want %v (excluding diffHunksIndent, including diffDraftRefWidth)", gotUniMinW, wantUniMinW)
 	}
 	if uniMaxW != wantUniMinW+diffHunksIndent {
 		t.Fatalf("unified maxRowW = %v, want %v", uniMaxW, wantUniMinW+diffHunksIndent)

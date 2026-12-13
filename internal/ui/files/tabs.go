@@ -92,6 +92,10 @@ type FileTab struct {
 	findMatchIndex                            int
 	findScrollPending                         bool
 	findFocusPending                          bool
+	findCacheValid                            bool
+	findCacheVer                              uint64
+	findCacheQuery                            string
+	findCacheMatches                          []previewMatch
 	revealMatchStart, revealMatchEnd          int
 	revealMatchPending                        bool
 	editBuffer                                *ui.TextBuffer
