@@ -29,7 +29,9 @@ type Gateway struct {
 	connections                                      map[net.Conn]bool
 	origin, cookie, browserOrigin, token, cookieName string
 	target                                           *url.URL
+	listener                                         net.Listener
 	server                                           *http.Server
+	transport                                        *http.Transport
 	once                                             sync.Once
 }
 
@@ -66,10 +68,13 @@ func NewGatewayWithResponseFilter(origin, cookie string, handler func(http.Respo
 	if err != nil {
 		return nil, err
 	}
-	g := &Gateway{connections: make(map[net.Conn]bool), origin: target.Scheme + "://" + target.Host, cookie: cookie, target: target, token: hex.EncodeToString(secret)}
+	g := &Gateway{connections: make(map[net.Conn]bool), origin: target.Scheme + "://" + target.Host, cookie: cookie, target: target, token: hex.EncodeToString(secret), listener: listener}
 	g.browserOrigin = "http://" + listener.Addr().String()
 	g.cookieName = "whale-slot-" + g.token[:16]
+	g.transport = http.DefaultTransport.(*http.Transport).Clone()
+	g.transport.Proxy = nil
 	proxy := &httputil.ReverseProxy{
+		Transport: g.transport,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
 			p.Out.Host = target.Host
@@ -282,6 +287,12 @@ func (g *Gateway) Close() {
 			g.DisconnectProductKeyboard()
 			g.disconnectClientModules(nil, true)
 			_ = g.server.Close()
+			if g.listener != nil {
+				_ = g.listener.Close()
+			}
+			if g.transport != nil {
+				g.transport.CloseIdleConnections()
+			}
 			g.connectionsMu.Lock()
 			connections := make([]net.Conn, 0, len(g.connections))
 			for connection := range g.connections {

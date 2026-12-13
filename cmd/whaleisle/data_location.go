@@ -322,6 +322,20 @@ func (s *mainState) chooseDataLocation(win *mygo.Window, sup *harness.Supervisor
 	s.applyDataLocation(win, sup, chosen, false)
 }
 
+// validateResetDataLocation checks that def is a safe target when resetting to
+// the default data directory. When the process has already fallen back to the
+// default because of a broken or unusable data-location record, current equals
+// def; clearing current skips only the DataLocationNested check so the user can
+// clear the bad record while still verifying that def is local, writable, and
+// outside the install directory.
+func validateResetDataLocation(def, install string) error {
+	current := paths.UserDataDir()
+	if _, hasIssue := paths.CachedDataLocationIssue(); hasIssue {
+		current = ""
+	}
+	return paths.ValidateDataLocationChoice(def, current, install)
+}
+
 // resetDataLocation returns to this build's default directory through the same
 // protected path: the record is cleared only after the task confirmation.
 func (s *mainState) resetDataLocation(win *mygo.Window, sup *harness.Supervisor) {
@@ -329,7 +343,7 @@ func (s *mainState) resetDataLocation(win *mygo.Window, sup *harness.Supervisor)
 		return
 	}
 	def := paths.DefaultUserDataDir()
-	if err := paths.ValidateDataLocationChoice(def, paths.UserDataDir(), installDir()); err != nil {
+	if err := validateResetDataLocation(def, installDir()); err != nil {
 		s.setDataLocationOutcome(dataLocationMessage(err), "")
 		return
 	}

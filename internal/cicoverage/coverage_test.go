@@ -135,6 +135,65 @@ func TestAllInternalPackagesHaveTests(t *testing.T) {
 	}
 }
 
+// TestAllCmdAndToolsPackagesHaveTests is the structural guard: every Go package
+// under cmd/ or tools/ must contain at least one *_test.go file, or carry an
+// explicit reason in UntestedCmdAndToolsExemptions.
+func TestAllCmdAndToolsPackagesHaveTests(t *testing.T) {
+	root := filepath.Join("..", "..")
+	untested, err := CmdAndToolsPackagesWithoutTests(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var b strings.Builder
+	if missing := MissingInternalTests(untested, UntestedCmdAndToolsExemptions); len(missing) > 0 {
+		b.WriteString("cmd/ or tools/ packages without *_test.go files:\n")
+		for _, p := range missing {
+			b.WriteString("  " + p + "\n")
+		}
+		b.WriteString("add unit tests for each package (and wire it into main-quality.yml), or record an explicit exemption in internal/cicoverage UntestedCmdAndToolsExemptions\n")
+	}
+	if stale := StaleInternalTestExemptions(untested, UntestedCmdAndToolsExemptions); len(stale) > 0 {
+		b.WriteString("stale UntestedCmdAndToolsExemptions entries:\n")
+		for _, s := range stale {
+			b.WriteString("  " + s + "\n")
+		}
+	}
+	if b.Len() > 0 {
+		t.Fatal(b.String())
+	}
+}
+
+func TestCmdAndToolsPackagesWithoutTests(t *testing.T) {
+	root := t.TempDir()
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("cmd/tested/main.go", "package main\n")
+	writeFile("cmd/tested/main_test.go", "package main\n")
+	writeFile("cmd/untested/main.go", "package main\n")
+	writeFile("tools/tested/main.go", "package main\n")
+	writeFile("tools/tested/main_test.go", "package main\n")
+	writeFile("tools/untested/main.go", "package main\n")
+	writeFile("tools/non-go/run.ps1", "Write-Host ok\n")
+	writeFile("internal/untested/a.go", "package untested\n")
+
+	untested, err := CmdAndToolsPackagesWithoutTests(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(untested) != 2 || untested[0] != "./cmd/untested" || untested[1] != "./tools/untested" {
+		t.Fatalf("CmdAndToolsPackagesWithoutTests = %v, want [./cmd/untested ./tools/untested]", untested)
+	}
+}
+
 func TestInternalPackagesWithoutTestsAndExemptions(t *testing.T) {
 	root := t.TempDir()
 	writeFile := func(rel, content string) {
@@ -1153,7 +1212,16 @@ func TestDarwinVetAndMacOSPackagesCoveredByCI(t *testing.T) {
 	}
 
 	var b strings.Builder
-	for _, want := range []string{"darwin/amd64", "darwin/arm64", "macos-runner"} {
+	for _, want := range []string{
+		"darwin/amd64",
+		"darwin/arm64",
+		"macos-runner",
+		"darwin/amd64+cgo",
+		"darwin/amd64+release",
+		"darwin/arm64+release",
+		"macos-runner+release",
+		"darwin/amd64+cgo+release",
+	} {
 		if !vetTargets[want] {
 			b.WriteString("missing darwin `go vet ./...` coverage in main-quality.yml for target: " + want + "\n")
 		}
@@ -1200,6 +1268,48 @@ func TestDarwinPackagesFindsAndSkips(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != "./internal/macone" {
 		t.Fatalf("DarwinPackages = %v, want [./internal/macone]", got)
+	}
+}
+
+func TestDarwinPackagesIncludesLocalGoModReplaces(t *testing.T) {
+	root := t.TempDir()
+	goMod := `module example.com/app
+
+go 1.25.0
+
+replace example.com/fork => ./third_party/fork
+`
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(rel, file string) {
+		t.Helper()
+		dir := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("internal/macone", "impl_darwin.go")
+	mk("third_party/fork", "backend_darwin.go")
+	mk("third_party/fork/ui", "gpu_darwin.go")
+	mk("third_party/fork/ui/testdata", "fixture_darwin.go")
+	mk("third_party/unreplaced/pkg", "skip_darwin.go")
+
+	got, err := DarwinPackages(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"./internal/macone", "./third_party/fork", "./third_party/fork/ui"}
+	if len(got) != len(want) {
+		t.Fatalf("DarwinPackages = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("DarwinPackages[%d] = %q, want %q (all=%v)", i, got[i], want[i], got)
+		}
 	}
 }
 
@@ -1252,20 +1362,42 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags release ./...
   mac:
     runs-on: macos-latest
     steps:
-      - run: go vet ./...
+      - run: |
+          go vet ./...
+          go vet -tags=release ./...
+      - env:
+          GOARCH: amd64
+          CGO_ENABLED: "1"
+        run: |
+          go vet ./...
+          go vet -tags release ./...
 `
 		got, err := ParseDarwinVetTargets([]byte(wf))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"darwin/amd64", "darwin/arm64", "macos-runner"} {
+		for _, want := range []string{
+			"darwin/amd64",
+			"darwin/arm64",
+			"macos-runner",
+			"darwin/amd64+cgo",
+			"darwin/amd64+release",
+			"darwin/arm64+release",
+			"macos-runner+release",
+			"darwin/amd64+cgo+release",
+		} {
 			if !got[want] {
 				t.Fatalf("missing %s in %v", want, got)
 			}
+		}
+		if got["darwin/arm64+cgo"] {
+			t.Fatalf("CGO_ENABLED=0 matrix arm64 must not count as +cgo: %v", got)
 		}
 	})
 

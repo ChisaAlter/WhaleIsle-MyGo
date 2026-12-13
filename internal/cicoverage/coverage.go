@@ -119,44 +119,66 @@ var RaceUncoveredExemptions = map[string]string{
 // is stale: the guard fails so the table stays honest.
 var UntestedInternalExemptions = map[string]string{}
 
+// UntestedCmdAndToolsExemptions lists packages under cmd/ or tools/ that
+// deliberately have no *_test.go files. Every entry needs a reason why the
+// package cannot carry unit tests. Stale entries fail
+// TestAllCmdAndToolsPackagesHaveTests.
+var UntestedCmdAndToolsExemptions = map[string]string{}
+
 // InternalPackagesWithoutTests walks root/internal and returns every directory
 // holding at least one non-test .go file and zero *_test.go files as sorted
 // "./"-prefixed slash paths.
 func InternalPackagesWithoutTests(root string) ([]string, error) {
-	internalRoot := filepath.Join(root, "internal")
+	return PackagesWithoutTests(root, "internal")
+}
+
+// CmdAndToolsPackagesWithoutTests walks root/cmd and root/tools and returns
+// every directory holding at least one non-test .go file and zero *_test.go
+// files as sorted "./"-prefixed slash paths.
+func CmdAndToolsPackagesWithoutTests(root string) ([]string, error) {
+	return PackagesWithoutTests(root, "cmd", "tools")
+}
+
+// PackagesWithoutTests walks each top-level directory in topDirs under root
+// and returns every directory holding at least one non-test .go file and zero
+// *_test.go files as sorted "./"-prefixed slash paths.
+func PackagesWithoutTests(root string, topDirs ...string) ([]string, error) {
 	hasGo := map[string]bool{}
 	hasTest := map[string]bool{}
-	err := filepath.WalkDir(internalRoot, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != internalRoot {
-				base := d.Name()
-				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
-					return filepath.SkipDir
+	for _, topDir := range topDirs {
+		scanRoot := filepath.Join(root, topDir)
+		err := filepath.WalkDir(scanRoot, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if p != scanRoot {
+					base := d.Name()
+					if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
+						return filepath.SkipDir
+					}
 				}
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasSuffix(name, ".go") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, filepath.Dir(p))
+			if err != nil {
+				return err
+			}
+			pkg := "./" + filepath.ToSlash(rel)
+			if strings.HasSuffix(name, "_test.go") {
+				hasTest[pkg] = true
+			} else {
+				hasGo[pkg] = true
 			}
 			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") {
-			return nil
-		}
-		rel, err := filepath.Rel(root, filepath.Dir(p))
+		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		pkg := "./" + filepath.ToSlash(rel)
-		if strings.HasSuffix(name, "_test.go") {
-			hasTest[pkg] = true
-		} else {
-			hasGo[pkg] = true
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	var untested []string
 	for pkg := range hasGo {
@@ -205,34 +227,55 @@ func StaleInternalTestExemptions(untested []string, exemptions map[string]string
 // entries fail TestDarwinVetAndMacOSPackagesCoveredByCI.
 var DarwinUncoveredExemptions = map[string]string{}
 
-// DarwinPackages walks root and returns every directory holding at least one
-// *_darwin.go file as sorted "./"-prefixed slash paths.
+// DarwinPackages walks root and any local directory replace targets declared in
+// go.mod, returning every directory holding at least one *_darwin.go file as
+// sorted "./"-prefixed slash paths.
 func DarwinPackages(root string) ([]string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
 	found := map[string]bool{}
-	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != root {
-				base := d.Name()
-				if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if strings.HasSuffix(d.Name(), "_darwin.go") {
-			rel, err := filepath.Rel(root, filepath.Dir(p))
+	walk := func(scanRoot string) error {
+		return filepath.WalkDir(scanRoot, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			found["./"+filepath.ToSlash(rel)] = true
-		}
-		return nil
-	})
+			if d.IsDir() {
+				if p != scanRoot {
+					base := d.Name()
+					if scanExcludedDirs[base] || strings.HasPrefix(base, ".") {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			}
+			if strings.HasSuffix(d.Name(), "_darwin.go") {
+				rel, err := filepath.Rel(absRoot, filepath.Dir(p))
+				if err != nil {
+					return err
+				}
+				relSlash := filepath.ToSlash(rel)
+				if relSlash == "." {
+					found["./"] = true
+				} else {
+					found["./"+relSlash] = true
+				}
+			}
+			return nil
+		})
+	}
+	if err := walk(absRoot); err != nil {
+		return nil, err
+	}
+	replaceDirs, err := localReplaceDirs(absRoot)
 	if err != nil {
 		return nil, err
+	}
+	for _, dir := range replaceDirs {
+		if err := walk(dir); err != nil {
+			return nil, err
+		}
 	}
 	pkgs := make([]string, 0, len(found))
 	for p := range found {
@@ -586,7 +629,9 @@ func isMacOSRunner(node yaml.Node) bool {
 // of darwin targets verified by active repo-root `go vet ./...` commands.
 // Matrix cross-vet jobs record "darwin/<goarch>" (or "darwin" if GOARCH is
 // unset); active macOS-runner jobs running `go vet ./...` without a non-darwin
-// GOOS override record "macos-runner".
+// GOOS override record "macos-runner". When CGO_ENABLED=1 is explicitly set for
+// a darwin target, "+cgo" is also recorded; when `-tags` includes `release`,
+// targets are recorded with a "+release" suffix instead of the non-release key.
 func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 	var doc workflowDoc
 	if err := yaml.Unmarshal(workflow, &doc); err != nil {
@@ -595,6 +640,7 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 	docGoFlags, _ := lookupEnvCI(doc.Env, "GOFLAGS")
 	docGOOS, _ := lookupEnvCI(doc.Env, "GOOS")
 	docGOARCH, _ := lookupEnvCI(doc.Env, "GOARCH")
+	docCGO, _ := lookupEnvCI(doc.Env, "CGO_ENABLED")
 	targets := map[string]bool{}
 	for _, job := range doc.Jobs {
 		if isDisabledIf(job.If) || isContinueOnError(job.ContinueOnError) {
@@ -616,6 +662,10 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 		if v, ok := lookupEnvCI(job.Env, "GOARCH"); ok {
 			jobGOARCH = v
 		}
+		jobCGO := docCGO
+		if v, ok := lookupEnvCI(job.Env, "CGO_ENABLED"); ok {
+			jobCGO = v
+		}
 		macRunner := isMacOSRunner(job.RunsOn)
 		for _, step := range job.Steps {
 			if isDisabledIf(step.If) || isContinueOnError(step.ContinueOnError) || strings.TrimSpace(step.Run) == "" {
@@ -636,6 +686,10 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 			if v, ok := lookupEnvCI(step.Env, "GOARCH"); ok {
 				stepGOARCH = v
 			}
+			stepCGO := jobCGO
+			if v, ok := lookupEnvCI(step.Env, "CGO_ENABLED"); ok {
+				stepCGO = v
+			}
 			wd := step.WorkingDirectory
 			if wd == "" {
 				wd = jobWD
@@ -649,7 +703,11 @@ func ParseDarwinVetTargets(workflow []byte) (map[string]bool, error) {
 				if inv.hasGOARCH {
 					goarch = inv.goarch
 				}
-				recordDarwinVetTarget(targets, goos, goarch, macRunner, job.Strategy.Matrix.Include)
+				cgo := stepCGO
+				if inv.hasCGO {
+					cgo = inv.cgoEnabled
+				}
+				recordDarwinVetTarget(targets, goos, goarch, cgo, inv.hasReleaseTag, macRunner, job.Strategy.Matrix.Include)
 			}
 		}
 	}
@@ -667,41 +725,58 @@ func DarwinVetTargets(workflow []byte) map[string]bool {
 }
 
 type vetInvocation struct {
-	goos      string
-	hasGOOS   bool
-	goarch    string
-	hasGOARCH bool
+	goos          string
+	hasGOOS       bool
+	goarch        string
+	hasGOARCH     bool
+	cgoEnabled    string
+	hasCGO        bool
+	hasReleaseTag bool
 }
 
-func recordDarwinVetTarget(targets map[string]bool, goos, goarch string, macRunner bool, matrixInclude []map[string]string) {
-	if strings.Contains(goos, "${{") || strings.Contains(goarch, "${{") {
+func recordDarwinVetTarget(targets map[string]bool, goos, goarch, cgoEnabled string, hasReleaseTag, macRunner bool, matrixInclude []map[string]string) {
+	add := func(base string) {
+		if hasReleaseTag {
+			targets[base+"+release"] = true
+			return
+		}
+		targets[base] = true
+	}
+	recordDarwin := func(resolvedGOARCH, resolvedCGO string) {
+		if resolvedGOARCH != "" {
+			add("darwin/" + resolvedGOARCH)
+			if resolvedCGO == "1" {
+				add("darwin/" + resolvedGOARCH + "+cgo")
+			}
+			return
+		}
+		add("darwin")
+		if resolvedCGO == "1" {
+			add("darwin+cgo")
+		}
+	}
+	if strings.Contains(goos, "${{") || strings.Contains(goarch, "${{") || strings.Contains(cgoEnabled, "${{") {
 		for _, entry := range matrixInclude {
 			resolvedGOOS := strings.ToLower(strings.TrimSpace(expandMatrixExpr(goos, entry)))
 			resolvedGOARCH := strings.ToLower(strings.TrimSpace(expandMatrixExpr(goarch, entry)))
+			resolvedCGO := strings.TrimSpace(expandMatrixExpr(cgoEnabled, entry))
 			if resolvedGOOS == "darwin" {
-				if resolvedGOARCH != "" {
-					targets["darwin/"+resolvedGOARCH] = true
-				} else {
-					targets["darwin"] = true
-				}
+				recordDarwin(resolvedGOARCH, resolvedCGO)
 			}
 		}
 		return
 	}
 	resolvedGOOS := strings.ToLower(strings.TrimSpace(goos))
 	resolvedGOARCH := strings.ToLower(strings.TrimSpace(goarch))
+	resolvedCGO := strings.TrimSpace(cgoEnabled)
 	if resolvedGOOS == "darwin" {
-		if resolvedGOARCH != "" {
-			targets["darwin/"+resolvedGOARCH] = true
-		} else {
-			targets["darwin"] = true
-		}
+		recordDarwin(resolvedGOARCH, resolvedCGO)
 		return
 	}
 	if resolvedGOOS == "" && macRunner {
-		targets["macos-runner"] = true
+		add("macos-runner")
 		if resolvedGOARCH != "" {
-			targets["darwin/"+resolvedGOARCH] = true
+			recordDarwin(resolvedGOARCH, resolvedCGO)
 		}
 	}
 }
@@ -755,6 +830,10 @@ func parseGoVetRootCommand(cmd []shellToken, workDir string) (vetInvocation, boo
 				inv.goarch = val
 				inv.hasGOARCH = true
 			}
+			if strings.EqualFold(k, "CGO_ENABLED") {
+				inv.cgoEnabled = val
+				inv.hasCGO = true
+			}
 			idx++
 			continue
 		}
@@ -798,6 +877,10 @@ func parseGoVetRootCommand(cmd []shellToken, workDir string) (vetInvocation, boo
 					return vetInvocation{}, false
 				}
 				effectiveWD = nextWD
+			case "tags":
+				if hasBuildTag(val, "release") {
+					inv.hasReleaseTag = true
+				}
 			}
 			continue
 		}
@@ -806,6 +889,17 @@ func parseGoVetRootCommand(cmd []shellToken, workDir string) (vetInvocation, boo
 		}
 	}
 	return inv, seenRootAll
+}
+
+func hasBuildTag(raw, want string) bool {
+	for _, field := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t'
+	}) {
+		if field == want {
+			return true
+		}
+	}
+	return false
 }
 
 func lookupEnvCI(env map[string]string, key string) (string, bool) {
@@ -1708,10 +1802,8 @@ func packageTestFunctions(dir string) ([]string, error) {
 // on a hosted runner. An entry whose file becomes wired into the workflow, or
 // that stops existing, is stale: the guard fails so the table stays honest.
 var MjsUncoveredExemptions = map[string]string{
-	"internal/desktop/pet/testdata/body.test.mjs":               "fixture assertions drifted from current pet-runtime.js/pet-care-animation.js behavior and need pet runtime test realignment",
 	"internal/desktop/pet/testdata/neural-boundary.test.mjs":    "compares against the local reference/electron checkout, which a CI checkout does not carry",
 	"internal/desktop/pet/testdata/neural-cadence.test.mjs":     "compares against the local reference/electron checkout, which a CI checkout does not carry",
-	"internal/desktop/pet/testdata/neural-facing.test.mjs":      "runtime fixture drifted from current pet-runtime.js startup behavior and needs pet runtime test realignment",
 	"internal/desktop/pet/testdata/neural-pickup-body.test.mjs": "compares against the local reference/electron checkout, which a CI checkout does not carry",
 	"internal/desktop/pet/testdata/neural-pickup-pose.test.mjs": "compares against the local reference/electron checkout, which a CI checkout does not carry",
 	"internal/desktop/pet/testdata/neural-rest-pose.test.mjs":   "compares against the local reference/electron checkout, which a CI checkout does not carry",

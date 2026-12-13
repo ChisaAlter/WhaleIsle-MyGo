@@ -206,12 +206,15 @@ func (s *mainState) refreshApprovalNotices(ctx context.Context, win *mygo.Window
 		}
 		// Switch the layout before modifying it, then reveal only the parent
 		// conversation already selected by the verified roster.
-		s.selectWorkspaceSessionLocked()
+		reclaimSessionWebSurfaces := s.selectWorkspaceSessionLocked()
 		s.layout.Workspace.RevealApprovalReview()
 		s.filesPaneOpen = false
 		s.chatPaneTab = "chat"
 		s.setMainRouteLocked(routeConversation)
 		s.mu.Unlock()
+		if reclaimSessionWebSurfaces != nil {
+			reclaimSessionWebSurfaces()
+		}
 		s.syncMainRouteResources()
 		if current(target) {
 			s.showMainWindow()

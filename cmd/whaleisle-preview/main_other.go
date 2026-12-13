@@ -4,10 +4,15 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 )
 
+func run(_ []string, _ io.Reader, _, errOut io.Writer) int {
+	fmt.Fprintln(errOut, "interactive AppContainer preview requires Windows amd64 or arm64")
+	return 1
+}
+
 func main() {
-	fmt.Fprintln(os.Stderr, "interactive AppContainer preview requires Windows amd64 or arm64")
-	os.Exit(1)
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

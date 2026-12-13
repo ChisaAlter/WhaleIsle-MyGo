@@ -32,7 +32,77 @@ func (s *Store) projectRetryMessagesLocked(messages []Message) []Message {
 	if len(rows) == 0 {
 		return messages
 	}
-	out := append([]Message(nil), messages...)
+	out, _ := mergeRetryMessagesMapped(messages, rows, false)
+	return out
+}
+
+func splitRetryRowsByMaxSeq(rows []Message, hasDurable bool, maxDurableSeq float64) (prefix, tail []Message) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	if !hasDurable {
+		return nil, rows
+	}
+	for _, row := range rows {
+		if maxDurableSeq > row.Seq {
+			prefix = append(prefix, row)
+		} else {
+			tail = append(tail, row)
+		}
+	}
+	return prefix, tail
+}
+
+func mergeRetryMessagesMapped(messages, rows []Message, trackPos bool) ([]Message, []int) {
+	if len(rows) == 0 {
+		if !trackPos {
+			return messages, nil
+		}
+		pos := make([]int, len(messages))
+		for i := range pos {
+			pos[i] = i
+		}
+		return messages, pos
+	}
+	rowsSorted := true
+	for i := 1; i < len(rows); i++ {
+		if rows[i].Seq < rows[i-1].Seq {
+			rowsSorted = false
+			break
+		}
+	}
+	if rowsSorted {
+		out := make([]Message, 0, len(messages)+len(rows))
+		var pos []int
+		if trackPos {
+			pos = make([]int, len(messages))
+		}
+		ri := 0
+		for i := range messages {
+			seq := messages[i].Seq
+			for ri < len(rows) && seq > rows[ri].Seq {
+				out = append(out, cloneMessage(rows[ri]))
+				ri++
+			}
+			if pos != nil {
+				pos[i] = len(out)
+			}
+			out = append(out, messages[i])
+		}
+		for ; ri < len(rows); ri++ {
+			out = append(out, cloneMessage(rows[ri]))
+		}
+		return out, pos
+	}
+	out := make([]Message, len(messages), len(messages)+len(rows))
+	copy(out, messages)
+	var pos []int
+	if trackPos {
+		pos = make([]int, len(messages))
+		for i := range pos {
+			pos[i] = i
+		}
+	}
 	for _, row := range rows {
 		row = cloneMessage(row)
 		index := len(out)
@@ -45,8 +115,15 @@ func (s *Store) projectRetryMessagesLocked(messages []Message) []Message {
 		out = append(out, Message{})
 		copy(out[index+1:], out[index:])
 		out[index] = row
+		if pos != nil {
+			for i := range pos {
+				if pos[i] >= index {
+					pos[i]++
+				}
+			}
+		}
 	}
-	return out
+	return out, pos
 }
 
 func (s *Store) computeRetryRowsLocked() []Message {
