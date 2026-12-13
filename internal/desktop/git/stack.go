@@ -119,6 +119,9 @@ func PrepareStack(ctx context.Context, root string, commit *SelectedCommitPlan, 
 		p.push = &copy
 	}
 	if pr != nil {
+		if commit != nil && commit.Amend {
+			return p, errors.New("cannot create a pull request while amending a commit")
+		}
 		if e := validatePullRequestBeforeCommit(ctx, root, *pr, p.head, stackNewBranch(p.commit)); e != nil {
 			return p, e
 		}

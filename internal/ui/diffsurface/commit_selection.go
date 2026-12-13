@@ -19,6 +19,9 @@ type commitSelectionState struct {
 	Excluded                      map[string]bool
 	NewBranch                     string
 	MakeBranch, LargeAcknowledged bool
+	Amend                         bool
+	HeadMessageError              string
+	headMessageTask               *headMessageRequest
 	LargeFiles                    []git.LargeFile
 	ScanError                     string
 	Plan                          *git.SelectedCommitPlan
@@ -32,6 +35,17 @@ type commitSelectionState struct {
 	PRTitle, PRBody               string
 	PRPlan                        *git.PullRequestPlan
 	StackPlan                     *git.StackPlan
+}
+type headMessageResult struct {
+	message string
+	err     error
+}
+type headMessageRequest struct {
+	root   string
+	gen    uint64
+	cancel context.CancelFunc
+	exited <-chan struct{}
+	done   chan headMessageResult
 }
 type commitPrepared struct {
 	plan            git.SelectedCommitPlan
@@ -66,7 +80,68 @@ func (w *Workbench) invalidateCommitReview() {
 	w.ReviewToken = ""
 	w.ReviewText = ""
 }
+func (w *Workbench) cancelHeadCommitMessage() {
+	if w.Commit != nil && w.Commit.headMessageTask != nil {
+		w.Commit.headMessageTask.cancel()
+		w.Commit.headMessageTask = nil
+	}
+}
+
+func (w *Workbench) requestHeadCommitMessage(root string) {
+	if w == nil || strings.TrimSpace(root) == "" {
+		return
+	}
+	s := w.commitState()
+	w.cancelHeadCommitMessage()
+	gen := w.bindRoot(root)
+	req := &headMessageRequest{root: root, gen: gen, done: make(chan headMessageResult, 1)}
+	s.headMessageTask = req
+	s.HeadMessageError = ""
+	loader, invalidate := w.loader, w.invalidate
+	ops := gitOps
+	task := git.StartHeadCommitMessageRead(10*time.Second, root, ops.readHeadCommitMessage, true, func(msg string, err error) {
+		req.done <- headMessageResult{message: msg, err: err}
+		if loader != nil {
+			loader.notify()
+		} else if invalidate != nil {
+			invalidate()
+		}
+	})
+	req.cancel = task.Cancel
+	req.exited = task.Done()
+	w.trackTask(task)
+}
+
+func (w *Workbench) finishHeadCommitMessage() {
+	if w == nil || w.Commit == nil || w.Commit.headMessageTask == nil {
+		return
+	}
+	req := w.Commit.headMessageTask
+	if req.root != w.Root || (req.gen != 0 && req.gen != w.currentGen()) {
+		w.cancelHeadCommitMessage()
+		return
+	}
+	select {
+	case res := <-req.done:
+		w.Commit.headMessageTask = nil
+		if res.err != nil {
+			w.Commit.HeadMessageError = errcopy.Under(word("读取上次提交说明失败。", "Failed to load the last commit message."), res.err)
+		} else {
+			w.Commit.HeadMessageError = ""
+			if w.Commit.Amend {
+				w.Message = res.message
+			}
+		}
+	default:
+	}
+}
+
+func (w *Workbench) headAlreadyPushed() bool {
+	return w != nil && w.RepositoryStatus != nil && w.RepositoryStatus.HasUpstream && w.RepositoryStatus.Ahead == 0
+}
+
 func (w *Workbench) cancelCommitPreparation() {
+	w.cancelHeadCommitMessage()
 	if w.Commit != nil && w.Commit.Task != nil {
 		w.Commit.Task.cancel()
 		w.Commit.Task = nil
@@ -139,6 +214,9 @@ func finishCommitPreparation(m Model) {
 		w.ReviewToken = "selected"
 		w.CancelComparison()
 		w.BaseRef = ""
+		w.CommitRef = ""
+		w.CommitShortHash = ""
+		w.StashRef = ""
 		w.Status = word("核对下方所选文件的完整 diff，再确认。未选文件的暂存内容保持不变。", "Review the selected files' complete diff below, then confirm. Unselected staging is preserved.")
 	default:
 	}
@@ -153,7 +231,7 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 		return
 	}
 	paths := w.selectedCommitPaths()
-	if len(paths) == 0 {
+	if !s.Amend && len(paths) == 0 {
 		w.Status = word("至少选择一个文件", "Select at least one file")
 		return
 	}
@@ -168,7 +246,12 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 		}
 	}
 	branch := ""
-	if s.MakeBranch {
+	if s.Amend {
+		createPR = false
+		if w.headAlreadyPushed() {
+			push = false
+		}
+	} else if s.MakeBranch {
 		branch = strings.TrimSpace(s.NewBranch)
 		if branch == "" {
 			w.Status = word("请填写新分支名称", "Enter a new branch name")
@@ -176,6 +259,7 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 		}
 	}
 	largeAcknowledged := s.LargeAcknowledged
+	amend := s.Amend
 	root, message := m.WorkspaceRoot, w.Message
 	prTitle, prBody, prDraft := s.PRTitle, s.PRBody, s.PRDraft
 	w.setInvalidate(c.Services().Invalidate)
@@ -192,6 +276,7 @@ func beginCommitPreparation(c *ui.Context, m Model, push, createPR bool) {
 		Root:                   root,
 		Paths:                  paths,
 		Branch:                 branch,
+		Amend:                  amend,
 		Message:                message,
 		LargeAcknowledged:      largeAcknowledged,
 		Push:                   push,
@@ -299,19 +384,51 @@ func paintCommitSelectionWithBar(c *ui.Context, m Model, fg, muted ui.Color, sho
 			w.invalidateCommitReview()
 		}
 	}
+	w.finishHeadCommitMessage()
+	amendChanged := coss.Checkbox(c, &s.Amend, word("修订上次提交 (Amend)", "Amend last commit (Amend)"), coss.CheckOptions{Key: "commit-amend"}).Changed()
+	if amendChanged {
+		w.invalidateCommitReview()
+		if s.Amend {
+			s.MakeBranch = false
+			s.NewBranch = ""
+			s.WantPR = false
+			w.setInvalidate(c.Services().Invalidate)
+			w.requestHeadCommitMessage(m.WorkspaceRoot)
+		} else {
+			w.cancelHeadCommitMessage()
+			s.HeadMessageError = ""
+		}
+	}
+	headPushed := w.headAlreadyPushed()
+	if s.Amend {
+		if s.HeadMessageError != "" {
+			ui.Text(c, s.HeadMessageError).FontSize(fonttheme.InterfaceSize(10)).TextColor(c.Theme().Danger)
+		}
+		if headPushed {
+			tokens := design.For(c)
+			ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(1.5), design.Sp(2)).Radius(design.RadiusSM).Border(0.5, tokens.DestructiveForeground).Children(func() {
+				ui.Text(c, word("此提交已推送至上游，修订将改写提交历史；已禁用直接普通推送。", "This commit has already been pushed to upstream; amending will rewrite commit history. Ordinary push is disabled.")).
+					FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(11)).TextColor(tokens.DestructiveForeground)
+			})
+		}
+	}
+	messagePlaceholder := word("提交说明（留空自动生成，可修改后确认）", "Commit message (leave empty to generate, then review)")
+	if s.Amend && s.headMessageTask != nil {
+		messagePlaceholder = word("正在读取上次提交说明…", "Loading last commit message…")
+	}
 	ui.Text(c, GitLocale("commit.message")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
-	messageChanged := coss.Input(c, &w.Message, coss.InputOptions{Size: coss.InputSM, Placeholder: word("提交说明（留空自动生成，可修改后确认）", "Commit message (leave empty to generate, then review)")}).AutoFocus().Changed()
-	makeBranchChanged := coss.Checkbox(c, &s.MakeBranch, word("在新分支提交", "Commit on a new branch"), coss.CheckOptions{}).Changed()
+	messageChanged := coss.Input(c, &w.Message, coss.InputOptions{Size: coss.InputSM, Placeholder: messagePlaceholder}).AutoFocus().Changed()
+	makeBranchChanged := coss.Checkbox(c, &s.MakeBranch, word("在新分支提交", "Commit on a new branch"), coss.CheckOptions{Disabled: s.Amend}).Changed()
 	newBranchChanged := false
-	if s.MakeBranch {
+	if s.MakeBranch && !s.Amend {
 		newBranchChanged = coss.Input(c, &s.NewBranch, coss.InputOptions{Size: coss.InputSM, Placeholder: "feature/my-change"}).Changed()
 	}
 	if messageChanged || makeBranchChanged || newBranchChanged {
 		w.invalidateCommitReview()
 	}
-	wantPRChanged := coss.Checkbox(c, &s.WantPR, word("准备提交、推送并创建 PR", "Prepare commit, push and PR"), coss.CheckOptions{}).Changed()
+	wantPRChanged := coss.Checkbox(c, &s.WantPR, word("准备提交、推送并创建 PR", "Prepare commit, push and PR"), coss.CheckOptions{Disabled: s.Amend}).Changed()
 	prDraftChanged, prTitleChanged, prBodyChanged := false, false, false
-	if s.WantPR {
+	if s.WantPR && !s.Amend {
 		prDraftChanged = coss.Checkbox(c, &s.PRDraft, word("创建草稿 PR（取消勾选为普通 PR）", "Create draft PR (uncheck for ready PR)"), coss.CheckOptions{}).Changed()
 		prTitleChanged = coss.Input(c, &s.PRTitle, coss.InputOptions{Size: coss.InputSM, Placeholder: word("PR 标题（空白时取提交标题）", "PR title (defaults to commit subject)")}).Changed()
 		prBodyChanged = coss.Textarea(c, &s.PRBody, coss.TextareaOptions{Size: coss.InputSM, MaxLines: 5, Placeholder: word("PR 正文（空白时取文件摘要）", "PR body (defaults to file summary)")}).Changed()
@@ -322,28 +439,37 @@ func paintCommitSelectionWithBar(c *ui.Context, m Model, fg, muted ui.Color, sho
 	}
 	if s.Plan == nil {
 		if s.CaptionAction != "" {
-			push := s.CaptionAction != "commit" || s.WantPR
+			push := (s.CaptionAction != "commit" || s.WantPR) && !(s.Amend && headPushed)
+			createPR := s.WantPR && !s.Amend
 			caption := word("核对所选文件并提交…", "Review selected files to commit…")
-			if push {
+			if s.Amend {
+				caption = word("核对修订并提交…", "Review amend…")
+			} else if push {
 				caption = word("核对提交并推送…", "Review commit and push…")
 			}
-			if s.WantPR {
+			if createPR {
 				caption = word("核对提交、推送及 PR…", "Review commit, push and PR…")
 			}
 			if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM}).Clicked() {
-				beginCommitPreparation(c, m, push, s.WantPR)
+				beginCommitPreparation(c, m, push, createPR)
 			}
 			return
 		}
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).Children(func() {
-			if widgets.Button(c, colors, word("核对所选文件并提交…", "Review selected files to commit…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Shrink(0).Clicked() {
+			reviewLabel := word("核对所选文件并提交…", "Review selected files to commit…")
+			if s.Amend {
+				reviewLabel = word("核对修订并提交…", "Review amend…")
+			}
+			if widgets.Button(c, colors, reviewLabel, widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Shrink(0).Clicked() {
 				beginCommitPreparation(c, m, false, false)
 			}
-			if widgets.Button(c, colors, word("核对提交并推送…", "Review commit and push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Shrink(0).Clicked() {
-				beginCommitPreparation(c, m, true, false)
+			if !(s.Amend && headPushed) {
+				if widgets.Button(c, colors, word("核对提交并推送…", "Review commit and push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Shrink(0).Clicked() {
+					beginCommitPreparation(c, m, true, false)
+				}
 			}
 		})
-		if s.WantPR && widgets.Button(c, colors, word("核对提交、推送及 PR…", "Review commit, push and PR…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Clicked() {
+		if s.WantPR && !s.Amend && widgets.Button(c, colors, word("核对提交、推送及 PR…", "Review commit, push and PR…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonMedium}).Clicked() {
 			beginCommitPreparation(c, m, true, true)
 		}
 		return
@@ -371,11 +497,18 @@ func paintCommitSelectionWithBar(c *ui.Context, m Model, fg, muted ui.Color, sho
 	}
 	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1.5)).Children(func() {
 		caption := word("确认提交所选文件", "Confirm selected commit")
-		if s.Push {
-			caption = word("确认所选提交并推送", "Confirm selected commit and push")
-		}
-		if s.PRPlan != nil {
-			caption = word("确认提交、推送并创建", "Confirm commit, push and create ") + pullRequestModeLabel(s.PRPlan.Draft)
+		if plan.Amend {
+			caption = word("确认修订上次提交", "Confirm amend commit")
+			if s.Push {
+				caption = word("确认修订并推送", "Confirm amend and push")
+			}
+		} else {
+			if s.Push {
+				caption = word("确认所选提交并推送", "Confirm selected commit and push")
+			}
+			if s.PRPlan != nil {
+				caption = word("确认提交、推送并创建", "Confirm commit, push and create ") + pullRequestModeLabel(s.PRPlan.Draft)
+			}
 		}
 		if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonDefault, Size: coss.ButtonSM}).Shrink(0).Clicked() {
 			confirmSelectedCommit(c, m)

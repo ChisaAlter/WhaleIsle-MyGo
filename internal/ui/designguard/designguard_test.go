@@ -45,29 +45,37 @@ func scan(path string) (counts, error) {
 			return counts{}, nil
 		}
 	}
+	uiAliases, dotUI := collectMyGoUIAliases(f)
 	ast.Inspect(f, func(node ast.Node) bool {
 		switch x := node.(type) {
 		case *ast.CallExpr:
-			sel, ok := x.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "ui" && colorFuncs[sel.Sel.Name] {
-				n.Colors++
-				return false // its string argument is the same color
-			}
-			if metricMethods[sel.Sel.Name] {
-				for _, a := range x.Args {
-					if lit, ok := a.(*ast.BasicLit); ok && (lit.Kind == token.INT || lit.Kind == token.FLOAT) {
-						if v, err := strconv.ParseFloat(lit.Value, 64); err == nil && v != 0 {
-							n.Metrics++
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok && uiAliases[id.Name] && colorFuncs[sel.Sel.Name] {
+					n.Colors++
+					return false // its string argument is the same color
+				}
+				if metricMethods[sel.Sel.Name] {
+					for _, a := range x.Args {
+						if lit, ok := a.(*ast.BasicLit); ok && (lit.Kind == token.INT || lit.Kind == token.FLOAT) {
+							if v, err := strconv.ParseFloat(lit.Value, 64); err == nil && v != 0 {
+								n.Metrics++
+							}
 						}
 					}
+				}
+			} else if dotUI {
+				if id, ok := x.Fun.(*ast.Ident); ok && colorFuncs[id.Name] {
+					n.Colors++
+					return false
 				}
 			}
 		case *ast.CompositeLit:
 			if sel, ok := x.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Color" {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "ui" && len(x.Elts) > 0 {
+				if id, ok := sel.X.(*ast.Ident); ok && uiAliases[id.Name] && len(x.Elts) > 0 {
+					n.Colors++
+				}
+			} else if dotUI {
+				if id, ok := x.Type.(*ast.Ident); ok && id.Name == "Color" && len(x.Elts) > 0 {
 					n.Colors++
 				}
 			}
@@ -81,6 +89,29 @@ func scan(path string) (counts, error) {
 		return true
 	})
 	return n, nil
+}
+
+func collectMyGoUIAliases(f *ast.File) (aliases map[string]bool, dotImport bool) {
+	aliases = map[string]bool{}
+	for _, spec := range f.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || p != mygoUIImportPath {
+			continue
+		}
+		if spec.Name == nil {
+			aliases["ui"] = true
+			continue
+		}
+		switch spec.Name.Name {
+		case "_":
+			// Blank import cannot be referenced.
+		case ".":
+			dotImport = true
+		default:
+			aliases[spec.Name.Name] = true
+		}
+	}
+	return aliases, dotImport
 }
 
 const mygoUIImportPath = "github.com/egoist/mygo/ui"
@@ -108,67 +139,73 @@ func fileImportsPackage(path, pkgPath string) (bool, error) {
 
 // collectGuardFiles returns all non-test Go files in internal/ui (including
 // internal/ui/coss, excluding internal/ui/design, internal/ui/designguard, and
-// testdata) plus non-test Go files in cmd/whaleisle that import
-// github.com/egoist/mygo/ui, keyed by repo-relative slash paths.
+// testdata) plus all non-test Go files anywhere else in the repository that
+// import github.com/egoist/mygo/ui (covering cmd/whaleisle, internal/desktop/*,
+// etc.), keyed by repo-relative POSIX slash paths.
 func collectGuardFiles(t *testing.T) []guardFile {
 	t.Helper()
 	repoRoot := filepath.Join("..", "..", "..")
-	roots := []struct {
-		dir            string
-		requireMyGoUI  bool
-		skipSubdirRels map[string]bool
-	}{
-		{
-			dir: filepath.Join(repoRoot, "internal", "ui"),
-			skipSubdirRels: map[string]bool{
-				"internal/ui/design":      true,
-				"internal/ui/designguard": true,
-			},
-		},
-		{
-			dir:           filepath.Join(repoRoot, "cmd", "whaleisle"),
-			requireMyGoUI: true,
-		},
+	files, err := collectGuardFilesFromRoot(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func collectGuardFilesFromRoot(repoRoot string) ([]guardFile, error) {
+	skipDirs := map[string]bool{
+		".git":                    true,
+		"third_party":             true,
+		"node_modules":            true,
+		"tmp":                     true,
+		"reference":               true,
+		"native":                  true,
+		"assets":                  true,
+		"resources":               true,
+		"docs":                    true,
+		"internal/ui/design":      true,
+		"internal/ui/designguard": true,
 	}
 
 	var files []guardFile
-	for _, r := range roots {
-		err := filepath.WalkDir(r.dir, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(repoRoot, path)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			if d.IsDir() {
-				if r.skipSubdirRels[rel] || d.Name() == "testdata" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-				return nil
-			}
-			if r.requireMyGoUI {
-				ok, err := fileImportsPackage(path, mygoUIImportPath)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return nil
-				}
-			}
-			files = append(files, guardFile{path: path, rel: rel})
-			return nil
-		})
+	err := filepath.WalkDir(repoRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "." {
+				return nil
+			}
+			if skipDirs[rel] || d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		if !strings.HasPrefix(rel, "internal/ui/") {
+			ok, err := fileImportsPackage(path, mygoUIImportPath)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
+		}
+		files = append(files, guardFile{path: path, rel: rel})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
-	return files
+	return files, nil
 }
 
 // walk counts every scanned Go file in internal/ui (outside design/designguard)
@@ -328,5 +365,99 @@ var x float32
 	}
 	if n.Colors != 5 || n.Metrics != 3 {
 		t.Fatalf("scan = %+v, want 5 colors and 3 metrics", n)
+	}
+}
+
+func TestScanCountsAliasedAndDotMyGoUIImports(t *testing.T) {
+	dir := t.TempDir()
+
+	aliasedPath := filepath.Join(dir, "aliased.go")
+	aliasedSrc := `package x
+
+import myui "github.com/egoist/mygo/ui"
+
+func f(c *myui.Context) {
+	_ = myui.RGB(10, 20, 30)
+	_ = myui.RGBA(1, 2, 3, 0.5)
+	_ = myui.Hex("#abcdef")
+	_ = myui.Color{R: 1, G: 2, B: 3}
+	myui.Box(c).Padding(12)
+}
+`
+	if err := os.WriteFile(aliasedPath, []byte(aliasedSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, err := scan(aliasedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Colors != 4 || n.Metrics != 1 {
+		t.Fatalf("aliased scan = %+v, want 4 colors and 1 metric", n)
+	}
+
+	dotPath := filepath.Join(dir, "dot.go")
+	dotSrc := `package x
+
+import . "github.com/egoist/mygo/ui"
+
+func f() {
+	_ = RGBA(1, 2, 3, 0.5)
+	_ = Color{R: 1}
+}
+`
+	if err := os.WriteFile(dotPath, []byte(dotSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, err = scan(dotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Colors != 2 || n.Metrics != 0 {
+		t.Fatalf("dot-import scan = %+v, want 2 colors and 0 metrics", n)
+	}
+}
+
+func TestCollectGuardFilesFromRootDiscoversDesktopUI(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, src string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("internal/ui/chat/view.go", "package chat\n")
+	mustWrite("internal/ui/design/tokens.go", "package design\n")
+	mustWrite("internal/desktop/pet/quickchat_view.go", "package pet\nimport myui \"github.com/egoist/mygo/ui\"\nvar _ = myui.Box\n")
+	mustWrite("internal/desktop/worker/bg.go", "package worker\n")
+	mustWrite("cmd/whaleisle/main.go", "package main\nimport \"github.com/egoist/mygo/ui\"\nvar _ = ui.Box\n")
+
+	files, err := collectGuardFilesFromRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, gf := range files {
+		got[gf.rel] = true
+	}
+	for _, want := range []string{
+		"cmd/whaleisle/main.go",
+		"internal/desktop/pet/quickchat_view.go",
+		"internal/ui/chat/view.go",
+	} {
+		if !got[want] {
+			t.Errorf("missing expected guard file %q in %+v", want, files)
+		}
+	}
+	for _, reject := range []string{
+		"internal/ui/design/tokens.go",
+		"internal/desktop/worker/bg.go",
+	} {
+		if got[reject] {
+			t.Errorf("unexpected guard file %q in %+v", reject, files)
+		}
 	}
 }

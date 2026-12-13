@@ -16,58 +16,26 @@ import (
 // focus indicator is provided by a parent frame (embedded text inputs) or an
 // active-descendant popup host rather than the inner element itself.
 // Keys are "relpath:funcName" (or "relpath:funcName:varName" when a function
-// also contains other FocusRing(false) controls that must remain guarded).
+// also contains other FocusRing(false) controls that must remain guarded),
+// where relpath is a repo-relative POSIX path.
 var silentFocusRingAllowlist = map[string]string{
 	// Parent-framed text inputs: the enclosing card/field container draws the focus ring.
-	"composer/composer.go:ViewPtr:ta": "parent-framed composer textarea; focus treatment belongs to composer card",
-	"coss/command.go:commandPanel:in": "parent-framed command palette search input",
-	"coss/controls.go:NumberField:in": "parent-framed number field input",
-	"coss/input.go:Input:in":          "parent-framed coss input",
-	"coss/input.go:Textarea:in":       "parent-framed coss textarea",
-	"coss/layout.go:InputGroup:in":    "parent-framed input group text input",
+	"internal/ui/composer/composer.go:ViewPtr:ta": "parent-framed composer textarea; focus treatment belongs to composer card",
+	"internal/ui/coss/command.go:commandPanel:in": "parent-framed command palette search input",
+	"internal/ui/coss/controls.go:NumberField:in": "parent-framed number field input",
+	"internal/ui/coss/input.go:Input:in":          "parent-framed coss input",
+	"internal/ui/coss/input.go:Textarea:in":       "parent-framed coss textarea",
+	"internal/ui/coss/layout.go:InputGroup:in":    "parent-framed input group text input",
 	// Active-descendant popup rows: keyboard focus stays on the host input while rows highlight via active index.
-	"coss/command.go:commandPanel:row":   "active-descendant command palette row controlled by search input",
-	"coss/composer.go:composerList:item": "active-descendant composer list row controlled by editor input",
+	"internal/ui/coss/command.go:commandPanel:row":   "active-descendant command palette row controlled by search input",
+	"internal/ui/coss/composer.go:composerList:item": "active-descendant composer list row controlled by editor input",
 }
 
 func TestNoSilentFocusRingFalse(t *testing.T) {
-	root := filepath.Join("..")
-	var violations []guardViolation
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			switch rel {
-			case "design", "designguard":
-				return filepath.SkipDir
-			}
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		vs, err := scanSilentFocusRingFalse(path, rel, nil)
-		if err != nil {
-			return err
-		}
-		violations = append(violations, vs...)
-		return nil
-	})
+	violations, stale, err := scanSilentFocusRingFiles(collectGuardFiles(t), silentFocusRingAllowlist)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sort.Slice(violations, func(i, j int) bool {
-		if violations[i].File != violations[j].File {
-			return violations[i].File < violations[j].File
-		}
-		return violations[i].Line < violations[j].Line
-	})
 	if len(violations) > 0 {
 		lines := make([]string, len(violations))
 		for i, v := range violations {
@@ -75,9 +43,42 @@ func TestNoSilentFocusRingFalse(t *testing.T) {
 		}
 		t.Fatalf("unsupplemented FocusRing(false) call detected (call coss.ApplyFocusRing or render a custom focus indicator with FocusVisible()/Focused()/FocusWithin()):\n  %s", strings.Join(lines, "\n  "))
 	}
+	if len(stale) > 0 {
+		t.Fatalf("stale silentFocusRingAllowlist entries no longer match any unsupplemented FocusRing(false) violation (remove them):\n  %s", strings.Join(stale, "\n  "))
+	}
+}
+
+func scanSilentFocusRingFiles(files []guardFile, allowlist map[string]string) ([]guardViolation, []string, error) {
+	var violations []guardViolation
+	usedAllowlist := map[string]bool{}
+	for _, gf := range files {
+		vs, err := scanSilentFocusRingFalseWithAllowlist(gf.path, gf.rel, nil, allowlist, usedAllowlist)
+		if err != nil {
+			return nil, nil, err
+		}
+		violations = append(violations, vs...)
+	}
+	sort.Slice(violations, func(i, j int) bool {
+		if violations[i].File != violations[j].File {
+			return violations[i].File < violations[j].File
+		}
+		return violations[i].Line < violations[j].Line
+	})
+	var stale []string
+	for k := range allowlist {
+		if !usedAllowlist[k] {
+			stale = append(stale, k)
+		}
+	}
+	sort.Strings(stale)
+	return violations, stale, nil
 }
 
 func scanSilentFocusRingFalse(path, rel string, src any) ([]guardViolation, error) {
+	return scanSilentFocusRingFalseWithAllowlist(path, rel, src, silentFocusRingAllowlist, nil)
+}
+
+func scanSilentFocusRingFalseWithAllowlist(path, rel string, src any, allowlist map[string]string, usedAllowlist map[string]bool) ([]guardViolation, error) {
 	fs := token.NewFileSet()
 	f, err := parser.ParseFile(fs, path, src, parser.ParseComments)
 	if err != nil {
@@ -89,19 +90,19 @@ func scanSilentFocusRingFalse(path, rel string, src any) ([]guardViolation, erro
 		}
 	}
 
-	isCossPkg := strings.HasPrefix(rel, "coss/")
+	isCossPkg := strings.HasPrefix(rel, "internal/ui/coss/") || strings.HasPrefix(rel, "coss/")
 	var violations []guardViolation
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
 			continue
 		}
-		scanFocusRingBlock(fs, rel, fn.Name.Name, isCossPkg, fn.Body, fn.Body, &violations)
+		scanFocusRingBlock(fs, rel, fn.Name.Name, isCossPkg, fn.Body, fn.Body, allowlist, usedAllowlist, &violations)
 	}
 	return violations, nil
 }
 
-func scanFocusRingBlock(fs *token.FileSet, rel, funcName string, isCossPkg bool, scopeBlock, block *ast.BlockStmt, out *[]guardViolation) {
+func scanFocusRingBlock(fs *token.FileSet, rel, funcName string, isCossPkg bool, scopeBlock, block *ast.BlockStmt, allowlist map[string]string, usedAllowlist map[string]bool, out *[]guardViolation) {
 	if block == nil {
 		return
 	}
@@ -110,13 +111,16 @@ func scanFocusRingBlock(fs *token.FileSet, rel, funcName string, isCossPkg bool,
 		calls := findDirectFocusRingFalseCalls(stmt)
 		for _, fc := range calls {
 			target := fc.varName
-			if isFocusRingAllowlisted(rel, funcName, target) {
-				continue
-			}
 			if fc.wrappedInHelper {
 				continue
 			}
 			if target != "" && blockHasFocusHandlingFor(scopeBlock, target, isCossPkg) {
+				continue
+			}
+			if key, ok := matchFocusRingAllowlist(allowlist, rel, funcName, target); ok {
+				if usedAllowlist != nil {
+					usedAllowlist[key] = true
+				}
 				continue
 			}
 			line := fs.Position(fc.call.Pos()).Line
@@ -133,10 +137,10 @@ func scanFocusRingBlock(fs *token.FileSet, rel, funcName string, isCossPkg bool,
 		// Recurse into nested blocks (keeping scopeBlock) and closures (starting a new scopeBlock).
 		visitNestedBlocks(stmt,
 			func(nested *ast.BlockStmt) {
-				scanFocusRingBlock(fs, rel, funcName, isCossPkg, scopeBlock, nested, out)
+				scanFocusRingBlock(fs, rel, funcName, isCossPkg, scopeBlock, nested, allowlist, usedAllowlist, out)
 			},
 			func(closureBody *ast.BlockStmt) {
-				scanFocusRingBlock(fs, rel, funcName, isCossPkg, closureBody, closureBody, out)
+				scanFocusRingBlock(fs, rel, funcName, isCossPkg, closureBody, closureBody, allowlist, usedAllowlist, out)
 			},
 		)
 	}
@@ -148,16 +152,18 @@ type focusRingCallSite struct {
 	wrappedInHelper bool
 }
 
-func isFocusRingAllowlisted(rel, funcName, varName string) bool {
-	if _, ok := silentFocusRingAllowlist[rel+":"+funcName]; ok {
-		return true
-	}
+func matchFocusRingAllowlist(allowlist map[string]string, rel, funcName, varName string) (string, bool) {
 	if varName != "" {
-		if _, ok := silentFocusRingAllowlist[rel+":"+funcName+":"+varName]; ok {
-			return true
+		key := rel + ":" + funcName + ":" + varName
+		if _, ok := allowlist[key]; ok {
+			return key, true
 		}
 	}
-	return false
+	key := rel + ":" + funcName
+	if _, ok := allowlist[key]; ok {
+		return key, true
+	}
+	return "", false
 }
 
 // findDirectFocusRingFalseCalls finds FocusRing(false) calls directly owned by
@@ -515,6 +521,34 @@ func chained(c *ui.Context) {
 		}
 		if len(vs) != 1 {
 			t.Fatalf("expected 1 violation, got %v", vs)
+		}
+	})
+
+	t.Run("flags stale silentFocusRingAllowlist entries", func(t *testing.T) {
+		dir := t.TempDir()
+		cleanPath := filepath.Join(dir, "clean.go")
+		cleanSrc := `package sample
+func ok(c *ui.Context) {
+	btn := ui.ButtonBase(c).FocusRing(false)
+	coss.ApplyFocusRing(c, btn, coss.FocusRingOptions{})
+}
+`
+		if err := os.WriteFile(cleanPath, []byte(cleanSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		allowlist := map[string]string{
+			"internal/ui/sample/clean.go:ok:btn":     "already fixed by ApplyFocusRing",
+			"internal/ui/sample/missing.go:gone:btn": "file no longer exists",
+		}
+		vs, stale, err := scanSilentFocusRingFiles([]guardFile{{path: cleanPath, rel: "internal/ui/sample/clean.go"}}, allowlist)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(vs) != 0 {
+			t.Fatalf("expected 0 violations, got %v", vs)
+		}
+		if len(stale) != 2 {
+			t.Fatalf("expected 2 stale allowlist entries, got %v", stale)
 		}
 	})
 }
