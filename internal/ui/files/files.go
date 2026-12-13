@@ -131,10 +131,11 @@ type Model struct {
 	// Filter narrows the tree to matching relative paths (live IndexRelPaths).
 	Filter *string
 	// ListRemote is optional workspaceFiles/list fallback when local ListDir fails.
-	ListRemote         func(rel string) ([]workspacefs.Entry, error)
-	ListRemoteContext  workspacefs.RemoteDirectoryLister
-	SearchOptions      *WorkspaceSearchOptions
-	WatchRemoteContext workspacefs.RemoteDirectoryWatcher
+	ListRemote          func(rel string) ([]workspacefs.Entry, error)
+	ListRemoteContext   workspacefs.RemoteDirectoryLister
+	RemoteContentSearch workspacefs.RemoteContentSearch
+	SearchOptions       *WorkspaceSearchOptions
+	WatchRemoteContext  workspacefs.RemoteDirectoryWatcher
 	// ReadRemote is optional workspaceFiles/read fallback when local preview fails.
 	ReadRemote func(rel string) (string, error)
 	// Context readers are captured from the same frame as BindingID.
@@ -215,6 +216,9 @@ func View(c *ui.Context, m Model) {
 		if m.Tabs.Search == nil {
 			m.Tabs.Search = &workspacefs.Search{}
 		}
+		if m.Tabs.ContentSearch == nil {
+			m.Tabs.ContentSearch = &workspacefs.ContentSearch{}
+		}
 		if m.Tabs.Tree == nil {
 			m.Tabs.Tree = &workspacefs.DirectoryTree{}
 		}
@@ -258,20 +262,17 @@ func View(c *ui.Context, m Model) {
 					m.Tabs.Tree.Refresh()
 				}
 				m.Tabs.InvalidateSearchIndex()
+				if m.Tabs.ContentSearch != nil {
+					m.Tabs.ContentSearch.Cancel()
+				}
 				c.Invalidate()
 			}
 		})
 		paintPlanTabs(c, m)
 		if m.Filter != nil && root != "" {
-			ui.Column(c).Padding(0, design.Sp(3), design.Sp(2), design.Sp(3)).Children(func() {
-				input := coss.Input(c, m.Filter, coss.InputOptions{
-					Size:        coss.InputSM,
-					Label:       i18n.T(i18n.KeyFilesFilter),
-					Placeholder: i18n.T(i18n.KeyFilesFilter),
-				})
-				if !input.Composing() && input.Shortcut(0, ui.KeyEscape) {
-					*m.Filter = ""
-				}
+			ui.Column(c).Padding(0, design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(1.5)).Children(func() {
+				paintFileSearchModeSwitch(c, m, colors)
+				paintSearchInputRow(c, m, colors, coss.InputSM)
 			})
 		}
 		design.Hairline(c, false, border)
@@ -290,7 +291,11 @@ func View(c *ui.Context, m Model) {
 		if m.Filter != nil {
 			filter = strings.TrimSpace(*m.Filter)
 		}
-		ensureFileSearch(c, m, m.WorkspaceRoot, filter)
+		if isContentSearchMode(m) {
+			ensureContentSearch(c, m, m.WorkspaceRoot, filter)
+		} else {
+			ensureFileSearch(c, m, m.WorkspaceRoot, filter)
+		}
 		ui.SplitVertical(c, split, func() {
 			paintVirtualizedFileTree(c, m, root, filter, true, fg, muted, accent)
 		}, func() {
@@ -314,6 +319,9 @@ const (
 	vtreeSearchResult
 	vtreeSearchFolder
 	vtreeSearchMore
+	vtreeContentGroupHeader
+	vtreeContentMatch
+	vtreeContentMore
 )
 
 type fileTreeVirtualRow struct {
@@ -321,7 +329,12 @@ type fileTreeVirtualRow struct {
 	key        string
 	rel        string
 	name       string
+	dir        string
 	depth      int
+	line       int
+	matchStart int
+	matchEnd   int
+	expanded   bool
 	shownCount int
 	totalCount int
 }
@@ -469,6 +482,16 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 				m.Tabs.Search.More()
 			}
 		}
+	case vtreeContentGroupHeader:
+		paintContentGroupHeaderRow(rc, m, vr, colors, fg, muted)
+	case vtreeContentMatch:
+		paintContentMatchRow(rc, m, vr, colors, fg, muted, accent)
+	case vtreeContentMore:
+		if widgets.Button(rc, colors, fmt.Sprintf(label("加载更多（%d/%d）", "Show more (%d/%d)"), vr.shownCount, vr.totalCount), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
+			if m.Tabs != nil && m.Tabs.ContentSearch != nil {
+				m.Tabs.ContentSearch.More()
+			}
+		}
 	}
 }
 
@@ -490,7 +513,10 @@ func paintVirtualizedFileTree(c *ui.Context, m Model, root, filter string, showR
 		rows = append(rows, fileTreeVirtualRow{kind: vtreeRootHeader, key: "root:" + root, name: filepath.Base(root)})
 	}
 	mode := "tree"
-	if filter != "" {
+	if isContentSearchMode(m) {
+		mode = "content"
+		collectContentSearchRows(m, filter, &rows)
+	} else if filter != "" {
 		mode = "search"
 		collectFilteredTreeRows(m, &rows)
 	} else {
