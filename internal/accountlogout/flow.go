@@ -7,6 +7,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"whaleisle/internal/state"
 )
 
 type Client interface {
@@ -42,8 +44,24 @@ type Flow struct {
 	epoch    uint64
 	sequence uint64
 	state    State
+	pub      state.Published[State]
 	cancel   context.CancelFunc
 	notify   func()
+}
+
+func (f *Flow) publishLocked() {
+	f.pub.Publish(f.state)
+}
+
+// Published returns the latest published sign-out review state without locking.
+func (f *Flow) Published() State {
+	if f == nil {
+		return State{}
+	}
+	if v := f.pub.Load(); v != nil {
+		return v.Value
+	}
+	return State{}
 }
 
 // SetNotify connects transient busy/review changes to the native UI. Callbacks
@@ -72,6 +90,7 @@ func (f *Flow) Bind(client Client) {
 	f.epoch++
 	f.client = client
 	f.state = State{}
+	f.publishLocked()
 }
 func (f *Flow) Snapshot() State { f.mu.Lock(); defer f.mu.Unlock(); return f.state }
 func (f *Flow) Cancel(reviewID uint64) bool {
@@ -82,6 +101,7 @@ func (f *Flow) Cancel(reviewID uint64) bool {
 		return false
 	}
 	f.state = State{}
+	f.publishLocked()
 	return true
 }
 
@@ -112,6 +132,7 @@ func (f *Flow) begin(ctx context.Context, kind string, reviewID uint64) (operati
 	review := f.state
 	f.state.Busy = true
 	f.state.Error = ""
+	f.publishLocked()
 	opctx, cancel := context.WithCancel(ctx)
 	f.cancel = cancel
 	return operation{opctx, cancel, f.client, f.epoch, review}, true
@@ -140,6 +161,7 @@ func (f *Flow) finish(o operation, state State) {
 	}
 	f.state = state
 	f.cancel = nil
+	f.publishLocked()
 }
 func call(o operation, method string, args, out any) error {
 	ctx, cancel := context.WithTimeout(o.ctx, 10*time.Second)

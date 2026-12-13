@@ -40,6 +40,7 @@ func (c *Controller) ReviewPush(root string) {
 	if err != nil {
 		c.mu.Lock()
 		c.msg = errcopy.Sentence(err)
+		c.publishLocked()
 		c.mu.Unlock()
 		c.updateWindow(nil, nil)
 		return
@@ -84,6 +85,7 @@ func (c *Controller) RunRemote(action, root string, run func(context.Context) (s
 	c.msg = ""
 	progress := desktopgit.NewProgress(root, action+"…", c.invalidateWindow)
 	c.progress = progress
+	c.publishLocked()
 	c.mu.Unlock()
 
 	go func() {
@@ -93,6 +95,7 @@ func (c *Controller) RunRemote(action, root string, run func(context.Context) (s
 			if c.progress == progress {
 				c.progress = nil
 			}
+			c.publishLocked()
 			c.mu.Unlock()
 			c.invalidateWindow()
 			return
@@ -115,6 +118,7 @@ func (c *Controller) RunRemote(action, root string, run func(context.Context) (s
 		} else if c.progress == progress {
 			c.progress = nil
 		}
+		c.publishLocked()
 		c.mu.Unlock()
 		if current {
 			c.setLastAction(msg)

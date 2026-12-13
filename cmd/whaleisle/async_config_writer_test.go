@@ -35,12 +35,15 @@ func TestAsyncConfigWriterConcurrentEnqueueAndCloseDropsNoAcceptedOp(t *testing.
 				<-start
 				for i := 0; i < opsPerWorker; i++ {
 					tag := fmt.Sprintf("r%d-w%d-i%d", round, id, i)
-					ok := w.tryEnqueue(asyncConfigOp{
-						merge: useMerge,
-						fn: func(c *config.Config) {
-							c.DisabledPlugins = append(c.DisabledPlugins, tag)
-						},
-					})
+					var ok bool
+					mutate := func(c *config.Config) {
+						c.DisabledPlugins = append(c.DisabledPlugins, tag)
+					}
+					if useMerge {
+						ok = w.TryEnqueueMerge(mutate)
+					} else {
+						ok = w.TryEnqueueUpdate(mutate)
+					}
 					if ok {
 						acceptedMu.Lock()
 						accepted[tag] = true
@@ -66,7 +69,7 @@ func TestAsyncConfigWriterConcurrentEnqueueAndCloseDropsNoAcceptedOp(t *testing.
 		}
 
 		// After Close, no further ops may be accepted.
-		if w.tryEnqueue(asyncConfigOp{fn: func(c *config.Config) { c.GoPort = 9999 }}) {
+		if w.TryEnqueueUpdate(func(c *config.Config) { c.GoPort = 9999 }) {
 			t.Fatalf("round %d: writer accepted op after Close()", round)
 		}
 
@@ -107,7 +110,7 @@ func TestConfigWriterForFlushesReplacedWriter(t *testing.T) {
 
 	// Switching to storeB must synchronously flush and close the old writer for storeA.
 	wB := s.configWriterFor(storeB)
-	if wB == nil || wB.store != storeB {
+	if wB == nil || wB.Store() != storeB {
 		t.Fatal("configWriterFor did not return writer for storeB")
 	}
 	defer func() { _ = wB.Close() }()

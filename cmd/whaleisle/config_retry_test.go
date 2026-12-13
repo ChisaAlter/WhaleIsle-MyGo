@@ -23,7 +23,7 @@ func TestAsyncPreferencesRetainedOnFailedSaveAndPersistedOnRetry(t *testing.T) {
 	writer := newAsyncConfigWriter(store, time.Hour, func(error) {})
 	defer writer.Close()
 	settled := make(chan struct{}, 2)
-	writer.onSettled = func() { settled <- struct{}{} }
+	writer.SetOnSettled(func() { settled <- struct{}{} })
 	waitSettled := func() {
 		t.Helper()
 		select {
@@ -43,7 +43,7 @@ func TestAsyncPreferencesRetainedOnFailedSaveAndPersistedOnRetry(t *testing.T) {
 		t.Fatalf("wanted conflict, got %v", err)
 	}
 	waitSettled()
-	pending, saveErr := writer.saveStatus()
+	pending, saveErr := writer.SaveStatus()
 	if !pending || !errors.Is(saveErr, config.ErrConflict) || writer.Effective(store).Locale != "en" {
 		t.Fatalf("lost pending change: pending=%v err=%v", pending, saveErr)
 	}
@@ -69,7 +69,7 @@ func TestAsyncPreferencesRetainedOnFailedSaveAndPersistedOnRetry(t *testing.T) {
 		t.Fatalf("unsaved preferences have no working Retry action: %v", err)
 	}
 	waitSettled()
-	if pending, err := writer.saveStatus(); pending || err != nil {
+	if pending, err := writer.SaveStatus(); pending || err != nil {
 		t.Fatalf("still marked unsaved: pending=%v err=%v", pending, err)
 	}
 	reopened, err := config.Open(dir)

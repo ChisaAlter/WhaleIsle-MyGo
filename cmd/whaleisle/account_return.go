@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/dsh"
-	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/usage"
@@ -102,9 +102,7 @@ func (s *mainState) cancelAccountSignIn(client *dsh.Client, attemptID string, us
 	if !s.accountLogin.BeginCancel() {
 		return
 	}
-	go func() {
-		var out api.AccountView
-		err := client.Call(context.Background(), "account/cancelSignIn", map[string]any{"attemptId": attemptID}, &out)
+	workbench.CancelAccountSignInAsync(client, attemptID, func(err error) {
 		s.dshMu.Lock()
 		if s.dshClient != client {
 			s.dshMu.Unlock()
@@ -125,7 +123,7 @@ func (s *mainState) cancelAccountSignIn(client *dsh.Client, attemptID string, us
 			}
 			usageStore.Refresh(context.Background(), sid)
 		}
-	}()
+	})
 }
 
 func (s *mainState) accountWindowBlurred() {

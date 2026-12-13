@@ -50,6 +50,7 @@ func (c *Controller) GenerateCommitMessage(win any, root string) {
 	}
 	c.commitGenerating = true
 	c.commitGenErr = ""
+	c.publishLocked()
 	c.mu.Unlock()
 	c.updateWindow(win, nil)
 
@@ -60,6 +61,7 @@ func (c *Controller) GenerateCommitMessage(win any, root string) {
 		if !c.allowsLocal(root) {
 			c.mu.Lock()
 			c.commitGenerating = false
+			c.publishLocked()
 			c.mu.Unlock()
 			c.updateWindow(win, nil)
 			return
@@ -76,6 +78,7 @@ func (c *Controller) GenerateCommitMessage(win any, root string) {
 			c.commitGenPending = &text
 			c.commitGenErr = ""
 		}
+		c.publishLocked()
 		c.mu.Unlock()
 		c.updateWindow(win, nil)
 	}()

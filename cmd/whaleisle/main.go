@@ -10,10 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,7 +41,6 @@ import (
 	"whaleisle/internal/desktop/deeplink"
 	desktopgit "whaleisle/internal/desktop/git"
 	"whaleisle/internal/desktop/imagepreview"
-	"whaleisle/internal/desktop/imgcache"
 	"whaleisle/internal/desktop/importer"
 	"whaleisle/internal/desktop/mcpconfig"
 	"whaleisle/internal/desktop/media"
@@ -57,7 +54,6 @@ import (
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/desktop/taskguard"
 	"whaleisle/internal/desktop/terminalruntime"
-	desktopupdate "whaleisle/internal/desktop/update"
 	"whaleisle/internal/desktop/wallpapers"
 	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/desktop/workspacefs"
@@ -820,79 +816,55 @@ func (s *mainState) saveDesktopConfigAsync(win *mygo.Window) {
 	}
 
 	writer := s.configWriterFor(cfgStore)
-	go func() {
-		// Flush any prior queued toggles first so this explicit form save sees
-		// a coherent store baseline and preserves CAS conflict detection.
-		_ = writer.Flush()
-		s.mu.Lock()
-		stale := s.desktopSaveGen != gen
-		s.mu.Unlock()
-		if stale {
-			return
-		}
-		err := cfgStore.Update(func(c *config.Config) {
-			prepared.apply(c)
-		})
-		if err != nil {
+	workbench.SaveDesktopConfigAsync(workbench.DesktopConfigSaveRequest{
+		Writer:        writer,
+		Store:         cfgStore,
+		RestartPolicy: prepared.restartPolicy,
+		Apply:         prepared.apply,
+		IsStale: func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.desktopSaveGen != gen
+		},
+		RegisterLoginItem: func(openAtLogin bool) error {
+			return desktopSystemIntegration(func() error { return mygo.App.SetOpenAtLogin(openAtLogin) })
+		},
+		OnSaveError: func(msg string) {
 			s.mu.Lock()
 			current := s.desktopSaveGen == gen
 			if current {
-				s.desktopSaveErr = errcopy.Sentence(err)
+				s.desktopSaveErr = msg
 				s.desktopLastAction = ""
 			}
 			s.mu.Unlock()
 			if current && win != nil {
 				win.Invalidate()
 			}
-			return
-		}
-		cfg := cfgStore.Get()
-		if config.RestartPreferencesFrom(cfg) != prepared.restartPolicy {
+		},
+		OnCommitted: func(cfg config.Config, loginErr error) {
 			s.mu.Lock()
-			current := s.desktopSaveGen == gen
-			if current {
-				s.desktopSaveErr = i18n.T(i18n.KeyCmdRestartPolicyNotSaved)
+			if s.desktopSaveGen != gen {
+				s.mu.Unlock()
+				return
+			}
+			s.desktopDraft.workspace, s.desktopDraft.workspaceSeed = cfg.Workspace, cfg.Workspace
+			s.applyCommittedDesktopUIStateLocked(cfg)
+			if loginErr != nil {
 				s.desktopLastAction = ""
+				s.desktopSaveErr = desktopStartupRegistrationError(loginErr)
+			} else {
+				s.desktopSaveErr = ""
+				s.desktopLastAction = i18n.T(i18n.KeySettingsDesktopSaved)
 			}
 			s.mu.Unlock()
-			if current && win != nil {
+			if prepared.workspaceChanged && sessions != nil {
+				sessions.SetWorkspaceCwd(cfg.Workspace)
+			}
+			if win != nil {
 				win.Invalidate()
 			}
-			return
-		}
-		s.mu.Lock()
-		stale = s.desktopSaveGen != gen
-		s.mu.Unlock()
-		if stale {
-			return
-		}
-		var loginErr error
-		if err := desktopSystemIntegration(func() error { return mygo.App.SetOpenAtLogin(cfg.OpenAtLogin) }); err != nil {
-			loginErr = err
-			log.Println("openAtLogin:", err)
-		}
-		s.mu.Lock()
-		if s.desktopSaveGen != gen {
-			s.mu.Unlock()
-			return
-		}
-		s.desktopDraft.workspace, s.desktopDraft.workspaceSeed = cfg.Workspace, cfg.Workspace
-		s.applyCommittedDesktopUIStateLocked(cfg)
-		if loginErr != nil {
-			s.desktopLastAction = ""
-			s.desktopSaveErr = desktopStartupRegistrationError(loginErr)
-		} else {
-			s.desktopSaveErr = ""
-			s.desktopLastAction = i18n.T(i18n.KeySettingsDesktopSaved)
-		}
-		s.mu.Unlock()
-		if prepared.workspaceChanged && sessions != nil {
-			sessions.SetWorkspaceCwd(cfg.Workspace)
-		}
-		if win != nil {
-			win.Invalidate()
-		}
-	}()
+		},
+	})
 }
 
 // pickAndApplyWorkspace opens the Host registry when it is available. Before
@@ -1342,21 +1314,12 @@ func (s *mainState) shouldCloseToTray() bool {
 // acceptOpenHookPath is a one-shot acceptance driver: write a panel id, app opens it.
 // File: %TEMP%/whaleisle-accept-open  (contents: market|usage|assist|schedule|im|remote|browser|webview|settings|launcher|desktop|term)
 func acceptOpenHookPath() string {
-	return filepath.Join(os.TempDir(), "whaleisle-accept-open")
+	return launcherctl.AcceptOpenHookPath()
 }
 
 func (s *mainState) pollAcceptOpenHook() bool {
-	if isolatedDesktopRun() {
-		return false
-	}
-	path := acceptOpenHookPath()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	_ = os.Remove(path)
-	cmd := strings.TrimSpace(strings.ToLower(string(b)))
-	if cmd == "" {
+	cmd, ok := launcherctl.ReadAcceptOpenCommand()
+	if !ok {
 		return false
 	}
 	if cmd == "l-ver" || cmd == "launcher-versions" {
@@ -1420,55 +1383,18 @@ func (s *mainState) pollAcceptOpenHook() bool {
 			s.todoPanelCollapsed = true
 			s.workspaceSessionOpen.generation++
 			ctx := s.lifecycleContext()
-			go func() {
-				var sessions *session.Store
-				var snap session.ViewState
-				poll := time.NewTimer(100 * time.Millisecond)
-				defer poll.Stop()
-				for i := 0; i < 100; i++ {
-					if ctx.Err() != nil {
-						return
-					}
-					s.mu.Lock()
-					sessions = s.sessions
-					s.mu.Unlock()
-					if sessions != nil {
-						snap = sessions.Published().Value
-						if len(snap.Items) > 0 {
-							break
-						}
-					}
-					poll.Reset(100 * time.Millisecond)
-					select {
-					case <-ctx.Done():
-						return
-					case <-poll.C:
-					}
-				}
-				if sessions == nil {
-					return
-				}
-				resolved := target
-				for _, it := range snap.Items {
-					if strings.EqualFold(it.SessionID, target) ||
-						strings.EqualFold(strings.TrimPrefix(it.SessionID, "session-"), strings.TrimPrefix(target, "session-")) ||
-						strings.Contains(strings.ToLower(it.Title), target) {
-						resolved = it.SessionID
-						break
-					}
-				}
-				owners := session.WorkspaceSessionOwners(snap.Workspaces, snap.Items)
-				if wsID := owners[resolved]; wsID != "" && session.WorkspaceGroupCollapsed(snap, wsID) {
-					sessions.ToggleWorkspaceGroup(wsID)
-				}
-				sessions.Select(resolved)
+			launcherctl.ResolveAcceptSessionAsync(ctx, target, func() *session.Store {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.sessions
+			}, func() {
 				s.mu.Lock()
 				w := s.win
 				s.mu.Unlock()
 				if w != nil {
 					w.Update(func() {})
 				}
-			}()
+			})
 			break
 		}
 		log.Printf("accept-open: unknown %q", cmd)
@@ -1479,29 +1405,14 @@ func (s *mainState) pollAcceptOpenHook() bool {
 }
 
 func (s *mainState) watchAcceptOpenHook() {
-	if isolatedDesktopRun() || os.Getenv("WHALEISLE_ACCEPT_OPEN_HOOK") != "1" {
-		return
-	}
-	ctx := s.lifecycleContext()
-	go func() {
-		ticker := time.NewTicker(200 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if s.pollAcceptOpenHook() {
-					s.mu.Lock()
-					w := s.win
-					s.mu.Unlock()
-					if w != nil {
-						w.Update(func() {})
-					}
-				}
-			}
+	launcherctl.WatchAcceptOpenHook(s.lifecycleContext(), s.pollAcceptOpenHook, func() {
+		s.mu.Lock()
+		w := s.win
+		s.mu.Unlock()
+		if w != nil {
+			w.Update(func() {})
 		}
-	}()
+	})
 }
 
 func (s *mainState) currentBootWindowLocked() (*mygo.Window, bool) {
@@ -1826,14 +1737,14 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		// but upgrade to win.Update whenever a subsequent refresh needs a redraw.
 		needsRedraw := !s.bootPageCovers() && !win.IsMinimized()
 		runMaintenance := func(fromRedraw bool) {
-			refreshDispatch.beginWork(fromRedraw)
+			refreshDispatch.BeginWork(fromRedraw)
 			s.reconcileComposerSubmissions(sessions)
 			s.refreshApprovalNotices(ctx, win, client, sessions, inter)
 			s.refreshPetTask()
 			s.maybeStartupBlankSession(win, sessions)
 		}
-		refreshDispatch.dispatch(needsRedraw, func() {
-			go mygo.RunOnMain(func() { runMaintenance(false) })
+		refreshDispatch.DispatchAsyncQuiet(needsRedraw, func() {
+			mygo.RunOnMain(func() { runMaintenance(false) })
 		}, func() {
 			ui.FrameTraceCause("session-refresh")
 			win.Update(func() { runMaintenance(true) })
@@ -1863,7 +1774,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 		prevStreaming := wasStreaming.Swap(streaming)
 		terminalEdge := prevStreaming && !streaming
 		hasError := v.HistoryError != nil || v.ListErr != nil || v.WorkspaceError != nil
-		hasPendingInter := inter != nil && len(inter.Snapshot().Value.Pending) > 0
+		hasPendingInter := startup.HasPendingInteractions(inter)
 		coalescer.Notify(terminalEdge || hasError || hasPendingInter || s.coldHandoffActive())
 	}
 	refreshIf := func(visible func() bool) func() {
@@ -1931,11 +1842,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	s.providerOAuthAttachSeq++
 	s.providerOAuthRequestedSeq = 0
 	s.mu.Unlock()
-	go s.runDSH(ctx, startupGen, client, mux, inter)
-	go sessions.RunNextPromptLoop(ctx)
-	if inter != nil {
-		go runSessionInteractionProjectionLoop(ctx, sessions, inter)
-	}
+	s.startDSHRuntime(ctx, startupGen, client, mux, sessions, inter)
 	// The proactive runner is Tier C: bound here only once its group ran;
 	// before that the Tier C job binds the then-current client itself.
 	if s.proactiveReady() {
@@ -1967,24 +1874,51 @@ func (s *mainState) stopDSH() {
 	closeAccountPlatformLease(lease)
 }
 
-// runSessionInteractionProjectionLoop pushes session transcript and
-// question-projection updates into the interaction store on store-change
-// events, outside the immediate-mode frame draw path.
-func runSessionInteractionProjectionLoop(ctx context.Context, sessions *session.Store, inter *interaction.Store) {
-	if sessions == nil || inter == nil {
-		return
-	}
-	for {
-		sessChanged := sessions.Changed()
-		interChanged := inter.Changed()
-		frame.SyncSessionInteractions(sessions, inter, sessions.Published().Value)
-		select {
-		case <-ctx.Done():
-			return
-		case <-sessChanged:
-		case <-interChanged:
+// runSessionInteractionProjectionLoop is retained as a helper name for tests
+// while production startup delegates to internal/app/startup.StartDSHRuntime.
+func (s *mainState) startDSHRuntime(ctx context.Context, startupGen uint64, client *dsh.Client, mux *dsh.Mux, sessions *session.Store, inter *interaction.Store) {
+	tracker, plan := s.startupPlan()
+	pluginEvent := s.nativePluginEventHandler(client)
+	s.mu.Lock()
+	schedStore := s.schedule
+	setStore := s.settings
+	usageStore := s.usage
+	win := s.win
+	s.mu.Unlock()
+	refresh := func() {
+		s.refreshDesktopCompanion()
+		if win != nil {
+			ui.FrameTraceCause("connection")
+			win.Update(s.refreshPetTask)
 		}
 	}
+	connection := s.newConnectionAttemptState(ctx, client, mux, refresh)
+	startup.StartDSHRuntime(startup.DSHRuntimeConfig{
+		Ctx:         ctx,
+		Generation:  startupGen,
+		Tracker:     tracker,
+		Plan:        plan,
+		Client:      client,
+		Mux:         mux,
+		Sessions:    sessions,
+		Inter:       inter,
+		Schedule:    schedStore,
+		Settings:    setStore,
+		Usage:       usageStore,
+		Connection:  connection,
+		OnRefresh:   refresh,
+		PluginEvent: pluginEvent,
+		OnAnalytics: func(on bool) {
+			s.mu.Lock()
+			s.analyticsEnabled = &on
+			s.mu.Unlock()
+		},
+		OnMarketEventsReady:    s.marketCoordinator().HostEventsReady,
+		OnModelCatalogEvent:    handleModelCatalogEvent,
+		OnProjectEmit:          s.projectManager().OnEmit,
+		OnRefreshProviderOAuth: s.refreshProviderOAuth,
+		SyncInteractions:       frame.SyncSessionInteractions,
+	})
 }
 
 func (s *mainState) stopDSHLocked() *accountPlatformLease {
@@ -2074,149 +2008,6 @@ func (s *mainState) refreshSettingsMCP() {
 	s.refreshMCPController()
 }
 
-func (s *mainState) runDSH(ctx context.Context, startupGen uint64, client *dsh.Client, mux *dsh.Mux, inter *interaction.Store) {
-	tracker, plan := s.startupPlan()
-	pluginEvent := s.nativePluginEventHandler(client)
-	s.mu.Lock()
-	sessions := s.sessions
-	schedStore := s.schedule
-	setStore := s.settings
-	usageStore := s.usage
-	win := s.win
-	s.mu.Unlock()
-	refresh := func() {
-		s.refreshDesktopCompanion()
-		if win != nil {
-			ui.FrameTraceCause("connection")
-			win.Update(s.refreshPetTask)
-		}
-	}
-	connection := s.newConnectionAttemptState(ctx, client, mux, refresh)
-	stopNetwork := connection.watchNetwork(ctx)
-	defer stopNetwork()
-	startuptrace.Mark("connection.bootstrap_start")
-	_ = dsh.MaintainMuxFromBootstrap(ctx, mux, client, func(ctx context.Context) error {
-		startuptrace.Mark("connection.carrier_connected")
-		if !connection.begin(ctx) {
-			return context.Canceled
-		}
-		generationDone := make(chan struct{})
-		if !mux.BindGeneration(ctx, generationDone) {
-			close(generationDone)
-			return context.Canceled
-		}
-		var scheduleEventsOwner *schedstore.EventsOwner
-		if schedStore != nil {
-			scheduleEventsOwner = schedStore.BeginEvents(ctx, client)
-		}
-		var eventsOwner *session.EventsOwner
-		if sessions != nil {
-			eventsOwner = sessions.BeginEvents(ctx, client)
-		}
-		var delivery *interaction.EventsDeliveryOwner
-		if inter != nil {
-			delivery = inter.BeginEventsDelivery(ctx, client, mux)
-		}
-		go func() {
-			defer close(generationDone)
-			if inter != nil {
-				defer inter.RetireEventsDelivery(delivery)
-			}
-			err := client.FollowEvents(ctx, mux, dsh.EventsFuncs{
-				Ready: func(_ dsh.EventsReady) {
-					connection.ready(ctx, func() {
-						startuptrace.Mark("connection.events_ready")
-						tracker.Reach(startupGen, startup.EventsReady)
-						s.marketCoordinator().HostEventsReady(client)
-						if schedStore != nil {
-							schedStore.OnEventsReady(scheduleEventsOwner)
-						}
-						if sessions != nil {
-							sessions.InitializeDefaultWorkspace(ctx)
-							sessions.OnEventsReady(eventsOwner)
-							// Tier B for this events generation: after the list baseline.
-							plan.AfterWorkbench(ctx, startupGen, "speech.catalog", func() { sessions.WatchSpeechCatalogForEvents(eventsOwner) })
-							plan.AfterWorkbench(ctx, startupGen, "permission.catalog", func() { sessions.RefreshPermissionCatalogForEvents(eventsOwner) })
-						}
-					})
-				},
-				Emit: func(emit dsh.EventsEmit) {
-					connection.withCurrent(ctx, func() {
-						pluginEvent(emit)
-						if usageStore != nil {
-							usageStore.OnAccountNotice(ctx, client, emit)
-						}
-						if schedStore != nil {
-							schedStore.OnEmit(scheduleEventsOwner, emit)
-						}
-						if setStore != nil {
-							setStore.OnEmitMaybeRefresh(ctx, emit)
-						}
-						if sessions != nil {
-							sessions.OnEmit(eventsOwner, emit)
-							handleModelCatalogEvent(ctx, sessions, emit.Event)
-						}
-						s.projectManager().OnEmit(client, emit)
-						if emit.Event == "authorization/settled" || emit.Event == "credentials/record-updated" {
-							s.refreshProviderOAuth()
-						}
-					})
-				},
-				Waterfall: func(wf dsh.EventsWaterfall) (*dsh.EventResultOutcome, error) {
-					if inter == nil {
-						return nil, nil
-					}
-					return inter.HandleWaterfallForDelivery(delivery, wf)
-				},
-				Result: func(result dsh.EventResult, err error) bool {
-					if inter != nil {
-						return inter.OnResultForDelivery(delivery, result, err)
-					}
-					return false
-				},
-				Cancel: func(c dsh.EventsCancel) {
-					if inter != nil {
-						inter.OnCancelForDelivery(delivery, c)
-					}
-				},
-				Retire: func() {
-					if inter != nil {
-						inter.RetireEventsDelivery(delivery)
-					}
-				},
-			})
-			if ctx.Err() == nil {
-				connection.retry(ctx, err)
-			}
-		}()
-		if sessions != nil {
-			sessions.FollowWorkspace(ctx)
-			sessions.FollowSelected(ctx)
-			sessions.WatchControl(ctx)
-			sessions.RefreshProjections(ctx)
-		}
-		go settingsstore.WatchAnalyticsPolicy(ctx, mux, func(on bool) {
-			connection.withCurrent(ctx, func() {
-				s.mu.Lock()
-				s.analyticsEnabled = &on
-				s.mu.Unlock()
-				refresh()
-			})
-		})
-		return nil
-	}, func(err error) {
-		if err != nil {
-			log.Print("[connection] lost: ", err)
-		}
-		tracker.Lose(startupGen)
-		connection.lost()
-	}, func(warning error) {
-		log.Print("[connection] ", warning)
-	}, func(err error) {
-		connection.bootstrap(err)
-	})
-}
-
 func connectionBanner(st harness.Status, muxReady, muxLost bool) string {
 	switch st.State {
 	case harness.Ready:
@@ -2241,50 +2032,14 @@ func connectionBanner(st harness.Status, muxReady, muxLost bool) string {
 }
 
 func startStackDump() error {
-	dump := strings.TrimSpace(os.Getenv("WHALEISLE_STACK_DUMP"))
-	if dump == "" {
-		return nil
-	}
-	probeTarget := fmt.Sprintf("%s.%d.0", dump, os.Getpid())
-	if launcherctl.IsolatedDesktopRun() {
-		if _, err := launcherctl.ValidateIsolatedDiagnosticPath(probeTarget); err != nil {
-			return fmt.Errorf("stack dump path %q: %w", probeTarget, err)
-		}
-	}
-	go func() {
-		for i := 0; i < 10; i++ {
-			time.Sleep(20 * time.Second)
-			target := fmt.Sprintf("%s.%d.%d", dump, os.Getpid(), i)
-			var (
-				f   *os.File
-				err error
-			)
-			if launcherctl.IsolatedDesktopRun() {
-				f, _, err = launcherctl.OpenIsolatedDiagnosticFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-			} else {
-				f, err = os.Create(target)
-			}
-			if err == nil {
-				_ = pprof.Lookup("goroutine").WriteTo(f, 2)
-				_ = f.Close()
-			}
-		}
-	}()
-	return nil
+	return launcherctl.StartStackDump()
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == desktopupdate.NativeCatalogTrustProbe {
-		if len(os.Args) != 2 {
-			fmt.Fprintln(os.Stderr, "The offline catalog trust report does not take arguments")
-			os.Exit(2)
-		}
-		if err := desktopupdate.WriteNativeCatalogTrustReport(os.Stdout, buildVersion); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+	if launcherctl.RunCatalogTrustProbeIfRequested(buildVersion) {
 		return
 	}
+	launchArgs := launcherctl.ParseLaunchArgs()
 	if handleNativeRecoveryProcess() {
 		return
 	}
@@ -2341,7 +2096,7 @@ func main() {
 		return
 	}
 	// A stale stop request must not cold-start the desktop.
-	if len(os.Args) > 1 && os.Args[1] == "--managed-launcher-stop" {
+	if launchArgs.ManagedLauncherStop {
 		return
 	}
 	// A record that names a missing directory, or that cannot be read at all,
@@ -2393,7 +2148,7 @@ func main() {
 		state.showMainWindow()
 	})
 
-	go func() {
+	startup.RunWarmupAsync(func() {
 		theme.EnsureSkinFonts()
 		state.mu.Lock()
 		win := state.win
@@ -2405,7 +2160,7 @@ func main() {
 		_ = windowIcon()
 		_ = trayIcon()
 		chrome.WarmHeroBrandInks()
-	}()
+	})
 
 	mygo.App.WhenReady(func() {
 		startuptrace.Mark("app.when_ready")
@@ -2430,72 +2185,24 @@ func main() {
 				return
 			}
 		}
-		userData := paths.UserDataDir()
-		var profileRoot *os.Root
-		if paths.IsolatedDesktopRun() {
-			boundCanon, root, _, ok := paths.BoundIsolatedUserData()
-			if !ok || root == nil {
-				log.Println("isolated desktop: bound user data handle unavailable")
-				mygo.App.Quit()
-				return
-			}
-			userData = boundCanon
-			profileRoot = root
+		profile, ok := launcherctl.ResolveProfileHandle()
+		if !ok {
+			log.Println("isolated desktop: bound user data handle unavailable")
+			mygo.App.Quit()
+			return
 		}
+		userData := profile.UserData
 		if err := startAppLog(userData); err != nil {
 			log.Println("app log:", err)
 		}
 		state.mu.Lock()
 		state.coldStoresDir = userData
 		state.mu.Unlock()
-		if profileRoot != nil {
-			var cacheFetch func(context.Context, string) (string, error)
-			if imgRoot, imgDir, imgErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "images"), true); imgErr != nil {
-				log.Println("imgcache:", imgErr)
-			} else {
-				paths.RegisterBoundIsolatedRoot(imgRoot)
-				cache := imgcache.NewInRoot(imgDir, imgRoot)
-				chat.SetRemoteImageCache(cache)
-				cacheFetch = cache.Fetch
-			}
-			mediaRoot, mediaDir, mediaErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "media"), true)
-			if mediaErr != nil {
-				log.Println("media:", mediaErr)
-				media.Init(media.Config{})
-			} else {
-				paths.RegisterBoundIsolatedRoot(mediaRoot)
-				media.Init(media.Config{CacheDir: mediaDir, CacheRoot: mediaRoot, Fetch: cacheFetch})
-			}
-			if attRoot, attDir, attErr := paths.OpenBoundIsolatedSubdir(filepath.Join("cache", "attachments"), true); attErr != nil {
-				log.Println("attachments:", attErr)
-				session.SetAttachmentCacheRoot("", nil)
-			} else {
-				paths.RegisterBoundIsolatedRoot(attRoot)
-				session.SetAttachmentCacheRoot(attDir, attRoot)
-			}
-		} else {
-			imgDir := imgcache.Dir(userData)
-			if err := os.MkdirAll(imgDir, 0o755); err != nil {
-				log.Println("imgcache:", err)
-				media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media")})
-			} else {
-				cache := imgcache.New(imgDir)
-				media.Init(media.Config{CacheDir: filepath.Join(userData, "cache", "media"), Fetch: cache.Fetch})
-				chat.SetRemoteImageCache(cache)
-				attDir := filepath.Join(userData, "cache", "attachments")
-				session.SetAttachmentCacheDir(attDir)
-			}
+		if cache := profile.InitCaches(); cache != nil {
+			chat.SetRemoteImageCache(cache)
 		}
 
-		var (
-			cfgStore *config.Store
-			err      error
-		)
-		if profileRoot != nil {
-			cfgStore, err = config.OpenInRoot(userData, profileRoot)
-		} else {
-			cfgStore, err = config.Open(userData)
-		}
+		cfgStore, err := profile.OpenConfig()
 		if err != nil {
 			// The parse failure itself is for the log; the dialog names the
 			// file and what to do about it.
@@ -2507,21 +2214,22 @@ func main() {
 		if p, err := cfgStore.Appearance(); err == nil {
 			theme.SetPreferences(p)
 		}
-		go func(themeID string) {
-			th := theme.Resolve(themeID)
+		initialThemeID := cfgStore.Get().Theme
+		startup.RunWarmupAsync(func() {
+			th := theme.Resolve(initialThemeID)
 			for _, dark := range []bool{false, true} {
 				c := th.Active(dark)
 				_ = chrome.HeroBrandMark(chrome.Color(c.FG))
 				_ = chrome.HeroBrandMark(chrome.Color(c.Muted))
 			}
-		}(cfgStore.Get().Theme)
+		})
 		// Window-scoped Ctrl+Shift+I / Cmd+Alt+I, gated like the native shell
 		// (devtools-shortcut.js:16-19): development always allows it, packaged
 		// builds only with the openDevTools setting on.
 		desktopwebview.SetDevToolsShortcutAllowed(func() bool {
 			return !mygo.App.IsPackaged() || cfgStore.Get().OpenDevTools
 		})
-		state.openStartupRecoveryInRoot(userData, profileRoot, cfgStore)
+		profile.OpenStartupRecovery(state.launcherController(), cfgStore, buildVersion)
 		// A value left over from an older build names a Host this app was not
 		// built against; correcting it here keeps a fallback launch honest
 		// without asking the operator what that field means.
@@ -2545,20 +2253,14 @@ func main() {
 		state.mu.Unlock()
 		state.launcherController().SetCloseToTray(cfg.CloseToTray)
 
-		if creds, err := credentials.LoadInRoot(userData, profileRoot); err != nil {
+		if creds, err := profile.LoadCredentials(); err != nil {
 			log.Println("credentials:", err)
 		} else {
 			state.mu.Lock()
 			// Electron welcome-window gate: a profile without a stored API key
 			// sees the welcome window before the workbench opens.
 			state.credsMissing = strings.TrimSpace(creds.APIKey) == ""
-			var markerErr error
-			if profileRoot != nil {
-				_, markerErr = profileRoot.Stat(welcomeMarker)
-			} else {
-				_, markerErr = os.Stat(filepath.Join(userData, welcomeMarker))
-			}
-			state.welcomeDone = markerErr == nil
+			state.welcomeDone = profile.HasMarker(welcomeMarker)
 			state.mu.Unlock()
 		}
 		startuptrace.Mark("config.loaded")
@@ -2582,7 +2284,7 @@ func main() {
 		// isolated QA run needs the same thing, and it is also the run that
 		// skips the desktop system integration (URL scheme, autostart, tray),
 		// so the flag must not be dropped there.
-		background := slices.Contains(os.Args, "--background")
+		background := launchArgs.Background
 		endTheme := startuptrace.Begin("boot.theme")
 		th := theme.Resolve(cfg.Theme)
 		bgColor := th.BackgroundColor()
@@ -2629,7 +2331,7 @@ func main() {
 		state.trajActualDur = false // dsh.trajectory.duration default (sequence view)
 		state.trajDetailTab = "overview"
 		state.mu.Unlock()
-		state.openResumeInRoot(userData, profileRoot)
+		state.openResumeForProfile(profile)
 		stateKey := "main"
 		if isolatedDesktopRun() {
 			stateKey = ""
@@ -2880,7 +2582,9 @@ func main() {
 			if err := setupSystemNotifications(); err != nil {
 				log.Println("system notifications:", err)
 			}
-			consumeSystemToastActivation(os.Args[1:])
+			if len(launchArgs.Args) > 1 {
+				consumeSystemToastActivation(launchArgs.Args[1:])
+			}
 		}
 		if earlyBoot {
 			state.completeBootWindowAttach(win)
@@ -2958,79 +2662,40 @@ func (s *mainState) triggerDeferredColdStores(userData string, ops *deferredCold
 	s.coldStoresOnce.Do(func() {
 		ctx := s.lifecycleContext()
 		resolved := s.defaultDeferredColdStoreOps(ops)
-		go func() {
-			defer close(done)
-			s.loadDeferredColdStores(ctx, userData, resolved)
-		}()
+		tasks := []func(context.Context){
+			func(ctx context.Context) { s.commitDeferredIMStore(ctx, userData, resolved.openIM) },
+			func(ctx context.Context) {
+				if asst, err := resolved.openAssistant(userData); err != nil {
+					log.Println("assistant:", err)
+					if ctx.Err() == nil {
+						s.assistantService().EnsureAssistantStore()
+					}
+				} else if ctx.Err() == nil {
+					s.assistantService().AttachAssistantStore(asst)
+				}
+			},
+			func(ctx context.Context) { s.commitDeferredProactive(ctx, userData, resolved.openProactive) },
+			func(ctx context.Context) { resolved.openCustomPanels(userData) },
+			func(ctx context.Context) {
+				if roster, err := resolved.openDshbotRoster(userData); err != nil {
+					log.Println("dshbot roster:", err)
+				} else if ctx.Err() == nil {
+					s.assistantService().AttachDshbotRoster(roster)
+				}
+			},
+			func(ctx context.Context) { s.commitDeferredSSHTunnel(ctx, userData, resolved.loadSSHTunnel) },
+			func(ctx context.Context) { s.commitDeferredPhoneDevices(ctx, userData, resolved.openPhoneDevices) },
+		}
+		startup.StartColdStoresAsync(ctx, done, tasks, func() {
+			s.mu.Lock()
+			win := s.win
+			s.mu.Unlock()
+			if win != nil {
+				win.Update(func() {})
+			}
+		})
 	})
 	return done
-}
-
-func (s *mainState) loadDeferredColdStores(ctx context.Context, userData string, ops deferredColdStoreOps) {
-	if ctx.Err() != nil {
-		return
-	}
-	var wg sync.WaitGroup
-	wg.Add(7)
-	go func() {
-		defer wg.Done()
-		s.commitDeferredIMStore(ctx, userData, ops.openIM)
-	}()
-	go func() {
-		defer wg.Done()
-		if ctx.Err() != nil {
-			return
-		}
-		if asst, err := ops.openAssistant(userData); err != nil {
-			log.Println("assistant:", err)
-			if ctx.Err() == nil {
-				s.assistantService().EnsureAssistantStore()
-			}
-		} else if ctx.Err() == nil {
-			s.assistantService().AttachAssistantStore(asst)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		s.commitDeferredProactive(ctx, userData, ops.openProactive)
-	}()
-	go func() {
-		defer wg.Done()
-		if ctx.Err() != nil {
-			return
-		}
-		ops.openCustomPanels(userData)
-	}()
-	go func() {
-		defer wg.Done()
-		if ctx.Err() != nil {
-			return
-		}
-		if roster, err := ops.openDshbotRoster(userData); err != nil {
-			log.Println("dshbot roster:", err)
-		} else if ctx.Err() == nil {
-			s.assistantService().AttachDshbotRoster(roster)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		s.commitDeferredSSHTunnel(ctx, userData, ops.loadSSHTunnel)
-	}()
-	go func() {
-		defer wg.Done()
-		s.commitDeferredPhoneDevices(ctx, userData, ops.openPhoneDevices)
-	}()
-	wg.Wait()
-	if ctx.Err() != nil {
-		return
-	}
-	startuptrace.Mark("stores.opened")
-	s.mu.Lock()
-	win := s.win
-	s.mu.Unlock()
-	if win != nil {
-		win.Update(func() {})
-	}
 }
 
 func (s *mainState) commitDeferredIMStore(ctx context.Context, userData string, openFn func(string) (*imstore.Store, error)) {
@@ -3057,7 +2722,7 @@ func (s *mainState) commitDeferredIMStore(ctx context.Context, userData string, 
 		// A draft typed while the durable store was still opening moves with
 		// the swap; a saved draft on disk wins otherwise.
 		if prev := detachPrev; prev != nil {
-			if d := prev.Snapshot().Value.Draft; d != "" && imS.Snapshot().Value.Draft == "" {
+			if d := prev.Published().Value.Draft; d != "" && imS.Published().Value.Draft == "" {
 				imS.SetDraft("", d)
 			}
 		}
@@ -3269,31 +2934,33 @@ func (s *mainState) finishBootPreparation(win *mygo.Window) {
 
 // beginWorkbenchBoot prepares automatic Host startup without changing the user's route.
 func (s *mainState) beginWorkbenchBoot(cfg config.Config, win *mygo.Window) {
-	s.launcherController().BeginBootPreparation()
-	go func() {
-		defer s.finishBootPreparation(win)
-		canStartAfterRecovery := s.recoverImportBeforeStart()
-		cfg = s.ensureLaunchWorkspace(cfg)
-		if s.coldStartupAllowed(cfg, canStartAfterRecovery) {
-			s.mu.Lock()
-			quitting := s.quitting
-			s.mu.Unlock()
-			if quitting {
-				return
+	startup.RunBootPreparationAsync(
+		s.launcherController().BeginBootPreparation,
+		func() {
+			canStartAfterRecovery := s.recoverImportBeforeStart()
+			cfg = s.ensureLaunchWorkspace(cfg)
+			if s.coldStartupAllowed(cfg, canStartAfterRecovery) {
+				s.mu.Lock()
+				quitting := s.quitting
+				s.mu.Unlock()
+				if quitting {
+					return
+				}
+				s.launcherController().MarkColdStartBusy()
+				startHarness(cfg)
+			} else {
+				// The page stays. A declined automatic start is still the opening
+				// state of a cold launch: it names the reason and offers the action
+				// that resolves it, instead of dropping the user into a workbench
+				// with a status strip. Only when the window shows the Host starting
+				// does the page hand over (recordStartupWorkspaceReady).
+				s.mu.Lock()
+				s.coldStartSkipped = true
+				s.mu.Unlock()
 			}
-			s.launcherController().MarkColdStartBusy()
-			startHarness(cfg)
-		} else {
-			// The page stays. A declined automatic start is still the opening
-			// state of a cold launch: it names the reason and offers the action
-			// that resolves it, instead of dropping the user into a workbench
-			// with a status strip. Only when the window shows the Host starting
-			// does the page hand over (recordStartupWorkspaceReady).
-			s.mu.Lock()
-			s.coldStartSkipped = true
-			s.mu.Unlock()
-		}
-	}()
+		},
+		func() { s.finishBootPreparation(win) },
+	)
 }
 
 func applyAppearance(id string) {
@@ -3308,30 +2975,26 @@ func applyAppearance(id string) {
 }
 
 func (s *mainState) tryHydrateViewTabsFromHarness(setStore *settingsstore.Store, hydrated *atomic.Bool) {
-	if setStore == nil || hydrated == nil || hydrated.Load() {
-		return
-	}
-	on, ok := setStore.ViewTabsEnabled()
-	if !ok || !hydrated.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		s.mu.Lock()
-		s.desktopDraft.showViewTabs = on
-		cfgStore := s.cfgStore
-		win := s.win
-		s.mu.Unlock()
-		if cfgStore != nil {
-			if err := migrateViewTabsSetting(cfgStore, !on); err != nil {
-				log.Printf("desktop: migrate view tabs setting: %v", err)
-				hydrated.Store(false)
-				return
+	workbench.HydrateViewTabsAsync(
+		setStore,
+		hydrated,
+		func(on bool) *config.Store {
+			s.mu.Lock()
+			s.desktopDraft.showViewTabs = on
+			cfgStore := s.cfgStore
+			s.mu.Unlock()
+			return cfgStore
+		},
+		migrateViewTabsSetting,
+		func() {
+			s.mu.Lock()
+			win := s.win
+			s.mu.Unlock()
+			if win != nil {
+				win.Update(func() {})
 			}
-		}
-		if win != nil {
-			win.Update(func() {})
-		}
-	}()
+		},
+	)
 }
 
 func mainView(c *ui.Context) {
@@ -3464,7 +3127,7 @@ func mainView(c *ui.Context) {
 	}
 	if !state.settingsLaunchHandled {
 		state.settingsLaunchHandled = true
-		if slices.Contains(os.Args, "--settings") {
+		if launcherctl.ParseLaunchArgs().OpenSettings {
 			state.setMainRouteLocked(routeSettings)
 			state.settingsDesktopActive = true
 			state.seedDesktopDraft()
@@ -3663,7 +3326,7 @@ func mainView(c *ui.Context) {
 	}
 	imOnboardingRendered := false
 	defer func() {
-		if !imOnboardingRendered && imStore != nil && imStore.Onboarding.Snapshot().Value.Open {
+		if !imOnboardingRendered && imStore != nil && imStore.Onboarding.Published().Value.Open {
 			imStore.Onboarding.Hide()
 		}
 	}()
@@ -3748,7 +3411,7 @@ func mainView(c *ui.Context) {
 		prRefreshed = true
 	}
 	if gitBlocked == "" && (gitChanged || prRefreshed) {
-		refreshed := gitCtl.Snapshot()
+		refreshed := gitCtl.Published()
 		gitBranch = refreshed.Branch
 		gitDirty = refreshed.Dirty
 		gitRepositoryStatus = refreshed.RepositoryStatus
@@ -3882,8 +3545,8 @@ func mainView(c *ui.Context) {
 		minimalOfferOpen ||
 		dirPickOpen ||
 		imageLightboxPath != "" ||
-		state.accountLogin.Snapshot().Visible ||
-		state.accountSignOut.Snapshot().Open
+		state.accountLogin.Published().Visible ||
+		state.accountSignOut.Published().Open
 	chrome.SetBackdropOverlayActive(modalOverlayActive)
 	wallpaperDraw := state.wallpaperPainter(wallpaperPath, true, c.Preferences().ReduceMotion)
 	ui.Column(c).Fill().Background(canvasFill).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -4051,7 +3714,7 @@ func mainView(c *ui.Context) {
 		)
 		currentSettingsView := func() settingsstore.ViewState {
 			if !settingsViewReady && setStore != nil {
-				settingsView = setStore.Snapshot().Value
+				settingsView = setStore.Published().Value
 				settingsViewReady = true
 			}
 			return settingsView
@@ -4192,9 +3855,9 @@ func mainView(c *ui.Context) {
 				if accountActive && !embeddedActive {
 					usageSnap := usagestore.ViewState{}
 					if usageStore != nil {
-						usageSnap = usageStore.Snapshot().Value
+						usageSnap = usageStore.Published().Value
 					}
-					loginState := state.accountLogin.Snapshot()
+					loginState := state.accountLogin.Published()
 					signOutState := state.accountSignOutAccess()
 					if usageSnap.AuthorizeURL == "" && loginState.URL != "" {
 						usageSnap.AuthorizeURL = loginState.URL
@@ -4224,7 +3887,7 @@ func mainView(c *ui.Context) {
 								state.refuseHostAction()
 								return
 							}
-							if profile := usageStore.Snapshot().Value.Details.Profile.Value; profile.AvatarURL != nil {
+							if profile := usageStore.Published().Value.Details.Profile.Value; profile.AvatarURL != nil {
 								settings.RetryAccountAvatar(*profile.AvatarURL, func() {
 									if win != nil {
 										win.Invalidate()
@@ -4267,7 +3930,7 @@ func mainView(c *ui.Context) {
 						},
 					}
 				} else if usageStore != nil {
-					usageSnap := usageStore.Snapshot().Value
+					usageSnap := usageStore.Published().Value
 					status := usageSnap.AccountStatus
 					accountSection = &settings.AccountAccess{
 						ClientReady: usageSnap.ClientReady,
@@ -4302,36 +3965,14 @@ func mainView(c *ui.Context) {
 								state.mu.Unlock()
 								return
 							}
-							go func() {
-								refs := []string{settingsstore.CredRefAPIKey, settingsstore.CredRefGithubToken}
-								desc, err := settingsstore.DescribeCredentials(context.Background(), client, refs)
+							workbench.DescribeCredentialsAsync(client, func(note string) {
 								state.mu.Lock()
-								if err != nil {
-									state.credsHarnessNote = errcopy.Sentence(err)
-								} else {
-									labels := map[string]string{
-										settingsstore.CredRefAPIKey:      i18n.T(i18n.KeySettingsCredAPIKey),
-										settingsstore.CredRefGithubToken: i18n.T(i18n.KeySettingsCredGithub),
-									}
-									parts := make([]string, 0, len(refs))
-									for _, ref := range refs {
-										flag := i18n.T(i18n.KeySettingsCredNotConfigured)
-										if desc[ref].Configured {
-											flag = i18n.T(i18n.KeySettingsCredConfigured)
-										}
-										label := labels[ref]
-										if label == "" {
-											label = ref
-										}
-										parts = append(parts, fmt.Sprintf(i18n.T(i18n.KeySettingsCredDescribeItem), label, flag))
-									}
-									state.credsHarnessNote = strings.Join(parts, " · ")
-								}
+								state.credsHarnessNote = note
 								state.mu.Unlock()
 								if win != nil {
 									win.Update(func() {})
 								}
-							}()
+							})
 						},
 					}
 				}
@@ -4378,17 +4019,16 @@ func mainView(c *ui.Context) {
 								state.refuseHostAction()
 								return
 							}
-							go func() {
-								on, err := settingsstore.ProductAnalyticsEnabled(context.Background(), client)
+							workbench.RefreshProductAnalyticsAsync(client, func(on, ok bool) {
 								state.mu.Lock()
-								if err == nil {
+								if ok {
 									state.analyticsEnabled = &on
 								}
 								state.mu.Unlock()
 								if win != nil {
 									win.Update(func() {})
 								}
-							}()
+							})
 						},
 					}
 				}
@@ -4491,7 +4131,7 @@ func mainView(c *ui.Context) {
 					marketViewState := marketstore.ViewState{}
 					if marketStore != nil {
 						marketStore.EnsureInventory(context.Background())
-						marketViewState = marketStore.Snapshot().Value
+						marketViewState = marketStore.Published().Value
 					}
 					pluginRows := make([]settings.PluginRow, 0, len(marketViewState.Rows))
 					for _, row := range marketViewState.Rows {
@@ -4870,7 +4510,7 @@ func mainView(c *ui.Context) {
 						manager := state.agentPresetManager
 						state.mu.Unlock()
 						if manager != nil && state.settingsTabShouldRefresh("agent-presets", settingsTabOwner{gen: st.Generation, ref: manager}) {
-							go manager.Refresh(context.Background())
+							workbench.RefreshAgentPresetsAsync(manager)
 						}
 					},
 					OnSelectVoice: func() {
@@ -5082,8 +4722,7 @@ func mainView(c *ui.Context) {
 						}
 						// The write leaves the UI thread: a network drive or a
 						// scanning antivirus must not freeze input and paint.
-						go func() {
-							writeErr := os.WriteFile(path, data, 0600)
+						workbench.WriteExportFileAsync(path, data, func(writeErr error) {
 							if writeErr != nil {
 								mygo.RunOnMain(func() {
 									if !win.IsDestroyed() {
@@ -5091,7 +4730,7 @@ func mainView(c *ui.Context) {
 									}
 								})
 							}
-						}()
+						})
 					},
 					OnCopyInstallLog: func(log string) {
 						if strings.TrimSpace(log) != "" {
@@ -5121,25 +4760,21 @@ func mainView(c *ui.Context) {
 							state.refuseHostAction()
 							return
 						}
-						scheduler := schedStore
-						go scheduler.Refresh(context.Background(), sid)
+						workbench.RefreshScheduleAsync(schedStore, sid)
 					},
 					OnDelete: func(id string) {
 						if schedStore == nil {
 							state.refuseHostAction()
 							return
 						}
-						scheduler := schedStore
-						go scheduler.Delete(context.Background(), sid, id)
+						workbench.DeleteScheduleAsync(schedStore, sid, id)
 					},
 					OnHistory: func(id string) {
 						if schedStore == nil {
 							state.refuseHostAction()
 							return
 						}
-						scheduler := schedStore
-						go func() {
-							text, err := scheduler.History(context.Background(), sid, id)
+						workbench.LoadScheduleHistoryAsync(schedStore, sid, id, func(text string, err error) {
 							state.mu.Lock()
 							if err == nil {
 								state.scheduleHistoryText = text
@@ -5152,7 +4787,7 @@ func mainView(c *ui.Context) {
 							if win != nil {
 								win.Update(func() {})
 							}
-						}()
+						})
 					},
 					OnOpenSession: state.openScheduleSession,
 					OnSaveTitle: func(id, title string) {
@@ -5160,32 +4795,30 @@ func mainView(c *ui.Context) {
 							state.notifyUser(win, hostNotReadyToast())
 							return
 						}
-						scheduler := schedStore
-						go func() {
-							if err := scheduler.UpdateTitle(context.Background(), sid, id, title); err != nil {
+						workbench.SaveScheduleTitleAsync(schedStore, sid, id, title, func(err error) {
+							if err != nil {
 								state.notifyUser(win, saveFailedToast(i18n.T(i18n.KeyCmdSaveTitle), err))
 								return
 							}
 							if win != nil {
 								win.Update(func() {})
 							}
-						}()
+						})
 					},
 					OnSavePrompt: func(id, prompt string) {
 						if schedStore == nil {
 							state.notifyUser(win, hostNotReadyToast())
 							return
 						}
-						scheduler := schedStore
-						go func() {
-							if err := scheduler.UpdatePrompt(context.Background(), sid, id, prompt); err != nil {
+						workbench.SaveSchedulePromptAsync(schedStore, sid, id, prompt, func(err error) {
+							if err != nil {
 								state.notifyUser(win, saveFailedToast(i18n.T(i18n.KeyCmdSavePrompt), err))
 								return
 							}
 							if win != nil {
 								win.Update(func() {})
 							}
-						}()
+						})
 					},
 					OnNewTask: func(prompt string) {
 						state.startScheduleTask(win, sessions, prompt)
@@ -5239,24 +4872,16 @@ func mainView(c *ui.Context) {
 						state.openWebViewHostPlugin(st.Endpoint.Origin, desktopwebview.PluginIM)
 					},
 					OnEnablePlugin: func() {
-						go func() {
-							ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-							defer cancel()
-							if _, err := callDesktopPlugin(ctx, "pluginManager/setBundleEnabled", map[string]any{"name": "dsh-im", "enabled": true}); err != nil {
+						workbench.EnablePluginBundleAsync(callDesktopPlugin, state.cfgStore, "dsh-im", dropDisabledPlugin, func(err error) {
+							if err != nil {
 								state.notifyUser(win, saveFailedToast(i18n.T(i18n.KeyCmdEnableDshIm), err))
 								return
-							}
-							if state.cfgStore != nil {
-								if err := dropDisabledPlugin(state.cfgStore, "dsh-im"); err != nil {
-									state.notifyUser(win, saveFailedToast(i18n.T(i18n.KeyCmdEnableDshIm), err))
-									return
-								}
 							}
 							state.notifyUser(win, i18n.T(i18n.KeyCmdDshImEnabledRestartTheAppIfThePageS))
 							if win != nil {
 								win.Update(func() {})
 							}
-						}()
+						})
 					},
 					OnSend: func(channelID, text string) {
 						imStore.SendDraft(context.Background(), channelID, text)
@@ -5429,8 +5054,7 @@ func mainView(c *ui.Context) {
 						}
 						// The write leaves the UI thread; the failure state is
 						// only ever mutated back on it.
-						go func() {
-							writeErr := os.WriteFile(path, data, 0600)
+						workbench.WriteExportFileAsync(path, data, func(writeErr error) {
 							mygo.RunOnMain(func() {
 								if writeErr != nil {
 									*exportFailure = errcopy.Sentence(writeErr)
@@ -5439,7 +5063,7 @@ func mainView(c *ui.Context) {
 									win.Invalidate()
 								}
 							})
-						}()
+						})
 					},
 					OnOpenSession: func(id string) {
 						if sessions == nil {
@@ -5466,10 +5090,10 @@ func mainView(c *ui.Context) {
 						usageStore.Refresh(context.Background(), sid)
 					},
 					OnOpenUsageWeb: func() {
-						state.openAccountUsage(usageStore.Snapshot().Value.UsageURL, "usage")
+						state.openAccountUsage(usageStore.Published().Value.UsageURL, "usage")
 					},
 					OnOpenTopUp: func() {
-						state.openAccountTopUp(usageStore.Snapshot().Value.TopUpURL)
+						state.openAccountTopUp(usageStore.Published().Value.TopUpURL)
 					},
 					OnCopyUsageURL: func(u string) {
 						if strings.TrimSpace(u) != "" {
@@ -5517,7 +5141,7 @@ func mainView(c *ui.Context) {
 					var usageJobsToday *int
 					usageBalance := ""
 					if usageStore != nil {
-						us := usageStore.Snapshot().Value
+						us := usageStore.Published().Value
 						usageBalance = us.BalanceSummary
 						if n, ok := usagestore.TodayJobCount(us.DayBuckets); ok {
 							usageJobsToday = &n
@@ -5666,12 +5290,9 @@ func mainView(c *ui.Context) {
 							} else if complete == nil {
 								sessions.OpenWorkspacePath(context.Background(), path, "", "")
 							} else {
-								go func() {
-									ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-									defer cancel()
-									err := sessions.OpenHistoryReferenceOnHost(ctx, turnFileScope, path)
+								workbench.OpenHistoryReferenceAsync(sessions, turnFileScope, path, func(err error) {
 									mygo.RunOnMain(func() { finish(err) })
-								}()
+								})
 							}
 							return
 						}
@@ -5694,7 +5315,7 @@ func mainView(c *ui.Context) {
 					// The sidebar account seat mirrors the settings account row.
 					accountUsage := usagestore.ViewState{}
 					if state.usage != nil {
-						accountUsage = state.usage.Snapshot().Value
+						accountUsage = state.usage.Published().Value
 					}
 					uFrame := state.updaterCenter().FrameSnapshot()
 					assistantNavName := asstSvc.WhaleNavName()
@@ -6065,12 +5686,7 @@ func mainView(c *ui.Context) {
 							state.mu.Lock()
 							tunnel := state.sshTunnel
 							state.mu.Unlock()
-							hostPick := false
-							if tunnel != nil {
-								if _, st, _ := tunnel.Snapshot(); st == sshremote.TunnelConnected {
-									hostPick = true
-								}
-							}
+							hostPick := workbench.IsTunnelConnected(tunnel)
 							if hostPick && sessions != nil {
 								state.openDirectoryPicker(sessions, win, "mention")
 								return
@@ -6131,8 +5747,7 @@ func mainView(c *ui.Context) {
 							if len(paths) == 0 {
 								return
 							}
-							go func() {
-								text, err := sessions.TranscribeAudioFile(context.Background(), paths[0])
+							workbench.TranscribeAudioFileAsync(sessions, paths[0], func(text string, err error) {
 								if err != nil {
 									sessions.SetLastAction(errcopy.Sentence(err))
 									if win != nil {
@@ -6143,7 +5758,7 @@ func mainView(c *ui.Context) {
 								if win != nil {
 									win.Update(func() { composer.AppendTranscript(&activeDraft.Text, text) })
 								}
-							}()
+							})
 						},
 						OnCycleComposerSpeech: func() {
 							if sessions == nil {
@@ -6581,7 +6196,7 @@ func mainView(c *ui.Context) {
 			navigationModel := ui.Local(c.Root(), "main-navigation-model", func() frame.Model { return frame.Model{} })
 			navAccountUsage := usagestore.ViewState{}
 			if state.usage != nil {
-				navAccountUsage = state.usage.Snapshot().Value
+				navAccountUsage = state.usage.Published().Value
 			}
 			*navigationModel = frame.Model{
 				Store: sessions, Sizes: &layout, ThemeID: themeID, SystemDark: systemDark,

@@ -550,28 +550,28 @@ func TestStoreRefreshDispatcherUpgradesPendingQuietRefreshToRedraw(t *testing.T)
 	var pendingRedraw []func()
 
 	// Quiet startup refresh queues RunOnMain without a redraw.
-	d.dispatch(false, func() {
+	d.Dispatch(false, func() {
 		quietCalls++
-		pendingQuiet = append(pendingQuiet, func() { d.beginWork(false) })
+		pendingQuiet = append(pendingQuiet, func() { d.BeginWork(false) })
 	}, func() {
 		redrawCalls++
-		pendingRedraw = append(pendingRedraw, func() { d.beginWork(true) })
+		pendingRedraw = append(pendingRedraw, func() { d.BeginWork(true) })
 	})
 	if quietCalls != 1 || redrawCalls != 0 {
 		t.Fatalf("unexpected initial dispatch counts: quiet=%d redraw=%d", quietCalls, redrawCalls)
 	}
 
 	// Second quiet refresh coalesces while quiet work is still pending.
-	d.dispatch(false, func() { quietCalls++ }, func() { redrawCalls++ })
+	d.Dispatch(false, func() { quietCalls++ }, func() { redrawCalls++ })
 	if quietCalls != 1 {
 		t.Fatalf("duplicate quiet refresh was not coalesced: %d", quietCalls)
 	}
 
 	// Redraw-worthy refresh (e.g. startup workspace/list error) arrives before the
 	// quiet RunOnMain task drains: it must NOT be dropped.
-	d.dispatch(true, func() { quietCalls++ }, func() {
+	d.Dispatch(true, func() { quietCalls++ }, func() {
 		redrawCalls++
-		pendingRedraw = append(pendingRedraw, func() { d.beginWork(true) })
+		pendingRedraw = append(pendingRedraw, func() { d.BeginWork(true) })
 	})
 	if redrawCalls != 1 {
 		t.Fatalf("redraw-worthy refresh was dropped behind pending quiet refresh: redraw=%d", redrawCalls)
@@ -584,7 +584,7 @@ func TestStoreRefreshDispatcherUpgradesPendingQuietRefreshToRedraw(t *testing.T)
 	for _, fn := range pendingRedraw {
 		fn()
 	}
-	d.dispatch(true, func() { quietCalls++ }, func() { redrawCalls++ })
+	d.Dispatch(true, func() { quietCalls++ }, func() { redrawCalls++ })
 	if redrawCalls != 2 {
 		t.Fatalf("post-drain redraw dispatch failed: redraw=%d", redrawCalls)
 	}

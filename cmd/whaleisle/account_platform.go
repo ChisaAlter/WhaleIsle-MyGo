@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"errors"
-	"reflect"
 	"runtime"
 	"sync"
 	"time"
 
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/desktop/platformview"
 	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/ui/i18n"
@@ -109,8 +109,7 @@ func (s *mainState) openAccountPlatform(page, source string) {
 		s.closeAccountPlatform()
 		return
 	}
-	go func() {
-		session, err := sup.PlatformSession(ctx)
+	workbench.FetchPlatformSessionAsync(ctx, sup, func(session platformview.Session, err error) {
 		win.Update(func() {
 			s.mu.Lock()
 			current := s.accountReturn.platform == lease && s.bootStatus.Generation == generation && s.mainRouteCurrentLocked(route)
@@ -173,33 +172,21 @@ func (s *mainState) openAccountPlatform(page, source string) {
 			s.mu.Unlock()
 			host.SetVisible(true)
 			// Revoke the document on sign-out, account replacement or Host restart.
-			go func() {
-				ticker := time.NewTicker(time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						host.SetAccountLocale(i18n.Locale())
-						next, e := sup.PlatformSession(ctx)
-						if e != nil || !reflect.DeepEqual(next, session) {
-							win.Update(func() {
-								s.mu.Lock()
-								active := s.accountReturn.platform == lease
-								s.mu.Unlock()
-								if active {
-									s.closeAccountPlatform()
-									s.reportAccountAction(errors.New(i18n.T(i18n.KeyCmdPlatformAccountChanged)))
-								}
-							})
-							return
-						}
+			workbench.WatchPlatformSessionAsync(ctx, sup, session, func() {
+				host.SetAccountLocale(i18n.Locale())
+			}, func() {
+				win.Update(func() {
+					s.mu.Lock()
+					active := s.accountReturn.platform == lease
+					s.mu.Unlock()
+					if active {
+						s.closeAccountPlatform()
+						s.reportAccountAction(errors.New(i18n.T(i18n.KeyCmdPlatformAccountChanged)))
 					}
-				}
-			}()
+				})
+			})
 		})
-	}()
+	})
 }
 
 func platformClientOS() string {

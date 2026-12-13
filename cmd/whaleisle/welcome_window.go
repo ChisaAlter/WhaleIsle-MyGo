@@ -2,11 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"whaleisle/internal/errcopy"
@@ -15,12 +11,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/accountlogin"
+	launcherctl "whaleisle/internal/app/launcher"
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/config"
-	"whaleisle/internal/credentials"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/paths"
-	settingsstore "whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
@@ -133,9 +129,9 @@ func (w *welcomeWindow) model() welcome.Model {
 	s.mu.Unlock()
 	usage := usagestore.ViewState{}
 	if usageStore != nil {
-		usage = usageStore.Snapshot().Value
+		usage = usageStore.Published().Value
 	}
-	login := s.accountLogin.Snapshot()
+	login := s.accountLogin.Published()
 	active := login.Busy || accountlogin.Active(usage.AttemptPhase)
 	authURL := strings.TrimSpace(login.URL)
 	if authURL == "" {
@@ -260,44 +256,38 @@ func (w *welcomeWindow) saveAPIKey() {
 	w.note, w.noteErr = "", false
 	w.refresh()
 	win := w.win
-	go func() {
-		targetDir, profileRoot, err := isolatedCredentialsTarget(paths.UserDataDir())
-		var existing credentials.Credentials
-		if err == nil {
-			existing, err = credentials.LoadInRoot(targetDir, profileRoot)
-			if err != nil {
-				err = fmt.Errorf("%s: %w", i18n.T(i18n.KeyCmdCouldNotReadTheExistingCredentials), err)
-			} else {
-				existing.APIKey = key
-				err = credentials.SaveSharedProfileInRoot(targetDir, profileRoot, existing)
-			}
-		}
-		if win == nil || win.IsDestroyed() {
-			return
-		}
-		win.Update(func() {
-			w.busy = false
-			if err != nil {
-				w.note, w.noteErr = i18n.T(i18n.KeyWelcomeKeyFailed)+": "+errcopy.Sentence(err), true
+	workbench.SaveWelcomeAPIKeyAsync(
+		paths.UserDataDir(),
+		key,
+		isolatedCredentialsTarget,
+		func(loadErr error) error {
+			err := fmt.Errorf("%s: %w", i18n.T(i18n.KeyCmdCouldNotReadTheExistingCredentials), loadErr)
+			return err
+		},
+		func(err error) {
+			if win == nil || win.IsDestroyed() {
 				return
 			}
-			s := &state
-			s.mu.Lock()
-			s.credsMissing = false
-			s.mu.Unlock()
-			s.dshMu.Lock()
-			client := s.dshClient
-			s.dshMu.Unlock()
-			if client != nil {
-				go func() {
-					if syncErr := settingsstore.SyncAPIKeyToHarness(context.Background(), client, key); syncErr != nil {
-						log.Printf("welcome: credentials/set: %v", syncErr)
-					}
-				}()
-			}
-			w.finish()
-		})
-	}()
+			win.Update(func() {
+				w.busy = false
+				if err != nil {
+					w.note, w.noteErr = i18n.T(i18n.KeyWelcomeKeyFailed)+": "+errcopy.Sentence(err), true
+					return
+				}
+				s := &state
+				s.mu.Lock()
+				s.credsMissing = false
+				s.mu.Unlock()
+				s.dshMu.Lock()
+				client := s.dshClient
+				s.dshMu.Unlock()
+				if client != nil {
+					workbench.SyncAPIKeyToHarnessAsync(client, key)
+				}
+				w.finish()
+			})
+		},
+	)
 }
 
 // signIn reuses the desktop account login RPC. The Electron welcome backend
@@ -325,7 +315,9 @@ func (w *welcomeWindow) signIn() {
 	w.signingIn, w.sawActive = true, false
 	w.note, w.noteErr = i18n.T(i18n.KeyWelcomeSignInStarting), false
 	w.refresh()
-	go w.runSignIn(context.Background(), s, client, s.openAccountAuthorizationBrowser)
+	workbench.RunWelcomeSignInAsync(func(ctx context.Context) {
+		w.runSignIn(ctx, s, client, s.openAccountAuthorizationBrowser)
+	})
 }
 
 func (w *welcomeWindow) runSignIn(ctx context.Context, s *mainState, client *dsh.Client, opener func(string) error) {
@@ -378,7 +370,7 @@ func (w *welcomeWindow) cancelSignIn() {
 	usage, sessions := s.usage, s.sessions
 	s.mu.Unlock()
 	if client != nil && usage != nil {
-		if attemptID := strings.TrimSpace(usage.Snapshot().Value.AttemptID); attemptID != "" {
+		if attemptID := strings.TrimSpace(usage.Published().Value.AttemptID); attemptID != "" {
 			s.cancelAccountSignIn(client, attemptID, usage, sessions)
 		}
 	}
@@ -389,14 +381,14 @@ func (w *welcomeWindow) cancelSignIn() {
 
 func (w *welcomeWindow) authorizeURL() string {
 	s := &state
-	if url := strings.TrimSpace(s.accountLogin.Snapshot().URL); url != "" {
+	if url := strings.TrimSpace(s.accountLogin.Published().URL); url != "" {
 		return url
 	}
 	s.mu.Lock()
 	usage := s.usage
 	s.mu.Unlock()
 	if usage != nil {
-		return strings.TrimSpace(usage.Snapshot().Value.AuthorizeURL)
+		return strings.TrimSpace(usage.Published().Value.AuthorizeURL)
 	}
 	return ""
 }
@@ -422,7 +414,7 @@ func (w *welcomeWindow) poll() {
 	if usage == nil {
 		return
 	}
-	snap := usage.Snapshot().Value
+	snap := usage.Published().Value
 	if usagestore.AccountSignedIn(snap) {
 		w.finish()
 		return
@@ -430,7 +422,7 @@ func (w *welcomeWindow) poll() {
 	if !w.signingIn {
 		return
 	}
-	login := s.accountLogin.Snapshot()
+	login := s.accountLogin.Published()
 	active := login.Busy || accountlogin.Active(snap.AttemptPhase)
 	switch {
 	case login.Error != "":
@@ -451,22 +443,14 @@ func (w *welcomeWindow) startPoll() {
 	w.polling = true
 	stop := make(chan struct{})
 	w.stopPoll = stop
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				win := w.win
-				if win == nil || win.IsDestroyed() {
-					return
-				}
-				win.Update(func() { w.poll() })
-			}
+	workbench.StartPeriodicPoll(stop, time.Second, func() bool {
+		win := w.win
+		if win == nil || win.IsDestroyed() {
+			return false
 		}
-	}()
+		win.Update(func() { w.poll() })
+		return true
+	})
 }
 
 func (w *welcomeWindow) stopPolling() {
@@ -528,34 +512,5 @@ func welcomeKeyAssignment(key string) bool {
 // profile that skipped or completed it is never gated again. Failures are
 // logged only: the marker is a convenience, never a startup condition.
 func writeWelcomeMarker(dir string) {
-	if paths.IsolatedDesktopRun() {
-		root, _, err := paths.OpenBoundIsolatedSubdir("", false)
-		if err != nil {
-			log.Println("welcome marker:", err)
-			return
-		}
-		defer root.Close()
-		f, err := root.OpenFile(welcomeMarker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			if !errors.Is(err, os.ErrExist) {
-				log.Println("welcome marker:", err)
-			}
-			return
-		}
-		_ = f.Close()
-		return
-	}
-	path := filepath.Join(dir, welcomeMarker)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		log.Println("welcome marker:", err)
-		return
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			log.Println("welcome marker:", err)
-		}
-		return
-	}
-	_ = f.Close()
+	launcherctl.WriteProfileMarker(dir, welcomeMarker)
 }

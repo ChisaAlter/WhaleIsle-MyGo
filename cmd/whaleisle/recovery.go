@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"os"
 	"strings"
-	"whaleisle/internal/errcopy"
 
 	"github.com/egoist/mygo"
+	launcherctl "whaleisle/internal/app/launcher"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/recovery"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/composer"
@@ -23,35 +23,20 @@ func resumeText(zh, en string) string {
 // openResume runs after the ordinary layout defaults, before starting the Host.
 // Loading a resume file never writes an editor buffer or executes a command.
 func (s *mainState) openResume(dir string) {
-	s.openResumeInRoot(dir, nil)
+	s.openResumeForProfile(launcherctl.ProfileHandle{UserData: dir})
 }
 
-func (s *mainState) openResumeInRoot(dir string, root *os.Root) {
-	var (
-		store *recovery.Store
-		err   error
-	)
-	if root != nil {
-		store, err = recovery.OpenInRoot(dir, root)
-	} else {
-		store, err = recovery.Open(dir)
-	}
+func (s *mainState) openResumeForProfile(profile launcherctl.ProfileHandle) {
+	store, saved, exists, err := profile.OpenRecoveryStore()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
-		log.Printf("resume: open %s: %v", dir, err)
+		log.Printf("resume: open %s: %v", profile.UserData, err)
 		s.resumeError = errcopy.Sentence(err)
 		return
 	}
 	s.resumeStore = store
-	saved := store.Snapshot()
-	var statErr error
-	if root != nil {
-		_, statErr = root.Stat(recovery.FileName)
-	} else {
-		_, statErr = os.Stat(store.Path())
-	}
-	if statErr != nil {
+	if !exists {
 		return
 	}
 	s.resumePendingSession = saved.SelectedSession

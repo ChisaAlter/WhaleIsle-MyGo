@@ -1,6 +1,7 @@
 package launcherctl
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	desktopcomponents "whaleisle/internal/desktop/components"
 	"whaleisle/internal/paths"
+	"whaleisle/internal/ui/i18n"
 )
 
 // RefreshComponents scans desktop components and bundled harness version off the
@@ -125,4 +127,63 @@ func ReadHarnessVersion() string {
 		return ""
 	}
 	return strings.TrimSpace(pkg.Version)
+}
+
+// RunWhaleBridgeStartAction executes WhaleBridge start/open/manage off the UI
+// thread, updating component activity and refreshing the component inventory.
+func (c *Controller) RunWhaleBridgeStartAction(id, action string, release func(), onDone func(err error)) {
+	if c == nil {
+		if release != nil {
+			release()
+		}
+		return
+	}
+	status := i18n.T(i18n.KeyCmdBridgeStarting)
+	if action != "start" {
+		status = i18n.T(i18n.KeyCmdOpeningWhalebridgeSettings)
+	}
+	c.SetComponentActivity(status, status, false)
+	go func() {
+		if release != nil {
+			defer release()
+		}
+		run := action
+		if action != "start" {
+			run = "start"
+		}
+		err := desktopcomponents.RunAction(paths.UserDataDir(), id, run)
+		msg := desktopcomponents.FormatActionError(id, action, err)
+		c.SetComponentActivity(msg, msg, false)
+		c.RefreshComponents()
+		if onDone != nil {
+			onDone(err)
+		}
+	}()
+}
+
+// RunWhaleBridgeInstallAction downloads and installs WhaleBridge off the UI
+// thread, updating component activity and refreshing the component inventory.
+func (c *Controller) RunWhaleBridgeInstallAction(id, action, route string, release func(), onDone func()) {
+	if c == nil {
+		if release != nil {
+			release()
+		}
+		return
+	}
+	c.SetComponentActivity(i18n.T(i18n.KeyCmdBridgeDownloading), i18n.T(i18n.KeyCmdBridgeDownloading), false)
+	go func() {
+		if release != nil {
+			defer release()
+		}
+		err := desktopcomponents.InstallWhaleBridge(context.Background(), paths.UserDataDir(), route)
+		msg := desktopcomponents.FormatActionError(id, action, err)
+		if err == nil {
+			msg = i18n.T(i18n.KeyCmdBridgeInstalled)
+		}
+		c.SetComponentActivity(msg, msg, false)
+		c.RefreshComponents()
+		if onDone != nil {
+			onDone()
+		}
+	}()
 }

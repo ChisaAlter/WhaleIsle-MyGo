@@ -41,6 +41,7 @@ func (c *Controller) RefreshWith(root string, read func(context.Context, string)
 			c.refresh = nil
 		}
 		c.checkedAt = time.Time{}
+		c.publishLocked()
 		c.mu.Unlock()
 		return false
 	}
@@ -62,6 +63,7 @@ func (c *Controller) RefreshWith(root string, read func(context.Context, string)
 		changed = true
 	}
 	c.checkedRoot, c.checkedAt = root, time.Now()
+	c.publishLocked()
 	if root == "" {
 		c.mu.Unlock()
 		return changed
@@ -108,6 +110,7 @@ func (c *Controller) applyRefresh(owner *refreshRead, next *desktopgit.Repositor
 	c.refresh = nil
 	if c.busy || workbenchBusy {
 		c.checkedAt = time.Time{}
+		c.publishLocked()
 		c.mu.Unlock()
 		return
 	}
@@ -124,6 +127,7 @@ func (c *Controller) applyRefresh(owner *refreshRead, next *desktopgit.Repositor
 	statusChanged := !sameStatus || c.branch != branch || c.dirty != dirty
 	c.checkedAt = time.Now()
 	c.branch, c.dirty, c.repositoryStatus = branch, dirty, next
+	c.publishLocked()
 	c.mu.Unlock()
 	if statusChanged {
 		c.invalidateStatus()

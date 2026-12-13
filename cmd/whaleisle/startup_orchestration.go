@@ -2,19 +2,17 @@ package main
 
 import (
 	"context"
-	"os"
 	"slices"
 	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	launcherctl "whaleisle/internal/app/launcher"
 	"whaleisle/internal/app/startup"
 	"whaleisle/internal/dsh"
-	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/store/session"
-	settingsstore "whaleisle/internal/store/settings"
 )
 
 // startupOrchestration wires the shell to internal/app/startup: one readiness
@@ -120,10 +118,10 @@ func (s *mainState) queueHostTierB(ctx context.Context, gen uint64, client *dsh.
 	if usageStore != nil {
 		plan.AfterWorkbench(ctx, gen, "usage.billing", func() { usageStore.LoadBilling(ctx) })
 	}
-	plan.AfterWorkbench(ctx, gen, "product.event", func() { go reportDesktopReady(client) })
+	plan.AfterWorkbench(ctx, gen, "product.event", func() { startup.ReportDesktopReadyAsync(client) })
 	if coldDir != "" {
 		plan.AfterWorkbench(ctx, gen, "custom.panels", func() {
-			s.startupOrch.customOnce.Do(func() { go s.openCustomPanels(coldDir) })
+			startup.RunOnceAsync(&s.startupOrch.customOnce, func() { s.openCustomPanels(coldDir) })
 		})
 	}
 }
@@ -206,12 +204,6 @@ func bootProgressOnly(cur, next harness.Status) bool {
 		cur.RecoveryCancelled == next.RecoveryCancelled && cur.ACPMounted == next.ACPMounted
 }
 
-func reportDesktopReady(client *dsh.Client) {
-	_ = settingsstore.ReportProductEvent(context.Background(), client, api.ProductEvent(
-		[]byte(`{"name":"desktop.ready","source":"whaleisle"}`),
-	))
-}
-
 // bootPageCovers reports whether the cold-start boot page is the window's
 // content and still waiting for the workspace baseline, so early store
 // notifications need no frame of their own. Once coldHandoffArmed, an error, or
@@ -225,7 +217,7 @@ func (s *mainState) bootPageCovers() bool {
 	sessions := s.sessions
 	routeOK := s.currentRoute().IsConversation()
 	quitting := s.quitting
-	settingsOnly := !s.settingsLaunchHandled && slices.Contains(os.Args, "--settings")
+	settingsOnly := !s.settingsLaunchHandled && launcherctl.ParseLaunchArgs().OpenSettings
 	s.mu.Unlock()
 	if !coldLoading || handoffArmed || handoffTimedOut || !routeOK || quitting || settingsOnly {
 		return false

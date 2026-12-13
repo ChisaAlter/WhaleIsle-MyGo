@@ -32,7 +32,7 @@ func (s *mainState) syncResidentAccount(c *ui.Context) {
 	store, win, themeID, sessions := s.usage, s.win, s.themeID, s.sessions
 	s.mu.Unlock()
 	if store != nil && client != nil {
-		account := store.Snapshot().Value
+		account := store.Published().Value
 		code := account.AttemptErrorCode
 		s.accountLogin.Observe(api.AccountView{Status: account.AccountStatus, Attempt: api.AccountViewAttempt{
 			Id: account.AttemptID, Phase: account.AttemptPhase, AuthorizeUrl: &account.AuthorizeURL, ErrorCode: &code,
@@ -40,11 +40,11 @@ func (s *mainState) syncResidentAccount(c *ui.Context) {
 	}
 	// The sign-in dialog and the Account page both carry a failed attempt's own
 	// words, so nothing about it floats over the content the person is reading.
-	login := s.accountLogin.Snapshot()
-	review := s.accountSignOut.Snapshot()
+	login := s.accountLogin.Published()
+	review := s.accountSignOut.Published()
 	colors := theme.Resolve(themeID).ActiveFor(c, mygo.Theme.IsDark())
 	if store != nil {
-		v := store.Snapshot().Value
+		v := store.Published().Value
 		settings.AccountSignInDialog(c, &settings.AccountAccess{Status: v.AccountStatus, ClientReady: v.ClientReady, SignInBusy: login.Busy, AttemptPhase: v.AttemptPhase, AttemptErrorCode: v.AttemptErrorCode, SignInAttemptID: v.AttemptID, AuthorizeURL: v.AuthorizeURL, Err: login.Error, OnSignIn: s.retryAccountSignIn, OnCopyAuthorize: s.copyAccountAuthorization, OnCancelSignIn: func() { s.cancelAccountSignIn(client, v.AttemptID, store, sessions) }}, login.Visible, s.accountLogin.Finish, s.openAccountAPIKeySettings)
 	}
 	settings.AccountSignOutDialog(c, &settings.AccountAccess{
@@ -66,7 +66,7 @@ func (s *mainState) copyAccountAuthorization(raw string) {
 	if store == nil {
 		return
 	}
-	view := store.Snapshot().Value
+	view := store.Published().Value
 	if !accountlogin.Active(view.AttemptPhase) || raw == "" || raw != view.AuthorizeURL {
 		return
 	}
