@@ -3,6 +3,7 @@ package updater
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -97,9 +98,12 @@ func (c *Center) EnsureLoaded() {
 
 	userDataDir := c.userDataDir()
 	buildVer := c.env().BuildVersion
+	cacheDir := update.NativeInstallerCacheDir(filepath.Join(userDataDir, "updates"))
 	name := filepath.Join(userDataDir, "updates", "update-center.json")
 	raw, err := os.ReadFile(name)
 	if os.IsNotExist(err) {
+		pruneOrphanNativePartials(userDataDir, "")
+		update.PruneNativeInstallerCache(cacheDir, buildVer, "")
 		return
 	}
 	var record NativeUpdateRecord
@@ -143,7 +147,18 @@ func (c *Center) EnsureLoaded() {
 	}
 	if record.Version == 1 && record.Active.Tag != "" {
 		r.Status = lifecycleText("请重新检查更新以验证发布者签名。", "Check for updates again to verify the publisher signature.")
+		nextRecord := NativeUpdateRecord{Version: nativeUpdateRecordVersion, AutoDownload: r.AutoDownload}
 		c.mu.Unlock()
+		if err := DiscardNativePartial(userDataDir, nativeReleaseStagingDir(userDataDir, record.Active)); err != nil {
+			log.Printf("[updater] persist.migrateDiscardPartial: %v", err)
+		}
+		if err := writeNativeUpdateRecord(userDataDir, nextRecord); err != nil {
+			c.mu.Lock()
+			c.releases.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + updaterFaultText("persist.migrate", err)
+			c.mu.Unlock()
+		}
+		pruneOrphanNativePartials(userDataDir, "")
+		update.PruneNativeInstallerCache(cacheDir, buildVer, "")
 		return
 	}
 	retireCompleted := record.Active.Tag != "" && update.CompareVersions(record.Active.Version, buildVer) <= 0 && (!record.ExplicitVersion || record.InstallRequested)
@@ -151,13 +166,19 @@ func (c *Center) EnsureLoaded() {
 		r.Status = lifecycleText("已完成的更新记录已退役。", "The completed update record was retired.")
 		nextRecord := NativeUpdateRecord{Version: nativeUpdateRecordVersion, AutoDownload: r.AutoDownload}
 		c.mu.Unlock()
+		if err := DiscardNativePartial(userDataDir, nativeReleaseStagingDir(userDataDir, record.Active)); err != nil {
+			log.Printf("[updater] persist.retireDiscardPartial: %v", err)
+		}
 		if err := writeNativeUpdateRecord(userDataDir, nextRecord); err != nil {
 			c.mu.Lock()
 			c.releases.Err = lifecycleText("保存更新状态失败：", "Could not save update state: ") + updaterFaultText("persist.retire", err)
 			c.mu.Unlock()
 		}
+		pruneOrphanNativePartials(userDataDir, "")
+		update.PruneNativeInstallerCache(cacheDir, buildVer, "")
 		return
 	}
+	var keepStaging, activeDigest string
 	if record.Active.Tag != "" && record.Active.Validate(runtime.GOOS, runtime.GOARCH, false) == nil {
 		r.Active = record.Active
 		r.Active.DownloadRoute = record.Route
@@ -165,6 +186,8 @@ func (c *Center) EnsureLoaded() {
 		r.ExplicitVersion, r.InstallRequested = record.ExplicitVersion, record.InstallRequested
 		r.Selected = r.Active.PackageKey()
 		r.Staging = nativeReleaseStagingDir(userDataDir, r.Active)
+		keepStaging = r.Staging
+		activeDigest = strings.ToLower(r.Active.SHA256)
 		r.Received, r.Total = record.Received, record.Total
 		if (record.Phase == "ready" || record.Phase == "installing") && record.Staged.Path != "" {
 			base := filepath.Clean(r.Staging) + string(filepath.Separator)
@@ -176,6 +199,8 @@ func (c *Center) EnsureLoaded() {
 					r.Phase = "ready"
 					r.Status = lifecycleText("已恢复安装包记录，安装前将再次校验。", "Installer record restored; it will be verified again before installation.")
 					c.mu.Unlock()
+					pruneOrphanNativePartials(userDataDir, keepStaging)
+					update.PruneNativeInstallerCache(cacheDir, buildVer, activeDigest)
 					return
 				}
 			}
@@ -185,6 +210,8 @@ func (c *Center) EnsureLoaded() {
 		r.Status = lifecycleText("上次下载已暂停，继续将复用已下载内容。", "Previous download paused; resume reuses downloaded content.")
 	}
 	c.mu.Unlock()
+	pruneOrphanNativePartials(userDataDir, keepStaging)
+	update.PruneNativeInstallerCache(cacheDir, buildVer, activeDigest)
 }
 
 // Persist writes the current native update state atomically to update-center.json.
@@ -292,4 +319,43 @@ func DiscardNativePartial(userDataDir, dir string) error {
 		return fmt.Errorf("refusing to discard a path outside native update partials")
 	}
 	return os.RemoveAll(target)
+}
+
+// pruneOrphanNativePartials removes leftover entries under
+// <userDataDir>/updates/native-partials except keepStaging (when non-empty).
+// Errors are logged best-effort so startup is never blocked.
+func pruneOrphanNativePartials(userDataDir, keepStaging string) {
+	partialsDir := filepath.Join(userDataDir, "updates", "native-partials")
+	entries, err := os.ReadDir(partialsDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("[updater] persist.pruneOrphanPartials: %v", err)
+		}
+		return
+	}
+	var keepAbs string
+	if keepStaging != "" {
+		abs, absErr := filepath.Abs(keepStaging)
+		if absErr != nil {
+			log.Printf("[updater] persist.pruneOrphanPartials.keepAbs: %v", absErr)
+			return
+		}
+		keepAbs = abs
+	}
+	for _, entry := range entries {
+		entryPath := filepath.Join(partialsDir, entry.Name())
+		if keepAbs != "" {
+			entryAbs, absErr := filepath.Abs(entryPath)
+			if absErr != nil {
+				log.Printf("[updater] persist.pruneOrphanPartials.entryAbs(%s): %v", entry.Name(), absErr)
+				continue
+			}
+			if entryAbs == keepAbs || (runtime.GOOS == "windows" && strings.EqualFold(entryAbs, keepAbs)) {
+				continue
+			}
+		}
+		if err := DiscardNativePartial(userDataDir, entryPath); err != nil {
+			log.Printf("[updater] persist.pruneOrphanPartials(%s): %v", entry.Name(), err)
+		}
+	}
 }
