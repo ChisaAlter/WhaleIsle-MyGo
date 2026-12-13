@@ -45,6 +45,7 @@ func TestThemeGridStaysInsideThePane(t *testing.T) {
 func TestThemeGridUsesSourceTracksAndPreviewGeometry(t *testing.T) {
 	old, locale := theme.CurrentPreferences(), i18n.Locale()
 	t.Cleanup(func() { theme.SetPreferences(old); i18n.SetLocale(locale) })
+	theme.SetPreferences(theme.Defaults())
 	i18n.SetLocale("en")
 	for _, tc := range []struct{ width, columns int }{{390, 1}, {560, 2}, {760, 3}, {1000, 4}} {
 		t.Run(fmt.Sprint(tc.width), func(t *testing.T) {

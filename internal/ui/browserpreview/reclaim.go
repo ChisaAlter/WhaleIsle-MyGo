@@ -117,8 +117,8 @@ func (b *Controller) tabHostSnapshot(t *Tab) (host *desktop.Host, reclaimed bool
 }
 
 // Suspend leaves the browser route or workspace session. Tab/source descriptors
-// and drafts remain, while all live hosts—including any detached mini-player—
-// are closed immediately.
+// and drafts remain, while all live hosts—including any detached mini-player,
+// floating document window, and picture-in-picture window—are closed immediately.
 func (b *Controller) Suspend() {
 	if b == nil {
 		return
@@ -127,5 +127,7 @@ func (b *Controller) Suspend() {
 	b.hidden = true
 	b.reclaimMu.Unlock()
 	b.CloseMiniPlayer()
+	b.stopFloatingDocument()
+	b.stopPictureInPicture()
 	b.Hide()
 }

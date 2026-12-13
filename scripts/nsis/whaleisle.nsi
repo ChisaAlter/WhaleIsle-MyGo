@@ -33,6 +33,9 @@ InstallDir "$LOCALAPPDATA\Programs\WhaleIsle-MyGo"
 InstallDirRegKey HKCU "Software\${APP_ID}" "InstallLocation"
 RequestExecutionLevel user
 Unicode true
+; Omit per-file NTFS FILETIME values from the solid LZMA payload so independent
+; builds from identical inputs at different times produce identical installers.
+SetDateSave off
 !ifdef SMOKE_FAST_COMPRESS
 !ifndef SHELL_ONLY
   !error "SMOKE_FAST_COMPRESS is restricted to SHELL_ONLY development smoke builds."

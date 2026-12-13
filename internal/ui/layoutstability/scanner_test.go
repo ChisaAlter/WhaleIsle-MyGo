@@ -216,6 +216,100 @@ func f(c *ui.Context, loading bool) {
 }`,
 			wantHit: false,
 		},
+		{
+			name: "bad-row-wrapped-state-dot",
+			src: `package p
+import (
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/widgets"
+)
+func f(c *ui.Context, loading bool) {
+	if loading {
+		ui.Row(c).FillWidth().Children(func() {
+			widgets.StateDot(c, widgets.StateRunning)
+		})
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-box-wrapped-spinner",
+			src: `package p
+import (
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/coss"
+)
+func f(c *ui.Context, loading bool) {
+	if loading {
+		ui.Box(c).FillWidth().Children(func() {
+			coss.Spinner(c, coss.SpinnerOptions{})
+		})
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-fixed-height-panel-with-sibling-flow",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, loading bool) {
+	ui.Column(c).Height(240).Children(func() {
+		if loading {
+			ui.Text(c, "Loading…")
+		}
+		ui.Text(c, "Body content")
+	})
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-nested-container-inside-fixed-height-panel",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, loading bool) {
+	ui.Box(c).Height(240).Children(func() {
+		ui.Column(c).FillWidth().Children(func() {
+			if loading {
+				ui.Text(c, "Loading…")
+			}
+			ui.Text(c, "Body content")
+		})
+	})
+}`,
+			wantHit: true,
+		},
+		{
+			name: "good-absolute-wrapped-spinner",
+			src: `package p
+import (
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/coss"
+)
+func f(c *ui.Context, loading bool) {
+	if loading {
+		ui.Box(c).Absolute().Children(func() {
+			coss.Spinner(c, coss.SpinnerOptions{})
+		})
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-single-slot-fixed-height-state-dot",
+			src: `package p
+import (
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/widgets"
+)
+func f(c *ui.Context, loading bool) {
+	ui.Row(c).FillWidth().Height(20).Children(func() {
+		if loading {
+			widgets.StateDot(c, widgets.StateRunning)
+		}
+	})
+}`,
+			wantHit: false,
+		},
 	}
 
 	for _, tc := range cases {

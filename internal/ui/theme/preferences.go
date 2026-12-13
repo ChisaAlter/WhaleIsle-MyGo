@@ -2,6 +2,7 @@ package theme
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,11 @@ type FontPreference struct {
 // base.css deliberately omits a generic monospace tail from code: Windows
 // CJK text should reach the explicit PingFang/YaHei fallback, not SimSun.
 const DefaultCodeFamily = "'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, 'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei'"
+
+const (
+	minFontSize float32 = 8
+	maxFontSize float32 = 48
+)
 
 type Seed struct {
 	Background string            `json:"background"`
@@ -143,15 +149,22 @@ func (p Preferences) Normalized() Preferences {
 		p *FontPreference
 		d FontPreference
 	}{{&p.Interface, d.Interface}, {&p.Chat, d.Chat}, {&p.Code, d.Code}, {&p.Composer, d.Composer}, {&p.Terminal, d.Terminal}} {
-		if pair.p.Size <= 0 {
+		size := float64(pair.p.Size)
+		switch {
+		case math.IsNaN(size) || math.IsInf(size, 0) || pair.p.Size <= 0:
 			pair.p.Size = pair.d.Size
+		case pair.p.Size < minFontSize:
+			pair.p.Size = minFontSize
+		case pair.p.Size > maxFontSize:
+			pair.p.Size = maxFontSize
 		}
 	}
 	return p
 }
 func (p Preferences) Validate() error {
 	for _, f := range []FontPreference{p.Interface, p.Chat, p.Code, p.Composer, p.Terminal} {
-		if f.Size < 8 || f.Size > 48 {
+		size := float64(f.Size)
+		if math.IsNaN(size) || math.IsInf(size, 0) || f.Size < minFontSize || f.Size > maxFontSize {
 			return invalid(i18n.KeyThemeFontSizeRange)
 		}
 	}
@@ -341,11 +354,12 @@ func palette(s Seed, dark bool) Colors {
 	c.Sidebar = mix(c.BG, c.FG, .025)
 	c.Titlebar = c.Sidebar
 	c.Border = mix(c.BG, c.FG, .12)
-	c.Hover = mix(c.BG, c.FG, .08)
-	c.Pressed = deepseekLight.Pressed
+	hoverAlpha, pressedAlpha := .06, .10
 	if dark {
-		c.Pressed = deepseekDark.Pressed
+		hoverAlpha, pressedAlpha = .08, .14
 	}
+	c.Hover = familyAlpha(c.FG, hoverAlpha)
+	c.Pressed = familyAlpha(c.FG, pressedAlpha)
 	c.Bubble = mix(c.BG, c.Accent, .12)
 	c.InputMajor = c.Field
 	c.SelectorFill = c.Field

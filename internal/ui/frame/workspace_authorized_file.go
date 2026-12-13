@@ -37,7 +37,10 @@ func (s *WorkspaceFileState) projectFileModel() files.Model {
 	}
 	m.BindingID = s.projectBinding
 	m.ResourceOnly = true
-	m.HostOnly = m.ReadRemoteContext != nil || m.ReadTextPageContext != nil
+	m.HostOnly = m.HostOnly || m.ReadRemoteContext != nil || m.ReadTextPageContext != nil
+	if m.HostOnly {
+		m.WorkspaceFS = nil
+	}
 	m.Tabs, m.Expanded = &s.Tabs, &s.Expanded
 	m.SelectedFile, m.Filter = &s.Selected, &s.Filter
 	m.Preview, m.PreviewErr, m.PreviewList = &s.Preview, &s.Error, &s.List

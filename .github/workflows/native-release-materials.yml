@@ -54,8 +54,42 @@ jobs:
           mkdir -p "$work/stage" "$out"
           trap 'rm -rf "$work"' EXIT
 
-          # 1. Stage pinned native terminal library verified against native-manifest.json.
-          go run ./tools/stage-terminal -target "$TARGET" -out "$work/terminal"
+          verify_sha256() {
+            node -e '
+              const fs = require("node:fs"), crypto = require("node:crypto");
+              const [file, expected, label] = process.argv.slice(1);
+              const h = crypto.createHash("sha256");
+              const s = fs.createReadStream(file);
+              s.on("data", (chunk) => h.update(chunk));
+              s.on("error", (err) => { console.error(err); process.exit(1); });
+              s.on("end", () => {
+                const got = h.digest("hex");
+                if (got !== expected.toLowerCase()) {
+                  console.error(`${label} SHA-256 mismatch: got ${got}`);
+                  process.exit(1);
+                }
+              });
+            ' "$1" "$2" "$3"
+          }
+
+          # 1. Fetch pinned native terminal library from native-manifest.json, verify SHA-256, then stage offline.
+          terminal_url="$(node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync("internal/desktop/terminalruntime/native-manifest.json", "utf8"));
+            const entry = manifest.libraries?.[0]?.files?.[process.argv[1]];
+            if (!entry?.url || !entry?.sha256) throw Error(`Missing terminal manifest entry for ${process.argv[1]}`);
+            process.stdout.write(entry.url);
+          ' "$TARGET")"
+          terminal_sha256="$(node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync("internal/desktop/terminalruntime/native-manifest.json", "utf8"));
+            const entry = manifest.libraries?.[0]?.files?.[process.argv[1]];
+            if (!entry?.url || !entry?.sha256) throw Error(`Missing terminal manifest entry for ${process.argv[1]}`);
+            process.stdout.write(entry.sha256);
+          ' "$TARGET")"
+          curl -fsSL "$terminal_url" -o "$work/terminal-source"
+          verify_sha256 "$work/terminal-source" "$terminal_sha256" "Native terminal library"
+          go run ./tools/stage-terminal -target "$TARGET" -source "$work/terminal-source" -out "$work/terminal"
           if [[ "$TARGET" == "windows-amd64" ]]; then
             cp "$work/terminal/ghostty-vt.dll" "$work/stage/ghostty-vt.dll"
           else
@@ -68,11 +102,7 @@ jobs:
             exit 1
           fi
           curl -fsSL "$MATERIALS_RUNTIME_URL" -o "$work/runtime.tar.gz"
-          node -e '
-            const fs = require("node:fs"), crypto = require("node:crypto");
-            const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
-            if (got !== process.argv[2].toLowerCase()) throw Error(`Runtime archive SHA-256 mismatch: got ${got}`);
-          ' "$work/runtime.tar.gz" "$MATERIALS_RUNTIME_SHA256"
+          verify_sha256 "$work/runtime.tar.gz" "$MATERIALS_RUNTIME_SHA256" "Runtime archive"
           node scripts/materials-tar.mjs extract "$work/runtime.tar.gz" "$work/stage"
 
           # 3. Platform-specific pinned inputs.
@@ -83,22 +113,14 @@ jobs:
             fi
             asset="WhaleIsle-MyGo-Setup-${PREVIOUS_VERSION}.exe"
             gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$work/stage/previous.exe"
-            node -e '
-              const fs = require("node:fs"), crypto = require("node:crypto");
-              const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
-              if (got !== process.argv[2].toLowerCase()) throw Error(`Previous Windows installer SHA-256 mismatch: got ${got}`);
-            ' "$work/stage/previous.exe" "$PREVIOUS_SHA256"
+            verify_sha256 "$work/stage/previous.exe" "$PREVIOUS_SHA256" "Previous Windows installer"
           else
             if [[ -z "${MATERIALS_PREVIEW_URL:-}" || -z "${MATERIALS_PREVIEW_SHA256:-}" ]]; then
               echo "Configure WHALEISLE_MATERIALS_MACOS_PREVIEW_URL and WHALEISLE_MATERIALS_MACOS_PREVIEW_SHA256 for signed preview-helper.app." >&2
               exit 1
             fi
             curl -fsSL "$MATERIALS_PREVIEW_URL" -o "$work/preview.tar.gz"
-            node -e '
-              const fs = require("node:fs"), crypto = require("node:crypto");
-              const got = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
-              if (got !== process.argv[2].toLowerCase()) throw Error(`macOS preview helper SHA-256 mismatch: got ${got}`);
-            ' "$work/preview.tar.gz" "$MATERIALS_PREVIEW_SHA256"
+            verify_sha256 "$work/preview.tar.gz" "$MATERIALS_PREVIEW_SHA256" "macOS preview helper"
             node scripts/materials-tar.mjs extract "$work/preview.tar.gz" "$work/stage"
           fi
 
@@ -106,9 +128,15 @@ jobs:
           node scripts/materials-tar.mjs pack "$work/stage" "$out/materials.tar"
           node -e '
             const fs = require("node:fs"), crypto = require("node:crypto");
-            const sha256 = crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex");
-            const manifest = {schemaVersion: 1, sourceCommit: process.env.GITHUB_SHA, target: process.env.TARGET, sha256};
-            fs.writeFileSync(process.argv[2], JSON.stringify(manifest, null, 2) + "\n", {flag: "wx"});
+            const [archivePath, manifestPath] = process.argv.slice(1);
+            const h = crypto.createHash("sha256");
+            const s = fs.createReadStream(archivePath);
+            s.on("data", (chunk) => h.update(chunk));
+            s.on("error", (err) => { console.error(err); process.exit(1); });
+            s.on("end", () => {
+              const manifest = {schemaVersion: 1, sourceCommit: process.env.GITHUB_SHA, target: process.env.TARGET, sha256: h.digest("hex")};
+              fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", {flag: "wx"});
+            });
           ' "$out/materials.tar" "$out/materials.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

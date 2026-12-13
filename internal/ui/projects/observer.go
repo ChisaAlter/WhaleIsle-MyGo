@@ -99,6 +99,10 @@ func (o *ObserverState) RefreshCatalog() {
 // callbacks and making retained Host projections refresh on the next attach.
 func (o *ObserverState) DetachReads() {
 	o.OnLoadCatalog, o.OnSearchRequests, o.OnPin, o.OnReturn = nil, nil, nil, nil
+	o.Workbench.OnLibraryReload = nil
+	o.Workbench.OnMemoryReload = nil
+	o.Workbench.OnProjectReload = nil
+	o.Workbench.OnClose = nil
 	o.RequestSearch = nil
 	o.Initialized = false
 	o.requested = nil

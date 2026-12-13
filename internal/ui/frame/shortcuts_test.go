@@ -172,9 +172,6 @@ func TestTerminalFindShortcutDispatchesOnlyWhenTerminalFocused(t *testing.T) {
 	}
 	// Verify terminal scope registration allows dispatching inside a TerminalShortcutScope element.
 	mods := ui.Cmd | ui.Shift
-	if runtime.GOOS == "darwin" {
-		mods = ui.Cmd
-	}
 	triggered := false
 	tt := ui.NewTester(func(c *ui.Context) {
 		termBox := ui.Box(c).Focusable().Focus().Label("Terminal")
@@ -467,7 +464,7 @@ func TestPageCommandsSuppressedWhenShortcutInputCaptured(t *testing.T) {
 	closeKey := ui.KeyW
 	closeCode := "KeyW"
 	var overrides map[string]string
-	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		// Fallback grammar reserves Mod+W; rebind page.close for non-desktop test hosts.
 		closeKey = ui.KeyF9
 		closeCode = "F9"

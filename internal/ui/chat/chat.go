@@ -35,6 +35,8 @@ type Model struct {
 	// inspector can select the exact log row instead of guessing.
 	OnInspectToolCall     func(callID, messageID string, seq float64)
 	Inspector             *InspectorNavigation
+	Find                  *FindState
+	AllowFindShortcut     func() bool
 	DisableDeveloperTools bool
 	GroupRoom             bool
 	GroupMembers          []session.GroupMember
@@ -186,6 +188,19 @@ func conversationView(c *ui.Context, m Model) {
 	history.prepare(m, msgs, list)
 	history.observeInput(c, list)
 	prepareHistoryNavigationLanding(m, msgs, list)
+	find := m.Find
+	if find == nil {
+		find = ui.Local(root, "chat-find-state", func() FindState { return FindState{} })
+	}
+	allowFind := m.AllowFindShortcut == nil || m.AllowFindShortcut()
+	if allowFind && (root.Shortcut(ui.Cmd, ui.KeyF) || c.PageShortcut(ui.Cmd, ui.KeyF)) {
+		find.TriggerOpen()
+	}
+	var findVisible []session.Message
+	if find.Open || find.pendingHandoff != nil {
+		findVisible = visibleProjectedMessages(m.Snapshot)
+	}
+	find.prepareFrame(c, m, findVisible, msgs, transcriptControls, list)
 	if m.Inspector != nil {
 		prepareSessionInspector(m, msgs, transcriptControls, list, projected)
 		if m.Inspector.SessionID == m.Snapshot.SelectedID && m.Inspector.Target != nil {
@@ -197,6 +212,7 @@ func conversationView(c *ui.Context, m Model) {
 			StatusView(c, m)
 		}
 		HistoryNavigationView(c, m, list, muted)
+		chatFindBarView(c, m, find, findVisible, msgs, transcriptControls, list, history)
 		panelRendered := whaleUIPanelView(c, m)
 		if !m.FullColumnViewport {
 			coss.Separator(c, coss.Horizontal)
@@ -240,6 +256,11 @@ func conversationView(c *ui.Context, m Model) {
 		}
 		if inspector != nil {
 			inspectorChatViewportActive(c, m, inspector, transcript, list)
+		}
+		chatFindViewportActive(find, transcript)
+		if find.returnFocusPending {
+			transcript.Focus()
+			find.returnFocusPending = false
 		}
 		if m.FullColumnViewport {
 			transcript.ScrollbarInsets(0, -3, 0, 0)
@@ -297,6 +318,7 @@ func conversationView(c *ui.Context, m Model) {
 					if inspector != nil {
 						inspectorChatRowGeometryActive(inspector, msg, messageRoot, padT, padR, padB, padL)
 					}
+					chatFindRowGeometry(find, msg, messageRoot, padT, padR, padB, padL)
 					messageRoot.Children(func() {
 						if control, ok := transcriptControls[msg.ID]; ok {
 							transcriptControlView(row.Context, control, m, colors)
@@ -549,6 +571,7 @@ func conversationView(c *ui.Context, m Model) {
 	if m.Inspector != nil {
 		inspectorChatRevealOverlay(c, m, colors)
 	}
+	chatFindHighlightOverlay(c, find)
 	// FeedbackDialog's overlay is session-owned, outside the virtualized rows.
 	// Scrolling the voted message away must not unmount its open modal.
 	if m.FeedbackStore != nil {

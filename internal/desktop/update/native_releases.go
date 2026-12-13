@@ -472,6 +472,8 @@ func StageNativeReleaseWithOptions(ctx context.Context, release NativeRelease, o
 	if opt.CacheDir != "" {
 		if cacheErr := cacheNativeInstaller(ctx, release, result, opt.CacheDir); cacheErr != nil {
 			result.Message += "; native base cache unavailable: " + cacheErr.Error() + "; future updates can use a full package"
+		} else {
+			PruneNativeInstallerCache(opt.CacheDir, opt.CurrentVersion, strings.ToLower(release.SHA256))
 		}
 	}
 	reportStagePhase(ctx, opt.OnPhase, StageReady)

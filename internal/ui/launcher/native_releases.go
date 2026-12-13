@@ -42,13 +42,13 @@ func releaseStrip(c *ui.Context, pal launcherPalette, m Model) {
 // the same slot.
 func releaseStripContent(c *ui.Context, pal launcherPalette, m Model) {
 	ui.Column(c).Grow(1).MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
-		if (m.ReleaseBusy || m.ReleasePaused) && m.ReleaseTotal > 0 {
-			pct := float64(m.ReleaseReceived) * 100 / float64(m.ReleaseTotal)
-			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
-				ui.Progress(c, min(1, max(0, float64(m.ReleaseReceived)/float64(m.ReleaseTotal)))).Grow(1).Height(4)
+		ui.Row(c).FillWidth().MinWidth(0).Height(design.Sp(4.5)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			if (m.ReleaseBusy || m.ReleasePaused) && m.ReleaseTotal > 0 {
+				pct := float64(m.ReleaseReceived) * 100 / float64(m.ReleaseTotal)
+				ui.Progress(c, min(1, max(0, float64(m.ReleaseReceived)/float64(m.ReleaseTotal)))).Grow(1).Height(design.Sp(1))
 				ui.Text(c, fmt.Sprintf("%.1f/%.1f MiB (%.0f%%)", float64(m.ReleaseReceived)/(1<<20), float64(m.ReleaseTotal)/(1<<20), pct)).FontSize(fonttheme.InterfaceSize(12)).TextColor(pal.accent)
-			})
-		}
+			}
+		})
 		if m.ReleaseStatus != "" {
 			ui.Text(c, m.ReleaseStatus).FillWidth().MinWidth(0).MaxLines(2).FontSize(fonttheme.InterfaceSize(12)).TextColor(pal.secondary)
 		}

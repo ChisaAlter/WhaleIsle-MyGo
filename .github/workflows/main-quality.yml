@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - audit/security-ci-fixes
   pull_request:
     branches:
       - main
@@ -41,7 +40,15 @@ jobs:
           test -z "$files" || { printf 'Unformatted Go files:\n%s\n' "$files"; exit 1; }
       - name: Vet
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags release ./...
+      - name: Vet MyGo fork
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        working-directory: third_party/mygo
+        run: |
+          go vet ./...
+          go vet -tags release ./...
       - name: Build
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         run: go build ./...
@@ -142,9 +149,12 @@ jobs:
             ./internal/ui/design/gen \
             ./internal/ui/designguard \
             ./internal/uipurity \
+            ./cmd/whaleisle-integration \
+            ./cmd/whaleisle-preview \
             ./tools/gen-api \
             ./tools/gen-events \
-            ./tools/rich-history-check
+            ./tools/rich-history-check \
+            ./tools/stage-terminal
       - name: Test beam and effect preview with race detector
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         env:
@@ -152,7 +162,7 @@ jobs:
         run: go test -race -count=1 -run 'TestBeam|TestEffect' ./internal/ui/composer ./internal/ui/settings
       - name: Test mobile runtime, release acceptance and standalone pet renderer contracts
         if: ${{ !cancelled() }}
-        run: node --test scripts/materials-tar.test.mjs scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs
+        run: node --test scripts/materials-tar.test.mjs scripts/mobile-runtime.test.mjs scripts/native-artifact-acceptance.test.mjs tools/openui-runtime/scripts/contrast-audit.test.mjs internal/desktop/pet/testdata/renderer.test.mjs internal/desktop/pet/testdata/neural-sleep-runtime.test.mjs internal/desktop/pet/testdata/body.test.mjs internal/desktop/pet/testdata/neural-facing.test.mjs
       - name: Test MyGo UI scroll invariants with race detector
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo
@@ -397,7 +407,21 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Vet macOS packages
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags release ./...
+      - name: Vet macOS amd64 CGO packages
+        env:
+          GOARCH: amd64
+          CGO_ENABLED: "1"
+        run: |
+          go vet ./...
+          go vet -tags release ./...
+      - name: Vet MyGo fork (macOS)
+        working-directory: third_party/mygo
+        run: |
+          go vet ./...
+          go vet -tags release ./...
       - name: Test macOS native packages
         shell: bash
         # Exercises unit tests for all packages containing _darwin.go files
@@ -414,10 +438,30 @@ jobs:
             ./internal/desktop/screenglance \
             ./internal/desktop/voicecapture \
             ./internal/desktop/webview \
+            ./internal/harness \
             ./internal/ui/frame
           go test -count=1 \
             -skip '^(TestDownloadAndStageRequireSignature|TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy|TestUpdateProtectionStagedHandoff)$' \
             ./internal/desktop/update
+      - name: Test MyGo fork Darwin packages (macOS)
+        shell: bash
+        working-directory: third_party/mygo
+        run: |
+          # TestReleaseBuildStripsTestHooks invokes pwsh + scripts/build-release.ps1
+          # and is executed by name on windows-latest in windows-zero-webview-gate.
+          go test -count=1 -skip '^TestReleaseBuildStripsTestHooks$' .
+          go test -count=1 \
+            ./internal/idlemem \
+            ./internal/text \
+            ./plugins/glass/internal/gen \
+            ./plugins/terminal/internal/pty \
+            ./ui
+          # TestMetalLibrary checks ahead-of-time Metal shader bytecode freshness
+          # against glass.metal/blur.metal/effect.metal and requires running
+          # `go generate ./plugins/glass` on macOS with xcrun metal; exclude only
+          # that check here so the rest of plugins/glass (including TestMetal and
+          # TestMetalBlur) still runs on macOS.
+          go test -count=1 -skip '^TestMetalLibrary$' ./plugins/glass
 
   entry-and-git:
     name: Entry point and git packages
@@ -483,7 +527,9 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           GOTOOLCHAIN: local
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags release ./...
       - name: Compile desktop targets
         shell: pwsh
         env:
@@ -664,6 +710,6 @@ jobs:
           $env:PATH = (Split-Path -Parent $makensis) + ';' + $env:PATH
           if ((& $makensis /VERSION | Out-String).Trim() -cne 'v3.13') { throw 'This gate requires NSIS 3.13' }
           $env:WHALEISLE_NSIS_EXE = $makensis
-          node --test scripts/build-storage.test.mjs
+          node --test scripts/build-storage.test.mjs scripts/nsis-reproducibility.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/nsis-runtime-links-fixture.ps1
