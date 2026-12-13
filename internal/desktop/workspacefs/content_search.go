@@ -1,7 +1,7 @@
 package workspacefs
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -34,6 +34,7 @@ const (
 	ContentSearchMaxWorkers = 4
 
 	defaultContentSearchDebounce = 60 * time.Millisecond
+	defaultContentFileCacheTTL   = 5 * time.Second
 	contentSnippetMaxRunes       = 160
 	contentSnippetLeadContext    = 36
 )
@@ -109,6 +110,14 @@ type contentSearchInput struct {
 	hostOnly, hasRemote              bool
 }
 
+type contentFileCacheScope struct {
+	binding          string
+	root             string
+	exclusions       string
+	includeHidden    bool
+	respectGitignore bool
+}
+
 // ContentSearch owns cancellable, debounced cross-file content scanning and
 // presentation paging. Background work never mutates UI pointers; only the
 // current generation can publish a result.
@@ -127,6 +136,14 @@ type ContentSearch struct {
 	problem      error
 	debounce     time.Duration
 	debounceSet  bool
+
+	fileCacheScope   contentFileCacheScope
+	fileCachePaths   []string
+	fileCacheReady   bool
+	fileCacheBuiltAt time.Time
+	fileCacheTTL     time.Duration
+	fileCacheTTLSet  bool
+	nowFunc          func() time.Time
 }
 
 // SetDebounce overrides the debounce delay (primarily for deterministic tests).
@@ -138,6 +155,57 @@ func (s *ContentSearch) SetDebounce(d time.Duration) {
 	s.debounce = max(0, d)
 	s.debounceSet = true
 	s.mu.Unlock()
+}
+
+func (s *ContentSearch) setFileCacheTTL(d time.Duration) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.fileCacheTTL = d
+	s.fileCacheTTLSet = true
+	s.mu.Unlock()
+}
+
+func (s *ContentSearch) setClock(now func() time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.nowFunc = now
+	s.mu.Unlock()
+}
+
+func (s *ContentSearch) nowLocked() time.Time {
+	if s.nowFunc != nil {
+		return s.nowFunc()
+	}
+	return time.Now()
+}
+
+func (s *ContentSearch) fileCacheTTLLocked() time.Duration {
+	if s.fileCacheTTLSet {
+		return s.fileCacheTTL
+	}
+	return defaultContentFileCacheTTL
+}
+
+func (s *ContentSearch) fileCacheFreshLocked(scope contentFileCacheScope, now time.Time) bool {
+	if !s.fileCacheReady || s.fileCacheScope != scope {
+		return false
+	}
+	ttl := s.fileCacheTTLLocked()
+	if ttl <= 0 {
+		return false
+	}
+	return !s.fileCacheBuiltAt.IsZero() && now.Sub(s.fileCacheBuiltAt) < ttl
+}
+
+func (s *ContentSearch) clearFileCacheLocked() {
+	s.fileCacheScope = contentFileCacheScope{}
+	s.fileCachePaths = nil
+	s.fileCacheReady = false
+	s.fileCacheBuiltAt = time.Time{}
 }
 
 func (s *ContentSearch) debounceDurationLocked() time.Duration {
@@ -210,6 +278,13 @@ func (s *ContentSearch) Ensure(binding, root, query string, opts ContentSearchOp
 		hostOnly:         hostOnly,
 		hasRemote:        remote != nil,
 	}
+	cacheScope := contentFileCacheScope{
+		binding:          binding,
+		root:             root,
+		exclusions:       in.exclusions,
+		includeHidden:    opts.IncludeHidden,
+		respectGitignore: opts.RespectGitignore,
+	}
 	s.mu.Lock()
 	if s.input == in {
 		s.mu.Unlock()
@@ -218,6 +293,9 @@ func (s *ContentSearch) Ensure(binding, root, query string, opts ContentSearchOp
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
+	}
+	if hostOnly || root == "" || s.fileCacheScope != cacheScope {
+		s.clearFileCacheLocked()
 	}
 	s.generation++
 	s.input = in
@@ -273,16 +351,37 @@ func (s *ContentSearch) Ensure(binding, root, query string, opts ContentSearchOp
 			}
 		}
 		var result ContentSearchResult
+		var walkedFiles []string
+		var walkComplete bool
+		var useCache bool
 		var runErr error
 		if hostOnly {
 			result, runErr = runRemoteContentSearch(ctx, remote, ContentSearchRequest{Query: query, Options: optsCopy})
 		} else {
-			result, runErr = searchLocalContent(ctx, root, matcher, optsCopy)
+			s.mu.Lock()
+			if s.generation != generation || ctx.Err() != nil {
+				s.mu.Unlock()
+				return
+			}
+			var cachedFiles []string
+			if s.fileCacheFreshLocked(cacheScope, s.nowLocked()) {
+				cachedFiles = s.fileCachePaths
+				useCache = true
+			}
+			s.mu.Unlock()
+
+			result, walkedFiles, walkComplete, runErr = searchLocalContentWithFiles(ctx, root, matcher, optsCopy, cachedFiles, useCache)
 		}
 		s.mu.Lock()
 		if s.generation != generation || ctx.Err() != nil {
 			s.mu.Unlock()
 			return
+		}
+		if !hostOnly && !useCache && walkComplete && runErr == nil {
+			s.fileCacheScope = cacheScope
+			s.fileCachePaths = walkedFiles
+			s.fileCacheReady = true
+			s.fileCacheBuiltAt = s.nowLocked()
 		}
 		s.groups = result.Groups
 		s.totalMatches = countGroupMatches(result.Groups)
@@ -315,6 +414,7 @@ func (s *ContentSearch) Cancel() {
 	}
 	s.generation++
 	s.input = contentSearchInput{}
+	s.clearFileCacheLocked()
 	s.groups = nil
 	s.totalMatches = 0
 	s.truncated = false
@@ -414,10 +514,31 @@ func countGroupMatches(groups []ContentFileGroup) int {
 }
 
 type contentMatcher struct {
-	literal       string
-	re            *regexp.Regexp
-	caseSensitive bool
-	wholeWord     bool
+	literal         string
+	literalBytes    []byte
+	lowerASCIIBytes []byte
+	hasUnicodeFold  bool
+	re              *regexp.Regexp
+	caseSensitive   bool
+	wholeWord       bool
+}
+
+func isASCIIString(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func bytesIsASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func compileContentMatcher(query string, caseSensitive, wholeWord, useRegex bool) (*contentMatcher, error) {
@@ -442,41 +563,65 @@ func compileContentMatcher(query string, caseSensitive, wholeWord, useRegex bool
 	if caseSensitive {
 		return &contentMatcher{
 			literal:       query,
+			literalBytes:  []byte(query),
 			caseSensitive: true,
 			wholeWord:     wholeWord,
 		}, nil
 	}
-	// Case-insensitive literal search uses RE2 QuoteMeta for accurate Unicode
-	// case folding and exact byte offsets in the original line.
+	// Case-insensitive literal search compiles RE2 QuoteMeta for accurate Unicode
+	// case folding and exact byte offsets when non-ASCII characters are present.
 	re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(query))
 	if err != nil {
 		return nil, ErrInvalidRegex
 	}
-	return &contentMatcher{
+	m := &contentMatcher{
+		literal:       query,
 		re:            re,
 		caseSensitive: false,
 		wholeWord:     wholeWord,
-	}, nil
+	}
+	if len(query) > 0 && isASCIIString(query) {
+		lower := make([]byte, len(query))
+		for i := range len(query) {
+			c := query[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			lower[i] = c
+			// In Unicode SimpleFold, only 'k' (U+212A Kelvin sign) and 's'
+			// (U+017F long s) fold to non-ASCII code points.
+			if c == 'k' || c == 's' {
+				m.hasUnicodeFold = true
+			}
+		}
+		m.lowerASCIIBytes = lower
+	}
+	return m, nil
 }
 
 // findFirst returns byte [start, end) of the first match on line.
 func (m *contentMatcher) findFirst(line string) (int, int, bool) {
+	return m.findFirstBytes([]byte(line))
+}
+
+// findFirstBytes returns byte [start, end) of the first match on line without heap allocations.
+func (m *contentMatcher) findFirstBytes(line []byte) (int, int, bool) {
 	if m.re == nil {
-		if m.literal == "" {
+		if len(m.literalBytes) == 0 {
 			return 0, 0, false
 		}
 		offset := 0
 		for offset <= len(line) {
-			idx := strings.Index(line[offset:], m.literal)
+			idx := bytes.Index(line[offset:], m.literalBytes)
 			if idx < 0 {
 				return 0, 0, false
 			}
 			start := offset + idx
-			end := start + len(m.literal)
-			if !m.wholeWord || isWordBoundary(line, start, end) {
+			end := start + len(m.literalBytes)
+			if !m.wholeWord || isWordBoundaryBytes(line, start, end) {
 				return start, end, true
 			}
-			_, size := utf8.DecodeRuneInString(line[start:])
+			_, size := utf8.DecodeRune(line[start:])
 			if size <= 0 {
 				size = 1
 			}
@@ -484,19 +629,44 @@ func (m *contentMatcher) findFirst(line string) (int, int, bool) {
 		}
 		return 0, 0, false
 	}
+	if len(m.lowerASCIIBytes) > 0 && (!m.hasUnicodeFold || bytesIsASCII(line)) {
+		offset := 0
+		n := len(m.lowerASCIIBytes)
+		for offset+n <= len(line) {
+			idx := indexASCIICaseInsensitive(line[offset:], m.lowerASCIIBytes)
+			if idx < 0 {
+				return 0, 0, false
+			}
+			start := offset + idx
+			end := start + n
+			if !m.wholeWord || isWordBoundaryBytes(line, start, end) {
+				return start, end, true
+			}
+			_, size := utf8.DecodeRune(line[start:])
+			if size <= 0 {
+				size = 1
+			}
+			offset = start + size
+		}
+		return 0, 0, false
+	}
+	return m.findFirstRegexBytes(line)
+}
+
+func (m *contentMatcher) findFirstRegexBytes(line []byte) (int, int, bool) {
 	offset := 0
 	for offset <= len(line) {
-		loc := m.re.FindStringIndex(line[offset:])
+		loc := m.re.FindIndex(line[offset:])
 		if loc == nil {
 			return 0, 0, false
 		}
 		start := offset + loc[0]
 		end := offset + loc[1]
 		if end > start {
-			if !m.wholeWord || isWordBoundary(line, start, end) {
+			if !m.wholeWord || isWordBoundaryBytes(line, start, end) {
 				return start, end, true
 			}
-			_, size := utf8.DecodeRuneInString(line[start:])
+			_, size := utf8.DecodeRune(line[start:])
 			if size <= 0 {
 				size = 1
 			}
@@ -507,7 +677,7 @@ func (m *contentMatcher) findFirst(line string) (int, int, bool) {
 		if start >= len(line) {
 			return 0, 0, false
 		}
-		_, size := utf8.DecodeRuneInString(line[start:])
+		_, size := utf8.DecodeRune(line[start:])
 		if size <= 0 {
 			size = 1
 		}
@@ -516,33 +686,111 @@ func (m *contentMatcher) findFirst(line string) (int, int, bool) {
 	return 0, 0, false
 }
 
+// indexASCIICaseInsensitive finds the first occurrence of lowerNeedle (already ASCII-lowercased)
+// in haystack using ASCII case folding without allocating.
+func indexASCIICaseInsensitive(haystack, lowerNeedle []byte) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return 0
+	}
+	limit := len(haystack) - n
+	if limit < 0 {
+		return -1
+	}
+	first := lowerNeedle[0]
+	firstIsLetter := first >= 'a' && first <= 'z'
+	if !firstIsLetter {
+		for i := 0; i <= limit; {
+			off := bytes.IndexByte(haystack[i:limit+1], first)
+			if off < 0 {
+				return -1
+			}
+			i += off
+			if matchASCIICaseInsensitiveRest(haystack[i+1:i+n], lowerNeedle[1:]) {
+				return i
+			}
+			i++
+		}
+		return -1
+	}
+	for i := 0; i <= limit; i++ {
+		if (haystack[i] | 0x20) != first {
+			continue
+		}
+		if matchASCIICaseInsensitiveRest(haystack[i+1:i+n], lowerNeedle[1:]) {
+			return i
+		}
+	}
+	return -1
+}
+
+func matchASCIICaseInsensitiveRest(sub, lowerRest []byte) bool {
+	for j, nc := range lowerRest {
+		hc := sub[j]
+		if hc == nc {
+			continue
+		}
+		if nc >= 'a' && nc <= 'z' && (hc|0x20) == nc {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
-func isWordBoundary(s string, start, end int) bool {
+func isASCIIWordByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func isWordBoundaryBytes(b []byte, start, end int) bool {
 	if start > 0 {
-		prev, _ := utf8.DecodeLastRuneInString(s[:start])
-		if isWordRune(prev) {
-			return false
+		prevByte := b[start-1]
+		if prevByte < utf8.RuneSelf {
+			if isASCIIWordByte(prevByte) {
+				return false
+			}
+		} else {
+			prev, _ := utf8.DecodeLastRune(b[:start])
+			if isWordRune(prev) {
+				return false
+			}
 		}
 	}
-	if end < len(s) {
-		next, _ := utf8.DecodeRuneInString(s[end:])
-		if isWordRune(next) {
-			return false
+	if end < len(b) {
+		nextByte := b[end]
+		if nextByte < utf8.RuneSelf {
+			if isASCIIWordByte(nextByte) {
+				return false
+			}
+		} else {
+			next, _ := utf8.DecodeRune(b[end:])
+			if isWordRune(next) {
+				return false
+			}
 		}
 	}
 	return true
 }
 
 func searchLocalContent(ctx context.Context, root string, matcher *contentMatcher, opts ContentSearchOptions) (ContentSearchResult, error) {
-	files, err := walkLocalFilesForContent(ctx, root, opts)
-	if err != nil {
-		return ContentSearchResult{}, err
-	}
-	if len(files) == 0 {
-		return ContentSearchResult{}, nil
+	res, _, _, err := searchLocalContentWithFiles(ctx, root, matcher, opts, nil, false)
+	return res, err
+}
+
+func searchLocalContentWithFiles(
+	ctx context.Context,
+	root string,
+	matcher *contentMatcher,
+	opts ContentSearchOptions,
+	cachedFiles []string,
+	useCache bool,
+) (ContentSearchResult, []string, bool, error) {
+	if useCache && len(cachedFiles) == 0 {
+		return ContentSearchResult{}, nil, false, nil
 	}
 
 	type fileScanResult struct {
@@ -551,9 +799,13 @@ func searchLocalContent(ctx context.Context, root string, matcher *contentMatche
 		truncated bool
 	}
 
-	workers := min(ContentSearchMaxWorkers, len(files))
+	workers := ContentSearchMaxWorkers
+	if useCache {
+		workers = min(ContentSearchMaxWorkers, len(cachedFiles))
+	}
 	jobs := make(chan string, workers*2)
-	results := make(chan fileScanResult, len(files))
+	var resultsMu sync.Mutex
+	var collected []fileScanResult
 	var approxTotal atomic.Int64
 	var hitCap atomic.Bool
 
@@ -565,15 +817,20 @@ func searchLocalContent(ctx context.Context, root string, matcher *contentMatche
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			var buf []byte
 			for rel := range jobs {
 				if scanCtx.Err() != nil {
 					return
 				}
-				matches, fileTrunc := scanFileContent(scanCtx, root, rel, matcher)
+				var matches []ContentMatch
+				var fileTrunc bool
+				matches, fileTrunc, buf = scanFileContentWithBuf(scanCtx, root, rel, matcher, buf)
 				if len(matches) == 0 {
 					continue
 				}
-				results <- fileScanResult{path: rel, matches: matches, truncated: fileTrunc}
+				resultsMu.Lock()
+				collected = append(collected, fileScanResult{path: rel, matches: matches, truncated: fileTrunc})
+				resultsMu.Unlock()
 				if approxTotal.Add(int64(len(matches))) >= ContentSearchMaxTotalMatches {
 					hitCap.Store(true)
 					cancelScan()
@@ -583,26 +840,92 @@ func searchLocalContent(ctx context.Context, root string, matcher *contentMatche
 		}()
 	}
 
-feedLoop:
-	for _, rel := range files {
-		select {
-		case <-scanCtx.Done():
-			break feedLoop
-		case jobs <- rel:
+	var walked []string
+	walkComplete := false
+	var walkErr error
+
+	if useCache {
+	feedLoop:
+		for _, rel := range cachedFiles {
+			select {
+			case <-scanCtx.Done():
+				break feedLoop
+			case jobs <- rel:
+			}
+		}
+	} else {
+		level := []string{""}
+	walkLoop:
+		for len(level) > 0 {
+			if scanCtx.Err() != nil {
+				break
+			}
+			listed, err := listWorkspaceDirsWithOptions(scanCtx, root, level, opts.IncludeHidden, opts.RespectGitignore, opts.ExcludedPaths)
+			if err != nil {
+				if scanCtx.Err() != nil {
+					break
+				}
+				walkErr = err
+				cancelScan()
+				break
+			}
+			var next []string
+			for i, rel := range level {
+				if scanCtx.Err() != nil {
+					break walkLoop
+				}
+				entries, err := validatedEntries(listed[i])
+				if err != nil {
+					walkErr = err
+					cancelScan()
+					break walkLoop
+				}
+				for _, entry := range entries {
+					if entry.Other {
+						continue
+					}
+					p := entry.Name
+					if rel != "" {
+						p = rel + "/" + entry.Name
+					}
+					if entry.IsDir {
+						next = append(next, p)
+					} else {
+						walked = append(walked, p)
+						select {
+						case <-scanCtx.Done():
+							break walkLoop
+						case jobs <- p:
+						}
+					}
+				}
+			}
+			level = next
+		}
+		if len(level) == 0 && walkErr == nil && scanCtx.Err() == nil {
+			walkComplete = true
 		}
 	}
 	close(jobs)
 	wg.Wait()
-	close(results)
 
 	if ctx.Err() != nil {
-		return ContentSearchResult{}, ctx.Err()
+		return ContentSearchResult{}, nil, false, ctx.Err()
+	}
+	if walkErr != nil {
+		return ContentSearchResult{}, nil, false, walkErr
 	}
 
-	var collected []fileScanResult
-	for res := range results {
-		collected = append(collected, res)
+	if walkComplete && !hitCap.Load() {
+		sort.Slice(walked, func(i, j int) bool { return strings.ToLower(walked[i]) < strings.ToLower(walked[j]) })
+		if walked == nil {
+			walked = []string{}
+		}
+	} else {
+		walkComplete = false
+		walked = nil
 	}
+
 	sort.Slice(collected, func(i, j int) bool {
 		return strings.ToLower(collected[i].path) < strings.ToLower(collected[j].path)
 	})
@@ -632,137 +955,122 @@ feedLoop:
 		})
 		total += len(matches)
 	}
-	return out, nil
+	return out, walked, walkComplete, nil
 }
 
-func walkLocalFilesForContent(ctx context.Context, root string, opts ContentSearchOptions) ([]string, error) {
-	first, err := listWorkspaceDirsWithOptions(ctx, root, []string{""}, opts.IncludeHidden, opts.RespectGitignore, opts.ExcludedPaths)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	level := []string{""}
-	listed := first
-	for len(level) > 0 {
-		var next []string
-		for i, rel := range level {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			entries, err := validatedEntries(listed[i])
-			if err != nil {
-				return nil, err
-			}
-			for _, entry := range entries {
-				if entry.Other {
-					continue
-				}
-				p := entry.Name
-				if rel != "" {
-					p = rel + "/" + entry.Name
-				}
-				if entry.IsDir {
-					next = append(next, p)
-				} else {
-					out = append(out, p)
-				}
-			}
-		}
-		level = next
-		if len(level) == 0 {
-			break
-		}
-		listed, err = listWorkspaceDirsWithOptions(ctx, root, level, opts.IncludeHidden, opts.RespectGitignore, opts.ExcludedPaths)
-		if err != nil {
-			return nil, err
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
-	return out, nil
+var scanBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 32*1024)
+		return &b
+	},
 }
 
 func scanFileContent(ctx context.Context, root, rel string, matcher *contentMatcher) ([]ContentMatch, bool) {
+	bufPtr := scanBufPool.Get().(*[]byte)
+	matches, truncated, buf := scanFileContentWithBuf(ctx, root, rel, matcher, *bufPtr)
+	*bufPtr = buf[:0]
+	scanBufPool.Put(bufPtr)
+	return matches, truncated
+}
+
+func scanFileContentWithBuf(ctx context.Context, root, rel string, matcher *contentMatcher, buf []byte) ([]ContentMatch, bool, []byte) {
 	full, err := JoinRoot(root, rel)
 	if err != nil {
-		return nil, false
+		return nil, false, buf
 	}
 	st, err := os.Stat(full)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > ContentSearchMaxFileBytes || st.Size() == 0 {
-		return nil, false
+		return nil, false, buf
 	}
 	f, err := os.Open(full)
 	if err != nil {
-		return nil, false
+		return nil, false, buf
 	}
 	defer f.Close()
 	fst, err := f.Stat()
 	if err != nil || !fst.Mode().IsRegular() || fst.Size() > ContentSearchMaxFileBytes {
-		return nil, false
+		return nil, false, buf
 	}
 
-	reader := bufio.NewReaderSize(io.LimitReader(f, ContentSearchMaxFileBytes), 32*1024)
+	targetCap := min(int(fst.Size())+1, ContentSearchMaxFileBytes)
+	if targetCap < 4096 {
+		targetCap = 4096
+	}
+	if cap(buf) < targetCap {
+		buf = make([]byte, 0, targetCap)
+	} else {
+		buf = buf[:0]
+	}
+
+	r := io.LimitReader(f, ContentSearchMaxFileBytes)
+	for {
+		if ctx.Err() != nil {
+			return nil, false, buf
+		}
+		if len(buf) == cap(buf) {
+			if len(buf) >= ContentSearchMaxFileBytes {
+				break
+			}
+			nextCap := min(max(cap(buf)*2, 4096), ContentSearchMaxFileBytes)
+			grown := make([]byte, len(buf), nextCap)
+			copy(grown, buf)
+			buf = grown
+		}
+		n, readErr := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return nil, false, buf
+		}
+	}
+	if len(buf) == 0 || bytesContainsNUL(buf) {
+		return nil, false, buf
+	}
+
 	var matches []ContentMatch
 	lineNo := 0
-	for {
-		if ctx.Err() != nil {
-			return nil, false
+	rem := buf
+	for len(rem) > 0 {
+		if lineNo&0xff == 0 && ctx.Err() != nil {
+			return nil, false, buf
 		}
-		raw, readErr := reader.ReadBytes('\n')
-		if len(raw) == 0 && readErr != nil {
-			break
-		}
-		if bytesContainsNUL(raw) {
-			return nil, false
+		var line []byte
+		if nl := bytes.IndexByte(rem, '\n'); nl >= 0 {
+			line = rem[:nl]
+			rem = rem[nl+1:]
+		} else {
+			line = rem
+			rem = nil
 		}
 		lineNo++
-		if len(raw) > 0 && raw[len(raw)-1] == '\n' {
-			raw = raw[:len(raw)-1]
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
 		}
-		if len(raw) > 0 && raw[len(raw)-1] == '\r' {
-			raw = raw[:len(raw)-1]
+		if len(line) == 0 {
+			continue
 		}
-		if len(raw) > 0 && utf8.Valid(raw) {
-			line := string(raw)
-			if start, end, ok := matcher.findFirst(line); ok {
-				if len(matches) >= ContentSearchMaxFileMatches {
-					if remainingHasNUL(ctx, reader) {
-						return nil, false
-					}
-					return matches, true
-				}
-				snippet, ms, me := buildMatchSnippet(line, start, end)
-				col := utf8.RuneCountInString(line[:start]) + 1
-				matches = append(matches, ContentMatch{
-					Path:       rel,
-					Line:       lineNo,
-					Column:     col,
-					Text:       snippet,
-					MatchStart: ms,
-					MatchEnd:   me,
-				})
-			}
+		start, end, ok := matcher.findFirstBytes(line)
+		if !ok || !utf8.Valid(line) {
+			continue
 		}
-		if readErr != nil {
-			break
+		if len(matches) >= ContentSearchMaxFileMatches {
+			return matches, true, buf
 		}
+		lineStr := string(line)
+		snippet, ms, me := buildMatchSnippet(lineStr, start, end)
+		col := utf8.RuneCount(line[:start]) + 1
+		matches = append(matches, ContentMatch{
+			Path:       rel,
+			Line:       lineNo,
+			Column:     col,
+			Text:       snippet,
+			MatchStart: ms,
+			MatchEnd:   me,
+		})
 	}
-	return matches, false
-}
-
-func remainingHasNUL(ctx context.Context, r io.Reader) bool {
-	var buf [32 * 1024]byte
-	for {
-		if ctx.Err() != nil {
-			return false
-		}
-		n, err := r.Read(buf[:])
-		if n > 0 && bytesContainsNUL(buf[:n]) {
-			return true
-		}
-		if err != nil {
-			return false
-		}
-	}
+	return matches, false, buf
 }
 
 // buildMatchSnippet trims leading indentation and bounds long lines around the
