@@ -90,3 +90,50 @@ func TestTeamMemberCardsZeroShiftOnHoverAndSelection(t *testing.T) {
 		t.Fatalf("highlightCurrent border changed project team card inset: %+v -> %+v", pBefore, pSelected)
 	}
 }
+
+func TestOrdinaryTeamLoadingAndErrorAreMutuallyExclusiveWhenTeamNil(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(prev) })
+
+	loading := false
+	errMsg := "Temporary network error"
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(420).Children(func() {
+			OrdinaryTeamView(c, OrdinaryTeamModel{
+				SessionID: "m1",
+				Loading:   loading,
+				Error:     errMsg,
+				State:     &OrdinaryTeamViewState{},
+				OnRefresh: func() {},
+			})
+		})
+	}, 460, 240)
+
+	alertBefore, ok := tt.Find(errMsg)
+	if !ok {
+		t.Fatalf("expected error alert when not loading: %v", tt.Texts())
+	}
+	if !tt.HasText("Retry") {
+		t.Fatalf("expected Retry action when not loading: %v", tt.Texts())
+	}
+
+	// Switching into Loading while Team == nil must replace the alert rather
+	// than inserting StateDot above it.
+	loading = true
+	tt.Frame()
+	if tt.HasText(errMsg) {
+		t.Fatalf("error alert must not stack below loading indicator when Team == nil: %v", tt.Texts())
+	}
+
+	// Returning to error state restores the alert at the exact same position.
+	loading = false
+	tt.Frame()
+	alertAfter, ok := tt.Find(errMsg)
+	if !ok {
+		t.Fatalf("expected error alert after loading finishes: %v", tt.Texts())
+	}
+	if alertAfter != alertBefore {
+		t.Fatalf("alert position shifted after loading cycle: %+v -> %+v", alertBefore, alertAfter)
+	}
+}

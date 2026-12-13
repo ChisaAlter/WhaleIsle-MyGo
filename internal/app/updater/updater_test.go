@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -2677,4 +2678,320 @@ func TestResumedCrossRoutePausedTransferDoesNotRelabelCatalog(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for cross-route Resume completion: %+v", reopened.ReleaseSnapshot())
+}
+
+func seedUpdaterCacheEntry(t *testing.T, cacheDir, version, digest, format string) {
+	t.Helper()
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("cached-installer-" + version + "-" + digest[:8])
+	suffix := ".exe"
+	if format == "dmg" {
+		suffix = ".dmg"
+	}
+	meta := desktopupdate.NativeRelease{
+		Feed:        desktopupdate.Feed{Version: version, SHA256: digest, Size: int64(len(payload))},
+		Tag:         "v" + version,
+		Format:      format,
+		PackageKind: "full",
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, digest+suffix), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, digest+".json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnsureLoadedRetireCompletedReclaimsPartialAndPrunesCache(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(paths.EnvUserData, dir)
+
+	completed := updateCenterFixture()
+	completed.Version = "1.2.3"
+	completed.Tag = "v1.2.3"
+	rec := NativeUpdateRecord{
+		Version:      nativeUpdateRecordVersion,
+		Route:        "github",
+		Phase:        "ready",
+		AutoDownload: true,
+		Active:       completed,
+		Staged:       desktopupdate.ApplyResult{Path: filepath.Join(nativeReleaseStagingDir(dir, completed), "fixture.exe"), SHA256: completed.SHA256, Size: completed.Size},
+		StagedTag:    completed.Tag,
+	}
+	if err := writeNativeUpdateRecord(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	retiredStaging := nativeReleaseStagingDir(dir, completed)
+	if err := os.MkdirAll(retiredStaging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(retiredStaging, "fixture.exe"), []byte("completed installer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orphanStaging := filepath.Join(dir, "updates", "native-partials", "orphan-dir")
+	if err := os.MkdirAll(orphanStaging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphanStaging, "stale.part"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cacheDir := desktopupdate.NativeInstallerCacheDir(filepath.Join(dir, "updates"))
+	staleDigest := strings.Repeat("b", 64)
+	currentDigest := strings.Repeat("c", 64)
+	seedUpdaterCacheEntry(t, cacheDir, "1.2.0", staleDigest, "nsis")
+	seedUpdaterCacheEntry(t, cacheDir, "1.2.3", currentDigest, "nsis")
+	if err := os.WriteFile(filepath.Join(cacheDir, "installer-temp.part"), []byte("tmp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewCenterForTest(nil, "1.2.3", "github")
+	c.EnsureLoaded()
+
+	snap := c.ReleaseSnapshot()
+	if snap.Active.Tag != "" || snap.Staged.Path != "" || snap.Err != "" {
+		t.Fatalf("expected completed update to retire cleanly, got %+v", snap)
+	}
+	if _, err := os.Stat(retiredStaging); !os.IsNotExist(err) {
+		t.Fatalf("expected retired staging dir to be removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(orphanStaging); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan staging dir to be removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, staleDigest+".exe")); !os.IsNotExist(err) {
+		t.Fatalf("expected stale cache installer to be pruned, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "installer-temp.part")); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan .part cache file to be pruned, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, currentDigest+".exe")); err != nil {
+		t.Fatalf("expected current version cache installer to remain, stat err=%v", err)
+	}
+}
+
+func TestEnsureLoadedMalformedRecordPreservesPartials(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(paths.EnvUserData, dir)
+	updatesDir := filepath.Join(dir, "updates")
+	if err := os.MkdirAll(updatesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(updatesDir, "update-center.json"), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stagingDir := filepath.Join(updatesDir, "native-partials", "keep-for-forensics")
+	if err := os.MkdirAll(stagingDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(stagingDir, "partial.bin")
+	if err := os.WriteFile(sentinel, []byte("forensic bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewCenterForTest(nil, "1.2.2", "github")
+	c.EnsureLoaded()
+	if c.ReleaseSnapshot().Err == "" {
+		t.Fatal("expected corrupt update-center.json to report error")
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatalf("malformed update-center.json must not delete staging dirs, stat err=%v", err)
+	}
+}
+
+func TestEnsureLoadedMissingRecordPrunesOrphansAndCache(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(paths.EnvUserData, dir)
+
+	orphanDir := filepath.Join(dir, "updates", "native-partials", "leftover-v1.0.0")
+	if err := os.MkdirAll(orphanDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphanDir, "leftover.part"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := desktopupdate.NativeInstallerCacheDir(filepath.Join(dir, "updates"))
+	staleDigest := strings.Repeat("d", 64)
+	currentDigest := strings.Repeat("e", 64)
+	seedUpdaterCacheEntry(t, cacheDir, "1.0.0", staleDigest, "nsis")
+	seedUpdaterCacheEntry(t, cacheDir, "1.2.2", currentDigest, "nsis")
+
+	c := NewCenterForTest(nil, "1.2.2", "github")
+	c.EnsureLoaded()
+
+	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan partial dir to be pruned when no record exists, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, staleDigest+".exe")); !os.IsNotExist(err) {
+		t.Fatalf("expected stale cache entry to be pruned, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, currentDigest+".exe")); err != nil {
+		t.Fatalf("expected current version cache entry to remain, stat err=%v", err)
+	}
+}
+
+func TestPruneOrphanNativePartialsKeepsActiveStaging(t *testing.T) {
+	dir := t.TempDir()
+	keepDir := filepath.Join(dir, "updates", "native-partials", "active-target")
+	orphanDir := filepath.Join(dir, "updates", "native-partials", "stale-target")
+	for _, d := range []string{keepDir, orphanDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "data.part"), []byte("bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pruneOrphanNativePartials(dir, keepDir)
+
+	if _, err := os.Stat(filepath.Join(keepDir, "data.part")); err != nil {
+		t.Fatalf("expected active staging dir to be preserved, stat err=%v", err)
+	}
+	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan staging dir to be removed, stat err=%v", err)
+	}
+}
+
+func TestDownloadSwitchTargetDiscardsPreviousStagingAndSameTargetResumes(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skipf("native download validation targets windows/darwin, skipping on %s", runtime.GOOS)
+	}
+	prevTransport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prevTransport })
+	t.Setenv("WHALEISLE_UPDATE_REQUIRE_SIGNATURE", "0")
+	t.Setenv("WHALEISLE_UPDATE_PUBLISHER", "")
+	t.Setenv(paths.EnvVendor, "")
+
+	payload1 := []byte("inert native installer fixture v1.2.3")
+	digest1 := sha256.Sum256(payload1)
+	payload2 := []byte("inert native installer fixture v1.2.4 newer")
+	digest2 := sha256.Sum256(payload2)
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "v1.2.3"):
+			_, _ = w.Write(payload1)
+		default:
+			_, _ = w.Write(payload2)
+		}
+	}))
+	defer server.Close()
+	http.DefaultTransport = server.Client().Transport
+
+	makeRelease := func(version string, payload []byte, digest [32]byte) desktopupdate.NativeRelease {
+		rel := updateCenterFixture()
+		rel.Version = version
+		rel.Tag = "v" + version
+		rel.Size = int64(len(payload))
+		rel.SHA256 = hex.EncodeToString(digest[:])
+		if runtime.GOOS == "darwin" {
+			rel.Platform = "darwin"
+			rel.Format = "dmg"
+			rel.URL = server.URL + "/v" + version + "/fixture.dmg"
+		} else {
+			rel.URL = server.URL + "/v" + version + "/fixture.exe"
+		}
+		return rel
+	}
+
+	rel1 := makeRelease("1.2.3", payload1, digest1)
+	rel2 := makeRelease("1.2.4", payload2, digest2)
+
+	t.Run("switch-target-discards-previous-staging", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv(paths.EnvUserData, dir)
+		prevStaging := nativeReleaseStagingDir(dir, rel1)
+		if err := os.MkdirAll(prevStaging, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(prevStaging, "old.part"), []byte("old partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		c := NewCenterForTest(nil, "1.2.2", "github")
+		c.SetVendorReady(true)
+		c.RestoreReleaseState(ReleaseState{
+			CenterLoaded: true,
+			Initialized:  true,
+			Rows:         []desktopupdate.NativeRelease{rel1, rel2},
+			Route:        "github",
+			CatalogRoute: "github",
+			Active:       rel1,
+			Staging:      prevStaging,
+			Paused:       true,
+			Phase:        "paused",
+		})
+		c.Download(nil, rel2.PackageKey(), false)
+
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			snap := c.ReleaseSnapshot()
+			if !snap.Busy && snap.Phase == "ready" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		snap := c.ReleaseSnapshot()
+		if snap.Phase != "ready" || snap.Active.Tag != rel2.Tag {
+			t.Fatalf("expected v1.2.4 download to reach ready, got %+v", snap)
+		}
+		if _, err := os.Stat(prevStaging); !os.IsNotExist(err) {
+			t.Fatalf("expected previous target staging dir %s to be discarded, stat err=%v", prevStaging, err)
+		}
+		newStaging := nativeReleaseStagingDir(dir, rel2)
+		if _, err := os.Stat(newStaging); err != nil {
+			t.Fatalf("expected new target staging dir %s to exist, stat err=%v", newStaging, err)
+		}
+	})
+
+	t.Run("same-target-preserves-staging-for-resume", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv(paths.EnvUserData, dir)
+		staging := nativeReleaseStagingDir(dir, rel1)
+		if err := os.MkdirAll(staging, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(staging, "resume-marker.txt")
+		if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		c := NewCenterForTest(nil, "1.2.2", "github")
+		c.SetVendorReady(true)
+		c.RestoreReleaseState(ReleaseState{
+			CenterLoaded: true,
+			Initialized:  true,
+			Rows:         []desktopupdate.NativeRelease{rel1},
+			Route:        "github",
+			CatalogRoute: "github",
+			Active:       rel1,
+			Staging:      staging,
+			Paused:       true,
+			Phase:        "paused",
+		})
+		c.Download(nil, rel1.PackageKey(), false)
+
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			snap := c.ReleaseSnapshot()
+			if !snap.Busy && snap.Phase == "ready" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		snap := c.ReleaseSnapshot()
+		if snap.Phase != "ready" {
+			t.Fatalf("expected resumed download to reach ready, got %+v", snap)
+		}
+		if _, err := os.Stat(sentinel); err != nil {
+			t.Fatalf("expected same-target staging dir to be preserved for resume, stat err=%v", err)
+		}
+	})
 }

@@ -279,6 +279,7 @@ func (s *Store) restoreSessionFromLRULocked(sessionID string) bool {
 	s.durableUnmappedCompactions = nil
 	s.durableStepIndices = nil
 	s.durableCacheValid = false
+	s.clearDurableDisplayCacheLocked()
 	s.msgProjCache = nil
 	s.workflowRunsCache = nil
 	s.markHistoryDirtyLocked()

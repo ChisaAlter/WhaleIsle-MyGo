@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -113,6 +114,24 @@ func triggerPreviewFind(m Model) {
 	t.findScrollPending = true
 }
 
+var findSourceMatchesCalls atomic.Int64
+
+func resetFindScanCountForTest() {
+	findSourceMatchesCalls.Store(0)
+}
+
+func (t *FileTab) clearFindCache() {
+	if t == nil {
+		return
+	}
+	t.findCacheValid = false
+	t.findCacheVersion = 0
+	t.findCacheQuery = ""
+	t.findCacheFlags = 0
+	t.findCacheMatches = nil
+	t.findCacheRegexInvalid = false
+}
+
 func canReplaceInTab(m Model, path string) bool {
 	return previewEditable(m, path) && m.EditDraft != nil && m.Editing != nil && *m.Editing
 }
@@ -178,6 +197,7 @@ func closePreviewFind(t *FileTab) {
 	t.findScrollPending = false
 	t.revealMatchPending = false
 	t.findReturnFocusPending = true
+	t.clearFindCache()
 }
 
 func closePreviewJump(t *FileTab) {
@@ -232,6 +252,7 @@ func findSourceMatches(text, query string, lines []sourceLine) []previewMatch {
 }
 
 func findSourceMatchesWithOptions(text, query string, lines []sourceLine, opts findMatchOptions) ([]previewMatch, bool) {
+	findSourceMatchesCalls.Add(1)
 	if query == "" {
 		return nil, false
 	}
@@ -333,10 +354,15 @@ func findSourceMatchesWithOptions(text, query string, lines []sourceLine, opts f
 }
 
 func activeFindMatchForTab(t *FileTab, text string, lines []sourceLine) ([]previewMatch, int) {
-	if t == nil || !t.findOpen || t.findQuery == "" {
+	if t == nil || !t.findOpen {
 		if t != nil {
 			t.findRegexInvalid = false
 		}
+		return nil, -1
+	}
+	if t.findQuery == "" {
+		t.findRegexInvalid = false
+		t.clearFindCache()
 		return nil, -1
 	}
 	ver := t.sourceVersionFor(text)
@@ -497,10 +523,11 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 	}
 	text := previewText(m)
 	_, lineSpans := t.cachedSourceLines(text)
-	matches, activeIdx := activeFindMatchForTab(t, text, lineSpans)
 	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	danger := chrome.Color(colors.Danger)
 	canReplace := canReplaceInTab(m, path)
+	var matches []previewMatch
+	activeIdx := -1
 
 	ui.Column(c.Key("preview-find-bar")).FillWidth().Shrink(0).Gap(design.Sp(1)).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3)).
 		DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -546,14 +573,14 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 					t.findRegex = !t.findRegex
 					optionsChanged = true
 				}
-				if findInput.Changed() || t.findQuery != t.findLastQuery || optionsChanged {
+				queryChanged := findInput.Changed() || t.findQuery != t.findLastQuery || optionsChanged
+				if queryChanged {
 					t.findLastQuery = t.findQuery
 					t.findMatchIndex = 0
-					t.findCacheValid = false
-					matches, activeIdx = activeFindMatchForTab(t, text, lineSpans)
-					if activeIdx >= 0 {
-						applyFindJump(t, matches, activeIdx)
-					}
+				}
+				matches, activeIdx = activeFindMatchForTab(t, text, lineSpans)
+				if queryChanged && activeIdx >= 0 {
+					applyFindJump(t, matches, activeIdx)
 				}
 
 				counter := "0/0"
@@ -607,7 +634,6 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 				ui.Text(c, label("正则表达式语法无效，请检查括号或转义字符。", "Invalid regular expression syntax. Check brackets or escapes.")).
 					FontSize(theme.InterfaceSize(11)).TextColor(danger).Padding(0, 0, 0, design.Sp(7.5))
 			}
-
 			// Row 2: Collapsible Replace row.
 			if t.findReplaceOpen {
 				ui.Row(c.Key("preview-replace-row")).FillWidth().MinHeight(28).Gap(design.Sp(1.5)).Padding(0, 0, 0, design.Sp(7.5)).AlignItems(ui.Center).Wrap().Children(func() {
