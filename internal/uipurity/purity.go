@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"whaleisle/internal/guardscope"
 )
 
 // The rules counted per file.
@@ -81,8 +83,7 @@ func countSource(name, src string) (Counts, error) {
 
 func countAST(f *ast.File) Counts {
 	out := Counts{}
-	timeAliases := map[string]bool{}
-	dotTime := false
+	timeAliases := guardscope.ResolveImportAliases(f, "time")
 	for _, spec := range f.Imports {
 		path, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -90,20 +91,6 @@ func countAST(f *ast.File) Counts {
 		}
 		if deniedImports[path] {
 			out.add(RuleImport)
-		}
-		if path == "time" {
-			if spec.Name == nil {
-				timeAliases["time"] = true
-			} else {
-				switch spec.Name.Name {
-				case "_":
-					// Blank import cannot be called.
-				case ".":
-					dotTime = true
-				default:
-					timeAliases[spec.Name.Name] = true
-				}
-			}
 		}
 	}
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -116,11 +103,11 @@ func countAST(f *ast.File) Counts {
 				if fun.Sel.Name == "Snapshot" && len(n.Args) == 0 {
 					out.add(RuleSnapshot)
 				}
-				if id, ok := fun.X.(*ast.Ident); ok && timeAliases[id.Name] && timerCalls[fun.Sel.Name] {
+				if id, ok := fun.X.(*ast.Ident); ok && timeAliases.MatchesIdent(id.Name) && timerCalls[fun.Sel.Name] {
 					out.add(RuleTimer)
 				}
 			case *ast.Ident:
-				if dotTime && timerCalls[fun.Name] {
+				if timeAliases.Dot && timerCalls[fun.Name] {
 					out.add(RuleTimer)
 				}
 			}
@@ -132,13 +119,7 @@ func countAST(f *ast.File) Counts {
 
 // ImportsPackage reports whether f imports the given package path.
 func ImportsPackage(f *ast.File, pkgPath string) bool {
-	for _, spec := range f.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err == nil && path == pkgPath {
-			return true
-		}
-	}
-	return false
+	return guardscope.ImportsPackage(f, pkgPath)
 }
 
 // Entry is one baseline line: a file, a rule, the allowed count.
@@ -208,72 +189,24 @@ func ScanFiltered(dir string, keep func(*ast.File) bool) ([]Entry, error) {
 //
 // Returned Entry.File values are always repo-relative POSIX paths.
 func ScanRepo(repoRoot, uiImportPath string) ([]Entry, error) {
-	skipTopDirs := map[string]bool{
-		".git":         true,
-		"third_party":  true,
-		"node_modules": true,
-		"tmp":          true,
-		"reference":    true,
-		"native":       true,
-		"assets":       true,
-		"resources":    true,
-		"docs":         true,
-	}
-	type candidate struct {
-		path string
-		rel  string
-	}
-	var files []candidate
-	err := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(repoRoot, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if rel == "." {
-				return nil
-			}
-			if d.Name() == "testdata" || skipTopDirs[rel] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
-			return nil
-		}
-		files = append(files, candidate{path: path, rel: rel})
-		return nil
+	files, err := guardscope.UIFiles(repoRoot, guardscope.UIFileOptions{
+		UIImportPath: uiImportPath,
 	})
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
 
 	var out []Entry
 	for _, c := range files {
-		alwaysInclude := strings.HasPrefix(c.rel, "internal/ui/") || strings.HasPrefix(c.rel, "cmd/whaleisle/")
 		fset := token.NewFileSet()
-		if !alwaysInclude {
-			hdr, err := parser.ParseFile(fset, c.path, nil, parser.ImportsOnly)
-			if err != nil {
-				return nil, err
-			}
-			if !ImportsPackage(hdr, uiImportPath) {
-				continue
-			}
-		}
-		f, err := parser.ParseFile(fset, c.path, nil, 0)
+		f, err := guardscope.ParseFile(fset, c.Path, nil, 0)
 		if err != nil {
 			return nil, err
 		}
 		counts := countAST(f)
 		for _, rule := range ruleOrder {
 			if counts[rule] > 0 {
-				out = append(out, Entry{File: c.rel, Rule: rule, Count: counts[rule]})
+				out = append(out, Entry{File: c.Rel, Rule: rule, Count: counts[rule]})
 			}
 		}
 	}

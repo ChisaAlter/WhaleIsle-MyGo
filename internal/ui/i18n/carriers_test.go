@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"whaleisle/internal/guardscope"
 )
 
 // carrierScan names a package and the fields, labels and text calls this shell
@@ -1394,81 +1396,77 @@ func TestPaintedCarriersNeverTakeARawError(t *testing.T) {
 		t.Fatal("scanned no source files")
 	}
 
-	scanTree := func(root string, skipExemptions bool) error {
-		pkgFiles := map[string]map[string][]byte{}
-		if err := filepath.WalkDir(root, func(p string, d os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				if d.Name() == "testdata" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			name := d.Name()
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-				return nil
-			}
-			pkgDir := filepath.Dir(p)
-			if skipExemptions {
-				rel, err := filepath.Rel(root, pkgDir)
-				if err != nil {
-					return err
-				}
-				if carrierScanExemptions["../"+filepath.ToSlash(rel)] != "" {
-					return nil
-				}
-			}
-			source, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			if pkgFiles[pkgDir] == nil {
-				pkgFiles[pkgDir] = map[string][]byte{}
-			}
-			pkgFiles[pkgDir][filepath.ToSlash(p)] = source
-			return nil
-		}); err != nil {
-			return err
+	repoRoot, err := guardscope.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	astSkipDirs := make(map[string]string, len(carrierScanExemptions))
+	for dir, reason := range carrierScanExemptions {
+		astSkipDirs["internal/ui/"+strings.TrimPrefix(dir, "../")] = reason
+	}
+	uiFiles, err := guardscope.UIFiles(repoRoot, guardscope.UIFileOptions{
+		SkipDirs: astSkipDirs,
+	})
+	if err != nil {
+		t.Fatalf("discover UI files: %v", err)
+	}
+	pkgDirSet := map[string]bool{
+		filepath.Join(repoRoot, "internal", "hoststate"): true,
+	}
+	for _, gf := range uiFiles {
+		pkgDirSet[filepath.Dir(gf.Path)] = true
+	}
+	var dirs []string
+	for dir := range pkgDirSet {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+
+	seenHits := map[string]bool{}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("read package dir %s: %v", dir, err)
 		}
-		var dirs []string
-		for dir := range pkgFiles {
-			dirs = append(dirs, dir)
-		}
-		sort.Strings(dirs)
-		seenHits := map[string]bool{}
-		for _, dir := range dirs {
-			subsets, err := partitionPackageByBuildConfig(pkgFiles[dir])
-			if err != nil {
-				return fmt.Errorf("partition package %s: %w", dir, err)
+		files := map[string][]byte{}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
 			}
-			for _, subset := range subsets {
-				astHits, err := scanPackageASTPaintedCarriers(subset)
-				if err != nil {
-					t.Errorf("parse package %s: %v", dir, err)
+			full := filepath.Join(dir, name)
+			source, err := os.ReadFile(full)
+			if err != nil {
+				t.Fatalf("read %s: %v", full, err)
+			}
+			rel, err := filepath.Rel(repoRoot, full)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[filepath.ToSlash(rel)] = source
+		}
+		if len(files) == 0 {
+			continue
+		}
+		subsets, err := partitionPackageByBuildConfig(files)
+		if err != nil {
+			t.Fatalf("partition package %s: %v", dir, err)
+		}
+		for _, subset := range subsets {
+			astHits, err := scanPackageASTPaintedCarriers(subset)
+			if err != nil {
+				t.Errorf("parse package %s: %v", dir, err)
+				continue
+			}
+			for _, hit := range astHits {
+				if seenHits[hit] {
 					continue
 				}
-				for _, hit := range astHits {
-					if seenHits[hit] {
-						continue
-					}
-					seenHits[hit] = true
-					t.Errorf("%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
-						hit, verbatimDiagnostics)
-				}
+				seenHits[hit] = true
+				t.Errorf("%s\n  use internal/errcopy.Sentence/Under (or *state.Fault) instead of raw error strings; add // %s only in explicit technical diagnostic panels",
+					hit, verbatimDiagnostics)
 			}
 		}
-		return nil
-	}
-	if err := scanTree("..", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := scanTree("../../hoststate", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := scanTree("../../../cmd/whaleisle", false); err != nil {
-		t.Fatal(err)
 	}
 }
 

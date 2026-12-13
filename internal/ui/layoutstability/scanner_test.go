@@ -1,6 +1,10 @@
 package layoutstability
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestLayoutStabilityScanner(t *testing.T) {
 	cases := []struct {
@@ -310,6 +314,89 @@ func f(c *ui.Context, loading bool) {
 }`,
 			wantHit: false,
 		},
+		{
+			name: "bad-aliased-ui-text",
+			src: `package p
+import myui "github.com/egoist/mygo/ui"
+func f(c *myui.Context, loading bool) {
+	if loading {
+		myui.Text(c, "Loading…")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-dot-imported-ui-text",
+			src: `package p
+import . "github.com/egoist/mygo/ui"
+func f(c *Context, loading bool) {
+	if loading {
+		Text(c, "Loading…")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-aliased-widgets-state-dot",
+			src: `package p
+import (
+	myui "github.com/egoist/mygo/ui"
+	w "whaleisle/internal/ui/widgets"
+)
+func f(c *myui.Context, loading bool) {
+	if loading {
+		myui.Row(c).FillWidth().Children(func() {
+			w.StateDot(c, w.StateRunning)
+		})
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-aliased-coss-spinner",
+			src: `package p
+import (
+	myui "github.com/egoist/mygo/ui"
+	cs "whaleisle/internal/ui/coss"
+)
+func f(c *myui.Context, loading bool) {
+	if loading {
+		myui.Box(c).FillWidth().Children(func() {
+			cs.Spinner(c, cs.SpinnerOptions{})
+		})
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-aliased-ui-sibling-flow-in-fixed-column",
+			src: `package p
+import myui "github.com/egoist/mygo/ui"
+func f(c *myui.Context, loading bool) {
+	myui.Column(c).Height(240).Children(func() {
+		body := myui.Text(c, "Body")
+		_ = body
+		if loading {
+			myui.Text(c, "Loading…")
+		}
+	})
+}`,
+			wantHit: true,
+		},
+		{
+			name: "good-aliased-ui-trailing-fixed-row-status",
+			src: `package p
+import myui "github.com/egoist/mygo/ui"
+func f(c *myui.Context, loading bool) {
+	myui.Row(c).Height(24).Children(func() {
+		myui.Text(c, "Title").Grow(1)
+		if loading {
+			myui.Text(c, "Loading…")
+		}
+	})
+}`,
+			wantHit: false,
+		},
 	}
 
 	for _, tc := range cases {
@@ -324,4 +411,46 @@ func f(c *ui.Context, loading bool) {
 			}
 		})
 	}
+}
+
+func TestScanRepoFailsOnSyntaxErrorAndCoversDesktopUI(t *testing.T) {
+	t.Run("syntax error fails scanRepo", func(t *testing.T) {
+		root := t.TempDir()
+		p := filepath.Join(root, "internal", "ui", "broken", "view.go")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("package broken\nfunc bad( {\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := scanRepo(root); err == nil {
+			t.Fatal("expected scanRepo to fail on syntax error, got nil")
+		}
+	})
+
+	t.Run("discovers desktop UI with aliased import", func(t *testing.T) {
+		root := t.TempDir()
+		p := filepath.Join(root, "internal", "desktop", "pet", "bad_view.go")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		src := `package pet
+import myui "github.com/egoist/mygo/ui"
+func render(c *myui.Context, loading bool) {
+	if loading {
+		myui.Text(c, "Loading…")
+	}
+}
+`
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		hits, err := scanRepo(root)
+		if err != nil {
+			t.Fatalf("scanRepo failed: %v", err)
+		}
+		if len(hits) != 1 {
+			t.Fatalf("expected 1 violation from desktop UI file, got %v", hits)
+		}
+	})
 }

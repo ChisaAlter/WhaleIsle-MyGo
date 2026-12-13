@@ -61,7 +61,7 @@ func RunHelper(args []string, input io.Reader, output io.Writer) error {
 		// The ordinary in-process IsolatedPreview blank encoder remains unchanged.
 		// This window exists only behind the outer OS sandbox, with no host profile,
 		// native bindings, app protocols or privileged services registered.
-		w := mygo.NewWindow(mygo.WindowOptions{Title: "Isolated capture", Width: 900, Height: 800, UseContentSize: true, Hidden: true, SkipTaskbar: true, Frameless: true, DisableResize: true,
+		w := mygo.NewWindow(mygo.WindowOptions{Title: "Isolated capture", Width: 900, Height: 800, UseContentSize: true, Hidden: true, SkipTaskbar: true, Frameless: true, DisableResize: true, // raw-ok: hidden Xvfb capture helper window title
 			Page: mygo.PageOptions{DisableBindings: true, DevTools: mygo.DevToolsDisabled}})
 		p := w.Page()
 		p.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })

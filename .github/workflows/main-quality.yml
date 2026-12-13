@@ -106,6 +106,7 @@ jobs:
             ./internal/store/storelocale \
             ./internal/store/usage \
             ./internal/errcopy \
+            ./internal/guardscope \
             ./internal/hoststate \
             ./internal/ui/boot \
             ./internal/ui/browserpreview \

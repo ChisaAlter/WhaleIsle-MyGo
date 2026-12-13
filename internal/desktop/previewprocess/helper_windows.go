@@ -61,7 +61,7 @@ func RunHelper(args []string, input io.Reader, output io.Writer) error {
 	result := make(chan error, 1)
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Isolated interactive HTML preview", Width: 900, Height: 700,
+			Title: "Isolated interactive HTML preview", Width: 900, Height: 700, // raw-ok: hidden AppContainer preview helper window title
 			UseContentSize: true, Hidden: true,
 			Page: mygo.PageOptions{IsolatedPreview: true, DisableBindings: true, DevTools: mygo.DevToolsDisabled},
 		})

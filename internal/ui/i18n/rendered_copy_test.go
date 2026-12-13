@@ -4,35 +4,32 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
-)
 
-// renderedCopyRoots are the directory trees whose rendered UI copy is scanned
-// recursively. Walking the entire trees ensures newly added UI packages are
-// automatically guarded.
-var renderedCopyRoots = []string{"..", "../../../cmd/whaleisle"}
+	"whaleisle/internal/guardscope"
+)
 
 // renderedCopyExemptions lists non-painting packages under internal/ui that
 // intentionally do not paint user-facing copy.
 var renderedCopyExemptions = map[string]string{
-	"../design":                 "design tokens only; renders no UI",
-	"../design/gen":             "CLI code generator for design tokens",
-	"../designguard":            "design literal AST guard package",
-	"../settings/failurepolicy": "AST guard helper for settings failures",
-	"../toastpolicy":            "AST guard helper prohibiting floating toasts",
+	"internal/ui/design":                 "design tokens only; renders no UI",
+	"internal/ui/design/gen":             "CLI code generator for design tokens",
+	"internal/ui/designguard":            "design literal AST guard package",
+	"internal/ui/settings/failurepolicy": "AST guard helper for settings failures",
+	"internal/ui/toastpolicy":            "AST guard helper prohibiting floating toasts",
 }
 
 // visibleCopyExemptions lists packages exempted from TestVisibleCopyIsLocalized
 // (while still checked by TestRenderedCopyCarriesNoRawInternals).
 var visibleCopyExemptions = map[string]string{
-	"../i18n": "translation catalog package holds English entries by design",
+	"internal/ui/i18n": "translation catalog package holds English entries by design",
 }
 
 // rawInternal is a string the transport, the environment or the file system
@@ -47,78 +44,42 @@ var allowance = regexp.MustCompile(`//\s*(raw-ok|detail-ok):\s*\S`)
 
 func allowed(line string) bool { return allowance.MatchString(line) }
 
-func uiRelativeDir(path string) string {
-	dir := filepath.Dir(path)
-	rel, err := filepath.Rel("..", dir)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return ""
-	}
-	if rel == "." {
-		return ".."
-	}
-	return "../" + filepath.ToSlash(rel)
-}
-
-func copySourceFiles(t *testing.T, extraExemptions map[string]string) []string {
+func copySourceFiles(t *testing.T, extraExemptions map[string]string) []guardscope.File {
 	t.Helper()
-	var files []string
-	for _, root := range renderedCopyRoots {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if d.Name() == "testdata" || (strings.HasPrefix(d.Name(), ".") && d.Name() != "." && d.Name() != "..") {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			name := d.Name()
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-				return nil
-			}
-			if uiDir := uiRelativeDir(path); uiDir != "" {
-				if renderedCopyExemptions[uiDir] != "" || extraExemptions[uiDir] != "" {
-					return nil
-				}
-			}
-			files = append(files, filepath.ToSlash(path))
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", root, err)
-		}
+	repoRoot, err := guardscope.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
 	}
-	sort.Strings(files)
+	skipDirs := make(map[string]string, len(renderedCopyExemptions)+len(extraExemptions))
+	for k, v := range renderedCopyExemptions {
+		skipDirs[k] = v
+	}
+	for k, v := range extraExemptions {
+		skipDirs[k] = v
+	}
+	files, err := guardscope.UIFiles(repoRoot, guardscope.UIFileOptions{
+		SkipDirs: skipDirs,
+	})
+	if err != nil {
+		t.Fatalf("discover UI copy files: %v", err)
+	}
 	return files
 }
 
 func TestAllUIPackagesCoveredByRenderedCopyGuard(t *testing.T) {
-	uiRoot := ".."
-	prodDirs := map[string]bool{}
-	err := filepath.WalkDir(uiRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			return nil
-		}
-		rel, err := filepath.Rel(uiRoot, filepath.Dir(p))
-		if err != nil {
-			return err
-		}
-		prodDirs["../"+filepath.ToSlash(rel)] = true
-		return nil
-	})
+	repoRoot, err := guardscope.RepoRoot()
 	if err != nil {
 		t.Fatal(err)
+	}
+	allFiles, err := guardscope.RepoProdGoFiles(repoRoot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prodDirs := map[string]bool{}
+	for _, gf := range allFiles {
+		if strings.HasPrefix(gf.Rel, "internal/ui/") {
+			prodDirs[path.Dir(gf.Rel)] = true
+		}
 	}
 	if len(prodDirs) == 0 {
 		t.Fatal("found no production packages under internal/ui")
@@ -281,14 +242,14 @@ func TestRenderedCopyCarriesNoRawInternals(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("scanned no source files")
 	}
-	for _, path := range files {
-		source, err := os.ReadFile(path)
+	for _, gf := range files {
+		source, err := os.ReadFile(gf.Path)
 		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
+			t.Fatalf("read %s: %v", gf.Rel, err)
 		}
-		hits, err := scanRawInternalViolations(path, source)
+		hits, err := scanRawInternalViolations(gf.Rel, source)
 		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
+			t.Fatalf("parse %s: %v", gf.Rel, err)
 		}
 		for _, hit := range hits {
 			t.Errorf("%s\n  write the sentence a person acts on (zh and en), keep the raw text for the log, or put it behind a details disclosure and mark the line // detail-ok: <where it shows>", hit)
@@ -554,14 +515,14 @@ func TestVisibleCopyIsLocalized(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("scanned no source files")
 	}
-	for _, path := range files {
-		source, err := os.ReadFile(path)
+	for _, gf := range files {
+		source, err := os.ReadFile(gf.Path)
 		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
+			t.Fatalf("read %s: %v", gf.Rel, err)
 		}
-		hits, err := scanVisibleCopyViolations(path, source)
+		hits, err := scanVisibleCopyViolations(gf.Rel, source)
 		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
+			t.Fatalf("parse %s: %v", gf.Rel, err)
 		}
 		for _, hit := range hits {
 			t.Errorf("%s\n  wrap the words in the page's copy helper with a zh and an en sentence, or pass a localized key when the text is not this shell's own", hit)
