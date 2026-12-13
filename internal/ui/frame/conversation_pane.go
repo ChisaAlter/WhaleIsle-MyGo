@@ -160,6 +160,19 @@ func paintConversationAreaPtr(
 		enterScroll:         enterScroll,
 	}
 	v.collapseTracker, v.composerCollapsed, v.pendingSubmission = updateComposerCollapse(conversationArea, m, snap, rawInteraction, phase, emptyHero, takeover, enterScroll)
+	m.Sizes.discardStaleChatSearchHandoff(snap)
+	paneTab := "chat"
+	if m.ChatPaneTab != nil && strings.TrimSpace(*m.ChatPaneTab) != "" {
+		paneTab = strings.TrimSpace(*m.ChatPaneTab)
+	}
+	if m.DisableDeveloperTools && paneTab == "trajectory" {
+		paneTab = "chat"
+	}
+	v.paneTab = paneTab
+	chatFind := m.Sizes.ensureChatFind()
+	if chatFind != nil && allowChatFindShortcut(m, v.paneTab, true) && conversationArea.Shortcut(ui.Cmd, ui.KeyF) {
+		chatFind.TriggerOpen()
+	}
 	conversationArea.Children(func() {
 		if mainSubagentConversationBodyPtr(c, m) {
 			enter.cancel()
@@ -354,11 +367,19 @@ func paintConversationChatPane(c *ui.Context, m *Model, snap session.ViewState, 
 		editingSeq = m.ComposerState.EditSeq
 		editReturnSeq = &m.ComposerState.EditReturnSeq
 	}
+	chatFind := m.Sizes.ensureChatFind()
+	if chatFind != nil {
+		if handoff := m.Sizes.consumeChatSearchHandoff(snap); handoff != nil {
+			chatFind.QueueHandoff(snap.PlanHistoryBinding, snap.SelectedID, *handoff)
+		}
+	}
 	chat.View(c, chat.Model{
 		OnPreviewDeliverablePresentation: m.OnPreviewDeliverablePresentation,
 		OnInspectToolCall:                inspectActionFor(v.inspectToolCall, m.toolCallInspector()),
 		TurnContributions:                m.ConversationTurnContributions,
 		Inspector:                        navigation,
+		Find:                             chatFind,
+		AllowFindShortcut:                func() bool { return allowChatFindShortcut(m, v.paneTab, false) },
 		GroupRoom:                        m.GroupRoom, GroupMembers: m.GroupMembers, OnReplyGroupThread: m.OnReplyGroupThread,
 		DisableDeveloperTools: m.DisableDeveloperTools,
 		Preferences:           m.ChatPreferences,
