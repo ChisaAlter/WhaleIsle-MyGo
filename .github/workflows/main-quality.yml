@@ -705,12 +705,31 @@ jobs:
       - name: Verify release build strips test hooks
         working-directory: third_party/mygo
         run: go test -tags release . -run TestReleaseBuildStripsTestHooks
-      - name: Build release binary
+      - name: Build release binaries
         shell: pwsh
-        run: ./scripts/build-release.ps1 -Package cmd/whaleisle -Output "$env:RUNNER_TEMP\whaleisle.exe"
-      - name: Run WorkbenchOnly Zero-WebView2 Gate
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/build-release.ps1 -Package cmd/whaleisle -Output "$env:RUNNER_TEMP\whaleisle.exe"
+          ./scripts/build-release.ps1 -Package cmd/whaleisle-preview -Output "$env:RUNNER_TEMP\whaleisle-preview.exe"
+      - name: Run Phase 1 WorkbenchOnly Zero-WebView2 Gate
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -WorkbenchOnly -Visible -WarmupSeconds 8 -RequireProcessStartEvents
+        run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -WorkbenchOnly -Visible -ExerciseDesktopPet -WarmupSeconds 8 -RequireProcessStartEvents -ReportPath "$env:RUNNER_TEMP\zero-webview-phase1.json"
+      - name: Run Phase 2 Workbench & Preview Reclamation Zero-WebView2 Gate
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/qa-gate-zero-webview.ps1 -Executable "$env:RUNNER_TEMP\whaleisle.exe" -PreviewExecutable "$env:RUNNER_TEMP\whaleisle-preview.exe" -WorkbenchInteraction -Visible -ExerciseDesktopPet -WarmupSeconds 8 -TimeoutSeconds 90 -RequireProcessStartEvents -ReportPath "$env:RUNNER_TEMP\zero-webview-phase2.json"
+      - name: Verify Zero-WebView2 Gate JSON Reports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p1 = Get-Content -LiteralPath "$env:RUNNER_TEMP\zero-webview-phase1.json" -Raw | ConvertFrom-Json
+          $p2 = Get-Content -LiteralPath "$env:RUNNER_TEMP\zero-webview-phase2.json" -Raw | ConvertFrom-Json
+          if ($p1.status -ne 'passed' -or $p1.webViewCount -ne 0 -or -not $p1.desktopPet.exercised -or -not $p1.desktopPet.readyEvaluated) {
+            throw "Phase 1 gate report verification failed: $($p1 | ConvertTo-Json -Compress -Depth 6)"
+          }
+          if ($p2.status -ne 'passed' -or $p2.webViewCount -ne 0 -or $p2.previewProcessCount -ne 0 -or -not $p2.desktopPet.exercised -or -not $p2.desktopPet.readyEvaluated -or -not $p2.interactions.executed -or -not $p2.previewCleanup.checked -or -not $p2.previewCleanup.reclaimed) {
+            throw "Phase 2 gate report verification failed: $($p2 | ConvertTo-Json -Compress -Depth 6)"
+          }
+          Write-Host "Verified Phase 1 & Phase 2 zero-WebView2 JSON reports (webViewCount=0, desktopPet evaluated, preview reclaimed)."
 
   windows-nsis-packaging-gate:
     name: Windows NSIS & Packaging Gate
