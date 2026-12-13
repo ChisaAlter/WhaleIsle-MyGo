@@ -13,13 +13,30 @@ type SessionRenameView struct {
 	Busy                    bool
 }
 
-func (s *Store) SessionRename() SessionRenameView { s.mu.Lock(); defer s.mu.Unlock(); return s.rename }
-func (s *Store) invalidateRenameLocked()          { s.renameEpoch++; s.rename = SessionRenameView{} }
+func (s *Store) syncRenameActiveLocked() {
+	r := s.rename
+	s.renameActive.Store(r.SessionID != "" || r.Draft != "" || r.Error != "" || r.Busy)
+}
+
+func (s *Store) SessionRename() SessionRenameView {
+	if !s.renameActive.Load() {
+		return SessionRenameView{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rename
+}
+func (s *Store) invalidateRenameLocked() {
+	s.renameEpoch++
+	s.rename = SessionRenameView{}
+	s.renameActive.Store(false)
+}
 func (s *Store) BeginSessionRename(id, title string) {
 	s.mu.Lock()
 	if !s.rename.Busy && id != "" {
 		s.renameEpoch++
 		s.rename = SessionRenameView{SessionID: id, Draft: title}
+		s.syncRenameActiveLocked()
 	}
 	s.mu.Unlock()
 	s.fire()
@@ -29,6 +46,7 @@ func (s *Store) EditSessionRename(title string) {
 	if !s.rename.Busy {
 		s.rename.Draft = title
 		s.rename.Error = ""
+		s.syncRenameActiveLocked()
 	}
 	s.mu.Unlock()
 }
@@ -57,6 +75,7 @@ func (s *Store) RenameSession(ctx context.Context, sessionID, title string) {
 	if client == nil {
 		if editing {
 			s.rename.Error = "Host is not connected"
+			s.syncRenameActiveLocked()
 		}
 		s.mu.Unlock()
 		s.fire()
@@ -65,6 +84,7 @@ func (s *Store) RenameSession(ctx context.Context, sessionID, title string) {
 	if editing {
 		s.rename.Busy = true
 		s.rename.Error = ""
+		s.syncRenameActiveLocked()
 	}
 	s.mu.Unlock()
 	s.fire()
@@ -81,6 +101,7 @@ func (s *Store) RenameSession(ctx context.Context, sessionID, title string) {
 		}
 		if editing {
 			s.rename.Busy = false
+			s.syncRenameActiveLocked()
 		}
 		if err != nil {
 			msg := faultText("rename", err)
@@ -90,6 +111,7 @@ func (s *Store) RenameSession(ctx context.Context, sessionID, title string) {
 			s.lastAction = msg
 			if editing {
 				s.rename.Error = msg
+				s.syncRenameActiveLocked()
 				s.invalidateViewLocked()
 			}
 			s.mu.Unlock()

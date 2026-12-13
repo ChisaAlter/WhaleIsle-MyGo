@@ -337,8 +337,9 @@ func sessionListItems(rows []api.SessionListValueItemsItem) []Item {
 func (s *Store) selectSessionLocked(sessionID string) {
 	s.selectedAuto = false
 	s.invalidateViewLocked()
-	s.mainConversationReadID = ""
+	s.setMainConversationReadLocked("")
 	delete(s.completionUnread, sessionID)
+	s.syncCompletionUnreadLocked()
 	if s.selectedID == sessionID {
 		return
 	}

@@ -167,6 +167,7 @@ type ViewState struct {
 	SelectedProvider string
 
 	ScratchCwd       string
+	WorkspaceCwd     string
 	SelectedCwd      string
 	WorkspaceMembers map[string]bool
 	ClientReady      bool
@@ -315,19 +316,21 @@ func (v ViewState) TrajectoryMessageAt(i int) Message {
 
 // Store tracks sessions for the active dsh client.
 type Store struct {
-	subagentCatalogs       map[string][]SubagentCatalogEntry
-	sidebarCatalog         sidebarCatalogState
-	subagentIdentities     map[string]sessionSubagentIdentityState
-	presetDraft            agentPresetDraftState
-	imageLimits            composerImageLimitState
-	planModeControl        planModeState
-	archiveUndo            *archiveUndoState
-	archiveUndoToken       uint64
-	archiveUndoActive      atomic.Bool
-	completionUnread       map[string]bool
-	sidebarRunning         map[string]bool
-	mainConversationReadID string
-	contextProjection      contextProjectionState
+	subagentCatalogs           map[string][]SubagentCatalogEntry
+	sidebarCatalog             sidebarCatalogState
+	subagentIdentities         map[string]sessionSubagentIdentityState
+	presetDraft                agentPresetDraftState
+	imageLimits                composerImageLimitState
+	planModeControl            planModeState
+	archiveUndo                *archiveUndoState
+	archiveUndoToken           uint64
+	archiveUndoActive          atomic.Bool
+	completionUnread           map[string]bool
+	hasCompletionUnread        atomic.Bool
+	sidebarRunning             map[string]bool
+	mainConversationReadID     string
+	mainConversationReadAtomic atomic.Pointer[string]
+	contextProjection          contextProjectionState
 
 	stopSequenceConfig         stopSequenceConfig
 	quotaNotice                quotaNoticeState
@@ -485,6 +488,7 @@ type Store struct {
 	workspacePreferences          workspacePreferenceBinding
 	rename                        SessionRenameView
 	renameEpoch                   uint64
+	renameActive                  atomic.Bool
 	sessionFeedback               SessionFeedbackView
 	sessionFeedbackEpoch          uint64
 	workspaceLayout               workspaceLayoutState
@@ -501,6 +505,7 @@ type Store struct {
 	assistantStream               assistantStreamState
 	batch                         SessionBatch
 	batchToken                    uint64
+	batchActive                   atomic.Bool
 	archive                       archiveOperation
 	deletion                      sessionDeletion
 	archiveToken                  uint64
@@ -2123,6 +2128,7 @@ func (s *Store) ensureViewCacheLocked() {
 			CostSources:         s.costSourcesLocked(),
 			ClientReady:         s.client != nil,
 			ScratchCwd:          s.scratchCwd,
+			WorkspaceCwd:        s.cwd,
 			WorkspaceMembers:    s.workspaceMembersLocked(),
 			LastAction:          s.lastAction,
 			GoalReadError:       s.goalReadErrorLocked(),

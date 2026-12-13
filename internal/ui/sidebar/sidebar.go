@@ -160,6 +160,7 @@ type Model struct {
 	// Browsing and search both read this same choice; product uses the callback.
 	BrowseArchivedFilter *string
 	archiveExpanded      *bool
+	archiveMotion        *workspaceListMotionState
 	searchState          *sessionSearchState
 	workspaceWatermarks  *workspaceWatermarkState
 	sidebarDrag          *sidebarDragState
@@ -393,6 +394,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 	// The archive filter belongs to the Host-scoped store, not this retained UI.
 	// Only the independent management section's expansion is session-local.
 	m.archiveExpanded = ui.Local(root, "archive-expanded", func() bool { return false })
+	m.archiveMotion = ui.Local(root, "workspace-archive-motion", func() workspaceListMotionState { return workspaceListMotionState{} })
 	m.searchState = ui.Local(root, "session-search", func() sessionSearchState {
 		return sessionSearchState{Expanded: m.SearchQuery != nil && strings.TrimSpace(*m.SearchQuery) != ""}
 	})
@@ -564,7 +566,14 @@ func ViewPtr(c *ui.Context, m *Model) {
 						archivedItems := archivedSectionItems(*m)
 						showArchived := (filter == "default" && !m.HideArchivedList) || len(archivedItems) > 0
 						m.sidebarBodyFill = true
-						ui.Column(c.Key("sidebar-tree-body")).FillWidth().Grow(1).MinHeight(0).Gap(design.Sp(0.5)).Children(func() {
+						treeBody := ui.Column(c.Key("sidebar-tree-body")).FillWidth().Grow(1).MinHeight(0).Gap(design.Sp(0.5))
+						treeMemoState := ui.Local(treeBody, "sidebar-tree-body-memo", func() sidebarTreeBodyMemoState {
+							return sidebarTreeBodyMemoState{}
+						})
+						if sidebarTreeBodyCanMemo(c, m, searchActive) {
+							treeBody.Memo(sidebarTreeBodyMemoVersion(c, m, treeMemoState, filter, len(items), len(archivedItems), showArchived))
+						}
+						treeBody.Children(func() {
 							hasGroups := workspaceRowsViewHasGroups(c, m, items, fg, muted, border)
 							workspaceListFeedbackWithRows(c, *m, hasGroups || len(archivedItems) > 0, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。

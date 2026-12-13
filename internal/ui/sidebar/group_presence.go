@@ -46,8 +46,11 @@ func workspaceGroupListMotionWithSig(c *ui.Context, list ui.Element, hostGenerat
 	return advanceWorkspaceMotion(c, state, hostGeneration, sig)
 }
 
-func workspaceArchiveSectionMotion(c *ui.Context, section ui.Element, snap session.ViewState) ui.ElementTransition {
-	state := ui.Local(section, "workspace-archive-motion", func() workspaceListMotionState { return workspaceListMotionState{} })
+func workspaceArchiveSectionMotion(c *ui.Context, section ui.Element, snap session.ViewState, shared *workspaceListMotionState) ui.ElementTransition {
+	state := shared
+	if state == nil {
+		state = ui.Local(section, "workspace-archive-motion", func() workspaceListMotionState { return workspaceListMotionState{} })
+	}
 	key := snap.RosterProjectionKey()
 	if key.Valid() && state.SnapKey == key {
 		return advanceWorkspaceMotion(c, state, snap.WorkspaceLayout.HostGeneration, state.Signature)

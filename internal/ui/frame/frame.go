@@ -728,12 +728,21 @@ type navigationAdapter struct {
 	onCreatePlugin       func()
 	openInSessionTab     func(string) func()
 
+	batchScopeSet     bool
+	batchScopeHostGen uint64
+	batchScopeCwd     string
+	batchScope        session.SessionBatchScope
+
 	sidebar sidebar.Model
 }
 
 func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 	a.store = store
 	a.sizes = sizes
+	a.batchScopeSet = false
+	a.batchScopeHostGen = 0
+	a.batchScopeCwd = ""
+	a.batchScope = session.SessionBatchScope{}
 	a.sidebar = sidebar.Model{}
 	if sizes != nil {
 		a.sidebar.OnToggle = sizes.ToggleSidebar
@@ -906,7 +915,14 @@ func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	}
 	menuShortcutLabels := resolvedMenuShortcutLabels(m.PageShortcutBindings)
 	newSessionShortcut := menuShortcutLabels["session.new"]
-	store.SetSessionBatchScope(sidebar.BatchSelectionScope(sidebar.Model{Snapshot: *snap, Collapsed: sizes.sidebarCollapsed(), SearchQuery: m.SessionSearch}))
+	batchScope := sidebar.BatchSelectionScope(sidebar.Model{Snapshot: *snap, Collapsed: sizes.sidebarCollapsed(), SearchQuery: m.SessionSearch})
+	if !a.batchScopeSet || a.batchScopeHostGen != a.hostGen || a.batchScopeCwd != snap.WorkspaceCwd || a.batchScope != batchScope {
+		store.SetSessionBatchScope(batchScope)
+		a.batchScopeSet = true
+		a.batchScopeHostGen = a.hostGen
+		a.batchScopeCwd = snap.WorkspaceCwd
+		a.batchScope = batchScope
+	}
 	activePanel := m.ActivePanel
 	if activePanel == "" && isWhaleAssistantSession(*snap) {
 		activePanel = "assistant"
@@ -931,7 +947,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	sb.SystemDark = m.SystemDark
 	sb.SearchQuery = m.SessionSearch
 	sb.SearchFocus = m.SessionSearchFocus
-	sb.WorkspaceLabel = store.WorkspaceCwd()
+	sb.WorkspaceLabel = snap.WorkspaceCwd
 	sb.RenameSessionID = rename.SessionID
 	sb.RenameDraft = &a.renameDraft
 	sb.RenameBusy = rename.Busy

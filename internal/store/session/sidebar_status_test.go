@@ -54,3 +54,54 @@ func TestSidebarCompletionBaselineAndOwner(t *testing.T) {
 		t.Fatal("Host reset leaked attention")
 	}
 }
+
+func TestMarkMainConversationViewedFastPath(t *testing.T) {
+	s := New()
+	if s.hasCompletionUnread.Load() {
+		t.Fatal("expected hasCompletionUnread false initially")
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		s.MarkMainConversationViewed("")
+	}); allocs != 0 {
+		t.Fatalf("steady empty MarkMainConversationViewed allocated %v times/op, want 0", allocs)
+	}
+
+	s.MarkMainConversationViewed("s1")
+	if !s.mainConversationReadMatches("s1") {
+		t.Fatal("expected mainConversationReadAtomic to match s1")
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		s.MarkMainConversationViewed("s1")
+	}); allocs != 0 {
+		t.Fatalf("steady same-session MarkMainConversationViewed allocated %v times/op, want 0", allocs)
+	}
+
+	// Unread transition bypasses fast path and clears unread flag.
+	s.mu.Lock()
+	s.observeSidebarRunningLocked("s2", true, false)
+	s.observeSidebarRunningLocked("s2", false, false)
+	s.mu.Unlock()
+	if !s.hasCompletionUnread.Load() {
+		t.Fatal("expected hasCompletionUnread true after background completion")
+	}
+	s.MarkMainConversationViewed("s2")
+	if s.hasCompletionUnread.Load() {
+		t.Fatal("expected hasCompletionUnread false after viewing s2")
+	}
+	if !s.mainConversationReadMatches("s2") {
+		t.Fatal("expected mainConversationReadAtomic to match s2")
+	}
+
+	// EndMainConversationChildView and selectSessionLocked clear the atomic read ID.
+	s.EndMainConversationChildView()
+	if !s.mainConversationReadMatches("") {
+		t.Fatal("expected EndMainConversationChildView to reset atomic read ID")
+	}
+	s.MarkMainConversationViewed("s2")
+	s.mu.Lock()
+	s.selectSessionLocked("s3")
+	s.mu.Unlock()
+	if !s.mainConversationReadMatches("") {
+		t.Fatal("expected selectSessionLocked to reset atomic read ID")
+	}
+}

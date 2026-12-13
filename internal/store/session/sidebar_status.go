@@ -2,6 +2,36 @@ package session
 
 import "encoding/json"
 
+func (s *Store) syncCompletionUnreadLocked() {
+	s.hasCompletionUnread.Store(len(s.completionUnread) > 0)
+}
+
+func (s *Store) setMainConversationReadLocked(id string) {
+	if s.mainConversationReadID == id {
+		if id == "" && s.mainConversationReadAtomic.Load() == nil {
+			return
+		}
+		if p := s.mainConversationReadAtomic.Load(); p != nil && *p == id {
+			return
+		}
+	}
+	s.mainConversationReadID = id
+	if id == "" {
+		s.mainConversationReadAtomic.Store(nil)
+		return
+	}
+	v := id
+	s.mainConversationReadAtomic.Store(&v)
+}
+
+func (s *Store) mainConversationReadMatches(id string) bool {
+	p := s.mainConversationReadAtomic.Load()
+	if p == nil {
+		return id == ""
+	}
+	return *p == id
+}
+
 // These are runtime attention hints, not persisted Session data. Only real Host
 // running observations establish transitions; catalog fallbacks never call this.
 func (s *Store) observeSidebarRunningLocked(id string, running, beforeBaseline bool) {
@@ -34,6 +64,7 @@ func (s *Store) observeSidebarRunningLocked(id string, running, beforeBaseline b
 	}
 	// The list refresh re-observes every row; an unchanged row must not make the
 	// next frame rebuild its Snapshot.
+	s.syncCompletionUnreadLocked()
 	if changed {
 		s.invalidateViewLocked()
 	}
@@ -51,15 +82,20 @@ func (s *Store) reconcileSidebarStatusesLocked(items []Item) {
 			s.invalidateViewLocked()
 		}
 	}
+	s.syncCompletionUnreadLocked()
 }
 
 // MarkMainConversationViewed is presentation-only: it cannot select or promote
 // a session, grant capabilities, or start a reader. Aside panes never call it.
 func (s *Store) MarkMainConversationViewed(id string) {
+	if !s.hasCompletionUnread.Load() && s.mainConversationReadMatches(id) {
+		return
+	}
 	s.mu.Lock()
 	changed := s.completionUnread[id]
-	s.mainConversationReadID = id
+	s.setMainConversationReadLocked(id)
 	delete(s.completionUnread, id)
+	s.syncCompletionUnreadLocked()
 	if changed {
 		s.invalidateViewLocked()
 	}
@@ -73,7 +109,8 @@ func (s *Store) resetSidebarStatusesLocked() {
 	s.invalidateViewLocked()
 	s.sidebarRunning = nil
 	s.completionUnread = nil
-	s.mainConversationReadID = ""
+	s.syncCompletionUnreadLocked()
+	s.setMainConversationReadLocked("")
 }
 
 // Copy known Host faces for passive status presentation. This does not create
@@ -103,6 +140,6 @@ func (s *Store) ForEachSidebarQuestionProjection(fn func(id string, questions, i
 // may be switching to another session. The actual main surface marks its read.
 func (s *Store) EndMainConversationChildView() {
 	s.mu.Lock()
-	s.mainConversationReadID = ""
+	s.setMainConversationReadLocked("")
 	s.mu.Unlock()
 }
