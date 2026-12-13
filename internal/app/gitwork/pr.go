@@ -37,6 +37,7 @@ func (c *Controller) SetPROpen(open bool) {
 	}
 	c.mu.Lock()
 	c.prOpen = open
+	c.publishLocked()
 	c.mu.Unlock()
 }
 
@@ -54,6 +55,7 @@ func (c *Controller) TogglePROpen() bool {
 	c.mu.Lock()
 	c.prOpen = !c.prOpen
 	open := c.prOpen
+	c.publishLocked()
 	c.mu.Unlock()
 	return open
 }
@@ -74,6 +76,7 @@ func (c *Controller) BeginPRRefresh(root string, force bool, interval time.Durat
 		return false
 	}
 	c.prBusy = true
+	c.publishLocked()
 	return true
 }
 
@@ -87,6 +90,7 @@ func (c *Controller) FinishPRRefresh(root string, report desktopgit.PRReport, no
 	c.prReport = report
 	c.prRoot = root
 	c.prAt = now
+	c.publishLocked()
 	c.mu.Unlock()
 }
 
@@ -98,6 +102,7 @@ func (c *Controller) InvalidatePR() {
 	}
 	c.mu.Lock()
 	c.prAt = time.Time{}
+	c.publishLocked()
 	c.mu.Unlock()
 }
 
@@ -132,6 +137,7 @@ func (c *Controller) RefreshPR(workspaceRoot string, force bool) {
 			log.Printf("git: pr status: %s", rep.Err)
 			c.msg = errcopy.SentenceText(rep.Err)
 		}
+		c.publishLocked()
 		c.mu.Unlock()
 		c.updateWindow(nil, nil)
 	}()
@@ -193,6 +199,7 @@ func (c *Controller) PRCheckout(root string, number int) {
 		c.mu.Lock()
 		c.prAt = time.Time{}
 		c.checkedAt = time.Time{}
+		c.publishLocked()
 		c.mu.Unlock()
 		if st.Summary != "" {
 			return st.Summary, nil

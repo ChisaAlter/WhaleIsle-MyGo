@@ -127,7 +127,7 @@ func pluginContributionNamespaceMask(store *settingsstore.Store) uint8 {
 		return 0
 	}
 	var mask uint8
-	for _, ns := range store.Snapshot().Value.Namespaces {
+	for _, ns := range store.Published().Value.Namespaces {
 		switch ns.NS {
 		case "subagent":
 			mask |= 1 << 0

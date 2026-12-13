@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
-	"whaleisle/internal/errcopy"
 
 	"github.com/egoist/mygo"
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/desktop/mediapreview"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/store/session"
@@ -69,14 +69,7 @@ func (s *mainState) saveDefaultAgentPreset(id string) {
 	if sessions != nil {
 		apply = sessions.CaptureBlankAgentPresetDefaultTarget()
 	}
-	go func() {
-		ctx := context.Background()
-		manager.SaveDefault(ctx, id)
-		confirmed := manager.Snapshot()
-		if !confirmed.Busy && confirmed.Err == "" && confirmed.DefaultID == id && apply != nil {
-			apply(ctx, id)
-		}
-	}()
+	workbench.SaveDefaultAgentPresetAsync(manager, id, apply)
 }
 
 type fileOpenWithOwner struct {
@@ -138,41 +131,36 @@ func (s *mainState) refreshFileOpenWith(win *mygo.Window, o fileOpenWithOwner, f
 		s.mu.Unlock()
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var apps api.WorkspacePathApplicationsResult
-		path := strings.ReplaceAll(o.path, `\`, "/")
-		if !strings.HasPrefix(path, "/") && !(len(path) > 1 && path[1] == ':') {
-			path = strings.TrimRight(strings.ReplaceAll(o.root, `\`, "/"), "/") + "/" + path
-		}
-		err := o.client.Call(ctx, "session/workspacePathApplications", map[string]any{"request": api.WorkspacePathApplicationsRequest{Path: path}}, &apps)
-		if !s.fileOpenWithCurrent(o) || !target.NavigationCurrent() {
-			return
-		}
-		publish := func() {
-			if !s.fileOpenWithCurrent(o) || !target.NavigationCurrent() {
-				return
-			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.fileOpenWithState = files.OpenWithState{}
-			if err != nil {
-				s.fileOpenWithState.Error = errcopy.Sentence(err)
-				return
-			}
-			for _, a := range apps {
-				name := strings.TrimSpace(a.Name)
-				if name == "" {
-					name = a.Id
+	workbench.FetchFileOpenWithAppsAsync(
+		o.client,
+		o.root,
+		o.path,
+		func() bool { return s.fileOpenWithCurrent(o) && target.NavigationCurrent() },
+		func(apps api.WorkspacePathApplicationsResult, err error) {
+			publish := func() {
+				if !s.fileOpenWithCurrent(o) || !target.NavigationCurrent() {
+					return
 				}
-				s.fileOpenWithApps = append(s.fileOpenWithApps, files.OpenWithApp{ID: a.Id, Name: name, Default: a.Default})
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.fileOpenWithState = files.OpenWithState{}
+				if err != nil {
+					s.fileOpenWithState.Error = errcopy.Sentence(err)
+					return
+				}
+				for _, a := range apps {
+					name := strings.TrimSpace(a.Name)
+					if name == "" {
+						name = a.Id
+					}
+					s.fileOpenWithApps = append(s.fileOpenWithApps, files.OpenWithApp{ID: a.Id, Name: name, Default: a.Default})
+				}
 			}
-		}
-		if win != nil {
-			win.Update(publish)
-		}
-	}()
+			if win != nil {
+				win.Update(publish)
+			}
+		},
+	)
 }
 
 func (s *mainState) openWorkspacePathWithOwner(o fileOpenWithOwner, path, app string) {
@@ -187,27 +175,19 @@ func (s *mainState) openWorkspacePathWithOwner(o fileOpenWithOwner, path, app st
 	if err != nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var out api.SessionOpenWorkspacePathValue
-		request := api.SessionOpenWorkspacePathRequest{Path: path}
-		if app != "" {
-			request.Application = &app
-		}
-		if !s.fileOpenWithCurrent(o) || !target.NavigationCurrent() {
-			return
-		}
-		err := o.client.Call(ctx, "session/openWorkspacePath", map[string]any{"request": request}, &out)
-		if !s.fileOpenWithCurrent(o) || !target.NavigationCurrent() {
-			return
-		}
-		if err != nil {
-			o.sessions.SetLastAction(errcopy.Sentence(err))
-		} else if !out.Opened {
-			o.sessions.SetLastAction(resumeText("未能使用所选应用打开文件。", "The selected application could not open the file."))
-		}
-	}()
+	workbench.OpenWorkspacePathWithAppAsync(
+		o.client,
+		path,
+		app,
+		func() bool { return s.fileOpenWithCurrent(o) && target.NavigationCurrent() },
+		func(opened bool, err error) {
+			if err != nil {
+				o.sessions.SetLastAction(errcopy.Sentence(err))
+			} else if !opened {
+				o.sessions.SetLastAction(resumeText("未能使用所选应用打开文件。", "The selected application could not open the file."))
+			}
+		},
+	)
 }
 
 func (s *mainState) workspaceImageReader(sessions *session.Store, client *dsh.Client, st harness.Status, sid, root string) func(context.Context, string, int64) ([]byte, error) {

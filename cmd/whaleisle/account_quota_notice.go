@@ -46,7 +46,7 @@ func (s *mainState) syncAccountQuotaNotice(c *ui.Context) {
 		return
 	}
 	notice := sessions.QuotaNotice()
-	account := store.Snapshot().Value
+	account := store.Published().Value
 	signedIn := usagestore.AccountSignedIn(account)
 	s.mu.Lock()
 	state := &s.accountQuotaNotice

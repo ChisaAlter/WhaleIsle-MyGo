@@ -4,7 +4,9 @@ package accountlogin
 import (
 	"strings"
 	"sync"
+
 	"whaleisle/internal/dsh/api"
+	"whaleisle/internal/state"
 )
 
 type State struct {
@@ -15,8 +17,24 @@ type State struct {
 type Flow struct {
 	mu      sync.Mutex
 	state   State
+	pub     state.Published[State]
 	attempt string
 	opened  map[string]bool
+}
+
+func (f *Flow) publishLocked() {
+	f.pub.Publish(f.state)
+}
+
+// Published returns the latest published login state without locking.
+func (f *Flow) Published() State {
+	if f == nil {
+		return State{}
+	}
+	if v := f.pub.Load(); v != nil {
+		return v.Value
+	}
+	return State{}
 }
 
 func Active(phase string) bool {
@@ -36,9 +54,16 @@ func (f *Flow) Begin() bool {
 	}
 	f.state = State{Busy: true, Visible: true}
 	f.attempt = ""
+	f.publishLocked()
 	return true
 }
-func (f *Flow) Finish() { f.mu.Lock(); f.attempt = ""; f.state = State{}; f.mu.Unlock() }
+func (f *Flow) Finish() {
+	f.mu.Lock()
+	f.attempt = ""
+	f.state = State{}
+	f.publishLocked()
+	f.mu.Unlock()
+}
 
 func (f *Flow) BeginCancel() bool {
 	f.mu.Lock()
@@ -47,12 +72,14 @@ func (f *Flow) BeginCancel() bool {
 		return false
 	}
 	f.state.Busy = true
+	f.publishLocked()
 	return true
 }
 func (f *Flow) CancelFailed(message string) {
 	f.mu.Lock()
 	f.state.Busy = false
 	f.state.Error = message
+	f.publishLocked()
 	f.mu.Unlock()
 }
 
@@ -62,10 +89,12 @@ func (f *Flow) Started(v api.AccountView, err error, open func(string) error) {
 	f.state.Busy = false
 	if err != nil {
 		f.state.Error = err.Error()
+		f.publishLocked()
 		f.mu.Unlock()
 		return
 	}
 	f.attempt = v.Attempt.Id
+	f.publishLocked()
 	f.mu.Unlock()
 	f.Observe(v, open)
 }
@@ -77,6 +106,7 @@ func (f *Flow) Observe(v api.AccountView, open func(string) error) {
 	if v.Status == "credential-stored" {
 		f.attempt = ""
 		f.state = State{}
+		f.publishLocked()
 		f.mu.Unlock()
 		return
 	}
@@ -86,6 +116,7 @@ func (f *Flow) Observe(v api.AccountView, open func(string) error) {
 	}
 	if v.Attempt.AuthorizeUrl != nil && strings.TrimSpace(*v.Attempt.AuthorizeUrl) != "" {
 		f.state.URL = strings.TrimSpace(*v.Attempt.AuthorizeUrl)
+		f.publishLocked()
 	}
 	if !Active(v.Attempt.Phase) {
 		code := ""
@@ -95,6 +126,7 @@ func (f *Flow) Observe(v api.AccountView, open func(string) error) {
 		f.state.Error = FailureMessage(v.Attempt.Phase, code)
 		f.state.URL = ""
 		f.attempt = ""
+		f.publishLocked()
 		f.mu.Unlock()
 		return
 	}
@@ -112,6 +144,7 @@ func (f *Flow) Observe(v api.AccountView, open func(string) error) {
 		f.mu.Lock()
 		if f.attempt == id {
 			f.state.Error = err.Error()
+			f.publishLocked()
 		}
 		f.mu.Unlock()
 	}

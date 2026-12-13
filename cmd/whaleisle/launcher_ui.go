@@ -1,9 +1,7 @@
 package main
 
 import (
-	"context"
 	"log"
-	"os"
 	"slices"
 	"strings"
 
@@ -15,13 +13,12 @@ import (
 	desktopcomponents "whaleisle/internal/desktop/components"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/harness"
-	"whaleisle/internal/paths"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/launcher"
 )
 
-const envGateExercisePet = "WHALEISLE_GATE_EXERCISE_PET"
+const envGateExercisePet = launcherctl.EnvGateExercisePet
 
 func isolatedDesktopRun() bool    { return launcherctl.IsolatedDesktopRun() }
 func isolatedDesktopHidden() bool { return launcherctl.IsolatedDesktopHidden() }
@@ -32,7 +29,7 @@ func isolatedDesktopHidden() bool { return launcherctl.IsolatedDesktopHidden() }
 // gate so CI can verify that default-off pet configuration never creates a
 // WebView2 window under an isolated data directory.
 func desktopPetReadyForRun() bool {
-	return !isolatedDesktopRun() || os.Getenv(envGateExercisePet) == "1"
+	return launcherctl.DesktopPetGateEnabled()
 }
 func prepareIsolatedDesktop() error {
 	return launcherctl.PrepareIsolatedDesktop(mygoNativePathSetter{})
@@ -47,9 +44,6 @@ func desktopSystemIntegration(apply func() error) error {
 func desktopComponentRoots() []string { return launcherctl.DesktopComponentRoots() }
 func (s *mainState) openStartupRecovery(dir string, cfg *config.Store) {
 	s.launcherController().OpenStartupRecovery(dir, cfg, buildVersion)
-}
-func (s *mainState) openStartupRecoveryInRoot(dir string, root *os.Root, cfg *config.Store) {
-	s.launcherController().OpenStartupRecoveryInRoot(dir, root, cfg, buildVersion)
 }
 func (s *mainState) coldStartupAllowed(cfg config.Config, importReady bool) bool {
 	return s.launcherController().ColdStartupAllowed(cfg, importReady)
@@ -285,28 +279,14 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 				if !ok {
 					return
 				}
-				status := i18n.T(i18n.KeyCmdBridgeStarting)
-				if action != "start" {
-					status = i18n.T(i18n.KeyCmdOpeningWhalebridgeSettings)
-				}
-				l.SetComponentActivity(status, status, false)
-				go func() {
-					defer release()
-					run := action
-					if action != "start" {
-						run = "start"
-					}
-					err := desktopcomponents.RunAction(paths.UserDataDir(), id, run)
-					msg := desktopcomponents.FormatActionError(id, action, err)
-					l.SetComponentActivity(msg, msg, false)
-					l.RefreshComponents()
+				l.RunWhaleBridgeStartAction(id, action, release, func(err error) {
 					if win != nil {
 						win.Update(func() {})
 						if err == nil && action != "start" {
 							win.Update(func() { s.openWhaleBridgeWindow(win, action == "manage") })
 						}
 					}
-				}()
+				})
 				return
 			}
 			if id == "whalebridge" && action == "install" {
@@ -315,20 +295,11 @@ func (s *mainState) maintenancePanel(c *ui.Context, win *mygo.Window, route main
 					return
 				}
 				route := s.updateDownloadRoute()
-				l.SetComponentActivity(i18n.T(i18n.KeyCmdBridgeDownloading), i18n.T(i18n.KeyCmdBridgeDownloading), false)
-				go func() {
-					defer release()
-					err := desktopcomponents.InstallWhaleBridge(context.Background(), paths.UserDataDir(), route)
-					msg := desktopcomponents.FormatActionError(id, action, err)
-					if err == nil {
-						msg = i18n.T(i18n.KeyCmdBridgeInstalled)
-					}
-					l.SetComponentActivity(msg, msg, false)
-					l.RefreshComponents()
+				l.RunWhaleBridgeInstallAction(id, action, route, release, func() {
 					if win != nil {
 						win.Update(func() {})
 					}
-				}()
+				})
 				return
 			}
 			s.runGenericComponentAction(win, id, action)

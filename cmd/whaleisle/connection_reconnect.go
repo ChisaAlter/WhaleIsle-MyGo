@@ -197,3 +197,13 @@ func (a *connectionAttemptState) watchNetwork(ctx context.Context) func() {
 		}
 	}
 }
+
+func (a *connectionAttemptState) WatchNetwork(ctx context.Context) func() { return a.watchNetwork(ctx) }
+func (a *connectionAttemptState) Begin(ctx context.Context) bool          { return a.begin(ctx) }
+func (a *connectionAttemptState) WithCurrent(ctx context.Context, fn func()) bool {
+	return a.withCurrent(ctx, fn)
+}
+func (a *connectionAttemptState) Ready(ctx context.Context, hydrate func()) { a.ready(ctx, hydrate) }
+func (a *connectionAttemptState) Retry(ctx context.Context, err error)      { a.retry(ctx, err) }
+func (a *connectionAttemptState) Lost()                                     { a.lost() }
+func (a *connectionAttemptState) Bootstrap(err error)                       { a.bootstrap(err) }

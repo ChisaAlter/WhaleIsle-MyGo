@@ -13,6 +13,7 @@ import (
 
 	desktopgit "whaleisle/internal/desktop/git"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/state"
 )
 
 const (
@@ -96,6 +97,7 @@ type Writeback struct {
 // HostDeps callbacks, running Git subprocesses, or calling window updates.
 type Controller struct {
 	deps HostDeps
+	pub  state.Published[Snapshot]
 
 	mu               sync.Mutex
 	branch           string
@@ -205,6 +207,21 @@ func (c *Controller) snapshotLocked() Snapshot {
 	}
 }
 
+func (c *Controller) publishLocked() {
+	c.pub.Publish(c.snapshotLocked())
+}
+
+// Published returns the latest published Git and PR snapshot without locking.
+func (c *Controller) Published() Snapshot {
+	if c == nil {
+		return Snapshot{}
+	}
+	if v := c.pub.Load(); v != nil {
+		return v.Value
+	}
+	return Snapshot{}
+}
+
 // Snapshot returns a non-consuming copy of the current Git and PR state.
 func (c *Controller) Snapshot() Snapshot {
 	if c == nil {
@@ -263,6 +280,7 @@ func (c *Controller) SeedStatus(root string, status *desktopgit.RepositoryStatus
 		c.branch = ""
 		c.dirty = false
 	}
+	c.publishLocked()
 	c.mu.Unlock()
 }
 
@@ -273,6 +291,7 @@ func (c *Controller) ClearProgress() {
 	}
 	c.mu.Lock()
 	c.progress = nil
+	c.publishLocked()
 	c.mu.Unlock()
 }
 
@@ -285,6 +304,7 @@ func (c *Controller) CloseCommitStrip() {
 	c.mu.Lock()
 	c.commitOpen = false
 	c.commitGenErr = ""
+	c.publishLocked()
 	c.mu.Unlock()
 }
 
@@ -295,6 +315,7 @@ func (c *Controller) SetCommitOpen(open bool) {
 	}
 	c.mu.Lock()
 	c.commitOpen = open
+	c.publishLocked()
 	c.mu.Unlock()
 }
 
@@ -314,6 +335,7 @@ func (c *Controller) CommitWriteback(start, cur Writeback) {
 	if cur.PROpen != start.PROpen {
 		c.prOpen = cur.PROpen
 	}
+	c.publishLocked()
 	c.mu.Unlock()
 }
 

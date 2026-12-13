@@ -31,7 +31,7 @@ func (s *mainState) wirePreferencePersistence(d *settings.DesktopAccess) {
 	s.configWriterMu.Lock()
 	writer := s.configWriter
 	s.configWriterMu.Unlock()
-	pending, saveErr := writer.saveStatus()
+	pending, saveErr := writer.SaveStatus()
 	d.PreferencesPending = pending
 	d.PreferenceSaveErr, d.OnRetryPreferences = "", nil
 	if saveErr != nil {

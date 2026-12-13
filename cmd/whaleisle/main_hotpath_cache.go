@@ -2,14 +2,13 @@ package main
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"whaleisle/internal/errcopy"
 
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/app/gitwork"
+	"whaleisle/internal/app/workbench"
 	"whaleisle/internal/credentials"
+	"whaleisle/internal/errcopy"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/composer"
 	"whaleisle/internal/ui/diffsurface"
@@ -305,29 +304,17 @@ func (s *mainState) ensureCredentialsDraftSeededLocked() {
 	s.credsSeedLoading = true
 	ctx := s.lifecycleContextLocked()
 	dir := paths.UserDataDir()
-	go s.loadCredentialsDraftAsync(ctx, gen, dir)
-}
-
-func (s *mainState) ensureCredentialsDraftSeeded() {
-	s.mu.Lock()
-	s.ensureCredentialsDraftSeededLocked()
-	s.mu.Unlock()
+	workbench.LoadCredentialsDraftAsync(ctx, dir, isolatedCredentialsTarget, func(editor *credentials.Store, err error) {
+		s.finishCredentialsDraftLoad(ctx, gen, editor, err)
+	})
 }
 
 func (s *mainState) loadCredentialsDraftAsync(ctx context.Context, gen uint64, dir string) {
-	if ctx.Err() != nil {
-		s.mu.Lock()
-		if s.credsSeedGen == gen {
-			s.credsSeedLoading = false
-		}
-		s.mu.Unlock()
-		return
-	}
-	targetDir, root, err := isolatedCredentialsTarget(dir)
-	var editor *credentials.Store
-	if err == nil {
-		editor, err = credentials.OpenSharedProfileInRoot(targetDir, root)
-	}
+	editor, err := workbench.LoadCredentialsDraft(ctx, dir, isolatedCredentialsTarget)
+	s.finishCredentialsDraftLoad(ctx, gen, editor, err)
+}
+
+func (s *mainState) finishCredentialsDraftLoad(ctx context.Context, gen uint64, editor *credentials.Store, err error) {
 	s.mu.Lock()
 	if s.credsSeedGen != gen {
 		s.mu.Unlock()
@@ -352,6 +339,12 @@ func (s *mainState) loadCredentialsDraftAsync(ctx context.Context, gen uint64, d
 	}
 }
 
+func (s *mainState) ensureCredentialsDraftSeeded() {
+	s.mu.Lock()
+	s.ensureCredentialsDraftSeededLocked()
+	s.mu.Unlock()
+}
+
 func (s *mainState) cachedWallpaperChoices(active bool) []string {
 	s.mu.Lock()
 	if !active {
@@ -367,39 +360,33 @@ func (s *mainState) cachedWallpaperChoices(active bool) []string {
 		s.wallpaperChoicesLoading = true
 		ctx := s.lifecycleContextLocked()
 		dataDir := paths.UserDataDir()
-		go s.loadWallpaperChoicesAsync(ctx, gen, dataDir)
+		workbench.LoadWallpaperChoicesAsync(
+			ctx,
+			func(exeDir string) []string {
+				return theme.ListWallpapers(theme.WallpaperGalleryDirs(dataDir, exeDir)...)
+			},
+			func(choices []string) {
+				s.mu.Lock()
+				if s.wallpaperChoicesGen != gen {
+					s.mu.Unlock()
+					return
+				}
+				s.wallpaperChoicesLoading = false
+				if ctx.Err() != nil {
+					s.mu.Unlock()
+					return
+				}
+				s.wallpaperChoicesCache = choices
+				s.wallpaperChoicesReady = true
+				win := s.win
+				s.mu.Unlock()
+				if win != nil {
+					win.Invalidate()
+				}
+			},
+		)
 	}
 	choices := append([]string(nil), s.wallpaperChoicesCache...)
 	s.mu.Unlock()
 	return choices
-}
-
-func (s *mainState) loadWallpaperChoicesAsync(ctx context.Context, gen uint64, dataDir string) {
-	if ctx.Err() != nil {
-		s.mu.Lock()
-		if s.wallpaperChoicesGen == gen {
-			s.wallpaperChoicesLoading = false
-		}
-		s.mu.Unlock()
-		return
-	}
-	exeDir, _ := os.Executable()
-	choices := theme.ListWallpapers(theme.WallpaperGalleryDirs(dataDir, filepath.Dir(exeDir))...)
-	s.mu.Lock()
-	if s.wallpaperChoicesGen != gen {
-		s.mu.Unlock()
-		return
-	}
-	s.wallpaperChoicesLoading = false
-	if ctx.Err() != nil {
-		s.mu.Unlock()
-		return
-	}
-	s.wallpaperChoicesCache = choices
-	s.wallpaperChoicesReady = true
-	win := s.win
-	s.mu.Unlock()
-	if win != nil {
-		win.Invalidate()
-	}
 }
