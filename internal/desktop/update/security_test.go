@@ -182,24 +182,54 @@ func TestPublisherRDNStrictMatching(t *testing.T) {
 }
 
 func TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy(t *testing.T) {
-	rows := []NativeRelease{
-		{Feed: Feed{Version: "1.2.1", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.1/setup.exe", SHA256: strings.Repeat("a", 64), Size: 16}, Tag: "v1.2.1", Platform: runtime.GOOS, Arch: runtime.GOARCH, Format: "nsis", DownloadRoute: "github"},
-		{Feed: Feed{Version: "1.2.2", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.2/setup.exe", SHA256: strings.Repeat("b", 64), Size: 16}, Tag: "v1.2.2", Platform: runtime.GOOS, Arch: runtime.GOARCH, Format: "nsis", DownloadRoute: "github"},
-		{Feed: Feed{Version: "1.2.3", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/setup.exe", SHA256: strings.Repeat("c", 64), Size: 16}, Tag: "v1.2.3", Platform: runtime.GOOS, Arch: runtime.GOARCH, Format: "nsis", DownloadRoute: "github"},
+	makeRows := func(platform, arch, format, file string) []NativeRelease {
+		return []NativeRelease{
+			{Feed: Feed{Version: "1.2.1", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.1/" + file, SHA256: strings.Repeat("a", 64), Size: 16}, Tag: "v1.2.1", Platform: platform, Arch: arch, Format: format, DownloadRoute: "github"},
+			{Feed: Feed{Version: "1.2.2", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.2/" + file, SHA256: strings.Repeat("b", 64), Size: 16}, Tag: "v1.2.2", Platform: platform, Arch: arch, Format: format, DownloadRoute: "github"},
+			{Feed: Feed{Version: "1.2.3", URL: "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/" + file, SHA256: strings.Repeat("c", 64), Size: 16}, Tag: "v1.2.3", Platform: platform, Arch: arch, Format: format, DownloadRoute: "github"},
+		}
 	}
 
-	prepared := PrepareNativeReleases(rows, "1.2.2", t.TempDir())
-	if prepared[0].UnavailableReason == "" {
-		t.Fatal("expected downgrade release 1.2.1 < 1.2.2 to have UnavailableReason")
+	var rows []NativeRelease
+	switch runtime.GOOS {
+	case "windows":
+		rows = makeRows("windows", runtime.GOARCH, "nsis", "setup.exe")
+	case "darwin":
+		rows = makeRows("darwin", runtime.GOARCH, "dmg", "WhaleIsle.dmg")
+	default:
+		// Linux has no native installer format; exercise cross-platform
+		// downgrade rejection against explicit Windows and macOS targets.
+		for _, tc := range []struct {
+			platform, arch, format, file string
+		}{
+			{"windows", "amd64", "nsis", "setup.exe"},
+			{"darwin", "arm64", "dmg", "WhaleIsle.dmg"},
+		} {
+			targetRows := makeRows(tc.platform, tc.arch, tc.format, tc.file)
+			if _, err := SelectNativeReleaseForVersion(targetRows, "v1.2.1", "1.2.2", tc.platform, tc.arch, false); err == nil {
+				t.Fatalf("expected SelectNativeReleaseForVersion to reject downgrade for %s/%s", tc.platform, tc.arch)
+			}
+			if _, err := SelectNativeReleaseForVersion(targetRows, "v1.2.3", "1.2.2", tc.platform, tc.arch, false); err != nil {
+				t.Fatalf("expected newer release allowed for %s/%s, got %v", tc.platform, tc.arch, err)
+			}
+		}
+		rows = makeRows("windows", "amd64", "nsis", "setup.exe")
 	}
-	if prepared[1].UnavailableReason != "" || prepared[2].UnavailableReason != "" {
-		t.Fatalf("unexpected UnavailableReason on same/newer versions: %+v", prepared)
-	}
-	if _, err := SelectNativeReleaseForVersion(rows, "v1.2.1", "1.2.2", runtime.GOOS, runtime.GOARCH, false); err == nil {
-		t.Fatal("expected SelectNativeReleaseForVersion to reject downgrade")
-	}
-	if _, err := SelectNativeReleaseForVersion(rows, "v1.2.3", "1.2.2", runtime.GOOS, runtime.GOARCH, false); err != nil {
-		t.Fatalf("expected newer release allowed, got %v", err)
+
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		prepared := PrepareNativeReleases(rows, "1.2.2", t.TempDir())
+		if prepared[0].UnavailableReason == "" {
+			t.Fatal("expected downgrade release 1.2.1 < 1.2.2 to have UnavailableReason")
+		}
+		if prepared[1].UnavailableReason != "" || prepared[2].UnavailableReason != "" {
+			t.Fatalf("unexpected UnavailableReason on same/newer versions: %+v", prepared)
+		}
+		if _, err := SelectNativeReleaseForVersion(rows, "v1.2.1", "1.2.2", runtime.GOOS, runtime.GOARCH, false); err == nil {
+			t.Fatal("expected SelectNativeReleaseForVersion to reject downgrade")
+		}
+		if _, err := SelectNativeReleaseForVersion(rows, "v1.2.3", "1.2.2", runtime.GOOS, runtime.GOARCH, false); err != nil {
+			t.Fatalf("expected newer release allowed, got %v", err)
+		}
 	}
 
 	if _, err := StageNativeReleaseWithOptions(context.Background(), rows[0], NativeStageOptions{
