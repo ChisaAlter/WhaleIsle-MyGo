@@ -145,8 +145,8 @@ func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
 			linuxCmd = c
 		}
 	}
-	if darwinCmd.ID == "" || darwinCmd.Default != "Mod+F" {
-		t.Fatalf("darwin terminal.find = %+v, want Default=Mod+F", darwinCmd)
+	if darwinCmd.ID == "" || darwinCmd.Default != "Mod+Shift+F" {
+		t.Fatalf("darwin terminal.find = %+v, want Default=Mod+Shift+F", darwinCmd)
 	}
 	if windowsCmd.ID == "" || windowsCmd.Default != "Mod+Shift+F" {
 		t.Fatalf("windows terminal.find = %+v, want Default=Mod+Shift+F", windowsCmd)
@@ -167,9 +167,9 @@ func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
 	if _, err := parseForPlatform("Mod+F", "linux"); err == nil {
 		t.Fatal("linux fallback unexpectedly accepted reserved Mod+F")
 	}
-	// Desktop grammar (macOS/Windows) must accept both defaults.
-	if _, err := parseForPlatform("Mod+F", "darwin"); err != nil {
-		t.Fatalf("darwin rejected Mod+F: %v", err)
+	// Desktop grammar (macOS/Windows) must accept the unified Mod+Shift+F default.
+	if _, err := parseForPlatform("Mod+Shift+F", "darwin"); err != nil {
+		t.Fatalf("darwin rejected Mod+Shift+F: %v", err)
 	}
 	if _, err := parseForPlatform("Mod+Shift+F", "windows"); err != nil {
 		t.Fatalf("windows rejected Mod+Shift+F: %v", err)
