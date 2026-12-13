@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,12 +32,15 @@ import (
 )
 
 const (
-	whaleBridgeID       = "whalebridge"
-	whaleBridgeManifest = "WhaleBridge-component.json"
-	whaleBridgeAsset    = "WhaleBridge-win32-x64.exe"
-	whaleBridgeTag      = "whalebridge-v"
-	whaleBridgeGitHub   = "https://github.com/ChisaAlter/WhaleBridge"
-	whaleBridgeCNB      = "https://cnb.cool/ayasealter/WhaleIsle/-"
+	whaleBridgeID                = "whalebridge"
+	whaleBridgeManifest          = "WhaleBridge-component.json"
+	whaleBridgeManifestSig       = whaleBridgeManifest + ".sig"
+	whaleBridgeAsset             = "WhaleBridge-win32-x64.exe"
+	whaleBridgeTag               = "whalebridge-v"
+	whaleBridgeGitHub            = "https://github.com/ChisaAlter/WhaleBridge"
+	whaleBridgeCNB               = "https://cnb.cool/ayasealter/WhaleIsle/-"
+	maxWhaleBridgeJSONBytes      = 4 << 20
+	maxWhaleBridgeSignatureBytes = 1024
 )
 
 var strictVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -100,19 +104,20 @@ type ServiceOptions struct {
 
 // WhaleBridgeService owns the component's version pointer and data directory.
 type WhaleBridgeService struct {
-	root         string
-	dshHome      string
-	devPackage   string
-	route        string
-	client       *http.Client
-	platform     string
-	arch         string
-	readyTimeout time.Duration
-	fetchJSON    func(context.Context, string, http.Header) ([]byte, error)
-	startRuntime func(context.Context, string, string) error
-	stopRuntime  func(context.Context, string) error
-	disconnect   func(context.Context, string, string) error
-	mu           sync.Mutex
+	root            string
+	dshHome         string
+	devPackage      string
+	route           string
+	client          *http.Client
+	platform        string
+	arch            string
+	readyTimeout    time.Duration
+	fetchJSON       func(context.Context, string, http.Header) ([]byte, error)
+	customFetchJSON bool
+	startRuntime    func(context.Context, string, string) error
+	stopRuntime     func(context.Context, string) error
+	disconnect      func(context.Context, string, string) error
+	mu              sync.Mutex
 }
 
 // NewWhaleBridgeService creates a lifecycle service rooted at userData's
@@ -144,7 +149,9 @@ func NewWhaleBridgeService(opts ServiceOptions) *WhaleBridgeService {
 		s.readyTimeout = 30 * time.Second
 	}
 	s.fetchJSON = opts.FetchJSON
-	if s.fetchJSON == nil {
+	if s.fetchJSON != nil {
+		s.customFetchJSON = true
+	} else {
 		s.fetchJSON = s.defaultFetchJSON
 	}
 	s.startRuntime = opts.StartRuntime
@@ -284,7 +291,7 @@ func (s *WhaleBridgeService) refreshCatalog(ctx context.Context) (*WhaleBridgeCa
 
 func (s *WhaleBridgeService) refreshGitHub(ctx context.Context) (*WhaleBridgeCatalog, error) {
 	base := whaleBridgeGitHub
-	m, err := s.fetchManifest(ctx, base+"/releases/latest/download/"+whaleBridgeManifest)
+	m, err := s.fetchManifest(ctx, base+"/releases/latest/download/"+whaleBridgeManifest, "")
 	if err != nil {
 		return nil, err
 	}
@@ -329,12 +336,14 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	if picked == nil {
 		return nil, errors.New("no WhaleBridge release on selected route")
 	}
-	var manifestAsset, exeAsset *whaleAsset
+	var manifestAsset, manifestSigAsset, exeAsset *whaleAsset
 	for i := range picked.Assets {
 		a := &picked.Assets[i]
 		switch a.Name {
 		case whaleBridgeManifest:
 			manifestAsset = a
+		case whaleBridgeManifestSig:
+			manifestSigAsset = a
 		case whaleBridgeAsset:
 			exeAsset = a
 		}
@@ -346,7 +355,22 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	if manifestURL == "" {
 		manifestURL = manifestAsset.Alt
 	}
-	m, err := s.fetchManifest(ctx, manifestURL)
+	if err := validateWhaleBridgeReleaseURL(manifestURL); err != nil {
+		return nil, err
+	}
+	sigURL := ""
+	if manifestSigAsset != nil {
+		sigURL = manifestSigAsset.URL
+		if sigURL == "" {
+			sigURL = manifestSigAsset.Alt
+		}
+		if strings.TrimSpace(sigURL) != "" {
+			if err := validateWhaleBridgeReleaseURL(sigURL); err != nil {
+				return nil, err
+			}
+		}
+	}
+	m, err := s.fetchManifest(ctx, manifestURL, sigURL)
 	if err != nil {
 		return nil, err
 	}
@@ -364,12 +388,54 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	if assetURL == "" {
 		return nil, errors.New("WhaleBridge asset URL is empty")
 	}
+	if err := validateWhaleBridgeReleaseURL(assetURL); err != nil {
+		return nil, err
+	}
 	return &WhaleBridgeCatalog{Manifest: m, URL: assetURL, Route: "cnb"}, nil
 }
 
-func (s *WhaleBridgeService) fetchManifest(ctx context.Context, url string) (WhaleBridgeManifest, error) {
-	b, err := s.fetchJSON(ctx, url, http.Header{"Accept": []string{"application/json"}})
+func validateWhaleBridgeReleaseURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil || u.Hostname() == "" {
+		return errors.New("WhaleBridge release URL must be a valid HTTPS URL without credentials")
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("WhaleBridge release URL must use HTTPS (got %q)", u.Scheme)
+	}
+	host := bridgeNormalizedHost(u)
+	if host == "github.com" || host == "api.github.com" ||
+		strings.HasSuffix(host, ".github.com") ||
+		strings.HasSuffix(host, ".githubusercontent.com") ||
+		host == "cnb.cool" || strings.HasSuffix(host, ".cnb.cool") {
+		return nil
+	}
+	return fmt.Errorf("WhaleBridge release URL host %q is not an allowed release domain", host)
+}
+
+func (s *WhaleBridgeService) fetchManifest(ctx context.Context, manifestURL, sigURL string) (WhaleBridgeManifest, error) {
+	if err := validateWhaleBridgeReleaseURL(manifestURL); err != nil {
+		return WhaleBridgeManifest{}, err
+	}
+	sigAddress := strings.TrimSpace(sigURL)
+	if sigAddress == "" {
+		var err error
+		sigAddress, err = update.SignatureURL(manifestURL)
+		if err != nil {
+			return WhaleBridgeManifest{}, err
+		}
+	}
+	if err := validateWhaleBridgeReleaseURL(sigAddress); err != nil {
+		return WhaleBridgeManifest{}, err
+	}
+	b, err := s.fetchBytes(ctx, manifestURL, http.Header{"Accept": []string{"application/json"}}, maxWhaleBridgeJSONBytes)
 	if err != nil {
+		return WhaleBridgeManifest{}, err
+	}
+	sig, err := s.fetchBytes(ctx, sigAddress, http.Header{"Accept": []string{"application/octet-stream, text/plain"}}, maxWhaleBridgeSignatureBytes)
+	if err != nil {
+		return WhaleBridgeManifest{}, fmt.Errorf("WhaleBridge manifest signature unavailable: %w", err)
+	}
+	if err := update.VerifySignedCatalogBytes(b, sig); err != nil {
 		return WhaleBridgeManifest{}, err
 	}
 	var m WhaleBridgeManifest
@@ -379,8 +445,26 @@ func (s *WhaleBridgeService) fetchManifest(ctx context.Context, url string) (Wha
 	return m, nil
 }
 
-func (s *WhaleBridgeService) defaultFetchJSON(ctx context.Context, url string, headers http.Header) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (s *WhaleBridgeService) fetchBytes(ctx context.Context, rawURL string, headers http.Header, maxBytes int64) ([]byte, error) {
+	if !s.customFetchJSON {
+		return s.defaultFetchBytes(ctx, rawURL, headers, maxBytes)
+	}
+	data, err := s.fetchJSON(ctx, rawURL, headers)
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("WhaleBridge response from %s exceeds %d bytes", rawURL, maxBytes)
+	}
+	return data, nil
+}
+
+func (s *WhaleBridgeService) defaultFetchJSON(ctx context.Context, rawURL string, headers http.Header) ([]byte, error) {
+	return s.defaultFetchBytes(ctx, rawURL, headers, maxWhaleBridgeJSONBytes)
+}
+
+func (s *WhaleBridgeService) defaultFetchBytes(ctx context.Context, rawURL string, headers http.Header, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -395,9 +479,19 @@ func (s *WhaleBridgeService) defaultFetchJSON(ctx context.Context, url string, h
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
+		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if maxBytes <= 0 {
+		maxBytes = maxWhaleBridgeJSONBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("WhaleBridge response from %s exceeds %d bytes", rawURL, maxBytes)
+	}
+	return data, nil
 }
 
 func readManifest(path string) (WhaleBridgeManifest, error) {
@@ -828,7 +922,7 @@ func (s *WhaleBridgeService) stage(ctx context.Context, cat *WhaleBridgeCatalog,
 	defer os.RemoveAll(staging)
 	emitProgress(onProgress, whaleBridgeID, "download", 10, "")
 	file := filepath.Join(staging, whaleBridgeAsset)
-	if cat.Local != "" {
+	if cat.Local != "" && s.devPackage != "" {
 		if err := copyFile(filepath.Join(cat.Local, whaleBridgeAsset), file); err != nil {
 			return "", err
 		}
@@ -864,33 +958,24 @@ func (s *WhaleBridgeService) downloadAsset(ctx context.Context, url, path string
 	if strings.TrimSpace(url) == "" {
 		return errors.New("empty WhaleBridge asset URL")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	staged, err := update.DownloadAndStageOpts(ctx, update.StageOptions{
+		ReleaseURL:        url,
+		DestDir:           filepath.Dir(path),
+		HTTPClient:        s.client,
+		ExpectSize:        expectedSize,
+		ExpectSHA256:      expectedSHA,
+		MaxBytes:          200 << 20,
+		RequireSignature:  true,
+		ExpectedPublisher: bridgeExpectedPublisher(),
+	})
 	if err != nil {
 		return err
 	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("WhaleBridge download HTTP %d", resp.StatusCode)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700)
-	if err != nil {
-		return err
-	}
-	h := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 200<<20+1))
-	closeErr := f.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if n != expectedSize || hex.EncodeToString(h.Sum(nil)) != strings.ToLower(expectedSHA) {
-		return fmt.Errorf("WhaleBridge asset size or SHA256 verification failed")
+	if staged.Path != path {
+		if err := os.Rename(staged.Path, path); err != nil {
+			_ = os.Remove(staged.Path)
+			return err
+		}
 	}
 	return nil
 }

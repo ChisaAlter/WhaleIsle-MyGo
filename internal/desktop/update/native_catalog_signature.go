@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Compiled-in trust roots, standard-base64 Ed25519 public keys separated by
@@ -141,4 +142,70 @@ func fetchSignedNativeCatalog(ctx context.Context, client *http.Client, address,
 		return nil, err
 	}
 	return body, nil
+}
+
+// VerifySignedCatalogBytes verifies body against a base64-encoded Ed25519
+// signature using the compiled-in publisher trust roots. It fails closed when
+// no trusted public keys are compiled into the build.
+func VerifySignedCatalogBytes(body, signature []byte) error {
+	keys, err := nativeCatalogKeys(nativeCatalogPublicKeys)
+	if err != nil {
+		return err
+	}
+	return verifyNativeCatalog(body, signature, keys)
+}
+
+// SignatureURL derives the detached .sig URL for a signed JSON metadata URL.
+// It validates the URL scheme and rejects embedded credentials.
+func SignatureURL(address string) (string, error) {
+	u, err := validateDownloadURL(address)
+	if err != nil {
+		return "", err
+	}
+	u.Fragment = ""
+	u.Path += ".sig"
+	if u.RawPath != "" {
+		u.RawPath += ".sig"
+	}
+	return u.String(), nil
+}
+
+// FetchSignedJSON fetches a JSON document and its detached .sig file, verifies
+// the raw bytes against the compiled-in Ed25519 publisher trust roots, and
+// returns the verified bytes. Missing keys, missing .sig, or invalid signatures
+// fail closed.
+func FetchSignedJSON(ctx context.Context, client *http.Client, address string) ([]byte, error) {
+	keys, err := nativeCatalogKeys(nativeCatalogPublicKeys)
+	if err != nil {
+		return nil, err
+	}
+	sigURL, err := SignatureURL(address)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		client = hardenDownloadClient(ctx, nil, 30*time.Second)
+	}
+	body, err := readCatalogAsset(ctx, client, address, "application/json", maxNativeCatalogBytes)
+	if err != nil {
+		return nil, err
+	}
+	signature, err := readCatalogAsset(ctx, client, sigURL, "application/octet-stream, text/plain", 1024)
+	if err != nil {
+		return nil, fmt.Errorf("release catalog signature unavailable: %w", err)
+	}
+	if err := verifyNativeCatalog(body, signature, keys); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// SetCatalogPublicKeysForTest overrides the compiled-in Ed25519 catalog public
+// keys for unit tests in other packages and returns a restore function.
+func SetCatalogPublicKeysForTest(pins string) func() {
+	prev := nativeCatalogPublicKeys
+	nativeCatalogPublicKeys = pins
+	return func() {
+		nativeCatalogPublicKeys = prev
+	}
 }

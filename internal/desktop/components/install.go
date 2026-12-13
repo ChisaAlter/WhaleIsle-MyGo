@@ -22,6 +22,7 @@ import (
 
 const bridgeAsset = "WhaleBridge-win32-x64.exe"
 const bridgeManifest = "WhaleBridge-component.json"
+const bridgeManifestSig = bridgeManifest + ".sig"
 const bridgeGitHubReleases = "https://github.com/ChisaAlter/WhaleBridge/releases"
 
 var componentInstallMu sync.Mutex
@@ -145,7 +146,7 @@ func resolveBridgeRelease(ctx context.Context, endpoint string, client *http.Cli
 	if strings.HasSuffix(endpoint, latestSuffix) {
 		// Fetch latest metadata once, then pin payload to that validated version.
 		// No GitHub REST quota is used and a moving latest cannot mix releases.
-		if err := bridgeJSON(ctx, client, endpoint, &m, fixture); err != nil {
+		if err := bridgeSignedManifest(ctx, client, endpoint, "", &m, fixture); err != nil {
 			return m, binaryAsset, err
 		}
 		if err := validateBridgeManifest(m); err != nil {
@@ -171,11 +172,13 @@ func resolveBridgeRelease(ctx context.Context, endpoint string, client *http.Cli
 		if selected == nil {
 			return m, binaryAsset, errors.New(storelocale.T(storelocale.KeyStoreComponentsTheWhalebridgeComponentIsNotPublishedO))
 		}
-		var manifestAsset bridgeReleaseAsset
+		var manifestAsset, manifestSigAsset bridgeReleaseAsset
 		for _, a := range selected.Assets {
 			switch a.Name {
 			case bridgeManifest:
 				manifestAsset = a
+			case bridgeManifestSig:
+				manifestSigAsset = a
 			case bridgeAsset:
 				binaryAsset = a
 			}
@@ -183,7 +186,7 @@ func resolveBridgeRelease(ctx context.Context, endpoint string, client *http.Cli
 		if manifestAsset.address() == "" || binaryAsset.address() == "" {
 			return m, binaryAsset, errors.New(storelocale.T(storelocale.KeyStoreComponentsTheWhalebridgeReleaseIsMissingComponent))
 		}
-		if err := bridgeJSON(ctx, client, manifestAsset.address(), &m, fixture); err != nil {
+		if err := bridgeSignedManifest(ctx, client, manifestAsset.address(), manifestSigAsset.address(), &m, fixture); err != nil {
 			return m, binaryAsset, err
 		}
 		spec := m.Platforms["win32-x64"]
@@ -221,7 +224,15 @@ func stageBridgeRelease(ctx context.Context, root string, m bridgeReleaseManifes
 		return "", err
 	}
 	defer os.RemoveAll(staging)
-	staged, err := update.DownloadAndStageOpts(ctx, update.StageOptions{ReleaseURL: binaryAsset.address(), DestDir: staging, HTTPClient: client, ExpectSize: spec.Size, ExpectSHA256: spec.SHA256})
+	staged, err := update.DownloadAndStageOpts(ctx, update.StageOptions{
+		ReleaseURL:        binaryAsset.address(),
+		DestDir:           staging,
+		HTTPClient:        client,
+		ExpectSize:        spec.Size,
+		ExpectSHA256:      spec.SHA256,
+		RequireSignature:  true,
+		ExpectedPublisher: bridgeExpectedPublisher(),
+	})
 	if err != nil {
 		return "", err
 	}
@@ -333,6 +344,64 @@ func bridgeJSON(ctx context.Context, client *http.Client, raw string, out any, f
 		return errors.New(fmt.Sprintf(storelocale.T(storelocale.KeyStoreComponentsComponentMetadataHttpD), resp.StatusCode))
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
+}
+
+func bridgeExpectedPublisher() string {
+	return strings.TrimSpace(os.Getenv("WHALEISLE_UPDATE_PUBLISHER"))
+}
+
+func bridgeReadBytes(ctx context.Context, client *http.Client, raw, accept string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", accept)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New(fmt.Sprintf(storelocale.T(storelocale.KeyStoreComponentsComponentMetadataHttpD), resp.StatusCode))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("component metadata asset exceeds %d bytes", limit)
+	}
+	return data, nil
+}
+
+func bridgeSignedManifest(ctx context.Context, client *http.Client, manifestURL, sigURL string, out *bridgeReleaseManifest, fixture bool) error {
+	if err := bridgeURL(manifestURL, fixture); err != nil {
+		return err
+	}
+	var raw []byte
+	var err error
+	if strings.TrimSpace(sigURL) == "" {
+		raw, err = update.FetchSignedJSON(ctx, client, manifestURL)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := bridgeURL(sigURL, fixture); err != nil {
+			return err
+		}
+		raw, err = bridgeReadBytes(ctx, client, manifestURL, "application/json", 2<<20)
+		if err != nil {
+			return err
+		}
+		sig, err := bridgeReadBytes(ctx, client, sigURL, "application/octet-stream, text/plain", 1024)
+		if err != nil {
+			return fmt.Errorf("release catalog signature unavailable: %w", err)
+		}
+		if err := update.VerifySignedCatalogBytes(raw, sig); err != nil {
+			return err
+		}
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func validateBridgeManifest(m bridgeReleaseManifest) error {
