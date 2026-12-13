@@ -173,7 +173,17 @@ func (w *WorkbenchState) ensure(projectID string) {
 		return
 	}
 	pref, width := w.Pref, w.DrawerWidth
-	*w = WorkbenchState{ProjectID: projectID, Pref: pref, Tab: DrawerThreads, DrawerWidth: width}
+	onLibrary, onMemory, onProject, onClose := w.OnLibraryReload, w.OnMemoryReload, w.OnProjectReload, w.OnClose
+	*w = WorkbenchState{
+		ProjectID:       projectID,
+		Pref:            pref,
+		Tab:             DrawerThreads,
+		DrawerWidth:     width,
+		OnLibraryReload: onLibrary,
+		OnMemoryReload:  onMemory,
+		OnProjectReload: onProject,
+		OnClose:         onClose,
+	}
 }
 
 // HasWorkbenchContent reports whether the project has threads or library-like

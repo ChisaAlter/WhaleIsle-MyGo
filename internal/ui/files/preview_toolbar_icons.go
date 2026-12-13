@@ -36,3 +36,14 @@ var previewChevronIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="
     <path d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" stroke="currentColor" />
   </svg>`))
 var previewCrumbIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M6 12L9.29289 8.70711C9.68342 8.31658 9.68342 7.68342 9.29289 7.29289L6 4" stroke="currentColor" /></svg>`))
+
+var previewNewFileIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" stroke-width="1">
+    <path d="M9.5 1.5H4C3.44772 1.5 3 1.94772 3 2.5V13.5C3 14.0523 3.44772 14.5 4 14.5H12C12.5523 14.5 13 14.0523 13 13.5V5L9.5 1.5Z" stroke="currentColor" />
+    <path d="M9.5 1.5V5H13" stroke="currentColor" />
+    <path d="M8 7.5V11.5M6 9.5H10" stroke="currentColor" />
+  </svg>`))
+
+var previewNewFolderIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" stroke-width="1">
+    <path d="M2 3.5C2 2.94772 2.44772 2.5 3 2.5H6.17157C6.43679 2.5 6.69114 2.60536 6.87868 2.79289L7.70711 3.62132C7.89464 3.80886 8.149 3.91421 8.41421 3.91421H13C13.5523 3.91421 14 4.36193 14 4.91421V12.5C14 13.0523 13.5523 13.5 13 13.5H3C2.44772 13.5 2 13.0523 2 12.5V3.5Z" stroke="currentColor" />
+    <path d="M8 6.75V10.75M6 8.75H10" stroke="currentColor" />
+  </svg>`))

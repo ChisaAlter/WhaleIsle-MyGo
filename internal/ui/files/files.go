@@ -42,6 +42,14 @@ const (
 // TextArea | SourceView instead of stacked editor-over-preview.
 const sideBySideMinWidth float32 = 520
 
+// WorkspaceFS performs workspace-bounded local create, rename, and delete mutations.
+type WorkspaceFS interface {
+	CreateFile(rel string) error
+	CreateDir(rel string) error
+	Rename(oldRel, newRel string) error
+	Delete(rel string) error
+}
+
 // Model is file panel state for one frame.
 type Model struct {
 	// TreeOnly is the Files dock resource: the explorer owns this entire seat.
@@ -95,6 +103,10 @@ type Model struct {
 	OnNewTab          func()
 	OnShowDiff        func(rel string)
 	OnSaveEdit        func(rel, text string) error
+	WorkspaceFS       WorkspaceFS
+	OnPathRenamed     func(oldRel, newRel string)
+	OnPathDeleted     func(rel string)
+	HasUnsavedForPath func(rel string) bool
 	OnOpenFloatingDoc func(string)
 	OnOpenDoc         func(absPath string, kind workspacefs.DocKind, inWebView bool)
 	OnOpenMedia       func(path string, floating bool)
@@ -286,6 +298,7 @@ func View(c *ui.Context, m Model) {
 		}, func() {
 			previewPane(c, m, fg, muted, border, field)
 		}).Fill()
+		paintTreeDeleteDialog(c, m)
 	})
 }
 
@@ -299,6 +312,7 @@ const (
 	vtreeOtherEntry
 	vtreeDirEntry
 	vtreeFileEntry
+	vtreeInlineEdit
 	vtreeSearchResult
 	vtreeSearchFolder
 	vtreeSearchMore
@@ -367,14 +381,32 @@ func collectDirTreeRows(m Model, rel string, depth int, invalidate func(), out *
 		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "watch:" + rel, name: state.WatchError})
 	}
 	ents := state.Entries
+	var edit *treeEditState
+	if m.Tabs != nil {
+		edit = m.Tabs.treeEdit
+	}
+	insertedCreate := false
+	if edit != nil && (edit.kind == treeEditCreateFile || edit.kind == treeEditCreateDir) && edit.parentRel == rel {
+		*out = append(*out, fileTreeVirtualRow{kind: vtreeInlineEdit, key: "inline-create:" + rel, rel: rel, depth: depth})
+		insertedCreate = true
+	}
 	if len(ents) == 0 {
-		*out = append(*out, fileTreeVirtualRow{kind: vtreeEmptyDir, key: "empty:" + rel, name: label("空目录", "This folder is empty"), depth: depth})
+		if !insertedCreate {
+			*out = append(*out, fileTreeVirtualRow{kind: vtreeEmptyDir, key: "empty:" + rel, name: label("空目录", "This folder is empty"), depth: depth})
+		}
 		return
 	}
 	for _, e := range ents {
 		childRel := e.Name
 		if rel != "" {
 			childRel = rel + "/" + e.Name
+		}
+		if edit != nil && edit.kind == treeEditRename && edit.targetRel == childRel {
+			*out = append(*out, fileTreeVirtualRow{kind: vtreeInlineEdit, key: "inline-rename:" + childRel, rel: childRel, name: e.Name, depth: depth})
+			if e.IsDir && isExpanded(m, childRel) {
+				collectDirTreeRows(m, childRel, depth+1, invalidate, out)
+			}
+			continue
 		}
 		if e.Other {
 			*out = append(*out, fileTreeVirtualRow{kind: vtreeOtherEntry, key: "other:" + childRel, rel: childRel, name: e.Name, depth: depth})
@@ -407,6 +439,8 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 		rowDir(rc, m, vr.rel, vr.name, vr.depth, fg, muted, accent)
 	case vtreeFileEntry:
 		rowFile(rc, m, vr.rel, vr.name, vr.depth, fg, muted, accent)
+	case vtreeInlineEdit:
+		paintInlineEditRow(rc, m, vr.depth, colors, muted, accent)
 	case vtreeSearchResult:
 		path := vr.rel
 		row := ui.Row(rc).Key(treeFileRowKey(m, path)).Label("File result "+path).Focusable().Height(28).Radius(design.RadiusMD).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).FillWidth().MinWidth(0).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, path)).Drag(workspaceReference(m, path))
@@ -498,7 +532,17 @@ func rowDir(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acce
 		ui.Text(c, name).FontSize(theme.InterfaceSize(12.5)).FixedLineHeight(18).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 	})
 	if row.Clicked() {
+		if m.Tabs != nil {
+			m.Tabs.focusedDir = rel
+		}
 		toggleExpanded(m, rel)
+	}
+	if canMutateWorkspace(m) && (m.Tabs == nil || m.Tabs.treeEdit == nil) {
+		if row.Shortcut(0, ui.KeyF2) {
+			beginTreeRename(m, rel, true)
+		} else if row.Shortcut(0, ui.KeyDelete) {
+			beginTreeDelete(m, rel, true)
+		}
 	}
 	_ = accent
 }
@@ -522,7 +566,21 @@ func rowFile(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acc
 			ui.Text(c, name).FontSize(theme.InterfaceSize(12.5)).FixedLineHeight(18).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 		})
 		if row.Clicked() {
+			if m.Tabs != nil {
+				if idx := strings.LastIndex(rel, "/"); idx > 0 {
+					m.Tabs.focusedDir = rel[:idx]
+				} else {
+					m.Tabs.focusedDir = ""
+				}
+			}
 			openTreeFile(m, rel)
+		}
+		if canMutateWorkspace(m) && (m.Tabs == nil || m.Tabs.treeEdit == nil) {
+			if row.Shortcut(0, ui.KeyF2) {
+				beginTreeRename(m, rel, false)
+			} else if row.Shortcut(0, ui.KeyDelete) {
+				beginTreeDelete(m, rel, false)
+			}
 		}
 		paintTreeReferenceButton(c, m, wrap, rel, muted)
 	})

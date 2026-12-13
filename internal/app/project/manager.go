@@ -303,6 +303,7 @@ func (m *Manager) BindModel(win any, themeID string, systemDark bool) projects.M
 		m.mu.Unlock()
 		observer := c.Model(win)
 		c.bindRequirements(win, &observer, o)
+		c.bindWorkbench(win, &observer, o)
 		observer.ThemeID, observer.SystemDark = observerThemeID, observerSystemDark
 		c.bindVisualResults(win, &observer)
 		return observer

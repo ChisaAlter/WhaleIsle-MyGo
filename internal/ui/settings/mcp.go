@@ -276,6 +276,7 @@ func mcpCompactRow(c *ui.Context, a *MCPAccess, r MCPServerRow, fg, muted ui.Col
 		title = r.ID
 	}
 	row := ui.Column(c.Key("mcp-server/"+r.ID)).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2.5), 0)
+	settingsSearchTarget(c, "mcp-server/"+r.ID, title, row)
 	details := ui.Local(row, "details", func() bool { return false })
 	toolsDialogOpen := ui.Local(row, "tools-dialog", func() bool { return false })
 	row.Children(func() {

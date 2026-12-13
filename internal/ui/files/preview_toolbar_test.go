@@ -255,8 +255,18 @@ func TestPreviewToolbarBlockedSaveAndViewerInitialization(t *testing.T) {
 	m.OpenDocumentViewer = func(string) (DocumentSurface, error) { opens++; return &fixtureDocumentSurface{}, nil }
 	tt.Frame()
 	tt.Frame()
+	if opens != 0 || tab.document.surface != nil {
+		t.Fatalf("compact chooser auto-spawned viewer during paint: opens=%d surface=%v", opens, tab.document.surface)
+	}
+	if err := tt.RightClick("File preview toolbar"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Choose viewer", "Document viewer"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if opens != 1 || tab.document.surface == nil {
-		t.Fatal("compact chooser lost lazy initialization")
+		t.Fatalf("explicit compact chooser did not initialize viewer on demand: opens=%d surface=%v", opens, tab.document.surface)
 	}
 }
 

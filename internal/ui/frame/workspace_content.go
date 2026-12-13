@@ -135,6 +135,106 @@ func workspaceFileResourceModel(source files.Model, state *WorkspaceFileState) f
 	source.Editing, source.EditViewMode, source.EditSplit = &state.Editing, &state.Mode, &state.Split
 	return source
 }
+
+// MigrateRenamedFilePath updates open file panes and their embedded tabs when a
+// workspace file or directory is renamed, preserving unsaved drafts and state.
+func (w *WorkspacePanes) MigrateRenamedFilePath(binding, root, oldRel, newRel string) {
+	if w == nil || w.Root == nil || oldRel == "" || newRel == "" || oldRel == newRel {
+		return
+	}
+	w.Root.eachResource(func(n *WorkspacePane) {
+		if n.Kind != "files" || n.Files == nil || n.Files.ProjectTarget != nil {
+			return
+		}
+		if n.Files.previewBinding != binding || n.Files.previewRoot != root {
+			return
+		}
+		if updated, ok := replaceWorkspacePathPrefix(n.Files.ResourcePath, oldRel, newRel); ok {
+			n.Files.ResourcePath = updated
+		}
+		if updated, ok := replaceWorkspacePathPrefix(n.Files.Selected, oldRel, newRel); ok {
+			n.Files.Selected = updated
+		}
+		n.Files.Tabs.MigrateRenamedPath(root, oldRel, newRel)
+		if len(n.Files.Expanded) > 0 {
+			next := make(map[string]bool, len(n.Files.Expanded))
+			for k, v := range n.Files.Expanded {
+				if updated, ok := replaceWorkspacePathPrefix(k, oldRel, newRel); ok {
+					next[updated] = v
+				} else {
+					next[k] = v
+				}
+			}
+			n.Files.Expanded = next
+		}
+	})
+}
+
+// HandleDeletedFilePath closes clean open file panes under rel and retains
+// dirty panes with a localized notice so unsaved edits are never lost.
+func (w *WorkspacePanes) HandleDeletedFilePath(binding, root, rel string) {
+	if w == nil || w.Root == nil || rel == "" {
+		return
+	}
+	var toDispose []string
+	w.Root.eachResource(func(n *WorkspacePane) {
+		if n.Kind != "files" || n.Files == nil || n.Files.ProjectTarget != nil || n.Files.ResourcePath == "" {
+			return
+		}
+		if n.Files.previewBinding != binding || n.Files.previewRoot != root {
+			return
+		}
+		if !workspacePathMatchesOrUnder(n.Files.ResourcePath, rel) {
+			return
+		}
+		if n.Files.unsaved() {
+			n.Files.Status = files.FilesLocale("crud.deletedDraftKept")
+			return
+		}
+		toDispose = append(toDispose, n.ID)
+	})
+	for _, id := range toDispose {
+		w.disposeWorkspaceResource(id)
+	}
+}
+
+// HasUnsavedFilePath reports whether any open workspace file pane under rel has
+// unsaved edits.
+func (w *WorkspacePanes) HasUnsavedFilePath(binding, root, rel string) bool {
+	if w == nil || w.Root == nil || rel == "" {
+		return false
+	}
+	found := false
+	w.Root.eachResource(func(n *WorkspacePane) {
+		if found || n.Kind != "files" || n.Files == nil || n.Files.ProjectTarget != nil {
+			return
+		}
+		if n.Files.previewBinding != binding || n.Files.previewRoot != root {
+			return
+		}
+		if n.Files.Tabs.HasDirtyPath(root, rel) || (workspacePathMatchesOrUnder(n.Files.ResourcePath, rel) && n.Files.unsaved()) {
+			found = true
+		}
+	})
+	return found
+}
+
+func workspacePathMatchesOrUnder(path, target string) bool {
+	if path == "" || target == "" {
+		return false
+	}
+	return path == target || strings.HasPrefix(path, target+"/")
+}
+
+func replaceWorkspacePathPrefix(path, oldRel, newRel string) (string, bool) {
+	if path == oldRel {
+		return newRel, true
+	}
+	if strings.HasPrefix(path, oldRel+"/") {
+		return newRel + path[len(oldRel):], true
+	}
+	return path, false
+}
 func (s *WorkspaceFileState) activeTabPath(workspaceRoot string) string {
 	if s == nil || workspaceRoot == "" || s.Tabs.Workspaces == nil {
 		return ""

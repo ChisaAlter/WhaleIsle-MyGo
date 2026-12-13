@@ -86,6 +86,7 @@ func (e *Editor) Save() {
 // A failed write retains its draft; a later edit is never acknowledged by an
 // older submission. Owner replacement deliberately discards that owner's draft.
 func (e *Editor) AcceptHost(p Preferences, ownerChanged bool, failure string) {
+	p = p.Normalized()
 	clean := reflect.DeepEqual(e.Draft, e.Saved)
 	submitted := e.pendingSave != nil && reflect.DeepEqual(e.Draft, *e.pendingSave)
 	e.Saved = p.Clone()
