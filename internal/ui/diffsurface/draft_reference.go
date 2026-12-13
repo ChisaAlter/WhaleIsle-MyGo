@@ -43,7 +43,10 @@ func splitDraftLine(raw string, number int, before bool) patchDraftLine {
 	return patchDraftLine{number, before, raw[0], raw[1:]}
 }
 
-func (line patchDraftLine) path(file patchFile) string {
+func (line patchDraftLine) path(file *patchFile) string {
+	if file == nil {
+		return ""
+	}
 	if line.before && file.OldPath != "" {
 		return file.OldPath
 	}
@@ -83,7 +86,7 @@ func (ref *patchDraftReference) notify(status string, failed bool) {
 }
 
 func (ref *patchDraftReference) choose(m Model, item patchListItem, line patchDraftLine, startRange bool) {
-	if ref.owner == "" || ref.owner != m.DraftReferenceOwner || ref.root != m.WorkspaceRoot || m.OnReferenceToDraft == nil {
+	if ref.owner == "" || ref.owner != m.DraftReferenceOwner || ref.root != m.WorkspaceRoot || m.OnReferenceToDraft == nil || item.file == nil {
 		return
 	}
 	if ref.anchor == nil && startRange {
@@ -192,7 +195,7 @@ func formatPatchDraftReference(path string, lines []patchDraftLine) string {
 const diffDraftRefWidth float32 = 20
 
 func patchReferenceControl(c *ui.Context, m Model, view *patchViewState, item patchListItem, line patchDraftLine) func() {
-	if view.draftReference.owner == "" || m.OnReferenceToDraft == nil || item.hunk < 0 || line.number <= 0 || !safePatchPath(line.path(item.file)) {
+	if view.draftReference.owner == "" || m.OnReferenceToDraft == nil || item.file == nil || item.hunk < 0 || line.number <= 0 || !safePatchPath(line.path(item.file)) {
 		return nil
 	}
 	source := view.source

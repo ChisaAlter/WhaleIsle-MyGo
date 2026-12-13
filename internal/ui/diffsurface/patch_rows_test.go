@@ -3,8 +3,10 @@ package diffsurface
 import (
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"golang.org/x/text/width"
 
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/ui/design"
@@ -660,3 +662,194 @@ func TestNarrowPanelFileHeaderEllipsisAndActionRowWrap(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffDisplayColumnsASCIIFastPathAndUnicodeEquivalence(t *testing.T) {
+	refColumns := func(text string) int {
+		cols := 0
+		for _, r := range text {
+			if r == '\t' {
+				cols += 4
+				continue
+			}
+			kind := width.LookupRune(r).Kind()
+			if kind == width.EastAsianWide || kind == width.EastAsianFullwidth ||
+				unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
+				unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) {
+				cols += 2
+			} else {
+				cols++
+			}
+		}
+		return cols
+	}
+
+	cases := []struct {
+		name string
+		text string
+	}{
+		{"empty", ""},
+		{"pure-ascii", "func main() { fmt.Println(\"hello, world!\") }"},
+		{"tabs-and-ascii", "\t\treturn a + b\t// comment"},
+		{"cjk-han", "中文差异行测试"},
+		{"japanese-kana", "ひらがなカタカナ"},
+		{"korean-hangul", "한글테스트"},
+		{"fullwidth-punctuation", "，。！？（）【】ＡＢＣ１２３"},
+		{"mixed-line", "\tconst msg = \"你好，世界！\" // ok\t"},
+		{"latin-accented", "café naïve résumé — ellipsis…"},
+		{"invalid-utf8", "prefix\xff\xfe\x80suffix\t中\xc3"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := diffDisplayColumns(tc.text)
+			want := refColumns(tc.text)
+			if got != want {
+				t.Fatalf("diffDisplayColumns(%q) = %d, want %d", tc.text, got, want)
+			}
+		})
+	}
+	for r := rune(0); r < 128; r++ {
+		if diffWideRune(r) {
+			t.Fatalf("diffWideRune(%q) = true, want false for ASCII", r)
+		}
+	}
+}
+
+func TestMeasurePatchFilesMetricsMatchesMultiPassReference(t *testing.T) {
+	patch := strings.Join([]string{
+		"diff --git a/sample.go b/sample.go",
+		"index 1111111..2222222 100644",
+		"--- a/sample.go",
+		"+++ b/sample.go",
+		"@@ -1,5 +1,6 @@ func demo()",
+		" \tcontext_with_tab_and_中文_width_check_1234567890",
+		"-removed_paired_line_with_fullwidth_标点（）",
+		"+added_paired_line_with_extra_columns_0123456789",
+		"+added_only_line_with_日本語_テスト",
+		"-removed_only_line",
+		`\ No newline at end of file`,
+		"",
+	}, "\n")
+
+	files := parsePatchFiles(patch)
+	// Also append an abnormal context row without a leading space to verify uniMaxCols does not blindly subtract 1.
+	files = append(files, patchFile{
+		Path: "abnormal.txt",
+		Rows: []patchRow{
+			{Meta: "@@ -1 +1 @@"},
+			{Old: "truncated_context_without_leading_space_1234567890", New: "truncated_context_without_leading_space_1234567890", OldNumber: 1, NewNumber: 1},
+			{Old: "", New: "new_only_context_without_leading_space_123456789012", NewNumber: 2},
+		},
+	})
+
+	measureCalls := 0
+	measurePatchFilesMetrics(files, &measureCalls)
+	if measureCalls != len(files) {
+		t.Fatalf("measureCalls = %d, want %d", measureCalls, len(files))
+	}
+	// Second call must be a no-op since metricsReady is true.
+	measurePatchFilesMetrics(files, &measureCalls)
+	if measureCalls != len(files) {
+		t.Fatalf("second measurePatchFilesMetrics incremented counter to %d", measureCalls)
+	}
+
+	for i, f := range files {
+		wantSplit := splitMaxColumns(f.Rows)
+		wantUniLines := unifiedLines(f.Rows)
+		wantUni := unifiedMaxColumnsFromLines(wantUniLines)
+		if f.splitMaxCols != wantSplit {
+			t.Fatalf("file[%d] (%s) splitMaxCols = %d, want %d", i, f.Path, f.splitMaxCols, wantSplit)
+		}
+		if f.uniMaxCols != wantUni {
+			t.Fatalf("file[%d] (%s) uniMaxCols = %d, want %d", i, f.Path, f.uniMaxCols, wantUni)
+		}
+		if len(f.uniLines) != len(wantUniLines) {
+			t.Fatalf("file[%d] (%s) len(uniLines) = %d, want %d", i, f.Path, len(f.uniLines), len(wantUniLines))
+		}
+		for j := range wantUniLines {
+			if f.uniLines[j] != wantUniLines[j] {
+				t.Fatalf("file[%d] (%s) uniLines[%d] = %+v, want %+v", i, f.Path, j, f.uniLines[j], wantUniLines[j])
+			}
+		}
+	}
+}
+
+func buildBenchmarkPatch20k() string {
+	var b strings.Builder
+	b.Grow(1200 * 1024)
+	for f := range 40 {
+		name := "pkg/service/module_handler_" + string(rune('0'+f/10)) + string(rune('0'+f%10)) + ".go"
+		b.WriteString("diff --git a/" + name + " b/" + name + "\n")
+		b.WriteString("index 1111111..2222222 100644\n")
+		b.WriteString("--- a/" + name + "\n")
+		b.WriteString("+++ b/" + name + "\n")
+		b.WriteString("@@ -1,350 +1,350 @@ func processRequest(ctx context.Context)\n")
+		for i := range 500 {
+			switch i % 4 {
+			case 0, 1:
+				b.WriteString(" \tresult := computeValue(ctx, requestPayload, defaultOptions)\n")
+			case 2:
+				b.WriteString("-\toldMetric := recordLatency(startTime, statusBeforeChange)\n")
+			case 3:
+				b.WriteString("+\tnewMetric := recordLatency(startTime, statusAfterChange)\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+func BenchmarkDiffPrebuild20k(b *testing.B) {
+	patch := buildBenchmarkPatch20k()
+
+	b.Run("parsePatchFiles", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			files := parsePatchFiles(patch)
+			if len(files) != 40 {
+				b.Fatalf("expected 40 files, got %d", len(files))
+			}
+		}
+	})
+
+	b.Run("measurePatchFilesMetrics", func(b *testing.B) {
+		parsed := parsePatchFiles(patch)
+		files := make([]patchFile, len(parsed))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			b.StopTimer()
+			copy(files, parsed)
+			b.StartTimer()
+			measurePatchFilesMetrics(files, nil)
+		}
+	})
+
+	b.Run("prebuildPatchDocument_Unified", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			b.StopTimer()
+			clearPrebuiltPatchCache()
+			b.StartTimer()
+			doc := prebuildPatchDocument(patch, false, false)
+			if doc == nil || len(doc.items) == 0 {
+				b.Fatal("empty unified prebuilt doc")
+			}
+		}
+		clearPrebuiltPatchCache()
+	})
+
+	b.Run("prebuildPatchDocument_Split", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			b.StopTimer()
+			clearPrebuiltPatchCache()
+			b.StartTimer()
+			doc := prebuildPatchDocument(patch, true, false)
+			if doc == nil || len(doc.items) == 0 {
+				b.Fatal("empty split prebuilt doc")
+			}
+		}
+		clearPrebuiltPatchCache()
+	})
+}
+

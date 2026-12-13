@@ -77,7 +77,7 @@ func openPatchFileAtLine(m Model, path string, line int) {
 }
 
 func hunkHeaderActions(c *ui.Context, m Model, item patchListItem) {
-	if item.hunk < 0 {
+	if item.hunk < 0 || item.file == nil {
 		return
 	}
 	canReview := hunkScopeActive(m) && safePatchPath(item.file.Path) &&
@@ -102,7 +102,7 @@ func hunkHeaderActions(c *ui.Context, m Model, item patchListItem) {
 }
 
 func hunkReviewButton(c *ui.Context, m Model, item patchListItem) {
-	if !hunkScopeActive(m) || item.hunk < 0 || !safePatchPath(item.file.Path) ||
+	if !hunkScopeActive(m) || item.hunk < 0 || item.file == nil || !safePatchPath(item.file.Path) ||
 		!git.CanReviewHunkSource(item.file.Path, item.file.Source) {
 		return
 	}
@@ -127,7 +127,7 @@ func hunkReviewButton(c *ui.Context, m Model, item patchListItem) {
 
 func hunkDiscardButton(c *ui.Context, m Model, item patchListItem) {
 	w := m.Workbench
-	if !hunkScopeActive(m) || w.Staged || item.hunk < 0 || !safePatchPath(item.file.Path) ||
+	if !hunkScopeActive(m) || w.Staged || item.hunk < 0 || item.file == nil || !safePatchPath(item.file.Path) ||
 		!git.CanReviewHunkSource(item.file.Path, item.file.Source) {
 		return
 	}
@@ -146,7 +146,7 @@ func hunkDiscardButton(c *ui.Context, m Model, item patchListItem) {
 }
 
 func beginHunkReview(m Model, item patchListItem) {
-	if !hunkScopeActive(m) {
+	if !hunkScopeActive(m) || item.file == nil {
 		return
 	}
 	w := m.Workbench
@@ -170,7 +170,7 @@ func beginHunkReview(m Model, item patchListItem) {
 }
 
 func beginHunkDiscard(m Model, item patchListItem) {
-	if !hunkScopeActive(m) {
+	if !hunkScopeActive(m) || item.file == nil {
 		return
 	}
 	w := m.Workbench

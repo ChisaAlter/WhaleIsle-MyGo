@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/git"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/widgets/diff"
 )
 
 func TestDiffSurfaceSemanticTokensLightAndDark(t *testing.T) {
@@ -204,4 +206,70 @@ func TestWorkbenchLoaderDiffCacheLRUBounds(t *testing.T) {
 			t.Fatalf("oversized entry retained in cache: bytes=%d len=%d", bytesHuge, lenHuge)
 		}
 	})
+}
+
+func TestPatchListItemSizeCacheBytesAndNilFileSafety(t *testing.T) {
+	if sz := unsafe.Sizeof(patchListItem{}); sz > 208 {
+		t.Fatalf("unsafe.Sizeof(patchListItem{}) = %d, want <= 208", sz)
+	}
+
+	patch := "diff --git a/old_name.go b/new_name.go\nrename from old_name.go\nrename to new_name.go\n--- a/old_name.go\n+++ b/new_name.go\n@@ -1,2 +1,2 @@\n-old line\n+new line\n ctx\n"
+	clearPrebuiltPatchCache()
+	t.Cleanup(clearPrebuiltPatchCache)
+	doc := prebuildPatchDocument(patch, false, false)
+	if doc == nil || len(doc.files) != 1 || len(doc.items) == 0 {
+		t.Fatalf("unexpected preparedPatchDoc: %+v", doc)
+	}
+
+	entry := diffCacheEntry{text: patch, errMsg: "warn", prepared: doc}
+	wantBytes := len(entry.text) + len(entry.errMsg) +
+		len(doc.files)*int(unsafe.Sizeof(patchFile{})) +
+		len(doc.items)*int(unsafe.Sizeof(patchListItem{}))
+	for _, f := range doc.files {
+		wantBytes += len(f.Path) + len(f.OldPath) + len(f.Source) +
+			len(f.Rows)*int(unsafe.Sizeof(patchRow{})) +
+			len(f.uniLines)*int(unsafe.Sizeof(diffLine{}))
+	}
+	if got := estimateDiffCacheEntryBytes(entry); got != wantBytes {
+		t.Fatalf("estimateDiffCacheEntryBytes = %d, want %d", got, wantBytes)
+	}
+
+	// Zero-value patchListItem{} (item.file == nil) must not panic in draftReference.choose even with an active owner.
+	called := false
+	m := Model{
+		WorkspaceRoot:       "/repo",
+		DraftReferenceOwner: "owner-1",
+		OnReferenceToDraft: func(string) error {
+			called = true
+			return nil
+		},
+		OnOpenFileAtLine: func(string, int) error { return nil },
+	}
+	ref := &patchDraftReference{}
+	ref.bind(m)
+	ref.choose(m, patchListItem{}, patchDraftLine{number: 1, marker: '+', text: "x"}, false)
+	ref.choose(m, patchListItem{}, patchDraftLine{number: 1, marker: '+', text: "x"}, true)
+	if called || ref.anchor != nil {
+		t.Fatalf("nil-file choose should be a no-op: called=%v anchor=%+v", called, ref.anchor)
+	}
+
+	// Zero-value patchListItem{} across all item kinds must not panic in paintPatchListItem.
+	view := &patchViewState{}
+	st := diff.Style{FontSize: 11}
+	kinds := []patchItemKind{
+		patchItemFileHeader,
+		patchItemSplitHeader,
+		patchItemHunkHeader,
+		patchItemMetaLine,
+		patchItemUnifiedLine,
+		patchItemSplitRow,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			for _, k := range kinds {
+				paintPatchListItem(c, m, view, patchListItem{key: patchRowKey{kind: k}, hunk: 0, jumpLine: 1}, st, 400)
+			}
+		})
+	}, 600, 400)
+	tt.Frame()
 }

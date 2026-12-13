@@ -39,7 +39,7 @@ type patchRowKey struct {
 type patchListItem struct {
 	key       patchRowKey
 	fileIndex int
-	file      patchFile
+	file      *patchFile
 	hunk      int
 	jumpLine  int
 	line      diffLine
@@ -193,19 +193,124 @@ func lookupPrebuiltPatchFiles(source string) *preparedPatchDoc {
 	return nil
 }
 
-func measurePatchFilesMetrics(files []patchFile, counter *int) {
-	for i := range files {
-		f := &files[i]
-		if f.metricsReady {
+func measurePatchFileMetrics(f *patchFile, counter *int) {
+	if f == nil || f.metricsReady {
+		return
+	}
+	if counter != nil {
+		*counter++
+	}
+	splitMax := 20
+	uniMax := 20
+	lines := make([]diffLine, 0, len(f.Rows))
+	for _, row := range f.Rows {
+		if row.Meta != "" {
+			if row.Old != "" {
+				if n := diffDisplayColumns(row.Old); n > splitMax {
+					splitMax = n
+				}
+			}
+			if row.New != "" && row.New != row.Old {
+				if n := diffDisplayColumns(row.New); n > splitMax {
+					splitMax = n
+				}
+			}
+			kind := diffLineMeta
+			if strings.HasPrefix(row.Meta, "@@") {
+				kind = diffLineHunk
+			} else if diffNoiseMeta(row.Meta) {
+				continue
+			}
+			lines = append(lines, diffLine{Kind: kind, Text: row.Meta})
+			if n := diffDisplayColumns(row.Meta); n > uniMax {
+				uniMax = n
+			}
 			continue
 		}
-		if counter != nil {
-			*counter++
+		removed := strings.HasPrefix(row.Old, "-")
+		added := strings.HasPrefix(row.New, "+")
+		switch {
+		case removed && added:
+			oldCols := diffDisplayColumns(row.Old)
+			if oldCols > splitMax {
+				splitMax = oldCols
+			}
+			if oldCols-1 > uniMax {
+				uniMax = oldCols - 1
+			}
+			newCols := diffDisplayColumns(row.New)
+			if newCols > splitMax {
+				splitMax = newCols
+			}
+			if newCols-1 > uniMax {
+				uniMax = newCols - 1
+			}
+			lines = append(lines,
+				diffLine{Kind: diffLineDel, OldNumber: row.OldNumber, Text: row.Old[1:]},
+				diffLine{Kind: diffLineAdd, NewNumber: row.NewNumber, Text: row.New[1:]})
+		case removed:
+			oldCols := diffDisplayColumns(row.Old)
+			if oldCols > splitMax {
+				splitMax = oldCols
+			}
+			if oldCols-1 > uniMax {
+				uniMax = oldCols - 1
+			}
+			if row.New != "" {
+				if n := diffDisplayColumns(row.New); n > splitMax {
+					splitMax = n
+				}
+			}
+			lines = append(lines, diffLine{Kind: diffLineDel, OldNumber: row.OldNumber, Text: row.Old[1:]})
+		case added:
+			newCols := diffDisplayColumns(row.New)
+			if newCols > splitMax {
+				splitMax = newCols
+			}
+			if newCols-1 > uniMax {
+				uniMax = newCols - 1
+			}
+			if row.Old != "" {
+				if n := diffDisplayColumns(row.Old); n > splitMax {
+					splitMax = n
+				}
+			}
+			lines = append(lines, diffLine{Kind: diffLineAdd, NewNumber: row.NewNumber, Text: row.New[1:]})
+		default:
+			text := row.Old
+			if text == "" {
+				text = row.New
+			}
+			cols := diffDisplayColumns(text)
+			if cols > splitMax {
+				splitMax = cols
+			}
+			if row.Old != "" && row.New != "" && row.New != row.Old {
+				if n := diffDisplayColumns(row.New); n > splitMax {
+					splitMax = n
+				}
+			}
+			uniCols := cols
+			trimmed := text
+			if strings.HasPrefix(text, " ") {
+				trimmed = text[1:]
+				uniCols--
+			}
+			if uniCols > uniMax {
+				uniMax = uniCols
+			}
+			lines = append(lines, diffLine{Kind: diffLineContext, OldNumber: row.OldNumber, NewNumber: row.NewNumber, Text: trimmed})
 		}
-		f.splitMaxCols = splitMaxColumns(f.Rows)
-		f.uniLines = unifiedLines(f.Rows)
-		f.uniMaxCols = unifiedMaxColumnsFromLines(f.uniLines)
-		f.metricsReady = true
+	}
+	f.splitMaxCols = splitMax
+	f.uniLines = lines
+	f.uniMaxCols = uniMax
+	f.metricsReady = true
+}
+
+func measurePatchFilesMetrics(files []patchFile, counter *int) {
+	for i := range files {
+		measurePatchFileMetrics(&files[i], counter)
 	}
 }
 
@@ -292,23 +397,27 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 
 func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fontSize float32, closed map[string]bool, foldedMap map[string]map[int]bool, measureCounter *int) ([]patchListItem, float32) {
 	fontKey := diffFontSizeKey(fontSize)
-	items := make([]patchListItem, 0, len(files)*8)
+	totalCap := len(files)
+	for fileIndex := range files {
+		f := &files[fileIndex]
+		measurePatchFileMetrics(f, measureCounter)
+		if closed[f.Path] {
+			continue
+		}
+		if split {
+			totalCap += 1 + len(f.Rows)
+		} else {
+			totalCap += len(f.uniLines)
+		}
+	}
+	items := make([]patchListItem, 0, totalCap)
 	var maxRowW float32
 	for fileIndex := range files {
 		f := &files[fileIndex]
-		if !f.metricsReady {
-			if measureCounter != nil {
-				*measureCounter++
-			}
-			f.splitMaxCols = splitMaxColumns(f.Rows)
-			f.uniLines = unifiedLines(f.Rows)
-			f.uniMaxCols = unifiedMaxColumnsFromLines(f.uniLines)
-			f.metricsReady = true
-		}
 		items = append(items, patchListItem{
 			key:       patchRowKey{file: f.Path, kind: patchItemFileHeader, hunk: -1, row: fileIndex, split: split, wrap: wrap, fontSize: fontKey},
 			fileIndex: fileIndex,
-			file:      *f,
+			file:      f,
 			hunk:      -1,
 		})
 		if closed[f.Path] {
@@ -326,7 +435,7 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 			items = append(items, patchListItem{
 				key:       patchRowKey{file: f.Path, kind: patchItemSplitHeader, hunk: -1, row: -1, split: split, wrap: wrap, fontSize: fontKey},
 				fileIndex: fileIndex,
-				file:      *f,
+				file:      f,
 				hunk:      -1,
 				fileMinW:  colMinW,
 			})
@@ -340,7 +449,7 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 						items = append(items, patchListItem{
 							key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
 							fileIndex: fileIndex,
-							file:      *f,
+							file:      f,
 							hunk:      hunk,
 							jumpLine:  curNew,
 							line:      diffLine{Kind: diffLineHunk, Text: r.Meta, Hunk: hunk},
@@ -354,7 +463,7 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 					items = append(items, patchListItem{
 						key:       patchRowKey{file: f.Path, kind: patchItemMetaLine, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
 						fileIndex: fileIndex,
-						file:      *f,
+						file:      f,
 						hunk:      hunk,
 						line:      diffLine{Kind: diffLineMeta, Text: r.Meta},
 						fileMinW:  colMinW,
@@ -372,7 +481,7 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 				items = append(items, patchListItem{
 					key:       patchRowKey{file: f.Path, kind: patchItemSplitRow, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
 					fileIndex: fileIndex,
-					file:      *f,
+					file:      f,
 					hunk:      hunk,
 					jumpLine:  jumpLine,
 					splitRow:  r,
@@ -400,7 +509,7 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 				items = append(items, patchListItem{
 					key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: lineIndex, split: split, wrap: wrap, fontSize: fontKey},
 					fileIndex: fileIndex,
-					file:      *f,
+					file:      f,
 					hunk:      hunk,
 					jumpLine:  curNew,
 					line:      line,
@@ -423,7 +532,7 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 			items = append(items, patchListItem{
 				key:       patchRowKey{file: f.Path, kind: kind, hunk: hunk, row: lineIndex, split: split, wrap: wrap, fontSize: fontKey},
 				fileIndex: fileIndex,
-				file:      *f,
+				file:      f,
 				hunk:      hunk,
 				jumpLine:  jumpLine,
 				line:      line,
@@ -539,6 +648,9 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 	switch item.key.kind {
 	case patchItemFileHeader:
 		f := item.file
+		if f == nil {
+			return
+		}
 		open := !view.Closed[f.Path]
 		topPad := float32(0)
 		if item.fileIndex > 0 {
@@ -606,7 +718,10 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		})
 
 	case patchItemHunkHeader:
-		fPath := item.file.Path
+		fPath := ""
+		if item.file != nil {
+			fPath = item.file.Path
+		}
 		fold := hunkFold{
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
@@ -637,7 +752,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			minWidth = max(max(listRowMinW-diffHunksIndent, 0), item.fileMinW)
 		}
 		var jump diffLineJump
-		if canOpenPatchFileAtLine(m, item.file.Path) && item.jumpLine > 0 {
+		if item.file != nil && canOpenPatchFileAtLine(m, item.file.Path) && item.jumpLine > 0 {
 			fPath := item.file.Path
 			targetLine := item.jumpLine
 			jump = diffLineJump{
@@ -658,7 +773,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		}
 		r := item.splitRow
 		var oldJump, newJump diffLineJump
-		if canOpenPatchFileAtLine(m, item.file.Path) {
+		if item.file != nil && canOpenPatchFileAtLine(m, item.file.Path) {
 			fPath := item.file.Path
 			if r.OldNumber > 0 && item.jumpLine > 0 {
 				targetLine := item.jumpLine
@@ -718,8 +833,11 @@ func paintPatchFileActions(c *ui.Context, m Model, path string) {
 func splitMaxColumns(rows []patchRow) int {
 	longest := 20
 	for _, r := range rows {
-		for _, line := range []string{r.Old, r.New} {
-			if n := diffDisplayColumns(line); n > longest {
+		if n := diffDisplayColumns(r.Old); n > longest {
+			longest = n
+		}
+		if r.New != r.Old {
+			if n := diffDisplayColumns(r.New); n > longest {
 				longest = n
 			}
 		}
