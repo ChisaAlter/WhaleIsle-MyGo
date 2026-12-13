@@ -116,6 +116,7 @@ internal/ui/diffsurface/commit_dialog.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/commit_selection.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/comparison.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/diffsurface.go -> whaleisle/internal/desktop/git
+internal/ui/diffsurface/discard.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/git_progress.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/git_progress.go -> whaleisle/internal/desktop/webview
 internal/ui/diffsurface/hunk_review.go -> whaleisle/internal/desktop/git
@@ -127,6 +128,7 @@ internal/ui/diffsurface/repository_actions.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/status.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/workbench.go -> whaleisle/internal/desktop/git
 internal/ui/files/autosave.go -> whaleisle/internal/desktop/workspacefs
+internal/ui/files/content_search.go -> whaleisle/internal/desktop/workspacefs
 internal/ui/files/delivery_preview.go -> whaleisle/internal/desktop/mediapreview
 internal/ui/files/delivery_preview.go -> whaleisle/internal/desktop/workspacefs
 internal/ui/files/delivery_source.go -> whaleisle/internal/desktop/workspacefs
