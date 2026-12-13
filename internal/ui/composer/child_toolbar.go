@@ -52,7 +52,7 @@ func paintChildToolbar(c *ui.Context, v ChildEditorModel, send func()) {
 			Size:     coss.ButtonIcon,
 			Icon:     coss.IconArrowUp,
 			Label:    i18n.T(i18n.KeyComposerSend),
-			Disabled: locked || v.OnSend == nil || strings.TrimSpace(v.Draft.Text) == "" && len(v.Images) == 0,
+			Disabled: locked || (v.OnSend == nil && v.OnSendGesture == nil) || strings.TrimSpace(v.Draft.Text) == "" && len(v.Images) == 0,
 		}).Radius(design.RadiusFull).Tooltip(i18n.T(i18n.KeyComposerSend)).Margin(0, 0, 0, ui.Auto).Clicked() {
 			send()
 		}

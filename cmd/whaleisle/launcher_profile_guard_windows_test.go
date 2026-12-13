@@ -3,12 +3,15 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/windows"
 	launcherctl "whaleisle/internal/app/launcher"
+	"whaleisle/internal/credentials"
+	"whaleisle/internal/paths"
 )
 
 func TestDesktopProfileGuardExcludesNativeProfileWriter(t *testing.T) {
@@ -41,4 +44,33 @@ func TestDesktopProfileGuardExcludesNativeProfileWriter(t *testing.T) {
 	if b, err := os.ReadFile(lock); err != nil || string(b) != "preserve fixture marker" {
 		t.Fatal("lock content was truncated or deleted")
 	}
+}
+
+func TestClaimDesktopProfileRejectsSecondInstanceWithoutNativeFallback(t *testing.T) {
+	profile := t.TempDir()
+	t.Setenv("WHALEISLE_ISOLATED", "")
+	t.Setenv(paths.EnvUserData, profile)
+
+	rel1, err := claimDesktopProfile()
+	if err != nil {
+		t.Fatalf("first claimDesktopProfile: %v", err)
+	}
+	t.Cleanup(rel1)
+
+	if rel2, err := claimDesktopProfile(); err == nil {
+		rel2()
+		t.Fatal("second claimDesktopProfile unexpectedly succeeded")
+	} else if !errors.Is(err, credentials.ErrSharedProfileBusy) {
+		t.Fatalf("expected ErrSharedProfileBusy, got: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "native", "lockfile")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected fallback native/lockfile created: %v", err)
+	}
+
+	rel1()
+	rel3, err := claimDesktopProfile()
+	if err != nil {
+		t.Fatalf("claimDesktopProfile after release: %v", err)
+	}
+	rel3()
 }

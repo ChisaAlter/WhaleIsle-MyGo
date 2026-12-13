@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"whaleisle/internal/desktop/previewprocess"
+	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/recovery"
+	browserpreviewui "whaleisle/internal/ui/browserpreview"
 	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/frame"
 )
@@ -111,5 +114,60 @@ func TestWorkspaceSessionRightPaneTabSyncBeforeCapture(t *testing.T) {
 	restarted.switchWorkspaceSessionLocked("host-a", "/project", "one")
 	if !restarted.filesPaneOpen || restarted.rightPaneTab != "files" {
 		t.Fatalf("expected files pane tab to survive export/restore, got open=%v tab=%q", restarted.filesPaneOpen, restarted.rightPaneTab)
+	}
+}
+
+func TestWorkspaceSessionSwitchReclaimsTransientWebSurfacesOutsideLock(t *testing.T) {
+	t.Cleanup(previewprocess.DefaultOpenUIWorkbench.Reset)
+	previewprocess.DefaultOpenUIWorkbench.Reset()
+	previewprocess.DefaultOpenUIWorkbench.Open(previewprocess.OpenUIWorkbenchRequest{InstanceID: "openui-session"})
+	if previewprocess.DefaultOpenUIWorkbench.For("openui-session") == nil {
+		t.Fatal("fixture OpenUI block not registered")
+	}
+
+	browser := browserpreviewui.NewController(nil)
+	t.Cleanup(browser.Close)
+	tab := &browserpreviewui.Tab{ID: 1, Host: &desktopwebview.Host{}, Draft: "https://example.com/session"}
+	browser.Tabs, browser.Active = []*browserpreviewui.Tab{tab}, 0
+
+	s := &mainState{
+		layout:            frame.DefaultLayout(),
+		browserController: browser,
+		webviewHost:       &desktopwebview.Host{},
+	}
+	leaseClosed := false
+	s.accountReturn.platform = &accountPlatformLease{cancel: func() {
+		// Verify s.mu is not held when the post-unlock reclaim callback executes.
+		if !s.mu.TryLock() {
+			t.Error("reclaim callback executed while mainState.mu was held")
+		} else {
+			s.mu.Unlock()
+		}
+		leaseClosed = true
+	}}
+
+	s.mu.Lock()
+	initial := s.switchWorkspaceSessionLocked("host-a", "/project", "one")
+	s.mu.Unlock()
+	if initial != nil {
+		t.Fatal("initial workspace session registration should not return a reclaim callback")
+	}
+
+	s.mu.Lock()
+	reclaim := s.switchWorkspaceSessionLocked("host-a", "/project", "two")
+	s.mu.Unlock()
+	if reclaim == nil {
+		t.Fatal("switching workspace session did not return a reclaim callback")
+	}
+	reclaim()
+
+	if previewprocess.DefaultOpenUIWorkbench.For("openui-session") != nil {
+		t.Fatal("workspace session switch retained OpenUI workbench")
+	}
+	if !leaseClosed || s.webviewHost != nil || s.accountReturn.platform != nil {
+		t.Fatal("workspace session switch retained WebView host or account lease")
+	}
+	if tab.Host != nil {
+		t.Fatal("workspace session switch did not suspend browser controller")
 	}
 }

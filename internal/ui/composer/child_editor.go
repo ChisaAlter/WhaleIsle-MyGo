@@ -80,6 +80,22 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 	decorateComposerCard(root, t, radius, false, nil)
 	selected := ui.Local(root, "reference-selection", func() int { return 0 })
 	m.SuggestList = ui.Local(root, "references", func() ui.ListState { return ui.ListState{Selected: selected} })
+	kind, q, tok, quoted, open := activeSuggestion(m, d.Client)
+	mentionOpen := !disabled && open && kind == SuggestMention
+	if mentionOpen && root.PressedOutside() {
+		dismissSuggestion(m, d.Client)
+		d.references.cancelQuery()
+		mentionOpen = false
+	}
+	if mentionOpen && !d.Client.composing() && root.Shortcut(0, ui.KeyEscape) {
+		dismissSuggestion(m, d.Client)
+		d.references.cancelQuery()
+		mentionOpen = false
+	}
+	if !mentionOpen {
+		d.references.cancelQuery()
+	}
+	m.stopSuggestionsOpen = mentionOpen
 	BindStopRegion(root, d.Client, m, false)
 	root.Children(func() {
 		paintChildAttachments(c, v, muted)
@@ -88,12 +104,9 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 			paintChipEditPopup(c, m)
 		}
 		area := paintDraftTextInput(c, m, fg, muted, start, end).Disabled(disabled)
-		kind, q, tok, quoted, open := activeSuggestion(m, d.Client)
-		if open && kind == SuggestMention {
+		if mentionOpen {
 			items := buildSuggestItemsWithQuote(m, kind, q, quoted)
 			paintSuggestPopup(c, m, area, items, kind, tok)
-		} else {
-			d.references.cancelQuery()
 		}
 		if !disabled && !c.Root().FocusWithin() {
 			area.AutoFocus()

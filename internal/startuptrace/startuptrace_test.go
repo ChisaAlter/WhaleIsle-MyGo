@@ -21,9 +21,11 @@ func TestTraceRecorderLogRedactsSecretsAndStopsWriterOnFinish(t *testing.T) {
 
 	r.meta("mode", "unit")
 	endSpan := r.begin("boot.phase", "ok")
+	endDynamic := r.beginWithDetail("runtime.verify.office")
 	r.log("dsh web: http://127.0.0.1:4321/?token=synthetic-launch-secret")
 	r.log("Authorization: Bearer synthetic-bearer-secret")
 	r.log("DSH_DESKTOP_INSTALL_TOKEN=synthetic-install-secret ?token=synthetic-q-secret")
+	endDynamic("cache=memory")
 	endSpan()
 
 	r.finish("ready")
@@ -63,6 +65,16 @@ func TestTraceRecorderLogRedactsSecretsAndStopsWriterOnFinish(t *testing.T) {
 	}
 	if rep.Meta["mode"] != "unit" {
 		t.Fatalf("missing meta: %+v", rep.Meta)
+	}
+	foundOfficeSpan := false
+	for _, ev := range rep.Events {
+		if ev.Stage == "runtime.verify.office" && ev.Kind == "span" && ev.Detail == "cache=memory" {
+			foundOfficeSpan = true
+			break
+		}
+	}
+	if !foundOfficeSpan {
+		t.Fatalf("missing runtime.verify.office span with cache=memory: %+v", rep.Events)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

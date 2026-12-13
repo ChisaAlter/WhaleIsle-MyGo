@@ -77,13 +77,14 @@ func paintModelSeat(c *ui.Context, m Model) {
 		tooltip += " · " + effortDisplay
 	}
 	trigger := chip(c, *open, secondary).Label(label).Tooltip(tooltip + "  ·  " + i18n.T(i18n.KeyComposerShortcutEsc)).MaxWidth(260).MaxWidthPercent(100).Disabled(m.Inert)
+	triggerInk, triggerSubInk := chipInkColors(t, trigger, *open, secondary, muted)
 	trigger.Children(func() {
-		modelFlipText(c, "seat-name:"+modelSelectBinding(m.Snapshot), label, secondary, design.TextChip.Size).Grow(1)
+		modelFlipText(c, "seat-name:"+modelSelectBinding(m.Snapshot), label, triggerInk, design.TextChip.Size).Grow(1)
 		if effortDisplay != "" && !loading {
 			binding := modelSelectBinding(m.Snapshot)
-			modelFlipText(c, "retained-effort:"+binding, effortDisplay, muted, design.TextChip.Size).Shrink(1000)
+			modelFlipText(c, "retained-effort:"+binding, effortDisplay, triggerSubInk, design.TextChip.Size).Shrink(1000)
 		}
-		chevron(c, *open)
+		chevron(c, *open, triggerSubInk)
 	})
 	if trigger.Clicked() {
 		*open = !*open

@@ -292,7 +292,33 @@ func escapeBatchPercent(s string) string {
 	return strings.ReplaceAll(s, "%", "%%")
 }
 
+func quotePOSIXShell(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func validatePnpmShimPath(path, goos string) error {
+	if path == "" {
+		return errors.New("pnpm shim path is empty")
+	}
+	for i := 0; i < len(path); i++ {
+		b := path[i]
+		if b == 0 || b == '\r' || b == '\n' {
+			return fmt.Errorf("pnpm shim path contains forbidden control byte 0x%02x", b)
+		}
+		if goos == "windows" && (b == '"' || b < 0x20 || b == 0x7f) {
+			return fmt.Errorf("pnpm shim path contains forbidden Windows byte 0x%02x", b)
+		}
+	}
+	return nil
+}
+
 func ensurePnpmShimDir(nodeBin, pnpmCJS string) (string, error) {
+	if err := validatePnpmShimPath(nodeBin, runtime.GOOS); err != nil {
+		return "", fmt.Errorf("invalid node path: %w", err)
+	}
+	if err := validatePnpmShimPath(pnpmCJS, runtime.GOOS); err != nil {
+		return "", fmt.Errorf("invalid pnpm path: %w", err)
+	}
 	dir := filepath.Join(paths.UserDataDir(), "bin")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -305,7 +331,7 @@ func ensurePnpmShimDir(nodeBin, pnpmCJS string) (string, error) {
 		}
 	} else {
 		shPath := filepath.Join(dir, "pnpm")
-		body := fmt.Sprintf("#!/bin/sh\nexec \"%s\" \"%s\" \"$@\"\n", nodeBin, pnpmCJS)
+		body := fmt.Sprintf("#!/bin/sh\nexec %s %s \"$@\"\n", quotePOSIXShell(nodeBin), quotePOSIXShell(pnpmCJS))
 		if err := writeFileAtomic(shPath, []byte(body), 0o755); err != nil {
 			return "", err
 		}

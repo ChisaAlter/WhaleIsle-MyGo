@@ -41,15 +41,25 @@ func derivePalette(c Colors, s Seed) Colors {
 	c.Field = mix(mix(s.Background, s.Foreground, cardFG), s.Accent, cardAccent)
 	c.Titlebar = mix(mix(s.Background, s.Foreground, overlayFG), s.Accent, overlayAccent)
 	c.SelectorFill = mix(mix(s.Background, s.Foreground, layerFG), s.Accent, layerAccent)
-	c.Muted, c.Caption = deepseekLight.Muted, deepseekLight.Caption
+	codeFG, codeAccent := .025+f*.02, .03+f*.02
 	if dark {
-		c.Muted, c.Caption = deepseekDark.Muted, deepseekDark.Caption
+		codeFG, codeAccent = .04+f*.03, .04+f*.03
 	}
+	c.CodeBlock = mix(mix(s.Background, s.Foreground, codeFG), s.Accent, codeAccent)
 	c.Secondary = mix(s.Foreground, s.Background, .38-f*.14)
 	c.Border = familyAlpha(s.Foreground, .1+f*.2)
 	c.BorderL1 = familyAlpha(s.Foreground, .08+f*.18)
+	c.BorderL3 = familyAlpha(s.Foreground, .13+f*.16)
 	c.BorderL4 = familyAlpha(s.Foreground, .16+f*.08)
+	hoverAlpha, pressedAlpha := .06, .10
+	if dark {
+		hoverAlpha, pressedAlpha = .08, .14
+	}
+	c.Hover = familyAlpha(s.Foreground, hoverAlpha)
+	c.Pressed = familyAlpha(s.Foreground, pressedAlpha)
 	c.Sidebar = mix(s.Background, s.Accent, strong)
+	c.Muted = ensureTextContrast(s.Foreground, s.Background, .48-f*.14, []string{s.Background, c.Field, c.Sidebar}, 4.5)
+	c.Caption = ensureTextContrast(s.Foreground, s.Background, .56-f*.14, []string{s.Background, c.Field, c.Sidebar}, 4.5)
 	c.Bubble = mix(s.Background, s.Accent, wash)
 	c.BubbleHighlight = mix(s.Background, s.Accent, strong)
 	c.InputMajor = c.Titlebar
@@ -141,21 +151,11 @@ func derivePalette(c Colors, s Seed) Colors {
 		c.SelectorFill = value
 	}
 	// The trigger aliases follow the platform sheet's light/dark selection;
-	// custom code-block overrides flow through the light alias before an
-	// explicit trigger override is applied.
-	hover, active := deepseekLight.Hover, deepseekLight.Pressed
+	// derived and overridden code-block/hover/active tokens flow through before
+	// an explicit trigger override is applied.
+	c.TriggerBG, c.TriggerHover = c.CodeBlock, c.Hover
 	if dark {
-		hover, active = deepseekDark.Hover, deepseekDark.Pressed
-	}
-	if value := s.Overrides["--dsw-alias-interactive-bg-hover"]; value != "" {
-		hover = value
-	}
-	if value := s.Overrides["--dsw-alias-interactive-bg-active"]; value != "" {
-		active = value
-	}
-	c.TriggerBG, c.TriggerHover = c.CodeBlock, hover
-	if dark {
-		c.TriggerBG, c.TriggerHover = hover, active
+		c.TriggerBG, c.TriggerHover = c.Hover, c.Pressed
 	}
 	if value := s.Overrides["--dsw-alias-turn-trigger-bg"]; value != "" {
 		c.TriggerBG = value
@@ -164,6 +164,46 @@ func derivePalette(c Colors, s Seed) Colors {
 		c.TriggerHover = value
 	}
 	return c
+}
+
+func minContrastAgainst(color string, surfaces []string) float64 {
+	lowest := math.MaxFloat64
+	for _, bg := range surfaces {
+		if r := familyContrast(color, bg); r < lowest {
+			lowest = r
+		}
+	}
+	return lowest
+}
+
+func ensureTextContrast(fg, bg string, mixT float64, surfaces []string, minRatio float64) string {
+	t := math.Max(0, math.Min(1, mixT))
+	candidate := mix(fg, bg, t)
+	if minContrastAgainst(candidate, surfaces) >= minRatio {
+		return candidate
+	}
+	if minContrastAgainst(fg, surfaces) < minRatio {
+		surfaces = []string{bg}
+		if minContrastAgainst(candidate, surfaces) >= minRatio {
+			return candidate
+		}
+		if minContrastAgainst(fg, surfaces) < minRatio {
+			return fg
+		}
+	}
+	lo, hi := 0.0, t
+	best := fg
+	for range 16 {
+		mid := (lo + hi) / 2
+		c := mix(fg, bg, mid)
+		if minContrastAgainst(c, surfaces) >= minRatio {
+			best = c
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return best
 }
 
 func mixColor(a, b string, t float64) string {

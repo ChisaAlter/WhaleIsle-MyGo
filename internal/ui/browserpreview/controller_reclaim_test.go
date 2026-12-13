@@ -1,6 +1,7 @@
 package browserpreview
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -231,5 +232,57 @@ func TestControllerSuspendClosesDetachedMiniPlayerImmediately(t *testing.T) {
 	b.Select(0)
 	if tab.Host == nil || resumed.URL != "https://example.com/video" || resumed.BrowserPartition != "workspace-v" {
 		t.Fatal("re-selecting former mini-player tab failed to recreate host on demand")
+	}
+}
+
+func TestControllerSuspendClosesFloatingDocumentAndPictureInPictureImmediately(t *testing.T) {
+	b := NewController(nil)
+	t.Cleanup(b.Close)
+	var closes atomic.Int32
+	b.closeHostFn = func(*desktop.Host) error {
+		closes.Add(1)
+		return nil
+	}
+
+	normalHost := &desktop.Host{}
+	miniHost := &desktop.Host{}
+	normalTab := &Tab{ID: 1, Host: normalHost, Draft: "https://example.com/docs", resumeTitle: "Docs"}
+	miniTab := &Tab{ID: 2, Host: miniHost, Draft: "https://example.com/video", resumeTitle: "Video"}
+	b.Tabs, b.Active = []*Tab{normalTab, miniTab}, 0
+	b.mini = &browserMiniPlayer{tab: miniTab, host: miniHost}
+	b.setMiniTab(miniTab)
+
+	floating := &floatingDocumentWindow{tab: normalTab, done: make(chan struct{})}
+	b.floatingDocument = floating
+
+	pipCtx, pipCancel := context.WithCancel(context.Background())
+	b.pip = &browserPictureInPicture{tab: normalTab, host: normalHost, cancel: pipCancel}
+
+	b.Suspend()
+
+	if b.mini != nil || b.miniTab != nil {
+		t.Fatal("Suspend left mini-player active")
+	}
+	if b.floatingDocument != nil || !floating.closed {
+		t.Fatal("Suspend left floating document window open")
+	}
+	select {
+	case <-floating.done:
+	default:
+		t.Fatal("Suspend did not cancel floating document watcher")
+	}
+	if b.pip != nil || pipCtx.Err() == nil {
+		t.Fatal("Suspend left picture-in-picture active")
+	}
+	if normalTab.Host != nil || !normalTab.reclaimed || miniTab.Host != nil || !miniTab.reclaimed {
+		t.Fatal("Suspend did not reclaim all tab hosts")
+	}
+	if closes.Load() != 2 {
+		t.Fatalf("expected 2 tab host closes, got %d", closes.Load())
+	}
+	if normalTab.resumeURL != "https://example.com/docs" || normalTab.resumeTitle != "Docs" ||
+		miniTab.resumeURL != "https://example.com/video" || miniTab.resumeTitle != "Video" {
+		t.Fatalf("Suspend lost tab recovery metadata: normal=(%q,%q) mini=(%q,%q)",
+			normalTab.resumeURL, normalTab.resumeTitle, miniTab.resumeURL, miniTab.resumeTitle)
 	}
 }

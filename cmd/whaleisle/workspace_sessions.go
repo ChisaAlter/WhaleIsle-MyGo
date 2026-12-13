@@ -60,7 +60,8 @@ func (s *mainState) captureWorkspaceSessionLocked() {
 }
 
 // Called under state.mu before frame-local adapters are copied or rebound.
-func (s *mainState) selectWorkspaceSessionLocked() {
+// Returns an optional cleanup callback to run immediately after releasing s.mu.
+func (s *mainState) selectWorkspaceSessionLocked() func() {
 	scope, workspace, session := "", "", ""
 	if s.cfgStore != nil {
 		workspace = s.cfgStore.Get().Workspace
@@ -70,10 +71,10 @@ func (s *mainState) selectWorkspaceSessionLocked() {
 		scope = s.sessions.WorkspaceLayoutScope()
 	}
 	s.restoreSavedAgentReadersLocked(scope, workspace)
-	s.switchWorkspaceSessionLocked(scope, workspace, session)
+	return s.switchWorkspaceSessionLocked(scope, workspace, session)
 }
 
-func (s *mainState) switchWorkspaceSessionLocked(scope, workspace, session string) {
+func (s *mainState) switchWorkspaceSessionLocked(scope, workspace, session string) func() {
 	if s.layout.Workspace == nil {
 		s.layout.Workspace = &frame.WorkspacePanes{}
 	}
@@ -84,14 +85,15 @@ func (s *mainState) switchWorkspaceSessionLocked(scope, workspace, session strin
 		layouts.BySession = map[string]*workspaceSessionLayout{key: {Panes: s.layout.Workspace}}
 		layouts.active = key
 		s.captureWorkspaceSessionLocked()
-		return
+		return nil
 	}
 	if layouts.active == key {
-		return
+		return nil
 	}
 	s.captureWorkspaceSessionLocked()
 	s.layout.Workspace.SuspendSession()
 	s.hostTerminalUI.Observe(&s.hostTerminals, "", false)
+	reclaim := s.detachTransientWebSurfacesLocked()
 	entry := layouts.BySession[key]
 	if entry == nil && scope != "" {
 		legacyKey := workspaceSessionKey("legacy", workspace, session)
@@ -112,6 +114,7 @@ func (s *mainState) switchWorkspaceSessionLocked(scope, workspace, session strin
 	s.layout.Workspace.PublishSessionProjection(s.workspaceProjectionLocked())
 	s.markWorkspaceProjectionMutatedLocked()
 	s.fileOpenWithFor, s.fileOpenWithApps = "", nil
+	return reclaim
 }
 
 func (s *mainState) restoreWorkspaceSessions(saved recovery.State) error {
