@@ -193,3 +193,54 @@ func TestValidateDataLocationChoiceRefusesNetworkDrive(t *testing.T) {
 		t.Fatalf("refused a local folder: %v", err)
 	}
 }
+
+func TestValidateDataLocationChoiceEmptyCurrentPreservesSafetyChecks(t *testing.T) {
+	root := useTempConfigRoot(t)
+	defaultDir := defaultUnder(root)
+	install := filepath.Join(t.TempDir(), "Programs", "WhaleIsle-MyGo")
+	if err := os.MkdirAll(install, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ValidateDataLocationChoice(defaultDir, "", install); err != nil {
+		t.Fatalf("empty current refused writable default directory %q: %v", defaultDir, err)
+	}
+
+	t.Run("refuses inside install", func(t *testing.T) {
+		err := ValidateDataLocationChoice(filepath.Join(install, "data"), "", install)
+		if err == nil {
+			t.Fatal("accepted target inside install directory when current is empty")
+		}
+		if got := problemOf(t, err); got != DataLocationInsideInstall {
+			t.Fatalf("problem = %s, want %s (%v)", got, DataLocationInsideInstall, err)
+		}
+	})
+
+	t.Run("refuses remote volume", func(t *testing.T) {
+		previous := remoteVolume
+		remoteVolume = func(string) bool { return true }
+		t.Cleanup(func() { remoteVolume = previous })
+
+		err := ValidateDataLocationChoice(defaultDir, "", install)
+		if err == nil {
+			t.Fatal("accepted remote volume target when current is empty")
+		}
+		if got := problemOf(t, err); got != DataLocationRemoteVolume {
+			t.Fatalf("problem = %s, want %s (%v)", got, DataLocationRemoteVolume, err)
+		}
+	})
+
+	t.Run("refuses unwritable target", func(t *testing.T) {
+		previous := probeDir
+		probeDir = func(string) error { return errProbeRefused }
+		t.Cleanup(func() { probeDir = previous })
+
+		err := ValidateDataLocationChoice(defaultDir, "", install)
+		if err == nil {
+			t.Fatal("accepted unwritable target when current is empty")
+		}
+		if got := problemOf(t, err); got != DataLocationNotWritable {
+			t.Fatalf("problem = %s, want %s (%v)", got, DataLocationNotWritable, err)
+		}
+	})
+}

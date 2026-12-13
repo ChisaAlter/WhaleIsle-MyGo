@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"whaleisle/internal/desktop/importer"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -215,4 +217,192 @@ func TestImportLegacyDataSurfacesWarningAndPartialStateOnCatalogScanError(t *tes
 	if got := importer.FirstRunStatus(dst); got != importer.FirstRunPartial {
 		t.Fatalf("FirstRunStatus = %q, want %q", got, importer.FirstRunPartial)
 	}
+}
+
+func useTempUserConfigDirForDataLocation(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("APPDATA", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv(paths.EnvUserData, "")
+	paths.InvalidateDataLocation()
+	t.Cleanup(paths.InvalidateDataLocation)
+	return dir
+}
+
+func TestValidateResetDataLocationFallbackAndNormalCases(t *testing.T) {
+	t.Run("corrupt record skips nested check", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		install := filepath.Join(t.TempDir(), "install")
+		if err := os.MkdirAll(filepath.Dir(paths.LocationFile()), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(paths.LocationFile(), []byte("{not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths.InvalidateDataLocation()
+
+		if got, want := paths.UserDataDir(), paths.DefaultUserDataDir(); got != want {
+			t.Fatalf("UserDataDir() = %q, want fallback default %q", got, want)
+		}
+		if issue, ok := paths.CachedDataLocationIssue(); !ok || !issue.Unreadable {
+			t.Fatalf("CachedDataLocationIssue() = (%+v, %v), want unreadable issue", issue, ok)
+		}
+		if err := validateResetDataLocation(paths.DefaultUserDataDir(), install); err != nil {
+			t.Fatalf("validateResetDataLocation refused corrupt-record fallback: %v", err)
+		}
+	})
+
+	t.Run("missing recorded dir skips nested check", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		install := filepath.Join(t.TempDir(), "install")
+		missing := filepath.Join(t.TempDir(), "missing-custom-data")
+		if err := paths.RecordDataDir(missing, ""); err != nil {
+			t.Fatalf("RecordDataDir: %v", err)
+		}
+		if err := os.RemoveAll(missing); err != nil {
+			t.Fatal(err)
+		}
+		paths.InvalidateDataLocation()
+
+		if got, want := paths.UserDataDir(), paths.DefaultUserDataDir(); got != want {
+			t.Fatalf("UserDataDir() = %q, want fallback default %q", got, want)
+		}
+		if issue, ok := paths.CachedDataLocationIssue(); !ok || issue.Unreadable {
+			t.Fatalf("CachedDataLocationIssue() = (%+v, %v), want missing-dir issue", issue, ok)
+		}
+		if err := validateResetDataLocation(paths.DefaultUserDataDir(), install); err != nil {
+			t.Fatalf("validateResetDataLocation refused missing-dir fallback: %v", err)
+		}
+	})
+
+	t.Run("normal custom dir accepts unrelated default", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		install := filepath.Join(t.TempDir(), "install")
+		custom := filepath.Join(t.TempDir(), "custom-data")
+		if err := paths.SetStoredDataDir(custom); err != nil {
+			t.Fatalf("SetStoredDataDir: %v", err)
+		}
+		if _, hasIssue := paths.CachedDataLocationIssue(); hasIssue {
+			t.Fatal("unexpected CachedDataLocationIssue for healthy custom dir")
+		}
+		if err := validateResetDataLocation(paths.DefaultUserDataDir(), install); err != nil {
+			t.Fatalf("validateResetDataLocation refused reset from healthy custom dir: %v", err)
+		}
+	})
+
+	t.Run("normal nested custom dir still refuses DataLocationNested", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		install := filepath.Join(t.TempDir(), "install")
+		nested := filepath.Join(paths.DefaultUserDataDir(), "nested-custom")
+		if err := paths.SetStoredDataDir(nested); err != nil {
+			t.Fatalf("SetStoredDataDir: %v", err)
+		}
+		if _, hasIssue := paths.CachedDataLocationIssue(); hasIssue {
+			t.Fatal("unexpected CachedDataLocationIssue for healthy nested custom dir")
+		}
+		err := validateResetDataLocation(paths.DefaultUserDataDir(), install)
+		var problem *paths.DataLocationError
+		if !errors.As(err, &problem) || problem.Problem != paths.DataLocationNested {
+			t.Fatalf("validateResetDataLocation err = %v, want DataLocationNested", err)
+		}
+	})
+
+	t.Run("normal default without issue still refuses DataLocationNested", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		install := filepath.Join(t.TempDir(), "install")
+		if _, hasIssue := paths.CachedDataLocationIssue(); hasIssue {
+			t.Fatal("unexpected CachedDataLocationIssue with no record")
+		}
+		err := validateResetDataLocation(paths.DefaultUserDataDir(), install)
+		var problem *paths.DataLocationError
+		if !errors.As(err, &problem) || problem.Problem != paths.DataLocationNested {
+			t.Fatalf("validateResetDataLocation err = %v, want DataLocationNested", err)
+		}
+	})
+}
+
+func TestResetDataLocationFlowRespectsFallbackNestedAndReadOnly(t *testing.T) {
+	i18n.SetLocale(i18n.LocaleEN)
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	t.Run("read-only mode blocks reset before validation", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		t.Setenv(paths.EnvUserData, filepath.Join(t.TempDir(), "override"))
+		paths.InvalidateDataLocation()
+
+		s := &mainState{launcherImportBusy: true}
+		s.resetDataLocation(nil, nil)
+
+		s.mu.Lock()
+		gotErr := s.dataLocationErr
+		s.mu.Unlock()
+		if gotErr != i18n.T(i18n.KeyDataLocationReadOnly) {
+			t.Fatalf("dataLocationErr = %q, want %q", gotErr, i18n.T(i18n.KeyDataLocationReadOnly))
+		}
+	})
+
+	t.Run("corrupt record reaches applyDataLocation instead of nested error", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		if err := os.MkdirAll(filepath.Dir(paths.LocationFile()), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(paths.LocationFile(), []byte("{corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths.InvalidateDataLocation()
+
+		// launcherImportBusy stops applyDataLocation synchronously with
+		// KeyDataLocationBusy, proving validation passed without restarting.
+		s := &mainState{launcherImportBusy: true}
+		s.resetDataLocation(nil, nil)
+
+		s.mu.Lock()
+		gotErr := s.dataLocationErr
+		s.mu.Unlock()
+		if gotErr != i18n.T(i18n.KeyDataLocationBusy) {
+			t.Fatalf("dataLocationErr = %q, want %q", gotErr, i18n.T(i18n.KeyDataLocationBusy))
+		}
+	})
+
+	t.Run("missing recorded dir reaches applyDataLocation instead of nested error", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		missing := filepath.Join(t.TempDir(), "gone")
+		if err := paths.RecordDataDir(missing, ""); err != nil {
+			t.Fatalf("RecordDataDir: %v", err)
+		}
+		if err := os.RemoveAll(missing); err != nil {
+			t.Fatal(err)
+		}
+		paths.InvalidateDataLocation()
+
+		s := &mainState{launcherImportBusy: true}
+		s.resetDataLocation(nil, nil)
+
+		s.mu.Lock()
+		gotErr := s.dataLocationErr
+		s.mu.Unlock()
+		if gotErr != i18n.T(i18n.KeyDataLocationBusy) {
+			t.Fatalf("dataLocationErr = %q, want %q", gotErr, i18n.T(i18n.KeyDataLocationBusy))
+		}
+	})
+
+	t.Run("normal nested custom dir fails validation before applyDataLocation", func(t *testing.T) {
+		useTempUserConfigDirForDataLocation(t)
+		nested := filepath.Join(paths.DefaultUserDataDir(), "child")
+		if err := paths.SetStoredDataDir(nested); err != nil {
+			t.Fatalf("SetStoredDataDir: %v", err)
+		}
+
+		s := &mainState{launcherImportBusy: true}
+		s.resetDataLocation(nil, nil)
+
+		s.mu.Lock()
+		gotErr := s.dataLocationErr
+		s.mu.Unlock()
+		if gotErr == "" || gotErr == i18n.T(i18n.KeyDataLocationBusy) {
+			t.Fatalf("dataLocationErr = %q, expected DataLocationNested refusal before applyDataLocation", gotErr)
+		}
+	})
 }
