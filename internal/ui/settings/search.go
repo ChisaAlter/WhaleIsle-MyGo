@@ -9,6 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/desktop/mcpconfig"
+	"whaleisle/internal/shortcuts"
 	store "whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/coss"
@@ -29,6 +31,7 @@ type searchEntry struct {
 	reveal  []string
 	rank    int
 	open    func()
+	prepare func()
 }
 
 func searchEntries(m Model) []searchEntry {
@@ -168,6 +171,199 @@ func searchEntries(m Model) []searchEntry {
 			entries = append(entries, searchEntry{section: contribution.ID, title: field.Title, detail: field.Description, target: field.Target, reveal: field.Reveal, open: contribution.OnSelect})
 		}
 	}
+	entries = appendMCPSearchEntries(entries, m)
+	entries = appendSkillSearchEntries(entries, m)
+	entries = appendModelProviderSearchEntries(entries, m)
+	entries = appendShortcutSearchEntries(entries, m)
+	return entries
+}
+
+func appendMCPSearchEntries(entries []searchEntry, m Model) []searchEntry {
+	if m.MCP == nil {
+		return entries
+	}
+	seen := map[string]bool{}
+	rows := make([]MCPServerRow, 0, len(m.MCP.Servers))
+	for _, row := range m.MCP.Servers {
+		if row.ID == "" || seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
+		rows = append(rows, row)
+	}
+	if m.MCP.Catalog != nil {
+		for _, item := range m.MCP.Catalog.Snapshot.Rows {
+			if item.Id == "" || seen[item.Id] {
+				continue
+			}
+			seen[item.Id] = true
+			rows = append(rows, MCPServerRow{
+				ServerName: mcpconfig.ServerName(item),
+				ID:         item.Id,
+				Origin:     item.Origin,
+				Enabled:    item.Enabled,
+				Summary:    FormatMCPSummary(item.Spec),
+			})
+		}
+	}
+	for _, row := range rows {
+		row := row
+		title := row.ServerName
+		if title == "" {
+			title = row.ID
+		}
+		parts := make([]string, 0, 3)
+		if row.ID != title {
+			parts = append(parts, row.ID)
+		}
+		if status := mcpRowDetail(row); status != "" {
+			parts = append(parts, status)
+		}
+		if row.Summary != "" {
+			parts = append(parts, row.Summary)
+		}
+		mcp := m.MCP
+		entries = append(entries, searchEntry{
+			section: SectionMCP,
+			title:   title,
+			detail:  strings.Join(parts, " · "),
+			target:  "mcp-server/" + row.ID,
+			prepare: func() {
+				if mcp == nil || mcp.Catalog == nil {
+					return
+				}
+				catalog := mcp.Catalog
+				if strings.TrimSpace(catalog.Snapshot.Query) != "" && catalog.OnQuery != nil {
+					catalog.OnQuery("")
+				}
+				if catalog.OnFilter != nil && ((catalog.Snapshot.EnabledFilter == "enabled" && !row.Enabled) || (catalog.Snapshot.EnabledFilter == "disabled" && row.Enabled)) {
+					catalog.OnFilter("all")
+				}
+			},
+		})
+	}
+	return entries
+}
+
+func appendSkillSearchEntries(entries []searchEntry, m Model) []searchEntry {
+	if m.Skills == nil {
+		return entries
+	}
+	skills := m.Skills
+	for _, row := range skills.Skills {
+		row := row
+		if row.Name == "" {
+			continue
+		}
+		var groups []string
+		var reveal []string
+		seenGroup := map[string]bool{}
+		for _, g := range row.Groups {
+			g = strings.TrimSpace(g)
+			if g == "" || seenGroup[g] {
+				continue
+			}
+			seenGroup[g] = true
+			groups = append(groups, g)
+			reveal = append(reveal, "skill-group/"+g)
+		}
+		if len(reveal) == 0 {
+			reveal = []string{"skill-group/"}
+		}
+		parts := make([]string, 0, 4)
+		if row.Description != "" {
+			parts = append(parts, row.Description)
+		}
+		if src := skillSourceLabel(row.Source); src != "" {
+			parts = append(parts, src)
+		}
+		if len(groups) > 0 {
+			parts = append(parts, strings.Join(groups, ", "))
+		}
+		if row.WhenToUse != "" {
+			parts = append(parts, row.WhenToUse)
+		}
+		entries = append(entries, searchEntry{
+			section: SectionSkills,
+			title:   row.Name,
+			detail:  strings.Join(parts, " · "),
+			target:  "skill-row/" + row.Source + "/" + row.Name,
+			reveal:  reveal,
+			prepare: func() {
+				if skills.Query != nil && strings.TrimSpace(*skills.Query) != "" && len(filterSkillRows([]SkillRow{row}, skills.Query, nil)) == 0 {
+					*skills.Query = ""
+				}
+				if skills.SourceFilter != nil && *skills.SourceFilter != "" && *skills.SourceFilter != "all" && len(filterSkillRows([]SkillRow{row}, nil, skills.SourceFilter)) == 0 {
+					*skills.SourceFilter = ""
+				}
+			},
+		})
+	}
+	return entries
+}
+
+func appendModelProviderSearchEntries(entries []searchEntry, m Model) []searchEntry {
+	if m.Models == nil || m.Store == nil {
+		return entries
+	}
+	rows, _, _ := modelProviderDirectory(m)
+	for _, row := range rows {
+		entry := row.entry
+		if entry.Provider == "" {
+			continue
+		}
+		title := entry.DisplayName
+		if entry.Provider == "deepseek-account" {
+			title = providerCopy("DeepSeek 账号", "DeepSeek Account")
+		}
+		if title == "" {
+			title = entry.Provider
+		}
+		parts := []string{entry.Provider}
+		if entry.Declared != nil && *entry.Declared {
+			parts = append(parts, providerCopy("自定义", "Custom"))
+		}
+		if row.accountAvailable {
+			parts = append(parts, providerCopy("已登录", "Signed in"))
+		}
+		entries = append(entries, searchEntry{
+			section: SectionModels,
+			title:   title,
+			detail:  strings.Join(parts, " · "),
+			target:  "model-provider-" + entry.Provider,
+		})
+	}
+	return entries
+}
+
+func appendShortcutSearchEntries(entries []searchEntry, m Model) []searchEntry {
+	if m.Desktop == nil || m.Desktop.Shortcuts == nil {
+		return entries
+	}
+	editor := m.Desktop.Shortcuts
+	for _, cmd := range shortcuts.Commands() {
+		title := shortcutCommandLabel(cmd)
+		binding := cmd.Default
+		if draft := editor.Draft(cmd.ID); draft != nil {
+			binding = *draft
+		} else if def := editor.Default(cmd.ID); def != "" {
+			binding = def
+		}
+		parts := []string{providerCopy("快捷键", "Shortcuts"), cmd.ID}
+		if binding != "" {
+			parts = append(parts, shortcuts.FormatDisplay(binding))
+		}
+		entries = append(entries, searchEntry{
+			section: SectionGeneral,
+			title:   title,
+			detail:  strings.Join(parts, " · "),
+			target:  "shortcut-" + cmd.ID,
+			prepare: func() {
+				editor.Query = ""
+				editor.ReferenceOpen = true
+			},
+		})
+	}
 	return entries
 }
 
@@ -248,6 +444,9 @@ func activateSettingsSearchEntry(c *ui.Context, m Model, snap store.ViewState, e
 	}
 	if open != nil {
 		open()
+	}
+	if entry.prepare != nil {
+		entry.prepare()
 	}
 }
 

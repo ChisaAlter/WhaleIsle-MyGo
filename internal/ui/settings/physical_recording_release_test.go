@@ -50,7 +50,7 @@ func TestPhysicalRecordingWaitsForReleaseAndSavesOnlyOneRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 		if chord.PhysicalBinding().Code != "F10" || chord.PhysicalBinding().SecondCode != "F9" {
 			t.Fatal("two physical keys lost", chord)
 		}
@@ -96,6 +96,41 @@ func TestPhysicalRecordingModifierReleaseSavesAndInputGuardsCancelPending(t *tes
 			tt.PhysicalKeyUp("F11", ui.KeyF11, ui.Cmd, false)
 			if len(*writes) != 0 || e.Recording != "window.refresh" {
 				t.Fatal("guarded/incomplete recording escaped to persistence", guard, *writes, e.Err)
+			}
+		})
+	}
+}
+
+func TestPhysicalRecordingDesktopChordsSaveCleanly(t *testing.T) {
+	cases := []struct {
+		name       string
+		mods       ui.Modifiers
+		code1      string
+		key1       ui.Key
+		code2      string
+		key2       ui.Key
+		wantString string
+	}{
+		{name: "alt-k", mods: ui.Alt, code1: "KeyK", key1: ui.KeyK, wantString: "Alt+K"},
+		{name: "ctrl-shift-s", mods: ui.Ctrl | ui.Shift, code1: "KeyS", key1: ui.KeyS, wantString: "Control+Shift+S"},
+		{name: "ctrl-m", mods: ui.Ctrl, code1: "KeyM", key1: ui.KeyM, wantString: "Control+M"},
+		{name: "two-key-pair", mods: ui.Ctrl, code1: "KeyU", key1: ui.KeyU, code2: "KeyY", key2: ui.KeyY, wantString: "Control+U & Y"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tt, e, writes := recorderFixture(t)
+			tt.PhysicalKeyDown(tc.code1, tc.key1, tc.mods, false, false, false)
+			if tc.code2 != "" {
+				tt.PhysicalKeyDown(tc.code2, tc.key2, tc.mods, false, false, false)
+				tt.PhysicalKeyUp(tc.code2, tc.key2, tc.mods, false)
+			} else {
+				tt.PhysicalKeyUp(tc.code1, tc.key1, tc.mods, false)
+			}
+			if len(*writes) != 1 || e.Recording != "" || e.Err != "" {
+				t.Fatalf("%s: recording failed: writes=%v recording=%q err=%q", tc.name, *writes, e.Recording, e.Err)
+			}
+			if got := (*writes)[0]["window.refresh"]; got != tc.wantString {
+				t.Fatalf("%s: saved %q, want %q", tc.name, got, tc.wantString)
 			}
 		})
 	}

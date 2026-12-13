@@ -94,9 +94,11 @@ func ToolDiffBlock(c *ui.Context, language string, rows []DiffLine, clipboard st
 	if hidden > 0 {
 		measure(DiffLine{Text: caption})
 	}
+	bannerLineH := toolBannerLineHeight(height)
+	bannerH := toolBannerHeight(bannerLineH)
 	root.Children(func() {
-		ui.Row(c.Key("banner")).Height(42).Shrink(0).Unselectable().Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, languageLabel).Font(font).FontSize(11).FixedLineHeight(18).TextColor(languageInk).NoWrap().Grow(1).MinWidth(0)
+		ui.Row(c.Key("banner")).MinHeight(bannerH).Shrink(0).Unselectable().Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, languageLabel).Font(font).FontSize(size).FixedLineHeight(bannerLineH).TextColor(languageInk).NoWrap().Grow(1).MinWidth(0)
 			ui.Row(c).Gap(design.Sp(1)).Shrink(0).Children(func() {
 				wrapLabel, unwrapLabel := codeWrapLabels(st)
 				icon, tooltip := codeIconWrap, wrapLabel

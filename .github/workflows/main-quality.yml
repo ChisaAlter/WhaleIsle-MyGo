@@ -435,6 +435,7 @@ jobs:
             ./internal/desktop/screenglance \
             ./internal/desktop/voicecapture \
             ./internal/desktop/webview \
+            ./internal/harness \
             ./internal/ui/frame
           go test -race -count=1 \
             -skip '^(TestDownloadAndStageRequireSignature|TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy|TestUpdateProtectionStagedHandoff)$' \
