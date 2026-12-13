@@ -18,6 +18,8 @@ const (
 	SearchPageSize = 200
 
 	defaultSearchDebounce = 120 * time.Millisecond
+	defaultIndexCacheTTL  = 5 * time.Second
+	defaultScopedCacheTTL = 5 * time.Second
 	maxScopedCacheEntries = 32
 )
 
@@ -49,8 +51,9 @@ type scopedCacheScope struct {
 }
 
 type scopedCacheEntry struct {
-	key  searchInput
-	hits searchHits
+	key      searchInput
+	hits     searchHits
+	cachedAt time.Time
 }
 
 type hostIndexScope struct {
@@ -77,16 +80,24 @@ type Search struct {
 	debounce    time.Duration
 	debounceSet bool
 
-	scopedScope scopedCacheScope
-	scopedCache []scopedCacheEntry
+	scopedScope  scopedCacheScope
+	scopedCache  []scopedCacheEntry
+	scopedTTL    time.Duration
+	scopedTTLSet bool
 
-	indexScope   hostIndexScope
-	indexReady   bool
-	indexPaths   []string
-	indexLoading bool
-	indexGen     uint64
-	indexCancel  context.CancelFunc
-	indexNotify  func()
+	indexScope        hostIndexScope
+	indexReady        bool
+	indexPaths        []string
+	indexBuiltAt      time.Time
+	indexNeedsRefresh bool
+	indexTTL          time.Duration
+	indexTTLSet       bool
+	indexLoading      bool
+	indexGen          uint64
+	indexCancel       context.CancelFunc
+	indexNotify       func()
+
+	nowFunc func() time.Time
 
 	hits    searchHits
 	visible int
@@ -99,6 +110,51 @@ func (s *Search) setDebounce(d time.Duration) {
 	s.debounce = d
 	s.debounceSet = true
 	s.mu.Unlock()
+}
+
+func (s *Search) setCacheTTL(indexTTL, scopedTTL time.Duration) {
+	s.mu.Lock()
+	s.indexTTL, s.indexTTLSet = indexTTL, true
+	s.scopedTTL, s.scopedTTLSet = scopedTTL, true
+	s.mu.Unlock()
+}
+
+func (s *Search) setClock(now func() time.Time) {
+	s.mu.Lock()
+	s.nowFunc = now
+	s.mu.Unlock()
+}
+
+func (s *Search) now() time.Time {
+	if s.nowFunc != nil {
+		return s.nowFunc()
+	}
+	return time.Now()
+}
+
+func (s *Search) indexTTLLocked() time.Duration {
+	if s.indexTTLSet {
+		return s.indexTTL
+	}
+	return defaultIndexCacheTTL
+}
+
+func (s *Search) scopedTTLLocked() time.Duration {
+	if s.scopedTTLSet {
+		return s.scopedTTL
+	}
+	return defaultScopedCacheTTL
+}
+
+func (s *Search) indexFreshLocked(now time.Time) bool {
+	if !s.indexReady {
+		return false
+	}
+	ttl := s.indexTTLLocked()
+	if ttl <= 0 {
+		return true
+	}
+	return !s.indexBuiltAt.IsZero() && now.Sub(s.indexBuiltAt) < ttl
 }
 
 func (s *Search) debounceDelayLocked() time.Duration {
@@ -143,9 +199,15 @@ func scopedScopeOf(in searchInput) scopedCacheScope {
 	}
 }
 
-func (s *Search) lookupScopedCacheLocked(in searchInput) (searchHits, bool) {
+func (s *Search) lookupScopedCacheLocked(in searchInput, now time.Time) (searchHits, bool) {
+	ttl := s.scopedTTLLocked()
 	for i, entry := range s.scopedCache {
 		if entry.key == in {
+			if ttl > 0 && (entry.cachedAt.IsZero() || now.Sub(entry.cachedAt) >= ttl) {
+				copy(s.scopedCache[i:], s.scopedCache[i+1:])
+				s.scopedCache = s.scopedCache[:len(s.scopedCache)-1]
+				return searchHits{}, false
+			}
 			if i != len(s.scopedCache)-1 {
 				copy(s.scopedCache[i:], s.scopedCache[i+1:])
 				s.scopedCache[len(s.scopedCache)-1] = entry
@@ -156,7 +218,7 @@ func (s *Search) lookupScopedCacheLocked(in searchInput) (searchHits, bool) {
 	return searchHits{}, false
 }
 
-func (s *Search) storeScopedCacheLocked(in searchInput, hits searchHits) {
+func (s *Search) storeScopedCacheLocked(in searchInput, hits searchHits, now time.Time) {
 	if !in.scoped || in.query == "" || in.root == "" {
 		return
 	}
@@ -168,6 +230,7 @@ func (s *Search) storeScopedCacheLocked(in searchInput, hits searchHits) {
 	for i, entry := range s.scopedCache {
 		if entry.key == in {
 			entry.hits = hits
+			entry.cachedAt = now
 			copy(s.scopedCache[i:], s.scopedCache[i+1:])
 			s.scopedCache[len(s.scopedCache)-1] = entry
 			return
@@ -177,7 +240,7 @@ func (s *Search) storeScopedCacheLocked(in searchInput, hits searchHits) {
 		copy(s.scopedCache, s.scopedCache[1:])
 		s.scopedCache = s.scopedCache[:maxScopedCacheEntries-1]
 	}
-	s.scopedCache = append(s.scopedCache, scopedCacheEntry{key: in, hits: hits})
+	s.scopedCache = append(s.scopedCache, scopedCacheEntry{key: in, hits: hits, cachedAt: now})
 }
 
 func filterIndexedPaths(paths []string, query string) []string {
@@ -278,6 +341,8 @@ func (s *Search) ensureScoped(input searchInput, notify func(), run func(context
 		s.indexScope = hostIndexScope{}
 		s.indexReady = false
 		s.indexPaths = nil
+		s.indexBuiltAt = time.Time{}
+		s.indexNeedsRefresh = false
 	}
 
 	s.generation++
@@ -293,7 +358,7 @@ func (s *Search) ensureScoped(input searchInput, notify func(), run func(context
 		return
 	}
 
-	if cached, ok := s.lookupScopedCacheLocked(input); ok {
+	if cached, ok := s.lookupScopedCacheLocked(input, s.now()); ok {
 		s.hits = cached
 		s.busy = false
 		s.publishLocked()
@@ -330,7 +395,7 @@ func (s *Search) ensureScoped(input searchInput, notify func(), run func(context
 		s.cancel = nil
 		s.problem = err
 		if err == nil {
-			s.storeScopedCacheLocked(input, hits)
+			s.storeScopedCacheLocked(input, hits, s.now())
 		}
 		s.publishLocked()
 		s.mu.Unlock()
@@ -362,13 +427,19 @@ func (s *Search) ensureHostOnly(input searchInput, remote RemoteDirectoryLister,
 	}
 
 	scope := hostIndexScope{binding: input.binding, root: input.root, hostOnly: input.hostOnly}
+	now := s.now()
 	if input.query == "" || input.root == "" {
+		hadQuery := s.input.query != ""
 		s.stopTimerLocked()
 		s.cancelIndexWalkLocked()
-		if input.root == "" || s.indexScope != scope {
+		if input.root == "" || s.indexScope != scope || !s.indexFreshLocked(now) {
 			s.indexScope = hostIndexScope{}
 			s.indexReady = false
 			s.indexPaths = nil
+			s.indexBuiltAt = time.Time{}
+			s.indexNeedsRefresh = false
+		} else if hadQuery {
+			s.indexNeedsRefresh = true
 		}
 		s.generation++
 		s.input = input
@@ -381,7 +452,8 @@ func (s *Search) ensureHostOnly(input searchInput, remote RemoteDirectoryLister,
 		return
 	}
 
-	if s.indexScope == scope && s.indexReady {
+	indexFresh := s.indexScope == scope && s.indexFreshLocked(now)
+	if indexFresh && !s.indexNeedsRefresh && !s.indexLoading {
 		s.stopTimerLocked()
 		s.generation++
 		s.input = input
@@ -398,7 +470,11 @@ func (s *Search) ensureHostOnly(input searchInput, remote RemoteDirectoryLister,
 		s.stopTimerLocked()
 		s.input = input
 		s.indexNotify = notify
-		s.hits = searchHits{}
+		if s.indexReady {
+			s.hits = searchHits{paths: filterIndexedPaths(s.indexPaths, input.query)}
+		} else {
+			s.hits = searchHits{}
+		}
 		s.visible = SearchPageSize
 		s.busy = true
 		s.problem = nil
@@ -412,12 +488,23 @@ func (s *Search) ensureHostOnly(input searchInput, remote RemoteDirectoryLister,
 		s.indexScope = scope
 		s.indexReady = false
 		s.indexPaths = nil
+		s.indexBuiltAt = time.Time{}
+		s.indexNeedsRefresh = false
+	} else if !indexFresh {
+		s.indexReady = false
+		s.indexPaths = nil
+		s.indexBuiltAt = time.Time{}
+		s.indexNeedsRefresh = false
 	}
 
 	s.stopTimerLocked()
 	s.generation++
 	s.input = input
-	s.hits = searchHits{}
+	if indexFresh && s.indexNeedsRefresh {
+		s.hits = searchHits{paths: filterIndexedPaths(s.indexPaths, input.query)}
+	} else {
+		s.hits = searchHits{}
+	}
 	s.visible = SearchPageSize
 	s.busy = true
 	s.problem = nil
@@ -457,6 +544,8 @@ func (s *Search) ensureHostOnly(input searchInput, remote RemoteDirectoryLister,
 			}
 			s.indexReady = true
 			s.indexPaths = paths
+			s.indexBuiltAt = s.now()
+			s.indexNeedsRefresh = false
 			if !s.input.scoped && s.input.query != "" && s.indexScope == scope {
 				s.hits = searchHits{paths: filterIndexedPaths(s.indexPaths, s.input.query)}
 				s.busy = false
@@ -486,6 +575,30 @@ func (s *Search) ensureHostOnly(input searchInput, remote RemoteDirectoryLister,
 	s.mu.Unlock()
 }
 
+// InvalidateIndex discards cached client path-index and scoped-search entries
+// so the next search observes newly created, renamed, or deleted files. Any
+// active query input is reset so the next Ensure call re-runs without flashing
+// an empty snapshot in the meantime.
+func (s *Search) InvalidateIndex() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopTimerLocked()
+	s.cancelScopedLocked()
+	s.cancelIndexWalkLocked()
+	s.generation++
+	s.input = searchInput{}
+	s.scopedCache = nil
+	s.scopedScope = scopedCacheScope{}
+	s.indexScope = hostIndexScope{}
+	s.indexReady = false
+	s.indexPaths = nil
+	s.indexBuiltAt = time.Time{}
+	s.indexNeedsRefresh = false
+}
+
 // Cancel is used on binding/navigation changes, including when Files is hidden.
 func (s *Search) Cancel() {
 	s.mu.Lock()
@@ -503,6 +616,8 @@ func (s *Search) Cancel() {
 	s.indexScope = hostIndexScope{}
 	s.indexReady = false
 	s.indexPaths = nil
+	s.indexBuiltAt = time.Time{}
+	s.indexNeedsRefresh = false
 	s.hits = searchHits{}
 	s.busy = false
 	s.problem = nil

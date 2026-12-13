@@ -446,6 +446,221 @@ func TestSearchCancelStopsPendingDebounceTimer(t *testing.T) {
 	}
 }
 
+func TestSearchInvalidateIndexRefreshesHostOnlyAndScoped(t *testing.T) {
+	t.Run("host_only_discovers_created_and_deleted_files", func(t *testing.T) {
+		var search Search
+		search.setDebounce(0)
+
+		var mu sync.Mutex
+		files := []Entry{{Name: "old.go"}}
+		var walks atomic.Int32
+		done := make(chan struct{}, 8)
+		remote := func(_ context.Context, rel string) ([]Entry, error) {
+			if rel != "" {
+				return nil, nil
+			}
+			walks.Add(1)
+			mu.Lock()
+			out := append([]Entry(nil), files...)
+			mu.Unlock()
+			return out, nil
+		}
+		notify := func() { done <- struct{}{} }
+
+		search.EnsureHostOnly("b1", "/root", "go", remote, notify, true)
+		waitForSignal(t, done, "initial index")
+		if snap := search.View(); !reflect.DeepEqual(snap.Paths, []string{"old.go"}) {
+			t.Fatalf("unexpected initial hits: %+v", snap)
+		}
+
+		// Mutate workspace entries and invalidate index.
+		mu.Lock()
+		files = []Entry{{Name: "created.go"}}
+		mu.Unlock()
+		search.InvalidateIndex()
+
+		// View preserves previous hits until the next Ensure triggers a fresh walk.
+		if snap := search.View(); !reflect.DeepEqual(snap.Paths, []string{"old.go"}) {
+			t.Fatalf("InvalidateIndex should not flash empty snapshot before re-query: %+v", snap)
+		}
+
+		// Re-running the same active query re-walks and sees created.go (and drops old.go).
+		search.EnsureHostOnly("b1", "/root", "go", remote, notify, true)
+		waitForSignal(t, done, "post-invalidate re-walk")
+		if walks.Load() != 2 {
+			t.Fatalf("expected 2 walks after InvalidateIndex, got %d", walks.Load())
+		}
+		if snap := search.View(); snap.Busy || !reflect.DeepEqual(snap.Paths, []string{"created.go"}) {
+			t.Fatalf("expected refreshed hits [created.go], got %+v", snap)
+		}
+	})
+
+	t.Run("scoped_cache_invalidated_with_unchanged_generation", func(t *testing.T) {
+		var search Search
+		search.setDebounce(0)
+
+		var calls atomic.Int32
+		done := make(chan struct{}, 4)
+		remote := func(_ context.Context, req api.WorkspaceFileSearchRequest) (api.WorkspaceFileSearchResult, error) {
+			n := calls.Add(1)
+			name := "v1.go"
+			if n > 1 {
+				name = "v2.go"
+			}
+			return api.WorkspaceFileSearchResult{
+				Matches: []api.WorkspaceFileSearchResultMatchesItem{{Path: name, Type: "file"}},
+			}, nil
+		}
+		notify := func() { done <- struct{}{} }
+
+		req := api.WorkspaceFileSearchRequest{Query: "v", RespectGitignore: true}
+		search.EnsureScoped("b1", "/root", 5, req, remote, notify)
+		waitForSignal(t, done, "initial scoped")
+		if snap := search.View(); !reflect.DeepEqual(snap.Paths, []string{"v1.go"}) {
+			t.Fatalf("unexpected initial scoped hits: %+v", snap)
+		}
+
+		search.InvalidateIndex()
+		search.EnsureScoped("b1", "/root", 5, req, remote, notify)
+		waitForSignal(t, done, "post-invalidate scoped")
+		if calls.Load() != 2 {
+			t.Fatalf("expected 2 RPC calls after InvalidateIndex, got %d", calls.Load())
+		}
+		if snap := search.View(); snap.Busy || !reflect.DeepEqual(snap.Paths, []string{"v2.go"}) {
+			t.Fatalf("expected refreshed scoped hits [v2.go], got %+v", snap)
+		}
+	})
+}
+
+func TestSearchHostOnlyTTLExpiryAndEmptyQueryRefresh(t *testing.T) {
+	var search Search
+	search.setDebounce(0)
+	search.setCacheTTL(5*time.Second, 5*time.Second)
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	search.setClock(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	var mu sync.Mutex
+	files := []Entry{{Name: "alpha.go"}}
+	var walks atomic.Int32
+	done := make(chan struct{}, 8)
+	remote := func(_ context.Context, rel string) ([]Entry, error) {
+		if rel != "" {
+			return nil, nil
+		}
+		walks.Add(1)
+		mu.Lock()
+		out := append([]Entry(nil), files...)
+		mu.Unlock()
+		return out, nil
+	}
+	notify := func() { done <- struct{}{} }
+
+	// Build initial index.
+	search.EnsureHostOnly("b1", "/root", "a", remote, notify, true)
+	waitForSignal(t, done, "initial index")
+	if walks.Load() != 1 {
+		t.Fatalf("expected 1 walk, got %d", walks.Load())
+	}
+
+	// Clearing query to "" marks index for refresh on next search even within TTL.
+	mu.Lock()
+	files = []Entry{{Name: "alpha.go"}, {Name: "added_on_clear.go"}}
+	mu.Unlock()
+	search.EnsureHostOnly("b1", "/root", "", remote, notify, true)
+	advance(1 * time.Second)
+
+	search.EnsureHostOnly("b1", "/root", "added", remote, notify, true)
+	waitForSignal(t, done, "refresh after empty query")
+	if walks.Load() != 2 {
+		t.Fatalf("expected background refresh walk after empty-query transition, got %d", walks.Load())
+	}
+	if snap := search.View(); snap.Busy || !reflect.DeepEqual(snap.Paths, []string{"added_on_clear.go"}) {
+		t.Fatalf("expected newly created file after empty-query refresh, got %+v", snap)
+	}
+
+	// Advancing past TTL triggers a fresh walk on the next query change.
+	mu.Lock()
+	files = []Entry{{Name: "alpha.go"}, {Name: "after_ttl.go"}}
+	mu.Unlock()
+	advance(6 * time.Second)
+
+	search.EnsureHostOnly("b1", "/root", "after", remote, notify, true)
+	waitForSignal(t, done, "refresh after TTL expiry")
+	if walks.Load() != 3 {
+		t.Fatalf("expected re-walk after TTL expiry, got %d", walks.Load())
+	}
+	if snap := search.View(); snap.Busy || !reflect.DeepEqual(snap.Paths, []string{"after_ttl.go"}) {
+		t.Fatalf("expected newly created file after TTL expiry, got %+v", snap)
+	}
+}
+
+func TestSearchEnsureScopedTTLExpiryRefetchesWithSameGeneration(t *testing.T) {
+	var search Search
+	search.setDebounce(0)
+	search.setCacheTTL(5*time.Second, 5*time.Second)
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	search.setClock(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	var calls atomic.Int32
+	done := make(chan struct{}, 8)
+	remote := func(_ context.Context, req api.WorkspaceFileSearchRequest) (api.WorkspaceFileSearchResult, error) {
+		n := calls.Add(1)
+		return api.WorkspaceFileSearchResult{
+			Matches: []api.WorkspaceFileSearchResultMatchesItem{{Path: fmt.Sprintf("%s_%d.go", req.Query, n), Type: "file"}},
+		}, nil
+	}
+	notify := func() { done <- struct{}{} }
+
+	reqA := api.WorkspaceFileSearchRequest{Query: "item", RespectGitignore: true}
+	reqB := api.WorkspaceFileSearchRequest{Query: "other", RespectGitignore: true}
+
+	search.EnsureScoped("b1", "/root", 9, reqA, remote, notify)
+	waitForSignal(t, done, "initial scoped A")
+	search.EnsureScoped("b1", "/root", 9, reqB, remote, notify)
+	waitForSignal(t, done, "initial scoped B")
+
+	// Within TTL, returning to reqA hits cache synchronously.
+	advance(2 * time.Second)
+	search.EnsureScoped("b1", "/root", 9, reqA, remote, notify)
+	if snap := search.View(); snap.Busy || !reflect.DeepEqual(snap.Paths, []string{"item_1.go"}) || calls.Load() != 2 {
+		t.Fatalf("expected cache hit within TTL, got %+v calls=%d", snap, calls.Load())
+	}
+
+	// Switch away, advance past TTL, and return to reqA with the same generation: must refetch.
+	search.EnsureScoped("b1", "/root", 9, reqB, remote, notify)
+	advance(6 * time.Second)
+	search.EnsureScoped("b1", "/root", 9, reqA, remote, notify)
+	waitForSignal(t, done, "scoped A refetch after TTL")
+	if calls.Load() != 3 {
+		t.Fatalf("expected refetch after scoped TTL expiry, got %d calls", calls.Load())
+	}
+	if snap := search.View(); snap.Busy || !reflect.DeepEqual(snap.Paths, []string{"item_3.go"}) {
+		t.Fatalf("expected fresh scoped result after TTL, got %+v", snap)
+	}
+}
+
 func BenchmarkSearchEnsureScopedRapidTyping10Chars(b *testing.B) {
 	const full = "search_opt"
 	var totalRPCs atomic.Int64
