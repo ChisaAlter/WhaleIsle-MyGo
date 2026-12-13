@@ -11,8 +11,12 @@ import (
 func TestSpanPadXAdvance(t *testing.T) {
 	s := newSystem()
 	const pad = float32(5)
+	// Use monospace with kerning disabled so the comparison isolates PadX from
+	// inter-glyph kerning or optical tracking that breaks when pad runes split
+	// adjacent characters (e.g. CoreText with SF Pro).
+	style := Style{Family: "monospace", Size: 16, Features: "kern=0"}
 	x := func(spans string) float32 {
-		l := s.Layout(Params{Text: "abcdefgh", Style: Style{Size: 16}, Spans: spans})
+		l := s.Layout(Params{Text: "abcdefgh", Style: style, Spans: spans})
 		for _, line := range l.Lines {
 			for _, g := range line.Glyphs {
 				if g.Cluster == 6 { // g, after the padded span

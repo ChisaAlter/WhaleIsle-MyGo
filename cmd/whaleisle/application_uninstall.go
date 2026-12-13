@@ -30,8 +30,12 @@ func (s *mainState) withApplicationUninstall(win *mygo.Window, m launcher.Model)
 // admission/drain checks, launch, then final cleanup. Never claim removal.
 func (s *mainState) uninstallCurrentApplication(win *mygo.Window) {
 	s.mu.Lock()
-	if s.taskRestartPending || s.quitting || s.launcherImportBusy {
+	importBusy := s.importBusyLocked()
+	if s.taskRestartPending || s.quitting || importBusy {
 		s.mu.Unlock()
+		if importBusy {
+			s.taskProtectionError(win, localized(i18n.T(i18n.KeyCmdImportIsStillRunningWaitForCompletion)))
+		}
 		return
 	}
 	s.taskRestartPending = true

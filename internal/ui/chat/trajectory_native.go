@@ -3,9 +3,11 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/egoist/mygo/ui"
+	"reflect"
 	"sort"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -18,19 +20,53 @@ type trajectoryFoldState struct {
 	turns, calls             map[string]bool
 	globalTurns, globalCalls bool
 	ready                    bool
+	version                  uint64
 }
 
-func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls bool) []trajRow {
+func (s *trajectoryFoldState) syncGlobals(turns, calls bool) {
+	changed := false
 	if !s.ready || s.globalTurns != turns {
 		s.turns = map[string]bool{}
 		s.globalTurns = turns
+		changed = true
 	}
 	if !s.ready || s.globalCalls != calls {
 		s.calls = map[string]bool{}
 		s.globalCalls = calls
+		changed = true
 	}
 	s.ready = true
-	var out []trajRow
+	if changed {
+		s.version++
+	}
+}
+
+func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls bool) []trajRow {
+	return s.rowsMode(all, query, turns, calls, false, nil)
+}
+
+func (s *trajectoryFoldState) rowsMode(all []trajRow, query string, turns, calls bool, deferFoldFull bool, requests []session.TrajectoryRequest) []trajRow {
+	s.syncGlobals(turns, calls)
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q != "" {
+		// Searching is a full-record operation, independent of visual folding.
+		out := make([]trajRow, 0, min(len(all), 32))
+		for _, r := range all {
+			hay := strings.ToLower(r.Full.Input + " " + r.Full.Output + " " + r.Full.Think + " " + r.Full.Tools + " " + r.Full.Raw + " " + r.Model)
+			if strings.Contains(hay, q) {
+				out = append(out, r)
+				continue
+			}
+			if r.requestIndex > 0 && r.requestIndex <= len(requests) {
+				if trajectoryRequestMatchesQuery(requests[r.requestIndex-1], q) {
+					out = append(out, r)
+				}
+			}
+		}
+		return out
+	}
+
+	out := make([]trajRow, 0, len(all))
 	turn := ""
 	for i := 0; i < len(all); {
 		row := all[i]
@@ -51,7 +87,6 @@ func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls boo
 					hasStep         bool
 					lastStep        session.Message
 				)
-				content := row.Full
 				for j < len(all) {
 					nextKey := trajectoryRowTurnKey(all[j])
 					if nextKey != "" && nextKey != turn {
@@ -68,7 +103,6 @@ func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls boo
 							hasStep = true
 						}
 					}
-					appendTrajectoryContent(&content, child.Full)
 					j++
 				}
 				hiddenRecords := j - (i + 1)
@@ -76,7 +110,12 @@ func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls boo
 				row.HiddenSteps = hiddenSteps
 				row.HiddenToolCalls = hiddenToolCalls
 				row.TurnSummary = formatTrajectoryTurnSummary(hiddenSteps, hiddenToolCalls, hiddenRecords)
-				row.Full = content
+				row.foldKind = trajectoryFoldKindTurn
+				row.foldStart = i
+				row.foldEnd = j
+				if !deferFoldFull {
+					row.Full = buildFoldedTurnContent(row, all[i+1:j])
+				}
 				out = append(out, row)
 				i = j
 				continue
@@ -103,15 +142,12 @@ func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls boo
 				group.Role = "assistant-group"
 				group.Kind = session.MessageKindText
 				group.Output = trajectoryText("助手步骤", "Assistant step") + fmt.Sprintf(" · %d records", j-i)
-				var content trajectoryContent
-				for _, part := range all[i:j] {
-					content.Input += part.Full.Input + "\n"
-					content.Output += part.Full.Output + "\n"
-					content.Think += part.Full.Think + "\n"
-					content.Tools += part.Full.Tools + "\n"
-					content.Raw += part.Full.Raw + "\n"
+				group.foldKind = trajectoryFoldKindCall
+				group.foldStart = i
+				group.foldEnd = j
+				if !deferFoldFull {
+					group.Full = buildFoldedCallContent(all[i:j])
 				}
-				group.Full = content
 			}
 			if j-i > 1 || fold {
 				out = append(out, group)
@@ -129,18 +165,6 @@ func (s *trajectoryFoldState) rows(all []trajRow, query string, turns, calls boo
 		out = append(out, row)
 		i++
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return out
-	}
-	// Searching is a full-record operation, independent of visual folding.
-	out = out[:0]
-	for _, r := range all {
-		hay := strings.ToLower(r.Full.Input + " " + r.Full.Output + " " + r.Full.Think + " " + r.Full.Tools + " " + r.Full.Raw + " " + r.Model)
-		if strings.Contains(hay, q) {
-			out = append(out, r)
-		}
-	}
 	return out
 }
 func trajectoryRowTurnKey(row trajRow) string {
@@ -154,21 +178,112 @@ func trajectoryRowTurnKey(row trajRow) string {
 	return ""
 }
 
-func appendTrajectoryContent(dst *trajectoryContent, src trajectoryContent) {
-	join := func(a, b string) string {
-		if a == "" {
-			return b
-		}
-		if b == "" {
-			return a
-		}
-		return a + "\n" + b
+func appendNonEmptyLine(b *strings.Builder, s string) {
+	if s == "" {
+		return
 	}
-	dst.Input = join(dst.Input, src.Input)
-	dst.Output = join(dst.Output, src.Output)
-	dst.Think = join(dst.Think, src.Think)
-	dst.Tools = join(dst.Tools, src.Tools)
-	dst.Raw = join(dst.Raw, src.Raw)
+	if b.Len() > 0 {
+		b.WriteByte('\n')
+	}
+	b.WriteString(s)
+}
+
+func buildFoldedTurnContent(header trajRow, children []trajRow) trajectoryContent {
+	if len(children) == 0 {
+		return header.Full
+	}
+	var inLen, outLen, thinkLen, toolsLen, rawLen int
+	addLen := func(acc *int, s string) {
+		if s == "" {
+			return
+		}
+		if *acc > 0 {
+			*acc++
+		}
+		*acc += len(s)
+	}
+	addLen(&inLen, header.Full.Input)
+	addLen(&outLen, header.Full.Output)
+	addLen(&thinkLen, header.Full.Think)
+	addLen(&toolsLen, header.Full.Tools)
+	addLen(&rawLen, header.Full.Raw)
+	for i := range children {
+		f := &children[i].Full
+		addLen(&inLen, f.Input)
+		addLen(&outLen, f.Output)
+		addLen(&thinkLen, f.Think)
+		addLen(&toolsLen, f.Tools)
+		addLen(&rawLen, f.Raw)
+	}
+
+	var bIn, bOut, bThink, bTools, bRaw strings.Builder
+	bIn.Grow(inLen)
+	bOut.Grow(outLen)
+	bThink.Grow(thinkLen)
+	bTools.Grow(toolsLen)
+	bRaw.Grow(rawLen)
+
+	appendNonEmptyLine(&bIn, header.Full.Input)
+	appendNonEmptyLine(&bOut, header.Full.Output)
+	appendNonEmptyLine(&bThink, header.Full.Think)
+	appendNonEmptyLine(&bTools, header.Full.Tools)
+	appendNonEmptyLine(&bRaw, header.Full.Raw)
+	for i := range children {
+		f := &children[i].Full
+		appendNonEmptyLine(&bIn, f.Input)
+		appendNonEmptyLine(&bOut, f.Output)
+		appendNonEmptyLine(&bThink, f.Think)
+		appendNonEmptyLine(&bTools, f.Tools)
+		appendNonEmptyLine(&bRaw, f.Raw)
+	}
+	return trajectoryContent{
+		Input:  bIn.String(),
+		Output: bOut.String(),
+		Think:  bThink.String(),
+		Tools:  bTools.String(),
+		Raw:    bRaw.String(),
+	}
+}
+
+func buildFoldedCallContent(parts []trajRow) trajectoryContent {
+	if len(parts) == 0 {
+		return trajectoryContent{}
+	}
+	var inLen, outLen, thinkLen, toolsLen, rawLen int
+	for i := range parts {
+		f := &parts[i].Full
+		inLen += len(f.Input) + 1
+		outLen += len(f.Output) + 1
+		thinkLen += len(f.Think) + 1
+		toolsLen += len(f.Tools) + 1
+		rawLen += len(f.Raw) + 1
+	}
+	var bIn, bOut, bThink, bTools, bRaw strings.Builder
+	bIn.Grow(inLen)
+	bOut.Grow(outLen)
+	bThink.Grow(thinkLen)
+	bTools.Grow(toolsLen)
+	bRaw.Grow(rawLen)
+	for i := range parts {
+		f := &parts[i].Full
+		bIn.WriteString(f.Input)
+		bIn.WriteByte('\n')
+		bOut.WriteString(f.Output)
+		bOut.WriteByte('\n')
+		bThink.WriteString(f.Think)
+		bThink.WriteByte('\n')
+		bTools.WriteString(f.Tools)
+		bTools.WriteByte('\n')
+		bRaw.WriteString(f.Raw)
+		bRaw.WriteByte('\n')
+	}
+	return trajectoryContent{
+		Input:  bIn.String(),
+		Output: bOut.String(),
+		Think:  bThink.String(),
+		Tools:  bTools.String(),
+		Raw:    bRaw.String(),
+	}
 }
 
 func sameTrajectoryStep(a, b session.Message) bool {
@@ -177,38 +292,76 @@ func sameTrajectoryStep(a, b session.Message) bool {
 	return !ka && !kb || ka && kb && ta == tb && sa == sb
 }
 func (s *trajectoryFoldState) toggle(row trajRow) {
+	if s.turns == nil {
+		s.turns = map[string]bool{}
+	}
+	if s.calls == nil {
+		s.calls = map[string]bool{}
+	}
 	key := strings.TrimPrefix(row.FoldKey, "turn:")
 	if strings.HasPrefix(row.FoldKey, "turn:") {
 		s.turns[key] = !row.Folded
+		s.version++
 		return
 	}
 	key = strings.TrimPrefix(row.FoldKey, "call:")
 	s.calls[key] = !row.Folded
+	s.version++
 }
 
 // A record link is a semantic navigation, not just an inspector selection.
 func (s *trajectoryFoldState) reveal(all []trajRow, id string) {
+	s.revealWithIndex(all, nil, id)
+}
+
+func (s *trajectoryFoldState) revealWithIndex(all []trajRow, indexByID map[string]int, id string) {
 	target := -1
-	for i, row := range all {
-		if row.ID == id {
-			target = i
-			break
+	if indexByID != nil {
+		if idx, ok := indexByID[id]; ok && idx >= 0 && idx < len(all) {
+			target = idx
+		}
+	} else {
+		for i, row := range all {
+			if row.ID == id {
+				target = i
+				break
+			}
 		}
 	}
 	if target < 0 {
 		return
 	}
+	if s.turns == nil {
+		s.turns = map[string]bool{}
+	}
+	if s.calls == nil {
+		s.calls = map[string]bool{}
+	}
+	changed := false
 	row := all[target]
 	if row.TurnKey != "" {
-		s.turns[row.TurnKey] = false
+		if prev, ok := s.turns[row.TurnKey]; !ok || prev {
+			s.turns[row.TurnKey] = false
+			if s.globalTurns || prev {
+				changed = true
+			}
+		}
 	}
 	for i := target; i >= 0; i-- {
 		if sameTrajectoryStep(all[i].Source, row.Source) && (all[i].Role == "assistant" || all[i].Kind == session.MessageKindTool || all[i].Kind == session.MessageKindThinking) {
-			s.calls[all[i].ID] = false
+			if prev, ok := s.calls[all[i].ID]; !ok || prev {
+				s.calls[all[i].ID] = false
+				if s.globalCalls || prev {
+					changed = true
+				}
+			}
 		}
 		if all[i].TurnKey != row.TurnKey {
 			break
 		}
+	}
+	if changed {
+		s.version++
 	}
 }
 
@@ -219,81 +372,73 @@ func trajectorySource(row trajRow) string {
 	raw, _ := json.MarshalIndent(row.Source, "", "  ")
 	return string(raw)
 }
-func trajectoryLinks(c *ui.Context, m TrajectoryModel, row trajRow, all []trajRow, selected *string) {
+func trajectoryLinks(c *ui.Context, m TrajectoryModel, base *trajectoryBaseMemo, row trajRow, selected *string) {
 	source := row.Source
 	callID, parentID := "", ""
 	if source.Tool != nil {
 		callID, parentID = source.Tool.CallID, source.Tool.ParentCallID
 	}
-	var wire struct {
-		Data struct {
-			CallID, ParentCallID string
-			Call                 struct{ ID, ParentID string }
-		}
-	}
-	_ = json.Unmarshal(source.Raw, &wire)
-	if callID == "" {
-		callID = wire.Data.CallID
-	}
-	if parentID == "" {
-		parentID = wire.Data.ParentCallID
-	}
-	if callID == "" {
-		part := session.ProjectToolMessages([]session.Message{source})
-		if len(part) > 0 && part[0].Tool != nil {
-			callID = part[0].Tool.CallID
-			parentID = part[0].Tool.ParentCallID
-		}
-	}
-	turn, step, known := transcriptEventCoordinates(source)
-	targets := map[string]string{}
-	for _, candidate := range all {
-		if candidate.ID == row.ID {
-			continue
-		}
-		msg := candidate.Source
-		if msg.Tool != nil {
-			if parentID != "" && msg.Tool.CallID == parentID {
-				targets["Parent tool"] = candidate.ID
+	if (callID == "" || parentID == "") && len(source.Raw) > 0 {
+		var wire struct {
+			Data struct {
+				CallID, ParentCallID string
+				Call                 struct{ ID, ParentID string }
 			}
-			if callID != "" && msg.Tool.CallID == callID && msg.EventType == "tool/result" {
-				targets["Result"] = candidate.ID
+		}
+		_ = json.Unmarshal(source.Raw, &wire)
+		if callID == "" {
+			callID = wire.Data.CallID
+		}
+		if parentID == "" {
+			parentID = wire.Data.ParentCallID
+		}
+	}
+	if callID == "" && base != nil {
+		if meta, ok := base.toolIndex.byRowID[row.ID]; ok {
+			callID = meta.callID
+			if parentID == "" {
+				parentID = meta.parentCallID
 			}
+		}
+	}
+	if parentID == "" && callID != "" && base != nil {
+		if cm, ok := base.toolIndex.callMetaByCallID[callID]; ok {
+			parentID = cm.parentCallID
+		}
+	}
+
+	var assistantTarget, parentTarget, resultTarget string
+	if base != nil {
+		if parentID != "" {
+			parentTarget = base.toolIndex.callRowByCallID[parentID].pickExcluding(row.ID)
 		}
 		if callID != "" {
-			nodes := session.ProjectToolMessages([]session.Message{msg})
-			if len(nodes) > 0 && nodes[0].Tool != nil {
-				node := nodes[0].Tool
-				if parentID != "" && node.CallID == parentID {
-					targets["Parent tool"] = candidate.ID
-				}
-				if node.CallID == callID && msg.EventType == "tool/result" {
-					targets["Result"] = candidate.ID
-				}
-			}
+			resultTarget = base.toolIndex.resultRowByCallID[callID].pickExcluding(row.ID)
 		}
-		t, s, k := transcriptEventCoordinates(msg)
-		if known && k && t == turn && s == step && msg.Role == "assistant" && msg.Kind == session.MessageKindText {
-			targets["Assistant"] = candidate.ID
+		if turn, step, known := transcriptEventCoordinates(source); known {
+			assistantTarget = base.toolIndex.assistantByCoord[trajectoryStepCoord{turn: turn, step: step}].pickExcluding(row.ID)
 		}
-	}
-	for _, request := range m.Snapshot.TrajectoryRequests {
-		if "request:"+request.ID == row.ID && request.ResultSeq != nil {
-			for _, candidate := range all {
-				if candidate.Source.Seq == *request.ResultSeq {
-					targets["Result"] = candidate.ID
+		if reqIdx, ok := base.requestByID[row.ID]; ok && reqIdx >= 0 && reqIdx < len(m.Snapshot.TrajectoryRequests) {
+			req := m.Snapshot.TrajectoryRequests[reqIdx]
+			if req.ResultSeq != nil {
+				if idx, ok := base.rowIndexBySeq[*req.ResultSeq]; ok && idx >= 0 && idx < len(base.allRows) {
+					resultTarget = base.allRows[idx].ID
 				}
 			}
 		}
 	}
-	if len(targets) == 0 {
+	if assistantTarget == "" && parentTarget == "" && resultTarget == "" {
 		return
 	}
 	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1.5)).Children(func() {
-		for _, label := range []string{"Assistant", "Parent tool", "Result"} {
-			if id := targets[label]; id != "" {
-				if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(trajectoryText("跳转轨迹 ", "Trajectory jump ") + label).Clicked() {
-					*selected = id
+		for _, item := range []struct{ label, id string }{
+			{"Assistant", assistantTarget},
+			{"Parent tool", parentTarget},
+			{"Result", resultTarget},
+		} {
+			if item.id != "" {
+				if coss.Button(c, item.label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(trajectoryText("跳转轨迹 ", "Trajectory jump ") + item.label).Clicked() {
+					*selected = item.id
 				}
 			}
 		}
@@ -357,51 +502,69 @@ func marshalTrajectoryTools(header session.RequestInspectionHeader) string {
 	return string(raw)
 }
 
-func trajectoryHistoryDiffForRow(snapshot session.ViewState, row trajRow) trajectoryHistoryDiff {
+func trajectoryHistoryDiffWithBase(base *trajectoryBaseMemo, row trajRow) trajectoryHistoryDiff {
 	var out trajectoryHistoryDiff
+	if trajectoryMemoStatsHook != nil {
+		trajectoryMemoStatsHook.historyDiffComputes++
+	}
 
 	// Resolve current and previous system prompt bodies at or before row.Source.Seq.
-	var prompts []session.Message
-	for _, msg := range trajectoryHistoryMessages(snapshot) {
-		if row.Source.Seq > 0 && msg.Seq > row.Source.Seq {
-			continue
-		}
-		if msg.Kind == session.MessageKindSystemPrompt {
-			prompts = append(prompts, msg)
-		}
-		if row.Source.ID != "" && msg.ID == row.Source.ID {
-			break
+	targetHistIdx := -1
+	if row.Source.ID != "" {
+		if idx, ok := base.historyMsgByID[row.Source.ID]; ok {
+			targetHistIdx = idx
 		}
 	}
-	if len(prompts) >= 2 {
-		out.PromptBefore = prompts[len(prompts)-2].Body
-		out.PromptAfter = prompts[len(prompts)-1].Body
+	var prevPrompt, lastPrompt session.Message
+	promptCount := 0
+	for _, entry := range base.systemPrompts {
+		if targetHistIdx >= 0 && entry.histIdx > targetHistIdx {
+			break
+		}
+		if row.Source.Seq > 0 && entry.msg.Seq > row.Source.Seq {
+			continue
+		}
+		prevPrompt = lastPrompt
+		lastPrompt = entry.msg
+		promptCount++
+	}
+	if promptCount >= 2 {
+		out.PromptBefore = prevPrompt.Body
+		out.PromptAfter = lastPrompt.Body
 		out.PromptPatch = trajectorySimpleDiff(out.PromptBefore, out.PromptAfter)
 	}
 
 	// Resolve current and previous historical request header tool declarations at or before row.Source.Seq.
 	// Never fall back to a live tool catalog when historical request headers are missing.
-	if row.Source.Seq > 0 && len(snapshot.TrajectoryRequestHeaders) > 0 {
-		headers := append([]session.TrajectoryRequestHeader(nil), snapshot.TrajectoryRequestHeaders...)
-		sort.SliceStable(headers, func(i, j int) bool { return headers[i].Seq < headers[j].Seq })
-		index := -1
-		for i, h := range headers {
-			if h.Seq <= row.Source.Seq {
-				index = i
-			}
-		}
+	if row.Source.Seq > 0 && len(base.sortedHeaders) > 0 {
+		index := sort.Search(len(base.sortedHeaders), func(i int) bool {
+			return base.sortedHeaders[i].Seq > row.Source.Seq
+		}) - 1
 		if index >= 1 {
-			out.ToolsBefore = marshalTrajectoryTools(headers[index-1].Header)
-			out.ToolsAfter = marshalTrajectoryTools(headers[index].Header)
-			out.ToolsPatch = trajectorySimpleDiff(out.ToolsBefore, out.ToolsAfter)
+			beforeTools := base.sortedHeaders[index-1].Header.Tools
+			afterTools := base.sortedHeaders[index].Header.Tools
+			if !reflect.DeepEqual(beforeTools, afterTools) {
+				out.ToolsBefore = marshalTrajectoryTools(base.sortedHeaders[index-1].Header)
+				out.ToolsAfter = marshalTrajectoryTools(base.sortedHeaders[index].Header)
+				out.ToolsPatch = trajectorySimpleDiff(out.ToolsBefore, out.ToolsAfter)
+			}
 		}
 	}
 
 	return out
 }
+
+func trajectoryHistoryDiffForRow(snapshot session.ViewState, row trajRow) trajectoryHistoryDiff {
+	var base trajectoryBaseMemo
+	base.ensure(snapshot, "")
+	return trajectoryHistoryDiffWithBase(&base, row)
+}
 func trajectorySimpleDiff(before, after string) string {
 	if before == after {
 		return ""
+	}
+	if trajectoryMemoStatsHook != nil {
+		trajectoryMemoStatsHook.lineDiffCalls++
 	}
 	return diff.LineDiff(before, after)
 }
@@ -496,7 +659,7 @@ func trajectoryProgramAvailable(source session.Message) bool {
 	}
 	return name == "run_code"
 }
-func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all []trajRow, tab string, selected *string, fg, muted, field, accent ui.Color) (bool, string) {
+func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, base *trajectoryBaseMemo, inspector *trajectoryInspectorMemo, row trajRow, tab string, selected *string, fg, muted, field, accent ui.Color) (bool, string) {
 	style := transcriptMarkdownStyle(fg, muted, field, accent, ui.Color{}, 13, darkSurface(muted), muted)
 	renderedImages := map[string]bool{}
 	style.RenderImage = func(ctx *ui.Context, ref, alt string) bool {
@@ -567,7 +730,12 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 		return true, program
 	case "history-diff":
 		t := design.For(c)
-		hd := trajectoryHistoryDiffForRow(m.Snapshot, row)
+		var hd trajectoryHistoryDiff
+		if inspector != nil {
+			hd = inspector.historyDiffFor(base)
+		} else {
+			hd = trajectoryHistoryDiffWithBase(base, row)
+		}
 		sections := hd.sections()
 		if len(sections) == 0 {
 			ui.Text(c, trajectoryText("已加载历史中没有变化", "No change in loaded history")).TextColor(t.MutedForeground)
@@ -622,7 +790,7 @@ func trajectoryNativeDetail(c *ui.Context, m TrajectoryModel, row trajRow, all [
 		trajectoryPayloadView(c, "usage:"+row.ID, string(body), fg, muted, m.LineWrap)
 		return true, string(body)
 	case "overview", "preview":
-		trajectoryLinks(c, m, row, all, selected)
+		trajectoryLinks(c, m, base, row, selected)
 		root := ui.Column(c.Key("trajectory-preview:" + row.ID)).FillWidth().Gap(design.Sp(1.5))
 		thinking := ui.Local(root, "thinking", func() bool { return true })
 		body := source.Body

@@ -83,6 +83,14 @@ const (
 	CauseUpdateDeltaBaseMissing
 	CauseUpdateMirrorUnavailable
 	CauseUpdateMetadataInvalid
+
+	CauseWorkspaceFSInvalidPath
+	CauseWorkspaceFSGitMetadata
+	CauseWorkspaceFSRootTarget
+	CauseWorkspaceFSRootChanged
+	CauseWorkspaceFSAlreadyExists
+	CauseWorkspaceFSSymlinkEscape
+	CauseWorkspaceFSRenameIntoSelf
 )
 
 const (
@@ -149,6 +157,14 @@ const (
 	keyUpdateDeltaBaseMissing    = "errcopy.update_delta_base_missing"
 	keyUpdateMirrorUnavailable   = "errcopy.update_mirror_unavailable"
 	keyUpdateMetadataInvalid     = "errcopy.update_metadata_invalid"
+
+	keyWorkspaceFSInvalidPath    = "errcopy.workspace_fs_invalid_path"
+	keyWorkspaceFSGitMetadata    = "errcopy.workspace_fs_git_metadata"
+	keyWorkspaceFSRootTarget     = "errcopy.workspace_fs_root_target"
+	keyWorkspaceFSRootChanged    = "errcopy.workspace_fs_root_changed"
+	keyWorkspaceFSAlreadyExists  = "errcopy.workspace_fs_already_exists"
+	keyWorkspaceFSSymlinkEscape  = "errcopy.workspace_fs_symlink_escape"
+	keyWorkspaceFSRenameIntoSelf = "errcopy.workspace_fs_rename_into_self"
 )
 
 // causes is ordered: an earlier family claims a message that a later pattern
@@ -398,6 +414,27 @@ func init() {
 	i18n.Register(keyUpdateMetadataInvalid,
 		"该版本的发布清单信息不完整或校验失败，当前无法自动安装，请前往发布页查看或手动下载。",
 		"The release metadata or checksum verification is invalid for automatic installation. Open the Releases page to download manually.")
+	i18n.Register(keyWorkspaceFSInvalidPath,
+		"名称或路径格式无效，请勿包含路径穿越、非法字符或末尾点号与空格。",
+		"Invalid name or path. Avoid parent traversal, illegal characters, or trailing dots and spaces.")
+	i18n.Register(keyWorkspaceFSGitMetadata,
+		"不允许修改、重命名或删除 .git 目录及其内容。",
+		"Creating, renaming, or deleting .git metadata is not allowed.")
+	i18n.Register(keyWorkspaceFSRootTarget,
+		"不能重命名或删除工作区根目录本身。",
+		"The workspace root directory cannot be renamed or deleted.")
+	i18n.Register(keyWorkspaceFSRootChanged,
+		"工作区目录已发生变化，请刷新文件树后重试。",
+		"The workspace directory changed on disk. Refresh the file tree and try again.")
+	i18n.Register(keyWorkspaceFSAlreadyExists,
+		"目标位置已存在同名文件或文件夹，请更换名称。",
+		"A file or folder with that name already exists. Choose a different name.")
+	i18n.Register(keyWorkspaceFSSymlinkEscape,
+		"目标路径跨越了符号链接或超出工作区边界，操作已拒绝。",
+		"The target crosses a symlink or leaves the workspace boundary, so the operation was refused.")
+	i18n.Register(keyWorkspaceFSRenameIntoSelf,
+		"不能将文件夹重命名或移动到其自身内部。",
+		"A folder cannot be renamed or moved into itself.")
 }
 
 // codeCauses maps the Host's stable failure codes onto causes, so one cause does
@@ -453,6 +490,16 @@ var codeCauses = map[string]Cause{
 	"UPDATE_DELTA_BASE_MISSING":   CauseUpdateDeltaBaseMissing,
 	"UPDATE_MIRROR_UNAVAILABLE":   CauseUpdateMirrorUnavailable,
 	"UPDATE_METADATA_INVALID":     CauseUpdateMetadataInvalid,
+
+	"WORKSPACE_FS_INVALID_PATH":     CauseWorkspaceFSInvalidPath,
+	"WORKSPACE_FS_GIT_METADATA":     CauseWorkspaceFSGitMetadata,
+	"WORKSPACE_FS_ROOT_TARGET":      CauseWorkspaceFSRootTarget,
+	"WORKSPACE_FS_ROOT_CHANGED":     CauseWorkspaceFSRootChanged,
+	"WORKSPACE_FS_ALREADY_EXISTS":   CauseWorkspaceFSAlreadyExists,
+	"WORKSPACE_FS_NOT_FOUND":        CauseNotFound,
+	"WORKSPACE_FS_SYMLINK_ESCAPE":   CauseWorkspaceFSSymlinkEscape,
+	"WORKSPACE_FS_RENAME_INTO_SELF": CauseWorkspaceFSRenameIntoSelf,
+	"WORKSPACE_FS_PERMISSION":       CausePermission,
 }
 
 // CodedError is implemented by typed domain errors that expose a stable
@@ -876,6 +923,20 @@ func keyFor(cause Cause) string {
 		return keyUpdateMirrorUnavailable
 	case CauseUpdateMetadataInvalid:
 		return keyUpdateMetadataInvalid
+	case CauseWorkspaceFSInvalidPath:
+		return keyWorkspaceFSInvalidPath
+	case CauseWorkspaceFSGitMetadata:
+		return keyWorkspaceFSGitMetadata
+	case CauseWorkspaceFSRootTarget:
+		return keyWorkspaceFSRootTarget
+	case CauseWorkspaceFSRootChanged:
+		return keyWorkspaceFSRootChanged
+	case CauseWorkspaceFSAlreadyExists:
+		return keyWorkspaceFSAlreadyExists
+	case CauseWorkspaceFSSymlinkEscape:
+		return keyWorkspaceFSSymlinkEscape
+	case CauseWorkspaceFSRenameIntoSelf:
+		return keyWorkspaceFSRenameIntoSelf
 	default:
 		return keyUnknown
 	}

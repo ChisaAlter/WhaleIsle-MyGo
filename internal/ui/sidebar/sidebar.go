@@ -74,6 +74,14 @@ func sidebarListMaxHeight(m Model, c *ui.Context, ratio float32) float32 {
 	return max(120, winH*ratio)
 }
 
+// SearchResultSelection carries the normalized query and snippet from a
+// sidebar cross-session search hit so the main conversation can locate it.
+type SearchResultSelection struct {
+	SessionID string
+	Query     string
+	Snippet   string
+}
+
 // PluginEntry represents one custom installed plugin row in the left sidebar.
 type PluginEntry struct {
 	ID    string
@@ -166,6 +174,7 @@ type Model struct {
 	SearchFocus          *bool
 	WorkspaceLabel       string
 	OnSelect             func(sessionID string)
+	OnSelectSearchResult func(SearchResultSelection)
 	OnRefresh            func()
 	OnCreate             func()
 	// ActivePanel is the built-in route or live NativeView handle; empty means conversation.

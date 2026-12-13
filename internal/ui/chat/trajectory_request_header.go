@@ -2,6 +2,8 @@ package chat
 
 import (
 	"encoding/json"
+	"sort"
+
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/coss"
@@ -9,82 +11,125 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
-func trajectoryRequestPayloads(snapshot session.ViewState, rowID string) (schema, header string) {
-	var source *session.Message
-	messages := trajectoryHistoryMessages(snapshot)
-	for i := range messages {
-		if messageToTrajRow(messages[i]).ID == rowID {
-			source = &messages[i]
-			break
-		}
+func findTrajectoryHeaderBeforeSeq(sortedHeaders []session.TrajectoryRequestHeader, seq float64) int {
+	if len(sortedHeaders) == 0 {
+		return -1
 	}
-	if source == nil || source.Seq <= 0 {
-		return "", ""
+	pos := sort.Search(len(sortedHeaders), func(i int) bool {
+		return sortedHeaders[i].Seq >= seq
+	})
+	if pos == 0 {
+		return -1
+	}
+	idx := pos - 1
+	targetSeq := sortedHeaders[idx].Seq
+	for idx > 0 && sortedHeaders[idx-1].Seq == targetSeq {
+		idx--
+	}
+	return idx
+}
+
+func trajectoryRequestPayloadAvailability(base *trajectoryBaseMemo, rowID string) (hasSchema, hasHeader bool, headerIdx, schemaToolIdx int) {
+	if base == nil || rowID == "" || len(base.sortedHeaders) == 0 {
+		return false, false, -1, -1
+	}
+	histIdx, ok := base.historyMsgByID[rowID]
+	if !ok || histIdx < 0 || histIdx >= len(base.historyMsgs) {
+		return false, false, -1, -1
+	}
+	source := base.historyMsgs[histIdx]
+	if source.Seq <= 0 {
+		return false, false, -1, -1
 	}
 	seq := source.Seq
 	name := ""
-	// Resolve the selected call against the complete loaded tool tree. All
-	// subcalls inherit their root's historical request declaration, as original.
-	selectedCalls := session.ProjectToolMessages([]session.Message{*source})
 	callID := ""
-	if len(selectedCalls) > 0 && selectedCalls[0].Tool != nil {
-		callID = selectedCalls[0].Tool.CallID
+	if source.Tool != nil {
+		callID = source.Tool.CallID
+	} else if meta, ok := base.toolIndex.byRowID[rowID]; ok {
+		callID = meta.callID
 	}
 	if callID != "" {
-		for _, root := range session.ProjectToolMessages(messages) {
-			stack := []*session.ToolCallView{root.Tool}
-			seen := map[*session.ToolCallView]bool{}
-			for len(stack) > 0 {
-				call := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				if call == nil || seen[call] {
-					continue
-				}
-				seen[call] = true
-				if call.CallID == callID {
-					seq = root.Seq
-					if call.Call == nil && call.State != "preparing" {
-						return "", ""
-					}
-					name = call.Name
-					break
-				}
-				stack = append(stack, call.Children...)
+		if cm, ok := base.toolIndex.callMetaByCallID[callID]; ok {
+			seq = cm.rootSeq
+			if !cm.hasCall {
+				return false, false, -1, -1
 			}
-			if name != "" {
+			name = cm.toolName
+		}
+	}
+	headerIdx = findTrajectoryHeaderBeforeSeq(base.sortedHeaders, seq)
+	if headerIdx < 0 {
+		return false, false, -1, -1
+	}
+	hasHeader = true
+	schemaToolIdx = -1
+	if name != "" {
+		tools := base.sortedHeaders[headerIdx].Header.Tools
+		for i := range tools {
+			if tools[i].Name == name {
+				schemaToolIdx = i
+				hasSchema = true
 				break
 			}
 		}
 	}
-	var selected *session.TrajectoryRequestHeader
-	for i := range snapshot.TrajectoryRequestHeaders {
-		h := &snapshot.TrajectoryRequestHeaders[i]
-		if h.Seq < seq && (selected == nil || h.Seq > selected.Seq) {
-			selected = h
-		}
+	return hasSchema, hasHeader, headerIdx, schemaToolIdx
+}
+
+func trajectoryMarshalRequestHeader(base *trajectoryBaseMemo, headerIdx int) string {
+	if base == nil || headerIdx < 0 || headerIdx >= len(base.sortedHeaders) {
+		return ""
 	}
-	if selected == nil {
+	if trajectoryMemoStatsHook != nil {
+		trajectoryMemoStatsHook.headerMarshals++
+	}
+	raw, _ := json.MarshalIndent(&base.sortedHeaders[headerIdx], "", "  ")
+	return string(raw)
+}
+
+func trajectoryMarshalToolSchema(base *trajectoryBaseMemo, headerIdx, toolIdx int) string {
+	if base == nil || headerIdx < 0 || headerIdx >= len(base.sortedHeaders) {
+		return ""
+	}
+	tools := base.sortedHeaders[headerIdx].Header.Tools
+	if toolIdx < 0 || toolIdx >= len(tools) {
+		return ""
+	}
+	if trajectoryMemoStatsHook != nil {
+		trajectoryMemoStatsHook.schemaMarshals++
+	}
+	raw, _ := json.MarshalIndent(tools[toolIdx], "", "  ")
+	return string(raw)
+}
+
+func trajectoryRequestPayloads(snapshot session.ViewState, rowID string) (schema, header string) {
+	var base trajectoryBaseMemo
+	base.ensure(snapshot, "")
+	hasSchema, hasHeader, headerIdx, schemaToolIdx := trajectoryRequestPayloadAvailability(&base, rowID)
+	if !hasHeader {
 		return "", ""
 	}
-	raw, _ := json.MarshalIndent(selected, "", "  ")
-	header = string(raw)
-	for _, tool := range selected.Header.Tools {
-		if tool.Name == name {
-			raw, _ := json.MarshalIndent(tool, "", "  ")
-			schema = string(raw)
-			break
-		}
+	header = trajectoryMarshalRequestHeader(&base, headerIdx)
+	if hasSchema {
+		schema = trajectoryMarshalToolSchema(&base, headerIdx, schemaToolIdx)
 	}
 	return schema, header
 }
 
-func paintTrajectoryRequestTabs(c *ui.Context, selected *string, schema, header string, accent, muted ui.Color) {
-	if schema == "" && header == "" {
+func paintTrajectoryRequestTabs(c *ui.Context, selected *string, hasSchema, hasHeader bool, accent, muted ui.Color) {
+	if !hasSchema && !hasHeader {
 		return
 	}
 	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
-		for _, tab := range []struct{ id, label, body string }{{"schema", "Schema", schema}, {"request-header", "Request header", header}} {
-			if tab.body == "" {
+		for _, tab := range []struct {
+			id, label string
+			available bool
+		}{
+			{"schema", "Schema", hasSchema},
+			{"request-header", "Request header", hasHeader},
+		} {
+			if !tab.available {
 				continue
 			}
 			ink := muted
