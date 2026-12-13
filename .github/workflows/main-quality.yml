@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          files="$(gofmt -l cmd internal tools scripts)"
+          files="$(gofmt -l cmd internal tools scripts third_party/mygo)"
           test -z "$files" || { printf 'Unformatted Go files:\n%s\n' "$files"; exit 1; }
       - name: Vet
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
@@ -164,15 +164,16 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 -skip '^TestDiffFrameAllocs$' ./ui
-      - name: Test MyGo fork packages (Linux)
+      - name: Test MyGo fork packages with race detector (Linux)
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo
+        env:
+          CGO_ENABLED: "1"
         run: |
           # TestReleaseBuildStripsTestHooks invokes pwsh + scripts/build-release.ps1
           # and is executed by name on windows-latest in windows-zero-webview-gate.
-          go test -count=1 -skip '^TestReleaseBuildStripsTestHooks$' .
-          go test -count=1 \
-            ./cmd/mygo \
+          go test -race -count=1 -skip '^TestReleaseBuildStripsTestHooks$' .
+          go test -race -count=1 \
             ./examples/counter-native \
             ./examples/effort-slider \
             ./examples/gallery \
@@ -205,7 +206,13 @@ jobs:
             ./plugins/updater/native \
             ./plugins/websocket \
             ./singleinstance \
-            ./transfer \
+            ./transfer
+      - name: Test MyGo fork non-race packages (Linux)
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        working-directory: third_party/mygo
+        run: |
+          go test -count=1 \
+            ./cmd/mygo \
             ./ui
 
   ui-windows:
@@ -453,6 +460,12 @@ jobs:
           # that check here so the rest of plugins/glass (including TestMetal and
           # TestMetalBlur) still runs on macOS.
           go test -count=1 -skip '^TestMetalLibrary$' ./plugins/glass
+      - name: Test MyGo fork Metal package with race detector (macOS)
+        shell: bash
+        working-directory: third_party/mygo
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./internal/gpu/metal
 
   ui-linux-race:
     name: UI packages (Linux -race)
