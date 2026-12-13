@@ -23,12 +23,12 @@ func TestGitChildEnvStripsRepoOverrideVars(t *testing.T) {
 		"GIT_CONFIG_KEY_0",
 		"GIT_CONFIG_VALUE_0",
 		"GIT_CONFIG_PARAMETERS",
-		"GIT_CONFIG_GLOBAL",
 		"NPM_CONFIG_ELECTRON_MIRROR",
 	}
 	for _, k := range stripped {
 		t.Setenv(k, "/poisoned/"+k)
 	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_TERMINAL_PROMPT", "1")
 	t.Setenv("LC_ALL", "en_US.UTF-8")
 
@@ -45,6 +45,9 @@ func TestGitChildEnvStripsRepoOverrideVars(t *testing.T) {
 		if v, exists := seen[k]; exists {
 			t.Fatalf("gitChildEnv leaked %s=%q", k, v)
 		}
+	}
+	if seen["GIT_CONFIG_GLOBAL"] != os.DevNull {
+		t.Fatalf("gitChildEnv must preserve GIT_CONFIG_GLOBAL, got %q want %q", seen["GIT_CONFIG_GLOBAL"], os.DevNull)
 	}
 	if seen["GIT_TERMINAL_PROMPT"] != "0" || seen["GCM_INTERACTIVE"] != "never" || seen["LC_ALL"] != "C" {
 		t.Fatalf("unexpected forced env values: terminal=%q gcm=%q lc=%q", seen["GIT_TERMINAL_PROMPT"], seen["GCM_INTERACTIVE"], seen["LC_ALL"])

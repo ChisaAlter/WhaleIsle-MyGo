@@ -22,12 +22,12 @@ func TestGitIgnoreChildEnvStripsConfigInjectionVars(t *testing.T) {
 		"GIT_CONFIG_KEY_0",
 		"GIT_CONFIG_VALUE_0",
 		"GIT_CONFIG_PARAMETERS",
-		"GIT_CONFIG_GLOBAL",
 		"NPM_CONFIG_ELECTRON_MIRROR",
 	}
 	for _, k := range stripped {
 		t.Setenv(k, "/poisoned/"+k)
 	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_OPTIONAL_LOCKS", "1")
 	t.Setenv("GIT_TERMINAL_PROMPT", "1")
 	t.Setenv("LC_ALL", "en_US.UTF-8")
@@ -45,6 +45,9 @@ func TestGitIgnoreChildEnvStripsConfigInjectionVars(t *testing.T) {
 		if v, exists := seen[k]; exists {
 			t.Fatalf("gitIgnoreChildEnv leaked %s=%q", k, v)
 		}
+	}
+	if seen["GIT_CONFIG_GLOBAL"] != os.DevNull {
+		t.Fatalf("gitIgnoreChildEnv must preserve GIT_CONFIG_GLOBAL, got %q want %q", seen["GIT_CONFIG_GLOBAL"], os.DevNull)
 	}
 	if seen["GIT_OPTIONAL_LOCKS"] != "0" || seen["GIT_TERMINAL_PROMPT"] != "0" || seen["LC_ALL"] != "C" {
 		t.Fatalf("unexpected forced env values: locks=%q terminal=%q lc=%q", seen["GIT_OPTIONAL_LOCKS"], seen["GIT_TERMINAL_PROMPT"], seen["LC_ALL"])
