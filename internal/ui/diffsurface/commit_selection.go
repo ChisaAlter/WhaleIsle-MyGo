@@ -401,9 +401,6 @@ func paintCommitSelectionWithBar(c *ui.Context, m Model, fg, muted ui.Color, sho
 	}
 	headPushed := w.headAlreadyPushed()
 	if s.Amend {
-		if s.headMessageTask != nil {
-			ui.Text(c, word("正在读取上次提交说明…", "Loading last commit message…")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-		}
 		if s.HeadMessageError != "" {
 			ui.Text(c, s.HeadMessageError).FontSize(fonttheme.InterfaceSize(10)).TextColor(c.Theme().Danger)
 		}
@@ -415,8 +412,12 @@ func paintCommitSelectionWithBar(c *ui.Context, m Model, fg, muted ui.Color, sho
 			})
 		}
 	}
+	messagePlaceholder := word("提交说明（留空自动生成，可修改后确认）", "Commit message (leave empty to generate, then review)")
+	if s.Amend && s.headMessageTask != nil {
+		messagePlaceholder = word("正在读取上次提交说明…", "Loading last commit message…")
+	}
 	ui.Text(c, GitLocale("commit.message")).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
-	messageChanged := coss.Input(c, &w.Message, coss.InputOptions{Size: coss.InputSM, Placeholder: word("提交说明（留空自动生成，可修改后确认）", "Commit message (leave empty to generate, then review)")}).AutoFocus().Changed()
+	messageChanged := coss.Input(c, &w.Message, coss.InputOptions{Size: coss.InputSM, Placeholder: messagePlaceholder}).AutoFocus().Changed()
 	makeBranchChanged := coss.Checkbox(c, &s.MakeBranch, word("在新分支提交", "Commit on a new branch"), coss.CheckOptions{Disabled: s.Amend}).Changed()
 	newBranchChanged := false
 	if s.MakeBranch && !s.Amend {
