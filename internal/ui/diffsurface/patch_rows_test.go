@@ -852,4 +852,3 @@ func BenchmarkDiffPrebuild20k(b *testing.B) {
 		clearPrebuiltPatchCache()
 	})
 }
-
