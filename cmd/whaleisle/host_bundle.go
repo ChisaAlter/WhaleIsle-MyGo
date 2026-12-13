@@ -112,7 +112,7 @@ func (s *mainState) selectHostBundle(win *mygo.Window, bundle desktopcomponents.
 	s.mu.Lock()
 	store := s.cfgStore
 	sup := s.sup
-	busy := s.taskRestartPending || s.launcherImportBusy || startBusy || marketBusy || s.quitting
+	busy := s.taskRestartPending || s.importBusyLocked() || startBusy || marketBusy || s.quitting
 	if !busy {
 		s.taskRestartPending = true
 	}
@@ -147,7 +147,7 @@ func (s *mainState) selectHostBundle(win *mygo.Window, bundle desktopcomponents.
 	did := s.withTaskProtection(win, sup, "stop", func() error {
 		curStartBusy := s.launcherController().StartBusy()
 		s.mu.Lock()
-		changed := s.sup != sup || s.launcherImportBusy || curStartBusy || s.quitting
+		changed := s.sup != sup || s.importBusyLocked() || curStartBusy || s.quitting
 		s.mu.Unlock()
 		current := store.Get()
 		if changed || (sup != nil && sup.Status().Generation != generation) ||

@@ -137,7 +137,7 @@ func lifecycleText(zh, en string) string {
 
 func (s *mainState) withTaskProtection(win *mygo.Window, sup *harness.Supervisor, operation string, commit func() error) bool {
 	s.mu.Lock()
-	busy := s.launcherImportBusy
+	busy := s.importBusyLocked()
 	s.mu.Unlock()
 	if busy {
 		s.taskProtectionError(win, localized(i18n.T(i18n.KeyCmdImportIsStillRunningWaitForCompletion)))
@@ -224,7 +224,7 @@ func (s *mainState) protectTaskAction(ctx context.Context, win *mygo.Window, sup
 
 func (s *mainState) quitProtected(win *mygo.Window, sup *harness.Supervisor) bool {
 	s.mu.Lock()
-	busy := s.launcherImportBusy
+	busy := s.importBusyLocked()
 	s.mu.Unlock()
 	if busy {
 		s.taskProtectionError(win, localized(i18n.T(i18n.KeyCmdImportBeforeQuit)))
@@ -237,7 +237,7 @@ func (s *mainState) quitProtected(win *mygo.Window, sup *harness.Supervisor) boo
 	}
 	return s.withTaskProtection(win, sup, "quit", func() error {
 		s.mu.Lock()
-		busy := s.launcherImportBusy
+		busy := s.importBusyLocked()
 		same := s.sup == sup
 		s.mu.Unlock()
 		if busy || !same {
@@ -272,7 +272,7 @@ func (s *mainState) stopProtected(win *mygo.Window, sup *harness.Supervisor) {
 		}()
 		s.withTaskProtection(win, sup, "stop", func() error {
 			s.mu.Lock()
-			if s.launcherImportBusy || s.quitting || s.sup != sup {
+			if s.importBusyLocked() || s.quitting || s.sup != sup {
 				s.mu.Unlock()
 				return localized(i18n.T(i18n.KeyCmdRuntimeChangedRetryStop))
 			}
@@ -358,7 +358,7 @@ func (s *mainState) quitAndStartExternal(win *mygo.Window, sup *harness.Supervis
 		protect: func(commit func() error) bool {
 			return s.withTaskProtection(win, sup, operation, func() error {
 				s.mu.Lock()
-				changed := s.launcherImportBusy || s.quitting || s.sup != sup
+				changed := s.importBusyLocked() || s.quitting || s.sup != sup
 				s.mu.Unlock()
 				if changed {
 					return localized(changedMsg)
@@ -379,7 +379,7 @@ func (s *mainState) quitAndStartExternal(win *mygo.Window, sup *harness.Supervis
 // install action. Task interruption and resume-save protections still apply.
 func (s *mainState) installStagedUpdateWithConsent(win *mygo.Window, staged desktopupdate.ApplyResult, confirmedByInstallButton bool) bool {
 	s.mu.Lock()
-	if s.taskRestartPending || s.quitting || s.launcherImportBusy {
+	if s.taskRestartPending || s.quitting || s.importBusyLocked() {
 		s.mu.Unlock()
 		return false
 	}

@@ -105,6 +105,7 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	win := s.win
 	cancelPreparation := s.launcherStartCancel
 	cancelLifecycle := s.lifecycleCancel
+	importTxDone := s.importTxDone
 	s.invalidateSSHConnectLocked()
 	sshTunnel := s.sshTunnel
 	hasPet := s.desktopPet != nil
@@ -116,6 +117,9 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	}
 	if cancelLifecycle != nil {
 		cancelLifecycle()
+	}
+	if importTxDone != nil {
+		s.waitForActiveImport(importTxDone)
 	}
 	// Flush any debounced async config and workspace-preference writes before
 	// stopping services or exiting the process so no preference change is lost.
@@ -179,7 +183,26 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	}
 }
 
-const interactiveVisualReplyShutdownTimeout = 6 * time.Second
+const (
+	interactiveVisualReplyShutdownTimeout = 6 * time.Second
+	importShutdownWaitTimeout             = 30 * time.Second
+)
+
+// waitForActiveImport waits for an in-flight import disk transaction to finish
+// before finalizeQuit flushes config, shuts down components, or releases the
+// profile lock. A bounded deadline prevents a wedged import from hanging exit.
+func (s *mainState) waitForActiveImport(done <-chan struct{}) {
+	if done == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), importShutdownWaitTimeout)
+	defer cancel()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		log.Printf("quit: timed out waiting %v for active import transaction", importShutdownWaitTimeout)
+	}
+}
 
 func (s *mainState) stopInteractiveVisualReplyAndWait() {
 	if s == nil {
