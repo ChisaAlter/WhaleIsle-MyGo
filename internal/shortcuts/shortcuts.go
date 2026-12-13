@@ -170,7 +170,7 @@ func formatDisplayForPlatform(value, platform string) string {
 
 func Parse(raw string) (Chord, error) { return parseForPlatform(raw, runtime.GOOS) }
 func parseForPlatform(raw, platform string) (Chord, error) {
-	if platform == "windows" || platform == "darwin" {
+	if platform == "windows" || platform == "darwin" || platform == "linux" {
 		return parseDesktopChord(raw)
 	}
 	var chord Chord

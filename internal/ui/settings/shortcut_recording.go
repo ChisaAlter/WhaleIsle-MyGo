@@ -16,7 +16,7 @@ import (
 // arms physical recording when clicked, then reads the keys while focused until
 // they are released and the row saves.
 func shortcutRecorder(c *ui.Context, e *shortcuts.Editor, id string, onSaved func()) {
-	desktopChords := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+	desktopChords := runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "linux"
 	t := c.Theme()
 	if e.Recording != id {
 		button := coss.Button(c, providerCopy("按下快捷键", "Press a shortcut"), coss.ButtonOptions{
