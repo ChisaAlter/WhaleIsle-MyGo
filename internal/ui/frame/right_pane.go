@@ -2,6 +2,7 @@ package frame
 
 import (
 	"context"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -248,114 +249,133 @@ func rightPane(c *ui.Context, m Model) {
 			treeSplit = &m.Sizes.RightTree
 		}
 		resourceOnly := m.workspacePane != nil && m.workspacePane.Files != nil && m.workspacePane.Files.ResourcePath != ""
-		fileModel := files.Model{
-			TreeOnly:            tab == "files" && !resourceOnly,
-			ResourceOnly:        resourceOnly,
-			Media:               m.Media,
-			PlanOnly:            tab == "plan",
-			AllowPageShortcuts:  m.FileShortcuts,
-			OnNewTab:            m.OnOpenFilePicker,
-			PlanSnapshot:        renderSnapshot(m),
-			OnLoadPlanHistory:   func() { m.Store.LoadEarlierHistory(context.Background()) },
-			ReadSubagentPlan:    m.Store.ReadSubagentPlan,
-			Tabs:                m.FileTabs,
-			BindingID:           m.FileBindingID,
-			SessionID:           m.Store.SelectedSessionID(),
-			OnReferenceFile:     func(ref filelink.Reference) error { return insertWorkspaceReference(m, ref) },
-			WorkspaceRoot:       m.WorkspaceRoot,
-			ThemeID:             m.ThemeID,
-			SystemDark:          m.SystemDark,
-			Expanded:            m.FileExpanded,
-			SelectedFile:        m.SelectedFile,
-			Filter:              m.FileFilter,
-			Preview:             m.FilePreview,
-			PreviewErr:          m.FilePreviewErr,
-			PreviewList:         m.FilePreviewList,
-			PreviewSplit:        treeSplit,
-			Editing:             m.FileEditing,
-			EditDraft:           m.FileEditDraft,
-			EditStatus:          m.FileEditStatus,
-			EditViewMode:        m.FileEditViewMode,
-			EditSplit:           m.FileEditSplit,
-			PaneWidth:           m.FilePaneWidth,
-			ListRemote:          m.OnListWorkspaceFiles,
-			ListRemoteContext:   m.OnListWorkspaceFilesContext,
-			WatchRemoteContext:  m.OnWatchWorkspaceDirectoryContext,
-			ReadRemote:          m.OnReadWorkspaceFile,
-			ReadRemoteContext:   m.OnReadWorkspaceFileContext,
-			ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
-			OpenDocumentViewer:  m.OnOpenDocumentViewer,
-			ReadTableContext:    m.OnReadWorkspaceTableContext,
-			ImageGeneration:     m.FileImageGeneration,
-			StatRemoteContext:   m.OnStatWorkspaceFileContext,
-			StatRemote:          m.OnStatWorkspaceFile,
-			StatNote:            m.FileStatNote,
-			OnShowDiff: func(rel string) {
-				if m.RightPaneTab != nil {
-					*m.RightPaneTab = "diff"
-				}
-				if m.DiffPath != nil {
-					*m.DiffPath = rel
-				}
-				if m.gitUnavailable() == "" {
-					diffsurface.StartDiffAsync(m.GitWorkbench, m.WorkspaceRoot, rel, m.DiffText, m.DiffErr, c.Services().Invalidate)
-				}
-			},
-			OnSaveEdit:          m.FileTabs.LocalTextWriter(m.FileBindingID, m.WorkspaceRoot),
-			WorkspaceFS:         m.FileTabs.LocalWorkspaceFS(m.FileBindingID, m.WorkspaceRoot),
-			OnOpenFloatingDoc:   m.OnOpenFloatingDoc,
-			OnOpenDoc:           m.OnOpenDoc,
-			OnOpenMedia:         m.OnOpenMedia,
-			OnReveal:            m.OnRevealFile,
-			OnOpenWith:          m.OnOpenWithApp,
-			OpenWithApps:        m.FileOpenWithApps,
-			OpenWithState:       m.FileOpenWithState,
-			OnRefreshOpenWith:   m.OnRefreshFileOpenWith,
-			ReadImageContext:    m.OnReadWorkspaceImageContext,
-			OnOpenWithEditor:    m.OnOpenWithEditor,
-			EditorApps:          m.FileEditorApps,
-			OnRenderPDF:         m.OnRenderOfficePDF,
-			OfficePreviewStatus: m.OfficePreviewStatus,
-			OnAddToChat:         m.OnAddSelectionToChat,
-			CanAddToChat:        m.CanAddSelectionToChat,
-			OnOpenLink:          m.OnOpenCitationURL,
-		}
-		if fileModel.TreeOnly && m.Store != nil {
-			snap := renderSnapshot(m)
-			if source := m.Store.CaptureWorkspaceFileSearch(snap.SelectedID, m.WorkspaceRoot, snap.WorkspaceLayout.HostGeneration); source != nil {
-				options := files.WorkspaceSearchOptions{Generation: source.Generation(), Find: source.Search, Read: source.Preferences}
-				if source.CanSavePreferences() {
-					options.Save = source.SavePreferences
-				}
-				fileModel.SearchOptions = &options
-			}
-		}
-		fileModel.OnOpenResource = func(path string) error { return openWorkspaceFileResource(m, fileModel, path) }
-		if m.Sizes != nil && m.Sizes.Workspace != nil {
-			binding, root := m.FileBindingID, m.WorkspaceRoot
-			ws := m.Sizes.Workspace
-			fileModel.OnPathRenamed = func(oldRel, newRel string) {
-				ws.MigrateRenamedFilePath(binding, root, oldRel, newRel)
-			}
-			fileModel.OnPathDeleted = func(rel string) {
-				ws.HandleDeletedFilePath(binding, root, rel)
-			}
-			fileModel.HasUnsavedForPath = func(rel string) bool {
-				return ws.HasUnsavedFilePath(binding, root, rel)
-			}
-		}
-		if resourceOnly {
-			fileModel.OnNewTab = nil
-		}
-		if tab == "files" {
-			bindWorkspacePageRefresh(m, func() {
-				if fileModel.TreeOnly {
-					files.RefreshExplorer(fileModel)
-				} else {
-					files.ReloadSelectedFile(fileModel)
-				}
-			})
-		}
+		fileModel := rightPaneFileModel(c, m, tab, resourceOnly, treeSplit)
 		files.View(c, fileModel)
 	})
+}
+
+func rightPaneFileModel(c *ui.Context, m Model, tab string, resourceOnly bool, treeSplit *float32) files.Model {
+	hostOnly := m.gitUnavailable() != ""
+	var invalidate func()
+	if c != nil {
+		invalidate = c.Services().Invalidate
+	}
+	var sessionID string
+	var readSubagentPlan func(context.Context, string, session.PlanResourceTarget, func()) *session.PlanResourceRead
+	if m.Store != nil {
+		sessionID = m.Store.SelectedSessionID()
+		readSubagentPlan = m.Store.ReadSubagentPlan
+	}
+	fileModel := files.Model{
+		TreeOnly:            tab == "files" && !resourceOnly,
+		ResourceOnly:        resourceOnly,
+		HostOnly:            hostOnly,
+		Media:               m.Media,
+		PlanOnly:            tab == "plan",
+		AllowPageShortcuts:  m.FileShortcuts,
+		OnNewTab:            m.OnOpenFilePicker,
+		PlanSnapshot:        renderSnapshot(m),
+		OnLoadPlanHistory:   func() { m.Store.LoadEarlierHistory(context.Background()) },
+		ReadSubagentPlan:    readSubagentPlan,
+		Tabs:                m.FileTabs,
+		BindingID:           m.FileBindingID,
+		SessionID:           sessionID,
+		OnReferenceFile:     func(ref filelink.Reference) error { return insertWorkspaceReference(m, ref) },
+		WorkspaceRoot:       m.WorkspaceRoot,
+		ThemeID:             m.ThemeID,
+		SystemDark:          m.SystemDark,
+		Expanded:            m.FileExpanded,
+		SelectedFile:        m.SelectedFile,
+		Filter:              m.FileFilter,
+		Preview:             m.FilePreview,
+		PreviewErr:          m.FilePreviewErr,
+		PreviewList:         m.FilePreviewList,
+		PreviewSplit:        treeSplit,
+		Editing:             m.FileEditing,
+		EditDraft:           m.FileEditDraft,
+		EditStatus:          m.FileEditStatus,
+		EditViewMode:        m.FileEditViewMode,
+		EditSplit:           m.FileEditSplit,
+		PaneWidth:           m.FilePaneWidth,
+		ListRemote:          m.OnListWorkspaceFiles,
+		ListRemoteContext:   m.OnListWorkspaceFilesContext,
+		WatchRemoteContext:  m.OnWatchWorkspaceDirectoryContext,
+		ReadRemote:          m.OnReadWorkspaceFile,
+		ReadRemoteContext:   m.OnReadWorkspaceFileContext,
+		ReadTextPageContext: m.OnReadWorkspaceTextPageContext,
+		OpenDocumentViewer:  m.OnOpenDocumentViewer,
+		ReadTableContext:    m.OnReadWorkspaceTableContext,
+		ImageGeneration:     m.FileImageGeneration,
+		StatRemoteContext:   m.OnStatWorkspaceFileContext,
+		StatRemote:          m.OnStatWorkspaceFile,
+		StatNote:            m.FileStatNote,
+		OnShowDiff: func(rel string) {
+			if m.RightPaneTab != nil {
+				*m.RightPaneTab = "diff"
+			}
+			if m.DiffPath != nil {
+				*m.DiffPath = rel
+			}
+			if m.gitUnavailable() == "" {
+				diffsurface.StartDiffAsync(m.GitWorkbench, m.WorkspaceRoot, rel, m.DiffText, m.DiffErr, invalidate)
+			}
+		},
+		OnSaveEdit:          m.FileTabs.LocalTextWriter(m.FileBindingID, m.WorkspaceRoot),
+		OnOpenFloatingDoc:   m.OnOpenFloatingDoc,
+		OnOpenDoc:           m.OnOpenDoc,
+		OnOpenMedia:         m.OnOpenMedia,
+		OnReveal:            m.OnRevealFile,
+		OnOpenWith:          m.OnOpenWithApp,
+		OpenWithApps:        m.FileOpenWithApps,
+		OpenWithState:       m.FileOpenWithState,
+		OnRefreshOpenWith:   m.OnRefreshFileOpenWith,
+		ReadImageContext:    m.OnReadWorkspaceImageContext,
+		OnOpenWithEditor:    m.OnOpenWithEditor,
+		EditorApps:          m.FileEditorApps,
+		OnRenderPDF:         m.OnRenderOfficePDF,
+		OfficePreviewStatus: m.OfficePreviewStatus,
+		OnAddToChat:         m.OnAddSelectionToChat,
+		CanAddToChat:        m.CanAddSelectionToChat,
+		OnOpenLink:          m.OnOpenCitationURL,
+	}
+	if !fileModel.HostOnly && !fileModel.PlanOnly && !fileModel.ResourceOnly && m.FileTabs != nil && strings.TrimSpace(m.WorkspaceRoot) != "" {
+		fileModel.WorkspaceFS = m.FileTabs.LocalWorkspaceFS(m.FileBindingID, m.WorkspaceRoot)
+	}
+	if fileModel.TreeOnly && m.Store != nil {
+		snap := renderSnapshot(m)
+		if source := m.Store.CaptureWorkspaceFileSearch(snap.SelectedID, m.WorkspaceRoot, snap.WorkspaceLayout.HostGeneration); source != nil {
+			options := files.WorkspaceSearchOptions{Generation: source.Generation(), Find: source.Search, Read: source.Preferences}
+			if source.CanSavePreferences() {
+				options.Save = source.SavePreferences
+			}
+			fileModel.SearchOptions = &options
+		}
+	}
+	fileModel.OnOpenResource = func(path string) error { return openWorkspaceFileResource(m, fileModel, path) }
+	if m.Sizes != nil && m.Sizes.Workspace != nil {
+		binding, root := m.FileBindingID, m.WorkspaceRoot
+		ws := m.Sizes.Workspace
+		fileModel.OnPathRenamed = func(oldRel, newRel string) {
+			ws.MigrateRenamedFilePath(binding, root, oldRel, newRel)
+		}
+		fileModel.OnPathDeleted = func(rel string) {
+			ws.HandleDeletedFilePath(binding, root, rel)
+		}
+		fileModel.HasUnsavedForPath = func(rel string) bool {
+			return ws.HasUnsavedFilePath(binding, root, rel)
+		}
+	}
+	if resourceOnly {
+		fileModel.OnNewTab = nil
+	}
+	if tab == "files" {
+		bindWorkspacePageRefresh(m, func() {
+			if fileModel.TreeOnly {
+				files.RefreshExplorer(fileModel)
+			} else {
+				files.ReloadSelectedFile(fileModel)
+			}
+		})
+	}
+	return fileModel
 }
