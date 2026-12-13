@@ -151,6 +151,24 @@ func TestHunkDiscardDialogCancelConfirmAndScopeGating(t *testing.T) {
 		t.Fatal("Branch comparison view must not show single-hunk discard")
 	}
 	w.BaseRef = ""
+	w.CommitRef = "HEAD"
+	tt.Frame()
+	if _, found := tt.Find(reviewDiscard2); found {
+		t.Fatal("Commit history view must not show single-hunk discard")
+	}
+	if _, found := tt.Find("Review stage hunk: tracked.txt #2"); found {
+		t.Fatal("Commit history view must not show single-hunk stage")
+	}
+	w.CommitRef = ""
+	w.StashRef = "stash@{0}"
+	tt.Frame()
+	if _, found := tt.Find(reviewDiscard2); found {
+		t.Fatal("Stash view must not show single-hunk discard")
+	}
+	if _, found := tt.Find("Review stage hunk: tracked.txt #2"); found {
+		t.Fatal("Stash view must not show single-hunk stage")
+	}
+	w.StashRef = ""
 	tt.Frame()
 
 	// Click discard on hunk #2, then cancel — file must remain untouched.

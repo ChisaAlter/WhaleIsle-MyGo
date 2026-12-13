@@ -27,23 +27,32 @@ type gitOperation struct {
 	root, label string
 	gen         uint64
 	staging     bool
+	onSuccess   func(*Workbench)
 	done        chan gitOperationResult
 }
 
 func beginGitOperation(c *ui.Context, w *Workbench, label string, run func(context.Context) gitOperationResult) {
+	beginGitOperationWithSuccess(c, w, label, run, nil)
+}
+
+func beginGitOperationWithSuccess(c *ui.Context, w *Workbench, label string, run func(context.Context) gitOperationResult, onSuccess func(*Workbench)) {
 	w.setInvalidate(c.Services().Invalidate)
-	startGitOperation(w, label, false, run)
+	startGitOperationWithSuccess(w, label, false, run, onSuccess)
 }
 
 // Writes outlive their presentation. Keep their result until the workbench
 // consumes it, even when read loaders were cancelled by navigation or closing.
 func startGitOperation(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult) {
+	startGitOperationWithSuccess(w, label, staging, run, nil)
+}
+
+func startGitOperationWithSuccess(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult, onSuccess func(*Workbench)) {
 	admit := w.localAdmission
 	if w.Operation != nil || admit != nil && !admit() {
 		return
 	}
 	gen := w.bindRoot(w.Root)
-	operation := &gitOperation{root: w.Root, label: label, gen: gen, staging: staging, done: make(chan gitOperationResult, 1)}
+	operation := &gitOperation{root: w.Root, label: label, gen: gen, staging: staging, onSuccess: onSuccess, done: make(chan gitOperationResult, 1)}
 	w.Operation = operation
 	w.ReviewToken = ""
 	w.ReviewText = ""
@@ -96,6 +105,9 @@ func finishGitOperation(m Model) {
 		w.Operation = nil
 		sameRoot := operation.root == m.WorkspaceRoot && (operation.gen == 0 || operation.gen == w.currentGen())
 		if sameRoot {
+			if result.err == nil && operation.onSuccess != nil {
+				operation.onSuccess(w)
+			}
 			if result.stack != nil {
 				w.LastStack = mergeStackHistory(w.LastStack, result.stack)
 			}
@@ -104,9 +116,22 @@ func finishGitOperation(m Model) {
 			if w.BranchesOpen {
 				w.reloadBranches()
 			}
+			if w.RepositoryToolsOpen {
+				w.reloadStashesForce(true)
+			} else {
+				w.StashLoaded = false
+			}
+			if w.HistoryOpen {
+				w.requestCommitHistory(false, true)
+			} else {
+				w.HistoryLoaded = false
+			}
 			refreshWithForce(m, true)
 			if result.committed {
 				w.Message = ""
+				if w.Commit != nil {
+					w.Commit.Amend = false
+				}
 			}
 			if result.err == nil && !operation.staging {
 				w.PublishOpen, w.PublishReview = false, false
@@ -170,9 +195,20 @@ func paintRepositoryActions(c *ui.Context, m Model, fg, muted ui.Color) bool {
 		}
 		return true
 	}
-	ui.Row(c).Gap(design.Sp(1.5)).Wrap().Children(func() {
-		if actionButtonWithReason(c, colors, word("推送…", "Push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}, w.pushDisabledReason()) {
+	w.reloadStashesIfNeeded()
+	pushReason := w.pushDisabledReason()
+	dirtyBlocksPush := pushReason != "" && w.isDirty()
+	ui.Row(c).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
+		if actionButtonWithReason(c, colors, word("推送…", "Push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}, pushReason) {
 			w.requestRemote(m.WorkspaceRoot, "push")
+		}
+		if dirtyBlocksPush {
+			ui.Text(c, pushReason).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
+		}
+		if w.isDirty() {
+			if widgets.Button(c, colors, word("暂存当前更改…", "Stash changes…"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Disabled(w.Operation != nil).Clicked() {
+				w.StashCreateOpen = !w.StashCreateOpen
+			}
 		}
 		if actionButtonWithReason(c, colors, word("核对草稿 PR…", "Review draft PR…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}, w.createPRDisabledReason()) {
 			w.RequestPR(m.WorkspaceRoot)
@@ -188,6 +224,7 @@ func paintRepositoryActions(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	if w.PublishOpen {
 		paintPublish(c, m, fg, muted)
 	}
+	paintStashSection(c, m, fg, muted)
 	return false
 }
 
