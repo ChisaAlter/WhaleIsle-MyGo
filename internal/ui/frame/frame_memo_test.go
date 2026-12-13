@@ -2,14 +2,17 @@ package frame
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
+	"whaleisle/internal/projectflow"
 	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/projects"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -105,6 +108,32 @@ func TestWorkspaceCaptionMemoVersionInvalidatesOnAllInputs(t *testing.T) {
 		{"HideTerminalToggle", func(m *Model, _ *session.ViewState, _ *interaction.ViewState, _ *bool, _, _, _ *uint64) {
 			m.TitlebarPreferences.HideTerminalToggle = true
 		}},
+		{"SelectedCwd", func(_ *Model, s *session.ViewState, _ *interaction.ViewState, _ *bool, _, _, _ *uint64) {
+			s.SelectedCwd = "/other/repo"
+		}},
+		{"OnDownloadSessionLog", func(m *Model, _ *session.ViewState, _ *interaction.ViewState, _ *bool, _, _, _ *uint64) {
+			m.OnDownloadSessionLog = func(string) {}
+		}},
+		{"OnOpenSessionFeedback", func(m *Model, _ *session.ViewState, _ *interaction.ViewState, _ *bool, _, _, _ *uint64) {
+			m.OnOpenSessionFeedback = func(string) {}
+		}},
+		{"SessionLogDownloading", func(m *Model, _ *session.ViewState, _ *interaction.ViewState, _ *bool, _, _, _ *uint64) {
+			m.SessionLogDownloading = func(string) bool { return true }
+		}},
+		{"WorkspaceOpenInApp", func(m *Model, _ *session.ViewState, _ *interaction.ViewState, _ *bool, _, _, _ *uint64) {
+			m.WorkspaceOpenInApp = NewWorkspaceOpenInAppState("vscode", nil)
+		}},
+		{"OrdinaryTeam", func(m *Model, _ *session.ViewState, _ *interaction.ViewState, _ *bool, _, _, _ *uint64) {
+			m.OrdinaryTeam = func() projects.OrdinaryTeamModel {
+				return projects.OrdinaryTeamModel{
+					SessionID: "s1",
+					Loading:   true,
+					Team: &projectflow.TeamProjection{
+						Members: []projectflow.TeamMember{{ID: "m1", Name: "Worker", Phase: "running", Running: true}},
+					},
+				}
+			}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,9 +145,114 @@ func TestWorkspaceCaptionMemoVersionInvalidatesOnAllInputs(t *testing.T) {
 		})
 	}
 
+	t.Run("SessionLogDownloadingStateChange", func(t *testing.T) {
+		nm, ns, ni, nh, nsr, njr, nscr := baseInputs()
+		downloading := false
+		nm.SessionLogDownloading = func(string) bool { return downloading }
+		v1 := workspaceCaptionMemoVersion(&nm, &ns, &ni, nh, nsr, njr, nscr)
+		downloading = true
+		v2 := workspaceCaptionMemoVersion(&nm, &ns, &ni, nh, nsr, njr, nscr)
+		if v1 == v2 {
+			t.Fatal("workspaceCaptionMemoVersion did not invalidate when SessionLogDownloading toggled")
+		}
+	})
+
+	t.Run("OrdinaryTeamStateChange", func(t *testing.T) {
+		nm, ns, ni, nh, nsr, njr, nscr := baseInputs()
+		teamState := &projects.OrdinaryTeamViewState{}
+		taskStatus := "pending"
+		nm.OrdinaryTeam = func() projects.OrdinaryTeamModel {
+			return projects.OrdinaryTeamModel{
+				SessionID: "s1",
+				State:     teamState,
+				Team: &projectflow.TeamProjection{
+					Tasks: []projectflow.TeamTask{{ID: "t1", Subject: "Work", Status: taskStatus}},
+				},
+			}
+		}
+		v1 := workspaceCaptionMemoVersion(&nm, &ns, &ni, nh, nsr, njr, nscr)
+		teamState.FloatingOpen = true
+		v2 := workspaceCaptionMemoVersion(&nm, &ns, &ni, nh, nsr, njr, nscr)
+		if v1 == v2 {
+			t.Fatal("workspaceCaptionMemoVersion did not invalidate when OrdinaryTeam FloatingOpen changed")
+		}
+		taskStatus = "completed"
+		v3 := workspaceCaptionMemoVersion(&nm, &ns, &ni, nh, nsr, njr, nscr)
+		if v2 == v3 {
+			t.Fatal("workspaceCaptionMemoVersion did not invalidate when OrdinaryTeam task status changed")
+		}
+	})
+
 	i18n.SetLocale(i18n.LocaleZH)
 	if got := workspaceCaptionMemoVersion(&m, &snap, &isnap, hero, sr, jr, scr); got == base {
 		t.Fatal("workspaceCaptionMemoVersion did not invalidate on locale change")
+	}
+}
+
+func TestWorkspaceCaptionMemoRefreshesAsyncOpenInAppAndPreservesStateAcrossFinishFrame(t *testing.T) {
+	prevLocale := i18n.Locale()
+	t.Cleanup(func() { i18n.SetLocale(prevLocale) })
+	i18n.SetLocale(i18n.LocaleEN)
+
+	f := &headerOpenTransport{apps: []string{"vscode", "explorer"}, opens: make(chan headerOpenRequest, 4)}
+	store := newHeaderOpenStore(t, f)
+	saved := make(chan string, 2)
+	openState := NewWorkspaceOpenInAppState("vscode", func(id string) error {
+		saved <- id
+		return errors.New("offline save failure")
+	})
+	defer openState.Close()
+
+	sizes := DefaultLayout()
+	sizes.Center = 960
+	colors := theme.Resolve(theme.DefaultID).Light
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		defer openState.FinishFrame(c)
+		snap := store.Snapshot()
+		isnap := interaction.ViewState{}
+		m := Model{
+			Store:              store,
+			Sizes:              &sizes,
+			ThemeID:            theme.DefaultID,
+			WorkspaceOpenInApp: openState,
+		}
+		workspaceSharedCaptionPtr(c, &m, &snap, colors, false, &isnap)
+	}, 960, 120)
+
+	// Frame 1 starts host discovery via workspaceSharedCaptionPtr before Memo.
+	tt.Frame()
+	waitHeaderOpen(t, func() bool { return len(openState.ctrl.Published().Value.Apps) == 2 })
+
+	// Frame 2 must bust caption Memo once async app discovery publishes Apps.
+	tt.Frame()
+	if _, ok := tt.Find("Open in VS Code"); !ok {
+		t.Fatalf("caption Memo did not refresh after async OpenInApp discovery; texts=%v", tt.Texts())
+	}
+
+	// Launch with remember=true triggers a save failure on C:/fixture/A.
+	if !openState.launch("A", "C:/fixture/A", "explorer", true) {
+		t.Fatal("expected OpenInApp launch to be admitted")
+	}
+	req := nextHeaderOpen(t, f)
+	close(req.release)
+	<-saved
+	waitHeaderOpen(t, func() bool {
+		v := openState.ctrl.Published().Value
+		return !v.Busy && v.Failure == session.OpenInAppFailureSave
+	})
+
+	// Frame 3 renders failure state; Frames 4 & 5 hit caption Memo on steady state.
+	// BeginView must run ahead of convCol.Memo so FinishFrame never retires viewPath/Failure.
+	tt.Frame()
+	tt.Frame()
+	tt.Frame()
+	view := openState.ctrl.Published().Value
+	if view.ViewPath != "C:/fixture/A" || view.Failure != session.OpenInAppFailureSave {
+		t.Fatalf("FinishFrame cleared OpenInApp state across Memo hit frames: %+v", view)
+	}
+	if _, ok := tt.Find("Application opened, but the choice could not be saved."); !ok {
+		t.Fatalf("expected OpenInApp failure alert to stay rendered across Memo hit frames; texts=%v", tt.Texts())
 	}
 }
 

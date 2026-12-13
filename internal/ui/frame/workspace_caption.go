@@ -145,6 +145,12 @@ func workspaceSharedCaptionPtr(c *ui.Context, m *Model, snap *session.ViewState,
 				m.ScheduleStore.EnsureContext(context.Background(), snap.SelectedID, nil)
 				schedRev = m.ScheduleStore.Published().Rev
 			}
+			if !m.WorkspacePage && !blankHeader && !conversationIsManaged(*snap) && m.WorkspaceOpenInApp != nil && snap.SelectedID != "" && snap.SelectedCwd != "" {
+				m.WorkspaceOpenInApp.ObserveHost(m.Store)
+				if m.WorkspaceOpenInApp.ctrl != nil {
+					m.WorkspaceOpenInApp.ctrl.BeginView(snap.SelectedCwd, c.Services().Invalidate)
+				}
+			}
 			convCol.Memo(workspaceCaptionMemoVersion(m, snap, isnap, hero, storeRev, jobsRev, schedRev))
 		}
 		convCol.Children(func() {
