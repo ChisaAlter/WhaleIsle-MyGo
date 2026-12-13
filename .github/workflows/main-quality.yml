@@ -487,16 +487,20 @@ jobs:
           go test -race -count=1 -p 4 \
             ./internal/ui/agents \
             ./internal/ui/assistant \
+            ./internal/ui/chat \
             ./internal/ui/chrome \
             ./internal/ui/coss \
             ./internal/ui/custompanel \
             ./internal/ui/diffsurface \
             ./internal/ui/dirpick \
             ./internal/ui/filelink \
+            ./internal/ui/files \
             ./internal/ui/im \
+            ./internal/ui/market \
             ./internal/ui/openui \
             ./internal/ui/pagekit \
             ./internal/ui/planpreview \
+            ./internal/ui/pluginmanager \
             ./internal/ui/projects \
             ./internal/ui/remote \
             ./internal/ui/schedule \
@@ -556,16 +560,20 @@ jobs:
             ./internal/desktop/components \
             ./internal/desktop/credentialrefs \
             ./internal/desktop/deeplink \
+            ./internal/desktop/editors \
             ./internal/desktop/htmlpreview \
             ./internal/desktop/imagepreview \
             ./internal/desktop/imgcache \
+            ./internal/desktop/importer \
             ./internal/desktop/localservers \
             ./internal/desktop/market \
             ./internal/desktop/mcpconfig \
+            ./internal/desktop/media \
             ./internal/desktop/mediapreview \
             ./internal/desktop/notifications \
             ./internal/desktop/openui \
             ./internal/desktop/pdfpreview \
+            ./internal/desktop/pet \
             ./internal/desktop/platformview \
             ./internal/desktop/plugininventory \
             ./internal/desktop/pluginrpc \
@@ -576,6 +584,7 @@ jobs:
             ./internal/desktop/providerdiscovery \
             ./internal/desktop/provideroauth \
             ./internal/desktop/providerprofiles \
+            ./internal/desktop/sshremote \
             ./internal/desktop/svgrender \
             ./internal/desktop/taskcontrol \
             ./internal/desktop/taskguard \

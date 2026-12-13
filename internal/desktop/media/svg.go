@@ -298,12 +298,12 @@ func (info SVGInfo) Prepared(data []byte, color string) []byte {
 	}
 	var extra string
 	if info.NeedsFonts && !info.hasFamily {
-		name := "DejaVu Serif"
+		name := "DejaVu Serif, Go"
 		switch runtime.GOOS {
 		case "windows":
-			name = "Times New Roman"
+			name = "Times New Roman, Go"
 		case "darwin":
-			name = "Times"
+			name = "Times, Go"
 		}
 		extra += ` font-family="` + name + `"`
 	}

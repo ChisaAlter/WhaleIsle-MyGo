@@ -14,8 +14,8 @@ import (
 func rasterize(t *testing.T, svg string) image.Image {
 	t.Helper()
 	var out image.Image
-	rasterHook = func(data []byte) { out, _ = png.Decode(bytes.NewReader(data)) }
-	defer func() { rasterHook = nil }()
+	setRasterHook(func(data []byte) { out, _ = png.Decode(bytes.NewReader(data)) })
+	defer setRasterHook(nil)
 	s := New(Config{Workers: -1})
 	key, src := Bytes([]byte(svg), ".svg")
 	h := s.Request(nil, key, src)
@@ -84,6 +84,18 @@ func TestRasterTextAndGradient(t *testing.T) {
 	}
 	if painted < 50 {
 		t.Fatal("text content omitted", painted)
+	}
+	fallbackImg := rasterize(t, `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="50" font-family="Missing System Serif, Go"><text x="10" y="36" font-size="24">Text</text></svg>`)
+	fallbackPainted := 0
+	for y := 0; y < 50; y++ {
+		for x := 10; x < 160; x++ {
+			if _, _, _, a := fallbackImg.At(x, y).RGBA(); a != 0 {
+				fallbackPainted++
+			}
+		}
+	}
+	if fallbackPainted < 40 {
+		t.Fatal("fallback Go font text omitted", fallbackPainted)
 	}
 	for _, bad := range []string{`<svg><image href="file:///secret"/></svg>`, `<svg width="999999" height="999999"/>`} {
 		if ClassifySVG([]byte(bad)).Class != SVGUnsupported {
