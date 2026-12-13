@@ -203,6 +203,8 @@ func TestMigratedCossSlidersNoTicksAndInteractions(t *testing.T) {
 	})
 
 	t.Run("typography-size-slider", func(t *testing.T) {
+		oldPrefs := theme.CurrentPreferences()
+		t.Cleanup(func() { theme.SetPreferences(oldPrefs) })
 		ed := theme.NewEditor(theme.Defaults(), func(theme.Preferences) error { return nil })
 		tt := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Background(c.Theme().Background).Padding(16).Children(func() {
