@@ -62,7 +62,12 @@ function withTruncationMarker(text, truncated) {
 function gitChildEnv() {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (/^(npm_config_electron|MAGPIE_)/i.test(key)) delete env[key];
+    if (
+      /^(npm_config_electron|MAGPIE_|GIT_CONFIG_KEY_|GIT_CONFIG_VALUE_)/i.test(key)
+      || /^(GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT)$/i.test(key)
+    ) {
+      delete env[key];
+    }
   }
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.GIT_DIR;
@@ -268,13 +273,83 @@ function resetGitExecutableProbe() {
   probedGitExe = null;
 }
 
-async function runGitUncached(cwd, args, limits) {
+const NULL_HOOKS_PATH = process.platform === 'win32' ? 'NUL' : '/dev/null';
+
+const BASE_SAFE_GIT_ARGS = Object.freeze([
+  '-c', 'core.fsmonitor=false',
+  '-c', 'diff.external=',
+  '-c', 'core.sshCommand=false',
+  '-c', `core.hooksPath=${NULL_HOOKS_PATH}`,
+  '-c', 'filter.lfs.smudge=',
+  '-c', 'filter.lfs.clean=',
+  '-c', 'filter.lfs.process=',
+  '-c', 'filter.lfs.required=false',
+]);
+
+const NON_DRIVER_SUBCOMMANDS = new Set([
+  'check-ref-format',
+  'config',
+  'rev-parse',
+  'symbolic-ref',
+]);
+
+const UNTRUSTED_DRIVER_CONFIG_PATTERN = '^(filter\\..+\\.(clean|smudge|process|required)|diff\\..+\\.(textconv|command))$';
+
+function baseSafeGitArgs() {
+  return [...BASE_SAFE_GIT_ARGS];
+}
+
+function gitSubcommand(args) {
+  if (!Array.isArray(args)) return '';
+  for (let i = 0; i < args.length; i++) {
+    const token = String(args[i] ?? '');
+    if (!token) continue;
+    if (token === '--') return '';
+    if (token === '-c' || token === '-C' || token === '--git-dir' || token === '--work-tree' || token === '--namespace' || token === '--config-env') {
+      i++;
+      continue;
+    }
+    if (token.startsWith('-')) continue;
+    return token;
+  }
+  return '';
+}
+
+async function runGitRaw(cwd, args, limits) {
   const result = await run(probedGitExe || 'git', args, cwd, limits);
   if (!result.missing) return describeWindowsWorktreeFailure(cwd, result);
   probedGitExe = null; // PATH spawn failed or a cached fallback path vanished
   const fallback = probeGitExecutable();
   if (!fallback) return result;
   return describeWindowsWorktreeFailure(cwd, await run(fallback, args, cwd, limits), fs.existsSync(fallback));
+}
+
+async function untrustedDriverOverrideArgs(cwd, args, limits) {
+  const subcommand = gitSubcommand(args);
+  if (!subcommand || NON_DRIVER_SUBCOMMANDS.has(subcommand)) return [];
+  const probeLimits = limits ? { timeoutMs: limits.timeoutMs, env: limits.env } : undefined;
+  const listed = await runGitRaw(
+    cwd,
+    [...BASE_SAFE_GIT_ARGS, 'config', '--name-only', '--get-regexp', UNTRUSTED_DRIVER_CONFIG_PATTERN],
+    probeLimits,
+  );
+  if (listed.code !== 0 || listed.truncated || !listed.stdout) return [];
+  const overrides = [];
+  const seen = new Set();
+  for (const raw of listed.stdout.split(/\r?\n/)) {
+    const key = raw.trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    overrides.push('-c', key.toLowerCase().endsWith('.required') ? `${key}=false` : `${key}=`);
+  }
+  return overrides;
+}
+
+async function runGitUncached(cwd, args, limits) {
+  const callerArgs = Array.isArray(args) ? args : [];
+  const driverOverrides = await untrustedDriverOverrideArgs(cwd, callerArgs, limits);
+  const safeArgs = [...BASE_SAFE_GIT_ARGS, ...driverOverrides, ...callerArgs];
+  return runGitRaw(cwd, safeArgs, limits);
 }
 
 // Git for Windows' mingw_getcwd expands junctions and short names into a fixed
@@ -367,6 +442,7 @@ module.exports = {
   OUTPUT_TRUNCATED_MARKER,
   withTruncationMarker,
   gitChildEnv,
+  baseSafeGitArgs,
   probeGitExecutable,
   resetGitExecutableProbe,
   run,
