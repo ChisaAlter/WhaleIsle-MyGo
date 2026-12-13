@@ -252,6 +252,12 @@ var diffLocaleZH = map[string]string{
 	"file.omitted":          "超出面板渲染预算，折叠其他文件后再展开",
 	"file.truncated":        "仅显示前 {count} 行",
 	"diff.highlightSkipped": "部分内容过大，未语法高亮",
+	"hunk.reviewDiscard":    "核对还原…",
+	"hunk.openLine":         "打开行",
+	"hunk.discardTitle":     "还原此差异块？",
+	"hunk.discardSubtitle":  "此差异块的未暂存更改将被丢弃，无法恢复。",
+	"hunk.discardConfirm":   "确认还原差异块",
+	"hunk.jumpToLine":       "点击跳转到第 {line} 行",
 }
 
 // diffLocaleEN mirrors @deepseek-ai/dsh-client-ui-diff/lib/types/client/locales.js (en).
@@ -294,6 +300,12 @@ var diffLocaleEN = map[string]string{
 	"file.omitted":          "Over the panel render budget; collapse other files first",
 	"file.truncated":        "Showing the first {count} lines",
 	"diff.highlightSkipped": "Some content is too large to syntax-highlight",
+	"hunk.reviewDiscard":    "Review discard…",
+	"hunk.openLine":         "Open line",
+	"hunk.discardTitle":     "Discard this hunk?",
+	"hunk.discardSubtitle":  "Unstaged changes in this hunk will be lost and cannot be undone.",
+	"hunk.discardConfirm":   "Confirm discard hunk",
+	"hunk.jumpToLine":       "Jump to line {line}",
 }
 
 // GitLocale returns the localized string from the dsh-client-ui-git dictionary.

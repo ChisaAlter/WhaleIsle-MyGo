@@ -11,6 +11,8 @@ import (
 	"github.com/egoist/mygo"
 
 	launcherctl "whaleisle/internal/app/launcher"
+	"whaleisle/internal/config"
+	"whaleisle/internal/desktop/pet"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/product"
 )
@@ -157,5 +159,53 @@ func TestIsolatedDesktopVisibleFlagKeepsPortableIsolation(t *testing.T) {
 		if err := desktopSystemIntegration(func() error { calls++; return nil }); err != nil || calls != 0 {
 			t.Fatal("visible portable run reached system integration")
 		}
+	}
+}
+
+func TestDesktopPetReadyForRunGateSwitch(t *testing.T) {
+	previousRoot := launcherctl.SetPortableDesktopRoot("")
+	t.Cleanup(func() { launcherctl.SetPortableDesktopRoot(previousRoot) })
+
+	for _, tc := range []struct {
+		name        string
+		isolated    string
+		exercisePet string
+		wantReady   bool
+	}{
+		{"normal-run", "", "", true},
+		{"isolated-default-suppressed", "1", "", false},
+		{"isolated-zero-flag-suppressed", "1", "0", false},
+		{"isolated-non-one-suppressed", "1", "true", false},
+		{"isolated-gate-exercises-pet", "1", "1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("WHALEISLE_ISOLATED", tc.isolated)
+			t.Setenv(envGateExercisePet, tc.exercisePet)
+			if got := desktopPetReadyForRun(); got != tc.wantReady {
+				t.Fatalf("isolated=%q %s=%q: desktopPetReadyForRun() = %v, want %v", tc.isolated, envGateExercisePet, tc.exercisePet, got, tc.wantReady)
+			}
+		})
+	}
+
+	// Verify that with default config (DesktopPet.Enabled == false), arming the
+	// companion under WHALEISLE_ISOLATED=1 + WHALEISLE_GATE_EXERCISE_PET=1 stays
+	// disabled and does not attempt to create a pet WebView2 window.
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	t.Setenv(envGateExercisePet, "1")
+	data := t.TempDir()
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
+	t.Setenv(paths.EnvUserData, data)
+	store, err := config.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	companion := pet.New(store)
+	t.Cleanup(companion.Close)
+	companion.SetReady(desktopPetReadyForRun())
+	if companion.Enabled {
+		t.Fatal("default desktopPet config unexpectedly enabled")
+	}
+	if companion.Error != "" {
+		t.Fatalf("unexpected desktopPet error on default-off SetReady(true): %q", companion.Error)
 	}
 }

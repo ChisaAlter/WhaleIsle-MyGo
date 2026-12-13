@@ -15,6 +15,9 @@ func RefreshExplorer(m Model) {
 		m.Tabs.Tree.Refresh()
 	}
 	m.Tabs.InvalidateSearchIndex()
+	if m.Tabs.ContentSearch != nil {
+		m.Tabs.ContentSearch.Cancel()
+	}
 	m.Tabs.explorerError = ""
 }
 

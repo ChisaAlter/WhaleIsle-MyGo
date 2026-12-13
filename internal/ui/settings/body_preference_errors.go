@@ -11,9 +11,10 @@ import (
 // bodyPreferenceErrorNotice is one field's refusal as it is being shown: the
 // sentence on screen, and whether this mount already announced it.
 type bodyPreferenceErrorNotice struct {
-	failure   string
-	stale     string
-	announced bool
+	failure    string
+	stale      string
+	staleFrame uint64
+	announced  bool
 }
 
 type bodyPreferenceErrorNotices struct {
@@ -64,9 +65,12 @@ func ClearPreferenceErrorNotices(c *ui.Context) {
 func bodyPreferenceFieldError(c *ui.Context, a *BodySettingsAccess, namespace, field, title string) func() {
 	return func() {
 		// The sentence on screen is about the attempt the user just replaced:
-		// it stays where it is, and the next result is the one that is news.
-		if row := preferenceErrorNotices(c).rows[preferenceErrorKey(a, namespace, field)]; row != nil {
+		// it stays where it is for the remainder of the click frame, and any
+		// result observed on a subsequent frame is news again even if identical.
+		notices := preferenceErrorNotices(c)
+		if row := notices.rows[preferenceErrorKey(a, namespace, field)]; row != nil {
 			row.stale = row.failure
+			row.staleFrame = notices.frame
 		}
 	}
 }
@@ -95,10 +99,12 @@ func bodyPreferenceFieldAlert(c *ui.Context, a *BodySettingsAccess, namespace, f
 	if row.failure != failure {
 		row.failure, row.announced = failure, false
 	}
-	if row.stale == failure {
+	if row.stale == failure && row.staleFrame == notices.frame {
 		row.announced = true
-	} else {
+	} else if row.stale != "" {
 		row.stale = ""
+		row.staleFrame = 0
+		row.announced = false
 	}
 	detailRaw := a.Snapshot.PreferenceErrorDetails[namespace+"."+field]
 	if detailRaw == "" {

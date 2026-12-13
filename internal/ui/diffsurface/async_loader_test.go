@@ -190,23 +190,46 @@ func TestAsyncLoaderGenerationAndRootSwitchDiscardsStaleResults(t *testing.T) {
 	rootA := `C:\mock\repo-A`
 	rootB := `C:\mock\repo-B`
 	releaseA := make(chan struct{})
+	var rootAMu sync.Mutex
+	rootAReleased := false
 	var rootAWg sync.WaitGroup
 	var staleReturned atomic.Int32
+	enterRootA := func() bool {
+		rootAMu.Lock()
+		if rootAReleased {
+			rootAMu.Unlock()
+			return false
+		}
+		rootAWg.Add(1)
+		rootAMu.Unlock()
+		return true
+	}
+	releaseRootA := func() {
+		rootAMu.Lock()
+		if !rootAReleased {
+			rootAReleased = true
+			close(releaseA)
+		}
+		rootAMu.Unlock()
+	}
+	defer releaseRootA()
 
 	withTestGitOps(t, func(ops *diffsurfaceGitOps) {
 		ops.isRepository = func(root string) bool {
 			if root == rootA {
-				rootAWg.Add(1)
-				defer rootAWg.Done()
-				<-releaseA
+				if enterRootA() {
+					defer rootAWg.Done()
+					<-releaseA
+				}
 			}
 			return true
 		}
 		ops.changes = func(root string) ([]git.Change, error) {
 			if root == rootA {
-				rootAWg.Add(1)
-				defer rootAWg.Done()
-				<-releaseA
+				if enterRootA() {
+					defer rootAWg.Done()
+					<-releaseA
+				}
 				staleReturned.Add(1)
 				return []git.Change{{Path: "stale.txt", Worktree: 'M'}}, nil
 			}
@@ -217,18 +240,20 @@ func TestAsyncLoaderGenerationAndRootSwitchDiscardsStaleResults(t *testing.T) {
 		}
 		ops.readRepoStatus = func(ctx context.Context, root string) (git.RepositoryStatus, error) {
 			if root == rootA {
-				rootAWg.Add(1)
-				defer rootAWg.Done()
-				<-releaseA
+				if enterRootA() {
+					defer rootAWg.Done()
+					<-releaseA
+				}
 				return git.RepositoryStatus{IsRepo: true, Branch: "stale-a"}, nil
 			}
 			return git.RepositoryStatus{IsRepo: true, Branch: "fresh-b"}, nil
 		}
 		ops.diffHEAD = func(root, relPath string) (string, error) {
 			if root == rootA {
-				rootAWg.Add(1)
-				defer rootAWg.Done()
-				<-releaseA
+				if enterRootA() {
+					defer rootAWg.Done()
+					<-releaseA
+				}
 				staleReturned.Add(1)
 				return "diff --git a/stale.txt b/stale.txt\n--- a/stale.txt\n+++ b/stale.txt\n@@ -1 +1 @@\n-old\n+stale-a\n", nil
 			}
@@ -236,18 +261,20 @@ func TestAsyncLoaderGenerationAndRootSwitchDiscardsStaleResults(t *testing.T) {
 		}
 		ops.branchesContext = func(ctx context.Context, root string) ([]git.Branch, error) {
 			if root == rootA {
-				rootAWg.Add(1)
-				defer rootAWg.Done()
-				<-releaseA
+				if enterRootA() {
+					defer rootAWg.Done()
+					<-releaseA
+				}
 				return []git.Branch{{Name: "branch-a", Current: true}}, nil
 			}
 			return []git.Branch{{Name: "branch-b", Current: true}}, nil
 		}
 		ops.prepareDiscard = func(root, path string) (git.DiscardPlan, error) {
 			if root == rootA {
-				rootAWg.Add(1)
-				defer rootAWg.Done()
-				<-releaseA
+				if enterRootA() {
+					defer rootAWg.Done()
+					<-releaseA
+				}
 				return git.DiscardPlan{Path: "stale.txt"}, nil
 			}
 			return git.DiscardPlan{Path: path}, nil
@@ -276,7 +303,7 @@ func TestAsyncLoaderGenerationAndRootSwitchDiscardsStaleResults(t *testing.T) {
 	}, tt.Frame)
 
 	// Now unblock slow rootA workers; stale results must be dropped.
-	close(releaseA)
+	releaseRootA()
 	rootAWg.Wait()
 	for range 3 {
 		tt.Frame()
@@ -311,8 +338,29 @@ func TestAsyncLoaderGenerationAndRootSwitchDiscardsStaleResults(t *testing.T) {
 func TestAsyncLoaderSameRootForceBumpDiscardsOldGeneration(t *testing.T) {
 	root := `C:\mock\repo-same-root-gen`
 	releaseGen1 := make(chan struct{})
+	var gen1Mu sync.Mutex
+	gen1Released := false
 	var gen1Wg sync.WaitGroup
 	var diffAttempt atomic.Int32
+	enterGen1 := func() bool {
+		gen1Mu.Lock()
+		if gen1Released {
+			gen1Mu.Unlock()
+			return false
+		}
+		gen1Wg.Add(1)
+		gen1Mu.Unlock()
+		return true
+	}
+	releaseGen1Once := func() {
+		gen1Mu.Lock()
+		if !gen1Released {
+			gen1Released = true
+			close(releaseGen1)
+		}
+		gen1Mu.Unlock()
+	}
+	defer releaseGen1Once()
 
 	withTestGitOps(t, func(ops *diffsurfaceGitOps) {
 		ops.isRepository = func(root string) bool { return true }
@@ -325,9 +373,10 @@ func TestAsyncLoaderSameRootForceBumpDiscardsOldGeneration(t *testing.T) {
 		}
 		ops.diffHEAD = func(root, relPath string) (string, error) {
 			if diffAttempt.Add(1) == 1 {
-				gen1Wg.Add(1)
-				defer gen1Wg.Done()
-				<-releaseGen1
+				if enterGen1() {
+					defer gen1Wg.Done()
+					<-releaseGen1
+				}
 				return "diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1 +1 @@\n-old\n+gen1-stale\n", nil
 			}
 			return "diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1 +1 @@\n-old\n+gen2-fresh\n", nil
@@ -352,7 +401,7 @@ func TestAsyncLoaderSameRootForceBumpDiscardsOldGeneration(t *testing.T) {
 	}, tt.Frame)
 
 	// Unblock slow gen-1 diff; it must not overwrite gen-2 diff or cache.
-	close(releaseGen1)
+	releaseGen1Once()
 	gen1Wg.Wait()
 	for range 3 {
 		tt.Frame()

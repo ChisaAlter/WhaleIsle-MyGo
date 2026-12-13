@@ -51,6 +51,13 @@ type Tabs struct {
 	closeSaving                       bool
 	Tree                              *workspacefs.DirectoryTree `json:"-"`
 	Search                            *workspacefs.Search        `json:"-"`
+	ContentSearch                     *workspacefs.ContentSearch `json:"-"`
+	searchMode                        fileSearchMode
+	contentCaseSensitive              bool
+	contentWholeWord                  bool
+	contentRegex                      bool
+	contentCollapsed                  map[string]bool
+	selectedContentHit                string
 }
 type WorkspaceTabs struct {
 	// AutoRefreshDisabled is opt-out, so new workspaces watch by default.
@@ -94,15 +101,28 @@ type FileTab struct {
 	sourceLineRich                            [][]ui.Span
 	virtualLists                              map[string]*ui.ListState
 	findOpen                                  bool
+	findReplaceOpen                           bool
 	findQuery                                 string
+	findReplaceQuery                          string
 	findLastQuery                             string
+	findCaseSensitive                         bool
+	findWholeWord                             bool
+	findRegex                                 bool
+	findRegexInvalid                          bool
 	findMatchIndex                            int
 	findScrollPending                         bool
 	findFocusPending                          bool
+	findReplaceFocusPending                   bool
+	findReturnFocusPending                    bool
 	findCacheValid                            bool
-	findCacheVer                              uint64
+	findCacheVersion                          uint64
 	findCacheQuery                            string
+	findCacheFlags                            uint8
 	findCacheMatches                          []previewMatch
+	findCacheRegexInvalid                     bool
+	pendingReplace                            *pendingReplaceOp
+	jumpOpen                                  bool
+	jumpFocusPending                          bool
 	revealMatchStart, revealMatchEnd          int
 	revealMatchPending                        bool
 	editBuffer                                *ui.TextBuffer
@@ -577,6 +597,11 @@ func (t *Tabs) Bind(binding, root string) {
 	if t.Search != nil {
 		t.Search.Cancel()
 	}
+	if t.ContentSearch != nil {
+		t.ContentSearch.Cancel()
+	}
+	t.contentCollapsed = nil
+	t.selectedContentHit = ""
 	if t.Tree != nil {
 		t.Tree.Cancel()
 	}
