@@ -213,17 +213,250 @@ func isIdentifierWordRune(r rune) bool {
 	return r == '_' || unicode.IsDigit(r) || (unicode.IsLetter(r) && !unicode.Is(unicode.Han, r))
 }
 
-func isWholeWordMatch(runes []rune, start, end int) bool {
-	if start >= end || start < 0 || end > len(runes) {
+func isWholeWordMatchBytes(text string, bStart, bEnd int) bool {
+	if bStart >= bEnd || bStart < 0 || bEnd > len(text) {
 		return false
 	}
-	if isIdentifierWordRune(runes[start]) && start > 0 && isIdentifierWordRune(runes[start-1]) {
-		return false
+	firstRune, _ := utf8.DecodeRuneInString(text[bStart:bEnd])
+	if isIdentifierWordRune(firstRune) && bStart > 0 {
+		prevRune, _ := utf8.DecodeLastRuneInString(text[:bStart])
+		if isIdentifierWordRune(prevRune) {
+			return false
+		}
 	}
-	if isIdentifierWordRune(runes[end-1]) && end < len(runes) && isIdentifierWordRune(runes[end]) {
-		return false
+	lastRune, _ := utf8.DecodeLastRuneInString(text[bStart:bEnd])
+	if isIdentifierWordRune(lastRune) && bEnd < len(text) {
+		nextRune, _ := utf8.DecodeRuneInString(text[bEnd:])
+		if isIdentifierWordRune(nextRune) {
+			return false
+		}
 	}
 	return true
+}
+
+func toLowerASCIIByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+func countRunesInString(s string) int {
+	n := 0
+	i := 0
+	for i < len(s) {
+		if i+8 <= len(s) {
+			v := uint64(s[i]) | uint64(s[i+1])<<8 | uint64(s[i+2])<<16 | uint64(s[i+3])<<24 |
+				uint64(s[i+4])<<32 | uint64(s[i+5])<<40 | uint64(s[i+6])<<48 | uint64(s[i+7])<<56
+			if v&0x8080808080808080 == 0 {
+				n += 8
+				i += 8
+				continue
+			}
+		}
+		if s[i] < utf8.RuneSelf {
+			n++
+			i++
+			continue
+		}
+		_, sz := utf8.DecodeRuneInString(s[i:])
+		n++
+		i += sz
+	}
+	return n
+}
+
+func findSourceMatchesLiteralCaseSensitive(text, query string, lines []sourceLine, wholeWord bool) []previewMatch {
+	qByteLen := len(query)
+	if qByteLen == 0 || qByteLen > len(text) {
+		return nil
+	}
+	qRuneLen := countRunesInString(query)
+	var out []previewMatch
+	lineIdx := 0
+	searchPos := 0
+	countedByte := 0
+	runePos := 0
+	limit := len(text) - qByteLen
+	for searchPos <= limit {
+		rel := strings.Index(text[searchPos:], query)
+		if rel < 0 {
+			break
+		}
+		bStart := searchPos + rel
+		bEnd := bStart + qByteLen
+		if wholeWord && !isWholeWordMatchBytes(text, bStart, bEnd) {
+			_, sz := utf8.DecodeRuneInString(text[bStart:])
+			searchPos = bStart + sz
+			continue
+		}
+		if bStart > countedByte {
+			runePos += countRunesInString(text[countedByte:bStart])
+		}
+		rStart := runePos
+		rEnd := rStart + qRuneLen
+		countedByte = bEnd
+		runePos = rEnd
+		out = append(out, makePreviewMatch(rStart, rEnd, lines, &lineIdx))
+		searchPos = bEnd
+	}
+	return out
+}
+
+func findSourceMatchesLiteralASCIIFold(text, query string, lines []sourceLine, wholeWord bool) []previewMatch {
+	qLen := len(query)
+	if qLen == 0 || qLen > len(text) {
+		return nil
+	}
+	var stackBuf [64]byte
+	var lowerQuery []byte
+	if qLen <= len(stackBuf) {
+		lowerQuery = stackBuf[:qLen]
+	} else {
+		lowerQuery = make([]byte, qLen)
+	}
+	for i := 0; i < qLen; i++ {
+		lowerQuery[i] = toLowerASCIIByte(query[i])
+	}
+
+	firstLower := lowerQuery[0]
+	firstUpper := firstLower
+	if firstLower >= 'a' && firstLower <= 'z' {
+		firstUpper = firstLower - ('a' - 'A')
+	}
+
+	var out []previewMatch
+	lineIdx := 0
+	searchPos := 0
+	countedByte := 0
+	runePos := 0
+	limit := len(text) - qLen
+	nextLo := -1
+	nextHi := -1
+
+	for searchPos <= limit {
+		var bStart int
+		if firstLower == firstUpper {
+			rel := strings.IndexByte(text[searchPos:], firstLower)
+			if rel < 0 {
+				break
+			}
+			bStart = searchPos + rel
+		} else {
+			if nextLo < searchPos {
+				if rel := strings.IndexByte(text[searchPos:], firstLower); rel >= 0 {
+					nextLo = searchPos + rel
+				} else {
+					nextLo = len(text)
+				}
+			}
+			if nextHi < searchPos {
+				if rel := strings.IndexByte(text[searchPos:], firstUpper); rel >= 0 {
+					nextHi = searchPos + rel
+				} else {
+					nextHi = len(text)
+				}
+			}
+			bStart = nextLo
+			if nextHi < bStart {
+				bStart = nextHi
+			}
+		}
+		if bStart > limit {
+			break
+		}
+
+		matched := true
+		for j := 1; j < qLen; j++ {
+			if toLowerASCIIByte(text[bStart+j]) != lowerQuery[j] {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			searchPos = bStart + 1
+			continue
+		}
+		bEnd := bStart + qLen
+		if wholeWord && !isWholeWordMatchBytes(text, bStart, bEnd) {
+			searchPos = bStart + 1
+			continue
+		}
+		if bStart > countedByte {
+			runePos += countRunesInString(text[countedByte:bStart])
+		}
+		rStart := runePos
+		rEnd := rStart + qLen
+		countedByte = bEnd
+		runePos = rEnd
+		out = append(out, makePreviewMatch(rStart, rEnd, lines, &lineIdx))
+		searchPos = bEnd
+	}
+	return out
+}
+
+func findSourceMatchesStreamingRunes(text, query string, lines []sourceLine, opts findMatchOptions) []previewMatch {
+	queryRunes := []rune(query)
+	qLen := len(queryRunes)
+	if qLen == 0 {
+		return nil
+	}
+	if !opts.caseSensitive {
+		for i, r := range queryRunes {
+			queryRunes[i] = unicode.ToLower(r)
+		}
+	}
+	firstQueryRune := queryRunes[0]
+
+	var out []previewMatch
+	lineIdx := 0
+	bPos := 0
+	rPos := 0
+
+	for bPos < len(text) {
+		r, sz := utf8.DecodeRuneInString(text[bPos:])
+		cmp := r
+		if !opts.caseSensitive {
+			cmp = unicode.ToLower(r)
+		}
+		if cmp != firstQueryRune {
+			bPos += sz
+			rPos++
+			continue
+		}
+
+		curByte := bPos + sz
+		matched := true
+		for j := 1; j < qLen; j++ {
+			if curByte >= len(text) {
+				return out
+			}
+			nr, nsz := utf8.DecodeRuneInString(text[curByte:])
+			ncmp := nr
+			if !opts.caseSensitive {
+				ncmp = unicode.ToLower(nr)
+			}
+			if ncmp != queryRunes[j] {
+				matched = false
+				break
+			}
+			curByte += nsz
+		}
+		if !matched {
+			bPos += sz
+			rPos++
+			continue
+		}
+		if opts.wholeWord && !isWholeWordMatchBytes(text, bPos, curByte) {
+			bPos += sz
+			rPos++
+			continue
+		}
+		out = append(out, makePreviewMatch(rPos, rPos+qLen, lines, &lineIdx))
+		bPos = curByte
+		rPos += qLen
+	}
+	return out
 }
 
 func makePreviewMatch(start, end int, lines []sourceLine, lineIdx *int) previewMatch {
@@ -272,10 +505,6 @@ func findSourceMatchesWithOptions(text, query string, lines []sourceLine, opts f
 		if len(byteSpans) == 0 {
 			return nil, false
 		}
-		var textRunes []rune
-		if opts.wholeWord {
-			textRunes = []rune(text)
-		}
 		out := make([]previewMatch, 0, len(byteSpans))
 		bytePos := 0
 		runePos := 0
@@ -299,7 +528,7 @@ func findSourceMatchesWithOptions(text, query string, lines []sourceLine, opts f
 			if rStart < prevEnd || (rStart == prevStart && rEnd == prevEnd) {
 				continue
 			}
-			if opts.wholeWord && !isWholeWordMatch(textRunes, rStart, rEnd) {
+			if opts.wholeWord && !isWholeWordMatchBytes(text, bStart, bEnd) {
 				continue
 			}
 			out = append(out, makePreviewMatch(rStart, rEnd, lines, &lineIdx))
@@ -311,46 +540,32 @@ func findSourceMatchesWithOptions(text, query string, lines []sourceLine, opts f
 	if text == "" {
 		return nil, false
 	}
-	textRunes := []rune(text)
-	queryRunes := []rune(query)
-	if len(queryRunes) == 0 || len(queryRunes) > len(textRunes) {
-		return nil, false
+	if !utf8.ValidString(query) || strings.ContainsRune(query, utf8.RuneError) {
+		return findSourceMatchesStreamingRunes(text, query, lines, opts), false
 	}
-	cmpText := textRunes
-	cmpQuery := queryRunes
-	if !opts.caseSensitive {
-		cmpText = make([]rune, len(textRunes))
-		for i, r := range textRunes {
-			cmpText[i] = unicode.ToLower(r)
+	if opts.caseSensitive {
+		return findSourceMatchesLiteralCaseSensitive(text, query, lines, opts.wholeWord), false
+	}
+	asciiOnly := true
+	hasI := false
+	hasK := false
+	for i := 0; i < len(query); i++ {
+		b := query[i]
+		if b >= utf8.RuneSelf {
+			asciiOnly = false
+			break
 		}
-		cmpQuery = make([]rune, len(queryRunes))
-		for i, r := range queryRunes {
-			cmpQuery[i] = unicode.ToLower(r)
+		switch b {
+		case 'i', 'I':
+			hasI = true
+		case 'k', 'K':
+			hasK = true
 		}
 	}
-	var out []previewMatch
-	lineIdx := 0
-	qLen := len(cmpQuery)
-	for i := 0; i <= len(cmpText)-qLen; {
-		matched := true
-		for j := 0; j < qLen; j++ {
-			if cmpText[i+j] != cmpQuery[j] {
-				matched = false
-				break
-			}
-		}
-		if !matched {
-			i++
-			continue
-		}
-		if opts.wholeWord && !isWholeWordMatch(textRunes, i, i+qLen) {
-			i++
-			continue
-		}
-		out = append(out, makePreviewMatch(i, i+qLen, lines, &lineIdx))
-		i += qLen
+	if asciiOnly && !(hasI && strings.Contains(text, "\u0130")) && !(hasK && strings.Contains(text, "\u212a")) {
+		return findSourceMatchesLiteralASCIIFold(text, query, lines, opts.wholeWord), false
 	}
-	return out, false
+	return findSourceMatchesStreamingRunes(text, query, lines, opts), false
 }
 
 func activeFindMatchForTab(t *FileTab, text string, lines []sourceLine) ([]previewMatch, int) {

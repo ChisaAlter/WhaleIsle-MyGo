@@ -114,3 +114,88 @@ func BenchmarkReadOnlyPreviewViewportWithFind(b *testing.B) {
 		}
 	}
 }
+
+const oneMiBPreviewSampleBytes = (1 << 20) - 1 // 1,048,575 bytes (workspacefs preview limit)
+
+func buildOneMiBGoSourceSample() string {
+	var b strings.Builder
+	b.Grow(oneMiBPreviewSampleBytes + 256)
+	b.WriteString("package sample\n\nimport \"fmt\"\n\n")
+	for i := 0; b.Len() < oneMiBPreviewSampleBytes; i++ {
+		if i == 3000 {
+			fmt.Fprintf(&b, "func handleRare_%05d(count int) string {\n\treturn fmt.Sprintf(\"rareNeedleToken:%%d\", count)\n}\n\n", i)
+			continue
+		}
+		fmt.Fprintf(&b,
+			"func processRecord_%05d(input int, offset int) int {\n"+
+				"\tsum := input + offset + %d\n"+
+				"\tif sum > 1000 {\n"+
+				"\t\tmyValue := sum - 500\n"+
+				"\t\treturn myValue\n"+
+				"\t}\n"+
+				"\tvalue := sum * 2\n"+
+				"\tvalue_extra := value + 1\n"+
+				"\treturn value_extra\n"+
+				"}\n\n",
+			i, i,
+		)
+	}
+	s := b.String()
+	if len(s) > oneMiBPreviewSampleBytes {
+		s = s[:oneMiBPreviewSampleBytes]
+	}
+	return s
+}
+
+func BenchmarkInFileFind1MiB(b *testing.B) {
+	text := buildOneMiBGoSourceSample()
+	lines := sourceLines([]rune(text))
+
+	cases := []struct {
+		name  string
+		query string
+		opts  findMatchOptions
+	}{
+		{
+			name:  "CaseInsensitiveLiteral_Rare",
+			query: "rareNeedleToken",
+			opts:  findMatchOptions{},
+		},
+		{
+			name:  "CaseInsensitiveLiteral_Common",
+			query: "value",
+			opts:  findMatchOptions{},
+		},
+		{
+			name:  "CaseSensitiveLiteral_Common",
+			query: "value",
+			opts:  findMatchOptions{caseSensitive: true},
+		},
+		{
+			name:  "WholeWord",
+			query: "value",
+			opts:  findMatchOptions{wholeWord: true},
+		},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.SetBytes(int64(len(text)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			var count int
+			for range b.N {
+				matches, invalid := findSourceMatchesWithOptions(text, tc.query, lines, tc.opts)
+				if invalid {
+					b.Fatal("unexpected invalid regex result")
+				}
+				count = len(matches)
+			}
+			b.StopTimer()
+			if count == 0 {
+				b.Fatalf("expected non-zero matches for %s", tc.name)
+			}
+			b.ReportMetric(float64(count), "matches")
+		})
+	}
+}

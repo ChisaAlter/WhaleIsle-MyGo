@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 
@@ -512,5 +513,301 @@ func TestFE04LargePagedFileCJKLongLinesWrapAndMultiMatchHighlight(t *testing.T) 
 	}
 	if !tt.HasText("目标分页行：第650行包含 needleToken 标记") {
 		t.Fatalf("Ctrl+G did not load page 2 and scroll to line 650; eof=%v reveal=%d texts=%v", tab.textPage.EOF, tab.revealLine, tt.Texts())
+	}
+}
+
+func isWholeWordMatchNaiveRef(runes []rune, start, end int) bool {
+	if start >= end || start < 0 || end > len(runes) {
+		return false
+	}
+	if isIdentifierWordRune(runes[start]) && start > 0 && isIdentifierWordRune(runes[start-1]) {
+		return false
+	}
+	if isIdentifierWordRune(runes[end-1]) && end < len(runes) && isIdentifierWordRune(runes[end]) {
+		return false
+	}
+	return true
+}
+
+func findSourceMatchesNaiveRef(text, query string, lines []sourceLine, opts findMatchOptions) []previewMatch {
+	if query == "" || text == "" {
+		return nil
+	}
+	textRunes := []rune(text)
+	queryRunes := []rune(query)
+	if len(queryRunes) == 0 || len(queryRunes) > len(textRunes) {
+		return nil
+	}
+	cmpText := textRunes
+	cmpQuery := queryRunes
+	if !opts.caseSensitive {
+		cmpText = make([]rune, len(textRunes))
+		for i, r := range textRunes {
+			cmpText[i] = unicode.ToLower(r)
+		}
+		cmpQuery = make([]rune, len(queryRunes))
+		for i, r := range queryRunes {
+			cmpQuery[i] = unicode.ToLower(r)
+		}
+	}
+	var out []previewMatch
+	lineIdx := 0
+	qLen := len(cmpQuery)
+	for i := 0; i <= len(cmpText)-qLen; {
+		matched := true
+		for j := 0; j < qLen; j++ {
+			if cmpText[i+j] != cmpQuery[j] {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			i++
+			continue
+		}
+		if opts.wholeWord && !isWholeWordMatchNaiveRef(textRunes, i, i+qLen) {
+			i++
+			continue
+		}
+		out = append(out, makePreviewMatch(i, i+qLen, lines, &lineIdx))
+		i += qLen
+	}
+	return out
+}
+
+func TestFindSourceMatchesLiteralEquivalenceWithNaiveReference(t *testing.T) {
+	longQuery := strings.Repeat("AbCdEfGh", 10) // 80 bytes (> 64-byte stack buffer)
+	cases := []struct {
+		name  string
+		text  string
+		query string
+	}{
+		{
+			name:  "empty_text",
+			text:  "",
+			query: "abc",
+		},
+		{
+			name:  "empty_query",
+			text:  "abc",
+			query: "",
+		},
+		{
+			name:  "query_longer_than_text",
+			text:  "hi",
+			query: "hello",
+		},
+		{
+			name:  "multibyte_cjk_emoji_mixed",
+			text:  "第一行 🚀 userId 你好userId世界\n🚀userId🚀 myUserId USERID userId_extra\n",
+			query: "userId",
+		},
+		{
+			name:  "cjk_query",
+			text:  "第一行 🚀 你好世界\nSecond line 你好🌍世界 and 你好世界\n",
+			query: "你好",
+		},
+		{
+			name:  "emoji_query",
+			text:  "🚀alpha🚀beta🚀\n🚀gamma\n",
+			query: "🚀",
+		},
+		{
+			name:  "accented_latin_case_fold",
+			text:  "Café CAFÉ café über ÜBER Straße\n",
+			query: "café",
+		},
+		{
+			name:  "greek_case_fold",
+			text:  "Σίγμα σίγμα ΣΊΓΜΑ αβγ\n",
+			query: "σίγμα",
+		},
+		{
+			name:  "cyrillic_case_fold",
+			text:  "Привет ПРИВЕТ привет мир\n",
+			query: "привет",
+		},
+		{
+			name:  "kelvin_sign_with_ascii_k",
+			text:  "100K 200k 300K Kelvin kelvin KELVIN myKelvin\n",
+			query: "k",
+		},
+		{
+			name:  "kelvin_sign_with_ascii_word",
+			text:  "100K Kelvin kelvin KELVIN myKelvin Kelvin_extra\n",
+			query: "kelvin",
+		},
+		{
+			name:  "kelvin_sign_query",
+			text:  "100K 200k 300K Kelvin kelvin\n",
+			query: "Kelvin",
+		},
+		{
+			name:  "turkish_dotted_I_with_ascii_i",
+			text:  "İstanbul istanbul ISTANBUL myİ\n",
+			query: "istanbul",
+		},
+		{
+			name:  "whole_word_reject_then_overlap_aaab",
+			text:  "aaab aaa aa aaaa baaa\n",
+			query: "aa",
+		},
+		{
+			name:  "whole_word_reject_then_overlap_ababa",
+			text:  "ababa aba _aba aba_ 你好aba世界\n",
+			query: "aba",
+		},
+		{
+			name:  "whole_word_reject_single_rune_advance",
+			text:  "xfoo foo_foo foo foo_\n",
+			query: "foo",
+		},
+		{
+			name:  "non_letter_ascii_prefix",
+			text:  "_id := 1\nmy_id := 2\n_ID := 3\n",
+			query: "_id",
+		},
+		{
+			name:  "punctuation_query",
+			text:  "a := 1\nb := 2\nc :=:= 3\n",
+			query: ":=",
+		},
+		{
+			name:  "long_ascii_query_over_64_bytes",
+			text:  "prefix " + strings.ToLower(longQuery) + " middle " + strings.ToUpper(longQuery) + " suffix\n",
+			query: longQuery,
+		},
+		{
+			name:  "invalid_utf8_in_text_valid_query",
+			text:  "prefix \xff\xfe userId \x80\x81 你好userId世界 \xc3userId\xe2\x82\n",
+			query: "userId",
+		},
+		{
+			name:  "invalid_utf8_in_query",
+			text:  "a\xffb a\xfeb a\ufffdb a\xff\xffb\n",
+			query: "a\xffb",
+		},
+		{
+			name:  "rune_error_in_query",
+			text:  "a\xffb a\xfeb a\ufffdb\n",
+			query: "\ufffd",
+		},
+	}
+
+	optCombos := []findMatchOptions{
+		{caseSensitive: false, wholeWord: false},
+		{caseSensitive: true, wholeWord: false},
+		{caseSensitive: false, wholeWord: true},
+		{caseSensitive: true, wholeWord: true},
+	}
+
+	for _, tc := range cases {
+		lines := sourceLines([]rune(tc.text))
+		for _, opts := range optCombos {
+			got, inv := findSourceMatchesWithOptions(tc.text, tc.query, lines, opts)
+			if inv {
+				t.Fatalf("%s opts=%+v: unexpected invalid regex flag", tc.name, opts)
+			}
+			want := findSourceMatchesNaiveRef(tc.text, tc.query, lines, opts)
+			if len(got) != len(want) {
+				t.Fatalf("%s opts=%+v: len(got)=%d want=%d\ngot:  %+v\nwant: %+v", tc.name, opts, len(got), len(want), got, want)
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("%s opts=%+v: match[%d]=%+v want=%+v", tc.name, opts, i, got[i], want[i])
+				}
+			}
+		}
+	}
+}
+
+func TestFindSourceMatchesRegexWholeWordBytes(t *testing.T) {
+	text := "你好userId世界\nmyUserId\n🚀user_1🚀\n\xc3token\xe2\x82\n"
+	lines := sourceLines([]rune(text))
+
+	matches, inv := findSourceMatchesWithOptions(text, `user[A-Za-z0-9_]+`, lines, findMatchOptions{
+		regex:     true,
+		wholeWord: true,
+	})
+	if inv || len(matches) != 2 {
+		t.Fatalf("regex wholeWord matches = %d (inv=%v), want 2: %+v", len(matches), inv, matches)
+	}
+	runes := []rune(text)
+	if got := string(runes[matches[0].start:matches[0].end]); got != "userId" {
+		t.Fatalf("match[0] = %q, want %q", got, "userId")
+	}
+	if got := string(runes[matches[1].start:matches[1].end]); got != "user_1" {
+		t.Fatalf("match[1] = %q, want %q", got, "user_1")
+	}
+
+	// Zero-length regex matches must be rejected by wholeWord just like before.
+	zeroMatches, inv := findSourceMatchesWithOptions("ab\ncd", `(?m)^`, sourceLines([]rune("ab\ncd")), findMatchOptions{
+		regex:     true,
+		wholeWord: true,
+	})
+	if inv || len(zeroMatches) != 0 {
+		t.Fatalf("zero-length regex wholeWord matches = %d (inv=%v), want 0", len(zeroMatches), inv)
+	}
+}
+
+func TestFindSourceMatches1MiBNoFullDocumentAllocation(t *testing.T) {
+	text := buildOneMiBGoSourceSample()
+	lines := sourceLines([]rune(text))
+
+	const maxBytesPerOp = 64 * 1024 // Well below the 4-8 MiB full-document []rune allocation.
+
+	checks := []struct {
+		name      string
+		query     string
+		opts      findMatchOptions
+		wantCount int
+	}{
+		{
+			name:      "CaseInsensitiveLiteral_Rare",
+			query:     "rareNeedleToken",
+			opts:      findMatchOptions{},
+			wantCount: 1,
+		},
+		{
+			name:      "CaseSensitiveLiteral_Rare",
+			query:     "rareNeedleToken",
+			opts:      findMatchOptions{caseSensitive: true},
+			wantCount: 1,
+		},
+		{
+			name:      "WholeWord_Rare",
+			query:     "rareNeedleToken",
+			opts:      findMatchOptions{wholeWord: true},
+			wantCount: 1,
+		},
+		{
+			name:      "StreamingRunes_NonASCII_ZeroMatch",
+			query:     "你好世界",
+			opts:      findMatchOptions{},
+			wantCount: 0,
+		},
+		{
+			name:      "RegexWholeWord_Rare",
+			query:     `rareNeedle[A-Za-z]+`,
+			opts:      findMatchOptions{regex: true, wholeWord: true},
+			wantCount: 1,
+		},
+	}
+
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			res := testing.Benchmark(func(b *testing.B) {
+				b.ReportAllocs()
+				for range b.N {
+					matches, inv := findSourceMatchesWithOptions(text, tc.query, lines, tc.opts)
+					if inv || len(matches) != tc.wantCount {
+						b.Fatalf("got %d matches (inv=%v), want %d", len(matches), inv, tc.wantCount)
+					}
+				}
+			})
+			if bytesPerOp := res.AllocedBytesPerOp(); bytesPerOp > maxBytesPerOp {
+				t.Fatalf("%s allocated %d B/op (limit %d B/op), indicating unexpected full-document allocation", tc.name, bytesPerOp, maxBytesPerOp)
+			}
+		})
 	}
 }
