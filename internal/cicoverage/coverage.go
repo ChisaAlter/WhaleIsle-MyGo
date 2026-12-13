@@ -60,16 +60,7 @@ var UncoveredExemptions = map[string]string{
 // packages not yet wired into -race). Stale entries whose package gains full
 // -race coverage or loses its tests fail TestAllTestedPackagesRaceCoveredByCI.
 var RaceUncoveredExemptions = map[string]string{
-	"./internal/desktop/editors":                           "Windows-only install path expansion and globbing assertions; runs on windows-latest without -race",
-	"./internal/desktop/importer":                          "Windows Electron profile path layout assertions; runs on windows-latest without -race",
-	"./internal/desktop/media":                             "Windows font-loading raster assertions fail on Linux fontconfig; runs on windows-latest without -race",
-	"./internal/desktop/pet":                               "anime4k provenance test asserts CRLF checkout bytes produced by windows-latest core.autocrlf=true; runs on windows-latest without -race",
-	"./internal/desktop/sshremote":                         "Windows DPAPI/credential tunnel secret migration assertions; runs on windows-latest without -race",
-	"./internal/installhealth":                             "Windows installer health check setup fails on Linux; runs on windows-latest without -race",
-	"./internal/ui/chat":                                   "Windows-only file:// path decoding, font metrics, and layout assertions (portability debt); runs on windows-latest without -race",
-	"./internal/ui/files":                                  "Windows-only file:// path decoding and local path assertions (portability debt); runs on windows-latest without -race",
-	"./internal/ui/market":                                 "Windows animated SVG static-frame rendering assertion fails on Linux; runs on windows-latest without -race",
-	"./internal/ui/pluginmanager":                          "Windows dark-theme button pixel assertion fails on Linux; runs on windows-latest without -race",
+	"./internal/installhealth":                             "all source and test files are //go:build windows (Win32 JobObject, Restart Manager rstrtmgr.dll, CreateToolhelp32Snapshot for NSIS installer); runs on windows-latest without -race",
 	"./third_party/mygo":                                   "vendored third_party/mygo root package runs without -race in go-quality",
 	"./third_party/mygo/cmd/mygo":                          "vendored third_party/mygo CLI package runs without -race in go-quality",
 	"./third_party/mygo/examples/counter-native":           "vendored third_party/mygo example package runs without -race in go-quality",

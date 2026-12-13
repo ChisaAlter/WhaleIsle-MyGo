@@ -82,6 +82,13 @@ func sharedModule() (wazero.Runtime, wazero.CompiledModule, error) {
 	return sharedRT, sharedMod, sharedErr
 }
 
+// Warmup compiles the embedded resvg WASM module once so one-time compilation
+// cost is not charged against a caller's per-render deadline.
+func Warmup() error {
+	_, _, err := sharedModule()
+	return err
+}
+
 // Context owns a wazero runtime and the instantiated resvg module. It is NOT safe for concurrent
 // use; create one per rasterisation (as png_converter.go already does).
 type Context struct {

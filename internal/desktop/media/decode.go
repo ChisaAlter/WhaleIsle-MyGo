@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -35,7 +36,15 @@ const rasterVersion = "resvg-0.46.0/1"
 const animationBudget = 48 << 20
 
 // rasterHook observes resvg output (tests read the pixels back).
-var rasterHook func([]byte)
+var rasterHook atomic.Pointer[func([]byte)]
+
+func setRasterHook(fn func([]byte)) {
+	if fn == nil {
+		rasterHook.Store(nil)
+		return
+	}
+	rasterHook.Store(&fn)
+}
 
 type worker struct {
 	svc    *Service
@@ -316,6 +325,15 @@ func (w *worker) decodeSVG(ctx context.Context, key Key, data []byte) *result {
 	if w.raster == nil {
 		w.raster = svgrender.NewRasterizer()
 	}
+	// Ensure one-time process-wide WASM compilation completes before the
+	// per-render timeout starts so slow instrumented builds (-race) do not
+	// fail the first SVG raster with a spurious deadline exceeded.
+	if err := svgrender.Warmup(); err != nil {
+		return &result{fail: FailCorrupt}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	w.svc.rasters.Add(1)
@@ -326,8 +344,8 @@ func (w *worker) decodeSVG(ctx context.Context, key Key, data []byte) *result {
 		}
 		return &result{fail: FailCorrupt}
 	}
-	if rasterHook != nil {
-		rasterHook(out)
+	if hook := rasterHook.Load(); hook != nil && *hook != nil {
+		(*hook)(out)
 	}
 	bmp, err := ui.DecodeBitmap(out)
 	if err != nil {

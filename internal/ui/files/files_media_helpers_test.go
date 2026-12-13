@@ -8,9 +8,11 @@ import (
 )
 
 // awaitPreview waits for a preview's media request to settle without
-// starting its animation clock.
+// starting its animation clock. The budget accommodates one-time wazero WASM
+// compilation (e.g. libavif/resvg) under -race on contended CI runners while
+// still returning immediately once the handle leaves media.Pending.
 func awaitPreview(p *imagePreview) *imagePreview {
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		h := filesMedia().Request(p.lease, p.key, p.src)
 		if h.State() != media.Pending {
