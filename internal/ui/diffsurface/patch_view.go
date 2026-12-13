@@ -26,12 +26,13 @@ const (
 )
 
 type patchRowKey struct {
-	file  string
-	kind  patchItemKind
-	hunk  int
-	row   int
-	split bool
-	wrap  bool
+	file     string
+	kind     patchItemKind
+	hunk     int
+	row      int
+	split    bool
+	wrap     bool
+	fontSize int
 }
 
 type patchListItem struct {
@@ -95,18 +96,20 @@ func paintDiffControls(c *ui.Context, m Model) {
 }
 
 type preparedPatchDoc struct {
-	source  string
-	files   []patchFile
-	split   bool
-	wrap    bool
-	items   []patchListItem
-	maxRowW float32
+	source   string
+	files    []patchFile
+	split    bool
+	wrap     bool
+	fontSize int
+	items    []patchListItem
+	maxRowW  float32
 }
 
 type preparedPatchKey struct {
-	source string
-	split  bool
-	wrap   bool
+	source   string
+	split    bool
+	wrap     bool
+	fontSize int
 }
 
 const maxPrebuiltPatchCache = 8
@@ -128,7 +131,7 @@ func storePrebuiltPatchDoc(doc *preparedPatchDoc) {
 	if doc == nil || strings.TrimSpace(doc.source) == "" {
 		return
 	}
-	key := preparedPatchKey{source: doc.source, split: doc.split, wrap: doc.wrap}
+	key := preparedPatchKey{source: doc.source, split: doc.split, wrap: doc.wrap, fontSize: doc.fontSize}
 	prebuiltPatchCache.mu.Lock()
 	if prebuiltPatchCache.docs == nil {
 		prebuiltPatchCache.docs = make(map[preparedPatchKey]*preparedPatchDoc, maxPrebuiltPatchCache)
@@ -146,10 +149,14 @@ func storePrebuiltPatchDoc(doc *preparedPatchDoc) {
 }
 
 func lookupPrebuiltPatchDoc(source string, split, wrap bool) *preparedPatchDoc {
+	return lookupPrebuiltPatchDocForFontSize(source, split, wrap, fonttheme.CodeSize(diffBaseFontSize))
+}
+
+func lookupPrebuiltPatchDocForFontSize(source string, split, wrap bool, fontSize float32) *preparedPatchDoc {
 	if strings.TrimSpace(source) == "" {
 		return nil
 	}
-	key := preparedPatchKey{source: source, split: split, wrap: wrap}
+	key := preparedPatchKey{source: source, split: split, wrap: wrap, fontSize: diffFontSizeKey(fontSize)}
 	prebuiltPatchCache.mu.Lock()
 	doc := prebuiltPatchCache.docs[key]
 	prebuiltPatchCache.mu.Unlock()
@@ -180,18 +187,22 @@ func measurePatchFilesMetrics(files []patchFile, counter *int) {
 		if counter != nil {
 			*counter++
 		}
-		f.splitColW = splitColumnWidth(f.Rows)
+		f.splitMaxCols = splitMaxColumns(f.Rows)
 		f.uniLines = unifiedLines(f.Rows)
-		f.uniMinW = unifiedMinWidthFromLines(f.uniLines) + (2*3.5+1.2)*diffMetricFontSize + diffHunksIndent + 16
+		f.uniMaxCols = unifiedMaxColumnsFromLines(f.uniLines)
 		f.metricsReady = true
 	}
 }
 
 func prebuildPatchDocument(source string, split, wrap bool) *preparedPatchDoc {
+	return prebuildPatchDocumentForFontSize(source, split, wrap, fonttheme.CodeSize(diffBaseFontSize))
+}
+
+func prebuildPatchDocumentForFontSize(source string, split, wrap bool, fontSize float32) *preparedPatchDoc {
 	if strings.TrimSpace(source) == "" {
 		return nil
 	}
-	if existing := lookupPrebuiltPatchDoc(source, split, wrap); existing != nil {
+	if existing := lookupPrebuiltPatchDocForFontSize(source, split, wrap, fontSize); existing != nil {
 		return existing
 	}
 	var files []patchFile
@@ -201,37 +212,45 @@ func prebuildPatchDocument(source string, split, wrap bool) *preparedPatchDoc {
 		files = parsePatchFiles(source)
 		measurePatchFilesMetrics(files, nil)
 	}
-	items, maxRowW := buildPatchItemsFromFiles(files, split, wrap, nil, nil, nil)
+	items, maxRowW := buildPatchItemsFromFilesForFontSize(files, split, wrap, fontSize, nil, nil, nil)
 	doc := &preparedPatchDoc{
-		source:  source,
-		files:   files,
-		split:   split,
-		wrap:    wrap,
-		items:   items,
-		maxRowW: maxRowW,
+		source:   source,
+		files:    files,
+		split:    split,
+		wrap:     wrap,
+		fontSize: diffFontSizeKey(fontSize),
+		items:    items,
+		maxRowW:  maxRowW,
 	}
 	storePrebuiltPatchDoc(doc)
 	return doc
 }
 
 func buildPatchListItems(view *patchViewState, source string) ([]patchListItem, float32) {
-	files := view.update(source)
+	return buildPatchListItemsForFontSize(view, source, fonttheme.CodeSize(diffBaseFontSize))
+}
+
+func buildPatchListItemsForFontSize(view *patchViewState, source string, fontSize float32) ([]patchListItem, float32) {
+	fontKey := diffFontSizeKey(fontSize)
+	files := view.updateForFontSize(source, fontSize)
 	sig := view.layoutSignature()
 	if view.cachedItems != nil &&
 		view.cachedSrc == view.source &&
 		view.cachedSplit == view.Split &&
 		view.cachedWrap == view.Wrap &&
+		view.cachedFontSize == fontKey &&
 		view.cachedSeq == view.layoutSeq &&
 		view.cachedSig == sig {
 		return view.cachedItems, view.cachedMaxW
 	}
 	if !hasAnyClosedFile(view.Closed) && !hasAnyFoldedHunk(view.Folded) {
-		if pre := lookupPrebuiltPatchDoc(view.source, view.Split, view.Wrap); pre != nil && pre.items != nil {
+		if pre := lookupPrebuiltPatchDocForFontSize(view.source, view.Split, view.Wrap, fontSize); pre != nil && pre.items != nil {
 			view.cachedItems = pre.items
 			view.cachedMaxW = pre.maxRowW
 			view.cachedSrc = view.source
 			view.cachedSplit = view.Split
 			view.cachedWrap = view.Wrap
+			view.cachedFontSize = pre.fontSize
 			view.cachedSeq = view.layoutSeq
 			view.cachedSig = sig
 			return view.cachedItems, view.cachedMaxW
@@ -239,19 +258,25 @@ func buildPatchListItems(view *patchViewState, source string) ([]patchListItem, 
 	}
 
 	view.uiBuildCalls++
-	items, maxRowW := buildPatchItemsFromFiles(files, view.Split, view.Wrap, view.Closed, view.Folded, &view.uiMeasureCalls)
+	items, maxRowW := buildPatchItemsFromFilesForFontSize(files, view.Split, view.Wrap, fontSize, view.Closed, view.Folded, &view.uiMeasureCalls)
 
 	view.cachedItems = items
 	view.cachedMaxW = maxRowW
 	view.cachedSrc = view.source
 	view.cachedSplit = view.Split
 	view.cachedWrap = view.Wrap
+	view.cachedFontSize = fontKey
 	view.cachedSeq = view.layoutSeq
 	view.cachedSig = sig
 	return items, maxRowW
 }
 
 func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[string]bool, foldedMap map[string]map[int]bool, measureCounter *int) ([]patchListItem, float32) {
+	return buildPatchItemsFromFilesForFontSize(files, split, wrap, diffBaseFontSize, closed, foldedMap, measureCounter)
+}
+
+func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fontSize float32, closed map[string]bool, foldedMap map[string]map[int]bool, measureCounter *int) ([]patchListItem, float32) {
+	fontKey := diffFontSizeKey(fontSize)
 	items := make([]patchListItem, 0, len(files)*8)
 	var maxRowW float32
 	for fileIndex := range files {
@@ -260,13 +285,13 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 			if measureCounter != nil {
 				*measureCounter++
 			}
-			f.splitColW = splitColumnWidth(f.Rows)
+			f.splitMaxCols = splitMaxColumns(f.Rows)
 			f.uniLines = unifiedLines(f.Rows)
-			f.uniMinW = unifiedMinWidthFromLines(f.uniLines) + (2*3.5+1.2)*diffMetricFontSize + diffHunksIndent + 16
+			f.uniMaxCols = unifiedMaxColumnsFromLines(f.uniLines)
 			f.metricsReady = true
 		}
 		items = append(items, patchListItem{
-			key:       patchRowKey{file: f.Path, kind: patchItemFileHeader, hunk: -1, row: fileIndex, split: split, wrap: wrap},
+			key:       patchRowKey{file: f.Path, kind: patchItemFileHeader, hunk: -1, row: fileIndex, split: split, wrap: wrap, fontSize: fontKey},
 			fileIndex: fileIndex,
 			file:      *f,
 			hunk:      -1,
@@ -278,13 +303,13 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 		if split {
 			colMinW := float32(0)
 			if !wrap {
-				colMinW = f.splitColW
+				colMinW = splitColumnWidthForColumns(f.splitMaxCols, fontSize)
 				if total := colMinW*2 + 8 + diffHunksIndent; total > maxRowW {
 					maxRowW = total
 				}
 			}
 			items = append(items, patchListItem{
-				key:       patchRowKey{file: f.Path, kind: patchItemSplitHeader, hunk: -1, row: -1, split: split, wrap: wrap},
+				key:       patchRowKey{file: f.Path, kind: patchItemSplitHeader, hunk: -1, row: -1, split: split, wrap: wrap, fontSize: fontKey},
 				fileIndex: fileIndex,
 				file:      *f,
 				hunk:      -1,
@@ -297,7 +322,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 						hunk++
 						hidden = folded[hunk]
 						items = append(items, patchListItem{
-							key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: rowIndex, split: split, wrap: wrap},
+							key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
 							fileIndex: fileIndex,
 							file:      *f,
 							hunk:      hunk,
@@ -310,7 +335,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 						continue
 					}
 					items = append(items, patchListItem{
-						key:       patchRowKey{file: f.Path, kind: patchItemMetaLine, hunk: hunk, row: rowIndex, split: split, wrap: wrap},
+						key:       patchRowKey{file: f.Path, kind: patchItemMetaLine, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
 						fileIndex: fileIndex,
 						file:      *f,
 						hunk:      hunk,
@@ -323,7 +348,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 					continue
 				}
 				items = append(items, patchListItem{
-					key:       patchRowKey{file: f.Path, kind: patchItemSplitRow, hunk: hunk, row: rowIndex, split: split, wrap: wrap},
+					key:       patchRowKey{file: f.Path, kind: patchItemSplitRow, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
 					fileIndex: fileIndex,
 					file:      *f,
 					hunk:      hunk,
@@ -336,9 +361,9 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 
 		uniMinW := float32(0)
 		if !wrap {
-			uniMinW = f.uniMinW
-			if uniMinW > maxRowW {
-				maxRowW = uniMinW
+			uniMinW = unifiedRowMinWidthForColumns(f.uniMaxCols, fontSize)
+			if total := uniMinW + diffHunksIndent; total > maxRowW {
+				maxRowW = total
 			}
 		}
 		allLines := f.uniLines
@@ -349,7 +374,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 				hidden = folded[hunk]
 				line.Hunk = hunk
 				items = append(items, patchListItem{
-					key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: lineIndex, split: split, wrap: wrap},
+					key:       patchRowKey{file: f.Path, kind: patchItemHunkHeader, hunk: hunk, row: lineIndex, split: split, wrap: wrap, fontSize: fontKey},
 					fileIndex: fileIndex,
 					file:      *f,
 					hunk:      hunk,
@@ -366,7 +391,7 @@ func buildPatchItemsFromFiles(files []patchFile, split, wrap bool, closed map[st
 				kind = patchItemMetaLine
 			}
 			items = append(items, patchListItem{
-				key:       patchRowKey{file: f.Path, kind: kind, hunk: hunk, row: lineIndex, split: split, wrap: wrap},
+				key:       patchRowKey{file: f.Path, kind: kind, hunk: hunk, row: lineIndex, split: split, wrap: wrap, fontSize: fontKey},
 				fileIndex: fileIndex,
 				file:      *f,
 				hunk:      hunk,
@@ -392,7 +417,7 @@ func paintPatchFiles(c *ui.Context, m Model, source string, st diff.Style) {
 }
 
 func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, source string, st diff.Style) {
-	items, maxRowW := buildPatchListItems(view, source)
+	items, maxRowW := buildPatchListItemsForFontSize(view, source, st.FontSize)
 	if len(items) == 0 {
 		return
 	}
@@ -499,11 +524,16 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			header.FillWidth()
 		}
 		header.Children(func() {
-			head := coss.Button(c, title, coss.ButtonOptions{
-				Variant:  coss.ButtonGhost,
-				Size:     coss.ButtonXS,
-				Disabled: m.OnOpenFile == nil || !safePatchPath(f.Path),
-			}).Grow(1).MinWidth(0).Justify(ui.Start).Tooltip(f.Path)
+			head := coss.Button(c, "", coss.ButtonOptions{
+				Variant:        coss.ButtonGhost,
+				Size:           coss.ButtonXS,
+				Disabled:       m.OnOpenFile == nil || !safePatchPath(f.Path),
+				Label:          title,
+				FlexibleHeight: true,
+				Content: func() {
+					ui.Text(c, title).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(16)).FontWeight(design.WeightMedium).TextColor(c.Theme().Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				},
+			}).Grow(1).MinWidth(0).Shrink(1).Clip().Justify(ui.Start).Tooltip(f.Path)
 			if head.Clicked() && m.OnOpenFile != nil {
 				if err := m.OnOpenFile(f.Path); err != nil && m.Workbench != nil {
 					m.Workbench.Status = errcopy.Sentence(err)
@@ -567,17 +597,21 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 	case patchItemUnifiedLine:
 		minWidth := float32(0)
 		if !view.Wrap {
-			minWidth = max(listRowMinW, item.fileMinW)
+			minWidth = max(max(listRowMinW-diffHunksIndent, 0), item.fileMinW)
 		}
 		paintDiffLine(c, item.line, st, minWidth, view.Wrap, patchReferenceControl(c, m, view, item, unifiedDraftLine(item.line)))
 
 	case patchItemSplitRow:
 		minWidth := float32(0)
+		splitRow := ui.Row(c).Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch)
 		if !view.Wrap {
 			minWidth = item.fileMinW
+			splitRow.MinWidth(max(listRowMinW-diffHunksIndent, 0))
+		} else {
+			splitRow.FillWidth()
 		}
 		r := item.splitRow
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch).Children(func() {
+		splitRow.Children(func() {
 			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.Old, r.OldNumber, true)))
 			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)))
 		})
@@ -613,8 +647,9 @@ func paintPatchFileActions(c *ui.Context, m Model, path string) {
 	}
 }
 
-// splitColumnWidth estimates the pixel width of the widest line in a hunk.
-func splitColumnWidth(rows []patchRow) float32 {
+// splitMaxColumns returns the font-size-independent maximum display column
+// count across both sides of a split diff.
+func splitMaxColumns(rows []patchRow) int {
 	longest := 20
 	for _, r := range rows {
 		for _, line := range []string{r.Old, r.New} {
@@ -623,5 +658,19 @@ func splitColumnWidth(rows []patchRow) float32 {
 			}
 		}
 	}
-	return float32(longest+7) * 7.5
+	return longest
+}
+
+func splitColumnWidthForColumns(maxCols int, fontSize float32) float32 {
+	return float32(maxCols+7)*diffColumnAdvance(fontSize) + diffDraftRefWidth + design.Sp(1.5)
+}
+
+// splitColumnWidth estimates the pixel width of the widest line in a hunk at
+// the 11px code baseline.
+func splitColumnWidth(rows []patchRow) float32 {
+	return splitColumnWidthFor(rows, diffBaseFontSize)
+}
+
+func splitColumnWidthFor(rows []patchRow, fontSize float32) float32 {
+	return splitColumnWidthForColumns(splitMaxColumns(rows), fontSize)
 }

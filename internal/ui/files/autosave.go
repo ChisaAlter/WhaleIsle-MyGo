@@ -67,6 +67,7 @@ func applySaveResult(m Model, t *FileTab) {
 			t.Status = i18n.T(i18n.KeyFilesSaved)
 			t.Truncated, t.readBlocked, t.externalChanged = false, false, false
 			t.hasConflict, t.conflictContent, t.conflictTruncated = false, "", false
+			m.Tabs.InvalidateSearchIndex()
 		} else {
 			// SaveConflictError increments Revision and reports disk text in s.Confirmed.
 			// Keep t.Preview at its pre-conflict baseline until the user resolves it.
@@ -254,6 +255,9 @@ func (t *Tabs) Dispose() {
 	if t.Search != nil {
 		t.Search.Cancel()
 	}
+	if t.ContentSearch != nil {
+		t.ContentSearch.Cancel()
+	}
 	if t.Tree != nil {
 		t.Tree.Cancel()
 	}
@@ -276,6 +280,9 @@ func (t *Tabs) Pause() {
 	t.stopTextRead(true, false)
 	if t.Search != nil {
 		t.Search.Cancel()
+	}
+	if t.ContentSearch != nil {
+		t.ContentSearch.Cancel()
 	}
 	if t.Tree != nil {
 		t.Tree.Cancel()

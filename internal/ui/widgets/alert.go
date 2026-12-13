@@ -6,6 +6,7 @@ import (
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/theme"
 )
 
 // AlertOptions describes an Alert.
@@ -49,11 +50,15 @@ func Alert(c *ui.Context, o AlertOptions) {
 	box.Label(o.Message)
 	open := ui.Local(box, "detail", func() bool { return false })
 	box.Children(func() {
+		iconBox := theme.InterfaceSize(24)
+		iconGlyph := theme.InterfaceSize(15)
+		msgSize := theme.InterfaceSize(13)
+		msgLine := theme.InterfaceSize(20)
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2.5)).AlignItems(ui.Start).Children(func() {
-			ui.Box(c).Size(24, 24).Shrink(0).Radius(design.Sp(3)).Center().Background(t.Danger.Alpha(0.12)).Children(func() {
-				ui.Icon(c, alertErrorIcon).Size(15, 15).TextColor(t.Danger).Label(i18n.Pick("错误", "Error"))
+			ui.Box(c).Size(iconBox, iconBox).Shrink(0).Radius(iconBox / 2).Center().Background(t.Danger.Alpha(0.12)).Children(func() {
+				ui.Icon(c, alertErrorIcon).Size(iconGlyph, iconGlyph).TextColor(t.Danger).Label(i18n.Pick("错误", "Error"))
 			})
-			ui.Text(c, o.Message).Grow(1).MinWidth(0).FontSize(13).LineHeight(20.0 / 13).TextColor(t.Text)
+			ui.Text(c, o.Message).Grow(1).MinWidth(0).FontSize(msgSize).LineHeight(msgLine / msgSize).TextColor(t.Text)
 			if o.Detail != "" {
 				label := i18n.Pick("详情", "Details")
 				if *open {
@@ -69,7 +74,9 @@ func Alert(c *ui.Context, o AlertOptions) {
 			}
 		})
 		if *open && o.Detail != "" {
-			ui.Text(c, o.Detail).FillWidth().MinWidth(0).FontSize(12).LineHeight(18.0 / 12).
+			detailSize := theme.InterfaceSize(12)
+			detailLine := theme.InterfaceSize(18)
+			ui.Text(c, o.Detail).FillWidth().MinWidth(0).FontSize(detailSize).LineHeight(detailLine / detailSize).
 				TextColor(t.TextMuted).Selectable()
 		}
 	})
@@ -78,10 +85,13 @@ func Alert(c *ui.Context, o AlertOptions) {
 // alertButton is the flat control inside an alert: the disclosure and the retry.
 func alertButton(c *ui.Context, label string, ink ui.Color, run func()) {
 	button := coss.Button(c, "", coss.ButtonOptions{
-		Variant: coss.ButtonGhost,
-		Size:    coss.ButtonXS,
-		Label:   label,
-		Content: func() { ui.Text(c, label).FontSize(12).TextColor(ink) },
+		Variant:        coss.ButtonGhost,
+		Size:           coss.ButtonXS,
+		Label:          label,
+		FlexibleHeight: true,
+		Content: func() {
+			ui.Text(c, label).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(ink)
+		},
 	}).Shrink(0)
 	if button.Clicked() {
 		run()

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"log"
 	"path/filepath"
+	"strings"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
@@ -41,9 +42,22 @@ type Tabs struct {
 	boundRoot                         string
 	saveWriterRoot, saveWriterBinding string
 	saveWriter                        func(string, string) error
+	workspaceFSRoot                   string
+	workspaceFSBinding                string
+	workspaceFS                       *workspacefs.BoundWorkspaceFS
+	treeEdit                          *treeEditState
+	treeDelete                        *treeDeleteConfirm
+	focusedDir                        string
 	closeSaving                       bool
 	Tree                              *workspacefs.DirectoryTree `json:"-"`
 	Search                            *workspacefs.Search        `json:"-"`
+	ContentSearch                     *workspacefs.ContentSearch `json:"-"`
+	searchMode                        fileSearchMode
+	contentCaseSensitive              bool
+	contentWholeWord                  bool
+	contentRegex                      bool
+	contentCollapsed                  map[string]bool
+	selectedContentHit                string
 }
 type WorkspaceTabs struct {
 	// AutoRefreshDisabled is opt-out, so new workspaces watch by default.
@@ -356,6 +370,7 @@ func saveDraft(m Model) error {
 	if err := workspacefs.SaveTextChecked(context.Background(), m.WorkspaceRoot, *m.SelectedFile, *m.Preview, *m.EditDraft, m.OnSaveEdit); err != nil {
 		return err
 	}
+	m.Tabs.InvalidateSearchIndex()
 	*m.Preview = *m.EditDraft
 	if m.PreviewErr != nil {
 		*m.PreviewErr = ""
@@ -582,6 +597,11 @@ func (t *Tabs) Bind(binding, root string) {
 	if t.Search != nil {
 		t.Search.Cancel()
 	}
+	if t.ContentSearch != nil {
+		t.ContentSearch.Cancel()
+	}
+	t.contentCollapsed = nil
+	t.selectedContentHit = ""
 	if t.Tree != nil {
 		t.Tree.Cancel()
 	}
@@ -605,5 +625,100 @@ func (t *Tabs) Bind(binding, root string) {
 	t.closeFloatingPreview()
 	t.explorerError = ""
 	t.saveWriter = nil
+	t.workspaceFS = nil
+	t.treeEdit = nil
+	t.treeDelete = nil
+	t.focusedDir = ""
 	t.binding, t.boundRoot = binding, root
+}
+
+// HasDirtyPath reports whether any open tab under workspaceRoot matching rel
+// (or a descendant of rel) has unsaved edits.
+func (t *Tabs) HasDirtyPath(workspaceRoot, rel string) bool {
+	if t == nil || rel == "" || t.Workspaces == nil {
+		return false
+	}
+	w := t.Workspaces[filepath.Clean(workspaceRoot)]
+	if w == nil {
+		return false
+	}
+	for _, tab := range w.Open {
+		if tab != nil && pathMatchesOrUnder(tab.Path, rel) && tab.Dirty() {
+			return true
+		}
+	}
+	return false
+}
+
+// MigrateRenamedPath updates all open tabs, active path, and pending close
+// markers under workspaceRoot from oldRel (or oldRel/...) to newRel while
+// preserving unsaved drafts and edit state.
+func (t *Tabs) MigrateRenamedPath(workspaceRoot, oldRel, newRel string) {
+	if t == nil || oldRel == "" || newRel == "" || oldRel == newRel || t.Workspaces == nil {
+		return
+	}
+	w := t.Workspaces[filepath.Clean(workspaceRoot)]
+	if w == nil {
+		return
+	}
+	for _, tab := range w.Open {
+		if tab == nil {
+			continue
+		}
+		if updated, ok := replacePathPrefix(tab.Path, oldRel, newRel); ok {
+			tab.Path = updated
+			tab.readFullPath = ""
+			disposeSave(tab)
+		}
+	}
+	if updated, ok := replacePathPrefix(w.Active, oldRel, newRel); ok {
+		w.Active = updated
+	}
+	if updated, ok := replacePathPrefix(w.PendingClose, oldRel, newRel); ok {
+		w.PendingClose = updated
+	}
+}
+
+// CloseDeletedPath closes clean open tabs matching rel (or descendants of rel)
+// and retains dirty tabs with a localized status notice so unsaved drafts are
+// never silently discarded.
+func (t *Tabs) CloseDeletedPath(m Model, rel string) {
+	if t == nil || rel == "" || t.Workspaces == nil {
+		return
+	}
+	w := t.Workspaces[filepath.Clean(m.WorkspaceRoot)]
+	if w == nil {
+		return
+	}
+	snapshot := append([]*FileTab(nil), w.Open...)
+	for _, tab := range snapshot {
+		if tab == nil || !pathMatchesOrUnder(tab.Path, rel) {
+			continue
+		}
+		if tab.Dirty() {
+			tab.Status = FilesLocale("crud.deletedDraftKept")
+			if m.SelectedFile != nil && *m.SelectedFile == tab.Path && m.EditStatus != nil {
+				*m.EditStatus = tab.Status
+			}
+			continue
+		}
+		closeTab(m, tab.Path, false)
+	}
+}
+
+func pathMatchesOrUnder(path, target string) bool {
+	if path == "" || target == "" {
+		return false
+	}
+	return path == target || strings.HasPrefix(path, target+"/")
+}
+
+func replacePathPrefix(path, oldRel, newRel string) (string, bool) {
+	if path == oldRel {
+		return newRel, true
+	}
+	if strings.HasPrefix(path, oldRel+"/") {
+		return newRel + path[len(oldRel):], true
+	}
+	return path, false
 }

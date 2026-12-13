@@ -426,22 +426,17 @@ jobs:
         shell: bash
         # Exercises unit tests for all packages containing _darwin.go files
         # without accessing microphone hardware or launching signed UI apps.
-        # In internal/desktop/update, three tests assert Windows-only installer
-        # assumptions ("authenticode ok" message, nsis format, and .exe staged
-        # handoff) and are already covered by windows-native-packages; exclude
-        # only those three by name here so the rest of the package runs on macOS.
         run: |
           go test -count=1 \
             ./internal/credentials \
             ./internal/desktop/networkstatus \
             ./internal/desktop/previewprocess \
             ./internal/desktop/screenglance \
+            ./internal/desktop/update \
             ./internal/desktop/voicecapture \
             ./internal/desktop/webview \
+            ./internal/harness \
             ./internal/ui/frame
-          go test -count=1 \
-            -skip '^(TestDownloadAndStageRequireSignature|TestNativeReleasesRejectDowngradeAndHonorSignaturePolicy|TestUpdateProtectionStagedHandoff)$' \
-            ./internal/desktop/update
       - name: Test MyGo fork Darwin packages (macOS)
         shell: bash
         working-directory: third_party/mygo

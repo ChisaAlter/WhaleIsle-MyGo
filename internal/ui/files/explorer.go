@@ -18,7 +18,7 @@ import (
 // preview tabs, resume an editor or mount a second set of resource chips.
 func viewExplorer(c *ui.Context, m Model) {
 	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
-	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
+	fg, muted, border := chrome.Color(colors.FG), chrome.Color(colors.Muted), chrome.Color(colors.Border)
 	root := strings.TrimSpace(m.WorkspaceRoot)
 	if m.Tabs != nil && root != "" {
 		if m.Tabs.Tree == nil {
@@ -27,8 +27,11 @@ func viewExplorer(c *ui.Context, m Model) {
 		if m.Tabs.Search == nil {
 			m.Tabs.Search = &workspacefs.Search{}
 		}
+		if m.Tabs.ContentSearch == nil {
+			m.Tabs.ContentSearch = &workspacefs.ContentSearch{}
+		}
 		m.Tabs.Tree.EnsureHostOnly(m.BindingID, root, m.HostOnly)
-		m.Tabs.Tree.Observe(m.WatchRemoteContext, !tabsFor(m).AutoRefreshDisabled)
+		m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), !tabsFor(m).AutoRefreshDisabled)
 	}
 	explorer := ui.Column(c.Key("files-explorer")).Fill().MinWidth(0).MinHeight(0).Background(ui.Transparent).Label(label("文件面板", "Files panel"))
 	searchOptions := ui.Local(explorer, "workspace-search-options:"+m.BindingID, func() searchOptionsState { return searchOptionsState{} })
@@ -37,25 +40,31 @@ func viewExplorer(c *ui.Context, m Model) {
 			ui.Text(c, i18n.T(i18n.KeyFilesNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3))
 			return
 		}
-		// FilesPanel.module.css `.toolbar`: the search field grows beside the
-		// 28px refresh control, inset 8/12/0. MyGo keeps its extra tree
-		// actions on a visible options button beside it — a desktop product
-		// difference, not a hidden gesture.
+		// Top toolbar row: Files / Content mode switch beside new/refresh/options actions.
 		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
-			if m.Filter != nil {
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-					coss.Input(c, m.Filter, coss.InputOptions{
-						Size:        coss.InputMD,
-						Label:       i18n.T(i18n.KeyFilesFilter),
-						Placeholder: i18n.T(i18n.KeyFilesFilter),
-					})
-				})
-			} else {
-				ui.Box(c).Grow(1).MinWidth(0)
+			paintFileSearchModeSwitch(c, m, colors)
+			ui.Box(c).Grow(1).MinWidth(0)
+			canMutate := canMutateWorkspace(m)
+			newFileBtn := previewTool(c, "tree-new-file", FilesLocale("crud.newFile"), previewNewFileIcon, muted).Disabled(!canMutate || m.Tabs == nil)
+			if m.HostOnly {
+				newFileBtn.Tooltip(FilesLocale("crud.remoteReadOnly"))
+			}
+			if newFileBtn.Clicked() {
+				beginTreeCreate(m, targetDirForCreate(m), false)
+			}
+			newFolderBtn := previewTool(c, "tree-new-folder", FilesLocale("crud.newFolder"), previewNewFolderIcon, muted).Disabled(!canMutate || m.Tabs == nil)
+			if m.HostOnly {
+				newFolderBtn.Tooltip(FilesLocale("crud.remoteReadOnly"))
+			}
+			if newFolderBtn.Clicked() {
+				beginTreeCreate(m, targetDirForCreate(m), true)
 			}
 			if previewTool(c, "tree-refresh", label("刷新文件树", "Refresh files"), previewReloadIcon, muted).Disabled(m.Tabs == nil).Clicked() {
 				m.Tabs.Tree.Refresh()
-				m.Tabs.Search.Cancel()
+				m.Tabs.InvalidateSearchIndex()
+				if m.Tabs.ContentSearch != nil {
+					m.Tabs.ContentSearch.Cancel()
+				}
 				m.Tabs.explorerError = ""
 			}
 			previewTool(c, "tree-options", label("文件树选项", "Files options"), previewChevronIcon, muted).Menu(func(menu *ui.Menu) {
@@ -71,11 +80,16 @@ func viewExplorer(c *ui.Context, m Model) {
 				if w := tabsFor(m); w != nil {
 					if menu.Item(label("自动刷新文件树", "Auto-refresh files")).Checked(!w.AutoRefreshDisabled).Chosen() {
 						w.AutoRefreshDisabled = !w.AutoRefreshDisabled
-						m.Tabs.Tree.Observe(m.WatchRemoteContext, !w.AutoRefreshDisabled)
+						m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), !w.AutoRefreshDisabled)
 					}
 				}
 			})
 		})
+		if m.Filter != nil {
+			ui.Box(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3)).Children(func() {
+				paintSearchInputRow(c, m, colors, coss.InputMD)
+			})
+		}
 		filter := ""
 		if m.Filter != nil {
 			filter = strings.TrimSpace(*m.Filter)
@@ -84,8 +98,14 @@ func viewExplorer(c *ui.Context, m Model) {
 			ui.Text(c, m.Tabs.explorerError).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Danger)).Padding(design.Sp(1), design.Sp(3))
 		}
 		paintFileSearchOptions(c, m, searchOptions, fg, muted)
-		ensureFileSearch(c, m, root, filter)
+		if isContentSearchMode(m) {
+			ensureContentSearch(c, m, root, filter)
+			paintContentSearchSummary(c, m, filter, muted, border)
+		} else {
+			ensureFileSearch(c, m, root, filter)
+		}
 		paintVirtualizedFileTree(c, m, root, filter, false, fg, muted, chrome.Color(colors.Accent))
+		paintTreeDeleteDialog(c, m)
 	})
 }
 

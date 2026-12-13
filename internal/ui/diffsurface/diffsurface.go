@@ -118,8 +118,8 @@ func View(c *ui.Context, m Model) {
 		paneBg = ui.Transparent
 	}
 	ui.Column(c).Fill().MinWidth(0).Background(paneBg).Label(word("工作区差异", "Diff panel")).Children(func() {
-		ui.Row(c).MinHeight(36).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T(i18n.KeyDiffTitle)).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg).Grow(1)
+		ui.Row(c).MinHeight(36).Padding(design.Sp(2), design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Text(c, i18n.T(i18n.KeyDiffTitle)).FontSize(theme.InterfaceSize(14)).Bold().TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if m.Unavailable != "" || !captionAdmitted(m) {
 				return
 			}

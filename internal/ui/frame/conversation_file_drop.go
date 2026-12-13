@@ -16,10 +16,13 @@ func conversationFileDropPtr(c *ui.Context, m *Model, area ui.Element, sessionID
 	if m.Store == nil || m.Store.SelectedSessionID() != sessionID {
 		return
 	}
-	over := composer.FileDropTarget(area, composer.Model{
-		Draft: m.Draft, State: m.ComposerState, WorkspaceRoot: m.WorkspaceRoot,
+	in := composer.FileDropInput{
+		Draft:         m.Draft,
+		State:         m.ComposerState,
+		WorkspaceRoot: m.WorkspaceRoot,
 		OnAttachFiles: m.OnAttachComposerFiles,
-	})
+	}
+	over := composer.FileDropTargetPtr(area, &in)
 	if !over {
 		return
 	}

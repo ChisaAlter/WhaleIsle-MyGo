@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -163,6 +164,9 @@ func TestTunnelConfigSecretsStoredEncryptedAndMigrated(t *testing.T) {
 	if entries, err := os.ReadDir(userData); err != nil || len(entries) != 0 {
 		t.Fatalf("LoadTunnelConfig created files on empty dir: %v %v", entries, err)
 	}
+	if status := credentials.InspectStorage(userData); !status.SupportedPlatform {
+		t.Skipf("encrypted credential backend is unsupported on %s (backend=%q)", runtime.GOOS, status.Backend)
+	}
 
 	// Pre-populate unrelated user credentials to verify SSH saves preserve them.
 	if err := credentials.Save(userData, credentials.Credentials{
@@ -270,6 +274,9 @@ func TestConnectionRegistrySecretsMigrationCleanupAndPathBoundary(t *testing.T) 
 	}
 	if entries, err := os.ReadDir(userData); err != nil || len(entries) != 0 {
 		t.Fatalf("LoadConnectionRegistry mutated empty dir: %v %v", entries, err)
+	}
+	if status := credentials.InspectStorage(userData); !status.SupportedPlatform {
+		t.Skipf("encrypted credential backend is unsupported on %s (backend=%q)", runtime.GOOS, status.Backend)
 	}
 
 	// Save tunnel secret alongside registry to verify both coexist inside credentials.json.

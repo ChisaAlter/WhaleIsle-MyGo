@@ -15,10 +15,32 @@ import (
 // hiding never kills a shell. CloseWorkspace removes a workspace; Close is for exit.
 // Access is serialized by the main state's lock.
 type Sessions struct {
-	panels       map[string]*Panel
-	open         func(string, bool) *Panel
-	shells       []terminalruntime.ShellOption
-	defaultShell terminalruntime.ShellOption
+	panels        map[string]*Panel
+	detachedTerms []*myterm.Terminal
+	sealed        bool
+	open          func(string, bool) *Panel
+	shells        []terminalruntime.ShellOption
+	defaultShell  terminalruntime.ShellOption
+}
+
+// Seal permanently rejects future Get and Restart calls on s so exit paths
+// cannot recreate PTYs after teardown has begun.
+func (s *Sessions) Seal() {
+	if s == nil {
+		return
+	}
+	s.sealed = true
+}
+
+// Sealed reports whether s has been sealed for exit.
+func (s *Sessions) Sealed() bool {
+	return s != nil && s.sealed
+}
+
+// HasPanels reports whether s currently holds any attached panels or
+// pre-detached terminals awaiting teardown.
+func (s *Sessions) HasPanels() bool {
+	return s != nil && (len(s.panels) > 0 || len(s.detachedTerms) > 0)
 }
 
 // ConfigureShells installs discovered local shells and resolves the persisted
@@ -93,6 +115,9 @@ func workspaceKey(root string) string {
 	return root
 }
 func (s *Sessions) Get(root string, dark bool) *Panel {
+	if s == nil || s.sealed {
+		return nil
+	}
 	key := workspaceKey(root)
 	if s.panels == nil {
 		s.panels = make(map[string]*Panel)
@@ -115,6 +140,9 @@ func (s *Sessions) Get(root string, dark bool) *Panel {
 
 // Restart replaces the active shell only, or opens the first for a new workspace.
 func (s *Sessions) Restart(root string, dark bool) *Panel {
+	if s == nil || s.sealed {
+		return nil
+	}
 	if p := s.panels[workspaceKey(root)]; p != nil {
 		p.Restart(dark)
 		return p
@@ -141,7 +169,7 @@ func (s *Sessions) RunningCount() int {
 }
 
 // Detach moves all active panels out of s into a detached snapshot so callers
-// can release state locks before calling CloseWait.
+// can release state locks before calling DetachTerminals and CloseWait.
 func (s *Sessions) Detach() *Sessions {
 	if s == nil || len(s.panels) == 0 {
 		return nil
@@ -151,6 +179,22 @@ func (s *Sessions) Detach() *Sessions {
 	return detached
 }
 
+// DetachTerminals extracts raw terminal handles from every panel in s and
+// clears panel UI state. Callers should run this on the UI thread before
+// passing s to CloseWait on a background goroutine.
+func (s *Sessions) DetachTerminals() []*myterm.Terminal {
+	if s == nil || len(s.panels) == 0 {
+		return nil
+	}
+	var terms []*myterm.Terminal
+	for key, p := range s.panels {
+		terms = append(terms, p.detachTerminals()...)
+		delete(s.panels, key)
+	}
+	s.detachedTerms = append(s.detachedTerms, terms...)
+	return terms
+}
+
 func (s *Sessions) Close() {
 	for key, p := range s.panels {
 		p.Close()
@@ -158,13 +202,16 @@ func (s *Sessions) Close() {
 	}
 }
 
-// CloseWait detaches all panels across workspaces and closes every terminal
-// concurrently under one shared deadline.
+// CloseWait detaches any remaining panels across workspaces and closes every
+// terminal concurrently under one shared deadline. When DetachTerminals has
+// already run on the UI thread, CloseWait only touches the detached terminal
+// handles and never accesses Panel fields.
 func (s *Sessions) CloseWait(ctx context.Context) {
-	if s == nil || len(s.panels) == 0 {
+	if s == nil {
 		return
 	}
-	var terms []*myterm.Terminal
+	terms := s.detachedTerms
+	s.detachedTerms = nil
 	for key, p := range s.panels {
 		terms = append(terms, p.detachTerminals()...)
 		delete(s.panels, key)

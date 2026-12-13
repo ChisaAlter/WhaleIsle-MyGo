@@ -119,7 +119,7 @@ func TestGlobalSearchShortcutFocusesActualDrawerOrSidebarInput(t *testing.T) {
 						snap := model.Store.Published().Value
 						snap.WorkspaceReady, snap.ScratchCwd = true, "/scratch"
 						snap.Items = []session.Item{{SessionID: "old-meeting", Title: "Meeting history", Cwd: "/scratch"}}
-						navigationViewPtr(c, &model, snap)
+						navigationViewPtr(c, &model, &snap)
 					}
 					sidebarColumns(c, &sizes, navigation, func() { ui.Text(c, "Conversation area") })
 				})
@@ -464,7 +464,7 @@ func TestPageCommandsSuppressedWhenShortcutInputCaptured(t *testing.T) {
 	closeKey := ui.KeyW
 	closeCode := "KeyW"
 	var overrides map[string]string
-	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		// Fallback grammar reserves Mod+W; rebind page.close for non-desktop test hosts.
 		closeKey = ui.KeyF9
 		closeCode = "F9"

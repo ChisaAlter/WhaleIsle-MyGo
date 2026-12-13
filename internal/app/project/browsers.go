@@ -773,7 +773,7 @@ func (c *Controller) runMaterial(win any, id, path, action string) {
 		c.mgr.mu.Unlock()
 		return
 	}
-	if path != "charter.md" && path != "notes.md" && path != "preferences.md" {
+	if !projectflow.IsMaterialPath(path) {
 		c.mgr.mu.Unlock()
 		return
 	}

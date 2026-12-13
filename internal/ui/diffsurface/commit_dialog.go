@@ -131,7 +131,7 @@ func paintCommitChangeRows(c *ui.Context, m Model, fg, muted ui.Color) {
 			toggle := ui.ButtonBase(c.Key("commit-row-toggle-" + ch.Path)).Grow(1).MinWidth(0).MinHeight(28).Gap(design.Sp(2)).Radius(design.RadiusSM).
 				Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleCheckBox).Checked(selected).Label(ch.Path).Tooltip(ch.Path)
 			toggle.Children(func() {
-				ui.Text(c, string([]byte{ch.Index, ch.Worktree})).Width(22).Shrink(0).Font("monospace").FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
+				ui.Text(c, string([]byte{ch.Index, ch.Worktree})).MinWidth(max(float32(22), fonttheme.InterfaceSize(10)*2.2)).Shrink(0).Font("monospace").FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
 				ui.Text(c, ch.Path).Grow(1).MinWidth(0).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).SingleLine().Ellipsis("…")
 				if ch.Added > 0 {
 					ui.Text(c, "+"+strconv.Itoa(ch.Added)).Shrink(0).Font("monospace").FontSize(fonttheme.InterfaceSize(11)).TextColor(addedColor)
