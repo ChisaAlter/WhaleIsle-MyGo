@@ -229,6 +229,8 @@ func TestTreeCRUDHostOnlyDisablesMutationsAndContextMenus(t *testing.T) {
 	ttDialog := ui.NewTester(func(c *ui.Context) {
 		viewExplorer(c, localModel)
 	}, 600, 480)
+	// Settle AlertDialog vertical margin (panel.Bounds().H) before clicking Cancel.
+	ttDialog.Frame()
 	if !ttDialog.HasText("Delete file?") || !ttDialog.HasText("src/app.go") {
 		t.Fatalf("delete confirmation dialog missing expected copy: %v", ttDialog.Texts())
 	}
