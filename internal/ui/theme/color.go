@@ -84,3 +84,7 @@ func clampByte(v int) uint8 {
 	}
 	return uint8(v)
 }
+
+func fmtHexColor(c ui.Color) string {
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}

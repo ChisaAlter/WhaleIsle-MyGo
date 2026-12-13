@@ -60,16 +60,20 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 	stackWidth := max(float32(settingRowStackWidth), theme.InterfaceSize(settingRowStackWidth))
 	root := ui.Column(c).FillWidth().MinWidth(0).Gap(0)
 	width := root.Bounds().W
+	if width <= 0 {
+		width, _ = c.Size()
+	}
+	stacked := width < stackWidth
 	root.Draw(func(_ *ui.Painter, r ui.Rect) {
-		// The row stacks until it knows how wide it is.
-		if r.W != width {
+		// Only invalidate when measured width crosses the stacking breakpoint.
+		if o.Control != nil && r.W > 0 && (r.W < stackWidth) != stacked {
 			c.Invalidate()
 		}
 	})
 	root.Children(func() {
 		text := func() {
 			column := ui.Column(c).MinWidth(0).Gap(design.Sp(1))
-			if o.Control != nil && width >= stackWidth {
+			if o.Control != nil && !stacked {
 				column.Grow(1)
 			} else {
 				column.FillWidth()
@@ -88,7 +92,7 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 				return
 			}
 			column := ui.Box(c).MinWidth(0).Gap(design.Sp(1.5))
-			if width >= stackWidth {
+			if !stacked {
 				column.MinWidth(settingRowControl).Shrink(0)
 			} else {
 				column.FillWidth()
@@ -99,7 +103,7 @@ func SettingRow(c *ui.Context, o SettingRowOptions) ui.Element {
 			text()
 			control()
 		}
-		if o.Control != nil && width >= stackWidth {
+		if o.Control != nil && !stacked {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(settingRowGap).Padding(settingRowPadding, 0).
 				AlignItems(ui.Center).Children(build)
 		} else {

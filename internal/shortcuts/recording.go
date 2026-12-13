@@ -22,12 +22,18 @@ func (e *Editor) CancelRecording() { e.Recording = "" }
 // reset submits only that command against the revision the editor reviewed.
 // Other native text drafts remain uncommitted and survive a failed write.
 func (e *Editor) SaveRow(id string, reset bool) bool {
+	ok, _ := e.saveRow(id, reset)
+	return ok
+}
+
+func (e *Editor) saveRow(id string, reset bool) (saved bool, persistFailed bool) {
 	if e.drafts[id] == nil || e.ReadError != "" || e.persist == nil {
-		return false
+		return false, false
 	}
 	value := *e.drafts[id]
+	isReset := reset || e.resetDrafts[id]
 	issue := ""
-	if !reset {
+	if !isReset {
 		if e.describe != nil {
 			issue = e.describe(id, value)
 		} else if !e.shared {
@@ -36,27 +42,27 @@ func (e *Editor) SaveRow(id string, reset bool) bool {
 	}
 	if issue != "" {
 		e.Err = issue
-		return false
+		return false, false
 	}
 	chord, err := Parse(value)
 	if err != nil {
 		e.Err = err.Error()
-		return false
+		return false, false
 	}
 	value = chord.String()
 	patch := value
-	if reset && e.shared {
+	if isReset && e.shared {
 		patch = "\x00reset"
 	}
 	if err = e.persist(map[string]string{id: patch}); err != nil {
 		e.Err = "Save failed; draft retained: " + err.Error()
-		return false
+		return false, true
 	}
 	e.active[id], *e.drafts[id] = value, value
 	delete(e.resetDrafts, id)
 	e.Recording, e.Err = "", ""
 	e.Status = "Saved"
-	return true
+	return true, false
 }
 func (e *Editor) RecordAndSave(raw string) bool {
 	id := e.Recording
@@ -68,8 +74,14 @@ func (e *Editor) RecordAndSave(raw string) bool {
 		e.Err = "Unsupported physical shortcut"
 		return false
 	}
+	prev := *e.drafts[id]
+	delete(e.resetDrafts, id)
 	*e.drafts[id] = chord.String()
-	return e.SaveRow(id, false)
+	ok, persistFailed := e.saveRow(id, false)
+	if !ok && !persistFailed {
+		*e.drafts[id] = prev
+	}
+	return ok
 }
 func (e *Editor) Record(raw string) bool {
 	if e.Recording == "" || e.drafts[e.Recording] == nil {

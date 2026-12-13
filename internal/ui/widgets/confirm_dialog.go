@@ -82,7 +82,7 @@ func ConfirmDialog(c *ui.Context, o ConfirmDialogOptions) bool {
 		dialogWidth := max(float32(confirmDialogWidth), theme.InterfaceSize(confirmDialogWidth))
 		FrostSurface(panel.Width(dialogWidth).MaxWidthPercent(92).
 			Padding(design.Sp(6), design.Sp(6), design.Sp(5), design.Sp(6)).Gap(design.Sp(3.5)).
-			Border(0.5, t.Border), theme.ResolveWithSystem(theme.IDSystem, t.Dark).ActiveFor(c, t.Dark), t.Dark, t.Background, theme.ContextRadii(c).Panel).
+			Border(0.5, t.Border), theme.ContextColors(c), t.Dark, t.Background, theme.ContextRadii(c).Panel).
 			Shadow(0, 12, 32, 0, design.TW.Black.Alpha(0.24))
 		if name != "" {
 			panel.Label(name)

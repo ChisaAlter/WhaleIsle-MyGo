@@ -93,9 +93,16 @@ func TestComposerSuppressBackdropBlurAndEditStatusGlassSurface(t *testing.T) {
 	if !ok {
 		t.Fatal("composer edit status not found")
 	}
+	draftRect, ok := tt.Find("Composer draft")
+	if !ok {
+		t.Fatal("composer draft not found")
+	}
 	blurImg := tt.Image()
-	// Sample inside the composer card away from text/toolbar and inside edit status.
-	cardSample := ui.Rect{X: cardRect.X + 40, Y: cardRect.Y + 12, W: 140, H: 12}
+	// Sample inside the composer card gap below the draft area and inside edit status.
+	cardSample := ui.Rect{X: cardRect.X + 40, Y: draftRect.Y + draftRect.H + 2, W: 140, H: 8}
+	if cardSample.Y+cardSample.H > cardRect.Y+cardRect.H {
+		t.Fatalf("card sample %+v extends outside composer card %+v", cardSample, cardRect)
+	}
 	blurredCardSpan := stripeColorRange(blurImg, cardSample)
 	blurredEditSpan := stripeColorRange(blurImg, ui.Rect{X: editRect.X + 4, Y: editRect.Y + 2, W: editRect.W - 8, H: 6})
 

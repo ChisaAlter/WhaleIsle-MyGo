@@ -202,17 +202,13 @@ func syncDesignGlassFromPolicy() {
 		return
 	}
 	p := theme.CurrentPreferences()
-	systemDark := false
-	if mygo.App.IsReady() {
-		systemDark = mygo.Theme.IsDark()
-	}
-	skinFlat := theme.SkinForMode(p, systemDark) == theme.SkinCodex
+	dark := chrome.BackdropDark()
+	skinFlat := theme.SkinForMode(p, dark) == theme.SkinCodex
 	prefs := chrome.BackdropPreferences()
 	path := ""
 	if chrome.BackdropHasWallpaper() {
 		path = "wallpaper"
 	}
-	dark := chrome.BackdropDark()
 	acrylic := !skinFlat && desktopGlassMaterial(path, prefs, dark, false) != mygo.VibrancyNone
 	syncDesignGlass(chrome.BackdropActive(), chrome.BackdropHasWallpaper(), dark, acrylic, skinFlat, prefs)
 }
