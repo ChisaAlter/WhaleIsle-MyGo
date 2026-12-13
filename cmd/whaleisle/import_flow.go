@@ -26,8 +26,15 @@ func (s *mainState) startImport(win *mygo.Window) {
 	startBusy := s.launcherController().StartBusy()
 	importOverwrite, importAttach := s.launcherController().ImportPrefs()
 	s.mu.Lock()
-	if s.launcherImportBusy {
+	if s.importBusyLocked() {
+		settingsImporting := s.dataLocationImporting
+		if settingsImporting {
+			s.launcherImport = i18n.T(i18n.KeyCmdImportBusy)
+		}
 		s.mu.Unlock()
+		if settingsImporting {
+			refresh()
+		}
 		return
 	}
 	if marketBusy || s.taskRestartPending || s.quitting {
@@ -111,10 +118,19 @@ func (s *mainState) continueImport(win *mygo.Window, sup *harness.Supervisor, ca
 			curStartBusy := s.launcherController().StartBusy()
 			s.mu.Lock()
 			changed := s.sup != sup || s.quitting || curStartBusy
+			var txDone chan struct{}
+			if !changed {
+				var ok bool
+				txDone, ok = s.beginImportTransactionLocked()
+				if !ok {
+					changed = true
+				}
+			}
 			s.mu.Unlock()
 			if changed {
 				return errors.New(i18n.T(i18n.KeyCmdTheRuntimeChangedConfirmTheImportAgain))
 			}
+			defer s.finishImportTransaction(txDone)
 			if err := s.closeTaskProtectedResources(); err != nil {
 				return err
 			}
@@ -184,7 +200,7 @@ func (s *mainState) restartUnlessImportWithResult(sup *harness.Supervisor, maint
 		return false
 	}
 	s.mu.Lock()
-	if s.launcherImportBusy {
+	if s.importBusyLocked() {
 		s.launcherImport = i18n.T(i18n.KeyCmdImportRestartBlocked)
 		s.mu.Unlock()
 		return false
@@ -228,7 +244,7 @@ func (s *mainState) restartUnlessImportWithResult(sup *harness.Supervisor, maint
 			}
 		}
 		s.mu.Lock()
-		busy := s.launcherImportBusy
+		busy := s.importBusyLocked()
 		s.mu.Unlock()
 		if busy {
 			resultErr = localized(i18n.T(i18n.KeyCmdImportIsStillRunningWaitForCompletion))
@@ -243,7 +259,7 @@ func (s *mainState) restartUnlessImportWithResult(sup *harness.Supervisor, maint
 				return err
 			}
 			s.mu.Lock()
-			if s.launcherImportBusy || s.quitting || s.sup != sup {
+			if s.importBusyLocked() || s.quitting || s.sup != sup {
 				s.mu.Unlock()
 				return localized(i18n.T(i18n.KeyCmdRuntimeChangedRetryRestart))
 			}

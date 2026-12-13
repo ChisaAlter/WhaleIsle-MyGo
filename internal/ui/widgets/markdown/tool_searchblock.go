@@ -147,7 +147,7 @@ func ToolSearchBlock(c *ui.Context, data SearchData, maxLines int, st Style, lab
 	codeSize := max(float32(1), prefs.Code.Size-2)
 	codeHeight := max(float32(1), prefs.Code.Size+6)
 	rowHeight := max(float32(22), codeHeight)
-	const headerSize, headerHeight = 13, 20
+	headerSize, headerHeight := theme.InterfaceSize(13), theme.InterfaceSize(20)
 	tertiary := st.ToolCodeLanguage
 	if tertiary.A == 0 {
 		tertiary = st.Muted

@@ -77,6 +77,54 @@ func TestUnifiedShortcutNativeProductPersistence(t *testing.T) {
 	}
 }
 
+func TestDesktopShortcutCustomChordsResolveAndResetAll(t *testing.T) {
+	cfg, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &mainState{cfgStore: cfg}
+	e := s.pageShortcutEditor()
+
+	custom := map[string]string{
+		"settings.open":          "Alt+K",
+		"window.refresh":         "Control+Shift+S",
+		"session.rename":         "Control+M",
+		"tools.toggle.alternate": "Control+U & Y",
+	}
+	for id, chord := range custom {
+		*e.Draft(id) = chord
+	}
+	if !e.Save() {
+		t.Fatalf("Save custom desktop chords failed: %s", e.Err)
+	}
+
+	resolved := s.pageShortcutChords()
+	for id := range custom {
+		if _, ok := resolved[id]; !ok {
+			t.Fatalf("pageShortcutChords silently dropped %s (%q)", id, custom[id])
+		}
+	}
+
+	e.RequestReset()
+	if !e.ConfirmReset() {
+		t.Fatalf("ConfirmReset failed: %s", e.Err)
+	}
+	profile := "desktop:" + shortcutPlatform()
+	raw, err := cfg.ShortcutDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc shortcutprefs.Document
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for id := range custom {
+		if _, ok := doc.Profiles[profile][shortcuts.CanonicalID(id)]; ok {
+			t.Fatalf("ConfirmReset did not reset %s (%q)", id, custom[id])
+		}
+	}
+}
+
 func TestMacOSTerminalFindBindingNotClearedAndBatchResetSaves(t *testing.T) {
 	var data []byte
 	prefs := shortcutprefs.New(

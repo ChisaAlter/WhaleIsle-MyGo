@@ -148,3 +148,121 @@ func TestPanelCloseWaitDetachesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("repeated CloseWait calls = %d, want 2", calls.Load())
 	}
 }
+
+func TestSessionsSealRejectsGetAndRestart(t *testing.T) {
+	orig := closeTerminalWait
+	t.Cleanup(func() { closeTerminalWait = orig })
+
+	var closed atomic.Int32
+	closeTerminalWait = func(ctx context.Context, term *myterm.Terminal) error {
+		closed.Add(1)
+		return nil
+	}
+
+	var opens atomic.Int32
+	s := Sessions{
+		open: func(root string, dark bool) *Panel {
+			opens.Add(1)
+			term := &myterm.Terminal{}
+			return &Panel{
+				cwd:   root,
+				Term:  term,
+				panes: []*terminalPane{{id: 1, term: term}},
+			}
+		},
+	}
+
+	p := s.Get("/test/ws", false)
+	if p == nil || opens.Load() != 1 {
+		t.Fatalf("initial Get failed: p=%v opens=%d", p, opens.Load())
+	}
+
+	s.Seal()
+	if !s.Sealed() {
+		t.Fatal("expected Sessions.Sealed() to be true after Seal()")
+	}
+	if got := s.Get("/test/ws", false); got != nil {
+		t.Fatalf("sealed Get(existing) = %v, want nil", got)
+	}
+	if got := s.Get("/test/new", false); got != nil {
+		t.Fatalf("sealed Get(new) = %v, want nil", got)
+	}
+	if got := s.Restart("/test/ws", false); got != nil {
+		t.Fatalf("sealed Restart(existing) = %v, want nil", got)
+	}
+	if got := s.Restart("/test/new", false); got != nil {
+		t.Fatalf("sealed Restart(new) = %v, want nil", got)
+	}
+	if opens.Load() != 1 {
+		t.Fatalf("opens after Seal = %d, want 1", opens.Load())
+	}
+
+	detached := s.Detach()
+	if detached == nil {
+		t.Fatal("expected Detach to return previously attached panels after Seal")
+	}
+	terms := detached.DetachTerminals()
+	if len(terms) != 1 {
+		t.Fatalf("DetachTerminals returned %d terminals, want 1", len(terms))
+	}
+	detached.CloseWait(context.Background())
+	if closed.Load() != 1 {
+		t.Fatalf("CloseWait closed %d terminals, want 1", closed.Load())
+	}
+}
+
+func TestSessionsTwoPhaseDetachTerminalsAndCloseWaitRaceFree(t *testing.T) {
+	orig := closeTerminalWait
+	t.Cleanup(func() { closeTerminalWait = orig })
+
+	var closed atomic.Int32
+	closeTerminalWait = func(ctx context.Context, term *myterm.Terminal) error {
+		time.Sleep(15 * time.Millisecond)
+		closed.Add(1)
+		return nil
+	}
+
+	p := &Panel{
+		cwd: "/ws/race",
+		panes: []*terminalPane{
+			{id: 1, term: &myterm.Terminal{}},
+			{id: 2, term: &myterm.Terminal{}},
+		},
+	}
+	p.Term = p.panes[0].term
+
+	s := Sessions{panels: map[string]*Panel{"/ws/race": p}}
+	detached := s.Detach()
+	if detached == nil {
+		t.Fatal("expected detached sessions")
+	}
+	// Phase 1 on UI thread: detach panel fields before background CloseWait.
+	terms := detached.DetachTerminals()
+	if len(terms) != 2 {
+		t.Fatalf("DetachTerminals = %d, want 2", len(terms))
+	}
+	if len(p.panes) != 0 || p.Term != nil {
+		t.Fatal("DetachTerminals did not clear panel fields")
+	}
+
+	// Phase 2 on background goroutine while UI thread concurrently reads Panel.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		detached.CloseWait(context.Background())
+	}()
+
+	for range 200 {
+		_ = p.Workspace()
+		_ = p.RunningCount()
+		_ = p.CanFind()
+		p.FlushResize()
+		p.ClearFocus()
+	}
+	wg.Wait()
+
+	if closed.Load() != 2 {
+		t.Fatalf("CloseWait closed %d terminals, want 2", closed.Load())
+	}
+}

@@ -71,6 +71,19 @@ func codeLineHeight(st Style) float32 {
 	return codeLineHigh
 }
 
+// toolBannerLineHeight returns the banner label line height derived from a code
+// line height, preserving the 18 DIP default at 13 DIP code size.
+func toolBannerLineHeight(lineHeight float32) float32 {
+	return max(float32(18), lineHeight-1)
+}
+
+// toolBannerHeight returns the minimum banner height needed to fit a banner
+// line of height lineHeight inside the standard top/bottom banner padding,
+// preserving the 42 DIP baseline.
+func toolBannerHeight(lineHeight float32) float32 {
+	return max(float32(42), lineHeight+design.Sp(2.5)+design.Sp(2))
+}
+
 // codeBodyFill is a fill that matches the code-card body: transparent when the
 // card frosts (CodeSurface set — the frosted root shows between glyphs and rows
 // instead of a second fill), else the CodeBG it always painted. Over a plain

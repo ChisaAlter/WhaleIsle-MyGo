@@ -81,3 +81,21 @@ func TestProjectMaterialEditing(t *testing.T) {
 		t.Fatal("exact charter limit rejected", e)
 	}
 }
+
+func TestIsMaterialPathAndErrorMessage(t *testing.T) {
+	for _, valid := range []string{"notes.md", "preferences.md", "charter.md", "research-hosts.txt"} {
+		if !IsMaterialPath(valid) {
+			t.Fatalf("expected %q to be a valid material path", valid)
+		}
+	}
+	for _, invalid := range []string{"", "decisions.md", "../notes.md", "research-hosts.md"} {
+		if IsMaterialPath(invalid) {
+			t.Fatalf("expected %q to be rejected", invalid)
+		}
+	}
+	c := Client{Origin: "http://127.0.0.1:0"}
+	_, err := c.ReadMaterial(context.Background(), "p", "unknown.txt")
+	if err == nil || !strings.Contains(err.Error(), "research-hosts.txt") {
+		t.Fatalf("expected error mentioning research-hosts.txt, got %v", err)
+	}
+}
