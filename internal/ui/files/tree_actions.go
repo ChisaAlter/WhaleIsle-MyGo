@@ -122,7 +122,7 @@ func paintTreeReferenceButton(c *ui.Context, m Model, row ui.Element, path strin
 	button := coss.Button(c, "", coss.ButtonOptions{
 		Variant:  coss.ButtonGhost,
 		Key:      "tree-reference",
-		Label:    "Reference file " + path,
+		Label:    label("引用文件 ", "Reference file ") + path,
 		Disabled: !m.CanAddToChat,
 		Content: func() {
 			ui.Text(c, "@").FontSize(12).TextColor(muted)

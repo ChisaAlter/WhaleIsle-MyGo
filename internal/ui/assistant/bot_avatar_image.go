@@ -31,11 +31,11 @@ func botAvatarImageImportBlock(c *ui.Context, m BotAvatarModel, eligible bool, f
 			crop := p.Crop
 			changed := false
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantZoomPercent), crop.Zoom)).TextColor(fg)
-			changed = ui.StepSlider(c.Key("crop-zoom"), &crop.Zoom, 1, 3, .01).Label("Avatar crop zoom").Disabled(!eligible).Changed() || changed
+			changed = ui.StepSlider(c.Key("crop-zoom"), &crop.Zoom, 1, 3, .01).Label(i18n.Pick("头像裁剪缩放", "Avatar crop zoom")).Disabled(!eligible).Changed() || changed
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantHorizontalOffset), crop.X)).TextColor(fg)
-			changed = ui.StepSlider(c.Key("crop-x"), &crop.X, 0, 1, .01).Label("Avatar crop X").Disabled(!eligible).Changed() || changed
+			changed = ui.StepSlider(c.Key("crop-x"), &crop.X, 0, 1, .01).Label(i18n.Pick("头像裁剪 X", "Avatar crop X")).Disabled(!eligible).Changed() || changed
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantVerticalOffset), crop.Y)).TextColor(fg)
-			changed = ui.StepSlider(c.Key("crop-y"), &crop.Y, 0, 1, .01).Label("Avatar crop Y").Disabled(!eligible).Changed() || changed
+			changed = ui.StepSlider(c.Key("crop-y"), &crop.Y, 0, 1, .01).Label(i18n.Pick("头像裁剪 Y", "Avatar crop Y")).Disabled(!eligible).Changed() || changed
 			for _, shape := range []string{"circle", "square"} {
 				if aChoice(c, i18n.T(i18n.KeyMiscAssistantCrop)+shape, crop.Shape == shape, !eligible).Clicked() {
 					crop.Shape = shape

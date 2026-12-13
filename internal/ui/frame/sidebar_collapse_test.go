@@ -30,7 +30,7 @@ func TestSidebarCollapseRestore(t *testing.T) {
 	if sizes.Sidebar != 0 || sizes.SidebarExpanded != 360 {
 		t.Fatalf("collapse lost preference: %+v", sizes)
 	}
-	if _, ok := tt.Find("Sidebar divider"); ok {
+	if _, ok := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider")); ok {
 		t.Fatal("collapsed rail kept a resize target")
 	}
 	if SidebarCollapsedWidth() == 0 {

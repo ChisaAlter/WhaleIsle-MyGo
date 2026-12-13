@@ -22,7 +22,7 @@ func TestSettledJobShowsProgressAndOutputErrorCanBeDismissed(t *testing.T) {
 	if !tt.HasText("last settled progress") || tt.HasText("fallback detail") {
 		t.Fatal("settled job did not prefer its last progress")
 	}
-	if _, ok := tt.Find("Job state: failed"); !ok {
+	if _, ok := tt.Find(archiveText("任务状态：", "Job state: ") + "failed"); !ok {
 		t.Fatal("settled error state has no status marker")
 	}
 	if !tt.HasText(outputFailureSentence) {

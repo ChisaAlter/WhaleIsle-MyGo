@@ -421,7 +421,7 @@ func wallpaperSourceEditModal(c *ui.Context, g *WallpaperEditor, fg, muted ui.Co
 		if g.sourceDraft.Kind == "catalog" {
 			bodyHeading(c, providerCopy("目录地址", "Catalog URL"), providerCopy("HTTPS JSON；支持 items 或 Bing images 格式。", "HTTPS JSON; supports items or Bing images format."), fg, muted)
 			kInput(c, &g.sourceDraft.URL, coss.InputOptions{
-				Label:       "Catalog URL",
+				Label:       providerCopy("目录地址", "Catalog URL"),
 				Placeholder: "https://…/catalog.json",
 				Disabled:    busy,
 			})

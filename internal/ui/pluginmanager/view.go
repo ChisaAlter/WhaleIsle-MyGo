@@ -467,7 +467,7 @@ func groupCount(label string, count int) string {
 // itemRow is one built-in configuration entry: the whole row opens it.
 func itemRow(c *ui.Context, p *page, item Contribution) {
 	t := design.For(c)
-	row := rowFrame(ui.ButtonBase(c.Key("plugin-item-" + item.Key))).Label("Plugin item " + item.Title).Justify(ui.Start).Cursor(ui.CursorPointer)
+	row := rowFrame(ui.ButtonBase(c.Key("plugin-item-" + item.Key))).Label(copyText("插件条目 ", "Plugin item ") + item.Title).Justify(ui.Start).Cursor(ui.CursorPointer)
 	if row.Hovered() {
 		row.Background(t.Accent)
 	}

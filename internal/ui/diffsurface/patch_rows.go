@@ -249,7 +249,7 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 	case diffLineDel:
 		color, tint, numberTint, sign = st.Del, st.Del.Alpha(.08), st.Del.Alpha(.16), "-"
 	}
-	row := ui.Row(c).Width(2*diffNumberWidth(st) + diffSignWidth(st)).Height(diffLineBox(line.Kind)).Gap(0).AlignItems(ui.Center).Label("Diff gutter " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).Width(2*diffNumberWidth(st) + diffSignWidth(st)).Height(diffLineBox(line.Kind)).Gap(0).AlignItems(ui.Center).Label(word("差异行号栏 ", "Diff gutter ") + diffLineKindLabel(line.Kind))
 	if tint.A > 0 {
 		row.Background(tint)
 	}
@@ -277,7 +277,7 @@ func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color
 		cell.Background(tint)
 	}
 	if landmark {
-		cell.Label("Diff gutter")
+		cell.Label(word("差异行号栏", "Diff gutter"))
 	}
 	cell.Children(func() {
 		text := ""
@@ -308,7 +308,7 @@ func paintDiffText(c *ui.Context, line diffLine, st diff.Style, fold hunkFold) {
 	case diffLineMeta:
 		color = st.File
 	}
-	row := ui.Row(c).FillWidth().Height(diffLineBox(line.Kind)).MinWidth(0).Padding(0, design.Sp(2)).AlignItems(ui.Center).Label("Diff line " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).FillWidth().Height(diffLineBox(line.Kind)).MinWidth(0).Padding(0, design.Sp(2)).AlignItems(ui.Center).Label(word("差异行 ", "Diff line ") + diffLineKindLabel(line.Kind))
 	if tint.A > 0 {
 		row.Background(tint)
 	}
@@ -382,7 +382,7 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 	case diffLineDel:
 		color, tint, sign = st.Del, st.Del.Alpha(.08), "-"
 	}
-	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label("Diff line " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label(word("差异行 ", "Diff line ") + diffLineKindLabel(line.Kind))
 	if wrap {
 		row.MinHeight(diffRowHeight).AlignItems(ui.Start)
 	} else {

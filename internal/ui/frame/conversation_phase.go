@@ -132,7 +132,7 @@ func conversationHeroHeadline(c *ui.Context, m Model, colors theme.Colors) {
 		size, lineHeight, weight = 30, 30*1.3, design.WeightNormal
 	}
 	font := theme.FontForSkin(theme.RenderPreferences(), skin, theme.SkinHeroFont)
-	ui.Row(c).Key("conversation-hero-headline").Label("Conversation hero headline").FillWidth().Wrap().Gap(design.Sp(2.5)).Justify(ui.Center).AlignItems(ui.Center).Padding(0, design.Sp(4), conversationHeroHeadlineFoot, design.Sp(4)).Children(func() {
+	ui.Row(c).Key("conversation-hero-headline").Label(archiveText("对话欢迎页标题", "Conversation hero headline")).FillWidth().Wrap().Gap(design.Sp(2.5)).Justify(ui.Center).AlignItems(ui.Center).Padding(0, design.Sp(4), conversationHeroHeadlineFoot, design.Sp(4)).Children(func() {
 		if skin != theme.SkinCodex {
 			conversationHeroFish(c, t.Foreground)
 		}
@@ -166,7 +166,7 @@ func conversationSettlingSkeleton(c *ui.Context, colors theme.Colors) {
 		placeholder = frameInsetBg(t).Alpha(0.7)
 	}
 	border := t.Border
-	ui.Column(c).Key("conversation-settling-skeleton").Label("Loading conversation").FillWidth().MinWidth(0).Gap(design.Sp(3.5)).Children(func() {
+	ui.Column(c).Key("conversation-settling-skeleton").Label(archiveText("正在加载对话", "Loading conversation")).FillWidth().MinWidth(0).Gap(design.Sp(3.5)).Children(func() {
 		ui.Row(c).FillWidth().Gap(design.Sp(2.5)).Justify(ui.Center).AlignItems(ui.Center).Padding(0, design.Sp(4)).Children(func() {
 			conversationHeroFish(c, t.MutedForeground)
 			ui.Box(c).Width(196).Height(26).Radius(design.RadiusMD).Background(placeholder)

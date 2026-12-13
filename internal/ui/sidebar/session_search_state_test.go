@@ -93,21 +93,21 @@ func TestSessionSearchResultHasTwoRowsAndReturnsToExistingTree(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Width(280).Children(func() { sessionSearchResultsView(c, m, ui.RGB(0, 0, 0), ui.RGB(100, 100, 100)) })
 	}, 280, 180)
-	row, ok := tt.Find("Open search result hit")
+	row, ok := tt.Find(workspaceText("打开搜索结果 ", "Open search result ") + "hit")
 	if !ok || row.H < 48 {
 		t.Fatalf("search result has no48px seat: %+v", row)
 	}
 	title, _ := tt.Find("needle title")
 	workspace, _ := tt.Find("A long workspace label for clipping")
 	snippet, _ := tt.Find("needle in long content")
-	meta, _ := tt.Find("Search result context hit")
+	meta, _ := tt.Find(workspaceText("搜索结果上下文 ", "Search result context ") + "hit")
 	if title.Y >= workspace.Y || workspace.Y != snippet.Y || workspace.X >= snippet.X || workspace.W > meta.W*.4+1 || meta.X < row.X+20 {
 		t.Fatalf("source two-row context violated row=%+v title=%+v ws=%+v snippet=%+v meta=%+v", row, title, workspace, snippet, meta)
 	}
 	if tt.HasText("● needle title") {
 		t.Fatal("status leaked into the title instead of the status slot")
 	}
-	if err := tt.Click("Open search result hit"); err != nil {
+	if err := tt.Click(workspaceText("打开搜索结果 ", "Open search result ") + "hit"); err != nil {
 		t.Fatal(err)
 	}
 	if opened != "hit" || query != "" || state.Expanded || state.Reveal != "hit" || state.RevealSerial == 0 {
@@ -150,7 +150,7 @@ func TestSearchKeyboardFocusAndReopenUsesExistingSession(t *testing.T) {
 				t.Helper()
 				tt.Type("needle")
 				tt.Key(0, ui.KeyDown)
-				if !tt.Focused("Open search result active") || opened != "" {
+				if !tt.Focused(workspaceText("打开搜索结果 ", "Open search result ")+"active") || opened != "" {
 					t.Fatalf("down arrow did not focus the existing, openable session: %v", tt.Texts())
 				}
 			}

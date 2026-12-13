@@ -212,7 +212,7 @@ func TestDeliveryResponsiveFramePreview(t *testing.T) {
 					t.Fatalf("frame %d presentation changed persisted fullscreen=%q", frame, w.Fullscreen)
 				}
 				if width == 600 {
-					header, ok := tt.Find("Workspace pane header")
+					header, ok := tt.Find(archiveText("工作区面板标题栏", "Workspace pane header"))
 					if !ok || header.X != 0 || header.W != float32(width) {
 						t.Fatalf("auto preview did not cover viewport: %+v", header)
 					}
@@ -230,7 +230,7 @@ func TestDeliveryResponsiveFramePreview(t *testing.T) {
 				// visible in its dock without changing saved mode or tab identity.
 				tt.SetSize(1200, height)
 				requireResponsiveDeliveryVisible(t, tt, "Local delivery preview permission ended")
-				header, ok := tt.Find("Workspace pane header")
+				header, ok := tt.Find(archiveText("工作区面板标题栏", "Workspace pane header"))
 				if !ok || header.W >= 1200 || w.Fullscreen != "" {
 					t.Fatalf("resize retained auto fullscreen: %+v mode=%q", header, w.Fullscreen)
 				}

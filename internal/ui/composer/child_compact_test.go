@@ -78,8 +78,8 @@ func TestChildAttachmentRailRetainsNativeDraftOwnerAcrossMountAndRemoval(t *test
 	draft := NewDraftState("A")
 	v := ChildEditorModel{Draft: draft}
 	tt := ui.NewTester(func(c *ui.Context) { ChildEditor(c, v) }, 320, 300)
-	before, _ := tt.Find("Composer draft")
-	if err := tt.Click("Composer draft"); err != nil {
+	before, _ := tt.Find(composerText("输入草稿", "Composer draft"))
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	client := draft.Client
@@ -92,7 +92,7 @@ func TestChildAttachmentRailRetainsNativeDraftOwnerAcrossMountAndRemoval(t *test
 	if !ok || card.W != 64 || card.H != 64 {
 		t.Fatalf("child image does not use shared 64x64 thumb: %+v", card)
 	}
-	after, _ := tt.Find("Composer draft")
+	after, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	// The shared InputBar keeps its 12-DIP content gap after the rail's
 	// 66-DIP viewport and -6-DIP trailing margin.
 	if after.Y-before.Y != 72 {
@@ -102,11 +102,11 @@ func TestChildAttachmentRailRetainsNativeDraftOwnerAcrossMountAndRemoval(t *test
 	for range 3 {
 		tt.Frame()
 		marked, active := client.MarkedRange()
-		if draft.Client != client || !active || marked != (ui.TextInputRange{Start: 1, End: 3}) || !tt.Focused("Composer draft") || draft.Text != "A中文" {
+		if draft.Client != client || !active || marked != (ui.TextInputRange{Start: 1, End: 3}) || !tt.Focused(composerText("输入草稿", "Composer draft")) || draft.Text != "A中文" {
 			t.Fatalf("child rail remount released captured native IME owner: active=%v range=%v text=%q", active, marked, draft.Text)
 		}
 	}
-	if restored, _ := tt.Find("Composer draft"); restored.Y != before.Y {
+	if restored, _ := tt.Find(composerText("输入草稿", "Composer draft")); restored.Y != before.Y {
 		t.Fatalf("empty child retained an image rail: %+v", restored)
 	}
 }
@@ -131,7 +131,7 @@ func TestChildCompactImagePreviewAndRemovalRemainChildOwned(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) { ChildEditor(c, v) }, 420, 500)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		_ = tt.Click("Preview attachment owned.png")
+		_ = tt.Click(composerText("预览附件 ", "Preview attachment ") + "owned.png")
 		if _, open := tt.Find("1:1 / Fit"); open {
 			break
 		}
@@ -143,7 +143,7 @@ func TestChildCompactImagePreviewAndRemovalRemainChildOwned(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if err := tt.Click("Remove attachment owned.png"); err != nil {
+	if err := tt.Click(composerText("移除附件 ", "Remove attachment ") + "owned.png"); err != nil {
 		t.Fatal(err)
 	}
 	if removed != path || len(v.Images) != 0 || len(draft.Attachments) != 0 || draft.Text != "preserved child draft" {

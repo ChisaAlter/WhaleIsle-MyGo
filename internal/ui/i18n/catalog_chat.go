@@ -228,27 +228,39 @@ const (
 	KeyChatFeedbackEdit       = "chat.feedback.edit"
 	KeyChatTrajDisplayLimited = "chat.traj.display_limited"
 	KeyChatTrajDepthLimit     = "chat.traj.depth_limit"
+	KeyChatTrajCopyValue      = "chat.traj.copy_value"
+	KeyChatTrajCopyJSON       = "chat.traj.copy_json"
+	KeyChatTrajCopyPath       = "chat.traj.copy_path"
+	KeyChatTrajFullValue      = "chat.traj.full_value"
+	KeyChatTrajExpandJSON     = "chat.traj.expand_json"
+	KeyChatTrajCopyJSONValue  = "chat.traj.copy_json_value"
+	KeyChatTrajCopyJSONPretty = "chat.traj.copy_json_pretty"
+	KeyChatTrajCopyJSONPath   = "chat.traj.copy_json_path"
+	KeyChatTrajFullJSONValue  = "chat.traj.full_json_value"
 
 	// Turn deliverables card.
-	KeyChatDeliveryTitle       = "chat.delivery.title"
-	KeyChatDeliveryCheckHost   = "chat.delivery.check_host"
-	KeyChatDeliveryRetryHost   = "chat.delivery.retry_host"
-	KeyChatDeliveryNoDesktop   = "chat.delivery.no_desktop"
-	KeyChatDeliveryReview      = "chat.delivery.review"
-	KeyChatDeliveryRetryReview = "chat.delivery.retry_review"
-	KeyChatDeliveryReadSummary = "chat.delivery.reading_summary"
-	KeyChatDeliveryFiles       = "chat.delivery.files"
-	KeyChatDeliveryRetryDiff   = "chat.delivery.retry_diff"
-	KeyChatDeliveryReadDiff    = "chat.delivery.reading_diff"
-	KeyChatDeliveryBinary      = "chat.delivery.binary"
-	KeyChatDeliveryDiffClip    = "chat.delivery.diff_clip"
-	KeyChatDeliveryTooLarge    = "chat.delivery.too_large"
-	KeyChatDeliveryShowAll     = "chat.delivery.show_all"
-	KeyChatDeliveryCollapse    = "chat.delivery.collapse"
-	KeyChatDeliveryOpenHost    = "chat.delivery.open_host"
-	KeyChatDeliveryRevealHost  = "chat.delivery.reveal_host"
-	KeyChatDeliveryRetryAction = "chat.delivery.retry_action"
-	KeyChatDeliveryAccepted    = "chat.delivery.accepted"
+	KeyChatDeliveryTitle         = "chat.delivery.title"
+	KeyChatDeliveryCheckHost     = "chat.delivery.check_host"
+	KeyChatDeliveryRetryHost     = "chat.delivery.retry_host"
+	KeyChatDeliveryNoDesktop     = "chat.delivery.no_desktop"
+	KeyChatDeliveryReview        = "chat.delivery.review"
+	KeyChatDeliveryRetryReview   = "chat.delivery.retry_review"
+	KeyChatDeliveryReadSummary   = "chat.delivery.reading_summary"
+	KeyChatDeliveryFiles         = "chat.delivery.files"
+	KeyChatDeliveryRetryDiff     = "chat.delivery.retry_diff"
+	KeyChatDeliveryReadDiff      = "chat.delivery.reading_diff"
+	KeyChatDeliveryBinary        = "chat.delivery.binary"
+	KeyChatDeliveryDiffClip      = "chat.delivery.diff_clip"
+	KeyChatDeliveryTooLarge      = "chat.delivery.too_large"
+	KeyChatDeliveryShowAll       = "chat.delivery.show_all"
+	KeyChatDeliveryCollapse      = "chat.delivery.collapse"
+	KeyChatDeliveryOpenHost      = "chat.delivery.open_host"
+	KeyChatDeliveryRevealHost    = "chat.delivery.reveal_host"
+	KeyChatDeliveryRetryAction   = "chat.delivery.retry_action"
+	KeyChatDeliveryAccepted      = "chat.delivery.accepted"
+	KeyChatDeliveryOpenWith      = "chat.delivery.open_with"
+	KeyChatDeliveryDefaultSuffix = "chat.delivery.default_suffix"
+	KeyChatDeliveryRefreshApps   = "chat.delivery.refresh_apps"
 
 	// Published-page (visual reply) card.
 	KeyChatVisualInteract    = "chat.visual.interact"
@@ -566,6 +578,15 @@ func init() {
 	Register(KeyChatFeedbackEdit, "编辑反馈", "Edit feedback")
 	Register(KeyChatTrajDisplayLimited, "展示已限量；复制保留完整内容", "Display limited; copy retains full content")
 	Register(KeyChatTrajDepthLimit, "深度限制；复制包含子树", "Depth limit; copy includes subtree")
+	Register(KeyChatTrajCopyValue, "复制值", "Copy value")
+	Register(KeyChatTrajCopyJSON, "复制 JSON", "Copy JSON")
+	Register(KeyChatTrajCopyPath, "复制路径", "Copy path")
+	Register(KeyChatTrajFullValue, "完整值", "Full value")
+	Register(KeyChatTrajExpandJSON, "展开 JSON %s", "Expand JSON %s")
+	Register(KeyChatTrajCopyJSONValue, "复制 JSON 值 %s", "Copy JSON value %s")
+	Register(KeyChatTrajCopyJSONPretty, "复制格式化 JSON %s", "Copy JSON pretty %s")
+	Register(KeyChatTrajCopyJSONPath, "复制 JSON 路径 %s", "Copy JSON path %s")
+	Register(KeyChatTrajFullJSONValue, "完整 JSON 值 %s", "Full JSON value %s")
 
 	// Turn deliverables.
 	Register(KeyChatDeliveryTitle, "本轮交付与变更 · 第 %d 轮", "Turn %d deliveries and review")
@@ -587,6 +608,9 @@ func init() {
 	Register(KeyChatDeliveryRevealHost, "在 Host 定位", "Reveal on Host")
 	Register(KeyChatDeliveryRetryAction, "重试文件动作", "Retry file action")
 	Register(KeyChatDeliveryAccepted, "Host 已接受文件动作", "Host accepted file action")
+	Register(KeyChatDeliveryOpenWith, "打开方式…", "Open with…")
+	Register(KeyChatDeliveryDefaultSuffix, "（默认）", " (default)")
+	Register(KeyChatDeliveryRefreshApps, "刷新应用列表", "Refresh applications")
 
 	// Published-page card.
 	Register(KeyChatVisualInteract, "在卡片中交互", "Interact inline")

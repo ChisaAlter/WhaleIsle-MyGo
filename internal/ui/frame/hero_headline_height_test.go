@@ -23,7 +23,7 @@ func TestHeroHeadlineCarriesTheNativeStackHeight(t *testing.T) {
 		conversationHeroHeadline(c, Model{ThemeID: "deepseek.dark", SystemDark: true}, colors)
 	}, 1440, 864)
 	tt.Frame()
-	headline, ok := tt.Find("Conversation hero headline")
+	headline, ok := tt.Find(archiveText("对话欢迎页标题", "Conversation hero headline"))
 	if !ok {
 		t.Fatal("headline layout node missing")
 	}

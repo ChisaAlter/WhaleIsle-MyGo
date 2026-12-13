@@ -83,7 +83,7 @@ func TestToolInspectTrajectoryRevealsSelectedRowOnMount(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		TrajectoryView(c, TrajectoryModel{Snapshot: session.ViewState{Messages: msgs}, SelectedID: &selected, SearchQuery: &query, List: list})
 	}, 900, 600)
-	if _, ok := tt.Find("Trajectory row 99"); !ok {
+	if _, ok := tt.Find(trajectoryText("轨迹行 ", "Trajectory row ") + "99"); !ok {
 		t.Fatal("trajectory did not reveal selected row on mount")
 	}
 }

@@ -67,7 +67,7 @@ func TestTrajectoryViewportWheelAndSequenceRange(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintTrajectoryLanes(c, rows, &selected, &s, nil, nil, trajTestPalette())
 	}, 800, 200)
-	r, ok := tt.Find("Trajectory timeline")
+	r, ok := tt.Find(trajectoryText("轨迹时间线", "Trajectory timeline"))
 	if !ok {
 		t.Fatal("missing range")
 	}
@@ -75,7 +75,7 @@ func TestTrajectoryViewportWheelAndSequenceRange(t *testing.T) {
 	if !s.viewport.active || s.viewport.end-s.viewport.start >= 10 {
 		t.Fatalf("wheel did not zoom %+v", s.viewport)
 	}
-	r, ok = tt.Find("Trajectory timeline")
+	r, ok = tt.Find(trajectoryText("轨迹时间线", "Trajectory timeline"))
 	if !ok {
 		t.Fatal("range lost after zoom")
 	}

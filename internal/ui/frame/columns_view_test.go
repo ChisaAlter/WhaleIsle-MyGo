@@ -109,7 +109,7 @@ func TestTerminalDividerFrozenExcursionAndKeyboard(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) { View(c, Model{Store: session.New(), Sizes: &sizes, RightPaneOpen: true}) }, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	tt.Frame()
-	divider, ok := tt.Find("Terminal pane divider")
+	divider, ok := tt.Find(archiveText("终端面板分隔条", "Terminal pane divider"))
 	if !ok {
 		t.Fatal("missing real terminal divider")
 	}
@@ -123,7 +123,7 @@ func TestTerminalDividerFrozenExcursionAndKeyboard(t *testing.T) {
 	if sizes.Main != 550 {
 		t.Fatalf("terminal keyboard Main%v, want550", sizes.Main)
 	}
-	divider, _ = tt.Find("Terminal pane divider")
+	divider, _ = tt.Find(archiveText("终端面板分隔条", "Terminal pane divider"))
 	y = divider.Y + divider.H/2
 	tt.Press(x, y)
 	for _, delta := range []float32{150, 230, 190, 150, 0} {

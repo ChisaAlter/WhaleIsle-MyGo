@@ -16,7 +16,7 @@ func TestComposerToolbarStaysOneRowWhenNarrow(t *testing.T) {
 	m := permissionModelFixture()
 	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 400, 420)
 	permission, ok := tt.Find(i18n.T(i18n.KeyComposerPermissionWorkspace))
-	model, okModel := tt.Find("Model catalog")
+	model, okModel := tt.Find(composerText("模型目录", "Model catalog"))
 	send, okSend := tt.Find(i18n.T(i18n.KeyComposerSend))
 	if !ok || !okModel || !okSend {
 		t.Fatalf("toolbar seats missing: permission=%v model=%v send=%v", ok, okModel, okSend)

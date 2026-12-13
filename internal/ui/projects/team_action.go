@@ -154,7 +154,7 @@ func ProjectTeamBody(c *ui.Context, m ProjectTeamModel) {
 				}
 				team := m.Overview.Team
 				if team.Failure != "" {
-					ui.Text(c, tr("团队持久记录无效：", "Invalid team persistence record: ")+team.Failure).Tooltip("Invalid persisted Team record: " + team.Failure).TextColor(chrome.Color(colors.Danger)).Selectable()
+					ui.Text(c, tr("团队持久记录无效：", "Invalid team persistence record: ")+team.Failure).Tooltip(tr("团队持久记录无效：", "Invalid persisted Team record: ") + team.Failure).TextColor(chrome.Color(colors.Danger)).Selectable()
 				}
 				members, tasks, labels := projectTeamRecords(m)
 				s.MemberPage = teamBoundedPage(s.MemberPage, len(members), ProjectTeamMemberPageSize)

@@ -138,7 +138,7 @@ func paintPreviewToolbar(c *ui.Context, m Model, path string, muted, border ui.C
 	// Native menu selection returns in a later frame. Rekey the trigger with
 	// the same resource/read owner used by async reads, so old choices cannot
 	// execute against a replacement Host, selected tab or reopened resource.
-	row := ui.Row(c).Key(previewToolbarOwnerFor(m, path)).Label("File preview toolbar").Height(height).Shrink(0).
+	row := ui.Row(c).Key(previewToolbarOwnerFor(m, path)).Label(label("文件预览工具栏", "File preview toolbar")).Height(height).Shrink(0).
 		FillWidth().MinWidth(0).Gap(gap).AlignItems(ui.Center)
 	if desktop {
 		row.Padding(design.Sp(2), design.Sp(4), 0, design.Sp(4)).DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -298,7 +298,7 @@ func paintDesktopFileCrumbs(c *ui.Context, m Model, path string, muted ui.Color)
 	root := strings.TrimRight(strings.ReplaceAll(m.WorkspaceRoot, `\`, "/"), "/")
 	project := root[strings.LastIndex(root, "/")+1:]
 	parts := append([]string{project}, strings.Split(path, "/")...)
-	ui.Row(c).Key("preview-crumbs").Label("File breadcrumbs").Grow(1).MinWidth(0).Gap(0).ClipX().AlignItems(ui.Center).
+	ui.Row(c).Key("preview-crumbs").Label(label("文件路径导航", "File breadcrumbs")).Grow(1).MinWidth(0).Gap(0).ClipX().AlignItems(ui.Center).
 		Tooltip(previewPathTooltip(m, path)).Children(func() {
 		for index, part := range parts {
 			if index > 0 {
@@ -458,7 +458,7 @@ func paintPreviewLineNavigation(c *ui.Context, m Model, open *bool) {
 			input = coss.Input(c, &t.lineDraft, coss.InputOptions{
 				Key:         "preview-line",
 				Size:        coss.InputSM,
-				Label:       "Line number",
+				Label:       label("行号", "Line number"),
 				Placeholder: label("行号", "Line"),
 			})
 		})

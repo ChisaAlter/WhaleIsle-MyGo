@@ -73,7 +73,7 @@ func roomEditView(c *ui.Context, m RoomEditModel, blocked bool, fg, muted, field
 		}
 		widgets.AckLine(c, "room_edit:72", s.Notice)
 		for _, warning := range s.Warnings {
-			ui.Text(c, "Host warning: "+warning).TextColor(accent).Selectable()
+			ui.Text(c, i18n.Pick("Host 警告：", "Host warning: ")+warning).TextColor(accent).Selectable()
 		}
 		if !s.Loaded {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReadCompleteProfileAndRevisionFirst)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)

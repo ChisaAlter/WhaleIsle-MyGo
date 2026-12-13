@@ -20,7 +20,7 @@ func channelBindingControls(c *ui.Context, m Model, v imonboard.View, b imonboar
 	if draft, ok := v.WorkspaceDrafts[b.BotID]; ok {
 		workspace = draft
 	}
-	if coss.Input(c.Key("channel-workspace"), &workspace, coss.InputOptions{Label: "Workspace path", Disabled: disabled}).Changed() {
+	if coss.Input(c.Key("channel-workspace"), &workspace, coss.InputOptions{Label: channelText("工作区路径", "Workspace path"), Disabled: disabled}).Changed() {
 		s.EditWorkspace(v.Scope, b.BotID, workspace)
 	}
 	botWorkspacePicker(c.Key("workspace/"+b.BotID+"/"+fmt.Sprint(v.Scope)), m, v, b, disabled, fg, muted)
@@ -43,7 +43,7 @@ func channelBindingControls(c *ui.Context, m Model, v imonboard.View, b imonboar
 		ids[selected] = b.AgentPreset
 		ui.Text(c, i18n.T(i18n.KeyMiscImCurrentPresetUnavailable)).TextColor(muted)
 	}
-	ui.Text(c, "Agent Preset").TextColor(fg)
+	ui.Text(c, channelText("智能体预设", "Agent Preset")).TextColor(fg)
 	opts := make([]coss.SelectOption, len(labels))
 	for i, label := range labels {
 		opts[i] = coss.SelectOption{Value: label, Label: label}

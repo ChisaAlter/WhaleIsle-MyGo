@@ -44,12 +44,12 @@ func TestHeroEmptyComposerMatchesReferenceGeometry(t *testing.T) {
 			ModelLabels:         []string{"deepseek-official/deepseek-flash"},
 		}
 	})
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card missing")
 	}
 	closeMetric(t, card.H, 114, "hero card height from InputBar source")
-	input, _ := tt.Find("Composer draft")
+	input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	closeMetric(t, input.Y-card.Y, 8, "hero top padding")
 	closeMetric(t, input.X-card.X, 0, "hero writing well spans card")
 	closeMetric(t, input.H, 52, "hero writing well height")

@@ -14,9 +14,9 @@ func coldHoverFixture(t *testing.T, family string) (*ui.Tester, time.Time, strin
 	t.Helper()
 	start := time.Date(2026, 10, 28, 2, 0, 0, 0, time.UTC)
 	m := Model{Snapshot: session.ViewState{WorkspaceLayout: session.WorkspaceLayoutState{HostGeneration: 91}}}
-	preview, delay := "Session preview: cold", sessionHoverDelay
+	preview, delay := workspaceText("会话预览：", "Session preview: ")+"cold", sessionHoverDelay
 	if family == "workspace" {
-		preview, delay = "Workspace preview: cold", workspaceHoverDelay
+		preview, delay = workspaceText("工作区预览：", "Workspace preview: ")+"cold", workspaceHoverDelay
 	} else if family == "archived" {
 		m.Snapshot.ArchivedSessionIDs = []string{"cold"}
 		delay = archivedSessionHoverDelay

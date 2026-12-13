@@ -18,7 +18,7 @@ func marketReadme(c *ui.Context, m Model, source string) {
 		return
 	}
 	t := design.For(c)
-	ui.Column(c.Key("market-readme")).Label("Repository README").FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
+	ui.Column(c.Key("market-readme")).Label(marketText("仓库说明文档", "Repository README")).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {
 		// The shell loads MarkdownText CSS statically; Market's plugin factory
 		// appends MarketSection CSS later. Its equally specific .readme h3
 		// fixes every descendant h3 at14/22 while preserving Markdown's weight

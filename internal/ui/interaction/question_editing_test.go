@@ -41,7 +41,7 @@ func questionEditorFixture(t *testing.T, questions string) (*interaction.Store, 
 
 func TestQuestionCustomShiftEnterPreservesNewline(t *testing.T) {
 	store, tt, outcome := questionEditorFixture(t, `[{"id":"q","question":"Question"}]`)
-	if err := tt.Click("Question answer: Question"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "Question"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("one")
@@ -59,16 +59,16 @@ func TestQuestionCustomShiftEnterPreservesNewline(t *testing.T) {
 
 func TestQuestionCustomEnterAdvancesThenSubmits(t *testing.T) {
 	store, tt, outcome := questionEditorFixture(t, `[{"id":"first","question":"First"},{"id":"last","question":"Last"}]`)
-	if err := tt.Click("Question answer: First"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "First"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !tt.Focused("Question answer: First") {
+	if !tt.Focused(i18n.Pick("问题回答：", "Question answer: ") + "First") {
 		t.Fatal("blank answer advanced")
 	}
 	tt.Type("first")
 	tt.Key(0, ui.KeyEnter)
-	if !tt.Focused("Question answer: Last") {
+	if !tt.Focused(i18n.Pick("问题回答：", "Question answer: ") + "Last") {
 		t.Fatal("Enter did not focus next question")
 	}
 	select {
@@ -99,7 +99,7 @@ func TestQuestionCustomEnterAdvancesThenSubmits(t *testing.T) {
 
 func TestQuestionCustomIMEAndShiftDoNotSubmit(t *testing.T) {
 	_, tt, outcome := questionEditorFixture(t, `[{"id":"q","question":"Question"}]`)
-	if err := tt.Click("Question answer: Question"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "Question"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Compose("ni", 2)
@@ -128,14 +128,14 @@ func TestQuestionCustomIMEAndShiftDoNotSubmit(t *testing.T) {
 
 func TestQuestionEditorSendingHasNoLivePointerBindings(t *testing.T) {
 	store, tt, outcome := questionEditorFixture(t, `[{"id":"q","question":"Question","multiSelect":true,"options":[{"label":"A"},{"label":"B"}]}]`)
-	if err := tt.Click("Question answer: Question"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "Question"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("before")
 	if err := tt.Click("A"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Question answer: Question"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "Question"); err != nil {
 		t.Fatal(err)
 	}
 	store.ResolveQuestions("e")
@@ -143,7 +143,7 @@ func TestQuestionEditorSendingHasNoLivePointerBindings(t *testing.T) {
 	// mutate a pointer inside the retained draft before the next redraw.
 	tt.Type("late")
 	tt.Frame()
-	if err := tt.Click("Question answer: Question"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "Question"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("forbidden")

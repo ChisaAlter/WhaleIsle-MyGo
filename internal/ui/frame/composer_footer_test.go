@@ -59,7 +59,7 @@ func TestConversationFooterStaysInsideNativeViewport(t *testing.T) {
 					if !ok || footer.H < 11 || footer.Y+footer.H > float32(height)-3 {
 						t.Fatalf("below-composer status clipped: footer=%+v viewportHeight=%d", footer, height)
 					}
-					card, ok := tt.Find("Composer card")
+					card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 					first, _ := tt.Find(firstLabel)
 					if !ok || card.Y+card.H > first.Y {
 						t.Fatalf("card=%+v overlaps footer=%+v", card, footer)
@@ -101,14 +101,14 @@ func TestConversationFooterKeepsSeatWhenStatsHidden(t *testing.T) {
 				})
 			})
 		}, 1200, height)
-		dock, ok := tt.Find("Composer dock")
+		dock, ok := tt.Find(archiveText("输入栏停靠区", "Composer dock"))
 		if !ok {
 			t.Fatalf("dock seat missing with prefs %s", prefs)
 		}
 		if dock.H < 24 {
 			t.Fatalf("dock seat shorter than the 24 DIP floor: %+v", dock)
 		}
-		card, ok := tt.Find("Composer card")
+		card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 		if !ok || card.Y+card.H > dock.Y {
 			t.Fatalf("card=%+v overlaps dock=%+v", card, dock)
 		}

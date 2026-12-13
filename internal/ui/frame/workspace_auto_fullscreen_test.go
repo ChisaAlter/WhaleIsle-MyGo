@@ -85,7 +85,7 @@ func newAutoFullscreenFrame(t *testing.T, external bool, width, height int) *aut
 
 func requireAutoFrame(t *testing.T, f *autoFullscreenFrame, width int) {
 	t.Helper()
-	header, ok := f.tt.Find("Workspace pane header")
+	header, ok := f.tt.Find(archiveText("工作区面板标题栏", "Workspace pane header"))
 	if !f.open || !ok || header.X != 0 || header.W != float32(width) || f.body.X != 0 || f.body.W != float32(width) || f.body.H <= 0 {
 		t.Fatalf("phone dock did not cover viewport: open=%v header=%+v body=%+v texts=%q", f.open, header, f.body, f.tt.Texts())
 	}
@@ -295,7 +295,7 @@ func TestWorkspaceAutoFullscreenNavigationShellKeepsGlobalPageNavigation(t *test
 					}
 					sizes.ToggleSidebar()
 					tt.Frame()
-					if _, ok := tt.Find("Sidebar divider"); !ok || body.X <= 0 {
+					if _, ok := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider")); !ok || body.X <= 0 {
 						t.Fatalf("global landscape navigation rail did not expand on darwin: body=%+v", body)
 					}
 				}
@@ -358,7 +358,7 @@ func TestWorkspaceAutoFullscreenComposerDraftSelectionAndTranscriptSurviveBounda
 	if first == 0 {
 		t.Fatal("fixture did not scroll transcript away from start")
 	}
-	if err := f.tt.Click("Composer draft"); err != nil {
+	if err := f.tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	f.client.SetSelectionUTF16(1, 4)
@@ -368,7 +368,7 @@ func TestWorkspaceAutoFullscreenComposerDraftSelectionAndTranscriptSurviveBounda
 		t.Fatal("fixture native draft did not focus")
 	}
 	f.tt.SetSize(767, 900)
-	if f.tt.NativeTextInputClient() != nil || f.tt.Focused("Composer draft") {
+	if f.tt.NativeTextInputClient() != nil || f.tt.Focused(archiveText("输入草稿", "Composer draft")) {
 		t.Fatal("hidden composer retained native keyboard authority")
 	}
 	// A stale OS adapter must fail closed while its surface is unmounted.
@@ -386,7 +386,7 @@ func TestWorkspaceAutoFullscreenComposerDraftSelectionAndTranscriptSurviveBounda
 	}
 	// Explicit refocus uses the retained document/selection, never the stale
 	// disposed native adapter, and editing resumes at the same selected range.
-	if err := f.tt.Click("Composer draft"); err != nil {
+	if err := f.tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	f.client.SetSelectionUTF16(1, 4)

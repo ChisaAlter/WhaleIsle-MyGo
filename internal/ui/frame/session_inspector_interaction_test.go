@@ -113,16 +113,16 @@ func TestInspectorPickCentersVisibleIndexOnceAndCanRepeat(t *testing.T) {
 		t.Helper()
 		p.navigation.Picked = &chat.InspectorTarget{Seq: 130}
 		tt.Frame()
-		header, _ := tt.Find("Inspector table header")
-		divider, _ := tt.Find("Inspector details divider")
-		row, ok := tt.Find("Inspector record match:30")
+		header, _ := tt.Find(paneLabel("检查器表头", "Inspector table header"))
+		divider, _ := tt.Find(paneLabel("检查器详情分隔条", "Inspector details divider"))
+		row, ok := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "match:30")
 		center := (header.Y + header.H + divider.Y) / 2
 		if !ok || row.Y+row.H/2 < center-1 || row.Y+row.H/2 > center+1 {
 			t.Fatalf("pick did not center in the filtered hierarchy: row=%+v center=%v scroll=%+v", row, center, p.tableY)
 		}
 	}
 	pick()
-	header, _ := tt.Find("Inspector table header")
+	header, _ := tt.Find(paneLabel("检查器表头", "Inspector table header"))
 	tt.Scroll(500, header.Y+header.H+60, 0, 120)
 	tt.Frame()
 	moved := p.tableY.Y
@@ -176,7 +176,7 @@ func TestInspectorRemovedSelectionKeepsDetails(t *testing.T) {
 		t.Fatal("removed record silently closed details")
 	}
 	closeBounds, _ := tt.Find("Close")
-	dividerBounds, _ := tt.Find("Inspector details divider")
+	dividerBounds, _ := tt.Find(paneLabel("检查器详情分隔条", "Inspector details divider"))
 	if err := tt.Click("Close"); err != nil || p.selected != "" {
 		t.Fatalf("removed details cannot close: %v selected=%q close=%+v divider=%+v", err, p.selected, closeBounds, dividerBounds)
 	}

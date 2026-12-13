@@ -178,7 +178,7 @@ func paintAttachmentImage(c *ui.Context, id string, fg, muted ui.Color, onOpen f
 	}
 	fn := read.Fetch
 	if fn == nil {
-		ui.Text(c, "[image] attachment:"+id).FontSize(12).TextColor(fg)
+		ui.Text(c, i18n.Pick("[图片] 附件：", "[image] attachment:")+id).FontSize(12).TextColor(fg)
 		return
 	}
 	key := read.Identity(id)
@@ -270,7 +270,7 @@ func paintInlineImageBitmap(c *ui.Context, local string, bmp *ui.Bitmap, muted u
 		})
 	}
 	if onOpen != nil {
-		card.Label("Message image").Focusable().Role(ui.RoleButton).Cursor(ui.CursorPointer)
+		card.Label(i18n.Pick("消息图片", "Message image")).Focusable().Role(ui.RoleButton).Cursor(ui.CursorPointer)
 		if card.Clicked() {
 			onOpen(local)
 		}
@@ -353,7 +353,7 @@ func paintImageTile(c *ui.Context, path string, muted ui.Color, onOpen func(stri
 			c.Invalidate()
 		}
 	} else if onOpen != nil {
-		tile.Label("Message image").Focusable().Role(ui.RoleButton).Cursor(ui.CursorPointer)
+		tile.Label(i18n.Pick("消息图片", "Message image")).Focusable().Role(ui.RoleButton).Cursor(ui.CursorPointer)
 		if tile.Clicked() && local != "" && bmp != nil {
 			onOpen(local)
 		}

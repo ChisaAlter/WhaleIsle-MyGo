@@ -40,7 +40,7 @@ func TestHeroComposerCardUsesTheNativeColumnAxis(t *testing.T) {
 				})
 			}, tc.width, 860)
 			tt.Frame()
-			if r, ok := tt.Find("Composer card"); ok {
+			if r, ok := tt.Find(archiveText("输入卡片", "Composer card")); ok {
 				card = r
 			}
 			if card.W == 0 {

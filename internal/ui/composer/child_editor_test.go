@@ -13,7 +13,7 @@ func TestChildEditorDedicatedSend(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		ChildEditor(c, ChildEditorModel{Draft: d, Disabled: disabled, OnSend: func(s string) { sent = s }})
 	}, 600, 300)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
@@ -34,7 +34,7 @@ func TestChildEditorDedicatedSend(t *testing.T) {
 func TestChildEditorMultilineUndo(t *testing.T) {
 	d := NewDraftState("line")
 	tt := ui.NewTester(func(c *ui.Context) { ChildEditor(c, ChildEditorModel{Draft: d}) }, 600, 300)
-	_ = tt.Click("Composer draft")
+	_ = tt.Click(composerText("输入草稿", "Composer draft"))
 	d.Client.SetSelectionUTF16(4, 4)
 	tt.Key(ui.Shift, ui.KeyEnter)
 	if d.Text != "line\n" {

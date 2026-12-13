@@ -26,20 +26,20 @@ func TestTrajectoryFoldsKeepTimelineAndRevealSelectedRecord(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		TrajectoryView(c, TrajectoryModel{Snapshot: session.ViewState{SelectedID: t.Name(), Messages: messages}, SelectedID: &selected, TurnsCollapsed: &foldTurns, CallsCollapsed: &foldCalls, ActualTime: &actualTime})
 	}, 1100, 650)
-	if _, ok := tt.Find("Trajectory row child"); ok {
+	if _, ok := tt.Find(trajectoryText("轨迹行 ", "Trajectory row ") + "child"); ok {
 		t.Fatal("initial turn did not fold its ledger rows")
 	}
-	if _, ok := tt.Find("Trajectory span child"); !ok {
+	if _, ok := tt.Find(trajectoryText("轨迹跨度 ", "Trajectory span ") + "child"); !ok {
 		t.Fatal("ledger fold removed the complete timeline operation")
 	}
-	if err := tt.Click("Trajectory span child"); err != nil {
+	if err := tt.Click(trajectoryText("轨迹跨度 ", "Trajectory span ") + "child"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if selected != "child" {
 		t.Fatalf("timeline selected=%q", selected)
 	}
-	if _, ok := tt.Find("Trajectory row child"); !ok {
+	if _, ok := tt.Find(trajectoryText("轨迹行 ", "Trajectory row ") + "child"); !ok {
 		t.Fatal("timeline navigation did not reveal the folded record")
 	}
 	if err := tt.Click("Parent tool"); err != nil {
@@ -49,7 +49,7 @@ func TestTrajectoryFoldsKeepTimelineAndRevealSelectedRecord(t *testing.T) {
 	if selected != "parent" {
 		t.Fatalf("parent link selected=%q", selected)
 	}
-	if _, ok := tt.Find("Trajectory row parent"); !ok {
+	if _, ok := tt.Find(trajectoryText("轨迹行 ", "Trajectory row ") + "parent"); !ok {
 		t.Fatal("parent link did not reveal the complete-row target")
 	}
 }

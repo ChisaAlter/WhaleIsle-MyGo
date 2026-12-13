@@ -22,7 +22,7 @@ func buildTrajectoryRows(messages []session.Message, query string, turns, calls 
 }
 func paintTrajectorySplitter(c *ui.Context, s *trajectoryResize, pane, width float32, border ui.Color) {
 	low, high := trajectoryResizeBounds(pane)
-	sep := ui.Box(c.Key("trajectory-detail-splitter")).Absolute().Right(width-2.5).Top(0).Bottom(0).Width(5).Background(border).Cursor(ui.CursorResizeEW).Focusable().Role(ui.RoleSplitter).Label("Resize trajectory details").Range(float64(low), float64(high), float64(width)).Step(20)
+	sep := ui.Box(c.Key("trajectory-detail-splitter")).Absolute().Right(width-2.5).Top(0).Bottom(0).Width(5).Background(border).Cursor(ui.CursorResizeEW).Focusable().Role(ui.RoleSplitter).Label(trajectoryText("调整轨迹详情宽度", "Resize trajectory details")).Range(float64(low), float64(high), float64(width)).Step(20)
 	sep.Bind(&s.handle)
 	sep.HandleInput(func(ev ui.InputEvent) bool {
 		pointer := s.handle.Bounds(c).X + ev.X

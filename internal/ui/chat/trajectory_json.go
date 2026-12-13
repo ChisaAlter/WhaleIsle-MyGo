@@ -107,7 +107,7 @@ func trajectoryJSONNode(c *ui.Context, path string, value any, depth int, budget
 					count = len(array)
 					kind = "array"
 				}
-				if coss.Button(c, fmt.Sprintf("%s · %s (%d)", path, kind, count), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Label("Expand JSON " + path).Clicked() {
+				if coss.Button(c, fmt.Sprintf("%s · %s (%d)", path, kind, count), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Label(fmt.Sprintf(i18n.T(i18n.KeyChatTrajExpandJSON), path)).Clicked() {
 					*open = !*open
 				}
 			} else {
@@ -115,19 +115,19 @@ func trajectoryJSONNode(c *ui.Context, path string, value any, depth int, budget
 			}
 		})
 		ui.Row(c).Gap(design.Sp(1)).Children(func() {
-			if coss.Button(c, "Copy value", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label("Copy JSON value " + path).Clicked() {
+			if coss.Button(c, i18n.T(i18n.KeyChatTrajCopyValue), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(fmt.Sprintf(i18n.T(i18n.KeyChatTrajCopyJSONValue), path)).Clicked() {
 				c.WriteClipboard(trajectoryJSONCopy(value, false))
 			}
-			if coss.Button(c, "Copy JSON", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label("Copy JSON pretty " + path).Clicked() {
+			if coss.Button(c, i18n.T(i18n.KeyChatTrajCopyJSON), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(fmt.Sprintf(i18n.T(i18n.KeyChatTrajCopyJSONPretty), path)).Clicked() {
 				c.WriteClipboard(trajectoryJSONCopy(value, true))
 			}
-			if coss.Button(c, "Copy path", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label("Copy JSON path " + path).Clicked() {
+			if coss.Button(c, i18n.T(i18n.KeyChatTrajCopyPath), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(fmt.Sprintf(i18n.T(i18n.KeyChatTrajCopyJSONPath), path)).Clicked() {
 				c.WriteClipboard(path)
 			}
 		})
 		if !container {
 			if text, ok := value.(string); ok && len([]rune(text)) > 160 {
-				if coss.Button(c, "Full value", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label("Full JSON value " + path).Clicked() {
+				if coss.Button(c, i18n.T(i18n.KeyChatTrajFullValue), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(fmt.Sprintf(i18n.T(i18n.KeyChatTrajFullJSONValue), path)).Clicked() {
 					*open = !*open
 				}
 				if *open {

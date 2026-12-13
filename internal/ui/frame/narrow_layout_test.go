@@ -29,7 +29,7 @@ func TestNarrowDrawerOverlaysAndReopens(t *testing.T) {
 	}
 	// The conversation column owns the full width: the composer card is centred
 	// on the window, not on a shrunk track.
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card missing")
 	}
@@ -97,7 +97,7 @@ func TestDesktopNarrowHeaderKeepsTrailingCluster(t *testing.T) {
 		if called != tc.want {
 			t.Fatalf("width %d: trailing cluster built=%v, want %v", tc.width, called, tc.want)
 		}
-		if _, ok := tt.Find("Conversation session title"); !ok {
+		if _, ok := tt.Find(archiveText("对话会话标题", "Conversation session title")); !ok {
 			t.Fatal("desktop header lost the title seat")
 		}
 	}

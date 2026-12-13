@@ -15,10 +15,10 @@ func TestHeroStackKeepsTheNativeSeat(t *testing.T) {
 	var previousTop float32
 	for _, height := range []int{864, 920} {
 		tt := chatChromeSeatTester(t, height)
-		head := chatChromeSeatFind(t, tt, "Conversation hero headline")
-		preset := chatChromeSeatFind(t, tt, "Composer hero preset row")
-		card := chatChromeSeatFind(t, tt, "Composer card")
-		body := chatChromeSeatFind(t, tt, "Conversation body")
+		head := chatChromeSeatFind(t, tt, archiveText("对话欢迎页标题", "Conversation hero headline"))
+		preset := chatChromeSeatFind(t, tt, archiveText("输入框预设行", "Composer hero preset row"))
+		card := chatChromeSeatFind(t, tt, archiveText("输入卡片", "Composer card"))
+		body := chatChromeSeatFind(t, tt, archiveText("对话正文", "Conversation body"))
 		close := func(name string, got, want float32) {
 			t.Helper()
 			if math.Abs(float64(got-want)) > .1 {

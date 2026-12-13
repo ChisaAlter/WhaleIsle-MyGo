@@ -174,7 +174,7 @@ func ServedPluginBody(c *ui.Context, m Model, key string) bool {
 					text := keyState.Draft
 					if kInput(c, &text, coss.InputOptions{
 						Password: true,
-						Label:    "Web Search API Key",
+						Label:    providerCopy("网页搜索 API 密钥", "Web Search API Key"),
 						Disabled: disabled || !keyState.Known || !keyState.Writable || keyState.Loading,
 					}).Changed() {
 						credential.Edit(text)

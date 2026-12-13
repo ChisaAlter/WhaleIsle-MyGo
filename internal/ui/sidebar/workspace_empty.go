@@ -73,7 +73,7 @@ func workspaceListFeedbackWithRows(c *ui.Context, m Model, hasRows bool, fg, mut
 	if filter == "only" {
 		topMargin = design.Sp(4)
 	}
-	ui.Column(c.Key("workspace-empty-state")).Label("Empty sessions").FillWidth().AlignItems(ui.Center).
+	ui.Column(c.Key("workspace-empty-state")).Label(workspaceText("空会话列表", "Empty sessions")).FillWidth().AlignItems(ui.Center).
 		Gap(design.Sp(2)).Margin(topMargin, 0, 0, 0).Padding(0, design.Sp(3)).Children(func() {
 		ui.Box(c).Width(24).Height(24).Margin(0, 0, design.Sp(1), 0).Draw(func(p *ui.Painter, r ui.Rect) {
 			path := &ui.Path{}

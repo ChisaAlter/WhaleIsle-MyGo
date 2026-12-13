@@ -174,7 +174,7 @@ func paintTrajectoryLanes(c *ui.Context, rows []trajRow, selected *string, s *tr
 				ui.Text(c, name).FontSize(10).TextColor(p.caption).SingleLine().Absolute().Left(0).Top(float32(5 + lane*14))
 			}
 		})
-		plot := ui.Box(c).Label("Trajectory timeline").Grow(1).FillHeight().Focusable().Bind(&s.handle)
+		plot := ui.Box(c).Label(trajectoryText("轨迹时间线", "Trajectory timeline")).Grow(1).FillHeight().Focusable().Bind(&s.handle)
 		plot.HandleInput(func(ev ui.InputEvent) bool {
 			// Span bars are plain buttons (no input handler); when a primary
 			// press lands on one, decline it so the engine's generic press
@@ -199,7 +199,7 @@ func paintTrajectoryLanes(c *ui.Context, rows []trajRow, selected *string, s *tr
 				b := coss.Button(c, "", coss.ButtonOptions{
 					Variant: coss.ButtonGhost,
 					Size:    coss.ButtonXS,
-					Label:   "Trajectory span " + row.ID,
+					Label:   trajectoryText("轨迹跨度 ", "Trajectory span ") + row.ID,
 				}).Absolute().LeftPercent(left).Top(float32(5 + span.Lane*14)).WidthPercent(width).Height(8).
 					Padding(0).Radius(design.RadiusXS / 2).Background(trajTimelineColor(p, row, trajCellKind(row))).
 					Tooltip(trajectoryTimingDetail(row))

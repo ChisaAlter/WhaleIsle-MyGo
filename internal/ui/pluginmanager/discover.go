@@ -318,7 +318,7 @@ func listing(c *ui.Context, p *page) {
 func discoverRow(c *ui.Context, p *page, e manager.MarketEntry, version uint64) {
 	t := design.For(c)
 	d := p.s.Discover
-	row := rowFrame(ui.Row(c.Key("discover-" + e.Name))).Label("Market entry " + e.Name)
+	row := rowFrame(ui.Row(c.Key("discover-" + e.Name))).Label(copyText("市场条目 ", "Market entry ") + e.Name)
 	if row.Hovered() {
 		row.Background(t.Accent)
 	}

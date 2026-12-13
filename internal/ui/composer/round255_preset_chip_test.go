@@ -16,11 +16,11 @@ func TestRound255PresetChipComposition(t *testing.T) {
 		View(c, Model{State: d, Draft: &d.Text, Hero: true, WorkspaceRoot: `C:\fixture`,
 			AgentPresetPick: &preset, OnPickHeroWorkspace: func() {}})
 	}, 1440, 900)
-	chip, ok := tt.Find("Composer hero preset")
+	chip, ok := tt.Find(composerText("输入框欢迎预设", "Composer hero preset"))
 	if !ok {
 		t.Fatal("preset chip missing")
 	}
-	workspace, ok := tt.Find("Composer workspace")
+	workspace, ok := tt.Find(composerText("输入框工作区", "Composer workspace"))
 	if !ok {
 		t.Fatal("workspace chip missing")
 	}

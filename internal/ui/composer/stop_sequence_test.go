@@ -95,7 +95,7 @@ func TestStopSequence(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Children(func() { ui.TextInput(c, &other).Label("Other input"); View(c, m) })
 	}, 900, 600)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -107,7 +107,7 @@ func TestStopSequence(t *testing.T) {
 	if stopped != 1 {
 		t.Fatal("foreign focus stopped response")
 	}
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEscape)

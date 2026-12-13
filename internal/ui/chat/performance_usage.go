@@ -112,7 +112,7 @@ func TurnUsageView(c *ui.Context, m Model, msg session.Message, _ ui.Color) {
 				coss.Separator(c, coss.Horizontal).Margin(design.Sp(0.5), 0, design.Sp(1), 0)
 				// The labeled grid mirrors the Original's dl[data-turn-usage-details]
 				// (padding 10px 16px 12px 12px, row gap 6) for comparison.
-				ui.Column(c).Label("Turn usage details").FillWidth().MinWidth(0).Margin(design.Sp(1), 0, 0, design.Sp(5.5)).Padding(design.Sp(2.5), design.Sp(4), design.Sp(3), design.Sp(3)).Gap(design.Sp(1.5)).Children(func() {
+				ui.Column(c).Label(i18n.Pick("轮次用量详情", "Turn usage details")).FillWidth().MinWidth(0).Margin(design.Sp(1), 0, 0, design.Sp(5.5)).Padding(design.Sp(2.5), design.Sp(4), design.Sp(3), design.Sp(3)).Gap(design.Sp(1.5)).Children(func() {
 					if len(u.Routes) > 0 {
 						usageDetailLine(c, t.MutedForeground, referenceCopy("Model", "模型"), strings.Join(u.Routes, ", "))
 					}

@@ -130,7 +130,7 @@ func openNativePopup(t *testing.T, d *DraftState, m *Model, tt *ui.Tester, chang
 	tt.Frame()
 	nativeChanged(t, changed)
 	tt.Frame()
-	if _, ok := tt.Find("Search command options"); !ok {
+	if _, ok := tt.Find(composerText("搜索命令选项", "Search command options")); !ok {
 		t.Fatal("command popup search absent")
 	}
 }
@@ -282,7 +282,7 @@ func TestNativePopupLoadRetryAndSelectionReceipt(t *testing.T) {
 	}
 	nativeChanged(t, changed)
 	tt.Frame()
-	if err := tt.Click("Search command options"); err != nil {
+	if err := tt.Click(composerText("搜索命令选项", "Search command options")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("Beta")
@@ -316,7 +316,7 @@ func TestNativePopupLoadRetryAndSelectionReceipt(t *testing.T) {
 	if d.Text != "" || d.ModelCommand.Open {
 		t.Fatal("successful selection failed to consume and close")
 	}
-	if !tt.Focused("Composer draft") {
+	if !tt.Focused(composerText("输入草稿", "Composer draft")) {
 		t.Fatal("success did not return composer focus")
 	}
 }
@@ -453,20 +453,20 @@ func TestNativePopupGeometryKeyboardScrollAndOutsideDismiss(t *testing.T) {
 		rows = append(rows, testModelRow(fmt.Sprintf("Model %02d", i), i == 0))
 	}
 	d, m, tt, changed := nativePopupFixture(t, "/model", rows)
-	before, ok := tt.Find("Composer card")
+	before, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card absent")
 	}
 	openNativePopup(t, d, m, tt, changed)
-	after, _ := tt.Find("Composer card")
+	after, _ := tt.Find(composerText("输入卡片", "Composer card"))
 	if before != after {
 		t.Fatalf("popup moved composer: before=%+v after=%+v", before, after)
 	}
-	search, ok := tt.Find("Search command options")
+	search, ok := tt.Find(composerText("搜索命令选项", "Search command options"))
 	if !ok || search.X < after.X || search.X+search.W > after.X+after.W+.1 || search.Y+search.H > after.Y {
 		t.Fatalf("popup not floating within card width: card=%+v search=%+v", after, search)
 	}
-	if err := tt.Click("Search command options"); err != nil {
+	if err := tt.Click(composerText("搜索命令选项", "Search command options")); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 29; i++ {
@@ -504,7 +504,7 @@ func TestNativePopupSendOpensOneShell(t *testing.T) {
 	}
 	nativeChanged(t, changed)
 	tt.Frame()
-	if _, ok := tt.Find("Search command options"); !ok || d.Text != "/model" {
+	if _, ok := tt.Find(composerText("搜索命令选项", "Search command options")); !ok || d.Text != "/model" {
 		t.Fatal("Send did not open retained command popup")
 	}
 	kind, q, _, quoted, open := activeSuggestion(*m, d.Client)
@@ -581,14 +581,14 @@ func TestNativePopupKeyboardDismissReturnsComposerFocus(t *testing.T) {
 		t.Run(key.name, func(t *testing.T) {
 			d, m, tt, changed := nativePopupFixture(t, "/model", []NativeCommandOption{testModelRow("Alpha", true)})
 			openNativePopup(t, d, m, tt, changed)
-			if err := tt.Click("Search command options"); err != nil {
+			if err := tt.Click(composerText("搜索命令选项", "Search command options")); err != nil {
 				t.Fatal(err)
 			}
 			tt.Key(key.mods, key.key)
 			if d.ModelCommand.Open || d.Text != "/model" {
 				t.Fatal("keyboard dismissal selected or consumed the command")
 			}
-			if !tt.Focused("Composer draft") {
+			if !tt.Focused(composerText("输入草稿", "Composer draft")) {
 				t.Fatal("keyboard dismissal did not restore composer focus")
 			}
 		})
@@ -628,14 +628,14 @@ func TestNativePopupFlipsBelowCardInShortViewport(t *testing.T) {
 	d, m, tt, changed := nativePopupFixtureAt(t, "/permission", rows, 520, 360, 16)
 	openNativePopup(t, d, m, tt, changed)
 
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card absent")
 	}
 	if card.Y >= 160 {
 		t.Fatalf("expected card near top (Y < 160), got %+v", card)
 	}
-	search, ok := tt.Find("Search command options")
+	search, ok := tt.Find(composerText("搜索命令选项", "Search command options"))
 	if !ok {
 		t.Fatal("popup search absent")
 	}
@@ -663,11 +663,11 @@ func TestNativePopupFlipsBelowCardInShortViewport(t *testing.T) {
 	d2, m2, tt2, changed2 := nativePopupFixtureAt(t, "/model", modelRows, 520, 280, 12)
 	openNativePopup(t, d2, m2, tt2, changed2)
 
-	card2, ok := tt2.Find("Composer card")
+	card2, ok := tt2.Find(composerText("输入卡片", "Composer card"))
 	if !ok || card2.Y > 52 {
 		t.Fatalf("expected card2.Y <= 52, got ok=%v card=%+v", ok, card2)
 	}
-	search2, ok := tt2.Find("Search command options")
+	search2, ok := tt2.Find(composerText("搜索命令选项", "Search command options"))
 	if !ok || search2.Y < card2.Y+card2.H {
 		t.Fatalf("expected model popup below card: card=%+v search=%+v", card2, search2)
 	}
@@ -686,7 +686,7 @@ func TestNativePopupTruncatesLongOptionAndKeepsBadgeAndCheckVisible(t *testing.T
 	d, m, tt, changed := nativePopupFixtureAt(t, "/permission", rows, 200, 420, 16)
 	openNativePopup(t, d, m, tt, changed)
 
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card absent")
 	}

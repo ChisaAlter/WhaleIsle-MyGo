@@ -417,7 +417,7 @@ func exportModelFlipFrame(t *testing.T, tt *ui.Tester, scale float32, ms int) {
 		t.Fatalf("write software frame: %v; close: %v", err, closeErr)
 	}
 	geometry := map[string]any{"scale": scale, "elapsedMS": ms, "softwareOnly": true, "texts": tt.Texts()}
-	for _, label := range []string{"Model catalog", "DeepSeek-V4.1-Flash", "High", "1017"} {
+	for _, label := range []string{composerText("模型目录", "Model catalog"), "DeepSeek-V4.1-Flash", "High", "1017"} {
 		if rect, ok := tt.Find(label); ok {
 			geometry[label] = rect
 		}

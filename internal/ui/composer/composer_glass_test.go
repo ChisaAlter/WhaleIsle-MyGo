@@ -85,11 +85,11 @@ func TestComposerSuppressBackdropBlurAndEditStatusGlassSurface(t *testing.T) {
 	}, 520, 260)
 	tt.Frame()
 
-	cardRect, ok := tt.Find("Composer card")
+	cardRect, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card not found")
 	}
-	editRect, ok := tt.Find("Composer edit status")
+	editRect, ok := tt.Find(composerText("输入编辑状态", "Composer edit status"))
 	if !ok {
 		t.Fatal("composer edit status not found")
 	}
@@ -217,7 +217,7 @@ func TestDarkBackdropWithoutGlassKeepsComposerCardDark(t *testing.T) {
 	}, 640, 320)
 	tt.SetDark(true)
 	tt.Frame()
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card missing")
 	}

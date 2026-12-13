@@ -113,7 +113,7 @@ func paintTableFormulaBar(c *ui.Context, tab *FileTab) {
 			coss.Input(c, &formula, coss.InputOptions{
 				Size:     coss.InputSM,
 				ReadOnly: true,
-				Label:    "Read-only cell formula or value",
+				Label:    label("只读单元格公式或值", "Read-only cell formula or value"),
 			}).Tooltip(formula)
 		})
 		if coss.Button(c, label("复制公式/原文", "Copy formula/value"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM}).Clicked() {

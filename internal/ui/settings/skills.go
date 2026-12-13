@@ -311,7 +311,7 @@ func skillsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 				open := ui.Local(section, "expanded", func() bool { return true })
 				section.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
-						disclosure := ui.ButtonBase(c).Label("Skill group · "+label).Grow(1).MinWidth(0).BorderWidth(0).Background(ui.Transparent).Padding(design.Sp(1), 0).Justify(ui.Start).AlignItems(ui.Center).Gap(design.Sp(1.5)).Cursor(ui.CursorPointer)
+						disclosure := ui.ButtonBase(c).Label(providerCopy("技能分组 · ", "Skill group · ")+label).Grow(1).MinWidth(0).BorderWidth(0).Background(ui.Transparent).Padding(design.Sp(1), 0).Justify(ui.Start).AlignItems(ui.Center).Gap(design.Sp(1.5)).Cursor(ui.CursorPointer)
 						disclosure.Children(func() {
 							icon := "right"
 							if *open {
@@ -516,7 +516,7 @@ func skillCompactRow(c *ui.Context, a *SkillsAccess, focus *skillInspectFocus, r
 	colors := modelColors(c)
 	ui.Column(c.Key("skill-row/" + row.Source + "/" + row.Name)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(3)).Padding(design.Sp(2)).Wrap().AlignItems(ui.Center).Children(func() {
-			main := ui.ButtonBase(c).Label("Inspect skill · " + row.Name).Height(40).Grow(1).MinWidth(180).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(a.Busy || a.OnInspect == nil)
+			main := ui.ButtonBase(c).Label(providerCopy("查看技能 · ", "Inspect skill · ") + row.Name).Height(40).Grow(1).MinWidth(180).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(a.Busy || a.OnInspect == nil)
 			handle := ui.Local(main, "inspect-trigger", func() ui.Handle { return ui.Handle{} })
 			main.Bind(handle)
 			main.Children(func() {

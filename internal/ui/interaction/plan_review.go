@@ -8,6 +8,7 @@ import (
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/planpreview"
 	"whaleisle/internal/ui/widgets"
 )
@@ -95,7 +96,7 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 		}
 		// .summary { padding: 14px 16px 12px }: 15/22 single-line title, then a
 		// 14/24 secondary two-line description with an 8px gap.
-		ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(3.5), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Label("Plan review summary").Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(3.5), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Label(i18n.Pick("计划审阅摘要", "Plan review summary")).Children(func() {
 			ui.Text(c, summary.title).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(15)).FixedLineHeight(fonttheme.InterfaceSize(22)).FontWeight(500).SingleLine().TextColor(fg)
 			if summary.description != "" {
 				ui.Text(c, summary.description).FillWidth().MinWidth(0).FontSize(fonttheme.InterfaceSize(14)).FixedLineHeight(fonttheme.InterfaceSize(24)).MaxHeight(fonttheme.InterfaceSize(48)).Clip().TextColor(muted)
@@ -117,7 +118,7 @@ func planReviewCard(c *ui.Context, pending interaction.Pending, card interaction
 		}
 		// .footer { padding: 8px 16px 12px }: the original seats the same
 		// medium outline/primary pair as the approval card.
-		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Justify(ui.End).Wrap().Label("Plan review actions").Children(func() {
+		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(4), design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Justify(ui.End).Wrap().Label(i18n.Pick("计划审阅操作", "Plan review actions")).Children(func() {
 			if pending.Error != nil {
 				if card.PlanReviewCanRetry {
 					retry := widgets.Button(c, colors, planpreview.Text("重发上次决定", "Resend decision"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonMedium}).HandleInput(keys.planAction)

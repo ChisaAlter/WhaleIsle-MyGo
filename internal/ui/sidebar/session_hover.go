@@ -321,7 +321,7 @@ func renderSessionHoverCard(c *ui.Context, m Model, root ui.Element, suppressSes
 		width, height := m.viewport(c)
 		// Keep the existing observer identity on a plain wrapper. The whole
 		// child is the one actual copy button when an original title exists.
-		box := ui.Box(c.Key("session-preview:"+s.shown)).Label("Session preview: "+a.item.SessionID).
+		box := ui.Box(c.Key("session-preview:"+s.shown)).Label(workspaceText("会话预览：", "Session preview: ")+a.item.SessionID).
 			AttachTo(a.row, ui.AnchorTopRight, ui.AnchorTopLeft).Margin(0, 0, 0, design.Sp(2)).
 			Width(min(float32(244), max(float32(0), width-16))).MaxHeight(max(float32(0), height-16))
 		copyTitle := sessionHoverCopyTitle(a.item)
@@ -329,7 +329,7 @@ func renderSessionHoverCard(c *ui.Context, m Model, root ui.Element, suppressSes
 		var panel ui.Element
 		box.Children(func() {
 			if copyTitle != "" {
-				panel = ui.ButtonBase(c.Key("session-preview-copy:" + s.shown)).Selectable().Cursor(ui.CursorPointer).Label("Copy session title " + a.item.SessionID).
+				panel = ui.ButtonBase(c.Key("session-preview-copy:" + s.shown)).Selectable().Cursor(ui.CursorPointer).Label(workspaceText("复制会话标题 ", "Copy session title ") + a.item.SessionID).
 					Description(workspaceText("复制：", "Copy: ") + copyTitle)
 			} else {
 				panel = ui.Box(c.Key("session-preview-body:" + s.shown))

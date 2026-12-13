@@ -5,6 +5,7 @@ import (
 	"testing"
 	"whaleisle/internal/desktop/pluginrpc"
 	assiststore "whaleisle/internal/store/assistant"
+	"whaleisle/internal/ui/i18n"
 )
 
 func TestWhaleIdentityBlurAndEnterSubmitOnlyTheFocusedField(t *testing.T) {
@@ -18,7 +19,7 @@ func TestWhaleIdentityBlurAndEnterSubmitOnlyTheFocusedField(t *testing.T) {
 		m := Model{Mode: assiststore.ModeWhale, HarnessReady: true, WhaleEnabled: true, WhaleSettings: WhaleSettingsModel{State: e.Snapshot().Value, OnRefresh: func() {}, OnEdit: func(field, value string) { e.Edit("owner-a", field, value) }, OnSave: func(action string) { saves = append(saves, action) }}}
 		whaleSettingsBlock(c, m, ui.RGB(255, 255, 255), ui.RGB(150, 150, 150), ui.RGB(20, 20, 20), ui.RGB(90, 90, 90), ui.RGB(60, 130, 240))
 	}, 1000, 1800)
-	if err := tt.Click("Whale name"); err != nil {
+	if err := tt.Click(i18n.Pick("鲸鱼名称", "Whale name")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -26,7 +27,7 @@ func TestWhaleIdentityBlurAndEnterSubmitOnlyTheFocusedField(t *testing.T) {
 	if len(saves) != 0 {
 		t.Fatal("identity typing saved before blur/Enter", saves)
 	}
-	if err := tt.Click("Whale user title"); err != nil {
+	if err := tt.Click(i18n.Pick("用户称呼", "Whale user title")); err != nil {
 		t.Fatal(err)
 	}
 	if len(saves) != 1 || saves[0] != "name" {

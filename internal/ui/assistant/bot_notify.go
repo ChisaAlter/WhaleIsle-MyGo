@@ -49,7 +49,7 @@ func botNotifyBlock(c *ui.Context, m BotNotifyModel, blocked bool, fg, muted, ac
 		}
 		widgets.AckLine(c, "bot_notify:49", s.Notice)
 		for _, warning := range s.Warnings {
-			ui.Text(c, "Host warning: "+warning).TextColor(accent).Selectable()
+			ui.Text(c, i18n.Pick("Host 警告：", "Host warning: ")+warning).TextColor(accent).Selectable()
 		}
 		if !s.Loaded {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReadBackBeforeSaving3)).TextColor(muted)

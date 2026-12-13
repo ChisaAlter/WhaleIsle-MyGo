@@ -69,7 +69,7 @@ func View(c *ui.Context, m Model) {
 				if m.Store != nil && !m.PluginDisabled && coss.Button(c, channelText("平台接入 / 修复", "Channel setup / repair"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Key: "im-onboarding"}).Shrink(0).Clicked() {
 					m.Store.Onboarding.Show("feishu")
 				}
-				if m.Store != nil && !m.PluginDisabled && coss.Button(c, "AI Office", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Key: "im-office"}).Shrink(0).Clicked() {
+				if m.Store != nil && !m.PluginDisabled && coss.Button(c, "AI Office", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Key: "im-office"}).Shrink(0).Clicked() { // raw-ok: product brand name
 					m.Store.Office.Show(context.Background())
 				}
 				if m.PluginDisabled && m.OnEnablePlugin != nil {
@@ -210,7 +210,7 @@ func View(c *ui.Context, m Model) {
 						ui.Text(c, "重连不会发送测试消息。账号凭证请在插件页面管理。").FontSize(theme.InterfaceSize(11)).TextColor(muted)
 						ui.Text(c, "工作区绝对路径").FontSize(theme.InterfaceSize(12)).Bold().TextColor(fg)
 						workspace := snap.WorkspaceDraft
-						if coss.Input(c, &workspace, coss.InputOptions{Placeholder: "/path/to/workspace 或 C:\\workspace"}).Changed() && m.Store != nil {
+						if coss.Input(c, &workspace, coss.InputOptions{Placeholder: "/path/to/workspace 或 C:\\workspace"}).Changed() && m.Store != nil { // raw-ok: example workspace path placeholder
 							m.Store.SetWorkspaceDraft(selected.ID, workspace)
 						}
 						if coss.Button(c, "保存工作区", coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: disabled || strings.TrimSpace(workspace) == selected.Workspace}).Clicked() {

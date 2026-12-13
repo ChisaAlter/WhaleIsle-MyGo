@@ -88,20 +88,20 @@ func TestDesktopSidebarResizeAndTransientExpandTester(t *testing.T) {
 			store := session.New()
 			tt := ui.NewTester(func(c *ui.Context) { View(c, Model{Store: store, Sizes: &sizes, OnOpenSettings: func() {}}) }, width, 600)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-			_, hasDivider := tt.Find("Sidebar divider")
+			_, hasDivider := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider"))
 			if hasDivider != (width >= 1024) || sizes.drawerMode() {
 				t.Fatalf("width%d divider=%v drawer=%v", width, hasDivider, sizes.drawerMode())
 			}
 			if width < 1024 {
 				sizes.ToggleSidebar()
 				tt.Frame()
-				divider, ok := tt.Find("Sidebar divider")
+				divider, ok := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider"))
 				if !ok || divider.X != 336 || sizes.Sidebar != 336 {
 					t.Fatalf("manual expand geometry=%+v saved=%v", divider, sizes.Sidebar)
 				}
 				tt.SetSize(1024, 600)
 				tt.SetSize(1023, 600)
-				if _, ok := tt.Find("Sidebar divider"); ok || !sizes.sidebarCollapsed() || sizes.Sidebar != 336 {
+				if _, ok := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider")); ok || !sizes.sidebarCollapsed() || sizes.Sidebar != 336 {
 					t.Fatal("crossover retained transient expansion or changed width")
 				}
 			}
@@ -126,7 +126,7 @@ func TestPhoneDrawerAndLandscapeRailTester(t *testing.T) {
 		}
 		sizes.ToggleSidebar()
 		tt.Frame()
-		_, track := tt.Find("Sidebar divider")
+		_, track := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider"))
 		if track == tc.drawer || sizes.Sidebar != SidebarDefault {
 			t.Fatalf("%dx%d track=%v saved=%v", tc.width, tc.height, track, sizes.Sidebar)
 		}

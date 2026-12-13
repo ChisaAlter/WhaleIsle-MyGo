@@ -57,17 +57,17 @@ func TestBatchRealCheckboxAndRowDispatchOnceAndArchivedBodyStaysInert(t *testing
 					}
 				})
 			}, 400, 180)
-			check, ok := tt.Find(fmt.Sprintf(workspaceText("选择会话“%s”", "Select session “%s”"), "Summary"))
+			check, ok := tt.Find(fmt.Sprintf(workspaceText("选择会话“%s”", workspaceText("选择会话 ", "Select session ")+"“%s”"), "Summary"))
 			if !ok || check.W != 16 || check.H != 16 {
 				t.Fatalf("real checkbox bounds=%+v present=%t", check, ok)
 			}
-			if err := tt.Click(fmt.Sprintf(workspaceText("选择会话“%s”", "Select session “%s”"), "Summary")); err != nil {
+			if err := tt.Click(fmt.Sprintf(workspaceText("选择会话“%s”", workspaceText("选择会话 ", "Select session ")+"“%s”"), "Summary")); err != nil {
 				t.Fatal(err)
 			}
 			if calls != 1 {
 				t.Fatalf("checkbox toggled %d times", calls)
 			}
-			row, ok := tt.Find("Select session id")
+			row, ok := tt.Find(workspaceText("选择会话 ", "Select session ") + "id")
 			if !ok || row.H != 32 {
 				t.Fatalf("batch row geometry %+v/%t", row, ok)
 			}
@@ -81,7 +81,7 @@ func TestBatchRealCheckboxAndRowDispatchOnceAndArchivedBodyStaysInert(t *testing
 			}
 			m.Batch.Busy = true
 			tt.Frame()
-			_ = tt.Click(fmt.Sprintf(workspaceText("选择会话“%s”", "Select session “%s”"), "Summary"))
+			_ = tt.Click(fmt.Sprintf(workspaceText("选择会话“%s”", workspaceText("选择会话 ", "Select session ")+"“%s”"), "Summary"))
 			if calls != want {
 				t.Fatal("busy row changed selection")
 			}

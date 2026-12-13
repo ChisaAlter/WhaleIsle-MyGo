@@ -407,7 +407,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 		pane.Children(func() {
 			coss.Input(c, &p.query, coss.InputOptions{
 				Size:        coss.InputSM,
-				Label:       "Search command options",
+				Label:       composerText("搜索命令选项", "Search command options"),
 				Placeholder: nativePopupSearchPlaceholder(p.name),
 				Disabled:    p.busy || p.confirmation != nil,
 			}).AutoFocus().Margin(design.Sp(0.5), design.Sp(0.5), design.Sp(1), design.Sp(0.5)).OnChange(func() { p.active = 0; p.reveal = true }).HandleInput(func(ev ui.InputEvent) bool {

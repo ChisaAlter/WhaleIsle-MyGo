@@ -40,8 +40,8 @@ func updateProxyPanel(c *ui.Context, pal launcherPalette, m UpdateProxyModel) {
 		ui.Text(c, releaseText("更新专用代理", "Update proxy")).FillWidth().FontSize(theme.InterfaceSize(14)).
 			FontWeight(600).TextColor(pal.primary)
 		ui.Text(c, releaseText(
-			"仅用于应用更新。若设置了 WHALEISLE_UPDATE_PROXY，它优先；专用代理失败时不会改为直连。",
-			"Only affects app updates. WHALEISLE_UPDATE_PROXY takes priority when set. An explicit proxy failure will not fall back to a direct connection.",
+			"仅用于应用更新。若设置了 WHALEISLE_UPDATE_PROXY，它优先；专用代理失败时不会改为直连。",                                                                                         // raw-ok: documented update proxy environment variable
+			"Only affects app updates. WHALEISLE_UPDATE_PROXY takes priority when set. An explicit proxy failure will not fall back to a direct connection.", // raw-ok: documented update proxy environment variable
 		)).FillWidth().FontSize(theme.InterfaceSize(12)).TextColor(pal.tertiary)
 		ui.Row(c).Wrap().Gap(design.Sp(2)).Children(func() {
 			mode := func(manual bool, label, key string) {

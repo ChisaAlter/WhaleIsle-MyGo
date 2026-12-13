@@ -57,7 +57,7 @@ func botDeleteView(c *ui.Context, m BotDeleteModel, blocked bool, fg, muted, fie
 		}
 		widgets.AckLine(c, "bot_delete:56", s.Notice)
 		for _, w := range s.Warnings {
-			ui.Text(c, "Host warning: "+w).TextColor(accent).Selectable()
+			ui.Text(c, i18n.Pick("Host 警告：", "Host warning: ")+w).TextColor(accent).Selectable()
 		}
 		if s.Completed {
 			ui.Text(c, botDeleteReviewText(m.HostLabel, s.Plan)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

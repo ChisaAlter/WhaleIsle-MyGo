@@ -57,7 +57,7 @@ func paintInlineDraftChips(c *ui.Context, client *DraftClient, m Model, fg, mute
 				Font(client.font.Family).FontSize(client.chipFont().Size).FixedLineHeight(b.H - 2).
 				SingleLine().Ellipsis("…").TextColor(ink).PassThrough()
 			remove := ui.Box(c).Absolute().Right(2).Top(0).Width(20).Height(b.H - 2).
-				Role(ui.RoleButton).Label("Remove reference " + mention.Text).KeepFocus().
+				Role(ui.RoleButton).Label(composerText("移除引用 ", "Remove reference ") + mention.Text).KeepFocus().
 				Tooltip(i18n.T(i18n.KeyComposerRemoveReference)).Disabled(m.Inert || m.State != nil && m.State.Sending)
 			remove.HandleInput(func(ev ui.InputEvent) bool {
 				ev.X, ev.Y = ev.X+b.X+b.W-22, ev.Y+b.Y+1

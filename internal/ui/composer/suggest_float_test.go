@@ -10,7 +10,7 @@ import (
 func TestSuggestPopupFloatsOutsideCard(t *testing.T) {
 	_, m, _ := suggestionFixture("@")
 	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 800, 600)
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card missing")
 	}

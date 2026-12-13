@@ -125,7 +125,7 @@ func TestJobsHeaderPopoverRosterOutputStopAndFinished(t *testing.T) {
 				ui.Text(c, "Conversation").Grow(1)
 				jobsHeaderView(c, f.controller, compact, theme.Resolve("deepseek.light").Light)
 			})
-			ui.Text(c, "Conversation body")
+			ui.Text(c, archiveText("对话正文", "Conversation body"))
 		})
 	}, 900, 700)
 	if tt.HasText("background job") {
@@ -159,7 +159,7 @@ func TestJobsHeaderPopoverRosterOutputStopAndFinished(t *testing.T) {
 	if finished.H >= live.H {
 		t.Fatalf("settled tail not compact: live=%+v finished=%+v", live, finished)
 	}
-	if err := tt.Click("Toggle job output: live"); err != nil {
+	if err := tt.Click(archiveText("切换任务输出：", "Toggle job output: ") + "live"); err != nil {
 		t.Fatal(err)
 	}
 	follow := f.next(t)
@@ -170,7 +170,7 @@ func TestJobsHeaderPopoverRosterOutputStopAndFinished(t *testing.T) {
 	follow.stream.frames <- json.RawMessage(fmt.Sprintf(`{"type":"output","chunks":[{"at":0,"text":%q}],"next":1000}`, strings.Repeat("Isolated retained output\n", 40)))
 	f.wait(t, func(s jobflow.Snapshot) bool { return s.Observed.Text != "" })
 	tt.Frame()
-	output, _ := tt.Find("Job output scroll: live")
+	output, _ := tt.Find(archiveText("任务输出滚动区：", "Job output scroll: ") + "live")
 	if output.H != 288 || output.W > 500 {
 		t.Fatalf("output viewport: %+v", output)
 	}
@@ -187,7 +187,7 @@ func TestJobsHeaderPopoverRosterOutputStopAndFinished(t *testing.T) {
 		t.Fatalf("output retry lost owner/cursor: %+v", retryOutput)
 	}
 	follow = retryOutput
-	if err := tt.Click("Stop task " + strings.Repeat("long build command ", 12)); err != nil {
+	if err := tt.Click(archiveText("停止任务 ", archiveText("停止任务 ", "Stop task ")+"") + strings.Repeat("long build command ", 12)); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -195,7 +195,7 @@ func TestJobsHeaderPopoverRosterOutputStopAndFinished(t *testing.T) {
 		t.Fatal("first stop press sent RPC")
 	default:
 	}
-	if err := tt.Click("Stop task " + strings.Repeat("long build command ", 12)); err != nil {
+	if err := tt.Click(archiveText("停止任务 ", archiveText("停止任务 ", "Stop task ")+"") + strings.Repeat("long build command ", 12)); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -206,7 +206,7 @@ func TestJobsHeaderPopoverRosterOutputStopAndFinished(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("second stop press not sent")
 	}
-	_ = tt.Click("Stop task " + strings.Repeat("long build command ", 12))
+	_ = tt.Click(archiveText("停止任务 ", archiveText("停止任务 ", "Stop task ")+"") + strings.Repeat("long build command ", 12))
 	select {
 	case <-f.transport.kills:
 		t.Fatal("pending stop sent duplicate RPC")

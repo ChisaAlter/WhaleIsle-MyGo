@@ -292,7 +292,7 @@ func trajectoryLinks(c *ui.Context, m TrajectoryModel, row trajRow, all []trajRo
 	ui.Row(c).FillWidth().Wrap().Gap(design.Sp(1.5)).Children(func() {
 		for _, label := range []string{"Assistant", "Parent tool", "Result"} {
 			if id := targets[label]; id != "" {
-				if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label("Trajectory jump " + label).Clicked() {
+				if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(trajectoryText("跳转轨迹 ", "Trajectory jump ") + label).Clicked() {
 					*selected = id
 				}
 			}

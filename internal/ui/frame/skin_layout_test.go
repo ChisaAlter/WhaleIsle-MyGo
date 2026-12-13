@@ -71,11 +71,11 @@ func TestSkinFrameSelectedHalfUses720Axis(t *testing.T) {
 				mainRow(c, Model{Store: store, Sizes: &sizes, FilePaneWidth: &right, ThemeID: theme.IDSystem, SystemDark: dark}, session.ViewState{}, colors, chrome.Color(colors.Border), chrome.Color(colors.Muted))
 			})
 		}, 1440, 864)
-		card, ok := tt.Find("Composer card")
+		card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 		if !ok || card.W != 752 {
 			t.Fatalf("dark%v source720axis+32card=%+v", dark, card)
 		}
-		_, mark := tt.Find("Conversation hero fish")
+		_, mark := tt.Find(archiveText("对话欢迎页鲸鱼", "Conversation hero fish"))
 		_, badge := tt.Find(i18n.T(i18n.KeyChatHeroPreview))
 		if dark && (!mark || !badge) || !dark && (mark || badge) {
 			t.Fatalf("skin mark/badge displaydark%v mark%v badge%v", dark, mark, badge)

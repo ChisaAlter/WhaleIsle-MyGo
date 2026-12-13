@@ -81,7 +81,7 @@ func botVisibilityView(c *ui.Context, m BotVisibilityModel, blocked bool, fg, mu
 					}
 				}
 			}
-			ui.Text(c, label+"\nID: "+s.FocusID+" · canonical session: "+s.FocusSessionID).TextColor(accent).Selectable()
+			ui.Text(c, label+"\nID: "+s.FocusID+i18n.Pick(" · 主会话：", " · canonical session: ")+s.FocusSessionID).TextColor(accent).Selectable()
 		}
 		if s.Result.ID != "" {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantLastConfirmedResult)+visibilityIdentity(s.Result)).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg).Selectable()

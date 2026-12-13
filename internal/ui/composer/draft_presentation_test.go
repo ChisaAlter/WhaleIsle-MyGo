@@ -34,8 +34,8 @@ func TestShippedDraftClientInsetsAnd24pxLineAdvance(t *testing.T) {
 		draft := "MMMM\nMMMM"
 		client := NewDraftClient(&draft)
 		tt := shippedDraftTester(&draft, client, 320, hero, false)
-		card, _ := tt.Find("Composer card")
-		input, _ := tt.Find("Composer draft")
+		card, _ := tt.Find(composerText("输入卡片", "Composer card"))
+		input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 		left, right, top := draftInsets(hero)
 		closeMetric(t, input.Y-card.Y, heroCardTopInset(hero), "shipped card top inset")
 		closeMetric(t, input.W, card.W-heroSidePadding(hero), "shipped input width")
@@ -76,7 +76,7 @@ func TestShippedDraftClientGrowsAndClipsAtOriginal336pxCap(t *testing.T) {
 			draft := strings.TrimSuffix(strings.Repeat("MMMM\n", lines), "\n")
 			client := NewDraftClient(&draft)
 			tt := shippedDraftTester(&draft, client, 400, hero, false)
-			input, _ := tt.Find("Composer draft")
+			input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 			minH := float32(36)
 			if hero {
 				minH = 52
@@ -110,14 +110,14 @@ func TestShippedDraftClientUTF16SelectionAndIMEGeometryAfterResize(t *testing.T)
 		t.Fatalf("selection native range=%+v ok=%v", actual, ok)
 	}
 	closeMetric(t, b.H, 24, "selected line height")
-	input, _ := tt.Find("Composer draft")
+	input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	pixel := tt.Image().RGBAAt(int(input.X+b.X+2), int(input.Y+b.Y+1))
 	if int(pixel.B) <= int(pixel.R)+20 {
 		t.Errorf("selected text highlight absent: %v", pixel)
 	}
 	for _, width := range []int{320, 800, 320} {
 		tt.SetSize(width, 1000)
-		input, _ = tt.Find("Composer draft")
+		input, _ = tt.Find(composerText("输入草稿", "Composer draft"))
 		closeMetric(t, client.wrapWidth, input.W-22, "resized native wrap width")
 		for _, offset := range []int{0, 1, 3, 5, 6, 7, ui.UTF16Len(draft)} {
 			b, _, ok := client.BoundsForRange(ui.TextInputRange{Start: offset, End: offset})
@@ -141,8 +141,8 @@ func TestShippedDraftPlaceholderUsesSourceInsetsAndCaption(t *testing.T) {
 			draft := ""
 			client := NewDraftClient(&draft)
 			tt := shippedDraftTester(&draft, client, 320, hero, dark)
-			input, _ := tt.Find("Composer draft")
-			placeholder, ok := tt.Find("Composer placeholder")
+			input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
+			placeholder, ok := tt.Find(composerText("输入占位提示", "Composer placeholder"))
 			if !ok {
 				t.Fatalf("shipped placeholder missing hero=%v dark=%v", hero, dark)
 			}
@@ -167,7 +167,7 @@ func TestShippedDraftNativeCompositionKeepsOwnerAndGeometry(t *testing.T) {
 	draft := "A😀B\n"
 	client := NewDraftClient(&draft)
 	tt := shippedDraftTester(&draft, client, 320, false, false)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	client.SetSelectionUTF16(ui.UTF16Len(draft), ui.UTF16Len(draft))
@@ -177,7 +177,7 @@ func TestShippedDraftNativeCompositionKeepsOwnerAndGeometry(t *testing.T) {
 	if !ok || marked != (ui.TextInputRange{Start: 5, End: 7}) || draft != "A😀B\n中文" {
 		t.Fatalf("native marked range=%v ok=%v draft=%q", marked, ok, draft)
 	}
-	input, _ := tt.Find("Composer draft")
+	input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	caret, active := tt.TextCaret()
 	if !active {
 		t.Fatal("native input method inactive")
@@ -199,7 +199,7 @@ func TestShippedDraftScrollClipAndCaretReveal(t *testing.T) {
 	tt := shippedDraftTester(&draft, client, 320, false, false)
 	client.SetSelectionUTF16(0, 0)
 	tt.Frame()
-	input, _ := tt.Find("Composer draft")
+	input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	closeMetric(t, input.H, 336, "original scroll cap")
 	closeMetric(t, client.scrollY, 0, "first line caret reveal")
 	tt.Scroll(input.X+30, input.Y+30, 0, 48)
@@ -210,7 +210,7 @@ func TestShippedDraftScrollClipAndCaretReveal(t *testing.T) {
 	if !ok || index != 10 {
 		t.Fatalf("scrolled native hit test=%d ok=%v", index, ok)
 	}
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(ui.Ctrl, ui.KeyEnd)
@@ -243,7 +243,7 @@ func TestComposerRetainsOtherControlFocusForBothInputs(t *testing.T) {
 		}
 		for _, width := range []int{400, 320, 800} {
 			tt.SetSize(width, 600)
-			if !tt.Focused("Outside composer input") || tt.Focused("Composer draft") {
+			if !tt.Focused("Outside composer input") || tt.Focused(composerText("输入草稿", "Composer draft")) {
 				t.Errorf("native=%v width=%d composer stole other control focus", native, width)
 			}
 		}
@@ -288,7 +288,7 @@ func TestShippedDraftResolvedAndCustomInk(t *testing.T) {
 					View(c, Model{Draft: &draft, UseTextInputClient: true, TextInput: client, SystemDark: dark})
 				})
 			}, 320, 500)
-			input, _ := tt.Find("Composer draft")
+			input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 			ink := fg
 			if text == "" {
 				ink = placeholder
@@ -323,7 +323,7 @@ func TestComposerFirstMountAutoFocusIsOnceAndDoesNotSteal(t *testing.T) {
 				}
 			})
 		}, 400, 600)
-		if !tt.Focused("Composer draft") {
+		if !tt.Focused(composerText("输入草稿", "Composer draft")) {
 			t.Errorf("native=%v first mount did not focus draft", native)
 		}
 		if err := tt.Click("Outside composer input"); err != nil {
@@ -353,13 +353,13 @@ func TestShippedDraftBlurHidesCaretWithoutChangingSelection(t *testing.T) {
 			View(c, Model{Draft: &draft, UseTextInputClient: true, TextInput: client})
 		})
 	}, 400, 600)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	client.SetSelectionUTF16(ui.UTF16Len(draft), ui.UTF16Len(draft))
 	tt.Frame()
 	selection := client.Selection()
-	input, _ := tt.Find("Composer draft")
+	input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	b, _, _ := client.BoundsForRange(selection.Range)
 	// Painter.snap rounds fractional caret X to the nearest device pixel; match
 	// that rounding instead of truncating onto the pixel left of the caret.
@@ -386,10 +386,10 @@ func TestShippedEmptyDraftPaintsFocusedCaretBesidePlaceholder(t *testing.T) {
 		draft := ""
 		client := NewDraftClient(&draft)
 		tt := shippedDraftTester(&draft, client, 320, hero, false)
-		if !tt.Focused("Composer draft") {
+		if !tt.Focused(composerText("输入草稿", "Composer draft")) {
 			t.Fatal("empty draft did not receive initial focus")
 		}
-		input, _ := tt.Find("Composer draft")
+		input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 		caret, active := tt.TextCaret()
 		left, _, top := draftInsets(hero)
 		closeMetric(t, caret.X-input.X, left, "empty native caret left inset")
@@ -405,7 +405,7 @@ func TestShippedEmptyDraftPaintsFocusedCaretBesidePlaceholder(t *testing.T) {
 		if int(p.B) <= int(p.R)+50 || int(p.B) <= int(p.G)+50 {
 			t.Errorf("empty focused caret ink absent: %v", p)
 		}
-		if _, ok := tt.Find("Composer placeholder"); !ok {
+		if _, ok := tt.Find(composerText("输入占位提示", "Composer placeholder")); !ok {
 			t.Fatal("caret suppressed placeholder")
 		}
 	}

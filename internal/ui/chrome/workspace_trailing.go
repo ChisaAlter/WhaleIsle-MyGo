@@ -124,7 +124,7 @@ func captionGit(c *ui.Context, m WorkspaceTrailingModel) {
 		branchLabelMax = 76
 		actionLabelMax = 88
 	}
-	toolbar := ui.Row(c.Key("caption-git-toolbar")).Label("Git toolbar").Height(27).Shrink(0).Gap(0).Border(.5, c.Theme().Border).Radius(design.RadiusXL).Clip().AlignItems(ui.Center)
+	toolbar := ui.Row(c.Key("caption-git-toolbar")).Label(i18n.Pick("Git 工具栏", "Git toolbar")).Height(27).Shrink(0).Gap(0).Border(.5, c.Theme().Border).Radius(design.RadiusXL).Clip().AlignItems(ui.Center)
 	toolbar.Children(func() {
 		branch := m.Status.Branch
 		if branch == "" && m.Git != nil {

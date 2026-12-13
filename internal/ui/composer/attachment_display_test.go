@@ -55,7 +55,7 @@ func TestAttachmentDisplayRailRemovalAndPreview(t *testing.T) {
 	for {
 		// The thumbnail label exists while decoding is pending. Only an open
 		// original-image dialog proves the preview has become actionable.
-		tt.Click("Preview attachment photo.png")
+		tt.Click(composerText("预览附件 ", "Preview attachment ") + "photo.png")
 		if _, ok := tt.Find("1:1 / Fit"); ok {
 			break
 		}
@@ -73,11 +73,11 @@ func TestAttachmentDisplayRailRemovalAndPreview(t *testing.T) {
 	if _, ok := tt.Find(i18n.T(i18n.KeyComposerAttachmentClosePreview)); ok {
 		t.Fatal("Escape did not dismiss preview")
 	}
-	_, ok := tt.Find("Remove attachment photo.png")
+	_, ok := tt.Find(composerText("移除附件 ", "Remove attachment ") + "photo.png")
 	if !ok {
 		t.Fatal("remove missing")
 	}
-	tt.Click("Remove attachment photo.png")
+	tt.Click(composerText("移除附件 ", "Remove attachment ") + "photo.png")
 	if len(d.Attachments) != 0 || d.Preparing != 0 {
 		t.Fatal("uploading attachment not removable")
 	}
@@ -127,10 +127,10 @@ func TestCompactAttachmentFailureBodyRetriesAndRemoves(t *testing.T) {
 			retries++
 		}}, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80))
 	}, 300, 100)
-	if err := tt.Click("Retry upload: missing.txt"); err != nil || retries != 1 {
+	if err := tt.Click(composerText("重试上传：", "Retry upload: ") + "missing.txt"); err != nil || retries != 1 {
 		t.Fatal("compact error body lost retry callback")
 	}
-	if err := tt.Click("Remove attachment missing.txt"); err != nil || len(d.Attachments) != 0 || d.Text != "unsent" {
+	if err := tt.Click(composerText("移除附件 ", "Remove attachment ") + "missing.txt"); err != nil || len(d.Attachments) != 0 || d.Text != "unsent" {
 		t.Fatal("compact removal changed the draft or retained the attachment")
 	}
 }

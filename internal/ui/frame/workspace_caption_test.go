@@ -70,14 +70,14 @@ func TestSharedCaptionIsOneRowAcrossEveryRoute(t *testing.T) {
 			// .module.css:49-66,169-173), so the title seat is y = 12..44 and not
 			// centred on 24.
 			if tc.hasTitle {
-				seat, ok := tt.Find("Conversation session title")
+				seat, ok := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 				if !ok {
 					t.Fatalf("%s: missing conversation title seat", tc.name)
 				}
 				if seat.Y != 12 || seat.H != 32 {
 					t.Fatalf("%s: title seat=%+v, want y=12 h=32 inside the 48 band", tc.name, seat)
 				}
-				band, ok := tt.Find("Conversation title band")
+				band, ok := tt.Find(archiveText("对话标题栏", "Conversation title band"))
 				if !ok || band.Y != 12 || band.H != 32 {
 					t.Fatalf("%s: title band=%+v (found %v), want y=12 h=32", tc.name, band, ok)
 				}
@@ -190,20 +190,20 @@ func TestCaptionReflowsAfterAsyncToolArrivalAndRemoval(t *testing.T) {
 		m.WorkspaceTrailing = func(c *ui.Context, _ string, _ bool) { ui.Box(c).Size(width, 32) }
 		workspaceSharedCaption(c, m, snap, theme.Resolve("deepseek.light").Light, false)
 	}, 600, 300)
-	before, ok := tt.Find("Conversation session title")
+	before, ok := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 	if !ok {
 		t.Fatal("missing title seat")
 	}
 	controls := expectedCaptionControlsReserve()
 	width = 332 - controls // Status arrives after the first mounted frame (220 on Windows/Linux, 324 on macOS).
 	tt.Frame()
-	after, _ := tt.Find("Conversation session title")
+	after, _ := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 	if after.W >= before.W || after.X+after.W > 600-controls-width-24 {
 		t.Fatalf("title did not concede to new tool geometry: before=%+v after=%+v", before, after)
 	}
 	width = 0 // Both panel preferences and Git can leave an empty trailing row.
 	tt.Frame()
-	restored, _ := tt.Find("Conversation session title")
+	restored, _ := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 	if restored != before {
 		t.Fatalf("empty trailing retained stale reserve: before=%+v restored=%+v", before, restored)
 	}

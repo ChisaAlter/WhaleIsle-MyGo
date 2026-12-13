@@ -192,7 +192,7 @@ func combineTurnPrefixActionTargets(
 
 func assistantMessageActions(c *ui.Context, m Model, target assistantActionTarget, owner ui.Element, muted ui.Color) {
 	msg := target.message
-	row := ui.Row(c).Key("assistant-actions").Label("Assistant message actions").Gap(design.Sp(2)).
+	row := ui.Row(c).Key("assistant-actions").Label(i18n.Pick("助手消息操作", "Assistant message actions")).Gap(design.Sp(2)).
 		Height(28+theme.CurrentPreferences().Chat.Size-14).AlignItems(ui.Center).Margin(design.Sp(1), 0, 0, -design.Sp(1.5))
 	messageActionMenu(c, row, m, msg)
 	revealed := target.latest || owner.Hovered() || owner.FocusWithin()

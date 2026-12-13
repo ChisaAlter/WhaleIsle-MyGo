@@ -38,7 +38,7 @@ func TestComposerCardBorderUnchangedOnFocus(t *testing.T) {
 		if err := tt.Click("Outside focus target"); err != nil {
 			t.Fatalf("focus outside control: %v", err)
 		}
-		if tt.Focused("Composer draft") {
+		if tt.Focused(composerText("输入草稿", "Composer draft")) {
 			t.Fatal("Composer draft unexpectedly focused after clicking outside control")
 		}
 		card, ok := tt.Find(label)
@@ -46,10 +46,10 @@ func TestComposerCardBorderUnchangedOnFocus(t *testing.T) {
 			t.Fatalf("card %q not found", label)
 		}
 		unfocused := copyRGBA(tt.Image())
-		if err := tt.Click("Composer draft"); err != nil {
+		if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 			t.Fatalf("focus composer draft: %v", err)
 		}
-		if !tt.Focused("Composer draft") {
+		if !tt.Focused(composerText("输入草稿", "Composer draft")) {
 			t.Fatal("Composer draft did not gain focus")
 		}
 		focused := copyRGBA(tt.Image())
@@ -90,7 +90,7 @@ func TestComposerCardBorderUnchangedOnFocus(t *testing.T) {
 					p.Popover = p.Popover.Alpha(0.70)
 				})
 				d := NewDraftState("")
-				assertCardEdgePixelsInvariant(t, "Composer card", func(c *ui.Context) {
+				assertCardEdgePixelsInvariant(t, composerText("输入卡片", "Composer card"), func(c *ui.Context) {
 					if dark {
 						c.SetTheme(ui.DarkTheme())
 					} else {

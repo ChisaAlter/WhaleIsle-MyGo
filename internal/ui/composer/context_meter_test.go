@@ -14,7 +14,7 @@ func TestContextMeterDisclosureAndInvalidation(t *testing.T) {
 	if _, ok := tt.Find("25%"); !ok {
 		t.Fatal("meter does not show its reading")
 	}
-	if err := tt.Click("Context occupancy"); err != nil {
+	if err := tt.Click(composerText("上下文占用", "Context occupancy")); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"~250 / 1K", "系统提示词", "工具定义", "对话消息"} {
@@ -25,7 +25,7 @@ func TestContextMeterDisclosureAndInvalidation(t *testing.T) {
 	saved := snap.ContextOccupancy
 	snap.ContextOccupancy = nil
 	tt.Frame()
-	if _, ok := tt.Find("Context occupancy"); ok {
+	if _, ok := tt.Find(composerText("上下文占用", "Context occupancy")); ok {
 		t.Fatal("unavailable meter visible")
 	}
 	if tt.HasText("—%") {
@@ -39,7 +39,7 @@ func TestContextMeterDisclosureAndInvalidation(t *testing.T) {
 	if tt.HasText("~250 / 1K") {
 		t.Fatal("stale panel reopened")
 	}
-	tt.Click("Context occupancy")
+	tt.Click(composerText("上下文占用", "Context occupancy"))
 	snap.SelectedID = "other"
 	tt.Frame()
 	if tt.HasText("~250 / 1K") {
@@ -118,7 +118,7 @@ func TestContextMeterClampsOutOfRangePercentAndNegativeTokens(t *testing.T) {
 			},
 		}
 		tt := ui.NewTester(func(c *ui.Context) { paintContextMeter(c, snap, 24) }, 400, 300)
-		if err := tt.Click("Context occupancy"); err != nil {
+		if err := tt.Click(composerText("上下文占用", "Context occupancy")); err != nil {
 			t.Fatal(err)
 		}
 		if !tt.HasText("~1.5K / 1K") {

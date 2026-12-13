@@ -62,7 +62,7 @@ func TestHeroPreviewBadgeStaysInsideTheColumn(t *testing.T) {
 			if !ok || slogan.X < 0 || slogan.X+slogan.W > float32(tc.width)+0.5 {
 				t.Fatalf("slogan=%+v outside the window", slogan)
 			}
-			card, ok := tt.Find("Composer card")
+			card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 			if !ok || card.X < 0 || card.X+card.W > float32(tc.width)+0.5 {
 				t.Fatalf("composer card=%+v outside the window", card)
 			}
@@ -89,10 +89,10 @@ func TestHeroStackCentresInTheConversationColumn(t *testing.T) {
 		})
 	}, 1440, 800)
 	tt.Frame()
-	divider, _ := tt.Find("Sidebar divider")
+	divider, _ := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider"))
 	columnLeft := divider.X + divider.W
 	columnRight := float32(1440)
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card missing")
 	}

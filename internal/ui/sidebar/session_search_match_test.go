@@ -72,12 +72,12 @@ func TestRankedSessionSearchRetainsFocusedRowWhenMetadataChanges(t *testing.T) {
 	}, 390, 320)
 	tt.Type("ndl")
 	tt.Key(0, ui.KeyDown)
-	if !tt.Focused("Open search result was-first") {
+	if !tt.Focused(workspaceText("打开搜索结果 ", "Open search result ") + "was-first") {
 		t.Fatal("search did not focus its first ranked result")
 	}
 	m.Snapshot.Items[1].Title = "NDL current"
 	tt.Frame()
-	if !tt.Focused("Open search result was-first") {
+	if !tt.Focused(workspaceText("打开搜索结果 ", "Open search result ") + "was-first") {
 		t.Fatal("a ranking change moved focus to another session")
 	}
 	tt.Key(0, ui.KeyEnter)

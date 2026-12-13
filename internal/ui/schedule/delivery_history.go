@@ -133,7 +133,7 @@ func (p *Panel) deliveryHistoryView(c *ui.Context, m Model, epoch uint64) {
 		return
 	}
 	t := design.For(c)
-	ui.Column(c.Key("delivery-history")).Label("Saved delivery records").Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
+	ui.Column(c.Key("delivery-history")).Label(scheduleText("已保存的投递记录", "Saved delivery records")).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
 		if h.Error != "" {
 			label := scheduleText("重试", "Retry")
 			if h.RefreshRequired {
@@ -169,7 +169,7 @@ func (p *Panel) deliveryHistoryView(c *ui.Context, m Model, epoch uint64) {
 				Padding(design.Sp(6), design.Sp(6), design.Sp(20), design.Sp(6)).Gap(0).
 				Memo(ver.Key()).Children(func() {
 				if loading && len(h.Page.Records) == 0 {
-					pagekit.SkeletonRows(c, 3, "Loading delivery records")
+					pagekit.SkeletonRows(c, 3, scheduleText("正在加载投递记录", "Loading delivery records"))
 				}
 				if h.Loaded && len(h.Page.Records) == 0 && !loading && h.Error == "" {
 					coss.Empty(c, coss.EmptyOptions{
@@ -266,7 +266,7 @@ func (p *Panel) deliveryHistoryView(c *ui.Context, m Model, epoch uint64) {
 					}
 				}
 			})
-		}).Label("Task records scroll").Grow(1).FillWidth().MinWidth(0).MinHeight(0)
+		}).Label(scheduleText("任务记录滚动区", "Task records scroll")).Grow(1).FillWidth().MinWidth(0).MinHeight(0)
 
 		if h.Loaded && len(h.Page.Records) > 0 && h.Page.NextBefore == "" && !loading && h.Error == "" && h.Page.EarlierRecordsPruned {
 			ui.Column(c).FillWidth().MinWidth(0).Padding(design.Sp(3), design.Sp(6), design.Sp(5), design.Sp(6)).Gap(design.Sp(2)).Children(func() {

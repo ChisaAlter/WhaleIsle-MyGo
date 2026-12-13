@@ -252,7 +252,7 @@ func cotTranslationSettingsSection(c *ui.Context, host *BodySettingsAccess, acce
 			if saving {
 				saveLabel = cotLocale("saving")
 			}
-			if kPrimary(c, saveLabel, !canSave || saving || !dirty).Label("Save CoT translation settings").Clicked() {
+			if kPrimary(c, saveLabel, !canSave || saving || !dirty).Label(providerCopy("保存思考翻译设置", "Save CoT translation settings")).Clicked() {
 				prov := strings.TrimSpace(draft.Provider)
 				lang := strings.TrimSpace(draft.TargetLanguage)
 				if lang == "" {

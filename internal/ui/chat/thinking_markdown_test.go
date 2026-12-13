@@ -186,7 +186,7 @@ func TestThinkingBlockCotTranslationToggleCopyAndReadOnlyReuse(t *testing.T) {
 		t.Fatal("privacy notice missing")
 	}
 	// Copy while viewing translation copies translated text.
-	if err := tt.Click("Copy reasoning m1"); err != nil {
+	if err := tt.Click(i18n.Pick("复制思考过程 ", "Copy reasoning ") + "m1"); err != nil {
 		t.Fatal(err)
 	}
 	wantTranslated := "TRANSLATED(Inspect) `fn()` TRANSLATED(first.)\n\n```go\nreturn 42\n```"
@@ -195,14 +195,14 @@ func TestThinkingBlockCotTranslationToggleCopyAndReadOnlyReuse(t *testing.T) {
 	}
 
 	// Switch to original view.
-	if err := tt.Click("View original m1"); err != nil {
+	if err := tt.Click(i18n.Pick("查看原文 ", "View original ") + "m1"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if tt.HasText("TRANSLATED(Inspect)") {
 		t.Fatal("original view still shows translated text")
 	}
-	if err := tt.Click("Copy reasoning m1"); err != nil {
+	if err := tt.Click(i18n.Pick("复制思考过程 ", "Copy reasoning ") + "m1"); err != nil {
 		t.Fatal(err)
 	}
 	if tt.Clipboard() != body {
@@ -211,7 +211,7 @@ func TestThinkingBlockCotTranslationToggleCopyAndReadOnlyReuse(t *testing.T) {
 
 	// Switch back to translation view -> zero extra RPCs.
 	beforeCalls := translateCalls.Load()
-	if err := tt.Click("View translation m1"); err != nil {
+	if err := tt.Click(i18n.Pick("查看译文 ", "View translation ") + "m1"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -269,7 +269,7 @@ func TestThinkingBlockCotTranslationUnsupportedAndFailureFallback(t *testing.T) 
 	if tt404.HasText(CotTranslationLocale("original")) || tt404.HasText(CotTranslationLocale("failed")) {
 		t.Fatalf("unsupported Host should hide CoT controls and error banners: %v", tt404.Texts())
 	}
-	if _, ok := tt404.Find("Copy reasoning m404"); !ok {
+	if _, ok := tt404.Find(i18n.Pick("复制思考过程 ", "Copy reasoning ") + "m404"); !ok {
 		t.Fatal("unsupported Host should still show standard Copy button")
 	}
 

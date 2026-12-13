@@ -199,7 +199,7 @@ func TestFullscreenPadReserveKeepsCaptionFullWidth(t *testing.T) {
 	if !ok || caption.W != 1200 {
 		t.Fatal(caption)
 	}
-	dock, ok := tt.Find("Workspace resource dock")
+	dock, ok := tt.Find(archiveText("工作区资源停靠区", "Workspace resource dock"))
 	if !ok || dock.W != 880 {
 		t.Fatal("Pad did not reserve body room exactly once", dock)
 	}
@@ -240,7 +240,7 @@ func TestProjectObserverNarrowOverlayDoesNotReserveDock(t *testing.T) {
 	if _, ok := tt.Find("Project context overlay host"); !ok {
 		t.Fatalf("narrow project observer did not paint the native overlay: %q", tt.Texts())
 	}
-	if _, ok := tt.Find("Workspace resource dock"); ok {
+	if _, ok := tt.Find(archiveText("工作区资源停靠区", "Workspace resource dock")); ok {
 		t.Fatal("narrow project observer reserved a competing docked column")
 	}
 	if !tt.HasText("Main stage") {

@@ -129,7 +129,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 		// transparent buttons; the search field is a single compact
 		// 0 1 164px slot with a leading 11px search icon.
 		palette := newTrajectoryPalette(c)
-		ui.Row(c).Label("Trajectory toolbar").FillWidth().Wrap().Padding(design.Sp(1), design.Sp(1.5), design.Sp(1), design.Sp(1.5)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Label(trajectoryText("轨迹工具栏", "Trajectory toolbar")).FillWidth().Wrap().Padding(design.Sp(1), design.Sp(1.5), design.Sp(1), design.Sp(1.5)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			paintTrajToggle(c, i18n.T(i18n.KeyTrajDuration), *actualDur, muted, hover, fg, func() {
 				*actualDur = !*actualDur
 			})
@@ -157,14 +157,14 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 		// TrajectoryTimeline — three-lane compact chart with the original's
 		// drag-range focus overlay (TrajectoryTimeline.tsx renders drag
 		// ranges, click-sized focus, and Escape reset on the plot itself).
-		ui.Column(c).Label("Trajectory timeline section").FillWidth().Padding(0, design.Sp(1.5), design.Sp(0.5), design.Sp(1.5)).Children(func() {
+		ui.Column(c).Label(trajectoryText("轨迹时间线区域", "Trajectory timeline section")).FillWidth().Padding(0, design.Sp(1.5), design.Sp(0.5), design.Sp(1.5)).Children(func() {
 			paintTrajectoryLanes(c, allRows, selected, timeRange, m.List, rows, palette)
 		})
 		coss.Separator(c, coss.Horizontal)
 
 		// Ledger + event details split.
 		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			ui.Column(c).Label("Trajectory ledger").Grow(1).FillHeight().MinWidth(0).MinHeight(0).Children(func() {
+			ui.Column(c).Label(trajectoryText("轨迹记录", "Trajectory ledger")).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Children(func() {
 				if m.Snapshot.HistoryHasMore && m.OnLoadEarlier != nil {
 					label := i18n.T(i18n.KeyTrajLoadEarlier)
 					if m.Snapshot.HistoryPageBusy {
@@ -210,7 +210,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 						btn := coss.Button(lr.Context, "", coss.ButtonOptions{
 							Variant: coss.ButtonGhost,
 							Size:    coss.ButtonSM,
-							Label:   "Trajectory row " + row.ID,
+							Label:   trajectoryText("轨迹行 ", "Trajectory row ") + row.ID,
 							Content: func() {
 								ui.Row(lr.Context).FillWidth().Gap(0).Children(func() {
 									// Fixed-width disclosure slot on every row so
@@ -225,7 +225,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 											if coss.Button(lr.Context, glyph, coss.ButtonOptions{
 												Variant: coss.ButtonGhost,
 												Size:    coss.ButtonXS,
-											}).Label("Fold trajectory " + row.ID).Width(20).Height(28).Padding(0).Clicked() {
+											}).Label(trajectoryText("折叠轨迹 ", "Fold trajectory ") + row.ID).Width(20).Height(28).Padding(0).Clicked() {
 												folds.toggle(row)
 											}
 										}
@@ -268,7 +268,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 			if viewportWidth > 760 {
 				paintTrajectorySplitter(c, resize, paneWidth, width, border)
 			}
-			inspector := chatPopupSurface(c, ui.Column(c).Key("trajectory-inspector").Label("Trajectory event inspector").Width(width).FillHeight().MinWidth(0), 0).Padding(design.Sp(2), design.Sp(2.5), design.Sp(2), design.Sp(2.5)).Gap(design.Sp(1.5))
+			inspector := chatPopupSurface(c, ui.Column(c).Key("trajectory-inspector").Label(trajectoryText("轨迹事件检查器", "Trajectory event inspector")).Width(width).FillHeight().MinWidth(0), 0).Padding(design.Sp(2), design.Sp(2.5), design.Sp(2), design.Sp(2.5)).Gap(design.Sp(1.5))
 			if viewportWidth <= 760 {
 				inspector.Absolute().Right(0).Top(0).Bottom(0).Width(min(paneWidth*.92, 420))
 			}
@@ -279,7 +279,7 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 						Variant: coss.ButtonGhost,
 						Size:    coss.ButtonIconXS,
 						Icon:    coss.IconX,
-						Label:   "Close trajectory details",
+						Label:   trajectoryText("关闭轨迹详情", "Close trajectory details"),
 					}).Clicked() {
 						*selected = ""
 					}
@@ -337,12 +337,12 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 					})
 				})
 				if schemaPayload != "" || headerPayload != "" {
-					ui.ScrollHorizontal(c).Label("Trajectory request tabs").FillWidth().Height(28).Children(func() {
+					ui.ScrollHorizontal(c).Label(trajectoryText("轨迹请求标签页", "Trajectory request tabs")).FillWidth().Height(28).Children(func() {
 						paintTrajectoryRequestTabs(c, detailTab, schemaPayload, headerPayload, accent, muted)
 					})
 				}
 				if requestPayload != "" {
-					ui.ScrollHorizontal(c).Label("Trajectory lifecycle tabs").FillWidth().Height(28).Children(func() {
+					ui.ScrollHorizontal(c).Label(trajectoryText("轨迹生命周期标签页", "Trajectory lifecycle tabs")).FillWidth().Height(28).Children(func() {
 						paintTrajectoryLifecycleTabs(c, detailTab, true, accent, muted)
 					})
 				}

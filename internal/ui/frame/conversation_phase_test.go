@@ -79,26 +79,26 @@ func TestConversationHeroFirstMessageKeepsCardAndDraftIdentity(t *testing.T) {
 						c.Resolve(list.Handle).DrawOver(func(_ *ui.Painter, r ui.Rect) { viewport = r })
 					}
 				}, column+800, 800)
-				before, ok := tt.Find("Composer card")
+				before, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 				if !ok {
 					t.Fatal("hero card missing")
 				}
 				saveConversationEvidence(t, tt, fmt.Sprintf("conversation-hero-%d-resize%v", column, savedWidth))
-				if err := tt.Click("Composer draft"); err != nil {
+				if err := tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 					t.Fatal(err)
 				}
 				client.SetSelectionUTF16(1, 4)
 				snap.Messages = []session.Message{{ID: "first", Seq: 1, Kind: session.MessageKindText, Role: "user", Body: "first message"}}
 				tt.Frame()
-				after, ok := tt.Find("Composer card")
+				after, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 				if !ok || before.X != after.X || before.W != after.W {
 					t.Fatalf("hero=%+v active=%+v", before, after)
 				}
 				if viewport.X != 281 || viewport.W != float32(column)-conversationScrollMargin {
 					t.Fatalf("transcript viewport=%+v, want full column minus source2DIP margin", viewport)
 				}
-				if !tt.Focused("Composer draft") || client.Selection().Range != (ui.TextInputRange{Start: 1, End: 4}) {
-					t.Fatalf("first message focus=%v selection=%+v", tt.Focused("Composer draft"), client.Selection())
+				if !tt.Focused(archiveText("输入草稿", "Composer draft")) || client.Selection().Range != (ui.TextInputRange{Start: 1, End: 4}) {
+					t.Fatalf("first message focus=%v selection=%+v", tt.Focused(archiveText("输入草稿", "Composer draft")), client.Selection())
 				}
 				saveConversationEvidence(t, tt, fmt.Sprintf("conversation-first-message-%d-resize%v", column, savedWidth))
 				tt.Type("Z")
@@ -128,7 +128,7 @@ func TestEmptyReadySessionRendersHero(t *testing.T) {
 	if !tt.HasText(i18n.T(i18n.KeyChatHeroSlogan)) || !tt.HasText(i18n.T(i18n.KeyChatHeroPreview)) {
 		t.Fatalf("empty session lost the hero: %q", tt.Texts())
 	}
-	if _, ok := tt.Find("Composer card"); !ok {
+	if _, ok := tt.Find(archiveText("输入卡片", "Composer card")); !ok {
 		t.Fatal("hero lost its centered composer")
 	}
 	if tt.HasText(i18n.T(i18n.KeyChatEmpty)) {
@@ -151,11 +151,11 @@ func TestSettlingPaintsSkeletonWithComposerGeometry(t *testing.T) {
 			mainRow(c, Model{Store: st, Sizes: &sizes}, snap, colors, chrome.Color(colors.Border), chrome.Color(colors.Muted))
 		})
 	}, 1200, 800)
-	skeleton, ok := tt.Find("Loading conversation")
+	skeleton, ok := tt.Find(archiveText("正在加载对话", "Loading conversation"))
 	if !ok {
 		t.Fatalf("settling painted no skeleton: %q", tt.Texts())
 	}
-	if _, ok := tt.Find("Composer card"); ok {
+	if _, ok := tt.Find(archiveText("输入卡片", "Composer card")); ok {
 		t.Fatal("settling mounted the real composer")
 	}
 	if skeleton.W <= 0 || skeleton.H <= 0 {
@@ -176,7 +176,7 @@ func TestConversationSettlingAndFailureUseSharedStatus(t *testing.T) {
 			mainRow(c, Model{Store: st, Sizes: &sizes, ConnectionBanner: "connection unavailable"}, snap, colors, chrome.Color(colors.Border), chrome.Color(colors.Muted))
 		})
 	}, 1200, 800)
-	if tt.HasText(i18n.T(i18n.KeyChatHeroSlogan)) || tt.Focused("Composer draft") {
+	if tt.HasText(i18n.T(i18n.KeyChatHeroSlogan)) || tt.Focused(archiveText("输入草稿", "Composer draft")) {
 		t.Fatal("settling flashed hero or focused hidden input")
 	}
 	if !tt.HasText("connection unavailable") {
@@ -215,7 +215,7 @@ func TestConversationAncestrySharesTitleBandWithUtilities(t *testing.T) {
 			mainRow(c, Model{Store: session.New(), Sizes: &sizes, OnOpenAgents: func() {}}, snap, colors, chrome.Color(colors.Border), chrome.Color(colors.Muted))
 		})
 	}, 1800, 800)
-	title, ok := tt.Find("Conversation session title")
+	title, ok := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 	if !ok {
 		t.Fatal("session ancestry missing")
 	}
@@ -286,7 +286,7 @@ func TestActiveConversationDockRendersOnlyActualBoardContent(t *testing.T) {
 			} else if !tt.HasText(tc.wantText) {
 				t.Fatalf("actual dock state hidden: %q", tc.wantText)
 			}
-			if _, ok := tt.Find("Composer card"); !ok {
+			if _, ok := tt.Find(archiveText("输入卡片", "Composer card")); !ok {
 				t.Fatal("dock lost composer")
 			}
 		})

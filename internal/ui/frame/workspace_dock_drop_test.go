@@ -108,7 +108,7 @@ func TestWorkspaceDockDropGestureAndEscape(t *testing.T) {
 		x, y := src.X+src.W/2, src.Y+src.H/2
 		tt.Press(x, y)
 		tt.Move(400, 220)
-		dst, ok := tt.Find("Dock drop " + edge)
+		dst, ok := tt.Find(archiveText("停靠区域 ", archiveText("停靠区域 ", "Dock drop ")+"") + edge)
 		if !ok {
 			t.Fatal("missing landing target")
 		}

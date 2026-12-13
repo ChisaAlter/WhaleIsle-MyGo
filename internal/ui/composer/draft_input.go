@@ -51,7 +51,7 @@ func paintDraftTextInput(c *ui.Context, m Model, fg, placeholderInk ui.Color, se
 		minH = 52
 	}
 	inputDisabled := m.Inert || m.Disabled || composerParentOffline(m)
-	box := ui.Box(c.Key("composer-draft-input")).FillWidth().Role(ui.RoleTextField).Label("Composer draft").Disabled(inputDisabled).
+	box := ui.Box(c.Key("composer-draft-input")).FillWidth().Role(ui.RoleTextField).Label(composerText("输入草稿", "Composer draft")).Disabled(inputDisabled).
 		// The original composer textarea draws no ring of its own; the card
 		// carries any focus treatment.
 		FocusRing(false)
@@ -107,7 +107,7 @@ func paintDraftTextInput(c *ui.Context, m Model, fg, placeholderInk ui.Color, se
 	box.Children(func() {
 		text := client.text()
 		if text == "" {
-			ui.Box(c).Label("Composer placeholder").Absolute().Left(left).Right(right).
+			ui.Box(c).Label(composerText("输入占位提示", "Composer placeholder")).Absolute().Left(left).Right(right).
 				Top(top).Children(func() {
 				if paintNextPrompt(c, m, placeholderInk) {
 					return

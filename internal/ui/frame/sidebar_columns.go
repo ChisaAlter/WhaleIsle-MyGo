@@ -180,7 +180,7 @@ func sidebarColumns(c *ui.Context, sizes *LayoutSizes, sidebar, center func()) {
 			div.Transition(shellTrackTransition)
 		}
 		if open {
-			div.Focusable().Role(ui.RoleSplitter).Label("Sidebar divider").Range(float64(SidebarMin), float64(SidebarMax), float64(width)).Step(10)
+			div.Focusable().Role(ui.RoleSplitter).Label(archiveText("侧边栏分隔条", "Sidebar divider")).Range(float64(SidebarMin), float64(SidebarMax), float64(width)).Step(10)
 			if div.Shortcut(0, ui.KeyLeft) {
 				sizes.Sidebar = clampSidebarWidth(width - 10)
 			}

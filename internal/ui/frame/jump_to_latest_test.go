@@ -37,7 +37,7 @@ func TestJumpToLatest(t *testing.T) {
 	}
 
 	// Scroll up away from bottom: Jump to latest button must appear.
-	body, ok := tt.Find("Conversation body")
+	body, ok := tt.Find(archiveText("对话正文", "Conversation body"))
 	if !ok {
 		t.Fatal("Conversation body not found")
 	}

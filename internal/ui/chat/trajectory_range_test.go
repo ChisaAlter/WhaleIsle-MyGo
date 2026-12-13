@@ -50,7 +50,7 @@ func TestTrajectoryRangePointerDragEscapeAndReset(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintTrajectoryLanes(c, rangeFixtureRows(), &selected, &s, nil, nil, trajTestPalette())
 	}, 600, 200)
-	r, ok := tt.Find("Trajectory timeline")
+	r, ok := tt.Find(trajectoryText("轨迹时间线", "Trajectory timeline"))
 	if !ok {
 		t.Fatal("range input absent")
 	}

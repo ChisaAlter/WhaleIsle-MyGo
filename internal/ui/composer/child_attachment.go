@@ -27,7 +27,7 @@ func paintChildAttachments(c *ui.Context, v ChildEditorModel, muted ui.Color) {
 			seat := ui.Local(card, "preview", func() attachmentDisplaySeat { return attachmentDisplaySeat{} })
 			seat.load(a, false, nil, c.Services().Invalidate)
 			card.Children(func() {
-				preview := ui.Box(c).Fill().Radius(design.RadiusXL2).Clip().Focusable().Cursor(ui.CursorPointer).Label("Preview attachment " + a.Name).Tooltip(a.Name)
+				preview := ui.Box(c).Fill().Radius(design.RadiusXL2).Clip().Focusable().Cursor(ui.CursorPointer).Label(composerText("预览附件 ", "Preview attachment ") + a.Name).Tooltip(a.Name)
 				preview.Children(func() {
 					if display := seat.result; display != nil && display.picture() != nil {
 						display.animate(c, nil)
@@ -44,7 +44,7 @@ func paintChildAttachments(c *ui.Context, v ChildEditorModel, muted ui.Color) {
 						seat.open = true
 					}
 				}
-				remove := ui.ButtonBase(c).Label("Remove attachment " + a.Name).
+				remove := ui.ButtonBase(c).Label(composerText("移除附件 ", "Remove attachment ") + a.Name).
 					Absolute().Top(design.Sp(1)).Right(design.Sp(1)).Width(18).Height(18).Padding(0).Radius(design.RadiusFull).
 					Background(design.TW.Black.Alpha(0.55)).FocusRing(false).Cursor(ui.CursorPointer).
 					Disabled(v.Draft.Sending || v.OnRemoveImage == nil).Children(func() {

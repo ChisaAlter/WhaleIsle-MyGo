@@ -84,21 +84,21 @@ func cotTranslationThinkingBody(store *cottranslation.Store, sessionID, msgID, b
 				TextColor(tokens.MutedForeground)
 
 			ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
-				if stdButton(c, theme.Colors{}, i18n.T(i18n.KeyChatCopy), buttonGhost, false).Label("Copy reasoning " + msgID).Clicked() {
+				if stdButton(c, theme.Colors{}, i18n.T(i18n.KeyChatCopy), buttonGhost, false).Label(i18n.Pick("复制思考过程 ", "Copy reasoning ") + msgID).Clicked() {
 					c.WriteClipboard(displayBody)
 				}
 				if toggle.showOriginal {
-					if stdButton(c, theme.Colors{}, CotTranslationLocale("translation"), buttonGhost, false).Label("View translation " + msgID).Clicked() {
+					if stdButton(c, theme.Colors{}, CotTranslationLocale("translation"), buttonGhost, false).Label(i18n.Pick("查看译文 ", "View translation ") + msgID).Clicked() {
 						toggle.showOriginal = false
 						store.RequestBlock(req)
 					}
 				} else {
-					if stdButton(c, theme.Colors{}, CotTranslationLocale("original"), buttonGhost, false).Label("View original " + msgID).Clicked() {
+					if stdButton(c, theme.Colors{}, CotTranslationLocale("original"), buttonGhost, false).Label(i18n.Pick("查看原文 ", "View original ") + msgID).Clicked() {
 						toggle.showOriginal = true
 					}
 				}
 				if !toggle.showOriginal && block.Failed {
-					if stdButton(c, theme.Colors{}, i18n.Pick("重试", "Retry"), buttonGhost, false).Label("Retry translation " + msgID).Clicked() {
+					if stdButton(c, theme.Colors{}, i18n.Pick("重试", "Retry"), buttonGhost, false).Label(i18n.Pick("重试翻译 ", "Retry translation ") + msgID).Clicked() {
 						store.RetryBlock(req)
 					}
 				}

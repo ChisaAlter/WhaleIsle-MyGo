@@ -49,9 +49,9 @@ var carrierScan = []struct {
 	// and hands over a category. Text put on an item here has no reader but
 	// the screen, so it must not come from a failure.
 	{"../../desktop/importer", regexp.MustCompile(`Label:|Group:|Reason:|Detail:|Message:`)},
-	// boot is where a second classifier grew last time, and no CI job runs its
-	// tests: the page's status line and its failure pane come from a failed
-	// start, so this walk is the only thing watching them.
+	// boot holds the startup status line and failure pane from a failed start;
+	// keep watching it here alongside the ./internal/ui/boot tests run in
+	// main-quality.yml so a second raw-error classifier cannot creep back in.
 	{"../boot", regexp.MustCompile(`StatusText = |Label\(`)},
 	// The chat speaks a turn's failure and the sidebar speaks a Session's title,
 	// and both take strings the Host wrote: the same walk keeps a new surface

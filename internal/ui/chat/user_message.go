@@ -144,7 +144,7 @@ func userMessageView(c *ui.Context, m Model, msg session.Message, _ theme.Colors
 							for index, block := range content.value.ExtraBlocks {
 								userExtraBlockView(c.Key(index), block, fg, muted)
 							}
-						}).Label("User message bubble").MaxWidthPercent(100).Selectable()
+						}).Label(i18n.Pick("用户消息气泡", "User message bubble")).MaxWidthPercent(100).Selectable()
 					}
 					if len(referenceLabels) > 0 {
 						prefix, separator := "Referenced session · ", ", "
@@ -185,7 +185,7 @@ func userMessageView(c *ui.Context, m Model, msg session.Message, _ theme.Colors
 			})
 		}
 		paintContent()
-		actions := ui.Row(c).Label("User message actions").Gap(design.Sp(2)).Height(28 + theme.CurrentPreferences().Chat.Size - 14).AlignItems(ui.Center)
+		actions := ui.Row(c).Label(i18n.Pick("用户消息操作", "User message actions")).Gap(design.Sp(2)).Height(28 + theme.CurrentPreferences().Chat.Size - 14).AlignItems(ui.Center)
 		messageActionMenu(c, actions, m, msg)
 		if !latestUserMessageView(m.Snapshot, msg) && !owner.Hovered() && !owner.FocusWithin() {
 			actions.Opacity(0)

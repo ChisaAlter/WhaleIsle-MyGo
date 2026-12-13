@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"whaleisle/internal/ui/i18n"
 
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/files"
@@ -16,7 +17,7 @@ func TestAssistantMarkdownImagesStayBetweenTheirAuthoredParagraphs(t *testing.T)
 	msg := session.Message{ID: "ordered-markdown", Role: "assistant", Kind: session.MessageKindText, Body: "Before\n\n![one](attachment:first) ![two](attachment:second)\n\nMiddle\n[image] attachment:legacy\nAfter"}
 	tt := messageTester(msg, 800, nil)
 	last := float32(-1)
-	for _, label := range []string{"Before", "[image] attachment:first", "[image] attachment:second", "Middle", "[image] attachment:legacy", "After"} {
+	for _, label := range []string{"Before", i18n.Pick("[图片] 附件：", "[image] attachment:") + "first", i18n.Pick("[图片] 附件：", "[image] attachment:") + "second", "Middle", i18n.Pick("[图片] 附件：", "[image] attachment:") + "legacy", "After"} {
 		r, ok := tt.Find(label)
 		if !ok || r.Y <= last {
 			t.Fatalf("authored message order lost at %q: %v texts=%q", label, r, tt.Texts())

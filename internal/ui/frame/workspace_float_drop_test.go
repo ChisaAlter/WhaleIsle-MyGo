@@ -58,7 +58,7 @@ func TestWorkspaceFreeFloatDrop(t *testing.T) {
 	src, _ := tt.Find("Move resource")
 	tt.Press(src.X+src.W/2, src.Y+src.H/2)
 	tt.Move(150, 170)
-	zone, ok := tt.Find("Dock drop tabs")
+	zone, ok := tt.Find(archiveText("停靠区域 ", "Dock drop ") + "tabs")
 	if !ok {
 		t.Fatal("active tab gesture has no center destination")
 	}

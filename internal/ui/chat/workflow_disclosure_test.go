@@ -54,7 +54,7 @@ func TestWorkflowDisclosureCompletionWaitsForContentFocus(t *testing.T) {
 			if tt.HasText("focused live member") {
 				t.Fatal("outer hiding retained an obsolete pending phase expansion")
 			}
-			if err := tt.Click("Workflow phase Build phase"); err != nil {
+			if err := tt.Click(workflowText("工作流阶段 ", "Workflow phase ") + "Build phase"); err != nil {
 				t.Fatal(err)
 			}
 			if !tt.HasText("focused live member") {
@@ -85,7 +85,7 @@ func TestWorkflowDisclosureNewPhaseCycleReopensButOngoingGrowthDoesNot(t *testin
 	if !tt.HasText("P original member") || !tt.HasText("Q ongoing member") {
 		t.Fatal("a new clean-to-running phase cycle did not reveal the manually collapsed run")
 	}
-	if err := tt.Click("Workflow phase Phase P"); err != nil {
+	if err := tt.Click(workflowText("工作流阶段 ", "Workflow phase ") + "Phase P"); err != nil {
 		t.Fatal(err)
 	}
 	run.Phases[0].Members = append(run.Phases[0].Members, workflowrun.Member{Seq: 3, Label: "P later member", Status: "running"})

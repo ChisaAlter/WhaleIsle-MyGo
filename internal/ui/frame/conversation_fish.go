@@ -17,7 +17,7 @@ func conversationHeroFish(c *ui.Context, ink ui.Color) {
 	// HeroShell.module.css .fishHitbox:hover .fish swims 1.6s ease-in-out
 	// (rotate -4deg at 35%, +1.6deg at 70%) while the pointer rests on it,
 	// skipped under prefers-reduced-motion.
-	hit := ui.Box(c.Key("conversation-hero-fish-hitbox")).Label("Conversation hero fish").Size(34, 34).Shrink(0).Center()
+	hit := ui.Box(c.Key("conversation-hero-fish-hitbox")).Label(archiveText("对话欢迎页鲸鱼", "Conversation hero fish")).Size(34, 34).Shrink(0).Center()
 	swim := hit.Hovered() && !c.Preferences().ReduceMotion
 	if swim {
 		c.After(16 * time.Millisecond)

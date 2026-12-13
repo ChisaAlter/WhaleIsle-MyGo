@@ -119,7 +119,7 @@ func WorkflowRunView(c *ui.Context, run workflowrun.Run, m Model, st ToolCardSty
 				pk := key + ":" + p.Key
 				phaseState := disclosures.phases[p.Key]
 				ui.Column(c.Key(pk)).FillWidth().Gap(design.Sp(1.25)).Padding(design.Sp(1.25), 0, design.Sp(1.25), design.Sp(3)).Children(func() {
-					header := ui.ButtonBase(c).Label("Workflow phase " + phaseName).FontSize(11).Cursor(ui.CursorPointer)
+					header := ui.ButtonBase(c).Label(workflowText("工作流阶段 ", "Workflow phase ") + phaseName).FontSize(11).Cursor(ui.CursorPointer)
 					clicked := header.Clicked()
 					phaseState.advance(workflowPhaseFacts(p), phaseState.content.FocusWithin(c) || phaseState.pendingCleanCollapse && (header.Pressed() || clicked))
 					if clicked {

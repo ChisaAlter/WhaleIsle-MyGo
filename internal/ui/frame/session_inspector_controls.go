@@ -89,7 +89,7 @@ func inspectorTypeFilter(c *ui.Context, p *SessionInspectorPaneState, rows []ses
 			width, height := c.Size()
 			framePopoverPanel(panel.Width(290).MaxWidth(width-24).MaxHeight(height-24).Margin(design.Sp(1), 0, 0, 0).Padding(design.Sp(2.5)).FontSize(11).FontWeight(design.WeightNormal), t, design.RadiusSM)
 			ui.Column(c).FillWidth().Children(func() {
-				input := ui.TextInputBase(c, &p.draft).FillWidth().Label("Inspector type query").Placeholder(paneLabel("输入类型片段，如 delta", "Type a fragment, e.g. delta")).AutoFocus().Padding(design.Sp(1.25), design.Sp(1.5)).Border(design.BorderWidth/2, t.Border).Radius(design.RadiusXS * 2).Background(ui.Transparent).FontSize(11)
+				input := ui.TextInputBase(c, &p.draft).FillWidth().Label(paneLabel("检查器类型查询", "Inspector type query")).Placeholder(paneLabel("输入类型片段，如 delta", "Type a fragment, e.g. delta")).AutoFocus().Padding(design.Sp(1.25), design.Sp(1.5)).Border(design.BorderWidth/2, t.Border).Radius(design.RadiusXS * 2).Background(ui.Transparent).FontSize(11)
 				if p.filterQuery != p.draft {
 					p.filterQuery = p.draft
 					p.filterActive = -1
@@ -209,7 +209,7 @@ func (p *SessionInspectorPaneState) detailsKey(key ui.Key) {
 	p.detailsPercent = min(float32(80), max(float32(15), value))
 }
 func inspectorDetailsDivider(c *ui.Context, p *SessionInspectorPaneState, available float32) {
-	rail := ui.Box(c).FillWidth().Height(5).Shrink(0).Cursor(ui.CursorResizeNS).Focusable().Role(ui.RoleSplitter).Label("Inspector details divider").Range(15, 80, float64(p.inspectorDetailsPercent())).Step(5)
+	rail := ui.Box(c).FillWidth().Height(5).Shrink(0).Cursor(ui.CursorResizeNS).Focusable().Role(ui.RoleSplitter).Label(paneLabel("检查器详情分隔条", "Inspector details divider")).Range(15, 80, float64(p.inspectorDetailsPercent())).Step(5)
 	for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd} {
 		if rail.Shortcut(0, key) {
 			p.detailsKey(key)

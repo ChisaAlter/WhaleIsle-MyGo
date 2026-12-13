@@ -183,7 +183,7 @@ func paintConversationAreaPtr(
 		})
 		conversationHistoryStatus(c, *m, snap, muted)
 		// ConversationRoot: same chatContent column for transcript + docked composer.
-		chatRegion := ui.Column(c).Key("conversation-body").Label("Conversation body").Grow(1).MinHeight(0)
+		chatRegion := ui.Column(c).Key("conversation-body").Label(archiveText("对话正文", "Conversation body")).Grow(1).MinHeight(0)
 		heroTrack := ui.Local(chatRegion, "hero-track-state", func() heroTrackState { return heroTrackState{} })
 		bottomOpen := m.Sizes != nil && m.Sizes.Bottom > 40
 		now := c.Now()
@@ -869,7 +869,7 @@ func composerTelemetryDock(c *ui.Context, snap session.ViewState, m costui.Model
 	}
 	// InputBar .dock keeps its 24px stat row 4px under the card and 4px above
 	// the window edge; the region's own 4 DIP bottom pad ends the strip.
-	ui.Column(c).Key("composer-dock").Label("Composer dock").FillWidth().MinHeight(28).Padding(design.Sp(1), design.Sp(2), 0, design.Sp(2)).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Key("composer-dock").Label(archiveText("输入栏停靠区", "Composer dock")).FillWidth().MinHeight(28).Padding(design.Sp(1), design.Sp(2), 0, design.Sp(2)).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Key("composer-dock-stats").FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(design.Sp(3)).Children(func() {
 			if hasSpeed {
 				ui.Row(c).AlignItems(ui.Center).Gap(design.Sp(1.5)).Padding(design.BorderWidth, design.Sp(2)).Children(func() {

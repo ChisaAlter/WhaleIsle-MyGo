@@ -484,7 +484,7 @@ func workspaceColumnsPtr(c *ui.Context, m *Model, center func(), header ...func(
 	defer workspaceMiniPlayers(c, *m)
 	w.conversationBounds = mygo.Rectangle{}
 	render := func() {
-		dock := ui.Box(c).Key("workspace-dock-drop-surface").Label("Workspace resource dock").Fill().MinWidth(0).MinHeight(0)
+		dock := ui.Box(c).Key("workspace-dock-drop-surface").Label(archiveText("工作区资源停靠区", "Workspace resource dock")).Fill().MinWidth(0).MinHeight(0)
 		workspaceDockDropBarrier(dock)
 		dock.Children(func() { workspaceDockNode(c, *m, w.Root) })
 	}

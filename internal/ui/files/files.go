@@ -409,7 +409,7 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 		rowFile(rc, m, vr.rel, vr.name, vr.depth, fg, muted, accent)
 	case vtreeSearchResult:
 		path := vr.rel
-		row := ui.Row(rc).Key(treeFileRowKey(m, path)).Label("File result "+path).Focusable().Height(28).Radius(design.RadiusMD).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).FillWidth().MinWidth(0).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, path)).Drag(workspaceReference(m, path))
+		row := ui.Row(rc).Key(treeFileRowKey(m, path)).Label(label("文件结果 ", "File result ")+path).Focusable().Height(28).Radius(design.RadiusMD).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).FillWidth().MinWidth(0).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, path)).Drag(workspaceReference(m, path))
 		if m.SelectedFile != nil && *m.SelectedFile == path {
 			row.Background(accent.Alpha(0.12))
 		}

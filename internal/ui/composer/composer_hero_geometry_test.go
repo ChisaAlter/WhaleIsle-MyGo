@@ -14,11 +14,11 @@ func TestHeroSourceGeometryBothInputOwners(t *testing.T) {
 		draft := NewDraftState("")
 		m := Model{State: draft, Draft: &draft.Text, TextInput: draft.Client, UseTextInputClient: native, Hero: true}
 		tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 840, 500)
-		card, ok := tt.Find("Composer card")
+		card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 		if !ok {
 			t.Fatal("missingcard")
 		}
-		input, ok := tt.Find("Composer draft")
+		input, ok := tt.Find(composerText("输入草稿", "Composer draft"))
 		if !ok {
 			t.Fatal("missinginput")
 		}

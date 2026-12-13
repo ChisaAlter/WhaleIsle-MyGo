@@ -45,7 +45,7 @@ func chatChromeSeatFind(t *testing.T, tt *ui.Tester, name string) ui.Rect {
 func TestComposerCardMatchesTheConversationBodyWidth(t *testing.T) {
 	defer i18n.SetLocale(i18n.DefaultLocale)
 	tt := chatChromeSeatTester(t, 920)
-	card := chatChromeSeatFind(t, tt, "Composer card")
+	card := chatChromeSeatFind(t, tt, archiveText("输入卡片", "Composer card"))
 	// Native column: 1440 - 280 sidebar = 1160, axis = 0.64 x 1160 = 742.4,
 	// body = axis + two 16-DIP InputBar insets = 774.4.
 	axis := conversationContentWidth(1160)
@@ -101,10 +101,10 @@ func TestHeroStackHasADefinedNativeSeat(t *testing.T) {
 	}
 	for _, height := range []int{864, 920} {
 		tt := chatChromeSeatTester(t, height)
-		headline := chatChromeSeatFind(t, tt, "Conversation hero headline")
-		preset := chatChromeSeatFind(t, tt, "Composer hero preset row")
-		card := chatChromeSeatFind(t, tt, "Composer card")
-		body := chatChromeSeatFind(t, tt, "Conversation body")
+		headline := chatChromeSeatFind(t, tt, archiveText("对话欢迎页标题", "Conversation hero headline"))
+		preset := chatChromeSeatFind(t, tt, archiveText("输入框预设行", "Composer hero preset row"))
+		card := chatChromeSeatFind(t, tt, archiveText("输入卡片", "Composer card"))
+		body := chatChromeSeatFind(t, tt, archiveText("对话正文", "Conversation body"))
 		if got := card.Y + card.H - headline.Y; math.Abs(float64(got-208)) > .1 {
 			t.Fatalf("visual stack=%.2f want208", got)
 		}

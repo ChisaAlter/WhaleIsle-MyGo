@@ -10,6 +10,7 @@ import (
 
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -84,7 +85,7 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 	size := CodeSize(st)
 	font := theme.RenderPreferences().Code.Family
 	radius := codeCardRadius(st.Dark)
-	root := ui.Column(c).FillWidth().MinWidth(0).Radius(radius).Clip().Label("Code block")
+	root := ui.Column(c).FillWidth().MinWidth(0).Radius(radius).Clip().Label(i18n.Pick("代码块", "Code block"))
 	if st.CodeSurface != nil {
 		root = st.CodeSurface(root, radius)
 	} else {
@@ -102,7 +103,7 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 		if st.PlainCodeBanner {
 			// Original CodeBlock .banner: infostring stays empty for plain
 			// fences, the text copy action inherits the banner's 11/18 font.
-			ui.Row(c).FillWidth().MinHeight(codeBannerH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
+			ui.Row(c).FillWidth().MinHeight(codeBannerH).Unselectable().Background(codeBanner(st)).Label(i18n.Pick("代码块标题栏", "Code block banner")).
 				Padding(codeBannerPadY, codeBannerPadX, codeBannerPadY, codeBannerPadX).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, language).FontSize(size).TextColor(st.FG).Font(font).FixedLineHeight(bannerLineH).SingleLine().Grow(1).MinWidth(0)
 				bannerLabel := codeCopyLabel(st)
@@ -123,7 +124,7 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 				}
 			})
 		} else {
-			ui.Row(c).FillWidth().MinHeight(codeHeaderH).Unselectable().Background(codeBanner(st)).Label("Code block banner").
+			ui.Row(c).FillWidth().MinHeight(codeHeaderH).Unselectable().Background(codeBanner(st)).Label(i18n.Pick("代码块标题栏", "Code block banner")).
 				Padding(design.Sp(2.5), design.Sp(4.5), design.Sp(2), design.Sp(5.5)).Gap(design.Sp(3)).AlignItems(ui.Center).Children(func() {
 				label := language
 				if label == "" {

@@ -47,7 +47,7 @@ func sessionRelativeTime(at, now float64) string {
 }
 
 func sessionPinIndicator(c *ui.Context, id string, ink ui.Color) {
-	ui.Box(c.Key("session-pin")).Label("Session pinned "+id).Tooltip(i18n.T(i18n.KeyWSRowPinned)).
+	ui.Box(c.Key("session-pin")).Label(workspaceText("已置顶会话 ", "Session pinned ")+id).Tooltip(i18n.T(i18n.KeyWSRowPinned)).
 		Width(16).Height(20).Margin(0, 0, 0, design.Sp(1.5)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Icon(c, sessionPinArtwork).Width(14).Height(14).TextColor(ink)
 	})

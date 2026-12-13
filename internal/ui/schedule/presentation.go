@@ -49,7 +49,7 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 		if p.selected == "" || snap.OperationNotice != nil && snap.OperationNotice.Operation == schedstore.CreateTask {
 			p.nativeOperationFeedback(c, snap, "")
 		}
-		ui.Row(c.Key("schedule-filters")).Label("Task status").FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
+		ui.Row(c.Key("schedule-filters")).Label(scheduleText("任务状态", "Task status")).FillWidth().Wrap().Gap(design.Sp(2)).Children(func() {
 			for _, option := range []struct{ id, zh, en string }{{"all", "全部", "All"}, {"active", "已开启", "Enabled"}, {"paused", "已暂停", "Paused"}, {"inactive", "已结束", "Inactive"}} {
 				on := p.statusFilter == option.id || (option.id == "all" && p.statusFilter == "")
 				if coss.Toggle(c, &on, scheduleText(option.zh, option.en), coss.ToggleOptions{
@@ -71,7 +71,7 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 					Variant: coss.ButtonGhost,
 					Size:    coss.ButtonIconXS,
 					Icon:    coss.IconX,
-					Label:   "Clear search",
+					Label:   scheduleText("清除搜索", "Clear search"),
 				}).Clicked() {
 					p.query = ""
 				}
@@ -80,7 +80,7 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 		if coss.InputGroup(c, &query, coss.InputGroupOptions{
 			InputOptions: coss.InputOptions{
 				Key:         "schedule-search",
-				Label:       "Search tasks",
+				Label:       scheduleText("搜索任务", "Search tasks"),
 				Placeholder: scheduleText("搜索自动化任务", "Search automation tasks"),
 			},
 			Start: func() { coss.AddonIcon(c, coss.IconSearch) },
@@ -151,7 +151,7 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 						selected := p.selected == key
 						b := ui.ButtonBase(c.Key("schedule-row-"+key)).
 							Bind(p.rowFocus[key]).
-							Label("Open task: "+row.Title).
+							Label(scheduleText("打开任务：", "Open task: ")+row.Title).
 							FillWidth().MinWidth(0).Justify(ui.Start).Cursor(ui.CursorPointer).
 							Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(3)).AlignItems(ui.Start).FocusRing(false)
 						hovered := b.Hovered()
@@ -198,7 +198,7 @@ func (p *Panel) catalogView(c *ui.Context, m Model, snap schedstore.ViewState, e
 					}
 				})
 		}
-	}).Label("Task catalog content")
+	}).Label(scheduleText("任务目录内容", "Task catalog content"))
 }
 
 // Initial loading and failures are explicit; refreshing retained rows never blanks them.
@@ -239,7 +239,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 	pending := p.actionPending
 	p.mu.Unlock()
 	editable := available && d.row.Status != "inactive" && !d.row.ExecutionActive && snap.ClientReady && !snap.Busy && !snap.Loading && !pending
-	detail := ui.Column(c.Key("schedule-detail")).Bind(&p.detailFocus).Label("Task details").Focusable().FocusRing(false).MinWidth(0).MinHeight(0)
+	detail := ui.Column(c.Key("schedule-detail")).Bind(&p.detailFocus).Label(scheduleText("任务详情", "Task details")).Focusable().FocusRing(false).MinWidth(0).MinHeight(0)
 	coss.ApplyFocusRing(c, detail, coss.FocusRingOptions{Inset: true})
 	if p.focusDetail {
 		detail.Focus()
@@ -280,7 +280,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 							title := d.Title
 							if coss.Input(c, &title, coss.InputOptions{
 								Key:      "schedule-task-name",
-								Label:    "Automation task name",
+								Label:    scheduleText("自动化任务名称", "Automation task name"),
 								Size:     coss.InputLG,
 								Disabled: !editable,
 							}).Changed() {
@@ -298,7 +298,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 						prompt := d.Prompt
 						if coss.Textarea(c, &prompt, coss.TextareaOptions{
 							Key:      "schedule-task-instruction",
-							Label:    "Automation task instruction",
+							Label:    scheduleText("自动化任务指令", "Automation task instruction"),
 							MaxLines: 8,
 							Disabled: !editable,
 						}).Changed() {
@@ -331,10 +331,10 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 						})
 					})
 				})
-			}).Label("Task rules scroll").Grow(1).MinHeight(0).FillWidth().MinWidth(0)
+			}).Label(scheduleText("任务规则滚动区", "Task rules scroll")).Grow(1).MinHeight(0).FillWidth().MinWidth(0)
 		}
 		if d.dirty() && d.row.Status != "inactive" {
-			saveBar := ui.Row(c.Key("schedule-save-bar")).Label("Unsaved task changes").
+			saveBar := ui.Row(c.Key("schedule-save-bar")).Label(scheduleText("未保存的任务修改", "Unsaved task changes")).
 				Absolute().Left(design.Sp(3)).Right(design.Sp(3)).Bottom(design.Sp(3)).
 				Padding(design.Sp(2), design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).
 				Radius(design.RadiusXL).Border(design.BorderWidth, t.Border).Background(t.Popover)
@@ -348,7 +348,7 @@ func (p *Panel) detailView(c *ui.Context, m Model, snap schedstore.ViewState, d 
 					Size:     coss.ButtonSM,
 					Disabled: snap.Busy || pending,
 				})
-				cancel.Label("Cancel task changes")
+				cancel.Label(scheduleText("取消任务修改", "Cancel task changes"))
 				if cancel.Clicked() {
 					*d = *newTaskDraft(d.row)
 					p.message("")
@@ -376,7 +376,7 @@ func (p *Panel) detailStrip(c *ui.Context, m Model, snap schedstore.ViewState, d
 	if m.DetailID != "" {
 		height = 37
 	}
-	ui.Row(c.Key("schedule-detail-strip")).Label("Task detail views").FillWidth().MinWidth(0).Height(height).Shrink(0).
+	ui.Row(c.Key("schedule-detail-strip")).Label(scheduleText("任务详情视图", "Task detail views")).FillWidth().MinWidth(0).Height(height).Shrink(0).
 		Padding(0, detailGutterSp(width)).Gap(design.Sp(3)).BorderWidth(0, 0, design.BorderWidth, 0).BorderColor(t.Border).AlignItems(ui.Center).Children(func() {
 		tabIdx := 0
 		if p.detailTab == "records" {
@@ -421,7 +421,7 @@ func (p *Panel) detailStrip(c *ui.Context, m Model, snap schedstore.ViewState, d
 					Variant: coss.ButtonGhost,
 					Size:    coss.ButtonIconSM,
 					Icon:    coss.IconEllipsis,
-					Label:   "Automation task actions",
+					Label:   scheduleText("自动化任务操作", "Automation task actions"),
 				}).Bind(&p.deleteTrigger)
 				menuOpen := ui.Local(more, "menu-open", func() bool { return false })
 				items := []coss.MenuItem{}
@@ -441,7 +441,7 @@ func (p *Panel) detailStrip(c *ui.Context, m Model, snap schedstore.ViewState, d
 				}
 				items = append(items, coss.MenuItem{ID: "delete", Label: scheduleText("删除任务", "Delete task"), Icon: coss.IconTrash, Destructive: true,
 					Disabled: snap.Busy || snap.Loading || !snap.ClientReady || d.row.SessionID == "" || !scheduleEntryAvailable(snap, d.row)})
-				switch id := coss.Menu(c, more, menuOpen, items, coss.MenuOptions{Align: coss.AlignEnd, Label: "Automation task actions"}); id {
+				switch id := coss.Menu(c, more, menuOpen, items, coss.MenuOptions{Align: coss.AlignEnd, Label: scheduleText("自动化任务操作", "Automation task actions")}); id {
 				case "delete":
 					row := d.row
 					p.deleting = &row
@@ -490,7 +490,7 @@ func (p *Panel) deleteDialog(c *ui.Context, m Model, snap schedstore.ViewState) 
 				Variant:  coss.ButtonOutline,
 				Disabled: snap.Busy,
 			}).Bind(&p.deleteCancel)
-			cancel.Label("Cancel task deletion")
+			cancel.Label(scheduleText("取消删除任务", "Cancel task deletion"))
 			if p.focusDelete {
 				cancel.Focus()
 				p.focusDelete = false
@@ -513,7 +513,7 @@ func (p *Panel) deleteDialog(c *ui.Context, m Model, snap schedstore.ViewState) 
 		}
 	})
 	if panel != (ui.Element{}) {
-		panel.Label("Delete this task?")
+		panel.Label(scheduleText("确认删除此任务？", "Delete this task?"))
 		if panel.Bounds().H == 0 {
 			c.Services().Invalidate()
 		}

@@ -87,7 +87,7 @@ func OrdinaryTeamView(c *ui.Context, m OrdinaryTeamModel) {
 			if m.Team.Failure != "" {
 				ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Padding(design.Sp(1)).Children(func() {
 					widgets.StateDot(c, widgets.StateError)
-					ui.Text(c, tr("团队持久记录无效：", "Invalid team persistence record: ")+m.Team.Failure).Tooltip("Invalid persisted Team record: " + m.Team.Failure).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Danger)).Selectable()
+					ui.Text(c, tr("团队持久记录无效：", "Invalid team persistence record: ")+m.Team.Failure).Tooltip(tr("团队持久记录无效：", "Invalid persisted Team record: ") + m.Team.Failure).FontSize(theme.InterfaceSize(12)).TextColor(chrome.Color(colors.Danger)).Selectable()
 				})
 			}
 			ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).Children(func() {

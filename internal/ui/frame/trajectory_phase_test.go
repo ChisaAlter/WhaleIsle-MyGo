@@ -34,7 +34,7 @@ func TestTrajectoryRemainsVisibleAcrossChatHistoryPhases(t *testing.T) {
 						colors, chrome.Color(colors.Border), chrome.Color(colors.Muted))
 				})
 			}, 1200, 800)
-			ledger, ok := tt.Find("Trajectory ledger")
+			ledger, ok := tt.Find(archiveText("轨迹记录", "Trajectory ledger"))
 			if !ok || ledger.W <= 0 || ledger.H <= 0 || !tt.HasText(i18n.T(i18n.KeyTrajEmpty)) {
 				t.Fatalf("selected trajectory was hidden by %s: ledger=%+v found=%v texts=%q", tc.name, ledger, ok, tt.Texts())
 			}
