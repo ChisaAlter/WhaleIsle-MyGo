@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -602,5 +603,150 @@ func TestWhaleBridgeServiceDevPackageBypassesRemoteSignature(t *testing.T) {
 	}
 	if row.InstalledVersion != "1.0.0" || started != 1 {
 		t.Fatalf("unexpected DevPackage install result: row=%+v started=%d", row, started)
+	}
+}
+
+type countingReadCloser struct {
+	r    io.Reader
+	read int64
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.read += int64(n)
+	return n, err
+}
+
+func (c *countingReadCloser) Close() error { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestValidateWhaleBridgeReleaseURLAndCNBRejectsSSRF(t *testing.T) {
+	allowed := []string{
+		"https://github.com/ChisaAlter/WhaleBridge/releases/latest/download/WhaleBridge-component.json.sig",
+		"https://objects.githubusercontent.com/release/WhaleBridge-component.json.sig",
+		"https://cnb.cool/ayasealter/WhaleIsle/-/releases/download/whalebridge-v1.0.0/WhaleBridge-component.json.sig",
+		"https://assets.cnb.cool/ayasealter/WhaleIsle/WhaleBridge-component.json.sig",
+	}
+	for _, raw := range allowed {
+		if err := validateWhaleBridgeReleaseURL(raw); err != nil {
+			t.Fatalf("validateWhaleBridgeReleaseURL(%q) unexpectedly failed: %v", raw, err)
+		}
+	}
+
+	rejected := []string{
+		"",
+		"http://cnb.cool/ayasealter/WhaleIsle/WhaleBridge-component.json.sig",
+		"http://github.com/ChisaAlter/WhaleBridge/releases/latest/download/WhaleBridge-component.json.sig",
+		"https://user:pass@cnb.cool/WhaleBridge-component.json.sig",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://127.0.0.1/WhaleBridge-component.json.sig",
+		"https://evil.example/WhaleBridge-component.json.sig",
+		"https://evil-cnb.cool/WhaleBridge-component.json.sig",
+		"https://github.com.evil.example/WhaleBridge-component.json.sig",
+	}
+	for _, raw := range rejected {
+		if err := validateWhaleBridgeReleaseURL(raw); err == nil {
+			t.Fatalf("validateWhaleBridgeReleaseURL(%q) unexpectedly succeeded", raw)
+		}
+	}
+
+	// Verify refreshCNB rejects a malicious sigURL before issuing any fetch to it.
+	for _, badSigURL := range []string{
+		"http://cnb.cool/ayasealter/WhaleIsle/WhaleBridge-component.json.sig",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://evil.example/WhaleBridge-component.json.sig",
+	} {
+		fetched := []string{}
+		releasesJSON, err := json.Marshal([]whaleRelease{{
+			TagName: "whalebridge-v1.0.0",
+			Assets: []whaleAsset{
+				{Name: whaleBridgeManifest, URL: "https://cnb.cool/ayasealter/WhaleIsle/-/releases/download/whalebridge-v1.0.0/" + whaleBridgeManifest, Size: 128},
+				{Name: whaleBridgeManifestSig, URL: badSigURL, Size: 88},
+				{Name: whaleBridgeAsset, URL: "https://cnb.cool/ayasealter/WhaleIsle/-/releases/download/whalebridge-v1.0.0/" + whaleBridgeAsset, Size: 1024},
+			},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := NewWhaleBridgeService(ServiceOptions{
+			Root:    t.TempDir(),
+			DshHome: filepath.Join(t.TempDir(), "dsh"),
+			Route:   "cnb",
+			FetchJSON: func(_ context.Context, rawURL string, _ http.Header) ([]byte, error) {
+				fetched = append(fetched, rawURL)
+				if strings.Contains(rawURL, "/releases?page_size=100") {
+					return releasesJSON, nil
+				}
+				t.Fatalf("unexpected fetch to disallowed/unvalidated URL: %s", rawURL)
+				return nil, nil
+			},
+		})
+		if _, err := svc.refreshCNB(context.Background()); err == nil {
+			t.Fatalf("refreshCNB accepted disallowed sigURL %q", badSigURL)
+		}
+		if len(fetched) != 1 {
+			t.Fatalf("expected only releases index fetch before rejecting sigURL %q, got %v", badSigURL, fetched)
+		}
+	}
+}
+
+func TestWhaleBridgeFetchManifestCapsSignatureStreamRead(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(update.SetCatalogPublicKeysForTest(base64.StdEncoding.EncodeToString(pub)))
+
+	manifestBytes, err := json.Marshal(WhaleBridgeManifest{
+		ID:      whaleBridgeID,
+		Version: "1.0.0",
+		License: "MIT License",
+		Platforms: map[string]PlatformSpec{
+			"win32-x64": {Asset: whaleBridgeAsset, Size: 16, SHA256: strings.Repeat("a", 64)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var sigBody *countingReadCloser
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, whaleBridgeManifestSig) {
+				sigBody = &countingReadCloser{r: bytes.NewReader(bytes.Repeat([]byte("A"), 1<<20))}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       sigBody,
+					Request:    req,
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(bytes.NewReader(manifestBytes)),
+				Request:    req,
+			}, nil
+		}),
+	}
+
+	svc := NewWhaleBridgeService(ServiceOptions{
+		Root:       t.TempDir(),
+		DshHome:    filepath.Join(t.TempDir(), "dsh"),
+		HTTPClient: client,
+	})
+	manifestURL := "https://github.com/ChisaAlter/WhaleBridge/releases/latest/download/" + whaleBridgeManifest
+	_, err = svc.fetchManifest(context.Background(), manifestURL, "")
+	if err == nil || !strings.Contains(err.Error(), "exceeds 1024 bytes") {
+		t.Fatalf("expected signature size limit error, got %v", err)
+	}
+	if sigBody == nil {
+		t.Fatal("signature stream was never requested")
+	}
+	if sigBody.read > maxWhaleBridgeSignatureBytes+1 {
+		t.Fatalf("signature stream read %d bytes, want <= %d", sigBody.read, maxWhaleBridgeSignatureBytes+1)
 	}
 }

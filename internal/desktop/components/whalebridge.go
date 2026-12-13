@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,8 +37,10 @@ const (
 	whaleBridgeManifestSig = whaleBridgeManifest + ".sig"
 	whaleBridgeAsset       = "WhaleBridge-win32-x64.exe"
 	whaleBridgeTag         = "whalebridge-v"
-	whaleBridgeGitHub      = "https://github.com/ChisaAlter/WhaleBridge"
-	whaleBridgeCNB         = "https://cnb.cool/ayasealter/WhaleIsle/-"
+	whaleBridgeGitHub            = "https://github.com/ChisaAlter/WhaleBridge"
+	whaleBridgeCNB               = "https://cnb.cool/ayasealter/WhaleIsle/-"
+	maxWhaleBridgeJSONBytes      = 4 << 20
+	maxWhaleBridgeSignatureBytes = 1024
 )
 
 var strictVersion = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
@@ -108,9 +111,10 @@ type WhaleBridgeService struct {
 	client       *http.Client
 	platform     string
 	arch         string
-	readyTimeout time.Duration
-	fetchJSON    func(context.Context, string, http.Header) ([]byte, error)
-	startRuntime func(context.Context, string, string) error
+	readyTimeout    time.Duration
+	fetchJSON       func(context.Context, string, http.Header) ([]byte, error)
+	customFetchJSON bool
+	startRuntime    func(context.Context, string, string) error
 	stopRuntime  func(context.Context, string) error
 	disconnect   func(context.Context, string, string) error
 	mu           sync.Mutex
@@ -145,7 +149,9 @@ func NewWhaleBridgeService(opts ServiceOptions) *WhaleBridgeService {
 		s.readyTimeout = 30 * time.Second
 	}
 	s.fetchJSON = opts.FetchJSON
-	if s.fetchJSON == nil {
+	if s.fetchJSON != nil {
+		s.customFetchJSON = true
+	} else {
 		s.fetchJSON = s.defaultFetchJSON
 	}
 	s.startRuntime = opts.StartRuntime
@@ -349,11 +355,19 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	if manifestURL == "" {
 		manifestURL = manifestAsset.Alt
 	}
+	if err := validateWhaleBridgeReleaseURL(manifestURL); err != nil {
+		return nil, err
+	}
 	sigURL := ""
 	if manifestSigAsset != nil {
 		sigURL = manifestSigAsset.URL
 		if sigURL == "" {
 			sigURL = manifestSigAsset.Alt
+		}
+		if strings.TrimSpace(sigURL) != "" {
+			if err := validateWhaleBridgeReleaseURL(sigURL); err != nil {
+				return nil, err
+			}
 		}
 	}
 	m, err := s.fetchManifest(ctx, manifestURL, sigURL)
@@ -374,10 +388,34 @@ func (s *WhaleBridgeService) refreshCNB(ctx context.Context) (*WhaleBridgeCatalo
 	if assetURL == "" {
 		return nil, errors.New("WhaleBridge asset URL is empty")
 	}
+	if err := validateWhaleBridgeReleaseURL(assetURL); err != nil {
+		return nil, err
+	}
 	return &WhaleBridgeCatalog{Manifest: m, URL: assetURL, Route: "cnb"}, nil
 }
 
+func validateWhaleBridgeReleaseURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil || u.Hostname() == "" {
+		return errors.New("WhaleBridge release URL must be a valid HTTPS URL without credentials")
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("WhaleBridge release URL must use HTTPS (got %q)", u.Scheme)
+	}
+	host := bridgeNormalizedHost(u)
+	if host == "github.com" || host == "api.github.com" ||
+		strings.HasSuffix(host, ".github.com") ||
+		strings.HasSuffix(host, ".githubusercontent.com") ||
+		host == "cnb.cool" || strings.HasSuffix(host, ".cnb.cool") {
+		return nil
+	}
+	return fmt.Errorf("WhaleBridge release URL host %q is not an allowed release domain", host)
+}
+
 func (s *WhaleBridgeService) fetchManifest(ctx context.Context, manifestURL, sigURL string) (WhaleBridgeManifest, error) {
+	if err := validateWhaleBridgeReleaseURL(manifestURL); err != nil {
+		return WhaleBridgeManifest{}, err
+	}
 	sigAddress := strings.TrimSpace(sigURL)
 	if sigAddress == "" {
 		var err error
@@ -386,16 +424,16 @@ func (s *WhaleBridgeService) fetchManifest(ctx context.Context, manifestURL, sig
 			return WhaleBridgeManifest{}, err
 		}
 	}
-	b, err := s.fetchJSON(ctx, manifestURL, http.Header{"Accept": []string{"application/json"}})
+	if err := validateWhaleBridgeReleaseURL(sigAddress); err != nil {
+		return WhaleBridgeManifest{}, err
+	}
+	b, err := s.fetchBytes(ctx, manifestURL, http.Header{"Accept": []string{"application/json"}}, maxWhaleBridgeJSONBytes)
 	if err != nil {
 		return WhaleBridgeManifest{}, err
 	}
-	sig, err := s.fetchJSON(ctx, sigAddress, http.Header{"Accept": []string{"application/octet-stream, text/plain"}})
+	sig, err := s.fetchBytes(ctx, sigAddress, http.Header{"Accept": []string{"application/octet-stream, text/plain"}}, maxWhaleBridgeSignatureBytes)
 	if err != nil {
 		return WhaleBridgeManifest{}, fmt.Errorf("WhaleBridge manifest signature unavailable: %w", err)
-	}
-	if len(sig) > 1024 {
-		return WhaleBridgeManifest{}, errors.New("WhaleBridge manifest signature exceeds 1024 bytes")
 	}
 	if err := update.VerifySignedCatalogBytes(b, sig); err != nil {
 		return WhaleBridgeManifest{}, err
@@ -407,8 +445,26 @@ func (s *WhaleBridgeService) fetchManifest(ctx context.Context, manifestURL, sig
 	return m, nil
 }
 
-func (s *WhaleBridgeService) defaultFetchJSON(ctx context.Context, url string, headers http.Header) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (s *WhaleBridgeService) fetchBytes(ctx context.Context, rawURL string, headers http.Header, maxBytes int64) ([]byte, error) {
+	if !s.customFetchJSON {
+		return s.defaultFetchBytes(ctx, rawURL, headers, maxBytes)
+	}
+	data, err := s.fetchJSON(ctx, rawURL, headers)
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("WhaleBridge response from %s exceeds %d bytes", rawURL, maxBytes)
+	}
+	return data, nil
+}
+
+func (s *WhaleBridgeService) defaultFetchJSON(ctx context.Context, rawURL string, headers http.Header) ([]byte, error) {
+	return s.defaultFetchBytes(ctx, rawURL, headers, maxWhaleBridgeJSONBytes)
+}
+
+func (s *WhaleBridgeService) defaultFetchBytes(ctx context.Context, rawURL string, headers http.Header, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -423,9 +479,19 @@ func (s *WhaleBridgeService) defaultFetchJSON(ctx context.Context, url string, h
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
+		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if maxBytes <= 0 {
+		maxBytes = maxWhaleBridgeJSONBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("WhaleBridge response from %s exceeds %d bytes", rawURL, maxBytes)
+	}
+	return data, nil
 }
 
 func readManifest(path string) (WhaleBridgeManifest, error) {
