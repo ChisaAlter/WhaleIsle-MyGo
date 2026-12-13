@@ -395,7 +395,6 @@ type mainState struct {
 	workspaceMenuOpen        bool
 	workspacePickerAnchor    ui.Handle
 	workspaceRenameDraft     string
-	pendingDeeplink          deeplink.Target
 	settingsDrafts           []settingsDraftSlot
 	workspaceSessions        workspaceSessionLayouts
 	layout                   frame.LayoutSizes
@@ -984,7 +983,6 @@ func (s *mainState) applyDeeplink(t deeplink.Target) {
 		s.assistantService().SuspendViews()
 	}
 	s.mu.Lock()
-	s.pendingDeeplink = t
 	switch t.Action {
 	case deeplink.ActionSettings:
 		s.setMainRouteLocked(routeSettings)
@@ -1048,23 +1046,6 @@ func (s *mainState) applyDeeplink(t deeplink.Target) {
 		s.setMainRouteLocked(routeConversation)
 		s.filesPaneOpen = true
 		s.rightPaneTab = "agents"
-	case deeplink.ActionAuth:
-		s.setMainRouteLocked(routeSettings)
-		// OAuth return from account/startSignIn (callbackOrigin whaleisle://auth).
-		s.settingsEmbeddedSection = ""
-		s.settingsCredentialsActive = false
-		s.settingsDesktopActive = false
-		s.settingsAccountActive = true
-		s.settingsAppearanceActive = false
-		s.settingsInterfaceActive = false
-		s.settingsConversationActive = false
-		s.settingsFeaturesActive = false
-		s.settingsModelsActive = false
-		s.settingsMCPActive = false
-		s.settingsPluginsActive = false
-		s.settingsSkillsActive = false
-		s.settingsAgentPresetsActive = false
-		s.settingsAboutActive = false
 	case deeplink.ActionSession:
 		s.setMainRouteLocked(routeConversation)
 		if s.sessions != nil && t.SessionID != "" {
@@ -1074,18 +1055,9 @@ func (s *mainState) applyDeeplink(t deeplink.Target) {
 		// Raise the current destination without changing its route.
 	}
 	win := s.win
-	usage := s.usage
-	sessions := s.sessions
 	s.mu.Unlock()
 	s.syncMainRouteResources()
 	s.showMainWindow()
-	if t.Action == deeplink.ActionAuth && usage != nil {
-		sid := ""
-		if sessions != nil {
-			sid = sessions.SelectedSessionID()
-		}
-		usage.Refresh(context.Background(), sid)
-	}
 	if win != nil {
 		win.Update(func() {})
 	}

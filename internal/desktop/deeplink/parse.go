@@ -18,7 +18,6 @@ const (
 	ActionMarket   Action = "market"
 	ActionSchedule Action = "schedule"
 	ActionAgents   Action = "agents"
-	ActionAuth     Action = "auth" // OAuth callback (whaleisle://auth)
 )
 
 // Target is a parsed deep link.
@@ -99,8 +98,6 @@ func Parse(raw string) (Target, bool) {
 		t.Action, ok = ActionSchedule, true
 	case "agents":
 		t.Action, ok = ActionAgents, true
-	case "auth", "callback", "oauth":
-		t.Action, ok = ActionAuth, true
 	default:
 		t, ok = parsePath(host+"/"+path, q, t)
 	}
@@ -158,8 +155,6 @@ func parseAction(a string, q url.Values, t Target) (Target, bool) {
 		t.Action = ActionSchedule
 	case "agents":
 		t.Action = ActionAgents
-	case "auth", "callback", "oauth":
-		t.Action = ActionAuth
 	default:
 		return Target{}, false
 	}
@@ -198,8 +193,6 @@ func parsePath(path string, q url.Values, t Target) (Target, bool) {
 		t.Action = ActionSchedule
 	case "agents":
 		t.Action = ActionAgents
-	case "auth", "callback", "oauth":
-		t.Action = ActionAuth
 	case "open":
 		t.Action = ActionOpen
 	default:
