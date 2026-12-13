@@ -166,6 +166,7 @@ func beginHunkReview(m Model, item patchListItem) {
 			invalidate()
 		}
 	})
+	w.trackTask(r.task)
 }
 
 func beginHunkDiscard(m Model, item patchListItem) {
@@ -190,6 +191,7 @@ func beginHunkDiscard(m Model, item patchListItem) {
 			invalidate()
 		}
 	})
+	w.trackTask(r.task)
 }
 
 func derefHunkFilter(p *string) string {

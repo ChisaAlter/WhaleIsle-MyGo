@@ -385,8 +385,8 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 		uniMinW := float32(0)
 		if !wrap {
 			uniMinW = unifiedRowMinWidthForColumns(f.uniMaxCols, fontSize)
-			if uniMinW > maxRowW {
-				maxRowW = uniMinW
+			if total := uniMinW + diffHunksIndent; total > maxRowW {
+				maxRowW = total
 			}
 		}
 		allLines := f.uniLines
@@ -555,11 +555,16 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			header.FillWidth()
 		}
 		header.Children(func() {
-			head := coss.Button(c, title, coss.ButtonOptions{
-				Variant:  coss.ButtonGhost,
-				Size:     coss.ButtonXS,
-				Disabled: m.OnOpenFile == nil || !safePatchPath(f.Path),
-			}).Grow(1).MinWidth(0).Justify(ui.Start).Tooltip(f.Path)
+			head := coss.Button(c, "", coss.ButtonOptions{
+				Variant:        coss.ButtonGhost,
+				Size:           coss.ButtonXS,
+				Disabled:       m.OnOpenFile == nil || !safePatchPath(f.Path),
+				Label:          title,
+				FlexibleHeight: true,
+				Content: func() {
+					ui.Text(c, title).FontSize(fonttheme.InterfaceSize(12)).FixedLineHeight(fonttheme.InterfaceSize(16)).FontWeight(design.WeightMedium).TextColor(c.Theme().Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				},
+			}).Grow(1).MinWidth(0).Shrink(1).Clip().Justify(ui.Start).Tooltip(f.Path)
 			if head.Clicked() && m.OnOpenFile != nil {
 				if err := m.OnOpenFile(f.Path); err != nil && m.Workbench != nil {
 					m.Workbench.Status = errcopy.Sentence(err)
@@ -629,7 +634,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 	case patchItemUnifiedLine:
 		minWidth := float32(0)
 		if !view.Wrap {
-			minWidth = max(listRowMinW, item.fileMinW)
+			minWidth = max(max(listRowMinW-diffHunksIndent, 0), item.fileMinW)
 		}
 		var jump diffLineJump
 		if canOpenPatchFileAtLine(m, item.file.Path) && item.jumpLine > 0 {
@@ -644,8 +649,12 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 
 	case patchItemSplitRow:
 		minWidth := float32(0)
+		splitRow := ui.Row(c).Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch)
 		if !view.Wrap {
 			minWidth = item.fileMinW
+			splitRow.MinWidth(max(listRowMinW-diffHunksIndent, 0))
+		} else {
+			splitRow.FillWidth()
 		}
 		r := item.splitRow
 		var oldJump, newJump diffLineJump
@@ -668,7 +677,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 				}
 			}
 		}
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(0, 0, 0, diffHunksIndent).AlignItems(ui.Stretch).Children(func() {
+		splitRow.Children(func() {
 			paintSplitCell(c, r.Old, r.OldNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.Old, r.OldNumber, true)), oldJump)
 			paintSplitCell(c, r.New, r.NewNumber, view.Wrap, minWidth, st, patchReferenceControl(c, m, view, item, splitDraftLine(r.New, r.NewNumber, false)), newJump)
 		})
@@ -719,7 +728,7 @@ func splitMaxColumns(rows []patchRow) int {
 }
 
 func splitColumnWidthForColumns(maxCols int, fontSize float32) float32 {
-	return float32(maxCols+7) * diffColumnAdvance(fontSize)
+	return float32(maxCols+7)*diffColumnAdvance(fontSize) + diffDraftRefWidth + design.Sp(1.5)
 }
 
 // splitColumnWidth estimates the pixel width of the widest line in a hunk at

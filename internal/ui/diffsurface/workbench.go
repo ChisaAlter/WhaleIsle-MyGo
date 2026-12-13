@@ -171,7 +171,7 @@ func paintWorkbench(c *ui.Context, m Model, fg, muted ui.Color) {
 				statusText = w.Status
 				statusTooltip = w.Status
 			}
-			ui.Row(c).FillWidth().MinWidth(0).Height(18).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).MinHeight(18).AlignItems(ui.Center).Children(func() {
 				if statusText != "" {
 					el := ui.Text(c, statusText).FillWidth().MinWidth(0).FontSize(theme.InterfaceSize(12)).SingleLine().Ellipsis("…").TextColor(muted)
 					if statusTooltip != "" {

@@ -30,27 +30,44 @@ func pasteNativeFiles(m Model, readFiles func() ([]string, error)) bool {
 }
 
 func setFileIntakeError(m Model, text string) {
-	if m.State != nil {
-		m.State.Error = text
+	setFileIntakeErrorState(m.State, text)
+}
+
+func setFileIntakeErrorState(state *DraftState, text string) {
+	if state != nil {
+		state.Error = text
 	}
 }
 
 // Validate only the native path representation here. The session-owned intake
 // checks the file system off the UI thread before applying the complete batch.
 func intakeTransferredFiles(m Model, paths []string) {
+	in := FileDropInput{
+		Draft:         m.Draft,
+		State:         m.State,
+		WorkspaceRoot: m.WorkspaceRoot,
+		OnAttachFiles: m.OnAttachFiles,
+	}
+	intakeTransferredFilesInput(&in, paths)
+}
+
+func intakeTransferredFilesInput(m *FileDropInput, paths []string) {
+	if m == nil {
+		return
+	}
 	if m.State != nil && (m.State.Sending || m.State.Preparing > 0) {
-		setFileIntakeError(m, i18n.T(i18n.KeyComposerFileIntakeWaitPreparing))
+		setFileIntakeErrorState(m.State, i18n.T(i18n.KeyComposerFileIntakeWaitPreparing))
 		return
 	}
 	files, err := normalizedTransferPaths(paths)
 	if err != nil {
 		switch {
 		case errors.Is(err, errTooManyIntakeFiles):
-			setFileIntakeError(m, i18n.T(i18n.KeyComposerFileIntakeTooMany))
+			setFileIntakeErrorState(m.State, i18n.T(i18n.KeyComposerFileIntakeTooMany))
 		case errors.Is(err, errInvalidIntakePath):
-			setFileIntakeError(m, i18n.T(i18n.KeyComposerFileIntakeInvalidPath))
+			setFileIntakeErrorState(m.State, i18n.T(i18n.KeyComposerFileIntakeInvalidPath))
 		default:
-			setFileIntakeError(m, errcopy.Sentence(err))
+			setFileIntakeErrorState(m.State, errcopy.Sentence(err))
 		}
 		return
 	}

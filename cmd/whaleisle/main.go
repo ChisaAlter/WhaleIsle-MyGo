@@ -2765,7 +2765,7 @@ func main() {
 		win.OnHide(flushTerminalResize)
 		win.OnMinimize(flushTerminalResize)
 		win.OnClosed(func() { state.disposeWorkspaceSessions() })
-		win.OnClosed(state.closeResumeCheckpoint)
+		win.OnClosed(state.flushAndCloseResumeCheckpointOnClose)
 		win.OnHide(state.hideOfficeSettings)
 		win.OnClosed(state.hideOfficeSettings)
 		win.OnHide(state.suspendCreatorTask)
@@ -2852,6 +2852,9 @@ func main() {
 		mygo.App.OnQuit(func() {
 			if err := state.flushPendingConfigWrites(); err != nil {
 				log.Println("config flush on app quit:", err)
+			}
+			if err := state.flushAndCloseResumeCheckpoint(); err != nil {
+				log.Println("resume checkpoint flush on app quit:", err)
 			}
 		})
 		// Tier OS: the hang watchdog must cover the start itself.

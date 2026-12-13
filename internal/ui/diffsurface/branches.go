@@ -98,7 +98,7 @@ func paintBranches(c *ui.Context, m Model, fg, muted ui.Color) {
 		return
 	}
 	w.finishBranchList()
-	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 		if widgets.Button(c, colors, word("分支…", "Branches…"), widgets.ButtonSpec{Variant: widgets.ButtonToolbar, Size: widgets.ButtonSmall}).Clicked() {
 			w.BranchesOpen = !w.BranchesOpen
 			if w.BranchesOpen {

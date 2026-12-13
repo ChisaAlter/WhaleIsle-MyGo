@@ -547,6 +547,13 @@ func TestDialogDismissDisabledDisablesCloseButton(t *testing.T) {
 		})
 	}, 700, 400)
 	for _, box := range tt.Interactives() {
+		// Dialog containers carry RoleDialog (clickable to stop backdrop
+		// click-through); under headless stubEngine where text nodes measure
+		// 0x0, Interactives() can fall back to the disabled Close button's
+		// label for the panel itself. Audit non-dialog controls directly.
+		if box.Role == ui.RoleDialog {
+			continue
+		}
 		if box.Label == i18n.Pick("关闭", "Close") {
 			t.Fatalf("Close button remained enabled while DismissDisabled=true: %v", box)
 		}
