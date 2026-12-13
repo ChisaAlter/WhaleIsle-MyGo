@@ -119,12 +119,14 @@ internal/ui/diffsurface/diffsurface.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/discard.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/git_progress.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/git_progress.go -> whaleisle/internal/desktop/webview
+internal/ui/diffsurface/history.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/hunk_review.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/pane_lifecycle.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/pr_generation.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/remote_workflow.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/remote_workflow.go -> whaleisle/internal/desktop/webview
 internal/ui/diffsurface/repository_actions.go -> whaleisle/internal/desktop/git
+internal/ui/diffsurface/stash.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/status.go -> whaleisle/internal/desktop/git
 internal/ui/diffsurface/workbench.go -> whaleisle/internal/desktop/git
 internal/ui/files/autosave.go -> whaleisle/internal/desktop/workspacefs
