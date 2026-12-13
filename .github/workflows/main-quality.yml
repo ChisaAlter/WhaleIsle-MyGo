@@ -431,6 +431,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Install Pango and CJK/Liberation fonts for headless UI rendering
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fontconfig \
+            fonts-liberation \
+            fonts-noto-cjk \
+            libpangocairo-1.0-0
+          fc-cache -f
       - name: Test cross-platform UI packages with race detector
         shell: bash
         env:
