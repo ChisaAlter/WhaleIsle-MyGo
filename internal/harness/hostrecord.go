@@ -108,7 +108,15 @@ func sameExecutable(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA == nil && errB == nil {
+		return strings.EqualFold(filepath.Clean(ra), filepath.Clean(rb))
+	}
+	return false
 }
 
 // reapOrphan ends a Host a previous shell left running, before this attempt

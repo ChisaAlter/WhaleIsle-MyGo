@@ -2841,6 +2841,7 @@ func main() {
 		// feature or 30 s after WorkbenchReady.
 		state.registerDeferredStartup(win, userData, !isolatedDesktopRun())
 		registerTerminalShutdownHooks(win.OnClosed, mygo.App.OnQuit, &state)
+		registerHostShutdownHook(mygo.App.OnQuit, &state)
 		mygo.App.OnQuit(state.assistantService().CancelProactiveMonitor)
 		mygo.App.OnQuit(func() {
 			if err := state.flushPendingConfigWrites(); err != nil {
@@ -2881,7 +2882,7 @@ func main() {
 		}
 	})
 
-	if err := mygo.App.Run(); err != nil {
+	if err := runAppWithHostCleanup(mygo.App.Run, &state); err != nil {
 		// The event loop failing is a fatal main-process failure: keep the
 		// diagnostic, then still report the original error.
 		if path := recordShellCrash("main", err.Error(), ""); path != "" {
@@ -3227,6 +3228,12 @@ func startHarness(cfg config.Config) {
 		state.mu.Unlock()
 		state.launcherController().ResetRecoveryRecording()
 		sup.Start()
+		state.mu.Lock()
+		quittingAfterStart := state.quitting
+		state.mu.Unlock()
+		if quittingAfterStart {
+			sup.Stop()
+		}
 	}
 	state.mu.Lock()
 	win := state.win
