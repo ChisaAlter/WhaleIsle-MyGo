@@ -141,6 +141,45 @@ func TestEffectTimingBeamTransitionReversal(t *testing.T) {
 	if frame.opacity != (beamOpacities{}) || frame.animate {
 		t.Fatal("fade did not retire", frame)
 	}
+	if !timeline.idle() {
+		t.Fatalf("expected timeline.idle() after reversal fade-out completed: stroke=%+v inner=%+v bloom=%+v", timeline.stroke, timeline.inner, timeline.bloom)
+	}
+}
+
+func TestEffectTimingBeamIdleResetsAfterFadeOut(t *testing.T) {
+	origin := time.Unix(200, 0)
+	var timeline beamTimeline
+	style := readBeamStyle(nil)
+
+	if !timeline.idle() {
+		t.Fatal("fresh beamTimeline must be idle")
+	}
+	// Activate beam -> not idle.
+	frame := timeline.frame(origin, style, true, false)
+	if !frame.animate || timeline.idle() {
+		t.Fatalf("active beam must not be idle: frame=%+v", frame)
+	}
+	// Advance past fade-in -> still active, not idle.
+	frame = timeline.frame(origin.Add(beamOpacityDuration), style, true, false)
+	if !frame.animate || timeline.idle() {
+		t.Fatalf("fully visible active beam must not be idle: frame=%+v", frame)
+	}
+	// Deactivate -> fading out, still animating and not idle.
+	frame = timeline.frame(origin.Add(time.Second), style, false, false)
+	if !frame.animate || timeline.idle() {
+		t.Fatalf("fading-out beam must not be idle yet: frame=%+v", frame)
+	}
+	// Complete fade-out -> duration must reset to 0 so idle() returns true again.
+	frame = timeline.frame(origin.Add(time.Second+beamOpacityDuration), style, false, false)
+	if frame.animate || frame.opacity != (beamOpacities{}) {
+		t.Fatalf("beam did not finish fade-out: frame=%+v", frame)
+	}
+	if !timeline.idle() {
+		t.Fatalf("expected timeline.idle() == true after fade-out completed: stroke=%+v inner=%+v bloom=%+v", timeline.stroke, timeline.inner, timeline.bloom)
+	}
+	if timeline.stroke.duration != 0 || timeline.inner.duration != 0 || timeline.bloom.duration != 0 {
+		t.Fatalf("fade-out left non-zero transition duration: stroke=%v inner=%v bloom=%v", timeline.stroke.duration, timeline.inner.duration, timeline.bloom.duration)
+	}
 }
 
 func TestEffectTimingBeamChildActivation(t *testing.T) {

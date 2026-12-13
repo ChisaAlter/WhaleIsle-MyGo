@@ -157,6 +157,7 @@ internal/ui/files/text_read.go -> whaleisle/internal/desktop/mediapreview
 internal/ui/files/text_read.go -> whaleisle/internal/desktop/workspacefs
 internal/ui/files/text_read_queue.go -> whaleisle/internal/desktop/workspacefs
 internal/ui/files/tree_actions.go -> whaleisle/internal/desktop/workspacefs
+internal/ui/files/tree_crud.go -> whaleisle/internal/desktop/workspacefs
 internal/ui/frame/frame.go -> whaleisle/internal/desktop/media
 internal/ui/frame/frame.go -> whaleisle/internal/desktop/voiceinput
 internal/ui/frame/frame.go -> whaleisle/internal/desktop/workspacefs
@@ -215,6 +216,7 @@ internal/ui/settings/provider_discovery.go -> whaleisle/internal/desktop/provide
 internal/ui/settings/provider_oauth.go -> whaleisle/internal/desktop/provideroauth
 internal/ui/settings/provider_profiles.go -> whaleisle/internal/desktop/providerprofiles
 internal/ui/settings/referenced_credentials.go -> whaleisle/internal/desktop/credentialrefs
+internal/ui/settings/search.go -> whaleisle/internal/desktop/mcpconfig
 internal/ui/settings/served_plugin_body.go -> whaleisle/internal/desktop/webview
 internal/ui/settings/settings.go -> whaleisle/internal/desktop/pet
 internal/ui/settings/voice_input.go -> whaleisle/internal/desktop/voicecapture

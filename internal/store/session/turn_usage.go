@@ -102,6 +102,7 @@ func (s *Store) clearPerSessionDecodeCachesLocked() {
 	s.trajTimingValid = false
 	s.durableOpIndices = nil
 	s.durableMappedOps = nil
+	s.clearDurableDisplayCacheLocked()
 	s.assistantMsgCache = nil
 	s.hasWorkflowRecords = false
 	s.workflowHasRecordsKnown = false

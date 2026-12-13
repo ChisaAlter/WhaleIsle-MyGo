@@ -21,6 +21,7 @@ internal/app/project/request_search.go -> whaleisle/internal/ui/projects
 internal/app/project/requests.go -> whaleisle/internal/ui/projects
 internal/app/project/team.go -> whaleisle/internal/ui/projects
 internal/app/project/visual.go -> whaleisle/internal/ui/projects
+internal/app/project/workbench.go -> whaleisle/internal/ui/projects
 internal/app/skills/controller.go -> whaleisle/internal/ui/settings
 internal/app/skills/create.go -> whaleisle/internal/ui/settings
 internal/app/skills/hub.go -> whaleisle/internal/ui/settings

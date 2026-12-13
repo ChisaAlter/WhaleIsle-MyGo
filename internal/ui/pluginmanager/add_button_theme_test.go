@@ -1,6 +1,8 @@
 package pluginmanager
 
 import (
+	"image"
+	"image/color"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -8,6 +10,27 @@ import (
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
 )
+
+func dominantButtonFill(img *image.RGBA, r ui.Rect) color.RGBA {
+	x0 := max(img.Bounds().Min.X, int(r.X)+3)
+	x1 := min(img.Bounds().Max.X, int(r.X+r.W)-3)
+	y0 := max(img.Bounds().Min.Y, int(r.Y)+2)
+	y1 := min(img.Bounds().Max.Y, int(r.Y+r.H)-2)
+	counts := make(map[color.RGBA]int, 32)
+	var best color.RGBA
+	bestCount := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			px := img.RGBAAt(x, y)
+			counts[px]++
+			if counts[px] > bestCount {
+				best = px
+				bestCount = counts[px]
+			}
+		}
+	}
+	return best
+}
 
 func TestAddPluginButtonFollowsDarkThemeTokensNotPureWhite(t *testing.T) {
 	prev := i18n.Locale()
@@ -30,7 +53,7 @@ func TestAddPluginButtonFollowsDarkThemeTokensNotPureWhite(t *testing.T) {
 	if !ok {
 		t.Fatalf("Add plugin button missing: %v", ttReady.Texts())
 	}
-	px := ttReady.Image().RGBAAt(int(addBtn.X+4), int(addBtn.Y+4))
+	px := dominantButtonFill(ttReady.Image(), addBtn)
 	if px.R > 240 && px.G > 240 && px.B > 240 {
 		t.Fatalf("enabled Add plugin button rendered pure white in dark mode: %+v", px)
 	}
@@ -49,7 +72,7 @@ func TestAddPluginButtonFollowsDarkThemeTokensNotPureWhite(t *testing.T) {
 	if !ok {
 		t.Fatalf("disabled Add plugin button missing: %v", ttDis.Texts())
 	}
-	disPx := ttDis.Image().RGBAAt(int(disBtn.X+4), int(disBtn.Y+4))
+	disPx := dominantButtonFill(ttDis.Image(), disBtn)
 	if disPx.R > 240 && disPx.G > 240 && disPx.B > 240 {
 		t.Fatalf("disabled Add plugin button rendered pure white in dark mode: %+v", disPx)
 	}

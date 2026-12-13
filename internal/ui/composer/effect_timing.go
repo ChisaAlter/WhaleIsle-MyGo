@@ -115,6 +115,13 @@ type beamTimeline struct {
 
 type beamOpacities struct{ stroke, inner, bloom float64 }
 
+func (t *beamTimeline) idle() bool {
+	return !t.active &&
+		t.stroke.duration == 0 && t.stroke.target == 0 &&
+		t.inner.duration == 0 && t.inner.target == 0 &&
+		t.bloom.duration == 0 && t.bloom.target == 0
+}
+
 type beamFrame struct {
 	opacity             beamOpacities
 	seconds, hueSeconds float64
@@ -158,7 +165,14 @@ func (s *beamOpacityTransition) retarget(now time.Time, target float64) (value f
 		}
 		*s = beamOpacityTransition{changed: now, from: value, target: target, reverseStart: reverseStart, duration: duration, reversing: reversing}
 	}
-	return s.value(now), s.running(now)
+	running = s.running(now)
+	if !running && s.duration > 0 {
+		s.duration = 0
+		s.from = s.target
+		s.reverseStart = s.target
+		s.reversing = 0
+	}
+	return s.value(now), running
 }
 
 func beamNightFactor(style beamStyle, now time.Time) float64 {

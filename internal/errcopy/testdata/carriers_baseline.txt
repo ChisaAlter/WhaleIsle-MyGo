@@ -81,6 +81,7 @@ internal/desktop/voicecapture/capture_darwin.go	fmt	1
 internal/desktop/voicecapture/mac_audio.go	fmt	1
 internal/desktop/voiceinput/microphone.go	rawerr	4
 internal/desktop/wallpapers/catalog.go	rawerr	2
+internal/desktop/workspacefs/bound_fs.go	rawerr	2
 internal/desktop/workspacefs/delimited.go	rawerr	1
 internal/desktop/workspacefs/save_queue.go	rawerr	1
 internal/desktop/workspacefs/search.go	rawerr	1

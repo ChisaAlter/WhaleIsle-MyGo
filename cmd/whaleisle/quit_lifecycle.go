@@ -97,14 +97,24 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 		return
 	}
 	s.quitting = true
+	if s.terminalVisible && s.layout.Bottom > terminalMinBottom {
+		s.terminalSavedBottom = s.layout.Bottom
+	}
+	s.terminalVisible = false
+	s.layout.Bottom = 0
+	s.terminalSessions.Seal()
 	// The closing layer is marked before the teardown that can take seconds
 	// (tray, webviews, Host child). The next frame then tells the user the close
 	// was received instead of leaving the window looking deaf.
 	s.closingOverlay = true
 	s.closingOverlayActive.Store(true)
 	win := s.win
+	if sup == nil {
+		sup = s.sup
+	}
 	cancelPreparation := s.launcherStartCancel
 	cancelLifecycle := s.lifecycleCancel
+	importTxDone := s.importTxDone
 	s.invalidateSSHConnectLocked()
 	sshTunnel := s.sshTunnel
 	hasPet := s.desktopPet != nil
@@ -117,10 +127,16 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	if cancelLifecycle != nil {
 		cancelLifecycle()
 	}
+	if importTxDone != nil {
+		s.waitForActiveImport(importTxDone)
+	}
 	// Flush any debounced async config and workspace-preference writes before
 	// stopping services or exiting the process so no preference change is lost.
 	if err := s.flushPendingConfigWrites(); err != nil {
 		log.Println("config flush on quit:", err)
+	}
+	if err := s.flushAndCloseResumeCheckpoint(); err != nil {
+		log.Println("resume checkpoint flush on quit:", err)
 	}
 	s.cancelImportCatalogScan()
 	s.stopProactiveMonitor()
@@ -179,7 +195,26 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	}
 }
 
-const interactiveVisualReplyShutdownTimeout = 6 * time.Second
+const (
+	interactiveVisualReplyShutdownTimeout = 6 * time.Second
+	importShutdownWaitTimeout             = 30 * time.Second
+)
+
+// waitForActiveImport waits for an in-flight import disk transaction to finish
+// before finalizeQuit flushes config, shuts down components, or releases the
+// profile lock. A bounded deadline prevents a wedged import from hanging exit.
+func (s *mainState) waitForActiveImport(done <-chan struct{}) {
+	if done == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), importShutdownWaitTimeout)
+	defer cancel()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		log.Printf("quit: timed out waiting %v for active import transaction", importShutdownWaitTimeout)
+	}
+}
 
 func (s *mainState) stopInteractiveVisualReplyAndWait() {
 	if s == nil {
@@ -308,4 +343,52 @@ func (s *mainState) stopWithClosingOverlay(win *mygo.Window, sup *harness.Superv
 			sup.Stop()
 		}
 	})
+}
+
+// stopSupervisorOnQuit marks the shell as quitting and stops the active Host
+// supervisor outside mainState.mu. It is safe to call repeatedly after
+// finalizeQuit, from mygo.App.OnQuit, or when mygo.App.Run returns.
+func (s *mainState) stopSupervisorOnQuit() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.quitting = true
+	sup := s.sup
+	cancelPreparation := s.launcherStartCancel
+	cancelLifecycle := s.lifecycleCancel
+	s.mu.Unlock()
+	if cancelLifecycle != nil {
+		cancelLifecycle()
+	}
+	if cancelPreparation != nil {
+		cancelPreparation()
+	}
+	if sup != nil {
+		sup.Stop()
+	}
+}
+
+// registerHostShutdownHook attaches idempotent Host supervisor teardown to the
+// app-quit callback so exit paths that bypass finalizeQuit (such as macOS Dock
+// quit, Cmd+Q, or system logout) still stop the Host and clean up its record.
+func registerHostShutdownHook(onAppQuit func(func()) func(), state *mainState) {
+	if state == nil || onAppQuit == nil {
+		return
+	}
+	onAppQuit(state.stopSupervisorOnQuit)
+}
+
+// runAppWithHostCleanup executes the application event loop and ensures the
+// Host supervisor is stopped on both normal and error returns before main
+// exits or calls log.Fatal.
+func runAppWithHostCleanup(run func() error, state *mainState) error {
+	var err error
+	if run != nil {
+		err = run()
+	}
+	if state != nil {
+		state.stopSupervisorOnQuit()
+	}
+	return err
 }

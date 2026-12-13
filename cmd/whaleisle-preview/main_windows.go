@@ -6,14 +6,22 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"whaleisle/internal/desktop/previewprocess"
 )
 
+func run(args []string, in io.Reader, out, errOut io.Writer) int {
+	if err := previewprocess.RunHelper(args, in, out); err != nil {
+		fmt.Fprintln(errOut, err)
+		return 1
+	}
+	return 0
+}
+
 func main() {
-	if err := previewprocess.RunHelper(os.Args[1:], os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if code := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); code != 0 {
+		os.Exit(code)
 	}
 }

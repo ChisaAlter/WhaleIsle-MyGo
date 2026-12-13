@@ -108,7 +108,26 @@ func sameExecutable(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA == nil && errB == nil {
+		return strings.EqualFold(filepath.Clean(ra), filepath.Clean(rb))
+	}
+	return false
+}
+
+// removeHostRecord drops the recorded Host for pid under recordMu so reads and
+// deletes of RecordPath are serialized against concurrent recordHost writes.
+func (s *Supervisor) removeHostRecord(pid int) {
+	if s.opts.RecordPath == "" || pid <= 0 {
+		return
+	}
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	RemoveHostRecord(s.opts.RecordPath, pid)
 }
 
 // reapOrphan ends a Host a previous shell left running, before this attempt
@@ -117,25 +136,41 @@ func (s *Supervisor) reapOrphan(gen int) {
 	if s.opts.RecordPath == "" {
 		return
 	}
+	s.recordMu.Lock()
+	if !s.current(gen) {
+		s.recordMu.Unlock()
+		return
+	}
 	record, ok := DetectOrphan(s.opts.RecordPath, os.Getpid())
+	s.recordMu.Unlock()
 	if !ok {
 		return
 	}
 	s.log(fmt.Sprintf("» an orphaned Host from a previous run is still running (pid %d); ending it", record.PID), gen)
-	if err := ReapOrphan(record, s.opts.RecordPath); err != nil {
+	if err := reapHostProcess(record.PID); err != nil {
 		s.log("orphan: the previous Host did not stop: "+err.Error(), gen)
+		return
 	}
+	s.removeHostRecord(record.PID)
 }
 
 // recordHost names the child this attempt owns, so the next shell can tell an
 // orphan from a stranger if this one never gets to stop it.
 func (s *Supervisor) recordHost(pid, port int, image string, gen int) {
-	if s.opts.RecordPath == "" {
+	if s.opts.RecordPath == "" || pid <= 0 {
 		return
 	}
 	shellImage, err := os.Executable()
 	if err != nil {
 		shellImage = ""
+	}
+	s.recordMu.Lock()
+	s.mu.Lock()
+	owned := s.gen == gen && s.cmd != nil && s.cmd.Process != nil && s.cmd.Process.Pid == pid
+	s.mu.Unlock()
+	if !owned {
+		s.recordMu.Unlock()
+		return
 	}
 	err = WriteHostRecord(s.opts.RecordPath, HostRecord{
 		PID:        pid,
@@ -145,6 +180,7 @@ func (s *Supervisor) recordHost(pid, port int, image string, gen int) {
 		ShellImage: shellImage,
 		StartedAt:  time.Now(),
 	})
+	s.recordMu.Unlock()
 	if err != nil {
 		s.log("host record: "+err.Error(), gen)
 	}

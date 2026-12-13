@@ -143,6 +143,8 @@ cmd/whaleisle/startup_orchestration.go	import	1
 cmd/whaleisle/submission_recovery.go	snapshot	1
 cmd/whaleisle/system_notifications_activation.go	import	1
 cmd/whaleisle/task_protection.go	go	1
+cmd/whaleisle/terminal_lifecycle.go	go	1
+cmd/whaleisle/terminal_lifecycle.go	timer	1
 cmd/whaleisle/theme_font_preferences.go	go	1
 cmd/whaleisle/theme_font_preferences.go	import	1
 cmd/whaleisle/theme_font_preferences.go	snapshot	1

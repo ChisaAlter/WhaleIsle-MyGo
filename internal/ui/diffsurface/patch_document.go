@@ -6,14 +6,15 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	fonttheme "whaleisle/internal/ui/theme"
 )
 
 type patchFile struct {
 	Path, OldPath, Source string
 	Rows                  []patchRow
 	metricsReady          bool
-	splitColW             float32
-	uniMinW               float32
+	splitMaxCols          int
+	uniMaxCols            int
 	uniLines              []diffLine
 }
 type patchRow struct {
@@ -36,6 +37,7 @@ type patchViewState struct {
 	cachedSrc      string
 	cachedSplit    bool
 	cachedWrap     bool
+	cachedFontSize int
 	cachedItems    []patchListItem
 	cachedMaxW     float32
 	uiParseCalls   int
@@ -128,12 +130,17 @@ func (s *patchViewState) applyPrepared(pre *preparedPatchDoc) {
 		s.cachedSrc = s.source
 		s.cachedSplit = pre.split
 		s.cachedWrap = pre.wrap
+		s.cachedFontSize = pre.fontSize
 		s.cachedSeq = s.layoutSeq
 		s.cachedSig = s.layoutSignature()
 	}
 }
 
 func (s *patchViewState) update(source string) []patchFile {
+	return s.updateForFontSize(source, fonttheme.CodeSize(diffBaseFontSize))
+}
+
+func (s *patchViewState) updateForFontSize(source string, fontSize float32) []patchFile {
 	if s.Closed == nil {
 		s.Closed = map[string]bool{}
 	}
@@ -141,7 +148,7 @@ func (s *patchViewState) update(source string) []patchFile {
 		s.Folded = map[string]map[int]bool{}
 	}
 	if s.source != source {
-		if pre := lookupPrebuiltPatchDoc(source, s.Split, s.Wrap); pre != nil {
+		if pre := lookupPrebuiltPatchDocForFontSize(source, s.Split, s.Wrap, fontSize); pre != nil {
 			s.applyPrepared(pre)
 			return s.files
 		}

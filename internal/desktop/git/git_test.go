@@ -201,11 +201,28 @@ func TestPullPushWithMockGitOnPath(t *testing.T) {
 	bin := t.TempDir()
 	script := filepath.Join(bin, "git.cmd")
 	const body = `@echo off
-if "%1"=="rev-parse" (
+:next
+if "%~1"=="" goto done
+if "%~1"=="rev-parse" (
 echo %CD%\.git
 echo %CD%\.git
 exit /b 0
 )
+if "%~1"=="pull" (
+echo MOCK pull
+exit /b 0
+)
+if "%~1"=="push" (
+echo MOCK push
+exit /b 0
+)
+if "%~1"=="fetch" (
+echo MOCK fetch
+exit /b 0
+)
+shift
+goto next
+:done
 echo MOCK %*
 exit /b 0
 `

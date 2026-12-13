@@ -113,3 +113,130 @@ func TestBuiltinPalettesMeetWCAGContrast(t *testing.T) {
 		})
 	}
 }
+
+func TestDerivedBuiltinAndCustomPalettesMeetWCAGContrast(t *testing.T) {
+	previous := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(previous) })
+
+	contrast := 48.0
+	custom := theme.Family{
+		ID:   "custom-ocean",
+		Name: "Ocean",
+		Light: theme.Seed{
+			Background: "#f2f7fa",
+			Foreground: "#10202b",
+			Accent:     "#1d5fa7",
+			Contrast:   &contrast,
+		},
+		Dark: theme.Seed{
+			Background: "#0d161d",
+			Foreground: "#e6f2fa",
+			Accent:     "#6db3f2",
+			Contrast:   &contrast,
+		},
+	}
+
+	familyIDs := []string{"midnight", "celadon", "violet", "amber", "paper", "contrast", custom.ID}
+	for _, familyID := range familyIDs {
+		prefs := theme.Defaults()
+		prefs.Custom = []theme.Family{custom}
+		prefs.Light = familyID
+		prefs.Dark = familyID
+		theme.SetPreferences(prefs)
+
+		for _, mode := range []struct {
+			suffix string
+			dark   bool
+		}{
+			{"Light", false},
+			{"Dark", true},
+		} {
+			t.Run(familyID+mode.suffix, func(t *testing.T) {
+				c := theme.ResolveWithSystem(theme.IDSystem, mode.dark).Active(mode.dark)
+
+				for _, fg := range []struct {
+					name string
+					raw  string
+				}{
+					{"FG", c.FG},
+					{"Secondary", c.Secondary},
+					{"Muted", c.Muted},
+					{"Caption", c.Caption},
+				} {
+					fgColor := theme.Color(fg.raw)
+					for _, bg := range []struct {
+						name string
+						raw  string
+					}{
+						{"BG", c.BG},
+						{"Field", c.Field},
+					} {
+						bgColor := theme.Color(bg.raw)
+						if ratio := widgets.ContrastRatio(fgColor.Over(bgColor), bgColor); ratio < widgets.TextContrast {
+							t.Errorf("%s/%s (%s on %s): contrast %.2f, want >= %.1f", fg.name, bg.name, fg.raw, bg.raw, ratio, widgets.TextContrast)
+						}
+					}
+				}
+
+				sidebarColor := theme.Color(c.Sidebar)
+				for _, fg := range []struct {
+					name string
+					raw  string
+				}{
+					{"FG", c.FG},
+					{"Muted", c.Muted},
+					{"Caption", c.Caption},
+				} {
+					fgColor := theme.Color(fg.raw)
+					if ratio := widgets.ContrastRatio(fgColor.Over(sidebarColor), sidebarColor); ratio < widgets.TextContrast {
+						t.Errorf("%s/Sidebar (%s on %s): contrast %.2f, want >= %.1f", fg.name, fg.raw, c.Sidebar, ratio, widgets.TextContrast)
+					}
+				}
+
+				buttonFG := theme.Color(c.ButtonFG)
+				for _, fill := range []struct {
+					name string
+					raw  string
+				}{
+					{"Accent", c.Accent},
+					{"ButtonInfoFill", c.ButtonInfoFill},
+					{"ButtonInfoHover", c.ButtonInfoHover},
+				} {
+					fillColor := theme.Color(fill.raw)
+					if ratio := widgets.ContrastRatio(buttonFG.Over(fillColor), fillColor); ratio < widgets.TextContrast {
+						t.Errorf("ButtonFG/%s (%s on %s): contrast %.2f, want >= %.1f", fill.name, c.ButtonFG, fill.raw, ratio, widgets.TextContrast)
+					}
+				}
+
+				for _, control := range []struct {
+					name string
+					raw  string
+				}{
+					{"Accent", c.Accent},
+					{"Danger", c.Danger},
+				} {
+					ctrlColor := theme.Color(control.raw)
+					for _, bg := range []struct {
+						name string
+						raw  string
+					}{
+						{"BG", c.BG},
+						{"Field", c.Field},
+					} {
+						bgColor := theme.Color(bg.raw)
+						if ratio := widgets.ContrastRatio(ctrlColor.Over(bgColor), bgColor); ratio < widgets.ControlContrast {
+							t.Errorf("control %s/%s (%s on %s): contrast %.2f, want >= %.1f", control.name, bg.name, control.raw, bg.raw, ratio, widgets.ControlContrast)
+						}
+					}
+				}
+
+				badgeBG, badgeFG := theme.HeroBadgeColors(theme.IDSystem, mode.dark)
+				bgColor := theme.Color(badgeBG).Over(theme.Color(c.BG))
+				fgColor := theme.Color(badgeFG).Over(bgColor)
+				if ratio := widgets.ContrastRatio(fgColor, bgColor); ratio < widgets.TextContrast {
+					t.Errorf("HeroBadge (%s on %s): contrast %.2f, want >= %.1f", badgeFG, badgeBG, ratio, widgets.TextContrast)
+				}
+			})
+		}
+	}
+}

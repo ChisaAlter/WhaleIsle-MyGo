@@ -23,6 +23,14 @@ type goalDockSlideState struct {
 // GoalDockView retains the strip while an action is pending. Only acknowledged
 // saves leave the editor; a failed CAS preserves the exact user's draft.
 func GoalDockView(c *ui.Context, m PlanBoardModel, stores ...*session.Store) {
+	GoalDockViewPtr(c, &m, stores...)
+}
+
+// GoalDockViewPtr paints the goal dock using a caller-owned PlanBoardModel pointer.
+func GoalDockViewPtr(c *ui.Context, m *PlanBoardModel, stores ...*session.Store) {
+	if m == nil {
+		return
+	}
 	host := ui.Column(c.Key("goal-dock-slide")).FillWidth()
 	st := ui.Local(host, "goal-dock-slide-state", func() goalDockSlideState { return goalDockSlideState{} })
 	g := m.Board.Goal

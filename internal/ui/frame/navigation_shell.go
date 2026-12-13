@@ -42,7 +42,7 @@ func NavigationShellPtr(c *ui.Context, m *Model, content func()) {
 	viewport, height := viewportDIP(c)
 	m.ViewportW, m.ViewportH = viewport, height
 	m.Sizes.observeSidebarGeometry(c, viewport, height)
-	m.Sizes.ObserveSidebarSessionSelection(renderSnapshot(*m))
+	m.Sizes.ObserveSidebarSessionSelection(renderSnapshotPtr(m))
 	m.Sizes.resolveColumnsWithReserve(viewport, m.RightOverlayReserve, m.RightPaneOpen)
 	registerPageCommandsPtr(c, m)
 	// The production frame lives inside this shell with ExternalNavigation.
@@ -65,7 +65,12 @@ func NavigationShellPtr(c *ui.Context, m *Model, content func()) {
 	}
 	mp := m
 	ui.Column(c).Key("workspace-navigation-shell").Grow(1).MinHeight(0).Background(shellBg).Children(func() {
-		sidebarColumns(c, mp.Sizes, func() { navigationFileDropRail(c, *mp, func() { navigationViewPtr(c, mp, renderSnapshot(*mp)) }) }, func() {
+		sidebarColumns(c, mp.Sizes, func() {
+			navigationFileDropRail(c, *mp, func() {
+				rs := renderSnapshotPtr(mp)
+				navigationViewPtr(c, mp, &rs)
+			})
+		}, func() {
 			if !mp.WorkspacePage {
 				content()
 				return
@@ -73,12 +78,12 @@ func NavigationShellPtr(c *ui.Context, m *Model, content func()) {
 			colors := theme.Resolve(mp.ThemeID).ActiveFor(c, mp.SystemDark)
 			ui.Column(c.Key("global-workspace-rows")).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 				workspaceHeaderBand(c, func() {
-					rs := renderSnapshot(*mp)
+					rs := renderSnapshotPtr(mp)
 					isnap := interaction.ViewState{}
 					if mp.Interactions != nil {
 						isnap = mp.Interactions.SnapshotForAgent(rs.SelectedID)
 					}
-					workspaceSharedCaptionPtr(c, mp, rs, colors, true, isnap)
+					workspaceSharedCaptionPtr(c, mp, &rs, colors, true, &isnap)
 				})
 				body := ui.Box(c.Key("global-workspace-body")).Grow(1).MinWidth(0).MinHeight(0).
 					Padding(0, maxf(0, mp.RightOverlayReserve), 0, 0)

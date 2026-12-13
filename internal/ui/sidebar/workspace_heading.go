@@ -12,8 +12,12 @@ import (
 // WorkspaceBrowser's section header contains search and selection in the same
 // 36 DIP line. Expanding search takes the label and trailing actions' room.
 func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color) {
+	workspaceHeadingPtr(c, &m, menuOpen, fg, muted)
+}
+
+func workspaceHeadingPtr(c *ui.Context, m *Model, menuOpen *bool, fg, muted ui.Color) {
 	t := tok(c)
-	header := ui.Row(c).FillWidth().Height(36).Gap(design.Sp(1)).Padding(0, 0, 0, design.Sp(1)).AlignItems(ui.Center)
+	header := ui.Row(c.Key("sidebar-workspace-heading")).FillWidth().Height(36).Gap(design.Sp(1)).Padding(0, 0, 0, design.Sp(1)).AlignItems(ui.Center)
 	state := m.searchState
 	if state == nil {
 		state = ui.Local(header, "session-search", func() sessionSearchState {
@@ -24,6 +28,9 @@ func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color
 	focus := m.SearchFocus != nil && *m.SearchFocus || *pendingFocus
 	if focus {
 		*expanded = true
+	}
+	if !*expanded && !*menuOpen && !focus && !state.FocusButton {
+		header.Memo(sidebarWorkspaceHeadingMemoVersion(m))
 	}
 	header.Children(func() {
 		if *expanded && m.SearchQuery != nil {
@@ -99,7 +106,7 @@ func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color
 				}
 			}
 		}
-		batchToggle(c, m, muted)
+		batchToggle(c, *m, muted)
 		if !*expanded {
 			label := i18n.T(i18n.KeyWSViewOptionsLabel)
 			options := coss.Button(c, "", coss.ButtonOptions{
@@ -120,7 +127,7 @@ func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color
 			var items []coss.MenuItem
 			var run func(string)
 			if *menuOpen || options.Clicked() {
-				items, run = workspaceViewOptionsItems(m)
+				items, run = workspaceViewOptionsItems(*m)
 			}
 			if chosen := coss.Menu(c, options, menuOpen, items, coss.MenuOptions{
 				Side:     coss.SideBottom,

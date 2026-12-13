@@ -90,9 +90,8 @@ func TestThemeValidationRefusalSpeaksTheLocale(t *testing.T) {
 	for _, locale := range []string{i18n.LocaleEN, i18n.LocaleZH} {
 		t.Run(locale, func(t *testing.T) {
 			i18n.SetLocale(locale)
-			broken := theme.Defaults()
-			broken.Chat.Size = 4
-			e := theme.NewEditor(broken, func(theme.Preferences) error { return nil })
+			e := theme.NewEditor(theme.Defaults(), func(theme.Preferences) error { return nil })
+			e.Draft.Chat.Size = 4
 			e.Save()
 			if e.Status != i18n.T(i18n.KeyThemeFontSizeRange) {
 				t.Fatalf("status = %q, want the validator's own sentence", e.Status)

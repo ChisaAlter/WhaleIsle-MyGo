@@ -20,7 +20,7 @@ import (
 // where relpath is a repo-relative POSIX path.
 var silentFocusRingAllowlist = map[string]string{
 	// Parent-framed text inputs: the enclosing card/field container draws the focus ring.
-	"internal/ui/composer/composer.go:View:ta":    "parent-framed composer textarea; focus treatment belongs to composer card",
+	"internal/ui/composer/composer.go:ViewPtr:ta": "parent-framed composer textarea; focus treatment belongs to composer card",
 	"internal/ui/coss/command.go:commandPanel:in": "parent-framed command palette search input",
 	"internal/ui/coss/controls.go:NumberField:in": "parent-framed number field input",
 	"internal/ui/coss/input.go:Input:in":          "parent-framed coss input",
