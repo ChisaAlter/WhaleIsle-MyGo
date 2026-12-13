@@ -2154,6 +2154,7 @@ func (s *mainState) runDSH(ctx context.Context, startupGen uint64, client *dsh.C
 							sessions.OnEmit(eventsOwner, emit)
 							handleModelCatalogEvent(ctx, sessions, emit.Event)
 						}
+						s.projectManager().OnEmit(client, emit)
 						if emit.Event == "authorization/settled" || emit.Event == "credentials/record-updated" {
 							s.refreshProviderOAuth()
 						}
