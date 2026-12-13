@@ -99,10 +99,6 @@
     "colors": 0,
     "metrics": 2
   },
-  "internal/ui/theme/builtin_official.go": {
-    "colors": 316,
-    "metrics": 0
-  },
   "internal/ui/theme/color.go": {
     "colors": 7,
     "metrics": 0
@@ -116,7 +112,7 @@
     "metrics": 0
   },
   "internal/ui/theme/preferences.go": {
-    "colors": 44,
+    "colors": 2,
     "metrics": 0
   },
   "internal/ui/theme/scrollbar.go": {

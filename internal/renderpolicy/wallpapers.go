@@ -66,10 +66,13 @@ type WallpaperResult struct {
 // DefaultWallpaperSources returns the built-in catalog source list.
 func DefaultWallpaperSources() []WallpaperSource {
 	return []WallpaperSource{
-		{ID: "bing", Kind: "bing", Name: storelocale.T(storelocale.KeyStoreWallpapersBing)},
+		{ID: "bing", Kind: "bing", Name: localeT(storelocale.KeyStoreWallpapersBing)},
 		{ID: "wallhaven", Kind: "wallhaven", Name: "Wallhaven"},
 	}
 }
+
+func localeT(key string) string       { return storelocale.T(key) }
+func localePick(zh, en string) string { return storelocale.Pick(zh, en) }
 
 // WallpaperPreferences holds all pure appearance, backdrop, glass, and cursor
 // decoration settings shared across desktop, settings, theme, and chrome layers.

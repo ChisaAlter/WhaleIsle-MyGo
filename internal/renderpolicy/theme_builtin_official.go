@@ -1,11 +1,11 @@
-package theme
+package renderpolicy
 
 // Codex and Claude mirror ui-theme builtin-families.js in Whale Isle 0.3.10.
 // Source SHA-256: 1d6a334d9b4e82ef0d258e6f3439fb56577dbe0622b44421ef01828757555cf6.
-func codexBuiltinFamily() Family {
-	return Family{
-		ID: "codex", Name: "Codex", Skin: SkinCodex,
-		Light: Seed{
+func codexBuiltinFamily() ThemeFamily {
+	return ThemeFamily{
+		ID: "codex", Name: "Codex", Skin: ThemeSkinCodex,
+		Light: ThemeSeed{
 			Background: "#ffffff", Foreground: "#0d0d0d", Accent: "#2563eb", Contrast: contrastSeed(45),
 			Overrides: map[string]string{
 				"--dsw-alias-bg-base":                           "#ffffff",
@@ -109,7 +109,7 @@ func codexBuiltinFamily() Family {
 				"--dsh-codex-chat-width":                        "620px",
 			},
 		},
-		Dark: Seed{
+		Dark: ThemeSeed{
 			Background: "#181818", Foreground: "#f5f5f5", Accent: "#338cff", Contrast: contrastSeed(60),
 			Overrides: map[string]string{
 				"--dsw-alias-bg-base":                           "#181818",
@@ -216,10 +216,10 @@ func codexBuiltinFamily() Family {
 	}
 }
 
-func claudeBuiltinFamily() Family {
-	return Family{
-		ID: "claude", Name: "Claude", Skin: SkinClaude,
-		Light: Seed{
+func claudeBuiltinFamily() ThemeFamily {
+	return ThemeFamily{
+		ID: "claude", Name: "Claude", Skin: ThemeSkinClaude,
+		Light: ThemeSeed{
 			Background: "#faf9f5", Foreground: "#262624", Accent: "#c96442", Contrast: contrastSeed(44),
 			Overrides: map[string]string{
 				"--dsw-alias-bg-base":                           "#faf9f5",
@@ -316,7 +316,7 @@ func claudeBuiltinFamily() Family {
 				"--dsh-claude-border":                           "#e5e1d8",
 			},
 		},
-		Dark: Seed{
+		Dark: ThemeSeed{
 			Background: "#262624", Foreground: "#f5f4ef", Accent: "#d97757", Contrast: contrastSeed(55),
 			Overrides: map[string]string{
 				"--dsw-alias-bg-base":                           "#262624",

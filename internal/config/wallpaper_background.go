@@ -2,7 +2,7 @@ package config
 
 import (
 	"encoding/json"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 )
 
 const backgroundKey = "goWallpaperBackground"
@@ -16,10 +16,10 @@ func (s *Store) HasWallpaperBackground() bool {
 	return len(s.raw[backgroundKey]) > 0
 }
 
-func (s *Store) WallpaperBackground() (wallpapers.Preferences, error) {
+func (s *Store) WallpaperBackground() (renderpolicy.WallpaperPreferences, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := wallpapers.Defaults()
+	p := renderpolicy.DefaultWallpaperPreferences()
 	if raw := s.raw[backgroundKey]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return p, err
@@ -31,21 +31,21 @@ func (s *Store) WallpaperBackground() (wallpapers.Preferences, error) {
 			_, p.EffectExplicit = stored["backgroundEffect"]
 		}
 	} else {
-		p.Glass = wallpapers.DefaultGlassOpacity
+		p.Glass = renderpolicy.DefaultGlassOpacity
 	}
 	return p, nil
 }
 
 var (
-	wallpaperPrefsFields  = structJSONFields[wallpapers.Preferences]()
-	wallpaperCropFields   = structJSONFields[wallpapers.Crop]()
-	wallpaperSourceFields = structJSONFields[wallpapers.Source]()
-	wallpaperItemFields   = structJSONFields[wallpapers.Item]()
+	wallpaperPrefsFields  = structJSONFields[renderpolicy.WallpaperPreferences]()
+	wallpaperCropFields   = structJSONFields[renderpolicy.WallpaperCrop]()
+	wallpaperSourceFields = structJSONFields[renderpolicy.WallpaperSource]()
+	wallpaperItemFields   = structJSONFields[renderpolicy.WallpaperItem]()
 )
 
 // SaveWallpaperBackground commits native appearance preferences without changing unrelated config
 // and preserves unknown fields inside goWallpaperBackground and its nested objects.
-func (s *Store) SaveWallpaperBackground(p wallpapers.Preferences) error {
+func (s *Store) SaveWallpaperBackground(p renderpolicy.WallpaperPreferences) error {
 	unlock, err := s.beginSyncWrite()
 	if err != nil {
 		return err

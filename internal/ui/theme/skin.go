@@ -4,12 +4,13 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/renderpolicy"
 )
 
 const (
-	SkinDefault = "default"
-	SkinCodex   = "codex"
-	SkinClaude  = "claude"
+	SkinDefault = renderpolicy.ThemeSkinDefault
+	SkinCodex   = renderpolicy.ThemeSkinCodex
+	SkinClaude  = renderpolicy.ThemeSkinClaude
 )
 
 // ClaudeProseFamily is skins.css's complete conversation serif stack. It does
