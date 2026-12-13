@@ -56,8 +56,8 @@ func (sizes *LayoutSizes) clearChatSearchHandoffIfOtherSession(sessionID string)
 	}
 }
 
-func (sizes *LayoutSizes) discardStaleChatSearchHandoff(snap session.ViewState) {
-	if sizes == nil || sizes.pendingSearchHandoff == nil {
+func (sizes *LayoutSizes) discardStaleChatSearchHandoff(snap *session.ViewState) {
+	if sizes == nil || snap == nil || sizes.pendingSearchHandoff == nil {
 		return
 	}
 	req := sizes.pendingSearchHandoff
@@ -74,8 +74,8 @@ func (sizes *LayoutSizes) discardStaleChatSearchHandoff(snap session.ViewState) 
 // current snapshot. It discards stale requests immediately if the Host or
 // selected session changed, waits while history is still loading, and consumes
 // the request once the target session's history is ready.
-func (sizes *LayoutSizes) consumeChatSearchHandoff(snap session.ViewState) *chat.SearchHandoff {
-	if sizes == nil || sizes.pendingSearchHandoff == nil {
+func (sizes *LayoutSizes) consumeChatSearchHandoff(snap *session.ViewState) *chat.SearchHandoff {
+	if sizes == nil || snap == nil || sizes.pendingSearchHandoff == nil {
 		return nil
 	}
 	req := sizes.pendingSearchHandoff
