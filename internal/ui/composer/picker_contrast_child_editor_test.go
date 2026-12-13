@@ -536,8 +536,20 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		if !ok {
 			t.Fatal("inline mention chip remove button missing")
 		}
-		if px := countColorPixels(inlineTT.Image(), removeRect, accentFG, 45); px == 0 {
+		// "×" is a single thin diagonal glyph; under Windows DirectWrite
+		// ClearType subpixel filtering and Direct2D gamma correction for
+		// high-luminance text, peak per-channel coverage can stay below the
+		// ~81% required by tol=45. tol=135 still rejects MutedForeground
+		// (100,100,100) blended over Accent (20,40,180), whose R/G channels
+		// remain >=140 away from AccentForeground (255,240,0).
+		if px := countColorPixels(inlineTT.Image(), removeRect, accentFG, 135); px == 0 {
 			t.Fatalf("hovered inline mention chip remove icon painted 0 pixels near AccentForeground %v in rect %+v", accentFG, removeRect)
+		}
+		inlineTT.Move(removeRect.X+removeRect.W/2, removeRect.Y+removeRect.H/2)
+		inlineTT.SetTime(now.Add(600 * time.Millisecond))
+		inlineTT.Frame()
+		if px := countColorPixels(inlineTT.Image(), removeRect, accentFG, 135); px == 0 {
+			t.Fatalf("directly hovered inline mention chip remove icon painted 0 pixels near AccentForeground %v in rect %+v", accentFG, removeRect)
 		}
 	})
 }
