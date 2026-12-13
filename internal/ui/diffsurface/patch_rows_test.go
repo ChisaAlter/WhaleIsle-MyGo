@@ -318,11 +318,11 @@ func TestWrappedUnifiedRowsExpandWithoutOverlapAndAlignGutter(t *testing.T) {
 	workbench.View.Wrap = true
 	tt := patchTesterWith(t, workbench, patch, 360, 420)
 
-	delRow, ok := tt.Find("Diff line del")
+	delRow, ok := tt.Find(word("差异行 ", "Diff line ") + "del")
 	if !ok {
 		t.Fatal("wrapped del row not found")
 	}
-	addRow, ok := tt.Find("Diff line add")
+	addRow, ok := tt.Find(word("差异行 ", "Diff line ") + "add")
 	if !ok {
 		t.Fatal("wrapped add row not found")
 	}
@@ -333,7 +333,7 @@ func TestWrappedUnifiedRowsExpandWithoutOverlapAndAlignGutter(t *testing.T) {
 		t.Fatalf("wrapped del row overlaps add row: del=%+v add=%+v", delRow, addRow)
 	}
 
-	gutters := tt.FindAll("Diff gutter")
+	gutters := tt.FindAll(word("差异行号栏", "Diff gutter"))
 	if len(gutters) == 0 {
 		t.Fatal("wrapped diff gutter not found")
 	}

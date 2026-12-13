@@ -12,7 +12,7 @@ func TestTrajectorySelectionMinimumClickRange(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintTrajectoryLanes(c, rangeFixtureRows(), &selected0, &s, nil, nil, trajTestPalette())
 	}, 800, 200)
-	r, _ := tt.Find("Trajectory timeline")
+	r, _ := tt.Find(trajectoryText("轨迹时间线", "Trajectory timeline"))
 	tt.Press(r.X+r.W*.4, r.Y+r.H/2)
 	tt.Release(r.X+r.W*.4, r.Y+r.H/2)
 	if !s.active || math.Abs(s.end-s.start-150) > 1e-5 {
@@ -51,7 +51,7 @@ func TestTrajectorySelectionClickSpanClearsRange(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintTrajectoryLanes(c, rangeFixtureRows(), &selected, &s, nil, nil, trajTestPalette())
 	}, 800, 200)
-	tt.Click("Trajectory span b")
+	tt.Click(trajectoryText("轨迹跨度 ", "Trajectory span ") + "b")
 	if selected != "b" || s.active {
 		t.Fatalf("direct record selected=%s active=%v", selected, s.active)
 	}

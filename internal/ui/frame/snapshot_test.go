@@ -71,8 +71,8 @@ func TestShellSoftwareSnapshots(t *testing.T) {
 		term, _ := tt.Find(i18n.T(i18n.KeyTerminalUnavailable))
 		footer, _ := tt.Find(i18n.T(i18n.KeySettingsAccountMenu))
 		files, _ := tt.Find(i18n.T(i18n.KeyRightPaneFiles))
-		card, _ := tt.Find("Composer card")
-		bubble, _ := tt.Find("User message bubble")
+		card, _ := tt.Find(archiveText("输入卡片", "Composer card"))
+		bubble, _ := tt.Find(archiveText("用户消息气泡", "User message bubble"))
 		records = append(records, record{ComposerCard: card, UserBubble: bubble, Name: name, Width: w, Height: h, Center: sizes.Center, Right: right, RememberedRight: sizes.Right, TerminalStatus: term, SidebarFooter: footer, RightFilesTab: files})
 	}
 	for _, width := range []int{900, 1200, 1600} {

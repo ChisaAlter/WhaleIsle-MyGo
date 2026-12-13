@@ -302,7 +302,7 @@ func workspaceDockTabStrip(c *ui.Context, m Model) {
 	n.tabDragging = false
 	// The original's right pane rides a 48px strip with its tabs centered
 	// (SidebarRight.module.css `.panel [data-dockkit-strip]`).
-	header := ui.Row(c.Key("workspace-pane-header")).Label("Workspace pane header").FillWidth().MinWidth(0).Height(48).
+	header := ui.Row(c.Key("workspace-pane-header")).Label(archiveText("工作区面板标题栏", "Workspace pane header")).FillWidth().MinWidth(0).Height(48).
 		Padding(0, design.Sp(1.5), 0, design.Sp(2.5)).Gap(design.Sp(1)).AlignItems(ui.Center)
 	n.stripWidth = header.Bounds().W
 	header.Children(func() {

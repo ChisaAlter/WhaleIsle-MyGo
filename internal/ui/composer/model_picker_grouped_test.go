@@ -15,7 +15,7 @@ func TestGroupedModelPickerSearchAndSelection(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintModelPicker(c, Model{Snapshot: snap, OnModelChange: func(s string) { chosen = s }}, 24)
 	}, 800, 600)
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal("grouped catalog trigger absent:", err)
 	}
 	if err := tt.Click(composerText("模型", "Model") + "  " + snap.SelectedModel + "  ›"); err != nil {
@@ -24,20 +24,20 @@ func TestGroupedModelPickerSearchAndSelection(t *testing.T) {
 	if !tt.HasText("deepseek-account") || !tt.HasText("deepseek-official") {
 		t.Fatal("provider groups absent")
 	}
-	if err := tt.Click("Search models"); err != nil {
+	if err := tt.Click(composerText("搜索模型", "Search models")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("dsc")
-	if _, ok := tt.Find("Choose model custom — alpha"); ok {
+	if _, ok := tt.Find(composerText("选择模型 ", "Choose model ") + "custom — alpha"); ok {
 		t.Fatal("ordered subsequence search lost result")
 	}
-	if err := tt.Click("Choose model official — deepseek-chat"); err != nil {
+	if err := tt.Click(composerText("选择模型 ", "Choose model ") + "official — deepseek-chat"); err != nil {
 		t.Fatal(err)
 	}
 	if chosen != "official — deepseek-chat" || snap.SelectedModel != "custom — alpha" {
 		t.Fatal("callback changed or optimistic selection invented")
 	}
-	if !tt.Focused("Model catalog") {
+	if !tt.Focused(composerText("模型目录", "Model catalog")) {
 		t.Fatal("mouse selection did not return focus to the trigger")
 	}
 }
@@ -69,7 +69,7 @@ func TestGroupedModelPickerBusyAndSessionIsolation(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintModelPicker(c, Model{Snapshot: snap, OnModelChange: func(s string) { chosen = s }}, 24)
 	}, 800, 600)
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click(composerText("模型", "Model") + "  " + snap.SelectedModel + "  ›"); err != nil {
@@ -77,21 +77,21 @@ func TestGroupedModelPickerBusyAndSessionIsolation(t *testing.T) {
 	}
 	snap.SelectedID = "other"
 	tt.Frame()
-	if _, ok := tt.Find("Choose model one"); ok {
+	if _, ok := tt.Find(composerText("选择模型 ", "Choose model ") + "one"); ok {
 		t.Fatal("menu crossed session")
 	}
 	snap.ModelSelectionBusy = true
 	tt.Frame()
-	if _, ok := tt.Find("Model catalog"); !ok {
+	if _, ok := tt.Find(composerText("模型目录", "Model catalog")); !ok {
 		t.Fatal("busy selection removed its visible trigger")
 	}
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.Click(composerText("模型", "Model") + "  " + snap.SelectedModel + "  ›"); err != nil {
 		t.Fatal("busy catalog cannot be inspected:", err)
 	}
-	if err := tt.Click("Choose model two"); err != nil {
+	if err := tt.Click(composerText("选择模型 ", "Choose model ") + "two"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
@@ -106,10 +106,10 @@ func TestGroupedModelPickerWithoutCatalogSelectionOpensModelPaneDirectly(t *test
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintModelPicker(c, Model{Snapshot: snap, OnModelChange: func(label string) { chosen = label }}, 24)
 	}, 800, 600)
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Choose model two"); err != nil {
+	if err := tt.Click(composerText("选择模型 ", "Choose model ") + "two"); err != nil {
 		t.Fatal("missing selection did not directly open model catalog:", err)
 	}
 	if chosen != "two" || snap.SelectedModel != "retired-model" {
@@ -128,13 +128,13 @@ func TestGroupedModelPickerKeyboardSearchKeepsHostAuthority(t *testing.T) {
 			tt := ui.NewTester(func(c *ui.Context) {
 				paintModelPicker(c, Model{Snapshot: snap, OnModelChange: func(s string) { chosen = s }}, 24)
 			}, 800, 600)
-			if err := tt.Click("Model catalog"); err != nil {
+			if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 				t.Fatal(err)
 			}
 			// The root model row owns keyboard focus and drills into the searchable
 			// model pane; the first click does not directly open the catalog.
 			tt.Key(0, ui.KeyRight)
-			if err := tt.Click("Search models"); err != nil {
+			if err := tt.Click(composerText("搜索模型", "Search models")); err != nil {
 				t.Fatal(err)
 			}
 			tt.Type("e")
@@ -142,10 +142,10 @@ func TestGroupedModelPickerKeyboardSearchKeepsHostAuthority(t *testing.T) {
 			if chosen != "e" || snap.SelectedModel != "a" {
 				t.Fatalf("keyboard selection %q", chosen)
 			}
-			if _, ok := tt.Find("Search models"); ok {
+			if _, ok := tt.Find(composerText("搜索模型", "Search models")); ok {
 				t.Fatal("menu not closed after selection")
 			}
-			if !tt.Focused("Model catalog") {
+			if !tt.Focused(composerText("模型目录", "Model catalog")) {
 				t.Fatal("keyboard selection did not return focus to the trigger")
 			}
 		})
@@ -158,41 +158,41 @@ func TestGroupedModelPickerEscapeReturnsFocusWithoutSelecting(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintModelPicker(c, Model{Snapshot: snap, OnModelChange: func(label string) { chosen = label }}, 24)
 	}, 800, 600)
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if !tt.Focused("Model catalog") || chosen != "" {
+	if !tt.Focused(composerText("模型目录", "Model catalog")) || chosen != "" {
 		t.Fatal("root Escape changed selection or failed to restore trigger focus")
 	}
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyRight)
-	if _, ok := tt.Find("Search models"); !ok {
+	if _, ok := tt.Find(composerText("搜索模型", "Search models")); !ok {
 		t.Fatal("model search pane missing")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if _, ok := tt.Find("Search models"); ok {
+	if _, ok := tt.Find(composerText("搜索模型", "Search models")); ok {
 		t.Fatal("first Escape did not return from search to root")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if !tt.Focused("Model catalog") || chosen != "" {
+	if !tt.Focused(composerText("模型目录", "Model catalog")) || chosen != "" {
 		t.Fatal("search Escape changed selection or failed to restore trigger focus")
 	}
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyRight)
-	if _, ok := tt.Find("Search models"); !ok {
+	if _, ok := tt.Find(composerText("搜索模型", "Search models")); !ok {
 		t.Fatal("model search pane missing before Shift+Tab")
 	}
 	tt.Key(ui.Shift, ui.KeyTab)
-	if _, ok := tt.Find("Search models"); ok {
+	if _, ok := tt.Find(composerText("搜索模型", "Search models")); ok {
 		t.Fatal("Shift+Tab did not return from search to root")
 	}
 	tt.Key(ui.Shift, ui.KeyTab)
-	if !tt.Focused("Model catalog") || chosen != "" {
+	if !tt.Focused(composerText("模型目录", "Model catalog")) || chosen != "" {
 		t.Fatal("Shift+Tab changed selection or failed to restore trigger focus")
 	}
 }

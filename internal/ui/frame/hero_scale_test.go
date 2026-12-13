@@ -65,14 +65,14 @@ func TestHeroComposerFitOnScaledDisplays(t *testing.T) {
 			badge := inside("hero badge", badgeRect, badgeOK)
 			sloganRect, sloganOK := tt.Find(i18n.T(i18n.KeyChatHeroSlogan))
 			slogan := inside("hero slogan", sloganRect, sloganOK)
-			cardRect, cardOK := tt.Find("Composer card")
+			cardRect, cardOK := tt.Find(archiveText("输入卡片", "Composer card"))
 			card := inside("composer card", cardRect, cardOK)
 			if badge.X < slogan.X+slogan.W {
 				t.Fatalf("badge=%+v overlaps the slogan=%+v", badge, slogan)
 			}
 			// The card is the widest thing the hero seats: it must not be wider
 			// than the DIP column either, whichever the sidebar leaves.
-			divider, ok := tt.Find("Sidebar divider")
+			divider, ok := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider"))
 			if !ok {
 				t.Fatal("missing the sidebar divider")
 			}

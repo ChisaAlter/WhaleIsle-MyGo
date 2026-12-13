@@ -26,11 +26,11 @@ func TestConversationHeader400KeepsLongTitleAndEveryUtilityInside(t *testing.T) 
 				OnOpenHostTerminal: callback("host"), OnToggleTerminal: callback("terminal"), OnOpenSettings: callback("settings")}, snap, theme.Resolve("deepseek.light").Light)
 		})
 	}, 400, 100)
-	title, ok := tt.Find("Conversation session title")
+	title, ok := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 	if !ok || title.W < 40 {
 		t.Fatalf("long ancestry has no readable seat: %+v", title)
 	}
-	preset, ok := tt.Find("Conversation agent preset")
+	preset, ok := tt.Find(archiveText("对话智能体预设", "Conversation agent preset"))
 	if !ok || preset.W > 18 {
 		t.Fatalf("compact preset not icon-only: %+v", preset)
 	}
@@ -86,7 +86,7 @@ func TestConversationHeaderShortTitleDoesNotStretchTo280AndShowsSubagentCatalog(
 			}, snap, theme.Resolve("deepseek.light").Light)
 		})
 	}, 900, 100)
-	title, ok := tt.Find("Conversation session title")
+	title, ok := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 	if !ok {
 		t.Fatal("missing conversation session title")
 	}

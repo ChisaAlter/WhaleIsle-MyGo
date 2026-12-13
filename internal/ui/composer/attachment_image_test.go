@@ -195,7 +195,7 @@ func TestAttachmentGIFThumbnailRailAnimates(t *testing.T) {
 		tt.Frame()
 		sample := func() color.RGBA {
 			t.Helper()
-			rect, ok := tt.Find("Preview attachment moving.gif")
+			rect, ok := tt.Find(composerText("预览附件 ", "Preview attachment ") + "moving.gif")
 			if !ok {
 				t.Fatal("GIF thumbnail disappeared")
 			}
@@ -211,7 +211,7 @@ func TestAttachmentGIFThumbnailRailAnimates(t *testing.T) {
 		if last.B < 220 || last.R > 40 {
 			t.Fatalf("rail thumbnail remains first frame: %+v", last)
 		}
-		if err := tt.Click("Remove attachment moving.gif"); err != nil {
+		if err := tt.Click(composerText("移除附件 ", "Remove attachment ") + "moving.gif"); err != nil {
 			t.Fatal(err)
 		}
 		if len(d.Attachments) != 0 {

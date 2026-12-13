@@ -321,7 +321,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 		if m.Hero {
 			// ConversationRoot.heroWorkspaceRow has a 4-DIP top margin and
 			// a 28-DIP row, followed by the composer's 8-DIP stack gap.
-			ui.Row(c.Key("composer-hero-preset")).Label("Composer hero preset row").FillWidth().MinWidth(0).Gap(design.Sp(0.5)).AlignItems(ui.Center).
+			ui.Row(c.Key("composer-hero-preset")).Label(composerText("输入框预设行", "Composer hero preset row")).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).AlignItems(ui.Center).
 				Margin(design.Sp(1), 0, design.Sp(2), 0).Padding(0, design.Sp(4), 0, design.Sp(5)).Children(func() {
 				wsLabel := strings.TrimSpace(m.WorkspaceRoot)
 				// Session groups without a directory carry sentinel ids such as
@@ -340,7 +340,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 					wsLabel = i18n.T(i18n.KeyChatHeroChooseWorkspace)
 				}
 				wsOpen := m.Snapshot.WorkspaceNavigation != nil && m.Snapshot.WorkspaceNavigation.Mode == "pick"
-				workspace := chip(c, wsOpen, fg).Label("Composer workspace").Padding(0, design.Sp(2), 0, design.Sp(2)).MaxWidth(360)
+				workspace := chip(c, wsOpen, fg).Label(composerText("输入框工作区", "Composer workspace")).Padding(0, design.Sp(2), 0, design.Sp(2)).MaxWidth(360)
 				if m.WorkspacePickerAnchor != nil {
 					workspace.Bind(m.WorkspacePickerAnchor)
 				}
@@ -373,7 +373,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 						Weight:   design.WeightMedium,
 					})
 				} else {
-					ui.Row(c).Label("Composer hero preset").Gap(design.Sp(1)).AlignItems(ui.Center).MinHeight(chipHeight).Padding(design.Sp(0.5), design.Sp(2), design.Sp(0.5), design.Sp(2)).Children(func() {
+					ui.Row(c).Label(composerText("输入框欢迎预设", "Composer hero preset")).Gap(design.Sp(1)).AlignItems(ui.Center).MinHeight(chipHeight).Padding(design.Sp(0.5), design.Sp(2), design.Sp(0.5), design.Sp(2)).Children(func() {
 						ui.Icon(c, PresetAgentIcon).Size(design.IconSM, design.IconSM).TextColor(fg)
 						widgets.FlipText(c, presetLabel, widgets.FlipTextOptions{
 							Key:        "hero-preset-fallback",
@@ -387,7 +387,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 			})
 		}
 		cardRadius := composerCardRadius(c, m.ThemeID, m.SystemDark)
-		card := ui.Column(c.Key("composer-card")).Label("Composer card").FillWidth().
+		card := ui.Column(c.Key("composer-card")).Label(composerText("输入卡片", "Composer card")).FillWidth().
 			Radius(cardRadius).Padding(design.Sp(2), 0, 0, 0).Gap(design.Sp(3))
 		if m.Hero {
 			card = card.MinHeight(114)
@@ -432,7 +432,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 			}
 			if !collapsedPill && m.Editing {
 				// InputBar.editRow floats above the card and never moves its draft.
-				editRow := ui.Row(c.Key("composer-edit-status")).Label("Composer edit status").Attach(ui.AnchorTopRight, ui.AnchorBottomRight).
+				editRow := ui.Row(c.Key("composer-edit-status")).Label(composerText("输入编辑状态", "Composer edit status")).Attach(ui.AnchorTopRight, ui.AnchorBottomRight).
 					Right(design.Sp(2)).Bottom(design.Sp(2)).MaxWidthPercent(100).Padding(design.Sp(1), design.Sp(2)).Gap(design.Sp(2)).
 					AlignItems(ui.Center)
 				if m.SuppressBackdropBlur {
@@ -482,7 +482,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 					if nextPromptVisible(*m) {
 						taPlaceholder = ""
 					}
-					ta := ui.TextAreaBase(c.Key("composer-draft-input"), m.Draft).Label("Composer draft").FillWidth().Lines(minLines, maxLines).Placeholder(taPlaceholder).
+					ta := ui.TextAreaBase(c.Key("composer-draft-input"), m.Draft).Label(composerText("输入草稿", "Composer draft")).FillWidth().Lines(minLines, maxLines).Placeholder(taPlaceholder).
 						Font(theme.FontForSkin(theme.RenderPreferences(), theme.ResolvedSkin(m.ThemeID, m.SystemDark), theme.SkinComposerFont).Family).FontSize(theme.CurrentPreferences().Composer.Size).FixedLineHeight(composerLineHeight(theme.CurrentPreferences().Composer.Size)).Padding(design.Sp(1), design.Sp(2), 0, design.Sp(3.5)).
 						MinHeight(36).TextColor(fg).FocusRing(false)
 					ta.Disabled(inputDisabled)
@@ -555,7 +555,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 					// InputBar .select: permission scope (not PromptMode queue/steer).
 					paintPermissionPicker(c, *m, t.SecondaryForeground)
 				})
-				ui.Row(c).Label("Composer trailing controls").MaxWidthPercent(100).MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Margin(0, 0, 0, ui.Auto).Children(func() {
+				ui.Row(c).Label(composerText("输入栏右侧控件", "Composer trailing controls")).MaxWidthPercent(100).MinWidth(0).Gap(design.Sp(3)).AlignItems(ui.Center).Margin(0, 0, 0, ui.Auto).Children(func() {
 					if m.ExtraActions != nil {
 						m.ExtraActions(c)
 					}
@@ -1117,7 +1117,7 @@ func paintMentionChips(c *ui.Context, m Model, mentions []DraftMention, muted, a
 				Variant:  coss.ButtonGhost,
 				Size:     coss.ButtonIconXS,
 				Icon:     coss.IconX,
-				Label:    "Remove reference " + ment.Text,
+				Label:    composerText("移除引用 ", "Remove reference ") + ment.Text,
 				Disabled: m.State != nil && m.State.Sending,
 			}).Tooltip(i18n.T(i18n.KeyComposerRemoveReference)).Clicked() {
 				removeDraftReference(m, ment)

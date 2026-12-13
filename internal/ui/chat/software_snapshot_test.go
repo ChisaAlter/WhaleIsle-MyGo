@@ -79,7 +79,7 @@ func TestChatComposerSoftwareSnapshots(t *testing.T) {
 					t.Fatal(err)
 				}
 				boxes := map[string]ui.Rect{}
-				for _, label := range []string{"User message bubble", "User message actions", "Composer card", "Composer draft", i18n.T(i18n.KeyComposerSend)} {
+				for _, label := range []string{i18n.Pick("用户消息气泡", "User message bubble"), i18n.Pick("用户消息操作", "User message actions"), "Composer card", "Composer draft", i18n.T(i18n.KeyComposerSend)} {
 					if r, ok := tt.Find(label); ok {
 						boxes[label] = r
 					}

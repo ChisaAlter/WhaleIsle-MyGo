@@ -26,11 +26,11 @@ func TestSkinLayoutComposerUsesInstalledSurfaceWithoutChangingDraftGeometry(t *t
 				View(c, Model{State: d, Draft: &d.Text, TextInput: d.Client, UseTextInputClient: true, Hero: true, ThemeID: theme.IDSystem, SystemDark: dark})
 			})
 		}, 800, 220)
-		r, ok := tt.Find("Composer card")
+		r, ok := tt.Find(composerText("输入卡片", "Composer card"))
 		if !ok {
 			t.Fatal("card missing")
 		}
-		input, _ := tt.Find("Composer draft")
+		input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 		if math.Abs(float64(r.H-114)) > .1 || math.Abs(float64(input.H-52)) > .1 || input.Y-r.Y != 8 {
 			t.Fatalf("dark%v sourcecardgeometry card%+v draft%+v", dark, r, input)
 		}

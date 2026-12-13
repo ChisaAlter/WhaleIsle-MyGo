@@ -76,7 +76,7 @@ func botDuplicateView(c *ui.Context, m BotDuplicateModel, blocked bool, fg, mute
 		}
 		widgets.AckLine(c, "bot_duplicate:75", s.Notice)
 		for _, warning := range s.Warnings {
-			ui.Text(c, "Host warning: "+warning).TextColor(accent).Selectable()
+			ui.Text(c, i18n.Pick("Host 警告：", "Host warning: ")+warning).TextColor(accent).Selectable()
 		}
 		if !s.Loaded {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReadTheFullCurrentSourceAndWriteA)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)

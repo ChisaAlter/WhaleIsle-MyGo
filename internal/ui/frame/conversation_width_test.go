@@ -71,7 +71,7 @@ func TestTranscriptWidthHandleDragAndKeyboard(t *testing.T) {
 			paintConversationWidthControls(c, Model{Sizes: &s, FileBindingID: "session"}, body, s.conversationWidth(1200), true, nil)
 		})
 	}, 1200, 400)
-	rail, ok := tt.Find("Resize transcript right")
+	rail, ok := tt.Find(archiveText("调整对话宽度 ", "Resize transcript ") + "right")
 	if !ok {
 		t.Fatal("missing right rail")
 	}
@@ -86,7 +86,7 @@ func TestTranscriptWidthHandleDragAndKeyboard(t *testing.T) {
 	if s.TranscriptWidth != 828 {
 		t.Fatal("keyboard resize")
 	}
-	rail, _ = tt.Find("Resize transcript right")
+	rail, _ = tt.Find(archiveText("调整对话宽度 ", "Resize transcript ") + "right")
 	x = rail.X + rail.W/2
 	tt.Press(x, y)
 	tt.Move(x+20, y)

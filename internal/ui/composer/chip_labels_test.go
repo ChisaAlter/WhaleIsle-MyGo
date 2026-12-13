@@ -90,7 +90,7 @@ func TestModelChipShowsNameAndEffort(t *testing.T) {
 	if !tt.HasText("DeepSeek V4.1 Flash") || !tt.HasText("Max") {
 		t.Fatal("model chip lost its name or effort suffix")
 	}
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal("model chip is not clickable:", err)
 	}
 	if !tt.HasText(i18n.T(i18n.KeyComposerModelMenuModel) + "  " + "DeepSeek V4.1 Flash" + "  ›") {

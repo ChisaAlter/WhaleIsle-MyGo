@@ -184,7 +184,7 @@ func rowArchivedSession(c *ui.Context, id, title string, depth int, m Model, mut
 		titleText := ui.Text(c, title).MinWidth(0).Grow(1).Padding(0, design.Sp(1.5), 0, design.Sp(1)).SingleLine().FontSize(fs(14)).TextColor(muted)
 		showActions := row.Hovered() || row.FocusWithin() || row.MenuOpen()
 		if !item.Blank && item.UpdatedAt > 0 {
-			stamp := ui.Text(c, sessionTrailingLabel("", item.UpdatedAt)).Label("Session time " + id).
+			stamp := ui.Text(c, sessionTrailingLabel("", item.UpdatedAt)).Label(workspaceText("会话时间 ", "Session time ") + id).
 				FontSize(fs(10)).FixedLineHeight(16).TextColor(muted).SingleLine()
 			stamp.ObserveLayout(func(r ui.Rect) { *stampW = r.W })
 			if showActions {

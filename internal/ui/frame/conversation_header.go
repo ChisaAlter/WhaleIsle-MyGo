@@ -39,7 +39,7 @@ func conversationHeaderTitleRow(c *ui.Context, m Model, snap session.ViewState, 
 	leftInset := m.Sizes.headerLeftInset()
 	// The caption owns the title and actions. View tabs are a separate,
 	// non-draggable row, independent of compact title actions.
-	ui.Row(c).Key("conversation-title-band").Label("Conversation title band").FillWidth().Height(workspaceCaptionContent).Padding(0, rightInset, 0, leftInset).AlignItems(ui.Center).DragWindow().Children(func() {
+	ui.Row(c).Key("conversation-title-band").Label(archiveText("对话标题栏", "Conversation title band")).FillWidth().Height(workspaceCaptionContent).Padding(0, rightInset, 0, leftInset).AlignItems(ui.Center).DragWindow().Children(func() {
 		if isWhaleAssistantSession(snap) {
 			if img := chrome.BrandAvatar(); img != nil {
 				ui.Image(c, img).Key("conversation-whale-mark").Width(16).Height(16).Shrink(0)
@@ -51,7 +51,7 @@ func conversationHeaderTitleRow(c *ui.Context, m Model, snap session.ViewState, 
 		ui.Row(c).Key("conversation-title-cluster").Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(gap).Children(func() {
 			// The crumb seat spans the band's whole content row (y = 12..44) and
 			// centres its 20px line in it, as .titleRow's min-height 32 does.
-			ui.Box(c).Key("conversation-title-crumbs").Label("Conversation session title").Shrink(1).MaxWidth(280).MinWidth(0).Height(workspaceCaptionContent).Justify(ui.Center).Clip().Children(func() {
+			ui.Box(c).Key("conversation-title-crumbs").Label(archiveText("对话会话标题", "Conversation session title")).Shrink(1).MaxWidth(280).MinWidth(0).Height(workspaceCaptionContent).Justify(ui.Center).Clip().Children(func() {
 				if snap.SelectedID != "" {
 					sessionAncestryHeader(c, m, snap)
 				} else {
@@ -69,7 +69,7 @@ func conversationHeaderTitleRow(c *ui.Context, m Model, snap session.ViewState, 
 				}
 				if preset != "" {
 					preset = composer.PresetDisplayName(preset)
-					presetRow := ui.Row(c).Key("conversation-active-preset").Label("Conversation agent preset").Tooltip(preset).Height(28).MaxWidth(180).MinWidth(14).Shrink(0).Gap(design.Sp(1.25)).AlignItems(ui.Center).Padding(0, design.Sp(2))
+					presetRow := ui.Row(c).Key("conversation-active-preset").Label(archiveText("对话智能体预设", "Conversation agent preset")).Tooltip(preset).Height(28).MaxWidth(180).MinWidth(14).Shrink(0).Gap(design.Sp(1.25)).AlignItems(ui.Center).Padding(0, design.Sp(2))
 					if compact {
 						presetRow = presetRow.Height(22).Gap(design.Sp(1)).Padding(0, design.Sp(0.5), 0, 0)
 					}
@@ -202,7 +202,7 @@ func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessi
 					ui.Icon(c, conversationHeaderIcons["ClockOutline"]).Size(16, 16).TextColor(muted)
 				}
 				if snap.Err != nil && !snap.Loading {
-					ui.Box(c).Label("Scheduled tasks failed").Size(6, 6).Radius(design.RadiusFull).Absolute().Top(3).Right(3).Background(t.Destructive)
+					ui.Box(c).Label(archiveText("定时任务失败", "Scheduled tasks failed")).Size(6, 6).Radius(design.RadiusFull).Absolute().Top(3).Right(3).Background(t.Destructive)
 				}
 			},
 		}).Tooltip(tip).Padding(design.Sp(1.5)).Radius(design.RadiusXL)
@@ -218,7 +218,7 @@ func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessi
 		w, h := viewportDIP(c)
 		ui.PopoverBase(c.Key("schedule-header-popover"), anchor, &local.open, func(panel ui.Element) {
 			headerPopupInset(c, panel, anchor, min(float32(336), max(float32(0), w-32)), w, 16)
-			panel = framePopoverPanel(panel.Label("Scheduled tasks popover").Width(min(float32(336), max(float32(0), w-32))).MaxHeight(max(float32(0), min(float32(420), h-140))).Margin(design.Sp(1.25), 0, 0, 0).Padding(design.Sp(0.75)), t, design.RadiusXL2)
+			panel = framePopoverPanel(panel.Label(archiveText("定时任务弹窗", "Scheduled tasks popover")).Width(min(float32(336), max(float32(0), w-32))).MaxHeight(max(float32(0), min(float32(420), h-140))).Margin(design.Sp(1.25), 0, 0, 0).Padding(design.Sp(0.75)), t, design.RadiusXL2)
 			panel.Children(func() {
 				coss.ScrollArea(c.Key("schedule-header-list"), coss.ScrollAreaOptions{}, func() {
 					ui.Column(c).FillWidth().MinWidth(0).Gap(design.BorderWidth).Children(func() {
@@ -238,7 +238,7 @@ func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessi
 							})
 						}
 						if snap.Loading {
-							ui.Row(c).Label("Loading scheduled tasks").Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)).Children(func() {
+							ui.Row(c).Label(archiveText("正在加载定时任务", "Loading scheduled tasks")).Padding(design.Sp(2.5), design.Sp(3)).Gap(design.Sp(1.5)).Children(func() {
 								coss.Spinner(c, coss.SpinnerOptions{Size: 14})
 								frameText(c, archiveText("正在读取任务…", "Loading tasks…"), design.TextXS, design.WeightNormal, muted)
 							})
@@ -246,7 +246,7 @@ func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessi
 						for _, entry := range rows {
 							row := entry
 							ui.Row(c.Key("header-task-"+row.ID)).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Padding(design.Sp(2.5), design.Sp(3)).Radius(design.RadiusLG).AlignItems(ui.Start).Children(func() {
-								button := ui.ButtonBase(c).Label("Open scheduled task: " + row.Title).Grow(1).MinWidth(0).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(m.OnOpenScheduleTask == nil)
+								button := ui.ButtonBase(c).Label(archiveText("打开定时任务：", "Open scheduled task: ") + row.Title).Grow(1).MinWidth(0).Padding(0).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(m.OnOpenScheduleTask == nil)
 								button.Children(func() {
 									ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.75)).Children(func() {
 										ui.Text(c, row.Title).FontSize(theme.InterfaceSize(13)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(fg).FillWidth().MinWidth(0)
@@ -262,7 +262,7 @@ func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessi
 									Variant:  coss.ButtonGhost,
 									Size:     coss.ButtonIconXS,
 									Disabled: snap.Busy || snap.Loading || snap.Err != nil || m.ScheduleStore == nil,
-									Label:    "Delete scheduled task: " + row.Title,
+									Label:    archiveText("删除定时任务：", "Delete scheduled task: ") + row.Title,
 									Content:  func() { ui.Icon(c, jobIcons["trash"]).Size(14, 14).TextColor(muted) },
 								}).Tooltip(archiveText("删除任务", "Delete task")).Padding(design.Sp(1.25))
 								if remove.Clicked() {
@@ -278,7 +278,7 @@ func scheduleHeaderView(c *ui.Context, m Model, snap schedstore.ViewState, sessi
 							})
 						}
 					})
-				}).Label("Scheduled tasks list").FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(float32(0), min(float32(414), h-146)))
+				}).Label(archiveText("定时任务列表", "Scheduled tasks list")).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(float32(0), min(float32(414), h-146)))
 			})
 			if panel.OverlayShortcut(0, ui.KeyEscape) {
 				local.open = false

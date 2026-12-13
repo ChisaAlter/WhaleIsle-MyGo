@@ -140,7 +140,7 @@ func workspaceHoverCard(c *ui.Context, m Model, list ui.Element, state *workspac
 		// The installed compact variant sits 8 DIP right of the header, at
 		// its top; the native attachment flips it to keep it in the window.
 		panel := ui.ButtonBase(c.Key("workspace-hover-panel:"+state.shown)).Selectable().Column().
-			Label("Copy workspace path "+state.shown).Description(workspaceText("复制：", "Copy: ")+shown.workspace.Path).
+			Label(workspaceText("复制工作区路径 ", "Copy workspace path ")+state.shown).Description(workspaceText("复制：", "Copy: ")+shown.workspace.Path).
 			AttachTo(shown.row, ui.AnchorTopRight, ui.AnchorTopLeft).Margin(0, 0, 0, design.Sp(2)).
 			Width(min(float32(244), max(float32(0), width-16))).MaxHeight(max(float32(0), height-16)).
 			AlignItems(ui.Start).Justify(ui.Start).Padding(design.Sp(3), design.Sp(4)).Gap(design.Sp(2)).Clip().Cursor(ui.CursorPointer)
@@ -158,7 +158,7 @@ func workspaceHoverCard(c *ui.Context, m Model, list ui.Element, state *workspac
 				ui.Text(c, i18n.T(i18n.KeyWSHoverCopied)).FontSize(14).FixedLineHeight(20).TextColor(t.PopoverForeground)
 				return
 			}
-			ui.Text(c, shown.label).Label("Workspace preview: " + state.shown).FillWidth().MinWidth(0).FontSize(14).FixedLineHeight(20).TextColor(t.PopoverForeground)
+			ui.Text(c, shown.label).Label(workspaceText("工作区预览：", "Workspace preview: ") + state.shown).FillWidth().MinWidth(0).FontSize(14).FixedLineHeight(20).TextColor(t.PopoverForeground)
 			if shown.workspace.Path != "" {
 				ui.Text(c, shown.workspace.Path).FillWidth().MinWidth(0).FontSize(12).FixedLineHeight(16).TextColor(t.MutedForeground)
 			}

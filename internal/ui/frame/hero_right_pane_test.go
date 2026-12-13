@@ -56,7 +56,7 @@ func TestHeroHeadlineFitsAndCentersWhenRightPaneOpens(t *testing.T) {
 
 					checkHero := func(stage string) {
 						t.Helper()
-						body, ok := tt.Find("Conversation body")
+						body, ok := tt.Find(archiveText("对话正文", "Conversation body"))
 						if !ok {
 							t.Fatalf("%s: missing Conversation body; texts=%q", stage, tt.Texts())
 						}
@@ -68,11 +68,11 @@ func TestHeroHeadlineFitsAndCentersWhenRightPaneOpens(t *testing.T) {
 						if !ok {
 							t.Fatalf("%s: missing badge; texts=%q", stage, tt.Texts())
 						}
-						fish, ok := tt.Find("Conversation hero fish")
+						fish, ok := tt.Find(archiveText("对话欢迎页鲸鱼", "Conversation hero fish"))
 						if !ok {
 							t.Fatalf("%s: missing fish; texts=%q", stage, tt.Texts())
 						}
-						head, ok := tt.Find("Conversation hero headline")
+						head, ok := tt.Find(archiveText("对话欢迎页标题", "Conversation hero headline"))
 						if !ok {
 							t.Fatalf("%s: missing headline row; texts=%q", stage, tt.Texts())
 						}

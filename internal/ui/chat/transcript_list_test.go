@@ -296,7 +296,7 @@ func TestTranscriptHistoryMessageActionsAndInspectorKeepMessageCoordinates(t *te
 		session.Message{ID: "final-answer", SourceMessageID: "final-answer", Kind: session.MessageKindText, Role: "assistant", Seq: 200, Body: "The final answer"},
 		session.Message{ID: "final-end", Kind: session.MessageKindText, Role: "status", EventType: "turn/end", Seq: 201})
 	tt.Frame()
-	actions, ok := tt.Find("Assistant message actions")
+	actions, ok := tt.Find(i18n.Pick("助手消息操作", "Assistant message actions"))
 	if !ok {
 		t.Fatal("assistant tail actions were shifted to a different message")
 	}

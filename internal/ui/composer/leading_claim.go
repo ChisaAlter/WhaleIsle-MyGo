@@ -158,5 +158,5 @@ func paintLeadingClaimHint(c *ui.Context, m Model, muted ui.Color) {
 		return
 	}
 	t := design.For(c)
-	ui.Text(c, claim.hint).Label("Command argument hint").FontSize(design.TextXS.Size).TextColor(t.MutedForeground).Padding(design.Sp(0.5), design.Sp(2))
+	ui.Text(c, claim.hint).Label(composerText("命令参数提示", "Command argument hint")).FontSize(design.TextXS.Size).TextColor(t.MutedForeground).Padding(design.Sp(0.5), design.Sp(2))
 }

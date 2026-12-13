@@ -32,7 +32,7 @@ func TestAssistantTailOneCompactRowKeepsLifecycleTextAndBoundary(t *testing.T) {
 	if len(targets) != 1 || targets[4].message.Body != "First blockSecond block" {
 		t.Fatalf("targets=%+v", targets)
 	}
-	actions, ok := tt.Find("Assistant message actions")
+	actions, ok := tt.Find(i18n.Pick("助手消息操作", "Assistant message actions"))
 	if !ok || actions.H != 28 {
 		t.Fatalf("tail geometry=%+v", actions)
 	}
@@ -133,11 +133,11 @@ func TestEarlierUserActionsRevealOnHoverAndKeyboardWithoutReflow(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { userMessageView(c, m, msg, theme.Default().Active(false), nil, msg.Body, nil) })
 	}, 800, 180)
-	actions, _ := tt.Find("User message actions")
+	actions, _ := tt.Find(i18n.Pick("用户消息操作", "User message actions"))
 	before := tt.Image()
 	tt.Move(actions.X+14, actions.Y+14)
 	tt.Frame()
-	if got, _ := tt.Find("User message actions"); got != actions {
+	if got, _ := tt.Find(i18n.Pick("用户消息操作", "User message actions")); got != actions {
 		t.Fatal("hover changed row geometry")
 	}
 	after := tt.Image()
@@ -173,7 +173,7 @@ func TestMessageContextMenuCopiesWithoutQuoteHandler(t *testing.T) {
 	}
 	m := Model{Snapshot: session.ViewState{Messages: messages, ClientReady: true}}
 	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 800, 600)
-	if err := tt.RightClick("Assistant message actions"); err != nil {
+	if err := tt.RightClick(i18n.Pick("助手消息操作", "Assistant message actions")); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(tt.Menu(), i18n.T(i18n.KeyChatCopy)) {
@@ -279,7 +279,7 @@ func TestFullColumnTranscriptCentersContentAndKeepsScrollbarSpace(t *testing.T) 
 	for _, width := range []int{400, 1200} {
 		msg := presentationMessage("A user message")
 		tt := messageTester(msg, width, func(m *Model) { m.FullColumnViewport = true; m.ContentWidth = 680 })
-		bubble, ok := tt.Find("User message bubble")
+		bubble, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble"))
 		if !ok {
 			t.Fatal("bubble missing")
 		}

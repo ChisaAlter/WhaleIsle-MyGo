@@ -7,6 +7,7 @@ import (
 
 	"whaleisle/internal/markdownsyntax"
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yuin/goldmark/ast"
@@ -186,7 +187,7 @@ func viewDocumentBlock(c *ui.Context, node ast.Node, source string, st Style) {
 		if border.A == 0 {
 			border = c.Theme().Border
 		}
-		design.Hairline(c, false, border).Label("Markdown thematic break")
+		design.Hairline(c, false, border).Label(i18n.Pick("Markdown 分隔线", "Markdown thematic break"))
 	default:
 		viewDocumentBlocks(c, node, source, st, true)
 	}

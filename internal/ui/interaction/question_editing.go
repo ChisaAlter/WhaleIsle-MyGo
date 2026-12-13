@@ -63,7 +63,7 @@ func (k *questionEditorKeys) handle(ev ui.InputEvent, composing bool, advance fu
 
 func questionAnswerBody(c *ui.Context, p interaction.Pending, row interaction.QuestionRowView, rowIndex int, store CardStore, flow *questionEditorFlow, fg, muted ui.Color) bool {
 	area := ui.Scroll(c.Key("question-answer:"+p.AgentID+":"+p.EventID+":"+strconv.Itoa(rowIndex))).
-		Label("Question content").FillWidth().MinWidth(0).Shrink(1).MinHeight(0).Padding(design.Sp(1), design.Sp(3)).Gap(design.Sp(0.25)).Disabled(p.Sending)
+		Label(i18n.Pick("问题内容", "Question content")).FillWidth().MinWidth(0).Shrink(1).MinHeight(0).Padding(design.Sp(1), design.Sp(3)).Gap(design.Sp(0.25)).Disabled(p.Sending)
 	area.Children(func() {
 		label := row.Question
 		if label == "" {
@@ -112,7 +112,7 @@ func questionAnswerBody(c *ui.Context, p interaction.Pending, row interaction.Qu
 		custom := row.Custom
 		input := coss.Textarea(c, &custom, coss.TextareaOptions{
 			Key:         "question-custom",
-			Label:       "Question answer: " + label,
+			Label:       i18n.Pick("问题回答：", "Question answer: ") + label,
 			Placeholder: i18n.T(i18n.KeyChatQuestionCustomPlaceholder),
 			MaxLines:    5,
 		}).Lines(1, 5).MinHeight(41)

@@ -64,12 +64,12 @@ func TestBotAvatarImageUIExplicitPreviewApplyAndReview(t *testing.T) {
 	if chose != 1 || state.Draft != old || saves != 0 {
 		t.Fatal("chooser changed profile")
 	}
-	for _, label := range []string{"Avatar crop zoom", "Avatar crop X", "Avatar crop Y", i18n.T(i18n.KeyMiscAssistantLocalCropPreview)} {
+	for _, label := range []string{i18n.Pick("头像裁剪缩放", "Avatar crop zoom"), i18n.Pick("头像裁剪 X", "Avatar crop X"), i18n.Pick("头像裁剪 Y", "Avatar crop Y"), i18n.T(i18n.KeyMiscAssistantLocalCropPreview)} {
 		if _, ok := tt.Find(label); !ok {
 			t.Fatal("missing crop consumer", label)
 		}
 	}
-	r, _ := tt.Find("Avatar crop zoom")
+	r, _ := tt.Find(i18n.Pick("头像裁剪缩放", "Avatar crop zoom"))
 	tt.ClickAt(r.X+r.W*.75, r.Y+r.H/2)
 	if changes == 0 || state.ImageImport.Crop.Zoom <= 1 {
 		t.Fatal("zoom slider not consumed")

@@ -66,7 +66,7 @@ func TestTableGridReadOnlyCellAndHeaderClicks(t *testing.T) {
 	if tab.tableSelectionKind != "row" || tab.tableSelectionIndex != 1 {
 		t.Fatal("row not selectable")
 	}
-	if err := tt.Click("Read-only cell formula or value"); err != nil {
+	if err := tt.Click(label("只读单元格公式或值", "Read-only cell formula or value")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("overwrite")

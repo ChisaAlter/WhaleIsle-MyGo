@@ -81,11 +81,11 @@ func TestConversationApprovalAndQuestionTakeComposerSeatThenRestoreDraft(t *test
 						mainRow(c, Model{Store: session.New(), Interactions: store, Sizes: &sizes, Draft: &draft, UseComposerTextInput: true, ComposerTextInput: client}, snap, colors, chrome.Color(colors.Border), chrome.Color(colors.Muted))
 					})
 				}, int(width), 800)
-				if err := tt.Click("Composer draft"); err != nil {
+				if err := tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 					t.Fatal(err)
 				}
 				client.SetSelectionUTF16(2, 6)
-				before, _ := tt.Find("Composer card")
+				before, _ := tt.Find(archiveText("输入卡片", "Composer card"))
 				request := json.RawMessage(`{"toolName":"exec_command","reason":"needs approval"}`)
 				if event == interaction.EventUserQuestions {
 					request = json.RawMessage(`{"questions":[{"id":"q","question":"Choose an option","options":[{"label":"One"},{"label":"Two"}]}]}`)
@@ -101,14 +101,14 @@ func TestConversationApprovalAndQuestionTakeComposerSeatThenRestoreDraft(t *test
 					t.Fatal("interaction did not open")
 				}
 				tt.Frame()
-				if tt.Focused("Composer draft") {
+				if tt.Focused(archiveText("输入草稿", "Composer draft")) {
 					t.Fatal("ordinary composer retained keyboard ownership during takeover")
 				}
 				tt.Type("must not edit draft")
 				if draft != "keep my draft" {
 					t.Fatalf("takeover edited retained draft: %q", draft)
 				}
-				if _, ok := tt.Find("Composer card"); ok {
+				if _, ok := tt.Find(archiveText("输入卡片", "Composer card")); ok {
 					t.Fatal("ordinary composer remained visible during takeover")
 				}
 				saveConversationEvidence(t, tt, fmt.Sprintf("composer-takeover-%s-%g", strings.ReplaceAll(event, "/", "-"), width))
@@ -123,20 +123,20 @@ func TestConversationApprovalAndQuestionTakeComposerSeatThenRestoreDraft(t *test
 					}
 					store.HideQuestion("pending")
 					tt.Frame()
-					if _, ok := tt.Find("Composer card"); !ok {
+					if _, ok := tt.Find(archiveText("输入卡片", "Composer card")); !ok {
 						t.Fatal("minimized question kept the ordinary draft hidden")
 					}
-					if err := tt.Click("Composer draft"); err != nil {
+					if err := tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 						t.Fatal(err)
 					}
-					if !tt.Focused("Composer draft") {
+					if !tt.Focused(archiveText("输入草稿", "Composer draft")) {
 						t.Fatal("minimized question left draft inaccessible")
 					}
 					if err := tt.Click(i18n.T(i18n.KeyChatQuestionReopen)); err != nil {
 						t.Fatal(err)
 					}
 					tt.Frame()
-					if _, ok := tt.Find("Composer card"); ok {
+					if _, ok := tt.Find(archiveText("输入卡片", "Composer card")); ok {
 						t.Fatal("reopened question did not retake the composer seat")
 					}
 					if draft != "keep my draft" {
@@ -151,7 +151,7 @@ func TestConversationApprovalAndQuestionTakeComposerSeatThenRestoreDraft(t *test
 					t.Fatal("cancelled interaction stuck")
 				}
 				tt.Frame()
-				after, ok := tt.Find("Composer card")
+				after, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 				if !ok || after.X != before.X || after.W != before.W || draft != "keep my draft" {
 					t.Fatalf("draft/card not restored: before=%+v after=%+v draft=%q", before, after, draft)
 				}

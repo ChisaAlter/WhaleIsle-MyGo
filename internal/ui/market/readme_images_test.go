@@ -81,8 +81,11 @@ func TestMarketReadmeRemoteImageLoadsInPlaceWithoutNavigation(t *testing.T) {
 	}
 	tt.Frame()
 	close(release)
-	settleMedia(t, tt, marketMedia(), func() bool { _, ok := tt.Find("README image " + imageURL); return ok })
-	pictureRect, ok := tt.Find("README image " + imageURL)
+	settleMedia(t, tt, marketMedia(), func() bool {
+		_, ok := tt.Find(marketText("说明文档图片 ", "README image ") + imageURL)
+		return ok
+	})
+	pictureRect, ok := tt.Find(marketText("说明文档图片 ", "README image ") + imageURL)
 	var before, after ui.Rect
 	var beforeOK, afterOK bool
 	// A native RichText paragraph retains its terminating newline in its
@@ -125,8 +128,8 @@ func TestMarketReadmeCachedImagesKeepNaturalSizeAndAspectRatio(t *testing.T) {
 					renderReadmeImage(c, url, "Cached preview", nil)
 				})
 			}, width, 600)
-			settleMedia(t, tt, marketMedia(), func() bool { _, ok := tt.Find("README image " + url); return ok })
-			r, ok := tt.Find("README image " + url)
+			settleMedia(t, tt, marketMedia(), func() bool { _, ok := tt.Find(marketText("说明文档图片 ", "README image ") + url); return ok })
+			r, ok := tt.Find(marketText("说明文档图片 ", "README image ") + url)
 			wantW := min(float32(width), tc.w)
 			if !ok || r.W != wantW || r.H != wantW*tc.h/tc.w {
 				t.Fatalf("%s width%d image=%+v", tc.name, width, r)

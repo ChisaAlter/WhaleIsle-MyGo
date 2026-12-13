@@ -223,7 +223,7 @@ func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
 				card.Children(func() {
 					v := seat.result
 					if imageFile {
-						preview := ui.Box(c).Fill().Radius(design.RadiusXL2).Clip().Focusable().Cursor(ui.CursorPointer).Label("Preview attachment " + label).Tooltip(label)
+						preview := ui.Box(c).Fill().Radius(design.RadiusXL2).Clip().Focusable().Cursor(ui.CursorPointer).Label(composerText("预览附件 ", "Preview attachment ") + label).Tooltip(label)
 						preview.Children(func() {
 							if v != nil {
 								v.animate(c, m.Media)
@@ -246,7 +246,7 @@ func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
 						})
 						body := ui.Column(c).Grow(1).MinWidth(0).Gap(0).Tooltip(label)
 						if a.PrepareError != "" && m.OnRetryAttachment != nil {
-							body.Focusable().Cursor(ui.CursorPointer).Label("Retry upload: " + label).Tooltip(a.PrepareError)
+							body.Focusable().Cursor(ui.CursorPointer).Label(composerText("重试上传：", "Retry upload: ") + label).Tooltip(a.PrepareError)
 							if !d.Sending && !d.AttachmentPreparing(i) && (body.Clicked() || body.Shortcut(0, ui.KeyEnter)) {
 								m.OnRetryAttachment(i)
 							}
@@ -275,7 +275,7 @@ func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
 					if failed {
 						card.Tooltip(firstError(a.PrepareError, v)).Border(design.BorderWidth, t.DestructiveForeground)
 						if imageFile && m.OnRetryAttachment != nil && !d.Sending && !d.AttachmentPreparing(i) {
-							retry := ui.ButtonBase(c).Label("Retry upload: " + label).
+							retry := ui.ButtonBase(c).Label(composerText("重试上传：", "Retry upload: ") + label).
 								Tooltip(firstError(a.PrepareError, v)).
 								Absolute().Bottom(design.Sp(1)).Left(design.Sp(1)).Width(18).Height(18).Padding(0).
 								Radius(design.RadiusFull).BorderWidth(0).Background(discFill).Cursor(ui.CursorPointer).Center()
@@ -289,7 +289,7 @@ func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
 					}
 					close := ui.ButtonBase(c).Absolute().Top(design.Sp(1)).Right(design.Sp(1)).Width(18).Height(18).Padding(0).
 						Radius(design.RadiusFull).BorderWidth(0).Background(discFill).Cursor(ui.CursorPointer).Center().
-						Label("Remove attachment " + label).Disabled(d.Sending)
+						Label(composerText("移除附件 ", "Remove attachment ") + label).Disabled(d.Sending)
 					close.Children(func() {
 						cossIcon(c, coss.IconX, design.Sp(3), discInk)
 					})

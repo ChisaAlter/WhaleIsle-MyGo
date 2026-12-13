@@ -96,7 +96,7 @@ func paintConversationWidthControlsPtr(c *ui.Context, m *Model, body ui.Element,
 		if side == "right" {
 			x = right
 		}
-		handle := ui.Box(c.Key("transcript-width-" + side)).Absolute().Left(x).Top(0).Bottom(0).Width(width).Cursor(ui.CursorResizeEW).Focusable().Role(ui.RoleSplitter).Label("Resize transcript " + side)
+		handle := ui.Box(c.Key("transcript-width-" + side)).Absolute().Left(x).Top(0).Bottom(0).Width(width).Cursor(ui.CursorResizeEW).Focusable().Role(ui.RoleSplitter).Label(archiveText("调整对话宽度 ", "Resize transcript ") + side)
 		handle.Bind(ref)
 		handle.Range(640, float64(max(float32(640), column-176)), float64(s.conversationWidth(column))).Step(20)
 		handle.HandleInput(func(ev ui.InputEvent) bool {

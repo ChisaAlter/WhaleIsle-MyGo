@@ -32,7 +32,7 @@ func TestInspectorManualFoldKeepsPinnedHeaderAndTrailingExtent(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		inspectorPresentation(c, &p, session.InspectorSnapshot{Records: rows}, session.ViewState{}, theme.Default().Light, nil)
 	}, 780, 300)
-	row, ok := tt.Find("Inspector record turn")
+	row, ok := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "turn")
 	if !ok {
 		t.Fatal("missing pinned Turn")
 	}
@@ -41,7 +41,7 @@ func TestInspectorManualFoldKeepsPinnedHeaderAndTrailingExtent(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	folded, ok := tt.Find("Inspector record turn")
+	folded, ok := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "turn")
 	if !ok || !nearInspector(folded.Y, oldTop) || !nearInspector(p.tableY.Y, 600) {
 		t.Fatalf("fold shifted header: old=%+v new=%+v Y=%+v scroll=%+v", row, folded, p.tableY, p.scroll)
 	}
@@ -51,8 +51,8 @@ func TestInspectorManualFoldKeepsPinnedHeaderAndTrailingExtent(t *testing.T) {
 	}
 	rows = append(rows, session.InspectorRecord{Key: "after", Type: "after"})
 	tt.Frame()
-	after, ok := tt.Find("Inspector record after")
-	folded, _ = tt.Find("Inspector record turn")
+	after, ok := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "after")
+	folded, _ = tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "turn")
 	if !ok || !nearInspector(after.Y, folded.Y+30) || !nearInspector(p.tableY.Y, 600) || !nearInspector(p.scroll.layout.bottomPadding, padding-30) {
 		t.Fatalf("new row did not consume trailing blank: folded=%+v after=%+v scroll=%+v layout=%+v", folded, after, p.tableY, p.scroll.layout)
 	}
@@ -84,14 +84,14 @@ func TestInspectorAutomaticClosureRetainsParentAndAppendsContiguously(t *testing
 		}
 	}
 	tt.Frame()
-	if p.scroll.mode != "tail" || p.tableY.Y != 0 || p.scroll.layout.bottomPadding <= 0 || tt.HasText("Inspector record delta:199") {
+	if p.scroll.mode != "tail" || p.tableY.Y != 0 || p.scroll.layout.bottomPadding <= 0 || tt.HasText(paneLabel("检查器记录 ", "Inspector record ")+"delta:199") {
 		t.Fatalf("closure failed: Y=%+v layout=%+v", p.tableY, p.scroll.layout)
 	}
 	padding := p.scroll.layout.bottomPadding
 	rows = append(rows, session.InspectorRecord{Key: "after", Type: "after"})
 	tt.Frame()
-	previous, _ := tt.Find("Inspector record next")
-	after, _ := tt.Find("Inspector record after")
+	previous, _ := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "next")
+	after, _ := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "after")
 	if !nearInspector(after.Y, previous.Y+30) || !nearInspector(p.scroll.layout.bottomPadding, padding-30) || p.tableY.Y != 0 {
 		t.Fatalf("postclosure append shifted: previous=%+v after=%+v Y=%+v padding=%v", previous, after, p.tableY, p.scroll.layout.bottomPadding)
 	}
@@ -134,8 +134,8 @@ func TestInspectorProgrammaticEndAndRevealCommitCurrentStickyBand(t *testing.T) 
 	}, 780, 300)
 	check := func(key string) {
 		t.Helper()
-		row, ok := tt.Find("Inspector record " + key)
-		header, _ := tt.Find("Inspector table header")
+		row, ok := tt.Find(paneLabel("检查器记录 ", paneLabel("检查器记录 ", "Inspector record ")+"") + key)
+		header, _ := tt.Find(paneLabel("检查器表头", "Inspector table header"))
 		if !ok || !nearInspector(row.Y, header.Y+30) {
 			t.Fatalf("sticky %s missing after programmatic scroll: row=%+v header=%+v scroll=%+v", key, row, header, p.tableY)
 		}
@@ -188,7 +188,7 @@ func TestInspectorFollowUsesInclusiveFortyDIPThreshold(t *testing.T) {
 			tt := ui.NewTester(func(c *ui.Context) {
 				inspectorPresentation(c, &p, session.InspectorSnapshot{Records: rows}, session.ViewState{}, theme.Default().Light, nil)
 			}, 780, 300)
-			header, _ := tt.Find("Inspector table header")
+			header, _ := tt.Find(paneLabel("检查器表头", "Inspector table header"))
 			tt.Scroll(700, header.Y+header.H+160, 0, -distance)
 			tt.Frame()
 			before := p.tableY.Y

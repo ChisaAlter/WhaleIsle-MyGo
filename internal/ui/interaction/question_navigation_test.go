@@ -14,33 +14,33 @@ import (
 
 func TestQuestionWizardShowsOnlyCurrentQuestion(t *testing.T) {
 	_, tt, _ := questionEditorFixture(t, `[{"id":"first","question":"First"},{"id":"last","question":"Last"}]`)
-	if _, ok := tt.Find("Question answer: First"); !ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "First"); !ok {
 		t.Fatal("first question missing")
 	}
-	if _, ok := tt.Find("Question answer: Last"); ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "Last"); ok {
 		t.Fatal("all-question editor still exposes later answers")
 	}
 }
 
 func TestQuestionWizardPagerMinimizeSummaryAndReopen(t *testing.T) {
 	s, tt, outcome := questionEditorFixture(t, `[{"id":"first","question":"First"},{"id":"last","question":"Last"}]`)
-	if err := tt.Click("Question answer: First"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "First"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("retained answer")
 	if err := tt.Click(i18n.T(i18n.KeyChatQuestionNext)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tt.Find("Question answer: First"); ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "First"); ok {
 		t.Fatal("previous editor remained mounted")
 	}
-	if _, ok := tt.Find("Question answer: Last"); !ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "Last"); !ok {
 		t.Fatal("next editor missing")
 	}
 	if err := tt.Click(questionStatusText("nav.minimize")); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tt.Find("Question answer: Last"); ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "Last"); ok {
 		t.Fatal("minimize did not remove body")
 	}
 	if _, ok := tt.Find(i18n.T(i18n.KeyChatQuestionPrev)); ok {
@@ -49,7 +49,7 @@ func TestQuestionWizardPagerMinimizeSummaryAndReopen(t *testing.T) {
 	if err := tt.Click(questionStatusText("nav.maximize")); err != nil {
 		t.Fatal(err)
 	}
-	if tt.Focused("Question answer: Last") {
+	if tt.Focused(i18n.Pick("问题回答：", "Question answer: ") + "Last") {
 		t.Fatal("expand stole focus from toggle")
 	}
 	if err := tt.Click(i18n.T(i18n.KeyChatQuestionReview)); err != nil {
@@ -61,7 +61,7 @@ func TestQuestionWizardPagerMinimizeSummaryAndReopen(t *testing.T) {
 	if err := tt.Click(fmt.Sprintf(i18n.T(i18n.KeyChatQuestionReviewN), 1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tt.Find("Question answer: First"); !ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "First"); !ok {
 		t.Fatal("summary could not navigate back")
 	}
 	if err := tt.Click(questionStatusText("nav.close")); err != nil {
@@ -85,7 +85,7 @@ func TestQuestionWizardSingleChoiceAdvancesAndFinalSkipSends(t *testing.T) {
 	if err := tt.Click("B"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tt.Find("Question answer: Last"); !ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "Last"); !ok {
 		t.Fatal("single choice did not advance")
 	}
 	select {
@@ -110,7 +110,7 @@ func TestQuestionWizardSingleChoiceAdvancesAndFinalSkipSends(t *testing.T) {
 	if s.SnapshotForAgent("A").QuestionCards["e"].Index != before {
 		t.Fatal("Sending navigation changed page")
 	}
-	if _, ok := tt.Find("Question answer: Last"); !ok {
+	if _, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "Last"); !ok {
 		t.Fatal("Sending minimized answer")
 	}
 }

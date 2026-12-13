@@ -17,8 +17,8 @@ func TestStatefulEmptyAttachmentRailDoesNotDisplaceDraft(t *testing.T) {
 			resize := &ResizeState{Height: 220}
 			m := Model{State: d, Draft: &d.Text, TextInput: d.Client, UseTextInputClient: native, Hero: hero, Resize: resize}
 			tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 800, 1000)
-			card, _ := tt.Find("Composer card")
-			input, _ := tt.Find("Composer draft")
+			card, _ := tt.Find(composerText("输入卡片", "Composer card"))
+			input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 			wantTop, want, limit := float32(8), float32(36), float32(120)
 			if hero {
 				// Hero only raises the writing well minimum; both input owners
@@ -38,11 +38,11 @@ func TestStatefulEmptyAttachmentRailDoesNotDisplaceDraft(t *testing.T) {
 			d.Error = ""
 			m.ResizeEnabled = true
 			tt.Frame()
-			input, _ = tt.Find("Composer draft")
+			input, _ = tt.Find(composerText("输入草稿", "Composer draft"))
 			closeMetric(t, input.H, 220, "explicit saved height")
 			m.ResizeEnabled = false
 			tt.Frame()
-			input, _ = tt.Find("Composer draft")
+			input, _ = tt.Find(composerText("输入草稿", "Composer draft"))
 			closeMetric(t, input.H, want, "natural height after disabling resize")
 			if resize.Height != 220 {
 				t.Fatal("natural layout mutated saved resize preference")
@@ -101,7 +101,7 @@ func TestComposerPhaseAndPanelsRetainMarkedIMEOwner(t *testing.T) {
 	selected := 0
 	m := Model{State: d, Draft: &d.Text, TextInput: d.Client, UseTextInputClient: true, Hero: true, SuggestList: &ui.ListState{Selected: &selected}, SlashCatalog: StubSlashCommands()}
 	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 800, 1000)
-	tt.Click("Composer draft")
+	tt.Click(composerText("输入草稿", "Composer draft"))
 	d.Client.SetSelectionUTF16(1, 1)
 	d.Client.input.SetMarkedText(nil, "中文", ui.TextInputRange{Start: 2, End: 2})
 	for step, change := range []func(){
@@ -114,8 +114,8 @@ func TestComposerPhaseAndPanelsRetainMarkedIMEOwner(t *testing.T) {
 		change()
 		tt.Frame()
 		marked, ok := d.Client.MarkedRange()
-		if !ok || marked != (ui.TextInputRange{Start: 1, End: 3}) || d.Text != "A中文" || !tt.Focused("Composer draft") || d.Client.Draft != &d.Text {
-			t.Fatalf("step%d lost focused marked owner: marked=%+v present=%v draft=%q focused=%v", step, marked, ok, d.Text, tt.Focused("Composer draft"))
+		if !ok || marked != (ui.TextInputRange{Start: 1, End: 3}) || d.Text != "A中文" || !tt.Focused(composerText("输入草稿", "Composer draft")) || d.Client.Draft != &d.Text {
+			t.Fatalf("step%d lost focused marked owner: marked=%+v present=%v draft=%q focused=%v", step, marked, ok, d.Text, tt.Focused(composerText("输入草稿", "Composer draft")))
 		}
 	}
 }
@@ -132,16 +132,16 @@ func TestHeroRowCarriesWorkspaceAndPreset(t *testing.T) {
 				View(c, Model{State: d, Draft: &d.Text, Hero: true, WorkspaceRoot: root,
 					AgentPresetPick: &preset, OnPickHeroWorkspace: func() { picked++ }})
 			}, width, 900)
-			card, _ := tt.Find("Composer card")
-			row, ok := tt.Find("Composer hero preset row")
+			card, _ := tt.Find(composerText("输入卡片", "Composer card"))
+			row, ok := tt.Find(composerText("输入框预设行", "Composer hero preset row"))
 			if !ok {
 				t.Fatal("hero row missing")
 			}
-			workspace, ok := tt.Find("Composer workspace")
+			workspace, ok := tt.Find(composerText("输入框工作区", "Composer workspace"))
 			if !ok {
 				t.Fatalf("workspace entry missing for root=%q", root)
 			}
-			presetChip, ok := tt.Find("Composer hero preset")
+			presetChip, ok := tt.Find(composerText("输入框欢迎预设", "Composer hero preset"))
 			if !ok {
 				t.Fatalf("preset chip missing for root=%q", root)
 			}
@@ -204,7 +204,7 @@ func TestHeroRowCarriesWorkspaceAndPreset(t *testing.T) {
 			}
 			tt.Move(0, 0)
 			tt.Frame()
-			if err := tt.Click("Composer workspace"); err != nil {
+			if err := tt.Click(composerText("输入框工作区", "Composer workspace")); err != nil {
 				t.Fatalf("workspace entry is not clickable: %v", err)
 			}
 			if picked != 1 {
@@ -225,7 +225,7 @@ func TestComposerFont18UsesOriginal28LineHeight(t *testing.T) {
 		tt := ui.NewTester(func(c *ui.Context) {
 			View(c, Model{State: d, Draft: &d.Text, TextInput: d.Client, UseTextInputClient: native})
 		}, 800, 700)
-		input, _ := tt.Find("Composer draft")
+		input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 		closeMetric(t, input.H, 60, "18px font two-line scrollport")
 		if native {
 			first, _, _ := d.Client.BoundsForRange(ui.TextInputRange{})
@@ -264,7 +264,7 @@ func TestAttachmentTransitionsRetainNativeIMEOwner(t *testing.T) {
 	d := NewDraftState("A")
 	m := Model{State: d, Draft: &d.Text, TextInput: d.Client, UseTextInputClient: true}
 	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 800, 1000)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	d.Client.SetSelectionUTF16(1, 1)
@@ -276,8 +276,8 @@ func TestAttachmentTransitionsRetainNativeIMEOwner(t *testing.T) {
 		}
 		tt.Frame()
 		marked, ok := d.Client.MarkedRange()
-		if !ok || marked != (ui.TextInputRange{Start: 1, End: 3}) || d.Text != "A中文" || !tt.Focused("Composer draft") {
-			t.Fatalf("attached=%v lost focused IME owner: marked=%+v present=%v draft=%q focused=%v", attached, marked, ok, d.Text, tt.Focused("Composer draft"))
+		if !ok || marked != (ui.TextInputRange{Start: 1, End: 3}) || d.Text != "A中文" || !tt.Focused(composerText("输入草稿", "Composer draft")) {
+			t.Fatalf("attached=%v lost focused IME owner: marked=%+v present=%v draft=%q focused=%v", attached, marked, ok, d.Text, tt.Focused(composerText("输入草稿", "Composer draft")))
 		}
 	}
 }

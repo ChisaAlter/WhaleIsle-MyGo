@@ -86,7 +86,7 @@ func View(c *ui.Context, m Model) {
 				}
 			}
 			ui.Text(c, mode).FontSize(11).TextColor(muted)
-			coss.Textarea(c.Key("panel-json"), &e.JSON, coss.TextareaOptions{Label: "Panel JSON", MaxLines: 10}).OnChange(func() { e.Preview = nil })
+			coss.Textarea(c.Key("panel-json"), &e.JSON, coss.TextareaOptions{Label: i18n.Pick("面板 JSON", "Panel JSON"), MaxLines: 10}).OnChange(func() { e.Preview = nil })
 			ui.Row(c).Gap(design.Sp(1)).Children(func() {
 				if coss.Button(c, i18n.T(i18n.KeyMiscCustompanelPreview), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: m.OnPreview == nil}).Clicked() {
 					m.OnPreview()

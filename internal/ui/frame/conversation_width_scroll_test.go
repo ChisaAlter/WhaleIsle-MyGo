@@ -22,7 +22,7 @@ func TestTranscriptWidthRailsShareCommittedChatScrollAndFollowPolicy(t *testing.
 	tt.SetTime(time.Unix(7000, 0))
 	list.ScrollToOffset(100)
 	tt.Frame()
-	rail, ok := tt.Find("Resize transcript right")
+	rail, ok := tt.Find(archiveText("调整对话宽度 ", "Resize transcript ") + "right")
 	if !ok {
 		t.Fatal("rail absent")
 	}

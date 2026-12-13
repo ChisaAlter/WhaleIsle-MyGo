@@ -19,13 +19,13 @@ func TestQuestionReplyDisclosureCopyAndSessionIsolation(t *testing.T) {
 	if tt.HasText("Full detail") {
 		t.Fatal("not collapsed")
 	}
-	tt.Click("Question reply details reply")
+	tt.Click(i18n.Pick("问题回复详情 ", "Question reply details ") + "reply")
 	for _, text := range []string{"Header", "Full detail", "Yes — Description", i18n.T(i18n.KeyChatQuestionAnswer) + ": Yes, custom"} {
 		if !tt.HasText(text) {
 			t.Fatalf("missing %s", text)
 		}
 	}
-	tt.Click("Copy question reply reply")
+	tt.Click(i18n.Pick("复制问题回复 ", "Copy question reply ") + "reply")
 	if tt.Clipboard() != "Header — Pick\n"+i18n.T(i18n.KeyChatQuestionAnswer)+": Yes, custom" {
 		t.Fatal(tt.Clipboard())
 	}
@@ -36,7 +36,7 @@ func TestQuestionReplyDisclosureCopyAndSessionIsolation(t *testing.T) {
 	}
 	msg.Body = strings.Repeat("fallback ", 100) + "TAIL"
 	tt.Frame()
-	tt.Click("Copy question reply reply")
+	tt.Click(i18n.Pick("复制问题回复 ", "Copy question reply ") + "reply")
 	if tt.Clipboard() != msg.Body {
 		t.Fatal("raw fallback copy clipped")
 	}

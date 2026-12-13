@@ -62,7 +62,7 @@ func TestComposerTypingKeepsScrolledUpReadingPosition(t *testing.T) {
 	}
 
 	// Typing, newline, and backspace in the composer must not pull the scrolled-up transcript down.
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	client.ReplaceText(nil, "hello world\nsecond line")

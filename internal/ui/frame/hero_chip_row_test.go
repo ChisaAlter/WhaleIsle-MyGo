@@ -10,15 +10,15 @@ import (
 // or caption geometry cannot preserve an obsolete absolute-seat measurement.
 func TestHeroChipRowKeepsTheNativeInsets(t *testing.T) {
 	tt := chatChromeTester(t)
-	workspace, ok := tt.Find("Composer workspace")
+	workspace, ok := tt.Find(archiveText("输入框工作区", "Composer workspace"))
 	if !ok {
 		t.Fatalf("no workspace chip; texts=%v", tt.Texts())
 	}
-	preset, ok := tt.Find("Composer hero preset")
+	preset, ok := tt.Find(archiveText("输入框欢迎预设", "Composer hero preset"))
 	if !ok {
 		t.Fatal("no preset chip")
 	}
-	row, ok := tt.Find("Composer hero preset row")
+	row, ok := tt.Find(archiveText("输入框预设行", "Composer hero preset row"))
 	if !ok {
 		t.Fatal("no hero row")
 	}

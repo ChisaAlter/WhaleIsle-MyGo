@@ -52,7 +52,7 @@ func TestShippedDraftSoftwareSnapshots(t *testing.T) {
 						})
 					}, width, 650)
 					if variant == "selected" {
-						if err := tt.Click("Composer draft"); err != nil {
+						if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 							t.Fatal(err)
 						}
 						client.SetSelectionUTF16(0, 4)
@@ -60,7 +60,7 @@ func TestShippedDraftSoftwareSnapshots(t *testing.T) {
 					} else if variant == "scroll" {
 						client.SetSelectionUTF16(0, 0)
 						tt.Frame()
-						input, _ := tt.Find("Composer draft")
+						input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 						tt.Scroll(input.X+30, input.Y+30, 0, 48)
 					}
 					name := fmt.Sprintf("draft-client-%d-hero-%v-dark-%v-%s", width, hero, dark, variant)
@@ -75,7 +75,7 @@ func TestShippedDraftSoftwareSnapshots(t *testing.T) {
 						t.Fatal(err)
 					}
 					geometry := map[string]any{"nativeClient": true, "stableDraftOwner": client.Draft == &draft, "fontSize": client.font.Size, "lineHeight": draftInputLineHeight, "wrapWidth": client.wrapWidth, "scrollY": client.scrollY, "selection": client.selection.Range}
-					for _, label := range []string{"Composer card", "Composer draft", "Composer placeholder", i18n.T(i18n.KeyComposerSend)} {
+					for _, label := range []string{composerText("输入卡片", "Composer card"), composerText("输入草稿", "Composer draft"), composerText("输入占位提示", "Composer placeholder"), i18n.T(i18n.KeyComposerSend)} {
 						if r, ok := tt.Find(label); ok {
 							geometry[label] = r
 						}

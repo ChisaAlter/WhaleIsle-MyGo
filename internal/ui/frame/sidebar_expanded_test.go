@@ -26,7 +26,7 @@ func TestSidebarStaysExpandedWithoutAWorkspace(t *testing.T) {
 	if sizes.Sidebar != SidebarDefault {
 		t.Fatalf("sidebar preference = %v DIP, want the %v default at 1024 DIP", sizes.Sidebar, SidebarDefault)
 	}
-	divider, ok := tt.Find("Sidebar divider")
+	divider, ok := tt.Find(archiveText("侧边栏分隔条", "Sidebar divider"))
 	if !ok || divider.X != SidebarDefault {
 		t.Fatalf("sidebar divider = %+v, want a %v-DIP track", divider, SidebarDefault)
 	}

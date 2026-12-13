@@ -97,7 +97,7 @@ func workspaceDockDropTargets(c *ui.Context, m Model, surface ui.Element) {
 				continue
 			}
 			zone := ui.Box(c.Key("dock-drop:" + item.edge)).Absolute().Left(item.x).Top(item.y).
-				Width(item.w).Height(item.h).Padding(design.Sp(2)).Label("Dock drop " + item.edge)
+				Width(item.w).Height(item.h).Padding(design.Sp(2)).Label(archiveText("停靠区域 ", "Dock drop ") + item.edge)
 			_, over := ui.DragOver[workspaceTabDrag](zone)
 			if over {
 				childOver = true

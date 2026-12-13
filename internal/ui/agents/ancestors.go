@@ -18,7 +18,7 @@ func paintAgentAncestors(c *ui.Context, ancestors []session.AgentNavigationAnces
 			if label == "" {
 				label = ancestor.SessionID
 			}
-			if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label("Agent ancestor "+ancestor.SessionID).Tooltip(ancestor.SessionID).Clicked() && jump != nil {
+			if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(agentText("上级智能体 ", "Agent ancestor ")+ancestor.SessionID).Tooltip(ancestor.SessionID).Clicked() && jump != nil {
 				jump(ancestor.Depth)
 			}
 			ui.Text(c, "›").FontSize(theme.InterfaceSize(11)).TextColor(c.Theme().TextMuted)

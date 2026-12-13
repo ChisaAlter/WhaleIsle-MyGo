@@ -22,18 +22,18 @@ func TestComposerEditStatusFloatsWithoutMovingDraft(t *testing.T) {
 						View(c, Model{State: d, Draft: &d.Text, TextInput: d.Client, UseTextInputClient: native, Editing: editing, OnCancelEdit: func() { cancelled++ }})
 					})
 				}, width, 300)
-				card, _ := tt.Find("Composer card")
-				draft, _ := tt.Find("Composer draft")
-				if err := tt.Click("Composer draft"); err != nil {
+				card, _ := tt.Find(composerText("输入卡片", "Composer card"))
+				draft, _ := tt.Find(composerText("输入草稿", "Composer draft"))
+				if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 					t.Fatal(err)
 				}
 				editing = true
 				tt.Frame()
-				editCard, _ := tt.Find("Composer card")
-				editDraft, _ := tt.Find("Composer draft")
-				status, found := tt.Find("Composer edit status")
+				editCard, _ := tt.Find(composerText("输入卡片", "Composer card"))
+				editDraft, _ := tt.Find(composerText("输入草稿", "Composer draft"))
+				status, found := tt.Find(composerText("输入编辑状态", "Composer edit status"))
 				cancel, button := tt.Find(i18n.T(i18n.KeyQuitConfirmCancel))
-				if card != editCard || draft != editDraft || !tt.Focused("Composer draft") {
+				if card != editCard || draft != editDraft || !tt.Focused(composerText("输入草稿", "Composer draft")) {
 					t.Fatalf("edit changed card/input/focus: %v -> %v; %v -> %v", card, editCard, draft, editDraft)
 				}
 				if !found || !button || status.Y+status.H != card.Y-8 || status.X+status.W != card.X+card.W-8 || cancel.W != 22 || cancel.H != 22 {

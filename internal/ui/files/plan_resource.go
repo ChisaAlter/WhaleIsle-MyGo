@@ -165,7 +165,7 @@ func paintPlanResource(c *ui.Context, m Model) bool {
 		paintPlanTabs(c, m)
 		ui.Row(c).FillWidth().Padding(0, design.Sp(2)).Gap(design.Sp(1)).Children(func() {
 			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				coss.Input(c, &nav.Draft, coss.InputOptions{Size: coss.InputSM, Label: "Plan resource address"})
+				coss.Input(c, &nav.Draft, coss.InputOptions{Size: coss.InputSM, Label: label("计划资源地址", "Plan resource address")})
 			})
 			if widgets.Button(c, colors, label("前往", "Go"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
 				nav.Error = r.Navigate(sid, nav.Draft)

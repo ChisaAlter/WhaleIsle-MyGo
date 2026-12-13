@@ -103,7 +103,7 @@ func TestInspectorCandidatePopoverKeyboard(t *testing.T) {
 func TestInspectorDetailsDividerKeyboard(t *testing.T) {
 	p := SessionInspectorPaneState{}
 	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { inspectorDetailsDivider(c, &p, 400) }) }, 400, 300)
-	if err := tt.Click("Inspector details divider"); err != nil {
+	if err := tt.Click(paneLabel("检查器详情分隔条", "Inspector details divider")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnd)

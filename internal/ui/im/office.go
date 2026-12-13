@@ -36,7 +36,7 @@ func officeSettingsView(c *ui.Context, m Model) {
 		if !m.Embedded {
 			leftPad, rightPad := chrome.TitleBarSafeHorizontalPadding(c.TitleBar(), design.Sp(3))
 			ui.Row(c.Key("office-header")).FillWidth().MinWidth(0).Height(44).Shrink(0).Padding(design.Sp(1.5), rightPad, design.Sp(1.5), leftPad).Gap(design.Sp(2)).AlignItems(ui.Center).DragWindow().Children(func() {
-				ui.Text(c, "AI Office").FontSize(theme.InterfaceSize(15)).Bold().Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(fg)
+				ui.Text(c, "AI Office").FontSize(theme.InterfaceSize(15)).Bold().Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(fg) // raw-ok: product brand name
 				if coss.Button(c, refreshCaption, coss.ButtonOptions{
 					Variant:  coss.ButtonOutline,
 					Size:     coss.ButtonSM,

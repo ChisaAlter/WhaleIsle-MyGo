@@ -150,7 +150,7 @@ func pendingCard(c *ui.Context, p interaction.Pending, snap interaction.ViewStat
 		keys = ui.Local(card, "approval-keys", func() approvalKeys { return approvalKeys{} })
 		card.Focusable().Label(approvalCardFocusLabel(p)).HandleInput(approvalHandler(keys, p, store, false))
 	} else if p.Event == interaction.EventUserQuestions {
-		card.Label("Question card")
+		card.Label(i18n.Pick("问题卡片", "Question card"))
 	}
 	card.Children(func() {
 		if approval {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -69,7 +70,7 @@ func TestMarkdownCardsExpandAt24DIPWithoutClipping(t *testing.T) {
 					View(c, "```go\npackage main\n```\n", st)
 				})
 			}, 480, 400)
-			r, ok := tt.Find("Code block banner")
+			r, ok := tt.Find(i18n.Pick("代码块标题栏", "Code block banner"))
 			if !ok {
 				t.Fatalf("plain=%v size=%g: banner not found", plain, fontSize)
 			}

@@ -39,7 +39,7 @@ func TestComposerReferenceExplicitRemovalRemainsUndoable(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintMentionChips(c, m, ParseDraftMentions(d.Text), ui.RGB(0, 0, 0), ui.RGB(0, 0, 0), true, nil, nil)
 	}, 800, 100)
-	if err := tt.Click("Remove reference @src/main.go"); err != nil {
+	if err := tt.Click(composerText("移除引用 ", "Remove reference ") + "@src/main.go"); err != nil {
 		t.Fatal(err)
 	}
 	if opened || d.Text != "read now" || !d.Client.Undo() || d.Text != before {

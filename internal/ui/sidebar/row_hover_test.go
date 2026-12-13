@@ -85,7 +85,7 @@ func TestSessionRowHoverSwapsTimeForActions(t *testing.T) {
 	}, 280, 60)
 
 	// At rest: the relative time cell, no action glyphs.
-	if _, ok := tt.Find("Session time row"); !ok {
+	if _, ok := tt.Find(workspaceText("会话时间 ", "Session time ") + "row"); !ok {
 		t.Fatalf("resting row lost its time cell; texts=%q", tt.Texts())
 	}
 	if _, ok := tt.Find(i18n.T(i18n.KeySidebarPin)); ok {
@@ -104,7 +104,7 @@ func TestSessionRowHoverSwapsTimeForActions(t *testing.T) {
 			t.Fatalf("hovered row lost %q; texts=%q", label, tt.Texts())
 		}
 	}
-	if _, ok := tt.Find("Session time row"); ok {
+	if _, ok := tt.Find(workspaceText("会话时间 ", "Session time ") + "row"); ok {
 		t.Fatal("time cell still painted under the action glyphs")
 	}
 	more, _ := tt.Find(sessionActionsLabel("row", "A session title"))

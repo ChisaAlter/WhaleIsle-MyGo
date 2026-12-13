@@ -99,7 +99,7 @@ func routineAdvancedReview(c *ui.Context, m RoutineModel, r dshbotstore.RoutineR
 	if len(sources) == 0 {
 		sources = []string{i18n.T(i18n.KeyMiscAssistantNone)}
 	}
-	ui.Text(c, i18n.T(i18n.KeyMiscAssistantEffectiveContextSources)+strings.Join(sources, "\n")+fmt.Sprintf("\nSilent allowed: %t", d.SilentAllowed)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
+	ui.Text(c, i18n.T(i18n.KeyMiscAssistantEffectiveContextSources)+strings.Join(sources, "\n")+fmt.Sprintf(i18n.Pick("\n允许静默：%t", "\nSilent allowed: %t"), d.SilentAllowed)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 	ui.Text(c, i18n.T(i18n.KeyW4AssistantLaterRunsFeedThePreviousOutputOfTheS)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 	if d.WatchUnknown {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantEffectiveWatchUnrecognized)+d.WatchRaw).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent).Selectable()

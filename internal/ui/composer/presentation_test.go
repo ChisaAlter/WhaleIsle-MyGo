@@ -24,11 +24,11 @@ func TestComposerCurrentCardGeometry(t *testing.T) {
 	for _, hero := range []bool{false, true} {
 		draft := "hello"
 		tt := ui.NewTester(func(c *ui.Context) { View(c, Model{Draft: &draft, Hero: hero}) }, 800, 200)
-		card, ok := tt.Find("Composer card")
+		card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 		if !ok {
 			t.Fatal("composer card missing")
 		}
-		input, ok := tt.Find("Composer draft")
+		input, ok := tt.Find(composerText("输入草稿", "Composer draft"))
 		if !ok {
 			t.Fatal("composer input missing")
 		}
@@ -141,7 +141,7 @@ func TestComposerResolvedAndCustomPalette(t *testing.T) {
 			if inkPixels < 1 {
 				t.Errorf("dark=%v primary glyph did not use PrimaryForeground %v (%d pixels)", dark, ink, inkPixels)
 			}
-			card, _ := tt.Find("Composer card")
+			card, _ := tt.Find(composerText("输入卡片", "Composer card"))
 			fill := composerCardFill(tok)
 			bg := tok.Background
 			// Sample below the rim highlight band.
@@ -164,7 +164,7 @@ func TestComposerNarrowToolbarKeepsPrimaryAndActionsVisible(t *testing.T) {
 		picked, speech, cycled, skills, modes := 0, 0, 0, 0, 0
 		model := Model{State: d, Draft: &d.Text, TextInput: d.Client, UseTextInputClient: true, SuggestList: &ui.ListState{Selected: &selected}, WorkspaceRoot: "fixture", OnPickImage: func() { picked++ }, OnPickDirectory: func() {}, OnPickSpeech: func() { speech++ }, OnCycleSpeech: func() { cycled++ }, OnPromptModeChange: func(session.PromptMode) { modes++ }, OnToggleSkills: func(bool) { skills++ }}
 		tt := ui.NewTester(func(c *ui.Context) { View(c, model) }, width, 700)
-		card, _ := tt.Find("Composer card")
+		card, _ := tt.Find(composerText("输入卡片", "Composer card"))
 		send, ok := tt.Find(i18n.T(i18n.KeyComposerSend))
 		if !ok {
 			t.Fatalf("width %d lost primary", width)
@@ -220,7 +220,7 @@ func TestComposerLongModelLabelsKeepPrimaryVisible(t *testing.T) {
 			if busy {
 				label = i18n.T(i18n.KeyComposerStop)
 			}
-			card, _ := tt.Find("Composer card")
+			card, _ := tt.Find(composerText("输入卡片", "Composer card"))
 			r, ok := tt.Find(label)
 			t.Logf("width=%d busy=%v card=%v primary=%v", width, busy, card, r)
 			if !ok || r.W < 31.9 || r.H < 31.9 || r.X < card.X || r.X+r.W > card.X+card.W+.1 {
@@ -228,13 +228,13 @@ func TestComposerLongModelLabelsKeepPrimaryVisible(t *testing.T) {
 			}
 			tt.SetSize(320, 1000)
 			r, _ = tt.Find(label)
-			card, _ = tt.Find("Composer card")
+			card, _ = tt.Find(composerText("输入卡片", "Composer card"))
 			if r.W < 31.9 || r.X < card.X || r.X+r.W > card.X+card.W+.1 {
 				t.Errorf("shrink clipped primary: %v card=%v", r, card)
 			}
 			tt.SetSize(1200, 1000)
 			r, _ = tt.Find(label)
-			card, _ = tt.Find("Composer card")
+			card, _ = tt.Find(composerText("输入卡片", "Composer card"))
 			if r.W < 31.9 || r.X < card.X || r.X+r.W > card.X+card.W+.1 {
 				t.Errorf("expand clipped primary: %v card=%v", r, card)
 			}
@@ -295,10 +295,10 @@ func TestComposerTruncatedModelKeepsRealValueAndSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.SetTime(now.Add(2 * time.Second))
-	if _, ok := tt.Find("Choose model " + original); !ok {
+	if _, ok := tt.Find(composerText("选择模型 ", "Choose model ") + original); !ok {
 		t.Fatal("full model choice missing from popup")
 	}
-	if err := tt.Click("Choose model small"); err != nil {
+	if err := tt.Click(composerText("选择模型 ", "Choose model ") + "small"); err != nil {
 		t.Fatal(err)
 	}
 	if model != "small" || changed != "small" || changes != 1 {
@@ -311,7 +311,7 @@ func TestComposerTruncatedModelKeepsRealValueAndSelection(t *testing.T) {
 	// optimistic local pick pointer used by this isolated composer fixture.
 	snap.SelectedModel = "small"
 	tt.Frame()
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEscape)

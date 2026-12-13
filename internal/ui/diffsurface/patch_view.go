@@ -437,7 +437,7 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 // paintPatchFiles paints every file of a patch using ui.List row virtualization.
 func paintPatchFiles(c *ui.Context, m Model, source string, st diff.Style) {
 	if m.Workbench == nil {
-		host := ui.Column(c).Fill().MinHeight(0).Label("Diff panel")
+		host := ui.Column(c).Fill().MinHeight(0).Label(word("差异面板", "Diff panel"))
 		view := ui.Local(host, "diffsurface-standalone-patch-view", func() patchViewState { return patchViewState{} })
 		host.Children(func() {
 			paintVirtualizedPatchList(c, m, view, source, st)
@@ -520,7 +520,7 @@ func splitCellText(line string) string {
 }
 
 func paintRecordedPatchFiles(c *ui.Context, source string, split, wrap bool, st diff.Style) *patchViewState {
-	host := ui.Column(c).Fill().MinWidth(0).MinHeight(0).Label("Diff panel")
+	host := ui.Column(c).Fill().MinWidth(0).MinHeight(0).Label(word("差异面板", "Diff panel"))
 	view := ui.Local(host, "diffsurface-recorded-patch-view", func() patchViewState {
 		return patchViewState{Split: split, Wrap: wrap}
 	})
@@ -548,7 +548,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if title == "" {
 			title = word("差异内容", "Diff contents")
 		}
-		header := ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).Padding(topPad, 0, 0, 0).AlignItems(ui.Center).Unselectable().Label("Diff file " + title)
+		header := ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).Padding(topPad, 0, 0, 0).AlignItems(ui.Center).Unselectable().Label(word("差异文件 ", "Diff file ") + title)
 		if !view.Wrap && view.viewportW > 24 {
 			header.Width(view.viewportW - 24)
 		} else {
@@ -611,7 +611,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			collapsed: view.foldedHunks(fPath),
 			onToggle:  func(index int) { view.toggleHunk(fPath, index) },
 		}
-		hunkRow := ui.Row(c).MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(1)).AlignItems(ui.Center).Unselectable().Label("Diff hunk header")
+		hunkRow := ui.Row(c).MinWidth(0).Margin(design.Sp(2), 0, 0, diffHunksIndent).Gap(design.Sp(1)).AlignItems(ui.Center).Unselectable().Label(word("差异区块标题", "Diff hunk header"))
 		if !view.Wrap && view.viewportW > 24+diffHunksIndent {
 			hunkRow.Width(view.viewportW - 24 - diffHunksIndent)
 		} else {

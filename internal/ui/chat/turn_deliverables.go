@@ -646,20 +646,20 @@ func TurnFileNativeActions(c *ui.Context, target session.TurnFileTarget, snapsho
 				run(target, action)
 			}
 		}
-		coss.Button(c, "Open with…", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: !enabled || state.Busy || apps.Busy || run == nil}).Menu(func(menu *ui.Menu) {
+		coss.Button(c, i18n.T(i18n.KeyChatDeliveryOpenWith), coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS, Disabled: !enabled || state.Busy || apps.Busy || run == nil}).Menu(func(menu *ui.Menu) {
 			for _, app := range apps.Applications {
 				caption := strings.TrimSpace(app.Name)
 				if caption == "" {
 					caption = app.ID
 				}
 				if app.Default {
-					caption += " (default)"
+					caption += i18n.T(i18n.KeyChatDeliveryDefaultSuffix)
 				}
 				if menu.Item(caption).Disabled(!enabled || state.Busy || run == nil).Chosen() && enabled && !state.Busy && run != nil {
 					run(target, session.TurnFileApplicationAction(app.ID))
 				}
 			}
-			if menu.Item("Refresh applications").Disabled(!enabled || apps.Busy || run == nil).Chosen() && enabled && !apps.Busy && run != nil {
+			if menu.Item(i18n.T(i18n.KeyChatDeliveryRefreshApps)).Disabled(!enabled || apps.Busy || run == nil).Chosen() && enabled && !apps.Busy && run != nil {
 				run(target, "applications")
 			}
 		})

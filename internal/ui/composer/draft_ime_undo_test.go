@@ -126,7 +126,7 @@ func TestNativeIMEProcessKeyLatchesAndSuggestionGuardAndExternalCancel(t *testin
 	extClient := NewDraftClient(&extDraft)
 	extModel := Model{Draft: &extDraft, TextInput: extClient, UseTextInputClient: true, WorkspaceRoot: "fixture"}
 	tt := ui.NewTester(func(c *ui.Context) { View(c, extModel) }, 400, 300)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	firstHandle := extClient.textInputHandle()

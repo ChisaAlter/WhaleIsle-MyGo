@@ -130,7 +130,7 @@ func centerRightBodyColumns(c *ui.Context, m Model, center, right func(), hasSha
 		}
 		maxDetails := maxf(DetailsMin, viewport*DetailsMaxRatio)
 		div.Focusable().Role(ui.RoleSplitter).
-			Label("Right pane divider").Range(float64(DetailsMin), float64(maxDetails), float64(details)).Step(10)
+			Label(archiveText("右侧面板分隔条", "Right pane divider")).Range(float64(DetailsMin), float64(maxDetails), float64(details)).Step(10)
 		if div.Shortcut(0, ui.KeyLeft) {
 			m.Sizes.Right = clampDetailsWidth(details+10, viewport)
 		}
@@ -261,7 +261,7 @@ func centerTerminalColumnPtr(c *ui.Context, m *Model, chat, terminal func()) {
 		}
 		minMain := min(float32(80), maxMain)
 		div.Focusable().Role(ui.RoleSplitter).
-			Label("Terminal pane divider").Range(float64(minMain), float64(maxMain), float64(main)).Step(10)
+			Label(archiveText("终端面板分隔条", "Terminal pane divider")).Range(float64(minMain), float64(maxMain), float64(main)).Step(10)
 		setMain := func(value float32) {
 			if m.Terminal != nil {
 				m.Terminal.Maximized = false

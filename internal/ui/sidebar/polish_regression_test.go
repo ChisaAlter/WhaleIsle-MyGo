@@ -170,11 +170,11 @@ func TestSidebarNoBlueActiveBarAndStateLadder(t *testing.T) {
 			ttSearch.Frame()
 
 			searchBase := ttSearch.Image().RGBAAt(2, 150)
-			rSel, ok := ttSearch.Find("Open search result search-sel")
+			rSel, ok := ttSearch.Find(workspaceText("打开搜索结果 ", "Open search result ") + "search-sel")
 			if !ok {
 				t.Fatalf("missing selected search row: %v", ttSearch.Texts())
 			}
-			rIdle, ok := ttSearch.Find("Open search result search-idle")
+			rIdle, ok := ttSearch.Find(workspaceText("打开搜索结果 ", "Open search result ") + "search-idle")
 			if !ok {
 				t.Fatalf("missing idle search row: %v", ttSearch.Texts())
 			}

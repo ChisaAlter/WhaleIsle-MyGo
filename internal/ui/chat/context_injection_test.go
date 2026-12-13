@@ -22,7 +22,7 @@ func TestInjectedContextUsesReadOnlyDisclosure(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		ContextInjectionView(c, snap.Messages[0], snap.SelectedID, theme.Resolve(theme.IDDeepseekLight).Light)
 	}, 800, 1000)
-	if _, ok := tt.Find("User message bubble"); ok {
+	if _, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble")); ok {
 		t.Fatal("context uses human bubble")
 	}
 	if tt.HasText(msg.Body) {

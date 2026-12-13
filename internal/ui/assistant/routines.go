@@ -114,7 +114,7 @@ func routineControlBlock(c *ui.Context, m Model, fg, muted, field, border, accen
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantRefreshBeforeMakingChanges)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 		}
 		if s.Loaded {
-			ui.Text(c, fmt.Sprintf("%s · Bot %s · revision %d", s.BotName, s.Scope.BotID, s.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+			ui.Text(c, fmt.Sprintf(i18n.Pick("%s · 机器人 %s · 版本 %d", "%s · Bot %s · revision %d"), s.BotName, s.Scope.BotID, s.Revision)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			if len(s.Routines) == 0 {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantNoRoutinesForThisBot)).TextColor(muted)
 			}

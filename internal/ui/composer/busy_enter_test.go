@@ -74,7 +74,7 @@ func TestBusyEnterNativeGestureIMEAndFocus(t *testing.T) {
 	if len(gestures) != 2 || !tt.Focused("Other input") {
 		t.Fatal("composer stole foreign Enter/focus")
 	}
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(otherMod, ui.KeyEnter)

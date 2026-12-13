@@ -44,7 +44,7 @@ func paintPendingSubmission(c *ui.Context, p session.PendingSubmission, fg, mute
 		if text := strings.TrimSpace(p.Text); text != "" {
 			coss.ChatBubble(c, userBubbleOptions(c, "", c.Theme().Dark), func() {
 				ui.Text(c, maskedUserText(text)).FontSize(13).FixedLineHeight(22).TextColor(fg)
-			}).Label("User message bubble").MaxWidthPercent(100)
+			}).Label(i18n.Pick("用户消息气泡", "User message bubble")).MaxWidthPercent(100)
 		}
 		status := i18n.T(i18n.KeyChatPendingSending)
 		if p.Accepted {

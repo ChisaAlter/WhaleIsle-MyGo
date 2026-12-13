@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/theme"
 )
 
@@ -331,7 +332,7 @@ func combo(c *ui.Context, selected *string, options []SelectOption, o ComboboxOp
 		}
 		if pick {
 			trig := ui.ButtonBase(c).Absolute().Right(2).Top(0).Bottom(0).Width(28).Radius(design.RadiusMD).FocusRing(false).
-				Label("Show options").Cursor(ui.CursorPointer)
+				Label(i18n.Pick("显示选项", "Show options")).Cursor(ui.CursorPointer)
 			ts := interact(trig, disabled)
 			a := float32(0.8)
 			if ts.Has(StateHover) {

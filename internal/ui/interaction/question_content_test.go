@@ -37,21 +37,21 @@ func TestQuestionDetailMarkdownCodeCopyAndWrap(t *testing.T) {
 	if err := tt.Click(i18n.T(i18n.KeyMarkdownNoWrap)); err != nil {
 		t.Fatal(err)
 	}
-	before, ok := tt.Find("Question answer: Question")
+	before, ok := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "Question")
 	if !ok {
 		t.Fatal("answer missing below Markdown")
 	}
 	if err := tt.Click(i18n.T(i18n.KeyMarkdownWrap)); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := tt.Find("Question answer: Question")
+	after, _ := tt.Find(i18n.Pick("问题回答：", "Question answer: ") + "Question")
 	if _, ok := tt.Find(i18n.T(i18n.KeyMarkdownNoWrap)); !ok || after.Y <= before.Y {
 		t.Fatalf("long code did not wrap: before=%+v after=%+v", before, after)
 	}
 	if err := tt.Click(i18n.T(i18n.KeyMarkdownNoWrap)); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Question answer: Question"); err != nil {
+	if err := tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "Question"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("line one")
@@ -71,7 +71,7 @@ func TestQuestionDetailMarkdownCodeCopyAndWrap(t *testing.T) {
 	if _, ok := tt.Find(i18n.T(i18n.KeyMarkdownWrap)); !ok {
 		t.Fatal("Sending changed question detail controls")
 	}
-	_ = tt.Click("Question answer: Question")
+	_ = tt.Click(i18n.Pick("问题回答：", "Question answer: ") + "Question")
 	tt.Type("forbidden")
 	if got := store.SnapshotForAgent("A").QuestionCards["e"].Rows[0].Custom; got != "line one\nline two" {
 		t.Fatalf("Sending changed answer: %q", got)
@@ -103,7 +103,7 @@ func TestQuestionLongHeaderQuestionAndEveryOptionDescriptionVisible(t *testing.T
 		// Content below the visible body stays reachable by its own scrollport;
 		// the title and footer do not need to leave the window.
 		for attempt := 0; attempt < 100 && (!ok || r.H <= 20); attempt++ {
-			body, found := tt.Find("Question content")
+			body, found := tt.Find(i18n.Pick("问题内容", "Question content"))
 			if !found {
 				break
 			}

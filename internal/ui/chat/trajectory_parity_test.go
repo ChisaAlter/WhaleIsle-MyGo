@@ -274,15 +274,15 @@ func TestTrajectoryTurnFoldSummaryAndCombinedHistoryDiffLocales(t *testing.T) {
 			if !strings.Contains(texts, "Investigate test failure") || !strings.Contains(texts, tc.wantSummary) {
 				t.Fatalf("locale %s collapsed turn missing prompt or summary %q in:\n%s", tc.locale, tc.wantSummary, texts)
 			}
-			if _, ok := tt.Find("Trajectory row a1"); ok {
+			if _, ok := tt.Find(trajectoryText("轨迹行 ", "Trajectory row ") + "a1"); ok {
 				t.Fatalf("locale %s child row a1 should be hidden while turn is folded", tc.locale)
 			}
 
 			// Clicking the turn disclosure control restores child rows in place.
-			if err := tt.Click("Fold trajectory u1"); err != nil {
+			if err := tt.Click(trajectoryText("折叠轨迹 ", "Fold trajectory ") + "u1"); err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := tt.Find("Trajectory row a1"); !ok {
+			if _, ok := tt.Find(trajectoryText("轨迹行 ", "Trajectory row ") + "a1"); !ok {
 				t.Fatalf("locale %s clicking turn fold did not restore child row a1", tc.locale)
 			}
 

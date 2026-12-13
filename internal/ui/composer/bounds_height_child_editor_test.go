@@ -98,7 +98,7 @@ func TestMentionChipsWrapWithinNarrowCard(t *testing.T) {
 	}, 320, 300)
 	tt.Frame()
 
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(composerText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card missing")
 	}
@@ -119,7 +119,7 @@ func TestMentionChipsWrapWithinNarrowCard(t *testing.T) {
 		}
 		rows[int(chipRect.Y+0.5)] = true
 
-		rmRect, ok := tt.Find("Remove reference " + name)
+		rmRect, ok := tt.Find(composerText("移除引用 ", "Remove reference ") + name)
 		if !ok {
 			t.Fatalf("remove button for %q missing", name)
 		}
@@ -166,7 +166,7 @@ func TestResizeInputHeightPreservedOnFirstFrameWithoutRootBounds(t *testing.T) {
 			t.Fatalf("native=%v first-frame resizeInputHeight = %g, want 120", native, heights[0])
 		}
 		tt.Frame()
-		draftRect, ok := tt.Find("Composer draft")
+		draftRect, ok := tt.Find(composerText("输入草稿", "Composer draft"))
 		if !ok {
 			t.Fatal("composer draft missing")
 		}
@@ -248,15 +248,15 @@ func TestComposerControlsExpandWithScaledTypographyAndBorderWidth(t *testing.T) 
 		if !ok {
 			t.Fatalf("scale=%g: scaled-chip missing", scale)
 		}
-		meterRect, ok := tt.Find("Context occupancy")
+		meterRect, ok := tt.Find(composerText("上下文占用", "Context occupancy"))
 		if !ok {
 			t.Fatalf("scale=%g: context meter missing", scale)
 		}
-		heroPresetRect, ok := tt.Find("Composer hero preset")
+		heroPresetRect, ok := tt.Find(composerText("输入框欢迎预设", "Composer hero preset"))
 		if !ok {
 			t.Fatalf("scale=%g: hero preset fallback missing", scale)
 		}
-		effortRect, ok := tt.Find("Choose effort high for ModelA")
+		effortRect, ok := tt.Find(composerText("选择推理强度 ", "Choose effort ") + "high" + composerText("，用于 ", " for ") + "ModelA")
 		if !ok {
 			t.Fatalf("scale=%g: effort chip missing", scale)
 		}

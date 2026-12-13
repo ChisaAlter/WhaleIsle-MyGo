@@ -118,7 +118,7 @@ func batchSessionRow(c *ui.Context, m Model, item session.Item, depth int, title
 		title = i18n.T(i18n.KeyWSSessionUntitled)
 	}
 	locked := m.Batch.Busy || m.Batch.Confirming || m.OnBatchEdit == nil
-	row := ui.Row(c.Key("batch-row-"+item.SessionID)).Label("Select session "+item.SessionID).FillWidth().Height(design.Sp(8)).Radius(design.RadiusXL).
+	row := ui.Row(c.Key("batch-row-"+item.SessionID)).Label(workspaceText("选择会话 ", "Select session ")+item.SessionID).FillWidth().Height(design.Sp(8)).Radius(design.RadiusXL).
 		Background(ui.Transparent).BorderWidth(0).Padding(0, design.Sp(2), 0, design.Sp(2)+float32(depth)*design.Sp(3)).Clip().AlignItems(ui.Center).Gap(0)
 	selected, changed := false, false
 	_, selected = m.Batch.Selected[item.SessionID]
@@ -143,7 +143,7 @@ func batchSessionRow(c *ui.Context, m Model, item session.Item, depth int, title
 		}
 		ui.Text(c, title).MinWidth(0).Grow(1).Padding(0, design.Sp(1.5), 0, design.Sp(1)).SingleLine().FontSize(fs(14)).TextColor(sbRowInk(t, selected, fg))
 		if !item.Blank {
-			ui.Text(c, sessionTrailingLabel(sessionStatus(m, item), item.UpdatedAt)).Label("Session time " + item.SessionID).FontSize(fs(10)).FixedLineHeight(design.Sp(4)).SingleLine().TextColor(muted)
+			ui.Text(c, sessionTrailingLabel(sessionStatus(m, item), item.UpdatedAt)).Label(workspaceText("会话时间 ", "Session time ") + item.SessionID).FontSize(fs(10)).FixedLineHeight(design.Sp(4)).SingleLine().TextColor(muted)
 		}
 	})
 	clicked := false

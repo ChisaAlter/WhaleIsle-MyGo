@@ -27,7 +27,7 @@ func conversationBlankHeader(c *ui.Context, m Model, snap session.ViewState) {
 }
 
 func conversationBlankHeaderPtr(c *ui.Context, m *Model, snap session.ViewState) {
-	ui.Row(c.Key("conversation-blank-caption")).Label("Blank conversation caption").FillWidth().Height(workspaceCaptionContent).
+	ui.Row(c.Key("conversation-blank-caption")).Label(archiveText("空白对话标题栏", "Blank conversation caption")).FillWidth().Height(workspaceCaptionContent).
 		Padding(0, m.captionRightInset, 0, m.Sizes.headerLeftInset()).AlignItems(ui.Center).Children(func() {
 		if m.ConversationContributions != nil {
 			m.ConversationContributions(c, snap, "conversation.session.header.leading")

@@ -52,13 +52,13 @@ func TestWorkspaceChipReflectsOpenStateAndTogglesSecondClick(t *testing.T) {
 		}
 	}, 800, 600)
 
-	if err := tt.Click("Composer workspace"); err != nil {
+	if err := tt.Click(composerText("输入框工作区", "Composer workspace")); err != nil {
 		t.Fatal(err)
 	}
 	if nav == nil || !tt.HasText("Add workspace…") {
 		t.Fatalf("first click did not open workspace popover: nav=%+v texts=%v", nav, tt.Texts())
 	}
-	if err := tt.Click("Composer workspace"); err != nil {
+	if err := tt.Click(composerText("输入框工作区", "Composer workspace")); err != nil {
 		t.Fatal(err)
 	}
 	if nav != nil || tt.HasText("Add workspace…") {

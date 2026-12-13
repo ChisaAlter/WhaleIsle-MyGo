@@ -88,12 +88,12 @@ func jobsHeaderView(c *ui.Context, controller *jobflow.Controller, compact bool,
 	w, h := viewportDIP(c)
 	ui.PopoverBase(c.Key("jobs-popover"), anchor, &open, func(panel ui.Element) {
 		headerPopupInset(c, panel, anchor, min(float32(500), max(float32(0), w-32)), w, 12)
-		panel = framePopoverPanel(panel.Label("Background jobs popover").Width(min(float32(500), max(float32(0), w-32))).MaxHeight(max(float32(0), min(float32(480), h-140))).Margin(design.Sp(1.25), 0, 0, 0).Padding(design.Sp(1)), t, design.RadiusXL-design.Sp(0.5))
+		panel = framePopoverPanel(panel.Label(archiveText("后台任务弹窗", "Background jobs popover")).Width(min(float32(500), max(float32(0), w-32))).MaxHeight(max(float32(0), min(float32(480), h-140))).Margin(design.Sp(1.25), 0, 0, 0).Padding(design.Sp(1)), t, design.RadiusXL-design.Sp(0.5))
 		panel.Children(func() {
 			coss.ScrollArea(c.Key("jobs-roster"), coss.ScrollAreaOptions{}, func() {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(design.BorderWidth).Children(func() {
 					if s.Loading {
-						ui.Row(c).Label("Loading jobs").Gap(design.Sp(1.5)).Padding(design.Sp(2)).Children(func() {
+						ui.Row(c).Label(archiveText("正在加载任务", "Loading jobs")).Gap(design.Sp(1.5)).Padding(design.Sp(2)).Children(func() {
 							coss.Spinner(c, coss.SpinnerOptions{Size: 14})
 							frameText(c, archiveText("正在读取后台任务…", "Loading background jobs…"), design.TextXS, design.WeightNormal, muted)
 						})
@@ -129,7 +129,7 @@ func jobsHeaderView(c *ui.Context, controller *jobflow.Controller, compact bool,
 							button := coss.Button(c, "", coss.ButtonOptions{
 								Variant: coss.ButtonGhost,
 								Size:    coss.ButtonXS,
-								Label:   "Toggle finished jobs",
+								Label:   archiveText("展开或收起已完成任务", "Toggle finished jobs"),
 								Content: func() {
 									ui.Row(c).Gap(design.Sp(0.75)).AlignItems(ui.Center).Children(func() {
 										icon := ui.Icon(c, jobIcons["chevron"]).Size(12, 12).TextColor(muted)
@@ -147,7 +147,7 @@ func jobsHeaderView(c *ui.Context, controller *jobflow.Controller, compact bool,
 							if coss.Button(c, archiveText("清空", "Clear"), coss.ButtonOptions{
 								Variant: coss.ButtonGhost,
 								Size:    coss.ButtonXS,
-							}).Label("Clear finished jobs").Padding(design.Sp(0.5), design.Sp(1)).Clicked() {
+							}).Label(archiveText("清除已完成任务", "Clear finished jobs")).Padding(design.Sp(0.5), design.Sp(1)).Clicked() {
 								controller.ClearSettled(s.Generation)
 							}
 						})
@@ -161,7 +161,7 @@ func jobsHeaderView(c *ui.Context, controller *jobflow.Controller, compact bool,
 						ui.Text(c, archiveText("暂无后台任务", "No background jobs")).Padding(design.Sp(3)).TextColor(muted).FontSize(theme.InterfaceSize(12))
 					}
 				})
-			}).Label("Background jobs list").FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(float32(0), min(float32(472), h-148)))
+			}).Label(archiveText("后台任务列表", "Background jobs list")).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(max(float32(0), min(float32(472), h-148)))
 		})
 		if panel.OverlayShortcut(0, ui.KeyEscape) {
 			open = false
@@ -211,12 +211,12 @@ func jobRowView(c *ui.Context, controller *jobflow.Controller, s jobflow.Snapsho
 	durText := jobDuration(job, time.Now())
 	durTip := agents.FormatJobsDurationTitle(live, durText)
 	ui.Column(c.Key("job-" + job.ID)).FillWidth().MinWidth(0).Children(func() {
-		line := ui.Row(c.Key("job-line-" + job.ID)).Label("Job row: " + job.ID).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center)
+		line := ui.Row(c.Key("job-line-" + job.ID)).Label(archiveText("任务行：", "Job row: ") + job.ID).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center)
 		if live {
 			line.Padding(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(0.5)).Radius(design.RadiusMD).Background(frameInsetBg(t))
 		}
 		line.Children(func() {
-			button := ui.ButtonBase(c.Key("job-toggle-"+job.ID)).Label("Toggle job output: "+job.ID).Grow(1).Shrink(1).MinWidth(0).Padding(design.Sp(1), design.Sp(1.75)).Radius(design.RadiusSM).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(!job.Observable())
+			button := ui.ButtonBase(c.Key("job-toggle-"+job.ID)).Label(archiveText("展开或收起任务输出：", "Toggle job output: ")+job.ID).Grow(1).Shrink(1).MinWidth(0).Padding(design.Sp(1), design.Sp(1.75)).Radius(design.RadiusSM).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(!job.Observable())
 			button.Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Children(func() {
 					jobStateIndicator(c, job.Status)
@@ -274,7 +274,7 @@ func jobRowView(c *ui.Context, controller *jobflow.Controller, s jobflow.Snapsho
 					Variant:  coss.ButtonOutline,
 					Size:     coss.ButtonIconXS,
 					Disabled: s.Loading || s.Error != "" || s.Kill.Phase == "pending",
-					Label:    "Stop task " + job.Label,
+					Label:    archiveText("停止任务 ", "Stop task ") + job.Label,
 					Key:      "job-stop-" + job.ID,
 					Content: func() {
 						if s.Kill.JobID == job.ID && s.Kill.Phase == "pending" {
@@ -299,13 +299,13 @@ func jobRowView(c *ui.Context, controller *jobflow.Controller, s jobflow.Snapsho
 				if coss.Button(c, archiveText("确认停止", "Confirm stop"), coss.ButtonOptions{
 					Variant: coss.ButtonGhost,
 					Size:    coss.ButtonXS,
-				}).Label("Confirm stop job "+job.ID).Padding(0, design.Sp(2)).Clicked() {
+				}).Label(archiveText("确认停止任务 ", "Confirm stop job ")+job.ID).Padding(0, design.Sp(2)).Clicked() {
 					controller.ConfirmKill(s.Generation, job.ID)
 				}
 				if coss.Button(c, archiveText("取消", "Cancel"), coss.ButtonOptions{
 					Variant: coss.ButtonGhost,
 					Size:    coss.ButtonXS,
-				}).Label("Cancel stop job "+job.ID).Padding(0, design.Sp(2)).Clicked() {
+				}).Label(archiveText("取消停止任务 ", "Cancel stop job ")+job.ID).Padding(0, design.Sp(2)).Clicked() {
 					controller.CancelKill(s.Generation)
 				}
 			})
@@ -332,7 +332,7 @@ func jobRowView(c *ui.Context, controller *jobflow.Controller, s jobflow.Snapsho
 func jobStateIndicator(c *ui.Context, status string) {
 	t := tk(c)
 	if status == "running" {
-		coss.Spinner(c, coss.SpinnerOptions{Size: 10}).Label("Job state: running").TextColor(t.MutedForeground)
+		coss.Spinner(c, coss.SpinnerOptions{Size: 10}).Label(archiveText("任务状态：运行中", "Job state: running")).TextColor(t.MutedForeground)
 		return
 	}
 	ink := t.Success
@@ -342,7 +342,7 @@ func jobStateIndicator(c *ui.Context, status string) {
 	case "failed":
 		ink = t.Destructive
 	}
-	ui.Box(c).Label("Job state: "+status).Size(10, 10).Shrink(0).Center().Children(func() {
+	ui.Box(c).Label(archiveText("任务状态：", "Job state: ")+status).Size(10, 10).Shrink(0).Center().Children(func() {
 		ui.Box(c).Size(6, 6).Radius(design.RadiusFull).Background(ink)
 	})
 }
@@ -385,7 +385,7 @@ func jobOutputView(c *ui.Context, controller *jobflow.Controller, s jobflow.Snap
 			if coss.Button(c, archiveText("复制", "Copy"), coss.ButtonOptions{
 				Variant:  coss.ButtonGhost,
 				Size:     coss.ButtonXS,
-				Label:    "Copy job command",
+				Label:    archiveText("复制任务命令", "Copy job command"),
 				Disabled: job.Label == "",
 			}).Clicked() {
 				mygo.Clipboard.WriteText(job.Label)
@@ -397,7 +397,7 @@ func jobOutputView(c *ui.Context, controller *jobflow.Controller, s jobflow.Snap
 				body = archiveText("（无输出）", "(no output)")
 			}
 			ui.Text(c, body).Font(theme.RenderPreferences().Code.Family).FontSize(theme.InterfaceSize(12)).TextColor(fg).FillWidth().MinWidth(0).Selectable()
-		}).Label("Job output scroll: " + job.ID).FillWidth().MinWidth(0).MaxHeight(288)
+		}).Label(archiveText("任务输出滚动区：", "Job output scroll: ") + job.ID).FillWidth().MinWidth(0).MaxHeight(288)
 	})
 }
 func jobDuration(job jobflow.Job, now time.Time) string {

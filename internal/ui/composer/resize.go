@@ -83,7 +83,7 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 	for _, axis := range []string{"height", "left", "right"} {
 		axis := axis
 		handle := ui.Box(c.Key("composer-resize-" + axis)).Absolute().Focusable().Role(ui.RoleSplitter).
-			Label("Resize composer " + axis)
+			Label(composerText("调整输入框大小 ", "Resize composer ") + axis)
 		ref := s.handle(axis)
 		handle.Bind(ref)
 		if axis == "height" {

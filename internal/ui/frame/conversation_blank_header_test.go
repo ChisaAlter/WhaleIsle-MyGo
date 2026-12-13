@@ -51,12 +51,12 @@ func TestBlankCaptionPreservesOriginalLeadingAndCornerOnly(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		workspaceSharedCaption(c, Model{Sizes: &sizes, Store: session.New(), ConversationContributions: func(c *ui.Context, _ session.ViewState, slot string) { ui.Button(c, slot).Height(28) }, WorkspaceTrailing: func(c *ui.Context, _ string, _ bool) { ui.Button(c, "native corner controls").Height(28) }}, snap, theme.Resolve("deepseek.light").Light, true)
 	}, 1000, 100)
-	for _, slot := range []string{"conversation.session.header.leading", "conversation.session.header.corner", "native corner controls", "Blank conversation caption"} {
+	for _, slot := range []string{"conversation.session.header.leading", "conversation.session.header.corner", "native corner controls", archiveText("空白对话标题栏", "Blank conversation caption")} {
 		if _, ok := tt.Find(slot); !ok {
 			t.Fatalf("missing retained %s", slot)
 		}
 	}
-	for _, label := range []string{"conversation.session.header.actions", "conversation.session.header.utilities", i18n.T(i18n.KeyLauncherOpen), "Conversation session title"} {
+	for _, label := range []string{"conversation.session.header.actions", "conversation.session.header.utilities", i18n.T(i18n.KeyLauncherOpen), archiveText("对话会话标题", "Conversation session title")} {
 		if _, ok := tt.Find(label); ok {
 			t.Fatalf("blank caption retained %s", label)
 		}

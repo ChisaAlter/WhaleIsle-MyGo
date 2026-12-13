@@ -47,11 +47,11 @@ func TestInspectorTableColumnsScrollingSelectionAndDetails(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		inspectorPresentation(c, &p, source, session.ViewState{}, theme.Default().Light, nil)
 	}, 780, 600)
-	header, ok := tt.Find("Inspector table header")
+	header, ok := tt.Find(paneLabel("检查器表头", "Inspector table header"))
 	if !ok || header.H != 30 {
 		t.Fatalf("header=%+v %v", header, ok)
 	}
-	row, ok := tt.Find("Inspector record event:1")
+	row, ok := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "event:1")
 	if !ok || row.H != 30 {
 		t.Fatalf("row=%+v %v", row, ok)
 	}
@@ -67,7 +67,7 @@ func TestInspectorTableColumnsScrollingSelectionAndDetails(t *testing.T) {
 	if p.selected != "event:1" || !tt.HasText("Raw data") {
 		t.Fatal("selection did not open raw details")
 	}
-	divider, ok := tt.Find("Inspector details divider")
+	divider, ok := tt.Find(paneLabel("检查器详情分隔条", "Inspector details divider"))
 	if !ok || divider.H != 5 || divider.Y != 360 {
 		t.Fatalf("divider=%+v", divider)
 	}
@@ -77,7 +77,7 @@ func TestInspectorTableColumnsScrollingSelectionAndDetails(t *testing.T) {
 	if p.selected != "" {
 		t.Fatal("details did not close")
 	}
-	row, ok = tt.Find("Inspector record event:1")
+	row, ok = tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "event:1")
 	if !ok {
 		t.Fatal("record row missing after closing details")
 	}
@@ -117,7 +117,7 @@ func TestInspectorPinnedControlsKeepOneInstanceAndScrollOwner(t *testing.T) {
 		t.Helper()
 		count := 0
 		for _, text := range tt.Texts() {
-			if text == "Inspector record turn" {
+			if text == paneLabel("检查器记录 ", "Inspector record ")+"turn" {
 				count++
 			}
 		}

@@ -98,7 +98,7 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 					family := f
 					currentLight := e.Draft.Light == family.ID
 					currentDark := e.Draft.Dark == family.ID
-					card := ui.Column(c.Key("theme-card-"+family.ID)).Label("Theme card "+family.LocalizedName()).MinWidth(0).Gap(0).Radius(radius).Clip().Border(.5, border).Background(surface)
+					card := ui.Column(c.Key("theme-card-"+family.ID)).Label(providerCopy("主题卡片 ", "Theme card ")+family.LocalizedName()).MinWidth(0).Gap(0).Radius(radius).Clip().Border(.5, border).Background(surface)
 					hovered := card.Hovered()
 					if hovered {
 						card.BorderColor(hoverBorder).Shadow(0, 6, 20, 0, design.SettingsThemeCardHoverShadow)
@@ -113,7 +113,7 @@ func themeLibraryPane(c *ui.Context, e *theme.Editor, colors theme.Colors, fg, m
 								e.SelectThemeHalf(true, family.ID)
 							})
 						})
-						ui.Row(c.Key("theme-foot-"+family.ID)).Label("Theme footer "+family.LocalizedName()).FillWidth().MinWidth(0).MinHeight(54.5).Wrap().Gap(design.Sp(2)).Padding(design.Sp(4.75), design.Sp(3), design.Sp(2), design.Sp(3)).AlignItems(ui.Center).
+						ui.Row(c.Key("theme-foot-"+family.ID)).Label(providerCopy("主题页脚 ", "Theme footer ")+family.LocalizedName()).FillWidth().MinWidth(0).MinHeight(54.5).Wrap().Gap(design.Sp(2)).Padding(design.Sp(4.75), design.Sp(3), design.Sp(2), design.Sp(3)).AlignItems(ui.Center).
 							BorderWidth(.5, 0, 0, 0).BorderColor(border).Children(func() {
 							ui.Text(c, family.LocalizedName()).Grow(1).MinWidth(0).SingleLine().Tooltip(family.LocalizedName()).FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(fg)
 							actions := ui.Row(c).Gap(design.Sp(0.5))
@@ -321,7 +321,7 @@ func themePreviewHalf(c *ui.Context, family theme.Family, seed theme.Seed, schem
 	root.Children(func() {
 		ui.Column(c).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Justify(ui.SpaceBetween).Gap(design.Sp(2)).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(design.Sp(2)).Children(func() {
-				ui.Box(c).Label("Theme accent "+family.LocalizedName()+" "+scheme).Size(16, 16).Shrink(0).Radius(design.RadiusMD).
+				ui.Box(c).Label(providerCopy("主题强调色 ", "Theme accent ")+family.LocalizedName()+" "+scheme).Size(16, 16).Shrink(0).Radius(design.RadiusMD).
 					Background(seedAccent).Shadow(0, 1, 3, 0, design.SettingsThemeSwatchShadow)
 				ui.Column(c).Gap(design.Sp(1)).Children(func() {
 					ui.Box(c).Size(44, 5).Shrink(0).Radius(design.SettingsRadiusSwatchBar).Background(ink.Alpha(.45))
@@ -335,7 +335,7 @@ func themePreviewHalf(c *ui.Context, family theme.Family, seed theme.Seed, schem
 			ui.Row(c).MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Opacity(.75).Children(func() {
 				ui.Text(c, switchText).SingleLine().FontSize(theme.InterfaceSize(11)).FixedLineHeight(theme.InterfaceSize(11)).TextColor(ink)
 				if (scheme == "dark") == c.Theme().Dark {
-					ui.Text(c, providerCopy("当前模式", "Current mode")).Label("Theme current mode "+family.LocalizedName()+" "+scheme).
+					ui.Text(c, providerCopy("当前模式", "Current mode")).Label(providerCopy("主题当前模式 ", "Theme current mode ")+family.LocalizedName()+" "+scheme).
 						SingleLine().Padding(design.Sp(0.25), design.Sp(1.25)).Border(0.5, ink.Alpha(0.42)).Radius(design.RadiusFull).FontSize(theme.InterfaceSize(10)).
 						FixedLineHeight(theme.InterfaceSize(14)).TextColor(ink).Opacity(.85)
 				}

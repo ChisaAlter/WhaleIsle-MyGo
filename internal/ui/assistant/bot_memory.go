@@ -100,7 +100,7 @@ func botMemoryBlock(c *ui.Context, m BotMemoryModel, blocked bool, fg, muted, ac
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantDraft2)+d.Track+" · "+d.BaseRevision).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			if !d.Remove {
 				input := d.Input
-				aTextarea(c.Key("bot-memory-entry-editor"), &input, coss.TextareaOptions{Label: "Bot memory entry", MaxLines: 9, Disabled: blocked}).OnChange(func() {
+				aTextarea(c.Key("bot-memory-entry-editor"), &input, coss.TextareaOptions{Label: i18n.Pick("机器人记忆条目", "Bot memory entry"), MaxLines: 9, Disabled: blocked}).OnChange(func() {
 					if m.OnChange != nil {
 						m.OnChange(input)
 					}

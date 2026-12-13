@@ -61,7 +61,7 @@ func TestReferenceOutsideComposerDismissal(t *testing.T) {
 			View(c, m)
 		})
 	}, 800, 600)
-	tt.Click("Composer draft")
+	tt.Click(composerText("输入草稿", "Composer draft"))
 	if _, _, _, _, open := activeSuggestion(m, d.Client); !open {
 		t.Fatal("editor click wrongly dismissed completion")
 	}

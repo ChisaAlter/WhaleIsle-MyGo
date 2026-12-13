@@ -136,7 +136,7 @@ func TestGlobalSearchShortcutFocusesActualDrawerOrSidebarInput(t *testing.T) {
 				t.Fatalf("typing went somewhere other than session search: %q", query)
 			}
 			tt.Key(0, ui.KeyDown)
-			if !tt.Focused("Open search result old-meeting") {
+			if !tt.Focused(archiveText("打开搜索结果 ", "Open search result ") + "old-meeting") {
 				t.Fatal("drawer search did not give focus to the existing session result")
 			}
 			tt.Key(0, ui.KeyEscape)

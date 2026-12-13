@@ -30,7 +30,7 @@ func TestInlineReferencesShareVisibleTextLayout(t *testing.T) {
 		for _, dark := range []bool{false, true} {
 			d := NewDraftState("Read @src/deep/path/report.go with /review then @[Team chat](dsh-session:ImEi) now")
 			tt := inlineTester(d, 900, hero, dark, nil)
-			input, _ := tt.Find("Composer draft")
+			input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 			left, _, top := d.Client.ins()
 			if len(d.Client.inlineChips) != 3 || strings.Count(d.Client.displayText, draftObject) != 3 {
 				t.Fatalf("projection=%q chips=%+v", d.Client.displayText, d.Client.inlineChips)
@@ -70,7 +70,7 @@ func TestInlineReferenceWrapAndNativeHitTests(t *testing.T) {
 	tt := inlineTester(d, 330, false, false, nil)
 	for _, width := range []int{330, 800, 270} {
 		tt.SetSize(width, 700)
-		input, _ := tt.Find("Composer draft")
+		input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 		for _, chip := range d.Client.inlineChips {
 			b := d.Client.chipRect(chip)
 			if b.X < -.1 || b.X+b.W > d.Client.wrapWidth+.1 {
@@ -234,7 +234,7 @@ func TestInlinePointerSelectionActivationEditAndMove(t *testing.T) {
 	// A drag that starts in prose selects the entire object when it crosses it.
 	d.Client.SetSelectionUTF16(0, 0)
 	tt.Frame()
-	input, _ := tt.Find("Composer draft")
+	input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	start, _, _ := d.Client.BoundsForRange(ui.TextInputRange{Start: 1, End: 1})
 	end, _, _ := d.Client.BoundsForRange(ui.TextInputRange{Start: ref.End + 1, End: ref.End + 1})
 	tt.Press(input.X+start.X, input.Y+start.Y+start.H/2)
@@ -281,7 +281,7 @@ func TestInlineRemovalEditAndChildEditorUseNativeDocument(t *testing.T) {
 		}, 600, 700)
 		ref := d.Client.references[0]
 		original := d.Text
-		if err := tt.Click("Remove reference @src/main.go"); err != nil {
+		if err := tt.Click(composerText("移除引用 ", "Remove reference ") + "@src/main.go"); err != nil {
 			t.Fatal(err)
 		}
 		if d.Text != "read now" {
@@ -362,7 +362,7 @@ func TestInlineDragStartsItsOwnUndoAfterTyping(t *testing.T) {
 	tt.Type(" ")
 	before := d.Text
 	chip, _ := tt.Find("file @a.go")
-	input, _ := tt.Find("Composer draft")
+	input, _ := tt.Find(composerText("输入草稿", "Composer draft"))
 	last, _, _ := d.Client.BoundsForRange(ui.TextInputRange{Start: ui.UTF16Len(d.Text), End: ui.UTF16Len(d.Text)})
 	tt.Press(chip.X+chip.W/2, chip.Y+chip.H/2)
 	tt.Move(input.X+last.X, input.Y+last.Y+last.H/2)
@@ -411,7 +411,7 @@ func TestInlineRemoveKeepsOtherOccurrencesAndUnfinishedTrigger(t *testing.T) {
 	if len(d.Client.references) != 1 {
 		t.Fatal("fixture trigger already frozen")
 	}
-	if err := tt.Click("Remove reference @a.go"); err != nil {
+	if err := tt.Click(composerText("移除引用 ", "Remove reference ") + "@a.go"); err != nil {
 		t.Fatal(err)
 	}
 	if d.Text != "@editing" || len(d.Client.references) != 0 {

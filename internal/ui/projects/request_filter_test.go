@@ -51,7 +51,7 @@ func TestObserverFiltersLoadedRequirementsAndPreservesReadingContext(t *testing.
 				t.Fatal(err)
 			}
 			tt.Type("FOLLOW-UP")
-			if _, active := tt.Find("Task card: active"); active || !tt.HasText("Prepare the follow-up survey") ||
+			if _, active := tt.Find(tr("任务卡片：", "Task card: ") + "active"); active || !tt.HasText("Prepare the follow-up survey") ||
 				!tt.HasText(tr("只在已加载的页面中查找。", "Only loaded pages are searched.")) {
 				t.Fatalf("loaded-title filtering failed: %q", tt.Texts())
 			}
@@ -68,11 +68,11 @@ func TestObserverFiltersLoadedRequirementsAndPreservesReadingContext(t *testing.
 			if err := tt.Click(tr("清除需求筛选", "Clear request filter")); err != nil {
 				t.Fatal(err)
 			}
-			if _, active := tt.Find("Task card: active"); !active || !tt.Focused(label) || o.requestQuery != "" {
+			if _, active := tt.Find(tr("任务卡片：", "Task card: ") + "active"); !active || !tt.Focused(label) || o.requestQuery != "" {
 				t.Fatal("clear did not restore results and input focus")
 			}
 			tt.Type("retained evidence")
-			if _, active := tt.Find("Task card: active"); !active {
+			if _, active := tt.Find(tr("任务卡片：", "Task card: ") + "active"); !active {
 				t.Fatal("filter did not match a loaded goal")
 			}
 			if catalogCalls != 0 || details != savedDetails || !slices.Equal(savedOrder, o.ReadingOrder) {

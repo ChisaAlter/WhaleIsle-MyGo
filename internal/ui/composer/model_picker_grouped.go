@@ -187,7 +187,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 		if m.Snapshot.ModelSelectionBusy {
 			caption += " …"
 		}
-		trigger := chip(c, state.Open, secondary).Bind(triggerFocus).Label("Model catalog").Tooltip(caption + "  ·  " + i18n.T(i18n.KeyComposerShortcutEsc)).MaxWidth(260).MaxWidthPercent(100).Disabled(m.Inert)
+		trigger := chip(c, state.Open, secondary).Bind(triggerFocus).Label(composerText("模型目录", "Model catalog")).Tooltip(caption + "  ·  " + i18n.T(i18n.KeyComposerShortcutEsc)).MaxWidth(260).MaxWidthPercent(100).Disabled(m.Inert)
 		triggerInk, triggerSubInk := chipInkColors(t, trigger, state.Open, secondary, muted)
 		trigger.Children(func() {
 			if hasCurrentChoice {
@@ -313,7 +313,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 					var buttons []ui.Element
 					for index, effort := range m.Snapshot.ModelEffortLabels {
 						selected := effort == m.Snapshot.SelectedModelEffort
-						button := menuRow(c).Label("Choose effort " + effort).Disabled(m.Snapshot.ModelSelectionBusy)
+						button := menuRow(c).Label(composerText("选择推理强度 ", "Choose effort ") + effort).Disabled(m.Snapshot.ModelSelectionBusy)
 						rowFg, _ := menuRowInkColors(t, button, false)
 						button.Children(func() {
 							ui.Text(c, effort).Grow(1).SingleLine().FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(rowFg)
@@ -343,7 +343,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 						}
 					}
 					for _, g := range choices {
-						button := menuRow(c).Label("Choose agent " + g.Name)
+						button := menuRow(c).Label(composerText("选择智能体 ", "Choose agent ") + g.Name)
 						rowFg, _ := menuRowInkColors(t, button, false)
 						button.Children(func() { ui.Text(c, g.Name).FontSize(design.TextChip.Size).TextColor(rowFg) })
 						buttons = append(buttons, button)
@@ -412,7 +412,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 						coss.Input(c, &state.Query, coss.InputOptions{
 							Size:        coss.InputSM,
 							Placeholder: i18n.T(i18n.KeyComposerModelSearch),
-							Label:       "Search models",
+							Label:       composerText("搜索模型", "Search models"),
 							Unstyled:    true,
 						}).AutoFocus().OnChange(func() { state.Active = 0; state.ScrollActive = true }).HandleInput(func(ev ui.InputEvent) bool {
 							if ev.Kind == ui.InputCompose {
@@ -454,7 +454,7 @@ func paintGroupedModelCatalog(c *ui.Context, m Model, height float32) {
 							ui.Text(c, g.Name).FontSize(design.TextXS.Size).FontWeight(design.WeightMedium).FixedLineHeight(design.TextXS.LineHeight).Padding(design.Sp(1.25), design.Sp(2), design.Sp(0.5), design.Sp(2)).TextColor(muted)
 							for _, choice := range g.Choices {
 								selected := choice.Label == m.Snapshot.SelectedModel
-								button := menuRow(c).Label("Choose model " + choice.Label).Disabled(m.Snapshot.ModelSelectionBusy)
+								button := menuRow(c).Label(composerText("选择模型 ", "Choose model ") + choice.Label).Disabled(m.Snapshot.ModelSelectionBusy)
 								if button.Hovered() {
 									hoveredRow = index
 									if state.HoveredIndex != index {
@@ -531,7 +531,7 @@ func inlineModelEffortActive(s session.ViewState, modelLabel, effortLabel string
 
 func paintInlineModelEffortChip(c *ui.Context, t *design.Tokens, s session.ViewState, modelLabel, effortLabel string, disabled bool, choose func(modelLabel, effortLabel string)) {
 	chip := ui.Row(c.Key("effort-chip:"+modelLabel+":"+effortLabel)).Center().Shrink(0).MinHeight(design.Sp(5)).Padding(design.Sp(0.25), design.Sp(1.25)).
-		Radius(design.RadiusFull).Role(ui.RoleButton).Label("Choose effort " + effortLabel + " for " + modelLabel).Cursor(ui.CursorPointer).Disabled(disabled)
+		Radius(design.RadiusFull).Role(ui.RoleButton).Label(composerText("选择推理强度 ", "Choose effort ") + effortLabel + composerText("，用于 ", " for ") + modelLabel).Cursor(ui.CursorPointer).Disabled(disabled)
 	active := inlineModelEffortActive(s, modelLabel, effortLabel)
 	fg := t.MutedForeground
 	bg := ui.Transparent

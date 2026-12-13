@@ -196,11 +196,11 @@ func observerTaskCard(c *ui.Context, m Model, o *ObserverState, p projectflow.Pr
 	}
 	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	state, executor, reason, next := taskCardStatus(p, card, m.Team, queue)
-	box := ui.Column(c).Label("Task card: "+card.ID).FillWidth().MinWidth(0).Gap(design.Sp(2)).Radius(design.RadiusXL).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(1, chrome.Color(colors.Border)).TextColor(chrome.Color(colors.FG))
+	box := ui.Column(c).Label(tr("任务卡片：", "Task card: ")+card.ID).FillWidth().MinWidth(0).Gap(design.Sp(2)).Radius(design.RadiusXL).Background(chrome.FrostInset(colors, m.SystemDark, chrome.Color(colors.Field))).Border(1, chrome.Color(colors.Border)).TextColor(chrome.Color(colors.FG))
 	if mode.Mode == "strip" {
 		box.Height(44).Padding(0, design.Sp(1)).Children(func() {
 			ui.Row(c).FillWidth().Height(44).MinWidth(0).AlignItems(ui.Center).Children(func() {
-				open := ui.ButtonBase(c).Label("Expand task: "+card.Title).Grow(1).MinWidth(0).Height(44).Padding(0, design.Sp(2)).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer)
+				open := ui.ButtonBase(c).Label(tr("展开任务：", "Expand task: ")+card.Title).Grow(1).MinWidth(0).Height(44).Padding(0, design.Sp(2)).BorderWidth(0).Background(ui.Transparent).Cursor(ui.CursorPointer)
 				open.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 						taskStateDot(c, card.Status, chrome.Color(colors.Accent))

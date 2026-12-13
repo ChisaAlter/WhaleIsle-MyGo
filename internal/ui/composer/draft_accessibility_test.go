@@ -27,7 +27,7 @@ func TestNativeDraftAccessibleReplacementUsesDraftHistoryAndSend(t *testing.T) {
 			if info := client.input.TextInputAccessibility(); !info.Multiline || info.Placeholder != composerPlaceholder(m) || info.Password || info.ReadOnly {
 				t.Fatalf("composer accessibility metadata: %+v", info)
 			}
-			if err := tt.SetValue("Composer draft", "新😀草稿\n第二行"); err != nil {
+			if err := tt.SetValue(composerText("输入草稿", "Composer draft"), "新😀草稿\n第二行"); err != nil {
 				t.Fatal(err)
 			}
 			if draft != "新😀草稿\n第二行" || sent != "" {
@@ -67,11 +67,11 @@ func TestNativeDraftAccessibleReplacementClearsMarkedTextAndRejectsInert(t *test
 	client := NewDraftClient(&draft)
 	m := Model{Draft: &draft, TextInput: client, UseTextInputClient: true, WorkspaceRoot: "fixture"}
 	tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 600, 600)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Compose("候选", 2)
-	if err := tt.SetValue("Composer draft", "全新值😀"); err != nil {
+	if err := tt.SetValue(composerText("输入草稿", "Composer draft"), "全新值😀"); err != nil {
 		t.Fatal(err)
 	}
 	if _, marked := client.MarkedRange(); marked || draft != "全新值😀" || client.typing.composing || client.compositionPending != nil {
@@ -83,7 +83,7 @@ func TestNativeDraftAccessibleReplacementClearsMarkedTextAndRejectsInert(t *test
 	}
 	m.Inert = true
 	tt.Frame()
-	if err := tt.SetValue("Composer draft", "forbidden"); err == nil || draft != "全新值😀!" {
+	if err := tt.SetValue(composerText("输入草稿", "Composer draft"), "forbidden"); err == nil || draft != "全新值😀!" {
 		t.Fatal("inert composer accepted accessible editing", err, draft)
 	}
 }

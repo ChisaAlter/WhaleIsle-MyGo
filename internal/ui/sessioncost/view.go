@@ -376,7 +376,7 @@ func View(c *ui.Context, m Model, muted ui.Color) {
 	// would let it sit flush the moment both switches are off or no usage has
 	// landed yet. The 4 DIP card gap lives on the composer region's pad; the
 	// 4 DIP bottom pad below mirrors .root's inset.
-	ui.Column(c).Key("composer-dock").Label("Composer dock").FillWidth().MinHeight(24).Padding(0, design.Sp(2), design.Sp(1), design.Sp(2)).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Key("composer-dock").Label(costText("输入栏停靠区", "Composer dock")).FillWidth().MinHeight(24).Padding(0, design.Sp(2), design.Sp(1), design.Sp(2)).Gap(design.Sp(1)).AlignItems(ui.Center).Children(func() {
 		dockLine(c, m, r, stats, muted)
 		if !show {
 			return

@@ -43,7 +43,7 @@ func inspectorToolbar(c *ui.Context, p *SessionInspectorPaneState, source sessio
 	_ = colors
 	t := tk(c)
 	ink, border := t.Foreground, t.Border
-	toolbar := ui.Row(c.Key("inspector-toolbar")).Label("Inspector toolbar").FillWidth().Shrink(0).Gap(design.Sp(2)).Padding(design.Sp(1.5), design.Sp(2)).
+	toolbar := ui.Row(c.Key("inspector-toolbar")).Label(paneLabel("检查器工具栏", "Inspector toolbar")).FillWidth().Shrink(0).Gap(design.Sp(2)).Padding(design.Sp(1.5), design.Sp(2)).
 		AlignItems(ui.Center).FontSize(11).TextColor(ink).BorderWidth(0, 0, design.BorderWidth/2, 0).BorderColor(border)
 	toolbar.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
@@ -229,7 +229,7 @@ func inspectorTable(c *ui.Context, p *SessionInspectorPaneState, rows []session.
 	t := tk(c)
 	depths, _, branches, shown := p.cachedTableProjection(rows)
 	p.pulse.updateRows(rows, c.Now())
-	viewport := ui.ScrollHorizontal(c.Key("inspector-table-x")).Label("Inspector table horizontal scroll").TrackScroll(&p.tableX).Grow(1).MinHeight(0).FillWidth()
+	viewport := ui.ScrollHorizontal(c.Key("inspector-table-x")).Label(paneLabel("检查器表格横向滚动", "Inspector table horizontal scroll")).TrackScroll(&p.tableX).Grow(1).MinHeight(0).FillWidth()
 	width := max(float32(660), viewport.Bounds().W)
 	viewport.Children(func() {
 		ui.Column(c.Key("inspector-table")).Role(ui.RoleTable).Label(paneLabel("会话数据诊断", "Session Log")).Width(width).FillHeight().Font(inspectorFont()).FontSize(11).TextColor(t.Foreground).Children(func() {
@@ -298,7 +298,7 @@ func inspectorCell(c *ui.Context, width float32) ui.Element {
 func inspectorTableHeader(c *ui.Context, p *SessionInspectorPaneState, rows []session.InspectorRecord, width float32, colors theme.Colors) {
 	_ = colors
 	t := tk(c)
-	ui.Row(c.Key("inspector-table-header")).Role(ui.RoleRow).Label("Inspector table header").FillWidth().Height(inspectorRowHeight).Shrink(0).FontWeight(design.WeightBold).Background(frameInsetBg(t)).BorderWidth(0, 0, design.BorderWidth/2, 0).BorderColor(t.Border).Children(func() {
+	ui.Row(c.Key("inspector-table-header")).Role(ui.RoleRow).Label(paneLabel("检查器表头", "Inspector table header")).FillWidth().Height(inspectorRowHeight).Shrink(0).FontWeight(design.WeightBold).Background(frameInsetBg(t)).BorderWidth(0, 0, design.BorderWidth/2, 0).BorderColor(t.Border).Children(func() {
 		inspectorCell(c, 64).Role(ui.RoleColumnHeader).Children(func() { inspectorText(c, paneLabel("序号", "ID")).Tooltip(paneLabel("序号", "Index")) })
 		inspectorCell(c, 190).Role(ui.RoleColumnHeader).Gap(design.Sp(1.5)).Children(func() { inspectorText(c, paneLabel("类型", "Type")); inspectorTypeFilter(c, p, rows) })
 		inspectorCell(c, 65).Role(ui.RoleColumnHeader).Children(func() { inspectorText(c, "T/S") })
@@ -341,7 +341,7 @@ func inspectorTableRowWithDisplay(c *ui.Context, p *SessionInspectorPaneState, r
 	if context {
 		ink = t.MutedForeground
 	}
-	container := ui.Row(c).Role(ui.RoleRow).Label("Inspector record "+row.Key).Checked(p.selected == row.Key).FillWidth().Height(inspectorRowHeight).Shrink(0).BorderWidth(0, 0, design.BorderWidth/2, 0).BorderColor(t.Border)
+	container := ui.Row(c).Role(ui.RoleRow).Label(paneLabel("检查器记录 ", "Inspector record ")+row.Key).Checked(p.selected == row.Key).FillWidth().Height(inspectorRowHeight).Shrink(0).BorderWidth(0, 0, design.BorderWidth/2, 0).BorderColor(t.Border)
 	if container.Hovered() || p.selected == row.Key {
 		container.Background(t.Accent)
 	}

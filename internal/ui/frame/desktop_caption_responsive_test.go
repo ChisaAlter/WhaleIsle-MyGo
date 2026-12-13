@@ -70,7 +70,7 @@ func TestDesktopNarrowCaptionPanelAndTerminalRemainClickable(t *testing.T) {
 					t.Fatalf("%q unreachable %+v found%v", label, r, ok)
 				}
 			}
-			title, ok := tt.Find("Conversation session title")
+			title, ok := tt.Find(archiveText("对话会话标题", "Conversation session title"))
 			if !ok || title.Y != 12 || title.H != 32 {
 				t.Fatalf("title left caption row %+v found%v", title, ok)
 			}

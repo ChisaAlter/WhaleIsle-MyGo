@@ -50,7 +50,7 @@ func repairView(c *ui.Context, m Model) {
 				for _, o := range v.Outcomes {
 					if o.Result != nil {
 						r := o.Result
-						pagekit.Body(c, o.SessionID+fmt.Sprintf(" · %d events · %d → %d bytes", r.Repaired, r.BytesBefore, r.BytesAfter)).FillWidth()
+						pagekit.Body(c, o.SessionID+fmt.Sprintf(usageText(" · %d 条事件 · %d → %d 字节", " · %d events · %d → %d bytes"), r.Repaired, r.BytesBefore, r.BytesAfter)).FillWidth()
 						pagekit.Caption(c, usageText("宿主备份：", "Host backup: ")+r.Backup).FillWidth()
 					} else {
 						pagekit.Danger(c, usageText("未确认成功：", "Success not confirmed: ")+o.SessionID+" · "+o.Err.SentenceText()).FillWidth()

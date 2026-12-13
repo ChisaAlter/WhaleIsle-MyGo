@@ -46,7 +46,7 @@ func TestInertComposerCardOpensWorkspaceWithoutEditingOrSubmitting(t *testing.T)
 				View(c, Model{Draft: &draft, TextInput: client, UseTextInputClient: native, Hero: true,
 					WorkspaceRoot: "C:/global-default", Inert: inert, OnRequestWorkspace: func() { picked++ }, OnSubmit: func() { sent++ }})
 			}, 700, 500)
-			if tt.Focused("Composer draft") {
+			if tt.Focused(composerText("输入草稿", "Composer draft")) {
 				t.Fatal("inert input received focus")
 			}
 			// The inert card offers the workspace entry but never presents the
@@ -57,7 +57,7 @@ func TestInertComposerCardOpensWorkspaceWithoutEditingOrSubmitting(t *testing.T)
 			if !tt.HasText(i18n.T(i18n.KeyChatHeroChooseWorkspace)) {
 				t.Fatalf("inert composer lost the workspace entry: %v", tt.Texts())
 			}
-			if err := tt.Click("Composer draft"); err != nil {
+			if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 				t.Fatal(err)
 			}
 			if picked != 1 {
@@ -72,7 +72,7 @@ func TestInertComposerCardOpensWorkspaceWithoutEditingOrSubmitting(t *testing.T)
 			if picked != 3 {
 				t.Fatalf("Space did not open picker: %d", picked)
 			}
-			card, _ := tt.Find("Composer card")
+			card, _ := tt.Find(composerText("输入卡片", "Composer card"))
 			tt.ClickAt(card.X+card.W-20, card.Y+card.H-20)
 			if picked != 4 || sent != 0 {
 				t.Fatalf("toolbar escaped workspace target: picked=%d sent=%d", picked, sent)
@@ -82,7 +82,7 @@ func TestInertComposerCardOpensWorkspaceWithoutEditingOrSubmitting(t *testing.T)
 			}
 			inert = false
 			tt.Frame()
-			if err := tt.Click("Composer draft"); err != nil {
+			if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 				t.Fatal(err)
 			}
 			tt.Key(ui.Cmd, ui.KeyA)
@@ -93,7 +93,7 @@ func TestInertComposerCardOpensWorkspaceWithoutEditingOrSubmitting(t *testing.T)
 			inert = true
 			tt.Frame()
 			tt.Type("stale native input")
-			if draft != "chosen workspace draft" || tt.Focused("Composer draft") {
+			if draft != "chosen workspace draft" || tt.Focused(composerText("输入草稿", "Composer draft")) {
 				t.Fatal("removed workspace retained input ownership")
 			}
 		})

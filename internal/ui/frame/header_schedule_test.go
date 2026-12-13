@@ -36,7 +36,7 @@ func TestScheduleHeaderZeroOneManyOwnerAndPopoverBounds(t *testing.T) {
 				ui.Text(c, "Session header").Grow(1)
 				scheduleHeaderView(c, m, snap, "viewer", theme.Resolve("deepseek.light").Light)
 			})
-			ui.Text(c, "Conversation body")
+			ui.Text(c, archiveText("对话正文", "Conversation body"))
 		})
 	}, 900, 700)
 	if _, ok := tt.Find("Scheduled tasks"); ok {
@@ -50,7 +50,7 @@ func TestScheduleHeaderZeroOneManyOwnerAndPopoverBounds(t *testing.T) {
 	if len(opened) != 1 || opened[0].ID != "first" || opened[0].SessionID != "viewer" {
 		t.Fatalf("sole task not direct-open: %+v", opened)
 	}
-	if _, ok := tt.Find("Scheduled tasks popover"); ok {
+	if _, ok := tt.Find(archiveText("定时任务弹窗", "Scheduled tasks popover")); ok {
 		t.Fatal("sole task unnecessarily opened list")
 	}
 	second := row
@@ -66,7 +66,7 @@ func TestScheduleHeaderZeroOneManyOwnerAndPopoverBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	trigger, _ := tt.Find("2 scheduled tasks")
-	popup, ok := tt.Find("Scheduled tasks popover")
+	popup, ok := tt.Find(archiveText("定时任务弹窗", "Scheduled tasks popover"))
 	if !ok || popup.W != 336 || popup.H > 420 || popup.X < 16 || popup.X+popup.W > 884 || popup.Y < trigger.Y+trigger.H+5 {
 		t.Fatalf("schedule overlay: %+v", popup)
 	}
@@ -74,7 +74,7 @@ func TestScheduleHeaderZeroOneManyOwnerAndPopoverBounds(t *testing.T) {
 		t.Fatal("header listed foreign session task")
 	}
 	headerSnapshot(t, tt, "schedule-header-many")
-	if err := tt.Click("Open scheduled task: Morning task"); err != nil {
+	if err := tt.Click(archiveText("打开定时任务：", "Open scheduled task: ") + "Morning task"); err != nil {
 		t.Fatal(err)
 	}
 	if len(opened) != 2 || opened[1].Origin != origin {
@@ -85,7 +85,7 @@ func TestScheduleHeaderZeroOneManyOwnerAndPopoverBounds(t *testing.T) {
 	if err := tt.Click("2 scheduled tasks"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tt.Find("Loading scheduled tasks"); !ok {
+	if _, ok := tt.Find(archiveText("正在加载定时任务", "Loading scheduled tasks")); !ok {
 		t.Fatal("retained schedule loading state missing")
 	}
 	snap.Loading = false
@@ -101,7 +101,7 @@ func TestScheduleHeaderZeroOneManyOwnerAndPopoverBounds(t *testing.T) {
 	if err := tt.Click("2 scheduled tasks"); err != nil {
 		t.Fatal(err)
 	}
-	popup, _ = tt.Find("Scheduled tasks popover")
+	popup, _ = tt.Find(archiveText("定时任务弹窗", "Scheduled tasks popover"))
 	if popup.W != 328 || popup.X < 16 || popup.X+popup.W > 344 || popup.H > 280 {
 		t.Fatalf("narrow schedule popup: %+v", popup)
 	}
@@ -177,7 +177,7 @@ func TestScheduleHeaderDeletionUsesCapturedOwningSession(t *testing.T) {
 	if err := tt.Click("2 scheduled tasks"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Delete scheduled task: First task"); err != nil {
+	if err := tt.Click(archiveText("删除定时任务：", "Delete scheduled task: ") + "First task"); err != nil {
 		t.Fatal(err)
 	}
 	select {

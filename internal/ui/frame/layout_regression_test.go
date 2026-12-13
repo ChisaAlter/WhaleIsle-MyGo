@@ -239,7 +239,7 @@ func TestHeroComposerCardFitsCenterWithOriginalClearance(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		View(c, Model{Store: session.New(), Sizes: &sizes, RightPaneOpen: true, Draft: &draft})
 	}, 1200, 800)
-	card, ok := tt.Find("Composer card")
+	card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("composer card missing")
 	}
@@ -265,7 +265,7 @@ func TestPopulatedComposerCardKeepsSharedAxisAndFitsCenter(t *testing.T) {
 				m := Model{Store: session.New(), Sizes: &sizes, FilePaneWidth: &right, RightPaneOpen: true, Draft: &draft}
 				ui.Column(c).Fill().Children(func() { mainRow(c, m, snap, colors, chrome.Color(colors.Border), chrome.Color(colors.Muted)) })
 			}, viewport, 800)
-			card, ok := tt.Find("Composer card")
+			card, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 			if !ok {
 				t.Fatal("composer missing")
 			}
@@ -315,10 +315,10 @@ func TestTerminalTogglePreservesComposerFocusAndSelection(t *testing.T) {
 			tt := ui.NewTester(func(c *ui.Context) {
 				View(c, Model{Store: store, Sizes: &sizes, Draft: &draft, UseComposerTextInput: native, ComposerTextInput: client, RightPaneOpen: rightOpen})
 			}, 1200, 800)
-			if err := tt.Click("Composer draft"); err != nil {
+			if err := tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 				t.Fatal(err)
 			}
-			if !tt.Focused("Composer draft") {
+			if !tt.Focused(archiveText("输入草稿", "Composer draft")) {
 				t.Fatal("editable composer never acquired initial focus")
 			}
 			if native {
@@ -327,13 +327,13 @@ func TestTerminalTogglePreservesComposerFocusAndSelection(t *testing.T) {
 			} else {
 				tt.Key(ui.Cmd, ui.KeyA)
 			}
-			if !tt.Focused("Composer draft") {
+			if !tt.Focused(archiveText("输入草稿", "Composer draft")) {
 				t.Fatal("selection setup lost composer focus before terminal toggle")
 			}
 			for _, bottom := range []float32{180, 0, 180, 0} {
 				sizes.Bottom = bottom
 				tt.Frame()
-				if !tt.Focused("Composer draft") {
+				if !tt.Focused(archiveText("输入草稿", "Composer draft")) {
 					t.Fatalf("terminal%v lost composer focus", bottom)
 				}
 				if native && client.Selection().Range != (ui.TextInputRange{Start: 1, End: 4}) {
@@ -342,14 +342,14 @@ func TestTerminalTogglePreservesComposerFocusAndSelection(t *testing.T) {
 			}
 			for _, width := range []int{900, 1600} {
 				tt.SetSize(width, 800)
-				if !tt.Focused("Composer draft") {
+				if !tt.Focused(archiveText("输入草稿", "Composer draft")) {
 					t.Fatalf("width%d lost composer focus", width)
 				}
 			}
 			for _, open := range []bool{false, true} {
 				rightOpen = open
 				tt.Frame()
-				if !tt.Focused("Composer draft") {
+				if !tt.Focused(archiveText("输入草稿", "Composer draft")) {
 					t.Fatalf("right open%v lost composer focus", open)
 				}
 			}
@@ -388,7 +388,7 @@ func TestTerminalToggleDoesNotStealFocusFromSidebar(t *testing.T) {
 			for _, bottom := range []float32{180, 0, 180, 0} {
 				sizes.Bottom = bottom
 				tt.Frame()
-				if !tt.Focused(label) || tt.Focused("Composer draft") {
+				if !tt.Focused(label) || tt.Focused(archiveText("输入草稿", "Composer draft")) {
 					t.Fatalf("terminal%v stole sidebar focus", bottom)
 				}
 			}
@@ -401,7 +401,7 @@ func TestTerminalToggleDoesNotStealFocusFromSidebar(t *testing.T) {
 				if width < 1024 && SidebarCollapsedWidth() == 0 {
 					// macOS has no collapsed rail: this control is intentionally
 					// unmounted by desktop auto-collapse, so it cannot retain focus.
-					if tt.Focused("Composer draft") {
+					if tt.Focused(archiveText("输入草稿", "Composer draft")) {
 						t.Fatal("auto-collapse moved focus into composer")
 					}
 					continue
@@ -410,8 +410,8 @@ func TestTerminalToggleDoesNotStealFocusFromSidebar(t *testing.T) {
 				if !visible || seat.W <= 0 || seat.H <= 0 {
 					t.Fatalf("width%d unmounted sidebar account seat: %+v", width, seat)
 				}
-				if !tt.Focused(label) || tt.Focused("Composer draft") {
-					t.Fatalf("width%d changed account focus: seat=%+v focused=%v composer=%v", width, seat, tt.Focused(label), tt.Focused("Composer draft"))
+				if !tt.Focused(label) || tt.Focused(archiveText("输入草稿", "Composer draft")) {
+					t.Fatalf("width%d changed account focus: seat=%+v focused=%v composer=%v", width, seat, tt.Focused(label), tt.Focused(archiveText("输入草稿", "Composer draft")))
 				}
 			}
 			if draft != "ABCDE" {

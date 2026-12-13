@@ -199,7 +199,7 @@ func (p *Panel) timingEditorBody(c *ui.Context, d *taskDraft) {
 					if coss.Input(c, &quantity, coss.InputOptions{
 						Key:   "schedule-interval-input",
 						Size:  coss.InputSM,
-						Label: "Task repeat interval",
+						Label: scheduleText("任务重复间隔", "Task repeat interval"),
 					}).TextAlign(ui.Center).Changed() {
 						if value, err := strconv.ParseFloat(quantity, 64); err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) {
 							d.Seconds = strconv.FormatFloat(math.Round(value*float64(factor)), 'f', 0, 64)
@@ -322,8 +322,8 @@ func (p *Panel) cronEditor(c *ui.Context, d *taskDraft) {
 				if coss.Input(c, &expr, coss.InputOptions{
 					Key:         "schedule-cron-expr",
 					Size:        coss.InputSM,
-					Label:       "Cron expression",
-					Placeholder: "minute hour day month weekday",
+					Label:       scheduleText("Cron 表达式", "Cron expression"),
+					Placeholder: scheduleText("分 时 日 月 周", "minute hour day month weekday"),
 					Invalid:     err != nil,
 				}).Changed() {
 					d.Expression = expr

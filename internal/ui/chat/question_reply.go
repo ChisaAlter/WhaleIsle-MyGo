@@ -19,7 +19,7 @@ func QuestionReplyView(c *ui.Context, msg session.Message, scope string, palette
 	root := ui.Column(c.Key(fmt.Sprintf("question-reply:%s:%s:%g", scope, msg.ID, msg.Seq))).FillWidth().Gap(design.Sp(1.25))
 	open := ui.Local(root, "open", func() bool { return false })
 	root.Children(func() {
-		if stdButton(c, palette, i18n.T(i18n.KeyChatQuestionEarlier), buttonGhost, false).Label("Question reply details " + msg.ID).Clicked() {
+		if stdButton(c, palette, i18n.T(i18n.KeyChatQuestionEarlier), buttonGhost, false).Label(i18n.Pick("问题回复详情 ", "Question reply details ") + msg.ID).Clicked() {
 			*open = !*open
 		}
 		if !*open {
@@ -70,7 +70,7 @@ func QuestionReplyView(c *ui.Context, msg session.Message, scope string, palette
 			if data.Time > 0 {
 				ui.Text(c, formatMessageClock(data.Time, c.Now())).FontSize(11).TextColor(muted)
 			}
-			if stdButton(c, palette, i18n.T(i18n.KeyChatQuestionCopyReply), buttonGhost, false).Label("Copy question reply " + msg.ID).Clicked() {
+			if stdButton(c, palette, i18n.T(i18n.KeyChatQuestionCopyReply), buttonGhost, false).Label(i18n.Pick("复制问题回复 ", "Copy question reply ") + msg.ID).Clicked() {
 				c.WriteClipboard(questionReplyClipboard(data))
 			}
 		})

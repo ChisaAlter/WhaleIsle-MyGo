@@ -437,7 +437,7 @@ func trajectoryLinks(c *ui.Context, m TrajectoryModel, base *trajectoryBaseMemo,
 			{"Result", resultTarget},
 		} {
 			if item.id != "" {
-				if coss.Button(c, item.label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label("Trajectory jump " + item.label).Clicked() {
+				if coss.Button(c, item.label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS}).Label(trajectoryText("跳转轨迹 ", "Trajectory jump ") + item.label).Clicked() {
 					*selected = item.id
 				}
 			}

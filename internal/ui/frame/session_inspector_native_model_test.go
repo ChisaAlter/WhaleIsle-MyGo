@@ -226,12 +226,12 @@ func TestInspectorNativeGroupAndTypedReferenceControls(t *testing.T) {
 	if err := tt.Click("Collapse children process"); err != nil {
 		t.Fatal(err)
 	}
-	if _, visible := tt.Find("Inspector record chat:reasoning"); visible {
+	if _, visible := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "chat:reasoning"); visible {
 		t.Fatal("native Group did not collapse its members")
 	}
 	p.navigation.Picked = &chat.InspectorTarget{ID: "reasoning", GroupPart: "reasoning"}
 	tt.Frame()
-	if _, visible := tt.Find("Inspector record chat:reasoning"); !visible || p.selected != "chat:reasoning" {
+	if _, visible := tt.Find(paneLabel("检查器记录 ", "Inspector record ") + "chat:reasoning"); !visible || p.selected != "chat:reasoning" {
 		t.Fatal("pick did not reveal the folded member")
 	}
 	if err := tt.Click("Open Loaded Turn · 0"); err != nil {

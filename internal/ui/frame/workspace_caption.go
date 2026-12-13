@@ -314,7 +314,7 @@ func conversationViewTabs(c *ui.Context, m Model, colors theme.Colors, compact b
 	ui.ScrollHorizontal(c.Key("conversation-view-scroll")).FillWidth().MinWidth(0).Height(28).Shrink(0).
 		BorderWidth(0, 0, design.BorderWidth/2, 0).BorderColor(t.Border).Children(func() {
 		tabs := ui.TabsBase(c.Key("conversation-view-tabs"), &selected, len(ids))
-		tabs.List.Label("Conversation views").MinWidth(0).Height(28).Shrink(0).AlignItems(ui.Start).Gap(design.Sp(9)).Padding(0, design.Sp(7), 0, leftInset).Children(func() {
+		tabs.List.Label(archiveText("对话视图", "Conversation views")).MinWidth(0).Height(28).Shrink(0).AlignItems(ui.Start).Gap(design.Sp(9)).Padding(0, design.Sp(7), 0, leftInset).Children(func() {
 			for index, id := range ids {
 				ink := t.MutedForeground
 				if selected == index {

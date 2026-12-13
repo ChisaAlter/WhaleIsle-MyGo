@@ -13,29 +13,29 @@ func TestACPAgentModelKeyboardAndMissingCurrentBack(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintModelPicker(c, Model{Snapshot: snap, OnModelChange: func(v string) { chosen = v }}, 24)
 	}, 800, 600)
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	// Root autofocus begins on Model, Up reaches the new Agent row.
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.KeyRight)
-	if _, ok := tt.Find("Choose agent Local ACP"); !ok {
+	if _, ok := tt.Find(composerText("选择智能体 ", "Choose agent ") + "Local ACP"); !ok {
 		t.Fatal("Agent row missing from keyboard navigation")
 	}
 	tt.Key(0, ui.KeyEscape)
 	if err := tt.Click("Agent  DeepSeek Harness  ›"); err != nil {
 		t.Fatal("escape failed to return from missing-current Agent pane", err)
 	}
-	if err := tt.Click("Choose agent Local ACP"); err != nil {
+	if err := tt.Click(composerText("选择智能体 ", "Choose agent ") + "Local ACP"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tt.Find("Choose model DS"); ok {
+	if _, ok := tt.Find(composerText("选择模型 ", "Choose model ") + "DS"); ok {
 		t.Fatal("Harness model leaked into ACP selection")
 	}
-	if err := tt.Click("Choose model ACP Fast"); err != nil {
+	if err := tt.Click(composerText("选择模型 ", "Choose model ") + "ACP Fast"); err != nil {
 		t.Fatal(err)
 	}
-	if chosen != "ACP Fast" || snap.SelectedModel != "retired" || !tt.Focused("Model catalog") {
+	if chosen != "ACP Fast" || snap.SelectedModel != "retired" || !tt.Focused(composerText("模型目录", "Model catalog")) {
 		t.Fatal(chosen)
 	}
 }

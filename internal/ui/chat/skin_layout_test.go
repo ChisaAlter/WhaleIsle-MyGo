@@ -2,6 +2,7 @@ package chat
 
 import (
 	"testing"
+	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/ui/design"
@@ -24,7 +25,7 @@ func TestSkinUserBubbleUsesInstalledFourCornerRadiiAndSurface(t *testing.T) {
 				userMessageView(c, Model{ThemeID: theme.IDSystem, SystemDark: dark, ContentWidth: 720}, presentationMessage(body), theme.Colors{}, nil, body, nil)
 			})
 		}, 800, 100)
-		r, ok := tt.Find("User message bubble")
+		r, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble"))
 		if !ok {
 			t.Fatal("bubble missing")
 		}

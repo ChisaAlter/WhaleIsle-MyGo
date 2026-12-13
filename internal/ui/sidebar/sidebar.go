@@ -723,7 +723,7 @@ func rowSessionPtr(c *ui.Context, it session.Item, depth int, m *Model, fg, mute
 						ui.Text(c, m.sessionContext).Label("Workspace " + it.SessionID).MaxWidth(64).MinWidth(0).
 							FontSize(fs(10)).FixedLineHeight(16).TextColor(muted).SingleLine().Tooltip(m.sessionContext)
 					} else {
-						ui.Text(c, sessionTrailingLabel(status, it.UpdatedAt)).Label("Session time " + it.SessionID).
+						ui.Text(c, sessionTrailingLabel(status, it.UpdatedAt)).Label(workspaceText("会话时间 ", "Session time ") + it.SessionID).
 							FontSize(fs(10)).FixedLineHeight(16).TextColor(muted).SingleLine()
 						if it.Pinned {
 							sessionPinIndicator(c, it.SessionID, muted)

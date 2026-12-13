@@ -137,7 +137,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 			})
 		}, 400, 200)
 		tt.Frame()
-		triggerRect, ok := tt.Find("Context occupancy")
+		triggerRect, ok := tt.Find(composerText("上下文占用", "Context occupancy"))
 		if !ok {
 			t.Fatal("context meter trigger missing")
 		}

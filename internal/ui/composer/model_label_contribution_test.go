@@ -116,10 +116,10 @@ func TestModelPickerUnknownCurrentHasNoInferredBadge(t *testing.T) {
 	if _, ok := tt.Find(snap.SelectedModel); !ok {
 		t.Fatal("unknown current route lost its owner's fallback")
 	}
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := tt.Find("Choose model account opaque key"); !ok {
+	if _, ok := tt.Find(composerText("选择模型 ", "Choose model ") + "account opaque key"); !ok {
 		t.Fatal("unknown current route could not open the real model choices")
 	}
 	if modelBadgeCount(tt) != 2 {
@@ -137,7 +137,7 @@ func TestModelPickerColdUnknownDoesNotInventSeat(t *testing.T) {
 		tt := ui.NewTester(func(c *ui.Context) {
 			paintModelPicker(c, Model{Snapshot: snap}, 28)
 		}, 600, 100)
-		if _, ok := tt.Find("Model catalog"); ok || modelBadgeCount(tt) != 0 || tt.HasText("DeepSeek-V4.1-Flash") {
+		if _, ok := tt.Find(composerText("模型目录", "Model catalog")); ok || modelBadgeCount(tt) != 0 || tt.HasText("DeepSeek-V4.1-Flash") {
 			t.Fatal("unknown or unavailable model owner invented a local seat")
 		}
 	}
@@ -153,12 +153,12 @@ func TestModelPickerLabelAndOwnerWithdrawalsHaveDifferentLifetimes(t *testing.T)
 	if modelBadgeCount(tt) != 1 {
 		t.Fatal("actual trigger is missing its label contribution")
 	}
-	trigger, triggerOK := tt.Find("Model catalog")
+	trigger, triggerOK := tt.Find(composerText("模型目录", "Model catalog"))
 	badge, badgeOK := tt.Find("1017")
 	if !triggerOK || !badgeOK || badge.X < trigger.X || badge.X+badge.W > trigger.X+trigger.W+.1 {
 		t.Fatal("trigger badge is outside its owning control")
 	}
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	if modelBadgeCount(tt) != 2 {
@@ -170,7 +170,7 @@ func TestModelPickerLabelAndOwnerWithdrawalsHaveDifferentLifetimes(t *testing.T)
 	if modelBadgeCount(tt) != 3 {
 		t.Fatal("matching selected and unselected options must both be marked")
 	}
-	if err := tt.Click("Search models"); err != nil {
+	if err := tt.Click(composerText("搜索模型", "Search models")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("Flash")
@@ -179,10 +179,10 @@ func TestModelPickerLabelAndOwnerWithdrawalsHaveDifferentLifetimes(t *testing.T)
 	if modelBadgeCount(tt) != 0 {
 		t.Fatal("withdrawn label adapter remained visible")
 	}
-	if _, ok := tt.Find("Search models"); !ok {
+	if _, ok := tt.Find(composerText("搜索模型", "Search models")); !ok {
 		t.Fatal("label-only withdrawal closed the owner's menu")
 	}
-	if _, ok := tt.Find("Choose model small opaque key"); ok {
+	if _, ok := tt.Find(composerText("选择模型 ", "Choose model ") + "small opaque key"); ok {
 		t.Fatal("label-only withdrawal discarded the active filter")
 	}
 	snap.NativeContributions.ModelLabel1017 = true
@@ -190,34 +190,34 @@ func TestModelPickerLabelAndOwnerWithdrawalsHaveDifferentLifetimes(t *testing.T)
 	if modelBadgeCount(tt) != 3 {
 		t.Fatal("label remount lost the retained menu or option contributions")
 	}
-	if err := tt.Click("Choose model account opaque key"); err != nil {
+	if err := tt.Click(composerText("选择模型 ", "Choose model ") + "account opaque key"); err != nil {
 		t.Fatal(err)
 	}
 	if chosen != "account opaque key" || snap.SelectedModel != "official opaque key" {
 		t.Fatal("decorated selection changed the opaque route or invented Host acknowledgement")
 	}
-	if err := tt.Click("Model catalog"); err != nil {
+	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyRight)
 	snap.NativeContributions.ModelCommand = false
 	tt.Frame()
-	for _, label := range []string{"Model catalog", "Search models", "1017"} {
+	for _, label := range []string{composerText("模型目录", "Model catalog"), composerText("搜索模型", "Search models"), "1017"} {
 		if _, ok := tt.Find(label); ok {
 			t.Fatalf("owner withdrawal retained %q", label)
 		}
 	}
 	snap.NativeContributions.ModelCommand = true
 	tt.Frame()
-	if _, ok := tt.Find("Model catalog"); !ok {
+	if _, ok := tt.Find(composerText("模型目录", "Model catalog")); !ok {
 		t.Fatal("model owner remount did not restore its seat")
 	}
-	if _, ok := tt.Find("Search models"); ok {
+	if _, ok := tt.Find(composerText("搜索模型", "Search models")); ok {
 		t.Fatal("withdrawn owner's local popup survived remount")
 	}
 	snap.NativeContributions.Known = false
 	tt.Frame()
-	if _, ok := tt.Find("Model catalog"); ok {
+	if _, ok := tt.Find(composerText("模型目录", "Model catalog")); ok {
 		t.Fatal("unknown contribution state retained the model seat")
 	}
 	if chosen != "account opaque key" || snap.ModelChoices[chosen].Model != "deepseek-flash" {

@@ -71,7 +71,7 @@ func TestMarketReadmeEmptyDoesNotMountSection(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		marketReadme(c, Model{}, "  \n")
 	}, 400, 400)
-	if _, ok := tt.Find("Repository README"); ok {
+	if _, ok := tt.Find(marketText("仓库说明文档", "Repository README")); ok {
 		t.Fatal("empty details mounted an empty README section")
 	}
 }
@@ -148,7 +148,7 @@ func TestMarketReadmeSourceListAndRuleGeometry(t *testing.T) {
 		before, first := find("Before list"), find("First item")
 		nestedFirst, nestedSecond := find("Nested first"), find("Nested second")
 		second, after := find("Second item"), find("After list")
-		rule, ok := tt.Find("Markdown thematic break")
+		rule, ok := tt.Find(i18n.Pick("Markdown 分隔线", "Markdown thematic break"))
 		afterRule := find("After rule")
 		if first.X-before.X != 18 || nestedFirst.X-first.X != 18 || first.Y-before.Y-before.H != 16 ||
 			nestedFirst.Y-first.Y-first.H != 4 || nestedSecond.Y-nestedFirst.Y-nestedFirst.H != 6 ||
@@ -233,7 +233,7 @@ func TestMarketRichReadmeDetailsWideAndNarrow(t *testing.T) {
 			catalogDetailsDialog(c, testPage(Model{Store: store}, d, marketstore.ViewState{}))
 		}, size[0], size[1])
 		panel, ok := tt.Find("Native tools")
-		section, mounted := tt.Find("Repository README")
+		section, mounted := tt.Find(marketText("仓库说明文档", "Repository README"))
 		close, closeOK := tt.Find(marketText(i18n.T(i18n.KeyW4MarketClose), "Close"))
 		if !ok || !mounted || !closeOK || panel.W > 680 || panel.W > float32(size[0])-32 || section.W > panel.W-32 || close.X < 0 || close.Y < 0 || close.X+close.W > float32(size[0]) || close.Y+close.H > float32(size[1]) {
 			t.Fatalf("size%v escaped native details: panel=%+v section=%+v close=%+v", size, panel, section, close)

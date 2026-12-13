@@ -136,7 +136,7 @@ func acpSettings(c *ui.Context, a *ACPAccess, fg, muted ui.Color) {
 		query := ui.Local(group, "query", func() string { return "" })
 		group.Children(func() {
 			regIn := kInput(c, query, coss.InputOptions{
-				Label:       "ACP registry search",
+				Label:       providerCopy("搜索 ACP 注册表", "ACP registry search"),
 				Placeholder: providerCopy("搜索 ACP Agent", "Search ACP agents"),
 			})
 			if regIn.Submitted() && !regIn.Composing() && !a.Busy {
@@ -195,7 +195,7 @@ func acpAgentEditor(c *ui.Context, a *ACPAccess, agent acp.Agent, call func(stri
 		input(providerCopy("命令或可执行文件", "Command or executable"), &d.Command)
 		kHint(c, providerCopy("参数（每行一个）", "Arguments (one per line)"))
 		kTextarea(c, &d.Args, coss.TextareaOptions{
-			Label:    "ACP arguments",
+			Label:    providerCopy("ACP 参数", "ACP arguments"),
 			MaxLines: 4,
 			Disabled: a.Busy,
 		}).Lines(1, 4)
@@ -228,7 +228,7 @@ func acpAgentEditor(c *ui.Context, a *ACPAccess, agent acp.Agent, call func(stri
 				ui.Text(c, key).TextColor(muted)
 				v := value
 				if kInputRow(c, &v, coss.InputOptions{
-					Label:    "ACP env " + key,
+					Label:    providerCopy("ACP 环境变量 ", "ACP env ") + key,
 					Password: true,
 					Disabled: a.Busy,
 				}).Changed() {
@@ -237,7 +237,7 @@ func acpAgentEditor(c *ui.Context, a *ACPAccess, agent acp.Agent, call func(stri
 				if coss.Button(c, "×", coss.ButtonOptions{
 					Variant:  coss.ButtonGhost,
 					Size:     coss.ButtonSM,
-					Label:    "Remove env " + key,
+					Label:    providerCopy("移除环境变量 ", "Remove env ") + key,
 					Disabled: a.Busy,
 				}).Clicked() {
 					delete(d.Env, key)
@@ -246,14 +246,14 @@ func acpAgentEditor(c *ui.Context, a *ACPAccess, agent acp.Agent, call func(stri
 		}
 		ui.Row(c).FillWidth().Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 			kInputRow(c, &d.EnvName, coss.InputOptions{
-				Label:       "Environment variable name",
+				Label:       providerCopy("环境变量名", "Environment variable name"),
 				Placeholder: "NAME",
 			})
 			kInputRow(c, &d.EnvValue, coss.InputOptions{
-				Label:    "Environment variable value",
+				Label:    providerCopy("环境变量值", "Environment variable value"),
 				Password: true,
 			})
-			if kButtonDisabled(c, "+", a.Busy || strings.TrimSpace(d.EnvName) == "").Label("Add environment variable").Clicked() {
+			if kButtonDisabled(c, "+", a.Busy || strings.TrimSpace(d.EnvName) == "").Label(providerCopy("添加环境变量", "Add environment variable")).Clicked() {
 				d.Env[strings.TrimSpace(d.EnvName)] = d.EnvValue
 				d.EnvName = ""
 				d.EnvValue = ""
@@ -266,7 +266,7 @@ func acpAgentEditor(c *ui.Context, a *ACPAccess, agent acp.Agent, call func(stri
 		if *advanced {
 			kHint(c, providerCopy("自定义模型列表（JSON，保留 Host 的推理配置）", "Custom model list (JSON, preserving Host reasoning options)"))
 			kTextarea(c, &d.Models, coss.TextareaOptions{
-				Label:    "ACP models JSON",
+				Label:    providerCopy("ACP 模型 JSON", "ACP models JSON"),
 				MaxLines: 8,
 				Disabled: a.Busy,
 			}).Lines(3, 8)

@@ -42,7 +42,7 @@ func rightPane(c *ui.Context, m Model) {
 		}
 	}
 
-	artifact := ui.Column(c.Key("frame-right-pane:" + tab)).Label("Skin artifact boundary").Fill().MinWidth(0)
+	artifact := ui.Column(c.Key("frame-right-pane:" + tab)).Label(archiveText("皮肤产物边界", "Skin artifact boundary")).Fill().MinWidth(0)
 	prefs := chrome.BackdropPreferences()
 	transparentBackdrop := prefs.Transparent && chrome.BackdropHasWallpaper()
 	glassRightPane := chrome.BackdropActive() && !transparentBackdrop

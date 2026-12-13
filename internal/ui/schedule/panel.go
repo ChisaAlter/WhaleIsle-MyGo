@@ -315,7 +315,7 @@ func (p *Panel) View(c *ui.Context, m Model) {
 		}
 	}
 	t := design.For(c)
-	root := ui.Row(c.Key("schedule-page")).Label("Automation tasks page").Grow(1).FillWidth().MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Background(ui.Transparent)
+	root := ui.Row(c.Key("schedule-page")).Label(scheduleText("自动化任务页面", "Automation tasks page")).Grow(1).FillWidth().MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Background(ui.Transparent)
 	epoch := trackStoreEpoch(root, m.Store)
 	width := root.Bounds().W
 	if width <= 0 {

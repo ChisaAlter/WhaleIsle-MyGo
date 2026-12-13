@@ -11,11 +11,11 @@ func TestAgentAncestorDirectSelection(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		paintAgentAncestors(c, []session.AgentNavigationAncestor{{Depth: 0, SessionID: "root", Title: "Root"}, {Depth: 1, SessionID: "a", Title: "A"}}, func(d int) { depth = d })
 	}, 500, 200)
-	tt.Click("Agent ancestor root")
+	tt.Click(agentText("上级智能体 ", "Agent ancestor ") + "root")
 	if depth != 0 {
 		t.Fatalf("root not directly reachable %d", depth)
 	}
-	tt.Click("Agent ancestor a")
+	tt.Click(agentText("上级智能体 ", "Agent ancestor ") + "a")
 	if depth != 1 {
 		t.Fatalf("intermediate not directly reachable %d", depth)
 	}

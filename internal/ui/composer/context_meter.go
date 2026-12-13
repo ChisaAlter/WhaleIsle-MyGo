@@ -31,7 +31,7 @@ func paintContextMeter(c *ui.Context, snapshot session.ViewState, height float32
 		return
 	}
 	reading := fmt.Sprintf("%d%%", value.Percent)
-	trigger := ui.ButtonBase(c).Label("Context occupancy").
+	trigger := ui.ButtonBase(c).Label(composerText("上下文占用", "Context occupancy")).
 		Tooltip(fmt.Sprintf(i18n.T(i18n.KeyComposerContextUsed), reading)+"  ·  "+i18n.T(i18n.KeyComposerShortcutEsc)).
 		MinHeight(height).Padding(design.Sp(0.5), design.Sp(2)).Gap(design.Sp(1.5)).Radius(design.RadiusMD).
 		BorderWidth(0).AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).

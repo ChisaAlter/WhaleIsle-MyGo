@@ -284,7 +284,7 @@ func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, mut
 		Size:     coss.ButtonMD,
 		Disabled: batch && (locked || row.Item.Blank),
 		Pressed:  selected,
-		Label:    "Open search result " + row.Item.SessionID,
+		Label:    workspaceText("打开搜索结果 ", "Open search result ") + row.Item.SessionID,
 		Key: struct {
 			Host uint64
 			ID   string
@@ -292,7 +292,7 @@ func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, mut
 		Content: func() {},
 	}).FillWidth().MinHeight(48).BorderWidth(0).Radius(design.RadiusXL).Padding(design.Sp(1), design.Sp(2))
 	if batch {
-		button.Label("Select session " + row.Item.SessionID)
+		button.Label(workspaceText("选择会话 ", "Select session ") + row.Item.SessionID)
 	}
 	menuOpen := button.MenuOpen()
 	hovered := button.Hovered() || button.FocusWithin() || menuOpen
@@ -363,7 +363,7 @@ func renderSearchResultRow(c *ui.Context, m Model, row sessionSearchRow, fg, mut
 			// The 20px status inset belongs outside the flex context: percentage
 			// limits must resolve against the remaining metadata width.
 			ui.Box(c).FillWidth().MinWidth(0).Height(17).Padding(0, 0, 0, design.Sp(5)).Children(func() {
-				ui.Row(c).Label("Search result context " + row.Item.SessionID).FillWidth().MinWidth(0).Height(17).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Label(workspaceText("搜索结果上下文 ", "Search result context ") + row.Item.SessionID).FillWidth().MinWidth(0).Height(17).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
 					label := row.Workspace
 					if label == "" {
 						label = workspaceText("无目录会话", "No workspace folder")

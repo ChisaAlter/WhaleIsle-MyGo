@@ -58,7 +58,7 @@ func botRouteBlock(c *ui.Context, m BotRouteModel, blocked bool, fg, muted, acce
 		}
 		widgets.AckLine(c, "bot_route:58", s.Notice)
 		for _, w := range s.Warnings {
-			ui.Text(c, "Host warning: "+w).TextColor(accent).Selectable()
+			ui.Text(c, i18n.Pick("Host 警告：", "Host warning: ")+w).TextColor(accent).Selectable()
 		}
 		if !s.Loaded {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReadBackBeforeSaving4)).TextColor(muted)

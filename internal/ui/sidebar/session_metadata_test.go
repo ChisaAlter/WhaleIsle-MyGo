@@ -42,8 +42,8 @@ func TestSessionMetadataRestHoverMenuAndBlank(t *testing.T) {
 			})
 		}, width, 120)
 		row, _ := tt.Find(item.Title)
-		stamp, found := tt.Find("Session time row")
-		pin, pinned := tt.Find("Session pinned row")
+		stamp, found := tt.Find(workspaceText("会话时间 ", "Session time ") + "row")
+		pin, pinned := tt.Find(workspaceText("已置顶会话 ", "Session pinned ") + "row")
 		if !found || !pinned || pin.W != 16 || pin.H != 20 || stamp.X+stamp.W > pin.X || pin.X+pin.W > row.X+row.W-8 {
 			t.Fatalf("rest metadata width%d row=%+v stamp=%+v pin=%+v found=%v/%v", width, row, stamp, pin, found, pinned)
 		}
@@ -51,10 +51,10 @@ func TestSessionMetadataRestHoverMenuAndBlank(t *testing.T) {
 			saveSessionMetadataEvidence(t, tt, "sidebar-metadata-rest")
 		}
 		tt.Move(10, 16)
-		if _, ok := tt.Find("Session time row"); ok {
+		if _, ok := tt.Find(workspaceText("会话时间 ", "Session time ") + "row"); ok {
 			t.Fatal("hover retained timestamp instead of action cell")
 		}
-		if _, ok := tt.Find("Session pinned row"); ok {
+		if _, ok := tt.Find(workspaceText("已置顶会话 ", "Session pinned ") + "row"); ok {
 			t.Fatal("hover retained duplicate pinned marker")
 		}
 		if width == 280 {
@@ -67,13 +67,13 @@ func TestSessionMetadataRestHoverMenuAndBlank(t *testing.T) {
 		if tt.Menu() == nil {
 			t.Fatal("menu did not stay open")
 		}
-		if _, ok := tt.Find("Session time row"); ok {
+		if _, ok := tt.Find(workspaceText("会话时间 ", "Session time ") + "row"); ok {
 			t.Fatal("open menu lost its active action cell after pointer left")
 		}
 		tt.CloseMenu()
 		item.Blank = true
 		tt.Frame()
-		for _, label := range []string{"Session time row", "Session pinned row", sessionActionsLabel("row", "A long pinned conversation title")} {
+		for _, label := range []string{workspaceText("会话时间 ", "Session time ") + "row", workspaceText("已置顶会话 ", "Session pinned ") + "row", sessionActionsLabel("row", "A long pinned conversation title")} {
 			if _, ok := tt.Find(label); ok {
 				t.Fatalf("blank provisional row has metadata/action %q", label)
 			}

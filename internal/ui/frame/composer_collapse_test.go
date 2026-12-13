@@ -117,13 +117,13 @@ func TestComposerScrollCollapse(t *testing.T) {
 	tt.Frame()
 
 	// Initially at bottom: composer must be expanded.
-	expandedCard, ok := tt.Find("Composer card")
+	expandedCard, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatalf("Composer card not found at bottom: %v", tt.Texts())
 	}
 
 	// Scroll up well past 64 DIP in the transcript area.
-	body, ok := tt.Find("Conversation body")
+	body, ok := tt.Find(archiveText("对话正文", "Conversation body"))
 	if !ok {
 		t.Fatal("conversation body not found")
 	}
@@ -133,7 +133,7 @@ func TestComposerScrollCollapse(t *testing.T) {
 	}
 	tt.Frame()
 
-	collapsedCard, ok := tt.Find("Composer card")
+	collapsedCard, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 	if !ok {
 		t.Fatal("Composer card missing after scroll up")
 	}
@@ -142,11 +142,11 @@ func TestComposerScrollCollapse(t *testing.T) {
 	}
 
 	// Clicking the collapsed capsule expands the composer again.
-	if err := tt.Click("Composer card"); err != nil {
+	if err := tt.Click(archiveText("输入卡片", "Composer card")); err != nil {
 		t.Fatalf("clicking collapsed composer capsule failed: %v", err)
 	}
 	tt.Frame()
-	reexpandedCard, ok := tt.Find("Composer card")
+	reexpandedCard, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 	if !ok || reexpandedCard.H <= collapsedCard.H+10 {
 		t.Fatalf("composer stayed collapsed after clicking capsule: collapsedH=%.1f afterClickH=%.1f", collapsedCard.H, reexpandedCard.H)
 	}
@@ -158,7 +158,7 @@ func TestComposerScrollCollapse(t *testing.T) {
 		tt.Scroll(cx, cy, 0, -120)
 	}
 	tt.Frame()
-	collapsedAgain, _ := tt.Find("Composer card")
+	collapsedAgain, _ := tt.Find(archiveText("输入卡片", "Composer card"))
 	if collapsedAgain.H >= expandedCard.H-10 {
 		t.Fatalf("second scroll up did not re-collapse composer: expandedH=%.1f collapsedH=%.1f", expandedCard.H, collapsedAgain.H)
 	}
@@ -166,7 +166,7 @@ func TestComposerScrollCollapse(t *testing.T) {
 		tt.Scroll(cx, cy, 0, 180)
 	}
 	tt.Frame()
-	finalCard, _ := tt.Find("Composer card")
+	finalCard, _ := tt.Find(archiveText("输入卡片", "Composer card"))
 	if finalCard.H <= collapsedAgain.H+10 {
 		t.Fatalf("scrolling back to bottom did not expand composer: collapsedH=%.1f finalH=%.1f", collapsedAgain.H, finalCard.H)
 	}

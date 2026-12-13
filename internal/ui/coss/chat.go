@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/ui/design"
+	"whaleisle/internal/ui/i18n"
 )
 
 // ChatSide is who wrote a message.
@@ -194,7 +195,7 @@ func ChatMessage(c *ui.Context, o ChatMessageOptions) ChatMessageEvents {
 // reply and more buttons, shown while the message is hovered or one of them
 // has the focus (150 ms fade). It reports which was clicked.
 func ChatMessageActions(c *ui.Context, visible bool) (reply, more bool) {
-	bar := ui.Row(c).Shrink(0).AlignSelf(ui.Center).Padding(design.Sp(0.5)).Radius(design.RadiusFull).Role(ui.RoleToolbar).Label("Message actions")
+	bar := ui.Row(c).Shrink(0).AlignSelf(ui.Center).Padding(design.Sp(0.5)).Radius(design.RadiusFull).Role(ui.RoleToolbar).Label(i18n.Pick("消息操作", "Message actions"))
 	show := visible || bar.FocusWithin()
 	a := b2f(show)
 	if forced == 0 {

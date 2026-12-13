@@ -94,7 +94,7 @@ func acpLogin(c *ui.Context, a *ACPAccess, agent acp.Agent, call func(string, ma
 				if interaction.Type == "browser" && interaction.AcceptsCallback {
 					callback := ui.Local(box, "callback-"+interaction.ID, func() string { return "" })
 					kInput(c, callback, coss.InputOptions{
-						Label:       "OAuth callback URL",
+						Label:       providerCopy("OAuth 回调地址", "OAuth callback URL"),
 						Placeholder: providerCopy("粘贴登录回调地址", "Paste callback URL"),
 					})
 					if kPrimary(c, providerCopy("完成回调", "Complete sign-in"), a.Busy || strings.TrimSpace(*callback) == "").AlignSelf(ui.Start).Clicked() {

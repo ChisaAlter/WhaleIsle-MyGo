@@ -120,7 +120,7 @@ func TestWorkspaceDockTabsScrollActiveIntoViewAndEllipsis(t *testing.T) {
 	if !ok1 || firstChip.W > 164.5 {
 		t.Fatalf("first long filename chip bounds unexpected: ok=%v rect=%+v", ok1, firstChip)
 	}
-	stripRect, okStrip := tt.Find("Workspace pane header")
+	stripRect, okStrip := tt.Find(archiveText("工作区面板标题栏", "Workspace pane header"))
 	if !okStrip {
 		t.Fatal("workspace pane header missing")
 	}

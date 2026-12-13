@@ -28,7 +28,7 @@ func TestSkinDraftFourModesRetainTextOwnerAndUseCurrentRoleFont(t *testing.T) {
 			c.SetTheme(&next)
 			View(c, Model{State: d, Draft: &d.Text, TextInput: client, UseTextInputClient: true, Hero: true, ThemeID: tc.id, SystemDark: tc.dark, WorkspaceRoot: "fixture"})
 		}, 800, 260)
-		if _, ok := tt.Find("Composer draft"); !ok {
+		if _, ok := tt.Find(composerText("输入草稿", "Composer draft")); !ok {
 			t.Fatal("draft missing", tc)
 		}
 		want := theme.FontForSkin(theme.RenderPreferences(), tc.skin, theme.SkinComposerFont)

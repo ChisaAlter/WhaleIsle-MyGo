@@ -17,7 +17,7 @@ func apiKeyInput(c *ui.Context, key string, value *string, placeholder string, d
 	changed := false
 	row.Children(func() {
 		input := kInputRow(c, value, coss.InputOptions{
-			Label:       "API Key",
+			Label:       providerCopy("API 密钥", "API Key"),
 			Placeholder: placeholder,
 			Password:    *value == "" || *shown != *value,
 			Disabled:    disabled,

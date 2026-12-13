@@ -14,7 +14,7 @@ func TestNativeDraftInputRetainsCompositionAcrossFrames(t *testing.T) {
 	client := NewDraftClient(&draft)
 	model := Model{Draft: &draft, TextInput: client, UseTextInputClient: true, TypingFx: true, WorkspaceRoot: "fixture"}
 	tt := ui.NewTester(func(c *ui.Context) { View(c, model) }, 400, 1000)
-	if err := tt.Click("Composer draft"); err != nil {
+	if err := tt.Click(composerText("输入草稿", "Composer draft")); err != nil {
 		t.Fatal(err)
 	}
 	client.SetSelectionUTF16(1, 1)

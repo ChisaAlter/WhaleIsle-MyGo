@@ -91,7 +91,7 @@ func TestConversationFirstSubmissionPinsFirstFrameAndRetainsNativeDraft(t *testi
 				// mistaking Frame's final sample for the first-send position.
 				root.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
 					if tt != nil && snap.PromptAttempted && !capturedFirst {
-						firstActive, capturedFirst = tt.Find("Composer card")
+						firstActive, capturedFirst = tt.Find(archiveText("输入卡片", "Composer card"))
 					}
 				})
 				root.Children(func() {
@@ -102,11 +102,11 @@ func TestConversationFirstSubmissionPinsFirstFrameAndRetainsNativeDraft(t *testi
 			if reduced {
 				tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 			}
-			before, ok := tt.Find("Composer card")
+			before, ok := tt.Find(archiveText("输入卡片", "Composer card"))
 			if !ok || !tt.HasText(i18n.T(i18n.KeyChatHeroSlogan)) || store.Snapshot().PromptAttempted {
 				t.Fatal("fixture did not begin at the real blank Session Hero")
 			}
-			if err := tt.Click("Composer draft"); err != nil {
+			if err := tt.Click(archiveText("输入草稿", "Composer draft")); err != nil {
 				t.Fatal(err)
 			}
 			client.SetSelectionUTF16(1, 4)
@@ -140,7 +140,7 @@ func TestConversationFirstSubmissionPinsFirstFrameAndRetainsNativeDraft(t *testi
 			var final ui.Rect
 			for time.Now().Before(deadline) {
 				tt.Frame()
-				final, ok = tt.Find("Composer card")
+				final, ok = tt.Find(archiveText("输入卡片", "Composer card"))
 				if ok && final.Y > before.Y+32 && time.Now().After(deadline.Add(-200*time.Millisecond)) {
 					break
 				}
@@ -150,14 +150,14 @@ func TestConversationFirstSubmissionPinsFirstFrameAndRetainsNativeDraft(t *testi
 				t.Fatalf("composer did not settle into its active dock: Hero=%+v final=%+v", before, final)
 			}
 			tt.Frame()
-			settled, _ := tt.Find("Composer card")
+			settled, _ := tt.Find(archiveText("输入卡片", "Composer card"))
 			if math.Abs(float64(settled.Y-final.Y)) > .5 {
 				t.Fatalf("finite glide kept moving after its deadline: %+v -> %+v", final, settled)
 			}
 			if reduced && math.Abs(float64(firstActive.Y-final.Y)) > .5 {
 				t.Fatal("reduced motion held or animated the first active frame", firstActive, final)
 			}
-			if !tt.Focused("Composer draft") || client.Selection().Range != (ui.TextInputRange{Start: 1, End: 4}) {
+			if !tt.Focused(archiveText("输入草稿", "Composer draft")) || client.Selection().Range != (ui.TextInputRange{Start: 1, End: 4}) {
 				t.Fatal("first-send replaced the retained draft focus/selection", client.Selection())
 			}
 			// Use the pre-transition native adapter, not a newly acquired one.

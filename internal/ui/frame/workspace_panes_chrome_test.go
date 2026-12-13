@@ -37,7 +37,7 @@ func paneChromeFixture(width int) (*ui.Tester, *WorkspacePanes, *LayoutSizes) {
 func TestWorkspacePaneChromeHeightAndNarrowActions(t *testing.T) {
 	for _, width := range []int{300, 420, 800} {
 		tt, _, _ := paneChromeFixture(width)
-		header, ok := tt.Find("Workspace pane header")
+		header, ok := tt.Find(archiveText("工作区面板标题栏", "Workspace pane header"))
 		if !ok || header.H != 48 {
 			t.Fatalf("width=%d header=%+v", width, header)
 		}
@@ -51,7 +51,7 @@ func TestWorkspacePaneChromeHeightAndNarrowActions(t *testing.T) {
 				t.Fatalf("width=%d action=%q bounds=%+v", width, label, r)
 			}
 		}
-		if _, ok := tt.Find("Dock drop left"); ok {
+		if _, ok := tt.Find(archiveText("停靠区域 ", "Dock drop ") + "left"); ok {
 			t.Fatal("idle pane mounted drag hints")
 		}
 		if tt.HasText("Active pane") || tt.HasText(paneLabel("重置布局", "Reset layout")) {

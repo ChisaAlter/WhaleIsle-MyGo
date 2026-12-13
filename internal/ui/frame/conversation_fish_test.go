@@ -41,7 +41,7 @@ func TestConversationOfficialHeroUsesSourceAlphaAndCurrentInk(t *testing.T) {
 		expected := ui.NewTester(func(c *ui.Context) {
 			ui.Box(c).Fill().Background(background).Children(func() { ui.Image(c, expectedBitmap).Size(34, 34).Shrink(0).Fit(ui.Contain) })
 		}, 80, 60)
-		r, ok := actual.Find("Conversation hero fish")
+		r, ok := actual.Find(archiveText("对话欢迎页鲸鱼", "Conversation hero fish"))
 		if !ok || r.W != 34 || r.H != 34 {
 			t.Fatalf("dark%v official mark=%+v want34square", dark, r)
 		}

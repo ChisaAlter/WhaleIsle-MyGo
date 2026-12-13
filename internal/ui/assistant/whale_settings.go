@@ -79,7 +79,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				}
 			}
 			memory := s.Memory
-			aTextarea(c.Key("whale-memory-editor"), &memory, coss.TextareaOptions{Label: "Whale long-term memory", MaxLines: 8, Disabled: blocked}).MaxHeight(200).OnChange(func() {
+			aTextarea(c.Key("whale-memory-editor"), &memory, coss.TextareaOptions{Label: i18n.Pick("鲸鱼长期记忆", "Whale long-term memory"), MaxLines: 8, Disabled: blocked}).MaxHeight(200).OnChange(func() {
 				if w.OnEdit != nil {
 					w.OnEdit("memory", memory)
 				}
@@ -117,7 +117,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantExtraPersona)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantAppendedToHerPersonaLeaveBlankToS)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 			persona := s.PersonaText
-			aTextarea(c.Key("whale-persona-editor"), &persona, coss.TextareaOptions{Label: "Whale extra persona", MaxLines: 8, Disabled: blocked}).OnChange(func() {
+			aTextarea(c.Key("whale-persona-editor"), &persona, coss.TextareaOptions{Label: i18n.Pick("鲸鱼附加人设", "Whale extra persona"), MaxLines: 8, Disabled: blocked}).OnChange(func() {
 				if w.OnEdit != nil {
 					w.OnEdit("persona", persona)
 				}
@@ -138,7 +138,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantNameAndTitle)).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 			name, title := s.Name, s.UserTitle
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantName)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
-			nameInput := aInput(c.Key("whale-name"), &name, coss.InputOptions{Label: "Whale name", Disabled: disabled}).OnChange(func() {
+			nameInput := aInput(c.Key("whale-name"), &name, coss.InputOptions{Label: i18n.Pick("鲸鱼名称", "Whale name"), Disabled: disabled}).OnChange(func() {
 				if w.OnEdit != nil {
 					w.OnEdit("name", name)
 				}
@@ -152,7 +152,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 				}
 			})
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantHowSheCallsYou)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
-			titleInput := aInput(c.Key("whale-user-title"), &title, coss.InputOptions{Label: "Whale user title", Disabled: disabled}).OnChange(func() {
+			titleInput := aInput(c.Key("whale-user-title"), &title, coss.InputOptions{Label: i18n.Pick("用户称呼", "Whale user title"), Disabled: disabled}).OnChange(func() {
 				if w.OnEdit != nil {
 					w.OnEdit("title", title)
 				}

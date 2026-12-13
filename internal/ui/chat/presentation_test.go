@@ -52,7 +52,7 @@ func TestUserBubbleGeometryAndOutsideActions(t *testing.T) {
 	for _, width := range []int{320, 560, 800, 1200} {
 		for _, body := range []string{"hello", strings.Repeat("long content ", 30), "first\nsecond"} {
 			tt := messageTester(presentationMessage(body), width, nil)
-			bubble, ok := tt.Find("User message bubble")
+			bubble, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble"))
 			if !ok {
 				t.Fatalf("bubble missing at width %d; texts=%q", width, tt.Texts())
 			}
@@ -68,7 +68,7 @@ func TestUserBubbleGeometryAndOutsideActions(t *testing.T) {
 			if body == "hello" {
 				rectNear(t, bubble.H, 42, "single-line bubble height")
 			}
-			actions, ok := tt.Find("User message actions")
+			actions, ok := tt.Find(i18n.Pick("用户消息操作", "User message actions"))
 			if !ok {
 				t.Fatal("action strip missing")
 			}
@@ -120,13 +120,13 @@ func TestUserActionsPreserveOriginalBodies(t *testing.T) {
 
 func TestUserAttachmentOnlyHasNoEmptyBubble(t *testing.T) {
 	tt := messageTester(presentationMessage("[image] attachment:fixture"), 320, nil)
-	if !tt.HasText("attachment:fixture") {
+	if !tt.HasText(i18n.Pick("[图片] 附件：", "[image] attachment:") + "fixture") {
 		t.Fatalf("attachment lost: %q", tt.Texts())
 	}
-	if _, ok := tt.Find("User message bubble"); ok {
+	if _, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble")); ok {
 		t.Fatal("attachment-only message has empty bubble")
 	}
-	attachment, _ := tt.Find("[image] attachment:fixture")
+	attachment, _ := tt.Find(i18n.Pick("[图片] 附件：", "[image] attachment:") + "fixture")
 	if attachment.X+attachment.W > 304.1 {
 		t.Fatalf("attachment exceeds right edge: %v", attachment)
 	}
@@ -142,7 +142,7 @@ func TestAssistantMarkdownUnaffected(t *testing.T) {
 	if tt.HasText("**bold**") {
 		t.Fatal("assistant treated as literal user text")
 	}
-	if _, ok := tt.Find("User message bubble"); ok {
+	if _, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble")); ok {
 		t.Fatal("assistant acquired user bubble")
 	}
 }
@@ -158,13 +158,13 @@ func TestUserMessageRetainsBoundaryWhitespace(t *testing.T) {
 func TestUserMessageSharedWidthAxis(t *testing.T) {
 	body := strings.Repeat("long content ", 30)
 	tt := messageTester(presentationMessage(body), 1200, func(m *Model) { m.ContentWidth = 1000 })
-	bubble, ok := tt.Find("User message bubble")
+	bubble, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble"))
 	if !ok {
 		t.Fatal("bubble missing")
 	}
 	rectNear(t, bubble.W, 702, "adaptive bubble cap")
 	tt.SetSize(320, 600)
-	bubble, _ = tt.Find("User message bubble")
+	bubble, _ = tt.Find(i18n.Pick("用户消息气泡", "User message bubble"))
 	rectNear(t, bubble.W, 288*.82, "narrow bubble cap")
 }
 
@@ -184,7 +184,7 @@ func TestUserBubbleUsesResolvedAndCustomPalette(t *testing.T) {
 				userMessageView(c, Model{SystemDark: dark}, presentationMessage("hello"), theme.Colors{}, nil, "hello", nil)
 			})
 		}, 800, 120)
-		bubble, _ := tt.Find("User message bubble")
+		bubble, _ := tt.Find(i18n.Pick("用户消息气泡", "User message bubble"))
 		want := design.Base(scheme).Foreground.Alpha(0.12).Over(bg)
 		got := tt.Image().RGBAAt(int(bubble.X+4), int(bubble.Y+bubble.H/2))
 		if absToolColor(int(got.R)-int(want.R)) > 1 || absToolColor(int(got.G)-int(want.G)) > 1 || absToolColor(int(got.B)-int(want.B)) > 1 {
@@ -233,14 +233,14 @@ func TestUserLocalAttachmentStaysInsideNarrowStack(t *testing.T) {
 	opened := ""
 	tt := messageTester(presentationMessage("[image] "+path), 320, func(m *Model) { m.OnOpenImageLightbox = func(s string) { opened = s } })
 	deadline := time.Now().Add(2 * time.Second)
-	image, ok := tt.Find("Message image")
+	image, ok := tt.Find(i18n.Pick("消息图片", "Message image"))
 	for !ok {
 		if time.Now().After(deadline) {
 			t.Fatal("local attachment lost")
 		}
 		time.Sleep(5 * time.Millisecond)
 		tt.Frame()
-		image, ok = tt.Find("Message image")
+		image, ok = tt.Find(i18n.Pick("消息图片", "Message image"))
 	}
 	if image.X < 304-288*.82-.1 || image.X+image.W > 304.1 {
 		t.Errorf("attachment outside user cap: %v", image)
@@ -259,7 +259,7 @@ func TestUserLocalAttachmentStaysInsideNarrowStack(t *testing.T) {
 	if opened != path {
 		t.Errorf("image callback=%q want %q", opened, path)
 	}
-	if _, ok := tt.Find("User message bubble"); ok {
+	if _, ok := tt.Find(i18n.Pick("用户消息气泡", "User message bubble")); ok {
 		t.Fatal("attachment-only message acquired empty bubble")
 	}
 }
@@ -270,7 +270,7 @@ func TestUserFencesKeepLiteralImagePlaceholderLines(t *testing.T) {
 		if _, ok := tt.Find(body); !ok {
 			t.Errorf("fenced image-like source was changed: %q", tt.Texts())
 		}
-		if _, ok := tt.Find("[image] attachment:fixture"); ok {
+		if _, ok := tt.Find(i18n.Pick("[图片] 附件：", "[image] attachment:") + "fixture"); ok {
 			t.Error("fenced source was rendered as an attachment")
 		}
 	}
@@ -281,7 +281,7 @@ func TestUserUnbrokenTextAndLongURLActionStayCapped(t *testing.T) {
 		opened := ""
 		m := Model{ContentWidth: 748, Snapshot: session.ViewState{Messages: []session.Message{{ID: "u", Role: "user", Kind: session.MessageKindText, Body: body}}}, OnOpenCitationURL: func(s string) { opened = s }}
 		tt := ui.NewTester(func(c *ui.Context) { View(c, m) }, 320, 1600)
-		bubble, _ := tt.Find("User message bubble")
+		bubble, _ := tt.Find(i18n.Pick("用户消息气泡", "User message bubble"))
 		text, _ := tt.Find(body)
 		t.Logf("bodyPrefix=%q bubble=%v text=%v", body[:12], bubble, text)
 		if bubble.X < 67.8 || bubble.X+bubble.W > 304.1 || text.X < bubble.X || text.X+text.W > bubble.X+bubble.W+.1 {

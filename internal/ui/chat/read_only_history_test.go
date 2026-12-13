@@ -131,7 +131,7 @@ func TestAgentReadOnlyRichHistoryFixture(t *testing.T) {
 			t.Fatalf("missing %q: %q", want, tt.Texts())
 		}
 	}
-	if tt.HasText("Assistant message actions") {
+	if tt.HasText(i18n.Pick("助手消息操作", "Assistant message actions")) {
 		t.Fatal("streaming child exposed settled message actions")
 	}
 	current[0].Streaming = false
