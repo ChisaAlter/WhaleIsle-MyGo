@@ -87,11 +87,28 @@ type FileTab struct {
 	sourceLineRich                            [][]ui.Span
 	virtualLists                              map[string]*ui.ListState
 	findOpen                                  bool
+	findReplaceOpen                           bool
 	findQuery                                 string
+	findReplaceQuery                          string
 	findLastQuery                             string
+	findCaseSensitive                         bool
+	findWholeWord                             bool
+	findRegex                                 bool
+	findRegexInvalid                          bool
 	findMatchIndex                            int
 	findScrollPending                         bool
 	findFocusPending                          bool
+	findReplaceFocusPending                   bool
+	findReturnFocusPending                    bool
+	findCacheValid                            bool
+	findCacheVersion                          uint64
+	findCacheQuery                            string
+	findCacheFlags                            uint8
+	findCacheMatches                          []previewMatch
+	findCacheRegexInvalid                     bool
+	pendingReplace                            *pendingReplaceOp
+	jumpOpen                                  bool
+	jumpFocusPending                          bool
 	revealMatchStart, revealMatchEnd          int
 	revealMatchPending                        bool
 	editBuffer                                *ui.TextBuffer

@@ -198,6 +198,12 @@ func View(c *ui.Context, m Model) {
 		if c.PageShortcut(ui.Cmd, ui.KeyF) {
 			triggerPreviewFind(m)
 		}
+		if c.PageShortcut(ui.Cmd, ui.KeyH) {
+			triggerPreviewReplace(m)
+		}
+		if c.PageShortcut(ui.Cmd, ui.KeyG) {
+			triggerPreviewJump(m)
+		}
 	}
 	if m.Tabs != nil {
 		if m.Tabs.Search == nil {
