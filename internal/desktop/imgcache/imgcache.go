@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -99,24 +100,27 @@ func newSafeHTTPClient() *http.Client {
 			if err != nil {
 				return nil, err
 			}
-			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 			if err != nil || len(ips) == 0 {
 				if err != nil {
 					return nil, err
 				}
 				return nil, fmt.Errorf("imgcache: no IP resolved for %q", host)
 			}
-			for _, ipAddr := range ips {
-				if isBlockedIP(ipAddr.IP) {
-					return nil, fmt.Errorf("imgcache: blocked non-public address %s", ipAddr.IP)
+			for _, ip := range ips {
+				if isBlockedAddr(ip) {
+					return nil, fmt.Errorf("imgcache: blocked non-public address %s", ip)
 				}
 			}
-			for _, ipAddr := range ips {
-				conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.String(), port))
+			for _, ip := range ips {
+				conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
 				if dialErr == nil {
 					return conn, nil
 				}
 				err = dialErr
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
 			}
 			return nil, err
 		},
@@ -130,16 +134,72 @@ func newSafeHTTPClient() *http.Client {
 	}
 }
 
+// blockedIPPrefixes excludes special-use, CGNAT, documentation, reserved, and
+// IPv6 transition ranges that netip.Addr.IsGlobalUnicast alone does not reject.
+var blockedIPPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+// publicIPv6Prefix restricts IPv6 targets to the global unicast allocation so
+// transition ranges such as 64:ff9b::/96 are rejected automatically.
+var publicIPv6Prefix = netip.MustParsePrefix("2000::/3")
+
+func isBlockedAddr(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return true
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || (ip.Is6() && !publicIPv6Prefix.Contains(ip)) {
+		return true
+	}
+	for _, prefix := range blockedIPPrefixes {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 func isBlockedIP(ip net.IP) bool {
-	return ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	return isBlockedAddr(addr)
 }
 
 func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
+	norm := strings.TrimSuffix(strings.ToLower(host), ".")
+	if norm == "localhost" {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()
+}
+
+func isBlockedInternalHostname(normHost string) bool {
+	return normHost == "" ||
+		strings.Contains(normHost, "%") ||
+		strings.HasSuffix(normHost, ".localhost") ||
+		normHost == "local" ||
+		strings.HasSuffix(normHost, ".local") ||
+		normHost == "internal" ||
+		strings.HasSuffix(normHost, ".internal") ||
+		normHost == "home.arpa" ||
+		strings.HasSuffix(normHost, ".home.arpa")
 }
 
 func checkRedirectSafety(req *http.Request, via []*http.Request) error {
@@ -150,19 +210,28 @@ func checkRedirectSafety(req *http.Request, via []*http.Request) error {
 		return errors.New("imgcache: unsafe redirect target")
 	}
 	host := req.URL.Hostname()
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-			return errors.New("imgcache: redirect to restricted address blocked")
+	if host == "" || strings.Contains(host, "%") {
+		return errors.New("imgcache: redirect to restricted address blocked")
+	}
+	originLoopback := len(via) > 0 && via[0] != nil && via[0].URL != nil && isLoopbackHost(via[0].URL.Hostname())
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if originLoopback && ip.Zone() == "" && ip.Unmap().IsLoopback() {
+			return nil
 		}
-		originLoopback := len(via) > 0 && via[0] != nil && via[0].URL != nil && isLoopbackHost(via[0].URL.Hostname())
-		if !originLoopback && (ip.IsLoopback() || ip.IsPrivate()) {
-			return errors.New("imgcache: redirect to private/loopback address blocked")
+		if isBlockedAddr(ip) {
+			return errors.New("imgcache: redirect to non-public address blocked")
 		}
-	} else {
-		originLoopback := len(via) > 0 && via[0] != nil && via[0].URL != nil && isLoopbackHost(via[0].URL.Hostname())
-		if !originLoopback && isLoopbackHost(host) {
+		return nil
+	}
+	normHost := strings.TrimSuffix(strings.ToLower(host), ".")
+	if normHost == "localhost" {
+		if !originLoopback {
 			return errors.New("imgcache: redirect to localhost blocked")
 		}
+		return nil
+	}
+	if isBlockedInternalHostname(normHost) {
+		return errors.New("imgcache: redirect to internal host blocked")
 	}
 	return nil
 }
