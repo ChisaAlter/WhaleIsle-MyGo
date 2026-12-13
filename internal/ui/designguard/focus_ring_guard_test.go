@@ -19,7 +19,7 @@ import (
 // also contains other FocusRing(false) controls that must remain guarded).
 var silentFocusRingAllowlist = map[string]string{
 	// Parent-framed text inputs: the enclosing card/field container draws the focus ring.
-	"composer/composer.go:View:ta":    "parent-framed composer textarea; focus treatment belongs to composer card",
+	"composer/composer.go:ViewPtr:ta": "parent-framed composer textarea; focus treatment belongs to composer card",
 	"coss/command.go:commandPanel:in": "parent-framed command palette search input",
 	"coss/controls.go:NumberField:in": "parent-framed number field input",
 	"coss/input.go:Input:in":          "parent-framed coss input",

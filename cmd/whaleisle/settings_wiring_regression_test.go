@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -257,6 +258,7 @@ func TestSettingsLeaveClearsStoreTransientErrors(t *testing.T) {
 }
 
 func TestDeepSeekAPIsRefreshDoesNotCancelOrPoisonSettingsStore(t *testing.T) {
+	var mu sync.Mutex
 	var describeCalls, credCalls, mutateCalls int
 	flagVal := false
 	rev := 1
@@ -270,7 +272,11 @@ func TestDeepSeekAPIsRefreshDoesNotCancelOrPoisonSettingsStore(t *testing.T) {
 		rpcID := body["rpcId"]
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/settings/describe"):
+			mu.Lock()
 			describeCalls++
+			curRev := rev
+			curFlag := flagVal
+			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"type": "server-response", "rpcId": rpcID,
 				"result": map[string]any{
@@ -280,9 +286,9 @@ func TestDeepSeekAPIsRefreshDoesNotCancelOrPoisonSettingsStore(t *testing.T) {
 						"writable":    true,
 						"namespaces": []any{
 							map[string]any{
-								"ns": "ui-chat", "revision": rev,
+								"ns": "ui-chat", "revision": curRev,
 								"schema": json.RawMessage(`{"uid":2,"refs":{"1":{"type":"boolean"},"2":{"type":"object","dict":{"flag":1}}}}`),
-								"value":  map[string]any{"flag": flagVal},
+								"value":  map[string]any{"flag": curFlag},
 							},
 							map[string]any{
 								"ns": settingsstore.DeepSeekToolsNamespace, "revision": 1,
@@ -294,7 +300,9 @@ func TestDeepSeekAPIsRefreshDoesNotCancelOrPoisonSettingsStore(t *testing.T) {
 				},
 			})
 		case strings.HasSuffix(r.URL.Path, "/credentials/describe"):
+			mu.Lock()
 			credCalls++
+			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"type": "server-response", "rpcId": rpcID,
 				"result": map[string]any{
@@ -307,17 +315,21 @@ func TestDeepSeekAPIsRefreshDoesNotCancelOrPoisonSettingsStore(t *testing.T) {
 				},
 			})
 		case strings.HasSuffix(r.URL.Path, "/settings/mutate"):
+			mu.Lock()
 			mutateCalls++
 			rev++
 			flagVal = true
+			curRev := rev
+			curFlag := flagVal
+			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"type": "server-response", "rpcId": rpcID,
 				"result": map[string]any{
 					"ok": true,
 					"value": map[string]any{
-						"ns": "ui-chat", "revision": rev,
-						"value": map[string]any{"flag": flagVal},
-						"user":  map[string]any{"flag": flagVal},
+						"ns": "ui-chat", "revision": curRev,
+						"value": map[string]any{"flag": curFlag},
+						"user":  map[string]any{"flag": curFlag},
 					},
 				},
 			})
@@ -358,7 +370,10 @@ func TestDeepSeekAPIsRefreshDoesNotCancelOrPoisonSettingsStore(t *testing.T) {
 	waitUntil(func() bool {
 		snap := st.Snapshot().Value
 		key := st.SnapshotDeepSeekKey()
-		return describeCalls >= 2 && credCalls >= 1 && !snap.Loading && !key.Loading
+		mu.Lock()
+		dCalls, cCalls := describeCalls, credCalls
+		mu.Unlock()
+		return dCalls >= 2 && cCalls >= 1 && !snap.Loading && !key.Loading
 	}, "DeepSeek APIs refresh did not finish")
 
 	snap := st.Snapshot().Value
@@ -383,7 +398,10 @@ func TestDeepSeekAPIsRefreshDoesNotCancelOrPoisonSettingsStore(t *testing.T) {
 	// Switching back to General/Interface preferences must still allow Host writes cleanly.
 	st.PatchDescribedField(context.Background(), "ui-chat", "flag", "true")
 	waitUntil(func() bool {
-		return mutateCalls >= 1 && len(st.Snapshot().Value.PreferencePending) == 0
+		mu.Lock()
+		mCalls := mutateCalls
+		mu.Unlock()
+		return mCalls >= 1 && len(st.Snapshot().Value.PreferencePending) == 0
 	}, "Host preference write did not settle after visiting DeepSeek APIs")
 
 	after := st.Snapshot().Value

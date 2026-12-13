@@ -39,7 +39,11 @@ func TestLocalImagePathDecodesMarkdownSpacesAndFileURL(t *testing.T) {
 	if got := localImagePath(encoded); got != path {
 		t.Fatalf("markdown image path=%q", got)
 	}
-	uri := (&url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(path)}).String()
+	urlPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(urlPath, "/") {
+		urlPath = "/" + urlPath
+	}
+	uri := (&url.URL{Scheme: "file", Path: urlPath}).String()
 	if got := localImagePath(uri); got != path {
 		t.Fatalf("file URL=%q, want %q (%s)", got, path, uri)
 	}

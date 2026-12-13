@@ -149,12 +149,11 @@ func paintPreviewToolbar(c *ui.Context, m Model, path string, muted, border ui.C
 			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 0.5, W: r.W, H: 0.5}, border, 0)
 		})
 	}
-	jump := ui.Local(row, "line-navigation", func() bool { return false })
 	row.ContextMenu(func(menu *ui.Menu) {
 		treeFileMenu(m, path)(menu)
 		if previewSupportsLineNavigation(m, path) {
 			if menu.Item(label("跳转到行…", "Go to line…")).Chosen() {
-				*jump = true
+				triggerPreviewJump(m)
 			}
 			if menu.Item(label("查找…", "Find…")).Chosen() {
 				triggerPreviewFind(m)
@@ -224,7 +223,7 @@ func paintPreviewToolbar(c *ui.Context, m Model, path string, muted, border ui.C
 				}
 				treeFileMenu(m, path)(menu)
 				if previewSupportsLineNavigation(m, path) && menu.Item(label("跳转到行…", "Go to line…")).Chosen() {
-					*jump = true
+					triggerPreviewJump(m)
 				}
 			})
 		} else {
@@ -234,8 +233,8 @@ func paintPreviewToolbar(c *ui.Context, m Model, path string, muted, border ui.C
 			paintPreviewOpenTarget(c, m, path, muted)
 		}
 	})
-	if *jump && previewSupportsLineNavigation(m, path) {
-		paintPreviewLineNavigation(c, m, jump)
+	if tab := selectedTab(m); tab != nil && tab.jumpOpen && previewSupportsLineNavigation(m, path) {
+		paintPreviewLineNavigation(c, m)
 	}
 	if previewFailure != "" {
 		widgets.Alert(c, widgets.AlertOptions{ID: "file-preview/" + path, Message: previewFailure})
@@ -445,14 +444,13 @@ func paintPreviewSelectionActions(c *ui.Context, m Model, path string) {
 	}
 }
 
-func paintPreviewLineNavigation(c *ui.Context, m Model, open *bool) {
+func paintPreviewLineNavigation(c *ui.Context, m Model) {
 	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	t := selectedTab(m)
 	if t == nil {
-		*open = false
 		return
 	}
-	ui.Row(c).Height(32).Gap(design.Sp(1.5)).Padding(design.Sp(0.5), design.Sp(4), design.Sp(0.5), design.Sp(4)).Children(func() {
+	ui.Row(c.Key("preview-jump-bar")).Height(32).Gap(design.Sp(1.5)).Padding(design.Sp(0.5), design.Sp(4), design.Sp(0.5), design.Sp(4)).AlignItems(ui.Center).Children(func() {
 		var input ui.Element
 		ui.Box(c).Width(80).Children(func() {
 			input = coss.Input(c, &t.lineDraft, coss.InputOptions{
@@ -462,24 +460,22 @@ func paintPreviewLineNavigation(c *ui.Context, m Model, open *bool) {
 				Placeholder: label("行号", "Line"),
 			})
 		})
-		focus := ui.Local(input, "focus-once", func() bool { return false })
-		if !*focus {
+		if t.jumpFocusPending {
 			input.Focus()
-			*focus = true
+			t.jumpFocusPending = false
 		}
-		if input.Shortcut(0, ui.KeyEscape) || widgets.Button(c, colors, label("取消", "Cancel"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
-			*open = false
-			*focus = false
+		if (!input.Composing() && (input.Shortcut(0, ui.KeyEscape) || c.PageShortcut(0, ui.KeyEscape))) || widgets.Button(c, colors, label("取消", "Cancel"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
+			closePreviewJump(t)
 			return
 		}
-		if input.Submitted() && !input.Composing() || widgets.Button(c, colors, label("跳转行", "Go to line"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Clicked() {
+		if (input.Submitted() && !input.Composing()) || widgets.Button(c, colors, label("跳转行", "Go to line"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Clicked() {
 			line, err := strconv.Atoi(strings.TrimSpace(t.lineDraft))
 			if err != nil || line < 1 {
 				setFileStatus(m, label("请输入正整数行号", "Enter a positive line number"))
 			} else {
 				RequestLine(m, line)
-				*open = false
-				*focus = false
+				t.jumpOpen = false
+				t.jumpFocusPending = false
 			}
 		}
 	})

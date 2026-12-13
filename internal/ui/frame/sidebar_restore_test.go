@@ -98,6 +98,7 @@ func TestWhaleWindowsRailRetainsOriginalActions(t *testing.T) {
 			})
 		})
 	}, 360, 800)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 	for _, key := range []string{i18n.KeySidebarExpand, i18n.KeySidebarNewSessionFallback, i18n.KeySidebarMarket, i18n.KeySidebarSchedule, i18n.KeySidebarAssistant, i18n.KeySidebarBrowseWorkspace, i18n.KeySidebarSearch} {
 		r, ok := tt.Find(i18n.T(key))
 		if !ok || r.X < 0 || r.X+r.W > 56 || r.W != 36 || r.H != 36 {

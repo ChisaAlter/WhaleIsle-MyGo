@@ -197,6 +197,97 @@ func TestWrappedSplitKeepsBothColumns(t *testing.T) {
 	}
 }
 
+func TestDiffLineJumpUnifiedSplitAndHunkHeader(t *testing.T) {
+	oldLocale := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(oldLocale) })
+
+	patch := strings.Join([]string{
+		"diff --git a/sample.go b/sample.go",
+		"index 1111111..2222222 100644",
+		"--- a/sample.go",
+		"+++ b/sample.go",
+		"@@ -10,4 +20,4 @@ func demo()",
+		" ctxBefore()",
+		"-removedOnly()",
+		"+addedLine()",
+		" ctxAfter()",
+		"",
+	}, "\n")
+
+	type jumpCall struct {
+		path string
+		line int
+	}
+	var jumps []jumpCall
+	var refs []string
+	workbench := &Workbench{}
+	text := patch
+	m := Model{
+		Workbench:           workbench,
+		WorkspaceRoot:       "/repo",
+		Text:                &text,
+		DraftReferenceOwner: "session-1",
+		OnReferenceToDraft: func(fragment string) error {
+			refs = append(refs, fragment)
+			return nil
+		},
+		OnOpenFileAtLine: func(path string, line int) error {
+			jumps = append(jumps, jumpCall{path: path, line: line})
+			return nil
+		},
+	}
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(24, 24, 24),
+		Add:      ui.RGB(61, 153, 112),
+		Del:      ui.RGB(224, 102, 102),
+		Hunk:     ui.RGB(40, 90, 200),
+		File:     ui.RGB(120, 120, 120),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, m, text, st) })
+	}, 900, 420)
+
+	// Hunk header Open line button jumps to hunk newStart (20).
+	if err := tt.Click("Open hunk line: sample.go:20"); err != nil {
+		t.Fatalf("hunk open-line button missing: %v; controls=%v", err, tt.Interactives())
+	}
+	// Unified view: click added line 21 gutter.
+	if err := tt.Click("Jump to line 21"); err != nil {
+		t.Fatalf("unified gutter jump button missing: %v; controls=%v", err, tt.Interactives())
+	}
+	// Coexistence with '+' draft reference button on line 21.
+	if err := tt.Click("Add after line 21 to draft"); err != nil {
+		t.Fatalf("draft reference button conflicted with gutter jump: %v", err)
+	}
+	if len(refs) != 1 {
+		t.Fatalf("expected 1 draft reference, got %d", len(refs))
+	}
+
+	// Switch to split view and click context line 22 gutter.
+	workbench.View.Split = true
+	tt.Frame()
+	if err := tt.Click("Jump to line 22"); err != nil {
+		t.Fatalf("split gutter jump button missing: %v; controls=%v", err, tt.Interactives())
+	}
+
+	want := []jumpCall{
+		{path: "sample.go", line: 20},
+		{path: "sample.go", line: 21},
+		{path: "sample.go", line: 22},
+	}
+	if len(jumps) != len(want) {
+		t.Fatalf("jumps=%+v want=%+v", jumps, want)
+	}
+	for i := range want {
+		if jumps[i] != want[i] {
+			t.Fatalf("jump[%d]=%+v want=%+v", i, jumps[i], want[i])
+		}
+	}
+}
+
 // TestLongLineKeepsItsNumberAndReachesTheEnd covers the horizontal case: a line
 // far wider than the pane paints whole inside the scroller (so its end is
 // reachable instead of ellipsized) and the pinned gutter still shows its number.

@@ -555,7 +555,9 @@ func ViewPtr(c *ui.Context, m *Model) {
 		selectConversationView(*m, "chat")
 	}
 	m.Store.LoadStopSequenceConfig()
-	snap := renderSnapshot(*m)
+	scratch := frameScratch(c)
+	scratch.snap = renderSnapshotPtr(m)
+	snap := &scratch.snap
 	snap.AgentPresetLabels = m.Store.AgentPresetLabelsForDeveloperTools(!m.DisableDeveloperTools)
 	if m.HostTerminalUI != nil {
 		observeHostTerminalPanes(*m)
@@ -564,7 +566,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 		m.FileTabs.SyncPlanSession(snap.SelectedID)
 	}
 	if m.Interactions != nil {
-		SyncSessionInteractions(m.Store, m.Interactions, snap)
+		SyncSessionInteractions(m.Store, m.Interactions, *snap)
 	}
 	if m.Sizes == nil {
 		fallback := DefaultLayout()
@@ -704,7 +706,7 @@ func resolveNavigationAccount(m Model) sidebar.Account {
 // navigationView is shared by chat and the global main panels. Its owning
 // shell stays mounted while only the center content changes.
 func navigationView(c *ui.Context, m Model, snap session.ViewState) {
-	navigationViewPtr(c, &m, snap)
+	navigationViewPtr(c, &m, &snap)
 }
 
 type navigationAdapter struct {
@@ -870,7 +872,7 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 	}
 }
 
-func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
+func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	store := m.Store
 	sizes := m.Sizes
 	a := ui.Local(c.Root(), "frame-navigation-adapter", func() navigationAdapter { return navigationAdapter{} })
@@ -904,9 +906,9 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	}
 	menuShortcutLabels := resolvedMenuShortcutLabels(m.PageShortcutBindings)
 	newSessionShortcut := menuShortcutLabels["session.new"]
-	store.SetSessionBatchScope(sidebar.BatchSelectionScope(sidebar.Model{Snapshot: snap, Collapsed: sizes.sidebarCollapsed(), SearchQuery: m.SessionSearch}))
+	store.SetSessionBatchScope(sidebar.BatchSelectionScope(sidebar.Model{Snapshot: *snap, Collapsed: sizes.sidebarCollapsed(), SearchQuery: m.SessionSearch}))
 	activePanel := m.ActivePanel
-	if activePanel == "" && isWhaleAssistantSession(snap) {
+	if activePanel == "" && isWhaleAssistantSession(*snap) {
 		activePanel = "assistant"
 	}
 
@@ -924,7 +926,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	sb.Collapsed = sizes.sidebarCollapsed()
 	sb.ViewportW = m.ViewportW
 	sb.ViewportH = m.ViewportH
-	sb.Snapshot = snap
+	sb.Snapshot = *snap
 	sb.ThemeID = m.ThemeID
 	sb.SystemDark = m.SystemDark
 	sb.SearchQuery = m.SessionSearch
@@ -986,12 +988,21 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	permissionRiskConfirmation(c, m)
 }
 
-func mainRow(c *ui.Context, m Model, snap session.ViewState, colors theme.Colors, border, muted ui.Color) {
-	mainRowPtr(c, &m, snap, colors, border, muted)
+type frameRenderScratch struct {
+	snap           session.ViewState
+	rawInteraction interaction.ViewState
 }
 
-func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Colors, border, muted ui.Color) {
-	inspectToolCall := toolCallNavigationFrame(c, m, snap)
+func frameScratch(c *ui.Context) *frameRenderScratch {
+	return ui.Local(c.Root(), "frame-render-scratch", func() frameRenderScratch { return frameRenderScratch{} })
+}
+
+func mainRow(c *ui.Context, m Model, snap session.ViewState, colors theme.Colors, border, muted ui.Color) {
+	mainRowPtr(c, &m, &snap, colors, border, muted)
+}
+
+func mainRowPtr(c *ui.Context, m *Model, snap *session.ViewState, colors theme.Colors, border, muted ui.Color) {
+	inspectToolCall := toolCallNavigationFrame(c, m, *snap)
 	withNavigation := func(body func()) {
 		if m.ExternalNavigation || workspaceAutoFullscreen(*m) {
 			body()
@@ -1004,20 +1015,23 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 		}, body)
 	}
 	withNavigation(func() {
-		rawInteractionSnapshot := interaction.ViewState{}
+		scratch := frameScratch(c)
 		if m.Interactions != nil {
-			rawInteractionSnapshot = m.Interactions.SnapshotForAgent(snap.SelectedID)
+			scratch.rawInteraction = m.Interactions.SnapshotForAgent(snap.SelectedID)
+		} else {
+			scratch.rawInteraction = interaction.ViewState{}
 		}
-		hero := conversationPhase(snap, viewHasSessionInteractions(rawInteractionSnapshot)) == conversationHero
+		rawInteraction := &scratch.rawInteraction
+		hero := conversationPhase(*snap, viewHasSessionInteractions(*rawInteraction)) == conversationHero
 		paintHeader := func() {
-			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero, rawInteractionSnapshot)
-			headerHeight += workspaceConversationTabsPtr(c, m, snap)
+			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero, rawInteraction)
+			headerHeight += workspaceConversationTabsPtr(c, m, *snap)
 			m.centerHeight = max(float32(0), m.centerHeight-headerHeight)
 		}
 		// Electron desktop defaults to 2-column (rail | chat). Files/diff mounts
 		// only when FilePaneWidth > 0 (tools toggle); otherwise chat fills.
 		paintChat := func() {
-			paintConversationAreaPtr(c, m, snap, rawInteractionSnapshot, colors, muted, inspectToolCall)
+			paintConversationAreaPtr(c, m, snap, rawInteraction, colors, muted, inspectToolCall)
 		}
 		paintCenter := func() {
 			centerTerminalColumnPtr(c, m, paintChat, func() {

@@ -2,6 +2,7 @@ package files
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/egoist/mygo/ui"
 
@@ -139,56 +140,97 @@ func buildLineHighlightSpans(lines []string, lineSpans []sourceLine, ranges []ui
 	return out
 }
 
-func splitLineSpansWithHighlight(lineStr string, base []ui.Span, matchStart, matchEnd int, defaultColor, matchBG ui.Color) []ui.Span {
-	runes := []rune(lineStr)
-	ms := max(0, matchStart)
-	me := min(len(runes), matchEnd)
-	if me <= ms {
+type lineMatchHighlight struct {
+	start  int
+	end    int
+	active bool
+}
+
+func splitLineSpansWithMatches(lineStr string, base []ui.Span, lineMatches []lineMatchHighlight, defaultColor, matchBG, activeBG ui.Color) []ui.Span {
+	if len(lineMatches) == 0 {
 		return base
 	}
-	if len(base) == 0 {
-		var out []ui.Span
-		if ms > 0 {
-			out = append(out, ui.Span{Text: string(runes[:ms]), Color: defaultColor})
-		}
-		out = append(out, ui.Span{Text: string(runes[ms:me]), Color: defaultColor, Weight: 600, Background: matchBG})
-		if me < len(runes) {
-			out = append(out, ui.Span{Text: string(runes[me:]), Color: defaultColor})
-		}
-		return out
+	runes := []rune(lineStr)
+	if len(runes) == 0 {
+		return base
 	}
-	var out []ui.Span
-	offset := 0
-	for _, s := range base {
-		n := runeCountClip(s.Text)
-		end := offset + n
-		if end <= ms || offset >= me {
-			out = append(out, s)
-		} else {
-			sr := []rune(s.Text)
-			if ms > offset {
-				c := s
-				c.Text = string(sr[:ms-offset])
-				out = append(out, c)
-			}
-			hiStart := max(0, ms-offset)
-			hiEnd := min(n, me-offset)
-			if hiEnd > hiStart {
-				c := s
-				c.Text = string(sr[hiStart:hiEnd])
-				c.Background = matchBG
-				c.Weight = max(c.Weight, 600)
-				out = append(out, c)
-			}
-			if me < end {
-				c := s
-				c.Text = string(sr[me-offset:])
-				out = append(out, c)
-			}
+	spans := base
+	if len(spans) == 0 {
+		spans = []ui.Span{{Text: lineStr, Color: defaultColor}}
+	}
+	for _, lm := range lineMatches {
+		ms := max(0, lm.start)
+		me := min(len(runes), lm.end)
+		if me <= ms {
+			continue
 		}
-		offset = end
+		bg := matchBG
+		weight := 500
+		if lm.active {
+			bg = activeBG
+			weight = 600
+		}
+		var out []ui.Span
+		offset := 0
+		for _, s := range spans {
+			n := runeCountClip(s.Text)
+			end := offset + n
+			if end <= ms || offset >= me {
+				out = append(out, s)
+			} else {
+				sr := []rune(s.Text)
+				if ms > offset {
+					c := s
+					c.Text = string(sr[:ms-offset])
+					out = append(out, c)
+				}
+				hiStart := max(0, ms-offset)
+				hiEnd := min(n, me-offset)
+				if hiEnd > hiStart {
+					c := s
+					c.Text = string(sr[hiStart:hiEnd])
+					c.Background = bg
+					c.Weight = max(c.Weight, weight)
+					out = append(out, c)
+				}
+				if me < end {
+					c := s
+					c.Text = string(sr[me-offset:])
+					out = append(out, c)
+				}
+			}
+			offset = end
+		}
+		spans = out
+	}
+	return spans
+}
+
+func matchesForLine(matches []previewMatch, lineIdx, activeIdx int) []lineMatchHighlight {
+	if len(matches) == 0 {
+		return nil
+	}
+	first := sort.Search(len(matches), func(i int) bool {
+		return matches[i].line >= lineIdx
+	})
+	if first >= len(matches) || matches[first].line != lineIdx {
+		return nil
+	}
+	var out []lineMatchHighlight
+	for i := first; i < len(matches) && matches[i].line == lineIdx; i++ {
+		if matches[i].lineEnd > matches[i].lineStart {
+			out = append(out, lineMatchHighlight{
+				start:  matches[i].lineStart,
+				end:    matches[i].lineEnd,
+				active: i == activeIdx,
+			})
+		}
 	}
 	return out
+}
+
+func splitLineSpansWithHighlight(lineStr string, base []ui.Span, matchStart, matchEnd int, defaultColor, matchBG ui.Color) []ui.Span {
+	return splitLineSpansWithMatches(lineStr, base, []lineMatchHighlight{{start: matchStart, end: matchEnd, active: true}}, defaultColor, matchBG, matchBG)
 }
 
 func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, tab *FileTab, key string, fg, muted ui.Color) {
@@ -238,7 +280,8 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 	codeFont := theme.RenderPreferences().Code
 	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	accent := chrome.Color(colors.Accent)
-	matchBG := accent.Alpha(0.25)
+	matchBG := accent.Alpha(0.14)
+	activeMatchBG := accent.Alpha(0.32)
 	wrap := previewPreferences(m).WordWrap
 	gutterW := float32(max(36, (len(fmt.Sprintf("%d", len(lines)))+1)*8))
 	textRevision := uint64(0)
@@ -256,10 +299,20 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 			Selectable()
 		// PageShortcut deliberately leaves focused selectable text alone.
 		list.Label(label("文件内容", "File content"))
-		// Find in this document is owned by this list, so it remains available
-		// after clicking or copying source without widening page shortcuts.
+		if tab != nil && tab.findReturnFocusPending {
+			listState.Focus(c)
+			tab.findReturnFocusPending = false
+		}
+		// Find/replace/jump in this document are owned by this list, so they remain
+		// available after clicking or copying source without widening page shortcuts.
 		if list.Shortcut(ui.Cmd, ui.KeyF) {
 			triggerPreviewFind(m)
+		}
+		if list.Shortcut(ui.Cmd, ui.KeyH) {
+			triggerPreviewReplace(m)
+		}
+		if list.Shortcut(ui.Cmd, ui.KeyG) {
+			triggerPreviewJump(m)
 		}
 		if minWidth > 0 {
 			list.Width(minWidth)
@@ -274,8 +327,8 @@ func paintVirtualizedReadOnlySource(c *ui.Context, m Model, path, text string, t
 			if idx < len(lineRich) {
 				baseSpans = lineRich[idx]
 			}
-			if idx == activeMatchLine {
-				baseSpans = splitLineSpansWithHighlight(lineStr, baseSpans, activeMatch.lineStart, activeMatch.lineEnd, fg, matchBG)
+			if lineMatches := matchesForLine(matches, idx, activeIdx); len(lineMatches) > 0 {
+				baseSpans = splitLineSpansWithMatches(lineStr, baseSpans, lineMatches, fg, matchBG, activeMatchBG)
 			}
 			rowEl := ui.Row(rc).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Start)
 			if idx == activeMatchLine {

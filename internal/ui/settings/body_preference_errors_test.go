@@ -26,7 +26,7 @@ func TestOrdinaryPreferenceRefusalSurvivesDescribeAndRetriesInPlace(t *testing.T
 	var refuse, accepted atomic.Bool
 	refuse.Store(true)
 	accepted.Store(true)
-	var writes atomic.Int32
+	var writes, completedWrites atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
@@ -48,6 +48,7 @@ func TestOrdinaryPreferenceRefusalSurvivesDescribeAndRetriesInPlace(t *testing.T
 				close(started)
 				<-release
 			}
+			defer completedWrites.Add(1)
 			if refuse.Load() {
 				return nil, errors.New("synthetic ordinary switch refusal")
 			}
@@ -151,7 +152,7 @@ func TestOrdinaryPreferenceRefusalSurvivesDescribeAndRetriesInPlace(t *testing.T
 	toggle() // An explicit retry may return the identical refusal before a paint.
 	wait(func() bool {
 		snap := s.Snapshot().Value
-		return writes.Load() == 2 && !snap.Loading && snap.Described && snap.Err == "" && len(snap.PreferencePending) == 0 && snap.PreferenceErrors["ui-conversation.viewTabs"] != ""
+		return completedWrites.Load() == 2 && !snap.Loading && snap.Described && snap.Err == "" && len(snap.PreferencePending) == 0 && snap.PreferenceErrors["ui-conversation.viewTabs"] != ""
 	})
 	tt.Frame()
 	if !tt.HasText(sentence) {
@@ -164,7 +165,7 @@ func TestOrdinaryPreferenceRefusalSurvivesDescribeAndRetriesInPlace(t *testing.T
 	toggle()
 	wait(func() bool {
 		snap := s.Snapshot().Value
-		return len(snap.PreferencePending) == 0 && snap.PreferenceErrors["ui-conversation.viewTabs"] == "" && writes.Load() == 3
+		return len(snap.PreferencePending) == 0 && snap.PreferenceErrors["ui-conversation.viewTabs"] == "" && completedWrites.Load() == 3
 	})
 	tt.Frame()
 	if accepted.Load() || tt.HasText(sentence) || writes.Load() != 3 {

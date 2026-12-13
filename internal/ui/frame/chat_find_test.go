@@ -22,7 +22,7 @@ func TestPendingChatSearchHandoffWaitsForHistoryAndConsumesOnce(t *testing.T) {
 			HostGeneration: 7,
 		},
 	}
-	if got := sizes.consumeChatSearchHandoff(loadingSnap); got != nil {
+	if got := sizes.consumeChatSearchHandoff(&loadingSnap); got != nil {
 		t.Fatalf("consumed handoff while HistoryLoading=true: %+v", got)
 	}
 
@@ -36,14 +36,14 @@ func TestPendingChatSearchHandoffWaitsForHistoryAndConsumesOnce(t *testing.T) {
 			{ID: "m1", Seq: 1, Role: "assistant", Kind: session.MessageKindText, Body: "LocateSessionMatch binds SessionSearchValue"},
 		},
 	}
-	got := sizes.consumeChatSearchHandoff(readySnap)
+	got := sizes.consumeChatSearchHandoff(&readySnap)
 	if got == nil {
 		t.Fatal("expected handoff to be consumed once history is ready")
 	}
 	if got.Query != "SessionSearchValue" || got.Snippet != "...LocateSessionMatch binds SessionSearchValue..." {
 		t.Fatalf("unexpected handoff payload: %+v", got)
 	}
-	if again := sizes.consumeChatSearchHandoff(readySnap); again != nil {
+	if again := sizes.consumeChatSearchHandoff(&readySnap); again != nil {
 		t.Fatalf("handoff should be one-shot, got second consumption: %+v", again)
 	}
 }
@@ -63,13 +63,13 @@ func TestPendingChatSearchHandoffDiscardsOnHostOrSessionSwitch(t *testing.T) {
 				HostGeneration: 4,
 			},
 		}
-		if got := sizes.consumeChatSearchHandoff(otherHostSnap); got != nil {
+		if got := sizes.consumeChatSearchHandoff(&otherHostSnap); got != nil {
 			t.Fatalf("expected nil on host generation mismatch, got %+v", got)
 		}
 		// Even if host generation returns or matches later, the stale request is gone.
 		originalHostSnap := otherHostSnap
 		originalHostSnap.WorkspaceLayout.HostGeneration = 3
-		if got := sizes.consumeChatSearchHandoff(originalHostSnap); got != nil {
+		if got := sizes.consumeChatSearchHandoff(&originalHostSnap); got != nil {
 			t.Fatalf("stale handoff was not discarded: %+v", got)
 		}
 	})
@@ -87,7 +87,7 @@ func TestPendingChatSearchHandoffDiscardsOnHostOrSessionSwitch(t *testing.T) {
 				HostGeneration: 5,
 			},
 		}
-		sizes.discardStaleChatSearchHandoff(switchedSnap)
+		sizes.discardStaleChatSearchHandoff(&switchedSnap)
 		targetReadySnap := session.ViewState{
 			SelectedID:   "s-target",
 			HistoryReady: true,
@@ -95,7 +95,7 @@ func TestPendingChatSearchHandoffDiscardsOnHostOrSessionSwitch(t *testing.T) {
 				HostGeneration: 5,
 			},
 		}
-		if got := sizes.consumeChatSearchHandoff(targetReadySnap); got != nil {
+		if got := sizes.consumeChatSearchHandoff(&targetReadySnap); got != nil {
 			t.Fatalf("expected stale handoff to be discarded after session switch, got %+v", got)
 		}
 	})

@@ -114,6 +114,127 @@ func TestReviewedHunkFileHeaderRejectsBinaryRenameAndAddition(t *testing.T) {
 	}
 }
 
+func TestDiscardReviewedHunkPreservesOtherHunksAndIndex(t *testing.T) {
+	root := makeHunkTestRepo(t)
+	ctx := t.Context()
+	// Stage one change on line 03 first so the index differs from HEAD.
+	stagedContent := strings.Replace(baselineHunkTestFile(), "line 03\n", "line 03\nstaged keep\n", 1)
+	putHunkTestFile(t, root, "notes.txt", stagedContent)
+	hunkTestGit(t, root, "add", "--", "notes.txt")
+	putHunkTestFile(t, root, "other.txt", "unrelated staged change\n")
+	hunkTestGit(t, root, "add", "--", "other.txt")
+
+	// Add 3 unstaged hunks on top of the staged content (lines ~10, ~28, ~49).
+	workContent := strings.Replace(stagedContent, "line 10\n", "unstaged hunk one\n", 1)
+	workContent = strings.Replace(workContent, "line 28\n", "unstaged hunk two\n", 1)
+	workContent = strings.Replace(workContent, "line 49\n", "unstaged hunk three\n", 1)
+	putHunkTestFile(t, root, "notes.txt", workContent)
+
+	indexBefore := shadowHunkTestFile(t, root, ".git/index")
+	patch := readHunkTestPatch(t, root, false)
+
+	// Prepare and discard only the second hunk (ordinal 1).
+	review, err := PrepareHunkDiscard(ctx, root, "notes.txt", patch, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cross-action guard: ApplyReviewedHunk must reject a discard plan.
+	if err := ApplyReviewedHunk(ctx, review); !errors.Is(err, ErrHunkUnsupported) {
+		t.Fatalf("ApplyReviewedHunk accepted discard plan: %v", err)
+	}
+	if err := DiscardReviewedHunk(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+
+	gotWork := string(shadowHunkTestFile(t, root, "notes.txt"))
+	if !strings.Contains(gotWork, "staged keep") {
+		t.Fatalf("discard lost staged content in worktree: %q", gotWork)
+	}
+	if !strings.Contains(gotWork, "unstaged hunk one") || !strings.Contains(gotWork, "unstaged hunk three") {
+		t.Fatalf("discard touched other unstaged hunks: %q", gotWork)
+	}
+	if strings.Contains(gotWork, "unstaged hunk two") || !strings.Contains(gotWork, "line 28\n") {
+		t.Fatalf("selected hunk was not reverted: %q", gotWork)
+	}
+	if !bytes.Equal(indexBefore, shadowHunkTestFile(t, root, ".git/index")) {
+		t.Fatal("single-hunk discard modified the Git index")
+	}
+	if got := hunkTestGit(t, root, "show", ":other.txt"); got != "unrelated staged change\n" {
+		t.Fatalf("unrelated index entry changed: %q", got)
+	}
+}
+
+func TestDiscardReviewedHunkRefusesConcurrentDrift(t *testing.T) {
+	for _, drift := range []string{"worktree", "index", "head"} {
+		t.Run(drift, func(t *testing.T) {
+			root := makeHunkTestRepo(t)
+			ctx := t.Context()
+			putHunkTestFile(t, root, "notes.txt", changedHunkTestFile(false))
+			patch := readHunkTestPatch(t, root, false)
+			review, err := PrepareHunkDiscard(ctx, root, "notes.txt", patch, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch drift {
+			case "worktree":
+				putHunkTestFile(t, root, "notes.txt", changedHunkTestFile(true))
+			case "index":
+				putHunkTestFile(t, root, "other.txt", "staged drift\n")
+				hunkTestGit(t, root, "add", "--", "other.txt")
+			case "head":
+				putHunkTestFile(t, root, "other.txt", "head drift\n")
+				hunkTestGit(t, root, "add", "--", "other.txt")
+				hooks := filepath.Join(root, ".git", "empty-hooks")
+				hunkTestGit(t, root, "-c", "core.hooksPath="+hooks, "-c", "user.name=Local fixture",
+					"-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "drift")
+			}
+			worktreeBefore := shadowHunkTestFile(t, root, "notes.txt")
+			if err := DiscardReviewedHunk(ctx, review); !errors.Is(err, ErrHunkStale) {
+				t.Fatalf("stale %s drift accepted: %v", drift, err)
+			}
+			if !bytes.Equal(worktreeBefore, shadowHunkTestFile(t, root, "notes.txt")) {
+				t.Fatalf("stale rejection modified working file on %s drift", drift)
+			}
+		})
+	}
+}
+
+func TestPrepareHunkDiscardRejectsUnsafePathsAndStagePlanMismatch(t *testing.T) {
+	root := makeHunkTestRepo(t)
+	ctx := t.Context()
+	putHunkTestFile(t, root, "notes.txt", changedHunkTestFile(false))
+	patch := readHunkTestPatch(t, root, false)
+
+	// Stage plan must be rejected by DiscardReviewedHunk.
+	stageReview, err := PrepareHunkReview(ctx, root, "notes.txt", patch, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := DiscardReviewedHunk(ctx, stageReview); !errors.Is(err, ErrHunkUnsupported) {
+		t.Fatalf("DiscardReviewedHunk accepted stage plan: %v", err)
+	}
+
+	// .git metadata path must be rejected.
+	if _, err := PrepareHunkDiscard(ctx, root, ".git/config", patch, 0); err == nil {
+		t.Fatal("expected .git metadata path to be rejected")
+	}
+
+	// Symlink replacement must be rejected.
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte(changedHunkTestFile(false)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "notes.txt")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if _, err := PrepareHunkDiscard(ctx, root, "notes.txt", patch, 0); err == nil {
+		t.Fatal("expected symlink target to be rejected")
+	}
+}
+
 func readHunkTestPatch(t *testing.T, root string, staged bool) string {
 	t.Helper()
 	patch, err := DiffScopeContext(context.Background(), root, "notes.txt", staged)
