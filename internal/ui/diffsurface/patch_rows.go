@@ -382,9 +382,9 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 	case diffLineDel:
 		color, tint, sign = st.Del, st.Del.Alpha(.08), "-"
 	}
-	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label("Diff line " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label("Diff line " + diffLineKindLabel(line.Kind))
 	if wrap {
-		row.MinHeight(diffRowHeight).AlignItems(ui.Start)
+		row.FillWidth().MinHeight(diffRowHeight).AlignItems(ui.Start)
 	} else {
 		row.Height(diffRowHeight).AlignItems(ui.Center)
 	}
