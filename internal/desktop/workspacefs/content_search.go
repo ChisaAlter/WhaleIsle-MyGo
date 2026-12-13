@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -19,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"whaleisle/internal/dsh"
+	"whaleisle/internal/rootio"
 )
 
 const (
@@ -537,7 +540,20 @@ func isWordBoundary(s string, start, end int) bool {
 }
 
 func searchLocalContent(ctx context.Context, root string, matcher *contentMatcher, opts ContentSearchOptions) (ContentSearchResult, error) {
-	files, err := walkLocalFilesForContent(ctx, root, opts)
+	if strings.TrimSpace(root) == "" {
+		return ContentSearchResult{}, fmt.Errorf("workspacefs: no workspace root")
+	}
+	realRoot, err := filepath.EvalSymlinks(filepath.Clean(root))
+	if err != nil {
+		return ContentSearchResult{}, err
+	}
+	rootHandle, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return ContentSearchResult{}, err
+	}
+	defer rootHandle.Close()
+
+	files, err := walkLocalFilesForContent(ctx, realRoot, opts)
 	if err != nil {
 		return ContentSearchResult{}, err
 	}
@@ -569,7 +585,7 @@ func searchLocalContent(ctx context.Context, root string, matcher *contentMatche
 				if scanCtx.Err() != nil {
 					return
 				}
-				matches, fileTrunc := scanFileContent(scanCtx, root, rel, matcher)
+				matches, fileTrunc := scanFileContent(scanCtx, rootHandle, rel, matcher)
 				if len(matches) == 0 {
 					continue
 				}
@@ -681,22 +697,40 @@ func walkLocalFilesForContent(ctx context.Context, root string, opts ContentSear
 	return out, nil
 }
 
-func scanFileContent(ctx context.Context, root, rel string, matcher *contentMatcher) ([]ContentMatch, bool) {
-	full, err := JoinRoot(root, rel)
+func scanFileContent(ctx context.Context, rootHandle *os.Root, rel string, matcher *contentMatcher) ([]ContentMatch, bool) {
+	if rootHandle == nil {
+		return nil, false
+	}
+	if err := ValidateRelativePath(rel); err != nil {
+		return nil, false
+	}
+	rel = filepath.ToSlash(rel)
+	dirRel, leaf := splitSlashPath(rel)
+	if leaf == "" {
+		return nil, false
+	}
+
+	parent, closeParent, err := stepVerifiedParent(rootHandle, dirRel, false)
 	if err != nil {
 		return nil, false
 	}
-	st, err := os.Stat(full)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > ContentSearchMaxFileBytes || st.Size() == 0 {
+	defer closeParent()
+
+	lst, err := parent.Lstat(leaf)
+	if err != nil || lst.IsDir() || lst.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !lst.Mode().IsRegular() {
 		return nil, false
 	}
-	f, err := os.Open(full)
+	if lst.Size() <= 0 || lst.Size() > ContentSearchMaxFileBytes {
+		return nil, false
+	}
+	f, err := rootio.OpenVerifiedRegularLeaf(parent, leaf, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, false
 	}
 	defer f.Close()
+
 	fst, err := f.Stat()
-	if err != nil || !fst.Mode().IsRegular() || fst.Size() > ContentSearchMaxFileBytes {
+	if err != nil || fst.IsDir() || !fst.Mode().IsRegular() || !os.SameFile(lst, fst) || fst.Size() <= 0 || fst.Size() > ContentSearchMaxFileBytes {
 		return nil, false
 	}
 

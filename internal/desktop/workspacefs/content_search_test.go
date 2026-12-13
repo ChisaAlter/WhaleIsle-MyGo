@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -261,5 +262,183 @@ func TestContentSearchPagingAndCancellation(t *testing.T) {
 	snap = cs.View()
 	if snap.Busy || snap.TotalMatches != 0 || len(snap.Groups) != 0 {
 		t.Fatalf("Cancel left stale state: %+v", snap)
+	}
+}
+
+func TestContentSearchBlocksStaticExternalAndGitSymlinks(t *testing.T) {
+	outsideDir := t.TempDir()
+	wsDir := t.TempDir()
+
+	const externalCanary = "OUTSIDE_CANARY_TOKEN_9f1a"
+	const gitCanary = "GIT_CONFIG_SECRET_7c3e"
+	const safeToken = "SAFE_WORKSPACE_TOKEN_4b2d"
+
+	outsideFile := filepath.Join(outsideDir, "canary.txt")
+	if err := os.WriteFile(outsideFile, []byte(externalCanary+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, wsDir, "safe.txt", []byte(safeToken+"\n"))
+	writeFixture(t, wsDir, ".git/config", []byte("[core]\n\tsecret = "+gitCanary+"\n"))
+	if err := os.MkdirAll(filepath.Join(wsDir, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outsideFile, filepath.Join(wsDir, "ext_link.txt")); err != nil {
+		t.Skipf("symlinks unsupported on host OS: %v", err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(wsDir, "nested", "ext_nested.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(wsDir, "ext_dir_link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(wsDir, ".git", "config"), filepath.Join(wsDir, "git_cfg_link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(wsDir, ".git"), filepath.Join(wsDir, "git_dir_link")); err != nil {
+		t.Fatal(err)
+	}
+
+	cs := &ContentSearch{}
+	cs.SetDebounce(0)
+	t.Cleanup(cs.Cancel)
+
+	opts := ContentSearchOptions{IncludeHidden: true, RespectGitignore: false}
+
+	// Legitimate file must still be found.
+	cs.Ensure("static-safe", wsDir, safeToken, opts, false, nil, nil)
+	snap := waitContentSearch(t, cs)
+	if snap.Problem != nil {
+		t.Fatalf("unexpected error: %v", snap.Problem)
+	}
+	if snap.TotalFiles != 1 || snap.Groups[0].Path != "safe.txt" {
+		t.Fatalf("expected safe.txt match, got %+v", snap.Groups)
+	}
+
+	// External canary via root symlink, nested symlink, or symlinked dir must never leak.
+	cs.Ensure("static-ext", wsDir, externalCanary, opts, false, nil, nil)
+	snap = waitContentSearch(t, cs)
+	if snap.Problem != nil {
+		t.Fatalf("unexpected error: %v", snap.Problem)
+	}
+	if snap.TotalMatches != 0 || len(snap.Groups) != 0 {
+		t.Fatalf("external symlink leaked content: %+v", snap.Groups)
+	}
+
+	// .git/config via symlink alias or .git dir alias must never leak.
+	cs.Ensure("static-git", wsDir, gitCanary, opts, false, nil, nil)
+	snap = waitContentSearch(t, cs)
+	if snap.Problem != nil {
+		t.Fatalf("unexpected error: %v", snap.Problem)
+	}
+	if snap.TotalMatches != 0 || len(snap.Groups) != 0 {
+		t.Fatalf(".git symlink leaked content: %+v", snap.Groups)
+	}
+
+	// Defense-in-depth: direct scanFileContent calls must also reject all symlink & .git paths.
+	realRoot, err := filepath.EvalSymlinks(wsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootHandle, err := os.OpenRoot(realRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rootHandle.Close() })
+
+	extMatcher, err := compileContentMatcher(externalCanary, true, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"ext_link.txt", "nested/ext_nested.txt", "ext_dir_link/canary.txt"} {
+		if matches, _ := scanFileContent(context.Background(), rootHandle, rel, extMatcher); len(matches) != 0 {
+			t.Fatalf("scanFileContent(%q) leaked external matches: %+v", rel, matches)
+		}
+	}
+
+	gitMatcher, err := compileContentMatcher(gitCanary, true, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{".git/config", "git_cfg_link.txt", "git_dir_link/config"} {
+		if matches, _ := scanFileContent(context.Background(), rootHandle, rel, gitMatcher); len(matches) != 0 {
+			t.Fatalf("scanFileContent(%q) leaked .git matches: %+v", rel, matches)
+		}
+	}
+}
+
+func TestContentSearchBlocksConcurrentAtomicSymlinkSwapTOCTOU(t *testing.T) {
+	outsideDir := t.TempDir()
+	wsDir := t.TempDir()
+
+	const canary = "TOCTOU_EXTERNAL_CANARY_8e4b2c"
+	canaryPath := filepath.Join(outsideDir, "canary.txt")
+	if err := os.WriteFile(canaryPath, []byte(canary+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCfgPath := filepath.Join(wsDir, ".git", "config")
+	writeFixture(t, wsDir, ".git/config", []byte("[core]\n\tsecret = "+canary+"\n"))
+
+	// Probe symlink support on host OS before starting race workers.
+	probeLink := filepath.Join(wsDir, ".symlink_probe")
+	if err := os.Symlink(canaryPath, probeLink); err != nil {
+		t.Skipf("symlinks unsupported on host OS: %v", err)
+	}
+	_ = os.Remove(probeLink)
+
+	const numFiles = 12
+	targets := make([]string, numFiles)
+	for i := range numFiles {
+		rel := fmt.Sprintf("probe_%02d.txt", i)
+		writeFixture(t, wsDir, rel, []byte("benign workspace line\n"))
+		targets[i] = filepath.Join(wsDir, rel)
+	}
+
+	// Staging directory outside the workspace root so temporary swap links are not scanned.
+	stageDir := t.TempDir()
+
+	var stop atomic.Bool
+	var swapWG sync.WaitGroup
+	for idx, target := range targets {
+		swapTarget := canaryPath
+		if idx%2 == 1 {
+			swapTarget = gitCfgPath
+		}
+		swapWG.Add(1)
+		go func(i int, filePath, linkDest string) {
+			defer swapWG.Done()
+			tmpLink := filepath.Join(stageDir, fmt.Sprintf("link_%02d", i))
+			tmpReg := filepath.Join(stageDir, fmt.Sprintf("reg_%02d", i))
+			for !stop.Load() {
+				_ = os.Remove(tmpLink)
+				if err := os.Symlink(linkDest, tmpLink); err == nil {
+					_ = os.Rename(tmpLink, filePath)
+				}
+				if err := os.WriteFile(tmpReg, []byte("benign workspace line\n"), 0o644); err == nil {
+					_ = os.Rename(tmpReg, filePath)
+				}
+			}
+		}(idx, target, swapTarget)
+	}
+	defer func() {
+		stop.Store(true)
+		swapWG.Wait()
+	}()
+
+	cs := &ContentSearch{}
+	cs.SetDebounce(0)
+	t.Cleanup(cs.Cancel)
+
+	opts := ContentSearchOptions{RespectGitignore: false}
+	for iter := range 40 {
+		binding := fmt.Sprintf("toctou-%d", iter)
+		cs.Ensure(binding, wsDir, canary, opts, false, nil, nil)
+		snap := waitContentSearch(t, cs)
+		if snap.Problem != nil {
+			t.Fatalf("iter %d: unexpected error: %v", iter, snap.Problem)
+		}
+		if snap.TotalMatches != 0 || len(snap.Groups) != 0 {
+			t.Fatalf("iter %d: TOCTOU race leaked canary content: %+v", iter, snap.Groups)
+		}
 	}
 }
