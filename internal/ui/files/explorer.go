@@ -40,10 +40,25 @@ func viewExplorer(c *ui.Context, m Model) {
 			ui.Text(c, i18n.T(i18n.KeyFilesNoWorkspace)).FontSize(theme.InterfaceSize(12)).TextColor(muted).Padding(design.Sp(3))
 			return
 		}
-		// Top toolbar row: Files / Content mode switch beside refresh & options.
+		// Top toolbar row: Files / Content mode switch beside new/refresh/options actions.
 		ui.Row(c).FillWidth().Shrink(0).Padding(design.Sp(2), design.Sp(3), 0, design.Sp(3)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			paintFileSearchModeSwitch(c, m, colors)
 			ui.Box(c).Grow(1).MinWidth(0)
+			canMutate := canMutateWorkspace(m)
+			newFileBtn := previewTool(c, "tree-new-file", FilesLocale("crud.newFile"), previewNewFileIcon, muted).Disabled(!canMutate || m.Tabs == nil)
+			if m.HostOnly {
+				newFileBtn.Tooltip(FilesLocale("crud.remoteReadOnly"))
+			}
+			if newFileBtn.Clicked() {
+				beginTreeCreate(m, targetDirForCreate(m), false)
+			}
+			newFolderBtn := previewTool(c, "tree-new-folder", FilesLocale("crud.newFolder"), previewNewFolderIcon, muted).Disabled(!canMutate || m.Tabs == nil)
+			if m.HostOnly {
+				newFolderBtn.Tooltip(FilesLocale("crud.remoteReadOnly"))
+			}
+			if newFolderBtn.Clicked() {
+				beginTreeCreate(m, targetDirForCreate(m), true)
+			}
 			if previewTool(c, "tree-refresh", label("刷新文件树", "Refresh files"), previewReloadIcon, muted).Disabled(m.Tabs == nil).Clicked() {
 				m.Tabs.Tree.Refresh()
 				m.Tabs.Search.Cancel()
@@ -88,6 +103,7 @@ func viewExplorer(c *ui.Context, m Model) {
 			ensureFileSearch(c, m, root, filter)
 		}
 		paintVirtualizedFileTree(c, m, root, filter, false, fg, muted, chrome.Color(colors.Accent))
+		paintTreeDeleteDialog(c, m)
 	})
 }
 

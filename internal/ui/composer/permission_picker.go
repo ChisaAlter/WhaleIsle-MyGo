@@ -68,12 +68,7 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 	label := composerText("访问模式，当前：", "Access mode, current: ") + display
 	trigger := chip(c, picker.open, ink).Label(label).Tooltip(description).
 		Disabled(locked).Bind(&picker.nav.Anchor)
-	chipInk := ink
-	if trigger.Hovered() || trigger.Pressed() {
-		chipInk = t.AccentForeground
-	} else if picker.open {
-		chipInk = t.Foreground
-	}
+	chipInk, chevronInk := chipInkColors(t, trigger, picker.open, ink, t.MutedForeground)
 	trigger.Children(func() {
 		if icon := permissionMenuIcon(value); icon != nil {
 			ui.Icon(c, icon).Size(design.IconSM, design.IconSM).TextColor(chipInk).Shrink(0)
@@ -91,7 +86,7 @@ func paintPermissionPicker(c *ui.Context, m Model, ink ui.Color) {
 		if snap.PermissionSelectionBusy {
 			ui.Text(c, "…").Size(12, 12).TextColor(ink)
 		} else {
-			chevron(c, picker.open)
+			chevron(c, picker.open, chevronInk)
 		}
 	})
 	if m.PermissionSwitchFailed || (snap.PermissionsErr != nil && (strings.EqualFold(strings.TrimSpace(snap.PermissionsErr.Code), "switch_failed") || strings.EqualFold(strings.TrimSpace(snap.PermissionsErr.Text), "switch_failed"))) {

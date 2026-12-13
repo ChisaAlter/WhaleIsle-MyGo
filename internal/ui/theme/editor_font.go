@@ -190,6 +190,7 @@ func (e *Editor) saveFontField(next, draft Preferences) bool {
 // Appearance's typography controls commit their own source-defined role only;
 // a custom-theme draft stays with its editor until its separate Save.
 func (e *Editor) SaveAppearanceFont(role string, value FontPreference) bool {
+	value.Family = normalizeFontFamily(value.Family)
 	next, draft := e.writeBaseline(), e.Draft.Clone()
 	switch role {
 	case "interface":

@@ -215,7 +215,7 @@ func ClaimDesktopProfileWriterInRoot(root *os.Root, canonicalDir, relSubdir stri
 	runtime.KeepAlive(dirFile)
 	runtime.KeepAlive(ntName)
 	if err != nil {
-		if errors.Is(err, windows.STATUS_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		if isProfileLockConflict(err) {
 			return nil, fmt.Errorf("%w: %v", ErrSharedProfileBusy, err)
 		}
 		return nil, err
@@ -259,6 +259,12 @@ func ClaimDesktopProfileWriterInRoot(root *os.Root, canonicalDir, relSubdir stri
 	return profileReleaser(key, lease), nil
 }
 
+func isProfileLockConflict(err error) bool {
+	return errors.Is(err, windows.STATUS_SHARING_VIOLATION) ||
+		errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+		errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}
+
 // ClaimDesktopProfileWriter owns Chromium's no-share profile lockfile. The
 // launcher uses this same handle for its lifetime; credential commits can then
 // recognize their own lock rather than treating it as another application's.
@@ -274,7 +280,10 @@ func ClaimDesktopProfileWriter(dir string) (func(), error) {
 	defer heldDesktopProfiles.Unlock()
 	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrSharedProfileBusy, err)
+		if isProfileLockConflict(err) {
+			return nil, fmt.Errorf("%w: %v", ErrSharedProfileBusy, err)
+		}
+		return nil, err
 	}
 	key := profileKey(dir)
 	lease := &desktopProfileLease{handle: h, refs: 1}

@@ -191,7 +191,12 @@ func applyAppearanceTheme(c *ui.Context, p theme.Preferences, colors theme.Color
 		// layer the hover and pressed washes over it so the states stay
 		// distinct. This runs each frame, so the theme follows the
 		// backdrop turning on or off.
-		hover, pressed := chrome.Color(colors.Hover), chrome.Color(colors.Pressed)
+		hoverAlpha, pressedAlpha := float32(0.08), float32(0.14)
+		if dark {
+			hoverAlpha, pressedAlpha = 0.10, 0.16
+		}
+		hover := glassInteractiveColor(chrome.Color(colors.Hover), hoverAlpha)
+		pressed := glassInteractiveColor(chrome.Color(colors.Pressed), pressedAlpha)
 		t.SurfaceHover = hover.Over(hover)
 		t.SurfacePressed = pressed.Over(hover)
 	} else {
@@ -234,6 +239,13 @@ func applyAppearanceTheme(c *ui.Context, p theme.Preferences, colors theme.Color
 	// unless the glass appearance turns design.SetGlass on.
 	design.Bind(c, scheme, t.Accent, t.AccentText)
 }
+func glassInteractiveColor(c ui.Color, fallbackAlpha float32) ui.Color {
+	if c.A >= 220 {
+		return c.Alpha(fallbackAlpha)
+	}
+	return c
+}
+
 func (s *mainState) endAppearanceFrame() {
 	if !s.appearanceVisible && s.appearanceEditor != nil && s.appearanceEditor.Preview {
 		s.appearanceEditor.Cancel()

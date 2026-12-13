@@ -107,7 +107,7 @@ function runtimeFixture({state = {state: '', facing: 1}, firstGate = null, suppo
   const node = name => {
     if (!nodes.has(name)) {
       const element = {name, width: 0, height: 0, style: {setProperty() {}}, textContent: '', hidden: false,
-        addEventListener() {}, removeAttribute() {}, setAttribute() {}, replaceChildren() {}, remove() {}};
+        addEventListener() {}, removeAttribute() {}, setAttribute() {}, replaceChildren() {}, append() {}, remove() {}};
       element.ctx = context(element); element.getContext = () => element.ctx; nodes.set(name, element);
     }
     return nodes.get(name);
@@ -119,21 +119,23 @@ function runtimeFixture({state = {state: '', facing: 1}, firstGate = null, suppo
     upscale() {}
     detachSource() { trace.push(['sr-close']); }
   }
-  const window = {addEventListener: (name, fn) => events.set(name, fn)};
+  const window = {addEventListener: (name, fn) => events.set(name, fn), dispatchEvent() {}};
   const scope = {window, ResizeObserver: Observer, MutationObserver: Observer, Float32Array, Uint8ClampedArray, Set, Map, Math, Error, Number, Object, URL, Promise, Date,
+    Event: class {constructor(type) {this.type = type;}},
+    matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}}),
     performance: {now: () => 1000}, location: {href: 'https://pet.local/index.html'},
     requestAnimationFrame: fn => { raf.set(++serial, fn); return serial; }, cancelAnimationFrame: id => raf.delete(id),
     setTimeout: (fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout: id => timers.delete(id),
     setInterval: (fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearInterval: id => timers.delete(id),
     Anime4KJS: {ImageUpscaler: Upscaler, ANIME4KJS_SIMPLE_M_2X: 'original'},
   };
-  scope.document = {hidden: false, body: {dataset: {behavior: '{}', neural: 'true', rig: 'true', sleeping: 'false'}}, documentElement: node('html'),
+  scope.document = {hidden: false, body: {dataset: {behavior: '{}', neural: 'true', rig: 'true', sleeping: 'false'}, append() {}}, documentElement: node('html'),
     getElementById: node, querySelector: query => query === '.task' ? node('task') : null, addEventListener() {}, removeEventListener() {},
     createElement: type => node('created-' + type + '-' + ++serial), head: {appendChild(tag) { queueMicrotask(() => { if (['tha4.js', 'pet-rig.js'].includes(tag.src)) vm.runInContext(asset(tag.src), contextVM); tag.onload?.(); }); }}};
   scope.Image = class {set src(name) { this.naturalWidth = name.includes('character') ? 512 : 502; this.naturalHeight = name.includes('character') ? 512 : 695; queueMicrotask(() => this.onload?.()); }};
   scope.fetch = async () => ({ok: true, json: async () => JSON.parse(asset('rig/manifest.json'))});
   window.WhalePetInteraction = {create: () => ({pose(target) { target.fill(0); target[12] = .35; target[40] = .6; }, renderState: () => currentState, close() {}})};
-  window.WhalePetCareAnimation = {create: () => ({pose(target) { target[26] = .2; }, update() {}, close() {}})};
+  window.WhalePetCareAnimation = {create: () => ({pose(target) { target[26] = .2; }, frame() { return null; }, present() {}, update() {}, close() {}})};
   window.WhalePetBehavior = {create: () => ({powerSaving: () => false, close() {}})};
   const pixels = new Float32Array(512 * 512 * 4); pixels.fill(255, 512 * 512 * 3);
   scope.ort = {env: {wasm: {}}, Tensor: class {constructor(type, data, dims) {Object.assign(this, {type, data, dims});} dispose() {}}, InferenceSession: {async create() {

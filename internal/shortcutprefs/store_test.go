@@ -288,3 +288,54 @@ func TestBindingIssueRejectsBareTabOnDesktopAndAllowsModifiedTab(t *testing.T) {
 		t.Fatalf("Apply bare Tab = %+v, want conflict/reserved", res)
 	}
 }
+
+func TestValidateDefinitionsRejectsDefaultConflictingWithFixed(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile string
+		defs    []Definition
+	}{
+		{
+			name:    "default before fixed with primary modifier on macos",
+			profile: "desktop:macos",
+			defs: []Definition{
+				{ID: "mygo.terminal.find", Defaults: map[string]Binding{"desktop:macos": *binding("KeyF", "primary")}},
+				{ID: "file.find", Defaults: map[string]Binding{}, Fixed: []Binding{*binding("KeyF", "primary")}},
+			},
+		},
+		{
+			name:    "fixed before default with physical meta vs primary on macos",
+			profile: "desktop:macos",
+			defs: []Definition{
+				{ID: "file.find", Defaults: map[string]Binding{}, Fixed: []Binding{*binding("KeyF", "primary")}},
+				{ID: "mygo.terminal.find", Defaults: map[string]Binding{"desktop:macos": *binding("KeyF", "meta")}},
+			},
+		},
+		{
+			name:    "default overlaps fixed on windows",
+			profile: "desktop:windows",
+			defs: []Definition{
+				{ID: "app.find", Defaults: map[string]Binding{"desktop:windows": *binding("KeyF", "control")}},
+				{ID: "file.find", Defaults: map[string]Binding{}, Fixed: []Binding{*binding("KeyF", "primary")}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.defs)
+			if err != nil {
+				t.Fatalf("marshal defs: %v", err)
+			}
+			if _, err := ParseDefinitions(raw); err == nil {
+				t.Fatalf("ParseDefinitions unexpectedly accepted default/fixed conflict")
+			}
+
+			s := New(tc.profile, func() ([]byte, error) { return nil, nil }, nil)
+			snap := s.SetDefinitions("native", tc.defs)
+			if snap.Status != "unreadable" || snap.Error == nil || *snap.Error != "invalid" {
+				t.Fatalf("SetDefinitions = %+v, want status=unreadable error=invalid", snap)
+			}
+		})
+	}
+}

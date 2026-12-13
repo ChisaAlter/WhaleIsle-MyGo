@@ -256,6 +256,22 @@ func (r *traceRecorder) begin(stage string, detail ...string) func() {
 	}
 }
 
+// BeginWithDetail opens a span whose detail string is finalized when the
+// returned end function is called.
+func BeginWithDetail(stage string) func(detail string) {
+	if defaultRecorder == nil {
+		return func(string) {}
+	}
+	return defaultRecorder.beginWithDetail(stage)
+}
+
+func (r *traceRecorder) beginWithDetail(stage string) func(detail string) {
+	began := r.msSince()
+	return func(detail string) {
+		r.appendEvent(Event{Stage: stage, Kind: "span", AtMs: began, DurMs: r.msSince() - began, Detail: detail})
+	}
+}
+
 // Meta records one descriptive fact about this run (paths, environment).
 func Meta(key, value string) {
 	if defaultRecorder == nil {

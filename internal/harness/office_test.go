@@ -1,14 +1,27 @@
 package harness
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"whaleisle/internal/paths"
+	"whaleisle/internal/startuptrace"
 )
 
 func TestEnsureOfficeOverlaySkipsWithoutPayload(t *testing.T) {
@@ -198,4 +211,633 @@ func officeFixturePE() []byte {
 	binary.LittleEndian.PutUint16(b[68:], 0x8664)
 	binary.LittleEndian.PutUint16(b[88:], 0x20b)
 	return b
+}
+
+func resetOfficeRuntimeTestCaches() {
+	verifiedOfficeRuntimeCache.Range(func(k, _ any) bool {
+		verifiedOfficeRuntimeCache.Delete(k)
+		return true
+	})
+	officeTreeDiskMu.Lock()
+	officeTreeDiskPath = ""
+	officeTreeDiskEntries = nil
+	officeTreeDiskMu.Unlock()
+}
+
+// buildSyntheticOfficePayloadCrossPlatform builds a complete inert Office
+// carrier fixture that exercises inspectOfficeRuntime and EnsureOfficeOverlay
+// on Windows, macOS, and Linux via the private o.officeRuntimeDir seam.
+func buildSyntheticOfficePayloadCrossPlatform(t testing.TB, userDataDir string) (PrepareOptions, string) {
+	t.Helper()
+	t.Setenv("DSH_PRIMARY_RUNTIME", "")
+	if err := os.Unsetenv("DSH_PRIMARY_RUNTIME"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envOfficeVerifyStrict, "")
+	if err := os.Unsetenv(envOfficeVerifyStrict); err != nil {
+		t.Fatal(err)
+	}
+	if userDataDir != "" {
+		t.Setenv(paths.EnvUserData, userDataDir)
+	} else {
+		t.Setenv(paths.EnvUserData, "")
+	}
+	dir := t.TempDir()
+	payload := filepath.Join(dir, "primary-runtime")
+	vendor := filepath.Join(dir, "vendor")
+	harness := filepath.Join(vendor, "deepseek-harness")
+	o := PrepareOptions{
+		VendorDir:        vendor,
+		ProfileDir:       t.TempDir(),
+		DshHome:          t.TempDir(),
+		HarnessRoot:      harness,
+		RemoteSet:        true,
+		officeRuntimeDir: dir,
+	}
+
+	write := func(base, rel string, content []byte) {
+		t.Helper()
+		target := filepath.Join(base, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manifest := []byte(`{"platform":"win32","arch":"x64","desktopVersion":"1.2.3","payloadDigest":"` +
+		strings.Repeat("1", 64) + `","python":"3.12.2","node":"24.10.0","pythonPackages":{"fixture":"1.0.0"}}`)
+	write(payload, "runtime.json", manifest)
+	write(payload, "dependencies/python/python.exe", officeFixturePE())
+	write(payload, "dependencies/python/Lib/site-packages/test-order.txt", []byte("fixture"))
+	write(payload, "dependencies/node/bin/node.exe", officeFixturePE())
+	write(payload, "dependencies/node/node_modules/README", []byte("fixture"))
+	write(payload, "d-folder.txt", []byte("first"))
+	write(payload, "d-folder/child.txt", []byte("second"))
+
+	for _, spec := range []struct{ dir, name string }{
+		{"packages/skill/tool-workspace-dependencies", "dsh-tool-workspace-dependencies"},
+		{"packages/skill/skill-office", "dsh-skill-office"},
+		{"packages/document/office-kit", "dsh-office-kit"},
+	} {
+		write(harness, spec.dir+"/package.json", []byte(`{"name":"@deepseek-ai/`+spec.name+`","version":"0.2.2-rc.5"}`))
+		write(harness, spec.dir+"/lib/index.js", []byte("// inert fixture\n"))
+	}
+	write(harness, "packages/bundle/base/cordis.patch.yml", []byte("- insert:\n    - id: skill-office\n"))
+	for _, skill := range []string{"office", "office-docx", "office-pptx", "office-xlsx"} {
+		write(harness, "packages/skill/skill-office/assets/"+skill+"/SKILL.md", []byte("# inert fixture\n"))
+	}
+	const kit = "packages/document/office-kit/node_modules/@deepseek-ai/libreoffice-kit"
+	const engine = kit + "/node_modules/@deepseek-ai/libreoffice-kit-win32-x64"
+	write(harness, kit+"/package.json", []byte(`{"name":"@deepseek-ai/libreoffice-kit","version":"0.2.3"}`))
+	write(harness, engine+"/package.json", []byte(`{"name":"@deepseek-ai/libreoffice-kit-win32-x64","version":"0.2.3"}`))
+	write(harness, engine+"/prebuilds.json", []byte(`{"status":"built","platform":"win32-x64","version":"0.2.3","engine":{"kind":"native","executable":"program/fixture.exe","programDirectory":"program"}}`))
+	write(harness, engine+"/program/fixture.exe", officeFixturePE())
+
+	pin, err := officeTreeSHA256(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestSum := sha256.Sum256(manifest)
+	receiptBytes, err := json.Marshal(officeReceipt{
+		SchemaVersion:         1,
+		Platform:              "win32",
+		Arch:                  "x64",
+		TreeSHA256:            pin,
+		RuntimeManifestSHA256: hex.EncodeToString(manifestSum[:]),
+		KitVersion:            "0.2.3",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(dir, officeReceiptFile, receiptBytes)
+	o.officeRuntimeDigest = pin
+	return o, payload
+}
+
+// officeTreeSHA256SerialRef preserves the original single-threaded reference
+// algorithm for equivalence testing and benchmark comparison.
+func officeTreeSHA256SerialRef(source string) (string, error) {
+	link, err := os.Lstat(source)
+	if err != nil || !link.IsDir() || link.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("Office primary-runtime must be a plain directory")
+	}
+	r, err := os.OpenRoot(source)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	h := sha256.New()
+	_, _ = io.WriteString(h, officeHashDomain)
+	seen := make(map[string]bool)
+	err = fs.WalkDir(r.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if name == "." {
+			return nil
+		}
+		lower := strings.ToLower(name)
+		if strings.ContainsAny(name, ":\\\x00\r\n") || seen[lower] || len(seen) >= officeTreeMaxEntries ||
+			!filepath.IsLocal(filepath.FromSlash(name)) || entry.Type()&os.ModeSymlink != 0 {
+			return errors.New("unsafe or ambiguous path in Office primary-runtime")
+		}
+		seen[lower] = true
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("non-regular file in Office primary-runtime")
+		}
+		file, err := r.Open(name)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		if actual, err := file.Stat(); err != nil || !os.SameFile(info, actual) || actual.Size() != info.Size() {
+			return errors.New("Office payload changed during verification")
+		}
+		_, _ = fmt.Fprintf(h, "%s\x00%d\x00", name, info.Size())
+		n, err := io.Copy(h, file)
+		if err != nil || n != info.Size() {
+			return errors.New("Office payload changed during hashing")
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func TestOfficeRuntimeCacheL1L2AndInvalidation(t *testing.T) {
+	resetOfficeRuntimeTestCaches()
+	t.Cleanup(resetOfficeRuntimeTestCaches)
+
+	userData := t.TempDir()
+	o, payload := buildSyntheticOfficePayloadCrossPlatform(t, userData)
+
+	var hashCalls atomic.Int32
+	cb := func(string) { hashCalls.Add(1) }
+	onOfficeTreeHashCall.Store(&cb)
+	t.Cleanup(func() { onOfficeTreeHashCall.Store(nil) })
+
+	// 1. Cold miss: hashes full tree and populates L1 + L2 caches.
+	p, err := EnsureOfficeOverlay(o)
+	if err != nil || p == "" {
+		t.Fatalf("cold EnsureOfficeOverlay failed: path=%q err=%v", p, err)
+	}
+	if got := hashCalls.Load(); got != 1 {
+		t.Fatalf("cold miss hashCalls = %d, want 1", got)
+	}
+	cacheFile := filepath.Join(userData, "cache", "office-runtime-tree-v1.json")
+	if _, err := os.Stat(cacheFile); err != nil {
+		t.Fatalf("expected persisted office tree cache at %s: %v", cacheFile, err)
+	}
+
+	// 2. Second call: hits L1 in-process cache (0 full hashes).
+	p, err = EnsureOfficeOverlay(o)
+	if err != nil || p == "" {
+		t.Fatalf("L1 EnsureOfficeOverlay failed: path=%q err=%v", p, err)
+	}
+	if got := hashCalls.Load(); got != 1 {
+		t.Fatalf("L1 hit triggered full hash: hashCalls = %d, want 1", got)
+	}
+
+	// 3. Clear L1 & in-memory disk map to simulate fresh cold process -> L2 disk hit (0 full hashes).
+	resetOfficeRuntimeTestCaches()
+	p, err = EnsureOfficeOverlay(o)
+	if err != nil || p == "" {
+		t.Fatalf("L2 EnsureOfficeOverlay failed: path=%q err=%v", p, err)
+	}
+	if got := hashCalls.Load(); got != 1 {
+		t.Fatalf("L2 disk hit triggered full hash: hashCalls = %d, want 1", got)
+	}
+
+	// 4. Touching mtime invalidates cache and triggers full re-hash (still succeeds since content matches).
+	orderFile := filepath.Join(payload, "dependencies", "python", "Lib", "site-packages", "test-order.txt")
+	future := time.Now().Add(2 * time.Minute)
+	if err := os.Chtimes(orderFile, future, future); err != nil {
+		t.Fatal(err)
+	}
+	p, err = EnsureOfficeOverlay(o)
+	if err != nil || p == "" {
+		t.Fatalf("EnsureOfficeOverlay after mtime change failed: path=%q err=%v", p, err)
+	}
+	if got := hashCalls.Load(); got != 2 {
+		t.Fatalf("mtime change did not invalidate cache: hashCalls = %d, want 2", got)
+	}
+
+	// 5. Adding an unexpected file invalidates cache and rejects mounting.
+	extraFile := filepath.Join(payload, "unexpected.txt")
+	officeFixtureFile(t, extraFile, []byte("rogue"))
+	if p, err := EnsureOfficeOverlay(o); p != "" || err == nil || !strings.Contains(err.Error(), "build receipt") {
+		t.Fatalf("added file was not rejected: path=%q err=%v", p, err)
+	}
+	if err := os.Remove(extraFile); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6. Mutating file content invalidates cache and rejects mounting.
+	officeFixtureFile(t, filepath.Join(payload, "dependencies", "python", "python.exe"), []byte("changed"))
+	if p, err := EnsureOfficeOverlay(o); p != "" || err == nil || !strings.Contains(err.Error(), "build receipt") {
+		t.Fatalf("changed payload was not rejected: path=%q err=%v", p, err)
+	}
+
+	// 7. Rewriting office-payload.json to match tampered tree still fails against compiled trustedTree pin.
+	stamp := filepath.Join(o.officeRuntimeDir, officeReceiptFile)
+	var receipt officeReceipt
+	if _, err := officeReadSmall(stamp, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	receipt.TreeSHA256, err = officeTreeSHA256(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawReceipt, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	officeFixtureFile(t, stamp, rawReceipt)
+	if p, err := EnsureOfficeOverlay(o); p != "" || err == nil || !strings.Contains(err.Error(), "build receipt") {
+		t.Fatalf("tampered payload + forged receipt was accepted: path=%q err=%v", p, err)
+	}
+
+	// 8. Preflight never creates dsh-runtimes.
+	if _, err := os.Stat(filepath.Join(o.DshHome, "dsh-runtimes")); !os.IsNotExist(err) {
+		t.Fatalf("data-only preflight created or changed dsh-runtimes: %v", err)
+	}
+}
+
+func TestOfficeRuntimeStrictModeBypassesCache(t *testing.T) {
+	resetOfficeRuntimeTestCaches()
+	t.Cleanup(resetOfficeRuntimeTestCaches)
+
+	o, _ := buildSyntheticOfficePayloadCrossPlatform(t, t.TempDir())
+
+	var hashCalls atomic.Int32
+	cb := func(string) { hashCalls.Add(1) }
+	onOfficeTreeHashCall.Store(&cb)
+	t.Cleanup(func() { onOfficeTreeHashCall.Store(nil) })
+
+	if _, err := EnsureOfficeOverlay(o); err != nil {
+		t.Fatal(err)
+	}
+	if hashCalls.Load() != 1 {
+		t.Fatalf("initial hashCalls = %d, want 1", hashCalls.Load())
+	}
+
+	t.Setenv(envOfficeVerifyStrict, "1")
+	if _, err := EnsureOfficeOverlay(o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureOfficeOverlay(o); err != nil {
+		t.Fatal(err)
+	}
+	if got := hashCalls.Load(); got != 3 {
+		t.Fatalf("strict mode hashCalls = %d, want 3", got)
+	}
+}
+
+func TestOfficeRuntimeDiskCacheRespectsUserDataIsolation(t *testing.T) {
+	resetOfficeRuntimeTestCaches()
+	t.Cleanup(resetOfficeRuntimeTestCaches)
+
+	// Without WHALEISLE_USER_DATA in a test binary, disk cache must degrade to disabled.
+	o, _ := buildSyntheticOfficePayloadCrossPlatform(t, "")
+	if ud, cp := officeTreeDiskCacheFile(); ud != "" || cp != "" {
+		t.Fatalf("expected disabled disk cache when WHALEISLE_USER_DATA is unset, got ud=%q cp=%q", ud, cp)
+	}
+	if _, err := EnsureOfficeOverlay(o); err != nil {
+		t.Fatal(err)
+	}
+
+	// With WHALEISLE_USER_DATA pointing to a non-existent directory, preflight must not create it.
+	missingUserData := filepath.Join(t.TempDir(), "not-created-yet")
+	resetOfficeRuntimeTestCaches()
+	o2, _ := buildSyntheticOfficePayloadCrossPlatform(t, missingUserData)
+	if _, err := EnsureOfficeOverlay(o2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missingUserData); !os.IsNotExist(err) {
+		t.Fatalf("preflight created non-existent UserDataDir %q: err=%v", missingUserData, err)
+	}
+}
+
+func TestOfficeTreeSHA256Equivalence(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		officeFixtureFile(t, filepath.Join(root, filepath.FromSlash(rel)), data)
+	}
+	write("empty.txt", nil)
+	write("d-folder.txt", []byte("first"))
+	write("d-folder/child.txt", []byte("second"))
+	write("a-dir/sub/nested.txt", []byte("nested-data"))
+	write("a-dir.txt", []byte("sibling-data"))
+	write("upper/FileName.txt", []byte("case-check"))
+
+	// Multi-chunk large file (> officeHashChunkSize = 512 KiB).
+	large := make([]byte, 2*1024*1024+12345)
+	for i := range large {
+		large[i] = byte((i*31 + 17) & 0xff)
+	}
+	write("bin/large-payload.bin", large)
+
+	// Several medium files around the small-file boundary.
+	for i := range 20 {
+		sz := (i + 1) * 8 * 1024
+		buf := make([]byte, sz)
+		for j := range buf {
+			buf[j] = byte((i + j) & 0xff)
+		}
+		write(fmt.Sprintf("chunks/f-%02d.dat", i), buf)
+	}
+
+	got, err := officeTreeSHA256(root)
+	if err != nil {
+		t.Fatalf("officeTreeSHA256 failed: %v", err)
+	}
+	want, err := officeTreeSHA256SerialRef(root)
+	if err != nil {
+		t.Fatalf("officeTreeSHA256SerialRef failed: %v", err)
+	}
+	if got != want {
+		t.Fatalf("concurrent officeTreeSHA256 = %s, want serial ref %s", got, want)
+	}
+
+	// Also cross-check against scripts/office-runtime-carrier.mjs when Node is available.
+	if node, err := exec.LookPath("node"); err == nil {
+		script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "office-runtime-carrier.mjs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		js := fmt.Sprintf("import {officeTreeSHA256} from %q; console.log(officeTreeSHA256(%q));", "file://"+filepath.ToSlash(script), root)
+		cmd := exec.Command(node, "--input-type=module", "-e", js)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("node officeTreeSHA256 failed: %v\n%s", err, out)
+		}
+		nodeSum := strings.TrimSpace(string(out))
+		if got != nodeSum {
+			t.Fatalf("officeTreeSHA256 = %s, want node carrier %s", got, nodeSum)
+		}
+	}
+}
+
+func TestOfficeRuntimeStartupTraceSpans(t *testing.T) {
+	if os.Getenv("FAKE_OFFICE_TRACE_SUBPROC") == "1" {
+		resetOfficeRuntimeTestCaches()
+		userData := os.Getenv("FAKE_OFFICE_USER_DATA")
+		o, _ := buildSyntheticOfficePayloadCrossPlatform(t, userData)
+		// 1. miss
+		if _, err := EnsureOfficeOverlay(o); err != nil {
+			t.Fatalf("miss call failed: %v", err)
+		}
+		// 2. memory
+		if _, err := EnsureOfficeOverlay(o); err != nil {
+			t.Fatalf("memory call failed: %v", err)
+		}
+		// 3. disk
+		resetOfficeRuntimeTestCaches()
+		if _, err := EnsureOfficeOverlay(o); err != nil {
+			t.Fatalf("disk call failed: %v", err)
+		}
+		startuptrace.Finish("done")
+		return
+	}
+
+	tracePath := filepath.Join(t.TempDir(), "office-trace.json")
+	userData := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestOfficeRuntimeStartupTraceSpans$")
+	cmd.Env = append(os.Environ(),
+		"FAKE_OFFICE_TRACE_SUBPROC=1",
+		"FAKE_OFFICE_USER_DATA="+userData,
+		startuptrace.EnvPath+"="+tracePath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("trace subprocess failed: %v\n%s", err, out)
+	}
+
+	raw, err := os.ReadFile(tracePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep startuptrace.Report
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+
+	var officeDetails []string
+	var statCount, hashCount, hostCount int
+	for _, ev := range rep.Events {
+		if ev.Kind != "span" {
+			continue
+		}
+		switch ev.Stage {
+		case "runtime.verify.office":
+			officeDetails = append(officeDetails, ev.Detail)
+		case "runtime.verify.office.tree_stat":
+			statCount++
+		case "runtime.verify.office.tree_hash":
+			hashCount++
+		case "runtime.verify.office.host":
+			hostCount++
+		}
+	}
+	wantDetails := []string{"cache=miss", "cache=memory", "cache=disk"}
+	if strings.Join(officeDetails, ",") != strings.Join(wantDetails, ",") {
+		t.Fatalf("runtime.verify.office details = %v, want %v", officeDetails, wantDetails)
+	}
+	if statCount != 3 {
+		t.Fatalf("runtime.verify.office.tree_stat count = %d, want 3", statCount)
+	}
+	if hashCount != 1 {
+		t.Fatalf("runtime.verify.office.tree_hash count = %d, want 1 (only on miss)", hashCount)
+	}
+	if hostCount != 2 {
+		t.Fatalf("runtime.verify.office.host count = %d, want 2 (miss + disk hit)", hostCount)
+	}
+}
+
+func TestOfficeRuntimeConcurrentSafety(t *testing.T) {
+	resetOfficeRuntimeTestCaches()
+	t.Cleanup(resetOfficeRuntimeTestCaches)
+
+	o, _ := buildSyntheticOfficePayloadCrossPlatform(t, t.TempDir())
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 3 {
+				if _, _, err := inspectOfficeRuntime(o); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
+func populateBenchOfficeTree(b *testing.B, root string, fileCount int, fileSize int) {
+	b.Helper()
+	payload := make([]byte, fileSize)
+	for i := range payload {
+		payload[i] = byte((i*13 + 7) & 0xff)
+	}
+	for i := range fileCount {
+		sub := filepath.Join(root, "pkg", "d"+strconv.Itoa(i%100))
+		if i < 100 {
+			if err := os.MkdirAll(sub, 0o755); err != nil {
+				b.Fatal(err)
+			}
+		}
+		name := filepath.Join(sub, fmt.Sprintf("file-%05d.js", i))
+		if err := os.WriteFile(name, payload, 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkOfficeTreeSHA256(b *testing.B) {
+	for _, count := range []int{2000, 5000, 10000} {
+		root := b.TempDir()
+		populateBenchOfficeTree(b, root, count, 4096)
+
+		b.Run(fmt.Sprintf("Files%d_Serial", count), func(b *testing.B) {
+			b.ResetTimer()
+			for range b.N {
+				if _, err := officeTreeSHA256SerialRef(root); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("Files%d_Concurrent", count), func(b *testing.B) {
+			b.ResetTimer()
+			for range b.N {
+				if _, err := officeTreeSHA256(root); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+
+	b.Run("Large92MiB_Serial", func(b *testing.B) {
+		root := b.TempDir()
+		buf := make([]byte, 92*1024*1024)
+		for i := 0; i < len(buf); i += 4096 {
+			buf[i] = byte(i >> 12)
+		}
+		if err := os.WriteFile(filepath.Join(root, "node.exe"), buf, 0o644); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			if _, err := officeTreeSHA256SerialRef(root); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("Large92MiB_Concurrent", func(b *testing.B) {
+		root := b.TempDir()
+		buf := make([]byte, 92*1024*1024)
+		for i := 0; i < len(buf); i += 4096 {
+			buf[i] = byte(i >> 12)
+		}
+		if err := os.WriteFile(filepath.Join(root, "node.exe"), buf, 0o644); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			if _, err := officeTreeSHA256(root); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	// Cache hit benchmarks on a 5,000-file carrier tree.
+	b.Run("InspectOffice_5000Files_L1MemoryHit", func(b *testing.B) {
+		resetOfficeRuntimeTestCaches()
+		b.Cleanup(resetOfficeRuntimeTestCaches)
+		o, payload := buildSyntheticOfficePayloadCrossPlatform(b, b.TempDir())
+		populateBenchOfficeTree(b, payload, 5000, 4096)
+		pin, err := officeTreeSHA256(payload)
+		if err != nil {
+			b.Fatal(err)
+		}
+		stamp := filepath.Join(o.officeRuntimeDir, officeReceiptFile)
+		var receipt officeReceipt
+		if _, err := officeReadSmall(stamp, &receipt); err != nil {
+			b.Fatal(err)
+		}
+		receipt.TreeSHA256 = pin
+		raw, err := json.Marshal(receipt)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(stamp, raw, 0o644); err != nil {
+			b.Fatal(err)
+		}
+		o.officeRuntimeDigest = pin
+		if _, _, err := inspectOfficeRuntime(o); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			if _, _, err := inspectOfficeRuntime(o); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("InspectOffice_5000Files_L2DiskHit", func(b *testing.B) {
+		resetOfficeRuntimeTestCaches()
+		b.Cleanup(resetOfficeRuntimeTestCaches)
+		o, payload := buildSyntheticOfficePayloadCrossPlatform(b, b.TempDir())
+		populateBenchOfficeTree(b, payload, 5000, 4096)
+		pin, err := officeTreeSHA256(payload)
+		if err != nil {
+			b.Fatal(err)
+		}
+		stamp := filepath.Join(o.officeRuntimeDir, officeReceiptFile)
+		var receipt officeReceipt
+		if _, err := officeReadSmall(stamp, &receipt); err != nil {
+			b.Fatal(err)
+		}
+		receipt.TreeSHA256 = pin
+		raw, err := json.Marshal(receipt)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(stamp, raw, 0o644); err != nil {
+			b.Fatal(err)
+		}
+		o.officeRuntimeDigest = pin
+		if _, _, err := inspectOfficeRuntime(o); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			b.StopTimer()
+			resetOfficeRuntimeTestCaches()
+			b.StartTimer()
+			if _, _, err := inspectOfficeRuntime(o); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
