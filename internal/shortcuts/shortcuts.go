@@ -457,6 +457,9 @@ func (e *Editor) ResetDraft(id string) {
 		}
 	}
 }
+func (e *Editor) ClearResetDraft(id string) {
+	delete(e.resetDrafts, id)
+}
 func (e *Editor) Discard() {
 	for id, p := range e.drafts {
 		*p = e.active[id]
@@ -464,6 +467,16 @@ func (e *Editor) Discard() {
 	clear(e.resetDrafts)
 	e.Err = ""
 	e.Recording = ""
+}
+func (e *Editor) DiscardRow(id string) {
+	if p := e.drafts[id]; p != nil {
+		*p = e.active[id]
+	}
+	delete(e.resetDrafts, id)
+	e.Err = ""
+	if e.Recording == id {
+		e.Recording = ""
+	}
 }
 
 func (e *Editor) SetReload(reload func() (map[string]string, error)) { e.reload = reload }
