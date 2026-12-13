@@ -183,7 +183,7 @@ func unifiedTextWidthForColumns(maxCols int, fontSize float32) float32 {
 
 func unifiedRowMinWidthForColumns(maxCols int, fontSize float32) float32 {
 	fs := diffEffectiveFontSize(fontSize)
-	return unifiedTextWidthForColumns(maxCols, fs) + (2*3.5+1.2)*fs + diffHunksIndent + 16
+	return unifiedTextWidthForColumns(maxCols, fs) + (2*3.5+1.2)*fs + diffDraftRefWidth + 16
 }
 
 // unifiedMinWidth is the widest rendered line in DIPs at the 11px baseline, so
@@ -464,9 +464,9 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 	case diffLineDel:
 		color, tint, sign = st.Del, st.Del.Alpha(.08), "-"
 	}
-	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label("Diff line " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label("Diff line " + diffLineKindLabel(line.Kind))
 	if wrap {
-		row.MinHeight(rowH).AlignItems(ui.Start)
+		row.FillWidth().MinHeight(rowH).AlignItems(ui.Start)
 	} else {
 		row.Height(rowH).AlignItems(ui.Center)
 	}

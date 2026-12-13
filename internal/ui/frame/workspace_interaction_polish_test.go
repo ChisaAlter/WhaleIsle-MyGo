@@ -6,15 +6,22 @@ import (
 )
 
 func TestWorkspaceCaptionUsesLivePanelBindings(t *testing.T) {
+	termKey := "Y"
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		// On non-desktop platforms, internal/shortcuts uses its fallback grammar
+		// which reserves Y for redo; use a non-reserved, non-default letter while
+		// keeping Mod+Shift+Y coverage intact on Windows and macOS.
+		termKey = "T"
+	}
 	m := Model{PageShortcutBindings: map[string]string{
-		"terminal.toggle": "Mod+Shift+Y", "tools.toggle": "", "tools.toggle.alternate": "Mod+Shift+U", "sidebar.right.toggle": "",
+		"terminal.toggle": "Mod+Shift+" + termKey, "tools.toggle": "", "tools.toggle.alternate": "Mod+Shift+U", "sidebar.right.toggle": "",
 	}}
 	mod := "Ctrl"
 	if runtime.GOOS == "darwin" {
 		mod = "Cmd"
 	}
 	term, right := m.WorkspacePanelShortcuts()
-	if term != mod+"+Shift+Y" || right != mod+"+Shift+U" {
+	if term != mod+"+Shift+"+termKey || right != mod+"+Shift+U" {
 		t.Fatalf("custom bindings: terminal=%q, surfaces=%q", term, right)
 	}
 	m.PageShortcutBindings["terminal.toggle"] = "Mod+B" // conflicts with left sidebar

@@ -120,7 +120,7 @@ func paintPRGeneration(c *ui.Context, m Model, fg, muted ui.Color) {
 		genFeedback = word("正在生成…", "Generating…")
 		genTooltip = word("正在生成；可继续手写，结果不会覆盖当前内容。", "Generating; you can keep editing. Results will not overwrite your text.")
 	}
-	ui.Row(c).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 		genBtn := widgets.Button(c, colors, word("自动生成 PR 标题和正文", "Generate PR title and body"), widgets.ButtonSpec{
 			Variant:  widgets.ButtonPrimary,
 			Size:     widgets.ButtonSmall,
@@ -153,7 +153,7 @@ func paintPRGeneration(c *ui.Context, m Model, fg, muted ui.Color) {
 		ui.Text(c, g.Title).FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
 		ui.Text(c, g.Body).FontSize(fonttheme.InterfaceSize(10)).TextColor(fg)
 		ui.Text(c, word("采用会替换上方标题和正文；发布仍需重新核对并确认。", "Apply replaces the title and body above. Publishing still requires review and confirmation.")).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-		ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 			if widgets.Button(c, colors, word("采用生成文案", "Use generated copy"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}).Clicked() {
 				w.applyGeneratedPR()
 			}
