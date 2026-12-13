@@ -136,3 +136,75 @@ func TestAllowChatFindShortcutArbitration(t *testing.T) {
 		t.Fatal("focused conversation area should still allow chat find when file preview is open")
 	}
 }
+
+func TestPendingChatSearchHandoffConsumesSplitStreamingSnapshot(t *testing.T) {
+	t.Run("consumes when DurableMessages is non-empty and HistoryReady is false", func(t *testing.T) {
+		sizes := DefaultLayout()
+		sizes.queueChatSearchHandoff(9, sidebar.SearchResultSelection{
+			SessionID: "s-split",
+			Query:     "LocateCursor",
+			Snippet:   "...LocateCursor split hit...",
+		})
+
+		// Empty split snapshot with HistoryReady=false must still wait.
+		emptySnap := session.ViewState{
+			SelectedID:     "s-split",
+			HistoryReady:   false,
+			HistoryLoading: false,
+			WorkspaceLayout: session.WorkspaceLayoutState{
+				HostGeneration: 9,
+			},
+		}
+		if got := sizes.consumeChatSearchHandoff(&emptySnap); got != nil {
+			t.Fatalf("consumed handoff on empty split snapshot: %+v", got)
+		}
+
+		// Split-streaming snapshot: Messages == nil, DurableMessages non-empty, HistoryReady == false.
+		splitSnap := session.ViewState{
+			SelectedID:     "s-split",
+			HistoryReady:   false,
+			HistoryLoading: false,
+			WorkspaceLayout: session.WorkspaceLayoutState{
+				HostGeneration: 9,
+			},
+			Messages: nil,
+			DurableMessages: []session.Message{
+				{ID: "d1", Seq: 1, Role: "assistant", Kind: session.MessageKindText, Body: "LocateCursor split hit"},
+			},
+		}
+		got := sizes.consumeChatSearchHandoff(&splitSnap)
+		if got == nil {
+			t.Fatal("expected handoff to be consumed for split-streaming snapshot with DurableMessages")
+		}
+		if got.Query != "LocateCursor" || got.Snippet != "...LocateCursor split hit..." {
+			t.Fatalf("unexpected handoff payload: %+v", got)
+		}
+		if again := sizes.consumeChatSearchHandoff(&splitSnap); again != nil {
+			t.Fatalf("expected one-shot handoff consumption, got %+v", again)
+		}
+	})
+
+	t.Run("consumes when only StreamingTail is non-empty and HistoryReady is false", func(t *testing.T) {
+		sizes := DefaultLayout()
+		sizes.queueChatSearchHandoff(11, sidebar.SearchResultSelection{
+			SessionID: "s-tail",
+			Query:     "StreamingToken",
+		})
+		tailSnap := session.ViewState{
+			SelectedID:     "s-tail",
+			HistoryReady:   false,
+			HistoryLoading: false,
+			WorkspaceLayout: session.WorkspaceLayoutState{
+				HostGeneration: 11,
+			},
+			Messages: nil,
+			StreamingTail: []session.Message{
+				{ID: "st1", Seq: 1, Role: "assistant", Kind: session.MessageKindText, Streaming: true, Body: "StreamingToken"},
+			},
+		}
+		got := sizes.consumeChatSearchHandoff(&tailSnap)
+		if got == nil || got.Query != "StreamingToken" {
+			t.Fatalf("expected handoff to be consumed for StreamingTail snapshot, got %+v", got)
+		}
+	})
+}

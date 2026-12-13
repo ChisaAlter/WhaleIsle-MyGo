@@ -93,7 +93,7 @@ func (sizes *LayoutSizes) consumeChatSearchHandoff(snap *session.ViewState) *cha
 	if snap.HistoryLoading {
 		return nil
 	}
-	if !snap.HistoryReady && len(snap.Messages) == 0 {
+	if !snap.HistoryReady && snap.MessageCount() == 0 {
 		return nil
 	}
 	sizes.pendingSearchHandoff = nil
