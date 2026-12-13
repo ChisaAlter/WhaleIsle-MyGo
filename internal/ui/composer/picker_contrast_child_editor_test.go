@@ -369,6 +369,10 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 				paintSkillsPopup(c, m, items, "")
 			})
 		}, 560, 320)
+		now := time.Unix(1000, 0)
+		tt.SetTime(now)
+		tt.Frame()
+		tt.SetTime(now.Add(600 * time.Millisecond))
 		tt.Frame()
 		wantSub := i18n.T(i18n.KeyComposerSkillUserOnly) + " · Ship release artifacts"
 		subRect, ok := tt.Find(wantSub)
@@ -400,6 +404,10 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 				})
 			})
 		}, 560, 340)
+		now := time.Unix(1000, 0)
+		tt.SetTime(now)
+		tt.Frame()
+		tt.SetTime(now.Add(600 * time.Millisecond))
 		tt.Frame()
 		subRect, ok := tt.Find("Show available commands")
 		if !ok {
@@ -449,6 +457,10 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 				})
 			})
 		}, 600, 360)
+		now := time.Unix(1000, 0)
+		tt.SetTime(now)
+		tt.Frame()
+		tt.SetTime(now.Add(600 * time.Millisecond))
 		tt.Frame()
 		wantDetail := "Run without a sandbox after an experimental same-model review of every native tool call and PTC inner call."
 		detailRect, ok := tt.Find(wantDetail)
@@ -471,6 +483,8 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 				paintMentionChips(c, m, ParseDraftMentions(d.Text), design.For(c).MutedForeground, design.For(c).Accent, true, nil, nil)
 			})
 		}, 500, 160)
+		now := time.Unix(1000, 0)
+		tt.SetTime(now)
 		tt.Frame()
 		firstRect, ok := tt.Find("file @alpha.go")
 		if !ok {
@@ -482,6 +496,7 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 		}
 		tt.Press(firstRect.X+firstRect.W/2, firstRect.Y+firstRect.H/2)
 		tt.Move(secondRect.X+secondRect.W/2, secondRect.Y+secondRect.H/2)
+		tt.SetTime(now.Add(300 * time.Millisecond))
 		tt.Frame()
 		if px := countColorPixels(tt.Image(), secondRect, accentFG, 45); px == 0 {
 			t.Fatalf("drag-over mention chip painted 0 pixels near AccentForeground %v in rect %+v", accentFG, secondRect)
@@ -505,12 +520,14 @@ func TestPickerRowsAndContextMeterUseAccentForegroundWhenActive(t *testing.T) {
 				View(c, inlineModel)
 			})
 		}, 640, 260)
+		inlineTT.SetTime(now)
 		inlineTT.Frame()
 		chipRect, ok := inlineTT.Find("file @alpha.go")
 		if !ok {
 			t.Fatal("inline mention chip missing")
 		}
 		inlineTT.Move(chipRect.X+chipRect.W/2, chipRect.Y+chipRect.H/2)
+		inlineTT.SetTime(now.Add(300 * time.Millisecond))
 		inlineTT.Frame()
 		if px := countColorPixels(inlineTT.Image(), chipRect, accentFG, 45); px == 0 {
 			t.Fatalf("hovered inline mention chip painted 0 pixels near AccentForeground %v in rect %+v", accentFG, chipRect)
