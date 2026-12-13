@@ -3,7 +3,6 @@ package git
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -26,16 +25,10 @@ func (w *generationCapture) Write(p []byte) (int, error) {
 	return n, nil
 }
 func generationGitBytes(ctx context.Context, root string, max int, args ...string) ([]byte, bool, error) {
-	cmd := gitCommand(ctx, "git", args...)
+	cmd, cleanup := prepareGitCommand(ctx, root, "git", args...)
+	defer cleanup()
 	cmd.Dir = root
-	for _, entry := range os.Environ() {
-		key := strings.SplitN(entry, "=", 2)[0]
-		if key == "GIT_DIR" || key == "GIT_WORK_TREE" || key == "GIT_COMMON_DIR" || key == "GIT_INDEX_FILE" || key == "GIT_OPTIONAL_LOCKS" {
-			continue
-		}
-		cmd.Env = append(cmd.Env, entry)
-	}
-	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(gitChildEnv(), "GIT_OPTIONAL_LOCKS=0")
 	out := &generationCapture{limit: max}
 	stderr := &generationCapture{limit: 2000}
 	cmd.Stdout = out

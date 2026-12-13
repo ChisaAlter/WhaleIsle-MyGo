@@ -116,7 +116,7 @@ func attachDiffstat(ctx context.Context, root, prefix string, changes []Change) 
 	counts := map[string][2]int{}
 	// stdout only: a combined runner would fold git warnings into the first
 	// record and turn its added count into a parse failure.
-	if out, err := selectedCommand(ctx, root, "", "diff", "--numstat", "-z", "--no-renames", "HEAD", "--", "."); err == nil {
+	if out, err := selectedCommand(ctx, root, "", "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--no-renames", "HEAD", "--", "."); err == nil {
 		readNumstat(counts, out, prefix)
 	}
 	for i := range changes {

@@ -352,7 +352,7 @@ func observedCombinedOutput(ctx context.Context, cmd *exec.Cmd) ([]byte, error) 
 	defer os.Remove(path)
 	env := cmd.Env
 	if env == nil {
-		env = os.Environ()
+		env = gitChildEnv()
 	}
 	cmd.Env = nil
 	for _, item := range env {
