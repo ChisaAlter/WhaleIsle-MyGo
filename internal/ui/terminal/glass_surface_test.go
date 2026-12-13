@@ -49,9 +49,11 @@ func TestTerminalPanelAndHostSurfaceAcrylicShowThrough(t *testing.T) {
 			ui.Box(c).Fill().Background(desktopBlue).Children(func() {
 				hostSurface(c, h, store, "acrylic-session", colors, v, HostActions{})
 			})
-		}, 240, 140)
+		}, 320, 220)
 		tt.Frame()
-		got := tt.Image().RGBAAt(120, 100)
+		// Sample below the empty-state title, buttons, and helper text so
+		// platform font-metric differences cannot place a glyph on the probe pixel.
+		got := tt.Image().RGBAAt(160, 200)
 		wantB := float64(baseBG.B)*0.5 + float64(desktopBlue.B)*0.5
 		if math.Abs(float64(got.B)-wantB) > 4 {
 			t.Fatalf("host terminal acrylic pixel = %+v, want B~%.0f (50%% show-through)", got, wantB)
