@@ -23,10 +23,23 @@ var ErrEmptyCommitMessage = errors.New("git: empty commit message")
 // DefaultCommandTimeout bounds fetch/pull/push when no deadline is passed.
 const DefaultCommandTimeout = 2 * time.Minute
 
+func isGitExecutable(name string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(name)))
+	return base == "git" || base == "git.exe"
+}
+
 // gitCommand is the single place a git child is constructed: every git call
 // must carry the shared pipe grace, or a descendant that inherited the output
 // pipe keeps CombinedOutput blocked long after the deadline killed the child.
+// It also disables core.fsmonitor for every git invocation so inspecting
+// untrusted repositories cannot silently execute external commands.
 func gitCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	if isGitExecutable(name) {
+		prefixed := make([]string, 0, len(args)+2)
+		prefixed = append(prefixed, "-c", "core.fsmonitor=false")
+		prefixed = append(prefixed, args...)
+		args = prefixed
+	}
 	cmd := processutil.CommandContext(ctx, name, args...)
 	configureGitProcess(cmd)
 	return cmd

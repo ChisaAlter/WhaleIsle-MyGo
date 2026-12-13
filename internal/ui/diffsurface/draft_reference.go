@@ -189,6 +189,8 @@ func formatPatchDraftReference(path string, lines []patchDraftLine) string {
 	return "L" + numbers + " " + inline + path + inline + " (" + side + ")\n\n" + fence + "diff\n" + body + fence
 }
 
+const diffDraftRefWidth float32 = 20
+
 func patchReferenceControl(c *ui.Context, m Model, view *patchViewState, item patchListItem, line patchDraftLine) func() {
 	if view.draftReference.owner == "" || m.OnReferenceToDraft == nil || item.hunk < 0 || line.number <= 0 || !safePatchPath(line.path(item.file)) {
 		return nil
@@ -204,7 +206,7 @@ func patchReferenceControl(c *ui.Context, m Model, view *patchViewState, item pa
 		button := coss.Button(c, "+", coss.ButtonOptions{
 			Variant: coss.ButtonGhost, Size: coss.ButtonIconXS, Label: label,
 			Key: struct{ Before bool }{line.before},
-		}).Size(20, 20).Padding(0).Shrink(0).Unselectable().Tooltip(tip)
+		}).Size(diffDraftRefWidth, diffDraftRefWidth).Padding(0).Shrink(0).Unselectable().Tooltip(tip)
 		startByKey := button.Shortcut(ui.Shift, ui.KeyEnter)
 		if startByKey || button.Clicked() {
 			ref.choose(m, item, line, startByKey || button.ClickModifiers()&ui.Shift != 0)

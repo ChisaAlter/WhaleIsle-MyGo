@@ -141,7 +141,7 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 	if comparing {
 		compareFeedback = word("正在比较…", "Comparing…")
 	}
-	ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 		if coss.Button(c, label, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Loading: comparing, Feedback: compareFeedback}).Clicked() {
 			w.CompareOpen = !w.CompareOpen
 			if w.CompareOpen {
