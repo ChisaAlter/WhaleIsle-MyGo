@@ -2223,6 +2223,20 @@ func (_handle Element) AnimateWith(key any, target float32, d time.Duration, eas
 	return _node.AnimateWith(key, target, d, ease)
 }
 
+// ApplyBufferEdits applies one or more non-overlapping rune-offset edits to a
+// TextBuffer-backed input as a single undoable transaction without resetting
+// the editor's existing undo history. Edits are applied in descending rune
+// offset order and published to the underlying TextBuffer.
+func (_handle Element) ApplyBufferEdits(edits []BufferEdit) bool {
+	_node := _handle.node()
+	if _node == nil {
+		return false
+	}
+	_ctx := _node.c
+	_ = _ctx
+	return _node.ApplyBufferEdits(edits)
+}
+
 // AspectRatio makes the height the width divided by r.
 func (_handle Element) AspectRatio(r float32) Element {
 	_node := _handle.node()
