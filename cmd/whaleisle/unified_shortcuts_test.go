@@ -124,3 +124,44 @@ func TestDesktopShortcutCustomChordsResolveAndResetAll(t *testing.T) {
 		}
 	}
 }
+
+func TestMacOSTerminalFindBindingNotClearedAndBatchResetSaves(t *testing.T) {
+	var data []byte
+	prefs := shortcutprefs.New(
+		"desktop:macos",
+		func() ([]byte, error) {
+			if data == nil {
+				return nil, nil
+			}
+			return append([]byte(nil), data...), nil
+		},
+		func(v []byte) error {
+			data = append([]byte(nil), v...)
+			return nil
+		},
+	)
+	snap := prefs.SetDefinitions("native", shortcuts.SharedDefinitions("desktop:macos"))
+	if snap.Status != "ready" || snap.Error != nil {
+		t.Fatalf("SetDefinitions(desktop:macos) failed: %+v", snap)
+	}
+	values := shortcutBindingValues(prefs, snap)
+	if values["terminal.find"] == "" {
+		t.Fatal("desktop:macos terminal.find was silently cleared by shortcutBindingValues")
+	}
+
+	// Verify batch reset (mirroring UseShared reset callback) succeeds on desktop:macos.
+	setRes := prefs.Apply("native", snap.Revision, []shortcutprefs.Edit{
+		{Type: "set", ID: shortcuts.CanonicalID("terminal.find"), Binding: &shortcutprefs.Binding{Code: "KeyU", Modifiers: []string{"primary", "alt"}}},
+	})
+	if setRes.Status != "saved" {
+		t.Fatalf("set override failed: %+v", setRes)
+	}
+	var edits []shortcutprefs.Edit
+	for _, row := range prefs.Effective("native") {
+		edits = append(edits, shortcutprefs.Edit{Type: "reset", ID: row.ID})
+	}
+	resetRes := prefs.Apply("native", setRes.Snapshot.Revision, edits)
+	if resetRes.Status != "saved" {
+		t.Fatalf("batch reset on desktop:macos failed: %+v", resetRes)
+	}
+}

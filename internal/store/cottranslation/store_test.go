@@ -460,3 +460,396 @@ func TestStoreApplyPreferencesInvalidatesStaleKeys(t *testing.T) {
 		t.Fatalf("expected 2 RPCs (before and after pref change), got %d", translateCalls.Load())
 	}
 }
+
+func TestStoreSteadyStateFastPathZeroRPCAndSurvivesCacheEviction(t *testing.T) {
+	var translateCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env rpcEnvelope
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		switch env.Method {
+		case "cotTranslation/limits":
+			writeRPCResult(w, env.RPCID, api.CotTranslationSnapshot{
+				MaxTextChars:       500,
+				Preferences:        api.CotTranslationSnapshotPreferences{Provider: "google", TargetLanguage: "zh"},
+				AvailableProviders: []string{"google"},
+			})
+		case "cotTranslation/translate":
+			var args struct {
+				Request api.TranslationRequest `json:"request"`
+			}
+			_ = json.Unmarshal(env.Payload.Args, &args)
+			translateCalls.Add(1)
+			writeRPCResult(w, env.RPCID, "[ZH:"+args.Request.Text+"]")
+		}
+	}))
+	defer srv.Close()
+
+	store := New()
+	store.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, nil)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Available })
+
+	req := BlockRequest{BlockKey: "steady-1", Body: "Steady thought", Streaming: false, TargetLocale: "zh"}
+	store.RequestBlock(req)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Blocks["steady-1"].Complete })
+	if translateCalls.Load() != 1 {
+		t.Fatalf("expected 1 initial RPC, got %d", translateCalls.Load())
+	}
+
+	// Repeated steady-state calls must emit zero RPCs and not churn published snapshots.
+	pubBefore := store.Published()
+	for i := 0; i < 20; i++ {
+		store.RequestBlock(req)
+	}
+	if store.Published() != pubBefore {
+		t.Fatal("steady-state RequestBlock unexpectedly republished ViewState")
+	}
+	if translateCalls.Load() != 1 {
+		t.Fatalf("steady-state RequestBlock triggered extra RPCs: got %d", translateCalls.Load())
+	}
+
+	// Simulate cache eviction (e.g. exceeding maxCacheEntries): existing block
+	// still hits steady-state fast path with zero new RPCs.
+	store.mu.Lock()
+	store.cache = map[cacheKey]string{}
+	store.cacheOrder = nil
+	store.mu.Unlock()
+
+	store.RequestBlock(req)
+	if translateCalls.Load() != 1 {
+		t.Fatalf("evicted cache caused steady-state block to re-RPC: got %d", translateCalls.Load())
+	}
+	if got := store.Published().Value.Blocks["steady-1"].TranslatedText; got != "[ZH:Steady thought]" {
+		t.Fatalf("unexpected translated text after cache eviction: %q", got)
+	}
+
+	// A new BlockKey with the same body has no blockInputs entry and must miss
+	// the fast path and issue an RPC because the cache was evicted.
+	reqNewKey := req
+	reqNewKey.BlockKey = "steady-2"
+	store.RequestBlock(reqNewKey)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Blocks["steady-2"].Complete })
+	if translateCalls.Load() != 2 {
+		t.Fatalf("expected new BlockKey after cache eviction to trigger RPC, got %d", translateCalls.Load())
+	}
+
+	// Pure code block (!hasTranslatable) also stays steady-state with zero RPCs.
+	codeReq := BlockRequest{BlockKey: "code-only", Body: "```go\nfmt.Println(1)\n```", Streaming: false, TargetLocale: "zh"}
+	store.RequestBlock(codeReq)
+	pubCode := store.Published()
+	if !pubCode.Value.Blocks["code-only"].Complete || pubCode.Value.Blocks["code-only"].TranslatedText != codeReq.Body {
+		t.Fatalf("unexpected pure code block state: %+v", pubCode.Value.Blocks["code-only"])
+	}
+	for i := 0; i < 10; i++ {
+		store.RequestBlock(codeReq)
+	}
+	if store.Published() != pubCode {
+		t.Fatal("steady-state pure code block unexpectedly republished ViewState")
+	}
+	if translateCalls.Load() != 2 {
+		t.Fatalf("pure code block triggered unexpected RPCs: got %d", translateCalls.Load())
+	}
+}
+
+func TestStoreStreamingToFinalTransitionsBypassFastPath(t *testing.T) {
+	var translateCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env rpcEnvelope
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		switch env.Method {
+		case "cotTranslation/limits":
+			writeRPCResult(w, env.RPCID, api.CotTranslationSnapshot{
+				MaxTextChars:       500,
+				Preferences:        api.CotTranslationSnapshotPreferences{Provider: "bing", TargetLanguage: "zh"},
+				AvailableProviders: []string{"bing"},
+			})
+		case "cotTranslation/translate":
+			var args struct {
+				Request api.TranslationRequest `json:"request"`
+			}
+			_ = json.Unmarshal(env.Payload.Args, &args)
+			translateCalls.Add(1)
+			writeRPCResult(w, env.RPCID, "[ZH:"+args.Request.Text+"]")
+		}
+	}))
+	defer srv.Close()
+
+	store := New()
+	store.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, nil)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Available })
+
+	// Case 1: streaming with no completed paragraph yet, then Streaming flips to false with same Body.
+	req1 := BlockRequest{BlockKey: "stream-single", Body: "Tail only", Streaming: true, TargetLocale: "zh"}
+	store.RequestBlock(req1)
+	store.RequestBlock(req1)
+	if translateCalls.Load() != 0 {
+		t.Fatalf("expected 0 RPCs for incomplete streaming paragraph, got %d", translateCalls.Load())
+	}
+	req1.Streaming = false
+	store.RequestBlock(req1)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Blocks["stream-single"].Complete })
+	if got := store.Published().Value.Blocks["stream-single"].TranslatedText; got != "[ZH:Tail only]" {
+		t.Fatalf("expected tail to translate when streaming ends, got %q", got)
+	}
+	if translateCalls.Load() != 1 {
+		t.Fatalf("expected 1 RPC after streaming ended, got %d", translateCalls.Load())
+	}
+
+	// Case 2: streaming with completed paragraph + tail, then Streaming flips to false with same Body.
+	req2 := BlockRequest{BlockKey: "stream-multi", Body: "First para.\n\nSecond tail", Streaming: true, TargetLocale: "zh"}
+	store.RequestBlock(req2)
+	waitUntil(t, 2*time.Second, func() bool {
+		b := store.Published().Value.Blocks["stream-multi"]
+		return !b.Translating && b.TranslatedText == "[ZH:First para.]\n\nSecond tail"
+	})
+	// Repeated streaming frame hits fast path with zero extra RPCs.
+	store.RequestBlock(req2)
+	if translateCalls.Load() != 2 {
+		t.Fatalf("expected 2 total RPCs before finalization, got %d", translateCalls.Load())
+	}
+	req2.Streaming = false
+	store.RequestBlock(req2)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Blocks["stream-multi"].Complete })
+	if got := store.Published().Value.Blocks["stream-multi"].TranslatedText; got != "[ZH:First para.]\n\n[ZH:Second tail]" {
+		t.Fatalf("expected tail to translate on streaming=false, got %q", got)
+	}
+	if translateCalls.Load() != 3 {
+		t.Fatalf("expected 3 total RPCs after tail translation, got %d", translateCalls.Load())
+	}
+}
+
+func TestStoreFailedBlockStaysSilentOnRequestBlockAndRetriesOnRetryBlock(t *testing.T) {
+	var translateCalls atomic.Int32
+	var shouldFail atomic.Bool
+	shouldFail.Store(true)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env rpcEnvelope
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		switch env.Method {
+		case "cotTranslation/limits":
+			writeRPCResult(w, env.RPCID, api.CotTranslationSnapshot{
+				MaxTextChars:       500,
+				Preferences:        api.CotTranslationSnapshotPreferences{Provider: "bing", TargetLanguage: "zh"},
+				AvailableProviders: []string{"bing"},
+			})
+		case "cotTranslation/translate":
+			var args struct {
+				Request api.TranslationRequest `json:"request"`
+			}
+			_ = json.Unmarshal(env.Payload.Args, &args)
+			translateCalls.Add(1)
+			if shouldFail.Load() {
+				writeRPCError(w, env.RPCID, "UPSTREAM_503", "temporary error")
+				return
+			}
+			writeRPCResult(w, env.RPCID, "[ZH:"+args.Request.Text+"]")
+		}
+	}))
+	defer srv.Close()
+
+	store := New()
+	store.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, nil)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Available })
+
+	req := BlockRequest{BlockKey: "retry-1", Body: "Retryable thought", TargetLocale: "zh"}
+	store.RequestBlock(req)
+	waitUntil(t, 2*time.Second, func() bool {
+		b := store.Published().Value.Blocks["retry-1"]
+		return b.Failed && !b.Translating
+	})
+	if translateCalls.Load() != 1 {
+		t.Fatalf("expected 1 failed RPC, got %d", translateCalls.Load())
+	}
+
+	// Subsequent RequestBlock calls hit the steady-state fast path and stay silent.
+	shouldFail.Store(false)
+	pubFailed := store.Published()
+	for i := 0; i < 10; i++ {
+		store.RequestBlock(req)
+	}
+	if store.Published() != pubFailed {
+		t.Fatal("failed block RequestBlock unexpectedly republished ViewState")
+	}
+	if translateCalls.Load() != 1 {
+		t.Fatalf("failed block RequestBlock triggered unexpected retry RPCs: got %d", translateCalls.Load())
+	}
+
+	// Explicit RetryBlock bypasses the fast path and succeeds.
+	store.RetryBlock(req)
+	waitUntil(t, 2*time.Second, func() bool {
+		b := store.Published().Value.Blocks["retry-1"]
+		return b.Complete && !b.Failed && !b.Translating
+	})
+	if got := store.Published().Value.Blocks["retry-1"].TranslatedText; got != "[ZH:Retryable thought]" {
+		t.Fatalf("unexpected text after RetryBlock: %q", got)
+	}
+	if translateCalls.Load() != 2 {
+		t.Fatalf("expected 2 total RPCs after RetryBlock, got %d", translateCalls.Load())
+	}
+}
+
+func TestStoreFastPathInvalidatesOnPrefsAttachDetachLocaleAndMaxChars(t *testing.T) {
+	var translateCalls atomic.Int32
+	var maxTextChars atomic.Int32
+	maxTextChars.Store(500)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env rpcEnvelope
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		switch env.Method {
+		case "cotTranslation/limits":
+			writeRPCResult(w, env.RPCID, api.CotTranslationSnapshot{
+				MaxTextChars:       float64(maxTextChars.Load()),
+				Preferences:        api.CotTranslationSnapshotPreferences{Provider: "google", TargetLanguage: "auto"},
+				AvailableProviders: []string{"google", "bing"},
+			})
+		case "cotTranslation/translate":
+			var args struct {
+				Request api.TranslationRequest `json:"request"`
+			}
+			_ = json.Unmarshal(env.Payload.Args, &args)
+			translateCalls.Add(1)
+			prov := ""
+			if args.Request.Provider != nil {
+				prov = *args.Request.Provider
+			}
+			writeRPCResult(w, env.RPCID, "["+prov+":"+args.Request.TargetLanguage+":"+args.Request.Text+"]")
+		}
+	}))
+	defer srv.Close()
+
+	store := New()
+	client := &dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}
+	store.Attach(client, nil)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Available })
+
+	body := "Alpha beta gamma delta epsilon zeta."
+	req := BlockRequest{BlockKey: "inv-1", Body: body, TargetLocale: "zh"}
+	store.RequestBlock(req)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Blocks["inv-1"].Complete })
+	if got := store.Published().Value.Blocks["inv-1"].TranslatedText; got != "[google:zh:"+body+"]" {
+		t.Fatalf("initial translation mismatch: %q", got)
+	}
+
+	// 1. TargetLocale changes while preference is "auto" -> bypasses fast path.
+	req.TargetLocale = "ja"
+	store.RequestBlock(req)
+	waitUntil(t, 2*time.Second, func() bool {
+		b := store.Published().Value.Blocks["inv-1"]
+		return b.Complete && b.TargetLanguage == "ja"
+	})
+	if got := store.Published().Value.Blocks["inv-1"].TranslatedText; got != "[google:ja:"+body+"]" {
+		t.Fatalf("locale change translation mismatch: %q", got)
+	}
+
+	// 2. RefreshLimits changes maxTextChars -> bypasses fast path and re-chunks.
+	beforeMaxCharsCalls := translateCalls.Load()
+	maxTextChars.Store(16)
+	store.RefreshLimits()
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.MaxTextChars == 16 })
+	store.RequestBlock(req)
+	waitUntil(t, 2*time.Second, func() bool {
+		b := store.Published().Value.Blocks["inv-1"]
+		return b.Complete && !b.Translating && b.TranslatedText != "[google:ja:"+body+"]"
+	})
+	if translateCalls.Load() <= beforeMaxCharsCalls+1 {
+		t.Fatalf("expected smaller maxTextChars to split into multiple chunks, calls before=%d after=%d", beforeMaxCharsCalls, translateCalls.Load())
+	}
+
+	// 3. ApplyPreferences clears blockInputs and translates with new provider/language.
+	store.ApplyPreferences("bing", "fr")
+	if len(store.Published().Value.Blocks) != 0 {
+		t.Fatal("ApplyPreferences did not clear blocks")
+	}
+	store.RequestBlock(req)
+	waitUntil(t, 2*time.Second, func() bool {
+		b := store.Published().Value.Blocks["inv-1"]
+		return b.Complete && b.Provider == "bing" && b.TargetLanguage == "fr"
+	})
+
+	// 4. Detach and re-Attach clears blockInputs and re-resolves cleanly.
+	store.Detach()
+	if store.Published().Value.Available || len(store.Published().Value.Blocks) != 0 {
+		t.Fatalf("Detach did not clear state: %+v", store.Published().Value)
+	}
+	maxTextChars.Store(500)
+	store.Attach(client, nil)
+	waitUntil(t, 2*time.Second, func() bool { return store.Published().Value.Available && store.Published().Value.MaxTextChars == 500 })
+	store.RequestBlock(req)
+	waitUntil(t, 2*time.Second, func() bool {
+		b := store.Published().Value.Blocks["inv-1"]
+		return b.Complete && b.Provider == "google" && b.TargetLanguage == "ja"
+	})
+}
+
+func makeThinkingBody(approxBytes int) string {
+	const paragraph = "We should verify the state transition carefully, check `segmentKey()` invariants, " +
+		"and ensure lock contention stays bounded while streaming long reasoning chains.\n\n" +
+		"```go\nfunc verify(x int) bool {\n\treturn x > 0\n}\n```\n\n"
+	repeats := approxBytes/len(paragraph) + 1
+	return strings.Repeat(paragraph, repeats)
+}
+
+func BenchmarkRequestBlockSteadyState(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		bytes int
+	}{
+		{name: "4KB", bytes: 4 * 1024},
+		{name: "32KB", bytes: 32 * 1024},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var env rpcEnvelope
+				_ = json.NewDecoder(r.Body).Decode(&env)
+				switch env.Method {
+				case "cotTranslation/limits":
+					writeRPCResult(w, env.RPCID, api.CotTranslationSnapshot{
+						MaxTextChars:       2000,
+						Preferences:        api.CotTranslationSnapshotPreferences{Provider: "google", TargetLanguage: "zh"},
+						AvailableProviders: []string{"google"},
+					})
+				case "cotTranslation/translate":
+					var args struct {
+						Request api.TranslationRequest `json:"request"`
+					}
+					_ = json.Unmarshal(env.Payload.Args, &args)
+					writeRPCResult(w, env.RPCID, "[ZH] "+args.Request.Text)
+				}
+			}))
+			defer srv.Close()
+
+			store := New()
+			store.Attach(&dsh.Client{Endpoint: dsh.Endpoint{Origin: srv.URL}}, nil)
+			deadline := time.Now().Add(5 * time.Second)
+			for !store.Published().Value.Available {
+				if time.Now().After(deadline) {
+					b.Fatal("timed out waiting for store to become available")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+
+			req := BlockRequest{
+				BlockKey:     "sess-bench|msg-1",
+				SessionID:    "sess-bench",
+				Body:         makeThinkingBody(tc.bytes),
+				Streaming:    false,
+				TargetLocale: "zh",
+			}
+			store.RequestBlock(req)
+			deadline = time.Now().Add(5 * time.Second)
+			for !store.Published().Value.Blocks[req.BlockKey].Complete {
+				if time.Now().After(deadline) {
+					b.Fatal("timed out waiting for initial translation to complete")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				store.RequestBlock(req)
+			}
+		})
+	}
+}

@@ -139,8 +139,8 @@ func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
 			linuxCmd = c
 		}
 	}
-	if darwinCmd.ID == "" || darwinCmd.Default != "Mod+F" {
-		t.Fatalf("darwin terminal.find = %+v, want Default=Mod+F", darwinCmd)
+	if darwinCmd.ID == "" || darwinCmd.Default != "Mod+Shift+F" {
+		t.Fatalf("darwin terminal.find = %+v, want Default=Mod+Shift+F", darwinCmd)
 	}
 	if windowsCmd.ID == "" || windowsCmd.Default != "Mod+Shift+F" {
 		t.Fatalf("windows terminal.find = %+v, want Default=Mod+Shift+F", windowsCmd)
@@ -154,7 +154,7 @@ func TestTerminalFindShortcutDefaultsAndScope(t *testing.T) {
 	if got := NativeCommandScope("terminal.find"); got != "terminal" {
 		t.Fatalf("NativeCommandScope(terminal.find) = %q, want terminal", got)
 	}
-	// Desktop grammar (macOS/Windows/Linux) must accept both defaults.
+	// Desktop grammar (macOS/Windows/Linux) must accept the unified Mod+Shift+F default as well as physical Mod+F.
 	for _, platform := range []string{"darwin", "windows", "linux"} {
 		if chord, err := parseForPlatform("Mod+Shift+F", platform); err != nil || chord.String() != "Mod+Shift+F" {
 			t.Fatalf("%s rejected Mod+Shift+F: chord=%+v err=%v", platform, chord, err)
