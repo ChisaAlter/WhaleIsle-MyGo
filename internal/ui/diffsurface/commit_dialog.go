@@ -98,6 +98,10 @@ func paintCommitFileList(c *ui.Context, m Model, fg, muted ui.Color) {
 			ui.Text(c, word("正在加载仓库变更…", "Loading repository changes…")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 			return
 		}
+		if w.Commit != nil && w.Commit.Amend {
+			ui.Text(c, word("工作区无新修改，将仅修订上次提交说明。", "No new file changes; only the last commit message will be amended.")).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
+			return
+		}
 		ui.Text(c, i18n.T(i18n.KeySurfacesGitCommitEmpty)).FillWidth().FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 		return
 	}

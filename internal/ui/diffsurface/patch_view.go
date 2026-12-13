@@ -588,7 +588,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 // separate commit checklist. The commit dialog keeps its own explicit selection.
 func paintPatchFileActions(c *ui.Context, m Model, path string) {
 	w := m.Workbench
-	if w == nil || w.BaseRef != "" || !safePatchPath(path) {
+	if w == nil || w.isReadOnlyDiffScope() || !safePatchPath(path) {
 		return
 	}
 	busy := w.Operation != nil || w.isStagingBusy() || w.isDiscardPreparing()

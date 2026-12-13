@@ -17,6 +17,10 @@ import (
 
 const LargeFileLimit int64 = 100 * 1024 * 1024
 
+// emptyTreeSHA1 is Git's canonical empty tree object hash, used as the diff
+// baseline when amending a root commit that has no parent.
+const emptyTreeSHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
 type LargeFile struct {
 	Path string
 	Size int64
@@ -28,6 +32,7 @@ type LargeFile struct {
 type SelectedCommitPlan struct {
 	Paths                                               []string
 	Summary, Patch, Branch, NewBranch                   string
+	Amend                                               bool
 	LargeFiles                                          []LargeFile
 	root, gitDir, indexPath, token, tree, head, headRef string
 }
@@ -166,20 +171,57 @@ func temporaryIndex(gitDir string) (string, error) {
 }
 func removeIndex(index string) { _ = os.Remove(index); _ = os.Remove(index + ".lock") }
 
+// ReadHeadCommitMessage reads the full commit message of HEAD.
+func ReadHeadCommitMessage(ctx context.Context, root string) (string, error) {
+	root = cleanWorkspaceRoot(root)
+	if root == "" {
+		return "", ErrNotRepo
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := stdoutReadExecRunner(ctx, root, "git", "show", "-s", "--format=%B", "HEAD")
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("git show HEAD message: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 func PrepareSelectedCommit(ctx context.Context, root string, paths []string, newBranch string) (SelectedCommitPlan, error) {
-	p, index, e := prepareSelectedCommit(ctx, root, paths, newBranch)
+	p, index, e := prepareSelectedCommit(ctx, root, paths, newBranch, false)
 	if index != "" {
 		defer removeIndex(index)
 	}
 	return p, e
 }
-func prepareSelectedCommit(ctx context.Context, root string, paths []string, newBranch string) (p SelectedCommitPlan, index string, err error) {
+
+// PrepareSelectedAmendCommit builds an isolated amend plan against HEAD's
+// parent (or the empty tree for a root commit). Paths may be empty to amend
+// only the commit message.
+func PrepareSelectedAmendCommit(ctx context.Context, root string, paths []string) (SelectedCommitPlan, error) {
+	p, index, e := prepareSelectedCommit(ctx, root, paths, "", true)
+	if index != "" {
+		defer removeIndex(index)
+	}
+	return p, e
+}
+
+func prepareSelectedCommit(ctx context.Context, root string, paths []string, newBranch string, amend bool) (p SelectedCommitPlan, index string, err error) {
 	if cleanWorkspaceRoot(root) == "" {
 		return p, "", ErrNotRepo
 	}
-	if len(paths) == 0 {
+	if !amend && len(paths) == 0 {
 		return p, "", errors.New("select at least one file to commit")
 	}
+	if amend && strings.TrimSpace(newBranch) != "" {
+		return p, "", errors.New("cannot amend onto a new branch")
+	}
+	p.Amend = amend
 	root, err = filepath.Abs(root)
 	if err != nil {
 		return
@@ -199,6 +241,28 @@ func prepareSelectedCommit(ctx context.Context, root string, paths []string, new
 	}
 	if value, e := selectedText(ctx, root, "", "rev-parse", "--verify", "HEAD"); e == nil {
 		p.head = value
+	}
+	var amendDiffBase string
+	if amend {
+		if p.head == "" {
+			err = errors.New("cannot amend without an existing commit")
+			return
+		}
+		parentOut, parentErr := selectedText(ctx, root, "", "show", "-s", "--format=%P", "HEAD")
+		if parentErr != nil {
+			err = parentErr
+			return
+		}
+		parents := strings.Fields(parentOut)
+		if len(parents) > 1 {
+			err = errors.New("cannot amend a merge commit")
+			return
+		}
+		if len(parents) == 1 {
+			amendDiffBase = parents[0]
+		} else {
+			amendDiffBase = emptyTreeSHA1
+		}
 	}
 	if value, e := selectedText(ctx, root, "", "symbolic-ref", "-q", "HEAD"); e == nil {
 		p.headRef = value
@@ -285,25 +349,38 @@ func prepareSelectedCommit(ctx context.Context, root string, paths []string, new
 	if _, err = scratch("read-tree", base); err != nil {
 		return
 	}
-	args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, p.Paths...)
-	if _, err = scratch(args...); err != nil {
-		return
+	if len(p.Paths) > 0 {
+		args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, p.Paths...)
+		if _, err = scratch(args...); err != nil {
+			return
+		}
 	}
 	p.tree, err = scratch("write-tree")
 	if err != nil {
 		return
 	}
-	p.Summary, err = scratch("diff", "--cached", "--name-status", "--no-ext-diff", "--no-textconv")
-	if err != nil {
-		return
-	}
-	if p.Summary == "" {
-		err = errors.New("selected files have no changes relative to HEAD")
-		return
-	}
-	p.Patch, err = scratch("diff", "--cached", "--patch", "--no-ext-diff", "--no-textconv")
-	if err != nil {
-		return
+	if amend {
+		p.Summary, err = scratch("diff", "--cached", amendDiffBase, "--name-status", "--no-ext-diff", "--no-textconv")
+		if err != nil {
+			return
+		}
+		p.Patch, err = scratch("diff", "--cached", amendDiffBase, "--patch", "--no-ext-diff", "--no-textconv")
+		if err != nil {
+			return
+		}
+	} else {
+		p.Summary, err = scratch("diff", "--cached", "--name-status", "--no-ext-diff", "--no-textconv")
+		if err != nil {
+			return
+		}
+		if p.Summary == "" {
+			err = errors.New("selected files have no changes relative to HEAD")
+			return
+		}
+		p.Patch, err = scratch("diff", "--cached", "--patch", "--no-ext-diff", "--no-textconv")
+		if err != nil {
+			return
+		}
 	}
 	original, e := os.ReadFile(p.indexPath)
 	if e != nil && !os.IsNotExist(e) {
@@ -311,7 +388,7 @@ func prepareSelectedCommit(ctx context.Context, root string, paths []string, new
 		return
 	}
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00", p.root, p.gitDir, p.indexPath, p.head, p.headRef, p.NewBranch, p.tree, strings.Join(p.Paths, "\x00"))
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\x00%s\x00", p.root, p.gitDir, p.indexPath, p.head, p.headRef, p.NewBranch, p.Amend, p.tree, strings.Join(p.Paths, "\x00"))
 	h.Write(original)
 	p.token = hex.EncodeToString(h.Sum(nil))
 	return
@@ -351,7 +428,7 @@ func CommitSelectedReviewed(ctx context.Context, root, message string, review Se
 	lockPath := lock.Name()
 	defer func() { lock.Close(); _ = os.Remove(lockPath) }()
 	// Rebuild from the selected worktree under the lock; includes index and HEAD guards.
-	current, index, e := prepareSelectedCommit(ctx, root, reviewPaths(review), review.NewBranch)
+	current, index, e := prepareSelectedCommit(ctx, root, reviewPaths(review), review.NewBranch, review.Amend)
 	if index != "" {
 		defer removeIndex(index)
 	}
@@ -395,10 +472,15 @@ func CommitSelectedReviewed(ctx context.Context, root, message string, review Se
 		return result, hookErr
 	}
 	defer os.RemoveAll(hooks)
-	out, e := selectedText(ctx, root, index, "-c", "core.hooksPath="+filepath.ToSlash(hooks), "commit", "-m", strings.TrimSpace(message))
+	commitArgs := []string{"-c", "core.hooksPath=" + filepath.ToSlash(hooks), "commit"}
+	if review.Amend {
+		commitArgs = append(commitArgs, "--amend")
+	}
+	commitArgs = append(commitArgs, "-m", strings.TrimSpace(message))
+	out, e := selectedText(ctx, root, index, commitArgs...)
 	result.Output = out
 	head, _ := selectedText(context.WithoutCancel(ctx), root, "", "rev-parse", "--verify", "HEAD")
-	if head == review.head {
+	if head == review.head && (!review.Amend || e != nil) {
 		if e != nil {
 			return result, e
 		}
@@ -414,11 +496,13 @@ func CommitSelectedReviewed(ctx context.Context, root, message string, review Se
 		return result, fmt.Errorf("commit %s was created, but the real index changed outside its lock; it was preserved. Inspect Git state before retrying", head)
 	}
 	// Even when a post-commit hook reports failure, reconcile the created commit.
-	reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	args := append([]string{"-c", "core.hooksPath=" + filepath.ToSlash(scratchHooks), "--literal-pathspecs", "reset", head, "--"}, review.Paths...)
-	if _, reconcileErr := selectedText(reconcileCtx, root, mergeIndex, args...); reconcileErr != nil {
-		return result, fmt.Errorf("commit %s was created, but index reconciliation failed; do not repeat the commit: %w", head, reconcileErr)
+	if len(review.Paths) > 0 {
+		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		args := append([]string{"-c", "core.hooksPath=" + filepath.ToSlash(scratchHooks), "--literal-pathspecs", "reset", head, "--"}, review.Paths...)
+		if _, reconcileErr := selectedText(reconcileCtx, root, mergeIndex, args...); reconcileErr != nil {
+			return result, fmt.Errorf("commit %s was created, but index reconciliation failed; do not repeat the commit: %w", head, reconcileErr)
+		}
 	}
 	merged, readErr := os.ReadFile(mergeIndex)
 	if readErr != nil {
@@ -439,6 +523,9 @@ func CommitSelectedReviewed(ctx context.Context, root, message string, review Se
 	return result, e
 }
 func reviewPaths(p SelectedCommitPlan) []string {
+	if len(p.Paths) == 0 {
+		return nil
+	}
 	// Rename sources are included in Paths for staging/deletion; only the status
 	// destination is selectable. Re-read status to retain this distinction.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

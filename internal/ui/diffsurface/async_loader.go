@@ -19,19 +19,24 @@ const (
 )
 
 type diffsurfaceGitOps struct {
-	isRepository    func(root string) bool
-	changes         func(root string) ([]git.Change, error)
-	checkLargeFiles func(root string) ([]git.LargeFile, error)
-	diffHEAD        func(root, relPath string) (string, error)
-	diffScope       func(root, relPath string, staged bool) (string, error)
-	compareBranch   func(ctx context.Context, root, path, baseRef string) (string, error)
-	branchesContext func(ctx context.Context, root string) ([]git.Branch, error)
-	readRepoStatus  func(ctx context.Context, root string) (git.RepositoryStatus, error)
-	stagePaths      func(root string, paths ...string) (string, error)
-	unstagePaths    func(root string, paths ...string) (string, error)
-	prepareDiscard  func(root, path string) (git.DiscardPlan, error)
-	discardReviewed func(root string, plan git.DiscardPlan) error
-	preparePublish  func(root string, input git.PublishInput) (git.PublishInput, error)
+	isRepository          func(root string) bool
+	changes               func(root string) ([]git.Change, error)
+	checkLargeFiles       func(root string) ([]git.LargeFile, error)
+	diffHEAD              func(root, relPath string) (string, error)
+	diffScope             func(root, relPath string, staged bool) (string, error)
+	compareBranch         func(ctx context.Context, root, path, baseRef string) (string, error)
+	showCommitDiff        func(ctx context.Context, root, hash, path string) (string, error)
+	showStashDiff         func(ctx context.Context, root, ref, path string) (string, error)
+	listStashes           func(ctx context.Context, root string) ([]git.StashEntry, error)
+	listCommits           func(ctx context.Context, root string, limit, skip int) ([]git.CommitEntry, bool, error)
+	readHeadCommitMessage func(ctx context.Context, root string) (string, error)
+	branchesContext       func(ctx context.Context, root string) ([]git.Branch, error)
+	readRepoStatus        func(ctx context.Context, root string) (git.RepositoryStatus, error)
+	stagePaths            func(root string, paths ...string) (string, error)
+	unstagePaths          func(root string, paths ...string) (string, error)
+	prepareDiscard        func(root, path string) (git.DiscardPlan, error)
+	discardReviewed       func(root string, plan git.DiscardPlan) error
+	preparePublish        func(root string, input git.PublishInput) (git.PublishInput, error)
 }
 
 var gitOps = defaultDiffsurfaceGitOps()
@@ -42,11 +47,16 @@ func defaultDiffsurfaceGitOps() diffsurfaceGitOps {
 		// runs its context-aware implementations and ClosePane cancellation
 		// terminates in-flight git subprocesses immediately. Tests override
 		// individual hooks via withTestGitOps.
-		compareBranch:   git.CompareBranch,
-		branchesContext: git.BranchesContext,
-		readRepoStatus:  git.ReadRepositoryStatus,
-		stagePaths:      git.StagePaths,
-		unstagePaths:    git.UnstagePaths,
+		compareBranch:         git.CompareBranch,
+		showCommitDiff:        git.ShowCommitDiff,
+		showStashDiff:         git.ShowStashDiff,
+		listStashes:           git.ListStashes,
+		listCommits:           git.ListCommits,
+		readHeadCommitMessage: git.ReadHeadCommitMessage,
+		branchesContext:       git.BranchesContext,
+		readRepoStatus:        git.ReadRepositoryStatus,
+		stagePaths:            git.StagePaths,
+		unstagePaths:          git.UnstagePaths,
 		discardReviewed: func(root string, plan git.DiscardPlan) error {
 			_, err := git.DiscardReviewed(root, plan)
 			return err
@@ -77,6 +87,8 @@ type diffRequestKey struct {
 	gen         uint64
 	path        string
 	baseRef     string
+	commitRef   string
+	stashRef    string
 	staged      bool
 	againstHEAD bool
 }
@@ -525,6 +537,8 @@ func (w *Workbench) resetStateForRoot(root string, invalidate func()) {
 	admission := w.localAdmission
 	w.cancelHunkReview()
 	w.cancelBranchList()
+	w.cancelStashList()
+	w.cancelCommitHistory()
 	w.cancelRepositoryStatus()
 	w.cancelCommitPreparation()
 	w.cancelRemotePreparation()
@@ -822,8 +836,10 @@ func diffKeyForWorkbench(w *Workbench, root, relPath string, gen uint64) diffReq
 	}
 	if w != nil {
 		key.baseRef = w.BaseRef
+		key.commitRef = w.CommitRef
+		key.stashRef = w.StashRef
 		key.staged = w.Staged
-		if w.Loaded || w.Staged || w.BaseRef != "" {
+		if w.Loaded || w.Staged || w.isReadOnlyDiffScope() {
 			key.againstHEAD = w.AgainstHEAD
 		}
 	}
@@ -882,12 +898,16 @@ func (w *Workbench) RequestDiffAsync(root, relPath string, force bool, invalidat
 		Root:        key.root,
 		Path:        key.path,
 		BaseRef:     key.baseRef,
+		CommitRef:   key.commitRef,
+		StashRef:    key.stashRef,
 		Staged:      key.staged,
 		AgainstHEAD: key.againstHEAD,
 	}, git.DiffReadOps{
-		CompareBranch: ops.compareBranch,
-		DiffHEAD:      ops.diffHEAD,
-		DiffScope:     ops.diffScope,
+		CompareBranch:  ops.compareBranch,
+		ShowCommitDiff: ops.showCommitDiff,
+		ShowStashDiff:  ops.showStashDiff,
+		DiffHEAD:       ops.diffHEAD,
+		DiffScope:      ops.diffScope,
 	}, false, func(out string, err error) diffCacheEntry {
 		text, errMsg := formatDiffOutcome(out, err, true)
 		var prepared *preparedPatchDoc
@@ -1011,6 +1031,9 @@ func StartDiffAsync(w *Workbench, root, relPath string, text, errMsg *string, in
 	if w != nil {
 		w.CancelComparison()
 		w.BaseRef = ""
+		w.CommitRef = ""
+		w.CommitShortHash = ""
+		w.StashRef = ""
 		w.Staged = false
 		w.AgainstHEAD = true
 		w.RequestDiffAsync(root, relPath, true, invalidate)
@@ -1225,6 +1248,9 @@ func (w *Workbench) finishAsync(m Model) {
 	w.finishReload()
 	w.finishRepositoryStatus()
 	w.finishCompareBranches()
+	w.finishStashList()
+	w.finishCommitHistory()
+	w.finishHeadCommitMessage()
 	w.finishDiscardPrepare(m)
 	w.finishPublishPrepare(m)
 	finishComparison(m)

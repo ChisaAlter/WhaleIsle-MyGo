@@ -37,7 +37,7 @@ func (w *Workbench) cancelHunkReview() {
 func hunkScopeActive(m Model) bool {
 	w := m.Workbench
 	return w != nil && w.Loaded && w.Repository && w.Root == m.WorkspaceRoot && m.WorkspaceRoot != "" &&
-		!w.AgainstHEAD && w.BaseRef == "" && !w.CommitOpen
+		!w.AgainstHEAD && !w.isReadOnlyDiffScope() && !w.CommitOpen
 }
 
 func hunkReviewButton(c *ui.Context, m Model, item patchListItem) {

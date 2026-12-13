@@ -180,6 +180,9 @@ func paintComparison(c *ui.Context, m Model, fg, muted ui.Color) {
 					}
 					if coss.Button(c, b.Name, coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonXS}).Clicked() {
 						w.BaseRef = b.Name
+						w.CommitRef = ""
+						w.CommitShortHash = ""
+						w.StashRef = ""
 						w.Staged = false
 						w.CompareOpen = false
 						if m.PathFilter != nil {
