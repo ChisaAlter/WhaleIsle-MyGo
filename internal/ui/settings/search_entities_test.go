@@ -317,7 +317,7 @@ func TestSettingsSearchJumpSkillExpandsCollapsedGroupClearsFilterAndHighlights(t
 	}, 1440, 920)
 
 	// Collapse the Backend skill group first.
-	if err := tt.Click("Skill group · Backend"); err != nil {
+	if err := tt.Click(providerCopy("技能分组 · ", "Skill group · ") + "Backend"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
