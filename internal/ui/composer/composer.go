@@ -338,10 +338,11 @@ func View(c *ui.Context, m Model) {
 				if m.OnPickHeroWorkspace == nil || (m.State != nil && (m.State.Sending || m.State.Preparing > 0)) {
 					workspace = workspace.Disabled(true)
 				}
+				wsInk, wsSubInk := chipInkColors(t, workspace, wsOpen, fg, muted)
 				workspace.Children(func() {
-					ui.Icon(c, folderIcon).Size(design.IconSM, design.IconSM).TextColor(muted).Shrink(0)
-					ui.Text(c, wsLabel).FontSize(design.TextChip.Size).FontWeight(design.WeightMedium).TextColor(fg).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
-					chevron(c, wsOpen)
+					ui.Icon(c, folderIcon).Size(design.IconSM, design.IconSM).TextColor(wsSubInk).Shrink(0)
+					ui.Text(c, wsLabel).FontSize(design.TextChip.Size).FontWeight(design.WeightMedium).TextColor(wsInk).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
+					chevron(c, wsOpen, wsSubInk)
 				})
 				if workspace.Clicked() && m.OnPickHeroWorkspace != nil {
 					m.OnPickHeroWorkspace()
@@ -357,7 +358,7 @@ func View(c *ui.Context, m Model) {
 				}
 				if len(m.AgentPresetOptions) > 0 && m.AgentPresetPick != nil && m.AgentPresetSelection.CanSelect && !m.AgentPresetSelection.Busy {
 					presetSelect(c, presetLabel, agentPresetChoices(m.AgentPresetOptions), m.OnAgentPresetChange, presetOptions{
-						Leading:  func() { paintPresetIntroduction(c, m, presetLabel, fg) },
+						Leading:  func(ink ui.Color) { paintPresetIntroduction(c, m, presetLabel, ink) },
 						Text:     fg,
 						FontSize: design.TextChip.Size,
 						Weight:   design.WeightMedium,
@@ -991,9 +992,11 @@ func paintSkillsPopup(c *ui.Context, m Model, items []session.SkillOption, skill
 					bg = t.Popover
 				}
 				rowFg := t.PopoverForeground
+				subFg := t.MutedForeground
 				if row.Index == sel {
 					bg = t.Accent
 					rowFg = t.AccentForeground
+					subFg = t.AccentForeground
 				}
 				sub := sk.Description
 				if sk.UserOnly {
@@ -1028,7 +1031,7 @@ func paintSkillsPopup(c *ui.Context, m Model, items []session.SkillOption, skill
 						}
 					})
 					if sub != "" {
-						ui.Text(row.Context, sub).FontSize(design.TextXS.Size).TextColor(t.MutedForeground)
+						ui.Text(row.Context, sub).FontSize(design.TextXS.Size).TextColor(subFg)
 					}
 				})
 			})
@@ -1056,13 +1059,15 @@ func paintMentionChips(c *ui.Context, m Model, mentions []DraftMention, muted, a
 				color = t.MutedForeground
 			}
 			chip := ui.ButtonBase(c).Radius(design.RadiusSM).Padding(design.Sp(0.5), design.Sp(1.5)).
-				TextColor(color).FocusRing(false).Cursor(ui.CursorPointer).Drag(chipDrag{Index: i}).Children(func() {
+				FocusRing(false).Cursor(ui.CursorPointer).Drag(chipDrag{Index: i})
+			if _, over := ui.DragOver[chipDrag](chip); over {
+				color = t.AccentForeground
+				chip = chip.Background(t.Accent)
+			}
+			chip = chip.TextColor(color).Children(func() {
 				ui.Text(c, label).FontSize(design.TextXS.Size).FontWeight(design.WeightMedium).TextColor(color).SingleLine()
 			})
 			coss.ApplyFocusRing(c, chip, coss.FocusRingOptions{Radius: design.RadiusSM})
-			if _, over := ui.DragOver[chipDrag](chip); over {
-				chip = chip.Background(t.Accent)
-			}
 			if from, ok := ui.Drop[chipDrag](chip); ok && m.Draft != nil {
 				before := *m.Draft
 				after := ReorderDraftMentions(before, from.Index, i)
@@ -1304,9 +1309,11 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 						}
 					}
 					rowFg := fg
+					subFg := t.MutedForeground
 					if i == sel {
 						itemRow = itemRow.Background(t.Accent)
 						rowFg = t.AccentForeground
+						subFg = t.AccentForeground
 						if scrollActive {
 							itemRow.ScrollIntoView()
 							scrollActive = false
@@ -1326,7 +1333,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 						}
 						if it.sub != "" {
 							ui.Text(c, it.sub).Shrink(0).MaxWidthPercent(45).SingleLine().FontSize(design.TextXS.Size).
-								TextColor(t.MutedForeground)
+								TextColor(subFg)
 						}
 						if it.drill != "" && coss.Button(c, "", coss.ButtonOptions{
 							Variant: coss.ButtonGhost,

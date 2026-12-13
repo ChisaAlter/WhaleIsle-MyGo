@@ -110,9 +110,11 @@ func menuRow(c *ui.Context) ui.Element {
 
 // chevron paints the closed/open marker of a picker chip: rotates the single
 // chevron 180deg over 100ms ease-in-out while its popup opens.
-func chevron(c *ui.Context, open bool) ui.Element {
-	t := design.For(c)
-	icon := ui.Icon(c, coss.IconChevronDown.SVG()).Size(design.IconXS, design.IconXS).Shrink(0).TextColor(t.MutedForeground).Opacity(design.OpacityIcon)
+func chevron(c *ui.Context, open bool, color ui.Color) ui.Element {
+	if color.A == 0 {
+		color = design.For(c).MutedForeground
+	}
+	icon := ui.Icon(c, coss.IconChevronDown.SVG()).Size(design.IconXS, design.IconXS).Shrink(0).TextColor(color).Opacity(design.OpacityIcon)
 	st := ui.Local(icon, "chevron-open", func() struct {
 		open  bool
 		since time.Time
@@ -144,6 +146,28 @@ func chevron(c *ui.Context, open bool) ui.Element {
 		icon = icon.Rotate(angle)
 	}
 	return icon
+}
+
+// chipInkColors resolves primary and secondary foreground colors for a trigger
+// chip, switching both to AccentForeground while hovered or pressed.
+func chipInkColors(t *design.Tokens, trigger ui.Element, open bool, base, secondary ui.Color) (ui.Color, ui.Color) {
+	if trigger.Hovered() || trigger.Pressed() {
+		return t.AccentForeground, t.AccentForeground
+	}
+	if open {
+		return t.Foreground, secondary
+	}
+	return base, secondary
+}
+
+// menuRowInkColors resolves primary and secondary foreground colors for a
+// menuRow, switching both to AccentForeground while highlighted, hovered, or
+// pressed.
+func menuRowInkColors(t *design.Tokens, row ui.Element, highlighted bool) (ui.Color, ui.Color) {
+	if highlighted || row.Hovered() || row.Pressed() {
+		return t.AccentForeground, t.AccentForeground
+	}
+	return t.PopoverForeground, t.MutedForeground
 }
 
 // chip paints the shared closed chrome of the composer's pickers: a transparent
