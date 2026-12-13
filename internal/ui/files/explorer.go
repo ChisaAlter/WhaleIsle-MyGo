@@ -53,6 +53,21 @@ func viewExplorer(c *ui.Context, m Model) {
 			} else {
 				ui.Box(c).Grow(1).MinWidth(0)
 			}
+			canMutate := canMutateWorkspace(m)
+			newFileBtn := previewTool(c, "tree-new-file", FilesLocale("crud.newFile"), previewNewFileIcon, muted).Disabled(!canMutate || m.Tabs == nil)
+			if m.HostOnly {
+				newFileBtn.Tooltip(FilesLocale("crud.remoteReadOnly"))
+			}
+			if newFileBtn.Clicked() {
+				beginTreeCreate(m, targetDirForCreate(m), false)
+			}
+			newFolderBtn := previewTool(c, "tree-new-folder", FilesLocale("crud.newFolder"), previewNewFolderIcon, muted).Disabled(!canMutate || m.Tabs == nil)
+			if m.HostOnly {
+				newFolderBtn.Tooltip(FilesLocale("crud.remoteReadOnly"))
+			}
+			if newFolderBtn.Clicked() {
+				beginTreeCreate(m, targetDirForCreate(m), true)
+			}
 			if previewTool(c, "tree-refresh", label("刷新文件树", "Refresh files"), previewReloadIcon, muted).Disabled(m.Tabs == nil).Clicked() {
 				m.Tabs.Tree.Refresh()
 				m.Tabs.Search.Cancel()
@@ -86,6 +101,7 @@ func viewExplorer(c *ui.Context, m Model) {
 		paintFileSearchOptions(c, m, searchOptions, fg, muted)
 		ensureFileSearch(c, m, root, filter)
 		paintVirtualizedFileTree(c, m, root, filter, false, fg, muted, chrome.Color(colors.Accent))
+		paintTreeDeleteDialog(c, m)
 	})
 }
 
