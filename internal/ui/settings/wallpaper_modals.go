@@ -279,9 +279,11 @@ func wallpaperGalleryBody(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color)
 	if g.Status != "" {
 		kHint(c, g.Status)
 	}
-	if g.Busy {
-		coss.Spinner(c, coss.SpinnerOptions{})
-	}
+	ui.Row(c).FillWidth().Height(design.Sp(4.5)).AlignItems(ui.Center).Children(func() {
+		if g.Busy {
+			coss.Spinner(c, coss.SpinnerOptions{})
+		}
+	})
 	grid := ui.Grid(c.Key("wallpaper-image-grid")).FillWidth().MinWidth(0).Gap(design.Sp(3))
 	width := settingsContentWidth(c, grid, 0)
 	columns := max(1, int((width+12)/188))

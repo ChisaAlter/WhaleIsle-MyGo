@@ -204,7 +204,7 @@ func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
 				if imageFile {
 					width = 64
 				}
-				card := ui.Row(c).Key(fmt.Sprintf("attachment:%d:%d:%s", i, a.PreparationID, a.Path)).Label("Attachment "+label).Width(width).Height(64).Gap(design.Sp(2.5)).Radius(design.RadiusXL2).Border(design.BorderWidth*0.5, t.Border).AlignItems(ui.Center)
+				card := ui.Row(c).Key(fmt.Sprintf("attachment:%d:%d:%s", i, a.PreparationID, a.Path)).Label("Attachment "+label).Width(width).Height(64).Gap(design.Sp(2.5)).Radius(design.RadiusXL2).Border(design.BorderWidth, t.Border).AlignItems(ui.Center)
 				if !imageFile {
 					card.Padding(0, design.Sp(3))
 				}
@@ -273,7 +273,7 @@ func paintAttachmentRail(c *ui.Context, m Model, fg, muted ui.Color) {
 					discInk := design.TW.White
 					failed := a.PrepareError != "" || v.failure() != nil
 					if failed {
-						card.Tooltip(firstError(a.PrepareError, v)).Border(design.BorderWidth*0.5, t.DestructiveForeground)
+						card.Tooltip(firstError(a.PrepareError, v)).Border(design.BorderWidth, t.DestructiveForeground)
 						if imageFile && m.OnRetryAttachment != nil && !d.Sending && !d.AttachmentPreparing(i) {
 							retry := ui.ButtonBase(c).Label(composerText("重试上传：", "Retry upload: ") + label).
 								Tooltip(firstError(a.PrepareError, v)).

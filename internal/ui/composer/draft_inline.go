@@ -38,11 +38,14 @@ func paintInlineDraftChips(c *ui.Context, client *DraftClient, m Model, fg, mute
 			Width(b.W).Height(max(1, b.H-2)).Radius(design.RadiusSM).Role(ui.RoleButton).Label(ChipLabel(mention)).
 			Tooltip(mention.Text).KeepFocus().Disabled(m.Inert)
 		fill := t.Secondary
+		removeInk := muted
 		selection := client.selection.Range
 		if selection.Start < chip.reference.End && selection.End > chip.reference.Start {
 			fill = t.Primary.Alpha(0.3)
 		} else if body.Hovered() {
 			fill = t.Accent
+			ink = t.AccentForeground
+			removeInk = t.AccentForeground
 		}
 		if client.pointerDragging && client.pointerChip != nil && *client.pointerChip == chip.reference {
 			body.Opacity(.5)
@@ -64,7 +67,7 @@ func paintInlineDraftChips(c *ui.Context, client *DraftClient, m Model, fg, mute
 				return draftInputEvent(client, m, ev)
 			})
 			remove.Children(func() {
-				ui.Text(c, "×").FontSize(client.chipFont().Size).FixedLineHeight(b.H - 2).TextColor(muted).
+				ui.Text(c, "×").FontSize(client.chipFont().Size).FixedLineHeight(b.H - 2).TextColor(removeInk).
 					Fill().TextAlign(ui.Center).PassThrough()
 			})
 		})

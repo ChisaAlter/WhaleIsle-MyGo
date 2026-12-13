@@ -172,9 +172,6 @@ func TestTerminalFindShortcutDispatchesOnlyWhenTerminalFocused(t *testing.T) {
 	}
 	// Verify terminal scope registration allows dispatching inside a TerminalShortcutScope element.
 	mods := ui.Cmd | ui.Shift
-	if runtime.GOOS == "darwin" {
-		mods = ui.Cmd
-	}
 	triggered := false
 	tt := ui.NewTester(func(c *ui.Context) {
 		termBox := ui.Box(c).Focusable().Focus().Label("Terminal")

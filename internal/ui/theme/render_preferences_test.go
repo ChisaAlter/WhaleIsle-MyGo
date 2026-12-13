@@ -103,3 +103,43 @@ func TestRenderPreferencesRawPersistenceAndPreviewCancel(t *testing.T) {
 		t.Fatalf("saved raw preferences changed: %+v", got)
 	}
 }
+
+func TestRenderPreferencesEmptyTerminalFollowsCodeFamily(t *testing.T) {
+	previous := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(previous) })
+
+	emptyBoth := theme.Preferences{}
+	theme.SetPreferences(emptyBoth)
+	if got := theme.RenderPreferences().Terminal.Family; got != theme.DefaultCodeFamily {
+		t.Fatalf("empty code+terminal rendered terminal family = %q, want %q", got, theme.DefaultCodeFamily)
+	}
+	if got := theme.CurrentPreferences().Terminal.Family; got != "" {
+		t.Fatalf("raw terminal family mutated to %q", got)
+	}
+
+	customCode := theme.Preferences{Code: theme.FontPreference{Family: "Consolas", Size: 13}}
+	theme.SetPreferences(customCode)
+	wantCustom := theme.CodeFamily("Consolas")
+	if got := theme.RenderPreferences().Terminal.Family; got != wantCustom {
+		t.Fatalf("empty terminal with custom code rendered = %q, want %q", got, wantCustom)
+	}
+	if got := theme.CurrentPreferences().Terminal.Family; got != "" {
+		t.Fatalf("raw terminal family mutated to %q", got)
+	}
+
+	whitespaceTerminal := customCode
+	whitespaceTerminal.Terminal.Family = "   \t  "
+	theme.SetPreferences(whitespaceTerminal)
+	if got := theme.RenderPreferences().Terminal.Family; got != wantCustom {
+		t.Fatalf("whitespace terminal rendered = %q, want %q", got, wantCustom)
+	}
+
+	e := theme.NewEditor(theme.Defaults(), func(theme.Preferences) error { return nil })
+	e.ResetAppearanceFonts()
+	if got := theme.RenderPreferences().Terminal.Family; got != theme.DefaultCodeFamily {
+		t.Fatalf("after ResetAppearanceFonts terminal rendered = %q, want %q", got, theme.DefaultCodeFamily)
+	}
+	if got := theme.CurrentPreferences().Terminal.Family; got != "" {
+		t.Fatalf("after ResetAppearanceFonts raw terminal family = %q, want empty", got)
+	}
+}

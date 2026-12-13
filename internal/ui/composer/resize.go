@@ -53,11 +53,19 @@ func (s *ResizeState) Adopt(binding string, height, width float32) {
 	}
 }
 
+func clampResizeHeight(height, rootH float32) float32 {
+	h := max(float32(52), height)
+	if rootH > 0 {
+		h = min(rootH*.7, h)
+	}
+	return h
+}
+
 func resizeInputHeight(c *ui.Context, m Model, natural float32) float32 {
 	if !m.ResizeEnabled || m.Resize == nil || m.Resize.Height <= 0 {
 		return natural
 	}
-	return min(c.Root().Bounds().H*.7, max(float32(52), m.Resize.Height))
+	return clampResizeHeight(m.Resize.Height, c.Root().Bounds().H)
 }
 
 func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color) {
@@ -129,7 +137,7 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 					return false
 				}
 				if axis == "height" {
-					s.Height = min(rootH*.7, max(float32(52), s.originSize+s.origin-pointer))
+					s.Height = clampResizeHeight(s.originSize+s.origin-pointer, rootH)
 				} else {
 					delta := pointer - s.origin
 					if axis == "left" {
@@ -171,7 +179,7 @@ func paintResizeHandles(c *ui.Context, m Model, card ui.Element, muted ui.Color)
 					if current <= 0 && m.TextInput != nil {
 						current = m.TextInput.viewportHeight
 					}
-					s.Height = min(rootH*.7, max(float32(52), current+delta))
+					s.Height = clampResizeHeight(current+delta, rootH)
 					s.heightPending = true
 					if m.OnResizeEnd != nil {
 						m.OnResizeEnd("height", s.Height)
