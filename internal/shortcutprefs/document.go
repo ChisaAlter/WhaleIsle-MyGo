@@ -294,6 +294,7 @@ func ParseDefinitions(raw []byte) ([]Definition, error) {
 func validateDefinitions(defs []Definition) error {
 	ids := map[string]bool{}
 	defaults := map[string][]Binding{}
+	var fixed []Binding
 	for _, def := range defs {
 		if !commandPattern.MatchString(def.ID) || ids[def.ID] || def.Defaults == nil {
 			return errors.New("invalid or duplicate shortcut definition")
@@ -307,6 +308,7 @@ func validateDefinitions(defs []Definition) error {
 				if err := validateBinding(b); err != nil {
 					return err
 				}
+				fixed = append(fixed, b)
 			}
 		}
 		for profile, b := range def.Defaults {
@@ -326,6 +328,16 @@ func validateDefinitions(defs []Definition) error {
 				}
 			}
 			defaults[profile] = append(defaults[profile], normalized)
+		}
+	}
+	for profile, profileDefaults := range defaults {
+		for _, fb := range fixed {
+			nf := normalize(fb, profile)
+			for _, db := range profileDefaults {
+				if overlap(db, nf) {
+					return errors.New("conflicting shortcut default and fixed binding")
+				}
+			}
 		}
 	}
 	return nil
@@ -399,8 +411,9 @@ func webAllowed(b Binding, profile string) bool {
 func bindingIssue(b Binding, profile string) string {
 	mac := strings.HasSuffix(profile, ":macos")
 	win := strings.HasSuffix(profile, ":windows")
+	linux := strings.HasSuffix(profile, ":linux")
 	web := strings.HasPrefix(profile, "web:")
-	if !web && (mac || win) {
+	if !web && (mac || win || linux) {
 		if b.Code == "Tab" && b.SecondCode == "" && len(b.Modifiers) == 0 {
 			return "reserved"
 		}

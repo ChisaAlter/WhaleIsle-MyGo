@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -111,8 +112,15 @@ func TestDownloadAndStageRequireSignature(t *testing.T) {
 	if res.Signature != SignatureValid || res.Publisher != "CN=WhaleIsle" {
 		t.Fatalf("%+v", res)
 	}
-	if !strings.Contains(res.Message, "authenticode ok") {
-		t.Fatalf("message %q", res.Message)
+	wantSigMsg := "signature ok"
+	switch runtime.GOOS {
+	case "windows":
+		wantSigMsg = "authenticode ok"
+	case "darwin":
+		wantSigMsg = "codesign ok"
+	}
+	if !strings.Contains(res.Message, wantSigMsg) {
+		t.Fatalf("message %q, want substring %q", res.Message, wantSigMsg)
 	}
 }
 

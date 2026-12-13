@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"whaleisle/internal/shortcuts"
+	"whaleisle/internal/store/interaction"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/chrome"
@@ -151,6 +152,147 @@ func settlingSkeletonMemoVersion(m Model, outerW float32) uint64 {
 	h = frameHashU64(h, design.Revision())
 	h = frameHashBool(h, chrome.BackdropActive())
 	h = frameHashF32(h, outerW)
+	return h
+}
+
+func workspaceCaptionMemoVersion(
+	m *Model,
+	snap *session.ViewState,
+	isnap *interaction.ViewState,
+	hero bool,
+	storeRev, jobsRev, schedRev uint64,
+) uint64 {
+	h := frameFNVOffset64
+	h = frameHashStr(h, m.ThemeID)
+	h = frameHashBool(h, m.SystemDark)
+	h = frameHashStr(h, string(i18n.Locale()))
+	h = frameHashU64(h, theme.Revision())
+	h = frameHashU64(h, design.Revision())
+	h = frameHashBool(h, chrome.BackdropActive())
+	h = frameHashBool(h, m.WorkspacePage)
+	h = frameHashBool(h, hero)
+	if m.Sizes != nil {
+		h = frameHashF32(h, m.Sizes.Center)
+		h = frameHashF32(h, m.Sizes.headerLeftInset())
+	}
+	h = frameHashF32(h, m.RightOverlayReserve)
+	h = frameHashF32(h, m.captionRightInset)
+	h = frameHashU64(h, storeRev)
+	h = frameHashU64(h, jobsRev)
+	h = frameHashU64(h, schedRev)
+	h = frameHashStr(h, snap.SelectedID)
+	h = frameHashStr(h, snap.SelectedCwd)
+	h = frameHashBool(h, snap.SelectedSummaryBlank)
+	h = frameHashStr(h, snap.SelectedAgentPreset)
+	h = frameHashBool(h, snap.PromptBusy)
+	h = frameHashBool(h, snap.PromptAttempted)
+	h = frameHashBool(h, snap.ClientReady)
+	h = frameHashBool(h, isWhaleAssistantSession(*snap))
+	h = frameHashBool(h, conversationIsManaged(*snap))
+	h = frameHashBool(h, viewHasPendingStop(*isnap))
+	h = frameHashU64(h, uint64(len(snap.SubagentCatalog)))
+	if snap.SelectedID != "" {
+		if act, ok := snap.SidebarSubagentActivity[snap.SelectedID]; ok {
+			h = frameHashU64(h, uint64(act.Count))
+		}
+		for i := range snap.Items {
+			it := &snap.Items[i]
+			if it.SessionID == snap.SelectedID {
+				h = frameHashStr(h, it.Title)
+				h = frameHashStr(h, it.ParentID)
+				h = frameHashBool(h, it.Running)
+				if it.Presentation != nil {
+					h = frameHashStr(h, it.Presentation.Owner)
+					h = frameHashStr(h, it.Presentation.Composer)
+				}
+				break
+			}
+		}
+	}
+	h = frameHashStr(h, derefString(m.AgentPresetPick))
+	h = frameHashBool(h, m.WorkspaceTrailing != nil)
+	h = frameHashBool(h, m.TitlebarPreferences.HideSurfacesToggle)
+	h = frameHashBool(h, m.TitlebarPreferences.HideTerminalToggle)
+	h = frameHashBool(h, m.OnOpenWhaleSettings != nil)
+	h = frameHashBool(h, m.OnToggleTools != nil)
+	h = frameHashBool(h, m.OnOpenHostTerminal != nil)
+	h = frameHashBool(h, m.OnToggleTerminal != nil)
+	h = frameHashBool(h, m.OnOpenSettings != nil)
+	h = frameHashBool(h, m.OnOpenAgents != nil)
+	h = frameHashBool(h, m.OnOpenScheduleTask != nil)
+	h = frameHashBool(h, m.OnDownloadSessionLog != nil)
+	h = frameHashBool(h, m.OnOpenSessionFeedback != nil)
+	h = frameHashBool(h, m.SessionLogDownloading != nil)
+	if m.SessionLogDownloading != nil && snap.SelectedID != "" {
+		h = frameHashBool(h, m.SessionLogDownloading(snap.SelectedID))
+	}
+	h = frameHashBool(h, m.Store != nil && snap.SelectedID != "" && m.Store.SelectedSessionID() == snap.SelectedID)
+	h = frameHashBool(h, m.WorkspaceOpenInApp != nil && m.WorkspaceOpenInApp.ctrl != nil)
+	if m.WorkspaceOpenInApp != nil && m.WorkspaceOpenInApp.ctrl != nil {
+		pub := m.WorkspaceOpenInApp.ctrl.Published()
+		h = frameHashU64(h, pub.Rev)
+		view := pub.Value
+		h = frameHashBool(h, view.Closed)
+		h = frameHashStr(h, view.Choice)
+		h = frameHashBool(h, view.Busy)
+		h = frameHashStr(h, view.ViewPath)
+		h = frameHashU64(h, uint64(view.Failure))
+		if preferred, ok := view.Preferred(); ok {
+			h = frameHashStr(h, preferred.ID)
+			h = frameHashBool(h, preferred.Icon != nil)
+		}
+		h = frameHashU64(h, uint64(len(view.Apps)))
+		for i := range view.Apps {
+			h = frameHashStr(h, view.Apps[i].ID)
+			h = frameHashBool(h, view.Apps[i].Icon != nil)
+		}
+	}
+	h = frameHashBool(h, m.OrdinaryTeam != nil)
+	if m.OrdinaryTeam != nil && snap.SelectedID != "" {
+		teamModel := m.OrdinaryTeam()
+		h = frameHashStr(h, teamModel.SessionID)
+		h = frameHashStr(h, teamModel.Error)
+		h = frameHashBool(h, teamModel.Loading)
+		h = frameHashU64(h, uint64(teamModel.NextRefresh.UnixNano()))
+		if teamModel.State != nil {
+			h = frameHashBool(h, true)
+			h = frameHashBool(h, teamModel.State.FloatingOpen)
+			h = frameHashBool(h, teamModel.State.Pinned)
+			h = frameHashBool(h, teamModel.State.HoverDismissed)
+			h = frameHashStr(h, teamModel.State.NavigationError)
+			h = frameHashU64(h, uint64(len(teamModel.State.Expanded)))
+		} else {
+			h = frameHashBool(h, false)
+		}
+		if teamModel.Team != nil {
+			h = frameHashBool(h, true)
+			h = frameHashBool(h, teamModel.Team.StatusKnown)
+			h = frameHashStr(h, teamModel.Team.Failure)
+			h = frameHashU64(h, uint64(len(teamModel.Team.Members)))
+			for i := range teamModel.Team.Members {
+				mem := &teamModel.Team.Members[i]
+				h = frameHashStr(h, mem.ID)
+				h = frameHashStr(h, mem.Name)
+				h = frameHashStr(h, mem.Role)
+				h = frameHashStr(h, mem.Phase)
+				h = frameHashStr(h, mem.Error)
+				h = frameHashBool(h, mem.Running)
+			}
+			h = frameHashU64(h, uint64(len(teamModel.Team.Tasks)))
+			for i := range teamModel.Team.Tasks {
+				task := &teamModel.Team.Tasks[i]
+				h = frameHashStr(h, task.ID)
+				h = frameHashStr(h, task.Subject)
+				h = frameHashStr(h, task.Status)
+				h = frameHashStr(h, task.OwnerName)
+				h = frameHashBool(h, task.Ready)
+			}
+		} else {
+			h = frameHashBool(h, false)
+		}
+	}
+	h = frameHashBool(h, m.Projects.Listing.Available)
+	h = frameHashStr(h, m.Projects.SelectedSession)
 	return h
 }
 

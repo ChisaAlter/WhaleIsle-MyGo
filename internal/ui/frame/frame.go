@@ -39,19 +39,21 @@ import (
 
 // LayoutSizes persist split pane dimensions (DIPs) across frames.
 type LayoutSizes struct {
-	TranscriptWidth   float32 // local message-body preference; independent of pane and composer widths
-	transcriptGesture conversationWidthGesture
-	dragging          bool               // transient parent-divider gesture; child tracks must not ease behind it
-	Responsive        *SidebarResponsive // transient; never persisted as a width preference
-	Workspace         *WorkspacePanes
-	Sidebar           float32
-	SidebarExpanded   float32 // last expanded preference; Sidebar=0 is the compact rail
-	Center            float32 // resolved chat width; not a saved right-pane preference
-	viewportW         float32 // viewport the columns were resolved against
-	Right             float32 // remembered right width, 0 = first-open viewport default
-	Main              float32 // height of the dialogue column when the terminal is open
-	Bottom            float32 // >40 shows the terminal (saved height preference when hidden)
-	RightTree         float32 // height of file tree above preview in the right pane
+	TranscriptWidth      float32 // local message-body preference; independent of pane and composer widths
+	transcriptGesture    conversationWidthGesture
+	dragging             bool               // transient parent-divider gesture; child tracks must not ease behind it
+	Responsive           *SidebarResponsive // transient; never persisted as a width preference
+	Workspace            *WorkspacePanes
+	Sidebar              float32
+	SidebarExpanded      float32 // last expanded preference; Sidebar=0 is the compact rail
+	Center               float32 // resolved chat width; not a saved right-pane preference
+	viewportW            float32 // viewport the columns were resolved against
+	Right                float32 // remembered right width, 0 = first-open viewport default
+	Main                 float32 // height of the dialogue column when the terminal is open
+	Bottom               float32 // >40 shows the terminal (saved height preference when hidden)
+	RightTree            float32 // height of file tree above preview in the right pane
+	chatFind             *chat.FindState
+	pendingSearchHandoff *pendingChatSearchHandoff
 }
 
 // Desktop ui-layout columns.ts contract (anywhere-labs harness-desktop).
@@ -553,7 +555,9 @@ func ViewPtr(c *ui.Context, m *Model) {
 		selectConversationView(*m, "chat")
 	}
 	m.Store.LoadStopSequenceConfig()
-	snap := renderSnapshot(*m)
+	scratch := frameScratch(c)
+	scratch.snap = renderSnapshotPtr(m)
+	snap := &scratch.snap
 	snap.AgentPresetLabels = m.Store.AgentPresetLabelsForDeveloperTools(!m.DisableDeveloperTools)
 	if m.HostTerminalUI != nil {
 		observeHostTerminalPanes(*m)
@@ -562,7 +566,7 @@ func ViewPtr(c *ui.Context, m *Model) {
 		m.FileTabs.SyncPlanSession(snap.SelectedID)
 	}
 	if m.Interactions != nil {
-		SyncSessionInteractions(m.Store, m.Interactions, snap)
+		SyncSessionInteractions(m.Store, m.Interactions, *snap)
 	}
 	if m.Sizes == nil {
 		fallback := DefaultLayout()
@@ -702,7 +706,7 @@ func resolveNavigationAccount(m Model) sidebar.Account {
 // navigationView is shared by chat and the global main panels. Its owning
 // shell stays mounted while only the center content changes.
 func navigationView(c *ui.Context, m Model, snap session.ViewState) {
-	navigationViewPtr(c, &m, snap)
+	navigationViewPtr(c, &m, &snap)
 }
 
 type navigationAdapter struct {
@@ -771,6 +775,9 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 	a.sidebar.OnUndoArchive = store.UndoArchive
 	a.sidebar.OnRenameDraftChanged = store.EditSessionRename
 	a.sidebar.OnSelect = func(id string) {
+		if sizes != nil {
+			sizes.clearChatSearchHandoffIfOtherSession(id)
+		}
 		for _, item := range store.Published().Value.Items {
 			if item.SessionID == id && routeRegisteredSessionOpenPtr(&Model{Store: store, Projects: a.projects}, item) {
 				return
@@ -785,6 +792,12 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 		} else {
 			store.Select(id)
 		}
+	}
+	a.sidebar.OnSelectSearchResult = func(sel sidebar.SearchResultSelection) {
+		if sizes != nil {
+			sizes.queueChatSearchHandoff(a.hostGen, sel)
+		}
+		a.sidebar.OnSelect(sel.SessionID)
 	}
 	a.sidebar.OnRefresh = func() {
 		store.RefreshList(context.Background())
@@ -859,7 +872,7 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 	}
 }
 
-func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
+func navigationViewPtr(c *ui.Context, m *Model, snap *session.ViewState) {
 	store := m.Store
 	sizes := m.Sizes
 	a := ui.Local(c.Root(), "frame-navigation-adapter", func() navigationAdapter { return navigationAdapter{} })
@@ -893,9 +906,9 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	}
 	menuShortcutLabels := resolvedMenuShortcutLabels(m.PageShortcutBindings)
 	newSessionShortcut := menuShortcutLabels["session.new"]
-	store.SetSessionBatchScope(sidebar.BatchSelectionScope(sidebar.Model{Snapshot: snap, Collapsed: sizes.sidebarCollapsed(), SearchQuery: m.SessionSearch}))
+	store.SetSessionBatchScope(sidebar.BatchSelectionScope(sidebar.Model{Snapshot: *snap, Collapsed: sizes.sidebarCollapsed(), SearchQuery: m.SessionSearch}))
 	activePanel := m.ActivePanel
-	if activePanel == "" && isWhaleAssistantSession(snap) {
+	if activePanel == "" && isWhaleAssistantSession(*snap) {
 		activePanel = "assistant"
 	}
 
@@ -913,7 +926,7 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	sb.Collapsed = sizes.sidebarCollapsed()
 	sb.ViewportW = m.ViewportW
 	sb.ViewportH = m.ViewportH
-	sb.Snapshot = snap
+	sb.Snapshot = *snap
 	sb.ThemeID = m.ThemeID
 	sb.SystemDark = m.SystemDark
 	sb.SearchQuery = m.SessionSearch
@@ -975,12 +988,21 @@ func navigationViewPtr(c *ui.Context, m *Model, snap session.ViewState) {
 	permissionRiskConfirmation(c, m)
 }
 
-func mainRow(c *ui.Context, m Model, snap session.ViewState, colors theme.Colors, border, muted ui.Color) {
-	mainRowPtr(c, &m, snap, colors, border, muted)
+type frameRenderScratch struct {
+	snap           session.ViewState
+	rawInteraction interaction.ViewState
 }
 
-func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Colors, border, muted ui.Color) {
-	inspectToolCall := toolCallNavigationFrame(c, m, snap)
+func frameScratch(c *ui.Context) *frameRenderScratch {
+	return ui.Local(c.Root(), "frame-render-scratch", func() frameRenderScratch { return frameRenderScratch{} })
+}
+
+func mainRow(c *ui.Context, m Model, snap session.ViewState, colors theme.Colors, border, muted ui.Color) {
+	mainRowPtr(c, &m, &snap, colors, border, muted)
+}
+
+func mainRowPtr(c *ui.Context, m *Model, snap *session.ViewState, colors theme.Colors, border, muted ui.Color) {
+	inspectToolCall := toolCallNavigationFrame(c, m, *snap)
 	withNavigation := func(body func()) {
 		if m.ExternalNavigation || workspaceAutoFullscreen(*m) {
 			body()
@@ -993,20 +1015,23 @@ func mainRowPtr(c *ui.Context, m *Model, snap session.ViewState, colors theme.Co
 		}, body)
 	}
 	withNavigation(func() {
-		rawInteractionSnapshot := interaction.ViewState{}
+		scratch := frameScratch(c)
 		if m.Interactions != nil {
-			rawInteractionSnapshot = m.Interactions.SnapshotForAgent(snap.SelectedID)
+			scratch.rawInteraction = m.Interactions.SnapshotForAgent(snap.SelectedID)
+		} else {
+			scratch.rawInteraction = interaction.ViewState{}
 		}
-		hero := conversationPhase(snap, viewHasSessionInteractions(rawInteractionSnapshot)) == conversationHero
+		rawInteraction := &scratch.rawInteraction
+		hero := conversationPhase(*snap, viewHasSessionInteractions(*rawInteraction)) == conversationHero
 		paintHeader := func() {
-			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero, rawInteractionSnapshot)
-			headerHeight += workspaceConversationTabsPtr(c, m, snap)
+			headerHeight := workspaceSharedCaptionPtr(c, m, snap, colors, hero, rawInteraction)
+			headerHeight += workspaceConversationTabsPtr(c, m, *snap)
 			m.centerHeight = max(float32(0), m.centerHeight-headerHeight)
 		}
 		// Electron desktop defaults to 2-column (rail | chat). Files/diff mounts
 		// only when FilePaneWidth > 0 (tools toggle); otherwise chat fills.
 		paintChat := func() {
-			paintConversationAreaPtr(c, m, snap, rawInteractionSnapshot, colors, muted, inspectToolCall)
+			paintConversationAreaPtr(c, m, snap, rawInteraction, colors, muted, inspectToolCall)
 		}
 		paintCenter := func() {
 			centerTerminalColumnPtr(c, m, paintChat, func() {

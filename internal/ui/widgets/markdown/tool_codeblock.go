@@ -44,20 +44,27 @@ func ToolCodeBlockWithWrap(c *ui.Context, language, code string, st Style, scrol
 	lineHeight := codeLineHeight(st)
 	bannerLineH := max(float32(18), lineHeight-1)
 	bannerH := max(float32(42), bannerLineH+design.Sp(2.5)+design.Sp(2))
+	codePadTop := design.Sp(1.5)
+	codePadBottom := design.Sp(5)
+	minVisibleBody := codePadTop + lineHeight + codePadBottom
 	rawTop := max(float32(0), scrollY-4)
+	maxStickyTop := func(h float32) float32 {
+		return max(float32(0), h-bannerH-minVisibleBody)
+	}
 	clampedTop := func(h float32) float32 {
 		if h > 0 {
-			return min(rawTop, max(float32(0), h-bannerH))
+			return min(rawTop, maxStickyTop(h))
 		}
 		return rawTop
 	}
-	// A sticky banner cannot leave the bottom of its code-card ancestor.
+	// A sticky banner cannot leave the bottom of its code-card ancestor or clip
+	// the entire code body away when mounted with a large initial scrollY.
 	bounds := ui.Local(root, "bounds", func() ui.Rect { return ui.Rect{} })
 	inv := c.Services().Invalidate
 	root.ObserveLayout(func(r ui.Rect) {
 		prevH := bounds.H
 		*bounds = r
-		if r.H != prevH && rawTop > max(float32(0), r.H-bannerH) && inv != nil {
+		if r.H != prevH && rawTop > maxStickyTop(r.H) && inv != nil {
 			inv()
 		}
 	})

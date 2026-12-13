@@ -53,7 +53,10 @@ func (n *WorkspacePane) dockGroup(id string) *WorkspacePane {
 		}
 		return n.Second.dockGroup(id)
 	}
-	for _, tab := range n.dockTabs() {
+	if n.ID == id {
+		return n
+	}
+	for _, tab := range n.DockTabs {
 		if tab.ID == id {
 			return n
 		}

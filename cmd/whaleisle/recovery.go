@@ -275,10 +275,11 @@ func applyResumeOwned(v *recovery.State, next recovery.State) {
 	}
 	for id, record := range pending.Records {
 		sequence := sequences[record.DraftKey]
-		if _, present := next.Drafts[record.DraftKey]; !present && record.DraftKey == "" {
+		if record.DraftKey == "" && record.SessionID != "" {
 			// A confirmed first send moves the scratch composer to its newly
-			// created session, retaining the same submission sequence.
-			sequence = sequences[record.SessionID]
+			// created session, retaining the same submission sequence even if
+			// a fresh scratch composer reoccupies the empty draft key.
+			sequence = max(sequence, sequences[record.SessionID])
 		}
 		if record.DraftSequence > 0 && sequence < record.DraftSequence {
 			// A deferred pre-send checkpoint must not overwrite the atomic

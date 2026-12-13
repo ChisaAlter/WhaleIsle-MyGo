@@ -44,7 +44,8 @@ $health = Join-Path $stage 'whaleisle-integration.exe'
 & go build -ldflags '-s -w -H windowsgui' -o $health ./cmd/whaleisle-integration
 if ($LASTEXITCODE -ne 0) { throw 'Installation health helper build failed' }
 $include = Join-Path $PSScriptRoot 'nsis'
-function Build-Fixture([string]$Name,[bool]$Fail) {
+function Build-Fixture([string]$Name,[bool]$Fail,[string]$GraphSource = $null) {
+    if (-not $GraphSource) { $GraphSource = Join-Path $vendor 'runtime-graph.json' }
     $out=Join-Path $fixtureRoot ($Name+'.exe')
     $source=Join-Path $fixtureRoot ($Name+'.nsi')
     $failure=if($Fail){'Abort "Fixture rollback requested"'}else{'Call wiCommitInstallation'}
@@ -68,7 +69,7 @@ Section
  SetOutPath "$INSTDIR\runtime"
  File "__HELPER__"
  SetOutPath "$INSTDIR\runtime\vendor"
- File "__VENDOR__\runtime-graph.json"
+ File /oname=runtime-graph.json "__GRAPH__"
  File /oname=z-blocked.bin "__VENDOR__\z-blocked.bin"
  SetOutPath "$INSTDIR\runtime\vendor\one"
  File "__VENDOR__\one\index.js"
@@ -89,7 +90,7 @@ Section Uninstall
  Call un.wiRemovePayload
 SectionEnd
 '@
-    $text=$text.Replace('__OUT__',$out).Replace('__STAGE__',$stage).Replace('__INCLUDE__',$include).Replace('__HELPER__',$helper).Replace('__VENDOR__',$vendor).Replace('__FAILURE__',$failure)
+    $text=$text.Replace('__OUT__',$out).Replace('__STAGE__',$stage).Replace('__INCLUDE__',$include).Replace('__HELPER__',$helper).Replace('__VENDOR__',$vendor).Replace('__GRAPH__',$GraphSource).Replace('__FAILURE__',$failure)
     [IO.File]::WriteAllText($source,$text)
     & $makensis /V2 $source | Out-Host
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $out)) { throw 'NSIS fixture compilation failed' }
@@ -115,6 +116,9 @@ function Run-HiddenExecutable([string]$Exe,[string[]]$Arguments) {
 $installed=$null
 $normal=Build-Fixture 'normal' $false
 $rollback=Build-Fixture 'rollback' $true
+$brokenGraph=Join-Path $fixtureRoot 'broken-runtime-graph.json'
+[IO.File]::WriteAllText($brokenGraph,'{broken-runtime-graph')
+$restoreFail=Build-Fixture 'restore-fail' $false $brokenGraph
 $installed=Join-Path $fixtureRoot 'installed'
 $installCode = Run-HiddenExecutable $normal @('/S',('/D='+$installed))
 if ($installCode -ne 0) { throw "Fixture installation failed: exit=$installCode root=$fixtureRoot" }
@@ -123,6 +127,11 @@ $before=(Get-FileHash (Join-Path $installed 'runtime\vendor\one\index.js') -Algo
 if ((Run-HiddenExecutable $rollback @('/S',('/D='+$installed))) -eq 0) { throw 'Rollback fixture unexpectedly succeeded' }
 if ((Run-HiddenExecutable $helper @('verify',('"'+(Join-Path $installed 'runtime\vendor')+'"'))) -ne 0) { throw 'Rollback did not restore original junction graph' }
 if ((Get-FileHash (Join-Path $installed 'runtime\vendor\one\index.js') -Algorithm SHA256).Hash -ne $before) { throw 'Rollback changed original bytes' }
+if ((Run-HiddenExecutable $restoreFail @('/S',('/D='+$installed))) -eq 0) { throw 'Restore-failure upgrade fixture unexpectedly succeeded' }
+if ((Run-HiddenExecutable $helper @('verify',('"'+(Join-Path $installed 'runtime\vendor')+'"'))) -ne 0) { throw 'Restore-failure rollback did not restore original junction graph' }
+if ((Get-FileHash (Join-Path $installed 'runtime\vendor\one\index.js') -Algorithm SHA256).Hash -ne $before) { throw 'Restore-failure rollback changed original bytes' }
+$strandedOld=@(Get-ChildItem -LiteralPath $fixtureRoot -Directory -Filter 'installed.old-*')
+if ($strandedOld.Count -ne 0) { throw 'Restore-failure rollback left previous installation backup stranded' }
 if ((Run-HiddenExecutable $normal @('/S',('/D='+$installed))) -ne 0) { throw 'Fixture upgrade failed' }
 if ((Run-HiddenExecutable $helper @('verify',('"'+(Join-Path $installed 'runtime\vendor')+'"'))) -ne 0) { throw 'Upgrade graph failed verification' }
 # 0.2.2 shipped exactly this state: an installed runtime graph whose links were

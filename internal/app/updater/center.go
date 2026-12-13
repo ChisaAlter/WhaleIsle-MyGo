@@ -1080,8 +1080,17 @@ func (c *Center) download(win WindowRef, tag string, requireRuntime bool, expect
 				return err
 			}
 			c.mu.Lock()
+			prevStaging := c.releases.Staging
 			c.releases.Staging = staging
 			c.mu.Unlock()
+			if prevStaging != "" && filepath.Clean(prevStaging) != filepath.Clean(staging) {
+				c.diskMu.Lock()
+				discardErr := DiscardNativePartial(userDataDir, prevStaging)
+				c.diskMu.Unlock()
+				if discardErr != nil {
+					log.Printf("[updater] download.discardPrevPartial: %v", discardErr)
+				}
+			}
 			c.Persist()
 			var err error
 			staged, err = update.StageNativeReleaseWithOptions(ctx, selected, update.NativeStageOptions{

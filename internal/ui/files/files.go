@@ -42,6 +42,14 @@ const (
 // TextArea | SourceView instead of stacked editor-over-preview.
 const sideBySideMinWidth float32 = 520
 
+// WorkspaceFS performs workspace-bounded local create, rename, and delete mutations.
+type WorkspaceFS interface {
+	CreateFile(rel string) error
+	CreateDir(rel string) error
+	Rename(oldRel, newRel string) error
+	Delete(rel string) error
+}
+
 // Model is file panel state for one frame.
 type Model struct {
 	// TreeOnly is the Files dock resource: the explorer owns this entire seat.
@@ -95,6 +103,10 @@ type Model struct {
 	OnNewTab          func()
 	OnShowDiff        func(rel string)
 	OnSaveEdit        func(rel, text string) error
+	WorkspaceFS       WorkspaceFS
+	OnPathRenamed     func(oldRel, newRel string)
+	OnPathDeleted     func(rel string)
+	HasUnsavedForPath func(rel string) bool
 	OnOpenFloatingDoc func(string)
 	OnOpenDoc         func(absPath string, kind workspacefs.DocKind, inWebView bool)
 	OnOpenMedia       func(path string, floating bool)
@@ -119,10 +131,11 @@ type Model struct {
 	// Filter narrows the tree to matching relative paths (live IndexRelPaths).
 	Filter *string
 	// ListRemote is optional workspaceFiles/list fallback when local ListDir fails.
-	ListRemote         func(rel string) ([]workspacefs.Entry, error)
-	ListRemoteContext  workspacefs.RemoteDirectoryLister
-	SearchOptions      *WorkspaceSearchOptions
-	WatchRemoteContext workspacefs.RemoteDirectoryWatcher
+	ListRemote          func(rel string) ([]workspacefs.Entry, error)
+	ListRemoteContext   workspacefs.RemoteDirectoryLister
+	RemoteContentSearch workspacefs.RemoteContentSearch
+	SearchOptions       *WorkspaceSearchOptions
+	WatchRemoteContext  workspacefs.RemoteDirectoryWatcher
 	// ReadRemote is optional workspaceFiles/read fallback when local preview fails.
 	ReadRemote func(rel string) (string, error)
 	// Context readers are captured from the same frame as BindingID.
@@ -203,6 +216,9 @@ func View(c *ui.Context, m Model) {
 		if m.Tabs.Search == nil {
 			m.Tabs.Search = &workspacefs.Search{}
 		}
+		if m.Tabs.ContentSearch == nil {
+			m.Tabs.ContentSearch = &workspacefs.ContentSearch{}
+		}
 		if m.Tabs.Tree == nil {
 			m.Tabs.Tree = &workspacefs.DirectoryTree{}
 		}
@@ -211,7 +227,7 @@ func View(c *ui.Context, m Model) {
 		if w := tabsFor(m); w != nil {
 			automatic = !w.AutoRefreshDisabled
 		}
-		m.Tabs.Tree.Observe(m.WatchRemoteContext, automatic)
+		m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), automatic)
 	}
 	th := theme.Resolve(m.ThemeID)
 	colors := th.ActiveFor(c, m.SystemDark)
@@ -237,7 +253,7 @@ func View(c *ui.Context, m Model) {
 				automatic := !w.AutoRefreshDisabled
 				if coss.Checkbox(c, &automatic, label("自动刷新文件树", "Auto-refresh tree"), coss.CheckOptions{}).Changed() {
 					w.AutoRefreshDisabled = !automatic
-					m.Tabs.Tree.Observe(m.WatchRemoteContext, automatic)
+					m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), automatic)
 					c.Invalidate()
 				}
 			}
@@ -245,23 +261,18 @@ func View(c *ui.Context, m Model) {
 				if m.Tabs.Tree != nil {
 					m.Tabs.Tree.Refresh()
 				}
-				if m.Tabs.Search != nil {
-					m.Tabs.Search.Cancel()
+				m.Tabs.InvalidateSearchIndex()
+				if m.Tabs.ContentSearch != nil {
+					m.Tabs.ContentSearch.Cancel()
 				}
 				c.Invalidate()
 			}
 		})
 		paintPlanTabs(c, m)
 		if m.Filter != nil && root != "" {
-			ui.Column(c).Padding(0, design.Sp(3), design.Sp(2), design.Sp(3)).Children(func() {
-				input := coss.Input(c, m.Filter, coss.InputOptions{
-					Size:        coss.InputSM,
-					Label:       i18n.T(i18n.KeyFilesFilter),
-					Placeholder: i18n.T(i18n.KeyFilesFilter),
-				})
-				if !input.Composing() && input.Shortcut(0, ui.KeyEscape) {
-					*m.Filter = ""
-				}
+			ui.Column(c).Padding(0, design.Sp(3), design.Sp(2), design.Sp(3)).Gap(design.Sp(1.5)).Children(func() {
+				paintFileSearchModeSwitch(c, m, colors)
+				paintSearchInputRow(c, m, colors, coss.InputSM)
 			})
 		}
 		design.Hairline(c, false, border)
@@ -280,12 +291,17 @@ func View(c *ui.Context, m Model) {
 		if m.Filter != nil {
 			filter = strings.TrimSpace(*m.Filter)
 		}
-		ensureFileSearch(c, m, m.WorkspaceRoot, filter)
+		if isContentSearchMode(m) {
+			ensureContentSearch(c, m, m.WorkspaceRoot, filter)
+		} else {
+			ensureFileSearch(c, m, m.WorkspaceRoot, filter)
+		}
 		ui.SplitVertical(c, split, func() {
 			paintVirtualizedFileTree(c, m, root, filter, true, fg, muted, accent)
 		}, func() {
 			previewPane(c, m, fg, muted, border, field)
 		}).Fill()
+		paintTreeDeleteDialog(c, m)
 	})
 }
 
@@ -299,9 +315,13 @@ const (
 	vtreeOtherEntry
 	vtreeDirEntry
 	vtreeFileEntry
+	vtreeInlineEdit
 	vtreeSearchResult
 	vtreeSearchFolder
 	vtreeSearchMore
+	vtreeContentGroupHeader
+	vtreeContentMatch
+	vtreeContentMore
 )
 
 type fileTreeVirtualRow struct {
@@ -309,7 +329,12 @@ type fileTreeVirtualRow struct {
 	key        string
 	rel        string
 	name       string
+	dir        string
 	depth      int
+	line       int
+	matchStart int
+	matchEnd   int
+	expanded   bool
 	shownCount int
 	totalCount int
 }
@@ -367,14 +392,32 @@ func collectDirTreeRows(m Model, rel string, depth int, invalidate func(), out *
 		*out = append(*out, fileTreeVirtualRow{kind: vtreeStatusText, key: "watch:" + rel, name: state.WatchError})
 	}
 	ents := state.Entries
+	var edit *treeEditState
+	if m.Tabs != nil {
+		edit = m.Tabs.treeEdit
+	}
+	insertedCreate := false
+	if edit != nil && (edit.kind == treeEditCreateFile || edit.kind == treeEditCreateDir) && edit.parentRel == rel {
+		*out = append(*out, fileTreeVirtualRow{kind: vtreeInlineEdit, key: "inline-create:" + rel, rel: rel, depth: depth})
+		insertedCreate = true
+	}
 	if len(ents) == 0 {
-		*out = append(*out, fileTreeVirtualRow{kind: vtreeEmptyDir, key: "empty:" + rel, name: label("空目录", "This folder is empty"), depth: depth})
+		if !insertedCreate {
+			*out = append(*out, fileTreeVirtualRow{kind: vtreeEmptyDir, key: "empty:" + rel, name: label("空目录", "This folder is empty"), depth: depth})
+		}
 		return
 	}
 	for _, e := range ents {
 		childRel := e.Name
 		if rel != "" {
 			childRel = rel + "/" + e.Name
+		}
+		if edit != nil && edit.kind == treeEditRename && edit.targetRel == childRel {
+			*out = append(*out, fileTreeVirtualRow{kind: vtreeInlineEdit, key: "inline-rename:" + childRel, rel: childRel, name: e.Name, depth: depth})
+			if e.IsDir && isExpanded(m, childRel) {
+				collectDirTreeRows(m, childRel, depth+1, invalidate, out)
+			}
+			continue
 		}
 		if e.Other {
 			*out = append(*out, fileTreeVirtualRow{kind: vtreeOtherEntry, key: "other:" + childRel, rel: childRel, name: e.Name, depth: depth})
@@ -407,6 +450,8 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 		rowDir(rc, m, vr.rel, vr.name, vr.depth, fg, muted, accent)
 	case vtreeFileEntry:
 		rowFile(rc, m, vr.rel, vr.name, vr.depth, fg, muted, accent)
+	case vtreeInlineEdit:
+		paintInlineEditRow(rc, m, vr.depth, colors, muted, accent)
 	case vtreeSearchResult:
 		path := vr.rel
 		row := ui.Row(rc).Key(treeFileRowKey(m, path)).Label("File result "+path).Focusable().Height(28).Radius(design.RadiusMD).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).FillWidth().MinWidth(0).AlignItems(ui.Center).ContextMenu(treeFileMenu(m, path)).Drag(workspaceReference(m, path))
@@ -437,6 +482,16 @@ func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors the
 				m.Tabs.Search.More()
 			}
 		}
+	case vtreeContentGroupHeader:
+		paintContentGroupHeaderRow(rc, m, vr, colors, fg, muted)
+	case vtreeContentMatch:
+		paintContentMatchRow(rc, m, vr, colors, fg, muted, accent)
+	case vtreeContentMore:
+		if widgets.Button(rc, colors, fmt.Sprintf(label("加载更多（%d/%d）", "Show more (%d/%d)"), vr.shownCount, vr.totalCount), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
+			if m.Tabs != nil && m.Tabs.ContentSearch != nil {
+				m.Tabs.ContentSearch.More()
+			}
+		}
 	}
 }
 
@@ -458,7 +513,10 @@ func paintVirtualizedFileTree(c *ui.Context, m Model, root, filter string, showR
 		rows = append(rows, fileTreeVirtualRow{kind: vtreeRootHeader, key: "root:" + root, name: filepath.Base(root)})
 	}
 	mode := "tree"
-	if filter != "" {
+	if isContentSearchMode(m) {
+		mode = "content"
+		collectContentSearchRows(m, filter, &rows)
+	} else if filter != "" {
 		mode = "search"
 		collectFilteredTreeRows(m, &rows)
 	} else {
@@ -498,7 +556,17 @@ func rowDir(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acce
 		ui.Text(c, name).FontSize(theme.InterfaceSize(12.5)).FixedLineHeight(18).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 	})
 	if row.Clicked() {
+		if m.Tabs != nil {
+			m.Tabs.focusedDir = rel
+		}
 		toggleExpanded(m, rel)
+	}
+	if canMutateWorkspace(m) && (m.Tabs == nil || m.Tabs.treeEdit == nil) {
+		if row.Shortcut(0, ui.KeyF2) {
+			beginTreeRename(m, rel, true)
+		} else if row.Shortcut(0, ui.KeyDelete) {
+			beginTreeDelete(m, rel, true)
+		}
 	}
 	_ = accent
 }
@@ -522,7 +590,21 @@ func rowFile(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acc
 			ui.Text(c, name).FontSize(theme.InterfaceSize(12.5)).FixedLineHeight(18).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 		})
 		if row.Clicked() {
+			if m.Tabs != nil {
+				if idx := strings.LastIndex(rel, "/"); idx > 0 {
+					m.Tabs.focusedDir = rel[:idx]
+				} else {
+					m.Tabs.focusedDir = ""
+				}
+			}
 			openTreeFile(m, rel)
+		}
+		if canMutateWorkspace(m) && (m.Tabs == nil || m.Tabs.treeEdit == nil) {
+			if row.Shortcut(0, ui.KeyF2) {
+				beginTreeRename(m, rel, false)
+			} else if row.Shortcut(0, ui.KeyDelete) {
+				beginTreeDelete(m, rel, false)
+			}
 		}
 		paintTreeReferenceButton(c, m, wrap, rel, muted)
 	})

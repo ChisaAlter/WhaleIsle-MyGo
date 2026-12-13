@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +13,7 @@ import (
 
 	desktopcomponents "whaleisle/internal/desktop/components"
 	"whaleisle/internal/desktop/importer"
+	"whaleisle/internal/desktop/taskcontrol"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/i18n"
@@ -322,6 +324,20 @@ func (s *mainState) chooseDataLocation(win *mygo.Window, sup *harness.Supervisor
 	s.applyDataLocation(win, sup, chosen, false)
 }
 
+// validateResetDataLocation checks that def is a safe target when resetting to
+// the default data directory. When the process has already fallen back to the
+// default because of a broken or unusable data-location record, current equals
+// def; clearing current skips only the DataLocationNested check so the user can
+// clear the bad record while still verifying that def is local, writable, and
+// outside the install directory.
+func validateResetDataLocation(def, install string) error {
+	current := paths.UserDataDir()
+	if _, hasIssue := paths.CachedDataLocationIssue(); hasIssue {
+		current = ""
+	}
+	return paths.ValidateDataLocationChoice(def, current, install)
+}
+
 // resetDataLocation returns to this build's default directory through the same
 // protected path: the record is cleared only after the task confirmation.
 func (s *mainState) resetDataLocation(win *mygo.Window, sup *harness.Supervisor) {
@@ -329,7 +345,7 @@ func (s *mainState) resetDataLocation(win *mygo.Window, sup *harness.Supervisor)
 		return
 	}
 	def := paths.DefaultUserDataDir()
-	if err := paths.ValidateDataLocationChoice(def, paths.UserDataDir(), installDir()); err != nil {
+	if err := validateResetDataLocation(def, installDir()); err != nil {
 		s.setDataLocationOutcome(dataLocationMessage(err), "")
 		return
 	}
@@ -345,7 +361,7 @@ func (s *mainState) applyDataLocation(win *mygo.Window, sup *harness.Supervisor,
 		return
 	}
 	s.mu.Lock()
-	blocked := s.taskRestartPending || s.quitting || s.launcherImportBusy
+	blocked := s.taskRestartPending || s.quitting || s.importBusyLocked()
 	if blocked {
 		s.mu.Unlock()
 		s.setDataLocationOutcome(i18n.T(i18n.KeyDataLocationBusy), "")
@@ -381,7 +397,7 @@ func (s *mainState) applyDataLocation(win *mygo.Window, sup *harness.Supervisor,
 		}
 		did := s.withTaskProtection(win, sup, "restart", func() error {
 			s.mu.Lock()
-			changed := s.launcherImportBusy || s.quitting || s.sup != sup
+			changed := s.importBusyLocked() || s.quitting || s.sup != sup
 			s.mu.Unlock()
 			if changed {
 				return localized(i18n.T(i18n.KeyCmdRuntimeChangedRetryRestart))
@@ -435,35 +451,106 @@ func (s *mainState) openDataLocation(dir string) {
 	s.setDataLocationOutcome("", "")
 }
 
+// legacyImportTestHooks overrides side-effecting steps of importLegacyData in
+// unit tests; in production s.legacyImportHooks is always nil.
+type legacyImportTestHooks struct {
+	protectTaskAction func(context.Context, *mygo.Window, *harness.Supervisor, string, func() error) (bool, error)
+	flushConfig       func() error
+	closeResources    func() error
+	stopSupervisor    func(*harness.Supervisor) bool
+	runFirstRun       func(context.Context, importer.FirstRunPlan) (importer.FirstRunResult, error)
+}
+
+func (s *mainState) importBusyLocked() bool {
+	return s.launcherImportBusy || s.dataLocationImporting
+}
+
+func (s *mainState) beginImportTransactionLocked() (chan struct{}, bool) {
+	if s.quitting {
+		return nil, false
+	}
+	done := make(chan struct{})
+	s.importTxDone = done
+	return done, true
+}
+
+func (s *mainState) finishImportTransaction(done chan struct{}) {
+	if done == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.importTxDone == done {
+		s.importTxDone = nil
+	}
+	s.mu.Unlock()
+	close(done)
+}
+
 // importLegacyData copies the original Whale Isle profile into this data
 // directory through the same migration a first run uses. Nothing is moved or
 // deleted, and an existing file is kept.
 func (s *mainState) importLegacyData(win *mygo.Window, plan importer.FirstRunPlan) {
+	marketBusy := s.marketCoordinator().IsBusy()
+	startBusy := s.launcherController().StartBusy()
 	s.mu.Lock()
-	busy := s.dataLocationImporting || s.launcherImportBusy || s.quitting
+	busy := s.importBusyLocked() || s.taskRestartPending || s.quitting || startBusy || marketBusy
 	if busy {
 		s.mu.Unlock()
 		s.setDataLocationOutcome(i18n.T(i18n.KeyDataLocationBusy), "")
 		return
 	}
 	s.dataLocationImporting = true
+	s.launcherImportBusy = true
+	sup := s.sup
 	confirmFn := s.confirmDataLocation
+	hooks := s.legacyImportHooks
 	s.mu.Unlock()
+	s.cancelImportCatalogScan()
 	if confirmFn == nil {
 		confirmFn = s.askConfirmBlocking
+	}
+	protectFn := s.protectTaskAction
+	flushFn := s.flushPendingConfigWrites
+	closeResFn := s.closeTaskProtectedResources
+	stopSupFn := func(sup *harness.Supervisor) bool {
+		if sup == nil {
+			return false
+		}
+		wasRunning := sup.Status().State != harness.Stopped
+		sup.Stop()
+		return wasRunning
+	}
+	runFirstRunFn := importer.RunFirstRun
+	if hooks != nil {
+		if hooks.protectTaskAction != nil {
+			protectFn = hooks.protectTaskAction
+		}
+		if hooks.flushConfig != nil {
+			flushFn = hooks.flushConfig
+		}
+		if hooks.closeResources != nil {
+			closeResFn = hooks.closeResources
+		}
+		if hooks.stopSupervisor != nil {
+			stopSupFn = hooks.stopSupervisor
+		}
+		if hooks.runFirstRun != nil {
+			runFirstRunFn = hooks.runFirstRun
+		}
 	}
 	go func() {
 		defer func() {
 			s.mu.Lock()
 			s.dataLocationImporting = false
+			s.launcherImportBusy = false
 			s.mu.Unlock()
 			if win != nil {
 				win.Update(func() {})
 			}
 		}()
-		ctx := s.lifecycleContext()
+		confirmCtx := s.lifecycleContext()
 		if !confirmFn(confirmAskRequest{
-			Context:      ctx,
+			Context:      confirmCtx,
 			Owner:        win,
 			Title:        i18n.T(i18n.KeyFirstRunImportTitle),
 			Body:         fmt.Sprintf(i18n.T(i18n.KeyFirstRunImportBody), plan.Source, plan.Dest),
@@ -478,21 +565,83 @@ func (s *mainState) importLegacyData(win *mygo.Window, plan importer.FirstRunPla
 		if quitting {
 			return
 		}
-		s.setDataLocationOutcome("", i18n.T(i18n.KeyDataLocationImportRunning))
-		if win != nil {
-			win.Update(func() {})
+		// Keep the protected stop and directory replacement transaction
+		// independent of s.lifecycleContext() so a concurrent quit cannot
+		// cancel RunFirstRun mid-journal.
+		importCtx := context.Background()
+		var result importer.FirstRunResult
+		var runErr error
+		kernelStopped := false
+		did, protectErr := protectFn(importCtx, win, sup, "stop", func() error {
+			if err := importCtx.Err(); err != nil {
+				return err
+			}
+			curStartBusy := s.launcherController().StartBusy()
+			s.mu.Lock()
+			changed := s.sup != sup || s.quitting || curStartBusy
+			var txDone chan struct{}
+			if !changed {
+				var ok bool
+				txDone, ok = s.beginImportTransactionLocked()
+				if !ok {
+					changed = true
+				}
+			}
+			s.mu.Unlock()
+			if changed {
+				return localized(i18n.T(i18n.KeyCmdTheRuntimeChangedConfirmTheImportAgain))
+			}
+			defer s.finishImportTransaction(txDone)
+			if err := flushFn(); err != nil {
+				log.Println("config flush before legacy import:", err)
+			}
+			if err := closeResFn(); err != nil {
+				return err
+			}
+			if sup != nil {
+				kernelStopped = stopSupFn(sup)
+			}
+			s.launcherController().SetStartError(false, false, "")
+			s.setDataLocationOutcome("", i18n.T(i18n.KeyDataLocationImportRunning))
+			if win != nil {
+				win.Update(func() {})
+			}
+			result, runErr = runFirstRunFn(importCtx, plan)
+			// The protected stop committed even if RunFirstRun returned an error.
+			// Keep the import result separate from task-protection admission.
+			return nil
+		})
+		if !did || protectErr != nil {
+			if errors.Is(protectErr, taskcontrol.ErrCancelled) || errors.Is(protectErr, context.Canceled) || (!did && protectErr == nil) {
+				return
+			}
+			log.Printf("legacy import: task protection failed: %v", protectErr)
+			var shown *localizedError
+			if errors.As(protectErr, &shown) && shown != nil {
+				s.setDataLocationOutcome(shown.message, "")
+			} else {
+				s.setDataLocationOutcome(i18n.T(i18n.KeyDataLocationImportFailed), "")
+			}
+			return
 		}
-		result, err := importer.RunFirstRun(ctx, plan)
 		for _, line := range result.Journal {
 			log.Println("legacy import:", line)
 		}
 		// The destination changed, so the planned copy is stale.
 		s.invalidateLegacyImport()
-		if err != nil {
-			log.Printf("legacy import: %v", err)
-			s.setDataLocationOutcome(i18n.T(i18n.KeyDataLocationImportFailed), "")
+		if runErr != nil {
+			log.Printf("legacy import: %v", runErr)
+			errMsg := i18n.T(i18n.KeyDataLocationImportFailed)
+			if kernelStopped {
+				errMsg += i18n.T(i18n.KeyCmdTheRuntimeRemainsStoppedStartItManuall)
+			}
+			s.setDataLocationOutcome(errMsg, "")
 			return
 		}
-		s.setDataLocationOutcome("", formatFirstRunImportSummary(result))
+		summary := formatFirstRunImportSummary(result)
+		if kernelStopped {
+			summary += i18n.T(i18n.KeyCmdTheRuntimeRemainsStoppedStartItManuall)
+		}
+		s.setDataLocationOutcome("", summary)
 	}()
 }

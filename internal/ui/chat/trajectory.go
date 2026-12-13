@@ -95,10 +95,15 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 	}
 
 	root := ui.Column(c.Key("trajectory:" + m.Snapshot.PlanHistoryBinding + ":" + m.Snapshot.SelectedID)).Fill().MinHeight(0)
+	locale := i18n.Locale()
+	baseMemo := ui.Local(root, "base-memo", func() trajectoryBaseMemo { return trajectoryBaseMemo{} })
+	baseMemo.ensure(m.Snapshot, locale)
+	allRows := baseMemo.allRows
+
 	folds := ui.Local(root, "folds", func() trajectoryFoldState { return trajectoryFoldState{} })
-	allRows := trajectoryAllRows(trajectoryMessages(m.Snapshot), "")
-	ledgerRows := func() []trajRow { return trajectoryLedgerRows(folds.rows(allRows, *search, *turnsFold, *callsFold)) }
-	rows := ledgerRows()
+	ledgerMemo := ui.Local(root, "ledger-memo", func() trajectoryLedgerMemo { return trajectoryLedgerMemo{} })
+	rows := ledgerMemo.ensure(baseMemo, folds, *search, *turnsFold, *callsFold, locale, m.Snapshot.TrajectoryRequests)
+	inspectorMemo := ui.Local(root, "inspector-memo", func() trajectoryInspectorMemo { return trajectoryInspectorMemo{} })
 	resize := ui.Local(root, "detail-width", func() trajectoryResize { return trajectoryResize{} })
 	revealed := ui.Local(root, "revealed-row", func() string { return "" })
 	timeRange := ui.Local(root, "time-range", func() trajectoryRangeState { return trajectoryRangeState{} })
@@ -110,17 +115,14 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 		rangeMatches = nil
 	}
 	if *selected != "" && *revealed != *selected {
-		folds.reveal(allRows, *selected)
-		rows = ledgerRows()
+		folds.revealWithIndex(allRows, baseMemo.rowIndexByID, *selected)
+		rows = ledgerMemo.ensure(baseMemo, folds, *search, *turnsFold, *callsFold, locale, m.Snapshot.TrajectoryRequests)
 	}
 	if m.List != nil && *selected != "" && *revealed != *selected {
-		for index, row := range rows {
-			if row.ID == *selected {
-				m.List.FollowEnd = false
-				m.List.ScrollTo(index, ui.Center)
-				*revealed = *selected
-				break
-			}
+		if index, ok := ledgerMemo.rowIndexByID[*selected]; ok {
+			m.List.FollowEnd = false
+			m.List.ScrollTo(index, ui.Center)
+			*revealed = *selected
 		}
 	}
 	root.Children(func() {
@@ -248,9 +250,9 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 			})
 
 			// The original local inspector exists only for a selected record.
-			detail := findTrajectoryRow(rows, *selected)
+			detail := ledgerMemo.findRow(*selected)
 			if detail == nil {
-				detail = findTrajectoryRow(allRows, *selected)
+				detail = baseMemo.findRow(*selected)
 			}
 			if detail == nil {
 				return
@@ -284,15 +286,11 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 						*selected = ""
 					}
 				})
-				fullDetail := trajectoryDetailRow(*detail)
-				detail = &fullDetail
-				schemaPayload, headerPayload := trajectoryRequestPayloads(m.Snapshot, detail.ID)
-				requestPayload, requestEvents := trajectoryRequestBodies(m.Snapshot, detail.ID)
-				programAvailable := trajectoryProgramAvailable(detail.Source)
-				historyAvailable := detail.Source.Kind == session.MessageKindSystemPrompt || headerPayload != ""
-				if *detailTab == "program" && !programAvailable || *detailTab == "history-diff" && !historyAvailable || *detailTab == "schema" && schemaPayload == "" || *detailTab == "request-header" && headerPayload == "" || (*detailTab == "request" || *detailTab == "request-events" || *detailTab == "usage") && requestPayload == "" {
+				detail, avail := inspectorMemo.ensureSelection(baseMemo, m.Snapshot, folds.version, *detail)
+				if *detailTab == "program" && !avail.programAvailable || *detailTab == "history-diff" && !avail.historyAvailable || *detailTab == "schema" && !avail.hasSchema || *detailTab == "request-header" && !avail.hasHeader || (*detailTab == "request" || *detailTab == "request-events" || *detailTab == "usage") && !avail.hasRequest {
 					*detailTab = "overview"
 				}
+				inspectorMemo.hydrateRequestDetail(m.Snapshot, *detailTab)
 				ui.ScrollHorizontal(c).FillWidth().Height(28).Children(func() {
 					ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 						for _, tab := range []struct{ id, label string }{
@@ -308,14 +306,14 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 							{"usage", TrajectoryLocale("tab.usage")},
 						} {
 							if tab.id == "program" {
-								if !programAvailable {
+								if !avail.programAvailable {
 									continue
 								}
 							}
-							if tab.id == "history-diff" && !historyAvailable {
+							if tab.id == "history-diff" && !avail.historyAvailable {
 								continue
 							}
-							if tab.id == "usage" && requestPayload == "" {
+							if tab.id == "usage" && !avail.hasRequest {
 								continue
 							}
 							t := tab
@@ -336,12 +334,12 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 						}
 					})
 				})
-				if schemaPayload != "" || headerPayload != "" {
+				if avail.hasSchema || avail.hasHeader {
 					ui.ScrollHorizontal(c).Label("Trajectory request tabs").FillWidth().Height(28).Children(func() {
-						paintTrajectoryRequestTabs(c, detailTab, schemaPayload, headerPayload, accent, muted)
+						paintTrajectoryRequestTabs(c, detailTab, avail.hasSchema, avail.hasHeader, accent, muted)
 					})
 				}
-				if requestPayload != "" {
+				if avail.hasRequest {
 					ui.ScrollHorizontal(c).Label("Trajectory lifecycle tabs").FillWidth().Height(28).Children(func() {
 						paintTrajectoryLifecycleTabs(c, detailTab, true, accent, muted)
 					})
@@ -349,21 +347,23 @@ func trajectoryView(c *ui.Context, m TrajectoryModel) {
 				coss.Separator(c, coss.Horizontal)
 				copyBody := ""
 				coss.ScrollArea(c, coss.ScrollAreaOptions{}, func() {
-					if handled, body := trajectoryNativeDetail(c, m, *detail, allRows, *detailTab, selected, fg, muted, field, accent); handled {
+					if handled, body := trajectoryNativeDetail(c, m, baseMemo, inspectorMemo, *detail, *detailTab, selected, fg, muted, field, accent); handled {
 						copyBody = body
 						return
 					}
 					switch *detailTab {
 					case "request", "request-events":
-						copyBody = requestPayload
 						if *detailTab == "request-events" {
-							copyBody = requestEvents
+							copyBody = inspectorMemo.requestEventsBody(m.Snapshot)
+						} else {
+							copyBody = inspectorMemo.requestBody(m.Snapshot)
 						}
 						trajectoryPayloadView(c, m.Snapshot.PlanHistoryBinding+":"+m.Snapshot.SelectedID+":"+detail.ID+":"+*detailTab, copyBody, fg, muted, m.LineWrap)
 					case "schema", "request-header":
-						copyBody = schemaPayload
 						if *detailTab == "request-header" {
-							copyBody = headerPayload
+							copyBody = inspectorMemo.header(baseMemo)
+						} else {
+							copyBody = inspectorMemo.schema(baseMemo)
 						}
 						if copyBody == "" {
 							ui.Text(c, trajectoryText("历史记录未提供此数据", "Not available in loaded history")).TextColor(muted)
@@ -525,6 +525,12 @@ type trajRow struct {
 	HiddenSteps     int
 	HiddenToolCalls int
 	TurnSummary     string
+
+	// Internal lazy-materialization metadata (zero when unused).
+	requestIndex int
+	foldKind     uint8
+	foldStart    int
+	foldEnd      int
 }
 
 func trajectoryAllRows(msgs []session.Message, query string) []trajRow {

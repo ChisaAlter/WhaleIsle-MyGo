@@ -24,8 +24,14 @@ func (m Material) Editable() string {
 	}
 	return m.Text
 }
-func materialPath(path string) bool {
+
+// IsMaterialPath reports whether path is one of the editable Project materials.
+func IsMaterialPath(path string) bool {
 	return path == "notes.md" || path == "preferences.md" || path == "charter.md" || path == "research-hosts.txt"
+}
+
+func materialPath(path string) bool {
+	return IsMaterialPath(path)
 }
 func (c Client) ReadMaterial(ctx context.Context, id, path string) (Material, error) {
 	out, err := c.material(ctx, "store/read", id, path, nil)
@@ -58,7 +64,7 @@ func (c Client) WriteMaterial(ctx context.Context, id, path, text string) (Mater
 func (c Client) material(ctx context.Context, method, id, path string, text *string) (Material, error) {
 	var out Material
 	if id == "" || !materialPath(path) {
-		return out, fmt.Errorf("Select a Project and notes.md, preferences.md or charter.md")
+		return out, fmt.Errorf("Select a Project and notes.md, preferences.md, charter.md or research-hosts.txt")
 	}
 	payload := map[string]any{"projectId": id, "path": path}
 	if text != nil {

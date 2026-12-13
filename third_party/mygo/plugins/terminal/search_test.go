@@ -4,7 +4,12 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/plugins/terminal/internal/vt"
+	"github.com/egoist/mygo/ui"
 )
 
 func newTestSearchTerminal(lines []string, rows int) *Terminal {
@@ -264,4 +269,247 @@ func TestSearchConcurrentRaceSafety(t *testing.T) {
 	}()
 	wg.Wait()
 	term.ClearSearch()
+}
+
+type recordedFill struct {
+	r      ui.Rect
+	c      ui.Color
+	radius float32
+}
+
+type recordingRectFiller struct {
+	fills []recordedFill
+}
+
+func (f *recordingRectFiller) Fill(r ui.Rect, c ui.Color, radius float32) {
+	f.fills = append(f.fills, recordedFill{r: r, c: c, radius: radius})
+}
+
+func TestDrawScrollbarDeduplicatesBucketsAndActiveOnTop(t *testing.T) {
+	markers := make([]int, maxSearchMatches)
+	for i := range markers {
+		markers[i] = i
+	}
+	const trackRectH = float32(400)
+	const activeRow = 4321
+	v := &view{
+		theme: DarkTheme(),
+		// Offset+Len == Total so the scrollbar thumb is not drawn; only search ticks.
+		scrollbar:        vt.Scrollbar{Total: maxSearchMatches, Offset: maxSearchMatches - 40, Len: 40},
+		searchMarkerRows: markers,
+		searchActiveRow:  activeRow,
+	}
+	rect := ui.Rect{X: 10, Y: 20, W: 600, H: trackRectH}
+	var filler recordingRectFiller
+	v.drawScrollbarTo(&filler, rect)
+
+	if len(filler.fills) == 0 {
+		t.Fatal("expected scrollbar search tick fills, got 0")
+	}
+	if len(filler.fills) > int(trackRectH) {
+		t.Fatalf("tick Fill count = %d, exceeds track pixel height %d", len(filler.fills), int(trackRectH))
+	}
+
+	// Active tick must be drawn last (on top) with height 3 at exact Y coordinate.
+	last := filler.fills[len(filler.fills)-1]
+	trackH := trackRectH - 4
+	wantActiveY := rect.Y + 2 + trackH*float32(activeRow)/float32(maxSearchMatches)
+	if last.r.H != 3 {
+		t.Fatalf("last tick height = %v, want 3 (active tick on top)", last.r.H)
+	}
+	if diff := last.r.Y - wantActiveY; diff < -0.01 || diff > 0.01 {
+		t.Fatalf("active tick Y = %v, want %v", last.r.Y, wantActiveY)
+	}
+
+	// Normal ticks must have unique Y coordinates and span the track from top to bottom.
+	normalCount := len(filler.fills) - 1
+	if normalCount < int(trackH)-2 {
+		t.Fatalf("normal tick count = %d, expected full track coverage (~%d)", normalCount, int(trackH))
+	}
+	seenY := make(map[float32]struct{}, normalCount)
+	minY := filler.fills[0].r.Y
+	maxY := filler.fills[0].r.Y
+	for i := range normalCount {
+		f := filler.fills[i]
+		if f.r.H != 2 {
+			t.Fatalf("normal tick[%d] height = %v, want 2", i, f.r.H)
+		}
+		if _, dup := seenY[f.r.Y]; dup {
+			t.Fatalf("duplicate normal tick Y coordinate: %v", f.r.Y)
+		}
+		seenY[f.r.Y] = struct{}{}
+		if f.r.Y < minY {
+			minY = f.r.Y
+		}
+		if f.r.Y > maxY {
+			maxY = f.r.Y
+		}
+	}
+	if minY != rect.Y+2 {
+		t.Fatalf("normal tick minY = %v, want %v", minY, rect.Y+2)
+	}
+	if maxY < rect.Y+2+trackH-2 {
+		t.Fatalf("normal tick maxY = %v, expected near %v", maxY, rect.Y+2+trackH-1)
+	}
+}
+
+func waitForSearchCondition(t *testing.T, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for async search condition")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestSearchAsyncWorkerCoalescingCancellationAndRelease(t *testing.T) {
+	lines := make([]string, 2000)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("row %04d alpha beta gamma", i)
+	}
+	lines[123] = "row 0123 target-needle"
+	lines[999] = "row 0999 TARGET-NEEDLE"
+
+	term := newTestSearchTerminal(lines, 24)
+	term.search.forceAsync = true
+
+	var redraws atomic.Int64
+	drawFn := func() { redraws.Add(1) }
+	term.draw.Store(&drawFn)
+
+	// Rapidly issue superseded queries; final query must win cleanly.
+	term.SetSearch("alpha", SearchOptions{})
+	term.SetSearch("beta", SearchOptions{})
+	term.SetSearch("target-needle", SearchOptions{})
+
+	waitForSearchCondition(t, 2*time.Second, func() bool {
+		st := term.SearchState()
+		return st.Query == "target-needle" && st.Total == 2 && st.Active == 0
+	})
+	if redraws.Load() == 0 {
+		t.Fatal("expected async search publication to trigger redraw")
+	}
+
+	// Passive refresh after contentVersion bump + throttle expiry runs asynchronously.
+	term.mu.Lock()
+	term.search.testLines[1500] = "row 1500 target-needle"
+	term.contentVersion++
+	term.search.lastRefresh = time.Now().Add(-2 * searchRefreshInterval)
+	term.mu.Unlock()
+
+	// SearchState only schedules refresh without blocking.
+	_ = term.SearchState()
+	waitForSearchCondition(t, 2*time.Second, func() bool {
+		return term.SearchState().Total == 3
+	})
+
+	// ClearSearch cancels pending work and releases raw snapshot and caches.
+	term.ClearSearch()
+	waitForSearchCondition(t, 2*time.Second, func() bool {
+		term.mu.Lock()
+		defer term.mu.Unlock()
+		return !term.search.workerRunning
+	})
+	term.mu.Lock()
+	if term.search.snapshotRaw != "" || term.search.hasSnapshot || term.search.matches != nil || term.search.uniqueMarkerRows != nil || term.search.snapshotLines != nil {
+		term.mu.Unlock()
+		t.Fatal("ClearSearch did not release snapshotRaw, uniqueMarkerRows, or matches")
+	}
+	term.mu.Unlock()
+}
+
+func TestSearchAsyncConcurrentStressAndClose(t *testing.T) {
+	lines := make([]string, 500)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %04d 日志 ERR-%03d alpha", i, i%50)
+	}
+	term := newTestSearchTerminal(lines, 24)
+	term.done = make(chan struct{})
+	term.search.forceAsync = true
+
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			spans := make([][]searchSpan, 24)
+			for i := range 60 {
+				if i%2 == 0 {
+					term.SetSearch("err-010", SearchOptions{})
+				} else {
+					term.SetSearch("日志", SearchOptions{})
+				}
+				term.SearchNext()
+				term.SearchPrev()
+				_ = term.SearchState()
+				term.mu.Lock()
+				_, _ = term.collectVisibleSearchSpansLocked(0, 24, spans)
+				term.mu.Unlock()
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 80 {
+			term.mu.Lock()
+			term.contentVersion++
+			term.mu.Unlock()
+			time.Sleep(100 * time.Microsecond)
+		}
+	}()
+
+	time.Sleep(5 * time.Millisecond)
+	_ = term.Close()
+	wg.Wait()
+
+	term.mu.Lock()
+	running := term.search.workerRunning
+	term.mu.Unlock()
+	if running {
+		t.Fatal("search worker still running after Terminal.Close()")
+	}
+}
+
+func TestSearchWithRealVTTerminalFeedAndClose(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping real libghostty-vt test in -short mode")
+	}
+	if err := Load(); err != nil {
+		t.Skip(err)
+	}
+	term, err := New(Options{Conn: newPipe()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var sb strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&sb, "line %03d 日志 ERR-%03d\r\n", i, i%10)
+	}
+	term.Feed([]byte(sb.String()))
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 30 {
+			term.Feed([]byte(fmt.Sprintf("stream %03d ERR-007\r\n", i)))
+			time.Sleep(200 * time.Microsecond)
+		}
+	}()
+
+	term.SetSearch("err-007", SearchOptions{})
+	waitForSearchCondition(t, 3*time.Second, func() bool {
+		return term.SearchState().Total >= 20
+	})
+	term.SearchNext()
+	term.SearchPrev()
+
+	wg.Wait()
+	if err := term.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 }

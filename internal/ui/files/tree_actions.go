@@ -60,33 +60,69 @@ func revealTreePath(m Model, path string) {
 	m.OnReveal(full)
 }
 
+func treePathCopyMenu(menu *ui.Menu, m Model, path string) bool {
+	values, ok := treePathCopies(m, path)
+	if !ok {
+		return false
+	}
+	if menu.Item(label("复制引用", "Copy reference")).Chosen() {
+		mygo.Clipboard.WriteText(values.reference)
+	}
+	if menu.Item(label("复制相对路径", "Copy relative path")).Chosen() {
+		mygo.Clipboard.WriteText(values.relative)
+	}
+	if menu.Item(label("复制绝对路径", "Copy absolute path")).Chosen() {
+		mygo.Clipboard.WriteText(values.absolute)
+	}
+	if m.OnReveal != nil && menu.Item(label("在文件管理器中显示", "Show in folder")).Chosen() {
+		revealTreePath(m, path)
+	}
+	return true
+}
+
 // Tree path actions share a context menu; occasional copy actions do not
 // consume every file row's width. Directories do not need a preview tab.
 func treeDirectoryMenu(m Model, path string) func(*ui.Menu) {
 	return func(menu *ui.Menu) {
-		values, ok := treePathCopies(m, path)
-		if !ok {
+		if _, ok := treePathCopies(m, path); !ok {
 			return
 		}
-		if menu.Item(label("复制引用", "Copy reference")).Chosen() {
-			mygo.Clipboard.WriteText(values.reference)
+		mutable := canMutateWorkspace(m)
+		if mutable {
+			if menu.Item(FilesLocale("crud.newFileMenu")).Chosen() {
+				beginTreeCreate(m, path, false)
+			}
+			if menu.Item(FilesLocale("crud.newFolderMenu")).Chosen() {
+				beginTreeCreate(m, path, true)
+			}
+			if menu.Item(FilesLocale("crud.rename")).Chosen() {
+				beginTreeRename(m, path, true)
+			}
+			menu.Separator()
 		}
-		if menu.Item(label("复制相对路径", "Copy relative path")).Chosen() {
-			mygo.Clipboard.WriteText(values.relative)
-		}
-		if menu.Item(label("复制绝对路径", "Copy absolute path")).Chosen() {
-			mygo.Clipboard.WriteText(values.absolute)
-		}
-		if m.OnReveal != nil && menu.Item(label("在文件管理器中显示", "Show in folder")).Chosen() {
-			revealTreePath(m, path)
+		treePathCopyMenu(menu, m, path)
+		if mutable {
+			menu.Separator()
+			if menu.Item(FilesLocale("crud.delete")).Danger(true).Chosen() {
+				beginTreeDelete(m, path, true)
+			}
 		}
 	}
 }
 
 func treeFileMenu(m Model, path string) func(*ui.Menu) {
-	paths := treeDirectoryMenu(m, path)
 	return func(menu *ui.Menu) {
-		paths(menu)
+		if _, ok := treePathCopies(m, path); !ok {
+			return
+		}
+		mutable := canMutateWorkspace(m)
+		if mutable {
+			if menu.Item(FilesLocale("crud.rename")).Chosen() {
+				beginTreeRename(m, path, false)
+			}
+			menu.Separator()
+		}
+		treePathCopyMenu(menu, m, path)
 		if m.OnOpenDoc != nil && menu.Item(i18n.T(i18n.KeyFilesOpenExternal)).Chosen() {
 			withToolbarPath(m, path, textPreviewPath(m, path), func(full string) { m.OnOpenDoc(full, workspacefs.ClassifyDoc(path), false) })
 		}
@@ -94,6 +130,12 @@ func treeFileMenu(m Model, path string) func(*ui.Menu) {
 			previewEditorMenu(menu, m, path)
 		}
 		previewContextActions(menu, m, path)
+		if mutable {
+			menu.Separator()
+			if menu.Item(FilesLocale("crud.delete")).Danger(true).Chosen() {
+				beginTreeDelete(m, path, false)
+			}
+		}
 	}
 }
 

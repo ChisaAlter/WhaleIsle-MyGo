@@ -8,7 +8,6 @@ import (
 	"image/png"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/media"
@@ -113,7 +112,12 @@ func TestArchivedSectionPaginatesAtThirtyAndResetsOnCollapse(t *testing.T) {
 }
 
 func TestAccountAvatarBitmapLoadsAsyncAndSharesTheSettingsDecode(t *testing.T) {
-	// A picture of its own: the process media cache is shared by every test.
+	// Use an isolated, manual-drain media service so the first-frame async
+	// assertion cannot race against background goroutine completion under -race
+	// or inherit cached entries from earlier tests.
+	svc := media.Init(media.Config{Workers: -1})
+	t.Cleanup(func() { media.Init(media.Config{}) })
+
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
 		t.Fatal(err)
@@ -129,16 +133,15 @@ func TestAccountAvatarBitmapLoadsAsyncAndSharesTheSettingsDecode(t *testing.T) {
 		}
 		bmp = got
 	}, 100, 50)
-	if firstBmp != nil {
-		t.Fatal("first call decoded synchronously instead of dispatching async loader")
+	if firstBmp != nil || svc.Decodes() != 0 || svc.Queued() != 1 {
+		t.Fatalf("first call decoded synchronously instead of dispatching async loader: bmp=%v decodes=%d queued=%d", firstBmp != nil, svc.Decodes(), svc.Queued())
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && bmp == nil {
-		tt.Frame()
-		time.Sleep(5 * time.Millisecond)
+	if ran := svc.RunPending(); ran != 1 {
+		t.Fatalf("RunPending decoded %d items, want 1", ran)
 	}
-	if bmp == nil {
-		t.Fatal("async accountAvatarBitmap never populated bitmap")
+	tt.Frame()
+	if bmp == nil || svc.Decodes() != 1 {
+		t.Fatalf("async accountAvatarBitmap never populated bitmap: bmp=%v decodes=%d", bmp != nil, svc.Decodes())
 	}
 	if media.Default().Avatar(onePixelPNG).Bitmap() != bmp {
 		t.Fatal("settings and sidebar avatars do not share one bitmap")
