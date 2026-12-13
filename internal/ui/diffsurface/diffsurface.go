@@ -24,6 +24,7 @@ type Model struct {
 	// titlebar gesture. Global-page review modals retain this exact callback.
 	CaptionAdmission func() bool
 	OnOpenFile       func(path string) error
+	OnOpenFileAtLine func(path string, line int) error
 	// DraftReference is bound to an editable session by the workspace seat.
 	DraftReferenceOwner string
 	OnReferenceToDraft  func(fragment string) error

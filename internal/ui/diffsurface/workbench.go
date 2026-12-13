@@ -14,6 +14,7 @@ type Workbench struct {
 	captionReview *captionReviewState
 	loader        *workbenchLoader
 	hunkReview    *hunkReviewState
+	hunkDiscard   *hunkDiscardState
 	Progress      *git.Progress
 	LastStack     *git.StackResult
 	Remote        *remoteWorkflowState

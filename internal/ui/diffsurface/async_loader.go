@@ -524,6 +524,7 @@ func (w *Workbench) resetStateForRoot(root string, invalidate func()) {
 	progress := w.Progress
 	admission := w.localAdmission
 	w.cancelHunkReview()
+	w.cancelHunkDiscard()
 	w.cancelBranchList()
 	w.cancelRepositoryStatus()
 	w.cancelCommitPreparation()
