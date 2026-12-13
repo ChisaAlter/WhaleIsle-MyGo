@@ -467,7 +467,7 @@ func TestPageCommandsSuppressedWhenShortcutInputCaptured(t *testing.T) {
 	closeKey := ui.KeyW
 	closeCode := "KeyW"
 	var overrides map[string]string
-	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		// Fallback grammar reserves Mod+W; rebind page.close for non-desktop test hosts.
 		closeKey = ui.KeyF9
 		closeCode = "F9"

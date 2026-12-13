@@ -269,7 +269,7 @@ func TestDescribeReportsUnmodifiedDefaultConflicts(t *testing.T) {
 }
 
 func TestBindingIssueRejectsBareTabOnDesktopAndAllowsModifiedTab(t *testing.T) {
-	for _, profile := range []string{"desktop:windows", "desktop:macos"} {
+	for _, profile := range []string{"desktop:windows", "desktop:macos", "desktop:linux"} {
 		if got := bindingIssue(*binding("Tab"), profile); got != "reserved" {
 			t.Fatalf("%s: bare Tab issue = %q, want reserved", profile, got)
 		}
@@ -286,5 +286,35 @@ func TestBindingIssueRejectsBareTabOnDesktopAndAllowsModifiedTab(t *testing.T) {
 	}
 	if res := s.Apply("native", snap.Revision, []Edit{{Type: "set", ID: "app.one", Binding: binding("Tab")}}); res.Status != "conflict" || res.Issue != "reserved" {
 		t.Fatalf("Apply bare Tab = %+v, want conflict/reserved", res)
+	}
+}
+
+func TestDesktopLinuxPolicyMatchesDesktopAndPreservesWebLinux(t *testing.T) {
+	desktopBindings := []Binding{
+		*binding("KeyK", "alt"),
+		*binding("KeyS", "control", "shift"),
+		*binding("KeyM", "control"),
+		*binding("KeyF", "control", "shift"),
+		{Code: "KeyA", SecondCode: "KeyB", Modifiers: []string{"control"}},
+		*binding("KeyQ", "control"),
+	}
+	for _, b := range desktopBindings {
+		if got := bindingIssue(b, "desktop:linux"); got != "" {
+			t.Fatalf("desktop:linux rejected %+v with %q", b, got)
+		}
+	}
+
+	// web:linux must retain existing browser restrictions unchanged.
+	if got := bindingIssue(Binding{Code: "KeyA", SecondCode: "KeyB", Modifiers: []string{"control"}}, "web:linux"); got != "unsupported-key" {
+		t.Fatalf("web:linux two-key issue = %q, want unsupported-key", got)
+	}
+	if got := bindingIssue(*binding("KeyK"), "web:linux"); got != "modifier-required" {
+		t.Fatalf("web:linux bare key issue = %q, want modifier-required", got)
+	}
+	if got := bindingIssue(*binding("KeyQ", "control"), "web:linux"); got != "reserved" {
+		t.Fatalf("web:linux Ctrl+Q issue = %q, want reserved", got)
+	}
+	if got := bindingIssue(*binding("KeyK", "alt"), "web:linux"); got != "unsupported-browser" {
+		t.Fatalf("web:linux Alt+K issue = %q, want unsupported-browser", got)
 	}
 }

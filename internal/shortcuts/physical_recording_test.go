@@ -8,14 +8,15 @@ import (
 )
 
 func TestDesktopPhysicalGrammarPreservesExactModifiersAndPairs(t *testing.T) {
-	for _, platform := range []string{"windows", "darwin"} {
+	displayPlatform := map[string]string{"windows": "windows", "darwin": "macos", "linux": "linux"}
+	for _, platform := range []string{"windows", "darwin", "linux"} {
 		for raw, want := range map[string]string{"Meta+Control+Shift+Alt+F24": "Control+Alt+Shift+Meta+F24", "Control+B & A": "Control+A & B", "F13": "F13", "Space": "Space", "Alt+F4": "Alt+F4"} {
 			got, err := parseForPlatform(raw, platform)
 			if err != nil || got.String() != want {
 				t.Fatal(platform, raw, got, err)
 			}
 			binding := got.PhysicalBinding()
-			restored := SharedDisplay(binding, map[string]string{"windows": "windows", "darwin": "macos"}[platform])
+			restored := SharedDisplay(binding, displayPlatform[platform])
 			round, err := parseForPlatform(restored, platform)
 			if err != nil || binding.Code != round.PhysicalBinding().Code || binding.SecondCode != round.PhysicalBinding().SecondCode || physicalModifierSet(binding.Modifiers, platform) != physicalModifierSet(round.PhysicalBinding().Modifiers, platform) {
 				t.Fatal("physical roundtrip lost modifiers or second code", raw, restored, err)
@@ -25,11 +26,6 @@ func TestDesktopPhysicalGrammarPreservesExactModifiersAndPairs(t *testing.T) {
 			if _, err := parseForPlatform(raw, platform); err == nil {
 				t.Fatal("invalid physical grammar accepted", platform, raw)
 			}
-		}
-	}
-	for _, raw := range []string{"F13", "Alt+F4", "Mod+A & B", "Mod+S"} {
-		if _, err := parseForPlatform(raw, "linux"); err == nil {
-			t.Fatal("legacy platform grammar broadened", raw)
 		}
 	}
 }
