@@ -522,7 +522,7 @@ func inlineModelEffortActive(s session.ViewState, modelLabel, effortLabel string
 }
 
 func paintInlineModelEffortChip(c *ui.Context, t *design.Tokens, s session.ViewState, modelLabel, effortLabel string, disabled bool, choose func(modelLabel, effortLabel string)) {
-	chip := ui.Row(c.Key("effort-chip:" + modelLabel + ":" + effortLabel)).Center().Shrink(0).Height(design.Sp(5)).PaddingX(design.Sp(1.25)).
+	chip := ui.Row(c.Key("effort-chip:"+modelLabel+":"+effortLabel)).Center().Shrink(0).MinHeight(design.Sp(5)).Padding(design.Sp(0.25), design.Sp(1.25)).
 		Radius(design.RadiusFull).Role(ui.RoleButton).Label("Choose effort " + effortLabel + " for " + modelLabel).Cursor(ui.CursorPointer).Disabled(disabled)
 	active := inlineModelEffortActive(s, modelLabel, effortLabel)
 	fg := t.MutedForeground
