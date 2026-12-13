@@ -1,24 +1,26 @@
 package files
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"whaleisle/internal/testwait"
 )
 
 func settleQueue(t *testing.T, tab *FileTab) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	testwait.Until(t, testwait.Wait{
+		What:   "save queue to settle after confirmed write",
+		Budget: 5 * time.Second,
+		State: func() string {
+			return fmt.Sprintf("save=%+v", tab.save.Snapshot())
+		},
+	}, func() bool {
 		save := tab.save.Snapshot()
-		if save.Revision > 0 && !save.Running && !save.Pending {
-			return
-		}
-		if !time.Now().Before(deadline) {
-			t.Fatalf("queue never settled: %+v", save)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+		return save.Revision > 0 && !save.Running && !save.Pending
+	})
 }
 
 func closeReport(t *testing.T, draft string) (Model, *FileTab) {

@@ -39,13 +39,24 @@ func pssOf(pid int) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	for line := range strings.SplitSeq(string(b), "\n") {
+	pss, ok, err := parsePss(string(b))
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, fmt.Errorf("no Pss in /proc/%d/smaps_rollup", pid)
+	}
+	return pss, nil
+}
+
+func parsePss(raw string) (uint64, bool, error) {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if v, ok := strings.CutPrefix(line, "Pss:"); ok {
 			kb, err := strconv.ParseUint(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "kB")), 10, 64)
-			return kb << 10, err
+			return kb << 10, true, err
 		}
 	}
-	return 0, fmt.Errorf("no Pss in /proc/%d/smaps_rollup", pid)
+	return 0, false, nil
 }
 
 // descendants returns the processes pid started, and theirs.
@@ -61,17 +72,33 @@ func descendants(pid int) []int {
 		if err != nil {
 			continue
 		}
-		// pid (comm) state ppid …, where comm may hold anything.
-		f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
-		if len(f) < 2 {
-			continue
-		}
-		if ppid, err := strconv.Atoi(f[1]); err == nil {
+		if ppid, ok := parseStatPPID(string(b)); ok {
 			children[ppid] = append(children[ppid], p)
 		}
 	}
+	return collectDescendants(pid, children)
+}
+
+func parseStatPPID(raw string) (int, bool) {
+	// pid (comm) state ppid …, where comm may hold anything.
+	idx := strings.LastIndexByte(raw, ')')
+	if idx < 0 {
+		return 0, false
+	}
+	f := strings.Fields(raw[idx+1:])
+	if len(f) < 2 {
+		return 0, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return 0, false
+	}
+	return ppid, true
+}
+
+func collectDescendants(pid int, children map[int][]int) []int {
 	var out []int
-	for queue := children[pid]; len(queue) > 0; queue = queue[1:] {
+	for queue := append([]int(nil), children[pid]...); len(queue) > 0; queue = queue[1:] {
 		out = append(out, queue[0])
 		queue = append(queue, children[queue[0]]...)
 	}

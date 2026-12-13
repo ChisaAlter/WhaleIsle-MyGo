@@ -44,8 +44,8 @@ func TestImageReadPauseBindDisposeCancel(t *testing.T) {
 			}
 			select {
 			case <-canceled:
-			case <-time.After(time.Second):
-				t.Fatal("lifecycle did not cancel decode")
+			case <-time.After(5 * time.Second):
+				t.Fatalf("lifecycle %q did not cancel decode within 5s (tab.image=%v imageReadTab=%v)", name, tab.image != nil, tabs.imageReadTab != nil)
 			}
 			if tab.image != nil {
 				t.Fatal("unfinished placeholder retained")

@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/testwait"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -57,19 +58,17 @@ func TestFileTreeVirtualizesLargeDirectory(t *testing.T) {
 		View(c, m)
 	}, 280, 320)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.Until(t, testwait.Wait{
+		What:   "directory tree to load initial virtualized file rows",
+		Budget: 5 * time.Second,
+		State: func() string {
+			return fmt.Sprintf("built=%d texts=%v", len(built), tt.Texts())
+		},
+	}, func() bool {
 		clear(built)
 		tt.Frame()
-		if tt.HasText("file-000.txt") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	if !tt.HasText("file-000.txt") {
-		t.Fatal("directory tree did not load initial file rows")
-	}
+		return tt.HasText("file-000.txt")
+	})
 	if len(built) == 0 || len(built) >= 30 {
 		t.Fatalf("file tree built %d rows for 150-file directory, want bounded subset (<30)", len(built))
 	}

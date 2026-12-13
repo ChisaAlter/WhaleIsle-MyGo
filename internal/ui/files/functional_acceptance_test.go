@@ -600,7 +600,7 @@ func TestFunctionalFilesGitAcceptance(t *testing.T) {
 		}
 		htmlURL := html.URL()
 		html.Close()
-		client := &http.Client{Timeout: time.Second}
+		client := &http.Client{Timeout: 5 * time.Second}
 		if resp, err := client.Get(htmlURL); err == nil {
 			resp.Body.Close()
 			t.Fatal("HTML listener survived Close")

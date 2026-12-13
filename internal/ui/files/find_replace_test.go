@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/testwait"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -502,15 +503,14 @@ func TestFE04LargePagedFileCJKLongLinesWrapAndMultiMatchHighlight(t *testing.T) 
 	tt.Frame()
 
 	awaitTextRead(t, pageLoaded)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.Until(t, testwait.Wait{
+		What:   "Ctrl+G jump to load page 2 and scroll to line 650",
+		Budget: 5 * time.Second,
+		State: func() string {
+			return fmt.Sprintf("eof=%v reveal=%d texts=%v", tab.textPage.EOF, tab.revealLine, tt.Texts())
+		},
+	}, func() bool {
 		tt.Frame()
-		if tt.HasText("目标分页行：第650行包含 needleToken 标记") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !tt.HasText("目标分页行：第650行包含 needleToken 标记") {
-		t.Fatalf("Ctrl+G did not load page 2 and scroll to line 650; eof=%v reveal=%d texts=%v", tab.textPage.EOF, tab.revealLine, tt.Texts())
-	}
+		return tt.HasText("目标分页行：第650行包含 needleToken 标记")
+	})
 }

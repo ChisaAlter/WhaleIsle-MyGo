@@ -11,11 +11,13 @@ import (
 
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/theme"
 )
 
 func TestTreeCRUDCreateRenameDeleteAndTabSync(t *testing.T) {
+	oldLocale := i18n.Locale()
 	i18n.SetLocale(i18n.LocaleEN)
-	defer i18n.SetLocale(i18n.DefaultLocale)
+	t.Cleanup(func() { i18n.SetLocale(oldLocale) })
 
 	root := t.TempDir()
 	tabs := &Tabs{}
@@ -152,8 +154,11 @@ func TestTreeCRUDCreateRenameDeleteAndTabSync(t *testing.T) {
 }
 
 func TestTreeCRUDHostOnlyDisablesMutationsAndContextMenus(t *testing.T) {
+	oldLocale := i18n.Locale()
 	i18n.SetLocale(i18n.LocaleEN)
-	defer i18n.SetLocale(i18n.DefaultLocale)
+	t.Cleanup(func() { i18n.SetLocale(oldLocale) })
+	oldPrefs := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(oldPrefs) })
 
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "src"), 0o700); err != nil {
@@ -229,13 +234,33 @@ func TestTreeCRUDHostOnlyDisablesMutationsAndContextMenus(t *testing.T) {
 	ttDialog := ui.NewTester(func(c *ui.Context) {
 		viewExplorer(c, localModel)
 	}, 600, 480)
-	// Settle AlertDialog vertical margin (panel.Bounds().H) before clicking Cancel.
-	ttDialog.Frame()
+	ttDialog.SetPreferences(ui.Preferences{ReduceMotion: true})
+	// Advance bounded frames until AlertDialog layout and Cancel bounds stabilize.
+	var prevCancel ui.Rect
+	cancelStable := false
+	for range 8 {
+		ttDialog.Frame()
+		rect, ok := ttDialog.Find("Cancel")
+		if ok && rect.W > 0 && rect.H > 0 && rect == prevCancel {
+			cancelStable = true
+			break
+		}
+		prevCancel = rect
+	}
+	if !cancelStable {
+		t.Fatalf("delete confirmation dialog Cancel button did not stabilize: rect=%+v texts=%v", prevCancel, ttDialog.Texts())
+	}
 	if !ttDialog.HasText("Delete file?") || !ttDialog.HasText("src/app.go") {
 		t.Fatalf("delete confirmation dialog missing expected copy: %v", ttDialog.Texts())
 	}
 	if err := ttDialog.Click("Cancel"); err != nil {
 		t.Fatalf("click Cancel: %v", err)
+	}
+	for range 6 {
+		if tabs.treeDelete == nil {
+			break
+		}
+		ttDialog.Frame()
 	}
 	if tabs.treeDelete != nil {
 		t.Fatal("delete dialog stayed open after Cancel")

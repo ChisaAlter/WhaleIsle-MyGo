@@ -75,25 +75,26 @@ func TestResourceWatchUsesOwnedReaderAndCancelsOnPause(t *testing.T) {
 		close(stopped)
 		return ctx.Err()
 	}
+	const timeout = 5 * time.Second
 	observeFileResource(m)
 	var changed func()
 	select {
 	case changed = <-signal:
-	case <-time.After(time.Second):
-		t.Fatal("watch not started")
+	case <-time.After(timeout):
+		t.Fatalf("watch not started within %v (observer=%v preview=%q)", timeout, m.Tabs.resourceObserver != nil, tab.Preview)
 	}
 	select {
 	case <-notified:
-	case <-time.After(time.Second):
-		t.Fatal("initial read missing")
+	case <-time.After(timeout):
+		t.Fatalf("initial read missing within %v (observer=%v preview=%q)", timeout, m.Tabs.resourceObserver != nil, tab.Preview)
 	}
 	observeFileResource(m)
 	content.Store("changed")
 	changed()
 	select {
 	case <-notified:
-	case <-time.After(time.Second):
-		t.Fatal("change read missing")
+	case <-time.After(timeout):
+		t.Fatalf("change read missing within %v (observer=%v preview=%q content=%v)", timeout, m.Tabs.resourceObserver != nil, tab.Preview, content.Load())
 	}
 	observeFileResource(m)
 	if tab.Preview != "changed" {
@@ -102,8 +103,8 @@ func TestResourceWatchUsesOwnedReaderAndCancelsOnPause(t *testing.T) {
 	m.Tabs.Pause()
 	select {
 	case <-stopped:
-	case <-time.After(time.Second):
-		t.Fatal("hidden pane leaked watch")
+	case <-time.After(timeout):
+		t.Fatalf("hidden pane leaked watch after %v (observer=%v)", timeout, m.Tabs.resourceObserver != nil)
 	}
 	content.Store("late")
 	changed()

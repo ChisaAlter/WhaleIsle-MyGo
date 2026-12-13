@@ -164,6 +164,12 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 -skip '^TestDiffFrameAllocs$' ./ui
+      - name: Test MyGo internal packages with race detector
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        working-directory: third_party/mygo
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./internal/bridge ./internal/idlemem ./internal/surface ./internal/vec
       - name: Test MyGo fork packages (Linux)
         if: ${{ !cancelled() && steps.go.outcome == 'success' }}
         working-directory: third_party/mygo

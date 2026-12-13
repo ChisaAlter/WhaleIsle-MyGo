@@ -97,6 +97,7 @@ func (d mainDirPickerDeps) hostDeps() dirpicker.HostDeps {
 				DefaultPath: defaultPath,
 			})
 		},
+		NativeModeSupported: d.s.dirPickerNativeModeSupported,
 	}
 }
 
