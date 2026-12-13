@@ -673,6 +673,15 @@ try {
     }
     if ($jobTracker) {
         try { $jobTracker.Terminate() } catch { }
+        if ($jobAssigned) {
+            $jobDrain = [Diagnostics.Stopwatch]::StartNew()
+            while ($jobDrain.ElapsedMilliseconds -lt 5000) {
+                try {
+                    if (@($jobTracker.QueryProcessIds()).Count -eq 0) { break }
+                } catch { break }
+                Start-Sleep -Milliseconds 50
+            }
+        }
         try { $jobTracker.Dispose() } catch { }
     }
     if ($proc) {
@@ -689,7 +698,12 @@ try {
                 if ($live.HasExited) { continue }
                 $liveStart = Get-LiveProcessStartUtc $live
                 if ($null -eq $liveStart) {
-                    if (-not $live.HasExited) { $retain = $true }
+                    try {
+                        if (-not $live.HasExited -and -not $live.WaitForExit(1000)) { $retain = $true }
+                    } catch {
+                        $stillThere = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
+                        if ($stillThere -and -not $stillThere.HasExited) { $retain = $true }
+                    }
                     continue
                 }
                 if ([Math]::Abs(($liveStart-$entry.Value).TotalSeconds) -lt 1) {
@@ -700,10 +714,10 @@ try {
                 }
             } catch {
                 try {
-                    if (-not $live.HasExited) { $retain = $true }
+                    if (-not $live.HasExited -and -not $live.WaitForExit(1000)) { $retain = $true }
                 } catch {
                     $stillThere = Get-Process -Id $entry.Key -ErrorAction SilentlyContinue
-                    if ($stillThere) { $retain = $true }
+                    if ($stillThere -and -not $stillThere.HasExited) { $retain = $true }
                 }
             }
         }
