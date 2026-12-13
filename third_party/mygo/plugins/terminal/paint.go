@@ -117,7 +117,7 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		t.rs.BeginUpdate(t.term)
 	}
 	v.scrollbar = t.term.Scrollbar()
-	t.maybeRefreshSearchLocked(time.Now())
+	t.maybeScheduleSearchRefreshLocked(time.Now())
 	if cap(v.searchSpans) < v.rows {
 		v.searchSpans = make([][]searchSpan, v.rows)
 	} else {
@@ -616,9 +616,17 @@ func (v *view) drawPreedit(p *ui.Painter, ox, oy, cw, ch, base float32) {
 	p.Fill(ui.Rect{X: x, Y: y + ch - 1/v.scale, W: w, H: 1 / v.scale}, fg, 0)
 }
 
+type rectFiller interface {
+	Fill(r ui.Rect, c ui.Color, radius float32)
+}
+
 // drawScrollbar shows where the viewport is while it shows the scrollback,
 // and draws match location ticks when a search has results.
 func (v *view) drawScrollbar(p *ui.Painter, r ui.Rect) {
+	v.drawScrollbarTo(p, r)
+}
+
+func (v *view) drawScrollbarTo(p rectFiller, r ui.Rect) {
 	sb := v.scrollbar
 	if len(v.searchMarkerRows) > 0 && sb.Total > 0 {
 		matchTick := v.theme.SearchMatch
@@ -635,15 +643,34 @@ func (v *view) drawScrollbar(p *ui.Painter, r ui.Rect) {
 		}
 		denom := float32(max(sb.Total, 1))
 		trackH := max(r.H-4, 1)
+		maxBucket := max(int(trackH)-1, 0)
+		tickX := r.X + r.W - 7
+		lastBucket := -1
 		for _, row := range v.searchMarkerRows {
-			y := r.Y + 2 + trackH*float32(row)/denom
-			c := matchTick
-			h := float32(2)
 			if row == v.searchActiveRow {
-				c = activeTick
-				h = 3
+				continue
 			}
-			p.Fill(ui.Rect{X: r.X + r.W - 7, Y: y, W: 4, H: h}, c, 1)
+			offsetY := trackH * float32(row) / denom
+			bucket := int(offsetY)
+			if bucket < 0 {
+				bucket = 0
+			} else if bucket > maxBucket {
+				bucket = maxBucket
+			}
+			if bucket == lastBucket {
+				continue
+			}
+			lastBucket = bucket
+			p.Fill(ui.Rect{X: tickX, Y: r.Y + 2 + float32(bucket), W: 4, H: 2}, matchTick, 1)
+		}
+		if v.searchActiveRow >= 0 {
+			offsetY := trackH * float32(v.searchActiveRow) / denom
+			if offsetY < 0 {
+				offsetY = 0
+			} else if offsetY > trackH {
+				offsetY = trackH
+			}
+			p.Fill(ui.Rect{X: tickX, Y: r.Y + 2 + offsetY, W: 4, H: 3}, activeTick, 1)
 		}
 	}
 	if sb.Total <= sb.Len || sb.Offset+sb.Len >= sb.Total {

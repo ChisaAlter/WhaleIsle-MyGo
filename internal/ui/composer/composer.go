@@ -292,7 +292,8 @@ func ViewPtr(c *ui.Context, m *Model) {
 		}
 		paintDraftLinkActions(c, draft, m.OnOpenURL)
 		if !inputDisabled && kind == SuggestSlash && !m.Editing {
-			ui.Row(c).FillWidth().Height(24).Gap(design.Sp(2)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			statusRowHeight := max(float32(24), max(theme.InterfaceSize(design.TextXS.LineHeight), design.TextXS.LineHeight*max(float32(1), c.Preferences().TextScale))+design.Sp(2))
+			ui.Row(c).FillWidth().Height(statusRowHeight).Gap(design.Sp(2)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
 				if m.Snapshot.SlashCommandsLoading {
 					ui.Text(c, i18n.T(i18n.KeyCommandCatalogLoading)).FontSize(design.TextXS.Size).SingleLine().TextColor(muted)
 				} else if m.Snapshot.SlashCommandsErr != nil {
@@ -346,10 +347,11 @@ func ViewPtr(c *ui.Context, m *Model) {
 				if m.OnPickHeroWorkspace == nil || (m.State != nil && (m.State.Sending || m.State.Preparing > 0)) {
 					workspace = workspace.Disabled(true)
 				}
+				wsInk, wsSubInk := chipInkColors(t, workspace, wsOpen, fg, muted)
 				workspace.Children(func() {
-					ui.Icon(c, folderIcon).Size(design.IconSM, design.IconSM).TextColor(muted).Shrink(0)
-					ui.Text(c, wsLabel).FontSize(design.TextChip.Size).FontWeight(design.WeightMedium).TextColor(fg).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
-					chevron(c, wsOpen)
+					ui.Icon(c, folderIcon).Size(design.IconSM, design.IconSM).TextColor(wsSubInk).Shrink(0)
+					ui.Text(c, wsLabel).FontSize(design.TextChip.Size).FontWeight(design.WeightMedium).TextColor(wsInk).SingleLine().MaxLines(1).Shrink(1).MinWidth(0)
+					chevron(c, wsOpen, wsSubInk)
 				})
 				if workspace.Clicked() && m.OnPickHeroWorkspace != nil {
 					m.OnPickHeroWorkspace()
@@ -365,13 +367,13 @@ func ViewPtr(c *ui.Context, m *Model) {
 				}
 				if len(m.AgentPresetOptions) > 0 && m.AgentPresetPick != nil && m.AgentPresetSelection.CanSelect && !m.AgentPresetSelection.Busy {
 					presetSelect(c, presetLabel, agentPresetChoices(m.AgentPresetOptions), m.OnAgentPresetChange, presetOptions{
-						Leading:  func() { paintPresetIntroduction(c, *m, presetLabel, fg) },
+						Leading:  func(ink ui.Color) { paintPresetIntroduction(c, *m, presetLabel, ink) },
 						Text:     fg,
 						FontSize: design.TextChip.Size,
 						Weight:   design.WeightMedium,
 					})
 				} else {
-					ui.Row(c).Label("Composer hero preset").Gap(design.Sp(1)).AlignItems(ui.Center).Height(chipHeight).Padding(0, design.Sp(2), 0, design.Sp(2)).Children(func() {
+					ui.Row(c).Label("Composer hero preset").Gap(design.Sp(1)).AlignItems(ui.Center).MinHeight(chipHeight).Padding(design.Sp(0.5), design.Sp(2), design.Sp(0.5), design.Sp(2)).Children(func() {
 						ui.Icon(c, PresetAgentIcon).Size(design.IconSM, design.IconSM).TextColor(fg)
 						widgets.FlipText(c, presetLabel, widgets.FlipTextOptions{
 							Key:        "hero-preset-fallback",
@@ -1003,9 +1005,11 @@ func paintSkillsPopup(c *ui.Context, m Model, items []session.SkillOption, skill
 					bg = t.Popover
 				}
 				rowFg := t.PopoverForeground
+				subFg := t.MutedForeground
 				if row.Index == sel {
 					bg = t.Accent
 					rowFg = t.AccentForeground
+					subFg = t.AccentForeground
 				}
 				sub := sk.Description
 				if sk.UserOnly {
@@ -1040,7 +1044,7 @@ func paintSkillsPopup(c *ui.Context, m Model, items []session.SkillOption, skill
 						}
 					})
 					if sub != "" {
-						ui.Text(row.Context, sub).FontSize(design.TextXS.Size).TextColor(t.MutedForeground)
+						ui.Text(row.Context, sub).FontSize(design.TextXS.Size).TextColor(subFg)
 					}
 				})
 			})
@@ -1059,7 +1063,7 @@ type chipDrag struct {
 
 func paintMentionChips(c *ui.Context, m Model, mentions []DraftMention, muted, accent ui.Color, selectUTF16 bool, selectStart, selectEnd *int) {
 	t := design.For(c)
-	ui.Row(c).Gap(design.Sp(1)).AlignItems(ui.Center).Disabled(m.Inert || m.Disabled || composerParentOffline(m)).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(design.Sp(1)).AlignItems(ui.Center).Disabled(m.Inert || m.Disabled || composerParentOffline(m)).Children(func() {
 		for i, ment := range mentions {
 			i, ment := i, ment
 			label := ChipLabel(ment)
@@ -1068,13 +1072,15 @@ func paintMentionChips(c *ui.Context, m Model, mentions []DraftMention, muted, a
 				color = t.MutedForeground
 			}
 			chip := ui.ButtonBase(c).Radius(design.RadiusSM).Padding(design.Sp(0.5), design.Sp(1.5)).
-				TextColor(color).FocusRing(false).Cursor(ui.CursorPointer).Drag(chipDrag{Index: i}).Children(func() {
+				FocusRing(false).Cursor(ui.CursorPointer).Drag(chipDrag{Index: i})
+			if _, over := ui.DragOver[chipDrag](chip); over {
+				color = t.AccentForeground
+				chip = chip.Background(t.Accent)
+			}
+			chip = chip.TextColor(color).Children(func() {
 				ui.Text(c, label).FontSize(design.TextXS.Size).FontWeight(design.WeightMedium).TextColor(color).SingleLine()
 			})
 			coss.ApplyFocusRing(c, chip, coss.FocusRingOptions{Radius: design.RadiusSM})
-			if _, over := ui.DragOver[chipDrag](chip); over {
-				chip = chip.Background(t.Accent)
-			}
 			if from, ok := ui.Drop[chipDrag](chip); ok && m.Draft != nil {
 				before := *m.Draft
 				after := ReorderDraftMentions(before, from.Index, i)
@@ -1211,6 +1217,14 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 	if bounds := card.Bounds(); bounds.W > 0 {
 		if bounds.Y < 160 {
 			below = true
+			if rootH := c.Root().Bounds().H; rootH > 0 {
+				avail := rootH - (bounds.Y + bounds.H) - design.Sp(2)
+				if avail > 0 {
+					height = min(height, avail)
+				} else {
+					height = min(height, max(float32(0), rootH-(bounds.Y+bounds.H)-design.Sp(1)))
+				}
+			}
 		} else {
 			height = min(height, max(float32(120), bounds.Y-8))
 		}
@@ -1225,7 +1239,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 	} else {
 		popup = popup.BottomPercent(100).Margin(0, 0, design.Sp(1), 0)
 	}
-	popup = chrome.PopoverReveal(c, menuPanelLook(c, popup.MaxHeight(height).Padding(design.Sp(1)).Gap(0)))
+	popup = chrome.PopoverReveal(c, menuPanelLook(c, popup.MaxHeight(height).Padding(design.Sp(1)).Gap(0).Clip()))
 	hasSections := false
 	for _, it := range items {
 		if it.section != "" {
@@ -1308,9 +1322,11 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 						}
 					}
 					rowFg := fg
+					subFg := t.MutedForeground
 					if i == sel {
 						itemRow = itemRow.Background(t.Accent)
 						rowFg = t.AccentForeground
+						subFg = t.AccentForeground
 						if scrollActive {
 							itemRow.ScrollIntoView()
 							scrollActive = false
@@ -1330,7 +1346,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 						}
 						if it.sub != "" {
 							ui.Text(c, it.sub).Shrink(0).MaxWidthPercent(45).SingleLine().FontSize(design.TextXS.Size).
-								TextColor(t.MutedForeground)
+								TextColor(subFg)
 						}
 						if it.drill != "" && coss.Button(c, "", coss.ButtonOptions{
 							Variant: coss.ButtonGhost,
@@ -1357,7 +1373,7 @@ func paintSuggestPopup(c *ui.Context, m Model, card ui.Element, items []suggestI
 					m.State.EditFocus = true
 				}
 			}
-		}).FillWidth().MaxHeight(max(80, height-reserved)).ScrollbarsVisible(true)
+		}).FillWidth().MaxHeight(max(float32(0), height-reserved)).ScrollbarsVisible(true)
 		// Keyboard hints stay pinned below the scrollable list so long menus
 		// keep both their scrollbar affordance and their key legend visible.
 		ui.Text(c, i18n.T(i18n.KeyComposerMenuFooter)).FontSize(design.TextXS.Size).

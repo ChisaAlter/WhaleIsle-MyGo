@@ -78,6 +78,14 @@ type activeBlock struct {
 	cancel     context.CancelFunc
 }
 
+type blockInput struct {
+	body       string
+	streaming  bool
+	provider   string
+	targetLang string
+	maxChars   int
+}
+
 // Store owns Host RPC capability probing, fragment caching, in-flight
 // deduplication, and Host-attachment lease fencing for CoT translation.
 type Store struct {
@@ -93,11 +101,12 @@ type Store struct {
 	preferences        Preferences
 	availableProviders []string
 
-	cache      map[cacheKey]string
-	cacheOrder []cacheKey
-	inflight   map[cacheKey]*inflightCall
-	blocks     map[string]BlockState
-	active     map[string]*activeBlock
+	cache       map[cacheKey]string
+	cacheOrder  []cacheKey
+	inflight    map[cacheKey]*inflightCall
+	blocks      map[string]BlockState
+	blockInputs map[string]blockInput
+	active      map[string]*activeBlock
 
 	pub state.Published[ViewState]
 }
@@ -109,6 +118,7 @@ func New() *Store {
 		cache:        map[cacheKey]string{},
 		inflight:     map[cacheKey]*inflightCall{},
 		blocks:       map[string]BlockState{},
+		blockInputs:  map[string]blockInput{},
 		active:       map[string]*activeBlock{},
 	}
 	s.publishLocked()
@@ -141,6 +151,7 @@ func (s *Store) Attach(client *dsh.Client, notify func()) {
 	s.availableProviders = nil
 	s.inflight = map[cacheKey]*inflightCall{}
 	s.blocks = map[string]BlockState{}
+	s.blockInputs = map[string]blockInput{}
 	if client == nil {
 		s.attach.Retire()
 		s.attachL = state.Lease{}
@@ -187,6 +198,7 @@ func (s *Store) ApplyPreferences(provider, targetLanguage string) {
 	if changed {
 		s.cancelAllBlocksLocked()
 		s.blocks = map[string]BlockState{}
+		s.blockInputs = map[string]blockInput{}
 	}
 	notify := s.notify
 	s.publishLocked()
@@ -228,22 +240,62 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 	if maxChars <= 0 {
 		maxChars = DefaultMaxTextChars
 	}
+	input := blockInput{
+		body:       req.Body,
+		streaming:  req.Streaming,
+		provider:   provider,
+		targetLang: targetLang,
+		maxChars:   maxChars,
+	}
+	if !forceRetry && s.steadyStateHitLocked(req.BlockKey, input) {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
 
 	segments := SegmentText(req.Body, maxChars, req.Streaming)
 	sourceHash := sha256.Sum256([]byte(req.Body))
-
-	// Check if every translatable segment is already in memory cache.
-	allCached := true
+	segKeys := make([]cacheKey, len(segments))
 	hasTranslatable := false
-	for _, seg := range segments {
+	for i, seg := range segments {
 		if !seg.Translatable {
 			continue
 		}
 		hasTranslatable = true
-		key := makeCacheKey(provider, targetLang, seg.Text)
-		if _, ok := s.cache[key]; !ok {
-			allCached = false
-			break
+		segKeys[i] = makeCacheKey(provider, targetLang, seg.Text)
+	}
+
+	s.mu.Lock()
+	if !s.leaseCurrentLocked(lease) || s.client != client || !s.available {
+		s.mu.Unlock()
+		return
+	}
+	curProvider := s.resolveProviderLocked()
+	curTargetLang := resolveTargetLanguage(s.preferences.TargetLanguage, req.TargetLocale)
+	curMaxChars := s.maxTextChars
+	if curMaxChars <= 0 {
+		curMaxChars = DefaultMaxTextChars
+	}
+	if curProvider != provider || curTargetLang != targetLang || curMaxChars != maxChars {
+		s.mu.Unlock()
+		return
+	}
+	if !forceRetry && s.steadyStateHitLocked(req.BlockKey, input) {
+		s.mu.Unlock()
+		return
+	}
+
+	// Check if every translatable segment is already in memory cache.
+	allCached := true
+	if hasTranslatable {
+		for i, seg := range segments {
+			if !seg.Translatable {
+				continue
+			}
+			if _, ok := s.cache[segKeys[i]]; !ok {
+				allCached = false
+				break
+			}
 		}
 	}
 
@@ -263,6 +315,11 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 		if !req.Streaming {
 			next.TranslatedText = req.Body
 		}
+		if prevAct := s.active[req.BlockKey]; prevAct != nil {
+			prevAct.cancel()
+			delete(s.active, req.BlockKey)
+		}
+		s.blockInputs[req.BlockKey] = input
 		if !existed || prev != next {
 			s.blocks[req.BlockKey] = next
 			s.publishLocked()
@@ -272,7 +329,7 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 	}
 
 	if allCached {
-		assembled := s.assembleLocked(segments, provider, targetLang)
+		assembled := s.assembleLocked(segments, segKeys)
 		prev, existed := s.blocks[req.BlockKey]
 		next := BlockState{
 			SourceHash:     sourceHash,
@@ -287,6 +344,7 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 			prevAct.cancel()
 			delete(s.active, req.BlockKey)
 		}
+		s.blockInputs[req.BlockKey] = input
 		if !existed || prev != next {
 			s.blocks[req.BlockKey] = next
 			s.publishLocked()
@@ -299,6 +357,7 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 	if !forceRetry {
 		if prev, ok := s.blocks[req.BlockKey]; ok && prev.Failed &&
 			prev.SourceHash == sourceHash && prev.Provider == provider && prev.TargetLanguage == targetLang {
+			s.blockInputs[req.BlockKey] = input
 			s.mu.Unlock()
 			return
 		}
@@ -307,6 +366,7 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 	// Deduplicate identical in-flight block work.
 	if act, ok := s.active[req.BlockKey]; ok &&
 		act.sourceHash == sourceHash && act.provider == provider && act.targetLang == targetLang && act.streaming == req.Streaming {
+		s.blockInputs[req.BlockKey] = input
 		s.mu.Unlock()
 		return
 	}
@@ -315,6 +375,7 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 	}
 
 	blockCtx, blockCancel := context.WithCancel(lease.Context())
+	s.blockInputs[req.BlockKey] = input
 	s.active[req.BlockKey] = &activeBlock{
 		sourceHash: sourceHash,
 		provider:   provider,
@@ -324,7 +385,7 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 	}
 
 	// Preserve any already-cached partial translation while new segments load.
-	partial := s.assemblePartialLocked(segments, provider, targetLang)
+	partial := s.assemblePartialLocked(segments, segKeys)
 	s.blocks[req.BlockKey] = BlockState{
 		SourceHash:     sourceHash,
 		Provider:       provider,
@@ -342,7 +403,19 @@ func (s *Store) requestBlock(req BlockRequest, forceRetry bool) {
 		notify()
 	}
 
-	go s.runBlockTranslation(blockCtx, client, lease, req, segments, sourceHash, provider, targetLang)
+	go s.runBlockTranslation(blockCtx, client, lease, req, segments, segKeys, sourceHash, provider, targetLang)
+}
+
+func (s *Store) steadyStateHitLocked(blockKey string, input blockInput) bool {
+	prev, ok := s.blockInputs[blockKey]
+	if !ok || prev != input {
+		return false
+	}
+	if _, hasBlock := s.blocks[blockKey]; hasBlock {
+		return true
+	}
+	_, hasActive := s.active[blockKey]
+	return hasActive
 }
 
 func (s *Store) runBlockTranslation(
@@ -351,19 +424,20 @@ func (s *Store) runBlockTranslation(
 	lease state.Lease,
 	req BlockRequest,
 	segments []Segment,
+	segKeys []cacheKey,
 	sourceHash [32]byte,
 	provider string,
 	targetLang string,
 ) {
 	var translateErr error
-	for _, seg := range segments {
+	for i, seg := range segments {
 		if !seg.Translatable {
 			continue
 		}
 		if ctx.Err() != nil || !lease.Valid() {
 			return
 		}
-		_, err := s.translateSegment(ctx, client, lease, req.SessionID, provider, targetLang, seg.Text)
+		_, err := s.translateSegment(ctx, client, lease, req.SessionID, provider, targetLang, seg.Text, segKeys[i])
 		if err != nil {
 			if ctx.Err() != nil || !lease.Valid() {
 				return
@@ -398,7 +472,7 @@ func (s *Store) runBlockTranslation(
 			Complete:       false,
 		}
 	} else {
-		assembled := s.assembleLocked(segments, provider, targetLang)
+		assembled := s.assembleLocked(segments, segKeys)
 		s.blocks[req.BlockKey] = BlockState{
 			SourceHash:     sourceHash,
 			Provider:       provider,
@@ -426,9 +500,8 @@ func (s *Store) translateSegment(
 	provider string,
 	targetLang string,
 	text string,
+	key cacheKey,
 ) (string, error) {
-	key := makeCacheKey(provider, targetLang, text)
-
 	s.mu.Lock()
 	if cached, ok := s.cache[key]; ok {
 		s.mu.Unlock()
@@ -599,14 +672,14 @@ func (s *Store) putCacheLocked(key cacheKey, value string) {
 	s.cacheOrder = append(s.cacheOrder, key)
 }
 
-func (s *Store) assembleLocked(segments []Segment, provider, targetLang string) string {
+func (s *Store) assembleLocked(segments []Segment, segKeys []cacheKey) string {
 	var b strings.Builder
-	for _, seg := range segments {
+	for i, seg := range segments {
 		if !seg.Translatable {
 			b.WriteString(seg.Text)
 			continue
 		}
-		if translated, ok := s.cache[makeCacheKey(provider, targetLang, seg.Text)]; ok {
+		if translated, ok := s.cache[segKeys[i]]; ok {
 			b.WriteString(translated)
 		} else {
 			b.WriteString(seg.Text)
@@ -615,11 +688,11 @@ func (s *Store) assembleLocked(segments []Segment, provider, targetLang string) 
 	return b.String()
 }
 
-func (s *Store) assemblePartialLocked(segments []Segment, provider, targetLang string) string {
+func (s *Store) assemblePartialLocked(segments []Segment, segKeys []cacheKey) string {
 	anyCached := false
-	for _, seg := range segments {
+	for i, seg := range segments {
 		if seg.Translatable {
-			if _, ok := s.cache[makeCacheKey(provider, targetLang, seg.Text)]; ok {
+			if _, ok := s.cache[segKeys[i]]; ok {
 				anyCached = true
 				break
 			}
@@ -628,7 +701,7 @@ func (s *Store) assemblePartialLocked(segments []Segment, provider, targetLang s
 	if !anyCached {
 		return ""
 	}
-	return s.assembleLocked(segments, provider, targetLang)
+	return s.assembleLocked(segments, segKeys)
 }
 
 func (s *Store) cancelAllBlocksLocked() {

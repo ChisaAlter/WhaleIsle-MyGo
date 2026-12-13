@@ -615,13 +615,43 @@ func typographyField(c *ui.Context, key, label, hint string, muted ui.Color, con
 
 func typographyFontField(c *ui.Context, e *theme.Editor, key, label, hint, role string, f *theme.FontPreference, muted ui.Color) {
 	typographyField(c, key, label, hint, muted, func() {
-		if kInput(c, &f.Family, coss.InputOptions{
-			Label:       label,
-			Placeholder: providerCopy("系统默认", "System default"),
-			Disabled:    e.OnSave == nil,
-		}).Changed() {
-			e.SaveAppearanceFont(role, *f)
+		anchor := ui.Column(c).FillWidth().MinWidth(0)
+		type familyDraft struct {
+			Value, Base string
+			Focused     bool
+			Dirty       bool
 		}
+		draft := ui.Local(anchor, "typography-family-draft", func() familyDraft {
+			return familyDraft{Value: f.Family, Base: f.Family}
+		})
+		if draft.Base != f.Family {
+			draft.Value, draft.Base, draft.Dirty = f.Family, f.Family, false
+		}
+		commit := func() {
+			if !draft.Dirty || e.OnSave == nil {
+				return
+			}
+			next := *f
+			next.Family = draft.Value
+			if e.SaveAppearanceFont(role, next) {
+				draft.Value, draft.Base, draft.Dirty = f.Family, f.Family, false
+				c.Invalidate()
+			}
+		}
+		anchor.Children(func() {
+			input := kInput(c, &draft.Value, coss.InputOptions{
+				Label:       label,
+				Placeholder: providerCopy("系统默认", "System default"),
+				Disabled:    e.OnSave == nil,
+			}).OnSubmit(commit)
+			if input.Changed() {
+				draft.Dirty = true
+			}
+			if draft.Focused && !input.Focused() && !input.Composing() {
+				commit()
+			}
+			draft.Focused = input.Focused()
+		})
 	})
 }
 
