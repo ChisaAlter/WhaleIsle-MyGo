@@ -377,6 +377,18 @@ type Store struct {
 	durableStepIndices         map[string][]int
 	durableOpIndices           map[string][]int
 	durableMappedOps           map[string]bool
+	durableDisplayCache        []Message
+	durableDisplayStepIndices  map[string][]int
+	durableDisplayVersion      uint64
+	durableTailRetry           []Message
+	durableTailSystemPrompts   []Message
+	durableNoCmdOrCtxDiff      bool
+	durableLivePatchedCache    []Message
+	durableLivePatchValid      bool
+	durableLivePatchActive     bool
+	durableLivePatchVersion    uint64
+	durableLivePatchOpID       string
+	durableLivePatchTiming     TrajectoryTiming
 	durableHasEdits            bool
 	durableHasContextMsgs      bool
 	durableCacheValid          bool
@@ -1449,6 +1461,90 @@ func messageMayAffectCommandsOrCompactions(m Message) bool {
 	return false
 }
 
+func (s *Store) clearDurableDisplayCacheLocked() {
+	s.durableDisplayCache = nil
+	s.durableDisplayStepIndices = nil
+	s.durableTailRetry = nil
+	s.durableTailSystemPrompts = nil
+	s.durableNoCmdOrCtxDiff = false
+	s.durableLivePatchedCache = nil
+	s.durableLivePatchValid = false
+	s.durableLivePatchActive = false
+	s.durableLivePatchOpID = ""
+	s.durableLivePatchTiming = TrajectoryTiming{}
+}
+
+func (s *Store) rebuildDurableDisplayCacheLocked() {
+	var maxDurableSeq float64
+	hasDurable := len(s.durableTimedCache) > 0
+	for i := range s.durableTimedCache {
+		if seq := s.durableTimedCache[i].Seq; seq > maxDurableSeq {
+			maxDurableSeq = seq
+		}
+	}
+	prefixRetry, tailRetry := splitRetryRowsByMaxSeq(s.retryRowsCache, hasDurable, maxDurableSeq)
+	prefixSys, tailSys := splitSystemPromptRowsByMaxSeq(s.systemPromptRowsCache, maxDurableSeq)
+	s.durableTailRetry = tailRetry
+	s.durableTailSystemPrompts = tailSys
+	s.durableDisplayVersion++
+	s.durableLivePatchedCache = nil
+	s.durableLivePatchValid = false
+	s.durableLivePatchActive = false
+	s.durableLivePatchOpID = ""
+	s.durableLivePatchTiming = TrajectoryTiming{}
+	if len(prefixRetry) == 0 && len(prefixSys) == 0 {
+		s.durableDisplayCache = s.durableTimedCache
+		s.durableDisplayStepIndices = s.durableStepIndices
+		return
+	}
+	trackPos := len(s.durableStepIndices) > 0
+	cur := s.durableTimedCache
+	var pos1, pos2 []int
+	if len(prefixRetry) > 0 {
+		cur, pos1 = mergeRetryMessagesMapped(cur, prefixRetry, trackPos)
+	}
+	if len(prefixSys) > 0 {
+		cur, pos2 = mergeSystemPromptMessagesMapped(cur, prefixSys, trackPos)
+	}
+	s.durableDisplayCache = capSlice(cur)
+	if !trackPos {
+		s.durableDisplayStepIndices = nil
+		return
+	}
+	remapped := make(map[string][]int, len(s.durableStepIndices))
+	for opID, idxs := range s.durableStepIndices {
+		mapped := make([]int, len(idxs))
+		for i, idx := range idxs {
+			p := idx
+			if pos1 != nil {
+				p = pos1[p]
+			}
+			if pos2 != nil {
+				p = pos2[p]
+			}
+			mapped[i] = p
+		}
+		remapped[opID] = mapped
+	}
+	s.durableDisplayStepIndices = remapped
+}
+
+func livePatchDiffers(rows []Message, idxs []int, liveOp *TrajectoryTiming) bool {
+	if liveOp == nil || len(idxs) == 0 {
+		return false
+	}
+	for _, idx := range idxs {
+		if idx < 0 || idx >= len(rows) {
+			continue
+		}
+		cur := rows[idx].TrajectoryTime
+		if cur == nil || !trajectoryTimingEqual(*cur, *liveOp) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) projectDurableAppendLocked(newDurable []Message, changedOps []string, compactionTouched bool, inspDirty bool) bool {
 	if !s.durableCacheValid || s.durableHasEdits || s.durableStepIndices == nil || s.durableOpIndices == nil || s.durableMappedOps == nil {
 		return false
@@ -1522,38 +1618,42 @@ func (s *Store) projectDurableAppendLocked(newDurable []Message, changedOps []st
 	if s.systemPromptRowsCache == nil {
 		s.systemPromptRowsCache = s.computeSystemPromptRowsLocked()
 	}
-	if s.durableTrajMatchesChat {
-		stillMatches := len(s.durableUnmappedCompactions) == 0 &&
-			len(s.retryRowsCache) == 0 &&
-			len(s.systemPromptRowsCache) == 0 &&
-			!messagesContextWakingChanged(timed, timedWithCtx)
-		if stillMatches && len(timedWithCtx) > 0 {
-			var prevSeq float64
-			if oldLen > 0 {
-				prevSeq = s.durableTimedCache[oldLen-1].Seq
-				if prevSeq == 0 {
-					stillMatches = false
+	s.rebuildDurableDisplayCacheLocked()
+	s.durableNoCmdOrCtxDiff = s.durableNoCmdOrCtxDiff && !messagesContextWakingChanged(timed, timedWithCtx)
+	if len(s.durableUnmappedCompactions) == 0 &&
+		len(s.retryRowsCache) == 0 &&
+		len(s.durableTailSystemPrompts) == 0 &&
+		s.durableNoCmdOrCtxDiff {
+		if len(s.systemPromptRowsCache) == 0 && s.durableTrajMatchesChat {
+			stillMatches := true
+			if len(timedWithCtx) > 0 {
+				var prevSeq float64
+				if oldLen > 0 {
+					prevSeq = s.durableTimedCache[oldLen-1].Seq
+					if prevSeq == 0 {
+						stillMatches = false
+					}
+				}
+				for i := oldLen; i < len(s.durableTimedCache) && stillMatches; i++ {
+					seq := s.durableTimedCache[i].Seq
+					if seq == 0 || (i > 0 && seq < prevSeq) {
+						stillMatches = false
+						break
+					}
+					prevSeq = seq
 				}
 			}
-			for i := oldLen; i < len(s.durableTimedCache) && stillMatches; i++ {
-				seq := s.durableTimedCache[i].Seq
-				if seq == 0 || (i > 0 && seq < prevSeq) {
-					stillMatches = false
-					break
-				}
-				prevSeq = seq
-			}
+			s.durableTrajMatchesChat = stillMatches
+		} else {
+			s.durableTrajMatchesChat = isTrajectorySorted(s.durableDisplayCache)
 		}
-		s.durableTrajMatchesChat = stillMatches
+	} else {
+		s.durableTrajMatchesChat = false
 	}
 	if s.durableTrajMatchesChat {
-		rows := s.durableTimedCache
-		if len(rows) > 0 {
-			rows = rows[:len(rows):len(rows)]
-		}
 		s.trajectoryMessageCache = &trajectoryMessageCache{
-			rows:        rows,
-			stepIndices: s.durableStepIndices,
+			rows:        capSlice(s.durableDisplayCache),
+			stepIndices: s.durableDisplayStepIndices,
 		}
 	} else {
 		s.trajectoryMessageCache = nil
@@ -1571,6 +1671,7 @@ func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, re
 				s.durableHasEdits = true
 				s.durableCacheValid = false
 				s.durableTrajMatchesChat = false
+				s.clearDurableDisplayCacheLocked()
 				return nil, nil, nil, false, true
 			}
 			s.durableHasEdits = false
@@ -1597,20 +1698,17 @@ func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, re
 			if s.systemPromptRowsCache == nil || !s.boundariesVerifiedLocked() {
 				s.systemPromptRowsCache = s.computeSystemPromptRowsLocked()
 			}
+			s.durableNoCmdOrCtxDiff = !messagesCommandChanged(base0, base) && !messagesContextWakingChanged(timed, timedWithCtx)
+			s.rebuildDurableDisplayCacheLocked()
 			s.durableTrajMatchesChat = len(unmapped) == 0 &&
 				len(s.retryRowsCache) == 0 &&
-				len(s.systemPromptRowsCache) == 0 &&
-				!messagesCommandChanged(base0, base) &&
-				!messagesContextWakingChanged(timed, timedWithCtx) &&
-				isTrajectorySorted(s.durableTimedCache)
+				len(s.durableTailSystemPrompts) == 0 &&
+				s.durableNoCmdOrCtxDiff &&
+				isTrajectorySorted(s.durableDisplayCache)
 			if s.durableTrajMatchesChat {
-				rows := s.durableTimedCache
-				if len(rows) > 0 {
-					rows = rows[:len(rows):len(rows)]
-				}
 				s.trajectoryMessageCache = &trajectoryMessageCache{
-					rows:        rows,
-					stepIndices: s.durableStepIndices,
+					rows:        capSlice(s.durableDisplayCache),
+					stepIndices: s.durableDisplayStepIndices,
 				}
 			} else {
 				s.trajectoryMessageCache = nil
@@ -1622,25 +1720,51 @@ func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, re
 
 	_, ops, _ := s.ensureTrajectoryTimingCacheLocked()
 	liveOpID, liveOp, live := s.liveAttemptTimingLocked(ops)
-	livePatchIdxs := s.durableStepIndices[liveOpID]
-	hasLivePatch := liveOpID != "" && liveOp != nil && len(livePatchIdxs) > 0
-	if hasLivePatch {
+	livePatchIdxs := s.durableDisplayStepIndices[liveOpID]
+	prefix := s.durableDisplayCache
+	if liveOpID != "" && liveOp != nil && len(livePatchIdxs) > 0 && livePatchDiffers(s.durableDisplayCache, livePatchIdxs, liveOp) {
+		if s.durableLivePatchValid &&
+			s.durableLivePatchVersion == s.durableDisplayVersion &&
+			s.durableLivePatchOpID == liveOpID &&
+			trajectoryTimingEqual(s.durableLivePatchTiming, *liveOp) {
+			prefix = s.durableLivePatchedCache
+			if !s.durableLivePatchActive {
+				durableTouched = true
+				s.durableLivePatchActive = true
+			}
+		} else {
+			patched := make([]Message, len(s.durableDisplayCache))
+			copy(patched, s.durableDisplayCache)
+			for _, idx := range livePatchIdxs {
+				if idx >= 0 && idx < len(patched) {
+					patched[idx].TrajectoryTime = cloneTrajectoryTiming(liveOp)
+				}
+			}
+			s.durableLivePatchedCache = capSlice(patched)
+			s.durableLivePatchValid = true
+			s.durableLivePatchActive = true
+			s.durableLivePatchVersion = s.durableDisplayVersion
+			s.durableLivePatchOpID = liveOpID
+			s.durableLivePatchTiming = *cloneTrajectoryTiming(liveOp)
+			prefix = s.durableLivePatchedCache
+			durableTouched = true
+		}
+	} else if s.durableLivePatchActive {
+		s.durableLivePatchActive = false
 		durableTouched = true
 	}
 
-	hasExtraBoundaries := len(s.durableUnmappedCompactions) > 0 || len(s.retryRowsCache) > 0 || len(s.systemPromptRowsCache) > 0
+	hasTailBoundaries := len(s.durableUnmappedCompactions) > 0 || len(s.durableTailRetry) > 0 || len(s.durableTailSystemPrompts) > 0
 	attempt := s.assistantStream.active
 	if attempt == nil {
 		attempt = s.assistantStream.retained
 	}
 	hasPreparing := !s.assistantStream.rebaseline && attempt != nil && len(attempt.tools.order) > 0
 
-	// Split zero-copy path: share s.durableTimedCache directly and allocate only
-	// the tiny streaming tail (1-8 messages) when durable rows are unmodified.
-	if s.streamingSplitOnly && !hasLivePatch && !hasExtraBoundaries {
+	buildTail := func() []Message {
 		var tail []Message
-		if len(volatile) > 0 {
-			tail = make([]Message, 0, len(volatile)+4)
+		if len(volatile) > 0 || hasPreparing || hasTailBoundaries {
+			tail = make([]Message, 0, len(volatile)+len(s.durableUnmappedCompactions)+len(s.durableTailRetry)+len(s.durableTailSystemPrompts)+4)
 			for _, vm := range volatile {
 				for _, pm := range projectAssistantMessage(vm) {
 					if t := live[pm.ID]; t != nil {
@@ -1649,69 +1773,45 @@ func (s *Store) projectMessagesIncrementalLocked(durable, volatile []Message, re
 					tail = append(tail, cloneMessage(pm))
 				}
 			}
-		}
-		if hasPreparing && !toolPreparingAttemptClosed(s.durableTimedCache, attempt) {
-			beforePrep := len(tail)
-			tail = appendToolPreparingMessages(tail, attempt.tools, s.editTurnSeq)
-			for i := beforePrep; i < len(tail); i++ {
-				tail[i] = cloneMessage(tail[i])
+			if hasPreparing && !toolPreparingAttemptClosed(s.durableTimedCache, attempt) {
+				beforePrep := len(tail)
+				tail = appendToolPreparingMessages(tail, attempt.tools, s.editTurnSeq)
+				for i := beforePrep; i < len(tail); i++ {
+					tail[i] = cloneMessage(tail[i])
+				}
+			}
+			if len(s.durableUnmappedCompactions) > 0 {
+				tail = append(tail, cloneMessages(s.durableUnmappedCompactions)...)
+			}
+			if len(s.durableTailRetry) > 0 {
+				tail, _ = mergeRetryMessagesMapped(tail, s.durableTailRetry, false)
+			}
+			if len(s.durableTailSystemPrompts) > 0 {
+				tail, _ = mergeSystemPromptMessagesMapped(tail, s.durableTailSystemPrompts, false)
 			}
 		}
-		prefix := s.durableTimedCache
-		if len(prefix) > 0 {
-			prefix = prefix[:len(prefix):len(prefix)]
-		}
-		if len(tail) > 0 {
-			tail = tail[:len(tail):len(tail)]
-		}
-		return nil, prefix, tail, true, durableTouched
+		return capSlice(tail)
 	}
 
-	// Zero-copy fast path when nothing needs to be appended or patched onto the
-	// already-immutable durableTimedCache slice.
-	if len(volatile) == 0 && !hasLivePatch && !hasExtraBoundaries && !hasPreparing {
-		out := s.durableTimedCache
-		if len(out) > 0 {
-			out = out[:len(out):len(out)]
-		} else if out == nil {
+	// Split zero-copy path: share immutable durable prefix directly and allocate
+	// only the tiny streaming tail (volatile, preparing, and rare tail boundaries).
+	if s.streamingSplitOnly {
+		return nil, capSlice(prefix), buildTail(), true, durableTouched
+	}
+
+	// Zero-copy fast path when nothing needs to be appended onto the already-immutable prefix.
+	if len(volatile) == 0 && !hasTailBoundaries && (!hasPreparing || toolPreparingAttemptClosed(s.durableTimedCache, attempt)) {
+		out := capSlice(prefix)
+		if out == nil {
 			out = []Message{}
 		}
 		return out, nil, nil, true, durableTouched
 	}
 
-	out := make([]Message, len(s.durableTimedCache), len(s.durableTimedCache)+len(volatile)+8)
-	copy(out, s.durableTimedCache)
-	if hasLivePatch {
-		for _, idx := range livePatchIdxs {
-			if idx >= 0 && idx < len(out) {
-				out[idx].TrajectoryTime = cloneTrajectoryTiming(liveOp)
-			}
-		}
-	}
-	for _, vm := range volatile {
-		for _, pm := range projectAssistantMessage(vm) {
-			if t := live[pm.ID]; t != nil {
-				pm.TrajectoryTime = t
-			}
-			out = append(out, cloneMessage(pm))
-		}
-	}
-	if hasPreparing {
-		beforePrep := len(out)
-		out = s.projectPreparingToolsLocked(out)
-		for i := beforePrep; i < len(out); i++ {
-			out[i] = cloneMessage(out[i])
-		}
-	}
-	if len(s.durableUnmappedCompactions) > 0 {
-		out = append(out, cloneMessages(s.durableUnmappedCompactions)...)
-	}
-	if len(s.retryRowsCache) > 0 || s.retryRowsCache == nil || !s.boundariesVerifiedLocked() {
-		out = s.projectRetryMessagesLocked(out)
-	}
-	if len(s.systemPromptRowsCache) > 0 || s.systemPromptRowsCache == nil || !s.boundariesVerifiedLocked() {
-		out = s.projectSystemPromptsLocked(out)
-	}
+	tail := buildTail()
+	out := make([]Message, len(prefix)+len(tail))
+	copy(out, prefix)
+	copy(out[len(prefix):], tail)
 	return out[:len(out):len(out)], nil, nil, true, durableTouched
 }
 
@@ -1774,7 +1874,7 @@ func (s *Store) TrajectorySnapshot() TrajectoryView {
 }
 
 func (s *Store) ensureTrajectoryViewLocked() TrajectoryView {
-	if s.trajViewValid && s.trajViewRev == s.viewRev {
+	if s.trajViewValid && s.trajViewRev == s.viewRev && (s.trajViewCache.Messages != nil || (len(s.viewCache.DurableTrajectoryMessages) == 0 && len(s.viewCache.StreamingTrajectoryTail) == 0)) {
 		return s.trajViewCache
 	}
 	boundariesChanged := !s.boundariesVerifiedLocked()
@@ -1944,6 +2044,7 @@ func (s *Store) ensureViewCacheLocked() {
 			s.systemPromptRowsCache = nil
 			s.promptEventCache = nil
 			s.retryRowsCache = nil
+			s.clearDurableDisplayCacheLocked()
 			s.hasRetryBoundary = false
 			s.hasSystemPromptBoundary = false
 			s.hasRequestHeaderBoundary = false
@@ -1967,6 +2068,7 @@ func (s *Store) ensureViewCacheLocked() {
 			s.durableCacheValid = false
 			s.durableOpIndices = nil
 			s.durableMappedOps = nil
+			s.clearDurableDisplayCacheLocked()
 			s.historyNavigation.cachedValid = false
 			s.hasWorkflowRecords = false
 			s.workflowHasRecordsKnown = false
@@ -2092,12 +2194,13 @@ func (s *Store) ensureViewCacheLocked() {
 				durableDerivedChanged = true
 			}
 			trajMatchesChat = incrementalOK && s.durableTrajMatchesChat && !s.durableHasEdits &&
-				len(s.retryRowsCache) == 0 && len(s.systemPromptRowsCache) == 0
+				len(s.retryRowsCache) == 0 && len(s.durableTailSystemPrompts) == 0
 		}
 		if !incrementalOK {
 			durableDerivedChanged = true
 			s.durableCacheValid = false
 			s.durableTrajMatchesChat = false
+			s.clearDurableDisplayCacheLocked()
 			st.DurableMessages = nil
 			st.StreamingTail = nil
 			st.Messages = projectCommandMessages(s.projectAssistantMessagesLocked(projectMessageEdits(s.messages)))
@@ -2144,23 +2247,22 @@ func (s *Store) ensureViewCacheLocked() {
 			s.trajViewValid = false
 		}
 	} else {
-		needTrajMsg := msgProjChanged || boundariesChanged || !s.viewCacheValid || !s.trajViewValid || (s.trajViewCache.Messages == nil && len(st.DurableMessages) == 0)
+		hasCachedTraj := s.trajViewCache.Messages != nil || len(s.viewCache.DurableTrajectoryMessages) > 0 || len(s.viewCache.StreamingTrajectoryTail) > 0
+		needTrajMsg := msgProjChanged || boundariesChanged || !s.viewCacheValid || !s.trajViewValid || (!hasCachedTraj && len(st.DurableMessages) == 0)
 		if !needTrajMsg {
 			st.TrajectoryMessages = s.trajViewCache.Messages
 			st.DurableTrajectoryMessages = s.viewCache.DurableTrajectoryMessages
 			st.StreamingTrajectoryTail = s.viewCache.StreamingTrajectoryTail
 		} else if trajMatchesChat {
 			// When chat and trajectory projections are provably identical (no edits,
-			// commands, context triggers, retries, unmapped compactions, or system
-			// prompts, and durable rows are seq-ordered), share the immutable slice
+			// commands, context triggers, retries, unmapped compactions, or tail system
+			// prompts, and durable display rows are seq-ordered), share the immutable slice
 			// directly instead of making a second O(N) full copy per streaming chunk.
 			st.TrajectoryMessages = st.Messages
 			st.DurableTrajectoryMessages = st.DurableMessages
 			st.StreamingTrajectoryTail = st.StreamingTail
 		} else {
-			st.DurableTrajectoryMessages = nil
-			st.StreamingTrajectoryTail = nil
-			st.TrajectoryMessages = s.trajectoryMessagesViewLocked(historyChanged)
+			st.TrajectoryMessages, st.DurableTrajectoryMessages, st.StreamingTrajectoryTail = s.trajectoryMessagesSplitViewLocked(historyChanged, s.streamingSplitOnly)
 		}
 		if (!boundariesChanged || (incAppend && !needHeadersRebuild)) && s.viewCacheValid && s.trajHeadersCache != nil && (s.trajViewValid || incAppend) {
 			st.TrajectoryRequestHeaders = s.trajHeadersCache

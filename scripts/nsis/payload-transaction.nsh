@@ -584,11 +584,15 @@ Function wiRollback
     Return
   ${EndIf}
   ${If} $wiNewMoved == "1"
-    !insertmacro WI_RunRuntimeLinks "$wiFinalFS" detach 0
-    ${If} $wiError != 0
-      StrCpy $wiRecoveryStopped "1"
-      SetErrorLevel 2
-      Return
+    ${If} $wiNewLinksRestored == "1"
+      !insertmacro WI_RunRuntimeLinks "$wiFinalFS" detach 0
+      ${If} $wiError != 0
+        StrCpy $wiRecoveryStopped "1"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Cannot detach runtime dependency links from the incomplete new application at $wiFinal. Previous installation backup: $wiOld. Nothing was deleted. See $LOCALAPPDATA\mygo\runtime-links.log." /SD IDOK
+        SetErrorLevel 2
+        Return
+      ${EndIf}
+      StrCpy $wiNewLinksRestored ""
     ${EndIf}
     StrCpy $0 10
     ${Do}
@@ -650,6 +654,7 @@ Function wiRollback
     !insertmacro WI_RunRuntimeLinks "$wiFinalFS" restore 0
     ${If} $wiError != 0
       StrCpy $wiRecoveryStopped "1"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Cannot restore runtime dependency links for the previous application at $wiFinal. See $LOCALAPPDATA\mygo\runtime-links.log." /SD IDOK
       SetErrorLevel 2
       Return
     ${EndIf}

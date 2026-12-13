@@ -2,4 +2,10 @@
 
 package main
 
-func main() {}
+func run(_ []string) int {
+	return 0
+}
+
+func main() {
+	_ = run(nil)
+}

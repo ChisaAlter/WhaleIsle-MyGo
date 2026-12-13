@@ -211,7 +211,7 @@ func TestOrdinaryStartupIgnoresDiagnosticOutputErrors(t *testing.T) {
 	prevFlags := log.Flags()
 	prevDiagFile := uiDiagLogFile
 	prevAppFile := appLogFile
-	prevRaiseFile := raiseTraceFile.file
+	restoreRaiseTrace := snapshotRaiseTraceFileForTest()
 	prevPortable := paths.SetPortableDesktopRoot("")
 	t.Cleanup(func() {
 		paths.SetPortableDesktopRoot(prevPortable)
@@ -225,10 +225,7 @@ func TestOrdinaryStartupIgnoresDiagnosticOutputErrors(t *testing.T) {
 			_ = appLogFile.Close()
 		}
 		appLogFile = prevAppFile
-		if raiseTraceFile.file != nil && raiseTraceFile.file != prevRaiseFile {
-			_ = raiseTraceFile.file.Close()
-		}
-		raiseTraceFile.file = prevRaiseFile
+		restoreRaiseTrace()
 	})
 
 	t.Setenv("WHALEISLE_ISOLATED", "")

@@ -1,6 +1,7 @@
 package diffsurface
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -37,8 +38,8 @@ type diffLine struct {
 }
 
 // ReviewDiff.module.css `.line` gives every add, del and context row the same
-// 22px band (min-height + line-height 22), so changes read as blocks rather
-// than as differently sized text.
+// 22px band (min-height + line-height 22) at the 11px code baseline, so changes
+// read as blocks rather than as differently sized text.
 const diffRowHeight float32 = 22
 
 // ReviewDiff.module.css `.hunkHeader` pads 4px around the 11px/19px code font.
@@ -48,14 +49,59 @@ const diffHunkHeaderHeight float32 = 27
 // header, so every hunk-section row shifts right by that margin.
 const diffHunksIndent float32 = 20
 
-// The original's `.line` grid lays out two 3.5em number columns and a 1.2em
-// sign column against the 11px code font.
-func diffNumberWidth(st diff.Style) float32 { return 3.5 * st.FontSize }
-func diffSignWidth(st diff.Style) float32   { return 1.2 * st.FontSize }
+// diffBaseFontSize and diffBaseColumnAdvance anchor the 11px code baseline
+// (`--dsw-font-markdown-code-block`) used to scale row metrics and horizontal
+// scroll estimates proportionally when the user changes Code.Size.
+const (
+	diffBaseFontSize          float32 = 11
+	diffBaseColumnAdvance     float32 = 7.5
+	diffBaseHunkHeaderLineH   float32 = 19
+	diffHunkHeaderVerticalPad float32 = 8
+)
 
-// diffMetricFontSize sizes the scroll-width estimates; the production styles
-// paint at the original's 11px `--dsw-font-markdown-code-block` token.
-const diffMetricFontSize float32 = 11
+func diffEffectiveFontSize(fontSize float32) float32 {
+	if fontSize <= 0 {
+		return diffBaseFontSize
+	}
+	return fontSize
+}
+
+// diffFontSizeKey quantizes a code font size to tenths of a DIP so cache and
+// virtual-list row keys invalidate deterministically on font size changes.
+func diffFontSizeKey(fontSize float32) int {
+	return int(math.Round(float64(diffEffectiveFontSize(fontSize) * 10)))
+}
+
+// diffRowHeightFor returns the single-line band height (and wrapped fixed line
+// height) for fontSize, preserving the 22px baseline at 11px.
+func diffRowHeightFor(fontSize float32) float32 {
+	fs := diffEffectiveFontSize(fontSize)
+	return max(diffRowHeight, float32(math.Ceil(float64(fs*1.6))))
+}
+
+// diffHunkHeaderLineHeightFor returns the hunk header text line height for
+// fontSize, preserving the 19px baseline at 11px.
+func diffHunkHeaderLineHeightFor(fontSize float32) float32 {
+	fs := diffEffectiveFontSize(fontSize)
+	return max(diffBaseHunkHeaderLineH, float32(math.Ceil(float64(fs*1.5))))
+}
+
+// diffHunkHeaderHeightFor returns the hunk header row minimum height for
+// fontSize, preserving the 27px baseline at 11px.
+func diffHunkHeaderHeightFor(fontSize float32) float32 {
+	return diffHunkHeaderLineHeightFor(fontSize) + diffHunkHeaderVerticalPad
+}
+
+// diffColumnAdvance scales the monospace per-column width estimate from the
+// 7.5 DIP/column baseline at 11px.
+func diffColumnAdvance(fontSize float32) float32 {
+	return diffBaseColumnAdvance * (diffEffectiveFontSize(fontSize) / diffBaseFontSize)
+}
+
+// The original's `.line` grid lays out two 3.5em number columns and a 1.2em
+// sign column against the code font.
+func diffNumberWidth(st diff.Style) float32 { return 3.5 * diffEffectiveFontSize(st.FontSize) }
+func diffSignWidth(st diff.Style) float32   { return 1.2 * diffEffectiveFontSize(st.FontSize) }
 
 // unifiedLines flattens the paired rows the patch parser produces into the
 // single column the unified view paints: a removed line and the added line that
@@ -119,20 +165,43 @@ func diffWideRune(r rune) bool {
 		unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r)
 }
 
-// unifiedMinWidth is the widest rendered line in DIPs, so every band can span
-// the same width inside a horizontal scroller.
-func unifiedMinWidth(rows []patchRow) float32 {
-	return unifiedMinWidthFromLines(unifiedLines(rows))
-}
-
-func unifiedMinWidthFromLines(lines []diffLine) float32 {
+// unifiedMaxColumnsFromLines returns the font-size-independent maximum display
+// column count across unified diff lines.
+func unifiedMaxColumnsFromLines(lines []diffLine) int {
 	longest := 20
 	for _, line := range lines {
 		if n := diffDisplayColumns(line.Text); n > longest {
 			longest = n
 		}
 	}
-	return float32(longest+10) * 7.5
+	return longest
+}
+
+func unifiedTextWidthForColumns(maxCols int, fontSize float32) float32 {
+	return float32(maxCols+10) * diffColumnAdvance(fontSize)
+}
+
+func unifiedRowMinWidthForColumns(maxCols int, fontSize float32) float32 {
+	fs := diffEffectiveFontSize(fontSize)
+	return unifiedTextWidthForColumns(maxCols, fs) + (2*3.5+1.2)*fs + diffHunksIndent + 16
+}
+
+// unifiedMinWidth is the widest rendered line in DIPs at the 11px baseline, so
+// every band can span the same width inside a horizontal scroller.
+func unifiedMinWidth(rows []patchRow) float32 {
+	return unifiedMinWidthFor(rows, diffBaseFontSize)
+}
+
+func unifiedMinWidthFor(rows []patchRow, fontSize float32) float32 {
+	return unifiedMinWidthFromLinesFor(unifiedLines(rows), fontSize)
+}
+
+func unifiedMinWidthFromLines(lines []diffLine) float32 {
+	return unifiedMinWidthFromLinesFor(lines, diffBaseFontSize)
+}
+
+func unifiedMinWidthFromLinesFor(lines []diffLine, fontSize float32) float32 {
+	return unifiedTextWidthForColumns(unifiedMaxColumnsFromLines(lines), fontSize)
 }
 
 // visibleUnifiedLines is the unified view's line list after folding: a folded
@@ -160,11 +229,11 @@ func visibleUnifiedLines(rows []patchRow, fold hunkFold) []diffLine {
 // diffLineBox is the height one line occupies in both the gutter and the text
 // column; keeping the two columns on the same sequence of heights is what aligns
 // them.
-func diffLineBox(kind diffLineKind) float32 {
+func diffLineBox(kind diffLineKind, fontSize float32) float32 {
 	if kind == diffLineHunk {
-		return diffHunkHeaderHeight
+		return diffHunkHeaderHeightFor(fontSize)
 	}
-	return diffRowHeight
+	return diffRowHeightFor(fontSize)
 }
 
 // paintUnifiedRows paints one file change as a single column of line bands.
@@ -187,7 +256,7 @@ func paintUnifiedRows(c *ui.Context, rows []patchRow, st diff.Style, wrap bool, 
 		})
 		return
 	}
-	minWidth := unifiedMinWidth(rows)
+	minWidth := unifiedMinWidthFor(rows, st.FontSize)
 	ui.Row(c).FillWidth().MinWidth(0).Gap(0).AlignItems(ui.Start).Children(func() {
 		ui.Column(c).Width(2*diffNumberWidth(st) + diffSignWidth(st)).Shrink(0).Gap(design.Sp(0.25)).Unselectable().Children(func() {
 			for _, line := range lines {
@@ -240,6 +309,7 @@ func diffLineKindLabel(kind diffLineKind) string {
 // paintDiffGutter paints one line's number and change marker outside the
 // horizontal scroller.
 func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
+	fs := diffEffectiveFontSize(st.FontSize)
 	color := st.FG
 	sign := " "
 	var tint, numberTint ui.Color
@@ -249,7 +319,7 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 	case diffLineDel:
 		color, tint, numberTint, sign = st.Del, st.Del.Alpha(.08), st.Del.Alpha(.16), "-"
 	}
-	row := ui.Row(c).Width(2*diffNumberWidth(st) + diffSignWidth(st)).Height(diffLineBox(line.Kind)).Gap(0).AlignItems(ui.Center).Label("Diff gutter " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).Width(2*diffNumberWidth(st) + diffSignWidth(st)).Height(diffLineBox(line.Kind, fs)).Gap(0).AlignItems(ui.Center).Label("Diff gutter " + diffLineKindLabel(line.Kind))
 	if tint.A > 0 {
 		row.Background(tint)
 	}
@@ -259,7 +329,7 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 		}
 		paintDiffNumberCell(c, line.OldNumber, st, numberTint, true, false)
 		paintDiffNumberCell(c, line.NewNumber, st, numberTint, false, false)
-		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center)
+		ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(fs).TextColor(color).TextAlign(ui.Center)
 	})
 }
 
@@ -267,6 +337,8 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 // with the original's 8px right padding, tertiary ink, and the gutter fill the
 // original gives numbers on changed rows.
 func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color, landmark, wrap bool) {
+	fs := diffEffectiveFontSize(st.FontSize)
+	rowH := diffRowHeightFor(fs)
 	cell := ui.Row(c).Width(diffNumberWidth(st)).Shrink(0).FillHeight()
 	if wrap {
 		cell.AlignItems(ui.Start)
@@ -284,9 +356,9 @@ func paintDiffNumberCell(c *ui.Context, number int, st diff.Style, tint ui.Color
 		if number > 0 {
 			text = strconv.Itoa(number)
 		}
-		numText := ui.Text(c, text).Grow(1).Font("monospace").FontSize(st.FontSize-1).TextColor(st.Muted).TextAlign(ui.End).Padding(0, design.Sp(2), 0, 0).Unselectable()
+		numText := ui.Text(c, text).Grow(1).Font("monospace").FontSize(max(float32(1), fs-1)).TextColor(st.Muted).TextAlign(ui.End).Padding(0, design.Sp(2), 0, 0).Unselectable()
 		if wrap {
-			numText.FixedLineHeight(diffRowHeight)
+			numText.FixedLineHeight(rowH)
 		}
 	})
 }
@@ -298,6 +370,7 @@ func paintDiffText(c *ui.Context, line diffLine, st diff.Style, fold hunkFold) {
 		paintHunkHeader(c, line.Text, line.Hunk, st, fold)
 		return
 	}
+	fs := diffEffectiveFontSize(st.FontSize)
 	color := st.FG
 	var tint ui.Color
 	switch line.Kind {
@@ -308,12 +381,12 @@ func paintDiffText(c *ui.Context, line diffLine, st diff.Style, fold hunkFold) {
 	case diffLineMeta:
 		color = st.File
 	}
-	row := ui.Row(c).FillWidth().Height(diffLineBox(line.Kind)).MinWidth(0).Padding(0, design.Sp(2)).AlignItems(ui.Center).Label("Diff line " + diffLineKindLabel(line.Kind))
+	row := ui.Row(c).FillWidth().Height(diffLineBox(line.Kind, fs)).MinWidth(0).Padding(0, design.Sp(2)).AlignItems(ui.Center).Label("Diff line " + diffLineKindLabel(line.Kind))
 	if tint.A > 0 {
 		row.Background(tint)
 	}
 	row.Children(func() {
-		ui.Text(c, line.Text).Font("monospace").FontSize(st.FontSize).TextColor(color).NoWrap()
+		ui.Text(c, line.Text).Font("monospace").FontSize(fs).TextColor(color).NoWrap()
 	})
 }
 
@@ -327,33 +400,38 @@ type hunkFold struct {
 // paintHunkHeader paints one hunk header. A bound fold turns it into a control
 // that hides the hunk's lines; an unbound one stays a static label.
 func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold hunkFold) {
+	fs := diffEffectiveFontSize(st.FontSize)
+	rowH := diffRowHeightFor(fs)
+	hunkH := diffHunkHeaderHeightFor(fs)
+	hunkLineH := diffHunkHeaderLineHeightFor(fs)
 	folded := fold.collapsed[index]
 	if fold.onToggle == nil {
 		// ReviewDiff.module.css `.hunkHeader`: plain tertiary code text with
 		// 4px/16px padding — no band, no radius.
 		ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(1), design.Sp(4)).Children(func() {
-			ui.Text(c, text).Font("monospace").FontSize(st.FontSize).FixedLineHeight(max(float32(19), st.FontSize+8)).TextColor(st.Hunk).NoWrap()
+			ui.Text(c, text).Font("monospace").FontSize(fs).FixedLineHeight(hunkLineH).TextColor(st.Hunk).NoWrap()
 		})
 		return
 	}
-	row := ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).MinHeight(diffHunkHeaderHeight).Padding(0, design.Sp(4)).AlignItems(ui.Center)
+	row := ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1)).MinHeight(hunkH).Padding(0, design.Sp(4)).AlignItems(ui.Center)
 	row.Children(func() {
 		caption := text
 		if folded {
 			caption = text + "  …"
 		}
 		toggle := coss.Button(c, "", coss.ButtonOptions{
-			Variant: coss.ButtonGhost,
-			Label:   text,
+			Variant:        coss.ButtonGhost,
+			Label:          text,
+			FlexibleHeight: true,
 			Content: func() {
 				if folded {
 					ui.Icon(c, diffChevronRightIcon).Size(9, 9).TextColor(st.Muted).PassThrough()
 				} else {
 					ui.Icon(c, diffChevronDownIcon).Size(9, 9).TextColor(st.Muted).PassThrough()
 				}
-				ui.Text(c, " "+caption).Font("monospace").FontSize(st.FontSize).TextColor(st.Hunk).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				ui.Text(c, " "+caption).Font("monospace").FontSize(fs).FixedLineHeight(hunkLineH).TextColor(st.Hunk).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			},
-		}).FillWidth().MinHeight(22).Padding(0).AlignItems(ui.Start).Tooltip(text)
+		}).FillWidth().MinHeight(rowH).Padding(0).AlignItems(ui.Start).Tooltip(text)
 		if toggle.Clicked() {
 			fold.onToggle(index)
 		}
@@ -366,9 +444,13 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 		paintHunkHeader(c, line.Text, line.Hunk, st, hunkFold{})
 		return
 	}
+	fs := diffEffectiveFontSize(st.FontSize)
+	rowH := diffRowHeightFor(fs)
 	if line.Kind == diffLineMeta {
-		meta := ui.Text(c, line.Text).FillWidth().MinWidth(0).Font("monospace").FontSize(st.FontSize).TextColor(st.File).Padding(design.Sp(0.5), design.Sp(2))
-		if !wrap {
+		meta := ui.Text(c, line.Text).FillWidth().MinWidth(0).Font("monospace").FontSize(fs).TextColor(st.File).Padding(design.Sp(0.5), design.Sp(2))
+		if wrap {
+			meta.FixedLineHeight(rowH)
+		} else {
 			meta.NoWrap()
 		}
 		return
@@ -384,9 +466,9 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 	}
 	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label("Diff line " + diffLineKindLabel(line.Kind))
 	if wrap {
-		row.MinHeight(diffRowHeight).AlignItems(ui.Start)
+		row.MinHeight(rowH).AlignItems(ui.Start)
 	} else {
-		row.Height(diffRowHeight).AlignItems(ui.Center)
+		row.Height(rowH).AlignItems(ui.Center)
 	}
 	if tint.A > 0 {
 		row.Background(tint)
@@ -397,11 +479,11 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 		}
 		paintDiffNumberCell(c, line.OldNumber, st, tint, true, wrap)
 		paintDiffNumberCell(c, line.NewNumber, st, tint, false, wrap)
-		signText := ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
-		text := ui.Text(c, line.Text).Font("monospace").FontSize(st.FontSize).TextColor(color).Grow(1).MinWidth(0)
+		signText := ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(fs).TextColor(color).TextAlign(ui.Center).Unselectable()
+		text := ui.Text(c, line.Text).Font("monospace").FontSize(fs).TextColor(color).Grow(1).MinWidth(0)
 		if wrap {
-			signText.FixedLineHeight(diffRowHeight)
-			text.FixedLineHeight(diffRowHeight)
+			signText.FixedLineHeight(rowH)
+			text.FixedLineHeight(rowH)
 		} else {
 			text.NoWrap()
 		}
@@ -411,6 +493,8 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 // paintSplitCell paints one side of the split view with the same band height and
 // change tint as the unified view.
 func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth float32, st diff.Style, reference func()) {
+	fs := diffEffectiveFontSize(st.FontSize)
+	rowH := diffRowHeightFor(fs)
 	color := st.FG
 	sign := " "
 	var tint ui.Color
@@ -423,9 +507,9 @@ func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth 
 	text := splitCellText(line)
 	row := ui.Row(c).FillWidth().MinWidth(minWidth).Gap(design.Sp(1.5)).Padding(0, design.Sp(1))
 	if wrap {
-		row.MinHeight(diffRowHeight).AlignItems(ui.Start)
+		row.MinHeight(rowH).AlignItems(ui.Start)
 	} else {
-		row.Height(diffRowHeight).AlignItems(ui.Center)
+		row.Height(rowH).AlignItems(ui.Center)
 	}
 	if tint.A > 0 {
 		row.Background(tint)
@@ -438,13 +522,13 @@ func paintSplitCell(c *ui.Context, line string, number int, wrap bool, minWidth 
 		if number > 0 {
 			label = strconv.Itoa(number)
 		}
-		numText := ui.Text(c, label).Width(diffNumberWidth(st) - 6).Shrink(0).Font("monospace").FontSize(st.FontSize - 1).TextColor(st.Muted).TextAlign(ui.End).Unselectable()
-		signText := ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(st.FontSize).TextColor(color).TextAlign(ui.Center).Unselectable()
-		body := ui.Text(c, text).Font("monospace").FontSize(st.FontSize).TextColor(color).Grow(1).MinWidth(0)
+		numText := ui.Text(c, label).Width(diffNumberWidth(st) - 6).Shrink(0).Font("monospace").FontSize(max(float32(1), fs-1)).TextColor(st.Muted).TextAlign(ui.End).Unselectable()
+		signText := ui.Text(c, sign).Width(diffSignWidth(st)).Shrink(0).Font("monospace").FontSize(fs).TextColor(color).TextAlign(ui.Center).Unselectable()
+		body := ui.Text(c, text).Font("monospace").FontSize(fs).TextColor(color).Grow(1).MinWidth(0)
 		if wrap {
-			numText.FixedLineHeight(diffRowHeight)
-			signText.FixedLineHeight(diffRowHeight)
-			body.FixedLineHeight(diffRowHeight)
+			numText.FixedLineHeight(rowH)
+			signText.FixedLineHeight(rowH)
+			body.FixedLineHeight(rowH)
 		} else {
 			body.NoWrap()
 		}

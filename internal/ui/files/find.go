@@ -3,6 +3,7 @@ package files
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -38,7 +39,24 @@ func triggerPreviewFind(m Model) {
 	t.findScrollPending = true
 }
 
+var findSourceMatchesCalls atomic.Int64
+
+func resetFindScanCountForTest() {
+	findSourceMatchesCalls.Store(0)
+}
+
+func (t *FileTab) clearFindCache() {
+	if t == nil {
+		return
+	}
+	t.findCacheValid = false
+	t.findCacheVer = 0
+	t.findCacheQuery = ""
+	t.findCacheMatches = nil
+}
+
 func findSourceMatches(text, query string, lines []sourceLine) []previewMatch {
+	findSourceMatchesCalls.Add(1)
 	if query == "" || text == "" {
 		return nil
 	}
@@ -85,10 +103,24 @@ func findSourceMatches(text, query string, lines []sourceLine) []previewMatch {
 }
 
 func activeFindMatchForTab(t *FileTab, text string, lines []sourceLine) ([]previewMatch, int) {
-	if t == nil || !t.findOpen || t.findQuery == "" {
+	if t == nil || !t.findOpen {
 		return nil, -1
 	}
-	matches := findSourceMatches(text, t.findQuery, lines)
+	if t.findQuery == "" {
+		t.clearFindCache()
+		return nil, -1
+	}
+	ver := t.sourceVersionFor(text)
+	var matches []previewMatch
+	if t.findCacheValid && t.findCacheVer == ver && t.findCacheQuery == t.findQuery {
+		matches = t.findCacheMatches
+	} else {
+		matches = findSourceMatches(text, t.findQuery, lines)
+		t.findCacheValid = true
+		t.findCacheVer = ver
+		t.findCacheQuery = t.findQuery
+		t.findCacheMatches = matches
+	}
 	if len(matches) == 0 {
 		t.findMatchIndex = 0
 		return nil, -1
@@ -124,7 +156,6 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 	}
 	text := previewText(m)
 	_, lineSpans := t.cachedSourceLines(text)
-	matches, activeIdx := activeFindMatchForTab(t, text, lineSpans)
 	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 
 	ui.Row(c.Key("preview-find-bar")).FillWidth().Height(34).Shrink(0).Gap(design.Sp(1.5)).Padding(design.Sp(1), design.Sp(3), design.Sp(1), design.Sp(3)).
@@ -146,13 +177,14 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 				input.Focus()
 				t.findFocusPending = false
 			}
-			if input.Changed() || t.findQuery != t.findLastQuery {
+			queryChanged := input.Changed() || t.findQuery != t.findLastQuery
+			if queryChanged {
 				t.findLastQuery = t.findQuery
 				t.findMatchIndex = 0
-				matches, activeIdx = activeFindMatchForTab(t, text, lineSpans)
-				if activeIdx >= 0 {
-					applyFindJump(t, matches, activeIdx)
-				}
+			}
+			matches, activeIdx := activeFindMatchForTab(t, text, lineSpans)
+			if queryChanged && activeIdx >= 0 {
+				applyFindJump(t, matches, activeIdx)
 			}
 			counter := "0/0"
 			if len(matches) > 0 && activeIdx >= 0 {
@@ -186,6 +218,7 @@ func paintPreviewFindBar(c *ui.Context, m Model, path string, border, muted ui.C
 				t.findFocusPending = false
 				t.findScrollPending = false
 				t.revealMatchPending = false
+				t.clearFindCache()
 			}
 		})
 }

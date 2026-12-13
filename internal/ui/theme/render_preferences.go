@@ -30,8 +30,8 @@ func renderPreferences(p Preferences) Preferences {
 	p.Chat.Family = TextFamily(p.Chat.Family)
 	p.Composer.Family = TextFamily(p.Composer.Family)
 	p.Code.Family = CodeFamily(p.Code.Family)
-	if p.Terminal.Family == "" {
-		p.Terminal.Family = "monospace"
+	if strings.TrimSpace(p.Terminal.Family) == "" {
+		p.Terminal.Family = p.Code.Family
 	}
 	return p
 }

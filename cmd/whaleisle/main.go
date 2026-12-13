@@ -1204,6 +1204,10 @@ const terminalMinBottom = float32(40)
 
 func (s *mainState) toggleTerminal(workspaceRoot string, systemDark bool) {
 	s.mu.Lock()
+	if s.quitting {
+		s.mu.Unlock()
+		return
+	}
 	s.terminalResumePending = false
 	if s.terminalVisible {
 		s.flushTerminalResizeLocked()
@@ -1232,6 +1236,9 @@ func (s *mainState) ensureTerminal(workspaceRoot string, systemDark bool) {
 }
 
 func (s *mainState) ensureTerminalLocked(workspaceRoot string, systemDark bool) {
+	if s.quitting {
+		return
+	}
 	root := strings.TrimSpace(workspaceRoot)
 	if !s.terminalVisible || s.layout.Bottom <= terminalMinBottom || s.terminalResumePending {
 		s.flushTerminalResizeLocked()
@@ -1277,22 +1284,12 @@ func (s *mainState) selectLocalTerminalShell(path string) error {
 	return save(resolved)
 }
 
-func (s *mainState) closeTerminal() {
-	s.mu.Lock()
-	detached := s.terminalSessions.Detach()
-	s.terminalPanel = nil
-	s.terminalShellsNote = ""
-	s.mu.Unlock()
-	if detached == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), terminalCloseTimeout)
-	defer cancel()
-	closeTerminalSessionsWait(ctx, detached)
-}
-
 func (s *mainState) restartTerminal(workspaceRoot string, systemDark bool) {
 	s.mu.Lock()
+	if s.quitting {
+		s.mu.Unlock()
+		return
+	}
 	s.terminalResumePending = false
 	s.terminalPanel = s.terminalSessions.Restart(workspaceRoot, systemDark)
 	s.terminalShellsNote = ""
@@ -2157,6 +2154,7 @@ func (s *mainState) runDSH(ctx context.Context, startupGen uint64, client *dsh.C
 							sessions.OnEmit(eventsOwner, emit)
 							handleModelCatalogEvent(ctx, sessions, emit.Event)
 						}
+						s.projectManager().OnEmit(client, emit)
 						if emit.Event == "authorization/settled" || emit.Event == "credentials/record-updated" {
 							s.refreshProviderOAuth()
 						}
@@ -2753,8 +2751,14 @@ func main() {
 		win.OnClosed(state.suspendMCPHealth)
 		win.OnHide(state.checkpointResumeOnVisibilityChange)
 		win.OnMinimize(state.checkpointResumeOnVisibilityChange)
-		win.OnHide(func() { state.layout.Workspace.PauseContent() })
-		win.OnMinimize(func() { state.layout.Workspace.PauseContent() })
+		win.OnHide(func() {
+			state.layout.Workspace.PauseContent()
+			state.reclaimTransientWebSurfaces()
+		})
+		win.OnMinimize(func() {
+			state.layout.Workspace.PauseContent()
+			state.reclaimTransientWebSurfaces()
+		})
 		flushTerminalResize := func() { state.mu.Lock(); state.flushTerminalResizeLocked(); state.mu.Unlock() }
 		win.OnHide(flushTerminalResize)
 		win.OnMinimize(flushTerminalResize)
@@ -2841,6 +2845,7 @@ func main() {
 		// feature or 30 s after WorkbenchReady.
 		state.registerDeferredStartup(win, userData, !isolatedDesktopRun())
 		registerTerminalShutdownHooks(win.OnClosed, mygo.App.OnQuit, &state)
+		registerHostShutdownHook(mygo.App.OnQuit, &state)
 		mygo.App.OnQuit(state.assistantService().CancelProactiveMonitor)
 		mygo.App.OnQuit(func() {
 			if err := state.flushPendingConfigWrites(); err != nil {
@@ -2884,7 +2889,7 @@ func main() {
 		}
 	})
 
-	if err := mygo.App.Run(); err != nil {
+	if err := runAppWithHostCleanup(mygo.App.Run, &state); err != nil {
 		// The event loop failing is a fatal main-process failure: keep the
 		// diagnostic, then still report the original error.
 		if path := recordShellCrash("main", err.Error(), ""); path != "" {
@@ -3230,6 +3235,12 @@ func startHarness(cfg config.Config) {
 		state.mu.Unlock()
 		state.launcherController().ResetRecoveryRecording()
 		sup.Start()
+		state.mu.Lock()
+		quittingAfterStart := state.quitting
+		state.mu.Unlock()
+		if quittingAfterStart {
+			sup.Stop()
+		}
 	}
 	state.mu.Lock()
 	win := state.win
@@ -3491,7 +3502,7 @@ func mainView(c *ui.Context) {
 			}
 		}
 	}
-	state.selectWorkspaceSessionLocked()
+	reclaimSessionWebSurfaces := state.selectWorkspaceSessionLocked()
 	if state.layout.Workspace == nil {
 		state.layout.Workspace = &frame.WorkspacePanes{}
 	}
@@ -3636,6 +3647,9 @@ func mainView(c *ui.Context) {
 	}
 
 	state.mu.Unlock()
+	if reclaimSessionWebSurfaces != nil {
+		reclaimSessionWebSurfaces()
+	}
 	if !assistantOpen || st.State != harness.Ready {
 		asstSvc.SuspendViews()
 	}
@@ -6221,9 +6235,7 @@ func mainView(c *ui.Context) {
 							filesPaneOpen = true
 						},
 						OnOpenMarket: func() {
-							state.mu.Lock()
-							state.setMainRouteLocked(routeMarket)
-							state.mu.Unlock()
+							state.navigateMainRoute(routeMarket)
 						},
 						SidebarPlugins: state.sidebarPluginEntries(i18n.Locale()),
 						OnOpenSidebarPlugin: func(id string) {
@@ -6233,9 +6245,7 @@ func mainView(c *ui.Context) {
 							state.startCreatorPluginDraft(win, sessions, region)
 						},
 						OnOpenSchedule: func() {
-							state.mu.Lock()
-							state.setMainRouteLocked(routeSchedule)
-							state.mu.Unlock()
+							state.navigateMainRoute(routeSchedule)
 						},
 						OnOpenAssistant: func() {
 							state.openWhaleFromSidebar(win)

@@ -479,9 +479,11 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 							p.active, p.reveal = i, false
 						}
 						rowFg := fg
+						detailFg := muted
 						if i == p.active {
 							button = button.Background(t.Accent)
 							rowFg = t.AccentForeground
+							detailFg = t.AccentForeground
 							if p.reveal {
 								button.ScrollIntoView()
 							}
@@ -506,7 +508,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 									row.Detail = composerText("无沙盒运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。", "Run without a sandbox after an experimental same-model review of every native tool call and PTC inner call.")
 								}
 								if row.Detail != "" {
-									ui.Text(c, row.Detail).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(muted)
+									ui.Text(c, row.Detail).FontSize(design.TextXS.Size).FixedLineHeight(design.TextXS.LineHeight).TextColor(detailFg)
 								}
 							})
 						})

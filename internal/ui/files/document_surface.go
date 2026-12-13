@@ -44,7 +44,7 @@ func (t *Tabs) hideDocumentSurfaces() {
 		if workspace != nil {
 			for _, tab := range workspace.Open {
 				if tab.document.surface != nil {
-					tab.document.surface.SetVisible(false)
+					tab.closeDocumentSurface()
 				}
 			}
 		}
@@ -60,7 +60,7 @@ func syncDocumentSurfaces(m Model) {
 		if workspace != nil {
 			for _, tab := range workspace.Open {
 				if tab.document.surface != nil && (tab != active || !tab.document.enabled || tab.Editing) {
-					tab.document.surface.SetVisible(false)
+					tab.closeDocumentSurface()
 				}
 			}
 		}
@@ -94,16 +94,9 @@ func prepareDocumentViewer(m Model) {
 		}
 		return
 	}
-	if !tab.document.attempted && !tab.Editing {
-		tab.document.attempted = true
-		surface, err := m.OpenDocumentViewer(tab.Path)
-		if err == nil {
-			tab.document.surface = surface
-		}
-	}
 	tab.document.enabled = tabDocumentSurfaceEnabled(tab)
 	if !tab.document.enabled && tab.document.surface != nil {
-		tab.document.surface.SetVisible(false)
+		tab.closeDocumentSurface()
 	}
 }
 
