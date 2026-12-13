@@ -307,6 +307,68 @@ var userMessageContextMemo struct {
 	refs   map[float64][]string
 }
 
+func parseSessionReferenceLabels(raw json.RawMessage) ([]string, bool) {
+	var event struct {
+		Data struct {
+			Source  json.RawMessage `json:"source"`
+			Message *struct {
+				Source json.RawMessage `json:"source"`
+			} `json:"message"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &event) != nil {
+		return nil, false
+	}
+	sourceRaw := event.Data.Source
+	if event.Data.Message != nil {
+		sourceRaw = event.Data.Message.Source
+	}
+	var source struct {
+		Kind       string `json:"kind"`
+		References []struct {
+			Label string `json:"label"`
+		} `json:"references"`
+	}
+	if json.Unmarshal(sourceRaw, &source) != nil || source.Kind != "session-reference" {
+		return nil, false
+	}
+	if len(source.References) == 0 {
+		return nil, true
+	}
+	var labels []string
+	seen := map[string]bool{}
+	for _, reference := range source.References {
+		if reference.Label != "" && !seen[reference.Label] {
+			seen[reference.Label] = true
+			labels = append(labels, reference.Label)
+		}
+	}
+	return labels, true
+}
+
+func parseSkillInvocationName(raw json.RawMessage) (string, bool) {
+	var event struct {
+		Data struct {
+			Source  json.RawMessage `json:"source"`
+			Message *struct {
+				Source json.RawMessage `json:"source"`
+			} `json:"message"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &event) != nil {
+		return "", false
+	}
+	sourceRaw := event.Data.Source
+	if event.Data.Message != nil {
+		sourceRaw = event.Data.Message.Source
+	}
+	var source struct{ Kind, Name string }
+	if json.Unmarshal(sourceRaw, &source) != nil || source.Kind != "skill-invocation" || source.Name == "" {
+		return "", false
+	}
+	return source.Name, true
+}
+
 func userMessageReferenceLabelsView(snap session.ViewState, seq float64) []string {
 	if seq <= 0 {
 		return nil
@@ -317,39 +379,9 @@ func userMessageReferenceLabelsView(snap session.ViewState, seq float64) []strin
 		if message.Seq != seq+1 || message.Kind != session.MessageKindContext || !bytes.Contains(message.Raw, []byte("session-reference")) {
 			continue
 		}
-		var event struct {
-			Data struct {
-				Source  json.RawMessage `json:"source"`
-				Message *struct {
-					Source json.RawMessage `json:"source"`
-				} `json:"message"`
-			} `json:"data"`
+		if labels, ok := parseSessionReferenceLabels(message.Raw); ok {
+			return labels
 		}
-		if json.Unmarshal(message.Raw, &event) != nil {
-			continue
-		}
-		raw := event.Data.Source
-		if event.Data.Message != nil {
-			raw = event.Data.Message.Source
-		}
-		var source struct {
-			Kind       string `json:"kind"`
-			References []struct {
-				Label string `json:"label"`
-			} `json:"references"`
-		}
-		if json.Unmarshal(raw, &source) != nil || source.Kind != "session-reference" {
-			continue
-		}
-		var labels []string
-		seen := map[string]bool{}
-		for _, reference := range source.References {
-			if reference.Label != "" && !seen[reference.Label] {
-				seen[reference.Label] = true
-				labels = append(labels, reference.Label)
-			}
-		}
-		return labels
 	}
 	return nil
 }
@@ -360,24 +392,76 @@ func userMessageSkillNamesView(snap session.ViewState, target session.Message) [
 	}
 	n := snap.MessageCount()
 	hasContext := false
+	sorted := true
+	var prevSeq float64
 	for i := 0; i < n; i++ {
 		message := snap.MessageAt(i)
-		if message.Kind == session.MessageKindContext && bytes.Contains(message.Raw, []byte("skill-invocation")) {
+		if i > 0 && message.Seq < prevSeq {
+			sorted = false
+		}
+		prevSeq = message.Seq
+		if !hasContext && message.Kind == session.MessageKindContext && bytes.Contains(message.Raw, []byte("skill-invocation")) {
 			hasContext = true
-			break
 		}
 	}
 	if !hasContext {
 		return nil
 	}
-	return userMessageSkillNames(snap.FlatMessages(), target)
+	var order []int
+	if !sorted {
+		order = make([]int, n)
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(i, j int) bool {
+			return snap.MessageAt(order[i]).Seq < snap.MessageAt(order[j]).Seq
+		})
+	}
+	var names []string
+	var seen map[string]bool
+	contains := false
+	for pos := 0; pos < n; pos++ {
+		idx := pos
+		if order != nil {
+			idx = order[pos]
+		}
+		message := snap.MessageAt(idx)
+		if message.Kind == session.MessageKindContext {
+			if !bytes.Contains(message.Raw, []byte("skill-invocation")) {
+				continue
+			}
+			if name, ok := parseSkillInvocationName(message.Raw); ok && !seen[name] {
+				if seen == nil {
+					seen = map[string]bool{}
+				}
+				seen[name] = true
+				names = append(names, name)
+			}
+			continue
+		}
+		if message.Role == "user" && message.Kind == session.MessageKindText {
+			contains = contains || message.Seq == target.Seq
+			continue
+		}
+		if contains {
+			return names
+		}
+		names, seen = nil, nil
+	}
+	if contains {
+		return names
+	}
+	return nil
 }
 
 func userMessageContextFacts(snap session.ViewState, target session.Message) (labels, skills []string) {
 	if target.Seq <= 0 {
 		return nil, nil
 	}
-	key := snap.HistoryProjectionKey()
+	key := snap.DurableHistoryProjectionKey()
+	if !key.Valid() {
+		key = snap.HistoryProjectionKey()
+	}
 	if !key.Valid() {
 		return userMessageReferenceLabelsView(snap, target.Seq), userMessageSkillNamesView(snap, target)
 	}
@@ -390,33 +474,97 @@ func userMessageContextFacts(snap session.ViewState, target session.Message) (la
 	}
 	userMessageContextMemo.Unlock()
 
-	refsMap := map[float64][]string{}
-	skillsMap := map[float64][]string{}
+	var refsMap map[float64][]string
+	var refSeen map[float64]bool
+	var skillsMap map[float64][]string
 	hasSkillContext := false
+	sorted := true
+	var prevSeq float64
 	n := snap.MessageCount()
 	for i := 0; i < n; i++ {
 		msg := snap.MessageAt(i)
+		if i > 0 && msg.Seq < prevSeq {
+			sorted = false
+		}
+		prevSeq = msg.Seq
 		if msg.Kind != session.MessageKindContext {
 			continue
 		}
-		if bytes.Contains(msg.Raw, []byte("session-reference")) && msg.Seq > 1 {
-			if l := userMessageReferenceLabelsView(snap, msg.Seq-1); len(l) > 0 {
-				refsMap[msg.Seq-1] = l
+		if msg.Seq > 1 && bytes.Contains(msg.Raw, []byte("session-reference")) && !refSeen[msg.Seq-1] {
+			if parsed, ok := parseSessionReferenceLabels(msg.Raw); ok {
+				if refSeen == nil {
+					refSeen = map[float64]bool{}
+				}
+				refSeen[msg.Seq-1] = true
+				if len(parsed) > 0 {
+					if refsMap == nil {
+						refsMap = map[float64][]string{}
+					}
+					refsMap[msg.Seq-1] = parsed
+				}
 			}
 		}
-		if bytes.Contains(msg.Raw, []byte("skill-invocation")) {
+		if !hasSkillContext && bytes.Contains(msg.Raw, []byte("skill-invocation")) {
 			hasSkillContext = true
 		}
 	}
 	if hasSkillContext {
-		flat := snap.FlatMessages()
-		for _, msg := range flat {
-			if msg.Role == "user" && msg.Kind == session.MessageKindText && msg.Seq > 0 {
-				if s := userMessageSkillNames(flat, msg); len(s) > 0 {
-					skillsMap[msg.Seq] = s
+		var order []int
+		if !sorted {
+			order = make([]int, n)
+			for i := range order {
+				order[i] = i
+			}
+			sort.SliceStable(order, func(i, j int) bool {
+				return snap.MessageAt(order[i]).Seq < snap.MessageAt(order[j]).Seq
+			})
+		}
+		var names []string
+		var seen map[string]bool
+		var batchUserSeqs []float64
+		userSeqSeen := map[float64]bool{}
+		flushBatch := func() {
+			if len(names) > 0 && len(batchUserSeqs) > 0 {
+				if skillsMap == nil {
+					skillsMap = map[float64][]string{}
+				}
+				for _, seq := range batchUserSeqs {
+					skillsMap[seq] = names
 				}
 			}
+			names = nil
+			seen = nil
+			batchUserSeqs = batchUserSeqs[:0]
 		}
+		for pos := 0; pos < n; pos++ {
+			idx := pos
+			if order != nil {
+				idx = order[pos]
+			}
+			msg := snap.MessageAt(idx)
+			if msg.Kind == session.MessageKindContext {
+				if !bytes.Contains(msg.Raw, []byte("skill-invocation")) {
+					continue
+				}
+				if name, ok := parseSkillInvocationName(msg.Raw); ok && !seen[name] {
+					if seen == nil {
+						seen = map[string]bool{}
+					}
+					seen[name] = true
+					names = append(names, name)
+				}
+				continue
+			}
+			if msg.Role == "user" && msg.Kind == session.MessageKindText {
+				if msg.Seq > 0 && !userSeqSeen[msg.Seq] {
+					userSeqSeen[msg.Seq] = true
+					batchUserSeqs = append(batchUserSeqs, msg.Seq)
+				}
+				continue
+			}
+			flushBatch()
+		}
+		flushBatch()
 	}
 	userMessageContextMemo.Lock()
 	userMessageContextMemo.key = key
@@ -451,24 +599,9 @@ func userMessageSkillNames(messages []session.Message, target session.Message) [
 			if !bytes.Contains(message.Raw, []byte("skill-invocation")) {
 				continue
 			}
-			var event struct {
-				Data struct {
-					Source  json.RawMessage `json:"source"`
-					Message *struct {
-						Source json.RawMessage `json:"source"`
-					} `json:"message"`
-				} `json:"data"`
-			}
-			if json.Unmarshal(message.Raw, &event) == nil {
-				raw := event.Data.Source
-				if event.Data.Message != nil {
-					raw = event.Data.Message.Source
-				}
-				var source struct{ Kind, Name string }
-				if json.Unmarshal(raw, &source) == nil && source.Kind == "skill-invocation" && source.Name != "" && !seen[source.Name] {
-					seen[source.Name] = true
-					names = append(names, source.Name)
-				}
+			if name, ok := parseSkillInvocationName(message.Raw); ok && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
 			}
 			continue
 		}
@@ -498,39 +631,9 @@ func userMessageReferenceLabels(messages []session.Message, seq float64) []strin
 		if message.Seq != seq+1 || message.Kind != session.MessageKindContext || !bytes.Contains(message.Raw, []byte("session-reference")) {
 			continue
 		}
-		var event struct {
-			Data struct {
-				Source  json.RawMessage `json:"source"`
-				Message *struct {
-					Source json.RawMessage `json:"source"`
-				} `json:"message"`
-			} `json:"data"`
+		if labels, ok := parseSessionReferenceLabels(message.Raw); ok {
+			return labels
 		}
-		if json.Unmarshal(message.Raw, &event) != nil {
-			continue
-		}
-		raw := event.Data.Source
-		if event.Data.Message != nil {
-			raw = event.Data.Message.Source
-		}
-		var source struct {
-			Kind       string `json:"kind"`
-			References []struct {
-				Label string `json:"label"`
-			} `json:"references"`
-		}
-		if json.Unmarshal(raw, &source) != nil || source.Kind != "session-reference" {
-			continue
-		}
-		var labels []string
-		seen := map[string]bool{}
-		for _, reference := range source.References {
-			if reference.Label != "" && !seen[reference.Label] {
-				seen[reference.Label] = true
-				labels = append(labels, reference.Label)
-			}
-		}
-		return labels
 	}
 	return nil
 }
