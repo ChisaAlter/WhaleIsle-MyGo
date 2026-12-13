@@ -3,10 +3,13 @@ package browserpreview
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"whaleisle/internal/desktop/htmldocument"
 	"whaleisle/internal/errcopy"
 
 	desktop "whaleisle/internal/desktop/webview"
@@ -284,5 +287,87 @@ func TestControllerSuspendClosesFloatingDocumentAndPictureInPictureImmediately(t
 		miniTab.resumeURL != "https://example.com/video" || miniTab.resumeTitle != "Video" {
 		t.Fatalf("Suspend lost tab recovery metadata: normal=(%q,%q) mini=(%q,%q)",
 			normalTab.resumeURL, normalTab.resumeTitle, miniTab.resumeURL, miniTab.resumeTitle)
+	}
+}
+
+func TestControllerHideClosesFloatingDocumentImmediatelyWhileSelectRetainsIt(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "snapshot.html"), []byte("<!doctype html><p>Floating</p>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var current atomic.Bool
+	current.Store(true)
+	doc, err := htmldocument.OpenWorkspace(root, "snapshot.html", current.Load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+
+	b := NewController(nil)
+	t.Cleanup(b.Close)
+
+	closedHosts := map[*desktop.Host]int{}
+	b.closeHostFn = func(h *desktop.Host) error {
+		closedHosts[h]++
+		return nil
+	}
+
+	docHost := &desktop.Host{}
+	otherHost := &desktop.Host{}
+	miniHost := &desktop.Host{}
+	floatingHost := &desktop.Host{}
+
+	docTab := &Tab{ID: 1, HTML: doc, Draft: "snapshot.html", Host: docHost}
+	otherTab := &Tab{ID: 2, Draft: "https://example.com/other", Host: otherHost}
+	miniTab := &Tab{ID: 3, Draft: "https://example.com/video", Host: miniHost}
+	b.Tabs, b.Active = []*Tab{docTab, otherTab, miniTab}, 0
+	b.mini = &browserMiniPlayer{tab: miniTab, host: miniHost}
+	b.setMiniTab(miniTab)
+
+	floating := &floatingDocumentWindow{
+		tab:  docTab,
+		html: doc,
+		host: floatingHost,
+		done: make(chan struct{}),
+	}
+	b.floatingDocument = floating
+
+	// Switching tabs inside the browser panel must keep the floating document open.
+	b.Select(1)
+	if b.floatingDocument != floating || floating.closed {
+		t.Fatal("Select unexpectedly closed floatingDocument")
+	}
+	if closedHosts[floatingHost] != 0 {
+		t.Fatalf("Select unexpectedly closed floatingDocument host (%d times)", closedHosts[floatingHost])
+	}
+	if closedHosts[docHost] != 1 {
+		t.Fatalf("Select did not reclaim outgoing tab host immediately: closes=%d", closedHosts[docHost])
+	}
+	if !doc.Valid() {
+		t.Fatal("Select invalidated source document lease")
+	}
+
+	// Hiding the browser panel must immediately close the floating document and its host,
+	// while keeping the source document lease valid and preserving the detached mini-player.
+	b.Hide()
+	if b.floatingDocument != nil || !floating.closed {
+		t.Fatal("Hide did not close floatingDocument immediately")
+	}
+	select {
+	case <-floating.done:
+	default:
+		t.Fatal("Hide did not cancel floatingDocument watcher")
+	}
+	if closedHosts[floatingHost] != 1 {
+		t.Fatalf("Hide did not close floatingDocument host exactly once: got %d", closedHosts[floatingHost])
+	}
+	if closedHosts[otherHost] != 1 {
+		t.Fatalf("Hide did not reclaim active tab host: got %d", closedHosts[otherHost])
+	}
+	if !doc.Valid() {
+		t.Fatal("Hide destroyed source document lease")
+	}
+	if b.mini == nil || miniTab.Host != miniHost || closedHosts[miniHost] != 0 {
+		t.Fatalf("Hide unexpectedly reclaimed mini-player: mini=%v host=%v closes=%d", b.mini, miniTab.Host, closedHosts[miniHost])
 	}
 }

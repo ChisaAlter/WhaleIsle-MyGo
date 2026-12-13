@@ -91,7 +91,7 @@ func TestWebViewSecondaryEntrypointsAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header := "# Ratcheted allowlist of production secondary WebView2 entrypoint call sites (desktopwebview.NewHost and previewprocess.CaptureExperimental).\n" +
+	header := "# Ratcheted allowlist of production secondary WebView2 entrypoint call sites (desktopwebview.NewHost, desktopwebview.newHost bypasses, previewprocess.CaptureExperimental, previewprocess.OpenExperimental, previewprocess.StartInteractive, and previewprocess.OpenUIWorkbench.Open).\n" +
 		"# Daily workbench paths must stay at 0 resident WebView2. Update only after explicit code review.\n"
 	assertWebViewRatchetAllowlist(t, sites, filepath.Join("testdata", "webview_secondary_entrypoints_allowlist.txt"), header, "secondary WebView2 entrypoint")
 }
@@ -336,6 +336,62 @@ func aliasCapture(ctx context.Context) {
 	fn := previewprocess.CaptureExperimental
 	_, _ = fn(ctx, previewprocess.Options{}, previewprocess.Document{})
 }
+
+func openExperimentalDirect(ctx context.Context) {
+	_, _ = previewprocess.OpenExperimental(ctx, previewprocess.Options{}, previewprocess.Document{})
+}
+
+func openExperimentalAlias(ctx context.Context) {
+	fn := previewprocess.OpenExperimental
+	_, _ = fn(ctx, previewprocess.Options{}, previewprocess.Document{})
+}
+
+func startInteractiveDirect(ctx context.Context, cancel context.CancelFunc) {
+	previewprocess.StartInteractive(ctx, cancel, previewprocess.InteractiveConfig{})
+}
+
+func startInteractiveAlias(ctx context.Context, cancel context.CancelFunc) {
+	fn := previewprocess.StartInteractive
+	fn(ctx, cancel, previewprocess.InteractiveConfig{})
+}
+
+func openWorkbenchDefault() {
+	previewprocess.DefaultOpenUIWorkbench.Open(previewprocess.OpenUIWorkbenchRequest{})
+}
+
+func openWorkbenchMethodAlias() {
+	fn := previewprocess.DefaultOpenUIWorkbench.Open
+	fn(previewprocess.OpenUIWorkbenchRequest{})
+}
+
+func openWorkbenchReceiverAlias() {
+	wb := &previewprocess.OpenUIWorkbench{}
+	wb.Open(previewprocess.OpenUIWorkbenchRequest{})
+}
+`,
+		"internal/desktop/webview/host.go": `package webview
+
+type Host struct{}
+type HostOptions struct{}
+
+func NewHost(opts HostOptions) (*Host, error) {
+	return newHost(opts, "")
+}
+
+func newHost(opts HostOptions, html string) (*Host, error) {
+	return &Host{}, nil
+}
+`,
+		"internal/desktop/webview/bypass.go": `package webview
+
+func NewBypassHost(opts HostOptions) (*Host, error) {
+	return newHost(opts, "<html/>")
+}
+
+func NewAliasBypassHost(opts HostOptions) (*Host, error) {
+	mk := newHost
+	return mk(opts, "<html/>")
+}
 `,
 		"cmd/demo/unrelated.go": `package main
 import "example.com/other"
@@ -367,6 +423,15 @@ func testOnly() {
 		"cmd/demo/secondary.go :: captureDirect",
 		"cmd/demo/secondary.go :: indirectHostRef",
 		"cmd/demo/secondary.go :: aliasCapture",
+		"cmd/demo/secondary.go :: openExperimentalDirect",
+		"cmd/demo/secondary.go :: openExperimentalAlias",
+		"cmd/demo/secondary.go :: startInteractiveDirect",
+		"cmd/demo/secondary.go :: startInteractiveAlias",
+		"cmd/demo/secondary.go :: openWorkbenchDefault",
+		"cmd/demo/secondary.go :: openWorkbenchMethodAlias",
+		"cmd/demo/secondary.go :: openWorkbenchReceiverAlias",
+		"internal/desktop/webview/bypass.go :: NewBypassHost",
+		"internal/desktop/webview/bypass.go :: NewAliasBypassHost",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("CheckSecondaryWebViewEntrypoints mismatch:\ngot:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))

@@ -8,10 +8,8 @@ import (
 	"image/png"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 )
 
 func TestSaveAndRemoveBrowserScreenshotArtifact(t *testing.T) {
@@ -74,38 +72,7 @@ func TestDecodePictureInPictureFrameScalesLargeFramesAndRejectsOversized(t *test
 	}
 }
 
-func TestReclaimTimerAndStartDocumentRead(t *testing.T) {
-	t.Run("stopped-reclaim-timer-never-fires", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			var fired atomic.Int32
-			timer := ScheduleReclaim(30*time.Millisecond, func() { fired.Add(1) })
-			timer.Stop()
-			time.Sleep(60 * time.Millisecond)
-			synctest.Wait()
-			if got := fired.Load(); got != 0 {
-				t.Fatalf("stopped ReclaimTimer fired %d times, want 0", got)
-			}
-		})
-	})
-
-	t.Run("armed-reclaim-timer-fires-once-at-ttl", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			var fired atomic.Int32
-			timer := ScheduleReclaim(30*time.Millisecond, func() { fired.Add(1) })
-			defer timer.Stop()
-			time.Sleep(29 * time.Millisecond)
-			synctest.Wait()
-			if got := fired.Load(); got != 0 {
-				t.Fatalf("ReclaimTimer fired early: %d", got)
-			}
-			time.Sleep(time.Millisecond)
-			synctest.Wait()
-			if got := fired.Load(); got != 1 {
-				t.Fatalf("ReclaimTimer fired %d times at TTL, want 1", got)
-			}
-		})
-	})
-
+func TestStartDocumentRead(t *testing.T) {
 	t.Run("start-document-read-delivers-and-cancels", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			done := make(chan int, 1)

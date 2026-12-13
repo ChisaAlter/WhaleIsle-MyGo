@@ -208,6 +208,9 @@ func (b *Controller) hideTabsExcept(keep *Tab) {
 			b.reclaimTabNow(t)
 		}
 	}
+	if keep == nil {
+		b.stopFloatingDocument()
+	}
 }
 func (b *Controller) Select(index int) {
 	if index < 0 || index >= len(b.Tabs) {
