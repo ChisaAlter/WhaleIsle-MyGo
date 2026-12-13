@@ -412,8 +412,8 @@ func View(c *ui.Context, m Model) {
 			return
 		}
 		if p.notice != "" && len(p.panes) > 0 {
-			ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
-				ui.Text(c, p.notice).FontSize(11).TextColor(muted).Grow(1)
+			ui.Row(c).Absolute().Top(design.Sp(1)).Right(design.Sp(3)).Gap(design.Sp(1.5)).AlignItems(ui.Center).Padding(design.Sp(0.5), design.Sp(2)).Radius(design.RadiusMD).Background(c.Theme().Surface).Border(design.BorderWidth/2, c.Theme().Border).Children(func() {
+				ui.Text(c, p.notice).FontSize(11).TextColor(muted)
 				if widgets.Button(c, colors, terminalLabel("关闭提示", "Dismiss"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
 					p.notice = ""
 				}
