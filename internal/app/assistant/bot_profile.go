@@ -11,11 +11,10 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	dshbotstore "whaleisle/internal/store/dshbot"
-	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
 
-func (s *Service) bindBotAvatarModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
+func (s *Service) bindBotAvatarModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
 	controls := &s.assistantRoutines.Avatar
 	client := s.routineClient(ep, k.BotID)
 	current := func() bool { return client != nil && parentCurrent() && s.roomClient(ep) == client }
@@ -30,7 +29,7 @@ func (s *Service) bindBotAvatarModel(m *assistantui.RoutineModel, ep harness.End
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		return readBotCapabilityStatus(ctx, client, rpc, k.BotID, live)
 	}
-	m.Avatar = assistantui.BotAvatarModel{
+	m.Avatar = dshbotstore.BotAvatarModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -121,7 +120,7 @@ func (s *Service) bindBotAvatarModel(m *assistantui.RoutineModel, ep harness.End
 	s.bindBotAvatarImageActions(&m.Avatar, k, current, viewCurrent)
 }
 
-func (s *Service) bindBotAvatarImageActions(m *assistantui.BotAvatarModel, k dshbotstore.RoutineScope, current, viewCurrent func() bool) {
+func (s *Service) bindBotAvatarImageActions(m *dshbotstore.BotAvatarModel, k dshbotstore.RoutineScope, current, viewCurrent func() bool) {
 	controls := &s.assistantRoutines.Avatar
 	host := s.safeHost()
 	m.OnChooseImage = func() {
@@ -180,7 +179,7 @@ func (s *Service) bindBotAvatarImageActions(m *assistantui.BotAvatarModel, k dsh
 	}
 }
 
-func (s *Service) bindBotCapabilityModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
+func (s *Service) bindBotCapabilityModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
 	controls := &s.assistantRoutines.Capabilities
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
@@ -198,7 +197,7 @@ func (s *Service) bindBotCapabilityModel(m *assistantui.RoutineModel, ep harness
 		value, err := rpc.DshbotCapabilities(ctx, k.BotID)
 		return value, authErr == nil && writable, err
 	}
-	m.Capabilities = assistantui.BotCapabilityModel{
+	m.Capabilities = dshbotstore.BotCapabilityModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -281,7 +280,7 @@ func (s *Service) bindBotCapabilityModel(m *assistantui.RoutineModel, ep harness
 	}
 }
 
-func (s *Service) bindBotMemoryModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
+func (s *Service) bindBotMemoryModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
 	controls := &s.assistantRoutines.Memory
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
@@ -308,7 +307,7 @@ func (s *Service) bindBotMemoryModel(m *assistantui.RoutineModel, ep harness.End
 		}
 		return bot, authErr == nil && writable, nil
 	}
-	m.Memory = assistantui.BotMemoryModel{
+	m.Memory = dshbotstore.BotMemoryModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -427,7 +426,7 @@ func (s *Service) bindBotMemoryModel(m *assistantui.RoutineModel, ep harness.End
 	}
 }
 
-func (s *Service) bindBotMemoryReviewModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
+func (s *Service) bindBotMemoryReviewModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
 	controls := &s.assistantRoutines.MemoryReview
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
@@ -444,7 +443,7 @@ func (s *Service) bindBotMemoryReviewModel(m *assistantui.RoutineModel, ep harne
 		value, err := rpc.DshbotCapabilities(ctx, k.BotID)
 		return value, authErr == nil && writable, err
 	}
-	m.MemoryReview = assistantui.BotMemoryReviewModel{
+	m.MemoryReview = dshbotstore.BotMemoryReviewModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -527,7 +526,7 @@ func (s *Service) bindBotMemoryReviewModel(m *assistantui.RoutineModel, ep harne
 	}
 }
 
-func (s *Service) bindBotNotifyModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
+func (s *Service) bindBotNotifyModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
 	controls := &s.assistantRoutines.Notify
 	client := s.routineClient(ep, k.BotID)
 	current := func() bool { return client != nil && parentCurrent() && s.roomClient(ep) == client }
@@ -542,7 +541,7 @@ func (s *Service) bindBotNotifyModel(m *assistantui.RoutineModel, ep harness.End
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		return readBotCapabilityStatus(ctx, client, rpc, k.BotID, live)
 	}
-	m.Notify = assistantui.BotNotifyModel{
+	m.Notify = dshbotstore.BotNotifyModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -630,12 +629,12 @@ func (s *Service) bindBotNotifyModel(m *assistantui.RoutineModel, ep harness.End
 	}
 }
 
-func (s *Service) bindBotObjectiveModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
+func (s *Service) bindBotObjectiveModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
 	controls := &s.assistantRoutines.Objective
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
 	rpc := s.safeHost().PluginRPCClient(ep)
-	m.Objective = assistantui.BotObjectiveModel{
+	m.Objective = dshbotstore.BotObjectiveModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -713,7 +712,7 @@ func (s *Service) bindBotObjectiveModel(m *assistantui.RoutineModel, ep harness.
 	}
 }
 
-func (s *Service) bindBotObjectiveConfigModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
+func (s *Service) bindBotObjectiveConfigModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, current func() bool) {
 	controls := &s.assistantRoutines.ObjectiveConfig
 	snapshot := controls.Snapshot(k).Value
 	viewCurrent := func() bool { return current() && controls.ViewCurrent(k, snapshot.Generation) }
@@ -730,7 +729,7 @@ func (s *Service) bindBotObjectiveConfigModel(m *assistantui.RoutineModel, ep ha
 		value, err := rpc.DshbotCapabilities(ctx, k.BotID)
 		return value, authErr == nil && writable, err
 	}
-	m.ObjectiveConfig = assistantui.BotObjectiveConfigModel{
+	m.ObjectiveConfig = dshbotstore.BotObjectiveConfigModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -813,7 +812,7 @@ func (s *Service) bindBotObjectiveConfigModel(m *assistantui.RoutineModel, ep ha
 	}
 }
 
-func (s *Service) bindBotRouteModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
+func (s *Service) bindBotRouteModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
 	controls := &s.assistantRoutines.Route
 	client := s.routineClient(ep, k.BotID)
 	current := func() bool { return client != nil && parentCurrent() && s.roomClient(ep) == client }
@@ -873,7 +872,7 @@ func (s *Service) bindBotRouteModel(m *assistantui.RoutineModel, ep harness.Endp
 		}
 		return out, authErr == nil && writable, nil
 	}
-	m.Route = assistantui.BotRouteModel{
+	m.Route = dshbotstore.BotRouteModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -976,7 +975,7 @@ func (s *Service) ObserveBotRoute() {
 	}
 }
 
-func (s *Service) bindBotSenderPolicyModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
+func (s *Service) bindBotSenderPolicyModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
 	controls := &s.assistantRoutines.SenderPolicy
 	client := s.routineClient(ep, k.BotID)
 	current := func() bool { return client != nil && parentCurrent() && s.roomClient(ep) == client }
@@ -1004,7 +1003,7 @@ func (s *Service) bindBotSenderPolicyModel(m *assistantui.RoutineModel, ep harne
 		}
 		return out, authErr == nil && writable, nil
 	}
-	m.SenderPolicy = assistantui.BotSenderPolicyModel{
+	m.SenderPolicy = dshbotstore.BotSenderPolicyModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {
@@ -1098,7 +1097,7 @@ func (s *Service) bindBotSenderPolicyModel(m *assistantui.RoutineModel, ep harne
 	}
 }
 
-func (s *Service) bindBotTextProfileModel(m *assistantui.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
+func (s *Service) bindBotTextProfileModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, k dshbotstore.RoutineScope, parentCurrent func() bool) {
 	controls := &s.assistantRoutines.TextProfile
 	client := s.routineClient(ep, k.BotID)
 	current := func() bool { return client != nil && parentCurrent() && s.roomClient(ep) == client }
@@ -1113,7 +1112,7 @@ func (s *Service) bindBotTextProfileModel(m *assistantui.RoutineModel, ep harnes
 	read := func(ctx context.Context, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 		return readBotCapabilityStatus(ctx, client, rpc, k.BotID, live)
 	}
-	m.TextProfile = assistantui.BotTextProfileModel{
+	m.TextProfile = dshbotstore.BotTextProfileModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {

@@ -13,7 +13,7 @@ import (
 	"whaleisle/internal/harness"
 	"whaleisle/internal/state"
 	assiststore "whaleisle/internal/store/assistant"
-	assistantui "whaleisle/internal/ui/assistant"
+	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -72,9 +72,9 @@ func (s *Service) whaleSettingsOwner(ep harness.Endpoint) (*dsh.Client, string) 
 }
 
 // WhalePreferencesModel builds the Whale model/IM/skill preferences editor model.
-func (s *Service) WhalePreferencesModel(ep harness.Endpoint) assistantui.WhalePreferencesModel {
+func (s *Service) WhalePreferencesModel(ep harness.Endpoint) dshbotstore.WhalePreferencesModel {
 	if s == nil {
-		return assistantui.WhalePreferencesModel{}
+		return dshbotstore.WhalePreferencesModel{}
 	}
 	host := s.safeHost()
 	client, hostKey := s.whaleSettingsOwner(ep)
@@ -161,7 +161,7 @@ func (s *Service) WhalePreferencesModel(ep harness.Endpoint) assistantui.WhalePr
 	if hostKey == "" {
 		state = assiststore.WhalePreferencesSnapshot{}
 	}
-	return assistantui.WhalePreferencesModel{
+	return dshbotstore.WhalePreferencesModel{
 		State:     state,
 		OnRefresh: func() { run(nil) },
 		OnEdit: func(route pluginrpc.WhaleModelRoute, im bool) {
@@ -184,9 +184,9 @@ func (s *Service) WhalePreferencesModel(ep harness.Endpoint) assistantui.WhalePr
 }
 
 // WhaleSettingsModel builds the Whale identity/persona/memory settings editor model.
-func (s *Service) WhaleSettingsModel(ep harness.Endpoint) assistantui.WhaleSettingsModel {
+func (s *Service) WhaleSettingsModel(ep harness.Endpoint) dshbotstore.WhaleSettingsModel {
 	if s == nil {
-		return assistantui.WhaleSettingsModel{}
+		return dshbotstore.WhaleSettingsModel{}
 	}
 	host := s.safeHost()
 	client, hostKey := s.whaleSettingsOwner(ep)
@@ -294,7 +294,7 @@ func (s *Service) WhaleSettingsModel(ep harness.Endpoint) assistantui.WhaleSetti
 	if hostKey == "" {
 		state = assiststore.WhaleSettingsSnapshot{}
 	}
-	return assistantui.WhaleSettingsModel{
+	return dshbotstore.WhaleSettingsModel{
 		Preferences: preferences,
 		State:       state,
 		OnRefresh: func() {
@@ -438,9 +438,9 @@ func (s *Service) ObserveWhaleNavLabel(ep harness.Endpoint) {
 }
 
 // WhaleTasksModel builds the Whale background reading-task control model.
-func (s *Service) WhaleTasksModel(ep harness.Endpoint) assistantui.WhaleTasksModel {
+func (s *Service) WhaleTasksModel(ep harness.Endpoint) dshbotstore.WhaleTasksModel {
 	if s == nil {
-		return assistantui.WhaleTasksModel{}
+		return dshbotstore.WhaleTasksModel{}
 	}
 	host := s.safeHost()
 	client, hostKey := s.whaleSettingsOwner(ep)
@@ -543,7 +543,7 @@ func (s *Service) WhaleTasksModel(ep harness.Endpoint) assistantui.WhaleTasksMod
 		execute("refresh", "")
 		snap = s.whaleTasks.Snapshot().Value
 	}
-	return assistantui.WhaleTasksModel{
+	return dshbotstore.WhaleTasksModel{
 		State:       snap,
 		OnRefresh:   func() { execute("refresh", "") },
 		OnStart:     func() { execute("start", "") },

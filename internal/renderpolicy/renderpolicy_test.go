@@ -3,15 +3,13 @@ package renderpolicy
 import (
 	"reflect"
 	"testing"
-
-	"whaleisle/internal/desktop/wallpapers"
 )
 
 func TestMinimalKeepsEveryStoredPreferenceWhenOff(t *testing.T) {
 	SetMinimal(false)
 	SetGlass(true)
 	defer SetGlass(false)
-	stored := wallpapers.Preferences{
+	stored := WallpaperPreferences{
 		SkinWallpaperEnabled: true,
 		CursorEnabled:        true,
 		Effect:               "gradient",
@@ -30,7 +28,7 @@ func TestMinimalKeepsEveryStoredPreferenceWhenOff(t *testing.T) {
 }
 
 func TestMinimalPausesEveryEffectWithoutEditingTheStore(t *testing.T) {
-	stored := wallpapers.Preferences{
+	stored := WallpaperPreferences{
 		SkinWallpaperEnabled: true,
 		CursorEnabled:        true,
 		MetallicButtons:      true,
@@ -91,7 +89,7 @@ func TestGlassThemeIsOffByDefaultAndPaintsNoBackdrop(t *testing.T) {
 	if Glass() || !NoBackdrop() {
 		t.Fatal("the glass theme must start off")
 	}
-	stored := wallpapers.Preferences{SkinWallpaperEnabled: true, CursorEnabled: true, Effect: "gradient", EffectExplicit: true, Transparent: true, Glass: 35, Terminal: 45}
+	stored := WallpaperPreferences{SkinWallpaperEnabled: true, CursorEnabled: true, Effect: "gradient", EffectExplicit: true, Transparent: true, Glass: 35, Terminal: 45}
 	got := Background(stored)
 	if got.Effect != "none" || got.SkinWallpaperEnabled || got.Transparent || got.Glass != 100 || got.Terminal != 100 {
 		t.Fatalf("glass theme off still paints a backdrop: %+v", got)

@@ -6,49 +6,12 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/store/storelocale"
 )
 
-var DshbotCapabilityGroups = []string{"tools", "skills", "mcp"}
+var DshbotCapabilityGroups = dshapi.DshbotCapabilityGroups
 
-type DshbotCapabilityPolicy struct {
-	Mode  string   `json:"mode"`
-	Names []string `json:"names"`
-}
-type DshbotCapabilityPolicies map[string]DshbotCapabilityPolicy
-type DshbotCapabilityEntry struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}
-type DshbotCapabilityCatalog struct {
-	Tools           []DshbotCapabilityEntry `json:"tools"`
-	Skills          []DshbotCapabilityEntry `json:"skills"`
-	MCP             []DshbotCapabilityEntry `json:"mcp"`
-	Active          bool                    `json:"active"`
-	SkillsAvailable bool                    `json:"skillsAvailable"`
-}
-
-func (c DshbotCapabilityCatalog) Entries(group string) []DshbotCapabilityEntry {
-	switch group {
-	case "tools":
-		return c.Tools
-	case "skills":
-		return c.Skills
-	case "mcp":
-		return c.MCP
-	}
-	return nil
-}
-
-type DshbotCapabilityStatus struct {
-	Bot        DshbotCatalogItem
-	Revision   int
-	Profile    map[string]json.RawMessage
-	Policies   DshbotCapabilityPolicies
-	Catalog    DshbotCapabilityCatalog
-	PeerIDs    []string
-	WriteError string
-}
 type dshbotCapabilityView struct {
 	NS       string `json:"ns"`
 	Revision int    `json:"revision"`
@@ -154,16 +117,6 @@ func (c *Client) DshbotCapabilities(ctx context.Context, id string) (DshbotCapab
 		}
 	}
 	return response.View.status(id, catalog)
-}
-
-type DshbotCapabilityCommand struct {
-	Expected DshbotCapabilityStatus
-	Desired  DshbotCapabilityPolicies
-}
-type DshbotCapabilityReceipt struct {
-	Status    DshbotCapabilityStatus
-	Warnings  []string
-	Attempted bool
 }
 
 func ValidateDshbotCapabilityCommand(cmd DshbotCapabilityCommand) error {

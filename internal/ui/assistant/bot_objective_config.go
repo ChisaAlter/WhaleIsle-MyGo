@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -16,13 +16,7 @@ func botObjectiveConfigAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandSavingMayStartOrResume)
 }
 
-type BotObjectiveConfigModel struct {
-	State                                                dshbotstore.ObjectiveConfigSnapshot
-	HostLabel                                            string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard func()
-	OnChange                                             func(pluginrpc.DshbotObjectiveConfigDraft)
-	OnAcknowledge                                        func(bool)
-}
+type BotObjectiveConfigModel = dshbotstore.BotObjectiveConfigModel
 
 func botObjectiveConfigBlock(c *ui.Context, m BotObjectiveConfigModel, blocked bool, fg, muted, accent ui.Color) {
 	if m.OnRefresh == nil {
@@ -50,7 +44,7 @@ func botObjectiveConfigBlock(c *ui.Context, m BotObjectiveConfigModel, blocked b
 		if s.Status.Bot.ID == "" {
 			return
 		}
-		current, err := pluginrpc.DshbotObjectiveConfigValue(s.Status)
+		current, err := dshapi.DshbotObjectiveConfigValue(s.Status)
 		if err != nil {
 			ui.Text(c, i18n.T(i18n.KeyW4AssistantTheHostReturnedNoCompleteObjectiveFiel)).TextColor(accent)
 			return
@@ -84,7 +78,7 @@ func botObjectiveConfigBlock(c *ui.Context, m BotObjectiveConfigModel, blocked b
 		}
 		r := s.Review
 		before := r.Command.Expected
-		old, _ := pluginrpc.DshbotObjectiveConfigValue(before)
+		old, _ := dshapi.DshbotObjectiveConfigValue(before)
 		ui.Column(c.Key("objective-config-confirmation")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewObjectiveConfiguration2)).Bold().TextColor(fg)
 			ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantObjectiveConfigDiff), m.HostLabel, before.Bot.ID, before.Bot.SessionID, before.Revision, old.Objective, r.Command.Desired.Objective, old.MaxRounds, r.Command.Desired.MaxRounds)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()

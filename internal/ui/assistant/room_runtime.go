@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
@@ -36,12 +36,7 @@ func roomRuntimeErrorSentence(raw json.RawMessage) string {
 	return errcopy.SentenceText(string(raw))
 }
 
-type RoomRuntimeModel struct {
-	State     dshbotstore.RoomRuntimeSnapshot
-	HostLabel string
-	OnRefresh func()
-	OnOpen    func(sessionID string)
-}
+type RoomRuntimeModel = dshbotstore.RoomRuntimeModel
 
 func roomRuntimeOpenLabel() string {
 	return i18n.T(i18n.KeyMiscAssistantOpenMemberSession)
@@ -95,7 +90,7 @@ func roomRuntimeView(c *ui.Context, m RoomRuntimeModel, blocked bool, fg, muted,
 			memCard.Children(func() {
 				ui.Text(c, label+" · Bot "+member.BotID).FontSize(fonttheme.InterfaceSize(13)).FontWeight(600).TextColor(fg)
 				ui.Text(c, fmt.Sprintf(whaleSectionCopy("群聊会话：%s\n成员会话：%s\nHost 状态：%s", "Room session: %s\nMember session: %s\nHost status: %s"), member.RoomSessionID, member.SessionID, status)).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-				if pluginrpc.DshbotRoomRuntimeAttention(member) {
+				if dshapi.DshbotRoomRuntimeAttention(member) {
 					ui.Text(c, i18n.T(i18n.KeyMiscAssistantNeedsAttention)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent)
 				}
 				if len(member.LastError) > 0 {
@@ -105,7 +100,7 @@ func roomRuntimeView(c *ui.Context, m RoomRuntimeModel, blocked bool, fg, muted,
 					ui.Text(c, i18n.T(i18n.KeyMiscAssistantError)+roomRuntimeErrorSentence(member.Error)).FontSize(fonttheme.InterfaceSize(12)).TextColor(danger).Selectable()
 				}
 				if len(member.Pending) > 0 {
-					ui.Text(c, i18n.T(i18n.KeyMiscAssistantPendingItems)+pluginrpc.DshbotRoomRuntimeJSON(member.Pending)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent).Selectable()
+					ui.Text(c, i18n.T(i18n.KeyMiscAssistantPendingItems)+dshapi.DshbotRoomRuntimeJSON(member.Pending)).FontSize(fonttheme.InterfaceSize(12)).TextColor(accent).Selectable()
 				}
 				if member.OpenError != "" {
 					ui.Text(c, errcopy.SentenceText(member.OpenError)).FontSize(fonttheme.InterfaceSize(11)).TextColor(danger).Selectable()
@@ -114,9 +109,9 @@ func roomRuntimeView(c *ui.Context, m RoomRuntimeModel, blocked bool, fg, muted,
 				if m.OnOpen != nil && aButton(c, roomRuntimeOpenLabel(), blocked || !s.Loaded || member.OpenError != "" || member.SessionID == "").Clicked() {
 					m.OnOpen(member.SessionID)
 				}
-				ui.Text(c, i18n.T(i18n.KeyMiscAssistantCompleteMemberRecord)+pluginrpc.DshbotRoomRuntimeJSON(member.Raw)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+				ui.Text(c, i18n.T(i18n.KeyMiscAssistantCompleteMemberRecord)+dshapi.DshbotRoomRuntimeJSON(member.Raw)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 			})
 		}
-		ui.Text(c, i18n.T(i18n.KeyMiscAssistantCompleteRuntimeResponse)+pluginrpc.DshbotRoomRuntimeJSON(s.Data.Raw)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
+		ui.Text(c, i18n.T(i18n.KeyMiscAssistantCompleteRuntimeResponse)+dshapi.DshbotRoomRuntimeJSON(s.Data.Raw)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted).Selectable()
 	})
 }

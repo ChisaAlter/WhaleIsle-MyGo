@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/i18n"
 )
@@ -18,7 +18,7 @@ func roomTextOptional(s string) string {
 	}
 	return s
 }
-func roomEditTextReview(cmd pluginrpc.DshbotRoomEditCommand) string {
+func roomEditTextReview(cmd dshapi.DshbotRoomEditCommand) string {
 	if cmd.Values.Text == nil {
 		return ""
 	}

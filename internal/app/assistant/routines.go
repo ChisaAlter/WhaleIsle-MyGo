@@ -9,7 +9,6 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
 	dshbotstore "whaleisle/internal/store/dshbot"
-	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -25,9 +24,9 @@ func (s *Service) routineClient(ep harness.Endpoint, botID string) *dsh.Client {
 
 // RoutinesModel builds the Bot routines, trigger, memory, capabilities, objective,
 // route, avatar, notify, sender-policy, and text-profile composite model.
-func (s *Service) RoutinesModel(ep harness.Endpoint, botID string) assistantui.RoutineModel {
+func (s *Service) RoutinesModel(ep harness.Endpoint, botID string) dshbotstore.RoutineModel {
 	if s == nil {
-		return assistantui.RoutineModel{}
+		return dshbotstore.RoutineModel{}
 	}
 	host := s.safeHost()
 	client := s.routineClient(ep, botID)
@@ -71,7 +70,7 @@ func (s *Service) RoutinesModel(ep harness.Endpoint, botID string) assistantui.R
 		}()
 	}
 	snapshot := s.assistantRoutines.Snapshot(scope).Value
-	model := assistantui.RoutineModel{
+	model := dshbotstore.RoutineModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: refresh,
@@ -162,9 +161,9 @@ func (s *Service) RoutinesModel(ep harness.Endpoint, botID string) assistantui.R
 }
 
 // RoutineCreateModel builds the routine creation draft/review model for a Bot.
-func (s *Service) RoutineCreateModel(ep harness.Endpoint, botID string, source dshbotstore.RoutineSnapshot, refresh func()) assistantui.RoutineCreateModel {
+func (s *Service) RoutineCreateModel(ep harness.Endpoint, botID string, source dshbotstore.RoutineSnapshot, refresh func()) dshbotstore.RoutineCreateModel {
 	if s == nil {
-		return assistantui.RoutineCreateModel{}
+		return dshbotstore.RoutineCreateModel{}
 	}
 	host := s.safeHost()
 	client := s.routineClient(ep, botID)
@@ -184,7 +183,7 @@ func (s *Service) RoutineCreateModel(ep harness.Endpoint, botID string, source d
 		return client != nil && s.routineClient(ep, botID) == client && s.assistantRoutines.Bound(source.Scope, binding)
 	}
 	rpc := host.PluginRPCClient(ep)
-	return assistantui.RoutineCreateModel{
+	return dshbotstore.RoutineCreateModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		BotName:   source.BotName,
@@ -272,7 +271,7 @@ func (s *Service) RoutineCreateModel(ep harness.Endpoint, botID string, source d
 	}
 }
 
-func (s *Service) bindRoutineTriggerModel(m *assistantui.RoutineModel, ep harness.Endpoint, scope dshbotstore.RoutineScope, current func() bool) {
+func (s *Service) bindRoutineTriggerModel(m *dshbotstore.RoutineModel, ep harness.Endpoint, scope dshbotstore.RoutineScope, current func() bool) {
 	if _, err := pluginrpc.DshbotRoutineTriggerURL(ep.Origin, m.State.SelectedID); err != nil {
 		m.TriggerUnavailable = i18n.T(i18n.KeyCmdUnsupportedTriggerAddressNoCredentia)
 		return

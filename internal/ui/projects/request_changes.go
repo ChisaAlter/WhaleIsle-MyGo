@@ -5,19 +5,14 @@ import (
 	"github.com/egoist/mygo/ui"
 	"strings"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
-// RequestRevertState is scoped to one controller-admitted card revision, so
-// another expanded card cannot replace its authorization or conflict result.
-type RequestRevertState struct {
-	Known, Allowed bool
-	Error          string
-	Confirm, Ask   func()
-}
+type RequestRevertState = session.ProjectRequestRevertState
 
 func taskDeliveryChangeActions(c *ui.Context, m Model, card projectflow.RequestCard) {
 	actions := requestCardActions(m, card)

@@ -11,36 +11,6 @@ import (
 	"whaleisle/internal/store/storelocale"
 )
 
-type DshbotRouteModel struct {
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ReasoningEffort string `json:"reasoningEffort"`
-}
-type DshbotRouteModelOption struct {
-	Provider, Model, Label, DefaultEffort string
-	Efforts                               []string
-}
-type DshbotRouteWorkspace struct{ ID, Path, Title string }
-type DshbotRouteOptions struct {
-	ModelsKnown, WorkspacesKnown, SessionKnown, WorkspaceLocked bool
-	Default                                                     DshbotRouteModel
-	Models                                                      []DshbotRouteModelOption
-	Workspaces                                                  []DshbotRouteWorkspace
-	ScratchCwd                                                  string
-}
-type DshbotRouteStatus struct {
-	DshbotCapabilityStatus
-	Options DshbotRouteOptions
-}
-type DshbotRouteValues struct {
-	Model       DshbotRouteModel
-	WorkspaceID string
-}
-type DshbotRouteCommand struct {
-	Expected DshbotRouteStatus
-	Values   DshbotRouteValues
-}
-
 func CloneDshbotRoute(s DshbotRouteStatus) DshbotRouteStatus {
 	s.DshbotCapabilityStatus = CloneDshbotCapabilities(s.DshbotCapabilityStatus)
 	s.Options.Models = append([]DshbotRouteModelOption(nil), s.Options.Models...)

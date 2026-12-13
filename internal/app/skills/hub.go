@@ -8,8 +8,8 @@ import (
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
+	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/settings"
 )
 
 const (
@@ -19,7 +19,7 @@ const (
 
 type hubState struct {
 	open, searching, installing bool
-	confirm                     *settings.SkillHubHit
+	confirm                     *settingsstore.SkillHubHit
 	err                         string
 	source                      *session.Store
 	target                      session.SkillTarget
@@ -54,9 +54,9 @@ func (c *Controller) hubScopeCurrent(source *session.Store, target session.Skill
 
 // HubAccess validates the active Skill Hub scope and returns the Settings
 // projection for the Skill Hub dialog.
-func (c *Controller) HubAccess() *settings.SkillHubAccess {
+func (c *Controller) HubAccess() *settingsstore.SkillHubAccess {
 	if c == nil {
-		return &settings.SkillHubAccess{}
+		return &settingsstore.SkillHubAccess{}
 	}
 	c.mu.Lock()
 	open, source, target, epoch := c.hub.open, c.hub.source, c.hub.target, c.hub.epoch
@@ -73,12 +73,12 @@ func (c *Controller) HubAccess() *settings.SkillHubAccess {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	hub := &c.hub
-	var confirm *settings.SkillHubHit
+	var confirm *settingsstore.SkillHubHit
 	if hub.confirm != nil {
 		copy := *hub.confirm
 		confirm = &copy
 	}
-	return &settings.SkillHubAccess{
+	return &settingsstore.SkillHubAccess{
 		Open:             hub.open,
 		Searching:        hub.searching,
 		Installing:       hub.installing,
@@ -256,13 +256,13 @@ func (c *Controller) SearchHub(query string) {
 			if err != nil {
 				c.hub.err = errcopy.Sentence(err)
 			} else {
-				hits := make([]settings.SkillHubHit, 0, len(out))
+				hits := make([]settingsstore.SkillHubHit, 0, len(out))
 				for _, item := range out {
 					status := ""
 					if item.InstallationStatus != nil {
 						status = *item.InstallationStatus
 					}
-					hits = append(hits, settings.SkillHubHit{
+					hits = append(hits, settingsstore.SkillHubHit{
 						SkillName:   item.SkillName,
 						Repo:        item.Repo,
 						Path:        item.Path,

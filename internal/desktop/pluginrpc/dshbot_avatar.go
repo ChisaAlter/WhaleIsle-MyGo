@@ -19,18 +19,6 @@ func DshbotAvatarColors() []string {
 	return []string{"ink", "brown", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "grey"}
 }
 
-type DshbotAvatarValues struct {
-	Kind    string `json:"kind"`
-	Shape   string `json:"shape,omitempty"`
-	Color   string `json:"color,omitempty"`
-	DataURL string `json:"dataUrl,omitempty"`
-	Crop    string `json:"crop,omitempty"`
-}
-type DshbotAvatarCommand struct {
-	Expected DshbotCapabilityStatus
-	Values   DshbotAvatarValues
-}
-
 func CloneDshbotAvatarCommand(c DshbotAvatarCommand) DshbotAvatarCommand {
 	c.Expected = CloneDshbotCapabilities(c.Expected)
 	return c

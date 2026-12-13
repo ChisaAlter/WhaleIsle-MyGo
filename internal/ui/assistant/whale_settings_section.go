@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -116,7 +116,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 					w.OnEdit("name", name)
 				}
 			})
-			whaleIdentityCommit(nameInput, s.HostKey, !disabled && name != s.Server.Name && pluginrpc.WhaleTextLength(name) <= 64, func() {
+			whaleIdentityCommit(nameInput, s.HostKey, !disabled && name != s.Server.Name && dshapi.WhaleTextLength(name) <= 64, func() {
 				if w.OnEdit != nil {
 					w.OnEdit("name", name)
 				}
@@ -129,7 +129,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 					w.OnEdit("title", title)
 				}
 			})
-			whaleIdentityCommit(titleInput, s.HostKey, !disabled && title != s.Server.UserTitle && pluginrpc.WhaleTextLength(title) <= 64, func() {
+			whaleIdentityCommit(titleInput, s.HostKey, !disabled && title != s.Server.UserTitle && dshapi.WhaleTextLength(title) <= 64, func() {
 				if w.OnEdit != nil {
 					w.OnEdit("title", title)
 				}
@@ -141,7 +141,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 		whaleSectionRow(c, "pet-whale-model", whaleSectionCopy(i18n.T(i18n.KeyW4AssistantModelAndReasoningEffort), "Model and reasoning effort"), whaleSectionCopy(i18n.T(i18n.KeyW4AssistantTheDefaultModelForHerOwnSessionLeave), "The default model for her conversation; leave blank to follow the session default."), fg, muted, border, func() {
 			route := ps.Route
 			labels := []string{whaleSectionCopy(i18n.T(i18n.KeyW4AssistantFollowSessionDefault), "Follow session default")}
-			choices := map[string]pluginrpc.WhaleModelRoute{labels[0]: {ReasoningEffort: route.ReasoningEffort}}
+			choices := map[string]dshapi.WhaleModelRoute{labels[0]: {ReasoningEffort: route.ReasoningEffort}}
 			selected := labels[0]
 			found := route.Provider == "" && route.Model == ""
 			efforts := []string{"", "low", "medium", "high"}
@@ -149,7 +149,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 				for _, model := range group.Models {
 					label := fmt.Sprintf("%d · %s / %s", len(labels), group.Id, model.Id)
 					labels = append(labels, label)
-					choices[label] = pluginrpc.WhaleModelRoute{Provider: group.Id, Model: model.Id, ReasoningEffort: route.ReasoningEffort}
+					choices[label] = dshapi.WhaleModelRoute{Provider: group.Id, Model: model.Id, ReasoningEffort: route.ReasoningEffort}
 					if route.Provider == group.Id && route.Model == model.Id {
 						selected = label
 						found = true
@@ -313,7 +313,7 @@ func WhaleSettingsSection(c *ui.Context, m Model) {
 					limit = 40000
 				}
 				if !(field == "memory" && s.ConfirmClear) {
-					draftLen := pluginrpc.WhaleTextLength(value)
+					draftLen := dshapi.WhaleTextLength(value)
 					aTextarea(c, &value, coss.TextareaOptions{Label: "Whale " + field, MaxLines: 14, Disabled: disabled}).OnChange(func() {
 						if w.OnEdit != nil {
 							w.OnEdit(field, value)

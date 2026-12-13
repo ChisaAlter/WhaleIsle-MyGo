@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
@@ -81,7 +80,7 @@ func dataLocationMemo(k *memoKey, d *DataLocationAccess) {
 		s(d.Current, d.Default, d.Recorded, d.ReadOnlyReason, d.Err, d.LastAction, d.PreviousPath, d.PendingPluginNotice)
 }
 
-func wallpaperPrefsMemo(k *memoKey, p wallpapers.Preferences) {
+func wallpaperPrefsMemo(k *memoKey, p renderpolicy.WallpaperPreferences) {
 	k.s(p.Original, p.Effect, p.Preset, p.Variant, p.CursorEffect, p.CursorPreset).
 		f(p.Glass).f(p.Terminal).f(p.Blur).f(p.Pixelate).f(p.Speed).f(p.CursorSpeed).f(p.CursorSize).
 		u(uint64(p.Count)).

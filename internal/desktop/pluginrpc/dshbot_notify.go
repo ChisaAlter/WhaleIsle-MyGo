@@ -8,11 +8,6 @@ import (
 	"whaleisle/internal/store/storelocale"
 )
 
-type DshbotNotifyCommand struct {
-	Expected DshbotCapabilityStatus
-	Enabled  bool
-}
-
 func CloneDshbotNotifyCommand(c DshbotNotifyCommand) DshbotNotifyCommand {
 	c.Expected = CloneDshbotCapabilities(c.Expected)
 	return c

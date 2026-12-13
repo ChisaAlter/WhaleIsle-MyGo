@@ -3,7 +3,7 @@ package chrome
 import (
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 	"whaleisle/internal/ui/widgets"
@@ -87,7 +87,7 @@ func MaterialSurface(backdrop, f ui.Color) ui.Color { return f.Over(backdrop) }
 // over dark wallpapers, it lifts only as far as needed to restore body-text
 // legibility, still strictly capped at 0.56 (or token itself when higher) so
 // translucent glass popovers never wash out into opaque white fog.
-func MaterialAlphaFor(backdrop, base ui.Color, m Material, p wallpapers.Preferences, dark bool, ink ui.Color) float32 {
+func MaterialAlphaFor(backdrop, base ui.Color, m Material, p renderpolicy.WallpaperPreferences, dark bool, ink ui.Color) float32 {
 	token := MaterialAlpha(m, p, dark)
 	if token <= 0 || ink.A == 0 {
 		return token

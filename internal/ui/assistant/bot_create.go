@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strconv"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/store/session"
@@ -23,19 +23,7 @@ func botCreateConfirmLabel() string {
 	return i18n.T(i18n.KeyMiscAssistantConfirmCreateAndOpenBot)
 }
 
-type BotCreateModel struct {
-	State                                                                 dshbotstore.BotCreateSnapshot
-	HostLabel                                                             string
-	ModelOptions                                                          []session.ModelOption
-	ModelsKnown                                                           bool
-	Workspaces                                                            []session.WorkspaceRow
-	WorkspacesKnown                                                       bool
-	OnSelectModel                                                         func(pluginrpc.DshbotRouteModel)
-	OnRefresh, OnStart, OnReview, OnConfirm, OnDismiss, OnDiscard, OnOpen func()
-	OnChange                                                              func(field, value string)
-	OnAcknowledge                                                         func(bool)
-	OnAdopt                                                               func(id string)
-}
+type BotCreateModel = dshbotstore.BotCreateModel
 
 func botCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.Color) {
 	if assiststore.NormalizeMode(m.Mode) != assiststore.ModeDshbot || m.BotCreate.OnRefresh == nil {
@@ -43,7 +31,7 @@ func botCreateBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.
 	}
 	botCreateView(c, m.BotCreate, m.Busy || m.PluginRPCBusy || !m.DshbotEnabled || !m.HarnessReady, fg, muted, field, border, accent)
 }
-func botCreateReviewText(host string, cmd pluginrpc.DshbotBotCreateCommand) string {
+func botCreateReviewText(host string, cmd dshapi.DshbotBotCreateCommand) string {
 	d := cmd.Draft
 	if d.Provider == "" {
 		d.Provider = i18n.T(i18n.KeyMiscAssistantApplicationDefault)
@@ -192,13 +180,13 @@ func createWorkspacePicker(c *ui.Context, workspaceID string, rows []session.Wor
 func botCreateModelPicker(c *ui.Context, m BotCreateModel, d dshbotstore.BotCreateDraft, disabled bool, muted ui.Color) {
 	defaultLabel := i18n.T(i18n.KeyMiscAssistantApplicationDefault)
 	labels := []string{defaultLabel}
-	choices := map[string]pluginrpc.DshbotRouteModel{defaultLabel: {}}
+	choices := map[string]dshapi.DshbotRouteModel{defaultLabel: {}}
 	selected := defaultLabel
 	var selectedOption *session.ModelOption
 	for i, option := range m.ModelOptions {
 		label := fmt.Sprintf("%d · %s", i+1, option.Label)
 		labels = append(labels, label)
-		choice := pluginrpc.DshbotRouteModel{Provider: option.Provider, Model: option.Model}
+		choice := dshapi.DshbotRouteModel{Provider: option.Provider, Model: option.Model}
 		if option.Reasoning != nil && option.Reasoning.DefaultEffort != nil {
 			choice.ReasoningEffort = *option.Reasoning.DefaultEffort
 		}
@@ -246,7 +234,7 @@ func botCreateModelPicker(c *ui.Context, m BotCreateModel, d dshbotstore.BotCrea
 	ui.Text(c, i18n.T(i18n.KeyMiscAssistantReasoningEffort)).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted)
 	aSelect(c.Key("new-bot-effort-choice"), &effortSelected, effortLabels, "", disabled || selectedOption == nil || selectedOption.Reasoning == nil).FillWidth().OnChange(func() {
 		if effort, ok := efforts[effortSelected]; ok && m.OnSelectModel != nil {
-			m.OnSelectModel(pluginrpc.DshbotRouteModel{Provider: d.Provider, Model: d.Model, ReasoningEffort: effort})
+			m.OnSelectModel(dshapi.DshbotRouteModel{Provider: d.Provider, Model: d.Model, ReasoningEffort: effort})
 		}
 	})
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -12,105 +13,10 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-// Requirements retain one reading state while moving between the header and Sidebar.
-type ObserverState struct {
-	ProjectID            string                             `json:"projectId"`
-	CoordinatorSessionID string                             `json:"coordinatorSessionId"`
-	Host                 string                             `json:"-"`
-	Section              string                             `json:"section"`
-	PendingSection       string                             `json:"-"`
-	Initialized          bool                               `json:"-"`
-	RequestModes         map[string]RequestMode             `json:"requestModes,omitempty"`
-	FloatingOpen, Pinned bool                               `json:"-"`
-	HistoryKind          string                             `json:"historyKind,omitempty"`
-	Scroll               ui.ScrollState                     `json:"-"`
-	Attention            projectflow.RequestPage            `json:"-"`
-	Pages                map[string]projectflow.RequestPage `json:"-"`
-	Cursors              map[string][]string                `json:"-"`
-	CatalogLoaded        map[string]bool                    `json:"-"`
-	CatalogErrors        map[string]string                  `json:"-"`
-	Workbench            WorkbenchState                     `json:"-"`
-	workbenchLayout      WorkbenchLayout                    `json:"-"`
-	libraryRequested     string                             `json:"-"`
-	memoryRequested      string                             `json:"-"`
-	previewSynced        string                             `json:"-"`
-	requestQuery         string
-	ReadingOrder         []string               `json:"readingOrder,omitempty"`
-	OnLoadCatalog        func(string, int)      `json:"-"`
-	OnSearchRequests     func(string)           `json:"-"`
-	RequestSearch        *ObserverRequestSearch `json:"-"`
-	OnPin, OnReturn      func()                 `json:"-"`
-	requests             map[string]projectflow.RequestCard
-	requested            map[string]string
-	reading              string
-}
-type RequestMode struct {
-	Mode      string `json:"mode"`
-	Completed bool   `json:"completed"`
-	Tab       string `json:"tab,omitempty"`
-}
-
-// ObserverReading retains navigation and editor positions without callbacks,
-// controllers or live resources. Host projections are refreshed after attach.
-type ObserverReading struct {
-	Section, HistoryKind string
-	RequestModes         map[string]RequestMode
-	ReadingOrder         []string
-	ScrollX, ScrollY     float32
-}
-
-func (o *ObserverState) Reading() ObserverReading {
-	modes := make(map[string]RequestMode, len(o.RequestModes))
-	for key, mode := range o.RequestModes {
-		modes[key] = mode
-	}
-	return ObserverReading{Section: o.Section, HistoryKind: o.HistoryKind, RequestModes: modes, ReadingOrder: append([]string(nil), o.ReadingOrder...), ScrollX: o.Scroll.X, ScrollY: o.Scroll.Y}
-}
-
-func (o *ObserverState) RestoreReading(r ObserverReading) {
-	o.Section, o.HistoryKind = r.Section, r.HistoryKind
-	o.RequestModes = make(map[string]RequestMode, len(r.RequestModes))
-	for key, mode := range r.RequestModes {
-		o.RequestModes[key] = mode
-	}
-	o.ReadingOrder = append([]string(nil), r.ReadingOrder...)
-	o.Scroll.X, o.Scroll.Y = r.ScrollX, r.ScrollY
-}
-
-func (o *ObserverState) Project(m Model) (projectflow.Project, bool) {
-	if o == nil || o.Host == "" || o.Host != m.ObserverHost || !m.Listing.Available {
-		return projectflow.Project{}, false
-	}
-	for _, p := range m.Listing.Projects {
-		if p.ID == o.ProjectID && p.CoordinatorSessionID == o.CoordinatorSessionID && p.CoordinatorSessionID == m.SelectedSession {
-			return p, true
-		}
-	}
-	return projectflow.Project{}, false
-}
-func (o *ObserverState) RefreshCatalog() {
-	o.RequestSearch = nil
-	o.CatalogLoaded = map[string]bool{}
-	o.CatalogErrors = map[string]string{}
-	o.Attention = projectflow.RequestPage{}
-}
-
-// DetachReads keeps the reading position and edited content while releasing
-// callbacks and making retained Host projections refresh on the next attach.
-func (o *ObserverState) DetachReads() {
-	o.OnLoadCatalog, o.OnSearchRequests, o.OnPin, o.OnReturn = nil, nil, nil, nil
-	o.Workbench.OnLibraryReload = nil
-	o.Workbench.OnMemoryReload = nil
-	o.Workbench.OnProjectReload = nil
-	o.Workbench.OnClose = nil
-	o.RequestSearch = nil
-	o.Initialized = false
-	o.requested = nil
-	o.reading = ""
-	o.requestQuery = ""
-	o.CatalogLoaded = nil
-	o.CatalogErrors = nil
-}
+// ObserverState aliases the shared Project observer reading state contract.
+type ObserverState = session.ProjectObserverState
+type RequestMode = session.ProjectRequestMode
+type ObserverReading = session.ProjectObserverReading
 
 func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 	p, ok := o.Project(m)
@@ -137,19 +43,19 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 		o.Pages[m.RequestKind] = m.RequestPage
 	}
 	if m.RequestCard != nil && m.RequestCard.ProjectID == p.ID {
-		if o.requests == nil {
-			o.requests = map[string]projectflow.RequestCard{}
+		if o.Requests == nil {
+			o.Requests = map[string]projectflow.RequestCard{}
 		}
-		o.requests[m.RequestCard.ID] = *m.RequestCard
-		if !m.Busy && o.reading == m.RequestCard.ID {
-			o.reading = ""
+		o.Requests[m.RequestCard.ID] = *m.RequestCard
+		if !m.Busy && o.ReadingID == m.RequestCard.ID {
+			o.ReadingID = ""
 		}
 	}
 	if !m.Busy && m.Error != "" {
-		o.reading = ""
+		o.ReadingID = ""
 	}
 	root := ui.Column(c).Fill().MinWidth(0).MinHeight(0)
-	m.presentation = ui.Local(root, "requirements-presentation", newProjectPresentation)
+	m.Presentation = ui.Local(root, "requirements-presentation", newProjectPresentation)
 	overlay := m
 	if m.RequestCard != nil {
 		if _, exists := o.RequestModes[m.RequestCard.ID]; exists {
@@ -158,7 +64,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 	}
 	root.Children(func() {
 		colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
-		o.Workbench.ensure(p.ID)
+		o.Workbench.EnsureProject(p.ID)
 		if o.Workbench.DrawerWidth <= 0 {
 			o.Workbench.DrawerWidth = WorkbenchDrawerDefaultWidth
 		}
@@ -180,7 +86,7 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 		}
 		hasContent := HasWorkbenchContent(taskCount, libraryCount)
 		layout := ResolveWorkbenchLayout(width, pref, hasContent, o.Workbench.DrawerWidth)
-		o.workbenchLayout = layout
+		o.WorkbenchLayout = layout
 		if !layout.Open {
 			ui.Column(c).Fill().MinWidth(0).MinHeight(0).Label(tr("项目上下文视图", "Project context tabs")).Children(func() {
 				message := tr("上下文抽屉已收起。", "The context drawer is hidden.")
@@ -316,9 +222,9 @@ func ObserverView(c *ui.Context, m Model, o *ObserverState) {
 		overlay.TeamID = ""
 		overlay.RequestProjectID = ""
 	}
-	materialTransitionDialog(c, m, m.presentation)
+	materialTransitionDialog(c, m, presentationOf(m))
 	projectModals(c, overlay)
-	if !m.Busy && o.OnLoadCatalog != nil && o.reading == "" {
+	if !m.Busy && o.OnLoadCatalog != nil && o.ReadingID == "" {
 		for _, kind := range []string{"current", "completed", "cancelled", "archived"} {
 			if !o.CatalogLoaded[kind] && o.CatalogErrors[kind] == "" {
 				o.OnLoadCatalog(kind, 0)
@@ -337,7 +243,7 @@ func syncWorkbenchPreview(m Model, o *ObserverState, p projectflow.Project) {
 			kind, path = PreviewDocument, m.Documents.SelectedPath
 		}
 	case m.Material != nil && m.Material.ProjectID == p.ID:
-		if o.Workbench.Tab == DrawerMemory && o.memoryRequested == p.ID {
+		if o.Workbench.Tab == DrawerMemory && o.MemoryRequested == p.ID {
 			return
 		}
 		key = "material/" + m.Material.Path
@@ -345,10 +251,10 @@ func syncWorkbenchPreview(m Model, o *ObserverState, p projectflow.Project) {
 	case m.MaterialCollection != nil && m.MaterialCollection.ProjectID == p.ID:
 		key = "materials/" + p.ID
 	}
-	if key == "" || o.previewSynced == key {
+	if key == "" || o.PreviewSynced == key {
 		return
 	}
-	o.previewSynced = key
+	o.PreviewSynced = key
 	o.Workbench.Tab = DrawerLibrary
 	if kind != PreviewNone {
 		o.Workbench.OpenPreview(kind, path)

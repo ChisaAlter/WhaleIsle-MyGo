@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
@@ -16,30 +16,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-type RoutineModel struct {
-	Notify                                             BotNotifyModel
-	Avatar                                             BotAvatarModel
-	SenderPolicy                                       BotSenderPolicyModel
-	TextProfile                                        BotTextProfileModel
-	Route                                              BotRouteModel
-	ObjectiveConfig                                    BotObjectiveConfigModel
-	MemoryReview                                       BotMemoryReviewModel
-	Capabilities                                       BotCapabilityModel
-	Objective                                          BotObjectiveModel
-	Memory                                             BotMemoryModel
-	State                                              dshbotstore.RoutineSnapshot
-	HostLabel                                          string
-	OnRefresh, OnEdit, OnDiscard, OnConfirm, OnDismiss func()
-	OnSelect                                           func(string)
-	OnChange                                           func(field, value string)
-	OnReview                                           func(action string)
-	OnAcknowledgeWatch                                 func(bool)
-	OnPrepareTrigger, OnConfirmTrigger, OnCloseTrigger func()
-	OnAcknowledgeTrigger                               func(bool)
-	OnCopyTrigger                                      func(string)
-	TriggerMaterial                                    func() (string, string)
-	TriggerUnavailable                                 string
-}
+type RoutineModel = dshbotstore.RoutineModel
 
 func routineActionLabel(action string, enabled bool) string {
 	switch action {
@@ -57,7 +34,7 @@ func routineActionLabel(action string, enabled bool) string {
 	}
 	return action
 }
-func routineImpact(cmd pluginrpc.DshbotRoutineCommand) string {
+func routineImpact(cmd dshapi.DshbotRoutineCommand) string {
 	switch cmd.Action {
 	case "delete":
 		return i18n.T(i18n.KeyW4AssistantDeletesThisRoutineAndItsDedicatedNotep)

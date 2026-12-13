@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/renderpolicy"
 )
 
@@ -14,7 +13,7 @@ type BackgroundEffectPreview struct{ clock ambientAnimationClock }
 
 func (p *BackgroundEffectPreview) Close() { p.clock.reset() }
 
-func (p *BackgroundEffectPreview) Draw(settings wallpapers.Preferences, reduced bool) func(*ui.Painter, ui.Rect) {
+func (p *BackgroundEffectPreview) Draw(settings renderpolicy.WallpaperPreferences, reduced bool) func(*ui.Painter, ui.Rect) {
 	var startedAt time.Time
 	return func(painter *ui.Painter, bounds ui.Rect) {
 		if bounds.W <= 0 || bounds.H <= 0 {

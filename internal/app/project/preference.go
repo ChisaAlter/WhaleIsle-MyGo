@@ -16,8 +16,8 @@ import (
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
+	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/settings"
 )
 
 // DevelopmentOverride returns the explicit WHALE_PROJECT environment opt-in value.
@@ -99,14 +99,14 @@ func (m *Manager) LaunchAccess(initial config.Config) (func(context.Context, map
 }
 
 // PreferenceAccess returns the settings UI projection and toggle handler for Project enablement.
-func (m *Manager) PreferenceAccess() *settings.ProjectPreferenceAccess {
+func (m *Manager) PreferenceAccess() *settingsstore.ProjectPreferenceAccess {
 	store := m.configStore()
 	snap := m.hostSnapshot()
 	if store == nil {
 		return nil
 	}
 	view := m.preference.Snapshot(store.Get().ProjectEnabled)
-	a := &settings.ProjectPreferenceAccess{State: view}
+	a := &settingsstore.ProjectPreferenceAccess{State: view}
 	if snap.HasSupervisor {
 		a.OnSet = m.SetPreference
 	}

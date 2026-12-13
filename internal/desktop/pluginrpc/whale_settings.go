@@ -12,18 +12,7 @@ import (
 
 // WhaleSettings is dsh-whale/catalog. This plugin has no revision/CAS field:
 // do not send the unrelated dshbot catalog revision or task namespace.
-type WhaleSettings struct {
-	Name        string `json:"name"`
-	UserTitle   string `json:"userTitle"`
-	PersonaText string `json:"personaText"`
-	Memory      string `json:"memory"`
-	SessionID   string `json:"sessionId"`
-	HomeDir     string `json:"homeDir"`
-}
 
-func (s WhaleSettings) SameIdentity(other WhaleSettings) bool {
-	return s.HomeDir == other.HomeDir && s.SessionID == other.SessionID
-}
 func WhaleTextLength(text string) int { return len(utf16.Encode([]rune(text))) }
 func (c *Client) WhaleSettings(ctx context.Context) (WhaleSettings, error) {
 	raw, err := c.WhaleCatalog(ctx)
@@ -77,11 +66,6 @@ func (c *Client) WhaleClearMemory(ctx context.Context) error {
 }
 
 // Pointer fields ensure this operation never overwrites unrelated settings.
-type WhaleSettingsPatch struct {
-	Name        *string `json:"name,omitempty"`
-	UserTitle   *string `json:"userTitle,omitempty"`
-	PersonaText *string `json:"personaText,omitempty"`
-}
 
 func ValidateWhaleSettingsPatch(p WhaleSettingsPatch) error {
 	if p.Name == nil && p.UserTitle == nil && p.PersonaText == nil {

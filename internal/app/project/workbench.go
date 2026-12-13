@@ -9,7 +9,7 @@ import (
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/projectflow"
-	"whaleisle/internal/ui/projects"
+	"whaleisle/internal/store/session"
 )
 
 var workbenchMaterialPaths = []string{
@@ -21,15 +21,15 @@ var workbenchMaterialPaths = []string{
 
 const maxMemoryExcerptRunes = 96
 
-func (c *Controller) bindWorkbench(win any, m *projects.Model, o *projects.ObserverState) {
+func (c *Controller) bindWorkbench(win any, m *session.ProjectModel, o *session.ProjectObserverState) {
 	if o == nil {
 		return
 	}
 	if o.ProjectID != "" && o.Workbench.ProjectID == "" {
 		o.Workbench.ProjectID = o.ProjectID
 	}
-	m.SearchMemory = func(req projects.MemorySearchRequest, files []projects.MemoryFile) ([]projects.MemoryFile, error) {
-		return projects.LocalMemoryFilter(files, req.Query), nil
+	m.SearchMemory = func(req session.ProjectMemorySearchRequest, files []session.ProjectMemoryFile) ([]session.ProjectMemoryFile, error) {
+		return session.LocalProjectMemoryFilter(files, req.Query), nil
 	}
 	c.syncWorkbenchMemoryFiles(o)
 
@@ -49,30 +49,30 @@ func (c *Controller) bindWorkbench(win any, m *projects.Model, o *projects.Obser
 	}
 }
 
-func (c *Controller) syncWorkbenchMemoryFiles(o *projects.ObserverState) {
+func (c *Controller) syncWorkbenchMemoryFiles(o *session.ProjectObserverState) {
 	if o == nil || o.ProjectID == "" {
 		return
 	}
 	nextFiles := c.projectedMemoryFiles(o.ProjectID)
-	if projects.MemoryContentVersion(o.Workbench.Files) != projects.MemoryContentVersion(nextFiles) {
+	if session.ProjectMemoryContentVersion(o.Workbench.Files) != session.ProjectMemoryContentVersion(nextFiles) {
 		o.Workbench.Files = nextFiles
 	}
 }
 
-func (c *Controller) projectedMemoryFiles(projectID string) []projects.MemoryFile {
+func (c *Controller) projectedMemoryFiles(projectID string) []session.ProjectMemoryFile {
 	c.mgr.mu.Lock()
 	defer c.mgr.mu.Unlock()
 	if projectID == "" || len(c.flow.materials) == 0 {
 		return nil
 	}
-	var files []projects.MemoryFile
+	var files []session.ProjectMemoryFile
 	for _, path := range workbenchMaterialPaths {
 		d := c.flow.materials[projectID+"\x00"+path]
 		if d == nil || !d.Loaded || d.ProjectID != projectID {
 			continue
 		}
 		text := d.Saved
-		files = append(files, projects.MemoryFile{
+		files = append(files, session.ProjectMemoryFile{
 			Name:        d.Path,
 			Description: memoryMaterialDescription(d.Path, text),
 			Modified:    memoryContentDigest(text),
@@ -142,7 +142,7 @@ func (c *Controller) reloadWorkbenchLibrary(win any, projectID string) {
 	c.openDocuments(win, projectID, expectedClient, expectedGen, expectedNav)
 }
 
-func (c *Controller) reloadWorkbenchMemory(win any, o *projects.ObserverState, projectID string) {
+func (c *Controller) reloadWorkbenchMemory(win any, o *session.ProjectObserverState, projectID string) {
 	if projectID == "" {
 		return
 	}
@@ -189,7 +189,7 @@ func (m *Manager) OnEmit(client *dsh.Client, emit dsh.EventsEmit) {
 	}
 
 	m.mu.Lock()
-	var targets []*projects.ObserverState
+	var targets []*session.ProjectObserverState
 	for o, c := range m.observers {
 		if o != nil && c != nil && c.flow.client == client && c.flow.observerOpen && o.ProjectID == event.ProjectID {
 			targets = append(targets, o)
@@ -214,9 +214,9 @@ func (m *Manager) OnEmit(client *dsh.Client, emit dsh.EventsEmit) {
 	})
 }
 
-func parseProjectLiveEvent(emit dsh.EventsEmit) (projects.ProjectLiveEvent, bool) {
+func parseProjectLiveEvent(emit dsh.EventsEmit) (session.ProjectLiveEvent, bool) {
 	if emit.Type != dsh.EventEmit {
-		return projects.ProjectLiveEvent{}, false
+		return session.ProjectLiveEvent{}, false
 	}
 	kind := strings.TrimSpace(emit.Event)
 	kind = strings.TrimPrefix(kind, "dsh-project/")
@@ -224,13 +224,13 @@ func parseProjectLiveEvent(emit dsh.EventsEmit) (projects.ProjectLiveEvent, bool
 	switch kind {
 	case "memory.updated", "library.updated", "project.updated", "coordinator.notified", "project.deleted":
 	default:
-		return projects.ProjectLiveEvent{}, false
+		return session.ProjectLiveEvent{}, false
 	}
 	projectID := extractProjectEventID(emit.Args)
 	if projectID == "" {
-		return projects.ProjectLiveEvent{}, false
+		return session.ProjectLiveEvent{}, false
 	}
-	return projects.ProjectLiveEvent{
+	return session.ProjectLiveEvent{
 		Type:      kind,
 		ProjectID: projectID,
 	}, true

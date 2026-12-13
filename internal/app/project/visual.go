@@ -17,7 +17,6 @@ import (
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
 )
 
 const (
@@ -38,7 +37,7 @@ type visualOwner struct {
 }
 
 type visualPage struct {
-	state             projects.VisualPagePreview
+	state             session.ProjectVisualPagePreview
 	ctx               context.Context
 	cancel            context.CancelFunc
 	captureCancel     context.CancelFunc
@@ -154,7 +153,7 @@ func (c *Controller) visualCurrent(owner visualOwner, state *visualResultsState,
 	return snap.Client == owner.client && c.flow.visualResults == state && state.pages[owner] == page && c.visualOwnerCurrentLocked(owner, snap.Client)
 }
 
-func (c *Controller) bindVisualResults(win any, m *projects.Model) {
+func (c *Controller) bindVisualResults(win any, m *session.ProjectModel) {
 	snap := c.mgr.hostSnapshot()
 	lc := c.mgr.lifecycleContext()
 	c.mgr.mu.Lock()
@@ -173,22 +172,22 @@ func (c *Controller) bindVisualResults(win any, m *projects.Model) {
 	c.mgr.mu.Unlock()
 
 	dark := m.SystemDark
-	m.VisualPage = func(source string, reference projectflow.DeliveryPageReference, width int) projects.VisualPagePreview {
+	m.VisualPage = func(source string, reference projectflow.DeliveryPageReference, width int) session.ProjectVisualPagePreview {
 		nowSnap := c.mgr.hostSnapshot()
 		c.mgr.mu.Lock()
 		f := &c.flow
 		if win == nil || nowSnap.Client != client || f.client != client || f.navigation != navigation || (strings.HasPrefix(source, "delivery:") && f.generation != generation) {
 			c.mgr.mu.Unlock()
-			return projects.VisualPagePreview{}
+			return session.ProjectVisualPagePreview{}
 		}
 		owner, allowed := c.visualOwnerLocked(source, reference, nowSnap.Client)
 		if !allowed {
 			c.mgr.mu.Unlock()
-			return projects.VisualPagePreview{}
+			return session.ProjectVisualPagePreview{}
 		}
 		if width < 1 {
 			c.mgr.mu.Unlock()
-			return projects.VisualPagePreview{Available: true, Loading: true}
+			return session.ProjectVisualPagePreview{Available: true, Loading: true}
 		}
 		width = max(visualMinWidth, min(visualMaxWidth, width))
 		if f.visualResults == nil {
@@ -197,7 +196,7 @@ func (c *Controller) bindVisualResults(win any, m *projects.Model) {
 		state := f.visualResults
 		page := state.pages[owner]
 		if page == nil {
-			page = &visualPage{state: projects.VisualPagePreview{Available: true}, width: width, dark: dark}
+			page = &visualPage{state: session.ProjectVisualPagePreview{Available: true}, width: width, dark: dark}
 			state.pages[owner] = page
 		} else if page.width != width || page.dark != dark {
 			widthChanged := page.width != width
@@ -222,7 +221,7 @@ func (c *Controller) bindVisualResults(win any, m *projects.Model) {
 					page.cancel()
 				}
 				ctx, cancel := context.WithCancel(lc)
-				next := &visualPage{state: projects.VisualPagePreview{Available: true, Opened: true, Loading: true}, ctx: ctx, cancel: cancel, width: page.width, dark: page.dark, opened: true, presented: c.mgr.presentationFrame}
+				next := &visualPage{state: session.ProjectVisualPagePreview{Available: true, Opened: true, Loading: true}, ctx: ctx, cancel: cancel, width: page.width, dark: page.dark, opened: true, presented: c.mgr.presentationFrame}
 				state.pages[owner] = next
 				go c.loadVisualPage(ctx, win, state, owner, next)
 			}
@@ -350,7 +349,7 @@ func (c *Controller) startVisualCaptureLocked(win any, state *visualResultsState
 		if err == nil {
 			err = ctx.Err()
 		}
-		var decoded projects.VisualPagePreview
+		var decoded session.ProjectVisualPagePreview
 		if err == nil && c.mgr.deps.DecodeVisualBitmap != nil {
 			err = c.mgr.deps.DecodeVisualBitmap(&decoded, png)
 		}

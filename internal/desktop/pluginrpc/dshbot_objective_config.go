@@ -10,15 +10,6 @@ import (
 )
 
 // Only the two original individual-Bot objective configuration fields are edited.
-type DshbotObjectiveConfig struct {
-	Objective string
-	MaxRounds int
-}
-type DshbotObjectiveConfigDraft struct{ Objective, MaxRounds string }
-type DshbotObjectiveConfigCommand struct {
-	Expected DshbotCapabilityStatus
-	Desired  DshbotObjectiveConfig
-}
 
 func DshbotObjectiveConfigValue(s DshbotCapabilityStatus) (DshbotObjectiveConfig, error) {
 	var out DshbotObjectiveConfig
@@ -32,9 +23,6 @@ func DshbotObjectiveConfigValue(s DshbotCapabilityStatus) (DshbotObjectiveConfig
 		return out, fmt.Errorf("objective round cap is unavailable; do not guess a default")
 	}
 	return DshbotObjectiveConfig{Objective: text, MaxRounds: int(n)}, nil
-}
-func (v DshbotObjectiveConfig) Draft() DshbotObjectiveConfigDraft {
-	return DshbotObjectiveConfigDraft{Objective: v.Objective, MaxRounds: strconv.Itoa(v.MaxRounds)}
 }
 func ParseDshbotObjectiveConfigDraft(d DshbotObjectiveConfigDraft) (DshbotObjectiveConfig, error) {
 	var out DshbotObjectiveConfig

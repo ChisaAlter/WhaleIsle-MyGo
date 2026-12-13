@@ -10,17 +10,6 @@ import (
 
 // catalog/items is the original visibility command, not bot/update. Its CAS
 // replaces the entire items array; all other catalog fields remain Host-owned.
-type DshbotVisibilityCommand struct {
-	Expected      DshbotBotCatalog
-	ID, SessionID string
-	Hidden        bool
-	UpdatedAt     int64
-}
-type DshbotVisibilityResult struct {
-	Attempted, Rejected bool
-	Catalog             DshbotBotCatalog
-	Item                DshbotBotItem
-}
 
 func CloneDshbotVisibilityCommand(c DshbotVisibilityCommand) DshbotVisibilityCommand {
 	c.Expected = CloneDshbotBotCatalog(c.Expected)

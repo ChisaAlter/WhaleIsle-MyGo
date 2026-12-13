@@ -6,7 +6,7 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/state"
-	"whaleisle/internal/ui/projects"
+	"whaleisle/internal/store/session"
 )
 
 // observerReadingState retains editor and navigation data, not subscriptions,
@@ -16,12 +16,12 @@ type observerReadingState struct {
 	materialKey, teamQuery, searchQuery, section string
 	err                                          *state.Fault
 	teamHistory, history                         bool
-	reading                                      projects.ObserverReading
+	reading                                      session.ProjectObserverReading
 }
 
 type observerIdentity struct{ host, project, coordinator string }
 
-func readingIdentity(o *projects.ObserverState, client *dsh.Client) observerIdentity {
+func readingIdentity(o *session.ProjectObserverState, client *dsh.Client) observerIdentity {
 	return observerIdentity{host: fmt.Sprintf("%p", client), project: o.ProjectID, coordinator: o.CoordinatorSessionID}
 }
 
@@ -63,7 +63,7 @@ func (m *Manager) BeginPresentationFrame() func() {
 
 // CloseObserver releases the current presentation immediately, including a
 // popover dismissed during the same frame in which it was drawn.
-func (m *Manager) CloseObserver(o *projects.ObserverState) {
+func (m *Manager) CloseObserver(o *session.ProjectObserverState) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if c := m.observers[o]; c != nil {
@@ -71,7 +71,7 @@ func (m *Manager) CloseObserver(o *projects.ObserverState) {
 	}
 }
 
-func (m *Manager) closeObserverLocked(o *projects.ObserverState, c *Controller) {
+func (m *Manager) closeObserverLocked(o *session.ProjectObserverState, c *Controller) {
 	f := &c.flow
 	if f.observerOpen {
 		f.observerOpen = false

@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"whaleisle/internal/harness"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 )
@@ -34,7 +34,7 @@ func bootTicker(c *ui.Context, m Model, palette *scenePalette, openLog ...func()
 	line := ""
 	lineColor := palette.log
 	switch {
-	case m.Status.State == harness.Failed && m.StatusText == "":
+	case m.Status.State == state.HarnessFailed && m.StatusText == "":
 		line = bootText("可立即重启，或根据日志调整配置。", "Restart now, or adjust the configuration from the log.")
 	case len(m.Logs) > 0:
 		line = m.Logs[len(m.Logs)-1]
@@ -47,7 +47,7 @@ func bootTicker(c *ui.Context, m Model, palette *scenePalette, openLog ...func()
 	// The dot alone carries the failure colour; the hint line keeps the foot's
 	// own ink (boot.css:432-434,442-444).
 	dotColor := palette.log
-	if m.Status.State == harness.Failed {
+	if m.Status.State == state.HarnessFailed {
 		dotColor = palette.underAlert
 	}
 	const size = 11.5

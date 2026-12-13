@@ -13,18 +13,14 @@ import (
 
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/startuptrace"
+	"whaleisle/internal/state"
 )
 
 // cookiePrefix names the browser-session cookie dsh web sets.
 const cookiePrefix = "dsh-auth-"
 
-// Endpoint is an authenticated dsh web origin.
-type Endpoint struct {
-	// Origin is scheme://host:port, without a path.
-	Origin string
-	// Cookie is the `name=value` pair sent with every request.
-	Cookie string
-}
+// Endpoint aliases the shared authenticated dsh web origin contract.
+type Endpoint = state.HarnessEndpoint
 
 // Redeem trades the one-shot launch token in readyURL for the session
 // cookie. A URL without a token is an open server and needs no cookie.

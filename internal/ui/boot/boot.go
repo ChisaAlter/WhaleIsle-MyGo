@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"whaleisle/internal/errcopy"
-	"whaleisle/internal/harness"
 	"whaleisle/internal/hoststate"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -24,7 +24,7 @@ import (
 
 // Model is the boot page's observable state (filled by the shell).
 type Model struct {
-	Status           harness.Status
+	Status           state.HarnessStatus
 	Logs             []string // newest last; view shows a tail
 	Dark             bool
 	OnCancelRecovery func()
@@ -90,7 +90,7 @@ func WorkbenchStatus(c *ui.Context, m Model, message, configureLabel string) {
 // the status line with its actions and the newest log line at the foot.
 func View(c *ui.Context, m Model) {
 	palette := bootPalette(m.Dark)
-	failed := m.Status.State == harness.Failed
+	failed := m.Status.State == state.HarnessFailed
 
 	root := ui.Column(c).Key("boot-root").Label(bootText("启动加载页", "Startup loading page")).Fill().Radius(bootRadius(c)).Clip()
 	drawer := ui.Local(root, "boot-log-drawer", func() bool { return false })
@@ -202,22 +202,22 @@ func bootCore(c *ui.Context, m Model, palette *scenePalette) {
 			// .status: muted while work runs, the ink when ready, the alert color
 			// on failure (boot.css:301-320), with its dots while starting.
 			statusColor := palette.muted
-			if m.Status.State == harness.Ready {
+			if m.Status.State == state.HarnessReady {
 				statusColor = palette.ink
 			}
-			if m.Status.State == harness.Failed || m.Status.RecoveryCancelled {
+			if m.Status.State == state.HarnessFailed || m.Status.RecoveryCancelled {
 				statusColor = palette.alert
 			}
 			ui.Row(c).Key("boot-status").Gap(design.Sp(1.75)).AlignItems(ui.Center).Margin(design.Sp(6.5), 0, 0, 0).Children(func() {
 				line := m.StatusText
 				if line == "" {
 					line = statusTitle(m.Status)
-					if m.Status.State == harness.Starting && !m.Status.RecoveryCancelled {
+					if m.Status.State == state.HarnessStarting && !m.Status.RecoveryCancelled {
 						line = bootText("启动中", "Starting")
 					}
 				}
 				ui.Text(c, line).FontSize(14).FixedLineHeight(22).TextColor(statusColor).TextAlign(ui.Center).MinWidth(0)
-				if m.Status.State == harness.Starting && !m.Status.RecoveryCancelled {
+				if m.Status.State == state.HarnessStarting && !m.Status.RecoveryCancelled {
 					statusDots(c, statusColor)
 				}
 			})
@@ -249,7 +249,7 @@ func bootCore(c *ui.Context, m Model, palette *scenePalette) {
 				if m.Status.RecoveryScheduled && !m.Status.RecoveryCancelled && m.OnCancelRecovery != nil {
 					bootAction(c, cancelRecoveryLabel(), false, false, palette, m.OnCancelRecovery)
 				}
-				if (m.Status.State == harness.Failed || m.Declined) && !m.Status.RecoveryActive && m.OnConfigure != nil {
+				if (m.Status.State == state.HarnessFailed || m.Declined) && !m.Status.RecoveryActive && m.OnConfigure != nil {
 					bootAction(c, bootText("启动诊断", "Startup diagnostics"), false, false, palette, m.OnConfigure)
 				}
 				if (bootActionsVisible(m.Status) || m.Declined) && m.OnExport != nil {
@@ -265,7 +265,7 @@ func bootCore(c *ui.Context, m Model, palette *scenePalette) {
 // error, only while the page is failed and the status line is its own state's
 // (boot.js keeps the raw message for the log drawer, boot.css:298-306).
 func bootFailureCause(m Model) string {
-	if m.Status.State != harness.Failed || m.StatusText != "" {
+	if m.Status.State != state.HarnessFailed || m.StatusText != "" {
 		return ""
 	}
 	return errcopy.Sentence(m.Status.Err)
@@ -351,8 +351,8 @@ func frameWindow(c *ui.Context) *mygo.Window {
 	return nil
 }
 
-func pluginProgressLine(st harness.Status) string {
-	if st.State != harness.Starting {
+func pluginProgressLine(st state.HarnessStatus) string {
+	if st.State != state.HarnessStarting {
 		return ""
 	}
 	prog := st.PluginLoad
@@ -371,7 +371,7 @@ func pluginProgressLine(st harness.Status) string {
 
 // retryLabel is .actions' leading pill: 重试 for a start failure, 立即重启 for a
 // Host that exited after it was ready (native boot.js:257-259).
-func retryLabel(st harness.Status) string {
+func retryLabel(st state.HarnessStatus) string {
 	if st.RuntimeFailure {
 		return bootText("立即重启", "Restart now")
 	}
@@ -381,7 +381,7 @@ func retryLabel(st harness.Status) string {
 // statusTitle is .status's own text: the state's label, or the recovery
 // sentence the native shell adds. The message behind a failure is not part of
 // it (boot.js:245-262).
-func statusTitle(st harness.Status) string {
+func statusTitle(st state.HarnessStatus) string {
 	if st.RecoveryCancelled {
 		if i18n.Locale() == "en" {
 			return "Automatic recovery cancelled. You can retry manually."
@@ -389,11 +389,11 @@ func statusTitle(st harness.Status) string {
 		return "已取消自动恢复，可手动重试。"
 	}
 	switch st.State {
-	case harness.Starting:
+	case state.HarnessStarting:
 		return i18n.T(KeyStarting)
-	case harness.Ready:
+	case state.HarnessReady:
 		return i18n.T(KeyReady)
-	case harness.Failed:
+	case state.HarnessFailed:
 		// A Host that exited after it was ready is 意外退出; a cold start that
 		// never became ready is a start failure (native boot.js:253-254).
 		if st.RuntimeFailure {
@@ -409,7 +409,7 @@ func statusTitle(st harness.Status) string {
 // sentence from internal/hoststate, which names what happened and the next step.
 // The raw error stays in the logs and never becomes the strip's primary
 // sentence. Exported for the launcher's own banner over the workbench.
-func StatusLine(st harness.Status) string {
+func StatusLine(st state.HarnessStatus) string {
 	if line := hoststate.Of(st).Line; line != "" {
 		return line
 	}
@@ -467,6 +467,6 @@ func logRevision(lines []string) uint64 {
 // Matches installed renderer/boot-recovery.js LOG_ERROR_PATTERN.
 var importantBootLog = regexp.MustCompile(`ERR_[A-Z0-9_]+|Cannot find (?:package|module)|Error \[|plugin tree failed to load|cannot get property|cannot resolve profile bundle`)
 
-func bootActionsVisible(st harness.Status) bool {
-	return st.State == harness.Failed || st.RecoveryActive || st.RecoveryCancelled
+func bootActionsVisible(st state.HarnessStatus) bool {
+	return st.State == state.HarnessFailed || st.RecoveryActive || st.RecoveryCancelled
 }

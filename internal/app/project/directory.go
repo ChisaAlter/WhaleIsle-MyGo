@@ -14,8 +14,6 @@ import (
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
-	"whaleisle/internal/ui/workspacepicker"
 )
 
 type directoryIntent struct {
@@ -30,12 +28,12 @@ type directoryCheck struct {
 func directoryKey(path string) string { return strings.ToLower(filepath.Clean(path)) }
 
 // WorkspaceDirectoryActions builds the directory action entries for registered workspace rows.
-func WorkspaceDirectoryActions(available bool, state func(path string) (active, refused bool), run func(string)) []workspacepicker.DirectoryAction {
+func WorkspaceDirectoryActions(available bool, state func(path string) (active, refused bool), run func(string)) []directorypicker.DirectoryAction {
 	if !available {
 		return nil
 	}
 	picker := false
-	return []workspacepicker.DirectoryAction{{
+	return []directorypicker.DirectoryAction{{
 		ID:     "project.create",
 		Order:  20,
 		Picker: &picker,
@@ -61,7 +59,7 @@ func WorkspaceDirectoryActions(available bool, state func(path string) (active, 
 }
 
 // DirectoryActions builds workspace picker directory actions from cached Project listings and directory checks.
-func (m *Manager) DirectoryActions(win any) []workspacepicker.DirectoryAction {
+func (m *Manager) DirectoryActions(win any) []directorypicker.DirectoryAction {
 	snap := m.hostSnapshot()
 	client := snap.Client
 	cfgStore := m.configStore()
@@ -247,7 +245,7 @@ func (m *Manager) SelectDirectory(ctx context.Context, suggested string) (string
 
 // The Hero option follows the selected Session's cwd, never the application's
 // default workspace. The native source action authorizes only this same owner.
-func (c *Controller) bindHero(win any, m *projects.Model, sessions *session.Store, client *dsh.Client, snapshot session.ViewState) {
+func (c *Controller) bindHero(win any, m *session.ProjectModel, sessions *session.Store, client *dsh.Client, snapshot session.ViewState) {
 	path := snapshot.SelectedCwd
 	if !m.Listing.Available || client == nil || path == "" || directoryKey(path) == directoryKey(snapshot.ScratchCwd) {
 		return

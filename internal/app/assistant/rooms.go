@@ -9,9 +9,9 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/dsh/api"
 	"whaleisle/internal/harness"
+	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/storelocale"
-	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -58,9 +58,9 @@ func (s *Service) isRoomInRoster(ep harness.Endpoint, id string) bool {
 }
 
 // RoomCreateModel builds the room creation draft/review model.
-func (s *Service) RoomCreateModel(ep harness.Endpoint) assistantui.RoomCreateModel {
+func (s *Service) RoomCreateModel(ep harness.Endpoint) dshbotstore.RoomCreateModel {
 	if s == nil {
-		return assistantui.RoomCreateModel{}
+		return dshbotstore.RoomCreateModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -114,7 +114,7 @@ func (s *Service) RoomCreateModel(ep harness.Endpoint) assistantui.RoomCreateMod
 		}
 		s.openCreatedRoom(ep, client, current, item, cwd)
 	}
-	return assistantui.RoomCreateModel{
+	return dshbotstore.RoomCreateModel{
 		State:           snapshot,
 		HostLabel:       ep.Origin,
 		Workspaces:      workspaceOptions,
@@ -330,9 +330,9 @@ func (s *Service) openCreatedRoom(ep harness.Endpoint, client *dsh.Client, curre
 }
 
 // RoomEditModel builds the group room member/profile editor model.
-func (s *Service) RoomEditModel(ep harness.Endpoint, id string) assistantui.RoomEditModel {
+func (s *Service) RoomEditModel(ep harness.Endpoint, id string) dshbotstore.RoomEditModel {
 	if s == nil {
-		return assistantui.RoomEditModel{}
+		return dshbotstore.RoomEditModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -390,7 +390,7 @@ func (s *Service) RoomEditModel(ep harness.Endpoint, id string) assistantui.Room
 			s.UpdateAssistantTasks()
 		}
 	}
-	return assistantui.RoomEditModel{
+	return dshbotstore.RoomEditModel{
 		State:         snapshot,
 		HostLabel:     ep.Origin,
 		OnRefresh:     refresh,
@@ -452,9 +452,9 @@ func (s *Service) ObserveRoomEditor(rendered bool) {
 }
 
 // RoomRuntimeModel builds the room member runtime inspector and member-session opener.
-func (s *Service) RoomRuntimeModel(ep harness.Endpoint, id string) assistantui.RoomRuntimeModel {
+func (s *Service) RoomRuntimeModel(ep harness.Endpoint, id string) dshbotstore.RoomRuntimeModel {
 	if s == nil {
-		return assistantui.RoomRuntimeModel{}
+		return dshbotstore.RoomRuntimeModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -477,7 +477,7 @@ func (s *Service) RoomRuntimeModel(ep harness.Endpoint, id string) assistantui.R
 		return same && selected.DshbotID == id && selected.DshbotOrigin == ep.Origin
 	}
 	rpc := host.PluginRPCClient(ep)
-	return assistantui.RoomRuntimeModel{
+	return dshbotstore.RoomRuntimeModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {

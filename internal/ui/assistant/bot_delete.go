@@ -3,7 +3,7 @@ package assistant
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/chrome"
@@ -24,13 +24,7 @@ func botDeleteEffectsWarning() string {
 	return i18n.T(i18n.KeyW4AssistantDangerousActionDeletesTheTargetSDataA)
 }
 
-type BotDeleteModel struct {
-	State                                    dshbotstore.BotDeleteSnapshot
-	HostLabel, SourceID                      string
-	OnRefresh, OnReview, OnConfirm, OnCancel func()
-	OnIdentity                               func(id, name string)
-	OnAcknowledge                            func(bool)
-}
+type BotDeleteModel = dshbotstore.BotDeleteModel
 
 func botDeleteBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.Color) {
 	if assiststore.NormalizeMode(m.Mode) != assiststore.ModeDshbot || m.BotDelete.OnRefresh == nil {
@@ -38,7 +32,7 @@ func botDeleteBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.
 	}
 	botDeleteView(c, m.BotDelete, m.Busy || m.PluginRPCBusy || !m.DshbotEnabled || !m.HarnessReady, fg, muted, field, border, accent)
 }
-func botDeleteReviewText(host string, p pluginrpc.DshbotBotDeletePlan) string {
+func botDeleteReviewText(host string, p dshapi.DshbotBotDeletePlan) string {
 	return fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantDeletePreviewDetail), host, p.Catalog.Revision, p.Target.Kind, p.Target.ID, p.Target.Name, p.Target.Title, p.Target.SessionID, string(p.Impact))
 }
 func botDeleteReviewConfirmed(r *dshbotstore.BotDeleteReview) bool {

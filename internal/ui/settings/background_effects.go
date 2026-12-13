@@ -2,7 +2,7 @@ package settings
 
 import (
 	"fmt"
-	"whaleisle/internal/desktop/wallpapers"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/i18n"
 	fonttheme "whaleisle/internal/ui/theme"
@@ -11,18 +11,18 @@ import (
 	"whaleisle/internal/ui/design"
 )
 
-func hydrateBackgroundDraft(p *wallpapers.Preferences) {
-	p.Preset = wallpapers.NormalizeEffectPreset(p.Preset)
-	p.Variant = wallpapers.NormalizeEffectVariant(p.Variant)
-	p.Speed = wallpapers.ClampEffectSpeed(p.Speed)
-	p.Count = wallpapers.ClampEffectCount(p.Count)
+func hydrateBackgroundDraft(p *renderpolicy.WallpaperPreferences) {
+	p.Preset = renderpolicy.NormalizeWallpaperEffectPreset(p.Preset)
+	p.Variant = renderpolicy.NormalizeWallpaperEffectVariant(p.Variant)
+	p.Speed = renderpolicy.ClampWallpaperEffectSpeed(p.Speed)
+	p.Count = renderpolicy.ClampWallpaperEffectCount(p.Count)
 	if p.Colors == [7]string{} && p.Preset != "default" && p.Preset != "custom" {
-		p.Colors = wallpapers.PresetColors(p.Preset)
+		p.Colors = renderpolicy.WallpaperPresetColors(p.Preset)
 	}
 }
 
 func backgroundPresetSwatches(id string, custom [7]string, dark bool) []string {
-	colors := wallpapers.PresetColors(id)
+	colors := renderpolicy.WallpaperPresetColors(id)
 	if id == "custom" {
 		colors = custom
 	}
@@ -49,7 +49,7 @@ func backgroundColorSlotLabel(index int) string {
 func backgroundEffectPreference(c *ui.Context, g *WallpaperEditor, fg, muted ui.Color) {
 	anchor := ui.Column(c.Key("background-effect-settings")).FillWidth().MinWidth(0)
 	open := ui.Local(anchor, "open", func() bool { return false })
-	draft := ui.Local(anchor, "draft", func() wallpapers.Preferences {
+	draft := ui.Local(anchor, "draft", func() renderpolicy.WallpaperPreferences {
 		p := g.currentPreferences().Clone()
 		hydrateBackgroundDraft(&p)
 		return p
@@ -74,7 +74,7 @@ func backgroundEffectPreference(c *ui.Context, g *WallpaperEditor, fg, muted ui.
 				hint = providerCopy("已启用；当前壁纸优先显示。", "Enabled; the current wallpaper takes precedence.")
 			}
 			bodyLocalToggle(c, "background-effect-mode", providerCopy("背景特效", "Background effect"), minimalOverrideHint(hint), &enabled, g.Save == nil, fg, muted, func(value bool) {
-				wallpaperChange(c, g, func(p *wallpapers.Preferences) {
+				wallpaperChange(c, g, func(p *renderpolicy.WallpaperPreferences) {
 					p.Effect = "none"
 					if value {
 						p.Effect = "gradient"
@@ -108,7 +108,7 @@ func backgroundEffectPreference(c *ui.Context, g *WallpaperEditor, fg, muted ui.
 			if appearanceChoiceCards(c, "background-preset-cards", &draft.Preset, appearancePresetChoices(false), func(id string) []string {
 				return backgroundPresetSwatches(id, draft.Colors, c.Theme().Dark)
 			}, g.Save == nil || busy) && draft.Preset != "custom" {
-				draft.Colors = wallpapers.PresetColors(draft.Preset)
+				draft.Colors = renderpolicy.WallpaperPresetColors(draft.Preset)
 			}
 		})
 		bodyPreferenceRow(c, "background-variant", providerCopy("动画样式", "Animation style"), "", fg, muted, func() {
@@ -133,7 +133,7 @@ func backgroundEffectPreference(c *ui.Context, g *WallpaperEditor, fg, muted ui.
 		}
 	}, func() {
 		if kGhost(c, providerCopy("恢复默认", "Reset"), g.Save == nil || busy).Clicked() {
-			defaults := wallpapers.Defaults()
+			defaults := renderpolicy.DefaultWallpaperPreferences()
 			draft.Preset, draft.Colors, draft.Speed, draft.Count, draft.Variant = defaults.Preset, defaults.Colors, defaults.Speed, defaults.Count, defaults.Variant
 			g.failure = ""
 		}
@@ -141,14 +141,14 @@ func backgroundEffectPreference(c *ui.Context, g *WallpaperEditor, fg, muted ui.
 			*open = false
 		}
 		if kPrimary(c, providerCopy("保存", "Save"), g.Save == nil || busy).Clicked() {
-			draft.Preset = wallpapers.NormalizeEffectPreset(draft.Preset)
-			draft.Variant = wallpapers.NormalizeEffectVariant(draft.Variant)
-			draft.Speed = wallpapers.ClampEffectSpeed(draft.Speed)
-			draft.Count = wallpapers.ClampEffectCount(draft.Count)
+			draft.Preset = renderpolicy.NormalizeWallpaperEffectPreset(draft.Preset)
+			draft.Variant = renderpolicy.NormalizeWallpaperEffectVariant(draft.Variant)
+			draft.Speed = renderpolicy.ClampWallpaperEffectSpeed(draft.Speed)
+			draft.Count = renderpolicy.ClampWallpaperEffectCount(draft.Count)
 			if !wallpaperColorsValid(g, draft.Colors[:]) {
 				return
 			}
-			if wallpaperChange(c, g, func(p *wallpapers.Preferences) {
+			if wallpaperChange(c, g, func(p *renderpolicy.WallpaperPreferences) {
 				p.Preset, p.Colors, p.Speed, p.Count, p.Variant = draft.Preset, draft.Colors, draft.Speed, draft.Count, draft.Variant
 			}) {
 				g.closeWhenSaved(open)

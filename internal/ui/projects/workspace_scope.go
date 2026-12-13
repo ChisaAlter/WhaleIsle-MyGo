@@ -2,18 +2,15 @@ package projects
 
 import (
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
 )
 
-// WorkspaceScope belongs to one rendered Project conversation. A nil return
-// action means there is no verified ordinary conversation to switch to.
-type WorkspaceScope struct {
-	SessionID, WorkspaceTitle string
-	OnReturn                  func()
-}
+// WorkspaceScope aliases the shared Project workspace scope contract.
+type WorkspaceScope = session.ProjectWorkspaceScope
 
 func ConversationWorkspaceScope(c *ui.Context, m Model, sessionID string, width float32) {
 	scope := m.WorkspaceScope

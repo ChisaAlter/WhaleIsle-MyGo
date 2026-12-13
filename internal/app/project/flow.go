@@ -13,12 +13,12 @@ import (
 	"whaleisle/internal/directorypicker"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/state"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
 )
 
-// Model builds the controller's projects.Model snapshot and binds interactive callbacks.
-func (c *Controller) Model(win any) projects.Model {
+// Model builds the controller's session.ProjectModel snapshot and binds interactive callbacks.
+func (c *Controller) Model(win any) session.ProjectModel {
 	snap := c.mgr.hostSnapshot()
 	cfgStore := c.mgr.configStore()
 	sessions := c.mgr.sessionsStore()
@@ -31,7 +31,7 @@ func (c *Controller) Model(win any) projects.Model {
 			for _, observer := range c.mgr.observers {
 				observer.disposeLocked()
 			}
-			c.mgr.observers = make(map[*projects.ObserverState]*Controller)
+			c.mgr.observers = make(map[*session.ProjectObserverState]*Controller)
 			c.mgr.observerReadings = nil
 		}
 		c.closeMaterialCollectionLocked()
@@ -70,7 +70,7 @@ func (c *Controller) Model(win any) projects.Model {
 	if requestError == "" && f.requestProjectID != "" {
 		requestError = f.requestArchiveNotice
 	}
-	m := projects.Model{
+	m := session.ProjectModel{
 		ArchiveCandidate:  f.archiveCandidate,
 		LifecycleNote:     f.lifecycleNote,
 		AssetDiff:         f.assetDiff,

@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"strings"
 
-	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/theme"
 
@@ -14,7 +14,7 @@ import (
 	"whaleisle/internal/ui/design"
 )
 
-func (g *WallpaperEditor) hasEffectiveWallpaper(p wallpapers.Preferences) bool {
+func (g *WallpaperEditor) hasEffectiveWallpaper(p renderpolicy.WallpaperPreferences) bool {
 	if g.EffectiveImage != nil {
 		return strings.TrimSpace(g.EffectiveImage(p)) != ""
 	}
@@ -23,7 +23,7 @@ func (g *WallpaperEditor) hasEffectiveWallpaper(p wallpapers.Preferences) bool {
 
 // Immediate controls write only their selected fields. The source editor's
 // unfinished name/URL remains a separate catalog draft.
-func (g *WallpaperEditor) changePreference(change func(*wallpapers.Preferences)) bool {
+func (g *WallpaperEditor) changePreference(change func(*renderpolicy.WallpaperPreferences)) bool {
 	previous, next, draft := g.currentPreferences().Clone(), g.currentPreferences().Clone(), g.Prefs.Clone()
 	change(&next)
 	if next.Effect != previous.Effect {
@@ -56,7 +56,7 @@ func (g *WallpaperEditor) changePreference(change func(*wallpapers.Preferences))
 	return true
 }
 
-func wallpaperChange(c *ui.Context, g *WallpaperEditor, change func(*wallpapers.Preferences)) bool {
+func wallpaperChange(c *ui.Context, g *WallpaperEditor, change func(*renderpolicy.WallpaperPreferences)) bool {
 	if !g.changePreference(change) {
 		g.failure = g.Status
 		return false
@@ -77,7 +77,7 @@ func wallpaperColorsValid(g *WallpaperEditor, colors []string) bool {
 // wallpaperImmediateSlider paints the reference's block slider (.field): a
 // label row carrying the current percent, then a full-width slider that
 // persists only its own field.
-func wallpaperImmediateSlider(c *ui.Context, g *WallpaperEditor, key, label string, value, lo, hi, step float64, disabled bool, set func(*wallpapers.Preferences, float64), fg, muted ui.Color) {
+func wallpaperImmediateSlider(c *ui.Context, g *WallpaperEditor, key, label string, value, lo, hi, step float64, disabled bool, set func(*renderpolicy.WallpaperPreferences, float64), fg, muted ui.Color) {
 	block := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(design.Sp(1.5))
 	settingsSearchTarget(c, key, label, block)
 	block.Children(func() {
@@ -90,7 +90,7 @@ func wallpaperImmediateSlider(c *ui.Context, g *WallpaperEditor, key, label stri
 			Label:    label,
 			Disabled: g.Save == nil || disabled,
 		}).Changed() {
-			wallpaperChange(c, g, func(p *wallpapers.Preferences) { set(p, value) })
+			wallpaperChange(c, g, func(p *renderpolicy.WallpaperPreferences) { set(p, value) })
 		}
 	})
 }

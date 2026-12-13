@@ -10,11 +10,6 @@ import (
 
 // These are the three actual text identity/persona fields from the pinned
 // original profile editor. IDs, model, workspace and other settings are excluded.
-type DshbotTextProfileValues struct{ Name, Title, Description string }
-type DshbotTextProfileCommand struct {
-	Expected DshbotCapabilityStatus
-	Values   DshbotTextProfileValues
-}
 
 func CloneDshbotTextProfileCommand(c DshbotTextProfileCommand) DshbotTextProfileCommand {
 	c.Expected = CloneDshbotCapabilities(c.Expected)

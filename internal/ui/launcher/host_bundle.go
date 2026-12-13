@@ -3,7 +3,7 @@ package launcher
 import (
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/desktop/components"
-	"whaleisle/internal/harness"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/theme"
@@ -11,7 +11,7 @@ import (
 
 func hostBundleCard(c *ui.Context, pal launcherPalette, m Model, row components.Row, compact bool) {
 	pending := m.ComponentPending[row.ID]
-	busy := m.ComponentBusy || m.ImportBusy || m.StartBusy || pending != "" || m.HostRuntimeState == harness.Starting
+	busy := m.ComponentBusy || m.ImportBusy || m.StartBusy || pending != "" || m.HostRuntimeState == state.HarnessStarting
 	chrome.FrostSurface(ui.Column(c).FillWidth().Padding(design.Sp(3)).Gap(design.Sp(2)).Border(1, pal.borderL2), pal.colors, m.SystemDark, pal.sidebar, theme.ContextRadii(c).LG).Children(func() {
 		title := releaseText("Host 离线运行时", "Host offline runtime")
 		if row.InstalledVersion != "" {
@@ -37,7 +37,7 @@ func hostBundleCard(c *ui.Context, pal launcherPalette, m Model, row components.
 					m.OnComponentAction(row.ID, "open")
 				}
 			}
-			if m.HostRuntimeState == harness.Ready || m.HostRuntimeState == harness.Starting {
+			if m.HostRuntimeState == state.HarnessReady || m.HostRuntimeState == state.HarnessStarting {
 				if ghostSmall(c, pal, releaseText("停止 Host", "Stop Host")).Disabled(m.ComponentBusy || m.ImportBusy || pending != "").Clicked() && m.OnStop != nil {
 					m.OnStop()
 				}

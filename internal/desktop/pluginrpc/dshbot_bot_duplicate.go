@@ -14,18 +14,6 @@ import (
 // Neither a caller id/sessionId nor requestId can correlate a lost receipt.
 var DshbotBotDuplicateConfigKeys = []string{"title", "description", "avatar", "workspaceId", "model", "capabilities", "allowedSenderIds", "objective", "objectiveMaxRounds", "memoryReview", "notify", "sectionId"}
 
-type DshbotBotDuplicateCommand struct {
-	SourceID, Name, ScratchCwd string
-	Expected                   DshbotBotCatalog
-	AllowObjectiveExecution    bool // local explicit consent only; never a wire field
-}
-type DshbotBotDuplicateResult struct {
-	Attempted, Rejected bool
-	Catalog             DshbotBotCatalog
-	Item                DshbotBotItem
-	Warnings            []string
-}
-
 func CloneDshbotBotDuplicateCommand(v DshbotBotDuplicateCommand) DshbotBotDuplicateCommand {
 	v.Expected = CloneDshbotBotCatalog(v.Expected)
 	return v

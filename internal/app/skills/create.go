@@ -7,13 +7,13 @@ import (
 
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
+	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/settings"
 )
 
 type createState struct {
 	open, busy bool
-	draft      settings.SkillCreateDraft
+	draft      settingsstore.SkillCreateDraft
 	err        string
 	target     session.SkillTarget
 	source     *session.Store
@@ -62,7 +62,7 @@ func (c *Controller) OpenCreate() {
 	state := createState{
 		open:   true,
 		source: source,
-		draft:  settings.SkillCreateDraft{Root: session.SkillRootUser, ModelInvocable: true, UserInvocable: true},
+		draft:  settingsstore.SkillCreateDraft{Root: session.SkillRootUser, ModelInvocable: true, UserInvocable: true},
 	}
 	if source == nil {
 		state.err = i18n.T(i18n.KeyCmdRuntimeDisconnected)
@@ -86,9 +86,9 @@ func (c *Controller) OpenCreate() {
 
 // CreateAccess validates the active creation scope and returns the Settings
 // projection for the Create Skill modal.
-func (c *Controller) CreateAccess() *settings.SkillCreateAccess {
+func (c *Controller) CreateAccess() *settingsstore.SkillCreateAccess {
 	if c == nil {
-		return &settings.SkillCreateAccess{}
+		return &settingsstore.SkillCreateAccess{}
 	}
 	c.mu.Lock()
 	open, source, target, epoch := c.create.open, c.create.source, c.create.target, c.create.epoch
@@ -105,7 +105,7 @@ func (c *Controller) CreateAccess() *settings.SkillCreateAccess {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	create := &c.create
-	return &settings.SkillCreateAccess{
+	return &settingsstore.SkillCreateAccess{
 		Open:     create.open,
 		Busy:     create.busy,
 		Draft:    &create.draft,
@@ -128,7 +128,7 @@ func (c *Controller) CancelCreate() {
 }
 
 // SaveCreate submits draft to create a new skill under its captured Host scope.
-func (c *Controller) SaveCreate(draft settings.SkillCreateDraft) {
+func (c *Controller) SaveCreate(draft settingsstore.SkillCreateDraft) {
 	if c == nil {
 		return
 	}

@@ -2,7 +2,6 @@ package pluginrpc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -15,72 +14,7 @@ import (
 // 638-695. Routines live in describe.view.value, not the generic Scheduler.
 // bot/trigger-token lives in a separate explicitly confirmed get-or-create helper;
 // ordinary describe and routine controls never request it.
-type DshbotRoutine struct {
-	ID              string             `json:"id"`
-	BotID           string             `json:"botId"`
-	Name            string             `json:"name"`
-	Prompt          string             `json:"prompt"`
-	Schedule        string             `json:"schedule"`
-	Timezone        string             `json:"timezone"`
-	IntervalMinutes int                `json:"intervalMinutes"`
-	MaxRuns         int                `json:"maxRuns"`
-	RunCount        int                `json:"runCount"`
-	Enabled         bool               `json:"enabled"`
-	NextRunAt       int64              `json:"nextRunAt"`
-	LastRunAt       int64              `json:"lastRunAt"`
-	LastOutcome     string             `json:"lastOutcome"`
-	LastError       string             `json:"lastError"`
-	LastOutput      string             `json:"lastOutput"`
-	PendingRunID    string             `json:"pendingRunId"`
-	RunSessionID    string             `json:"runSessionId"`
-	RunTurn         int                `json:"runTurn"`
-	FailureCount    int                `json:"failureCount"`
-	ContextFrom     []string           `json:"contextFrom"`
-	SilentAllowed   bool               `json:"silentAllowed"`
-	Watch           json.RawMessage    `json:"watch"`
-	RunHistory      []DshbotRoutineRun `json:"runHistory"`
-	UpdatedAt       int64              `json:"updatedAt"`
-}
-type DshbotRoutineRun struct {
-	RunID     string `json:"runId"`
-	Status    string `json:"status"`
-	Trigger   string `json:"trigger"`
-	SessionID string `json:"sessionId"`
-	Turn      int    `json:"turn"`
-	Error     string `json:"error"`
-	CreatedAt int64  `json:"createdAt"`
-	StartedAt int64  `json:"startedAt"`
-	EndedAt   int64  `json:"endedAt"`
-}
-type DshbotRoutineView struct {
-	NS       string `json:"ns"`
-	Revision int    `json:"revision"`
-	Value    struct {
-		Items    []DshbotCatalogItem `json:"items"`
-		Routines []DshbotRoutine     `json:"routines"`
-	} `json:"value"`
-}
 
-func (v *DshbotRoutineView) Bot(id string) (DshbotCatalogItem, bool) {
-	if v != nil && v.NS == "dsh-bot" && v.Revision >= 0 {
-		for _, b := range v.Value.Items {
-			if b.ID == id && b.Kind != "room" && !b.Hidden && strings.TrimSpace(b.SessionID) != "" {
-				return b, true
-			}
-		}
-	}
-	return DshbotCatalogItem{}, false
-}
-func (v *DshbotRoutineView) Routine(id, botID string) (DshbotRoutine, bool) {
-	if v != nil {
-		for _, r := range v.Value.Routines {
-			if r.ID == id && r.BotID == botID {
-				return r, true
-			}
-		}
-	}
-	return DshbotRoutine{}, false
-}
 func (c *Client) DshbotRoutines(ctx context.Context, botID string) (*DshbotRoutineView, error) {
 	if strings.TrimSpace(botID) == "" {
 		return nil, fmt.Errorf("select a Bot first")
@@ -106,18 +40,6 @@ func (c *Client) DshbotMissedRoutines(ctx context.Context) ([]string, error) {
 
 // Base fields are edited together. Advanced fields have independent presence
 // flags: untouched contextFrom/watch/silentAllowed and runtime fields are omitted.
-type DshbotRoutineEdit struct {
-	Name, Prompt, Schedule, Timezone string
-	MaxRuns                          int
-	Enabled                          bool
-}
-type DshbotRoutineCommand struct {
-	Action, ID, BotID string
-	Revision          int
-	EnabledBefore     bool
-	Edit              DshbotRoutineEdit
-	Advanced          DshbotRoutineAdvancedPatch
-}
 
 var routineDurationPattern = regexp.MustCompile(`(?i)^(every\s+)?(\d+)([mhd])$`)
 

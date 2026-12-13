@@ -9,20 +9,8 @@ import (
 	"whaleisle/internal/store/storelocale"
 )
 
-type DshbotRoutineWatch struct {
-	Kind      string `json:"kind"`
-	Value     string `json:"value"`
-	TimeoutMS int    `json:"timeoutMs"`
-}
-
 // Presence is intentional: untouched advanced fields must remain omitted.
 // WatchSet with Watch=nil is the original explicit watch:null removal.
-type DshbotRoutineAdvancedPatch struct {
-	ContextSet, SilentSet, WatchSet bool
-	ContextFrom                     []string
-	SilentAllowed                   bool
-	Watch                           *DshbotRoutineWatch
-}
 
 func CloneDshbotRoutineAdvanced(p DshbotRoutineAdvancedPatch) DshbotRoutineAdvancedPatch {
 	p.ContextFrom = append([]string(nil), p.ContextFrom...)

@@ -10,8 +10,8 @@ import (
 	"whaleisle/internal/desktop/components"
 	"whaleisle/internal/desktop/importer"
 	"whaleisle/internal/desktop/update"
-	"whaleisle/internal/harness"
 	"whaleisle/internal/startuprec"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -162,7 +162,7 @@ type Model struct {
 	ComponentBusy                                                         bool
 	ComponentPending                                                      map[string]string // component id -> in-flight action
 	ComponentStatus                                                       string
-	HostRuntimeState                                                      harness.State
+	HostRuntimeState                                                      state.HarnessState
 	OnComponentAction                                                     func(id, action string) // install|start|stop|open|update|rollback|uninstall
 	// ImportOverwrite / ImportAttachments mirror launcher.html #import-overwrite / #import-attachments.
 	ImportOverwrite   *bool

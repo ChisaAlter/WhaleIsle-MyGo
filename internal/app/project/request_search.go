@@ -5,10 +5,10 @@ import (
 	"time"
 
 	"whaleisle/internal/projectflow"
-	"whaleisle/internal/ui/projects"
+	"whaleisle/internal/store/session"
 )
 
-func (c *Controller) searchRequirementCatalog(win any, o *projects.ObserverState, query string) {
+func (c *Controller) searchRequirementCatalog(win any, o *session.ProjectObserverState, query string) {
 	snap := c.mgr.hostSnapshot()
 	lc := c.mgr.lifecycleContext()
 	c.mgr.mu.Lock()
@@ -34,7 +34,7 @@ func (c *Controller) searchRequirementCatalog(win any, o *projects.ObserverState
 	op := c.beginReadLocked(cancel)
 	f.catalogRead = op
 	generation, navigation := f.generation, f.navigation
-	pending := &projects.ObserverRequestSearch{Query: query, Busy: true}
+	pending := &session.ProjectObserverRequestSearch{Query: query, Busy: true}
 	pending.Cancel = func() {
 		c.mgr.mu.Lock()
 		defer c.mgr.mu.Unlock()
@@ -61,10 +61,10 @@ func (c *Controller) searchRequirementCatalog(win any, o *projects.ObserverState
 			}
 			if err != nil {
 				// Scope and transport errors are not valid empty searches.
-				o.RequestSearch = &projects.ObserverRequestSearch{Query: query, Failed: true}
+				o.RequestSearch = &session.ProjectObserverRequestSearch{Query: query, Failed: true}
 				return
 			}
-			o.RequestSearch = &projects.ObserverRequestSearch{Query: query, Result: result}
+			o.RequestSearch = &session.ProjectObserverRequestSearch{Query: query, Result: result}
 		})
 	}()
 }

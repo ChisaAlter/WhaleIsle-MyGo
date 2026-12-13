@@ -101,19 +101,3 @@ func (c *Client) DshbotNotificationSnapshot(ctx context.Context) (botnotify.Snap
 
 // Preserve the existing activity DTO for roster consumers while requiring the
 // original notification fields to be present for this stricter observer.
-func (a *DshbotActivityEntry) UnmarshalJSON(raw []byte) error {
-	type plain DshbotActivityEntry
-	var value plain
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
-	_, attention := fields["attention"]
-	_, activitySeq := fields["activitySeq"]
-	value.NotificationShapeKnown = attention && activitySeq && string(fields["attention"]) != "null" && string(fields["activitySeq"]) != "null" && len(value.Goal) > 0 && len(value.LastRun) > 0
-	*a = DshbotActivityEntry(value)
-	return nil
-}

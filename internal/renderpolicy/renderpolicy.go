@@ -9,11 +9,7 @@
 // stays exactly as it was, so turning the switch off restores the stored look.
 package renderpolicy
 
-import (
-	"sync/atomic"
-
-	"whaleisle/internal/desktop/wallpapers"
-)
+import "sync/atomic"
 
 // minimal is the switch for this process. Paint and view code on the UI thread
 // read it on every frame and must not wait on a lock, so it is an atomic rather
@@ -43,7 +39,7 @@ func Wallpaper(path string) string {
 // A caller keeps the user's own preferences for anything the user edits — the
 // appearance page shows and saves those — and paints the backdrop through this
 // projection only.
-func Background(p wallpapers.Preferences) wallpapers.Preferences {
+func Background(p WallpaperPreferences) WallpaperPreferences {
 	if NoBackdrop() {
 		p.Effect, p.EffectExplicit = "none", true
 		p.Preset = ""

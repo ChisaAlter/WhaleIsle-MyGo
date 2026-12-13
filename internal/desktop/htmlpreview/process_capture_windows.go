@@ -6,7 +6,7 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
-	"whaleisle/internal/ui/theme"
+	"whaleisle/internal/renderpolicy"
 )
 
 // CaptureProcessDocument is only for the dedicated helper after its token/job
@@ -16,11 +16,8 @@ func CaptureProcessDocument(ctx context.Context, w *mygo.Window, html string, wi
 	if _, err := ProcessDocumentShell(html, width, appearance); err != nil {
 		return CaptureResult{}, err
 	}
-	colors := theme.Default().Dark
-	if appearance == "light" {
-		colors = theme.Default().Light
-	}
-	palette := previewPalette{Background: colors.BG, Surface: colors.Field, Text: colors.FG, Secondary: colors.Muted, Border: colors.Border, Accent: colors.Accent}
+	colors := renderpolicy.DefaultPreviewPalette(appearance)
+	palette := previewPalette{Background: colors.Background, Surface: colors.Surface, Text: colors.Text, Secondary: colors.Secondary, Border: colors.Border, Accent: colors.Accent}
 	return captureInWindow(ctx, processCaptureWindow{&nativeCaptureWindow{w: w}}, request{HTML: html, Width: width, Appearance: appearance}, palette)
 }
 

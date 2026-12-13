@@ -14,23 +14,6 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-type Model struct {
-	State                                       *BrowserState
-	ThemeID                                     string
-	SystemDark, Loading, Busy                   bool
-	Err                                         string
-	OnNavigate                                  func(string)
-	OnSelect                                    func(api.DirectoryListingCrumbsItem, bool)
-	OnPick                                      func(string)
-	OnCreate                                    func(string, string)
-	OnClose, OnRetry, OnBeginPath, OnCancelPath func()
-	OnDismissError, OnDismissCreateError        func()
-	OnRetryCreate                               func()
-	OnNativePicker                              func()
-	OnNativeMode                                func(bool)
-	OnEditPath, OnSubmitPath                    func(string)
-}
-
 type browseRecoveryFocus struct {
 	path       ui.Handle
 	retryFocus bool

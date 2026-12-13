@@ -8,11 +8,6 @@ import (
 	"whaleisle/internal/store/storelocale"
 )
 
-type DshbotMemoryReviewCommand struct {
-	Expected DshbotCapabilityStatus
-	Enabled  bool
-}
-
 func DshbotMemoryReviewEnabled(s DshbotCapabilityStatus) (bool, error) {
 	raw, ok := s.Profile["memoryReview"]
 	value := strings.TrimSpace(string(raw))

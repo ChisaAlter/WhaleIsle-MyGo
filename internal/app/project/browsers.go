@@ -9,9 +9,9 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/storelocale"
 	"whaleisle/internal/ui/i18n"
-	"whaleisle/internal/ui/projects"
 )
 
 type activityState struct {
@@ -57,7 +57,7 @@ func (c *Controller) closeActivityLocked() {
 	}
 }
 
-func (c *Controller) bindActivity(win any, m *projects.Model) {
+func (c *Controller) bindActivity(win any, m *session.ProjectModel) {
 	snap := c.mgr.hostSnapshot()
 	c.mgr.mu.Lock()
 	f := &c.flow
@@ -239,7 +239,7 @@ func (c *Controller) closeDeliveriesLocked() {
 	}
 }
 
-func (c *Controller) bindDeliveries(win any, m *projects.Model) {
+func (c *Controller) bindDeliveries(win any, m *session.ProjectModel) {
 	c.mgr.mu.Lock()
 	f := &c.flow
 	d := f.deliveries
@@ -471,7 +471,7 @@ func (c *Controller) closeDocumentsLocked() {
 	}
 }
 
-func (c *Controller) bindDocuments(win any, m *projects.Model) {
+func (c *Controller) bindDocuments(win any, m *session.ProjectModel) {
 	c.mgr.mu.Lock()
 	d := c.flow.documents
 	expectedClient, expectedGeneration, expectedNavigation := c.flow.client, c.flow.generation, c.flow.navigation
@@ -617,7 +617,7 @@ func (c *Controller) closeMaterialCollectionLocked() {
 	}
 }
 
-func (c *Controller) bindMaterialCollection(win any, m *projects.Model) {
+func (c *Controller) bindMaterialCollection(win any, m *session.ProjectModel) {
 	c.mgr.mu.Lock()
 	d := c.flow.materialCollection
 	client, generation, navigation := c.flow.client, c.flow.generation, c.flow.navigation
@@ -728,7 +728,7 @@ func (c *Controller) runMaterialCollection(win any, d *materialCollectionState, 
 	}()
 }
 
-func (c *Controller) bindMaterials(win any, m *projects.Model) {
+func (c *Controller) bindMaterials(win any, m *session.ProjectModel) {
 	c.mgr.mu.Lock()
 	f := &c.flow
 	m.Material = f.materials[f.materialKey]
@@ -843,7 +843,7 @@ func (c *Controller) runMaterial(win any, id, path, action string) {
 	}()
 }
 
-func (c *Controller) bindHistory(win any, m *projects.Model) {
+func (c *Controller) bindHistory(win any, m *session.ProjectModel) {
 	c.mgr.mu.Lock()
 	m.Reports = c.flow.reports
 	c.mgr.mu.Unlock()
@@ -1114,7 +1114,7 @@ func (c *Controller) closeHistoricalLocked() {
 	}
 }
 
-func (c *Controller) bindHistorical(win any, m *projects.Model) {
+func (c *Controller) bindHistorical(win any, m *session.ProjectModel) {
 	snap := c.mgr.hostSnapshot()
 	c.mgr.mu.Lock()
 	f := &c.flow

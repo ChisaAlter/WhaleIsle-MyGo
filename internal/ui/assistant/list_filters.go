@@ -4,14 +4,14 @@ import (
 	"sort"
 	"strings"
 
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 )
 
 // Keep the original BotPage search projections and ordering on existing data;
 // the native controls retain their selected-Bot scope and action identities.
-func visibleBotTasks(rows []pluginrpc.DshbotTask, query, status string) []pluginrpc.DshbotTask {
+func visibleBotTasks(rows []dshapi.DshbotTask, query, status string) []dshapi.DshbotTask {
 	needle := strings.ToLower(strings.TrimSpace(query))
-	var visible []pluginrpc.DshbotTask
+	var visible []dshapi.DshbotTask
 	for _, task := range rows {
 		if status != "all" && task.Status != status {
 			continue
@@ -30,9 +30,9 @@ func visibleBotTasks(rows []pluginrpc.DshbotTask, query, status string) []plugin
 	return visible
 }
 
-func visibleBotRoutines(rows []pluginrpc.DshbotRoutine, botName, query string) []pluginrpc.DshbotRoutine {
+func visibleBotRoutines(rows []dshapi.DshbotRoutine, botName, query string) []dshapi.DshbotRoutine {
 	needle := strings.ToLower(strings.TrimSpace(query))
-	var visible []pluginrpc.DshbotRoutine
+	var visible []dshapi.DshbotRoutine
 	for _, routine := range rows {
 		text := strings.Join([]string{routine.ID, routine.Name, routine.Prompt, routine.LastError, routine.BotID, botName}, "\n")
 		if needle == "" || strings.Contains(strings.ToLower(text), needle) {

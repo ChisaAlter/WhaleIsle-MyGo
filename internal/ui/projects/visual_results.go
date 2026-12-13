@@ -11,18 +11,8 @@ import (
 	"whaleisle/internal/ui/theme"
 )
 
-// VisualPagePreview contains only native presentation state. HTML and Host
-// credentials never enter the projects view or its retained observer state.
-type VisualPagePreview struct {
-	Available, Loading, Opened    bool
-	Error                         string
-	InteractiveError              string
-	Surface                       session.VisualReplySurface
-	Bitmap                        *ui.Bitmap
-	ContentHeight, CapturedHeight int
-	Retry                         func()
-	Open, Close                   func()
-}
+// VisualPagePreview aliases the shared Project visual page preview contract.
+type VisualPagePreview = session.ProjectVisualPagePreview
 
 func renderVisualPages(c *ui.Context, m Model, source string, pages []projectflow.DeliveryPageReference) {
 	for _, page := range pages {
@@ -71,9 +61,9 @@ func renderVisualPages(c *ui.Context, m Model, source string, pages []projectflo
 				chat.PublishedPageSurface(c, state.Surface, m.ThemeID, m.SystemDark, float32(max(80, min(2000, page.Height))))
 				return
 			}
-			if state.Bitmap != nil {
+			if bmp, ok := state.Bitmap.(*ui.Bitmap); ok && bmp != nil {
 				height := float32(max(80, min(2000, page.Height)))
-				ui.Image(c, state.Bitmap).FillWidth().Height(height).Fit(ui.Contain)
+				ui.Image(c, bmp).FillWidth().Height(height).Fit(ui.Contain)
 				if state.CapturedHeight < state.ContentHeight {
 					ui.Text(c, tr("页面较长，预览未包含底部内容。", "The page is longer than this preview; the bottom is not shown.")).FontSize(theme.InterfaceSize(12))
 				}

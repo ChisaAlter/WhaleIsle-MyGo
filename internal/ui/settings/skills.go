@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	settingsstore "whaleisle/internal/store/settings"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -15,87 +16,14 @@ import (
 
 var skillsEmptySparkleIcon = ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z"/></svg>`))
 
-// SkillRow is one skills/list entry for the dedicated settings page.
-type SkillRow struct {
-	Name                    string
-	Source, Path, Directory string
-	Description             string
-	WhenToUse               string
-	ModelInvocable          bool
-	Groups                  []string
-	Writable                bool
-	UserInvocable           bool
-	Error                   string
-}
+// SkillRow aliases the shared settings skill row contract.
+type SkillRow = settingsstore.SkillRow
 
-// SkillHubHit is one skillInventory/searchHub result row.
-type SkillHubHit struct {
-	SkillName   string
-	Repo        string
-	Path        string
-	Description string
-	Stars       float64
-	Status      string
-}
+// SkillHubHit aliases the shared settings Skill Hub result contract.
+type SkillHubHit = settingsstore.SkillHubHit
 
-// SkillsAccess is the dedicated Skills settings page (session skills/list snapshot).
-type SkillsAccess struct {
-	Create       *SkillCreateAccess
-	Hub          *SkillHubAccess
-	OnOpenCreate func()
-	Skills       []SkillRow
-	SessionID    string
-	Err          string
-	LastAction   string
-	OnRefresh    func()
-	// OnInsert inserts `/name ` into the composer (Electron ui-skill slash invoke).
-	OnInsert func(name string)
-	// OnSetModelInvocable toggles skillInventory/setInvocation modelInvocable.
-	OnSetModelInvocable               func(name string, modelInvocable bool)
-	OnDelete                          func(name string)
-	Query, SourceFilter               *string
-	OnOpenDirectory                   func(name string)
-	RemovalID                         uint64
-	RemovalLabel, RemovalMessage      string
-	RemovalReady, RemovalBusy         bool
-	OnConfirmRemoval, OnCancelRemoval func()
-	OnCreate                          func(name string)
-	OnInspect                         func(name string)
-	CreateName                        *string
-	DetailPreview                     string
-	InspectVersion                    uint64
-	InspectLoading                    bool
-	InspectLoaded                     bool
-	InspectErr                        string
-	// Edit* hold skillInventory/get → skillInventory/update draft (writable skills only)
-	// and read-only detail metadata when EditWritable is false.
-	EditGroups                 *[]string
-	Busy                       bool
-	Notice                     string
-	OnSetGroupInvocable        func(group string, enabled bool)
-	OnSetVisibleGroupInvocable func(members []SkillRow, enabled bool)
-	EditName                   string
-	EditSource                 string
-	EditPath                   string
-	EditDesc                   *string
-	EditContent                *string
-	EditWritable               bool
-	OnSaveUpdate               func()
-	EditWhenToUse              *string
-	EditModelInvocable         *bool
-	EditUserInvocable          *bool
-	EditCanSave                bool
-	OnCancelEdit               func()
-	OnReloadEdit               func()
-
-	TargetRoot   string
-	ProjectCwd   string
-	OnSelectRoot func(root string)
-	HubQuery     *string
-	HubHits      []SkillHubHit
-	OnSearchHub  func(query string)
-	OnInstallHub func(repo, path, skillName string)
-}
+// SkillsAccess aliases the shared settings Skills page contract.
+type SkillsAccess = settingsstore.SkillsAccess
 
 func skillsPane(c *ui.Context, m Model, fg, muted ui.Color) {
 	if m.Skills == nil {

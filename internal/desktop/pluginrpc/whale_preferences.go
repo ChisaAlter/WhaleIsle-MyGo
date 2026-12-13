@@ -7,28 +7,7 @@ import (
 )
 
 // WhalePreferences is the dedicated dsh-whale catalog, not a personal Bot profile.
-type WhalePreferences struct {
-	ModelProvider        string       `json:"modelProvider"`
-	ModelModel           string       `json:"modelModel"`
-	ModelReasoningEffort string       `json:"modelReasoningEffort"`
-	IMDefault            bool         `json:"imDefault"`
-	Skills               []WhaleSkill `json:"skills"`
-	HomeDir              string       `json:"homeDir"`
-	SessionID            string       `json:"sessionId"`
-}
-type WhaleSkill struct {
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
-}
-type WhaleModelRoute struct {
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ReasoningEffort string `json:"reasoningEffort"`
-}
 
-func (v WhalePreferences) Route() WhaleModelRoute {
-	return WhaleModelRoute{v.ModelProvider, v.ModelModel, v.ModelReasoningEffort}
-}
 func (c *Client) WhalePreferences(ctx context.Context) (WhalePreferences, error) {
 	raw, err := c.WhaleCatalog(ctx)
 	var out WhalePreferences

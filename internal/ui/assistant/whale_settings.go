@@ -3,9 +3,10 @@ package assistant
 import (
 	"fmt"
 	"strings"
+	dshbotstore "whaleisle/internal/store/dshbot"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	assiststore "whaleisle/internal/store/assistant"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
@@ -15,16 +16,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 )
 
-type WhaleSettingsModel struct {
-	Preferences                                  WhalePreferencesModel
-	State                                        assiststore.WhaleSettingsSnapshot
-	OnRefresh                                    func()
-	OnEdit                                       func(field, value string)
-	OnMemorySearch                               func(query string)
-	OnRestore                                    func(field string)
-	OnSave                                       func(action string)
-	OnReviewClear, OnCancelClear, OnConfirmClear func()
-}
+type WhaleSettingsModel = dshbotstore.WhaleSettingsModel
 
 func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent ui.Color) {
 	if assiststore.NormalizeMode(m.Mode) != assiststore.ModeWhale || m.WhaleSettings.OnRefresh == nil {
@@ -84,9 +76,9 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 					w.OnEdit("memory", memory)
 				}
 			})
-			ui.Text(c, fmt.Sprintf("%d / 40000 UTF-16 · %s", pluginrpc.WhaleTextLength(s.Memory), whaleDraftLabel(s.Memory != s.Server.Memory))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+			ui.Text(c, fmt.Sprintf("%d / 40000 UTF-16 · %s", dshapi.WhaleTextLength(s.Memory), whaleDraftLabel(s.Memory != s.Server.Memory))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			ui.Row(c).Gap(design.Sp(2)).Children(func() {
-				if w.OnSave != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantSaveMemory), disabled || pluginrpc.WhaleTextLength(s.Memory) > 40000).Clicked() {
+				if w.OnSave != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantSaveMemory), disabled || dshapi.WhaleTextLength(s.Memory) > 40000).Clicked() {
 					w.OnSave("memory")
 				}
 				if w.OnRestore != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantRestoreMemoryDraft), disabled || s.Memory == s.Server.Memory).Clicked() {
@@ -122,9 +114,9 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 					w.OnEdit("persona", persona)
 				}
 			})
-			ui.Text(c, fmt.Sprintf("%d / 4000 UTF-16 · %s", pluginrpc.WhaleTextLength(persona), whaleDraftLabel(persona != s.Server.PersonaText))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
+			ui.Text(c, fmt.Sprintf("%d / 4000 UTF-16 · %s", dshapi.WhaleTextLength(persona), whaleDraftLabel(persona != s.Server.PersonaText))).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
 			ui.Row(c).Gap(design.Sp(2)).Children(func() {
-				if w.OnSave != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantSavePersona), disabled || pluginrpc.WhaleTextLength(s.PersonaText) > 4000).Clicked() {
+				if w.OnSave != nil && aPrimary(c, i18n.T(i18n.KeyMiscAssistantSavePersona), disabled || dshapi.WhaleTextLength(s.PersonaText) > 4000).Clicked() {
 					w.OnSave("persona")
 				}
 				if w.OnRestore != nil && aButton(c, i18n.T(i18n.KeyMiscAssistantRestorePersonaDraft), disabled || s.PersonaText == s.Server.PersonaText).Clicked() {
@@ -143,7 +135,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 					w.OnEdit("name", name)
 				}
 			})
-			whaleIdentityCommit(nameInput, s.HostKey, !disabled && name != s.Server.Name && pluginrpc.WhaleTextLength(name) <= 64, func() {
+			whaleIdentityCommit(nameInput, s.HostKey, !disabled && name != s.Server.Name && dshapi.WhaleTextLength(name) <= 64, func() {
 				if w.OnEdit != nil {
 					w.OnEdit("name", name)
 				}
@@ -157,7 +149,7 @@ func whaleSettingsBlock(c *ui.Context, m Model, fg, muted, field, border, accent
 					w.OnEdit("title", title)
 				}
 			})
-			whaleIdentityCommit(titleInput, s.HostKey, !disabled && title != s.Server.UserTitle && pluginrpc.WhaleTextLength(title) <= 64, func() {
+			whaleIdentityCommit(titleInput, s.HostKey, !disabled && title != s.Server.UserTitle && dshapi.WhaleTextLength(title) <= 64, func() {
 				if w.OnEdit != nil {
 					w.OnEdit("title", title)
 				}

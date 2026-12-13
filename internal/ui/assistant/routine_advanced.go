@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"slices"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
@@ -17,7 +17,7 @@ func routineWatchAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandCommandEffectsAndWorking)
 }
 
-func routineContextName(id string, rows []pluginrpc.DshbotRoutine) string {
+func routineContextName(id string, rows []dshapi.DshbotRoutine) string {
 	if id == "self" {
 		return i18n.T(i18n.KeyMiscAssistantThisRoutineSPreviousOutputSelf)
 	}
@@ -31,7 +31,7 @@ func routineContextName(id string, rows []pluginrpc.DshbotRoutine) string {
 func routineAdvancedEditor(c *ui.Context, m RoutineModel, disabled bool, fg, muted, accent ui.Color) {
 	routineAdvancedFields(c, m.State.Draft.Advanced, m.State.Scope.BotID, m.State.SelectedID, m.State.Routines, m.OnChange, disabled, fg, muted, accent)
 }
-func routineAdvancedFields(c *ui.Context, d dshbotstore.RoutineAdvancedDraft, botID, currentID string, rows []pluginrpc.DshbotRoutine, onChange func(string, string), disabled bool, fg, muted, accent ui.Color) {
+func routineAdvancedFields(c *ui.Context, d dshbotstore.RoutineAdvancedDraft, botID, currentID string, rows []dshapi.DshbotRoutine, onChange func(string, string), disabled bool, fg, muted, accent ui.Color) {
 	ui.Column(c.Key("routine-advanced")).Gap(design.Sp(1.5)).Children(func() {
 		ui.Text(c, i18n.T(i18n.KeyMiscAssistantAdvancedSettings)).FontSize(fonttheme.InterfaceSize(12)).Bold().TextColor(fg)
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantOnlyExplicitlyChangedAdvancedFieldsAre)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)

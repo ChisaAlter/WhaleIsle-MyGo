@@ -9,7 +9,7 @@ import (
 	"whaleisle/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	"whaleisle/internal/errcopy"
 	assiststore "whaleisle/internal/store/assistant"
 	dshbotstore "whaleisle/internal/store/dshbot"
@@ -18,14 +18,7 @@ import (
 	"whaleisle/internal/ui/i18n"
 )
 
-type TaskModel struct {
-	State     dshbotstore.TaskControlSnapshot
-	OnRefresh func()
-	OnSelect  func(string)
-	OnReview  func(action, taskID string)
-	OnConfirm func()
-	OnDismiss func()
-}
+type TaskModel = dshbotstore.TaskModel
 
 func taskActionLabel(action string) string {
 	switch action {
@@ -145,7 +138,7 @@ func taskControlBlock(c *ui.Context, m Model, fg, muted, field, border, accent u
 				ui.Row(c).Gap(design.Sp(1.5)).Children(func() {
 					for _, action := range []string{"pause", "resume", "cancel", "retry"} {
 						action := action
-						if pluginrpc.DshbotTaskActionAllowed(action, task.Status) && tasks.OnReview != nil {
+						if dshapi.DshbotTaskActionAllowed(action, task.Status) && tasks.OnReview != nil {
 							var btn ui.Element
 							if action == "cancel" {
 								btn = aDangerOutline(c, taskActionLabel(action), blocked || !s.Loaded)

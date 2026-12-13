@@ -11,7 +11,7 @@ import (
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
-	"whaleisle/internal/ui/settings"
+	settingsstore "whaleisle/internal/store/settings"
 )
 
 // HostDeps supplies host shell capabilities to Controller without coupling
@@ -24,7 +24,7 @@ type HostDeps struct {
 }
 
 // AccessInput captures per-frame inputs from the shell for building
-// *settings.SkillsAccess.
+// *settingsstore.SkillsAccess.
 type AccessInput struct {
 	Sessions      *session.Store
 	Snapshot      session.ViewState
@@ -54,7 +54,7 @@ type Snapshot struct {
 	EditUser       bool
 	EditWritable   bool
 	EditorSaving   bool
-	HubHits        []settings.SkillHubHit
+	HubHits        []settingsstore.SkillHubHit
 }
 
 // Controller owns all Settings Skills workflow state and async operations.
@@ -69,7 +69,7 @@ type Controller struct {
 	root           string
 	hubTarget      session.SkillTarget
 	hubQuery       string
-	hubHits        []settings.SkillHubHit
+	hubHits        []settingsstore.SkillHubHit
 	create         createState
 	hub            hubState
 	lastAction     string
@@ -166,7 +166,7 @@ func (c *Controller) Snapshot() Snapshot {
 		EditUser:       c.editUser,
 		EditWritable:   c.editWritable,
 		EditorSaving:   c.editorSaving,
-		HubHits:        append([]settings.SkillHubHit(nil), c.hubHits...),
+		HubHits:        append([]settingsstore.SkillHubHit(nil), c.hubHits...),
 	}
 }
 
@@ -182,7 +182,7 @@ func (c *Controller) SetLastAction(text string) {
 
 // SetVisibleGroupInvocation updates model invocation for all writable rows in
 // a visible skill group, fixing membership and catalog owner synchronously.
-func (c *Controller) SetVisibleGroupInvocation(source *session.Store, catalog session.SkillCatalog, rows []settings.SkillRow, enabled bool) {
+func (c *Controller) SetVisibleGroupInvocation(source *session.Store, catalog session.SkillCatalog, rows []settingsstore.SkillRow, enabled bool) {
 	if c == nil || source == nil {
 		return
 	}
@@ -200,18 +200,18 @@ func (c *Controller) SetVisibleGroupInvocation(source *session.Store, catalog se
 	}
 }
 
-// Access builds the *settings.SkillsAccess projection for the Settings Skills
+// Access builds the *settingsstore.SkillsAccess projection for the Settings Skills
 // tab, wiring all create, edit, hub, directory, and group actions to Controller.
-func (c *Controller) Access(in AccessInput) *settings.SkillsAccess {
+func (c *Controller) Access(in AccessInput) *settingsstore.SkillsAccess {
 	if c == nil {
-		return &settings.SkillsAccess{}
+		return &settingsstore.SkillsAccess{}
 	}
 	sessions := in.Sessions
 	sessSnap := in.Snapshot
 
-	skillRows := make([]settings.SkillRow, 0, len(sessSnap.SkillCatalog.Skills))
+	skillRows := make([]settingsstore.SkillRow, 0, len(sessSnap.SkillCatalog.Skills))
 	for _, sk := range sessSnap.SkillCatalog.Skills {
-		skillRows = append(skillRows, settings.SkillRow{
+		skillRows = append(skillRows, settingsstore.SkillRow{
 			Name:           sk.Name,
 			Source:         sk.Source,
 			Path:           skillPathValue(sk.Path),
@@ -251,12 +251,12 @@ func (c *Controller) Access(in AccessInput) *settings.SkillsAccess {
 	editWritable := c.editWritable
 	editTarget := c.editTarget
 	targetRoot := c.root
-	hubHits := append([]settings.SkillHubHit(nil), c.hubHits...)
+	hubHits := append([]settingsstore.SkillHubHit(nil), c.hubHits...)
 	c.mu.Unlock()
 
 	editCanSave := sessions != nil && sessions.SkillEditorCurrent(editTarget)
 
-	return &settings.SkillsAccess{
+	return &settingsstore.SkillsAccess{
 		Create:         createAccess,
 		Hub:            hubAccess,
 		OnOpenCreate:   c.OpenCreate,
@@ -294,7 +294,7 @@ func (c *Controller) Access(in AccessInput) *settings.SkillsAccess {
 		Busy:       sessSnap.SkillCatalog.Busy || editorSaving,
 		LastAction: joinNonEmptyLines(lastAction, in.SessionAction, sessSnap.SkillCatalog.Action),
 		EditGroups: &c.editGroups,
-		OnSetVisibleGroupInvocable: func(rows []settings.SkillRow, enabled bool) {
+		OnSetVisibleGroupInvocable: func(rows []settingsstore.SkillRow, enabled bool) {
 			c.SetVisibleGroupInvocation(sessions, sessSnap.SkillCatalog, rows, enabled)
 		},
 		CreateName:         in.CreateName,

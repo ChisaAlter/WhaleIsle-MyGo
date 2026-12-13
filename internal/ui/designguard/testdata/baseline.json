@@ -128,7 +128,7 @@
     "metrics": 0
   },
   "internal/ui/theme/theme.go": {
-    "colors": 62,
+    "colors": 50,
     "metrics": 0
   },
   "tools/rich-history-check/main.go": {

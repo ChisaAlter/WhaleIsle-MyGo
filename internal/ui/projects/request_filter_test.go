@@ -68,7 +68,7 @@ func TestObserverFiltersLoadedRequirementsAndPreservesReadingContext(t *testing.
 			if err := tt.Click(tr("清除需求筛选", "Clear request filter")); err != nil {
 				t.Fatal(err)
 			}
-			if _, active := tt.Find(tr("任务卡片：", "Task card: ") + "active"); !active || !tt.Focused(label) || o.requestQuery != "" {
+			if _, active := tt.Find(tr("任务卡片：", "Task card: ") + "active"); !active || !tt.Focused(label) || o.RequestQuery != "" {
 				t.Fatal("clear did not restore results and input focus")
 			}
 			tt.Type("retained evidence")
@@ -81,8 +81,8 @@ func TestObserverFiltersLoadedRequirementsAndPreservesReadingContext(t *testing.
 			if err := tt.Click(tr("下一页", "Next")); err != nil {
 				t.Fatal(err)
 			}
-			if catalogCalls != 1 || pageKind != "current" || pageDelta != 1 || o.requestQuery != "retained evidence" {
-				t.Fatalf("next page changed the filter or bypassed the pager: %d, %q, %d, %q", catalogCalls, pageKind, pageDelta, o.requestQuery)
+			if catalogCalls != 1 || pageKind != "current" || pageDelta != 1 || o.RequestQuery != "retained evidence" {
+				t.Fatalf("next page changed the filter or bypassed the pager: %d, %q, %d, %q", catalogCalls, pageKind, pageDelta, o.RequestQuery)
 			}
 			var searched, opened string
 			o.OnSearchRequests = func(query string) {

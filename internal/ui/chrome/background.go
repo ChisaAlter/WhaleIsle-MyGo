@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"whaleisle/internal/desktop/wallpapers"
 	"whaleisle/internal/renderpolicy"
 	"whaleisle/internal/ui/design"
 )
@@ -65,7 +64,7 @@ func (c *ambientAnimationClock) quantizedLocked(interval time.Duration) (float64
 var mainAmbientClock ambientAnimationClock
 
 var backgroundState struct {
-	prefs      wallpapers.Preferences
+	prefs      renderpolicy.WallpaperPreferences
 	active     bool
 	wallpaper  string
 	paletteKey gradientPaletteKey
@@ -105,8 +104,8 @@ func wallpaperPixelFactor(percent float64) float64 {
 	return 1 + clamped/100*19
 }
 
-func ConfigureBackdrop(path string, p wallpapers.Preferences) {
-	p = wallpapers.NormalizeEffect(path, p)
+func ConfigureBackdrop(path string, p renderpolicy.WallpaperPreferences) {
+	p = renderpolicy.NormalizeWallpaperEffect(path, p)
 	gradient := path == "" && p.Effect == "gradient"
 	if !gradient {
 		clearGradientBackdrop()
@@ -148,13 +147,13 @@ func BackdropHasWallpaper() bool { return strings.TrimSpace(backgroundState.wall
 
 // BackdropPreferences returns the effective clamped wallpaper preferences
 // currently configured on the backdrop.
-func BackdropPreferences() wallpapers.Preferences { return backgroundState.prefs }
+func BackdropPreferences() renderpolicy.WallpaperPreferences { return backgroundState.prefs }
 
 // effectivePrefs applies the transparent theme only while a wallpaper is live,
 // as the harness does (html[data-dsh-transparent] is effective with a wallpaper
 // and ignored over the ambient gradient), so the chrome is never cleared over a
 // backdrop that has nothing to show through it.
-func effectivePrefs(p wallpapers.Preferences) wallpapers.Preferences {
+func effectivePrefs(p renderpolicy.WallpaperPreferences) renderpolicy.WallpaperPreferences {
 	if p.Transparent && backgroundState.wallpaper == "" {
 		p.Transparent = false
 	}
@@ -233,7 +232,7 @@ func publishGradientPalette(c gradientConfig, box ui.Rect) {
 // The transparent theme drops the mask, so the image's colors show through the
 // see-through chrome. Surfaces painted after it sample this same layer (see
 // glass.go), so the mask is part of what they sample.
-func WallpaperBackgroundPainter(path string, p wallpapers.Preferences, reducedMotion ...bool) func(*ui.Painter, ui.Rect) {
+func WallpaperBackgroundPainter(path string, p renderpolicy.WallpaperPreferences, reducedMotion ...bool) func(*ui.Painter, ui.Rect) {
 	ConfigureBackdrop(path, p)
 	// ConfigureBackdrop owns the effective clamped wallpaper preferences.
 	p = backgroundState.prefs

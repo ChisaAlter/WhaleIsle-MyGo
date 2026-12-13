@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"slices"
 	"strings"
-	"whaleisle/internal/desktop/pluginrpc"
+	dshapi "whaleisle/internal/dsh/api"
 	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/i18n"
@@ -18,22 +18,16 @@ func botCapabilityAcknowledgement() string {
 	return i18n.T(i18n.KeyMiscAssistantIUnderstandCapabilityAndObjectiveEx)
 }
 
-type BotCapabilityModel struct {
-	State                                                dshbotstore.CapabilitySnapshot
-	HostLabel                                            string
-	OnRefresh, OnReview, OnConfirm, OnDismiss, OnDiscard func()
-	OnChange                                             func(group, field, value string)
-	OnAcknowledge                                        func(bool)
-}
+type BotCapabilityModel = dshbotstore.BotCapabilityModel
 
-func botCapabilityProfileText(s pluginrpc.DshbotCapabilityStatus, key string) string {
+func botCapabilityProfileText(s dshapi.DshbotCapabilityStatus, key string) string {
 	var value string
 	if json.Unmarshal(s.Profile[key], &value) == nil {
 		return value
 	}
 	return string(s.Profile[key])
 }
-func botCapabilityPolicyText(p pluginrpc.DshbotCapabilityPolicy) string {
+func botCapabilityPolicyText(p dshapi.DshbotCapabilityPolicy) string {
 	names := strings.Join(p.Names, ", ")
 	if names == "" {
 		names = "(none)"
@@ -80,7 +74,7 @@ func botCapabilitiesBlock(c *ui.Context, m BotCapabilityModel, blocked bool, fg,
 			ui.Text(c, i18n.T(i18n.KeyMiscAssistantSkillsServiceUnavailable)).TextColor(muted)
 		}
 		ui.Text(c, i18n.T(i18n.KeyW4AssistantAllCoversThisGroupSCurrentAndFutureC)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)
-		for _, group := range pluginrpc.DshbotCapabilityGroups {
+		for _, group := range dshapi.DshbotCapabilityGroups {
 			group := group
 			p := s.Draft[group]
 			ui.Column(c.Key("capability-group-" + group)).Gap(design.Sp(1)).Children(func() {
@@ -93,14 +87,14 @@ func botCapabilitiesBlock(c *ui.Context, m BotCapabilityModel, blocked bool, fg,
 						}
 					}
 				})
-				entries := append([]pluginrpc.DshbotCapabilityEntry{}, s.Status.Catalog.Entries(group)...)
+				entries := append([]dshapi.DshbotCapabilityEntry{}, s.Status.Catalog.Entries(group)...)
 				known := []string{}
 				for _, e := range entries {
 					known = append(known, e.Name)
 				}
 				for _, name := range p.Names {
 					if !slices.Contains(known, name) {
-						entries = append(entries, pluginrpc.DshbotCapabilityEntry{Name: name, Description: i18n.T(i18n.KeyMiscAssistantUnavailableRemoveBeforeSaving)})
+						entries = append(entries, dshapi.DshbotCapabilityEntry{Name: name, Description: i18n.T(i18n.KeyMiscAssistantUnavailableRemoveBeforeSaving)})
 					}
 				}
 				if p.Mode == "selected" {
@@ -129,7 +123,7 @@ func botCapabilitiesBlock(c *ui.Context, m BotCapabilityModel, blocked bool, fg,
 			ui.Column(c.Key("capability-review")).Border(1, accent).Radius(design.RadiusMD).Padding(design.Sp(2.5)).Gap(design.Sp(1.5)).Children(func() {
 				ui.Text(c, i18n.T(i18n.KeyMiscAssistantReviewCapabilitySave)).Bold().TextColor(fg)
 				ui.Text(c, fmt.Sprintf(i18n.T(i18n.KeyMiscAssistantCapabilityReviewDetail), m.HostLabel, before.Bot.ID, before.Bot.SessionID, before.Revision, botCapabilityProfileText(before, "workspaceId"), botCapabilityProfileText(before, "objective"), botCapabilityProfileText(before, "objectiveMaxRounds"))).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
-				for _, group := range pluginrpc.DshbotCapabilityGroups {
+				for _, group := range dshapi.DshbotCapabilityGroups {
 					ui.Text(c, group+"\nBefore: "+botCapabilityPolicyText(before.Policies[group])+"\nAfter: "+botCapabilityPolicyText(r.Command.Desired[group])).FontSize(fonttheme.InterfaceSize(12)).TextColor(fg).Selectable()
 				}
 				ui.Text(c, i18n.T(i18n.KeyW4AssistantReturnsTheCurrentFullProfileUnchangedA)).FontSize(fonttheme.InterfaceSize(11)).TextColor(muted)

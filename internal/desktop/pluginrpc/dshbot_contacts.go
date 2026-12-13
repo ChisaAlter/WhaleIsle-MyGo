@@ -9,34 +9,6 @@ import (
 
 // Contacts use the same authoritative catalog and revision as profile editing.
 // Section mutations are original section/* commands; only pinning uses items CAS.
-type DshbotContactSection struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
-}
-type DshbotContactCatalog struct {
-	DshbotBotCatalog
-	Sections []DshbotContactSection
-}
-type DshbotSectionSnapshot struct {
-	Section   DshbotContactSection `json:"section"`
-	Index     int                  `json:"index"`
-	MemberIDs []string             `json:"memberIds"`
-}
-type DshbotContactCommand struct {
-	Expected                               DshbotContactCatalog
-	Action, ID, SessionID, Name, SectionID string
-	Delta                                  int
-	Pinned                                 bool
-	UpdatedAt                              int64
-	Snapshot                               *DshbotSectionSnapshot
-}
-type DshbotContactResult struct {
-	Attempted, Rejected bool
-	Catalog             DshbotContactCatalog
-	Snapshot            *DshbotSectionSnapshot
-}
 
 func NewDshbotContactSectionID() string { return "section-" + newRPCID() }
 func CloneDshbotContactCatalog(v DshbotContactCatalog) DshbotContactCatalog {

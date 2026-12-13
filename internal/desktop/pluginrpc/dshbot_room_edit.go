@@ -13,27 +13,6 @@ import (
 
 // The room update endpoint accepts a whole profile, not a patch. Retain raw
 // unknown values and refuse shapes its pinned normalizer cannot preserve.
-type DshbotRoomEditStatus struct {
-	Catalog    DshbotRoomCatalog
-	Item       DshbotRoomItem
-	Profile    map[string]json.RawMessage
-	Sections   []string
-	WriteError string
-}
-type DshbotRoomEditValues struct {
-	Text                 *DshbotRoomTextValues // nil preserves the original member/limit-only command
-	MemberBotIDs         []string
-	MaxRounds, MaxSpeaks int
-}
-type DshbotRoomEditCommand struct {
-	Expected DshbotRoomEditStatus
-	Values   DshbotRoomEditValues
-}
-type DshbotRoomEditResult struct {
-	Attempted bool
-	Status    DshbotRoomEditStatus
-	Warnings  []string
-}
 
 func CloneDshbotRoomEdit(v DshbotRoomEditStatus) DshbotRoomEditStatus {
 	v.Catalog = CloneDshbotRoomCatalog(v.Catalog)

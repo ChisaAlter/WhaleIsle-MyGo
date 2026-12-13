@@ -19,63 +19,7 @@ import (
 )
 
 // Model wires whale assistant / dshbot status and actions.
-type Model struct {
-	RoomCreate                RoomCreateModel
-	BotVisibility             BotVisibilityModel
-	Contacts                  ContactsModel
-	BotCreate                 BotCreateModel
-	BotDelete                 BotDeleteModel
-	BotDuplicate              BotDuplicateModel
-	RoomEdit                  RoomEditModel
-	RoomRuntime               RoomRuntimeModel
-	RoutineCreate             RoutineCreateModel
-	Routines                  RoutineModel
-	WhaleSettings             WhaleSettingsModel
-	WhaleTasks                WhaleTasksModel
-	Proactive                 ProactiveModel
-	Tasks                     TaskModel
-	ThemeID                   string
-	SystemDark                bool
-	Mode                      assiststore.Mode
-	WhaleEnabled              bool
-	DshbotEnabled             bool
-	WhaleVendorPresent        bool
-	DshbotVendorPresent       bool
-	HarnessReady              bool
-	Busy                      bool
-	LastWebViewURL            string
-	LastNativeAction          string
-	LastErr                   string
-	SessionID                 string
-	History                   []assiststore.Turn
-	Draft                     *string
-	OnClose                   func()
-	OnSetMode                 func(mode assiststore.Mode)
-	OnToggleWhale             func(enabled bool)
-	OnToggleDshbot            func(enabled bool)
-	OnOpenModeWeb             func() // opens WebView for current Mode
-	OnOpenWhaleWeb            func()
-	OnOpenDshbotWeb           func()
-	OnNativePrompt            func(text string)
-	OnOpenSession             func(sessionID string)
-	OnWhaleEnsure             func()
-	OnWhaleCatalog            func()
-	OnWhalePetChat            func(text string)
-	OnWhalePetState           func()
-	OnWhalePetLook            func()
-	OnDshbotDescribe          func()
-	OnDshbotCatalog           func()
-	OnDshbotActivity          func()
-	OnDshbotRefreshRoster     func()
-	OnDshbotOpenRosterSession func(botID string)
-	OnDshbotSelect            func(botID string)
-	DshbotSelectedID          string
-	DshbotRoster              []dshbotstore.Row
-	DshbotRosterFetched       string
-	PluginRPCBusy             bool
-	PluginRPCDetail           string
-	BotNotificationStatus     string
-}
+type Model = dshbotstore.PanelModel
 
 // View paints the M10 assistant / dshbot panel.
 func View(c *ui.Context, m Model) {

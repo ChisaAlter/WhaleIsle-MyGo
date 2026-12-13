@@ -24,64 +24,21 @@ import (
 	"whaleisle/internal/paths"
 	"whaleisle/internal/startuprec"
 	"whaleisle/internal/startuptrace"
+	"whaleisle/internal/state"
 )
 
-// State is the supervisor's lifecycle phase.
-type State int
+// State aliases the shared supervisor lifecycle phase.
+type State = state.HarnessState
 
 const (
-	Stopped State = iota
-	Starting
-	Ready
-	Failed
+	Stopped  = state.HarnessStopped
+	Starting = state.HarnessStarting
+	Ready    = state.HarnessReady
+	Failed   = state.HarnessFailed
 )
 
-func (s State) String() string {
-	switch s {
-	case Starting:
-		return "starting"
-	case Ready:
-		return "ready"
-	case Failed:
-		return "failed"
-	}
-	return "stopped"
-}
-
-// Status is one observable snapshot of the supervisor.
-type Status struct {
-	// Generation identifies the owned process attempt, including same-port restarts.
-	Generation int
-	State      State
-	Endpoint   Endpoint
-	// Err explains a Failed state.
-	Err error
-	// RuntimeFailure marks a Failed status whose process had already reached
-	// Ready before it exited, the native snapshot's failure.phase="runtime";
-	// the boot page titles it 桌面端意外退出 rather than 桌面端启动失败.
-	RuntimeFailure bool
-	// Source names the launcher of the current or last attempt.
-	Source string
-	// Attempt counts automatic restarts since the last stable Ready period.
-	Attempt int
-	// PluginLoad carries overlay/runtime plugin progress for the boot page.
-	PluginLoad PluginProgress
-	// Recovery is true when this attempt skips the user plugin layer.
-	Recovery bool
-	// RecoveryActive includes queued retries and their startup attempt.
-	RecoveryActive bool
-	// RecoveryScheduled distinguishes a queued retry from its running attempt.
-	RecoveryScheduled bool
-	// RecoveryCancelled suppresses automatic retries until the next manual start.
-	RecoveryCancelled bool
-	// FailureAt is when a Failed state was recorded; FailureCode and
-	// FailureSignal carry the process exit detail when the failure had one.
-	FailureAt     time.Time
-	FailureCode   string
-	FailureSignal string
-	// ACPMounted reports whether the dsh-acp-agents overlay was mounted for this launch.
-	ACPMounted bool
-}
+// Status aliases the shared observable supervisor status snapshot.
+type Status = state.HarnessStatus
 
 // Options configure a Supervisor.
 type Options struct {

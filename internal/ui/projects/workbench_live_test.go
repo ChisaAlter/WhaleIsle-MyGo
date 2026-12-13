@@ -55,14 +55,14 @@ func TestWorkbenchEnsurePreservesCallbacks(t *testing.T) {
 		OnProjectReload: func() { proj++ },
 		OnClose:         func() { closed++ },
 	}
-	w.ensure("p1")
+	w.EnsureProject("p1")
 	if w.ProjectID != "p1" || w.Pref != DrawerOpen || w.DrawerWidth != 360 {
 		t.Fatalf("ensure did not initialize project state: %+v", w)
 	}
 	if w.OnLibraryReload == nil || w.OnMemoryReload == nil || w.OnProjectReload == nil || w.OnClose == nil {
 		t.Fatal("ensure cleared workbench callbacks on first project assignment")
 	}
-	w.ensure("p2")
+	w.EnsureProject("p2")
 	if w.ProjectID != "p2" || w.OnLibraryReload == nil || w.OnMemoryReload == nil || w.OnProjectReload == nil || w.OnClose == nil {
 		t.Fatal("ensure cleared workbench callbacks on project switch")
 	}

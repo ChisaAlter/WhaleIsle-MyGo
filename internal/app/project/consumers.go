@@ -10,7 +10,6 @@ import (
 	"whaleisle/internal/harness"
 	"whaleisle/internal/projectflow"
 	"whaleisle/internal/store/session"
-	"whaleisle/internal/ui/projects"
 )
 
 // CapturePRViewOwner captures the active session/host/workspace identity for PR view authorization checks.
@@ -56,7 +55,7 @@ func (m *Manager) CapturePRViewOwner(root string) func() bool {
 }
 
 // BindNativeConsumers wires settings navigation and authorized file consumers onto model and its observer children.
-func (m *Manager) BindNativeConsumers(win any, model *projects.Model) {
+func (m *Manager) BindNativeConsumers(win any, model *session.ProjectModel) {
 	if model == nil {
 		return
 	}
@@ -119,7 +118,7 @@ func (m *Manager) BindNativeConsumers(win any, model *projects.Model) {
 		m.invalidateWindow(win)
 	}
 	if original := model.ObserverModel; original != nil {
-		model.ObserverModel = func(o *projects.ObserverState) projects.Model {
+		model.ObserverModel = func(o *session.ProjectObserverState) session.ProjectModel {
 			child := original(o)
 			m.BindNativeConsumers(win, &child)
 			return child

@@ -31,14 +31,14 @@ func workbenchLibraryView(c *ui.Context, m Model, o *ObserverState, p projectflo
 }
 
 func ensureWorkbenchLibrary(m Model, o *ObserverState, p projectflow.Project) {
-	if o.libraryRequested == p.ID || m.OnDocuments == nil {
+	if o.LibraryRequested == p.ID || m.OnDocuments == nil {
 		return
 	}
 	if m.Documents != nil && m.Documents.Scope.ProjectID == p.ID {
-		o.libraryRequested = p.ID
+		o.LibraryRequested = p.ID
 		return
 	}
-	o.libraryRequested = p.ID
+	o.LibraryRequested = p.ID
 	m.OnDocuments(p.ID)
 }
 
@@ -98,9 +98,9 @@ func workbenchMaterialsSection(c *ui.Context, m Model, o *ObserverState, p proje
 		}
 		if pListButton(c, tr("预览材料：", "Preview material: ")+label, m.Busy || m.OnMaterial == nil).Clicked() {
 			if m.Material != nil && m.Material.ProjectID == p.ID && m.Material.Dirty() && m.Material.Path != path {
-				if m.presentation != nil {
-					m.presentation.PendingProject = p.ID
-					m.presentation.PendingMaterial = path
+				if pres := presentationOf(m); pres != nil {
+					pres.PendingProject = p.ID
+					pres.PendingMaterial = path
 				}
 				return
 			}
@@ -154,9 +154,9 @@ func workbenchMemoryView(c *ui.Context, m Model, o *ObserverState, p projectflow
 			original := m.OnMaterial
 			editorModel.OnMaterial = func(id, path string) {
 				if m.Material != nil && m.Material.Dirty() && m.Material.Path != path {
-					if m.presentation != nil {
-						m.presentation.PendingProject = id
-						m.presentation.PendingMaterial = path
+					if pres := presentationOf(m); pres != nil {
+						pres.PendingProject = id
+						pres.PendingMaterial = path
 					}
 					return
 				}
@@ -171,14 +171,14 @@ func workbenchMemoryView(c *ui.Context, m Model, o *ObserverState, p projectflow
 }
 
 func ensureWorkbenchMemoryMaterial(m Model, o *ObserverState, p projectflow.Project) {
-	if o.memoryRequested == p.ID || m.OnMaterial == nil {
+	if o.MemoryRequested == p.ID || m.OnMaterial == nil {
 		return
 	}
 	if m.Material != nil && m.Material.ProjectID == p.ID {
-		o.memoryRequested = p.ID
+		o.MemoryRequested = p.ID
 		return
 	}
-	o.memoryRequested = p.ID
+	o.MemoryRequested = p.ID
 	m.OnMaterial(p.ID, "charter.md")
 }
 

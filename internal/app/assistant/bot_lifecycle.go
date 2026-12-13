@@ -8,16 +8,16 @@ import (
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
+	dshbotstore "whaleisle/internal/store/dshbot"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/storelocale"
-	assistantui "whaleisle/internal/ui/assistant"
 	"whaleisle/internal/ui/i18n"
 )
 
 // BotCreateModel builds the personal Bot creator model for the active Host/account.
-func (s *Service) BotCreateModel(ep harness.Endpoint) assistantui.BotCreateModel {
+func (s *Service) BotCreateModel(ep harness.Endpoint) dshbotstore.BotCreateModel {
 	if s == nil {
-		return assistantui.BotCreateModel{}
+		return dshbotstore.BotCreateModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -94,7 +94,7 @@ func (s *Service) BotCreateModel(ep harness.Endpoint) assistantui.BotCreateModel
 		}
 		s.openCreatedBot(ep, client, current, item, cwd, sessions, target)
 	}
-	return assistantui.BotCreateModel{
+	return dshbotstore.BotCreateModel{
 		State:           snapshot,
 		HostLabel:       ep.Origin,
 		ModelOptions:    modelOptions,
@@ -320,9 +320,9 @@ func (s *Service) openCreatedBot(ep harness.Endpoint, client *dsh.Client, curren
 }
 
 // BotDeleteModel builds the Bot/room deletion review model for sourceID.
-func (s *Service) BotDeleteModel(ep harness.Endpoint, sourceID string) assistantui.BotDeleteModel {
+func (s *Service) BotDeleteModel(ep harness.Endpoint, sourceID string) dshbotstore.BotDeleteModel {
 	if s == nil {
-		return assistantui.BotDeleteModel{}
+		return dshbotstore.BotDeleteModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -384,7 +384,7 @@ func (s *Service) BotDeleteModel(ep harness.Endpoint, sourceID string) assistant
 			}
 		}()
 	}
-	return assistantui.BotDeleteModel{
+	return dshbotstore.BotDeleteModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		SourceID:  sourceID,
@@ -468,9 +468,9 @@ func (s *Service) ObserveBotDeleter(rendered bool) {
 }
 
 // BotDuplicateModel builds the Bot duplication review model for sourceID.
-func (s *Service) BotDuplicateModel(ep harness.Endpoint, sourceID string) assistantui.BotDuplicateModel {
+func (s *Service) BotDuplicateModel(ep harness.Endpoint, sourceID string) dshbotstore.BotDuplicateModel {
 	if s == nil {
-		return assistantui.BotDuplicateModel{}
+		return dshbotstore.BotDuplicateModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -518,7 +518,7 @@ func (s *Service) BotDuplicateModel(ep harness.Endpoint, sourceID string) assist
 			}
 		}()
 	}
-	return assistantui.BotDuplicateModel{
+	return dshbotstore.BotDuplicateModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		SourceID:  sourceID,
@@ -782,9 +782,9 @@ func (s *Service) RevealBotVisibility(ep harness.Endpoint, client *dsh.Client, b
 }
 
 // BotVisibilityModel builds the Bot/room hidden visibility review model.
-func (s *Service) BotVisibilityModel(ep harness.Endpoint) assistantui.BotVisibilityModel {
+func (s *Service) BotVisibilityModel(ep harness.Endpoint) dshbotstore.BotVisibilityModel {
 	if s == nil {
-		return assistantui.BotVisibilityModel{}
+		return dshbotstore.BotVisibilityModel{}
 	}
 	host := s.safeHost()
 	client := s.roomClient(ep)
@@ -822,7 +822,7 @@ func (s *Service) BotVisibilityModel(ep harness.Endpoint) assistantui.BotVisibil
 			s.updateRosterItems(ep.Origin, catalog.Revision, items)
 		})
 	}
-	return assistantui.BotVisibilityModel{
+	return dshbotstore.BotVisibilityModel{
 		State:     snapshot,
 		HostLabel: ep.Origin,
 		OnRefresh: func() {

@@ -90,8 +90,8 @@ func TestWorkbenchNarrowOverlayIsNativeAndRightAligned(t *testing.T) {
 	if drawer.X+drawer.W > host.X+host.W+1 {
 		t.Fatalf("drawer escaped right-aligned host: drawer=%+v host=%+v", drawer, host)
 	}
-	if o.workbenchLayout.Mode != Overlay || !o.workbenchLayout.Overlay {
-		t.Fatalf("layout=%+v", o.workbenchLayout)
+	if o.WorkbenchLayout.Mode != Overlay || !o.WorkbenchLayout.Overlay {
+		t.Fatalf("layout=%+v", o.WorkbenchLayout)
 	}
 }
 
@@ -171,7 +171,7 @@ func TestPinnedWorkbenchAutoOpensAsNarrowOverlay(t *testing.T) {
 	if _, ok := tt.Find("Project context overlay host"); !ok {
 		t.Fatalf("pinned auto workbench did not open as overlay: %q", tt.Texts())
 	}
-	if o.workbenchLayout.Mode != Overlay {
-		t.Fatalf("layout=%+v", o.workbenchLayout)
+	if o.WorkbenchLayout.Mode != Overlay {
+		t.Fatalf("layout=%+v", o.WorkbenchLayout)
 	}
 }
