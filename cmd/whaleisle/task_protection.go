@@ -290,20 +290,54 @@ func (s *mainState) stopProtected(win *mygo.Window, sup *harness.Supervisor) {
 	}
 }
 
+var (
+	windowDestroyed = func(win *mygo.Window) bool {
+		return win == nil || win.IsDestroyed()
+	}
+	invalidateWindow = func(win *mygo.Window) {
+		if win != nil {
+			win.Invalidate()
+		}
+	}
+	showPostFinalizeFailureDialog = func(opts mygo.MessageOptions) {
+		_, _ = mygo.Dialog.Message(opts)
+	}
+)
+
+func (s *mainState) resolvePostFinalizeWindow(win *mygo.Window) *mygo.Window {
+	if win != nil && !windowDestroyed(win) {
+		return win
+	}
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	mainWin := s.win
+	s.mu.Unlock()
+	if mainWin != nil && !windowDestroyed(mainWin) {
+		return mainWin
+	}
+	return nil
+}
+
 func (s *mainState) clearClosingOverlay(win *mygo.Window) {
 	s.mu.Lock()
 	s.closingOverlay = false
 	s.closingOverlayActive.Store(false)
+	mainWin := s.win
 	s.mu.Unlock()
-	if win != nil && !win.IsDestroyed() {
-		win.Invalidate()
+	if mainWin != nil && !windowDestroyed(mainWin) {
+		invalidateWindow(mainWin)
+	}
+	if win != nil && win != mainWin && !windowDestroyed(win) {
+		invalidateWindow(win)
 	}
 }
 
 func (s *mainState) reportPostFinalizeStartFailure(win *mygo.Window, title string, err error) {
 	log.Printf("post-quit handoff failed (%s): %v", title, err)
-	_, _ = mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:  win,
+	showPostFinalizeFailureDialog(mygo.MessageOptions{
+		Parent:  s.resolvePostFinalizeWindow(win),
 		Type:    mygo.MessageError,
 		Title:   title,
 		Message: errcopy.Under(title, err),

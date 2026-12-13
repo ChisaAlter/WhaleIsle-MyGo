@@ -1,22 +1,21 @@
 package shortcuts
 
-import (
-	"runtime"
-	"testing"
-)
+import "testing"
 
 func TestExtendedFunctionKeysAndRecording(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("editor save validates every binding with the desktop keymap; the fallback grammar rejects the Mod+B/Mod+W defaults")
-	}
 	for _, key := range []string{"Mod+F1", "Mod+F5", "Mod+Shift+F12"} {
 		if _, err := Parse(key); err != nil {
 			t.Fatal(key, err)
 		}
 	}
 	for _, key := range []string{"F5", "Alt+F4", "Mod+F13", "Mod+S"} {
+		if _, err := parseForPlatform(key, "linux"); err != nil {
+			t.Fatalf("linux desktop grammar rejected %s: %v", key, err)
+		}
+	}
+	for _, key := range []string{"Mod+F25", "Mod+UnknownKey", "Mod+Mod+F5"} {
 		if _, err := parseForPlatform(key, "linux"); err == nil {
-			t.Fatal("accepted", key)
+			t.Fatal("accepted invalid key on linux:", key)
 		}
 	}
 	writes := 0

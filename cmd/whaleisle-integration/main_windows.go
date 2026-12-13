@@ -14,60 +14,65 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		os.Exit(2)
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) < 1 {
+		return 2
 	}
-	switch os.Args[1] {
+	switch args[0] {
 	case "--check-installation":
-		if len(os.Args) != 4 {
-			os.Exit(2)
+		if len(args) != 3 {
+			return 2
 		}
-		if err := installhealth.Check(os.Args[2], os.Args[3]); err != nil {
-			os.Exit(1)
+		if err := installhealth.Check(args[1], args[2]); err != nil {
+			return 1
 		}
 	case "--quiesce-installation":
-		if len(os.Args) < 4 || len(os.Args) > 5 {
-			os.Exit(2)
+		if len(args) < 3 || len(args) > 4 {
+			return 2
 		}
 		report := ""
-		if len(os.Args) == 5 {
-			report = os.Args[4]
+		if len(args) == 4 {
+			report = args[3]
 		}
 		_, err := installhealth.Quiesce(installhealth.QuiesceOptions{
-			Installation: os.Args[2],
-			Mode:         installhealth.QuiesceMode(os.Args[3]),
+			Installation: args[1],
+			Mode:         installhealth.QuiesceMode(args[2]),
 			ReportPath:   report,
 		})
 		if errors.Is(err, installhealth.ErrOwnedProcessesActive) {
-			os.Exit(3)
+			return 3
 		}
 		if err != nil {
-			os.Exit(1)
+			return 1
 		}
 	case "--diagnose-locks":
-		if len(os.Args) < 4 || len(os.Args) > 5 {
-			os.Exit(2)
+		if len(args) < 3 || len(args) > 4 {
+			return 2
 		}
 		summary := ""
-		if len(os.Args) == 5 {
-			summary = os.Args[4]
+		if len(args) == 4 {
+			summary = args[3]
 		}
-		if _, err := installhealth.DiagnoseLocks(os.Args[2], os.Args[3], summary); err != nil {
-			os.Exit(1)
+		if _, err := installhealth.DiagnoseLocks(args[1], args[2], summary); err != nil {
+			return 1
 		}
 	case "--remove-owned-notifications":
-		if len(os.Args) != 3 {
-			os.Exit(2)
+		if len(args) != 2 {
+			return 2
 		}
-		target := paths.CanonicalLongPath(paths.StripExtendedPrefix(os.Args[2]))
+		target := paths.CanonicalLongPath(paths.StripExtendedPrefix(args[1]))
 		if !filepath.IsAbs(target) || !strings.EqualFold(filepath.Base(target), "whaleisle.exe") {
-			os.Exit(2)
+			return 2
 		}
 		s := notifications.Shortcut{ProgramsDir: notifications.StartMenuProgramsDir(), Target: target}
 		if err := s.UnregisterOwnedIntegration(); err != nil {
-			os.Exit(1)
+			return 1
 		}
 	default:
-		os.Exit(2)
+		return 2
 	}
+	return 0
 }

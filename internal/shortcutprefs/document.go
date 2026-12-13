@@ -411,8 +411,9 @@ func webAllowed(b Binding, profile string) bool {
 func bindingIssue(b Binding, profile string) string {
 	mac := strings.HasSuffix(profile, ":macos")
 	win := strings.HasSuffix(profile, ":windows")
+	linux := strings.HasSuffix(profile, ":linux")
 	web := strings.HasPrefix(profile, "web:")
-	if !web && (mac || win) {
+	if !web && (mac || win || linux) {
 		if b.Code == "Tab" && b.SecondCode == "" && len(b.Modifiers) == 0 {
 			return "reserved"
 		}

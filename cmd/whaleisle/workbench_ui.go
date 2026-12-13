@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"whaleisle/internal/app/workbench"
+	"whaleisle/internal/desktop/previewprocess"
 )
 
 type (
@@ -113,6 +114,9 @@ func (d mainWorkbenchDeps) hostDeps() workbench.HostDeps {
 			if sessions != nil {
 				sessions.StopInteractiveVisualReply()
 			}
+		},
+		CloseOpenUIWorkbench: func() {
+			previewprocess.DefaultOpenUIWorkbench.CloseAll()
 		},
 	}
 }

@@ -62,7 +62,7 @@ func TestAsyncDiffLoaderPrebuildsFilesWidthsAndListOffUIThread(t *testing.T) {
 		t.Fatalf("expected PollDiffAsync to install prebuilt files and immutable item list: files=%d items=%d", len(w.View.files), len(w.View.cachedItems))
 	}
 	for i, f := range w.View.files {
-		if !f.metricsReady || f.uniMinW <= 0 || f.splitColW <= 0 || len(f.uniLines) == 0 {
+		if !f.metricsReady || f.uniMaxCols <= 0 || f.splitMaxCols <= 0 || len(f.uniLines) == 0 {
 			t.Fatalf("file %d missing pre-measured metrics: %+v", i, f)
 		}
 	}

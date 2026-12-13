@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"whaleisle/internal/desktop/taskcontrol"
 )
 
@@ -109,6 +110,180 @@ func TestExternalHandoffOrderAndFailureRecovery(t *testing.T) {
 		}
 		if s.closingOverlay || s.closingOverlayActive.Load() {
 			t.Fatal("closingOverlay stayed latched after post-finalize start failure")
+		}
+	})
+}
+
+func TestPostFinalizeRecoveryWindowResolution(t *testing.T) {
+	t.Setenv("WHALEISLE_ISOLATED", "1")
+	t.Setenv("WHALEISLE_USER_DATA", t.TempDir())
+
+	origDestroyed := windowDestroyed
+	origInvalidate := invalidateWindow
+	origDialog := showPostFinalizeFailureDialog
+	t.Cleanup(func() {
+		windowDestroyed = origDestroyed
+		invalidateWindow = origInvalidate
+		showPostFinalizeFailureDialog = origDialog
+	})
+
+	t.Run("destroyed temporary modal falls back to live main window", func(t *testing.T) {
+		mainWin := new(mygo.Window)
+		modalWin := new(mygo.Window)
+		destroyed := map[*mygo.Window]bool{}
+		var invalidated []*mygo.Window
+		var dialogs []mygo.MessageOptions
+
+		windowDestroyed = func(w *mygo.Window) bool { return w == nil || destroyed[w] }
+		invalidateWindow = func(w *mygo.Window) { invalidated = append(invalidated, w) }
+		showPostFinalizeFailureDialog = func(opts mygo.MessageOptions) { dialogs = append(dialogs, opts) }
+
+		s := &mainState{win: mainWin}
+		s.closingOverlay = true
+		s.closingOverlayActive.Store(true)
+
+		ok := runExternalHandoff(externalHandoff{
+			protect: func(commit func() error) bool { return commit() == nil },
+			finalize: func() {
+				// Simulates stopNativeUpdateCenter destroying the temporary
+				// update-center modal while mainWin stays alive with the closing overlay.
+				destroyed[modalWin] = true
+			},
+			clearOverlay:  func() { s.clearClosingOverlay(modalWin) },
+			reportFailure: func(err error) { s.reportPostFinalizeStartFailure(modalWin, "Install update", err) },
+			start:         func() error { return errors.New("installer launch failed") },
+		})
+		if ok {
+			t.Fatal("expected start failure to return false")
+		}
+		if s.closingOverlay || s.closingOverlayActive.Load() {
+			t.Fatal("closingOverlay stayed active after recovery")
+		}
+		if len(invalidated) != 1 || invalidated[0] != mainWin {
+			t.Fatalf("invalidated = %v, want [%p]", invalidated, mainWin)
+		}
+		if len(dialogs) != 1 || dialogs[0].Parent != mainWin {
+			t.Fatalf("dialogs = %+v, want single dialog with Parent=%p", dialogs, mainWin)
+		}
+	})
+
+	t.Run("nil trigger window falls back to live main window", func(t *testing.T) {
+		mainWin := new(mygo.Window)
+		var invalidated []*mygo.Window
+		var dialogs []mygo.MessageOptions
+
+		windowDestroyed = func(w *mygo.Window) bool { return w == nil }
+		invalidateWindow = func(w *mygo.Window) { invalidated = append(invalidated, w) }
+		showPostFinalizeFailureDialog = func(opts mygo.MessageOptions) { dialogs = append(dialogs, opts) }
+
+		s := &mainState{win: mainWin}
+		s.closingOverlay = true
+		s.closingOverlayActive.Store(true)
+
+		s.clearClosingOverlay(nil)
+		s.reportPostFinalizeStartFailure(nil, "Install update", errors.New("installer launch failed"))
+
+		if s.closingOverlay || s.closingOverlayActive.Load() {
+			t.Fatal("closingOverlay stayed active after recovery")
+		}
+		if len(invalidated) != 1 || invalidated[0] != mainWin {
+			t.Fatalf("invalidated = %v, want [%p]", invalidated, mainWin)
+		}
+		if len(dialogs) != 1 || dialogs[0].Parent != mainWin {
+			t.Fatalf("dialogs = %+v, want single dialog with Parent=%p", dialogs, mainWin)
+		}
+	})
+
+	t.Run("all windows destroyed skips invalidation and uses nil parent", func(t *testing.T) {
+		mainWin := new(mygo.Window)
+		modalWin := new(mygo.Window)
+		var invalidated []*mygo.Window
+		var dialogs []mygo.MessageOptions
+
+		windowDestroyed = func(*mygo.Window) bool { return true }
+		invalidateWindow = func(w *mygo.Window) { invalidated = append(invalidated, w) }
+		showPostFinalizeFailureDialog = func(opts mygo.MessageOptions) { dialogs = append(dialogs, opts) }
+
+		s := &mainState{win: mainWin}
+		s.closingOverlay = true
+		s.closingOverlayActive.Store(true)
+
+		s.clearClosingOverlay(modalWin)
+		s.reportPostFinalizeStartFailure(modalWin, "Install update", errors.New("installer launch failed"))
+
+		if s.closingOverlay || s.closingOverlayActive.Load() {
+			t.Fatal("closingOverlay stayed active after recovery")
+		}
+		if len(invalidated) != 0 {
+			t.Fatalf("invalidated = %v, want empty", invalidated)
+		}
+		if len(dialogs) != 1 || dialogs[0].Parent != nil {
+			t.Fatalf("dialogs = %+v, want single dialog with Parent=nil", dialogs)
+		}
+
+		// Also verify nil main window with nil trigger window does not panic.
+		s.win = nil
+		s.closingOverlay = true
+		s.closingOverlayActive.Store(true)
+		s.clearClosingOverlay(nil)
+		s.reportPostFinalizeStartFailure(nil, "Install update", errors.New("installer launch failed"))
+		if s.closingOverlay || s.closingOverlayActive.Load() {
+			t.Fatal("closingOverlay stayed active when both windows are nil")
+		}
+		if len(invalidated) != 0 {
+			t.Fatalf("invalidated = %v, want empty", invalidated)
+		}
+		if len(dialogs) != 2 || dialogs[1].Parent != nil {
+			t.Fatalf("dialogs = %+v, want second dialog with Parent=nil", dialogs)
+		}
+	})
+
+	t.Run("live main window as trigger invalidates once", func(t *testing.T) {
+		mainWin := new(mygo.Window)
+		var invalidated []*mygo.Window
+		var dialogs []mygo.MessageOptions
+
+		windowDestroyed = func(w *mygo.Window) bool { return w == nil }
+		invalidateWindow = func(w *mygo.Window) { invalidated = append(invalidated, w) }
+		showPostFinalizeFailureDialog = func(opts mygo.MessageOptions) { dialogs = append(dialogs, opts) }
+
+		s := &mainState{win: mainWin}
+		s.closingOverlay = true
+		s.closingOverlayActive.Store(true)
+
+		s.clearClosingOverlay(mainWin)
+		s.reportPostFinalizeStartFailure(mainWin, "Install update", errors.New("installer launch failed"))
+
+		if len(invalidated) != 1 || invalidated[0] != mainWin {
+			t.Fatalf("invalidated = %v, want single invalidation on %p", invalidated, mainWin)
+		}
+		if len(dialogs) != 1 || dialogs[0].Parent != mainWin {
+			t.Fatalf("dialogs = %+v, want single dialog with Parent=%p", dialogs, mainWin)
+		}
+	})
+
+	t.Run("distinct live trigger window invalidates both and preserves trigger parent", func(t *testing.T) {
+		mainWin := new(mygo.Window)
+		otherWin := new(mygo.Window)
+		var invalidated []*mygo.Window
+		var dialogs []mygo.MessageOptions
+
+		windowDestroyed = func(w *mygo.Window) bool { return w == nil }
+		invalidateWindow = func(w *mygo.Window) { invalidated = append(invalidated, w) }
+		showPostFinalizeFailureDialog = func(opts mygo.MessageOptions) { dialogs = append(dialogs, opts) }
+
+		s := &mainState{win: mainWin}
+		s.closingOverlay = true
+		s.closingOverlayActive.Store(true)
+
+		s.clearClosingOverlay(otherWin)
+		s.reportPostFinalizeStartFailure(otherWin, "Install update", errors.New("installer launch failed"))
+
+		if len(invalidated) != 2 || invalidated[0] != mainWin || invalidated[1] != otherWin {
+			t.Fatalf("invalidated = %v, want [%p %p]", invalidated, mainWin, otherWin)
+		}
+		if len(dialogs) != 1 || dialogs[0].Parent != otherWin {
+			t.Fatalf("dialogs = %+v, want single dialog with Parent=%p", dialogs, otherWin)
 		}
 	})
 }

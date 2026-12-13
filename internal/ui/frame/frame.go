@@ -39,19 +39,21 @@ import (
 
 // LayoutSizes persist split pane dimensions (DIPs) across frames.
 type LayoutSizes struct {
-	TranscriptWidth   float32 // local message-body preference; independent of pane and composer widths
-	transcriptGesture conversationWidthGesture
-	dragging          bool               // transient parent-divider gesture; child tracks must not ease behind it
-	Responsive        *SidebarResponsive // transient; never persisted as a width preference
-	Workspace         *WorkspacePanes
-	Sidebar           float32
-	SidebarExpanded   float32 // last expanded preference; Sidebar=0 is the compact rail
-	Center            float32 // resolved chat width; not a saved right-pane preference
-	viewportW         float32 // viewport the columns were resolved against
-	Right             float32 // remembered right width, 0 = first-open viewport default
-	Main              float32 // height of the dialogue column when the terminal is open
-	Bottom            float32 // >40 shows the terminal (saved height preference when hidden)
-	RightTree         float32 // height of file tree above preview in the right pane
+	TranscriptWidth      float32 // local message-body preference; independent of pane and composer widths
+	transcriptGesture    conversationWidthGesture
+	dragging             bool               // transient parent-divider gesture; child tracks must not ease behind it
+	Responsive           *SidebarResponsive // transient; never persisted as a width preference
+	Workspace            *WorkspacePanes
+	Sidebar              float32
+	SidebarExpanded      float32 // last expanded preference; Sidebar=0 is the compact rail
+	Center               float32 // resolved chat width; not a saved right-pane preference
+	viewportW            float32 // viewport the columns were resolved against
+	Right                float32 // remembered right width, 0 = first-open viewport default
+	Main                 float32 // height of the dialogue column when the terminal is open
+	Bottom               float32 // >40 shows the terminal (saved height preference when hidden)
+	RightTree            float32 // height of file tree above preview in the right pane
+	chatFind             *chat.FindState
+	pendingSearchHandoff *pendingChatSearchHandoff
 }
 
 // Desktop ui-layout columns.ts contract (anywhere-labs harness-desktop).
@@ -773,6 +775,9 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 	a.sidebar.OnUndoArchive = store.UndoArchive
 	a.sidebar.OnRenameDraftChanged = store.EditSessionRename
 	a.sidebar.OnSelect = func(id string) {
+		if sizes != nil {
+			sizes.clearChatSearchHandoffIfOtherSession(id)
+		}
 		for _, item := range store.Published().Value.Items {
 			if item.SessionID == id && routeRegisteredSessionOpenPtr(&Model{Store: store, Projects: a.projects}, item) {
 				return
@@ -787,6 +792,12 @@ func (a *navigationAdapter) bind(store *session.Store, sizes *LayoutSizes) {
 		} else {
 			store.Select(id)
 		}
+	}
+	a.sidebar.OnSelectSearchResult = func(sel sidebar.SearchResultSelection) {
+		if sizes != nil {
+			sizes.queueChatSearchHandoff(a.hostGen, sel)
+		}
+		a.sidebar.OnSelect(sel.SessionID)
 	}
 	a.sidebar.OnRefresh = func() {
 		store.RefreshList(context.Background())
