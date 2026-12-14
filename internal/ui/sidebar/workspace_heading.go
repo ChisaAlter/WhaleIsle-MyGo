@@ -17,7 +17,7 @@ func workspaceHeading(c *ui.Context, m Model, menuOpen *bool, fg, muted ui.Color
 
 func workspaceHeadingPtr(c *ui.Context, m *Model, menuOpen *bool, fg, muted ui.Color) {
 	t := tok(c)
-	header := ui.Row(c.Key("sidebar-workspace-heading")).FillWidth().Height(36).Gap(design.Sp(1)).Padding(0, 0, 0, design.Sp(1)).AlignItems(ui.Center)
+	header := ui.Row(c.Key("sidebar-workspace-heading")).FillWidth().Height(max(float32(36), fs(36))).Gap(design.Sp(1)).Padding(0, 0, 0, design.Sp(1)).AlignItems(ui.Center)
 	state := m.searchState
 	if state == nil {
 		state = ui.Local(header, "session-search", func() sessionSearchState {
@@ -34,14 +34,15 @@ func workspaceHeadingPtr(c *ui.Context, m *Model, menuOpen *bool, fg, muted ui.C
 	}
 	header.Children(func() {
 		if *expanded && m.SearchQuery != nil {
-			searchRoot := ui.Row(c.Key("workspace-search-root")).Grow(1).MinWidth(0).Height(30).Gap(design.Sp(1)).AlignItems(ui.Center)
+			searchHeight := max(float32(30), fs(30))
+			searchRoot := ui.Row(c.Key("workspace-search-root")).Grow(1).MinWidth(0).Height(searchHeight).Gap(design.Sp(1)).AlignItems(ui.Center)
 			searchRoot.Children(func() {
 				input := coss.Input(c, m.SearchQuery, coss.InputOptions{
 					Size:        coss.InputSM,
 					Placeholder: i18n.T(i18n.KeySidebarSearch),
 					Label:       i18n.T(i18n.KeySidebarSearch),
 					Key:         "workspace-search",
-				}).Height(30)
+				}).Height(searchHeight)
 				if input.Changed() {
 					*m.SearchQuery = session.SanitizeSessionSearchInput(*m.SearchQuery)
 					state.ResultQuery = ""

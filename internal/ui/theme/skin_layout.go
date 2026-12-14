@@ -33,6 +33,10 @@ func layoutForMode(p Preferences, dark bool, c Colors) SkinLayout {
 	l := LayoutForSkin(SkinForMode(p, dark))
 	l.ChatBackground, l.ComposerBackground, l.BorderColor, l.SidebarBorderColor = c.BG, c.InputMajor, c.Border, c.BorderL1
 	l.SidebarFont = l.SidebarFont * p.Interface.Size / 16
+	heightScale := max(float32(1), p.Interface.Size/16)
+	l.BrandHeight *= heightScale
+	l.NewHeight *= heightScale
+	l.NavHeight *= heightScale
 	id := p.Light
 	if dark {
 		id = p.Dark
