@@ -106,7 +106,9 @@ func ChildEditor(c *ui.Context, v ChildEditorModel) {
 		area := paintDraftTextInput(c, m, fg, muted, start, end).Disabled(disabled)
 		if mentionOpen {
 			items := buildSuggestItemsWithQuote(m, kind, q, quoted)
-			paintSuggestPopup(c, m, area, items, kind, tok)
+			if len(items) > 0 || len(referenceBreadcrumbs(m)) > 0 || referenceQueryActive(m) {
+				paintSuggestPopup(c, m, root, items, kind, tok)
+			}
 		}
 		if !disabled && !c.Root().FocusWithin() {
 			area.AutoFocus()
