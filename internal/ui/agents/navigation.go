@@ -98,7 +98,7 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 							if v.Depth > 0 {
 								caption = agentText("回到最新 / 重连", "Latest / reconnect")
 							}
-							if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: v.Busy}).Clicked() {
+							if coss.Button(c, caption, coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: v.Busy, Loading: v.Busy}).Clicked() {
 								m.Store.RefreshAgentNavigation(v.Token)
 							}
 						})
@@ -123,9 +123,6 @@ func navigationView(c *ui.Context, m Model, tail ...func(*ui.Context)) {
 							ui.Row(c).Radius(design.RadiusFull).Padding(design.Sp(0.5), design.Sp(2)).Background(muted.Alpha(0.12)).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, status).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 							})
-						}
-						if v.Busy {
-							ui.Text(c, agentText("正在读取…", "Loading…")+" · "+SubagentLocale("loading.label")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 						}
 					})
 				})

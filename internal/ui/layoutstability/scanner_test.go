@@ -310,6 +310,257 @@ func f(c *ui.Context, loading bool) {
 }`,
 			wantHit: false,
 		},
+		{
+			name: "bad-attach-named-inflow-function",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func paintAttachmentRail(c *ui.Context, loading bool) {
+	if loading {
+		ui.Text(c, "Loading…")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-attach-named-closure-wrapper",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, busy bool, withAttachmentRead func(func())) {
+	withAttachmentRead(func() {
+		if busy {
+			ui.Text(c, "Loading…")
+		}
+	})
+}`,
+			wantHit: true,
+		},
+		{
+			name: "good-attachto-overlay-chain",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, anchor ui.Element, loading bool) {
+	if loading {
+		ui.Text(c, "Loading…").AttachTo(anchor)
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "bad-fetching-condition",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, fetching bool) {
+	if fetching {
+		ui.Text(c, "Fetching…")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-reading-condition",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, reading bool) {
+	if reading {
+		ui.Text(c, "Reading…")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "good-negated-fetching-and-reading",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, fetching, reading bool) {
+	if !fetching && !reading {
+		ui.Text(c, "Ready")
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "bad-pending-nonempty-string",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, pending string) {
+	if pending != "" {
+		ui.Text(c, pending)
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-pending-activation-flag",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+type act struct{ Pending bool }
+type access struct{ Activation act }
+func f(c *ui.Context, a access) {
+	if a.Activation.Pending {
+		ui.Text(c, "Awaiting restart")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "good-pending-negated-status-comparison",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+type item struct{ Status string }
+func f(c *ui.Context, a item) {
+	if a.Status != "pending" {
+		ui.Text(c, a.Status)
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-pending-error-field",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+type review struct{ Error error }
+func f(c *ui.Context, pending review) {
+	if pending.Error != nil {
+		ui.Text(c, pending.Error.Error())
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-pending-len-check",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+type member struct{ Pending []string }
+func f(c *ui.Context, m member) {
+	if len(m.Pending) > 0 {
+		ui.Text(c, "Pending items")
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-pending-task-status-enum",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+type task struct{ Status string }
+func f(c *ui.Context, t task) {
+	if t.Status == "pending" {
+		ui.Text(c, "Blocked")
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-pending-clear-confirm",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+type state struct{ ClearPending bool }
+func f(c *ui.Context, s state) {
+	if s.ClearPending {
+		ui.Text(c, "Confirm clear")
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-pending-pointer-nil-check",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+type state struct{ Pending *string }
+func f(c *ui.Context, s state) {
+	if s.Pending != nil {
+		ui.Text(c, *s.Pending)
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "bad-switch-tagless-loading-copy-without-default",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, errMsg string, loaded bool) {
+	switch {
+	case loaded:
+		ui.Text(c, "Content")
+	case errMsg == "":
+		ui.Text(c, "正在读取预览…")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-switch-tagged-loading-cond-without-default",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, state string) {
+	switch state {
+	case "loading":
+		ui.Text(c, "Please wait")
+	case "ready":
+		ui.Text(c, "Done")
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "bad-switch-spinner-without-default",
+			src: `package p
+import (
+	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/coss"
+)
+func f(c *ui.Context, errMsg string) {
+	switch {
+	case errMsg == "":
+		coss.Spinner(c, coss.SpinnerOptions{})
+	}
+}`,
+			wantHit: true,
+		},
+		{
+			name: "good-switch-with-matching-default",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, errMsg string, loaded bool) {
+	switch {
+	case loaded:
+		ui.Text(c, "Content")
+	case errMsg == "":
+		ui.Text(c, "正在读取预览…")
+	default:
+		ui.Text(c, "Unavailable")
+	}
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-switch-inside-fixed-height-slot",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, errMsg string) {
+	ui.Row(c).FillWidth().Height(20).Children(func() {
+		switch {
+		case errMsg == "":
+			ui.Text(c, "Loading preview…")
+		}
+	})
+}`,
+			wantHit: false,
+		},
+		{
+			name: "good-switch-early-return-case",
+			src: `package p
+import "github.com/egoist/mygo/ui"
+func f(c *ui.Context, errMsg string) {
+	switch {
+	case errMsg == "":
+		ui.Text(c, "Loading preview…")
+		return
+	}
+	ui.Text(c, "Ready")
+}`,
+			wantHit: false,
+		},
 	}
 
 	for _, tc := range cases {
