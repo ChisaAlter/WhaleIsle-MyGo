@@ -37,6 +37,13 @@ type diffsurfaceGitOps struct {
 	prepareDiscard        func(root, path string) (git.DiscardPlan, error)
 	discardReviewed       func(root string, plan git.DiscardPlan) error
 	preparePublish        func(root string, input git.PublishInput) (git.PublishInput, error)
+	diffConflicts         func(ctx context.Context, root, relPath string) (string, error)
+	readConflictFile      func(ctx context.Context, root, path string) (git.ConflictFile, error)
+	resolveConflictHunk   func(ctx context.Context, root, path string, hunkIndex int, choice git.ConflictChoice, token string) (git.ConflictFile, error)
+	resolveConflictFile   func(ctx context.Context, root, path string, choice git.ConflictChoice, token string) error
+	markConflictResolved  func(ctx context.Context, root, path string) error
+	continueOperation     func(ctx context.Context, root string) (string, error)
+	abortOperation        func(ctx context.Context, root string) (string, error)
 }
 
 var gitOps = defaultDiffsurfaceGitOps()
@@ -61,6 +68,13 @@ func defaultDiffsurfaceGitOps() diffsurfaceGitOps {
 			_, err := git.DiscardReviewed(root, plan)
 			return err
 		},
+		diffConflicts:        git.DiffConflictsContext,
+		readConflictFile:     git.ReadConflictFile,
+		resolveConflictHunk:  git.ResolveConflictHunk,
+		resolveConflictFile:  git.ResolveConflictFile,
+		markConflictResolved: git.MarkConflictResolved,
+		continueOperation:    git.ContinueOperation,
+		abortOperation:       git.AbortOperation,
 	}
 }
 
@@ -83,14 +97,15 @@ type reloadResult struct {
 }
 
 type diffRequestKey struct {
-	root        string
-	gen         uint64
-	path        string
-	baseRef     string
-	commitRef   string
-	stashRef    string
-	staged      bool
-	againstHEAD bool
+	root          string
+	gen           uint64
+	path          string
+	baseRef       string
+	commitRef     string
+	stashRef      string
+	staged        bool
+	againstHEAD   bool
+	conflictsOnly bool
 }
 
 type diffRequest struct {
@@ -840,7 +855,8 @@ func diffKeyForWorkbench(w *Workbench, root, relPath string, gen uint64) diffReq
 		key.commitRef = w.CommitRef
 		key.stashRef = w.StashRef
 		key.staged = w.Staged
-		if w.Loaded || w.Staged || w.isReadOnlyDiffScope() {
+		key.conflictsOnly = w.ConflictsOnly
+		if w.Loaded || w.Staged || w.ConflictsOnly || w.isReadOnlyDiffScope() {
 			key.againstHEAD = w.AgainstHEAD
 		}
 	}
@@ -896,19 +912,21 @@ func (w *Workbench) RequestDiffAsync(root, relPath string, force bool, invalidat
 	ops := gitOps
 	viewSplit, viewWrap := w.View.Split, w.View.Wrap
 	task := git.StartDiffRead(asyncGitReadTimeout, git.DiffReadSpec{
-		Root:        key.root,
-		Path:        key.path,
-		BaseRef:     key.baseRef,
-		CommitRef:   key.commitRef,
-		StashRef:    key.stashRef,
-		Staged:      key.staged,
-		AgainstHEAD: key.againstHEAD,
+		Root:          key.root,
+		Path:          key.path,
+		BaseRef:       key.baseRef,
+		CommitRef:     key.commitRef,
+		StashRef:      key.stashRef,
+		Staged:        key.staged,
+		AgainstHEAD:   key.againstHEAD,
+		ConflictsOnly: key.conflictsOnly,
 	}, git.DiffReadOps{
-		CompareBranch:  ops.compareBranch,
-		ShowCommitDiff: ops.showCommitDiff,
-		ShowStashDiff:  ops.showStashDiff,
-		DiffHEAD:       ops.diffHEAD,
-		DiffScope:      ops.diffScope,
+		CompareBranch:        ops.compareBranch,
+		ShowCommitDiff:       ops.showCommitDiff,
+		ShowStashDiff:        ops.showStashDiff,
+		DiffHEAD:             ops.diffHEAD,
+		DiffScope:            ops.diffScope,
+		DiffConflictsContext: ops.diffConflicts,
 	}, false, func(out string, err error) diffCacheEntry {
 		text, errMsg := formatDiffOutcome(out, err, true)
 		var prepared *preparedPatchDoc
@@ -1037,6 +1055,7 @@ func StartDiffAsync(w *Workbench, root, relPath string, text, errMsg *string, in
 		w.StashRef = ""
 		w.Staged = false
 		w.AgainstHEAD = true
+		w.ConflictsOnly = false
 		w.RequestDiffAsync(root, relPath, true, invalidate)
 		return
 	}

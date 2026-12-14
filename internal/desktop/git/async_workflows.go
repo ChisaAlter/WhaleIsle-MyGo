@@ -176,24 +176,26 @@ func StartRepositoryStatusRead(timeout time.Duration, root string, read func(con
 
 // DiffReadSpec identifies the diff scope to compute in StartDiffRead.
 type DiffReadSpec struct {
-	Root        string
-	Path        string
-	BaseRef     string
-	CommitRef   string
-	StashRef    string
-	Staged      bool
-	AgainstHEAD bool
+	Root          string
+	Path          string
+	BaseRef       string
+	CommitRef     string
+	StashRef      string
+	Staged        bool
+	AgainstHEAD   bool
+	ConflictsOnly bool
 }
 
 // DiffReadOps supplies diff execution functions for StartDiffRead.
 type DiffReadOps struct {
-	CompareBranch    func(ctx context.Context, root, path, baseRef string) (string, error)
-	ShowCommitDiff   func(ctx context.Context, root, hash, path string) (string, error)
-	ShowStashDiff    func(ctx context.Context, root, ref, path string) (string, error)
-	DiffHEAD         func(root, relPath string) (string, error)
-	DiffScope        func(root, relPath string, staged bool) (string, error)
-	DiffHEADContext  func(ctx context.Context, root, relPath string) (string, error)
-	DiffScopeContext func(ctx context.Context, root, relPath string, staged bool) (string, error)
+	CompareBranch        func(ctx context.Context, root, path, baseRef string) (string, error)
+	ShowCommitDiff       func(ctx context.Context, root, hash, path string) (string, error)
+	ShowStashDiff        func(ctx context.Context, root, ref, path string) (string, error)
+	DiffHEAD             func(root, relPath string) (string, error)
+	DiffScope            func(root, relPath string, staged bool) (string, error)
+	DiffHEADContext      func(ctx context.Context, root, relPath string) (string, error)
+	DiffScopeContext     func(ctx context.Context, root, relPath string, staged bool) (string, error)
+	DiffConflictsContext func(ctx context.Context, root, relPath string) (string, error)
 }
 
 // StartDiffRead computes a Git diff in the background and optionally transforms
@@ -207,6 +209,10 @@ func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffRead
 	}
 	if ops.ShowStashDiff == nil {
 		ops.ShowStashDiff = ShowStashDiff
+	}
+	diffConflicts := ops.DiffConflictsContext
+	if diffConflicts == nil {
+		diffConflicts = DiffConflictsContext
 	}
 	diffHEAD := ops.DiffHEADContext
 	if diffHEAD == nil {
@@ -244,6 +250,8 @@ func StartDiffRead[T any](timeout time.Duration, spec DiffReadSpec, ops DiffRead
 			out, err = ops.ShowStashDiff(ctx, spec.Root, spec.StashRef, spec.Path)
 		} else if spec.BaseRef != "" {
 			out, err = ops.CompareBranch(ctx, spec.Root, spec.Path, spec.BaseRef)
+		} else if spec.ConflictsOnly {
+			out, err = diffConflicts(ctx, spec.Root, spec.Path)
 		} else if spec.AgainstHEAD {
 			out, err = diffHEAD(ctx, spec.Root, spec.Path)
 		} else {

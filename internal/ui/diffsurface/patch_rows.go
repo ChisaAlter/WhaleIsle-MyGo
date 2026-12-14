@@ -23,6 +23,10 @@ const (
 	diffLineDel
 	diffLineHunk
 	diffLineMeta
+	diffLineConflictMarker
+	diffLineConflictOurs
+	diffLineConflictBase
+	diffLineConflictTheirs
 )
 
 // diffLine is one single-column line of a unified view.
@@ -35,6 +39,11 @@ type diffLine struct {
 	// Hunk is the line's hunk ordinal, set on headers so a folded header can
 	// name the hunk it hides.
 	Hunk int
+	// Conflict is the 0-based conflict block ordinal when the line belongs to a
+	// parsed conflict block, or -1 otherwise. ConflictStart is true on the
+	// opening <<<<<<< marker line.
+	Conflict      int
+	ConflictStart bool
 }
 
 // ReviewDiff.module.css `.line` gives every add, del and context row the same
@@ -138,7 +147,92 @@ func unifiedLines(rows []patchRow) []diffLine {
 			lines = append(lines, diffLine{Kind: diffLineContext, OldNumber: row.OldNumber, NewNumber: row.NewNumber, Text: strings.TrimPrefix(text, " ")})
 		}
 	}
+	annotateConflictLines(lines)
 	return lines
+}
+
+func isConflictStartText(text string) bool {
+	return text == "<<<<<<<" || strings.HasPrefix(text, "<<<<<<< ")
+}
+
+func isConflictBaseText(text string) bool {
+	return text == "|||||||" || strings.HasPrefix(text, "||||||| ")
+}
+
+func isConflictSepText(text string) bool {
+	return text == "======="
+}
+
+func isConflictEndText(text string) bool {
+	return text == ">>>>>>>" || strings.HasPrefix(text, ">>>>>>> ")
+}
+
+// annotateConflictLines classifies standard 2-way (<<<<<<< / ======= / >>>>>>>)
+// and diff3 3-way (<<<<<<< / ||||||| / ======= / >>>>>>>) conflict blocks in a
+// unified diff line sequence. Only complete, well-formed blocks are annotated.
+func annotateConflictLines(lines []diffLine) {
+	for i := range lines {
+		lines[i].Conflict = -1
+	}
+	conflictIdx := 0
+	for i := 0; i < len(lines); {
+		if lines[i].Kind == diffLineDel || lines[i].Kind == diffLineHunk || lines[i].Kind == diffLineMeta {
+			i++
+			continue
+		}
+		if !isConflictStartText(lines[i].Text) {
+			i++
+			continue
+		}
+		startIdx := i
+		baseIdx := -1
+		sepIdx := -1
+		endIdx := -1
+		for j := i + 1; j < len(lines); j++ {
+			if lines[j].Kind == diffLineDel || lines[j].Kind == diffLineHunk || lines[j].Kind == diffLineMeta {
+				continue
+			}
+			t := lines[j].Text
+			switch {
+			case isConflictStartText(t):
+				j = len(lines)
+			case isConflictBaseText(t) && sepIdx < 0 && baseIdx < 0:
+				baseIdx = j
+			case isConflictSepText(t) && sepIdx < 0:
+				sepIdx = j
+			case isConflictEndText(t) && sepIdx >= 0:
+				endIdx = j
+				j = len(lines)
+			}
+		}
+		if sepIdx < 0 || endIdx < 0 {
+			i++
+			continue
+		}
+		lines[startIdx].Kind = diffLineConflictMarker
+		lines[startIdx].Conflict = conflictIdx
+		lines[startIdx].ConflictStart = true
+		for j := startIdx + 1; j < endIdx; j++ {
+			if lines[j].Kind == diffLineDel || lines[j].Kind == diffLineHunk || lines[j].Kind == diffLineMeta {
+				continue
+			}
+			lines[j].Conflict = conflictIdx
+			switch {
+			case j == baseIdx || j == sepIdx:
+				lines[j].Kind = diffLineConflictMarker
+			case baseIdx >= 0 && j > baseIdx && j < sepIdx:
+				lines[j].Kind = diffLineConflictBase
+			case j < sepIdx:
+				lines[j].Kind = diffLineConflictOurs
+			default:
+				lines[j].Kind = diffLineConflictTheirs
+			}
+		}
+		lines[endIdx].Kind = diffLineConflictMarker
+		lines[endIdx].Conflict = conflictIdx
+		conflictIdx++
+		i = endIdx + 1
+	}
 }
 
 // diffDisplayColumns counts monospace display columns for a diff line,
@@ -308,8 +402,32 @@ func diffLineKindLabel(kind diffLineKind) string {
 		return "hunk"
 	case diffLineMeta:
 		return "meta"
+	case diffLineConflictMarker:
+		return "conflict-marker"
+	case diffLineConflictOurs:
+		return "conflict-ours"
+	case diffLineConflictBase:
+		return "conflict-base"
+	case diffLineConflictTheirs:
+		return "conflict-theirs"
 	}
 	return "context"
+}
+
+func conflictLineStyle(c *ui.Context, kind diffLineKind, fallbackFG ui.Color) (color, tint, numberTint ui.Color, sign string, ok bool) {
+	tokens := design.For(c)
+	switch kind {
+	case diffLineConflictMarker:
+		return tokens.WarningForeground, tokens.Warning.Alpha(.16), tokens.Warning.Alpha(.24), "!", true
+	case diffLineConflictOurs:
+		return tokens.InfoForeground, tokens.Info.Alpha(.10), tokens.Info.Alpha(.18), "<", true
+	case diffLineConflictBase:
+		return tokens.MutedForeground, tokens.Muted.Alpha(.20), tokens.Muted.Alpha(.28), "|", true
+	case diffLineConflictTheirs:
+		return tokens.SuccessForeground, tokens.Success.Alpha(.10), tokens.Success.Alpha(.18), ">", true
+	default:
+		return fallbackFG, ui.Color{}, ui.Color{}, " ", false
+	}
 }
 
 // paintDiffGutter paints one line's number and change marker outside the
@@ -324,6 +442,10 @@ func paintDiffGutter(c *ui.Context, line diffLine, st diff.Style) {
 		color, tint, numberTint, sign = st.Add, st.Add.Alpha(.08), st.Add.Alpha(.16), "+"
 	case diffLineDel:
 		color, tint, numberTint, sign = st.Del, st.Del.Alpha(.08), st.Del.Alpha(.16), "-"
+	default:
+		if cc, ct, cnt, cs, ok := conflictLineStyle(c, line.Kind, st.FG); ok {
+			color, tint, numberTint, sign = cc, ct, cnt, cs
+		}
 	}
 	row := ui.Row(c).Width(2*diffNumberWidth(st) + diffSignWidth(st)).Height(diffLineBox(line.Kind, fs)).Gap(0).AlignItems(ui.Center).Label(word("差异行号栏 ", "Diff gutter ") + diffLineKindLabel(line.Kind))
 	if tint.A > 0 {
@@ -414,6 +536,10 @@ func paintDiffText(c *ui.Context, line diffLine, st diff.Style, fold hunkFold) {
 		color, tint = st.Del, st.Del.Alpha(.08)
 	case diffLineMeta:
 		color = st.File
+	default:
+		if cc, ct, _, _, ok := conflictLineStyle(c, line.Kind, st.FG); ok {
+			color, tint = cc, ct
+		}
 	}
 	row := ui.Row(c).FillWidth().Height(diffLineBox(line.Kind, fs)).MinWidth(0).Padding(0, design.Sp(2)).AlignItems(ui.Center).Label(word("差异行 ", "Diff line ") + diffLineKindLabel(line.Kind))
 	if tint.A > 0 {
@@ -497,6 +623,10 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 		color, tint, sign = st.Add, st.Add.Alpha(.08), "+"
 	case diffLineDel:
 		color, tint, sign = st.Del, st.Del.Alpha(.08), "-"
+	default:
+		if cc, ct, _, cs, ok := conflictLineStyle(c, line.Kind, st.FG); ok {
+			color, tint, sign = cc, ct, cs
+		}
 	}
 	row := ui.Row(c).MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label(word("差异行 ", "Diff line ") + diffLineKindLabel(line.Kind))
 	if wrap {

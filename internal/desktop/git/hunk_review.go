@@ -231,13 +231,13 @@ func PrepareHunkDiscard(ctx context.Context, root, path, displayed string, ordin
 			break
 		}
 	}
+	if selected != nil && selected.Conflicted() {
+		return HunkReview{}, ErrHunkMergeConflict
+	}
 	if selected == nil || !selected.Unstaged() {
 		return HunkReview{}, ErrHunkStale
 	}
 	xy := string([]byte{selected.Index, selected.Worktree})
-	if strings.ContainsAny(xy, "U") || xy == "AA" || xy == "DD" {
-		return HunkReview{}, ErrHunkMergeConflict
-	}
 	if xy == "??" {
 		return HunkReview{}, ErrHunkUnsupported
 	}

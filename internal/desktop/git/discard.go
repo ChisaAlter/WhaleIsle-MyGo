@@ -98,13 +98,13 @@ func PrepareDiscardContext(ctx context.Context, root, path string) (DiscardPlan,
 			break
 		}
 	}
+	if selected != nil && selected.Conflicted() {
+		return DiscardPlan{}, errors.New("resolve this merge conflict explicitly before discarding")
+	}
 	if selected == nil || !selected.Unstaged() {
 		return DiscardPlan{}, errors.New("file has no unstaged changes; refresh before reviewing")
 	}
 	xy := string([]byte{selected.Index, selected.Worktree})
-	if strings.ContainsAny(xy, "U") || xy == "AA" || xy == "DD" {
-		return DiscardPlan{}, errors.New("resolve this merge conflict explicitly before discarding")
-	}
 	gitDir, err := localReadCommandContext(ctx, canonical, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return DiscardPlan{}, err

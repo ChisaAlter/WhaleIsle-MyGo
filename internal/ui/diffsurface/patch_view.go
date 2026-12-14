@@ -21,6 +21,7 @@ const (
 	patchItemFileHeader patchItemKind = iota
 	patchItemSplitHeader
 	patchItemHunkHeader
+	patchItemConflictHeader
 	patchItemMetaLine
 	patchItemUnifiedLine
 	patchItemSplitRow
@@ -41,6 +42,7 @@ type patchListItem struct {
 	fileIndex int
 	file      patchFile
 	hunk      int
+	conflict  int
 	jumpLine  int
 	line      diffLine
 	splitRow  patchRow
@@ -369,6 +371,19 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 				if hidden {
 					continue
 				}
+				if r.New != "" && isConflictStartText(splitCellText(r.New)) {
+					if cIdx := findSplitConflictIndex(f.Rows, rowIndex); cIdx >= 0 {
+						items = append(items, patchListItem{
+							key:       patchRowKey{file: f.Path, kind: patchItemConflictHeader, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
+							fileIndex: fileIndex,
+							file:      *f,
+							hunk:      hunk,
+							conflict:  cIdx,
+							jumpLine:  jumpLine,
+							fileMinW:  colMinW,
+						})
+					}
+				}
 				items = append(items, patchListItem{
 					key:       patchRowKey{file: f.Path, kind: patchItemSplitRow, hunk: hunk, row: rowIndex, split: split, wrap: wrap, fontSize: fontKey},
 					fileIndex: fileIndex,
@@ -415,6 +430,18 @@ func buildPatchItemsFromFilesForFontSize(files []patchFile, split, wrap bool, fo
 			}
 			if hidden {
 				continue
+			}
+			if line.ConflictStart && line.Conflict >= 0 {
+				items = append(items, patchListItem{
+					key:       patchRowKey{file: f.Path, kind: patchItemConflictHeader, hunk: hunk, row: lineIndex, split: split, wrap: wrap, fontSize: fontKey},
+					fileIndex: fileIndex,
+					file:      *f,
+					hunk:      hunk,
+					conflict:  line.Conflict,
+					jumpLine:  jumpLine,
+					line:      line,
+					fileMinW:  uniMinW,
+				})
 			}
 			kind := patchItemUnifiedLine
 			if line.Kind == diffLineMeta {
@@ -624,6 +651,9 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			hunkHeaderActions(c, m, item)
 		})
 
+	case patchItemConflictHeader:
+		paintConflictHeader(c, m, view, item, st)
+
 	case patchItemMetaLine:
 		minWidth := float32(0)
 		if !view.Wrap {
@@ -695,6 +725,10 @@ func paintPatchFileActions(c *ui.Context, m Model, path string) {
 	for _, change := range w.Changes {
 		if change.Path != path {
 			continue
+		}
+		if change.Conflicted() {
+			paintConflictedFileActions(c, m, change, busy)
+			return
 		}
 		if change.Unstaged() && coss.Button(c, word("暂存", "Stage"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonXS, Disabled: busy}).Shrink(0).Clicked() {
 			stageCommitFile(m, change)

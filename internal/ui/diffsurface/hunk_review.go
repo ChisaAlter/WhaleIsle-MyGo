@@ -11,6 +11,8 @@ import (
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
+	fonttheme "whaleisle/internal/ui/theme"
+	"whaleisle/internal/ui/widgets/diff"
 )
 
 type hunkReadResult struct {
@@ -289,4 +291,251 @@ func hunkOperationProblem(err error) string {
 	default:
 		return errcopy.Sentence(err)
 	}
+}
+
+func conflictSubtypeLabel(kind string) string {
+	switch kind {
+	case "both-modified":
+		return word("双方均修改", "Both modified")
+	case "both-added":
+		return word("双方均新增", "Both added")
+	case "both-deleted":
+		return word("双方均删除", "Both deleted")
+	case "added-by-us":
+		return word("当前分支新增", "Added by us")
+	case "added-by-them":
+		return word("传入分支新增", "Added by them")
+	case "deleted-by-us":
+		return word("当前分支已删除", "Deleted by us")
+	case "deleted-by-them":
+		return word("传入分支已删除", "Deleted by them")
+	default:
+		return DiffLocale("conflict.badge")
+	}
+}
+
+func paintConflictHeader(c *ui.Context, m Model, view *patchViewState, item patchListItem, st diff.Style) {
+	_ = st
+	w := m.Workbench
+	tokens := design.For(c)
+	busy := w != nil && (w.Operation != nil || w.isStagingBusy() || w.isDiscardPreparing())
+	readOnly := w == nil || w.isReadOnlyDiffScope() || !safePatchPath(item.file.Path) || m.WorkspaceRoot == ""
+	row := ui.Row(c).MinWidth(0).Wrap().Margin(design.Sp(1), 0, design.Sp(0.5), diffHunksIndent).
+		Padding(design.Sp(1), design.Sp(2)).
+		Gap(design.Sp(1.5)).
+		Radius(design.RadiusSM).
+		Background(tokens.Warning.Alpha(0.10)).
+		Border(design.BorderWidth, tokens.Warning.Alpha(0.30)).
+		AlignItems(ui.Center).
+		Unselectable().
+		Label(DiffLocaleFormat("conflict.blockLabel", map[string]string{"index": strconv.Itoa(item.conflict + 1)}))
+	if !view.Wrap && view.viewportW > 24+diffHunksIndent {
+		row.Width(view.viewportW - 24 - diffHunksIndent)
+	} else {
+		row.FillWidth()
+	}
+	row.Children(func() {
+		coss.Badge(c, DiffLocaleFormat("conflict.blockLabel", map[string]string{
+			"index": strconv.Itoa(item.conflict + 1),
+		}), coss.BadgeOptions{
+			Variant: coss.BadgeWarning,
+			Size:    coss.BadgeSM,
+		})
+		path := item.file.Path
+		conflictIdx := item.conflict
+		if coss.Button(c, DiffLocale("conflict.acceptOurs"), coss.ButtonOptions{
+			Variant:  coss.ButtonOutline,
+			Size:     coss.ButtonXS,
+			Disabled: readOnly || busy,
+			Key:      fmt.Sprintf("conflict-ours-%s-%d", path, conflictIdx),
+		}).Shrink(0).Clicked() {
+			resolveConflictHunk(c, m, path, conflictIdx, git.ConflictOurs)
+		}
+		if coss.Button(c, DiffLocale("conflict.acceptTheirs"), coss.ButtonOptions{
+			Variant:  coss.ButtonOutline,
+			Size:     coss.ButtonXS,
+			Disabled: readOnly || busy,
+			Key:      fmt.Sprintf("conflict-theirs-%s-%d", path, conflictIdx),
+		}).Shrink(0).Clicked() {
+			resolveConflictHunk(c, m, path, conflictIdx, git.ConflictTheirs)
+		}
+		if coss.Button(c, DiffLocale("conflict.keepBoth"), coss.ButtonOptions{
+			Variant:  coss.ButtonOutline,
+			Size:     coss.ButtonXS,
+			Disabled: readOnly || busy,
+			Key:      fmt.Sprintf("conflict-both-%s-%d", path, conflictIdx),
+		}).Shrink(0).Clicked() {
+			resolveConflictHunk(c, m, path, conflictIdx, git.ConflictBoth)
+		}
+		if canOpenPatchFileAtLine(m, path) {
+			line := max(1, item.jumpLine)
+			if coss.Button(c, DiffLocale("conflict.openInEditor"), coss.ButtonOptions{
+				Variant: coss.ButtonGhost,
+				Size:    coss.ButtonXS,
+				Key:     fmt.Sprintf("conflict-open-%s-%d", path, conflictIdx),
+			}).Shrink(0).Clicked() {
+				openPatchFileAtLine(m, path, line)
+			}
+		}
+	})
+}
+
+func paintConflictedFileActions(c *ui.Context, m Model, change git.Change, busy bool) {
+	tip := conflictSubtypeLabel(change.ConflictKind())
+	coss.Badge(c, DiffLocale("conflict.badge"), coss.BadgeOptions{
+		Variant: coss.BadgeWarning,
+		Size:    coss.BadgeSM,
+	}).Tooltip(tip)
+	if coss.Button(c, DiffLocale("conflict.acceptOurs"), coss.ButtonOptions{
+		Variant:  coss.ButtonOutline,
+		Size:     coss.ButtonXS,
+		Disabled: busy,
+		Key:      "conflict-file-ours-" + change.Path,
+	}).Shrink(0).Clicked() {
+		resolveConflictFile(c, m, change.Path, git.ConflictOurs)
+	}
+	if coss.Button(c, DiffLocale("conflict.acceptTheirs"), coss.ButtonOptions{
+		Variant:  coss.ButtonOutline,
+		Size:     coss.ButtonXS,
+		Disabled: busy,
+		Key:      "conflict-file-theirs-" + change.Path,
+	}).Shrink(0).Clicked() {
+		resolveConflictFile(c, m, change.Path, git.ConflictTheirs)
+	}
+	ui.MenuButton(c, word("更多", "More"), func(menu *ui.Menu) {
+		if menu.Item(DiffLocale("conflict.markResolved")).Disabled(busy).Chosen() {
+			markConflictResolved(c, m, change.Path)
+		}
+		if menu.Item(DiffLocale("conflict.deleteFile")).Disabled(busy).Chosen() {
+			resolveConflictFile(c, m, change.Path, git.ConflictDelete)
+		}
+	}).MinHeight(24).Shrink(0).FontSize(fonttheme.InterfaceSize(12))
+}
+
+func resolveConflictHunk(c *ui.Context, m Model, path string, hunkIndex int, choice git.ConflictChoice) {
+	w := m.Workbench
+	if w == nil || m.WorkspaceRoot == "" {
+		return
+	}
+	root := m.WorkspaceRoot
+	ops := gitOps
+	label := word("正在解决冲突块…", "Resolving conflict block…")
+	beginGitOperation(c, w, label, func(ctx context.Context) gitOperationResult {
+		cf, err := ops.readConflictFile(ctx, root, path)
+		if err != nil {
+			return gitOperationResult{err: err}
+		}
+		if _, err := ops.resolveConflictHunk(ctx, root, path, hunkIndex, choice, cf.Token); err != nil {
+			return gitOperationResult{err: err}
+		}
+		return gitOperationResult{text: word("已应用冲突块选择", "Applied conflict block resolution")}
+	})
+}
+
+func resolveConflictFile(c *ui.Context, m Model, path string, choice git.ConflictChoice) {
+	w := m.Workbench
+	if w == nil || m.WorkspaceRoot == "" {
+		return
+	}
+	root := m.WorkspaceRoot
+	ops := gitOps
+	label := word("正在解决冲突文件…", "Resolving conflicted file…")
+	beginGitOperation(c, w, label, func(ctx context.Context) gitOperationResult {
+		cf, err := ops.readConflictFile(ctx, root, path)
+		if err != nil {
+			return gitOperationResult{err: err}
+		}
+		if err := ops.resolveConflictFile(ctx, root, path, choice, cf.Token); err != nil {
+			return gitOperationResult{err: err}
+		}
+		return gitOperationResult{text: word("已解决冲突文件", "Resolved conflicted file")}
+	})
+}
+
+func markConflictResolved(c *ui.Context, m Model, path string) {
+	w := m.Workbench
+	if w == nil || m.WorkspaceRoot == "" {
+		return
+	}
+	root := m.WorkspaceRoot
+	ops := gitOps
+	label := word("正在标记文件已解决…", "Marking conflict resolved…")
+	beginGitOperation(c, w, label, func(ctx context.Context) gitOperationResult {
+		if err := ops.markConflictResolved(ctx, root, path); err != nil {
+			return gitOperationResult{err: err}
+		}
+		return gitOperationResult{text: word("已标记冲突文件为已解决", "Marked conflict file as resolved")}
+	})
+}
+
+func continueGitOperation(c *ui.Context, m Model) {
+	w := m.Workbench
+	if w == nil || m.WorkspaceRoot == "" {
+		return
+	}
+	root := m.WorkspaceRoot
+	ops := gitOps
+	label := word("正在继续操作…", "Continuing operation…")
+	beginGitOperationWithSuccess(c, w, label, func(ctx context.Context) gitOperationResult {
+		out, err := ops.continueOperation(ctx, root)
+		return gitOperationResult{text: out, err: err}
+	}, func(wb *Workbench) {
+		wb.ConflictsOnly = false
+	})
+}
+
+func abortGitOperation(c *ui.Context, m Model) {
+	w := m.Workbench
+	if w == nil || m.WorkspaceRoot == "" {
+		return
+	}
+	root := m.WorkspaceRoot
+	ops := gitOps
+	label := word("正在中止操作…", "Aborting operation…")
+	beginGitOperationWithSuccess(c, w, label, func(ctx context.Context) gitOperationResult {
+		out, err := ops.abortOperation(ctx, root)
+		return gitOperationResult{text: out, err: err}
+	}, func(wb *Workbench) {
+		wb.ConflictsOnly = false
+	})
+}
+
+// findSplitConflictIndex returns the 0-based conflict block ordinal when
+// rows[targetIdx] starts a complete 2-way or diff3 conflict block on the new
+// side of a split diff, or -1 otherwise.
+func findSplitConflictIndex(rows []patchRow, targetIdx int) int {
+	conflictIdx := 0
+	for i := 0; i < len(rows); {
+		if rows[i].Meta != "" || rows[i].New == "" || !isConflictStartText(splitCellText(rows[i].New)) {
+			i++
+			continue
+		}
+		sepIdx := -1
+		endIdx := -1
+		for j := i + 1; j < len(rows); j++ {
+			if rows[j].Meta != "" || rows[j].New == "" {
+				continue
+			}
+			t := splitCellText(rows[j].New)
+			switch {
+			case isConflictStartText(t):
+				j = len(rows)
+			case isConflictSepText(t) && sepIdx < 0:
+				sepIdx = j
+			case isConflictEndText(t) && sepIdx >= 0:
+				endIdx = j
+				j = len(rows)
+			}
+		}
+		if sepIdx < 0 || endIdx < 0 {
+			i++
+			continue
+		}
+		if i == targetIdx {
+			return conflictIdx
+		}
+		conflictIdx++
+		i = endIdx + 1
+	}
+	return -1
 }

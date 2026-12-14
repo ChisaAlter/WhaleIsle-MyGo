@@ -206,7 +206,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				HasUpstream:   true,
 				IsDefault:     true,
 			},
-			maxProbes: 3,
+			maxProbes: 4,
 		},
 		{
 			name: "default branch dirty and ahead of upstream",
@@ -229,7 +229,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				IsDefault:     true,
 				Ahead:         1,
 			},
-			maxProbes: 3,
+			maxProbes: 4,
 		},
 		{
 			name: "feature branch without upstream",
@@ -250,7 +250,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				Ahead:          2,
 				AheadOfDefault: 2,
 			},
-			maxProbes: 5,
+			maxProbes: 6,
 		},
 		{
 			name: "feature branch with upstream and ahead of default",
@@ -273,7 +273,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				Ahead:          1,
 				AheadOfDefault: 2,
 			},
-			maxProbes: 5,
+			maxProbes: 6,
 		},
 		{
 			name: "feature branch with configured gh-merge-base",
@@ -297,7 +297,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				Ahead:          1,
 				AheadOfDefault: 1,
 			},
-			maxProbes: 5,
+			maxProbes: 6,
 		},
 		{
 			name: "non-origin remote with custom default HEAD",
@@ -324,7 +324,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				Ahead:          1,
 				AheadOfDefault: 1,
 			},
-			maxProbes: 5,
+			maxProbes: 6,
 		},
 		{
 			name: "remote configured without fetched refs",
@@ -345,7 +345,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				HasUpstream:   false,
 				IsDefault:     true,
 			},
-			maxProbes: 4,
+			maxProbes: 5,
 		},
 		{
 			name: "detached HEAD",
@@ -362,7 +362,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				HasUpstream:   false,
 				IsDefault:     false,
 			},
-			maxProbes: 3,
+			maxProbes: 4,
 		},
 		{
 			name: "unborn repository",
@@ -377,7 +377,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				HasUpstream:   false,
 				IsDefault:     true,
 			},
-			maxProbes: 4,
+			maxProbes: 5,
 		},
 		{
 			name: "non-repository directory",

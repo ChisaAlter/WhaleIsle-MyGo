@@ -23,8 +23,39 @@ type Change struct {
 	Added, Deleted  int
 }
 
-func (c Change) Staged() bool   { return c.Index != ' ' && c.Index != '?' }
-func (c Change) Unstaged() bool { return c.Worktree != ' ' || c.Index == '?' }
+// Conflicted reports whether this change represents an unmerged conflict entry
+// (any XY containing 'U', or both-added 'AA', or both-deleted 'DD').
+func (c Change) Conflicted() bool {
+	return c.Index == 'U' || c.Worktree == 'U' ||
+		(c.Index == 'A' && c.Worktree == 'A') ||
+		(c.Index == 'D' && c.Worktree == 'D')
+}
+
+// ConflictKind returns a stable subtype identifier for unmerged entries, or ""
+// when the change is not conflicted.
+func (c Change) ConflictKind() string {
+	switch string([]byte{c.Index, c.Worktree}) {
+	case "UU":
+		return "both-modified"
+	case "AA":
+		return "both-added"
+	case "DD":
+		return "both-deleted"
+	case "AU":
+		return "added-by-us"
+	case "UA":
+		return "added-by-them"
+	case "DU":
+		return "deleted-by-us"
+	case "UD":
+		return "deleted-by-them"
+	default:
+		return ""
+	}
+}
+
+func (c Change) Staged() bool   { return !c.Conflicted() && c.Index != ' ' && c.Index != '?' }
+func (c Change) Unstaged() bool { return !c.Conflicted() && (c.Worktree != ' ' || c.Index == '?') }
 
 func localCommand(root, command string, args ...string) (string, error) {
 	return localCommandContext(context.Background(), root, command, args...)
@@ -298,6 +329,62 @@ func DiffHEAD(root, path string) (string, error) {
 // DiffHEADContext is the context-aware counterpart of DiffHEAD.
 func DiffHEADContext(ctx context.Context, root, path string) (string, error) {
 	return diffWorkingTreeContext(ctx, root, path, false, true)
+}
+
+// DiffConflictsContext returns unified diffs against HEAD restricted strictly
+// to currently conflicted (unmerged) paths.
+func DiffConflictsContext(ctx context.Context, root, path string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if path != "" {
+		if err := literalPath(path); err != nil {
+			return "", err
+		}
+	}
+	changes, err := ChangesContext(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	var conflicted []Change
+	for _, c := range changes {
+		if !c.Conflicted() {
+			continue
+		}
+		if path != "" && c.Path != path {
+			continue
+		}
+		conflicted = append(conflicted, c)
+	}
+	if len(conflicted) == 0 {
+		return "", nil
+	}
+	var out strings.Builder
+	for _, c := range conflicted {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		part, err := diffWorkingTreeContext(ctx, root, c.Path, false, true)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(part) == "" {
+			if synth, synthErr := untrackedDiff(root, c.Path); synthErr == nil && strings.TrimSpace(synth) != "" {
+				part = synth
+			}
+		}
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {
+			out.WriteByte('\n')
+		}
+		out.WriteString(part)
+	}
+	return out.String(), nil
 }
 
 func diffWorkingTreeContext(ctx context.Context, root, path string, staged, head bool) (string, error) {
