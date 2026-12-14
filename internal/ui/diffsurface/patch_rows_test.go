@@ -660,3 +660,182 @@ func TestNarrowPanelFileHeaderEllipsisAndActionRowWrap(t *testing.T) {
 		}
 	}
 }
+
+func TestWrappedIndentedRowsAlignToListRightPaddingWithoutClipping(t *testing.T) {
+	oldLocale := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleEN)
+	t.Cleanup(func() { i18n.SetLocale(oldLocale) })
+
+	addedText := "const wrappedAddedLine = " + strings.Repeat("segment_value_", 8)
+	removedText := "const wrappedRemovedLine = " + strings.Repeat("old_value_", 6)
+	patch := strings.Join([]string{
+		"diff --git a/sample.go b/sample.go",
+		"index 1111111..2222222 100644",
+		"--- a/sample.go",
+		"+++ b/sample.go",
+		"@@ -10,2 +20,2 @@ func demo()",
+		"-" + removedText,
+		"+" + addedText,
+		" ctxAfter()",
+		"",
+	}, "\n")
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(24, 24, 24),
+		Add:      ui.RGB(61, 153, 112),
+		Del:      ui.RGB(224, 102, 102),
+		Hunk:     ui.RGB(40, 90, 200),
+		File:     ui.RGB(120, 120, 120),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+
+	assertWithinRightPadding := func(t *testing.T, label string, rect ui.Rect, viewportW int) {
+		t.Helper()
+		limit := float32(viewportW) - design.Sp(3) + 0.5
+		if rect.X+rect.W > limit {
+			t.Fatalf("%s overflowed list right padding at viewportW=%d: rect=%+v right=%v limit=%v", label, viewportW, rect, rect.X+rect.W, limit)
+		}
+	}
+
+	for _, tc := range []struct {
+		name      string
+		viewportW int
+	}{
+		{name: "viewport_700", viewportW: 700},
+		{name: "viewport_1000", viewportW: 1000},
+	} {
+		viewportW := tc.viewportW
+		t.Run(tc.name, func(t *testing.T) {
+			workbench := &Workbench{}
+			text := patch
+			m := Model{
+				Workbench:        workbench,
+				WorkspaceRoot:    "/repo",
+				Text:             &text,
+				OnOpenFileAtLine: func(string, int) error { return nil },
+			}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() { paintPatchFiles(c, m, text, st) })
+			}, viewportW, 420)
+			// Second frame ensures ObserveLayout's viewportW is applied in unwrapped mode.
+			tt.Frame()
+
+			// 1. Unified unwrapped baseline.
+			unwrappedHunk, ok := tt.Find("Diff hunk header")
+			if !ok {
+				t.Fatal("unwrapped Diff hunk header not found")
+			}
+			assertWithinRightPadding(t, "unwrapped Diff hunk header", unwrappedHunk, viewportW)
+
+			unwrappedOpenBtn, ok := tt.Find("Open hunk line: sample.go:20")
+			if !ok {
+				t.Fatal("unwrapped Open hunk line button not found")
+			}
+			assertWithinRightPadding(t, "unwrapped Open hunk line button", unwrappedOpenBtn, viewportW)
+
+			// 2. Unified wrapped.
+			workbench.View.Wrap = true
+			tt.Frame()
+
+			wrappedHunk, ok := tt.Find("Diff hunk header")
+			if !ok {
+				t.Fatal("wrapped unified Diff hunk header not found")
+			}
+			assertWithinRightPadding(t, "wrapped unified Diff hunk header", wrappedHunk, viewportW)
+
+			wrappedOpenBtn, ok := tt.Find("Open hunk line: sample.go:20")
+			if !ok {
+				t.Fatal("wrapped unified Open hunk line button not found")
+			}
+			assertWithinRightPadding(t, "wrapped unified Open hunk line button", wrappedOpenBtn, viewportW)
+			if wrappedOpenBtn.W < unwrappedOpenBtn.W-0.5 || wrappedOpenBtn.W > unwrappedOpenBtn.W+0.5 {
+				t.Fatalf("Open hunk line button width changed after enabling Wrap at viewportW=%d: unwrapped=%+v wrapped=%+v", viewportW, unwrappedOpenBtn, wrappedOpenBtn)
+			}
+
+			unifiedAddRow, ok := tt.Find("Diff line add")
+			if !ok {
+				t.Fatal("wrapped unified add row not found")
+			}
+			assertWithinRightPadding(t, "wrapped unified add row", unifiedAddRow, viewportW)
+
+			unifiedAddText, ok := tt.Find(addedText)
+			if !ok {
+				t.Fatal("wrapped unified added text not found")
+			}
+			assertWithinRightPadding(t, "wrapped unified added text", unifiedAddText, viewportW)
+
+			// 3. Split wrapped.
+			workbench.View.Split = true
+			tt.Frame()
+
+			splitHunk, ok := tt.Find("Diff hunk header")
+			if !ok {
+				t.Fatal("wrapped split Diff hunk header not found")
+			}
+			assertWithinRightPadding(t, "wrapped split Diff hunk header", splitHunk, viewportW)
+
+			splitOpenBtn, ok := tt.Find("Open hunk line: sample.go:20")
+			if !ok {
+				t.Fatal("wrapped split Open hunk line button not found")
+			}
+			assertWithinRightPadding(t, "wrapped split Open hunk line button", splitOpenBtn, viewportW)
+			if splitOpenBtn.W < unwrappedOpenBtn.W-0.5 || splitOpenBtn.W > unwrappedOpenBtn.W+0.5 {
+				t.Fatalf("Open hunk line button width changed in split Wrap at viewportW=%d: unwrapped=%+v splitWrapped=%+v", viewportW, unwrappedOpenBtn, splitOpenBtn)
+			}
+
+			afterHeader, ok := tt.Find(i18n.T(i18n.KeySurfacesDiffAfter))
+			if !ok {
+				t.Fatal("wrapped split After header not found")
+			}
+			assertWithinRightPadding(t, "wrapped split After header", afterHeader, viewportW)
+
+			splitAddText, ok := tt.Find(addedText)
+			if !ok {
+				t.Fatal("wrapped split added text not found")
+			}
+			assertWithinRightPadding(t, "wrapped split added text", splitAddText, viewportW)
+
+			// 4. RecordedPatchView (unified wrapped and split wrapped).
+			for _, split := range []bool{false, true} {
+				recTT := ui.NewTester(func(c *ui.Context) {
+					ui.Column(c).Fill().Children(func() {
+						RecordedPatchView(c, patch, split, true, st)
+					})
+				}, viewportW, 420)
+
+				recHunk, ok := recTT.Find("Diff hunk header")
+				if !ok {
+					t.Fatalf("RecordedPatchView(split=%v) Diff hunk header not found", split)
+				}
+				assertWithinRightPadding(t, "RecordedPatchView Diff hunk header", recHunk, viewportW)
+
+				if split {
+					recAfter, ok := recTT.Find(i18n.T(i18n.KeySurfacesDiffAfter))
+					if !ok {
+						t.Fatal("RecordedPatchView split After header not found")
+					}
+					assertWithinRightPadding(t, "RecordedPatchView split After header", recAfter, viewportW)
+				}
+
+				recAddText, ok := recTT.Find(addedText)
+				if !ok {
+					t.Fatalf("RecordedPatchView(split=%v) added text not found", split)
+				}
+				assertWithinRightPadding(t, "RecordedPatchView added text", recAddText, viewportW)
+			}
+		})
+	}
+
+	// Narrow viewport edge case (viewportW <= 44) clamps safely without negative widths.
+	narrowWB := &Workbench{}
+	narrowWB.View.Wrap = true
+	narrowWB.View.Split = true
+	text := patch
+	narrowModel := Model{Workbench: narrowWB, Text: &text}
+	narrowTT := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, narrowModel, text, st) })
+	}, 40, 300)
+	if hunk, ok := narrowTT.Find("Diff hunk header"); ok && hunk.W < 0 {
+		t.Fatalf("narrow wrapped Diff hunk header had negative width: %+v", hunk)
+	}
+}

@@ -473,6 +473,8 @@ func paintHunkHeader(c *ui.Context, text string, index int, st diff.Style, fold 
 }
 
 // paintDiffLine paints one line band: number gutter, +/- marker, then the text.
+// When wrap is true, callers must place it inside a finite-width vertical flex
+// container so AlignSelf(ui.Stretch) shrinks the row by diffHunksIndent.
 func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32, wrap bool, reference func(), jump diffLineJump) {
 	if line.Kind == diffLineHunk {
 		paintHunkHeader(c, line.Text, line.Hunk, st, hunkFold{})
@@ -500,7 +502,7 @@ func paintDiffLine(c *ui.Context, line diffLine, st diff.Style, minWidth float32
 	}
 	row := ui.Row(c).MinWidth(minWidth).Gap(0).Margin(0, 0, 0, diffHunksIndent).Padding(0, design.Sp(4), 0, 0).Label(word("差异行 ", "Diff line ") + diffLineKindLabel(line.Kind))
 	if wrap {
-		row.FillWidth().MinHeight(rowH).AlignItems(ui.Start)
+		row.AlignSelf(ui.Stretch).MinHeight(rowH).AlignItems(ui.Start)
 	} else {
 		row.Height(rowH).AlignItems(ui.Center)
 	}

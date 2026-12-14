@@ -600,7 +600,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if !view.Wrap {
 			minWidth = item.fileMinW
 		}
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).Margin(design.Sp(2), 0, 0, diffHunksIndent).Padding(0, design.Sp(2), design.Sp(1), design.Sp(2)).Unselectable().Children(func() {
+		ui.Row(c).MinWidth(0).AlignSelf(ui.Stretch).Gap(design.Sp(2)).Margin(design.Sp(2), 0, 0, diffHunksIndent).Padding(0, design.Sp(2), design.Sp(1), design.Sp(2)).Unselectable().Children(func() {
 			ui.Text(c, i18n.T(i18n.KeySurfacesDiffBefore)).Grow(1).MinWidth(minWidth).FontSize(fonttheme.InterfaceSize(11)).TextColor(st.Muted)
 			ui.Text(c, i18n.T(i18n.KeySurfacesDiffAfter)).Grow(1).MinWidth(minWidth).FontSize(fonttheme.InterfaceSize(11)).TextColor(st.Muted)
 		})
@@ -615,7 +615,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 		if !view.Wrap && view.viewportW > 24+diffHunksIndent {
 			hunkRow.Width(view.viewportW - 24 - diffHunksIndent)
 		} else {
-			hunkRow.FillWidth()
+			hunkRow.AlignSelf(ui.Stretch)
 		}
 		hunkRow.Children(func() {
 			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
@@ -654,7 +654,7 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			minWidth = item.fileMinW
 			splitRow.MinWidth(max(listRowMinW-diffHunksIndent, 0))
 		} else {
-			splitRow.FillWidth()
+			splitRow.MinWidth(0).AlignSelf(ui.Stretch)
 		}
 		r := item.splitRow
 		var oldJump, newJump diffLineJump
