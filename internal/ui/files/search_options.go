@@ -70,6 +70,76 @@ func ensureFileSearch(c *ui.Context, m Model, root, query string) {
 	m.Tabs.Search.EnsureHostOnly(m.BindingID, root, query, m.ListRemoteContext, c.Invalidate, m.HostOnly)
 }
 
+// QuickOpenState owns the dialog visibility, query text, localized error state,
+// and an independent workspacefs.Search instance so Quick Open never clobbers
+// the right-hand file explorer's filter state.
+type QuickOpenState struct {
+	Open   bool
+	Query  string
+	Error  string
+	Search workspacefs.Search
+}
+
+// Show opens the Quick Open overlay with a clean query and error state.
+func (s *QuickOpenState) Show() {
+	if s == nil {
+		return
+	}
+	s.Open = true
+	s.Query = ""
+	s.Error = ""
+}
+
+// Close dismisses the Quick Open overlay.
+func (s *QuickOpenState) Close() {
+	if s == nil {
+		return
+	}
+	s.Open = false
+	s.Error = ""
+}
+
+// QuickOpenModel binds the Quick Open overlay to workspace search, MRU tabs,
+// open/dirty indicators, and file/line opening callbacks.
+type QuickOpenModel struct {
+	State             *QuickOpenState
+	Tabs              *Tabs
+	BindingID         string
+	WorkspaceRoot     string
+	HostOnly          bool
+	ListRemoteContext workspacefs.RemoteDirectoryLister
+	SearchOptions     *WorkspaceSearchOptions
+	ActiveFile        string
+	OpenFiles         map[string]bool
+	DirtyFiles        map[string]bool
+	OnOpenFile        func(relPath string, line int) error
+	OnJumpLine        func(line int) error
+}
+
+func ensureQuickOpenSearch(c *ui.Context, m QuickOpenModel, root, query string) {
+	if m.State == nil {
+		return
+	}
+	if query == "" || root == "" {
+		m.State.Search.EnsureHostOnly(m.BindingID, root, "", nil, nil, m.HostOnly)
+		return
+	}
+	if source := m.SearchOptions; source != nil {
+		prefs := source.Read()
+		m.State.Search.EnsureScoped(m.BindingID, root, source.Generation, session.WorkspaceFileSearchRequest(query, prefs), source.Find, c.Invalidate)
+		return
+	}
+	m.State.Search.EnsureHostOnly(m.BindingID, root, query, m.ListRemoteContext, c.Invalidate, m.HostOnly)
+}
+
+func quickOpenScorePath(rel, query string) (int, bool) {
+	return workspacefs.ScoreFileSearch(rel, query)
+}
+
+func quickOpenValidRelPath(rel string) bool {
+	return workspacefs.ValidateRelativePath(rel) == nil
+}
+
 func saveSearchPreference(source *WorkspaceSearchOptions, state *searchOptionsState, prefs config.WorkspaceFileSearchPreferences) bool {
 	state.problem = ""
 	if source.Save == nil || !source.Save(prefs) {

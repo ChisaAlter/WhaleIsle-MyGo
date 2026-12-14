@@ -81,6 +81,9 @@ func (w *WorkspacePanes) OpenFileResource(source files.Model, value string, pref
 		}
 	})
 	if target != nil {
+		if source.Tabs != nil {
+			source.Tabs.RecordRecentPath(source.WorkspaceRoot, rel)
+		}
 		if hasLine && address == base {
 			files.RequestLine(workspaceFileResourceModel(source, target.Files), line)
 		}
@@ -101,6 +104,7 @@ func (w *WorkspacePanes) OpenFileResource(source files.Model, value string, pref
 	}
 	state.Tabs.Bind(source.BindingID, source.WorkspaceRoot)
 	state.previewBinding, state.previewRoot = source.BindingID, source.WorkspaceRoot
+	sourceTabs := source.Tabs
 	source = workspaceFileResourceModel(source, state)
 	handled, err := files.OpenPresentedPath(source, value)
 	if err != nil || !handled {
@@ -108,6 +112,9 @@ func (w *WorkspacePanes) OpenFileResource(source files.Model, value string, pref
 	}
 	if state.Selected != "" {
 		state.ResourcePath = state.Selected
+	}
+	if sourceTabs != nil && state.ResourcePath != "" {
+		sourceTabs.RecordRecentPath(source.WorkspaceRoot, state.ResourcePath)
 	}
 	sourceID := w.Active
 	if len(preferred) > 0 && preferred[0] != "" {
@@ -134,6 +141,81 @@ func workspaceFileResourceModel(source files.Model, state *WorkspaceFileState) f
 	source.EditDraft, source.EditStatus, source.StatNote = &state.Draft, &state.Status, &state.Stat
 	source.Editing, source.EditViewMode, source.EditSplit = &state.Editing, &state.Mode, &state.Split
 	return source
+}
+
+// OpenFileStatuses reports open and unsaved-draft relative file paths across
+// mounted file resource panes matching binding and root.
+func (w *WorkspacePanes) OpenFileStatuses(binding, root string) (open map[string]bool, dirty map[string]bool) {
+	if w == nil || w.Root == nil || strings.TrimSpace(root) == "" {
+		return nil, nil
+	}
+	w.Root.eachResource(func(n *WorkspacePane) {
+		if n.Kind != "files" || n.Files == nil || n.Files.ProjectTarget != nil {
+			return
+		}
+		if n.Files.ResourcePath == "" || n.Files.previewBinding != binding || n.Files.previewRoot != root {
+			return
+		}
+		if open == nil {
+			open = map[string]bool{}
+			dirty = map[string]bool{}
+		}
+		open[n.Files.ResourcePath] = true
+		if n.Files.Tabs.HasDirtyPath(root, n.Files.ResourcePath) {
+			dirty[n.Files.ResourcePath] = true
+		}
+	})
+	return open, dirty
+}
+
+func (w *WorkspacePanes) activeFilePane(binding, root string) *WorkspacePane {
+	if w == nil || w.Root == nil || strings.TrimSpace(root) == "" {
+		return nil
+	}
+	matches := func(n *WorkspacePane) bool {
+		return n != nil && n.Kind == "files" && n.Files != nil && n.Files.ProjectTarget == nil &&
+			n.Files.ResourcePath != "" && n.Files.previewBinding == binding && n.Files.previewRoot == root
+	}
+	if active := w.Root.find(w.Active); matches(active) {
+		return active
+	}
+	var first *WorkspacePane
+	w.Root.eachResource(func(n *WorkspacePane) {
+		if first == nil && matches(n) {
+			first = n
+		}
+	})
+	return first
+}
+
+// ActiveFilePath returns the relative path of the currently active (or first open)
+// file resource pane for binding and root.
+func (w *WorkspacePanes) ActiveFilePath(binding, root string) string {
+	if pane := w.activeFilePane(binding, root); pane != nil && pane.Files != nil {
+		return pane.Files.ResourcePath
+	}
+	return ""
+}
+
+// JumpActiveFileLine reveals line in the active file resource pane for source's
+// binding and root without disturbing unsaved drafts.
+func (w *WorkspacePanes) JumpActiveFileLine(source files.Model, line int) bool {
+	if line < 1 {
+		return false
+	}
+	pane := w.activeFilePane(source.BindingID, source.WorkspaceRoot)
+	if pane == nil || pane.Files == nil {
+		return false
+	}
+	files.RequestLine(workspaceFileResourceModel(source, pane.Files), line)
+	w.pending = func() {
+		w.activateDockTab(pane.ID)
+		w.focusPending = pane.ID
+		if pane.Float != nil {
+			w.MinimizeWorkspaceFloat(pane.ID, false)
+		}
+	}
+	return true
 }
 
 // MigrateRenamedFilePath updates open file panes and their embedded tabs when a

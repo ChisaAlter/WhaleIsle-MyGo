@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"whaleisle/internal/desktop/workspacefs"
+	"whaleisle/internal/dsh"
+	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
@@ -55,6 +59,104 @@ func (s *mainState) revealMainConversation() {
 	s.navigateMainRoute(routeConversation)
 }
 
+func (s *mainState) openQuickOpen(target frame.WorkspaceFilesTarget) {
+	s.mu.Lock()
+	s.workspaceFilesTarget = target
+	s.mu.Unlock()
+	s.quickOpen.Show()
+}
+
+func (s *mainState) paintQuickOpenOverlay(
+	c *ui.Context,
+	sessions *session.Store,
+	tabs *files.Tabs,
+	workspace *frame.WorkspacePanes,
+	bindingID, sessionID, workspaceRoot string,
+	fileClient *dsh.Client,
+	hostOnly bool,
+) {
+	if !s.quickOpen.Open {
+		return
+	}
+	s.mu.Lock()
+	target := s.workspaceFilesTarget
+	s.mu.Unlock()
+	effectiveRoot := strings.TrimSpace(workspaceRoot)
+	if effectiveRoot == "" {
+		effectiveRoot = strings.TrimSpace(target.WorkspaceRoot)
+	}
+	effectiveSessionID := sessionID
+	if effectiveSessionID == "" {
+		effectiveSessionID = target.SessionID
+	}
+	var searchOpts *files.WorkspaceSearchOptions
+	if sessions != nil && effectiveRoot != "" {
+		snap := sessions.Published().Value
+		if source := sessions.CaptureWorkspaceFileSearch(effectiveSessionID, effectiveRoot, snap.WorkspaceLayout.HostGeneration); source != nil {
+			opts := files.WorkspaceSearchOptions{
+				Generation: source.Generation(),
+				Find:       source.Search,
+				Read:       source.Preferences,
+			}
+			if source.CanSavePreferences() {
+				opts.Save = source.SavePreferences
+			}
+			searchOpts = &opts
+		}
+	}
+	openFiles, dirtyFiles := workspace.OpenFileStatuses(bindingID, effectiveRoot)
+	activeFile := workspace.ActiveFilePath(bindingID, effectiveRoot)
+	if activeFile == "" && tabs != nil && effectiveRoot != "" {
+		if recent := tabs.RecentPaths(effectiveRoot); len(recent) > 0 && openFiles[recent[0]] {
+			activeFile = recent[0]
+		}
+	}
+	files.QuickOpenView(c, files.QuickOpenModel{
+		State:         &s.quickOpen,
+		Tabs:          tabs,
+		BindingID:     bindingID,
+		WorkspaceRoot: effectiveRoot,
+		HostOnly:      hostOnly,
+		ListRemoteContext: func(ctx context.Context, rel string) ([]workspacefs.Entry, error) {
+			return workspacefs.ListRemoteDirScoped(ctx, fileClient, effectiveSessionID, rel)
+		},
+		SearchOptions: searchOpts,
+		ActiveFile:    activeFile,
+		OpenFiles:     openFiles,
+		DirtyFiles:    dirtyFiles,
+		OnOpenFile: func(relPath string, line int) error {
+			addr := relPath
+			if line > 0 {
+				addr = fmt.Sprintf("%s:%d", relPath, line)
+			}
+			if tabs != nil && effectiveRoot != "" {
+				tabs.RecordRecentPath(effectiveRoot, relPath)
+			}
+			s.queueNavigationFile(sessions, addr)
+			return nil
+		},
+		OnJumpLine: func(line int) error {
+			if activeFile == "" {
+				return nil
+			}
+			if s.currentRoute().IsConversation() && workspace != nil {
+				jumpModel := files.Model{
+					BindingID:     bindingID,
+					SessionID:     effectiveSessionID,
+					WorkspaceRoot: effectiveRoot,
+					Tabs:          tabs,
+					HostOnly:      hostOnly,
+				}
+				if workspace.JumpActiveFileLine(jumpModel, line) {
+					return nil
+				}
+			}
+			s.queueNavigationFile(sessions, fmt.Sprintf("%s:%d", activeFile, line))
+			return nil
+		},
+	})
+}
+
 func (s *mainState) openWorkspaceFiles(target frame.WorkspaceFilesTarget) {
 	s.selectMainPanel("")
 	s.mu.Lock()
@@ -88,6 +190,7 @@ func (s *mainState) withMainNavigation(c *ui.Context, enabled bool, m *frame.Mod
 	m.PageShortcutBindings = s.pageShortcutBindings()
 	m.ShortcutInputCaptured = s.shortcutInputCaptured()
 	m.SessionSearchFocus = &s.commandSearchFocus
+	m.OnOpenQuickOpen = s.openQuickOpen
 	m.OnOpenWorkspaceFiles = s.openWorkspaceFiles
 	uFrame := s.updaterCenter().FrameSnapshot()
 	assistantOpen := s.assistantService().Open()
