@@ -169,7 +169,8 @@ type Terminal struct {
 	code     atomic.Int64
 
 	// curTheme is the view's theme, for the program's questions; t.mu
-	// guards it. v is the view's state, on the main thread.
+	// guards it. v is the view's state, on the main thread; t.mu guards
+	// the pointer and its native handles during close.
 	curTheme      *Theme
 	v             *view
 	onContextMenu func(*ui.Menu)
@@ -697,6 +698,9 @@ func (t *Terminal) close(asyncKill bool) (error, *pty.PTY, bool) {
 	t.mu.Lock()
 	t.rmu.Lock()
 	t.clearSearchLocked()
+	if t.v != nil {
+		t.v.releaseLocked(t.term)
+	}
 	if t.term != nil {
 		t.term.Free()
 		t.term = nil

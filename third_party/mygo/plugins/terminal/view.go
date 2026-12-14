@@ -36,11 +36,14 @@ func View(c *ui.Context, t *Terminal) ui.Element {
 // viewOf returns the terminal's view state, made on the first frame
 // showing it.
 func (t *Terminal) viewOf(c *ui.Context) *view {
+	t.mu.Lock()
 	if t.v == nil {
-		t.v = &view{t: t, blinkStart: time.Now()}
-		t.v.shaped.init(4096)
+		v := &view{t: t, blinkStart: time.Now()}
+		v.shaped.init(4096)
+		t.v = v
 	}
 	v := t.v
+	t.mu.Unlock()
 	if v.services != c.Services() {
 		v.services = c.Services()
 		draw := v.services.Invalidate
@@ -122,7 +125,7 @@ func (v *view) build(c *ui.Context, e ui.Element) {
 	}
 	v.theme = theme
 	if t.term == nil {
-		v.release()
+		v.releaseLocked(nil)
 	} else {
 		if v.applied != theme {
 			theme.apply(t.term)
@@ -166,9 +169,9 @@ func (v *view) build(c *ui.Context, e ui.Element) {
 
 const blinkPeriod = 600 * time.Millisecond
 
-// release frees what the view made of the library, once the terminal is
-// closed.
-func (v *view) release() {
+// releaseLocked frees what the view made of the library, once the terminal is
+// closed. Callers must hold v.t.mu.
+func (v *view) releaseLocked(term *vt.Terminal) {
 	if v.keys != nil {
 		v.keys.Free()
 		v.keys = nil
@@ -178,7 +181,7 @@ func (v *view) release() {
 		v.mouse = nil
 	}
 	if v.gesture != nil {
-		v.gesture.Free(nil)
+		v.gesture.Free(term)
 		v.gesture = nil
 	}
 }
