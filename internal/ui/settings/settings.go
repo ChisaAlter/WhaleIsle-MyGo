@@ -431,12 +431,8 @@ func settingsRailSearch(c *ui.Context, m Model, snap settings.ViewState, query *
 			End:          end,
 		})
 		input.OnSubmit(func() {
-			ids := map[SectionID]bool{}
-			for _, entry := range primaryNavigation(m, snap) {
-				ids[entry.id] = true
-			}
-			if matches := settingsSearchMatches(m, ids, *query); len(matches) > 0 {
-				activateSettingsSearchEntry(c, m, snap, matches[0], func() { *query = "" })
+			if matches := cachedSettingsSearchMatches(c, m, snap, *query); len(matches) > 0 {
+				activateSettingsSearchEntry(c, m, snap, matches[0].entry, func() { *query = "" })
 			}
 		})
 		if input.Changed() {
