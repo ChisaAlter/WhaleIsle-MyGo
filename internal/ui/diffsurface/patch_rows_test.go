@@ -596,14 +596,38 @@ func TestNarrowPanelFileHeaderEllipsisAndActionRowWrap(t *testing.T) {
 	if !ok {
 		t.Fatal("collapse toggle button not found")
 	}
-	if headRect.X+headRect.W > stageRect.X+0.5 {
-		t.Fatalf("long file header collided with Stage button: head=%+v stage=%+v", headRect, stageRect)
+	if headRect.W < 180 {
+		t.Fatalf("long file header path squashed below readable threshold on 300 DIP: head=%+v", headRect)
 	}
-	if stageRect.X+stageRect.W > unstageRect.X+0.5 || unstageRect.X+unstageRect.W > moreRect.X+0.5 || moreRect.X+moreRect.W > toggleRect.X+0.5 {
-		t.Fatalf("header action buttons overlapped: stage=%+v unstage=%+v more=%+v toggle=%+v", stageRect, unstageRect, moreRect, toggleRect)
+	if headRect.X+headRect.W > toggleRect.X+0.5 {
+		t.Fatalf("long file header collided with collapse toggle button: head=%+v toggle=%+v", headRect, toggleRect)
 	}
 	if toggleRect.X+toggleRect.W > float32(narrowW)+0.5 {
-		t.Fatalf("file header overflowed narrow panel: toggle=%+v width=%d", toggleRect, narrowW)
+		t.Fatalf("file header collapse toggle overflowed narrow panel: toggle=%+v width=%d", toggleRect, narrowW)
+	}
+	if stageRect.Y < headRect.Y+headRect.H-0.5 {
+		t.Fatalf("file header actions should wrap onto second tier below path row: head=%+v stage=%+v", headRect, stageRect)
+	}
+	headerControls := []struct {
+		name string
+		rect ui.Rect
+	}{
+		{"head", headRect},
+		{"toggle", toggleRect},
+		{"stage", stageRect},
+		{"unstage", unstageRect},
+		{"more", moreRect},
+	}
+	for i, a := range headerControls {
+		if a.rect.X+a.rect.W > float32(narrowW)+0.5 {
+			t.Fatalf("file header control %q overflowed narrow panel %d: rect=%+v", a.name, narrowW, a.rect)
+		}
+		for j := i + 1; j < len(headerControls); j++ {
+			b := headerControls[j]
+			if rectsOverlap2D(a.rect, b.rect) {
+				t.Fatalf("file header controls %q and %q overlapped: a=%+v b=%+v", a.name, b.name, a.rect, b.rect)
+			}
+		}
 	}
 
 	// Verify narrow action rows wrap without overflowing the viewport width.
@@ -659,4 +683,154 @@ func TestNarrowPanelFileHeaderEllipsisAndActionRowWrap(t *testing.T) {
 			t.Fatalf("action button %q overflowed narrow width %d: rect=%+v", label, actionW, rect)
 		}
 	}
+}
+
+func rectsOverlap2D(a, b ui.Rect) bool {
+	return a.X+a.W > b.X+0.5 && b.X+b.W > a.X+0.5 &&
+		a.Y+a.H > b.Y+0.5 && b.Y+b.H > a.Y+0.5
+}
+
+func TestNarrowPanelHunkHeaderChevronCenterActionsWrapAndResizeRemeasure(t *testing.T) {
+	i18n.SetLocale("en")
+	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+
+	path := "internal/ui/diffsurface/patch_view.go"
+	patch := "diff --git a/" + path + " b/" + path + "\nindex 1111111..2222222 100644\n--- a/" + path + "\n+++ b/" + path + "\n@@ -551,2 +551,2 @@ func paintPatchListItem()\n contextLine\n-oldLine\n+newLine\n"
+	openedPath := ""
+	openedLine := 0
+	w := &Workbench{
+		Root:        "/repo",
+		Repository:  true,
+		Loaded:      true,
+		AgainstHEAD: false,
+		Staged:      false,
+		Changes: []git.Change{
+			{Path: path, Index: ' ', Worktree: 'M', Added: 1, Deleted: 1},
+		},
+	}
+	w.View.Wrap = false
+	text := patch
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: "/repo",
+		ThemeID:       theme.IDSystem,
+		Text:          &text,
+		OnOpenFile:    func(string) error { return nil },
+		OnOpenFileAtLine: func(p string, line int) error {
+			openedPath = p
+			openedLine = line
+			return nil
+		},
+	}
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(24, 24, 24),
+		Add:      ui.RGB(61, 153, 112),
+		Del:      ui.RGB(224, 102, 102),
+		Hunk:     ui.RGB(40, 90, 200),
+		File:     ui.RGB(120, 120, 120),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+
+	// Start wide (640 DIP), then shrink to 300 DIP to verify ObserveLayout calls bumpLayout
+	// and re-measures row heights without overlapping code lines.
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, m, text, st) })
+	}, 640, 420)
+	tt.Frame()
+	seqAt640 := w.View.layoutSeq
+
+	const narrowW = 300
+	tt.SetSize(narrowW, 420)
+	tt.Frame()
+	tt.Frame()
+	if w.View.layoutSeq <= seqAt640 {
+		t.Fatalf("expected viewport resize 640->300 to bump layoutSeq: before=%d after=%d", seqAt640, w.View.layoutSeq)
+	}
+
+	assertNarrowHunk := func(mode string) {
+		t.Helper()
+		hunkBtn, ok := tt.Find("@@ -551,2 +551,2 @@ func paintPatchListItem()")
+		if !ok {
+			t.Fatalf("%s: hunk header button not found", mode)
+		}
+		if hunkBtn.W < 150 {
+			t.Fatalf("%s: hunk header button squashed on 300 DIP: rect=%+v", mode, hunkBtn)
+		}
+		reviewStage, ok := tt.Find("Review stage hunk: " + path + " #1")
+		if !ok {
+			t.Fatalf("%s: Review stage button not found", mode)
+		}
+		reviewDiscard, ok := tt.Find("Review discard hunk: " + path + " #1")
+		if !ok {
+			t.Fatalf("%s: Review discard button not found", mode)
+		}
+		openLine, ok := tt.Find("Open hunk line: " + path + ":551")
+		if !ok {
+			t.Fatalf("%s: Open line button not found", mode)
+		}
+		firstDiffLine, ok := tt.Find("contextLine")
+		if !ok {
+			t.Fatalf("%s: first diff code line not found", mode)
+		}
+		controls := []struct {
+			name string
+			rect ui.Rect
+		}{
+			{"hunkBtn", hunkBtn},
+			{"reviewStage", reviewStage},
+			{"reviewDiscard", reviewDiscard},
+			{"openLine", openLine},
+		}
+		for i, a := range controls {
+			if a.rect.X+a.rect.W > float32(narrowW)+0.5 {
+				t.Fatalf("%s: hunk control %q overflowed 300 DIP: rect=%+v", mode, a.name, a.rect)
+			}
+			if a.rect.Y+a.rect.H > firstDiffLine.Y+0.5 {
+				t.Fatalf("%s: hunk control %q overlapped first diff line: ctrl=%+v line=%+v", mode, a.name, a.rect, firstDiffLine)
+			}
+			for j := i + 1; j < len(controls); j++ {
+				b := controls[j]
+				if rectsOverlap2D(a.rect, b.rect) {
+					t.Fatalf("%s: hunk controls %q and %q overlapped: a=%+v b=%+v", mode, a.name, b.name, a.rect, b.rect)
+				}
+			}
+		}
+
+		// Verify the 9x9 chevron icon inside paintHunkHeader is vertically centered with the button.
+		foundChevron := false
+		for _, nr := range tt.FlowSnapshot() {
+			r := nr.Rect
+			if r.W == 9 && r.H == 9 &&
+				r.X >= hunkBtn.X-0.5 && r.X+r.W <= hunkBtn.X+hunkBtn.W+0.5 &&
+				r.Y >= hunkBtn.Y-0.5 && r.Y+r.H <= hunkBtn.Y+hunkBtn.H+0.5 {
+				foundChevron = true
+				chevronCenter := r.Y + r.H/2
+				btnCenter := hunkBtn.Y + hunkBtn.H/2
+				if diffY := chevronCenter - btnCenter; diffY < -1.5 || diffY > 1.5 {
+					t.Fatalf("%s: hunk chevron not vertically centered: chevron=%+v btn=%+v", mode, r, hunkBtn)
+				}
+				break
+			}
+		}
+		if !foundChevron {
+			t.Fatalf("%s: 9x9 hunk fold chevron not found inside hunk header button %+v", mode, hunkBtn)
+		}
+	}
+
+	assertNarrowHunk("unwrap-300")
+
+	// Click Open line on narrow viewport to verify interactivity.
+	if err := tt.Click("Open hunk line: " + path + ":551"); err != nil {
+		t.Fatalf("click Open line at 300 DIP: %v", err)
+	}
+	if openedPath != path || openedLine != 551 {
+		t.Fatalf("Open line callback mismatch: got (%q, %d), want (%q, 551)", openedPath, openedLine, path)
+	}
+
+	// Toggle Wrap on and verify row heights re-measure cleanly with no overlap.
+	w.View.Wrap = true
+	w.View.bumpLayout()
+	tt.Frame()
+	assertNarrowHunk("wrap-300")
 }

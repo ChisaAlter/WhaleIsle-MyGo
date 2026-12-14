@@ -82,23 +82,29 @@ func hunkHeaderActions(c *ui.Context, m Model, item patchListItem) {
 	}
 	canReview := hunkScopeActive(m) && safePatchPath(item.file.Path) &&
 		git.CanReviewHunkSource(item.file.Path, item.file.Source)
-	if canReview {
-		hunkReviewButton(c, m, item)
-		if !m.Workbench.Staged {
-			hunkDiscardButton(c, m, item)
-		}
+	canOpen := canOpenPatchFileAtLine(m, item.file.Path)
+	if !canReview && !canOpen {
+		return
 	}
-	if canOpenPatchFileAtLine(m, item.file.Path) {
-		line := max(1, item.jumpLine)
-		tip := DiffLocaleFormat("hunk.jumpToLine", map[string]string{"line": strconv.Itoa(line)})
-		targetLabel := fmt.Sprintf("%s: %s:%d", word("在编辑器打开此差异块", "Open hunk line"), item.file.Path, line)
-		btn := coss.Button(c, DiffLocale("hunk.openLine"), coss.ButtonOptions{
-			Variant: coss.ButtonGhost, Size: coss.ButtonXS, Label: targetLabel,
-		}).Shrink(0).Label(targetLabel).Tooltip(tip)
-		if btn.Clicked() {
-			openPatchFileAtLine(m, item.file.Path, line)
+	ui.Row(c).FillWidth().MinWidth(0).Padding(0, design.Sp(4)).Gap(design.Sp(1)).Wrap().AlignItems(ui.Center).Children(func() {
+		if canReview {
+			hunkReviewButton(c, m, item)
+			if !m.Workbench.Staged {
+				hunkDiscardButton(c, m, item)
+			}
 		}
-	}
+		if canOpen {
+			line := max(1, item.jumpLine)
+			tip := DiffLocaleFormat("hunk.jumpToLine", map[string]string{"line": strconv.Itoa(line)})
+			targetLabel := fmt.Sprintf("%s: %s:%d", word("在编辑器打开此差异块", "Open hunk line"), item.file.Path, line)
+			btn := coss.Button(c, DiffLocale("hunk.openLine"), coss.ButtonOptions{
+				Variant: coss.ButtonGhost, Size: coss.ButtonXS, Label: targetLabel,
+			}).Shrink(0).Label(targetLabel).Tooltip(tip)
+			if btn.Clicked() {
+				openPatchFileAtLine(m, item.file.Path, line)
+			}
+		}
+	})
 }
 
 func hunkReviewButton(c *ui.Context, m Model, item patchListItem) {

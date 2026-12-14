@@ -533,3 +533,146 @@ func TestDiffsurfaceDynamicCodeFontSizeChangeRefreshesListWithoutReparseOrRemeas
 		t.Fatalf("Code.Size 36->13 triggered UI parse/measure: parse %d->%d measure %d->%d", parseCalls, w.View.uiParseCalls, measureCalls, w.View.uiMeasureCalls)
 	}
 }
+
+func TestNarrow300DIPResponsivePatchHeadersAtDefaultAnd24DIP(t *testing.T) {
+	old := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(old) })
+	i18n.SetLocale("en")
+	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+	clearPrebuiltPatchCache()
+	t.Cleanup(clearPrebuiltPatchCache)
+
+	longPath := "internal/very/deeply/nested/directory/structure/with/an/extremely_long_filename_for_header_test.go"
+	patch := "diff --git a/" + longPath + " b/" + longPath + "\nindex 1111111..2222222 100644\n--- a/" + longPath + "\n+++ b/" + longPath + "\n@@ -12,1 +12,1 @@ func responsiveHeader()\n-old\n+new\n"
+
+	for _, tc := range []struct {
+		name              string
+		iface, chat, code float32
+	}{
+		{name: "default-font", iface: 16, chat: 14, code: 13},
+		{name: "24dip-font", iface: 24, chat: 24, code: 24},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := theme.Defaults()
+			p.Interface.Size = tc.iface
+			p.Chat.Size = tc.chat
+			p.Code.Size = tc.code
+			theme.SetPreferences(p)
+
+			w := &Workbench{
+				Root:        "/repo",
+				Repository:  true,
+				Loaded:      true,
+				AgainstHEAD: false,
+				Staged:      false,
+				Changes: []git.Change{
+					{Path: longPath, Index: 'M', Worktree: 'M', Added: 1, Deleted: 1},
+				},
+			}
+			w.View.Wrap = true
+			text := patch
+			m := Model{
+				Workbench:        w,
+				WorkspaceRoot:    "/repo",
+				ThemeID:          theme.IDSystem,
+				Text:             &text,
+				OnOpenFile:       func(string) error { return nil },
+				OnOpenFileAtLine: func(string, int) error { return nil },
+			}
+			st := diff.Style{
+				FontSize: theme.CodeSize(diffBaseFontSize),
+				FG:       ui.RGB(24, 24, 24),
+				Add:      ui.RGB(61, 153, 112),
+				Del:      ui.RGB(224, 102, 102),
+				Hunk:     ui.RGB(40, 90, 200),
+				File:     ui.RGB(120, 120, 120),
+				Muted:    ui.RGB(120, 120, 120),
+			}
+			const narrowW = 300
+			tt := ui.NewTester(func(c *ui.Context) {
+				theme.ApplyInterface(c)
+				ui.Column(c).Fill().Children(func() {
+					paintPatchFiles(c, m, text, st)
+				})
+			}, narrowW, 560)
+			tt.Frame()
+
+			headRect, ok := tt.Find(longPath)
+			if !ok {
+				t.Fatal("file header path button not found")
+			}
+			toggleRect, ok := tt.Find(i18n.T(i18n.KeySurfacesDiffCollapseAll))
+			if !ok {
+				t.Fatal("collapse toggle button not found")
+			}
+			stageRect, ok := tt.Find("Stage")
+			if !ok {
+				t.Fatal("Stage button not found")
+			}
+			unstageRect, ok := tt.Find("Unstage")
+			if !ok {
+				t.Fatal("Unstage button not found")
+			}
+			moreRect, ok := tt.Find("More")
+			if !ok {
+				t.Fatal("More button not found")
+			}
+			hunkRect, ok := tt.Find("@@ -12,1 +12,1 @@ func responsiveHeader()")
+			if !ok {
+				t.Fatal("hunk header button not found")
+			}
+			reviewStageRect, ok := tt.Find("Review stage hunk: " + longPath + " #1")
+			if !ok {
+				t.Fatal("Review stage hunk button not found")
+			}
+			reviewDiscardRect, ok := tt.Find("Review discard hunk: " + longPath + " #1")
+			if !ok {
+				t.Fatal("Review discard hunk button not found")
+			}
+			openLineRect, ok := tt.Find("Open hunk line: " + longPath + ":12")
+			if !ok {
+				t.Fatal("Open hunk line button not found")
+			}
+			delLineRect, ok := tt.Find("Diff line del")
+			if !ok {
+				t.Fatal("diff del line not found")
+			}
+
+			if headRect.W < 180 {
+				t.Fatalf("path button squashed at 300 DIP: head=%+v", headRect)
+			}
+			if hunkRect.W < 150 {
+				t.Fatalf("hunk header squashed at 300 DIP: hunk=%+v", hunkRect)
+			}
+
+			all := []struct {
+				name string
+				rect ui.Rect
+			}{
+				{"head", headRect},
+				{"toggle", toggleRect},
+				{"stage", stageRect},
+				{"unstage", unstageRect},
+				{"more", moreRect},
+				{"hunk", hunkRect},
+				{"reviewStage", reviewStageRect},
+				{"reviewDiscard", reviewDiscardRect},
+				{"openLine", openLineRect},
+			}
+			for i, a := range all {
+				if a.rect.X+a.rect.W > float32(narrowW)+0.5 {
+					t.Fatalf("control %q overflowed 300 DIP viewport: rect=%+v", a.name, a.rect)
+				}
+				if a.rect.Y+a.rect.H > delLineRect.Y+0.5 {
+					t.Fatalf("header control %q overlapped diff code line: ctrl=%+v line=%+v", a.name, a.rect, delLineRect)
+				}
+				for j := i + 1; j < len(all); j++ {
+					b := all[j]
+					if rectsOverlap2D(a.rect, b.rect) {
+						t.Fatalf("controls %q and %q overlapped: a=%+v b=%+v", a.name, b.name, a.rect, b.rect)
+					}
+				}
+			}
+		})
+	}
+}

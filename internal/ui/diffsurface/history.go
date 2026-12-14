@@ -104,9 +104,9 @@ func paintCommitHistory(c *ui.Context, m Model, fg, muted ui.Color) {
 	}
 	w.finishCommitHistory()
 	ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Padding(design.Sp(2)).Radius(design.RadiusMD).Border(0.5, c.Theme().Border).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 			ui.Text(c, word("提交历史", "Commit history")).FontSize(fonttheme.InterfaceSize(11)).FontWeight(500).TextColor(fg).Shrink(0)
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+			ui.Box(c).Grow(1).MinWidth(110).Children(func() {
 				coss.Input(c, &w.HistoryQuery, coss.InputOptions{
 					Size:        coss.InputSM,
 					Placeholder: word("筛选提交…", "Filter commits…"),
@@ -146,8 +146,9 @@ func paintCommitHistory(c *ui.Context, m Model, fg, muted ui.Color) {
 					selected := w.CommitRef == item.Hash
 					row := ui.ButtonBase(c.Key("commit-history-row-"+item.Hash)).
 						FillWidth().MinWidth(0).MinHeight(26).Padding(design.Sp(1), design.Sp(2)).
-						Gap(design.Sp(2)).Radius(design.RadiusSM).AlignItems(ui.Center).
-						Cursor(ui.CursorPointer).Selected(selected).Label(item.ShortHash + " " + item.Subject)
+						Radius(design.RadiusSM).AlignItems(ui.Stretch).
+						Cursor(ui.CursorPointer).Selected(selected).Label(item.ShortHash + " " + item.Subject).
+						Tooltip(commitHistoryTooltip(item))
 					if selected {
 						row.Background(c.Theme().SurfaceHover)
 					} else if row.Hovered() {
@@ -158,10 +159,22 @@ func paintCommitHistory(c *ui.Context, m Model, fg, muted ui.Color) {
 						hashColor = c.Theme().Accent
 					}
 					row.Children(func() {
-						ui.Text(c, item.ShortHash).Shrink(0).Font("monospace").FontSize(fonttheme.InterfaceSize(11)).TextColor(hashColor)
-						ui.Text(c, item.Subject).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
-						ui.Text(c, item.Author).Shrink(0).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
-						ui.Text(c, item.RelativeTime).Shrink(0).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
+						ui.Column(c).FillWidth().MinWidth(0).Gap(design.Sp(0.5)).Children(func() {
+							ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, item.ShortHash).Shrink(0).Font("monospace").FontSize(fonttheme.InterfaceSize(11)).TextColor(hashColor)
+								ui.Text(c, item.Subject).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(fonttheme.InterfaceSize(11)).TextColor(fg)
+							})
+							if item.Author != "" || item.RelativeTime != "" {
+								ui.Row(c).FillWidth().MinWidth(0).Gap(design.Sp(1.5)).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+									if item.Author != "" {
+										ui.Text(c, item.Author).Grow(1).MinWidth(0).MaxWidth(160).SingleLine().Ellipsis("…").FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
+									}
+									if item.RelativeTime != "" {
+										ui.Text(c, item.RelativeTime).Shrink(0).MaxWidth(96).SingleLine().Ellipsis("…").FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
+									}
+								})
+							}
+						})
 					})
 					if row.Clicked() {
 						w.CancelComparison()
@@ -191,4 +204,27 @@ func paintCommitHistory(c *ui.Context, m Model, fg, muted ui.Color) {
 			})
 		})
 	})
+}
+
+func commitHistoryTooltip(item git.CommitEntry) string {
+	hash := strings.TrimSpace(item.Hash)
+	if hash == "" {
+		hash = strings.TrimSpace(item.ShortHash)
+	}
+	firstLine := strings.TrimSpace(strings.TrimSpace(hash + " " + strings.TrimSpace(item.Subject)))
+	metaParts := make([]string, 0, 2)
+	if author := strings.TrimSpace(item.Author); author != "" {
+		metaParts = append(metaParts, author)
+	}
+	if rel := strings.TrimSpace(item.RelativeTime); rel != "" {
+		metaParts = append(metaParts, rel)
+	}
+	secondLine := strings.Join(metaParts, " · ")
+	if firstLine == "" {
+		return secondLine
+	}
+	if secondLine == "" {
+		return firstLine
+	}
+	return firstLine + "\n" + secondLine
 }
