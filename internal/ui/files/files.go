@@ -100,16 +100,18 @@ type Model struct {
 	// EditSplit is the first-pane size for the edit/preview split (width or height).
 	EditSplit *float32
 	// OnNewTab opens the owner's new-tab flow from the strip's trailing control.
-	OnNewTab          func()
-	OnShowDiff        func(rel string)
-	OnSaveEdit        func(rel, text string) error
-	WorkspaceFS       WorkspaceFS
-	OnPathRenamed     func(oldRel, newRel string)
-	OnPathDeleted     func(rel string)
-	HasUnsavedForPath func(rel string) bool
-	OnOpenFloatingDoc func(string)
-	OnOpenDoc         func(absPath string, kind workspacefs.DocKind, inWebView bool)
-	OnOpenMedia       func(path string, floating bool)
+	OnNewTab           func()
+	OnShowDiff         func(rel string)
+	OnSaveEdit         func(rel, text string) error
+	WorkspaceFS        WorkspaceFS
+	GitStatus          *GitStatusMap
+	OnGitStatusMutated func()
+	OnPathRenamed      func(oldRel, newRel string)
+	OnPathDeleted      func(rel string)
+	HasUnsavedForPath  func(rel string) bool
+	OnOpenFloatingDoc  func(string)
+	OnOpenDoc          func(absPath string, kind workspacefs.DocKind, inWebView bool)
+	OnOpenMedia        func(path string, floating bool)
 	// OnReveal opens the selected file's folder in the OS file manager.
 	OnReveal func(absPath string)
 	// OnRenderPDF converts an Office doc via officeToPdf/render then previews PDF.
@@ -441,7 +443,11 @@ func collectDirTreeRows(m Model, rel string, depth int, invalidate func(), out *
 func paintFileTreeRow(rc *ui.Context, m Model, vr fileTreeVirtualRow, colors theme.Colors, fg, muted, accent ui.Color) {
 	switch vr.kind {
 	case vtreeRootHeader:
-		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(12)).Bold().TextColor(muted).Padding(design.Sp(1), design.Sp(2), design.Sp(1), design.Sp(2))
+		header := ui.Row(rc).Height(28).Radius(design.RadiusMD).Padding(0, design.Sp(2)).FillWidth().MinWidth(0).AlignItems(ui.Center).Label(FilesLocale("drag.dropRoot"))
+		wireTreeDropTarget(rc, m, header, "", accent, false)
+		header.Children(func() {
+			ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(12)).Bold().TextColor(muted).SingleLine().Ellipsis("…")
+		})
 	case vtreeStatusText:
 		ui.Text(rc, vr.name).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(design.Sp(2), design.Sp(2), design.Sp(2), design.Sp(2))
 	case vtreeErrorText:
@@ -530,6 +536,8 @@ func paintVirtualizedFileTree(c *ui.Context, m Model, root, filter string, showR
 	}
 	// .body in the original's FilesPanel.module.css: rows sit flush, inset 8/12/16.
 	host := ui.Column(c.Key("file-tree-host")).FillWidth().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(2), design.Sp(3), design.Sp(4), design.Sp(3)).Label(label("文件树", "File tree"))
+	beginTreeDragFrame(m)
+	wireTreeDropTarget(c, m, host, "", accent, false)
 	listState := ui.Local(host, "file-tree-list-state:"+mode, func() ui.ListState { return ui.ListState{} })
 	host.Children(func() {
 		if len(rows) == 0 {
@@ -546,20 +554,27 @@ func paintVirtualizedFileTree(c *ui.Context, m Model, root, filter string, showR
 				paintFileTreeRow(lr.Context, m, vr, colors, fg, muted, accent)
 			})
 	})
+	endTreeDragFrame(m)
 }
 
 func rowDir(c *ui.Context, m Model, rel, name string, depth int, fg, muted, accent ui.Color) {
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	expanded := isExpanded(m, rel)
 	// The original indents by the nested ul's padding-left, so the row itself
 	// narrows with depth; its inner padding stays 8.
 	row := ui.Row(c).Key(workspaceReference(m, rel)).Label("Folder "+rel).Focusable().Margin(0, 0, 0, float32(depth*12)).Padding(0, design.Sp(2)).Gap(design.Sp(1.5)).MinWidth(0).Height(28).Radius(design.RadiusMD).AlignItems(ui.Center).ContextMenu(treeDirectoryMenu(m, rel))
-	if row.Hovered() || row.FocusWithin() {
-		row.Background(chrome.Color(theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Hover))
+	if canMutateWorkspace(m) {
+		row.Drag(dirDragPayload(m, rel))
+	}
+	dragOver := wireTreeDropTarget(c, m, row, rel, accent, true)
+	if !dragOver && (row.Hovered() || row.FocusWithin()) {
+		row.Background(chrome.Color(colors.Hover))
 	}
 	row.Children(func() {
 		paintTreeTwist(c, expanded, muted)
 		paintTreeEntryIcon(c, true, muted)
 		ui.Text(c, name).FontSize(theme.InterfaceSize(12.5)).FixedLineHeight(18).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+		paintGitDirDirtyDot(c, m, rel, colors)
 	})
 	if row.Clicked() {
 		if m.Tabs != nil {
@@ -574,10 +589,10 @@ func rowDir(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acce
 			beginTreeDelete(m, rel, true)
 		}
 	}
-	_ = accent
 }
 
 func rowFile(c *ui.Context, m Model, rel, name string, depth int, fg, muted, accent ui.Color) {
+	colors := theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
 	selected := m.SelectedFile != nil && *m.SelectedFile == rel
 	// The original's .item li lays the row button (flex: 1) and the 20px
 	// mention button side by side; the row narrows by that accessory's seat,
@@ -588,12 +603,13 @@ func rowFile(c *ui.Context, m Model, rel, name string, depth int, fg, muted, acc
 		if selected {
 			row.Background(accent.Alpha(0.12))
 		} else if row.Hovered() || row.FocusWithin() {
-			row.Background(chrome.Color(theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark).Hover))
+			row.Background(chrome.Color(colors.Hover))
 		}
 		row.Children(func() {
 			ui.Box(c).Width(12)
 			paintTreeEntryIcon(c, false, muted)
 			ui.Text(c, name).FontSize(theme.InterfaceSize(12.5)).FixedLineHeight(18).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+			paintGitFileStatusBadge(c, m, rel, colors)
 		})
 		if row.Clicked() {
 			if m.Tabs != nil {

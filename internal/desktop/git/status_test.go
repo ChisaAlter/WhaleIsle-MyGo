@@ -228,6 +228,7 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 				HasUpstream:   true,
 				IsDefault:     true,
 				Ahead:         1,
+				Files:         map[string]FileStatusCode{"dirty.txt": FileStatusUntracked},
 			},
 			maxProbes: 3,
 		},
@@ -443,17 +444,19 @@ func TestReadRepositoryStatusParityAndScenarios(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
-			if got != tc.want {
+			if !got.Equal(tc.want) {
 				t.Fatalf("status = %+v, want %+v", got, tc.want)
 			}
 
-			// Verify exact parity with the legacy sequential implementation.
+			// Verify exact parity with the legacy sequential implementation on repo-level fields.
 			legacyGot, legacyErr := legacyReadRepositoryStatus(ctx, root)
 			if (legacyErr == nil) != (err == nil) || (tc.wantErr != nil && !errors.Is(legacyErr, tc.wantErr)) {
 				t.Fatalf("legacy parity err mismatch: got %v, legacy %v", err, legacyErr)
 			}
-			if got != legacyGot {
-				t.Fatalf("legacy parity status mismatch:\n  got:    %+v\n  legacy: %+v", got, legacyGot)
+			gotRepoOnly := got
+			gotRepoOnly.Files = nil
+			if !gotRepoOnly.Equal(legacyGot) {
+				t.Fatalf("legacy parity status mismatch:\n  got:    %+v\n  legacy: %+v", gotRepoOnly, legacyGot)
 			}
 			if got.CanPush() != legacyGot.CanPush() || got.CanCreatePR() != legacyGot.CanCreatePR() {
 				t.Fatalf("permission parity mismatch: got=(push:%v,pr:%v) legacy=(push:%v,pr:%v)",
@@ -552,4 +555,122 @@ func BenchmarkReadRepositoryStatus(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestReadRepositoryStatusFileProjection(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+
+	work := initNamedBranchRepo(t, "main")
+	if err := os.MkdirAll(filepath.Join(work, "src", "sub dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commitFileTB(t, work, "README.md", "hello\n", "init")
+	commitFileTB(t, work, "src/keep.txt", "keep\n", "add keep")
+	commitFileTB(t, work, "src/remove.txt", "remove\n", "add remove")
+	commitFileTB(t, work, "src/old name.txt", "rename me\n", "add rename")
+
+	// Modified tracked file
+	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Staged added file
+	if err := os.WriteFile(filepath.Join(work, "src", "added.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTB(t, work, "add", "src/added.txt")
+	// Deleted tracked file
+	if err := os.Remove(filepath.Join(work, "src", "remove.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// Staged rename with space in path
+	runGitTB(t, work, "mv", "src/old name.txt", "src/sub dir/new name.txt")
+	// Untracked nested file with non-ASCII & space
+	if err := os.WriteFile(filepath.Join(work, "src", "sub dir", "中文 笔记.md"), []byte("note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ReadRepositoryStatus(context.Background(), work)
+	if err != nil {
+		t.Fatalf("ReadRepositoryStatus: %v", err)
+	}
+	if !got.Dirty {
+		t.Fatalf("expected Dirty=true")
+	}
+	wantFiles := map[string]FileStatusCode{
+		"README.md":                FileStatusModified,
+		"src/added.txt":            FileStatusAdded,
+		"src/remove.txt":           FileStatusDeleted,
+		"src/sub dir/new name.txt": FileStatusRenamed,
+		"src/sub dir/中文 笔记.md":     FileStatusUntracked,
+	}
+	for path, wantCode := range wantFiles {
+		if got.Files[path] != wantCode {
+			t.Errorf("Files[%q] = %q, want %q (all=%+v)", path, got.Files[path], wantCode, got.Files)
+		}
+	}
+	if len(got.Files) != len(wantFiles) {
+		t.Fatalf("len(Files) = %d, want %d (%+v)", len(got.Files), len(wantFiles), got.Files)
+	}
+
+	// Subdirectory workspace root should strip prefix and exclude sibling files outside subdir.
+	subGot, err := ReadRepositoryStatus(context.Background(), filepath.Join(work, "src"))
+	if err != nil {
+		t.Fatalf("ReadRepositoryStatus(subdir): %v", err)
+	}
+	if _, hasReadme := subGot.Files["README.md"]; hasReadme {
+		t.Fatalf("subdir status unexpectedly included parent README.md: %+v", subGot.Files)
+	}
+	if subGot.Files["added.txt"] != FileStatusAdded ||
+		subGot.Files["remove.txt"] != FileStatusDeleted ||
+		subGot.Files["sub dir/new name.txt"] != FileStatusRenamed ||
+		subGot.Files["sub dir/中文 笔记.md"] != FileStatusUntracked {
+		t.Fatalf("unexpected subdir files: %+v", subGot.Files)
+	}
+}
+
+func TestParsePorcelainV2StatusAllCodes(t *testing.T) {
+	porcelain := strings.Join([]string{
+		"# branch.oid 1234567890abcdef",
+		"# branch.head feature/test",
+		"# branch.upstream origin/feature/test",
+		"# branch.ab +2 -1",
+		"1 .M N... 100644 100644 100644 aaa bbb pkg/mod.go",
+		"1 A. N... 000000 100644 100644 000 aaa pkg/add.go",
+		"1 AM N... 000000 100644 100644 000 aaa pkg/add_then_mod.go",
+		"1 .D N... 100644 100644 000000 aaa aaa pkg/del.go",
+		"2 R. N... 100644 100644 100644 aaa bbb R100 pkg/new name.go",
+		"pkg/old name.go",
+		"2 C. N... 100644 100644 100644 aaa bbb C100 pkg/copy.go",
+		"pkg/src.go",
+		"u UU N... 100644 100644 100644 100644 aaa bbb ccc pkg/conflict.go",
+		"? pkg/untracked 文件.txt",
+		"! pkg/ignored.tmp",
+		"",
+	}, "\x00")
+
+	var st RepositoryStatus
+	parsePorcelainV2Status(&st, porcelain, "")
+	if !st.Dirty || st.Branch != "feature/test" || !st.HasUpstream || st.Ahead != 2 || st.Behind != 1 {
+		t.Fatalf("unexpected repo header parse: %+v", st)
+	}
+	want := map[string]FileStatusCode{
+		"pkg/mod.go":           FileStatusModified,
+		"pkg/add.go":           FileStatusAdded,
+		"pkg/add_then_mod.go":  FileStatusModified,
+		"pkg/del.go":           FileStatusDeleted,
+		"pkg/new name.go":      FileStatusRenamed,
+		"pkg/copy.go":          FileStatusCopied,
+		"pkg/conflict.go":      FileStatusConflict,
+		"pkg/untracked 文件.txt": FileStatusUntracked,
+	}
+	if len(st.Files) != len(want) {
+		t.Fatalf("len(Files) = %d, want %d (%+v)", len(st.Files), len(want), st.Files)
+	}
+	for k, v := range want {
+		if st.Files[k] != v {
+			t.Errorf("Files[%q] = %q, want %q", k, st.Files[k], v)
+		}
+	}
 }

@@ -59,7 +59,7 @@ func (c *Controller) RefreshWith(root string, read func(context.Context, string)
 	}
 	changed := false
 	if root != c.checkedRoot {
-		c.branch, c.dirty, c.repositoryStatus = "", false, nil
+		c.branch, c.dirty, c.repositoryStatus, c.fileStatuses = "", false, nil, nil
 		changed = true
 	}
 	c.checkedRoot, c.checkedAt = root, time.Now()
@@ -123,15 +123,62 @@ func (c *Controller) applyRefresh(owner *refreshRead, next *desktopgit.Repositor
 	}
 	dirty := next != nil && next.Dirty
 	sameStatus := (c.repositoryStatus == nil && next == nil) ||
-		(c.repositoryStatus != nil && next != nil && *c.repositoryStatus == *next)
+		(c.repositoryStatus != nil && next != nil && c.repositoryStatus.Equal(*next))
 	statusChanged := !sameStatus || c.branch != branch || c.dirty != dirty
 	c.checkedAt = time.Now()
 	c.branch, c.dirty, c.repositoryStatus = branch, dirty, next
+	c.fileStatuses = cloneFileStatuses(next)
 	c.publishLocked()
 	c.mu.Unlock()
 	if statusChanged {
 		c.invalidateStatus()
 	}
+}
+
+// ScheduleRefresh triggers a debounced immediate local repository status check
+// for root (e.g. after a file tree move, rename, create, or delete), bypassing
+// the periodic RefreshInterval throttle while still enforcing allowsLocal.
+func (c *Controller) ScheduleRefresh(root string) {
+	c.ScheduleRefreshWith(root, MutationRefreshDebounce, desktopgit.ReadRepositoryStatus)
+}
+
+// ScheduleRefreshWith schedules a debounced status refresh using read.
+func (c *Controller) ScheduleRefreshWith(root string, debounce time.Duration, read func(context.Context, string) (desktopgit.RepositoryStatus, error)) {
+	if c == nil || read == nil {
+		return
+	}
+	root = strings.TrimSpace(root)
+	if !c.allowsLocal(root) || c.quitting() {
+		return
+	}
+	c.mu.Lock()
+	if c.refreshTimer != nil {
+		c.refreshTimer.Stop()
+		c.refreshTimer = nil
+	}
+	c.refreshTimerGen++
+	gen := c.refreshTimerGen
+	if debounce <= 0 {
+		c.checkedAt = time.Time{}
+		c.mu.Unlock()
+		c.RefreshWith(root, read)
+		return
+	}
+	c.refreshTimer = time.AfterFunc(debounce, func() {
+		c.mu.Lock()
+		if c.refreshTimerGen != gen {
+			c.mu.Unlock()
+			return
+		}
+		c.refreshTimer = nil
+		c.checkedAt = time.Time{}
+		c.mu.Unlock()
+		if c.quitting() || !c.allowsLocal(root) {
+			return
+		}
+		c.RefreshWith(root, read)
+	})
+	c.mu.Unlock()
 }
 
 // CancelRefresh cancels and detaches any in-flight repository status read.
@@ -140,6 +187,11 @@ func (c *Controller) CancelRefresh() {
 		return
 	}
 	c.mu.Lock()
+	c.refreshTimerGen++
+	if c.refreshTimer != nil {
+		c.refreshTimer.Stop()
+		c.refreshTimer = nil
+	}
 	if c.refresh != nil {
 		c.refresh.cancel()
 		c.refresh = nil

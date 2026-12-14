@@ -146,6 +146,8 @@ type mainState struct {
 	dirPickerCtl                *dirpicker.Controller
 	skillsCtl                   *skillsctl.Controller
 	gitCtl                      *gitwork.Controller
+	gitFileStatusSrc            *desktopgit.RepositoryStatus
+	gitFileStatusMap            *files.GitStatusMap
 	workbenchCtl                *workbench.Router
 	media                       *nativeMedia
 	mediaPaused                 bool
@@ -3202,6 +3204,7 @@ func mainView(c *ui.Context) {
 	gitBranch := gitSnap.Branch
 	gitDirty := gitSnap.Dirty
 	gitRepositoryStatus := gitSnap.RepositoryStatus
+	gitFileStatuses := gitSnap.FileStatuses
 	gitMsg := gitSnap.Msg
 	gitProgress := gitSnap.Progress
 	gitBusy := gitSnap.Busy
@@ -3399,7 +3402,7 @@ func mainView(c *ui.Context) {
 	gitCurrent := state.captureLocalGitWorkspace(gitRoot, sessions)
 	if gitBlocked != "" {
 		gitRoot = ""
-		gitBranch, gitDirty, gitRepositoryStatus, gitProgress = "", false, nil, nil
+		gitBranch, gitDirty, gitRepositoryStatus, gitFileStatuses, gitProgress = "", false, nil, nil, nil
 		gitCommitOpen, gitPROpen = false, false
 		gitCommitDraft = rawGitCommitDraft
 		gitWorkbench.RetireLocalWorkspace()
@@ -3415,6 +3418,7 @@ func mainView(c *ui.Context) {
 		gitBranch = refreshed.Branch
 		gitDirty = refreshed.Dirty
 		gitRepositoryStatus = refreshed.RepositoryStatus
+		gitFileStatuses = refreshed.FileStatuses
 		gitMsg = refreshed.Msg
 		gitPRSnap = refreshed.PR
 		gitPROpen = gitPRSnap.Open
@@ -5484,17 +5488,23 @@ func mainView(c *ui.Context) {
 						FileEditing:          &fileEditing,
 						FileEditDraft:        &fileEditDraft,
 						FileTabs:             &fileTabs,
-						FileBindingID:        fileBindingID,
-						GitWorkbench:         &gitWorkbench,
-						GitUnavailable:       gitBlocked,
-						GitScopeCurrent:      gitCurrent,
-						FileEditStatus:       &fileEditStatus,
-						FileEditViewMode:     &fileEditViewMode,
-						FileEditSplit:        &fileEditSplit,
-						FilePaneWidth:        &filePaneWidth,
-						RightPaneOpen:        filesPaneOpen,
-						RightPaneTab:         &rightPaneTab,
-						AgentsPromptDraft:    &agentsPromptDraft,
+						FileGitStatus:        state.projectFileGitStatus(gitRepositoryStatus, gitFileStatuses),
+						OnRefreshGitStatus: func() {
+							if gitBlocked == "" && gitRoot != "" {
+								gitCtl.ScheduleRefresh(gitRoot)
+							}
+						},
+						FileBindingID:     fileBindingID,
+						GitWorkbench:      &gitWorkbench,
+						GitUnavailable:    gitBlocked,
+						GitScopeCurrent:   gitCurrent,
+						FileEditStatus:    &fileEditStatus,
+						FileEditViewMode:  &fileEditViewMode,
+						FileEditSplit:     &fileEditSplit,
+						FilePaneWidth:     &filePaneWidth,
+						RightPaneOpen:     filesPaneOpen,
+						RightPaneTab:      &rightPaneTab,
+						AgentsPromptDraft: &agentsPromptDraft,
 						OnOpenAgentPaneDocument: func(paneID string, owner *session.Store, token uint64, address session.AgentSessionAddress, path string) {
 							state.openAgentPaneDocument(paneID, owner, token, address, path)
 						},

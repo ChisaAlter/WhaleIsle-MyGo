@@ -361,6 +361,98 @@ func TestGitRefreshSkipsInvalidateWhenStatusUnchanged(t *testing.T) {
 	if got := invalidations.Load(); got != 2 {
 		t.Fatalf("changed status refresh invalidations = %d, want 2", got)
 	}
+
+	owner4 := &refreshRead{root: "/repo"}
+	c.mu.Lock()
+	c.refresh = owner4
+	c.mu.Unlock()
+	filesChanged := desktopgit.RepositoryStatus{
+		IsRepo: true,
+		Branch: "main",
+		Dirty:  true,
+		Ahead:  2,
+		Files:  map[string]desktopgit.FileStatusCode{"src/a.go": desktopgit.FileStatusModified},
+	}
+	c.applyRefresh(owner4, &filesChanged)
+	if got := invalidations.Load(); got != 3 {
+		t.Fatalf("file-level change invalidations = %d, want 3", got)
+	}
+	if snap := c.Published(); snap.FileStatuses["src/a.go"] != byte(desktopgit.FileStatusModified) {
+		t.Fatalf("published FileStatuses = %+v", snap.FileStatuses)
+	}
+
+	owner5 := &refreshRead{root: "/repo"}
+	c.mu.Lock()
+	c.refresh = owner5
+	c.mu.Unlock()
+	filesMoved := desktopgit.RepositoryStatus{
+		IsRepo: true,
+		Branch: "main",
+		Dirty:  true,
+		Ahead:  2,
+		Files:  map[string]desktopgit.FileStatusCode{"pkg/a.go": desktopgit.FileStatusModified},
+	}
+	c.applyRefresh(owner5, &filesMoved)
+	if got := invalidations.Load(); got != 4 {
+		t.Fatalf("moved file status change invalidations = %d, want 4", got)
+	}
+}
+
+func TestScheduleRefreshDebouncesAndRespectsAllowsLocal(t *testing.T) {
+	var calls atomic.Int32
+	done := make(chan struct{}, 2)
+	reader := func(ctx context.Context, root string) (desktopgit.RepositoryStatus, error) {
+		calls.Add(1)
+		done <- struct{}{}
+		return desktopgit.RepositoryStatus{
+			IsRepo: true,
+			Branch: "main",
+			Dirty:  true,
+			Files:  map[string]desktopgit.FileStatusCode{"moved.go": desktopgit.FileStatusRenamed},
+		}, nil
+	}
+
+	// Remote/blocked workspace must not trigger any local Git read.
+	blocked := NewController(HostDeps{
+		LocalWorkspace: func(string) bool { return false },
+	})
+	t.Cleanup(blocked.CancelRefresh)
+	blocked.ScheduleRefreshWith("/remote-repo", 5*time.Millisecond, reader)
+	time.Sleep(25 * time.Millisecond)
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("blocked workspace triggered %d reads, want 0", got)
+	}
+
+	// Rapid mutations coalesce into a single refresh and bypass the 3s RefreshInterval.
+	c := NewController(HostDeps{
+		LocalWorkspace: func(string) bool { return true },
+	})
+	t.Cleanup(c.CancelRefresh)
+	c.SeedStatus("/local-repo", &desktopgit.RepositoryStatus{IsRepo: true, Branch: "main"}, time.Now())
+
+	c.ScheduleRefreshWith("/local-repo", 20*time.Millisecond, reader)
+	c.ScheduleRefreshWith("/local-repo", 20*time.Millisecond, reader)
+	c.ScheduleRefreshWith("/local-repo", 20*time.Millisecond, reader)
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("debounced ScheduleRefreshWith did not fire")
+	}
+	time.Sleep(40 * time.Millisecond)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("coalesced reads = %d, want 1", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if c.Published().FileStatuses["moved.go"] == byte(desktopgit.FileStatusRenamed) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := c.Published().FileStatuses["moved.go"]; got != byte(desktopgit.FileStatusRenamed) {
+		t.Fatalf("FileStatuses[moved.go] = %q, want R", got)
+	}
 }
 
 func waitRunRemoteIdle(t *testing.T, c *Controller) {

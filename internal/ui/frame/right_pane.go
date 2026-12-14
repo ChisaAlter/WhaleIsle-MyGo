@@ -349,6 +349,10 @@ func rightPaneFileModel(c *ui.Context, m Model, tab string, resourceOnly bool, t
 	if !fileModel.HostOnly && !fileModel.PlanOnly && !fileModel.ResourceOnly && m.FileTabs != nil && strings.TrimSpace(m.WorkspaceRoot) != "" {
 		fileModel.WorkspaceFS = m.FileTabs.LocalWorkspaceFS(m.FileBindingID, m.WorkspaceRoot)
 	}
+	if !fileModel.HostOnly {
+		fileModel.GitStatus = m.FileGitStatus
+		fileModel.OnGitStatusMutated = m.OnRefreshGitStatus
+	}
 	if fileModel.TreeOnly && m.Store != nil {
 		snap := renderSnapshot(m)
 		if source := m.Store.CaptureWorkspaceFileSearch(snap.SelectedID, m.WorkspaceRoot, snap.WorkspaceLayout.HostGeneration); source != nil {

@@ -268,21 +268,23 @@ type Model struct {
 	RenameDraft             *string
 	SessionSearch           *string
 
-	WorkspaceRoot   string
-	FileBindingID   string
-	invalidate      func()
-	FileTabs        *files.Tabs
-	GitWorkbench    *diffsurface.Workbench
-	GitUnavailable  string
-	GitScopeCurrent func() bool
-	FileExpanded    *map[string]bool
-	SelectedFile    *string
-	FileFilter      *string
-	FilePreview     *string
-	FilePreviewErr  *string
-	FilePreviewList *ui.ListState
-	FileTreeSplit   *float32
-	FileShortcuts   func() bool
+	WorkspaceRoot      string
+	FileBindingID      string
+	invalidate         func()
+	FileTabs           *files.Tabs
+	FileGitStatus      *files.GitStatusMap
+	OnRefreshGitStatus func()
+	GitWorkbench       *diffsurface.Workbench
+	GitUnavailable     string
+	GitScopeCurrent    func() bool
+	FileExpanded       *map[string]bool
+	SelectedFile       *string
+	FileFilter         *string
+	FilePreview        *string
+	FilePreviewErr     *string
+	FilePreviewList    *ui.ListState
+	FileTreeSplit      *float32
+	FileShortcuts      func() bool
 	// OnOpenFilePicker backs the file strip's trailing control. Nil hides it.
 	OnOpenFilePicker func()
 	FileEditing      *bool

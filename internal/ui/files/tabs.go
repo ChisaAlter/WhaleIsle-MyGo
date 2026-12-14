@@ -8,6 +8,7 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"time"
 	"whaleisle/internal/desktop/workspacefs"
 	"whaleisle/internal/errcopy"
 	"whaleisle/internal/store/session"
@@ -48,6 +49,9 @@ type Tabs struct {
 	treeEdit                          *treeEditState
 	treeDelete                        *treeDeleteConfirm
 	focusedDir                        string
+	dragHoverDir                      string
+	dragHoverSince                    time.Time
+	dragHoverSeen                     bool
 	closeSaving                       bool
 	Tree                              *workspacefs.DirectoryTree `json:"-"`
 	Search                            *workspacefs.Search        `json:"-"`

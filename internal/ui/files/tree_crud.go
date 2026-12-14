@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"path"
 	"strings"
 	"unicode/utf8"
 
@@ -179,19 +180,7 @@ func commitTreeEdit(m Model) bool {
 			edit.errMsg = errcopy.Sentence(err)
 			return false
 		}
-		migrateExpandedRenamed(m, edit.targetRel, newRel)
-		m.Tabs.MigrateRenamedPath(m.WorkspaceRoot, edit.targetRel, newRel)
-		if m.SelectedFile != nil {
-			if updated, ok := replacePathPrefix(*m.SelectedFile, edit.targetRel, newRel); ok {
-				*m.SelectedFile = updated
-			}
-		}
-		if updated, ok := replacePathPrefix(m.Tabs.focusedDir, edit.targetRel, newRel); ok {
-			m.Tabs.focusedDir = updated
-		}
-		if m.OnPathRenamed != nil {
-			m.OnPathRenamed(edit.targetRel, newRel)
-		}
+		applyTreeRenameMigration(m, edit.targetRel, newRel)
 		refreshTreeAfterMutation(m)
 		m.Tabs.treeEdit = nil
 		return true
@@ -286,16 +275,74 @@ func commitTreeDelete(m Model) bool {
 	return true
 }
 
+func applyTreeRenameMigration(m Model, oldRel, newRel string) {
+	migrateExpandedRenamed(m, oldRel, newRel)
+	if m.Tabs != nil {
+		m.Tabs.MigrateRenamedPath(m.WorkspaceRoot, oldRel, newRel)
+	}
+	if m.SelectedFile != nil {
+		if updated, ok := replacePathPrefix(*m.SelectedFile, oldRel, newRel); ok {
+			*m.SelectedFile = updated
+		}
+	}
+	if m.Tabs != nil {
+		if updated, ok := replacePathPrefix(m.Tabs.focusedDir, oldRel, newRel); ok {
+			m.Tabs.focusedDir = updated
+		}
+	}
+	if m.OnPathRenamed != nil {
+		m.OnPathRenamed(oldRel, newRel)
+	}
+}
+
+// moveTreeEntry atomically moves oldRel into targetDirRel ("" for workspace
+// root) using BoundWorkspaceFS.Rename, migrates tabs/expanded/selection state,
+// and refreshes the tree and Git status projection.
+func moveTreeEntry(m Model, oldRel, targetDirRel string) bool {
+	if !canMutateWorkspace(m) || m.Tabs == nil {
+		return false
+	}
+	src := normalizeTreeRel(oldRel)
+	dstDir := normalizeTreeRel(targetDirRel)
+	if src == "" {
+		return false
+	}
+	base := path.Base(src)
+	if base == "" || base == "." || base == "/" {
+		return false
+	}
+	newRel := base
+	if dstDir != "" {
+		newRel = dstDir + "/" + base
+	}
+	if newRel == src {
+		return false
+	}
+	if err := m.WorkspaceFS.Rename(src, newRel); err != nil {
+		m.Tabs.explorerError = errcopy.Sentence(err)
+		return false
+	}
+	m.Tabs.explorerError = ""
+	applyTreeRenameMigration(m, src, newRel)
+	if dstDir != "" {
+		ensureExpandedAncestors(m, dstDir)
+	}
+	refreshTreeAfterMutation(m)
+	return true
+}
+
 func refreshTreeAfterMutation(m Model) {
-	if m.Tabs == nil {
-		return
+	if m.Tabs != nil {
+		if m.Tabs.Tree != nil {
+			m.Tabs.Tree.Refresh()
+		}
+		m.Tabs.InvalidateSearchIndex()
+		if m.Tabs.ContentSearch != nil {
+			m.Tabs.ContentSearch.Cancel()
+		}
 	}
-	if m.Tabs.Tree != nil {
-		m.Tabs.Tree.Refresh()
-	}
-	m.Tabs.InvalidateSearchIndex()
-	if m.Tabs.ContentSearch != nil {
-		m.Tabs.ContentSearch.Cancel()
+	if m.OnGitStatusMutated != nil && !m.HostOnly {
+		m.OnGitStatusMutated()
 	}
 }
 

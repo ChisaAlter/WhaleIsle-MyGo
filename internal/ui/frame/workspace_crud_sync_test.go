@@ -161,18 +161,51 @@ func TestRightPaneFileModelHostOnlyDoesNotBindLocalWorkspaceFS(t *testing.T) {
 	})
 
 	t.Run("verified local tree mode binds WorkspaceFS", func(t *testing.T) {
+		statusMap := files.NewGitStatusMap(map[string]byte{"main.go": 'M'})
+		refreshed := false
 		fm := rightPaneFileModel(nil, Model{
-			Store:           store,
-			WorkspaceRoot:   root,
-			FileBindingID:   "local-binding",
-			FileTabs:        tabs,
-			GitScopeCurrent: func() bool { return true },
+			Store:              store,
+			WorkspaceRoot:      root,
+			FileBindingID:      "local-binding",
+			FileTabs:           tabs,
+			FileGitStatus:      statusMap,
+			OnRefreshGitStatus: func() { refreshed = true },
+			GitScopeCurrent:    func() bool { return true },
 		}, "files", false, nil)
 		if fm.HostOnly {
 			t.Fatal("expected HostOnly=false for verified local workspace")
 		}
 		if fm.WorkspaceFS == nil {
 			t.Fatal("expected local tree mode to bind WorkspaceFS")
+		}
+		if fm.GitStatus != statusMap {
+			t.Fatal("expected local tree mode to project FileGitStatus")
+		}
+		if fm.OnGitStatusMutated == nil {
+			t.Fatal("expected local tree mode to wire OnGitStatusMutated")
+		}
+		fm.OnGitStatusMutated()
+		if !refreshed {
+			t.Fatal("expected OnGitStatusMutated to invoke OnRefreshGitStatus")
+		}
+	})
+
+	t.Run("HostOnly strips FileGitStatus and OnRefreshGitStatus", func(t *testing.T) {
+		statusMap := files.NewGitStatusMap(map[string]byte{"main.go": 'M'})
+		fm := rightPaneFileModel(nil, Model{
+			Store:              store,
+			WorkspaceRoot:      root,
+			FileBindingID:      "remote-binding",
+			FileTabs:           tabs,
+			FileGitStatus:      statusMap,
+			OnRefreshGitStatus: func() {},
+			GitUnavailable:     "remote workspace",
+		}, "files", false, nil)
+		if fm.GitStatus != nil {
+			t.Fatal("expected HostOnly mode to strip GitStatus")
+		}
+		if fm.OnGitStatusMutated != nil {
+			t.Fatal("expected HostOnly mode to strip OnGitStatusMutated")
 		}
 	})
 }
