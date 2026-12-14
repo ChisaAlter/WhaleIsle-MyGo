@@ -102,6 +102,8 @@ func requestLineNow(m Model, line int) {
 	}
 	t.RenderedMarkdown = false
 	t.revealLine = line
+	t.cursorLine = line
+	t.cursorCol = 1
 	t.lineDraft = strconv.Itoa(line)
 	t.selectionText = ""
 	t.selectionStart, t.selectionEnd = 0, 0
@@ -201,21 +203,27 @@ func paintSourceArea(c *ui.Context, m Model, path string, text *string, readOnly
 		if t == nil {
 			return
 		}
+		revealed := false
 		if t.revealLine > 0 {
-			ranges := sourceLines([]rune(*text))
+			_, ranges := t.cachedSourceLines(*text)
 			line := min(t.revealLine, len(ranges)) - 1
 			editor.SetTextSelection(ranges[line].start, ranges[line].end).Focus()
+			t.cursorLine = line + 1
+			t.cursorCol = max(1, ranges[line].end-ranges[line].start+1)
 			t.revealLine = 0
+			revealed = true
 		}
 		if t.revealMatchPending {
 			editor.SetTextSelection(t.revealMatchStart, t.revealMatchEnd)
 			t.revealMatchPending = false
+			revealed = true
 		}
 		if t.findReturnFocusPending {
 			editor.Focus()
 			t.findReturnFocusPending = false
 		}
 		revealSourceCaret(c, m, editor, *text, key)
+		prevStart, prevEnd, prevText := t.selectionStart, t.selectionEnd, t.selectionText
 		if editor.Focused() {
 			if editor.Shortcut(ui.Cmd, ui.KeyS) {
 				if err := requestSaveDraft(m); err != nil {
@@ -243,6 +251,18 @@ func paintSourceArea(c *ui.Context, m Model, path string, text *string, readOnly
 				t.selectionStart, t.selectionEnd = editor.TextSelection()
 				t.selectionText = *text
 			}
+		}
+		if editor.Focused() || revealed || t.cursorLine <= 0 {
+			_, ranges := t.cachedSourceLines(*text)
+			if len(ranges) > 0 {
+				_, end := editor.TextSelection()
+				idx := lineAt(ranges, end)
+				t.cursorLine = idx + 1
+				t.cursorCol = max(1, end-ranges[idx].start+1)
+			}
+		}
+		if prevStart != t.selectionStart || prevEnd != t.selectionEnd || prevText != t.selectionText {
+			c.Invalidate()
 		}
 	})
 }

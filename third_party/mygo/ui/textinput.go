@@ -54,6 +54,7 @@ func textInputBase(c *context, value *string, multiline bool) *node {
 		ed.compose = ""
 	}
 	ed.readOnly, ed.password, ed.lines = false, false, [2]int{}
+	ed.lineNumbers, ed.activeLineColor, ed.gutterOffsetX, ed.gutterBackground = false, Color{}, 0, Color{}
 	ed.ranges = ed.ranges[:0]
 	e.onValueInput(stringInput)
 
@@ -91,6 +92,84 @@ func (e *node) Lines(min, max int) *node {
 		ed.lines = [2]int{min, max}
 	}
 	return e
+}
+
+// LineNumbers shows a right-aligned, unselectable line number gutter along the
+// left edge of a multiline TextArea or TextAreaBuffer, aligned with each
+// logical paragraph's first visual line.
+func (e *node) LineNumbers(on bool) *node {
+	if ed := e.st.editor; ed != nil && ed.area != nil {
+		ed.lineNumbers = on
+	}
+	return e
+}
+
+// ActiveLineColor highlights the full width of the logical paragraph holding
+// the caret in a multiline TextArea or TextAreaBuffer.
+func (e *node) ActiveLineColor(color Color) *node {
+	if ed := e.st.editor; ed != nil && ed.area != nil {
+		ed.activeLineColor = color
+	}
+	return e
+}
+
+// GutterOffsetX pins the line number gutter at horizontal offset x within a
+// multiline TextArea or TextAreaBuffer (typically the outer horizontal scroll
+// offset) so line numbers remain visible while scrolling long unwrapped lines.
+func (e *node) GutterOffsetX(x float32) *node {
+	if ed := e.st.editor; ed != nil && ed.area != nil {
+		ed.gutterOffsetX = max(x, 0)
+	}
+	return e
+}
+
+// GutterBackground sets the backdrop fill behind a multiline TextArea's line
+// number gutter. When unset and GutterOffsetX is positive, the theme surface
+// color is used so horizontally scrolled text does not bleed under the numbers.
+func (e *node) GutterBackground(color Color) *node {
+	if ed := e.st.editor; ed != nil && ed.area != nil {
+		ed.gutterBackground = color
+	}
+	return e
+}
+
+// LineNumbers shows a right-aligned, unselectable line number gutter along the
+// left edge of a multiline TextArea or TextAreaBuffer, aligned with each
+// logical paragraph's first visual line.
+func (e Element) LineNumbers(on bool) Element {
+	if n := e.node(); n != nil {
+		return wrapElement(n.LineNumbers(on))
+	}
+	return Element{}
+}
+
+// ActiveLineColor highlights the full width of the logical paragraph holding
+// the caret in a multiline TextArea or TextAreaBuffer.
+func (e Element) ActiveLineColor(color Color) Element {
+	if n := e.node(); n != nil {
+		return wrapElement(n.ActiveLineColor(color))
+	}
+	return Element{}
+}
+
+// GutterOffsetX pins the line number gutter at horizontal offset x within a
+// multiline TextArea or TextAreaBuffer (typically the outer horizontal scroll
+// offset) so line numbers remain visible while scrolling long unwrapped lines.
+func (e Element) GutterOffsetX(x float32) Element {
+	if n := e.node(); n != nil {
+		return wrapElement(n.GutterOffsetX(x))
+	}
+	return Element{}
+}
+
+// GutterBackground sets the backdrop fill behind a multiline TextArea's line
+// number gutter. When unset and GutterOffsetX is positive, the theme surface
+// color is used so horizontally scrolled text does not bleed under the numbers.
+func (e Element) GutterBackground(color Color) Element {
+	if n := e.node(); n != nil {
+		return wrapElement(n.GutterBackground(color))
+	}
+	return Element{}
 }
 
 // TextSelection returns the selection of a text input as offsets in runes

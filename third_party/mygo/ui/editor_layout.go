@@ -83,7 +83,8 @@ func (e *node) inputHeight(cw float32) float32 {
 		if lo, hi := ed.lines[0], ed.lines[1]; hi > 0 {
 			// As high as its text wrapped at the width it gets, between its
 			// least and most lines.
-			h := ed.area.wrappedHeight(e, ed, cw)
+			_, gutter := ed.gutterMetrics()
+			h := ed.area.wrappedHeight(e, ed, max(cw-gutter, 1))
 			return min(max(h, float32(lo)*line), float32(hi)*line)
 		}
 		// As high as its paragraphs unwrapped, without laying them out.
@@ -96,9 +97,11 @@ func (e *node) inputHeight(cw float32) float32 {
 func (e *node) layoutInput(cw, ch float32) {
 	ed := e.st.editor
 	if a := ed.area; a != nil {
-		ed.contentW = cw
-		ed.originX, ed.originY = e.contentX(), e.contentY()
-		a.layout(e, cw, ch)
+		_, gutter := ed.gutterMetrics()
+		textW := max(cw-gutter, 1)
+		ed.contentW = textW
+		ed.originX, ed.originY = e.contentX()+gutter, e.contentY()
+		a.layout(e, textW, ch)
 		return
 	}
 	l := ed.shapeInput(e.inputParams(cw))
@@ -158,9 +161,10 @@ func (e *node) paintInput(p *Painter) {
 	focused := e.Focused()
 	ts := e.resolvedText()
 	if ed.buf.n == 0 && ed.compose == "" && ed.placeholder != "" {
-		pl := textSystem().Layout(e.placeholderParams(box.W))
+		_, gutter := ed.gutterMetrics()
+		pl := textSystem().Layout(e.placeholderParams(max(box.W-gutter, 1)))
 		// The placeholder aligns itself in the content box, as its layout has the box's width.
-		p.textLayout(pl, e.x+e.contentX(), oy, t.TextMuted, ts, nil)
+		p.textLayout(pl, e.x+e.contentX()+gutter, oy, t.TextMuted, ts, nil)
 	}
 	if ed.area != nil {
 		ed.area.paint(e, p, e.x+ed.originX, e.y+ed.originY)

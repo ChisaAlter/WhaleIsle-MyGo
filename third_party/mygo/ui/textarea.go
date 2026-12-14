@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -381,6 +382,22 @@ func (a *area) forget(b *buffer) {
 	}
 }
 
+// gutterMetrics returns the width of the line-number label column and the total
+// left gutter inset (including gap to the code column) for a multiline editor.
+func (ed *editor) gutterMetrics() (numW, totalW float32) {
+	if ed == nil || !ed.lineNumbers || ed.area == nil {
+		return 0, 0
+	}
+	n := max(len(ed.buf.paras), 1)
+	digits := 1
+	for n >= 10 {
+		digits++
+		n /= 10
+	}
+	numW = max(float32(36), float32(digits+1)*8)
+	return numW, numW + 10
+}
+
 // paint paints the paragraphs in view, the selection, the composition and
 // the caret, with the content's top at oy.
 func (a *area) paint(e *node, p *Painter, ox, oy float32) {
@@ -390,9 +407,14 @@ func (a *area) paint(e *node, p *Painter, ox, oy float32) {
 	ts := e.resolvedText()
 	focused := e.Focused()
 	last := len(b.paras) - 1
+	activePara := b.para(ed.caret)
+	numW, totalGutter := ed.gutterMetrics()
 	for i := a.first; i <= a.last; i++ {
 		l := a.paraLayout(ed, i)
 		y := oy + float32(a.hs.top(i)-a.scroll)
+		if ed.activeLineColor.A > 0 && i == activePara {
+			p.Fill(Rect{e.x + e.border[3], y, max(e.w-e.border[1]-e.border[3], 0), l.Height}, ed.activeLineColor, 0)
+		}
 		start, end := b.start(i), b.end(i)
 		if focused {
 			for _, selected := range ed.selectedRanges() {
@@ -433,6 +455,44 @@ func (a *area) paint(e *node, p *Painter, ox, oy float32) {
 		}
 		if phase < 30*time.Second {
 			p.After(blink - phase%blink)
+		}
+	}
+	if totalGutter > 0 {
+		gutterX := e.x + e.contentX() + max(ed.gutterOffsetX, 0)
+		bg := ed.gutterBackground
+		if bg.A == 0 && ed.gutterOffsetX > 0 {
+			bg = t.Surface
+		}
+		if bg.A > 0 {
+			p.Fill(Rect{gutterX, e.y + e.border[0], max(totalGutter-2, 0), max(e.h-e.border[0]-e.border[2], 0)}, bg, 0)
+			if ed.activeLineColor.A > 0 && activePara >= a.first && activePara <= a.last {
+				al := a.paraLayout(ed, activePara)
+				ay := oy + float32(a.hs.top(activePara)-a.scroll)
+				p.Fill(Rect{gutterX, ay, max(totalGutter-2, 0), al.Height}, ed.activeLineColor, 0)
+			}
+		}
+		numParams := a.params
+		numParams.Width = numW
+		numParams.Align = text.End
+		numParams.NoWrap = true
+		numParams.Spans = ""
+		numParams.KeepSpaces = false
+		numParams.Style.Size = max(11, a.params.Style.Size-1)
+		for i := a.first; i <= a.last; i++ {
+			l := a.paraLayout(ed, i)
+			y := oy + float32(a.hs.top(i)-a.scroll)
+			firstLineH := l.Height
+			if len(l.Lines) > 0 {
+				firstLineH = l.Lines[0].Height
+			}
+			numParams.Text = strconv.Itoa(i + 1)
+			nl := textSystem().Layout(numParams)
+			numY := y + max((firstLineH-nl.Height)/2, 0)
+			col := t.TextMuted
+			if i == activePara {
+				col = ts.color
+			}
+			p.textLayout(nl, gutterX, numY, col, ts, nil)
 		}
 	}
 }

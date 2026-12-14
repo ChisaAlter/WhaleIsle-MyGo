@@ -430,9 +430,6 @@ func previewSelection(m Model, path string) (string, bool) {
 }
 
 func paintPreviewSelectionActions(c *ui.Context, m Model, path string) {
-	if m.Editing == nil || !*m.Editing {
-		return
-	}
 	if fragment, ok := previewSelection(m, path); ok {
 		if previewTextTool(c, label("添加到对话", "Add to chat")).Disabled(m.OnAddToChat == nil || !m.CanAddToChat).Clicked() {
 			if err := m.OnAddToChat(fragment); err != nil {

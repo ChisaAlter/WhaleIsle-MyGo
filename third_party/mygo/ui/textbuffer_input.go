@@ -173,6 +173,7 @@ func bufferInputBase(c *context, value *TextBuffer, multiline bool) *node {
 	}
 	e.textClient = ed.client
 	ed.readOnly, ed.password, ed.lines = false, false, [2]int{}
+	ed.lineNumbers, ed.activeLineColor, ed.gutterOffsetX, ed.gutterBackground = false, Color{}, 0, Color{}
 	ed.ranges = ed.ranges[:0]
 	e.onValueInput(bufferInput)
 

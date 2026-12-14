@@ -702,6 +702,7 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 		mode = resolveEditViewMode(m, canHL && editing)
 		if editing && m.EditDraft != nil {
 			paintEditBody(c, m, sel, *m.EditDraft, mode, fg, muted)
+			paintSourceStatusBar(c, m, *m.EditDraft, true, border, muted)
 			return
 		}
 		text := ""
@@ -713,6 +714,50 @@ func previewPane(c *ui.Context, m Model, fg, muted, border, field ui.Color) {
 			ui.Text(c, label("未保存草稿（仅保留在此窗口）", "Unsaved draft (kept in this window)")).FontSize(theme.InterfaceSize(11)).TextColor(muted)
 		}
 		paintSourceArea(c, m, sel, &text, true, "source", fg, muted)
+		paintSourceStatusBar(c, m, text, false, border, muted)
+	})
+}
+
+func paintSourceStatusBar(c *ui.Context, m Model, text string, editing bool, border, muted ui.Color) {
+	tab := selectedTab(m)
+	_, lineSpans := tab.cachedSourceLines(text)
+	totalLines := max(len(lineSpans), 1)
+	curLine, curCol := 1, 1
+	if tab != nil {
+		if tab.cursorLine > 0 {
+			curLine = min(tab.cursorLine, totalLines)
+		}
+		if tab.cursorCol > 0 {
+			curCol = tab.cursorCol
+		}
+	}
+	left := fmt.Sprintf("Ln %d, Col %d", curLine, curCol)
+	if tab != nil && tab.selectionText == text && tab.selectionEnd > tab.selectionStart && len(lineSpans) > 0 {
+		selFirst := lineAt(lineSpans, tab.selectionStart) + 1
+		selLast := lineAt(lineSpans, tab.selectionEnd-1) + 1
+		if selLast > selFirst {
+			left += fmt.Sprintf(" · Ln %d–%d (%d %s)", selFirst, selLast, selLast-selFirst+1, label("行", "lines"))
+		} else {
+			left += fmt.Sprintf(" · %d %s", tab.selectionEnd-tab.selectionStart, label("字符", "chars"))
+		}
+	}
+	wrapLabel := label("不换行", "No wrap")
+	if previewPreferences(m).WordWrap {
+		wrapLabel = label("自动换行", "Wrap")
+	}
+	modeLabel := label("只读", "Read-only")
+	if editing {
+		modeLabel = label("编辑", "Edit")
+	}
+	right := fmt.Sprintf("%s · %s · %s", fmt.Sprintf(label("共 %d 行", "%d lines"), totalLines), wrapLabel, modeLabel)
+	ui.Row(c).Label(label("编辑器状态栏", "Editor status bar")).Height(22).Shrink(0).FillWidth().MinWidth(0).
+		Padding(0, design.Sp(4), 0, design.Sp(4)).AlignItems(ui.Center).
+		DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 0.5}, border, 0)
+		}).Children(func() {
+		ui.Text(c, left).FontSize(theme.InterfaceSize(11)).TextColor(muted).SingleLine()
+		ui.Spacer(c)
+		ui.Text(c, right).FontSize(theme.InterfaceSize(11)).TextColor(muted).SingleLine()
 	})
 }
 

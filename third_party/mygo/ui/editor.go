@@ -64,6 +64,13 @@ type editor struct {
 	placeholder string
 	// ranges style runs of the text (TextRanges), sorted by Start.
 	ranges []TextRange
+	// lineNumbers, activeLineColor, gutterOffsetX and gutterBackground configure
+	// the optional built-in line number gutter and active-line highlight on a
+	// multiline TextArea / TextAreaBuffer.
+	lineNumbers      bool
+	activeLineColor  Color
+	gutterOffsetX    float32
+	gutterBackground Color
 	// layout is what the last frame laid out of a single-line input or a
 	// selectable text; area lays out a text area (textarea.go).
 	layout           *text.Layout

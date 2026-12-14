@@ -168,6 +168,109 @@ func (rt *engine) copyListText(ls *ListState, start textPoint, startMeta textPoi
 	return out.String(), ls.TextSource.Revision == revision
 }
 
+func (rt *engine) listStateForQuery(listID uint64) (*ListState, int, bool) {
+	if ls, ok := rt.listAlive(listID); ok {
+		return ls, ls.frame.n, true
+	}
+	st := rt.states[listID]
+	if st == nil || !rt.selectionStateActive(listID) || st.seen != rt.frame || st.pass != rt.pass {
+		return nil, 0, false
+	}
+	if spec, ok := st.valueBinding.(*listSpec); ok && spec != nil && spec.state != nil && spec.count > 0 {
+		return spec.state, spec.count, true
+	}
+	if st.list != nil && st.list.frame.n > 0 {
+		return st.list, st.list.frame.n, true
+	}
+	return nil, 0, false
+}
+
+// listTextSelection resolves the active selection owned by listID into
+// normalized row indices and in-row rune offsets without mutating selection,
+// focus or input state.
+func (rt *engine) listTextSelection(listID uint64) (startRow, startRune, endRow, endRune int, ok bool) {
+	if listID == 0 || rt.selection.scope != listID {
+		return 0, 0, 0, 0, false
+	}
+	start, startMeta, end, endMeta, ordered := rt.orderedLogicalSelection()
+	if !ordered {
+		t := &rt.selection
+		if !rt.selectionVirtualized() || t.anchorMeta.listID != listID || t.caretMeta.listID != listID {
+			return 0, 0, 0, 0, false
+		}
+		if _, _, alive := rt.listStateForQuery(listID); !alive {
+			return 0, 0, 0, 0, false
+		}
+		rev := t.logic != nil && t.logic.orderedRev
+		if compareMetaPoints(t.anchor, t.anchorMeta, t.caret, t.caretMeta, rev) > 0 {
+			start, startMeta, end, endMeta = t.caret, t.caretMeta, t.anchor, t.anchorMeta
+		} else {
+			start, startMeta, end, endMeta = t.anchor, t.anchorMeta, t.caret, t.caretMeta
+		}
+	}
+	if startMeta.listID != listID {
+		if s := rt.states[start.id]; s != nil {
+			if m, _, found := rt.paragraphRowMeta(s); found {
+				startMeta = m
+			}
+		}
+	}
+	if endMeta.listID != listID {
+		if s := rt.states[end.id]; s != nil {
+			if m, _, found := rt.paragraphRowMeta(s); found {
+				endMeta = m
+			}
+		}
+	}
+	if startMeta.listID != listID || endMeta.listID != listID {
+		return 0, 0, 0, 0, false
+	}
+	if startMeta.rowIndex < 0 || endMeta.rowIndex < 0 {
+		return 0, 0, 0, 0, false
+	}
+	ls, rowCount, hasList := rt.listStateForQuery(listID)
+	if hasList && ls.TextSource.Paragraphs != nil {
+		if rowCount <= 0 || startMeta.rowIndex >= rowCount || endMeta.rowIndex >= rowCount {
+			return 0, 0, 0, 0, false
+		}
+		startRune, ok = listRowRuneOffset(ls.TextSource.Paragraphs(startMeta.rowIndex), startMeta.inRow, start.at)
+		if !ok {
+			return 0, 0, 0, 0, false
+		}
+		endRune, ok = listRowRuneOffset(ls.TextSource.Paragraphs(endMeta.rowIndex), endMeta.inRow, end.at)
+		if !ok {
+			return 0, 0, 0, 0, false
+		}
+	} else {
+		startRune = max(0, start.at)
+		if s := rt.states[start.id]; s != nil && s.editor != nil {
+			startRune = min(startRune, s.editor.buf.n)
+		}
+		endRune = max(0, end.at)
+		if s := rt.states[end.id]; s != nil && s.editor != nil {
+			endRune = min(endRune, s.editor.buf.n)
+		}
+	}
+	startRow, endRow = startMeta.rowIndex, endMeta.rowIndex
+	if startRow > endRow || (startRow == endRow && startRune > endRune) {
+		startRow, endRow = endRow, startRow
+		startRune, endRune = endRune, startRune
+	}
+	return startRow, startRune, endRow, endRune, true
+}
+
+func listRowRuneOffset(paragraphs []string, ordinal, at int) (int, bool) {
+	if ordinal < 0 || ordinal >= len(paragraphs) {
+		return 0, false
+	}
+	offset := 0
+	for i := 0; i < ordinal; i++ {
+		offset += utf8.RuneCountInString(paragraphs[i]) + 1
+	}
+	paraLen := utf8.RuneCountInString(paragraphs[ordinal])
+	return offset + min(max(0, at), paraLen), true
+}
+
 // sliceTextRunes avoids allocating []rune for every copied source line.
 func sliceTextRunes(text string, from, to int) string {
 	if to <= from {
