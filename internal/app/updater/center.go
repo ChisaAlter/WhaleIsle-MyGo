@@ -656,6 +656,11 @@ func (c *Center) DismissRelease(win WindowRef) {
 	r.CatalogFault = nil
 	r.CatalogRetry = false
 	r.Status = ""
+	if !r.Busy && !r.Installing && !r.Paused && r.Staged.Path == "" {
+		r.Active = update.NativeRelease{}
+		r.Staging = ""
+		r.Received, r.Total = 0, 0
+	}
 	if !r.Busy && !r.Installing && !r.Refreshing {
 		r.Phase = settledNativeReleasePhaseWithRuntime(*r, ver, c.catalogRequireRuntimeLocked())
 	}
@@ -979,6 +984,20 @@ func (c *Center) download(win WindowRef, tag string, requireRuntime bool, expect
 		return
 	}
 	unpinned := pinned == nil
+	var prevPaused *pausedTransferSnapshot
+	if unpinned && r.Paused && r.Active.Tag != "" {
+		prevPaused = &pausedTransferSnapshot{
+			Active:          r.Active,
+			Staging:         r.Staging,
+			Received:        r.Received,
+			Total:           r.Total,
+			Selected:        r.Selected,
+			RequireRuntime:  r.RequireRuntime,
+			ExplicitVersion: r.ExplicitVersion,
+			Route:           r.Route,
+			Status:          r.Status,
+		}
+	}
 	rows := append([]update.NativeRelease(nil), r.Rows...)
 	if unpinned && !catalogMatchesRouteGeneration(*r, route) {
 		rows = nil
@@ -1130,7 +1149,7 @@ func (c *Center) download(win WindowRef, tag string, requireRuntime bool, expect
 			return ctx.Err()
 		}()
 
-		journal := c.completeDownloadResult(userDataDir, buildVer, route, rows, routeGen, fetchOutcome, fetchFault, unpinned, selected, staged, err)
+		journal := c.completeDownloadResult(userDataDir, buildVer, route, rows, routeGen, fetchOutcome, fetchFault, unpinned, prevPaused, selected, staged, err)
 		if journal.Phase != "" {
 			c.RecordState(journal)
 		}

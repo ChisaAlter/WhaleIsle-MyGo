@@ -2995,3 +2995,395 @@ func TestDownloadSwitchTargetDiscardsPreviousStagingAndSameTargetResumes(t *test
 		}
 	})
 }
+
+func TestDownloadSwitchPreflightFailureRollsBackPausedSnapshot(t *testing.T) {
+	t.Setenv(paths.EnvVendor, "")
+
+	rel1 := updateCenterFixture()
+	rel1.Version = "1.2.3"
+	rel1.Tag = "v1.2.3"
+	rel1.Size = 16384
+	if runtime.GOOS == "darwin" {
+		rel1.Format = "dmg"
+		rel1.URL = "https://github.com/ChisaAlter/WhaleIsle-MyGo/releases/download/v1.2.3/fixture.dmg"
+	}
+
+	rel2 := rel1
+	rel2.Version = "1.2.4"
+	rel2.Tag = "v1.2.4"
+	rel2.SHA256 = strings.Repeat("b", 64)
+	rel2.URL = strings.ReplaceAll(rel1.URL, "v1.2.3", "v1.2.4")
+
+	setupPaused := func(t *testing.T, rows []desktopupdate.NativeRelease) (*Center, string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		t.Setenv(paths.EnvUserData, dir)
+		prevStaging := nativeReleaseStagingDir(dir, rel1)
+		if err := os.MkdirAll(prevStaging, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		partialFile := filepath.Join(prevStaging, "old.part")
+		if err := os.WriteFile(partialFile, []byte("partial-v1.2.3"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := NewCenterForTest(nil, "1.2.2", "github")
+		c.SetVendorReady(true)
+		c.RestoreReleaseState(ReleaseState{
+			CenterLoaded:    true,
+			Initialized:     true,
+			Rows:            rows,
+			Route:           "github",
+			CatalogRoute:    "github",
+			Selected:        rel1.PackageKey(),
+			Active:          rel1,
+			Staging:         prevStaging,
+			Received:        4096,
+			Total:           16384,
+			RequireRuntime:  false,
+			ExplicitVersion: true,
+			Paused:          true,
+			Phase:           "paused",
+			Status:          lifecycleText("下载已暂停，可继续。", "Download paused. You can resume it."),
+		})
+		c.Persist()
+		return c, prevStaging, partialFile
+	}
+
+	waitIdle := func(t *testing.T, c *Center) ReleaseState {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			snap := c.ReleaseSnapshot()
+			if !snap.Busy {
+				return snap
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for download to settle: %+v", c.ReleaseSnapshot())
+		return ReleaseState{}
+	}
+
+	assertPausedSnapshotIntact := func(t *testing.T, c *Center, snap ReleaseState, prevStaging, partialFile string) {
+		t.Helper()
+		if !snap.Paused || snap.Phase != "paused" {
+			t.Fatalf("expected paused rollback, got Paused=%v Phase=%q", snap.Paused, snap.Phase)
+		}
+		if snap.Active.Tag != rel1.Tag || snap.Staging != prevStaging {
+			t.Fatalf("expected active=%s staging=%s, got active=%s staging=%s", rel1.Tag, prevStaging, snap.Active.Tag, snap.Staging)
+		}
+		if snap.Received != 4096 || snap.Total != 16384 {
+			t.Fatalf("expected progress 4096/16384 preserved, got %d/%d", snap.Received, snap.Total)
+		}
+		if snap.Selected != rel1.PackageKey() || snap.RequireRuntime || !snap.ExplicitVersion || snap.Route != "github" {
+			t.Fatalf("expected paused metadata preserved, got Selected=%q RequireRuntime=%v ExplicitVersion=%v Route=%q", snap.Selected, snap.RequireRuntime, snap.ExplicitVersion, snap.Route)
+		}
+		if _, err := os.Stat(partialFile); err != nil {
+			t.Fatalf("expected previous staging file %s to remain intact, stat err=%v", partialFile, err)
+		}
+		rec, err := c.ReadRecord()
+		if err != nil {
+			t.Fatalf("ReadRecord failed: %v", err)
+		}
+		if rec.Phase != "paused" || rec.Active.Tag != rel1.Tag || rec.Received != 4096 || rec.Total != 16384 {
+			t.Fatalf("expected update-center.json paused record preserved, got %+v", rec)
+		}
+	}
+
+	t.Run("catalog-list-error", func(t *testing.T) {
+		c, prevStaging, partialFile := setupPaused(t, nil)
+		c.mu.Lock()
+		c.listReleases = func(context.Context, string) ([]desktopupdate.NativeRelease, error) {
+			return nil, &desktopupdate.CatalogHTTPError{StatusCode: 503}
+		}
+		c.mu.Unlock()
+
+		c.Download(nil, rel2.PackageKey(), false)
+		snap := waitIdle(t, c)
+		assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+		if snap.Err == "" || snap.CatalogFault == nil || !snap.CatalogRetry {
+			t.Fatalf("expected preflight catalog error surfaced alongside paused state, got Err=%q CatalogFault=%v CatalogRetry=%v", snap.Err, snap.CatalogFault, snap.CatalogRetry)
+		}
+		launch := c.PrepareLauncherModel(nil, true)
+		if !launch.Paused || launch.Phase != "paused" || launch.Received != 4096 || launch.Total != 16384 || launch.Err == "" {
+			t.Fatalf("expected launcher snapshot to expose paused progress alongside preflight error, got %+v", launch)
+		}
+	})
+
+	t.Run("select-release-error", func(t *testing.T) {
+		incompatible := rel2
+		incompatible.UnavailableKind = desktopupdate.IncompatHostMismatch
+		incompatible.UnavailableReason = "unsupported host"
+		c, prevStaging, partialFile := setupPaused(t, []desktopupdate.NativeRelease{rel1, incompatible})
+
+		c.Download(nil, incompatible.PackageKey(), false)
+		snap := waitIdle(t, c)
+		assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+		if snap.Err == "" {
+			t.Fatalf("expected incompatible selection error surfaced alongside paused state, got empty Err")
+		}
+
+		c.Download(nil, "v9.9.9-missing", false)
+		snap = waitIdle(t, c)
+		assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+		if snap.Err == "" {
+			t.Fatalf("expected missing selection error surfaced alongside paused state, got empty Err")
+		}
+	})
+
+	t.Run("route-superseded", func(t *testing.T) {
+		c, prevStaging, partialFile := setupPaused(t, nil)
+		started := make(chan struct{})
+		unblock := make(chan struct{})
+		c.mu.Lock()
+		c.listReleases = func(context.Context, string) ([]desktopupdate.NativeRelease, error) {
+			close(started)
+			<-unblock
+			return []desktopupdate.NativeRelease{rel1, rel2}, nil
+		}
+		c.mu.Unlock()
+
+		c.Download(nil, rel2.PackageKey(), false)
+		<-started
+		c.SetDownloadRoute("cnb")
+		close(unblock)
+
+		snap := waitIdle(t, c)
+		assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+		if snap.Phase == "checking" {
+			t.Fatalf("expected superseded preflight not to leave Phase=checking, got %+v", snap)
+		}
+	})
+
+	t.Run("preflight-cancel-restores-paused", func(t *testing.T) {
+		c, prevStaging, partialFile := setupPaused(t, nil)
+		started := make(chan struct{})
+		c.mu.Lock()
+		c.listReleases = func(ctx context.Context, _ string) ([]desktopupdate.NativeRelease, error) {
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		c.mu.Unlock()
+
+		c.Download(nil, rel2.PackageKey(), false)
+		<-started
+		c.Cancel(nil)
+
+		snap := waitIdle(t, c)
+		assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+		if snap.Err != "" {
+			t.Fatalf("expected preflight cancel not to leave error text, got %q", snap.Err)
+		}
+	})
+
+	t.Run("post-rollback-cancel-unlocks-refresh-and-vendor-ready", func(t *testing.T) {
+		c, prevStaging, partialFile := setupPaused(t, []desktopupdate.NativeRelease{rel1})
+
+		c.Download(nil, "v9.9.9-missing", false)
+		snap := waitIdle(t, c)
+		assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+
+		c.Cancel(nil)
+		afterCancel := c.ReleaseSnapshot()
+		if afterCancel.Paused || afterCancel.Active.Tag != "" || afterCancel.Staging != "" || afterCancel.Received != 0 || afterCancel.Total != 0 {
+			t.Fatalf("expected Cancel after rollback to clear transfer completely, got %+v", afterCancel)
+		}
+		if hasPinnedTransfer(afterCancel) {
+			t.Fatalf("expected hasPinnedTransfer false after Cancel, got %+v", afterCancel)
+		}
+		if _, err := os.Stat(prevStaging); !os.IsNotExist(err) {
+			t.Fatalf("expected previous staging dir %s removed on Cancel, stat err=%v", prevStaging, err)
+		}
+
+		c.SetVendorReady(false)
+		if !c.ReleaseSnapshot().RequireRuntime {
+			t.Fatalf("expected SetVendorReady(false) to update RequireRuntime after Cancel")
+		}
+
+		refreshed := make(chan error, 1)
+		c.mu.Lock()
+		c.listReleases = func(context.Context, string) ([]desktopupdate.NativeRelease, error) {
+			return []desktopupdate.NativeRelease{rel1}, nil
+		}
+		c.mu.Unlock()
+		if !c.RefreshOwned(nil, context.Background(), func(err error) { refreshed <- err }) {
+			t.Fatalf("expected RefreshOwned to start after Cancel")
+		}
+		select {
+		case err := <-refreshed:
+			if err != nil {
+				t.Fatalf("expected RefreshOwned to succeed, got %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for RefreshOwned after Cancel")
+		}
+	})
+
+	t.Run("post-rollback-resume", func(t *testing.T) {
+		if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+			// Verify Resume still targets rel1 and preserves staging even where native validation rejects host OS.
+			c, prevStaging, partialFile := setupPaused(t, []desktopupdate.NativeRelease{rel1})
+			c.Download(nil, "v9.9.9-missing", false)
+			snap := waitIdle(t, c)
+			assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+
+			c.Resume(nil)
+			resumed := waitIdle(t, c)
+			if !resumed.Paused || resumed.Phase != "paused" || resumed.Active.Tag != rel1.Tag || resumed.Staging != prevStaging {
+				t.Fatalf("expected Resume to remain pinned to rel1, got %+v", resumed)
+			}
+			if _, err := os.Stat(partialFile); err != nil {
+				t.Fatalf("expected staging file preserved during Resume, stat err=%v", err)
+			}
+			return
+		}
+
+		prevTransport := http.DefaultTransport
+		t.Cleanup(func() { http.DefaultTransport = prevTransport })
+		t.Setenv("WHALEISLE_UPDATE_REQUIRE_SIGNATURE", "0")
+		t.Setenv("WHALEISLE_UPDATE_PUBLISHER", "")
+
+		payload := []byte("inert native installer fixture v1.2.3 resume")
+		digest := sha256.Sum256(payload)
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(payload)
+		}))
+		defer server.Close()
+		http.DefaultTransport = server.Client().Transport
+
+		resumable := rel1
+		resumable.Size = int64(len(payload))
+		resumable.SHA256 = hex.EncodeToString(digest[:])
+		if runtime.GOOS == "darwin" {
+			resumable.URL = server.URL + "/v1.2.3/fixture.dmg"
+		} else {
+			resumable.URL = server.URL + "/v1.2.3/fixture.exe"
+		}
+
+		dir := t.TempDir()
+		t.Setenv(paths.EnvUserData, dir)
+		prevStaging := nativeReleaseStagingDir(dir, resumable)
+		if err := os.MkdirAll(prevStaging, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(prevStaging, "resume-marker.txt")
+		if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		c := NewCenterForTest(nil, "1.2.2", "github")
+		c.SetVendorReady(true)
+		c.RestoreReleaseState(ReleaseState{
+			CenterLoaded: true,
+			Initialized:  true,
+			Rows:         []desktopupdate.NativeRelease{resumable},
+			Route:        "github",
+			CatalogRoute: "github",
+			Selected:     resumable.PackageKey(),
+			Active:       resumable,
+			Staging:      prevStaging,
+			Received:     16,
+			Total:        resumable.Size,
+			Paused:       true,
+			Phase:        "paused",
+		})
+		c.Persist()
+
+		c.Download(nil, "v9.9.9-missing", false)
+		rolledBack := waitIdle(t, c)
+		if !rolledBack.Paused || rolledBack.Phase != "paused" || rolledBack.Active.Tag != resumable.Tag || rolledBack.Err == "" {
+			t.Fatalf("expected rollback before Resume, got %+v", rolledBack)
+		}
+
+		c.Resume(nil)
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			snap := c.ReleaseSnapshot()
+			if !snap.Busy && snap.Phase == "ready" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		ready := c.ReleaseSnapshot()
+		if ready.Phase != "ready" || ready.Active.Tag != resumable.Tag {
+			t.Fatalf("expected Resume after rollback to reach ready for %s, got %+v", resumable.Tag, ready)
+		}
+		if _, err := os.Stat(sentinel); err != nil {
+			t.Fatalf("expected staging sentinel preserved across rollback+Resume, stat err=%v", err)
+		}
+	})
+
+	t.Run("dismiss-release-clears-stray-active-and-staging", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv(paths.EnvUserData, dir)
+		c := NewCenterForTest(nil, "1.2.2", "github")
+		c.RestoreReleaseState(ReleaseState{
+			CenterLoaded: true,
+			Initialized:  true,
+			Route:        "github",
+			CatalogRoute: "github",
+			Active:       rel1,
+			Staging:      nativeReleaseStagingDir(dir, rel1),
+			Received:     100,
+			Total:        200,
+			Err:          "transient failure",
+			Phase:        "error",
+		})
+
+		c.DismissRelease(nil)
+		snap := c.ReleaseSnapshot()
+		if snap.Active.Tag != "" || snap.Staging != "" || snap.Received != 0 || snap.Total != 0 {
+			t.Fatalf("expected DismissRelease to clear stray Active/Staging when unpaused and unstaged, got %+v", snap)
+		}
+		if hasPinnedTransfer(snap) {
+			t.Fatalf("expected hasPinnedTransfer false after DismissRelease invariant cleanup, got %+v", snap)
+		}
+	})
+
+	t.Run("err-route-superseded-direct-and-completed-download-invariant", func(t *testing.T) {
+		c, prevStaging, partialFile := setupPaused(t, nil)
+		c.mu.Lock()
+		prevPaused := &pausedTransferSnapshot{
+			Active:          c.releases.Active,
+			Staging:         c.releases.Staging,
+			Received:        c.releases.Received,
+			Total:           c.releases.Total,
+			Selected:        c.releases.Selected,
+			RequireRuntime:  c.releases.RequireRuntime,
+			ExplicitVersion: c.releases.ExplicitVersion,
+			Route:           c.releases.Route,
+			Status:          c.releases.Status,
+		}
+		routeGen := c.releases.RouteGeneration
+		c.releases.Busy = true
+		c.releases.Paused = false
+		c.releases.Phase = "checking"
+		c.releases.Received, c.releases.Total = 0, 0
+		c.releases.Route = "cnb"
+		c.mu.Unlock()
+
+		c.completeDownloadResult(c.userDataDir(), "1.2.2", "github", nil, routeGen, catalogFetchNone, nil, true, prevPaused, desktopupdate.NativeRelease{}, desktopupdate.ApplyResult{}, errRouteSuperseded)
+		snap := c.ReleaseSnapshot()
+		if snap.Busy {
+			t.Fatalf("expected Busy=false after errRouteSuperseded, got %+v", snap)
+		}
+		assertPausedSnapshotIntact(t, c, snap, prevStaging, partialFile)
+
+		// Verify completedDownload invariant clears stray Active/Staging when unpaused and unstaged.
+		stray := ReleaseState{
+			Initialized: true,
+			Route:       "github",
+			Active:      rel1,
+			Staging:     prevStaging,
+			Received:    128,
+			Total:       256,
+		}
+		settled, _ := completedDownload(stray, "1.2.2", "github", nil, 0, catalogFetchNone, nil, desktopupdate.NativeRelease{}, desktopupdate.ApplyResult{}, &desktopupdate.CatalogHTTPError{StatusCode: 500})
+		if settled.Active.Tag != "" || settled.Staging != "" || settled.Received != 0 || settled.Total != 0 {
+			t.Fatalf("expected completedDownload invariant to clear stray Active/Staging, got %+v", settled)
+		}
+		if hasPinnedTransfer(settled) {
+			t.Fatalf("expected hasPinnedTransfer false after unpaused preflight error, got %+v", settled)
+		}
+	})
+}
