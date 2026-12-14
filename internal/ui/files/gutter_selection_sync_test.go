@@ -31,9 +31,11 @@ func desktopPreviewFixture(t *testing.T, path, content string, editing, canAddTo
 
 	tab := &FileTab{Path: path, Preview: content, Draft: content, Editing: editing}
 	tabs := &Tabs{
+		boundRoot:   root,
 		Preferences: &PreviewPreferences{WordWrap: true},
 		Workspaces:  map[string]*WorkspaceTabs{filepath.Clean(root): {Open: []*FileTab{tab}, Active: path}},
 	}
+	t.Cleanup(func() { tabs.Dispose() })
 	errMsg := ""
 	status := ""
 	sel := path
@@ -200,6 +202,7 @@ func TestVirtualizedLargeAndPagedReadOnlySelectionSyncAndAddToChat(t *testing.T)
 	tt := ui.NewTester(func(c *ui.Context) {
 		View(c, *m)
 	}, 720, 380)
+	tt.Frame()
 
 	if _, ok := tt.Find("Add to chat"); ok {
 		t.Fatal("Add to chat should not appear before selecting text in virtualized preview")
