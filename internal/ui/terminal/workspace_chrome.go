@@ -59,6 +59,14 @@ func applyDefaultShell(m Model, sh ShellOption) {
 	}
 }
 
+func terminalActionTooltip(caption, shortcut string) string {
+	shortcut = strings.TrimSpace(shortcut)
+	if shortcut == "" {
+		return caption
+	}
+	return fmt.Sprintf("%s (%s)", caption, shortcut)
+}
+
 func terminalActionBar(c *ui.Context, m Model, compact bool) {
 	p := m.Panel
 	size, glyph := float32(24), float32(14)
@@ -67,7 +75,8 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 	}
 	bar := chrome.FrostSurface(ui.Row(c).Height(size).Shrink(0).Gap(0), theme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark), m.SystemDark, c.Theme().Surface, 6).Border(0.5, c.Theme().Border)
 	bar.Children(func() {
-		tool := func(caption string, icon *ui.SVG, disabled bool) bool {
+		tool := func(caption, shortcutID string, icon *ui.SVG, disabled bool) bool {
+			tooltip := terminalActionTooltip(caption, m.ShortcutHints[shortcutID])
 			button := coss.Button(c, "", coss.ButtonOptions{
 				Variant:  coss.ButtonGhost,
 				Label:    caption,
@@ -75,25 +84,25 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 				Content: func() {
 					ui.Icon(c, icon).Size(glyph, glyph).TextColor(c.Theme().TextMuted).PassThrough()
 				},
-			}).Tooltip(caption).Width(size).Height(size).Shrink(0).Padding(0).Radius(0).AlignItems(ui.Center).Justify(ui.Center)
+			}).Tooltip(tooltip).Width(size).Height(size).Shrink(0).Padding(0).Radius(0).AlignItems(ui.Center).Justify(ui.Center)
 			return button.Clicked()
 		}
 		group := p.activeGroup()
 		canSplit := p.cwd != "" && group != nil && len(group.panes) < maxPanesPerGroup
-		if tool(terminalLabel("查找输出", "Find output"), terminalSearchIcon, p.active == 0) {
+		if tool(terminalLabel("查找输出", "Find output"), "terminal.find", terminalSearchIcon, p.active == 0) {
 			p.OpenFind()
 		}
-		if tool(terminalLabel("左右分屏", "Split horizontal"), terminalSplitIcon, !canSplit) {
+		if tool(terminalLabel("左右分屏", "Split horizontal"), "terminal.local.splitRight", terminalSplitIcon, !canSplit) {
 			if p.createPane(m.SystemDark, true, false) == nil {
 				p.focusPending = p.active
 			}
 		}
-		if tool(terminalLabel("上下分屏", "Split vertical"), terminalSplitVerticalIcon, !canSplit) {
+		if tool(terminalLabel("上下分屏", "Split vertical"), "terminal.local.splitDown", terminalSplitVerticalIcon, !canSplit) {
 			if p.createPane(m.SystemDark, true, true) == nil {
 				p.focusPending = p.active
 			}
 		}
-		if tool(i18n.T(i18n.KeyTerminalClear), terminalClearIcon, p.active == 0) {
+		if tool(i18n.T(i18n.KeyTerminalClear), "terminal.local.clear", terminalClearIcon, p.active == 0) {
 			if p.ClearActive() {
 				p.focusPending = p.active
 			}
@@ -102,10 +111,10 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 		if p.Maximized {
 			caption = terminalLabel("还原", "Restore")
 		}
-		if tool(caption, terminalMaximizeIcon, false) {
+		if tool(caption, "terminal.local.maximize", terminalMaximizeIcon, false) {
 			p.Maximized = !p.Maximized
 		}
-		if tool(terminalLabel("新建终端", "New terminal"), terminalPlusIcon, p.cwd == "") {
+		if tool(terminalLabel("新建终端", "New terminal"), "terminal.local.new", terminalPlusIcon, p.cwd == "") {
 			if p.createPane(m.SystemDark, false, false) == nil {
 				p.focusPending = p.active
 			}
@@ -143,7 +152,7 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 				})
 			})
 		}
-		if tool(terminalLabel("关闭终端", "Close terminal"), terminalTrashIcon, p.active == 0) {
+		if tool(terminalLabel("关闭终端", "Close terminal"), "terminal.local.close", terminalTrashIcon, p.active == 0) {
 			requestClosePane(m, p.active)
 		}
 	})

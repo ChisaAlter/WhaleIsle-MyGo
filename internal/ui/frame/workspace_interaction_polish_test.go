@@ -11,7 +11,7 @@ func TestWorkspaceCaptionUsesLivePanelBindings(t *testing.T) {
 		// On non-desktop platforms, internal/shortcuts uses its fallback grammar
 		// which reserves Y for redo; use a non-reserved, non-default letter while
 		// keeping Mod+Shift+Y coverage intact on Windows and macOS.
-		termKey = "T"
+		termKey = "B"
 	}
 	m := Model{PageShortcutBindings: map[string]string{
 		"terminal.toggle": "Mod+Shift+" + termKey, "tools.toggle": "", "tools.toggle.alternate": "Mod+Shift+U", "sidebar.right.toggle": "",

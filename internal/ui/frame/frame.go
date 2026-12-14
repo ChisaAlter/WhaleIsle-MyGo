@@ -1042,6 +1042,7 @@ func mainRowPtr(c *ui.Context, m *Model, snap *session.ViewState, colors theme.C
 					OnRestart: m.OnRestartTerminal, OnClose: m.OnCloseTerminal,
 					OnAddToChat: m.OnAddSelectionToChat, CanAddToChat: m.CanAddSelectionToChat,
 					TargetBinding: m.FileBindingID, OnOpenTarget: m.OnOpenTerminalTarget, OnOpenShortcuts: m.OnOpenSettings,
+					ShortcutHints: resolvedMenuShortcutLabels(m.PageShortcutBindings),
 				})
 			})
 		}

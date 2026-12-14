@@ -14,7 +14,17 @@ func NativeCommandScope(id string) string {
 		return "settings-open"
 	case "shortcuts.open":
 		return "shortcuts-open"
-	case "terminal.find":
+	case "terminal.find",
+		"terminal.pane.prev",
+		"terminal.pane.next",
+		"terminal.group.prev",
+		"terminal.group.next",
+		"terminal.local.new",
+		"terminal.local.splitRight",
+		"terminal.local.splitDown",
+		"terminal.local.clear",
+		"terminal.local.maximize",
+		"terminal.local.close":
 		return "terminal"
 	default:
 		return "native-priority"

@@ -61,12 +61,12 @@ func TestDSK10EditorDraftCommitFailureAndReset(t *testing.T) {
 		}
 		return nil
 	})
-	*e.Draft("settings.open") = "Mod+Shift+T"
-	if e.Save() || e.Active()["settings.open"] != "Mod+," || *e.Draft("settings.open") != "Mod+Shift+T" {
+	*e.Draft("settings.open") = "Mod+Shift+U"
+	if e.Save() || e.Active()["settings.open"] != "Mod+," || *e.Draft("settings.open") != "Mod+Shift+U" {
 		t.Fatal("failed save must retain draft and previous active binding")
 	}
 	fail = false
-	if !e.Save() || e.Active()["settings.open"] != "Mod+Shift+T" {
+	if !e.Save() || e.Active()["settings.open"] != "Mod+Shift+U" {
 		t.Fatal("rebind not published after persistence")
 	}
 	*e.Draft("tools.toggle") = ""

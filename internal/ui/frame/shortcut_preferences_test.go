@@ -13,7 +13,7 @@ func TestDSK10ReboundCommandsKeepInputOwnership(t *testing.T) {
 	mode := "page"
 	text := ""
 	modal := false
-	model := Model{PageShortcutBindings: map[string]string{"settings.open": "Mod+Shift+T", "tools.toggle": ""}, OnOpenSettings: func() { calls++ }}
+	model := Model{PageShortcutBindings: map[string]string{"settings.open": "Mod+Shift+U", "tools.toggle": ""}, OnOpenSettings: func() { calls++ }}
 	tt := ui.NewTester(func(c *ui.Context) {
 		registerPageCommands(c, model)
 		if c.PageShortcut(ui.Cmd, ui.KeyS) {
@@ -33,7 +33,7 @@ func TestDSK10ReboundCommandsKeepInputOwnership(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("old binding still active")
 	}
-	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyT, "KeyT")
+	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyU, "KeyU")
 	if calls != 1 {
 		t.Fatal("new binding not dispatched")
 	}
@@ -44,7 +44,7 @@ func TestDSK10ReboundCommandsKeepInputOwnership(t *testing.T) {
 	for index, owner := range []string{"text", "custom"} {
 		mode = owner
 		tt.Frame()
-		pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyT, "KeyT")
+		pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyU, "KeyU")
 		if calls != index+2 {
 			t.Fatalf("%s native-priority command did not dispatch", owner)
 		}
@@ -52,7 +52,7 @@ func TestDSK10ReboundCommandsKeepInputOwnership(t *testing.T) {
 	mode = "text"
 	tt.Frame()
 	tt.Compose("ni", 2)
-	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyT, "KeyT")
+	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyU, "KeyU")
 	tt.Type("你")
 	if calls != 3 || text != "你" {
 		t.Fatal("IME stolen")
@@ -60,19 +60,19 @@ func TestDSK10ReboundCommandsKeepInputOwnership(t *testing.T) {
 	mode = "page"
 	modal = true
 	tt.Frame()
-	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyT, "KeyT")
+	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyU, "KeyU")
 	if calls != 3 {
 		t.Fatal("modal stolen")
 	}
 	modal = false
 	tt.Frame()
-	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyT, "KeyT")
+	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyU, "KeyU")
 	if calls != 4 {
 		t.Fatal("post-modal command not recovered")
 	}
 	model.PageShortcutBindings["settings.open"] = ""
 	tt.Frame()
-	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyT, "KeyT")
+	pressFramePhysicalKey(tt, ui.Cmd|ui.Shift, ui.KeyU, "KeyU")
 	if calls != 4 {
 		t.Fatal("unbound key still active")
 	}
