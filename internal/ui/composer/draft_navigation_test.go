@@ -12,7 +12,7 @@ func TestDraftNavigationGraphemeSelectionAndWord(t *testing.T) {
 	c := d.Client
 	key := func(k ui.Key, mods ui.Modifiers) {
 		t.Helper()
-		if !draftInputEvent(c, Model{}, ui.InputEvent{Kind: ui.InputKeyDown, Key: k, Mods: mods}) {
+		if !draftInputEvent(c, &Model{}, ui.InputEvent{Kind: ui.InputKeyDown, Key: k, Mods: mods}) {
 			t.Fatalf("unhandled %v", k)
 		}
 	}
@@ -67,10 +67,10 @@ func TestDraftNavigationVerticalAndIME(t *testing.T) {
 func TestDraftRedoKeyAndCommittedHistoryBoundary(t *testing.T) {
 	d := NewDraftState("")
 	d.Client.ReplaceText(nil, "sent")
-	if !draftInputEvent(d.Client, Model{}, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, Mods: ui.Cmd}) {
+	if !draftInputEvent(d.Client, &Model{}, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, Mods: ui.Cmd}) {
 		t.Fatal("undo")
 	}
-	if !draftInputEvent(d.Client, Model{}, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, Mods: ui.Cmd | ui.Shift}) || d.Text != "sent" {
+	if !draftInputEvent(d.Client, &Model{}, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyZ, Mods: ui.Cmd | ui.Shift}) || d.Text != "sent" {
 		t.Fatalf("redo %q", d.Text)
 	}
 	other := NewDraftState("")

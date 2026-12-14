@@ -40,7 +40,7 @@ func ParseDraftMentions(draft string) []DraftMention {
 	if draft == "" || !strings.ContainsAny(draft, "@/") {
 		return nil
 	}
-	out := make([]DraftMention, 0, 4)
+	var out []DraftMention
 	i := 0
 	for i < len(draft) {
 		if !tokenBoundary(draft, i) {
@@ -59,8 +59,10 @@ func ParseDraftMentions(draft string) []DraftMention {
 				end += nsz
 			}
 			if r == '@' {
-				if match := sessionMentionPattern.FindString(draft[i:]); match != "" {
-					end = i + len(match)
+				if i+1 < len(draft) && draft[i+1] == '[' {
+					if match := sessionMentionPattern.FindString(draft[i:]); match != "" {
+						end = i + len(match)
+					}
 				} else if i+1 < len(draft) && draft[i+1] == '"' {
 					if close := strings.IndexByte(draft[i+2:], '"'); close >= 0 {
 						end = i + 3 + close

@@ -14,7 +14,10 @@ import (
 // Provider-anchored occupancy and heuristic composition are deliberately separate.
 // The gauge keeps its seat (a "—%" placeholder) while the Host has not reported
 // a context window yet, so the row does not jump when the first frame lands.
-func paintContextMeter(c *ui.Context, snapshot session.ViewState, height float32) {
+func paintContextMeter(c *ui.Context, snapshot *session.ViewState, height float32) {
+	if snapshot == nil {
+		return
+	}
 	t := design.For(c)
 	muted := t.MutedForeground
 	owner := ui.Box(c)

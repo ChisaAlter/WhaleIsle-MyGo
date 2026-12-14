@@ -31,8 +31,8 @@ func (s *stopSequence) press(target stopTarget, now time.Time, interval time.Dur
 	return matched
 }
 
-func composerStopTarget(m Model) (stopTarget, bool) {
-	snap := m.Snapshot
+func composerStopTarget(m *Model) (stopTarget, bool) {
+	snap := &m.Snapshot
 	if snap.StopSequenceMS < 1 || !snap.ClientReady || snap.SelectedID == "" || snap.StopTurnSeq <= 0 || m.OnStop == nil || m.StopBlocked || m.Editing && !m.Child || m.stopSuggestionsOpen || m.SkillsOpen || m.ChipEdit != nil && m.ChipEdit.Open || m.State != nil && m.State.ModelCommand.Visible(snap.SelectedID) {
 		return stopTarget{}, false
 	}
@@ -46,7 +46,7 @@ func composerStopTarget(m Model) (stopTarget, bool) {
 
 // Reconcile on every painted frame, including focus/window loss and lifecycle
 // changes between key events. Each DraftClient owns exactly one input region.
-func (c *DraftClient) syncStop(m Model, focused bool) {
+func (c *DraftClient) syncStop(m *Model, focused bool) {
 	target, eligible := composerStopTarget(m)
 	if !focused || !eligible || c.composing() || c.stop.target != target {
 		c.stop.reset()
@@ -57,7 +57,11 @@ func (c *DraftClient) syncStop(m Model, focused bool) {
 // controls, including the fallback TextArea. Native DraftClient keystrokes retain
 // their local handler so candidate dismissal, edit cancellation and IME win.
 func BindStopRegion(area ui.Element, client *DraftClient, m Model, transcript bool) {
-	if client == nil {
+	bindStopRegion(area, client, &m, transcript)
+}
+
+func bindStopRegion(area ui.Element, client *DraftClient, m *Model, transcript bool) {
+	if client == nil || m == nil {
 		return
 	}
 	index := 0

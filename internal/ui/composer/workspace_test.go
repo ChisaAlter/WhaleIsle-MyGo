@@ -77,7 +77,7 @@ func TestInertComposerCardOpensWorkspaceWithoutEditingOrSubmitting(t *testing.T)
 			if picked != 4 || sent != 0 {
 				t.Fatalf("toolbar escaped workspace target: picked=%d sent=%d", picked, sent)
 			}
-			if len(composerToolItems(Model{Inert: true, OnPickImage: func() { sent++ }}, "")) != 0 {
+			if len(composerToolItems(&Model{Inert: true, OnPickImage: func() { sent++ }}, "")) != 0 {
 				t.Fatal("inert tools remained available")
 			}
 			inert = false

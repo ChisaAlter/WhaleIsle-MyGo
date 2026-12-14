@@ -230,7 +230,7 @@ func TestInlinePointerSelectionActivationEditAndMove(t *testing.T) {
 	}
 	ref := d.Client.references[0]
 	requireInlineRange(t, d.Client, ref.Start, ref.End)
-	closeChipEdit(m)
+	closeChipEdit(&m)
 	// A drag that starts in prose selects the entire object when it crosses it.
 	d.Client.SetSelectionUTF16(0, 0)
 	tt.Frame()
@@ -292,7 +292,7 @@ func TestInlineRemovalEditAndChildEditorUseNativeDocument(t *testing.T) {
 			t.Fatal("explicit removal bypassed undo", d.Text)
 		}
 		mention, _ := d.Client.mention(ref)
-		if !replaceDraftReference(m, mention, `@"my file.txt"`) {
+		if !replaceDraftReference(&m, mention, `@"my file.txt"`) {
 			t.Fatal("inline editor did not replace native reference")
 		}
 		tt.Frame()

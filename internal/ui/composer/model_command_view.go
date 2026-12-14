@@ -1,6 +1,6 @@
 package composer
 
-func handleModelCommand(m Model) bool {
+func handleModelCommand(m *Model) bool {
 	if m.GroupMembers != nil || m.Editing || m.State == nil || m.Draft == nil {
 		return false
 	}

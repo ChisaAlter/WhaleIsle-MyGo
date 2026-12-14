@@ -13,7 +13,7 @@ import (
 // readFiles is a native file-list reader, never a text-to-path heuristic.
 // true consumes the paste, including invalid files, to prevent alternate text
 // or image representations of the same clipboard item entering the draft.
-func pasteNativeFiles(m Model, readFiles func() ([]string, error)) bool {
+func pasteNativeFiles(m *Model, readFiles func() ([]string, error)) bool {
 	paths, err := readFiles()
 	if errors.Is(err, transfer.ErrFormat) {
 		return false
@@ -29,7 +29,7 @@ func pasteNativeFiles(m Model, readFiles func() ([]string, error)) bool {
 	return true
 }
 
-func setFileIntakeError(m Model, text string) {
+func setFileIntakeError(m *Model, text string) {
 	setFileIntakeErrorState(m.State, text)
 }
 
@@ -41,7 +41,7 @@ func setFileIntakeErrorState(state *DraftState, text string) {
 
 // Validate only the native path representation here. The session-owned intake
 // checks the file system off the UI thread before applying the complete batch.
-func intakeTransferredFiles(m Model, paths []string) {
+func intakeTransferredFiles(m *Model, paths []string) {
 	in := FileDropInput{
 		Draft:         m.Draft,
 		State:         m.State,

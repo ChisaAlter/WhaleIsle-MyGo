@@ -64,7 +64,7 @@ func openInlineEffortModelPane(t *testing.T, tt *ui.Tester, snap session.ViewSta
 func TestACPInlineEffortChipsVisiblePerModel(t *testing.T) {
 	snap := inlineEffortACPFixture()
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{Snapshot: snap}, 24)
+		paintModelPicker(c, &Model{Snapshot: snap}, 24)
 	}, 800, 600)
 	if err := tt.Click(composerText("模型目录", "Model catalog")); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestACPInlineEffortChipOnDifferentModelAppliesAndCloses(t *testing.T) {
 	modelChanged := ""
 	var combined [2]string
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{
+		paintModelPicker(c, &Model{
 			Snapshot:               snap,
 			OnModelChange:          func(label string) { modelChanged = label },
 			OnModelAndEffortChange: func(modelLabel, effortLabel string) { combined = [2]string{modelLabel, effortLabel} },
@@ -123,7 +123,7 @@ func TestACPInlineEffortChipOnSelectedModelAppliesAndCloses(t *testing.T) {
 	snap := inlineEffortACPFixture()
 	var combined [2]string
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{
+		paintModelPicker(c, &Model{
 			Snapshot:               snap,
 			OnModelAndEffortChange: func(modelLabel, effortLabel string) { combined = [2]string{modelLabel, effortLabel} },
 		}, 24)
@@ -147,7 +147,7 @@ func TestACPInlineEffortHarnessRowAppliesModelAndEffort(t *testing.T) {
 	snap := inlineEffortACPFixture()
 	var combined [2]string
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{
+		paintModelPicker(c, &Model{
 			Snapshot:               snap,
 			OnModelAndEffortChange: func(modelLabel, effortLabel string) { combined = [2]string{modelLabel, effortLabel} },
 		}, 24)
@@ -177,7 +177,7 @@ func TestACPInlineEffortModelRowStillChoosesModel(t *testing.T) {
 	modelChanged := ""
 	var combined [2]string
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{
+		paintModelPicker(c, &Model{
 			Snapshot:               snap,
 			OnModelChange:          func(label string) { modelChanged = label },
 			OnModelAndEffortChange: func(modelLabel, effortLabel string) { combined = [2]string{modelLabel, effortLabel} },
@@ -216,7 +216,7 @@ func TestACPInlineEffortChipUnavailableApplyDoesNotCollapse(t *testing.T) {
 				if tc.withHandler {
 					model.OnModelAndEffortChange = func(modelLabel, effortLabel string) { combined = [2]string{modelLabel, effortLabel} }
 				}
-				paintModelPicker(c, model, 24)
+				paintModelPicker(c, &model, 24)
 			}, 800, 600)
 			openInlineEffortModelPane(t, tt, snap)
 			if err := tt.Click(composerText("选择推理强度 ", "Choose effort ") + "Deep" + composerText("，用于 ", " for ") + "ACP Strong"); err != nil {
@@ -237,7 +237,7 @@ func TestACPInlineEffortKeyboardChoosesRowsNotChips(t *testing.T) {
 	modelChanged := ""
 	var combined [2]string
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{
+		paintModelPicker(c, &Model{
 			Snapshot:               snap,
 			OnModelChange:          func(label string) { modelChanged = label },
 			OnModelAndEffortChange: func(modelLabel, effortLabel string) { combined = [2]string{modelLabel, effortLabel} },
@@ -274,7 +274,7 @@ func TestAPIKeyModelPickerKeepsNestedEffortPane(t *testing.T) {
 	effortChanged := ""
 	var combined [2]string
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintModelPicker(c, Model{
+		paintModelPicker(c, &Model{
 			Snapshot:               snap,
 			OnModelEffortChange:    func(label string) { effortChanged = label },
 			OnModelAndEffortChange: func(modelLabel, effortLabel string) { combined = [2]string{modelLabel, effortLabel} },

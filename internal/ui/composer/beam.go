@@ -172,7 +172,7 @@ func BeamPaletteColors(raw json.RawMessage) []string {
 	return out
 }
 
-func composerRunning(m Model) bool {
+func composerRunning(m *Model) bool {
 	if m.Snapshot.PromptBusy || m.State != nil && (m.State.Sending || m.State.Preparing > 0) {
 		return true
 	}

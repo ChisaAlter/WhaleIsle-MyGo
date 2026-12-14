@@ -5,7 +5,7 @@ import (
 	"whaleisle/internal/ui/coss"
 )
 
-func paintPlanModeControl(c *ui.Context, m Model, ink ui.Color, height float32) {
+func paintPlanModeControl(c *ui.Context, m *Model, ink ui.Color, height float32) {
 	p := m.Snapshot.PlanModeControl
 	if !p.Present || !p.Effective {
 		return

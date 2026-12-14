@@ -52,10 +52,10 @@ func TestNativeIMEClosingEnterGuardExpiresAndPasteHasOwnUndo(t *testing.T) {
 	// The first Enter after UnmarkText closes the IME stroke regardless of frame
 	// latency; once consumed, the subsequent Enter submits normally.
 	enter := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Code: "Enter"}
-	if draftInputEvent(client, m, enter) || submitted != 0 {
+	if draftInputEvent(client, &m, enter) || submitted != 0 {
 		t.Fatal("IME closing Enter submitted")
 	}
-	if !draftInputEvent(client, m, enter) || submitted != 1 {
+	if !draftInputEvent(client, &m, enter) || submitted != 1 {
 		t.Fatal("subsequent Enter after consumed IME guard did not submit")
 	}
 	client.ClearHistory()
@@ -85,10 +85,10 @@ func TestNativeIMEProcessKeyLatchesAndSuggestionGuardAndExternalCancel(t *testin
 		Snapshot:        session.ViewState{ClientReady: true, SelectedID: "s1"},
 	}
 	client.SetMarkedText(nil, "@r", ui.TextInputRange{Start: 2, End: 2})
-	if _, _, _, _, open := activeSuggestion(m, client); open {
+	if _, _, _, _, open := activeSuggestion(&m, client); open {
 		t.Fatal("activeSuggestion opened during marked preedit")
 	}
-	if draftInputEvent(client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Code: "Enter", ShortcutBlocked: true}) {
+	if draftInputEvent(client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Code: "Enter", ShortcutBlocked: true}) {
 		t.Fatal("VK_PROCESSKEY was claimed")
 	}
 	client.UnmarkText()
@@ -96,27 +96,27 @@ func TestNativeIMEProcessKeyLatchesAndSuggestionGuardAndExternalCancel(t *testin
 	if !client.composing() {
 		t.Fatal("expected closing Enter process-key latch to remain armed before KeyUp/Enter")
 	}
-	if _, _, _, _, open := activeSuggestion(m, client); open {
+	if _, _, _, _, open := activeSuggestion(&m, client); open {
 		t.Fatal("activeSuggestion opened during closing IME latch")
 	}
 	// Closing KeyDown(Enter) is suppressed; KeyUp clears latch; next Enter submits.
-	if draftInputEvent(client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Code: "Enter"}) || submitted != 0 {
+	if draftInputEvent(client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Code: "Enter"}) || submitted != 0 {
 		t.Fatal("delayed closing Enter after VK_PROCESSKEY submitted")
 	}
-	draftInputEvent(client, m, ui.InputEvent{Kind: ui.InputKeyUp, Key: ui.KeyEnter, Code: "Enter"})
-	if !draftInputEvent(client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Code: "Enter"}) || submitted != 1 {
+	draftInputEvent(client, &m, ui.InputEvent{Kind: ui.InputKeyUp, Key: ui.KeyEnter, Code: "Enter"})
+	if !draftInputEvent(client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Code: "Enter"}) || submitted != 1 {
 		t.Fatal("fresh Enter after KeyUp failed to submit")
 	}
 
 	// 2. Committing via Space (VK_PROCESSKEY Space -> ReplaceText) must NOT block
 	// an immediate subsequent Enter to send.
 	client.SetMarkedText(nil, "ni", ui.TextInputRange{Start: 2, End: 2})
-	draftInputEvent(client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Code: "Space", ShortcutBlocked: true})
+	draftInputEvent(client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, Code: "Space", ShortcutBlocked: true})
 	client.ReplaceText(nil, "你")
 	if client.composing() {
 		t.Fatal("Space candidate commit kept Enter guard active")
 	}
-	if !draftInputEvent(client, m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Code: "Enter"}) || submitted != 2 {
+	if !draftInputEvent(client, &m, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEnter, Code: "Enter"}) || submitted != 2 {
 		t.Fatal("Enter after Space commit did not submit immediately")
 	}
 

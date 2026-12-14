@@ -12,7 +12,7 @@ func paintVoiceSetup(c *ui.Context, m *Model) {
 	if m.State == nil {
 		return
 	}
-	if !voiceNeedsSetup(*m) || m.Voice.Busy() || m.Inert {
+	if !voiceNeedsSetup(m) || m.Voice.Busy() || m.Inert {
 		m.State.VoiceSetupOpen = false
 	}
 	if !m.State.VoiceSetupOpen {

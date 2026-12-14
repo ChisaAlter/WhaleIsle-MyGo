@@ -41,6 +41,23 @@ type DraftState struct {
 	stashedText        string
 	stashedReferences  []draftReference
 	stashedAttachments []session.ComposerAttachment
+	mentionsCacheValid bool
+	mentionsCacheText  string
+	mentionsCache      []DraftMention
+}
+
+func (d *DraftState) cachedMentions(draft string) []DraftMention {
+	if d == nil {
+		return ParseDraftMentions(draft)
+	}
+	if d.mentionsCacheValid && d.mentionsCacheText == draft {
+		return d.mentionsCache
+	}
+	mentions := ParseDraftMentions(draft)
+	d.mentionsCacheText = draft
+	d.mentionsCache = mentions
+	d.mentionsCacheValid = true
+	return mentions
 }
 
 func NewDraftState(text string) *DraftState {

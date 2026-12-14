@@ -29,7 +29,7 @@ func relativeLuminance(c ui.Color) float64 {
 	return .2126*channel(c.R) + .7152*channel(c.G) + .0722*channel(c.B)
 }
 
-func paintDraftTextInput(c *ui.Context, m Model, fg, placeholderInk ui.Color, selectUTF16Start, selectUTF16End int) ui.Element {
+func paintDraftTextInput(c *ui.Context, m *Model, fg, placeholderInk ui.Color, selectUTF16Start, selectUTF16End int) ui.Element {
 	client := m.TextInput
 	t := design.For(c)
 	services := c.Services()
@@ -79,6 +79,7 @@ func paintDraftTextInput(c *ui.Context, m Model, fg, placeholderInk ui.Color, se
 			return draftInputEvent(client, m, ev)
 		})
 	}
+	inert := m.Inert
 	selectionFill := t.Primary.Alpha(0.3)
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		width := max(0, r.W-left-right)
@@ -86,7 +87,7 @@ func paintDraftTextInput(c *ui.Context, m Model, fg, placeholderInk ui.Color, se
 			client.setWrapWidth(width)
 			c.Services().Invalidate()
 		}
-		if m.Inert {
+		if inert {
 			return
 		}
 		p.Clip(r, 0, func() {
@@ -128,7 +129,7 @@ func paintDraftTextInput(c *ui.Context, m Model, fg, placeholderInk ui.Color, se
 	return box
 }
 
-func draftInputEvent(client *DraftClient, m Model, ev ui.InputEvent) bool {
+func draftInputEvent(client *DraftClient, m *Model, ev ui.InputEvent) bool {
 	if m.Inert {
 		return false
 	}

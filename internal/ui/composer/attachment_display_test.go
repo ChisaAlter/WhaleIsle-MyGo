@@ -50,7 +50,7 @@ func TestAttachmentDisplayRailRemovalAndPreview(t *testing.T) {
 	d := NewDraftState("")
 	d.Attachments = []session.ComposerAttachment{{Path: path, Name: "photo.png"}}
 	d.BeginAttachmentPreparation(0, false)
-	tt := ui.NewTester(func(c *ui.Context) { paintAttachmentRail(c, Model{State: d}, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80)) }, 600, 500)
+	tt := ui.NewTester(func(c *ui.Context) { paintAttachmentRail(c, &Model{State: d}, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80)) }, 600, 500)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		// The thumbnail label exists while decoding is pending. Only an open
@@ -93,7 +93,7 @@ func TestAttachmentRailMatchesOriginalFileAndImageSeats(t *testing.T) {
 	d.Attachments = []session.ComposerAttachment{{Path: path, Name: "note.txt"}, {Path: filepath.Join(root, "photo.png"), Name: "photo.png"}}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).FillWidth().Children(func() {
-			paintAttachmentRail(c, Model{State: d}, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80))
+			paintAttachmentRail(c, &Model{State: d}, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80))
 			ui.Text(c, "draft below rail").Label("draft below rail")
 		})
 	}, 600, 300)
@@ -120,7 +120,7 @@ func TestCompactAttachmentFailureBodyRetriesAndRemoves(t *testing.T) {
 	d.Attachments = []session.ComposerAttachment{{Path: filepath.Join(t.TempDir(), "missing.txt"), Name: "missing.txt", PrepareError: "read failed"}}
 	retries := 0
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintAttachmentRail(c, Model{State: d, OnRetryAttachment: func(i int) {
+		paintAttachmentRail(c, &Model{State: d, OnRetryAttachment: func(i int) {
 			if i != 0 {
 				t.Fatal("wrong attachment")
 			}

@@ -156,7 +156,7 @@ func TestResizeInputHeightPreservedOnFirstFrameWithoutRootBounds(t *testing.T) {
 		}
 		var heights []float32
 		tt := ui.NewTester(func(c *ui.Context) {
-			heights = append(heights, resizeInputHeight(c, m, 36))
+			heights = append(heights, resizeInputHeight(c, &m, 36))
 			View(c, m)
 		}, 600, 400)
 		if len(heights) == 0 {
@@ -229,11 +229,11 @@ func TestComposerControlsExpandWithScaledTypographyAndBorderWidth(t *testing.T) 
 			tok := design.For(c)
 			ui.Column(c).Fill().Gap(design.Sp(2)).Padding(design.Sp(2)).Children(func() {
 				View(c, m)
-				paintPlanModeControl(c, m, tok.Foreground, chipHeight)
+				paintPlanModeControl(c, &m, tok.Foreground, chipHeight)
 				chip(c, false, tok.Foreground).Label("scaled-chip").Children(func() {
 					ui.Text(c, "Chip").FontSize(design.TextChip.Size).FixedLineHeight(design.TextChip.LineHeight).TextColor(tok.Foreground).SingleLine()
 				})
-				paintContextMeter(c, snap, chipHeight)
+				paintContextMeter(c, &snap, chipHeight)
 				paintInlineModelEffortChip(c, tok, snap, "ModelA", "high", false, func(string, string) {})
 			})
 		}, 800, 600)

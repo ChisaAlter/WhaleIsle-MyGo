@@ -15,7 +15,7 @@ func nativeOptionLabel(row NativeCommandOption) string {
 	return permissionLabel(row.ID, row.Label)
 }
 
-func paintNativePermissionConfirmation(c *ui.Context, m Model, p *nativeCommandPopup) {
+func paintNativePermissionConfirmation(c *ui.Context, m *Model, p *nativeCommandPopup) {
 	if p.confirmation == nil {
 		return
 	}

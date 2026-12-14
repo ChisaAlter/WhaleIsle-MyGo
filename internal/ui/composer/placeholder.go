@@ -77,7 +77,7 @@ func composerItemParentOffline(snap session.ViewState, item session.Item) bool {
 	return !item.AgentAvailable
 }
 
-func composerParentOffline(m Model) bool {
+func composerParentOffline(m *Model) bool {
 	if m.ParentOffline {
 		return true
 	}
@@ -106,7 +106,7 @@ func composerManagedSession(snap session.ViewState) bool {
 
 // Both editor implementations read the same live projection; no mode cache is
 // inferred from durable plan events or optimistic command acknowledgments.
-func composerPlaceholder(m Model) string {
+func composerPlaceholder(m *Model) string {
 	if m.Placeholder != "" {
 		return m.Placeholder
 	}

@@ -34,7 +34,7 @@ func InsertWorkspaceReference(d *DraftState, ref filelink.Reference, binding, se
 	return nil
 }
 
-func wireWorkspaceReferenceDrop(area ui.Element, m Model) {
+func wireWorkspaceReferenceDrop(area ui.Element, m *Model) {
 	if ref, ok := ui.Drop[filelink.Reference](area); ok && m.OnWorkspaceReference != nil {
 		if err := m.OnWorkspaceReference(ref); err != nil && m.State != nil {
 			m.State.Error = errcopy.Sentence(err)

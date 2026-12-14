@@ -5,7 +5,7 @@ import "strings"
 // The menu uses the same decision table as the original command source:
 // named local popup, leading-input claim, or detached bare Host command.
 // Skill references never enter this path.
-func pickSlashCommand(m Model, item suggestItem, token TokenRange) bool {
+func pickSlashCommand(m *Model, item suggestItem, token TokenRange) bool {
 	if m.Draft == nil || m.Editing || !m.Snapshot.ClientReady || token.Start < 0 || token.End < token.Start || token.End > len(*m.Draft) {
 		return false
 	}

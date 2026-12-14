@@ -71,7 +71,7 @@ func nativeOwnerCurrent(s session.ViewState, o NativeCommandOwner, name string) 
 	}
 	return nativeCommandAvailable(s, name)
 }
-func nativeSlashCatalog(m Model) ([]SlashCommand, error) {
+func nativeSlashCatalog(m *Model) ([]SlashCommand, error) {
 	if !m.Snapshot.SlashCommandsKnown {
 		return nil, nil
 	}
@@ -191,8 +191,8 @@ func (d *DraftState) openNativeCommand(s session.ViewState, name string, segment
 	d.ModelCommand.close()
 	d.PermissionCommand.close()
 	model := Model{State: d, Draft: &d.Text, Snapshot: s, TextInput: d.Client}
-	activeSuggestion(model, d.Client)
-	dismissSuggestion(model, d.Client)
+	activeSuggestion(&model, d.Client)
+	dismissSuggestion(&model, d.Client)
 	owner := nativeCommandOwner(s, name)
 	p := &nativeCommandPopup{
 		owner:   owner,
@@ -209,11 +209,11 @@ func (d *DraftState) openNativeCommand(s session.ViewState, name string, segment
 	}
 	d.Error = ""
 }
-func (p *nativeCommandPopup) load(m Model) {
+func (p *nativeCommandPopup) load(m *Model) {
 	p.started, p.loading, p.errorText = true, true, ""
 	p.runner.StartLoad(m.OnLoadNativeCommandOptions, m.OnNativeCommandChanged)
 }
-func (p *nativeCommandPopup) settle(m Model, row NativeCommandOption) {
+func (p *nativeCommandPopup) settle(m *Model, row NativeCommandOption) {
 	if p.busy || p.loading || !nativeOwnerCurrent(m.Snapshot, p.owner, p.name) {
 		return
 	}
@@ -355,7 +355,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 			continue
 		}
 		if !p.started {
-			p.load(*m)
+			p.load(m)
 		}
 		visible := nativePopupRows(p)
 		if p.active < 0 || p.active >= len(visible) {
@@ -373,7 +373,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 			c.Services().Invalidate()
 		}
 		if p.confirmation != nil {
-			paintNativePermissionConfirmation(c, *m, p)
+			paintNativePermissionConfirmation(c, m, p)
 			continue
 		}
 		height := float32(320)
@@ -433,7 +433,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 					return true
 				case ui.KeyEnter, ui.KeyTab:
 					if len(visible) > 0 {
-						p.settle(*m, visible[p.active])
+						p.settle(m, visible[p.active])
 						return true
 					}
 					return false
@@ -449,7 +449,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 					Variant: coss.ButtonOutline,
 					Size:    coss.ButtonXS,
 				}).Clicked() {
-					p.load(*m)
+					p.load(m)
 				}
 			}
 			if !p.loading && len(visible) == 0 {
@@ -514,7 +514,7 @@ func paintNativeCommandPopup(c *ui.Context, m *Model, card ui.Element) {
 						})
 						if button.Clicked() {
 							p.active = i
-							p.settle(*m, row)
+							p.settle(m, row)
 						}
 					}
 				})

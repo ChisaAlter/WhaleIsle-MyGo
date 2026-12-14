@@ -10,31 +10,31 @@ import (
 
 func TestComposerPlanPlaceholderUsesLiveEffectiveTarget(t *testing.T) {
 	m := Model{State: NewDraftState(""), Snapshot: session.ViewState{ClientReady: true, SelectedID: "s", PlanModeControl: session.PlanModeControl{Present: true, Effective: true}}}
-	if got := composerPlaceholder(m); got != i18n.T(i18n.KeyComposerPlaceholderPlan) {
+	if got := composerPlaceholder(&m); got != i18n.T(i18n.KeyComposerPlaceholderPlan) {
 		t.Fatal(got)
 	}
 	m.Snapshot.PlanModeControl.Effective = false
-	if got := composerPlaceholder(m); got != i18n.T(i18n.KeyComposerPlaceholder) {
+	if got := composerPlaceholder(&m); got != i18n.T(i18n.KeyComposerPlaceholder) {
 		t.Fatal("pending off did not restore default", got)
 	}
 	m.Snapshot.PlanModeControl.Effective = true
 	m.Hero = true
-	if composerPlaceholder(m) != i18n.T(i18n.KeyComposerPlaceholderHero) {
+	if composerPlaceholder(&m) != i18n.T(i18n.KeyComposerPlaceholderHero) {
 		t.Fatal("plan replaced hero")
 	}
 	m.Hero = false
 	m.Snapshot.ClientReady = false
-	if composerPlaceholder(m) == i18n.T(i18n.KeyComposerPlaceholderPlan) {
+	if composerPlaceholder(&m) == i18n.T(i18n.KeyComposerPlaceholderPlan) {
 		t.Fatal("disconnected state leaked plan hint")
 	}
 	m.Snapshot.ClientReady = true
 	m.Snapshot.PlanBoard.Queue = []session.PlanQueueItem{{ID: "q"}}
 	m.Snapshot.PlanBoard.QueueActions = session.QueueActionState{Mutable: true, Running: true}
-	if composerPlaceholder(m) != i18n.T(i18n.KeyComposerPlaceholderSteerQueue) {
+	if composerPlaceholder(&m) != i18n.T(i18n.KeyComposerPlaceholderSteerQueue) {
 		t.Fatal("plan hid available queue action")
 	}
 	m.State.Preparing = 1
-	if composerPlaceholder(m) != i18n.T(i18n.KeyComposerPlaceholderPlan) {
+	if composerPlaceholder(&m) != i18n.T(i18n.KeyComposerPlaceholderPlan) {
 		t.Fatal("unavailable queue action advertised")
 	}
 }
@@ -43,13 +43,13 @@ func TestComposerPlaceholderParityVariantsAndNotices(t *testing.T) {
 	defer i18n.SetLocale(i18n.DefaultLocale)
 	for _, locale := range []string{i18n.LocaleZH, i18n.LocaleEN} {
 		i18n.SetLocale(locale)
-		if got := composerPlaceholder(Model{Inert: true, Hero: true}); got != WorkspacePlaceholder() {
+		if got := composerPlaceholder(&Model{Inert: true, Hero: true}); got != WorkspacePlaceholder() {
 			t.Fatalf("locale %s workspace placeholder=%q want %q", locale, got, WorkspacePlaceholder())
 		}
-		if got := composerPlaceholder(Model{Disabled: true}); got != UnavailablePlaceholder() {
+		if got := composerPlaceholder(&Model{Disabled: true}); got != UnavailablePlaceholder() {
 			t.Fatalf("locale %s unavailable placeholder=%q want %q", locale, got, UnavailablePlaceholder())
 		}
-		if got := composerPlaceholder(Model{ParentOffline: true}); got != ParentOfflinePlaceholder() {
+		if got := composerPlaceholder(&Model{ParentOffline: true}); got != ParentOfflinePlaceholder() {
 			t.Fatalf("locale %s parentOffline placeholder=%q want %q", locale, got, ParentOfflinePlaceholder())
 		}
 		continuableOffline := Model{
@@ -61,12 +61,12 @@ func TestComposerPlaceholderParityVariantsAndNotices(t *testing.T) {
 				},
 			},
 		}
-		if got := composerPlaceholder(continuableOffline); got != ParentOfflinePlaceholder() {
+		if got := composerPlaceholder(&continuableOffline); got != ParentOfflinePlaceholder() {
 			t.Fatalf("locale %s continuable child with offline parent placeholder=%q want %q", locale, got, ParentOfflinePlaceholder())
 		}
 		continuableOnline := continuableOffline
 		continuableOnline.Snapshot.Items[0].AgentAvailable = true
-		if got := composerPlaceholder(continuableOnline); got == ParentOfflinePlaceholder() {
+		if got := composerPlaceholder(&continuableOnline); got == ParentOfflinePlaceholder() {
 			t.Fatalf("locale %s online parent still showed parentOffline placeholder", locale)
 		}
 		managed := Model{
@@ -78,7 +78,7 @@ func TestComposerPlaceholderParityVariantsAndNotices(t *testing.T) {
 				},
 			},
 		}
-		if got := composerPlaceholder(managed); got != ManagedPlaceholder() {
+		if got := composerPlaceholder(&managed); got != ManagedPlaceholder() {
 			t.Fatalf("locale %s managed placeholder=%q want %q", locale, got, ManagedPlaceholder())
 		}
 		if HeroHeadline() != i18n.T(i18n.KeyChatHeroSlogan) || HeroBadge() != i18n.T(i18n.KeyChatHeroPreview) {
@@ -141,16 +141,16 @@ func TestHostPlaceholderOutranksTheWorkspaceCopy(t *testing.T) {
 	for _, locale := range []string{i18n.LocaleZH, i18n.LocaleEN} {
 		i18n.SetLocale(locale)
 		note := "本地服务没有运行"
-		if got := composerPlaceholder(Model{Inert: true, Hero: true, HostPlaceholder: note}); got != note {
+		if got := composerPlaceholder(&Model{Inert: true, Hero: true, HostPlaceholder: note}); got != note {
 			t.Fatalf("locale %s host placeholder=%q want %q", locale, got, note)
 		}
 		// An enabled card belongs to a session, not to the service: the service
 		// copy is the inert card's answer only.
-		if got := composerPlaceholder(Model{Hero: true, HostPlaceholder: note}); got == note {
+		if got := composerPlaceholder(&Model{Hero: true, HostPlaceholder: note}); got == note {
 			t.Fatalf("locale %s the host copy reached an enabled card", locale)
 		}
 		// Without a service note the workspace copy is still the answer.
-		if got := composerPlaceholder(Model{Inert: true, Hero: true}); got != WorkspacePlaceholder() {
+		if got := composerPlaceholder(&Model{Inert: true, Hero: true}); got != WorkspacePlaceholder() {
 			t.Fatalf("locale %s default inert placeholder=%q want %q", locale, got, WorkspacePlaceholder())
 		}
 	}

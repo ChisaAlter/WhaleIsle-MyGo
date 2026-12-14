@@ -8,7 +8,7 @@ import (
 
 // activateDraftReference follows the source-owned preview route without editing
 // the draft. Session, folder and unknown skill references have no file opener.
-func activateDraftReference(m Model, mention DraftMention) bool {
+func activateDraftReference(m *Model, mention DraftMention) bool {
 	if m.Draft == nil || m.OnOpenReference == nil || mention.Start < 0 || mention.End > len(*m.Draft) ||
 		mention.Start >= mention.End || (*m.Draft)[mention.Start:mention.End] != mention.Text {
 		return false
@@ -56,7 +56,7 @@ func activateDraftReference(m Model, mention DraftMention) bool {
 }
 
 // Chip editing, removal and movement share the native draft undo owner.
-func replaceDraftReference(m Model, mention DraftMention, text string) bool {
+func replaceDraftReference(m *Model, mention DraftMention, text string) bool {
 	if m.Draft == nil {
 		return false
 	}
@@ -81,7 +81,7 @@ func replaceDraftReference(m Model, mention DraftMention, text string) bool {
 }
 
 // Removal has its own control and remains a native draft edit with undo.
-func removeDraftReference(m Model, mention DraftMention) {
+func removeDraftReference(m *Model, mention DraftMention) {
 	if m.Draft == nil || (m.State != nil && m.State.Sending) {
 		return
 	}

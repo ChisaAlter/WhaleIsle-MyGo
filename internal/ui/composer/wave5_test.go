@@ -75,7 +75,7 @@ func TestAttachmentRetrySurvivesDecodeFailure(t *testing.T) {
 	retries := 0
 	m := Model{State: d, OnRetryAttachment: func(int) { retries++ }}
 	tt := ui.NewTester(func(c *ui.Context) {
-		paintAttachmentRail(c, m, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80))
+		paintAttachmentRail(c, &m, ui.RGB(0, 0, 0), ui.RGB(80, 80, 80))
 	}, 600, 300)
 	retryLabel := composerText("重试上传：", "Retry upload: ") + "broken.png"
 	// Decoding runs in a goroutine, so under load the first frame can still be

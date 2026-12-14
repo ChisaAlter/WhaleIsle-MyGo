@@ -26,23 +26,23 @@ func TestNativeFilePasteFixture(t *testing.T) {
 			t.Fatal(paths)
 		}
 	}}
-	if !pasteNativeFiles(m, data.Files) || calls != 1 || d.Text != "keep text" {
+	if !pasteNativeFiles(&m, data.Files) || calls != 1 || d.Text != "keep text" {
 		t.Fatal("native file representation not attached")
 	}
-	if pasteNativeFiles(m, func() ([]string, error) { return nil, transfer.ErrFormat }) {
+	if pasteNativeFiles(&m, func() ([]string, error) { return nil, transfer.ErrFormat }) {
 		t.Fatal("ordinary text paste consumed")
 	}
-	if !pasteNativeFiles(m, func() ([]string, error) { return nil, errors.New("clipboard changed") }) || d.Error == "" {
+	if !pasteNativeFiles(&m, func() ([]string, error) { return nil, errors.New("clipboard changed") }) || d.Error == "" {
 		t.Fatal("read error fell through")
 	}
 	d.Error = ""
-	intakeTransferredFiles(m, []string{path, "relative-file.txt"})
+	intakeTransferredFiles(&m, []string{path, "relative-file.txt"})
 	if calls != 1 || d.Error == "" {
 		t.Fatal("invalid native path representation was admitted")
 	}
 	d.Error = ""
 	d.Sending = true
-	pasteNativeFiles(m, data.Files)
+	pasteNativeFiles(&m, data.Files)
 	if calls != 1 || d.Error == "" {
 		t.Fatal("sending draft admitted files")
 	}

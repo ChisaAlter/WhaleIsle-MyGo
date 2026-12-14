@@ -18,7 +18,7 @@ func composerText(zh, en string) string {
 
 // The existing + launcher owns occasional intake and composition actions. They
 // share its keyboard navigation and never replace or submit the current draft.
-func composerToolItems(m Model, query string) []suggestItem {
+func composerToolItems(m *Model, query string) []suggestItem {
 	if m.Inert || m.Disabled || composerParentOffline(m) || m.State != nil && (m.State.Sending || m.State.Preparing > 0) {
 		return nil
 	}
@@ -32,8 +32,8 @@ func composerToolItems(m Model, query string) []suggestItem {
 		items = append(items, suggestItem{label: composerText(zh, en), section: section, action: action})
 	}
 	add(sectionAdd, "添加文件", "Add files", m.OnPickImage)
-	if m.OnPasteImage != nil {
-		add(sectionAdd, "粘贴图片", "Paste image", func() { m.OnPasteImage(true) })
+	if onPasteImage := m.OnPasteImage; onPasteImage != nil {
+		add(sectionAdd, "粘贴图片", "Paste image", func() { onPasteImage(true) })
 	}
 	add(sectionAdd, "引用文件夹", "Reference folder", m.OnPickDirectory)
 	if !m.Voice.Busy() && m.Voice.Pending == "" {
@@ -47,7 +47,7 @@ func composerToolItems(m Model, query string) []suggestItem {
 		add(sectionAdd, "转写语音文件", "Transcribe audio file", m.OnPickSpeech)
 		add(sectionAdd, "切换语音服务", "Change speech provider", m.OnCycleSpeech)
 	}
-	if m.OnPromptModeChange != nil {
+	if onPromptModeChange := m.OnPromptModeChange; onPromptModeChange != nil {
 		addMode := func(zh, en string, selected bool, action func()) {
 			before := len(items)
 			add(sectionCommands, zh, en, action)
@@ -57,18 +57,19 @@ func composerToolItems(m Model, query string) []suggestItem {
 		}
 		mode := session.NormalizePromptMode(string(m.Snapshot.PromptMode))
 		addMode("跟随发送设置", "Use send setting", !m.Snapshot.PromptModeExplicit, m.OnUseBusyEnterSetting)
-		addMode("忙碌时排队", "Queue while busy", m.Snapshot.PromptModeExplicit && mode == session.PromptModeQueue, func() { m.OnPromptModeChange(session.PromptModeQueue) })
-		addMode("忙碌时插话", "Steer while busy", m.Snapshot.PromptModeExplicit && mode == session.PromptModeSteer, func() { m.OnPromptModeChange(session.PromptModeSteer) })
+		addMode("忙碌时排队", "Queue while busy", m.Snapshot.PromptModeExplicit && mode == session.PromptModeQueue, func() { onPromptModeChange(session.PromptModeQueue) })
+		addMode("忙碌时插话", "Steer while busy", m.Snapshot.PromptModeExplicit && mode == session.PromptModeSteer, func() { onPromptModeChange(session.PromptModeSteer) })
 	}
-	if m.OnToggleSkills != nil {
-		add(sectionCommands, "技能", "Skills", func() { m.OnToggleSkills(!m.SkillsOpen) })
+	if onToggleSkills := m.OnToggleSkills; onToggleSkills != nil {
+		nextOpen := !m.SkillsOpen
+		add(sectionCommands, "技能", "Skills", func() { onToggleSkills(nextOpen) })
 	}
 	return items
 }
 
 // The optional voice contribution keeps its microphone trigger in the input
 // activity seat; feedback offers Retry without forcing a trip to Settings.
-func paintVoiceControls(c *ui.Context, m Model, height float32) {
+func paintVoiceControls(c *ui.Context, m *Model, height float32) {
 	t := design.For(c)
 	fg, muted := t.Foreground, t.MutedForeground
 	locked := m.Disabled || composerParentOffline(m) || m.State != nil && (m.State.Sending || m.State.Preparing > 0)
@@ -117,7 +118,7 @@ func paintVoiceControls(c *ui.Context, m Model, height float32) {
 			button(coss.IconNone, "microphone", i18n.T(i18n.KeyComposerVoiceInput), locked, m.OnStartVoice)
 		}
 	}
-	paintVoiceSetup(c, &m)
+	paintVoiceSetup(c, m)
 	if m.Voice.Phase == "recording" {
 		button(coss.IconPause, "■", i18n.T(i18n.KeyComposerVoiceStop), false, m.OnStopVoice)
 		paintVoiceClock(c, m, fg, muted)
@@ -156,7 +157,7 @@ const voiceTickInterval = 50 * time.Millisecond
 
 // paintVoiceClock draws a rolling history of measured capture RMS and the clock.
 // Levels come from the active capture's measured RMS, never a clock animation.
-func paintVoiceClock(c *ui.Context, m Model, fg, muted ui.Color) {
+func paintVoiceClock(c *ui.Context, m *Model, fg, muted ui.Color) {
 	if m.State == nil {
 		return
 	}
@@ -218,11 +219,11 @@ type voiceWaveformHistory struct {
 	Values           []float32
 }
 
-func voiceNeedsSetup(m Model) bool {
+func voiceNeedsSetup(m *Model) bool {
 	return m.OnStartVoice == nil || !m.Snapshot.ClientReady || m.Snapshot.SpeechSelection == "" || m.Snapshot.SpeechReadinessKnown && !m.Snapshot.SpeechReady
 }
 
-func composerSendDisabled(m Model) bool {
+func composerSendDisabled(m *Model) bool {
 	if m.Inert || m.Disabled || composerParentOffline(m) || m.StopBlocked {
 		return true
 	}
@@ -242,6 +243,6 @@ func composerSendDisabled(m Model) bool {
 	return composerDraftEmpty(m)
 }
 
-func composerDraftEmpty(m Model) bool {
+func composerDraftEmpty(m *Model) bool {
 	return (m.Draft == nil || strings.TrimSpace(*m.Draft) == "") && (m.State == nil || len(m.State.Attachments) == 0)
 }
