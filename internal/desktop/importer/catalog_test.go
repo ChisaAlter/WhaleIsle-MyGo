@@ -176,3 +176,179 @@ func TestSessionScanDecodesCompressedLogsInOneProcess(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildCatalogDeduplicatesDefaultSkillSelections(t *testing.T) {
+	cases := []struct {
+		name            string
+		goos            string
+		homeSkillName   string
+		agentsSkillName string
+	}{
+		{
+			name:            "exact match",
+			goos:            "linux",
+			homeSkillName:   "demo-skill",
+			agentsSkillName: "demo-skill",
+		},
+		{
+			name:            "windows case-insensitive match",
+			goos:            "windows",
+			homeSkillName:   "demo-skill",
+			agentsSkillName: "Demo-Skill",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prevGOOS := skillTargetGOOS
+			skillTargetGOOS = tc.goos
+			t.Cleanup(func() { skillTargetGOOS = prevGOOS })
+
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+
+			src := t.TempDir()
+			dst := t.TempDir()
+			writeFileAll(t, filepath.Join(src, "skills", tc.homeSkillName, "SKILL.md"), "# home version\n")
+			writeFileAll(t, filepath.Join(home, ".agents", "skills", tc.agentsSkillName, "SKILL.md"), "# agents version\n")
+			writeFileAll(t, filepath.Join(home, ".agents", "skills", "unique-agent", "SKILL.md"), "# unique agent\n")
+
+			cat, err := BuildCatalogContext(context.Background(), src, dst)
+			if err != nil {
+				t.Fatalf("BuildCatalogContext: %v", err)
+			}
+
+			byID := make(map[string]CatalogItem, len(cat.Skills))
+			for _, item := range cat.Skills {
+				byID[item.ID] = item
+			}
+			homeID := "home:" + tc.homeSkillName
+			agentsID := "agents:" + tc.agentsSkillName
+			uniqueID := "agents:unique-agent"
+
+			homeItem, ok := byID[homeID]
+			if !ok {
+				t.Fatalf("missing %s in cat.Skills: %+v", homeID, cat.Skills)
+			}
+			agentsItem, ok := byID[agentsID]
+			if !ok {
+				t.Fatalf("missing %s in cat.Skills: %+v", agentsID, cat.Skills)
+			}
+			uniqueItem, ok := byID[uniqueID]
+			if !ok {
+				t.Fatalf("missing %s in cat.Skills: %+v", uniqueID, cat.Skills)
+			}
+
+			if !homeItem.Selected {
+				t.Fatalf("%s should default Selected=true", homeID)
+			}
+			if agentsItem.Selected {
+				t.Fatalf("%s should default Selected=false when %s is selected", agentsID, homeID)
+			}
+			if !uniqueItem.Selected {
+				t.Fatalf("%s should default Selected=true", uniqueID)
+			}
+
+			sel := SelectionFromCatalog(cat, false, false)
+			res, err := ApplyCatalog(cat, sel)
+			if err != nil {
+				t.Fatalf("ApplyCatalog failed on default selection: %v (%+v)", err, res)
+			}
+			if !res.OK {
+				t.Fatalf("ApplyCatalog res = %+v", res)
+			}
+			got, err := os.ReadFile(filepath.Join(dst, "skills", tc.homeSkillName, "SKILL.md"))
+			if err != nil {
+				t.Fatalf("copied home skill missing: %v", err)
+			}
+			if string(got) != "# home version\n" {
+				t.Fatalf("copied skill content = %q, want home version", string(got))
+			}
+			if !entryExists(filepath.Join(dst, "skills", "unique-agent", "SKILL.md"), false) {
+				t.Fatal("unique-agent skill was not copied")
+			}
+		})
+	}
+}
+
+func TestAppendSkillDirectoryLeavesConflictingTargetsUnselected(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	src := t.TempDir()
+	dst := t.TempDir()
+	writeFileAll(t, filepath.Join(src, "skills", "demo-skill", "SKILL.md"), "# home demo\n")
+
+	cat, err := BuildCatalogContext(context.Background(), src, dst)
+	if err != nil {
+		t.Fatalf("BuildCatalogContext: %v", err)
+	}
+
+	extraParent := t.TempDir()
+	writeFileAll(t, filepath.Join(extraParent, "demo-skill", "SKILL.md"), "# extra demo\n")
+	writeFileAll(t, filepath.Join(extraParent, "fresh-skill", "SKILL.md"), "# extra fresh\n")
+
+	added := AppendSkillDirectory(&cat, extraParent)
+	if added != 2 {
+		t.Fatalf("AppendSkillDirectory added %d, want 2", added)
+	}
+
+	// Single-skill root directory whose base name conflicts with an already-selected skill.
+	singleRoot := filepath.Join(t.TempDir(), "fresh-skill")
+	writeFileAll(t, filepath.Join(singleRoot, "SKILL.md"), "# single root fresh\n")
+	if n := AppendSkillDirectory(&cat, singleRoot); n != 1 {
+		t.Fatalf("AppendSkillDirectory(singleRoot) added %d, want 1", n)
+	}
+
+	byID := make(map[string]CatalogItem, len(cat.Skills))
+	for _, item := range cat.Skills {
+		byID[item.ID] = item
+	}
+	extraDemoID := "extra:" + filepath.ToSlash(extraParent) + ":demo-skill"
+	extraFreshID := "extra:" + filepath.ToSlash(extraParent) + ":fresh-skill"
+	singleFreshID := "extra:" + filepath.ToSlash(singleRoot) + ":fresh-skill"
+
+	if item, ok := byID[extraDemoID]; !ok || item.Selected {
+		t.Fatalf("extra conflicting skill = (%+v, ok=%v), want present with Selected=false", item, ok)
+	}
+	if item, ok := byID[extraFreshID]; !ok || !item.Selected {
+		t.Fatalf("extra non-conflicting skill = (%+v, ok=%v), want present with Selected=true", item, ok)
+	}
+	if item, ok := byID[singleFreshID]; !ok || item.Selected {
+		t.Fatalf("single-root conflicting skill = (%+v, ok=%v), want present with Selected=false", item, ok)
+	}
+
+	sel := SelectionFromCatalog(cat, false, false)
+	if _, err := ApplyCatalog(cat, sel); err != nil {
+		t.Fatalf("ApplyCatalog failed after AppendSkillDirectory: %v", err)
+	}
+}
+
+func TestApplyCatalogWithPluginsRejectsExplicitDuplicateSkillTargets(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	src := t.TempDir()
+	dst := t.TempDir()
+	writeFileAll(t, filepath.Join(src, "skills", "demo-skill", "SKILL.md"), "# home demo\n")
+	writeFileAll(t, filepath.Join(home, ".agents", "skills", "demo-skill", "SKILL.md"), "# agents demo\n")
+
+	cat, err := BuildCatalogContext(context.Background(), src, dst)
+	if err != nil {
+		t.Fatalf("BuildCatalogContext: %v", err)
+	}
+
+	sel := ApplySelection{
+		SelectedSkillIDs: []string{"home:demo-skill", "agents:demo-skill"},
+		Overwrite:        true,
+	}
+	if _, err := ApplyCatalogWithPlugins(context.Background(), cat, sel, nil, nil); err == nil {
+		t.Fatal("ApplyCatalogWithPlugins accepted duplicate skill target selection")
+	}
+	if entryExists(filepath.Join(dst, "skills"), true) {
+		t.Fatal("ApplyCatalogWithPlugins wrote to destination despite duplicate skill target error")
+	}
+}
