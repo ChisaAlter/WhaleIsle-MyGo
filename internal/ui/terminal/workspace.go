@@ -260,6 +260,7 @@ func (p *Panel) createPaneWithShell(dark, split, vertical bool, shell terminalru
 	}
 	p.notice = ""
 	p.activate(pane.id)
+	p.syncLiveTerms()
 	return nil
 }
 
@@ -272,6 +273,7 @@ func (p *Panel) Restart(dark bool) {
 	pane := p.pane(p.active)
 	if pane == nil {
 		_ = p.createPane(dark, false, false)
+		p.syncLiveTerms()
 		return
 	}
 	if pane.term != nil {
@@ -282,6 +284,7 @@ func (p *Panel) Restart(dark bool) {
 	pane.term, pane.err = openNativeTerminal(p.cwd, dark, pane.shellCommand, p.linkActivator(pane))
 	p.notice = ""
 	p.activate(pane.id)
+	p.syncLiveTerms()
 }
 
 func (p *Panel) closePane(id uint64) {
@@ -338,6 +341,7 @@ func (p *Panel) closePane(id uint64) {
 		p.focused = p.active
 	}
 	p.notice = ""
+	p.syncLiveTerms()
 }
 
 func (p *Panel) currentDirectory() string {

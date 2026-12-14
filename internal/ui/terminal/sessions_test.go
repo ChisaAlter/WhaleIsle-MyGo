@@ -8,6 +8,8 @@ import (
 	"time"
 
 	myterm "github.com/egoist/mygo/plugins/terminal"
+
+	"whaleisle/internal/desktop/terminalruntime"
 )
 
 func TestWorkspaceSessionsKeepSeparateAndCloseExplicitly(t *testing.T) {
@@ -265,4 +267,162 @@ func TestSessionsTwoPhaseDetachTerminalsAndCloseWaitRaceFree(t *testing.T) {
 	if closed.Load() != 2 {
 		t.Fatalf("CloseWait closed %d terminals, want 2", closed.Load())
 	}
+}
+
+func assertSnapshotEquals(t *testing.T, p *Panel, want []*myterm.Terminal) {
+	t.Helper()
+	snap := p.liveTerms.Load()
+	if snap == nil {
+		t.Fatalf("expected non-nil liveTerms snapshot, got nil")
+	}
+	got := *snap
+	if len(got) != len(want) {
+		t.Fatalf("liveTerms len = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("liveTerms[%d] = %p, want %p", i, got[i], want[i])
+		}
+	}
+}
+
+func TestPanelLiveTermsSnapshotLifecycleAndFallback(t *testing.T) {
+	t.Run("failed Open publishes non-nil empty snapshot", func(t *testing.T) {
+		p := Open("", false)
+		assertSnapshotEquals(t, p, nil)
+		if p.RunningCount() != 0 {
+			t.Fatalf("RunningCount() = %d, want 0", p.RunningCount())
+		}
+	})
+
+	t.Run("lifecycle mutations publish immutable snapshots matching panes", func(t *testing.T) {
+		dir := t.TempDir()
+		var created []*myterm.Terminal
+		stubNativeTerminalOpen(t, func(opts myterm.Options) (*myterm.Terminal, error) {
+			term := &myterm.Terminal{}
+			created = append(created, term)
+			return term, nil
+		})
+
+		p := OpenWithShell(dir, false, terminalruntime.ShellOption{})
+		if len(created) != 1 {
+			t.Fatalf("created %d terminals, want 1", len(created))
+		}
+		assertSnapshotEquals(t, p, []*myterm.Terminal{created[0]})
+
+		// Capture snapshot before further mutations to verify immutability.
+		firstSnap := p.liveTerms.Load()
+
+		// New tab (new group).
+		if err := p.createPaneWithShell(false, false, false, terminalruntime.ShellOption{}); err != nil {
+			t.Fatalf("createPaneWithShell(new) failed: %v", err)
+		}
+		assertSnapshotEquals(t, p, []*myterm.Terminal{created[0], created[1]})
+		if len(*firstSnap) != 1 || (*firstSnap)[0] != created[0] {
+			t.Fatalf("previous snapshot was mutated: len=%d", len(*firstSnap))
+		}
+
+		// Split pane in active group.
+		if err := p.createPaneWithShell(false, true, false, terminalruntime.ShellOption{}); err != nil {
+			t.Fatalf("createPaneWithShell(split) failed: %v", err)
+		}
+		assertSnapshotEquals(t, p, []*myterm.Terminal{created[0], created[1], created[2]})
+
+		// Restart replaces the active (3rd) pane's terminal handle.
+		p.Restart(false)
+		assertSnapshotEquals(t, p, []*myterm.Terminal{created[0], created[1], created[3]})
+
+		// Close the 2nd pane.
+		secondID := p.panes[1].id
+		p.closePane(secondID)
+		assertSnapshotEquals(t, p, []*myterm.Terminal{created[0], created[3]})
+
+		// Detach clears panes/Term and publishes an empty non-nil snapshot.
+		detached := p.detachTerminals()
+		if len(detached) != 2 {
+			t.Fatalf("detachTerminals returned %d terminals, want 2", len(detached))
+		}
+		assertSnapshotEquals(t, p, nil)
+
+		// Restart on an empty panel creates a fresh pane and publishes its handle.
+		p.Restart(false)
+		assertSnapshotEquals(t, p, []*myterm.Terminal{created[4]})
+	})
+
+	t.Run("direct struct literal Panel falls back safely when liveTerms is nil", func(t *testing.T) {
+		pTerm := &Panel{Term: &myterm.Terminal{}}
+		if pTerm.liveTerms.Load() != nil {
+			t.Fatal("expected nil liveTerms on direct struct literal")
+		}
+		if got := pTerm.RunningCount(); got != 0 {
+			t.Fatalf("RunningCount() = %d, want 0", got)
+		}
+
+		pPanes := &Panel{
+			panes: []*terminalPane{
+				{id: 1, term: &myterm.Terminal{}},
+				nil,
+			},
+		}
+		if pPanes.liveTerms.Load() != nil {
+			t.Fatal("expected nil liveTerms on direct struct literal")
+		}
+		if got := pPanes.RunningCount(); got != 0 {
+			t.Fatalf("RunningCount() = %d, want 0", got)
+		}
+	})
+}
+
+func TestSessionsRunningCountConcurrentWithPanelMutationsRaceFree(t *testing.T) {
+	dir := t.TempDir()
+	stubNativeTerminalOpen(t, func(opts myterm.Options) (*myterm.Terminal, error) {
+		return &myterm.Terminal{}, nil
+	})
+
+	var mu sync.Mutex
+	var s Sessions
+
+	mu.Lock()
+	p := s.Get(dir, false)
+	mu.Unlock()
+	if p == nil {
+		t.Fatal("expected panel from Sessions.Get")
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					mu.Lock()
+					_ = s.RunningCount()
+					mu.Unlock()
+					_ = p.RunningCount()
+				}
+			}
+		}()
+	}
+
+	// Simulate UI-thread panel mutations without holding mainState.mu.
+	for i := range 150 {
+		_ = p.createPaneWithShell(false, false, false, terminalruntime.ShellOption{})
+		_ = p.createPaneWithShell(false, true, false, terminalruntime.ShellOption{})
+		p.Restart(false)
+		if len(p.panes) > 0 {
+			p.closePane(p.panes[len(p.panes)-1].id)
+		}
+		if i%15 == 0 {
+			_ = p.detachTerminals()
+			p.Restart(false)
+		}
+	}
+
+	close(stop)
+	wg.Wait()
 }
