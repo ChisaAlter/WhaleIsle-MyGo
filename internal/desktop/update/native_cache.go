@@ -72,6 +72,9 @@ func (w nativeCacheWriter) Write(p []byte) (int, error) {
 }
 
 func cacheNativeInstaller(ctx context.Context, release NativeRelease, result ApplyResult, cacheDir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return err
 	}

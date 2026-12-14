@@ -2,8 +2,13 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -190,5 +195,179 @@ func TestCenterAutoDownloadAndSnapshotViews(t *testing.T) {
 	c.SetCatalogStatus("ok", "")
 	if c.ReleaseSnapshot().Status != "ok" {
 		t.Fatalf("SetCatalogStatus did not apply: %+v", c.ReleaseSnapshot())
+	}
+}
+
+func TestPersistenceFailureThenResumeReusesVerifiedDestWithoutRedownload(t *testing.T) {
+	payload := []byte("verified native installer payload for persist failure resume")
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	t.Setenv(paths.EnvUserData, dir)
+	t.Setenv("WHALEISLE_UPDATE_REQUIRE_SIGNATURE", "0")
+	t.Setenv("WHALEISLE_UPDATE_PUBLISHER", "")
+
+	release := updateCenterFixture()
+	if runtime.GOOS == "darwin" {
+		release.Format = "dmg"
+		release.URL = srv.URL + "/fixture.dmg"
+	} else {
+		release.Format = "nsis"
+		release.URL = srv.URL + "/fixture.exe"
+	}
+	release.SHA256 = digest
+	release.Size = int64(len(payload))
+
+	staging := nativeReleaseStagingDir(dir, release)
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	leaf := "fixture.exe"
+	if runtime.GOOS == "darwin" {
+		leaf = "fixture.dmg"
+	}
+	installer := filepath.Join(staging, leaf)
+	if err := os.WriteFile(installer, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Block update-center.json writes deterministically with a directory.
+	journalPath := filepath.Join(dir, "updates", "update-center.json")
+	if err := os.MkdirAll(journalPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &stubBridge{userData: dir}
+	c := NewCenter(b)
+	c.RestoreReleaseState(ReleaseState{
+		CenterLoaded: true,
+		Initialized:  true,
+		Busy:         true,
+		Phase:        "verifying",
+		Route:        "github",
+		CatalogRoute: "github",
+		Rows:         []desktopupdate.NativeRelease{release},
+		Active:       release,
+		Staging:      staging,
+	})
+	c.completeDownload(dir, "1.0.0", "github", nil, release, desktopupdate.ApplyResult{
+		Path:   installer,
+		Size:   release.Size,
+		SHA256: release.SHA256,
+	}, nil)
+
+	snap := c.ReleaseSnapshot()
+	if snap.Busy || !snap.Paused || snap.Phase != "error" || snap.Staged.Path != "" {
+		t.Fatalf("expected Paused=true and unstaged error state after persist failure: %+v", snap)
+	}
+	if _, err := os.Stat(installer); err != nil {
+		t.Fatalf("expected verified destLeaf retained after persist failure: %v", err)
+	}
+
+	// Unblock persistence so resume can commit ready.
+	if err := os.Remove(journalPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		prevTransport := http.DefaultTransport
+		t.Cleanup(func() { http.DefaultTransport = prevTransport })
+		http.DefaultTransport = srv.Client().Transport
+
+		c.Resume(nil)
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			s := c.ReleaseSnapshot()
+			if !s.Busy && s.Phase == "ready" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		s := c.ReleaseSnapshot()
+		rec, err := c.ReadRecord()
+		if err != nil || s.Phase != "ready" || s.Staged.Path != installer || rec.Phase != "ready" || rec.Staged.Path != installer {
+			t.Fatalf("Resume did not commit ready from verified destLeaf: state=%+v record=%+v err=%v", s, rec, err)
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("Resume re-downloaded bytes instead of reusing destLeaf: hits=%d", hits.Load())
+		}
+		return
+	}
+
+	// On Linux, verify the exact staging reuse + completion commit path without HTTP downloads.
+	c.mu.Lock()
+	c.releases.Busy = true
+	c.releases.Paused = false
+	c.releases.Phase = "verifying"
+	c.releases.Err = ""
+	c.mu.Unlock()
+	reused, err := desktopupdate.DownloadAndStageOpts(context.Background(), desktopupdate.StageOptions{
+		Resume:       true,
+		ReleaseURL:   release.URL,
+		DestDir:      staging,
+		HTTPClient:   srv.Client(),
+		ExpectSHA256: release.SHA256,
+		ExpectSize:   release.Size,
+	})
+	if err != nil {
+		t.Fatalf("DownloadAndStageOpts reuse failed: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 HTTP hits on resume reuse, got %d", hits.Load())
+	}
+	c.completeDownload(dir, "1.0.0", "github", nil, release, reused, nil)
+	s := c.ReleaseSnapshot()
+	rec, err := c.ReadRecord()
+	if err != nil || s.Phase != "ready" || s.Staged.Path != installer || rec.Phase != "ready" || rec.Staged.Path != installer {
+		t.Fatalf("resumed completion did not commit ready: state=%+v record=%+v err=%v", s, rec, err)
+	}
+}
+
+func TestExplicitCancelAfterCacheDiscardsStagedDestAndResiduals(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(paths.EnvUserData, dir)
+	release := updateCenterFixture()
+	staging := nativeReleaseStagingDir(dir, release)
+	if err := os.MkdirAll(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(staging, "fixture.exe")
+	if err := os.WriteFile(dest, []byte("verified installer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dest+".part", []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dest+".part.json", []byte(`{"Mode":"full"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &stubBridge{userData: dir}
+	c := NewCenter(b)
+	c.RestoreReleaseState(ReleaseState{
+		CenterLoaded: true,
+		Busy:         true,
+		Phase:        "verifying",
+		Active:       release,
+		Staging:      staging,
+	})
+	c.Cancel(nil)
+	c.completeDownload(dir, "1.0.0", "github", nil, release, desktopupdate.ApplyResult{}, context.Canceled)
+
+	snap := c.ReleaseSnapshot()
+	rec, err := c.ReadRecord()
+	if err != nil || snap.Busy || snap.Paused || snap.Active.Tag != "" || snap.Staged.Path != "" || rec.Active.Tag != "" || rec.Staged.Path != "" {
+		t.Fatalf("explicit cancel did not clear transfer state: state=%+v record=%+v err=%v", snap, rec, err)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("explicit cancel left staging directory or destLeaf behind: err=%v", err)
 	}
 }

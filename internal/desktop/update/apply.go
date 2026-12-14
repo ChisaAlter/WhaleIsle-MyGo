@@ -133,6 +133,30 @@ func DownloadAndStageOpts(ctx context.Context, opt StageOptions) (ApplyResult, e
 		return ApplyResult{}, err
 	}
 	defer stageRoot.Close()
+	if opt.Resume {
+		reused, ok, reuseErr := tryReuseStagedDest(ctx, stagedReuseOptions{
+			stageRoot:         stageRoot,
+			destLeaf:          destLeaf,
+			workLeaf:          workLeaf,
+			destPath:          dest,
+			expectSHA256:      opt.ExpectSHA256,
+			expectSize:        opt.ExpectSize,
+			maxBytes:          maxBytes,
+			requireSignature:  opt.RequireSignature,
+			expectedPublisher: opt.ExpectedPublisher,
+			onPhase:           opt.OnPhase,
+			onProgress:        opt.OnProgress,
+		})
+		if reuseErr != nil {
+			return ApplyResult{}, reuseErr
+		}
+		if ok {
+			if opt.Start && CanStartStaged(reused) {
+				return StartStaged(reused)
+			}
+			return reused, nil
+		}
+	}
 	reportStagePhase(ctx, opt.OnPhase, StageDownloading)
 	n, sum, err := receiveUpdatePayload(ctx, opt, client, stageRoot, destDir, workLeaf, maxBytes)
 	if err != nil {

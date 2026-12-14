@@ -145,6 +145,13 @@ func VerifyBlockMap(filePath string, info BlockMapInfo) error {
 		return err
 	}
 	defer f.Close()
+	return verifyBlockMapFile(f, info)
+}
+
+func verifyBlockMapFile(f *os.File, info BlockMapInfo) error {
+	if err := validateBlockMap(info); err != nil {
+		return err
+	}
 	st, err := f.Stat()
 	if err != nil {
 		return err
