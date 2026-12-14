@@ -31,6 +31,7 @@ func desktopPreviewFixture(t *testing.T, path, content string, editing, canAddTo
 
 	tab := &FileTab{Path: path, Preview: content, Draft: content, Editing: editing}
 	tabs := &Tabs{
+		Root:        filepath.Clean(root),
 		boundRoot:   root,
 		Preferences: &PreviewPreferences{WordWrap: true},
 		Workspaces:  map[string]*WorkspaceTabs{filepath.Clean(root): {Open: []*FileTab{tab}, Active: path}},
@@ -265,6 +266,9 @@ func TestWordWrapChineseLongLineJumpAndSelectionSync(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		View(c, *m)
 	}, 460, 320)
+	if tab.readLoading || tab.readBlocked {
+		t.Fatalf("fixture should not trigger async disk reload on initial frame: readLoading=%v readBlocked=%v", tab.readLoading, tab.readBlocked)
+	}
 
 	RequestLine(*m, 3)
 	tt.Frame()
