@@ -51,6 +51,7 @@ type Files struct {
 	mu        sync.Mutex
 	client    *dsh.Client
 	key       string
+	bindEpoch uint64
 	attach    state.LeaseOwner
 	attachL   state.Lease
 	op        state.LeaseOwner
@@ -68,6 +69,20 @@ func NewFiles() *Files { return &Files{states: map[string]*FileSnapshot{}} }
 func (s *Files) Bind(c *dsh.Client, sessionID string, notify func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.bindLocked(c, sessionID, notify)
+}
+
+func (s *Files) BindEpoch(c *dsh.Client, sessionID string, epoch uint64, notify func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if epoch < s.bindEpoch {
+		return
+	}
+	s.bindEpoch = epoch
+	s.bindLocked(c, sessionID, notify)
+}
+
+func (s *Files) bindLocked(c *dsh.Client, sessionID string, notify func()) {
 	s.syncDraftsLocked()
 	key := ""
 	if c != nil && sessionID != "" {

@@ -1650,6 +1650,7 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	startupGen := s.beginStartupGeneration()
 	s.mu.Lock()
 	s.dshClient = client
+	s.remoteWorkspaceLease.Add(1)
 	s.dshMux = nil
 	s.dshMuxReady = false
 	s.dshMuxLost = false
@@ -1665,7 +1666,6 @@ func (s *mainState) syncDialogue(st harness.Status) {
 	if s.settingsTabCache != nil {
 		s.settingsTabCache.Reset()
 	}
-	s.remoteWorkspaceLease.Add(1)
 	s.accountSignOut.Bind(client)
 	s.settingsReferencedCredentials.Attach(client)
 	s.settingsProviderDiscovery.Attach(client)
@@ -1934,9 +1934,6 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	s.mu.Unlock()
 	s.skillsController().StopDSH()
 	s.projectManager().Suspend()
-	if s.remoteFiles != nil {
-		s.remoteFiles.Bind(nil, "", nil)
-	}
 	if s.remoteMachines != nil {
 		s.remoteMachines.Attach(nil, nil)
 	}
@@ -1956,11 +1953,12 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	if s.settingsTabCache != nil {
 		s.settingsTabCache.Reset()
 	}
-	s.remoteWorkspaceLease.Add(1)
 	s.mu.Lock()
 	// Only idle sockets close; requests still in flight finish on their own.
 	s.dshClient.Close()
 	s.dshClient = nil
+	stopEpoch := s.remoteWorkspaceLease.Add(1)
+	remoteFiles := s.remoteFiles
 	s.dshMux = nil
 	s.dshMuxReady = false
 	s.dshMuxLost = false
@@ -1974,6 +1972,9 @@ func (s *mainState) stopDSHLocked() *accountPlatformLease {
 	s.providerOAuthAttachSeq++
 	s.providerOAuthRequestedSeq = 0
 	s.mu.Unlock()
+	if remoteFiles != nil {
+		remoteFiles.BindEpoch(nil, "", stopEpoch, nil)
+	}
 	lease := s.clearAccountReturnDetached()
 	s.accountSignOut.Bind(nil)
 	s.marketCoordinator().DetachHost()
