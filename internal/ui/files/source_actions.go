@@ -46,10 +46,18 @@ func isMarkdown(path string) bool {
 // RequestLine reveals a one-based source line. It never changes the draft.
 // A request also switches Markdown from Rendered to Source.
 func RequestLine(m Model, line int) {
+	RequestLineColumn(m, line, 0, 0)
+}
+
+// RequestLineColumn reveals a one-based source line and optional one-based rune
+// column (plus match rune length) in the active tab.
+func RequestLineColumn(m Model, line, column, matchLen int) {
 	t := selectedTab(m)
 	if t == nil {
 		return
 	}
+	t.revealColumn = max(0, column)
+	t.revealMatchLen = max(0, matchLen)
 	if t.readLoading || t.readResume || t.readBlocked || t.textPaged {
 		t.pendingLine.begin()
 	}
@@ -204,8 +212,19 @@ func paintSourceArea(c *ui.Context, m Model, path string, text *string, readOnly
 		if t.revealLine > 0 {
 			ranges := sourceLines([]rune(*text))
 			line := min(t.revealLine, len(ranges)) - 1
-			editor.SetTextSelection(ranges[line].start, ranges[line].end).Focus()
+			selStart, selEnd := ranges[line].start, ranges[line].end
+			if t.revealColumn > 0 {
+				colStart := min(ranges[line].start+t.revealColumn-1, ranges[line].end)
+				colEnd := colStart
+				if t.revealMatchLen > 0 {
+					colEnd = min(colStart+t.revealMatchLen, ranges[line].end)
+				}
+				selStart, selEnd = colStart, colEnd
+			}
+			editor.SetTextSelection(selStart, selEnd).Focus()
 			t.revealLine = 0
+			t.revealColumn = 0
+			t.revealMatchLen = 0
 		}
 		if t.revealMatchPending {
 			editor.SetTextSelection(t.revealMatchStart, t.revealMatchEnd)

@@ -33,6 +33,7 @@ func viewExplorer(c *ui.Context, m Model) {
 		m.Tabs.Tree.EnsureHostOnly(m.BindingID, root, m.HostOnly)
 		m.Tabs.Tree.Observe(watchDirectoryWithSearchInvalidation(m.Tabs, m.WatchRemoteContext), !tabsFor(m).AutoRefreshDisabled)
 	}
+	syncContentReplace(m)
 	explorer := ui.Column(c.Key("files-explorer")).Fill().MinWidth(0).MinHeight(0).Background(ui.Transparent).Label(label("文件面板", "Files panel"))
 	searchOptions := ui.Local(explorer, "workspace-search-options:"+m.BindingID, func() searchOptionsState { return searchOptionsState{} })
 	explorer.Children(func() {
@@ -106,6 +107,7 @@ func viewExplorer(c *ui.Context, m Model) {
 		}
 		paintVirtualizedFileTree(c, m, root, filter, false, fg, muted, chrome.Color(colors.Accent))
 		paintTreeDeleteDialog(c, m)
+		paintContentReplaceDialog(c, m)
 	})
 }
 
