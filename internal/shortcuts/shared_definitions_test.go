@@ -35,8 +35,8 @@ func TestSharedDefinitionsKeepFixedFontsAndEditableCatalogReady(t *testing.T) {
 					}
 				}
 			}
-			if fixed != 5 {
-				t.Fatalf("fixed ownership count = %d, want 5", fixed)
+			if fixed != 8 {
+				t.Fatalf("fixed ownership count = %d, want 8", fixed)
 			}
 
 			for _, tc := range []struct {
@@ -45,6 +45,10 @@ func TestSharedDefinitionsKeepFixedFontsAndEditableCatalogReady(t *testing.T) {
 			}{
 				{"Mod+S", "file.save"},
 				{"Mod+F", "file.find"},
+				{"Mod+H", "file.replace"},
+				{"Mod+G", "file.jumpToLine"},
+				{"Mod+L", "browser.focusAddressBar"},
+				{"Alt+D", "browser.focusAddressBar"},
 				{"Mod+Enter", "composer.submitComplementary"},
 			} {
 				b, err := SharedBinding(tc.chord)
@@ -61,6 +65,12 @@ func TestSharedDefinitionsKeepFixedFontsAndEditableCatalogReady(t *testing.T) {
 				}
 				if !found {
 					t.Fatalf("%s: Describe(settings.open, %s) conflicts = %v, want %s", profile, tc.chord, conflicts, tc.wantID)
+				}
+				res := store.Apply("native", snapshot.Revision, []shortcutprefs.Edit{
+					{Type: "set", ID: CanonicalID("settings.open"), Binding: b},
+				})
+				if res.Status != "conflict" {
+					t.Fatalf("%s: Apply(settings.open, %s) status = %q, want conflict", profile, tc.chord, res.Status)
 				}
 			}
 		})

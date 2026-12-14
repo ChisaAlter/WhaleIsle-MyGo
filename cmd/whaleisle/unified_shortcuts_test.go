@@ -165,3 +165,69 @@ func TestMacOSTerminalFindBindingNotClearedAndBatchResetSaves(t *testing.T) {
 		t.Fatalf("batch reset on desktop:macos failed: %+v", resetRes)
 	}
 }
+
+func TestLegacyConflictingFixedBindingsFailClosedAndSurfaceInEditor(t *testing.T) {
+	cfg, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := "desktop:" + shortcutPlatform()
+	legacyDoc := shortcutprefs.Document{
+		SchemaVersion: 2,
+		Profiles: map[string]map[string]*shortcutprefs.Binding{
+			profile: {
+				shortcuts.CanonicalID("settings.open"):  {Code: "KeyH", Modifiers: []string{"primary"}},
+				shortcuts.CanonicalID("sidebar.toggle"): {Code: "KeyG", Modifiers: []string{"primary"}},
+				shortcuts.CanonicalID("session.new"):    {Code: "KeyL", Modifiers: []string{"primary"}},
+				shortcuts.CanonicalID("browser.open"):   {Code: "KeyD", Modifiers: []string{"alt"}},
+			},
+		},
+	}
+	raw, err := json.Marshal(legacyDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.InitializeShortcutDocument(raw); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &mainState{cfgStore: cfg}
+	// Runtime bindings and resolved chords must fail closed for all four conflicting overrides.
+	runtimeBindings := s.pageShortcutBindings()
+	runtimeChords := s.pageShortcutChords()
+	for _, id := range []string{"settings.open", "sidebar.toggle", "session.new", "browser.open"} {
+		if runtimeBindings[id] != "" {
+			t.Fatalf("runtime binding for %s = %q, want empty (fail-closed)", id, runtimeBindings[id])
+		}
+		if _, ok := runtimeChords[id]; ok {
+			t.Fatalf("runtime chord for %s remained active despite fixed shortcut conflict", id)
+		}
+	}
+
+	// Defense-in-depth: even if sharedNativeValues is passed directly to Resolve, it must fail closed.
+	directResolved := shortcuts.Resolve(sharedNativeValues(s.pageShortcutPreferences()))
+	for _, id := range []string{"settings.open", "sidebar.toggle", "session.new", "browser.open"} {
+		if _, ok := directResolved[id]; ok {
+			t.Fatalf("Resolve(sharedNativeValues) kept conflicting %s active", id)
+		}
+	}
+
+	// Settings editor must surface the conflicts and support one-click restore to default.
+	e := s.pageShortcutEditor()
+	issues := e.Issues()
+	for _, id := range []string{"settings.open", "sidebar.toggle", "session.new", "browser.open"} {
+		if issues[id] == "" {
+			t.Fatalf("editor Issues()[%s] is empty, want conflict surfaced", id)
+		}
+	}
+	e.ResetDraft("settings.open")
+	if !e.SaveRow("settings.open", true) {
+		t.Fatalf("one-click ResetDraft+SaveRow for settings.open failed: %s", e.Err)
+	}
+	if e.Issues()["settings.open"] != "" {
+		t.Fatalf("settings.open still has issue after reset: %q", e.Issues()["settings.open"])
+	}
+	if _, ok := s.pageShortcutChords()["settings.open"]; !ok {
+		t.Fatal("settings.open default chord did not become active after reset")
+	}
+}

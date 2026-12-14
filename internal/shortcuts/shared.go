@@ -231,6 +231,9 @@ func FixedCommands() []Command {
 		{"fontSize.decrease", "减小字号", "Decrease font size", "Mod+-"},
 		{"file.save", "保存文件", "Save file", "Mod+S"},
 		{"file.find", "在文件中查找", "Find in file", "Mod+F"},
+		{"file.replace", "在文件中替换", "Replace in file", "Mod+H"},
+		{"file.jumpToLine", "跳转到指定行", "Go to line", "Mod+G"},
+		{"browser.focusAddressBar", "聚焦浏览器地址栏", "Focus browser address bar", "Mod+L"},
 		{"composer.submitComplementary", "使用互补的 Queue／Steer 方式", "Use the complementary Queue / Steer action", "Mod+Enter"},
 	}
 }
@@ -241,6 +244,9 @@ func FixedDefinitions() []shortcutprefs.Definition {
 		{ID: "fontSize.decrease", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "Minus", Modifiers: []string{"primary"}}}},
 		{ID: "file.save", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "KeyS", Modifiers: []string{"primary"}}}},
 		{ID: "file.find", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "KeyF", Modifiers: []string{"primary"}}}},
+		{ID: "file.replace", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "KeyH", Modifiers: []string{"primary"}}}},
+		{ID: "file.jumpToLine", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "KeyG", Modifiers: []string{"primary"}}}},
+		{ID: "browser.focusAddressBar", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "KeyL", Modifiers: []string{"primary"}}, {Code: "KeyD", Modifiers: []string{"alt"}}}},
 		{ID: "composer.submitComplementary", Defaults: map[string]shortcutprefs.Binding{}, Fixed: []shortcutprefs.Binding{{Code: "Enter", Modifiers: []string{"primary"}}}},
 	}
 }

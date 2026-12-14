@@ -336,3 +336,38 @@ func TestShortcutReferenceDialogSnapshot(t *testing.T) {
 	}
 	saveBodySnapshot(t, tt, "settings-shortcuts-editor-1440.png")
 }
+
+func TestShortcutDialogShowsAndSearchesPanelFixedShortcuts(t *testing.T) {
+	if got := shortcutFixedAlternateBinding("browser.focusAddressBar"); got != "Alt+D" {
+		t.Fatalf("shortcutFixedAlternateBinding(browser.focusAddressBar) = %q, want Alt+D", got)
+	}
+	e := shortcuts.NewEditor(nil, nil, func(map[string]string) error { return nil })
+	tt := shortcutDialogFixture(t, e, 900, 800)
+
+	cases := []struct {
+		query  string
+		wantID string
+		wantZH string
+	}{
+		{"在文件中替换", "file.replace", "在文件中替换"},
+		{"Replace in file", "file.replace", "在文件中替换"},
+		{"Mod+H", "file.replace", "在文件中替换"},
+		{"跳转到指定行", "file.jumpToLine", "跳转到指定行"},
+		{"Go to line", "file.jumpToLine", "跳转到指定行"},
+		{"Mod+G", "file.jumpToLine", "跳转到指定行"},
+		{"聚焦浏览器地址栏", "browser.focusAddressBar", "聚焦浏览器地址栏"},
+		{"Focus browser address bar", "browser.focusAddressBar", "聚焦浏览器地址栏"},
+		{"Mod+L", "browser.focusAddressBar", "聚焦浏览器地址栏"},
+		{"Alt+D", "browser.focusAddressBar", "聚焦浏览器地址栏"},
+	}
+	for _, tc := range cases {
+		e.Query = tc.query
+		tt.Frame()
+		if _, ok := tt.Find("shortcut-" + tc.wantID); !ok {
+			t.Fatalf("search %q did not show shortcut-%s: %v", tc.query, tc.wantID, tt.Texts())
+		}
+		if !tt.HasText(tc.wantZH) {
+			t.Fatalf("search %q did not render label %q: %v", tc.query, tc.wantZH, tt.Texts())
+		}
+	}
+}
