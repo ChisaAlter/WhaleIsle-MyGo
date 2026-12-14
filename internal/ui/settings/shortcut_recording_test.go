@@ -2,10 +2,14 @@ package settings
 
 import (
 	"errors"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
+	"whaleisle/internal/shortcutprefs"
 	"whaleisle/internal/shortcuts"
+	"whaleisle/internal/ui/i18n"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -540,4 +544,258 @@ func TestShortcutInlineRemoveFailureKeepsEditorAndHandlesValidationAndPersistenc
 			t.Fatalf("retry remove did not commit cleanly: active=%q err=%q dirty=%v", e.Active()["settings.open"], e.Err, e.Dirty())
 		}
 	})
+}
+
+func newRealStoreShortcutEditor(t *testing.T) (*shortcutprefs.Store, *shortcuts.Editor) {
+	t.Helper()
+	platform := runtime.GOOS
+	if platform == "darwin" {
+		platform = "macos"
+	}
+	profile := "desktop:" + platform
+
+	var data []byte
+	prefs := shortcutprefs.New(
+		profile,
+		func() ([]byte, error) {
+			if data == nil {
+				return nil, nil
+			}
+			return append([]byte(nil), data...), nil
+		},
+		func(v []byte) error {
+			data = append([]byte(nil), v...)
+			return nil
+		},
+	)
+	snap := prefs.SetDefinitions("native", shortcuts.SharedDefinitions(profile))
+	if snap.Status != "ready" {
+		t.Fatalf("store not ready: %+v", snap)
+	}
+
+	formatConflict := func(issue string, conflicts []string) string {
+		if issue != "" {
+			return i18n.T(i18n.KeyCmdShortcutIssueReserved)
+		}
+		names := make([]string, 0, len(conflicts))
+		for _, id := range conflicts {
+			if cmd, ok := shortcuts.LookupCommand(id); ok {
+				names = append(names, i18n.Pick(cmd.ZH, cmd.EN))
+			} else {
+				names = append(names, id)
+			}
+		}
+		return fmt.Sprintf(i18n.T(i18n.KeyCmdShortcutConflicts), strings.Join(names, i18n.T(i18n.KeyCmdShortcutConflictListSep)))
+	}
+
+	rev := snap.Revision
+	values := shortcuts.SharedDefaults()
+	e := shortcuts.NewEditor(values, nil, func(patch map[string]string) error {
+		var edits []shortcutprefs.Edit
+		for id, raw := range patch {
+			if raw == "\x00reset" {
+				edits = append(edits, shortcutprefs.Edit{Type: "reset", ID: shortcuts.CanonicalID(id)})
+				continue
+			}
+			b, err := shortcuts.SharedBinding(raw)
+			if err != nil {
+				return err
+			}
+			edits = append(edits, shortcutprefs.Edit{Type: "set", ID: shortcuts.CanonicalID(id), Binding: b})
+		}
+		res := prefs.Apply("native", rev, edits)
+		if res.Status == "conflict" {
+			return &shortcuts.ConflictError{
+				Issue:     res.Issue,
+				Conflicts: append([]string(nil), res.Conflicts...),
+				Message:   formatConflict(res.Issue, res.Conflicts),
+			}
+		}
+		if res.Status != "saved" {
+			return errors.New(res.Status)
+		}
+		rev = res.Snapshot.Revision
+		return nil
+	})
+	e.UseShared(func() error {
+		var edits []shortcutprefs.Edit
+		for _, row := range prefs.Effective("native") {
+			edits = append(edits, shortcutprefs.Edit{Type: "reset", ID: row.ID})
+		}
+		res := prefs.Apply("native", rev, edits)
+		if res.Status == "conflict" {
+			return &shortcuts.ConflictError{
+				Issue:     res.Issue,
+				Conflicts: append([]string(nil), res.Conflicts...),
+				Message:   formatConflict(res.Issue, res.Conflicts),
+			}
+		}
+		if res.Status != "saved" {
+			return errors.New(res.Status)
+		}
+		rev = res.Snapshot.Revision
+		return nil
+	})
+	e.SetDescribe(func(id, raw string) string {
+		b, err := shortcuts.SharedBinding(raw)
+		if err != nil {
+			return err.Error()
+		}
+		issue, conflicts := prefs.Describe("native", shortcuts.CanonicalID(id), b)
+		if issue != "" || len(conflicts) > 0 {
+			return formatConflict(issue, conflicts)
+		}
+		return ""
+	})
+	e.SetDescribeReset(func(id string) string {
+		issue, conflicts := prefs.DescribeReset("native", shortcuts.CanonicalID(id))
+		if issue != "" || len(conflicts) > 0 {
+			return formatConflict(issue, conflicts)
+		}
+		return ""
+	})
+	return prefs, e
+}
+
+func TestShortcutInlineRestoreDefaultConflictWithRealStoreShowsConflictWithoutRetryLoop(t *testing.T) {
+	for _, tc := range []struct {
+		locale      string
+		wantText    string
+		forbidAlert string
+	}{
+		{
+			locale:      i18n.LocaleZH,
+			wantText:    "已被「新建对话」占用",
+			forbidAlert: "没能保存这个快捷键，请重试。",
+		},
+		{
+			locale:      i18n.LocaleEN,
+			wantText:    "Already used by “New conversation”",
+			forbidAlert: "This shortcut was not saved. Try again.",
+		},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			prev := i18n.Locale()
+			i18n.SetLocale(tc.locale)
+			t.Cleanup(func() { i18n.SetLocale(prev) })
+
+			_, e := newRealStoreShortcutEditor(t)
+			defaultSettings := e.Default("settings.open")
+			*e.Draft("settings.open") = "Mod+Alt+F12"
+			if !e.SaveRow("settings.open", false) {
+				t.Fatalf("customize settings.open failed: %s", e.Err)
+			}
+			*e.Draft("session.new") = defaultSettings
+			if !e.SaveRow("session.new", false) {
+				t.Fatalf("bind session.new to settings.open default failed: %s", e.Err)
+			}
+
+			tt := shortcutDialogFixture(t, e, 900, 800)
+			i18n.SetLocale(tc.locale)
+			tt.Frame()
+			if err := tt.Click("shortcut-settings.open"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.Click("default-settings.open"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+
+			if got := countTextOccurrences(tt.Texts(), tc.wantText); got != 1 {
+				t.Fatalf("expected conflict message %q rendered once, got %d in %v", tc.wantText, got, tt.Texts())
+			}
+			if tt.HasText(tc.forbidAlert) {
+				t.Fatalf("restore-default conflict rendered settingsFailureLine: %v", tt.Texts())
+			}
+			if _, ok := tt.Find("review-shortcuts"); ok {
+				t.Fatal("restore-default conflict should not render review-shortcuts")
+			}
+			if _, ok := tt.Find("retry-shortcuts"); ok {
+				t.Fatal("restore-default conflict should not render retry-shortcuts")
+			}
+			if *e.Draft("settings.open") != "Mod+Alt+F12" {
+				t.Fatalf("draft not rolled back: got %q, want Mod+Alt+F12", *e.Draft("settings.open"))
+			}
+			if shortcutModifiedCount(e) != 2 {
+				t.Fatalf("restore-default conflict polluted customized count: got %d, want 2", shortcutModifiedCount(e))
+			}
+
+			// Dismissing the armed row leaves the editor clean and non-dirty.
+			tt.Key(0, ui.KeyEscape)
+			for range 2 {
+				tt.Frame()
+			}
+			if e.Dirty() || e.Err != "" {
+				t.Fatalf("dismissing after conflict left dirty=%v err=%q", e.Dirty(), e.Err)
+			}
+		})
+	}
+}
+
+func TestShortcutResetAllConflictShowsConflictCopyWithoutGenericRestoreFailure(t *testing.T) {
+	prev := i18n.Locale()
+	i18n.SetLocale(i18n.LocaleZH)
+	t.Cleanup(func() { i18n.SetLocale(prev) })
+
+	prefs, e := newRealStoreShortcutEditor(t)
+	*e.Draft("settings.open") = "Mod+Alt+F12"
+	if !e.SaveRow("settings.open", false) {
+		t.Fatalf("customize settings.open failed: %s", e.Err)
+	}
+	// Register a cross-owner fixed reservation on settings.open's default (Mod+,) and advance the reset callback revision.
+	snap := prefs.SetDefinitions("product", []shortcutprefs.Definition{
+		{
+			ID:       "product.fixed.comma",
+			Defaults: map[string]shortcutprefs.Binding{},
+			Fixed:    []shortcutprefs.Binding{{Code: "Comma", Modifiers: []string{"primary"}}},
+		},
+	})
+	if snap.Status != "ready" {
+		t.Fatalf("SetDefinitions(product) failed: %+v", snap)
+	}
+	e.UseShared(func() error {
+		var edits []shortcutprefs.Edit
+		for _, row := range prefs.Effective("native") {
+			edits = append(edits, shortcutprefs.Edit{Type: "reset", ID: row.ID})
+		}
+		res := prefs.Apply("native", snap.Revision, edits)
+		if res.Status == "conflict" {
+			return &shortcuts.ConflictError{
+				Issue:     res.Issue,
+				Conflicts: append([]string(nil), res.Conflicts...),
+				Message:   fmt.Sprintf(i18n.T(i18n.KeyCmdShortcutConflicts), strings.Join(res.Conflicts, i18n.T(i18n.KeyCmdShortcutConflictListSep))),
+			}
+		}
+		if res.Status != "saved" {
+			return errors.New(res.Status)
+		}
+		return nil
+	})
+
+	tt := shortcutDialogFixture(t, e, 900, 800)
+	if err := tt.Click("reset-shortcuts"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("confirm-reset-shortcuts"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if !tt.HasText("已被「product.fixed.comma」占用") {
+		t.Fatalf("reset-all dialog missing conflict copy: %v", tt.Texts())
+	}
+	if tt.HasText("没能恢复默认快捷键，请重试。") {
+		t.Fatalf("reset-all conflict rendered generic restore failure banner: %v", tt.Texts())
+	}
+	if e.Active()["settings.open"] != "Mod+Alt+F12" {
+		t.Fatalf("accepted snapshot changed after reset-all conflict: %q", e.Active()["settings.open"])
+	}
+	if err := tt.Click("cancel-reset-shortcuts"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if e.ResetPending || e.Err != "" {
+		t.Fatalf("cancel did not clear reset dialog state: pending=%v err=%q", e.ResetPending, e.Err)
+	}
 }

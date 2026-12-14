@@ -168,13 +168,7 @@ func (s *Store) Effective(owner string) []EffectiveShortcut {
 func (s *Store) Describe(owner, id string, binding *Binding) (string, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	owned := false
-	for _, definition := range s.definitions[owner] {
-		if definition.ID == id && definition.Fixed == nil {
-			owned = true
-		}
-	}
-	if !owned {
+	if !s.ownsEditableLocked(owner, id) {
 		return "not-ready", nil
 	}
 	doc := cloneDocument(s.snapshot.Document)
@@ -182,6 +176,35 @@ func (s *Store) Describe(owner, id string, binding *Binding) (string, []string) 
 		doc.Profiles[s.profile] = map[string]*Binding{}
 	}
 	doc.Profiles[s.profile][id] = cloneBinding(binding)
+	return s.describeDocumentLocked(doc, id)
+}
+
+// DescribeReset previews removing one owned override for the active profile
+// against every current owner, including fixed reservations, without publishing
+// a revision or writing preferences.
+func (s *Store) DescribeReset(owner, id string) (string, []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ownsEditableLocked(owner, id) {
+		return "not-ready", nil
+	}
+	doc := cloneDocument(s.snapshot.Document)
+	if overrides := doc.Profiles[s.profile]; overrides != nil {
+		delete(overrides, id)
+	}
+	return s.describeDocumentLocked(doc, id)
+}
+
+func (s *Store) ownsEditableLocked(owner, id string) bool {
+	for _, definition := range s.definitions[owner] {
+		if definition.ID == id && definition.Fixed == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) describeDocumentLocked(doc Document, id string) (string, []string) {
 	rows := Effective(s.catalogLocked(), doc, s.profile)
 	found := false
 	issue := ""
