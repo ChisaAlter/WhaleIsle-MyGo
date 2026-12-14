@@ -451,8 +451,12 @@ func waitExit(exited <-chan struct{}, budget time.Duration) bool {
 	}
 }
 
-// terminateChild is overridden in tests to observe termination calls.
-var terminateChild = terminateWithJob
+// terminateChild and selectFreePort are overridden in tests to observe
+// termination and port-selection calls.
+var (
+	terminateChild = terminateWithJob
+	selectFreePort = freePort
+)
 
 func childExited(exited <-chan struct{}) bool {
 	if exited == nil {
@@ -708,8 +712,10 @@ func (s *Supervisor) run(gen int) {
 	tokens := s.collectSecretTokens(token, platformToken)
 	tokens = uniqueNonEmpty(tokens, extractInjectedTokens(launch.ExtraEnv))
 
-	s.reapOrphan(gen)
-	port, err := freePort(launch.Host, launch.Port, launch.ReservedPorts)
+	if !s.reapOrphan(launchCtx, gen) || launchCtx.Err() != nil || !s.current(gen) {
+		return
+	}
+	port, err := selectFreePort(launch.Host, launch.Port, launch.ReservedPorts)
 	if err != nil {
 		s.set(gen, Status{State: Failed, Err: err})
 		return

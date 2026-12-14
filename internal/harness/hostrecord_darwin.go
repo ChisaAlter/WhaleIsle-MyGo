@@ -4,6 +4,7 @@ package harness
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"runtime"
 	"sync"
@@ -107,9 +108,14 @@ func classifyDarwinProcPidPathResult(path string, errno syscall.Errno, apiAvaila
 
 // reapHostProcess ends the Host's process group; the child was detached into
 // its own group at spawn, so its pid is the group's id.
-func reapHostProcess(pid int) error {
+func reapHostProcess(ctx context.Context, pid int) error {
 	if pid <= 0 {
 		return nil
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if err := syscall.Kill(-pid, syscall.SIGKILL); err == nil {
 		return nil

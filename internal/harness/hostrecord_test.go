@@ -1,9 +1,12 @@
 package harness
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -176,4 +179,244 @@ func TestDetectOrphanAndReap(t *testing.T) {
 			t.Fatalf("mismatched record was not removed: %v", err)
 		}
 	})
+
+	t.Run("fails closed and preserves record and child when shell probe is unknown", func(t *testing.T) {
+		recordPath := filepath.Join(t.TempDir(), "host-process.json")
+		child, done := startHoldChild(t)
+		const protectedShellPID = 999999
+
+		if err := WriteHostRecord(recordPath, HostRecord{
+			PID:        child.Process.Pid,
+			ShellPID:   protectedShellPID,
+			Port:       47925,
+			Image:      exe,
+			ShellImage: exe,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		origLookup := processImageLookup
+		t.Cleanup(func() { processImageLookup = origLookup })
+		processImageLookup = func(pid int) (string, bool) {
+			if pid == protectedShellPID {
+				return "", false
+			}
+			return origLookup(pid)
+		}
+
+		if rec, ok := DetectOrphan(recordPath, os.Getpid()); ok {
+			t.Fatalf("DetectOrphan flagged host with unknown shell probe as orphan: %+v", rec)
+		}
+		if _, err := os.Stat(recordPath); err != nil {
+			t.Fatalf("HostRecord should remain intact when shell probe fails closed: %v", err)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("target child exited unexpectedly: %v", err)
+		default:
+		}
+	})
+}
+
+func TestReapOrphanContextCancelledAbortsWithoutKilling(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordPath := filepath.Join(t.TempDir(), "host-process.json")
+	child, done := startHoldChild(t)
+	deadShell := deadChildPID(t)
+	rec := HostRecord{
+		PID:        child.Process.Pid,
+		ShellPID:   deadShell,
+		Port:       47926,
+		Image:      exe,
+		ShellImage: exe,
+	}
+	if err := WriteHostRecord(recordPath, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := ReapOrphanContext(ctx, rec, recordPath); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ReapOrphanContext(cancelled) = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(recordPath); err != nil {
+		t.Fatalf("HostRecord was removed despite cancelled reap: %v", err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("child exited despite cancelled reap: %v", err)
+	default:
+	}
+}
+
+func TestSupervisorStopCancelsBlockingReapOrphanBeforeFreePort(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordPath := filepath.Join(t.TempDir(), "host-process.json")
+	child, _ := startHoldChild(t)
+	deadShell := deadChildPID(t)
+	if err := WriteHostRecord(recordPath, HostRecord{
+		PID:        child.Process.Pid,
+		ShellPID:   deadShell,
+		Port:       47927,
+		Image:      exe,
+		ShellImage: exe,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reapStarted := make(chan struct{})
+	reapCancelled := make(chan error, 1)
+	var freePortCalled atomic.Bool
+
+	origReap := reapHostProcessFunc
+	origFreePort := selectFreePort
+	t.Cleanup(func() {
+		reapHostProcessFunc = origReap
+		selectFreePort = origFreePort
+	})
+	reapHostProcessFunc = func(ctx context.Context, pid int) error {
+		close(reapStarted)
+		<-ctx.Done()
+		reapCancelled <- ctx.Err()
+		return ctx.Err()
+	}
+	selectFreePort = func(host string, port int, reserved []int) (int, error) {
+		freePortCalled.Store(true)
+		return origFreePort(host, port, reserved)
+	}
+
+	s := supervisorFor(t, "serve", Options{RecordPath: recordPath})
+	s.Start()
+
+	select {
+	case <-reapStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reapHostProcess was not called")
+	}
+
+	stopDone := make(chan struct{})
+	go func() {
+		s.Stop()
+		close(stopDone)
+	}()
+
+	select {
+	case err := <-reapCancelled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("reap ctx.Err() = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not cancel launchCtx during reapOrphan")
+	}
+	select {
+	case <-stopDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not return promptly")
+	}
+
+	if freePortCalled.Load() {
+		t.Fatal("Supervisor.run entered freePort after Stop cancelled reapOrphan")
+	}
+	if st := s.Status(); st.State != Stopped {
+		t.Fatalf("Status after Stop = %v, want Stopped", st.State)
+	}
+	if _, err := os.Stat(recordPath); err != nil {
+		t.Fatalf("HostRecord should remain intact when reap was cancelled: %v", err)
+	}
+}
+
+func TestSupervisorCancelRecoveryCancelsBlockingReapOrphanBeforeFreePort(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordPath := filepath.Join(t.TempDir(), "host-process.json")
+	child, _ := startHoldChild(t)
+	deadShell := deadChildPID(t)
+	if err := WriteHostRecord(recordPath, HostRecord{
+		PID:        child.Process.Pid,
+		ShellPID:   deadShell,
+		Port:       47928,
+		Image:      exe,
+		ShellImage: exe,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reapStarted := make(chan struct{})
+	reapCancelled := make(chan error, 1)
+	var freePortCalled atomic.Bool
+
+	origReap := reapHostProcessFunc
+	origFreePort := selectFreePort
+	t.Cleanup(func() {
+		reapHostProcessFunc = origReap
+		selectFreePort = origFreePort
+	})
+	reapHostProcessFunc = func(ctx context.Context, pid int) error {
+		close(reapStarted)
+		<-ctx.Done()
+		reapCancelled <- ctx.Err()
+		return ctx.Err()
+	}
+	selectFreePort = func(host string, port int, reserved []int) (int, error) {
+		freePortCalled.Store(true)
+		return origFreePort(host, port, reserved)
+	}
+
+	s := supervisorFor(t, "serve", Options{
+		RecordPath:  recordPath,
+		AutoRestart: true,
+		MaxAttempts: 2,
+		BaseDelay:   time.Hour,
+	})
+	s.mu.Lock()
+	s.gen = 7
+	s.recoveryActive = true
+	s.setLocked(Status{State: Starting})
+	s.mu.Unlock()
+
+	runDone := make(chan struct{})
+	go func() {
+		s.run(7)
+		close(runDone)
+	}()
+
+	select {
+	case <-reapStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reapHostProcess was not called during recovery")
+	}
+
+	st := s.CancelRecovery()
+	if st.State != Failed || !st.RecoveryCancelled {
+		t.Fatalf("CancelRecovery status = %+v, want Failed with RecoveryCancelled", st)
+	}
+
+	select {
+	case err := <-reapCancelled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("reap ctx.Err() = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("CancelRecovery did not cancel launchCtx during reapOrphan")
+	}
+	select {
+	case <-runDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Supervisor.run did not exit after CancelRecovery")
+	}
+
+	if freePortCalled.Load() {
+		t.Fatal("Supervisor.run entered freePort after CancelRecovery cancelled reapOrphan")
+	}
+	if _, err := os.Stat(recordPath); err != nil {
+		t.Fatalf("HostRecord should remain intact when recovery reap was cancelled: %v", err)
+	}
 }
