@@ -597,17 +597,23 @@ func LinkActions(c *ui.Context, links []Link, st Style, onLink func(string)) {
 	if len(links) == 0 || onLink == nil {
 		return
 	}
+	baseSize := st.FontSize
+	if baseSize <= 0 {
+		baseSize = theme.CurrentPreferences().Chat.Size
+	}
+	linkSize := max(float32(8), baseSize-1)
 	ui.Column(c).FillWidth().Gap(design.Sp(1)).Children(func() {
 		for _, link := range links {
 			caption := "↗ " + link.Label
 			btn := coss.Button(c, "", coss.ButtonOptions{
-				Variant: coss.ButtonLink,
-				Size:    coss.ButtonXS,
-				Label:   caption,
-				Key:     "md-link-" + link.URL,
+				Variant:        coss.ButtonLink,
+				Size:           coss.ButtonXS,
+				Label:          caption,
+				FlexibleHeight: true,
+				Key:            "md-link-" + link.URL,
 				Content: func() {
 					ui.Text(c, caption).MaxWidthPercent(100).MinWidth(0).SingleLine().Ellipsis("…").
-						FontSize(theme.InterfaceSize(st.FontSize - 1)).TextColor(st.Accent).PassThrough()
+						FontSize(linkSize).TextColor(st.Accent).PassThrough()
 				},
 			}).Tooltip(link.URL).MaxWidthPercent(100).MinWidth(0).Padding(0)
 			if btn.Clicked() {
