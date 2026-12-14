@@ -84,6 +84,10 @@ func TestBuiltinPalettesMeetWCAGContrast(t *testing.T) {
 				raw  string
 			}{
 				{"Accent", c.Accent},
+				{"BrandPrimary", c.BrandPrimary},
+				{"BrandPrimaryHover", c.BrandPrimaryHover},
+				{"Danger", c.Danger},
+				{"DangerHover", c.DangerHover},
 				{"ButtonInfoFill", c.ButtonInfoFill},
 				{"ButtonInfoHover", c.ButtonInfoHover},
 			} {
@@ -199,6 +203,10 @@ func TestDerivedBuiltinAndCustomPalettesMeetWCAGContrast(t *testing.T) {
 					raw  string
 				}{
 					{"Accent", c.Accent},
+					{"BrandPrimary", c.BrandPrimary},
+					{"BrandPrimaryHover", c.BrandPrimaryHover},
+					{"Danger", c.Danger},
+					{"DangerHover", c.DangerHover},
 					{"ButtonInfoFill", c.ButtonInfoFill},
 					{"ButtonInfoHover", c.ButtonInfoHover},
 				} {
@@ -235,6 +243,80 @@ func TestDerivedBuiltinAndCustomPalettesMeetWCAGContrast(t *testing.T) {
 				fgColor := theme.Color(badgeFG).Over(bgColor)
 				if ratio := widgets.ContrastRatio(fgColor, bgColor); ratio < widgets.TextContrast {
 					t.Errorf("HeroBadge (%s on %s): contrast %.2f, want >= %.1f", badgeFG, badgeBG, ratio, widgets.TextContrast)
+				}
+			})
+		}
+	}
+}
+
+func TestExtremeCustomThemeButtonContrast(t *testing.T) {
+	previous := theme.CurrentPreferences()
+	t.Cleanup(func() { theme.SetPreferences(previous) })
+
+	contrast := 48.0
+	cases := []struct {
+		id          string
+		lightAccent string
+		darkAccent  string
+	}{
+		{"custom-gold-indigo", "#f5c518", "#312e81"},
+		{"custom-sky-crimson", "#38bdf8", "#991b1b"},
+	}
+
+	for _, tc := range cases {
+		custom := theme.Family{
+			ID:   tc.id,
+			Name: tc.id,
+			Light: theme.Seed{
+				Background: "#f2f7fa",
+				Foreground: "#10202b",
+				Accent:     tc.lightAccent,
+				Contrast:   &contrast,
+			},
+			Dark: theme.Seed{
+				Background: "#0d161d",
+				Foreground: "#e6f2fa",
+				Accent:     tc.darkAccent,
+				Contrast:   &contrast,
+			},
+		}
+		prefs := theme.Defaults()
+		prefs.Custom = []theme.Family{custom}
+		prefs.Light = custom.ID
+		prefs.Dark = custom.ID
+		theme.SetPreferences(prefs)
+
+		for _, mode := range []struct {
+			suffix string
+			dark   bool
+		}{
+			{"Light", false},
+			{"Dark", true},
+		} {
+			t.Run(tc.id+mode.suffix, func(t *testing.T) {
+				c := theme.ResolveWithSystem(theme.IDSystem, mode.dark).Active(mode.dark)
+				buttonFG := theme.Color(c.ButtonFG)
+
+				variants := []struct {
+					name  string
+					base  string
+					hover string
+				}{
+					{"BrandPrimary", c.BrandPrimary, c.BrandPrimaryHover},
+					{"Danger", c.Danger, c.DangerHover},
+					{"ButtonInfo", c.ButtonInfoFill, c.ButtonInfoHover},
+				}
+				for _, v := range variants {
+					baseColor := theme.Color(v.base)
+					hoverColor := theme.Color(v.hover)
+					restInk := widgets.FilledButtonInk(buttonFG, baseColor, hoverColor, baseColor)
+					hoverInk := widgets.FilledButtonInk(buttonFG, baseColor, hoverColor, hoverColor)
+					if ratio := widgets.ContrastRatio(restInk.Over(baseColor), baseColor); ratio < widgets.TextContrast {
+						t.Errorf("%s rest: contrast %.2f on %s, want >= %.1f", v.name, ratio, v.base, widgets.TextContrast)
+					}
+					if ratio := widgets.ContrastRatio(hoverInk.Over(hoverColor), hoverColor); ratio < widgets.TextContrast {
+						t.Errorf("%s hover: contrast %.2f on %s, want >= %.1f", v.name, ratio, v.hover, widgets.TextContrast)
+					}
 				}
 			})
 		}
