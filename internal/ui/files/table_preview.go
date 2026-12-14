@@ -22,3 +22,10 @@ func readTablePreview(ctx context.Context, fullPath string, request workspacefs.
 	}
 	return workspacefs.ReadWorkbookPage(ctx, fullPath, request)
 }
+
+func readWorkspaceTablePreview(ctx context.Context, root, rel string, request workspacefs.XLSXPageRequest) (*workspacefs.XLSXPage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return workspacefs.ReadWorkspaceWorkbookPage(ctx, root, rel, request)
+}

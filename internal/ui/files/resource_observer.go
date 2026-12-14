@@ -98,7 +98,7 @@ func resourceReader(m Model, tab *FileTab) func(context.Context) textReadResult 
 	m, sourceErr = deliveryReadModel(m, tab)
 	resolve := previewPathResolver(m, tab)
 	localSource := tab.deliverySource
-	name := tab.Path
+	root, name := m.WorkspaceRoot, tab.Path
 	until := int64(0)
 	if tab.textPaged {
 		until = tab.textPage.Next
@@ -135,7 +135,7 @@ func resourceReader(m Model, tab *FileTab) func(context.Context) textReadResult 
 			} else {
 				out.fullPath, out.err = resolve()
 				if out.err == nil {
-					out.table, out.err = readTablePreview(ctx, out.fullPath, request)
+					out.table, out.err = readWorkspaceTablePreview(ctx, root, name, request)
 				}
 			}
 			if out.table != nil {
@@ -154,7 +154,7 @@ func resourceReader(m Model, tab *FileTab) func(context.Context) textReadResult 
 			out.fullPath, out.err = resolve()
 			if out.err == nil {
 				page, text, err := observeTextPages(ctx, func(offset int64) (workspacefs.TextPage, error) {
-					return workspacefs.ReadFileTextPage(out.fullPath, offset)
+					return workspacefs.ReadWorkspaceFileTextPage(root, name, offset)
 				}, until)
 				out.page, out.text, out.err, out.truncated = &page, text, err, !page.EOF || until > 0
 			}

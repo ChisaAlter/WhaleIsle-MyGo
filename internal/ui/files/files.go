@@ -977,8 +977,7 @@ func loadPreview(root, rel string) (text, errMsg string, truncated bool) {
 	if mediapreview.Supports(rel) {
 		return "", "", false
 	} // No client-side path resolution or binary text read.
-	full, err := workspacefs.JoinRoot(root, rel)
-	if err != nil {
+	if _, err := workspacefs.JoinRoot(root, rel); err != nil {
 		return "", errcopy.Sentence(err), false
 	}
 	if isPreviewImage(rel) {
@@ -988,7 +987,7 @@ func loadPreview(root, rel string) (text, errMsg string, truncated bool) {
 	case workspacefs.DocPDF:
 		return "", i18n.T(i18n.KeyFilesPDFHint), false
 	case workspacefs.DocXLSX:
-		page, xerr := readTablePreview(context.Background(), full, workspacefs.XLSXPageRequest{})
+		page, xerr := readWorkspaceTablePreview(context.Background(), root, rel, workspacefs.XLSXPageRequest{})
 		table := ""
 		if page != nil {
 			table = page.Text
@@ -1004,7 +1003,7 @@ func loadPreview(root, rel string) (text, errMsg string, truncated bool) {
 	case workspacefs.DocOther:
 		return "", i18n.T(i18n.KeyFilesOfficeHint), false
 	}
-	res, err := workspacefs.ReadFileTextPreview(full)
+	res, err := workspacefs.ReadWorkspaceFileTextPreview(root, rel)
 	if err != nil {
 		switch {
 		case errors.Is(err, workspacefs.ErrTooLarge):

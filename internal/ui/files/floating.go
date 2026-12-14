@@ -170,6 +170,7 @@ func savedFloatingReader(m Model, path string) func(context.Context) textReadRes
 	if tab == nil || tab.Path != path {
 		tab = &FileTab{Path: path}
 	}
+	root := m.WorkspaceRoot
 	resolve := previewPathResolver(m, tab)
 	localSource := tab.deliverySource
 	remote, pageReader, tableReader := m.ReadRemoteContext, m.ReadTextPageContext, m.ReadTableContext
@@ -196,10 +197,10 @@ func savedFloatingReader(m Model, path string) func(context.Context) textReadRes
 			} else if remote != nil || pageReader != nil {
 				out.err = errors.New("Host table preview reader is unavailable")
 			} else {
-				full, err := resolve()
+				_, err := resolve()
 				out.err = err
 				if err == nil {
-					out.table, out.err = readTablePreview(ctx, full, workspacefs.XLSXPageRequest{})
+					out.table, out.err = readWorkspaceTablePreview(ctx, root, path, workspacefs.XLSXPageRequest{})
 				}
 			}
 			if out.table != nil {
@@ -214,10 +215,10 @@ func savedFloatingReader(m Model, path string) func(context.Context) textReadRes
 		} else if remote != nil {
 			out.text, out.err = remote(ctx, path)
 		} else {
-			full, err := resolve()
+			_, err := resolve()
 			out.err = err
 			if err == nil {
-				page, err := workspacefs.ReadFileTextPage(full, 0)
+				page, err := workspacefs.ReadWorkspaceFileTextPage(root, path, 0)
 				out.text, out.err, out.truncated = page.Text, err, !page.EOF
 			}
 		}

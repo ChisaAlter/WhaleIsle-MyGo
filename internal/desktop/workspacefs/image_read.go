@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 )
 
 var (
@@ -22,43 +21,29 @@ var (
 )
 
 // ReadWorkspaceImage reads one local workspace image within the authorized root
-// up to limit bytes, enforcing symlink containment and regular-file checks.
+// up to limit bytes, enforcing *os.Root symlink containment and regular-file checks.
 func ReadWorkspaceImage(ctx context.Context, root, rel string, limit int64) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	full, err := JoinRoot(root, rel)
+	opened, err := openWorkspaceRegularReadOnly(root, rel)
 	if err != nil {
-		return nil, err
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return nil, fmt.Errorf("%w: %w", ErrImageUnavailable, err)
+		case errors.Is(err, ErrSymlinkEscape):
+			return nil, ErrImageOutsideWorkspace
+		case errors.Is(err, ErrNotFile):
+			return nil, ErrImageNotRegular
+		default:
+			return nil, err
+		}
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, err
-	}
-	realFile, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrImageUnavailable, err)
-	}
-	within, err := filepath.Rel(realRoot, realFile)
-	if err != nil || isOutsideRoot(within) {
-		return nil, ErrImageOutsideWorkspace
-	}
-	file, err := os.Open(realFile)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, ErrImageNotRegular
-	}
-	if info.Size() > limit {
+	defer opened.Close()
+	if opened.info.Size() > limit {
 		return nil, ErrImageTooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	data, err := io.ReadAll(io.LimitReader(opened.file, limit+1))
 	if err != nil {
 		return nil, err
 	}

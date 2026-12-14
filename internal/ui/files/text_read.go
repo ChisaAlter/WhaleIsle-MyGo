@@ -86,7 +86,7 @@ func beginTextRead(m Model) {
 	}
 	tab.readBlocked, tab.readLoading, tab.readResume = true, true, false
 	t.readTab = tab
-	path := tab.Path
+	root, path := m.WorkspaceRoot, tab.Path
 	tableRequest := tab.tableRequest
 	if isTablePreviewPath(path) && !tab.Dirty() {
 		tab.Preview, tab.Draft, tab.Error = "", "", ""
@@ -142,7 +142,7 @@ func beginTextRead(m Model) {
 					out.table, err = remoteTable(ctx, path, tableRequest)
 					out.remote = true
 				} else {
-					out.table, err = readTablePreview(ctx, full, tableRequest)
+					out.table, err = readWorkspaceTablePreview(ctx, root, path, tableRequest)
 				}
 				if out.table != nil {
 					out.text = out.table.Text
@@ -152,7 +152,7 @@ func beginTextRead(m Model) {
 				if localSource != nil {
 					page, err = localSource.readTextPage(ctx, 0)
 				} else {
-					page, err = workspacefs.ReadFileTextPage(full, 0)
+					page, err = workspacefs.ReadWorkspaceFileTextPage(root, path, 0)
 				}
 				out.text, out.truncated, out.page = page.Text, !page.EOF, &page
 			}

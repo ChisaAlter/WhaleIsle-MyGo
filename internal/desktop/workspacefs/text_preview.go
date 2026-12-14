@@ -2,8 +2,6 @@ package workspacefs
 
 import (
 	"io"
-	"os"
-	"path/filepath"
 	"unicode/utf8"
 )
 
@@ -14,29 +12,25 @@ const TextPreviewLimit = 1024 * 1024
 // ReadFileTextPreview reads a bounded, possibly truncated text prefix. Callers
 // must retain Truncated and never use an incomplete preview as a save baseline.
 // ReadFileText remains the strict reader for conflict checking before writes.
-// The caller still owns JoinRoot authorization, exactly as for ReadFileText.
+// Prefer ReadWorkspaceFileTextPreview when the workspace root and relative path are known.
 func ReadFileTextPreview(filePath string) (ReadTextResult, error) {
-	filePath = filepath.Clean(filePath)
-	st, err := os.Stat(filePath)
+	opened, err := openParentRootRegularReadOnly(filePath)
 	if err != nil {
 		return ReadTextResult{}, err
 	}
-	if !st.Mode().IsRegular() {
-		return ReadTextResult{}, ErrNotFile
-	}
-	f, err := os.Open(filePath)
+	defer opened.Close()
+	return readTextPrefix(opened.file, opened.info.Size())
+}
+
+// ReadWorkspaceFileTextPreview reads a bounded, possibly truncated text prefix
+// confined within root via *os.Root without following symlinks.
+func ReadWorkspaceFileTextPreview(root, rel string) (ReadTextResult, error) {
+	opened, err := openWorkspaceRegularReadOnly(root, rel)
 	if err != nil {
 		return ReadTextResult{}, err
 	}
-	defer f.Close()
-	st, err = f.Stat()
-	if err != nil {
-		return ReadTextResult{}, err
-	}
-	if !st.Mode().IsRegular() {
-		return ReadTextResult{}, ErrNotFile
-	}
-	return readTextPrefix(f, st.Size())
+	defer opened.Close()
+	return readTextPrefix(opened.file, opened.info.Size())
 }
 
 func readTextPrefix(reader io.Reader, size int64) (ReadTextResult, error) {

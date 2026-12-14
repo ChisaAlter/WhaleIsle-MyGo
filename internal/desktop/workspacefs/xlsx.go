@@ -71,47 +71,53 @@ func FormatXLSXPreview(filePath string, maxRows, maxCols int) (string, error) {
 }
 
 // ReadXLSXPage reads stored values, never formulas/macros/external relationships.
-// Authorize filePath with JoinRoot first. Every page rereads only this file.
+// Prefer ReadWorkspaceXLSXPage when the workspace root and relative path are known.
 func ReadXLSXPage(ctx context.Context, filePath string, request XLSXPageRequest) (*XLSXPage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	st, err := os.Stat(filePath)
+	opened, err := openParentRootRegularReadOnly(filePath)
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() {
-		return nil, errors.New("XLSX preview requires a regular file")
+	defer opened.Close()
+	return readXLSXOpenedPage(ctx, opened, request)
+}
+
+// ReadWorkspaceXLSXPage reads stored XLSX values confined within root via
+// *os.Root without following symlinks.
+func ReadWorkspaceXLSXPage(ctx context.Context, root, rel string, request XLSXPageRequest) (*XLSXPage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	opened, err := openWorkspaceRegularReadOnly(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer opened.Close()
+	return readXLSXOpenedPage(ctx, opened, request)
+}
+
+func readXLSXOpenedPage(ctx context.Context, opened *openedRegularFile, request XLSXPageRequest) (*XLSXPage, error) {
+	st := opened.info
 	if st.Size() > xlsxMaxFileBytes {
 		return nil, errors.New("XLSX exceeds the 16 MiB native reader limit; use Open external")
 	}
-	file, err := os.Open(filePath)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	st, err = file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() || st.Size() > xlsxMaxFileBytes {
-		return nil, errors.New("XLSX changed or exceeds the 16 MiB native reader limit")
-	}
 	version := fmt.Sprintf("%d:%d", st.Size(), st.ModTime().UnixNano())
-	page, err := readXLSXPage(ctx, file, st.Size(), version, request)
+	page, err := readXLSXPage(ctx, opened.file, st.Size(), version, request)
 	if err != nil {
 		return nil, err
 	}
-	after, err := file.Stat()
+	after, err := opened.file.Stat()
 	if err != nil {
 		return nil, err
 	}
-	current, err := os.Stat(filePath)
+	current, err := opened.parent.Lstat(opened.leaf)
 	if err != nil {
 		return nil, err
 	}
-	if !os.SameFile(st, current) || after.Size() != st.Size() || !after.ModTime().Equal(st.ModTime()) {
+	if current.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !current.Mode().IsRegular() ||
+		!os.SameFile(st, current) || after.Size() != st.Size() || !after.ModTime().Equal(st.ModTime()) {
 		return nil, errors.New("Workbook changed during reading; choose Reload")
 	}
 	return page, nil
