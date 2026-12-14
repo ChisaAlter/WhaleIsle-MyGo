@@ -203,8 +203,8 @@ func patchReferenceControl(c *ui.Context, m Model, view *patchViewState, item pa
 			label = fmt.Sprintf(word("将变更前第 %d 行加入草稿", "Add before line %d to draft"), line.number)
 		}
 		tip := label + "\n" + word("按住 Shift 选择范围起点，或使用右键菜单。", "Shift-click to start a range, or use the context menu.")
-		button := coss.Button(c, "+", coss.ButtonOptions{
-			Variant: coss.ButtonGhost, Size: coss.ButtonIconXS, Label: label,
+		button := coss.Button(c, "", coss.ButtonOptions{
+			Variant: coss.ButtonGhost, Size: coss.ButtonIconXS, Icon: coss.IconPlus, Label: label,
 			Key: struct{ Before bool }{line.before},
 		}).Size(diffDraftRefWidth, diffDraftRefWidth).Padding(0).Shrink(0).Unselectable().Tooltip(tip)
 		startByKey := button.Shortcut(ui.Shift, ui.KeyEnter)
