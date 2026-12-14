@@ -834,3 +834,58 @@ func TestNarrowPanelHunkHeaderChevronCenterActionsWrapAndResizeRemeasure(t *test
 	tt.Frame()
 	assertNarrowHunk("wrap-300")
 }
+
+func TestWidePanelFileHeaderKeepsSingleRowStableWhenChangesArrive(t *testing.T) {
+	i18n.SetLocale("en")
+	t.Cleanup(func() { i18n.SetLocale(i18n.DefaultLocale) })
+
+	path := "tracked.txt"
+	patch := "diff --git a/" + path + " b/" + path + "\nindex 1111111..2222222 100644\n--- a/" + path + "\n+++ b/" + path + "\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+	w := &Workbench{
+		Root:       "/repo",
+		Repository: true,
+		Loaded:     true,
+		Staged:     true,
+	}
+	text := patch
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: "/repo",
+		ThemeID:       theme.IDSystem,
+		Text:          &text,
+		OnOpenFile:    func(string) error { return nil },
+	}
+	st := diff.Style{
+		FontSize: 12,
+		FG:       ui.RGB(24, 24, 24),
+		Add:      ui.RGB(61, 153, 112),
+		Del:      ui.RGB(224, 102, 102),
+		Hunk:     ui.RGB(40, 90, 200),
+		File:     ui.RGB(120, 120, 120),
+		Muted:    ui.RGB(120, 120, 120),
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { paintPatchFiles(c, m, text, st) })
+	}, 800, 440)
+	// First frame measures viewportW=800; second frame settles into single-row wide header.
+	tt.Frame()
+	tt.Frame()
+
+	const reviewUnstage = "Review unstage hunk: tracked.txt #1"
+	before, ok := tt.Find(reviewUnstage)
+	if !ok {
+		t.Fatal("Review unstage button not found before Changes arrived")
+	}
+
+	// Simulate async finishReload populating w.Changes.
+	w.Changes = []git.Change{{Path: path, Index: 'M', Worktree: ' ', Added: 1, Deleted: 1}}
+	tt.Frame()
+
+	after, ok := tt.Find(reviewUnstage)
+	if !ok {
+		t.Fatal("Review unstage button not found after Changes arrived")
+	}
+	if diffY := after.Y - before.Y; diffY < -0.5 || diffY > 0.5 {
+		t.Fatalf("wide file header shifted hunk action vertically when Changes arrived: before=%+v after=%+v", before, after)
+	}
+}
