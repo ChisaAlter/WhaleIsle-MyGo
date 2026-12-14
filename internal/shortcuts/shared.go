@@ -15,6 +15,7 @@ var sharedIDs = map[string]string{
 	"sidebar.toggle": "sidebar.left.toggle", "tools.toggle": "surfaces.toggle", "terminal.toggle": "terminal.drawer.toggle",
 	"settings.open": "settings.open", "session.new": "session.new", "session.search": "session.search", "session.rename": "session.rename", "session.fork": "session.fork", "session.archive": "session.archive", "workspace.add": "workspace.add", "shortcuts.open": "shortcuts.open",
 	"page.close": "page.close", "page.refresh": "page.refresh", "sidebar.right.toggle": "sidebar.right.toggle",
+	"commandPalette.open": "commandPalette.open",
 }
 
 func CanonicalID(id string) string {

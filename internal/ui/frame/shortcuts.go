@@ -102,7 +102,7 @@ func registerPageCommandsPtr(c *ui.Context, m *Model) {
 	if m.ShortcutInputCaptured {
 		return
 	}
-	mainChildActive := m.Sizes != nil && m.Sizes.Workspace != nil && m.Sizes.Workspace.currentMainChildPtr(m) != nil
+	mainChildActive := isMainChildActive(m)
 	for _, entry := range resolvedPageCommands(m.PageShortcutBindings) {
 		if !pageCommandEnabled(m, mainChildActive, entry.id) {
 			continue
@@ -111,6 +111,29 @@ func registerPageCommandsPtr(c *ui.Context, m *Model) {
 			dispatchPageCommand(c, m, entry.id)
 		}
 	}
+}
+
+func isMainChildActive(m *Model) bool {
+	return m != nil && m.Sizes != nil && m.Sizes.Workspace != nil && m.Sizes.Workspace.currentMainChildPtr(m) != nil
+}
+
+// PageCommandEnabled reports whether a registered native page command can run
+// against the current frame model and active workspace child state.
+func PageCommandEnabled(m *Model, id string) bool {
+	if m == nil {
+		return false
+	}
+	return pageCommandEnabled(m, isMainChildActive(m), id)
+}
+
+// DispatchPageCommand runs one registered native page command against the
+// current frame model when enabled, returning true if dispatched.
+func DispatchPageCommand(c *ui.Context, m *Model, id string) bool {
+	if !PageCommandEnabled(m, id) {
+		return false
+	}
+	dispatchPageCommand(c, m, id)
+	return true
 }
 
 func pageCommandEnabled(m *Model, mainChildActive bool, id string) bool {
