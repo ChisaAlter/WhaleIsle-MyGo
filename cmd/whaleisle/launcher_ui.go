@@ -72,14 +72,9 @@ func (s *mainState) maybeStartupBlankSession(win *mygo.Window, sessions *session
 func (s *mainState) withStartupDiagnostics(m launcher.Model) launcher.Model {
 	l := s.launcherController()
 	s.mu.Lock()
-	sup := s.sup
 	win := s.win
 	s.mu.Unlock()
-	supID := ""
-	if sup != nil {
-		supID = "sup"
-	}
-	report, busy := l.StartupDiagnostics(false, supID, s.launcherSurfaceInvalidator(win))
+	report, busy := l.StartupDiagnostics(false, s.launcherSurfaceInvalidator(win))
 	m.StartupDiagnostics = report
 	m.StartupRepairBusy = busy
 	m = s.withStartupLogExport(m, func(status harness.Status, logs []string) {
@@ -88,12 +83,12 @@ func (s *mainState) withStartupDiagnostics(m launcher.Model) launcher.Model {
 		}
 	})
 	m.OnRefreshStartupDiagnostics = func() { l.StartupRepairNote("") }
-	m.OnRepairStartupSuspects = func() { l.RepairSuspects(report.Receipt, slices.Clone(report.RepairNames), supID) }
+	m.OnRepairStartupSuspects = func() { l.RepairSuspects(report.Receipt, slices.Clone(report.RepairNames)) }
 	m.OnSetStartupPluginEnabled = func(name string, enabled bool) {
-		l.ChangeStartupPlugins(report.Receipt, []string{name}, enabled, false, false, supID)
+		l.ChangeStartupPlugins(report.Receipt, []string{name}, enabled, false, false)
 	}
 	m.OnRemoveStartupPlugin = func(name string) {
-		l.ChangeStartupPlugins(report.Receipt, []string{name}, false, true, false, supID)
+		l.ChangeStartupPlugins(report.Receipt, []string{name}, false, true, false)
 	}
 	return m
 }

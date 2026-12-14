@@ -418,8 +418,10 @@ func (d mainLauncherDeps) Env() launcherctl.HostEnv {
 	asstGen := asst.ConversationGeneration()
 	d.s.mu.Lock()
 	defer d.s.mu.Unlock()
+	var supID any
 	var startLogs []string
 	if d.s.sup != nil {
+		supID = d.s.sup
 		startLogs = d.s.sup.CurrentStartLogs()
 	}
 	exclusive := d.s.currentRoute().IsExclusive() || asstOpen
@@ -442,6 +444,7 @@ func (d mainLauncherDeps) Env() launcherctl.HostEnv {
 		TaskRestartPending: d.s.taskRestartPending,
 		HostStarting:       d.s.bootStatus.State == harness.Starting,
 		HasSupervisor:      d.s.sup != nil,
+		SupervisorID:       supID,
 		HasSessions:        d.s.sessions != nil,
 		BootStatus:         d.s.bootStatus,
 		BootLogs:           d.s.bootLogSnapshot(),
@@ -494,12 +497,6 @@ func (d mainLauncherDeps) StopSupervisorIfPresent() {
 	if sup != nil {
 		sup.Stop()
 	}
-}
-
-func (d mainLauncherDeps) HasCurrentSupervisor() bool {
-	d.s.mu.Lock()
-	defer d.s.mu.Unlock()
-	return d.s.sup != nil
 }
 
 func (d mainLauncherDeps) WithTaskProtection(win launcherctl.WindowRef, reason string, fn func() error) bool {

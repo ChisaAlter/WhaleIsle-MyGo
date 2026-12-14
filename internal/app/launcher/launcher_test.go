@@ -19,11 +19,13 @@ import (
 
 	"whaleisle/internal/app/updater"
 	"whaleisle/internal/config"
+	desktopmarket "whaleisle/internal/desktop/market"
 	desktopupdate "whaleisle/internal/desktop/update"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/product"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/i18n"
 )
 
 type fakePathSetter struct {
@@ -41,8 +43,19 @@ func (f *fakePathSetter) SetLogsPath(p string)       { f.logs = p }
 func (f *fakePathSetter) SetUserDataRoot(r *os.Root) { f.userDataRoot = r }
 
 type stubSelectionDeps struct {
-	envMu sync.Mutex
-	env   HostEnv
+	envMu                sync.Mutex
+	env                  HostEnv
+	withTaskProtection   func(WindowRef, string, func() error) bool
+	onTaskRestartPending func(bool)
+	stopCalls            atomic.Int32
+	syncCalls            atomic.Int32
+	startCalls           atomic.Int32
+}
+
+func (s *stubSelectionDeps) setEnv(fn func(*HostEnv)) {
+	s.envMu.Lock()
+	defer s.envMu.Unlock()
+	fn(&s.env)
 }
 
 func (s *stubSelectionDeps) Env() HostEnv {
@@ -50,19 +63,28 @@ func (s *stubSelectionDeps) Env() HostEnv {
 	defer s.envMu.Unlock()
 	return s.env
 }
-func (s *stubSelectionDeps) LifecycleContext() context.Context                       { return context.Background() }
-func (s *stubSelectionDeps) Updater() *updater.Center                                { return nil }
-func (s *stubSelectionDeps) MarketBusy() bool                                        { return false }
-func (s *stubSelectionDeps) TryAcquireRepairSlot() (func(), bool)                    { return func() {}, true }
-func (s *stubSelectionDeps) TrySetTaskRestartPending(bool) bool                      { return true }
-func (s *stubSelectionDeps) ConfigureGenericComponents()                             {}
-func (s *stubSelectionDeps) SyncHarnessFromConfig()                                  {}
-func (s *stubSelectionDeps) StartHarnessWithConfig(config.Config)                    {}
-func (s *stubSelectionDeps) RestartSupervisorIfPresent()                             {}
-func (s *stubSelectionDeps) StopSupervisorIfPresent()                                {}
-func (s *stubSelectionDeps) HasCurrentSupervisor() bool                              { return false }
-func (s *stubSelectionDeps) WithTaskProtection(WindowRef, string, func() error) bool { return false }
-func (s *stubSelectionDeps) CloseTaskProtectedResources() error                      { return nil }
+func (s *stubSelectionDeps) LifecycleContext() context.Context    { return context.Background() }
+func (s *stubSelectionDeps) Updater() *updater.Center             { return nil }
+func (s *stubSelectionDeps) MarketBusy() bool                     { return false }
+func (s *stubSelectionDeps) TryAcquireRepairSlot() (func(), bool) { return func() {}, true }
+func (s *stubSelectionDeps) TrySetTaskRestartPending(pending bool) bool {
+	if s.onTaskRestartPending != nil {
+		s.onTaskRestartPending(pending)
+	}
+	return true
+}
+func (s *stubSelectionDeps) ConfigureGenericComponents()          {}
+func (s *stubSelectionDeps) SyncHarnessFromConfig()               { s.syncCalls.Add(1) }
+func (s *stubSelectionDeps) StartHarnessWithConfig(config.Config) { s.startCalls.Add(1) }
+func (s *stubSelectionDeps) RestartSupervisorIfPresent()          {}
+func (s *stubSelectionDeps) StopSupervisorIfPresent()             { s.stopCalls.Add(1) }
+func (s *stubSelectionDeps) WithTaskProtection(win WindowRef, reason string, fn func() error) bool {
+	if s.withTaskProtection != nil {
+		return s.withTaskProtection(win, reason, fn)
+	}
+	return false
+}
+func (s *stubSelectionDeps) CloseTaskProtectedResources() error { return nil }
 func (s *stubSelectionDeps) OpenStartupBlankSession(WindowRef, *session.Store, uint64, string) {
 }
 func (s *stubSelectionDeps) ObserveBridgeAlerts()           {}
@@ -1316,6 +1338,306 @@ func TestCommitDraftsDifferentialGuardAndStartupSelection(t *testing.T) {
 	if sc.ClaimStartupSelection(w, sess, receipt) {
 		t.Fatal("claimed while exclusive panel open")
 	}
+}
+
+func TestStartupDiagnosticsReceiptReflectsSupervisorIdentity(t *testing.T) {
+	prev := SetPortableDesktopRoot("")
+	t.Cleanup(func() { SetPortableDesktopRoot(prev) })
+	t.Cleanup(paths.ClearBoundIsolatedUserData)
+	t.Setenv("WHALEISLE_ISOLATED", "")
+
+	dataDir := t.TempDir()
+	t.Setenv(paths.EnvUserData, dataDir)
+	cfgStore, err := config.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(paths.WebProfileDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"dependencies":{"demo-plugin":"1.0.0"},"dsh":{"profile":{"bundles":["demo-plugin"]}}}`
+	if err := os.WriteFile(filepath.Join(paths.WebProfileDir(), "package.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &stubSelectionDeps{env: HostEnv{
+		ConfigStore: cfgStore,
+		BootStatus:  harness.Status{State: harness.Stopped, Generation: 1},
+	}}
+	c := NewController(d)
+
+	repNil, _ := c.StartupDiagnostics(true, nil)
+	if !repNil.InventoryReady || repNil.Receipt == "" {
+		t.Fatalf("expected ready diagnostics for nil supervisor, got %+v", repNil)
+	}
+
+	supA := &harness.Supervisor{}
+	supB := &harness.Supervisor{}
+	d.setEnv(func(e *HostEnv) {
+		e.HasSupervisor = true
+		e.SupervisorID = supA
+	})
+	repA1, _ := c.StartupDiagnostics(true, nil)
+	repA2, _ := c.StartupDiagnostics(true, nil)
+	if repA1.Receipt != repA2.Receipt {
+		t.Fatalf("same supervisor produced different receipts: %q vs %q", repA1.Receipt, repA2.Receipt)
+	}
+	if repA1.Receipt == repNil.Receipt {
+		t.Fatal("nil supervisor and non-nil supervisor produced identical receipts")
+	}
+
+	d.setEnv(func(e *HostEnv) {
+		e.SupervisorID = supB
+	})
+	repB, _ := c.StartupDiagnostics(true, nil)
+	if repB.Receipt == repA1.Receipt {
+		t.Fatal("distinct supervisor instances produced identical receipts")
+	}
+}
+
+func TestChangeStartupPluginsOfflineAndSupervisorIdentityGuards(t *testing.T) {
+	setupEnv := func(t *testing.T) (*config.Store, *stubSelectionDeps, *Controller) {
+		t.Helper()
+		prev := SetPortableDesktopRoot("")
+		t.Cleanup(func() { SetPortableDesktopRoot(prev) })
+		t.Cleanup(paths.ClearBoundIsolatedUserData)
+		t.Setenv("WHALEISLE_ISOLATED", "")
+
+		dataDir := t.TempDir()
+		t.Setenv(paths.EnvUserData, dataDir)
+		cfgStore, err := config.Open(dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(paths.WebProfileDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"dependencies":{"demo-plugin":"1.0.0"},"dsh":{"profile":{"bundles":["demo-plugin"]}}}`
+		if err := os.WriteFile(filepath.Join(paths.WebProfileDir(), "package.json"), []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		d := &stubSelectionDeps{env: HostEnv{
+			ConfigStore: cfgStore,
+			BootStatus:  harness.Status{State: harness.Stopped},
+		}}
+		c := NewController(d)
+		return cfgStore, d, c
+	}
+
+	runChange := func(t *testing.T, d *stubSelectionDeps, c *Controller, receipt string, names []string, enabled, remove, retry bool, beforeCommit func()) (bool, error) {
+		t.Helper()
+		done := make(chan struct{}, 1)
+		d.onTaskRestartPending = func(pending bool) {
+			if !pending {
+				select {
+				case done <- struct{}{}:
+				default:
+				}
+			}
+		}
+		var cbErr error
+		var did atomic.Bool
+		d.withTaskProtection = func(_ WindowRef, _ string, fn func() error) bool {
+			if beforeCommit != nil {
+				beforeCommit()
+			}
+			cbErr = fn()
+			ok := cbErr == nil
+			did.Store(ok)
+			return ok
+		}
+		c.ChangeStartupPlugins(receipt, names, enabled, remove, retry)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for ChangeStartupPlugins goroutine")
+		}
+		return did.Load(), cbErr
+	}
+
+	t.Run("offline-disable-and-enable-without-supervisor", func(t *testing.T) {
+		cfgStore, d, c := setupEnv(t)
+
+		rep, busy := c.StartupDiagnostics(true, nil)
+		if busy || !rep.InventoryReady {
+			t.Fatalf("unexpected diagnostics state: busy=%v report=%+v", busy, rep)
+		}
+		did, cbErr := runChange(t, d, c, rep.Receipt, []string{"demo-plugin"}, false, false, false, nil)
+		if !did || cbErr != nil {
+			t.Fatalf("offline disable failed: did=%v err=%v note=%q", did, cbErr, c.PanelState(nil, "").Note)
+		}
+		if got := cfgStore.Get().DisabledPlugins; !reflect.DeepEqual(got, []string{"demo-plugin"}) {
+			t.Fatalf("DisabledPlugins after offline disable = %v, want [demo-plugin]", got)
+		}
+		if d.startCalls.Load() != 0 {
+			t.Fatalf("expected no harness restart when offline, got %d", d.startCalls.Load())
+		}
+		if note := c.PanelState(nil, "").Note; !strings.Contains(note, i18n.T(i18n.KeyCmdUpdatedPlugins)) || !strings.Contains(note, "demo-plugin") {
+			t.Fatalf("unexpected note after offline disable: %q", note)
+		}
+
+		// Re-enable offline without supervisor.
+		rep2, _ := c.StartupDiagnostics(true, nil)
+		did, cbErr = runChange(t, d, c, rep2.Receipt, []string{"demo-plugin"}, true, false, false, nil)
+		if !did || cbErr != nil {
+			t.Fatalf("offline enable failed: did=%v err=%v note=%q", did, cbErr, c.PanelState(nil, "").Note)
+		}
+		if got := cfgStore.Get().DisabledPlugins; len(got) != 0 {
+			t.Fatalf("DisabledPlugins after offline enable = %v, want empty", got)
+		}
+		if d.startCalls.Load() != 0 {
+			t.Fatalf("expected no harness restart when offline, got %d", d.startCalls.Load())
+		}
+	})
+
+	t.Run("offline-uninstall-without-supervisor", func(t *testing.T) {
+		cfgStore, d, c := setupEnv(t)
+		if err := cfgStore.Update(func(cfg *config.Config) { cfg.DisabledPlugins = []string{"demo-plugin"} }); err != nil {
+			t.Fatal(err)
+		}
+		var uninstalled []string
+		origUninstall := offlinePluginUninstallFn
+		t.Cleanup(func() { offlinePluginUninstallFn = origUninstall })
+		offlinePluginUninstallFn = func(_ context.Context, name string, _ desktopmarket.InstallOptions) error {
+			uninstalled = append(uninstalled, name)
+			return nil
+		}
+
+		rep, _ := c.StartupDiagnostics(true, nil)
+		did, cbErr := runChange(t, d, c, rep.Receipt, []string{"demo-plugin"}, false, true, false, nil)
+		if !did || cbErr != nil {
+			t.Fatalf("offline uninstall failed: did=%v err=%v note=%q", did, cbErr, c.PanelState(nil, "").Note)
+		}
+		if !reflect.DeepEqual(uninstalled, []string{"demo-plugin"}) {
+			t.Fatalf("uninstalled = %v, want [demo-plugin]", uninstalled)
+		}
+		if got := cfgStore.Get().DisabledPlugins; len(got) != 0 {
+			t.Fatalf("DisabledPlugins after offline uninstall = %v, want empty", got)
+		}
+		if d.startCalls.Load() != 0 {
+			t.Fatalf("expected no harness restart on offline uninstall, got %d", d.startCalls.Load())
+		}
+		if note := c.PanelState(nil, "").Note; !strings.Contains(note, i18n.T(i18n.KeyCmdUpdatedPlugins)) {
+			t.Fatalf("unexpected note after offline uninstall: %q", note)
+		}
+	})
+
+	t.Run("reject-nil-to-supA-during-confirm", func(t *testing.T) {
+		cfgStore, d, c := setupEnv(t)
+		rep, _ := c.StartupDiagnostics(true, nil)
+		did, cbErr := runChange(t, d, c, rep.Receipt, []string{"demo-plugin"}, false, false, false, func() {
+			d.setEnv(func(e *HostEnv) {
+				e.HasSupervisor = true
+				e.SupervisorID = "supA"
+			})
+		})
+		if did || cbErr == nil {
+			t.Fatalf("expected nil->supA change to be rejected, got did=%v err=%v", did, cbErr)
+		}
+		if got := cfgStore.Get().DisabledPlugins; len(got) != 0 {
+			t.Fatalf("config mutated despite nil->supA rejection: %v", got)
+		}
+		if d.stopCalls.Load() != 0 || d.startCalls.Load() != 0 {
+			t.Fatalf("unexpected supervisor side effects: stop=%d start=%d", d.stopCalls.Load(), d.startCalls.Load())
+		}
+	})
+
+	t.Run("reject-supA-to-nil-during-confirm", func(t *testing.T) {
+		cfgStore, d, c := setupEnv(t)
+		d.setEnv(func(e *HostEnv) {
+			e.HasSupervisor = true
+			e.SupervisorID = "supA"
+			e.BootStatus = harness.Status{State: harness.Ready, Generation: 2}
+		})
+		rep, _ := c.StartupDiagnostics(true, nil)
+		did, cbErr := runChange(t, d, c, rep.Receipt, []string{"demo-plugin"}, false, false, false, func() {
+			d.setEnv(func(e *HostEnv) {
+				e.HasSupervisor = false
+				e.SupervisorID = nil
+				e.BootStatus = harness.Status{State: harness.Stopped}
+			})
+		})
+		if did || cbErr == nil {
+			t.Fatalf("expected supA->nil change to be rejected, got did=%v err=%v", did, cbErr)
+		}
+		if got := cfgStore.Get().DisabledPlugins; len(got) != 0 {
+			t.Fatalf("config mutated despite supA->nil rejection: %v", got)
+		}
+		if d.stopCalls.Load() != 0 || d.startCalls.Load() != 0 {
+			t.Fatalf("unexpected supervisor side effects: stop=%d start=%d", d.stopCalls.Load(), d.startCalls.Load())
+		}
+	})
+
+	t.Run("reject-supA-to-supB-during-confirm", func(t *testing.T) {
+		cfgStore, d, c := setupEnv(t)
+		d.setEnv(func(e *HostEnv) {
+			e.HasSupervisor = true
+			e.SupervisorID = "supA"
+			e.BootStatus = harness.Status{State: harness.Ready, Generation: 2}
+		})
+		rep, _ := c.StartupDiagnostics(true, nil)
+		did, cbErr := runChange(t, d, c, rep.Receipt, []string{"demo-plugin"}, false, false, false, func() {
+			d.setEnv(func(e *HostEnv) {
+				e.HasSupervisor = true
+				e.SupervisorID = "supB"
+				e.BootStatus = harness.Status{State: harness.Ready, Generation: 2}
+			})
+		})
+		if did || cbErr == nil {
+			t.Fatalf("expected supA->supB change to be rejected, got did=%v err=%v", did, cbErr)
+		}
+		if got := cfgStore.Get().DisabledPlugins; len(got) != 0 {
+			t.Fatalf("config mutated despite supA->supB rejection: %v", got)
+		}
+		if d.stopCalls.Load() != 0 || d.startCalls.Load() != 0 {
+			t.Fatalf("unexpected supervisor side effects: stop=%d start=%d", d.stopCalls.Load(), d.startCalls.Load())
+		}
+	})
+
+	t.Run("reject-config-store-replaced-during-confirm", func(t *testing.T) {
+		cfgStore, d, c := setupEnv(t)
+		otherStore, err := config.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, _ := c.StartupDiagnostics(true, nil)
+		did, cbErr := runChange(t, d, c, rep.Receipt, []string{"demo-plugin"}, false, false, false, func() {
+			d.setEnv(func(e *HostEnv) {
+				e.ConfigStore = otherStore
+			})
+		})
+		if did || cbErr == nil || cbErr.Error() != i18n.T(i18n.KeyCmdStartupRuntimeChanged) {
+			t.Fatalf("expected runtime-changed error on ConfigStore swap, got did=%v err=%v", did, cbErr)
+		}
+		if got := cfgStore.Get().DisabledPlugins; len(got) != 0 {
+			t.Fatalf("original config mutated despite ConfigStore swap: %v", got)
+		}
+	})
+
+	t.Run("online-disable-same-supervisor-succeeds-and-restarts", func(t *testing.T) {
+		cfgStore, d, c := setupEnv(t)
+		supA := &harness.Supervisor{}
+		d.setEnv(func(e *HostEnv) {
+			e.HasSupervisor = true
+			e.SupervisorID = supA
+			e.BootStatus = harness.Status{State: harness.Ready, Generation: 4}
+		})
+		rep, _ := c.StartupDiagnostics(true, nil)
+		did, cbErr := runChange(t, d, c, rep.Receipt, []string{"demo-plugin"}, false, false, false, nil)
+		if !did || cbErr != nil {
+			t.Fatalf("online disable with same supervisor failed: did=%v err=%v note=%q", did, cbErr, c.PanelState(nil, "").Note)
+		}
+		if got := cfgStore.Get().DisabledPlugins; !reflect.DeepEqual(got, []string{"demo-plugin"}) {
+			t.Fatalf("DisabledPlugins after online disable = %v, want [demo-plugin]", got)
+		}
+		if d.stopCalls.Load() != 1 || d.syncCalls.Load() != 1 || d.startCalls.Load() != 1 {
+			t.Fatalf("expected stop=1 sync=1 start=1, got stop=%d sync=%d start=%d", d.stopCalls.Load(), d.syncCalls.Load(), d.startCalls.Load())
+		}
+		if note := c.PanelState(nil, "").Note; !strings.Contains(note, i18n.T(i18n.KeyCmdUpdatedPlugins)) {
+			t.Fatalf("unexpected note after online disable: %q", note)
+		}
+	})
 }
 
 func TestHelperAuthoritativeDirsUnderRedirectedEnv(t *testing.T) {

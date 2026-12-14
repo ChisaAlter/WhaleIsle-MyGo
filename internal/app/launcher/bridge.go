@@ -23,6 +23,7 @@ type HostEnv struct {
 	TaskRestartPending bool
 	HostStarting       bool
 	HasSupervisor      bool
+	SupervisorID       any
 	HasSessions        bool
 	BootStatus         harness.Status
 	BootLogs           []string
@@ -65,7 +66,6 @@ type HostDeps interface {
 	StartHarnessWithConfig(cfg config.Config)
 	RestartSupervisorIfPresent()
 	StopSupervisorIfPresent()
-	HasCurrentSupervisor() bool
 
 	WithTaskProtection(win WindowRef, reason string, fn func() error) bool
 	CloseTaskProtectedResources() error
