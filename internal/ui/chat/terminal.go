@@ -82,6 +82,10 @@ func terminalPrompt(cwd, home string) string {
 
 func terminalPalette(c *ui.Context) ansi.Palette {
 	t := design.For(c)
+	magenta, brightMagenta := design.TW.Fuchsia700, design.TW.Fuchsia800
+	if t.IsDark() {
+		magenta, brightMagenta = design.TW.Fuchsia400, design.TW.Fuchsia300
+	}
 	return ansi.Palette{
 		Primary:          t.CodeForeground,
 		Tertiary:         t.MutedForeground,
@@ -97,6 +101,8 @@ func terminalPalette(c *ui.Context) ansi.Palette {
 		BrightBlue:       t.InfoForeground,
 		Cyan:             t.InfoForeground,
 		BrightCyan:       t.Info,
+		Magenta:          magenta,
+		BrightMagenta:    brightMagenta,
 	}
 }
 
