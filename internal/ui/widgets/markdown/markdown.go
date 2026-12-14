@@ -103,18 +103,29 @@ type Style struct {
 	ResolveFile func(string) string
 	// ResolveRevision invalidates cached file-link targets when ResolveFile
 	// results change for the same markdown source. Zero preserves default behavior.
-	ResolveRevision uint64
-	OnOpenFile      func(string)
-	codeSpanAt      func(int, string)
-	fileSpanAt      func(int, string)
-	blockAt         func(int, int, ast.Node)
-	maths           map[int]mathFormula
-	urlSpanAt       func(int, string)
-	urlTargets      map[int]string
-	lineHeight      float32
-	textWeight      int
-	textAlign       ui.Align
-	docInlines      map[ast.Node]cachedDocumentInlines
+	ResolveRevision  uint64
+	OnOpenFile       func(string)
+	codeSpanAt       func(int, string)
+	fileSpanAt       func(int, string)
+	blockAt          func(int, int, ast.Node)
+	maths            map[int]mathFormula
+	urlSpanAt        func(int, string)
+	urlTargets       map[int]string
+	lineHeight       float32
+	textWeight       int
+	textAlign        ui.Align
+	docInlines       map[ast.Node]cachedDocumentInlines
+	docSourceGen     uint64
+	listMarkerWidths *listMarkerWidthCache
+}
+
+var testMeasureTextHook func(c *ui.Context, maxWidth float32, spans ...ui.Span) (float32, float32)
+
+func measureMarkdownText(c *ui.Context, maxWidth float32, spans ...ui.Span) (float32, float32) {
+	if hook := testMeasureTextHook; hook != nil {
+		return hook(c, maxWidth, spans...)
+	}
+	return c.MeasureText(maxWidth, spans...)
 }
 
 func segmentText(seg text.Segment, src string) string {
