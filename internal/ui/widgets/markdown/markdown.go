@@ -91,11 +91,19 @@ type Style struct {
 	QuoteInset float32
 	// Code-card toolbar copy overrides the package's English defaults, so the
 	// conversation can localize them without changing other surfaces.
-	CopyLabel   string
-	CopiedLabel string
-	WrapLabel   string
-	NoWrapLabel string
-	CodeLabel   string
+	CopyLabel           string
+	CopiedLabel         string
+	WrapLabel           string
+	NoWrapLabel         string
+	CodeLabel           string
+	SendToTerminalLabel string
+	SentToTerminalLabel string
+	SaveCodeLabel       string
+	SavedCodeLabel      string
+	// OnSendCodeToTerminal and OnSaveCodeBlock optionally add 24px action seats
+	// to the standard code-card toolbar once streaming has settled.
+	OnSendCodeToTerminal func(language, code string)
+	OnSaveCodeBlock      func(language, code string)
 	// CodeWrapDefault opts a surface into wrapped code initially. The retained
 	// per-block toggle still wins after the user chooses wrap or unwrap.
 	CodeWrapDefault bool

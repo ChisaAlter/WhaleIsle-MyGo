@@ -206,6 +206,34 @@ func codeWrapLabels(st Style) (wrap, noWrap string) {
 	return wrap, noWrap
 }
 
+func codeSendToTerminalLabel(st Style) string {
+	if st.SendToTerminalLabel != "" {
+		return st.SendToTerminalLabel
+	}
+	return "Send to terminal"
+}
+
+func codeSentToTerminalLabel(st Style) string {
+	if st.SentToTerminalLabel != "" {
+		return st.SentToTerminalLabel
+	}
+	return "Sent to terminal"
+}
+
+func codeSaveLabel(st Style) string {
+	if st.SaveCodeLabel != "" {
+		return st.SaveCodeLabel
+	}
+	return "Save as file"
+}
+
+func codeSavedLabel(st Style) string {
+	if st.SavedCodeLabel != "" {
+		return st.SavedCodeLabel
+	}
+	return "Saved"
+}
+
 // listMarkerColor mirrors MarkdownText.module.css li::marker (label-secondary);
 // an unset Marker keeps the Muted fallback.
 func listMarkerColor(st Style) ui.Color {

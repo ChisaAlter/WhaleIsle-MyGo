@@ -31,4 +31,14 @@ var (
     <path d="M4.31152 8.7561H7.83046" stroke="currentColor" />
     <path d="M4.31152 11.3651H9.36598" stroke="currentColor" />
   </svg>`))
+	codeIconTerminal = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1.2">
+    <rect x="1.75" y="2.5" width="12.5" height="11" rx="2" stroke="currentColor" />
+    <path d="M4.5 6.25L7 8.25L4.5 10.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M8.5 10.25H11.5" stroke="currentColor" stroke-linecap="round" />
+  </svg>`))
+	codeIconSave = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1.2">
+    <path d="M8 2.25V10.25" stroke="currentColor" stroke-linecap="round" />
+    <path d="M5.25 7.75L8 10.5L10.75 7.75" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M2.5 11.25V12.5C2.5 13.0523 2.94772 13.5 3.5 13.5H12.5C13.0523 13.5 13.5 13.0523 13.5 12.5V11.25" stroke="currentColor" stroke-linecap="round" />
+  </svg>`))
 )

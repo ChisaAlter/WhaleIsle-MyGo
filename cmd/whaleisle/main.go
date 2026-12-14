@@ -480,6 +480,8 @@ type mainState struct {
 	terminalSessions          termui.Sessions
 	hostTerminals             hostterminal.Store
 	hostTerminalUI            termui.HostState
+	codeTerminalConfirm       pendingCodeTerminalConfirm
+	codeTerminalSendSeq       uint64
 	terminalShellsNote        string
 	localTerminalShells       []termui.ShellOption
 	localTerminalDefaultShell string
@@ -5332,7 +5334,7 @@ func mainView(c *ui.Context) {
 					hostReport := hoststate.Of(st)
 					frameModel := ui.Local(c.Root(), "main-frame-model", func() frame.Model { return frame.Model{} })
 					*frameModel = frame.Model{
-						ModalOverlayActive:    modalOverlayActive,
+						ModalOverlayActive:    modalOverlayActive || state.codeTerminalConfirmOpen(),
 						Media:                 mediaOwner,
 						HostNote:              hostReport.Note,
 						HostPlaceholder:       hostReport.Placeholder,
@@ -5825,6 +5827,14 @@ func mainView(c *ui.Context) {
 							state.mu.Unlock()
 							filesPaneOpen, rightPaneTab = true, "host-terminal"
 						},
+						OnSendCodeBlockToTerminal: func(language, code string) {
+							if state.requestSendCodeBlockToTerminal(win, sessions, &layout, st, snap.SelectedID, snap.ComposerSessionGeneration, code) {
+								filesPaneOpen, rightPaneTab = true, "host-terminal"
+							}
+						},
+						OnSaveCodeBlock: func(language, code string) {
+							state.saveCodeBlockWithDialog(win, sessions, snap.SelectedID, snap.ComposerSessionGeneration, workspaceRoot, language, code)
+						},
 						TerminalShellsNote:    termShellsNote,
 						TerminalShells:        termShells,
 						TerminalDefaultShell:  termDefaultShell,
@@ -6233,6 +6243,7 @@ func mainView(c *ui.Context) {
 			state.commitGitWorkbenchByRev(wbStart.revs.gitWorkbench, gitWorkbench)
 		}
 		paintSettingsOverlay()
+		state.paintCodeTerminalConfirm(c, sessions, st)
 
 	})
 }

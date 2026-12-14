@@ -109,6 +109,8 @@ type Model struct {
 	OnReadVisualReply            func(attachmentID string)
 	OnSaveVisualReply            func(attachmentID string)
 	OnCloseVisualReply           func()
+	OnSendCodeBlockToTerminal    func(language, code string)
+	OnSaveCodeBlock              func(language, code string)
 }
 
 // JumpToLatestButton renders a compact circular floating button anchored near
@@ -542,6 +544,8 @@ func conversationView(c *ui.Context, m Model) {
 										md.ResolveRevision = projectedFileMentionRevision(m.Snapshot, msg)
 									}
 									md.OnOpenFile = m.OnOpenDeliverable
+									md.OnSendCodeToTerminal = m.OnSendCodeBlockToTerminal
+									md.OnSaveCodeBlock = m.OnSaveCodeBlock
 									md.RenderFence = func(fctx *ui.Context, language, program string, offset int) bool {
 										return openUIFence(fctx, m, msg, language, program, offset)
 									}

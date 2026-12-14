@@ -91,6 +91,9 @@ const (
 	CauseWorkspaceFSAlreadyExists
 	CauseWorkspaceFSSymlinkEscape
 	CauseWorkspaceFSRenameIntoSelf
+
+	CauseHostTerminalInputTooLarge
+	CauseHostTerminalUnavailable
 )
 
 const (
@@ -165,6 +168,8 @@ const (
 	keyWorkspaceFSAlreadyExists  = "errcopy.workspace_fs_already_exists"
 	keyWorkspaceFSSymlinkEscape  = "errcopy.workspace_fs_symlink_escape"
 	keyWorkspaceFSRenameIntoSelf = "errcopy.workspace_fs_rename_into_self"
+	keyHostTerminalInputTooLarge = "errcopy.host_terminal_input_too_large"
+	keyHostTerminalUnavailable   = "errcopy.host_terminal_unavailable"
 )
 
 // causes is ordered: an earlier family claims a message that a later pattern
@@ -435,6 +440,12 @@ func init() {
 	i18n.Register(keyWorkspaceFSRenameIntoSelf,
 		"不能将文件夹重命名或移动到其自身内部。",
 		"A folder cannot be renamed or moved into itself.")
+	i18n.Register(keyHostTerminalInputTooLarge,
+		"代码片段超出 Host 终端单次输入大小上限，已取消发送。",
+		"This code snippet exceeds the Host terminal input size limit, so it was not sent.")
+	i18n.Register(keyHostTerminalUnavailable,
+		"Host 终端尚未就绪或连接已断开，请打开终端后重试。",
+		"The Host terminal is not ready or disconnected. Open the terminal and try again.")
 }
 
 // codeCauses maps the Host's stable failure codes onto causes, so one cause does
@@ -500,6 +511,8 @@ var codeCauses = map[string]Cause{
 	"WORKSPACE_FS_SYMLINK_ESCAPE":   CauseWorkspaceFSSymlinkEscape,
 	"WORKSPACE_FS_RENAME_INTO_SELF": CauseWorkspaceFSRenameIntoSelf,
 	"WORKSPACE_FS_PERMISSION":       CausePermission,
+	"HOST_TERMINAL_INPUT_TOO_LARGE": CauseHostTerminalInputTooLarge,
+	"HOST_TERMINAL_UNAVAILABLE":     CauseHostTerminalUnavailable,
 }
 
 // CodedError is implemented by typed domain errors that expose a stable
@@ -937,6 +950,10 @@ func keyFor(cause Cause) string {
 		return keyWorkspaceFSSymlinkEscape
 	case CauseWorkspaceFSRenameIntoSelf:
 		return keyWorkspaceFSRenameIntoSelf
+	case CauseHostTerminalInputTooLarge:
+		return keyHostTerminalInputTooLarge
+	case CauseHostTerminalUnavailable:
+		return keyHostTerminalUnavailable
 	default:
 		return keyUnknown
 	}

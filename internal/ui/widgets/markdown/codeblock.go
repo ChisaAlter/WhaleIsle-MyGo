@@ -96,6 +96,14 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 	if !copied.IsZero() && !now.Before(*copied) {
 		*copied = time.Time{}
 	}
+	sent := ui.Local(root, "sent-until", func() time.Time { return time.Time{} })
+	if !sent.IsZero() && !now.Before(*sent) {
+		*sent = time.Time{}
+	}
+	saved := ui.Local(root, "saved-until", func() time.Time { return time.Time{} })
+	if !saved.IsZero() && !now.Before(*saved) {
+		*saved = time.Time{}
+	}
 	highlight := ui.Local(root, "highlight", func() codeHighlightCache { return codeHighlightCache{} })
 	lineHeight := codeLineHeight(st)
 	bannerLineH := max(float32(18), lineHeight-1)
@@ -148,6 +156,26 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 							*copied = now.Add(codeCopiedDelay)
 						})
 					}
+					if !st.Streaming && st.OnSendCodeToTerminal != nil {
+						if !sent.IsZero() && now.Before(*sent) {
+							codeToolbarButton(c, codeIconCheck, codeSentToTerminalLabel(st), st, nil)
+						} else {
+							codeToolbarButton(c, codeIconTerminal, codeSendToTerminalLabel(st), st, func() {
+								st.OnSendCodeToTerminal(language, clipboardCode)
+								*sent = now.Add(codeCopiedDelay)
+							})
+						}
+					}
+					if !st.Streaming && st.OnSaveCodeBlock != nil {
+						if !saved.IsZero() && now.Before(*saved) {
+							codeToolbarButton(c, codeIconCheck, codeSavedLabel(st), st, nil)
+						} else {
+							codeToolbarButton(c, codeIconSave, codeSaveLabel(st), st, func() {
+								st.OnSaveCodeBlock(language, clipboardCode)
+								*saved = now.Add(codeCopiedDelay)
+							})
+						}
+					}
 				})
 			})
 		}
@@ -170,8 +198,17 @@ func paintCodeCard(c *ui.Context, language, code, clipboardCode string, st Style
 	})
 	// Schedule recovery via build-phase c.After so any enclosing Memo region
 	// stays live until the 1s confirmation expires, then returns to 0 Hz.
-	if !copied.IsZero() && now.Before(*copied) {
-		c.After(copied.Sub(now))
+	var nextExpiry time.Duration
+	for _, until := range []time.Time{*copied, *sent, *saved} {
+		if !until.IsZero() && now.Before(until) {
+			d := until.Sub(now)
+			if nextExpiry == 0 || d < nextExpiry {
+				nextExpiry = d
+			}
+		}
+	}
+	if nextExpiry > 0 {
+		c.After(nextExpiry)
 	}
 }
 
