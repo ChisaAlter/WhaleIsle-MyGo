@@ -3213,6 +3213,7 @@ func mainView(c *ui.Context) {
 	gitPROpen := gitPRSnap.Open
 	gitPRReport := gitPRSnap.Report
 	gitPRBusy := gitPRSnap.Busy
+	gitPRReview := gitSnap.PRReview
 	fileTabs := state.fileTabs
 	gitWorkbench := state.gitWorkbench
 	fileExpanded := state.fileExpanded
@@ -3403,6 +3404,13 @@ func mainView(c *ui.Context) {
 		gitCommitOpen, gitPROpen = false, false
 		gitCommitDraft = rawGitCommitDraft
 		gitWorkbench.RetireLocalWorkspace()
+		if gitPRReview.Active {
+			gitCtl.ClosePRReview()
+			gitPRReview = gitwork.PRReviewSnapshot{}
+		}
+	} else if gitPRReview.Active && (gitPRReview.Root != gitRoot || !filesPaneOpen) {
+		gitCtl.ClosePRReview()
+		gitPRReview = gitwork.PRReviewSnapshot{}
 	}
 	gitChanged := gitCtl.Refresh(gitRoot)
 	prRefreshed := false
@@ -3420,6 +3428,7 @@ func mainView(c *ui.Context) {
 		gitPROpen = gitPRSnap.Open
 		gitPRReport = gitPRSnap.Report
 		gitPRBusy = gitPRSnap.Busy
+		gitPRReview = refreshed.PRReview
 	}
 	th := theme.Resolve(themeID)
 	systemDark := mygo.Theme.IsDark()
@@ -3640,40 +3649,81 @@ func mainView(c *ui.Context) {
 				},
 			})
 			prCurrent := ""
+			prCurrentBranch := ""
+			var prCurrentBadges []chrome.PRBadge
+			var prCurrentNumber int
+			var prCurrentDraft bool
 			if gitPRReport.Current != nil {
-				prCurrent = desktopgit.FormatPRInfo(*gitPRReport.Current)
+				cur := *gitPRReport.Current
+				prCurrent = desktopgit.FormatPRInfo(cur)
+				prCurrentBranch = prBranchFlow(cur)
+				prCurrentBadges = prInfoBadges(cur)
+				prCurrentNumber = cur.Number
+				prCurrentDraft = cur.IsDraft
 			}
-			var recent []chrome.PRListItem
-			for _, item := range gitPRReport.Recent {
-				info := item
-				label := desktopgit.FormatPRInfo(info)
-				n := info.Number
-				row := chrome.PRListItem{Label: label}
-				if st.State == harness.Ready && root != "" && !gitBusy && !gitPRBusy && n > 0 {
-					row.CheckoutLabel = i18n.T(i18n.KeyGitPRCheckout)
-					row.OnCheckout = func() {
-						if gitCurrent() {
-							gitCtl.PRCheckout(root, n)
-						}
+			openInlinePRReview := func(n int) {
+				if st.State != harness.Ready || root == "" || n <= 0 || !gitCurrent() {
+					return
+				}
+				gitCtl.ClosePR()
+				state.mu.Lock()
+				state.filesPaneOpen = true
+				state.rightPaneTab = "diff"
+				state.mu.Unlock()
+				rightPaneTab, gitPROpen = "diff", false
+				gitCtl.OpenPRReview(root, n)
+				if win != nil {
+					win.Invalidate()
+				}
+			}
+			checkoutPR := func(n int) {
+				if gitCurrent() {
+					gitCtl.PRCheckout(root, n)
+				}
+			}
+			canActOnPR := st.State == harness.Ready && root != "" && !gitBusy && !gitPRBusy
+			prGroups := buildPRPanelGroups(gitPRReport, canActOnPR, openInlinePRReview, checkoutPR)
+			var onCurrentReview func()
+			var currentReviewLabel string
+			if canActOnPR && prCurrentNumber > 0 {
+				currentReviewLabel = i18n.Pick("内联审查", "Inline review")
+				n := prCurrentNumber
+				onCurrentReview = func() { openInlinePRReview(n) }
+			}
+			var onCurrentReady func()
+			var currentReadyLabel string
+			if canActOnPR && prCurrentNumber > 0 && prCurrentDraft {
+				currentReadyLabel = i18n.Pick("转为可审阅", "Mark ready")
+				n := prCurrentNumber
+				onCurrentReady = func() {
+					if gitCurrent() {
+						gitCtl.MarkPRReady(root, n)
 					}
 				}
-				recent = append(recent, row)
 			}
 			chrome.DrawPRPanel(c, titleColors, gitPROpen, chrome.PRPanel{
 				CurrentLabel:  prCurrent,
+				CurrentBranch: prCurrentBranch,
+				CurrentBadges: prCurrentBadges,
 				MissingGH:     gitPRReport.MissingGH,
 				MissingGHText: i18n.T(i18n.KeyGitPRNoGH),
 				EmptyText:     i18n.T(i18n.KeyGitPRNone),
 				RefreshLabel:  i18n.T(i18n.KeyGitPRRefresh),
-				ViewLabel:     i18n.T(i18n.KeyGitPRView),
+				RefreshBusy:   gitPRBusy,
+				ReviewLabel:   currentReviewLabel,
+				ReadyLabel:    currentReadyLabel,
+				ReadyBusy:     gitPRReview.ActionBusy,
+				ViewLabel:     i18n.Pick("浏览器打开", "Open in browser"),
 				CreateLabel:   i18n.T(i18n.KeyGitPRCreate),
 				CloseLabel:    i18n.T(i18n.KeyGitPRClose),
-				Recent:        recent,
+				Groups:        prGroups,
 				OnRefresh: func() {
 					if root != "" && gitCurrent() {
 						gitCtl.RefreshPR(root, true)
 					}
 				},
+				OnReview: onCurrentReview,
+				OnReady:  onCurrentReady,
 				OnView: func() {
 					if st.State == harness.Ready && root != "" && !gitBusy && gitCurrent() {
 						gitCtl.PRView(root)
@@ -5501,10 +5551,16 @@ func mainView(c *ui.Context) {
 						OnOpenAgentDocument: func(token uint64, address session.AgentSessionAddress, path string) {
 							state.openAgentDocument(sessions, token, address, path)
 						},
-						GoalDraft:          &goalDraft,
-						DiffPath:           &diffPath,
-						DiffText:           &diffText,
-						DiffErr:            &diffErr,
+						GoalDraft:    &goalDraft,
+						DiffPath:     &diffPath,
+						DiffText:     &diffText,
+						DiffErr:      &diffErr,
+						DiffPRReview: buildDiffPRReviewModel(gitPRReview, gitCtl, gitRoot, gitCurrent),
+						OnOpenPRReview: func(n int) {
+							if st.State == harness.Ready && gitRoot != "" && n > 0 && gitCurrent() {
+								gitCtl.OpenPRReview(gitRoot, n)
+							}
+						},
 						PlanBoardOpen:      &planBoardOpen,
 						TodoPanelCollapsed: &todoPanelCollapsed,
 						ChatPaneTab:        &chatPaneTab,

@@ -228,6 +228,8 @@ func rightPane(c *ui.Context, m Model) {
 				PathFilter:       m.DiffPath,
 				Text:             m.DiffText,
 				ErrMsg:           m.DiffErr,
+				PRReview:         m.DiffPRReview,
+				OnOpenPRReview:   m.OnOpenPRReview,
 			})
 			return
 		}

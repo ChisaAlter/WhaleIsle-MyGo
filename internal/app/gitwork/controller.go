@@ -64,6 +64,46 @@ type PRSnapshot struct {
 	At     time.Time
 }
 
+// PRReviewCheck is one CI check item in an active inline PR review.
+type PRReviewCheck struct {
+	Name     string
+	State    string
+	Bucket   string
+	Link     string
+	Workflow string
+}
+
+// PRReviewSnapshot is the frame-local view of an active inline PR review in
+// the right-pane diff workbench.
+type PRReviewSnapshot struct {
+	Active         bool
+	Root           string
+	Number         int
+	Title          string
+	Body           string
+	URL            string
+	Host           string
+	Repository     string
+	State          string
+	IsDraft        bool
+	ReviewDecision string
+	Mergeable      string
+	HeadRefName    string
+	BaseRefName    string
+	UpdatedAt      string
+	CheckSummary   desktopgit.PRCheckSummary
+	Checks         []PRReviewCheck
+	ChecksLoaded   bool
+	ChecksLoading  bool
+	ChecksErr      string
+	Patch          string
+	PatchTruncated bool
+	DiffLoading    bool
+	DiffErr        string
+	ActionBusy     bool
+	ActionErr      string
+}
+
 // Snapshot is the frame-local view of all title-bar Git and PR state.
 type Snapshot struct {
 	Branch           string
@@ -80,6 +120,7 @@ type Snapshot struct {
 	CommitGenerating bool
 	CommitGenErr     string
 	PR               PRSnapshot
+	PRReview         PRReviewSnapshot
 }
 
 // Writeback captures the user-editable title-bar fields diffed at the end of a
@@ -112,11 +153,26 @@ type Controller struct {
 	checkedAt        time.Time
 	refresh          *refreshRead
 
-	prOpen   bool
-	prBusy   bool
-	prReport desktopgit.PRReport
-	prRoot   string
-	prAt     time.Time
+	prOpen         bool
+	prBusy         bool
+	prReport       desktopgit.PRReport
+	prRoot         string
+	prAt           time.Time
+	prReview       PRReviewSnapshot
+	prReviewGen    uint64
+	prReviewCancel context.CancelFunc
+	prChecksGen    uint64
+	prChecksCancel context.CancelFunc
+	prActionGen    uint64
+	prActionCancel context.CancelFunc
+
+	// Optional hooks for deterministic unit tests (nil in production).
+	fetchPRDetailFn func(ctx context.Context, root string, number int) desktopgit.PRStatus
+	fetchPRDiffFn   func(ctx context.Context, root string, number int) desktopgit.PRDiffResult
+	fetchPRChecksFn func(ctx context.Context, root string, number int) desktopgit.PRChecksResult
+	markPRReadyFn   func(ctx context.Context, root string, number int) desktopgit.PRStatus
+	editPRFn        func(ctx context.Context, root string, number int, title, body string) desktopgit.PRStatus
+	refreshPRFn     func(ctx context.Context, root string) desktopgit.PRReport
 
 	commitGenerating bool
 	commitGenErr     string
@@ -204,6 +260,7 @@ func (c *Controller) snapshotLocked() Snapshot {
 			Root:   c.prRoot,
 			At:     c.prAt,
 		},
+		PRReview: clonePRReviewSnapshot(c.prReview),
 	}
 }
 
@@ -364,17 +421,35 @@ func FirstLine(s string) string {
 	return s
 }
 
-// PRSummary formats the compact pull-request badge summary for rep.
+// PRSummary formats the compact pull-request badge summary for rep, including
+// draft state and CI check rollup status when available.
 func PRSummary(rep desktopgit.PRReport) string {
 	if rep.MissingGH {
 		return ""
 	}
 	if rep.Current != nil {
 		p := *rep.Current
-		if p.Number > 0 && strings.TrimSpace(p.State) != "" {
-			return fmt.Sprintf("#%d %s", p.Number, p.State)
+		var base string
+		if p.Number > 0 && p.IsDraft {
+			base = fmt.Sprintf("#%d DRAFT", p.Number)
+		} else if p.Number > 0 && strings.TrimSpace(p.State) != "" {
+			base = fmt.Sprintf("#%d %s", p.Number, p.State)
+		} else {
+			base = desktopgit.FormatPRInfo(p)
 		}
-		return desktopgit.FormatPRInfo(p)
+		if base == "" {
+			return ""
+		}
+		switch p.CheckSummary() {
+		case desktopgit.PRChecksPassing:
+			return base + " · CI ✓"
+		case desktopgit.PRChecksFailing:
+			return base + " · CI ✗"
+		case desktopgit.PRChecksPending:
+			return base + " · CI …"
+		default:
+			return base
+		}
 	}
 	return ""
 }

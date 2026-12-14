@@ -106,3 +106,67 @@ func TestTitleBarPRSummaryAndPanelToggle(t *testing.T) {
 		t.Fatalf("missing PR panel toggle; texts = %q", tt.Texts())
 	}
 }
+
+func TestPRPanelGroupsBadgesAndInlineActions(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		DrawPRPanel(c, DefaultTitleBarColors(), true, PRPanel{
+			CurrentLabel:  "#12 Inline review",
+			CurrentBranch: "feat/pr → main",
+			CurrentBadges: []PRBadge{
+				{Label: "Draft", Tone: PRBadgeWarning},
+				{Label: "CI pass", Tone: PRBadgeSuccess},
+				{Label: "Approved", Tone: PRBadgeSuccess},
+			},
+			ReviewLabel: "Inline review",
+			ReadyLabel:  "Mark ready",
+			ViewLabel:   "Open in browser",
+			Groups: []PRPanelGroup{
+				{
+					Title: "Needs review",
+					Items: []PRListItem{{
+						Label:         "#20 Fix auth",
+						BranchFlow:    "fix/auth → main",
+						Badges:        []PRBadge{{Label: "CI fail", Tone: PRBadgeError}},
+						ReviewLabel:   "Inline review",
+						OnReview:      func() {},
+						CheckoutLabel: "Checkout",
+						OnCheckout:    func() {},
+					}},
+				},
+				{
+					Title: "Created by me",
+					Items: []PRListItem{{
+						Label:       "#19 Refactor",
+						ReviewLabel: "Inline review",
+						OnReview:    func() {},
+					}},
+				},
+			},
+			OnReview: func() {},
+			OnReady:  func() {},
+			OnView:   func() {},
+		})
+	}, 960, 260)
+
+	for _, want := range []string{
+		"#12 Inline review",
+		"feat/pr → main",
+		"Draft",
+		"CI pass",
+		"Approved",
+		"Inline review",
+		"Mark ready",
+		"Needs review",
+		"#20 Fix auth",
+		"CI fail",
+		"Created by me",
+		"#19 Refactor",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q; texts = %q", want, tt.Texts())
+		}
+	}
+}
