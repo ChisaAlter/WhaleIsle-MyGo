@@ -181,6 +181,7 @@ func agentPresetRosterPane(c *ui.Context, a *AgentPresetsAccess, roster session.
 							} else {
 								card = card.Border(.667, cardBorder).Background(modelWell(c).Alpha(.8))
 							}
+							settingsSearchTarget(c, "preset-row/"+row.ID, agentPresetCardName(row), card)
 							card.Children(func() {
 								main := ui.ButtonBase(c).Label(providerCopy("设为新任务默认", "Set as new task default")+" · "+label).FillWidth().MinWidth(0).AlignItems(ui.Start).Padding(design.Sp(3.5), design.Sp(4), design.Sp(3), design.Sp(4)).Cursor(ui.CursorPointer).Disabled(a.Selected == nil || !roster.Loaded || !roster.Writable || roster.Busy || row.Hidden || row.Broken != "")
 								main.Children(func() {

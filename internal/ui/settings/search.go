@@ -175,7 +175,75 @@ func searchEntries(m Model) []searchEntry {
 	entries = appendSkillSearchEntries(entries, m)
 	entries = appendModelProviderSearchEntries(entries, m)
 	entries = appendShortcutSearchEntries(entries, m)
+	entries = appendAgentPresetSearchEntries(entries, m)
+	entries = appendPluginSearchEntries(entries, m)
 	return entries
+}
+
+func appendAgentPresetSearchEntries(entries []searchEntry, m Model) []searchEntry {
+	if m.AgentPresets == nil || m.AgentPresets.Manager == nil {
+		return entries
+	}
+	snap := m.AgentPresets.Manager.View()
+	for _, row := range snap.Rows {
+		if m.AgentPresets.DisableDeveloperTools && row.RequiresCodingTools {
+			continue
+		}
+		if row.Hidden && row.Broken == "" {
+			continue
+		}
+		title := agentPresetCardName(row)
+		_, desc := agentPresetDisplay(row)
+		parts := make([]string, 0, 2)
+		if row.ID != "" && row.ID != title {
+			parts = append(parts, row.ID)
+		}
+		if desc != "" {
+			parts = append(parts, desc)
+		}
+		entries = append(entries, searchEntry{
+			section: SectionAgentPresets,
+			title:   title,
+			detail:  strings.Join(parts, " · "),
+			target:  "preset-row/" + row.ID,
+		})
+	}
+	return entries
+}
+
+func appendPluginSearchEntries(entries []searchEntry, m Model) []searchEntry {
+	if m.Plugins == nil {
+		return entries
+	}
+	inv := m.Plugins.Inventory
+	seen := map[string]bool{}
+	for _, row := range m.Plugins.Rows {
+		name := strings.TrimSpace(row.Name)
+		if name == "" {
+			continue
+		}
+		dedup := strings.ToLower(name)
+		if seen[dedup] {
+			continue
+		}
+		seen[dedup] = true
+		detail := pluginStatusLabel(row)
+		if row.ReadOnlyReason != "" {
+			detail = pluginReasonLabel(row.ReadOnlyReason)
+		}
+		entries = append(entries, searchEntry{
+			section: SectionPlugins,
+			title:   row.Name,
+			detail:  detail,
+			target:  "builtin-plugin/" + row.Name,
+			prepare: func() {
+				if inv != nil && strings.TrimSpace(inv.Snapshot.Query) != "" && inv.OnQuery != nil {
+					inv.OnQuery("")
+				}
+			},
+		})
+	}
+	return appendPluginInventorySearchEntries(entries, inv, seen)
 }
 
 func appendMCPSearchEntries(entries []searchEntry, m Model) []searchEntry {
@@ -463,8 +531,23 @@ func settingsSearchResults(c *ui.Context, m Model, snap store.ViewState, query s
 			FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).TextColor(muted)
 		return
 	}
+	search := settingsSearchState(c)
+	highlight := search.Highlight
+	if highlight < 0 || highlight >= len(matches) {
+		highlight = 0
+		search.Highlight = 0
+	}
+	t := tk(c)
+	activeFill := hover
+	hoverFill := hover.Alpha(0.55)
+	if settingsGlassActive(t) {
+		glassHover, _, glassSel := settingsGlassListWash(t.IsDark())
+		hoverFill = glassHover
+		activeFill = glassSel
+	}
 	ui.Column(c.Key("settings-search-results")).FillWidth().MinWidth(0).Padding(design.Sp(2.5), 0, 0, 0).Gap(design.Sp(1)).Children(func() {
 		for index, entry := range matches {
+			highlighted := index == highlight
 			detail := entry.detail
 			if entry.value != nil {
 				detail = entry.value(m)
@@ -476,16 +559,27 @@ func settingsSearchResults(c *ui.Context, m Model, snap store.ViewState, query s
 			button := ui.ButtonBase(c.Key(fmt.Sprintf("settings-search-%d-%s", index, entry.title))).Label(entry.title).
 				FillWidth().MinWidth(0).Height(60).Shrink(0).Padding(design.Sp(2.5), design.Sp(3)).Radius(design.SettingsRadiusCard).BorderWidth(0).Background(ui.Transparent).
 				AlignItems(ui.Start).Cursor(ui.CursorPointer).FocusRing(false)
+			if highlighted {
+				button.Selected(true)
+			}
 			button.Children(func() {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(0).Children(func() {
 					ui.Text(c, entry.title).FillWidth().FontSize(theme.InterfaceSize(14)).FixedLineHeight(theme.InterfaceSize(22)).FontWeight(500).TextColor(fg).SingleLine()
 					ui.Text(c, subtitle).FillWidth().FontSize(theme.InterfaceSize(12)).FixedLineHeight(theme.InterfaceSize(18)).TextColor(muted).SingleLine()
 				})
 			})
-			if button.Hovered() {
-				button.Background(hover)
+			switch {
+			case highlighted:
+				button.Background(activeFill)
+			case button.Hovered():
+				button.Background(hoverFill)
 			}
-			coss.ApplyFocusRing(c, button, coss.FocusRingOptions{Radius: design.SettingsRadiusCard, Inset: true})
+			ringOn := highlighted || button.FocusVisible()
+			coss.ApplyFocusRing(c, button, coss.FocusRingOptions{Radius: design.SettingsRadiusCard, Inset: true, Visible: &ringOn})
+			if highlighted && search.ScrollToHit {
+				button.ScrollIntoView()
+				search.ScrollToHit = false
+			}
 			if button.Clicked() {
 				activateSettingsSearchEntry(c, m, snap, entry, clear)
 			}
