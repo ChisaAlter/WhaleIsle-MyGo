@@ -85,9 +85,7 @@ func (s *mainState) claimDeferredProfile() bool {
 		mygo.App.Quit()
 		return false
 	}
-	s.mu.Lock()
-	s.releaseProfile = release
-	s.mu.Unlock()
+	s.setProfileReleaser(release)
 	return true
 }
 

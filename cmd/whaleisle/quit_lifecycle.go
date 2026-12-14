@@ -185,8 +185,33 @@ func (s *mainState) finalizeQuit(sup *harness.Supervisor) {
 	s.stopWithClosingOverlay(win, sup)
 	s.mu.Lock()
 	s.quitCleanupFinished = true
-	// The profile lock is normally held by main's defer; startup that had to
-	// warn about the data location claims it later, so release it here.
+	s.mu.Unlock()
+	s.releaseProfileLock()
+}
+
+// setProfileReleaser stores the desktop profile lock releaser on mainState.
+// If a previous releaser was stored, it is invoked outside mainState.mu.
+func (s *mainState) setProfileReleaser(release func()) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	prev := s.releaseProfile
+	s.releaseProfile = release
+	s.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
+}
+
+// releaseProfileLock idempotently releases the desktop profile lock outside
+// mainState.mu so finalizeQuit, App.OnQuit, runAppWithHostCleanup, and main's
+// defer can all invoke it safely without deadlocking or double-releasing.
+func (s *mainState) releaseProfileLock() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
 	release := s.releaseProfile
 	s.releaseProfile = nil
 	s.mu.Unlock()
@@ -379,9 +404,28 @@ func registerHostShutdownHook(onAppQuit func(func()) func(), state *mainState) {
 	onAppQuit(state.stopSupervisorOnQuit)
 }
 
+// registerAppQuitFlushAndProfileReleaseHook flushes pending config and resume
+// checkpoint writes on app quit and then releases the desktop profile lock.
+// Registering it after registerHostShutdownHook preserves FIFO order so Host
+// teardown and persistence complete before mygo.App.finish() can relaunch.
+func registerAppQuitFlushAndProfileReleaseHook(onAppQuit func(func()) func(), state *mainState) {
+	if state == nil || onAppQuit == nil {
+		return
+	}
+	onAppQuit(func() {
+		if err := state.flushPendingConfigWrites(); err != nil {
+			log.Println("config flush on app quit:", err)
+		}
+		if err := state.flushAndCloseResumeCheckpoint(); err != nil {
+			log.Println("resume checkpoint flush on app quit:", err)
+		}
+		state.releaseProfileLock()
+	})
+}
+
 // runAppWithHostCleanup executes the application event loop and ensures the
-// Host supervisor is stopped on both normal and error returns before main
-// exits or calls log.Fatal.
+// Host supervisor is stopped and the desktop profile lock is released on both
+// normal and error returns before main exits or calls log.Fatal.
 func runAppWithHostCleanup(run func() error, state *mainState) error {
 	var err error
 	if run != nil {
@@ -389,6 +433,7 @@ func runAppWithHostCleanup(run func() error, state *mainState) error {
 	}
 	if state != nil {
 		state.stopSupervisorOnQuit()
+		state.releaseProfileLock()
 	}
 	return err
 }

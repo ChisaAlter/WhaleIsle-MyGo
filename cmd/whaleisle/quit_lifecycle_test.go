@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"whaleisle/internal/config"
 	"whaleisle/internal/desktop/previewprocess"
 	desktopwebview "whaleisle/internal/desktop/webview"
 	"whaleisle/internal/harness"
 	"whaleisle/internal/harness/installctrl"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/recovery"
 	"whaleisle/internal/ui/browserpreview"
 	"whaleisle/internal/ui/frame"
@@ -476,5 +478,232 @@ func TestStopSupervisorOnQuitPreventsDelayedLaunchRace(t *testing.T) {
 
 	if started.Load() {
 		t.Fatal("delayed launch callback proceeded after stopSupervisorOnQuit marked quitting")
+	}
+}
+
+func TestProfileLockOwnershipIdempotentAndLockFree(t *testing.T) {
+	// Nil receiver must not panic.
+	var nilState *mainState
+	nilState.setProfileReleaser(func() {})
+	nilState.releaseProfileLock()
+
+	var s mainState
+	var firstCalls, secondCalls atomic.Int32
+	var lockHeld atomic.Bool
+
+	s.setProfileReleaser(func() {
+		if !s.mu.TryLock() {
+			lockHeld.Store(true)
+		} else {
+			s.mu.Unlock()
+		}
+		firstCalls.Add(1)
+	})
+	// Replacing an existing releaser must release the previous one outside s.mu.
+	s.setProfileReleaser(func() {
+		if !s.mu.TryLock() {
+			lockHeld.Store(true)
+		} else {
+			s.mu.Unlock()
+		}
+		secondCalls.Add(1)
+	})
+	if firstCalls.Load() != 1 {
+		t.Fatalf("replaced releaser calls = %d, want 1", firstCalls.Load())
+	}
+
+	// Concurrent/repeated calls across finalizeQuit, OnQuit, runAppWithHostCleanup,
+	// and defer must invoke the stored releaser exactly once and never hold s.mu.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.releaseProfileLock()
+		}()
+	}
+	wg.Wait()
+	if secondCalls.Load() != 1 {
+		t.Fatalf("releaseProfileLock invoked releaser %d times, want 1", secondCalls.Load())
+	}
+	if lockHeld.Load() {
+		t.Fatal("mainState.mu was held while invoking profile lock releaser")
+	}
+}
+
+func TestNormalStartupProfileLockReleasedByFinalizeQuit(t *testing.T) {
+	profile := t.TempDir()
+	t.Setenv("WHALEISLE_ISOLATED", "")
+	t.Setenv(paths.EnvUserData, profile)
+
+	release, err := claimDesktopProfile()
+	if err != nil {
+		t.Fatalf("claimDesktopProfile: %v", err)
+	}
+	t.Cleanup(release)
+
+	var s mainState
+	s.setProfileReleaser(release)
+	defer s.releaseProfileLock()
+
+	if dup, err := claimDesktopProfile(); err == nil {
+		dup()
+		t.Fatal("second claimDesktopProfile unexpectedly succeeded while lock was held")
+	}
+
+	var onQuitCallbacks []func()
+	registerHostShutdownHook(func(fn func()) func() {
+		onQuitCallbacks = append(onQuitCallbacks, fn)
+		return func() {}
+	}, &s)
+	registerAppQuitFlushAndProfileReleaseHook(func(fn func()) func() {
+		onQuitCallbacks = append(onQuitCallbacks, fn)
+		return func() {}
+	}, &s)
+
+	s.finalizeQuit(nil)
+
+	// Immediately after finalizeQuit, a new process (or external tool) must be
+	// able to claim the profile lock before App.Quit/Relaunch or main() returns.
+	reclaimed, err := claimDesktopProfile()
+	if err != nil {
+		t.Fatalf("claimDesktopProfile after finalizeQuit failed: %v", err)
+	}
+	reclaimed()
+
+	// Subsequent OnQuit, runAppWithHostCleanup, and defer calls must remain idempotent.
+	for _, fn := range onQuitCallbacks {
+		fn()
+	}
+	if err := runAppWithHostCleanup(func() error { return nil }, &s); err != nil {
+		t.Fatalf("runAppWithHostCleanup: %v", err)
+	}
+	s.releaseProfileLock()
+}
+
+func TestAppOnQuitBypassFlushesConfigAndResumeCheckpointBeforeReleasingProfile(t *testing.T) {
+	s, q, tab, dir := checkpointFixture(t)
+	t.Setenv("WHALEISLE_ISOLATED", "")
+	t.Setenv(paths.EnvUserData, dir)
+
+	cfgStore, err := config.Open(dir)
+	if err != nil {
+		t.Fatalf("config.Open: %v", err)
+	}
+	s.cfgStore = cfgStore
+	t.Cleanup(func() {
+		s.configWriterMu.Lock()
+		w := s.configWriter
+		s.configWriterMu.Unlock()
+		if w != nil {
+			_ = w.Close()
+		}
+	})
+
+	// Queue a debounced config change and a pending resume checkpoint.
+	s.enqueueConfigUpdate(cfgStore, func(c *config.Config) {
+		c.HideChatViewTabs = true
+	})
+	s.composerDrafts["owned-session"].Text = "draft on bypass quit"
+	tab.Draft = "file on bypass quit"
+	q.stage(captureCheckpoint(t, s), nil, time.Now().Add(time.Hour))
+
+	realRelease, err := claimDesktopProfile()
+	if err != nil {
+		t.Fatalf("claimDesktopProfile: %v", err)
+	}
+	t.Cleanup(realRelease)
+
+	var releaseCount atomic.Int32
+	var releaseErr atomic.Value
+	s.setProfileReleaser(func() {
+		if !s.mu.TryLock() {
+			releaseErr.Store("mainState.mu was held during OnQuit profile lock release")
+		} else {
+			quitting := s.quitting
+			s.mu.Unlock()
+			if !quitting {
+				releaseErr.Store("registerHostShutdownHook did not run before profile lock release")
+			}
+		}
+		if reloaded, err := config.Open(dir); err != nil {
+			releaseErr.Store("config.Open during release failed: " + err.Error())
+		} else if !reloaded.Get().HideChatViewTabs {
+			releaseErr.Store("pending config write was not flushed to disk before profile lock release")
+		}
+		q.mu.Lock()
+		drained := q.closed && q.running == nil && q.pending == nil
+		q.mu.Unlock()
+		if !drained {
+			releaseErr.Store("resume checkpoint was not closed and drained before profile lock release")
+		} else if composerText, fileText := savedCheckpointDrafts(t, s.resumeStore.Snapshot()); composerText != "draft on bypass quit" || fileText != "file on bypass quit" {
+			releaseErr.Store("pending resume checkpoint was not persisted before profile lock release")
+		}
+		releaseCount.Add(1)
+		realRelease()
+	})
+
+	// Register OnQuit hooks in the same FIFO order as main.go.
+	var onQuitCallbacks []func()
+	registerHostShutdownHook(func(fn func()) func() {
+		onQuitCallbacks = append(onQuitCallbacks, fn)
+		return func() {}
+	}, s)
+	registerAppQuitFlushAndProfileReleaseHook(func(fn func()) func() {
+		onQuitCallbacks = append(onQuitCallbacks, fn)
+		return func() {}
+	}, s)
+
+	// Bypass finalizeQuit and execute OnQuit callbacks in FIFO order
+	// (simulating Cmd+Q / system quit / mygo.App.finish() before relaunchNow()).
+	for _, fn := range onQuitCallbacks {
+		fn()
+	}
+
+	if releaseCount.Load() != 1 {
+		t.Fatalf("profile lock release count = %d, want 1", releaseCount.Load())
+	}
+	if msg, ok := releaseErr.Load().(string); ok && msg != "" {
+		t.Fatal(msg)
+	}
+	reclaimed, err := claimDesktopProfile()
+	if err != nil {
+		t.Fatalf("claimDesktopProfile after OnQuit bypass failed (would block relaunchNow): %v", err)
+	}
+	reclaimed()
+}
+
+func TestRunAppWithHostCleanupReleasesProfileLockOnErrorAndNormalReturn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wantErr error
+	}{
+		{name: "error return", wantErr: errors.New("simulated event loop error")},
+		{name: "normal return", wantErr: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := t.TempDir()
+			t.Setenv("WHALEISLE_ISOLATED", "")
+			t.Setenv(paths.EnvUserData, profile)
+
+			release, err := claimDesktopProfile()
+			if err != nil {
+				t.Fatalf("claimDesktopProfile: %v", err)
+			}
+			t.Cleanup(release)
+
+			var s mainState
+			s.setProfileReleaser(release)
+
+			gotErr := runAppWithHostCleanup(func() error { return tc.wantErr }, &s)
+			if !errors.Is(gotErr, tc.wantErr) {
+				t.Fatalf("runAppWithHostCleanup err = %v, want %v", gotErr, tc.wantErr)
+			}
+			reclaimed, err := claimDesktopProfile()
+			if err != nil {
+				t.Fatalf("claimDesktopProfile after runAppWithHostCleanup failed: %v", err)
+			}
+			reclaimed()
+		})
 	}
 }

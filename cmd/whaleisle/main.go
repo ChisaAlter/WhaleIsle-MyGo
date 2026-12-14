@@ -211,8 +211,9 @@ type mainState struct {
 	// dataLocationOfferScan is the single-flight guard for that pass, so a
 	// frame and a second window cannot plan the same sources twice.
 	dataLocationOfferScan dataLocationOfferScan
-	// releaseProfile holds the desktop profile lock when startup could not
-	// claim it before the first window (a pending data-location warning).
+	// releaseProfile holds the desktop profile lock releaser for both normal
+	// and deferred startup so finalizeQuit, App.OnQuit, runAppWithHostCleanup,
+	// and main's defer can release it idempotently in order.
 	releaseProfile func()
 	// profileClaimDeferred records that the profile lock still has to be
 	// claimed inside WhenReady.
@@ -2120,7 +2121,8 @@ func main() {
 			log.Println("desktop profile:", claimErr)
 			return
 		}
-		defer releaseProfile()
+		state.setProfileReleaser(releaseProfile)
+		defer state.releaseProfileLock()
 	}
 	mygo.App.OnOpenURL(func(rawURL string) {
 		if t, ok := deeplink.Parse(rawURL); ok {
@@ -2554,14 +2556,7 @@ func main() {
 		registerTerminalShutdownHooks(win.OnClosed, mygo.App.OnQuit, &state)
 		registerHostShutdownHook(mygo.App.OnQuit, &state)
 		mygo.App.OnQuit(state.assistantService().CancelProactiveMonitor)
-		mygo.App.OnQuit(func() {
-			if err := state.flushPendingConfigWrites(); err != nil {
-				log.Println("config flush on app quit:", err)
-			}
-			if err := state.flushAndCloseResumeCheckpoint(); err != nil {
-				log.Println("resume checkpoint flush on app quit:", err)
-			}
-		})
+		registerAppQuitFlushAndProfileReleaseHook(mygo.App.OnQuit, &state)
 		// Tier OS: the hang watchdog must cover the start itself.
 		state.startNativeUIRecovery(win)
 		win.OnClosed(state.cancelImportCatalogScan)
