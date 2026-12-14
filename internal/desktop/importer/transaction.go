@@ -374,14 +374,14 @@ func publishDirectory(ctx context.Context, home, src, dst string, overwrite, mer
 	return recoverDirectoryTransaction(home)
 }
 
-func renameImportDir(src, dst string) error {
+func retryWindowsTransient(op func() error) error {
 	attempts := 1
 	if runtime.GOOS == "windows" {
 		attempts = 6
 	}
 	var err error
 	for i := 0; i < attempts; i++ {
-		err = os.Rename(src, dst)
+		err = op()
 		if err == nil {
 			return nil
 		}
@@ -389,12 +389,110 @@ func renameImportDir(src, dst string) error {
 			return err
 		}
 		msg := strings.ToLower(err.Error())
-		if !errors.Is(err, os.ErrPermission) && !strings.Contains(msg, "used by another process") && !strings.Contains(msg, "access is denied") {
+		if !errors.Is(err, os.ErrPermission) &&
+			!strings.Contains(msg, "used by another process") &&
+			!strings.Contains(msg, "access is denied") &&
+			!strings.Contains(msg, "sharing violation") {
 			return err
 		}
 		time.Sleep(time.Duration(15*(i+1)) * time.Millisecond)
 	}
 	return err
+}
+
+func renameImportDir(src, dst string) error {
+	return retryWindowsTransient(func() error {
+		return os.Rename(src, dst)
+	})
+}
+
+func chmodImportEntry(path string, mode os.FileMode) error {
+	return retryWindowsTransient(func() error {
+		return os.Chmod(path, mode)
+	})
+}
+
+func removeImportEntry(path string) error {
+	return retryWindowsTransient(func() error {
+		return os.Remove(path)
+	})
+}
+
+// validateImportTree verifies that root (if present) is a safe directory tree
+// without symlinks, Windows junctions, or irregular/non-regular entries, and
+// without hashing file contents or mutating permissions.
+func validateImportTree(root string) error {
+	if err := directoryPath(root); err != nil {
+		return err
+	}
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return walkImportTree(root, info, false)
+}
+
+// removeImportTree safely removes a control-directory tree without following
+// symlinks or Windows junctions. It grants owner permissions top-down so
+// read-only subdirectories/files can be removed bottom-up.
+func removeImportTree(root string) error {
+	if err := directoryPath(root); err != nil {
+		return err
+	}
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return walkImportTree(root, info, true)
+}
+
+func walkImportTree(path string, info os.FileInfo, remove bool) error {
+	if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return fmt.Errorf("unsupported import entry: %s", path)
+	}
+	if !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unsupported import entry: %s", path)
+		}
+		if !remove {
+			return nil
+		}
+		if info.Mode().Perm()&0200 == 0 {
+			if err := chmodImportEntry(path, info.Mode().Perm()|0200); err != nil {
+				return err
+			}
+		}
+		return removeImportEntry(path)
+	}
+	if remove && info.Mode().Perm()&0700 != 0700 {
+		if err := chmodImportEntry(path, info.Mode().Perm()|0700); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		child := filepath.Join(path, entry.Name())
+		childInfo, err := os.Lstat(child)
+		if err != nil {
+			return err
+		}
+		if err := walkImportTree(child, childInfo, remove); err != nil {
+			return err
+		}
+	}
+	if !remove {
+		return nil
+	}
+	return removeImportEntry(path)
 }
 
 func validFingerprint(s string, optional bool) bool {
@@ -447,27 +545,22 @@ func recoverDirectoryTransaction(home string) error {
 		return fmt.Errorf("%w: %v", ErrRecoveryBlocked, err)
 	}
 	stage, backup := filepath.Join(control, "new"), filepath.Join(control, "old")
-	ctx := context.Background()
-	live, err := treeFingerprint(ctx, dst)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrRecoveryBlocked, err)
-	}
-	// Once cleanup was journaled, its trees may be partly removed by a
-	// prior crash. Require the complete recorded live tree before continuing.
+	// Once cleanup was journaled (committed or restored), the live target swap
+	// is already complete and recovery no longer modifies dst. Validate only
+	// the control trees (dst path safety was already verified by
+	// transactionTarget) before removing discarded copies.
 	if journal.Phase == "restored" || journal.Phase == "committed" {
-		expected := journal.Before
-		if journal.Phase == "committed" {
-			expected = journal.After
-		}
-		if live != expected {
-			return fmt.Errorf("%w: live data changed during cleanup", ErrRecoveryBlocked)
-		}
 		for _, path := range []string{stage, backup} {
-			if _, e := treeFingerprint(ctx, path); e != nil {
+			if e := validateImportTree(path); e != nil {
 				return fmt.Errorf("%w: %v", ErrRecoveryBlocked, e)
 			}
 		}
 		return cleanupDirectoryTransaction(control, temporary)
+	}
+	ctx := context.Background()
+	live, err := treeFingerprint(ctx, dst)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrRecoveryBlocked, err)
 	}
 	old, err := treeFingerprint(ctx, backup)
 	if err != nil {
@@ -515,17 +608,20 @@ func recoverDirectoryTransaction(home string) error {
 func cleanupDirectoryTransaction(control string, temporary []string) error {
 	var err error
 	for _, path := range []string{filepath.Join(control, "new"), filepath.Join(control, "old")} {
-		if err = os.RemoveAll(path); err != nil {
+		if err = removeImportTree(path); err != nil {
 			return fmt.Errorf("%w: %v", ErrRecoveryBlocked, err)
 		}
 	}
 	for _, path := range temporary {
-		if err = os.Remove(path); err != nil {
+		if err = removeImportEntry(path); err != nil {
 			return fmt.Errorf("%w: %v", ErrRecoveryBlocked, err)
 		}
 	}
-	if err = os.Remove(filepath.Join(control, transactionJournal)); err != nil {
+	if err = removeImportEntry(filepath.Join(control, transactionJournal)); err != nil {
 		return fmt.Errorf("%w: %v", ErrRecoveryBlocked, err)
 	}
-	return os.Remove(control)
+	if err = removeImportEntry(control); err != nil {
+		return fmt.Errorf("%w: %v", ErrRecoveryBlocked, err)
+	}
+	return nil
 }
