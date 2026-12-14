@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"whaleisle/internal/store/session"
+	"whaleisle/internal/ui/design"
 )
 
 func TestModelFlipTimelineUsesIndependentVisualAndCleanupClocks(t *testing.T) {
@@ -143,7 +144,7 @@ func TestModelFlipCurrentWidthClipsOldInkAndKeepsOnlyCurrentText(t *testing.T) {
 	start := time.Unix(3000, 0)
 	value := "A much longer outgoing model name that must not widen its replacement"
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "stable-name", value, ui.RGB(0, 0, 0), 13) })
+		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "stable-name", value, ui.RGB(0, 0, 0), design.TextChip) })
 	}, 600, 80)
 	tt.SetTime(start)
 	value = "Model now"
@@ -155,7 +156,7 @@ func TestModelFlipCurrentWidthClipsOldInkAndKeepsOnlyCurrentText(t *testing.T) {
 	// This asserts the app's visible layout/text collection. It is deliberately
 	// not an assertion against the private platform accessibility tree.
 	static := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "reference", value, ui.RGB(0, 0, 0), 13) })
+		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "reference", value, ui.RGB(0, 0, 0), design.TextChip) })
 	}, 600, 80)
 	want, _ := static.Find(value)
 	if current.W != want.W || current.H != want.H {
@@ -192,7 +193,7 @@ func TestModelFlipRapidValuesDoNotRestartTheRenderedRecipe(t *testing.T) {
 	actualValue, referenceValue := "First label", "Second label"
 	newTester := func(value *string) *ui.Tester {
 		return ui.NewTester(func(c *ui.Context) {
-			ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "name", *value, ui.RGB(0, 0, 0), 13) })
+			ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "name", *value, ui.RGB(0, 0, 0), design.TextChip) })
 		}, 300, 80)
 	}
 	actual, reference := newTester(&actualValue), newTester(&referenceValue)
@@ -220,14 +221,14 @@ func TestModelFlipRapidValuesDoNotRestartTheRenderedRecipe(t *testing.T) {
 func TestModelFlipReducedMotionShowsOrdinaryNativeReplacement(t *testing.T) {
 	value := "Old model"
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "name", value, ui.RGB(0, 0, 0), 13) })
+		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "name", value, ui.RGB(0, 0, 0), design.TextChip) })
 	}, 300, 80)
 	tt.SetTime(time.Unix(3600, 0))
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	value = "Current model"
 	tt.Frame()
 	static := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "reference", value, ui.RGB(0, 0, 0), 13) })
+		ui.Row(c).Padding(16).Children(func() { modelFlipText(c, "reference", value, ui.RGB(0, 0, 0), design.TextChip) })
 	}, 300, 80)
 	static.SetPreferences(ui.Preferences{ReduceMotion: true})
 	if !modelFlipImagesEqual(modelFlipImageCopy(tt.Image()), modelFlipImageCopy(static.Image())) || tt.HasText("Old model") {
@@ -428,5 +429,101 @@ func exportModelFlipFrame(t *testing.T, tt *ui.Tester, scale float32, ms int) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, name+".json"), data, 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestModelFlipScalesOffscreenBitmapWithTokenLineHeight(t *testing.T) {
+	oldChip, oldXS, oldSM := design.TextChip, design.TextXS, design.TextSM
+	t.Cleanup(func() {
+		design.TextChip, design.TextXS, design.TextSM = oldChip, oldXS, oldSM
+	})
+
+	const scale float32 = 2
+	design.TextChip = design.TextStyle{Size: oldChip.Size * scale, LineHeight: oldChip.LineHeight * scale}
+	design.TextXS = design.TextStyle{Size: oldXS.Size * scale, LineHeight: oldXS.LineHeight * scale}
+	design.TextSM = design.TextStyle{Size: oldSM.Size * scale, LineHeight: oldSM.LineHeight * scale}
+
+	start := time.Unix(8000, 0)
+	value := "Previous model"
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Padding(16).Background(ui.RGB(255, 255, 255)).Children(func() {
+			modelFlipText(c, "scaled-name", value, ui.RGB(0, 0, 0), design.TextChip)
+		})
+	}, 600, 120)
+	tt.SetTime(start)
+	value = "Model now"
+	tt.Frame()
+
+	rect, ok := tt.Find(value)
+	if !ok {
+		t.Fatal("scaled modelFlipText label missing")
+	}
+	if rect.H != design.TextChip.LineHeight {
+		t.Fatalf("scaled modelFlipText height = %g, want %g (2x TextChip.LineHeight)", rect.H, design.TextChip.LineHeight)
+	}
+
+	// Verify offscreen bitmap height scales with design.TextChip.LineHeight and does not clip glyphs vertically.
+	var ink modelFlipInk
+	font := ui.Font{Size: design.TextChip.Size, Weight: 400}
+	ink.prepare(value, font, ui.RGB(0, 0, 0), 1, rect.W, rect.H)
+	if ink.pixels == nil {
+		t.Fatal("offscreen modelFlipInk pixels not allocated")
+	}
+	wantPixelH := int(math.Ceil(float64(design.TextChip.LineHeight)))
+	if ink.pixels.Bounds().Dy() != wantPixelH {
+		t.Fatalf("offscreen bitmap height = %d, want %d", ink.pixels.Bounds().Dy(), wantPixelH)
+	}
+	_, naturalH := ink.layout.Size()
+	if naturalH > rect.H {
+		t.Fatalf("2x glyph natural height %g exceeds scaled line height %g (would clip)", naturalH, rect.H)
+	}
+	inkPixels := 0
+	for y := range ink.pixels.Bounds().Dy() {
+		for x := range ink.pixels.Bounds().Dx() {
+			if ink.pixels.RGBAAt(x, y).A > 0 {
+				inkPixels++
+			}
+		}
+	}
+	if inkPixels == 0 {
+		t.Fatal("offscreen 2x bitmap rendered no glyph ink")
+	}
+
+	static := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Padding(16).Background(ui.RGB(255, 255, 255)).Children(func() {
+			modelFlipText(c, "scaled-reference", value, ui.RGB(0, 0, 0), design.TextChip)
+		})
+	}, 600, 120)
+
+	tt.SetTime(start.Add(200 * time.Millisecond))
+	if modelFlipImagesEqual(modelFlipImageCopy(tt.Image()), modelFlipImageCopy(static.Image())) {
+		t.Fatal("2x mid-transition frame jumped directly to static rendering")
+	}
+	tt.SetTime(start.Add(400 * time.Millisecond))
+	if !modelFlipImagesEqual(modelFlipImageCopy(tt.Image()), modelFlipImageCopy(static.Image())) {
+		t.Fatal("2x completed transition failed to return to ordinary native text")
+	}
+
+	// Verify zero LineHeight fallback does not degenerate to box.H == 0.
+	fallback := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Padding(16).Children(func() {
+			modelFlipText(c, "zero-lh", "Fallback", ui.RGB(0, 0, 0), design.TextStyle{Size: design.TextChip.Size})
+		})
+	}, 400, 120)
+	fallbackRect, ok := fallback.Find("Fallback")
+	if !ok || fallbackRect.H != design.TextChip.LineHeight {
+		t.Fatalf("zero LineHeight fallback rect = %v (ok=%v), want H=%g", fallbackRect, ok, design.TextChip.LineHeight)
+	}
+
+	// Verify exported ModelLabel resolves scaled design.TextChip.Size to scaled LineHeight.
+	snap := modelLabelFixture()
+	labelTT := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).FillWidth().Padding(16).Background(ui.RGB(255, 255, 255)).Children(func() {
+			ModelLabel(c, snap, snap.SelectedModel, ModelLabelTrigger, true, ui.RGB(0, 0, 0), design.TextChip.Size)
+		})
+	}, 600, 120)
+	labelRect, ok := labelTT.Find("DeepSeek-V4.1-Flash")
+	if !ok || labelRect.H != design.TextChip.LineHeight {
+		t.Fatalf("scaled ModelLabel trigger rect = %v (ok=%v), want H=%g", labelRect, ok, design.TextChip.LineHeight)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/widgets"
 )
 
@@ -102,12 +103,38 @@ type modelFlipState struct {
 	OutgoingRaster    ui.DecorativeRaster
 }
 
+func modelFlipTextStyle(fontSize float32) design.TextStyle {
+	switch fontSize {
+	case design.TextChip.Size:
+		return design.TextChip
+	case design.TextXS.Size:
+		return design.TextXS
+	case design.TextSM.Size:
+		return design.TextSM
+	default:
+		if fontSize <= 0 {
+			return design.TextChip
+		}
+		ratio := float32(20) / float32(13)
+		if design.TextChip.Size > 0 && design.TextChip.LineHeight > 0 {
+			ratio = design.TextChip.LineHeight / design.TextChip.Size
+		}
+		return design.TextStyle{Size: fontSize, LineHeight: fontSize * ratio}
+	}
+}
+
 // The ordinary Text node owns current-value layout and accessibility. Only
 // its ink is replaced during the fixed ModelSelect animation; outgoing ink
 // is never an accessible element and cannot widen the trigger or its badge.
-func modelFlipText(c *ui.Context, key, value string, color ui.Color, fontSize float32) ui.Element {
-	font := ui.Font{Family: c.Theme().Font, Size: fontSize, Weight: 400}
-	label := ui.Text(c.Key(key), value).MinWidth(0).SingleLine().Ellipsis("…").FixedLineHeight(20).
+func modelFlipText(c *ui.Context, key, value string, color ui.Color, style design.TextStyle) ui.Element {
+	if style.Size <= 0 {
+		style.Size = design.TextChip.Size
+	}
+	if style.LineHeight <= 0 {
+		style.LineHeight = modelFlipTextStyle(style.Size).LineHeight
+	}
+	font := ui.Font{Family: c.Theme().Font, Size: style.Size, Weight: 400}
+	label := ui.Text(c.Key(key), value).MinWidth(0).SingleLine().Ellipsis("…").FixedLineHeight(style.LineHeight).
 		Font(font.Family).FontSize(font.Size).FontWeight(font.Weight).TextColor(color)
 	state := ui.Local(label, "model-flip", func() modelFlipState { return modelFlipState{} })
 	reduced := c.Preferences().ReduceMotion

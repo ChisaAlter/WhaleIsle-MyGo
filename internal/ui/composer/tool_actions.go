@@ -209,7 +209,7 @@ func paintVoiceClock(c *ui.Context, m Model, fg, muted ui.Color) {
 				p.Fill(ui.Rect{X: r.X + (float32(i)+.5)*step, Y: r.Y + (r.H-bar)/2, W: max(float32(.6), step*.38), H: bar}, muted.Alpha(.25+float32(i)/120), 1)
 			}
 		})
-		ui.Text(c, clock).FontSize(design.TextXS.Size).TextColor(fg).FixedLineHeight(14).Shrink(0).Tooltip(i18n.T(i18n.KeyComposerVoiceRecording))
+		ui.Text(c, clock).FontSize(design.TextXS.Size).TextColor(fg).FixedLineHeight(design.TextXS.LineHeight).Shrink(0).Tooltip(i18n.T(i18n.KeyComposerVoiceRecording))
 	})
 }
 
