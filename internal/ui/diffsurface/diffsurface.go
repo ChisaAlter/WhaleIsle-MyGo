@@ -151,6 +151,7 @@ func View(c *ui.Context, m Model) {
 			m.Workbench.localAdmission = m.CaptionAdmission
 		}
 		paintWorkbench(c, m, fg, muted)
+		paintCommitDetailCard(c, m, fg, muted)
 		paintDiffControls(c, m)
 		showHunkReview(c, m)
 		scope := ""

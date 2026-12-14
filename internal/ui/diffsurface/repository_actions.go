@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/coss"
 	"whaleisle/internal/ui/design"
 	fonttheme "whaleisle/internal/ui/theme"
@@ -28,31 +29,40 @@ type gitOperation struct {
 	gen         uint64
 	staging     bool
 	onSuccess   func(*Workbench)
+	onError     func(*Workbench, error)
 	done        chan gitOperationResult
 }
 
 func beginGitOperation(c *ui.Context, w *Workbench, label string, run func(context.Context) gitOperationResult) {
-	beginGitOperationWithSuccess(c, w, label, run, nil)
+	beginGitOperationWithCallbacks(c, w, label, run, nil, nil)
 }
 
 func beginGitOperationWithSuccess(c *ui.Context, w *Workbench, label string, run func(context.Context) gitOperationResult, onSuccess func(*Workbench)) {
+	beginGitOperationWithCallbacks(c, w, label, run, onSuccess, nil)
+}
+
+func beginGitOperationWithCallbacks(c *ui.Context, w *Workbench, label string, run func(context.Context) gitOperationResult, onSuccess func(*Workbench), onError func(*Workbench, error)) {
 	w.setInvalidate(c.Services().Invalidate)
-	startGitOperationWithSuccess(w, label, false, run, onSuccess)
+	startGitOperationWithCallbacks(w, label, false, run, onSuccess, onError)
 }
 
 // Writes outlive their presentation. Keep their result until the workbench
 // consumes it, even when read loaders were cancelled by navigation or closing.
 func startGitOperation(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult) {
-	startGitOperationWithSuccess(w, label, staging, run, nil)
+	startGitOperationWithCallbacks(w, label, staging, run, nil, nil)
 }
 
 func startGitOperationWithSuccess(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult, onSuccess func(*Workbench)) {
+	startGitOperationWithCallbacks(w, label, staging, run, onSuccess, nil)
+}
+
+func startGitOperationWithCallbacks(w *Workbench, label string, staging bool, run func(context.Context) gitOperationResult, onSuccess func(*Workbench), onError func(*Workbench, error)) {
 	admit := w.localAdmission
 	if w.Operation != nil || admit != nil && !admit() {
 		return
 	}
 	gen := w.bindRoot(w.Root)
-	operation := &gitOperation{root: w.Root, label: label, gen: gen, staging: staging, onSuccess: onSuccess, done: make(chan gitOperationResult, 1)}
+	operation := &gitOperation{root: w.Root, label: label, gen: gen, staging: staging, onSuccess: onSuccess, onError: onError, done: make(chan gitOperationResult, 1)}
 	w.Operation = operation
 	w.ReviewToken = ""
 	w.ReviewText = ""
@@ -108,11 +118,15 @@ func finishGitOperation(m Model) {
 			if result.err == nil && operation.onSuccess != nil {
 				operation.onSuccess(w)
 			}
+			if result.err != nil && operation.onError != nil {
+				operation.onError(w, result.err)
+			}
 			if result.stack != nil {
 				w.LastStack = mergeStackHistory(w.LastStack, result.stack)
 			}
 			w.invalidateDiffCache()
 			w.requestReload(m.WorkspaceRoot, true)
+			w.reloadRepositoryStatusForce(true)
 			if w.BranchesOpen {
 				w.reloadBranches()
 			}
@@ -201,6 +215,20 @@ func paintRepositoryActions(c *ui.Context, m Model, fg, muted ui.Color) bool {
 	ui.Row(c).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Children(func() {
 		if actionButtonWithReason(c, colors, word("推送…", "Push…"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}, pushReason) {
 			w.requestRemote(m.WorkspaceRoot, "push")
+		}
+		if w.RepositoryStatus != nil && w.RepositoryStatus.Behind > 0 && w.RepositoryStatus.InProgressOp == git.OperationNone {
+			syncReason := ""
+			if w.Operation != nil {
+				syncReason = word("Git 操作进行中。", "Git action in progress.")
+			} else if w.isDirty() {
+				syncReason = word("拉取同步前请先提交或暂存本地更改。", "Commit or stash local changes before syncing with upstream.")
+			}
+			if actionButtonWithReason(c, colors, word("变基拉取…", "Pull --rebase…"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}, syncReason) {
+				w.PullSyncMode = "rebase"
+			}
+			if actionButtonWithReason(c, colors, word("合并拉取…", "Pull --no-rebase…"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}, syncReason) {
+				w.PullSyncMode = "merge"
+			}
 		}
 		if dirtyBlocksPush {
 			ui.Text(c, pushReason).FontSize(fonttheme.InterfaceSize(10)).TextColor(muted)
@@ -319,4 +347,136 @@ func pushReviewText(plan git.PushPlan) string {
 		text += "\n" + word("目标是默认分支。仅在确认要更新它时继续。", "The destination is the default branch. Continue only if you intend to update it.")
 	}
 	return text
+}
+
+func paintInProgressBanner(c *ui.Context, m Model, fg, muted ui.Color) {
+	w := m.Workbench
+	if w == nil || w.RepositoryStatus == nil || w.RepositoryStatus.InProgressOp == git.OperationNone {
+		return
+	}
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
+	status := *w.RepositoryStatus
+	opLabel := inProgressOpLabel(status.InProgressOp)
+	summary := fmt.Sprintf(word("进行中：%s", "In progress: %s"), opLabel)
+	if status.UnmergedCount > 0 {
+		summary = fmt.Sprintf(word("进行中：%s（%d 个冲突文件）", "In progress: %s (%d conflicted files)"), opLabel, status.UnmergedCount)
+	}
+	continueReason := ""
+	if w.Operation != nil {
+		continueReason = word("Git 操作进行中。", "Git action in progress.")
+	} else if status.UnmergedCount > 0 {
+		continueReason = word("请先解决并暂存所有冲突文件后再继续。", "Resolve and stage all conflicted files before continuing.")
+	}
+	ui.Row(c).FillWidth().MinWidth(0).Padding(design.Sp(1.5), design.Sp(2)).Gap(design.Sp(1.5)).Wrap().AlignItems(ui.Center).Radius(design.RadiusMD).Border(0.5, c.Theme().Danger).Background(c.Theme().SurfaceHover).Children(func() {
+		ui.Text(c, summary).FontSize(fonttheme.InterfaceSize(11)).Bold().TextColor(fg).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if actionButtonWithReason(c, colors, word("继续", "Continue"), widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall}, continueReason) {
+			if !captionAdmitted(m) {
+				return
+			}
+			root := m.WorkspaceRoot
+			beginGitOperation(c, w, word("正在继续操作…", "Continuing operation…"), func(ctx context.Context) gitOperationResult {
+				if _, err := git.ContinueOperationContext(ctx, root); err != nil {
+					return gitOperationResult{err: err}
+				}
+				return gitOperationResult{text: word("已完成进行中的 Git 操作。", "Completed in-progress Git operation.")}
+			})
+		}
+		if widgets.Button(c, colors, word("中止…", "Abort…"), widgets.ButtonSpec{Variant: widgets.ButtonDanger, Size: widgets.ButtonSmall, Disabled: w.Operation != nil}).Disabled(w.Operation != nil).Clicked() {
+			w.AbortOpConfirm = true
+		}
+	})
+}
+
+func paintSyncAndOpDialogs(c *ui.Context, m Model, fg, muted ui.Color) {
+	colors := fonttheme.Resolve(m.ThemeID).ActiveFor(c, m.SystemDark)
+	w := m.Workbench
+	if w == nil {
+		return
+	}
+	if w.PullSyncMode != "" {
+		mode := w.PullSyncMode
+		open := true
+		ui.DialogBase(c.Key("pull-sync-dialog"), &open, func(backdrop, panel ui.Element) {
+			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 480, 20).MaxHeightPercent(88).Gap(design.Sp(3)).Children(func() {
+				title := word("使用变基拉取同步上游？", "Sync with upstream using Pull --rebase?")
+				desc := word("将执行 git pull --rebase，把本地提交重放到上游最新提交之上。若发生冲突，可在顶部状态栏继续或中止。", "Runs git pull --rebase to replay local commits on top of upstream. If conflicts occur, you can continue or abort from the top banner.")
+				confirmLabel := word("确认变基拉取", "Pull --rebase")
+				if mode == "merge" {
+					title = word("使用合并拉取同步上游？", "Sync with upstream using Pull --no-rebase?")
+					desc = word("将执行 git pull --no-rebase --no-edit，合并上游提交到当前分支。若发生冲突，可在顶部状态栏继续或中止。", "Runs git pull --no-rebase --no-edit to merge upstream commits into the current branch. If conflicts occur, you can continue or abort from the top banner.")
+					confirmLabel = word("确认合并拉取", "Pull --no-rebase")
+				}
+				ui.Text(c, title).FontSize(fonttheme.InterfaceSize(16)).Bold().TextColor(fg)
+				ui.Text(c, desc).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Wrap()
+				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(design.Sp(1.5)).Children(func() {
+					if widgets.Button(c, colors, word("取消", "Cancel"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
+						w.PullSyncMode = ""
+					}
+					if widgets.Button(c, colors, confirmLabel, widgets.ButtonSpec{Variant: widgets.ButtonPrimary, Size: widgets.ButtonSmall, Disabled: w.Operation != nil}).Disabled(w.Operation != nil).Clicked() {
+						if !captionAdmitted(m) {
+							return
+						}
+						w.PullSyncMode = ""
+						root := m.WorkspaceRoot
+						if mode == "merge" {
+							beginGitOperation(c, w, word("正在合并拉取…", "Pulling with merge…"), func(ctx context.Context) gitOperationResult {
+								if _, err := git.PullMergeContext(ctx, root); err != nil {
+									return gitOperationResult{err: err}
+								}
+								return gitOperationResult{text: word("已完成合并拉取。", "Pull merge completed.")}
+							})
+						} else {
+							beginGitOperation(c, w, word("正在变基拉取…", "Pulling with rebase…"), func(ctx context.Context) gitOperationResult {
+								if _, err := git.PullRebaseContext(ctx, root); err != nil {
+									return gitOperationResult{err: err}
+								}
+								return gitOperationResult{text: word("已完成变基拉取。", "Pull rebase completed.")}
+							})
+						}
+					}
+				})
+			})
+		})
+		if !open {
+			w.PullSyncMode = ""
+		}
+	}
+
+	if w.AbortOpConfirm {
+		opLabel := ""
+		if w.RepositoryStatus != nil {
+			opLabel = inProgressOpLabel(w.RepositoryStatus.InProgressOp)
+		}
+		open := true
+		ui.DialogBase(c.Key("abort-op-dialog"), &open, func(backdrop, panel ui.Element) {
+			chrome.DialogSurfaceTheme(c, backdrop, panel, c.Theme(), 480, 20).MaxHeightPercent(88).Gap(design.Sp(3)).Children(func() {
+				ui.Text(c, word("中止进行中的 Git 操作？", "Abort in-progress Git operation?")).FontSize(fonttheme.InterfaceSize(16)).Bold().TextColor(fg)
+				if opLabel != "" {
+					ui.Text(c, opLabel).Font("monospace").FontSize(fonttheme.InterfaceSize(12)).TextColor(fg)
+				}
+				ui.Text(c, word("将中止当前操作并恢复到操作开始前的状态，尚未提交的冲突解决进度会被丢弃。", "Aborts the current operation and restores the repository to its pre-operation state. Uncommitted conflict resolution progress will be discarded.")).FontSize(fonttheme.InterfaceSize(12)).TextColor(muted).Wrap()
+				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(design.Sp(1.5)).Children(func() {
+					if widgets.Button(c, colors, word("取消", "Cancel"), widgets.ButtonSpec{Variant: widgets.ButtonGhost, Size: widgets.ButtonSmall}).Clicked() {
+						w.AbortOpConfirm = false
+					}
+					if widgets.Button(c, colors, word("确认中止", "Abort operation"), widgets.ButtonSpec{Variant: widgets.ButtonDanger, Size: widgets.ButtonSmall, Disabled: w.Operation != nil}).Disabled(w.Operation != nil).Clicked() {
+						if !captionAdmitted(m) {
+							return
+						}
+						w.AbortOpConfirm = false
+						root := m.WorkspaceRoot
+						beginGitOperation(c, w, word("正在中止操作…", "Aborting operation…"), func(ctx context.Context) gitOperationResult {
+							if _, err := git.AbortOperationContext(ctx, root); err != nil {
+								return gitOperationResult{err: err}
+							}
+							return gitOperationResult{text: word("已中止进行中的 Git 操作。", "Aborted in-progress Git operation.")}
+						})
+					}
+				})
+			})
+		})
+		if !open {
+			w.AbortOpConfirm = false
+		}
+	}
 }

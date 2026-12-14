@@ -482,8 +482,8 @@ func TestBranchMenuUnsupportedNameTooltipAndDiscardCopy(t *testing.T) {
 			tt.SetTime(now)
 			tt.Frame()
 
-			if !tt.HasText(tc.wantCreateNote) {
-				t.Fatalf("missing create note %q", tc.wantCreateNote)
+			if tt.HasText(tc.wantCreateNote) {
+				t.Fatalf("unexpected outdated create note %q", tc.wantCreateNote)
 			}
 			row, ok := tt.Find("bad..branch")
 			if !ok {

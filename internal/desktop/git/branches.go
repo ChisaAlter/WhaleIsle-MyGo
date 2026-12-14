@@ -3,11 +3,16 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 )
+
+// ErrBranchNotFullyMerged is returned by DeleteBranchContext when safe delete
+// (-d) refuses to delete a branch containing unmerged commits.
+var ErrBranchNotFullyMerged = errors.New("git: branch is not fully merged")
 
 // Branch is an existing local or remote-tracking ref, never an arbitrary revision.
 type Branch struct {
@@ -173,4 +178,215 @@ func CreateBranchContext(ctx context.Context, root, name string) (string, error)
 		return "", err
 	}
 	return selectedText(ctx, root, "", "switch", "-c", name)
+}
+
+// CreateBranchFromCommit creates and checks out a new local branch starting at
+// the specified commit hash.
+func CreateBranchFromCommit(root, name, hash string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return CreateBranchFromCommitContext(ctx, root, name, hash)
+}
+
+func CreateBranchFromCommitContext(ctx context.Context, root, name, hash string) (string, error) {
+	if cleanWorkspaceRoot(root) == "" {
+		return "", ErrNotRepo
+	}
+	if err := checkBranchNameContext(ctx, root, name); err != nil {
+		return "", err
+	}
+	if err := validateCommitRef(hash); err != nil {
+		return "", err
+	}
+	ctx, release, err := AcquireWrite(ctx, root, ReferenceWrite)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return selectedText(ctx, root, "", "switch", "-c", name, hash)
+}
+
+// DeleteBranch deletes a local branch. Safe delete (force=false) uses -d and
+// wraps unmerged failures with ErrBranchNotFullyMerged; force=true uses -D.
+func DeleteBranch(root, name string, force bool) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return DeleteBranchContext(ctx, root, name, force)
+}
+
+func DeleteBranchContext(ctx context.Context, root, name string, force bool) (string, error) {
+	if cleanWorkspaceRoot(root) == "" {
+		return "", ErrNotRepo
+	}
+	if err := checkBranchNameContext(ctx, root, name); err != nil {
+		return "", err
+	}
+	ctx, release, err := AcquireWrite(ctx, root, ReferenceWrite)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	branches, err := BranchesContext(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	found := false
+	for _, branch := range branches {
+		if branch.Remote || branch.Name != name {
+			continue
+		}
+		if branch.Current {
+			return "", errors.New("cannot delete the currently checked-out branch")
+		}
+		found = true
+		break
+	}
+	if !found {
+		return "", errors.New("local branch is no longer available; refresh the branch list")
+	}
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	out, err := selectedText(ctx, root, "", "branch", flag, "--", name)
+	if err != nil && !force {
+		if strings.Contains(strings.ToLower(out), "not fully merged") {
+			return out, fmt.Errorf("%w: %w", ErrBranchNotFullyMerged, err)
+		}
+	}
+	return out, err
+}
+
+// RenameBranch renames an existing local branch from oldName to newName.
+func RenameBranch(root, oldName, newName string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return RenameBranchContext(ctx, root, oldName, newName)
+}
+
+func RenameBranchContext(ctx context.Context, root, oldName, newName string) (string, error) {
+	if cleanWorkspaceRoot(root) == "" {
+		return "", ErrNotRepo
+	}
+	if err := checkBranchNameContext(ctx, root, oldName); err != nil {
+		return "", err
+	}
+	if err := checkBranchNameContext(ctx, root, newName); err != nil {
+		return "", err
+	}
+	if oldName == newName {
+		return "", errors.New("new branch name must differ from the current name")
+	}
+	ctx, release, err := AcquireWrite(ctx, root, ReferenceWrite)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	branches, err := BranchesContext(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	foundOld := false
+	for _, branch := range branches {
+		if branch.Remote {
+			continue
+		}
+		if branch.Name == oldName {
+			foundOld = true
+		}
+		if branch.Name == newName {
+			return "", errors.New("a local branch with that name already exists")
+		}
+	}
+	if !foundOld {
+		return "", errors.New("local branch is no longer available; refresh the branch list")
+	}
+	return selectedText(ctx, root, "", "branch", "-m", "--", oldName, newName)
+}
+
+// MergeBranch merges the specified listed branch into the current branch
+// without launching an interactive editor.
+func MergeBranch(root, source string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
+	defer cancel()
+	return MergeBranchContext(ctx, root, source)
+}
+
+func MergeBranchContext(ctx context.Context, root, source string) (string, error) {
+	if cleanWorkspaceRoot(root) == "" {
+		return "", ErrNotRepo
+	}
+	if err := checkBranchNameContext(ctx, root, source); err != nil {
+		return "", err
+	}
+	ctx, release, err := AcquireWrite(ctx, root, ReferenceWrite)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if err := requireNoInProgressOperation(ctx, root); err != nil {
+		return "", err
+	}
+	branches, err := BranchesContext(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	found := false
+	for _, branch := range branches {
+		if branch.Name != source {
+			continue
+		}
+		if branch.Current {
+			return "", errors.New("cannot merge a branch into itself")
+		}
+		found = true
+		break
+	}
+	if !found {
+		return "", errors.New("branch is no longer available; refresh the branch list")
+	}
+	return selectedText(ctx, root, "", "merge", "--no-edit", "--", source)
+}
+
+// RebaseBranch rebases the current branch onto the specified listed branch.
+func RebaseBranch(root, onto string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
+	defer cancel()
+	return RebaseBranchContext(ctx, root, onto)
+}
+
+func RebaseBranchContext(ctx context.Context, root, onto string) (string, error) {
+	if cleanWorkspaceRoot(root) == "" {
+		return "", ErrNotRepo
+	}
+	if err := checkBranchNameContext(ctx, root, onto); err != nil {
+		return "", err
+	}
+	ctx, release, err := AcquireWrite(ctx, root, ReferenceWrite)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if err := requireNoInProgressOperation(ctx, root); err != nil {
+		return "", err
+	}
+	branches, err := BranchesContext(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	found := false
+	for _, branch := range branches {
+		if branch.Name != onto {
+			continue
+		}
+		if branch.Current {
+			return "", errors.New("cannot rebase a branch onto itself")
+		}
+		found = true
+		break
+	}
+	if !found {
+		return "", errors.New("branch is no longer available; refresh the branch list")
+	}
+	return selectedText(ctx, root, "", "rebase", "--", onto)
 }

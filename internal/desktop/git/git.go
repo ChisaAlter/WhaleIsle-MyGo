@@ -192,6 +192,52 @@ func Pull(workspaceRoot string) (string, error) {
 	return runGitCommand(workspaceRoot, DefaultCommandTimeout, combinedExecRunner, "pull", "--ff-only")
 }
 
+// PullRebase runs `git pull --rebase` in workspaceRoot under ReferenceWrite.
+func PullRebase(workspaceRoot string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
+	defer cancel()
+	return PullRebaseContext(ctx, workspaceRoot)
+}
+
+func PullRebaseContext(ctx context.Context, workspaceRoot string) (string, error) {
+	root := cleanWorkspaceRoot(workspaceRoot)
+	if root == "" {
+		return "", ErrNotRepo
+	}
+	ctx, release, err := AcquireWrite(ctx, root, ReferenceWrite)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if err := requireNoInProgressOperation(ctx, root); err != nil {
+		return "", err
+	}
+	return runGitCommandContext(ctx, root, DefaultCommandTimeout, combinedExecRunner, "pull", "--rebase")
+}
+
+// PullMerge runs `git pull --no-rebase --no-edit` in workspaceRoot under ReferenceWrite.
+func PullMerge(workspaceRoot string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCommandTimeout)
+	defer cancel()
+	return PullMergeContext(ctx, workspaceRoot)
+}
+
+func PullMergeContext(ctx context.Context, workspaceRoot string) (string, error) {
+	root := cleanWorkspaceRoot(workspaceRoot)
+	if root == "" {
+		return "", ErrNotRepo
+	}
+	ctx, release, err := AcquireWrite(ctx, root, ReferenceWrite)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if err := requireNoInProgressOperation(ctx, root); err != nil {
+		return "", err
+	}
+	return runGitCommandContext(ctx, root, DefaultCommandTimeout, combinedExecRunner, "pull", "--no-rebase", "--no-edit")
+}
+
 // Push runs `git push` in workspaceRoot and returns combined stdout/stderr.
 func Push(workspaceRoot string) (string, error) {
 	release, err := acquireBackgroundWrite(workspaceRoot, ReferenceWrite)

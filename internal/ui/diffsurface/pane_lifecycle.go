@@ -46,6 +46,9 @@ func (w *Workbench) ClosePane() {
 	if w.historyRequest != nil {
 		addWait(w.historyRequest.exited)
 	}
+	if w.commitDetailRequest != nil {
+		addWait(w.commitDetailRequest.exited)
+	}
 	if w.repositoryStatusRequest != nil {
 		addWait(w.repositoryStatusRequest.exited)
 	}
@@ -79,6 +82,7 @@ func (w *Workbench) ClosePane() {
 	w.cancelBranchList()
 	w.cancelStashList()
 	w.cancelCommitHistory()
+	w.cancelCommitDetail()
 	w.cancelRepositoryStatus()
 	w.CancelComparison()
 	w.cancelCommitPreparation()

@@ -664,3 +664,344 @@ func TestWorkbenchExtensionsCancelOnClosePaneAndRootSwitch(t *testing.T) {
 		t.Fatalf("resetStateForRoot leaked prior repository state: %+v", w2)
 	}
 }
+
+func TestWorkbenchBranchLifecycleDialogsAndForceDelete(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	dir := initDiffsurfaceTestRepo(t)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	// Create an unmerged feature branch and a mergeable branch.
+	run("checkout", "-b", "feat/unmerged")
+	if err := os.WriteFile(filepath.Join(dir, "unmerged.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "unmerged.txt")
+	run("commit", "-m", "feat: unmerged work")
+
+	run("checkout", "main")
+	run("checkout", "-b", "feat/to-merge")
+	if err := os.WriteFile(filepath.Join(dir, "merged.txt"), []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "merged.txt")
+	run("commit", "-m", "feat: mergeable")
+	run("checkout", "main")
+
+	w := &Workbench{
+		Root:                dir,
+		Loaded:              true,
+		Repository:          true,
+		RepositoryToolsOpen: true,
+		BranchesOpen:        true,
+		AgainstHEAD:         true,
+	}
+	defer w.ClosePane()
+
+	var text, errMsg, pathFilter string
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: dir,
+		Text:          &text,
+		ErrMsg:        &errMsg,
+		PathFilter:    &pathFilter,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 1000, 760)
+	w.reloadBranches()
+	waitWorkbenchCondition(t, tt, func() bool {
+		return len(w.Branches) == 3
+	})
+
+	// 1. Rename feat/unmerged -> feat/renamed.
+	w.BranchRenameTarget = "feat/unmerged"
+	w.BranchRenameInput = "feat/renamed"
+	tt.Frame()
+	if err := tt.Click("Rename branch"); err != nil {
+		t.Fatalf("click Rename branch: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.branchesRequest == nil && isLocalBranchTaken(w.Branches, "feat/renamed")
+	})
+
+	// 2. Safe delete (-d) on unmerged branch reopens dialog in force-delete mode.
+	w.BranchDeleteTarget = "feat/renamed"
+	w.BranchDeleteForce = false
+	tt.Frame()
+	if err := tt.Click("Delete branch"); err != nil {
+		t.Fatalf("click Delete branch: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.BranchDeleteTarget == "feat/renamed" && w.BranchDeleteForce
+	})
+	if !tt.HasText("Force delete unmerged branch?") {
+		t.Fatalf("expected force delete confirmation prompt; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Force delete branch"); err != nil {
+		t.Fatalf("click Force delete branch: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.branchesRequest == nil && !isLocalBranchTaken(w.Branches, "feat/renamed")
+	})
+
+	// 3. Merge feat/to-merge into main via confirmation dialog.
+	w.BranchMergeTarget = "feat/to-merge"
+	tt.Frame()
+	if err := tt.Click("Merge branch"); err != nil {
+		t.Fatalf("click Merge branch: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.branchesRequest == nil
+	})
+	if _, err := os.Stat(filepath.Join(dir, "merged.txt")); err != nil {
+		t.Fatalf("expected merged.txt after merge: %v", err)
+	}
+}
+
+func TestWorkbenchDivergedPullRebaseUnlocksPushAndConflictBannerRecovery(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	runIn := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	remote := t.TempDir()
+	runIn(remote, "init", "--bare", "-b", "main")
+	dir := initDiffsurfaceTestRepo(t)
+	runIn(dir, "remote", "add", "origin", remote)
+	runIn(dir, "push", "-u", "origin", "main")
+	runIn(dir, "remote", "set-head", "origin", "main")
+
+	// Push an upstream commit from a peer clone.
+	peer := t.TempDir()
+	runIn(peer, "clone", remote, ".")
+	runIn(peer, "config", "user.name", "Peer")
+	runIn(peer, "config", "user.email", "peer@example.com")
+	if err := os.WriteFile(filepath.Join(peer, "remote.txt"), []byte("remote\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runIn(peer, "add", "remote.txt")
+	runIn(peer, "commit", "-m", "feat: upstream commit")
+	runIn(peer, "push", "origin", "main")
+
+	// Create a diverging local commit and fetch so Ahead=1, Behind=1.
+	if err := os.WriteFile(filepath.Join(dir, "local.txt"), []byte("local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runIn(dir, "add", "local.txt")
+	runIn(dir, "commit", "-m", "feat: local commit")
+	runIn(dir, "fetch", "origin")
+
+	w := &Workbench{
+		Root:                dir,
+		Loaded:              true,
+		Repository:          true,
+		RepositoryToolsOpen: true,
+		AgainstHEAD:         true,
+	}
+	defer w.ClosePane()
+
+	var text, errMsg, pathFilter string
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: dir,
+		Text:          &text,
+		ErrMsg:        &errMsg,
+		PathFilter:    &pathFilter,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 1000, 760)
+	w.reloadRepositoryStatusForce(true)
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.RepositoryStatus != nil && w.RepositoryStatus.Behind == 1 && w.RepositoryStatus.Ahead == 1
+	})
+
+	if w.pushDisabledReason() == "" {
+		t.Fatal("expected push to be disabled while behind upstream")
+	}
+	if !tt.HasText("Pull --rebase…") || !tt.HasText("Pull --no-rebase…") {
+		t.Fatalf("expected Pull --rebase… and Pull --no-rebase… buttons; texts=%v", tt.Texts())
+	}
+
+	// Execute Pull --rebase via confirmation dialog.
+	if err := tt.Click("Pull --rebase…"); err != nil {
+		t.Fatalf("click Pull --rebase…: %v", err)
+	}
+	if err := tt.Click("Pull --rebase"); err != nil {
+		t.Fatalf("confirm Pull --rebase: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.repositoryStatusRequest == nil && w.RepositoryStatus != nil && w.RepositoryStatus.Behind == 0
+	})
+	if reason := w.pushDisabledReason(); reason != "" {
+		t.Fatalf("expected push unlocked after Pull --rebase, got disabled reason %q", reason)
+	}
+
+	// Create a merge conflict and verify top in-progress banner + Abort dialog recovery.
+	runIn(dir, "checkout", "-b", "conflict-branch")
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("branch-version\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runIn(dir, "add", "app.txt")
+	runIn(dir, "commit", "-m", "feat: branch edit")
+	runIn(dir, "checkout", "main")
+	if err := os.WriteFile(filepath.Join(dir, "app.txt"), []byte("main-version\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runIn(dir, "add", "app.txt")
+	runIn(dir, "commit", "-m", "feat: main edit")
+
+	_, _ = git.MergeBranchContext(context.Background(), dir, "conflict-branch")
+	w.reloadRepositoryStatusForce(true)
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.RepositoryStatus != nil && w.RepositoryStatus.InProgressOp == git.OperationMerge && w.RepositoryStatus.UnmergedCount == 1
+	})
+	if !tt.HasText("In progress: Merge (1 conflicted files)") {
+		t.Fatalf("expected in-progress conflict banner; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Abort…"); err != nil {
+		t.Fatalf("click Abort…: %v", err)
+	}
+	if err := tt.Click("Abort operation"); err != nil {
+		t.Fatalf("confirm Abort operation: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && w.repositoryStatusRequest == nil && w.RepositoryStatus != nil && w.RepositoryStatus.InProgressOp == git.OperationNone
+	})
+}
+
+func TestWorkbenchCommitDetailCardCopySHAAndCommitActions(t *testing.T) {
+	i18n.SetLocale("en")
+	defer i18n.SetLocale(i18n.DefaultLocale)
+
+	origCopy := writeClipboardText
+	var copied string
+	writeClipboardText = func(text string) {
+		copied = text
+	}
+	defer func() { writeClipboardText = origCopy }()
+
+	dir := initDiffsurfaceTestRepo(t)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "feature.txt")
+	run("commit", "-m", "feat: rich commit\n\nFull commit explanation body.")
+	richHash := run("rev-parse", "HEAD")
+
+	w := &Workbench{
+		Root:        dir,
+		Loaded:      true,
+		Repository:  true,
+		HistoryOpen: true,
+		AgainstHEAD: true,
+	}
+	defer w.ClosePane()
+
+	var text, errMsg, pathFilter string
+	m := Model{
+		Workbench:     w,
+		WorkspaceRoot: dir,
+		Text:          &text,
+		ErrMsg:        &errMsg,
+		PathFilter:    &pathFilter,
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, m)
+	}, 1000, 760)
+	w.requestCommitHistory(false, true)
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.HistoryLoaded && len(w.HistoryCommits) == 2
+	})
+
+	// Select commit and verify CommitDetail card loads full body and Copy full SHA works.
+	target := w.HistoryCommits[0]
+	if err := tt.Click(target.ShortHash + " " + target.Subject); err != nil {
+		t.Fatalf("click commit row: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.CommitDetail != nil && strings.Contains(w.CommitDetail.Body, "Full commit explanation body.")
+	})
+	if !tt.HasText("Full commit explanation body.") {
+		t.Fatalf("expected full commit body in detail card; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Copy full SHA"); err != nil {
+		t.Fatalf("click Copy full SHA: %v", err)
+	}
+	if copied != richHash {
+		t.Fatalf("clipboard text = %q, want %q", copied, richHash)
+	}
+	if !strings.Contains(w.Status, richHash) {
+		t.Fatalf("expected copied SHA feedback containing %q, got %q", richHash, w.Status)
+	}
+
+	// Create branch from the initial commit via dialog.
+	initial := w.HistoryCommits[1]
+	w.CommitBranchTarget = &initial
+	w.CommitBranchName = "from-initial"
+	tt.Frame()
+	if err := tt.Click("Create and switch"); err != nil {
+		t.Fatalf("click Create and switch: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		return w.Operation == nil && run("branch", "--show-current") == "from-initial"
+	})
+
+	// Cherry-pick richHash onto from-initial via dialog.
+	w.CommitCherryPickTarget = &target
+	tt.Frame()
+	if err := tt.Click("Confirm cherry-pick"); err != nil {
+		t.Fatalf("click Confirm cherry-pick: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "feature.txt"))
+		return w.Operation == nil && err == nil
+	})
+
+	// Revert the cherry-picked commit via dialog.
+	pickedHash := run("rev-parse", "HEAD")
+	pickedEntry := git.CommitEntry{Hash: pickedHash, ShortHash: pickedHash[:7], Subject: target.Subject}
+	w.CommitRevertTarget = &pickedEntry
+	tt.Frame()
+	if err := tt.Click("Confirm revert"); err != nil {
+		t.Fatalf("click Confirm revert: %v", err)
+	}
+	waitWorkbenchCondition(t, tt, func() bool {
+		_, err := os.Stat(filepath.Join(dir, "feature.txt"))
+		return w.Operation == nil && os.IsNotExist(err)
+	})
+}

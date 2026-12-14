@@ -29,6 +29,7 @@ type diffsurfaceGitOps struct {
 	showStashDiff         func(ctx context.Context, root, ref, path string) (string, error)
 	listStashes           func(ctx context.Context, root string) ([]git.StashEntry, error)
 	listCommits           func(ctx context.Context, root string, limit, skip int) ([]git.CommitEntry, bool, error)
+	getCommitDetail       func(ctx context.Context, root, hash string) (git.CommitDetail, error)
 	readHeadCommitMessage func(ctx context.Context, root string) (string, error)
 	branchesContext       func(ctx context.Context, root string) ([]git.Branch, error)
 	readRepoStatus        func(ctx context.Context, root string) (git.RepositoryStatus, error)
@@ -52,6 +53,7 @@ func defaultDiffsurfaceGitOps() diffsurfaceGitOps {
 		showStashDiff:         git.ShowStashDiff,
 		listStashes:           git.ListStashes,
 		listCommits:           git.ListCommits,
+		getCommitDetail:       git.GetCommitDetailContext,
 		readHeadCommitMessage: git.ReadHeadCommitMessage,
 		branchesContext:       git.BranchesContext,
 		readRepoStatus:        git.ReadRepositoryStatus,
@@ -540,6 +542,7 @@ func (w *Workbench) resetStateForRoot(root string, invalidate func()) {
 	w.cancelBranchList()
 	w.cancelStashList()
 	w.cancelCommitHistory()
+	w.cancelCommitDetail()
 	w.cancelRepositoryStatus()
 	w.cancelCommitPreparation()
 	w.cancelRemotePreparation()

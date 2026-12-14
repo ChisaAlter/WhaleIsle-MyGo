@@ -98,11 +98,31 @@ func (w *Workbench) statusBranchLabel() string {
 	return w.RepositoryStatus.Branch
 }
 
+func inProgressOpLabel(op git.OperationKind) string {
+	switch op {
+	case git.OperationMerge:
+		return word("合并 (Merge)", "Merge")
+	case git.OperationRebase:
+		return word("变基 (Rebase)", "Rebase")
+	case git.OperationCherryPick:
+		return word("摘取提交 (Cherry-pick)", "Cherry-pick")
+	case git.OperationRevert:
+		return word("反向回滚 (Revert)", "Revert")
+	case git.OperationSequencer:
+		return word("序列操作", "Sequencer")
+	default:
+		return ""
+	}
+}
+
 func (w *Workbench) statusNotice() string {
 	if w == nil || w.RepositoryStatus == nil {
 		return ""
 	}
 	s := *w.RepositoryStatus
+	if s.InProgressOp != git.OperationNone {
+		return word("存在进行中的 Git 操作，请先解决冲突并继续或中止。", "Git operation in progress. Resolve conflicts and continue or abort.")
+	}
 	if s.Branch == "" {
 		return word("处于分离 HEAD 状态：请先创建并检出分支，才能执行推送和拉取请求操作。", "Detached HEAD: create and checkout a branch to enable push and pull request actions.")
 	}
@@ -139,6 +159,9 @@ func (w *Workbench) pushDisabledReason() string {
 		return word("Git 状态不可用。", "Git status is unavailable.")
 	}
 	s := *w.RepositoryStatus
+	if s.InProgressOp != git.OperationNone || s.UnmergedCount > 0 {
+		return word("存在进行中的 Git 操作或未解决冲突，请先继续或中止。", "Finish or abort the in-progress Git operation before pushing.")
+	}
 	if s.Branch == "" {
 		return word("处于分离 HEAD 状态：请先检出分支后再推送。", "Detached HEAD: checkout a branch before pushing.")
 	}
@@ -171,6 +194,9 @@ func (w *Workbench) createPRDisabledReason() string {
 		return word("Git 状态不可用。", "Git status is unavailable.")
 	}
 	s := *w.RepositoryStatus
+	if s.InProgressOp != git.OperationNone || s.UnmergedCount > 0 {
+		return word("存在进行中的 Git 操作或未解决冲突，请先继续或中止。", "Finish or abort the in-progress Git operation before creating a pull request.")
+	}
 	if s.Branch == "" {
 		return word("处于分离 HEAD 状态：请先检出分支后再创建拉取请求。", "Detached HEAD: checkout a branch before creating a pull request.")
 	}
