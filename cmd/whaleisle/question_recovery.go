@@ -26,9 +26,16 @@ func (s *mainState) bindQuestionDraftRecovery(inter *interaction.Store) {
 		return
 	}
 	s.mu.Lock()
-	store := s.resumeStore
+	store, resumeErr := s.resumeStore, s.resumeError
 	s.mu.Unlock()
 	owner := questionDraftProfileOwner()
+	if resumeErr != "" {
+		cause := errors.New(resumeErr)
+		inter.SetQuestionDraftPersistence(owner, func(json.RawMessage) error {
+			return cause
+		})
+		return
+	}
 	inter.SetQuestionDraftPersistence(owner, func(raw json.RawMessage) error {
 		if store == nil {
 			return errors.New(i18n.T(i18n.KeyCmdResumeStorageUnavailable))

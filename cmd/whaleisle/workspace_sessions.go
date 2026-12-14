@@ -118,33 +118,45 @@ func (s *mainState) switchWorkspaceSessionLocked(scope, workspace, session strin
 }
 
 func (s *mainState) restoreWorkspaceSessions(saved recovery.State) error {
+	layouts, err := parseWorkspaceSessions(saved, s.layout.Right, s.layout.RightTree, s.workspaceProjectionLocked())
+	if err != nil {
+		return err
+	}
+	s.workspaceSessions = layouts
+	// No layout is active until the actual selected session is known. The
+	// recovered session's tree cannot leak into the temporary empty selection.
+	s.layout.Workspace = &frame.WorkspacePanes{}
+	return nil
+}
+
+func parseWorkspaceSessions(saved recovery.State, defaultRight, defaultTree float32, legacyProjection frame.Model) (workspaceSessionLayouts, error) {
 	raw := saved.Layout.WorkspacePanes
 	var envelope struct {
 		BySession json.RawMessage `json:"bySession"`
 	}
 	if len(raw) != 0 {
 		if err := json.Unmarshal(raw, &envelope); err != nil {
-			return err
+			return workspaceSessionLayouts{}, err
 		}
 	}
 	layouts := workspaceSessionLayouts{Version: 1, BySession: map[string]*workspaceSessionLayout{}}
 	if len(envelope.BySession) != 0 {
 		if err := json.Unmarshal(raw, &layouts); err != nil {
-			return err
+			return workspaceSessionLayouts{}, err
 		}
 		if layouts.BySession == nil {
-			return fmt.Errorf("missing session layouts")
+			return workspaceSessionLayouts{}, fmt.Errorf("missing session layouts")
 		}
 		if layouts.Version != 1 {
-			return fmt.Errorf("unsupported session layout version %d", layouts.Version)
+			return workspaceSessionLayouts{}, fmt.Errorf("unsupported session layout version %d", layouts.Version)
 		}
 		for key, entry := range layouts.BySession {
 			if entry == nil {
-				return fmt.Errorf("invalid session layout %q", key)
+				return workspaceSessionLayouts{}, fmt.Errorf("invalid session layout %q", key)
 			}
 			panes, err := frame.RestoreWorkspacePanes(entry.Saved)
 			if err != nil {
-				return fmt.Errorf("session layout %q: %w", key, err)
+				return workspaceSessionLayouts{}, fmt.Errorf("session layout %q: %w", key, err)
 			}
 			if panes == nil {
 				panes = &frame.WorkspacePanes{}
@@ -155,30 +167,26 @@ func (s *mainState) restoreWorkspaceSessions(saved recovery.State) error {
 				entry.restoreReadScope, entry.restoreReadRoot = route[0], route[2]
 			}
 			if !finiteSize(entry.Right, 300, 3000) {
-				entry.Right = s.layout.Right
+				entry.Right = defaultRight
 			}
 			if !finiteSize(entry.Tree, 60, 2000) {
-				entry.Tree = s.layout.RightTree
+				entry.Tree = defaultTree
 			}
 		}
 	} else {
 		panes, err := frame.RestoreWorkspacePanes(raw)
 		if err != nil {
-			return err
+			return workspaceSessionLayouts{}, err
 		}
 		if panes == nil || panes.Root == nil {
 			panes = &frame.WorkspacePanes{}
 			// Pre-pane snapshots stored editor drafts only in State.Files.
-			panes.CaptureSessionProjection(s.workspaceProjectionLocked())
+			panes.CaptureSessionProjection(legacyProjection)
 		}
 		l := saved.Layout
-		layouts.BySession[workspaceSessionKey("legacy", saved.Workspace, saved.SelectedSession)] = &workspaceSessionLayout{Panes: panes, Open: l.RightOpen, Tab: l.RightTab, Right: s.layout.Right, Tree: s.layout.RightTree}
+		layouts.BySession[workspaceSessionKey("legacy", saved.Workspace, saved.SelectedSession)] = &workspaceSessionLayout{Panes: panes, Open: l.RightOpen, Tab: l.RightTab, Right: defaultRight, Tree: defaultTree}
 	}
-	s.workspaceSessions = layouts
-	// No layout is active until the actual selected session is known. The
-	// recovered session's tree cannot leak into the temporary empty selection.
-	s.layout.Workspace = &frame.WorkspacePanes{}
-	return nil
+	return layouts, nil
 }
 
 func (s *mainState) exportWorkspaceSessionsLocked() json.RawMessage {

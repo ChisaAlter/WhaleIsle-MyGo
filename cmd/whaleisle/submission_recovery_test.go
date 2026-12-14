@@ -142,3 +142,27 @@ func TestSubmissionCheckpointRetiresHigherSequenceMigratedScratchDuringSecondScr
 		t.Fatalf("expected second scratch draft and migrated draft to be preserved, got scratch=%s migrated=%s", state.Drafts[""], state.Drafts["s1"])
 	}
 }
+
+func TestApplySubmissionRecordFailsClosedOnCorruptDraftEntry(t *testing.T) {
+	corrupt := json.RawMessage(`"not-an-object"`)
+	state := recovery.State{
+		Drafts: map[string]json.RawMessage{"a": append(json.RawMessage(nil), corrupt...)},
+	}
+	record := session.SubmissionRecord{
+		RequestID:     "r1",
+		SessionID:     "a",
+		DraftKey:      "a",
+		DraftSequence: 1,
+		Phase:         "prepared",
+		DraftSnapshot: json.RawMessage(`{"Text":"replacement","SendSequence":1}`),
+	}
+	if err := applySubmissionRecord(&state, "profile", record); err == nil {
+		t.Fatal("expected error when existing draft entry fails JSON unmarshal")
+	}
+	if string(state.Drafts["a"]) != string(corrupt) {
+		t.Fatalf("corrupt draft entry was overwritten: got %s, want %s", state.Drafts["a"], corrupt)
+	}
+	if len(state.Submissions) != 0 {
+		t.Fatalf("expected submissions to remain unchanged on failure, got %s", state.Submissions)
+	}
+}
