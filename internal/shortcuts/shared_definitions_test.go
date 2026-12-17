@@ -249,3 +249,58 @@ func TestSharedDefinitionsZeroConflictsAndResetAcrossPlatforms(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedDefinitionsTerminalFocusLeaveRebindAndUnbind(t *testing.T) {
+	for _, profile := range []string{"desktop:macos", "desktop:windows", "desktop:linux"} {
+		t.Run(profile, func(t *testing.T) {
+			var persisted []byte
+			store := shortcutprefs.New(profile, func() ([]byte, error) {
+				if persisted == nil {
+					return nil, nil
+				}
+				return append([]byte(nil), persisted...), nil
+			}, func(v []byte) error {
+				persisted = append([]byte(nil), v...)
+				return nil
+			})
+			snap := store.SetDefinitions("native", SharedDefinitions(profile))
+			if snap.Status != "ready" || snap.Error != nil {
+				t.Fatalf("SetDefinitions failed: %+v", snap)
+			}
+			id := CanonicalID("terminal.focusLeave")
+			row := func() *shortcutprefs.EffectiveShortcut {
+				rows := store.Effective("native")
+				for i := range rows {
+					if rows[i].ID == id {
+						return &rows[i]
+					}
+				}
+				return nil
+			}
+			initial := row()
+			if initial == nil || initial.Binding == nil || initial.Binding.Code != "F6" || len(initial.Binding.Modifiers) != 0 {
+				t.Fatalf("terminal.focusLeave default = %+v, want unmodified F6", initial)
+			}
+			setRes := store.Apply("native", snap.Revision, []shortcutprefs.Edit{
+				{Type: "set", ID: id, Binding: &shortcutprefs.Binding{Code: "F7"}},
+			})
+			if setRes.Status != "saved" {
+				t.Fatalf("rebind terminal.focusLeave failed: %+v", setRes)
+			}
+			rebound := row()
+			if rebound == nil || rebound.Binding == nil || rebound.Binding.Code != "F7" || len(rebound.Binding.Modifiers) != 0 {
+				t.Fatalf("terminal.focusLeave rebound binding = %+v, want F7", rebound)
+			}
+			unbindRes := store.Apply("native", setRes.Snapshot.Revision, []shortcutprefs.Edit{
+				{Type: "set", ID: id, Binding: nil},
+			})
+			if unbindRes.Status != "saved" {
+				t.Fatalf("unbind terminal.focusLeave failed: %+v", unbindRes)
+			}
+			unbound := row()
+			if unbound == nil || unbound.Binding != nil {
+				t.Fatalf("terminal.focusLeave after unbind = %+v, want present and unbound", unbound)
+			}
+		})
+	}
+}

@@ -483,3 +483,39 @@ func TestValidateAndResolveFailClosedAgainstFixedDefinitions(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalFocusLeaveDefaultRebindingAndScope(t *testing.T) {
+	var command Command
+	for _, c := range Commands() {
+		if c.ID == "terminal.focusLeave" {
+			command = c
+		}
+	}
+	if command.ID == "" || command.Default != "F6" || command.ZH != "移出终端焦点" || command.EN != "Leave terminal focus" {
+		t.Fatalf("unexpected terminal.focusLeave command: %+v", command)
+	}
+	if got := NativeCommandScope("terminal.focusLeave"); got != "terminal" {
+		t.Fatalf("NativeCommandScope(terminal.focusLeave) = %q, want terminal", got)
+	}
+	chord, err := Parse("F6")
+	if err != nil {
+		t.Fatalf("Parse(F6): %v", err)
+	}
+	for _, platform := range []string{"darwin", "windows", "linux"} {
+		if _, err := parseForPlatform("F6", platform); err != nil {
+			t.Fatalf("parseForPlatform(F6, %s): %v", platform, err)
+		}
+	}
+	binding := chord.PhysicalBinding()
+	if binding == nil || binding.Code != "F6" || len(binding.Modifiers) != 0 {
+		t.Fatalf("F6 physical binding = %+v, want unmodified F6", binding)
+	}
+	resolved := Resolve(map[string]string{"terminal.focusLeave": "F7"})
+	if got := resolved["terminal.focusLeave"].PhysicalBinding(); got == nil || got.Code != "F7" {
+		t.Fatalf("rebound terminal.focusLeave = %+v, want F7", got)
+	}
+	resolved = Resolve(map[string]string{"terminal.focusLeave": ""})
+	if _, ok := resolved["terminal.focusLeave"]; ok {
+		t.Fatal("explicitly unbound terminal.focusLeave remained active")
+	}
+}
