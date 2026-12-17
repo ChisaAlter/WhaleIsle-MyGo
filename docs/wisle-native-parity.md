@@ -1,6 +1,6 @@
 # Wisle → MyGo 原生功能对照与验收（草案）
 
-> 当前状态与验收证据以三份台账为准：[桌面工作流](wisle-parity-desktop-checklist.md)、[Host 与设置](wisle-parity-host-checklist.md)、[发行与平台](wisle-parity-release-checklist.md)。以下保留为此前轮次记录。
+> 当前状态与验收证据以三份台账为准：[桌面工作流](wisle-parity-desktop-checklist.md)、[Host 与设置](wisle-parity-host-checklist.md)、[发行与平台](wisle-parity-release-checklist.md)，快照之后的增量见 [增量对标台账](wisle-parity-delta-20261217.md)。以下保留为此前轮次记录。
 
 仅记录已追到入口或有可重复证据的功能。参考：独立 Wisle 源码快照 `e06b372c7ecfbb69d0d2b15990ebff73658fb271`。目标：MyGo `e6ab1feb` 加 `codex/wisle-native-parity` 隔离工作树中的既有 WIP 和本轮改动。参考快照并非可运行的安装包。原生同等操作不要求照搬 Web 插件、布局或样式。
 
