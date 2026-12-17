@@ -40,11 +40,13 @@ type Panel struct {
 	onOpenTarget  func(string) error
 	returnFocusFn func()
 	// pendingClose holds the pane whose close is waiting for confirmation.
-	pendingClose uint64
-	defaultShell terminalruntime.ShellOption
-	renamingID   uint64
-	renameDraft  string
-	renameSeed   string
+	pendingClose         uint64
+	defaultShell         terminalruntime.ShellOption
+	shellIntegration     bool
+	shellIntegrationRoot string
+	renamingID           uint64
+	renameDraft          string
+	renameSeed           string
 }
 
 var newNativeTerminal = myterm.New
@@ -56,13 +58,18 @@ func Open(workspaceRoot string, dark bool) *Panel {
 
 // OpenWithShell starts the first shell using shell as the panel's default shell.
 func OpenWithShell(workspaceRoot string, dark bool, shell terminalruntime.ShellOption) *Panel {
+	return openPanel(workspaceRoot, dark, shell, false, "")
+}
+
+func openPanel(workspaceRoot string, dark bool, shell terminalruntime.ShellOption, shellIntegration bool, shellIntegrationRoot string) *Panel {
 	p := &Panel{cwd: strings.TrimSpace(workspaceRoot)}
 	p.SetDefaultShell(shell)
+	p.SetShellIntegration(shellIntegration, shellIntegrationRoot)
 	_ = p.createPane(dark, false, false)
 	return p
 }
 
-func openNativeTerminal(root string, dark bool, command []string, onLink ...func(string) bool) (*myterm.Terminal, error) {
+func openNativeTerminal(root string, dark bool, command []string, env []string, onLink ...func(string) bool) (*myterm.Terminal, error) {
 	if err := terminalruntime.ValidateWorkspaceDir(root); err != nil {
 		return nil, err
 	}
@@ -79,6 +86,9 @@ func openNativeTerminal(root string, dark bool, command []string, onLink ...func
 	}
 	if len(command) > 0 {
 		opts.Command = append([]string(nil), command...)
+	}
+	if len(env) > 0 {
+		opts.Env = append([]string(nil), env...)
 	}
 	opts.LinkAt = TargetAt
 	if len(onLink) > 0 {
@@ -598,6 +608,20 @@ func (p *Panel) FocusedPane() uint64 {
 		return 0
 	}
 	return p.focused
+}
+
+// ScrollPrompt scrolls the focused terminal pane to its previous or next
+// shell command prompt. It reports whether a focused terminal exists.
+func (p *Panel) ScrollPrompt(previous bool) bool {
+	if p == nil || p.focused == 0 {
+		return false
+	}
+	pane := p.pane(p.focused)
+	if pane == nil || pane.term == nil {
+		return false
+	}
+	pane.term.ScrollToPrompt(previous)
+	return true
 }
 
 // LeaveFocus moves keyboard focus to the focused pane's chip on the next frame.

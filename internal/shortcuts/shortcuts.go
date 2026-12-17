@@ -40,6 +40,8 @@ var commands = []Command{
 	{"terminal.new", "新建 Host 终端", "New Host terminal", "Mod+Shift+`"},
 	{"terminal.find", "查找终端输出", "Find in terminal", "Mod+Shift+F"},
 	{"terminal.focusLeave", "移出终端焦点", "Leave terminal focus", "F6"},
+	{"terminal.promptPrevious", "上一个命令", "Previous command", "Mod+Up"},
+	{"terminal.promptNext", "下一个命令", "Next command", "Mod+Down"},
 	{"terminal.pane.prev", "上一个终端分屏", "Previous terminal pane", "Mod+Alt+ArrowLeft"},
 	{"terminal.pane.next", "下一个终端分屏", "Next terminal pane", "Mod+Alt+ArrowRight"},
 	{"terminal.group.prev", "上一个终端标签组", "Previous terminal group", "Mod+Shift+["},

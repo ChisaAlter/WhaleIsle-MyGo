@@ -16,6 +16,8 @@ func NativeCommandScope(id string) string {
 		return "shortcuts-open"
 	case "terminal.find",
 		"terminal.focusLeave",
+		"terminal.promptPrevious",
+		"terminal.promptNext",
 		"terminal.pane.prev",
 		"terminal.pane.next",
 		"terminal.group.prev",

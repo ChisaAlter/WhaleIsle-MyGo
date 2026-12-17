@@ -486,3 +486,36 @@ func TestTerminalFocusLeaveDefaultRebindingAndScope(t *testing.T) {
 		t.Fatal("explicitly unbound terminal.focusLeave remained active")
 	}
 }
+
+func TestTerminalPromptNavigationDefaultsRebindingAndScope(t *testing.T) {
+	byID := map[string]Command{}
+	for _, c := range Commands() {
+		byID[c.ID] = c
+	}
+	for _, tc := range []struct {
+		id, zh, en, def, rebound, code string
+	}{
+		{"terminal.promptPrevious", "上一个命令", "Previous command", "Mod+Up", "Mod+Shift+Up", "ArrowUp"},
+		{"terminal.promptNext", "下一个命令", "Next command", "Mod+Down", "Mod+Shift+Down", "ArrowDown"},
+	} {
+		command := byID[tc.id]
+		if command.ID == "" || command.Default != tc.def || command.ZH != tc.zh || command.EN != tc.en {
+			t.Fatalf("unexpected %s command: %+v", tc.id, command)
+		}
+		if got := NativeCommandScope(tc.id); got != "terminal" {
+			t.Fatalf("NativeCommandScope(%s) = %q, want terminal", tc.id, got)
+		}
+		if _, err := Parse(command.Default); err != nil {
+			t.Fatalf("Parse(%s default %q): %v", tc.id, command.Default, err)
+		}
+		resolved := Resolve(map[string]string{tc.id: tc.rebound})
+		binding := resolved[tc.id].PhysicalBinding()
+		if binding == nil || binding.Code != tc.code || len(binding.Modifiers) != 2 {
+			t.Fatalf("rebound %s = %+v, want %s", tc.id, binding, tc.rebound)
+		}
+		resolved = Resolve(map[string]string{tc.id: ""})
+		if _, ok := resolved[tc.id]; ok {
+			t.Fatalf("explicitly unbound %s remained active", tc.id)
+		}
+	}
+}
