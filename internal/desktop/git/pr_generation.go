@@ -106,7 +106,10 @@ func resolvePRGenerationBase(ctx context.Context, root string, p PullRequestPlan
 		return "", "", e
 	}
 	for _, remote := range strings.Fields(remotes) {
-		url, e := selectedText(ctx, root, "", "remote", "get-url", remote)
+		if _, ok := safeRefArg(remote); !ok {
+			continue
+		}
+		url, e := selectedText(ctx, root, "", "remote", "get-url", "--end-of-options", remote)
 		if e != nil {
 			continue
 		}
@@ -115,7 +118,7 @@ func resolvePRGenerationBase(ctx context.Context, root string, p PullRequestPlan
 			continue
 		}
 		ref := "refs/remotes/" + remote + "/" + p.Base
-		sha, e := selectedText(ctx, root, "", "rev-parse", "--verify", ref+"^{commit}")
+		sha, e := selectedText(ctx, root, "", "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 		if e == nil {
 			return ref, sha, nil
 		}
@@ -131,20 +134,28 @@ func collectPRGenerationInput(ctx context.Context, root string, p PullRequestPla
 		return
 	}
 	// Freeze both range endpoints; no worktree or unselected file is sent.
-	rangeSpec := baseSHA + ".." + p.head
+	rangeSpec, ok := safeRevisionRange(baseSHA + ".." + p.head)
+	if !ok {
+		err = errors.New("git returned an invalid PR commit range")
+		return
+	}
 	in.FallbackTitle = p.Push.Branch
-	in.CommitSummary, err = generationGitText(ctx, root, 20000, "log", "--oneline", rangeSpec)
+	in.CommitSummary, err = generationGitText(ctx, root, 20000, "log", "--oneline", "--end-of-options", rangeSpec)
 	if err != nil {
 		return
 	}
 	// PRs compare the branch with its merge base. A two-dot diff would include
 	// unrelated changes made on the target branch as apparent deletions.
-	diffRange := baseSHA + "..." + p.head
-	in.DiffSummary, err = generationGitText(ctx, root, 20000, "diff", "--no-ext-diff", "--no-textconv", "--stat", diffRange)
+	diffRange, ok := safeRevisionRange(baseSHA + "..." + p.head)
+	if !ok {
+		err = errors.New("git returned an invalid PR diff range")
+		return
+	}
+	in.DiffSummary, err = generationGitText(ctx, root, 20000, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--end-of-options", diffRange)
 	if err != nil {
 		return
 	}
-	in.DiffPatch, err = generationGitText(ctx, root, 60000, "diff", "--no-ext-diff", "--no-textconv", "--patch", "--minimal", diffRange)
+	in.DiffPatch, err = generationGitText(ctx, root, 60000, "diff", "--no-ext-diff", "--no-textconv", "--patch", "--minimal", "--end-of-options", diffRange)
 	if err != nil {
 		return
 	}
