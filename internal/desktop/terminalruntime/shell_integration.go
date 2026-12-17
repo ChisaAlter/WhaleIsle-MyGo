@@ -141,7 +141,8 @@ func integratedCommand(program string, args []string, defaultLogin bool, userDat
 }
 
 func integratedShellKind(program string) string {
-	base := filepath.Base(strings.TrimSpace(program))
+	base := strings.TrimSpace(program)
+	base = base[strings.LastIndexAny(base, `/\`)+1:]
 	base = strings.TrimSuffix(strings.ToLower(base), ".exe")
 	switch base {
 	case "zsh":
