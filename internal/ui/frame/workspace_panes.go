@@ -31,6 +31,7 @@ type WorkspacePanes struct {
 	legacyFileID        string
 	legacyDiffID        string
 	focusPending        string
+	chromeFocusPending  string
 	closing             string
 	closeSaving         string
 	closeError          string
