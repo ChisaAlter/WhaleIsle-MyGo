@@ -589,6 +589,7 @@ type desktopConfigDraft struct {
 	showArchivedList          bool
 	showViewTabs              bool // Electron viewTabs; stored inverted as HideChatViewTabs
 	autoAllowTools            bool
+	shellIntegration          bool
 	seeded                    bool
 }
 
@@ -637,6 +638,7 @@ func (s *mainState) seedDesktopDraft() {
 		showArchivedList:          !cfg.HideArchivedList,
 		showViewTabs:              !cfg.HideChatViewTabs,
 		autoAllowTools:            cfg.AutoAllowTools,
+		shellIntegration:          cfg.ShellIntegrationEnabled(),
 		seeded:                    true,
 	}
 	s.desktopSaveErr = ""
@@ -746,6 +748,8 @@ func (p validatedDesktopDraft) apply(c *config.Config) {
 	c.HideArchivedList = !p.draft.showArchivedList
 	c.HideChatViewTabs = !p.draft.showViewTabs
 	c.AutoAllowTools = p.draft.autoAllowTools
+	shellIntegration := p.draft.shellIntegration
+	c.LocalTerminalShellIntegration = &shellIntegration
 }
 
 func (s *mainState) applyCommittedDesktopUIStateLocked(cfg config.Config) {
@@ -2243,6 +2247,7 @@ func main() {
 		state.configureLocalTerminalShells(terminalruntime.DiscoverShells(), cfg.LocalTerminalShell, func(path string) error {
 			return cfgStore.Update(func(c *config.Config) { c.LocalTerminalShell = path })
 		})
+		state.terminalSessions.SetShellIntegration(cfg.ShellIntegrationEnabled(), paths.UserDataDir())
 		i18n.SetLocale(cfg.Locale)
 		accountlogin.SetClientVersion(buildVersion)
 		applyAppearance(cfg.Theme)
@@ -4073,12 +4078,14 @@ func mainView(c *ui.Context) {
 						ShowArchivedList:      &state.desktopDraft.showArchivedList,
 						ShowViewTabs:          &state.desktopDraft.showViewTabs,
 						AutoAllowTools:        &state.desktopDraft.autoAllowTools,
+						ShellIntegration:      &state.desktopDraft.shellIntegration,
 						LastAction:            desktopAction,
 						Err:                   desktopErr,
 						OnSave:                state.saveInterfacePreferences,
 						OnSetShowArchivedList: state.setShowArchivedListPreference,
 						OnSetViewTabs:         state.setLocalViewTabsPreference,
 						OnSetAutoAllowTools:   state.setAutoAllowToolsPreference,
+						OnSetShellIntegration: state.setShellIntegrationPreference,
 					}
 				}
 				// 对话 and 内置功能 pages: the Host and the restart-owning setters are bound

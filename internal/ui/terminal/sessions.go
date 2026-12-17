@@ -15,12 +15,15 @@ import (
 // hiding never kills a shell. CloseWorkspace removes a workspace; Close is for exit.
 // Access is serialized by the main state's lock.
 type Sessions struct {
-	panels        map[string]*Panel
-	detachedTerms []*myterm.Terminal
-	sealed        bool
-	open          func(string, bool) *Panel
-	shells        []terminalruntime.ShellOption
-	defaultShell  terminalruntime.ShellOption
+	panels               map[string]*Panel
+	detachedTerms        []*myterm.Terminal
+	sealed               bool
+	open                 func(string, bool) *Panel
+	shells               []terminalruntime.ShellOption
+	defaultShell         terminalruntime.ShellOption
+	shellIntegration     bool
+	shellIntegrationSet  bool
+	shellIntegrationRoot string
 }
 
 // Seal permanently rejects future Get and Restart calls on s so exit paths
@@ -66,6 +69,37 @@ func (s *Sessions) SetDefaultShell(preferred string) string {
 		}
 	}
 	return s.defaultShell.Path
+}
+
+// SetShellIntegration controls OSC 133 injection for future panes. Existing
+// panes keep their running shell; restarts use the updated setting.
+func (s *Sessions) SetShellIntegration(enabled bool, userDataRoot string) {
+	if s == nil {
+		return
+	}
+	s.shellIntegration = enabled
+	s.shellIntegrationSet = true
+	s.shellIntegrationRoot = strings.TrimSpace(userDataRoot)
+	for _, p := range s.panels {
+		if p != nil {
+			p.SetShellIntegration(enabled, userDataRoot)
+		}
+	}
+}
+
+func (s *Sessions) applyShellIntegration(p *Panel) {
+	if p == nil {
+		return
+	}
+	enabled := true
+	if s != nil && s.shellIntegrationSet {
+		enabled = s.shellIntegration
+	}
+	root := ""
+	if s != nil {
+		root = s.shellIntegrationRoot
+	}
+	p.SetShellIntegration(enabled, root)
 }
 
 // ShellOptions returns a cloned UI-safe list of configured shell options.
@@ -132,8 +166,13 @@ func (s *Sessions) Get(root string, dark bool) *Panel {
 			p.SetDefaultShell(s.defaultShell)
 		}
 	} else {
-		p = OpenWithShell(strings.TrimSpace(root), dark, s.defaultShell)
+		enabled := true
+		if s.shellIntegrationSet {
+			enabled = s.shellIntegration
+		}
+		p = openPanel(strings.TrimSpace(root), dark, s.defaultShell, enabled, s.shellIntegrationRoot)
 	}
+	s.applyShellIntegration(p)
 	s.panels[key] = p
 	return p
 }
