@@ -88,7 +88,7 @@ func hostSurface(c *ui.Context, h *HostState, store *hostterminal.Store, session
 			h.terminal.SetContextMenu(func(menu *ui.Menu) {
 				HostResourceMenu(menu, h, store, session)
 			})
-			termView := myterm.View(c, h.terminal).FillWidth().Grow(1).MinWidth(0).MinHeight(0)
+			termView := myterm.View(c, h.terminal).FillWidth().Grow(1).MinWidth(0).MinHeight(0).FocusBind(h.focusBindingField(), h.focusBindValue())
 			if (actions.FocusTerminal || h.focusTerminalPending) && !h.manageOpen && !h.confirmClose && !h.find.open {
 				termView.Focus()
 				h.focusTerminalPending = false
