@@ -49,7 +49,7 @@ B 的来源不同，获得方式也不同：
 | DX-01 | #922 | 下一句建议：可选专用模型、手动重新生成 | B2+C | 部分：已读取 Host `conversation.next-prompt` 并有设置项（`internal/dsh/next_prompt.go`、`internal/ui/composer/next_prompt.go`、`internal/ui/settings/conversation.go`）；无专用模型选择与重新生成 | Host 侧 `ui-conversation/src/next-prompt.ts` 在 Wisle fork 内（+707 行）；先确认官方 Host 是否提供，再在设置页加模型选择（排除 provider 托管与 `acp:` 模型）、在建议条加重新生成 |
 | DX-02 | #738 | 终端 OSC 133 命令块（命令/输出/退出码分段）与只读 agent 读取 | C | 已实现（受控夹具 + 真实 shell 进程）：libghostty 行语义提示驱动的命令分隔线与非零退出标记、可配置的上一个/下一个命令（默认 `Mod+Up`/`Mod+Down`）、本地终端 Shell 集成（bash/zsh/PowerShell，默认开启，可在界面设置关闭，不改用户 rc 文件）；Host 终端在其 shell 自带 OSC 133 时同样显示 | agent 只读桥、命令块复制/重跑未做；实机键入未验；Git Bash 与 Windows PowerShell 已实跑，zsh/pwsh 未实跑 |
 | DX-03 | #735、#892 | 从外部 IDE（VS Code/Cursor 等）导入设置；声明式工作区包导入导出 | C | 未见；现有导入仅 Wisle 数据迁移（发行台账 `REL-M08`/`REL-M09`）；`internal/desktop/editors` 只用于「在编辑器中打开」 | 原生导入预览 + 显式确认；包内路径做规范化边界、拒绝符号链接（#892 的安全要求） |
-| DX-04 | #733 | SSH 远端工作区里的终端、Git、Diff、预览走同一受权连接 | C | 部分：`internal/ui/remote` 有 SSH 镜像 + SFTP 同步 + 端口转发；远端 Git 为桌面台账 `GT-08` 阻断；远端终端未见 | 复用现有 SSH 会话身份，补远端 PTY；Git/Diff 与 `GT-08`/`GT-09` 共用身份绑定 |
+| DX-04 | #733 | SSH 远端工作区里的终端、Git、Diff、预览走同一受权连接 | C | 终端部分已实现（受控夹具 + 进程内 SSH 服务）：SSH 镜像工作区的终端 Shell 选择器出现「SSH：<机器>」，经 Host `resolve-mirror` 定位远端目录，按镜像绑定与 dsh-remote 机器登记取凭据，主机密钥策略与端口转发一致（已变更的密钥一律拒绝），在远端目录起交互 shell；连接中、失败可重试，关闭即断开（`internal/desktop/sshremote/{dial,shell,mirror}.go`、`internal/ui/terminal/remote.go`、`cmd/whaleisle/remote_shell.go`） | 远端 Git/Diff/预览仍为 `GT-08` 阻断；未连真实 SSH 主机，实机未验 |
 | DX-05 | #739 | 工作台标签内的多窗口实时文件预览；OpenUI 卡片框架 | C | 部分：桌面台账 `FE-01` 已有面板/浮窗间转移 | 核对文件变更时浮窗是否实时刷新；不引入常驻 WebView2 |
 | DX-06 | #904 | Whale UI 卡片流式渲染、`statePatch`、上下文/能力握手 | C | 部分：`internal/openui` 原生解析器含流式（`lang/runtime.go` 的 `Streaming`）；`statePatch` 与能力握手未见 | 以原生 openui 运行时实现状态补丁与能力声明；协议字段以 Host 实际下发为准 |
 | DX-07 | #869 | 各窗口统一的右键菜单（文本剪切/复制/粘贴等） | C | 已有：MyGo 框架为文本输入默认提供剪切/复制/粘贴/全选（`third_party/mygo/ui/menu_test.go` 的 `TestTextInputContextMenu`），可选文本可经 `Menu.EditItems()` 并入（`textselection_test.go`） | 复核各页面可选文本是否都接了 `EditItems` |
@@ -115,7 +115,7 @@ B 的来源不同，获得方式也不同：
 ## 建议顺序
 
 1. **Captain 分阶段接入**（DX-23）：第一步已通过（见「结构性变化」1）；第二步改材料阶段以随附 Wisle 当前 `dsh-whale`，再原生只读接入；据此改写 Host 台账 `PRJ-*` 与「四项待接」的门槛。
-2. **本机可直接做的原生项**：DX-12、DX-13、DX-28、DX-02 已完成（受控夹具）；下一批 DX-04，随后视需要 DX-03。DX-09、DX-15、DX-10、DX-01 暂缓。
+2. **本机可直接做的原生项**：DX-12、DX-13、DX-28、DX-02、DX-04（终端部分）已完成（受控夹具）；随后视需要 DX-03。DX-09、DX-15、DX-10、DX-01 暂缓。
 3. **Captain 接入后再做**：DX-21、DX-22、DX-25、DX-26、DX-27；dsh-im/dsh-acp 按 B1 重新出包。
 4. **复核即可升级的**：DX-07、DX-08、DX-11、DX-14、DX-16、DX-18 对应的既有 ID，按既有台账规则补可重放证据。
 
