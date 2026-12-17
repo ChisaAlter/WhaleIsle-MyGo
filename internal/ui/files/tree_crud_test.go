@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -235,6 +236,9 @@ func TestTreeCRUDHostOnlyDisablesMutationsAndContextMenus(t *testing.T) {
 		viewExplorer(c, localModel)
 	}, 600, 480)
 	ttDialog.SetPreferences(ui.Preferences{ReduceMotion: true})
+	// AlertDialog enters with a wall-clock position transition; jump the test
+	// clock past it so press and release hit the same button position.
+	ttDialog.SetTime(time.Now().Add(2 * time.Second))
 	// Advance bounded frames until AlertDialog layout and Cancel bounds stabilize.
 	var prevCancel ui.Rect
 	cancelStable := false

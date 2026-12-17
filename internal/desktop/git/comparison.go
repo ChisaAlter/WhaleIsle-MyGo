@@ -14,7 +14,7 @@ func CompareBranch(ctx context.Context, root, path, baseRef string) (string, err
 	if cleanWorkspaceRoot(root) == "" {
 		return "", ErrNotRepo
 	}
-	if baseRef == "" || strings.TrimSpace(baseRef) != baseRef || strings.HasPrefix(baseRef, "-") || strings.ContainsAny(baseRef, "\x00\r\n\t") {
+	if _, ok := safeRefArg(baseRef); !ok {
 		return "", errors.New("select an existing branch")
 	}
 	if path != "" {
@@ -54,7 +54,7 @@ func CompareBranch(ctx context.Context, root, path, baseRef string) (string, err
 	if ref == "" {
 		return "", errors.New("comparison branch is no longer available; refresh the branch list")
 	}
-	args := []string{"--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", ref + "...HEAD", "--"}
+	args := []string{"--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--end-of-options", ref + "...HEAD", "--"}
 	if path != "" {
 		args = append(args, path)
 	}
