@@ -111,6 +111,40 @@ func (p *Panel) SetDefaultShell(shell terminalruntime.ShellOption) {
 	p.defaultShell = shell
 }
 
+// SetShellIntegration controls OSC 133 shell integration for future and
+// restarted panes. userDataRoot is the app-owned user-data directory; empty
+// leaves spawning unchanged even when enabled.
+func (p *Panel) SetShellIntegration(enabled bool, userDataRoot string) {
+	if p == nil {
+		return
+	}
+	p.shellIntegration = enabled
+	p.shellIntegrationRoot = strings.TrimSpace(userDataRoot)
+}
+
+func (p *Panel) integratedShellCommand(command []string) ([]string, []string, error) {
+	if p == nil || !p.shellIntegration {
+		return append([]string(nil), command...), nil, nil
+	}
+	root := p.shellIntegrationRoot
+	if root == "" {
+		return append([]string(nil), command...), nil, nil
+	}
+	argv, env, ok, err := terminalruntime.IntegratedCommand(command, root)
+	if err != nil || !ok {
+		return append([]string(nil), command...), nil, err
+	}
+	return argv, env, nil
+}
+
+func (p *Panel) openShellTerminal(dark bool, command []string, onLink func(string) bool) (*myterm.Terminal, error) {
+	argv, env, err := p.integratedShellCommand(command)
+	if err != nil {
+		return nil, err
+	}
+	return openNativeTerminal(p.cwd, dark, argv, env, onLink)
+}
+
 // DefaultShell returns the shell preference used for future New and Split panes.
 func (p *Panel) DefaultShell() terminalruntime.ShellOption {
 	if p == nil {
@@ -242,7 +276,7 @@ func (p *Panel) createPaneWithShell(dark, split, vertical bool, shell terminalru
 		shellName:    strings.TrimSpace(shell.Name),
 		shellCommand: cmd,
 	}
-	term, err := openNativeTerminal(p.cwd, dark, cmd, p.linkActivator(pane))
+	term, err := p.openShellTerminal(dark, cmd, p.linkActivator(pane))
 	if err != nil {
 		p.notice = errcopy.Sentence(err)
 		if len(p.panes) == 0 {
@@ -279,7 +313,7 @@ func (p *Panel) Restart(dark bool) {
 		pane.term = nil
 	}
 	pane.find.reset(nil)
-	pane.term, pane.err = openNativeTerminal(p.cwd, dark, pane.shellCommand, p.linkActivator(pane))
+	pane.term, pane.err = p.openShellTerminal(dark, pane.shellCommand, p.linkActivator(pane))
 	p.notice = ""
 	p.activate(pane.id)
 }

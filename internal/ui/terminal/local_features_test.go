@@ -92,6 +92,7 @@ func TestSessionsConfigureShellsAppliesToNewWorkspacesAndPanels(t *testing.T) {
 	if got := s.ConfigureShells(shells, "/bin/zsh"); got != "/bin/zsh" {
 		t.Fatalf("ConfigureShells resolved %q, want /bin/zsh", got)
 	}
+	s.SetShellIntegration(false, "")
 	uiShells := s.ShellOptions()
 	if len(uiShells) != 2 || uiShells[0].Path != "/bin/zsh" || uiShells[1].Path != "/usr/local/bin/fish" {
 		t.Fatalf("ShellOptions = %+v, want zsh and fish", uiShells)
@@ -325,5 +326,42 @@ func TestToolbarClearButtonAndShellPreferencePersistenceFailureNotice(t *testing
 	}
 	if strings.TrimSpace(p.notice) == "" {
 		t.Fatal("expected persistence failure notice on panel")
+	}
+}
+
+func TestShellIntegrationSettingControlsInjectedCommandAndEnv(t *testing.T) {
+	dir := t.TempDir()
+	data := t.TempDir()
+	var captured []myterm.Options
+	stubNativeTerminalOpen(t, func(opts myterm.Options) (*myterm.Terminal, error) {
+		captured = append(captured, opts)
+		return &myterm.Terminal{}, nil
+	})
+	shells := []terminalruntime.ShellOption{{ID: "bash", Name: "bash", Path: "/bin/bash", Args: []string{"-l"}}}
+	var s Sessions
+	s.ConfigureShells(shells, "/bin/bash")
+	s.SetShellIntegration(true, data)
+	_ = s.Get(dir, false)
+	if len(captured) != 1 {
+		t.Fatalf("%d opens", len(captured))
+	}
+	if got := captured[0].Command; len(got) != 3 || got[0] != "/bin/bash" || got[1] != "--posix" || got[2] != "-l" {
+		t.Fatalf("integrated command = %#v", got)
+	}
+	if len(captured[0].Env) != 1 || !strings.HasPrefix(captured[0].Env[0], "ENV=") {
+		t.Fatalf("integrated env = %#v", captured[0].Env)
+	}
+
+	offDir := t.TempDir()
+	s.SetShellIntegration(false, data)
+	_ = s.Get(offDir, false)
+	if len(captured) != 2 {
+		t.Fatalf("%d opens after disabling", len(captured))
+	}
+	if got := captured[1].Command; !reflect.DeepEqual(got, []string{"/bin/bash", "-l"}) {
+		t.Fatalf("command with integration off = %#v", got)
+	}
+	if len(captured[1].Env) != 0 {
+		t.Fatalf("env with integration off = %#v", captured[1].Env)
 	}
 }
