@@ -54,14 +54,15 @@ var commandMetadata = map[string]CommandMeta{
 	"pane.fullscreen.toggle": {Group: GroupWorkspace, Keywords: "toggle pane fullscreen maximize zoom 切换 面板 全屏 最大化"},
 
 	// Terminal, browser & tools
-	"terminal.toggle": {Group: GroupTerminal, Keywords: "toggle terminal drawer console shell 切换 终端 控制台 命令行"},
-	"terminal.host":   {Group: GroupTerminal, Keywords: "open host terminal pane console shell 打开 Host 终端 面板 命令行"},
-	"terminal.new":    {Group: GroupTerminal, Keywords: "new host terminal shell tab 新建 Host 终端 命令行"},
-	"terminal.find":   {Group: GroupTerminal, Keywords: "find search terminal output 查找 搜索 终端 输出"},
-	"browser.open":    {Group: GroupTerminal, Keywords: "open browser preview web pane 打开 浏览器 预览 网页 面板"},
-	"market.open":     {Group: GroupTerminal, Keywords: "open marketplace plugins store market 打开 市场 插件 商店"},
-	"schedule.open":   {Group: GroupTerminal, Keywords: "open schedules tasks cron automation calendar 打开 日程 定时 任务 计划"},
-	"assistant.open":  {Group: GroupTerminal, Keywords: "open assistant whale bot agent 打开 助手 小鲸 机器人"},
+	"terminal.toggle":     {Group: GroupTerminal, Keywords: "toggle terminal drawer console shell 切换 终端 控制台 命令行"},
+	"terminal.host":       {Group: GroupTerminal, Keywords: "open host terminal pane console shell 打开 Host 终端 面板 命令行"},
+	"terminal.new":        {Group: GroupTerminal, Keywords: "new host terminal shell tab 新建 Host 终端 命令行"},
+	"terminal.find":       {Group: GroupTerminal, Keywords: "find search terminal output 查找 搜索 终端 输出"},
+	"terminal.focusLeave": {Group: GroupTerminal, Keywords: "leave exit blur terminal focus escape 移出 离开 退出 终端 焦点"},
+	"browser.open":        {Group: GroupTerminal, Keywords: "open browser preview web pane 打开 浏览器 预览 网页 面板"},
+	"market.open":         {Group: GroupTerminal, Keywords: "open marketplace plugins store market 打开 市场 插件 商店"},
+	"schedule.open":       {Group: GroupTerminal, Keywords: "open schedules tasks cron automation calendar 打开 日程 定时 任务 计划"},
+	"assistant.open":      {Group: GroupTerminal, Keywords: "open assistant whale bot agent 打开 助手 小鲸 机器人"},
 
 	// Settings & system
 	"commandPalette.open": {Group: GroupSettings, Keywords: "command palette quick open actions search 命令 面板 快捷 搜索 执行"},
