@@ -197,7 +197,7 @@ func ApplyStash(ctx context.Context, root, ref string, pop bool) (string, error)
 	if pop {
 		action = "pop"
 	}
-	out, err := combinedExecRunner(ctx, root, "git", "stash", action, ref)
+	out, err := combinedExecRunner(ctx, root, "git", "stash", action, "--end-of-options", ref)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -225,7 +225,7 @@ func DropStash(ctx context.Context, root, ref string) (string, error) {
 	}
 	defer release()
 
-	out, err := combinedExecRunner(ctx, root, "git", "stash", "drop", ref)
+	out, err := combinedExecRunner(ctx, root, "git", "stash", "drop", "--end-of-options", ref)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()

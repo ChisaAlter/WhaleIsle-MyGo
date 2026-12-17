@@ -34,6 +34,7 @@ type Panel struct {
 	active        uint64
 	focused       uint64
 	focusPending  uint64
+	chromeFocus   uint64
 	nextID        uint64
 	notice        string
 	onOpenTarget  func(string) error
@@ -561,4 +562,32 @@ func paintSelectionActionBar(c *ui.Context, m Model, p *Panel, shell *terminalPa
 			return ui.Point{X: desiredX - r.X, Y: desiredY - r.Y}
 		})
 	})
+}
+
+// FocusedPane reports which pane owns keyboard focus, zero when none does.
+func (p *Panel) FocusedPane() uint64 {
+	if p == nil {
+		return 0
+	}
+	return p.focused
+}
+
+// LeaveFocus moves keyboard focus to the focused pane's chip on the next frame.
+func (p *Panel) LeaveFocus() bool {
+	if p == nil || p.focused == 0 || p.pane(p.focused) == nil {
+		return false
+	}
+	p.chromeFocus = p.focused
+	return true
+}
+
+// FocusLeaveTestPanel builds the focus strip fixture used by frame shortcut tests.
+func FocusLeaveTestPanel() *Panel {
+	return &Panel{
+		cwd:     "workspace",
+		panes:   []*terminalPane{{id: 1}},
+		groups:  []*terminalGroup{{id: 1, panes: []uint64{1}}},
+		active:  1,
+		focused: 1,
+	}
 }
