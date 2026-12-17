@@ -33,7 +33,7 @@ B 的来源不同，获得方式也不同：
 | C | 24 | 归并为 22 个 `DX-*`（#724 与 #884 同归 DX-16，#811 与 #863 同归 DX-29），含 3 条安全对照 |
 | M | 13 | 归 `REM-07` |
 
-去重后共 30 个 `DX-*`（另有 DX-20 来自 #923 的非视觉部分，DX-24 为纯 B）。本次已原生实现 3 个（DX-12、DX-13、DX-28，受控夹具级）；MyGo 能追到原生入口的 5 个（DX-07、DX-08、DX-14、DX-16、DX-17）；部分具备的 5 个（DX-01、DX-04、DX-05、DX-06、DX-10）；需核对的 5 个（DX-11、DX-18、DX-20、DX-29、DX-30）；其余为未见或依赖 Host 侧。
+去重后共 30 个 `DX-*`（另有 DX-20 来自 #923 的非视觉部分，DX-24 为纯 B）。已原生实现 4 个（DX-02、DX-12、DX-13、DX-28，受控夹具级）；MyGo 能追到原生入口的 5 个（DX-07、DX-08、DX-14、DX-16、DX-17）；部分具备的 5 个（DX-01、DX-04、DX-05、DX-06、DX-10）；需核对的 5 个（DX-11、DX-18、DX-20、DX-29、DX-30）；其余为未见或依赖 Host 侧。
 
 ## 结构性变化（先决策，再接入）
 
@@ -47,7 +47,7 @@ B 的来源不同，获得方式也不同：
 | ID | Wisle PR | 用户结果 | 类 | MyGo 现状（static） | 原生做法 / 门槛 |
 | --- | --- | --- | --- | --- | --- |
 | DX-01 | #922 | 下一句建议：可选专用模型、手动重新生成 | B2+C | 部分：已读取 Host `conversation.next-prompt` 并有设置项（`internal/dsh/next_prompt.go`、`internal/ui/composer/next_prompt.go`、`internal/ui/settings/conversation.go`）；无专用模型选择与重新生成 | Host 侧 `ui-conversation/src/next-prompt.ts` 在 Wisle fork 内（+707 行）；先确认官方 Host 是否提供，再在设置页加模型选择（排除 provider 托管与 `acp:` 模型）、在建议条加重新生成 |
-| DX-02 | #738 | 终端 OSC 133 命令块（命令/输出/退出码分段）与只读 agent 读取 | C | 未见；`internal/ui/terminal` 仅处理 OSC 0/2 标题 | 在 ghostty-vt 解析层接 OSC 133 语义提示，原生渲染命令块；agent 只读桥需与 `TR-04` 一并设计权限 |
+| DX-02 | #738 | 终端 OSC 133 命令块（命令/输出/退出码分段）与只读 agent 读取 | C | 已实现（受控夹具 + 真实 shell 进程）：libghostty 行语义提示驱动的命令分隔线与非零退出标记、可配置的上一个/下一个命令（默认 `Mod+Up`/`Mod+Down`）、本地终端 Shell 集成（bash/zsh/PowerShell，默认开启，可在界面设置关闭，不改用户 rc 文件）；Host 终端在其 shell 自带 OSC 133 时同样显示 | agent 只读桥、命令块复制/重跑未做；实机键入未验；Git Bash 与 Windows PowerShell 已实跑，zsh/pwsh 未实跑 |
 | DX-03 | #735、#892 | 从外部 IDE（VS Code/Cursor 等）导入设置；声明式工作区包导入导出 | C | 未见；现有导入仅 Wisle 数据迁移（发行台账 `REL-M08`/`REL-M09`）；`internal/desktop/editors` 只用于「在编辑器中打开」 | 原生导入预览 + 显式确认；包内路径做规范化边界、拒绝符号链接（#892 的安全要求） |
 | DX-04 | #733 | SSH 远端工作区里的终端、Git、Diff、预览走同一受权连接 | C | 部分：`internal/ui/remote` 有 SSH 镜像 + SFTP 同步 + 端口转发；远端 Git 为桌面台账 `GT-08` 阻断；远端终端未见 | 复用现有 SSH 会话身份，补远端 PTY；Git/Diff 与 `GT-08`/`GT-09` 共用身份绑定 |
 | DX-05 | #739 | 工作台标签内的多窗口实时文件预览；OpenUI 卡片框架 | C | 部分：桌面台账 `FE-01` 已有面板/浮窗间转移 | 核对文件变更时浮窗是否实时刷新；不引入常驻 WebView2 |
@@ -115,7 +115,7 @@ B 的来源不同，获得方式也不同：
 ## 建议顺序
 
 1. **Captain 分阶段接入**（DX-23）：第一步已通过（见「结构性变化」1）；第二步改材料阶段以随附 Wisle 当前 `dsh-whale`，再原生只读接入；据此改写 Host 台账 `PRJ-*` 与「四项待接」的门槛。
-2. **本机可直接做的原生项**：DX-12、DX-13、DX-28 已完成（受控夹具）；下一批 DX-02、DX-04，随后视需要 DX-03。DX-09、DX-15、DX-10、DX-01 暂缓。
+2. **本机可直接做的原生项**：DX-12、DX-13、DX-28、DX-02 已完成（受控夹具）；下一批 DX-04，随后视需要 DX-03。DX-09、DX-15、DX-10、DX-01 暂缓。
 3. **Captain 接入后再做**：DX-21、DX-22、DX-25、DX-26、DX-27；dsh-im/dsh-acp 按 B1 重新出包。
 4. **复核即可升级的**：DX-07、DX-08、DX-11、DX-14、DX-16、DX-18 对应的既有 ID，按既有台账规则补可重放证据。
 

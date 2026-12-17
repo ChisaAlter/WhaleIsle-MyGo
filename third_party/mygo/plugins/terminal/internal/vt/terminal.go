@@ -46,6 +46,39 @@ type Effects struct {
 	// 0 to remove it, 1 to set it to progress (0 to 100), 2 for an error,
 	// 3 for indeterminate progress and 4 paused.
 	Progress func(state, progress int)
+	// SemanticPrompt reports a shell integration step (OSC 133). The
+	// terminal's screen has already been updated for the sequence.
+	SemanticPrompt func(SemanticPromptEvent)
+	// Reset reports a full terminal reset (RIS).
+	Reset func()
+}
+
+// SemanticPromptKind is the step of a command a shell reported.
+type SemanticPromptKind int32
+
+const (
+	SemanticPromptStart SemanticPromptKind = 1
+	SemanticInputStart  SemanticPromptKind = 2
+	SemanticOutputStart SemanticPromptKind = 3
+	SemanticCommandEnd  SemanticPromptKind = 4
+)
+
+// Semantic prompt kinds.
+const (
+	SemanticPromptPrimary = iota
+	SemanticPromptRight
+	SemanticPromptContinuation
+	SemanticPromptSecondary
+)
+
+// SemanticPromptEvent is a shell integration event (OSC 133).
+type SemanticPromptEvent struct {
+	Kind       SemanticPromptKind
+	PromptKind int
+	HasExit    bool
+	ExitCode   int
+	Command    string
+	Error      string
 }
 
 // terminals finds the terminal of a callback by its userdata.
@@ -87,6 +120,8 @@ const (
 	optTerminfoName        = 37
 	optResizePullBack      = 40
 	optRenderHold          = 41
+	optSemanticPrompt      = 42
+	optReset               = 43
 
 	dataCols           = 1
 	dataRows           = 2
@@ -131,6 +166,8 @@ func NewTerminal(cols, rows int, effects Effects) (*Terminal, error) {
 	t.setValue(optDeviceAttributes, cbDeviceAttributes)
 	t.setValue(optDesktopNotification, cbDesktopNotification)
 	t.setValue(optProgressReport, cbProgressReport)
+	t.setValue(optSemanticPrompt, cbSemanticPrompt)
+	t.setValue(optReset, cbReset)
 	// Images of the Kitty graphics protocol are not drawn: refuse them,
 	// so that programs fall back to something else.
 	var limit uint64
@@ -514,7 +551,7 @@ func clamp16(v int) int { return max(1, min(v, 0xFFFF)) }
 // The callbacks of every terminal, made once: purego's are never freed.
 var (
 	cbWritePTY, cbBell, cbTitleChanged, cbPwdChanged, cbRenderHold, cbClipboardWrite, cbSize,
-	cbColorScheme, cbDeviceAttributes, cbDesktopNotification, cbProgressReport uintptr
+	cbColorScheme, cbDeviceAttributes, cbDesktopNotification, cbProgressReport, cbSemanticPrompt, cbReset uintptr
 )
 
 func makeCallbacks() {
@@ -612,6 +649,22 @@ func makeCallbacks() {
 		if t := terminalOf(id); t != nil && t.effects.Progress != nil {
 			p := (*progressReport)(mem(req))
 			t.effects.Progress(int(p.state), int(p.progress))
+		}
+		return 0
+	})
+	cbSemanticPrompt = newCallback(func(_, id, req uintptr) uintptr {
+		if t := terminalOf(id); t != nil && t.effects.SemanticPrompt != nil {
+			p := (*semanticPrompt)(mem(req))
+			t.effects.SemanticPrompt(SemanticPromptEvent{
+				Kind: SemanticPromptKind(p.kind), PromptKind: int(p.promptKind), HasExit: p.hasExitCode,
+				ExitCode: int(p.exitCode), Command: goString(p.command.ptr, p.command.len), Error: goString(p.errorText.ptr, p.errorText.len),
+			})
+		}
+		return 0
+	})
+	cbReset = newCallback(func(_, id uintptr) uintptr {
+		if t := terminalOf(id); t != nil && t.effects.Reset != nil {
+			t.effects.Reset()
 		}
 		return 0
 	})

@@ -204,6 +204,17 @@ func (h *HostState) LeaveKeyboardFocus() bool {
 	return true
 }
 
+// ScrollPrompt scrolls the focused Host terminal occurrence to its previous
+// or next shell command prompt. It reports whether a focused terminal exists.
+func (h *HostState) ScrollPrompt(previous bool) bool {
+	_, target := h.FocusedOccurrence()
+	if target == nil || target.terminal == nil {
+		return false
+	}
+	target.terminal.ScrollToPrompt(previous)
+	return true
+}
+
 // FocusedOccurrence returns the occurrence key whose terminal owns keyboard focus.
 // The root surface has the empty key.
 func (h *HostState) FocusedOccurrence() (string, *HostState) {
