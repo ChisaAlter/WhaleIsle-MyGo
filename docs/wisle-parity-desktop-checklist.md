@@ -1,5 +1,7 @@
 # Wisle → MyGo：桌面工作流对齐台账
 
+> Wisle 快照之后（至 `8ddbc8951dc`，2026-12-17）的 200 个 PR 分类与 MyGo 回填见 [增量对标台账](wisle-parity-delta-20261217.md)；本表行与状态未因此改写。
+
 基线：只读 Wisle 快照 `C:/AI/Wisle-reference-e06b372c7e`（其 `WISLE-REFERENCE-MANIFEST.json` 载明 `e06b372c7ecfbb69d0d2b15990ebff73658fb271`）；目标为 `codex/wisle-native-parity` 隔离工作树（含已有 WIP）。2026-12-09。比较的是用户完成的任务、动作结果和失败语义，不照抄 React、Electron、默认键位、窗口结构或放宽权限。Project 独立界面、自动化、插件、模型设置、发行、移动端和 IM 由各分线记录，这里只记录与其交接的桌面入口。
 
 **读法。** 左侧引用 `R/` = 参考的 `vendor/deepseek-harness/packages/client/`，`E/` = 参考的 `vendor/deepseek-harness/apps/web/tests/`，`W/` = 参考的 `src/main/`；`H/` = 本机固定随附 `runtime-0.2.2-rc5/vendor/deepseek-harness/` 的只读制品证据。右侧 `U/` = MyGo `internal/ui/`，`S/` = MyGo `internal/store/`，`C/` = MyGo `cmd/whaleisle/`，`D/` = MyGo `internal/desktop/`。没写行号处以显式符号或文件定位。以实际注册和调用链为准，测试文件只作验收合同/证据，不以单侧类名或入口存在判为同等。
