@@ -170,6 +170,8 @@ func pageCommandEnabled(m *Model, mainChildActive bool, id string) bool {
 		return (m.Terminal != nil && m.Terminal.CanFind()) || (m.HostTerminalUI != nil && m.HostTerminalUI.CanFind())
 	case "terminal.focusLeave":
 		return (m.Terminal != nil && m.Terminal.FocusedPane() != 0) || hostTerminalKeyboardFocused(m.HostTerminalUI)
+	case "terminal.promptPrevious", "terminal.promptNext":
+		return (m.Terminal != nil && m.Terminal.FocusedPane() != 0) || hostTerminalKeyboardFocused(m.HostTerminalUI)
 	case "market.open":
 		return m.OnOpenMarket != nil
 	case "schedule.open":
@@ -251,6 +253,14 @@ func dispatchPageCommand(c *ui.Context, m *Model, id string) {
 		}
 	case "terminal.focusLeave":
 		leaveTerminalFocus(m)
+	case "terminal.promptPrevious", "terminal.promptNext":
+		previous := id == "terminal.promptPrevious"
+		if m.Terminal != nil && m.Terminal.ScrollPrompt(previous) {
+			return
+		}
+		if m.HostTerminalUI != nil {
+			m.HostTerminalUI.ScrollPrompt(previous)
+		}
 	case "market.open":
 		if m.OnOpenMarket != nil {
 			m.OnOpenMarket()

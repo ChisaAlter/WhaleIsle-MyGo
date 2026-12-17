@@ -56,8 +56,9 @@ func TestCommandPaletteCatalogCoversAllRegisteredCommands(t *testing.T) {
 
 	items := s.commandPaletteItems(fm, "")
 	allCmds := shortcuts.Commands()
-	// terminal.find and terminal.focusLeave are dynamically enabled only when a terminal owns focus or has find open.
-	wantCount := len(allCmds) - 2
+	// terminal.find, terminal.focusLeave, terminal.promptPrevious, and terminal.promptNext
+	// are dynamically enabled only when a terminal owns focus or has find open.
+	wantCount := len(allCmds) - 4
 	if len(items) != wantCount {
 		gotIDs := make(map[string]bool, len(items))
 		for _, it := range items {

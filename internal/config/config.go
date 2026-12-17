@@ -152,6 +152,9 @@ type Config struct {
 	// LocalTerminalShell is a client-local preference for the embedded local
 	// terminal, validated against locally discovered shells.
 	LocalTerminalShell string `json:"goLocalTerminalShell"`
+	// LocalTerminalShellIntegration controls OSC 133 shell integration in the
+	// embedded local terminal. nil means enabled, the default.
+	LocalTerminalShellIntegration *bool `json:"goLocalTerminalShellIntegration,omitempty"`
 	// WallpaperPath is an optional local image for the main window backdrop
 	// (Go-native; Electron wallpaper lives in ui-theme host settings).
 	WallpaperPath string `json:"goWallpaperPath"`
@@ -218,6 +221,12 @@ func mergeKnownConfig(raw, known map[string]json.RawMessage) map[string]json.Raw
 		}
 	}
 	return merged
+}
+
+// ShellIntegrationEnabled reports the effective local terminal shell
+// integration preference, which defaults on before the key exists.
+func (c Config) ShellIntegrationEnabled() bool {
+	return c.LocalTerminalShellIntegration == nil || *c.LocalTerminalShellIntegration
 }
 
 // Defaults returns the configuration of a first run. Values mirror

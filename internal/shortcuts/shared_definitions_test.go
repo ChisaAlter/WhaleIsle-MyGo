@@ -294,3 +294,59 @@ func TestSharedDefinitionsTerminalFocusLeaveRebindAndUnbind(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedDefinitionsTerminalPromptNavigationRebindAndUnbind(t *testing.T) {
+	for _, profile := range []string{"desktop:macos", "desktop:windows", "desktop:linux"} {
+		t.Run(profile, func(t *testing.T) {
+			var persisted []byte
+			store := shortcutprefs.New(profile, func() ([]byte, error) {
+				if persisted == nil {
+					return nil, nil
+				}
+				return append([]byte(nil), persisted...), nil
+			}, func(v []byte) error {
+				persisted = append([]byte(nil), v...)
+				return nil
+			})
+			snap := store.SetDefinitions("native", SharedDefinitions(profile))
+			if snap.Status != "ready" || snap.Error != nil {
+				t.Fatalf("SetDefinitions failed: %+v", snap)
+			}
+			revision := snap.Revision
+			for _, tc := range []struct{ id, code string }{
+				{"terminal.promptPrevious", "F7"},
+				{"terminal.promptNext", "F8"},
+			} {
+				id := CanonicalID(tc.id)
+				row := func() *shortcutprefs.EffectiveShortcut {
+					rows := store.Effective("native")
+					for i := range rows {
+						if rows[i].ID == id {
+							return &rows[i]
+						}
+					}
+					return nil
+				}
+				if initial := row(); initial == nil || initial.Binding == nil || len(initial.Binding.Modifiers) == 0 {
+					t.Fatalf("%s default = %+v, want a modified binding", tc.id, initial)
+				}
+				setRes := store.Apply("native", revision, []shortcutprefs.Edit{{Type: "set", ID: id, Binding: &shortcutprefs.Binding{Code: tc.code}}})
+				if setRes.Status != "saved" {
+					t.Fatalf("rebind %s failed: %+v", tc.id, setRes)
+				}
+				revision = setRes.Snapshot.Revision
+				if rebound := row(); rebound == nil || rebound.Binding == nil || rebound.Binding.Code != tc.code {
+					t.Fatalf("%s rebound binding = %+v, want %s", tc.id, rebound, tc.code)
+				}
+				unbindRes := store.Apply("native", revision, []shortcutprefs.Edit{{Type: "set", ID: id, Binding: nil}})
+				if unbindRes.Status != "saved" {
+					t.Fatalf("unbind %s failed: %+v", tc.id, unbindRes)
+				}
+				revision = unbindRes.Snapshot.Revision
+				if unbound := row(); unbound == nil || unbound.Binding != nil {
+					t.Fatalf("%s after unbind = %+v, want present and unbound", tc.id, unbound)
+				}
+			}
+		})
+	}
+}
