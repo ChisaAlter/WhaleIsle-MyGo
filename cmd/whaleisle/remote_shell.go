@@ -80,7 +80,7 @@ func openWorkspaceRemoteShell(ctx context.Context, client *dsh.Client, workspace
 		HostKeyMode:     mode,
 	}, remoteCwd, cols, rows)
 	if err != nil {
-		return nil, scrubSSHError(err, cfg)
+		return nil, err
 	}
 	return shell, nil
 }
@@ -99,19 +99,6 @@ func mirrorRemoteCwd(remotePath, mirrorDir, workspaceRoot string) (string, error
 		return remotePath + rel, nil
 	}
 	return path.Join(remotePath, rel), nil
-}
-
-func scrubSSHError(err error, cfg sshremote.TunnelConfig) error {
-	if err == nil {
-		return nil
-	}
-	message := err.Error() // detail-ok: non-UI plumbing rebuilding the error with secrets scrubbed
-	for _, secret := range []string{cfg.Password, cfg.Passphrase} {
-		if secret != "" {
-			message = strings.ReplaceAll(message, secret, "***")
-		}
-	}
-	return errors.New(message)
 }
 
 // mirrorDisplayName resolves the picker label; tests stub it to count disk

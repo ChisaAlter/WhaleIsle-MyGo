@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-type testConn struct{ closed bool }
+type testConn struct{ closed atomic.Bool }
 
 func (c *testConn) Read([]byte) (int, error)    { return 0, io.EOF }
 func (c *testConn) Write(p []byte) (int, error) { return len(p), nil }
-func (c *testConn) Close() error                { c.closed = true; return nil }
+func (c *testConn) Close() error                { c.closed.Store(true); return nil }
 
 func TestAsyncConnStartPollCancel(t *testing.T) {
 	a := &AsyncConn{}
@@ -55,10 +56,10 @@ func TestAsyncConnCancelClosesLateConn(t *testing.T) {
 	<-started
 	a.Cancel()
 	deadline := time.Now().Add(2 * time.Second)
-	for !conn.closed && time.Now().Before(deadline) {
+	for !conn.closed.Load() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !conn.closed {
+	if !conn.closed.Load() {
 		t.Fatal("cancelled attempt leaked its late connection")
 	}
 }

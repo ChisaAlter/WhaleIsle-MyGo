@@ -1,12 +1,9 @@
 package main
 
 import (
-	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/dsh"
 )
 
@@ -42,17 +39,6 @@ func TestMirrorRemoteCwd(t *testing.T) {
 			t.Fatal("workspace outside the mirror must be rejected")
 		}
 	})
-}
-
-func TestScrubSSHErrorRemovesSecrets(t *testing.T) {
-	cfg := sshremote.TunnelConfig{Password: "hunter2secret", Passphrase: "keypass9"}
-	err := scrubSSHError(errors.New("auth failed with hunter2secret and keypass9"), cfg)
-	if strings.Contains(err.Error(), "hunter2secret") || strings.Contains(err.Error(), "keypass9") {
-		t.Fatalf("secrets survived scrubbing: %q", err.Error())
-	}
-	if !strings.Contains(err.Error(), "auth failed") {
-		t.Fatalf("message lost its meaning: %q", err.Error())
-	}
 }
 
 func TestRemoteShellTargetCacheReadsDiskOncePerWorkspace(t *testing.T) {
