@@ -7,7 +7,7 @@ func (h *HostState) Occurrence(key string) *HostState {
 		h.occurrences = make(map[string]*HostState)
 	}
 	if h.occurrences[key] == nil {
-		h.occurrences[key] = &HostState{}
+		h.occurrences[key] = &HostState{focusBinding: h.focusBindingField(), focusValue: "host:occurrence:" + key}
 	}
 	return h.occurrences[key]
 }

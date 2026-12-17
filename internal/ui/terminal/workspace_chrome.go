@@ -226,6 +226,10 @@ func paintTerminalChip(c *ui.Context, m Model, pane *terminalPane, ordinal int, 
 				ui.Text(c, caption).FontSize(12).TextColor(textColor).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			},
 		}).Grow(1).MinWidth(0).Height(24).Padding(0).Background(ui.Transparent)
+		if p.chromeFocus == pane.id {
+			title.Focus()
+			p.chromeFocus = 0
+		}
 		if title.DoubleClicked() {
 			p.activate(pane.id)
 			p.focusPending = 0

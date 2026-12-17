@@ -145,6 +145,8 @@ func pageCommandEnabled(m *Model, mainChildActive bool, id string) bool {
 		return m.OnNewHostTerminal != nil
 	case "terminal.find":
 		return (m.Terminal != nil && m.Terminal.CanFind()) || (m.HostTerminalUI != nil && m.HostTerminalUI.CanFind())
+	case "terminal.focusLeave":
+		return (m.Terminal != nil && m.Terminal.FocusedPane() != 0) || hostTerminalKeyboardFocused(m.HostTerminalUI)
 	case "terminal.pane.prev",
 		"terminal.pane.next",
 		"terminal.group.prev",
@@ -235,6 +237,8 @@ func dispatchPageCommand(c *ui.Context, m *Model, id string) {
 				target.OpenFind()
 			}
 		}
+	case "terminal.focusLeave":
+		leaveTerminalFocus(m)
 	case "terminal.pane.prev":
 		if m.Terminal != nil && m.Terminal.FocusNextPane(-1) {
 			c.Invalidate()

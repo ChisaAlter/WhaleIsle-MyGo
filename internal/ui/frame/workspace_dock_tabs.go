@@ -367,6 +367,10 @@ func workspaceDockTabStrip(c *ui.Context, m Model) {
 							}
 						}
 					})
+					if w.chromeFocusPending == tab.ID {
+						chip.Focus()
+						w.chromeFocusPending = ""
+					}
 					if editing {
 						continue
 					}
