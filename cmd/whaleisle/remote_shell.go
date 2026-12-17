@@ -16,22 +16,6 @@ import (
 	termui "whaleisle/internal/ui/terminal"
 )
 
-// remoteShellTarget describes the one remote shell offered by a mirror
-// workspace. Resolution and authentication stay inside Open, which the
-// terminal panel runs off the UI thread.
-func remoteShellTarget(client *dsh.Client, workspaceRoot string) *termui.RemoteShellTarget {
-	if client == nil || strings.TrimSpace(workspaceRoot) == "" {
-		return nil
-	}
-	root := filepath.Clean(workspaceRoot)
-	return &termui.RemoteShellTarget{
-		MachineName: mirrorMachineDisplayName(root),
-		Open: func(ctx context.Context, cols, rows int) (io.ReadWriteCloser, error) {
-			return openWorkspaceRemoteShell(ctx, client, root, cols, rows)
-		},
-	}
-}
-
 func mirrorMachineDisplayName(workspaceRoot string) string {
 	root := filepath.Join(paths.DshHome(), "remote-workspaces")
 	binding, err := resolveMirrorBinding(workspaceRoot, root)
@@ -128,4 +112,43 @@ func scrubSSHError(err error, cfg sshremote.TunnelConfig) error {
 		}
 	}
 	return errors.New(message)
+}
+
+// mirrorDisplayName resolves the picker label; tests stub it to count disk
+// reads.
+var mirrorDisplayName = mirrorMachineDisplayName
+
+// remoteShellTargetCache memoizes the picker target for one
+// (workspaceRoot, client) pair so frames never re-read the mirror metadata or
+// machine registry. The Open closure still resolves freshly per connection,
+// off the UI thread.
+type remoteShellTargetCache struct {
+	root   string
+	client *dsh.Client
+	ready  bool
+	target *termui.RemoteShellTarget
+}
+
+func (cache *remoteShellTargetCache) targetFor(client *dsh.Client, workspaceRoot string) *termui.RemoteShellTarget {
+	if cache.ready && cache.root == workspaceRoot && cache.client == client {
+		return cache.target
+	}
+	cache.root = workspaceRoot
+	cache.client = client
+	cache.ready = true
+	cache.target = newRemoteShellTarget(client, workspaceRoot)
+	return cache.target
+}
+
+func newRemoteShellTarget(client *dsh.Client, workspaceRoot string) *termui.RemoteShellTarget {
+	if client == nil || strings.TrimSpace(workspaceRoot) == "" {
+		return nil
+	}
+	root := filepath.Clean(workspaceRoot)
+	return &termui.RemoteShellTarget{
+		MachineName: mirrorDisplayName(root),
+		Open: func(ctx context.Context, cols, rows int) (io.ReadWriteCloser, error) {
+			return openWorkspaceRemoteShell(ctx, client, root, cols, rows)
+		},
+	}
 }

@@ -5337,9 +5337,10 @@ func mainView(c *ui.Context) {
 					// is not ready: the strip, the sidebar's empty list and the
 					// composer cannot disagree about why there are no sessions.
 					hostReport := hoststate.Of(st)
+					remoteShellCache := ui.Local(c.Root(), "main-remote-shell-cache", func() remoteShellTargetCache { return remoteShellTargetCache{} })
 					var terminalRemoteShell *termui.RemoteShellTarget
 					if remotestore.IsGitMirrorPath(workspaceRoot, paths.DshHome()) {
-						terminalRemoteShell = remoteShellTarget(fileClient, workspaceRoot)
+						terminalRemoteShell = remoteShellCache.targetFor(fileClient, workspaceRoot)
 					}
 					frameModel := ui.Local(c.Root(), "main-frame-model", func() frame.Model { return frame.Model{} })
 					*frameModel = frame.Model{
