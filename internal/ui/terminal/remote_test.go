@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"time"
 	"testing"
+	"time"
 
 	myterm "github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
