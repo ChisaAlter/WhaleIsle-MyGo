@@ -3,8 +3,11 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/errcopy"
@@ -44,6 +47,7 @@ type Panel struct {
 	defaultShell         terminalruntime.ShellOption
 	shellIntegration     bool
 	shellIntegrationRoot string
+	invalidate           atomic.Pointer[func()]
 	renamingID           uint64
 	renameDraft          string
 	renameSeed           string
@@ -164,7 +168,13 @@ func (p *Panel) detachTerminals() []*myterm.Terminal {
 		}
 	} else {
 		for _, pane := range p.panes {
-			if pane != nil && pane.term != nil {
+			if pane == nil {
+				continue
+			}
+			if pane.remote != nil {
+				pane.remote.Cancel()
+			}
+			if pane.term != nil {
 				terms = append(terms, pane.term)
 			}
 		}
@@ -307,6 +317,8 @@ type Model struct {
 	ShellsNote string
 	// Shells lists locally discovered shells for the toolbar picker and menus.
 	Shells []ShellOption
+	// RemoteShell is the SSH target offered only for SSH-mirror workspaces.
+	RemoteShell *RemoteShellTarget
 	// DefaultShell is the currently persisted default shell path (empty = system default).
 	DefaultShell string
 	// OnSelectDefaultShell persists a new default shell path; returning an error
@@ -366,6 +378,8 @@ func View(c *ui.Context, m Model) {
 	border := chrome.Color(colors.Border)
 	p := m.Panel
 	if p != nil {
+		invalidate := c.Invalidate
+		p.invalidate.Store(&invalidate)
 		p.onOpenTarget = m.OnOpenTarget
 		if m.OnReturnFocus != nil {
 			p.returnFocusFn = m.OnReturnFocus
@@ -388,6 +402,9 @@ func View(c *ui.Context, m Model) {
 				m.OnClose()
 			}
 		}
+		for _, pane := range p.panes {
+			p.pollRemotePane(pane, m.SystemDark)
+		}
 	}
 	selection := ""
 	if p != nil && p.Term != nil {
@@ -409,8 +426,16 @@ func View(c *ui.Context, m Model) {
 		if p != nil && menu.Item(i18n.T(i18n.KeyTerminalClear)).Disabled(p.active == 0).Chosen() {
 			p.ClearActive()
 		}
-		if p != nil && len(m.Shells) > 0 {
+		if p != nil && (len(m.Shells) > 0 || m.RemoteShell != nil) {
 			menu.Submenu(i18n.T(i18n.KeyTerminalNewWithShell), func(sub *ui.Menu) {
+				if m.RemoteShell != nil {
+					target := *m.RemoteShell
+					if sub.Item(target.label()).Disabled(p.cwd == "").Chosen() {
+						if p.createRemotePane(m.SystemDark, false, false, target) == nil {
+							p.focusPending = p.active
+						}
+					}
+				}
 				for _, sh := range m.Shells {
 					if sub.Item(shellDisplayName(sh)).Disabled(p.cwd == "").Chosen() {
 						if p.createPaneWithShell(m.SystemDark, false, false, sh.runtimeOption()) == nil {
@@ -474,8 +499,17 @@ func View(c *ui.Context, m Model) {
 					paneBox.Radius(design.RadiusMD).Border(design.BorderWidth, c.Theme().Border)
 				}
 				paneBox.Children(func() {
+					if shell.remote.Pending() && shell.term == nil && shell.err == nil {
+						ui.Text(c, terminalLabel("正在连接远程终端…", "Connecting to the remote terminal…")).FontSize(12).TextColor(muted)
+						return
+					}
 					if shell.err != nil {
-						ui.Text(c, errcopy.Sentence(shell.err)).FontSize(12).TextColor(muted)
+						ui.Text(c, remoteErrorText(shell.err)).FontSize(12).TextColor(muted)
+						if shell.remoteTarget != nil {
+							if widgets.Button(c, colors, terminalLabel("重试", "Retry"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
+								p.retryRemotePane(shell.id)
+							}
+						}
 						return
 					}
 					if shell.term == nil {
@@ -642,4 +676,26 @@ func FocusLeaveTestPanel() *Panel {
 		active:  1,
 		focused: 1,
 	}
+}
+
+// openRemoteTerminal builds a Conn-backed terminal for one established remote
+// shell. Local shell integration never applies: there is no spawned command.
+func openRemoteTerminal(root string, dark bool, conn io.ReadWriteCloser) (*myterm.Terminal, error) {
+	if conn == nil {
+		return nil, errors.New("remote shell connection required")
+	}
+	if err := terminalruntime.ValidateWorkspaceDir(root); err != nil {
+		return nil, err
+	}
+	if err := prepareNativeRuntime(); err != nil {
+		return nil, err
+	}
+	themed := terminalTheme(theme.Default().Active(dark), dark)
+	return newNativeTerminal(myterm.Options{
+		Dir: root, Theme: themed, DarkTheme: themed, Transparent: true,
+		PTYResizeDelay: 150 * time.Millisecond,
+		Font:           terminalFont(theme.RenderPreferences().Terminal),
+		Conn:           conn,
+		LinkAt:         TargetAt,
+	})
 }

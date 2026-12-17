@@ -123,14 +123,25 @@ func terminalActionBar(c *ui.Context, m Model, compact bool) {
 		shellBtn := coss.Button(c, "", coss.ButtonOptions{
 			Variant:  coss.ButtonGhost,
 			Label:    shellCaption,
-			Disabled: len(m.Shells) == 0,
+			Disabled: len(m.Shells) == 0 && m.RemoteShell == nil,
 			Content: func() {
 				ui.Icon(c, terminalShellChevronIcon).Size(glyph, glyph).TextColor(c.Theme().TextMuted).PassThrough()
 			},
 		}).Tooltip(shellCaption).Width(size).Height(size).Shrink(0).Padding(0).Radius(0).AlignItems(ui.Center).Justify(ui.Center)
-		if len(m.Shells) > 0 {
+		if len(m.Shells) > 0 || m.RemoteShell != nil {
 			shellBtn.Menu(func(menu *ui.Menu) {
 				menu.AlignEnd(true)
+				if m.RemoteShell != nil {
+					target := *m.RemoteShell
+					if menu.Item(target.label()).Disabled(p.cwd == "").Chosen() {
+						if p.createRemotePane(m.SystemDark, false, false, target) == nil {
+							p.focusPending = p.active
+						}
+					}
+					if len(m.Shells) > 0 {
+						menu.Separator()
+					}
+				}
 				for _, sh := range m.Shells {
 					label := strings.ReplaceAll(userTerminalText("action.newWithShell"), "{shell}", shellDisplayName(sh))
 					if menu.Item(label).Disabled(p.cwd == "").Chosen() {
@@ -307,6 +318,15 @@ func terminalTabLabel(pane *terminalPane, ordinal int) string {
 	}
 	if custom := strings.TrimSpace(pane.customTitle); custom != "" {
 		return truncateRunes(custom, 40)
+	}
+	if pane.remoteTarget != nil {
+		label := pane.remoteTarget.label()
+		if pane.term != nil {
+			if title := friendlyTerminalTitle(strings.TrimSpace(pane.term.Title())); title != "" {
+				return truncateRunes(label+" · "+title, 40)
+			}
+		}
+		return truncateRunes(label, 40)
 	}
 	if pane.term != nil {
 		if title := friendlyTerminalTitle(strings.TrimSpace(pane.term.Title())); title != "" {
