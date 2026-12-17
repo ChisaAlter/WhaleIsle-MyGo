@@ -15,9 +15,9 @@ function global:prompt {
         $code = 0
         if (-not $success) {
             $code = 1
-        }
-        if ($nativeExit -is [int] -and $nativeExit -ne 0) {
-            $code = $nativeExit
+            if ($nativeExit -is [int] -and $nativeExit -ne 0) {
+                $code = $nativeExit
+            }
         }
         __WhaleIsleWriteOsc "D;$code"
     }
@@ -32,9 +32,17 @@ function global:prompt {
 }
 
 if (Get-Module -Name PSReadLine -ErrorAction SilentlyContinue) {
-    Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
-        $global:__WhaleIsleCommandExecuted = $true
-        __WhaleIsleWriteOsc 'C'
-        [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
-    } -ErrorAction SilentlyContinue
+    $__whaleIsleEnterBinding = $null
+    try {
+        $__whaleIsleEnterBinding = Get-PSReadLineKeyHandler -Chord Enter -ErrorAction Stop
+    } catch {
+        $__whaleIsleEnterBinding = Get-PSReadLineKeyHandler -Bound -ErrorAction SilentlyContinue | Where-Object { $_.Key -eq "Enter" } | Select-Object -First 1
+    }
+    if ($null -ne $__whaleIsleEnterBinding -and $__whaleIsleEnterBinding.Function -eq 'AcceptLine') {
+        Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
+            $global:__WhaleIsleCommandExecuted = $true
+            __WhaleIsleWriteOsc 'C'
+            [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+        } -ErrorAction SilentlyContinue
+    }
 }

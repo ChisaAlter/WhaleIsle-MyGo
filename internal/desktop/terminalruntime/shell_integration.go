@@ -60,7 +60,8 @@ func PrepareShellIntegration(userDataRoot string) (string, error) {
 // 133 semantic prompt sequences. It returns the replacement argv and the
 // environment entries the terminal adds for the process. ok is false for
 // shells with native integration (fish), shells without a supported
-// mechanism, and non-shell commands. User rc/profile files are never edited.
+// mechanism, non-interactive invocations, and non-shell commands. User
+// rc/profile files are never edited.
 func IntegratedCommand(command []string, userDataRoot string) (argv, env []string, ok bool, err error) {
 	program := ""
 	args := append([]string(nil), command...)
@@ -77,9 +78,24 @@ func IntegratedCommand(command []string, userDataRoot string) (argv, env []strin
 	} else {
 		program = os.Getenv("SHELL")
 	}
+	defaultLogin := len(command) == 0 && runtime.GOOS != "windows"
+	return integratedCommand(program, args, defaultLogin, userDataRoot)
+}
+
+func integratedCommand(program string, args []string, defaultLogin bool, userDataRoot string) (argv, env []string, ok bool, err error) {
 	kind := integratedShellKind(program)
 	if kind == "" || kind == "fish" {
 		return nil, nil, false, nil
+	}
+	switch kind {
+	case "bash", "zsh":
+		if skipPOSIXShellInjection(args) || windowsSystemRootProgram(program) {
+			return nil, nil, false, nil
+		}
+	case "powershell":
+		if skipPowerShellInjection(args) {
+			return nil, nil, false, nil
+		}
 	}
 	dir, err := PrepareShellIntegration(userDataRoot)
 	if err != nil {
@@ -88,15 +104,21 @@ func IntegratedCommand(command []string, userDataRoot string) (argv, env []strin
 	argv = append(argv, program)
 	switch kind {
 	case "zsh":
+		if defaultLogin {
+			argv = append(argv, "-l")
+		}
 		argv = append(argv, args...)
 		orig := os.Getenv("ZDOTDIR")
 		env = append(env, "WHALEISLE_ZDOTDIR_ORIG="+orig, "ZDOTDIR="+filepath.ToSlash(dir))
 		return argv, env, true, nil
 	case "bash":
-		login := hasShellArg(args, "--login") || hasShellArg(args, "-l")
+		login := defaultLogin || hasShellArg(args, "--login") || hasShellArg(args, "-l")
 		if login {
 			if !hasShellArg(args, "--posix") {
 				argv = append(argv, "--posix")
+			}
+			if defaultLogin && !hasShellArg(args, "--login") && !hasShellArg(args, "-l") {
+				argv = append(argv, "--login")
 			}
 			argv = append(argv, args...)
 			env = append(env, "ENV="+filepath.ToSlash(filepath.Join(dir, "bash-login-env.sh")))
@@ -108,13 +130,11 @@ func IntegratedCommand(command []string, userDataRoot string) (argv, env []strin
 		argv = append(argv, args...)
 		return argv, env, true, nil
 	case "powershell":
-		for _, arg := range args {
-			if strings.EqualFold(arg, "-Command") || strings.EqualFold(arg, "-c") {
-				return nil, nil, false, nil
-			}
-		}
 		argv = append(argv, args...)
-		argv = append(argv, "-NoExit", "-Command", ". '"+strings.ReplaceAll(filepath.Join(dir, "powershell-integration.ps1"), "'", "''")+"'")
+		if !hasPowerShellNoExit(args) {
+			argv = append(argv, "-NoExit")
+		}
+		argv = append(argv, "-Command", ". '"+strings.ReplaceAll(filepath.Join(dir, "powershell-integration.ps1"), "'", "''")+"'")
 		return argv, env, true, nil
 	}
 	return nil, nil, false, nil
@@ -143,4 +163,67 @@ func hasShellArg(args []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func skipPOSIXShellInjection(args []string) bool {
+	for _, arg := range args {
+		if arg == "-c" || arg == "-s" {
+			return true
+		}
+		if !strings.HasPrefix(arg, "-") {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizePowerShellArg(arg string) string {
+	if strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "/") {
+		return strings.ToLower(arg[1:])
+	}
+	return ""
+}
+
+func skipPowerShellInjection(args []string) bool {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && !strings.HasPrefix(args[0], "/") {
+		return true
+	}
+	for _, arg := range args {
+		name := normalizePowerShellArg(arg)
+		switch name {
+		case "c", "f", "e", "ec", "cwa":
+			return true
+		}
+		if strings.HasPrefix(name, "comm") || strings.HasPrefix(name, "fil") || strings.HasPrefix(name, "enc") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPowerShellNoExit(args []string) bool {
+	for _, arg := range args {
+		name := normalizePowerShellArg(arg)
+		if strings.HasPrefix(name, "noe") && strings.HasPrefix("noexit", name) {
+			return true
+		}
+	}
+	return false
+}
+
+func windowsSystemRootProgram(program string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	clean := func(path string) string {
+		path = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(path), "/", `\`))
+		return strings.TrimSuffix(filepath.Clean(path), `\`)
+	}
+	programPath := clean(program)
+	rootPath := clean(root)
+	return programPath == rootPath || strings.HasPrefix(programPath, rootPath+`\`)
 }

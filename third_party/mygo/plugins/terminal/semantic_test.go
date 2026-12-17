@@ -164,3 +164,62 @@ func TestRenderRowsExposeSemanticPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestSemanticPromptScrollbackEvictionDropsDriftedMarks(t *testing.T) {
+	loadLib(t)
+	term, err := New(Options{Conn: newPipe(), Scrollback: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { term.Close() })
+	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 160)
+	tt.Frame()
+	feedSemanticCommand(term, 1, 1, "\x07")
+	marks := term.CommandMarks()
+	if len(marks) != 1 || !marks[0].HasExit || marks[0].ExitCode != 1 {
+		t.Fatalf("initial marks = %#v", marks)
+	}
+	tt.Frame()
+	if len(term.CommandMarks()) != 1 {
+		t.Fatalf("valid first frame dropped marks: %#v", term.CommandMarks())
+	}
+	for i := range 80 {
+		term.Feed([]byte(fmt.Sprintf("fill %02d\r\n", i)))
+	}
+	tt.Frame()
+	if got := term.CommandMarks(); len(got) != 0 {
+		t.Fatalf("drifted marks survived eviction: %#v", got)
+	}
+	if len(term.v.lines) == 0 {
+		t.Fatal("no rendered rows")
+	}
+	if term.v.lines[0].failed {
+		t.Fatal("exit mark drawn on a non-prompt row after scrollback eviction")
+	}
+	if term.v.lines[0].semantic == vt.RowSemanticPrompt {
+		t.Fatal("row zero is still a prompt row; eviction did not exercise drift")
+	}
+}
+
+func TestSemanticPromptRowIdentitySurvivesScrollingPaint(t *testing.T) {
+	loadLib(t)
+	term, err := New(Options{Conn: newPipe()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { term.Close() })
+	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 160)
+	tt.Frame()
+	feedSemanticCommand(term, 1, 1, "\x07")
+	tt.Frame()
+	if len(term.CommandMarks()) != 1 {
+		t.Fatalf("initial rendered marks = %#v", term.CommandMarks())
+	}
+	for i := range 30 {
+		term.Feed([]byte(fmt.Sprintf("fill %02d\r\n", i)))
+	}
+	tt.Frame()
+	if got := term.CommandMarks(); len(got) != 1 || !got[0].HasExit || got[0].ExitCode != 1 {
+		t.Fatalf("marks after ordinary scrolling paint = %#v", got)
+	}
+}

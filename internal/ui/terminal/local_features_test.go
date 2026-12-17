@@ -2,6 +2,8 @@ package terminal
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -363,5 +365,35 @@ func TestShellIntegrationSettingControlsInjectedCommandAndEnv(t *testing.T) {
 	}
 	if len(captured[1].Env) != 0 {
 		t.Fatalf("env with integration off = %#v", captured[1].Env)
+	}
+}
+
+func TestShellIntegrationPrepareFailureFallsBackToUnmodifiedCommand(t *testing.T) {
+	workspace := t.TempDir()
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var captured []myterm.Options
+	stubNativeTerminalOpen(t, func(opts myterm.Options) (*myterm.Terminal, error) {
+		captured = append(captured, opts)
+		return &myterm.Terminal{}, nil
+	})
+	shells := []terminalruntime.ShellOption{{ID: "bash", Name: "bash", Path: "/bin/bash", Args: []string{"-l"}}}
+	var s Sessions
+	s.ConfigureShells(shells, "/bin/bash")
+	s.SetShellIntegration(true, blocker)
+	p := s.Get(workspace, false)
+	if p == nil || p.Err != nil {
+		t.Fatalf("pane failed despite best-effort integration: p=%p err=%v", p, p.Err)
+	}
+	if len(captured) != 1 {
+		t.Fatalf("%d opens", len(captured))
+	}
+	if got := captured[0].Command; !reflect.DeepEqual(got, []string{"/bin/bash", "-l"}) {
+		t.Fatalf("fallback command = %#v", got)
+	}
+	if len(captured[0].Env) != 0 {
+		t.Fatalf("fallback env = %#v", captured[0].Env)
 	}
 }

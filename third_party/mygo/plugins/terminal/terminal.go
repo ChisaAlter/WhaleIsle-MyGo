@@ -189,10 +189,23 @@ type events struct {
 
 // commandBlocks tracks the shell commands OSC 133 reports, by the row of
 // their primary prompt in the terminal's scrollback coordinate space.
+type commandPrompt struct {
+	row   int
+	id    vt.RowID
+	hasID bool
+}
+
 type commandBlocks struct {
-	current int
-	prompts []int
-	exits   map[int]int
+	current    int
+	prompts    []commandPrompt
+	exits      map[int]int
+	generation uint64
+}
+
+type commandSnapshot struct {
+	prompts    []commandPrompt
+	exits      map[int]int
+	generation uint64
 }
 
 // CommandMark is a command's primary prompt row and, when the shell
@@ -207,16 +220,18 @@ func (c *commandBlocks) reset() {
 	c.current = -1
 	c.prompts = nil
 	c.exits = nil
+	c.generation++
 }
 
 func (c *commandBlocks) start(row int) {
 	c.current = row
-	if len(c.prompts) == 0 || c.prompts[len(c.prompts)-1] != row {
-		c.prompts = append(c.prompts, row)
+	c.generation++
+	if len(c.prompts) == 0 || c.prompts[len(c.prompts)-1].row != row {
+		c.prompts = append(c.prompts, commandPrompt{row: row})
 	}
 	const maxTracked = 512
 	for len(c.prompts) > maxTracked {
-		delete(c.exits, c.prompts[0])
+		delete(c.exits, c.prompts[0].row)
 		c.prompts = c.prompts[1:]
 	}
 }
@@ -230,6 +245,7 @@ func (c *commandBlocks) finish(code int) {
 	}
 	c.exits[c.current] = code
 	c.current = -1
+	c.generation++
 }
 
 // New makes a terminal running opts.Command, or connected to opts.Conn.
@@ -517,22 +533,48 @@ func (t *Terminal) CommandMarks() []CommandMark {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	marks := make([]CommandMark, 0, len(t.commands.prompts))
-	for _, row := range t.commands.prompts {
-		code, ok := t.commands.exits[row]
-		marks = append(marks, CommandMark{Row: row, ExitCode: code, HasExit: ok})
+	for _, prompt := range t.commands.prompts {
+		code, ok := t.commands.exits[prompt.row]
+		marks = append(marks, CommandMark{Row: prompt.row, ExitCode: code, HasExit: ok})
 	}
 	return marks
 }
 
-func (t *Terminal) commandExitsLocked() map[int]int {
-	if len(t.commands.exits) == 0 {
-		return nil
+func (t *Terminal) commandSnapshotLocked() commandSnapshot {
+	snapshot := commandSnapshot{
+		prompts:    append([]commandPrompt(nil), t.commands.prompts...),
+		generation: t.commands.generation,
 	}
-	exits := make(map[int]int, len(t.commands.exits))
-	for row, code := range t.commands.exits {
-		exits[row] = code
+	if len(t.commands.exits) != 0 {
+		snapshot.exits = make(map[int]int, len(t.commands.exits))
+		for row, code := range t.commands.exits {
+			snapshot.exits[row] = code
+		}
 	}
-	return exits
+	return snapshot
+}
+
+// finishCommandValidation records row identities seen in a frame, or drops
+// all command marks when a row number no longer denotes its original prompt.
+// Scrollback eviction shifts every row number, so one proven mismatch makes
+// the remaining unvalidated marks unsafe too.
+func (t *Terminal) finishCommandValidation(snapshot commandSnapshot, ids map[int]vt.RowID, drift bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if drift {
+		t.commands.reset()
+		return
+	}
+	if t.commands.generation != snapshot.generation {
+		return
+	}
+	for i := range t.commands.prompts {
+		prompt := &t.commands.prompts[i]
+		if id, ok := ids[prompt.row]; ok && !prompt.hasID {
+			prompt.id = id
+			prompt.hasID = true
+		}
+	}
 }
 
 // ScrollToPrompt scrolls the previous or next primary shell prompt to the
@@ -557,14 +599,15 @@ func (t *Terminal) ScrollToPrompt(previous bool) bool {
 	target := -1
 	if previous {
 		for i := len(t.commands.prompts) - 1; i >= 0; i-- {
-			row := t.commands.prompts[i]
+			row := t.commands.prompts[i].row
 			if row < reference {
 				target = row
 				break
 			}
 		}
 	} else {
-		for _, row := range t.commands.prompts {
+		for _, prompt := range t.commands.prompts {
+			row := prompt.row
 			if row > reference {
 				target = row
 				break

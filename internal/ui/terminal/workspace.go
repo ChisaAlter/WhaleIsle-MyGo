@@ -132,7 +132,7 @@ func (p *Panel) integratedShellCommand(command []string) ([]string, []string, er
 	}
 	argv, env, ok, err := terminalruntime.IntegratedCommand(command, root)
 	if err != nil || !ok {
-		return append([]string(nil), command...), nil, err
+		return append([]string(nil), command...), nil, nil
 	}
 	return argv, env, nil
 }

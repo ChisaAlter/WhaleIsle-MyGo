@@ -127,12 +127,12 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		v.searchSpans = v.searchSpans[:v.rows]
 	}
 	v.searchMarkerRows, v.searchActiveRow = t.collectVisibleSearchSpansLocked(int(v.scrollbar.Offset), v.rows, v.searchSpans)
-	commandExits := t.commandExitsLocked()
-	t.mu.Unlock()
 	rs := t.rs
 	if !held {
 		rs.EndUpdate()
 	}
+	commands := t.commandSnapshotLocked()
+	t.mu.Unlock()
 	colors := rs.Colors()
 	full := rs.Dirty() == vt.Full || colors != v.colors
 	v.colors, v.cursor = colors, rs.Cursor()
@@ -141,6 +141,8 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		v.lines = append(v.lines[:0], make([]rowCache, rows)...)
 		full = true
 	}
+	var commandIDs map[int]vt.RowID
+	commandDrift := false
 	rs.Rows()
 	for y := 0; y < rows && rs.NextRow(); y++ {
 		line := &v.lines[y]
@@ -150,7 +152,27 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		}
 		line.semantic = semantic
 		line.row = int(v.scrollbar.Offset) + y
-		line.failed = commandExits[line.row] != 0
+		line.failed = false
+		for _, prompt := range commands.prompts {
+			if prompt.row != line.row {
+				continue
+			}
+			id := rs.RowID()
+			if semantic != vt.RowSemanticPrompt || (prompt.hasID && prompt.id != id) {
+				commandDrift = true
+				continue
+			}
+			if !prompt.hasID {
+				if commandIDs == nil {
+					commandIDs = map[int]vt.RowID{}
+				}
+				commandIDs[prompt.row] = id
+			}
+			line.failed = commands.exits[line.row] != 0
+		}
+	}
+	if commandDrift || len(commandIDs) != 0 {
+		t.finishCommandValidation(commands, commandIDs, commandDrift)
 	}
 	rs.Clean()
 	v.draw(p, r)
