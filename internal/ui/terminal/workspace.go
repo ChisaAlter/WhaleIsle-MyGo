@@ -5,6 +5,7 @@ import (
 	"strings"
 	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/errcopy"
+	"whaleisle/internal/state"
 	"whaleisle/internal/ui/theme"
 
 	myterm "github.com/egoist/mygo/plugins/terminal"
@@ -36,6 +37,8 @@ type terminalPane struct {
 	shellName        string
 	shellCommand     []string
 	customTitle      string
+	remoteTarget     *RemoteShellTarget
+	remote           *state.AsyncConn
 }
 
 type terminalGroup struct {
@@ -313,7 +316,12 @@ func (p *Panel) Restart(dark bool) {
 		pane.term = nil
 	}
 	pane.find.reset(nil)
-	pane.term, pane.err = p.openShellTerminal(dark, pane.shellCommand, p.linkActivator(pane))
+	if pane.remoteTarget != nil {
+		pane.term = nil
+		p.startRemoteOpen(pane)
+	} else {
+		pane.term, pane.err = p.openShellTerminal(dark, pane.shellCommand, p.linkActivator(pane))
+	}
 	p.notice = ""
 	p.activate(pane.id)
 }
@@ -328,6 +336,9 @@ func (p *Panel) closePane(id uint64) {
 	}
 	wasFocused := p.focused == id || (p.focused != 0 && p.active == id)
 	pane.find.reset(nil)
+	if pane.remote != nil {
+		pane.remote.Cancel()
+	}
 	if pane.term != nil {
 		_ = closeNativeTerminal(pane.term)
 	}

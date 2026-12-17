@@ -5337,6 +5337,10 @@ func mainView(c *ui.Context) {
 					// is not ready: the strip, the sidebar's empty list and the
 					// composer cannot disagree about why there are no sessions.
 					hostReport := hoststate.Of(st)
+					var terminalRemoteShell *termui.RemoteShellTarget
+					if remotestore.IsGitMirrorPath(workspaceRoot, paths.DshHome()) {
+						terminalRemoteShell = remoteShellTarget(fileClient, workspaceRoot)
+					}
 					frameModel := ui.Local(c.Root(), "main-frame-model", func() frame.Model { return frame.Model{} })
 					*frameModel = frame.Model{
 						ModalOverlayActive:    modalOverlayActive,
@@ -5834,6 +5838,7 @@ func mainView(c *ui.Context) {
 						},
 						TerminalShellsNote:    termShellsNote,
 						TerminalShells:        termShells,
+						TerminalRemoteShell:   terminalRemoteShell,
 						TerminalDefaultShell:  termDefaultShell,
 						OnSelectTerminalShell: state.selectLocalTerminalShell,
 						CanAddSelectionToChat: sessions != nil && snap.SelectedID != "" && !activeDraft.Sending,

@@ -173,6 +173,40 @@ func OpenShell(ctx context.Context, client *ssh.Client, remoteDir string, cols, 
 	return sh, nil
 }
 
+// ClientShell owns both one SSH client and its shell session.
+type ClientShell struct {
+	*RemoteShell
+	client *ssh.Client
+}
+
+// OpenClientShell dials client and opens its shell as one owned Conn.
+func OpenClientShell(ctx context.Context, cfg TunnelConfig, opts DialOptions, remoteDir string, cols, rows int) (*ClientShell, error) {
+	client, err := DialClient(ctx, cfg, opts)
+	if err != nil {
+		return nil, err
+	}
+	shell, err := OpenShell(ctx, client, remoteDir, cols, rows)
+	if err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return &ClientShell{RemoteShell: shell, client: client}, nil
+}
+
+// Close ends the shell session and its SSH client.
+func (s *ClientShell) Close() error {
+	if s == nil {
+		return nil
+	}
+	err := s.RemoteShell.Close()
+	if s.client != nil {
+		if clientErr := s.client.Close(); err == nil {
+			err = clientErr
+		}
+	}
+	return err
+}
+
 // Read reads the shell's merged output stream.
 func (s *RemoteShell) Read(p []byte) (int, error) {
 	if s == nil || s.output == nil {
