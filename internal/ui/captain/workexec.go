@@ -231,6 +231,9 @@ func changesSection(c *ui.Context, d *ExecDetail, x Execution, t *design.Tokens)
 		carrierLabel = tr("work.carrier.ssh", "{machine}", x.SSHMachine)
 	}
 	factRows = append(factRows, [2]string{tr("work.carrier"), carrierLabel})
+	if x.PermissionPreset != "" {
+		factRows = append(factRows, [2]string{tr("work.permissionPreset"), x.PermissionPreset})
+	}
 	if x.Carrier == "ssh" && x.RemoteWT != "" {
 		factRows = append(factRows, [2]string{tr("work.remoteWorktree"), x.RemoteWT})
 	}

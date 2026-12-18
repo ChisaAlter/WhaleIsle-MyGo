@@ -191,9 +191,11 @@ type Execution struct {
 
 	// Carrier facts: "local" or "ssh"; SSHMachine is the display name of
 	// the remote machine, RemoteWT the remote worktree path.
-	Carrier    string
-	SSHMachine string
-	RemoteWT   string
+	Carrier          string
+	SSHMachine       string
+	RemoteWT         string
+	PermissionPreset string
+	PermissionNote   string
 	// Parking facts while the machine is unreachable.
 	ParkedReason   string
 	ParkedDeadline int64

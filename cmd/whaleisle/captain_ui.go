@@ -505,21 +505,23 @@ func (s *mainState) buildCaptainTeammates(asstSvc *assistantctl.Service) []sideb
 // captainExecutionView projects one domain execution for the pane.
 func captainExecutionView(x *captain.Execution, numbers map[string]int) captainui.Execution {
 	view := captainui.Execution{
-		DispatchID:      x.DispatchID,
-		Title:           firstCaptainNonEmpty(x.Spec.Title, x.DispatchID),
-		State:           x.State,
-		ItemUID:         x.ItemUID,
-		ItemNumber:      numbers[x.ItemUID],
-		WorkerSessionID: x.WorkerSessionID,
-		CreatedAt:       x.CreatedAt,
-		UpdatedAt:       x.UpdatedAt,
-		Merged:          x.Merged != nil,
-		Discarded:       x.Discarded,
-		WorktreePath:    x.WorktreePath,
-		Carrier:         x.Spec.Carrier,
-		RemoteWT:        x.RemoteWT,
-		ParkedReason:    x.ParkedReason,
-		ParkedDeadline:  x.ParkedDeadline,
+		DispatchID:       x.DispatchID,
+		Title:            firstCaptainNonEmpty(x.Spec.Title, x.DispatchID),
+		State:            x.State,
+		ItemUID:          x.ItemUID,
+		ItemNumber:       numbers[x.ItemUID],
+		WorkerSessionID:  x.WorkerSessionID,
+		CreatedAt:        x.CreatedAt,
+		UpdatedAt:        x.UpdatedAt,
+		Merged:           x.Merged != nil,
+		Discarded:        x.Discarded,
+		WorktreePath:     x.WorktreePath,
+		Carrier:          x.Spec.Carrier,
+		RemoteWT:         x.RemoteWT,
+		PermissionPreset: x.PermissionPreset,
+		PermissionNote:   x.PermissionNote,
+		ParkedReason:     x.ParkedReason,
+		ParkedDeadline:   x.ParkedDeadline,
 	}
 	if x.SSH != nil {
 		view.SSHMachine = x.SSH.Name
