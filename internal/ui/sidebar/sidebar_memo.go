@@ -79,6 +79,20 @@ func sidebarPanelsMemoVersion(m *Model) uint64 {
 	return h
 }
 
+func sidebarTeammatesMemoVersion(m *Model) uint64 {
+	h := sidebarHashThemeAndChrome(sidebarFNVOffset64, m)
+	h = sidebarHashBool(h, m.OnOpenTeammate != nil)
+	h = sidebarHashU64(h, uint64(len(m.Teammates)))
+	for i := range m.Teammates {
+		tm := &m.Teammates[i]
+		h = sidebarHashStr(h, tm.BotID)
+		h = sidebarHashStr(h, tm.SessionID)
+		h = sidebarHashStr(h, tm.Name)
+		h = sidebarHashU64(h, uint64(tm.NeedsYou))
+	}
+	return h
+}
+
 func sidebarFooterMemoVersion(c *ui.Context, m *Model) uint64 {
 	h := sidebarHashThemeAndChrome(sidebarFNVOffset64, m)
 	h = sidebarHashBool(h, m.Collapsed)
