@@ -191,6 +191,10 @@ func workspaceFloating(c *ui.Context, m Model) {
 				ui.Row(c).FillWidth().Height(38).Gap(design.Sp(1)).Padding(design.Sp(1)).Children(func() {
 					terminal, sid, title, editing := workspaceTerminalTitle(m, n)
 					grip := ui.Box(c).Key("float-move").Grow(1).Height(28).Cursor(ui.CursorMove).Focusable().Label(paneLabel("移动浮动面板", "Move floating pane"))
+					if w.chromeFocusPending == n.ID {
+						grip.Focus()
+						w.chromeFocusPending = ""
+					}
 					grip.Children(func() {
 						if !editing || !termui.HostTitleEditor(c, terminal, sid) {
 							ui.Text(c, title).FontSize(theme.InterfaceSize(11))

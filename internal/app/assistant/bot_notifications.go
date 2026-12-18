@@ -149,7 +149,7 @@ func (s *Service) ObserveBotNotifications(rendered bool) {
 	s.botNotificationMessage = i18n.T(i18n.KeyCmdWatchingThisBotPageSCompleteCatalo)
 	s.mu.Unlock()
 
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	go botnotify.Poll(ctx, botnotify.Interval, botnotify.ReadTimeout, func(ctx context.Context) (botnotify.Snapshot, error) {
 		select {
 		case readSlot <- struct{}{}:
@@ -517,7 +517,7 @@ func (s *Service) initializeBotReadState(ctx context.Context, run *botNotificati
 	for _, a := range candidates {
 		marks = append(marks, pluginrpc.DshbotReadMark{ID: a.ID, ThroughSeq: a.ActivitySeq})
 	}
-	view, err := host.PluginRPCClient(run.endpoint).DshbotMarkRead(ctx, marks)
+	view, err := s.botBackend(run.endpoint).DshbotMarkRead(ctx, marks)
 	if err == nil {
 		applyBotReadView(snapshot.Contacts, view)
 		snapshot.Revision = view.Revision
@@ -539,7 +539,7 @@ func (s *Service) MarkOpenedBotRead(ep harness.Endpoint, client *dsh.Client, id,
 		return
 	}
 	host := s.safeHost()
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

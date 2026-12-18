@@ -3,8 +3,11 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 	"whaleisle/internal/desktop/terminalruntime"
 	"whaleisle/internal/errcopy"
@@ -34,16 +37,20 @@ type Panel struct {
 	active        uint64
 	focused       uint64
 	focusPending  uint64
+	chromeFocus   uint64
 	nextID        uint64
 	notice        string
 	onOpenTarget  func(string) error
 	returnFocusFn func()
 	// pendingClose holds the pane whose close is waiting for confirmation.
-	pendingClose uint64
-	defaultShell terminalruntime.ShellOption
-	renamingID   uint64
-	renameDraft  string
-	renameSeed   string
+	pendingClose         uint64
+	defaultShell         terminalruntime.ShellOption
+	shellIntegration     bool
+	shellIntegrationRoot string
+	invalidate           atomic.Pointer[func()]
+	renamingID           uint64
+	renameDraft          string
+	renameSeed           string
 }
 
 var newNativeTerminal = myterm.New
@@ -55,13 +62,18 @@ func Open(workspaceRoot string, dark bool) *Panel {
 
 // OpenWithShell starts the first shell using shell as the panel's default shell.
 func OpenWithShell(workspaceRoot string, dark bool, shell terminalruntime.ShellOption) *Panel {
+	return openPanel(workspaceRoot, dark, shell, false, "")
+}
+
+func openPanel(workspaceRoot string, dark bool, shell terminalruntime.ShellOption, shellIntegration bool, shellIntegrationRoot string) *Panel {
 	p := &Panel{cwd: strings.TrimSpace(workspaceRoot)}
 	p.SetDefaultShell(shell)
+	p.SetShellIntegration(shellIntegration, shellIntegrationRoot)
 	_ = p.createPane(dark, false, false)
 	return p
 }
 
-func openNativeTerminal(root string, dark bool, command []string, onLink ...func(string) bool) (*myterm.Terminal, error) {
+func openNativeTerminal(root string, dark bool, command []string, env []string, onLink ...func(string) bool) (*myterm.Terminal, error) {
 	if err := terminalruntime.ValidateWorkspaceDir(root); err != nil {
 		return nil, err
 	}
@@ -78,6 +90,9 @@ func openNativeTerminal(root string, dark bool, command []string, onLink ...func
 	}
 	if len(command) > 0 {
 		opts.Command = append([]string(nil), command...)
+	}
+	if len(env) > 0 {
+		opts.Env = append([]string(nil), env...)
 	}
 	opts.LinkAt = TargetAt
 	if len(onLink) > 0 {
@@ -153,7 +168,13 @@ func (p *Panel) detachTerminals() []*myterm.Terminal {
 		}
 	} else {
 		for _, pane := range p.panes {
-			if pane != nil && pane.term != nil {
+			if pane == nil {
+				continue
+			}
+			if pane.remote != nil {
+				pane.remote.Cancel()
+			}
+			if pane.term != nil {
 				terms = append(terms, pane.term)
 			}
 		}
@@ -279,6 +300,8 @@ type Model struct {
 	ShellsNote string
 	// Shells lists locally discovered shells for the toolbar picker and menus.
 	Shells []ShellOption
+	// RemoteShell is the SSH target offered only for SSH-mirror workspaces.
+	RemoteShell *RemoteShellTarget
 	// DefaultShell is the currently persisted default shell path (empty = system default).
 	DefaultShell string
 	// OnSelectDefaultShell persists a new default shell path; returning an error
@@ -335,6 +358,8 @@ func View(c *ui.Context, m Model) {
 	border := chrome.Color(colors.Border)
 	p := m.Panel
 	if p != nil {
+		invalidate := c.Invalidate
+		p.invalidate.Store(&invalidate)
 		p.onOpenTarget = m.OnOpenTarget
 		if m.OnReturnFocus != nil {
 			p.returnFocusFn = m.OnReturnFocus
@@ -357,6 +382,9 @@ func View(c *ui.Context, m Model) {
 				m.OnClose()
 			}
 		}
+		for _, pane := range p.panes {
+			p.pollRemotePane(pane, m.SystemDark)
+		}
 	}
 	selection := ""
 	if p != nil && p.Term != nil {
@@ -378,8 +406,16 @@ func View(c *ui.Context, m Model) {
 		if p != nil && menu.Item(i18n.T(i18n.KeyTerminalClear)).Disabled(p.active == 0).Chosen() {
 			p.ClearActive()
 		}
-		if p != nil && len(m.Shells) > 0 {
+		if p != nil && (len(m.Shells) > 0 || m.RemoteShell != nil) {
 			menu.Submenu(i18n.T(i18n.KeyTerminalNewWithShell), func(sub *ui.Menu) {
+				if m.RemoteShell != nil {
+					target := *m.RemoteShell
+					if sub.Item(target.label()).Disabled(p.cwd == "").Chosen() {
+						if p.createRemotePane(m.SystemDark, false, false, target) == nil {
+							p.focusPending = p.active
+						}
+					}
+				}
 				for _, sh := range m.Shells {
 					if sub.Item(shellDisplayName(sh)).Disabled(p.cwd == "").Chosen() {
 						if p.createPaneWithShell(m.SystemDark, false, false, sh.runtimeOption()) == nil {
@@ -438,8 +474,17 @@ func View(c *ui.Context, m Model) {
 					continue
 				}
 				ui.Column(c).Key(shell.id).Fill().Grow(1).MinWidth(0).MinHeight(0).Padding(design.Sp(1), design.Sp(2), design.Sp(2), design.Sp(2)).Children(func() {
+					if shell.remote.Pending() && shell.term == nil && shell.err == nil {
+						ui.Text(c, terminalLabel("正在连接远程终端…", "Connecting to the remote terminal…")).FontSize(12).TextColor(muted)
+						return
+					}
 					if shell.err != nil {
-						ui.Text(c, errcopy.Sentence(shell.err)).FontSize(12).TextColor(muted)
+						ui.Text(c, remoteErrorText(shell.err)).FontSize(12).TextColor(muted)
+						if shell.remoteTarget != nil {
+							if widgets.Button(c, colors, terminalLabel("重试", "Retry"), widgets.ButtonSpec{Variant: widgets.ButtonOutline, Size: widgets.ButtonSmall}).Clicked() {
+								p.retryRemotePane(shell.id)
+							}
+						}
 						return
 					}
 					if shell.term == nil {
@@ -560,5 +605,69 @@ func paintSelectionActionBar(c *ui.Context, m Model, p *Panel, shell *terminalPa
 			}
 			return ui.Point{X: desiredX - r.X, Y: desiredY - r.Y}
 		})
+	})
+}
+
+// FocusedPane reports which pane owns keyboard focus, zero when none does.
+func (p *Panel) FocusedPane() uint64 {
+	if p == nil {
+		return 0
+	}
+	return p.focused
+}
+
+// ScrollPrompt scrolls the focused terminal pane to its previous or next
+// shell command prompt. It reports whether a focused terminal exists.
+func (p *Panel) ScrollPrompt(previous bool) bool {
+	if p == nil || p.focused == 0 {
+		return false
+	}
+	pane := p.pane(p.focused)
+	if pane == nil || pane.term == nil {
+		return false
+	}
+	pane.term.ScrollToPrompt(previous)
+	return true
+}
+
+// LeaveFocus moves keyboard focus to the focused pane's chip on the next frame.
+func (p *Panel) LeaveFocus() bool {
+	if p == nil || p.focused == 0 || p.pane(p.focused) == nil {
+		return false
+	}
+	p.chromeFocus = p.focused
+	return true
+}
+
+// FocusLeaveTestPanel builds the focus strip fixture used by frame shortcut tests.
+func FocusLeaveTestPanel() *Panel {
+	return &Panel{
+		cwd:     "workspace",
+		panes:   []*terminalPane{{id: 1}},
+		groups:  []*terminalGroup{{id: 1, panes: []uint64{1}}},
+		active:  1,
+		focused: 1,
+	}
+}
+
+// openRemoteTerminal builds a Conn-backed terminal for one established remote
+// shell. Local shell integration never applies: there is no spawned command.
+func openRemoteTerminal(root string, dark bool, conn io.ReadWriteCloser) (*myterm.Terminal, error) {
+	if conn == nil {
+		return nil, errors.New("remote shell connection required")
+	}
+	if err := terminalruntime.ValidateWorkspaceDir(root); err != nil {
+		return nil, err
+	}
+	if err := prepareNativeRuntime(); err != nil {
+		return nil, err
+	}
+	themed := terminalTheme(theme.Default().Active(dark), dark)
+	return newNativeTerminal(myterm.Options{
+		Dir: root, Theme: themed, DarkTheme: themed, Transparent: true,
+		PTYResizeDelay: 150 * time.Millisecond,
+		Font:           terminalFont(theme.RenderPreferences().Terminal),
+		Conn:           conn,
+		LinkAt:         TargetAt,
 	})
 }
