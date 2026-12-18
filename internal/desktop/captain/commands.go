@@ -125,6 +125,7 @@ func (s *Service) Apply(cmd Command, p Principal) (Result, error) {
 		s.receipts[receipt.Principal+"\x00"+receipt.RequestID] = *receipt
 	}
 	s.version++
+	s.notifySubsLocked()
 	return result, nil
 }
 
