@@ -123,3 +123,66 @@ func TestBuildCaptainTeammates(t *testing.T) {
 		t.Fatalf("needs_you badges = %d/%d, want 1/0", review, docs)
 	}
 }
+
+func TestCaptainDerivedCacheSkipsUnchangedRebuild(t *testing.T) {
+	state, svc := captainUITestState(t)
+	state.mu.Lock()
+	state.captainBotID = "bot-a"
+	state.mu.Unlock()
+
+	first := state.buildCaptainModel(nil, svc, "", false)
+	if first == nil {
+		t.Fatal("expected a captain model")
+	}
+	state.mu.Lock()
+	builds := state.captainCacheBuilds
+	state.mu.Unlock()
+	if builds == 0 {
+		t.Fatal("expected at least one derivation build")
+	}
+
+	// A second frame with unchanged keys must reuse the cached derivation:
+	// no further service.List roster walk happens.
+	second := state.buildCaptainModel(nil, svc, "", false)
+	if second == nil {
+		t.Fatal("expected a captain model on the second frame")
+	}
+	state.mu.Lock()
+	after := state.captainCacheBuilds
+	state.mu.Unlock()
+	if after != builds {
+		t.Fatalf("unchanged frame rebuilt the derivation: builds %d -> %d", builds, after)
+	}
+	if len(second.Snapshot.Items) != 1 {
+		t.Fatalf("cached items = %+v", second.Snapshot.Items)
+	}
+
+	// Teammates read the same cache without rebuilding either.
+	if rows := state.buildCaptainTeammates(svc); len(rows) != 2 {
+		t.Fatalf("teammates = %d, want 2", len(rows))
+	}
+	state.mu.Lock()
+	final := state.captainCacheBuilds
+	state.mu.Unlock()
+	if final != builds {
+		t.Fatalf("teammates read rebuilt the derivation: builds %d -> %d", builds, final)
+	}
+
+	// A service write moves the version key and forces one rebuild of each
+	// half (roster counts and the bot's items).
+	title := "new work"
+	cmd := captain.Command{Type: captain.CmdCreate, Title: &title, OwnerBotID: "bot-a", RequestID: "cache-bump"}
+	if _, err := svc.CaptainService().Apply(cmd, captain.BotPrincipal("bot-a")); err != nil {
+		t.Fatal(err)
+	}
+	third := state.buildCaptainModel(nil, svc, "", false)
+	state.mu.Lock()
+	bumped := state.captainCacheBuilds
+	state.mu.Unlock()
+	if bumped != builds+2 {
+		t.Fatalf("expected roster+items rebuild after a write, builds %d -> %d", builds, bumped)
+	}
+	if len(third.Snapshot.Items) != 2 {
+		t.Fatalf("rebuilt items = %+v", third.Snapshot.Items)
+	}
+}

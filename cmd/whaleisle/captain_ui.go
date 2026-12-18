@@ -15,6 +15,7 @@ import (
 
 	assistantctl "whaleisle/internal/app/assistant"
 	"whaleisle/internal/desktop/captain"
+	dshbotstore "whaleisle/internal/store/dshbot"
 	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/i18n"
 	"whaleisle/internal/ui/sidebar"
@@ -123,16 +124,99 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		},
 	}
 	snap := captainui.Snapshot{}
-	if service == nil {
-		m.Snapshot = snap
-		return m
+	if service != nil {
+		snap.Loaded = true
+		s.captainInvalidate(win, service)
 	}
-	snap.Loaded = true
-	s.captainInvalidate(win, service)
+	rosterData := s.captainRosterData(asstSvc)
+	snap.Bots = rosterData.bots
+	if selectedBot == "" && len(rosterData.bots) > 0 {
+		selectedBot = rosterData.bots[0].ID
+		s.mu.Lock()
+		if s.captainBotID == "" {
+			s.captainBotID = selectedBot
+		}
+		s.mu.Unlock()
+	}
+	for i := range rosterData.bots {
+		if rosterData.bots[i].ID == selectedBot {
+			bot := rosterData.bots[i]
+			snap.Bot = &bot
+		}
+	}
+	if snap.Bot != nil {
+		itemsData := s.captainItemsData(asstSvc, snap.Bot.ID, st.OpenUID)
+		snap.Items = itemsData.items
+		snap.Detail = itemsData.detail
+	}
+	if st.OpenUID != "" && snap.Detail == nil {
+		// The open item disappeared (bridge cancellation); close the detail
+		// rather than pinning an error.
+		st.OpenUID = ""
+	}
+	m.Snapshot = snap
+	return m
+}
 
-	// Roster bots feed both the pane header selection and the reassign menu.
+// captainRosterKey identifies the bot-independent derivation (roster rows
+// plus needs_you counts); captainItemsKey the bot-dependent one (item list
+// and open detail). Splitting them keeps a bot switch from re-walking the
+// roster and a roster sync from re-walking items.
+type captainRosterKey struct {
+	service   *captain.Service
+	roster    *dshbotstore.Store
+	version   uint64
+	rosterRev uint64
+}
+
+type captainItemsKey struct {
+	service *captain.Service
+	version uint64
+	bot     string
+	openUID string
+}
+
+// captainRosterDerived is the bot-independent half of the pane snapshot.
+type captainRosterDerived struct {
+	bots      []captainui.Bot
+	teammates []sidebar.Teammate
+}
+
+// captainItemsDerived is the bot-dependent half: items for one bot and the
+// open detail.
+type captainItemsDerived struct {
+	items  []captainui.Item
+	detail *captainui.Detail
+}
+
+// captainRosterData assembles the roster bots with their needs_you counts,
+// cached by (service, service version, roster, roster revision): unchanged
+// frames reread the cached slices instead of walking service.List and the
+// roster again. The roster read goes through the shared published version,
+// never a fresh copy.
+func (s *mainState) captainRosterData(asstSvc *assistantctl.Service) captainRosterDerived {
+	service := asstSvc.CaptainService()
 	roster := asstSvc.DshbotRoster()
-	var bots []captainui.Bot
+	key := captainRosterKey{service: service, roster: roster}
+	if service != nil {
+		key.version = service.Version()
+	}
+	var rows []dshbotstore.Row
+	if roster != nil {
+		if pub := roster.Published(); pub != nil {
+			key.rosterRev = pub.Rev
+			rows = pub.Value.Rows
+		}
+	}
+	s.mu.Lock()
+	if s.captainRosterCacheValid && s.captainRosterCacheKey == key {
+		cached := s.captainRosterCache
+		s.mu.Unlock()
+		return cached
+	}
+	s.mu.Unlock()
+
+	var out captainRosterDerived
 	needsCount := map[string]int{}
 	if service != nil {
 		page := service.List(captain.ListFilter{Status: captain.StatusNeedsYou, Limit: captain.LimitListPageMax})
@@ -140,59 +224,77 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 			needsCount[it.OwnerBotID]++
 		}
 	}
-	if roster != nil {
-		for _, row := range roster.Snapshot().Value.Rows {
-			if row.Kind != "bot" {
-				continue
-			}
-			bots = append(bots, captainui.Bot{
-				ID: row.ID, Name: firstCaptainNonEmpty(row.Name, row.DisplayLabel, row.ID),
-				Title: row.Title, SessionID: row.SessionID, Detail: row.Detail,
-				NeedsYou: needsCount[row.ID],
+	for _, row := range rows {
+		if row.Kind != "bot" {
+			continue
+		}
+		bot := captainui.Bot{
+			ID: row.ID, Name: firstCaptainNonEmpty(row.Name, row.DisplayLabel, row.ID),
+			Title: row.Title, SessionID: row.SessionID, Detail: row.Detail,
+			NeedsYou: needsCount[row.ID],
+		}
+		out.bots = append(out.bots, bot)
+		if !row.Hidden {
+			out.teammates = append(out.teammates, sidebar.Teammate{
+				BotID:     row.ID,
+				SessionID: row.SessionID,
+				Name:      bot.Name,
+				Title:     row.Title,
+				NeedsYou:  bot.NeedsYou,
 			})
 		}
 	}
-	snap.Bots = bots
-	if selectedBot == "" && len(bots) > 0 {
-		selectedBot = bots[0].ID
-		s.mu.Lock()
-		if s.captainBotID == "" {
-			s.captainBotID = selectedBot
-		}
+
+	s.mu.Lock()
+	s.captainRosterCacheKey = key
+	s.captainRosterCache = out
+	s.captainRosterCacheValid = true
+	s.captainCacheBuilds++
+	s.mu.Unlock()
+	return out
+}
+
+// captainItemsData assembles the item list for one bot plus the open detail,
+// cached by (service, service version, bot, open uid).
+func (s *mainState) captainItemsData(asstSvc *assistantctl.Service, botID, openUID string) captainItemsDerived {
+	service := asstSvc.CaptainService()
+	key := captainItemsKey{service: service, bot: botID, openUID: openUID}
+	if service != nil {
+		key.version = service.Version()
+	}
+	s.mu.Lock()
+	if s.captainItemsCacheValid && s.captainItemsCacheKey == key {
+		cached := s.captainItemsCache
 		s.mu.Unlock()
+		return cached
 	}
-	for i := range bots {
-		if bots[i].ID == selectedBot {
-			bot := bots[i]
-			snap.Bot = &bot
+	s.mu.Unlock()
+
+	var out captainItemsDerived
+	if service != nil && botID != "" {
+		page := service.List(captain.ListFilter{BotID: botID, Limit: captain.LimitListPageMax})
+		out.items = make([]captainui.Item, 0, len(page.Items))
+		for _, it := range page.Items {
+			out.items = append(out.items, captainItemView(service, it))
 		}
-	}
-	if snap.Bot == nil {
-		m.Snapshot = snap
-		return m
+		if openUID != "" {
+			if show, err := service.ShowItem(openUID, ""); err == nil {
+				detail := &captainui.Detail{Item: captainItemView(service, show.Item)}
+				for _, ev := range show.Events {
+					detail.Events = append(detail.Events, captainEventView(ev))
+				}
+				out.detail = detail
+			}
+		}
 	}
 
-	page := service.List(captain.ListFilter{BotID: snap.Bot.ID, Limit: captain.LimitListPageMax})
-	items := make([]captainui.Item, 0, len(page.Items))
-	for _, it := range page.Items {
-		items = append(items, captainItemView(service, it))
-	}
-	snap.Items = items
-	if st.OpenUID != "" {
-		if show, err := service.ShowItem(st.OpenUID, ""); err == nil {
-			detail := &captainui.Detail{Item: captainItemView(service, show.Item)}
-			for _, ev := range show.Events {
-				detail.Events = append(detail.Events, captainEventView(ev))
-			}
-			snap.Detail = detail
-		} else {
-			// The open item disappeared (bridge cancellation); close the detail
-			// rather than pinning an error.
-			st.OpenUID = ""
-		}
-	}
-	m.Snapshot = snap
-	return m
+	s.mu.Lock()
+	s.captainItemsCacheKey = key
+	s.captainItemsCache = out
+	s.captainItemsCacheValid = true
+	s.captainCacheBuilds++
+	s.mu.Unlock()
+	return out
 }
 
 func firstCaptainNonEmpty(values ...string) string {
@@ -310,9 +412,9 @@ func captainEventView(ev captain.Event) captainui.Event {
 	return out
 }
 
-// buildCaptainTeammates assembles the sidebar 大肥鱼队友 rows from the dshbot
-// roster and the captain service's open needs_you counts. It returns nil when
-// dshbot is disabled or the roster has no bots, which hides the section.
+// buildCaptainTeammates reads the sidebar 大肥鱼队友 rows from the shared
+// derivation cache. It returns nil when dshbot is disabled or the roster has
+// no bots, which hides the section.
 func (s *mainState) buildCaptainTeammates(asstSvc *assistantctl.Service) []sidebar.Teammate {
 	s.mu.Lock()
 	cfgStore := s.cfgStore
@@ -320,29 +422,9 @@ func (s *mainState) buildCaptainTeammates(asstSvc *assistantctl.Service) []sideb
 	if asstSvc == nil || cfgStore == nil || !cfgStore.Get().DshbotEnabled {
 		return nil
 	}
-	roster := asstSvc.DshbotRoster()
-	if roster == nil {
+	rows := s.captainRosterData(asstSvc).teammates
+	if len(rows) == 0 {
 		return nil
 	}
-	needsCount := map[string]int{}
-	if service := asstSvc.CaptainService(); service != nil {
-		page := service.List(captain.ListFilter{Status: captain.StatusNeedsYou, Limit: captain.LimitListPageMax})
-		for _, it := range page.Items {
-			needsCount[it.OwnerBotID]++
-		}
-	}
-	var out []sidebar.Teammate
-	for _, row := range roster.Snapshot().Value.Rows {
-		if row.Kind != "bot" || row.Hidden {
-			continue
-		}
-		out = append(out, sidebar.Teammate{
-			BotID:     row.ID,
-			SessionID: row.SessionID,
-			Name:      firstCaptainNonEmpty(row.Name, row.DisplayLabel, row.ID),
-			Title:     row.Title,
-			NeedsYou:  needsCount[row.ID],
-		})
-	}
-	return out
+	return rows
 }

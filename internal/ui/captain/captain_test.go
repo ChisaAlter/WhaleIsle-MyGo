@@ -364,6 +364,15 @@ func TestNarrowAndRegularWidths(t *testing.T) {
 		if _, ok := tt.Find("有 1 项需要你拍板"); !ok {
 			t.Fatalf("width %d: overview did not render", w)
 		}
+		// The items tab must size to its label: the full text is present and
+		// its box is at least the measured 4-glyph width, never ellipsized.
+		r, ok := tt.Find("工作条目")
+		if !ok {
+			t.Fatalf("width %d: full items tab label missing", w)
+		}
+		if r.W < 50 {
+			t.Fatalf("width %d: items tab label box %.1f too narrow for 工作条目 (ellipsized)", w, r.W)
+		}
 	}
 }
 

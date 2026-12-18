@@ -433,27 +433,34 @@ type mainState struct {
 	schedulePanel         scheduleui.Panel
 	schedulePanelRendered bool
 
-	captainUI          *captainui.State
-	captainBotID       string
-	captainVersionSeen uint64
-	rightPaneTab       string
-	agentsPromptDraft  string
-	goalDraft          string
-	fileOpenWithApps   []files.OpenWithApp
-	fileOpenWithFor    string
-	diffPath           string
-	diffText           string
-	diffErr            string
-	planBoardOpen      bool
-	todoPanelCollapsed bool
-	chatPaneTab        string // "chat" | "trajectory"
-	trajSearch         string
-	trajSelectedID     string
-	trajActualDur      bool
-	trajTurnsFold      bool
-	trajCallsFold      bool
-	trajDetailTab      string
-	imageLightboxPath  string
+	captainUI               *captainui.State
+	captainBotID            string
+	captainVersionSeen      uint64
+	captainRosterCacheKey   captainRosterKey
+	captainRosterCache      captainRosterDerived
+	captainRosterCacheValid bool
+	captainItemsCacheKey    captainItemsKey
+	captainItemsCache       captainItemsDerived
+	captainItemsCacheValid  bool
+	captainCacheBuilds      int
+	rightPaneTab            string
+	agentsPromptDraft       string
+	goalDraft               string
+	fileOpenWithApps        []files.OpenWithApp
+	fileOpenWithFor         string
+	diffPath                string
+	diffText                string
+	diffErr                 string
+	planBoardOpen           bool
+	todoPanelCollapsed      bool
+	chatPaneTab             string // "chat" | "trajectory"
+	trajSearch              string
+	trajSelectedID          string
+	trajActualDur           bool
+	trajTurnsFold           bool
+	trajCallsFold           bool
+	trajDetailTab           string
+	imageLightboxPath       string
 
 	composerResize     composer.ResizeState
 	sessionCostState   costui.State

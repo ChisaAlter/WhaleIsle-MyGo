@@ -92,6 +92,13 @@ func (s *Store) Snapshot() *state.Version[Snapshot] {
 	return s.pub.Load()
 }
 
+// Published hands readers the shared immutable roster version without
+// copying, for per-frame readers in build paths; unchanged reads share the
+// same Version. It is the same value Snapshot returns.
+func (s *Store) Published() *state.Version[Snapshot] {
+	return s.Snapshot()
+}
+
 // SetFromDescribe replaces the cache from a describe result.
 func (s *Store) SetFromDescribe(res pluginrpc.DshbotDescribeResult, includeHidden bool) {
 	s.SetFromDescribeForHost(res, includeHidden, "")
