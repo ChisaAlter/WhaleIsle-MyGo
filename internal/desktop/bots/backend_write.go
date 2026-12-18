@@ -86,7 +86,7 @@ func (b *Backend) DshbotDuplicateBot(ctx context.Context, cmd dshapi.DshbotBotDu
 						continue
 					}
 					if _, werr := b.svc.WriteMemoryTrack(home, dup.ID, track, state.Text, "", b.memoryLimits()); werr != nil {
-						warnings = append(warnings, fmt.Sprintf("Bot was duplicated, but memory copy failed: %v", werr))
+						warnings = append(warnings, fmt.Sprintf("Bot was duplicated, but memory copy failed: %v", werr)) // detail-ok: partial-success operation warning detail
 						break
 					}
 				}
@@ -241,13 +241,13 @@ func (b *Backend) DshbotDeleteBot(ctx context.Context, cmd dshapi.DshbotBotDelet
 	warnings := []string{}
 	if client, err := b.hostClient(); err == nil {
 		if err := ClearManagedPresentation(ctx, client, sessionID); err != nil {
-			warnings = append(warnings, fmt.Sprintf("Could not release managed Session %s: %v", sessionID, err))
+			warnings = append(warnings, fmt.Sprintf("Could not release managed Session %s: %v", sessionID, err)) // detail-ok: partial-success operation warning detail
 		}
 	}
 	if home, err := b.memoryHome(); err == nil {
 		for _, routineID := range routineIDs {
 			if err := b.svc.DeleteNotepad(home, routineID); err != nil {
-				warnings = append(warnings, fmt.Sprintf("Could not remove routine notepad %s: %v", routineID, err))
+				warnings = append(warnings, fmt.Sprintf("Could not remove routine notepad %s: %v", routineID, err)) // detail-ok: partial-success operation warning detail
 			}
 		}
 	}
@@ -304,7 +304,7 @@ func (b *Backend) DshbotChangeContacts(ctx context.Context, cmd dshapi.DshbotCon
 		}
 		item, ok := b.svc.Item(cmd.ID)
 		if !ok {
-			return dshapi.DshbotContactResult{}, fmt.Errorf("%w: bot %s", ErrNotFound, cmd.ID)
+			return dshapi.DshbotContactResult{}, wrapSentinel(ErrNotFound, "bot %s", cmd.ID)
 		}
 		err = b.svc.SetVisibility([]VisibilityPatch{{ID: cmd.ID, Hidden: item.Hidden, Pinned: cmd.Pinned, PinOrder: order}})
 	case "create":
@@ -372,7 +372,7 @@ func (b *Backend) moveSectionByDelta(id string, delta int) error {
 		}
 		return b.svc.MoveSection(id, target)
 	}
-	return fmt.Errorf("%w: section %s", ErrNotFound, id)
+	return wrapSentinel(ErrNotFound, "section %s", id)
 }
 
 // DshbotSetVisibility is the catalog/items visibility write.

@@ -58,7 +58,7 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 	}
 	item, ok := b.svc.Item(botID)
 	if !ok {
-		return nil, fmt.Errorf("%w: bot %s", ErrNotFound, botID)
+		return nil, wrapSentinel(ErrNotFound, "bot %s", botID)
 	}
 	switch action {
 	case "persona":

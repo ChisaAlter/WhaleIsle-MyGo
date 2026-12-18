@@ -40,7 +40,7 @@ type Backend struct {
 var ErrNativeDeferred = errors.New("bots: not yet available in the native backend")
 
 func deferred(what string) error {
-	return fmt.Errorf("%w: %s", ErrNativeDeferred, what)
+	return wrapSentinel(ErrNativeDeferred, "%s", what)
 }
 
 // NewBackend binds the service to its host-side dependencies.
@@ -189,12 +189,12 @@ func deepEqualJSON(a, b any) bool {
 func assertProfileCurrent(expected map[string]json.RawMessage, current *Item) error {
 	now := rawProfile(current)
 	if len(expected) != len(now) {
-		return fmt.Errorf("%w: catalog changed since the review; refresh and retry", ErrRevisionConflict)
+		return wrapSentinel(ErrRevisionConflict, "catalog changed since the review; refresh and retry")
 	}
 	for key, before := range expected {
 		after, ok := now[key]
 		if !ok || !sameProfileJSON(before, after) {
-			return fmt.Errorf("%w: catalog changed since the review; refresh and retry", ErrRevisionConflict)
+			return wrapSentinel(ErrRevisionConflict, "catalog changed since the review; refresh and retry")
 		}
 	}
 	return nil
@@ -225,7 +225,7 @@ func (b *Backend) revision() int {
 func (b *Backend) findItem(id string) (*Item, error) {
 	item, ok := b.svc.Item(id)
 	if !ok {
-		return nil, fmt.Errorf("%w: bot %s", ErrNotFound, id)
+		return nil, wrapSentinel(ErrNotFound, "bot %s", id)
 	}
 	cp := item
 	return &cp, nil
@@ -559,13 +559,13 @@ func (b *Backend) DshbotSaveRoute(ctx context.Context, cmd dshapi.DshbotRouteCom
 	}
 	warnings := []string{}
 	if _, err := EnsureProfileSession(ctx, client, &saved, cmd.Expected.Options.ScratchCwd, b.ResolveWorkspace); err != nil {
-		warnings = append(warnings, fmt.Sprintf("Bot profile was saved, but the new Session could not be created: %v", err))
+		warnings = append(warnings, fmt.Sprintf("Bot profile was saved, but the new Session could not be created: %v", err)) // detail-ok: partial-success operation warning detail, never view state
 	}
 	if err := ClearManagedPresentation(ctx, client, oldSession); err != nil {
-		warnings = append(warnings, fmt.Sprintf("The old Session remains visible until cleanup succeeds: %v", err))
+		warnings = append(warnings, fmt.Sprintf("The old Session remains visible until cleanup succeeds: %v", err)) // detail-ok: partial-success operation warning detail, never view state
 	}
 	if err := RenameManagedSession(ctx, client, &saved); err != nil {
-		warnings = append(warnings, fmt.Sprintf("Bot profile was saved, but the Session title could not be renamed: %v", err))
+		warnings = append(warnings, fmt.Sprintf("Bot profile was saved, but the Session title could not be renamed: %v", err)) // detail-ok: partial-success operation warning detail, never view state
 	}
 	return dshapi.DshbotCapabilityReceipt{
 		Status:    b.capabilityStatus(&saved),
