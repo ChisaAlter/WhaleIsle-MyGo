@@ -61,6 +61,14 @@ func (s *Service) SettleWorkOutcome(dispatchID string, epoch int, expected []str
 	itemRecords, receiptRecords, tx := s.outcomeRecordsLocked(x, outcome, true)
 	records = append(records, itemRecords...)
 	records = append(records, receiptRecords...)
+	// Settlement decision (maybeAppendSettlementDecision): same atomic commit
+	// as the transition, and like Wisle only when the execution tracks an item.
+	var decisionRow *Decision
+	if x.ItemUID != "" {
+		row := settlementDecisionRow(x, state, receipt, s.now().UnixMilli())
+		decisionRow = &row
+		records = append(records, decisionRecord(row))
+	}
 	if err := s.commit(records...); err != nil {
 		return nil, err
 	}
@@ -68,6 +76,9 @@ func (s *Service) SettleWorkOutcome(dispatchID string, epoch int, expected []str
 		tx.publish()
 	}
 	s.storeReceiptsLocked(receiptRecords)
+	if decisionRow != nil {
+		s.storeDecisionLocked(*decisionRow)
+	}
 	s.executions[dispatchID] = &updated
 	s.version++
 	s.notifySubsLocked()
