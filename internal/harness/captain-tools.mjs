@@ -192,6 +192,7 @@ export function botItemsToolDefinitions() {
           prompt: { type: 'string', maxLength: 20000, required: true, description: 'Instructions for the worker.' },
           cwd: { type: 'string', required: true, description: 'Absolute project path inside a git repository.' },
           into: { type: 'string', enum: ['new-worktree', 'same-folder'], description: 'Workspace isolation (default new-worktree).' },
+          machine: { type: 'string', enum: ['local', 'ssh'], description: 'Execution carrier: local worktree on this machine (default) or over SSH when cwd is inside an SSH mirror.' },
           baseRef: { type: 'string', description: 'Git base ref for worktree creation (new-worktree only).' },
           branchName: { type: 'string', maxLength: 200, description: 'Target branch name (new-worktree only).' },
           itemUid: { type: 'string', description: 'Work item uid or #number to link the outcome to.' },
@@ -201,7 +202,7 @@ export function botItemsToolDefinitions() {
         },
       },
       'work/start',
-      (args, requestId) => ({ ...commandFields({}, args, ['title', 'prompt', 'cwd', 'into', 'baseRef', 'branchName', 'itemUid', 'doneMeans', 'verifyArgv']), requestId })),
+      (args, requestId) => ({ ...commandFields({}, args, ['title', 'prompt', 'cwd', 'into', 'baseRef', 'branchName', 'itemUid', 'doneMeans', 'verifyArgv', 'machine']), requestId })),
     makeTool('bot_work_list',
       'List work executions, oldest first. Filter to yours or to open (non-terminal) ones.',
       {
