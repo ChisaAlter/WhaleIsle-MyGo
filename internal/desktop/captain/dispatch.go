@@ -44,6 +44,9 @@ func (s *Service) Dispatch(ctx context.Context, action string, payload json.RawM
 				"items/link":    CmdLink,
 			}[action]
 		}
+		if in.Principal.owner() {
+			return nil, fail(ErrCodeNotOwner, "the control plane never acts as the owner")
+		}
 		switch in.Command.Type {
 		case CmdCreate, CmdUpdate, CmdCancel, CmdComment, CmdLink:
 		default:

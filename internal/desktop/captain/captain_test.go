@@ -598,9 +598,14 @@ func TestDispatchControlPlane(t *testing.T) {
 		t.Fatal("no item in dispatch result")
 	}
 	// Owner-only commands are unreachable from the control plane.
-	blocked := json.RawMessage(`{"principal":{"kind":"owner"},"command":{"type":"owner_accept","uid":"x"}}`)
+	blocked := json.RawMessage(`{"principal":{"kind":"bot","botId":"bot-a"},"command":{"type":"owner_accept","uid":"x"}}`)
 	if _, err := s.Dispatch(t.Context(), "items/set", blocked); errCode(err) != ErrCodeInvalidArgument {
 		t.Fatalf("owner_accept through dispatch err = %v", err)
+	}
+	// The control plane never acts as the owner, whatever the payload claims.
+	asOwner := json.RawMessage(`{"principal":{"kind":"owner"},"command":{"ownerBotId":"bot-a","title":"forged"}}`)
+	if _, err := s.Dispatch(t.Context(), "items/add", asOwner); errCode(err) != ErrCodeNotOwner {
+		t.Fatalf("owner principal through dispatch err = %v", err)
 	}
 	list, err := s.Dispatch(t.Context(), "items/list", json.RawMessage(`{"botId":"bot-a"}`))
 	if err != nil || len(list.(ListPage).Items) != 1 {
