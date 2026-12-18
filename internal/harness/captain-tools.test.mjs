@@ -28,9 +28,9 @@ function jsonResponse(status, value) {
 
 const tool = name => botItemsToolDefinitions().find(def => def.name === name);
 
-test('registers the six work-item tools', () => {
+test('registers the work-item tools', () => {
   const names = botItemsToolDefinitions().map(def => def.name);
-  assert.deepEqual(names, ['bot_items_list', 'bot_items_show', 'bot_items_add', 'bot_items_update', 'bot_items_comment', 'bot_items_link']);
+  assert.deepEqual(names.slice(0, 6), ['bot_items_list', 'bot_items_show', 'bot_items_add', 'bot_items_update', 'bot_items_comment', 'bot_items_link']);
   for (const def of botItemsToolDefinitions()) {
     assert.equal(typeof def.execute, 'function');
     assert.ok(def.output?.schema && typeof def.output?.render === 'function');
@@ -155,9 +155,64 @@ test('apply registers every tool with a when gate and effect cleanup', () => {
     effect: fn => { const undo = fn(); if (typeof undo === 'function') undo(); },
   };
   apply(ctx);
-  assert.equal(registered.length, 6);
+  assert.equal(registered.length, 9);
   for (const { options } of registered) {
     assert.equal(typeof options.when, 'function');
   }
-  assert.equal(cleanups.length, 6);
+  assert.equal(cleanups.length, 9);
+});
+
+test('registers the three work execution tools', () => {
+  const names = botItemsToolDefinitions().map(def => def.name);
+  for (const want of ['bot_work_start', 'bot_work_list', 'bot_work_status']) {
+    assert.ok(names.includes(want), `missing ${want}`);
+  }
+});
+
+test('bot_work_start forwards flat payload with call-id requestId fallback', async () => {
+  await withFetch(async () => jsonResponse(200, { ok: true, dispatchId: 'wd-1', state: 'queued' }), async calls => {
+    const exec = { agent: { id: 'session-bot-a' }, callId: 'call-9' };
+    const result = await tool('bot_work_start').execute({
+      title: 'fix flake', prompt: 'do it', cwd: '/tmp/repo',
+      into: 'new-worktree', baseRef: 'main', branchName: 'captain/x',
+      itemUid: '#3', doneMeans: 'tests pass', verifyArgv: ['go', 'test', './...'],
+    }, exec);
+    assert.equal(result.ok, true);
+    const body = calls[0].body;
+    assert.equal(body.action, 'work/start');
+    assert.equal(body.sessionId, 'session-bot-a');
+    assert.equal(body.payload.title, 'fix flake');
+    assert.equal(body.payload.cwd, '/tmp/repo');
+    assert.equal(body.payload.into, 'new-worktree');
+    assert.equal(body.payload.baseRef, 'main');
+    assert.equal(body.payload.branchName, 'captain/x');
+    assert.equal(body.payload.itemUid, '#3');
+    assert.deepEqual(body.payload.verifyArgv, ['go', 'test', './...']);
+    assert.equal(body.payload.requestId, 'call-9');
+    // The work payload is flat, not wrapped in a command envelope.
+    assert.ok(!('command' in body.payload));
+    assert.ok(!('principal' in body.payload));
+  });
+});
+
+test('bot_work_list forwards mine/openOnly; bot_work_status forwards dispatchId', async () => {
+  await withFetch(async () => jsonResponse(200, { ok: true }), async calls => {
+    const exec = { agent: { id: 's' }, callId: 'c' };
+    await tool('bot_work_list').execute({ mine: true, openOnly: true }, exec);
+    assert.equal(calls[0].body.action, 'work/list');
+    assert.equal(calls[0].body.payload.mine, true);
+    assert.equal(calls[0].body.payload.openOnly, true);
+    await tool('bot_work_status').execute({ dispatchId: 'wd-7' }, exec);
+    assert.equal(calls[1].body.action, 'work/status');
+    assert.equal(calls[1].body.payload.dispatchId, 'wd-7');
+  });
+});
+
+test('bot_work_start surfaces domain errors as text results', async () => {
+  await withFetch(async () => jsonResponse(400, { ok: false, error: 'idempotency_conflict: requestId x is already bound' }), async () => {
+    const exec = { agent: { id: 's' }, callId: 'c' };
+    const result = await tool('bot_work_start').execute({ title: 't', prompt: 'p', cwd: '/r' }, exec);
+    assert.equal(result.ok, false);
+    assert.match(result.detail, /idempotency_conflict/);
+  });
 });
