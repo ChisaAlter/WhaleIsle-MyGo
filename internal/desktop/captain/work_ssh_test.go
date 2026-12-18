@@ -553,8 +553,12 @@ func TestSSHParkDeadlineExpiresAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fx.waitState(t, x.DispatchID, WorkParked)
+	// With a 300ms deadline the parked window can close between polls, so wait
+	// for the terminal state and prove the park through its journaled reason.
 	settled := fx.waitState(t, x.DispatchID, WorkFailed)
+	if settled.ParkedReason != "node_offline" {
+		t.Fatalf("execution must have parked before expiring: %+v", settled)
+	}
 	if settled.Receipt == nil || settled.Receipt.Error != ParkDeadlineExceeded {
 		t.Fatalf("deadline receipt: %+v", settled.Receipt)
 	}
