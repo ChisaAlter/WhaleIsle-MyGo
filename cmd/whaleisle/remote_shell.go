@@ -32,23 +32,11 @@ func mirrorMachineDisplayName(workspaceRoot string) string {
 func resolveMirrorBinding(workspaceRoot, remoteWorkspacesRoot string) (sshremote.MirrorBinding, error) {
 	// The terminal target must not depend on a network answer before it can be
 	// labeled. Walk upward to the mirror directory and read its durable binding.
-	current := filepath.Clean(workspaceRoot)
-	root := filepath.Clean(remoteWorkspacesRoot)
-	for {
-		rel, err := filepath.Rel(root, current)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return sshremote.MirrorBinding{}, fmt.Errorf("workspace is outside the SSH mirror registry")
-		}
-		binding, err := sshremote.LoadMirrorBinding(current)
-		if err == nil {
-			return binding, nil
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return sshremote.MirrorBinding{}, err
-		}
-		current = parent
+	resolution, err := sshremote.ResolveMirrorBinding(workspaceRoot, remoteWorkspacesRoot)
+	if err != nil {
+		return sshremote.MirrorBinding{}, err
 	}
+	return resolution.Binding, nil
 }
 
 func openWorkspaceRemoteShell(ctx context.Context, client *dsh.Client, workspaceRoot string, cols, rows int) (io.ReadWriteCloser, error) {

@@ -1,0 +1,191 @@
+package assistantctl
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"whaleisle/internal/desktop/bots"
+	"whaleisle/internal/desktop/pluginrpc"
+	"whaleisle/internal/dsh"
+	"whaleisle/internal/harness"
+)
+
+// Native bots wiring (phase 6b1). When NativeBotsEnabled is set the service
+// owns the catalog in-process: the vendored dshbot plugin is not mounted and
+// every bot flow in this package goes through the native backend instead of
+// the /dshbot/* HTTP control plane. The flag is dev-only in this phase;
+// nothing in the UI toggles it.
+//
+// Activation contract: OpenNativeBots runs in the deferred cold-store phase.
+// On first enable the one-time import of the legacy catalog runs before the
+// service is used, and the memory-write gate flips only after a successful
+// import. An import failure disables the native backend for the run — the
+// error is surfaced, never half-run.
+
+// OpenNativeBots opens the native bots core under userData when the config
+// flag is on. A nil config store or a false flag is a clean no-op: the HTTP
+// backend stays in charge.
+func (s *Service) OpenNativeBots(userData string) {
+	if s == nil {
+		return
+	}
+	cfgStore := s.safeHost().Config()
+	if cfgStore == nil || !cfgStore.Get().NativeBotsEnabled {
+		return
+	}
+	service, err := bots.Open(userData)
+	if err != nil {
+		s.AttachNativeBots(nil, nil, err)
+		return
+	}
+	backend := bots.NewBackend(service)
+	s.attachNativeBackend(service, backend)
+	if err := s.activateNativeBots(service); err != nil {
+		s.AttachNativeBots(nil, nil, err)
+		return
+	}
+	s.AttachNativeBots(service, backend, nil)
+}
+
+func (s *Service) attachNativeBackend(service *bots.Service, backend *bots.Backend) {
+	host := s.safeHost()
+	backend.HostClient = host.CurrentClient
+	backend.MemoryHome = func() string {
+		return host.DshHome()
+	}
+	backend.ResolveWorkspace = func(workspaceID string) (string, bool) {
+		sessions := host.Sessions()
+		client := host.CurrentClient()
+		if sessions == nil || client == nil {
+			return "", false
+		}
+		rows, ok := sessions.CachedWorkspaceChoices(client)
+		if !ok {
+			return "", false
+		}
+		for _, row := range rows {
+			if row.WorkspaceID == workspaceID && strings.TrimSpace(row.Path) != "" {
+				return row.Path, true
+			}
+		}
+		return "", false
+	}
+}
+
+// activateNativeBots runs the first-enable import and flips the memory gate.
+// The import is idempotent by source hash; a missing legacy catalog is not an
+// error (fresh installs have nothing to import).
+func (s *Service) activateNativeBots(service *bots.Service) error {
+	home := s.safeHost().DshHome()
+	if home == "" {
+		return errors.New("native bots: DSH_HOME is unavailable")
+	}
+	// A missing legacy catalog is a fresh install, not an error: nothing to
+	// import, memory writes still activate.
+	if _, statErr := os.Stat(filepath.Join(home, "dshbot-catalog.json")); statErr == nil {
+		if _, err := service.ImportFromDshbot(home); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	}
+	service.ActivateMemoryWrites()
+	return nil
+}
+
+// AttachNativeBots publishes the native backend state. A nil service with a
+// non-nil error disables the native path for the run.
+func (s *Service) AttachNativeBots(service *bots.Service, backend *bots.Backend, loadErr error) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.nativeBots = backend
+	if loadErr != nil {
+		s.nativeBotsError = assistantFaultText("bots.open", loadErr)
+	} else {
+		s.nativeBotsError = ""
+	}
+	s.mu.Unlock()
+}
+
+// NativeBotsBackend returns the active native backend, or nil when the HTTP
+// plugin path owns the catalog.
+func (s *Service) NativeBotsBackend() *bots.Backend {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nativeBots
+}
+
+// NativeBotsError is the surfaced activation failure, empty when healthy.
+func (s *Service) NativeBotsError() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nativeBotsError
+}
+
+// botBackend is the single seam decision: every dshbot control-plane call in
+// the assistant package goes through it. Native when the flag-owned backend
+// attached successfully; the plugin HTTP client otherwise.
+func (s *Service) botBackend(ep harness.Endpoint) pluginrpc.DshbotBackend {
+	if backend := s.NativeBotsBackend(); backend != nil {
+		return backend
+	}
+	return s.safeHost().PluginRPCClient(ep)
+}
+
+// DispatchBotsFromHost is the mygo-bots bridge entry behind /desktop/bots.
+// The bot principal is derived from the authentic session id through the
+// native catalog — the only authoritative session→bot mapping — never from
+// payload fields. Non-bot sessions are refused.
+func (s *Service) DispatchBotsFromHost(ctx context.Context, action, sessionID string, payload json.RawMessage) (any, error) {
+	if s == nil {
+		return nil, errors.New("native bots are not available")
+	}
+	s.mu.Lock()
+	backend := s.nativeBots
+	loadErr := s.nativeBotsError
+	s.mu.Unlock()
+	if backend == nil {
+		if loadErr == "" {
+			loadErr = "native bots are not enabled"
+		}
+		return nil, errors.New(loadErr)
+	}
+	if action == "catalog" {
+		// Sessionless bridge cache feed; see Backend.DispatchBridged.
+		return backend.DispatchBridged(ctx, action, "", payload)
+	}
+	item, ok := backend.Service().ItemBySession(sessionID)
+	if !ok || item.Kind == "room" {
+		return nil, errors.New("this session is not a registered bot")
+	}
+	return backend.DispatchBridged(ctx, action, item.ID, payload)
+}
+
+// RunNativeBotsHygiene reconciles managed session titles and presentation
+// on each Host connect (session-hygiene.js bootstrapSessionHygiene). It is a
+// no-op unless the native backend owns the catalog, and best-effort when it
+// runs: hygiene never blocks or fails the connect path.
+func (s *Service) RunNativeBotsHygiene(ctx context.Context, client *dsh.Client) {
+	if s == nil || client == nil {
+		return
+	}
+	backend := s.NativeBotsBackend()
+	if backend == nil {
+		return
+	}
+	go func() {
+		bots.ReconcileManagedSessions(ctx, client, backend.Service().Items())
+	}()
+}

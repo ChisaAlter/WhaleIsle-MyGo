@@ -27,7 +27,7 @@ func (s *Service) BotCreateModel(ep harness.Endpoint) dshbotstore.BotCreateModel
 		scope = endpointScope(ep.Origin, ep.Cookie)
 		binding = clientBinding(client)
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	controls := &s.assistantBotCreator
 	controls.Bind(scope, binding)
 	snapshot := controls.Snapshot(scope).Value
@@ -246,7 +246,7 @@ func (s *Service) openCreatedBot(ep harness.Endpoint, client *dsh.Client, curren
 		return same && selected.DshbotID == expected.ID && selected.DshbotOrigin == ep.Origin && target.Current()
 	}
 	s.UpdateAssistantTasks()
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -332,7 +332,7 @@ func (s *Service) BotDeleteModel(ep harness.Endpoint, sourceID string) dshbotsto
 		scope = endpointScope(ep.Origin, ep.Cookie, sourceID)
 		binding = clientBinding(client)
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	controls := &s.assistantBotDeleter
 	controls.Bind(scope, binding)
 	snapshot := controls.Snapshot(scope).Value
@@ -480,7 +480,7 @@ func (s *Service) BotDuplicateModel(ep harness.Endpoint, sourceID string) dshbot
 		scope = endpointScope(ep.Origin, ep.Cookie, sourceID)
 		binding = clientBinding(client)
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	controls := &s.assistantBotDuplicator
 	controls.Bind(scope, binding)
 	snapshot := controls.Snapshot(scope).Value
@@ -692,7 +692,7 @@ func (s *Service) openDuplicateBot(ep harness.Endpoint, client *dsh.Client, curr
 		return same && target.Current()
 	}
 	s.UpdateAssistantTasks()
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -797,7 +797,7 @@ func (s *Service) BotVisibilityModel(ep harness.Endpoint) dshbotstore.BotVisibil
 	controls := &s.assistantBotVisibility
 	controls.Bind(scope, binding)
 	snapshot := controls.Snapshot(scope).Value
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	current := func() bool {
 		same := originalAssistant != nil && s.AssistantStore() == originalAssistant
 		return same && client != nil && s.roomClient(ep) == client && controls.ViewCurrent(scope, snapshot.Generation)
