@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"whaleisle/internal/config"
+	"whaleisle/internal/paths"
 	"whaleisle/internal/ui/i18n"
 )
 
@@ -15,8 +16,15 @@ func (s *mainState) setLocalViewTabsPreference(next bool) (bool, error) {
 func (s *mainState) setAutoAllowToolsPreference(next bool) (bool, error) {
 	return s.setInterfaceBoolPreference("tools", next)
 }
+func (s *mainState) setShellIntegrationPreference(next bool) (bool, error) {
+	return s.setInterfaceBoolPreference("shellIntegration", next)
+}
 
 func (s *mainState) setInterfaceBoolPreference(key string, next bool) (bool, error) {
+	userDataRoot := ""
+	if key == "shellIntegration" {
+		userDataRoot = paths.UserDataDir()
+	}
 	s.mu.Lock()
 	cfgStore := s.cfgStore
 	if cfgStore == nil {
@@ -30,6 +38,9 @@ func (s *mainState) setInterfaceBoolPreference(key string, next bool) (bool, err
 		s.desktopDraft.showViewTabs = next
 	case "tools":
 		s.desktopDraft.autoAllowTools = next
+	case "shellIntegration":
+		s.desktopDraft.shellIntegration = next
+		s.terminalSessions.SetShellIntegration(next, userDataRoot)
 	}
 	interactions := s.interactions
 	win := s.win
@@ -43,6 +54,9 @@ func (s *mainState) setInterfaceBoolPreference(key string, next bool) (bool, err
 			c.HideChatViewTabs = !next
 		case "tools":
 			c.AutoAllowTools = next
+		case "shellIntegration":
+			shellIntegration := next
+			c.LocalTerminalShellIntegration = &shellIntegration
 		}
 	})
 	if key == "tools" && interactions != nil {
