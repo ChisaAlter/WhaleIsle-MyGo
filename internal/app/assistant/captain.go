@@ -86,7 +86,14 @@ func (s *Service) DispatchCaptainFromHost(ctx context.Context, action, sessionID
 		return nil, errors.New(loadErr)
 	}
 	botID := ""
-	if roster != nil {
+	if backend := s.NativeBotsBackend(); backend != nil {
+		// Native catalog ownership: the dshbot roster mirror never updates
+		// because the plugin is not mounted, so the bots service is the only
+		// authoritative session→bot mapping.
+		if item, ok := backend.Service().ItemBySession(sessionID); ok && item.Kind != "room" {
+			botID = item.ID
+		}
+	} else if roster != nil {
 		botID = roster.BotIDForSession(sessionID)
 	}
 	var value any

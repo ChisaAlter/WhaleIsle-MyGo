@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/desktop/proactive"
@@ -94,6 +95,8 @@ type Service struct {
 	captainWriteError    string
 	captainWriteConflict bool
 	captainUserData      string
+	nativeBots           *bots.Backend
+	nativeBotsError      string
 	captainWorkRunner    *captain.WorkRunner
 	captainWorkClient    *dsh.Client
 	captainWorkError     string
@@ -601,7 +604,7 @@ func checkWriteAuthority(ctx context.Context, client *dsh.Client, live func() bo
 	return err == nil && authority.Writable, err
 }
 
-func readBotCapabilityStatus(ctx context.Context, client *dsh.Client, rpc *pluginrpc.Client, botID string, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
+func readBotCapabilityStatus(ctx context.Context, client *dsh.Client, rpc pluginrpc.DshbotBackend, botID string, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 	var out pluginrpc.DshbotCapabilityStatus
 	writable, authErr := checkWriteAuthority(ctx, client, live, "Bot view changed")
 	if authErr != nil && live != nil && !live() {
