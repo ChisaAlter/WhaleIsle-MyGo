@@ -95,7 +95,7 @@ type Service struct {
 	captainWriteConflict bool
 	captainUserData      string
 	captainWorkRunner    *captain.WorkRunner
-	captainWorkClient   *dsh.Client
+	captainWorkClient    *dsh.Client
 	captainWorkError     string
 
 	assistantTasks         dshbotstore.TaskControls

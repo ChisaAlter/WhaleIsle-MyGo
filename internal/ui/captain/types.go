@@ -96,6 +96,11 @@ type Snapshot struct {
 	Bot       *Bot
 	Items     []Item
 	Detail    *Detail
+
+	// Executions lists the selected bot's worker executions newest first;
+	// ExecDetail is the open execution detail with its inspection.
+	Executions []Execution
+	ExecDetail *ExecDetail
 }
 
 // State is the pane's persistent interaction state, owned by the shell (one
@@ -111,6 +116,10 @@ type State struct {
 	CancelReason  string
 	CommentDraft  string
 	CounterFilter string // "" or one of the counter filters: active/auto/needs
+	OpenDispatch  string // open execution detail, takes precedence over OpenUID
+	DiscardOpen   bool   // discard confirmation dialog of the open execution
+	WorkmenOpen   bool   // settled-executions group expanded in the overview
+	DiffClosed    bool   // inline change evidence collapsed in the execution detail (expanded by default)
 }
 
 // Model wires one frame of the pane.
@@ -133,4 +142,81 @@ type Model struct {
 	OnReassign       func(uid string, revision int, toBotID string)
 	OnCancel         func(uid string, revision int, reason string)
 	OnComment        func(uid string, revision int, text string)
+	// Execution owner actions: merge carries the CAS expectations read from
+	// the displayed inspection; open session switches the center to the
+	// worker session; refresh refetches the inspection.
+	OnWorkMerge   func(dispatchID, expectedTargetOid, expectedTreeOid string)
+	OnWorkDiscard func(dispatchID string)
+	OnWorkStop    func(dispatchID string)
+	OnWorkRefresh func(dispatchID string)
+	OnOpenSession func(sessionID string)
+}
+
+// Execution states mirrored from the domain for display only.
+const (
+	WorkQueued      = "queued"
+	WorkRunning     = "running"
+	WorkVerifying   = "verifying"
+	WorkSucceeded   = "succeeded"
+	WorkFailed      = "failed"
+	WorkCanceled    = "canceled"
+	WorkInterrupted = "interrupted"
+)
+
+// Execution is the view projection of one worker execution.
+type Execution struct {
+	DispatchID      string
+	Title           string
+	State           string
+	ItemUID         string
+	ItemNumber      int
+	WorkerSessionID string
+	CreatedAt       int64
+	UpdatedAt       int64
+	SettledAt       int64
+	Passed          bool
+	Summary         string
+	Error           string
+	VerifyCommand   string
+	VerifyStatus    string
+	VerifyTail      string
+	WorktreePath    string
+	Branch          string
+	BaseRef         string
+	DiffStat        string
+	Ahead           int
+	Merged          bool
+	Discarded       bool
+}
+
+// Active mirrors the domain's concurrency-relevant states.
+func (x Execution) Active() bool {
+	return x.State == WorkQueued || x.State == WorkRunning || x.State == WorkVerifying
+}
+
+// Inspection is the view projection of the on-demand merge-review facts.
+type Inspection struct {
+	Loading       bool
+	Error         string
+	TargetOid     string
+	TargetBranch  string
+	TreeOid       string
+	RepoClean     bool
+	WorktreeDirty bool
+	AlreadyMerged bool
+}
+
+// ExecDetail pairs the open execution with its inspection state and the
+// outcome of the latest owner action on it.
+type ExecDetail struct {
+	Execution  Execution
+	Inspection Inspection
+	// ActionError is the classified inline error of the latest merge/discard/
+	// stop on this execution; ConflictFiles lists the paths of a
+	// publish_conflict outcome; WorkChanged marks the CAS refusal so the view
+	// can explain the refresh-and-retry flow.
+	ActionError   string
+	ActionCode    string
+	ConflictFiles []string
+	MergeNote     string
 }

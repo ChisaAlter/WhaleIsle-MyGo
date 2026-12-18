@@ -199,3 +199,17 @@ func (s *Service) StopCaptainWork(dispatchID string, invalidate func()) {
 		return nil
 	})
 }
+
+// RefreshCaptainWorkInspection drops the cached inspection so the next frame
+// fetches it again, then fetches immediately.
+func (s *Service) RefreshCaptainWorkInspection(dispatchID string, invalidate func()) CaptainInspectView {
+	if s == nil {
+		return CaptainInspectView{}
+	}
+	s.mu.Lock()
+	if s.captainInspect != nil {
+		delete(s.captainInspect, dispatchID)
+	}
+	s.mu.Unlock()
+	return s.CaptainWorkInspection(dispatchID, invalidate)
+}

@@ -18,9 +18,10 @@ func View(c *ui.Context, m Model) {
 		st = &State{}
 	}
 	root := ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).FillWidth()
-	if st.OpenUID != "" && !st.CancelOpen {
+	if (st.OpenUID != "" || st.OpenDispatch != "") && !st.CancelOpen && !st.DiscardOpen {
 		if c.Shortcut(0, ui.KeyEscape) {
 			st.OpenUID = ""
+			st.OpenDispatch = ""
 		}
 	}
 	root.Children(func() {
@@ -35,6 +36,8 @@ func View(c *ui.Context, m Model) {
 			ui.Column(c).Grow(1).Padding(design.Sp(4)).Children(func() {
 				pagekit.Muted(c, tr("empty.noBot"))
 			})
+		case st.OpenDispatch != "" && m.Snapshot.ExecDetail != nil:
+			executionDetailView(c, m, st, t)
 		case st.OpenUID != "" && m.Snapshot.Detail != nil:
 			detailView(c, m, st, t)
 		default:
