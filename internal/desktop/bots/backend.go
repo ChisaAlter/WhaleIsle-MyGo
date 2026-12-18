@@ -33,6 +33,8 @@ type Backend struct {
 	// (memory.js DEFAULT_BOT_MEMORY_LIMIT 8000 / DEFAULT_USER_MEMORY_LIMIT
 	// 4000).
 	MemoryLimits map[string]int
+	// agentStatus mirrors bridge-forwarded agent/status (in-memory only).
+	agentStatus agentStatusMirror
 }
 
 // ErrNativeDeferred marks the phase boundary: the surface exists but its

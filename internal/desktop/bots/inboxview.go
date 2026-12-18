@@ -84,10 +84,20 @@ func (s *Service) DrainPending() []DrainPendingRow {
 		if item.Kind == "room" || !item.WakePending || item.SessionID == "" {
 			continue
 		}
+		// The instruction follows the mail mix: routine mail gets the plugin's
+		// routine execution instruction (control-plane.js:554), task-only
+		// inboxes the task instruction.
+		prompt := "Check your current dshbot inbox for pending tasks. Ignore paused or cancelled tasks."
+		for _, mail := range item.Inbox {
+			if mail.Kind == "routine" && mail.State == "" {
+				prompt = RoutineWakeInstruction
+				break
+			}
+		}
 		rows = append(rows, DrainPendingRow{
 			BotID:     item.ID,
 			SessionID: item.SessionID,
-			Prompt:    "Check your current dshbot inbox for pending tasks. Ignore paused or cancelled tasks.",
+			Prompt:    prompt,
 		})
 	}
 	return rows
@@ -96,7 +106,7 @@ func (s *Service) DrainPending() []DrainPendingRow {
 // DrainWakeDone clears the handoff after the bridge's attempt — accepted or
 // not, matching the plugin's one-shot wake semantics: a failed wake leaves
 // the mail queued for a later explicit wake, not a retry loop.
-func (s *Service) DrainWakeDone(botID string) error {
+func (s *Service) DrainWakeDone(botID string, accepted bool) error {
 	at := s.nowMs()
 	return s.mutate(func(tx *tx) error {
 		item, ok := s.items[botID]
@@ -108,6 +118,17 @@ func (s *Service) DrainWakeDone(botID string) error {
 		next.UpdatedAt = at
 		next.Revision++
 		tx.putItem(next)
+		if !accepted {
+			// One-shot wake semantics (control-plane.js:563-570): the failed
+			// wake fails every still-queued routine run of the bot.
+			for _, routine := range s.routineSliceLocked() {
+				if routine.BotID != botID || routine.LastOutcome != RunQueued {
+					continue
+				}
+				s.failRoutineLocked(tx, cloneRoutine(&routine), routine.PendingRunID,
+					"Routine wake failed: recipient wake was not accepted", at, 0, "")
+			}
+		}
 		return nil
 	})
 }

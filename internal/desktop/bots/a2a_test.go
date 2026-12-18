@@ -359,7 +359,7 @@ func TestTaskControlPauseResumeCancel(t *testing.T) {
 	if len(rows) != 1 || rows[0].BotID != "beta" {
 		t.Fatalf("drain rows: %+v", rows)
 	}
-	if err := svc.DrainWakeDone("beta"); err != nil {
+	if err := svc.DrainWakeDone("beta", true); err != nil {
 		t.Fatal(err)
 	}
 	beta, _ = svc.Item("beta")

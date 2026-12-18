@@ -53,11 +53,10 @@ func (b *Backend) DshbotRoutines(ctx context.Context, botID string) (*dshapi.Dsh
 	return view, nil
 }
 
-// DshbotMissedRoutines: nothing runs routines natively in 6b1, so nothing can
-// be missed. The honest empty answer keeps the missed-routine banner quiet
-// instead of erroring on every poll.
+// DshbotMissedRoutines implements routine/missed from the journaled rows
+// (control-plane.js missedRoutine).
 func (b *Backend) DshbotMissedRoutines(ctx context.Context) ([]string, error) {
-	return []string{}, nil
+	return b.svc.MissedRoutineIDs(b.svc.nowMs()), nil
 }
 
 // DshbotActivityTyped serves bot/activity from the journaled activity mirror
@@ -284,14 +283,6 @@ func (b *Backend) DshbotControlTask(ctx context.Context, command dshapi.DshbotTa
 	}
 	out.View = view
 	return out, nil
-}
-
-func (b *Backend) DshbotCreateRoutine(ctx context.Context, cmd pluginrpc.DshbotRoutineCreateCommand) (pluginrpc.DshbotRoutineCreateResult, error) {
-	return pluginrpc.DshbotRoutineCreateResult{}, deferred("routine creation")
-}
-
-func (b *Backend) DshbotControlRoutine(ctx context.Context, cmd dshapi.DshbotRoutineCommand) (*dshapi.DshbotRoutineView, error) {
-	return nil, deferred("routine control")
 }
 
 func (b *Backend) DshbotCreateRoom(ctx context.Context, cmd dshapi.DshbotRoomCreateCommand) (dshapi.DshbotRoomCreateResult, error) {

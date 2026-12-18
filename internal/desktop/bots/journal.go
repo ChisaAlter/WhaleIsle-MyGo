@@ -328,6 +328,7 @@ func (s *Service) mutate(fn func(tx *tx) error) error {
 		}
 	}
 	s.version++
+	s.maybeCompactLocked()
 	s.notifyLocked()
 	return nil
 }
@@ -451,4 +452,23 @@ func (s *Service) ActivateMemoryWrites() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active = true
+}
+
+// NowMs exposes the service clock in the plugin's unix-ms epoch. The routine
+// scheduler consumes it so tests pinning the clock see one consistent 'now'
+// across scan, queue and settle.
+func (s *Service) NowMs() int64 {
+	return s.nowMs()
+}
+
+// SetClockForTest overrides the service clock; passing nil restores the real
+// clock. Nothing outside tests may call this — production time is real time.
+func (s *Service) SetClockForTest(now func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now == nil {
+		s.now = time.Now
+		return
+	}
+	s.now = now
 }

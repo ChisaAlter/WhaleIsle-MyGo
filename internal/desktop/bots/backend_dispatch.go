@@ -72,6 +72,23 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 		// plugin gives its own drain loop.
 		return map[string]any{"rows": b.svc.DrainPending()}, nil
 	}
+	if action == "routine/trigger" {
+		// Sessionless webhook forward: the hook endpoint is anonymous by
+		// design (control-plane.js:797-807), so the token inside the payload
+		// is the only credential — validated constant-time in WebhookTrigger.
+		var in struct {
+			RoutineID string `json:"routineId"`
+			Token     string `json:"token"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		status, err := b.WebhookTrigger(strings.TrimSpace(in.RoutineID), in.Token)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": status}, nil
+	}
 	item, ok := b.svc.Item(botID)
 	if !ok {
 		return nil, wrapSentinel(ErrNotFound, "bot %s", botID)
@@ -235,7 +252,8 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 
 	case "drain/wake-done":
 		var in struct {
-			BotID string `json:"botId"`
+			BotID    string `json:"botId"`
+			Accepted bool   `json:"accepted"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, err
@@ -244,7 +262,7 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 		if target == "" {
 			return nil, invalid("bot id")
 		}
-		if err := b.svc.DrainWakeDone(target); err != nil {
+		if err := b.svc.DrainWakeDone(target, in.Accepted); err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
@@ -379,10 +397,92 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 		return map[string]any{"ok": true}, nil
 
 	case "notepad":
-		// routine_notepad is a routine-runtime tool; the routine runtime is
-		// phase 6c, so the bridge does not register the tool in 6b1 and this
-		// action is unreachable. It exists so 6c only wires the overlay.
-		return nil, deferred("routine notepad")
+		// routine_notepad tool backend (routine-notepad.js ops + the tool
+		// semantics of index.js:465): read returns the text; add/replace/
+		// remove apply one op. The routine must belong to the calling bot —
+		// ownership is enforced here, never trusted to the payload.
+		var in struct {
+			RoutineID string `json:"routineId"`
+			Action    string `json:"action"`
+			Text      string `json:"text,omitempty"`
+			Match     string `json:"match,omitempty"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		routineID := strings.TrimSpace(in.RoutineID)
+		routine, ok := b.svc.RoutineByID(routineID)
+		if !ok || routine.BotID != botID {
+			return nil, wrapSentinel(ErrNotFound, "routine_notepad requires a routine owned by this bot")
+		}
+		home, err := b.memoryHome()
+		if err != nil {
+			return nil, err
+		}
+		if in.Action == "read" {
+			state, err := b.svc.ReadNotepad(home, routineID)
+			if err != nil {
+				return nil, err
+			}
+			detail := strings.TrimSpace(state.Text)
+			if detail == "" {
+				detail = "Notepad is empty."
+			}
+			return map[string]any{"ok": true, "detail": detail}, nil
+		}
+		if in.Action != "add" && in.Action != "replace" && in.Action != "remove" {
+			return nil, invalid("notepad action")
+		}
+		result, err := b.svc.ApplyNotepadOps(home, routineID, []MemoryOp{{
+			Op:    in.Action,
+			Text:  in.Text,
+			Match: in.Match,
+		}}, "")
+		if err != nil {
+			return nil, err
+		}
+		used := 0
+		for _, track := range result.Snapshot {
+			used = len(track.Text)
+		}
+		detail := fmt.Sprintf("Notepad: %d/%d chars used.", used, RoutineNotepadMaxChars)
+		if len(result.Skipped) > 0 {
+			noun := "entries"
+			if len(result.Skipped) == 1 {
+				noun = "entry"
+			}
+			detail += fmt.Sprintf(" Skipped %d %s.", len(result.Skipped), noun)
+		}
+		return map[string]any{"ok": true, "detail": detail}, nil
+
+	case "routine/settle":
+		// The bridge forwards the session's recent turn-end summaries at
+		// agent/status idle (control-plane.js settleRuns).
+		var in struct {
+			Ends []TurnEndSummary `json:"ends"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		settled, err := b.svc.SettleRuns(item.SessionID, in.Ends)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"settled": settled}, nil
+
+	case "routine/agent-status":
+		// Live status mirror for the scheduler's busy check — in-memory only.
+		var in struct {
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		b.NoteAgentStatus(item.SessionID, strings.TrimSpace(in.Status))
+		return map[string]any{"ok": true}, nil
+
+	case "routine/trigger":
+		return nil, invalid("routine/trigger is sessionless and must not carry a bot principal")
 	}
 	return nil, fmt.Errorf("bots: unknown action %q", action)
 }
