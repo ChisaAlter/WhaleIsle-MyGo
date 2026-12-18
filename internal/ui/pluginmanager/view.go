@@ -269,7 +269,7 @@ func pageTabs(c *ui.Context, p *page) {
 	if p.s.Tab == "discover" {
 		selected = 1
 	}
-	tabs := coss.Tabs(c, &selected, []string{copyText("已安装", "Installed"), copyText("发现", "Discover")}, coss.TabsOptions{Label: copyText("插件视图", "Plugin views"), Key: "plugin-tabs"})
+	tabs := coss.Tabs(c, &selected, []string{copyText("已安装", "Installed"), copyText("发现", "Discover")}, coss.TabsOptions{Label: copyText("插件视图", "Plugin views"), Fill: true, Key: "plugin-tabs"})
 	if tabs.Changed() {
 		p.a.SelectTab([]string{"installed", "discover"}[selected])
 	}

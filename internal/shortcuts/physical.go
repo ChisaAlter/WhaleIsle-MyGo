@@ -24,6 +24,16 @@ func PhysicalCode(key string) string {
 	if len(upper) == 1 && upper[0] >= '0' && upper[0] <= '9' {
 		return "Digit" + upper
 	}
+	switch upper {
+	case "UP":
+		return "ArrowUp"
+	case "DOWN":
+		return "ArrowDown"
+	case "LEFT":
+		return "ArrowLeft"
+	case "RIGHT":
+		return "ArrowRight"
+	}
 	if len(upper) > 1 && upper[0] == 'F' {
 		if n, err := strconv.Atoi(upper[1:]); err == nil && n >= 1 && n <= 24 {
 			return upper

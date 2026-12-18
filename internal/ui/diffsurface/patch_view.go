@@ -474,6 +474,7 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 			Rows(func(row ui.ListRow) {
 				paintPatchListItem(row.Context, m, view, items[row.Index], st, 0)
 			})
+		handlePatchKeyboardNavigation(c, view, items)
 		return
 	}
 	listW := max(view.viewportW, maxRowW+24)
@@ -499,7 +500,62 @@ func paintVirtualizedPatchList(c *ui.Context, m Model, view *patchViewState, sou
 			Rows(func(row ui.ListRow) {
 				paintPatchListItem(row.Context, m, view, items[row.Index], st, rowMinW)
 			})
+		handlePatchKeyboardNavigation(c, view, items)
 	})
+}
+
+func patchNavigationTarget(items []patchListItem, start, dir int, kind patchItemKind) int {
+	if dir > 0 {
+		for i := start + 1; i < len(items); i++ {
+			if items[i].key.kind == kind {
+				return i
+			}
+		}
+		return -1
+	}
+	for i := start - 1; i >= 0; i-- {
+		if items[i].key.kind == kind {
+			return i
+		}
+	}
+	return -1
+}
+
+func movePatchNavigation(view *patchViewState, items []patchListItem, dir int, kind patchItemKind) bool {
+	if view.navLayoutSeq != view.layoutSeq {
+		view.navRow, view.navKey, view.navActive, view.navLayoutSeq = 0, patchRowKey{}, false, view.layoutSeq
+	}
+	start := view.navRow
+	if !view.navActive || start < 0 || start >= len(items) {
+		start, _ = view.ensureList().Visible()
+		if start >= len(items) {
+			start = len(items) - 1
+		}
+	}
+	row := patchNavigationTarget(items, start, dir, kind)
+	if row < 0 {
+		return false
+	}
+	view.navRow, view.navKey, view.navActive = row, items[row].key, true
+	view.ensureList().ScrollTo(row, ui.Start)
+	return true
+}
+
+func handlePatchKeyboardNavigation(c *ui.Context, view *patchViewState, items []patchListItem) {
+	if view.navLayoutSeq != view.layoutSeq {
+		view.navRow, view.navKey, view.navActive, view.navLayoutSeq = 0, patchRowKey{}, false, view.layoutSeq
+	}
+	list := view.ensureList()
+	switch {
+	case list.Shortcut(c, 0, ui.KeyJ):
+		movePatchNavigation(view, items, 1, patchItemHunkHeader)
+	case list.Shortcut(c, 0, ui.KeyK):
+		movePatchNavigation(view, items, -1, patchItemHunkHeader)
+	case list.Shortcut(c, 0, ui.KeyBracketRight):
+		movePatchNavigation(view, items, 1, patchItemFileHeader)
+	case list.Shortcut(c, 0, ui.KeyBracketLeft):
+		movePatchNavigation(view, items, -1, patchItemFileHeader)
+	}
 }
 
 // patchSelectableParagraphs follows paintPatchListItem's selectable build order.
@@ -557,6 +613,10 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			header.Width(view.viewportW - 24)
 		} else {
 			header.FillWidth()
+		}
+		if view.navActive && view.navLayoutSeq == view.layoutSeq && view.navKey == item.key {
+			ring := true
+			coss.ApplyFocusRing(c, header, coss.FocusRingOptions{Radius: design.RadiusXS, Inset: true, Visible: &ring})
 		}
 		header.Children(func() {
 			head := coss.Button(c, "", coss.ButtonOptions{
@@ -620,6 +680,10 @@ func paintPatchListItem(c *ui.Context, m Model, view *patchViewState, item patch
 			hunkRow.Width(view.viewportW - 24 - diffHunksIndent)
 		} else {
 			hunkRow.FillWidth()
+		}
+		if view.navActive && view.navLayoutSeq == view.layoutSeq && view.navKey == item.key {
+			ring := true
+			coss.ApplyFocusRing(c, hunkRow, coss.FocusRingOptions{Radius: design.RadiusXS, Inset: true, Visible: &ring})
 		}
 		hunkRow.Children(func() {
 			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
