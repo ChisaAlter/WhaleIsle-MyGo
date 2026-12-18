@@ -2617,6 +2617,7 @@ type deferredColdStoreOps struct {
 	openIM           func(string) (*imstore.Store, error)
 	openAssistant    func(string) (*assiststore.Store, error)
 	openProactive    func(string)
+	openCaptain      func(string)
 	openCustomPanels func(string)
 	openDshbotRoster func(string) (*dshbotstore.Store, error)
 	loadSSHTunnel    func(string) (sshremote.TunnelConfig, error)
@@ -2636,6 +2637,9 @@ func (s *mainState) defaultDeferredColdStoreOps(ops *deferredColdStoreOps) defer
 	}
 	if resolved.openProactive == nil {
 		resolved.openProactive = s.openProactive
+	}
+	if resolved.openCaptain == nil {
+		resolved.openCaptain = s.openCaptain
 	}
 	if resolved.openCustomPanels == nil {
 		resolved.openCustomPanels = s.openCustomPanels
@@ -2680,6 +2684,11 @@ func (s *mainState) triggerDeferredColdStores(userData string, ops *deferredCold
 				}
 			},
 			func(ctx context.Context) { s.commitDeferredProactive(ctx, userData, resolved.openProactive) },
+			func(ctx context.Context) {
+				if ctx.Err() == nil {
+					resolved.openCaptain(userData)
+				}
+			},
 			func(ctx context.Context) { resolved.openCustomPanels(userData) },
 			func(ctx context.Context) {
 				if roster, err := resolved.openDshbotRoster(userData); err != nil {
