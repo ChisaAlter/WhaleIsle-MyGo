@@ -28,6 +28,8 @@ type HostState struct {
 	find                 terminalFindState
 	focused              bool
 	focusTerminalPending bool
+	focusBinding         *string
+	focusValue           string
 }
 
 func (h *HostState) drop() {
@@ -41,6 +43,9 @@ func (h *HostState) drop() {
 	h.find.reset(nil)
 	h.focused = false
 	h.focusTerminalPending = false
+	if h.focusBinding != nil && *h.focusBinding == h.focusBindValue() {
+		*h.focusBinding = ""
+	}
 }
 
 // OpenFind opens and focuses the inline find bar for this Host terminal.
@@ -172,4 +177,57 @@ func HostView(c *ui.Context, h *HostState, store *hostterminal.Store, session, t
 		v = store.Snapshot(session).Value
 	}
 	hostSurface(c, h, store, session, colors, v, actions)
+}
+
+func (h *HostState) focusBindingField() *string {
+	if h.focusBinding == nil {
+		focused := ""
+		h.focusBinding = &focused
+	}
+	return h.focusBinding
+}
+
+func (h *HostState) focusBindValue() string {
+	if h.focusValue != "" {
+		return h.focusValue
+	}
+	return "host:root"
+}
+
+// LeaveKeyboardFocus clears keyboard focus from a root Host terminal on the
+// next frame. Workspace occurrences focus their pane chip instead.
+func (h *HostState) LeaveKeyboardFocus() bool {
+	if h == nil || h.terminal == nil || !h.focused {
+		return false
+	}
+	*h.focusBindingField() = ""
+	return true
+}
+
+// ScrollPrompt scrolls the focused Host terminal occurrence to its previous
+// or next shell command prompt. It reports whether a focused terminal exists.
+func (h *HostState) ScrollPrompt(previous bool) bool {
+	_, target := h.FocusedOccurrence()
+	if target == nil || target.terminal == nil {
+		return false
+	}
+	target.terminal.ScrollToPrompt(previous)
+	return true
+}
+
+// FocusedOccurrence returns the occurrence key whose terminal owns keyboard focus.
+// The root surface has the empty key.
+func (h *HostState) FocusedOccurrence() (string, *HostState) {
+	if h == nil {
+		return "", nil
+	}
+	if h.terminal != nil && h.focused {
+		return "", h
+	}
+	for key, child := range h.occurrences {
+		if child != nil && child.terminal != nil && child.focused {
+			return key, child
+		}
+	}
+	return "", nil
 }
