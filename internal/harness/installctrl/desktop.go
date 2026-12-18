@@ -36,6 +36,10 @@ type DesktopOps struct {
 	DisablePlugins   func(context.Context, []string) (any, error)
 	EnablePlugin     func(context.Context, string) (any, error)
 	Proactive        func(context.Context, string, json.RawMessage) (any, error)
+	// Captain is the work-item bridge entry. The session id is the calling
+	// Host session the overlay proved it runs in; the bot principal is derived
+	// Go-side from that session, never from the payload.
+	Captain func(context.Context, string, string, json.RawMessage) (any, error)
 	// Confirm asks the person to allow a plugin tool's external side effect.
 	// The answer is {"ok":bool}; a missing channel, a dismissal or a timeout
 	// is a refusal, never a silent allow.
@@ -87,6 +91,8 @@ func (s *Server) handleDesktop(w http.ResponseWriter, r *http.Request) {
 		s.handleDesktopPlugin(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/desktop/proactive":
 		s.handleProactive(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/desktop/captain":
+		s.handleCaptain(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/desktop/confirm":
 		s.handleConfirm(w, r)
 	default:
@@ -101,7 +107,7 @@ func (s *Server) desktopEmpty() bool {
 	// wired. Other desktop operations still report their individual boundary.
 	return !s.hasInstallHandler() && d.State == nil && d.ListMarketplace == nil && d.ApplyConfig == nil &&
 		d.PetSettings == nil && d.ApplyPetSettings == nil && d.InstallCatalog == nil &&
-		d.RemovePlugin == nil && d.DisablePlugins == nil && d.EnablePlugin == nil && d.Proactive == nil && d.Confirm == nil
+		d.RemovePlugin == nil && d.DisablePlugins == nil && d.EnablePlugin == nil && d.Proactive == nil && d.Captain == nil && d.Confirm == nil
 }
 
 func (s *Server) handleProactive(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +157,54 @@ func (s *Server) handleProactive(w http.ResponseWriter, r *http.Request) {
 	s.handleDesktopValue(w, r, func(ctx context.Context) (any, error) {
 		return s.opts.Desktop.Proactive(ctx, action, payload)
 	}, "proactive")
+}
+
+// handleCaptain forwards one Host-bridge work-item call. The session id is a
+// required envelope field the overlay takes from the calling agent object;
+// the payload carries no principal and none is ever read from it.
+func (s *Server) handleCaptain(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	decoder := json.NewDecoder(r.Body)
+	var body map[string]json.RawMessage
+	err := decoder.Decode(&body)
+	if err == nil && body == nil {
+		err = fmt.Errorf("expected a JSON object")
+	}
+	if err == nil {
+		var extra any
+		if decoder.Decode(&extra) != io.EOF {
+			err = fmt.Errorf("expected one JSON object")
+		}
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	action := strings.TrimSpace(rawString(body["action"]))
+	if action == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "captain action is required"})
+		return
+	}
+	sessionID := strings.TrimSpace(rawString(body["sessionId"]))
+	if sessionID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "captain session id is required"})
+		return
+	}
+	payload := body["payload"]
+	if len(payload) == 0 {
+		payload = json.RawMessage("{}")
+	}
+	if value, err := rawObject(payload); err != nil || value == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "captain payload must be an object"})
+		return
+	}
+	if s.opts.Desktop.Captain == nil {
+		s.handleDesktopValue(w, r, nil, "captain")
+		return
+	}
+	s.handleDesktopValue(w, r, func(ctx context.Context) (any, error) {
+		return s.opts.Desktop.Captain(ctx, action, sessionID, payload)
+	}, "captain")
 }
 
 func (s *Server) handleDesktopValue(w http.ResponseWriter, r *http.Request, fn func(context.Context) (any, error), name string) {
