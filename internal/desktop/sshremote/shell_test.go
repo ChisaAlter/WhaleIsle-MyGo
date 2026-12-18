@@ -222,15 +222,15 @@ func (s *shellTestServer) serveSession(channel ssh.Channel, requests <-chan *ssh
 func shellClientConfig(t *testing.T, server *shellTestServer, userData string) (TunnelConfig, DialOptions) {
 	t.Helper()
 	return TunnelConfig{
-			Host:     "127.0.0.1",
-			Port:     server.port(),
-			User:     "mirror",
-			Password: "test-password",
-		}, DialOptions{
-			KnownHostsFile:  filepath.Join(userData, "known_hosts"),
-			TrustOnFirstUse: true,
-			HostKeyMode:     HostKeyAcceptNew,
-		}
+		Host:     "127.0.0.1",
+		Port:     server.port(),
+		User:     "mirror",
+		Password: "test-password",
+	}, DialOptions{
+		KnownHostsFile:  filepath.Join(userData, "known_hosts"),
+		TrustOnFirstUse: true,
+		HostKeyMode:     HostKeyAcceptNew,
+	}
 }
 
 func TestRemoteShellIOResizeStartAndClose(t *testing.T) {
