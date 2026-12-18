@@ -1052,6 +1052,7 @@ export function apply(ctx) {
   registerRoutineBridge(ctx, cache);
   registerRoomBridge(ctx, cache);
   startDrainPoll(ctx, cache);
+  startPlanPoll(ctx, cache);
   const toolWhen = {
     when: ({ agent }) => Boolean(cache.botForSession(sessionIdOf(agent))),
   };
@@ -1602,6 +1603,7 @@ export async function runMemberTurn(ctx, prepare, exec) {
   };
   exec?.signal?.addEventListener?.('abort', onParentAbort, { once: true });
   const timeoutMs = Number(prepare.timeoutMs) || MEMBER_TURN_TIMEOUT_MS_BRIDGE;
+  const interactionDisposers = [];
   try {
     if (exec?.signal?.aborted) {
       onParentAbort();
@@ -1613,15 +1615,76 @@ export async function runMemberTurn(ctx, prepare, exec) {
     const initialEvents = (() => {
       try { return agent.session?.snapshotEvents?.() ?? []; } catch { return []; }
     })();
-    const turnBefore = lastTurnOf(initialEvents);
+    let turnBefore = lastTurnOf(initialEvents);
+    let skipFollowup = false;
+    // Recovery classification (group-member-runtime.js recoveryTail, rules
+    // in Go): a turn waiting on a user question/approval is still live —
+    // never resend the prompt; interrupted/unknown-external tails refuse to
+    // replay side effects. Go unreachable fails open to proceed: a fresh
+    // member session has an empty log and classifies proceed either way.
+    const recovery = await desktopBots('room/member-recovery', prepare.roomSessionId ?? '', {
+      events: initialEvents,
+      priorStopped: false,
+    }).catch(() => undefined);
+    if (recovery?.action === 'wait') {
+      skipFollowup = true;
+    } else if (recovery?.action === 'fail') {
+      const error = new Error(String(recovery.message ?? 'Member turn cannot be replayed safely.'));
+      error.code = String(recovery.code ?? 'MEMBER_TURN_INTERRUPTED');
+      error.sessionId = sessionId;
+      throw error;
+    }
+    // Restart continuation (groups-plan-runner.js): a plan step whose turn
+    // already exists in the member session is never re-sent — wait for that
+    // turn instead, or resolve immediately when it already ended.
+    if (!skipFollowup && prepare.operationId) {
+      const mention = operationIdMentioned(initialEvents, prepare.operationId);
+      if (mention >= 0) {
+        skipFollowup = true;
+        turnBefore = Math.max(0, turnNumberBefore(initialEvents, mention) - 1);
+      }
+    }
+    // Interaction tracking (waitForTurnEnd's user-questions/approval
+    // listeners): the pending/running member state forwards to Go so the
+    // room runtime view reflects what the turn is waiting on.
+    const memberState = (status) => {
+      if (!prepare.roomSessionId) return;
+      void desktopBots('room/member-state', prepare.roomSessionId, {
+        botId: prepare.botId, status, sessionId, threadId: prepare.threadId,
+      }).catch(() => {});
+    };
+    const root = ctx?.root ?? ctx;
+    if (typeof root?.on === 'function') {
+      for (const eventName of ['user-questions/request', 'approval/request']) {
+        try {
+          const dispose = root.on(eventName, async (request, next) => {
+            const requestSessionId = request?.agent?.session?.id ?? request?.agent?.id;
+            if (String(requestSessionId ?? '') !== sessionId) return typeof next === 'function' ? next() : undefined;
+            if (localAbort.signal.aborted) return typeof next === 'function' ? next() : undefined;
+            memberState('pending');
+            try {
+              return typeof next === 'function' ? await next() : undefined;
+            } finally {
+              if (!localAbort.signal.aborted) memberState('running');
+            }
+          });
+          if (typeof dispose === 'function') interactionDisposers.push(dispose);
+        } catch {
+          // Interaction tracking is best-effort; the wait itself is unaffected.
+        }
+      }
+    }
     const waiter = waitForMemberTurnEnd(ctx, sessionId, turnBefore, localAbort.signal, initialEvents, timeoutMs);
     try {
-      await agent.followup(memberUserMessage(prepare.prompt, prepare.threadId, {
-        roomSessionId: prepare.roomSessionId,
-        threadId: prepare.threadId,
-        memberSessionId: sessionId,
-        epoch: prepare.epoch,
-      }));
+      if (!skipFollowup) {
+        await agent.followup(memberUserMessage(prepare.prompt, prepare.threadId, {
+          roomSessionId: prepare.roomSessionId,
+          threadId: prepare.threadId,
+          memberSessionId: sessionId,
+          epoch: prepare.epoch,
+          ...(prepare.operationId ? { operationId: prepare.operationId } : {}),
+        }));
+      }
     } catch (cause) {
       waiter.abort();
       throw cause;
@@ -1655,6 +1718,7 @@ export async function runMemberTurn(ctx, prepare, exec) {
       deliveries: extractMemberDeliveries(events),
     };
   } finally {
+    for (const dispose of interactionDisposers) { try { dispose(); } catch { /* best effort */ } }
     exec?.signal?.removeEventListener?.('abort', onParentAbort);
   }
 }
@@ -1837,4 +1901,175 @@ export function registerRoomBridge(ctx, cache) {
     const undo = ctx.tools.register(pair[0], pair[1]);
     ctx.effect(() => undo, 'mygo.bots-rooms');
   }
+}
+
+// =====================================================================
+// room plans (Captain Phase 5): the room_plan_submit tool, the plan/next
+// execution poll, and the member-turn recovery/interaction port. Go owns
+// every decision (validation, approval, ordering, completion); this layer
+// executes member turns and reports outcomes.
+// =====================================================================
+
+// roomPlanSubmitToolDefinition ports the submit surface: room-agent sessions
+// only (gated like ask_participant), validation entirely in Go.
+export function roomPlanSubmitToolDefinition(ctx, cache) {
+  return {
+    name: 'room_plan_submit',
+    description: 'Submit a multi-step execution plan for owner approval. Steps run in dependency order as member turns after approval.',
+    parameters: {
+      title: { type: 'string', required: true, description: 'Plan title.' },
+      note: { type: 'string', description: 'Context for the owner reviewing the plan.' },
+      planId: { type: 'string', description: 'Set when resubmitting a rejected plan as a new revision.' },
+      steps: {
+        type: 'array',
+        required: true,
+        description: 'Ordered steps; dependsOn references other step ids.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Stable step id (defaults to step-N).' },
+            memberBotId: { type: 'string', required: true, description: 'Room member executing this step.' },
+            title: { type: 'string', required: true, description: 'What this step does.' },
+            doneMeans: { type: 'string', description: 'How completion is verified.' },
+            dependsOn: { type: 'array', items: { type: 'string' }, description: 'Step ids that must finish first.' },
+          },
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean', required: true },
+          planId: { type: 'string' },
+          revision: { type: 'number' },
+          status: { type: 'string' },
+          approvalItemUid: { type: 'string' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args, exec) {
+      const parent = exec?.agent;
+      if (!parent) throw new Error('room_plan_submit requires a calling agent');
+      const roomSessionId = parent.session?.id ?? parent.id;
+      const room = cache.state.items.find((entry) => entry.kind === 'room' && entry.sessionId === roomSessionId);
+      if (!room) throw new Error('room_plan_submit is only available in a room session');
+      const steps = (Array.isArray(args.steps) ? args.steps : []).map((step) => ({
+        ...(step?.id ? { id: String(step.id) } : {}),
+        memberBotId: String(step?.memberBotId ?? ''),
+        title: String(step?.title ?? ''),
+        ...(step?.doneMeans ? { doneMeans: String(step.doneMeans) } : {}),
+        ...(Array.isArray(step?.dependsOn) ? { dependsOn: step.dependsOn.map(String) } : {}),
+      }));
+      const result = await desktopBots('room/plan-submit', roomSessionId, {
+        ...(args.planId ? { planId: String(args.planId) } : {}),
+        title: String(args.title ?? ''),
+        ...(args.note ? { note: String(args.note) } : {}),
+        steps,
+      }, exec?.signal);
+      return result;
+    },
+  };
+}
+
+// composePlanStepInstruction is the mechanical prompt template for one step
+// member turn (handoff: prompt = step title + doneMeans + item ref + plan
+// context). No decisions — formatting only.
+export function composePlanStepInstruction(step) {
+  const lines = [
+    `[plan] You are executing one approved step of the room plan "${step.planTitle}".`,
+    `Step ${step.stepId}: ${step.title}`,
+  ];
+  if (step.doneMeans) lines.push(`Done means: ${step.doneMeans}`);
+  if (step.itemUid) lines.push(`Your work item is ${step.itemUid} — update it with bot_items_* as you progress and submit it for review (needs_you) when the work is done.`);
+  lines.push('Use send_room_message to report the outcome visibly when finished.');
+  return lines.join('\n');
+}
+
+// operationIdMentioned scans the member session events for any record of the
+// step's deterministic operation id (carried in the user message source of
+// the original dispatch). Restart continuation rule: a turn that already
+// exists for this operation is never re-sent.
+export function operationIdMentioned(events, operationId) {
+  if (!operationId) return -1;
+  for (let i = 0; i < (events?.length ?? 0); i += 1) {
+    try {
+      if (JSON.stringify(events[i])?.includes(operationId)) return i;
+    } catch {
+      // unstringifiable events cannot carry the id
+    }
+  }
+  return -1;
+}
+
+// turnNumberBefore returns the turn of the last turn/start at or before
+// index, or 0 when the mention precedes any turn start.
+function turnNumberBefore(events, index) {
+  let turn = 0;
+  for (let i = 0; i <= index && i < events.length; i += 1) {
+    if (events[i]?.type === 'turn/start') turn = Number(events[i]?.data?.turn ?? 0) || 0;
+  }
+  return turn;
+}
+
+// executePlanStep runs one PlanExecutable through the room's member-turn
+// machinery and reports the outcome to Go. Unlike ask_participant the
+// single-flight slot is already keyed by Go's scan, so no inflight-begin/end
+// happens here — plan/settle is the whole handshake.
+export async function executePlanStep(ctx, cache, step) {
+  const settle = (success, error) => desktopBots('plan/settle', '', {
+    planId: step.planId,
+    stepId: step.stepId,
+    epoch: step.attemptEpoch,
+    success,
+    ...(error ? { error: String(error?.message ?? error) } : {}),
+  }, undefined).catch(() => {});
+  try {
+    const prepare = await desktopBots('room/member-prepare', step.roomSessionId, {
+      botId: step.memberBotId,
+      instruction: composePlanStepInstruction(step),
+      threadId: `plan:${step.planId}`,
+    });
+    if (!prepare?.ok) {
+      await settle(false, new Error(String(prepare?.error ?? 'step could not be prepared')));
+      return;
+    }
+    prepare.roomSessionId = step.roomSessionId;
+    prepare.roomName = cache.state.items.find((entry) => entry.kind === 'room' && entry.sessionId === step.roomSessionId)?.title ?? 'Group';
+    prepare.operationId = step.operationId;
+    prepare.resumeFromCrash = step.resume === true;
+    await desktopBots('room/member-state', step.roomSessionId, {
+      botId: prepare.botId, status: 'running',
+      sessionId: prepare.memberSessionId, threadId: prepare.threadId,
+    }).catch(() => {});
+    const run = await runMemberTurn(ctx, prepare, { signal: undefined });
+    void run;
+    await settle(true);
+  } catch (error) {
+    await settle(false, error);
+  }
+}
+
+// startPlanPoll is the execution driver: sessionless like the drain poll.
+// Go keys the single-flight slot before emitting a step, so overlapping
+// ticks can never double-execute; the local set only avoids re-entering one
+// step while its member turn is still running inside this process.
+export function startPlanPoll(ctx, cache, intervalMs = 5000) {
+  const executing = new Set();
+  const timer = setInterval(() => {
+    void (async () => {
+      const result = await desktopBots('plan/next', '', {}).catch(() => undefined);
+      for (const step of Array.isArray(result?.steps) ? result.steps : []) {
+        const key = `${step.planId}/${step.stepId}`;
+        if (executing.has(key)) continue;
+        executing.add(key);
+        void executePlanStep(ctx, cache, step).finally(() => executing.delete(key));
+      }
+    })();
+  }, intervalMs);
+  timer.unref?.();
+  ctx.effect?.(() => () => clearInterval(timer));
+  return timer;
 }

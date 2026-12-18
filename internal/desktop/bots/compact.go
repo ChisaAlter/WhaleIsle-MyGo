@@ -33,6 +33,7 @@ var compactKnownTypes = map[string]bool{
 	"task": true, "task.delete": true,
 	"audit.append": true, "meta": true, "import": true,
 	"roomRuntime": true,
+	"roomPlan":    true,
 }
 
 // compactLocked rewrites the journal; caller must hold s.mu and the write
@@ -87,6 +88,14 @@ func (s *Service) compactLocked() error {
 		if rt, ok := s.roomRuntimes[roomID]; ok {
 			cp := rt.clone()
 			if err := write(record{Type: "roomRuntime", RoomRuntime: cp}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, id := range s.roomPlanOrder {
+		if p, ok := s.roomPlans[id]; ok {
+			cp := *p
+			if err := write(record{Type: "roomPlan", RoomPlan: &cp}); err != nil {
 				return err
 			}
 		}

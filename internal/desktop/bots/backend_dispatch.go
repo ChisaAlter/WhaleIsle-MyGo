@@ -66,7 +66,55 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 			"items":    entries,
 		}, nil
 	}
+	if action == "plan/next" {
+		// Sessionless execution scan (like drain/pending): the bridge's
+		// plan poll is infrastructure, not bot-scoped data.
+		executables, err := b.svc.PlanNext()
+		if err != nil {
+			return nil, err
+		}
+		if executables == nil {
+			executables = []PlanExecutable{}
+		}
+		return map[string]any{"steps": executables}, nil
+	}
+	if action == "plan/settle" {
+		// Sessionless settle report from the bridge executor. The reviewable
+		// gate runs here: a completed member turn whose item is not in a
+		// reviewable state cannot verify doneMeans and fails honestly.
+		var in struct {
+			PlanID  string `json:"planId"`
+			StepID  string `json:"stepId"`
+			Epoch   int    `json:"epoch"`
+			Success bool   `json:"success"`
+			Error   string `json:"error"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		success := in.Success
+		errorText := in.Error
+		if success {
+			if plan, ok := b.svc.RoomPlanByID(strings.TrimSpace(in.PlanID)); ok {
+				for _, step := range plan.Steps {
+					if step.ID != strings.TrimSpace(in.StepID) {
+						continue
+					}
+					if reviewable, why := planStepReviewable(b.Captain, step.ItemUID); !reviewable {
+						success = false
+						errorText = "member turn completed but the step item is not reviewable: " + why
+					}
+				}
+			}
+		}
+		plan, err := b.svc.SettlePlanStepOutcome(strings.TrimSpace(in.PlanID), strings.TrimSpace(in.StepID), in.Epoch, success, errorText)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "status": plan.Status}, nil
+	}
 	if action == "drain/pending" {
+
 		// Sessionless like catalog: the drain poll lists seam-originated
 		// wakes for every bot — the same in-process scope exposure the
 		// plugin gives its own drain loop.
@@ -585,6 +633,36 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 			typed[i] = roomEvent(event)
 		}
 		return map[string]any{"complete": IsRoomMemberTurnComplete(typed)}, nil
+
+	case "room/plan-submit":
+		// room_plan_submit (room-agent sessions only). Validation is the
+		// portable core of groups-plan-gate.js; the approval item lands in
+		// the captain journal before the reply.
+		if item.Kind != "room" {
+			return nil, invalid("room/plan-submit requires a room session")
+		}
+		var in PlanSubmission
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		return b.submitRoomPlan(item.ID, in)
+
+	case "room/member-recovery":
+		// Member-turn recovery classification (group-member-runtime.js
+		// recoveryTail): the bridge folds the member session's events
+		// through Go so the resend/wait/fail decision stays rule-owned.
+		var in struct {
+			Events       []map[string]any `json:"events"`
+			PriorStopped bool             `json:"priorStopped"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		typed := make([]roomEvent, len(in.Events))
+		for i, event := range in.Events {
+			typed[i] = roomEvent(event)
+		}
+		return DirectMemberRecovery(typed, in.PriorStopped), nil
 
 	case "routine/trigger":
 		return nil, invalid("routine/trigger is sessionless and must not carry a bot principal")

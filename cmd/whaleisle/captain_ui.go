@@ -119,6 +119,12 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		OnCancel: func(uid string, revision int, reason string) {
 			asstSvc.ApplyCaptainOwner(assistantctl.CaptainCancelCommand(uid, revision, reason), invalidate)
 		},
+		OnPlanApprove: func(uid string) {
+			asstSvc.DecideRoomPlanForItem(uid, true, "", invalidate)
+		},
+		OnPlanReject: func(uid string, reason string) {
+			asstSvc.DecideRoomPlanForItem(uid, false, reason, invalidate)
+		},
 		OnComment: func(uid string, revision int, text string) {
 			asstSvc.ApplyCaptainOwner(assistantctl.CaptainCommentCommand(uid, revision, text), invalidate)
 		},

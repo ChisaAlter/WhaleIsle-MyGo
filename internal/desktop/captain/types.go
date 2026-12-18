@@ -28,6 +28,10 @@ const (
 	LinkPR       = "pr"
 	LinkURL      = "url"
 	LinkFile     = "file"
+	// LinkPlan attaches the item to a room execution plan (Captain Phase 5):
+	// ref "plan:<planId>" on the owner approval item, "plan:<planId>/<stepId>"
+	// on step items.
+	LinkPlan = "plan"
 )
 
 // Event kinds, mirroring BOT_ITEM_EVENT_KINDS plus the lib-level 'reassigned'
