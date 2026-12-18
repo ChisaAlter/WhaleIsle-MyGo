@@ -17,6 +17,10 @@ func (s *Service) OpenCaptain(userData string) {
 	}
 	service, err := captain.Open(userData)
 	s.AttachCaptain(service, err)
+	s.mu.Lock()
+	s.captainUserData = userData
+	s.mu.Unlock()
+	s.OpenCaptainWork()
 }
 
 // AttachCaptain attaches the Captain work-item service and optional open error.

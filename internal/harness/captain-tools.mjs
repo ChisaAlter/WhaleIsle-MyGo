@@ -182,6 +182,50 @@ export function botItemsToolDefinitions() {
       },
       'items/link',
       (args, requestId) => ({ command: { ...commandFields({}, args, ['uid', 'links']), expectedRevision: args.expectedRevision, requestId } })),
+    makeTool('bot_work_start',
+      'Dispatch a coding worker on a task. Returns immediately with the dispatch id; the outcome arrives as a comment on the linked work item. The worker runs isolated in a new git worktree by default.',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          title: { type: 'string', maxLength: 200, required: true },
+          prompt: { type: 'string', maxLength: 20000, required: true, description: 'Instructions for the worker.' },
+          cwd: { type: 'string', required: true, description: 'Absolute project path inside a git repository.' },
+          into: { type: 'string', enum: ['new-worktree', 'same-folder'], description: 'Workspace isolation (default new-worktree).' },
+          machine: { type: 'string', enum: ['local', 'ssh'], description: 'Execution carrier: local worktree on this machine (default) or over SSH when cwd is inside an SSH mirror.' },
+          baseRef: { type: 'string', description: 'Git base ref for worktree creation (new-worktree only).' },
+          branchName: { type: 'string', maxLength: 200, description: 'Target branch name (new-worktree only).' },
+          itemUid: { type: 'string', description: 'Work item uid or #number to link the outcome to.' },
+          doneMeans: { type: 'string', maxLength: 2000, description: 'Acceptance criteria for the worker.' },
+          verifyArgv: { type: 'array', items: { type: 'string' }, maxItems: 65, description: 'Structured verification argv, run without a shell in the worktree after the worker finishes. Allowlisted executables only (npm/pnpm/yarn/bun test or run, node --test/--check, vitest/jest/mocha/tsc/eslint/biome, pytest/ruff/mypy, cargo test/check/clippy/fmt --check/bench --no-run, go test/vet/build, dotnet test/build).' },
+          requestId: requestIdParam,
+        },
+      },
+      'work/start',
+      (args, requestId) => ({ ...commandFields({}, args, ['title', 'prompt', 'cwd', 'into', 'baseRef', 'branchName', 'itemUid', 'doneMeans', 'verifyArgv', 'machine']), requestId })),
+    makeTool('bot_work_list',
+      'List work executions, oldest first. Filter to yours or to open (non-terminal) ones.',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          mine: { type: 'boolean', description: 'Restrict to executions dispatched by you.' },
+          openOnly: { type: 'boolean', description: 'Restrict to queued, running or verifying executions.' },
+        },
+      },
+      'work/list',
+      args => commandFields({}, args, ['mine', 'openOnly'])),
+    makeTool('bot_work_status',
+      'Show one work execution by dispatch id, including its receipt once settled.',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          dispatchId: { type: 'string', required: true },
+        },
+      },
+      'work/status',
+      args => commandFields({}, args, ['dispatchId'])),
   ];
 }
 
