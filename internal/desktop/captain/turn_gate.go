@@ -73,6 +73,14 @@ func (s *Service) CheckTurnEnding(sessionID string, turnID int64, turnStartedAt 
 	}
 	candidates := s.openNeedsYouLocked(botID, turnStartedAt)
 	if state.frozen == nil {
+		// The freeze happens at the first non-empty check, exactly like
+		// selectRemainingFrozenObligations: a turn whose early checks find
+		// nothing can still obligate on obligations created before the next
+		// turn-stopping dispatch; once frozen, mid-intercept creations never
+		// extend the budget.
+		if len(candidates) == 0 {
+			return TurnCheck{Intercepts: state.intercepts}
+		}
 		state.frozen = map[string]bool{}
 		for uid := range candidates {
 			state.frozen[uid] = true

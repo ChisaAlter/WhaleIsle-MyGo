@@ -228,3 +228,18 @@ func TestTurnGateDispatchRequiresBotPrincipal(t *testing.T) {
 		t.Fatalf("control-plane err = %v", err)
 	}
 }
+
+func TestTurnGateFreezeAtFirstNonEmptyCheck(t *testing.T) {
+	s := openTest(t)
+	started := s.now().UnixMilli()
+	// First check finds nothing and must not freeze the empty set: an
+	// obligation created before the next dispatch of the same turn still gates.
+	if check := s.CheckTurnEnding("sess-1", 1, started, "nothing yet", "bot-a"); len(check.Obligations) != 0 {
+		t.Fatalf("empty check = %+v", check.Obligations)
+	}
+	gateFixture(t, s, "bot-a", true)
+	check := s.CheckTurnEnding("sess-1", 1, started, "nothing yet", "bot-a")
+	if len(check.Obligations) != 1 {
+		t.Fatalf("late-created obligation must gate: %+v", check.Obligations)
+	}
+}
