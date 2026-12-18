@@ -337,4 +337,3 @@ func (r *WorkRunner) runCleanup(ctx context.Context, row WorktreeCleanup) error 
 	}
 	return r.service.MarkCleanupDone(row.DispatchID)
 }
-
