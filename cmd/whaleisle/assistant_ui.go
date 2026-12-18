@@ -52,6 +52,7 @@ func (s *mainState) dispatchProactive(ctx context.Context, action string, payloa
 
 func (s *mainState) bindProactiveRunner(ctx context.Context, client *dsh.Client) {
 	s.assistantService().BindProactiveRunner(ctx, client)
+	s.assistantService().BindCaptainWorkRunner(ctx, client)
 }
 
 func (s *mainState) stopProactiveMonitor() {
