@@ -84,8 +84,8 @@ func validateWorkSpec(spec *Spec) error {
 	if spec.Carrier == "" {
 		spec.Carrier = CarrierLocal
 	}
-	if spec.Carrier != CarrierLocal {
-		return fail(ErrCodeInvalidArgument, "only the local carrier is supported")
+	if spec.Carrier != CarrierLocal && spec.Carrier != CarrierSSH {
+		return fail(ErrCodeInvalidArgument, "carrier must be local or ssh")
 	}
 	return nil
 }
@@ -106,6 +106,16 @@ func (s *Service) SubmitWork(spec Spec, itemUID, requestID string, botID string)
 	}
 	if err := validateWorkSpec(&spec); err != nil {
 		return nil, err
+	}
+	// ssh executions resolve their machine binding once at submit: the
+	// journaled facts are the deterministic record every later step uses.
+	var sshMachine *SSHMachine
+	if spec.Carrier == CarrierSSH {
+		var err error
+		sshMachine, err = validateSSHSpec(&spec)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if requestID != "" && len(requestID) > LimitRequestID {
 		return nil, fail(ErrCodeInvalidArgument, "requestId exceeds 128 characters")
@@ -151,6 +161,7 @@ func (s *Service) SubmitWork(spec Spec, itemUID, requestID string, botID string)
 		State:        WorkQueued,
 		AttemptEpoch: 0,
 		CreatedAt:    s.now().UnixMilli(),
+		SSH:          sshMachine,
 	}
 	x.UpdatedAt = x.CreatedAt
 

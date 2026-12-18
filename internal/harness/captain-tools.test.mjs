@@ -216,3 +216,20 @@ test('bot_work_start surfaces domain errors as text results', async () => {
     assert.match(result.detail, /idempotency_conflict/);
   });
 });
+
+test('bot_work_start forwards the machine carrier param', async () => {
+  await withFetch(async () => jsonResponse(200, { ok: true, dispatchId: 'wd-2', state: 'queued' }), async calls => {
+    const exec = { agent: { id: 'session-bot-a' }, callId: 'call-10' };
+    const result = await tool('bot_work_start').execute({
+      title: 'remote fix', prompt: 'do it', cwd: '/mirror/repo', machine: 'ssh',
+    }, exec);
+    assert.equal(result.ok, true);
+    assert.equal(calls[0].body.payload.machine, 'ssh');
+  });
+  // machine is optional; local is the default and omitted unless given.
+  await withFetch(async () => jsonResponse(200, { ok: true, dispatchId: 'wd-3', state: 'queued' }), async calls => {
+    const exec = { agent: { id: 'session-bot-a' }, callId: 'call-11' };
+    await tool('bot_work_start').execute({ title: 't', prompt: 'p', cwd: '/r' }, exec);
+    assert.equal(calls[0].body.payload.machine, undefined);
+  });
+});

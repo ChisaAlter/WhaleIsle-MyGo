@@ -84,6 +84,7 @@ func (s *Service) Dispatch(ctx context.Context, action string, payload json.RawM
 			ItemUID    string    `json:"itemUid"`
 			DoneMeans  string    `json:"doneMeans"`
 			VerifyArgv []string  `json:"verifyArgv"`
+			Machine    string    `json:"machine"`
 			RequestID  string    `json:"requestId"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -99,6 +100,14 @@ func (s *Service) Dispatch(ctx context.Context, action string, payload json.RawM
 			Title: in.Title, Prompt: in.Prompt, Cwd: in.Cwd, Into: in.Into,
 			BaseRef: in.BaseRef, BranchName: in.Branch, DoneMeans: in.DoneMeans,
 			VerifyArgv: in.VerifyArgv,
+		}
+		switch in.Machine {
+		case "", "local":
+			spec.Carrier = CarrierLocal
+		case "ssh":
+			spec.Carrier = CarrierSSH
+		default:
+			return nil, fail(ErrCodeInvalidArgument, "machine must be local or ssh")
 		}
 		return s.SubmitWork(spec, in.ItemUID, in.RequestID, in.Principal.BotID)
 	case "work/list":

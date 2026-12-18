@@ -3,8 +3,11 @@ package captain
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
+
+	"whaleisle/internal/desktop/sshremote"
 )
 
 // WorkRunner owns the execution lifecycle for one connected Host, mirroring
@@ -21,22 +24,34 @@ type WorkRunner struct {
 	host           WorkerHost
 	userData       string
 	forbiddenRoots []string
+	dshHome        string
+	sshDialer      sshDialer
 	active         map[string]context.CancelFunc
+	parkProbes     map[string]time.Duration
+	parkProbeAt    map[string]time.Time
 	wake           chan struct{}
 	done           chan struct{}
 	notify         func(error)
 }
 
 // NewWorkRunner starts the lifecycle owner. forbiddenRoots carries the
-// ValidateWorkerCwd boundary (home, dsh home, user data).
-func NewWorkRunner(parent context.Context, service *Service, host WorkerHost, userData string, forbiddenRoots []string, notify func(error)) *WorkRunner {
+// ValidateWorkerCwd boundary (home, dsh home, user data); dshHome locates the
+// dsh-remote mirror registry the ssh carrier binds worker sessions through.
+func NewWorkRunner(parent context.Context, service *Service, host WorkerHost, userData string, forbiddenRoots []string, dshHome string, notify func(error)) *WorkRunner {
 	ctx, cancel := context.WithCancel(parent)
 	r := &WorkRunner{
 		ctx: ctx, cancel: cancel, service: service, host: host,
 		userData: userData, forbiddenRoots: forbiddenRoots,
-		active: map[string]context.CancelFunc{},
-		wake:   make(chan struct{}, 1), done: make(chan struct{}),
+		dshHome:     dshHome,
+		active:      map[string]context.CancelFunc{},
+		parkProbes:  map[string]time.Duration{},
+		parkProbeAt: map[string]time.Time{},
+		wake:        make(chan struct{}, 1), done: make(chan struct{}),
 		notify: notify,
+	}
+	r.sshDialer = machineConnector{
+		remoteRoot:     filepath.Join(dshHome, "remote-workspaces"),
+		knownHostsFile: sshremote.KnownHostsPath(userData),
 	}
 	go r.loop()
 	return r
@@ -77,6 +92,7 @@ func (r *WorkRunner) loop() {
 			return
 		}
 		r.startQueued()
+		r.reapParked()
 		select {
 		case <-r.ctx.Done():
 			return
@@ -113,6 +129,7 @@ func (r *WorkRunner) startQueued() {
 		ctx, cancel := context.WithCancel(r.ctx)
 		r.active[next.DispatchID] = cancel
 		r.mu.Unlock()
+		ssh := next.Spec.Carrier == CarrierSSH
 		go func(dispatchID string) {
 			defer func() {
 				r.mu.Lock()
@@ -120,7 +137,11 @@ func (r *WorkRunner) startQueued() {
 				r.mu.Unlock()
 				r.Wake()
 			}()
-			r.runLifecycle(ctx, dispatchID)
+			if ssh {
+				r.runSSHLifecycle(ctx, dispatchID)
+			} else {
+				r.runLifecycle(ctx, dispatchID)
+			}
 		}(next.DispatchID)
 		// One claim per pass: admission is reevaluated after the claim so a
 		// burst of wakeups cannot oversubscribe a bot.
@@ -254,7 +275,7 @@ func (r *WorkRunner) settleOutcome(ctx context.Context, x *Execution, state stri
 		verifyDisplay = FormatVerifyCommand(x.Spec.VerifyArgv)
 	}
 	comment := FormatWorkerOutcomeComment(receipt.Passed, verify, verifyDisplay, receipt.VerifyStatus, receipt.Error, x.DispatchID, receipt.Worktree)
-	expected := []string{WorkRunning, WorkVerifying, WorkQueued}
+	expected := []string{WorkRunning, WorkVerifying, WorkQueued, WorkParked}
 	if _, err := r.service.SettleWorkOutcome(x.DispatchID, x.AttemptEpoch, expected, state, receipt, &ItemOutcome{
 		Comment:  comment,
 		NeedsYou: !receipt.Passed,

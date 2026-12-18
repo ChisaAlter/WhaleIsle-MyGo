@@ -15,6 +15,9 @@ const (
 	WorkFailed      = "failed"
 	WorkCanceled    = "canceled"
 	WorkInterrupted = "interrupted"
+	// WorkParked is execution-parking.js's paused state: the machine is
+	// unreachable and the execution waits for resume inside its deadline.
+	WorkParked = "parked"
 )
 
 // Isolation modes, mirroring bot-tools-work.js `into`.
@@ -23,8 +26,19 @@ const (
 	IntoSameFolder  = "same-folder"
 )
 
-// CarrierLocal is the only worker carrier phase 3a supports.
-const CarrierLocal = "local"
+// Worker carriers: local runs in a local git worktree; ssh runs on a remote
+// machine reached through its dsh-remote mirror binding.
+const (
+	CarrierLocal = "local"
+	CarrierSSH   = "ssh"
+)
+
+// ParkDeadlineMs is execution-parking.js's DEFAULT_PARK_DEADLINE_MS: parked
+// executions fail with park_deadline_exceeded past it.
+var ParkDeadlineMs int64 = 30 * 60 * 1000
+
+// ParkDeadlineExceeded is execution-parking.js's expiry reason.
+const ParkDeadlineExceeded = "park_deadline_exceeded"
 
 // Work admission, mirroring BOT_WORKER_MAX_CONCURRENCY in
 // src/shared/bot-types.js:180. Executions over the cap stay queued and start
@@ -100,6 +114,21 @@ type Execution struct {
 	// an already-settled execution, written by the owner actions only.
 	Merged    *MergedInfo `json:"merged,omitempty"`
 	Discarded bool        `json:"discarded,omitempty"`
+
+	// SSH carrier facts, journaled at submit (machine + remote repo) and at
+	// worktree setup (remote home + worktree path, captain mirror) so the
+	// runner and owner actions never re-resolve mutable mirror state.
+	SSH        *SSHMachine `json:"ssh,omitempty"`
+	RemoteHome string      `json:"remoteHome,omitempty"`
+	RemoteWT   string      `json:"remoteWorktree,omitempty"`
+	MirrorDir  string      `json:"mirrorDir,omitempty"`
+
+	// Parking facts (execution-parking.js): why the execution paused, the
+	// resume deadline, and which lifecycle step transport failure hit.
+	ParkedReason   string `json:"parkedReason,omitempty"`
+	ParkedDeadline int64  `json:"parkedDeadline,omitempty"`
+	ParkedStep     string `json:"parkedStep,omitempty"`
+	ParkedFrom     string `json:"parkedFrom,omitempty"`
 }
 
 // Terminal reports whether the execution reached a final state.
@@ -113,7 +142,11 @@ func (x *Execution) Terminal() bool {
 
 // Active counts against the concurrency caps, mirroring activeCount in
 // work-store-executions.js.
-func (x *Execution) Active() bool { return x.State == WorkRunning || x.State == WorkVerifying }
+func (x *Execution) Active() bool {
+	// Parked executions hold their slot until resume or expiry, matching
+	// Wisle (the quota release happens when the deadline settles failed).
+	return x.State == WorkRunning || x.State == WorkVerifying || x.State == WorkParked
+}
 
 // WorktreeCleanup is a pending removal journaled before the delete so a
 // crash mid-cleanup is retried on the next open instead of leaking.

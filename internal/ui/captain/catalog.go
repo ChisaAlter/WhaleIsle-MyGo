@@ -102,6 +102,7 @@ var captainLocaleCatalog = []captainLocaleEntry{
 	{`work.state.failed`, `已失败`, `Failed`},
 	{`work.state.canceled`, `已取消`, `Canceled`},
 	{`work.state.interrupted`, `已中断`, `Interrupted`},
+	{`work.state.parked`, `已挂起`, `Parked`},
 	{`work.mergedTag`, `已合并`, `merged`},
 	{`work.discardedTag`, `已丢弃`, `discarded`},
 	{`work.linkedItem`, `工作项 #{n}`, `Item #{n}`},
@@ -141,6 +142,13 @@ var captainLocaleCatalog = []captainLocaleEntry{
 	{`work.mergeBlocked.inspectError`, `仓库状态读取失败`, `Repository inspection failed`},
 	{`work.mergeBlocked.already`, `目标已包含改动`, `Already contained in target`},
 	{`work.mergeBlocked.dirty`, `仓库有未提交改动，请先提交或暂存`, `The repository has uncommitted changes; commit or stash first`},
+	{`work.mergeBlocked.parked`, `执行已挂起，待机器恢复连接`, `Execution is parked until the machine is reachable`},
+	{`work.carrier`, `执行位置`, `Carrier`},
+	{`work.carrier.local`, `本机`, `Local`},
+	{`work.carrier.ssh`, `SSH：{machine}`, `SSH: {machine}`},
+	{`work.remoteWorktree`, `远端工作区`, `Remote worktree`},
+	{`work.parkedNote`, `机器不可达，执行已挂起（{reason}）；重试截止 {time}`, `Machine unreachable; execution parked ({reason}); retry deadline {time}`},
+	{`work.stopBlocked.parked`, `挂起中无法停止；机器恢复或截止后自动结束`, `Cannot stop while parked; the execution resumes or expires on its own`},
 }
 
 func init() {

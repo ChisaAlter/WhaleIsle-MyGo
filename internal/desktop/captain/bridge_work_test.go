@@ -98,3 +98,32 @@ func TestDispatchBridgedWorkStartValidation(t *testing.T) {
 		t.Fatal("shell verify argv must be rejected")
 	}
 }
+
+func TestDispatchBridgedWorkStartMachineParam(t *testing.T) {
+	s := openTest(t)
+	createItem(t, s, OwnerPrincipal(), Command{OwnerBotID: "bot-a"})
+
+	// The default carrier is local.
+	value, err := dispatchBridge(t, s, "work/start", BotPrincipal("bot-a"),
+		`{"title":"x","prompt":"y","cwd":"/tmp/repo","requestId":"wr-l"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value.(*Execution).Spec.Carrier != CarrierLocal {
+		t.Fatalf("default carrier: %q", value.(*Execution).Spec.Carrier)
+	}
+
+	// machine ssh is accepted by the bridge and journaled as the ssh carrier;
+	// submit-time mirror validation refuses this unmirrored cwd, which proves
+	// the carrier reached the domain.
+	if _, err := dispatchBridge(t, s, "work/start", BotPrincipal("bot-a"),
+		`{"title":"x","prompt":"y","cwd":"/tmp/repo","machine":"ssh","requestId":"wr-s"}`); err == nil {
+		t.Fatal("ssh cwd outside a mirror must be refused")
+	}
+
+	// Unknown carriers are invalid arguments.
+	if _, err := dispatchBridge(t, s, "work/start", BotPrincipal("bot-a"),
+		`{"title":"x","prompt":"y","cwd":"/tmp/repo","machine":"cloud","requestId":"wr-c"}`); errCode(err) != ErrCodeInvalidArgument {
+		t.Fatalf("unknown machine err = %v", err)
+	}
+}

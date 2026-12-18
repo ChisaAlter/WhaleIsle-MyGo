@@ -167,3 +167,20 @@ func truncateRunes(text string, limit int) string {
 	}
 	return string(runes[:limit])
 }
+
+// FormatWorkerPromptSSH extends formatWorkerPrompt for the ssh carrier: the
+// worker session is bound to the remote worktree through its mirror, and the
+// prompt tells the worker to operate through the rw_* tools against the
+// remote path and never to merge or push.
+func FormatWorkerPromptSSH(spec Spec, machine *SSHMachine, remoteWorktree string) string {
+	sections := []string{strings.TrimSpace(spec.Prompt)}
+	if strings.TrimSpace(spec.DoneMeans) != "" {
+		sections = append(sections, "## Done Means\n"+strings.TrimSpace(spec.DoneMeans))
+	}
+	if len(spec.VerifyArgv) > 0 {
+		sections = append(sections, "## Verification Command\n`"+FormatVerifyCommand(spec.VerifyArgv)+"`")
+	}
+	sections = append(sections, "## Remote Worktree\n`"+remoteWorktree+"` on "+machine.Username+"@"+machine.Host)
+	sections = append(sections, "This task runs on a remote machine over SSH. Use the rw_* tools (rw_exec, rw_read_file, rw_write_file, rw_edit, rw_list_dir, rw_search) against the remote worktree path above for every file and command operation. Do not merge or push anything.")
+	return strings.Join(sections, "\n\n")
+}

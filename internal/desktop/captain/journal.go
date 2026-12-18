@@ -3,6 +3,7 @@ package captain
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ type storedReceipt struct {
 type Service struct {
 	mu         sync.Mutex
 	path       string
+	userData   string
 	now        func() time.Time
 	records    []json.RawMessage
 	disk       []byte
@@ -48,10 +50,12 @@ type Service struct {
 	nextNumber int
 	version    uint64
 
-	executions map[string]*Execution
-	execOrder  []string
-	cleanups   map[string]*WorktreeCleanup
-	subs       map[chan struct{}]bool
+	executions     map[string]*Execution
+	execOrder      []string
+	cleanups       map[string]*WorktreeCleanup
+	subs           map[chan struct{}]bool
+	sshExecFactory func(ctx context.Context, machine SSHMachine) (SSHExecutor, error)
+	sshMirrorRoot  string
 }
 
 // Version is the service's mutation epoch, incremented by every committed
@@ -72,6 +76,7 @@ func Open(userData string) (*Service, error) {
 	}
 	s := &Service{
 		path:       filepath.Join(userData, "assistant", "captain-items.ndjson"),
+		userData:   userData,
 		now:        time.Now,
 		items:      map[string]*Item{},
 		events:     map[string][]Event{},
