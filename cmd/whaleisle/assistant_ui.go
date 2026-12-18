@@ -42,6 +42,10 @@ func (s *mainState) openProactive(userData string) {
 	s.assistantService().OpenProactive(userData)
 }
 
+func (s *mainState) openCaptain(userData string) {
+	s.assistantService().OpenCaptain(userData)
+}
+
 func (s *mainState) dispatchProactive(ctx context.Context, action string, payload json.RawMessage) (any, error) {
 	return s.assistantService().DispatchProactive(ctx, action, payload)
 }
