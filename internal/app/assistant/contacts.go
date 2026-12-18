@@ -30,7 +30,7 @@ func (s *Service) ContactsModel(ep harness.Endpoint) dshbotstore.ContactsModel {
 	controls := &s.assistantContacts
 	controls.Bind(scope, binding)
 	snapshot := controls.Snapshot(scope).Value
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	current := func() bool {
 		same := originalAssistant != nil && s.AssistantStore() == originalAssistant
 		return same && client != nil && s.roomClient(ep) == client && controls.ViewCurrent(scope, snapshot.Generation)
