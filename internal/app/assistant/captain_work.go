@@ -54,7 +54,7 @@ func (s *Service) BindCaptainWorkRunner(ctx context.Context, client *dsh.Client)
 	}
 	home, _ := os.UserHomeDir()
 	forbidden := []string{home, dshHome, userData}
-	runner := captain.NewWorkRunner(ctx, service, captain.WorkerHost{Client: client}, userData, forbidden, func(err error) {
+	runner := captain.NewWorkRunner(ctx, service, captain.WorkerHost{Client: client}, userData, forbidden, dshHome, func(err error) {
 		if ctx.Err() != nil {
 			return
 		}

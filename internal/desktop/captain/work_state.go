@@ -79,7 +79,16 @@ func (s *Service) NextQueuedWork() *Execution {
 // uses it — the durable-identity rule of proactive's runner. The attempt
 // epoch increments on every claim so late callbacks of a superseded attempt
 // cannot overwrite newer state. started is false when admission still blocks.
-func (s *Service) ClaimWork(dispatchID, workerSessionID, repoRoot, worktreePath string) (*Execution, bool, error) {
+// SSHSetupFacts journals the ssh carrier's setup facts with the claim in one
+// commit: the remote home probed once, the remote worktree path, and the
+// captain mirror binding the worker session cwd's into.
+type SSHSetupFacts struct {
+	RemoteHome string
+	RemoteWT   string
+	MirrorDir  string
+}
+
+func (s *Service) ClaimWork(dispatchID, workerSessionID, repoRoot, worktreePath string, sshSetup ...SSHSetupFacts) (*Execution, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x, ok := s.executions[dispatchID]
@@ -104,6 +113,11 @@ func (s *Service) ClaimWork(dispatchID, workerSessionID, repoRoot, worktreePath 
 	next.WorkerSessionID = workerSessionID
 	next.RepoRoot = repoRoot
 	next.WorktreePath = worktreePath
+	if len(sshSetup) > 0 {
+		next.RemoteHome = sshSetup[0].RemoteHome
+		next.RemoteWT = sshSetup[0].RemoteWT
+		next.MirrorDir = sshSetup[0].MirrorDir
+	}
 	next.UpdatedAt = s.now().UnixMilli()
 	if err := s.commit(record{Type: "execution", Execution: &next}); err != nil {
 		return nil, false, err
@@ -197,7 +211,10 @@ func (s *Service) InterruptActiveWork() []*Execution {
 	interrupted := []*Execution{}
 	for _, id := range s.execOrder {
 		x := s.executions[id]
-		if !x.Active() {
+		// Parked rows stay parked: the machine may simply be unreachable and
+		// the parking reaper resumes or expires them — interrupting them here
+		// would lose the execution Wisle's parking exists to preserve.
+		if x.State != WorkRunning && x.State != WorkVerifying {
 			continue
 		}
 		updated := *x

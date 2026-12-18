@@ -74,6 +74,9 @@ func (s *Service) InspectWork(ctx context.Context, dispatchID string) (*WorkInsp
 	if err != nil {
 		return nil, err
 	}
+	if x.SSH != nil {
+		return s.inspectWorkSSH(ctx, x)
+	}
 	out := &WorkInspection{
 		RepoRoot:     x.RepoRoot,
 		WorktreePath: x.WorktreePath,
@@ -175,6 +178,9 @@ func (s *Service) MergeWork(ctx context.Context, dispatchID, expectedTargetOid, 
 	}
 	if x.State != WorkSucceeded {
 		return nil, fail(ErrCodeInvalidArgument, "only a succeeded execution can be merged (state "+x.State+")")
+	}
+	if x.SSH != nil {
+		return s.mergeWorkSSH(ctx, x, expectedTargetOid, expectedSourceTreeOid)
 	}
 	if x.WorktreePath == "" || x.RepoRoot == "" || pathsEqual(x.WorktreePath, strings.TrimSpace(x.Spec.Cwd)) {
 		return nil, fail(ErrCodeNotIsolated, "execution "+dispatchID+" ran in the same folder; there is no isolated branch to merge")
@@ -292,6 +298,9 @@ func (s *Service) DiscardWork(ctx context.Context, userData, dispatchID string) 
 	}
 	if !x.Terminal() {
 		return fail(ErrCodeInvalidArgument, "only a settled execution can be discarded; stop it first")
+	}
+	if x.SSH != nil {
+		return s.discardWorkSSH(ctx, x)
 	}
 	if x.Discarded {
 		return nil

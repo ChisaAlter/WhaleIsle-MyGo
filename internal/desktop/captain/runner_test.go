@@ -33,7 +33,7 @@ func newRunnerFixture(t *testing.T) *runnerFixture {
 	}
 	fake := newFakeWorkerHost(t)
 	fx := &runnerFixture{svc: svc, fake: fake, repo: repo}
-	runner := NewWorkRunner(context.Background(), svc, WorkerHost{Client: fake.client()}, userData, nil, func(err error) {
+	runner := NewWorkRunner(context.Background(), svc, WorkerHost{Client: fake.client()}, userData, nil, userData, func(err error) {
 		fx.mu.Lock()
 		fx.notify = append(fx.notify, err)
 		fx.mu.Unlock()

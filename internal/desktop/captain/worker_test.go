@@ -30,6 +30,8 @@ type fakeWorkerHost struct {
 	createdCwd         string
 	renamed            string
 	streamEvents       []map[string]any
+	promptText         string
+	onPrompt           func()
 	snapshotEvents     []map[string]any
 }
 
@@ -86,7 +88,27 @@ func (f *fakeWorkerHost) handleRPC(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"ok": true})
 	case "session/prompt":
 		f.prompts++
+		payload, _ := body["payload"].(map[string]any)
+		args, _ := payload["args"].(map[string]any)
+		req, _ := args["request"].(map[string]any)
+		if content, ok := req["content"].([]any); ok {
+			for _, raw := range content {
+				if encoded, err := json.Marshal(raw); err == nil {
+					var part struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					}
+					if json.Unmarshal(encoded, &part) == nil && part.Type == "text" {
+						f.promptText = part.Text
+					}
+				}
+			}
+		}
+		hook := f.onPrompt
 		reply(map[string]any{"accepted": true})
+		if hook != nil {
+			hook()
+		}
 	case "session/list":
 		reply(map[string]any{"items": []any{map[string]any{"sessionId": "ws-x", "running": f.sessionRunning}}})
 	default:
@@ -239,4 +261,10 @@ func TestWorkerRecoveryIdleSessionIsInterrupted(t *testing.T) {
 	if fake.prompts != 0 {
 		t.Fatalf("interrupted recovery must not resend: %d prompts", fake.prompts)
 	}
+}
+
+func (f *fakeWorkerHost) lastPrompt() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.promptText
 }
