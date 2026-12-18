@@ -27,6 +27,12 @@ type WorkerTurn struct {
 	Cwd       string
 	Title     string
 	Prompt    string
+	// RecordPreset, when non-nil, receives the access mode applied to the
+	// fresh worker session ("workspace-write" or "default" plus the reason
+	// a narrowing was impossible). It fires synchronously before the prompt
+	// is submitted and only on the create path — recovery never re-applies
+	// or re-records.
+	RecordPreset func(preset, note string)
 }
 
 // WorkerOutcome is the observed end of the worker turn.
@@ -72,6 +78,10 @@ func (h WorkerHost) Run(ctx context.Context, in WorkerTurn) (WorkerOutcome, erro
 		var renamed api.SessionRenameValue
 		if err := h.Client.Call(ctx, "session/rename", map[string]any{"request": map[string]string{"sessionId": in.SessionID, "title": "Worker · " + in.Title}}, &renamed); err != nil {
 			return WorkerOutcome{}, err
+		}
+		preset, note := ApplyWorkerPermissionPreset(ctx, h.Client, in.SessionID)
+		if in.RecordPreset != nil {
+			in.RecordPreset(preset, note)
 		}
 		promptNeeded = true
 	}
