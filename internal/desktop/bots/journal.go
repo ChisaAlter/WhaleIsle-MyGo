@@ -30,6 +30,7 @@ type record struct {
 	Meta        *Meta         `json:"meta,omitempty"`
 	Import      *ImportMarker `json:"import,omitempty"`
 	RoomRuntime *RoomRuntime  `json:"roomRuntime,omitempty"`
+	RoomPlan    *RoomPlan     `json:"roomPlan,omitempty"`
 	// SectionOrder replaces the section ordering wholesale (section/move).
 	SectionOrder []string `json:"sectionOrder,omitempty"`
 }
@@ -66,6 +67,8 @@ type Service struct {
 	tasks        map[string]*Task
 	taskOrder    []string
 	roomRuntimes map[string]*RoomRuntime
+	roomPlans    map[string]*RoomPlan
+	roomPlanOrder []string
 	audit        []AuditEntry
 	meta         Meta
 	imports      map[string]ImportMarker
@@ -107,6 +110,7 @@ func Open(userData string) (*Service, error) {
 		tasks:        map[string]*Task{},
 		imports:      map[string]ImportMarker{},
 		roomRuntimes: map[string]*RoomRuntime{},
+		roomPlans:    map[string]*RoomPlan{},
 	}
 	f, err := os.Open(s.path)
 	if os.IsNotExist(err) {
@@ -205,6 +209,15 @@ func (s *Service) applyRecord(rec record) error {
 		}
 		rt := *rec.RoomRuntime
 		s.roomRuntimes[rt.RoomID] = &rt
+	case "roomPlan":
+		if rec.RoomPlan == nil || rec.RoomPlan.ID == "" {
+			return fmt.Errorf("invalid persisted room plan")
+		}
+		p := *rec.RoomPlan
+		if _, seen := s.roomPlans[p.ID]; !seen {
+			s.roomPlanOrder = append(s.roomPlanOrder, p.ID)
+		}
+		s.roomPlans[p.ID] = &p
 	case "task.delete":
 		if rec.TaskID == "" {
 			return fmt.Errorf("invalid persisted task delete")
@@ -439,6 +452,11 @@ func (s *Service) roomRuntimeOrder() []string {
 func (t *tx) putRoomRuntime(rt RoomRuntime) {
 	cp := rt
 	t.records = append(t.records, record{Type: "roomRuntime", RoomRuntime: &cp})
+}
+
+func (t *tx) putRoomPlan(p RoomPlan) {
+	cp := p
+	t.records = append(t.records, record{Type: "roomPlan", RoomPlan: &cp})
 }
 
 // nowMs returns the service clock in the plugin's millisecond epoch format.

@@ -327,7 +327,7 @@ func validateLinks(links []Link) ([]Link, error) {
 	out := make([]Link, 0, len(links))
 	for _, link := range links {
 		switch link.Kind {
-		case LinkDispatch, LinkPR, LinkURL, LinkFile:
+		case LinkDispatch, LinkPR, LinkURL, LinkFile, LinkPlan:
 		default:
 			return nil, fail(ErrCodeInvalidArgument, "invalid link kind: "+link.Kind)
 		}

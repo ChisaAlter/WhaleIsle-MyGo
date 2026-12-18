@@ -35,6 +35,10 @@ type Backend struct {
 	MemoryLimits map[string]int
 	// agentStatus mirrors bridge-forwarded agent/status (in-memory only).
 	agentStatus agentStatusMirror
+	// Captain is the plan gate's work-item store (Captain Phase 5); nil
+	// until the app layer attaches it — plan actions degrade to a precise
+	// error rather than executing unapproved work.
+	Captain CaptainPlanStore
 }
 
 // ErrNativeDeferred marks the phase boundary: the surface exists but its
