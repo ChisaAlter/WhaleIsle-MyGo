@@ -178,12 +178,16 @@ type Model struct {
 	OnRefresh            func()
 	OnCreate             func()
 	// ActivePanel is the built-in route or live NativeView handle; empty means conversation.
-	ActivePanel           string
-	NewSessionShortcut    string
-	MenuShortcutLabels    map[string]string
-	OnNoDirectory         func()
-	OnOpenMarket          func()
-	PluginEntries         []PluginEntry
+	ActivePanel        string
+	NewSessionShortcut string
+	MenuShortcutLabels map[string]string
+	OnNoDirectory      func()
+	OnOpenMarket       func()
+	PluginEntries      []PluginEntry
+	// Teammates is the dshbot roster bot section (大肥鱼队友); the shell
+	// passes an empty slice when dshbot is disabled or the roster is empty.
+	Teammates             []Teammate
+	OnOpenTeammate        func(Teammate)
 	OnOpenPlugin          func(string)
 	OnCreatePlugin        func()
 	OnOpenSchedule        func()
@@ -541,6 +545,11 @@ func ViewPtr(c *ui.Context, m *Model) {
 						nav(panel.active, "builtin:"+panel.id, func(ink ui.Color) { sidebarPanelIcon(c, panel.id, ink) }, panel.label, panel.run, menu)
 					}
 				})
+				if len(m.Teammates) > 0 {
+					ui.Column(c.Key("sidebar-teammates-memo")).FillWidth().Shrink(0).Padding(0, design.Sp(0.5), design.Sp(1), design.Sp(0.5)).Gap(design.Sp(0.25)).Memo(sidebarTeammatesMemoVersion(m)).Children(func() {
+						teammatesSectionPtr(c, m, fg, muted)
+					})
+				}
 				menuOpen := &workspaceMenuFB
 				if m.WorkspaceMenuOpen != nil {
 					menuOpen = m.WorkspaceMenuOpen

@@ -83,7 +83,7 @@ func marketTabs(c *ui.Context, p *page) {
 			selected = i
 		}
 	}
-	if coss.Tabs(c, &selected, labels, coss.TabsOptions{Label: i18n.T(i18n.KeyMarketTitle), Key: "market-tabs"}).Changed() {
+	if coss.Tabs(c, &selected, labels, coss.TabsOptions{Label: i18n.T(i18n.KeyMarketTitle), Fill: true, Key: "market-tabs"}).Changed() {
 		m.Store.SetTab(tabIDs[selected])
 	}
 }

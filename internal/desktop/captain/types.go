@@ -101,6 +101,10 @@ func (e *Error) Error() string { return e.Message }
 
 func fail(code, message string) *Error { return &Error{Code: code, Message: message} }
 
+// NewError builds a coded domain error for callers outside the package whose
+// rejection is part of the same contract (the session-bridge boundary).
+func NewError(code, message string) *Error { return fail(code, message) }
+
 // Link is one attachment of the item to an external artifact.
 type Link struct {
 	Kind string `json:"kind"`

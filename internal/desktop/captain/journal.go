@@ -3,6 +3,7 @@ package captain
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,10 +17,13 @@ import (
 // snapshot so replay is exact; receipts persist idempotency results. Unknown
 // fields survive because commit rewrites existing lines verbatim.
 type record struct {
-	Type    string         `json:"type"`
-	Event   *Event         `json:"event,omitempty"`
-	Item    *Item          `json:"item,omitempty"`
-	Receipt *storedReceipt `json:"receipt,omitempty"`
+	Type      string           `json:"type"`
+	Event     *Event           `json:"event,omitempty"`
+	Item      *Item            `json:"item,omitempty"`
+	Receipt   *storedReceipt   `json:"receipt,omitempty"`
+	Execution *Execution       `json:"execution,omitempty"`
+	Cleanup   *WorktreeCleanup `json:"cleanup,omitempty"`
+	Decision  *Decision        `json:"decision,omitempty"`
 }
 
 type storedReceipt struct {
@@ -34,6 +38,7 @@ type storedReceipt struct {
 type Service struct {
 	mu         sync.Mutex
 	path       string
+	userData   string
 	now        func() time.Time
 	records    []json.RawMessage
 	disk       []byte
@@ -44,6 +49,25 @@ type Service struct {
 	events     map[string][]Event
 	receipts   map[string]storedReceipt
 	nextNumber int
+	version    uint64
+
+	executions     map[string]*Execution
+	execOrder      []string
+	cleanups       map[string]*WorktreeCleanup
+	decisions      map[string][]Decision
+	turnGates      map[string]*turnGateState
+	subs           map[chan struct{}]bool
+	sshExecFactory func(ctx context.Context, machine SSHMachine) (SSHExecutor, error)
+	sshMirrorRoot  string
+}
+
+// Version is the service's mutation epoch, incremented by every committed
+// write. UI shells compare it cheaply to invalidate repaints when the Host
+// bridge or another surface mutates items behind their back.
+func (s *Service) Version() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.version
 }
 
 // Open loads the journal under userData, tolerating an absent file and
@@ -55,11 +79,16 @@ func Open(userData string) (*Service, error) {
 	}
 	s := &Service{
 		path:       filepath.Join(userData, "assistant", "captain-items.ndjson"),
+		userData:   userData,
 		now:        time.Now,
 		items:      map[string]*Item{},
 		events:     map[string][]Event{},
 		receipts:   map[string]storedReceipt{},
 		nextNumber: 1,
+		executions: map[string]*Execution{},
+		cleanups:   map[string]*WorktreeCleanup{},
+		decisions:  map[string][]Decision{},
+		turnGates:  map[string]*turnGateState{},
 	}
 	f, err := os.Open(s.path)
 	if os.IsNotExist(err) {
@@ -126,6 +155,26 @@ func (s *Service) applyRecord(rec record) error {
 			return fmt.Errorf("invalid persisted receipt")
 		}
 		s.receipts[rec.Receipt.Principal+"\x00"+rec.Receipt.RequestID] = *rec.Receipt
+	case "execution":
+		if rec.Execution == nil || rec.Execution.DispatchID == "" {
+			return fmt.Errorf("invalid persisted execution")
+		}
+		x := *rec.Execution
+		if _, seen := s.executions[x.DispatchID]; !seen {
+			s.execOrder = append(s.execOrder, x.DispatchID)
+		}
+		s.executions[x.DispatchID] = &x
+	case "worktree.cleanup":
+		if rec.Cleanup == nil || rec.Cleanup.DispatchID == "" {
+			return fmt.Errorf("invalid persisted worktree cleanup")
+		}
+		c := *rec.Cleanup
+		s.cleanups[c.DispatchID] = &c
+	case "decision":
+		if rec.Decision == nil || rec.Decision.BotID == "" || rec.Decision.Decision == "" {
+			return fmt.Errorf("invalid persisted decision")
+		}
+		s.decisions[rec.Decision.BotID] = append(s.decisions[rec.Decision.BotID], *rec.Decision)
 	case "":
 		return fmt.Errorf("record type is required")
 	}
