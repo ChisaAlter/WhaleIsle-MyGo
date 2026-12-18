@@ -96,6 +96,7 @@ func searchEntries(m Model) []searchEntry {
 		row(SectionAppearance, "发送消息时的思考炫光", "Thinking glow when sending", "智能体发送或思考时，在输入条周围播放彩色边光。", "Play a colored border beam on the composer while a turn is sending or thinking."),
 		row(SectionInterface, "标题栏 Git 操作", "Titlebar Git actions", "显示初始化、切换分支、提交及菜单。", "Show init, branch switching, commit and menus."),
 		row(SectionInterface, "终端抽屉开关", "Terminal drawer toggle", "在标题栏显示终端抽屉按钮。", "Show the terminal drawer button in the titlebar."),
+		row(SectionInterface, "Shell 集成", "Shell integration", "让本地终端的 Shell 报告命令边界和退出码。", "Let local terminal shells report command boundaries and exit codes."),
 		row(SectionInterface, "右侧栏按钮", "Right-panel buttons", "在标题栏显示右侧栏按钮。", "Show the right-panel button in the titlebar."),
 		row(SectionInterface, "拖动调整输入框大小", "Drag to resize the composer", "允许拖动输入区上、左、右边框改变高度和宽度。", "Drag the composer's top, left and right edges to resize it."),
 		row(SectionInterface, "会话统计", "Session statistics", "在输入框上方显示轮次、耗时、缓存与 token。", "Show turns, elapsed time, cache and tokens above the composer."),
