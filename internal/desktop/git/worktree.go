@@ -254,7 +254,7 @@ func MergeNoFF(ctx context.Context, repoRoot, sourceRef, message string) MergeRe
 	_, _ = combinedExecRunner(ctx, repoRoot, "git", "merge", "--abort")
 	detail := strings.TrimSpace(string(mergeOut))
 	if detail == "" {
-		detail = err.Error()
+		detail = err.Error() // detail-ok: merge failure detail surfaced as conflict reason evidence, not view state
 	}
 	return MergeResult{
 		Conflict:      true,
