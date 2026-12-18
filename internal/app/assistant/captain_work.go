@@ -42,6 +42,7 @@ func (s *Service) BindCaptainWorkRunner(ctx context.Context, client *dsh.Client)
 	s.mu.Lock()
 	previous := s.captainWorkRunner
 	s.captainWorkRunner = nil
+	s.captainWorkClient = client
 	service := s.captain
 	userData := s.captainUserData
 	s.mu.Unlock()

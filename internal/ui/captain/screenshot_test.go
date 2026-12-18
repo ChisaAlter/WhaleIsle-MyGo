@@ -60,5 +60,14 @@ func TestScreenshots(t *testing.T) {
 		tt2.Frame()
 		tt2.Frame()
 		writePNGShot(t, dir, "detail-needsyou-"+scheme, tt2)
+
+		// Execution detail with full evidence.
+		m3, _ := fixtureExecDetailModel()
+		m3.SystemDark = dark
+		tt3 := newTester(&m3, 380, 900)
+		tt3.SetDark(dark)
+		tt3.Frame()
+		tt3.Frame()
+		writePNGShot(t, dir, "exec-detail-"+scheme, tt3)
 	}
 }

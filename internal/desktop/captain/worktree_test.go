@@ -32,6 +32,8 @@ func initTestRepo(t *testing.T) string {
 		t.Skip("git is not installed")
 	}
 	run("init", "-b", "main")
+	run("config", "user.email", "t@t")
+	run("config", "user.name", "t")
 	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

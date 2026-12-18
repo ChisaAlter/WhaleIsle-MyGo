@@ -128,3 +128,159 @@ func BranchHead(ctx context.Context, repoRoot, branch string) (string, error) {
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+// Merge/inspect primitives for the Captain owner actions, ported from
+// vendor/dsh-shared/lib/git-worktree-ops.mjs mergeWorktreeOp and
+// validateMergePreconditions: ref resolution, CAS drift checks, clean-tree
+// precondition, abort-on-conflict.
+
+// RepoClean reports whether the repository working tree and index carry no
+// uncommitted changes, mirroring the `status --porcelain -uall` precondition.
+func RepoClean(ctx context.Context, repoRoot string) (bool, error) {
+	out, err := combinedReadExecRunner(ctx, repoRoot, "git", "status", "--porcelain", "-uall")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(out)) == "", nil
+}
+
+// DirtyFiles lists porcelain status lines of a worktree (untracked included).
+func DirtyFiles(ctx context.Context, dir string) ([]string, error) {
+	out, err := combinedReadExecRunner(ctx, dir, "git", "status", "--porcelain", "-uall")
+	if err != nil {
+		return nil, err
+	}
+	lines := []string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if trimmed := strings.TrimRight(line, " "); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	return lines, nil
+}
+
+// ResolveCommit resolves ref^{commit} to its object id.
+func ResolveCommit(ctx context.Context, repoRoot, ref string) (string, error) {
+	if _, ok := safeRevisionEndpoint(ref); !ok {
+		return "", fmt.Errorf("unsafe ref %q", ref)
+	}
+	out, err := combinedReadExecRunner(ctx, repoRoot, "git", "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve ref %q", ref)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// TreeOfCommit resolves oid^{tree}.
+func TreeOfCommit(ctx context.Context, repoRoot, oid string) (string, error) {
+	if !isHexOid(oid) {
+		return "", fmt.Errorf("unsafe object id %q", oid)
+	}
+	out, err := combinedReadExecRunner(ctx, repoRoot, "git", "rev-parse", "--verify", "--end-of-options", oid+"^{tree}")
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve tree of %q", oid)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func isHexOid(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// IsAncestor reports whether source is an ancestor of target, mirroring the
+// already-merged short-circuit of mergeWorktreeOp.
+func IsAncestor(ctx context.Context, repoRoot, sourceOid, targetOid string) bool {
+	if !isHexOid(sourceOid) || !isHexOid(targetOid) {
+		return false
+	}
+	_, err := combinedReadExecRunner(ctx, repoRoot, "git", "merge-base", "--is-ancestor", sourceOid, targetOid)
+	return err == nil
+}
+
+// MergeResult mirrors mergeWorktreeOp's outcome payload.
+type MergeResult struct {
+	Merged           bool
+	AlreadyMerged    bool
+	Conflict         bool
+	Aborted          bool
+	ConflictFiles    []string
+	PreviousTargetID string
+	CommitID         string
+	Reason           string
+}
+
+// MergeNoFF merges sourceRef into the checked-out target with --no-ff and a
+// commit message, aborting cleanly on conflict and reporting the conflicted
+// files, mirroring executeCheckedOutMerge. Callers validate the CAS
+// preconditions first; this primitive only executes and classifies.
+func MergeNoFF(ctx context.Context, repoRoot, sourceRef, message string) MergeResult {
+	if _, ok := safeRefArg(sourceRef); !ok && !isHexOid(sourceRef) {
+		return MergeResult{Reason: fmt.Sprintf("unsafe source ref %q", sourceRef)}
+	}
+	args := []string{"merge", "--no-ff"}
+	if message != "" {
+		args = append(args, "-m", message)
+	} else {
+		args = append(args, "--no-edit")
+	}
+	args = append(args, "--end-of-options", sourceRef)
+	mergeOut, err := combinedExecRunner(ctx, repoRoot, "git", args...)
+	if err == nil {
+		head, headErr := HeadSHA(ctx, repoRoot)
+		result := MergeResult{Merged: true}
+		if headErr == nil {
+			result.CommitID = head
+		}
+		return result
+	}
+	// Classify the failure and always attempt the abort, mirroring the
+	// conflict -> merge --abort path.
+	files := []string{}
+	if out, diffErr := combinedReadExecRunner(ctx, repoRoot, "git", "diff", "--name-only", "--diff-filter=U"); diffErr == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				files = append(files, trimmed)
+			}
+		}
+	}
+	_, _ = combinedExecRunner(ctx, repoRoot, "git", "merge", "--abort")
+	detail := strings.TrimSpace(string(mergeOut))
+	if detail == "" {
+		detail = err.Error() // detail-ok: merge failure detail surfaced as conflict reason evidence, not view state
+	}
+	return MergeResult{
+		Conflict:      true,
+		Aborted:       true,
+		ConflictFiles: files,
+		Reason:        detail,
+	}
+}
+
+// DeleteBranch force-deletes a branch, mirroring reclaim's branch cleanup.
+func DeleteBranch(ctx context.Context, repoRoot, branch string) error {
+	if _, ok := safeRefArg(branch); !ok {
+		return fmt.Errorf("unsafe branch name %q", branch)
+	}
+	if _, err := combinedExecRunner(ctx, repoRoot, "git", "branch", "-D", "--end-of-options", branch); err != nil {
+		return fmt.Errorf("git branch -D: %w", err)
+	}
+	return nil
+}
+
+// CurrentBranch reads the checked-out branch name of a repository checkout,
+// empty when detached.
+func CurrentBranch(ctx context.Context, repoRoot string) (string, error) {
+	out, err := stdoutReadExecRunner(ctx, repoRoot, "git", "symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}

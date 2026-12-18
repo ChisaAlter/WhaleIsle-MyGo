@@ -122,6 +122,26 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		OnComment: func(uid string, revision int, text string) {
 			asstSvc.ApplyCaptainOwner(assistantctl.CaptainCommentCommand(uid, revision, text), invalidate)
 		},
+		OnWorkMerge: func(dispatchID, expectedTargetOid, expectedTreeOid string) {
+			asstSvc.MergeCaptainWork(dispatchID, expectedTargetOid, expectedTreeOid, invalidate)
+		},
+		OnWorkDiscard: func(dispatchID string) {
+			asstSvc.DiscardCaptainWork(dispatchID, invalidate)
+		},
+		OnWorkStop: func(dispatchID string) {
+			asstSvc.StopCaptainWork(dispatchID, invalidate)
+		},
+		OnWorkRefresh: func(dispatchID string) {
+			asstSvc.RefreshCaptainWorkInspection(dispatchID, invalidate)
+		},
+		OnOpenSession: func(sessionID string) {
+			s.mu.Lock()
+			sessions := s.sessions
+			s.mu.Unlock()
+			if sessions != nil {
+				sessions.Select(sessionID)
+			}
+		},
 	}
 	snap := captainui.Snapshot{}
 	if service != nil {
@@ -145,14 +165,48 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		}
 	}
 	if snap.Bot != nil {
-		itemsData := s.captainItemsData(asstSvc, snap.Bot.ID, st.OpenUID)
+		itemsData := s.captainItemsData(asstSvc, snap.Bot.ID, st.OpenUID, st.OpenDispatch)
 		snap.Items = itemsData.items
 		snap.Detail = itemsData.detail
+		snap.Executions = itemsData.executions
+		snap.ExecDetail = itemsData.execDetail
 	}
 	if st.OpenUID != "" && snap.Detail == nil {
 		// The open item disappeared (bridge cancellation); close the detail
 		// rather than pinning an error.
 		st.OpenUID = ""
+	}
+	if st.OpenDispatch != "" && snap.ExecDetail == nil {
+		st.OpenDispatch = ""
+		st.DiscardOpen = false
+	}
+	if snap.ExecDetail != nil {
+		// The inspection is cached per service mutation epoch inside the
+		// assistant service; this frame call is a cache hit after the first
+		// fetch and a no-op while one is in flight.
+		ins := asstSvc.CaptainWorkInspection(snap.ExecDetail.Execution.DispatchID, invalidate)
+		if ins.Inspection != nil {
+			snap.ExecDetail.Inspection = captainui.Inspection{
+				TargetOid:     ins.Inspection.TargetOid,
+				TargetBranch:  ins.Inspection.TargetBranch,
+				TreeOid:       ins.Inspection.TreeOid,
+				RepoClean:     ins.Inspection.RepoClean,
+				WorktreeDirty: ins.Inspection.WorktreeDirty,
+				AlreadyMerged: ins.Inspection.AlreadyMerged,
+			}
+		}
+		snap.ExecDetail.Inspection.Loading = ins.Loading
+		snap.ExecDetail.Inspection.Error = ins.Error
+		if result := asstSvc.CaptainWorkActionResult(); result.DispatchID == snap.ExecDetail.Execution.DispatchID && result.Kind != "" {
+			snap.ExecDetail.ActionError = result.Error
+			snap.ExecDetail.ActionCode = result.ErrorCode
+			if result.MergeOutcome != nil {
+				snap.ExecDetail.ConflictFiles = result.MergeOutcome.ConflictFiles
+				if result.MergeOutcome.Merged && !result.MergeOutcome.ItemAccepted && result.MergeOutcome.AcceptBlockedReason != "" {
+					snap.ExecDetail.MergeNote = result.MergeOutcome.AcceptBlockedReason
+				}
+			}
+		}
 	}
 	m.Snapshot = snap
 	return m
@@ -170,10 +224,11 @@ type captainRosterKey struct {
 }
 
 type captainItemsKey struct {
-	service *captain.Service
-	version uint64
-	bot     string
-	openUID string
+	service      *captain.Service
+	version      uint64
+	bot          string
+	openUID      string
+	openDispatch string
 }
 
 // captainRosterDerived is the bot-independent half of the pane snapshot.
@@ -185,8 +240,10 @@ type captainRosterDerived struct {
 // captainItemsDerived is the bot-dependent half: items for one bot and the
 // open detail.
 type captainItemsDerived struct {
-	items  []captainui.Item
-	detail *captainui.Detail
+	items      []captainui.Item
+	detail     *captainui.Detail
+	executions []captainui.Execution
+	execDetail *captainui.ExecDetail
 }
 
 // captainRosterData assembles the roster bots with their needs_you counts,
@@ -256,9 +313,9 @@ func (s *mainState) captainRosterData(asstSvc *assistantctl.Service) captainRost
 
 // captainItemsData assembles the item list for one bot plus the open detail,
 // cached by (service, service version, bot, open uid).
-func (s *mainState) captainItemsData(asstSvc *assistantctl.Service, botID, openUID string) captainItemsDerived {
+func (s *mainState) captainItemsData(asstSvc *assistantctl.Service, botID, openUID, openDispatch string) captainItemsDerived {
 	service := asstSvc.CaptainService()
-	key := captainItemsKey{service: service, bot: botID, openUID: openUID}
+	key := captainItemsKey{service: service, bot: botID, openUID: openUID, openDispatch: openDispatch}
 	if service != nil {
 		key.version = service.Version()
 	}
@@ -284,6 +341,22 @@ func (s *mainState) captainItemsData(asstSvc *assistantctl.Service, botID, openU
 					detail.Events = append(detail.Events, captainEventView(ev))
 				}
 				out.detail = detail
+			}
+		}
+		// Executions of this bot, newest first, with their item numbers
+		// resolved through the already-loaded item list.
+		numbers := map[string]int{}
+		for _, it := range out.items {
+			numbers[it.UID] = it.Number
+		}
+		work := service.ListWork(botID, false)
+		for i := len(work) - 1; i >= 0; i-- {
+			view := captainExecutionView(work[i], numbers)
+			out.executions = append(out.executions, view)
+		}
+		if openDispatch != "" {
+			if x, err := service.GetWork(openDispatch); err == nil {
+				out.execDetail = &captainui.ExecDetail{Execution: captainExecutionView(x, numbers)}
 			}
 		}
 	}
@@ -427,4 +500,42 @@ func (s *mainState) buildCaptainTeammates(asstSvc *assistantctl.Service) []sideb
 		return nil
 	}
 	return rows
+}
+
+// captainExecutionView projects one domain execution for the pane.
+func captainExecutionView(x *captain.Execution, numbers map[string]int) captainui.Execution {
+	view := captainui.Execution{
+		DispatchID:      x.DispatchID,
+		Title:           firstCaptainNonEmpty(x.Spec.Title, x.DispatchID),
+		State:           x.State,
+		ItemUID:         x.ItemUID,
+		ItemNumber:      numbers[x.ItemUID],
+		WorkerSessionID: x.WorkerSessionID,
+		CreatedAt:       x.CreatedAt,
+		UpdatedAt:       x.UpdatedAt,
+		Merged:          x.Merged != nil,
+		Discarded:       x.Discarded,
+		WorktreePath:    x.WorktreePath,
+	}
+	if x.Receipt != nil {
+		view.SettledAt = x.Receipt.SettledAt
+		view.Passed = x.Receipt.Passed
+		view.Summary = x.Receipt.Summary
+		view.Error = x.Receipt.Error
+		view.VerifyStatus = x.Receipt.VerifyStatus
+		view.VerifyTail = x.Receipt.VerifyTail
+		if wt := x.Receipt.Worktree; wt != nil {
+			view.Branch = wt.Branch
+			view.BaseRef = firstCaptainNonEmpty(wt.BaseRef, x.Spec.BaseRef)
+			view.DiffStat = wt.DiffStat
+			view.Ahead = wt.Ahead
+		}
+	}
+	if len(x.Spec.VerifyArgv) > 0 {
+		view.VerifyCommand = captain.FormatVerifyCommand(x.Spec.VerifyArgv)
+	}
+	if view.BaseRef == "" {
+		view.BaseRef = x.Spec.BaseRef
+	}
+	return view
 }

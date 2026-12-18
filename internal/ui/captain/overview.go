@@ -24,6 +24,7 @@ func overviewView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 			writeErrorView(c, m)
 			statusCard(c, m, needs, t)
 			countersRow(c, m, st, items, t)
+			workersSection(c, m, st, t)
 			if st.CounterFilter == "" || st.CounterFilter == "needs" {
 				for i := range needs {
 					decisionCard(c, m, st, &needs[i], t)
@@ -102,6 +103,13 @@ func statusCard(c *ui.Context, m Model, needs []Item, t *design.Tokens) {
 // closed-without-owner-edits signal).
 func countersRow(c *ui.Context, m Model, st *State, items []Item, t *design.Tokens) {
 	active, auto, needs := 0, 0, 0
+	// 推进中 counts the working items PLUS the active executions: both are
+	// work currently in motion for this bot (the phase-3b counter rule).
+	for _, x := range m.Snapshot.Executions {
+		if x.Active() {
+			active++
+		}
+	}
 	for _, it := range items {
 		if openItem(it) {
 			active++

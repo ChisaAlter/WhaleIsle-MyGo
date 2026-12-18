@@ -71,6 +71,21 @@ func detailView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 				if len(it.Links) > 0 {
 					sectionView(c, tr("section.links")+" "+itoa(len(it.Links)), t, func() {
 						for _, link := range it.Links {
+							if link.Kind == "dispatch" {
+								// Dispatch links navigate to the execution detail.
+								row := ui.ButtonBase(c).FillWidth().Radius(design.RadiusMD).Border(design.BorderWidth, t.Border).
+									Padding(design.Sp(1.5), design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(link.Ref)
+								ref := link.Ref
+								if row.Clicked() {
+									st.OpenDispatch = ref
+									st.OpenUID = ""
+								}
+								row.Children(func() {
+									ui.Text(c, link.Ref).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(t.Primary).Grow(1).NoWrap().Ellipsis("…")
+									pagekit.Caption(c, link.Kind)
+								})
+								continue
+							}
 							ui.Row(c).FillWidth().Radius(design.RadiusMD).Border(design.BorderWidth, t.Border).
 								Padding(design.Sp(1.5), design.Sp(2)).Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, link.Ref).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(t.Foreground).Grow(1).NoWrap().Ellipsis("…")
