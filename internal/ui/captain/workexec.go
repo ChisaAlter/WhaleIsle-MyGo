@@ -245,7 +245,7 @@ func changesSection(c *ui.Context, d *ExecDetail, x Execution, t *design.Tokens)
 				ui.Box(c).Width(design.Sp(20)).Shrink(0).Children(func() {
 					pagekit.Caption(c, row[0])
 				})
-				ui.Text(c, row[1]).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(t.Foreground).Grow(1).MinWidth(0).NoWrap().Ellipsis("…")
+				ui.Text(c, row[1]).FontSize(design.TextSM.Size).FixedLineHeight(design.TextSM.LineHeight).TextColor(t.Foreground).Grow(1).MinWidth(0)
 			})
 		}
 		if d.Inspection.WorktreeDirty {
@@ -280,7 +280,9 @@ func executionActions(c *ui.Context, m Model, st *State, d *ExecDetail, t *desig
 		if target == "" {
 			target = "HEAD"
 		}
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
+		// One action row: the primary merge plus quiet actions, destructive
+		// discard last as a danger outline; wraps only when the width requires.
+		ui.Row(c).FillWidth().Wrap().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			if coss.Button(c, tr("work.viewChanges"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM}).Clicked() {
 				st.DiffClosed = !st.DiffClosed
 			}
@@ -293,19 +295,16 @@ func executionActions(c *ui.Context, m Model, st *State, d *ExecDetail, t *desig
 			if coss.Button(c, "", coss.ButtonOptions{Variant: coss.ButtonGhost, Size: coss.ButtonIconSM, Icon: coss.IconRefresh, Label: tr("work.refresh")}).Clicked() && m.OnWorkRefresh != nil {
 				m.OnWorkRefresh(x.DispatchID)
 			}
-		})
-		ui.Row(c).FillWidth().Gap(design.Sp(2)).AlignItems(ui.Center).Children(func() {
 			if x.Active() {
 				if coss.Button(c, tr("work.stop"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: m.WriteBusy}).Clicked() && m.OnWorkStop != nil {
 					m.OnWorkStop(x.DispatchID)
 				}
 			}
 			if !x.Active() && !x.Discarded && !x.Merged {
-				if coss.Button(c, tr("work.discard"), coss.ButtonOptions{Variant: coss.ButtonDestructive, Size: coss.ButtonSM, Disabled: m.WriteBusy}).Clicked() {
+				if coss.Button(c, tr("work.discard"), coss.ButtonOptions{Variant: coss.ButtonDestructiveOutline, Size: coss.ButtonSM, Disabled: m.WriteBusy}).Clicked() {
 					st.DiscardOpen = true
 				}
 			}
-			ui.Box(c).Grow(1)
 		})
 		if mergeReason != "" && x.State == WorkSucceeded {
 			pagekit.Caption(c, mergeReason)

@@ -20,7 +20,7 @@ func fixtureExecutions() []Execution {
 			Passed: true, Summary: "完成：终端面板的转义序列处理已修复。",
 			VerifyCommand: "go test ./...", VerifyStatus: "passed",
 			WorktreePath: `C:\wt\captain\wd-done1`, Branch: "captain/wd-done1-ssh-fix", BaseRef: "main",
-			DiffStat: " 3 files changed, 42 insertions(+), 11 deletions(-)", Ahead: 2,
+			DiffStat: "3 files changed, 42 insertions(+), 11 deletions(-)", Ahead: 2,
 		},
 		{
 			DispatchID: "wd-old1", Title: "两天前的旧执行", State: WorkFailed,
@@ -258,6 +258,18 @@ func TestExecutionDetailNarrowWidth(t *testing.T) {
 		tt.Frame()
 		if _, ok := tt.Find("合并到 main"); !ok {
 			t.Fatalf("merge action must render at width %d", width)
+		}
+		// Long fact values wrap inside the card: the full diffstat text is
+		// present (never ellipsized) and stays within the pane width.
+		r, ok := tt.Find("3 files changed, 42 insertions(+), 11 deletions(-)")
+		if !ok {
+			t.Fatalf("width %d: full diffstat text missing (ellipsized or clipped)", width)
+		}
+		if r.X+r.W > float32(width) {
+			t.Fatalf("width %d: diffstat overflows the card (right edge %.1f)", width, r.X+r.W)
+		}
+		if width == 340 && r.H < 30 {
+			t.Fatalf("width %d: diffstat must wrap to multiple lines inside the card (height %.1f)", width, r.H)
 		}
 	}
 }
