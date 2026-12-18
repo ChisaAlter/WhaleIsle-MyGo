@@ -16,10 +16,12 @@ import (
 // snapshot so replay is exact; receipts persist idempotency results. Unknown
 // fields survive because commit rewrites existing lines verbatim.
 type record struct {
-	Type    string         `json:"type"`
-	Event   *Event         `json:"event,omitempty"`
-	Item    *Item          `json:"item,omitempty"`
-	Receipt *storedReceipt `json:"receipt,omitempty"`
+	Type      string           `json:"type"`
+	Event     *Event           `json:"event,omitempty"`
+	Item      *Item            `json:"item,omitempty"`
+	Receipt   *storedReceipt   `json:"receipt,omitempty"`
+	Execution *Execution       `json:"execution,omitempty"`
+	Cleanup   *WorktreeCleanup `json:"cleanup,omitempty"`
 }
 
 type storedReceipt struct {
@@ -45,6 +47,11 @@ type Service struct {
 	receipts   map[string]storedReceipt
 	nextNumber int
 	version    uint64
+
+	executions map[string]*Execution
+	execOrder  []string
+	cleanups   map[string]*WorktreeCleanup
+	subs       map[chan struct{}]bool
 }
 
 // Version is the service's mutation epoch, incremented by every committed
@@ -70,6 +77,8 @@ func Open(userData string) (*Service, error) {
 		events:     map[string][]Event{},
 		receipts:   map[string]storedReceipt{},
 		nextNumber: 1,
+		executions: map[string]*Execution{},
+		cleanups:   map[string]*WorktreeCleanup{},
 	}
 	f, err := os.Open(s.path)
 	if os.IsNotExist(err) {
@@ -136,6 +145,21 @@ func (s *Service) applyRecord(rec record) error {
 			return fmt.Errorf("invalid persisted receipt")
 		}
 		s.receipts[rec.Receipt.Principal+"\x00"+rec.Receipt.RequestID] = *rec.Receipt
+	case "execution":
+		if rec.Execution == nil || rec.Execution.DispatchID == "" {
+			return fmt.Errorf("invalid persisted execution")
+		}
+		x := *rec.Execution
+		if _, seen := s.executions[x.DispatchID]; !seen {
+			s.execOrder = append(s.execOrder, x.DispatchID)
+		}
+		s.executions[x.DispatchID] = &x
+	case "worktree.cleanup":
+		if rec.Cleanup == nil || rec.Cleanup.DispatchID == "" {
+			return fmt.Errorf("invalid persisted worktree cleanup")
+		}
+		c := *rec.Cleanup
+		s.cleanups[c.DispatchID] = &c
 	case "":
 		return fmt.Errorf("record type is required")
 	}
