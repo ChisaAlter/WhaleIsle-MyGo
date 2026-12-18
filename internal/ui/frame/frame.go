@@ -21,6 +21,7 @@ import (
 	schedstore "whaleisle/internal/store/schedule"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/store/settings"
+	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/browserpreview"
 	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/composer"
@@ -294,6 +295,9 @@ type Model struct {
 	RightPaneOpen    bool     // explicit visibility; Sizes.Right remains remembered when closed
 
 	RightPaneTab            *string // "files" | "diff" | "agents"
+	// Captain is the Captain work-items pane model for this frame, nil when
+	// the feature or its service is unavailable.
+	Captain *captainui.Model
 	OnOpenAgents            func()
 	OnOpenTeam              func()
 	OrdinaryTeam            func() projects.OrdinaryTeamModel

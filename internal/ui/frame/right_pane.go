@@ -9,6 +9,7 @@ import (
 
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/agents"
+	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/design"
 	"whaleisle/internal/ui/diffsurface"
@@ -37,7 +38,7 @@ func rightPane(c *ui.Context, m Model) {
 	tab := "files"
 	if m.RightPaneTab != nil {
 		switch *m.RightPaneTab {
-		case "guide", "project-team", "custom-panels", "session-inspector-log", "changes-review", "subagentchat", "plan", "diff", "agents", "team", "browser", "host-terminal", "schedule-task":
+		case "guide", "project-team", "custom-panels", "session-inspector-log", "changes-review", "subagentchat", "plan", "diff", "agents", "team", "browser", "host-terminal", "schedule-task", "captain":
 			tab = *m.RightPaneTab
 		}
 	}
@@ -135,6 +136,10 @@ func rightPane(c *ui.Context, m Model) {
 		if tab == "host-terminal" && m.Store != nil {
 			m = hostTerminalPaneModel(m)
 			termui.HostView(c, m.HostTerminalUI, m.HostTerminalStore, m.Store.SelectedSessionID(), m.ThemeID, m.SystemDark, hostTerminalActions(m))
+			return
+		}
+		if tab == "captain" && m.Captain != nil {
+			captainui.View(c, *m.Captain)
 			return
 		}
 		if tab == "team" {
