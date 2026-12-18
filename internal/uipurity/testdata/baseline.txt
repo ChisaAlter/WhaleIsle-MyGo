@@ -11,7 +11,7 @@ cmd/whaleisle/bridge_alerts.go	go	5
 cmd/whaleisle/bridge_alerts.go	snapshot	3
 cmd/whaleisle/bridge_alerts.go	timer	1
 cmd/whaleisle/browser_preview_actions.go	snapshot	1
-cmd/whaleisle/captain_ui.go	snapshot	1
+cmd/whaleisle/captain_ui.go	snapshot	2
 cmd/whaleisle/chat_preferences.go	snapshot	1
 cmd/whaleisle/component_changes.go	go	1
 cmd/whaleisle/composer_attachment_retry.go	go	1

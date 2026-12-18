@@ -87,9 +87,9 @@ import (
 	settingsstore "whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/assistant"
-	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/boot"
 	browserpreviewui "whaleisle/internal/ui/browserpreview"
+	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/chat"
 	"whaleisle/internal/ui/chrome"
 	"whaleisle/internal/ui/composer"
@@ -105,6 +105,7 @@ import (
 	scheduleui "whaleisle/internal/ui/schedule"
 	costui "whaleisle/internal/ui/sessioncost"
 	"whaleisle/internal/ui/settings"
+	"whaleisle/internal/ui/sidebar"
 	termui "whaleisle/internal/ui/terminal"
 	"whaleisle/internal/ui/theme"
 	usageui "whaleisle/internal/ui/usage"
@@ -5885,7 +5886,14 @@ func mainView(c *ui.Context) {
 						OnOpenMarket: func() {
 							state.navigateMainRoute(routeMarket)
 						},
-						SidebarPlugins: state.sidebarPluginEntries(i18n.Locale()),
+						SidebarPlugins:   state.sidebarPluginEntries(i18n.Locale()),
+						SidebarTeammates: state.buildCaptainTeammates(asstSvc),
+						OnOpenTeammate: func(tm sidebar.Teammate) {
+							if tm.SessionID != "" {
+								sessions.Select(tm.SessionID)
+							}
+							state.openCaptainPane(win, tm.BotID)
+						},
 						OnOpenSidebarPlugin: func(id string) {
 							state.openInstalledPluginViewWithLabel(id, state.sidebarPluginLabel(id))
 						},

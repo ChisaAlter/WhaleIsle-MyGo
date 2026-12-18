@@ -17,6 +17,7 @@ import (
 	"whaleisle/internal/desktop/captain"
 	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/i18n"
+	"whaleisle/internal/ui/sidebar"
 )
 
 // openCaptainPane selects one roster bot in the Captain pane and opens the
@@ -305,6 +306,43 @@ func captainEventView(ev captain.Event) captainui.Event {
 		out.Text = i18n.T("captain.event.unsnoozed")
 	case captain.EventReassigned:
 		out.Text = i18n.T("captain.event.reassigned")
+	}
+	return out
+}
+
+// buildCaptainTeammates assembles the sidebar 大肥鱼队友 rows from the dshbot
+// roster and the captain service's open needs_you counts. It returns nil when
+// dshbot is disabled or the roster has no bots, which hides the section.
+func (s *mainState) buildCaptainTeammates(asstSvc *assistantctl.Service) []sidebar.Teammate {
+	s.mu.Lock()
+	cfgStore := s.cfgStore
+	s.mu.Unlock()
+	if asstSvc == nil || cfgStore == nil || !cfgStore.Get().DshbotEnabled {
+		return nil
+	}
+	roster := asstSvc.DshbotRoster()
+	if roster == nil {
+		return nil
+	}
+	needsCount := map[string]int{}
+	if service := asstSvc.CaptainService(); service != nil {
+		page := service.List(captain.ListFilter{Status: captain.StatusNeedsYou, Limit: captain.LimitListPageMax})
+		for _, it := range page.Items {
+			needsCount[it.OwnerBotID]++
+		}
+	}
+	var out []sidebar.Teammate
+	for _, row := range roster.Snapshot().Value.Rows {
+		if row.Kind != "bot" || row.Hidden {
+			continue
+		}
+		out = append(out, sidebar.Teammate{
+			BotID:     row.ID,
+			SessionID: row.SessionID,
+			Name:      firstCaptainNonEmpty(row.Name, row.DisplayLabel, row.ID),
+			Title:     row.Title,
+			NeedsYou:  needsCount[row.ID],
+		})
 	}
 	return out
 }
