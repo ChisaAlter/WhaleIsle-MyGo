@@ -124,6 +124,7 @@ func (s *Service) Apply(cmd Command, p Principal) (Result, error) {
 	if receipt != nil {
 		s.receipts[receipt.Principal+"\x00"+receipt.RequestID] = *receipt
 	}
+	s.version++
 	return result, nil
 }
 

@@ -241,6 +241,7 @@ jobs:
             ./internal/ui/composer \
             ./internal/ui/agents \
             ./internal/ui/assistant \
+            ./internal/ui/captain \
             ./internal/ui/chrome \
             ./internal/ui/coss \
             ./internal/ui/custompanel \
@@ -488,6 +489,7 @@ jobs:
           go test -race -count=1 -p 4 \
             ./internal/ui/agents \
             ./internal/ui/assistant \
+            ./internal/ui/captain \
             ./internal/ui/chat \
             ./internal/ui/chrome \
             ./internal/ui/coss \
