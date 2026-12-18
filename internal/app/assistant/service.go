@@ -89,10 +89,13 @@ type Service struct {
 	captain              *captain.Service
 	captainLoadError     string
 	captainWriteBusy     bool
+	captainWorkResult    CaptainWorkActionResult
+	captainInspect       map[string]captainInspectEntry
 	captainWriteError    string
 	captainWriteConflict bool
 	captainUserData      string
 	captainWorkRunner    *captain.WorkRunner
+	captainWorkClient   *dsh.Client
 	captainWorkError     string
 
 	assistantTasks         dshbotstore.TaskControls
