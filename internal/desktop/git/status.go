@@ -213,10 +213,14 @@ func readRepositoryStatus(ctx context.Context, root string, run statusTextRunner
 		}
 		count := 0
 		if base != "" {
-			value, e := run(ctx, "rev-list", "--count", base+"..HEAD")
-			count, err = strconv.Atoi(value)
-			status.AheadUnreliable = e != nil || err != nil
-			count = max(0, count)
+			if rangeSpec, ok := safeRevisionRange(base + "..HEAD"); !ok {
+				status.AheadUnreliable = true
+			} else {
+				value, e := run(ctx, "rev-list", "--count", "--end-of-options", rangeSpec)
+				count, err = strconv.Atoi(value)
+				status.AheadUnreliable = e != nil || err != nil
+				count = max(0, count)
+			}
 		}
 		if !status.HasUpstream {
 			status.Ahead, status.Behind = count, 0

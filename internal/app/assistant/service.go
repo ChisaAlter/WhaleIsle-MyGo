@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/desktop/proactive"
 	"whaleisle/internal/dsh"
@@ -84,6 +85,12 @@ type Service struct {
 	whaleNavFetchedAt time.Time
 
 	proactivePanel proactivePanelState
+
+	captain              *captain.Service
+	captainLoadError     string
+	captainWriteBusy     bool
+	captainWriteError    string
+	captainWriteConflict bool
 
 	assistantTasks         dshbotstore.TaskControls
 	assistantRoutines      dshbotstore.RoutineControls
