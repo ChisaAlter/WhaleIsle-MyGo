@@ -216,6 +216,8 @@ func dockTabTitle(n *WorkspacePane) string {
 			return n.Files.ResourceTitle
 		}
 		return paneLabel("计划", "Plan")
+	case "captain":
+		return paneLabel("大肥鱼", "Captain")
 	case "schedule-task":
 		return paneLabel("任务详情", "Task details")
 	case "changes-review":
@@ -367,6 +369,10 @@ func workspaceDockTabStrip(c *ui.Context, m Model) {
 							}
 						}
 					})
+					if w.chromeFocusPending == tab.ID {
+						chip.Focus()
+						w.chromeFocusPending = ""
+					}
 					if editing {
 						continue
 					}

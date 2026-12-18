@@ -47,6 +47,11 @@ func extraOverlays(o PrepareOptions) ([]string, error) {
 		return nil, err
 	}
 	out = append(out, proactivePatch)
+	captainPatch, err := writeCaptainOverlay(o)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, captainPatch)
 	if !o.SkipUserPlugins {
 		p, err := writeSessionSearchOverlay(o)
 		if err != nil {
