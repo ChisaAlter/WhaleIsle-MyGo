@@ -131,7 +131,13 @@ type Config struct {
 	Components          json.RawMessage `json:"components,omitempty"`
 
 	// Built-in plugin and assistant toggles.
+	// DshbotEnabled is dead: default false, superseded by WhaleAssistantEnabled,
+	// and scheduled for retirement in phase 6e of the native bots cutover.
 	DshbotEnabled bool `json:"dshbotEnabled"`
+	// NativeBotsEnabled gates the native Go bots core (internal/desktop/bots).
+	// Phase 6a: nothing reads it outside tests; phase 6b switches Go callers
+	// behind it. Not shown in UI.
+	NativeBotsEnabled bool `json:"nativeBotsEnabled"`
 	// ProjectEnabled mounts the optional Project overlay on each start (default off).
 	// Disabling never removes retained Project data or its prepared package.
 	ProjectEnabled bool `json:"projectEnabled"`
@@ -152,6 +158,9 @@ type Config struct {
 	// LocalTerminalShell is a client-local preference for the embedded local
 	// terminal, validated against locally discovered shells.
 	LocalTerminalShell string `json:"goLocalTerminalShell"`
+	// LocalTerminalShellIntegration controls OSC 133 shell integration in the
+	// embedded local terminal. nil means enabled, the default.
+	LocalTerminalShellIntegration *bool `json:"goLocalTerminalShellIntegration,omitempty"`
 	// WallpaperPath is an optional local image for the main window backdrop
 	// (Go-native; Electron wallpaper lives in ui-theme host settings).
 	WallpaperPath string `json:"goWallpaperPath"`
@@ -218,6 +227,12 @@ func mergeKnownConfig(raw, known map[string]json.RawMessage) map[string]json.Raw
 		}
 	}
 	return merged
+}
+
+// ShellIntegrationEnabled reports the effective local terminal shell
+// integration preference, which defaults on before the key exists.
+func (c Config) ShellIntegrationEnabled() bool {
+	return c.LocalTerminalShellIntegration == nil || *c.LocalTerminalShellIntegration
 }
 
 // Defaults returns the configuration of a first run. Values mirror
