@@ -169,3 +169,59 @@ const ctx={effect(fn){disposed.push(fn())},agentPresets:{async register(definiti
 const config={maxSpeaks:1,maxRounds:1};const active=adapter.apply(ctx,config).then(value=>{finished=true;return value});
 await Promise.resolve();assert.equal(registered,true);assert.equal(finished,false);assert.equal(ctx.applied,config);release();assert.equal(await active,'original-result');assert.equal(disposed.length,1);await disposed[0]();assert.equal(unregistered,1);
 `
+
+func TestNativeBotsOverlayMountSwitch(t *testing.T) {
+	o, _ := dshbotRoomFixture(t)
+	for _, name := range []string{"dsh-task-control", "dsh-platform-session", "dsh-usage-panel", "dsh-im"} {
+		dir := filepath.Join(o.VendorDir, name)
+		_ = os.MkdirAll(dir, 0700)
+		_ = os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+name+`"}`), 0600)
+	}
+	// Native ownership: the vendored plugin stays unmounted (the caller also
+	// clears Dshbot) and the mygo-bots bridge overlay joins the patch list.
+	o.Dshbot = false
+	o.NativeBots = true
+	patches, err := Prepare(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(patches, "\n")
+	if strings.Contains(joined, "desktop-dshbot.patch.yml") {
+		t.Fatal("dshbot must stay unmounted under native ownership")
+	}
+	if !strings.Contains(joined, "desktop-bots.patch.yml") {
+		t.Fatalf("mygo-bots overlay missing from %s", joined)
+	}
+	data, err := os.ReadFile(filepath.Join(o.ProfileDir, "desktop-plugins", "mygo-bots", "desktop-bots.patch.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "id: mygo-bots") {
+		t.Fatalf("patch = %s", data)
+	}
+	entry, err := os.ReadFile(filepath.Join(o.ProfileDir, "desktop-plugins", "mygo-bots", "index.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(entry), "dshbot:persona") {
+		t.Fatal("embedded bridge module missing the persona section")
+	}
+}
+
+func TestNativeBotsOffKeepsOverlaySet(t *testing.T) {
+	o, _ := dshbotRoomFixture(t)
+	for _, name := range []string{"dsh-task-control", "dsh-platform-session", "dsh-usage-panel", "dsh-im"} {
+		dir := filepath.Join(o.VendorDir, name)
+		_ = os.MkdirAll(dir, 0700)
+		_ = os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"`+name+`"}`), 0600)
+	}
+	o.Dshbot = false
+	o.NativeBots = false
+	patches, err := Prepare(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(patches, "\n"), "desktop-bots.patch.yml") {
+		t.Fatal("flag-off must not mount the mygo-bots overlay")
+	}
+}

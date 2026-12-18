@@ -52,6 +52,13 @@ func extraOverlays(o PrepareOptions) ([]string, error) {
 		return nil, err
 	}
 	out = append(out, captainPatch)
+	if o.NativeBots {
+		botsPatch, err := writeMygoBotsOverlay(o)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, botsPatch)
+	}
 	if !o.SkipUserPlugins {
 		p, err := writeSessionSearchOverlay(o)
 		if err != nil {
