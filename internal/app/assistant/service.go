@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/desktop/proactive"
@@ -86,8 +87,19 @@ type Service struct {
 
 	proactivePanel proactivePanelState
 
-	captain          *captain.Service
-	captainLoadError string
+	captain              *captain.Service
+	captainLoadError     string
+	captainWriteBusy     bool
+	captainWorkResult    CaptainWorkActionResult
+	captainInspect       map[string]captainInspectEntry
+	captainWriteError    string
+	captainWriteConflict bool
+	captainUserData      string
+	nativeBots           *bots.Backend
+	nativeBotsError      string
+	captainWorkRunner    *captain.WorkRunner
+	captainWorkClient    *dsh.Client
+	captainWorkError     string
 
 	assistantTasks         dshbotstore.TaskControls
 	assistantRoutines      dshbotstore.RoutineControls
@@ -342,6 +354,7 @@ func (s *Service) SuspendAll() {
 	}
 	s.StopProactiveMonitor()
 	s.StopProactiveRunner()
+	s.StopCaptainWorkRunner()
 	s.StopBotNotifications()
 	s.StopGroupRuntime()
 	s.whaleSettings.Suspend()
@@ -383,6 +396,7 @@ func (s *Service) StopDSH() {
 		return
 	}
 	s.StopProactiveRunner()
+	s.StopCaptainWorkRunner()
 	s.StopGroupRuntime()
 	s.SuspendViews()
 }
@@ -590,7 +604,7 @@ func checkWriteAuthority(ctx context.Context, client *dsh.Client, live func() bo
 	return err == nil && authority.Writable, err
 }
 
-func readBotCapabilityStatus(ctx context.Context, client *dsh.Client, rpc *pluginrpc.Client, botID string, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
+func readBotCapabilityStatus(ctx context.Context, client *dsh.Client, rpc pluginrpc.DshbotBackend, botID string, live func() bool) (pluginrpc.DshbotCapabilityStatus, bool, error) {
 	var out pluginrpc.DshbotCapabilityStatus
 	writable, authErr := checkWriteAuthority(ctx, client, live, "Bot view changed")
 	if authErr != nil && live != nil && !live() {

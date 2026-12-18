@@ -49,7 +49,7 @@ func (s *Service) TasksModel(ep harness.Endpoint, botID string) dshbotstore.Task
 	scope := taskScope(ep, client, botID)
 	s.assistantTasks.Bind(scope)
 	current := func() bool { return client != nil && s.taskClient(ep, botID) == client }
-	rpc := s.safeHost().PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	refresh := func() {
 		if !current() {
 			s.assistantTasks.Bind(dshbotstore.TaskScope{})
