@@ -35,7 +35,7 @@ func TestValidateVerifyArgvAllowlist(t *testing.T) {
 
 func TestValidateVerifyArgvRejections(t *testing.T) {
 	bad := [][]string{
-		{}, // empty
+		{},                             // empty
 		{"sh", "-c", "echo hi"},        // shell interpreter
 		{"bash", "script.sh"},          // shell interpreter
 		{"cmd.exe", "/c", "dir"},       // shell interpreter
@@ -52,16 +52,16 @@ func TestValidateVerifyArgvRejections(t *testing.T) {
 		{"node", "--test", "--inspect"},
 		{"node", "--test", "--env-file", ".env"},
 		{"node", "--test", "--test-reporter", "custom"},
-		{"go", "run", "main.go"},          // run not allowed
-		{"go", "test", "-exec", "x"},      // toolexec smuggling
-		{"go", "test", "../escape"},       // path traversal
-		{"go", "test", "/abs/path"},       // absolute path
-		{"go", "test", "C:\\abs"},         // drive path
-		{"cargo", "build"},                // build not in cargo profile
-		{"cargo", "fmt"},                  // missing --check
-		{"eslint", "--fix", "src/x.js"},   // write flag
-		{"vitest", "--watch"},             // watch forbidden
-		{"python", "-c", "print(1)"},      // only -m pytest/unittest
+		{"go", "run", "main.go"},        // run not allowed
+		{"go", "test", "-exec", "x"},    // toolexec smuggling
+		{"go", "test", "../escape"},     // path traversal
+		{"go", "test", "/abs/path"},     // absolute path
+		{"go", "test", "C:\\abs"},       // drive path
+		{"cargo", "build"},              // build not in cargo profile
+		{"cargo", "fmt"},                // missing --check
+		{"eslint", "--fix", "src/x.js"}, // write flag
+		{"vitest", "--watch"},           // watch forbidden
+		{"python", "-c", "print(1)"},    // only -m pytest/unittest
 		{"python", "-m", "pip", "install"},
 		{"dotnet", "publish"},
 		{"dotnet", "test", "-p:X=1"},
