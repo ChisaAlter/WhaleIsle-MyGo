@@ -206,14 +206,8 @@ func CreateBranchFromCommitContext(ctx context.Context, root, name, hash string)
 	return selectedText(ctx, root, "", "switch", "-c", name, hash)
 }
 
-// DeleteBranch deletes a local branch. Safe delete (force=false) uses -d and
-// wraps unmerged failures with ErrBranchNotFullyMerged; force=true uses -D.
-func DeleteBranch(root, name string, force bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return DeleteBranchContext(ctx, root, name, force)
-}
-
+// DeleteBranchContext deletes a local branch. Safe delete (force=false) uses -d
+// and wraps unmerged failures with ErrBranchNotFullyMerged; force=true uses -D.
 func DeleteBranchContext(ctx context.Context, root, name string, force bool) (string, error) {
 	if cleanWorkspaceRoot(root) == "" {
 		return "", ErrNotRepo
