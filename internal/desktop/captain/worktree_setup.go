@@ -98,7 +98,7 @@ func PrepareWorktree(ctx context.Context, userData string, x *Execution, forbidd
 	}
 	repoRoot, err := git.DetectRepoRoot(ctx, cwd)
 	if err != nil {
-		return nil, fail(ErrCodeInvalidArgument, err.Error())
+		return nil, fail(ErrCodeInvalidArgument, err.Error()) // detail-ok: coded domain error message detail, not view state
 	}
 	layout := &WorktreeLayout{RepoRoot: repoRoot}
 	if x.Spec.Into == IntoSameFolder {
@@ -126,10 +126,10 @@ func PrepareWorktree(ctx context.Context, userData string, x *Execution, forbidd
 	}
 	baseSHA, err := resolveBaseSHA(ctx, repoRoot, baseRef)
 	if err != nil {
-		return nil, fail(ErrCodeInvalidArgument, fmt.Sprintf("baseRef %q does not resolve: %v", baseRef, err))
+		return nil, fail(ErrCodeInvalidArgument, fmt.Sprintf("baseRef %q does not resolve: %v", baseRef, err)) // detail-ok: coded domain error message detail, not view state
 	}
 	if err := git.WorktreeAdd(ctx, repoRoot, target, branch, baseRef); err != nil {
-		return nil, fail(ErrCodeItemsUnavailable, err.Error())
+		return nil, fail(ErrCodeItemsUnavailable, err.Error()) // detail-ok: coded domain error message detail, not view state
 	}
 	layout.WorktreePath = target
 	layout.Branch = branch

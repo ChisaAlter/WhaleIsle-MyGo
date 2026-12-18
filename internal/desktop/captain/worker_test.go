@@ -57,8 +57,8 @@ func (f *fakeWorkerHost) handleRPC(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	reply := func(value any) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"type":  "server-response",
-			"rpcId": body["rpcId"],
+			"type":   "server-response",
+			"rpcId":  body["rpcId"],
 			"result": map[string]any{"ok": true, "value": value},
 		})
 	}

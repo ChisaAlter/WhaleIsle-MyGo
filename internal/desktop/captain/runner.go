@@ -2,7 +2,6 @@ package captain
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -339,5 +338,3 @@ func (r *WorkRunner) runCleanup(ctx context.Context, row WorktreeCleanup) error 
 	return r.service.MarkCleanupDone(row.DispatchID)
 }
 
-// ErrWorkCanceled is returned to observers when the Host is lost mid-turn.
-var ErrWorkCanceled = errors.New("worker host connection closed")

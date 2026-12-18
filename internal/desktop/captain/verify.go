@@ -423,7 +423,7 @@ func RunVerify(ctx context.Context, argv []string, dir string, timeout time.Dura
 		timeout = VerifyDefaultTimeout
 	}
 	if err := ValidateVerifyArgv(argv); err != nil {
-		return VerifyResult{ExitCode: -1, Error: err.Error()}
+		return VerifyResult{ExitCode: -1, Error: err.Error()} // detail-ok: verification evidence payload for the outcome comment, not view state
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -449,7 +449,7 @@ func RunVerify(ctx context.Context, argv []string, dir string, timeout time.Dura
 			return result
 		}
 		result.ExitCode = -1
-		result.Error = fmt.Sprintf("verification command %q could not start: %v", bare, err)
+		result.Error = fmt.Sprintf("verification command %q could not start: %v", bare, err) // detail-ok: verification evidence payload for the outcome comment, not view state
 		return result
 	}
 	return result

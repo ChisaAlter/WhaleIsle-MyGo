@@ -1,4 +1,5 @@
 package captain
+
 import "testing"
 
 func TestDispatchBridgedWorkStartListStatus(t *testing.T) {
