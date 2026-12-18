@@ -43,5 +43,5 @@ func PushReviewedContext(ctx context.Context, root string, reviewed PushPlan) (s
 		return "", errors.New("branch or push destination changed; review again")
 	}
 	emitPhase(ctx, "Pushing to "+current.Remote+"/"+current.Target+"…")
-	return selectedText(ctx, root, "", "push", "--progress", "--set-upstream", current.Remote, "HEAD:refs/heads/"+current.Target)
+	return selectedText(ctx, root, "", "push", "--progress", "--set-upstream", "--end-of-options", current.Remote, "HEAD:refs/heads/"+current.Target)
 }

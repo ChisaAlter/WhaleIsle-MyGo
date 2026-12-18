@@ -138,6 +138,7 @@ type Terminal struct {
 	closed         bool
 	contentVersion uint64
 	search         searchController
+	commands       commandBlocks
 	clipOut        []string // what programs copied, for the view to write
 	// src is the program's pseudo-terminal, or Conn: nil until the
 	// program starts, from launch, its options.
@@ -186,6 +187,67 @@ type events struct {
 	notify [][2]string
 }
 
+// commandBlocks tracks the shell commands OSC 133 reports, by the row of
+// their primary prompt in the terminal's scrollback coordinate space.
+type commandPrompt struct {
+	row   int
+	id    vt.RowID
+	hasID bool
+}
+
+type commandBlocks struct {
+	current    int
+	prompts    []commandPrompt
+	exits      map[int]int
+	generation uint64
+}
+
+type commandSnapshot struct {
+	prompts    []commandPrompt
+	exits      map[int]int
+	generation uint64
+}
+
+// CommandMark is a command's primary prompt row and, when the shell
+// reported it, the command's exit code.
+type CommandMark struct {
+	Row      int
+	ExitCode int
+	HasExit  bool
+}
+
+func (c *commandBlocks) reset() {
+	c.current = -1
+	c.prompts = nil
+	c.exits = nil
+	c.generation++
+}
+
+func (c *commandBlocks) start(row int) {
+	c.current = row
+	c.generation++
+	if len(c.prompts) == 0 || c.prompts[len(c.prompts)-1].row != row {
+		c.prompts = append(c.prompts, commandPrompt{row: row})
+	}
+	const maxTracked = 512
+	for len(c.prompts) > maxTracked {
+		delete(c.exits, c.prompts[0].row)
+		c.prompts = c.prompts[1:]
+	}
+}
+
+func (c *commandBlocks) finish(code int) {
+	if c.current < 0 {
+		return
+	}
+	if c.exits == nil {
+		c.exits = map[int]int{}
+	}
+	c.exits[c.current] = code
+	c.current = -1
+	c.generation++
+}
+
 // New makes a terminal running opts.Command, or connected to opts.Conn.
 // The program starts once a view shows the terminal, at the size of the
 // view, or half a second later at 80×24 when none does.
@@ -195,6 +257,7 @@ func New(opts Options) (*Terminal, error) {
 	}
 	opts.Font.Features = append([]string(nil), opts.Font.Features...)
 	t := &Terminal{opts: opts, done: make(chan struct{})}
+	t.commands.current = -1
 	t.SetReadOnly(opts.ReadOnly)
 	t.size = gridSize{80, 24, 8, 16}
 	var err error
@@ -215,6 +278,8 @@ func New(opts Options) (*Terminal, error) {
 		Notify: func(title, body string) {
 			t.events.notify = append(t.events.notify, [2]string{title, body})
 		},
+		SemanticPrompt: t.semanticPrompt,
+		Reset:          t.commands.reset,
 	})
 	if err != nil {
 		return nil, err
@@ -432,6 +497,128 @@ func (t *Terminal) write(p []byte) {
 	t.mu.Unlock()
 	t.fire(ev, title)
 	t.redraw()
+}
+
+// semanticPrompt tracks the primary prompt rows shells report with OSC
+// 133; t.mu is held. Rows use the same coordinates as Scrollbar: zero is
+// the first row of the scrollback. Horizontal reflow can move rows, so a
+// resize of the columns clears the marks.
+func (t *Terminal) semanticPrompt(ev vt.SemanticPromptEvent) {
+	if t.term == nil {
+		return
+	}
+	switch ev.Kind {
+	case vt.SemanticPromptStart:
+		if ev.PromptKind != vt.SemanticPromptPrimary {
+			return
+		}
+		_, y := t.term.Cursor()
+		sb := t.term.Scrollbar()
+		row := int(sb.Total) - int(sb.Len) + y
+		if row >= 0 {
+			t.commands.start(row)
+		}
+	case vt.SemanticCommandEnd:
+		if ev.HasExit {
+			t.commands.finish(ev.ExitCode)
+		}
+	}
+}
+
+// CommandMarks returns the shell commands OSC 133 reported, oldest first.
+func (t *Terminal) CommandMarks() []CommandMark {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	marks := make([]CommandMark, 0, len(t.commands.prompts))
+	for _, prompt := range t.commands.prompts {
+		code, ok := t.commands.exits[prompt.row]
+		marks = append(marks, CommandMark{Row: prompt.row, ExitCode: code, HasExit: ok})
+	}
+	return marks
+}
+
+func (t *Terminal) commandSnapshotLocked() commandSnapshot {
+	snapshot := commandSnapshot{
+		prompts:    append([]commandPrompt(nil), t.commands.prompts...),
+		generation: t.commands.generation,
+	}
+	if len(t.commands.exits) != 0 {
+		snapshot.exits = make(map[int]int, len(t.commands.exits))
+		for row, code := range t.commands.exits {
+			snapshot.exits[row] = code
+		}
+	}
+	return snapshot
+}
+
+// finishCommandValidation records row identities seen in a frame, or drops
+// all command marks when a row number no longer denotes its original prompt.
+// Scrollback eviction shifts every row number, so one proven mismatch makes
+// the remaining unvalidated marks unsafe too.
+func (t *Terminal) finishCommandValidation(snapshot commandSnapshot, ids map[int]vt.RowID, drift bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if drift {
+		t.commands.reset()
+		return
+	}
+	if t.commands.generation != snapshot.generation {
+		return
+	}
+	for i := range t.commands.prompts {
+		prompt := &t.commands.prompts[i]
+		if id, ok := ids[prompt.row]; ok && !prompt.hasID {
+			prompt.id = id
+			prompt.hasID = true
+		}
+	}
+}
+
+// ScrollToPrompt scrolls the previous or next primary shell prompt to the
+// top of the viewport. It reports whether a prompt in that direction
+// exists; nothing scrolls when the shell emits no OSC 133.
+func (t *Terminal) ScrollToPrompt(previous bool) bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.term == nil || len(t.commands.prompts) == 0 {
+		return false
+	}
+	sb := t.term.Scrollbar()
+	reference := int(sb.Offset)
+	if previous && t.term.AtBottom() {
+		// Rows in the bottom page below the first visible row cannot be put
+		// at the top without overscan. Navigate to the newest prompt that can.
+		reference = int(sb.Total) - int(sb.Len)
+	}
+	target := -1
+	if previous {
+		for i := len(t.commands.prompts) - 1; i >= 0; i-- {
+			row := t.commands.prompts[i].row
+			if row < reference {
+				target = row
+				break
+			}
+		}
+	} else {
+		for _, prompt := range t.commands.prompts {
+			row := prompt.row
+			if row > reference {
+				target = row
+				break
+			}
+		}
+	}
+	if target < 0 {
+		return false
+	}
+	t.term.ScrollToRow(target)
+	return true
 }
 
 func (t *Terminal) fire(ev events, title string) {
@@ -834,6 +1021,9 @@ func (t *Terminal) resize(s gridSize) {
 	}
 	if s == t.size {
 		return
+	}
+	if s.cols != t.size.cols {
+		t.commands.reset()
 	}
 	t.size = s
 	t.term.Resize(s.cols, s.rows, s.cellW, s.cellH)

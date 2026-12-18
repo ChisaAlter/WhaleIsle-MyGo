@@ -30,6 +30,10 @@ type patchViewState struct {
 	source         string
 	files          []patchFile
 	list           *ui.ListState
+	navRow         int
+	navKey         patchRowKey
+	navActive      bool
+	navLayoutSeq   uint64
 	viewportW      float32
 	layoutSeq      uint64
 	cachedSeq      uint64
