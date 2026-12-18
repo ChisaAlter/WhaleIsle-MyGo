@@ -32,6 +32,9 @@ type fakeWorkerHost struct {
 	streamEvents       []map[string]any
 	promptText         string
 	onPrompt           func()
+	rpcLog             []string
+	catalogOptions     []map[string]any
+	permissionFail     bool
 	snapshotEvents     []map[string]any
 }
 
@@ -67,7 +70,26 @@ func (f *fakeWorkerHost) handleRPC(w http.ResponseWriter, r *http.Request) {
 	method := strings.TrimPrefix(r.URL.Path, "/api/")
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if method != "session/projections" && method != "session/list" {
+		f.rpcLog = append(f.rpcLog, method)
+	}
 	switch method {
+	case "permissionPresets/catalog":
+		options := f.catalogOptions
+		if options == nil {
+			options = []map[string]any{{"value": "workspace-write", "name": "Workspace write"}}
+		}
+		reply(map[string]any{"options": options})
+	case "commands/execute":
+		cmdPayload, _ := body["payload"].(map[string]any)
+		cmdArgs, _ := cmdPayload["args"].(map[string]any)
+		line, _ := cmdArgs["line"].(string)
+		f.rpcLog = append(f.rpcLog, "cmd:"+line)
+		outcome := map[string]any{"kind": "success"}
+		if f.permissionFail {
+			outcome = map[string]any{"kind": "error", "text": "denied"}
+		}
+		reply(map[string]any{"commandId": "permission", "result": outcome})
 	case "session/projections":
 		if f.projectionsMissing {
 			reply(nil)
@@ -267,4 +289,10 @@ func (f *fakeWorkerHost) lastPrompt() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.promptText
+}
+
+func (f *fakeWorkerHost) rpcSequence() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.rpcLog...)
 }

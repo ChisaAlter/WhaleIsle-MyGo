@@ -125,10 +125,12 @@ type Execution struct {
 
 	// Parking facts (execution-parking.js): why the execution paused, the
 	// resume deadline, and which lifecycle step transport failure hit.
-	ParkedReason   string `json:"parkedReason,omitempty"`
-	ParkedDeadline int64  `json:"parkedDeadline,omitempty"`
-	ParkedStep     string `json:"parkedStep,omitempty"`
-	ParkedFrom     string `json:"parkedFrom,omitempty"`
+	PermissionPreset string `json:"permissionPreset,omitempty"`
+	PermissionNote   string `json:"permissionNote,omitempty"`
+	ParkedReason     string `json:"parkedReason,omitempty"`
+	ParkedDeadline   int64  `json:"parkedDeadline,omitempty"`
+	ParkedStep       string `json:"parkedStep,omitempty"`
+	ParkedFrom       string `json:"parkedFrom,omitempty"`
 }
 
 // Terminal reports whether the execution reached a final state.

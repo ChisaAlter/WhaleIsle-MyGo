@@ -144,6 +144,7 @@ var captainLocaleCatalog = []captainLocaleEntry{
 	{`work.mergeBlocked.dirty`, `仓库有未提交改动，请先提交或暂存`, `The repository has uncommitted changes; commit or stash first`},
 	{`work.mergeBlocked.parked`, `执行已挂起，待机器恢复连接`, `Execution is parked until the machine is reachable`},
 	{`work.carrier`, `执行位置`, `Carrier`},
+	{`work.permissionPreset`, `访问模式`, `Access mode`},
 	{`work.carrier.local`, `本机`, `Local`},
 	{`work.carrier.ssh`, `SSH：{machine}`, `SSH: {machine}`},
 	{`work.remoteWorktree`, `远端工作区`, `Remote worktree`},
