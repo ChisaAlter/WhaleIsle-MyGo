@@ -433,6 +433,8 @@ type mainState struct {
 	schedulePanel         scheduleui.Panel
 	schedulePanelRendered bool
 
+	legacyCtl               *projectctl.LegacyController
+	legacyState             *projects.LegacyState
 	captainUI               *captainui.State
 	captainBotID            string
 	captainVersionSeen      uint64

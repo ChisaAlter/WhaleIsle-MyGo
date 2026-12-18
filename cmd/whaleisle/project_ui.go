@@ -13,10 +13,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	projectctl "whaleisle/internal/app/project"
 	"whaleisle/internal/config"
+	"whaleisle/internal/desktop/captain"
 	desktopcomponents "whaleisle/internal/desktop/components"
 	"whaleisle/internal/desktop/deeplink"
 	"whaleisle/internal/desktop/importer"
 	"whaleisle/internal/desktop/mediapreview"
+	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/desktop/previewprocess"
 	"whaleisle/internal/desktop/sshremote"
 	"whaleisle/internal/desktop/taskcontrol"
@@ -26,6 +28,7 @@ import (
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/projectlegacy"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/frame"
@@ -76,6 +79,7 @@ func (s *mainState) bindProjectModel(win *mygo.Window, m *frame.Model) {
 		return
 	}
 	m.Projects = s.projectManager().BindModel(projectWindowRef(win), m.ThemeID, m.SystemDark)
+	s.bindProjectLegacy(win, m)
 	s.bindProjectWorkspaceReturn(win, m)
 }
 
@@ -537,3 +541,112 @@ func (d mainProjectDeps) openAuthorizedFile(win any, req projectctl.AuthorizedFi
 }
 
 var _ = time.Second
+
+// legacyController is the lazy singleton owning the read-only legacy-project
+// import section. It is plugin-free: the catalog reader scans files under
+// DSH_HOME directly, so the section works with ProjectEnabled off.
+func (s *mainState) legacyController() *projectctl.LegacyController {
+	if s == nil {
+		return nil
+	}
+	s.initCtrlMu.Lock()
+	defer s.initCtrlMu.Unlock()
+	if s.legacyCtl == nil {
+		s.legacyCtl = projectctl.NewLegacyController(
+			paths.DshHome,
+			func() *captain.Service { return s.assistantService().CaptainService() },
+			func() pluginrpc.DshbotBackend {
+				s.mu.Lock()
+				ep := s.bootStatus.Endpoint
+				s.mu.Unlock()
+				return s.assistantService().BotBackend(ep)
+			},
+			func() []projectctl.LegacyBotTarget {
+				var out []projectctl.LegacyBotTarget
+				for _, bot := range s.captainRosterData(s.assistantService()).bots {
+					out = append(out, projectctl.LegacyBotTarget{ID: bot.ID, Name: bot.Name, SessionID: bot.SessionID})
+				}
+				return out
+			},
+		)
+	}
+	return s.legacyCtl
+}
+
+func (s *mainState) bindProjectLegacy(win *mygo.Window, m *frame.Model) {
+	if m == nil {
+		return
+	}
+	ctl := s.legacyController()
+	if ctl != nil && !ctl.Loaded() {
+		ctl.Load()
+	}
+	if ctl == nil || !ctl.HasLegacyData() {
+		return
+	}
+	ctl.OnChange = func() {
+		if win != nil && !win.IsDestroyed() {
+			win.Invalidate()
+		}
+	}
+	s.mu.Lock()
+	if s.legacyState == nil {
+		s.legacyState = &projects.LegacyState{}
+	}
+	state := s.legacyState
+	s.mu.Unlock()
+	model := buildLegacyModel(ctl, state, m.ThemeID, m.SystemDark, func() {
+		state.Expanded = !state.Expanded
+		if state.Expanded {
+			ctl.Load()
+		}
+		if win != nil {
+			win.Update(func() {})
+		}
+	})
+	model.OnOpenItem = func(number int) {
+		botID, uid := ctl.ResolveItem(number)
+		if uid != "" {
+			s.openCaptainItem(win, botID, uid)
+		}
+	}
+	m.ProjectsLegacy = model
+}
+
+// buildLegacyModel maps the controller's plain data onto the sidebar view
+// model — the app package never imports ui/projects.
+func buildLegacyModel(ctl *projectctl.LegacyController, state *projects.LegacyState, themeID string, systemDark bool, onToggle func()) projects.LegacyModel {
+	d := ctl.Data()
+	m := projects.LegacyModel{
+		State: state, ThemeID: themeID, SystemDark: systemDark,
+		Expanded: state != nil && state.Expanded, OnToggle: onToggle,
+		Loaded: d.Loaded, LockHeld: d.LockHeld, Busy: d.Busy,
+		Error: d.Error, Notice: d.Notice,
+		MemoryImported: d.MemoryImported,
+	}
+	for _, bot := range ctl.BotTargets() {
+		m.Bots = append(m.Bots, projects.LegacyBot{ID: bot.ID, Name: bot.Name})
+	}
+	for _, project := range d.Projects {
+		lp := projects.LegacyProject{Project: project, Imported: map[string]int{}}
+		for _, req := range d.Requests {
+			if req.ProjectID != project.ID {
+				continue
+			}
+			lp.Requests = append(lp.Requests, req)
+			key := fmt.Sprintf("%s/%s@%d", project.ID, req.ID, req.Revision)
+			if number, ok := d.Imported[key]; ok {
+				lp.Imported[fmt.Sprintf("%s@%d", req.ID, req.Revision)] = number
+			}
+		}
+		if project.StorageRoot != "" {
+			lp.Materials = projectlegacy.ListMaterials(project.StorageRoot)
+		}
+		m.Projects = append(m.Projects, lp)
+	}
+	m.OnImportRequest = ctl.ImportRequestAsync
+	m.OnImportAll = ctl.ImportAllAsync
+	m.OnImportMemory = ctl.ImportMemoryAsync
+	m.OnReadMaterial = ctl.ReadMaterial
+	return m
+}

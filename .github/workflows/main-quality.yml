@@ -139,6 +139,7 @@ jobs:
             ./internal/petwatch \
             ./internal/product \
             ./internal/projectflow \
+            ./internal/projectlegacy \
             ./internal/renderpolicy \
             ./internal/startupsuggest \
             ./internal/state \

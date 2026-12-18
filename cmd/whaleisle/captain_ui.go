@@ -572,3 +572,21 @@ func captainExecutionView(x *captain.Execution, numbers map[string]int) captainu
 	}
 	return view
 }
+
+// openCaptainItem opens the Captain pane on the owning bot with the item
+// detail open — the target of the legacy import chips.
+func (s *mainState) openCaptainItem(win *mygo.Window, botID, uid string) {
+	s.mu.Lock()
+	if botID != "" {
+		s.captainBotID = botID
+	}
+	if s.captainUI != nil {
+		s.captainUI.OpenUID = uid
+	}
+	s.filesPaneOpen = true
+	s.rightPaneTab = "captain"
+	s.mu.Unlock()
+	if win != nil {
+		win.Update(func() {})
+	}
+}
