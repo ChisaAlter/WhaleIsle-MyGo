@@ -243,70 +243,24 @@ func (r *WorkRunner) settleFailure(ctx context.Context, x *Execution, errText st
 	r.settleOutcome(ctx, x, WorkFailed, receipt, nil)
 }
 
-// settleOutcome writes the terminal state and records the item outcome,
-// mirroring settleExecution plus recordWorkerItemOutcome: the dispatch link,
-// the outcome comment, and needs_you on failure — all with the dispatching
-// bot's principal.
+// settleOutcome writes the terminal state AND the item outcome in one
+// journal transaction through SettleWorkOutcome: the dispatch link, the
+// outcome comment, and needs_you on failure land atomically with the receipt
+// under the dispatching bots principal, so neither a crash nor a concurrent
+// observer can ever see the settled execution without its item outcome.
 func (r *WorkRunner) settleOutcome(ctx context.Context, x *Execution, state string, receipt *Receipt, verify *VerifyResult) {
-	expected := []string{WorkRunning, WorkVerifying, WorkQueued}
-	settled, err := r.service.SettleWork(x.DispatchID, x.AttemptEpoch, expected, state, receipt)
-	if err != nil {
-		r.changed(err)
-		return
-	}
-	if settled.State != state {
-		// A newer state won the race; the late settle is a no-op.
-		return
-	}
-	r.recordItemOutcome(x, receipt, verify)
-}
-
-// recordItemOutcome mirrors recordWorkerItemOutcome in worktree-runner.js:
-// link + comment on the tracked item, needs_you on failure. Errors surface
-// through notify but never rewrite the settled execution.
-func (r *WorkRunner) recordItemOutcome(x *Execution, receipt *Receipt, verify *VerifyResult) {
-	if x.ItemUID == "" {
-		return
-	}
-	principal := BotPrincipal(x.BotID)
 	verifyDisplay := ""
 	if len(x.Spec.VerifyArgv) > 0 {
 		verifyDisplay = FormatVerifyCommand(x.Spec.VerifyArgv)
 	}
 	comment := FormatWorkerOutcomeComment(receipt.Passed, verify, verifyDisplay, receipt.VerifyStatus, receipt.Error, x.DispatchID, receipt.Worktree)
-
-	if _, err := r.service.Apply(Command{
-		Type:      CmdLink,
-		UID:       x.ItemUID,
-		RequestID: x.DispatchID + "/link",
-		Links:     []Link{{Kind: LinkDispatch, Ref: x.DispatchID}},
-	}, principal); err != nil {
-		if domErr, ok := err.(*Error); !ok || domErr.Code != ErrCodeNotFound {
-			r.changed(fmt.Errorf("worker outcome link: %w", err))
-		}
-		return // no item means no outcome comment either
-	}
-	status := ""
-	if !receipt.Passed {
-		status = StatusNeedsYou
-	}
-	if _, err := r.service.Apply(Command{
-		Type:      CmdComment,
-		UID:       x.ItemUID,
-		RequestID: x.DispatchID + "/outcome",
-		Text:      &comment,
-	}, principal); err != nil {
-		r.changed(fmt.Errorf("worker outcome comment: %w", err))
-	}
-	if status != "" {
-		if _, err := r.service.Apply(Command{
-			Type:      CmdUpdate,
-			UID:       x.ItemUID,
-			RequestID: x.DispatchID + "/needs-you",
-			Status:    &status,
-		}, principal); err != nil {
-			r.changed(fmt.Errorf("worker outcome needs_you: %w", err))
-		}
+	expected := []string{WorkRunning, WorkVerifying, WorkQueued}
+	if _, err := r.service.SettleWorkOutcome(x.DispatchID, x.AttemptEpoch, expected, state, receipt, &ItemOutcome{
+		Comment:  comment,
+		NeedsYou: !receipt.Passed,
+	}); err != nil {
+		r.changed(err)
+		return
 	}
 }
 

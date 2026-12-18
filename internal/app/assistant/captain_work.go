@@ -2,7 +2,6 @@ package assistantctl
 
 import (
 	"context"
-	"fmt"
 	"os"
 
 	"whaleisle/internal/desktop/captain"
@@ -16,8 +15,9 @@ import (
 
 // OpenCaptainWork runs the restart-recovery pass once the durable store is
 // attached: running/verifying rows become interrupted (the turns are never
-// resent), and every interrupted execution with a tracked item gets the
-// outcome comment so the owner sees what happened.
+// resent). The interruption and its owner-visible item comment commit in one
+// journal transaction inside the service, so there is nothing left to write
+// here.
 func (s *Service) OpenCaptainWork() {
 	if s == nil {
 		return
@@ -28,22 +28,7 @@ func (s *Service) OpenCaptainWork() {
 	if service == nil {
 		return
 	}
-	for _, x := range service.InterruptActiveWork() {
-		if x.ItemUID == "" {
-			continue
-		}
-		text := fmt.Sprintf("Worker 执行中断：应用重启前执行未完成（dispatchId=%s）。执行未自动重发；如需继续请重新分派。", x.DispatchID)
-		if _, err := service.Apply(captain.Command{
-			Type:      captain.CmdComment,
-			UID:       x.ItemUID,
-			RequestID: x.DispatchID + "/interrupted",
-			Text:      &text,
-		}, captain.BotPrincipal(x.BotID)); err != nil {
-			s.mu.Lock()
-			s.captainWorkError = assistantFaultText("captain.work.interrupt", err)
-			s.mu.Unlock()
-		}
-	}
+	service.InterruptActiveWork()
 }
 
 // BindCaptainWorkRunner attaches a Host-scoped captain work runner (or closes

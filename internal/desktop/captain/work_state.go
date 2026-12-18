@@ -187,7 +187,10 @@ func (s *Service) SettleWork(dispatchID string, epoch int, expected []string, st
 // InterruptActiveWork marks every running/verifying execution interrupted on
 // service open: the Host turn cannot be resumed or re-sent safely after a
 // restart, mirroring execution-engine.js startup recovery. Queued rows stay
-// queued. Returns the interrupted rows so the app layer can comment on items.
+// queued. The interruption and its item outcome comment commit in ONE
+// journal transaction per execution so a crash can never leave the execution
+// interrupted without the owner-visible explanation. Returns the interrupted
+// rows for diagnostics.
 func (s *Service) InterruptActiveWork() []*Execution {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -206,9 +209,21 @@ func (s *Service) InterruptActiveWork() []*Execution {
 			Error:     "The worker turn did not finish before the app stopped. The turn was not resent; inspect the session before retrying.",
 			SettledAt: updated.UpdatedAt,
 		}
-		if err := s.commit(record{Type: "execution", Execution: &updated}); err != nil {
+		records := []record{{Type: "execution", Execution: &updated}}
+		comment := fmt.Sprintf("Worker 执行中断：应用重启前执行未完成（dispatchId=%s）。执行未自动重发；如需继续请重新分派。", x.DispatchID)
+		itemRecords, receiptRecords, tx := s.outcomeRecordsLocked(x, &ItemOutcome{
+			Comment:       comment,
+			RequestSuffix: "interrupted",
+		}, false)
+		records = append(records, itemRecords...)
+		records = append(records, receiptRecords...)
+		if err := s.commit(records...); err != nil {
 			return interrupted
 		}
+		if tx != nil {
+			tx.publish()
+		}
+		s.storeReceiptsLocked(receiptRecords)
 		s.executions[id] = &updated
 		s.version++
 		s.notifySubsLocked()
