@@ -128,7 +128,7 @@ func TestPlanValidationRejections(t *testing.T) {
 	deep := PlanSubmission{Title: "deep"}
 	for i := 1; i <= 7; i++ {
 		step := PlanStepSubmission{
-			ID: strings.ReplaceAll("s-N", "N", strings.TrimSpace(strings.Repeat("", 0))+string(rune('0'+i))),
+			ID:          strings.ReplaceAll("s-N", "N", strings.TrimSpace(strings.Repeat("", 0))+string(rune('0'+i))),
 			MemberBotID: "bot-a", Title: "x",
 		}
 		if i > 1 {

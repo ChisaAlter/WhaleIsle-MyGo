@@ -263,10 +263,10 @@ func RecoverMemberTail(events []roomEvent) MemberRecovery {
 // prompt, wait skips it because the turn is still live in an interaction,
 // fail refuses to replay side effects.
 type MemberRecoveryDirective struct {
-	Action   string          `json:"action"` // proceed | wait | fail
-	Recovery MemberRecovery  `json:"recovery"`
-	Code     string          `json:"code,omitempty"`
-	Message  string          `json:"message,omitempty"`
+	Action   string         `json:"action"` // proceed | wait | fail
+	Recovery MemberRecovery `json:"recovery"`
+	Code     string         `json:"code,omitempty"`
+	Message  string         `json:"message,omitempty"`
 }
 
 // DirectMemberRecovery maps the classification to the execution decision,

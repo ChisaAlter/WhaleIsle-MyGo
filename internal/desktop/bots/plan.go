@@ -96,9 +96,9 @@ type RoomPlan struct {
 
 // PlanSubmission is the bridge tool payload.
 type PlanSubmission struct {
-	PlanID string `json:"planId,omitempty"` // set when revising a rejected plan
-	Title  string `json:"title"`
-	Note   string `json:"note,omitempty"`
+	PlanID string               `json:"planId,omitempty"` // set when revising a rejected plan
+	Title  string               `json:"title"`
+	Note   string               `json:"note,omitempty"`
 	Steps  []PlanStepSubmission `json:"steps"`
 }
 

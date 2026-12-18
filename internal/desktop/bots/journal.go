@@ -58,20 +58,20 @@ type Service struct {
 	disk       []byte
 	diskExists bool
 
-	items        map[string]*Item
-	itemOrder    []string
-	sections     map[string]*Section
-	sectionOrder []string
-	routines     map[string]*Routine
-	routineOrder []string
-	tasks        map[string]*Task
-	taskOrder    []string
-	roomRuntimes map[string]*RoomRuntime
-	roomPlans    map[string]*RoomPlan
+	items         map[string]*Item
+	itemOrder     []string
+	sections      map[string]*Section
+	sectionOrder  []string
+	routines      map[string]*Routine
+	routineOrder  []string
+	tasks         map[string]*Task
+	taskOrder     []string
+	roomRuntimes  map[string]*RoomRuntime
+	roomPlans     map[string]*RoomPlan
 	roomPlanOrder []string
-	audit        []AuditEntry
-	meta         Meta
-	imports      map[string]ImportMarker
+	audit         []AuditEntry
+	meta          Meta
+	imports       map[string]ImportMarker
 
 	version uint64
 	active  bool
