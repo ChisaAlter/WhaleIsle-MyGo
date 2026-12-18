@@ -42,6 +42,10 @@ type PrepareOptions struct {
 	ProfileDir string
 	Dshbot     bool
 	Whale      bool
+	// NativeBots mounts the mygo-bots bridge overlay instead of the vendored
+	// dshbot plugin; the caller clears Dshbot in that case, so the two never
+	// coexist.
+	NativeBots bool
 	// Remote defaults to true when RemoteSet is false (Electron default ON).
 	Remote    bool
 	RemoteSet bool

@@ -130,3 +130,15 @@ func (s *Service) Get(uid string) (Item, error) {
 	}
 	return *item, nil
 }
+
+// UIDByNumber resolves a display number to its uid, or "".
+func (s *Service) UIDByNumber(number int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for uid, item := range s.items {
+		if item.Number == number {
+			return uid
+		}
+	}
+	return ""
+}
