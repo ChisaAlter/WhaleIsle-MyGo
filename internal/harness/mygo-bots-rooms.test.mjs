@@ -242,8 +242,15 @@ test('waitForMemberTurnEnd resolves on a newer turn/end and times out otherwise'
   const result = await wait.promise;
   assert.equal(result.turn, 4);
 
-  const timedOut = waitForMemberTurnEnd(ctx, 'm1', 0, undefined, [], 25);
-  await assert.rejects(timedOut.promise, (error) => error.code === 'MEMBER_TURN_TIMEOUT');
+  // The production timeout timer is unref'd so it never holds the Host open;
+  // keep the test's event loop alive until the rejection lands.
+  const keepAlive = setTimeout(() => {}, 5000);
+  try {
+    const timedOut = waitForMemberTurnEnd(ctx, 'm1', 0, undefined, [], 25);
+    await assert.rejects(timedOut.promise, (error) => error.code === 'MEMBER_TURN_TIMEOUT');
+  } finally {
+    clearTimeout(keepAlive);
+  }
 });
 
 test('runMemberTurn creates the member session and posts the protocol prompt', async () => {
