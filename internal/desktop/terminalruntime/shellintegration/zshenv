@@ -1,0 +1,16 @@
+# WhaleIsle-generated zsh startup redirection. Restore the user's ZDOTDIR
+# before zsh reads the later startup files.
+typeset -g __whaleisle_integration_zdotdir="$ZDOTDIR"
+if [[ -n ${WHALEISLE_ZDOTDIR_ORIG:-} ]]; then
+  export ZDOTDIR="$WHALEISLE_ZDOTDIR_ORIG"
+else
+  unset ZDOTDIR
+fi
+unset WHALEISLE_ZDOTDIR_ORIG
+if [[ -n ${ZDOTDIR:-} && -f "$ZDOTDIR/.zshenv" ]]; then
+  source "$ZDOTDIR/.zshenv"
+elif [[ -f ~/.zshenv ]]; then
+  source ~/.zshenv
+fi
+source "$__whaleisle_integration_zdotdir/zsh-integration.zsh"
+unset __whaleisle_integration_zdotdir
