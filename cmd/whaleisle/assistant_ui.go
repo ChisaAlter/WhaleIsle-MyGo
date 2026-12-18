@@ -456,3 +456,7 @@ func (d mainAssistantDeps) asstHostDeps() assistantctl.HostDeps {
 		SetAssistantFlag:       d.s.setAssistantFlag,
 	}
 }
+
+func (s *mainState) dispatchCaptainFromHost(ctx context.Context, action, sessionID string, payload json.RawMessage) (any, error) {
+	return s.assistantService().DispatchCaptainFromHost(ctx, action, sessionID, payload)
+}

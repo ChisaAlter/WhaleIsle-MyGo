@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // Dispatch is the control-plane entry the Host overlay will call in phase 2.
@@ -70,4 +72,96 @@ func (s *Service) Dispatch(ctx context.Context, action string, payload json.RawM
 		return s.ShowItem(in.UID, in.Cursor)
 	}
 	return nil, fmt.Errorf("captain: unknown action %q", action)
+}
+
+// DispatchBridged is the Host bridge entry: the caller has already derived the
+// bot principal from the authenticated session binding, and any principal in
+// the payload is a forgery attempt that is stripped, never honored. Owner
+// principals are refused outright, so owner-only commands stay unreachable.
+func (s *Service) DispatchBridged(ctx context.Context, action string, p Principal, payload json.RawMessage) (any, error) {
+	if p.owner() || p.Kind != "bot" || p.BotID == "" {
+		return nil, fail(ErrCodeNotOwner, "the bridge only acts as a bot derived from the session binding")
+	}
+	payload = bytes.TrimSpace(payload)
+	if len(payload) == 0 {
+		payload = json.RawMessage("{}")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil || fields == nil {
+		return nil, fmt.Errorf("captain payload must be an object")
+	}
+	delete(fields, "principal")
+	principalJSON, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	fields["principal"] = principalJSON
+	s.resolveBridgeRefs(action, fields, p)
+	merged, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	return s.Dispatch(ctx, action, merged)
+}
+
+// resolveBridgeRefs applies the bridge-only conveniences of the tool schema:
+// `mine` on list becomes the caller's bot id, and `#number` references resolve
+// to uids (mirroring resolveItemUid in bot-tools-items.js).
+func (s *Service) resolveBridgeRefs(action string, fields map[string]json.RawMessage, p Principal) {
+	if action == "items/list" {
+		mine := false
+		if raw, ok := fields["mine"]; ok {
+			_ = json.Unmarshal(raw, &mine)
+			delete(fields, "mine")
+		}
+		if mine {
+			if raw, err := json.Marshal(p.BotID); err == nil {
+				fields["botId"] = raw
+			}
+		}
+	}
+	resolve := func(raw json.RawMessage) json.RawMessage {
+		var ref string
+		if err := json.Unmarshal(raw, &ref); err != nil {
+			return raw
+		}
+		trimmed := strings.TrimSpace(ref)
+		num := strings.TrimPrefix(trimmed, "#")
+		if n, err := strconv.Atoi(num); err == nil && num != "" {
+			if uid := s.UIDByNumber(n); uid != "" {
+				if out, err := json.Marshal(uid); err == nil {
+					return out
+				}
+			}
+		}
+		return raw
+	}
+	if raw, ok := fields["uid"]; ok {
+		fields["uid"] = resolve(raw)
+	}
+	raw, ok := fields["command"]
+	if !ok {
+		return
+	}
+	var command map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &command); err != nil || command == nil {
+		return
+	}
+	if uidRaw, ok := command["uid"]; ok {
+		command["uid"] = resolve(uidRaw)
+	}
+	if prereqRaw, ok := command["prerequisites"]; ok {
+		var prereqs []json.RawMessage
+		if err := json.Unmarshal(prereqRaw, &prereqs); err == nil {
+			for i := range prereqs {
+				prereqs[i] = resolve(prereqs[i])
+			}
+			if out, err := json.Marshal(prereqs); err == nil {
+				command["prerequisites"] = out
+			}
+		}
+	}
+	if out, err := json.Marshal(command); err == nil {
+		fields["command"] = out
+	}
 }

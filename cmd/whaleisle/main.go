@@ -514,6 +514,7 @@ var state = mainState{fileEditViewMode: files.EditViewEdit}
 func desktopControlOps() installctrl.DesktopOps {
 	return installctrl.DesktopOps{
 		Proactive: state.dispatchProactive,
+		Captain:   state.dispatchCaptainFromHost,
 		Confirm:   state.confirmPluginSideEffect,
 		State: func(context.Context) (any, error) {
 			plugins := state.marketCoordinator().InstalledPluginLabels()
