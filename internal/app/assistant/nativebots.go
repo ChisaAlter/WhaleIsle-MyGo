@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"whaleisle/internal/desktop/bots"
+	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/dsh"
 	"whaleisle/internal/harness"
@@ -43,6 +44,7 @@ func (s *Service) OpenNativeBots(userData string) {
 		return
 	}
 	backend := bots.NewBackend(service)
+	backend.Captain = lazyCaptainStore{s: s}
 	s.attachNativeBackend(service, backend)
 	if err := s.activateNativeBots(service); err != nil {
 		s.AttachNativeBots(nil, nil, err)
@@ -94,6 +96,14 @@ func (s *Service) activateNativeBots(service *bots.Service) error {
 		return statErr
 	}
 	service.ActivateMemoryWrites()
+	// Startup reconcile (inbox-drain.js restorePendingInbox): entries stranded
+	// in notified/claimed by a process death return to pending so the next
+	// wake or turn delivers them. Best-effort like the plugin's — a reconcile
+	// failure must not disable the whole native path.
+	_, _ = service.ReconcileInbox()
+	// Room runtime reconcile (group-member-runtime.js fresh-boot semantics):
+	// in-flight member turns died with the process — never resumed as live.
+	_ = service.ReconcileRoomRuntimes()
 	return nil
 }
 
@@ -111,6 +121,11 @@ func (s *Service) AttachNativeBots(service *bots.Service, backend *bots.Backend,
 		s.nativeBotsError = ""
 	}
 	s.mu.Unlock()
+	if backend != nil {
+		// The routine loop rides the backend activation like the plugin's
+		// 10s control.tick; suspension stops it through SuspendAll.
+		s.startRoutineScheduler()
+	}
 }
 
 // NativeBotsBackend returns the active native backend, or nil when the HTTP
@@ -162,12 +177,33 @@ func (s *Service) DispatchBotsFromHost(ctx context.Context, action, sessionID st
 		}
 		return nil, errors.New(loadErr)
 	}
-	if action == "catalog" {
-		// Sessionless bridge cache feed; see Backend.DispatchBridged.
+	if action == "catalog" || action == "drain/pending" || action == "routine/trigger" || action == "plan/next" || action == "plan/settle" {
+		// Sessionless bridge cache feed and drain-poll listing; see
+		// Backend.DispatchBridged for the scope rationale.
 		return backend.DispatchBridged(ctx, action, "", payload)
 	}
 	item, ok := backend.Service().ItemBySession(sessionID)
-	if !ok || item.Kind == "room" {
+	if ok && item.Kind == "room" {
+		// Room protocol actions are room-scoped: the room session itself is
+		// the principal. Anything else stays refused for rooms.
+		if !strings.HasPrefix(action, "room/") {
+			return nil, errors.New("this session is not a registered bot")
+		}
+		return backend.DispatchBridged(ctx, action, item.ID, payload)
+	}
+	if !ok {
+		// Group member sessions carry no catalog item; ownership is encoded
+		// in the deterministic session id (group-member-runtime.js
+		// decodeMemberIdentity). Decode it and derive the room principal —
+		// the payload never decides which room this is.
+		if roomSessionID, _, decoded := bots.GroupMemberSessionIdentity(sessionID); decoded {
+			if room, found := backend.Service().ItemBySession(roomSessionID); found && room.Kind == "room" {
+				if !strings.HasPrefix(action, "room/") {
+					return nil, errors.New("this session is not a registered bot")
+				}
+				return backend.DispatchBridged(ctx, action, room.ID, payload)
+			}
+		}
 		return nil, errors.New("this session is not a registered bot")
 	}
 	return backend.DispatchBridged(ctx, action, item.ID, payload)
@@ -187,5 +223,93 @@ func (s *Service) RunNativeBotsHygiene(ctx context.Context, client *dsh.Client) 
 	}
 	go func() {
 		bots.ReconcileManagedSessions(ctx, client, backend.Service().Items())
+	}()
+}
+
+// lazyCaptainStore resolves the captain service at call time: OpenNativeBots
+// and OpenCaptain have no ordering guarantee at startup, so the plan gate's
+// store must bind lazily rather than capture a nil handle.
+type lazyCaptainStore struct {
+	s *Service
+}
+
+func (l lazyCaptainStore) service() (*captain.Service, error) {
+	if l.s == nil {
+		return nil, errors.New("captain work-item storage is not available")
+	}
+	svc := l.s.CaptainService()
+	if svc == nil {
+		return nil, errors.New("captain work-item storage is not available")
+	}
+	return svc, nil
+}
+
+func (l lazyCaptainStore) Apply(cmd captain.Command, p captain.Principal) (captain.Result, error) {
+	svc, err := l.service()
+	if err != nil {
+		return captain.Result{}, err
+	}
+	return svc.Apply(cmd, p)
+}
+
+func (l lazyCaptainStore) Get(uid string) (captain.Item, error) {
+	svc, err := l.service()
+	if err != nil {
+		return captain.Item{}, err
+	}
+	return svc.Get(uid)
+}
+
+func (l lazyCaptainStore) UIDByNumber(number int) string {
+	svc, err := l.service()
+	if err != nil {
+		return ""
+	}
+	return svc.UIDByNumber(number)
+}
+
+// DecideRoomPlanForItem applies the owner decision on the plan behind one
+// approval item uid (the 批准计划/驳回 buttons on plan-linked items). Like
+// ApplyCaptainOwner the write runs off the calling thread with one-flight
+// busy semantics, because it touches both journals (captain items first,
+// then the plan decision).
+func (s *Service) DecideRoomPlanForItem(itemUID string, approve bool, reason string, invalidate func()) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.captainWriteBusy {
+		s.mu.Unlock()
+		return
+	}
+	backend := s.nativeBots
+	s.captainWriteBusy = true
+	s.captainWriteError = ""
+	s.captainWriteConflict = false
+	s.mu.Unlock()
+	if invalidate != nil {
+		invalidate()
+	}
+	go func() {
+		var err error
+		if backend == nil {
+			err = errors.New("native bots are not enabled")
+		} else {
+			plan, ok := backend.Service().RoomPlanByApprovalItem(itemUID)
+			if !ok {
+				err = errors.New("no pending plan links this item")
+			} else {
+				_, err = backend.DecideRoomPlan(context.Background(), plan.ID, approve, reason)
+			}
+		}
+		s.mu.Lock()
+		s.captainWriteBusy = false
+		if err != nil {
+			s.captainWriteError = assistantFaultText("captain.write", err)
+		}
+		s.mu.Unlock()
+		if invalidate != nil {
+			invalidate()
+		}
 	}()
 }

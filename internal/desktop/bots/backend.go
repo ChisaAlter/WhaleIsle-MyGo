@@ -33,6 +33,12 @@ type Backend struct {
 	// (memory.js DEFAULT_BOT_MEMORY_LIMIT 8000 / DEFAULT_USER_MEMORY_LIMIT
 	// 4000).
 	MemoryLimits map[string]int
+	// agentStatus mirrors bridge-forwarded agent/status (in-memory only).
+	agentStatus agentStatusMirror
+	// Captain is the plan gate's work-item store (Captain Phase 5); nil
+	// until the app layer attaches it — plan actions degrade to a precise
+	// error rather than executing unapproved work.
+	Captain CaptainPlanStore
 }
 
 // ErrNativeDeferred marks the phase boundary: the surface exists but its
@@ -287,9 +293,6 @@ func (b *Backend) roomCatalog() dshapi.DshbotRoomCatalog {
 	items := b.svc.Items()
 	out := dshapi.DshbotRoomCatalog{Revision: b.revision()}
 	for i := range items {
-		if items[i].Kind != "room" {
-			continue
-		}
 		out.Items = append(out.Items, dshapi.DshbotRoomItem{
 			DshbotCatalogItem: catalogItemOf(&items[i]),
 			Description:       items[i].Description,

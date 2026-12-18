@@ -126,6 +126,8 @@ type State struct {
 	SnoozeMenu    bool
 	ReassignMenu  bool
 	CancelOpen    bool
+	RejectOpen    bool
+	RejectReason  string
 	CancelReason  string
 	CommentDraft  string
 	CounterFilter string // "" or one of the counter filters: active/auto/needs
@@ -154,7 +156,11 @@ type Model struct {
 	OnSnooze         func(uid string, revision int, until int64)
 	OnReassign       func(uid string, revision int, toBotID string)
 	OnCancel         func(uid string, revision int, reason string)
-	OnComment        func(uid string, revision int, text string)
+	// Plan gate owner actions (Captain Phase 5): wired when the open item is
+	// a room-plan approval item (plan link, owner assignee, needs_you).
+	OnPlanApprove func(uid string)
+	OnPlanReject  func(uid string, reason string)
+	OnComment     func(uid string, revision int, text string)
 	// Execution owner actions: merge carries the CAS expectations read from
 	// the displayed inspection; open session switches the center to the
 	// worker session; refresh refetches the inspection.
