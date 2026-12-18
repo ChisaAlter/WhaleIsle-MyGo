@@ -9,7 +9,6 @@ import (
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
 	"whaleisle/internal/projectlegacy"
-	"whaleisle/internal/ui/projects"
 )
 
 // LegacyController owns the read-only legacy-project section: snapshot
@@ -113,61 +112,66 @@ func (c *LegacyController) rebuildImportedLocked() {
 	}
 }
 
-// Model renders the current controller state for the sidebar section.
-func (c *LegacyController) Model(state *projects.LegacyState, themeID string, systemDark bool, expanded bool, onToggle func()) projects.LegacyModel {
-	m := projects.LegacyModel{State: state, ThemeID: themeID, SystemDark: systemDark, Expanded: expanded, OnToggle: onToggle}
+// LegacyData is the controller's plain-data view for the UI layer; the
+// sidebar model is built from it in cmd/whaleisle so this package never
+// imports UI.
+type LegacyData struct {
+	Loaded         bool
+	LockHeld       bool
+	Busy           bool
+	Error          string
+	Notice         string
+	Projects       []projectlegacy.Project
+	Requests       []projectlegacy.Request
+	Imported       map[string]int  // "<project>/<request>@<revision>" → item number
+	MemoryImported map[string]bool // projectID → done
+}
+
+// Data snapshots the controller state for one frame.
+func (c *LegacyController) Data() LegacyData {
+	var d LegacyData
 	if c == nil {
-		return m
+		return d
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	m.Loaded = c.loaded
-	m.LockHeld = c.snapshot.LockHeld
-	m.Busy = c.busy
-	m.Error = c.err
-	m.Notice = c.notice
+	d.Loaded = c.loaded
+	d.LockHeld = c.snapshot.LockHeld
+	d.Busy = c.busy
+	d.Error = c.err
+	d.Notice = c.notice
 	if c.loadErr != "" {
-		m.Error = c.loadErr
+		d.Error = c.loadErr
 	}
-	for _, bot := range c.botsSafe() {
-		m.Bots = append(m.Bots, projects.LegacyBot{ID: bot.ID, Name: bot.Name})
+	d.Projects = append(d.Projects, c.snapshot.Catalog.Projects...)
+	d.Requests = append(d.Requests, c.snapshot.Catalog.Requests...)
+	d.Imported = map[string]int{}
+	for key, number := range c.imported {
+		d.Imported[key] = number
 	}
-	for _, project := range c.snapshot.Catalog.Projects {
-		lp := projects.LegacyProject{Project: project, Imported: map[string]int{}}
-		for _, req := range c.snapshot.Catalog.Requests {
-			if req.ProjectID != project.ID {
-				continue
-			}
-			lp.Requests = append(lp.Requests, req)
-			key := project.ID + "/" + req.ID + "@" + itoa(req.Revision)
-			if number, ok := c.imported[key]; ok {
-				lp.Imported[req.ID+"@"+itoa(req.Revision)] = number
-			}
-		}
-		if project.StorageRoot != "" {
-			lp.Materials = projectlegacy.ListMaterials(project.StorageRoot)
-		}
-		m.Projects = append(m.Projects, lp)
-	}
-	m.MemoryImported = map[string]bool{}
+	d.MemoryImported = map[string]bool{}
 	for id, done := range c.memoryImported {
-		m.MemoryImported[id] = done
+		d.MemoryImported[id] = done
 	}
-	m.OnImportRequest = func(projectID, requestID, botID string) { go c.ImportRequest(projectID, requestID, botID) }
-	m.OnImportAll = func(projectID, botID string) { go c.ImportAll(projectID, botID) }
-	m.OnImportMemory = func(projectID, botID string) { go c.ImportMemory(projectID, botID) }
-	m.OnReadMaterial = func(projectID, name string) string {
-		project := c.findProject(projectID)
-		if project == nil || project.StorageRoot == "" {
-			return ""
-		}
-		body, err := projectlegacy.ReadMaterial(project.StorageRoot, name)
-		if err != nil {
-			return err.Error() // detail-ok: read failure shown in the material view body
-		}
-		return body
+	return d
+}
+
+// BotTargets exposes the import-target roster for the UI pickers.
+func (c *LegacyController) BotTargets() []LegacyBotTarget {
+	return c.botsSafe()
+}
+
+// ReadMaterial returns one material file body for the read-only view.
+func (c *LegacyController) ReadMaterial(projectID, name string) string {
+	project := c.findProject(projectID)
+	if project == nil || project.StorageRoot == "" {
+		return ""
 	}
-	return m
+	body, err := projectlegacy.ReadMaterial(project.StorageRoot, name)
+	if err != nil {
+		return err.Error() // detail-ok: read failure shown in the material view body
+	}
+	return body
 }
 
 func itoa(v int) string {
@@ -363,4 +367,19 @@ func (c *LegacyController) Loaded() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.loaded
+}
+
+// ImportRequestAsync / ImportAllAsync / ImportMemoryAsync are the UI-action
+// entry points: the controller owns the goroutine so view wiring never
+// spawns one (uipurity). The synchronous variants remain for tests.
+func (c *LegacyController) ImportRequestAsync(projectID, requestID, botID string) {
+	go c.ImportRequest(projectID, requestID, botID)
+}
+
+func (c *LegacyController) ImportAllAsync(projectID, botID string) {
+	go c.ImportAll(projectID, botID)
+}
+
+func (c *LegacyController) ImportMemoryAsync(projectID, botID string) {
+	go c.ImportMemory(projectID, botID)
 }

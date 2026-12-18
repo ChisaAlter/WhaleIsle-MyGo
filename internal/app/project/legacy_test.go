@@ -10,7 +10,7 @@ import (
 
 	"whaleisle/internal/desktop/captain"
 	"whaleisle/internal/desktop/pluginrpc"
-	"whaleisle/internal/ui/projects"
+	"whaleisle/internal/projectlegacy"
 )
 
 // fakeMemoryBackend implements only the two memory endpoints the migration
@@ -145,16 +145,16 @@ func TestLegacyControllerLoadAndImport(t *testing.T) {
 		t.Fatalf("ResolveItem = %q %q", botID, uid)
 	}
 
-	// The model reflects the import.
-	model := ctl.Model(&projects.LegacyState{}, "system", false, true, func() {})
-	if len(model.Projects) != 1 {
-		t.Fatalf("model projects = %d", len(model.Projects))
+	// The plain-data view reflects the import.
+	data := ctl.Data()
+	if len(data.Projects) != 1 || len(data.Requests) != 1 {
+		t.Fatalf("data projects/requests = %d/%d", len(data.Projects), len(data.Requests))
 	}
-	if got := model.Projects[0].Imported["r1@1"]; got != item.Number {
-		t.Fatalf("model imported = %d, want %d", got, item.Number)
+	if got := data.Imported["p1/r1@1"]; got != item.Number {
+		t.Fatalf("data imported = %d, want %d", got, item.Number)
 	}
-	if len(model.Projects[0].Materials) == 0 {
-		t.Fatalf("materials missing from model")
+	if len(projectlegacy.ListMaterials(data.Projects[0].StorageRoot)) == 0 {
+		t.Fatalf("materials missing")
 	}
 }
 

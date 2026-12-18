@@ -124,18 +124,26 @@ func TestLegacyViewLockNoticeAndEmpty(t *testing.T) {
 		t.Fatalf("lock notice missing in:\n%s", texts)
 	}
 
-	// Unloaded → still renders the header so the section is discoverable.
+	// The zero/unwired model renders nothing at all — unrelated surfaces
+	// never carry the section's rows.
 	empty := LegacyModel{ThemeID: "system", State: &LegacyState{}}
 	tt2 := ui.NewTester(func(c *ui.Context) { LegacyView(c, empty) }, 900, 700)
-	if !strings.Contains(strings.Join(tt2.Texts(), "\n"), "旧版项目（只读）") {
-		t.Fatalf("unloaded should still render the header")
+	if len(tt2.Texts()) != 0 {
+		t.Fatalf("zero model should render nothing, got: %v", tt2.Texts())
 	}
 
 	// Loaded with zero projects → hidden entirely.
 	loaded := LegacyModel{Loaded: true, ThemeID: "system", State: &LegacyState{}}
 	tt3 := ui.NewTester(func(c *ui.Context) { LegacyView(c, loaded) }, 900, 700)
-	if strings.Contains(strings.Join(tt3.Texts(), "\n"), "旧版项目") {
-		t.Fatalf("loaded-empty should be hidden")
+	if len(tt3.Texts()) != 0 {
+		t.Fatalf("loaded-empty should render nothing, got: %v", tt3.Texts())
+	}
+
+	// A read error with no projects still surfaces.
+	erred := LegacyModel{Loaded: true, Error: "catalog corrupt", ThemeID: "system", State: &LegacyState{}}
+	tt4 := ui.NewTester(func(c *ui.Context) { LegacyView(c, erred) }, 900, 700)
+	if !strings.Contains(strings.Join(tt4.Texts(), "\n"), "catalog corrupt") {
+		t.Fatalf("error row missing in: %v", tt4.Texts())
 	}
 }
 

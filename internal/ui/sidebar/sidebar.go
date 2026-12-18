@@ -569,7 +569,11 @@ func ViewPtr(c *ui.Context, m *Model) {
 							sessionSearchResultsView(c, *m, fg, muted)
 							// Project 功能已改版，侧栏区块暂时下线；恢复时取消注释。
 							// projects.View(c, m.Projects)
-							projects.LegacyView(c, m.Legacy)
+							legacySearch := m.Legacy
+							if m.SearchQuery != nil {
+								legacySearch.SearchQuery = *m.SearchQuery
+							}
+							projects.LegacyView(c, legacySearch)
 						})
 					} else {
 						filter := browseArchiveFilter(*m)

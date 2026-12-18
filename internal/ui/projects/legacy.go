@@ -34,6 +34,7 @@ type LegacyModel struct {
 	OnReadMaterial  func(projectID, name string) string
 	OnImportMemory  func(projectID, botID string)
 	MemoryImported  map[string]bool // projectID → memory already imported
+	SearchQuery     string          // non-empty in sidebar search mode: filters to matches
 	State           *LegacyState
 	ThemeID         string
 	SystemDark      bool
@@ -115,11 +116,26 @@ func legacyImportedKey(req projectlegacy.Request) string {
 }
 
 // LegacyView renders the read-only legacy projects section. It appears only
-// when legacy catalog data exists (len(m.Projects) > 0 or still loading) and
-// works with the live Project plugin disabled — the reader is plugin-free.
+// when legacy catalog data exists or the read failed with a user-facing
+// error — the zero/unwired model renders nothing at all, so unrelated
+// surfaces never carry the section's rows. Works with the live Project
+// plugin disabled — the reader is plugin-free.
 func LegacyView(c *ui.Context, m LegacyModel) {
-	if m.Loaded && len(m.Projects) == 0 {
+	if len(m.Projects) == 0 && m.Error == "" {
 		return
+	}
+	// In search mode the section renders only when legacy content matches
+	// the query — never as an always-present header — so the search result
+	// list's geometry is unchanged when nothing matches.
+	searching := strings.TrimSpace(m.SearchQuery) != ""
+	if searching {
+		query := strings.ToLower(strings.TrimSpace(m.SearchQuery))
+		filtered := filterLegacyProjects(m.Projects, query)
+		if len(filtered) == 0 {
+			return
+		}
+		m.Projects = filtered
+		m.Expanded = true
 	}
 	colors := theme.Resolve(m.ThemeIDOrDefault()).ActiveFor(c, m.SystemDark)
 	fg, muted := chrome.Color(colors.FG), chrome.Color(colors.Muted)
@@ -146,12 +162,15 @@ func LegacyView(c *ui.Context, m LegacyModel) {
 		if m.LockHeld {
 			ui.Text(c, tr("项目正在运行，以下为最近已保存的状态。", "Project is running; this is the last saved state.")).FontSize(theme.InterfaceSize(11)).TextColor(muted).Padding(design.Sp(1), design.Sp(2), 0, design.Sp(2))
 		}
-		if m.Notice != "" {
-			ui.Text(c, m.Notice).FontSize(theme.InterfaceSize(11)).TextColor(fg).Padding(0, design.Sp(2))
-		}
+		// Fixed-height status seat: the import outcome or error occupies one
+		// permanent row so arriving/clearing status never shifts the list.
+		status, statusInk := m.Notice, fg
 		if m.Error != "" {
-			ui.Text(c, m.Error).FontSize(theme.InterfaceSize(11)).TextColor(chrome.Color(colors.Danger)).Padding(0, design.Sp(2))
+			status, statusInk = m.Error, chrome.Color(colors.Danger)
 		}
+		ui.Row(c.Key("legacy-status-seat")).FillWidth().Height(design.Sp(5)).Padding(0, design.Sp(2)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, status).FontSize(theme.InterfaceSize(11)).TextColor(statusInk).SingleLine().MinWidth(0)
+		})
 		if !m.Expanded {
 			return
 		}
@@ -162,7 +181,7 @@ func LegacyView(c *ui.Context, m LegacyModel) {
 }
 
 func legacyProjectView(c *ui.Context, m *LegacyModel, project LegacyProject, st *LegacyState, fg, muted ui.Color, colors theme.Colors) {
-	open := st.OpenProject == project.Project.ID
+	open := st.OpenProject == project.Project.ID || strings.TrimSpace(m.SearchQuery) != ""
 	ui.Column(c.Key("legacy-project-" + project.Project.ID)).FillWidth().MinWidth(0).Children(func() {
 		row := ui.ButtonBase(c).Label(project.Project.Title).FillWidth().MinWidth(0).Padding(design.Sp(1.5), design.Sp(2)).Cursor(ui.CursorPointer)
 		row.Children(func() {
@@ -341,4 +360,31 @@ func (m LegacyModel) ThemeIDOrDefault() string {
 		return m.ThemeID
 	}
 	return "default"
+}
+
+// filterLegacyProjects keeps projects whose title matches the query or that
+// have at least one matching request; request lists are narrowed to matches
+// unless the project title itself matched.
+func filterLegacyProjects(projectsList []LegacyProject, query string) []LegacyProject {
+	var out []LegacyProject
+	for _, project := range projectsList {
+		projectHit := strings.Contains(strings.ToLower(project.Project.Title), query)
+		lp := LegacyProject{Project: project.Project, Materials: project.Materials, Imported: project.Imported}
+		for _, req := range project.Requests {
+			haystack := strings.ToLower(req.Title)
+			if version := legacyRequestVersion(req); version != nil {
+				haystack += " " + strings.ToLower(version.Goal)
+			}
+			if projectHit || strings.Contains(haystack, query) {
+				lp.Requests = append(lp.Requests, req)
+			}
+		}
+		if projectHit || len(lp.Requests) > 0 {
+			if projectHit {
+				lp.Requests = project.Requests
+			}
+			out = append(out, lp)
+		}
+	}
+	return out
 }

@@ -28,6 +28,7 @@ import (
 	"whaleisle/internal/harness"
 	"whaleisle/internal/paths"
 	"whaleisle/internal/projectflow"
+	"whaleisle/internal/projectlegacy"
 	"whaleisle/internal/store/session"
 	"whaleisle/internal/ui/files"
 	"whaleisle/internal/ui/frame"
@@ -589,7 +590,7 @@ func (s *mainState) bindProjectLegacy(win *mygo.Window, m *frame.Model) {
 	}
 	state := s.legacyState
 	s.mu.Unlock()
-	model := ctl.Model(state, m.ThemeID, m.SystemDark, state.Expanded, func() {
+	model := buildLegacyModel(ctl, state, m.ThemeID, m.SystemDark, func() {
 		state.Expanded = !state.Expanded
 		if state.Expanded {
 			ctl.Load()
@@ -605,4 +606,42 @@ func (s *mainState) bindProjectLegacy(win *mygo.Window, m *frame.Model) {
 		}
 	}
 	m.ProjectsLegacy = model
+}
+
+// buildLegacyModel maps the controller's plain data onto the sidebar view
+// model — the app package never imports ui/projects.
+func buildLegacyModel(ctl *projectctl.LegacyController, state *projects.LegacyState, themeID string, systemDark bool, onToggle func()) projects.LegacyModel {
+	d := ctl.Data()
+	m := projects.LegacyModel{
+		State: state, ThemeID: themeID, SystemDark: systemDark,
+		Expanded: state != nil && state.Expanded, OnToggle: onToggle,
+		Loaded: d.Loaded, LockHeld: d.LockHeld, Busy: d.Busy,
+		Error: d.Error, Notice: d.Notice,
+		MemoryImported: d.MemoryImported,
+	}
+	for _, bot := range ctl.BotTargets() {
+		m.Bots = append(m.Bots, projects.LegacyBot{ID: bot.ID, Name: bot.Name})
+	}
+	for _, project := range d.Projects {
+		lp := projects.LegacyProject{Project: project, Imported: map[string]int{}}
+		for _, req := range d.Requests {
+			if req.ProjectID != project.ID {
+				continue
+			}
+			lp.Requests = append(lp.Requests, req)
+			key := fmt.Sprintf("%s/%s@%d", project.ID, req.ID, req.Revision)
+			if number, ok := d.Imported[key]; ok {
+				lp.Imported[fmt.Sprintf("%s@%d", req.ID, req.Revision)] = number
+			}
+		}
+		if project.StorageRoot != "" {
+			lp.Materials = projectlegacy.ListMaterials(project.StorageRoot)
+		}
+		m.Projects = append(m.Projects, lp)
+	}
+	m.OnImportRequest = ctl.ImportRequestAsync
+	m.OnImportAll = ctl.ImportAllAsync
+	m.OnImportMemory = ctl.ImportMemoryAsync
+	m.OnReadMaterial = ctl.ReadMaterial
+	return m
 }
