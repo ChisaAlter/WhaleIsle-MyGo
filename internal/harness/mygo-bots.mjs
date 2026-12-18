@@ -1021,11 +1021,13 @@ export function startDrainPoll(ctx, cache, intervalMs = 5000) {
       const result = await desktopBots('drain/pending', '', {}).catch(() => undefined);
       for (const row of Array.isArray(result?.rows) ? result.rows : []) {
         const wake = await wakeAgent(ctx, row.sessionId, row.prompt, RELAY_SOURCE).catch(() => ({ ok: false }));
-        // wake-done only on success: a failed wake keeps the row pending so
-        // the next poll retries — the durable handoff's whole point.
-        if (wake?.ok === true) {
-          await desktopBots('drain/wake-done', row.sessionId, { botId: row.botId }).catch(() => {});
-        }
+        // One-shot wake semantics like the plugin: the outcome is always
+        // reported; Go fails queued routine runs on rejection and keeps
+        // ordinary mail queued for a later explicit wake.
+        await desktopBots('drain/wake-done', row.sessionId, {
+          botId: row.botId,
+          accepted: wake?.ok === true,
+        }).catch(() => {});
       }
     })();
   }, intervalMs);
@@ -1047,12 +1049,146 @@ export function apply(ctx) {
   registerInboxDrain(ctx, cache);
   registerSessionEvents(ctx, cache);
   registerObjectiveReconcile(ctx, cache);
+  registerRoutineBridge(ctx, cache);
   startDrainPoll(ctx, cache);
   const toolWhen = {
     when: ({ agent }) => Boolean(cache.botForSession(sessionIdOf(agent))),
   };
-  for (const definition of [...memoryToolDefinitions(), ...a2aToolDefinitions(ctx, cache)]) {
+  for (const definition of [...memoryToolDefinitions(), ...a2aToolDefinitions(ctx, cache), routineNotepadToolDefinition(ctx, cache)]) {
     const undo = ctx.tools.register(definition, toolWhen);
     ctx.effect(() => undo, 'mygo.bots');
   }
+}
+
+// --- routines: status forwarding, settlement extraction, webhook, notepad --
+//
+// The Go scheduler owns due-scan/queue/history; the bridge owns everything
+// only the Host can see: live agent status, turn/end extraction for
+// settlement (the exact data settleReads pulls from snapshotEvents in
+// control-plane.js:575-631), the anonymous webhook prefix and the
+// routine_notepad tool.
+
+const SETTLE_LOOKBACK_ENDS = 8;
+const MAX_ROUTINE_OUTPUT = 8_000;
+
+// turnEndSummaries mirrors routineTurnOutput + the end extraction in
+// settleRuns: newest-first scan of the last few turn/ends with the turn's
+// assembled assistant text, capped like the plugin.
+export function turnEndSummaries(events, lookback = SETTLE_LOOKBACK_ENDS) {
+  const ends = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event?.type !== 'turn/end') continue;
+    const turn = Number(event.data?.turn) || 0;
+    if (turn <= 0) continue;
+    ends.push({
+      turn,
+      reasonKind: String(event.data?.reason?.kind ?? ''),
+      reasonMessage: String(event.data?.reason?.error?.message ?? event.data?.reason?.error?.detail ?? ''),
+      time: Number(event.time) || 0,
+    });
+  }
+  const recent = ends.slice(-lookback);
+  for (const end of recent) {
+    const parts = [];
+    for (const event of events) {
+      if (event?.type !== 'assistant/message' || Number(event.data?.turn) !== end.turn) continue;
+      const message = event.data?.message ?? event.data;
+      for (const block of Array.isArray(message?.content) ? message.content : []) {
+        if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+      }
+    }
+    end.output = parts.join('\n').trim().slice(0, MAX_ROUTINE_OUTPUT);
+  }
+  return recent;
+}
+
+export function registerRoutineBridge(ctx, cache) {
+  ctx.on?.('agent/status', ({ agent, status } = {}) => {
+    const sessionId = agent?.session?.id;
+    const bot = cache.botForSession(sessionId);
+    if (!bot) return;
+    desktopBots('routine/agent-status', sessionId, { status: String(status ?? '') }).catch(() => {});
+    if (status !== 'idle') return;
+    let events = [];
+    try {
+      events = typeof agent?.session?.snapshotEvents === 'function' ? agent.session.snapshotEvents() : [];
+    } catch {
+      events = [];
+    }
+    const ends = turnEndSummaries(events);
+    void desktopBots('routine/settle', sessionId, { ends }).catch(() => {});
+  });
+
+  // Webhook: same anonymous prefix + header contract as the plugin
+  // (control-plane.js:784-820). The token check itself is Go-side in
+  // constant time; the bridge is a pure forwarder with the plugin's exact
+  // status mapping.
+  const webServer = ctx.webServer ?? ctx.get?.('webServer');
+  if (webServer?.register) {
+    const register = () => webServer.register({
+      kind: 'prefix',
+      path: '/dshbot-hook',
+      async handler(req, res) {
+        const reply = (status) => { res.writeHead(status); res.end(); };
+        try {
+          const pathname = new URL(req.url ?? '/', 'http://x').pathname;
+          const match = /^\/dshbot-hook\/routine\/([^/]+)$/.exec(pathname);
+          if (!match || req.method !== 'POST') return reply(404);
+          const token = String(req.headers['x-dshbot-token'] ?? '');
+          if (!token) return reply(401);
+          const result = await desktopBots('routine/trigger', '', {
+            routineId: match[1],
+            token,
+          }).catch(() => undefined);
+          if (!result) return reply(409);
+          return reply(Number(result.status) || 409);
+        } catch {
+          return reply(404);
+        }
+      },
+    });
+    ctx.effect ? ctx.effect(() => register(), 'mygo.bots') : register();
+  }
+}
+
+export function routineNotepadToolDefinition(ctx, cache) {
+  return {
+    name: 'routine_notepad',
+    description: 'Read or edit the notepad of one of your own scheduled routines. The notepad persists between routine runs; keep short working notes there, not instructions. add appends an entry; replace and remove target one existing entry via match.',
+    timeoutMs: 10_000,
+    parameters: {
+      routineId: { type: 'string', required: true, description: 'Id of a routine owned by this bot.' },
+      action: { type: 'string', required: true, enum: ['read', 'add', 'replace', 'remove'], description: 'read returns the notepad; add appends an entry; replace and remove target one entry via match.' },
+      text: { type: 'string', description: 'Entry text for add and replace.' },
+      match: { type: 'string', description: 'Unique substring of the entry to replace or remove.' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean', required: true },
+          detail: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: value.ok ? `Done. ${value.detail}` : value.detail }],
+    },
+    async execute(args, exec) {
+      const sessionId = sessionIdOf(exec?.agent);
+      if (!sessionId || !cache?.botForSession(sessionId)) {
+        throw new Error('routine_notepad is only available in a 1:1 bot session');
+      }
+      try {
+        const result = await desktopBots('notepad', sessionId, {
+          routineId: String(args.routineId ?? ''),
+          action: String(args.action ?? ''),
+          text: args.text,
+          match: args.match,
+        }, exec?.signal);
+        return { ok: result.ok !== false, detail: String(result.detail ?? '') };
+      } catch (error) {
+        return { ok: false, detail: String(error?.message ?? error) };
+      }
+    },
+  };
 }

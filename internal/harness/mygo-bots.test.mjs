@@ -273,9 +273,9 @@ test('apply registers sections, hooks, guard and gated memory tools', () => {
   // unreachable; the cache simply stays cold.
   apply(ctx);
   assert.deepEqual(registrations.sections, ['dshbot:persona', 'dshbot:inbox', 'dshbot:teammates', 'dshbot:capabilities']);
-  assert.deepEqual(registrations.hooks, ['system-prompt/assemble', 'agent/request', 'agent/pre-step', 'session/event', 'agent/created', 'agent/status']);
+  assert.deepEqual(registrations.hooks, ['system-prompt/assemble', 'agent/request', 'agent/pre-step', 'session/event', 'agent/created', 'agent/status', 'agent/status']); // objective reconcile + routine settlement: the plugin registers agent/status three times the same way
   assert.equal(registrations.guards, 1);
-  assert.deepEqual(registrations.tools.map((t) => t.name), ['memory', 'remember', 'send_to_agent', 'delegate_to_agent', 'update_task', 'list_tasks']);
+  assert.deepEqual(registrations.tools.map((t) => t.name), ['memory', 'remember', 'send_to_agent', 'delegate_to_agent', 'update_task', 'list_tasks', 'routine_notepad']);
   // cold cache: memory tools are gated off (no bot resolvable)
   assert.equal(registrations.tools[0].when({ agent: { session: { id: 'x' } } }), false);
 });

@@ -1058,17 +1058,6 @@ func (s *Service) PutRoutine(r Routine) error {
 	})
 }
 
-// DeleteRoutine removes one routine row.
-func (s *Service) DeleteRoutine(id string) error {
-	return s.mutate(func(tx *tx) error {
-		if _, ok := s.routines[id]; !ok {
-			return wrapSentinel(ErrNotFound, "routine %s", id)
-		}
-		tx.deleteRoutine(id)
-		return nil
-	})
-}
-
 // PutTask stores one task row (data only; the A2A runtime is phase 6b).
 func (s *Service) PutTask(t Task) error {
 	return s.mutate(func(tx *tx) error {

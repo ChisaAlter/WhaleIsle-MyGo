@@ -432,6 +432,10 @@ func (s *Service) ClaimTurn(botID, sessionID string, turn int) (ClaimResult, err
 					if runChanged {
 						updated.RunSessionID = sessionID
 						updated.RunTurn = turn
+						// LastOutcome is the routine-level run state machine
+						// (queued → running → completed/failed): SettleRuns
+						// gates on it, so the claim must advance it too.
+						updated.LastOutcome = RunRunning
 						updated.UpdatedAt = at
 						tx.putRoutine(updated)
 					}

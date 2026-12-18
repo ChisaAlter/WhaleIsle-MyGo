@@ -116,6 +116,11 @@ func (s *Service) AttachNativeBots(service *bots.Service, backend *bots.Backend,
 		s.nativeBotsError = ""
 	}
 	s.mu.Unlock()
+	if backend != nil {
+		// The routine loop rides the backend activation like the plugin's
+		// 10s control.tick; suspension stops it through SuspendAll.
+		s.startRoutineScheduler()
+	}
 }
 
 // NativeBotsBackend returns the active native backend, or nil when the HTTP
@@ -167,7 +172,7 @@ func (s *Service) DispatchBotsFromHost(ctx context.Context, action, sessionID st
 		}
 		return nil, errors.New(loadErr)
 	}
-	if action == "catalog" || action == "drain/pending" {
+	if action == "catalog" || action == "drain/pending" || action == "routine/trigger" {
 		// Sessionless bridge cache feed and drain-poll listing; see
 		// Backend.DispatchBridged for the scope rationale.
 		return backend.DispatchBridged(ctx, action, "", payload)
