@@ -87,6 +87,7 @@ import (
 	settingsstore "whaleisle/internal/store/settings"
 	usagestore "whaleisle/internal/store/usage"
 	"whaleisle/internal/ui/assistant"
+	captainui "whaleisle/internal/ui/captain"
 	"whaleisle/internal/ui/boot"
 	browserpreviewui "whaleisle/internal/ui/browserpreview"
 	"whaleisle/internal/ui/chat"
@@ -431,6 +432,9 @@ type mainState struct {
 	schedulePanel         scheduleui.Panel
 	schedulePanelRendered bool
 
+	captainUI          *captainui.State
+	captainBotID       string
+	captainVersionSeen uint64
 	rightPaneTab       string
 	agentsPromptDraft  string
 	goalDraft          string
@@ -5516,6 +5520,7 @@ func mainView(c *ui.Context) {
 						FilePaneWidth:        &filePaneWidth,
 						RightPaneOpen:        filesPaneOpen,
 						RightPaneTab:         &rightPaneTab,
+						Captain:              state.buildCaptainModel(win, asstSvc, themeID, systemDark),
 						AgentsPromptDraft:    &agentsPromptDraft,
 						OnOpenAgentPaneDocument: func(paneID string, owner *session.Store, token uint64, address session.AgentSessionAddress, path string) {
 							state.openAgentPaneDocument(paneID, owner, token, address, path)

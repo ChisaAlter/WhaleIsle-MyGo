@@ -86,8 +86,11 @@ type Service struct {
 
 	proactivePanel proactivePanelState
 
-	captain          *captain.Service
-	captainLoadError string
+	captain              *captain.Service
+	captainLoadError     string
+	captainWriteBusy     bool
+	captainWriteError    string
+	captainWriteConflict bool
 
 	assistantTasks         dshbotstore.TaskControls
 	assistantRoutines      dshbotstore.RoutineControls
