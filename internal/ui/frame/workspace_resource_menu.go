@@ -19,7 +19,7 @@ type workspaceResourceEntry struct {
 // Pane operations never double as the only door into resource content.
 func workspaceResourceEntries(m Model) []workspaceResourceEntry {
 	var entries []workspaceResourceEntry
-	order := map[string]int{"files": 10, "host-terminal": 20, "browser": 30, "diff": 30, "agents": 40, "team": 45, "session-inspector-log": 60}
+	order := map[string]int{"files": 10, "host-terminal": 20, "browser": 30, "diff": 30, "agents": 40, "team": 45, "captain": 48, "session-inspector-log": 60}
 	route := func(kind, title, description string, icon *ui.SVG, disabled bool) {
 		entries = append(entries, workspaceResourceEntry{kind, title, description, icon, disabled || m.RightPaneTab == nil, func() { openWorkspaceResource(m, kind, nil) }})
 	}
@@ -28,6 +28,9 @@ func workspaceResourceEntries(m Model) []workspaceResourceEntry {
 	route("files", i18n.T(i18n.KeyRightPaneFiles), surfacesText("card.files.description"), conversationHeaderIcons["PanelLeftOutline"], false)
 	route("diff", i18n.T(i18n.KeyRightPaneDiff), surfacesText("card.diff.description"), conversationHeaderIcons["CodeOutline"], false)
 	route("agents", i18n.T(i18n.KeyRightPaneAgents), surfacesText("card.agents.description"), conversationHeaderIcons["AgentPresetOutline"], !selected && !standalone)
+	if m.Captain != nil {
+		route("captain", paneLabel("大肥鱼", "Captain"), paneLabel("打开大肥鱼工作条目", "Open Captain work items"), conversationHeaderIcons["UsersOutline"], false)
+	}
 	if standalone {
 		route("team", paneLabel("团队", "Team"), "", conversationHeaderIcons["UsersOutline"], false)
 	} else {
