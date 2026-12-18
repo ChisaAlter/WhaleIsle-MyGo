@@ -5,20 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 
 	"whaleisle/internal/credentials"
-	"whaleisle/internal/paths"
 )
 
 const (
@@ -295,9 +291,6 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 	tofu := t.tofu
 	mode := t.hostKeyMode
 	handshakeTimeout := t.handshakeTimeout
-	if handshakeTimeout <= 0 {
-		handshakeTimeout = defaultTunnelHandshakeTimeout
-	}
 	t.state = TunnelConnecting
 	t.err = ""
 	t.mu.Unlock()
@@ -312,132 +305,12 @@ func (t *TunnelSession) Connect(ctx context.Context) error {
 		return err
 	}
 
-	if strings.TrimSpace(cfg.Host) == "" {
-		return fail(fmt.Errorf("host required"))
-	}
-	if strings.TrimSpace(cfg.User) == "" {
-		return fail(fmt.Errorf("user required"))
-	}
-	var auth []ssh.AuthMethod
-	var agentConn net.Conn
-	if strings.TrimSpace(cfg.IdentityFile) != "" {
-		key, err := os.ReadFile(cfg.IdentityFile)
-		if err != nil {
-			return fail(err)
-		}
-		var signer ssh.Signer
-		if strings.TrimSpace(cfg.Passphrase) != "" {
-			signer, err = ssh.ParsePrivateKeyWithPassphrase(key, []byte(cfg.Passphrase))
-		} else {
-			signer, err = ssh.ParsePrivateKey(key)
-		}
-		if err != nil {
-			return fail(fmt.Errorf("parse key: %w", err))
-		}
-		auth = append(auth, ssh.PublicKeys(signer))
-	}
-	if cfg.Password != "" {
-		auth = append(auth, ssh.Password(cfg.Password))
-		if cfg.KeyboardInteractive {
-			password := cfg.Password
-			auth = append(auth, ssh.KeyboardInteractive(func(_ string, _ string, questions []string, _ []bool) ([]string, error) {
-				answers := make([]string, len(questions))
-				for i := range questions {
-					answers[i] = password
-				}
-				return answers, nil
-			}))
-		}
-	}
-	if cfg.UseAgent {
-		var err error
-		agentDialTimeout := 2 * time.Second
-		if handshakeTimeout < agentDialTimeout {
-			agentDialTimeout = handshakeTimeout
-		}
-		agentConn, err = dialSSHAgent(ctx, agentDialTimeout)
-		if err != nil {
-			if ctx.Err() != nil {
-				return fail(ctx.Err())
-			}
-			return fail(fmt.Errorf("ssh agent: %w", err))
-		}
-		defer agentConn.Close()
-		auth = append(auth, ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers))
-	}
-	if len(auth) == 0 {
-		return fail(fmt.Errorf("identityFile, password or SSH agent required"))
-	}
-	port := cfg.Port
-	if port <= 0 {
-		port = 22
-	}
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(port))
-	if strings.TrimSpace(kh) == "" {
-		kh = KnownHostsPath(paths.UserDataDir())
-	}
-	if strings.TrimSpace(cfg.HostKeyMode) != "" {
-		mode = NormalizeHostKeyMode(cfg.HostKeyMode)
-	}
-	if mode == "" {
-		mode = HostKeyAcceptNew
-		if !tofu {
-			mode = HostKeyVerify
-		}
-	}
-	hostKeyCB, err := NewHostKeyCallback(HostKeyOptions{Path: kh, TrustOnFirstUse: tofu, Mode: mode})
-	if err != nil {
-		return fail(err)
-	}
-	sshCfg := &ssh.ClientConfig{
-		User:            cfg.User,
-		Auth:            auth,
-		HostKeyCallback: hostKeyCB,
-		Timeout:         handshakeTimeout,
-	}
-	dialer := net.Dialer{Timeout: handshakeTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
-		return fail(err)
-	}
-	// ClientConfig.Timeout only covers ssh.Dial's TCP dial, not NewClientConn.
-	// Bound the handshake itself via socket deadlines for handshakeTimeout, and
-	// let AfterFunc enforce ctx cancellation/deadlines so an identical ctx
-	// deadline does not race netpoll timers and hide ctx.Err().
-	deadline := time.Now().Add(handshakeTimeout)
-	if err := conn.SetDeadline(deadline); err != nil {
-		_ = conn.Close()
-		return fail(err)
-	}
-	if agentConn != nil {
-		if err := agentConn.SetDeadline(deadline); err != nil {
-			_ = conn.Close()
-			return fail(fmt.Errorf("ssh agent deadline: %w", err))
-		}
-	}
-	stopHandshakeCancel := context.AfterFunc(ctx, func() {
-		_ = conn.Close()
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
+	client, err := DialClient(ctx, cfg, DialOptions{
+		KnownHostsFile: kh, TrustOnFirstUse: tofu, HostKeyMode: mode, HandshakeTimeout: handshakeTimeout,
 	})
-	c, chans, reqs, err := ssh.NewClientConn(conn, addr, sshCfg)
-	stopHandshakeCancel()
-	if agentConn != nil {
-		_ = agentConn.Close()
-	}
 	if err != nil {
-		_ = conn.Close()
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
 		return fail(err)
 	}
-	_ = conn.SetDeadline(time.Time{})
-	client := ssh.NewClient(c, chans, reqs)
 
 	var forwards []string
 	if fwd := strings.TrimSpace(cfg.LocalForward); fwd != "" {

@@ -15,15 +15,18 @@ const padX, padY = 6, 4
 // rowCache is what a row of the screen draws, made when it changes:
 // backgrounds, runs of glyphs, lines and drawn characters, in cells.
 type rowCache struct {
-	ok    bool
-	bgs   []bgSpan
-	runs  []glyphRun
-	decos []deco
-	boxes []boxCell
-	selA  int
-	selB  int
-	sel   bool
-	wide  []int16 // the columns of wide characters
+	ok       bool
+	bgs      []bgSpan
+	runs     []glyphRun
+	decos    []deco
+	boxes    []boxCell
+	selA     int
+	selB     int
+	sel      bool
+	wide     []int16 // the columns of wide characters
+	semantic vt.SemanticPromptState
+	failed   bool
+	row      int
 }
 
 type bgSpan struct {
@@ -124,11 +127,12 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		v.searchSpans = v.searchSpans[:v.rows]
 	}
 	v.searchMarkerRows, v.searchActiveRow = t.collectVisibleSearchSpansLocked(int(v.scrollbar.Offset), v.rows, v.searchSpans)
-	t.mu.Unlock()
 	rs := t.rs
 	if !held {
 		rs.EndUpdate()
 	}
+	commands := t.commandSnapshotLocked()
+	t.mu.Unlock()
 	colors := rs.Colors()
 	full := rs.Dirty() == vt.Full || colors != v.colors
 	v.colors, v.cursor = colors, rs.Cursor()
@@ -137,12 +141,38 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		v.lines = append(v.lines[:0], make([]rowCache, rows)...)
 		full = true
 	}
+	var commandIDs map[int]vt.RowID
+	commandDrift := false
 	rs.Rows()
 	for y := 0; y < rows && rs.NextRow(); y++ {
 		line := &v.lines[y]
+		semantic := rs.RowSemanticPrompt()
 		if full || !line.ok || rs.RowDirty() {
 			v.buildRow(line, rs, cols)
 		}
+		line.semantic = semantic
+		line.row = int(v.scrollbar.Offset) + y
+		line.failed = false
+		for _, prompt := range commands.prompts {
+			if prompt.row != line.row {
+				continue
+			}
+			id := rs.RowID()
+			if semantic != vt.RowSemanticPrompt || (prompt.hasID && prompt.id != id) {
+				commandDrift = true
+				continue
+			}
+			if !prompt.hasID {
+				if commandIDs == nil {
+					commandIDs = map[int]vt.RowID{}
+				}
+				commandIDs[prompt.row] = id
+			}
+			line.failed = commands.exits[line.row] != 0
+		}
+	}
+	if commandDrift || len(commandIDs) != 0 {
+		t.finishCommandValidation(commands, commandIDs, commandDrift)
 	}
 	rs.Clean()
 	v.draw(p, r)
@@ -418,11 +448,21 @@ func (v *view) draw(p *ui.Painter, r ui.Rect) {
 	if searchActive.A == 0 {
 		searchActive = ui.RGBA(255, 152, 0, 0.62)
 	}
+	separator := color(v.colors.Foreground).Alpha(0.18)
+	failed := color(v.colors.Palette[9])
 	for y := range v.lines {
 		line := &v.lines[y]
 		ry := oy + float32(y)*ch
 		for _, b := range line.bgs {
 			p.Fill(ui.Rect{X: ox + float32(b.x0)*cw, Y: ry, W: float32(b.x1-b.x0) * cw, H: ch}, b.c, 0)
+		}
+		if line.semantic == vt.RowSemanticPrompt {
+			if line.row > 0 {
+				p.Fill(ui.Rect{X: ox, Y: ry, W: float32(v.cols) * cw, H: 1 / s}, separator, 0)
+			}
+			if line.failed {
+				p.Fill(ui.Rect{X: ox - 4/s, Y: ry + 2/s, W: 2 / s, H: ch - 4/s}, failed, 0)
+			}
 		}
 		if y < len(v.searchSpans) {
 			for _, m := range v.searchSpans[y] {
