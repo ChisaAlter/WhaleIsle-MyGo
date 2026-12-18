@@ -85,6 +85,12 @@ func TestDSK10ReboundCommandsKeepInputOwnership(t *testing.T) {
 			continue
 		}
 		binding := chord.PhysicalBinding()
+		if command.ID == "terminal.focusLeave" {
+			if binding == nil || binding.Code != "F6" || len(binding.Modifiers) != 0 {
+				t.Fatal("terminal.focusLeave default is not unmodified physical F6", binding)
+			}
+			continue
+		}
 		if binding == nil || binding.Code == "" || len(binding.Modifiers) == 0 {
 			t.Fatal("default cannot map to a physical native binding", command.ID, binding)
 		}
