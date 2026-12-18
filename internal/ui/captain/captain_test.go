@@ -387,3 +387,109 @@ func TestEnglishLocale(t *testing.T) {
 }
 
 func registeredBoth(key string) bool { return i18n.Registered(key) }
+
+func TestOverviewDecisionsSection(t *testing.T) {
+	m, _ := fixtureModel()
+	m.Snapshot.Decisions = []Decision{
+		{Actor: "owner", Decision: "answered", Notes: "go with alpha", ItemNumber: 1, At: testNow - 5*60*1000},
+		{Actor: "worker:wd-1", Decision: "verified", Evidence: "cmd=go test ./... exit=0 ok", ItemNumber: 2, At: testNow - 60*60*1000},
+	}
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	for _, label := range []string{"决策记录 2", "你 · 已答复 #1", "go with alpha", "worker:wd-1 · 已验证 #2"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("missing %q in decisions section", label)
+		}
+	}
+	// Empty ledger hides the section entirely.
+	m2, _ := fixtureModel()
+	tt2 := newTester(&m2, 380, 900)
+	tt2.Frame()
+	if _, ok := tt2.Find("决策记录"); ok {
+		t.Fatal("empty ledger must not render the section")
+	}
+}
+
+func planApprovalModel(t *testing.T) (Model, *State) {
+	t.Helper()
+	m, st := fixtureModel()
+	item := Item{
+		UID: "wi-plan", Number: 21, Title: "批准计划：发布前检查", Status: StatusNeedsYou,
+		AssigneeKind: "owner", Revision: 1, UpdatedAt: testNow - 5*60*1000,
+		Description: "房间「crew」的机器人提交了执行计划（第 1 版）。",
+		Links:       []Link{{Kind: "plan", Ref: "plan:rp-1"}},
+	}
+	m.Snapshot.Items = append(m.Snapshot.Items, item)
+	st.OpenUID = item.UID
+	m.Snapshot.Detail = &Detail{Item: item, Events: []Event{}}
+	return m, st
+}
+
+func TestPlanApprovalItemShowsPlanActions(t *testing.T) {
+	m, _ := planApprovalModel(t)
+	approved := ""
+	m.OnPlanApprove = func(uid string) { approved = uid }
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	if _, ok := tt.Find("批准计划"); !ok {
+		t.Fatal("missing 批准计划")
+	}
+	if _, ok := tt.Find("驳回"); !ok {
+		t.Fatal("missing 驳回")
+	}
+	// The generic accept flow is replaced on approval items: accepting the
+	// item directly would close the question without starting execution.
+	if _, ok := tt.Find("验收通过"); ok {
+		t.Fatal("generic accept visible on a plan approval item")
+	}
+	if err := tt.Click("批准计划"); err != nil {
+		t.Fatal(err)
+	}
+	if approved != "wi-plan" {
+		t.Fatalf("approve = %q", approved)
+	}
+}
+
+func TestPlanRejectDialogRequiresReason(t *testing.T) {
+	m, st := planApprovalModel(t)
+	rejected := false
+	m.OnPlanReject = func(uid, reason string) { rejected = true }
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	if err := tt.Click("驳回"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !st.RejectOpen {
+		t.Fatal("reject dialog did not open")
+	}
+	if _, ok := tt.Find("驳回原因（必填）"); !ok {
+		t.Fatal("missing reason field")
+	}
+	if err := tt.Click("确认驳回"); err == nil {
+		tt.Frame()
+		if rejected {
+			t.Fatal("reject fired without a reason")
+		}
+	}
+}
+
+func TestPlanStepItemKeepsGenericActions(t *testing.T) {
+	// A step item (plan link with a step suffix, bot assignee) is ordinary
+	// work: the plan buttons must not appear.
+	m, _ := fixtureModel()
+	item := Item{
+		UID: "wi-step", Number: 22, Title: "write tests", Status: StatusNeedsYou,
+		AssigneeKind: "owner", Revision: 1, UpdatedAt: testNow,
+		Links: []Link{{Kind: "plan", Ref: "plan:rp-1/step-1"}},
+	}
+	m.Snapshot.Items = append(m.Snapshot.Items, item)
+	m.Snapshot.Detail = &Detail{Item: item, Events: []Event{}}
+	st := &State{OpenUID: item.UID}
+	m.State = st
+	tt := newTester(&m, 380, 900)
+	tt.Frame()
+	if _, ok := tt.Find("批准计划"); ok {
+		t.Fatal("plan buttons visible on a step item")
+	}
+}

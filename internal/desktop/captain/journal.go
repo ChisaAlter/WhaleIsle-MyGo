@@ -23,6 +23,7 @@ type record struct {
 	Receipt   *storedReceipt   `json:"receipt,omitempty"`
 	Execution *Execution       `json:"execution,omitempty"`
 	Cleanup   *WorktreeCleanup `json:"cleanup,omitempty"`
+	Decision  *Decision        `json:"decision,omitempty"`
 }
 
 type storedReceipt struct {
@@ -53,6 +54,8 @@ type Service struct {
 	executions     map[string]*Execution
 	execOrder      []string
 	cleanups       map[string]*WorktreeCleanup
+	decisions      map[string][]Decision
+	turnGates      map[string]*turnGateState
 	subs           map[chan struct{}]bool
 	sshExecFactory func(ctx context.Context, machine SSHMachine) (SSHExecutor, error)
 	sshMirrorRoot  string
@@ -84,6 +87,8 @@ func Open(userData string) (*Service, error) {
 		nextNumber: 1,
 		executions: map[string]*Execution{},
 		cleanups:   map[string]*WorktreeCleanup{},
+		decisions:  map[string][]Decision{},
+		turnGates:  map[string]*turnGateState{},
 	}
 	f, err := os.Open(s.path)
 	if os.IsNotExist(err) {
@@ -165,6 +170,11 @@ func (s *Service) applyRecord(rec record) error {
 		}
 		c := *rec.Cleanup
 		s.cleanups[c.DispatchID] = &c
+	case "decision":
+		if rec.Decision == nil || rec.Decision.BotID == "" || rec.Decision.Decision == "" {
+			return fmt.Errorf("invalid persisted decision")
+		}
+		s.decisions[rec.Decision.BotID] = append(s.decisions[rec.Decision.BotID], *rec.Decision)
 	case "":
 		return fmt.Errorf("record type is required")
 	}

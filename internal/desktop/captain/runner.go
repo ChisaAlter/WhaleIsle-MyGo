@@ -186,6 +186,9 @@ func (r *WorkRunner) runLifecycle(ctx context.Context, dispatchID string) {
 		Cwd:       workerCwd,
 		Title:     x.Spec.Title,
 		Prompt:    FormatWorkerPrompt(x.Spec, workerCwd),
+		RecordPreset: func(preset, note string) {
+			r.service.RecordWorkPreset(dispatchID, x.AttemptEpoch, preset, note)
+		},
 	})
 	if runErr != nil {
 		if ctx.Err() != nil {

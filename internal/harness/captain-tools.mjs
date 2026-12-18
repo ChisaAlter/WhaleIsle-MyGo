@@ -226,6 +226,18 @@ export function botItemsToolDefinitions() {
       },
       'work/status',
       args => commandFields({}, args, ['dispatchId'])),
+    makeTool('bot_decisions_read',
+      'Read your decision ledger: owner answers, accepts, cancels, merges, discards and worker settlement outcomes, newest first. Use it to recall what the owner decided.',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          itemUid: { type: 'string', description: 'Restrict to decisions of one work item (uid or #number).' },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Max rows (default 20).' },
+        },
+      },
+      'decisions/read',
+      args => commandFields({}, args, ['itemUid', 'limit'])),
   ];
 }
 
@@ -262,6 +274,77 @@ async function probeBotSession(sessionId) {
   }
 }
 
+// The turn-end gate listener. One serial agent/turn-stopping dispatch per
+// ending turn: the listener forwards the Host turn identity, the turn/start
+// wall time and the turn's assistant text to Go, and steers at most one
+// structured message back when obligations come back. It never throws out of
+// the listener and never blocks past the desktop call's 15s deadline — every
+// failure mode fails open, letting the turn end.
+export function makeTurnStoppingListener(gate) {
+  return async payload => {
+    try {
+      const agent = payload?.agent;
+      const turn = payload?.turn;
+      const sessionId = agent?.id;
+      if (!sessionId || typeof agent?.steer !== 'function') return;
+      if (!(await gate(agent))) return;
+      const events = typeof agent.session?.snapshotEvents === 'function'
+        ? agent.session.snapshotEvents()
+        : [];
+      let turnStartedAt = 0;
+      const texts = [];
+      for (const event of events) {
+        if (event?.type === 'turn/start' && event.data?.turn === turn) {
+          turnStartedAt = event.time ?? 0;
+        }
+        if (event?.type === 'assistant/message' && event.data?.turn === turn) {
+          for (const block of event.data?.message?.content ?? []) {
+            if (block?.type === 'text' && typeof block.text === 'string') texts.push(block.text);
+          }
+        }
+      }
+      const text = texts.join('\n').slice(-8000);
+      const result = await desktopCaptain('turn/check', sessionId, { turn, turnStartedAt, text });
+      const obligations = result?.obligations;
+      if (!Array.isArray(obligations) || obligations.length === 0) return;
+      agent.steer({
+        id: `turn-stopping-gate:${sessionId}:${turn}:${result.intercepts ?? 0}`,
+        role: 'user',
+        content: [{ type: 'text', text: formatObligationGuidance(obligations) }],
+        source: {
+          kind: 'mygo-captain:turn-stopping-gate',
+          obligationIds: obligations.map(obligation => `needs-you:decision:${obligation.itemUid}`),
+          phase: 'needs-you-presentation',
+          reason: 'unpresented_mandatory_needs_you',
+        },
+      });
+    } catch {
+      // Fail open by design: a gate error must never wedge or crash the turn.
+    }
+  };
+}
+
+// Bilingual guidance, mirroring Wisle's unpresented-mandatory-decision
+// intercept text: present each blocking decision with its question and
+// options before concluding.
+function formatObligationGuidance(obligations) {
+  const lines = [];
+  for (const obligation of obligations) {
+    let line = `- #${obligation.number} ${obligation.title}`;
+    if (obligation.question) line += `\n  问题 / Question: ${obligation.question}`;
+    if (Array.isArray(obligation.options) && obligation.options.length > 0) {
+      line += `\n  选项 / Options: ${obligation.options.join(' | ')}`;
+    }
+    lines.push(line);
+  }
+  return [
+    '你在本轮提出了需要你所有者决策的阻塞问题，但在结束语中没有呈现它们。在总结本轮之前，请先把以下待决事项连同问题与选项明确呈现给用户（引用形如 #N 的编号）；只有呈现后才能结束本轮。',
+    'You raised blocking decisions that need the owner this turn but did not present them before concluding. Present each pending decision below to the user with its question and options (reference them as #N) before ending this turn.',
+    '',
+    ...lines,
+  ].join('\n');
+}
+
 export function apply(ctx) {
   const gate = makeBotSessionGate(probeBotSession);
   for (const definition of botItemsToolDefinitions()) {
@@ -270,4 +353,5 @@ export function apply(ctx) {
     });
     ctx.effect(() => undo, 'mygo.captain-items');
   }
+  ctx.on('agent/turn-stopping', makeTurnStoppingListener(gate));
 }

@@ -314,3 +314,25 @@ func slugify(text string) string {
 	}
 	return strings.Trim(b.String(), "-")
 }
+
+// RecordWorkPreset journals the worker session's applied access mode on the
+// execution, conditional on the attempt epoch so a late record from a
+// previous attempt cannot overwrite a newer one. A stale record is a no-op.
+func (s *Service) RecordWorkPreset(dispatchID string, epoch int, preset, note string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x, ok := s.executions[dispatchID]
+	if !ok || x.AttemptEpoch != epoch || x.Terminal() {
+		return
+	}
+	updated := *x
+	updated.PermissionPreset = preset
+	updated.PermissionNote = note
+	updated.UpdatedAt = s.now().UnixMilli()
+	if err := s.commit(record{Type: "execution", Execution: &updated}); err != nil {
+		return
+	}
+	s.executions[dispatchID] = &updated
+	s.version++
+	s.notifySubsLocked()
+}
