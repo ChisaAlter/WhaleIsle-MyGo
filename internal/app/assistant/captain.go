@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"whaleisle/internal/desktop/bots"
 	"whaleisle/internal/desktop/captain"
 )
 
@@ -92,6 +93,13 @@ func (s *Service) DispatchCaptainFromHost(ctx context.Context, action, sessionID
 		// authoritative session→bot mapping.
 		if item, ok := backend.Service().ItemBySession(sessionID); ok && item.Kind != "room" {
 			botID = item.ID
+		} else if _, memberBotID, decoded := bots.GroupMemberSessionIdentity(sessionID); decoded && memberBotID != "" {
+			// Group member sessions carry no catalog item; the executing
+			// member IS a catalog bot (needed so plan-step member turns can
+			// update their work items through bot_items_*).
+			if _, found := backend.Service().Item(memberBotID); found {
+				botID = memberBotID
+			}
 		}
 	} else if roster != nil {
 		botID = roster.BotIDForSession(sessionID)
