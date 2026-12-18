@@ -34,27 +34,43 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 			Title        string       `json:"title"`
 			Description  string       `json:"description"`
 			MemberBotIDs []string     `json:"memberBotIds,omitempty"`
-			Hidden       bool         `json:"hidden"`
+			// Objective/intent fields feed the bridge's goal reconcile loop
+			// (objective.js registerObjective); memoryReview gates the tick.
+			Objective          string `json:"objective,omitempty"`
+			ObjectiveMaxRounds int    `json:"objectiveMaxRounds,omitempty"`
+			ObjectiveControl   string `json:"objectiveControl,omitempty"`
+			MemoryReview       bool   `json:"memoryReview"`
+			Hidden             bool   `json:"hidden"`
 		}
 		entries := []entry{}
 		for _, candidate := range b.svc.Items() {
 			entries = append(entries, entry{
-				Capabilities: candidate.Capabilities,
-				Model:        candidate.Model,
-				ID:           candidate.ID,
-				Kind:         candidate.Kind,
-				SessionID:    candidate.SessionID,
-				Name:         candidate.Name,
-				Title:        candidate.Title,
-				Description:  candidate.Description,
-				MemberBotIDs: candidate.MemberBotIDs,
-				Hidden:       candidate.Hidden,
+				Capabilities:       candidate.Capabilities,
+				Model:              candidate.Model,
+				ID:                 candidate.ID,
+				Kind:               candidate.Kind,
+				SessionID:          candidate.SessionID,
+				Name:               candidate.Name,
+				Title:              candidate.Title,
+				Description:        candidate.Description,
+				MemberBotIDs:       candidate.MemberBotIDs,
+				Objective:          candidate.Objective,
+				ObjectiveMaxRounds: candidate.ObjectiveMaxRounds,
+				ObjectiveControl:   candidate.ObjectiveControl,
+				MemoryReview:       candidate.MemoryReview,
+				Hidden:             candidate.Hidden,
 			})
 		}
 		return map[string]any{
 			"revision": b.revision(),
 			"items":    entries,
 		}, nil
+	}
+	if action == "drain/pending" {
+		// Sessionless like catalog: the drain poll lists seam-originated
+		// wakes for every bot — the same in-process scope exposure the
+		// plugin gives its own drain loop.
+		return map[string]any{"rows": b.svc.DrainPending()}, nil
 	}
 	item, ok := b.svc.Item(botID)
 	if !ok {
@@ -115,6 +131,252 @@ func (b *Backend) DispatchBridged(ctx context.Context, action, botID string, pay
 			return nil, errors.New("memory ops are required")
 		}
 		return b.ApplyMemoryTool(botID, in.Ops)
+
+	case "inbox/section":
+		// The dshbot:inbox section body (order 21), prefetched by the bridge
+		// like the persona pieces because section text is synchronous.
+		return map[string]any{"text": b.svc.InboxSectionText(botID)}, nil
+
+	case "a2a/send":
+		var in struct {
+			TargetID string `json:"targetId"`
+			Text     string `json:"text"`
+			Priority bool   `json:"priority"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		return b.svc.SendA2AMessage(botID, strings.TrimSpace(in.TargetID), in.Text, in.Priority)
+
+	case "a2a/delegate":
+		var in struct {
+			TargetID        string   `json:"targetId"`
+			Task            string   `json:"task"`
+			Constraints     []string `json:"constraints"`
+			SuccessCriteria string   `json:"successCriteria"`
+			IdempotencyKey  string   `json:"idempotencyKey"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		return b.svc.DelegateTask(botID, strings.TrimSpace(in.TargetID), in.Task, in.Constraints, in.SuccessCriteria, in.IdempotencyKey)
+
+	case "a2a/update-task":
+		var in struct {
+			TaskID  string `json:"taskId"`
+			Status  string `json:"status"`
+			Summary string `json:"summary"`
+			Error   string `json:"error"`
+			Turn    int    `json:"turn"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		return b.svc.UpdateTask(botID, strings.TrimSpace(in.TaskID), in.Status, in.Summary, in.Error, item.SessionID, in.Turn)
+
+	case "a2a/list-tasks":
+		var in struct {
+			TaskID string `json:"taskId"`
+			Status string `json:"status"`
+			Limit  int    `json:"limit"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, err
+			}
+		}
+		return b.svc.ListTasks(botID, strings.TrimSpace(in.TaskID), strings.TrimSpace(in.Status), in.Limit), nil
+
+	case "a2a/notify-result":
+		var in struct {
+			TargetBotID string   `json:"targetBotId"`
+			Keys        []string `json:"keys"`
+			Accepted    bool     `json:"accepted"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		target := strings.TrimSpace(in.TargetBotID)
+		if target == "" {
+			return nil, invalid("target bot id")
+		}
+		if err := b.svc.NotifyWakeResult(target, in.Keys, in.Accepted, botID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "inbox/claim":
+		var in struct {
+			Turn int `json:"turn"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		if in.Turn <= 0 {
+			return nil, invalid("turn")
+		}
+		return b.svc.ClaimTurn(botID, item.SessionID, in.Turn)
+
+	case "inbox/turn-end":
+		var in struct {
+			Turn          int    `json:"turn"`
+			ReasonKind    string `json:"reasonKind"`
+			ReasonMessage string `json:"reasonMessage"`
+			Relay         bool   `json:"relay"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		result, err := b.svc.TurnEnd(botID, item.SessionID, in.Turn, in.ReasonKind, in.ReasonMessage)
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
+
+	case "drain/wake-done":
+		var in struct {
+			BotID string `json:"botId"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		target := strings.TrimSpace(in.BotID)
+		if target == "" {
+			return nil, invalid("bot id")
+		}
+		if err := b.svc.DrainWakeDone(target); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "activity/event":
+		var in struct {
+			Events []ActivityEventInput `json:"events"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		for _, event := range in.Events {
+			if err := b.svc.RecordActivityEvent(botID, event); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "review/tick":
+		var in struct {
+			Every int `json:"every"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, err
+			}
+		}
+		due, on, err := b.svc.ReviewTurnTick(botID, in.Every)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"due": due, "memoryReview": on}, nil
+
+	case "review/cursor":
+		home, err := b.memoryHome()
+		if err != nil {
+			return nil, err
+		}
+		exists, seq := ReadReviewCursor(home, botID)
+		return map[string]any{"exists": exists, "seq": seq}, nil
+
+	case "review/prompt-data":
+		// Assembles the exact review prompt from Go-owned state; the bridge
+		// only adds the excerpt it windowed with the cursor.
+		var in struct {
+			Excerpt string `json:"excerpt"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		home, err := b.memoryHome()
+		if err != nil {
+			return nil, err
+		}
+		tracks, err := b.svc.ReadMemory(home, botID)
+		if err != nil {
+			return nil, err
+		}
+		fresh, ok := b.svc.Item(botID)
+		if !ok {
+			return nil, wrapSentinel(ErrNotFound, "bot %s", botID)
+		}
+		prompt := BuildReviewPrompt(ReviewPromptInput{
+			BotMemory:  tracks["bot"].Text,
+			UserMemory: tracks["user"].Text,
+			WorkNotes:  fresh.WorkNotes,
+			Excerpt:    in.Excerpt,
+		})
+		return map[string]any{
+			"system": ReviewSystemPrompt,
+			"prompt": prompt,
+		}, nil
+
+	case "review/apply":
+		// Raw model ops in; sanitize (scanner + [auto] prefix + caps) and
+		// apply through the memory service, then advance the cursor — the
+		// exact ordering of memory-review.js runReview, including the
+		// MEMORY_FULL cursor advance.
+		var in struct {
+			Ops         []ReviewOpInput `json:"ops"`
+			ConsumedSeq int             `json:"consumedSeq"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		home, err := b.memoryHome()
+		if err != nil {
+			return nil, err
+		}
+		ops := SanitizeReviewOps(in.Ops)
+		applied := 0
+		memoryFull := false
+		if len(ops) > 0 {
+			result, err := b.svc.ApplyMemoryOps(home, botID, ops, nil, b.memoryLimits())
+			if err != nil {
+				if memErr, ok := err.(*MemoryError); ok && memErr.Code == "MEMORY_FULL" {
+					memoryFull = true
+				} else {
+					return nil, err
+				}
+			} else {
+				applied = result.Applied
+			}
+		}
+		if in.ConsumedSeq >= 0 {
+			if err := WriteReviewCursor(home, botID, in.ConsumedSeq); err != nil {
+				return nil, err
+			}
+		}
+		// Applied review notes count as consumed work: the ring clears once
+		// the extractor saw it, matching the plugin's process-local ring
+		// being freshest-only. The plugin never clears explicitly — entries
+		// age out by cap; keep the same here (no clearing).
+		return map[string]any{"applied": applied, "memoryFull": memoryFull}, nil
+
+	case "objective/report":
+		var in struct {
+			Phase      string `json:"phase"`
+			Activation string `json:"activation"`
+			Rounds     int    `json:"rounds"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		if err := b.svc.ReportObjectiveMirror(botID, ObjectiveMirror{
+			Phase:      in.Phase,
+			Activation: in.Activation,
+			Rounds:     in.Rounds,
+		}); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
 
 	case "notepad":
 		// routine_notepad is a routine-runtime tool; the routine runtime is
