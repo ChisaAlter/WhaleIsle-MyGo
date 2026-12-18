@@ -161,6 +161,7 @@ const (
 	WorkFailed      = "failed"
 	WorkCanceled    = "canceled"
 	WorkInterrupted = "interrupted"
+	WorkParked      = "parked"
 )
 
 // Execution is the view projection of one worker execution.
@@ -187,11 +188,20 @@ type Execution struct {
 	Ahead           int
 	Merged          bool
 	Discarded       bool
+
+	// Carrier facts: "local" or "ssh"; SSHMachine is the display name of
+	// the remote machine, RemoteWT the remote worktree path.
+	Carrier    string
+	SSHMachine string
+	RemoteWT   string
+	// Parking facts while the machine is unreachable.
+	ParkedReason   string
+	ParkedDeadline int64
 }
 
 // Active mirrors the domain's concurrency-relevant states.
 func (x Execution) Active() bool {
-	return x.State == WorkQueued || x.State == WorkRunning || x.State == WorkVerifying
+	return x.State == WorkQueued || x.State == WorkRunning || x.State == WorkVerifying || x.State == WorkParked
 }
 
 // Inspection is the view projection of the on-demand merge-review facts.

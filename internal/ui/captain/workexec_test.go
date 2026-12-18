@@ -296,3 +296,75 @@ func TestExecutionDetailConflictError(t *testing.T) {
 		}
 	}
 }
+
+func TestExecutionDetailSSHCarrierFacts(t *testing.T) {
+	m, st := fixtureExecDetailModel()
+	x := m.Snapshot.ExecDetail.Execution
+	x.Carrier = "ssh"
+	x.SSHMachine = "mirror@devbox"
+	x.RemoteWT = "/home/mirror/.whaleisle-captain/worktrees/wd-done1"
+	m.Snapshot.ExecDetail.Execution = x
+	_ = st
+	tt := newTester(&m, 760, 900)
+	tt.Frame()
+	for _, label := range []string{"执行位置", "SSH：mirror@devbox", "远端工作区", "/home/mirror/.whaleisle-captain/worktrees/wd-done1"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("missing %q in ssh execution detail", label)
+		}
+	}
+
+	// Local executions show 本机 instead and no remote worktree row.
+	m2, _ := fixtureExecDetailModel()
+	tt2 := newTester(&m2, 760, 900)
+	tt2.Frame()
+	if _, ok := tt2.Find("本机"); !ok {
+		t.Fatal("local carrier must render 本机")
+	}
+	if _, ok := tt2.Find("远端工作区"); ok {
+		t.Fatal("local executions never show a remote worktree row")
+	}
+}
+
+func TestExecutionDetailParkedState(t *testing.T) {
+	m, st := fixtureExecModel()
+	x := m.Snapshot.Executions[0]
+	x.State = WorkParked
+	x.Carrier = "ssh"
+	x.SSHMachine = "mirror@devbox"
+	x.ParkedReason = "node_offline"
+	x.ParkedDeadline = testNow + 25*60*1000
+	st.OpenDispatch = x.DispatchID
+	m.Snapshot.ExecDetail = &ExecDetail{Execution: x, Inspection: Inspection{Loading: true}}
+	tt := newTester(&m, 760, 900)
+	tt.Frame()
+	if _, ok := tt.Find("已挂起"); !ok {
+		t.Fatal("parked state badge missing")
+	}
+	if _, ok := tt.Find("挂起中无法停止；机器恢复或截止后自动结束"); !ok {
+		t.Fatal("parked stop explanation missing")
+	}
+	// Merge and stop are disabled while parked: clicking neither fires.
+	stopped, merged := "", ""
+	m.OnWorkStop = func(string) { stopped = "x" }
+	m.OnWorkMerge = func(string, string, string) { merged = "x" }
+	if err := tt.Click("停止"); err == nil {
+		tt.Frame()
+	}
+	if stopped != "" {
+		t.Fatal("stop must be disabled while parked")
+	}
+	if err := tt.Click("合并到 HEAD"); err == nil {
+		tt.Frame()
+	}
+	if merged != "" {
+		t.Fatal("merge must be disabled while parked")
+	}
+	// The parked execution still lists in the overview's active section.
+	m3, _ := fixtureExecModel()
+	m3.Snapshot.Executions[0].State = WorkParked
+	tt3 := newTester(&m3, 380, 900)
+	tt3.Frame()
+	if _, ok := tt3.Find("限流模块重试改造"); !ok {
+		t.Fatal("parked execution must stay in the active workers section")
+	}
+}

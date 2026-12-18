@@ -173,6 +173,14 @@ func executionDetailView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 				}
 			})
 
+			if x.State == WorkParked {
+				when := ""
+				if x.ParkedDeadline > 0 {
+					when = clockTime(x.ParkedDeadline)
+				}
+				pagekit.Note(c, coss.AlertWarning, tr("work.parkedNote", "{reason}", x.ParkedReason, "{time}", when), "", nil)
+			}
+
 			executionActions(c, m, st, d, t)
 
 			if !st.DiffClosed {
@@ -218,6 +226,14 @@ func executionDetailView(c *ui.Context, m Model, st *State, t *design.Tokens) {
 // branch, base, ahead and the diffstat.
 func changesSection(c *ui.Context, d *ExecDetail, x Execution, t *design.Tokens) {
 	factRows := [][2]string{}
+	carrierLabel := tr("work.carrier.local")
+	if x.Carrier == "ssh" {
+		carrierLabel = tr("work.carrier.ssh", "{machine}", x.SSHMachine)
+	}
+	factRows = append(factRows, [2]string{tr("work.carrier"), carrierLabel})
+	if x.Carrier == "ssh" && x.RemoteWT != "" {
+		factRows = append(factRows, [2]string{tr("work.remoteWorktree"), x.RemoteWT})
+	}
 	if x.WorktreePath != "" {
 		factRows = append(factRows, [2]string{tr("work.worktree"), x.WorktreePath})
 	}
@@ -261,6 +277,8 @@ func executionActions(c *ui.Context, m Model, st *State, d *ExecDetail, t *desig
 	ui.Column(c).FillWidth().Gap(design.Sp(2)).Children(func() {
 		mergeReason := ""
 		switch {
+		case x.State == WorkParked:
+			mergeReason = tr("work.mergeBlocked.parked")
 		case x.State != WorkSucceeded:
 			mergeReason = tr("work.mergeBlocked.state")
 		case x.Merged:
@@ -296,7 +314,7 @@ func executionActions(c *ui.Context, m Model, st *State, d *ExecDetail, t *desig
 				m.OnWorkRefresh(x.DispatchID)
 			}
 			if x.Active() {
-				if coss.Button(c, tr("work.stop"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: m.WriteBusy}).Clicked() && m.OnWorkStop != nil {
+				if coss.Button(c, tr("work.stop"), coss.ButtonOptions{Variant: coss.ButtonOutline, Size: coss.ButtonSM, Disabled: m.WriteBusy || x.State == WorkParked}).Clicked() && m.OnWorkStop != nil {
 					m.OnWorkStop(x.DispatchID)
 				}
 			}
@@ -308,6 +326,9 @@ func executionActions(c *ui.Context, m Model, st *State, d *ExecDetail, t *desig
 		})
 		if mergeReason != "" && x.State == WorkSucceeded {
 			pagekit.Caption(c, mergeReason)
+		}
+		if x.State == WorkParked {
+			pagekit.Caption(c, tr("work.stopBlocked.parked"))
 		}
 		if d.Inspection.Loading {
 			pagekit.Caption(c, tr("work.inspecting"))

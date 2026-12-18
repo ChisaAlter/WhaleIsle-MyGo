@@ -516,6 +516,19 @@ func captainExecutionView(x *captain.Execution, numbers map[string]int) captainu
 		Merged:          x.Merged != nil,
 		Discarded:       x.Discarded,
 		WorktreePath:    x.WorktreePath,
+		Carrier:         x.Spec.Carrier,
+		RemoteWT:        x.RemoteWT,
+		ParkedReason:    x.ParkedReason,
+		ParkedDeadline:  x.ParkedDeadline,
+	}
+	if x.SSH != nil {
+		view.SSHMachine = x.SSH.Name
+		if view.SSHMachine == "" {
+			view.SSHMachine = x.SSH.Username + "@" + x.SSH.Host
+		}
+		if view.Carrier == "" {
+			view.Carrier = captain.CarrierSSH
+		}
 	}
 	if x.Receipt != nil {
 		view.SettledAt = x.Receipt.SettledAt
