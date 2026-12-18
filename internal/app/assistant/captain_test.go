@@ -20,7 +20,7 @@ func TestCaptainLazyOpenAndDispatch(t *testing.T) {
 	if svc.CaptainService() == nil {
 		t.Fatal("captain service not attached")
 	}
-	payload := json.RawMessage(`{"principal":{"kind":"owner"},"command":{"ownerBotId":"bot-a","title":"wired"}}`)
+	payload := json.RawMessage(`{"principal":{"kind":"bot","botId":"bot-a"},"command":{"ownerBotId":"bot-a","title":"wired"}}`)
 	res, err := svc.DispatchCaptain(t.Context(), "items/add", payload)
 	if err != nil {
 		t.Fatal(err)
