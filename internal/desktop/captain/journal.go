@@ -44,6 +44,16 @@ type Service struct {
 	events     map[string][]Event
 	receipts   map[string]storedReceipt
 	nextNumber int
+	version    uint64
+}
+
+// Version is the service's mutation epoch, incremented by every committed
+// write. UI shells compare it cheaply to invalidate repaints when the Host
+// bridge or another surface mutates items behind their back.
+func (s *Service) Version() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.version
 }
 
 // Open loads the journal under userData, tolerating an absent file and
