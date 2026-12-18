@@ -441,3 +441,14 @@ func (s *Service) activeForTest() {
 	defer s.mu.Unlock()
 	s.active = true
 }
+
+// ActivateMemoryWrites flips the memory-write gate for production use. The
+// phase-6b contract: exactly one activation path exists — the app flips it
+// after a successful first-enable import, in the same run where the legacy
+// dshbot plugin is no longer mounted, so the memory files never have dual
+// writers. Activation is one-way for the process lifetime.
+func (s *Service) ActivateMemoryWrites() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.active = true
+}

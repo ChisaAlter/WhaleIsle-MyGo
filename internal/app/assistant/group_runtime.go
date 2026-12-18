@@ -245,7 +245,7 @@ func (s *Service) refreshGroupRuntime(ep harness.Endpoint, roomID, sessionID str
 	if !start {
 		return members
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	current := func() bool {
 		live.mu.Lock()
 		visible := live.visible && live.scope == scope && live.generation == generation
@@ -382,7 +382,7 @@ func (s *Service) contactRoomRuntimes(ep harness.Endpoint, catalog pluginrpc.Dsh
 		same := s.AssistantStore() == asst && host.Sessions() == sessions
 		return same && sessions.SelectedSessionID() == selectedID
 	}
-	rpc := host.PluginRPCClient(ep)
+	rpc := s.botBackend(ep)
 	go func() {
 		defer cancel()
 		type result struct {
