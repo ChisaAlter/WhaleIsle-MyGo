@@ -23,10 +23,13 @@ const (
 	rsDataColors      = 19
 
 	rowDataDirty     = 1
+	rowDataRaw       = 2
 	rowDataCells     = 3
 	rowDataSelection = 4
 	rowDataCellsRaw  = 5
 	rowDataID        = 7
+
+	screenRowDataSemanticPrompt = 6
 
 	cellDataStyle        = 2
 	cellDataGraphemesLen = 3
@@ -175,6 +178,28 @@ func (r *RenderState) RowID() RowID {
 	var id RowID
 	r.rowGet(rowDataID, unsafe.Pointer(&id))
 	return id
+}
+
+// SemanticPromptState is a row's shell prompt state (OSC 133).
+type SemanticPromptState int32
+
+const (
+	RowSemanticNone SemanticPromptState = iota
+	RowSemanticPrompt
+	RowSemanticPromptContinuation
+)
+
+// RowSemanticPrompt returns whether the current row is a shell prompt row.
+func (r *RenderState) RowSemanticPrompt() SemanticPromptState {
+	var raw uint64
+	if !r.rowGet(rowDataRaw, unsafe.Pointer(&raw)) {
+		return RowSemanticNone
+	}
+	var semantic SemanticPromptState
+	if !ok(call(fnScreenRowGet, uintptr(raw), uintptr(screenRowDataSemanticPrompt), uintptr(unsafe.Pointer(&semantic)))) {
+		return RowSemanticNone
+	}
+	return semantic
 }
 
 // RowSelection returns the selected columns of the row, from start to end
