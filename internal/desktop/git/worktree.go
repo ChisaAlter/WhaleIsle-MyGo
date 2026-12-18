@@ -137,7 +137,7 @@ func BranchHead(ctx context.Context, repoRoot, branch string) (string, error) {
 // RepoClean reports whether the repository working tree and index carry no
 // uncommitted changes, mirroring the `status --porcelain -uall` precondition.
 func RepoClean(ctx context.Context, repoRoot string) (bool, error) {
-	out, err := combinedReadExecRunner(ctx, repoRoot, "git", "status", "--porcelain", "-uall", "--end-of-options", "--")
+	out, err := combinedReadExecRunner(ctx, repoRoot, "git", "status", "--porcelain", "-uall")
 	if err != nil {
 		return false, err
 	}
@@ -146,7 +146,7 @@ func RepoClean(ctx context.Context, repoRoot string) (bool, error) {
 
 // DirtyFiles lists porcelain status lines of a worktree (untracked included).
 func DirtyFiles(ctx context.Context, dir string) ([]string, error) {
-	out, err := combinedReadExecRunner(ctx, dir, "git", "status", "--porcelain", "-uall", "--end-of-options", "--")
+	out, err := combinedReadExecRunner(ctx, dir, "git", "status", "--porcelain", "-uall")
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +232,7 @@ func MergeNoFF(ctx context.Context, repoRoot, sourceRef, message string) MergeRe
 		args = append(args, "--no-edit")
 	}
 	args = append(args, "--end-of-options", sourceRef)
-	_, err := combinedExecRunner(ctx, repoRoot, "git", args...)
+	mergeOut, err := combinedExecRunner(ctx, repoRoot, "git", args...)
 	if err == nil {
 		head, headErr := HeadSHA(ctx, repoRoot)
 		result := MergeResult{Merged: true}
@@ -252,11 +252,15 @@ func MergeNoFF(ctx context.Context, repoRoot, sourceRef, message string) MergeRe
 		}
 	}
 	_, _ = combinedExecRunner(ctx, repoRoot, "git", "merge", "--abort")
+	detail := strings.TrimSpace(string(mergeOut))
+	if detail == "" {
+		detail = err.Error()
+	}
 	return MergeResult{
 		Conflict:      true,
 		Aborted:       true,
 		ConflictFiles: files,
-		Reason:        err.Error(),
+		Reason:        detail,
 	}
 }
 
