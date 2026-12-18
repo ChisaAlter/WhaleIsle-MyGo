@@ -24,7 +24,12 @@ type TabsOptions struct {
 	Size    SegmentedSize
 	Icons   []Icon
 	Label   string
-	Key     any
+	// Fill grows every tab equally across the full width of the list for the
+	// segmented-strip look. The default sizes each tab to its label: grow
+	// distribution collapses the labels below their measured width whenever
+	// the list sits in a content-sized parent (rows), ellipsizing CJK text.
+	Fill bool
+	Key  any
 }
 
 // Tabs is coss's tab list choosing *selected; build the chosen panel below
@@ -53,10 +58,16 @@ func Tabs(c *ui.Context, selected *int, labels []string, o TabsOptions) ui.Eleme
 	if t.IsDark() {
 		pill = t.Input
 	}
+	if o.Fill {
+		list.FillWidth()
+	}
 	list.Children(func() {
 		for i, l := range labels {
-			tab := parts.Tab(i).Height(h).PaddingX(padX).Gap(design.Sp(1.5)).Radius(design.RadiusMD).Grow(1).
+			tab := parts.Tab(i).Height(h).PaddingX(padX).Gap(design.Sp(1.5)).Radius(design.RadiusMD).
 				Border(design.BorderWidth, ui.Transparent).FocusRing(false).Cursor(ui.CursorPointer).Justify(ui.Center)
+			if o.Fill {
+				tab.Grow(1)
+			}
 			s := interact(tab, false)
 			if i == 1 {
 				s |= segForce
