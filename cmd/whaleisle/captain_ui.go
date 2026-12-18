@@ -170,6 +170,7 @@ func (s *mainState) buildCaptainModel(win *mygo.Window, asstSvc *assistantctl.Se
 		snap.Detail = itemsData.detail
 		snap.Executions = itemsData.executions
 		snap.ExecDetail = itemsData.execDetail
+		snap.Decisions = itemsData.decisions
 	}
 	if st.OpenUID != "" && snap.Detail == nil {
 		// The open item disappeared (bridge cancellation); close the detail
@@ -244,6 +245,7 @@ type captainItemsDerived struct {
 	detail     *captainui.Detail
 	executions []captainui.Execution
 	execDetail *captainui.ExecDetail
+	decisions  []captainui.Decision
 }
 
 // captainRosterData assembles the roster bots with their needs_you counts,
@@ -353,6 +355,16 @@ func (s *mainState) captainItemsData(asstSvc *assistantctl.Service, botID, openU
 		for i := len(work) - 1; i >= 0; i-- {
 			view := captainExecutionView(work[i], numbers)
 			out.executions = append(out.executions, view)
+		}
+		for _, row := range service.ListDecisions(botID, "", 6) {
+			out.decisions = append(out.decisions, captainui.Decision{
+				Actor:      row.Actor,
+				Decision:   row.Decision,
+				Evidence:   row.Evidence,
+				Notes:      row.Notes,
+				ItemNumber: numbers[row.ItemUID],
+				At:         row.Ts,
+			})
 		}
 		if openDispatch != "" {
 			if x, err := service.GetWork(openDispatch); err == nil {
