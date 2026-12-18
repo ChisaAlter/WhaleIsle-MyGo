@@ -409,6 +409,7 @@ type Model struct {
 	HostTerminalUI            *termui.HostState
 	TerminalShellsNote        string
 	TerminalShells            []termui.ShellOption
+	TerminalRemoteShell       *termui.RemoteShellTarget
 	TerminalDefaultShell      string
 	OnSelectTerminalShell     func(string) error
 	OnAddSelectionToChat      func(string) error
@@ -1038,7 +1039,7 @@ func mainRowPtr(c *ui.Context, m *Model, snap *session.ViewState, colors theme.C
 			centerTerminalColumnPtr(c, m, paintChat, func() {
 				termui.View(c, termui.Model{
 					Panel: m.Terminal, ThemeID: m.ThemeID, SystemDark: m.SystemDark,
-					ShellsNote: m.TerminalShellsNote, Shells: m.TerminalShells,
+					ShellsNote: m.TerminalShellsNote, Shells: m.TerminalShells, RemoteShell: m.TerminalRemoteShell,
 					DefaultShell: m.TerminalDefaultShell, OnSelectDefaultShell: m.OnSelectTerminalShell,
 					OnRestart: m.OnRestartTerminal, OnClose: m.OnCloseTerminal,
 					OnAddToChat: m.OnAddSelectionToChat, CanAddToChat: m.CanAddSelectionToChat,
