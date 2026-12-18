@@ -1050,6 +1050,7 @@ export function apply(ctx) {
   registerSessionEvents(ctx, cache);
   registerObjectiveReconcile(ctx, cache);
   registerRoutineBridge(ctx, cache);
+  registerRoomBridge(ctx, cache);
   startDrainPoll(ctx, cache);
   const toolWhen = {
     when: ({ agent }) => Boolean(cache.botForSession(sessionIdOf(agent))),
@@ -1191,4 +1192,649 @@ export function routineNotepadToolDefinition(ctx, cache) {
       }
     },
   };
+}
+
+// =====================================================================
+// rooms (phase 6d): llm/stream interception, ask_participant /
+// send_room_message, member turn execution, room preset registration.
+// Rule-free like the rest of the bridge: every decision (dispatch target,
+// instruction, epoch, thread, member identity, completion gate) comes from
+// Go over /desktop/bots; this layer only executes Host-side effects.
+//
+// Runtime facts shaping this design (verified against rc.5):
+// - ctx.waterfall is fully synchronous (@deepseek-ai/cordis lib/index.js:920
+//   — no promise awaiting in dispatch), so the llm/stream listener must
+//   return the stream object immediately. Async Go round-trips therefore
+//   happen INSIDE the async generator body — the same pattern the plugin
+//   itself uses (vendor/dshbot/lib/index.js:517-527 awaits
+//   reconcileGroupRoomHolds inside the generator).
+// - agents.create/resume delegate to the loop factory
+//   (packages/core/agent/lib/index.js:582-599); agents.withoutInitiator is
+//   at :543. setup hooks run per agent creation — the member persona section
+//   (order 19) and tool denial attach there, exactly like
+//   group-member-runtime.js memberSetup.
+// - Member-turn interaction recovery (user questions/approvals pending
+//   states, unknown-external tails) is NOT ported in this slice — see the
+//   phase report's deferred list. Crash safety is unchanged because Go
+//   journals member states and reconciles stranded in-flights at startup.
+// =====================================================================
+
+const GROUP_MEMBER_SESSION_PREFIX_V3 = 'dshbot-group-member-v3-';
+const LEGACY_GROUP_MEMBER_SESSION_PREFIX = 'dshbot-group-member-';
+const MEMBER_TURN_TIMEOUT_MS_BRIDGE = 300_000;
+
+export function isGroupMemberSessionId(sessionId) {
+  const id = String(sessionId ?? '');
+  return id.startsWith(GROUP_MEMBER_SESSION_PREFIX_V3) || id.startsWith(LEGACY_GROUP_MEMBER_SESSION_PREFIX);
+}
+
+// emptyStopChunks / askParticipantStreamChunks are byte-exact renderings of
+// catalog.js:1685-1709 — the chunk shapes are a wire contract with the agent
+// loop, not rules.
+export function emptyStopChunks() {
+  return [{ type: 'finish', reason: { kind: 'stop' } }];
+}
+
+export function askParticipantStreamChunks(reply, callId) {
+  const argumentsJson = JSON.stringify({
+    botId: reply.botId,
+    instruction: reply.instruction,
+    ...(reply.threadId ? { threadId: reply.threadId } : {}),
+    ...(reply.groupProtocol ? { groupProtocol: reply.groupProtocol } : {}),
+  });
+  return [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 0, id: callId, name: 'ask_participant', argumentsDelta: argumentsJson },
+    { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'ask_participant', arguments: argumentsJson } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+}
+
+// registerRoomStreamInterception ports the llm/stream hook at
+// vendor/dshbot/lib/index.js:509-548.
+//
+// Fail directions (documented): a room session whose dispatcher (Go) is
+// unreachable yields emptyStopChunks — fail closed, because the preset
+// restricts the room agent to ask_participant/send_room_message, so a
+// passthrough model turn can only produce orphan text. Non-room sessions
+// always pass through untouched.
+export function registerRoomStreamInterception(ctx, cache) {
+  ctx.on('llm/stream', (options, next) => {
+    const items = cache.state.items;
+    const sessionId = String(options?.sessionId ?? '');
+    const isMember = !options?.purpose && sessionId && isGroupMemberSessionId(sessionId);
+    if (isMember) {
+      return (async function* () {
+        let events = [];
+        try {
+          events = ctx.sessions?.get?.(sessionId)?.snapshotEvents?.() ?? [];
+        } catch {
+          events = [];
+        }
+        const result = await desktopBots('room/member-complete', sessionId, { events }).catch(() => undefined);
+        if (result?.complete === true) {
+          yield* emptyStopChunks();
+          return;
+        }
+        yield* await next();
+      })();
+    }
+    const room = !options?.purpose && sessionId
+      ? items.find((entry) => entry.kind === 'room' && entry.sessionId === sessionId)
+      : undefined;
+    if (!room) return next();
+    return (async function* () {
+      let events = [];
+      try {
+        events = ctx.sessions?.get?.(sessionId)?.snapshotEvents?.() ?? [];
+      } catch {
+        events = [];
+      }
+      const reply = await desktopBots('room/dispatch', sessionId, { events }).catch(() => undefined);
+      if (!reply || reply.kind === 'stop' || reply.kind === 'pass') {
+        // pass means the interception does not apply — but a room session is
+        // never a pass, so both failure shapes close the turn.
+        if (reply?.kind === 'pass') {
+          yield* await next();
+          return;
+        }
+        yield* emptyStopChunks();
+        return;
+      }
+      if (reply.kind !== 'dispatch' || !reply.botId) {
+        yield* emptyStopChunks();
+        return;
+      }
+      yield* askParticipantStreamChunks(reply, crypto.randomUUID());
+    })();
+  });
+}
+
+// send_room_message is a pure echo (ask-participant.js:332-376): deliveries
+// are extracted from the member session's event log by the parent, never
+// written anywhere by the tool itself.
+export function sendRoomMessageToolDefinition() {
+  return {
+    name: 'send_room_message',
+    description: 'Deliver visible text to the group room transcript.',
+    parameters: {
+      content: {
+        type: 'string',
+        required: true,
+        description: 'Message body shown in the group.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          content: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    async execute(args) {
+      return { content: String(args.content ?? '') };
+    },
+  };
+}
+
+// --- member turn execution --------------------------------------------------
+
+// memberSetup ports group-member-runtime.js:299-315: the persona section
+// (order 19) plus the member tool denial attach inside the agent's own
+// setup hook, so they apply to exactly this member agent.
+function memberSetup(ctx, sessionId, systemPrompt, deniedTools) {
+  return (agentCtx) => {
+    const tools = ctx.tools ?? ctx.get?.('tools');
+    const available = (deniedTools ?? []).filter((name) => tools?.get?.(name) !== undefined);
+    if (available.length > 0) agentCtx.tools.restrict({ deny: available });
+    agentCtx.systemPrompt.section({
+      name: 'dshbot:group-member-persona',
+      order: 19,
+      text: () => systemPrompt,
+    });
+  };
+}
+
+// memberUserMessage ports group-member-runtime.js:888-899.
+function memberUserMessage(content, threadId, dispatchIdentity) {
+  return userMessage(content, {
+    kind: 'user',
+    ...(threadId ? { threadId } : {}),
+    ...(dispatchIdentity ? { dshbotGroupTurn: dispatchIdentity } : {}),
+  });
+}
+
+function sessionEventId(session) {
+  return String(session?.id ?? session?.sessionId ?? '');
+}
+
+// waitForMemberTurnEnd ports waitForTurnEnd's core (group-member-runtime.js:
+// 1126-1224) without the interaction listeners: resolve on the first
+// turn/end newer than turnBefore, reject on abort/timeout.
+export function waitForMemberTurnEnd(ctx, sessionId, turnBefore, signal, initialEvents = [], timeoutMs = MEMBER_TURN_TIMEOUT_MS_BRIDGE) {
+  let disposeSession = () => {};
+  let disposeAbort = () => {};
+  let timer;
+  let settled = false;
+  let resolveWait;
+  let rejectWait;
+  const promise = new Promise((resolve, reject) => {
+    resolveWait = resolve;
+    rejectWait = reject;
+  });
+  promise.catch(() => {});
+  const finish = (callback, value) => {
+    if (settled) return;
+    settled = true;
+    if (timer !== undefined) clearTimeout(timer);
+    disposeSession();
+    disposeAbort();
+    callback(value);
+  };
+  const onEvent = (session, event) => {
+    if (sessionEventId(session) !== sessionId) return;
+    if (signal?.aborted) return;
+    if (event?.type !== 'turn/end') return;
+    const turn = Number(event?.data?.turn ?? 0);
+    if (turn <= turnBefore) return;
+    finish(resolveWait, { turn, event });
+  };
+  const root = ctx?.root ?? ctx;
+  if (typeof root?.on === 'function') {
+    disposeSession = root.on('session/event', onEvent) ?? (() => {});
+  }
+  const abortError = () => {
+    const error = new Error('Group member turn was aborted.');
+    error.code = 'MEMBER_TURN_ABORTED';
+    return error;
+  };
+  if (signal?.aborted) {
+    finish(rejectWait, abortError());
+  } else {
+    const onAbort = () => finish(rejectWait, abortError());
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+    disposeAbort = () => signal?.removeEventListener?.('abort', onAbort);
+    timer = setTimeout(() => {
+      const error = new Error(`Group member turn timed out after ${timeoutMs}ms.`);
+      error.code = 'MEMBER_TURN_TIMEOUT';
+      finish(rejectWait, error);
+    }, timeoutMs);
+    timer.unref?.();
+    const initialEnd = [...(initialEvents ?? [])].reverse().find((event) => (
+      event?.type === 'turn/end' && Number(event?.data?.turn ?? 0) > turnBefore
+    ));
+    if (initialEnd) queueMicrotask(() => finish(resolveWait, {
+      turn: Number(initialEnd?.data?.turn ?? 0),
+      event: initialEnd,
+    }));
+  }
+  return {
+    promise,
+    abort: () => finish(rejectWait, abortError()),
+  };
+}
+
+function lastTurnOf(events) {
+  let turn = 0;
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event?.type === 'turn/start' || event?.type === 'turn/end') {
+      turn = Math.max(turn, Number(event?.data?.turn ?? 0) || 0);
+    }
+  }
+  return turn;
+}
+
+// extractMemberDeliveries ports successfulRoomMessages +
+// extractSendRoomDeliveries (catalog.js): visible send_room_message
+// deliveries of the final turn, capped at 2, "(pass)" filtered.
+export function extractMemberDeliveries(events) {
+  const list = Array.isArray(events) ? events : [];
+  let start = -1;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.type === 'turn/start') {
+      start = i;
+      break;
+    }
+  }
+  const tail = start >= 0 ? list.slice(start) : list;
+  const pending = new Set();
+  const bodies = [];
+  for (const event of tail) {
+    if (event?.type === 'tool/call' && event?.data?.name === 'send_room_message') {
+      const callId = String(event.data?.callId ?? event.data?.toolCallId ?? event.data?.id ?? '');
+      if (callId) pending.add(callId);
+      continue;
+    }
+    if (event?.type !== 'tool/result') continue;
+    const message = event.data?.message ?? {};
+    const callId = String(
+      message?.source?.callId ?? message?.source?.toolCallId
+      ?? message?.callId ?? message?.toolCallId
+      ?? event.data?.callId ?? event.data?.toolCallId ?? '',
+    );
+    if (!callId || !pending.has(callId)) continue;
+    pending.delete(callId);
+    if (event.data?.error) continue;
+    const content = message?.content ?? event.data?.content;
+    const text = contentBlocksTextOf(content);
+    let body = text;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed.content === 'string') body = parsed.content;
+    } catch {
+      // plain-text content is not JSON — delivered as-is.
+    }
+    bodies.push(body);
+  }
+  const deliveries = [];
+  for (const body of bodies) {
+    const visible = memberVisibleTextOf(body);
+    if (visible) deliveries.push(visible);
+    if (deliveries.length >= 2) break;
+  }
+  return deliveries;
+}
+
+function contentBlocksTextOf(content) {
+  if (!Array.isArray(content)) return typeof content === 'string' ? content : '';
+  const parts = [];
+  for (const block of content) {
+    if (block?.type === 'text' && typeof block.text === 'string') {
+      parts.push(block.text);
+      continue;
+    }
+    if (block?.type === 'tool-result' && Array.isArray(block.content)) {
+      const nested = contentBlocksTextOf(block.content);
+      if (nested) parts.push(nested);
+    }
+  }
+  return parts.join('');
+}
+
+function memberVisibleTextOf(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return '';
+  // NEXT: footer strip + pass classification (group-chat.js).
+  const lines = trimmed.split('\n');
+  let body = trimmed;
+  if (lines.length > 0 && /^NEXT:\s*(.*)$/i.test(lines[lines.length - 1].trimEnd())) {
+    body = lines.slice(0, -1).join('\n').trimEnd();
+  }
+  if (!body || /^\(?\s*pass\s*\)?\.?$/i.test(body.trim())) return '';
+  return body.trim();
+}
+
+// runMemberTurn executes one member turn against the Host: create-or-resume
+// the deterministic member session, post the turn prompt, wait for the
+// turn end, extract deliveries. Go owns every decision; this is the
+// mechanical executor.
+export async function runMemberTurn(ctx, prepare, exec) {
+  const sessionId = prepare.memberSessionId;
+  const agents = ctx.agents ?? ctx.get?.('agents');
+  if (!agents?.create || !agents?.resume) {
+    const error = new Error('Group member turns require the Host agents service.');
+    error.code = 'MEMBER_TURN_FAILED';
+    throw error;
+  }
+  const controller = ctx.sessionController ?? ctx.get?.('sessionController');
+  const setup = memberSetup(ctx, sessionId, prepare.systemPrompt, prepare.deniedTools);
+  const live = agents.get?.(sessionId);
+  if (live) {
+    const error = new Error(`Group member session ${sessionId} is already active and cannot accept a second turn.`);
+    error.code = 'MEMBER_SESSION_BUSY';
+    throw error;
+  }
+
+  // create-vs-resume is mechanical inspection: a persisted session resumes,
+  // anything else creates. The plugin's recovery-tail classification
+  // (interrupted/pending/unknown-external) is deferred — see the module
+  // header.
+  let persisted = false;
+  if (typeof controller?.inspect === 'function') {
+    try {
+      const inspection = await controller.inspect(sessionId);
+      persisted = Boolean(inspection);
+    } catch {
+      persisted = false;
+    }
+  }
+  const withoutInitiator = (operation) => typeof agents.withoutInitiator === 'function'
+    ? agents.withoutInitiator(operation)
+    : operation();
+  const agentOptions = prepare.model?.provider && prepare.model?.model
+    ? { model: { provider: prepare.model.provider, model: prepare.model.model, ...(prepare.model.reasoningEffort ? { reasoningEffort: prepare.model.reasoningEffort } : {}) } }
+    : undefined;
+  let handle;
+  try {
+    handle = persisted
+      ? await withoutInitiator(() => agents.resume({ resumeSessionId: sessionId, agentOptions, setup }))
+      : await withoutInitiator(() => agents.create({ sessionId, meta: { cwd: prepare.cwd }, agentOptions, setup }));
+  } catch (cause) {
+    const error = new Error(`Could not ${persisted ? 'resume' : 'create'} group member ${prepare.name} session: ${String(cause?.message ?? cause)}`);
+    error.code = persisted ? 'MEMBER_SESSION_RESUME_FAILED' : 'MEMBER_SESSION_CREATE_FAILED';
+    error.sessionId = sessionId;
+    throw error;
+  }
+  const agent = handle?.agent ?? handle;
+  try {
+    if (typeof controller?.setPresentation === 'function') {
+      const roomName = String(prepare.roomName ?? 'Group');
+      await controller.setPresentation({
+        sessionId,
+        presentation: {
+          owner: `dshbot-group:${sessionId}`,
+          title: `${roomName} · ${prepare.name}`.slice(0, 240),
+          composer: 'managed',
+        },
+      });
+    }
+  } catch {
+    // Presentation is best-effort here: the hygiene pass re-asserts it.
+  }
+
+  const localAbort = new AbortController();
+  const onParentAbort = () => {
+    try { agent.cancel?.({ kind: 'parent' }); } catch { /* best effort */ }
+    localAbort.abort(exec?.signal?.reason);
+  };
+  exec?.signal?.addEventListener?.('abort', onParentAbort, { once: true });
+  const timeoutMs = Number(prepare.timeoutMs) || MEMBER_TURN_TIMEOUT_MS_BRIDGE;
+  try {
+    if (exec?.signal?.aborted) {
+      onParentAbort();
+      const error = new Error('Group member turn was aborted.');
+      error.code = 'MEMBER_TURN_ABORTED';
+      error.sessionId = sessionId;
+      throw error;
+    }
+    const initialEvents = (() => {
+      try { return agent.session?.snapshotEvents?.() ?? []; } catch { return []; }
+    })();
+    const turnBefore = lastTurnOf(initialEvents);
+    const waiter = waitForMemberTurnEnd(ctx, sessionId, turnBefore, localAbort.signal, initialEvents, timeoutMs);
+    try {
+      await agent.followup(memberUserMessage(prepare.prompt, prepare.threadId, {
+        roomSessionId: prepare.roomSessionId,
+        threadId: prepare.threadId,
+        memberSessionId: sessionId,
+        epoch: prepare.epoch,
+      }));
+    } catch (cause) {
+      waiter.abort();
+      throw cause;
+    }
+    let ended;
+    try {
+      ended = await waiter.promise;
+    } catch (error) {
+      if (error?.code === 'MEMBER_TURN_TIMEOUT') {
+        try { agent.cancel?.({ kind: 'timeout' }); } catch { /* best effort */ }
+      }
+      error.sessionId = sessionId;
+      throw error;
+    }
+    await agent.whenIdle?.().catch(() => {});
+    const events = (() => {
+      try { return agent.session?.snapshotEvents?.() ?? []; } catch { return []; }
+    })();
+    const endEvent = ended?.event;
+    const reason = endEvent?.data?.reason;
+    if (reason && reason.kind !== 'completed') {
+      const error = new Error(String(reason?.error?.message ?? reason?.error?.detail ?? `Group member turn ended ${reason.kind}.`));
+      error.code = 'MEMBER_TURN_FAILED';
+      error.sessionId = sessionId;
+      throw error;
+    }
+    return {
+      sessionId,
+      turn: ended?.turn ?? 0,
+      events,
+      deliveries: extractMemberDeliveries(events),
+    };
+  } finally {
+    exec?.signal?.removeEventListener?.('abort', onParentAbort);
+  }
+}
+
+// askParticipantToolDefinition ports the ask_participant tool surface
+// (ask-participant.js:380-596) with Go deciding everything.
+export function askParticipantToolDefinition(ctx, cache) {
+  return {
+    name: 'ask_participant',
+    description: 'One room member speaks in the group. botId is that member\'s catalog id.',
+    timeoutMs: 300000,
+    parameters: {
+      botId: {
+        type: 'string',
+        required: true,
+        description: 'Catalog id of the room member who should speak.',
+      },
+      instruction: {
+        type: 'string',
+        required: true,
+        description: 'Turn prompt for this member.',
+      },
+      threadId: {
+        type: 'string',
+        description: 'Stable room thread containing this member turn.',
+      },
+      groupProtocol: {
+        type: 'object',
+        description: 'Deterministic group round and continuation dispatch metadata.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          botId: { type: 'string', required: true },
+          name: { type: 'string', required: true },
+          text: { type: 'string', required: true },
+          texts: { type: 'array', items: { type: 'string' }, required: true },
+          threadId: { type: 'string', required: true },
+          memberSessionId: { type: 'string', required: true },
+          status: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => {
+        const texts = Array.isArray(value.texts) && value.texts.length > 0 ? value.texts : [value.text];
+        return texts.map((text) => ({ type: 'text', text: String(text ?? '') }));
+      },
+    },
+    async execute(args, exec) {
+      const parent = exec?.agent;
+      if (!parent) throw new Error('ask_participant requires a calling agent');
+      const roomSessionId = parent.session?.id ?? parent.id;
+      const items = cache.state.items;
+      const room = items.find((entry) => entry.kind === 'room' && entry.sessionId === roomSessionId);
+      if (!room) throw new Error('ask_participant is only available in a room session');
+      let events = [];
+      try {
+        events = parent.session?.snapshotEvents?.() ?? [];
+      } catch {
+        events = [];
+      }
+      const prepare = await desktopBots('room/member-prepare', roomSessionId, {
+        botId: String(args.botId ?? ''),
+        instruction: String(args.instruction ?? ''),
+        threadId: String(args.threadId ?? ''),
+        groupProtocol: args.groupProtocol,
+        events,
+      }, exec?.signal);
+      if (!prepare?.ok) {
+        throw new Error(String(prepare?.error ?? 'ask_participant could not be prepared'));
+      }
+      prepare.roomSessionId = roomSessionId;
+      prepare.roomName = room.title || room.name || 'Group';
+      await desktopBots('room/inflight-begin', roomSessionId, {
+        botId: prepare.botId,
+        threadId: prepare.threadId,
+        memberSessionId: prepare.memberSessionId,
+        epoch: prepare.epoch,
+      }, exec?.signal).catch(() => {});
+      const settle = (status, error) => desktopBots('room/member-settle', roomSessionId, {
+        botId: prepare.botId,
+        threadId: prepare.threadId,
+        memberSessionId: prepare.memberSessionId,
+        epoch: prepare.epoch,
+        status,
+        ...(error ? { error: { code: String(error.code ?? 'MEMBER_TURN_FAILED'), message: String(error.message ?? error) } } : {}),
+      }, undefined).catch(() => {});
+      try {
+        await desktopBots('room/member-state', roomSessionId, {
+          botId: prepare.botId, status: 'running',
+          sessionId: prepare.memberSessionId, threadId: prepare.threadId,
+        }, exec?.signal).catch(() => {});
+        const run = await runMemberTurn(ctx, prepare, exec);
+        const status = run.deliveries.length > 0 ? 'replied' : 'passed';
+        await settle(status);
+        return {
+          botId: prepare.botId,
+          name: prepare.name,
+          text: run.deliveries[0] ?? '',
+          texts: run.deliveries,
+          threadId: prepare.threadId,
+          memberSessionId: run.sessionId,
+          status,
+        };
+      } catch (error) {
+        const code = String(error?.code ?? '');
+        const status = code === 'MEMBER_TURN_TIMEOUT' ? 'timed-out'
+          : code === 'MEMBER_TURN_ABORTED' ? 'stopped'
+          : 'failed';
+        await settle(status, error);
+        throw error;
+      } finally {
+        await desktopBots('room/inflight-end', roomSessionId, {
+          botId: prepare.botId, epoch: prepare.epoch,
+        }, undefined).catch(() => {});
+      }
+    },
+  };
+}
+
+// registerRoomPreset registers the dshbot-room composition with the live
+// preset registry: the persona piece plus the tool-restriction piece the
+// overlay ships as mygo-bots/ask-participant (the exact stand-in for the
+// plugin's dshbot/ask-participant — both are 3-line restrict hooks).
+export function registerRoomPreset(ctx) {
+  const registry = ctx.agentPresets ?? ctx.get?.('agentPresets');
+  if (typeof registry?.register !== 'function') return;
+  const definition = {
+    id: 'dshbot-room',
+    description: 'Internal dshbot-room composition. Create groups from the 机器人 tab, not this picker.',
+    order: 80,
+    hidden: true,
+    plugins: [
+      {
+        id: 'persona',
+        name: '@deepseek-ai/dsh-persona',
+        config: { includeRuntimeContext: false, complete: true, prefix: '' },
+      },
+      {
+        id: 'ask-participant',
+        // File-URL self-reference: the overlay is profile-local, so bare
+        // package specifiers are unreliable; import.meta.url is exact.
+        name: new URL('./ask-participant.mjs', import.meta.url).href,
+      },
+    ],
+  };
+  const registration = Promise.resolve()
+    .then(() => registry.register(definition))
+    .then((unregister) => {
+      if (ctx.effect) ctx.effect(() => unregister, 'mygo.bots-room-preset');
+    })
+    .catch(() => {});
+  void registration;
+}
+
+export function registerRoomBridge(ctx, cache) {
+  registerRoomStreamInterception(ctx, cache);
+  registerRoomPreset(ctx);
+  const roomWhen = {
+    when: ({ agent }) => {
+      const sessionId = sessionIdOf(agent);
+      if (!sessionId) return false;
+      if (isGroupMemberSessionId(sessionId)) return true;
+      return Boolean(cache.state.items.find((entry) => entry.kind === 'room' && entry.sessionId === sessionId));
+    },
+  };
+  const askWhen = {
+    when: ({ agent }) => {
+      const sessionId = sessionIdOf(agent);
+      if (!sessionId) return false;
+      return Boolean(cache.state.items.find((entry) => entry.kind === 'room' && entry.sessionId === sessionId));
+    },
+  };
+  for (const pair of [
+    [sendRoomMessageToolDefinition(), roomWhen],
+    [askParticipantToolDefinition(ctx, cache), askWhen],
+  ]) {
+    const undo = ctx.tools.register(pair[0], pair[1]);
+    ctx.effect(() => undo, 'mygo.bots-rooms');
+  }
 }
